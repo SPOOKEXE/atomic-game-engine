@@ -4,8 +4,11 @@
 
 #include "PartInternal.hpp"
 
-#include <engine/scene/SurfaceAppearance.hpp>
-#include <engine/scene/content/MaterialLayout.hpp>
+#include <engine/scene/Sounds.hpp>
+#include <engine/scene/materials/MaterialLayout.hpp>
+#include <engine/scene/materials/MaterialRef.hpp>
+#include <engine/scene/materials/Materials.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
 
 namespace engine::scene::part_detail {
 
@@ -307,62 +310,60 @@ namespace engine::scene::part_detail {
 		return property;
 	}
 
-	// Packed PBR channels remain bytes in the draw column, but scripts carry
+	template <class Held, class Value> Held MemberOwner(Value Held::*);
+
+	// Packed PBR channels remain bytes in their component, but scripts carry
 	// integers. Keeping that conversion here gives every binding the same
 	// four-byte value and reserves 255 as the explicit "not packed" marker.
-	template <uint8_t SurfaceAppearance::*Channel>
-	PropertyDescriptor PackedPbrChannelProperty(const char *name) {
+	template <auto Channel> PropertyDescriptor PackedPbrChannelProperty(const char *name) {
+		using Held = decltype(MemberOwner(Channel));
 		PropertyDescriptor property;
 		property.Name = core::Name(name);
 		property.Type = PropertyType::Int32;
 		property.Size = sizeof(int32_t);
 		property.Kind = PropertyKind::Field;
-		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<SurfaceAppearance>()});
+		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Held>()});
 		property.Writes = property.Reads;
 		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
-			const SurfaceAppearance *appearance = store.Get<SurfaceAppearance>(instance);
-			if (appearance == nullptr) {
-				return false;
-			}
-			*static_cast<int32_t *>(out) = appearance->*Channel;
+			const Held *held = store.Get<Held>(instance);
+			if (held == nullptr) return false;
+			*static_cast<int32_t *>(out) = held->*Channel;
 			return true;
 		};
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
 			const int32_t channel = *static_cast<const int32_t *>(value);
-			if (channel < 0 || (channel > 3 && channel != 255)) {
-				return false;
-			}
-			SurfaceAppearance *appearance = store.GetMutable<SurfaceAppearance>(instance);
-			if (appearance == nullptr) {
-				return false;
-			}
-			appearance->*Channel = static_cast<uint8_t>(channel);
+			if (channel < 0 || (channel > 3 && channel != 255)) return false;
+			Held *held = store.GetMutableImmediate<Held>(instance);
+			if (held == nullptr) return false;
+			held->*Channel = static_cast<uint8_t>(channel);
 			return true;
 		};
 		return property;
 	}
 
-	template <float SurfaceAppearance::*Factor, int Minimum = 0, int Maximum = 1>
+	// A surface factor that refuses a value outside its range.
+	template <auto Factor, int Minimum = 0, int Maximum = 1>
 	PropertyDescriptor BoundedSurfaceFactorProperty(const char *name) {
+		using Held = decltype(MemberOwner(Factor));
 		PropertyDescriptor property;
 		property.Name = core::Name(name);
 		property.Type = PropertyType::Float;
 		property.Size = sizeof(float);
 		property.Kind = PropertyKind::Field;
-		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<SurfaceAppearance>()});
+		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Held>()});
 		property.Writes = property.Reads;
 		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
-			const SurfaceAppearance *appearance = store.Get<SurfaceAppearance>(instance);
-			if (appearance == nullptr) return false;
-			*static_cast<float *>(out) = appearance->*Factor;
+			const Held *held = store.Get<Held>(instance);
+			if (held == nullptr) return false;
+			*static_cast<float *>(out) = held->*Factor;
 			return true;
 		};
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
 			const float factor = *static_cast<const float *>(value);
 			if (!std::isfinite(factor) || factor < float(Minimum) || factor > float(Maximum)) return false;
-			SurfaceAppearance *appearance = store.GetMutable<SurfaceAppearance>(instance);
-			if (appearance == nullptr) return false;
-			appearance->*Factor = factor;
+			Held *held = store.GetMutableImmediate<Held>(instance);
+			if (held == nullptr) return false;
+			held->*Factor = factor;
 			return true;
 		};
 		return property;
@@ -454,6 +455,36 @@ namespace engine::scene::part_detail {
 			} else if (store.Get<LODHider>(instance) != nullptr) {
 				store.Remove<LODHider>(instance);
 			}
+			return true;
+		};
+		return property;
+	}
+
+	// One number of a part's `BreakLimits`. Setting the last one back to zero
+	// removes the row, so a part that stands anything carries nothing.
+	template <float BreakLimits::*Member> PropertyDescriptor BreakLimitProperty(const char *name) {
+		PropertyDescriptor property;
+		property.Name = core::Name(name);
+		property.Type = PropertyType::Float;
+		property.Size = sizeof(float);
+		property.Kind = PropertyKind::Structural;
+		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<BreakLimits>()});
+		property.Writes = property.Reads;
+		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+			const BreakLimits *limits = store.Get<BreakLimits>(instance);
+			*static_cast<float *>(out) = limits == nullptr ? 0.0f : limits->*Member;
+			return true;
+		};
+		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
+			const float wanted = *static_cast<const float *>(value);
+			if (!std::isfinite(wanted) || wanted < 0.0f) return false;
+			const BreakLimits *held = store.Get<BreakLimits>(instance);
+			BreakLimits limits = held == nullptr ? BreakLimits{} : *held;
+			limits.*Member = wanted;
+			if (limits != BreakLimits{})
+				store.Set(instance, limits);
+			else if (held != nullptr)
+				store.Remove<BreakLimits>(instance);
 			return true;
 		};
 		return property;
@@ -578,8 +609,11 @@ namespace engine::scene::part_detail {
 
 	constexpr ecs::PropertyDoc GPU_PARTICLE_FIELD_PROPERTY_DOCS[] = {
 		{"Enabled", "Whether the field is simulated and drawn."},
-		{"Source", "The WeatherCompute whose rain, snow and hail this field draws; empty for none."},
-		{"SourceScale", "Multiplier on the source weather's precipitation rates; negative acts as 0."},
+		{"Source",
+		 "The WeatherCompute whose rain, snow and hail this field draws, or the WeatherVortex that carries "
+		 "its particles; empty for none."},
+		{"SourceScale",
+		 "Multiplier on the source's precipitation rates, or on a vortex's wind; negative acts as 0."},
 		{"Layers", "Bit mask of the three particle groups that are drawn, 0 to 7."},
 		{"RequestedCount", "Desired particle count, rounded to a supported preset up to fifty million."},
 		{"Seed", "Seed that picks the particle layout."},
@@ -606,7 +640,13 @@ namespace engine::scene::part_detail {
 		{"PostProcessEffectNode", "Render graph node run as a post-process effect on this part."},
 		{"CollisionShape", "The shape the part collides as, separate from the mesh it draws."},
 		{"Material",
-		 "Material name that sets friction and bounce; the drawn look comes from a Material child."},
+		 "Material name that sets friction and bounce; the drawn look comes from MaterialInstance or a "
+		 "Material child."},
+		{"MaterialInstance",
+		 "The Material this part is drawn with, which many parts can share; empty uses a Material child."},
+		{"SurfaceName",
+		 "Surface the game named itself with PhysicsService:SetSurface; replaces Material, and is empty "
+		 "while Material holds the surface."},
 		{"CollisionGeometry", "Baked hull or mesh the Hull and Mesh collision shapes use."},
 		{"CustomPhysicalProperties",
 		 "Use Density, Friction and Elasticity instead of the material's values."},
@@ -616,6 +656,15 @@ namespace engine::scene::part_detail {
 		 "Bounce, 0 for a dead stop to 1 for no energy lost, used with CustomPhysicalProperties."},
 		{"LinearDamping", "Drag on movement, per second; 0 is a vacuum."},
 		{"AngularDamping", "Drag on spin, per second; 0 is a vacuum."},
+		{"CollisionDetection",
+		 "How a fast part is kept from passing through things: Swept stops it there, Continuous bounces it "
+		 "within the step, Discrete does not check."},
+		{"BreakImpulse",
+		 "Push from one other part that breaks this one, in newton seconds over one step; 0 stands any."},
+		{"BreakStress",
+		 "Force from everything touching or jointed to the part that breaks it once held for "
+		 "BreakStressTime, in newtons; 0 stands any."},
+		{"BreakStressTime", "Seconds BreakStress has to last."},
 		{"Mass", "Mass in kilograms, read-only; 0 while anchored."},
 		{"AlphaCutoff", "Texture alpha below which a fragment is cut out, 0 to 1."},
 		{"AlphaMode", "How the colour texture's alpha is used: Overlay, Transparency, TintMask or Opaque."},
@@ -628,6 +677,12 @@ namespace engine::scene::part_detail {
 		{"CastShadow", "Whether the part casts shadows."},
 		{"Locked", "Stops Studio clicks from selecting the part; nothing else changes."},
 		{"CollisionGroup", "Registered collision group that decides which other groups it touches."},
+	};
+
+	constexpr ecs::PropertyDoc BREAK_GROUP_PROPERTY_DOCS[] = {
+		{"AutoBreak", "Whether a piece pushed past its break limits comes off without a script asking."},
+		{"DebrisLifetime", "Seconds a fallen piece stays in the world; 0 keeps it."},
+		{"MaximumDebris", "Fallen pieces the group may have at once; further ones are removed instead."},
 	};
 
 	// Declared on Folder, Model and BasePart, and inherited by everything below.
@@ -701,32 +756,19 @@ namespace engine::scene::part_detail {
 		{"Value", "The instance referenced, or empty."},
 	};
 
+	constexpr ecs::PropertyDoc RAY_VALUE_PROPERTY_DOCS[] = {
+		{"Value", "The ray held."},
+	};
+
 	constexpr ecs::PropertyDoc VECTOR3_VALUE_PROPERTY_DOCS[] = {
 		{"Value", "The vector held."},
 	};
 
 	constexpr ecs::PropertyDoc MESH_PART_PROPERTY_DOCS[] = {
 		{"MeshId", "Published mesh asset drawn; empty draws the default cube."},
-		{"TextureID", "Base colour texture multiplied by Color; empty uses the mesh's own."},
-		{"NormalMap", "Normal map texture; empty uses the mesh's normals."},
-		{"RoughnessMap", "Roughness texture; empty uses a constant."},
-		{"MetalnessMap", "Metalness texture; empty uses a constant."},
-		{"OcclusionMap", "Ambient occlusion texture; empty uses a constant."},
-		{"HeightMap", "Height texture used for a bounded parallax offset; empty keeps the plain UVs."},
-		{"EmissiveMap", "Texture of the light the surface gives off; empty gives off none."},
-		{"PackedPbrMap",
-		 "One texture holding several PBR channels, picked by the Packed*Channel properties."},
-		{"SpecularFactor", "Specular reflection strength, 0 to 1."},
-		{"TransmissionFactor", "How much light passes through the surface, 0 to 1."},
-		{"IndexOfRefraction", "How much light bends passing through the surface, 1 to 3."},
-		{"Thickness", "Thickness of the volume light passes through, 0 to 1000."},
 		{"MaterialTexture0", "First texture slot an authored shader declares."},
 		{"MaterialTexture1", "Second texture slot an authored shader declares."},
 		{"MaterialParameters", "Shader values set on this part, as index=value pairs joined by semicolons."},
-		{"PackedRoughnessChannel", "PackedPbrMap channel holding roughness, 0 to 3, or 255 for none."},
-		{"PackedOcclusionChannel", "PackedPbrMap channel holding occlusion, 0 to 3, or 255 for none."},
-		{"PackedHeightChannel", "PackedPbrMap channel holding height, 0 to 3, or 255 for none."},
-		{"PackedMetalnessChannel", "PackedPbrMap channel holding metalness, 0 to 3, or 255 for none."},
 		{"Lod1MeshId", "Authored mesh for LOD level 1; empty uses the automatic one."},
 		{"Lod2MeshId", "Authored mesh for LOD level 2; empty uses the automatic one."},
 		{"Lod3MeshId", "Authored mesh for LOD level 3; empty uses the automatic one."},
@@ -789,16 +831,6 @@ namespace engine::scene::part_detail {
 		 "Comma-separated tags an instance needs to appear in the image; empty draws everything."},
 	};
 
-	constexpr ecs::PropertyDoc SOUND_PROPERTY_DOCS[] = {
-		{"SoundId", "Published audio asset that plays."},
-		{"Volume", "Loudness, 1 as authored, 0 to 10."},
-		{"Pan", "Stereo placement, -1 full left to 1 full right."},
-		{"Looped", "Starts again when it ends."},
-		{"Playing", "Whether it is sounding now."},
-		{"RollOffMinDistance", "Distance in metres within which a positional sound is at full volume."},
-		{"RollOffMaxDistance", "Distance in metres at which a positional sound falls silent."},
-	};
-
 	constexpr ecs::PropertyDoc ATTACHMENT_PROPERTY_DOCS[] = {
 		{"CFrame", "Offset and rotation relative to the parent."},
 		{"Position", "Offset from the parent in metres; writing it keeps the rotation."},
@@ -807,12 +839,41 @@ namespace engine::scene::part_detail {
 	};
 
 	constexpr ecs::PropertyDoc MATERIAL_PROPERTY_DOCS[] = {
-		{"MaterialId", "Published material asset the parent draws with; empty draws the default texture."},
+		{"MaterialId", "Published material asset under this Material's own values; empty for none."},
 		{"Shader", "Shader that draws parts wearing this material; empty uses the engine's."},
 		{"Keywords", "Comma-separated shader switches to turn on."},
 		{"MaterialTexture0", "First texture slot the shader declares, over the asset's."},
 		{"MaterialTexture1", "Second texture slot the shader declares, over the asset's."},
 		{"Parameters", "Shader values over the asset's, as index=value pairs joined by semicolons."},
+		{"ColorMap",
+		 "Base colour texture multiplied by Color; empty uses the asset's, then the mesh's own textures."},
+		{"NormalMap", "Normal map texture; empty uses the asset's, then the mesh's normals."},
+		{"RoughnessMap", "Roughness texture; empty uses the asset's, then a constant."},
+		{"MetalnessMap", "Metalness texture; empty uses the asset's, then a constant."},
+		{"OcclusionMap", "Ambient occlusion texture; empty uses the asset's, then a constant."},
+		{"HeightMap",
+		 "Height texture used for a bounded parallax offset; empty uses the asset's, then the plain UVs."},
+		{"EmissiveMap",
+		 "Texture of the light the surface gives off, scaled by the part's EmissiveStrength; empty uses "
+		 "the asset's."},
+		{"PackedPbrMap",
+		 "One texture holding several PBR channels, picked by the Packed*Channel properties; empty uses "
+		 "the asset's."},
+		{"PackedRoughnessChannel",
+		 "PackedPbrMap channel holding roughness, 0 to 3; 255 uses the asset's, then none."},
+		{"PackedOcclusionChannel",
+		 "PackedPbrMap channel holding occlusion, 0 to 3; 255 uses the asset's, then none."},
+		{"PackedHeightChannel",
+		 "PackedPbrMap channel holding height, 0 to 3; 255 uses the asset's, then none."},
+		{"PackedMetalnessChannel",
+		 "PackedPbrMap channel holding metalness, 0 to 3; 255 uses the asset's, then none."},
+		{"SpecularFactor", "Specular reflection strength, 0 to 1; 1, the default, uses the asset's."},
+		{"TransmissionFactor",
+		 "How much light passes through the surface, 0 to 1; 0, the default, uses the asset's."},
+		{"IndexOfRefraction",
+		 "How much light bends passing through the surface, 1 to 3; 1.5, the default, uses the asset's."},
+		{"Thickness",
+		 "Thickness of the volume light passes through, 0 to 1000; 0, the default, uses the asset's."},
 	};
 
 	constexpr ecs::PropertyDoc LIGHT_PROPERTY_DOCS[] = {
@@ -836,7 +897,11 @@ namespace engine::scene::part_detail {
 		{"SimulationTier", "Detail level the character is simulated at: Full, Reduced, Coarse or Dormant."},
 		{"WalkSpeed", "Walking speed in metres per second."},
 		{"JumpPower", "Upward speed at take-off in metres per second."},
-		{"HipHeight", "Gap in metres between the ground and the bottom of the root part's legs."},
+		{"HipHeight",
+		 "How high the body is held, in metres: above standing on its legs for R6, from the ground to the "
+		 "bottom of the root part for a rig that states one."},
+		{"PlatformStand",
+		 "Lets the character go as a loose body that falls and tumbles; false stands it up again."},
 		{"Enabled", "Whether the controller may move the character."},
 		{"AutoRotate", "Turns the body to face where it walks."},
 		{"StepHeight", "Tallest ledge walked up without jumping, in metres."},
@@ -852,6 +917,8 @@ namespace engine::scene::part_detail {
 
 	constexpr ecs::PropertyDoc TOOL_PROPERTY_DOCS[] = {
 		{"Grip", "Where the handle sits relative to the hand's grip point."},
+		{"Enabled", "Whether the tool can be used, by a click or by a script."},
+		{"ManualActivationOnly", "Whether only Tool:Activate() uses the tool, so a click never does."},
 	};
 
 	// Declares the properties of every class `RegisterTree` registered.
@@ -978,11 +1045,8 @@ namespace engine::scene::part_detail {
 		ecs::Classes::Computed(basePart, KinematicProperty());
 
 		// The plain fields. `Color` is a rename rather than a conversion -
-		// `Visual::Tint` is what a script calls `Color`. `Surface::Material`,
-		// which is what a part *feels* like, is deliberately not bound: it is
-		// a separate fact that happens to share a word with the `Material`
-		// instance below, and a mirror-finish floor and a rubber floor may
-		// share a surface and never a material.
+		// `Visual::Tint` is what a script calls `Color`. What a part *feels*
+		// like, `Surface::Material`, is `Material` and `SurfaceName` below.
 		ecs::Classes::Property<&Visual::Tint>(basePart, "Color");
 		ecs::Classes::Property<&Visual::Visible>(basePart, "Visible");
 		ecs::Classes::Computed(
@@ -1024,6 +1088,7 @@ namespace engine::scene::part_detail {
 		// could ever have without a C++ call.
 		ecs::Classes::Computed(basePart, CollisionShapeProperty());
 		ecs::Classes::Computed(basePart, MaterialProperty());
+		ecs::Classes::Computed(basePart, SurfaceNameProperty());
 		ecs::Classes::Computed(classes.part, PartShapeProperty());
 		ecs::Classes::Computed(basePart, CollisionGeometryProperty());
 
@@ -1044,6 +1109,19 @@ namespace engine::scene::part_detail {
 		// correct as it stands.
 		ecs::Classes::Property<&RigidBody::LinearDamping>(basePart, "LinearDamping");
 		ecs::Classes::Property<&RigidBody::AngularDamping>(basePart, "AngularDamping");
+		ecs::Classes::Computed(
+			basePart,
+			EnumFieldProperty<RigidBody, &RigidBody::Detection, CollisionDetectionEnum>("CollisionDetection")
+		);
+
+		ecs::Classes::Computed(basePart, BreakLimitProperty<&BreakLimits::Impulse>("BreakImpulse"));
+		ecs::Classes::Computed(basePart, BreakLimitProperty<&BreakLimits::Stress>("BreakStress"));
+		ecs::Classes::Computed(basePart, BreakLimitProperty<&BreakLimits::StressSeconds>("BreakStressTime"));
+		ecs::Classes::Property<&BreakGroup::Automatic>(classes.breakGroupClass, "AutoBreak");
+		ecs::Classes::ClampedProperty<&BreakGroup::DebrisLifetime, 0.0f, 86400.0f>(
+			classes.breakGroupClass, "DebrisLifetime"
+		);
+		ecs::Classes::Property<&BreakGroup::MaximumDebris>(classes.breakGroupClass, "MaximumDebris");
 
 		ecs::Classes::Computed(basePart, MassProperty());
 
@@ -1071,9 +1149,8 @@ namespace engine::scene::part_detail {
 		// shared by any of them: a `Part` is one of six built-in shapes and
 		// naming a mesh on it is a property that does nothing. Offering it
 		// is worse than not having it - an author sets it, the part does not
-		// change, and nothing says the class was the wrong one. Both are
-		// declared on `MeshPart` below, under the names that class actually
-		// shows.
+		// change, and nothing says the class was the wrong one. `MeshId` is on
+		// `MeshPart` below, and the maps are a `Material`'s.
 		//
 		// **The storage is unchanged and stays on `BasePart`.**
 		// `SurfaceAppearance`'s own comment carries why: `client::
@@ -1084,13 +1161,13 @@ namespace engine::scene::part_detail {
 		// would be a join per row per frame. What moved is the *vocabulary*,
 		// which is what a properties panel and a script see.
 		//
-		// A `Part` is textured by a `Material` instance under it, which is
+		// Every part is textured by the `Material` it wears, which is
 		// what `scene/Materials.hpp` is for.
 
 		// **The alpha pair stays on `BasePart`, and the asymmetry is
 		// deliberate.** These say how the alpha of whatever is being sampled
 		// is treated, and a plain `Part` samples something the moment it has
-		// a `Material` child - a cut-out material on a `Part` needs `Clip`
+		// wears a `Material` - a cut-out material on a `Part` needs `Clip`
 		// exactly as one on a `MeshPart` does. They are not *content*, which
 		// is the line the two above fall on the far side of.
 		ecs::Classes::ClampedProperty<&SurfaceAppearance::AlphaCutoff, 0.0f, 1.0f>(basePart, "AlphaCutoff");
@@ -1101,6 +1178,7 @@ namespace engine::scene::part_detail {
 			basePart, "EmissiveStrength"
 		);
 		ecs::Classes::Computed(basePart, ResampleModeProperty());
+		ecs::Classes::Computed(basePart, MaterialInstanceProperty());
 
 		// **`Transparency` has a field to project onto now**, and it arrived
 		// with the sorted pass that makes it mean something rather than
@@ -1150,6 +1228,7 @@ namespace engine::scene::part_detail {
 		ecs::Classes::Property<&CFrameValue::Value>(cframeValue, "Value");
 		ecs::Classes::Property<&Color3Value::Value>(color3Value, "Value");
 		ecs::Classes::Property<&IntValue::Value>(intValue, "Value");
+		ecs::Classes::Property<&RayValue::Value>(ecs::Classes::Find(core::Name("RayValue")), "Value");
 		ecs::Classes::Property<&NumberValue::Value>(numberValue, "Value");
 		ecs::Classes::Property<&ObjectValue::Value>(objectValue, "Value");
 		ecs::Classes::Property<&Vector3Value::Value>(vector3Value, "Value");
@@ -1171,51 +1250,17 @@ namespace engine::scene::part_detail {
 		// **Roblox's names, and since v0.10 the only names.** These were
 		// aliases of `BasePart.Mesh` and `BasePart.ColorMap`; those are gone
 		// - see the note where they used to be declared - so a mesh
-		// reference and its sheet are named on the one class that has
-		// either. One spelling rather than two also ends the trap
+		// reference is named on the one class that has one, and its maps on
+		// the `Material` it wears. One spelling rather than two also ends the trap
 		// `studio/Assets.hpp` warned about, where an alias missing from the
 		// picker's table gave a plain text field on the name people use.
 		//
 		// They still project the components `BasePart` holds, which is a
 		// storage decision and not a vocabulary one.
 		ecs::Classes::Property<&Visual::Mesh>(meshPart, "MeshId");
-		ecs::Classes::Property<&SurfaceAppearance::ColourMap>(meshPart, "TextureID");
-		ecs::Classes::Property<&SurfaceAppearance::NormalMap>(meshPart, "NormalMap");
-		ecs::Classes::Property<&SurfaceAppearance::RoughnessMap>(meshPart, "RoughnessMap");
-		ecs::Classes::Property<&SurfaceAppearance::MetalnessMap>(meshPart, "MetalnessMap");
-		ecs::Classes::Property<&SurfaceAppearance::OcclusionMap>(meshPart, "OcclusionMap");
-		ecs::Classes::Property<&SurfaceAppearance::HeightMap>(meshPart, "HeightMap");
-		ecs::Classes::Property<&SurfaceAppearance::EmissiveMap>(meshPart, "EmissiveMap");
-		ecs::Classes::Property<&SurfaceAppearance::PackedPbrMap>(meshPart, "PackedPbrMap");
-		ecs::Classes::Computed(
-			meshPart, BoundedSurfaceFactorProperty<&SurfaceAppearance::SpecularFactor>("SpecularFactor")
-		);
-		ecs::Classes::Computed(
-			meshPart,
-			BoundedSurfaceFactorProperty<&SurfaceAppearance::TransmissionFactor>("TransmissionFactor")
-		);
-		ecs::Classes::Computed(
-			meshPart,
-			BoundedSurfaceFactorProperty<&SurfaceAppearance::IndexOfRefraction, 1, 3>("IndexOfRefraction")
-		);
-		ecs::Classes::Computed(
-			meshPart, BoundedSurfaceFactorProperty<&SurfaceAppearance::Thickness, 0, 1000>("Thickness")
-		);
 		ecs::Classes::Property<&SurfaceAppearance::MaterialTexture0>(meshPart, "MaterialTexture0");
 		ecs::Classes::Property<&SurfaceAppearance::MaterialTexture1>(meshPart, "MaterialTexture1");
 		ecs::Classes::Computed(meshPart, MaterialParametersProperty());
-		ecs::Classes::Computed(
-			meshPart, PackedPbrChannelProperty<&SurfaceAppearance::RoughnessChannel>("PackedRoughnessChannel")
-		);
-		ecs::Classes::Computed(
-			meshPart, PackedPbrChannelProperty<&SurfaceAppearance::OcclusionChannel>("PackedOcclusionChannel")
-		);
-		ecs::Classes::Computed(
-			meshPart, PackedPbrChannelProperty<&SurfaceAppearance::HeightChannel>("PackedHeightChannel")
-		);
-		ecs::Classes::Computed(
-			meshPart, PackedPbrChannelProperty<&SurfaceAppearance::MetalnessChannel>("PackedMetalnessChannel")
-		);
 		ecs::Classes::Computed(meshPart, LodMeshProperty<LODCustom, 1>("Lod1MeshId"));
 		ecs::Classes::Computed(meshPart, LodMeshProperty<LODCustom, 2>("Lod2MeshId"));
 		ecs::Classes::Computed(meshPart, LodMeshProperty<LODCustom, 3>("Lod3MeshId"));
@@ -1337,28 +1382,7 @@ namespace engine::scene::part_detail {
 		ecs::Classes::Computed(surfaceCameraClass, SurfaceEffectProperty());
 		ecs::Classes::Computed(surfaceCameraClass, TagFilterProperty());
 
-		// The sound's seven. All plain fields, which is unusual enough here
-		// to be worth saying: nothing about a sound is a doubled
-		// half-extent or a quaternion in degrees, so there is no conversion
-		// to write and no place for one to be wrong in one direction.
-		//
-		// `SoundId` names a published asset the way `MeshId` does -
-		// extension included, exactly as the manifest carries it, because
-		// the lookup is a string compare and the one place the two could
-		// diverge is a spelling.
-		ecs::Classes::Property<&Sound::SoundId>(soundClass, "SoundId");
-
-		// **Clamped at 10 rather than at 1**, which is Roblox's ceiling and
-		// is also the honest one: the graph works in floats precisely so a
-		// value over full scale passes through harmlessly and is clamped
-		// once at the device. Refusing at 1 would make a sound authored
-		// quiet unable to be brought up.
-		ecs::Classes::ClampedProperty<&Sound::Volume, 0.0f, 10.0f>(soundClass, "Volume");
-		ecs::Classes::ClampedProperty<&Sound::Pan, -1.0f, 1.0f>(soundClass, "Pan");
-		ecs::Classes::Property<&Sound::Looped>(soundClass, "Looped");
-		ecs::Classes::Property<&Sound::Playing>(soundClass, "Playing");
-		ecs::Classes::Property<&Sound::RollOffMinDistance>(soundClass, "RollOffMinDistance");
-		ecs::Classes::Property<&Sound::RollOffMaxDistance>(soundClass, "RollOffMaxDistance");
+		RegisterSoundProperties(soundClass, ecs::Classes::Find(core::Name("SoundGroup")));
 
 		// The attachment's four. `CFrame` is the authored local offset and
 		// carries the same name a `PVInstance`'s does - which is correct
@@ -1372,7 +1396,7 @@ namespace engine::scene::part_detail {
 
 		// The material's one. **`MaterialId` rather than `Material`**, which
 		// is this tree's spelling for "a name that is an asset" - `MeshId`,
-		// `SoundId`, `TextureID` - and is what puts the studio's content
+		// `SoundId` - and is what puts the studio's content
 		// picker on it rather than a bare text field, through
 		// `studio::ContentKindOfProperty`. Calling it `Material` on a class
 		// called `Material` would also read as a self-reference at every call
@@ -1390,6 +1414,42 @@ namespace engine::scene::part_detail {
 		ecs::Classes::Property<&MaterialRef::MaterialTexture0>(materialClass, "MaterialTexture0");
 		ecs::Classes::Property<&MaterialRef::MaterialTexture1>(materialClass, "MaterialTexture1");
 		ecs::Classes::Computed(materialClass, MaterialRefParametersProperty());
+
+		// The maps, channels and factors every part wearing it is drawn with.
+		ecs::Classes::Property<&MaterialRef::ColourMap>(materialClass, "ColorMap");
+		ecs::Classes::Property<&MaterialRef::NormalMap>(materialClass, "NormalMap");
+		ecs::Classes::Property<&MaterialRef::RoughnessMap>(materialClass, "RoughnessMap");
+		ecs::Classes::Property<&MaterialRef::MetalnessMap>(materialClass, "MetalnessMap");
+		ecs::Classes::Property<&MaterialRef::OcclusionMap>(materialClass, "OcclusionMap");
+		ecs::Classes::Property<&MaterialRef::HeightMap>(materialClass, "HeightMap");
+		ecs::Classes::Property<&MaterialRef::EmissiveMap>(materialClass, "EmissiveMap");
+		ecs::Classes::Property<&MaterialRef::PackedPbrMap>(materialClass, "PackedPbrMap");
+		ecs::Classes::Computed(
+			materialClass, PackedPbrChannelProperty<&MaterialRef::RoughnessChannel>("PackedRoughnessChannel")
+		);
+		ecs::Classes::Computed(
+			materialClass, PackedPbrChannelProperty<&MaterialRef::OcclusionChannel>("PackedOcclusionChannel")
+		);
+		ecs::Classes::Computed(
+			materialClass, PackedPbrChannelProperty<&MaterialRef::HeightChannel>("PackedHeightChannel")
+		);
+		ecs::Classes::Computed(
+			materialClass, PackedPbrChannelProperty<&MaterialRef::MetalnessChannel>("PackedMetalnessChannel")
+		);
+		ecs::Classes::Computed(
+			materialClass, BoundedSurfaceFactorProperty<&MaterialRef::SpecularFactor>("SpecularFactor")
+		);
+		ecs::Classes::Computed(
+			materialClass,
+			BoundedSurfaceFactorProperty<&MaterialRef::TransmissionFactor>("TransmissionFactor")
+		);
+		ecs::Classes::Computed(
+			materialClass,
+			BoundedSurfaceFactorProperty<&MaterialRef::IndexOfRefraction, 1, 3>("IndexOfRefraction")
+		);
+		ecs::Classes::Computed(
+			materialClass, BoundedSurfaceFactorProperty<&MaterialRef::Thickness, 0, 1000>("Thickness")
+		);
 
 		// The light's shared properties. Type-specific controls are declared on
 		// the two classes that consume them, so a point light never offers an
@@ -1424,7 +1484,8 @@ namespace engine::scene::part_detail {
 		ecs::Classes::Computed(humanoidClass, SimulationTierProperty());
 		ecs::Classes::ClampedProperty<&Humanoid::WalkSpeed, 0.0f, 1000.0f>(humanoidClass, "WalkSpeed");
 		ecs::Classes::ClampedProperty<&Humanoid::JumpSpeed, 0.0f, 1000.0f>(humanoidClass, "JumpPower");
-		ecs::Classes::ClampedProperty<&Humanoid::HipHeight, 0.0f, 100.0f>(humanoidClass, "HipHeight");
+		ecs::Classes::Computed(humanoidClass, HipHeightProperty());
+		ecs::Classes::Computed(humanoidClass, PlatformStandProperty());
 		ecs::Classes::Property<&Humanoid::Enabled>(humanoidClass, "Enabled");
 		ecs::Classes::Property<&Humanoid::AutoRotate>(humanoidClass, "AutoRotate");
 
@@ -1458,13 +1519,15 @@ namespace engine::scene::part_detail {
 		// mid-air, which is the exploit this flag exists to gate.
 		ecs::Classes::Computed(humanoidClass, GroundedProperty());
 
-		// The tool's one. **`Grip` and not `GripPos`/`GripForward`/the rest
+		// The tool's hold. **`Grip` and not `GripPos`/`GripForward`/the rest
 		// of Roblox's six**, because those are the same `CFrame` taken apart
 		// into a position and three basis vectors - six properties writing
 		// one field, five of which are a rotation somebody has to keep
 		// orthogonal by hand. A `CFrame` is a declared property type here and
 		// `Attachment.CFrame` already crosses as one.
 		ecs::Classes::Property<&Tool::Grip>(toolClass, "Grip");
+		ecs::Classes::Property<&Tool::Enabled>(toolClass, "Enabled");
+		ecs::Classes::Property<&Tool::ManualActivationOnly>(toolClass, "ManualActivationOnly");
 
 		ecs::Classes::Document(pvInstance, PV_INSTANCE_PROPERTY_DOCS);
 		ecs::Classes::Document(gpuParticleFieldClass, GPU_PARTICLE_FIELD_PROPERTY_DOCS);
@@ -1473,6 +1536,7 @@ namespace engine::scene::part_detail {
 			ecs::Classes::Document(owner, INHERITED_LOD_PROPERTY_DOCS);
 		}
 		ecs::Classes::Document(classes.part, PART_PROPERTY_DOCS);
+		ecs::Classes::Document(classes.breakGroupClass, BREAK_GROUP_PROPERTY_DOCS);
 		ecs::Classes::Document(vectorField2D, VECTOR_FIELD_2D_PROPERTY_DOCS);
 		ecs::Classes::Document(vectorField3D, VECTOR_FIELD_3D_PROPERTY_DOCS);
 		ecs::Classes::Document(stringValue, STRING_VALUE_PROPERTY_DOCS);
@@ -1484,11 +1548,11 @@ namespace engine::scene::part_detail {
 		ecs::Classes::Document(numberValue, NUMBER_VALUE_PROPERTY_DOCS);
 		ecs::Classes::Document(objectValue, OBJECT_VALUE_PROPERTY_DOCS);
 		ecs::Classes::Document(vector3Value, VECTOR3_VALUE_PROPERTY_DOCS);
+		ecs::Classes::Document(ecs::Classes::Find(core::Name("RayValue")), RAY_VALUE_PROPERTY_DOCS);
 		ecs::Classes::Document(meshPart, MESH_PART_PROPERTY_DOCS);
 		ecs::Classes::Document(spawnLocation, SPAWN_LOCATION_PROPERTY_DOCS);
 		ecs::Classes::Document(cameraClass, CAMERA_PROPERTY_DOCS);
 		ecs::Classes::Document(surfaceCameraClass, SURFACE_CAMERA_PROPERTY_DOCS);
-		ecs::Classes::Document(soundClass, SOUND_PROPERTY_DOCS);
 		ecs::Classes::Document(attachmentClass, ATTACHMENT_PROPERTY_DOCS);
 		ecs::Classes::Document(materialClass, MATERIAL_PROPERTY_DOCS);
 		ecs::Classes::Document(lightClass, LIGHT_PROPERTY_DOCS);

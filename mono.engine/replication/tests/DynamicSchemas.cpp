@@ -40,6 +40,16 @@ namespace {
 	struct BulkValue {
 		std::string Text;
 	};
+	// What a client's own systems add to an entity it received.
+	struct LocalOne {
+		int Value = 0;
+	};
+	struct LocalTwo {
+		int Value = 0;
+	};
+	struct LocalThree {
+		int Value = 0;
+	};
 	struct Link {
 		ecs::Store Server{"dynamic-authority"};
 		ecs::Store Client{"dynamic-replica"};
@@ -756,7 +766,9 @@ TEST_CASE(
 	// The child's row needs a blob, and the delta carrying its parent's links
 	// is lost; no delta goes out while the blob is owed, so the blob has to
 	// carry that parent itself.
-	Link link;
+	replication::AuthoritySettings settings;
+	settings.BytesPerTick = 2048;
+	Link link(settings);
 	ecs::Components::Register<BulkValue>(
 		"replication_dynamic.BulkValue",
 		[](core::ByteWriter &writer, const void *values, size_t count) {
@@ -771,13 +783,13 @@ TEST_CASE(
 		},
 		16384
 	);
-	link.Authority.Replicate(
-		core::Name("replication_dynamic.BulkValue"), replication::ChangeDetection::Observed
-	);
 	const auto folder =
 		ecs::Classes::Register("ReplicationOversizeParentFolder", ecs::Classes::RegisterInstanceRoot(), {});
 	for (const auto &component : replication::DefaultReplicatedComponents())
 		link.Authority.Replicate(core::Name(component.Name), component.Detection, component.Resource);
+	link.Authority.Replicate(
+		core::Name("replication_dynamic.BulkValue"), replication::ChangeDetection::Observed
+	);
 	const auto root = link.Server.CreateInstance(folder, "root");
 	link.Server.Set(root, Anchor{1});
 	link.Steps();
@@ -802,6 +814,38 @@ TEST_CASE(
 	CHECK(link.Client.ParentOf(child) == parent);
 	CHECK(link.Client.ParentOf(parent) == root);
 	CHECK_FALSE(link.Authority.StatusOf(link.Peer).Streaming);
+
+	// A blob for one instance may land while the budget still owes another some of
+	// its rows. A row this client added itself is not one of those: an instance is
+	// never in the tree without its value.
+	ecs::Components::Register<LocalOne>("replication_dynamic.LocalOne");
+	ecs::Components::Register<LocalTwo>("replication_dynamic.LocalTwo");
+	ecs::Components::Register<LocalThree>("replication_dynamic.LocalThree");
+	std::vector<ecs::Entity> made;
+	size_t shown = 0;
+	for (int step = 0; step < 2000 && (made.size() < 40 || shown < made.size()); step++) {
+		if (made.size() < 40) {
+			for (int index = 0; index < 5; index++) {
+				const auto late = link.Server.CreateInstance(folder, "late");
+				link.Server.Set(late, Anchor{4});
+				REQUIRE(link.Server.SetParent(late, root));
+				link.Server.Set(late, BulkValue{std::string(index == 0 ? 8192 : 600, 'c')});
+				made.push_back(late);
+			}
+		}
+		link.Step();
+		shown = 0;
+		for (const auto late : made) {
+			if (!link.Client.Alive(late)) continue;
+			link.Client.Set(late, LocalOne{});
+			link.Client.Set(late, LocalTwo{});
+			link.Client.Set(late, LocalThree{});
+			if (link.Client.ParentOf(late) == ecs::NULL_ENTITY) continue;
+			shown++;
+			CHECK(link.Client.Has<BulkValue>(late));
+		}
+	}
+	CHECK(shown == made.size());
 }
 
 TEST_CASE(

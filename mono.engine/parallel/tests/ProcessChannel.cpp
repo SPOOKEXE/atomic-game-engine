@@ -27,6 +27,7 @@
 TEST_SUITE_ID("engine.parallel.processchannel")
 
 using engine::parallel::AdoptInheritedChannel;
+using engine::parallel::AdoptSocketChannel;
 using engine::parallel::Channel;
 using engine::parallel::ChannelSettings;
 using engine::parallel::ChannelStatus;
@@ -251,4 +252,69 @@ TEST_CASE("a process with no inherited channel says so", "[parallel]") {
 	// down whatever handle it happened to have open.
 	REQUIRE_FALSE(HasInheritedChannel());
 	REQUIRE(AdoptInheritedChannel() == nullptr);
+}
+
+TEST_CASE("an adopted socket carries frames, and holds a stranger to small ones", "[parallel]") {
+	REQUIRE(AdoptSocketChannel(-1) == nullptr);
+
+	// The end a child would be given, adopted here as a dialled or accepted
+	// socket would be.
+	ProcessChannel pair = MakeProcessChannel();
+	REQUIRE(pair.Valid());
+	std::unique_ptr<Channel> adopted = AdoptSocketChannel(pair.Remote.Release());
+	REQUIRE(adopted != nullptr);
+
+	std::vector<std::byte> frame;
+	REQUIRE(pair.Local->Send(Bytes("out")) == ChannelStatus::Ok);
+	REQUIRE(Await(*adopted, frame) == ChannelStatus::Ok);
+	REQUIRE(Text(frame) == "out");
+	REQUIRE(adopted->Send(Bytes("back")) == ChannelStatus::Ok);
+	REQUIRE(Await(*pair.Local, frame) == ChannelStatus::Ok);
+	REQUIRE(Text(frame) == "back");
+
+	// Waiting ends with the frame and not with the time, and a frame that is here
+	// already is not waited for.
+	const auto began = std::chrono::steady_clock::now();
+	std::thread later([&] {
+		std::this_thread::sleep_for(std::chrono::milliseconds(20));
+		REQUIRE(pair.Local->Send(Bytes("late")) == ChannelStatus::Ok);
+	});
+	while (adopted->Pending() == 0 && std::chrono::steady_clock::now() - began < std::chrono::seconds(50))
+		adopted->Wait(std::chrono::seconds(60));
+	later.join();
+	adopted->Wait(std::chrono::seconds(60));
+	REQUIRE(adopted->Receive(frame) == ChannelStatus::Ok);
+	REQUIRE(Text(frame) == "late");
+	CHECK(std::chrono::steady_clock::now() - began < std::chrono::seconds(50));
+
+	// A large frame queued behind a small one is judged by the limits in force
+	// when its turn comes, so widening in between accepts it.
+	ChannelSettings small;
+	small.MaximumFrame = 64;
+	small.Capacity = 4096;
+	adopted->LimitInbound(small);
+	const std::vector<std::byte> large(1024u * 1024u, std::byte{0x5A});
+	REQUIRE(pair.Local->Send(Bytes("first")) == ChannelStatus::Ok);
+	REQUIRE(pair.Local->Send(large) == ChannelStatus::Ok);
+	REQUIRE(Await(*adopted, frame) == ChannelStatus::Ok);
+	REQUIRE(Text(frame) == "first");
+	adopted->LimitInbound({});
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+	ChannelStatus status = ChannelStatus::Empty;
+	while (status == ChannelStatus::Empty && std::chrono::steady_clock::now() < deadline) {
+		// The sender holds what the socket would not take until it is pumped.
+		REQUIRE(pair.Local->Open());
+		status = adopted->Receive(frame);
+	}
+	REQUIRE(status == ChannelStatus::Ok);
+	REQUIRE(frame == large);
+
+	// The same frame against the small limits ends the peer.
+	adopted->LimitInbound(small);
+	REQUIRE(pair.Local->Send(large) == ChannelStatus::Ok);
+	REQUIRE(Await(*adopted, frame) == ChannelStatus::Closed);
+	REQUIRE_FALSE(adopted->Open());
+	REQUIRE(frame == large);
+	// Nothing to wait for any more.
+	adopted->Wait(std::chrono::seconds(60));
 }

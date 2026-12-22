@@ -44,6 +44,7 @@
 // @tier L9 · shared
 
 #include <engine/core/Name.hpp>
+#include <engine/graph/Precision.hpp>
 #include <engine/graph/RenderGraph.hpp>
 #include <engine/graph/Schedule.hpp>
 #include <engine/graphcore/Schema.hpp>
@@ -114,6 +115,19 @@ namespace engine::graph {
 		// Output consumed inside this node, such as a chain intermediate or depth attachment.
 		// Its allocation stays visible even when no later node reads it.
 		bool InternalUse = false;
+
+		// What an output's pixels hold, which is what decides the precisions an
+		// author may pick for it. See `CheckPrecision`. Inputs leave these alone.
+		//@{
+		// What the fourth channel carries.
+		AlphaUse Alpha = AlphaUse::Unused;
+		// The values the pass writes.
+		ValueRange Range = ValueRange::Unit;
+		// The format is part of what the node is: a storage image whose shader
+		// declares it, a plane read back as exact bytes, or a node with a format
+		// setting of its own. Only the port's own precision is legal.
+		bool FixedFormat = false;
+		//@}
 	};
 
 	// Where a kind belongs in the add menu.
@@ -287,6 +301,10 @@ namespace engine::graph {
 		bool FlexibleScope = false;
 
 		// Typed authored settings, in editor order.
+		//
+		// `Register` appends the precision settings: `precision` when any output
+		// has a width to choose, and `precision.<port>` for each when more than one
+		// does. Their options are `auto` and the words `LegalPrecisions` returns.
 		std::vector<ParameterSpec> Params;
 
 		// Device features required by this kind.
@@ -444,6 +462,16 @@ namespace engine::graph {
 		// Forgets everything. For tests, which need a table they control.
 		static void Reset();
 	};
+
+	// The declaration of a kind: the registered one, or the built-in one when
+	// nothing registered that name.
+	//
+	// What a document needs to resolve a port before any host has called
+	// `RegisterRenderNodeKinds`. It never changes the catalogue.
+	//
+	// @param kind Which.
+	// @return The spec, or null for a kind nobody declares. Valid until the next `Register`.
+	const NodeKindSpec *FindNodeKind(core::Name kind);
 
 	// Registers or replaces one render node kind.
 	//

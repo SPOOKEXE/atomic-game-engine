@@ -29,6 +29,18 @@
       },
       "hooks": [
         {
+          "id": "client.render-observation",
+          "limits": {
+            "records": 2048
+          },
+          "revision": "v1",
+          "state": "active",
+          "tools": [
+            "render_observation_hooks",
+            "render_observation_records"
+          ]
+        },
+        {
           "id": "builtin.universe",
           "limits": {},
           "revision": "v1",
@@ -155,7 +167,8 @@
             "emulate_click",
             "emulate_mouse_wheel",
             "emulate_key",
-            "emulate_text"
+            "emulate_text",
+            "emulate_touch"
           ]
         }
       ],
@@ -224,6 +237,40 @@
       "operations": [
         {
           "input_schema": {
+            "additionalProperties": false,
+            "type": "object"
+          },
+          "name": "render_observation_hooks"
+        },
+        {
+          "input_schema": {
+            "additionalProperties": false,
+            "properties": {
+              "after": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "hook": {
+                "type": "string"
+              },
+              "limit": {
+                "maximum": 2048,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "subscribe": {
+                "type": "boolean"
+              },
+              "world": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "name": "render_observation_records"
+        },
+        {
+          "input_schema": {
             "type": "object"
           },
           "name": "engine_components"
@@ -272,11 +319,24 @@
               "world": {
                 "description": "Which scene, by name.",
                 "type": "string"
+              },
+              "ids": {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                },
+                "minItems": 1,
+                "maxItems": 256,
+                "description": "Entity ids, in place of `id`."
+              },
+              "properties": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Names of the properties to read. One a class lacks is left out."
               }
             },
-            "required": [
-              "id"
-            ],
             "type": "object"
           },
           "name": "instance_get"
@@ -965,6 +1025,38 @@
             "type": "object"
           },
           "name": "emulate_text"
+        },
+        {
+          "input_schema": {
+            "properties": {
+              "finger": {
+                "maximum": 9,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "phase": {
+                "enum": [
+                  "tap",
+                  "down",
+                  "move",
+                  "up"
+                ],
+                "type": "string"
+              },
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "type": "object"
+          },
+          "name": "emulate_touch"
         }
       ],
       "requested_channels": [
@@ -1098,6 +1190,12 @@
         "mimeType": "text/markdown",
         "name": "AGENTS.md (client)",
         "uri": "atomic://agents/client"
+      },
+      "atomic://agents/complexsims": {
+        "description": "The invariants specific to complexsims. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (complexsims)",
+        "uri": "atomic://agents/complexsims"
       },
       "atomic://agents/discord": {
         "description": "The invariants specific to discord. AGENTS.md rule: read this before changing anything in it.",
@@ -1243,6 +1341,12 @@
         "name": "AGENTS.md (engine/net)",
         "uri": "atomic://agents/engine/net"
       },
+      "atomic://agents/engine/orchestration": {
+        "description": "The invariants specific to engine/orchestration. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/orchestration)",
+        "uri": "atomic://agents/engine/orchestration"
+      },
       "atomic://agents/engine/parallel": {
         "description": "The invariants specific to engine/parallel. AGENTS.md rule: read this before changing anything in it.",
         "mimeType": "text/markdown",
@@ -1326,6 +1430,12 @@
         "mimeType": "text/markdown",
         "name": "AGENTS.md (engine/ui)",
         "uri": "atomic://agents/engine/ui"
+      },
+      "atomic://agents/engine/videocodec": {
+        "description": "The invariants specific to engine/videocodec. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/videocodec)",
+        "uri": "atomic://agents/engine/videocodec"
       },
       "atomic://agents/engine/weather": {
         "description": "The invariants specific to engine/weather. AGENTS.md rule: read this before changing anything in it.",
@@ -1731,6 +1841,39 @@
         },
         "name": "emulate_text"
       },
+      "emulate_touch": {
+        "description": "Puts one finger down, moves it, lifts it, or taps it through this program's input boundary. Coordinates are the game screen's: the client window, or the played viewport's emulated device in Studio. Omit phase for one complete tap.",
+        "inputSchema": {
+          "properties": {
+            "finger": {
+              "maximum": 9,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "phase": {
+              "enum": [
+                "tap",
+                "down",
+                "move",
+                "up"
+              ],
+              "type": "string"
+            },
+            "x": {
+              "type": "number"
+            },
+            "y": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "x",
+            "y"
+          ],
+          "type": "object"
+        },
+        "name": "emulate_touch"
+      },
       "engine_components": {
         "description": "Every component type this engine registers, with its size, whether it is a tag, whether a save file can carry it and whether replication has a compact form for it. A component is the storage under the class tree: an instance is an entity and a class is a set of these. Use component_list instead for the components a game declared for itself, and instance_get to read one off a particular instance.",
         "inputSchema": {
@@ -1847,7 +1990,7 @@
         "name": "get_camera_rendering_data"
       },
       "instance_get": {
-        "description": "Every property of one instance, by the id world_tree reported.",
+        "description": "Every property of one instance, by the id world_tree reported. Give `properties` to read only those. Give `ids` instead of `id` to read up to 256 instances at once: `instances` then has one answer for each, in order, with null for an id that is gone.",
         "inputSchema": {
           "properties": {
             "id": {
@@ -1861,11 +2004,24 @@
             "world": {
               "description": "Which scene, by name.",
               "type": "string"
+            },
+            "ids": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              },
+              "minItems": 1,
+              "maxItems": 256,
+              "description": "Entity ids, in place of `id`."
+            },
+            "properties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Names of the properties to read. One a class lacks is left out."
             }
           },
-          "required": [
-            "id"
-          ],
           "type": "object"
         },
         "name": "instance_get"
@@ -2030,6 +2186,42 @@
         },
         "name": "profile_frame"
       },
+      "render_observation_hooks": {
+        "description": "Lists the stable render pipeline hook names and the counters each one's records carry.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "type": "object"
+        },
+        "name": "render_observation_hooks"
+      },
+      "render_observation_records": {
+        "description": "Returns completed frame, view, node, pass and stage records of this program's renderer, oldest first. The renderer records only while somebody reads it: the first call turns recording on and returns `was_recording: false`, and later calls return what frames since then produced. Pass `next_after` back as `after` to continue, and `subscribe: false` to turn recording off; disconnecting does the same. Unavailable fields are null. Device times arrive later than the frame they time, as `render.pass-gpu` records, and only while full profiling is on.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "after": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "hook": {
+              "type": "string"
+            },
+            "limit": {
+              "maximum": 2048,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "subscribe": {
+              "type": "boolean"
+            },
+            "world": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "name": "render_observation_records"
+      },
       "run_palette_command": {
         "description": "Runs one Studio command-palette entry by the stable id returned by list_command_palette. The same live availability poll used by menus and the palette can refuse it.",
         "inputSchema": {
@@ -2068,7 +2260,7 @@
         "name": "screenshot"
       },
       "script_check": {
-        "description": "Type-checks Luau against the engine's generated declarations, without running any of it. Give `source` for a draft or `path` for a file in the repository. Every diagnostic the editor's language server would show comes back here, because both go through the same declaration file. Nothing is evaluated: this surface will not run a script, because a tool runs inside the program's frame and there is nothing here that could interrupt a loop.",
+        "description": "Type-checks Luau against the engine's generated declarations, without running any of it. Give `source` for a draft or `path` for a file in the repository. Every diagnostic the editor's language server would show comes back here, because both go through the same declaration file. Nothing is evaluated: this tool will not run the script, because a tool runs inside the program's frame and there is nothing here that could interrupt a loop.",
         "inputSchema": {
           "properties": {
             "path": {
@@ -2276,6 +2468,18 @@
       },
       "hooks": [
         {
+          "id": "client.render-observation",
+          "limits": {
+            "records": 2048
+          },
+          "revision": "v1",
+          "state": "active",
+          "tools": [
+            "render_observation_hooks",
+            "render_observation_records"
+          ]
+        },
+        {
           "id": "builtin.architecture",
           "limits": {},
           "revision": "v1",
@@ -2473,6 +2677,40 @@
         "supported": false
       },
       "operations": [
+        {
+          "input_schema": {
+            "additionalProperties": false,
+            "type": "object"
+          },
+          "name": "render_observation_hooks"
+        },
+        {
+          "input_schema": {
+            "additionalProperties": false,
+            "properties": {
+              "after": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "hook": {
+                "type": "string"
+              },
+              "limit": {
+                "maximum": 2048,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "subscribe": {
+                "type": "boolean"
+              },
+              "world": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "name": "render_observation_records"
+        },
         {
           "input_schema": {
             "type": "object"
@@ -4296,6 +4534,9 @@
                 "maxLength": 128,
                 "minLength": 1,
                 "type": "string"
+              },
+              "subscribe": {
+                "type": "boolean"
               }
             },
             "required": [
@@ -4503,6 +4744,12 @@
         "name": "AGENTS.md (client)",
         "uri": "atomic://agents/client"
       },
+      "atomic://agents/complexsims": {
+        "description": "The invariants specific to complexsims. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (complexsims)",
+        "uri": "atomic://agents/complexsims"
+      },
       "atomic://agents/discord": {
         "description": "The invariants specific to discord. AGENTS.md rule: read this before changing anything in it.",
         "mimeType": "text/markdown",
@@ -4647,6 +4894,12 @@
         "name": "AGENTS.md (engine/net)",
         "uri": "atomic://agents/engine/net"
       },
+      "atomic://agents/engine/orchestration": {
+        "description": "The invariants specific to engine/orchestration. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/orchestration)",
+        "uri": "atomic://agents/engine/orchestration"
+      },
       "atomic://agents/engine/parallel": {
         "description": "The invariants specific to engine/parallel. AGENTS.md rule: read this before changing anything in it.",
         "mimeType": "text/markdown",
@@ -4730,6 +4983,12 @@
         "mimeType": "text/markdown",
         "name": "AGENTS.md (engine/ui)",
         "uri": "atomic://agents/engine/ui"
+      },
+      "atomic://agents/engine/videocodec": {
+        "description": "The invariants specific to engine/videocodec. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/videocodec)",
+        "uri": "atomic://agents/engine/videocodec"
       },
       "atomic://agents/engine/weather": {
         "description": "The invariants specific to engine/weather. AGENTS.md rule: read this before changing anything in it.",
@@ -6185,7 +6444,7 @@
         "name": "pause"
       },
       "physics_observation_hooks": {
-        "description": "Lists the stable fixed-step physics observation hook names and the completed-record capacity.",
+        "description": "Lists the stable physics stage hook names, the fields each one's records carry, and how many completed records a world keeps.",
         "inputSchema": {
           "additionalProperties": false,
           "type": "object"
@@ -6193,7 +6452,7 @@
         "name": "physics_observation_hooks"
       },
       "physics_observation_records": {
-        "description": "Returns up to 96 completed fixed-step physics records for one factory-owned world. The hook name declares post-integration, pre-solve, or completed-solver state. Values retain exact tick, physics step, step seconds and availability; unavailable fields are null. The read cannot change physics state.",
+        "description": "Returns the newest completed physics stage records for one factory-owned world, for Workspace (root 0) and every ViewportFrame with physics. A world records only while somebody reads it: the first call turns recording on and returns `was_recording: false`, and later calls return what steps since then produced. Pass `subscribe: false` to turn it off; disconnecting does the same. Unavailable fields are null. The read cannot change physics state.",
         "inputSchema": {
           "additionalProperties": false,
           "properties": {
@@ -6213,6 +6472,9 @@
               "maxLength": 128,
               "minLength": 1,
               "type": "string"
+            },
+            "subscribe": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -6349,6 +6611,42 @@
           "type": "object"
         },
         "name": "release_scene_snapshot"
+      },
+      "render_observation_hooks": {
+        "description": "Lists the stable render pipeline hook names and the counters each one's records carry.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "type": "object"
+        },
+        "name": "render_observation_hooks"
+      },
+      "render_observation_records": {
+        "description": "Returns completed frame, view, node, pass and stage records of this program's renderer, oldest first. The renderer records only while somebody reads it: the first call turns recording on and returns `was_recording: false`, and later calls return what frames since then produced. Pass `next_after` back as `after` to continue, and `subscribe: false` to turn recording off; disconnecting does the same. Unavailable fields are null. Device times arrive later than the frame they time, as `render.pass-gpu` records, and only while full profiling is on.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "after": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "hook": {
+              "type": "string"
+            },
+            "limit": {
+              "maximum": 2048,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "subscribe": {
+              "type": "boolean"
+            },
+            "world": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "name": "render_observation_records"
       },
       "restore": {
         "description": "Restores a compatible checkpoint through a scratch universe and starts a fresh epoch.",
@@ -6514,7 +6812,7 @@
         "name": "run_script_package"
       },
       "script_check": {
-        "description": "Type-checks Luau against the engine's generated declarations, without running any of it. Give `source` for a draft or `path` for a file in the repository. Every diagnostic the editor's language server would show comes back here, because both go through the same declaration file. Nothing is evaluated: this surface will not run a script, because a tool runs inside the program's frame and there is nothing here that could interrupt a loop.",
+        "description": "Type-checks Luau against the engine's generated declarations, without running any of it. Give `source` for a draft or `path` for a file in the repository. Every diagnostic the editor's language server would show comes back here, because both go through the same declaration file. Nothing is evaluated: this tool will not run the script, because a tool runs inside the program's frame and there is nothing here that could interrupt a loop.",
         "inputSchema": {
           "properties": {
             "path": {

@@ -1,9 +1,8 @@
 // Data capture: noise, R8 provenance, source depth and normal planes,
 // snapshot binding and mesh UV interpolation.
 #include "ResourceImageFixture.hpp"
-
-#include <engine/render/capture/DataCaptureQueue.hpp>
-#include <engine/render/resources/ResourceImageQueue.hpp>
+#include "capture/DataCaptureQueue.hpp"
+#include "resources/ResourceImageQueue.hpp"
 
 TEST_SUITE_ID("engine.render.resourceimagedatacapture")
 
@@ -188,7 +187,7 @@ TEST_CASE(
 	{
 		graph::RenderGraph pipeline;
 		core::Name offender;
-		auto document = graph::DefaultPbrDataCaptureDocument();
+		auto document = graph::FlatDocument(graph::DefaultPbrDataCaptureDocument());
 		for (const char *resource : {"lighting-baseline", "directional-response"}) {
 			document.Record(
 				{.Kind = graph::EditKind::AddNode,
@@ -201,11 +200,7 @@ TEST_CASE(
 			);
 		}
 		REQUIRE(graph::Build(document, pipeline, offender) == graph::PipelineDocumentStatus::Ok);
-		const auto counter = [](std::string_view name) {
-			for (const auto &entry : core::Metrics::Snapshot().Counters)
-				if (entry.Name == core::Name(name)) return entry.Value;
-			return 0.;
-		};
+		render::RenderCounterReader work(renderer);
 		const core::Name pipelineName("default-data-capture");
 		const core::Name captureNode("data-capture");
 		REQUIRE(renderer.SetPipeline(pipelineName, pipeline));
@@ -237,12 +232,12 @@ TEST_CASE(
 		};
 		REQUIRE(render::RequestResourceImage(renderer, baselineRequest));
 		REQUIRE(render::RequestResourceImage(renderer, directionalRequest));
-		const auto depthClearsBefore = counter("render.empty_depth.clears");
-		const auto lightingClearsBefore = counter("render.empty_lighting.clears");
+		const auto depthClearsBefore = work[render::RenderCounter::EmptyDepthClears];
+		const auto lightingClearsBefore = work[render::RenderCounter::EmptyLightingClears];
 		const auto emptyFrame = renderer.Render(std::span(&view, 1), overlay, nullptr, false);
 		REQUIRE(emptyFrame.Ran(captureNode));
-		CHECK(counter("render.empty_depth.clears") - depthClearsBefore == 1);
-		CHECK(counter("render.empty_lighting.clears") - lightingClearsBefore == 1);
+		CHECK(work[render::RenderCounter::EmptyDepthClears] - depthClearsBefore == 1);
+		CHECK(work[render::RenderCounter::EmptyLightingClears] - lightingClearsBefore == 1);
 		const auto backgrounds = AwaitImageGroup(renderer, std::array<uint64_t, 2>{9, 10});
 		for (size_t index = 0; index < backgrounds.size(); ++index) {
 			const auto &background = backgrounds[index];
@@ -363,13 +358,13 @@ TEST_CASE(
 		REQUIRE(render::RequestResourceImage(renderer, geometryAmbient));
 		const render::ResourceImageRequest geometryDepth{11, pipelineName, captureNode, 0};
 		REQUIRE(render::RequestResourceImage(renderer, geometryDepth));
-		const auto depthClears = counter("render.empty_depth.clears");
-		const auto lightingClears = counter("render.empty_lighting.clears");
+		const auto depthClears = work[render::RenderCounter::EmptyDepthClears];
+		const auto lightingClears = work[render::RenderCounter::EmptyLightingClears];
 		const auto geometryFrame = renderer.Render(std::span(&view, 1), overlay, nullptr, false);
 		REQUIRE(geometryFrame.Ran(geometryAmbient.Node));
 		CHECK(geometryFrame.DrawCalls >= emptyFrame.DrawCalls + 4);
-		CHECK(counter("render.empty_depth.clears") == depthClears);
-		CHECK(counter("render.empty_lighting.clears") == lightingClears);
+		CHECK(work[render::RenderCounter::EmptyDepthClears] == depthClears);
+		CHECK(work[render::RenderCounter::EmptyLightingClears] == lightingClears);
 		const auto visibleWall = AwaitImage(renderer, geometryDepth.Token);
 		REQUIRE(visibleWall.Status == render::ResourceImageStatus::Ok);
 		core::ByteReader wallDepth(visibleWall.Depth);
@@ -468,12 +463,12 @@ TEST_CASE(
 		};
 		REQUIRE(render::RequestResourceImage(renderer, zeroRequest));
 		REQUIRE(render::RequestResourceImage(renderer, zeroBaseline));
-		const auto zeroDepthBefore = counter("render.empty_depth.clears");
-		const auto zeroLightingBefore = counter("render.empty_lighting.clears");
+		const auto zeroDepthBefore = work[render::RenderCounter::EmptyDepthClears];
+		const auto zeroLightingBefore = work[render::RenderCounter::EmptyLightingClears];
 		const auto zeroFrame = renderer.Render(std::span(&view, 1), overlay, nullptr, false);
 		REQUIRE(zeroFrame.Ran(captureNode));
-		CHECK(counter("render.empty_depth.clears") - zeroDepthBefore == 1);
-		CHECK(counter("render.empty_lighting.clears") == zeroLightingBefore);
+		CHECK(work[render::RenderCounter::EmptyDepthClears] - zeroDepthBefore == 1);
+		CHECK(work[render::RenderCounter::EmptyLightingClears] == zeroLightingBefore);
 		// The unproven background needs both deferred lighting and the sky draw.
 		CHECK_FALSE(emptyFrame.Ran(core::Name("sky")));
 		CHECK(zeroFrame.Ran(core::Name("sky")));

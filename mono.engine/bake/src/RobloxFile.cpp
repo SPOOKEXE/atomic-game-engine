@@ -453,6 +453,9 @@ namespace engine::bake {
 				bytes.assign(text->begin(), text->end());
 			} else if (const auto *binary = std::get_if<rbxl::BinaryString>(&source)) {
 				bytes = binary->data;
+			} else if (const auto *shared = std::get_if<rbxl::SharedString>(&source)) {
+				// Studio writes a place's tags through its shared string table.
+				bytes.assign(shared->value.begin(), shared->value.end());
 			} else {
 				return false;
 			}

@@ -1,0 +1,52 @@
+Calibrate Tracy's timer when a profiler attaches, not at static init.
+
+WHY THIS IS A PATCH
+    Tracy constructs its profiler at static init, even with `TRACY_ON_DEMAND`,
+    and the constructor sleeps 200 ms to compare the hardware timer with the
+    system clock, then spins to find the timer resolution. Every client,
+    server, tool and test process paid that before `main`. No upstream option
+    removes it: `TRACY_MANUAL_LIFETIME` makes a zone outside the lifetime read
+    a null profiler, and `TRACY_DISALLOW_HW_TIMER` makes every zone slower.
+
+WHAT STAYS AVAILABLE
+    The two results go only into the welcome message. The worker measures both
+    after the handshake and before it sends that message, so a profiler waits
+    about 200 ms longer to attach and gets the same numbers as upstream. The
+    wait is not replaced by the age of the process: a suspended machine stops
+    one clock and not the other. Builds without `TRACY_ON_DEMAND` calibrate in
+    the constructor as upstream.
+
+WHEN IT STOPS APPLYING
+    `scripts/vendor-tree.sh tracy` fails during configure. Re-point the hunks at
+    the `Profiler` constructor and the handshake in `Profiler::Worker`. If the
+    results gain a reader other than the welcome message, it must run after the
+    calibration. Do not edit `mono.vendor/tracy` in place.
+
+--- a/public/client/TracyProfiler.cpp
++++ b/public/client/TracyProfiler.cpp
+@@ -1565,8 +1565,14 @@
+ #  endif
+ #endif
+ 
++#ifdef TRACY_ON_DEMAND
++    // Worker() calibrates when a server connects.
++    m_timerMul = 1.;
++    m_resolution = 0;
++#else
+     CalibrateTimer();
+     CalibrateDelay();
++#endif
+     ReportTopology();
+ 
+ #ifdef __linux__
+@@ -2029,6 +2035,10 @@
+         }
+ 
+ #ifdef TRACY_ON_DEMAND
++        CalibrateTimer();
++        CalibrateDelay();
++        MemWrite( &welcome.timerMul, m_timerMul );
++        MemWrite( &welcome.resolution, m_resolution );
+ #  ifdef TRACY_HAS_CALLSTACK
+         // Only wait on m_symbolsBusy if the symbol worker thread exists; otherwise nobody
+         // ever resets the flag and we'd spin forever on the second connection.

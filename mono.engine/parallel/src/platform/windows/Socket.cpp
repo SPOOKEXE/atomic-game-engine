@@ -10,6 +10,7 @@
 // "winsock2.h". An ordering kept by a comment is one the formatter eventually
 // undoes.
 #define WIN32_LEAN_AND_MEAN
+#include <windows.h>
 #include <winsock2.h>
 
 namespace engine::parallel::platform {
@@ -73,12 +74,33 @@ namespace engine::parallel::platform {
 		return WouldBlock(WSAGetLastError()) ? SOCKET_BLOCKED : SOCKET_FAILED;
 	}
 
+	void SocketWait(int64_t handle, bool writable, int milliseconds) {
+		WSAPOLLFD one{};
+		one.fd = Native(handle);
+		one.events = static_cast<SHORT>(writable ? POLLRDNORM | POLLWRNORM : POLLRDNORM);
+		(void)::WSAPoll(&one, 1, milliseconds);
+	}
+
 	void SocketClose(int64_t handle) {
 		::closesocket(Native(handle));
 	}
 
 	bool SocketMakeNonBlocking(int64_t handle) {
+		const BOOL noDelay = TRUE;
+		::setsockopt(
+			Native(handle),
+			IPPROTO_TCP,
+			TCP_NODELAY,
+			reinterpret_cast<const char *>(&noDelay),
+			sizeof(noDelay)
+		);
 		u_long enabled = 1;
 		return ::ioctlsocket(Native(handle), FIONBIO, &enabled) == 0;
+	}
+
+	void SocketKeepFromChildren(int64_t handle) {
+		// The Windows counterpart of close-on-exec: `CreateProcessW` with handle
+		// inheritance on gives a child every inheritable handle otherwise.
+		::SetHandleInformation(reinterpret_cast<HANDLE>(Native(handle)), HANDLE_FLAG_INHERIT, 0);
 	}
 }

@@ -285,6 +285,9 @@ namespace engine::scene {
 			store.TagEach<PhysicsRoot>(RootMarks());
 			store.UntagEach<PhysicsRoot>(RootClears());
 			for (const auto &[entity, root] : MemberSets()) {
+				// From one frame to another it leaves and arrives, which is what a
+				// cache of either frame's rows is told about.
+				if (store.Has<PhysicsRootMember>(entity)) store.Remove<PhysicsRootMember>(entity);
 				store.Set(entity, PhysicsRootMember{root});
 				WakeRehomed(store, entity);
 			}

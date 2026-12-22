@@ -45,7 +45,7 @@ These are present in the reviewed checkout. Recommendations below extend them.
 
 | Area | What already exists | Repository evidence |
 |---|---|---|
-| Rendering | Graph-driven rendering, PBR texture maps, shadows, SSAO, temporal/post effects, portals and mirrors, editable images/meshes, automatic mesh LOD, GPU culling and indirect work | Renderer (`mono.engine/render/include/engine/render/Renderer.hpp`), materials (`mono.engine/scene/include/engine/scene/content/Materials.hpp`), mesh residency (`mono.engine/render/include/engine/render/resources/MeshTable.hpp`), LOD (`mono.engine/render/include/engine/render/resources/AutomaticMeshLod.hpp`) |
+| Rendering | Graph-driven rendering, PBR texture maps, shadows, SSAO, temporal/post effects, portals and mirrors, editable images/meshes, automatic mesh LOD, GPU culling and indirect work | Renderer (`mono.engine/render/include/engine/render/Renderer.hpp`), materials (`mono.engine/scene/include/engine/scene/materials/Materials.hpp`), mesh residency (`mono.engine/render/include/engine/render/resources/MeshTable.hpp`), LOD (`mono.engine/render/include/engine/render/resources/AutomaticMeshLod.hpp`) |
 | Graphs | Typed node declarations, dependency waves, execution plans, barriers, resource lifetimes, transient allocation planning, profiling, and Studio graph editing | render graph (`mono.engine/graph/include/engine/graph/RenderGraph.hpp`), schedule (`mono.engine/graph/include/engine/graph/Schedule.hpp`), allocation planning (`mono.engine/graph/include/engine/graph/PipelineProfile.hpp`), Studio graph (`mono.studio/src/RenderPipelineGraph.cpp`) |
 | Compute and VFX | Authored compute dispatch, GPU particles and fields, weather, live image graphs, and bounded capture/readback paths | authored nodes (`mono.engine/render/src/nodes/AuthoredNodes.cpp`), particle fields (`mono.engine/scene/include/engine/scene/environment/GpuParticleField.hpp`), image graphs (`mono.engine/imagegraph/include/engine/imagegraph/Document.hpp`), capture (`mono.engine/render/include/engine/render/capture/DataCapture.hpp`) |
 | Physics | Fixed-tick rigid bodies, contacts, solver, sleeping, fast-body sweeps, weld assemblies, named collision groups and a C++ collision matrix, raycasts, overlaps, and shape casts | physics world (`mono.engine/physics/include/engine/physics/PhysicsWorld.hpp`), queries (`mono.engine/physics/include/engine/physics/Query.hpp`), continuous collision (`mono.engine/physics/include/engine/physics/Continuous.hpp`), collision groups (`mono.engine/spatial/include/engine/spatial/CollisionGroups.hpp`), BasePart.CollisionGroup (`mono.engine/scene/src/Part.cpp`) |
@@ -69,9 +69,9 @@ Two especially important limits:
 2. The raytrace shader (`mono.engine/resources/shaders/raytrace.comp`) marches
    the visible depth buffer. The global-illumination shader (`mono.engine/resources/shaders/global-illumination.comp`)
    estimates lighting from G-buffer values. The pathtrace shader (`mono.engine/resources/shaders/pathtrace.comp`)
-   accumulates an estimate without traversing scene geometry. These are
-   implemented effects, but they do not establish a geometry ray tracer or a
-   physically based path tracer.
+   accumulates an estimate without traversing scene geometry. Real geometry is
+   traced by the separate rays and `reference-trace` node of
+   [R08](#r08-real-geometry-ray-queries-and-reference-path-tracing).
 
 ## What the other engines demonstrate
 
@@ -296,40 +296,35 @@ adding a vehicle solver and a ragdoll solver.
 
 ### P02. Contact policies and complete physical events
 
-P1/P2 by game. Extension and planned in the physics plan. Layers, material
-properties, triggers, and internal contact transitions already exist. Named
-collision groups, the C++ pairwise collision matrix, and the
-`BasePart.CollisionGroup` property are also present. Script or project
-configuration of matrix pairs is still a gap; `PhysicsService`-style matrix
-editing was not found. Friction and restitution already use fixed combine
-rules, so the proposed work is author-selectable combine/contact overrides.
+Done. A world's collision groups and their matrix, its surfaces with a combine mode
+per coefficient, and its contact rules are set from scripts through
+`PhysicsService`, from Studio's Physics Settings panel, or read from the world
+document, and they save and replicate by name. Pair exclusions let a projectile ignore its
+owner. Each part chooses which contact news it makes, and the reports carry the
+point, normal, relative velocity, impulses and material names through one bounded
+queue to `Touched`, `TouchEnded` and the four `PhysicsService` signals. A group
+edit, a destroyed body, a disabled collider, a streamed-out part and a teleport
+each end a contact exactly once. Queries use the same groups as the solver and
+can ask for a camera, an aim or a movement.
 
-Add script/project configuration for the existing collision matrix, explicit
-material-combine overrides, bounded contact/trigger event delivery, and
-complete hit information. Define collision-group lifecycle and keep query
-filtering consistent with solver filtering while allowing a query to ask for a
-different purpose, such as aim selection or camera blocking.
-
-First useful slice: configure the existing matrix through a project or script
-surface, then verify projectiles ignore their owner and entering a hazard
-produces one ordered enter/exit pair. Changing a group, destroying an
-overlapping body, and disabling a collider must have defined event behaviour.
+See "Collision groups and filtering", "Triggers and contact events" and
+"Materials and contact rules" in the
+[physics plan](../system-plans/physics-expansion.md), and the `ContactRules`
+example world.
 
 ### P03. Complete fast-body collision and batched world queries
 
-P2. Extension and planned in the physics plan. Sweeps, CCD-related counters,
-shape casts, and batched occupancy/signed-distance queries already exist in
-`mono.engine/physics/include/engine/physics/Query.hpp`.
+Done. Exact first-hit and all-hit casts for every convex shape and compounds,
+overlaps, nearest points, one filter for C++ and scripts, explicit truncation, and
+batches of rays, casts and overlaps that answer exactly what the single calls answer.
+`just batch-query-bench` compares the two.
 
-Add exact time-of-impact cases where the current conservative path is
-insufficient, configurable body modes, batched raycasts/shape casts, richer
-query filters, and consistent overflow/results. Choose cases from a failing
-projectile or vehicle scene. Do not replace the collision system on an
-unmeasured suspicion.
-
-Prove a small fast projectile crossing a thin moving blocker, a rotating body,
-and a burst of gameplay queries. Record missed contacts, solver cost, candidate
-counts, and query latency. Keep authoritative results within the tick contract.
+`BasePart.CollisionDetection` sets how a body is checked between steps: `Discrete`,
+`Swept` (the default) or `Continuous`, which solves impacts where they happen inside
+the step. `mono.complexsims/suites/physics/tests/e2e/ContinuousCollision.cpp` holds a fast projectile against
+a thin moving blocker and a rotating body, and the `CollisionModes` example world
+shows the three side by side. Missed contacts and costs are in
+"Continuous collision detection" in the [physics plan](../system-plans/physics-expansion.md).
 
 ### P04. Vehicles and physical character rigs
 
@@ -346,6 +341,14 @@ authority and correction policy.
 First useful slices: a four-wheel vehicle on rough ground, then a character
 falling down stairs and recovering. Verify against moving platforms and
 networked ownership changes before adding tuning-heavy specialist models.
+
+Vehicles and ragdolls are built: a car of ordinary parts with `WheelConstraint`s
+and a `VehicleController`, driven through one lease by a seated player, a bot, a
+script or a replay; whole-assembly ownership the server judges and takes back;
+and a `RagdollController` that makes a character go limp on the shared solver and
+get up where there is room. `DrivingRange.luau` shows both. What they miss is in
+"Vehicles" and "Character ragdolls" in the
+[physics plan](../system-plans/physics-expansion.md). Buoyancy is not built.
 
 ### P05. Bounded destruction and breakable assemblies
 
@@ -496,21 +499,51 @@ or licensing arrangement is assumed here.
 
 ### R08. Real geometry ray queries and reference path tracing
 
-P3. Extension beyond the current screen-space/heuristic passes. A geometry
-acceleration structure and tracing backend were not found in the reviewed path.
+Done in software, on compute shaders. Hardware tracing is a reported capability
+that is never available, because SDL_GPU has no acceleration structures.
 
-Start with a small static-scene BVH and validated ray/triangle queries, then
-instance transforms and an explicit update budget. A reference path tracer
-also needs surface sampling, material/light evaluation, random sampling,
-accumulation, and defined convergence. Hardware tracing is a separate capability
-adapter, not a scene feature flag alone.
+A view's world is held as two levels of BVH
+(`mono.engine/render/src/raytrace/GeometryScene.hpp`): one tree a
+mesh and one over the instances. Moves refit, and only arrivals or a worn tree
+rebuild, all inside a budget a frame. Skinned and editable meshes refit to their
+pose, and cutouts let rays through their holes. The CPU and the device walk the
+same arrays and find the same hit.
 
-Prove an off-screen reflected object, a shadow from non-visible geometry, and
-multi-bounce colour transfer. Keep these distinct from screen-space reflection
-tests. A Nanite-like geometry system is another separate program: Unreal's
+- `QueueGeometryRays` (`raytrace/GeometryRays.hpp`) answers up to 65,536 rays a
+  batch, frames later and without waiting, with the instance, triangle, weights and
+  material. `TraceGeometryRays` answers at once on the CPU. Neither is for a tick.
+- `TraceReference` (`raytrace/PathTracer.hpp`) and the `reference-trace` node draw
+  the reference picture: diffuse and GGX surfaces under the sun, point, spot,
+  emissive and sky light. Emissive and sky light are sampled both from the light and
+  from the surface and weighed together. It starts again only when
+  something it shows changed, and stops at a noise or sample target that
+  `ReferenceStateOf` reports. One seed gives one picture.
+- The `PathTracedRoom` demo shows an object behind the camera in a mirror, a shadow
+  cast from outside the view and colour carried between walls. Tests hold each of
+  these, a white furnace, the trees against brute force, and the picture against
+  the rasteriser where light arrives straight.
+
+`just ray-trace-bench 25`, Ryzen 9 9900X and RTX 4090, the fastest of 25 samples in
+each of two runs on a machine busy with other builds:
+
+| Work | Time |
+|---|---|
+| Tree of a 320,000-triangle mesh, over 52 updates | 165 to 194 ms, the longest update 7.3 ms |
+| Refit, 1,000 of 100,000 instances moving | 0.18 ms |
+| Refit, all 100,000 moving | 29 to 38 ms |
+| Nearest hit among 100,000 instances, one CPU thread | 0.84 us a ray |
+| 65,536 nearest hits on the device, asked to answered | 2.2 to 2.8 ms |
+| Reference picture, 640 by 360, three bounces | 1.0 ms a sample |
+
+What it leaves out: portals, particles, fog, bending through glass, authored
+surface shaders, device-only deformers and parallax are not traced. It samples at
+most 64 local lights and 65,536 emissive triangles. Smooth normals lose a little
+energy at grazing angles. The rasteriser's highlights are not energy conserving,
+so only its diffuse light is comparable. A Nanite-like geometry system stays a
+separate program: Unreal's
 [Nanite description](https://dev.epicgames.com/documentation/en-us/unreal-engine/nanite-virtualized-geometry-in-unreal-engine)
 includes hierarchical clusters, fine-grained streaming, and a specialised draw
-path. Existing cluster pages do not establish equivalent functionality.
+path.
 
 ### R09. Water surfaces, water volumes, and underwater rendering
 
@@ -687,8 +720,10 @@ portal transfer (`mono.engine/script/src/PortalTransfer.cpp`) and
 portal session (`mono.engine/game/include/engine/game/PortalSession.hpp`).
 A hosted control plane still needs account identity, party membership, lobby
 and match allocation, reconnect orchestration, and broader travel policies.
-Region placement and host recovery need a real multi-host deployment to validate.
-They cannot be proved with only several worlds in one executable.
+Worlds are placed on hosts across several machines and come back on another one
+when a host dies (`mono.engine/world/include/engine/world/Placement.hpp`).
+Placement by region is open: every host in one fleet must be a few milliseconds
+from its driver.
 
 First useful slice: a party enters a reserved match, reconnects after a dropped
 connection, and returns together. Name what happens when a destination fails.
@@ -784,18 +819,17 @@ a later quality option with its own listening and device tests.
 ### U03. Streaming media, adaptive music, and voice transport
 
 P2/P3. Extension and planned in the audio/session plans. Complete streaming
-music/voice and video playback workflows were not found.
+music and voice workflows were not found. `VideoFrame` plays a whole MPEG-1
+file with synchronised sound, and does not stream one.
 
 Treat these as separate slices: buffered music decoding with seek/loop
 behaviour; music state driven by gameplay; capture/encode/jitter buffering for
-voice; and decoded video frames with audio synchronisation. Voice also needs
-per-user permission, mute, and routing policy. A video widget alone cannot
-provide a decoder and streaming clock.
+voice; and video that plays while its file is still arriving. Voice also needs
+per-user permission, mute, and routing policy.
 
 First useful slice: music loops while content arrives slowly without starving
 the mixer. For voice, prove two remote clients under jitter and reconnect.
-For video, prove seek/pause and bounded decoded residency. Existing deferred
-`VideoFrame` work should keep its single owner in [DEFERRED.md](../DEFERRED.md).
+For video, prove a seek past the part that has arrived and bounded residency.
 
 ### U04. Camera rigs, sequences, and cinematic authoring
 

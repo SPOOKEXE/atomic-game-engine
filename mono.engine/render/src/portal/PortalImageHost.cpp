@@ -44,6 +44,8 @@ namespace engine::render {
 			world::PresentationAddress Address;
 			std::unique_ptr<PortalImageSource> Runtime;
 			std::vector<DemandedPortal> Portals;
+			// Where in the demands the next submission starts asking.
+			size_t Next = 0;
 		};
 		struct Producer {
 			world::WorldId World;
@@ -463,7 +465,13 @@ namespace engine::render {
 		}
 		found->Portals.clear();
 		size_t issued = 0;
-		for (const auto &demand : demands) {
+		// Only so many can be in flight, and an answered one is asked for again at
+		// once. Each submission goes on from the last one issued, so those at the
+		// end get their turn.
+		const size_t first = found->Next % demands.size();
+		for (size_t step = 0; step < demands.size(); ++step) {
+			const size_t index = (first + step) % demands.size();
+			const auto &demand = demands[index];
 			const auto destination = std::find_if(
 				destinations.begin(), destinations.end(), [&](const PortalImageDestination &entry) {
 					return entry.Authored == demand.DestinationWorld;
@@ -501,7 +509,9 @@ namespace engine::render {
 					static_cast<int>(result.Transport),
 					result.RequestId
 				);
-			issued += result.Status == PortalInboxStatus::Issued ? 1 : 0;
+			if (result.Status != PortalInboxStatus::Issued) continue;
+			++issued;
+			found->Next = index + 1;
 		}
 		return issued;
 	}

@@ -26,12 +26,22 @@
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
 
 namespace engine::ecs {
 	class Store;
+}
+
+namespace engine::scene {
+	enum class SoundEventKind : uint8_t;
+	enum class StreamingEventKind : uint8_t;
+}
+
+namespace engine::gui {
+	enum class VideoEventKind : uint8_t;
 }
 
 namespace engine::script {
@@ -54,6 +64,13 @@ namespace engine::script {
 
 		// `RemoteEvent.OnServerEvent`. The subject is the event instance.
 		RemoteEvent,
+
+		// `RemoteEvent.OnClientEvent`. The subject is the event instance.
+		RemoteClientEvent,
+
+		// `BindableEvent.Event`. The subject is the event instance. Fired inside
+		// `Fire` and never queued.
+		BindableEvent,
 
 		// `UserInputService` events. One per world and filtered by their public
 		// signal name. Separate from `PropertyChanged` because controller state is
@@ -121,7 +138,7 @@ namespace engine::script {
 		// component, so nothing in the tree changes shape when somebody
 		// respawns. What records it is `scene::SetActiveCharacter` - the one
 		// door every possession goes through - and `scene::TakeCharacterChanges`
-		// is what both pumps drain. Both fire for the *active* character only.
+		// is what both pumps read. Both fire for the *active* character only.
 		//
 		// **Two different mechanisms, matching the pair above them.**
 		// `CharacterAdded` is recorded by `scene::SetActiveCharacter` and
@@ -160,6 +177,10 @@ namespace engine::script {
 
 		// `guiObject.Activated` - pressed and released on the same element.
 		// The one nearly every script connects to.
+		//
+		// `tool.Activated` is this kind too, because a member name means one
+		// kind on every instance. Its subject is the tool, and it comes from
+		// `scene::TakeToolActivations` rather than from the router.
 		GuiActivated,
 
 		// `guiObject.InputBegan` - the button went down over it.
@@ -169,6 +190,12 @@ namespace engine::script {
 		// press *began* on, which is `gui::Router`'s rule and is what makes a
 		// drag off a button and back one interaction rather than two.
 		GuiInputEnded,
+
+		// `guiObject.InputChanged` - the pointer moved or the wheel turned over
+		// it. All three carry an `InputObject` built by `GuiReport`.
+		//
+		// @since v0.27
+		GuiInputChanged,
 
 		// The explicit primary-button edges. Both the pointer router and the
 		// virtual controls fire these beside the generic input pair.
@@ -320,16 +347,10 @@ namespace engine::script {
 		// @since v0.26
 		ParticleCollision,
 
-		// `TeleportService.Teleported` - a player was handed to the server
-		// holding the destination. Called with the player and the place. The
-		// player stays until its client disconnects, when `PlayerRemoving` fires.
-		//
-		// @since v0.26
-		Teleported,
-
-		// `TeleportService.TeleportInitFailed` - a teleport to another server
-		// did not happen: the destination refused or never answered. Called
-		// with the player, the place and why. The player is still here.
+		// `TeleportService.TeleportInitFailed` - a teleport did not happen: the
+		// destination does not exist, refused or never answered. Called with the
+		// player, the `TeleportResult`, why, the place and the `TeleportOptions`
+		// the call was given. The player is still here.
 		//
 		// @since v0.26
 		TeleportInitFailed,
@@ -349,13 +370,32 @@ namespace engine::script {
 		// @since v0.26
 		RenderStepped,
 
-		// `contact.Touched` - a contactor began pressing a `SkinContact`, as
-		// the presenting side's readback reports it (a few frames after the
-		// GPU saw it). The subject is the SkinContact; called with the contactor.
-		// Client-only: a host with no renderer reads nothing back.
+		// `part.Touched(other)` - two parts began to touch, or a part entered
+		// a trigger. Fired for both sides, at the barrier after the step
+		// published it.
+		//
+		// A `SkinContact` fires it too, called with the contactor that began
+		// pressing it, as the presenting side's readback reports it (a few
+		// frames after the GPU saw it). Client-only: a host with no renderer
+		// reads nothing back.
 		//
 		// @since v0.26
-		SkinContactTouched,
+		Touched,
+
+		// `part.TouchEnded(other)` - the end of what `Touched` told. Fired
+		// exactly once per `Touched`, whatever ended it: the parts separating,
+		// one of them being destroyed, or a filter change. The other part may
+		// no longer exist.
+		//
+		// @since v0.27
+		TouchEnded,
+
+		// `PhysicsService.ContactBegan` and its three siblings. No subject; the
+		// connection carries the signal's name. Called with one record
+		// (`ContactSignals.hpp`).
+		//
+		// @since v0.27
+		PhysicsContact,
 
 		// `part.Interacted` - `AffordanceService:Interact` accepted an
 		// interaction with the part's Interactable affordance. The subject is
@@ -428,6 +468,12 @@ namespace engine::script {
 		// @since v0.26
 		HumanoidFreeFalling,
 
+		// `humanoid.PlatformStanding(active)` - `PlatformStanding` was entered or
+		// left.
+		//
+		// @since v0.27
+		HumanoidPlatformStanding,
+
 		// `humanoid.Running(speed)` - `Running` was entered, with the
 		// horizontal speed, or `Idle` was entered from it, with zero.
 		//
@@ -460,7 +506,100 @@ namespace engine::script {
 		//
 		// @since v0.26
 		CollectionTagRemoved,
+
+		// `tool.Deactivated` - the use that `tool.Activated` began ended. The
+		// subject is the tool, and the handler is called with nothing.
+		ToolDeactivated,
+
+		// `player.OnTeleport` - one step of that player's teleport, as the state,
+		// the place and the spawn name. Fired on the server and on that player's
+		// own client.
+		//
+		// @since v0.27
+		PlayerTeleport,
+
+		// `TeleportService.LocalPlayerArrivedFromTeleport` - this client's player
+		// got here by teleport. Called once with the arriving gui and the data,
+		// at the first barrier that has both a handler and the arrived player, so
+		// a script that connects late still hears it.
+		//
+		// @since v0.27
+		LocalPlayerArrivedFromTeleport,
+
+		// A `VideoFrame`'s five, each called with the `Video` it is about and
+		// fired at the barrier from `gui::VideoEvents`. Only a machine that plays
+		// videos writes that log, so a server never hears one.
+		//
+		// @since v0.27
+		//@{
+		VideoLoaded,
+		VideoPlayed,
+		VideoPaused,
+		VideoDidLoop,
+		VideoEnded,
+		//@}
+
+		// `WorldStreamingService`'s, fired on the service. `OriginMoved` takes what to
+		// add to a position a script kept, and comes before anything else a script
+		// hears or runs after the move (`Runtime::DeliverOriginMove`), to resting
+		// scripts too. The rest are fired at the barrier from
+		// `scene::StreamingEvents`. The first two take the cell's name and its
+		// revision, `CellFailed` its name and why, `CellSuspended` its name,
+		// `CellResumed` its name and the seconds an `OfflineAdvance` cell is owed, and
+		// `BudgetPressureChanged` whether a budget keeps wanted cells out. The two
+		// about a player take the player and the `StreamingRegion`, the two about a
+		// region the region. A region that is gone by then is nil.
+		//@{
+		CellActivated,
+		CellDeactivated,
+		CellFailed,
+		BudgetPressureChanged,
+		CellSuspended,
+		CellResumed,
+		OriginMoved,
+		PlayerEnteredRegion,
+		PlayerLeftRegion,
+		RegionReady,
+		RegionLeaving,
+		//@}
+
+		// A `Sound`'s seven, fired at the barrier from `scene::SoundEvents`, each
+		// called with its `SoundId`. `SoundDidLoop` adds how many times it has
+		// looped since `Play`.
+		//@{
+		SoundLoaded,
+		SoundPlayed,
+		SoundPaused,
+		SoundResumed,
+		SoundStopped,
+		SoundDidLoop,
+		SoundEnded,
+		//@}
 	};
+
+	// The signal a `VideoFrame` member name means, or nothing.
+	//
+	// Asked of a `VideoFrame` before its properties and the signals every
+	// instance answers. These names cannot go among those: `DidLoop` is also a
+	// track's, and `Paused` is another class's property.
+	//
+	// @since v0.27
+	std::optional<SignalKind> VideoSignalNamed(std::string_view name);
+
+	// The signal that reports a player's event.
+	//
+	// @since v0.27
+	SignalKind VideoSignalOf(gui::VideoEventKind kind);
+
+	// `VideoSignalNamed` and `VideoSignalOf` for a `Sound`.
+	//@{
+	std::optional<SignalKind> SoundSignalNamed(std::string_view name);
+	SignalKind SoundSignalOf(scene::SoundEventKind kind);
+	//@}
+
+	// The signal of what happened to a `StreamingRegion`, or nothing for an event
+	// about a cell.
+	std::optional<SignalKind> RegionSignalOf(scene::StreamingEventKind kind);
 
 	// Whether a tree change is a player arriving in or leaving the `Players`
 	// service.
@@ -616,6 +755,13 @@ namespace engine::script {
 		// @param kind    Which signal.
 		// @param subject The instance, or `NULL_ENTITY` for a world signal.
 		bool Connected(SignalKind kind, ecs::Entity subject) const;
+
+		// Reports whether any subject holds a connection of a kind, so a pump can
+		// skip copying a stream nobody listens to. May stay true for a while
+		// after the last one disconnects.
+		//
+		// @param kind Which signal.
+		bool Any(SignalKind kind) const;
 
 		// Every instance with at least one connection of a kind, in the order
 		// their first connection was made.

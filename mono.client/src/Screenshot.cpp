@@ -1,6 +1,7 @@
 #include <engine/assets/LocalStore.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/imagecodec/Image.hpp>
+#include <engine/parallel/Tasks.hpp>
 
 #include <client/Screenshot.hpp>
 #include <cstddef>
@@ -8,10 +9,19 @@
 #include <ctime>
 #include <fstream>
 #include <span>
-#include <thread>
 #include <vector>
 
 namespace client {
+	namespace {
+		engine::parallel::TaskScope &Saves() {
+			static engine::parallel::TaskScope saves(
+				"client.screenshot",
+				engine::parallel::TaskLane::Background,
+				engine::core::ProfileCategory::Assets
+			);
+			return saves;
+		}
+	}
 
 	std::filesystem::path ScreenshotDirectory() {
 		// The store's root is `~/Documents/atomic-game-engine/cdn`; screenshots
@@ -83,7 +93,7 @@ namespace client {
 		limits.MaximumPixelBytes = bytes;
 		limits.MaximumEncodedBytes = bytes * 2 + 4096;
 		std::vector<std::byte> encoded;
-		if (!engine::imagecodec::EncodePng(shot.Width, shot.Height, pixels, encoded, failure, 6, limits))
+		if (!engine::imagecodec::EncodePng(shot.Width, shot.Height, pixels, encoded, failure, 3, limits))
 			return false;
 
 		std::error_code error;
@@ -113,14 +123,18 @@ namespace client {
 		const std::filesystem::path path =
 			NextScreenshotPath(ScreenshotDirectory(), std::chrono::system_clock::now());
 
-		// Detached: the pixels are owned by the thread and nothing waits on it.
-		std::thread([path, shot = std::move(shot)] {
+		(void)Saves().Start("client.screenshot", [path, shot = std::move(shot)] {
 			std::string error;
 			if (WriteScreenshotPng(path, shot, error))
 				ENGINE_INFO("screenshot saved to {}", path.string());
 			else
 				ENGINE_ERROR("screenshot not saved: {}", error);
-		}).detach();
+		});
+		Saves().Poll();
 		return true;
+	}
+
+	void FinishScreenshots() {
+		Saves().Join();
 	}
 }

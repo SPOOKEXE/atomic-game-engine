@@ -1,6 +1,7 @@
 #include "JsBindings.hpp"
 
 #include "JsContext.hpp"
+#include "SourceMap.hpp"
 
 #include <engine/core/Log.hpp>
 #include <engine/ecs/EnumTable.hpp>
@@ -8,9 +9,11 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/script/DataModel.hpp>
 #include <engine/script/Datatypes.hpp>
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/SourceCache.hpp>
+#include <engine/script/Teleport.hpp>
 #include <engine/world/Postbox.hpp>
 
 #include <algorithm>
@@ -32,6 +35,8 @@ namespace engine::script {
 	// friends, and every one of them starts here.
 	ecs::Entity JsEntityOf(JSContext *context, JSValueConst object) {
 		auto &bound = JsOf(context);
+		// `game` is a plain object behind the instance methods.
+		if (JS_IsObject(object) && JS_IsStrictEqual(context, object, bound.Game)) return DATA_MODEL;
 		void *opaque = JS_GetOpaque2(context, object, bound.InstanceClass);
 		if (opaque == nullptr) {
 			// The class check throws when the object is of another class.
@@ -42,6 +47,7 @@ namespace engine::script {
 		}
 		// Only the builtin follows the service arriving or being replaced in a replica.
 		if (JS_IsStrictEqual(context, object, bound.Workspace)) return scene::WorkspaceOf(*bound.World);
+		if (JS_IsStrictEqual(context, object, bound.SoundService)) return scene::SoundServiceOf(*bound.World);
 		return *static_cast<ecs::Entity *>(opaque);
 	}
 
@@ -242,6 +248,8 @@ namespace engine::script {
 			return MakeNumberSequence(context, *static_cast<const core::NumberSequence *>(bytes));
 		case PropertyType::ColorSequence:
 			return MakeColorSequence(context, *static_cast<const core::ColorSequence *>(bytes));
+		case PropertyType::Ray:
+			return MakeDataValue(context, *static_cast<const core::Ray *>(bytes));
 		case PropertyType::Reference: {
 			// **Null, and it means nil rather than "a root".** This handed
 			// back `workspace` before v0.7, because `workspace` *was* the
@@ -256,7 +264,8 @@ namespace engine::script {
 				return JS_NULL;
 			}
 
-			// **The stored object for the Workspace, not a fresh one.**
+			// **The stored object for the Workspace and SoundService, not a fresh
+			// one.**
 			// `MakeJsInstance` mints a new JS object per call, and
 			// JavaScript's `===` is object identity with no `__eq` to
 			// override - so `part.Parent === workspace` would be false for
@@ -271,6 +280,8 @@ namespace engine::script {
 			// is handed as a global comparable with itself.
 			if (JsContext &bound = JsOf(context); referenced == JsEntityOf(context, bound.Workspace)) {
 				return JS_DupValue(context, bound.Workspace);
+			} else if (referenced == scene::SoundServiceOf(*bound.World)) {
+				return JS_DupValue(context, bound.SoundService);
 			}
 			return MakeJsInstance(context, referenced);
 		}
@@ -408,6 +419,13 @@ namespace engine::script {
 			*static_cast<core::ColorSequence *>(out) = *gradient;
 			return true;
 		}
+		case PropertyType::Ray: {
+			ScriptValue read;
+			const core::Ray *ray = ReadDataValue(context, value, read) ? read.As<core::Ray>() : nullptr;
+			if (ray == nullptr) return false;
+			*static_cast<core::Ray *>(out) = *ray;
+			return true;
+		}
 		case PropertyType::Reference: {
 			// An instance arrives as its object; `null` detaches, which is
 			// what Roblox's `Parent = nil` means. The builtin resolves the current
@@ -417,11 +435,12 @@ namespace engine::script {
 				return true;
 			}
 
-			void *opaque = JS_GetOpaque2(context, value, JsOf(context).InstanceClass);
-			if (opaque == nullptr) {
+			const Entity named = JsEntityOf(context, value);
+			if (named != DATA_MODEL &&
+				JS_GetOpaque2(context, value, JsOf(context).InstanceClass) == nullptr) {
 				return false;
 			}
-			*static_cast<Entity *>(out) = JsEntityOf(context, value);
+			*static_cast<Entity *>(out) = named;
 			return true;
 		}
 		case PropertyType::Opaque:
@@ -437,6 +456,22 @@ namespace engine::script {
 		// QuickJS stores callback magic as uint16_t and promotes it to int.
 		// Reserve its maximum for ordinals that require the original name lookup.
 		constexpr int UNBOUND_PROPERTY = std::numeric_limits<uint16_t>::max();
+
+		// False with a pending exception when this runtime was not granted what a
+		// property needs.
+		bool JsPropertyAccess(JSContext *context, const PropertyDescriptor &property) {
+			const ScriptCapabilities needed = PropertyCapabilities(property);
+			if (HasCapabilities(JsOf(context).Access, needed)) return true;
+			const std::string_view capability = CapabilityName(needed);
+			JS_ThrowTypeError(
+				context,
+				"'%s' requires the '%.*s' script capability",
+				property.Name.Text().data(),
+				static_cast<int>(capability.size()),
+				capability.data()
+			);
+			return false;
+		}
 
 		// A prototype's ordinal is only a hint: late declarations can move it,
 		// and an accessor can be borrowed by an instance of another class.
@@ -463,22 +498,21 @@ namespace engine::script {
 				return JS_ThrowTypeError(context, "not an instance");
 			}
 
-			// A destroyed instance whose removal is still being delivered
-			// answers its name, and a nil parent. See `DepartedInstances`.
+			// A destroyed instance has a nil parent for good, and keeps its
+			// name until its removal is delivered. See `DepartedInstances`.
 			if (!bound.World->Alive(instance)) {
-				if (const DepartedInstance *departed = bound.Departed.Find(instance)) {
-					const char *field = JS_ToCString(context, data[0]);
-					const std::string_view wanted = field != nullptr ? field : "";
-					JSValue answer = JS_UNDEFINED;
-					if (wanted == "Name") {
-						const std::string_view text = departed->Name.Text();
-						answer = JS_NewStringLen(context, text.data(), text.size());
-					} else if (wanted == "Parent") {
-						answer = JS_NULL;
-					}
-					JS_FreeCString(context, field);
-					if (!JS_IsUndefined(answer)) return answer;
+				const char *field = JS_ToCString(context, data[0]);
+				const std::string_view wanted = field != nullptr ? field : "";
+				JSValue answer = JS_UNDEFINED;
+				if (wanted == "Parent") {
+					answer = JS_NULL;
+				} else if (const DepartedInstance *departed = bound.Departed.Find(instance);
+						   departed != nullptr && wanted == "Name") {
+					const std::string_view text = departed->Name.Text();
+					answer = JS_NewStringLen(context, text.data(), text.size());
 				}
+				JS_FreeCString(context, field);
+				if (!JS_IsUndefined(answer)) return answer;
 			}
 
 			const char *name = JS_ToCString(context, data[0]);
@@ -490,6 +524,8 @@ namespace engine::script {
 			if (property == nullptr) {
 				return JS_ThrowTypeError(context, "no such property");
 			}
+
+			if (!JsPropertyAccess(context, *property)) return JS_EXCEPTION;
 
 			// **The one type that cannot ride the shared byte buffer**, and the
 			// Luau side takes the same exception for the same reason: a
@@ -528,6 +564,15 @@ namespace engine::script {
 			}
 
 			const char *name = JS_ToCString(context, data[0]);
+			// Nothing is left of a destroyed instance to change, so a late write
+			// is dropped. Putting it back in the tree is refused. The Luau half
+			// says why.
+			if (!bound.World->Alive(instance)) {
+				const bool parent = name != nullptr && std::string_view(name) == "Parent";
+				JS_FreeCString(context, name);
+				if (!parent || JS_IsNull(argv[0]) || JS_IsUndefined(argv[0])) return JS_UNDEFINED;
+				return JS_ThrowTypeError(context, "a destroyed instance cannot be given a Parent");
+			}
 			const PropertyDescriptor *property = BoundProperty(*bound.World, instance, name, ordinal);
 			JS_FreeCString(context, name);
 
@@ -537,6 +582,7 @@ namespace engine::script {
 			if (!property->Writable) {
 				return JS_ThrowTypeError(context, "'%s' is read-only", property->Name.Text().data());
 			}
+			if (!JsPropertyAccess(context, *property)) return JS_EXCEPTION;
 
 			// The write half of the same exception - see the getter above.
 			if (property->Type == PropertyType::String) {
@@ -644,6 +690,11 @@ namespace engine::script {
 			JS_FreeValue(context, methods);
 			if (bound.World->IsA(sample, ecs::Classes::Find(Name("RemoteEvent"))))
 				InstallJsRemoteEventMembers(context, proto);
+			InstallJsCallbackMembers(context, proto, sample);
+			if (bound.World->IsA(sample, ecs::Classes::Find(Name("VideoFrame"))))
+				InstallJsVideoFrameMembers(context, proto);
+			if (bound.World->IsA(sample, ecs::Classes::Find(Name("Sound"))))
+				InstallJsSoundMembers(context, proto);
 
 			const auto properties = sample == ecs::NULL_ENTITY && id.IsValid()
 										? ecs::Classes::Describe(id).Properties
@@ -735,10 +786,8 @@ namespace engine::script {
 			return JS_NewString(context, text.c_str());
 		}
 
-		// `a.Equals(b)`, because JavaScript's `===` compares object identity and
-		// cannot be overloaded. The Luau side spells this `a == b` through
-		// `__eq`; this is the same comparison under the name the language leaves
-		// available, and it is the `a.mul(b)` situation exactly.
+		// `a.Equals(b)`, the spelling every other datatype has. Each member is
+		// one object per runtime, so `===` answers the same.
 		JSValue EnumItemEquals(JSContext *context, JSValueConst self, int argc, JSValueConst *argv) {
 			JsContext &bound = JsOf(context);
 			const auto *left =
@@ -758,6 +807,9 @@ namespace engine::script {
 
 		JSValue MakeEnumItem(JSContext *context, const Name &enumName, const Name &member) {
 			JsContext &bound = JsOf(context);
+			const uint64_t key = (static_cast<uint64_t>(enumName.Id()) << 32) | member.Id();
+			if (const auto held = bound.EnumItems.find(key); held != bound.EnumItems.end())
+				return JS_DupValue(context, held->second);
 
 			JSValue object = JS_NewObjectClass(context, static_cast<int>(bound.EnumItemClass));
 			if (JS_IsException(object)) {
@@ -766,6 +818,7 @@ namespace engine::script {
 
 			JS_SetOpaque(object, new EnumItemPayload{enumName, member});
 			JS_PreventExtensions(context, object);
+			bound.EnumItems.emplace(key, JS_DupValue(context, object));
 			return object;
 		}
 
@@ -787,6 +840,8 @@ namespace engine::script {
 			// than a failure.
 			JS_FreeValue(context, JS_GetException(context));
 
+			// A number is not a member name, and `JS_ToCString` would spell it as one.
+			if (!JS_IsString(value)) return false;
 			const char *text = JS_ToCString(context, value);
 			if (text == nullptr) {
 				return false;
@@ -1345,6 +1400,22 @@ namespace engine::script {
 			return array;
 		}
 
+		JSValue TextOf(JSContext *context, std::string_view text) {
+			return JS_NewStringLen(context, text.empty() ? "" : text.data(), text.size());
+		}
+
+		JSValue GameJobId(JSContext *context, JSValueConst) {
+			return TextOf(context, ServerInstanceOf(*JsOf(context).World));
+		}
+
+		JSValue GamePlaceId(JSContext *context, JSValueConst) {
+			return TextOf(context, SplitInstanceName(ServerInstanceOf(*JsOf(context).World)).Place);
+		}
+
+		JSValue GamePrivateServerId(JSContext *context, JSValueConst) {
+			return TextOf(context, SplitInstanceName(ServerInstanceOf(*JsOf(context).World)).PrivateServer);
+		}
+
 		JSValue GetService(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
 			if (argc < 1) {
 				return JS_ThrowTypeError(context, "GetService needs a name");
@@ -1848,6 +1919,22 @@ namespace engine::script {
 		return compiled;
 	}
 
+	std::string NameJsSources(JSContext *context, std::string text) {
+		for (const auto &[atom, origin] : JsOf(context).SourceOrigins) {
+			size_t position = 0;
+			while ((position = text.find(origin.CompiledName, position)) != std::string::npos) {
+				text.replace(position, origin.CompiledName.size(), origin.OriginalName);
+				position += origin.OriginalName.size();
+			}
+		}
+
+		// **The frames name what the author wrote, when a map says what that
+		// was.** A `.ts` scene is transpiled before it ever reaches this VM, so
+		// every line number QuickJS knows is a line in generated JavaScript.
+		// `MapStackFrames` rewrites the ones it can and leaves the rest alone.
+		return MapStackFrames(text);
+	}
+
 	namespace {
 		const JsContext::SourceOrigin *ExecutingJsSource(JSContext *context) {
 			auto &bound = JsOf(context);
@@ -1947,7 +2034,11 @@ namespace engine::script {
 		if (!JsCallbackAlive(context, reference)) return JS_UNDEFINED;
 		// A callback may disconnect its last registration while its bytecode is running.
 		const JSValue function = JS_DupValue(context, Held(context, reference));
+		JsContext &bound = JsOf(context);
+		bound.CallDepth++;
 		const JSValue result = JS_Call(context, function, JS_UNDEFINED, count, arguments);
+		bound.Spans.CloseFrom(bound.CallDepth);
+		bound.CallDepth--;
 		JS_FreeValue(context, function);
 		return result;
 	}
@@ -1963,11 +2054,18 @@ namespace engine::script {
 		bound.ReapedIdentity = identity;
 		bound.ReapedLayout = layout;
 		for (size_t slot = 0; slot < bound.Callables.size(); ++slot) {
-			const auto &callable = bound.Callables[slot];
+			const auto callable = bound.Callables[slot];
 			if (JS_IsUndefined(callable.Value) || callable.Source == ecs::NULL_ENTITY ||
 				(callable.Source != stopped && bound.World->Alive(callable.Source)))
 				continue;
 			const auto reference = static_cast<CallbackRef>(slot);
+			DropJsInvocations(context, callable.Source);
+			bound.InvokeHandlers.DropCallback(reference);
+			std::erase_if(bound.AwaitedAnswers, [&](const auto &entry) {
+				if (entry.second.Resolve != reference && entry.second.Reject != reference) return false;
+				ForgetRemoteQuestion(*bound.World, entry.first);
+				return true;
+			});
 			bound.Signals.DropCallback(reference);
 			bound.Tasks.Cancel(reference);
 			bound.Actions.DropCallback(reference);
@@ -2016,6 +2114,7 @@ namespace engine::script {
 		if (instance == ecs::NULL_ENTITY) {
 			return JS_NULL;
 		}
+		if (instance == DATA_MODEL) return JS_DupValue(context, bound.Game);
 
 		// **Alive, not "has a class", and the difference arrived with v0.12.**
 		// This used to refuse anything `ClassOf` could not name, which conflated
@@ -2131,6 +2230,14 @@ namespace engine::script {
 			store.SetResource(active);
 			return JS_UNDEFINED;
 		}
+	}
+
+	bool ReadAnyJsEnumValue(JSContext *context, JSValueConst value, EnumMember &out) {
+		const auto *item =
+			static_cast<const EnumItemPayload *>(JS_GetOpaque(value, JsOf(context).EnumItemClass));
+		if (item == nullptr) return false;
+		out = {item->Enum, item->Member};
+		return true;
 	}
 
 	JSValue MakeJsEnumItem(JSContext *context, core::Name enumName, core::Name member) {
@@ -2489,17 +2596,29 @@ namespace engine::script {
 				context, table, "GetService", JS_NewCFunction(context, GetService, "GetService", 1)
 			);
 
-			// Which world this script is standing on - see the Luau side for
-			// why a world's name is what `JobId` answers with. A plain string
-			// property rather than a getter, because the name is fixed for the
-			// life of the world and a getter would imply otherwise.
-			{
-				const std::string_view name = JsOf(context).World->Name();
-				JS_SetPropertyStr(
-					context, table, "JobId", JS_NewStringLen(context, name.data(), name.size())
-				);
-			}
+			// Which server this script is standing on - see the Luau side for why
+			// a world's name is what `JobId` answers with. Getters, because a
+			// client learns the name of the world it mirrors when it is admitted.
+			static const JSCFunctionListEntry identity[] = {
+				JS_CGETSET_DEF("JobId", GameJobId, nullptr),
+				JS_CGETSET_DEF("PlaceId", GamePlaceId, nullptr),
+				JS_CGETSET_DEF("PrivateServerId", GamePrivateServerId, nullptr),
+			};
+			JS_SetPropertyFunctionList(context, table, identity, 3);
+			// Behind its own members, what any instance answers. Each reads `game`
+			// as `DATA_MODEL`.
+			JSValue methods = JS_GetPropertyStr(context, global, "__instanceMethods");
+			(void)JS_SetPrototype(context, table, methods);
+			JS_FreeValue(context, methods);
+			JS_DefinePropertyValueStr(context, table, "Parent", JS_NULL, JS_PROP_ENUMERABLE);
+			JS_DefinePropertyValueStr(
+				context, table, "Name", JS_NewString(context, DATA_MODEL_NAME), JS_PROP_ENUMERABLE
+			);
+			JS_DefinePropertyValueStr(
+				context, table, "ClassName", JS_NewString(context, DATA_MODEL_CLASS), JS_PROP_ENUMERABLE
+			);
 
+			bound->Game = JS_DupValue(context, table);
 			JS_SetPropertyStr(context, global, "game", table);
 		}
 
@@ -2598,6 +2717,20 @@ namespace engine::script {
 			JS_SetPropertyStr(context, global, "workspace", world);
 		}
 
+		// SoundService, the world's instance of that class. Built here rather than
+		// on first use so `GetService` finds one object, and in a replica before
+		// its services arrive.
+		{
+			const Entity service = scene::SoundServiceOf(store);
+			JSValue proto = PrototypeFor(context, ecs::Classes::Find(Name("SoundService")), service);
+			JSValue object = JS_NewObjectProtoClass(context, proto, static_cast<int>(bound->InstanceClass));
+			JS_FreeValue(context, proto);
+			JS_SetOpaque(object, new Entity(service));
+			JS_PreventExtensions(context, object);
+			bound->SoundService = JS_DupValue(context, object);
+			JS_SetPropertyStr(context, global, "SoundService", object);
+		}
+
 		JS_SetPropertyStr(context, global, "print", JS_NewCFunction(context, Print, "print", 1));
 
 		JS_FreeValue(context, global);
@@ -2615,9 +2748,15 @@ namespace engine::script {
 		for (auto &entry : bound->Prototypes) {
 			JS_FreeValue(context, entry.second);
 		}
+		for (const auto &[contact, finger] : bound->TouchObjects)
+			JS_FreeValue(context, finger);
+		for (const auto &[key, item] : bound->EnumItems)
+			JS_FreeValue(context, item);
 		for (const auto &[source, origin] : bound->SourceOrigins)
 			JS_FreeAtom(context, source);
 		JS_FreeValue(context, bound->Workspace);
+		JS_FreeValue(context, bound->SoundService);
+		JS_FreeValue(context, bound->Game);
 
 		// **The store's change listeners go before the VM does.** They capture
 		// the queue, and a store that outlives the runtime would otherwise call

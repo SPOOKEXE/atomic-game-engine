@@ -2,7 +2,9 @@
 // targetImage with its storage format and defines IMAGEGRAPH_WIDE for 16-bit storage.
 // Values are in the CPU evaluator's 0..255 scale. Byte storage rounds every read to
 // whole bytes so results match the CPU document's numeric contract; wide storage
-// keeps the unorm16 steps. Hashing mirrors imagegraph/src/Patterns.hpp in float.
+// keeps the unorm16 steps. Inputs sample as four channels whatever they store; Control.x
+// from bit 8 names the channel each stored component of the target takes, two bits each.
+// Hashing mirrors imagegraph/src/Patterns.hpp in float.
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 layout(set = 0, binding = 0) uniform sampler2D firstImage;
@@ -10,7 +12,7 @@ layout(set = 0, binding = 1) uniform sampler2D secondImage;
 layout(set = 0, binding = 2) uniform sampler2D thirdImage;
 layout(set = 0, binding = 3) uniform sampler2D fourthImage;
 layout(set = 2, binding = 0, std140) uniform Node {
-	uvec4 Control;	// kind, bilinear, source flags, kind options
+	uvec4 Control;	// kind and stored channels, bilinear, source flags, kind options
 	ivec4 Extents;	// output size, first input size
 	ivec4 Region;	// crop/flip offsets, seeds, input presence, vector size or channel picks
 	vec4 Colour;
@@ -353,7 +355,7 @@ void main() {
 	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy) + ivec2(0, int(node.Parameters.w));
 	if (any(greaterThanEqual(pixel, node.Extents.xy))) return;
 	vec4 result = vec4(0.0);
-	uint kind = node.Control.x;
+	uint kind = node.Control.x & 255u;
 	if (kind == 0u) {
 		vec4 sampled = texelFetch(firstImage, pixel, 0);
 		if ((node.Control.z & 2u) != 0u) sampled = vec4(sampled.rrr, 1.0);
@@ -514,5 +516,9 @@ void main() {
 		vec4 vector = Read(secondImage, pixel);
 		if (vector.a > 0.0) result = Lookup(vector.rg / 255.0 * node.Values[0].xy + node.Values[0].zw);
 	}
+	uint stored = node.Control.x >> 8;
+	result = vec4(
+		result[stored & 3u], result[(stored >> 2) & 3u], result[(stored >> 4) & 3u], result[(stored >> 6) & 3u]
+	);
 	imageStore(targetImage, pixel, Quantize(result) / 255.0);
 }

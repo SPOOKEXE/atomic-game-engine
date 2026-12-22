@@ -73,10 +73,25 @@ namespace engine::examples {
 	// @return The template, or null when no companion or container exists.
 	ecs::Entity MountDemoCamera(ecs::Store &store, std::string_view builderPath);
 
+	// Furnishes a world for a scene script and puts the script in it, unrun.
+	//
+	// Registers the scene classes, installs the services, then mounts the
+	// program under `ServerScriptService` with its libraries and demo camera. A
+	// host that records takes its starting snapshot after this and before it
+	// starts the scripts, so a replay runs the same top-level code on the same
+	// world.
+	//
+	// @param store  The world to furnish.
+	// @param path   The scene script.
+	// @param error  Filled in when this returns false.
+	// @param camera Set to the demo camera template, or null, when not null.
+	// @return `false` when the world refused the script instance.
+	bool
+	MountScene(ecs::Store &store, const std::string &path, std::string &error, ecs::Entity *camera = nullptr);
+
 	// Runs a scene script and schedules its heartbeat.
 	//
-	// Registers the scene classes first, so a script can name them,
-	// then runs the file, then measures how far the result reaches and installs
+	// Calls `MountScene`, then runs the file, then measures how far the result reaches and installs
 	// that as `scene::WorldBounds` - measured rather than declared by the
 	// script, because a scene that set its own bounds would be two sources of
 	// truth for one fact and the camera frames from it.

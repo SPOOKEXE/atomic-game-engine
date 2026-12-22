@@ -1,9 +1,10 @@
 #include "Properties.hpp"
 
+#include "Schema.hpp"
+
 #include <engine/ang/Value.hpp>
 #include <engine/core/Chars.hpp>
 #include <engine/imagegraph/Reference.hpp>
-#include <engine/imagegraph/Schema.hpp>
 
 #include <algorithm>
 #include <array>

@@ -1,5 +1,6 @@
 #include "BenchGpuPacing.hpp"
 #include "RecordingGpuCapture.hpp"
+#include "RenderHookNames.hpp"
 #include "presentation/GpuQueueBatch.hpp"
 
 #include <engine/assets/Mesh.hpp>
@@ -409,7 +410,7 @@ void main() {
 			size_t SpanCount = 0;
 		};
 		std::array spans{
-			SpanTotal{"ViewRecording::Begin", "cpu_view_begin"},
+			SpanTotal{"ViewPreparation::Begin", "cpu_view_begin"},
 			SpanTotal{"draw slots", "cpu_draw_slots"},
 			SpanTotal{"execute graph", "cpu_execute_graph"},
 			SpanTotal{"FrameBatch::plan pipelines", "cpu_pipeline_plan"},
@@ -419,7 +420,7 @@ void main() {
 		};
 		uint64_t cpuNanoseconds = 0, drawCalls = 0, uploadedBytes = 0, dirtyRows = 0;
 		size_t droppedSpans = 0, droppedMarks = 0, gpuSamples = 0;
-		uint64_t sequence = renderer.PassTimingSequence();
+		render::RenderPassTimes times(renderer);
 		double gpuPassMicroseconds = 0;
 		uint64_t queueSequence = batch ? batch->CompletedDeviceStatistics().Sequence : 0;
 		size_t queueCompletedFrames = 0, queueDropped = 0, batchCompleted = 0;
@@ -522,15 +523,11 @@ void main() {
 					}
 				}
 			}
-			const auto currentSequence = renderer.PassTimingSequence();
-			if (frame != 0 && currentSequence != sequence && !renderer.PassTimings().empty()) {
-				for (const auto &[pass, microseconds] : renderer.PassTimings()) {
-					(void)pass;
-					gpuPassMicroseconds += microseconds;
-				}
+			if (times.Update() && frame != 0) {
+				for (const auto &[pass, milliseconds] : times.Gpu())
+					gpuPassMicroseconds += milliseconds * 1000.0;
 				++gpuSamples;
 			}
-			sequence = currentSequence;
 			if (batch) {
 				const auto &completed = batch->CompletedDeviceStatistics();
 				if (frame != 0 && completed.Sequence != queueSequence && controllerSampleCount != 0 &&
@@ -640,7 +637,8 @@ void main() {
 				  << " gpu_allocated_bytes=" << gpuAfter.AllocatedBytes - gpuBefore.AllocatedBytes
 				  << " gpu_released_bytes=" << gpuAfter.ReleasedBytes - gpuBefore.ReleasedBytes
 				  << " gpu_live_bytes=" << gpuAfter.LiveBytes << " gpu_peak_bytes=" << gpuAfter.PeakBytes
-				  << " gpu_memory=logical_payload";
+				  << " gpu_memory=logical_payload"
+				  << render::bench::HookNames({render::RenderBoundary::PassGpu});
 		PrintTails("cpu_render_ns", cpuRenderSamples, measuredFrames);
 		PrintTails("cpu_device_idle_wait_ns", deviceIdleWaitSamples, measuredFrames);
 		PrintTails("cpu_producer_ns", producerSamples, controllerSampleCount);

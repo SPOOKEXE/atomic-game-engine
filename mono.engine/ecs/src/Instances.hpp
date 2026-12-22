@@ -228,6 +228,9 @@ namespace engine::ecs {
 	//         would make `instance` its own ancestor.
 	bool SetParent(StoreState &state, Entity instance, Entity parent);
 
+	// Implements `Store::PlaceBefore`.
+	bool PlaceBefore(StoreState &state, Entity instance, Entity sibling);
+
 	// As SetParent, with an allocation-ready callback before changing links.
 	ReparentResult SetParentPrepared(
 		StoreState &state,
@@ -266,6 +269,15 @@ namespace engine::ecs {
 	// @param state    The world to remove it from.
 	// @param instance The root of the subtree to destroy.
 	void DestroyInstance(StoreState &state, Entity instance);
+
+	// Announces that an instance and its subtree are leaving the world.
+	void AnnounceRemoval(StoreState &state, Entity instance);
+
+	// Takes whole subtrees out of the world without another announcement and
+	// keeps their handles.
+	//
+	// @param nodes Every instance of the subtrees, parents before children.
+	void ShelveInstances(StoreState &state, std::span<const Entity> nodes);
 
 	// Validates after removal notifications and before the subtree is destroyed.
 	bool DestroyInstancePrepared(

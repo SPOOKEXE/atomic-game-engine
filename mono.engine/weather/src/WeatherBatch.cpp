@@ -112,18 +112,13 @@ namespace engine::weather::detail {
 			Lanes Mask;
 		};
 
-		PackedAxis AxisLanes(Lanes coordinate, uint32_t displacement, uint32_t shift) {
-			const uint32_t fraction = displacement & 255u;
-			const Lanes shifted =
-				And(Subtract(coordinate, Broadcast((displacement >> 8u) + (fraction != 0 ? 1u : 0u))),
-					Broadcast(0x00ffffffu));
-			const uint32_t remainder = fraction != 0 ? 256u - fraction : 0u;
-			const Lanes cellFraction = ShiftRight(
-				Add(Multiply(And(shifted, Broadcast((1u << shift) - 1u)), Broadcast(256)),
-					Broadcast(remainder)),
-				shift
-			);
-			return {ShiftRight(shifted, shift), SmoothLanes(cellFraction), Broadcast(0x00ffffffu >> shift)};
+		PackedAxis AxisLanes(Lanes positionQ8, uint32_t shift) {
+			const Lanes local = And(positionQ8, Broadcast((256u << shift) - 1u));
+			return {
+				ShiftRight(positionQ8, shift + 8u),
+				SmoothLanes(ShiftRight(local, shift)),
+				Broadcast(0x00ffffffu >> shift)
+			};
 		}
 
 		Lanes CornerLanes(uint32_t seed, uint32_t purpose, uint32_t epoch, Lanes x, Lanes y, Lanes z) {
@@ -158,46 +153,58 @@ namespace engine::weather::detail {
 			);
 		}
 
-		struct PackedCoordinates {
+		// Material positions in Q8 cells, with the uniform wind and any updraft removed.
+		struct PackedPositions {
 			Lanes X;
 			Lanes Y;
 			Lanes Z;
+			// Each lane's wind relative to the steering wind, kept scalar for its signed shift.
+			std::array<std::array<int32_t, 4>, 2> DriftQ16{};
+			bool Drifts = false;
 		};
+
+		Lanes DriftLanes(const std::array<int32_t, 4> &driftQ16, int32_t age) {
+			std::array<uint32_t, 4> lanes{};
+			for (size_t lane = 0; lane < lanes.size(); ++lane)
+				lanes[lane] = DriftQ8(driftQ16[lane], age);
+			return Load(lanes);
+		}
 
 		Lanes NoiseLanes(
 			const WeatherDefinition &definition,
 			const WeatherTime &time,
-			const PackedCoordinates &coordinates,
+			const PackedPositions &positions,
 			uint32_t purpose,
 			uint32_t shift
 		) {
 			const LatticeRotation rotation = PurposeRotation(purpose);
 			const Lanes cosine = Broadcast(rotation.Cos);
 			const Lanes sine = Broadcast(rotation.Sin);
-			const uint32_t dx = time.DisplacementQ8[0];
-			const uint32_t dz = time.DisplacementQ8[2];
 			const uint32_t horizontalShift = shift + rotation.ExtraShift;
-			const PackedAxis x = AxisLanes(
-				Add(Multiply(coordinates.X, cosine), Multiply(coordinates.Z, sine)),
-				dx * rotation.Cos + dz * rotation.Sin,
-				horizontalShift
-			);
-			const PackedAxis y = AxisLanes(coordinates.Y, time.DisplacementQ8[1], shift);
-			const PackedAxis z = AxisLanes(
-				Subtract(Multiply(coordinates.Z, cosine), Multiply(coordinates.X, sine)),
-				dz * rotation.Cos - dx * rotation.Sin,
-				horizontalShift
-			);
+			const PackedAxis y = AxisLanes(positions.Y, shift);
 			const uint32_t seed = definition.Seed ^ Hash(definition.LayerKey);
-			const uint64_t tick = detail::EvolutionTick(time.PhaseTick, purpose);
-			const uint32_t epoch = static_cast<uint32_t>(tick >> 8u);
-			const uint32_t phase = static_cast<uint32_t>(tick & 255u);
-			const Lanes smoothPhase = SmoothLanes(Broadcast(phase));
-			return InterpolateLanes(
-				NoiseAtLanes(seed, purpose, epoch, x, y, z),
-				NoiseAtLanes(seed, purpose, epoch + 1u, x, y, z),
-				smoothPhase
-			);
+			const auto noiseOf = [&](const NoiseEpoch &epoch) {
+				Lanes materialX = positions.X;
+				Lanes materialZ = positions.Z;
+				if (positions.Drifts) {
+					materialX = Subtract(materialX, DriftLanes(positions.DriftQ16[0], epoch.Age));
+					materialZ = Subtract(materialZ, DriftLanes(positions.DriftQ16[1], epoch.Age));
+				}
+				return NoiseAtLanes(
+					seed,
+					purpose,
+					epoch.Epoch,
+					AxisLanes(Add(Multiply(materialX, cosine), Multiply(materialZ, sine)), horizontalShift),
+					y,
+					AxisLanes(
+						Subtract(Multiply(materialZ, cosine), Multiply(materialX, sine)), horizontalShift
+					)
+				);
+			};
+			const auto epochs = NoiseEpochs(time.PhaseTick, purpose);
+			const uint32_t phase =
+				static_cast<uint32_t>(detail::EvolutionTick(time.PhaseTick, purpose) & 255u);
+			return InterpolateLanes(noiseOf(epochs[0]), noiseOf(epochs[1]), SmoothLanes(Broadcast(phase)));
 		}
 	}
 #endif
@@ -224,27 +231,34 @@ namespace engine::weather::detail {
 		};
 		for (size_t index = 0; index < packedCount; index += 4) {
 			std::array<uint32_t, 4> x{}, y{}, z{};
+			std::array<CellBackground, 4> backgrounds;
+			std::array<std::array<int32_t, 4>, 2> drift{};
 			for (size_t lane = 0; lane < 4; lane++) {
-				x[lane] = static_cast<uint32_t>(coordinates[index + lane].X);
-				y[lane] = static_cast<uint32_t>(coordinates[index + lane].Y);
-				z[lane] = static_cast<uint32_t>(coordinates[index + lane].Z);
+				const CellCoordinate &coordinate = coordinates[index + lane];
+				backgrounds[lane] = SampleBackground(definition, time, coordinate);
+				const MaterialShift &material = backgrounds[lane].Material;
+				x[lane] = static_cast<uint32_t>(coordinate.X) * 256u - time.DisplacementQ8[0];
+				y[lane] =
+					static_cast<uint32_t>(coordinate.Y) * 256u - time.DisplacementQ8[1] - material.RiseQ8;
+				z[lane] = static_cast<uint32_t>(coordinate.Z) * 256u - time.DisplacementQ8[2];
+				drift[0][lane] = material.DriftQ16[0];
+				drift[1][lane] = material.DriftQ16[1];
 			}
-			const PackedCoordinates packedCoordinates{Load(x), Load(y), Load(z)};
+			const PackedPositions positions{Load(x), Load(y), Load(z), drift, definition.LevelCount != 0};
 			std::array<std::array<uint32_t, 4>, 8> fields{};
 			for (size_t field = 0; field < fields.size(); field++) {
 				const uint32_t fieldShift = field == 0	 ? std::min(shift + 2u, 12u)
 											: field == 3 ? (shift > 2u ? shift - 2u : 0u)
 														 : shift;
-				Store(
-					NoiseLanes(definition, time, packedCoordinates, purposes[field], fieldShift),
-					fields[field]
-				);
+				Store(NoiseLanes(definition, time, positions, purposes[field], fieldShift), fields[field]);
 			}
 			for (size_t lane = 0; lane < 4; lane++) {
 				std::array<uint32_t, 8> noise{};
 				for (size_t field = 0; field < noise.size(); field++)
 					noise[field] = fields[field][lane];
-				output[index + lane] = FinishWeatherSample(definition, coordinates[index + lane], noise);
+				output[index + lane] = FinishWeatherSample(
+					definition, time, coordinates[index + lane], noise, backgrounds[lane]
+				);
 			}
 		}
 		return packedCount;

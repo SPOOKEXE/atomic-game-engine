@@ -19,6 +19,8 @@
 //
 // @tier L12 · client
 
+#include "../pipeline/TargetPipelines.hpp"
+
 #include <engine/core/Name.hpp>
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Entity.hpp>
@@ -153,10 +155,10 @@ namespace engine::render {
 		SDL_GPUComputePipeline *Resolve = nullptr;
 		bool PipelinesTried = false;
 		// The splash ring weather particles write where rain lands, and the
-		// pipelines that draw it into a display and an HDR target.
+		// pipeline that draws it.
 		SDL_GPUBuffer *Splashes = nullptr;
-		std::array<SDL_GPUGraphicsPipeline *, 2> Splash{};
-		std::array<bool, 2> SplashTried{};
+		TargetPipeline Splash;
+		bool SplashTried = false;
 
 		RainResources() = default;
 		RainResources(const RainResources &) = delete;
@@ -186,14 +188,10 @@ namespace engine::render {
 	PlaceRainMap(core::Vector3 eye, core::Vector3 direction, float extent, uint32_t resolution);
 
 	// The splash pipeline over `rain-splash.vert` and `rain-splash.frag`:
-	// premultiplied over a colour target of `format`, depth tested against
-	// the scene and never written. The caller keeps the shaders.
-	SDL_GPUGraphicsPipeline *MakeSplashPipeline(
-		SDL_GPUDevice *device,
-		SDL_GPUShader *vertex,
-		SDL_GPUShader *fragment,
-		SDL_GPUTextureFormat format,
-		SDL_GPUTextureFormat depthFormat
+	// premultiplied over one colour target, depth tested against the scene and
+	// never written. The caller keeps the shaders.
+	TargetPipeline MakeSplashPipeline(
+		TargetPipelines &pipelines, SDL_GPUShader *vertex, SDL_GPUShader *fragment, TargetFormats formats
 	);
 
 	// Steps a world's exposed-surface history to `seconds` once per frame.

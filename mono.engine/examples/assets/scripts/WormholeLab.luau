@@ -103,7 +103,7 @@ local SHAPE_SECONDS = 4
 -- The lab's controls: each slider's range and the step one press moves it.
 type Slider = {Minimum: number, Maximum: number, Step: number}
 local SLIDERS: {[string]: Slider} = {
-	Depth = {Minimum = 0.01, Maximum = 1.5, Step = 0.1},
+	Depth = {Minimum = 0.01, Maximum = 10, Step = 0.1},
 	Squash = {Minimum = 0.25, Maximum = 3, Step = 0.25},
 	Softness = {Minimum = 0.01, Maximum = 1, Step = 0.05},
 	Size = {Minimum = 0.5, Maximum = 2, Step = 0.25},
@@ -128,8 +128,8 @@ end
 
 -- One control: "Shape" cycles the shape, "<Slider>+" and "<Slider>-" step a
 -- slider, "<Slider>=<number>" sets it. Values are clamped to the slider's range.
-local function control(payload: string)
-	if #payload > 32 then
+local function control(_sender: Player?, payload: any)
+	if type(payload) ~= "string" or #payload > 32 then
 		return
 	end
 	workspace:SetAttribute("WormholeLabHold", true)

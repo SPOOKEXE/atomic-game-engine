@@ -3,6 +3,7 @@
 
 #include "cameras/SurfaceCamerasInternal.hpp"
 
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/core/types/Color3.hpp>
 #include <engine/ecs/Store.hpp>
@@ -17,7 +18,6 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
-#include <engine/scene/portals/PortalTransform.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -134,7 +134,7 @@ namespace engine::scene {
 		// runs only when more panes hold a slot than this frame handed out, and
 		// that mismatch is a mirror having gone.
 		void ReleaseUnaimedSurfaces(Store &store, std::span<const Aim> aims) {
-			ENGINE_PROFILE("release unaimed surfaces");
+			ENGINE_PROFILE_CAT("release unaimed surfaces", core::ProfileCategory::Portals);
 
 			// **Deduplicated, because two cameras aiming at one part hand out
 			// two slots and leave one holder.** Counting the slots instead would
@@ -278,18 +278,6 @@ namespace engine::scene {
 			Vector3 First;
 			Vector3 Second;
 			//@}
-
-			// What moved the pane here from where it stands.
-			//
-			// **Carried out of this struct rather than recomputed**, because the
-			// pane has to be mapped by *exactly* this transform again when it
-			// samples the image - `SurfaceLens::Mapping` says why, and a second
-			// derivation of the same matrix is a second chance to disagree with
-			// the placement about a sign.
-			//
-			// Identity for a mirror. See the component's comment for why that is
-			// the reflection's equal on the only points that are shaded with it.
-			PortalTransform Map;
 
 			// The viewer's own frustum corners, as directions, put through the
 			// same map as everything else here.
@@ -530,15 +518,6 @@ namespace engine::scene {
 			aimed.Lens.ClipNormal = placement.Forward;
 			aimed.Lens.ClipDistance = placement.Forward.Dot(placement.Centre);
 
-			// The map the pane is read back through, identity for a mirror.
-			//
-			// Three fields because the map is a similarity and a `CFrame` is not.
-			// `client::CollectSurfaceViews` composes them into the matrix the
-			// shader wants.
-			aimed.Lens.Mapping = placement.Map.Frame;
-			aimed.Lens.MappingOrigin = placement.Map.Origin;
-			aimed.Lens.MappingScale = placement.Map.Scale;
-
 			aimed.Renders = true;
 			return aimed;
 		}
@@ -591,9 +570,8 @@ namespace engine::scene {
 		bool FaceOf(Store &store, Entity camera, NormalId face, Face &out) {
 			const Entity parent = store.ParentOf(camera);
 			if (parent == NULL_ENTITY) {
-				// Parented to the world rather than to a part. Left exactly
-				// where it was put, which is the script-authored arrangement
-				// and still a legal way to build a mirror.
+				// Parented to the world rather than to a part, so it is left
+				// where it was put.
 				return false;
 			}
 
@@ -727,9 +705,7 @@ namespace engine::scene {
 		// **The mapped rectangle is the pane itself**, because a reflection fixes
 		// every point of the plane it reflects through. That is why this looks
 		// like it is not mapping anything: it is, and the map happens to be the
-		// identity on exactly the four corners that matter - which is also why
-		// `Placement::Map` is left identity here and `SurfaceLens::Mapping` comes
-		// out identity with it.
+		// identity on exactly the four corners that matter.
 		Placement placement;
 		placement.Eye = at - unit * (2.0f * distance);
 		placement.Centre = pane.Centre;
@@ -760,7 +736,7 @@ namespace engine::scene {
 	}
 
 	size_t GatherSurfacePanes(Store &store, std::vector<SurfacePane> &panes) {
-		ENGINE_PROFILE("gather surface panes");
+		ENGINE_PROFILE_CAT("gather surface panes", core::ProfileCategory::Portals);
 
 		panes.clear();
 
@@ -768,9 +744,8 @@ namespace engine::scene {
 			[&](Entity entity, const SurfaceCamera &target, const Camera &lens, const Transform &) {
 				Face face;
 				if (!FaceOf(store, entity, target.Face, face)) {
-					// Parented to the world rather than to a part, which is the
-					// script-authored arrangement: there is no face to reflect
-					// through and the camera keeps whatever it was given.
+					// Parented to the world rather than to a part, so there is no
+					// face to reflect through.
 					return;
 				}
 
@@ -811,18 +786,8 @@ namespace engine::scene {
 		return authored == nullptr ? AUTOMATIC_SURFACE_BOUNCES : authored->Levels;
 	}
 
-	uint32_t NextSurfaceBounces(const SurfaceBounceProbe &measured, uint32_t ceiling) {
-		// **Floored at one rather than at zero**, because a frame that drew no
-		// surface at all has measured nothing about mirrors - the ordinary case
-		// in a scene with none - and the next frame has to be allowed to draw
-		// the first level to find out.
-		const uint32_t top = std::max(ceiling, 1u);
-		const uint32_t wanted = measured.Resolved + (measured.Deeper ? 1u : 0u);
-		return std::clamp(wanted, 1u, top);
-	}
-
 	size_t GatherSurfaceSlots(Store &store, std::vector<SurfaceSlot> &slots) {
-		ENGINE_PROFILE("gather surface slots");
+		ENGINE_PROFILE_CAT("gather surface slots", core::ProfileCategory::Portals);
 		slots.clear();
 		// A surface camera in storage takes no slot, so templates never push a
 		// Workspace mirror past `MAX_SURFACES`. Every walk here skips the same
@@ -845,7 +810,7 @@ namespace engine::scene {
 	}
 
 	size_t AimSurfaceCameras(Store &store) {
-		ENGINE_PROFILE("aim surface cameras");
+		ENGINE_PROFILE_CAT("aim surface cameras", core::ProfileCategory::Portals);
 
 		std::vector<Aim> &pending = PendingAims();
 		pending.clear();
@@ -1058,13 +1023,17 @@ namespace engine::scene {
 		// has been visited and told to stop sampling, which is work - but the
 		// caller asks this to find out whether there is a reflection in the
 		// scene, and counting a blank one would answer yes.
-		return static_cast<size_t>(std::count_if(pending.begin(), pending.end(), [](const Aim &aim) {
-			return aim.Renders;
-		}));
+		const auto rendered = static_cast<size_t>(
+			std::count_if(pending.begin(), pending.end(), [](const Aim &aim) { return aim.Renders; })
+		);
+		core::FrameGraph::Count(
+			"surface cameras aimed", core::ProfileCategory::Portals, static_cast<double>(rendered)
+		);
+		return rendered;
 	}
 
 	size_t AppendSurfaceFaceMarkers(Store &store, std::vector<DrawInstance> &out) {
-		ENGINE_PROFILE("mark surface faces");
+		ENGINE_PROFILE_CAT("mark surface faces", core::ProfileCategory::Portals);
 
 		size_t appended = 0;
 

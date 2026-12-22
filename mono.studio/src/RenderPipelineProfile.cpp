@@ -1,4 +1,5 @@
-#include <engine/core/FrameGraph.hpp>
+#include "EditorState.hpp"
+
 #include <engine/graph/ExecutionPlan.hpp>
 #include <engine/graph/PipelineProfile.hpp>
 #include <engine/graph/Schedule.hpp>
@@ -11,19 +12,6 @@
 
 namespace studio {
 	namespace {
-		template <typename Timings>
-		double ProfilePassTiming(const Timings &timings, const engine::graph::ProfilePass &pass) {
-			if (const auto named = timings.find(pass.Name.Id()); named != timings.end()) return named->second;
-			if (const auto kind = timings.find(pass.Kind.Id()); kind != timings.end()) return kind->second;
-			return 0.0;
-		}
-		double ProfileFrameGraphWallTime(const engine::graph::ProfilePass &pass) {
-			double microseconds = 0.0;
-			for (const engine::core::FrameSpan &span : engine::core::FrameGraph::Spans())
-				if (span.Name == pass.Name.Text() || span.Name == pass.Kind.Text())
-					microseconds += static_cast<double>(span.Milliseconds) * 1000.0;
-			return microseconds;
-		}
 		template <typename Draw>
 		bool DrawStageImages(
 			const engine::graph::PipelineProfile &profile, const engine::graph::Node &node, Draw draw
@@ -41,6 +29,37 @@ namespace studio {
 					}
 			return drew;
 		}
+
+		// Whether the node that previews this resource shows its spectrum reversed.
+		bool ReversedSpectrum(const RenderPipelineWorkspace &pipelines, engine::core::Name resource) {
+			const RenderPipelineTrace *trace = pipelines.Trace();
+			if (trace == nullptr) return false;
+			for (const engine::ang::NodeInstance &node : pipelines.Canvas().Nodes()) {
+				const engine::graph::ResourceDesc *shown = trace->Output(
+					node.Id, RenderPipelinePreviewPort(pipelines.Catalogue().TypeOf(node).Outputs)
+				);
+				if (shown == nullptr || shown->Name != resource) continue;
+				const engine::ang::Value reverse = RenderPipelineParam(node, "preview.reverse-spectrum");
+				return reverse.Get<bool>() != nullptr && *reverse.Get<bool>();
+			}
+			return false;
+		}
+
+		// A copy of a frame's image that stays alive while the interface draws it. The
+		// image itself is freed in the frame that changes its format or its size, after
+		// the interface has recorded its draws.
+		void *ProfilePicture(
+			engine::render::Renderer &renderer,
+			const RenderPipelineWorkspace &pipelines,
+			engine::core::Name pipeline,
+			engine::core::Name resource,
+			size_t slot
+		) {
+			engine::render::RefreshResourcePreview(
+				renderer, pipeline, resource, slot, ReversedSpectrum(pipelines, resource)
+			);
+			return renderer.ResourcePreviewTexture(pipeline, resource, slot);
+		}
 	}
 	void Editor::DrawPipelineProfile() {
 		if (!ShowPipelineProfile) {
@@ -57,27 +76,21 @@ namespace studio {
 			return;
 		}
 
-		engine::graph::PipelineDocument document;
-		std::string error;
-		engine::graph::RenderGraph graph;
-		engine::core::Name offender;
-		engine::graph::CompiledGraph compiled;
-		if (!SaveRenderPipelineGraph(RenderPipelineGraph, RenderPipelineBasis, document, error) ||
-			engine::graph::Build(document, graph, offender) != engine::graph::PipelineDocumentStatus::Ok ||
-			graph.Compile(compiled, offender) != engine::graph::GraphStatus::Ok) {
-			ImGui::TextWrapped(
-				"The edited pipeline does not compile: %s",
-				!error.empty() ? error.c_str() : std::string(offender.Text()).c_str()
-			);
+		PrepareRenderPipelineCanvas();
+		FollowRenderPipeline();
+		const RenderPipelineTrace *trace = State->RenderPipelines.Trace();
+		if (trace == nullptr) {
+			ImGui::TextWrapped("%s", State->RenderPipelines.Status.c_str());
 			DrawProfileWatch();
 			ImGui::End();
 			return;
 		}
+		const engine::graph::RenderGraph &graph = trace->Graph;
 
 		const uint32_t width = WorldTarget.IsValid() ? WorldTarget.Width : 1920;
 		const uint32_t height = WorldTarget.IsValid() ? WorldTarget.Height : 1080;
 		engine::graph::PipelineProfile profile =
-			engine::graph::ProfilePipeline(graph, compiled, width, height);
+			engine::graph::ProfilePipeline(graph, trace->Compiled, width, height);
 		engine::graph::ExecutionSchedule schedule;
 		engine::core::Name scheduleOffender;
 		std::vector<engine::graph::PlannedCommandBuffer> commandBuffers;
@@ -85,13 +98,8 @@ namespace studio {
 			engine::graph::ScheduleStatus::Ok) {
 			commandBuffers = engine::graph::PlanCommandBuffers(schedule);
 		}
-		const auto &gpuTimings = Renderer.PassTimings();
-		const auto &wallTimings = Renderer.PassWallTimes();
-		for (engine::graph::ProfilePass &pass : profile.Passes) {
-			pass.Elapsed = ProfilePassTiming(gpuTimings, pass);
-			pass.Wall = ProfilePassTiming(wallTimings, pass);
-			if (pass.Wall == 0.0) pass.Wall = ProfileFrameGraphWallTime(pass);
-		}
+		State->RenderPipelineFrames.Read(RenderPipelineInstalledName);
+		State->RenderPipelineFrames.Time(profile);
 		const auto mib = [](uint64_t bytes) { return static_cast<double>(bytes) / (1024.0 * 1024.0); };
 		int profilingTier = static_cast<int>(Renderer.Profiling());
 		const char *profilingTiers[] = {"Off", "CPU", "Full"};
@@ -143,21 +151,27 @@ namespace studio {
 			ImGui::TableSetupColumn("GPU ms", ImGuiTableColumnFlags_WidthFixed, 80.0f);
 			ImGui::TableSetupColumn("Wall ms", ImGuiTableColumnFlags_WidthFixed, 80.0f);
 			ImGui::TableHeadersRow();
-			for (const engine::graph::ProfilePass &pass : profile.Passes) {
+			const auto row = [](const std::string &name, double gpu, double wall) {
 				ImGui::TableNextRow();
 				ImGui::TableSetColumnIndex(0);
-				ImGui::TextUnformatted(std::string(pass.Name.Text()).c_str());
-				ImGui::TableSetColumnIndex(1);
-				if (pass.Elapsed > 0.0) {
-					ImGui::Text("%.3f", pass.Elapsed / 1000.0);
-				} else {
-					ImGui::TextDisabled("unmeasured");
+				ImGui::TextUnformatted(name.c_str());
+				for (const double microseconds : {gpu, wall}) {
+					ImGui::TableNextColumn();
+					if (microseconds > 0.0) {
+						ImGui::Text("%.3f", microseconds / 1000.0);
+					} else {
+						ImGui::TextDisabled("unmeasured");
+					}
 				}
-				ImGui::TableSetColumnIndex(2);
-				if (pass.Wall > 0.0) {
-					ImGui::Text("%.3f", pass.Wall / 1000.0);
-				} else {
-					ImGui::TextDisabled("unmeasured");
+			};
+			for (const RenderPipelinePassGroup &group : GroupRenderPasses(*trace, profile)) {
+				if (group.Composite.IsValid()) {
+					row(std::string(group.Composite.Text()), group.Elapsed, group.Wall);
+				}
+				for (const size_t index : group.Passes) {
+					const engine::graph::ProfilePass &pass = profile.Passes[index];
+					const std::string indent(group.Composite.IsValid() ? "    " : "");
+					row(indent + std::string(pass.Name.Text()), pass.Elapsed, pass.Wall);
 				}
 			}
 			ImGui::EndTable();
@@ -252,7 +266,14 @@ namespace studio {
 		engine::core::Name resource, uint32_t width, uint32_t height, float maximumWidth
 	) {
 		const std::string name(resource.Text());
-		void *texture = Renderer.ResourceTexture(resource, 0);
+		const auto drawn = RenderPipelineRenderedSlots.find(RenderPipelineWorld.Index);
+		void *texture = ProfilePicture(
+			Renderer,
+			State->RenderPipelines,
+			RenderPipelineInstalledName,
+			resource,
+			drawn == RenderPipelineRenderedSlots.end() ? 0 : drawn->second
+		);
 		ImGui::TextUnformatted(name.c_str());
 		if (texture == nullptr || width == 0 || height == 0) {
 			ImGui::TextDisabled("No image is allocated for the current viewport.");
@@ -262,14 +283,7 @@ namespace studio {
 		const float available = std::max(ImGui::GetContentRegionAvail().x, 64.0f);
 		const float shown = std::min(available, maximumWidth);
 		const float aspect = static_cast<float>(width) / static_cast<float>(height);
-		const engine::render::SceneExtent extent =
-			engine::render::ResourceTextureExtent(Renderer, resource, 0);
-		ImGui::Image(
-			reinterpret_cast<ImTextureID>(texture),
-			ImVec2{shown, shown / std::max(aspect, 0.01f)},
-			ImVec2{0.0f, 0.0f},
-			ImVec2{extent.U, extent.V}
-		);
+		ImGui::Image(reinterpret_cast<ImTextureID>(texture), ImVec2{shown, shown / std::max(aspect, 0.01f)});
 		if (ImGui::IsItemClicked()) {
 			ProfileWatched = resource;
 			ShowPipelineProfile = true;
@@ -288,7 +302,14 @@ namespace studio {
 
 		ImGui::Separator();
 		const std::string name(ProfileWatched.Text());
-		void *texture = Renderer.ResourceTexture(ProfileWatched, 0);
+		const auto drawn = RenderPipelineRenderedSlots.find(RenderPipelineWorld.Index);
+		void *texture = ProfilePicture(
+			Renderer,
+			State->RenderPipelines,
+			RenderPipelineInstalledName,
+			ProfileWatched,
+			drawn == RenderPipelineRenderedSlots.end() ? 0 : drawn->second
+		);
 		if (texture == nullptr || !WorldTarget.IsValid()) {
 			ImGui::TextDisabled("%s has no allocated image in the current viewport.", name.c_str());
 			return;
@@ -315,14 +336,7 @@ namespace studio {
 		const float available = std::max(ImGui::GetContentRegionAvail().x, 64.0f);
 		const float shown = std::min(available, 420.0f);
 		const float aspect = static_cast<float>(WorldTarget.Width) / static_cast<float>(WorldTarget.Height);
-		const engine::render::SceneExtent extent =
-			engine::render::ResourceTextureExtent(Renderer, ProfileWatched, 0);
-		ImGui::Image(
-			reinterpret_cast<ImTextureID>(texture),
-			ImVec2{shown, shown / std::max(aspect, 0.01f)},
-			ImVec2{0.0f, 0.0f},
-			ImVec2{extent.U, extent.V}
-		);
+		ImGui::Image(reinterpret_cast<ImTextureID>(texture), ImVec2{shown, shown / std::max(aspect, 0.01f)});
 
 		if (!matching) {
 			return;

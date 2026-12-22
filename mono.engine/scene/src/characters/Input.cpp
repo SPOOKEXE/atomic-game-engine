@@ -48,7 +48,12 @@ namespace engine::scene {
 			"F4",		  "F5",			 "F6",
 			"F7",		  "F8",			 "F9",
 			"F10",		  "F11",		 "F12",
-			"Slash",
+			"Slash",	  "Semicolon",	 "Quote",
+			"Comma",	  "Period",		 "Minus",
+			"Equals",	  "LeftBracket", "RightBracket",
+			"BackSlash",  "Backquote",	 "Insert",
+			"Delete",	  "Home",		 "End",
+			"PageUp",	  "PageDown",
 
 			"ButtonA",	  "ButtonB",	 "ButtonX",
 			"ButtonY",	  "ButtonL1",	 "ButtonR1",
@@ -119,10 +124,8 @@ namespace engine::scene {
 		//
 		// The number is what the members happen to add up to rather than a target
 		// - the point is that changing it is a decision somebody has to make here.
-		// `KeyCode::Slash` was the 65th keyboard key, so each of the three key
-		// sets took a second word; `MouseDeltaSensitivity` and `FrameMouseDelta`
-		// took it from 80 to 96.
-		constexpr size_t SIZE_IS_PINNED = 96;
+		// Four key sets of two words each are 64 of it.
+		constexpr size_t SIZE_IS_PINNED = 112;
 		static_assert(
 			sizeof(InputState) == SIZE_IS_PINNED,
 			"InputState changed size: take a new field out of Reserved, or move the save format on purpose"
@@ -192,8 +195,23 @@ namespace engine::scene {
 		return "End";
 	}
 
+	const char *Describe(SwipeDirection direction) {
+		static constexpr std::array<const char *, static_cast<size_t>(SwipeDirection::Count)> NAMES{
+			"Right", "Left", "Up", "Down", "None"
+		};
+		const auto index = static_cast<size_t>(direction);
+		return index < NAMES.size() ? NAMES[index] : "None";
+	}
+
 	const char *Describe(InputSource source) {
 		const auto index = static_cast<size_t>(source);
 		return index < SOURCE_NAMES.size() ? SOURCE_NAMES[index].data() : SOURCE_NAMES[0].data();
+	}
+
+	InputSource SourceFromName(std::string_view name) {
+		for (size_t index = 0; index < SOURCE_NAMES.size(); index++) {
+			if (SOURCE_NAMES[index] == name) return static_cast<InputSource>(index);
+		}
+		return InputSource::Count;
 	}
 }

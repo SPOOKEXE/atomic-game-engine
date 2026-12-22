@@ -6,9 +6,13 @@
 // part that genuinely differs, which is how a connected pair is made and how a
 // child finds the end it was given.
 
+#include "SocketChannel.hpp"
 #include "platform/Socket.hpp"
 
+#include <engine/core/Log.hpp>
 #include <engine/parallel/ProcessChannel.hpp>
+
+#include <memory>
 
 namespace engine::parallel {
 
@@ -40,5 +44,22 @@ namespace engine::parallel {
 	void ChannelEnd::Adopt(int64_t handle) {
 		Close();
 		Value = handle;
+	}
+
+	std::unique_ptr<Channel> AdoptSocketChannel(int64_t handle, const ChannelSettings &settings) {
+		if (handle < 0) {
+			return nullptr;
+		}
+		platform::SocketKeepFromChildren(handle);
+		if (!platform::SocketMakeNonBlocking(handle)) {
+			ENGINE_ERROR("could not configure an adopted socket");
+			platform::SocketClose(handle);
+			return nullptr;
+		}
+		return std::make_unique<SocketChannel>(handle, settings);
+	}
+
+	void KeepFromChildren(int64_t handle) {
+		platform::SocketKeepFromChildren(handle);
 	}
 }

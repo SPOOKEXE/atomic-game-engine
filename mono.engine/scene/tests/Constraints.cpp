@@ -6,7 +6,9 @@
 // produces a hinge without a `Kind` field saying so, and that only works if the
 // prototype rows are actually set.
 
+#include <engine/core/Bytes.hpp>
 #include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Attachments.hpp>
 #include <engine/scene/Components.hpp>
@@ -17,6 +19,9 @@
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+
+#include <cmath>
+#include <limits>
 
 TEST_SUITE_ID("engine.scene.constraints")
 
@@ -31,6 +36,7 @@ using engine::scene::Attachment;
 using engine::scene::AttachmentClass;
 using engine::scene::Constraint;
 using engine::scene::CONSTRAINT_AXES;
+using engine::scene::ConstraintActuator;
 using engine::scene::ConstraintClass;
 using engine::scene::ConstraintMotion;
 using engine::scene::IsDrivenJoint;
@@ -204,6 +210,12 @@ TEST_CASE("one unattached end is pinned to the world rather than refused", "[sce
 	// An unanchored first end is the case there is nothing to solve for.
 	Constraint loose;
 	CHECK_FALSE(JointBodies(store, loose, a, b));
+
+	// Nor is one whose second end is gone: it would hang its body in mid-air.
+	joint.Attachment1 = MakeAnchor(store, "Wall");
+	CHECK(JointBodies(store, joint, a, b));
+	store.Destroy(joint.Attachment1);
+	CHECK_FALSE(JointBodies(store, joint, a, b));
 }
 
 TEST_CASE("a joint crosses a snapshot whole", "[scene][constraints]") {
@@ -218,6 +230,15 @@ TEST_CASE("a joint crosses a snapshot whole", "[scene][constraints]") {
 	joint.AngularUpper[0] = 1.0f;
 	joint.Stiffness = 250.0f;
 	joint.Target = CFrame(Vector3(0.0f, 3.0f, 0.0f));
+	joint.LinearActuator = ConstraintActuator::Servo;
+	joint.AngularActuator = ConstraintActuator::Motor;
+	joint.AngularVelocity = -4.0f;
+	joint.LinearVelocity = 2.0f;
+	joint.DisableCollisions = true;
+	joint.Enabled = false;
+	joint.Broken = true;
+	joint.BreakForce = 900.0f;
+	joint.BreakTorque = 70.0f;
 	source.Set(instance, joint);
 
 	engine::core::ByteWriter writer;
@@ -233,6 +254,99 @@ TEST_CASE("a joint crosses a snapshot whole", "[scene][constraints]") {
 	CHECK(back->AngularUpper[0] == 1.0f);
 	CHECK(back->Stiffness == 250.0f);
 	CHECK(back->Target.Position.Y == 3.0f);
+	CHECK(back->LinearActuator == ConstraintActuator::Servo);
+	CHECK(back->AngularActuator == ConstraintActuator::Motor);
+	CHECK(back->AngularVelocity == -4.0f);
+	CHECK(back->LinearVelocity == 2.0f);
+	CHECK(back->DisableCollisions);
+	CHECK_FALSE(back->Enabled);
+	CHECK(back->Broken);
+	CHECK(back->BreakForce == 900.0f);
+	CHECK(back->BreakTorque == 70.0f);
+}
+
+TEST_CASE("a joint saved before actuators and break loads still opens", "[scene][constraints]") {
+	// The older row is the struct's bytes up to `MaxTorque`.
+	RegisterSceneClasses();
+	const auto &wire = engine::ecs::Components::Describe(engine::ecs::Components::Of<Constraint>());
+
+	engine::core::ByteWriter writer;
+	for (const uint64_t anchor : {uint64_t{77}, uint64_t{78}})
+		writer.WriteUInt64(anchor);
+	for (const float value : {1.0f, 2.0f, 3.0f, 0.0f, 0.0f, 0.0f, 1.0f})
+		writer.WriteFloat(value);
+	for (const uint8_t flag : {0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0})
+		writer.WriteUInt8(flag);
+	for (int limit = 0; limit < 12; limit++)
+		writer.WriteFloat(static_cast<float>(limit));
+	for (const float value : {40.0f, 5.0f, 600.0f, 700.0f})
+		writer.WriteFloat(value);
+
+	Constraint joint;
+	engine::core::ByteReader reader(writer.Bytes());
+	wire.Read(reader, &joint, 1);
+	REQUIRE_FALSE(reader.Failed());
+	CHECK(reader.Remaining() == 0);
+	CHECK(joint.Attachment0 == Entity{77});
+	CHECK(joint.Attachment1 == Entity{78});
+	CHECK(joint.Target.Position == Vector3(1.0f, 2.0f, 3.0f));
+	CHECK(joint.Angular[0] == ConstraintMotion::Limited);
+	CHECK(joint.Enabled);
+	CHECK(joint.AngularUpper[2] == 11.0f);
+	CHECK(joint.MaxTorque == 700.0f);
+	CHECK(joint.LinearActuator == ConstraintActuator::None);
+	CHECK_FALSE(joint.Broken);
+	CHECK(joint.BreakForce == 0.0f);
+}
+
+TEST_CASE(
+	"actuator, limit and break properties reach the joint and refuse bad values", "[scene][constraints]"
+) {
+	RegisterSceneClasses();
+	Store store("constraints_test.properties");
+	const Entity hinge = store.CreateInstance(Classes::Find(Name("HingeConstraint")), "Hinge");
+	const auto flag = [&](const char *name) {
+		bool value = false;
+		REQUIRE(store.GetProperty(hinge, Name(name), &value, sizeof(value)));
+		return value;
+	};
+	const auto set = [&](const char *name, auto value) {
+		return store.SetProperty(hinge, Name(name), &value, sizeof(value));
+	};
+
+	CHECK_FALSE(flag("LimitsEnabled"));
+	CHECK(set("LimitsEnabled", true));
+	CHECK(flag("LimitsEnabled"));
+	CHECK(store.Get<Constraint>(hinge)->Angular[0] == ConstraintMotion::Limited);
+	CHECK(store.Get<Constraint>(hinge)->Angular[1] == ConstraintMotion::Locked);
+	CHECK(set("LimitsEnabled", false));
+	CHECK(store.Get<Constraint>(hinge)->Angular[0] == ConstraintMotion::Free);
+
+	CHECK(set("AngularActuator", Name("Motor")));
+	CHECK(store.Get<Constraint>(hinge)->AngularActuator == ConstraintActuator::Motor);
+	CHECK(set("AngularVelocity", 6.0f));
+	CHECK(store.Get<Constraint>(hinge)->AngularVelocity == 6.0f);
+	set("AngularVelocity", std::numeric_limits<float>::quiet_NaN());
+	CHECK(std::isfinite(store.Get<Constraint>(hinge)->AngularVelocity));
+	set("MaxTorque", std::numeric_limits<float>::infinity());
+	CHECK(std::isfinite(store.Get<Constraint>(hinge)->MaxTorque));
+	set("BreakForce", -5.0f);
+	CHECK(store.Get<Constraint>(hinge)->BreakForce >= 0.0f);
+
+	// A broken joint says so, cannot be told otherwise, and enabling repairs it.
+	store.GetMutable<Constraint>(hinge)->Enabled = false;
+	store.GetMutable<Constraint>(hinge)->Broken = true;
+	CHECK(flag("Broken"));
+	CHECK_FALSE(set("Broken", false));
+	CHECK(flag("Broken"));
+	CHECK(set("Enabled", true));
+	CHECK_FALSE(flag("Broken"));
+
+	// A rope's length is its limit, so it has no axis to open.
+	const Entity rope = store.CreateInstance(Classes::Find(Name("RopeConstraint")), "Rope");
+	const bool open = false;
+	store.SetProperty(rope, Name("LimitsEnabled"), &open, sizeof(open));
+	CHECK(store.Get<Constraint>(rope)->Linear[0] == ConstraintMotion::Limited);
 }
 
 TEST_CASE("Active reports each joint class inside the joint cap", "[scene][constraints]") {

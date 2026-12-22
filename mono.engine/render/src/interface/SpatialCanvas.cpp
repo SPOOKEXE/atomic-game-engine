@@ -1,13 +1,20 @@
 #include "resources/Primitives.hpp"
 
+#include <engine/core/math/Raycast.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/gui/Components.hpp>
 #include <engine/gui/Input.hpp>
 #include <engine/gui/Registration.hpp>
+#include <engine/physics/Query.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/interface/SpatialCanvas.hpp>
+#include <engine/scene/Attachments.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/Part.hpp>
+#include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/ToolActivation.hpp>
 
 #include <glm/gtc/matrix_inverse.hpp>
 
@@ -39,6 +46,41 @@ namespace engine::render {
 				return store.Alive(adornee) ? adornee : ecs::NULL_ENTITY;
 			}
 			return store.ParentOf(collector);
+		}
+
+		// Whether a part covers a canvas behind it: only a fully opaque one
+		// writes the depth the canvas is drawn against. The local player's own
+		// character never does, so a body or a held tool in front of the camera
+		// cannot make a panel unusable.
+		bool CoversCanvas(const Store &store, Entity collider) {
+			const scene::Visual *visual = store.Get<scene::Visual>(collider);
+			if (visual == nullptr || visual->Transparency > 0.0f ||
+				scene::LocalTransparencyOf(store, collider) > 0.0f)
+				return false;
+			const auto *local = store.Resource<scene::LocalPlayer>();
+			if (local == nullptr || !store.Alive(local->Instance)) return true;
+			const Entity character = scene::CharacterOf(store, local->Instance);
+			return character == ecs::NULL_ENTITY || !store.IsDescendantOf(collider, character);
+		}
+
+		// Whether an opaque part stands between the pointer and where it meets a
+		// canvas. The part the canvas is on never does: a face and the canvas a
+		// hairline off it are one thing to whoever clicks.
+		bool
+		CanvasCovered(const Store &store, Entity collector, const SpatialPickRay &ray, float canvasDistance) {
+			Entity adornee;
+			if (const auto *surface = store.Get<gui::Surface>(collector)) adornee = surface->Adornee;
+			if (const auto *billboard = store.Get<gui::Billboard>(collector)) adornee = billboard->Adornee;
+			const Entity own = AttachedTo(store, collector, adornee);
+			return physics::Raycast(
+					   store,
+					   core::Ray{ray.Origin, ray.Direction},
+					   canvasDistance,
+					   {.Ignore = {&own, 1},
+						.Triggers = physics::QueryTriggers::Exclude,
+						.Accept = CoversCanvas}
+			)
+				.has_value();
 		}
 
 		// Pixels per stud for a part-less surface that authored none.
@@ -275,6 +317,13 @@ namespace engine::render {
 			if (frame == nullptr) {
 				frame = &origin;
 				bounds = nullptr;
+			}
+
+			// An attachment is a point with no box, placed through its parent.
+			scene::Transform point;
+			if (part != ecs::NULL_ENTITY && store.Get<scene::Attachment>(part) != nullptr) {
+				point.Frame = scene::ResolveAttachment(store, part);
+				frame = &point;
 			}
 
 			if (!hasCamera) {
@@ -669,13 +718,13 @@ namespace engine::render {
 			axisY = quad.AxisY;
 			normal = eye.LookVector() * -1.0f;
 		}
-		const float denominator = ray.Direction.Dot(normal);
-		if (!std::isfinite(denominator) || std::abs(denominator) <= 1.0e-6f ||
-			(spatial.Kind == gui::SpatialCanvasKind::Surface && denominator >= 0.0f))
+		// A surface canvas is only met from its front.
+		if (spatial.Kind == gui::SpatialCanvasKind::Surface && ray.Direction.Dot(normal) >= 0.0f)
 			return false;
-		const float distance = (origin - ray.Origin).Dot(normal) / denominator;
-		if (!std::isfinite(distance) || !(distance > 0.0f) || distance > ray.Length) return false;
-		const Vector3 hit = ray.Origin + ray.Direction * distance;
+		const auto distance =
+			core::math::raycast::Plane({ray.Origin, ray.Direction}, {origin, normal}, ray.Length);
+		if (!distance) return false;
+		const Vector3 hit = ray.Origin + ray.Direction * *distance;
 		const Vector3 local = hit - origin;
 		const float xSpan = axisX.Dot(axisX), ySpan = axisY.Dot(axisY);
 		if (!(xSpan > 0.0f) || !(ySpan > 0.0f)) return false;
@@ -688,12 +737,11 @@ namespace engine::render {
 		Vector3 depthHit = hit;
 		if (ray.HasPixelRay && !captured) {
 			if (!std::isfinite(ray.PixelLength) || !(ray.PixelLength > 0.0f)) return false;
-			const float pixelDenominator = ray.PixelDirection.Dot(normal);
-			if (!std::isfinite(pixelDenominator) || std::abs(pixelDenominator) <= 1.0e-6f) return false;
-			const float pixelDistance = (origin - ray.PixelOrigin).Dot(normal) / pixelDenominator;
-			if (!std::isfinite(pixelDistance) || !(pixelDistance > 0.0f) || pixelDistance > ray.PixelLength)
-				return false;
-			depthHit = ray.PixelOrigin + ray.PixelDirection * pixelDistance;
+			const auto pixelDistance = core::math::raycast::Plane(
+				{ray.PixelOrigin, ray.PixelDirection}, {origin, normal}, ray.PixelLength
+			);
+			if (!pixelDistance) return false;
+			depthHit = ray.PixelOrigin + ray.PixelDirection * *pixelDistance;
 			const Vector3 pixelLocal = depthHit - origin;
 			const float pixelAcross = pixelLocal.Dot(axisX) / xSpan;
 			const float pixelDown = pixelLocal.Dot(axisY) / ySpan;
@@ -705,7 +753,7 @@ namespace engine::render {
 		if (!std::isfinite(clip.z) || !std::isfinite(clip.w) || clip.w == 0.0f) return false;
 		const float depth = clip.z / clip.w;
 		if (!std::isfinite(depth)) return false;
-		candidate = {collector.Collector, position, distance, depth, spatial.AlwaysOnTop};
+		candidate = {collector.Collector, position, *distance, depth, spatial.AlwaysOnTop};
 		return true;
 	}
 
@@ -777,7 +825,7 @@ namespace engine::render {
 		if (!MakeSpatialPickRay(screen, pointer, projection, pickRay)) return false;
 
 		SpatialPickSelection selection;
-		const Entity capturedCollector = router.CapturedCollector(store);
+		const Entity capturedCollector = router.CapturedCollector(store, pointer.Finger);
 
 		store.Each<const gui::SpatialCanvas>([&](Entity collector, const gui::SpatialCanvas &spatial) {
 			SpatialPickCandidate projected;
@@ -791,6 +839,10 @@ namespace engine::render {
 			candidate.Collector = collector;
 			candidate.ScreenOnly = false;
 			if (!router.WantsPointer(store, list, candidate)) {
+				return;
+			}
+			if (!projected.AlwaysOnTop && collector != capturedCollector &&
+				CanvasCovered(store, collector, pickRay, projected.Distance)) {
 				return;
 			}
 
@@ -812,6 +864,48 @@ namespace engine::render {
 		return selection.HasCandidate;
 	}
 
+	bool HeldToolTakesPress(const Store &store, Entity collector) {
+		const gui::Surface *surface = store.Get<gui::Surface>(collector);
+		const gui::SpatialCanvas *canvas = store.Get<gui::SpatialCanvas>(collector);
+		if (surface == nullptr || canvas == nullptr) return false;
+		if (scene::ClickedTool(store) == ecs::NULL_ENTITY) return false;
+
+		const Entity player = store.Resource<scene::LocalPlayer>()->Instance;
+		const scene::Character *character = store.Get<scene::Character>(scene::CharacterOf(store, player));
+		const scene::Transform *root =
+			character == nullptr ? nullptr : store.Get<scene::Transform>(character->Root);
+		if (root == nullptr) return false;
+
+		const Vector3 offset = root->Frame.Position - canvas->Origin;
+		const auto along = [&offset](const Vector3 &axis) {
+			const float span = axis.Dot(axis);
+			return span > 0.0f ? std::clamp(offset.Dot(axis) / span, 0.0f, 1.0f) : 0.0f;
+		};
+		const Vector3 closest = canvas->AxisX * along(canvas->AxisX) + canvas->AxisY * along(canvas->AxisY);
+		return (offset - closest).Magnitude() > surface->ToolPunchThroughDistance;
+	}
+
+	void RouteHeldTool(
+		Store &store, const gui::DrawList &list, const gui::Router &router, const gui::Pointer &routed
+	) {
+		if (routed.Finger != 0) {
+			// A finger uses the tool by tapping, so one that steers the thumbstick
+			// or turns the camera does not swing it.
+			if (routed.Tapped && router.CapturedCollector(store, routed.Finger) == ecs::NULL_ENTITY &&
+				!router.WantsPointer(store, list, routed)) {
+				scene::PressTool(store);
+				scene::ReleaseTool(store);
+			}
+			return;
+		}
+		if (router.PrimaryHeld()) {
+			if (!routed.Down || routed.Cancelled) scene::ReleaseTool(store);
+			return;
+		}
+		if (!routed.Down || routed.Cancelled || !routed.Inside) return;
+		if (!router.WantsPointer(store, list, routed)) scene::PressTool(store);
+	}
+
 	gui::Pointer RouteGuiPointer(
 		Store &store,
 		const gui::DrawList &list,
@@ -825,7 +919,7 @@ namespace engine::render {
 	) {
 		pointer.Collector = ecs::NULL_ENTITY;
 		pointer.ScreenOnly = true;
-		const Entity captured = router.CapturedCollector(store);
+		const Entity captured = router.CapturedCollector(store, pointer.Finger);
 		const bool spatialCapture =
 			captured != ecs::NULL_ENTITY && (store.Get<gui::SpatialCanvas>(captured) != nullptr ||
 											 store.IsA(captured, gui::GuiClass("SurfaceGui")) ||
@@ -838,6 +932,8 @@ namespace engine::render {
 		if (ResolveSpatialPointer(
 				store, list, screen, pointer, router, spatial, camera, frame, projectionAspect, geometryFrame
 			)) {
+			const bool begins = pointer.Down && !pointer.Cancelled && !router.PrimaryHeld(pointer.Finger);
+			if (begins && HeldToolTakesPress(store, spatial.Collector)) return pointer;
 			pointer.Position = spatial.Position;
 			pointer.Collector = spatial.Collector;
 			pointer.ScreenOnly = false;

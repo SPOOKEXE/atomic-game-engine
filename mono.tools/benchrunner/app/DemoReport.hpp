@@ -831,10 +831,7 @@ namespace benchrunner {
 				<< "Run `just demo-bench` to collect three "
 				<< DemoNumber(baseline.Manifest.at("settings"), "seconds")
 				<< "-second samples per available demo. "
-				   "Run `just demo-impact` to compare with this reusable baseline, `just "
-				   "demo-impact-report <collection-directory>` to "
-				   "refresh this document from saved samples, and `just regression-check` for the regression "
-				   "process. "
+				   "Run `just version-impact` to build a baseline and this tree and write a new comparison. "
 				   "New workloads appear as Added because an older revision has no measurement to "
 				   "compare.\n\n";
 			DemoMetadata(document, baseline, baselineLabel);

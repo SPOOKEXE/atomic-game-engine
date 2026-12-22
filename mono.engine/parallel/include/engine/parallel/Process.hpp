@@ -2,9 +2,8 @@
 
 // A child process, and enough control over one to supervise it.
 //
-// This is the sub-area `parallel/AGENTS.md` reserves for "separate OS
-// processes, supervision, crash isolation". It exists for one reason, and the
-// reason is worth stating because it is easy to blur two different jobs:
+// This is separate OS processes, supervision and crash isolation. It exists for
+// one reason, worth stating because it is easy to blur two different jobs:
 // processes isolate hard faults, while affinity decides where their work runs.
 // A world that aborts on an affinity violation should take down one host rather
 // than the server, and a group of isolated hosts should not all contend for the

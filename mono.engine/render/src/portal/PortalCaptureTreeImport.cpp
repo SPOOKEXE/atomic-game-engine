@@ -2,9 +2,8 @@
 
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
-#include "portal/PortalRendererTerminalObserver.hpp"
+#include "portal/PortalCaptureTreeQueue.hpp"
 
-#include <engine/render/portal/PortalCaptureTreeQueue.hpp>
 #include <engine/render/portal/PortalImageQueue.hpp>
 #include <engine/render/portal/PortalImageRuntime.hpp>
 
@@ -42,7 +41,7 @@ namespace engine::render {
 	QueuePortalCaptureTree(Renderer &renderer, const PortalImageBinding &root, PortalCaptureTree &&tree) {
 		auto &State = RendererAccess::State(renderer);
 		RendererAccess::RequireOwningThread(renderer, "QueuePortalCaptureTree");
-		ENGINE_PROFILE("portal capture tree import");
+		ENGINE_PROFILE_CAT("portal capture tree import", core::ProfileCategory::Portals);
 		if (!State->Device || !ValidPortalCaptureTree(tree) || root.Layer != 0 ||
 			root.Expected != tree.Nodes.front().Layers.Opaque.Key ||
 			root.Portal.Text() != root.Expected.PortalKey ||
@@ -193,11 +192,7 @@ namespace engine::render {
 		auto &State = RendererAccess::State(renderer);
 		RendererAccess::RequireOwningThread(renderer, "ReleasePortalCaptureTreeLease");
 		if (lease == 0) {
-#if ENGINE_ASSERTS_ENABLED
-			test_support::ObservePortalRendererTerminal(
-				{&renderer, test_support::PortalRendererTerminalKind::ReleaseCaptureTreeLease, lease, false}
-			);
-#endif
+			State->Recorder.AddRelease(RenderRelease::ReleaseCaptureTreeLease, lease, false);
 			return;
 		}
 		for (auto &tree : State->ImportedPortalTrees) {
@@ -208,22 +203,11 @@ namespace engine::render {
 						return value != 0;
 					}))
 					DropPortalCaptureTree(renderer, tree.Token);
-#if ENGINE_ASSERTS_ENABLED
-				test_support::ObservePortalRendererTerminal(
-					{&renderer,
-					 test_support::PortalRendererTerminalKind::ReleaseCaptureTreeLease,
-					 lease,
-					 true}
-				);
-#endif
+				State->Recorder.AddRelease(RenderRelease::ReleaseCaptureTreeLease, lease, true);
 				return;
 			}
 		}
-#if ENGINE_ASSERTS_ENABLED
-		test_support::ObservePortalRendererTerminal(
-			{&renderer, test_support::PortalRendererTerminalKind::ReleaseCaptureTreeLease, lease, false}
-		);
-#endif
+		State->Recorder.AddRelease(RenderRelease::ReleaseCaptureTreeLease, lease, false);
 	}
 
 	void ReleasePortalCaptureTree(Renderer &renderer, uint64_t token) {
@@ -243,21 +227,13 @@ namespace engine::render {
 		auto &State = RendererAccess::State(renderer);
 		RendererAccess::RequireOwningThread(renderer, "DropPortalCaptureTree");
 		if (token == 0) {
-#if ENGINE_ASSERTS_ENABLED
-			test_support::ObservePortalRendererTerminal(
-				{&renderer, test_support::PortalRendererTerminalKind::DropCaptureTree, token, false}
-			);
-#endif
+			State->Recorder.AddRelease(RenderRelease::DropCaptureTree, token, false);
 			return;
 		}
-#if ENGINE_ASSERTS_ENABLED
 		bool firstRevocation = false;
-#endif
 		for (auto &tree : State->ImportedPortalTrees) {
 			if (tree.Token != token) continue;
-#if ENGINE_ASSERTS_ENABLED
 			firstRevocation = !tree.Revoked;
-#endif
 			tree.Owner = false;
 			tree.Revoked = true;
 			break;
@@ -267,14 +243,7 @@ namespace engine::render {
 			const bool leased =
 				std::any_of(tree.Leases.begin(), tree.Leases.end(), [](auto lease) { return lease != 0; });
 			if (leased) {
-#if ENGINE_ASSERTS_ENABLED
-				test_support::ObservePortalRendererTerminal(
-					{&renderer,
-					 test_support::PortalRendererTerminalKind::DropCaptureTree,
-					 token,
-					 firstRevocation}
-				);
-#endif
+				State->Recorder.AddRelease(RenderRelease::DropCaptureTree, token, firstRevocation);
 				return;
 			}
 			// Remove membership before dropping groups: member retirement routes here.
@@ -284,17 +253,9 @@ namespace engine::render {
 				DropPortalImage(renderer, node.Images[0]);
 				ReleasePortalLensPrograms(renderer, node.LensPrograms);
 			}
-#if ENGINE_ASSERTS_ENABLED
-			test_support::ObservePortalRendererTerminal(
-				{&renderer, test_support::PortalRendererTerminalKind::DropCaptureTree, token, firstRevocation}
-			);
-#endif
+			State->Recorder.AddRelease(RenderRelease::DropCaptureTree, token, firstRevocation);
 			return;
 		}
-#if ENGINE_ASSERTS_ENABLED
-		test_support::ObservePortalRendererTerminal(
-			{&renderer, test_support::PortalRendererTerminalKind::DropCaptureTree, token, false}
-		);
-#endif
+		State->Recorder.AddRelease(RenderRelease::DropCaptureTree, token, false);
 	}
 }

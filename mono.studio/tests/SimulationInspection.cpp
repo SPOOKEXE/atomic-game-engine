@@ -3,6 +3,8 @@
 // humanoid a selection stands for, an animator's tracks, and the joint count
 // against physics' cap. The panels need a window; these reads do not.
 
+#include "SimulationInspection.hpp"
+
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/WorkBudget.hpp>
@@ -16,8 +18,6 @@
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
-
-#include <studio/SimulationInspection.hpp>
 
 TEST_SUITE_ID("studio.simulationinspection")
 

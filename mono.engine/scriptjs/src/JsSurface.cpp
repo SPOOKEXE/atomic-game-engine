@@ -39,16 +39,23 @@
 #include <engine/core/types/Vector2.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/EnumTable.hpp>
+#include <engine/gui/Video.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/Sounds.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/streaming/CellSimulation.hpp>
+#include <engine/scene/streaming/StreamingLeases.hpp>
+#include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/script/Capabilities.hpp>
 #include <engine/script/CharacterController.hpp>
+#include <engine/script/DataModel.hpp>
 #include <engine/script/Datatypes.hpp>
 #include <engine/script/DateTime.hpp>
 #include <engine/script/InstanceShim.hpp>
-#include <engine/script/RemoteEvent.hpp>
 #include <engine/script/Subtree.hpp>
+#include <engine/world/CellGrid.hpp>
+#include <engine/world/CellState.hpp>
 #include <engine/world/Postbox.hpp>
 
 #include <cmath>
@@ -162,20 +169,22 @@ namespace engine::script {
 
 			if (kind == SignalKind::ChildAdded || kind == SignalKind::DescendantAdded ||
 				kind == SignalKind::AncestryChanged) {
-				bound.World->ObserveTree();
+				bound.World->ObserveTree(&bound);
 				return;
 			}
 
 			if (kind == SignalKind::PlayerAdded) {
-				bound.World->ObserveTree();
+				bound.World->ObserveTree(&bound);
 				return;
 			}
 
 			// `ChildRemoved` is delivered at the barrier like the four above,
 			// and also needs the removal hook below to note each leaving
 			// instance's name, so a handler can read a destroyed child's `Name`.
-			if (kind == SignalKind::ChildRemoved) {
-				bound.World->ObserveTree();
+			// The end of a contact may name a destroyed part for the same reason.
+			if (kind == SignalKind::ChildRemoved || kind == SignalKind::TouchEnded ||
+				kind == SignalKind::PhysicsContact) {
+				bound.World->ObserveTree(&bound);
 			} else if (kind == SignalKind::DescendantRemoving || kind == SignalKind::PlayerRemoving ||
 					   kind == SignalKind::CharacterRemoving) {
 				bound.RemovingSignals = true;
@@ -188,70 +197,84 @@ namespace engine::script {
 			bound.RemovingHooked = true;
 
 			ecs::Store *world = bound.World;
-			bound.World->OnDescendantRemoving([context, world](Entity ancestor, Entity leaving) {
-				JsContext &hooked = JsOf(context);
-				// Once per leaving instance, from its own parent, and only while
-				// a tree pump will deliver and then drop the record.
-				if (world->TreeObserved() && world->ParentOf(leaving) == ancestor) {
-					hooked.Departed.Record(
-						leaving, {InstanceNameOf(*world, leaving), InstanceClassOf(*world, leaving)}
-					);
-				}
-				if (!hooked.RemovingSignals) {
-					return;
-				}
-
-				JavaScriptRuntime *runtime = JsOf(context).OwnerRuntime;
-				if (runtime == nullptr) {
-					ENGINE_WARN("[script] DescendantRemoving has no owning JavaScript runtime");
-					return;
-				}
-				JavaScriptRuntime::EntryGuard guard(*runtime);
-				if (!guard) {
-					ENGINE_WARN(
-						"[script] a DescendantRemoving handler was refused: {}", runtime->LastError()
-					);
-					return;
-				}
-
-				JSValue subject = MakeJsInstance(context, leaving);
-
-				// **Logged rather than returned**, because there is nowhere to
-				// return it to: this runs underneath `Store::SetParent`, called
-				// from wherever in the engine chose to move something. A
-				// handler that throws must not take the reparent with it.
-				const std::string failed =
-					FireJsSignal(context, SignalKind::DescendantRemoving, ancestor, 1, &subject);
-				if (!failed.empty()) {
-					ENGINE_WARN("[script] a DescendantRemoving handler failed: {}", failed);
-				}
-
-				// The Luau side's reason, unchanged: a character dies by being
-				// destroyed, so the barrier would hand a handler a model it
-				// cannot read a property off. `PlayerLosingCharacter` is what
-				// makes this fire once rather than once per ancestor.
-				if (const Entity losing = PlayerLosingCharacter(*world, ancestor, leaving);
-					losing != ecs::NULL_ENTITY) {
-					const std::string lost =
-						FireJsSignal(context, SignalKind::CharacterRemoving, losing, 1, &subject);
-					if (!lost.empty()) {
-						ENGINE_WARN("[script] a CharacterRemoving handler failed: {}", lost);
+			bound.World->OnDescendantRemoving(
+				[context, world](Entity ancestor, Entity leaving) {
+					JsContext &hooked = JsOf(context);
+					// Once per leaving instance, from its own parent, and only while
+					// a tree pump will deliver and then drop the record.
+					if (world->TreeObserved() && world->ParentOf(leaving) == ancestor) {
+						hooked.Departed.Record(
+							leaving, {InstanceNameOf(*world, leaving), InstanceClassOf(*world, leaving)}
+						);
 					}
-				}
-
-				// The Luau side's reason, unchanged: `PlayerRemoving` rides
-				// this hook because a game saving somebody's progress on the
-				// way out needs the player still there to read.
-				if (IsPlayerOfService(*world, ancestor, leaving)) {
-					const std::string left =
-						FireJsSignal(context, SignalKind::PlayerRemoving, ancestor, 1, &subject);
-					if (!left.empty()) {
-						ENGINE_WARN("[script] a PlayerRemoving handler failed: {}", left);
+					if (!hooked.RemovingSignals) {
+						return;
 					}
-				}
 
-				JS_FreeValue(context, subject);
-			});
+					JavaScriptRuntime *runtime = JsOf(context).OwnerRuntime;
+					if (runtime == nullptr) {
+						ENGINE_WARN("[script] DescendantRemoving has no owning JavaScript runtime");
+						return;
+					}
+					JavaScriptRuntime::EntryGuard guard(*runtime);
+					if (!guard) {
+						ENGINE_WARN(
+							"[script] a DescendantRemoving handler was refused: {}", runtime->LastError()
+						);
+						return;
+					}
+
+					JSValue subject = MakeJsInstance(context, leaving);
+
+					// **Logged rather than returned**, because there is nowhere to
+					// return it to: this runs underneath `Store::SetParent`, called
+					// from wherever in the engine chose to move something. A
+					// handler that throws must not take the reparent with it.
+					const std::string failed =
+						FireJsSignal(context, SignalKind::DescendantRemoving, ancestor, 1, &subject);
+					if (!failed.empty()) {
+						ENGINE_WARN("[script] a DescendantRemoving handler failed: {}", failed);
+					}
+
+					// `game` is above every service, and hears what leaves the tree.
+					if (hooked.Signals.Count(SignalKind::DescendantRemoving, DATA_MODEL) != 0 &&
+						IsGameService(*world, ancestor) &&
+						!UnderDataModel(*world, world->RemovalDestination())) {
+						const std::string gone =
+							FireJsSignal(context, SignalKind::DescendantRemoving, DATA_MODEL, 1, &subject);
+						if (!gone.empty()) {
+							ENGINE_WARN("[script] a DescendantRemoving handler failed: {}", gone);
+						}
+					}
+
+					// The Luau side's reason, unchanged: a character dies by being
+					// destroyed, so the barrier would hand a handler a model it
+					// cannot read a property off. `PlayerLosingCharacter` is what
+					// makes this fire once rather than once per ancestor.
+					if (const Entity losing = PlayerLosingCharacter(*world, ancestor, leaving);
+						losing != ecs::NULL_ENTITY) {
+						const std::string lost =
+							FireJsSignal(context, SignalKind::CharacterRemoving, losing, 1, &subject);
+						if (!lost.empty()) {
+							ENGINE_WARN("[script] a CharacterRemoving handler failed: {}", lost);
+						}
+					}
+
+					// The Luau side's reason, unchanged: `PlayerRemoving` rides
+					// this hook because a game saving somebody's progress on the
+					// way out needs the player still there to read.
+					if (IsPlayerOfService(*world, ancestor, leaving)) {
+						const std::string left =
+							FireJsSignal(context, SignalKind::PlayerRemoving, ancestor, 1, &subject);
+						if (!left.empty()) {
+							ENGINE_WARN("[script] a PlayerRemoving handler failed: {}", left);
+						}
+					}
+
+					JS_FreeValue(context, subject);
+				},
+				&bound
+			);
 		}
 
 		JSValue ConnectTo(JSContext *context, JSValueConst self, int argc, JSValueConst *argv, bool once) {
@@ -270,7 +293,7 @@ namespace engine::script {
 			// and paying it for every part in a scene because one of them might
 			// be watched later is what makes a feature not worth having.
 			if (signal->Kind == SignalKind::Changed || signal->Kind == SignalKind::PropertyChanged) {
-				bound.Changes.Watch(*bound.World, signal->Subject);
+				bound.Changes.Watch(*bound.World, signal->Subject, signal->Property);
 			}
 			WatchJsTreeFor(context, signal->Kind);
 			if (IsGuiInputSignal(signal->Kind)) {
@@ -366,55 +389,15 @@ namespace engine::script {
 			return JsOf(context).World->IsA(instance, ecs::Classes::Find(Name("RemoteEvent")));
 		}
 
-		JSValue RemoteEventSignal(JSContext *context, JSValueConst self) {
+		// `remote.OnServerEvent` and `remote.OnClientEvent`.
+		template <SignalKind Kind> JSValue RemoteEventSignal(JSContext *context, JSValueConst self) {
 			const auto &role = JsExecutionRole(context);
 			const Entity instance = InstanceForScriptRead(
 				*JsOf(context).World, SelfEntity(context, self), role.Client && !role.Server
 			);
 			if (!IsJsRemoteEvent(context, instance))
-				return JS_ThrowTypeError(context, "OnServerEvent requires a RemoteEvent");
-			return MakeJsSignal(context, SignalKind::RemoteEvent, instance);
-		}
-
-		JSValue RemoteEventFireServer(JSContext *context, JSValueConst self, int count, JSValueConst *argv) {
-			auto &bound = JsOf(context);
-			const auto &role = JsExecutionRole(context);
-			const Entity instance =
-				InstanceForScriptRead(*bound.World, SelfEntity(context, self), role.Client && !role.Server);
-			if (!role.Client || !IsJsRemoteEvent(context, instance) ||
-				scene::ScopeOfInstance(*bound.World, instance) == scene::ServiceScope::Server)
-				return JS_ThrowTypeError(context, "FireServer is only available on a client RemoteEvent");
-			if (count != 1 || !JS_IsString(argv[0]))
-				return JS_ThrowTypeError(context, "FireServer takes one bounded string payload");
-			const JSValue lengthValue = JS_GetPropertyStr(context, argv[0], "length");
-			uint32_t characters = 0;
-			const int lengthStatus = JS_ToUint32(context, &characters, lengthValue);
-			JS_FreeValue(context, lengthValue);
-			if (lengthStatus < 0) return JS_EXCEPTION;
-			if (characters > REMOTE_EVENT_MAXIMUM_PAYLOAD_BYTES)
-				return JS_ThrowTypeError(context, "RemoteEvent payload exceeds the byte limit");
-			size_t bytes = 0;
-			const char *payload = JS_ToCStringLen(context, &bytes, argv[0]);
-			if (payload == nullptr) return JS_EXCEPTION;
-			std::vector<std::byte> message;
-			const bool encoded = EncodeRemoteEvent(
-				bound.World->GetFullName(instance), std::as_bytes(std::span(payload, bytes)), message
-			);
-			JS_FreeCString(context, payload);
-			if (!encoded) return JS_ThrowTypeError(context, "RemoteEvent could not encode this payload");
-			if (bound.Role.Server) {
-				const auto *local = bound.World->Resource<scene::LocalPlayer>();
-				const Entity sender = local != nullptr && bound.World->Alive(local->Instance) &&
-											  bound.World->IsA(local->Instance, scene::PlayerClass())
-										  ? local->Instance
-										  : ecs::NULL_ENTITY;
-				std::string error;
-				if (!DeliverJsRemoteEvent(context, message, sender, error))
-					return JS_ThrowTypeError(context, "RemoteEvent delivery failed: %s", error.c_str());
-			} else if (!bound.RemoteEventSender || !bound.RemoteEventSender(message)) {
-				return JS_ThrowTypeError(context, "RemoteEvent could not send this payload");
-			}
-			return JS_UNDEFINED;
+				return JS_ThrowTypeError(context, "this signal requires a RemoteEvent");
+			return MakeJsSignal(context, Kind, instance);
 		}
 
 		// `instance.Changed` - a getter, because it takes no arguments and
@@ -440,17 +423,6 @@ namespace engine::script {
 			}
 			return MakeJsSignal(context, Kind, instance);
 		}
-
-		// --- the codec bridge ------------------------------------------------
-
-		bool ObjectToScriptValue(
-			JSContext *context,
-			JSValueConst value,
-			ScriptValue &out,
-			uint32_t depth,
-			CodecStatus &why,
-			ValueReadBudget *budget
-		);
 
 		// --- task ------------------------------------------------------------
 
@@ -499,7 +471,13 @@ namespace engine::script {
 			// host's job queue will drive.
 			JSValue result = JS_Call(context, argv[0], JS_UNDEFINED, argc - 1, argv + 1);
 			if (JS_IsException(result)) {
-				return result;
+				// A failure ends the spawned work and not the code that spawned it.
+				JsContext &bound = JsOf(context);
+				JSValue thrown = JS_GetException(context);
+				std::string failure = ReportJsFailure(context, thrown);
+				JS_FreeValue(context, thrown);
+				if (bound.SpawnFailure.empty()) bound.SpawnFailure = std::move(failure);
+				return JS_UNDEFINED;
 			}
 			return result;
 		}
@@ -571,6 +549,13 @@ namespace engine::script {
 		int64_t NowMillis(JSContext *context) {
 			const JsContext &bound = JsOf(context);
 			return static_cast<int64_t>(std::llround(UnixNow(*bound.World, bound.Clock) * 1000.0));
+		}
+
+		JSValue MathRandom(JSContext *context, JSValueConst, int, JSValueConst *) {
+			JsContext &bound = JsOf(context);
+			return JS_NewFloat64(
+				context, core::Random::Float(bound.RandomDraws++, RandomSeedOf(*bound.World))
+			);
 		}
 
 		int64_t LocalOffsetMillis(JSContext *context) {
@@ -741,8 +726,8 @@ namespace engine::script {
 		}
 
 		JSValue OsClock(JSContext *context, JSValueConst, int, JSValueConst *) {
-			const JsContext &bound = JsOf(context);
-			return JS_NewFloat64(context, ClockNow(*bound.World, bound.Clock));
+			JsContext &bound = JsOf(context);
+			return JS_NewFloat64(context, bound.Reads.Next(ClockNow(*bound.World, bound.Clock)));
 		}
 
 		// `os.time(table?)`, a date table read as UTC, as in Luau.
@@ -890,18 +875,88 @@ namespace engine::script {
 			JS_SetPropertyFunctionList(context, library, os, static_cast<int>(std::size(os)));
 			JS_PreventExtensions(context, library);
 			JS_SetPropertyStr(context, global, "os", library);
+
+			// The built-in draws from the machine's clock, so it does not replay.
+			JSValue math = JS_GetPropertyStr(context, global, "Math");
+			JS_SetPropertyStr(context, math, "random", JS_NewCFunction(context, MathRandom, "random", 0));
+			JS_FreeValue(context, math);
+		}
+
+		// --- debug and Error.stack -------------------------------------------
+
+		// `debug.profilebegin(label)`, the Luau one's twin. Every callback shares
+		// one JavaScript stack, so the host entry alone says whose span it is.
+		JSValue DebugProfileBegin(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
+			size_t length = 0;
+			const char *label = argc > 0 ? JS_ToCStringLen(context, &length, argv[0]) : nullptr;
+			if (label == nullptr)
+				return argc > 0 ? JS_EXCEPTION : JS_ThrowTypeError(context, "needs a label");
+			JsContext &bound = JsOf(context);
+			const bool opened = bound.Spans.Begin({label, length}, nullptr, bound.CallDepth);
+			JS_FreeCString(context, label);
+			return opened ? JS_UNDEFINED
+						  : JS_ThrowRangeError(
+								context, "debug.profilebegin: too many labels are open; call debug.profileend"
+							);
+		}
+
+		JSValue DebugProfileEnd(JSContext *context, JSValueConst, int, JSValueConst *) {
+			JsContext &bound = JsOf(context);
+			bound.Spans.End(nullptr, bound.CallDepth);
+			return JS_UNDEFINED;
+		}
+
+		// `error.stack`, with script paths where QuickJS has the compiled name.
+		// `data[0]` is the built-in getter.
+		JSValue
+		ErrorStack(JSContext *context, JSValueConst self, int, JSValueConst *, int, JSValueConst *data) {
+			JSValue stack = JS_Call(context, data[0], self, 0, nullptr);
+			if (!JS_IsString(stack)) return stack;
+			const char *text = JS_ToCString(context, stack);
+			JS_FreeValue(context, stack);
+			if (text == nullptr) return JS_EXCEPTION;
+			const std::string named = NameJsSources(context, text);
+			JS_FreeCString(context, text);
+			return JS_NewStringLen(context, named.data(), named.size());
+		}
+
+		void InstallDebug(JSContext *context, JSValueConst global) {
+			static const JSCFunctionListEntry members[] = {
+				JS_CFUNC_DEF("profilebegin", 1, DebugProfileBegin),
+				JS_CFUNC_DEF("profileend", 0, DebugProfileEnd),
+			};
+			JSValue table = JS_NewObject(context);
+			JS_SetPropertyFunctionList(context, table, members, static_cast<int>(std::size(members)));
+			InstallJsTraceback(context, global, table);
+			JS_PreventExtensions(context, table);
+			JS_SetPropertyStr(context, global, "debug", table);
+
+			JSValue constructor = JS_GetPropertyStr(context, global, "Error");
+			JSValue prototype = JS_GetPropertyStr(context, constructor, "prototype");
+			const JSAtom name = JS_NewAtom(context, "stack");
+			JSPropertyDescriptor builtin{};
+			if (JS_GetOwnProperty(context, &builtin, prototype, name) == 1) {
+				JSValueConst data[] = {builtin.getter};
+				JS_DefinePropertyGetSet(
+					context,
+					prototype,
+					name,
+					JS_NewCFunctionData(context, ErrorStack, 0, 0, 1, data),
+					builtin.setter,
+					JS_PROP_CONFIGURABLE
+				);
+				JS_FreeValue(context, builtin.getter);
+				JS_FreeValue(context, builtin.value);
+			}
+			JS_FreeAtom(context, name);
+			JS_FreeValue(context, prototype);
+			JS_FreeValue(context, constructor);
 		}
 
 		// --- typeOf and warn -------------------------------------------------
 
-		// `typeOf(value)` - **not `typeof`**, which is a JavaScript keyword and
-		// cannot be rebound. Luau's is an ordinary global reading a `__type`
-		// metafield; this is a function, and the difference is the language's.
-		JSValue TypeOf(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
-			if (argc < 1) {
-				return JS_NewString(context, "nil");
-			}
-
+		// A value's type as `typeOf` spells it, or "table" for any other object.
+		const char *TypeNameOf(JSContext *context, JSValueConst value) {
 			JsContext &bound = JsOf(context);
 			const struct {
 				JSClassID Class;
@@ -919,6 +974,8 @@ namespace engine::script {
 				{bound.NumberRangeClass, "NumberRange"},
 				{bound.NumberSequenceClass, "NumberSequence"},
 				{bound.ColorSequenceClass, "ColorSequence"},
+				{bound.NumberKeypointClass, "NumberSequenceKeypoint"},
+				{bound.ColorKeypointClass, "ColorSequenceKeypoint"},
 				{bound.TweenInfoClass, "TweenInfo"},
 				{bound.RayClass, "Ray"},
 				{bound.RandomClass, "Random"},
@@ -928,30 +985,41 @@ namespace engine::script {
 				{bound.EnumItemClass, "EnumItem"},
 				{bound.RaycastParamsClass, "RaycastParams"},
 				{bound.DateTimeClass, "DateTime"},
+				{bound.TracebackClass, "Traceback"},
 			};
 
 			for (const auto &entry : CLASSES) {
-				if (JS_GetOpaque(argv[0], entry.Class) != nullptr) {
-					return JS_NewString(context, entry.Name);
+				if (JS_GetOpaque(value, entry.Class) != nullptr) {
+					return entry.Name;
 				}
 			}
 
-			if (JS_IsNull(argv[0]) || JS_IsUndefined(argv[0])) {
-				return JS_NewString(context, "nil");
+			if (JS_IsNull(value) || JS_IsUndefined(value)) {
+				return "nil";
 			}
-			if (JS_IsBool(argv[0])) {
-				return JS_NewString(context, "boolean");
+			if (JS_IsBool(value)) {
+				return "boolean";
 			}
-			if (JS_IsNumber(argv[0])) {
-				return JS_NewString(context, "number");
+			if (JS_IsNumber(value)) {
+				return "number";
 			}
-			if (JS_IsString(argv[0])) {
-				return JS_NewString(context, "string");
+			if (JS_IsString(value)) {
+				return "string";
 			}
-			if (JS_IsFunction(context, argv[0])) {
-				return JS_NewString(context, "function");
+			if (JS_IsFunction(context, value)) {
+				return "function";
 			}
-			return JS_NewString(context, "table");
+			if (JS_IsSymbol(value)) return "symbol";
+			if (JS_IsBigInt(value)) return "bigint";
+			if (JS_IsArrayBuffer(value) || JS_GetTypedArrayType(value) >= 0) return "buffer";
+			return "table";
+		}
+
+		// `typeOf(value)` - **not `typeof`**, which is a JavaScript keyword and
+		// cannot be rebound. Luau's is an ordinary global reading a `__type`
+		// metafield; this is a function, and the difference is the language's.
+		JSValue TypeOf(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
+			return JS_NewString(context, argc < 1 ? "nil" : TypeNameOf(context, argv[0]));
 		}
 
 		JSValue Warn(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
@@ -984,12 +1052,41 @@ namespace engine::script {
 			return status >= 0 && characters >= 0 && static_cast<uint64_t>(characters) <= CODEC_MAX_BYTES &&
 				   static_cast<uint64_t>(characters) < budget->Remaining / 2;
 		}
+		// An `ArrayBuffer`, or the bytes a typed array covers.
+		bool BytesToScriptValue(
+			JSContext *context,
+			JSValueConst value,
+			ScriptValue &out,
+			ValueRefusal &why,
+			ValueReadBudget *budget
+		) {
+			size_t offset = 0;
+			size_t size = 0;
+			size_t whole = 0;
+			const uint8_t *bytes = nullptr;
+			if (JS_IsArrayBuffer(value)) {
+				bytes = JS_GetArrayBuffer(context, &whole, value);
+				size = whole;
+			} else {
+				size_t element = 0;
+				const JSValue backing = JS_GetTypedArrayBuffer(context, value, &offset, &size, &element);
+				if (!JS_IsException(backing)) bytes = JS_GetArrayBuffer(context, &whole, backing);
+				JS_FreeValue(context, backing);
+			}
+			if (bytes == nullptr) JS_FreeValue(context, JS_GetException(context));
+			if (offset + size > whole) return why.Unsupported("detached buffer");
+			if (size > CODEC_MAX_BYTES || (budget && !budget->Charge(size + 1)))
+				return why.Because(CodecStatus::TooLarge);
+			out = ScriptValue{ValueTag::Buffer};
+			if (size > 0) out.Text.assign(reinterpret_cast<const char *>(bytes + offset), size);
+			return true;
+		}
 		bool ArrayToScriptValue(
 			JSContext *context,
 			JSValueConst value,
 			ScriptValue &out,
 			uint32_t depth,
-			CodecStatus &why,
+			ValueRefusal &why,
 			ValueReadBudget *budget
 		) {
 			out = ScriptValue{ValueTag::Array};
@@ -1000,8 +1097,7 @@ namespace engine::script {
 			JS_FreeValue(context, lengthValue);
 
 			if (budget && !budget->Charge(length, sizeof(ScriptValue))) {
-				why = CodecStatus::TooLarge;
-				return false;
+				return why.Because(CodecStatus::TooLarge);
 			}
 			out.Items.resize(length);
 			for (uint32_t index = 0; index < length; index++) {
@@ -1009,6 +1105,7 @@ namespace engine::script {
 				const bool ok = ToScriptValue(context, item, out.Items[index], depth + 1, why, budget);
 				JS_FreeValue(context, item);
 				if (!ok) {
+					why.Under(static_cast<size_t>(index));
 					return false;
 				}
 			}
@@ -1020,7 +1117,7 @@ namespace engine::script {
 			JSValueConst value,
 			ScriptValue &out,
 			uint32_t depth,
-			CodecStatus &why,
+			ValueRefusal &why,
 			ValueReadBudget *budget
 		) {
 			out = ScriptValue{ValueTag::Map};
@@ -1030,12 +1127,11 @@ namespace engine::script {
 			if (JS_GetOwnPropertyNames(
 					context, &properties, &count, value, JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY
 				) != 0) {
-				why = CodecStatus::Unsupported;
-				return false;
+				return why.Because(CodecStatus::Unsupported);
 			}
 
 			bool ok = !budget || budget->Charge(count, sizeof(std::pair<std::string, ScriptValue>));
-			if (!ok) why = CodecStatus::TooLarge;
+			if (!ok) why.Because(CodecStatus::TooLarge);
 			if (budget && ok) out.Entries.reserve(count);
 			for (uint32_t index = 0; index < count && ok; index++) {
 				JSValue key = JS_AtomToString(context, properties[index].atom);
@@ -1043,13 +1139,11 @@ namespace engine::script {
 				const bool fits = CodecReadStringFits(context, key, budget);
 				const char *text = fits ? JS_ToCStringLen(context, &length, key) : nullptr;
 				if (!fits || (budget && (length > CODEC_MAX_BYTES || !budget->Charge(length + 1, 2)))) {
-					why = CodecStatus::TooLarge;
-					ok = false;
+					ok = why.Because(CodecStatus::TooLarge);
 				}
 
 				if (!ok || text == nullptr) {
-					if (ok) why = CodecStatus::Unsupported;
-					ok = false;
+					if (ok) ok = why.Because(CodecStatus::Unsupported);
 					JS_FreeCString(context, text);
 					JS_FreeValue(context, key);
 					break;
@@ -1057,8 +1151,10 @@ namespace engine::script {
 				JSValue held = JS_GetProperty(context, value, properties[index].atom);
 
 				ScriptValue child;
-				ok = ok && text != nullptr && ToScriptValue(context, held, child, depth + 1, why, budget);
-				if (ok) {
+				ok = ToScriptValue(context, held, child, depth + 1, why, budget);
+				if (!ok) {
+					why.Under(std::string_view(text, length));
+				} else {
 					out.Entries.emplace_back(std::string(text, length), std::move(child));
 				}
 
@@ -1080,7 +1176,7 @@ namespace engine::script {
 		JSValueConst value,
 		ScriptValue &out,
 		uint32_t depth,
-		CodecStatus &why,
+		ValueRefusal &why,
 		ValueReadBudget *budget
 	) {
 		if (depth > CODEC_MAX_DEPTH) {
@@ -1090,13 +1186,19 @@ namespace engine::script {
 			// limit without hitting it first - so the refusal arrives, with a
 			// less specific name than `Cyclic`. Stated rather than hidden: the
 			// status a script sees for a self-referencing object is `TooDeep`.
-			why = CodecStatus::TooDeep;
-			return false;
+			return why.Because(CodecStatus::TooDeep);
 		}
 
 		if (JS_IsNull(value) || JS_IsUndefined(value)) {
 			out = ScriptValue{ValueTag::Nil};
 			return true;
+		}
+		// A Traceback crosses as its text.
+		if (IsJsTraceback(context, value)) {
+			const JSValue text = JS_ToString(context, value);
+			const bool read = ToScriptValue(context, text, out, depth, why, budget);
+			JS_FreeValue(context, text);
+			return read;
 		}
 		if (JS_IsBool(value)) {
 			out = ScriptValue{JS_ToBool(context, value) == 1 ? ValueTag::True : ValueTag::False};
@@ -1110,20 +1212,17 @@ namespace engine::script {
 		}
 		if (JS_IsString(value)) {
 			if (!CodecReadStringFits(context, value, budget)) {
-				why = CodecStatus::TooLarge;
-				return false;
+				return why.Because(CodecStatus::TooLarge);
 			}
 			size_t length = 0;
 			const char *text = JS_ToCStringLen(context, &length, value);
 			if (text == nullptr) {
-				why = CodecStatus::Unsupported;
-				return false;
+				return why.Because(CodecStatus::Unsupported);
 			}
 
 			if (budget && (length > CODEC_MAX_BYTES || !budget->Charge(length + 1, 2))) {
 				JS_FreeCString(context, text);
-				why = CodecStatus::TooLarge;
-				return false;
+				return why.Because(CodecStatus::TooLarge);
 			}
 			out = ScriptValue{ValueTag::String};
 			out.Text.assign(text, length);
@@ -1147,27 +1246,44 @@ namespace engine::script {
 			return true;
 		}
 
+		if (const int64_t *millis = DateTimeOf(context, value)) {
+			out = ScriptValue{ValueTag::DateTime};
+			out.Number = static_cast<double>(*millis);
+			return true;
+		}
+		if (budget && JS_IsObject(value) && budget->Remaining < sizeof(DataValue))
+			return why.Because(CodecStatus::TooLarge);
+		if (ReadDataValue(context, value, out)) {
+			// Each datatype costs its own allocation beside its node.
+			if (budget) budget->Charge(sizeof(DataValue));
+			return true;
+		}
+
 		if (JS_IsArray(value) != 0) {
 			return ArrayToScriptValue(context, value, out, depth, why, budget);
 		}
-		if (JS_IsFunction(context, value)) {
-			// A function, an instance, or anything holding a pointer. **An
-			// `Entity` is meaningless outside this world**, so a reference must
-			// cross as whatever the game uses to name things - rule 3, as a
-			// refusal an author can read.
-			why = CodecStatus::Unsupported;
-			return false;
+		if (JS_IsException(value)) {
+			// A getter that threw while the object was read.
+			JS_FreeValue(context, JS_GetException(context));
+			return why.Unsupported("exception");
 		}
-		if (JS_IsObject(value)) {
-			if (JsEntityOf(context, value) != ecs::NULL_ENTITY) {
-				why = CodecStatus::Unsupported;
-				return false;
-			}
-			return ObjectToScriptValue(context, value, out, depth, why, budget);
+		const char *type = TypeNameOf(context, value);
+		if (std::string_view(type) == "buffer") return BytesToScriptValue(context, value, out, why, budget);
+		if (const Entity held = JsEntityOf(context, value);
+			held != ecs::NULL_ENTITY && budget && budget->Instances) {
+			out = ScriptValue{ValueTag::Instance};
+			out.Instance = held;
+			return true;
 		}
+		if (std::string_view(type) != "table") return why.Unsupported(type);
 
-		why = CodecStatus::Unsupported;
-		return false;
+		// Only an object written as one is a record. A `Map`, a `Date` or one of
+		// the engine's own handles has no keys to read, so it would arrive empty.
+		const JSValue plain = JS_NewObject(context);
+		const bool record = JS_GetClassID(value) == JS_GetClassID(plain);
+		JS_FreeValue(context, plain);
+		return record ? ObjectToScriptValue(context, value, out, depth, why, budget)
+					  : why.Unsupported("object");
 	}
 
 	JSValue FromScriptValue(JSContext *context, const ScriptValue &value) {
@@ -1193,9 +1309,13 @@ namespace engine::script {
 		case ValueTag::Map: {
 			JSValue object = JS_NewObject(context);
 			for (const auto &entry : value.Entries) {
-				JS_SetPropertyStr(
-					context, object, entry.first.c_str(), FromScriptValue(context, entry.second)
+				// Defined rather than set, so a sender's `__proto__` is a field and
+				// not the object's prototype.
+				const JSAtom key = JS_NewAtomLen(context, entry.first.data(), entry.first.size());
+				JS_DefinePropertyValue(
+					context, object, key, FromScriptValue(context, entry.second), JS_PROP_C_W_E
 				);
+				JS_FreeAtom(context, key);
 			}
 			return object;
 		}
@@ -1205,58 +1325,29 @@ namespace engine::script {
 			return MakeColor3(context, value.Colour);
 		case ValueTag::CFrame:
 			return MakeCFrame(context, value.Frame);
+		case ValueTag::Instance:
+			return MakeJsInstance(context, value.Instance);
+		case ValueTag::DateTime:
+			return MakeDateTime(context, static_cast<int64_t>(value.Number));
+		case ValueTag::Buffer:
+			return JS_NewArrayBufferCopy(
+				context, reinterpret_cast<const uint8_t *>(value.Text.data()), value.Text.size()
+			);
+		default:
+			return value.Data != nullptr ? MakeDataValue(context, *value.Data) : JS_NULL;
 		}
-		return JS_NULL;
 	}
 
 	// --- the pumps ------------------------------------------------------------
 
-	bool DeliverJsRemoteEvent(
-		JSContext *context, std::span<const std::byte> bytes, ecs::Entity sender, std::string &error
-	) {
-		auto &bound = JsOf(context);
-		auto &store = *bound.World;
-		if (!bound.Role.Server || (sender != ecs::NULL_ENTITY &&
-								   (!store.Alive(sender) || !store.IsA(sender, scene::PlayerClass())))) {
-			error = "RemoteEvent delivery requires an authority and a live admitted Player";
-			return false;
-		}
-		RemoteEventMessage message;
-		if (!DecodeRemoteEvent(bytes, message)) {
-			error = "malformed RemoteEvent envelope";
-			return false;
-		}
-		const auto eventClass = ecs::Classes::Find(Name("RemoteEvent"));
-		Entity subject = ecs::NULL_ENTITY;
-		bool ambiguous = false;
-		store.Each<const ecs::InstanceClass>([&](Entity entity, const ecs::InstanceClass &) {
-			if (ambiguous || !InstanceVisibleToScript(store, entity, false) ||
-				scene::ScopeOfInstance(store, entity) == scene::ServiceScope::Server ||
-				!store.IsA(entity, eventClass) || store.GetFullName(entity) != message.Event)
-				return;
-			if (subject != ecs::NULL_ENTITY)
-				ambiguous = true;
-			else
-				subject = entity;
-		});
-		if (subject == ecs::NULL_ENTITY || ambiguous) {
-			error = "RemoteEvent target is missing or ambiguous";
-			return false;
-		}
-		JSValue arguments[]{
-			JS_NewStringLen(
-				context, reinterpret_cast<const char *>(message.Payload.data()), message.Payload.size()
-			),
-			MakeJsInstance(context, sender)
-		};
-		error = FireJsSignal(context, SignalKind::RemoteEvent, subject, 2, arguments);
-		for (const JSValue value : arguments)
-			JS_FreeValue(context, value);
-		return error.empty();
-	}
-
 	std::string FireJsSignal(
-		JSContext *context, SignalKind kind, Entity subject, int count, JSValueConst *arguments, Name property
+		JSContext *context,
+		SignalKind kind,
+		Entity subject,
+		int count,
+		JSValueConst *arguments,
+		Name property,
+		Entity arriving
 	) {
 		JsContext &bound = JsOf(context);
 
@@ -1269,6 +1360,13 @@ namespace engine::script {
 			if (property.IsValid() && connection.Property != property) {
 				return;
 			}
+			if (arriving != ecs::NULL_ENTITY && !bound.World->Alive(arriving)) return;
+			// A script in a cell that rests hears nothing until it runs again,
+			// but for a move of the origin, which what it keeps has to follow.
+			if (const auto slot = static_cast<size_t>(connection.Callback);
+				kind != SignalKind::OriginMoved && slot < bound.Callables.size() &&
+				bound.World->Has<scene::Suspended>(bound.Callables[slot].Source))
+				return;
 
 			JSValue result = InvokeJsCallback(context, connection.Callback, count, arguments);
 
@@ -1305,7 +1403,7 @@ namespace engine::script {
 
 	std::string PumpJsChanges(JSContext *context) {
 		JsContext &bound = JsOf(context);
-		if (bound.World != nullptr) bound.Changes.PollAttributes(*bound.World);
+		if (bound.World != nullptr) bound.Changes.Poll(*bound.World);
 		if (bound.Changes.Empty()) {
 			return {};
 		}
@@ -1357,7 +1455,7 @@ namespace engine::script {
 		// it makes belongs to the next delivery instead of being appended to
 		// the list being walked.
 		std::vector<ecs::TreeChange> changes;
-		bound.World->TakeTreeChanges(changes);
+		bound.World->TakeTreeChanges(changes, &bound);
 
 		// The names recorded so far stay readable until this delivery ends.
 		bound.Departed.Begin();
@@ -1384,7 +1482,8 @@ namespace engine::script {
 		// leaking one per reparent is a leak per reparent.
 		const auto fire = [&](SignalKind kind, Entity subject, Entity argument) {
 			JSValue value = MakeJsInstance(context, argument);
-			note(FireJsSignal(context, kind, subject, 1, &value));
+			const Entity arriving = kind == SignalKind::ChildRemoved ? ecs::NULL_ENTITY : argument;
+			note(FireJsSignal(context, kind, subject, 1, &value, {}, arriving));
 			JS_FreeValue(context, value);
 		};
 
@@ -1393,7 +1492,7 @@ namespace engine::script {
 				fire(SignalKind::ChildRemoved, change.From, change.Instance);
 			}
 
-			if (change.To != ecs::NULL_ENTITY) {
+			if (change.To != ecs::NULL_ENTITY && ArrivalReachesScripts(*bound.World, change.Instance)) {
 				fire(SignalKind::ChildAdded, change.To, change.Instance);
 
 				// The Luau pump's reason, unchanged: a player joining *is* a
@@ -1413,6 +1512,13 @@ namespace engine::script {
 						break;
 					}
 					fire(SignalKind::DescendantAdded, above, change.Instance);
+				}
+
+				// `game` is above every root, and hears what enters the tree.
+				if (bound.Signals.Count(SignalKind::DescendantAdded, DATA_MODEL) != 0 &&
+					!UnderDataModel(*bound.World, change.From) &&
+					UnderDataModel(*bound.World, change.Instance)) {
+					fire(SignalKind::DescendantAdded, DATA_MODEL, change.Instance);
 				}
 			}
 
@@ -1483,11 +1589,11 @@ namespace engine::script {
 		return firstError;
 	}
 
-	std::string PumpJsCharacters(JSContext *context) {
+	std::string PumpJsCharacters(JSContext *context, uint64_t &cursor) {
 		JsContext &bound = JsOf(context);
 
 		std::vector<scene::CharacterChange> changes;
-		scene::TakeCharacterChanges(*bound.World, changes);
+		scene::TakeCharacterChanges(*bound.World, cursor, changes);
 		if (changes.empty()) {
 			return {};
 		}
@@ -1567,7 +1673,48 @@ namespace engine::script {
 		return firstError;
 	}
 
-	std::string PumpJsCharacterStates(JSContext *context, uint64_t &cursor) {
+	std::string PumpJsVideoEvents(JSContext *context, uint64_t &cursor) {
+		JsContext &bound = JsOf(context);
+		std::string firstError;
+		for (const gui::VideoEvent &event : gui::TakeVideoEvents(*bound.World, cursor)) {
+			// The Luau pump's rule: a handler may have destroyed the element.
+			if (!InstanceAlive(*bound.World, event.Instance)) {
+				continue;
+			}
+			const std::string_view video = event.Video.Text();
+			JSValue argument = JS_NewStringLen(context, video.data(), video.size());
+			std::string failed =
+				FireJsSignal(context, VideoSignalOf(event.Kind), event.Instance, 1, &argument);
+			JS_FreeValue(context, argument);
+			if (firstError.empty() && !failed.empty()) {
+				firstError = std::move(failed);
+			}
+		}
+		return firstError;
+	}
+
+	std::string PumpJsSoundEvents(JSContext *context, uint64_t &cursor) {
+		JsContext &bound = JsOf(context);
+		std::string firstError;
+		for (const scene::SoundEvent &event : scene::TakeSoundEvents(*bound.World, cursor)) {
+			if (!InstanceAlive(*bound.World, event.Instance)) continue;
+			const std::string_view clip =
+				event.SoundId.IsValid() ? event.SoundId.Text() : std::string_view("");
+			JSValue arguments[] = {
+				JS_NewStringLen(context, clip.data(), clip.size()),
+				JS_NewFloat64(context, static_cast<double>(event.Loops))
+			};
+			const int count = event.Kind == scene::SoundEventKind::DidLoop ? 2 : 1;
+			std::string failed =
+				FireJsSignal(context, SoundSignalOf(event.Kind), event.Instance, count, arguments);
+			JS_FreeValue(context, arguments[0]);
+			JS_FreeValue(context, arguments[1]);
+			if (firstError.empty() && !failed.empty()) firstError = std::move(failed);
+		}
+		return firstError;
+	}
+
+	std::string PumpJsCharacterStates(JSContext *context, scene::CharacterStateCursor &cursor) {
 		JsContext &bound = JsOf(context);
 		const std::vector<scene::CharacterStateEvent> events =
 			scene::TakeCharacterStateEvents(*bound.World, cursor);
@@ -1595,14 +1742,73 @@ namespace engine::script {
 			JS_FreeValue(context, names[1]);
 			if (signals.LeftJumping) fire(SignalKind::HumanoidJumping, event.Humanoid, JS_FALSE);
 			if (signals.LeftFreefall) fire(SignalKind::HumanoidFreeFalling, event.Humanoid, JS_FALSE);
+			if (signals.LeftPlatformStand)
+				fire(SignalKind::HumanoidPlatformStanding, event.Humanoid, JS_FALSE);
 			if (signals.Died)
 				note(FireJsSignal(context, SignalKind::HumanoidDied, event.Humanoid, 0, nullptr));
 			if (signals.EnteredJumping) fire(SignalKind::HumanoidJumping, event.Humanoid, JS_TRUE);
 			if (signals.EnteredFreefall) fire(SignalKind::HumanoidFreeFalling, event.Humanoid, JS_TRUE);
+			if (signals.EnteredPlatformStand)
+				fire(SignalKind::HumanoidPlatformStanding, event.Humanoid, JS_TRUE);
 			if (signals.Running)
 				fire(
 					SignalKind::HumanoidRunning, event.Humanoid, JS_NewFloat64(context, signals.RunningSpeed)
 				);
+		}
+		return firstError;
+	}
+
+	std::string PumpJsStreamingEvents(JSContext *context, scene::StreamingEventCursor &cursor) {
+		JsContext &bound = JsOf(context);
+		const scene::StreamingNews news = scene::TakeStreamingNews(*bound.World, cursor);
+		const std::string place(scene::StreamedPlaceOf(*bound.World));
+		std::string firstError;
+		const auto fire = [&](SignalKind kind, int count, JSValue *arguments) {
+			const ecs::Entity service = scene::WorldStreamingServiceOf(*bound.World);
+			std::string failed = FireJsSignal(context, kind, service, count, arguments);
+			for (int index = 0; index < count; index++)
+				JS_FreeValue(context, arguments[index]);
+			if (firstError.empty() && !failed.empty()) firstError = std::move(failed);
+		};
+		for (const scene::StreamingEvent &event : news.Events) {
+			if (const auto kind = RegionSignalOf(event.Kind)) {
+				const bool aboutPlayer = event.Player != ecs::NULL_ENTITY;
+				const auto made = [&](ecs::Entity about) {
+					return InstanceAlive(*bound.World, about) ? MakeJsInstance(context, about) : JS_NULL;
+				};
+				JSValue named[2] = {made(aboutPlayer ? event.Player : event.Region), JS_NULL};
+				if (aboutPlayer) named[1] = made(event.Region);
+				fire(*kind, aboutPlayer ? 2 : 1, named);
+				continue;
+			}
+			const std::string cell = world::CellNameOf(place, event.Coordinate);
+			if (event.Kind == scene::StreamingEventKind::Suspended ||
+				event.Kind == scene::StreamingEventKind::Resumed) {
+				const bool resumed = event.Kind == scene::StreamingEventKind::Resumed;
+				JSValue about[2] = {
+					JS_NewStringLen(context, cell.data(), cell.size()),
+					JS_NewFloat64(context, scene::SecondsAway(*bound.World, event))
+				};
+				fire(resumed ? SignalKind::CellResumed : SignalKind::CellSuspended, resumed ? 2 : 1, about);
+				continue;
+			}
+			const bool refused = event.Kind == scene::StreamingEventKind::Failed;
+			JSValue arguments[2] = {
+				JS_NewStringLen(context, cell.data(), cell.size()),
+				refused ? JS_NewString(context, world::Describe(event.Failure))
+						: JS_NewFloat64(context, static_cast<double>(event.Revision)),
+			};
+			fire(
+				refused												 ? SignalKind::CellFailed
+				: event.Kind == scene::StreamingEventKind::Activated ? SignalKind::CellActivated
+																	 : SignalKind::CellDeactivated,
+				2,
+				arguments
+			);
+		}
+		if (news.UnderPressure) {
+			JSValue active = JS_NewBool(context, *news.UnderPressure);
+			fire(SignalKind::BudgetPressureChanged, 1, &active);
 		}
 		return firstError;
 	}
@@ -1619,6 +1825,13 @@ namespace engine::script {
 			if (firstError.empty()) {
 				firstError = std::move(message);
 			}
+		};
+
+		const auto fireInput = [&](SignalKind kind, const gui::GuiEvent &event) {
+			JSValue argument =
+				MakeJsInputObject(context, GuiReport(event, bound.World->Resource<scene::InputState>()));
+			note(FireJsSignal(context, kind, event.Instance, 1, &argument));
+			JS_FreeValue(context, argument);
 		};
 
 		for (const gui::GuiEvent &event : events) {
@@ -1645,25 +1858,38 @@ namespace engine::script {
 				note(FireJsSignal(context, kind, event.Instance, 2, arguments));
 				JS_FreeValue(context, arguments[0]);
 				JS_FreeValue(context, arguments[1]);
+				if (event.Kind == gui::EventKind::MouseMoved) {
+					fireInput(SignalKind::GuiInputChanged, event);
+				}
 				break;
 			}
 
+			case gui::EventKind::Scrolled:
+				fireInput(SignalKind::GuiInputChanged, event);
+				break;
+
 			case gui::EventKind::InputBegan:
-				note(FireJsSignal(context, SignalKind::GuiInputBegan, event.Instance, 0, nullptr));
+				fireInput(SignalKind::GuiInputBegan, event);
 				note(FireJsSignal(context, SignalKind::GuiMouseButton1Down, event.Instance, 0, nullptr));
 				break;
 
 			case gui::EventKind::InputEnded:
-				note(FireJsSignal(context, SignalKind::GuiInputEnded, event.Instance, 0, nullptr));
+				fireInput(SignalKind::GuiInputEnded, event);
 				note(FireJsSignal(context, SignalKind::GuiMouseButton1Up, event.Instance, 0, nullptr));
 				break;
 
 			case gui::EventKind::MouseButton2Began:
+				fireInput(SignalKind::GuiInputBegan, event);
 				note(FireJsSignal(context, SignalKind::GuiMouseButton2Down, event.Instance, 0, nullptr));
 				break;
 
 			case gui::EventKind::MouseButton2Ended:
+				fireInput(SignalKind::GuiInputEnded, event);
 				note(FireJsSignal(context, SignalKind::GuiMouseButton2Up, event.Instance, 0, nullptr));
+				break;
+
+			case gui::EventKind::MouseButton2Activated:
+				note(FireJsSignal(context, SignalKind::GuiMouseButton2Click, event.Instance, 0, nullptr));
 				break;
 
 			case gui::EventKind::MouseButton1Changed:
@@ -1772,6 +1998,12 @@ namespace engine::script {
 
 		// Delayed work first, then deferred - the same order the Luau side
 		// uses, so a world scripted in either language sees one sequence.
+		if (bound.Tasks.Holds() || scene::AnythingRests(*bound.World))
+			bound.Tasks.Hold(bound.Clock.Now(*bound.World), [&](CallbackRef reference) {
+				const auto slot = static_cast<size_t>(reference);
+				return slot < bound.Callables.size() &&
+					   bound.World->Has<scene::Suspended>(bound.Callables[slot].Source);
+			});
 		bound.Tasks.Advance(bound.Clock.Now(*bound.World), resume);
 		bound.Tasks.DrainDeferred(resume);
 		return firstError;
@@ -1820,8 +2052,34 @@ namespace engine::script {
 
 	void InstallJsRemoteEventMembers(JSContext *context, JSValueConst prototype) {
 		static const JSCFunctionListEntry entries[] = {
-			JS_CGETSET_DEF("OnServerEvent", RemoteEventSignal, nullptr),
-			JS_CFUNC_DEF("FireServer", 1, RemoteEventFireServer),
+			JS_CGETSET_DEF("OnServerEvent", RemoteEventSignal<SignalKind::RemoteEvent>, nullptr),
+			JS_CGETSET_DEF("OnClientEvent", RemoteEventSignal<SignalKind::RemoteClientEvent>, nullptr),
+		};
+		JS_SetPropertyFunctionList(context, prototype, entries, static_cast<int>(std::size(entries)));
+	}
+
+	void InstallJsSoundMembers(JSContext *context, JSValueConst prototype) {
+		static const JSCFunctionListEntry MEMBERS[] = {
+			JS_CGETSET_DEF("Loaded", InstanceTreeSignal<SignalKind::SoundLoaded>, nullptr),
+			JS_CGETSET_DEF("Played", InstanceTreeSignal<SignalKind::SoundPlayed>, nullptr),
+			JS_CGETSET_DEF("Paused", InstanceTreeSignal<SignalKind::SoundPaused>, nullptr),
+			JS_CGETSET_DEF("Resumed", InstanceTreeSignal<SignalKind::SoundResumed>, nullptr),
+			JS_CGETSET_DEF("Stopped", InstanceTreeSignal<SignalKind::SoundStopped>, nullptr),
+			JS_CGETSET_DEF("DidLoop", InstanceTreeSignal<SignalKind::SoundDidLoop>, nullptr),
+			JS_CGETSET_DEF("Ended", InstanceTreeSignal<SignalKind::SoundEnded>, nullptr),
+		};
+		JS_SetPropertyFunctionList(
+			context, prototype, MEMBERS, static_cast<int>(sizeof(MEMBERS) / sizeof(MEMBERS[0]))
+		);
+	}
+
+	void InstallJsVideoFrameMembers(JSContext *context, JSValueConst prototype) {
+		static const JSCFunctionListEntry entries[] = {
+			JS_CGETSET_DEF("Loaded", InstanceTreeSignal<SignalKind::VideoLoaded>, nullptr),
+			JS_CGETSET_DEF("Played", InstanceTreeSignal<SignalKind::VideoPlayed>, nullptr),
+			JS_CGETSET_DEF("Paused", InstanceTreeSignal<SignalKind::VideoPaused>, nullptr),
+			JS_CGETSET_DEF("DidLoop", InstanceTreeSignal<SignalKind::VideoDidLoop>, nullptr),
+			JS_CGETSET_DEF("Ended", InstanceTreeSignal<SignalKind::VideoEnded>, nullptr),
 		};
 		JS_SetPropertyFunctionList(context, prototype, entries, static_cast<int>(std::size(entries)));
 	}
@@ -1845,15 +2103,36 @@ namespace engine::script {
 			JS_CGETSET_DEF(
 				"CharacterRosterChanged", InstanceTreeSignal<SignalKind::CharacterRosterChanged>, nullptr
 			),
+			JS_CGETSET_DEF("OnTeleport", InstanceTreeSignal<SignalKind::PlayerTeleport>, nullptr),
 			JS_CGETSET_DEF("OnParticleCollision", InstanceTreeSignal<SignalKind::ParticleCollision>, nullptr),
 			JS_CGETSET_DEF("Interacted", InstanceTreeSignal<SignalKind::AffordanceInteracted>, nullptr),
-			JS_CGETSET_DEF("Touched", InstanceTreeSignal<SignalKind::SkinContactTouched>, nullptr),
+			JS_CGETSET_DEF("Touched", InstanceTreeSignal<SignalKind::Touched>, nullptr),
+			JS_CGETSET_DEF("TouchEnded", InstanceTreeSignal<SignalKind::TouchEnded>, nullptr),
 			// A humanoid's state signals, fired by the character-state pump.
 			JS_CGETSET_DEF("StateChanged", InstanceTreeSignal<SignalKind::HumanoidStateChanged>, nullptr),
 			JS_CGETSET_DEF("Died", InstanceTreeSignal<SignalKind::HumanoidDied>, nullptr),
 			JS_CGETSET_DEF("Jumping", InstanceTreeSignal<SignalKind::HumanoidJumping>, nullptr),
 			JS_CGETSET_DEF("FreeFalling", InstanceTreeSignal<SignalKind::HumanoidFreeFalling>, nullptr),
+			JS_CGETSET_DEF(
+				"PlatformStanding", InstanceTreeSignal<SignalKind::HumanoidPlatformStanding>, nullptr
+			),
 			JS_CGETSET_DEF("Running", InstanceTreeSignal<SignalKind::HumanoidRunning>, nullptr),
+			// `WorldStreamingService`'s.
+			JS_CGETSET_DEF("CellActivated", InstanceTreeSignal<SignalKind::CellActivated>, nullptr),
+			JS_CGETSET_DEF("CellDeactivated", InstanceTreeSignal<SignalKind::CellDeactivated>, nullptr),
+			JS_CGETSET_DEF("CellFailed", InstanceTreeSignal<SignalKind::CellFailed>, nullptr),
+			JS_CGETSET_DEF("CellSuspended", InstanceTreeSignal<SignalKind::CellSuspended>, nullptr),
+			JS_CGETSET_DEF("CellResumed", InstanceTreeSignal<SignalKind::CellResumed>, nullptr),
+			JS_CGETSET_DEF("OriginMoved", InstanceTreeSignal<SignalKind::OriginMoved>, nullptr),
+			JS_CGETSET_DEF(
+				"PlayerEnteredRegion", InstanceTreeSignal<SignalKind::PlayerEnteredRegion>, nullptr
+			),
+			JS_CGETSET_DEF("PlayerLeftRegion", InstanceTreeSignal<SignalKind::PlayerLeftRegion>, nullptr),
+			JS_CGETSET_DEF("RegionReady", InstanceTreeSignal<SignalKind::RegionReady>, nullptr),
+			JS_CGETSET_DEF("RegionLeaving", InstanceTreeSignal<SignalKind::RegionLeaving>, nullptr),
+			JS_CGETSET_DEF(
+				"BudgetPressureChanged", InstanceTreeSignal<SignalKind::BudgetPressureChanged>, nullptr
+			),
 			// A track's two, fired on the track by the animation pump.
 			JS_CGETSET_DEF("DidLoop", InstanceTreeSignal<SignalKind::AnimationDidLoop>, nullptr),
 			JS_CGETSET_DEF("Stopped", InstanceTreeSignal<SignalKind::AnimationStopped>, nullptr),
@@ -1868,6 +2147,8 @@ namespace engine::script {
 			// differs is only who records it, and that is the pump's business
 			// rather than this getter's.
 			JS_CGETSET_DEF("Activated", InstanceTreeSignal<SignalKind::GuiActivated>, nullptr),
+			// A `Tool`'s other half; its `Activated` is the line above.
+			JS_CGETSET_DEF("Deactivated", InstanceTreeSignal<SignalKind::ToolDeactivated>, nullptr),
 
 			// **Roblox's second name for the same event, and one kind under
 			// both.** The primary router and `VirtualLeftClick` both produce one
@@ -1893,6 +2174,7 @@ namespace engine::script {
 			),
 
 			JS_CGETSET_DEF("InputBegan", InstanceTreeSignal<SignalKind::GuiInputBegan>, nullptr),
+			JS_CGETSET_DEF("InputChanged", InstanceTreeSignal<SignalKind::GuiInputChanged>, nullptr),
 			JS_CGETSET_DEF("InputEnded", InstanceTreeSignal<SignalKind::GuiInputEnded>, nullptr),
 			JS_CGETSET_DEF("MouseEnter", InstanceTreeSignal<SignalKind::GuiMouseEnter>, nullptr),
 			JS_CGETSET_DEF("MouseLeave", InstanceTreeSignal<SignalKind::GuiMouseLeave>, nullptr),
@@ -1988,18 +2270,16 @@ namespace engine::script {
 		);
 		JS_SetPropertyStr(context, global, "tick", JS_NewCFunction(context, ClockTick, "tick", 0));
 		InstallDateTime(context, global);
+		InstallDebug(context, global);
 
 		JS_SetPropertyStr(context, global, "typeOf", JS_NewCFunction(context, TypeOf, "typeOf", 1));
 		JS_SetPropertyStr(context, global, "warn", JS_NewCFunction(context, Warn, "warn", 1));
 
 		InstallJsDatatypes(context, global);
-		InstallJsMeshKernels(context, global);
-		InstallJsGeometry(context, global);
+		InstallJsMathLibrary(context, global);
 		InstallJsPng(context, global);
+		InstallJsGltf(context, global);
 		InstallJsSpline(context, global);
-		InstallJsDeformKernels(context, global);
-		InstallJsGeometryKernels(context, global);
-		InstallJsRasterKernels(context, global);
 
 		// **Before the services, because one of them produces it.** A bound
 		// action's handler is handed an `InputObject`, and a class registered

@@ -147,7 +147,7 @@ namespace engine::render {
 		std::vector<std::byte> &out,
 		std::string &error
 	) {
-		ENGINE_PROFILE_CAT("collect eye geometry", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("collect eye geometry", core::ProfileCategory::Portals);
 		if (!destination.IsValid()) {
 			error = "invalid whole-eye geometry destination";
 			return false;

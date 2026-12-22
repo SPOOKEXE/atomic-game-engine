@@ -1,4 +1,5 @@
 #include "../RenderFixture.hpp"
+#include "RendererTestHooks.hpp"
 #include "compute/ComputeGraph.hpp"
 #include "pipeline/GraphHistory.hpp"
 #include "presentation/GpuQueueBatch.hpp"
@@ -346,7 +347,7 @@ TEST_CASE(
 			const uint32_t firstPrefix = batch.Prefix();
 			REQUIRE(firstPrefix != GpuQueueBatch::INVALID);
 			const std::array dependency{firstPrefix};
-			if (!refuseRecording) batch.RefuseSubmissionAfterForTests(2);
+			if (!refuseRecording) test_support::QueueSubmissionFailure.Arm(2);
 			const uint32_t refused = batch.Add(
 				ATOMIC_GPU_QUEUE_GRAPHICS,
 				"queue refusal test",
@@ -392,12 +393,9 @@ TEST_CASE(
 		};
 
 		runRefusal(true);
-#if ENGINE_ASSERTS_ENABLED
 		// A partial submission is drained after the next handoff is refused.
 		runRefusal(false);
-#endif
 	}
-#if ENGINE_ASSERTS_ENABLED
 	// A refused owner cancellation result requires retirement proof before reuse.
 	{
 		auto runCancellationFailure = [&](bool refuseDrain) {
@@ -421,8 +419,8 @@ TEST_CASE(
 			);
 			REQUIRE(task != GpuQueueBatch::INVALID);
 			batch.Refuse();
-			batch.RefuseCancellationResultForTests();
-			if (refuseDrain) batch.RefuseDrainForTests();
+			test_support::QueueCancellationResultLoss.Arm();
+			if (refuseDrain) test_support::QueueDrainFailure.Arm();
 
 			CHECK_FALSE(batch.Complete(false, false));
 			CHECK(batch.LastStatistics().HandoffAttempts == 0);
@@ -494,10 +492,10 @@ TEST_CASE(
 			REQUIRE(reservedBytes > 0);
 
 			if (refuseFirstHandoff)
-				batch.RefuseFirstHandoffResultForTests();
+				test_support::QueueHandoffResultLoss.Arm();
 			else
-				batch.RefuseSubmissionAfterForTests(2);
-			if (refuseDrain) batch.RefuseDrainForTests();
+				test_support::QueueSubmissionFailure.Arm(2);
+			if (refuseDrain) test_support::QueueDrainFailure.Arm();
 			CHECK_FALSE(batch.SubmitEarlier(main));
 			CHECK(batch.LastStatistics().Submitted == (refuseFirstHandoff ? 0u : 2u));
 			CHECK(batch.LastStatistics().HandoffAttempts == (refuseFirstHandoff ? 1u : 2u));
@@ -537,7 +535,6 @@ TEST_CASE(
 		runFailure(false, true);
 		runFailure(true, true);
 	}
-#endif
 
 	// The private device cleanup callback retires a Vulkan child before native
 	// device destruction.

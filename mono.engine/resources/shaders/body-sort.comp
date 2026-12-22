@@ -1,0 +1,31 @@
+#version 450
+
+// Puts every body in its cell's run. `Cells` comes in as each run's start and
+// goes out as its end, which is the next one's start.
+#extension GL_GOOGLE_include_directive : require
+#include "body-common.glsl"
+#define BODY_SHAPES_BINDING 0
+#include "body-shapes.glsl"
+#include "body-active.glsl"
+#include "body-cells.glsl"
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 1, std430) readonly buffer States { uint words[]; } states;
+layout(set = 0, binding = 2, std430) readonly buffer ActiveOf { uint words[]; } activeOf;
+layout(set = 0, binding = 3, std430) readonly buffer CellsOf { uint words[]; } cellsOf;
+layout(set = 0, binding = 4, std430) readonly buffer Bodies { ActiveBody rows[]; } bodies;
+layout(set = 1, binding = 0, std430) buffer Cells { uint words[]; } cells;
+layout(set = 1, binding = 1, std430) buffer Sorted { SortedBody rows[]; } sorted;
+#define BODY_STATE_WORDS states.words
+#include "body-state.glsl"
+
+void main() {
+	uint slot = gl_GlobalInvocationID.x;
+	if (slot >= body.Limits.x || cellsOf.words[slot] == BODY_NONE) return;
+	BodyState s = LoadBody(slot);
+	float radius = shapes.rows[s.Shape].Size.w * s.Scale;
+	uint index = activeOf.words[slot];
+	SortedBody row;
+	row.Position = vec4(s.Position, radius);
+	row.Info = uvec4(slot, index, CellLevelOf(radius), index == BODY_NONE ? 0u : floatBitsToUint(bodies.rows[index].Target.w));
+	sorted.rows[atomicAdd(cells.words[cellsOf.words[slot]], 1u)] = row;
+}

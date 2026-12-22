@@ -14,13 +14,20 @@
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/HeapProfile.hpp>
 
+#include <array>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace studio {
+	namespace frame_graph_detail {
+		struct FlameGeometry;
+	}
+	class FrameGraphSampler;
+
 	// How a retained diagnostics window chooses the reading shown by the panel.
 	enum class DiagnosticAggregation : uint8_t {
 		Latest,
@@ -66,12 +73,15 @@ namespace studio {
 		float IdleMilliseconds = 0.0f;
 		//@}
 
-		// Work category, submitting product, and whether producer work reported
-		// the span.
+		// Work category, submitting product, whether producer work reported the
+		// span, and how its time meets its parent's and its children's. See
+		// `core::FrameSpan` for the last two.
 		//@{
 		engine::core::ProfileCategory Category = engine::core::ProfileCategory::Engine;
 		engine::core::ProfileOwner Owner = engine::core::ProfileOwner::Engine;
 		bool Reported = false;
+		bool Summary = false;
+		bool Concurrent = false;
 		//@}
 
 		// How many samples contributed to this structural occurrence. Repeated
@@ -116,6 +126,26 @@ namespace studio {
 		std::span<const DiagnosticSpan> spans,
 		engine::core::ProfileDomain domain,
 		std::vector<DiagnosticSpan> &filtered
+	);
+
+	// Time taken out of a frame by hiding categories, and how much was idle.
+	struct HiddenTime {
+		float Milliseconds = 0.0f;
+		float IdleMilliseconds = 0.0f;
+	};
+
+	// Copies the spans whose category is not in `hidden`, one bit per
+	// `ProfileCategory`, as if the hidden work had never run.
+	//
+	// A kept span loses the hidden time that was inside its own and takes the
+	// place of its hidden parent, and measured starts close up over what was
+	// removed. Reported work overlaps its parent rather than filling it, so
+	// hiding that removes its spans and no parent's time.
+	//
+	// @return What the whole frame loses.
+	// @since v0.27
+	HiddenTime HideDiagnosticCategories(
+		std::span<const DiagnosticSpan> spans, uint32_t hidden, std::vector<DiagnosticSpan> &kept
 	);
 
 	// Copies one span and every descendant into a standalone display tree.
@@ -163,4 +193,125 @@ namespace studio {
 	// has a tooltip that merely repeats its label.
 	std::string_view
 	DescribeDiagnosticSpan(std::string_view name, engine::core::ProfileCategory category, bool reported);
+
+	// One system's count in a frame, or its mean over a window.
+	struct DiagnosticCount {
+		std::string Name;
+		engine::core::ProfileCategory Category = engine::core::ProfileCategory::Engine;
+		double Value = 0.0;
+	};
+
+	// Everything the frame-graph panel draws for one published reading, built
+	// whole so a thread other than the one drawing can make it.
+	//
+	// @since v0.27
+	struct FrameGraphDisplay {
+		// Flat row buckets and retained clipped indices for one flame paint pass.
+		struct FlamePass {
+			//@{
+			// Prefix offsets that group span indices by display row.
+			std::vector<uint32_t> RowOffsets;
+			// Per-row cursors used while filling the row buckets.
+			std::vector<uint32_t> WriteOffsets;
+			// Span indices arranged by row for clipped painting.
+			std::vector<uint32_t> Indices;
+			// Span indices in their original order for this pass.
+			std::vector<uint32_t> OriginalIndices;
+			// Retained span indices inside the current clipped row range.
+			std::vector<uint32_t> Visible;
+			// First row included by the last clipping pass.
+			uint32_t FirstRow = 0;
+			// Exclusive end row included by the last clipping pass.
+			uint32_t EndRow = 0;
+			// Whether `Visible` matches the stored clipped row range.
+			bool Prepared = false;
+			//@}
+		};
+		// Snapshot metadata is rebuilt with layout, rather than rescanned during
+		// paint.
+		struct FlameCache {
+			//@{
+			// Geometry belongs to the panel, which carries it from one reading to
+			// the next, while input and layout stay live.
+			std::array<std::shared_ptr<frame_graph_detail::FlameGeometry>, 2> Geometry;
+			// Changed whenever layout or the published snapshot is rebuilt.
+			uint64_t Revision = 0;
+			// Row buckets for accounting, CPU and GPU flame spans.
+			std::array<FlamePass, 3> Passes;
+			// Number of rows occupied by non-GPU spans.
+			uint32_t CpuRows = 0;
+			// Number of rows occupied by GPU spans.
+			uint32_t GpuRows = 0;
+			// Longest GPU span in the retained snapshot.
+			float GpuMaximumMilliseconds = 0;
+			// Sample count belonging to the longest retained GPU span.
+			uint32_t GpuMaximumSamples = 0;
+			// Whether any non-GPU span was moved below its tree depth to avoid
+			// overlap.
+			bool HasOverlap = false;
+			//@}
+		};
+		// What one category did in the reading, hidden or not.
+		struct CategoryTotal {
+			float SelfMilliseconds = 0.0f;
+			uint32_t Spans = 0;
+		};
+
+		// The reading itself, before any filter.
+		//@{
+		std::vector<DiagnosticSpan> Spans;
+		std::vector<DiagnosticCount> Counts;
+		float FrameMilliseconds = 0.0f;
+		float IdleMilliseconds = 0.0f;
+		float UnmarkedMilliseconds = 0.0f;
+		size_t Dropped = 0;
+		// Frames represented by the reading.
+		uint32_t PublishedFrames = 0;
+		//@}
+
+		// What is shown of it. `HiddenCategories` has one bit per category.
+		//@{
+		engine::core::ProfileOwner OwnerFilter = engine::core::ProfileOwner::All;
+		engine::core::ProfileDomain DomainFilter = engine::core::ProfileDomain::All;
+		uint32_t HiddenCategories = 0;
+		//@}
+
+		// Worked out from the two above by `BuildFrameGraphDisplay`.
+		//@{
+		std::vector<DiagnosticSpan> FilteredSpans;
+		// Display-only copy with synthetic `unaccounted` children.
+		std::vector<DiagnosticSpan> DisplaySpans;
+		std::vector<uint32_t> Rows;
+		uint32_t DisplayRows = 0;
+		FlameCache Flame;
+		// Time the hidden categories took out of the frame.
+		HiddenTime Hidden;
+		std::array<float, static_cast<size_t>(engine::core::ProfileOwner::Count)> OwnerMilliseconds{};
+		std::array<float, static_cast<size_t>(engine::core::ProfileDomain::Count)> DomainMilliseconds{};
+		std::array<CategoryTotal, static_cast<size_t>(engine::core::ProfileCategory::Count)> Categories{};
+		//@}
+
+		// Whether a filter is narrowing `Spans` into `FilteredSpans`.
+		bool Filtering() const {
+			return HiddenCategories != 0 || OwnerFilter != engine::core::ProfileOwner::All ||
+				   DomainFilter != engine::core::ProfileDomain::All;
+		}
+		// The spans the graph is built from.
+		const std::vector<DiagnosticSpan> &Selected() const {
+			return Filtering() ? FilteredSpans : Spans;
+		}
+		// The frame's time and idle time without what is hidden.
+		//@{
+		float ShownFrameMilliseconds() const {
+			return FrameMilliseconds > Hidden.Milliseconds ? FrameMilliseconds - Hidden.Milliseconds : 0.0f;
+		}
+		float ShownIdleMilliseconds() const {
+			return IdleMilliseconds > Hidden.IdleMilliseconds ? IdleMilliseconds - Hidden.IdleMilliseconds
+															  : 0.0f;
+		}
+		//@}
+	};
+
+	// Filters, totals and lays out the reading already in `display`.
+	void BuildFrameGraphDisplay(FrameGraphDisplay &display);
 }

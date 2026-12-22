@@ -30,6 +30,8 @@ namespace engine::scene {
 			return "mesh";
 		case ShapeKind::Capsule:
 			return "capsule";
+		case ShapeKind::Compound:
+			return "compound";
 		}
 		return "?";
 	}

@@ -107,14 +107,15 @@ namespace engine::wormhole {
 	struct WormholeShape {
 		ShapeKind Kind = ShapeKind::Sphere;
 		Double3 Size{1.0, 1.0, 1.0};
-		// Half-length of the throat along w (h). Floored at MINIMUM_LENGTH.
+		// Half-length of the throat along w (h). Read within
+		// [MINIMUM_LENGTH, MAXIMUM_DEPTH].
 		double Depth = 0.5;
 		// Throat cross-section scale at w = 0 against the mouth, blended to 1 at
 		// both rims. Below 1 pinches (hourglass), above 1 bulges.
 		double Squash = 1.0;
 		// Smooth-union radius at the rims (k). Zero is a hard crease. Capped at
 		// Depth, because a larger radius makes the two rims' blends overlap and
-		// leaves a crease at w = 0.
+		// leaves a crease at w = 0, and at MAXIMUM_SOFTNESS_RATIO of the size.
 		double Softness = 0.1;
 	};
 
@@ -122,20 +123,23 @@ namespace engine::wormhole {
 	// `Sanitized`, so these are the one place the rules live; the `Wormhole`
 	// component resolves through them and documents them on each property.
 	//
-	// Depth: [MINIMUM_LENGTH, MAXIMUM_DEPTH_RATIO x the shape's bounding size].
-	// A longer throat than that needs more march steps than the render cap
-	// (96) and loses rays the reference keeps.
-	inline constexpr double MAXIMUM_DEPTH_RATIO = 0.25;
+	// Depth: [MINIMUM_LENGTH, MAXIMUM_DEPTH], in studs whatever the shape's size.
+	// `RenderSettings` raises its step cap for a throat that is long against
+	// its cross-section.
+	inline constexpr double MAXIMUM_DEPTH = 10.0;
 	// Squash: [MINIMUM_SQUASH, MAXIMUM_SQUASH]. Above 3 the bulge makes the
 	// bounding radius, and so the lens, over 3x the mouth and the render march starts losing rays the
 	// reference keeps; below 0.25 the waist is the feature length, and every step and tolerance shrinks with
 	// it.
 	inline constexpr double MINIMUM_SQUASH = 0.25;
 	inline constexpr double MAXIMUM_SQUASH = 3.0;
-	// Softness: [MINIMUM_SOFTNESS_RATIO x FeatureLength, Depth]. Zero means the
+	// Softness: [MINIMUM_SOFTNESS_RATIO x FeatureLength, the smaller of Depth and
+	// MAXIMUM_SOFTNESS_RATIO x the shape's bounding size]. Zero means the
 	// hardest edge allowed; a true crease has no normal at the rim, and the
-	// float march loses every ray that touches it.
+	// float march loses every ray that touches it. The size-relative cap keeps a
+	// long throat's rim from swelling the bounding radius past the mouth.
 	inline constexpr double MINIMUM_SOFTNESS_RATIO = 0.2;
+	inline constexpr double MAXIMUM_SOFTNESS_RATIO = 0.25;
 	// LensRadius: zero or below (or non-finite) is AUTO_LENS_RATIO x the
 	// bounding radius; an explicit value is clamped to [MINIMUM_LENS_RATIO,
 	// MAXIMUM_LENS_RATIO] x the bounding radius, so the lens always contains
@@ -149,9 +153,9 @@ namespace engine::wormhole {
 
 	// The shape with every field replaced by its effective value.
 	WormholeShape Sanitized(const WormholeShape &shape);
-	// Depth after the floor and the size-relative cap.
+	// Depth after clamping to [MINIMUM_LENGTH, MAXIMUM_DEPTH].
 	double EffectiveDepth(const WormholeShape &shape);
-	// Softness after clamping to [MINIMUM_SOFTNESS_RATIO x FeatureLength, EffectiveDepth].
+	// Softness after clamping to its range above.
 	double EffectiveSoftness(const WormholeShape &shape);
 	// Squash after clamping to [MINIMUM_SQUASH, MAXIMUM_SQUASH].
 	double EffectiveSquash(const WormholeShape &shape);

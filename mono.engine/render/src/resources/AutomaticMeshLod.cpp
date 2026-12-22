@@ -7,23 +7,19 @@
 #include <engine/render/resources/EditableMeshes.hpp>
 #include <engine/render/resources/MeshTable.hpp>
 #include <engine/scene/Components.hpp>
-#include <engine/scene/InheritedLod.hpp>
-#include <engine/scene/LevelOfDetail.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/lod/InheritedLod.hpp>
+#include <engine/scene/lod/LevelOfDetail.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 
 namespace engine::render {
-	AutomaticMeshLodUploader::Job::~Job() {
-		RequestCancel();
-		if (Worker.joinable()) Worker.join();
-	}
-
 	std::vector<AutomaticMeshLodArtifact>
 	BuildAutomaticMeshLods(ecs::Store &store, const core::Name &base, const assets::MeshData &mesh) {
 		std::vector<AutomaticMeshLodArtifact> generated;
@@ -186,11 +182,30 @@ namespace engine::render {
 			return true;
 		}
 
-		// The editable mesh a content name belongs to, or null.
-		const scene::EditableMesh *FindEditable(ecs::Store &store, core::Name base) {
-			const scene::EditableMesh *found = nullptr;
+		// The box an editable source is placed by, which its levels share.
+		std::pair<core::Vector3, core::Vector3>
+		BoxOf(const scene::EditableMesh &mesh, const scene::EditableMeshFit *fit) {
+			if (fit != nullptr) return {fit->Minimum, fit->Maximum};
+			if (mesh.Positions.empty()) return {};
+			std::pair box(mesh.Positions.front(), mesh.Positions.front());
+			for (const core::Vector3 &at : mesh.Positions) {
+				box.first = box.first.Min(at);
+				box.second = box.second.Max(at);
+			}
+			return box;
+		}
+
+		struct FoundEditable {
+			const scene::EditableMesh *Mesh = nullptr;
+			const scene::EditableMeshFit *Fit = nullptr;
+		};
+
+		// The editable mesh a content name belongs to, or none.
+		FoundEditable FindEditable(ecs::Store &store, core::Name base) {
+			FoundEditable found;
 			store.Each<const scene::EditableMesh>([&](ecs::Entity entity, const scene::EditableMesh &mesh) {
-				if (found == nullptr && scene::EditableMeshContentName(store, entity) == base) found = &mesh;
+				if (found.Mesh == nullptr && scene::EditableMeshContentName(store, entity) == base)
+					found = {&mesh, store.Get<scene::EditableMeshFit>(entity)};
 			});
 			return found;
 		}
@@ -201,6 +216,7 @@ namespace engine::render {
 		Renderer &renderer,
 		const core::Name &base,
 		const scene::EditableMesh &mesh,
+		const scene::EditableMeshFit *fit,
 		core::Name owner,
 		size_t &patched
 	) {
@@ -221,6 +237,7 @@ namespace engine::render {
 		std::vector<float> positions;
 		std::vector<float> normals;
 		std::vector<float> texCoords;
+		const auto box = BoxOf(mesh, fit);
 		for (const Followed &level : source->Levels) {
 			if (!BlendLevel(level.Sources, mesh, positions, normals, texCoords)) return false;
 			MeshVertexPatch patch;
@@ -228,6 +245,7 @@ namespace engine::render {
 			patch.Positions = positions;
 			patch.Normals = normals;
 			patch.TexCoords = texCoords;
+			patch.Fit = box;
 			if (!renderer.PatchMesh(level.Name, patch, owner)) return false;
 			patched++;
 		}
@@ -307,23 +325,23 @@ namespace engine::render {
 		Active->Generation = queued->Generation;
 		Active->SourceRevision = queued->SourceRevision;
 		Job *job = Active.get();
-		job->Worker = std::thread([job,
-								   mesh = std::move(queued->Mesh),
-								   requests = std::move(queued->Requests),
-								   welds = std::move(queued->Welds),
-								   blend = queued->Blend]() mutable {
-			const assets::MeshDecimationCancelToken cancel(job->CancelRequested);
-			std::vector<AutomaticMeshLodArtifact> result = Build(mesh, requests, cancel, welds, blend);
-			std::lock_guard lock(job->Guard);
-			job->Result = std::move(result);
-			job->Ready = true;
-		});
+		job->Result = job->Work.Start(
+			"render.mesh-lod.build",
+			[job,
+			 mesh = std::move(queued->Mesh),
+			 requests = std::move(queued->Requests),
+			 welds = std::move(queued->Welds),
+			 blend = queued->Blend] {
+				const assets::MeshDecimationCancelToken cancel(job->Work.CancelFlag());
+				return Build(mesh, requests, cancel, welds, blend);
+			}
+		);
 	}
 
 	size_t AutomaticMeshLodUploader::Collect(ecs::Store &store, Renderer &renderer) {
 		if (Active) {
-			std::lock_guard lock(Active->Guard);
-			if (Active->Ready) Completed.push_back(std::move(Active));
+			Active->Work.Poll();
+			if (Active->Result.Ready()) Completed.push_back(std::move(Active));
 		}
 		if (!Active) {
 			Scope *nextScope = nullptr;
@@ -345,11 +363,9 @@ namespace engine::render {
 		if (completed == Completed.end()) return 0;
 		std::unique_ptr<Job> job = std::move(*completed);
 		Completed.erase(completed);
+		// A build that failed leaves no levels, and its source asks again.
 		std::vector<AutomaticMeshLodArtifact> result;
-		{
-			std::lock_guard lock(job->Guard);
-			result = std::move(job->Result);
-		}
+		if (!job->Result.Failed()) result = job->Result.Take();
 		const uint64_t world = job->World;
 		const core::Name owner = job->Owner;
 		const core::Name base = job->Base;
@@ -389,8 +405,8 @@ namespace engine::render {
 		ReleaseArtifacts(store, renderer, owner, released);
 		// Stream edits since the build was queued only moved vertices, so the
 		// levels take the current streams through their blends before upload.
-		const scene::EditableMesh *editable =
-			source->UsesProvidedMesh ? FindEditable(store, source->Base) : nullptr;
+		const auto [editable, fit] =
+			source->UsesProvidedMesh ? FindEditable(store, source->Base) : FoundEditable{};
 		std::vector<float> positions;
 		std::vector<float> normals;
 		std::vector<float> texCoords;
@@ -406,7 +422,7 @@ namespace engine::render {
 					std::copy_n(normals.data() + vertex * 3, 3, artifact.Data.Vertices[vertex].Normal);
 					std::copy_n(texCoords.data() + vertex * 2, 2, artifact.Data.Vertices[vertex].TexCoord);
 				}
-				artifact.Data.ComputeBounds();
+				std::tie(artifact.Data.Minimum, artifact.Data.Maximum) = BoxOf(*editable, fit);
 			}
 			if (!renderer.AddMesh(artifact.Name, artifact.Data, owner)) continue;
 			scene::RecordMesh(store, artifact.Name, static_cast<uint32_t>(artifact.Data.Indices.size() / 3));
@@ -488,7 +504,7 @@ namespace engine::render {
 				return false;
 			if (Active && Active->World == scope->World && Active->Owner == owner &&
 				Active->Base == source.Base)
-				Active->RequestCancel();
+				Active->Work.Cancel();
 			released.insert(released.end(), source.Artifacts.begin(), source.Artifacts.end());
 			return true;
 		});
@@ -512,7 +528,7 @@ namespace engine::render {
 													  const scene::EditableMesh &editable) {
 				if (out.IsValid() || scene::EditableMeshContentName(store, entity) != source.Base) return;
 				editableFound = true;
-				out = BuildMeshData(editable);
+				out = BuildMeshData(editable, store.Get<scene::EditableMeshFit>(entity));
 			});
 			if (out.IsValid()) return MeshCopyStatus::Copied;
 			return editableFound ? MeshCopyStatus::Invalid : MeshCopyStatus::Missing;
@@ -548,7 +564,7 @@ namespace engine::render {
 		++source.Generation;
 		if (Active && Active->World == store.Identity() && Active->Owner == owner &&
 			Active->Base == source.Base) {
-			Active->RequestCancel();
+			Active->Work.Cancel();
 		}
 		source.Next.reset();
 		const std::vector<core::Name> released = std::move(source.Artifacts);
@@ -628,7 +644,7 @@ namespace engine::render {
 		});
 		if (Active && Active->World == store.Identity() && Active->Owner == owner &&
 			Active->Base == source.Base)
-			Active->RequestCancel();
+			Active->Work.Cancel();
 		return 0;
 	}
 
@@ -671,13 +687,13 @@ namespace engine::render {
 	}
 
 	void AutomaticMeshLodUploader::ForgetWorld(uint64_t identity) {
-		if (Active && Active->World == identity) Active->RequestCancel();
+		if (Active && Active->World == identity) Active->Work.Cancel();
 		std::erase_if(Completed, [identity](const auto &job) { return job->World == identity; });
 		std::erase_if(Scopes, [identity](const Scope &scope) { return scope.World == identity; });
 	}
 
 	void AutomaticMeshLodUploader::ForgetOwner(core::Name owner) {
-		if (Active && Active->Owner == owner) Active->RequestCancel();
+		if (Active && Active->Owner == owner) Active->Work.Cancel();
 		std::erase_if(Completed, [owner](const auto &job) { return job->Owner == owner; });
 		std::erase_if(Scopes, [owner](const Scope &scope) { return scope.Owner == owner; });
 	}

@@ -1,4 +1,5 @@
 #include <engine/core/Name.hpp>
+#include <engine/core/Paths.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/EnumTable.hpp>
@@ -11,6 +12,7 @@
 #include <engine/gui/PlayerGui.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/Style.hpp>
+#include <engine/gui/Video.hpp>
 #include <engine/gui/VirtualCollection.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -20,7 +22,11 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <limits>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -340,12 +346,12 @@ TEST_CASE(
 		const Compiled::DamageRegion first = world.List.Damage().front();
 		CHECK(first.Collector == screen);
 		CHECK_FALSE(first.Spatial);
-		// The stroke expands its own command, then the tracker includes the
-		// centred backend stroke before taking the ninety-degree AABB.
-		CHECK(first.Bounds.Min.X == Approx(106.0f));
-		CHECK(first.Bounds.Min.Y == Approx(36.0f));
-		CHECK(first.Bounds.Max.X == Approx(134.0f));
-		CHECK(first.Bounds.Max.Y == Approx(84.0f));
+		// The stroke lies four pixels outside the frame, and its edge fades into
+		// the pixel past that, before the ninety-degree AABB is taken.
+		CHECK(first.Bounds.Min.X == Approx(105.0f));
+		CHECK(first.Bounds.Min.Y == Approx(35.0f));
+		CHECK(first.Bounds.Max.X == Approx(135.0f));
+		CHECK(first.Bounds.Max.Y == Approx(85.0f));
 
 		CHECK_FALSE(world.Rebuild());
 		CHECK(world.List.DamageValid());
@@ -358,10 +364,10 @@ TEST_CASE(
 		const Compiled::DamageRegion moved = world.List.Damage().front();
 		// The dirty rectangle includes where the old pixels were as well as the
 		// new placement, so a retained target clears the vacated area too.
-		CHECK(moved.Bounds.Min.X == Approx(106.0f));
-		CHECK(moved.Bounds.Max.X == Approx(234.0f));
-		CHECK(moved.Bounds.Min.Y == Approx(36.0f));
-		CHECK(moved.Bounds.Max.Y == Approx(84.0f));
+		CHECK(moved.Bounds.Min.X == Approx(105.0f));
+		CHECK(moved.Bounds.Max.X == Approx(235.0f));
+		CHECK(moved.Bounds.Min.Y == Approx(35.0f));
+		CHECK(moved.Bounds.Max.Y == Approx(85.0f));
 	}
 
 	SECTION("compiled UI damage leaves an unchanged collector alone") {
@@ -416,8 +422,8 @@ TEST_CASE(
 		// scissor only after that turn.
 		CHECK(damage.Min.X == Approx(0.0f));
 		CHECK(damage.Min.Y == Approx(0.0f));
-		CHECK(damage.Max.X == Approx(14.0f));
-		CHECK(damage.Max.Y == Approx(34.0f));
+		CHECK(damage.Max.X == Approx(15.0f));
+		CHECK(damage.Max.Y == Approx(35.0f));
 	}
 
 	SECTION("failed UI damage extraction keeps the last usable baseline") {
@@ -536,7 +542,7 @@ TEST_CASE(
 	const Resolved *resolved = world.Data.Get<Resolved>(button);
 	REQUIRE(resolved != nullptr);
 	CHECK(resolved->AbsolutePosition == Vector2{10.0f, 20.0f});
-	CHECK(resolved->AbsoluteSize.X == Approx(31.2f));
+	CHECK(resolved->AbsoluteSize.X == Approx(4.0f * AVERAGE_ADVANCE * 15.0f));
 	CHECK(resolved->TextSize == 15);
 
 	const auto command = std::find_if(
@@ -551,6 +557,41 @@ TEST_CASE(
 	// The client and renderer both use physical presentation coordinates while
 	// the list keeps the authored logical bounds.
 	CHECK(PickScreen(world.Data, world.List.Commands(), Vector2{40.0f, 60.0f}) == button);
+}
+
+TEST_CASE(
+	"a backdrop over the safe area draws under the cutouts, and nothing else does", "[gui][compile][display]"
+) {
+	World world("gui_compile.fullscreen_extension");
+	world.Request.Display.SafeArea = DisplayInsets{47.0f, 0.0f, 47.0f, 21.0f};
+	const Entity screen = world.Make("ScreenGui");
+	const Entity backdrop = world.Make("Frame", screen);
+	const Entity panel = world.Make("Frame", backdrop);
+	Element fill;
+	fill.Size = UDim2{1.0f, 0.0f, 1.0f, 0.0f};
+	world.Data.Set(backdrop, fill);
+	Element half;
+	half.Size = UDim2{0.5f, 0.0f, 1.0f, 0.0f};
+	world.Data.Set(panel, half);
+
+	const auto drawn = [&](Entity instance) {
+		(void)world.Rebuild();
+		for (const DrawCommand &command : world.List.Commands().Commands)
+			if (command.Source == instance) return command;
+		return DrawCommand{};
+	};
+	const engine::core::Rect whole{0.0f, 0.0f, 800.0f, 600.0f};
+	const engine::core::Rect safe{47.0f, 0.0f, 753.0f, 579.0f};
+	CHECK(drawn(backdrop).Bounds == whole);
+	CHECK(drawn(backdrop).Clip == whole);
+	CHECK(drawn(panel).Bounds == engine::core::Rect{47.0f, 0.0f, 400.0f, 579.0f});
+	// What a script reads is the size it was laid out at.
+	CHECK(world.Data.Get<Resolved>(backdrop)->AbsoluteSize == safe.Size());
+
+	Layer layer;
+	layer.Compatibility = SafeAreaCompatibility::None;
+	world.Data.Set(screen, layer);
+	CHECK(drawn(backdrop).Bounds == safe);
 }
 
 TEST_CASE("collector reference modes map one logical canvas into presentation", "[gui][compile][display]") {
@@ -829,6 +870,7 @@ TEST_CASE("every input that changes the picture moves the signature", "[gui][com
 			"ImageLabel",
 			"TextBox",
 			"ViewportFrame",
+			"VideoFrame",
 			"UIListLayout",
 			"UIGridLayout",
 			"UIAspectRatioConstraint",
@@ -857,10 +899,13 @@ TEST_CASE("every input that changes the picture moves the signature", "[gui][com
 				// tree. Both are covered by their own cases below. `Replicates`
 				// and `ReplicateDescendants` decide what a server sends and draw
 				// nothing. `PhysicsEnabled` makes a ViewportFrame a physics root
-				// and draws nothing by itself.
+				// and draws nothing by itself. A video's playback properties
+				// decide what its texture holds and not what the list says.
 				if (property.Name == Name("Name") || property.Name == Name("Parent") ||
 					property.Name == Name("Replicates") || property.Name == Name("ReplicateDescendants") ||
-					property.Name == Name("PhysicsEnabled")) {
+					property.Name == Name("PhysicsEnabled") || property.Name == Name("Volume") ||
+					property.Name == Name("Looped") || property.Name == Name("Playing") ||
+					property.Name == Name("TimePosition")) {
 					continue;
 				}
 
@@ -954,6 +999,37 @@ TEST_CASE("every input that changes the picture moves the signature", "[gui][com
 		world.Data.DestroyInstance(second);
 		world.Rebuild();
 		CHECK(world.List.Signature() != before);
+	}
+
+	SECTION("a component family with no rows is skipped until it gains one") {
+		World world("gui_compile.families");
+		const Entity screen = world.Make("ScreenGui");
+		const Entity frame = world.Make("Frame", screen);
+		REQUIRE(world.Rebuild());
+		world.Rebuild();
+
+		const size_t plans = world.List.Work().SignaturePlans;
+		CHECK_FALSE(world.Rebuild());
+		world.Data.GetMutable<engine::gui::Background>(frame)->Transparency = 0.25f;
+		CHECK(world.Rebuild());
+		CHECK(world.List.Work().SignaturePlans == plans);
+
+		// The first corner in the world, and then an edit to it.
+		const Entity corner = world.Make("UICorner", frame);
+		CHECK(world.Rebuild());
+		CHECK_FALSE(world.Rebuild());
+		world.Data.GetMutable<engine::gui::Corner>(corner)->Radius = engine::core::UDim{0.0f, 9.0f};
+		CHECK(world.Rebuild());
+
+		// A component added to a row that was already there.
+		world.Data.Set(frame, engine::gui::Gradient{});
+		CHECK(world.Rebuild());
+
+		// Another store, which shares nothing with the plan of the first.
+		World other("gui_compile.families.other");
+		other.Make("TextLabel", other.Make("ScreenGui"));
+		CHECK(world.List.Rebuild(other.Data, other.Request));
+		CHECK_FALSE(world.List.Rebuild(other.Data, other.Request));
 	}
 
 	SECTION("the hovered element is an input to the compile") {
@@ -1123,6 +1199,28 @@ TEST_CASE("a fully transparent button retains its interaction geometry", "[gui][
 	CHECK(world.List.Commands().Elements == 1);
 }
 
+TEST_CASE("a hairline scaled under a pixel still covers one", "[gui][compile]") {
+	World world("gui_compile.hairline");
+	const Entity screen = world.Make("ScreenGui");
+	const Entity line = world.Make("Frame", screen);
+	const auto drawn = [&](float top, float height) {
+		Element element;
+		element.Position = UDim2{0.0f, 10.0f, 0.0f, top};
+		element.Size = UDim2{0.0f, 100.0f, 0.0f, height};
+		world.Data.Set(line, element);
+		(void)world.Rebuild();
+		for (const DrawCommand &command : world.List.Commands().Commands)
+			if (command.Source == line) return command.Bounds;
+		return engine::core::Rect{};
+	};
+	// Between pixel centres 20.5 and 21.5, it lands on the pixel its middle is in.
+	CHECK(drawn(20.6f, 0.74f).Min.Y == 20.0f);
+	CHECK(drawn(20.6f, 0.74f).Max.Y == 21.0f);
+	// An empty bar stays empty, and a real one keeps its exact edges.
+	CHECK(drawn(20.0f, 0.2f).Max.Y == 20.2f);
+	CHECK(drawn(20.6f, 1.5f).Min.Y == 20.6f);
+}
+
 TEST_CASE("an element clipped to nothing emits nothing", "[gui][compile]") {
 	World world("gui_compile.clipped");
 	const Entity screen = world.Make("ScreenGui");
@@ -1261,6 +1359,7 @@ TEST_CASE("a localized label resolves through the viewer's compile request", "[g
 	text.Text = "Play";
 	world.Data.Set(label, text);
 	Element automatic;
+	automatic.Size = UDim2{0.0f, 0.0f, 0.0f, 24.0f};
 	automatic.Automatic = AutomaticSize::X;
 	world.Data.Set(label, automatic);
 	LabelPresentation presentation;
@@ -1420,6 +1519,23 @@ TEST_CASE("too many local styles fail closed instead of applying a prefix", "[gu
 	);
 	REQUIRE(run != world.List.Commands().Commands.end());
 	CHECK(run->Tint == Label{}.Color);
+}
+
+TEST_CASE("a canvas group cuts its children at its edge whatever its transparency", "[gui][compile]") {
+	World world("gui_compile.group_clip");
+	const Entity screen = world.Make("ScreenGui");
+	const Entity groupEntity = world.Make("CanvasGroup", screen);
+	const Entity child = world.Make("Frame", groupEntity);
+	world.Data.GetMutable<Element>(groupEntity)->Size = UDim2{0.0f, 40.0f, 0.0f, 20.0f};
+	world.Data.GetMutable<Element>(child)->Size = UDim2{0.0f, 90.0f, 0.0f, 10.0f};
+
+	for (const float transparency : {0.0f, 0.5f}) {
+		Group group;
+		group.Transparency = transparency;
+		world.Data.Set(groupEntity, group);
+		REQUIRE(world.Rebuild());
+		CHECK(world.Data.Get<Resolved>(child)->Clip.Size().X == Approx(40.0f));
+	}
 }
 
 TEST_CASE("a canvas group isolates opacity around its subtree", "[gui][compile]") {
@@ -1644,6 +1760,37 @@ TEST_CASE("a viewport frame emits its camera image with authored tint", "[gui][c
 	REQUIRE(found != world.List.Commands().Commands.end());
 	CHECK(found->Tint == viewport.Color);
 	CHECK(found->Transparency == Approx(0.2f));
+}
+
+TEST_CASE("a playing video frame draws one stable texture and recompiles nothing", "[gui][compile][video]") {
+	World world("gui_compile.video");
+	const Entity screen = world.Make("ScreenGui");
+	const Entity video = world.Make("VideoFrame", screen);
+	const auto pictures = [&] {
+		std::vector<Name> names;
+		for (const DrawCommand &command : world.List.Commands().Commands) {
+			if (command.Kind == DrawKind::Image && command.Source == video) names.push_back(command.Image);
+		}
+		return names;
+	};
+
+	REQUIRE(world.Rebuild());
+	CHECK(pictures().empty());
+
+	world.Data.GetMutable<VideoSource>(video)->Video = Name("clips/intro.mpg");
+	REQUIRE(world.Rebuild());
+	CHECK(pictures() == std::vector<Name>{engine::gui::VideoTextureName(video)});
+
+	// What a player writes on every frame of a playing video.
+	world.Data.Set(video, VideoPlaying{true});
+	VideoPlayback playback;
+	playback.TimeLength = 2.0;
+	playback.IsLoaded = true;
+	for (int frame = 1; frame <= 3; ++frame) {
+		playback.TimePosition = frame / 25.0;
+		world.Data.Set(video, playback);
+		CHECK_FALSE(world.Rebuild());
+	}
 }
 
 TEST_CASE("a scrolling frame emits bars and an automatic canvas grows to its content", "[gui][compile]") {
@@ -1922,6 +2069,107 @@ TEST_CASE("gradients resolve to their ramp line, and a stroke takes only its own
 	}
 }
 
+TEST_CASE("sibling strokes paint back to front by ZIndex", "[gui][compile]") {
+	World world("gui_compile.strokeorder");
+	const Entity screen = world.Make("ScreenGui");
+	const Entity label = world.Make("TextLabel", screen);
+	Label text;
+	text.Text = "outlined";
+	world.Data.Set(label, text);
+
+	const auto add = [&](float thickness, int32_t order, StrokeMode apply) {
+		const Entity instance = world.Make("UIStroke", label);
+		Stroke stroke;
+		stroke.Color = Color3{thickness / 10.0f, 0.0f, 0.0f};
+		stroke.Thickness = thickness;
+		stroke.ZIndex = order;
+		stroke.Apply = apply;
+		world.Data.Set(instance, stroke);
+		return instance;
+	};
+	// Made front first, so tree order alone would paint them the other way round.
+	const Entity front = add(2.0f, 5, StrokeMode::Border);
+	add(4.0f, -1, StrokeMode::Border);
+	add(3.0f, 0, StrokeMode::Border);
+	add(6.0f, 0, StrokeMode::Contextual);
+	add(1.0f, 1, StrokeMode::Contextual);
+
+	const auto rings = [&]() {
+		REQUIRE(world.Rebuild());
+		std::vector<float> found;
+		for (const DrawCommand &command : world.List.Commands().Commands) {
+			if (command.Source == label && command.Kind == DrawKind::Outline && command.Thickness >= 2.0f)
+				found.push_back(command.Thickness);
+		}
+		return found;
+	};
+	CHECK(rings() == std::vector<float>{4.0f, 3.0f, 2.0f});
+
+	// Glyphs carry one outline, so the front contextual stroke is the one drawn.
+	const auto &commands = world.List.Commands().Commands;
+	const auto run = std::find_if(commands.begin(), commands.end(), [&](const DrawCommand &command) {
+		return command.Source == label && command.Kind == DrawKind::Text;
+	});
+	REQUIRE(run != commands.end());
+	CHECK(run->StrokeTint.R == Approx(0.1f));
+
+	world.Data.GetMutable<Stroke>(front)->ZIndex = -2;
+	CHECK(rings() == std::vector<float>{2.0f, 4.0f, 3.0f});
+}
+
+TEST_CASE("a label's reading direction orders its glyphs", "[gui][compile]") {
+	const std::filesystem::path staged = engine::core::Paths::Base() / "fonts" / "NotoSans.ttf";
+	std::ifstream file(staged, std::ios::binary);
+	const std::string bytes{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+	FontPackage fonts;
+	REQUIRE(fonts.Add(
+		Name("fonts/NotoSans.ttf"), FontFace::Regular, std::as_bytes(std::span(bytes.data(), bytes.size()))
+	));
+
+	World world("gui_compile.direction");
+	world.Request.Fonts = &fonts;
+	const Entity screen = world.Make("ScreenGui");
+	const Entity label = world.Make("TextLabel", screen);
+	Element box;
+	box.Size = UDim2{0.0f, 400.0f, 0.0f, 40.0f};
+	world.Data.Set(label, box);
+	Label text;
+	text.Text = "abc!";
+	world.Data.Set(label, text);
+
+	// A closing mark has no direction of its own, so it follows the paragraph.
+	const auto markLeads = [&](TextDirection direction) {
+		world.Data.Set(label, LabelShaping{direction, {}});
+		REQUIRE(world.Rebuild());
+		const ShapedText *run = nullptr;
+		for (const DrawCommand &command : world.List.Commands().Commands) {
+			if (command.Source == label && command.Kind == DrawKind::Text) run = &command.Shaping;
+		}
+		REQUIRE(run != nullptr);
+		float letter = 0.0f;
+		float mark = 0.0f;
+		for (const ShapedGlyph &glyph : run->Glyphs) {
+			if (glyph.SourceByte == 0) letter = glyph.X;
+			if (glyph.SourceByte == 3) mark = glyph.X;
+		}
+		return mark < letter;
+	};
+	CHECK_FALSE(markLeads(TextDirection::Automatic));
+	CHECK(markLeads(TextDirection::RightToLeft));
+	CHECK_FALSE(markLeads(TextDirection::LeftToRight));
+
+	// A translation brings its locale's direction, unless the label names one.
+	LocalizationCatalogue catalogue;
+	REQUIRE(catalogue.Set({"ar", Name("title"), "abc!"}));
+	LabelPresentation presentation;
+	presentation.LocalizationKey = Name("title");
+	world.Data.Set(label, presentation);
+	world.Request.Catalogue = &catalogue;
+	world.Request.Locale = "ar";
+	CHECK(markLeads(TextDirection::Automatic));
+	CHECK_FALSE(markLeads(TextDirection::LeftToRight));
+}
+
 TEST_CASE("rich text reaches the list as spans, and the visible limit cuts both", "[gui][compile]") {
 	SECTION("a rich text label reaches the list as spans over one string") {
 		// **One command and not several**, which is the arrangement the whole
@@ -2078,6 +2326,131 @@ TEST_CASE("a scaled stroke resolves to pixels before it reaches a backend", "[gu
 		none.Thickness = 0.0f;
 		world.Data.Set(stroke, none);
 		CHECK(outlines() == withStroke - 1);
+	}
+}
+
+TEST_CASE("an outline goes round the corners its element has", "[gui][compile][stroke]") {
+	World world("gui_compile.strokeshape");
+	const Entity screen = world.Make("ScreenGui");
+	const Entity frame = world.Make("Frame", screen);
+	Element box;
+	box.Position = UDim2{0.0f, 100.0f, 0.0f, 50.0f};
+	box.Size = UDim2{0.0f, 80.0f, 0.0f, 40.0f};
+	world.Data.Set(frame, box);
+	world.Data.GetMutable<Background>(frame)->BorderSizePixel = 0;
+
+	Corner round;
+	round.Radius = {0.0f, 12.0f};
+	Stroke ring;
+	ring.Thickness = 6.0f;
+	ring.Join = LineJoin::Miter;
+
+	const auto drawn = [&](DrawKind kind) -> const DrawCommand * {
+		world.Rebuild();
+		const DrawCommand *found = nullptr;
+		for (const DrawCommand &command : world.List.Commands().Commands) {
+			if (command.Source == frame && command.Kind == kind) found = &command;
+		}
+		return found;
+	};
+	// The outer edge is the element's moved out by the thickness, radius and all,
+	// and a rounded element has no corner left for the join to turn.
+	const auto checkRing = [&](float outset, float radius) {
+		const DrawCommand *outline = drawn(DrawKind::Outline);
+		REQUIRE(outline != nullptr);
+		CHECK(outline->Bounds.Min.X == Approx(100.0f - outset));
+		CHECK(outline->Bounds.Min.Y == Approx(50.0f - outset));
+		CHECK(outline->Bounds.Max.X - outline->Bounds.Min.X >= 80.0f + outset * 2.0f);
+		CHECK(outline->Thickness == Approx(outset));
+		CHECK(outline->CornerRadius == Approx(radius + outset));
+		CHECK(outline->Join == LineJoin::Round);
+	};
+
+	SECTION("from modifier children, at every way a radius is written") {
+		const Entity corner = world.Make("UICorner", frame);
+		const Entity stroke = world.Make("UIStroke", frame);
+		world.Data.Set(corner, round);
+		world.Data.Set(stroke, ring);
+		checkRing(6.0f, 12.0f);
+
+		// A fraction of the shorter side, then far more than half of it.
+		round.Radius = {0.25f, 1.0f};
+		world.Data.Set(corner, round);
+		checkRing(6.0f, 11.0f);
+		round.Radius = {0.0f, 500.0f};
+		world.Data.Set(corner, round);
+		checkRing(6.0f, 20.0f);
+		CHECK(drawn(DrawKind::Rectangle)->CornerRadius == Approx(20.0f));
+
+		// `UIScale` grows the radius and the stroke alike.
+		round.Radius = {0.0f, 12.0f};
+		world.Data.Set(corner, round);
+		const Entity scale = world.Make("UIScale", frame);
+		world.Data.Set(scale, Scale{2.0f});
+		checkRing(12.0f, 24.0f);
+	}
+
+	SECTION("from the element's own modifiers, the same") {
+		ElementModifiers own;
+		own.Corners = CornerMode::Rounded;
+		own.Round = round;
+		own.Outlined = OutlineMode::Border;
+		own.Outline = ring;
+		world.Data.Set(frame, own);
+		checkRing(6.0f, 12.0f);
+
+		own.Corners = CornerMode::Pill;
+		world.Data.Set(frame, own);
+		checkRing(6.0f, 20.0f);
+	}
+
+	SECTION("a square element's join turns the outer corner") {
+		const Entity stroke = world.Make("UIStroke", frame);
+		for (const LineJoin join : {LineJoin::Round, LineJoin::Bevel, LineJoin::Miter}) {
+			ring.Join = join;
+			world.Data.Set(stroke, ring);
+			const DrawCommand *outline = drawn(DrawKind::Outline);
+			REQUIRE(outline != nullptr);
+			CHECK(outline->Join == join);
+			CHECK(outline->CornerRadius == Approx(join == LineJoin::Miter ? 0.0f : 6.0f));
+		}
+	}
+
+	SECTION("a border sits where its mode says, and a rounded element has none") {
+		Background *fill = world.Data.GetMutable<Background>(frame);
+		fill->BorderSizePixel = 4;
+		for (const auto &[mode, outset] :
+			 {std::pair{BorderMode::Outline, 4.0f},
+			  std::pair{BorderMode::Middle, 2.0f},
+			  std::pair{BorderMode::Inset, 0.0f}}) {
+			world.Data.GetMutable<Background>(frame)->Border = mode;
+			const DrawCommand *border = drawn(DrawKind::Outline);
+			REQUIRE(border != nullptr);
+			CHECK(border->Bounds.Min.X == Approx(100.0f - outset));
+			CHECK(border->CornerRadius == 0.0f);
+		}
+		world.Data.Set(world.Make("UICorner", frame), round);
+		CHECK(drawn(DrawKind::Outline) == nullptr);
+	}
+
+	SECTION("a mask and an isolated group leave the outline whole") {
+		world.Data.Set(world.Make("UIStroke", frame), ring);
+		world.Data.Set(world.Make("UIMask", frame), Mask{});
+		REQUIRE(drawn(DrawKind::Outline) != nullptr);
+		const DrawList &masked = world.List.Commands();
+		REQUIRE(masked.Operations.size() == 2);
+		CHECK(masked.Operations[1].Command == masked.Commands.size() - 1);
+		CHECK(masked.Commands.back().Kind == DrawKind::Outline);
+
+		const Entity group = world.Make("CanvasGroup", screen);
+		world.Data.Set(group, box);
+		world.Data.GetMutable<Group>(group)->Transparency = 0.5f;
+		world.Data.Set(world.Make("UIStroke", group), ring);
+		REQUIRE(world.Rebuild());
+		const DrawOperation &begin = world.List.Commands().Operations[2];
+		REQUIRE(begin.Kind == DrawOperationKind::BeginGroup);
+		CHECK(begin.Bounds.Min.X <= 94.0f);
+		CHECK(begin.Bounds.Max.Y >= 96.0f);
 	}
 }
 
@@ -2268,4 +2641,71 @@ TEST_CASE("virtual collections cull by extent and compile grid facets row-major"
 		CHECK(facets[2]->Bounds.Min == Vector2{80.0f, 0.0f});
 		CHECK(facets[3]->Bounds.Min == Vector2{0.0f, 20.0f});
 	}
+}
+
+TEST_CASE("text sits inside its padding, runs past its edge and drops lines with no room", "[gui][compile]") {
+	const FontPackage fonts = BundledFontPackage();
+	REQUIRE_FALSE(fonts.Faces().empty());
+	World world("gui_compile.text_box");
+	world.Request.Fonts = &fonts;
+	const Entity screen = world.Make("ScreenGui");
+	const Entity label = world.Make("TextLabel", screen);
+	const Entity padding = world.Make("UIPadding", label);
+	Element box;
+	box.Position = UDim2{0.0f, 100.0f, 0.0f, 100.0f};
+	box.Size = UDim2{0.0f, 80.0f, 0.0f, 50.0f};
+	world.Data.Set(label, box);
+	world.Data.Set(padding, Padding{{}, {}, {0.0f, 10.0f}, {0.0f, 4.0f}});
+	Label text;
+	text.Text = "several words that are far too long for this box";
+	text.Size = 20;
+	world.Data.Set(label, text);
+
+	const auto run = [&]() -> DrawCommand {
+		world.Rebuild();
+		for (const DrawCommand &command : world.List.Commands().Commands) {
+			if (command.Source == label && command.Kind == DrawKind::Text) return command;
+		}
+		FAIL("the label drew no text");
+		return {};
+	};
+
+	// One line: placed in the padded box, and not cut at the label's edge.
+	const DrawCommand line = run();
+	CHECK(line.Bounds.Min == Vector2{110.0f, 100.0f});
+	CHECK(line.Bounds.Max == Vector2{176.0f, 150.0f});
+	CHECK(line.Shaping.Advance > 80.0f);
+	CHECK(line.Clip.Max.X > 180.0f);
+
+	// An element that clips keeps its own text in.
+	box.ClipsDescendants = true;
+	world.Data.Set(label, box);
+	CHECK(run().Clip.Max.X == 180.0f);
+
+	// Two lines of twenty fit in fifty pixels, and the third is not drawn.
+	text.Wrapped = true;
+	world.Data.Set(label, text);
+	const DrawCommand wrapped = run();
+	REQUIRE(wrapped.Shaping.Lines.size() == 2);
+	const ShapedLine &last = wrapped.Shaping.Lines.back();
+	CHECK(wrapped.Shaping.Glyphs.size() == last.GlyphOffset + last.GlyphCount);
+	CHECK_FALSE(world.Data.Get<Resolved>(label)->TextFits);
+
+	text.Truncate = TextTruncate::AtEnd;
+	world.Data.Set(label, text);
+	const DrawCommand cut = run();
+	CHECK(cut.Shaping.Lines.size() == 2);
+	CHECK(cut.Text.ends_with("..."));
+
+	// Scaled text wraps too, and everything it draws fits.
+	text.Truncate = TextTruncate::None;
+	text.Wrapped = false;
+	text.Scaled = true;
+	world.Data.Set(label, text);
+	const DrawCommand scaled = run();
+	const Resolved placed = *world.Data.Get<Resolved>(label);
+	CHECK(scaled.Shaping.Lines.size() > 1);
+	CHECK(scaled.Shaping.Lines.back().SourceEnd == text.Text.size());
+	CHECK(placed.TextFits);
+	CHECK(placed.TextSize > 5);
 }

@@ -13,7 +13,7 @@
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
-#include <engine/scene/characters/Skinning.hpp>
+#include <engine/scene/meshes/Skinning.hpp>
 #include <engine/scene/portals/PortalTransfer.hpp>
 #include <engine/script/PortalObservation.hpp>
 #include <engine/script/PortalTransfer.hpp>
@@ -66,6 +66,7 @@ namespace {
 			Source = Worlds.Create(source);
 			Destination = Worlds.Create(destination);
 			Worlds.Enter(Source, [&](ecs::Store &store, ecs::Scheduler &scheduler) {
+				store.AskHooks(core::HookConsumer::Host, core::HookFamily::Replication);
 				scene::InstallServices(store);
 				REQUIRE(ConfigurePortalTransfers(store, 101, requireAdmission, durability));
 				RegisterTeleportAdmission(scheduler);
@@ -91,6 +92,7 @@ namespace {
 				store.GetMutable<scene::Humanoid>(Humanoid)->Health = 23;
 			});
 			Worlds.Enter(Destination, [&](ecs::Store &store, ecs::Scheduler &scheduler) {
+				store.AskHooks(core::HookConsumer::Host, core::HookFamily::Replication);
 				scene::InstallServices(store);
 				REQUIRE(ConfigurePortalTransfers(store, 202, false, durability));
 				RegisterTeleportAdmission(scheduler);
@@ -289,6 +291,62 @@ TEST_CASE(
 		CHECK(scene::PlayerCount(store) == 1);
 		CHECK(PortalTransferPlayer(store, id) != ecs::NULL_ENTITY);
 	});
+}
+
+TEST_CASE(
+	"a world brought back on another host ends its old transfers and starts under a new incarnation",
+	"[script][portal-transfer]"
+) {
+	Pair pair({}, false, PortalTransferDurability::RequirePrepareCommit);
+	const auto id = pair.Begin();
+	const auto stage = [&] {
+		auto found = PortalTransferStage::Refused;
+		pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
+			found = PortalTransferOfPlayer(store, pair.Player)->Stage;
+		});
+		return found;
+	};
+	const auto saved = [&] {
+		core::ByteWriter writer;
+		REQUIRE(pair.Worlds.Save(writer));
+		return writer;
+	};
+	// Brings the source back as a new host would, and says whether the player
+	// is still in it.
+	const auto bringBack = [&](const core::ByteWriter &snapshot) {
+		world::Universe restored;
+		core::ByteReader reader(snapshot.Bytes());
+		REQUIRE(restored.Load(reader));
+		bool alive = false;
+		restored.Enter(restored.Find(core::Name("source")), [&](ecs::Store &store) {
+			CHECK_FALSE(ConfigurePortalTransfers(store, 303, true));
+			AbandonPortalTransfers(store);
+			CHECK(ConfigurePortalTransfers(store, 303, true));
+			CHECK(PortalTransferReceipts(store).empty());
+			alive = store.Alive(pair.Player);
+			if (!alive) return;
+			CHECK(store.Has<scene::Simulated>(pair.Root));
+			CHECK(store.Get<scene::Motion>(pair.Root)->Linear == core::Vector3{3, 1, -8});
+			CHECK(store.Get<scene::Humanoid>(pair.Humanoid)->Enabled);
+		});
+		return alive;
+	};
+
+	// Sealed and waiting for the journal: nobody has been told to take it.
+	pair.Tick(8);
+	REQUIRE(stage() == PortalTransferStage::Prepared);
+	CHECK(bringBack(saved()));
+
+	// Committing: the other world has been told to take it.
+	pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
+		const auto pending = PortalTransferPendingDecisions(store);
+		REQUIRE(pending.size() == 1);
+		REQUIRE(MarkPortalTransferDurable(store, id, pending.front().Receipt.Fence.BaselineHash));
+	});
+	for (int tick = 0; tick < 8 && stage() == PortalTransferStage::Prepared; ++tick)
+		pair.Tick();
+	REQUIRE(stage() == PortalTransferStage::Committing);
+	CHECK_FALSE(bringBack(saved()));
 }
 
 TEST_CASE(
@@ -643,7 +701,7 @@ TEST_CASE(
 }
 
 TEST_CASE(
-	"portal preparation freezes animation and restores its exact rows after refusal and replay",
+	"portal preparation leaves animation playing, and a refusal and a replay carry it on",
 	"[script][portal-transfer][portal-animation]"
 ) {
 	Pair pair;
@@ -673,6 +731,10 @@ TEST_CASE(
 		REQUIRE(store.Has<scene::Animator>(animator));
 		REQUIRE(store.Has<scene::AnimationTrack>(track));
 		REQUIRE(scene::AdvanceAnimationTracks(store) != 0);
+		// Nothing was sealed, so what it played since the offer is not undone.
+		const auto advanced = *store.Get<scene::AnimationTrack>(track);
+		REQUIRE(advanced.TimePosition != playing.TimePosition);
+		playing = advanced;
 	});
 	core::ByteWriter saved;
 	REQUIRE(pair.Worlds.Save(saved));

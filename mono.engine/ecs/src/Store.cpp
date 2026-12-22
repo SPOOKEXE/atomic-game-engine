@@ -203,7 +203,7 @@ namespace engine::ecs {
 				"store '{}': the authoritative index range is exhausted at {} indices. Nothing wraps "
 				"into the predicted range, so this is a refusal rather than a collision.",
 				StoreName,
-				SparseSet::AUTHORITATIVE_INDICES
+				State->Directory.IsSplit() ? SparseSet::BLOCK_INDICES : SparseSet::AUTHORITATIVE_INDICES
 			);
 		}
 		return entity;
@@ -224,6 +224,23 @@ namespace engine::ecs {
 			);
 		}
 		return entity;
+	}
+
+	bool Store::SplitHandles(uint32_t block) {
+		RequireOwningThread("SplitHandles");
+		return State->Directory.Split(block);
+	}
+
+	bool Store::HandlesSplit() const {
+		return State->Directory.IsSplit();
+	}
+
+	uint32_t Store::HandleBlock() const {
+		return State->Directory.MintBlock();
+	}
+
+	uint32_t Store::HandleBlockOf(Entity entity) {
+		return EntityId::Of(entity).Index >> SparseSet::BLOCK_BITS;
 	}
 
 	bool Store::IsPredicted(Entity entity) {
@@ -422,6 +439,31 @@ namespace engine::ecs {
 		return true;
 	}
 
+	void Store::CreateAt(std::span<const Entity> entities) {
+		RequireOwningThread("CreateAt");
+
+		std::vector<SparseSet::Adoption> batch;
+		batch.reserve(entities.size());
+		for (const Entity entity : entities) {
+			const EntityId key = EntityId::Of(entity);
+			if (State->Directory.Alive(key.Index, key.Generation)) continue;
+			// As in `CreateAt`: an older generation still here is retired first.
+			if (State->Directory.Live(key.Index))
+				Destroy(EntityId::Pack(key.Index, State->Directory.Generation(key.Index)));
+			batch.push_back({key.Index, key.Generation});
+		}
+		// `AdoptAll` takes each index once, ascending. Of two generations of one
+		// index the later wins, as two calls of `CreateAt` would leave it.
+		std::stable_sort(batch.begin(), batch.end(), [](const auto &left, const auto &right) {
+			return left.Index < right.Index;
+		});
+		const auto last = std::unique(batch.rbegin(), batch.rend(), [](const auto &left, const auto &right) {
+			return left.Index == right.Index;
+		});
+		batch.erase(batch.begin(), last.base());
+		State->Directory.AdoptAll(batch);
+	}
+
 	bool Store::Reserve(Entity entity) {
 		RequireOwningThread("Reserve");
 
@@ -458,26 +500,19 @@ namespace engine::ecs {
 		// The directory rather than the tables, because an entity carrying no
 		// components at all is in no table and is still an entity.
 		//
-		// Both regions, authoritative first. Walking to `Capacity()` alone would
-		// miss every predicted entity - silently, since a directory with none
-		// behaves identically - which is exactly the shape of bug a second
-		// region introduces.
-		const size_t capacity = State->Directory.Capacity();
-		for (uint32_t index = 0; index < capacity; index++) {
-			if (!State->Directory.Live(index)) {
-				continue;
+		// Every region, in order of index. Walking to `Capacity()` alone would
+		// miss the rest silently, since a directory with none behaves identically.
+		const auto walk = [&](uint32_t base, size_t issued) {
+			for (uint32_t local = 0; local < issued; local++) {
+				const uint32_t index = base + local;
+				if (State->Directory.Live(index))
+					body(EntityId::Pack(index, State->Directory.Generation(index)));
 			}
-			body(EntityId::Pack(index, State->Directory.Generation(index)));
-		}
-
-		const size_t predicted = State->Directory.PredictedCapacity();
-		for (uint32_t local = 0; local < predicted; local++) {
-			const uint32_t index = SparseSet::PREDICTED_BASE + local;
-			if (!State->Directory.Live(index)) {
-				continue;
-			}
-			body(EntityId::Pack(index, State->Directory.Generation(index)));
-		}
+		};
+		walk(0, State->Directory.Capacity());
+		for (const SparseSet::BlockMark &mark : State->Directory.BlockMarks())
+			walk(mark.Block * SparseSet::BLOCK_INDICES, mark.Issued);
+		walk(SparseSet::PREDICTED_BASE, State->Directory.PredictedCapacity());
 	}
 
 	std::string_view Store::NameOf(Entity entity) const {
@@ -651,7 +686,7 @@ namespace engine::ecs {
 				}
 
 				QueryPlan::Match match;
-				match.Table = static_cast<uint32_t>(index);
+				match.Table = &State->Tables[index];
 				match.Positions.reserve(terms.Bound.size());
 
 				// Resolved in the caller's term order, so the iteration code
@@ -681,7 +716,7 @@ namespace engine::ecs {
 		}
 
 		for (const QueryPlan::Match &match : plan.Matches) {
-			Archetype &table = State->Tables[match.Table];
+			Archetype &table = *match.Table;
 			if (table.Rows() == 0) {
 				continue;
 			}
@@ -1104,39 +1139,87 @@ namespace engine::ecs {
 		return engine::ecs::FindFirstAncestorWhichIsA(*State, instance, id);
 	}
 
-	void Store::ObserveTree() {
+	void Store::ObserveTree(const void *reader) {
 		RequireOwningThread("ObserveTree");
 
 		State->WatchTree = true;
+		if (reader == nullptr) return;
+		auto &readers = State->TreeReaders;
+		if (std::ranges::find(readers, reader, &StoreState::TreeReader::Owner) != readers.end()) return;
+		readers.push_back({reader, {}});
+		if (readers.size() == 1) readers.front().Pending.swap(State->TreeChanges);
+	}
+
+	void Store::StopObservingTree(const void *reader) {
+		auto &readers = State->TreeReaders;
+		if (std::erase_if(readers, [&](const auto &held) { return held.Owner == reader; }) == 0) return;
+		if (readers.empty()) State->WatchTree = false;
 	}
 
 	bool Store::TreeObserved() const {
 		return State->WatchTree;
 	}
 
-	void Store::TakeTreeChanges(std::vector<TreeChange> &out) {
+	void Store::TakeTreeChanges(std::vector<TreeChange> &out, const void *reader) {
 		RequireOwningThread("TakeTreeChanges");
 
 		out.clear();
-		out.swap(State->TreeChanges);
+		auto &readers = State->TreeReaders;
+		if (readers.empty()) {
+			out.swap(State->TreeChanges);
+			return;
+		}
+		const auto held = std::ranges::find(readers, reader, &StoreState::TreeReader::Owner);
+		if (held != readers.end()) out.swap(held->Pending);
 	}
 
-	void Store::OnDescendantRemoving(std::function<void(Entity, Entity)> body) {
+	void Store::ForgetTreeChanges(std::span<const Entity> instances) {
+		RequireOwningThread("ForgetTreeChanges");
+
+		if (instances.empty()) return;
+		State->EachTreeList([&](std::vector<TreeChange> &list) {
+			std::erase_if(list, [&](const TreeChange &change) {
+				return std::ranges::binary_search(instances, change.Instance.Id, {}, &Entity::Id);
+			});
+		});
+	}
+
+	Entity Store::RemovalDestination() const {
+		return State->AnnouncingTo;
+	}
+
+	void Store::OnDescendantRemoving(std::function<void(Entity, Entity)> body, const void *owner) {
 		RequireOwningThread("OnDescendantRemoving");
 
 		if (!body) {
-			State->BeforeRemoving.reset();
+			ClearDescendantRemoving(owner);
 			return;
 		}
-		State->BeforeRemoving = std::make_shared<const std::function<void(Entity, Entity)>>(std::move(body));
+		auto shared = std::make_shared<const std::function<void(Entity, Entity)>>(std::move(body));
+		auto &listeners = State->BeforeRemoving;
+		auto slot = std::ranges::find_if(listeners, [&](const auto &held) {
+			return held.Body != nullptr && held.Owner == owner;
+		});
+		if (slot == listeners.end()) {
+			slot = std::ranges::find(listeners, nullptr, &StoreState::RemovalListener::Body);
+		}
+		if (slot == listeners.end()) {
+			listeners.push_back({owner, std::move(shared)});
+		} else {
+			*slot = {owner, std::move(shared)};
+		}
 	}
 
-	void Store::ClearDescendantRemoving() {
-		State->BeforeRemoving = {};
+	void Store::ClearDescendantRemoving(const void *owner) {
+		for (StoreState::RemovalListener &held : State->BeforeRemoving) {
+			if (held.Owner == owner) held.Body.reset();
+		}
 	}
 
 	bool Store::HasDescendantRemoving() const {
-		return static_cast<bool>(State->BeforeRemoving);
+		return std::ranges::any_of(State->BeforeRemoving, [](const auto &held) {
+			return held.Body != nullptr;
+		});
 	}
 
 	void Store::OnDestroyingInstance(std::function<void(Entity)> body) {
@@ -1212,6 +1295,11 @@ namespace engine::ecs {
 		return engine::ecs::IsDescendantOf(*State, instance, ancestor);
 	}
 
+	bool Store::PlaceBefore(Entity instance, Entity sibling) {
+		RequireOwningThread("PlaceBefore");
+		return engine::ecs::PlaceBefore(*State, instance, sibling);
+	}
+
 	bool Store::SetParent(Entity instance, Entity parent) {
 		RequireOwningThread("SetParent");
 
@@ -1280,7 +1368,18 @@ namespace engine::ecs {
 		// that makes both cases work. Here rather than in `Instances.cpp`
 		// because a property is reached through generated conversions that take
 		// a `Store`, and that layer holds a `StoreState`.
+		const std::function<Entity(Entity)> copyOf = [&made](Entity held) {
+			for (const engine::ecs::ClonedPair &pair : made) {
+				if (pair.Source == held) return pair.Copy;
+			}
+			return held;
+		};
 		for (const engine::ecs::ClonedPair &pair : made) {
+			for (const ComponentId id : ComponentsOf(pair.Copy)) {
+				// The copy is new, so its rows already count as written.
+				if (const auto relink = Components::Describe(id).Relink; relink != nullptr)
+					relink(const_cast<void *>(GetRaw(pair.Copy, id)), copyOf);
+			}
 			for (const core::Name name : AttributeNames(*this, pair.Source)) {
 				AttributeValue value;
 				if (GetAttribute(*this, pair.Source, name, value)) {
@@ -1706,12 +1805,23 @@ namespace engine::ecs {
 		return State->Listeners.size();
 	}
 
+	bool Store::Listened(ComponentId component) const {
+		return std::any_of(
+			State->Listeners.begin(),
+			State->Listeners.end(),
+			[component](const StoreState::Listener &listener) { return listener.Subject == component; }
+		);
+	}
+
 	size_t Store::FlushSignals() {
 		RequireOwningThread("FlushSignals");
 
-		if (State->Listeners.empty() || State->Flushing) {
-			return 0;
-		}
+		if (State->Flushing) return 0;
+		// Every kept write is marked now, so what follows reports it.
+		for (const auto &[entity, component] : State->KeptChanges)
+			State->KeptEntities[component.Index].clear();
+		State->KeptChanges.clear();
+		if (State->Listeners.empty()) return 0;
 
 		State->Flushing = true;
 		size_t fired = 0;
@@ -1770,6 +1880,14 @@ namespace engine::ecs {
 		// and then hands back a pointer; the pointer is what this call does not
 		// want, and every other line of it is exactly right.
 		(void)engine::ecs::GetComponentMutable(*State, entity, component);
+	}
+
+	void Store::KeepChangedRaw(Entity entity, ComponentId component) {
+		MarkChangedRaw(entity, component);
+		if (State->KeptEntities.size() <= component.Index)
+			State->KeptEntities.resize(static_cast<size_t>(component.Index) + 1);
+		if (State->KeptEntities[component.Index].insert(entity.Id).second)
+			State->KeptChanges.emplace_back(entity, component);
 	}
 
 	void Store::MarkChangedWhereRaw(
@@ -1885,6 +2003,7 @@ namespace engine::ecs {
 
 	void Store::ClearChanges() {
 		RequireOwningThread("ClearChanges");
+		NoteCleared(*State);
 
 		const ComponentId id = Components::Of<DirtyBits>();
 		for (Archetype &table : State->Tables) {
@@ -1909,6 +2028,8 @@ namespace engine::ecs {
 			State->ChangedEntities[watched.Index].clear();
 		}
 		State->ListedWithoutBit.clear();
+		for (const auto &[entity, component] : State->KeptChanges)
+			MarkChangedRaw(entity, component);
 	}
 
 	uint64_t Store::ChangeVersion() const {
@@ -1918,7 +2039,11 @@ namespace engine::ecs {
 	// --- snapshots ---------------------------------------------------------
 
 	bool Store::Save(core::ByteWriter &writer) const {
-		return SaveSnapshot(*State, StoreName, writer);
+		return SaveSnapshot(*State, StoreName, writer, nullptr);
+	}
+
+	bool Store::SaveForComparison(core::ByteWriter &writer, std::vector<core::Name> &leftOut) const {
+		return SaveSnapshot(*State, StoreName, writer, &leftOut);
 	}
 
 	bool Store::Load(core::ByteReader &reader) {

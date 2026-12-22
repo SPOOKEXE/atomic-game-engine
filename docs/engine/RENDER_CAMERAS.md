@@ -1,0 +1,80 @@
+# Render cameras
+
+A `RenderCamera` is a `Camera` whose picture is a texture. A script makes one,
+places it in the world and shows its `ContentId` on anything that takes an image.
+
+```luau
+local camera = Instance.new("RenderCamera")
+camera.CFrame = CFrame.lookAt(Vector3.new(0, 20, 20), Vector3.zero)
+camera.ImageWidth = 512
+camera.ImageHeight = 512
+camera.FPS = 15
+camera.Parent = workspace
+
+imageLabel.Image = camera.ContentId
+decal.Texture = camera.ContentId
+material.EmissiveMap = camera.ContentId
+```
+
+## When it draws
+
+| Setting | What happens |
+|---|---|
+| `AutoRender = true`, `FPS = 15` | It draws itself 15 times a second. These are the defaults, with 30 for `FPS`. |
+| `AutoRender = true`, `FPS = 0` | It draws every frame. |
+| `AutoRender = false` | It draws only when a script calls `camera:Render()`. |
+
+`Render()` asks for one picture. The picture is drawn before the next frame, and
+several calls in one frame draw it once. It also works while `AutoRender` is on.
+The picture stays until the next one replaces it.
+
+A server script's call reaches every client. A client script can make its own
+cameras and call `Render()` on those; like any other instance, it cannot change
+one the server made.
+
+## Shaders
+
+Put `RenderPass` instances under the camera. Each names a `ShaderScript` that
+defines `vec4 Pass(PassInput i)`, and runs over this camera's picture alone.
+
+```luau
+local look = Instance.new("ShaderScript")
+look.Name = "NightVision"
+look.Source = [[
+vec4 Pass(PassInput i) {
+	float light = dot(Colour(i.UV).rgb, vec3(0.3, 0.6, 0.1));
+	return vec4(vec3(0.1, 1.0, 0.2) * light, 1.0);
+}
+]]
+look.Parent = camera
+
+local pass = Instance.new("RenderPass")
+pass.Shader = "NightVision"
+pass.Stage = Enum.PassStage.Transparent
+pass.Parent = camera
+```
+
+The passes under `Lighting` run first. `WorldPasses = false` leaves them out.
+Both sets together are at most eight.
+
+## Other settings
+
+- `ImageWidth` and `ImageHeight` set the size. With either at zero the camera
+  draws at the size of the window or panel, inside `MaxImageWidth` and
+  `MaxImageHeight`.
+- `TransparentBackground` leaves pixels nothing covers empty instead of drawing
+  the sky.
+- `FieldOfView`, `NearPlaneZ`, `FarPlaneZ` and the render features are those of
+  any `Camera`.
+
+## Limits
+
+- A camera draws while it is under `workspace`, in the world on screen.
+- A world draws at most 16 cameras, and at most four pictures a frame. The ones
+  that waited longest go first.
+- Each picture is a whole render of the world. Lower `FPS` and size first.
+- `ScreenGui`, highlights and adornments are not in the picture. `SurfaceGui` and
+  `BillboardGui` are.
+- A camera that looks at its own screen sees the picture before.
+
+The `SecurityCameras` demo shows all three ways to draw.

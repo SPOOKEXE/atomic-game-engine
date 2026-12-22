@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
+#include <set>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -309,6 +310,44 @@ TEST_CASE("assets in one directory land in one group", "[cdn][publisher]") {
 	const auto *const carrier = manifest->BundleFor(rockMesh->Root);
 	REQUIRE(carrier != nullptr);
 	CHECK(manifest->BundleFor(rockTexture->Root) == carrier);
+}
+
+TEST_CASE("cells are downloaded with their neighbours and with nothing else", "[cdn][publisher]") {
+	// They all sit in one folder, and a client standing in one corner of a world
+	// must not be sent the whole of it.
+	Workspace workspace;
+	for (const char *cell : {"0_0_0", "1_0_1", "2_0_0", "-1_0_0", "-2_0_1", "group_3"})
+		workspace.Add("cells/Town/" + std::string(cell) + ".acell", "a cell at " + std::string(cell));
+	workspace.Add("cells/Cave/0_0_0.acell", "a cell of another world");
+	workspace.Add("a.amesh", "one mesh");
+	workspace.Add("b.amesh", "another mesh");
+	const SigningKey key = Key();
+	REQUIRE(cdn::Publish(workspace.Content(), workspace.Store(), key).has_value());
+	auto store = ChunkStore::Open(workspace.Store(), false);
+	REQUIRE(store.has_value());
+	SignatureBytes signature;
+	const auto manifest = store->ReadManifest(signature);
+	REQUIRE(manifest.has_value());
+
+	const auto bundleOf = [&](const std::string &name) {
+		const auto *const asset = manifest->Find(name);
+		REQUIRE(asset != nullptr);
+		return manifest->BundleFor(asset->Root);
+	};
+	const auto cell = [&](const std::string &at) { return bundleOf("cells/Town/" + at + ".acell"); };
+	CHECK(cell("0_0_0") == cell("1_0_1"));
+	CHECK(cell("-1_0_0") == cell("-2_0_1"));
+	CHECK(bundleOf("a.amesh") == bundleOf("b.amesh"));
+	const std::set<const engine::assets::BundleEntry *> apart{
+		cell("0_0_0"),
+		cell("2_0_0"),
+		cell("-1_0_0"),
+		cell("group_3"),
+		bundleOf("cells/Cave/0_0_0.acell"),
+		bundleOf("a.amesh")
+	};
+	CHECK(apart.size() == 6);
+	CHECK(manifest->Bundles().size() == 6);
 }
 
 TEST_CASE("every published asset is in exactly one bundle", "[cdn][publisher]") {

@@ -1,0 +1,576 @@
+renderpipelines 3
+pipeline "capture"
+resource "shadow" depth D32F 0 0 1 yes auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "last-frame" colour RGBA8_SRGB 0 0 1 yes auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "mirror-views" colour RGBA16F 0 0 1 yes auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "world-entities" entities R8 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "view-camera" camera R8 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "view-entities" entities R8 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "visible-entities" entities R8 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "ordered-entities" entities R8 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "resident-meshes" buffer R8 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "environment-sky" storage RGBA16F 1024 512 1 no auto 1 1 1 0 1 auto auto 0 history "" 0
+resource "environment-clouds" storage RGBA16F 1024 512 1 no auto 1 1 1 0 1 auto auto 0 history "" 0
+resource "weather-pages" buffer R8 512 1 1 no auto 1 1 1 0 1 auto auto 16 history "" 0
+resource "weather-previous-pages" buffer R8 512 1 1 no auto 1 1 1 0 1 auto auto 16 history "" 0
+resource "weather-field" buffer R8 262144 1 1 no auto 1 1 1 0 1 auto auto 8 history "" 0
+resource "weather-summary" buffer R8 512 1 1 no auto 1 1 1 0 1 auto auto 16 history "" 0
+resource "weather-cloud-history" texture RGBA16F 0 0 2 yes auto 1 1 1 0 1 auto auto 0 external "" 0
+resource "weather-depth-history" texture RGBA16F 0 0 2 yes auto 1 1 1 0 1 auto auto 0 external "" 0
+resource "weather-clouds" storage RGBA16F 0 0 2 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "weather-cloud-depth" storage RGBA16F 0 0 2 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "weather-resolved" storage RGBA16F 0 0 2 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "weather-shadow" storage RGBA16F 256 256 1 no auto 1 1 1 0 1 auto auto 0 history "" 0
+resource "view-instances" buffer R8 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "lod-instances" buffer R8 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "albedo" colour RGBA8_SRGB 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "normal" colour RGB10A2 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "material" colour RGBA8 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "emissive" colour RGBA16F 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "mesh-uv" colour RG16F 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "object-ids" colour R32U 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "semantic-ids" colour R32U 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "part-ids" colour R32U 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "depth" depth D24S8 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "linear-depth" colour R32F 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "first-surface-validity" colour R8 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "camera-motion-vectors" colour RG16F 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "second-surface-z" depth D24S8 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "second-surface-depth" colour R32F 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "second-surface-validity" colour R8 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "occlusion" colour R8 0 0 2 yes auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "lit" colour RGBA16F 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "lighting-baseline" colour RGBA32F 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "directional-response" colour RGBA32F 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "local-light-response-0" colour RGBA32F 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "local-light-shadow-visibility-0" colour R8 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "local-light-response-1" colour RGBA32F 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "local-light-shadow-visibility-1" colour R8 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "local-light-response-2" colour RGBA32F 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "local-light-shadow-visibility-2" colour R8 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "local-light-response-3" colour RGBA32F 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "local-light-shadow-visibility-3" colour R8 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "sky-lit" colour RGBA16F 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "weather-lit" storage RGBA16F 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "volume-lit" colour RGBA16F 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "lens-b" colour RGBA16F 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "lens-scratch" colour RGBA16F 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "dof" colour RGBA16F 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "god-rays" colour RGBA16F 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "bloom" colour RGBA16F 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "tonemapped" colour RGBA8_SRGB 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "mirrored" colour RGBA16F 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "display" colour RGBA16F 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "wormholed" colour RGBA16F 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "scene-image" colour RGBA8_SRGB 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "interface-image" colour RGBA8_SRGB 0 0 1 yes auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "composed-image" colour RGBA8_SRGB 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "rain-exposure" buffer R8 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "surface-wetness" buffer R8 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+node "world" "world" world no
+writes "world-entities" "entities"
+node "mesh-residency" "mesh-residency" world no
+writes "resident-meshes" "meshes"
+node "shadow" "shadow" world no
+reads "world-entities" "entities"
+reads "resident-meshes" "meshes"
+writes "shadow" "shadow"
+node "rain-exposure" "rain-exposure" world no
+reads "world-entities" "entities"
+reads "resident-meshes" "meshes"
+writes "rain-exposure" "rain"
+node "surface-wetness" "surface-wetness" world no
+reads "rain-exposure" "rain"
+reads "resident-meshes" "meshes"
+writes "surface-wetness" "wetness"
+node "skybox-compute" "skybox-compute" world no
+writes "environment-sky" "sky"
+node "clouds-compute" "clouds-compute" world no
+reads "environment-sky" "sky"
+writes "environment-clouds" "clouds"
+node "weather-residency" "weather-residency" world no
+writes "weather-pages" "pages"
+writes "weather-previous-pages" "previous-pages"
+node "weather-field" "weather-field" world no
+reads "weather-pages" "pages"
+writes "weather-field" "field"
+node "weather-summary" "weather-summary" world no
+reads "weather-field" "field"
+reads "weather-pages" "pages"
+writes "weather-summary" "summary"
+node "weather-shadow-map" "weather-shadow-map" world no
+reads "weather-field" "field"
+reads "weather-pages" "pages"
+writes "weather-shadow" "shadow"
+node "camera" "camera" view no
+writes "view-camera" "camera"
+node "last-frame" "last-frame" view no
+writes "last-frame" "image"
+node "entities" "entities" view no
+writes "view-entities" "entities"
+node "cull-frustum" "cull-frustum" view no
+reads "view-entities" "entities"
+reads "view-camera" "camera"
+writes "visible-entities" "entities"
+node "order-draw" "order-draw" view no
+reads "visible-entities" "entities"
+reads "view-camera" "camera"
+writes "ordered-entities" "entities"
+node "delta-upload" "delta-upload" view no
+reads "resident-meshes" "meshes"
+reads "ordered-entities" "entities"
+writes "view-instances" "instances"
+node "select-lod" "select-lod" view no
+reads "view-instances" "instances"
+reads "view-camera" "camera"
+writes "lod-instances" "instances"
+node "surface-capture" "surface-capture" view no
+reads "world-entities" "world-state"
+reads "shadow" "shadow"
+reads "ordered-entities" "entities"
+reads "lod-instances" "instances"
+writes "mirror-views" "surface"
+node "gbuffer" "gbuffer" view no
+reads "shadow" "shadow"
+reads "rain-exposure" "rain"
+reads "surface-wetness" "wetness"
+reads "ordered-entities" "entities"
+reads "lod-instances" "instances"
+writes "albedo" "albedo"
+writes "normal" "normal"
+writes "material" "material"
+writes "emissive" "emissive"
+writes "mesh-uv" "mesh-uv"
+writes "object-ids" "object-ids"
+writes "semantic-ids" "semantic-ids"
+writes "part-ids" "part-ids"
+writes "depth" "depth"
+node "depth-peel" "depth-peel" view no
+reads "depth" "first-depth"
+reads "ordered-entities" "entities"
+reads "lod-instances" "instances"
+writes "second-surface-z" "z"
+writes "second-surface-depth" "depth"
+writes "second-surface-validity" "validity"
+enable "depth-peel" no
+node "depth-linearise" "depth-linearise" view no
+reads "depth" "depth"
+writes "linear-depth" "linear"
+node "depth-validity" "depth-validity" view no
+reads "depth" "depth"
+writes "first-surface-validity" "validity"
+node "camera-motion" "camera-motion" view no
+reads "depth" "depth"
+writes "camera-motion-vectors" "velocity"
+node "ssao" "ssao" view no
+reads "linear-depth" "depth"
+reads "normal" "normal"
+writes "occlusion" "occlusion"
+node "deferred-lighting" "deferred-lighting" view no
+reads "albedo" "albedo"
+reads "normal" "normal"
+reads "material" "material"
+reads "emissive" "emissive"
+reads "linear-depth" "depth"
+reads "occlusion" "occlusion"
+reads "shadow" "shadow"
+reads "weather-shadow" "weather-shadow"
+writes "lit" "colour"
+writes "lighting-baseline" "lighting-baseline"
+writes "directional-response" "directional-response"
+writes "local-light-response-0" "local-light-response-0"
+writes "local-light-shadow-visibility-0" "local-light-shadow-visibility-0"
+writes "local-light-response-1" "local-light-response-1"
+writes "local-light-shadow-visibility-1" "local-light-shadow-visibility-1"
+writes "local-light-response-2" "local-light-response-2"
+writes "local-light-shadow-visibility-2" "local-light-shadow-visibility-2"
+writes "local-light-response-3" "local-light-response-3"
+writes "local-light-shadow-visibility-3" "local-light-shadow-visibility-3"
+node "sky" "sky" view no
+reads "lit" "colour"
+reads "depth" "depth"
+reads "environment-clouds" "environment"
+writes "sky-lit" "colour"
+node "weather-integrate" "weather-integrate" view no
+reads "sky-lit" "colour"
+reads "depth" "depth"
+reads "weather-field" "field"
+reads "weather-summary" "summary"
+reads "weather-pages" "pages"
+reads "weather-previous-pages" "previous-pages"
+writes "weather-clouds" "clouds"
+writes "weather-cloud-depth" "cloud-depth"
+node "weather-history" "weather-history" view no
+writes "weather-cloud-history" "history"
+writes "weather-depth-history" "history-depth"
+node "weather-reconstruct" "weather-reconstruct" view no
+reads "sky-lit" "colour"
+reads "depth" "depth"
+reads "weather-clouds" "clouds"
+reads "weather-cloud-depth" "cloud-depth"
+reads "weather-cloud-history" "history"
+reads "weather-depth-history" "history-depth"
+writes "weather-resolved" "resolved"
+writes "weather-lit" "colour"
+node "fog" "fog" view no
+reads "weather-lit" "colour"
+reads "depth" "depth"
+writes "volume-lit" "colour"
+node "mirror-overlay" "mirror-overlay" view no
+reads "volume-lit" "colour"
+reads "depth" "depth"
+reads "mirror-views" "surface"
+reads "ordered-entities" "entities"
+reads "lod-instances" "instances"
+writes "mirrored" "colour"
+node "transparent" "transparent" view no
+reads "mirrored" "colour"
+reads "depth" "depth"
+reads "ordered-entities" "entities"
+reads "lod-instances" "instances"
+writes "display" "colour"
+node "wormholes" "wormholes" view no
+reads "display" "colour"
+reads "linear-depth" "depth"
+reads "environment-clouds" "environment"
+writes "wormholed" "colour"
+node "shader-lenses" "shader-lenses" view no
+reads "wormholed" "colour"
+reads "linear-depth" "depth"
+writes "lens-b" "colour"
+writes "lens-scratch" "scratch"
+node "dof" "dof" view no
+reads "lens-b" "colour"
+reads "linear-depth" "depth"
+writes "dof" "colour"
+node "god-rays" "god-rays" view no
+reads "dof" "colour"
+reads "linear-depth" "depth"
+writes "god-rays" "colour"
+node "bloom" "bloom" view no
+reads "god-rays" "source"
+writes "bloom" "bloom"
+node "tonemap" "tonemap" view no
+reads "god-rays" "colour"
+reads "bloom" "bloom"
+writes "tonemapped" "colour"
+node "adornments" "adornments" view no
+reads "tonemapped" "colour"
+reads "depth" "depth"
+writes "tonemapped" "colour"
+node "present" "present" frame no
+reads "tonemapped" "image"
+writes "scene-image" "image"
+node "interface" "interface" frame no
+writes "interface-image" "image"
+node "overlay" "overlay" frame no
+reads "scene-image" "scene"
+reads "interface-image" "interface"
+writes "composed-image" "image"
+node "output-image" "output-image" frame no
+reads "composed-image" "image"
+enable "depth-peel" yes
+node "data-capture" "capture" frame no
+reads "display" "source"
+reads "linear-depth" "depth"
+reads "normal" "normal"
+node "data-capture-albedo" "capture" frame no
+reads "albedo" "source"
+node "data-capture-material" "capture" frame no
+reads "material" "source"
+node "data-capture-emissive" "capture" frame no
+reads "emissive" "source"
+node "data-capture-specular" "capture" frame no
+reads "material" "source"
+node "data-capture-transmission" "capture" frame no
+reads "emissive" "source"
+node "data-capture-mesh-uv" "capture" frame no
+reads "mesh-uv" "source"
+node "data-capture-motion-vectors" "capture" frame no
+reads "camera-motion-vectors" "source"
+node "data-capture-ambient-occlusion" "capture" frame no
+reads "occlusion" "source"
+node "data-capture-directional-response" "capture" frame no
+reads "directional-response" "source"
+node "data-capture-local-light-response-0" "capture" frame no
+reads "local-light-response-0" "source"
+node "data-capture-local-light-response-1" "capture" frame no
+reads "local-light-response-1" "source"
+node "data-capture-local-light-response-2" "capture" frame no
+reads "local-light-response-2" "source"
+node "data-capture-local-light-response-3" "capture" frame no
+reads "local-light-response-3" "source"
+node "data-capture-local-light-shadow-visibility-0" "capture" frame no
+reads "local-light-shadow-visibility-0" "source"
+node "data-capture-local-light-shadow-visibility-1" "capture" frame no
+reads "local-light-shadow-visibility-1" "source"
+node "data-capture-local-light-shadow-visibility-2" "capture" frame no
+reads "local-light-shadow-visibility-2" "source"
+node "data-capture-local-light-shadow-visibility-3" "capture" frame no
+reads "local-light-shadow-visibility-3" "source"
+resource "packed-gpu" colour RGBA32F 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+node "data-capture-pack-channels" "pack-channels" frame no
+reads "linear-depth" "r"
+reads "occlusion" "g"
+reads "material" "b"
+reads "material" "a"
+writes "packed-gpu" "packed"
+set "r-component" "0"
+set "g-component" "0"
+set "b-component" "0"
+set "a-component" "2"
+node "data-capture-packed-gpu" "capture" frame no
+reads "packed-gpu" "source"
+node "data-capture-first-surface-validity" "capture" frame no
+reads "first-surface-validity" "source"
+node "data-capture-second-surface" "capture" frame no
+reads "second-surface-validity" "source"
+reads "second-surface-depth" "depth"
+node "data-capture-object-ids" "capture" frame no
+reads "object-ids" "source"
+node "data-capture-semantic-ids" "capture" frame no
+reads "semantic-ids" "source"
+node "data-capture-part-ids" "capture" frame no
+reads "part-ids" "source"
+pipeline "default"
+resource "shadow" depth D32F 0 0 1 yes auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "last-frame" colour RGBA8_SRGB 0 0 1 yes auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "mirror-views" colour RGBA16F 0 0 1 yes auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "world-entities" entities R8 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "view-camera" camera R8 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "view-entities" entities R8 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "visible-entities" entities R8 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "ordered-entities" entities R8 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "resident-meshes" buffer R8 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "environment-sky" storage RGBA16F 1024 512 1 no auto 1 1 1 0 1 auto auto 0 history "" 0
+resource "environment-clouds" storage RGBA16F 1024 512 1 no auto 1 1 1 0 1 auto auto 0 history "" 0
+resource "weather-pages" buffer R8 512 1 1 no auto 1 1 1 0 1 auto auto 16 history "" 0
+resource "weather-previous-pages" buffer R8 512 1 1 no auto 1 1 1 0 1 auto auto 16 history "" 0
+resource "weather-field" buffer R8 262144 1 1 no auto 1 1 1 0 1 auto auto 8 history "" 0
+resource "weather-summary" buffer R8 512 1 1 no auto 1 1 1 0 1 auto auto 16 history "" 0
+resource "weather-cloud-history" texture RGBA16F 0 0 2 yes auto 1 1 1 0 1 auto auto 0 external "" 0
+resource "weather-depth-history" texture RGBA16F 0 0 2 yes auto 1 1 1 0 1 auto auto 0 external "" 0
+resource "weather-clouds" storage RGBA16F 0 0 2 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "weather-cloud-depth" storage RGBA16F 0 0 2 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "weather-resolved" storage RGBA16F 0 0 2 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "weather-shadow" storage RGBA16F 256 256 1 no auto 1 1 1 0 1 auto auto 0 history "" 0
+resource "view-instances" buffer R8 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "lod-instances" buffer R8 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "albedo" colour RGBA8_SRGB 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "normal" colour RGB10A2 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "material" colour RGBA8 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "emissive" colour RGBA16F 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "mesh-uv" colour RG16F 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "object-ids" colour R32U 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "semantic-ids" colour R32U 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "part-ids" colour R32U 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "depth" depth D24S8 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "linear-depth" colour R32F 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "second-surface-z" depth D24S8 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "second-surface-depth" colour R32F 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "second-surface-validity" colour R8 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "occlusion" colour R8 0 0 2 yes auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "lit" colour RGBA16F 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "sky-lit" colour RGBA16F 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "weather-lit" storage RGBA16F 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "volume-lit" colour RGBA16F 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "lens-b" colour RGBA16F 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "lens-scratch" colour RGBA16F 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "dof" colour RGBA16F 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "god-rays" colour RGBA16F 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "bloom" colour RGBA16F 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "tonemapped" colour RGBA8_SRGB 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "mirrored" colour RGBA16F 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "display" colour RGBA16F 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "wormholed" colour RGBA16F 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "scene-image" colour RGBA8_SRGB 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "interface-image" colour RGBA8_SRGB 0 0 1 yes auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "composed-image" colour RGBA8_SRGB 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "rain-exposure" buffer R8 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+resource "surface-wetness" buffer R8 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
+node "world" "world" world no
+writes "world-entities" "entities"
+node "mesh-residency" "mesh-residency" world no
+writes "resident-meshes" "meshes"
+node "shadow" "shadow" world no
+reads "world-entities" "entities"
+reads "resident-meshes" "meshes"
+writes "shadow" "shadow"
+node "rain-exposure" "rain-exposure" world no
+reads "world-entities" "entities"
+reads "resident-meshes" "meshes"
+writes "rain-exposure" "rain"
+node "surface-wetness" "surface-wetness" world no
+reads "rain-exposure" "rain"
+reads "resident-meshes" "meshes"
+writes "surface-wetness" "wetness"
+node "skybox-compute" "skybox-compute" world no
+writes "environment-sky" "sky"
+node "clouds-compute" "clouds-compute" world no
+reads "environment-sky" "sky"
+writes "environment-clouds" "clouds"
+node "weather-residency" "weather-residency" world no
+writes "weather-pages" "pages"
+writes "weather-previous-pages" "previous-pages"
+node "weather-field" "weather-field" world no
+reads "weather-pages" "pages"
+writes "weather-field" "field"
+node "weather-summary" "weather-summary" world no
+reads "weather-field" "field"
+reads "weather-pages" "pages"
+writes "weather-summary" "summary"
+node "weather-shadow-map" "weather-shadow-map" world no
+reads "weather-field" "field"
+reads "weather-pages" "pages"
+writes "weather-shadow" "shadow"
+node "camera" "camera" view no
+writes "view-camera" "camera"
+node "last-frame" "last-frame" view no
+writes "last-frame" "image"
+node "entities" "entities" view no
+writes "view-entities" "entities"
+node "cull-frustum" "cull-frustum" view no
+reads "view-entities" "entities"
+reads "view-camera" "camera"
+writes "visible-entities" "entities"
+node "order-draw" "order-draw" view no
+reads "visible-entities" "entities"
+reads "view-camera" "camera"
+writes "ordered-entities" "entities"
+node "delta-upload" "delta-upload" view no
+reads "resident-meshes" "meshes"
+reads "ordered-entities" "entities"
+writes "view-instances" "instances"
+node "select-lod" "select-lod" view no
+reads "view-instances" "instances"
+reads "view-camera" "camera"
+writes "lod-instances" "instances"
+node "surface-capture" "surface-capture" view no
+reads "world-entities" "world-state"
+reads "shadow" "shadow"
+reads "ordered-entities" "entities"
+reads "lod-instances" "instances"
+writes "mirror-views" "surface"
+node "gbuffer" "gbuffer" view no
+reads "shadow" "shadow"
+reads "rain-exposure" "rain"
+reads "surface-wetness" "wetness"
+reads "ordered-entities" "entities"
+reads "lod-instances" "instances"
+writes "albedo" "albedo"
+writes "normal" "normal"
+writes "material" "material"
+writes "emissive" "emissive"
+writes "mesh-uv" "mesh-uv"
+writes "object-ids" "object-ids"
+writes "semantic-ids" "semantic-ids"
+writes "part-ids" "part-ids"
+writes "depth" "depth"
+node "depth-peel" "depth-peel" view no
+reads "depth" "first-depth"
+reads "ordered-entities" "entities"
+reads "lod-instances" "instances"
+writes "second-surface-z" "z"
+writes "second-surface-depth" "depth"
+writes "second-surface-validity" "validity"
+enable "depth-peel" no
+node "depth-linearise" "depth-linearise" view no
+reads "depth" "depth"
+writes "linear-depth" "linear"
+node "ssao" "ssao" view no
+reads "linear-depth" "depth"
+reads "normal" "normal"
+writes "occlusion" "occlusion"
+node "deferred-lighting" "deferred-lighting" view no
+reads "albedo" "albedo"
+reads "normal" "normal"
+reads "material" "material"
+reads "emissive" "emissive"
+reads "linear-depth" "depth"
+reads "occlusion" "occlusion"
+reads "shadow" "shadow"
+reads "weather-shadow" "weather-shadow"
+writes "lit" "colour"
+node "sky" "sky" view no
+reads "lit" "colour"
+reads "depth" "depth"
+reads "environment-clouds" "environment"
+writes "sky-lit" "colour"
+node "weather-integrate" "weather-integrate" view no
+reads "sky-lit" "colour"
+reads "depth" "depth"
+reads "weather-field" "field"
+reads "weather-summary" "summary"
+reads "weather-pages" "pages"
+reads "weather-previous-pages" "previous-pages"
+writes "weather-clouds" "clouds"
+writes "weather-cloud-depth" "cloud-depth"
+node "weather-history" "weather-history" view no
+writes "weather-cloud-history" "history"
+writes "weather-depth-history" "history-depth"
+node "weather-reconstruct" "weather-reconstruct" view no
+reads "sky-lit" "colour"
+reads "depth" "depth"
+reads "weather-clouds" "clouds"
+reads "weather-cloud-depth" "cloud-depth"
+reads "weather-cloud-history" "history"
+reads "weather-depth-history" "history-depth"
+writes "weather-resolved" "resolved"
+writes "weather-lit" "colour"
+node "fog" "fog" view no
+reads "weather-lit" "colour"
+reads "depth" "depth"
+writes "volume-lit" "colour"
+node "mirror-overlay" "mirror-overlay" view no
+reads "volume-lit" "colour"
+reads "depth" "depth"
+reads "mirror-views" "surface"
+reads "ordered-entities" "entities"
+reads "lod-instances" "instances"
+writes "mirrored" "colour"
+node "transparent" "transparent" view no
+reads "mirrored" "colour"
+reads "depth" "depth"
+reads "ordered-entities" "entities"
+reads "lod-instances" "instances"
+writes "display" "colour"
+node "wormholes" "wormholes" view no
+reads "display" "colour"
+reads "linear-depth" "depth"
+reads "environment-clouds" "environment"
+writes "wormholed" "colour"
+node "shader-lenses" "shader-lenses" view no
+reads "wormholed" "colour"
+reads "linear-depth" "depth"
+writes "lens-b" "colour"
+writes "lens-scratch" "scratch"
+node "dof" "dof" view no
+reads "lens-b" "colour"
+reads "linear-depth" "depth"
+writes "dof" "colour"
+node "god-rays" "god-rays" view no
+reads "dof" "colour"
+reads "linear-depth" "depth"
+writes "god-rays" "colour"
+node "bloom" "bloom" view no
+reads "god-rays" "source"
+writes "bloom" "bloom"
+node "tonemap" "tonemap" view no
+reads "god-rays" "colour"
+reads "bloom" "bloom"
+writes "tonemapped" "colour"
+node "adornments" "adornments" view no
+reads "tonemapped" "colour"
+reads "depth" "depth"
+writes "tonemapped" "colour"
+node "present" "present" frame no
+reads "tonemapped" "image"
+writes "scene-image" "image"
+node "interface" "interface" frame no
+writes "interface-image" "image"
+node "overlay" "overlay" frame no
+reads "scene-image" "scene"
+reads "interface-image" "interface"
+writes "composed-image" "image"
+node "output-image" "output-image" frame no
+reads "composed-image" "image"

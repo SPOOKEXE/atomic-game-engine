@@ -2,10 +2,10 @@
 #include <engine/ecs/SparseSet.hpp>
 
 #include <algorithm>
-#include <array>
 #include <functional>
 #include <new>
 #include <stdexcept>
+#include <utility>
 
 namespace engine::ecs {
 
@@ -21,22 +21,67 @@ namespace engine::ecs {
 		return Seat{1 + beyond / PAGE_SIZE, beyond % PAGE_SIZE};
 	}
 
+	SparseSet::Region &SparseSet::ReachBlock(uint32_t block) {
+		std::unique_ptr<Region> &region = Blocks[block];
+		if (region == nullptr) region = std::make_unique<Region>(block * BLOCK_INDICES, BLOCK_INDICES);
+		return *region;
+	}
+
+	bool SparseSet::Split(uint32_t mint) {
+		if (mint >= BLOCKS) return false;
+		if (!IsSplit()) {
+			const size_t pages = SeatOf(BLOCK_INDICES - 1).Page + 1;
+			if (Authority.Issued > BLOCK_INDICES || Authority.Pages.size() > pages ||
+				Authority.Epoch.size() > pages) {
+				return false;
+			}
+			Blocks.resize(BLOCKS);
+			Authority.Owned = BLOCK_INDICES;
+		}
+		Mint = mint;
+		return true;
+	}
+
+	std::vector<SparseSet::BlockMark> SparseSet::BlockMarks() const {
+		std::vector<BlockMark> marks;
+		for (size_t block = 0; block < Blocks.size(); block++) {
+			const Region *region = Blocks[block].get();
+			// A block that gave its pages back still has epochs to carry.
+			if (region != nullptr && !region->Epoch.empty())
+				marks.push_back({static_cast<uint32_t>(block), region->Issued});
+		}
+		return marks;
+	}
+
+	size_t SparseSet::IssuedCount() const {
+		size_t issued = 0;
+		EachRegion([&](const Region &region) { issued += region.Issued; });
+		return issued;
+	}
+
+	size_t SparseSet::ResidentBytes() const {
+		size_t slots = 0;
+		EachRegion([&](const Region &region) { slots += CoveredSlots(region); });
+		return slots * sizeof(Slot);
+	}
+
 	SparseSet::Slot &SparseSet::Reach(uint32_t index) {
+		if (RegionAt(index) == nullptr) ReachBlock(index >> BLOCK_BITS);
 		Region &region = RegionOf(index);
-		const Seat seat = SeatOf(LocalOf(index));
+		const Seat seat = SeatOf(index - region.Base);
 		while (region.Pages.size() <= seat.Page) {
 			// Sized whole rather than grown, because a half-filled page would
 			// have to reallocate and every location pointer handed out of it
 			// would dangle.
 			const size_t page = region.Pages.size();
-			auto fresh = std::make_unique<Page>(SizeOf(page));
+			auto fresh = std::make_unique<Slot[]>(SizeOf(page));
 
 			if (page < region.Epoch.size() && region.Epoch[page] != 0) {
 				// This page index has existed before and its memory went back.
 				// Starting again at zero would let `Allocate` hand out
 				// FIRST_GENERATION for an index whose old handles were issued
 				// at exactly that, and every one of them would come alive.
-				for (Slot &slot : *fresh) {
+				for (Slot &slot : std::span(fresh.get(), SizeOf(page))) {
 					slot.Generation = region.Epoch[page];
 				}
 			}
@@ -57,12 +102,12 @@ namespace engine::ecs {
 				throw;
 			}
 		}
-		return (*region.Pages[seat.Page])[seat.Offset];
+		return region.Pages[seat.Page][seat.Offset];
 	}
 
 	void SparseSet::RecordEpoch(Region &region, size_t page) {
 		uint32_t highest = 0;
-		for (const Slot &slot : *region.Pages[page]) {
+		for (const Slot &slot : SlotsOf(region, page)) {
 			highest = std::max(highest, slot.Generation);
 		}
 
@@ -120,11 +165,10 @@ namespace engine::ecs {
 		while (region.Pages.size() > keep) {
 			if (region.EmergencyCount != 0) {
 				const size_t page = region.Pages.size() - 1;
-				const uint32_t base = &region == &Predicted ? PREDICTED_BASE : 0;
 				const size_t start = page == 0 ? 0 : FIRST_PAGE_SIZE + (page - 1) * PAGE_SIZE;
-				for (size_t offset = 0; offset < region.Pages[page]->size(); ++offset) {
-					if ((*region.Pages[page])[offset].Emergency)
-						UnlinkEmergency(region, base + static_cast<uint32_t>(start + offset));
+				for (size_t offset = 0; offset < SizeOf(page); ++offset) {
+					if (region.Pages[page][offset].Emergency)
+						UnlinkEmergency(region, region.Base + static_cast<uint32_t>(start + offset));
 				}
 			}
 			RecordEpoch(region, region.Pages.size() - 1);
@@ -142,27 +186,23 @@ namespace engine::ecs {
 	}
 
 	const SparseSet::Slot *SparseSet::Peek(uint32_t index) const {
-		const Region &region = RegionOf(index);
-		const Seat seat = SeatOf(LocalOf(index));
-		if (seat.Page >= region.Pages.size()) {
+		const Region *region = RegionAt(index);
+		if (region == nullptr) return nullptr;
+		const Seat seat = SeatOf(index - region->Base);
+		if (seat.Page >= region->Pages.size()) {
 			return nullptr;
 		}
-		return &(*region.Pages[seat.Page])[seat.Offset];
+		return &region->Pages[seat.Page][seat.Offset];
 	}
 
 	SparseSet::Slot *SparseSet::Peek(uint32_t index) {
-		Region &region = RegionOf(index);
-		const Seat seat = SeatOf(LocalOf(index));
-		if (seat.Page >= region.Pages.size()) {
-			return nullptr;
-		}
-		return &(*region.Pages[seat.Page])[seat.Offset];
+		return const_cast<Slot *>(std::as_const(*this).Peek(index));
 	}
 
 	uint32_t SparseSet::Allocate(EntityRange range) {
-		Region &region = RegionFor(range);
-		const uint32_t base = range == EntityRange::Predicted ? PREDICTED_BASE : 0;
-		const uint32_t owned = range == EntityRange::Predicted ? PREDICTED_INDICES : AUTHORITATIVE_INDICES;
+		Region &region = range == EntityRange::Predicted ? Predicted
+						 : Mint == 0					 ? Authority
+														 : ReachBlock(Mint);
 
 		uint32_t index = 0;
 
@@ -189,7 +229,7 @@ namespace engine::ecs {
 			// one that has never been issued and the fresh path owns it. Each
 			// stale entry is discarded exactly once, which is what keeps the
 			// release amortised rather than a purge.
-			if (static_cast<size_t>(LocalOf(candidate)) < region.Issued) {
+			if (static_cast<size_t>(candidate - region.Base) < region.Issued) {
 				index = candidate;
 				recycled = true;
 				break;
@@ -197,7 +237,7 @@ namespace engine::ecs {
 		}
 
 		if (!recycled) {
-			if (region.Issued >= owned) {
+			if (region.Issued >= region.Owned) {
 				// **Refused, never wrapped.** Handing back an index from the
 				// other region would put a predicted entity on top of one the
 				// authority can mint, which is the failure this whole layout
@@ -206,7 +246,7 @@ namespace engine::ecs {
 				// a directory does not know whose world it is.
 				return NO_INDEX;
 			}
-			index = base + static_cast<uint32_t>(region.Issued);
+			index = region.Base + static_cast<uint32_t>(region.Issued);
 		}
 
 		Slot &slot = Reach(index);
@@ -217,7 +257,7 @@ namespace engine::ecs {
 		slot.Live = true;
 		slot.Location = EntityLocation{};
 
-		region.LiveInPage[SeatOf(LocalOf(index)).Page]++;
+		region.LiveInPage[SeatOf(index - region.Base).Page]++;
 		Live_++;
 		return index;
 	}
@@ -262,7 +302,7 @@ namespace engine::ecs {
 		}
 		Live_--;
 
-		const size_t page = SeatOf(LocalOf(index)).Page;
+		const size_t page = SeatOf(index - region.Base).Page;
 		region.LiveInPage[page]--;
 		if (region.LiveInPage[page] == 0) {
 			// Only when a page has just emptied, so the scan below and the page
@@ -294,6 +334,11 @@ namespace engine::ecs {
 		return &slot->Location;
 	}
 
+	const EntityLocation *SparseSet::Locate(uint32_t index, uint32_t generation) const {
+		const Slot *slot = Peek(index);
+		return slot != nullptr && slot->Live && slot->Generation == generation ? &slot->Location : nullptr;
+	}
+
 	void SparseSet::Relocate(uint32_t index, EntityLocation location) {
 		Slot *slot = Peek(index);
 		if (slot == nullptr || !slot->Live) {
@@ -320,16 +365,14 @@ namespace engine::ecs {
 
 	size_t SparseSet::CoveredSlots(const Region &region) {
 		size_t slots = 0;
-		for (const auto &page : region.Pages) {
-			slots += page->size();
+		for (size_t page = 0; page < region.Pages.size(); page++) {
+			slots += SizeOf(page);
 		}
 		return slots;
 	}
 
-	void SparseSet::ReserveRebuild(EntityRange range, size_t issued, uint32_t adopted) {
-		Region &region = RegionFor(range);
+	void SparseSet::ReserveRebuild(Region &region, size_t issued, std::span<const Adoption> adopted) {
 		const size_t reachable = std::min(issued, CoveredSlots(region));
-		const uint32_t base = range == EntityRange::Predicted ? PREDICTED_BASE : 0;
 		// Count first so a failed reserve leaves the old emergency and normal
 		// lists intact without reserving storage for every live slot.
 		size_t freeCount = 0;
@@ -340,23 +383,20 @@ namespace engine::ecs {
 			for (size_t count : region.LiveInPage)
 				live += count;
 			freeCount = reachable - live;
-			if (adopted != NO_INDEX && &RegionOf(adopted) == &region &&
-				static_cast<size_t>(LocalOf(adopted)) < reachable && !Peek(adopted)->Live) {
-				--freeCount;
-			}
 		} else {
 			for (size_t local = 0; local < reachable; ++local) {
-				const uint32_t index = base + static_cast<uint32_t>(local);
-				if (index != adopted && !Peek(index)->Live) ++freeCount;
+				if (!Peek(region.Base + static_cast<uint32_t>(local))->Live) ++freeCount;
 			}
+		}
+		for (const Adoption &each : adopted) {
+			if (static_cast<size_t>(each.Index - region.Base) < reachable && !Peek(each.Index)->Live)
+				--freeCount;
 		}
 		region.FreeList.reserve(freeCount);
 	}
 
-	size_t SparseSet::RebuildFreeList(EntityRange range, size_t issued) {
-		Region &region = RegionFor(range);
+	size_t SparseSet::RebuildFreeList(Region &region, size_t issued) {
 		const size_t reachable = std::min(issued, CoveredSlots(region));
-		const uint32_t base = range == EntityRange::Predicted ? PREDICTED_BASE : 0;
 		region.Issued = issued;
 		ClearEmergency(region);
 		region.FreeList.clear();
@@ -378,7 +418,7 @@ namespace engine::ecs {
 		// would. Two runs that restore the same snapshot then spawn the same
 		// entities agree about which index each got.
 		for (size_t local = reachable; local > 0; local--) {
-			const uint32_t index = base + static_cast<uint32_t>(local - 1);
+			const uint32_t index = region.Base + static_cast<uint32_t>(local - 1);
 			const Slot *slot = Peek(index);
 			if (slot == nullptr) {
 				continue;
@@ -394,23 +434,68 @@ namespace engine::ecs {
 		return live;
 	}
 
-	void SparseSet::FinishRestore(size_t issued, size_t predictedIssued) {
+	void SparseSet::FinishRestore(size_t issued, size_t predictedIssued, std::span<const BlockMark> blocks) {
+		// The directory holds the blocks it is told of and no other, so what
+		// `ReadAllocationState` reads next lines up with what was written.
+		for (uint32_t block = 1; block < Blocks.size(); block++) {
+			const bool named = std::any_of(blocks.begin(), blocks.end(), [&](const BlockMark &mark) {
+				return mark.Block == block;
+			});
+			if (named)
+				ReachBlock(block);
+			else
+				Blocks[block].reset();
+		}
+		const auto markOf = [&](const Region &region) -> size_t {
+			if (&region == &Authority) return issued;
+			if (&region == &Predicted) return predictedIssued;
+			for (const BlockMark &mark : blocks)
+				if (mark.Block == region.Base >> BLOCK_BITS) return mark.Issued;
+			return 0;
+		};
 		const bool wasPending = RestorePending;
 		RestorePending = true;
 		try {
-			ReserveRebuild(EntityRange::Authoritative, issued);
-			ReserveRebuild(EntityRange::Predicted, predictedIssued);
+			EachRegion([&](Region &region) { ReserveRebuild(region, markOf(region), {}); });
 		} catch (...) {
 			RestorePending = wasPending;
 			throw;
 		}
-		const size_t authoritative = RebuildFreeList(EntityRange::Authoritative, issued);
-		const size_t predicted = RebuildFreeList(EntityRange::Predicted, predictedIssued);
-		Live_ = authoritative + predicted;
+		Live_ = 0;
+		EachRegion([&](Region &region) { Live_ += RebuildFreeList(region, markOf(region)); });
 		RestorePending = false;
 	}
 
+	namespace {
+		// Set on a free list's length when the list itself is left out.
+		constexpr uint32_t COUNTED_FREE_LIST = uint32_t{1} << 31;
+	}
+
 	void SparseSet::WriteAllocationState(core::ByteWriter &writer) const {
+		// Released-page entries cannot affect the next allocation. Keep only the
+		// reusable entries, in their original stack order.
+		const auto reusable = [](const Region &region) {
+			return [issued = region.Issued, base = region.Base](uint32_t index) {
+				return index - base < issued;
+			};
+		};
+		// The order `RebuildFreeList` leaves, so the reader already has the list.
+		const auto rebuilt = [&](const Region &region) {
+			if (region.EmergencyCount != 0) return false;
+			uint32_t previous = NO_INDEX;
+			for (const uint32_t index : region.FreeList) {
+				if (!reusable(region)(index)) continue;
+				if (index >= previous) return false;
+				previous = index;
+			}
+			return previous != NO_INDEX;
+		};
+		// Only blocks that `BlockMarks` names, which is what the reader restores.
+		const auto eachSaved = [&](const auto &body) {
+			EachRegion([&](const Region &region) {
+				if (&region == &Authority || &region == &Predicted || !region.Epoch.empty()) body(&region);
+			});
+		};
 		// Reserve before traversing live lists: an allocation handler may mutate
 		// the directory. Recount after every possible allocation callback.
 		size_t guaranteed = writer.Size();
@@ -418,59 +503,58 @@ namespace engine::ecs {
 			const size_t limit = writer.Remaining() / sizeof(uint32_t);
 			size_t words = 0;
 			const auto add = [&](size_t count) { words += std::min(count, limit - words); };
-			for (const Region *region : {&Authority, &Predicted}) {
+			eachSaved([&](const Region *region) {
 				add(2);
 				add(region->Epoch.size());
+				if (rebuilt(*region)) return;
 				add(static_cast<size_t>(
-					std::count_if(region->FreeList.begin(), region->FreeList.end(), [region](uint32_t index) {
-						return LocalOf(index) < region->Issued;
-					})
+					std::count_if(region->FreeList.begin(), region->FreeList.end(), reusable(*region))
 				));
 				add(region->EmergencyCount);
-			}
+			});
 			const size_t target = writer.Size() + words * sizeof(uint32_t);
 			if (target <= guaranteed) break;
 			writer.Reserve(target);
 			guaranteed = target;
 		}
-		for (const Region *region : {&Authority, &Predicted}) {
+		eachSaved([&](const Region *region) {
 			writer.WriteUInt32(static_cast<uint32_t>(region->Epoch.size()));
 			for (uint32_t epoch : region->Epoch) {
 				writer.WriteUInt32(epoch);
 			}
-			// Released-page entries cannot affect the next allocation. Keep only the
-			// reusable entries, in their original stack order.
-			const auto reusable = [region](uint32_t index) { return LocalOf(index) < region->Issued; };
-			writer.WriteUInt32(
-				static_cast<uint32_t>(
-					std::count_if(region->FreeList.begin(), region->FreeList.end(), reusable) +
-					region->EmergencyCount
-				)
+			const auto count = static_cast<uint32_t>(
+				std::count_if(region->FreeList.begin(), region->FreeList.end(), reusable(*region)) +
+				region->EmergencyCount
 			);
+			if (rebuilt(*region)) {
+				writer.WriteUInt32(count | COUNTED_FREE_LIST);
+				return;
+			}
+			writer.WriteUInt32(count);
 			for (uint32_t index : region->FreeList) {
-				if (reusable(index)) {
+				if (reusable(*region)(index)) {
 					writer.WriteUInt32(index);
 				}
 			}
 			// The serialized stack runs oldest to newest, just like FreeList.
 			for (uint32_t index = region->EmergencyTail; index != NO_INDEX; index = Peek(index)->Location.Row)
 				writer.WriteUInt32(index);
-		}
+		});
 	}
 
-	bool SparseSet::ReadAllocationState(core::ByteReader &reader) {
+	bool SparseSet::ReadAllocationState(core::ByteReader &reader, bool counted) {
 		struct AllocationState {
 			std::vector<uint32_t> Epoch;
 			std::vector<uint32_t> FreeList;
 		};
-		std::array<AllocationState, 2> restored;
-		const std::array<Region *, 2> regions{&Authority, &Predicted};
+		std::vector<Region *> regions;
+		EachRegion([&](Region &region) { regions.push_back(&region); });
+		std::vector<AllocationState> restored(regions.size());
 		for (size_t regionIndex = 0; regionIndex < regions.size(); ++regionIndex) {
 			const Region &region = *regions[regionIndex];
 			AllocationState &allocation = restored[regionIndex];
-			const uint32_t owned = regionIndex == 0 ? AUTHORITATIVE_INDICES : PREDICTED_INDICES;
 			const uint32_t epochCount = reader.ReadUInt32();
-			if (reader.Failed() || epochCount > SeatOf(owned - 1).Page + 1 ||
+			if (reader.Failed() || epochCount > SeatOf(region.Owned - 1).Page + 1 ||
 				epochCount < region.Pages.size() || epochCount > reader.Remaining() / sizeof(uint32_t)) {
 				return false;
 			}
@@ -479,16 +563,21 @@ namespace engine::ecs {
 				allocation.Epoch.push_back(reader.ReadUInt32());
 			}
 
-			const uint32_t freeCount = reader.ReadUInt32();
-			if (reader.Failed() || freeCount != region.FreeList.size() + region.EmergencyCount ||
-				freeCount > reader.Remaining() / sizeof(uint32_t)) {
-				return false;
+			const uint32_t freeHeader = reader.ReadUInt32();
+			const bool listed = !counted || (freeHeader & COUNTED_FREE_LIST) == 0;
+			const uint32_t freeCount = listed ? freeHeader : freeHeader & ~COUNTED_FREE_LIST;
+			if (reader.Failed() || freeCount != region.FreeList.size() + region.EmergencyCount) return false;
+			if (!listed) {
+				if (region.EmergencyCount != 0) return false;
+				allocation.FreeList = region.FreeList;
+				std::sort(allocation.FreeList.begin(), allocation.FreeList.end(), std::greater<>());
+				continue;
 			}
+			if (freeCount > reader.Remaining() / sizeof(uint32_t)) return false;
 			allocation.FreeList.reserve(freeCount);
 			for (uint32_t free = 0; free < freeCount; ++free) {
 				const uint32_t index = reader.ReadUInt32();
-				if (IsPredicted(index) != (regionIndex == 1) || LocalOf(index) >= region.Issued ||
-					Live(index)) {
+				if (RegionAt(index) != &region || index - region.Base >= region.Issued || Live(index)) {
 					return false;
 				}
 				allocation.FreeList.push_back(index);
@@ -509,7 +598,7 @@ namespace engine::ecs {
 			const size_t resident = CoveredSlots(region);
 			for (size_t local = region.Issued; local < resident; ++local) {
 				const Seat seat = SeatOf(static_cast<uint32_t>(local));
-				(*region.Pages[seat.Page])[seat.Offset] = Slot{region.Epoch[seat.Page], false, false, {}};
+				region.Pages[seat.Page][seat.Offset] = Slot{region.Epoch[seat.Page], false, false, {}};
 			}
 		}
 		return true;
@@ -519,104 +608,171 @@ namespace engine::ecs {
 		if (index == NO_INDEX) {
 			return;
 		}
+		if (AdoptBirth(index, generation)) return;
 
+		const Adoption one{index, generation};
+		AdoptRebuilding({&one, 1});
+	}
+
+	bool SparseSet::AdoptBirth(uint32_t index, uint32_t generation) {
+		if (RegionAt(index) == nullptr) ReachBlock(index >> BLOCK_BITS);
 		Region &region = RegionOf(index);
-		const uint32_t local = LocalOf(index);
+		const uint32_t local = index - region.Base;
 		const auto canonicalFree = [](const Region &candidate) {
 			if (candidate.EmergencyCount != 0) return false;
 			if (candidate.FreeList.empty()) return true;
 			const size_t reachable = std::min(candidate.Issued, CoveredSlots(candidate));
-			return LocalOf(candidate.FreeList.front()) < reachable &&
+			return candidate.FreeList.front() - candidate.Base < reachable &&
 				   std::is_sorted(candidate.FreeList.begin(), candidate.FreeList.end(), std::greater<>());
 		};
-		// Keep the rebuild's exact free order in both regions. Contiguous
+		// A split directory rebuilds only the region the index is in. Its others
+		// may be large, and one client holds a block for each store it hears of.
+		const bool alone = IsSplit() && !RestorePending;
+		const auto allCanonical = [&] {
+			return alone ? canonicalFree(region) : canonicalFree(Authority) && canonicalFree(Predicted);
+		};
+		// Keep the rebuild's exact free order in the rebuilt regions. Contiguous
 		// births then need one slot write, rather than another whole-directory walk.
-		if (!RestorePending && local == region.Issued && region.Issued <= CoveredSlots(region) &&
-			canonicalFree(Authority) && canonicalFree(Predicted)) {
-			Slot &slot = Reach(index);
-			slot.Generation = generation == 0 ? FIRST_GENERATION : generation;
-			slot.Live = true;
-			slot.Location = EntityLocation{};
-			region.Issued++;
-			region.LiveInPage[SeatOf(local).Page]++;
-			Live_++;
-			return;
+		if (RestorePending || local != region.Issued || region.Issued > CoveredSlots(region) ||
+			!allCanonical())
+			return false;
+		Slot &slot = Reach(index);
+		slot.Generation = generation == 0 ? FIRST_GENERATION : generation;
+		slot.Live = true;
+		slot.Location = EntityLocation{};
+		region.Issued++;
+		region.LiveInPage[SeatOf(local).Page]++;
+		Live_++;
+		return true;
+	}
+
+	void SparseSet::AdoptAll(std::span<const Adoption> batch) {
+		if (!batch.empty() && batch.back().Index == NO_INDEX) batch = batch.first(batch.size() - 1);
+		// Leading births that only extend their region take one slot write
+		// each, as `Adopt` gives them; the rest rebuild once together.
+		size_t born = 0;
+		while (born < batch.size() && AdoptBirth(batch[born].Index, batch[born].Generation))
+			born++;
+		AdoptRebuilding(batch.subspan(born));
+	}
+
+	void SparseSet::AdoptRebuilding(std::span<const Adoption> batch) {
+		if (batch.empty()) return;
+
+		// One region to rebuild, with the part of the batch that lands in it.
+		// Only that part moves its high-water mark. Taking the maximum against
+		// *another* region's index would say a store had issued two billion
+		// authoritative indices the moment it adopted one predicted one.
+		struct Rebuilt {
+			Region *Target;
+			std::span<const Adoption> Batch;
+			size_t Issued;
+			size_t Pages;
+			size_t Epochs;
+		};
+		std::vector<Rebuilt> rebuilt;
+		for (size_t at = 0; at < batch.size();) {
+			if (RegionAt(batch[at].Index) == nullptr) ReachBlock(batch[at].Index >> BLOCK_BITS);
+			Region &region = RegionOf(batch[at].Index);
+			size_t end = at + 1;
+			while (end < batch.size() && RegionAt(batch[end].Index) == &region)
+				end++;
+			const size_t reached = static_cast<size_t>(batch[end - 1].Index - region.Base) + 1;
+			rebuilt.push_back(
+				{&region,
+				 batch.subspan(at, end - at),
+				 std::max(region.Issued, reached),
+				 region.Pages.size(),
+				 region.Epoch.size()}
+			);
+			at = end;
+		}
+		// A split directory rebuilds only the regions the batch is in. Its others
+		// may be large, and one client holds a block for each store it hears of.
+		const bool alone = IsSplit() && !RestorePending;
+		if (!alone) {
+			const size_t reached = rebuilt.size();
+			EachRegion([&](Region &region) {
+				const auto same = [&](const Rebuilt &each) { return each.Target == &region; };
+				if (std::none_of(rebuilt.begin(), rebuilt.begin() + static_cast<ptrdiff_t>(reached), same))
+					rebuilt.push_back({&region, {}, region.Issued, region.Pages.size(), region.Epoch.size()});
+			});
 		}
 
-		// Only the region the index landed in moves its high-water mark. Taking
-		// the maximum against the *other* region's count is the mistake this
-		// method exists to make unavailable: it would say a store had issued two
-		// billion authoritative indices the moment it adopted one predicted one.
-		const size_t reached = static_cast<size_t>(LocalOf(index)) + 1;
-		const size_t authorityIssued =
-			IsPredicted(index) ? Authority.Issued : std::max(Authority.Issued, reached);
-		const size_t predictedIssued =
-			IsPredicted(index) ? std::max(Predicted.Issued, reached) : Predicted.Issued;
 		// Reaching a sparse index may add pages. Roll those back if reserving
-		// either rebuilt list fails before the adopted slot is published.
-		const size_t previousPages = region.Pages.size();
-		const size_t previousEpochs = region.Epoch.size();
+		// a rebuilt list fails before the adopted slots are published.
 		try {
-			(void)Reach(index);
-			ReserveRebuild(EntityRange::Authoritative, authorityIssued, index);
-			ReserveRebuild(EntityRange::Predicted, predictedIssued, index);
+			for (const Rebuilt &each : rebuilt)
+				if (!each.Batch.empty()) (void)Reach(each.Batch.back().Index);
+			for (const Rebuilt &each : rebuilt)
+				ReserveRebuild(*each.Target, each.Issued, each.Batch);
 		} catch (...) {
-			while (region.Pages.size() > previousPages) {
-				region.Pages.pop_back();
-				region.LiveInPage.pop_back();
+			for (const Rebuilt &each : rebuilt) {
+				while (each.Target->Pages.size() > each.Pages) {
+					each.Target->Pages.pop_back();
+					each.Target->LiveInPage.pop_back();
+				}
+				each.Target->Epoch.resize(each.Epochs);
 			}
-			region.Epoch.resize(previousEpochs);
 			throw;
 		}
-		Restore(index, generation, true);
-		const size_t authoritative = RebuildFreeList(EntityRange::Authoritative, authorityIssued);
-		const size_t predicted = RebuildFreeList(EntityRange::Predicted, predictedIssued);
-		Live_ = authoritative + predicted;
+		for (const Adoption &each : batch)
+			Restore(each.Index, each.Generation, true);
+		size_t live = 0;
+		size_t before = 0;
+		for (const Rebuilt &each : rebuilt) {
+			for (const uint32_t count : each.Target->LiveInPage)
+				before += count;
+			live += RebuildFreeList(*each.Target, each.Issued);
+		}
+		Live_ = alone ? Live_ - before + live : live;
 		RestorePending = false;
 	}
 
 	uint32_t SparseSet::NextUnissuedGeneration() const {
 		uint32_t next = FIRST_GENERATION;
-		for (const Region *region : {&Authority, &Predicted}) {
+		EachRegion([&](const Region &region) {
 			// A live slot has issued its generation and a dead one is already
 			// one past what it issued, so one past either is never too low.
-			for (const auto &page : region->Pages) {
-				for (const Slot &slot : *page) {
+			for (size_t page = 0; page < region.Pages.size(); page++) {
+				for (const Slot &slot : SlotsOf(region, page)) {
 					next = std::max(next, slot.Generation + 1);
 				}
 			}
-			for (uint32_t epoch : region->Epoch) {
+			for (uint32_t epoch : region.Epoch) {
 				next = std::max(next, epoch);
 			}
-		}
+		});
 		return next;
 	}
 
 	void SparseSet::Succeed(uint32_t floor, size_t authorityPages, size_t predictedPages) {
-		for (Region *region : {&Authority, &Predicted}) {
-			const size_t pages = region == &Authority ? authorityPages : predictedPages;
+		EachRegion([&](Region &region) {
+			const size_t pages = &region == &Authority	 ? authorityPages
+								 : &region == &Predicted ? predictedPages
+														 : 0;
 			// Epochs cover pages this directory has not made yet, which is where
 			// a fresh allocation past the high-water mark would otherwise start
 			// at `FIRST_GENERATION`.
-			if (region->Epoch.size() < pages) region->Epoch.resize(pages, 0);
-			for (uint32_t &epoch : region->Epoch) {
+			if (region.Epoch.size() < pages) region.Epoch.resize(pages, 0);
+			for (uint32_t &epoch : region.Epoch) {
 				epoch = std::max(epoch, floor);
 			}
-			for (const auto &page : region->Pages) {
-				for (Slot &slot : *page) {
+			for (size_t page = 0; page < region.Pages.size(); page++) {
+				for (Slot &slot : SlotsOf(region, page)) {
 					if (!slot.Live) slot.Generation = std::max(slot.Generation, floor);
 				}
 			}
-		}
+		});
 	}
 
 	void SparseSet::Clear() {
-		for (Region *region : {&Authority, &Predicted}) {
-			ClearEmergency(*region);
-			region->FreeList.clear();
+		EachRegion([&](Region &region) {
+			ClearEmergency(region);
+			region.FreeList.clear();
 
-			for (auto &page : region->Pages) {
-				for (Slot &slot : *page) {
+			for (size_t page = 0; page < region.Pages.size(); page++) {
+				for (Slot &slot : SlotsOf(region, page)) {
 					if (slot.Live) {
 						// Advanced rather than reset, so a handle taken before
 						// the clear does not come back to life against a
@@ -636,10 +792,10 @@ namespace engine::ecs {
 			// nothing, and holding its directory would be the same leak wearing
 			// the word "reuse". The epochs are what survive, so the generations
 			// this clear just advanced stay spent.
-			region->LiveInPage.assign(region->Pages.size(), 0);
-			ReleaseEmptyTail(*region);
-			region->Issued = 0;
-		}
+			region.LiveInPage.assign(region.Pages.size(), 0);
+			ReleaseEmptyTail(region);
+			region.Issued = 0;
+		});
 
 		Live_ = 0;
 		RestorePending = false;

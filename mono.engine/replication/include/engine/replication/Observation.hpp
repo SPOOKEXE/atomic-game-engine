@@ -7,15 +7,15 @@
 //
 // @tier L12 · shared
 
+#include <engine/core/HookRing.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/replication/Authority.hpp>
 #include <engine/replication/Protocol.hpp>
 #include <engine/replication/Replica.hpp>
 
-#include <array>
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <mutex>
 #include <optional>
 #include <variant>
 
@@ -42,123 +42,123 @@ namespace engine::replication {
 	// remains stable for the process lifetime.
 	struct ExchangeIdentity {
 		// World that owns the exchange.
-		const core::Name World{};
+		core::Name World{};
 		// Authority endpoint serving the exchange.
-		const core::Name Authority{};
+		core::Name Authority{};
 		// Client endpoint participating in the exchange.
-		const ClientId Client{};
+		ClientId Client{};
 		// Baseline identifier when BaselineAvailable.
-		const uint64_t Baseline = 0;
+		uint64_t Baseline = 0;
 		// Logical tick when TickAvailable.
-		const uint64_t Tick = 0;
+		uint64_t Tick = 0;
 		// Exchange round within Tick.
-		const uint64_t Round = 0;
+		uint64_t Round = 0;
 		// Whether Baseline identifies this exchange.
-		const bool BaselineAvailable = false;
+		bool BaselineAvailable = false;
 		// Whether Tick identifies this exchange.
-		const bool TickAvailable = false;
+		bool TickAvailable = false;
 	};
 
 	// One authority-to-client exchange completed at the publish boundary.
 	struct AuthorityPublishedObservation {
 		// Identity of the completed exchange.
-		const ExchangeIdentity Identity;
+		ExchangeIdentity Identity{};
 		// Number of messages published.
-		const uint32_t MessageCount = 0;
+		uint32_t MessageCount = 0;
 		// Total bytes published.
-		const uint64_t ByteCount = 0;
+		uint64_t ByteCount = 0;
 		// Whether the publication contains a snapshot.
-		const bool Snapshot = false;
+		bool Snapshot = false;
 	};
 
 	// One valid inbound authority message changed replication state.
 	struct AuthorityAppliedObservation {
 		// Identity of the completed exchange.
-		const ExchangeIdentity Identity;
+		ExchangeIdentity Identity;
 		// Applied inbound message kind.
-		const MessageKind Message = MessageKind::Applied;
+		MessageKind Message = MessageKind::Applied;
 		// Outcome of applying the message.
-		const ApplyStatus Status = ApplyStatus::Ok;
+		ApplyStatus Status = ApplyStatus::Ok;
 		// Bytes in the applied message.
-		const uint64_t ByteCount = 0;
+		uint64_t ByteCount = 0;
 		// Values named by the submitted delta and values refused by the ownership
 		// or component gate. A successful status may still have refused values.
-		const uint32_t ValueCount = 0;
+		uint32_t ValueCount = 0;
 		// Values refused by ownership or component validation.
-		const uint32_t RefusedCount = 0;
+		uint32_t RefusedCount = 0;
 	};
 
 	// One valid inbound message was accepted for authority processing. A client
 	// delta remains queued until the host calls ApplySubmitted.
 	struct AuthorityReceivedObservation {
 		// Identity of the completed exchange.
-		const ExchangeIdentity Identity;
+		ExchangeIdentity Identity;
 		// Accepted inbound message kind.
-		const MessageKind Message = MessageKind::Applied;
+		MessageKind Message = MessageKind::Applied;
 		// Bytes in the accepted message.
-		const uint64_t ByteCount = 0;
+		uint64_t ByteCount = 0;
 	};
 
 	// One inbound authority message was refused. Its payload remains private.
 	struct AuthorityRejectedObservation {
 		// Identity of the completed exchange.
-		const ExchangeIdentity Identity;
+		ExchangeIdentity Identity;
 		// Rejected message kind when available.
-		const MessageKind Message = MessageKind::Applied;
+		MessageKind Message = MessageKind::Applied;
 		// Rejection outcome.
-		const ApplyStatus Status = ApplyStatus::Malformed;
+		ApplyStatus Status = ApplyStatus::Malformed;
 		// Bytes in the rejected message.
-		const uint64_t ByteCount = 0;
+		uint64_t ByteCount = 0;
 		// Whether Message was available for the rejection.
-		const bool MessageAvailable = false;
+		bool MessageAvailable = false;
 	};
 
 	// One valid audit answer scheduled rows for the existing recovery walk.
 	struct AuthorityRepairedObservation {
 		// Identity of the completed exchange.
-		const ExchangeIdentity Identity;
+		ExchangeIdentity Identity;
 		// Recovery groups scheduled by the audit.
-		const uint32_t GroupCount = 0;
+		uint32_t GroupCount = 0;
 		// Entities scheduled for recovery.
-		const uint32_t EntityCount = 0;
+		uint32_t EntityCount = 0;
 	};
 
 	// The transport declined an already-built authority message.
 	struct AuthorityDroppedObservation {
 		// Identity of the completed exchange.
-		const ExchangeIdentity Identity;
+		ExchangeIdentity Identity;
 		// Dropped message kind when available.
-		const MessageKind Message = MessageKind::Applied;
+		MessageKind Message = MessageKind::Applied;
 		// Bytes in the dropped message.
-		const uint64_t ByteCount = 0;
+		uint64_t ByteCount = 0;
 		// Whether Message was available before dropping.
-		const bool MessageAvailable = false;
+		bool MessageAvailable = false;
 	};
 
 	// One server message was applied to the replica world at its receive boundary.
 	struct ReplicaAppliedObservation {
 		// Identity of the completed exchange.
-		const ExchangeIdentity Identity;
+		ExchangeIdentity Identity;
 		// Applied server message kind.
-		const MessageKind Message = MessageKind::Applied;
+		MessageKind Message = MessageKind::Applied;
 		// Outcome of applying the message.
-		const ApplyStatus Status = ApplyStatus::Ok;
+		ApplyStatus Status = ApplyStatus::Ok;
 		// Bytes in the applied message.
-		const uint64_t ByteCount = 0;
+		uint64_t ByteCount = 0;
 	};
 
 	// One server message was rejected before it could change the replica world.
 	struct ReplicaRejectedObservation {
 		// Identity of the completed exchange.
-		const ExchangeIdentity Identity;
+		ExchangeIdentity Identity;
 		// Rejected server message kind when available.
-		const MessageKind Message = MessageKind::Applied;
+		MessageKind Message = MessageKind::Applied;
 		// Rejection outcome.
-		const ApplyStatus Status = ApplyStatus::Malformed;
+		ApplyStatus Status = ApplyStatus::Malformed;
 		// Bytes in the rejected message.
-		const uint64_t ByteCount = 0;
+		uint64_t ByteCount = 0;
 		// Whether Message was available for the rejection.
-		const bool MessageAvailable = false;
+		bool MessageAvailable = false;
 	};
 
 	// Variant containing the typed context for one replication hook.
@@ -176,43 +176,36 @@ namespace engine::replication {
 	// have no path back to an authority, replica, store, or wire payload.
 	struct ReplicationObservationRecord {
 		// Hook that produced Context.
-		const ReplicationHook Hook = ReplicationHook::AuthorityPublished;
+		ReplicationHook Hook = ReplicationHook::AuthorityPublished;
 		// Typed, value-only observation context.
-		const ReplicationObservationContext Context;
+		ReplicationObservationContext Context;
 	};
 
-	// Bounded multi-producer, single-consumer exchange record queue. Publishing
-	// never waits for a consumer; a full queue drops the newest record and counts
-	// it. Its fixed slots avoid per-record allocation in replication workers.
+	// The completed exchanges of one world, oldest overwritten first. Producers
+	// are replication workers, so the ring sits behind a lock; nothing here runs
+	// until a host points an authority or a replica at it.
+	//
+	// @threadsafe
 	class ReplicationObservations {
 	  public:
-		// Maximum records retained by the bounded queue.
+		// Maximum records retained by the bounded ring.
 		static constexpr size_t MAXIMUM_RECORDS = 256;
 
-		ReplicationObservations();
+		// Appends a completed record, replacing the oldest one when full.
+		void Record(ReplicationObservationRecord record);
 
-		// Attempts to append a completed record without blocking.
-		bool Record(ReplicationObservationRecord record);
-
-		// Removes the next completed record, if any. One consumer calls Poll.
+		// Removes the oldest completed record, if any.
 		std::optional<ReplicationObservationRecord> Poll();
 
-		// Drops completed records and resets the dropped count before a world or
-		// session is rebound. Call only after its exchange producers have stopped.
+		// Drops every record and the overwritten count before a world or session
+		// is rebound.
 		void Clear();
 
-		// Number of records rejected because the fixed queue was full.
-		uint64_t Dropped() const;
+		// How many records were replaced before anybody polled them.
+		uint64_t Overwritten() const;
 
 	  private:
-		struct Slot {
-			std::atomic<size_t> Sequence{0};
-			std::optional<ReplicationObservationRecord> Record;
-		};
-
-		std::array<Slot, MAXIMUM_RECORDS> Slots;
-		std::atomic<size_t> Enqueue{0};
-		size_t Dequeue = 0;
-		std::atomic<uint64_t> DroppedRecords{0};
+		mutable std::mutex Lock;
+		core::HookRing<ReplicationObservationRecord, MAXIMUM_RECORDS> Ring;
 	};
 }

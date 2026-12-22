@@ -1,6 +1,7 @@
 #include <engine/core/Flags.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/parallel/Jobs.hpp>
+#include <engine/parallel/Occupancy.hpp>
 #include <engine/parallel/Settings.hpp>
 
 #include <array>
@@ -9,8 +10,9 @@ namespace engine::parallel {
 	namespace {
 		constexpr std::string_view WORKERS = "engine.jobs.workers";
 		constexpr std::string_view SERIAL = "engine.serial-compute";
+		constexpr std::string_view OCCUPANCY = "engine.jobs.occupancy";
 
-		constexpr std::array<core::FlagDescription, 2> TABLE{{
+		constexpr std::array<core::FlagDescription, 3> TABLE{{
 			{WORKERS,
 			 core::FlagKind::Integer,
 			 "0",
@@ -19,6 +21,10 @@ namespace engine::parallel {
 			 core::FlagKind::Boolean,
 			 "false",
 			 "Run every parallel dispatch on its caller's thread, so a profile keeps every span"},
+			{OCCUPANCY,
+			 core::FlagKind::Boolean,
+			 "false",
+			 "Count what every parallel dispatch does with its workers and log a table when the pool stops"},
 		}};
 	}
 
@@ -39,6 +45,7 @@ namespace engine::parallel {
 			SetForceSerialCompute(true);
 			ENGINE_INFO("serial compute forced: every dispatch runs on its caller's thread");
 		}
+		SetOccupancyTracking(core::Flag(OCCUPANCY).Boolean());
 	}
 
 	unsigned ConfiguredWorkers() {

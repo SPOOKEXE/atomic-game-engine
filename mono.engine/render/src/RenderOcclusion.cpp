@@ -3,7 +3,7 @@
 // The early phase draws the occluders the CPU picked, the pyramid is reduced
 // over what they wrote, and the late phase draws whatever survives the test
 // against it. Nothing here decides *whether* to cull: `gbuffer` does, from the
-// plan `ViewRecording::Begin` built, and a frame with too few occluders or too
+// plan `ViewPreparation::Begin` built, and a frame with too few occluders or too
 // few candidates falls back to the plain draw.
 
 #include "DisplayColour.hpp"

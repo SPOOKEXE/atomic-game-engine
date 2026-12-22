@@ -25,21 +25,27 @@
 #include <engine/script/ComputeJobs.hpp>
 #include <engine/script/DataCaptureBridge.hpp>
 #include <engine/script/DataLifecycleBridge.hpp>
+#include <engine/script/DateTime.hpp>
 #include <engine/script/Debris.hpp>
 #include <engine/script/DepartedInstances.hpp>
 #include <engine/script/EditableMeshJobs.hpp>
 #include <engine/script/InputEdges.hpp>
+#include <engine/script/InvokeCallbacks.hpp>
 #include <engine/script/NodeGraphService.hpp>
+#include <engine/script/ProfileSpans.hpp>
+#include <engine/script/RemoteEvent.hpp>
 #include <engine/script/RenderSteps.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/Scope.hpp>
 #include <engine/script/ScriptCall.hpp>
 #include <engine/script/Signals.hpp>
 #include <engine/script/Tasks.hpp>
+#include <engine/script/Traceback.hpp>
 #include <engine/script/Tweens.hpp>
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <quickjs.h>
 #include <string>
 #include <unordered_map>
@@ -54,7 +60,7 @@ namespace engine::script {
 	// on.
 	//
 	// **The service's name rides beside the row because a refusal needs it.**
-	// `SoundService.AmbientReverb = 1` has to say which service is refusing, and
+	// `UserInputService.MouseIcon = 1` has to say which service is refusing, and
 	// a `ServiceProperty` carries only its own name - the same sentence the Luau
 	// half builds from `ServiceSurface::Name`.
 	//
@@ -78,7 +84,6 @@ namespace engine::script {
 
 		// What the host is, for `RunService.IsServer()` and friends.
 		HostRole Role;
-		std::function<bool(std::span<const std::byte>)> RemoteEventSender;
 
 		// Bytecode filenames identify immutable script side even after a callback resumes.
 		struct SourceOrigin {
@@ -91,6 +96,10 @@ namespace engine::script {
 		// Failures `ReportJsFailure` logged this beat, so the host does not log
 		// the one it is handed a second time.
 		std::unordered_set<std::string> LoggedFailures;
+		// The first failure inside a `task.spawn` since the host last took it. The
+		// spawned work ends and its spawner goes on, so this is how a host that
+		// asks for one answer still hears of it.
+		std::string SpawnFailure;
 		// The world layout the last dead-source reap saw; see `ReapJsScripts`.
 		uint64_t ReapedIdentity = 0;
 		uint64_t ReapedLayout = 0;
@@ -156,6 +165,9 @@ namespace engine::script {
 		// What `Tasks`, `Waiters` and `Debris` deadlines count in.
 		TaskClock Clock;
 
+		// The `os.clock()` reads this VM has made.
+		ClockReads Reads;
+
 		// What `ContextActionService` has bound, highest priority first.
 		//
 		// **Shared with the Luau side and for the three above's reason.** Which
@@ -167,6 +179,12 @@ namespace engine::script {
 		// `RunService:BindToRenderStep`'s functions. See `RenderSteps.hpp`.
 		RenderStepBindings RenderSteps;
 
+		// How many host callbacks are on the C stack, and the spans
+		// `debug.profilebegin` opened inside them. The callback a span was opened
+		// in closes it; one opened by a chunk or a reaction closes with the drain.
+		uint32_t CallDepth = 0;
+		ProfileSpans Spans;
+
 		// How many GUIDs `HttpService.GenerateGUID` has handed out.
 		//
 		// **A counter rather than a clock or an entropy source, which is what
@@ -174,6 +192,9 @@ namespace engine::script {
 		// On the context rather than a file-static for this struct's own reason:
 		// two runtimes over two worlds must not share one stream.
 		uint64_t NextGuid = 0;
+
+		// How many numbers `Math.random` has drawn.
+		uint32_t RandomDraws = 0;
 
 		// Every neutral service method installed in this VM, flattened.
 		//
@@ -236,7 +257,8 @@ namespace engine::script {
 
 		// Whether a removal signal (`DescendantRemoving`, `PlayerRemoving` or
 		// `CharacterRemoving`) is connected. The hook is also installed for
-		// `ChildRemoved`, which only needs `Departed` filled.
+		// `ChildRemoved` and the contact signals, which only need `Departed`
+		// filled.
 		bool RemovingSignals = false;
 
 		// Names of instances that left the tree, readable until delivered.
@@ -244,6 +266,10 @@ namespace engine::script {
 
 		JSClassID InstanceClass = 0;
 		JSClassID EnumItemClass = 0;
+
+		// Every `EnumItem` handed out, by enum and member name id, so a member
+		// is one object and works as a `Map` key and with `===`.
+		std::unordered_map<uint64_t, JSValue> EnumItems;
 		JSClassID Vector3Class = 0;
 		JSClassID Color3Class = 0;
 		JSClassID CFrameClass = 0;
@@ -259,6 +285,8 @@ namespace engine::script {
 		JSClassID NumberRangeClass = 0;
 		JSClassID NumberSequenceClass = 0;
 		JSClassID ColorSequenceClass = 0;
+		JSClassID NumberKeypointClass = 0;
+		JSClassID ColorKeypointClass = 0;
 		JSClassID TweenInfoClass = 0;
 		JSClassID RayClass = 0;
 		JSClassID RandomClass = 0;
@@ -269,6 +297,13 @@ namespace engine::script {
 		JSClassID RaycastParamsClass = 0;
 		// `DateTime`, an `int64_t` of Unix milliseconds.
 		JSClassID DateTimeClass = 0;
+		// What `debug.traceback` returns, with the bytes the live ones hold. The
+		// runtime frees the last of them after this is gone, so the count is
+		// shared.
+		JSClassID TracebackClass = 0;
+		std::shared_ptr<size_t> TracebackBytes = std::make_shared<size_t>(0);
+		// `debug.addlabel`'s, by frame.
+		FrameLabels Labels{UINT32_MAX - 1};
 
 		// What `TweenService.Create` hands back. A class of its own rather than
 		// an instance object, for the reason `TAG_TWEEN` gives on the Luau side:
@@ -307,12 +342,19 @@ namespace engine::script {
 		// same name.
 		std::unordered_map<uint32_t, JSValue> Prototypes;
 
+		// Each finger's `InputObject` by `InputReport::Contact`, owned.
+		std::unordered_map<uint32_t, JSValue> TouchObjects;
+
 		// Kept so the prototypes can be freed with the context.
 		std::vector<JSValue> Owned;
 
 		// The world object, kept so `Parent` hands back the same value a script
 		// assigned rather than a second object that behaves alike.
 		JSValue Workspace = JS_UNDEFINED;
+
+		// The `SoundService` global and `game`, held for the same comparison.
+		JSValue SoundService = JS_UNDEFINED;
+		JSValue Game = JS_UNDEFINED;
 
 		// Who is listening to which bus topic.
 		//
@@ -351,6 +393,25 @@ namespace engine::script {
 			std::string Failure;
 		};
 		std::unordered_map<uint64_t, HostAwait> AwaitedHostCalls;
+
+		// The promise each open `RemoteFunction` question settles.
+		std::unordered_map<uint64_t, HostAwait> AwaitedAnswers;
+
+		// The `OnInvoke`, `OnServerInvoke` and `OnClientInvoke` in force.
+		InvokeCallbacks InvokeHandlers;
+
+		// One of those that has not settled, and who gets its answer: the promise
+		// an `Invoke` returned, or the far end of a question.
+		struct Invocation {
+			ecs::Entity Source = ecs::NULL_ENTITY;
+			HostAwait Caller;
+			std::optional<RemoteEventArrival> Question;
+		};
+		std::unordered_map<uint64_t, Invocation> Invocations;
+		uint64_t LastInvocation = 0;
+
+		// How many `BindableEvent.Fire` calls are running inside each other.
+		uint32_t BindableDepth = 0;
 		std::vector<HostResolution> HostResolutions;
 
 		EditableMeshJobs EditableMeshes;

@@ -36,7 +36,7 @@ build  := ".cache/build/" + preset
 # list has existed: 722 violations across 49 files the first time it was asked.
 # A list that is a subset of what it claims to cover is worse than a shorter
 # claim, because `format-check ok` reads as "the tree is formatted".
-mono_sources := "mono.engine mono.client mono.server mono.studio mono.unified_tests mono.cdn mono.launcher mono.network mono.discord mono.tools mono.build"
+mono_sources := "mono.engine mono.complexsims/suites mono.client mono.server mono.studio mono.unified_tests mono.cdn mono.launcher mono.network mono.discord mono.tools mono.build"
 
 # Finding it is two problems, not one.
 #
@@ -299,6 +299,12 @@ compiler-cache-check:
 linker-check:
     cmake -DMONO_TEST_ROOT="{{build}}" -P mono.build/tests/Linker.cmake
 
+# Build a small tree while other Ninja commands hammer it.
+[group('build-check')]
+[doc("Check that concurrent Ninja commands keep every object's recorded headers.")]
+ninja-lock-check:
+    bash mono.build/tests/NinjaLock.sh
+
 # Compile small, PCH and unity targets through the shared batching helper.
 [group('build-check')]
 [doc("Compile small, PCH and unity targets through the shared batching helper.")]
@@ -379,6 +385,23 @@ test-pr *args: (test "--gpu-tests" "--slow" "skip" args)
 [doc("Run only the `[slow]` cases, GPU included.")]
 test-slow *args: (test "--gpu-tests" "--slow" "only" args)
 
+# Physics and deform suites without the rest of the engine.
+#
+#   just sims-test                        # both, without [slow] cases
+#   just sims-test deform "[tear]"        # one suite, any Catch2 filter
+#   just sims-test physics "[slow]"
+#
+# The `sims` preset configures the simulation modules and what they link, with
+# the engine's own solvers, optimised and with asserts on. No renderer, script
+# VM or program is configured or built. The suites are in
+# `mono.complexsims/suites`, and `just test` runs the same files.
+[group('test')]
+[doc("Build only the simulation modules and run the physics and deform suites.")]
+sims-test suites="physics deform" filter="~[slow]":
+    cmake --preset sims > /dev/null
+    cmake --build --preset sims --target sims
+    for suite in {{suites}}; do ./.cache/build/sims/tests/test_$suite "{{filter}}" || exit 1; done
+
 # What the runner would run, and why, without running anything.
 [group('test')]
 [doc("Show selected test suites without running them.")]
@@ -398,6 +421,43 @@ render-check filter="[render][gpu]" backend="vulkan": (build "test_render")
     fi
     export MONO_RENDER_REVISION="$(git describe --always --dirty)"
     ./{{build}}/tests/test_render "{{filter}}"
+
+# The weather suite on aarch64, under qemu from an x86_64 machine, so the NEON
+# evaluation branch meets the same scalar parity cases the SSE2 one does. That
+# branch exists only in optimised builds, hence -O2. The compiler is zig from
+# its Python wheel, which needs no root and carries the aarch64 libc.
+[group('test')]
+[doc("Run the weather suite's NEON branch under qemu-aarch64.")]
+weather-neon *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    qemu=$(command -v qemu-aarch64 || command -v qemu-aarch64-static || true)
+    if [ -z "$qemu" ]; then
+        echo "weather-neon skipped: qemu-aarch64 is not installed (Arch: qemu-user, Debian and Ubuntu: qemu-user-static)."
+        exit 0
+    fi
+    if ! command -v uv > /dev/null; then
+        echo "weather-neon skipped: uv is not installed. It fetches the cross compiler."
+        exit 0
+    fi
+    zig_version=0.17.1
+    zig_root="$PWD/.cache/vendor/zig/$zig_version"
+    zig="$zig_root/ziglang/zig"
+    [ -x "$zig" ] || uv pip install --quiet --target "$zig_root" "ziglang==$zig_version"
+    neon_build=".cache/build/weather-neon"
+    cmake --preset server -B "$neon_build" --toolchain mono.build/Toolchain-zig-aarch64.cmake -DMONO_ZIG="$zig" \
+        -DCMAKE_BUILD_TYPE=RelWithDebInfo -DMONO_OPTIMISE=ON -DMONO_OPTIMISE_LEVEL=2 -DMONO_DEBUG_INFO=line-tables \
+        -DMONO_TRACY=OFF -DMONO_HEAP_PROFILE=OFF -DMONO_CCACHE=OFF
+    cmake --build "$neon_build" --target test_weather -j 6
+    "$qemu" "$neon_build/tests/test_weather" {{args}}
+
+# Weather on Apple hardware: generated MSL through the Metal compiler, the
+# weather suite on native NEON, and the GPU weather cases on the Metal device.
+# The same script runs in .github/workflows/weather-metal.yml.
+[group('test')]
+[doc("Run weather on a Mac's Metal device and arm64 CPU.")]
+weather-metal:
+    scripts/weather-metal-test.sh
 
 # Static checks and gates.
 
@@ -420,8 +480,8 @@ render-check filter="[render][gpu]" backend="vulkan": (build "test_render")
 # Every check except the [slow] cases. Run before a pull request; pre-push runs it.
 [group('check')]
 [doc("Run the pull-request gate: static checks and `test-pr`. The pre-push hook runs it.")]
-check-pr: format-check em-dash-check build-profile-check clean-build-check linker-check compiler-cache-check header-batching-check patched-imgui-check shader-cache-check client-only-configuration-check build test-pr test-architecture source-check docs-pages-check render-hooks-check shader-check check-one-node-graph bindings-check components-check typecheck typecheck-editor determinism replay-check client-smoke orphan-check
-    @echo "check-pr ok - format, em dashes, build profile, build cleanup, compiler cache, header batching, shader cache, client-only configuration, build, tests without [slow], architecture, source rules, shaders, bindings, typecheck, editor, determinism, replay, orphans"
+check-pr: format-check em-dash-check build-profile-check clean-build-check linker-check ninja-lock-check compiler-cache-check header-batching-check patched-imgui-check luau-bump-check shader-cache-check client-only-configuration-check build test-pr test-architecture source-check docs-pages-check hooks-check shader-check check-one-node-graph bindings-check components-check typecheck typecheck-editor determinism replay-check client-smoke orphan-check
+    @echo "check-pr ok - format, em dashes, build profile, build cleanup, compiler cache, header batching, Luau bump, shader cache, client-only configuration, build, tests without [slow], architecture, source rules, shaders, bindings, typecheck, editor, determinism, replay, orphans"
 
 # Every check there is: `check-pr`, then the [slow] cases it leaves out.
 # Run before a release or at the end of a milestone; it costs tens of minutes.
@@ -589,15 +649,15 @@ deps-check: build
     set -euo pipefail
     cd {{build}}
     missing=0
-    total=0
+    # Through the lock where there is one, so a build in progress is not read halfway.
+    ninja=./mono-ninja-locked
+    [ -x "$ninja" ] || ninja=ninja
+    recorded=$("$ninja" -t deps | sed -nE 's/^([^ ].*): #deps [1-9][0-9]*,.*/\1/p' | sort -u)
     while read -r object; do
-        total=$((total + 1))
-        recorded=$(ninja -t deps "$object" 2>/dev/null | head -1 | grep -oE '#deps [0-9]+' | grep -oE '[0-9]+' || true)
-        if [ "${recorded:-0}" = "0" ]; then
-            missing=$((missing + 1))
-            echo "no recorded headers: $object"
-        fi
-    done < <(find . -name '*.cpp.o' -path '*mono.*')
+        missing=$((missing + 1))
+        echo "no recorded headers: $object"
+    done < <(comm -23 <(find . -name '*.cpp.o' -path '*mono.*' -printf '%P\n' | sort -u) <(printf '%s\n' "$recorded"))
+    total=$(find . -name '*.cpp.o' -path '*mono.*' | wc -l)
     if [ "$missing" -gt 0 ]; then
         echo "deps-check FAILED - $missing of $total first-party object(s) track no headers."
         echo "A header change will not reach them, and the binary will mix struct layouts."
@@ -630,7 +690,9 @@ deps-check: build
 orphan-check: build
     #!/usr/bin/env bash
     set -euo pipefail
-    listing=$(ninja -C {{build}} -n -t cleandead 2>&1 || true)
+    ninja={{build}}/mono-ninja-locked
+    [ -x "$ninja" ] || ninja=ninja
+    listing=$("$ninja" -C {{build}} -n -t cleandead 2>&1 || true)
     # ninja says "N files." when asked and "Cleaning... N files." when doing, so
     # take the count off whichever it printed rather than anchoring on one.
     dead=$(printf '%s\n' "$listing" | grep -oE '[0-9]+ files' | tail -1 | grep -oE '[0-9]+' || true)
@@ -674,7 +736,9 @@ orphan-clean:
     total=0
     for dir in .cache/build/*/; do
         [ -f "$dir/build.ninja" ] || continue
-        removed=$(ninja -C "$dir" -t cleandead 2>&1 | grep -oE '[0-9]+ files' | tail -1 | grep -oE '[0-9]+' || true)
+        ninja="$dir/mono-ninja-locked"
+        [ -x "$ninja" ] || ninja=ninja
+        removed=$("$ninja" -C "$dir" -t cleandead 2>&1 | grep -oE '[0-9]+ files' | tail -1 | grep -oE '[0-9]+' || true)
         removed=${removed:-0}
         total=$((total + removed))
         printf '  %-12s %s file(s)\n' "$(basename "$dir")" "$removed"
@@ -751,7 +815,7 @@ shader-check: build
 check-one-node-graph:
     #!/usr/bin/env bash
     set -euo pipefail
-    roots="mono.build mono.cdn mono.client mono.discord mono.engine mono.launcher mono.network mono.server mono.studio mono.tools mono.unified_tests"
+    roots="mono.build mono.cdn mono.client mono.complexsims mono.discord mono.engine mono.launcher mono.network mono.server mono.studio mono.tools mono.unified_tests"
     found=$( { grep -rlE 'namespace[[:space:]]+(engine::)?ang[[:space:]]*\{' \
         --include='*.hpp' --include='*.cpp' $roots | grep -v '^mono\.engine/ang/' || true; \
         grep -rlE 'namespace[[:space:]]+(engine::)?nodegraph[[:space:]]*\{' \
@@ -1210,8 +1274,8 @@ luau-lsp:
         echo "  mono.vendor/luau          $ours" >&2
         echo "  mono.vendor/luau-lsp/luau $theirs" >&2
         echo "" >&2
-        echo "Pin them to one commit. .gitmodules says which and why; the ceiling" >&2
-        echo "is whatever luau-lsp compiles against. docs/DEFERRED.md D00019." >&2
+        echo "Pin them to one commit with 'just luau-bump'. luau-lsp decides which:" >&2
+        echo "the engine takes the revision it compiles against." >&2
         exit 1
     fi
 
@@ -1234,6 +1298,32 @@ luau-lsp:
     echo ""
     echo "luau-lsp built: $(pwd)/.cache/build/luau-lsp/luau-lsp"
     echo "Point your editor at it - see RUNNING.md, 'Autocomplete while you write one'."
+
+# Whether luau-lsp has moved its Luau since the pins were set. Changes nothing.
+[group('setup')]
+[doc("Compare the Luau pins with a luau-lsp release.")]
+luau-bump-status ref="latest":
+    @scripts/luau-bump.sh --check {{quote(ref)}}
+
+# Move the engine's Luau and luau-lsp's to one revision, then validate it.
+#
+# The language server and the two type-checks run before the rest of `check-pr`,
+# because a patch that no longer applies or an API that moved fails there first.
+# The pins stay staged when a check fails, so fix the cause and run the same
+# command again: the bump is then a no-op and only the checks repeat. Nothing is
+# committed. `scripts/luau-bump.sh` has the rules for choosing a revision.
+[group('setup')]
+[doc("Bump Luau and luau-lsp together, then run `check-pr`.")]
+luau-bump ref="latest": (_luau-pin ref) && typecheck-editor typecheck check-pr
+
+_luau-pin ref:
+    @scripts/luau-bump.sh {{quote(ref)}}
+
+# Check the bump against local repositories, with no network.
+[group('build-check')]
+[doc("Check that a Luau bump moves both pins or neither.")]
+luau-bump-check:
+    python3 scripts/tests/luau_bump_test.py
 
 # Every arrangement of a client and a server in one process.
 #
@@ -1624,17 +1714,29 @@ determinism entities="512" ticks="200": (build "server")
 # Stronger than the above: it proves the *replay* path reproduces the run rather
 # than merely that two live runs agree. A snapshot carries state and never code,
 # so the replaying process registers the same systems - which it does by being
-# the same program.
+# the same program. The file ends with a fingerprint of the final state, which is
+# the part the replayed simulation has to earn: the traffic is injected.
+#
+# A `--game` script runs its top level again on replay, so one is checked too.
 [group('integration')]
 [doc("Check server replay behavior.")]
 replay-check entities="256" ticks="120": (build "server")
-    @rm -f .cache/replay-source.rec .cache/replay-again.rec
-    ./{{build}}/server/server --entities {{entities}} --ticks {{ticks}} --unpaced --wall-clock 0 --record .cache/replay-source.rec > /dev/null
-    ./{{build}}/server/server --replay .cache/replay-source.rec --wall-clock 0 --record .cache/replay-again.rec > /dev/null
-    @test -f .cache/replay-again.rec         || (echo "FAIL: replaying with --record wrote nothing" && exit 1)
-    @cmp .cache/replay-source.rec .cache/replay-again.rec         || (echo "FAIL: the replay did not reproduce the run it replayed" && exit 1)
-    @echo "replay ok - {{ticks}} barriers reproduced, byte-identical"
-    @rm -f .cache/replay-source.rec .cache/replay-again.rec
+    #!/usr/bin/env bash
+    set -euo pipefail
+    source=.cache/replay-source.rec
+    again=.cache/replay-again.rec
+    check() {
+        rm -f "$source" "$again"
+        ./{{build}}/server/server "${@:2}" --unpaced --wall-clock 0 --record "$source" > /dev/null
+        ./{{build}}/server/server --replay "$source" --wall-clock 0 --record "$again" > /dev/null \
+            || { echo "FAIL: $1: the replay ended in another state than the run"; exit 1; }
+        test -f "$again" || { echo "FAIL: $1: replaying with --record wrote nothing"; exit 1; }
+        cmp "$source" "$again" || { echo "FAIL: $1: the replay did not reproduce the run it replayed"; exit 1; }
+        rm -f "$source" "$again"
+    }
+    check "default scene" --entities {{entities}} --ticks {{ticks}}
+    check "JointChainStress" --game {{build}}/assets/examples/scripts/JointChainStress.luau --ticks 30
+    echo "replay ok - {{ticks}} barriers of the default scene and 30 of JointChainStress, byte-identical"
 
 # Stress and soak.
 
@@ -1689,6 +1791,14 @@ stress-random-motion label="random-motion" clients="200" seconds="45" port="4530
 [doc("Run eight remote worlds, 200 moving clients and a signed CDN cohort. Use the release preset.")]
 integrated-stress seconds="45" port="45100": (build "server") (build "cdn") (build "loadtest")
     ./scripts/integrated-stress-test.sh ./{{build}} {{seconds}} {{port}}
+
+# Clients walking through the doorways between worlds, each world a server
+# process of its own: the four of WormholeHub, then the endless loop of
+# WormholeLoop four times round. Reports land in .cache/portal-crowd/.
+[group('stress')]
+[doc("Walk clients through the doors between four worlds, then four times round a loop of two.")]
+portal-crowd clients="64" crossings="6" seconds="300": (build "server") (build "loadtest")
+    ./scripts/portal-crowd-test.sh {{build}} {{clients}} {{crossings}} {{seconds}}
 
 # Loads the authored high-count point, spot, fog and environment course, then
 # proves its sixteen-volume GPU budget. The light collector's receiver-aware
@@ -1836,6 +1946,34 @@ procedural-fuzz runs="10000" compiler="clang++-21":
         "$fuzz_build/fuzz/$target" "$corpus" -runs={{runs}} -max_len=1048577 -timeout=10 -rss_limit_mb=1024 -artifact_prefix="$artifacts/"
     done
 
+# Coverage-guided decoding of hostile streaming cell bundles. The target also
+# seals each input behind a matching header, so a mutation reaches the fields.
+[group('fuzz')]
+[doc("Fuzz the streaming cell bundle parser with AddressSanitizer and UBSan.")]
+cell-fuzz runs="20000" compiler="clang++-21":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    fuzz_build=".cache/build/cell-fuzz"
+    cmake --preset cdn -B "$fuzz_build" -DCMAKE_CXX_COMPILER="{{compiler}}" -DCMAKE_C_COMPILER="${CC:-clang-21}" -DMONO_BUILD_TESTS=OFF -DMONO_TRACY=OFF -DMONO_HEAP_PROFILE=OFF -DMONO_FUZZ_CELL_BUNDLE=ON
+    cmake --build "$fuzz_build" --target fuzz_cell_bundle -j 4
+    mkdir -p "$fuzz_build/fuzz/corpus" "$fuzz_build/fuzz/artifacts"
+    "$fuzz_build/fuzz/fuzz_cell_bundle" --write-seeds "$fuzz_build/fuzz/corpus"
+    "$fuzz_build/fuzz/fuzz_cell_bundle" "$fuzz_build/fuzz/corpus" -runs={{runs}} -max_len=65536 -timeout=10 -rss_limit_mb=1024 -artifact_prefix="$fuzz_build/fuzz/artifacts/"
+
+# Coverage-guided decoding of hostile video files. Wrapping arithmetic is what
+# the module builds the vendored decoder with, so signed overflow is not a find.
+[group('fuzz')]
+[doc("Fuzz the MPEG-1 container walk and picture decoder with AddressSanitizer and UBSan.")]
+video-fuzz runs="20000" compiler="clang++-21":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    fuzz_build=".cache/build/video-fuzz"
+    cmake --preset cdn -B "$fuzz_build" -DCMAKE_CXX_COMPILER="{{compiler}}" -DCMAKE_C_COMPILER="${CC:-clang-21}" -DMONO_BUILD_TESTS=OFF -DMONO_TRACY=OFF -DMONO_HEAP_PROFILE=OFF -DMONO_FUZZ_VIDEO=ON
+    cmake --build "$fuzz_build" --target fuzz_video -j 4
+    mkdir -p "$fuzz_build/fuzz/corpus" "$fuzz_build/fuzz/artifacts"
+    "$fuzz_build/fuzz/fuzz_video" --write-seeds "$fuzz_build/fuzz/corpus"
+    "$fuzz_build/fuzz/fuzz_video" "$fuzz_build/fuzz/corpus" -runs={{runs}} -max_len=65536 -timeout=10 -rss_limit_mb=1024 -artifact_prefix="$fuzz_build/fuzz/artifacts/"
+
 # Documentation and schemas.
 
 # The API reference, from the comments already in the headers.
@@ -1910,20 +2048,29 @@ docs-pages-check:
           -DCHECK=YES \
           -P mono.tools/architecture/WriteModulePages.cmake
 
-# The render hook page, from docs/render-hooks.toml.
+# The engine hook page, from docs/hooks.toml.
 #
-# The toml says what each hook is and where it is registered, admitted, run and
-# collected. Limits come from DataFactoryHookBind.hpp. The page is output.
+# The toml lists every hook of every family: what it records and where it is
+# registered. The page is output.
 [group('docs')]
-[doc("Write `docs/engine/RENDER_HOOKS.md` from `docs/render-hooks.toml`.")]
-render-hooks:
-    python3 scripts/render-hooks-doc.py
+[doc("Write `docs/engine/HOOKS.md` from `docs/hooks.toml`.")]
+hooks:
+    python3 scripts/hooks-doc.py
 
-# The page against the toml, and the toml against the hooks registered in code.
+# The page against the toml, the toml against the hooks registered in code, and
+# the shipped presets against the test family.
 [group('docs')]
-[doc("Check the render hook page and registry.")]
-render-hooks-check:
-    python3 scripts/render-hooks-doc.py --check
+[doc("Check the hook registry, its page and the presets that ship without test hooks.")]
+hooks-check:
+    python3 scripts/tests/hooks_doc_test.py
+    python3 scripts/hooks-doc.py --check
+
+# Reads built programs, so build `release` first. The release workflow runs the
+# same check on every program it packages.
+[group('docs')]
+[doc("Fail when a built `release` program contains a test hook name.")]
+hooks-release-check preset="release":
+    python3 scripts/hooks-doc.py --absent-from $(find .cache/build/{{preset}}/ -maxdepth 2 -type f -perm -u+x \( -name client -o -name server -o -name studio -o -name cdn -o -name launcher \))
 
 # Dump the ECS schema as TOML.
 #
@@ -2012,6 +2159,27 @@ bench *args:
 [group('bench')]
 [doc("Run every benchmark.")]
 bench-all *args: (bench "--all" args)
+
+#   just sims-bench deform --suite engine.deform.bench.cloth-solvers --samples 5
+#
+# The `bench` preset's flags for the simulation modules alone, so a solver change
+# is timed without configuring the client or Studio.
+[group('bench-physics')]
+[doc("Build only the simulation modules and run a physics or deform benchmark.")]
+sims-bench suite *args:
+    cmake --preset sims-bench > /dev/null
+    cmake --build --preset sims-bench --target bench_{{suite}}
+    ./.cache/build/sims-bench/bench/bench_{{suite}} {{args}}
+
+#   just ab-bench --pairs 4 --a 'old/server --ticks 300 ...' --b 'new/server --ticks 300 ...'
+#
+# Two commands in interleaved pairs: wall time, user-mode instructions, cycles
+# and cache misses, and every frame-graph span of a capture written to `{out}`.
+[group('bench')]
+[doc("Compare two commands in interleaved pairs.")]
+[positional-arguments]
+ab-bench *args:
+    @python3 scripts/ab-bench.py "$@"
 
 # Make what was just measured the numbers everything is compared against.
 #
@@ -2116,6 +2284,44 @@ gpu-particle-field-bench samples="1":
     cmake --build --preset bench --target bench_render
     if ! MONO_GPU_PARTICLE_FIELD_REPORT=1 timeout --foreground --kill-after=10s 900s ./.cache/build/bench/bench/bench_render --suite engine.render.bench.gpu-particle-field --samples {{samples}}; then
         echo "gpu-particle-field-bench failed or exceeded its 900s device deadline" >&2
+        exit 1
+    fi
+
+# Device bodies: 100,000 piling up packed and in full floats, and a million
+# mostly asleep, each step timed on a headless device.
+[group('bench-render')]
+[doc("Measure GPU device bodies.")]
+gpu-body-field-bench samples="1":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_render
+    if ! SDL_VIDEO_DRIVER=offscreen timeout --foreground --kill-after=10s 600s ./.cache/build/bench/bench/bench_render --suite engine.render.bench.gpu-bodies --samples {{samples}}; then
+        echo "gpu-body-field-bench failed or exceeded its 600s device deadline" >&2
+        exit 1
+    fi
+
+# Sheets of cloth on the CPU solver against the same ones on a headless device.
+[group('bench-render')]
+[doc("Measure cloth solved on the GPU.")]
+device-cloth-bench samples="1":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_render
+    SDL_VIDEO_DRIVER=offscreen timeout --foreground --kill-after=10s 600s ./.cache/build/bench/bench/bench_render --suite engine.render.bench.device-cloth --samples {{samples}}
+
+# Trees over real geometry on the CPU, then 65,536-ray batches and the reference
+# path tracer on a headless device.
+[group('bench-render')]
+[doc("Measure geometry rays and the reference path tracer.")]
+ray-trace-bench samples="5":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_render
+    if ! SDL_VIDEO_DRIVER=offscreen timeout --foreground --kill-after=10s 180s ./.cache/build/bench/bench/bench_render --suite engine.render.bench.ray-trace --samples {{samples}}; then
+        echo "ray-trace-bench failed or exceeded its 180s device deadline" >&2
         exit 1
     fi
 
@@ -2273,6 +2479,14 @@ graph-pipeline-bench samples="101" build_preset="bench":
     ./.cache/build/{{build_preset}}/bench/bench_audio --suite engine.audio.bench.graphrouting --samples {{samples}}
     ./.cache/build/{{build_preset}}/bench/bench_graph --suite engine.graph.bench.enginegraph --samples {{samples}}
 
+# Resumable tasks: start and resume cost, and waiting work against blocked threads.
+[group('bench')]
+[doc("Resumable task start and resume cost, and waiting work against blocked threads.")]
+tasks-bench samples="9" build_preset="bench":
+    cmake --preset {{build_preset}} -DMONO_BUILD_BENCH=ON > /dev/null
+    cmake --build --preset {{build_preset}} --target bench_parallel
+    ./.cache/build/{{build_preset}}/bench/bench_parallel --suite engine.parallel.bench.tasks --samples {{samples}}
+
 # Node graph runner: hook overhead and the Parallel wave crossover.
 [group('bench')]
 [doc("Node graph runner hook overhead and Parallel wave crossover.")]
@@ -2325,6 +2539,14 @@ instance-packing-bench samples="5" build_preset="bench":
     cmake --preset {{build_preset}} > /dev/null
     cmake --build --preset {{build_preset}} --target bench_render
     ./.cache/build/{{build_preset}}/bench/bench_render --suite engine.render.bench.instances --samples {{samples}}
+
+# Owner-thread scene preparation spans for 100,000 and 10,000 rows that all move.
+[group('bench-render')]
+[doc("Measure ViewPreparation spans for 100,000 moving rows in one small headless view.")]
+scene-preparation-bench samples="1" build_preset="bench":
+    cmake --preset {{build_preset}} > /dev/null
+    cmake --build --preset {{build_preset}} --target bench_render
+    ./.cache/build/{{build_preset}}/bench/bench_render --suite engine.render.bench.scene-preparation --samples {{samples}} --warmup-samples 0
 
 # CPU capture planning for 320 visible mirrors with one terminal bounce.
 [group('bench-render')]
@@ -2387,6 +2609,15 @@ ordinary-particle-bench samples="1":
 bench-mesh-lod samples="5":
     cmake --build --preset bench --target bench_assets
     ./.cache/build/bench/bench/bench_assets --suite engine.assets.bench.mesh-decimate --samples {{samples}}
+
+# What giving 50,000 parts their Material costs a frame: still, after one factor
+# write, after one part is pointed at another, and resolved on demand.
+[group('bench')]
+[doc("Measure resolving shared Materials onto parts.")]
+material-resolve-bench samples="11":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_scene
+    ./.cache/build/bench/bench/bench_scene --suite engine.scene.bench.materials --samples {{samples}}
 
 # Headless whole-rig pose resolution. Profile/canonical diagnostics remain stdout.
 [group('bench-render')]
@@ -2547,6 +2778,14 @@ wormhole-gpu-bench build_preset="bench" width="3840" height="2160" frames="120" 
     nice -n 19 ionice -c3 cmake --build --preset {{build_preset}} --target bench_render -j {{jobs}}
     SDL_VIDEO_DRIVER=offscreen SDL_GPU_DRIVER=vulkan MONO_WORMHOLE_GPU_BENCH=1 MONO_WORMHOLE_GPU_BENCH_WIDTH={{width}} MONO_WORMHOLE_GPU_BENCH_HEIGHT={{height}} MONO_WORMHOLE_GPU_BENCH_FRAMES={{frames}} MONO_WORMHOLE_GPU_BENCH_FPS={{fps}} nice -n 19 ./.cache/build/{{build_preset}}/bench/bench_render --suite engine.render.bench.wormholes --samples 1 --warmup-samples 0
 
+# Recording-thread cost of the `render` hook family, off against on, frames paced to 60 fps.
+[group('bench-render')]
+[doc("Measure what the render hook family costs the recording thread, off and on.")]
+render-hook-bench build_preset="bench" jobs="4":
+    cmake --preset {{build_preset}} -DMONO_BUILD_BENCH=ON > /dev/null
+    nice -n 19 ionice -c3 cmake --build --preset {{build_preset}} --target bench_render -j {{jobs}}
+    SDL_VIDEO_DRIVER=offscreen SDL_GPU_DRIVER=vulkan MONO_RENDER_HOOK_BENCH=1 nice -n 19 ./.cache/build/{{build_preset}}/bench/bench_render --suite engine.render.bench.render-hooks --samples 1 --warmup-samples 0
+
 # Higher-frequency local-volume control; no claim that every noise sample misses.
 [group('bench-render')]
 [doc("Time the complex local-volume scene with `NoiseScale=4`, keeping 16 volumes, 64 view steps and 32 shadow steps.")]
@@ -2649,10 +2888,10 @@ weather-effects-bench samples="5" build_preset="bench":
 # Real sparse generation and integration at a configurable image size; opens a GPU device explicitly.
 [group('bench-weather')]
 [doc("Open a GPU device and measure sparse weather generation, reuse, integration and tracked memory.")]
-weather-gpu-bench samples="1" build_preset="bench" width="1920" height="1080" shadow_resolution="256" scene="simple" frames="512":
+weather-gpu-bench samples="1" build_preset="bench" width="1920" height="1080" shadow_resolution="256" scene="simple" frames="512" profile="cumulus":
     cmake --preset {{build_preset}} -DMONO_BUILD_BENCH=ON > /dev/null
     cmake --build --preset {{build_preset}} --target bench_render
-    MONO_WEATHER_GPU_BENCH=1 MONO_WEATHER_GPU_BENCH_WIDTH={{width}} MONO_WEATHER_GPU_BENCH_HEIGHT={{height}} MONO_WEATHER_GPU_BENCH_SHADOW_RESOLUTION={{shadow_resolution}} MONO_WEATHER_GPU_BENCH_SCENE={{scene}} MONO_WEATHER_GPU_BENCH_FRAMES={{frames}} ./.cache/build/{{build_preset}}/bench/bench_render --suite engine.render.bench.weather-gpu --samples {{samples}} --warmup-samples 0
+    MONO_WEATHER_GPU_BENCH=1 MONO_WEATHER_GPU_BENCH_WIDTH={{width}} MONO_WEATHER_GPU_BENCH_HEIGHT={{height}} MONO_WEATHER_GPU_BENCH_SHADOW_RESOLUTION={{shadow_resolution}} MONO_WEATHER_GPU_BENCH_SCENE={{scene}} MONO_WEATHER_GPU_BENCH_FRAMES={{frames}} MONO_WEATHER_GPU_BENCH_PROFILE={{profile}} ./.cache/build/{{build_preset}}/bench/bench_render --suite engine.render.bench.weather-gpu --samples {{samples}} --warmup-samples 0
 
 # Measure ground-height caller queries through the weather service.
 [group('bench-weather')]
@@ -2718,6 +2957,36 @@ persistent-manifold-bench samples="5":
     cmake --build --preset bench --target benchrunner bench_physics
     ./.cache/build/bench/tools/benchrunner --build .cache/build/bench --filter engine.physics.bench.narrowphase --all --samples {{samples}}
 
+# The catch net's rebound and where the ball's energy goes, for each group
+# Damping by WindDrag at 15 and 40 studs/s, XPBD and VBD, 60 and 30 ticks
+# (cloth-remake.md S10), then the rebound each Bounciness gives: the four
+# solver and rate runs side by side, the tables printed and kept beside the
+# build as `bounce-sweep.md`.
+[group('bench')]
+[doc("Sweep the catch net's rebound over Damping, WindDrag and Bounciness.")]
+cloth-bounce-sweep: (build "test_deform")
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out="{{build}}/bounce-sweep"
+    mkdir -p "$out"
+    pids=()
+    for run in "XPBD 60" "XPBD 30" "VBD 60" "VBD 30"; do
+        MONO_BOUNCE_SWEEP="$run" ./{{build}}/tests/test_deform "[bounce-sweep]" > "$out/${run// /-}.log" &
+        pids+=($!)
+    done
+    for pid in "${pids[@]}"; do wait "$pid"; done
+    columns="| speed | rebound | R | damping | air | place | ball | net | depth |"
+    rule="|---|---|---|---|---|---|---|---|---|---|---|---|---|"
+    {
+        echo "| solver | ticks | WindDrag | Damping $columns"
+        echo "$rule"
+        cat "$out"/*.log | grep '^| ' | sort -t'|' -k2,2r -k3,3nr -k6,6n -k4,4n -k5,5g
+        echo
+        echo "| solver | ticks | WindDrag | Bounciness $columns"
+        echo "$rule"
+        cat "$out"/*.log | grep '^|b ' | sed 's/^|b /| /' | sort -t'|' -k2,2r -k3,3nr -k6,6n -k5,5g
+    } | tee "{{build}}/bounce-sweep.md"
+
 # What a cloth step costs under XPBD and VBD (with and without offset self
 # contact, on the job system and serial) for 32 x 32 and 64 x 64 lattices at 4
 # substeps of 3 iterations, against cloth-contact.md's estimates.
@@ -2728,6 +2997,70 @@ cloth-solver-bench samples="5":
     cmake --build --preset bench --target bench_deform
     ./.cache/build/bench/bench/bench_deform --suite engine.deform.bench.cloth-solvers --samples {{samples}}
 
+# What every cloth and soft body solver step of ClothBench and Cloth is
+# given, every hundredth tick for twenty seconds, as files for the replay below.
+# Two builds that simulate alike write the same files, so `cmp` of two captures
+# checks whole demos to the bit: bodies' surfaces, layers and pushed parts too.
+[group('bench')]
+[doc("Write the solver steps of both cloth demos for `cloth-replay-bench`.")]
+cloth-capture directory=".cache/cloth-steps" ticks="600" every="100":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target server
+    for demo in ClothBench Cloth; do
+        rm -f "{{directory}}/$demo/"*.step
+        mkdir -p "{{directory}}/$demo"
+        ./.cache/build/bench/server/server --game "mono.engine/examples/assets/scripts/$demo.luau" --ticks {{ticks}} --unpaced --wall-clock 0 \
+            --test-cloth-step-capture "{{directory}}/$demo" --test-cloth-step-capture-every {{every}} > "{{directory}}/$demo.log"
+        echo "$demo: $(ls "{{directory}}/$demo" | wc -l) steps"
+    done
+
+# The steps `cloth-capture` wrote, run again: time, stretch, depth and a hash of
+# the answer for each cloth, then time and counts by solver phase. Equal hashes
+# before and after a change mean the same cloth to the bit.
+[group('bench')]
+[doc("Run captured cloth steps again, with their cost by phase and a hash of the answer.")]
+cloth-replay-bench demo="ClothBench" repeats="20" only="" solver="" directory=".cache/cloth-steps":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_deform
+    MONO_CLOTH_REPLAY="{{directory}}/{{demo}}" MONO_CLOTH_REPLAY_REPEATS={{repeats}} MONO_CLOTH_REPLAY_ONLY="{{only}}" MONO_CLOTH_REPLAY_SOLVER="{{solver}}" MONO_CLOTH_REPLAY_PHASES=1 ./.cache/build/bench/bench/bench_deform --suite engine.deform.bench.cloth-replay --samples 1 --warmup-samples 0
+
+# What resting streaming cells, storing them and bringing them back cost a
+# server, over a town of 1,024 cells.
+[group('bench')]
+[doc("Measure the streaming cell resting step.")]
+cell-simulation-bench samples="15":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_game
+    ./.cache/build/bench/bench/bench_game --suite engine.game.bench.cellsimulation --samples {{samples}}
+
+# A town of 100,000 and of 1,000,000 parts with 10,000 of them awake: the tick at
+# rest and disturbed, the queries, and the memory a part.
+[group('bench-physics')]
+[doc("Measure a million parts, nearly all still.")]
+million-parts-bench samples="1":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_physics
+    ./.cache/build/bench/bench/bench_physics --suite engine.physics.bench.million-parts --samples {{samples}} --warmup-samples 0
+
+#   just physics-stress-replay                          # every moment
+#   just physics-stress-replay churn 10                 # one moment, ten times
+#   just physics-stress-replay "" 5 100                 # 100 million work units a tick
+#   just physics-stress-replay "" 5 0 0 .cache/stress-moments cube   # the Cube demo
+#
+# Ticks of the `StressPhysics` demo's landing and slide, or with `scene=cube` the
+# `Cube` demo's landing and heap, from states kept in `directory`, with a hash of
+# the answer. The first run plays the scene to write them and prints how it is
+# doing; delete them to start from another build's scene. Equal hashes before and
+# after a change mean the same physics to the bit.
+[group('bench-physics')]
+[doc("Replay moments of the StressPhysics or Cube demo, with spans, worker occupancy and a hash.")]
+physics-stress-replay only="" repeats="5" work="0" workers="0" directory=".cache/stress-moments" scene="":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_physics
+    MONO_STRESS_REPLAY_SCENE="{{scene}}" MONO_STRESS_REPLAY="{{directory}}" MONO_STRESS_REPLAY_ONLY="{{only}}" MONO_STRESS_REPLAY_REPEATS={{repeats}} MONO_STRESS_REPLAY_WORK={{work}} MONO_STRESS_REPLAY_WORKERS={{workers}} ./.cache/build/bench/bench/bench_physics --suite engine.physics.bench.stress-replay --samples 1 --warmup-samples 0
+
 # Compare candidate counts and stage costs for the deterministic 4,000-body pile.
 [group('bench-physics')]
 [doc("Compare candidate counts and stage costs for the deterministic 4,000-body pile.")]
@@ -2735,6 +3068,23 @@ physics-pile-cell-bench samples="1":
     cmake --preset bench > /dev/null
     cmake --build --preset bench --target bench_physics
     ./.cache/build/bench/bench/bench_physics --suite engine.physics.bench.pile-cells --samples {{samples}}
+
+# What splitting a concave mesh into convex pieces costs at bake, for a box up
+# to a 98,304-triangle ring.
+[group('bench-physics')]
+[doc("Measure splitting concave meshes into convex pieces.")]
+convex-decomposition-bench samples="5":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_collision
+    ./.cache/build/bench/bench/bench_collision --suite engine.collision.bench.compoundhull --samples {{samples}}
+
+# A pile of rings and bowls as convex pieces, beside the same pile as single hulls.
+[group('bench-physics')]
+[doc("Compare a pile of concave props against the same pile of single hulls.")]
+physics-concave-pile-bench samples="30":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_physics
+    ./.cache/build/bench/bench/bench_physics --suite engine.physics.bench.concave-pile --samples {{samples}}
 
 # Whole-tick time plus settled quality (drift, overlap, leftover speed and
 # energy, scatter, sleepers) for the xyz, stacks, mass-ratio and impact scenes.
@@ -2745,6 +3095,40 @@ physics-rigid-quality only="" large="0" ticks="60" replay="240":
     cmake --preset bench > /dev/null
     cmake --build --preset bench --target bench_physics
     MONO_RIGID_QUALITY=1 MONO_RIGID_QUALITY_ONLY="{{only}}" MONO_RIGID_QUALITY_LARGE={{large}} MONO_RIGID_QUALITY_TICKS={{ticks}} MONO_RIGID_QUALITY_REPLAY={{replay}} ./.cache/build/bench/bench/bench_physics --suite engine.physics.bench.rigid-quality --samples 1 --warmup-samples 0
+
+# Rays, ball and box casts and overlaps asked one at a time and as one batch over
+# the same 8,000-body world. The batch rows fail when an answer differs.
+[group('bench-physics')]
+[doc("Compare batched world queries against single calls.")]
+batch-query-bench samples="20":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_physics
+    ./.cache/build/bench/bench/bench_physics --suite engine.physics.bench.batch-queries --samples {{samples}}
+
+# The same 4,000 awake boxes with each kind of contact report asked for, and with
+# each kind of contact rule. One thread, so a row is work and not machine load.
+[group('bench-physics')]
+[doc("Measure what contact reports and contact rules cost a tick.")]
+physics-contact-policy-bench samples="20":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_physics
+    ./.cache/build/bench/bench/bench_physics --suite engine.physics.bench.contact-policy --samples {{samples}}
+
+# Hostile destruction content, round after round, checked every tick.
+[group('bench-physics')]
+[doc("Shoot down rounds of walls with hostile limits and welds, and check every destruction limit holds.")]
+physics-destruction-soak:
+    cmake --preset release-tests > /dev/null
+    cmake --build --preset release-tests --target test_physics
+    ./.cache/build/release-tests/tests/test_physics '[destruction-soak]'
+
+# A breakable wall standing, struck once and coming down.
+[group('bench-physics')]
+[doc("Measure what breakable structures cost standing and breaking.")]
+physics-destruction-bench samples="20":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_physics
+    ./.cache/build/bench/bench/bench_physics --suite engine.physics.bench.destruction --samples {{samples}}
 
 # Separated closing pairs through speculative generation, with and without the
 # broad-phase sync and query. Output remains on the terminal.
@@ -2781,14 +3165,25 @@ editable-mesh-stream-bench samples="5":
     ./.cache/build/bench/tools/benchrunner --build .cache/build/bench --filter engine.scene.bench.editablemesh --all --samples {{samples}}
     ./.cache/build/bench/tools/benchrunner --build .cache/build/bench --filter engine.render.bench.meshes --all --samples {{samples}}
 
-# Rotational and dynamic-pair time-of-impact walks. Output remains on the
-# terminal and no benchmark file is made.
+# Rotational and dynamic-pair time-of-impact walks, and a volley at thin walls
+# under each collision mode. Output remains on the terminal and no benchmark
+# file is made.
 [group('bench-physics')]
 [doc("Measure continuous collision.")]
 continuous-collision-bench samples="5":
     cmake --preset bench > /dev/null
     cmake --build --preset bench --target benchrunner bench_physics
     ./.cache/build/bench/tools/benchrunner --build .cache/build/bench --filter engine.physics.bench.continuous --all --samples {{samples}}
+
+# Sixty-four cars driving on four floor materials and parked, and sixty-four
+# characters limp and standing. Output remains on the terminal and no benchmark
+# file is made.
+[group('bench-physics')]
+[doc("Measure vehicles and ragdolls.")]
+vehicle-ragdoll-bench samples="5":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target benchrunner bench_physics
+    ./.cache/build/bench/tools/benchrunner --build .cache/build/bench --filter engine.physics.bench.vehicles --all --samples {{samples}}
 
 [group('bench-physics')]
 [doc("Measure dynamic BVH work.")]
@@ -3066,6 +3461,67 @@ scheduler-timing-bench samples="5":
             ./.cache/build/bench/bench/bench_ecs --suite engine.ecs.bench.scheduler --samples {{samples}}
     done
 
+# What splitting a store's handles between the shards of one world costs it.
+[group('bench-engine')]
+[doc("What splitting a store's handles between the shards of one world costs it.")]
+handle-range-bench samples="31":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_ecs
+    ./.cache/build/bench/bench/bench_ecs --suite engine.ecs.bench.handleranges --samples {{samples}}
+
+# What a tick of a world split over 2, 4 and 8 host processes costs with nothing in it.
+[group('bench-engine')]
+[doc("What a tick of a world split over 2, 4 and 8 host processes costs with nothing in it.")]
+shard-tick-bench samples="31":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_server server
+    ./.cache/build/bench/bench/bench_server --suite server.bench.shardtick --samples {{samples}}
+
+# What 63 thousand, 250 thousand and a million instances in streaming cells cost a
+# server each tick while its players are in a few of them.
+[group('bench')]
+[doc("Measure streaming in sparse worlds of up to a million instances.")]
+sparse-world-bench samples="5":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_game bench_server
+    ./.cache/build/bench/bench/bench_game --suite engine.game.bench.sparseworld --samples {{samples}}
+    ./.cache/build/bench/bench/bench_server --suite server.bench.cellinterest --samples {{samples}}
+
+# Which cells a walking client is missing over a slow link that loses packets.
+[group('bench')]
+[doc("Measure streaming cells over a slow link with loss.")]
+cells-over-link-bench samples="1":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_replication
+    ./.cache/build/bench/bench/bench_replication --suite engine.replication.bench.cellsoverlink --samples {{samples}} --warmup-samples 0
+
+# What looking through streaming portals adds to one camera's wanted cells, with a
+# few mouths in view and thousands in the world.
+[group('bench')]
+[doc("Measure portal visibility for streaming.")]
+portal-interest-bench samples="31":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_scene
+    ./.cache/build/bench/bench/bench_scene --suite engine.scene.bench.portalinterest --samples {{samples}}
+
+# How long a viewer waits for the cells around it: from a store, from the disk
+# cache, and when they had not been let go yet.
+[group('bench')]
+[doc("Measure streaming cells from a cold and a warm cache.")]
+cell-cache-bench:
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_unified_tests
+    ./.cache/build/bench/bench/bench_unified_tests --suite unified.bench.cellcache --samples 1 --warmup-samples 0
+
+# How long a player teleported to another process waits for the ground there, with
+# its cells held and with them on the host's disk.
+[group('bench')]
+[doc("Measure travel between processes into a stored cell.")]
+cell-travel-bench:
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_server server
+    ./.cache/build/bench/bench/bench_server --suite server.bench.celltravel --samples 1 --warmup-samples 0
+
 # Compare synchronous descendant-removal fan-out at several hierarchy depths.
 [group('bench-engine')]
 [doc("Compare synchronous descendant-removal fan-out at several hierarchy depths.")]
@@ -3213,6 +3669,14 @@ replication-attributes-bench samples="5" build_preset="bench":
     cmake --build --preset {{build_preset}} --target bench_replication
     ./.cache/build/{{build_preset}}/bench/bench_replication --suite engine.replication.bench.attributes --samples {{samples}}
 
+# One publish against how many rows changed, at a fixed world size, with time per phase.
+[group('bench-network')]
+[doc("Measure publish cost against changed rows.")]
+changed-rows-bench samples="5":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_replication
+    ./.cache/build/bench/bench/bench_replication --suite engine.replication.bench.changed-rows --samples {{samples}}
+
 # Recovery-row re-offer work with acknowledgements withheld after the initial join.
 [group('bench-network')]
 [doc("Measure recovery-row re-offer work.")]
@@ -3228,6 +3692,14 @@ studio-replication-stress-bench samples="3" build_preset="bench":
     cmake --preset {{build_preset}} -DMONO_BUILD_BENCH=ON > /dev/null
     cmake --build --preset {{build_preset}} --target bench_studio
     ./.cache/build/{{build_preset}}/bench/bench_studio --suite studio.bench.replicationstress --samples {{samples}}
+
+# ClothBench through a Studio Play link, with the authority drawing its cloth and without.
+[group('bench-network')]
+[doc("Measure what a presenting Play authority's cloth costs the Studio link against a real server's.")]
+studio-cloth-play-bench samples="3" build_preset="bench":
+    cmake --preset {{build_preset}} -DMONO_BUILD_BENCH=ON > /dev/null
+    cmake --build --preset {{build_preset}} --target bench_studio
+    ./.cache/build/{{build_preset}}/bench/bench_studio --suite studio.bench.clothplay --samples {{samples}}
 
 # Interface benchmarks.
 
@@ -3329,17 +3801,3 @@ studio-playlink-bench samples="5" build_preset="bench" memory="0":
     cmake --preset {{build_preset}} -B .cache/build/{{build_preset}}-publication-{{memory}} -DMONO_BUILD_BENCH=ON -DMONO_HEAP_PROFILE="$heap" > /dev/null
     cmake --build .cache/build/{{build_preset}}-publication-{{memory}} --target bench_studio
     MONO_PUBLISH_BENCH_MEMORY={{memory}} ./.cache/build/{{build_preset}}-publication-{{memory}}/bench/bench_studio --suite studio.bench.playlink --samples {{samples}}
-
-[group('bench-studio')]
-[doc("Measure actual headless viewport adornment drawing with a complete uncached output oracle.")]
-viewport-adornments-bench trials="101" warmups="3" build_preset="bench" memory="0":
-    #!/usr/bin/env bash
-    set -euo pipefail
-    case "{{memory}}" in
-        0) caller_heap=OFF ;;
-        1) caller_heap=ON ;;
-        *) echo "memory must be 0 or 1" >&2; exit 2 ;;
-    esac
-    cmake --preset {{build_preset}} -DMONO_BUILD_BENCH=ON -DMONO_HEAP_PROFILE="$caller_heap" > /dev/null
-    cmake --build --preset {{build_preset}} --target bench_studio
-    MONO_VIEWPORT_ADORNMENTS_BENCH=1 MONO_VIEWPORT_ADORNMENTS_TRIALS={{trials}} MONO_VIEWPORT_ADORNMENTS_WARMUPS={{warmups}} MONO_VIEWPORT_ADORNMENTS_MEMORY={{memory}} timeout --foreground --kill-after=10s 1800s ./.cache/build/{{build_preset}}/bench/bench_studio --suite studio.bench.viewportqueries --benchmark 'Viewport adornments | actual drawing with full uncached output oracle' --samples 1 --warmup-samples 0

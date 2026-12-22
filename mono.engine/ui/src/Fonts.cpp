@@ -5,8 +5,6 @@
 #include <array>
 #include <cstring>
 #include <filesystem>
-#include <fstream>
-#include <iterator>
 #include <unordered_map>
 #include <vector>
 
@@ -164,30 +162,7 @@ namespace engine::ui {
 	}
 
 	const gui::FontPackage &GuiFontPackage() {
-		static const gui::FontPackage package = [] {
-			gui::FontPackage loaded;
-			const std::filesystem::path root = core::Paths::Assets() / "fonts";
-			constexpr std::array packageFaces{
-				std::pair{"Inter.ttf", gui::FontFace::Regular},
-				std::pair{"Roboto.ttf", gui::FontFace::Bold},
-				std::pair{"NotoSans.ttf", gui::FontFace::Italic},
-				std::pair{"JetBrainsMono.ttf", gui::FontFace::Code},
-			};
-			size_t total = 0;
-			for (const auto &[name, role] : packageFaces) {
-				std::ifstream file(root / name, std::ios::binary | std::ios::ate);
-				if (!file) continue;
-				const std::streamsize size = file.tellg();
-				if (size <= 0 || static_cast<size_t>(size) > gui::MAXIMUM_FONT_PACKAGE_BYTES ||
-					total + static_cast<size_t>(size) > gui::MAXIMUM_FONT_PACKAGE_TOTAL_BYTES)
-					continue;
-				std::vector<std::byte> bytes(static_cast<size_t>(size));
-				file.seekg(0);
-				if (!file.read(reinterpret_cast<char *>(bytes.data()), size)) continue;
-				if (loaded.Add(core::Name(std::string("fonts/") + name), role, bytes)) total += bytes.size();
-			}
-			return loaded;
-		}();
+		static const gui::FontPackage package = gui::BundledFontPackage();
 		return package;
 	}
 

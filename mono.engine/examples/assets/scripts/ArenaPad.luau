@@ -3,10 +3,7 @@
 --
 -- **The twin of `PlaygroundPad.luau`, and separate from `Arena.luau` for the
 -- same reason.** A scene that names a destination only works where that
--- destination exists, and `TeleportService` destroys the player in the world
--- they left before the router discovers there is nowhere to put them - so a
--- pad baked into a world is a character that vanishes wherever that world is
--- hosted alone. Geometry in one file, destination in another.
+-- destination exists. Geometry in one file, destination in another.
 --
 -- The distance check and the server guard are `PlaygroundPad.luau`'s; that file
 -- carries the argument for both.
@@ -51,6 +48,17 @@ if not RunService:IsServer() then
 	return
 end
 
+-- Who this pad has sent. The player stays in this world until the destination
+-- has them, so without this the next heartbeat would send them twice.
+local leaving: { [Instance]: boolean } = {}
+TeleportService.TeleportInitFailed:Connect(function(player, _result, message)
+	warn(player.Name .. " could not be teleported: " .. message)
+	leaving[player] = nil
+end)
+Players.PlayerRemoving:Connect(function(player)
+	leaving[player] = nil
+end)
+
 RunService.Heartbeat:Connect(function()
 	for _, player in Players:GetPlayers() do
 		local character = workspace:FindFirstChild(player.Name)
@@ -62,9 +70,8 @@ RunService.Heartbeat:Connect(function()
 			local root = character:FindFirstChild("HumanoidRootPart") :: BasePart?
 			if root then
 				local gap = root.Position - pad.Position
-				if gap.Magnitude < REACH then
-					-- The player is removed from this world by the call, so the
-					-- next heartbeat does not find them and send them twice.
+				if gap.Magnitude < REACH and not leaving[player] then
+					leaving[player] = true
 					TeleportService:Teleport(DESTINATION, player, { From = "Arena" })
 				end
 			end

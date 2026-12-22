@@ -279,13 +279,15 @@ namespace engine::script {
 		bool LeftJumping = false;
 		bool EnteredFreefall = false;
 		bool LeftFreefall = false;
+		bool EnteredPlatformStand = false;
+		bool LeftPlatformStand = false;
 		bool Running = false;
 		float RunningSpeed = 0.0f;
 	};
 
 	// The signals `event` fires: `Died` entering `Dead`, `Jumping` and
-	// `FreeFalling` with true entering and false leaving their state, and
-	// `Running` with the speed entering `Running` or with zero entering `Idle`
+	// `FreeFalling` and `PlatformStanding` with true entering and false leaving
+	// their state, and `Running` with the speed entering `Running` or with zero entering `Idle`
 	// from it.
 	CharacterStateSignals CharacterStateSignalsOf(const scene::CharacterStateEvent &event);
 
@@ -297,10 +299,15 @@ namespace engine::script {
 		core::Vector3 Angular;
 		scene::Humanoid Humanoid;
 		scene::CharacterState State;
+		// Whether the authority has this platform standing body asleep: it lies
+		// where it is until something changes.
+		bool Resting = false;
 	};
 
 	// Advances `character` by one input with the bound `Step`, `Predicting`
-	// set, against this world's colliders. Nothing in the store is written.
+	// set, against this world's colliders. Nothing in the store is written. A
+	// platform standing copy falls and tumbles instead (`physics::StepPlatformBody`),
+	// let go and stood up on the input that asks for it.
 	//
 	// @param store     The replica.
 	// @param root      The character's root, never its own obstacle. A root with

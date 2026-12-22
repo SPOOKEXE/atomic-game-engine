@@ -1,0 +1,85 @@
+#version 450
+
+// Moves the bodies, puts the still ones to sleep, wakes what they pushed and
+// writes their state back.
+#extension GL_GOOGLE_include_directive : require
+#include "body-common.glsl"
+#include "body-active.glsl"
+#include "body-contact.glsl"
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 0, std430) readonly buffer Bodies { ActiveBody rows[]; } bodies;
+layout(set = 0, binding = 1, std430) readonly buffer Contacts { BodyContact rows[]; } contacts;
+layout(set = 0, binding = 2, std430) readonly buffer Impulses { BodyImpulse rows[]; } impulses;
+layout(set = 0, binding = 3, std430) readonly buffer Adjacency { uint words[]; } adjacency;
+layout(set = 0, binding = 4, std430) readonly buffer Motions { BodyMotion rows[]; } motions;
+layout(set = 1, binding = 0, std430) buffer States { uint words[]; } states;
+layout(set = 1, binding = 1, std430) buffer Wakes { uint words[]; } wakes;
+layout(set = 1, binding = 2, std430) buffer Counters { uint words[]; } counters;
+#define BODY_STATE_WORDS states.words
+#define BODY_STATE_WRITES
+#include "body-state.glsl"
+
+// Slower than this all over its surface, a body is at rest.
+const float STILL = 0.05;
+// Speed at a contact that wakes the body asleep on the other side.
+const float WAKING = 0.1;
+// Steps a neighbour must have been still for before a body may sleep on it.
+const uint NEIGHBOUR_STILL = 15u;
+
+void main() {
+	uint index = gl_GlobalInvocationID.x;
+	if (index >= counters.words[COUNT_ACTIVE]) return;
+	ActiveBody b = bodies.rows[index];
+	uint slot = b.Info.x;
+	BodyState s = LoadBody(slot);
+	float dt = body.Half.w;
+	s.Linear = b.Linear.xyz;
+	s.Angular = b.Angular.xyz;
+	s.Position = b.Position.xyz + motions.rows[index].Linear.xyz * dt;
+	s.Rotation = Integrate(b.Rotation, motions.rows[index].Angular.xyz * dt);
+	bool dying = (b.Info.w & ACTIVE_DYING) != 0u;
+
+	bool still = max(length(s.Linear), length(s.Angular) * b.Spin.w) < STILL;
+	bool held = false, restless = false;
+	uint end = adjacency.words[index];
+	for (uint at = index == 0u ? 0u : adjacency.words[index - 1u]; at < end; at++) {
+		uint row = adjacency.words[body.Limits.y + 1u + at];
+		uvec4 info = contacts.rows[row].Info;
+		float load = dot(impulses.rows[row].Normal, vec4(1.0));
+		if (load <= 0.0) continue;
+		held = true;
+		uint other = info.x == index ? info.y : info.x;
+		if (other != BODY_NONE) {
+			if ((bodies.rows[other].Info.w & ACTIVE_DYING) != 0u) still = false;
+			if (bodies.rows[other].Info.z < NEIGHBOUR_STILL) restless = true;
+		} else if ((info.w & CONTACT_WORLD) == 0u) {
+			float speed = 0.0;
+			for (uint p = 0u; p < (info.w & 7u); p++)
+				speed = max(speed, length(s.Linear + cross(s.Angular, contacts.rows[row].Points[p].xyz)));
+			if (dying || speed > WAKING) wakes.words[info.z] = 1u;
+		}
+	}
+	s.Timer = still ? min(b.Info.z + 1u, TIMER_MOST) : 0u;
+	bool weightless = dot(body.Gravity.xyz, body.Gravity.xyz) == 0.0;
+	s.Asleep = (body.Step.w & BODY_CAN_SLEEP) != 0u && s.Timer >= TIMER_SLEEP && !restless && (held || weightless);
+	if (s.Asleep) {
+		s.Linear = vec3(0.0);
+		s.Angular = vec3(0.0);
+	}
+
+	vec4 all = vec4(s.Position + s.Linear + s.Angular, dot(s.Rotation, s.Rotation));
+	bool broken = any(isnan(all)) || any(isinf(all));
+	if (broken) {
+		s.Position = b.Position.xyz;
+		s.Rotation = b.Rotation;
+		s.Linear = s.Angular = vec3(0.0);
+	}
+	bool outside = any(greaterThan(abs(s.Position), body.Half.xyz));
+	if (outside && (body.Step.w & BODY_SOLID_BOUNDS) != 0u) {
+		s.Position = clamp(s.Position, -body.Half.xyz, body.Half.xyz);
+		outside = false;
+	}
+	if (outside || broken) atomicAdd(counters.words[TOTAL_LEFT], 1u);
+	s.Alive = !dying && !outside && !broken;
+	StoreBody(slot, s);
+}

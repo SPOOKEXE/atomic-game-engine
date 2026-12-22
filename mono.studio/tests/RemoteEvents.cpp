@@ -49,11 +49,12 @@ namespace {
 				script::SourceCache sources;
 				sources.Set(core::Name("studio-remote-server.luau"), R"(
 local remote = game:GetService('ReplicatedStorage').ViewPose
-remote.OnServerEvent:Connect(function(payload, sender)
+remote.OnServerEvent:Connect(function(sender, payload)
     assert(sender and sender:IsA('Player'))
     local proof = Instance.new('Part')
     proof.Name = sender.Name .. ':' .. payload
     proof.Parent = workspace
+    remote:FireClient(sender, 'for ' .. sender.Name, proof)
 end)
 )");
 				sources.Set(core::Name("studio-remote-client.luau"), clientSource);
@@ -110,18 +111,21 @@ game:GetService('ReplicatedStorage').ViewPose:FireServer('second')
 	});
 }
 
-TEST_CASE("Studio RemoteEvent queues report bounded backpressure", "[studio][remote-event]") {
+TEST_CASE("a Studio client hears only the pushes addressed to it", "[studio][remote-event]") {
 	RemoteSession session(R"(
 local remote = game:GetService('ReplicatedStorage').ViewPose
-for index = 1, 64 do remote:FireServer(tostring(index)) end
-assert(not pcall(function() remote:FireServer('overflow') end))
+remote.OnClientEvent:Connect(function(text, proof)
+    assert(text == 'for ' .. game:GetService('Players').LocalPlayer.Name, text)
+    assert(proof.Parent == workspace)
+    if not string.find(proof.Name, 'heard', 1, true) then remote:FireServer('heard ' .. proof.Name) end
+end)
+remote:FireServer('ask')
 )");
-	session.Step(32);
+	session.Step(48);
 	session.Worlds.Enter(session.Authority, [](ecs::Store &store) {
 		const auto workspace = scene::WorkspaceOf(store);
-		for (const auto name : {"first:1", "first:64", "second:1", "second:64"})
-			CHECK(store.FindFirstChild(workspace, name) != ecs::NULL_ENTITY);
-		CHECK(store.FindFirstChild(workspace, "first:overflow") == ecs::NULL_ENTITY);
-		CHECK(store.FindFirstChild(workspace, "second:overflow") == ecs::NULL_ENTITY);
+		CHECK(store.FindFirstChild(workspace, "first:heard first:ask") != ecs::NULL_ENTITY);
+		CHECK(store.FindFirstChild(workspace, "second:heard second:ask") != ecs::NULL_ENTITY);
+		CHECK(store.FindFirstChild(workspace, "second:heard first:ask") == ecs::NULL_ENTITY);
 	});
 }

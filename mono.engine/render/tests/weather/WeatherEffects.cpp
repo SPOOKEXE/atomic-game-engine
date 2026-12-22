@@ -78,6 +78,14 @@ TEST_CASE("weather emits generic particles and preserves them across quiet maint
 	REQUIRE(frame.Precipitation);
 	CHECK(frame.Precipitation->Source == provider);
 	CHECK(scene::ValidGpuParticleField(frame.Precipitation->Field));
+	// The packet says what may fall; the device decides what does, so an authored rate is enough.
+	const auto &falls = frame.Precipitation->Precipitation;
+	CHECK(falls.BoundMillimetresPerHour == 8);
+	CHECK(falls.Scale == 1);
+	CHECK(falls.SizedStones);
+	CHECK_FALSE(falls.AuthoredSamples);
+	const auto &wind = view.Lighting.EnvironmentState.Weather.WindMetresPerSecond;
+	CHECK(falls.PathWindMetresPerSecond == core::Vector3{wind.X, 0, wind.Z});
 	const auto *samples = frame.Precipitation->Field.SpawnSamples.data();
 	const auto revision = frame.Precipitation->DefinitionRevision;
 	view.Lighting.EnvironmentState.Clock.Tick = 1;
@@ -101,7 +109,7 @@ TEST_CASE("an authored particle field gives a weather's precipitation its look",
 	auto field = *store.Get<scene::GpuParticleField>(look);
 	field.Styles[0] = {{1.0f, 0.2f, 0.2f}, 1.0f, 0.5f, {}};
 	store.Set(look, field);
-	store.Set(look, scene::GpuParticleSource{provider, 1.0f});
+	store.Set(look, scene::GpuParticleSource{provider, 0.5f});
 	auto view = ViewOf(store, provider);
 	render::WeatherEffectsFrame frame;
 	effects::RibbonBuffer ribbons;
@@ -110,6 +118,9 @@ TEST_CASE("an authored particle field gives a weather's precipitation its look",
 	REQUIRE(frame.Precipitation);
 	CHECK(frame.Precipitation->Field.Styles[0].Colour == core::Color3{1.0f, 0.2f, 0.2f});
 	CHECK(frame.Precipitation->Field.Styles[0].Size == Approx(0.5f));
+	CHECK(frame.Precipitation->Precipitation.BoundMillimetresPerHour == 4);
+	CHECK(frame.Precipitation->Precipitation.Scale == 0.5f);
+	CHECK_FALSE(frame.Precipitation->Precipitation.SizedStones);
 
 	// Authored bounds and following reach the weather-driven field.
 	field.HalfExtent = {16, 24, 16};
@@ -120,6 +131,13 @@ TEST_CASE("an authored particle field gives a weather's precipitation its look",
 	REQUIRE(frame.Precipitation);
 	CHECK(frame.Precipitation->Field.HalfExtent == core::Vector3{16, 24, 16});
 	CHECK(frame.Precipitation->Field.VelocityResponse == Approx(1.5f));
+	CHECK_FALSE(frame.Precipitation->Precipitation.AuthoredSamples);
+	field.SpawnSamples = {{{1, 2, 3}, 4, {0, -5, 0}, 0}};
+	store.Set(look, field);
+	view.Lighting.EnvironmentState.Clock.Tick = 75;
+	render::CollectWeatherEffects(store, view, frame, ribbons, lights);
+	REQUIRE(frame.Precipitation);
+	CHECK(frame.Precipitation->Precipitation.AuthoredSamples);
 
 	// Disabling the authored field stops that weather's precipitation.
 	field.Enabled = false;
@@ -239,4 +257,117 @@ TEST_CASE("ground fog follows elevated terrain and composes once above the mediu
 	CHECK(frame.Lighting.EnvironmentState.Air.Haze == view.Lighting.EnvironmentState.Air.Haze);
 	render::CollectWeatherEffects(store, view, frame, ribbons, lights);
 	CHECK(frame.Lighting.VolumeCount == 2);
+}
+
+TEST_CASE("cloud overhead dims the sky ambient a camera draws with and nothing else", "[weather]") {
+	ecs::Store store("weather.shade");
+	const auto provider = Provider(store);
+	auto controls = *store.Get<scene::WeatherCompute>(provider);
+	auto clock = *store.Get<scene::WeatherClock>(provider);
+	controls.PrecipitationRate = 0;
+	controls.Domain = scene::WeatherDomain::Horizon;
+	controls.VapourMixingRatio = controls.VapourScale;
+	render::WeatherEffectsFrame frame;
+	effects::RibbonBuffer ribbons;
+	std::vector<render::SceneLight> lights;
+	core::Vector3 eye{0, 2, 0};
+	bool drawn = true;
+	float cover = 1, height = scene::CloudCompute{}.Height;
+	// Accepts `controls` as a new definition and draws one frame of it.
+	const auto collect = [&] {
+		clock.DefinitionRevision = ++controls.DefinitionRevision;
+		store.Set(provider, controls);
+		store.Set(
+			provider, scene::WeatherAcceptedDefinition{controls, weather::WeatherLayerName(store, provider)}
+		);
+		store.Set(provider, clock);
+		auto view = ViewOf(store, provider);
+		view.CameraFrame.Position = eye;
+		view.Lighting.OutdoorAmbient = {0.4f, 0.5f, 0.6f};
+		auto &environment = view.Lighting.EnvironmentState;
+		environment.HasClouds = true;
+		environment.CloudLayer.Enabled = drawn;
+		environment.CloudLayer.Cover = cover;
+		environment.CloudLayer.Density = 1;
+		environment.CloudVolume.Height = height;
+		render::CollectWeatherEffects(store, view, frame, ribbons, lights);
+		return view;
+	};
+	// Share of the authored sky light that reaches the drawn view.
+	const auto share = [&] {
+		const auto view = collect();
+		const auto &shown = frame.HasLighting ? frame.Lighting : view.Lighting;
+		CHECK(shown.Ambient == view.Lighting.Ambient);
+		CHECK(shown.Direct == view.Lighting.Direct);
+		const float red = shown.OutdoorAmbient.R / view.Lighting.OutdoorAmbient.R;
+		CHECK(shown.OutdoorAmbient.B / view.Lighting.OutdoorAmbient.B == Approx(red));
+		const auto &above = shown.EnvironmentState.SkyAmbientAboveCloud;
+		CHECK(above.has_value() == (red < 1));
+		if (above) CHECK(*above == view.Lighting.OutdoorAmbient);
+		return red;
+	};
+
+	controls.Coverage = 1;
+	const float overcast = share();
+	CHECK(overcast >= weather::MINIMUM_SKY_LIGHT);
+	CHECK(overcast < 0.6f);
+	cover = 0.25f;
+	CHECK(share() > overcast);
+	cover = 1;
+	// The rain path composes its own lighting and dims it alike.
+	controls.AtmosphereHazeStrength = 0.5f;
+	CHECK(share() == Approx(overcast));
+	REQUIRE(frame.Sample);
+	controls.AtmosphereHazeStrength = 0;
+
+	// Nothing overhead leaves the packet empty: dimming off, clear sky, layer not
+	// drawn, layer disabled, or a camera above the deck as it is drawn.
+	const auto untouched = [&] {
+		CHECK(share() == 1.0f);
+		CHECK_FALSE(frame.HasLighting);
+	};
+	controls.AmbientDimming = 0;
+	untouched();
+	controls.AmbientDimming = 1;
+	controls.Coverage = 0;
+	untouched();
+	controls.Coverage = 1;
+	drawn = false;
+	untouched();
+	drawn = true;
+	controls.Enabled = false;
+	untouched();
+	controls.Enabled = true;
+	eye.Y = controls.BaseHeightMetres + controls.ThicknessMetres + controls.CellSizeMetres;
+	untouched();
+	height *= 4;
+	CHECK(share() == Approx(overcast));
+	height /= 4;
+
+	// With world time passing, clearing weather lightens the view over seconds.
+	eye.Y = 2;
+	REQUIRE(share() == Approx(overcast));
+	controls.Coverage = 0;
+	float previous = overcast;
+	uint32_t ticks = 0;
+	for (; ticks < 1200 && frame.HasLighting; ++ticks) {
+		store.AdvanceTick(1.0f / 60.0f);
+		const float now = share();
+		CHECK(now >= previous);
+		CHECK(now - previous < 0.02f);
+		previous = now;
+	}
+	CHECK(previous == 1.0f);
+	CHECK(ticks > 60);
+
+	// A camera cut shows the weather where it lands.
+	controls.Coverage = 1;
+	store.AdvanceTick(1.0f / 60.0f);
+	CHECK(share() > 0.95f);
+	eye.Y += 5000;
+	store.AdvanceTick(1.0f / 60.0f);
+	untouched();
+	eye.Y = 2;
+	store.AdvanceTick(1.0f / 60.0f);
+	CHECK(share() == Approx(overcast));
 }

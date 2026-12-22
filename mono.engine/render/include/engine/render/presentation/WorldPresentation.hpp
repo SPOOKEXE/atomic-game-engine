@@ -18,9 +18,10 @@
 #include <engine/render/capture/DataCapture.hpp>
 #include <engine/render/presentation/PresentationDamage.hpp>
 #include <engine/scene/DrawInstance.hpp>
-#include <engine/scene/SurfaceAppearance.hpp>
-#include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
+#include <engine/scene/meshes/Skinning.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -221,6 +222,11 @@ namespace engine::render {
 		// Number of blocks the world has allocated.
 		uint32_t BlockCount = 0;
 
+		// The world's origin the blocks are relative to.
+		//
+		// arch-waiver ecs-copy: a frame's value for the renderer, which reads no store.
+		world::WorldOrigin Origin;
+
 		// Monotonically identifies the collected presentation state.
 		uint64_t Revision = 0;
 
@@ -386,7 +392,8 @@ namespace engine::render {
 
 	// Copies surface views in entity order. An explicit viewer derives mirror
 	// frames through scene::ReflectCamera without changing the active camera.
-	// A surface camera marked scene::OutsideWorld is skipped.
+	// A surface camera marked scene::OutsideWorld, or parented to no part, is
+	// skipped.
 	size_t CollectSurfaceViews(
 		ecs::Store &store,
 		std::vector<SurfaceView> &views,

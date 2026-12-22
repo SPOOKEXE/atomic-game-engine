@@ -1,5 +1,6 @@
 #include "RootScope.hpp"
 
+#include "StaticColliders.hpp"
 #include "WorkBudgetInternal.hpp"
 #include "WorldResource.hpp"
 
@@ -102,6 +103,8 @@ namespace engine::physics {
 				for (const auto &[root, state] : worlds->Roots)
 					ENGINE_INFO("physics root {} detached; its physics world is dropped", root);
 				worlds->Roots.clear();
+				worlds->Changed = {};
+				ForgetRootStatics(store);
 			}
 			return nullptr;
 		}

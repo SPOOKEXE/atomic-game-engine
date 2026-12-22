@@ -1,11 +1,11 @@
 // Editor undo over ang edit records: undo applies a record's inverse, redo the
 // record that inverse produced, and a field edit can fold into one step.
 
+#include "GraphHistory.hpp"
+
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
-
-#include <studio/GraphHistory.hpp>
 
 TEST_SUITE_ID("studio.graphhistory")
 TEST_DEPENDS("engine.ang.graph")

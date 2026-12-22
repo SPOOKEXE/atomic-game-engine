@@ -178,11 +178,11 @@ TEST_CASE(
 TEST_CASE("the default PBR frame's kinds and material ports are registered", "[graph][catalogue]") {
 	Kinds();
 	for (const char *name :
-		 {"world",			"shadow",	  "camera",			 "last-frame",	   "entities",
-		  "cull-frustum",	"order-draw", "mesh-residency",	 "delta-upload",   "select-lod",
-		  "mirror-capture", "gbuffer",	  "depth-linearise", "ssao",		   "deferred-lighting",
-		  "shader-lenses",	"bloom",	  "tonemap",		 "mirror-overlay", "transparent",
-		  "present",		"overlay",	  "interface",		 "output-image"}) {
+		 {"world",			 "shadow",	   "camera",		  "last-frame",		"entities",
+		  "cull-frustum",	 "order-draw", "mesh-residency",  "delta-upload",	"select-lod",
+		  "surface-capture", "gbuffer",	   "depth-linearise", "ssao",			"deferred-lighting",
+		  "shader-lenses",	 "bloom",	   "tonemap",		  "mirror-overlay", "transparent",
+		  "adornments",		 "present",	   "overlay",		  "interface",		"output-image"}) {
 		INFO("kind: " << name);
 		CHECK(NodeCatalogue::Find(Name(name)) != nullptr);
 	}
@@ -241,6 +241,17 @@ TEST_CASE(
 		CHECK(NodeCatalogue::Find(Name(name))->Needs.StorageTextures);
 	}
 
+	// The reference tracer needs no shader of the author's and may look at any sky.
+	const NodeKindSpec *reference = NodeCatalogue::Find(Name("reference-trace"));
+	REQUIRE(reference != nullptr);
+	CHECK(reference->Queue == engine::graph::ExecutionQueue::Compute);
+	CHECK(reference->BuiltInBackend);
+	CHECK(reference->Repeatable);
+	CHECK(reference->Needs.StorageTextures);
+	CHECK(reference->DefaultShader.empty());
+	REQUIRE(reference->Inputs.size() == 2);
+	CHECK_FALSE(reference->Inputs.back().Required);
+
 	const NodeKindSpec *raytrace = NodeCatalogue::Find(Name("raytrace"));
 	REQUIRE(raytrace != nullptr);
 	const auto input = [raytrace](std::string_view name) -> const PortSpec * {
@@ -277,7 +288,6 @@ TEST_CASE("a kind's slot count matches what the default frame binds", "[graph][c
 	ports("mesh-residency", 0, 1);
 	ports("delta-upload", 2, 1);
 	ports("select-lod", 2, 1);
-	ports("mirror-capture", 5, 1);
 	ports("surface-capture", 4, 1);
 	ports("gbuffer", 3, 8);
 	ports("depth-peel", 3, 3);
@@ -287,6 +297,7 @@ TEST_CASE("a kind's slot count matches what the default frame binds", "[graph][c
 	ports("deferred-lighting", 8, 1);
 	ports("bloom", 1, 1);
 	ports("tonemap", 2, 1);
+	ports("adornments", 2, 1);
 	ports("mirror-overlay", 5, 1);
 	ports("transparent", 4, 1);
 	ports("present", 1, 1);
@@ -392,7 +403,7 @@ TEST_CASE(
 
 	const NodeKindSpec *transform = NodeCatalogue::Find(Name("transform-crop"));
 	REQUIRE(transform != nullptr);
-	CHECK(transform->Params.size() == 10);
+	CHECK(transform->Params.size() == 11);
 	const NodeKindSpec *blur = NodeCatalogue::Find(Name("blur"));
 	REQUIRE(blur != nullptr);
 	CHECK(blur->Inputs.size() == 1);

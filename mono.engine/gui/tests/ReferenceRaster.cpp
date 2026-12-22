@@ -1,6 +1,7 @@
 #include <engine/core/Name.hpp>
 #include <engine/core/Paths.hpp>
 #include <engine/gui/ReferenceRaster.hpp>
+#include <engine/gui/ShapeGeometry.hpp>
 #include <engine/gui/ShapedText.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -207,7 +208,7 @@ TEST_CASE("the reference raster pins a headless visual contract", "[gui][referen
 	// This hash is the compact golden image. Every source pixel stays observable
 	// through the samples above, while a reviewer gets one stable line to update
 	// when accepting an intentional whole-image change.
-	CHECK(ReferenceImageHash(image) == UINT64_C(5615975440760828042));
+	CHECK(ReferenceImageHash(image) == UINT64_C(9095037545483083626));
 }
 
 TEST_CASE("the reference comparator enforces a strict changed-area budget", "[gui][reference_image]") {
@@ -274,7 +275,7 @@ TEST_CASE(
 		}
 	}
 	CHECK(outsideClip == 0);
-	CHECK(ReferenceImageHash(image) == UINT64_C(1764399604101926117));
+	CHECK(ReferenceImageHash(image) == UINT64_C(15614348581866484202));
 }
 
 TEST_CASE(
@@ -324,5 +325,88 @@ TEST_CASE(
 		list.Commands.push_back(text);
 		list.Commands.push_back(text);
 		CHECK_FALSE(RasterizeReference(list, 64, 32, {}, &package).Valid());
+	}
+}
+
+TEST_CASE(
+	"a rounded outline is even, meets its fill and matches its triangles", "[gui][reference_image][stroke]"
+) {
+	using namespace engine::gui;
+	constexpr uint32_t SIDE = 80;
+	const Rect element{20.0f, 20.0f, 60.0f, 60.0f};
+
+	for (const float radius : {0.0f, 4.0f, 12.0f, 20.0f}) {
+		for (const float thickness : {1.0f, 6.0f}) {
+			INFO("radius " << radius << ", thickness " << thickness);
+			DrawCommand fill = Rectangle(element, {1.0f, 1.0f, 1.0f});
+			fill.Clip = {0.0f, 0.0f, float(SIDE), float(SIDE)};
+			fill.CornerRadius = radius;
+			fill.Underlap = std::min(thickness - 0.5f, 1.0f);
+			DrawCommand ring = fill;
+			ring.Kind = DrawKind::Outline;
+			ring.Bounds = {
+				element.Min - Vector2{thickness, thickness}, element.Max + Vector2{thickness, thickness}
+			};
+			ring.CornerRadius = radius + thickness;
+			ring.Thickness = thickness;
+
+			// The band alone covers as much of a diagonal as it is thick, to within
+			// what a pixel can show.
+			DrawList list;
+			list.Commands = {ring};
+			const ReferenceImage band = RasterizeReference(list, SIDE, SIDE);
+			float side = 0.0f;
+			float diagonal = 0.0f;
+			for (uint32_t at = 0; at < SIDE / 2; at++) {
+				side += band.At(at, SIDE / 2).A / 255.0f;
+				diagonal += band.At(at, at).A / 255.0f * std::sqrt(2.0f);
+			}
+			CHECK(side == Approx(thickness).margin(0.02f));
+			if (radius > 0.0f) CHECK(diagonal == Approx(thickness).margin(0.45f));
+
+			// Over its fill, in one colour, nothing behind shows along the join.
+			list.Commands = {fill, ring};
+			const ReferenceImage whole = RasterizeReference(list, SIDE, SIDE);
+			const ShapeEdges outside =
+				ResolveShapeEdges({.Bounds = ring.Bounds, .Radius = ring.CornerRadius});
+			for (uint32_t y = 0; y < SIDE; y++) {
+				for (uint32_t x = 0; x < SIDE; x++) {
+					if (ShapeCoverage(outside, {x + 0.5f, y + 0.5f}) >= 1.0f) CHECK(whole.At(x, y).A >= 236);
+				}
+			}
+
+			// What the painters draw as triangles is what the raster measures.
+			// Summing rather than blending also catches a pair that overlaps.
+			const ShapeEdges edges = ResolveShapeEdges(
+				{.Bounds = ring.Bounds, .Radius = ring.CornerRadius, .Thickness = thickness}
+			);
+			ShapeTriangles shape;
+			TessellateShape(edges, 0.5f, shape);
+			float worst = 0.0f;
+			for (uint32_t y = 0; y < SIDE; y++) {
+				for (uint32_t x = 0; x < SIDE; x++) {
+					// Off the exact centre, where a point can lie on a shared edge.
+					const Vector2 point{x + 0.5013f, y + 0.5007f};
+					float covered = 0.0f;
+					for (size_t index = 0; index < shape.Indices.size(); index += 3) {
+						const ShapeVertex &a = shape.Vertices[shape.Indices[index]];
+						const ShapeVertex &b = shape.Vertices[shape.Indices[index + 1]];
+						const ShapeVertex &c = shape.Vertices[shape.Indices[index + 2]];
+						const auto cross = [](const Vector2 &from, const Vector2 &to, const Vector2 &at) {
+							return (to.X - from.X) * (at.Y - from.Y) - (to.Y - from.Y) * (at.X - from.X);
+						};
+						const float area = cross(a.Point, b.Point, c.Point);
+						if (std::abs(area) < 1e-5f) continue;
+						const float u = cross(b.Point, c.Point, point) / area;
+						const float v = cross(c.Point, a.Point, point) / area;
+						if (u < 0.0f || v < 0.0f || u + v > 1.0f) continue;
+						const float inside = u * a.Inside + v * b.Inside + (1.0f - u - v) * c.Inside;
+						covered += std::clamp(inside + 0.5f, 0.0f, 1.0f);
+					}
+					worst = std::max(worst, std::abs(covered - ShapeCoverage(edges, point)));
+				}
+			}
+			CHECK(worst < 0.15f);
+		}
 	}
 }

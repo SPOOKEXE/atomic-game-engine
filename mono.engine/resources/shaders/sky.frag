@@ -8,7 +8,8 @@ layout(set = 2, binding = 1) uniform sampler2D depthImage;
 layout(set = 2, binding = 2) uniform sampler2D environmentImage;
 
 layout(set = 3, binding = 0) uniform Pass {
-	mat4 InverseViewProjection;
+	// Clip space to world space measured from the eye.
+	mat4 ClipToEye;
 	mat4 LightViewProjection;
 	vec4 Planes;
 	vec4 Target;
@@ -19,6 +20,8 @@ layout(set = 3, binding = 0) uniform Pass {
 	vec4 Eye;
 	vec4 CameraDepth;
 	vec4 FogColour;
+	// x to y: distances from the eye the scene dissolves into the sky over, y zero
+	// for none. w: one draws the sky, two leaves it empty.
 	vec4 Fog;
 	vec4 Shadow;
 	// x density, y radius in pixels, z brightness, w seed bits.
@@ -145,16 +148,23 @@ vec3 Stars(vec3 direction, vec3 background, float pixelAngle) {
 
 vec3 ViewDirection(vec2 uv) {
 	vec2 clip = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
-	vec4 farPoint = pass.InverseViewProjection * vec4(clip, 1.0, 1.0);
-	vec3 world = farPoint.xyz / max(abs(farPoint.w), 1e-6);
-	return normalize(world - pass.Eye.xyz);
+	return normalize((pass.ClipToEye * vec4(clip, 1.0, 1.0)).xyz);
 }
 
 void main() {
 	vec4 lit = texture(litImage, inUv);
 	float depth = texture(depthImage, inUv * pass.Target.zw).r;
-	if (pass.Fog.w < 0.5 || depth < 0.999999) {
+	float behind = depth < 0.999999 ? 0.0 : 1.0;
+	if (behind < 0.5 && pass.Fog.y > 0.0) {
+		vec4 seen = pass.ClipToEye * vec4(inUv.x * 2.0 - 1.0, 1.0 - inUv.y * 2.0, depth, 1.0);
+		behind = smoothstep(pass.Fog.x, pass.Fog.y, length(seen.xyz / seen.w));
+	}
+	if (pass.Fog.w < 0.5 || behind <= 0.0) {
 		outColour = lit;
+		return;
+	}
+	if (pass.Fog.w > 1.5) {
+		outColour = vec4(0.0);
 		return;
 	}
 
@@ -169,5 +179,5 @@ void main() {
 		float pixelAngle = length(ViewDirection(inUv + vec2(1.0 / max(pass.Target.x, 1.0), 0.0)) - direction);
 		colour += Stars(direction, colour, max(pixelAngle, 1e-6));
 	}
-	outColour = vec4(colour, lit.a);
+	outColour = vec4(mix(lit.rgb, colour, behind), lit.a);
 }

@@ -2,10 +2,12 @@
 #include "Importers.hpp"
 
 #include <engine/bake/Model.hpp>
+#include <engine/core/math/Mesh.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include <vector>
 
 namespace engine::bake {
 
@@ -120,59 +122,21 @@ namespace engine::bake {
 	}
 
 	void SmoothNormals(assets::MeshData &mesh) {
-		for (assets::MeshVertex &vertex : mesh.Vertices) {
-			vertex.Normal[0] = vertex.Normal[1] = vertex.Normal[2] = 0.0f;
-		}
+		std::vector<core::Vector3> positions;
+		positions.reserve(mesh.Vertices.size());
+		for (const assets::MeshVertex &vertex : mesh.Vertices)
+			positions.push_back({vertex.Position[0], vertex.Position[1], vertex.Position[2]});
 
-		for (size_t triangle = 0; triangle + 2 < mesh.Indices.size(); triangle += 3) {
-			const uint32_t a = mesh.Indices[triangle];
-			const uint32_t b = mesh.Indices[triangle + 1];
-			const uint32_t c = mesh.Indices[triangle + 2];
-			if (a >= mesh.Vertices.size() || b >= mesh.Vertices.size() || c >= mesh.Vertices.size()) {
-				continue;
-			}
-
-			const float *first = mesh.Vertices[a].Position;
-			const float *second = mesh.Vertices[b].Position;
-			const float *third = mesh.Vertices[c].Position;
-
-			const float edge1[3] = {second[0] - first[0], second[1] - first[1], second[2] - first[2]};
-			const float edge2[3] = {third[0] - first[0], third[1] - first[1], third[2] - first[2]};
-
-			// **Not normalised before accumulating**, which is what makes this
-			// area-weighted: the cross product's length is twice the triangle's
-			// area, so a large face contributes proportionally more than a
-			// sliver at the same corner.
-			const float cross[3] = {
-				edge1[1] * edge2[2] - edge1[2] * edge2[1],
-				edge1[2] * edge2[0] - edge1[0] * edge2[2],
-				edge1[0] * edge2[1] - edge1[1] * edge2[0],
-			};
-
-			for (const uint32_t corner : {a, b, c}) {
-				for (int axis = 0; axis < 3; axis++) {
-					mesh.Vertices[corner].Normal[axis] += cross[axis];
-				}
-			}
-		}
-
-		for (assets::MeshVertex &vertex : mesh.Vertices) {
-			const float length = std::sqrt(
-				vertex.Normal[0] * vertex.Normal[0] + vertex.Normal[1] * vertex.Normal[1] +
-				vertex.Normal[2] * vertex.Normal[2]
-			);
-			if (length > 1e-12f) {
-				for (float &component : vertex.Normal) {
-					component /= length;
-				}
-			} else {
-				// A vertex no triangle uses, or one where opposite faces
-				// cancelled exactly. Given an axis rather than left at zero,
-				// because a zero normal shades black and reads as a hole.
-				vertex.Normal[0] = 0.0f;
-				vertex.Normal[1] = 1.0f;
-				vertex.Normal[2] = 0.0f;
-			}
+		const std::vector<core::Vector3> sums = core::math::mesh::NormalSums(positions, mesh.Indices);
+		for (size_t at = 0; at < mesh.Vertices.size(); at++) {
+			const float length = std::sqrt(sums[at].MagnitudeSquared());
+			// A vertex no triangle uses, or one where opposite faces cancelled
+			// exactly, is given an axis: a zero normal shades black and reads
+			// as a hole.
+			const core::Vector3 normal = length > 1e-12f ? sums[at] / length : core::Vector3::YAxis;
+			mesh.Vertices[at].Normal[0] = normal.X;
+			mesh.Vertices[at].Normal[1] = normal.Y;
+			mesh.Vertices[at].Normal[2] = normal.Z;
 		}
 	}
 }

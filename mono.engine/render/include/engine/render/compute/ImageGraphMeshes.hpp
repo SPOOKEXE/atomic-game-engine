@@ -13,11 +13,13 @@
 #include <engine/assets/Texture.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/imagegraph/Document.hpp>
+#include <engine/parallel/Tasks.hpp>
 #include <engine/render/ImageGraphBinding.hpp>
 
 #include <cstdint>
-#include <future>
 #include <optional>
+#include <span>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -40,7 +42,8 @@ namespace engine::render {
 	imagegraph::MeshResolver EditableMeshResolver(const ecs::Store &);
 
 	// Names, rasterizes and uploads mesh attribute tiles for graph evaluations. Large
-	// tiles rasterize on a worker; resident tiles past BUDGET leave least recent first.
+	// tiles rasterize on a worker. A tile leaves when a newer revision of its mesh replaces it;
+	// past BUDGET the least recent leave first.
 	class ImageGraphMeshUploader {
 	  public:
 		// Resident tile bytes kept for graphs that may be edited and evaluated again.
@@ -60,6 +63,11 @@ namespace engine::render {
 			std::vector<ImageGraphSourceBinding> &bindings,
 			imagegraph::Diagnostic &
 		);
+		// Inside the owning world. Folds what lowering a resolved graph that reads `meshes` (the
+		// references of its mesh nodes) depends on besides the graph: each mesh's entity and
+		// revision, and the names Lower has made. Equal values mean an unchanged graph would be
+		// lowered exactly as last time, so a host may keep the result.
+		uint64_t LoweringSignature(const ecs::Store &, std::span<const std::string> meshes) const;
 		// Inside the owning world. Works toward the tile `ImageGraphNeededSource`
 		// named for this graph; call again each frame until the evaluation stops asking.
 		// One tile is made at a time. False with a diagnostic when it cannot be made.
@@ -71,6 +79,7 @@ namespace engine::render {
 	  private:
 		struct RasterResult {
 			assets::TextureData Texture;
+			core::ChannelLayout Layout;
 			imagegraph::Diagnostic Diagnostic;
 		};
 		struct Tile {
@@ -82,15 +91,19 @@ namespace engine::render {
 			core::Name Owner;
 			core::Name Texture;
 			size_t Bytes = 0;
+			// The tile this is one mesh revision of.
+			uint64_t Slot = 0;
 		};
 		struct Raster {
 			core::Name Owner;
 			core::Name Texture;
-			std::future<RasterResult> Result;
+			uint64_t Slot = 0;
+			parallel::Arrival<RasterResult> Result;
 		};
 		struct Finished {
 			core::Name Owner;
 			core::Name Texture;
+			uint64_t Slot = 0;
 			RasterResult Result;
 		};
 		// Uploads the next band of a finished raster; false with a diagnostic on refusal.
@@ -99,10 +112,14 @@ namespace engine::render {
 		std::vector<Upload> Uploads;
 		std::optional<Raster> Running;
 		std::optional<Finished> Uploading;
-		// Frees an uploaded raster's pixels off the calling thread.
-		std::future<void> Disposal;
 		// The node each name Lower produced rasterizes.
 		std::unordered_map<uint64_t, Tile> Named;
+		// Counts every time Named was emptied, so LoweringSignature changes with it.
+		uint64_t Forgotten = 0;
+		// Rasterizes, and frees the pixels of an uploaded tile, off the calling thread.
+		parallel::TaskScope Work{
+			"render.mesh-tile", parallel::TaskLane::Background, core::ProfileCategory::Render
+		};
 	};
 
 	// Whether any node of a document reads a host mesh (mesh attribute or mesh capsules).

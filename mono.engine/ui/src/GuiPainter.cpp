@@ -1,3 +1,4 @@
+#include <engine/gui/ShapeGeometry.hpp>
 #include <engine/render/interface/ShapedGlyphAtlas.hpp>
 #include <engine/ui/Fonts.hpp>
 #include <engine/ui/GuiPainter.hpp>
@@ -819,14 +820,10 @@ namespace engine::ui {
 		// against the command's unrotated bounds, so a point has to be projected
 		// onto the ramp while it is still where the compile put it.
 		//
-		// **Per vertex, which is the studio's approximation of what the client
-		// does exactly.** `render::InterfaceMesh` splits a shape at every
-		// keypoint so each piece interpolates one linear segment; imgui's
-		// rectangle is four vertices and cannot be split without rebuilding its
-		// geometry. A two-stop ramp is therefore identical in both and a
-		// many-stop one is smoother here than it should be. The editor is not
-		// the shipping surface and `ui/AGENTS.md` says so; what matters is that
-		// neither backend disagrees about *where* an element is.
+		// **Per vertex.** A fill or an outline was already cut where the ramp
+		// changes slope, so this is exact there. An image and a glyph are imgui's
+		// own quads, and a many-stop ramp across one is smoother here than in the
+		// client.
 		void ShadeVertices(
 			ImDrawList *into, int first, const gui::DrawGradient &ramp, const GradientSpace &space
 		) {
@@ -864,6 +861,120 @@ namespace engine::ui {
 							 channel(vertex.col, IM_COL32_B_SHIFT, std::clamp(tint.B, 0.0f, 1.0f)) |
 							 channel(vertex.col, IM_COL32_A_SHIFT, std::clamp(1.0f - fade, 0.0f, 1.0f));
 			}
+		}
+
+		// The shape a command draws, in the panel's pixels.
+		gui::ShapeRequest
+		ShapeOf(const DrawCommand &command, const GradientSpace &space, const ImDrawList &into) {
+			const ImVec2 min = space.Point(command.Bounds.Min);
+			const ImVec2 max = space.Point(command.Bounds.Max);
+			const bool outlined = command.Kind == DrawKind::Outline;
+			return {
+				.Bounds = {{min.x, min.y}, {max.x, max.y}},
+				.Radius = command.CornerRadius * space.Scale,
+				.Thickness = outlined ? std::max(command.Thickness * space.Scale, into._FringeScale) : 0.0f,
+				.Underlap = command.Underlap * space.Scale,
+				.Join = outlined ? command.Join : gui::LineJoin::Round,
+				.Turned = command.Rotation != 0.0f,
+				.Snap = into._FringeScale == 1.0f,
+			};
+		}
+
+		// Draws a shape from the geometry every painter shares, with what is bound.
+		//
+		// @param edges  The shape, in the panel's pixels.
+		// @param bounds What the texture coordinates are measured against.
+		// @param uvMin  The texture's corner at `bounds.Min`.
+		// @param uvMax  The texture's corner at `bounds.Max`.
+		// @param tint   The flat colour.
+		// @param ramp   Cuts the shape where this changes slope, or null. The
+		//        colour itself is `ShadeVertices`'s.
+		// @param space  Where the ramp's canvas lies in the panel.
+		// @param into   The list to append to.
+		void PaintShape(
+			const gui::ShapeEdges &edges,
+			const core::Rect &bounds,
+			const ImVec2 &uvMin,
+			const ImVec2 &uvMax,
+			ImU32 tint,
+			const gui::DrawGradient *ramp,
+			const GradientSpace &space,
+			ImDrawList *into
+		) {
+			// Kept between calls, so a frame of shapes allocates once.
+			static thread_local gui::ShapeTriangles shape;
+			static thread_local gui::ShapeTriangles pieces;
+			shape.Clear();
+			gui::TessellateShape(edges, into->_FringeScale * 0.5f, shape);
+			const gui::ShapeTriangles *drawn = &shape;
+			if (ramp != nullptr) {
+				gui::DrawGradient placed = *ramp;
+				const ImVec2 origin = space.Point(ramp->Origin);
+				placed.Origin = {origin.x, origin.y};
+				placed.Axis = ramp->Axis * space.Scale;
+				pieces.Clear();
+				for (size_t index = 0; index + 2 < shape.Indices.size(); index += 3) {
+					const std::array<gui::ShapeVertex, 3> triangle{
+						shape.Vertices[shape.Indices[index]],
+						shape.Vertices[shape.Indices[index + 1]],
+						shape.Vertices[shape.Indices[index + 2]],
+					};
+					gui::SplitAtGradient(triangle, placed, pieces);
+				}
+				drawn = &pieces;
+			}
+
+			const bool fades = edges.SoftOuter || edges.SoftInner;
+			const float alpha = static_cast<float>((tint >> IM_COL32_A_SHIFT) & 0xFFu);
+			into->PrimReserve(
+				static_cast<int>(drawn->Indices.size()), static_cast<int>(drawn->Vertices.size())
+			);
+			const unsigned int base = into->_VtxCurrentIdx;
+			for (const uint32_t index : drawn->Indices) {
+				into->PrimWriteIdx(static_cast<ImDrawIdx>(base + index));
+			}
+			for (const gui::ShapeVertex &vertex : drawn->Vertices) {
+				const float across = std::clamp(
+					(vertex.Point.X - bounds.Min.X) / std::max(bounds.Width(), 0.0001f), 0.0f, 1.0f
+				);
+				const float down = std::clamp(
+					(vertex.Point.Y - bounds.Min.Y) / std::max(bounds.Height(), 0.0001f), 0.0f, 1.0f
+				);
+				const float covered =
+					fades ? std::clamp(vertex.Inside / into->_FringeScale + 0.5f, 0.0f, 1.0f) : 1.0f;
+				into->PrimWriteVtx(
+					ImVec2{vertex.Point.X, vertex.Point.Y},
+					ImVec2{uvMin.x + (uvMax.x - uvMin.x) * across, uvMin.y + (uvMax.y - uvMin.y) * down},
+					(tint & ~IM_COL32_A_MASK) |
+						(static_cast<ImU32>(alpha * covered + 0.5f) << IM_COL32_A_SHIFT)
+				);
+			}
+		}
+
+		// An image filling a rectangle, cut to the command's rounded corners.
+		void PaintPicture(
+			const DrawCommand &command,
+			ImTextureID texture,
+			const ImVec2 &min,
+			const ImVec2 &max,
+			const ImVec2 &uvMin,
+			const ImVec2 &uvMax,
+			ImU32 tint,
+			const GradientSpace &space,
+			ImDrawList *into
+		) {
+			gui::ShapeRequest request = ShapeOf(command, space, *into);
+			const core::Rect placed{{min.x, min.y}, {max.x, max.y}};
+			if (!(placed == request.Bounds)) request.Underlap = 0.0f;
+			request.Bounds = placed;
+			const gui::ShapeEdges edges = gui::ResolveShapeEdges(request);
+			if (!edges.SoftOuter) {
+				into->AddImage(texture, min, max, uvMin, uvMax, tint);
+				return;
+			}
+			into->PushTexture(ImTextureRef(texture));
+			PaintShape(edges, placed, uvMin, uvMax, tint, nullptr, space, into);
+			into->PopTexture();
 		}
 
 		// The marker an unresolvable image draws.
@@ -1078,7 +1189,7 @@ namespace engine::ui {
 				ImVec2 fitMin = min;
 				ImVec2 fitMax = max;
 				FitInto(command.Scale, imageSize, fitMin, fitMax, uvMin, uvMax);
-				into->AddImage(texture, fitMin, fitMax, uvMin, uvMax, tint);
+				PaintPicture(command, texture, fitMin, fitMax, uvMin, uvMax, tint, space, into);
 				return 1;
 			}
 
@@ -1086,7 +1197,7 @@ namespace engine::ui {
 				break;
 			}
 
-			into->AddImage(texture, min, max, uvMin, uvMax, tint);
+			PaintPicture(command, texture, min, max, uvMin, uvMax, tint, space, into);
 			return 1;
 		}
 
@@ -1586,6 +1697,8 @@ namespace engine::ui {
 				if (groupTexture != nullptr && !groupTexture->Valid) {
 					ImDrawList layer(into->_Data);
 					layer._ResetForNewFrame();
+					// Rasterised below at one texel a unit.
+					layer._SetPixelDensity(1.0f);
 					// A scratch list has no window-owned fullscreen clip. Seed one before
 					// PaintGui intersects the subtree's clips, or every intersection is
 					// empty and a nested CanvasGroup rasterises as transparent.
@@ -1664,7 +1777,10 @@ namespace engine::ui {
 			const ImVec2 min = space.Point(command.Bounds.Min);
 			const ImVec2 max = space.Point(command.Bounds.Max);
 			const ImU32 tint = Colour(command.Tint, command.Transparency);
-			const float radius = command.CornerRadius * space.Scale;
+			const gui::DrawGradient *ramp =
+				command.Gradient >= 0 && static_cast<size_t>(command.Gradient) < list.Gradients.size()
+					? &list.Gradients[static_cast<size_t>(command.Gradient)]
+					: nullptr;
 			const int firstVertex = into->VtxBuffer.Size;
 			const ImGuiPlatformIO &platform = ImGui::GetPlatformIO();
 			const bool nearest = command.Kind == DrawKind::Image &&
@@ -1677,14 +1793,18 @@ namespace engine::ui {
 
 			switch (command.Kind) {
 			case DrawKind::Rectangle:
-				into->AddRectFilled(min, max, tint, radius);
+			case DrawKind::Outline: {
+				const gui::ShapeRequest request = ShapeOf(command, space, *into);
+				const gui::ShapeEdges edges = gui::ResolveShapeEdges(request);
+				if (command.Kind == DrawKind::Rectangle && !edges.SoftOuter && ramp == nullptr) {
+					into->AddRectFilled(min, max, tint);
+				} else {
+					const ImVec2 white = ImGui::GetFontTexUvWhitePixel();
+					PaintShape(edges, request.Bounds, white, white, tint, ramp, space, into);
+				}
 				drawn++;
 				break;
-
-			case DrawKind::Outline:
-				into->AddRect(min, max, tint, radius, ImDrawFlags_None, command.Thickness * space.Scale);
-				drawn++;
-				break;
+			}
 
 			case DrawKind::Image:
 			case DrawKind::Viewport:
@@ -1703,10 +1823,8 @@ namespace engine::ui {
 			}
 			// Shade before turning, because the ramp is measured against the
 			// unrotated bounds the compile resolved it from.
-			if (command.Gradient >= 0 && static_cast<size_t>(command.Gradient) < list.Gradients.size()) {
-				ShadeVertices(
-					into, firstVertex, list.Gradients[static_cast<size_t>(command.Gradient)], space
-				);
+			if (ramp != nullptr) {
+				ShadeVertices(into, firstVertex, *ramp, space);
 			}
 
 			RotateVertices(into, firstVertex, min, max, command.Rotation);

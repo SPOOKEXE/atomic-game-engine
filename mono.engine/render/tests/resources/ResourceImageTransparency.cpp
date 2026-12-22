@@ -1,9 +1,11 @@
 // Transparent layers, peeled glass, oblique floor canvases and copied portal
 // layers around the current body.
 #include "ResourceImageFixture.hpp"
+#include "resources/ResourceImageQueue.hpp"
 
 #include <engine/render/portal/PortalImageQueue.hpp>
-#include <engine/render/resources/ResourceImageQueue.hpp>
+
+#include <SDL3/SDL_gpu.h>
 
 TEST_SUITE_ID("engine.render.resourceimagetransparency")
 
@@ -16,7 +18,7 @@ TEST_CASE(
 	auto &renderer = fixture.Render;
 	InstallImageCapture(renderer, "lit", true);
 	graph::PipelineDocument document;
-	const auto opaqueDocument = graph::DefaultPortalBodyDocument();
+	const auto opaqueDocument = graph::FlatDocument(graph::DefaultPortalBodyDocument());
 	for (const auto &edit : opaqueDocument.Edits()) {
 		document.Record(edit);
 		if (edit.Kind == graph::EditKind::AddNode && edit.Name == core::Name("body-compose"))
@@ -168,6 +170,63 @@ TEST_CASE(
 }
 
 TEST_CASE(
+	"transparent parts draw the same behind a world interface",
+	"[render][gpu][resourceimage][transparent-interface][.]"
+) {
+	// Leaves its own transform on the pass, as a drawn `BillboardGui` does.
+	struct WorldInterface final : render::FrameOverlayHook {
+		int Recorded = 0;
+		bool Prepare(void *) override {
+			return true;
+		}
+		bool AffectsScene() const override {
+			return true;
+		}
+		uint32_t
+		RecordWorld(const render::WorldInterfaceCapture &capture, bool, render::WorldColourTarget) override {
+			const std::array<glm::mat4, 3> transforms{};
+			SDL_PushGPUVertexUniformData(
+				static_cast<SDL_GPUCommandBuffer *>(capture.Command), 0, transforms.data(), sizeof(transforms)
+			);
+			Recorded++;
+			return 0;
+		}
+		void Record(void *, void *) override {}
+	} interface;
+
+	render::test::FixtureDevice fixture;
+	fixture.Initialise();
+	auto &renderer = fixture.Render;
+	InstallImageCapture(renderer, "wormholed");
+	render::SceneTarget target{33, 33};
+	render::View view;
+	view.Pipeline = core::Name("image-export-pipeline");
+	view.WorldName = core::Name("pane-world");
+	view.Target = &target;
+	scene::DrawInstance pane;
+	pane.Source = 1;
+	pane.Frame.Position = {0, 0, -4};
+	pane.HalfExtent = {.5f, .5f, .5f};
+	pane.Tint = {1, 0, 0};
+	pane.Transparency = .5f;
+	view.Instances = std::span(&pane, 1);
+	const auto capture = [&](render::FrameOverlayHook *hook) {
+		const core::Name node("image-export");
+		const auto token = render::QueueResourceImage(renderer, view.Pipeline, node);
+		REQUIRE(token != 0);
+		render::OverlayImage overlay;
+		REQUIRE(renderer.Render(std::span(&view, 1), overlay, hook, false).Ran(node));
+		return AwaitImage(renderer, token).Pixels;
+	};
+	const auto plain = capture(nullptr);
+	const auto behindInterface = capture(&interface);
+	CHECK(interface.Recorded > 0);
+	CHECK(plain == behindInterface);
+	view.Instances = {};
+	CHECK(plain != capture(nullptr));
+}
+
+TEST_CASE(
 	"peeled glass layers match direct transparent drawing and expose overflow",
 	"[render][gpu][resourceimage][transparent-layer][.]"
 ) {
@@ -176,7 +235,7 @@ TEST_CASE(
 	fixture.Initialise();
 	auto &renderer = fixture.Render;
 	PipelineDocument document;
-	const auto worldDocument = DefaultWorldHdrDocument();
+	const auto worldDocument = FlatDocument(DefaultWorldHdrDocument());
 	for (const auto &edit : worldDocument.Edits()) {
 		if (edit.Kind == EditKind::AddNode && edit.Name == core::Name("present")) break;
 		document.Record(edit);

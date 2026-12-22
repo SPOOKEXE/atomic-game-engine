@@ -414,6 +414,12 @@ namespace engine::scene {
 	// @return The service instance.
 	ecs::Entity StarterPlayerOf(const ecs::Store &store);
 
+	// The world's `SoundService`, or a null entity when it has none.
+	//
+	// @param store The world.
+	// @return The service instance.
+	ecs::Entity SoundServiceOf(const ecs::Store &store);
+
 	// Whether a client should be sent this instance ahead of the rest of the
 	// world.
 	//
@@ -444,6 +450,12 @@ namespace engine::scene {
 	// @return `true` for anything under `ReplicatedFirst`.
 	// @since v0.25
 	bool InReplicatedFirst(const ecs::Store &store, ecs::Entity instance, ecs::ClassId replicatedFirst);
+
+	// Whether a joining client gets `instance` before the world: everything in
+	// `ReplicatedFirst`, and the bare services and `Player` rows, so a script
+	// there finds `GetService` and `Players.LocalPlayer` answering at once and
+	// waits only for what is inside them.
+	bool ArrivesFirst(const ecs::Store &store, ecs::Entity instance);
 
 	// Which player this host is, when it is a client.
 	//

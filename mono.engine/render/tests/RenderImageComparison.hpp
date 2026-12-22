@@ -36,7 +36,7 @@ namespace engine::render::test {
 		double Relative = 0.0;
 		size_t AllowedMismatchedPixels = 0;
 		double MaximumRootMeanSquareError = std::numeric_limits<double>::max();
-		std::optional<PixelRegion> Region;
+		std::optional<PixelRegion> Region{};
 	};
 
 	enum class ImageComparisonStatus {

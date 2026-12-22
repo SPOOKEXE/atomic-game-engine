@@ -68,18 +68,18 @@ TEST_CASE("a tag table hands each name one bit, never aliases, and names a mask 
 	CHECK(named[0] == Name("tagging_test.Mirror"));
 	CHECK(named[1] == Name("tagging_test.Water"));
 	CHECK(table.Describe(0).empty());
-	CHECK(table.Describe(0xFFFFFFFF).size() == 3);
+	CHECK(table.Describe(~engine::scene::TagBits{0}).size() == 3);
 
-	// The thirty-third tag is refused rather than sharing another's bit, which
+	// One tag too many is refused rather than sharing another's bit, which
 	// would put one group's objects in another group's pass. The last real one
-	// still works, so the ceiling is thirty-two.
+	// still works.
 	TagTable full;
 	for (size_t index = 0; index < TagTable::MAXIMUM; index++) {
 		REQUIRE(full.Register(Name("tagging_test.Full" + std::to_string(index))) != 0);
 	}
 	CHECK(full.Register(Name("tagging_test.OneTooMany")) == 0);
 	CHECK(full.Names.size() == TagTable::MAXIMUM);
-	CHECK(full.Find(Name("tagging_test.Full31")) == (1u << 31));
+	CHECK(full.Find(Name("tagging_test.Full63")) == (engine::scene::TagBits{1} << 63));
 }
 
 TEST_CASE("any instance can carry several tags, and each edge is logged once", "[scene][tagging]") {
@@ -92,7 +92,7 @@ TEST_CASE("any instance can carry several tags, and each edge is logged once", "
 	REQUIRE(RemoveTag(store, part, Name("tagging_test.Unknown")));
 	CHECK(TagsOf(store).Names.empty());
 
-	uint64_t cursor = engine::scene::FirstTagChange(store);
+	auto cursor = engine::scene::FirstTagChange(store);
 	CHECK_FALSE(HasTag(store, part, Name("tagging_test.Reflective")));
 	REQUIRE(AddTag(store, part, Name("tagging_test.Reflective")));
 	REQUIRE(AddTag(store, part, Name("tagging_test.Reflective")));
@@ -159,8 +159,8 @@ TEST_CASE("a full table reclaims only names nothing holds", "[scene][tagging]") 
 	REQUIRE(RemoveTag(store, part, filtered));
 	REQUIRE(RemoveTag(store, part, Name("tagging_test.Slot7")));
 
-	uint64_t cursor = engine::scene::FirstTagChange(store);
-	const uint32_t bit = engine::scene::RegisterTag(store, Name("tagging_test.Late"));
+	auto cursor = engine::scene::FirstTagChange(store);
+	const engine::scene::TagBits bit = engine::scene::RegisterTag(store, Name("tagging_test.Late"));
 
 	// The freed slot is reused, and nothing that still carried a bit lost it.
 	CHECK(bit == (1u << 7));
@@ -235,7 +235,7 @@ TEST_CASE("a surface camera's filter is authored as names and stored as bits", "
 	REQUIRE(store.GetProperty(camera, Name("TagFilter"), &read, sizeof(Name)));
 	CHECK(read == reflective);
 
-	// A list in a string is the whole syntax: a mask holds thirty-two and a
+	// A list in a string is the whole syntax: a mask holds many and a
 	// property holds one value. It round-trips in bit order.
 	const Name several("tag_filter_test.Reflective, tag_filter_test.Imported");
 	REQUIRE(store.SetProperty(camera, Name("TagFilter"), &several, sizeof(Name)));
@@ -273,4 +273,56 @@ TEST_CASE("a surface camera's filter is authored as names and stored as bits", "
 	const Name two("tag_filter_test.First, tag_filter_test.Second");
 	CHECK_FALSE(store.SetProperty(camera, Name("TagFilter"), &two, sizeof(Name)));
 	CHECK(store.Get<SurfaceCamera>(camera)->TagFilter == 0);
+}
+
+TEST_CASE("a replica reports the tags it adopts", "[scene][tagging]") {
+	// What arrives is the row and the table, never the edge.
+	Store store("tag-replica");
+	const Entity part = MadePart(store);
+	REQUIRE(AddTag(store, MadePart(store), Name("Early")));
+	store.SetAdoptOnly(true);
+	auto cursor = engine::scene::FirstTagChange(store);
+	CHECK(engine::scene::TakeTagChanges(store, cursor).empty());
+
+	const auto adopt = [&](uint32_t mask) {
+		store.SetAdoptOnly(false);
+		TagsOf(store).Names = {Name("Early"), Name("Door")};
+		store.Set(part, Tags{mask});
+		store.SetAdoptOnly(true);
+		return engine::scene::TakeTagChanges(store, cursor);
+	};
+	auto changes = adopt(2);
+	REQUIRE(changes.size() == 2);
+	CHECK(changes[0].Kind == engine::scene::TagChangeKind::TagRegistered);
+	CHECK(changes[1].Kind == engine::scene::TagChangeKind::InstanceAdded);
+	CHECK(changes[1].Instance == part);
+	CHECK(changes[1].Tag == Name("Door"));
+
+	changes = adopt(0);
+	REQUIRE(changes.size() == 1);
+	CHECK(changes[0].Kind == engine::scene::TagChangeKind::InstanceRemoved);
+	CHECK(engine::scene::TakeTagChanges(store, cursor).empty());
+}
+
+TEST_CASE("a replica's own tags keep clear of the authority's names", "[scene][tagging]") {
+	Store store("tag-local");
+	(void)MadePart(store);
+	TagsOf(store).Names = {Name("Server")};
+	store.SetAdoptOnly(true);
+	const auto folder = Classes::Find(Name("Folder"));
+	const Entity tree = store.CreatePredictedInstance(folder, "Tree");
+	const Entity lamp = store.CreatePredictedInstance(folder, "Lamp");
+	REQUIRE(AddTag(store, tree, Name("Tree")));
+	REQUIRE(AddTag(store, lamp, Name("Lamp")));
+	CHECK(store.Get<Tags>(tree)->Mask == engine::scene::TagBits{1} << 63);
+
+	// The authority's table arrives whole, and has come to know `Tree` too.
+	TagTable arrived;
+	arrived.Names = {Name("Server"), Name("Tree")};
+	store.SetResource(arrived);
+	engine::scene::KeepLocalTags(store);
+	CHECK(HasTag(store, tree, Name("Tree")));
+	CHECK(store.Get<Tags>(tree)->Mask == 2);
+	CHECK(HasTag(store, lamp, Name("Lamp")));
+	CHECK_FALSE(HasTag(store, lamp, Name("Tree")));
 }

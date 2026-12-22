@@ -155,6 +155,16 @@ namespace engine::render {
 			Colour{190, 120, 210}, // script
 			Colour{232, 208, 96},  // network
 			Colour{150, 205, 100}, // assets
+			Colour{245, 165, 200}, // gui
+			Colour{255, 140, 60},  // particles
+			Colour{130, 120, 245}, // animation
+			Colour{225, 215, 190}, // bones
+			Colour{60, 170, 160},  // cloth
+			Colour{120, 235, 170}, // audio
+			Colour{130, 180, 255}, // weather
+			Colour{165, 125, 85},  // terrain
+			Colour{215, 75, 215},  // images
+			Colour{165, 105, 255}, // portals
 			// Grey, and deliberately the dullest thing on the panel. Idle is the
 			// largest bar on a vsynced frame and the least interesting.
 			Colour{96, 104, 118}, // idle

@@ -39,7 +39,7 @@ A `ClothLattice` is a grid. Garments are arbitrary meshes.
 
 ## 5. Skin detail painting
 
-- The ImageGraph node `image.mesh_capsules` rasterises capsules (a, b, radius, strength, kind) placed on an editable mesh's surface into one UDIM tile with the same bytes as `RasterKernels.Capsules` (the algorithm now lives in `core::raster`, shared by both), so a skin bake graph paints veins and wrinkles without a script. Properties: `width`, `height`, `mesh`, `tile`, `value_attribute` (-1 for none), `capsules`, `kinds`, `cell`, `channels`.
+- The ImageGraph node `image.mesh_capsules` rasterises capsules (a, b, radius, strength, kind) placed on an editable mesh's surface into one UDIM tile with the same bytes as `math.raster.capsules` (both call `core::math::raster`), so a skin bake graph paints veins and wrinkles without a script. Properties: `width`, `height`, `mesh`, `tile`, `value_attribute` (-1 for none), `capsules`, `kinds`, `cell`, `channels`.
 
 ## 6. Display geometry
 
@@ -47,12 +47,12 @@ A `ClothLattice` is a grid. Garments are arbitrary meshes.
 
 ## 7. Mesh raycasts and surface points
 
-- `MeshTracker` keeps a triangle tree of each mesh's posed surface, per world and mesh, and `RaycastMesh`, `TrackClosest` and every nearest-point query go through it. Each query still poses the mesh; the tree is rebuilt only when the posed positions or the triangles hash differently, so a still mesh (or several queries in one frame) shares one tree and scripts stop building and holding `Triangle` trees of their own.
+- `MeshTracker` keeps a triangle tree of each mesh's posed surface, per world and mesh, and `MeshPart:RaycastMesh`, `TrackClosest` and every nearest-point query go through it. Each query still poses the mesh; the tree is rebuilt only when the posed positions or the triangles hash differently, so a still mesh (or several queries in one frame) shares one tree and scripts stop building and holding triangle trees of their own.
 
 ## 8. Geometry nodes
 
-- `NodeGraph` registries gain `AddGeometryNodes()`: built-in `geometry.tube`, `lathe`, `cap`, `stitch`, `merge`, `subdivide`, `mirror` and `weld` nodes over `GeometryService`, so a geometry graph runs as a built-in graph in either language.
-- Service methods carry a `ReadsOnly` flag, set on every `GeometryService` method but `ApplyTo` and on all of `KinematicsService`, so pure nodes and `World:ForEachParallel` bodies may call them.
+- `NodeGraph` registries gain `AddGeometryNodes()`: built-in `geometry.tube`, `lathe`, `cap`, `stitch`, `merge`, `subdivide`, `mirror` and `weld` nodes over `math.mesh`, so a geometry graph runs as a built-in graph in either language.
+- `math.mesh` and `math.kinematics` are pure functions, so pure nodes and `World:ForEachParallel` bodies may call them. Service methods carry a `ReadsOnly` flag for the same purpose.
 
 ## 9. Codecs
 
@@ -75,16 +75,16 @@ A `ClothLattice` is a grid. Garments are arbitrary meshes.
 
 The original request, item by item, with where each one landed. "Plugin" names what the character creator plugin now calls; items the plugin never computed are engine features with nothing to port.
 
-- [x] Cloth lattices: `ClothLattice`, `ClothGroup` (shared settings), `ClothSeam` (joins one lattice's edge to another's), `ClothAnchor` (holds a row, column, edge or region to a target), `ClothPin` (holds a garment's vertices to its part), Elasticity and Rigidity. Plugin: cloth links step through `DeformKernels.SolveLinks`, garments shown on `MeshCloth`.
-- [x] Soft bodies: `SoftBody` with soft and crease layers and Rest/Deformed/Both preview, `MeshSoftBody` for any part, `SoftTissue`. Plugin: shown bodies jiggle on `SoftTissue`, shape matching through `DeformKernels.ShapeMatch`.
+- [x] Cloth lattices: `ClothLattice`, `ClothGroup` (shared settings), `ClothSeam` (joins one lattice's edge to another's), `ClothAnchor` (holds a row, column, edge or region to a target), `ClothPin` (holds a garment's vertices to its part), Elasticity and Rigidity. Plugin: cloth links step through `math.deform.solveLinks`, garments shown on `MeshCloth`.
+- [x] Soft bodies: `SoftBody` with soft and crease layers and Rest/Deformed/Both preview, `MeshSoftBody` for any part, `SoftTissue`. Plugin: shown bodies jiggle on `SoftTissue`, shape matching through `math.deform.shapeMatch`.
 - [x] Demos: Cloth (lattices, seams, mesh cloth, the stress bench, twisting and tearing) and SoftBodies (soft bodies, mesh soft bodies, soft tissue, spring bones, IK, splines, mesh trackers and a skeletal clip), each with a camera, loaded and stepped in `examples/tests/e2e/DeformDemos.cpp`. The plugin keeps only the character creator.
 - [x] MeshTracker: `MeshTracker`, `TrackedVertex`, `TrackedTriangle` (Position, Normal, Color, UV, Metalness, Roughness, Transparency, Valid), `MeshAlive`, `TrackNormals`, `TrackColors`.
-- [x] Raycast: `MeshTracker:RaycastMesh`, `Triangle.Raycast`, `CastTree`, `CastTreeAll`. Plugin: `body/Raycast.luau` casts through `Triangle.CastTree`.
+- [x] Raycast: `MeshPart:RaycastMesh`, `math.raycast.triangle`, `nearest`, `all`. Plugin: `body/Raycast.luau` casts through `math.raycast.nearest`.
 - [x] SurfacePoint: `TrackedTriangle` (triangle, weights, normal offset), `TrackClosest`, `ClosestOnMeshMany`. Plugin: `body/SurfacePoint.luau` finds points through the native triangle tree.
-- [x] Triangle: `Closest`, `ClosestBarycentric`, `Evaluate`, `Normal`, `Area`, trees. The plugin keeps its Luau `Triangle` for Lune.
+- [x] Triangle: `math.triangles` (`closestTo`, `barycentric`, `evaluate`, `normal`, `area`) and `math.mesh.buildTree`. The plugin keeps its Luau `Triangle` for Lune.
 - [x] Splines: the `Spline` value type (sampling, arc length, frames, closest parameter).
-- [x] IK/FK: `KinematicsService` (`TwoBone`, `Fabrik`, `Ccd`, `Forward`, `Aim`, `ToLocal`).
+- [x] IK/FK: `math.kinematics` (`twoBone`, `fabrik`, `ccd`, `forward`, `aim`, `toLocal`).
 - [x] Bone graphs: `IKHierarchyBoneController`, `IKCustomBoneController`, AutoTick or `Solve`, `BoneInterpolations`; `SpringBoneController`. Plugin: soft bones on `SpringBoneController`.
 - [x] PNG: `Png.Encode`, `Decode`, `FromArray`, `FromArray2D`, `ToArray`, `ToArray2D`, `EditableImage:ToEncodedBuffer`. Plugin: `export/Png.luau`.
-- [x] glTF: `GltfService` (`Encode`, `Decode`, `ReadDocument`, `ReadAccessor`), `EditableMesh:ToGltf`, `FromGltf`. Plugin: `export/Gltf.luau`.
-- [x] Geometry nodes: `Registry:AddGeometryNodes()`, `GeometryKernels`, tracked surface points that follow a deforming mesh. Plugin: tube, lathe, cap, stitch, mirror, merge and subdivide through `GeometryKernels`.
+- [x] glTF: `Gltf` (`Encode`, `Decode`, `ReadDocument`, `ReadAccessor`), `EditableMesh:ToGltf`, `FromGltf`. Plugin: `export/Gltf.luau`.
+- [x] Geometry nodes: `Registry:AddGeometryNodes()`, the `Into` functions of `math.mesh`, tracked surface points that follow a deforming mesh. Plugin: tube, lathe, cap, stitch, mirror, merge and subdivide through `math.mesh`.

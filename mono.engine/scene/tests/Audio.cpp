@@ -12,11 +12,13 @@
 #include <engine/scene/Audio.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/Services.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <cstddef>
+#include <limits>
 #include <string>
 
 TEST_SUITE_ID("engine.scene.audio")
@@ -111,4 +113,32 @@ TEST_CASE("the settings round-trip as a world resource", "[scene][audio]") {
 	REQUIRE(read != nullptr);
 	CHECK(read->MasterVolume == 0.25f);
 	CHECK(read->Mode == ListenerMode::ObjectPosition);
+}
+
+TEST_CASE("SoundService.Volume reads a default until something writes it", "[scene][audio][services]") {
+	engine::scene::RegisterSceneClasses();
+	Store store("audio_volume");
+	engine::scene::InstallServices(store);
+	const engine::ecs::Entity service = engine::scene::SoundServiceOf(store);
+	REQUIRE(service != NULL_ENTITY);
+
+	float volume = 0.0f;
+	REQUIRE(store.GetProperty(service, Name("Volume"), &volume, sizeof(volume)));
+	CHECK(volume == 1.0f);
+	CHECK(store.Resource<AudioState>() == nullptr);
+
+	const float invalid = std::numeric_limits<float>::quiet_NaN();
+	CHECK_FALSE(store.SetProperty(service, Name("Volume"), &invalid, sizeof(invalid)));
+	CHECK(store.Resource<AudioState>() == nullptr);
+
+	// A volume write leaves the listener alone.
+	AudioState heard;
+	heard.Mode = ListenerMode::ObjectPosition;
+	heard.Listener = service;
+	store.SetResource(heard);
+	const float loud = 2.0f;
+	REQUIRE(store.SetProperty(service, Name("Volume"), &loud, sizeof(loud)));
+	CHECK(store.Resource<AudioState>()->MasterVolume == 2.0f);
+	CHECK(store.Resource<AudioState>()->Mode == ListenerMode::ObjectPosition);
+	CHECK(store.Resource<AudioState>()->Listener == service);
 }

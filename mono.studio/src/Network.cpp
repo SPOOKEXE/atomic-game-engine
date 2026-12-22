@@ -52,11 +52,12 @@
 #include <engine/render/presentation/Animation.hpp>
 #include <engine/render/resources/EditableImages.hpp>
 #include <engine/scene/CollisionShapes.hpp>
-#include <engine/scene/content/Materials.hpp>
+#include <engine/scene/cameras/RenderCameras.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
 #include <engine/scene/content/PublishedCatalogue.hpp>
 #include <engine/scene/content/TextureCatalogue.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
+#include <engine/scene/materials/Materials.hpp>
 #include <engine/script/MeshSource.hpp>
 #include <engine/ui/Theme.hpp>
 
@@ -664,6 +665,20 @@ namespace studio {
 				ContentAnimations++;
 				RecordContentAssetFootprint(name, asset->Bytes.size(), 0, 0);
 				ContentResident.Remember(name, asset->Kind, asset->Root);
+			} else if (asset->Kind == engine::assets::AssetKind::Audio) {
+				const size_t decoded = State->Sounds.Add(name, asset->Bytes);
+				if (decoded == 0) {
+					RecordContentAssetFailure(name);
+					ENGINE_WARN("content: {} is not audio this engine decodes", asset->Name);
+					continue;
+				}
+				RecordContentAssetFootprint(name, decoded, decoded, 0);
+				ContentResident.Remember(name, asset->Kind, asset->Root);
+			} else if (asset->Kind == engine::assets::AssetKind::Video) {
+				const size_t bytes = asset->Bytes.size();
+				State->Videos.Open(name, std::move(asset->Bytes), {});
+				RecordContentAssetFootprint(name, bytes, 0, 0);
+				ContentResident.Remember(name, asset->Kind, asset->Root);
 			} else if (asset->Kind == engine::assets::AssetKind::Material) {
 				engine::assets::MaterialData material;
 				if (!engine::assets::Material::Read(reader, material)) {
@@ -849,7 +864,7 @@ namespace studio {
 	}
 
 	void Editor::CollectImageGraphReferences() {
-		ENGINE_PROFILE_CAT("content.demand.imagegraphs", engine::core::ProfileCategory::Assets);
+		ENGINE_PROFILE_CAT("content.demand.imagegraphs", engine::core::ProfileCategory::Images);
 		Universe->EachWorld([this](engine::world::WorldId world) {
 			Universe->Enter(world, [this, world](engine::ecs::Store &store) {
 				const uint64_t revision = client::WantedContentRevision(store);
@@ -880,6 +895,7 @@ namespace studio {
 		// extra ids and no change in what is fetched: the check below still
 		// refuses it before anything is requested.
 		if (asset.IsValid() && engine::imagegraph::IsEditableImageReference(asset.Text())) return false;
+		if (asset.IsValid() && engine::scene::IsRenderCameraContent(asset.Text())) return false;
 		if (asset.IsValid() && engine::imagegraph::IsReference(asset.Text())) {
 			engine::imagegraph::Reference reference;
 			if (!engine::imagegraph::ParseReference(asset.Text(), reference) ||
@@ -931,7 +947,7 @@ namespace studio {
 	}
 
 	bool Editor::RefreshLiveImageGraphs() {
-		ENGINE_PROFILE_CAT("content.imagegraphs", engine::core::ProfileCategory::Assets);
+		ENGINE_PROFILE_CAT("content.imagegraphs", engine::core::ProfileCategory::Images);
 		using namespace engine;
 		bool changed = false;
 		struct Demand {

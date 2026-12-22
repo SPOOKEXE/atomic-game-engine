@@ -53,6 +53,11 @@ namespace recording_test {
 		int64_t Value = 0;
 	};
 
+	// Has no serialisation.
+	struct Unsaved {
+		std::string Text;
+	};
+
 	WorldSettings Named(const char *name, double rate = 60.0) {
 		WorldSettings settings;
 		settings.Name = Name(name);
@@ -541,6 +546,40 @@ TEST_CASE("a recording replays to the same final state", "[world]") {
 	REQUIRE(replayer.Run(replayed) == 60);
 
 	REQUIRE(Fingerprint(replayed) == expected);
+}
+
+TEST_CASE("a run holding what cannot be saved still has its end checked", "[world]") {
+	const auto run = [](int64_t tally, const char *text) {
+		Universe universe;
+		const WorldId id = universe.Create(Named("rec.unsaved"));
+		Build(universe, id, "rec.topic");
+		// Runs are made milliseconds apart, and what a world saves holds the
+		// time it was made.
+		universe.Enter(id, [](Store &store) {
+			store.SetResource(engine::world::WallClock{.UnixEpoch = 1'700'000'000.0});
+		});
+		Recorder recorder;
+		REQUIRE(recorder.Begin(universe));
+		universe.Tick(1.0f / 60.0f);
+		recorder.Capture(universe, 1.0f / 60.0f);
+		universe.Enter(id, [&](Store &store) {
+			store.Set(store.Create(), Unsaved{text});
+			store.Set(store.Create(), Tally{tally});
+		});
+		recorder.End(universe);
+
+		ByteWriter writer;
+		REQUIRE(recorder.Write(writer));
+		Replayer replayer;
+		ByteReader reader(writer.Bytes());
+		REQUIRE(replayer.Load(reader));
+		REQUIRE(replayer.RecordedEnd());
+		CHECK(replayer.RecordedEnd() == engine::world::FingerprintOf(universe));
+		return *replayer.RecordedEnd();
+	};
+	const uint64_t end = run(1, "one");
+	CHECK(run(1, "two") == end);
+	CHECK(run(2, "one") != end);
 }
 
 TEST_CASE("a recording begun mid-run replays from mid-run", "[world]") {

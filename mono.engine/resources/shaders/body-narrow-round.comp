@@ -1,0 +1,28 @@
+#version 450
+
+// Contacts between spheres and capsules.
+#extension GL_GOOGLE_include_directive : require
+#include "body-common.glsl"
+#include "body-narrow.glsl"
+#include "body-round.glsl"
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 7, std430) readonly buffer Pairs { uvec2 rows[]; } pairs;
+
+void main() {
+	uint index = gl_GlobalInvocationID.x;
+	if (index >= min(counters.words[COUNT_ROUND_PAIRS], body.Limits.w / 2u)) return;
+	Solid a = SolidOfActive(pairs.rows[index].x), b = SolidOf(pairs.rows[index].y);
+	if (b.Index != BODY_NONE && b.Slot < a.Slot) {
+		Solid held = a;
+		a = b;
+		b = held;
+	}
+	vec4 sizeA = shapes.rows[a.Shape].Size * a.Scale, sizeB = shapes.rows[b.Shape].Size * b.Scale;
+	vec3 normal;
+	vec4 points[4];
+	uint count = RoundsMeet(
+		b.Position - a.Position, Rotate(a.Rotation, vec3(0.0, sizeA.y, 0.0)), sizeA.x,
+		Rotate(b.Rotation, vec3(0.0, sizeB.y, 0.0)), sizeB.x, normal, points
+	);
+	EmitPair(a, b, normal, count, points);
+}

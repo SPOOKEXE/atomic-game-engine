@@ -237,13 +237,11 @@ TEST_CASE(
 }
 
 TEST_CASE("every service member is reachable in both languages", "[scripting][services]") {
-	// **The case that would have caught `GetTeleportData`.** The cases above ask
+	// **Every member, not only every service.** The cases above ask
 	// whether a *service* is reachable, which is what the catalogue claims; this
 	// asks whether every *member* of one is, which the catalogue cannot claim
-	// because a language mask is per service. `TeleportService::GetTeleportData`
-	// lived in that gap from v0.15 to v0.16 - declared in `engine.d.ts`, present
-	// in Luau, absent in JavaScript - and so did `ContextActionService`'s two
-	// reporting methods.
+	// because a language mask is per service. A method declared in `engine.d.ts`,
+	// present in Luau and absent in JavaScript lives in that gap.
 	//
 	// **A hand-written list, deliberately, and it is the point rather than a
 	// duplicate.** Reading the surfaces back would assert that the installers
@@ -268,8 +266,20 @@ TEST_CASE("every service member is reachable in both languages", "[scripting][se
 	const std::vector<Surface> SURFACES = {
 		{"MessagingService", {"PublishAsync", "SubscribeAsync"}, {}},
 		{"TeleportService",
-		 {"Teleport", "GetLocalPlayerTeleportData", "GetTeleportData"},
-		 {"TeleportResult", "Teleported", "TeleportInitFailed"},
+		 {"Teleport",
+		  "TeleportAsync",
+		  "TeleportPartyAsync",
+		  "TeleportToPlaceInstance",
+		  "TeleportToPrivateServer",
+		  "TeleportToSpawnByName",
+		  "ReserveServerAsync",
+		  "ReserveServer",
+		  "GetLocalPlayerTeleportData",
+		  "GetArrivingTeleportGui",
+		  "SetTeleportGui",
+		  "SetTeleportSetting",
+		  "GetTeleportSetting"},
+		 {"TeleportResult", "TeleportInitFailed", "LocalPlayerArrivedFromTeleport"},
 		 {"TeleportRequested"}},
 		{"MemoryStoreService", {"GetAsync", "SetAsync", "UpdateAsync", "RemoveAsync"}, {}},
 		{"DataStoreService", {"GetAsync", "SetAsync", "RemoveAsync"}, {}},
@@ -306,8 +316,15 @@ TEST_CASE("every service member is reachable in both languages", "[scripting][se
 		  "WindowFocused",
 		  "WindowFocusReleased",
 		  "LastInputTypeChanged"}},
-		{"SoundService", {"GetListener", "SetListener"}, {"Volume"}},
-		{"PhysicsService", {"GetCollisionGroup", "GetCollisionGroups"}, {"CollisionGroupCount"}},
+		{"PhysicsService",
+		 {"CollisionGroupSetCollidable",
+		  "CollisionGroupsAreCollidable",
+		  "GetCollisionGroup",
+		  "GetCollisionGroups",
+		  "RegisterCollisionGroup",
+		  "RenameCollisionGroup",
+		  "UnregisterCollisionGroup"},
+		 {"CollisionGroupCount"}},
 		{"VRService",
 		 {"GetUserCFrame", "GetUserCFrameEnabled", "RecenterUserHeadCFrame"},
 		 {"VREnabled", "UserCFrameChanged"}},
@@ -372,11 +389,6 @@ TEST_CASE("every service member is reachable in both languages", "[scripting][se
 		  "GetInstanceRemovedSignal"},
 		 {"TagAdded", "TagRemoved"}},
 		{"HttpService", {"JSONEncode", "JSONDecode", "GenerateGUID", "UrlEncode"}, {}},
-		{"GltfService", {"Encode", "Decode", "ReadDocument", "ReadAccessor"}, {}},
-		{"KinematicsService", {"Forward", "ToLocal", "TwoBone", "Fabrik", "Ccd", "Aim"}, {}},
-		{"GeometryService",
-		 {"Tube", "Lathe", "Cap", "Stitch", "Merge", "Subdivide", "Mirror", "Weld", "Scatter", "ApplyTo"},
-		 {}},
 		{"TweenService", {"GetValue", "Create"}, {}},
 		{"Debris", {"AddItem"}, {}},
 		{"UpdateCadenceService",
@@ -474,8 +486,7 @@ TEST_CASE("every service member is reachable in both languages", "[scripting][se
 			// whether a chunk *ran*.** A script returning `false` ran perfectly
 			// well, so `return typeof(x) == 'function'` passes whatever the answer
 			// is - which is how the first version of this case reported green
-			// against a `TeleportService` with `GetTeleportData` deliberately
-			// removed.
+			// against a service with a method deliberately removed.
 			//
 			// **`type`/`typeof` and not a nil test**, because a member that exists
 			// and is not callable is the other half of the same mistake: a signal

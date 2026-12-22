@@ -86,7 +86,7 @@ namespace {
 // only to decide whether to record an undo entry, so a refused write and a write
 // that changed nothing are the same non-event. The symptom was a `MeshId` that
 // stayed blank, a `MeshPart` that kept drawing `MeshTable`'s fallback cube, and a
-// `TextureID` that never tinted it - three bugs with one cause, and all three
+// colour map that never tinted it - three bugs with one cause, and all three
 // looked like content that had failed to arrive.
 // **The tests call `studio::ChosenContentValue`, which is the function the panel
 // calls.** A helper written out here instead would be a second copy of the thing
@@ -108,7 +108,7 @@ namespace {
 }
 
 TEST_CASE("content rows get a picker that writes and round-trips their value", "[studio][properties]") {
-	SECTION("a mesh part's content rows all get a picker") {
+	SECTION("a mesh part's and a Material's content rows all get a picker") {
 		engine::scene::RegisterSceneComponents();
 		engine::scene::RegisterSceneClasses();
 
@@ -116,21 +116,28 @@ TEST_CASE("content rows get a picker that writes and round-trips their value", "
 		const Entity part = store.CreateInstance(Classes::Find(Name("MeshPart")), "Imported");
 		REQUIRE(part != engine::ecs::NULL_ENTITY);
 
-		// `MeshId` and `TextureID` are Roblox's names and, since v0.10, the only
-		// ones - the `BasePart` aliases `Mesh` and `ColorMap` are gone, because
-		// geometry loaded from a file is not something a plain `Part` has.
-		for (const auto &[property, kind] : {
-				 std::pair<std::string_view, AssetKind>{"MeshId", AssetKind::Mesh},
-				 std::pair<std::string_view, AssetKind>{"TextureID", AssetKind::Texture},
-				 std::pair<std::string_view, AssetKind>{"NormalMap", AssetKind::Texture},
-				 std::pair<std::string_view, AssetKind>{"RoughnessMap", AssetKind::Texture},
-				 std::pair<std::string_view, AssetKind>{"MetalnessMap", AssetKind::Texture},
-				 std::pair<std::string_view, AssetKind>{"OcclusionMap", AssetKind::Texture},
-				 std::pair<std::string_view, AssetKind>{"HeightMap", AssetKind::Texture},
-				 std::pair<std::string_view, AssetKind>{"EmissiveMap", AssetKind::Texture},
+		const Entity material = store.CreateInstance(Classes::Find(Name("Material")), "Look");
+		REQUIRE(material != engine::ecs::NULL_ENTITY);
+
+		// The mesh is the part's own, and the maps belong to the Material it wears.
+		struct Expected {
+			Entity Instance;
+			std::string_view Property;
+			AssetKind Kind;
+		};
+		for (const auto &[instance, property, kind] : {
+				 Expected{part, "MeshId", AssetKind::Mesh},
+				 Expected{material, "ColorMap", AssetKind::Texture},
+				 Expected{material, "NormalMap", AssetKind::Texture},
+				 Expected{material, "RoughnessMap", AssetKind::Texture},
+				 Expected{material, "MetalnessMap", AssetKind::Texture},
+				 Expected{material, "OcclusionMap", AssetKind::Texture},
+				 Expected{material, "HeightMap", AssetKind::Texture},
+				 Expected{material, "EmissiveMap", AssetKind::Texture},
+				 Expected{material, "PackedPbrMap", AssetKind::Texture},
 			 }) {
 			INFO(property);
-			const Row row = Inspect(store, part, property);
+			const Row row = Inspect(store, instance, property);
 
 			// Declared at all. A property removed from the class tree takes its
 			// picker with it and the row simply is not there.
@@ -151,7 +158,7 @@ TEST_CASE("content rows get a picker that writes and round-trips their value", "
 		// **The point of the split, from the panel's side.** A mesh reference on a
 		// `Part` was a picker that did nothing: you chose a mesh, the six-sided box
 		// did not change, and nothing said the class was the wrong one. A `Part` is
-		// textured by a `Material` instance under it instead.
+		// textured by the `Material` it wears instead.
 		engine::scene::RegisterSceneComponents();
 		engine::scene::RegisterSceneClasses();
 
@@ -162,7 +169,6 @@ TEST_CASE("content rows get a picker that writes and round-trips their value", "
 		CHECK_FALSE(Inspect(store, part, "Mesh").Found);
 		CHECK_FALSE(Inspect(store, part, "MeshId").Found);
 		CHECK_FALSE(Inspect(store, part, "ColorMap").Found);
-		CHECK_FALSE(Inspect(store, part, "TextureID").Found);
 	}
 
 	SECTION("confirming a picker writes the property") {
@@ -233,13 +239,13 @@ TEST_CASE("content rows get a picker that writes and round-trips their value", "
 
 		for (const Row &row : {
 				 Row{"MeshPart", "MeshId"},
-				 Row{"MeshPart", "TextureID"},
-				 Row{"MeshPart", "NormalMap"},
-				 Row{"MeshPart", "RoughnessMap"},
-				 Row{"MeshPart", "MetalnessMap"},
-				 Row{"MeshPart", "OcclusionMap"},
-				 Row{"MeshPart", "HeightMap"},
-				 Row{"MeshPart", "EmissiveMap"},
+				 Row{"Material", "ColorMap"},
+				 Row{"Material", "NormalMap"},
+				 Row{"Material", "RoughnessMap"},
+				 Row{"Material", "MetalnessMap"},
+				 Row{"Material", "OcclusionMap"},
+				 Row{"Material", "HeightMap"},
+				 Row{"Material", "EmissiveMap"},
 				 Row{"Material", "MaterialId"},
 				 Row{"Sound", "SoundId"},
 			 }) {

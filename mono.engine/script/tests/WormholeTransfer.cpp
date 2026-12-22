@@ -165,6 +165,7 @@ namespace {
 			script::PortalTransferDurability durability,
 			bool characters
 		) {
+			store.AskHooks(core::HookConsumer::Host, core::HookFamily::Replication);
 			scene::InstallServices(store);
 			store.SetResource(scene::Gravity{core::Vector3{}});
 			physics::PreparePhysicsWorld(store);
@@ -498,7 +499,10 @@ TEST_CASE(
 ) {
 	const int framesPerSecond = GENERATE(30, 60, 144, 240);
 	const bool impaired = GENERATE(false, true);
-	CAPTURE(framesPerSecond, impaired);
+	// How fast it goes back out: strolling, or thrown clear of the throat within
+	// one tick, so that it is no rider by the time the handoff is looked at.
+	const double away = GENERATE(1.0, 60.0);
+	CAPTURE(framesPerSecond, impaired, away);
 	// Frames covering `seconds` at this rate.
 	const auto frames = [&](int seconds) { return seconds * framesPerSecond; };
 	Worlds worlds(framesPerSecond, impaired ? Impairment{150, 30, 5, true, true} : Impairment{}, false);
@@ -511,6 +515,7 @@ TEST_CASE(
 			// The step is reversible: a reversed direction retraces the path.
 			for (double &component : rider->Direction)
 				component = -component;
+			rider->Speed = away;
 		});
 	};
 
@@ -655,7 +660,7 @@ namespace {
 			uint64_t Tick = 0;
 		};
 		Worlds &Pair;
-		const core::Vector3 Direction{0.0f, 0.0f, 1.0f};
+		core::Vector3 Direction{0.0f, 0.0f, 1.0f};
 		ecs::Entity Player;
 		scene::BodyIdentity Identity;
 		uint64_t NextTick = 1;
@@ -810,6 +815,40 @@ TEST_CASE(
 			  << " jitter_ms=" << jitter << " loss=" << loss << " disorder=" << disorder
 			  << " threaded=" << threaded << " inputs=" << lastSent << " near=" << near << " far=" << far
 			  << " included=" << included << '\n';
+}
+
+TEST_CASE("a player hurt in a doorway is still hurt when it steps back out", "[script][wormhole]") {
+	Worlds worlds(60, {}, false, script::PortalTransferDurability::InMemoryOnly, Threading(false), true);
+	Walker walker(worlds);
+	// Deep enough that a walk to the band takes several ticks.
+	worlds.Universe.Enter(worlds.Near, [](ecs::Store &store) {
+		store.Each<scene::Wormhole>([](ecs::Entity, scene::Wormhole &mouth) { mouth.Depth = 4.0f; });
+	});
+	bool hurt = false;
+	for (int tick = 0; tick < 480 && !hurt; ++tick) {
+		walker.Step(0);
+		worlds.Universe.Enter(worlds.Near, [&](ecs::Store &store) {
+			const auto *rig = store.Get<scene::Character>(scene::CharacterOf(store, walker.Player));
+			const auto *rider = rig ? store.Get<scene::WormholeRider>(rig->Root) : nullptr;
+			if (rider == nullptr || !rider->Offered) return;
+			store.GetMutable<scene::Humanoid>(rig->Humanoid)->Health = 40.0f;
+			walker.Direction = {0.0f, 0.0f, -1.0f};
+			hurt = true;
+		});
+	}
+	REQUIRE(hurt);
+	for (int tick = 0; tick < 60; ++tick)
+		walker.Step(0);
+	const auto receipts = worlds.Receipts(worlds.Near);
+	REQUIRE(receipts.size() == 1);
+	CHECK(receipts.front().Stage == script::PortalTransferStage::Refused);
+	worlds.Universe.Enter(worlds.Near, [&](ecs::Store &store) {
+		const auto *rig = store.Get<scene::Character>(scene::CharacterOf(store, walker.Player));
+		REQUIRE(rig != nullptr);
+		CHECK_FALSE(store.Has<scene::WormholeRider>(rig->Root));
+		CHECK(store.Get<scene::Humanoid>(rig->Humanoid)->Health == 40.0f);
+		CHECK(store.Get<scene::Humanoid>(rig->Humanoid)->Enabled);
+	});
 }
 
 TEST_CASE(

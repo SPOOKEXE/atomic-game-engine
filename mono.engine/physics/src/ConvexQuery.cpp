@@ -1,9 +1,13 @@
 #include "ConvexQuery.hpp"
 
+#include "CompoundContact.hpp"
 #include "ContactPairs.hpp"
 #include "FaceManifold.hpp"
 
+#include <engine/collision/CompoundHull.hpp>
 #include <engine/collision/TriangleMesh.hpp>
+#include <engine/collision/TriangleSweep.hpp>
+#include <engine/physics/Continuous.hpp>
 #include <engine/physics/Integrate.hpp>
 
 #include <algorithm>
@@ -84,7 +88,7 @@ namespace engine::physics {
 
 		// The closest point of a triangle to the origin, as barycentric weights.
 		//
-		// The same region walk `collision::ClosestPointOnTriangle` uses, against
+		// The same region walk `core::math::triangles::Closest` uses, against
 		// the origin rather than an arbitrary point, and returning weights for
 		// the reason above.
 		void ClosestOnTriangle(
@@ -307,6 +311,208 @@ namespace engine::physics {
 			return true;
 		}
 
+		// The middle of a shape. The hulls of a compound all have its frame, so
+		// for a hull that is the middle of its box.
+		core::Vector3 MiddleOf(const ShapeInstance &shape) {
+			return shape.Hull == nullptr ? shape.Frame.Position
+										 : shape.Frame.PointToWorldSpace(shape.Hull->Bounds.Centre());
+		}
+
+		// `ClosestPoints` for two convex pieces.
+		//
+		// @param around Given the tetrahedron that holds the origin, when the walk
+		//               ends in one. Left alone otherwise.
+		ConvexSeparation WalkToOrigin(
+			const ShapeInstance &first,
+			const ShapeInstance &second,
+			float beyond,
+			float touching,
+			std::optional<std::array<Vertex, 4>> *around
+		) {
+			ConvexSeparation answer;
+
+			// **A direction that is a fact about the shapes rather than a constant.**
+			// Starting from a fixed axis makes the first support point a function of
+			// how the world happens to be oriented, and on a symmetric pair it can
+			// pick two antipodal features that take several extra iterations to
+			// leave. The centres are the cheapest honest guess.
+			core::Vector3 direction = MiddleOf(first) - MiddleOf(second);
+			if (direction.MagnitudeSquared() < CONVEX_EPSILON) {
+				direction = core::Vector3::XAxis;
+			}
+
+			std::array<Vertex, 4> simplex{};
+			size_t count = 1;
+			simplex[0] = Support(first, second, direction);
+
+			// The closest point of the current simplex to the origin, and the
+			// weights that produced it - which are also what turn the simplex's
+			// witnesses into the two surface points.
+			core::Vector3 closest = simplex[0].Difference;
+			float weights[4] = {1.0f, 0.0f, 0.0f, 0.0f};
+
+			for (size_t iteration = 0; iteration < GJK_ITERATIONS; iteration++) {
+				// **The search direction is toward the origin from the closest
+				// point, and the termination test is against that point rather than
+				// against zero.** Testing `support(d) . d <= 0` is the *intersection*
+				// form of GJK, which asks "can the origin be reached at all"; used in
+				// a distance search it terminates on the first step and hands back
+				// the simplex it started from - which is the *furthest* pair of
+				// features rather than the nearest. Two unit cubes four metres apart
+				// came out five metres apart, with the witness points on their far
+				// faces.
+				if (closest.MagnitudeSquared() <= touching) {
+					answer.Overlapping = true;
+					return answer;
+				}
+
+				const core::Vector3 toOrigin = closest * -1.0f;
+				const Vertex next = Support(first, second, toOrigin);
+
+				// The plane through `next` parts the shapes, so they are at least this
+				// far apart.
+				const float ahead = closest.Dot(next.Difference);
+				if (ahead > 0.0f && ahead > beyond * closest.Magnitude()) {
+					answer.Distance = ahead / closest.Magnitude();
+					return answer;
+				}
+
+				// No progress: the furthest the shapes reach toward the origin is no
+				// nearer than the simplex already is, so nothing beyond the current
+				// feature can be closer.
+				const float gained = closest.Dot(closest) - closest.Dot(next.Difference);
+				if (gained <= std::max(touching, CONVEX_EPSILON * closest.MagnitudeSquared())) {
+					break;
+				}
+
+				simplex[count++] = next;
+
+				// Reduce to the feature nearest the origin, dropping the vertices
+				// that feature does not use - which is what keeps the simplex from
+				// carrying a corner it has already left behind.
+				std::array<Vertex, 4> kept{};
+				float keptWeights[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+				size_t keptCount = 0;
+
+				if (count == 2) {
+					float pair[2] = {0.0f, 0.0f};
+					ClosestOnSegment(simplex[0].Difference, simplex[1].Difference, pair[0], pair[1]);
+					closest = simplex[0].Difference * pair[0] + simplex[1].Difference * pair[1];
+					for (size_t index = 0; index < 2; index++) {
+						if (pair[index] > 0.0f) {
+							keptWeights[keptCount] = pair[index];
+							kept[keptCount++] = simplex[index];
+						}
+					}
+				} else if (count == 3) {
+					float triple[3] = {0.0f, 0.0f, 0.0f};
+					ClosestOnTriangle(
+						simplex[0].Difference, simplex[1].Difference, simplex[2].Difference, triple
+					);
+					closest = simplex[0].Difference * triple[0] + simplex[1].Difference * triple[1] +
+							  simplex[2].Difference * triple[2];
+					for (size_t index = 0; index < 3; index++) {
+						if (triple[index] > 0.0f) {
+							keptWeights[keptCount] = triple[index];
+							kept[keptCount++] = simplex[index];
+						}
+					}
+				} else {
+					bool outside[4] = {};
+					// **A flat tetrahedron contains nothing.** A segment-backed
+					// shape (a capsule's core) against a box face gives four
+					// coplanar support points, and the side tests on a flat
+					// simplex can all say "inside" for an origin off its plane -
+					// which read as two shapes a metre apart overlapping. Every
+					// face is a candidate for the nearest point instead.
+					const core::Vector3 &origin = simplex[0].Difference;
+					const float volume = std::abs(
+						(simplex[1].Difference - origin)
+							.Dot((simplex[2].Difference - origin).Cross(simplex[3].Difference - origin))
+					);
+					const float span = std::max(
+						{(simplex[1].Difference - origin).MagnitudeSquared(),
+						 (simplex[2].Difference - origin).MagnitudeSquared(),
+						 (simplex[3].Difference - origin).MagnitudeSquared(),
+						 CONVEX_EPSILON}
+					);
+					if (volume <= CONVEX_EPSILON * span * std::sqrt(span)) {
+						outside[0] = outside[1] = outside[2] = outside[3] = true;
+					} else if (OutsideFaces(simplex, outside) == 0) {
+						if (around != nullptr) *around = simplex;
+						answer.Overlapping = true;
+						return answer;
+					}
+
+					// The face the origin is *nearest* to, over the faces it is
+					// outside of. Written as a search over the four rather than as a
+					// chain of tests, because the chain is where a tetrahedron case
+					// is traditionally wrong.
+					constexpr int FACES[4][3] = {{1, 2, 3}, {0, 3, 2}, {0, 1, 3}, {0, 2, 1}};
+					float nearest = -1.0f;
+
+					for (int face = 0; face < 4; face++) {
+						if (!outside[face]) {
+							continue;
+						}
+
+						const Vertex *corners[3] = {
+							&simplex[static_cast<size_t>(FACES[face][0])],
+							&simplex[static_cast<size_t>(FACES[face][1])],
+							&simplex[static_cast<size_t>(FACES[face][2])],
+						};
+
+						float triple[3] = {0.0f, 0.0f, 0.0f};
+						ClosestOnTriangle(
+							corners[0]->Difference, corners[1]->Difference, corners[2]->Difference, triple
+						);
+						const core::Vector3 point = corners[0]->Difference * triple[0] +
+													corners[1]->Difference * triple[1] +
+													corners[2]->Difference * triple[2];
+
+						const float reachSquared = point.MagnitudeSquared();
+						if (nearest >= 0.0f && reachSquared >= nearest) {
+							continue;
+						}
+
+						nearest = reachSquared;
+						closest = point;
+						keptCount = 0;
+						for (size_t index = 0; index < 3; index++) {
+							if (triple[index] > 0.0f) {
+								keptWeights[keptCount] = triple[index];
+								kept[keptCount++] = *corners[index];
+							}
+						}
+					}
+				}
+
+				if (keptCount == 0) {
+					// Every weight was zero, which only happens for a simplex whose
+					// vertices coincide. The shapes touch at a point.
+					answer.Overlapping = true;
+					return answer;
+				}
+
+				simplex = kept;
+				count = keptCount;
+				for (size_t index = 0; index < 4; index++) {
+					weights[index] = index < keptCount ? keptWeights[index] : 0.0f;
+				}
+			}
+
+			// The two surface points are the same combination of the same simplex
+			// the closest difference point is, which is why the witnesses were
+			// carried along rather than recovered afterwards.
+			for (size_t index = 0; index < count; index++) {
+				answer.OnFirst = answer.OnFirst + simplex[index].First * weights[index];
+				answer.OnSecond = answer.OnSecond + simplex[index].Second * weights[index];
+			}
+			answer.Distance = closest.Magnitude();
+			answer.Overlapping = answer.Distance <= CONVEX_EPSILON;
+			return answer;
+		}
+
 		// A tetrahedron of the Minkowski difference that contains the origin, or
 		// nothing when the shapes do not overlap.
 		//
@@ -348,7 +554,14 @@ namespace engine::physics {
 					return true;
 				}
 			}
-			return false;
+
+			// The walk proves nothing by running out: it can circle among the same
+			// few corners round an origin well inside. The distance walk only ever
+			// gets nearer, so it decides.
+			std::optional<std::array<Vertex, 4>> around;
+			WalkToOrigin(first, second, 0.0f, 1e-12f, &around);
+			if (around.has_value()) out = *around;
+			return around.has_value();
 		}
 
 		// One face of the expanding polytope.
@@ -413,184 +626,55 @@ namespace engine::physics {
 		}
 	}
 
-	ConvexSeparation ClosestPoints(const ShapeInstance &first, const ShapeInstance &second) {
-		ConvexSeparation answer;
+	ConvexSeparation
+	ClosestPoints(const ShapeInstance &first, const ShapeInstance &second, float beyond, float touching) {
+		if (NamesCompound(first, second)) return CompoundClosestPoints(first, second, beyond);
+		return WalkToOrigin(first, second, beyond, touching, nullptr);
+	}
 
-		// **A direction that is a fact about the shapes rather than a constant.**
-		// Starting from a fixed axis makes the first support point a function of
-		// how the world happens to be oriented, and on a symmetric pair it can
-		// pick two antipodal features that take several extra iterations to
-		// leave. The centres are the cheapest honest guess.
-		core::Vector3 direction = first.Frame.Position - second.Frame.Position;
-		if (direction.MagnitudeSquared() < CONVEX_EPSILON) {
-			direction = core::Vector3::XAxis;
+	namespace {
+		// Cores nearer than this, in metres, no longer give their direction well.
+		constexpr float CORE_CLOSE = 0.0001f;
+
+		// A sphere as its centre, or a capsule as the segment inside it. Other
+		// shapes are left as they are.
+		//
+		// @return The radius taken off.
+		float PeelRound(ShapeInstance &shape) {
+			if (shape.Shape != scene::ShapeKind::Sphere && shape.Shape != scene::ShapeKind::Capsule)
+				return 0.0f;
+			const float radius = shape.Extent.X;
+			shape.Extent.X = 0.0f;
+			return radius;
 		}
-
-		std::array<Vertex, 4> simplex{};
-		size_t count = 1;
-		simplex[0] = Support(first, second, direction);
-
-		// The closest point of the current simplex to the origin, and the
-		// weights that produced it - which are also what turn the simplex's
-		// witnesses into the two surface points.
-		core::Vector3 closest = simplex[0].Difference;
-		float weights[4] = {1.0f, 0.0f, 0.0f, 0.0f};
-
-		for (size_t iteration = 0; iteration < GJK_ITERATIONS; iteration++) {
-			// **The search direction is toward the origin from the closest
-			// point, and the termination test is against that point rather than
-			// against zero.** Testing `support(d) . d <= 0` is the *intersection*
-			// form of GJK, which asks "can the origin be reached at all"; used in
-			// a distance search it terminates on the first step and hands back
-			// the simplex it started from - which is the *furthest* pair of
-			// features rather than the nearest. Two unit cubes four metres apart
-			// came out five metres apart, with the witness points on their far
-			// faces.
-			if (closest.MagnitudeSquared() <= CONVEX_EPSILON) {
-				answer.Overlapping = true;
-				return answer;
-			}
-
-			const core::Vector3 toOrigin = closest * -1.0f;
-			const Vertex next = Support(first, second, toOrigin);
-
-			// No progress: the furthest the shapes reach toward the origin is no
-			// nearer than the simplex already is, so nothing beyond the current
-			// feature can be closer.
-			const float gained = closest.Dot(closest) - closest.Dot(next.Difference);
-			if (gained <= CONVEX_EPSILON * std::max(1.0f, closest.MagnitudeSquared())) {
-				break;
-			}
-
-			simplex[count++] = next;
-
-			// Reduce to the feature nearest the origin, dropping the vertices
-			// that feature does not use - which is what keeps the simplex from
-			// carrying a corner it has already left behind.
-			std::array<Vertex, 4> kept{};
-			float keptWeights[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-			size_t keptCount = 0;
-
-			if (count == 2) {
-				float pair[2] = {0.0f, 0.0f};
-				ClosestOnSegment(simplex[0].Difference, simplex[1].Difference, pair[0], pair[1]);
-				closest = simplex[0].Difference * pair[0] + simplex[1].Difference * pair[1];
-				for (size_t index = 0; index < 2; index++) {
-					if (pair[index] > 0.0f) {
-						keptWeights[keptCount] = pair[index];
-						kept[keptCount++] = simplex[index];
-					}
-				}
-			} else if (count == 3) {
-				float triple[3] = {0.0f, 0.0f, 0.0f};
-				ClosestOnTriangle(
-					simplex[0].Difference, simplex[1].Difference, simplex[2].Difference, triple
-				);
-				closest = simplex[0].Difference * triple[0] + simplex[1].Difference * triple[1] +
-						  simplex[2].Difference * triple[2];
-				for (size_t index = 0; index < 3; index++) {
-					if (triple[index] > 0.0f) {
-						keptWeights[keptCount] = triple[index];
-						kept[keptCount++] = simplex[index];
-					}
-				}
-			} else {
-				bool outside[4] = {};
-				// **A flat tetrahedron contains nothing.** A segment-backed
-				// shape (a capsule's core) against a box face gives four
-				// coplanar support points, and the side tests on a flat
-				// simplex can all say "inside" for an origin off its plane -
-				// which read as two shapes a metre apart overlapping. Every
-				// face is a candidate for the nearest point instead.
-				const core::Vector3 &origin = simplex[0].Difference;
-				const float volume = std::abs(
-					(simplex[1].Difference - origin)
-						.Dot((simplex[2].Difference - origin).Cross(simplex[3].Difference - origin))
-				);
-				const float span = std::max(
-					{(simplex[1].Difference - origin).MagnitudeSquared(),
-					 (simplex[2].Difference - origin).MagnitudeSquared(),
-					 (simplex[3].Difference - origin).MagnitudeSquared(),
-					 CONVEX_EPSILON}
-				);
-				if (volume <= CONVEX_EPSILON * span * std::sqrt(span)) {
-					outside[0] = outside[1] = outside[2] = outside[3] = true;
-				} else if (OutsideFaces(simplex, outside) == 0) {
-					answer.Overlapping = true;
-					return answer;
-				}
-
-				// The face the origin is *nearest* to, over the faces it is
-				// outside of. Written as a search over the four rather than as a
-				// chain of tests, because the chain is where a tetrahedron case
-				// is traditionally wrong.
-				constexpr int FACES[4][3] = {{1, 2, 3}, {0, 3, 2}, {0, 1, 3}, {0, 2, 1}};
-				float nearest = -1.0f;
-
-				for (int face = 0; face < 4; face++) {
-					if (!outside[face]) {
-						continue;
-					}
-
-					const Vertex *corners[3] = {
-						&simplex[static_cast<size_t>(FACES[face][0])],
-						&simplex[static_cast<size_t>(FACES[face][1])],
-						&simplex[static_cast<size_t>(FACES[face][2])],
-					};
-
-					float triple[3] = {0.0f, 0.0f, 0.0f};
-					ClosestOnTriangle(
-						corners[0]->Difference, corners[1]->Difference, corners[2]->Difference, triple
-					);
-					const core::Vector3 point = corners[0]->Difference * triple[0] +
-												corners[1]->Difference * triple[1] +
-												corners[2]->Difference * triple[2];
-
-					const float reachSquared = point.MagnitudeSquared();
-					if (nearest >= 0.0f && reachSquared >= nearest) {
-						continue;
-					}
-
-					nearest = reachSquared;
-					closest = point;
-					keptCount = 0;
-					for (size_t index = 0; index < 3; index++) {
-						if (triple[index] > 0.0f) {
-							keptWeights[keptCount] = triple[index];
-							kept[keptCount++] = *corners[index];
-						}
-					}
-				}
-			}
-
-			if (keptCount == 0) {
-				// Every weight was zero, which only happens for a simplex whose
-				// vertices coincide. The shapes touch at a point.
-				answer.Overlapping = true;
-				return answer;
-			}
-
-			simplex = kept;
-			count = keptCount;
-			for (size_t index = 0; index < 4; index++) {
-				weights[index] = index < keptCount ? keptWeights[index] : 0.0f;
-			}
-		}
-
-		// The two surface points are the same combination of the same simplex
-		// the closest difference point is, which is why the witnesses were
-		// carried along rather than recovered afterwards.
-		for (size_t index = 0; index < count; index++) {
-			answer.OnFirst = answer.OnFirst + simplex[index].First * weights[index];
-			answer.OnSecond = answer.OnSecond + simplex[index].Second * weights[index];
-		}
-		answer.Distance = closest.Magnitude();
-		answer.Overlapping = answer.Distance <= CONVEX_EPSILON;
-		return answer;
 	}
 
 	ConvexPenetration PenetrationBetween(const ShapeInstance &first, const ShapeInstance &second) {
+		if (NamesCompound(first, second)) return CompoundPenetration(first, second);
 		ConvexPenetration answer;
+
+		// A round side is measured from its core, as the gap between the cores less
+		// the radii. The searches below close on a round surface a little at a
+		// time and can run out of steps on a shallow overlap, which then reads as
+		// none. A core inside the other shape is searched for its own way out, and
+		// only cores too thin to have one leave it to the round shapes.
+		ShapeInstance firstCore = first, secondCore = second;
+		const float radii = PeelRound(firstCore) + PeelRound(secondCore);
+		if (radii > 0.0f) {
+			const ConvexSeparation apart = ClosestPoints(firstCore, secondCore, radii, 1e-12f);
+			if (!apart.Overlapping && apart.Distance > radii) return answer;
+			if (!apart.Overlapping && apart.Distance > CORE_CLOSE) {
+				answer.Normal = (apart.OnSecond - apart.OnFirst) * (1.0f / apart.Distance);
+				answer.Depth = radii - apart.Distance;
+				answer.Overlapping = true;
+				return answer;
+			}
+			answer = PenetrationBetween(firstCore, secondCore);
+			if (answer.Overlapping) {
+				answer.Depth += radii;
+				return answer;
+			}
+		}
 
 		// **The tetrahedron comes from the intersection walk, not from four
 		// chosen directions.** See `OriginSimplex`, which carries the
@@ -771,7 +855,8 @@ namespace engine::physics {
 			const ShapeInstance &second,
 			const core::Vector3 &secondLinear,
 			float seconds,
-			bool permitSeparatingContact
+			bool permitSeparatingContact,
+			float skin = SWEEP_SKIN
 		) {
 			ConvexSweep answer;
 			if (!(seconds > 0.0f) || !std::isfinite(seconds)) return answer;
@@ -784,6 +869,10 @@ namespace engine::physics {
 					   std::abs(dot(shape.Axis[1], axis)) * shape.Extent.Y +
 					   std::abs(dot(shape.Axis[2], axis)) * shape.Extent.Z;
 			};
+			// Without a skin to swallow it, the rounding of a path along a face would
+			// end in that face some way ahead.
+			const double level =
+				skin > 0.0f ? 0.0 : CONVEX_EPSILON * (firstLinear - secondLinear).Magnitude();
 			std::array<core::Vector3, 15> axes;
 			size_t count = 0;
 			for (size_t axis = 0; axis < 3; axis++) {
@@ -826,8 +915,8 @@ namespace engine::physics {
 					nearestGap = gap;
 					initialNormal = normal;
 				}
-				const double paddedReach = reach + SWEEP_SKIN;
-				if (speed == 0) {
+				const double paddedReach = reach + skin;
+				if (std::abs(speed) <= level) {
 					if (std::abs(offset) > paddedReach) return answer;
 					continue;
 				}
@@ -987,6 +1076,78 @@ namespace engine::physics {
 			return answer;
 		}
 
+		// How far back a pair that only just touches is moved to find its normal.
+		constexpr float TOUCH_PROBE = 0.001f;
+
+		// The gap between two shapes, told apart from touching down to the sweep's
+		// skin. The plain search calls a millimetre a touch, which is all of
+		// `CONTINUOUS_BITE`: a body stopped there is left short of the contact.
+		// A round side is measured from its core, where the search is exact.
+		//
+		// @param toward Set to the direction from the first to the second, when
+		// they are apart. The points between two surfaces this close no longer
+		// give it.
+		ConvexSeparation SweptGap(
+			const ShapeInstance &first, const ShapeInstance &second, float beyond, core::Vector3 &toward
+		) {
+			ShapeInstance firstCore = first, secondCore = second;
+			const float firstRadius = PeelRound(firstCore), secondRadius = PeelRound(secondCore);
+			const float radii = firstRadius + secondRadius;
+			ConvexSeparation gap = ClosestPoints(
+				firstCore, secondCore, beyond + radii, radii > 0.0f ? 1e-12f : SWEEP_SKIN * SWEEP_SKIN
+			);
+			if (gap.Overlapping) return gap;
+			toward = (gap.OnSecond - gap.OnFirst).Unit();
+			if (!(radii > 0.0f)) return gap;
+			gap.OnFirst = gap.OnFirst + toward * firstRadius;
+			gap.OnSecond = gap.OnSecond - toward * secondRadius;
+			gap.Overlapping = gap.Distance <= radii;
+			gap.Distance = std::max(gap.Distance - radii, 0.0f);
+			return gap;
+		}
+
+		// Whether a shape is the same from both ends of every axis, so that
+		// `ProjectionRadius` measures it.
+		bool Centred(const ShapeInstance &shape) {
+			return shape.Shape == scene::ShapeKind::Box || shape.Shape == scene::ShapeKind::Sphere ||
+				   shape.Shape == scene::ShapeKind::Cylinder || shape.Shape == scene::ShapeKind::Capsule;
+		}
+
+		// Whether one direction alone shows that two shapes stay apart for the
+		// whole of a motion: their shadows on it are further apart than the motion
+		// can close. Most neighbours in a heap slide past or away, and this settles
+		// them without a distance search.
+		//
+		// @param relative How fast the first moves against the second.
+		// @param turning  The most any point of either moves by turning, metres a
+		//                 second.
+		bool StayApart(
+			const ShapeInstance &first,
+			const ShapeInstance &second,
+			const core::Vector3 &relative,
+			float turning,
+			float seconds
+		) {
+			if (!Centred(first) || !Centred(second)) return false;
+			// Past anything the sweep would take for a touch, which is a millimetre.
+			constexpr float CLEAR = 0.0015f;
+			const core::Vector3 offset = second.Frame.Position - first.Frame.Position;
+			const auto parts = [&](const core::Vector3 &axis) {
+				const float along = offset.Dot(axis);
+				const float closing = along >= 0.0f ? relative.Dot(axis) : -relative.Dot(axis);
+				const float gap =
+					std::abs(along) - ProjectionRadius(first, axis) - ProjectionRadius(second, axis);
+				return gap > CLEAR + (std::max(closing, 0.0f) + turning) * seconds;
+			};
+			if (parts(offset.Unit())) return true;
+			for (const ShapeInstance *shape : {&first, &second}) {
+				if (shape->Shape != scene::ShapeKind::Box) continue;
+				for (const core::Vector3 &axis : shape->Axis)
+					if (parts(axis)) return true;
+			}
+			return false;
+		}
+
 		ConvexSweep SweepConvexMotionOnly(
 			const ShapeInstance &first,
 			const core::Vector3 &firstLinear,
@@ -1013,6 +1174,8 @@ namespace engine::physics {
 			const float angularBound =
 				firstAngular.Magnitude() * firstRadius + secondAngular.Magnitude() * secondRadius;
 			const core::Vector3 relativeLinear = firstLinear - secondLinear;
+			if (StayApart(first, second, relativeLinear, angularBound, seconds)) return answer;
+			const float relativeSpeed = relativeLinear.Magnitude();
 			float elapsed = 0.0f;
 			core::Vector3 lastNormal = core::Vector3::YAxis;
 			core::Vector3 lastPosition;
@@ -1028,7 +1191,19 @@ namespace engine::physics {
 					secondFrame, second.Extent, second.Shape, second.Hull, second.Mesh
 				};
 
-				ConvexSeparation gap = ClosestPoints(placedFirst, placedSecond);
+				// A gap that what is left of the motion cannot close is no hit.
+				const float reach = SWEEP_SKIN + (relativeSpeed + angularBound) * (seconds - elapsed);
+				// A pair that begins within a millimetre is one that already
+				// touches, such as a ball resting on the floor it rolls along.
+				core::Vector3 toward;
+				ConvexSeparation gap;
+				if (elapsed == 0) {
+					gap = ClosestPoints(placedFirst, placedSecond, reach);
+					if (!gap.Overlapping) toward = (gap.OnSecond - gap.OnFirst).Unit();
+				} else {
+					gap = SweptGap(placedFirst, placedSecond, reach, toward);
+				}
+				if (!gap.Overlapping && gap.Distance > reach) return answer;
 				// Two overlapping boxes ask the exact pair here and, at the start
 				// of the walk, again below for its normal. Only whether they touch
 				// and the normal are read, which `BoxBoxAxis` answers exactly as
@@ -1045,6 +1220,7 @@ namespace engine::physics {
 						gap.OnSecond = exact.OnSecond;
 						gap.Distance = exact.Distance;
 						gap.Overlapping = false;
+						toward = (gap.OnSecond - gap.OnFirst).Unit();
 					}
 				}
 				if (gap.Overlapping) {
@@ -1067,6 +1243,28 @@ namespace engine::physics {
 							contact.Overlapping = true;
 						} else {
 							contact = PenetrationBetween(placedFirst, placedSecond);
+						}
+						// Not quite touching yet, so the gap that is left has a direction.
+						if (!contact.Overlapping) {
+							core::Vector3 nearer;
+							if (!SweptGap(placedFirst, placedSecond, reach, nearer).Overlapping) {
+								contact.Normal = nearer;
+								contact.Overlapping = true;
+							}
+						}
+						// Two curved surfaces meeting at exactly one point give both of
+						// those nothing. A millimetre back along the motion they are
+						// apart, and which way is the normal. A pair that is parting
+						// overlaps there instead and stays unknown.
+						if (!contact.Overlapping || !(contact.Normal.MagnitudeSquared() > CONVEX_EPSILON)) {
+							ShapeInstance earlier = placedFirst;
+							earlier.Frame.Position =
+								earlier.Frame.Position - relativeLinear.Unit() * TOUCH_PROBE;
+							const ConvexSeparation before = ClosestPoints(earlier, placedSecond);
+							if (!before.Overlapping && before.Distance > CONVEX_EPSILON) {
+								contact.Normal = (before.OnSecond - before.OnFirst).Unit();
+								contact.Overlapping = true;
+							}
 						}
 						const float normalTurn =
 							firstAngular.Cross(contact.Normal).Magnitude() * firstRadius +
@@ -1098,9 +1296,8 @@ namespace engine::physics {
 					return answer;
 				}
 
-				lastNormal = (gap.OnFirst - gap.OnSecond).Unit();
+				lastNormal = toward * -1.0f;
 				lastPosition = gap.OnSecond;
-				const core::Vector3 toward = (gap.OnSecond - gap.OnFirst).Unit();
 				const core::Vector3 firstPointVelocity =
 					firstLinear + firstAngular.Cross(gap.OnFirst - firstFrame.Position);
 				const core::Vector3 secondPointVelocity =
@@ -1140,6 +1337,64 @@ namespace engine::physics {
 			return answer;
 		}
 
+		// The earliest of `sweep(triangle, index)` over the triangles of a mesh that
+		// `moving` may meet. The walk goes along the path and ends where the hit it
+		// holds comes first, so there is no limit on how many are near the path.
+		//
+		// **Ties broken by triangle index**, for the reason `SweepFastBodies`
+		// gives about entity ids: two triangles sharing an edge answer the same
+		// fraction for a body arriving at that edge, and which of them a walk
+		// reached first is a property of the mesh's build rather than of the
+		// scene. The lower index is the one that is the same on two runs.
+		//
+		// @param travel Where `moving` goes, in metres.
+		// @param turn   How far outside its own box it may reach by turning.
+		template <class Sweep>
+		ConvexSweep FirstTriangle(
+			const ShapeInstance &moving,
+			const core::Vector3 &travel,
+			float turn,
+			const ShapeInstance &mesh,
+			Sweep &&sweep
+		) {
+			ConvexSweep answer;
+			if (mesh.Mesh == nullptr) return answer;
+			// The distance search calls a millimetre a touch.
+			constexpr float TOUCHING = 0.0015f;
+			const float grow = turn + TOUCHING;
+			const core::Vector3 room{grow, grow, grow};
+			core::AABB box = ShapeReach(moving);
+			box = core::AABB{box.Minimum - room, box.Maximum + room};
+			const float length = travel.Magnitude();
+			const core::Vector3 direction = length > 0.0f ? travel / length : core::Vector3::Zero;
+
+			// Reused across the walk, so its three points are allocated once.
+			collision::ConvexHull triangle;
+			uint32_t nearest = 0;
+			collision::SweepTriangles(
+				*mesh.Mesh,
+				ToLocalBounds(mesh.Frame, box),
+				ToLocalVector(mesh.Frame, direction),
+				length,
+				[&](uint32_t index, float) {
+					FillTriangleHull(*mesh.Mesh, index, triangle);
+					const ConvexSweep hit = sweep(
+						ShapeInstance{
+							mesh.Frame, core::Vector3::Zero, scene::ShapeKind::Hull, &triangle, nullptr
+						},
+						index
+					);
+					if (hit.Hit && (!answer.Hit || hit.Fraction < answer.Fraction ||
+									(hit.Fraction == answer.Fraction && index < nearest))) {
+						answer = hit;
+						nearest = index;
+					}
+					return answer.Hit ? answer.Fraction * length : length;
+				}
+			);
+			return answer;
+		}
+
 		// The sweep against a triangle mesh, one triangle at a time.
 		//
 		// **A soup is not convex, so the walk above has no answer for one.**
@@ -1151,112 +1406,106 @@ namespace engine::physics {
 		// could not stop a walk at a mountainside, on any world whose ground is
 		// a mesh.
 		//
-		// **The same shape of answer the contact path already gives.**
-		// `MeshPair` gathers the triangles a body's box overlaps and pairs
-		// against each as a three-point hull; this gathers the triangles the
-		// *swept* box overlaps and sweeps against each. One gather, one convex
-		// query per triangle, and the earliest hit wins.
-		//
-		// **Ties broken by triangle index**, for the reason `SweepFastBodies`
-		// gives about entity ids: two triangles sharing an edge answer the same
-		// fraction for a body arriving at that edge, and which of them a walk
-		// reached first is a property of the mesh's build rather than of the
-		// scene. The lower index is the one that is the same on two runs.
+		// **The same shape of answer the contact path already gives**: each
+		// triangle is a three-point hull, one convex query each, and the
+		// earliest hit wins. See `FirstTriangle` for which triangles.
 		ConvexSweep
 		SweepMeshShape(const ShapeInstance &moving, const core::Vector3 &motion, const ShapeInstance &mesh) {
+			return FirstTriangle(
+				moving, motion, 0.0f, mesh, [&](const ShapeInstance &placed, uint32_t index) {
+					ConvexSweep hit = SweepConvexOnly(moving, motion, placed);
+					if (!hit.Hit) return hit;
+
+					// **The triangle's own plane, not the direction between the two
+					// closest points.** A body that is already touching the mesh -
+					// which for a character walking on terrain is every tick - gives
+					// a separation of nothing, and the general sweep answers that
+					// with the reverse of the motion, because between two convex
+					// shapes there is nothing better to say. Against a soup there
+					// is: a triangle is a plane and its normal is the direction the
+					// surface pushes.
+					//
+					// What the made-up normal cost was a character walking three
+					// studs from its spawn and stopping against what looked like a
+					// vertical wall - the ground it was standing on, reported as
+					// `(-1, 0, 0)` because that is where it had come from.
+					//
+					// **Flipped to face the approach**, so a soup resists whichever
+					// side a body arrives from. A one-sided rule would let anything
+					// under a floor rise through it, and a heightfield's underside
+					// is where a body that has already gone wrong ends up.
+					const core::math::Triangle corners = mesh.Mesh->TriangleAt(index);
+					const core::Vector3 plane =
+						mesh.Frame.VectorToWorldSpace((corners.B - corners.A).Cross(corners.C - corners.A));
+					if (plane.MagnitudeSquared() > CONVEX_EPSILON) {
+						const core::Vector3 outward = plane.Unit();
+						hit.Normal = outward.Dot(motion) > 0.0f ? outward * -1.0f : outward;
+					}
+					return hit;
+				}
+			);
+		}
+
+		// The earliest of the sweeps between the pieces of two shapes, at least
+		// one of them a compound. Advancing the whole compound by its nearest
+		// gap would stop at the first hull it moves away from, so each hull is
+		// swept alone. A tie keeps the lowest hull indices.
+		//
+		// `travel` is how far `first` goes as `second` sees it, and `turn` bounds
+		// what either turn adds. Each hull looks only where it goes itself, so a
+		// compound costs the hulls near its path and not all of them.
+		//
+		// `stop` is how far along the motion a hit holds the pair, which picks
+		// the earliest one.
+		template <class Sweep, class Stop>
+		ConvexSweep SweepPieces(
+			const ShapeInstance &first,
+			const ShapeInstance &second,
+			const core::Vector3 &travel,
+			float turn,
+			const Sweep &sweep,
+			const Stop &stop
+		) {
 			ConvexSweep answer;
-			if (mesh.Mesh == nullptr) {
-				return answer;
-			}
-
-			// The whole of the motion, not just where it starts: a body that
-			// crosses six triangles in one step has to be tested against all
-			// six, and a gather around the starting pose alone would find the
-			// ones it is already standing on.
-			core::CFrame ended = moving.Frame;
-			ended.Position = moving.Frame.Position + motion;
-			const ShapeInstance arrived{ended, moving.Extent, moving.Shape, moving.Hull, moving.Mesh};
-
-			const core::AABB world = ShapeReach(moving).Union(ShapeReach(arrived));
-			const core::Vector3 corners[8] = {
-				core::Vector3{world.Minimum.X, world.Minimum.Y, world.Minimum.Z},
-				core::Vector3{world.Maximum.X, world.Minimum.Y, world.Minimum.Z},
-				core::Vector3{world.Minimum.X, world.Maximum.Y, world.Minimum.Z},
-				core::Vector3{world.Maximum.X, world.Maximum.Y, world.Minimum.Z},
-				core::Vector3{world.Minimum.X, world.Minimum.Y, world.Maximum.Z},
-				core::Vector3{world.Maximum.X, world.Minimum.Y, world.Maximum.Z},
-				core::Vector3{world.Minimum.X, world.Maximum.Y, world.Maximum.Z},
-				core::Vector3{world.Maximum.X, world.Maximum.Y, world.Maximum.Z},
-			};
-
-			// Into the mesh's own space, because its triangles are in that space
-			// and moving one box there is cheaper than moving every triangle out
-			// of it - `MeshPair` makes the same trade for the same reason.
-			core::AABB local;
-			for (size_t index = 0; index < 8; index++) {
-				const core::Vector3 point = ToLocalPoint(mesh.Frame, corners[index]);
-				const core::AABB one{point, point};
-				local = index == 0 ? one : local.Union(one);
-			}
-
-			std::array<uint32_t, MAXIMUM_MESH_TRIANGLES> reached{};
-			const size_t count = collision::OverlapTriangles(*mesh.Mesh, local, reached);
-
-			// Reused across the walk, so a body over sixty triangles allocates
-			// its three points once rather than sixty times.
-			collision::ConvexHull triangle;
-			uint32_t nearest = 0;
-
-			for (size_t at = 0; at < count; at++) {
-				FillTriangleHull(*mesh.Mesh, reached[at], triangle);
-				const ShapeInstance placed{
-					mesh.Frame, core::Vector3::Zero, scene::ShapeKind::Hull, &triangle, nullptr
-				};
-
-				ConvexSweep hit = SweepConvexOnly(moving, motion, placed);
-				if (!hit.Hit) {
-					continue;
-				}
-
-				// **The triangle's own plane, not the direction between the two
-				// closest points.** A body that is already touching the mesh -
-				// which for a character walking on terrain is every tick - gives
-				// a separation of nothing, and the general sweep answers that
-				// with the reverse of the motion, because between two convex
-				// shapes there is nothing better to say. Against a soup there
-				// is: a triangle is a plane and its normal is the direction the
-				// surface pushes.
-				//
-				// What the made-up normal cost was a character walking three
-				// studs from its spawn and stopping against what looked like a
-				// vertical wall - the ground it was standing on, reported as
-				// `(-1, 0, 0)` because that is where it had come from.
-				//
-				// **Flipped to face the approach**, so a soup resists whichever
-				// side a body arrives from. A one-sided rule would let anything
-				// under a floor rise through it, and a heightfield's underside
-				// is where a body that has already gone wrong ends up.
-				const collision::Triangle corners = mesh.Mesh->TriangleAt(reached[at]);
-				const core::Vector3 plane =
-					mesh.Frame.VectorToWorldSpace((corners.B - corners.A).Cross(corners.C - corners.A));
-				if (plane.MagnitudeSquared() > CONVEX_EPSILON) {
-					const core::Vector3 outward = plane.Unit();
-					hit.Normal = outward.Dot(motion) > 0.0f ? outward * -1.0f : outward;
-				}
-
-				if (!answer.Hit || hit.Fraction < answer.Fraction ||
-					(hit.Fraction == answer.Fraction && reached[at] < nearest)) {
+			float earliest = std::numeric_limits<float>::max();
+			const PieceBoxes boxes(first, second);
+			std::array<uint32_t, collision::MAXIMUM_COMPOUND_HULLS> seconds;
+			for (uint32_t a = 0; a < PieceCount(first); a++) {
+				const size_t secondCount = boxes.Near(a, travel, turn + SWEEP_SKIN, seconds);
+				if (secondCount == 0) continue;
+				const ShapeInstance pieceA = PieceOf(first, a);
+				for (size_t at = 0; at < secondCount; at++) {
+					const ConvexSweep hit = sweep(pieceA, PieceOf(second, seconds[at]));
+					if (!hit.Hit || stop(hit) >= earliest) continue;
+					earliest = stop(hit);
 					answer = hit;
-					nearest = reached[at];
 				}
 			}
-
 			return answer;
 		}
 	}
 
+	float SweepBite(const ConvexSweep &hit, float seconds) {
+		if (hit.ConservativeFallback) return 0.0f;
+		const float allowed = hit.StartedOverlapping ? CONTINUOUS_TOUCHING_DEPTH : CONTINUOUS_BITE;
+		return allowed / std::max(hit.ClosingSpeed * seconds, allowed);
+	}
+
 	ConvexSweep
 	SweepConvex(const ShapeInstance &moving, const core::Vector3 &motion, const ShapeInstance &fixed) {
+		if (NamesCompound(moving, fixed)) {
+			return SweepPieces(
+				moving,
+				fixed,
+				motion,
+				0.0f,
+				[&motion](const ShapeInstance &piece, const ShapeInstance &other) {
+					return SweepConvex(piece, motion, other);
+				},
+				[](const ConvexSweep &hit) { return hit.Fraction; }
+			);
+		}
+
 		// **A mesh is the one kind that is not a convex query.** Everything else
 		// - box, sphere, cylinder, hull - has a support function, and
 		// conservative advancement is written against exactly that. See
@@ -1276,6 +1525,11 @@ namespace engine::physics {
 		return SweepConvexOnly(moving, motion, fixed);
 	}
 
+	ConvexSweep
+	SweepBoxesExact(const ShapeInstance &moving, const core::Vector3 &motion, const ShapeInstance &fixed) {
+		return SweepBoxesTranslating(moving, motion, fixed, core::Vector3::Zero, 1.0f, false, 0.0f);
+	}
+
 	ConvexSweep SweepConvexMotion(
 		const ShapeInstance &first,
 		const core::Vector3 &firstLinear,
@@ -1286,6 +1540,37 @@ namespace engine::physics {
 		float seconds,
 		bool permitSeparatingContact
 	) {
+		if (NamesCompound(first, second)) {
+			// Where `first` goes as `second` sees it, with room for both turns.
+			const core::Vector3 travel = (firstLinear - secondLinear) * std::max(seconds, 0.0f);
+			const float turn = (firstAngular.Magnitude() * MaximumRadius(first) +
+								secondAngular.Magnitude() * (MaximumRadius(second) + travel.Magnitude())) *
+							   std::max(seconds, 0.0f);
+			return SweepPieces(
+				first,
+				second,
+				travel,
+				turn,
+				[&](const ShapeInstance &piece, const ShapeInstance &other) {
+					return SweepConvexMotion(
+						piece,
+						firstLinear,
+						firstAngular,
+						other,
+						secondLinear,
+						secondAngular,
+						seconds,
+						permitSeparatingContact
+					);
+				},
+				// A hull the pair already rests on lets it slide, so it must not
+				// hide the wall the slide runs into.
+				[seconds, permitSeparatingContact](const ConvexSweep &hit) {
+					return permitSeparatingContact ? hit.Fraction : hit.Fraction + SweepBite(hit, seconds);
+				}
+			);
+		}
+
 		if (second.Shape != scene::ShapeKind::Mesh) {
 			return SweepConvexMotionOnly(
 				first,
@@ -1305,55 +1590,23 @@ namespace engine::physics {
 			return answer;
 		}
 
-		const core::CFrame ended = Advanced(first.Frame, firstLinear, firstAngular, seconds);
-		const ShapeInstance arrived{ended, first.Extent, first.Shape, first.Hull, first.Mesh};
-		core::AABB world = ShapeReach(first).Union(ShapeReach(arrived));
-		const float angularReach = firstAngular.Magnitude() * MaximumRadius(first) * seconds;
-		const core::Vector3 margin{angularReach, angularReach, angularReach};
-		world = core::AABB{world.Minimum - margin, world.Maximum + margin};
-
-		const core::Vector3 corners[8] = {
-			{world.Minimum.X, world.Minimum.Y, world.Minimum.Z},
-			{world.Maximum.X, world.Minimum.Y, world.Minimum.Z},
-			{world.Minimum.X, world.Maximum.Y, world.Minimum.Z},
-			{world.Maximum.X, world.Maximum.Y, world.Minimum.Z},
-			{world.Minimum.X, world.Minimum.Y, world.Maximum.Z},
-			{world.Maximum.X, world.Minimum.Y, world.Maximum.Z},
-			{world.Minimum.X, world.Maximum.Y, world.Maximum.Z},
-			{world.Maximum.X, world.Maximum.Y, world.Maximum.Z},
-		};
-		core::AABB local;
-		for (size_t index = 0; index < 8; index++) {
-			const core::Vector3 point = ToLocalPoint(second.Frame, corners[index]);
-			const core::AABB one{point, point};
-			local = index == 0 ? one : local.Union(one);
-		}
-
-		std::array<uint32_t, MAXIMUM_MESH_TRIANGLES> reached{};
-		const size_t count = collision::OverlapTriangles(*second.Mesh, local, reached);
-		collision::ConvexHull triangle;
-		uint32_t nearest = 0;
-		for (size_t at = 0; at < count; at++) {
-			FillTriangleHull(*second.Mesh, reached[at], triangle);
-			const ShapeInstance placed{
-				second.Frame, core::Vector3::Zero, scene::ShapeKind::Hull, &triangle, nullptr
-			};
-			const ConvexSweep hit = SweepConvexMotionOnly(
-				first,
-				firstLinear,
-				firstAngular,
-				placed,
-				core::Vector3::Zero,
-				core::Vector3::Zero,
-				seconds,
-				permitSeparatingContact
-			);
-			if (hit.Hit && (!answer.Hit || hit.Fraction < answer.Fraction ||
-							(hit.Fraction == answer.Fraction && reached[at] < nearest))) {
-				answer = hit;
-				nearest = reached[at];
+		return FirstTriangle(
+			first,
+			firstLinear * std::max(seconds, 0.0f),
+			firstAngular.Magnitude() * MaximumRadius(first) * std::max(seconds, 0.0f),
+			second,
+			[&](const ShapeInstance &placed, uint32_t) {
+				return SweepConvexMotionOnly(
+					first,
+					firstLinear,
+					firstAngular,
+					placed,
+					core::Vector3::Zero,
+					core::Vector3::Zero,
+					seconds,
+					permitSeparatingContact
+				);
 			}
-		}
-		return answer;
+		);
 	}
 }

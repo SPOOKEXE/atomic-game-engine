@@ -5,7 +5,7 @@
 // reach at v0.16 - its stack is `ActionStack` and its handler crosses as a
 // `CallbackRef` - and this language had no input pump at all, so a JavaScript
 // `BindAction` would have taken a function and forgotten it. That is the failure
-// `script/AGENTS.md` names twice over: `InputChanged` was reachable and silent
+// `script/AGENTS.md` names: `InputChanged` was reachable and silent
 // for six versions, and `CollectionService` has no `GetInstanceAddedSignal`
 // precisely so that it cannot happen again.
 //
@@ -37,7 +37,9 @@
 #include <engine/script/InputEdges.hpp>
 
 #include <string>
+#include <unordered_map>
 #include <utility>
+#include <vector>
 
 namespace engine::script {
 
@@ -194,7 +196,7 @@ namespace engine::script {
 			return firstError;
 		}
 
-		// Hands one key edge down the claims until one of them sinks it.
+		// Hands one input down the claims until one of them sinks it.
 		//
 		// **`ActionStack::ClaimingFrom` decides the order and
 		// `Enum.ContextActionResult` decides how far the walk gets**, so this pump
@@ -202,13 +204,15 @@ namespace engine::script {
 		// `LuauInput.cpp`'s twin carries the argument for why anything that is
 		// not `Pass` sinks, and for why a handler that threw sinks too.
 		//
+		// @param taken Whether the interface already took this input.
 		// @return The first handler's failure, or empty.
-		std::string RunBoundActions(JSContext *context, KeyCode key, const InputReport &report) {
+		std::string RunBoundActions(JSContext *context, const InputReport &report, bool taken) {
 			JsContext &bound = JsOf(context);
+			if (!bound.Actions.Admit(report, taken)) return {};
 
 			size_t position = 0;
 			while (true) {
-				const BoundAction *action = bound.Actions.ClaimingFrom(static_cast<uint16_t>(key), position);
+				const BoundAction *action = bound.Actions.ClaimingFrom(report, position);
 				if (action == nullptr) {
 					return {};
 				}
@@ -266,6 +270,15 @@ namespace engine::script {
 	}
 
 	JSValue MakeJsInputObject(JSContext *context, const InputReport &report) {
+		// One object per finger, rewritten by each report: see `InputReport::Contact`.
+		auto &fingers = JsOf(context).TouchObjects;
+		if (const auto held = fingers.find(report.Contact); held != fingers.end()) {
+			auto *kept =
+				static_cast<InputReport *>(JS_GetOpaque(held->second, JsOf(context).InputObjectClass));
+			FollowTouch(*kept, report);
+			return JS_DupValue(context, held->second);
+		}
+
 		JSValue object = JS_NewObjectClass(context, static_cast<int>(JsOf(context).InputObjectClass));
 		if (JS_IsException(object)) {
 			return object;
@@ -273,7 +286,69 @@ namespace engine::script {
 
 		JS_SetOpaque(object, new InputReport(report));
 		JS_PreventExtensions(context, object);
+		if (report.Contact != 0) {
+			// A new finger is when the ones lifted long ago are dropped.
+			std::erase_if(fingers, [&](const auto &finger) {
+				const auto *held = static_cast<const InputReport *>(
+					JS_GetOpaque(finger.second, JsOf(context).InputObjectClass)
+				);
+				if (!TouchForgotten(*held, report.Contact)) return false;
+				JS_FreeValue(context, finger.second);
+				return true;
+			});
+			fingers.emplace(report.Contact, JS_DupValue(context, object));
+		}
 		return object;
+	}
+
+	namespace {
+		// The arguments Roblox gives one gesture's signal, in its order.
+		std::vector<JSValue>
+		GestureArguments(JSContext *context, const scene::TouchEvent &event, bool processed) {
+			const auto positions = [&] {
+				JSValue list = JS_NewArray(context);
+				JS_SetPropertyUint32(context, list, 0, MakeVector2(context, event.Position));
+				if (event.Fingers > 1)
+					JS_SetPropertyUint32(context, list, 1, MakeVector2(context, event.Other));
+				return list;
+			};
+			const auto phase = [&] {
+				return MakeJsEnumItem(
+					context, core::Name("UserInputState"), core::Name(scene::Describe(event.Phase))
+				);
+			};
+			switch (event.Kind) {
+			case scene::TouchEventKind::Swipe:
+				return {
+					MakeJsEnumItem(
+						context, core::Name("SwipeDirection"), core::Name(scene::Describe(event.Direction))
+					),
+					JS_NewInt32(context, event.Fingers),
+					JS_NewBool(context, processed),
+				};
+			case scene::TouchEventKind::LongPress:
+				return {positions(), phase(), JS_NewBool(context, processed)};
+			case scene::TouchEventKind::Pan:
+				return {
+					positions(),
+					MakeVector2(context, event.Delta),
+					MakeVector2(context, event.PanVelocity),
+					phase(),
+					JS_NewBool(context, processed),
+				};
+			case scene::TouchEventKind::Pinch:
+			case scene::TouchEventKind::Rotate:
+				return {
+					positions(),
+					JS_NewFloat64(context, event.Scale),
+					JS_NewFloat64(context, event.Velocity),
+					phase(),
+					JS_NewBool(context, processed),
+				};
+			default:
+				return {positions(), JS_NewBool(context, processed)};
+			}
+		}
 	}
 
 	std::string PumpJsInput(JSContext *context, std::span<const gui::GuiEvent> interface) {
@@ -291,15 +366,6 @@ namespace engine::script {
 		if (input == nullptr && controllers == nullptr && touches == nullptr && headset == nullptr) {
 			return {};
 		}
-		InputEdges &edges = bound.ReportedInput;
-		if (input != nullptr) edges.PrimeFocus(*input);
-		const bool touched = touches != nullptr && edges.TouchPending(*touches);
-		const bool moved = headset != nullptr && headset->AnyChanged();
-		if ((input == nullptr || (!input->HasFrameEvents() && !edges.Pending(*input))) &&
-			(controllers == nullptr || !controllers->HasFrameEvents()) && !touched && !moved) {
-			return {};
-		}
-
 		std::string firstError;
 		const auto note = [&](std::string message) {
 			if (firstError.empty() && !message.empty()) {
@@ -307,23 +373,30 @@ namespace engine::script {
 			}
 		};
 
+		InputEdges &edges = bound.ReportedInput;
+		for (const core::Name changed : edges.TakeChangedProperties(ReadInputDevices(*bound.World)))
+			note(FireInputSignal(context, changed, {}));
+		if (input != nullptr) edges.PrimeFocus(*input);
+		const bool touched = touches != nullptr && edges.TouchPending(*touches);
+		const bool moved = headset != nullptr && headset->AnyChanged();
+		if ((input == nullptr || (!input->HasFrameEvents() && !edges.Pending(*input))) &&
+			(controllers == nullptr || !controllers->HasFrameEvents()) && !touched && !moved) {
+			return firstError;
+		}
+
 		// Decided once for the whole beat, exactly as the Luau pump does - see
 		// `InterfaceHasPointer` and `InterfaceHasKeyboard` for what each means
 		// and why they are two answers rather than one.
-		const bool pointerTaken = InterfaceHasPointer(interface, input);
+		const bool pointerTaken = InterfaceHasPointer(*bound.World, interface, input);
 		const bool keyboardTaken = InterfaceHasKeyboard(*bound.World);
 
 		// One edge's arguments: the `InputObject` and Roblox's
 		// `gameProcessedEvent`. Built and freed per edge, because the object
 		// carries that edge's report.
-		const auto fireReport = [&](core::Name signal, const InputReport &report) {
+		const auto fireReport = [&](core::Name signal, const InputReport &report, bool keyTaken = false) {
 			JSValue arguments[2];
 			arguments[0] = MakeJsInputObject(context, report);
-			arguments[1] = JS_NewBool(
-				context,
-				IsPointerReport(report) ? pointerTaken
-										: report.Source == scene::InputSource::Keyboard && keyboardTaken
-			);
+			arguments[1] = JS_NewBool(context, IsPointerReport(report) ? pointerTaken : keyTaken);
 
 			note(FireInputSignal(context, signal, arguments));
 
@@ -380,13 +453,14 @@ namespace engine::script {
 			}
 
 			const InputReport report = KeyReport(key, began);
-			note(RunBoundActions(context, key, report));
+			const bool taken = keyboardTaken || edges.Typed(*input, key);
+			note(RunBoundActions(context, report, taken));
 
 			// The service's own signals, after the bound actions. **Not gated by
 			// them**: `InputBegan` is a report of what happened and a claim on a
 			// key does not stop it having happened, which is Roblox's split and
 			// the one that lets a debug overlay watch every key regardless.
-			fireReport(core::Name(began ? "InputBegan" : "InputEnded"), report);
+			fireReport(core::Name(began ? "InputBegan" : "InputEnded"), report, taken);
 		}
 
 		if (controllers != nullptr) {
@@ -418,7 +492,7 @@ namespace engine::script {
 					const bool began = slot.WasPressed(button);
 					if (!began && !slot.WasReleased(button)) continue;
 					const InputReport report = ControllerButtonReport(slotIndex, button, began);
-					note(RunBoundActions(context, report.Key, report));
+					note(RunBoundActions(context, report, false));
 					fireReport(core::Name(began ? "InputBegan" : "InputEnded"), report);
 				}
 
@@ -431,22 +505,23 @@ namespace engine::script {
 					);
 					if (slot.Axes[x] == slot.PreviousAxes[x] && slot.Axes[y] == slot.PreviousAxes[y])
 						continue;
-					fireReport(core::Name("InputChanged"), ControllerStickReport(slotIndex, slot, right));
+					const InputReport report = ControllerStickReport(slotIndex, slot, right);
+					note(RunBoundActions(context, report, false));
+					fireReport(core::Name("InputChanged"), report);
 				}
 
 				for (const scene::ControllerAxis axis :
 					 {scene::ControllerAxis::LeftTrigger, scene::ControllerAxis::RightTrigger}) {
 					const size_t index = static_cast<size_t>(axis);
 					if (slot.Axes[index] == slot.PreviousAxes[index]) continue;
-					fireReport(core::Name("InputChanged"), ControllerTriggerReport(slotIndex, slot, axis));
+					const InputReport report = ControllerTriggerReport(slotIndex, slot, axis);
+					note(RunBoundActions(context, report, false));
+					fireReport(core::Name("InputChanged"), report);
 				}
 			}
 		}
 
-		// **The buttons.** No bound actions here, for the reason
-		// `BoundAction::Keys` gives: the stack holds `scene::KeyCode` ordinals
-		// and binding a button would need the vector to say which of the two
-		// spaces each entry is in.
+		// The mouse buttons.
 		for (size_t index = 0; input != nullptr && index < static_cast<size_t>(scene::MouseButton::Count);
 			 index++) {
 			const auto button = static_cast<scene::MouseButton>(index);
@@ -456,6 +531,7 @@ namespace engine::script {
 			}
 
 			const InputReport report = ButtonReport(*input, button, began);
+			note(RunBoundActions(context, report, pointerTaken));
 			fireReport(core::Name(began ? "InputBegan" : "InputEnded"), report);
 		}
 
@@ -466,19 +542,22 @@ namespace engine::script {
 		// - and an epsilon would swallow the one-pixel move a slow drag is made
 		// of.
 		if (input != nullptr && (input->MouseDelta.X != 0.0f || input->MouseDelta.Y != 0.0f)) {
-			fireReport(core::Name("InputChanged"), MotionReport(*input));
+			const InputReport report = MotionReport(*input);
+			note(RunBoundActions(context, report, pointerTaken));
+			fireReport(core::Name("InputChanged"), report);
 		}
 
 		if (input != nullptr && input->WheelDelta != 0.0f) {
-			fireReport(core::Name("InputChanged"), WheelReport(*input));
+			const InputReport report = WheelReport(*input);
+			note(RunBoundActions(context, report, pointerTaken));
+			fireReport(core::Name("InputChanged"), report);
 		}
 
-		// **Touches, read from the ring in the order the fingers moved**, as the
-		// Luau pump reads them. Each event here builds its own `InputObject`;
-		// the Luau half keeps one per finger, and a JavaScript handler that
-		// needs to follow a finger compares positions or keeps its own table.
+		// Touches, read from the ring in the order the fingers moved, as the Luau
+		// pump reads them.
 		if (touched) {
-			for (uint64_t index = edges.TouchFrom(*touches); index < touches->Written; index++) {
+			const uint64_t until = edges.TouchUntil(*touches);
+			for (uint64_t index = edges.TouchFrom(*touches); index < until; index++) {
 				const scene::TouchEvent &event = touches->At(index);
 				const bool processed = TouchTaken(*bound.World, event);
 				switch (event.Kind) {
@@ -486,6 +565,7 @@ namespace engine::script {
 				case scene::TouchEventKind::Moved:
 				case scene::TouchEventKind::Ended: {
 					const InputReport report = TouchReport(event);
+					note(RunBoundActions(context, report, processed));
 					const bool began = event.Kind == scene::TouchEventKind::Started;
 					const bool ended = event.Kind == scene::TouchEventKind::Ended;
 					JSValue arguments[2];
@@ -513,35 +593,23 @@ namespace engine::script {
 						JS_FreeValue(context, argument);
 					break;
 				}
-				case scene::TouchEventKind::Tap: {
-					JSValue arguments[2];
-					arguments[0] = JS_NewArray(context);
-					JS_SetPropertyUint32(context, arguments[0], 0, MakeVector2(context, event.Position));
-					arguments[1] = JS_NewBool(context, processed);
-					note(FireInputSignal(context, core::Name("TouchTap"), arguments));
-					for (JSValue &argument : arguments)
-						JS_FreeValue(context, argument);
-					break;
-				}
-				case scene::TouchEventKind::Pinch: {
-					JSValue arguments[5];
-					arguments[0] = JS_NewArray(context);
-					JS_SetPropertyUint32(context, arguments[0], 0, MakeVector2(context, event.Position));
-					JS_SetPropertyUint32(context, arguments[0], 1, MakeVector2(context, event.Other));
-					arguments[1] = JS_NewFloat64(context, event.Scale);
-					arguments[2] = JS_NewFloat64(context, event.Velocity);
-					arguments[3] = MakeJsEnumItem(
-						context, core::Name("UserInputState"), core::Name(scene::Describe(event.Phase))
-					);
-					arguments[4] = JS_NewBool(context, processed);
-					note(FireInputSignal(context, core::Name("TouchPinch"), arguments));
-					for (JSValue &argument : arguments)
-						JS_FreeValue(context, argument);
+				default: {
+					const auto fire = [&](core::Name signal, std::vector<JSValue> arguments) {
+						note(FireInputSignal(context, signal, arguments));
+						for (JSValue &argument : arguments)
+							JS_FreeValue(context, argument);
+					};
+					fire(TouchSignalOf(event.Kind), GestureArguments(context, event, processed));
+					if (event.Kind == scene::TouchEventKind::Tap)
+						fire(
+							core::Name("TouchTapInWorld"),
+							{MakeVector2(context, event.Position), JS_NewBool(context, processed)}
+						);
 					break;
 				}
 				}
 			}
-			edges.TouchRead = touches->Written;
+			edges.TouchRead = until;
 		}
 
 		if (input != nullptr) edges.Report(*input);

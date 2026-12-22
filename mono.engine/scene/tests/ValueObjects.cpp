@@ -7,6 +7,7 @@
 #include <engine/core/Name.hpp>
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Color3.hpp>
+#include <engine/core/types/Ray.hpp>
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
@@ -24,6 +25,7 @@ TEST_SUITE_ID("engine.scene.valueobjects")
 using engine::core::CFrame;
 using engine::core::Color3;
 using engine::core::Name;
+using engine::core::Ray;
 using engine::core::Vector3;
 using engine::ecs::Classes;
 using engine::ecs::Entity;
@@ -86,6 +88,7 @@ TEST_CASE("value classes descend from ValueBase and expose exact property types"
 		{"IntValue", PropertyType::Int64},
 		{"NumberValue", PropertyType::Double},
 		{"ObjectValue", PropertyType::Reference},
+		{"RayValue", PropertyType::Ray},
 		{"StringValue", PropertyType::String},
 		{"Vector3Value", PropertyType::Vector3},
 	};
@@ -134,6 +137,7 @@ TEST_CASE("typed value properties round trip through a snapshot", "[scene][value
 	const Entity integer = Make(source, "IntValue");
 	const Entity number = Make(source, "NumberValue");
 	const Entity object = Make(source, "ObjectValue");
+	const Entity ray = Make(source, "RayValue");
 	const Entity text = Make(source, "StringValue");
 	const Entity vector = Make(source, "Vector3Value");
 
@@ -144,6 +148,8 @@ TEST_CASE("typed value properties round trip through a snapshot", "[scene][value
 	Write(source, number, 3.141592653589793);
 	Write(source, object, target);
 	Write(source, text, std::string("hello value"));
+	const Ray aimed(Vector3{1.0f, 2.0f, 3.0f}, Vector3{0.0f, 1.0f, 0.0f});
+	Write(source, ray, aimed);
 	Write(source, vector, Vector3{-4.0f, 5.0f, 6.0f});
 
 	engine::core::ByteWriter writer;
@@ -163,5 +169,6 @@ TEST_CASE("typed value properties round trip through a snapshot", "[scene][value
 	CHECK(Read<double>(restored, number) == 3.141592653589793);
 	CHECK(Read<Entity>(restored, object) == target);
 	CHECK(Read<std::string>(restored, text) == "hello value");
+	CHECK(Read<Ray>(restored, ray) == aimed);
 	CHECK(Read<Vector3>(restored, vector) == Vector3{-4.0f, 5.0f, 6.0f});
 }

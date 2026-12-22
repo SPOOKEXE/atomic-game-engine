@@ -60,6 +60,9 @@ namespace engine::scene {
 		// Script-authored graph JSON. When set it replaces Graph and needs no cook or
 		// publish step; hosts validate it like signed content before evaluating.
 		std::string Document;
+		// ImageGraphDocumentHash of Document, kept by every writer of it, so a host that
+		// polls the graph each frame need not hash the text. Local; never saved or sent.
+		uint64_t DocumentHash = 0;
 		// Output name selected from the referenced graph.
 		core::Name Output = core::Name("image");
 		// Sorted named values that override graph defaults.
@@ -71,6 +74,8 @@ namespace engine::scene {
 		uint32_t CacheGeneration = 0;
 	};
 
+	// Zero for no document, otherwise a nonzero hash of its text.
+	uint64_t ImageGraphDocumentHash(std::string_view document);
 	// Registers the image graph component with the ECS class table.
 	ecs::ClassId ImageGraphClass();
 	// Checks that text is a valid token for an image graph reference.

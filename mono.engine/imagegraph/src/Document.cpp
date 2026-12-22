@@ -1,9 +1,9 @@
 #include "Inputs.hpp"
 #include "Properties.hpp"
+#include "Schema.hpp"
 
 #include <engine/graphcore/Compile.hpp>
 #include <engine/imagegraph/Reference.hpp>
-#include <engine/imagegraph/Schema.hpp>
 
 #include <algorithm>
 #include <cmath>

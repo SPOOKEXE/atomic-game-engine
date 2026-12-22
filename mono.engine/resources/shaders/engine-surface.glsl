@@ -58,7 +58,7 @@ vec4 SampleTriplanar(sampler2D image, vec3 position, vec3 normal, float scale) {
 		   texture(image, position.xy * scale) * weight.z;
 }
 
-// The engine's own reading of the part's maps, for a Surface that adds to it.
+// The engine's own reading of the Material's maps, for a Surface that adds to it.
 #define ENGINE_DEFAULT_SURFACE
 void DefaultSurface(SurfaceInput i, inout SurfaceOutput o) {
 	vec4 sampled = lighting.Surface.x > 0.5 ? texture(colourMap, i.UV) : vec4(1.0);

@@ -2,6 +2,7 @@
 #include <engine/core/Metrics.hpp>
 #include <engine/world/HostLink.hpp>
 
+#include <algorithm>
 #include <array>
 #include <utility>
 
@@ -21,6 +22,16 @@ namespace engine::world {
 		// A bound on what a malformed count can make this allocate. Far above
 		// any real barrier's traffic and far below anything that would hurt.
 		constexpr uint32_t MAXIMUM_TRAFFIC = 1u << 20u;
+
+		// How many of these put a player into a world, rather than answer a
+		// request one of the host's worlds made.
+		uint64_t CountArrivals(std::span<const HostDelivery> deliveries) {
+			return static_cast<uint64_t>(
+				std::count_if(deliveries.begin(), deliveries.end(), [](const HostDelivery &delivery) {
+					return delivery.Message.Bus == BusKind::Teleport && !delivery.Message.Reply.Expected();
+				})
+			);
+		}
 	}
 
 	const char *Describe(HostSignal signal) {
@@ -49,6 +60,16 @@ namespace engine::world {
 			return "tick-exchange-command";
 		case HostSignal::TickExchangeResult:
 			return "tick-exchange-result";
+		case HostSignal::Retire:
+			return "retire";
+		case HostSignal::Checkpoint:
+			return "checkpoint";
+		case HostSignal::Grant:
+			return "grant";
+		case HostSignal::Granted:
+			return "granted";
+		case HostSignal::GrantRefused:
+			return "grant-refused";
 		}
 		// No default label, so adding a signal is a compiler warning here.
 		return "?";
@@ -149,7 +170,37 @@ namespace engine::world {
 		return true;
 	}
 
+	namespace {
+		void WriteCheckpointPiece(core::ByteWriter &writer, const CheckpointPiece &piece) {
+			writer.WriteName(piece.World);
+			writer.WriteUInt64(piece.Tick);
+			writer.WriteUInt64(piece.Total);
+			writer.WriteUInt64(piece.Offset);
+			writer.WriteUInt32(static_cast<uint32_t>(piece.Bytes.size()));
+			writer.WriteRaw(piece.Bytes.data(), piece.Bytes.size());
+		}
+
+		bool ReadCheckpointPiece(core::ByteReader &reader, CheckpointPiece &piece) {
+			piece.World = reader.ReadName();
+			piece.Tick = reader.ReadUInt64();
+			piece.Total = reader.ReadUInt64();
+			piece.Offset = reader.ReadUInt64();
+			const uint32_t size = reader.ReadUInt32();
+			if (reader.Failed() || size > CHECKPOINT_PIECE_BYTES || size != reader.Remaining()) {
+				return false;
+			}
+			piece.Bytes.resize(size);
+			return reader.ReadRaw(piece.Bytes.data(), size);
+		}
+	}
+
 	void WriteHostFrame(core::ByteWriter &writer, const HostFrame &frame) {
+		if (frame.Signal == HostSignal::Checkpoint) {
+			writer.WriteUInt32(FRAME_MAGIC);
+			writer.WriteUInt8(static_cast<uint8_t>(frame.Signal));
+			WriteCheckpointPiece(writer, frame.Piece);
+			return;
+		}
 		if (frame.Signal == HostSignal::PresentationBindings) {
 			core::ByteWriter payload;
 			if (!WritePresentationBindings(payload, frame.Bindings)) return;
@@ -212,10 +263,17 @@ namespace engine::world {
 
 		HostFrame read;
 		const auto signal = reader.ReadUInt8();
-		if (signal > static_cast<uint8_t>(HostSignal::PresentationBindings)) {
+		if (signal > static_cast<uint8_t>(HostSignal::GrantRefused)) {
 			return false;
 		}
 		read.Signal = static_cast<HostSignal>(signal);
+		if (read.Signal == HostSignal::Checkpoint) {
+			if (!ReadCheckpointPiece(reader, read.Piece)) {
+				return false;
+			}
+			frame = std::move(read);
+			return true;
+		}
 		if (read.Signal == HostSignal::PresentationBindings) {
 			if (!ReadPresentationBindings(reader, read.Bindings) || reader.Remaining() != 0) {
 				reader.Fail();
@@ -305,6 +363,10 @@ namespace engine::world {
 		return Channel_ != nullptr && Channel_->Open();
 	}
 
+	void HostLink::Wait(std::chrono::milliseconds most) const {
+		if (Channel_ != nullptr) Channel_->Wait(most);
+	}
+
 	bool HostLink::Send(const HostFrame &frame) {
 		if (Channel_ == nullptr) {
 			return false;
@@ -358,6 +420,29 @@ namespace engine::world {
 		frame.Signal = HostSignal::Heartbeat;
 		frame.Tick = tick;
 		frame.Milliseconds = milliseconds;
+		return Send(frame);
+	}
+
+	bool HostLink::Retire() {
+		HostFrame frame;
+		frame.Signal = HostSignal::Retire;
+		frame.Tick = ArrivalsRead_;
+		return Send(frame);
+	}
+
+	bool HostLink::SendCheckpoint(CheckpointPiece piece) {
+		HostFrame frame;
+		frame.Signal = HostSignal::Checkpoint;
+		frame.Piece = std::move(piece);
+		return Send(frame);
+	}
+
+	bool HostLink::AnswerGrant(core::Name world, bool held, uint64_t tick, uint16_t port) {
+		HostFrame frame;
+		frame.Signal = held ? HostSignal::Granted : HostSignal::GrantRefused;
+		frame.World = world;
+		frame.Tick = tick;
+		frame.Port = port;
 		return Send(frame);
 	}
 
@@ -429,7 +514,11 @@ namespace engine::world {
 		HostFrame frame;
 		frame.Signal = HostSignal::Deliveries;
 		frame.Deliveries.assign(deliveries.begin(), deliveries.end());
-		return Send(frame);
+		if (!Send(frame)) {
+			return false;
+		}
+		ArrivalsSent_ += CountArrivals(deliveries);
+		return true;
 	}
 
 	size_t HostLink::Receive(std::vector<HostFrame> &frames) {
@@ -470,6 +559,7 @@ namespace engine::world {
 					"world.tickexchange.transport.received.bytes", static_cast<double>(Scratch.size())
 				);
 			}
+			ArrivalsRead_ += CountArrivals(frame.Deliveries);
 			frames.push_back(std::move(frame));
 			taken++;
 		}

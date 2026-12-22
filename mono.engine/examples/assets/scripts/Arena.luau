@@ -325,8 +325,8 @@ local function finite(value: unknown): boolean
 	return typeof(value) == "number" and value == value and math.abs(value) < 100000
 end
 
-fire.OnServerEvent:Connect(function(payload: string, sender: Player?)
-	if sender == nil or sender.Parent == nil or not sender.Parent:IsA("Players") or #payload > 256 then return end
+fire.OnServerEvent:Connect(function(sender: Player?, payload: any)
+	if sender == nil or sender.Parent == nil or not sender.Parent:IsA("Players") or type(payload) ~= "string" or #payload > 256 then return end
 	local character = sender.Character
 	if character == nil then return end
 	local root = character:FindFirstChild("HumanoidRootPart") :: BasePart?

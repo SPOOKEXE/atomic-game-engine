@@ -578,6 +578,17 @@ namespace studio {
 		return row != nullptr && FiredRow(*row);
 	}
 
+	bool Keybinds::FiredRegistered() {
+		const std::span<const Keybind> rows = LiveBindings().Rows;
+		for (const Keybind &row : rows.subspan(std::size(DEFAULTS))) {
+			// Registered rows ship unbound, so most stop at this check.
+			if (row.Keys.IsBound() && FiredRow(row)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	std::vector<ImGuiKey> Keybinds::HeldKeys() {
 		std::vector<ImGuiKey> held;
 		for (int key = ImGuiKey_NamedKey_BEGIN; key < ImGuiKey_NamedKey_END; key++) {

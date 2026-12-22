@@ -26,7 +26,7 @@ namespace engine::render {
 	}
 
 	size_t SyncSurfaceWetness(Renderer &renderer, ecs::Store &store, core::Name owner) {
-		ENGINE_PROFILE_CAT("surface wetness sync", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("surface wetness sync", core::ProfileCategory::Weather);
 		auto &State = RendererAccess::State(renderer);
 		if (!State || State->Device == nullptr) return 0;
 		RendererAccess::RequireOwningThread(renderer, "SyncSurfaceWetness");

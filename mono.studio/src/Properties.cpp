@@ -1,6 +1,8 @@
 #include "EditorState.hpp"
 #include "LodPreview.hpp"
 #include "PropertyWidgets.hpp"
+#include "RenderPipelineDocumentAdapter.hpp"
+#include "SimulationInspection.hpp"
 
 #include <engine/core/Metrics.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -9,12 +11,12 @@
 #include <engine/game/Values.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
-#include <engine/scene/LevelOfDetail.hpp>
 #include <engine/scene/Tagging.hpp>
-#include <engine/scene/content/MaterialGraphs.hpp>
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
 #include <engine/scene/environment/Atmosphere.hpp>
+#include <engine/scene/lod/LevelOfDetail.hpp>
+#include <engine/scene/materials/MaterialGraphs.hpp>
 #include <engine/ui/Metrics.hpp>
 #include <engine/ui/Theme.hpp>
 #include <engine/world/Enums.hpp>
@@ -32,7 +34,6 @@
 #include <studio/Editor.hpp>
 #include <studio/Projection.hpp>
 #include <studio/PropertySelection.hpp>
-#include <studio/SimulationInspection.hpp>
 #include <studio/Widgets.hpp>
 #include <vector>
 
@@ -152,60 +153,6 @@ namespace studio {
 			return RenderEffectStageOf(property.Name);
 		}
 
-		struct RenderEffectChoices {
-			std::vector<Name> Compute;
-			std::vector<Name> PostProcess;
-		};
-
-		RenderEffectChoices RenderEffectNodes(const engine::graph::PipelineDocument *document) {
-			RenderEffectChoices choices;
-			if (document == nullptr) return choices;
-
-			struct AuthoredNode {
-				Name NodeName;
-				Name NodeKind;
-				bool Visual = false;
-				bool Enabled = true;
-			};
-			std::vector<AuthoredNode> nodes;
-			Name nodeName;
-			Name nodeKind;
-			bool visualAttachment = false;
-			bool building = false;
-			const auto appendNode = [&] {
-				if (building) {
-					nodes.push_back({nodeName, nodeKind, visualAttachment});
-					building = false;
-				}
-			};
-			for (const engine::graph::Edit &edit : document->Edits()) {
-				if (edit.Kind == engine::graph::EditKind::AddNode) {
-					appendNode();
-					nodeName = edit.Name;
-					nodeKind = edit.NodeKind;
-					visualAttachment = false;
-					building = true;
-				} else if (edit.Kind == engine::graph::EditKind::AddResource) {
-					appendNode();
-				} else if (edit.Kind == engine::graph::EditKind::Enable) {
-					appendNode();
-					for (AuthoredNode &node : nodes) {
-						if (node.NodeName == edit.Name) node.Enabled = edit.Enabled;
-					}
-				} else if (edit.Kind == engine::graph::EditKind::Set && building &&
-						   edit.Key == Name("attachment")) {
-					visualAttachment = edit.Value == "visual";
-				}
-			}
-			appendNode();
-			for (const AuthoredNode &node : nodes) {
-				if (!node.NodeName.IsValid() || !node.Enabled || !node.Visual) continue;
-				if (node.NodeKind == Name("dispatch")) choices.Compute.push_back(node.NodeName);
-				if (node.NodeKind == Name("raster")) choices.PostProcess.push_back(node.NodeName);
-			}
-			return choices;
-		}
-
 		bool DrawRenderEffectNode(Name &value, std::span<const Name> choices, bool mixed = false) {
 			const std::string preview = mixed			  ? "Multiple values"
 										: value.IsValid() ? std::string(value.Text())
@@ -290,6 +237,9 @@ namespace studio {
 			case PropertyType::ColorSequence:
 				value.ColorSequence = *reinterpret_cast<const engine::core::ColorSequence *>(source);
 				return true;
+			case PropertyType::Ray:
+				value.Ray = *reinterpret_cast<const engine::core::Ray *>(source);
+				return true;
 			case PropertyType::Opaque:
 				return false;
 			}
@@ -336,6 +286,8 @@ namespace studio {
 				return Schemas::WriteField(component, field, &value.NumberSequence);
 			case PropertyType::ColorSequence:
 				return Schemas::WriteField(component, field, &value.ColorSequence);
+			case PropertyType::Ray:
+				return Schemas::WriteField(component, field, &value.Ray);
 			case PropertyType::Opaque:
 				return false;
 			}
@@ -1202,8 +1154,8 @@ namespace studio {
 		for (const Entity instance : Selection)
 			selectionContext = (selectionContext * 1099511628211ULL) ^ instance.Id;
 		const engine::world::WorldSettings worldSettings = Universe->SettingsOf(SelectionWorld);
-		const RenderEffectChoices effectChoices =
-			RenderEffectNodes(RenderingProfiles.Find(worldSettings.RenderingProfile));
+		const render_pipeline::EffectNodes &effectChoices =
+			State->RenderEffects.For(RenderingProfiles, worldSettings.RenderingProfile);
 		Universe->Enter(SelectionWorld, [&](Store &store) {
 			selectionStoreIdentity = store.Identity();
 			if (!PropertyWidgetContextValid || PropertyWidgetContext != selectionContext ||
@@ -1586,6 +1538,22 @@ namespace studio {
 						break;
 					}
 
+					case PropertyType::Ray: {
+						// The origin above the direction.
+						engine::core::Vector3 *const halves[]{&changed.Ray.Origin, &changed.Ray.Direction};
+						for (engine::core::Vector3 *half : halves) {
+							float parts[3]{half->X, half->Y, half->Z};
+							ImGui::SetNextItemWidth(-FLT_MIN);
+							ImGui::PushID(half);
+							if (ImGui::DragFloat3("##v", parts, 0.1f)) {
+								*half = {parts[0], parts[1], parts[2]};
+								wrote = true;
+							}
+							ImGui::PopID();
+						}
+						break;
+					}
+
 					case PropertyType::Enum: {
 						// **The registered set, not a text field.** That is
 						// the whole reason `PropertyType::Enum` exists: a
@@ -1629,7 +1597,7 @@ namespace studio {
 
 						// **A picker for the handful of properties that name
 						// content, and a plain field for every other `Name`.**
-						// `Mesh`, `TextureID`, `Texture`, `SoundId` and `Image`
+						// `MeshId`, `ColorMap`, `Texture`, `SoundId` and `Image`
 						// take a string a publisher wrote - rule 4 - and getting
 						// one wrong has no visible failure: an unknown mesh draws
 						// the missing-mesh marker, which is also what a mesh that
@@ -1708,7 +1676,7 @@ namespace studio {
 						break;
 
 					case PropertyType::Reference:
-						wrote = DrawReference(store, changed.Reference);
+						wrote = DrawReference(store, changed.Reference, descriptor->ReferenceClass);
 						break;
 
 					case PropertyType::NumberRange: {
@@ -1764,6 +1732,7 @@ namespace studio {
 											  descriptor->Type == PropertyType::UDim ||
 											  descriptor->Type == PropertyType::UDim2 ||
 											  descriptor->Type == PropertyType::Rect ||
+											  descriptor->Type == PropertyType::Ray ||
 											  descriptor->Type == PropertyType::NumberRange ||
 											  descriptor->Type == PropertyType::Color3;
 						if (dragType && ImGui::IsMouseDown(ImGuiMouseButton_Left))
@@ -2080,8 +2049,8 @@ namespace studio {
 		std::optional<ComponentId> attachComponent;
 		const bool authoritative = AuthorityOf(SelectionWorld) == EditAuthority::Authoritative;
 		const engine::world::WorldSettings worldSettings = Universe->SettingsOf(SelectionWorld);
-		const RenderEffectChoices effectChoices =
-			RenderEffectNodes(RenderingProfiles.Find(worldSettings.RenderingProfile));
+		const render_pipeline::EffectNodes &effectChoices =
+			State->RenderEffects.For(RenderingProfiles, worldSettings.RenderingProfile);
 		std::optional<PanelProjection> focusedProjection;
 		if (FocusedViewport < Overlays.size() && ViewportWorld(FocusedViewport) == SelectionWorld) {
 			// ProjectionFor may enter a replica world. Finish that work before the

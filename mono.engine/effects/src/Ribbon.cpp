@@ -26,28 +26,36 @@ namespace engine::effects {
 	// --- trails ---------------------------------------------------------------
 
 	size_t RecordTrails(ecs::Store &store, float delta) {
-		ENGINE_PROFILE_CAT("record trails", core::ProfileCategory::Simulation);
+		ENGINE_PROFILE_CAT("record trails", core::ProfileCategory::Particles);
 
 		size_t recorded = 0;
 		// A trail in storage records nothing and keeps no points, so one taken
 		// back into Workspace does not draw a streak from where it was stored.
 		static thread_local std::vector<ecs::Entity> stale;
 		stale.clear();
-		store.Query<const Trail>().With<scene::OutsideWorld>().Each([](ecs::Entity entity,
-																	   const Trail &trail) {
-			if (trail.Recorded > 0) stale.push_back(entity);
+		store.Query<const TrailHistory>().With<scene::OutsideWorld>().Each([](ecs::Entity entity,
+																			  const TrailHistory &history) {
+			if (history.Recorded > 0) stale.push_back(entity);
 		});
 		for (const ecs::Entity entity : stale)
-			store.GetMutable<Trail>(entity)->Recorded = 0;
+			store.GetMutable<TrailHistory>(entity)->Recorded = 0;
 
-		store.Query<Trail>().Without<scene::OutsideWorld>().Each(
-			[&store, delta, &recorded](ecs::Entity, Trail &trail) {
+		// A trail that arrived from an authority has no ring of its own yet.
+		stale.clear();
+		store.Query<const Trail>().Without<TrailHistory>().Each([](ecs::Entity entity, const Trail &) {
+			stale.push_back(entity);
+		});
+		for (const ecs::Entity entity : stale)
+			store.Set(entity, TrailHistory{});
+
+		store.Query<const Trail, TrailHistory>().Without<scene::OutsideWorld>().Each(
+			[&store, delta, &recorded](ecs::Entity, const Trail &trail, TrailHistory &history) {
 				// Ageing happens whether or not the trail is enabled, so a disabled
 				// trail fades out rather than freezing. That is the other half of
 				// "disabling does not clear": it stops recording and lets what is
 				// there expire.
-				for (uint32_t index = 0; index < trail.Recorded; index++) {
-					trail.Age[(trail.Head + index) % TRAIL_POINTS] += delta;
+				for (uint32_t index = 0; index < history.Recorded; index++) {
+					history.Age[(history.Head + index) % TRAIL_POINTS] += delta;
 				}
 
 				// Retire from the tail, which is where the oldest is. One per step is
@@ -55,12 +63,12 @@ namespace engine::effects {
 				// lifetime means a point expires every lifetime/16 seconds, and a step
 				// long enough to expire two is a step in which the trail has already
 				// stopped being continuous.
-				while (trail.Recorded > 0) {
-					const uint32_t tail = (trail.Head + trail.Recorded - 1) % TRAIL_POINTS;
-					if (trail.Age[tail] < trail.Lifetime) {
+				while (history.Recorded > 0) {
+					const uint32_t tail = (history.Head + history.Recorded - 1) % TRAIL_POINTS;
+					if (history.Age[tail] < trail.Lifetime) {
 						break;
 					}
-					trail.Recorded--;
+					history.Recorded--;
 				}
 
 				if (!trail.Enabled) {
@@ -76,11 +84,11 @@ namespace engine::effects {
 				// pause was and the first segment stretches across it. Recording
 				// always keeps the ring's ages honest, and the minimum-angle test
 				// below is what removes the segments that are not worth drawing.
-				trail.Head = (trail.Head + TRAIL_POINTS - 1) % TRAIL_POINTS;
-				trail.Top[trail.Head] = top.Position;
-				trail.Bottom[trail.Head] = bottom.Position;
-				trail.Age[trail.Head] = 0.0f;
-				trail.Recorded = std::min(trail.Recorded + 1, TRAIL_POINTS);
+				history.Head = (history.Head + TRAIL_POINTS - 1) % TRAIL_POINTS;
+				history.Top[history.Head] = top.Position;
+				history.Bottom[history.Head] = bottom.Position;
+				history.Age[history.Head] = 0.0f;
+				history.Recorded = std::min(history.Recorded + 1, TRAIL_POINTS);
 				recorded++;
 			}
 		);
@@ -103,8 +111,13 @@ namespace engine::effects {
 			out.push_back(RibbonVertex{bottom, Vector2{along, 1.0f}, colour});
 		}
 
-		void BuildTrail(const Trail &trail, const Vector3 &eye, std::vector<RibbonVertex> &out) {
-			if (trail.Recorded < 2) {
+		void BuildTrail(
+			const Trail &trail,
+			const TrailHistory &history,
+			const Vector3 &eye,
+			std::vector<RibbonVertex> &out
+		) {
+			if (history.Recorded < 2) {
 				// One point is not a strip. Skipped rather than emitted as a
 				// degenerate quad, which would draw a zero-area sliver that some
 				// rasterisers show as a stray pixel.
@@ -118,15 +131,15 @@ namespace engine::effects {
 			bool havePrevious = false;
 			float travelled = 0.0f;
 
-			for (uint32_t index = 0; index < trail.Recorded; index++) {
-				const uint32_t at = (trail.Head + index) % TRAIL_POINTS;
-				const Vector3 top = trail.Top[at];
-				const Vector3 bottom = trail.Bottom[at];
+			for (uint32_t index = 0; index < history.Recorded; index++) {
+				const uint32_t at = (history.Head + index) % TRAIL_POINTS;
+				const Vector3 top = history.Top[at];
+				const Vector3 bottom = history.Bottom[at];
 				const Vector3 centre = (top + bottom) * 0.5f;
 
-				if (index + 1 < trail.Recorded) {
-					const uint32_t next = (trail.Head + index + 1) % TRAIL_POINTS;
-					const Vector3 along = ((trail.Top[next] + trail.Bottom[next]) * 0.5f - centre);
+				if (index + 1 < history.Recorded) {
+					const uint32_t next = (history.Head + index + 1) % TRAIL_POINTS;
+					const Vector3 along = ((history.Top[next] + history.Bottom[next]) * 0.5f - centre);
 
 					// **The doubling-back test.** Two consecutive segments turning
 					// through more than `MinimumAngle` from a straight line
@@ -155,7 +168,7 @@ namespace engine::effects {
 				// distance between the two attachments *is* how wide the trail is,
 				// so widening it is moving them apart rather than editing a
 				// number that then disagrees with where they are.
-				const float age = trail.Lifetime > 0.0f ? trail.Age[at] / trail.Lifetime : 1.0f;
+				const float age = trail.Lifetime > 0.0f ? history.Age[at] / trail.Lifetime : 1.0f;
 				const uint32_t colour = beam_geometry::PackRibbonRgba(
 					trail.Colour.Evaluate(age), 1.0f - trail.Transparency.Evaluate(age)
 				);
@@ -186,6 +199,12 @@ namespace engine::effects {
 					   std::abs(axis.Z) * bounds.HalfExtent.Z;
 			};
 			return FaceBasis{normal, right, up, reach(right), reach(up), reach(normal)};
+		}
+
+		// A centimetre at twenty metres, and a tenth more for each `ZIndex` step
+		// so a higher image clears a lower one on the same face.
+		float FacePull(int32_t zIndex) {
+			return 0.0005f * (1.0f + 0.1f * static_cast<float>(std::clamp(zIndex, 0, 50)));
 		}
 
 		template <class FaceImage>
@@ -226,7 +245,7 @@ namespace engine::effects {
 	}
 
 	size_t BuildRibbons(ecs::Store &store, const Vector3 &eye, float elapsed, RibbonBuffer &output) {
-		ENGINE_PROFILE_CAT("build ribbons", core::ProfileCategory::Simulation);
+		ENGINE_PROFILE_CAT("build ribbons", core::ProfileCategory::Particles);
 		auto *buffer = &output;
 		auto *beamCache = beam_geometry::PrepareBeamCache(store);
 		uint64_t uncachedRebuilt = 0;
@@ -272,32 +291,33 @@ namespace engine::effects {
 			}
 		});
 
-		store.Query<const Trail>().Without<scene::OutsideWorld>().Each([&](ecs::Entity entity,
-																		   const Trail &trail) {
-			const auto first = static_cast<uint32_t>(buffer->Vertices.size());
-			BuildTrail(trail, eye, buffer->Vertices);
+		store.Query<const Trail, const TrailHistory>().Without<scene::OutsideWorld>().Each(
+			[&](ecs::Entity entity, const Trail &trail, const TrailHistory &history) {
+				const auto first = static_cast<uint32_t>(buffer->Vertices.size());
+				BuildTrail(trail, history, eye, buffer->Vertices);
 
-			RibbonRun run;
-			run.First = first;
-			run.Count = static_cast<uint32_t>(buffer->Vertices.size()) - first;
-			run.Texture = trail.Texture;
-			run.Additive = trail.Additive;
-			run.Effect = scene::ContentEffectOf(store, entity);
-			if (run.Count >= 4) {
-				buffer->Runs.push_back(run);
-			} else {
-				// **Rolled back rather than left as a one-pair run.** A run of two
-				// vertices is half a quad, and a strip pass given one would read
-				// past its own run to find the third. Cheaper to refuse it here
-				// than to make every consumer check.
-				//
-				// A trail with fewer than two recorded points is the ordinary
-				// case for a trail that has not moved yet, so this is `trace`
-				// rather than a warning.
-				ENGINE_TRACE("a trail produced {} vertices and was dropped", run.Count);
-				buffer->Vertices.resize(first);
+				RibbonRun run;
+				run.First = first;
+				run.Count = static_cast<uint32_t>(buffer->Vertices.size()) - first;
+				run.Texture = trail.Texture;
+				run.Additive = trail.Additive;
+				run.Effect = scene::ContentEffectOf(store, entity);
+				if (run.Count >= 4) {
+					buffer->Runs.push_back(run);
+				} else {
+					// **Rolled back rather than left as a one-pair run.** A run of two
+					// vertices is half a quad, and a strip pass given one would read
+					// past its own run to find the third. Cheaper to refuse it here
+					// than to make every consumer check.
+					//
+					// A trail with fewer than two recorded points is the ordinary
+					// case for a trail that has not moved yet, so this is `trace`
+					// rather than a warning.
+					ENGINE_TRACE("a trail produced {} vertices and was dropped", run.Count);
+					buffer->Vertices.resize(first);
+				}
 			}
-		});
+		);
 
 		store.Query<const Decal>().Without<scene::OutsideWorld>().Each([&](ecs::Entity entity,
 																		   const Decal &decal) {
@@ -310,7 +330,7 @@ namespace engine::effects {
 			run.First = first;
 			run.Count = 4;
 			run.Texture = decal.Image;
-			run.ZOffset = static_cast<float>(std::max(decal.ZIndex, 0) + 1) * 0.0005f;
+			run.EyePull = FacePull(decal.ZIndex);
 			buffer->Runs.push_back(run);
 		});
 
@@ -339,7 +359,7 @@ namespace engine::effects {
 			run.First = first;
 			run.Count = 4;
 			run.Texture = texture.Image;
-			run.ZOffset = static_cast<float>(std::max(texture.ZIndex, 0) + 1) * 0.0005f;
+			run.EyePull = FacePull(texture.ZIndex);
 			run.RepeatV = true;
 			buffer->Runs.push_back(run);
 		});
@@ -374,7 +394,7 @@ namespace engine::effects {
 		const Vector3 &eye,
 		std::vector<RibbonVertex> &output
 	) {
-		ENGINE_PROFILE("face ribbon vertices");
+		ENGINE_PROFILE_CAT("face ribbon vertices", core::ProfileCategory::Particles);
 		for (const auto &run : runs) {
 			if (uint64_t(run.First) + run.Count > source.size() ||
 				(run.FaceCamera && (run.Count < 4 || run.Count % 2 != 0))) {
@@ -474,19 +494,35 @@ namespace engine::effects {
 		}
 	}
 
+	namespace {
+		// Opens a beam or trail row that names its two attachments. A row
+		// without it starts with its gradient's keypoint count, a small number,
+		// and belongs to a file that kept no attachments.
+		constexpr uint32_t RIBBON_ENDS = 0xBEA30002u;
+
+		void WriteRibbonEnds(core::ByteWriter &writer, ecs::Entity first, ecs::Entity second) {
+			writer.WriteUInt32(RIBBON_ENDS);
+			writer.WriteUInt64(first.Id);
+			writer.WriteUInt64(second.Id);
+		}
+
+		void ReadRibbonEnds(core::ByteReader &reader, ecs::Entity &first, ecs::Entity &second) {
+			first = second = ecs::NULL_ENTITY;
+			if (core::ByteReader ahead = reader; ahead.ReadUInt32() != RIBBON_ENDS) return;
+			(void)reader.ReadUInt32();
+			first = ecs::Entity{reader.ReadUInt64()};
+			second = ecs::Entity{reader.ReadUInt64()};
+		}
+	}
+
 	void WriteBeams(core::ByteWriter &writer, const void *source, size_t count) {
 		const auto *beams = static_cast<const Beam *>(source);
 		for (size_t index = 0; index < count; index++) {
 			const Beam &beam = beams[index];
+			WriteRibbonEnds(writer, beam.Attachment0, beam.Attachment1);
 			WriteRibbonGradient(writer, beam.Colour);
 			WriteCurve(writer, beam.Transparency);
 			writer.WriteName(beam.Texture);
-
-			// **The attachments do not cross and are cleared on the way in.** An
-			// `ecs::Entity` is a handle within one world - rule 4 again - and a
-			// document resolves references through its own local ids. A beam that
-			// carried a raw handle across would point at whichever row took that
-			// number.
 			writer.WriteFloat(beam.CurveSize0);
 			writer.WriteFloat(beam.CurveSize1);
 			writer.WriteFloat(beam.Width0);
@@ -504,12 +540,10 @@ namespace engine::effects {
 		auto *beams = static_cast<Beam *>(destination);
 		for (size_t index = 0; index < count; index++) {
 			Beam &beam = beams[index];
+			ReadRibbonEnds(reader, beam.Attachment0, beam.Attachment1);
 			ReadRibbonGradient(reader, beam.Colour);
 			ReadCurve(reader, beam.Transparency);
 			beam.Texture = reader.ReadName();
-
-			beam.Attachment0 = ecs::NULL_ENTITY;
-			beam.Attachment1 = ecs::NULL_ENTITY;
 
 			beam.CurveSize0 = reader.ReadFloat();
 			beam.CurveSize1 = reader.ReadFloat();
@@ -528,6 +562,7 @@ namespace engine::effects {
 		const auto *trails = static_cast<const Trail *>(source);
 		for (size_t index = 0; index < count; index++) {
 			const Trail &trail = trails[index];
+			WriteRibbonEnds(writer, trail.Attachment0, trail.Attachment1);
 			WriteRibbonGradient(writer, trail.Colour);
 			WriteCurve(writer, trail.Transparency);
 			writer.WriteName(trail.Texture);
@@ -543,6 +578,7 @@ namespace engine::effects {
 		auto *trails = static_cast<Trail *>(destination);
 		for (size_t index = 0; index < count; index++) {
 			Trail &trail = trails[index];
+			ReadRibbonEnds(reader, trail.Attachment0, trail.Attachment1);
 			ReadRibbonGradient(reader, trail.Colour);
 			ReadCurve(reader, trail.Transparency);
 			trail.Texture = reader.ReadName();
@@ -551,11 +587,6 @@ namespace engine::effects {
 			trail.TextureLength = reader.ReadFloat();
 			trail.Enabled = reader.ReadBool();
 			trail.Additive = reader.ReadBool();
-
-			trail.Attachment0 = ecs::NULL_ENTITY;
-			trail.Attachment1 = ecs::NULL_ENTITY;
-			trail.Head = 0;
-			trail.Recorded = 0;
 		}
 	}
 

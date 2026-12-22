@@ -1,3 +1,6 @@
+#include "ContactResponseInternal.hpp"
+#include "ObservationInternal.hpp"
+#include "PairFilterInternal.hpp"
 #include "PairSort.hpp"
 #include "PipelineInternals.hpp"
 #include "RootScope.hpp"
@@ -6,7 +9,6 @@
 
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
-#include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/core/types/AABB.hpp>
 #include <engine/ecs/Entity.hpp>
@@ -136,14 +138,13 @@ namespace engine::physics {
 							continue;
 						}
 
-						if (!PairAdmitted(a, b) || world.RigidlyConnected(a.Owner, b.Owner) ||
-							!PotentiallyClosing(
-								dynamicBounds[index],
-								dynamicBounds[other],
-								dynamicShapes[index],
-								dynamicShapes[other],
-								deltaSeconds
-							)) {
+						if (!PairMeets(world, a, b) || !PotentiallyClosing(
+														   dynamicBounds[index],
+														   dynamicBounds[other],
+														   dynamicShapes[index],
+														   dynamicShapes[other],
+														   deltaSeconds
+													   )) {
 							continue;
 						}
 						output.push_back(Ordered(
@@ -152,12 +153,11 @@ namespace engine::physics {
 					}
 				}
 
-				const spatial::QueryResult anchored = QueryStatic(
-					world, candidates, [&](const spatial::HashGrid &grid, std::span<uint64_t> into) {
+				const spatial::QueryResult anchored =
+					QueryStatic(world, candidates, [&](const auto &grid, std::span<uint64_t> into) {
 						return budget ? spatial::OverlapBox(grid, box, a.Mask, into, *budget)
 									  : spatial::OverlapBox(grid, box, a.Mask, into);
-					}
-				);
+					});
 				if (anchored.BudgetExhausted) return Collection::Aborted;
 				if (anchored.Overflowed) {
 					output.clear();
@@ -169,7 +169,7 @@ namespace engine::physics {
 					if (b.Owner == a.Owner) {
 						continue;
 					}
-					if (!PairAdmitted(a, b) || world.RigidlyConnected(a.Owner, b.Owner)) {
+					if (!PairMeets(world, a, b)) {
 						continue;
 					}
 					output.push_back(Ordered(
@@ -191,19 +191,20 @@ namespace engine::physics {
 	void BroadPhase(ecs::Store &store, const PhysicsScope &scope) {
 		ChargePhysicsWork(scope, PhysicsWorkStage::Broadphase, 0);
 		ENGINE_PROFILE_CAT("physics.broadphase", core::ProfileCategory::Physics);
+		StageRecord observed(store, scope, PhysicsObservationBoundary::BroadPhase);
 
 		PhysicsWorld *world = scope.World;
 		if (world == nullptr) {
 			return;
 		}
+		RefreshPairExclusions(store, scope);
+		RefreshContactRules(store, scope);
 
-		// Cleared, never freed. A steady scene stops allocating a pair list
-		// after its first tick.
+		// Never freed. A steady scene stops allocating a pair list after its
+		// first tick.
 		std::vector<CandidatePair> &pairs = PipelineInternals::Pairs(*world);
 		std::vector<CandidateSource> &sources = PipelineInternals::PairSources(*world);
 		std::vector<SourcedPair> &sourced = PipelineInternals::SourcedPairs(*world);
-		pairs.clear();
-		sources.clear();
 		sourced.clear();
 
 		const std::vector<core::AABB> &dynamicBounds = PipelineInternals::DynamicBounds(*world);
@@ -216,15 +217,6 @@ namespace engine::physics {
 		const bool dynamicTreeActive = PipelineInternals::DynamicTreeActive(*world);
 		const float deltaSeconds = PhysicsStepSeconds(store);
 		const PhysicsWorkBudget *window = scope.Budget;
-
-		// Sized to the widest possible answer, which is every proxy in one
-		// index, so no query can overflow and no query has to be retried. One
-		// resize on the tick a world grows and none after it.
-		std::vector<uint64_t> &candidates = PipelineInternals::CandidateBuffer(*world);
-		const size_t widest = std::max(dynamicRecords.size(), staticRecords.size());
-		if (candidates.size() < widest) {
-			candidates.resize(widest);
-		}
 
 		// The queries themselves, separate from the sync that built the
 		// index and from the narrow phase that consumes the pairs. This is
@@ -239,7 +231,7 @@ namespace engine::physics {
 					const ColliderRecord &a = dynamicRecords[left];
 					const ColliderRecord &b = dynamicRecords[right];
 					if (PhysicsBodyParked(window, a.Owner) && PhysicsBodyParked(window, b.Owner)) return true;
-					if (PairAdmitted(a, b) && !world->RigidlyConnected(a.Owner, b.Owner)) {
+					if (PairMeets(*world, a, b)) {
 						sourced.push_back(Ordered(
 							a.Owner, b.Owner, static_cast<uint32_t>(left), static_cast<uint32_t>(right)
 						));
@@ -331,12 +323,15 @@ namespace engine::physics {
 			}
 
 			// A dense or deliberately adversarial patch may exceed the stack
-			// scratch. Retry only those batches on the caller with storage wide
-			// enough for every proxy, preserving the old no-overflow contract.
+			// scratch. Only those batches are run again, on the caller, with storage
+			// wide enough for every proxy of one index.
+			std::vector<uint64_t> &candidates = PipelineInternals::CandidateBuffer(*world);
 			for (size_t batch = 0; batch < batchCount; batch++) {
 				if (overflowed[batch] == 0) {
 					continue;
 				}
+				const size_t widest = std::max(dynamicRecords.size(), staticRecords.size());
+				if (candidates.size() < widest) candidates.resize(widest);
 				const size_t begin = batch * BROADPHASE_BATCH_SIZE;
 				const size_t end = std::min(begin + BROADPHASE_BATCH_SIZE, dynamicRecords.size());
 				auto budget = localBudget();
@@ -371,63 +366,34 @@ namespace engine::physics {
 			ChargePhysicsWork(
 				scope, PhysicsWorkStage::Broadphase, leasedInitial - reservoir.load(std::memory_order_relaxed)
 			);
-			size_t pairCount = sourced.size();
-			for (const std::vector<SourcedPair> &batch : batches) {
-				pairCount += batch.size();
-			}
-			sourced.reserve(pairCount);
-			for (const std::vector<SourcedPair> &batch : batches) {
-				sourced.insert(sourced.end(), batch.begin(), batch.end());
-			}
 		}
 
-		{
-			ENGINE_PROFILE_CAT("physics.pair-order", core::ProfileCategory::Physics);
-
-			// **The sort is the determinism requirement.** Sequential impulse is
-			// order-dependent, so a solver visiting contacts in grid-walk order
-			// gives one answer on a scene built one way and another on the same
-			// scene built another way - and `just determinism` reports it a long
-			// way from here.
-			std::vector<SourcedPair> &sortScratch = PipelineInternals::SourcedPairSortScratch(*world);
-			{
-				ENGINE_PROFILE_CAT("physics.pair-sort-b", core::ProfileCategory::Physics);
-				RadixSortPairMember(sourced, sortScratch, [](const SourcedPair &pair) {
-					return pair.Pair.B.Id;
-				});
-			}
-			{
-				ENGINE_PROFILE_CAT("physics.pair-sort-a", core::ProfileCategory::Physics);
-				RadixSortPairMember(sourced, sortScratch, [](const SourcedPair &pair) {
-					return pair.Pair.A.Id;
-				});
-			}
-
-			// Each pair once. The generation above already reports each one once;
-			// this is what makes "once" a property of the list the solver reads
-			// rather than a property of how it was filled, and applying one contact
-			// twice doubles its impulse.
-			{
-				ENGINE_PROFILE_CAT("physics.pair-deduplicate", core::ProfileCategory::Physics);
-				sourced.erase(std::unique(sourced.begin(), sourced.end()), sourced.end());
-			}
-		}
-
-		// **Split into the public list and the private one, after the sort.**
-		// The pair list is what a manifold, a contact event and every consumer
-		// outside this module reads, and it names entities; the indices beside it
-		// are into `PhysicsWorld`'s own arrays and are nobody else's business -
+		// **The sort is the determinism requirement.** The solver's answer depends
+		// on the order it visits contacts in, so contacts in grid-walk order would
+		// give one answer on a scene built one way and another on the same scene
+		// built another way - and `just determinism` reports it a long way from
+		// here.
+		//
+		// Each pair comes out once. The walk above already reports each one once
+		// when its boxes overlap; this is what makes "once" a property of the list
+		// the solver reads rather than a property of how it was filled, and
+		// applying one contact twice doubles its impulse.
+		//
+		// **The public list and the private one are split here.** The pair list is
+		// what a manifold, a contact event and every consumer outside this module
+		// reads, and it names entities; the indices beside it are into
+		// `PhysicsWorld`'s own arrays and are nobody else's business.
 		// `CandidateSource` says why publishing one would hand a caller a number
 		// that is plausible and wrong.
 		{
-			ENGINE_PROFILE_CAT("physics.pair-publish", core::ProfileCategory::Physics);
-			pairs.reserve(sourced.size());
-			sources.reserve(sourced.size());
-			for (const SourcedPair &row : sourced) {
-				pairs.push_back(row.Pair);
-				sources.push_back(row.Source);
-			}
-			core::Metrics::SetGauge("physics.broadphase.pairs", static_cast<double>(pairs.size()));
+			ENGINE_PROFILE_CAT("physics.pair-order", core::ProfileCategory::Physics);
+			OrderPairs(
+				sourced,
+				PipelineInternals::SourcedPairBatches(*world),
+				PipelineInternals::SourcedPairSortScratch(*world),
+				pairs,
+				sources
+			);
 		}
 	}
 }

@@ -8,10 +8,15 @@
 layout(location = 0) in vec2 inPosition;
 layout(location = 1) in vec2 inUv;
 layout(location = 2) in vec4 inColour;
+layout(location = 3) in float inInside;
+// The command's clip in canvas pixels, tested per fragment by `interface.frag`.
+layout(location = 4) in vec4 inClip;
 
 layout(location = 0) out vec2 outUv;
 layout(location = 1) out vec4 outColour;
 layout(location = 2) out vec2 outCanvasPosition;
+layout(location = 3) out float outInside;
+layout(location = 4) flat out vec4 outClip;
 
 layout(set = 1, binding = 0) uniform Spatial {
 	mat4 ViewProjection;
@@ -27,6 +32,8 @@ void main() {
 	outUv = inUv;
 	outColour = inColour * spatial.Tint;
 	outCanvasPosition = inPosition;
+	outInside = inInside;
+	outClip = inClip;
 
 	const vec2 size = max(spatial.Canvas.xy, vec2(1.0));
 	const vec2 local = (spatial.Transform.xy + inPosition * spatial.Transform.zw) / size;

@@ -8,13 +8,8 @@ This is the command index for this checkout: use `just` from the repository root
 documentation generators can update checked-in reference files.
 
 `just clean-build <preset>` previews the size of one build tree. Add `yes` to
-delete it, for example `just clean-build dev-quick yes`. Other presets and
+delete it, for example `just clean-build release yes`. Other presets and
 shared caches are untouched. `just build-prune` previews all non-default builds.
-
-For repeated test runs, `just preset=dev-quick test-pre-commit` uses Tracy's
-fallback timer and avoids hardware timer calibration on every test process.
-It needs a separate build, and its timer reads cost more. Use `dev` or `profile`
-for profiler measurements.
 
 Every Linux preset builds with GCC, and configure refuses any other compiler.
 Only the fuzz recipes use `clang++-21`, because libFuzzer needs it. If a build
@@ -30,7 +25,7 @@ Native GCC/Linux builds use thin archives for first-party static libraries when
 the selected archiver supports them. The archives reference objects in the build
 tree; packaged executables contain the linked code. Configure with
 `cmake --preset dev -DMONO_THIN_ARCHIVES=OFF` when you need standalone `.a` files.
-The `dev`, `dev-quick` and benchmark presets also use thin archives for the
+The `dev` and benchmark presets also use thin archives for the
 build-only SPIRV-Tools, SPIRV-Cross, HarfBuzz, Luau, ImGui, spdlog and
 Roblox-file compression libraries. Set
 `-DMONO_THIN_VENDOR_ARCHIVES=OFF` to keep those archives standalone; setting
@@ -94,13 +89,14 @@ For a specific product, use `just client`, `just server`, `just cdn`,
 | Preset | Use |
 |---|---|
 | `dev` | Default development build. |
-| `dev-quick` | Development tests with the fallback Tracy timer. |
 | `release` | Optimized shipping-cost build. |
 | `profile` | Instrumented profiling build. |
 | `server` | Headless server-only build. |
 | `cdn` | Content-origin build. |
 | `ci` | Strict CI build. |
 | `bench` | Optimized benchmark build. |
+| `sims` | Physics, deform and the modules they link, with their suites. Optimized, with asserts and test hooks, and no program. |
+| `sims-bench` | The same modules with the `bench` flags and the benchmark binaries. |
 | `bench-o0`, `bench-o1`, `bench-o2`, `bench-o3` | Benchmark compiler-optimization comparisons. |
 | `dist-dev` | Development distribution build. |
 | `windows-cross` | Windows cross-build. |
@@ -127,6 +123,8 @@ Then run `just preset=windows-cross configure` and
 |---|---|
 | `setup` | Initialize submodules, shader dependencies, and hooks. |
 | `install-hooks` | Install the repository hooks: `pre-commit` (em dashes, unity names, generated bindings and components, for the staged paths) and `pre-push` (`check-pr`). |
+| `luau-bump [ref]` | Pin Luau and luau-lsp to one revision, then run `check-pr`. Takes a luau-lsp tag, branch or commit. Default: its newest release. |
+| `luau-bump-status [ref]` | Say whether the Luau pins can move, without changing them. Default: the newest luau-lsp release. |
 | `ccache [size]` | Show compiler-cache status, or set its size. |
 | `configure` | Configure the selected preset. |
 | `build [target]` | Build the selected preset, optionally one target. |
@@ -140,6 +138,7 @@ Then run `just preset=windows-cross configure` and
 | `cachemiss [args...]` | Name the hashed input behind repeated ccache misses. |
 | `clean-build-check` | Check clean-build preview and removal rules. |
 | `client-only-configuration-check` | Configure the client-only product and verify its publishing-tool dependencies. |
+| `luau-bump-check` | Check that a Luau bump moves both pins or neither. |
 | `patched-imgui-check` | Check patched ImGui cache publication, versioning and failure handling. |
 | `client` | Build the client. |
 | `server` | Build the server. |
@@ -165,12 +164,13 @@ Examples: `just build engine_ecs`, `just ccache 20G`, and
 | `test-pr [args...]` | Run every suite with headless GPU cases, without `[slow]` cases. |
 | `test-slow [args...]` | Run only the `[slow]` cases, GPU included. |
 | `test-all [args...]` | Run every test suite. |
+| `sims-test [suites] [filter]` | Build only physics, deform and what they link, then run their suites from `mono.complexsims/suites`. Defaults: `physics deform`, `~[slow]`. |
 | `test-list` | Show selected test suites without running them. |
 | `render-check [filter] [backend]` | Run GPU render tests. Defaults: `[render][gpu]`, `vulkan`. |
+| `weather-neon [args...]` | Cross-compile the weather suite for aarch64 and run its NEON branch under qemu. Needs `uv` and `qemu-aarch64`; says so and stops when one is missing. |
+| `weather-metal` | On a Mac with Xcode: compile the generated MSL with Apple's compiler, run the weather suite, and run the GPU weather cases on the Metal device. Logs and captures go to `.cache/build/release-tests/weather-metal/`. |
 | `check-pr` | Run the pull-request gate: static checks and `test-pr`. The pre-push hook runs it. |
 | `check` | Run `check-pr`, then `test-slow`. Use before a release. |
-| `regression-check [baseline]` | Run `check`, then `demo-impact` against the baseline. Default: `origin/v0.26.1`. |
-| `demo-impact-recorded` | Check that `docs/VERSION_IMPACT.md` measures the version in `VERSION`. |
 | `test-architecture` | Check declared dependency layers. |
 | `source-check` | Check source-level architecture rules. |
 | `deps-check` | Check dependency records. |
@@ -232,6 +232,62 @@ tagged cases took 2,067 of the 2,519 case-seconds in the full run.
 Examples: `just run --stats`, `just host --ticks 300`,
 `just serve --root ./content`, and `just mcp 8738 --width 1600`.
 
+### Run one game on several machines
+
+One machine is the driver. It runs the main world and gives the worlds named by
+`--remote-world` to hosts that join it. Players connect to the driver and are sent
+on when they teleport.
+
+Make a key once and put it in `server.ini` on every machine, readable only by the
+account that runs the server. `--host-key` works too, but a command line is visible
+to other users of the machine.
+
+```sh
+printf '[server]\nhost-key = %s\n' "$(openssl rand -hex 32)" > server.ini
+```
+
+```sh
+# The driver, at 10.0.0.1.
+server --config server.ini --game game.agame --listen 7000 \
+  --accept-hosts 7100 --remote-world Arena --checkpoint-seconds 10
+
+# Each other machine, with its own name.
+server --config server.ini --game game.agame --listen 7000 \
+  --join 10.0.0.1:7100 --host alpha
+```
+
+| Flag | Where | Purpose |
+|---|---|---|
+| `--accept-hosts PORT` | driver | TCP port the hosts join on. |
+| `--remote-world NAME` | driver | A world to place on a host. Repeat it for more. |
+| `--checkpoint-seconds N` | driver | Keep a copy of each hosted world this often. Without it, a world whose host dies starts again from the game. |
+| `--gather-hosts N` | driver | Wait for this many hosts before the first world is placed. Default: `1`. |
+| `--spawn-hosts-after N` | driver | Start a host on the driver's machine for a world nobody took in this many seconds. Default: never. |
+| `--join HOST:PORT` | host | The driver to join. |
+| `--host NAME` | host | What this host is called. It must be unique. |
+| `--host-address IP` | host | Where players reach this host, when that is not the address the driver sees. |
+
+- When the driver accepts players, each host holds one world. Run one more host
+  than there are worlds to have a spare. Hosts that do not listen hold
+  `--worlds-per-host` worlds each.
+- When a host dies, its worlds start on another host from their last copy. Players
+  who were on it go back to the driver, which takes the client about 30 seconds to
+  decide when the machine vanished without closing the connection.
+- A world that loses three hosts in a row within a minute of starting is held down,
+  and the driver's log says so.
+- Every machine needs the same engine version, the same game and the same content
+  store. The first two are checked when a host joins.
+- Keep the machines on one local network. The driver and its hosts exchange
+  messages several times a tick, and a slow link slows every world.
+- A host exits when its driver goes away. Run it under a service manager that
+  starts it again. It looks for the driver for 30 seconds before it gives up.
+- The driver itself is not replaced. When it dies, the game is down until it is
+  started again.
+- `engine_info` on the driver's MCP port lists the hosts and where each world is.
+
+Scripts start from their first line when a world comes back, so a script that builds
+the world must look for what is already there.
+
 ## Documentation and schemas
 
 | Recipe | Purpose |
@@ -242,8 +298,9 @@ Examples: `just run --stats`, `just host --ticks 300`,
 | `docs-pages` | Generate module pages. |
 | `docs-pages-check` | Check generated module pages. |
 | `schema-dump` | Write `docs/schema.toml` and `docs/schema-data.toml`. |
-| `render-hooks` | Write `docs/engine/RENDER_HOOKS.md` from `docs/render-hooks.toml`. |
-| `render-hooks-check` | Check the render hook page and registry. |
+| `hooks` | Write `docs/engine/HOOKS.md` from `docs/hooks.toml`. |
+| `hooks-check` | Check the hook registry, its page and the presets that ship without test hooks. |
+| `hooks-release-check [preset]` | Fail when a built `release` program contains a test hook name. |
 | `smellscan [args...]` | Scan C++ for string-comparison chains and unnamed integer dispatch. |
 | `linecount [args...]` | Run the source line-count tool. |
 | `dead-code [args...]` | Report functions no program can reach (`--list`, `--tests`, `--filter TEXT`, `--skip-destructors`). |
@@ -290,7 +347,7 @@ the backend submission call separately from engine submission bookkeeping.
 | `weather-temporal-bench [samples] [build_preset]` | Measure temporal invalidation, periodic displacement and cloud composition without graphics. Defaults: `5`, `bench`. |
 | `weather-shadow-bench [samples] [build_preset]` | Measure shadow caster bounds, cascades, low-sun fades and retained revisions without graphics. Defaults: `5`, `bench`. |
 | `weather-effects-bench [samples] [build_preset]` | Measure weather emission and roof/ground visibility against published geometry without graphics. Defaults: `5`, `bench`. |
-| `weather-gpu-bench [samples] [build_preset] [width] [height] [shadow_resolution] [scene] [frames]` | Open a GPU device and measure sparse weather generation, reuse, integration and tracked memory. Scenes: `inactive`, `empty`, `simple`, `busy`, `complex`. Defaults: `3`, `bench`, `1920`, `1080`, `256`, `simple`, `512`. Shadow resolution must be a power of two in `32..2048`. |
+| `weather-gpu-bench [samples] [build_preset] [width] [height] [shadow_resolution] [scene] [frames] [profile]` | Open a GPU device and measure sparse weather generation, reuse, integration and tracked memory. Scenes: `inactive`, `empty`, `simple`, `busy`, `complex`. Profiles: `cumulus`, `stratus`, `storm`, `voxel`. Defaults: `3`, `bench`, `1920`, `1080`, `256`, `simple`, `512`, `cumulus`. Shadow resolution must be a power of two in `32..2048`. |
 | `ray-gpu-bench [samples] [build_preset] [width] [height] [family] [scene] [frames] [projection] [boundaries]` | Measure real renderer ray consumers. Families: `all`, `trace`, `volume`, `environment`, `fallback`, `god-rays`, `lens`, `capture`, `mirror`, `refraction`. Scenes: `all`, `inactive`, `empty`, `simple`, `busy`, `complex`. Projections: `perspective`, `orthographic`, `oblique`, one per invocation. Defaults: `1`, `bench`, `1920`, `1080`, `all`, `all`, `512`, `perspective`, `0`. Set `boundaries=1` for the untimed volume-complex boundary proof. |
 | `ray-volume-noise-bench [samples] [build_preset] [width] [height] [frames] [projection]` | Time the complex local-volume scene with `NoiseScale=4`, keeping 16 volumes, 64 view steps and 32 shadow steps. This higher-frequency control does not prove every cache lookup misses. Defaults: `1`, `bench`, `1920`, `1080`, `512`, `perspective`; untimed boundary subcases are off. |
 | `physics-raycast-bench [trials] [warmups] [build_preset] [memory]` | Measure public physics raycasts against mixed shapes and mesh geometry. Defaults: `101`, `3`, `bench`, `0`; set `memory=1` for heap counters, which invalidate timing. |
@@ -299,6 +356,7 @@ the backend submission call separately from engine submission bookkeeping.
 | `viewport-queries-bench [trials] [warmups] [build_preset] [memory]` | Measure Studio viewport ray callers through the headless Studio ImGui benchmark; no GPU is needed. Defaults: `101`, `3`, `bench`, `0`; set `memory=1` for heap counters, which invalidate timing. |
 | `weather-fuzz [runs] [compiler]` | Fuzz complete weather checkpoint decoding with AddressSanitizer and UBSan. Defaults: `10000`, `clang++-21`. |
 | `procedural-fuzz [runs] [compiler]` | Fuzz portable procedural inputs, PRD1 descriptions, and script state snapshots with libFuzzer, AddressSanitizer, and UBSan. Defaults: `10000`, `clang++-21`. |
+| `video-fuzz [runs] [compiler]` | Fuzz the MPEG-1 container walk and picture decoder with AddressSanitizer and UBSan. Defaults: `20000`, `clang++-21`. |
 | `imagecodec-bench [samples]` | Measure CPU image imports at 1080p and print results to stdout. Default: `5`. |
 | `ui-headless-bench [samples]` | Measure ImGui layout and frozen draw signatures without a GPU. Default: `5`. |
 | `node-canvas-bench [samples]` | Measure a 1,000-node, 2,000-wire NodeCanvas: idle, pan, hover, press, drag and wire-pull frames, with real fonts and no GPU. Default: `7`. |
@@ -319,6 +377,7 @@ the backend submission call separately from engine submission bookkeeping.
 | `data-capture-hook-bench [samples]` | Measure renderer data-capture hooks. Default: `5`. |
 | `gpu-texture-atlas-bench [samples]` | Measure GPU texture-atlas work. Default: `1`. |
 | `gpu-particle-field-bench [samples]` | Measure GPU particle-field presets. Default: `1`. |
+| `ray-trace-bench [samples]` | Measure geometry trees, 65,536-ray batches and the reference path tracer. Needs a GPU. Default: `5`. |
 | `check-bench-render-shaders` | Confirm benchmark shader staging. |
 | `medium-render-profile [seconds]` | Capture a medium render profile. Default: `15`. |
 | `shader-fuzz [runs] [compiler]` | Fuzz cooked shader parsing. Defaults: `10000`, `clang++-21`. |
@@ -344,14 +403,18 @@ the backend submission call separately from engine submission bookkeeping.
 | `simulation-sweep [samples]` | Measure simulation configurations. Default: `5`. |
 | `simulation-publish-sweep [samples]` | Measure simulation publication. Default: `3`. |
 | `priority-refinement-bench [samples]` | Measure refined multi-row replication publishing. Default: `5`. |
+| `changed-rows-bench [samples]` | Measure publish cost against changed rows. Default: `5`. |
 | `recovery-rows-bench [samples]` | Measure recovery-row re-offer work. Default: `5`. |
 | `bench-mesh-lod [samples]` | Measure mesh LOD generation. Default: `5`. |
+| `ab-bench --a CMD [--b CMD] [--pairs N] [--skip TICKS]` | Run two commands in interleaved pairs and report the paired change in wall time, user-mode instructions, cycles, cache misses and every span of a `{out}` capture. `--equal REGEX` fails on a differing hash. Without `--b` it reports on one. |
 | `ang-bench [samples] [build_preset]` | Measure node graph runner hooks and the size where `Parallel` waves pay off. Defaults: `51`, `bench`. |
+| `sims-bench <suite> [args...]` | Build only `bench_physics` or `bench_deform` with the `bench` flags and run it with the arguments given, for example `just sims-bench deform --suite engine.deform.bench.cloth-solvers`. |
 | `cloth-solver-bench [samples]` | Measure cloth steps under XPBD and VBD. Default: `5`. |
+| `cloth-capture [directory] [ticks] [every]` | Play ClothBench and Cloth on a headless server and write what each solver step was given. Compare two captures with `diff -r` to check two builds simulate both demos to the bit. Defaults: `.cache/cloth-steps`, `600`, `100`. |
+| `cloth-replay-bench [demo] [repeats] [only] [solver] [directory]` | Run captured steps again: CPU time, stretch, depth and a hash of the answer for each cloth, then time and counts by solver phase. `only` keeps files whose name holds it; `solver` is `vbd` or `xpbd`. Defaults: `ClothBench`, `20`, empty, empty, `.cache/cloth-steps`. |
+| `device-cloth-bench [samples]` | Measure sheets of cloth solved on the CPU against the same ones on a headless device. Needs a GPU. Default: `1`. |
 | `demo-bench [label]` | Capture the fixed demo set in three separate fifteen-second processes each, on the `profile` preset. Default: `current`. |
-| `demo-impact [baseline] [document]` | Build this version and the baseline, run every demo on both, and write the comparison. Run once per version. See [RELEASING.md](docs/RELEASING.md). Defaults: `origin/v0.26.1`, `docs/VERSION_IMPACT.md`. |
-| `demo-impact-check` | Test the comparison parser and its aggregation, without a demo run. |
-| `demo-impact-report <current> [baseline] [document]` | Compare an existing capture with the baseline stored in the document. Defaults: `docs/VERSION_IMPACT.md`, `docs/VERSION_IMPACT.md`. |
+| `version-impact [baseline]` | Build this version and a baseline, run every demo on both, and write the comparison to `docs/version-impacts/<timestamp>-<version>-version-impact.md`, which git ignores. A demo that costs more is reported and does not fail the run. Default: the newest release tag before `VERSION`. |
 | `engine-stress-bench [samples] [gpu]` | Run every module's stress target and print one table. Set `gpu` to `1` to add the GPU suites. Defaults: `5`, `0`. |
 | `audio-window-panel-bench [samples]` | Measure the Audio window observer and its cache paths. Default: `5`. |
 | `datastore-sqlite-bench [samples]` | Measure saving a complete DataStore snapshot to a disposable SQLite file. Default: `5`. |
@@ -382,8 +445,12 @@ the backend submission call separately from engine submission bookkeeping.
 | `editable-mesh-stream-bench [samples]` | Compare EditableMesh stream edits with replacing the whole mesh. Default: `5`. |
 | `physics-cell-size-counterbalance [samples]` | Repeat pile, stack, scattered and mixed-scale cell orders in fresh processes. Default: `5`. |
 | `physics-cell-size-sweep [samples]` | Compare grid cells on the dense pile and stacked/scattered controls. Default: `5`. |
+| `physics-contact-policy-bench [samples]` | Measure what contact reports and contact rules cost a tick of 4,000 awake boxes. Default: `20`. |
+| `physics-destruction-soak` | Shoot down twelve rounds of walls with refused groups, limits that are not numbers and welds to removed parts, and check each destruction limit holds and memory comes back. |
+| `physics-destruction-bench [samples]` | Measure breakable structures of 512 and 4,096 pieces standing, struck and coming down. Default: `20`. |
 | `physics-pile-cell-bench [samples]` | Compare candidate counts and stage costs for the deterministic 4,000-body pile. Default: `1`. |
 | `physics-rigid-quality [only] [large] [ticks] [replay]` | Measure rigid solver time and stack quality. Defaults: empty, `0`, `60`, `240`. |
+| `physics-stress-replay [only] [repeats] [work] [workers] [directory]` | Replay the `falling`, `landing` and `churn` moments of the StressPhysics demo's 100,000 blocks: time by span, worker occupancy, contact facts and a hash that tells whether two builds answer alike. The first run plays the scene to write the moments. `work` raises the tick's work limit, in millions of units. Defaults: empty, `5`, `0`, `0`, `.cache/stress-moments`. |
 | `gui-pointer-bench [samples] [memory]` | Measure screen and spatial pointer routing without a device. Defaults: `101`, `0`. |
 | `playergui-projection-bench [samples]` | Measure ordinary GUI copy refresh with a real 1080p EditableImage payload. Default: `5`. |
 | `studio-delete-bench [build_tree] [memory]` | Measure deleting and undoing real Studio selections. Defaults: `bench`, `0`. |
@@ -398,7 +465,6 @@ the backend submission call separately from engine submission bookkeeping.
 | `update-cadence-native-promotion-bench [samples] [build_preset] [memory]` | Measure repeated native cadence promotion. Defaults: `1`, `bench`, `0`. |
 | `update-cadence-town-bench [samples] [build_preset] [memory]` | Measure the paired town scripts in Luau and JavaScript. Defaults: `1`, `bench`, `0`. |
 | `update-cadence-town-promotion-bench [samples] [build_preset] [memory]` | Measure repeated town cadence promotion in both VMs. Defaults: `1`, `bench`, `0`. |
-| `viewport-adornments-bench [trials] [warmups] [build_preset] [memory]` | Measure headless viewport adornment drawing. Defaults: `101`, `3`, `bench`, `0`. |
 
 Set `MONO_GPU_BUDGET_PERCENT` to an integer from `1` through `100` to pace a
 supported GPU benchmark; unset keeps the legacy unpaced behavior. Seven exact
@@ -468,7 +534,7 @@ Profile and soak outputs are retained under `.cache/`, including
 | `studio-resize` | Check Studio window resizing. |
 | `unified-soak [seconds] [limit] [warmup] [entities]` | Detect unified-arrangement heap growth. Defaults: `25`, `8192`, `8`, `64`. |
 | `determinism [entities] [ticks]` | Check deterministic server simulation. Defaults: `512`, `200`. |
-| `replay-check [entities] [ticks]` | Check server replay behavior. Defaults: `256`, `120`. |
+| `replay-check [entities] [ticks]` | Replay a recording of the default scene, then one of a `--game` script with joints. Both must match byte for byte. Defaults: `256`, `120`. |
 | `stress [label] [clients] [seconds] [port]` | Run a server load test. Defaults: `baseline`, `200`, `45`, `45100`. |
 | `stress-motion [label] [clients] [seconds] [port] [window]` | Run motion load testing. Defaults: `motion-baseline`, `1`, `20`, `45200`, `30`. |
 | `stress-random-motion [label] [clients] [seconds] [port] [window] [seed] [every]` | Run fixed-seed random-motion load testing. Defaults: `random-motion`, `200`, `45`, `45300`, `30`, `1`, `30`. |
@@ -476,6 +542,7 @@ Profile and soak outputs are retained under `.cache/`, including
 | `crowd-stress [frames]` | Run the 300 character crowd with simulation and animation LOD. Default: `600`. |
 | `crowd-tick-cost` | Measure the 300 character crowd tick with and without simulation LOD. |
 | `integrated-stress [seconds] [port]` | Run eight remote worlds, 200 moving clients and a signed CDN cohort. Use the release preset. Defaults: `45`, `45100`. |
+| `portal-crowd [clients] [crossings] [seconds]` | Walk clients through the doors between four worlds, then four times round a loop of two, and check that every body arrives once, by the right door. Defaults: `64`, `6`, `300`. |
 | `joint-chain-stress [frames]` | Run the joint and weld chains past the 4,096 joint cap. Default: `600`. |
 | `mcp-capture-hook-soak [cycles]` | Soak the capture tool provider and report live-byte slope and ownership. Default: `128`. |
 

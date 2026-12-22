@@ -1,0 +1,61 @@
+#version 450
+
+// Reports the touches of the step before that are no more. Two that both fell
+// asleep still touch, and say nothing until one wakes or goes.
+#extension GL_GOOGLE_include_directive : require
+#include "body-common.glsl"
+#define BODY_SHAPES_BINDING 0
+#include "body-shapes.glsl"
+#include "body-contact.glsl"
+#include "body-event.glsl"
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 1, std430) readonly buffer States { uint words[]; } states;
+layout(set = 0, binding = 2, std430) readonly buffer ActiveOf { uint words[]; } activeOf;
+layout(set = 0, binding = 3, std430) readonly buffer Adjacency { uint words[]; } adjacency;
+layout(set = 0, binding = 4, std430) readonly buffer Contacts { BodyContact rows[]; } contacts;
+layout(set = 0, binding = 5, std430) readonly buffer OldSlotsOf { uint words[]; } oldSlotsOf;
+layout(set = 0, binding = 6, std430) readonly buffer OldAdjacency { uint words[]; } oldAdjacency;
+layout(set = 0, binding = 7, std430) readonly buffer OldContacts { BodyContact rows[]; } oldContacts;
+#define BODY_STATE_WORDS states.words
+#include "body-state.glsl"
+
+void main() {
+	uint row = gl_GlobalInvocationID.x;
+	if (row >= counters.words[COUNT_OLD_MANIFOLDS]) return;
+	uvec4 info = oldContacts.rows[row].Info;
+	if ((info.w & CONTACT_TOUCHED) == 0u) return;
+	bool world = (info.w & CONTACT_WORLD) != 0u;
+	if (world) {
+		// One row speaks for all a body had with a mesh.
+		uint end = oldAdjacency.words[info.x];
+		for (uint at = info.x == 0u ? 0u : oldAdjacency.words[info.x - 1u]; at < end; at++) {
+			uint other = oldAdjacency.words[body.Limits.y + 1u + at];
+			if (other < row && oldContacts.rows[other].Info.z == info.z &&
+				(oldContacts.rows[other].Info.w & CONTACT_TOUCHED) != 0u)
+				return;
+		}
+	}
+	uint slot = oldSlotsOf.words[info.x];
+	uint mine = activeOf.words[slot], theirs = world ? BODY_NONE : activeOf.words[info.z];
+	uint from = mine != BODY_NONE ? mine : theirs;
+	if (from == BODY_NONE) {
+		if (BodyAlive(slot) && (world || BodyAlive(info.z))) return;
+	} else {
+		uint end = adjacency.words[from];
+		for (uint at = from == 0u ? 0u : adjacency.words[from - 1u]; at < end; at++) {
+			uvec4 now = contacts.rows[adjacency.words[body.Limits.y + 1u + at]].Info;
+			if ((now.w & CONTACT_TOUCHED) != 0u &&
+				(mine != BODY_NONE && now.x == mine && now.z == info.z ||
+				 theirs != BODY_NONE && now.x == theirs && now.z == slot))
+				return;
+		}
+	}
+	BodyState s = LoadBody(slot);
+	uint other = world ? 0u : LoadBody(info.z).Shape;
+	float least;
+	if ((Wanted(s.Shape, other, world, least) & EVENT_EXIT) == 0u) return;
+	Report(
+		EVENT_EXIT, slot, info.z, s.Shape, other, s.Position + oldContacts.rows[row].Points[0].xyz,
+		oldContacts.rows[row].Normal.xyz, 0.0
+	);
+}

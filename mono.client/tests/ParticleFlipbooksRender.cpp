@@ -12,6 +12,7 @@
 
 #include <client/Client.hpp>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 
@@ -55,6 +56,20 @@ TEST_CASE(
 	std::filesystem::remove_all(root);
 	std::filesystem::create_directories(root);
 
+	// The demo as shipped, with the chat bar off: the capture shows the screen
+	// interface, and the bar would cover the sprites.
+	const auto scripts = core::Paths::Base().parent_path() / "assets/examples/scripts";
+	const auto camera = std::filesystem::path("client/DemoCameras/Particles.client.luau");
+	std::filesystem::create_directories((root / camera).parent_path());
+	std::filesystem::copy_file(scripts / "Particles.luau", root / "Particles.luau");
+	std::filesystem::copy_file(scripts / camera, root / camera);
+	std::ofstream(root / camera, std::ios::app) << R"(
+task.spawn(function()
+    local gui = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui", 5)
+    gui:WaitForChild("Chat", 5).Enabled = false
+end)
+)";
+
 	client::Options options;
 	options.Headless = true;
 	options.Width = WIDTH;
@@ -62,8 +77,7 @@ TEST_CASE(
 	options.MaximumFrames = FRAMES;
 	options.MaximumFrameRate = 60;
 	options.Uncapped = true;
-	options.ScriptPath =
-		(core::Paths::Base().parent_path() / "assets/examples/scripts/Particles.luau").string();
+	options.ScriptPath = (root / "Particles.luau").string();
 	options.CaptureSequence = root;
 	// The atlas must resolve from the staged example tree. No local or remote
 	// content source participates in this capture.

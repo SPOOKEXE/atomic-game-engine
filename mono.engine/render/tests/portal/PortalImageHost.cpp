@@ -3,8 +3,9 @@
 #include <engine/render/Renderer.hpp>
 #include <engine/render/portal/PortalGeometry.hpp>
 #include <engine/render/portal/PortalImageHost.hpp>
-#include <engine/scene/SurfaceAppearance.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/scene/portals/PortalTransform.hpp>
+#include <engine/scene/portals/Wormhole.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/Universe.hpp>
 
@@ -15,6 +16,9 @@
 #include <cmath>
 #include <memory>
 #include <optional>
+#include <set>
+#include <string>
+#include <vector>
 
 TEST_SUITE_ID("engine.render.portalimagehost")
 TEST_DEPENDS("engine.render.portalimageruntime")
@@ -348,6 +352,39 @@ TEST_CASE(
 	CHECK(worlds.Universe.PresentationQueueUsage().Messages == 0);
 }
 
+TEST_CASE("no demand waits for ever behind the ones before it", "[render][portal-host]") {
+	Worlds worlds;
+	Renderer renderer;
+	PortalImageHost host(worlds.Universe, renderer);
+	const auto producer = host.Serve(worlds.Destination);
+	REQUIRE(producer.Generation != 0);
+	// Six faces for every mouth a scene can hold, more than can be in flight at
+	// once. A doorway is black until all six of its own have landed.
+	std::vector<PortalImageDemand> demands;
+	for (size_t face = 0; face < scene::MAX_SCENE_WORMHOLES * CUBE_FACE_COUNT; ++face) {
+		auto demand = worlds.Demand();
+		demand.Request.Key.PortalKey = "face-" + std::to_string(face);
+		demand.Binding.Portal = core::Name(demand.Request.Key.PortalKey);
+		demands.push_back(std::move(demand));
+	}
+	const auto route = worlds.Route();
+	std::set<uint64_t> asked;
+	size_t rounds = 0;
+	for (; rounds < 24 && asked.size() < demands.size(); ++rounds) {
+		// Nothing answers, so each round starts when the last one has timed out.
+		const auto now = START + rounds * HOST_SOURCE_TIMEOUT;
+		CHECK(host.Submit(worlds.Source, 0, demands, std::span(&route, 1), now) > 0);
+		for (const auto &message : worlds.Universe.TakePresentation(producer)) {
+			PortalImageRequest request;
+			std::string error;
+			REQUIRE(DecodePortalImageRequest(message.Payload, request, error));
+			asked.insert(core::Name(request.Key.PortalKey).Id());
+		}
+	}
+	CAPTURE(rounds);
+	CHECK(asked.size() == demands.size());
+}
+
 TEST_CASE("portal host keeps a demanded capture while destination routing waits", "[render][portal-host]") {
 	Worlds worlds;
 	Renderer renderer;
@@ -434,9 +471,8 @@ TEST_CASE("portal host keeps a producer through world store replacement", "[rend
 }
 
 #include "../RenderFixture.hpp"
-#include "PortalRendererTerminalTrace.hpp"
-#include "PortalTerminalTrace.hpp"
 
+#include <engine/render/portal/PortalImageQueue.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/scene/Interpolation.hpp>
 #include <engine/scene/Part.hpp>

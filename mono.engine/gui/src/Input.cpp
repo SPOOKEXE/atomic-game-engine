@@ -255,8 +255,7 @@ namespace engine::gui {
 						break;
 					}
 					path[length++] = entity.Id;
-					const Button *button = World.Get<Button>(entity);
-					bool enabled = button != nullptr && button->Modal;
+					bool enabled = false;
 					World.EachChild(entity, [&](Entity child) {
 						const ModalScope *scope = World.Get<ModalScope>(child);
 						enabled = enabled || (scope != nullptr && scope->Enabled);
@@ -282,15 +281,6 @@ namespace engine::gui {
 				return result;
 			}
 		};
-
-		// Whether any enabled scope root can exist: a `UIModalScope` or a
-		// button with `Modal` set. False lets a pass skip every ancestor walk.
-		bool AnyModalScope(Store &store) {
-			if (store.CountMatching<ModalScope>() != 0) return true;
-			bool any = false;
-			store.Each<const Button>([&](Entity, const Button &button) { any = any || button.Modal; });
-			return any;
-		}
 
 		bool PointerAllowsCollector(const Store &store, const Pointer &pointer, Entity collector) {
 			return (pointer.Collector == NULL_ENTITY || pointer.Collector == collector) &&
@@ -329,7 +319,7 @@ namespace engine::gui {
 		Entity PickWhere(
 			const Store &store, const DrawList &list, const Vector2 &point, Entity collector, bool screenOnly
 		) {
-			ENGINE_PROFILE_CAT("gui pick", engine::core::ProfileCategory::ECS);
+			ENGINE_PROFILE_CAT("gui pick", engine::core::ProfileCategory::Interface);
 			Pointer pointer;
 			pointer.Position = point;
 			pointer.Collector = collector;
@@ -361,7 +351,7 @@ namespace engine::gui {
 	}
 
 	Entity PickVisibleScreen(const DrawList &list, const Vector2 &point) {
-		ENGINE_PROFILE_CAT("gui visible screen pick", engine::core::ProfileCategory::ECS);
+		ENGINE_PROFILE_CAT("gui visible screen pick", engine::core::ProfileCategory::Interface);
 
 		// The compiled list is the canonical paint and clip order. The editor
 		// must not repeat the hierarchy walk merely because it selects inactive
@@ -382,7 +372,7 @@ namespace engine::gui {
 	}
 
 	size_t ElementsAt(const Store &store, Entity root, const Vector2 &point, std::vector<Entity> &found) {
-		ENGINE_PROFILE_CAT("gui elements at", engine::core::ProfileCategory::ECS);
+		ENGINE_PROFILE_CAT("gui elements at", engine::core::ProfileCategory::Interface);
 
 		found.clear();
 		if (root == NULL_ENTITY) {
@@ -483,7 +473,9 @@ namespace engine::gui {
 			}
 			ElementsAt(store, collector, local, found);
 			for (const Entity element : found) {
-				if (Reaches(store, element) != Reach::Through) {
+				const Scrolling *scrolling = store.Get<Scrolling>(element);
+				if (Reaches(store, element) != Reach::Through ||
+					(scrolling != nullptr && scrolling->Enabled)) {
 					taken = true;
 					return;
 				}
@@ -547,10 +539,12 @@ namespace engine::gui {
 		// on one.
 		if (Scrolls(*scrolling, *state, true)) {
 			Move(*scrolling, *state, 0.0f, -notches * WHEEL_PIXELS);
+			store.KeepChanged<Scrolling>(frame);
 			return true;
 		}
 		if (Scrolls(*scrolling, *state, false)) {
 			Move(*scrolling, *state, -notches * WHEEL_PIXELS, 0.0f);
+			store.KeepChanged<Scrolling>(frame);
 			return true;
 		}
 		return false;
@@ -878,6 +872,7 @@ namespace engine::gui {
 			const float began = std::atan2(DragFrom.Y - centre.Y, DragFrom.X - centre.X);
 			const float now = std::atan2(point.Y - centre.Y, point.X - centre.X);
 			element->Rotation = DragAngle + (now - began) * TO_DEGREES;
+			store.KeepChanged<Element>(Dragged);
 			return;
 		}
 
@@ -889,6 +884,7 @@ namespace engine::gui {
 			detector->Response == DragResponse::CustomScale) {
 			return;
 		}
+		store.KeepChanged<Element>(Dragged);
 
 		Vector2 moved{point.X - DragFrom.X, point.Y - DragFrom.Y};
 
@@ -957,11 +953,14 @@ namespace engine::gui {
 			return;
 		}
 
+		// The pointer moved in screen pixels and an offset grows by the parent's scale.
+		const Resolved *parent = store.Get<Resolved>(store.ParentOf(Dragged));
+		const float scale = parent != nullptr && parent->Scale > 0.0f ? parent->Scale : 1.0f;
 		element->Position = core::UDim2{
 			DragStart.X.Scale,
-			DragStart.X.Offset + moved.X,
+			DragStart.X.Offset + moved.X / scale,
 			DragStart.Y.Scale,
-			DragStart.Y.Offset + moved.Y,
+			DragStart.Y.Offset + moved.Y / scale,
 		};
 	}
 
@@ -978,6 +977,10 @@ namespace engine::gui {
 		// The furthest a pull may reach, as a fraction of the window it is in.
 		// Bounded so a flick cannot drag the content off the frame entirely.
 		constexpr float ELASTIC_REACH = 0.35f;
+
+		// How far, in canvas pixels, a finger travels from a press before the
+		// scrolling frame around it takes the gesture.
+		constexpr float TOUCH_SCROLL_TRAVEL = 10.0f;
 
 		// Whether this axis may be pulled past its end at all.
 		//
@@ -1018,16 +1021,39 @@ namespace engine::gui {
 			return AllowsModal(store, entity);
 		});
 		if (selected.Target == NULL_ENTITY) return false;
-		Canvas = selected.Target;
+		HoldCanvas(store, selected.Target, selected.Point);
+		return true;
+	}
+
+	void Router::HoldCanvas(Store &store, Entity frame, const Vector2 &point) {
+		Canvas = frame;
 		ScrollMotion motion;
 		if (const ScrollMotion *had = store.Get<ScrollMotion>(Canvas)) motion = *had;
 		motion.Pull = motion.Overshoot;
 		motion.Released = core::Vector2{};
 		motion.ReleasedAt = -1.0;
-		motion.LastPoint = selected.Point;
+		motion.LastPoint = point;
 		motion.Held = true;
 		store.Set(Canvas, motion);
-		return true;
+	}
+
+	bool Router::ScrollInstead(Store &store, const DrawList &list, const Pointer &pointer) {
+		if (pointer.Finger == 0 || Holding == NULL_ENTITY) return false;
+		const Entity collector = CollectorOf(store, Holding);
+		const Vector2 from = LogicalPoint(list, collector, PressedAt);
+		const Vector2 point = LogicalPoint(list, collector, pointer.Position);
+		const float x = std::abs(point.X - from.X);
+		const float y = std::abs(point.Y - from.Y);
+		if (std::max(x, y) < TOUCH_SCROLL_TRAVEL) return false;
+		const bool vertical = y >= x;
+		for (Entity at = Holding; at != NULL_ENTITY && at != collector; at = store.ParentOf(at)) {
+			const Scrolling *scrolling = store.Get<Scrolling>(at);
+			const ScrollState *state = store.Get<ScrollState>(at);
+			if (scrolling == nullptr || state == nullptr || !Scrolls(*scrolling, *state, vertical)) continue;
+			HoldCanvas(store, at, point);
+			return true;
+		}
+		return false;
 	}
 
 	void Router::DragCanvas(Store &store, const Vector2 &point) {
@@ -1050,6 +1076,8 @@ namespace engine::gui {
 		motion->LastPoint = point;
 
 		const auto axis = [&](bool vertical) {
+			const auto along = vertical ? ScrollingDirection::Y : ScrollingDirection::X;
+			if ((static_cast<uint8_t>(scrolling->Direction) & static_cast<uint8_t>(along)) == 0) return;
 			const float delta = vertical ? -moved.Y : -moved.X;
 			const float range = std::max(
 				vertical ? state->CanvasSize.Y - state->WindowSize.Y
@@ -1088,6 +1116,7 @@ namespace engine::gui {
 		axis(true);
 		axis(false);
 		motion->Overshoot = motion->Pull;
+		store.KeepChanged<Scrolling>(Canvas);
 	}
 
 	void Router::ReleaseCanvas(Store &store) {
@@ -1150,7 +1179,7 @@ namespace engine::gui {
 
 	void Router::SyncModals(Store &store, const DrawList &list) {
 		ScopeLookup scopes{store};
-		scopes.Any = AnyModalScope(store);
+		scopes.Any = store.CountMatching<ModalScope>() != 0;
 		const auto inside = [&](Entity entity, Entity scope) {
 			return entity != NULL_ENTITY && (entity == scope || store.IsDescendantOf(entity, scope));
 		};
@@ -1301,19 +1330,46 @@ namespace engine::gui {
 			return;
 		}
 
-		if (DragVertical) {
-			writable->CanvasPosition.Y = wanted;
-		} else {
-			writable->CanvasPosition.X = wanted;
+		float &axis = DragVertical ? writable->CanvasPosition.Y : writable->CanvasPosition.X;
+		if (axis == wanted) return;
+		axis = wanted;
+		store.KeepChanged<Scrolling>(Dragging);
+	}
+
+	namespace {
+		// What a gesture holds, or null: a press, a bar, a canvas or a dragged element.
+		Entity CapturedBy(const PointerGesture &gesture) {
+			return gesture.Holding != NULL_ENTITY	 ? gesture.Holding
+				   : gesture.Dragging != NULL_ENTITY ? gesture.Dragging
+				   : gesture.Canvas != NULL_ENTITY	 ? gesture.Canvas
+													 : gesture.Dragged;
 		}
 	}
 
-	Entity Router::CapturedCollector(const Store &store) const {
-		const Entity captured = Holding != NULL_ENTITY	  ? Holding
-								: Dragging != NULL_ENTITY ? Dragging
-								: Canvas != NULL_ENTITY	  ? Canvas
-														  : Dragged;
-		return CollectorOf(store, captured);
+	const PointerGesture &Router::GestureOf(uint32_t finger) const {
+		static const PointerGesture LIFTED;
+		if (finger == 0) return *this;
+		for (const FingerGesture &held : Fingers)
+			if (held.Finger == finger) return held.Gesture;
+		return LIFTED;
+	}
+
+	Entity Router::Hovered() const {
+		if (Over != NULL_ENTITY) return Over;
+		for (const FingerGesture &held : Fingers)
+			if (held.Gesture.Over != NULL_ENTITY) return held.Gesture.Over;
+		return NULL_ENTITY;
+	}
+
+	Entity Router::Pressed() const {
+		if (Holding != NULL_ENTITY) return Holding;
+		for (const FingerGesture &held : Fingers)
+			if (held.Gesture.Holding != NULL_ENTITY) return held.Gesture.Holding;
+		return NULL_ENTITY;
+	}
+
+	Entity Router::CapturedCollector(const Store &store, uint32_t finger) const {
+		return CollectorOf(store, CapturedBy(GestureOf(finger)));
 	}
 
 	Router::ModalPreview Router::PreviewModals(const Store &store, const DrawList &list) const {
@@ -1827,10 +1883,8 @@ namespace engine::gui {
 			return modal == NULL_ENTITY || entity == modal || store.IsDescendantOf(entity, modal);
 		};
 
-		const Entity captured = Holding != NULL_ENTITY	  ? Holding
-								: Dragging != NULL_ENTITY ? Dragging
-								: Canvas != NULL_ENTITY	  ? Canvas
-														  : Dragged;
+		const PointerGesture &gesture = GestureOf(pointer.Finger);
+		const Entity captured = CapturedBy(gesture);
 		if (captured != NULL_ENTITY) {
 			const Entity collector = CollectorOf(store, captured);
 			const Entity next = modalFor(collector);
@@ -1852,7 +1906,7 @@ namespace engine::gui {
 			break;
 		}
 
-		if (pointer.Down && !WasDown) {
+		if (pointer.Down && !gesture.WasDown) {
 			for (size_t index = list.Commands.size(); index > 0; --index) {
 				const DrawCommand &command = list.Commands[index - 1];
 				if (!PointerAllowsCollector(store, pointer, command.Collector) ||
@@ -1925,9 +1979,116 @@ namespace engine::gui {
 	}
 
 	std::span<const GuiEvent> Router::Update(Store &store, const DrawList &list, const Pointer &pointer) {
-		ENGINE_PROFILE_CAT("gui route", engine::core::ProfileCategory::ECS);
-
 		Events.clear();
+		if (pointer.Finger == 0) {
+			Route(store, list, pointer);
+			PublishInteraction(store);
+			return Events;
+		}
+
+		// A finger's gesture stands in for the mouse's while its sample routes, so
+		// every rule below is one rule. A move or lift with no landing is a finger
+		// this router was not handed from the start.
+		auto held = std::find_if(Fingers.begin(), Fingers.end(), [&](const FingerGesture &finger) {
+			return finger.Finger == pointer.Finger;
+		});
+		if (held == Fingers.end()) {
+			if (!pointer.Down || pointer.Cancelled) return Events;
+			Fingers.push_back({pointer.Finger, {}});
+			held = Fingers.end() - 1;
+		}
+		Pointer finger = pointer;
+		finger.SecondaryDown = false;
+		finger.Wheel = 0.0f;
+		std::swap(static_cast<PointerGesture &>(*this), held->Gesture);
+		Route(store, list, finger);
+		const bool lifted = !finger.Down || finger.Cancelled;
+		if (lifted) {
+			// A lifted finger is over nothing.
+			finger.Down = false;
+			finger.Cancelled = false;
+			finger.Inside = false;
+			Route(store, list, finger);
+		}
+		std::swap(static_cast<PointerGesture &>(*this), held->Gesture);
+		if (lifted) Fingers.erase(held);
+		for (GuiEvent &event : Events)
+			event.Finger = pointer.Finger;
+		PublishInteraction(store);
+		return Events;
+	}
+
+	void Router::PublishInteraction(Store &store) {
+		const Entity hover = Hovered();
+		const Entity press = Pressed();
+		if (hover == PublishedHover && press == PublishedPress) return;
+		const Entity service = GuiServiceOf(store);
+		auto *shown = service != NULL_ENTITY ? store.GetMutable<PointerInteraction>(service) : nullptr;
+		if (shown == nullptr) return;
+		// Several routers can serve one world, so a router that lets go clears only
+		// what it wrote itself.
+		const auto publish = [](Entity now, Entity &before, Entity &value) {
+			if (now != before && (now != NULL_ENTITY || value == before)) value = now;
+			before = now;
+		};
+		publish(hover, PublishedHover, shown->Hovered);
+		publish(press, PublishedPress, shown->Pressed);
+	}
+
+	void Router::FocusPressed(Store &store, const DrawList &list, const Pointer &pointer, Entity found) {
+		const auto focusEvent = [&](EventKind kind, Entity box) {
+			if (box == NULL_ENTITY || !store.Alive(box)) return;
+			GuiEvent event;
+			event.Kind = kind;
+			event.Instance = box;
+			event.Position = pointer.Position;
+			if (const Resolved *resolved = store.Get<Resolved>(box))
+				event.Local = LogicalPoint(list, CollectorOf(store, box), pointer.Position) -
+							  resolved->AbsolutePosition;
+			Events.push_back(std::move(event));
+		};
+
+		// **A press that landed on nothing releases the focus, which is
+		// Roblox's answer and the one a person expects**: clicking the
+		// background is how anybody stops typing. The alternative - keeping
+		// focus until some *other* box takes it - leaves a game with no way
+		// to give the keyboard back to itself without adding a widget for the
+		// purpose.
+		//
+		// **Only a press moves it.** A hover does not take the keyboard and
+		// a release does not give it back, which is what makes dragging a
+		// selection out of a box and letting go somewhere else keep the box
+		// focused - the same interaction `InputEnded`'s rule protects one
+		// paragraph up.
+		//
+		// **After `InputBegan`, because the press is the cause and the focus
+		// change is what it did**, and release before capture for the reason
+		// `MouseLeave` precedes `MouseEnter`: a handler putting state back
+		// runs before the one reacting to the arrival.
+		const Entity had = FocusedTextBox(store);
+		// A node widget is a text box only for the kinds a person types into.
+		const Entry *pressedEntry = store.Get<Entry>(found);
+		const bool typable =
+			pressedEntry != nullptr &&
+			(store.Get<NodeCanvasWidget>(found) == nullptr ||
+			 (pressedEntry->TextEditable && (Graph == nullptr || !Graph->TookWidget(found))));
+		const Entity wanted = typable ? found : NULL_ENTITY;
+		if (wanted != had && Focus(store, wanted)) {
+			focusEvent(EventKind::FocusReleased, had);
+			focusEvent(EventKind::Focused, wanted);
+		}
+		if (Entry *entry = store.GetMutable<Entry>(wanted); entry != nullptr) {
+			if (const auto caret = FindPointerTextCaret(list, pointer, wanted)) {
+				entry->CursorPosition = *caret;
+				entry->SelectionStart = -1;
+				store.KeepChanged<Entry>(wanted);
+			}
+		}
+	}
+
+	void Router::Route(Store &store, const DrawList &list, const Pointer &pointer) {
+		ENGINE_PROFILE_CAT("gui route", engine::core::ProfileCategory::Interface);
+
 		SyncModals(store, list);
 
 		const Entity picked =
@@ -1985,6 +2146,69 @@ namespace engine::gui {
 			}
 		};
 
+		// Everything under the pointer besides the click target, front first and
+		// down to it. These take no clicks: they hear the pointer pass and the
+		// wheel turn, as a tooltip on a plain frame needs.
+		struct Under {
+			Entity Element;
+			Vector2 Local;
+			const DrawCommand *Command = nullptr;
+		};
+		std::vector<Under> below;
+		if (pointer.Inside) {
+			const auto add = [&](Entity source, const Vector2 &point, const DrawCommand *command) {
+				const Resolved *resolved = store.Get<Resolved>(source);
+				if (source == found || resolved == nullptr || store.Get<Element>(source) == nullptr) return;
+				const core::Rect bounds{
+					resolved->AbsolutePosition, resolved->AbsolutePosition + resolved->AbsoluteSize
+				};
+				if (!bounds.Contains(Unrotated(resolved->AbsoluteRotation, bounds, point)) ||
+					!AllowsModal(store, source))
+					return;
+				for (const Under &under : below)
+					if (under.Element == source) return;
+				below.push_back({source, point - bounds.Min, command});
+			};
+			for (size_t index = list.Commands.size(); index > 0; index--) {
+				const DrawCommand &command = list.Commands[index - 1];
+				if (!PointerAllowsCollector(store, pointer, command.Collector) ||
+					!ContainsCommand(store, list, command, pointer.Position))
+					continue;
+				const Vector2 point = LogicalPoint(list, command.Collector, pointer.Position);
+				const Reach reach = Reaches(store, command.Source);
+				for (Entity at = command.Source; at != NULL_ENTITY; at = store.ParentOf(at)) {
+					// A switched off element reports nothing, not even a pass.
+					if (at != command.Source || reach != Reach::Blocked)
+						add(at, point, at == command.Source ? &command : nullptr);
+				}
+				if (command.Source == found || reach != Reach::Through) break;
+			}
+		}
+		const auto pass = [&](EventKind kind, const Under &under) {
+			GuiEvent event{
+				kind, under.Element, pointer.Position, under.Local, false, NULL_ENTITY, {}, UINT32_MAX
+			};
+			if (under.Command != nullptr) {
+				event.Collection = under.Command->Collection;
+				event.Key = under.Command->Key;
+				event.Index = under.Command->Index;
+			}
+			event.Passive = true;
+			Events.push_back(std::move(event));
+		};
+		const auto leaveTrail = [&](bool all) {
+			std::erase_if(Trail, [&](Entity entity) {
+				const bool stays = !all && std::any_of(below.begin(), below.end(), [&](const Under &under) {
+					return under.Element == entity;
+				});
+				if (!stays && entity != found && store.Alive(entity)) {
+					emit(EventKind::MouseLeave, entity);
+					Events.back().Passive = true;
+				}
+				return !stays;
+			});
+		};
+
 		// The node canvas editor's bookkeeping: drop selected nodes that went
 		// away, remember where the pointer is over a canvas for Paste and
 		// Insert, and let a secondary press on a canvas pan or ask for the
@@ -2001,10 +2225,25 @@ namespace engine::gui {
 				}
 			}
 		}
+		const bool secondaryWasDown = SecondaryWasDown;
 		if (RouteSecondary(store, list, pointer)) {
 			Last = pointer.Position;
 			Started = true;
-			return Events;
+			return;
+		}
+
+		// A secondary press no node canvas wanted is an ordinary one, under the
+		// primary button's rule: it ends on the element it began on, and counts
+		// as a click only when the button comes up there.
+		if (SecondaryHolding != NULL_ENTITY && (!pointer.SecondaryDown || pointer.Cancelled)) {
+			const Entity released = std::exchange(SecondaryHolding, NULL_ENTITY);
+			emit(EventKind::MouseButton2Ended, released);
+			if (released == found && !pointer.Cancelled) {
+				emit(EventKind::MouseButton2Activated, released);
+			}
+		} else if (pointer.SecondaryDown && !secondaryWasDown && pointer.Inside && !pointer.Cancelled) {
+			SecondaryHolding = found;
+			emit(EventKind::MouseButton2Began, found);
 		}
 
 		const auto lostOwner = [&](Entity owner) {
@@ -2030,7 +2269,7 @@ namespace engine::gui {
 			ReleaseCanvas(store);
 			// A withdrawn contact keeps what a node drag or pan already wrote and
 			// makes no link: the same rule the element drag follows.
-			DropNodeCanvasGesture();
+			if (GraphFinger == pointer.Finger) DropNodeCanvasGesture();
 			if (Detector != NULL_ENTITY && store.Alive(Detector)) {
 				const Vector2 point = dragPoint();
 				Events.push_back(
@@ -2054,25 +2293,51 @@ namespace engine::gui {
 				emit(EventKind::MouseLeave, Over);
 				Over = NULL_ENTITY;
 			}
+			if (!pointer.Inside) leaveTrail(true);
 			WasDown = pointer.Down;
 			Last = pointer.Position;
 			Started = true;
-			return Events;
+			return;
 		}
 
 		// **Leave before enter**, so a handler that moves something on leave
 		// runs before the one that reacts to the arrival. The other order makes
 		// a swap between two adjacent buttons produce an enter against state
 		// the leave is about to undo.
+		//
+		// An element that goes from one of `Over` and `Trail` to the other was
+		// under the pointer all along, so it hears nothing.
+		const auto trailed = [&](Entity entity) {
+			return std::find(Trail.begin(), Trail.end(), entity) != Trail.end();
+		};
+		const auto isBelow = [&](Entity entity) {
+			return std::any_of(below.begin(), below.end(), [&](const Under &under) {
+				return under.Element == entity;
+			});
+		};
+		const bool moved = Started && (pointer.Position.X != Last.X || pointer.Position.Y != Last.Y);
+		const Entity wasOver = Over;
+		const bool arrived = found != Over && !trailed(found);
 		if (found != Over) {
-			emit(EventKind::MouseLeave, Over);
-			emit(EventKind::MouseEnter, found);
+			if (!isBelow(Over)) emit(EventKind::MouseLeave, Over);
 			Over = found;
-		} else if (Started && (pointer.Position.X != Last.X || pointer.Position.Y != Last.Y)) {
+		}
+		leaveTrail(false);
+		if (arrived) {
+			emit(EventKind::MouseEnter, found);
+		} else if (moved) {
 			// `Started` guards the first call: without it a router that has
 			// never seen a pointer reports a move from the origin, which fires
 			// a `MouseMoved` at whatever happens to be under (0, 0).
 			emit(EventKind::MouseMoved, found);
+		}
+		for (const Under &under : below) {
+			if (trailed(under.Element)) {
+				if (moved) pass(EventKind::MouseMoved, under);
+			} else {
+				if (under.Element != wasOver) pass(EventKind::MouseEnter, under);
+				Trail.push_back(under.Element);
+			}
 		}
 
 		// **A held bar is followed before anything else and instead of
@@ -2084,7 +2349,7 @@ namespace engine::gui {
 			Last = pointer.Position;
 			WasDown = true;
 			Started = true;
-			return Events;
+			return;
 		}
 
 		// **A held canvas, on the same footing as a held bar**, and before the
@@ -2095,7 +2360,7 @@ namespace engine::gui {
 			Last = pointer.Position;
 			WasDown = true;
 			Started = true;
-			return Events;
+			return;
 		}
 
 		// **A held drag detector, on the same footing as a held bar.** The
@@ -2120,13 +2385,14 @@ namespace engine::gui {
 			Last = pointer.Position;
 			WasDown = true;
 			Started = true;
-			return Events;
+			return;
 		}
 
 		// **A held node canvas press.** Until it travels it is an ordinary press
 		// and falls through, so a click on a port still clicks; once it travels
 		// it owns the pointer, and the press it began as ends without activating.
-		if (pointer.Down && Graph != nullptr && Graph->Pressing() && !Graph->SecondaryPress()) {
+		if (pointer.Down && GraphFinger == pointer.Finger && Graph != nullptr && Graph->Pressing() &&
+			!Graph->SecondaryPress()) {
 			if (!store.Alive(Graph->GestureCanvas())) {
 				Graph->Drop();
 			} else {
@@ -2144,12 +2410,27 @@ namespace engine::gui {
 					Last = pointer.Position;
 					WasDown = true;
 					Started = true;
-					return Events;
+					return;
 				}
 			}
 		}
 
+		// **A finger that travels from a press scrolls the list around it**, and
+		// what it pressed ends without activating. A mouse keeps its press: it has
+		// a wheel.
+		if (pointer.Down && WasDown && ScrollInstead(store, list, pointer)) {
+			emit(EventKind::InputEnded, Holding);
+			Holding = NULL_ENTITY;
+			HoldingCollection = NULL_ENTITY;
+			HoldingKey.clear();
+			HoldingIndex = UINT32_MAX;
+			Last = pointer.Position;
+			return;
+		}
+
 		if (pointer.Down && !WasDown && pointer.Inside) {
+			PressedAt = pointer.Position;
+
 			// **The bars are tested before the pick and win it.** A
 			// `ScrollingFrame` is not `Active`, so the pick walks straight past
 			// its bar to whatever is behind - which is right for the frame and
@@ -2171,7 +2452,7 @@ namespace engine::gui {
 				Last = pointer.Position;
 				WasDown = true;
 				Started = true;
-				return Events;
+				return;
 			}
 
 			// **After the bars and before the pick.** A scroll bar drawn over a
@@ -2194,7 +2475,7 @@ namespace engine::gui {
 				Last = pointer.Position;
 				WasDown = true;
 				Started = true;
-				return Events;
+				return;
 			}
 
 			// **Last of the three gestures, and gated on the pick finding
@@ -2207,13 +2488,14 @@ namespace engine::gui {
 				Last = pointer.Position;
 				WasDown = true;
 				Started = true;
-				return Events;
+				return;
 			}
 
 			// **A press inside a NodeCanvas is a gesture candidate and still a
 			// press.** It is recorded here, after every claim above has passed,
-			// and only takes the pointer if it travels.
-			{
+			// and only takes the pointer if it travels. One pointer at a time.
+			if (Graph == nullptr || !Graph->Pressing() || GraphFinger == pointer.Finger) {
+				GraphFinger = pointer.Finger;
 				auto collectorOf = [&](Entity entity) { return CollectorOf(store, entity); };
 				auto allows = [&](Entity entity, Entity) { return AllowsModal(store, entity); };
 				LivePointerAccess access{store, list, allows, collectorOf};
@@ -2262,41 +2544,9 @@ namespace engine::gui {
 			}
 			emit(EventKind::InputBegan, found);
 
-			// **A press that landed on nothing releases the focus, which is
-			// Roblox's answer and the one a person expects**: clicking the
-			// background is how anybody stops typing. The alternative - keeping
-			// focus until some *other* box takes it - leaves a game with no way
-			// to give the keyboard back to itself without adding a widget for the
-			// purpose.
-			//
-			// **Only a press moves it.** A hover does not take the keyboard and
-			// a release does not give it back, which is what makes dragging a
-			// selection out of a box and letting go somewhere else keep the box
-			// focused - the same interaction `InputEnded`'s rule protects one
-			// paragraph up.
-			//
-			// **After `InputBegan`, because the press is the cause and the focus
-			// change is what it did**, and release before capture for the reason
-			// `MouseLeave` precedes `MouseEnter`: a handler putting state back
-			// runs before the one reacting to the arrival.
-			const Entity had = FocusedTextBox(store);
-			// A node widget is a text box only for the kinds a person types into.
-			const Entry *pressedEntry = store.Get<Entry>(found);
-			const bool typable =
-				pressedEntry != nullptr &&
-				(store.Get<NodeCanvasWidget>(found) == nullptr ||
-				 (pressedEntry->TextEditable && (Graph == nullptr || !Graph->TookWidget(found))));
-			const Entity wanted = typable ? found : NULL_ENTITY;
-			if (wanted != had && Focus(store, wanted)) {
-				emit(EventKind::FocusReleased, had);
-				emit(EventKind::Focused, wanted);
-			}
-			if (Entry *entry = store.GetMutable<Entry>(wanted); entry != nullptr) {
-				if (const auto caret = FindPointerTextCaret(list, pointer, wanted)) {
-					entry->CursorPosition = *caret;
-					entry->SelectionStart = -1;
-				}
-			}
+			// A finger moves the focus when it lifts, so a scroll that begins on a
+			// box does not raise the keyboard.
+			if (pointer.Finger == 0) FocusPressed(store, list, pointer, found);
 		} else if (!pointer.Down && WasDown) {
 			// **Letting go of a bar ends the drag and nothing else.** No press
 			// began, so no `InputEnded` is owed and no `Activated` can follow -
@@ -2306,11 +2556,14 @@ namespace engine::gui {
 
 			// Letting go of a canvas owes no event either, and starts the
 			// rubber band coming back. Same rule, one gesture along.
+			const bool scrolled =
+				Canvas != NULL_ENTITY && (pointer.Position - PressedAt).Magnitude() >= TOUCH_SCROLL_TRAVEL;
 			ReleaseCanvas(store);
 
 			// A node canvas gesture that travelled finishes here: a pulled wire
 			// dropped on a port that takes it becomes a link.
-			if (Graph != nullptr && Graph->Pressing() && !Graph->SecondaryPress()) {
+			if (GraphFinger == pointer.Finger && Graph != nullptr && Graph->Pressing() &&
+				!Graph->SecondaryPress()) {
 				if (store.Alive(Graph->GestureCanvas())) {
 					Graph->Release(
 						store,
@@ -2350,6 +2603,8 @@ namespace engine::gui {
 			// stuck looking pressed.
 			emit(EventKind::InputEnded, Holding);
 
+			if (pointer.Finger != 0 && Holding == found && !scrolled)
+				FocusPressed(store, list, pointer, found);
 			if (Holding != NULL_ENTITY && Holding == found) {
 				emit(EventKind::Activated, Holding);
 			}
@@ -2366,13 +2621,19 @@ namespace engine::gui {
 		// from under the button before it is pressed.
 		if (pointer.Wheel != 0.0f && pointer.Inside) {
 			Wheel(store, list, pointer);
+			if (found != NULL_ENTITY) {
+				emit(EventKind::Scrolled, found);
+				Events.back().Wheel = pointer.Wheel;
+			}
+			for (const Under &under : below) {
+				pass(EventKind::Scrolled, under);
+				Events.back().Wheel = pointer.Wheel;
+			}
 		}
 
 		Last = pointer.Position;
 		WasDown = pointer.Down;
 		Started = true;
-
-		return Events;
 	}
 	// Compare prospective semantic effects before routing delayed input.
 	bool Router::MatchesSemanticFrame(

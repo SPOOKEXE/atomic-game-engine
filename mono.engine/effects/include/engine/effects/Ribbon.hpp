@@ -177,8 +177,7 @@ namespace engine::effects {
 
 	// A strip that follows two attachments through the world.
 	//
-	// **The history is on the row and the row is fixed size**, which is what makes
-	// this a component rather than an object with a buffer. See the header.
+	// Authored fields only. The points it is drawn from are in `TrailHistory`.
 	//
 	// @since v0.10
 	struct Trail {
@@ -187,19 +186,6 @@ namespace engine::effects {
 
 		// How see-through it is from head to tail.
 		core::NumberSequence Transparency{0.0f};
-
-		// Where the top edge has been, newest first.
-		//
-		// **A ring with the newest at `Head`**, so recording a point is one write
-		// and one increment rather than a shift of sixteen positions per trail per
-		// frame.
-		core::Vector3 Top[TRAIL_POINTS] = {};
-
-		// Where the bottom edge has been, indexed the same way.
-		core::Vector3 Bottom[TRAIL_POINTS] = {};
-
-		// How old each recorded point is, in seconds.
-		float Age[TRAIL_POINTS] = {};
 
 		// The texture drawn along it.
 		core::Name Texture;
@@ -225,12 +211,6 @@ namespace engine::effects {
 		// How long one repeat of the texture is, in metres.
 		float TextureLength = 1.0f;
 
-		// Where the newest point sits in the ring.
-		uint32_t Head = 0;
-
-		// How many points are recorded, up to `TRAIL_POINTS`.
-		uint32_t Recorded = 0;
-
 		// Whether the trail is recording new points.
 		//
 		// **Disabling stops recording and does not clear what is there**, which is
@@ -244,6 +224,31 @@ namespace engine::effects {
 
 		// Explicit padding, for the reason every other `Reserved` gives.
 		uint8_t Reserved[2] = {};
+	};
+
+	// Where one trail has been: the ring of edge points it is drawn from.
+	//
+	// Beside the authored `Trail` and not in it, because every machine that
+	// draws records its own points. `RecordTrails` adds the row.
+	struct TrailHistory {
+		// Where the top edge has been, newest first.
+		//
+		// **A ring with the newest at `Head`**, so recording a point is one write
+		// and one increment rather than a shift of sixteen positions per trail per
+		// frame.
+		core::Vector3 Top[TRAIL_POINTS] = {};
+
+		// Where the bottom edge has been, indexed the same way.
+		core::Vector3 Bottom[TRAIL_POINTS] = {};
+
+		// How old each recorded point is, in seconds.
+		float Age[TRAIL_POINTS] = {};
+
+		// Where the newest point sits in the ring.
+		uint32_t Head = 0;
+
+		// How many points are recorded, up to `TRAIL_POINTS`.
+		uint32_t Recorded = 0;
 	};
 
 	// An image projected over one face of its parent BasePart.
@@ -314,8 +319,14 @@ namespace engine::effects {
 		// Which texture, by name. Invalid draws a flat colour.
 		core::Name Texture;
 
-		// How far towards the camera it is nudged.
+		// How far towards the camera it is nudged, in metres.
 		float ZOffset = 0.0f;
+
+		// The same as a share of the distance to the eye, for an image lying on
+		// a face: depth loses precision with distance, and a fixed nudge loses
+		// to it on a large floor. It shrinks towards the eye, so it covers the
+		// same pixels.
+		float EyePull = 0.0f;
 
 		// Whether it is added rather than blended.
 		bool Additive = false;

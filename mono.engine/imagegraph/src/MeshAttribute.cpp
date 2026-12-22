@@ -23,7 +23,7 @@ namespace engine::imagegraph {
 		std::vector<float> &out,
 		Diagnostic &diagnostic
 	) {
-		ENGINE_PROFILE("imagegraph mesh attribute rasterize");
+		ENGINE_PROFILE_CAT("imagegraph mesh attribute rasterize", core::ProfileCategory::Images);
 		const std::string failure = detail::Validate(node);
 		if (!failure.empty()) return Refuse(diagnostic, failure);
 		if (mesh.Indices.size() % 3 != 0) return Refuse(diagnostic, "mesh triangle list is incomplete");

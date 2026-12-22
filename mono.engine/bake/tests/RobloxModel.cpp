@@ -1356,6 +1356,14 @@ TEST_CASE("the complete roblox reader decodes tags and attributes", "[bake][rbxl
 	CHECK(part.Attributes[0].Value.As<double>() == 2.5);
 	CHECK(Find(part, "Tags") == nullptr);
 	CHECK(Find(part, "AttributesSerialize") == nullptr);
+
+	// A place keeps its tags in the shared string table.
+	const std::string_view shared = R"xml(<roblox version="4"><Item class="Part"><Properties>
+		<SharedString name="Tags">a2V5</SharedString>
+	</Properties></Item><SharedStrings><SharedString md5="a2V5">RW5lbXkAQm9zcw==</SharedString></SharedStrings></roblox>)xml";
+	REQUIRE(ReadRobloxFile(Bytes(shared), model, failure));
+	REQUIRE(model.Roots.size() == 1);
+	CHECK(model.Roots[0].Tags == std::vector<std::string>{"Enemy", "Boss"});
 }
 
 TEST_CASE("the complete roblox reader sniffs binary and leaves output alone on failure", "[bake][rbxl]") {

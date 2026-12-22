@@ -201,14 +201,15 @@ namespace {
 		}
 
 		// Where the client draws its own character's torso this frame.
-		std::optional<Vector3> DrawnLimb() {
+		std::optional<Vector3> DrawnTorso() {
 			std::optional<Vector3> at;
 			Worlds.Enter(Link.ReplicaWorld(), [&](Store &store) {
 				const auto *list = store.Resource<engine::render::DrawList>();
 				if (list == nullptr) return;
 				for (const auto &instance : list->Instances) {
 					const auto *limb = store.Get<engine::scene::CharacterLimb>(Entity(instance.Source));
-					if (limb != nullptr && limb->Root == Root) {
+					if (limb != nullptr && limb->Root == Root &&
+						store.InstanceNameOf(Entity(instance.Source)).Text() == "Torso") {
 						at = instance.Frame.Position;
 						return;
 					}
@@ -229,7 +230,7 @@ TEST_CASE(
 			session.Frame();
 		}
 		const Vector3 authorityStart = session.AuthorityRoot();
-		const std::optional<Vector3> drawnStart = session.DrawnLimb();
+		const std::optional<Vector3> drawnStart = session.DrawnTorso();
 		REQUIRE(drawnStart.has_value());
 
 		// Frames until each side has moved a few centimetres, counted from the
@@ -240,7 +241,7 @@ TEST_CASE(
 		for (int frame = 1; frame <= 30; frame++) {
 			session.Frame();
 			const Vector3 authority = session.AuthorityRoot();
-			const std::optional<Vector3> drawn = session.DrawnLimb();
+			const std::optional<Vector3> drawn = session.DrawnTorso();
 			REQUIRE(drawn.has_value());
 			if (!authorityMoved && (authority - authorityStart).Magnitude() > 0.05f) authorityMoved = frame;
 			if (!drawnMoved && (*drawn - *drawnStart).Magnitude() > 0.05f) drawnMoved = frame;
@@ -254,18 +255,18 @@ TEST_CASE(
 		// snapshot buffer behind it. Half a tick of walking either way, plus the
 		// wire's own position error.
 		const Vector3 authority = session.AuthorityRoot() - authorityStart;
-		const Vector3 drawn = *session.DrawnLimb() - *drawnStart;
+		const Vector3 drawn = *session.DrawnTorso() - *drawnStart;
 		INFO("authority walked " << authority.Magnitude() << ", client drew " << drawn.Magnitude());
 		CHECK(std::abs(drawn.Magnitude() - authority.Magnitude()) < 16.0f * FRAME_SECONDS * 1.5f);
 
 		// And it stops on the frame the key comes up.
 		session.Hold(false);
 		session.Frame();
-		const Vector3 released = *session.DrawnLimb();
+		const Vector3 released = *session.DrawnTorso();
 		for (int frame = 0; frame < 10; frame++) {
 			session.Frame();
 		}
-		const Vector3 rest = *session.DrawnLimb();
+		const Vector3 rest = *session.DrawnTorso();
 		INFO("drawn moved " << (rest - released).Magnitude() << " after the key came up");
 		CHECK((rest - released).Magnitude() < 16.0f * FRAME_SECONDS * 1.5f);
 	}
@@ -283,7 +284,7 @@ TEST_CASE(
 		for (int frame = 0; frame < 45; frame++) {
 			session.Frame();
 		}
-		const std::optional<Vector3> drawnStart = session.DrawnLimb();
+		const std::optional<Vector3> drawnStart = session.DrawnTorso();
 		REQUIRE(drawnStart.has_value());
 
 		// Two seconds pressed against the wall. The client clips its predicted
@@ -294,7 +295,7 @@ TEST_CASE(
 			session.Frame();
 		}
 		const Vector3 authority = session.AuthorityRoot();
-		const Vector3 drawn = *session.DrawnLimb();
+		const Vector3 drawn = *session.DrawnTorso();
 		INFO("authority z " << authority.Z << ", drawn z " << drawn.Z << ", start z " << startZ);
 		CHECK(authority.Z > startZ - 6.0f);
 		CHECK(std::abs((drawn.Z - drawnStart->Z) - (authority.Z - startZ)) < 16.0f * FRAME_SECONDS);
@@ -309,7 +310,7 @@ TEST_CASE(
 			session.Frame();
 		}
 		const Vector3 authorityStart = session.AuthorityRoot();
-		const std::optional<Vector3> drawnStart = session.DrawnLimb();
+		const std::optional<Vector3> drawnStart = session.DrawnTorso();
 		REQUIRE(drawnStart.has_value());
 		REQUIRE(authorityStart.Y > 4.0f);
 
@@ -321,7 +322,7 @@ TEST_CASE(
 		for (int frame = 1; frame <= 90; frame++) {
 			session.Frame();
 			const Vector3 authority = session.AuthorityRoot() - authorityStart;
-			const Vector3 drawn = *session.DrawnLimb() - *drawnStart;
+			const Vector3 drawn = *session.DrawnTorso() - *drawnStart;
 			if (!authorityFell && authority.Y < -0.05f) authorityFell = frame;
 			if (!drawnFell && drawn.Y < -0.05f) drawnFell = frame;
 			worst = std::max(worst, (drawn - authority).Magnitude());
@@ -339,14 +340,14 @@ TEST_CASE(
 			session.Frame();
 		}
 		const Vector3 landed = session.AuthorityRoot() - authorityStart;
-		const Vector3 drawnLanded = *session.DrawnLimb() - *drawnStart;
+		const Vector3 drawnLanded = *session.DrawnTorso() - *drawnStart;
 		CHECK(std::abs(landed.Y + 4.0f) < 0.1f);
 		CHECK((drawnLanded - landed).Magnitude() < 0.1f);
 
 		// A jump rises on the frame it is pressed, and its whole arc stays with
 		// the authority's.
 		const Vector3 jumpStart = session.AuthorityRoot();
-		const Vector3 drawnJumpStart = *session.DrawnLimb();
+		const Vector3 drawnJumpStart = *session.DrawnTorso();
 		session.Jump();
 		std::optional<int> authorityRose;
 		std::optional<int> drawnRose;
@@ -354,7 +355,7 @@ TEST_CASE(
 		for (int frame = 1; frame <= 90; frame++) {
 			session.Frame();
 			const Vector3 authority = session.AuthorityRoot() - jumpStart;
-			const Vector3 drawn = *session.DrawnLimb() - drawnJumpStart;
+			const Vector3 drawn = *session.DrawnTorso() - drawnJumpStart;
 			if (!authorityRose && authority.Y > 0.05f) authorityRose = frame;
 			if (!drawnRose && drawn.Y > 0.05f) drawnRose = frame;
 			worst = std::max(worst, (drawn - authority).Magnitude());
@@ -366,7 +367,8 @@ TEST_CASE(
 		INFO("drawn strayed " << worst << " from the authority during the jump");
 		CHECK(worst <= tick);
 		CHECK(
-			(*session.DrawnLimb() - drawnJumpStart - (session.AuthorityRoot() - jumpStart)).Magnitude() < 0.1f
+			(*session.DrawnTorso() - drawnJumpStart - (session.AuthorityRoot() - jumpStart)).Magnitude() <
+			0.1f
 		);
 	}
 
@@ -381,13 +383,13 @@ TEST_CASE(
 		// The fall off the ledge under it stays within a tick of the authority.
 		const float tick = Vector3{16.0f, std::sqrt(2.0f * 20.0f * 4.0f), 0.0f}.Magnitude() * FRAME_SECONDS;
 		const Vector3 authorityStart = session.AuthorityRoot();
-		const Vector3 drawnStart = *session.DrawnLimb();
+		const Vector3 drawnStart = *session.DrawnTorso();
 		session.Hold(true);
 		float worst = 0.0f;
 		for (int frame = 0; frame < 90; frame++) {
 			session.Frame();
 			const Vector3 authority = session.AuthorityRoot() - authorityStart;
-			worst = std::max(worst, (*session.DrawnLimb() - drawnStart - authority).Magnitude());
+			worst = std::max(worst, (*session.DrawnTorso() - drawnStart - authority).Magnitude());
 		}
 		session.Hold(false);
 		REQUIRE(session.AuthorityRoot().Y < authorityStart.Y - 3.9f);

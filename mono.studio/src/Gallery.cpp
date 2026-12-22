@@ -9,7 +9,7 @@
 // > "NormalMap" tell you everything.
 //
 // So the caption is the *property* doing the using. In this engine that is
-// `Mesh`, `TextureID`, `Texture`, `ColorMap`, `SoundId` or `Image` - the same
+// `MeshId`, `ColorMap`, `NormalMap`, `Texture`, `SoundId` or `Image` - the same
 // table the property picker reads, which is what keeps the two from disagreeing
 // about what counts as content.
 //

@@ -218,46 +218,64 @@ namespace engine::collision {
 		return mesh;
 	}
 
-	size_t OverlapTriangles(const TriangleMesh &mesh, const core::AABB &box, std::span<uint32_t> out) {
-		// The whole-mesh bound first, so a query nowhere near the terrain costs
-		// one box test rather than one per triangle.
-		if (mesh.Hierarchy.empty() || !mesh.Bounds.Overlaps(box)) {
-			return 0;
-		}
+	namespace {
+		// Calls `found` with each triangle whose bound meets `box`, and returns
+		// how many nodes and triangles were tested to find them.
+		template <class Found>
+		uint64_t WalkOverlaps(const TriangleMesh &mesh, const core::AABB &box, Found &&found) {
+			// The whole-mesh bound first, so a query nowhere near the terrain costs
+			// one box test rather than one per triangle.
+			if (mesh.Hierarchy.empty() || !mesh.Bounds.Overlaps(box)) {
+				return 1;
+			}
 
-		size_t written = 0;
-		bool overflowed = false;
-		std::array<uint32_t, 64> stack{};
-		size_t stackSize = 1;
-		stack[0] = 0;
-		while (stackSize != 0) {
-			const TriangleBvhNode &node = mesh.Hierarchy[stack[--stackSize]];
-			if (!node.Bounds.Overlaps(box)) {
-				continue;
-			}
-			if (!node.Leaf()) {
-				stack[stackSize++] = node.Right;
-				stack[stackSize++] = node.Left;
-				continue;
-			}
-			for (size_t offset = 0; offset < node.Count; offset++) {
-				const uint32_t triangle = mesh.HierarchyTriangles[node.First + offset];
-				if (!mesh.TriangleBounds[triangle].Overlaps(box)) {
+			uint64_t tested = 0;
+			std::array<uint32_t, 64> stack{};
+			size_t stackSize = 1;
+			stack[0] = 0;
+			while (stackSize != 0) {
+				const TriangleBvhNode &node = mesh.Hierarchy[stack[--stackSize]];
+				tested++;
+				if (!node.Bounds.Overlaps(box)) {
 					continue;
 				}
-				if (written < out.size()) {
-					out[written++] = triangle;
-				} else {
-					overflowed = true;
-					if (!out.empty()) {
-						auto greatest = std::max_element(out.begin(), out.end());
-						if (triangle < *greatest) {
-							*greatest = triangle;
-						}
-					}
+				if (!node.Leaf()) {
+					stack[stackSize++] = node.Right;
+					stack[stackSize++] = node.Left;
+					continue;
+				}
+				tested += node.Count;
+				for (size_t offset = 0; offset < node.Count; offset++) {
+					const uint32_t triangle = mesh.HierarchyTriangles[node.First + offset];
+					if (mesh.TriangleBounds[triangle].Overlaps(box)) found(triangle);
 				}
 			}
+			return tested;
 		}
+	}
+
+	OverlapCost MeasureOverlap(const TriangleMesh &mesh, const core::AABB &box) {
+		OverlapCost cost;
+		cost.Tested = WalkOverlaps(mesh, box, [&](uint32_t) { cost.Triangles++; });
+		return cost;
+	}
+
+	size_t OverlapTriangles(const TriangleMesh &mesh, const core::AABB &box, std::span<uint32_t> out) {
+		size_t written = 0;
+		bool overflowed = false;
+		WalkOverlaps(mesh, box, [&](uint32_t triangle) {
+			if (written < out.size()) {
+				out[written++] = triangle;
+				return;
+			}
+			overflowed = true;
+			if (!out.empty()) {
+				auto greatest = std::max_element(out.begin(), out.end());
+				if (triangle < *greatest) {
+					*greatest = triangle;
+				}
+			}
+		});
 		std::sort(out.begin(), out.begin() + static_cast<long>(written));
 		if (overflowed) {
 			core::Metrics::Count("collision.mesh.overlap.truncated", 1.0);
@@ -269,71 +287,5 @@ namespace engine::collision {
 			);
 		}
 		return written;
-	}
-
-	core::Vector3 ClosestPointOnTriangle(const Triangle &triangle, const core::Vector3 &point) {
-		const core::Vector3 ab = triangle.B - triangle.A;
-		const core::Vector3 ac = triangle.C - triangle.A;
-		const core::Vector3 ap = point - triangle.A;
-
-		// Outside the vertex region of A.
-		const float d1 = ab.Dot(ap);
-		const float d2 = ac.Dot(ap);
-		if (d1 <= 0.0f && d2 <= 0.0f) {
-			return triangle.A;
-		}
-
-		// Outside the vertex region of B.
-		const core::Vector3 bp = point - triangle.B;
-		const float d3 = ab.Dot(bp);
-		const float d4 = ac.Dot(bp);
-		if (d3 >= 0.0f && d4 <= d3) {
-			return triangle.B;
-		}
-
-		// Inside the edge region of AB.
-		const float vc = d1 * d4 - d3 * d2;
-		if (vc <= 0.0f && d1 >= 0.0f && d3 <= 0.0f) {
-			const float denominator = d1 - d3;
-			const float along = denominator != 0.0f ? d1 / denominator : 0.0f;
-			return triangle.A + ab * along;
-		}
-
-		// Outside the vertex region of C.
-		const core::Vector3 cp = point - triangle.C;
-		const float d5 = ab.Dot(cp);
-		const float d6 = ac.Dot(cp);
-		if (d6 >= 0.0f && d5 <= d6) {
-			return triangle.C;
-		}
-
-		// Inside the edge region of AC.
-		const float vb = d5 * d2 - d1 * d6;
-		if (vb <= 0.0f && d2 >= 0.0f && d6 <= 0.0f) {
-			const float denominator = d2 - d6;
-			const float along = denominator != 0.0f ? d2 / denominator : 0.0f;
-			return triangle.A + ac * along;
-		}
-
-		// Inside the edge region of BC.
-		const float va = d3 * d6 - d5 * d4;
-		if (va <= 0.0f && (d4 - d3) >= 0.0f && (d5 - d6) >= 0.0f) {
-			const float denominator = (d4 - d3) + (d5 - d6);
-			const float along = denominator != 0.0f ? (d4 - d3) / denominator : 0.0f;
-			return triangle.B + (triangle.C - triangle.B) * along;
-		}
-
-		// Inside the face region. **Written as a division of the barycentric
-		// sum rather than as two normalised weights**, because the sum is the
-		// one quantity that can be zero here - a triangle with no area, which
-		// `BuildTriangleMesh` drops but a caller passing a `Triangle` directly
-		// may not have.
-		const float denominator = va + vb + vc;
-		if (denominator == 0.0f) {
-			return triangle.A;
-		}
-		const float v = vb / denominator;
-		const float w = vc / denominator;
-		return triangle.A + ab * v + ac * w;
 	}
 }

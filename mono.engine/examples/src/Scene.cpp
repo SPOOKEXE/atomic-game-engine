@@ -1,3 +1,4 @@
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Paths.hpp>
 #include <engine/ecs/Enums.hpp>
@@ -189,14 +190,7 @@ namespace engine::examples {
 		return mounted;
 	}
 
-	bool LoadScene(
-		Store &store,
-		Scheduler &scheduler,
-		const std::string &path,
-		std::string &error,
-		std::shared_ptr<script::Runtime> *out,
-		const script::RuntimeLimits *limits
-	) {
+	bool MountScene(Store &store, const std::string &path, std::string &error, ecs::Entity *camera) {
 		// Register the class trees and component types needed by a scripted scene
 		// before loading it.
 		//
@@ -284,18 +278,6 @@ namespace engine::examples {
 		// Before `RunWorldScripts`, because a scene's first line is a `require`.
 		// Idempotent by name - a world that already has the tree keeps it.
 
-		// The extension picks the VM, so callers may load their own scripts in
-		// any supported language. Shipped examples are authored in Luau.
-		//
-		// **Kept alive rather than run and discarded**, which is the difference
-		// between a scene format and a scripting layer. A script that connects
-		// to `RunService.Heartbeat` *is* the simulation for what it built, so
-		// the VM has to outlive the call that loaded it - the scheduler holds
-		// the last reference and drops it with the world.
-		std::shared_ptr<script::Runtime> runtime =
-			limits != nullptr ? script::MakeRuntime(store, script::LanguageOf(path), *limits)
-							  : script::MakeRuntime(store, script::LanguageOf(path));
-
 		// **The scene's script is an instance in the scene**, which is what v0.6
 		// made structural. `RunFile` still exists and still works; what this
 		// buys is that the world now *contains* what animates it, so a save file
@@ -336,7 +318,33 @@ namespace engine::examples {
 		// `script.MagicCore` - see `MountSceneLibraries` for why they hang off
 		// the script rather than off `ReplicatedStorage`.
 		(void)MountSceneLibraries(store, program, absolute.filename().string());
-		const auto demoCamera = MountDemoCamera(store, absolute.string());
+		const auto mounted = MountDemoCamera(store, absolute.string());
+		if (camera != nullptr) *camera = mounted;
+		return true;
+	}
+
+	bool LoadScene(
+		Store &store,
+		Scheduler &scheduler,
+		const std::string &path,
+		std::string &error,
+		std::shared_ptr<script::Runtime> *out,
+		const script::RuntimeLimits *limits
+	) {
+		ecs::Entity demoCamera = ecs::NULL_ENTITY;
+		if (!MountScene(store, path, error, &demoCamera)) return false;
+
+		// The extension picks the VM, so callers may load their own scripts in
+		// any supported language. Shipped examples are authored in Luau.
+		//
+		// **Kept alive rather than run and discarded**, which is the difference
+		// between a scene format and a scripting layer. A script that connects
+		// to `RunService.Heartbeat` *is* the simulation for what it built, so
+		// the VM has to outlive the call that loaded it - the scheduler holds
+		// the last reference and drops it with the world.
+		std::shared_ptr<script::Runtime> runtime =
+			limits != nullptr ? script::MakeRuntime(store, script::LanguageOf(path), *limits)
+							  : script::MakeRuntime(store, script::LanguageOf(path));
 
 		if (runtime->RunWorldScripts() == 0) {
 			error = runtime->LastError().empty() ? "the scene script did not run" : runtime->LastError();
@@ -392,6 +400,7 @@ namespace engine::examples {
 		scheduler.Add("snap-portal-transit", Phase::PreRender, [](Store &world) {
 			(void)scene::SnapPortalTransit(world);
 		});
+		scheduler.SetCategory("snap-portal-transit", engine::core::ProfileCategory::Portals);
 
 		// Characters move by `StarterPlayer.CharacterController`, as
 		// `game::StartWorldScripts` installs it. A JavaScript scene binds it in
@@ -433,6 +442,7 @@ namespace engine::examples {
 			{},
 			ecs::SystemLifetime::WorldBound
 		);
+		scheduler.SetCategory("script-heartbeat", engine::core::ProfileCategory::Script);
 		if (runtime->Role().Client)
 			scheduler.Add(
 				"script-render-stepped",
@@ -455,6 +465,7 @@ namespace engine::examples {
 				},
 				ecs::SystemLifetime::WorldBound
 			);
+		scheduler.SetCategory("script-render-stepped", engine::core::ProfileCategory::Script);
 
 		// **Handed back only on success**, so a caller cannot be given a VM for
 		// a world this function has just emptied.

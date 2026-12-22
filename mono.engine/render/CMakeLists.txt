@@ -99,7 +99,7 @@ add_custom_command(
 	COMMAND "${CMAKE_COMMAND}"
 		"-DSOURCE_DIR=${embedded_shader_dir}"
 		"-DOUTPUT=${embedded_shaders}"
-		"-DENTRIES=SURFACE_SHADING_GLSL=surface-shading.glsl,ENGINE_BRDF_GLSL=engine-brdf.glsl,ENGINE_SURFACE_GLSL=engine-surface.glsl,ENGINE_SURFACE_MAIN_GLSL=engine-surface-main.glsl,ENGINE_PASS_GLSL=engine-pass.glsl,ENGINE_RAIN_GLSL=engine-rain.glsl,ENGINE_WET_GLSL=engine-wet.glsl,ENGINE_RAINDROPS_GLSL=engine-raindrops.glsl,ENGINE_WRINKLE_GLSL=engine-wrinkle.glsl,ENGINE_VERTEX_GLSL=engine-vertex.glsl,OPAQUE_VERTEX_GLSL=opaque.vert,PACKED_OPAQUE_VERTEX_GLSL=packed-opaque.vert,SHADOW_VERTEX_GLSL=shadow.vert,PACKED_SHADOW_VERTEX_GLSL=packed-shadow.vert,PARTICLE_FRAG=particle.frag,GPU_PARTICLE_FIELD_FRAG=gpu-particle-field.frag,ENVIRONMENT_CLOUDS_COMP=environment-clouds.comp,WEATHER_RECONSTRUCT_COMP=weather-reconstruct.comp,PARTICLE_LAYER_FRAG=particle-layer.frag,WEATHER_FALLBACK_FRAG=weather-fallback.frag"
+		"-DENTRIES=SURFACE_SHADING_GLSL=surface-shading.glsl,ENGINE_BRDF_GLSL=engine-brdf.glsl,ENGINE_SURFACE_GLSL=engine-surface.glsl,ENGINE_SURFACE_MAIN_GLSL=engine-surface-main.glsl,ENGINE_PASS_GLSL=engine-pass.glsl,ENGINE_RAIN_GLSL=engine-rain.glsl,ENGINE_WET_GLSL=engine-wet.glsl,ENGINE_RAINDROPS_GLSL=engine-raindrops.glsl,ENGINE_WRINKLE_GLSL=engine-wrinkle.glsl,ENGINE_LOOK_GLSL=engine-look.glsl,ENGINE_VERTEX_GLSL=engine-vertex.glsl,OPAQUE_VERTEX_GLSL=opaque.vert,PACKED_OPAQUE_VERTEX_GLSL=packed-opaque.vert,SHADOW_VERTEX_GLSL=shadow.vert,PACKED_SHADOW_VERTEX_GLSL=packed-shadow.vert,PARTICLE_FRAG=particle.frag,GPU_PARTICLE_FIELD_FRAG=gpu-particle-field.frag,ENVIRONMENT_CLOUDS_COMP=environment-clouds.comp,WEATHER_RECONSTRUCT_COMP=weather-reconstruct.comp,PARTICLE_LAYER_FRAG=particle-layer.frag,WEATHER_FALLBACK_FRAG=weather-fallback.frag"
 		-P "${CMAKE_SOURCE_DIR}/mono.build/EmbedShaders.cmake"
 	DEPENDS ${embedded_shader_inputs} "${CMAKE_SOURCE_DIR}/mono.build/EmbedShaders.cmake"
 	COMMENT "Embedding authored surface GLSL"
@@ -129,6 +129,8 @@ if(TARGET test_render)
 	target_link_libraries(test_render PRIVATE SDL3::SDL3)
 	# Portal camera images run actual character movement and obstruction queries.
 	target_link_libraries(test_render PRIVATE Engine::physics)
+	# Device cloth is checked against the CPU solver it stands in for.
+	target_link_libraries(test_render PRIVATE Engine::deform)
 	# The SkyGrid benchmark test loads its authored Luau scene and compiles every
 	# selected ShaderScript through ShaderLibrary. This is test-only: the renderer
 	# does not need example content to ship.
@@ -142,7 +144,7 @@ endif()
 # one opt-in GPU suite rather than widening the render library's public API.
 set(MONO_NSIGHT_SDK_ROOT "" CACHE PATH "Optional Nsight Graphics SDK for opt-in benchmark capture")
 if(TARGET bench_render)
-	target_link_libraries(bench_render PRIVATE SDL3::SDL3 Engine::scripthost)
+	target_link_libraries(bench_render PRIVATE SDL3::SDL3 Engine::scripthost Engine::deform)
 	# C01 executes the shipped BufferCompute scripts from the staged asset tree.
 	add_dependencies(bench_render example_scenes)
 	if(MONO_NSIGHT_SDK_ROOT)

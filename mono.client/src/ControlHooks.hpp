@@ -30,6 +30,7 @@ namespace engine::world {
 
 namespace engine::graph {
 	class PipelineDocument;
+	class PipelineSet;
 }
 
 namespace client {
@@ -84,9 +85,11 @@ namespace client {
 	engine::control::HookLease ActivateDataCaptureHook(DataCaptureHookContext context, std::string &failure);
 
 	// Preserves renderer admission details in the existing render-graph tool error.
+	// `library` is the set the document belongs to.
 	bool RenderGraphAdmissionFailure(
 		const engine::render::Renderer &renderer,
 		const engine::graph::PipelineDocument &document,
+		const engine::graph::PipelineSet &library,
 		std::string &failure
 	);
 }

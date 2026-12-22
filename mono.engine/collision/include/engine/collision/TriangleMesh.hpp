@@ -18,6 +18,7 @@
 // @tier L5 · shared
 // @since v0.17
 
+#include <engine/core/math/Shapes.hpp>
 #include <engine/core/types/AABB.hpp>
 #include <engine/core/types/Vector3.hpp>
 
@@ -27,24 +28,6 @@
 #include <vector>
 
 namespace engine::collision {
-
-	// One triangle, resolved.
-	//
-	// **Handed back by value rather than as three indices**, because every
-	// caller immediately wants the points and resolving them twice - once to
-	// decide and once to use - is the indirection this exists to spend once.
-	//
-	// @since v0.17
-	struct Triangle {
-		// The three corners, in the winding the mesh stored them. Winding is
-		// what decides the face normal, so a caller that reorders these has
-		// turned the triangle inside out.
-		//@{
-		core::Vector3 A;
-		core::Vector3 B;
-		core::Vector3 C;
-		//@}
-	};
 
 	// One node in the mesh's median-split triangle hierarchy.
 	struct TriangleBvhNode {
@@ -97,11 +80,11 @@ namespace engine::collision {
 			return Indices.size() / 3;
 		}
 
-		// One triangle's three corners.
+		// One triangle's three corners, in the winding the mesh stored them.
 		//
 		// @param triangle An index below `TriangleCount()`.
-		Triangle TriangleAt(size_t triangle) const {
-			return Triangle{
+		core::math::Triangle TriangleAt(size_t triangle) const {
+			return {
 				Vertices[Indices[triangle * 3]],
 				Vertices[Indices[triangle * 3 + 1]],
 				Vertices[Indices[triangle * 3 + 2]],
@@ -142,15 +125,19 @@ namespace engine::collision {
 	// @return How many were written, which is capped at `out.size()`.
 	size_t OverlapTriangles(const TriangleMesh &mesh, const core::AABB &box, std::span<uint32_t> out);
 
-	// The closest point of a triangle to a point.
+	// What `OverlapTriangles` does for one box.
+	struct OverlapCost {
+		// Hierarchy nodes and triangles whose bounds are tested.
+		uint64_t Tested = 0;
+		// Triangles whose bound meets the box, however many there are.
+		uint64_t Triangles = 0;
+	};
+
+	// Walks `mesh` as `OverlapTriangles` would and counts, for a caller that has
+	// to price the query before it runs.
 	//
-	// The standard barycentric region test - Ericson, *Real-Time Collision
-	// Detection*, section 5.1.5. Exact for a degenerate triangle too, which is
-	// why `BuildTriangleMesh` dropping those is a speed decision rather than a
-	// correctness one.
-	//
-	// @param triangle The triangle.
-	// @param point    The point, in the same space.
-	// @return The closest point on or inside the triangle.
-	core::Vector3 ClosestPointOnTriangle(const Triangle &triangle, const core::Vector3 &point);
+	// @param mesh The mesh, in the same space as `box`.
+	// @param box  The query volume, in the mesh's own space.
+	// @return The work of one walk; a box clear of the mesh costs one test.
+	OverlapCost MeasureOverlap(const TriangleMesh &mesh, const core::AABB &box);
 }

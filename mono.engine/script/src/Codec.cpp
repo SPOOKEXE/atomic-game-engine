@@ -1,7 +1,12 @@
+#include <engine/ecs/EnumTable.hpp>
 #include <engine/script/Codec.hpp>
+#include <engine/script/DateTime.hpp>
 
 #include <algorithm>
+#include <cctype>
+#include <cmath>
 #include <cstring>
+#include <type_traits>
 
 namespace engine::script {
 
@@ -100,7 +105,147 @@ namespace engine::script {
 			}
 		};
 
-		CodecStatus Write(ScriptValue &value, std::vector<std::byte> &out, uint32_t depth) {
+		// --- datatypes ---------------------------------------------------------
+		//
+		// Field by field rather than a memcpy, so padding or a reordered member
+		// cannot change what old bytes mean.
+
+		// The floats of one datatype, in the order the format holds them.
+		template <class T, class Visit> bool EachFloat(T &value, Visit visit) {
+			using Plain = std::remove_const_t<T>;
+			const auto vector3 = [&](auto &vector) {
+				return visit(vector.X) && visit(vector.Y) && visit(vector.Z);
+			};
+			const auto vector2 = [&](auto &vector) { return visit(vector.X) && visit(vector.Y); };
+			const auto udim = [&](auto &dimension) {
+				return visit(dimension.Scale) && visit(dimension.Offset);
+			};
+			if constexpr (std::is_same_v<Plain, core::Vector2>)
+				return vector2(value);
+			else if constexpr (std::is_same_v<Plain, core::UDim>)
+				return udim(value);
+			else if constexpr (std::is_same_v<Plain, core::UDim2>)
+				return udim(value.X) && udim(value.Y);
+			else if constexpr (std::is_same_v<Plain, core::Rect>)
+				return vector2(value.Min) && vector2(value.Max);
+			else if constexpr (std::is_same_v<Plain, core::AABB>)
+				return vector3(value.Minimum) && vector3(value.Maximum);
+			else if constexpr (std::is_same_v<Plain, core::Ray>)
+				return vector3(value.Origin) && vector3(value.Direction);
+			else if constexpr (std::is_same_v<Plain, core::NumberRange>)
+				return visit(value.Minimum) && visit(value.Maximum);
+			else if constexpr (std::is_same_v<Plain, core::NumberKeypoint>)
+				return visit(value.Time) && visit(value.Value) && visit(value.Envelope);
+			else {
+				static_assert(std::is_same_v<Plain, core::ColorKeypoint>);
+				return visit(value.Time) && visit(value.Value.R) && visit(value.Value.G) &&
+					   visit(value.Value.B);
+			}
+		}
+
+		void PutText(std::vector<std::byte> &out, std::string_view text) {
+			PutU32(out, static_cast<uint32_t>(text.size()));
+			const auto *bytes = reinterpret_cast<const std::byte *>(text.data());
+			out.insert(out.end(), bytes, bytes + text.size());
+		}
+
+		bool TakeText(Cursor &cursor, std::string_view &text) {
+			uint32_t length = 0;
+			const std::byte *data = nullptr;
+			if (!cursor.U32(length) || !cursor.Take(length, data)) return false;
+			text = {reinterpret_cast<const char *>(data), length};
+			return true;
+		}
+
+		template <class T> void PutFields(std::vector<std::byte> &out, const T &value) {
+			if constexpr (std::is_same_v<T, core::NumberSequence> || std::is_same_v<T, core::ColorSequence>) {
+				PutU32(out, value.Count);
+				for (uint32_t index = 0; index < value.Count; index++)
+					PutFields(out, value.Keypoints[index]);
+			} else if constexpr (std::is_same_v<T, core::TweenInfo>) {
+				PutFloat(out, value.Time);
+				PutFloat(out, value.DelayTime);
+				PutU32(out, static_cast<uint32_t>(value.RepeatCount));
+				PutTag(out, value.Reverses ? ValueTag::True : ValueTag::False);
+				PutText(out, core::Describe(value.Style));
+				PutText(out, core::Describe(value.Direction));
+			} else if constexpr (std::is_same_v<T, EnumMember>) {
+				PutText(out, value.Enum.Text());
+				PutText(out, value.Member.Text());
+			} else {
+				EachFloat(value, [&](float field) {
+					PutFloat(out, field);
+					return true;
+				});
+			}
+		}
+
+		// The easing of a name, over the `count` values `core::Describe` spells.
+		template <class Easing> bool TakeEasing(Cursor &cursor, size_t count, Easing &out) {
+			std::string_view text;
+			if (!TakeText(cursor, text)) return false;
+			for (size_t index = 0; index < count; index++) {
+				if (text != core::Describe(static_cast<Easing>(index))) continue;
+				out = static_cast<Easing>(index);
+				return true;
+			}
+			return false;
+		}
+
+		template <class T> bool TakeFields(Cursor &cursor, T &value) {
+			if constexpr (std::is_same_v<T, core::NumberSequence> || std::is_same_v<T, core::ColorSequence>) {
+				uint32_t count = 0;
+				if (!cursor.U32(count) || count > core::SEQUENCE_CAPACITY) return false;
+				for (; value.Count < count; value.Count++)
+					if (!TakeFields(cursor, value.Keypoints[value.Count])) return false;
+				return true;
+			} else if constexpr (std::is_same_v<T, core::TweenInfo>) {
+				uint32_t repeat = 0;
+				const std::byte *reverses = nullptr;
+				if (!cursor.Float(value.Time) || !cursor.Float(value.DelayTime) || !cursor.U32(repeat) ||
+					!cursor.Take(1, reverses))
+					return false;
+				const auto flag = static_cast<ValueTag>(*reverses);
+				if (flag != ValueTag::True && flag != ValueTag::False) return false;
+				value.RepeatCount = static_cast<int32_t>(repeat);
+				value.Reverses = flag == ValueTag::True;
+				return TakeEasing(cursor, core::EASING_STYLE_COUNT, value.Style) &&
+					   TakeEasing(cursor, core::EASING_DIRECTION_COUNT, value.Direction);
+			} else if constexpr (std::is_same_v<T, EnumMember>) {
+				std::string_view enumName;
+				std::string_view member;
+				if (!TakeText(cursor, enumName) || !TakeText(cursor, member)) return false;
+				// The registry never releases a name, so a sender's text is looked
+				// up before it is made one.
+				if (!core::Name::Exists(enumName) || !core::Name::Exists(member)) return false;
+				value = {core::Name(enumName), core::Name(member)};
+				return ecs::EnumTable::Has(value.Enum, value.Member);
+			} else {
+				return EachFloat(value, [&](float &field) { return cursor.Float(field); });
+			}
+		}
+
+		// The tag of the first alternative in `DataValue`; the rest count up.
+		constexpr auto FIRST_DATA_TAG = static_cast<size_t>(ValueTag::Vector2);
+
+		static_assert(
+			std::variant_size_v<DataValue> == static_cast<size_t>(ValueTag::EnumItem) - FIRST_DATA_TAG + 1
+		);
+
+		// Reads the datatype `tag` names.
+		template <size_t Index = 0> bool TakeData(Cursor &cursor, ValueTag tag, ScriptValue &out) {
+			if constexpr (Index < std::variant_size_v<DataValue>) {
+				if (static_cast<size_t>(tag) - FIRST_DATA_TAG != Index)
+					return TakeData<Index + 1>(cursor, tag, out);
+				std::variant_alternative_t<Index, DataValue> value;
+				if (!TakeFields(cursor, value)) return false;
+				out = ScriptValue::Of(value);
+				return true;
+			}
+			return false;
+		}
+
+		CodecStatus Write(ScriptValue &value, std::vector<std::byte> &out, uint32_t depth, bool instances) {
 			if (depth > CODEC_MAX_DEPTH) {
 				return CodecStatus::TooDeep;
 			}
@@ -127,22 +272,43 @@ namespace engine::script {
 				PutDouble(out, value.Number);
 				return CodecStatus::Ok;
 
-			case ValueTag::String: {
+			case ValueTag::String:
+			case ValueTag::Buffer:
 				if (value.Text.size() > CODEC_MAX_BYTES) {
 					return CodecStatus::TooLarge;
 				}
-				PutTag(out, ValueTag::String);
-				PutU32(out, static_cast<uint32_t>(value.Text.size()));
-				const auto *bytes = reinterpret_cast<const std::byte *>(value.Text.data());
-				out.insert(out.end(), bytes, bytes + value.Text.size());
+				PutTag(out, value.Tag);
+				PutText(out, value.Text);
 				return CodecStatus::Ok;
-			}
+
+			case ValueTag::DateTime:
+				PutTag(out, ValueTag::DateTime);
+				PutDouble(out, value.Number);
+				return CodecStatus::Ok;
+
+			case ValueTag::Vector2:
+			case ValueTag::UDim:
+			case ValueTag::UDim2:
+			case ValueTag::Rect:
+			case ValueTag::Region3:
+			case ValueTag::Ray:
+			case ValueTag::NumberRange:
+			case ValueTag::NumberKeypoint:
+			case ValueTag::ColorKeypoint:
+			case ValueTag::NumberSequence:
+			case ValueTag::ColorSequence:
+			case ValueTag::TweenInfo:
+			case ValueTag::EnumItem:
+				if (value.Data == nullptr) return CodecStatus::Unsupported;
+				PutTag(out, value.Tag);
+				std::visit([&](const auto &held) { PutFields(out, held); }, *value.Data);
+				return CodecStatus::Ok;
 
 			case ValueTag::Array: {
 				PutTag(out, ValueTag::Array);
 				PutU32(out, static_cast<uint32_t>(value.Items.size()));
 				for (ScriptValue &item : value.Items) {
-					const CodecStatus status = Write(item, out, depth + 1);
+					const CodecStatus status = Write(item, out, depth + 1, instances);
 					if (status != CodecStatus::Ok) {
 						return status;
 					}
@@ -168,11 +334,9 @@ namespace engine::script {
 						return CodecStatus::TooLarge;
 					}
 
-					PutU32(out, static_cast<uint32_t>(entry.first.size()));
-					const auto *bytes = reinterpret_cast<const std::byte *>(entry.first.data());
-					out.insert(out.end(), bytes, bytes + entry.first.size());
+					PutText(out, entry.first);
 
-					const CodecStatus status = Write(entry.second, out, depth + 1);
+					const CodecStatus status = Write(entry.second, out, depth + 1, instances);
 					if (status != CodecStatus::Ok) {
 						return status;
 					}
@@ -209,11 +373,17 @@ namespace engine::script {
 				PutFloat(out, value.Frame.QuaternionZ);
 				PutFloat(out, value.Frame.QuaternionW);
 				return CodecStatus::Ok;
+
+			case ValueTag::Instance:
+				if (!instances) return CodecStatus::Unsupported;
+				PutTag(out, ValueTag::Instance);
+				PutU64(out, value.Instance.Id);
+				return CodecStatus::Ok;
 			}
 			return CodecStatus::Unsupported;
 		}
 
-		CodecStatus Read(Cursor &cursor, ScriptValue &out, uint32_t depth) {
+		CodecStatus Read(Cursor &cursor, ScriptValue &out, uint32_t depth, bool instances) {
 			if (depth > CODEC_MAX_DEPTH) {
 				return CodecStatus::TooDeep;
 			}
@@ -241,22 +411,40 @@ namespace engine::script {
 			case ValueTag::Number:
 				return cursor.Double(out.Number) ? CodecStatus::Ok : CodecStatus::Malformed;
 
-			case ValueTag::String: {
-				uint32_t length = 0;
-				if (!cursor.U32(length)) {
-					return CodecStatus::Malformed;
-				}
-
-				// Checked against what is left **before** anything is reserved.
-				// A corrupt payload claiming four billion bytes fails here
-				// rather than in the allocator.
-				const std::byte *data = nullptr;
-				if (!cursor.Take(length, data)) {
-					return CodecStatus::Malformed;
-				}
-				out.Text.assign(reinterpret_cast<const char *>(data), length);
+			case ValueTag::String:
+			case ValueTag::Buffer: {
+				// `TakeText` checks the length against what is left **before**
+				// anything is copied, so a corrupt payload claiming four billion
+				// bytes fails here rather than in the allocator.
+				std::string_view text;
+				if (!TakeText(cursor, text)) return CodecStatus::Malformed;
+				out.Text.assign(text);
 				return CodecStatus::Ok;
 			}
+
+			case ValueTag::DateTime:
+				// Whole and inside the calendar, or a later conversion to an
+				// integer would be undefined.
+				return cursor.Double(out.Number) && std::abs(out.Number) < 1e15 &&
+							   out.Number == std::trunc(out.Number) &&
+							   datetime::InRange(static_cast<int64_t>(out.Number))
+						   ? CodecStatus::Ok
+						   : CodecStatus::Malformed;
+
+			case ValueTag::Vector2:
+			case ValueTag::UDim:
+			case ValueTag::UDim2:
+			case ValueTag::Rect:
+			case ValueTag::Region3:
+			case ValueTag::Ray:
+			case ValueTag::NumberRange:
+			case ValueTag::NumberKeypoint:
+			case ValueTag::ColorKeypoint:
+			case ValueTag::NumberSequence:
+			case ValueTag::ColorSequence:
+			case ValueTag::TweenInfo:
+			case ValueTag::EnumItem:
+				return TakeData(cursor, tag, out) ? CodecStatus::Ok : CodecStatus::Malformed;
 
 			case ValueTag::Array: {
 				uint32_t count = 0;
@@ -265,16 +453,15 @@ namespace engine::script {
 				}
 
 				// One byte is the least an encoded value can be, so a count
-				// larger than the bytes remaining is a lie. Reserving on a
-				// trusted count is how a decoder turns a corrupt packet into an
-				// allocation failure.
+				// larger than the bytes remaining is a lie. The list still grows
+				// only as items are read: a node in memory is far wider than the
+				// byte that claims it.
 				if (count > cursor.Bytes.size() - cursor.At) {
 					return CodecStatus::Malformed;
 				}
 
-				out.Items.resize(count);
 				for (uint32_t index = 0; index < count; index++) {
-					const CodecStatus status = Read(cursor, out.Items[index], depth + 1);
+					const CodecStatus status = Read(cursor, out.Items.emplace_back(), depth + 1, instances);
 					if (status != CodecStatus::Ok) {
 						return status;
 					}
@@ -291,20 +478,11 @@ namespace engine::script {
 					return CodecStatus::Malformed;
 				}
 
-				out.Entries.resize(count);
 				for (uint32_t index = 0; index < count; index++) {
-					uint32_t length = 0;
-					if (!cursor.U32(length)) {
-						return CodecStatus::Malformed;
-					}
-
-					const std::byte *data = nullptr;
-					if (!cursor.Take(length, data)) {
-						return CodecStatus::Malformed;
-					}
-					out.Entries[index].first.assign(reinterpret_cast<const char *>(data), length);
-
-					const CodecStatus status = Read(cursor, out.Entries[index].second, depth + 1);
+					std::string_view key;
+					if (!TakeText(cursor, key)) return CodecStatus::Malformed;
+					auto &entry = out.Entries.emplace_back(key, ScriptValue{});
+					const CodecStatus status = Read(cursor, entry.second, depth + 1, instances);
 					if (status != CodecStatus::Ok) {
 						return status;
 					}
@@ -333,6 +511,9 @@ namespace engine::script {
 							   cursor.Float(out.Frame.QuaternionW)
 						   ? CodecStatus::Ok
 						   : CodecStatus::Malformed;
+
+			case ValueTag::Instance:
+				return instances && cursor.U64(out.Instance.Id) ? CodecStatus::Ok : CodecStatus::Malformed;
 			}
 
 			// A tag from a newer build. Named rather than skipped: this format
@@ -380,6 +561,101 @@ namespace engine::script {
 		return "unknown";
 	}
 
+	const char *Describe(ValueTag tag) {
+		switch (tag) {
+		case ValueTag::Nil:
+			return "nil";
+		case ValueTag::False:
+		case ValueTag::True:
+			return "boolean";
+		case ValueTag::Number:
+			return "number";
+		case ValueTag::String:
+			return "string";
+		case ValueTag::Array:
+		case ValueTag::Map:
+			return "table";
+		case ValueTag::Vector3:
+			return "Vector3";
+		case ValueTag::Color3:
+			return "Color3";
+		case ValueTag::CFrame:
+			return "CFrame";
+		case ValueTag::Instance:
+			return "Instance";
+		case ValueTag::Vector2:
+			return "Vector2";
+		case ValueTag::UDim:
+			return "UDim";
+		case ValueTag::UDim2:
+			return "UDim2";
+		case ValueTag::Rect:
+			return "Rect";
+		case ValueTag::Region3:
+			return "Region3";
+		case ValueTag::Ray:
+			return "Ray";
+		case ValueTag::NumberRange:
+			return "NumberRange";
+		case ValueTag::NumberKeypoint:
+			return "NumberSequenceKeypoint";
+		case ValueTag::ColorKeypoint:
+			return "ColorSequenceKeypoint";
+		case ValueTag::NumberSequence:
+			return "NumberSequence";
+		case ValueTag::ColorSequence:
+			return "ColorSequence";
+		case ValueTag::TweenInfo:
+			return "TweenInfo";
+		case ValueTag::EnumItem:
+			return "EnumItem";
+		case ValueTag::DateTime:
+			return "DateTime";
+		case ValueTag::Buffer:
+			return "buffer";
+		}
+		return "unknown";
+	}
+
+	bool ValueRefusal::Unsupported(std::string_view type) {
+		Type = type;
+		return Because(CodecStatus::Unsupported);
+	}
+
+	bool ValueRefusal::Because(CodecStatus status) {
+		Status = status;
+		return false;
+	}
+
+	void ValueRefusal::Under(std::string_view key) {
+		const bool plain = !key.empty() && std::ranges::all_of(key, [](unsigned char letter) {
+			return std::isalnum(letter) != 0 || letter == '_';
+		});
+		constexpr size_t LONGEST_KEY = 64;
+		const std::string shown(key.substr(0, LONGEST_KEY));
+		const bool number = plain && std::isdigit(static_cast<unsigned char>(key.front())) != 0;
+		Path = (number ? "[" + shown + "]" : plain ? "." + shown : "[\"" + shown + "\"]") + Path;
+	}
+
+	void ValueRefusal::Under(size_t index) {
+		Path = "[" + std::to_string(index) + "]" + Path;
+	}
+
+	std::string Describe(const ValueRefusal &refusal, std::string_view cannot) {
+		const std::string place = refusal.Path.empty() ? "" : " at " + refusal.Path;
+		if (refusal.Status == CodecStatus::Unsupported && !refusal.Type.empty())
+			return "a value of type '" + refusal.Type + "'" + place + " " + std::string(cannot);
+		const bool adjective =
+			refusal.Status == CodecStatus::TooLarge || refusal.Status == CodecStatus::TooDeep;
+		return "the value" + place + (adjective ? " is " : " ") + Describe(refusal.Status);
+	}
+
+	ScriptValue ScriptValue::Of(DataValue value) {
+		ScriptValue result(static_cast<ValueTag>(FIRST_DATA_TAG + value.index()));
+		result.Data = std::make_shared<const DataValue>(std::move(value));
+		return result;
+	}
+
 	bool ScriptValue::operator==(const ScriptValue &other) const {
 		if (Tag != other.Tag) {
 			return false;
@@ -392,8 +668,10 @@ namespace engine::script {
 		case ValueTag::True:
 			return Boolean == other.Boolean;
 		case ValueTag::Number:
+		case ValueTag::DateTime:
 			return Number == other.Number;
 		case ValueTag::String:
+		case ValueTag::Buffer:
 			return Text == other.Text;
 		case ValueTag::Array:
 			return Items == other.Items;
@@ -408,14 +686,30 @@ namespace engine::script {
 				   Frame.QuaternionY == other.Frame.QuaternionY &&
 				   Frame.QuaternionZ == other.Frame.QuaternionZ &&
 				   Frame.QuaternionW == other.Frame.QuaternionW;
+		case ValueTag::Instance:
+			return Instance == other.Instance;
+		case ValueTag::Vector2:
+		case ValueTag::UDim:
+		case ValueTag::UDim2:
+		case ValueTag::Rect:
+		case ValueTag::Region3:
+		case ValueTag::Ray:
+		case ValueTag::NumberRange:
+		case ValueTag::NumberKeypoint:
+		case ValueTag::ColorKeypoint:
+		case ValueTag::NumberSequence:
+		case ValueTag::ColorSequence:
+		case ValueTag::TweenInfo:
+		case ValueTag::EnumItem:
+			return Data != nullptr && other.Data != nullptr && *Data == *other.Data;
 		}
 		return false;
 	}
 
-	CodecStatus Encode(ScriptValue &value, std::vector<std::byte> &out) {
+	CodecStatus Encode(ScriptValue &value, std::vector<std::byte> &out, bool instances) {
 		out.clear();
 
-		const CodecStatus status = Write(value, out, 0);
+		const CodecStatus status = Write(value, out, 0, instances);
 		if (status != CodecStatus::Ok) {
 			out.clear();
 			return status;
@@ -431,7 +725,7 @@ namespace engine::script {
 		return CodecStatus::Ok;
 	}
 
-	CodecStatus Decode(std::span<const std::byte> bytes, ScriptValue &out) {
+	CodecStatus Decode(std::span<const std::byte> bytes, ScriptValue &out, bool instances) {
 		if (bytes.size() > CODEC_MAX_BYTES) {
 			out = ScriptValue{};
 			return CodecStatus::TooLarge;
@@ -439,7 +733,7 @@ namespace engine::script {
 
 		Cursor cursor{bytes, 0};
 
-		const CodecStatus status = Read(cursor, out, 0);
+		const CodecStatus status = Read(cursor, out, 0, instances);
 		if (status != CodecStatus::Ok) {
 			out = ScriptValue{};
 			return status;

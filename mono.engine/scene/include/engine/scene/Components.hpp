@@ -2,12 +2,8 @@
 
 // The Basic Components: what a thing in a world is made of.
 //
-// One definition each, for every program. Before this module the client and the
-// server each carried their own `Transform` and their own position component,
-// which was deliberate only while there was nowhere shared to put them -
-// `mono.client/AGENTS.md` and `mono.server/include/server/Simulation.hpp` both
-// said so in as many words. Two definitions of one fact is the debt this
-// module exists to pay off.
+// One definition each, for every program. A `Transform` the client and the
+// server each defined would be two definitions of one fact.
 //
 // **Every transform here is world space and nothing propagates it.** The
 // instance tree is organisational, exactly as Roblox's is: parenting a part to
@@ -34,6 +30,7 @@
 #include <engine/core/Name.hpp>
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Color3.hpp>
+#include <engine/core/types/Ray.hpp>
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/scene/Enums.hpp>
@@ -239,7 +236,7 @@ namespace engine::scene {
 	// The middle row is why the tag cannot be dropped in favour of testing
 	// `Motion` alone. Both a wall and a sleeping crate lack `Motion` and both
 	// take infinite mass in the solve, but only one of them is coming back, and
-	// this is what says which. `physics::FactsFor` reads it for exactly that.
+	// this is what says which. `physics` reads it for exactly that.
 	//
 	// Roblox's `Anchored` is the negation of this, and `scene::AnchoredProperty`
 	// is the only place that inversion is spelled.
@@ -283,18 +280,15 @@ namespace engine::scene {
 		// What the solver is allowed to do with this body.
 		BodyKind Kind = BodyKind::Dynamic;
 
-		// Explicit padding. Without it these three bytes are uninitialised and
-		// go straight into a snapshot, which makes two runs of one scene
-		// differ.
+		// How its motion within one step is checked. A pair of moving bodies uses
+		// the stricter of the two.
+		CollisionDetection Detection = CollisionDetection::Swept;
+
+		// Explicit padding. Without it these two bytes are uninitialised and go
+		// straight into a snapshot, which makes two runs of one scene differ.
 		//
-		// **Three bytes and not two, because a `Sleeping` flag used to sit
-		// here.** It does not any more: sleeping belongs in a different
-		// archetype so the query never visits a sleeping row, and a flag on
-		// this row is the opposite of that - it is only readable by making the
-		// visit the archetype move exists to avoid, and it is the same state
-		// the solver already has to keep. `physics` owns it now, and
-		// `physics/AGENTS.md` carries the whole decision.
-		uint8_t Reserved[3] = {};
+		// There is no sleeping flag here: `physics/AGENTS.md` carries why.
+		uint8_t Reserved[2] = {};
 	};
 
 	// Which player simulates a body, when it is not the server.
@@ -313,12 +307,11 @@ namespace engine::scene {
 	// host maps the one to the other, which is the same direction every other
 	// authority decision travels. It is also what Roblox does.
 	//
-	// **What this does *not* yet do**: nothing reads it. Physics still integrates
-	// every body on the server and `Authority` still sends every replicated
-	// component to every interested client, exactly as before. It is here first
-	// so ownership is expressible and observable before it is load-bearing -
-	// making it load-bearing means a client→server state path, and that is a wire
-	// change with a trust decision inside it rather than a component.
+	// **What it grants**: the owner may send the body's `Transform` and `Motion`,
+	// which the server checks before they stand (`physics::OwnedStateGuard`).
+	// Physics still integrates every body on the server and `Authority` still
+	// sends every replicated component to every interested client. Written with
+	// `SetNetworkOwner`, which hands over a whole constrained assembly.
 	//
 	// An `ecs::Entity` needs no hand-written serialiser: it is a directory index
 	// and a snapshot restores the directory exactly, which is the same reason
@@ -404,8 +397,9 @@ namespace engine::scene {
 		// only when each side's layer is in the other's mask.
 		spatial::LayerMask Mask = spatial::LayerMask::All();
 
-		// Which baked shape this collides as, for `ShapeKind::Hull` and
-		// `ShapeKind::Mesh`. Invalid, and unread, for the other three.
+		// Which baked shape this collides as, for `ShapeKind::Hull`,
+		// `ShapeKind::Mesh` and `ShapeKind::Compound`. Invalid, and unread,
+		// for the others.
 		//
 		// **A name and not a handle**, which is the rule `Visual::Mesh` states
 		// and this follows for the same reason: a `server`-tier host writes this
@@ -750,10 +744,8 @@ namespace engine::scene {
 	// variant large enough for every possible value.
 	//
 	// **A `LocalizationTable` here holds its CSV and does not resolve
-	// anything.** Translation lookup is a service with a locale, a fallback
-	// chain and a runtime API, and none of that is a file mapping - what this
-	// buys is that the file survives a sync and a save, in the instance Roblox
-	// would have put it in, ready for whoever writes the service.
+	// anything.** `gui::WorldLocalization` reads every table into the world's
+	// catalogue, and this module never parses one.
 	//
 	// @since v0.12
 	struct TextContent {
@@ -794,6 +786,12 @@ namespace engine::scene {
 	struct Color3Value {
 		// The value scripts and authored files read and write.
 		core::Color3 Value;
+	};
+
+	// A ray carried by a `RayValue` instance.
+	struct RayValue {
+		// The value scripts and authored files read and write.
+		core::Ray Value;
 	};
 
 	// A signed 64-bit integer carried by an `IntValue` instance.
@@ -865,67 +863,10 @@ namespace engine::scene {
 		uint32_t Revision = 0;
 	};
 
-	// Which material an instance names.
+	// One bit per tag a world has registered.
 	//
-	// **The second field arrived with something that resolves it**, which is the
-	// rule the first one's comment used to state alone: `Asset` was one field on
-	// purpose because "a reference nothing resolves" is half a feature. `Shader`
-	// is here because `render::ShaderLibrary` compiles what it names and
-	// `ResolveMaterials` carries it onto the part in the same pass as the maps.
-	//
-	// **On the `Material` instance and not on the part**, which is what makes
-	// this an object an author adds rather than a property every drawable
-	// carries. `Materials.hpp` carries the argument in full, including why
-	// `SurfaceAppearance` is still the field the draw path reads.
-	//
-	// @since v0.10
-	struct MaterialRef {
-		// The material asset's name - what a publisher called the `.amat`.
-		//
-		// A name, for `Visual::Mesh`'s reason: the reference has to survive a
-		// save file and a wire. **An invalid one is `Material = None`**: an
-		// instance somebody added and has not chosen a material for, which
-		// resolves to no texture and draws `render::DefaultTexture`. That is the
-		// default a fresh `Material` starts at, deliberately - the enum this
-		// replaces defaulted to `Plastic`, a value the renderer could not act on,
-		// and a default that means "nothing yet" is the honest one.
-		core::Name Asset;
-
-		// Which shader draws the parts wearing this material, or invalid for
-		// the engine's own.
-		//
-		// **A name and not an entity handle, even though it usually names a
-		// `ShaderScript` in this very world.** Rule 4: a handle is meaningless
-		// in the world a save file is loaded into, and the same name also has to
-		// be able to mean a shader this engine ships and no world contains. One
-		// spelling covers both, and `render::ShaderLibrary` is the one place
-		// that decides which it found.
-		//
-		// **On the material rather than on the part**, which is what makes it a
-		// decision an author makes once for everything wearing it - the reason
-		// `Material` is an instance at all. A part with no `Material` child is
-		// never visited by the resolve pass and draws with the engine's shader.
-		//
-		// **Defaulted rather than left to the aggregate**, matching
-		// `Visual::Shader` one struct up and for the plainer reason too: every
-		// construction site names the members before it and stops, and
-		// `-Wmissing-field-initializers` is fatal under the `ci` preset.
-		//
-		// @since v0.15
-		core::Name Shader = {};
-
-		// Switches of that shader to turn on, joined by commas; see
-		// `content/MaterialLayers.hpp`.
-		core::Name Keywords = {};
-
-		// Values the shader declares, set for the part wearing this material.
-		// They override the asset's and the part's own `MaterialParameters` and
-		// textures override them, float by float.
-		core::Name MaterialTexture0 = {};
-		core::Name MaterialTexture1 = {};
-		float Parameters[16] = {};
-		uint16_t ParameterMask = 0;
-	};
+	// @since v0.27
+	using TagBits = uint64_t;
 
 	// Which tags an entity carries, as a bitmask.
 	//
@@ -939,14 +880,14 @@ namespace engine::scene {
 	// heap allocation on a component that has to survive being memcpy'd across
 	// a process boundary - rule 3 forbids it outright.
 	//
-	// Thirty-two tags per world is the ceiling, and it is a real one:
-	// `Tagging.hpp` says what happens at thirty-three.
+	// Sixty-four tags per world is the ceiling, and it is a real one:
+	// `Tagging.hpp` says what happens past it.
 	//
 	// @since v0.9
 	struct Tags {
 		// One bit per registered tag. Zero is untagged, which is every entity
 		// nobody has said anything about.
-		uint32_t Mask = 0;
+		TagBits Mask = 0;
 	};
 
 	// How a camera's pose is driven, as `Camera.CameraType` names it. Stored by
@@ -1043,13 +984,18 @@ namespace engine::scene {
 	// **This module holds what a sound *is*; it plays nothing.** `scene` is
 	// `shared` and a server has no mixer - it decides what is audible and
 	// replicates that, and the sound is produced where somebody is listening.
-	// The client walks these rows and drives `engine::audio`.
+	// The client walks these rows and drives `engine::audio`. Whether it plays,
+	// and from where, is `SoundPlayback` in `scene/Sounds.hpp`.
 	//
 	// Widest-first with the flags last, so the object representation a snapshot
 	// writes holds no uninitialised bytes between fields.
 	//
 	// @since v0.9
 	struct Sound {
+		// The `SoundGroup` whose volume multiplies this sound's, or null. The
+		// parent decides where a sound is heard from, and never its group.
+		ecs::Entity Group = ecs::NULL_ENTITY;
+
 		// The published asset that plays - a manifest name, extension
 		// included, exactly as `Visual::Mesh` names a mesh.
 		//
@@ -1087,16 +1033,8 @@ namespace engine::scene {
 		// Whether it starts again when it ends.
 		bool Looped = false;
 
-		// Whether it should be sounding now.
-		//
-		// **A property rather than a `Play()` method, and that is a statement
-		// about the binding rather than about audio.** Script methods live on
-		// one metatable shared by every instance - `script/src/LuauInstances.cpp` -
-		// so a `Play` there would be a method on every `Part` in the world.
-		// Roblox has this property too and `sound.Playing = true` is what it
-		// means; the day classes can carry their own methods, `Play()` sets
-		// this and nothing else changes.
-		bool Playing = false;
+		// Explicit padding, for the reason every other `Reserved` gives.
+		uint8_t Reserved[3] = {};
 	};
 
 	// A camera that renders into a texture rather than onto the screen.
@@ -1156,7 +1094,7 @@ namespace engine::scene {
 		// against every instance in the view, and a name would be a lookup per
 		// instance per pass. `TagTable::Register` is what turns one into the
 		// other, once, wherever the camera is authored.
-		uint32_t TagFilter = 0;
+		TagBits TagFilter = 0;
 
 		// How many times a second this surface may redraw.
 		//
@@ -1218,15 +1156,14 @@ namespace engine::scene {
 		// is the arrangement `AimSurfaceCameras` exists for: the camera is placed
 		// by the engine, mirrored through that face's plane, rather than by a
 		// script computing the reflection itself. A camera parented to the world
-		// keeps whatever `CFrame` it was given, because there is no face to
-		// project off.
+		// has no face to project off, so it draws nothing.
 		//
 		// **When it is parented, the lens is the engine's too** - `NearPlaneZ`
 		// is put at the glass and `FieldOfView` is fitted to the pane, because a
 		// frustum that does not cover the pane draws a hard-edged rectangle of
 		// reflection on a bare wall. A script setting either on a parented camera
 		// is overwritten on the next frame, exactly as one setting its `CFrame`
-		// is. Parent it to the world to own all three.
+		// is.
 		//
 		// Stored as the enum's underlying type so the component stays trivially
 		// copyable and the row stays the size it was.
@@ -1245,7 +1182,7 @@ namespace engine::scene {
 		bool DoubleSided = true;
 
 		// Pads the row to a whole word, so a raw writer has no hole to leak.
-		uint8_t Reserved[3] = {};
+		uint8_t Reserved[7] = {};
 	};
 
 	// The frustum a surface camera renders through, fitted to its pane.
@@ -1303,32 +1240,6 @@ namespace engine::scene {
 		// The plane's distance along `ClipNormal` from the origin, so that a
 		// point `p` is kept when `ClipNormal · p - ClipDistance >= 0`.
 		float ClipDistance = 0.0f;
-
-		// What moved the pane into the space this camera was fitted to.
-		//
-		// A pane reads its image by projecting its own world position through
-		// `ViewProjection * Mapping`. Identity for a mirror: a reflection fixes
-		// every point of the plane it reflects through, so on the pane's face the
-		// two agree. The rigid half only; the scale is in the two fields below.
-		core::CFrame Mapping;
-
-		// The point `MappingScale` is taken about, which is the source pane's
-		// centre in world space.
-		//
-		// **Carried rather than derived from the pane**, because the pane a
-		// consumer has is a box and the centre this needs is the centre of one
-		// *face* of it - which is `ReachOf` and a face id away, and is exactly
-		// the sort of second derivation that ends up disagreeing by a
-		// half-extent.
-		//
-		// @since v0.15
-		core::Vector3 MappingOrigin;
-
-		// Uniform scale of the map. One for a mirror and for anything a host
-		// fills in by hand.
-		//
-		// @since v0.15
-		float MappingScale = 1.0f;
 	};
 
 	// A point on a part, carried with it.

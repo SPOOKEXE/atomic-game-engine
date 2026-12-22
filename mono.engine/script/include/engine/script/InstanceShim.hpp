@@ -16,11 +16,14 @@
 #include <engine/ecs/StoreFwd.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <string_view>
 #include <vector>
 
 namespace engine::script {
+
+	enum class ScriptCapabilities : uint16_t;
 
 	// Why an `Instance.new` operation did not produce an instance.
 	//
@@ -62,7 +65,16 @@ namespace engine::script {
 	const ecs::PropertyDescriptor *
 	ScriptableProperty(const ecs::Store &store, ecs::Entity instance, std::string_view name);
 
-	// Reads a descriptor obtained from this shim.
+	// What a script must be granted to read or write a property, `None` for most.
+	// `SoundService.Volume` needs `Audio`, as the service's methods do.
+	ScriptCapabilities PropertyCapabilities(const ecs::PropertyDescriptor &property);
+
+	// Whether an instance is a service at the top of the tree, whose `Parent` a
+	// script reads as `game`.
+	bool IsGameService(const ecs::Store &store, ecs::Entity instance);
+
+	// Reads a descriptor obtained from this shim. A service's `Parent` is
+	// `DATA_MODEL`.
 	bool ReadInstanceProperty(
 		const ecs::Store &store,
 		ecs::Entity instance,
@@ -73,6 +85,10 @@ namespace engine::script {
 	);
 
 	// Writes a writable descriptor obtained from this shim.
+	//
+	// A destroyed instance given as a `Parent` is written as no parent: late
+	// work on a destroyed container is ordinary, and what it builds is loose. So
+	// is `game`, which holds services alone. No other reference may be `game`.
 	bool WriteInstanceProperty(
 		ecs::Store &store,
 		ecs::Entity instance,
@@ -89,6 +105,11 @@ namespace engine::script {
 
 	// Enumeration hides the opposite side's GUI rows rather than returning duplicates.
 	bool InstanceVisibleToScript(const ecs::Store &store, ecs::Entity instance, bool clientExecution = false);
+
+	// Whether either side's scripts may still read an instance whose arrival is
+	// about to be delivered. One destroyed since, or a GUI row with no copy yet,
+	// is not announced: a handler could not read even its name.
+	bool ArrivalReachesScripts(const ecs::Store &store, ecs::Entity instance);
 
 	// Visits visible direct children, preserving the store's sibling order.
 	void EachInstanceChild(

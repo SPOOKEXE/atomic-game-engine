@@ -47,6 +47,6 @@ TEST_CASE("Studio exposes the renderer's full pipeline refusal", "[studio][pipel
 	engine::render::Renderer renderer;
 	std::string error;
 
-	CHECK_FALSE(studio::ValidateRenderPipelineAdmission(InvalidDispatchDocument(), renderer, error));
+	CHECK_FALSE(studio::ValidateRenderPipelineAdmission(InvalidDispatchDocument(), {}, renderer, error));
 	CHECK(error == "refused during schedule: a scheduling hint is not valid at 'bad-dispatch'");
 }

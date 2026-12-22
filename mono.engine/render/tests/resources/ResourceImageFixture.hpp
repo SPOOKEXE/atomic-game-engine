@@ -4,12 +4,13 @@
 #pragma once
 
 #include "../RenderFixture.hpp"
-#include "../portal/PortalRendererTerminalTrace.hpp"
+#include "../portal/PortalReleaseTrace.hpp"
 #include "DisplayColour.hpp"
 #include "RendererTestHooks.hpp"
 #include "capture/AmbientOcclusionCapture.hpp"
 #include "capture/DataCaptureCompact.hpp"
 #include "portal/PortalResidentImages.hpp"
+#include "resources/ResourceImageQueue.hpp"
 
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Metrics.hpp>
@@ -29,7 +30,6 @@
 #include <engine/render/presentation/WorldView.hpp>
 #include <engine/render/resources/EditableMeshes.hpp>
 #include <engine/render/resources/ResourceImage.hpp>
-#include <engine/render/resources/ResourceImageQueue.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/scene/Interpolation.hpp>
 #include <engine/scene/Part.hpp>
@@ -66,11 +66,11 @@ namespace resource_image_test {
 
 	struct ForcedGBufferFailure {
 		ForcedGBufferFailure() {
-			render::test_support::SetForceGBufferPipelineFailure(true);
+			render::test_support::GBufferPipelineFailure.Arm();
 		}
 
 		~ForcedGBufferFailure() {
-			render::test_support::SetForceGBufferPipelineFailure(false);
+			render::test_support::GBufferPipelineFailure.Disarm();
 		}
 	};
 
@@ -97,7 +97,7 @@ namespace resource_image_test {
 				 .Resource = graph::ResourceKind::Colour,
 				 .Format = graph::ResourceFormat::RGBA32F}
 			);
-		const auto base = graph::DefaultPbrDocument();
+		const auto base = graph::FlatDocument(graph::DefaultPbrDocument());
 		bool shared = false;
 		for (const auto &edit : base.Edits()) {
 			if (edit.Kind == graph::EditKind::AddNode)

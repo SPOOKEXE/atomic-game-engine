@@ -4,7 +4,6 @@
 // canonical UI values before a Studio command mutates an ECS store.
 
 #include <engine/gui/Document.hpp>
-#include <engine/gui/Localization.hpp>
 
 #include <cstddef>
 #include <string_view>
@@ -26,16 +25,6 @@ namespace studio {
 	bool ImportUiDesignTokensJson(
 		std::string_view source,
 		engine::gui::UiDocument &out,
-		engine::gui::DocumentReport &report,
-		const UiDesignImportLimits &limits = {}
-	);
-
-	// Imports RFC 4180-style `locale,key,text` records. The header is required,
-	// quoted fields may contain commas and newlines, and duplicate locale/key
-	// rows are refused. `out` changes only after every row has been accepted.
-	bool ImportUiLocalizationCsv(
-		std::string_view source,
-		engine::gui::LocalizationCatalogue &out,
 		engine::gui::DocumentReport &report,
 		const UiDesignImportLimits &limits = {}
 	);

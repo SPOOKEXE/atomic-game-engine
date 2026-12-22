@@ -1,3 +1,5 @@
+#include "EditorState.hpp"
+
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/ui/NodeGraphPainter.hpp>
 
@@ -11,16 +13,18 @@ namespace studio {
 	void Editor::PrepareRenderPipelineCanvas() {
 		if (RenderPipelineCanvas != nullptr) return;
 		RenderPipelineCanvas = std::make_unique<engine::angview::View>(
-			RenderPipelineGraph, RenderPipelineTypes(), engine::angview::Theme::Dark()
+			State->RenderPipelines.ViewedCanvas(),
+			State->RenderPipelines.Catalogue().Types(),
+			RenderPipelineTheme()
 		);
 		RenderPipelineCanvas->NodeTitle = [](const engine::ang::NodeInstance &node) {
 			return RenderPipelineLabel(node);
 		};
 		// Headers keep the catalogue's category colours.
 		RenderPipelineCanvas->NodeHeader =
-			[](const engine::ang::NodeInstance &node) -> std::optional<engine::angview::Rgba> {
+			[this](const engine::ang::NodeInstance &node) -> std::optional<engine::angview::Rgba> {
 			using engine::graph::NodeCategory;
-			const auto def = RenderPipelineTypes().FindNode(node.Def);
+			const auto def = State->RenderPipelines.Catalogue().Types().FindNode(node.Def);
 			if (def == nullptr) return std::nullopt;
 			const auto hex = [](uint32_t rgb) {
 				return engine::angview::Rgba{
@@ -45,31 +49,20 @@ namespace studio {
 	}
 
 	bool Editor::ApplyRenderPipelineEdit(const engine::ang::Edit &edit, bool amend) {
-		engine::ang::EditResult result = RenderPipelineGraph.Apply(edit);
-		if (!result.Ok) {
-			RenderPipelineStatus = result.Error;
-			return false;
-		}
-		if (amend)
-			RenderPipelineHistory.Amend(std::move(result.Record));
-		else
-			RenderPipelineHistory.Record(std::move(result.Record));
-		if (RenderPipelineCanvas != nullptr) RenderPipelineCanvas->GraphChanged();
-		RenderPipelineDirty = true;
+		if (!State->RenderPipelines.Apply(edit, amend)) return false;
+		RenderPipelineCanvas->GraphChanged();
 		return true;
 	}
 
 	void Editor::UndoRenderPipeline() {
-		if (!RenderPipelineHistory.Undo(RenderPipelineGraph)) return;
-		if (RenderPipelineCanvas != nullptr) RenderPipelineCanvas->GraphChanged();
+		if (!State->RenderPipelines.Undo()) return;
+		RenderPipelineCanvas->GraphChanged();
 		RenderPipelineEditing.clear();
-		RenderPipelineDirty = true;
 	}
 
 	void Editor::RedoRenderPipeline() {
-		if (!RenderPipelineHistory.Redo(RenderPipelineGraph)) return;
-		if (RenderPipelineCanvas != nullptr) RenderPipelineCanvas->GraphChanged();
+		if (!State->RenderPipelines.Redo()) return;
+		RenderPipelineCanvas->GraphChanged();
 		RenderPipelineEditing.clear();
-		RenderPipelineDirty = true;
 	}
 }

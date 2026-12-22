@@ -6,10 +6,12 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/content/ContentEffect.hpp>
-#include <engine/scene/content/MaterialGraphs.hpp>
-#include <engine/scene/content/MaterialLayers.hpp>
 #include <engine/scene/content/RenderPasses.hpp>
 #include <engine/scene/content/Shaders.hpp>
+#include <engine/scene/content/StockShaders.hpp>
+#include <engine/scene/materials/MaterialGraphs.hpp>
+#include <engine/scene/materials/MaterialLayers.hpp>
+#include <engine/scene/materials/MaterialRef.hpp>
 
 #include <algorithm>
 #include <array>
@@ -247,6 +249,13 @@ void Layer(SurfaceInput i, inout SurfaceOutput o) {
 		return std::nullopt;
 	}
 
+	std::optional<std::string_view> StockSurfaceShader(std::string_view name) {
+		const auto files = StockShaderFiles();
+		const auto found = std::ranges::find(files, name, &StockShaderFile::Name);
+		if (found == files.end()) return std::nullopt;
+		return found->Source;
+	}
+
 	ShaderText ShaderModuleTextOf(ecs::Store &store, const core::Name &name) {
 		if (!name.IsValid()) return {};
 		const ecs::ClassId moduleClass = ShaderModuleClass();
@@ -288,6 +297,8 @@ void Layer(SurfaceInput i, inout SurfaceOutput o) {
 	}
 
 	void SetShaderError(ecs::Store &store, ecs::Entity script, std::string_view error) {
+		// An engine shader has no row to report on.
+		if (script == ecs::NULL_ENTITY) return;
 		ShaderDiagnostics *held = store.ResourceMutable<ShaderDiagnostics>();
 		if (held == nullptr) {
 			if (error.empty()) return;
@@ -399,6 +410,14 @@ void Layer(SurfaceInput i, inout SurfaceOutput o) {
 						.Found = true
 					};
 			}
+			if (const auto stock = StockSurfaceShader(name.Text()))
+				return ShaderText{
+					.Code = std::string(*stock),
+					.StoreIdentity = store.Identity(),
+					.Revision = 1,
+					.Found = true,
+					.Stock = true
+				};
 			return {};
 		}
 

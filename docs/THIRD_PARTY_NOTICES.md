@@ -31,19 +31,20 @@ or the short commit where upstream has no tag at that commit.
 | [SPIRV-Cross](https://github.com/KhronosGroup/SPIRV-Cross) | `vulkan-sdk-1.4.357.0` | Apache-2.0 | SPIR-V to MSL: `mono.tools/shadercross` at build time, `Engine::msl` at runtime | client, if `nm` finds it (below) |
 | [Dear ImGui](https://github.com/ocornut/imgui) | `v1.92.9b-docking-106-g3bae66c` | MIT | Studio UI, the client debug panel (`Engine::ui`); built from a patched copy | client and Studio |
 | [asio](https://github.com/chriskohlhoff/asio) | `asio-1-38-2` | BSL-1.0 | sockets under `net` | yes, where `net` is linked |
-| [Crypto++](https://github.com/weidai11/cryptopp) | `7824259` | BSL-1.0 (files public domain) | X25519, HKDF-SHA256, ChaCha20-Poly1305, HMAC-SHA256 in `net`; Ed25519 and HMAC in `assets`; CRC/DEFLATE in `bake`; deterministic hashing | yes |
+| [Crypto++](https://github.com/weidai11/cryptopp) | `7824259` | BSL-1.0 (files public domain) | X25519, HKDF-SHA256, ChaCha20-Poly1305, HMAC-SHA256 in `net`; Ed25519 and HMAC in `assets`; CRC in `imagecodec`; deterministic hashing | yes |
 | [cryptopp-cmake](https://github.com/abdes/cryptopp-cmake) | `bc994d9` | BSD-3-Clause | the CMake build for Crypto++ | no, build system only |
 | [BLAKE3](https://github.com/BLAKE3-team/BLAKE3) | `1.8.7-2-g6aab490` | CC0-1.0, or Apache-2.0, or Apache-2.0 with LLVM exception | content hash under `assets` | yes |
 | [Zstandard](https://github.com/facebook/zstd) | `v1.5.7` | **BSD-3-Clause** (dual-licensed; we do not take GPLv2) | content-delivery compression | yes |
-| [miniz](https://github.com/richgel999/miniz) | `3.1.2` | MIT | ZIP project-package reading and deterministic writing | client, server and Studio through `Engine::game` |
+| [miniz](https://github.com/richgel999/miniz) | `3.1.2` | MIT | ZIP project-package reading and deterministic writing; DEFLATE of PNG in `imagecodec` | client, server and Studio through `Engine::game` and `Engine::imagecodec` |
 | [doxygen-awesome-css](https://github.com/jothepro/doxygen-awesome-css) | `v2.5.0` | MIT | the API reference stylesheet | no, `just docs` only |
-| [Luau](https://github.com/luau-lang/luau) | `0.739` | MIT (and MIT for the Lua 5.1 it forks) | Luau VM and compiler; analysis behind `mono.tools/scriptcheck` | yes, where the Luau runtime is linked |
-| [luau-lsp](https://github.com/JohnnyMorganz/luau-lsp) | `1.70.0` | MIT | the editor's Luau language server; built from a patched copy | no, `just luau-lsp` builds it separately |
+| [Luau](https://github.com/luau-lang/luau) | `0.740` | MIT (and MIT for the Lua 5.1 it forks) | Luau VM and compiler; analysis behind `mono.tools/scriptcheck` | yes, where the Luau runtime is linked |
+| [luau-lsp](https://github.com/JohnnyMorganz/luau-lsp) | `1.70.1` | MIT | the editor's Luau language server; built from a patched copy | no, `just luau-lsp` builds it separately |
 | [nlohmann/json](https://github.com/nlohmann/json) | `v3.12.0` | MIT | MCP control messages, glTF import, launcher, cdn, discord and tool JSON | client, server, Studio, cdn, launcher |
 | [roblox-files](https://github.com/SPOOKEXE/roblox-files) | `v0.1.0-6-g07acfe0` | MIT | Roblox place and model containers for offline import (`Engine::bake`) | no, Studio and content tooling only |
 | [toml++](https://github.com/marzer/tomlplusplus) | `1e8829b` | MIT | the Rojo sync's `*.toml` row | Studio only |
 | [QuickJS-ng](https://github.com/quickjs-ng/quickjs) | `v0.17.0` | MIT | the JavaScript/TypeScript script VM | yes, where the JavaScript runtime is linked |
-| [minimp3](https://github.com/lieff/minimp3) | `ea99364` | CC0-1.0 | MP3 decoding in `Engine::audiocodec` | client and Studio, through `Engine::audio` |
+| [minimp3](https://github.com/lieff/minimp3) | `ea99364` | CC0-1.0 | MP3 decoding in `Engine::audiocodec` | client, Studio and server, through `Engine::audio` and `Engine::game` |
+| [pl_mpeg](https://github.com/phoboslab/pl_mpeg) | `c871f2b` | MIT | MPEG-1 picture decoding in `Engine::videocodec` | client and Studio |
 | [ngtcp2](https://github.com/ngtcp2/ngtcp2) | `v1.25.0-102-g4822893` | MIT | QUIC transport under `engine::net::quic` | yes, where `net` is linked |
 | [SQLiteCpp](https://github.com/SRombauts/SQLiteCpp) | `3.4.0` | MIT; bundled SQLite is public domain | durable DataStore files; only the bundled SQLite amalgamation is compiled | server and Studio |
 | [FreeType](https://github.com/freetype/freetype) | `VER-2-13-3` | FreeType License | TrueType and OpenType table access for GUI shaping | yes, where `Engine::gui` is linked |
@@ -84,11 +85,13 @@ opens with why it exists and when it stops applying.
 | `sdl/vulkan-texture-cancellation.patch` | SDL | When a command buffer is cancelled, re-records the `UNDEFINED`-to-default layout transitions of freshly cycled texture backings, so they are not left `UNDEFINED` | same |
 | `sdl/vulkan-defrag-source-layout.patch` | SDL | Returns the old backing from `COPY_SOURCE` to its default layout after a defragmentation copy, for commands that still pin it | same |
 | `sdl/vulkan-defrag-off.patch` | SDL | Turns Vulkan defragmentation off unless `SDL_GPU_VULKAN_DEFRAGMENT` asks for it, because it corrupts live textures | same |
+| `sdl/vulkan-sampled-swizzle.patch` | SDL | A texture create property says which stored component each sampled channel reads, so an image with repeated channels stores them once | same |
 | `sdl/vulkan-queues.patch` | SDL | Project-private compute and transfer queue submissions on the same `VkDevice` (`ATOMIC_GPU_QUEUE_EXTENSION`, header `mono.build/private/AtomicGpuQueues.h`). Not for upstream | same, when `MONO_SDL_VULKAN_QUEUES=ON` (the default) |
 | `tracy/defer-linux-kernel-symbols.patch` | Tracy | Defers the `/proc/kallsyms` scan from startup until a profiler connects | `scripts/vendor-tree.sh tracy` from `MonoVendor.cmake`, Linux with `MONO_TRACY` only |
 | `tracy/rpmalloc-no-transparent-huge-pages.patch` | Tracy | `MADV_NOHUGEPAGE` on rpmalloc's queue regions, so an idle process does not keep about 8 MiB resident under `transparent_hugepage=always` | same |
 | `imgui/before-input-callback.patch` | Dear ImGui | Adds an opt-in callback before text input is processed, reporting caret and selection, so Studio's script editor can own undo history | `mono.build/PreparePatchedImgui.cmake` into `.cache/vendor/imgui/objects/<key>`, client tier. `just patched-imgui-check` (`scripts/tests/patched_imgui_test.py`) tests the cache publication |
 | `luau-lsp/dotted-enum-types.patch` | luau-lsp | Registers dotted type prefixes so `local face: Enum.NormalId` resolves in the editor, matching `mono.tools/scriptcheck` | `just luau-lsp` via `scripts/vendor-tree.sh luau-lsp` |
+| `luau-lsp/definitions-string-require.patch` | luau-lsp | Keeps string `require` typed when the definitions file declares `require`, matching `mono.tools/scriptcheck` | same |
 | `luau-lsp/call-hierarchy-function-name-copy.patch` | luau-lsp | Copies a named `FunctionName` instead of moving a temporary, so GCC 13 builds with upstream `-Wall -Werror` | same |
 | `luau-lsp/codegen-null-logger-guards.patch` | luau-lsp (its bundled Luau) | Guards Luau CodeGen lowering output on a non-null logger, silencing GCC 13 `-Wnonnull` without disabling warnings | same |
 
@@ -169,6 +172,7 @@ default (regular) instance.
 | [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) | SIL OFL 1.1 | the script editor's monospace face | as above |
 | [Roboto](https://github.com/googlefonts/roboto-classic) | SIL OFL 1.1 | the display face | as above |
 | [Noto Sans](https://github.com/notofonts/latin-greek-cyrillic) | SIL OFL 1.1 | fallback coverage, loaded as a separate face | as above |
+| [Noto Sans Symbols and Symbols 2](https://github.com/notofonts/symbols) | SIL OFL 1.1 | symbols and dingbats in game text | as above |
 
 ---
 

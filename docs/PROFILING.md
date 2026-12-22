@@ -1,0 +1,133 @@
+# Profiling
+
+How to measure the engine and report what was measured. Read it before adding
+instrumentation, making a performance claim or building a cache.
+
+## Builds and profilers
+
+First-party code builds at `-O0` by default, and the `release` preset is the
+one place that changes. This is deliberate: a profile should measure what the
+engine does rather than what the optimiser rescued. An algorithm that is only
+fast at `-O2` is a slow algorithm with a fast compiler.
+
+Two profilers, and they are not the same thing:
+
+- **Tracy** - the real one. `ENGINE_PROFILE(...)`, a second process, every
+  thread, full history. On-demand, so it costs nothing until something attaches.
+- **The F5 overlay** - the in-game frame graph, from the same macros. It has to
+  work with nothing attached, on a machine that is not yours.
+
+## Flame graphs
+
+- Put `ENGINE_PROFILE` or `ENGINE_PROFILE_CAT` around a meaningful unit of
+  work. One scope feeds Tracy, the in-game `FrameGraph` and `HeapProfile`, so
+  do not create a second set of timing-only instrumentation beside it.
+  `ENGINE_HEAP_SCOPE` is only for work that allocates but is not worth timing.
+- Bound the whole frame, including waits. A blocking display, device or worker
+  wait is `Idle`, not missing time. Keep unmarked time and dropped spans visible:
+  a partial flame graph must not look complete.
+- Read a flame graph as a time-ordered hierarchy, not as a ranked bar chart.
+  Use the retained history, an event-scheduler rule or a written snapshot for
+  intermittent spikes. An interval average is useful for steady cost and can
+  hide the single bad frame.
+- Separate inclusive duration, self time and idle time. Category totals use
+  self time, while the actionable share of a frame is busy time. Adding nested
+  inclusive spans double-counts work.
+- Profile the build whose performance is being claimed. `dev` is `-O0`; use
+  `release` for shipped-cost conclusions and name the preset, backend, scene
+  count and relevant runtime settings beside every reported number.
+
+## Systems and counts
+
+- File a scope under the system it belongs to: `Interface`, `Particles`,
+  `Animation`, `Bones`, `Cloth`, `Audio`, `Weather`, `Terrain`, `Images`,
+  `Portals`, or one of the broader categories. A scheduler system is `ECS` until
+  `Scheduler::SetCategory` names another.
+- `FrameGraph::Count` adds how much a system handled in the frame: elements,
+  joints, live particles. Pass a number the code already has. It shows beside the
+  system's time, so a slow system can be told from a busy one.
+- Studio's frame graph has a switch per category. Click one to hide it, or shift
+  click to show it alone. Hidden self time leaves the tree, its ancestors, the
+  frame total and the shares. Worker time never was part of the frame total, so
+  hiding it only removes its spans.
+
+## What the profiler costs
+
+- Recording a span is two clock readings and an append. Self time, category
+  totals, history, rules and folding are worked out after the frame. Studio and
+  the client call `FrameGraph::SetBackgroundAnalysis`, which moves that to its own
+  thread. Studio averages its window and lays its panel out there too.
+- With background analysis on, a reading is one or two frames old. Call
+  `FrameGraph::Flush` to wait for the last one. A frame that ends while
+  `MAXIMUM_PENDING_FRAMES` wait is skipped and counted, never waited for.
+- Tests, the server and `--benchmark-report` runs analyse inline.
+
+## Two builds, and what the workers did
+
+- `just ab-bench` runs two commands in interleaved pairs and reports the paired
+  change. Read instructions and cycles first on a busy machine: wall time moves
+  with the load, they hardly do.
+- `--flag engine.jobs.occupancy=true` on any program logs a table when its pool
+  stops, one line for each `Jobs` call site. `longest` near `wall` with few
+  `used` threads is a bad split. A `stall` close to `join` is a worker the system
+  had taken off its processor, which no split fixes. Time in no pooled dispatch
+  is the serial share. `engine/parallel/Occupancy.hpp` has the same in code.
+
+## Asynchronous work
+
+- Tracy records every thread directly. `FrameGraph` owns one thread and drops
+  live scopes opened elsewhere, unless the worker holds a
+  `FrameGraph::TraceRecording`. It records into a `Trace` kept with the work, and
+  the owner calls `FrameGraph::Splice` after the join. World ticks do this, so
+  their systems appear by name. A single duration still goes through
+  `FrameGraph::Report`, `ReportNamed` or `ReportedScope`. Do not put a lock in the
+  per-scope path to make worker spans appear live.
+- A reported span is producer work, not elapsed time on the frame-owning thread.
+  It may overlap other reported work and must not be subtracted from its measured
+  parent's self time. Preserve the producer's hierarchy and mark the result as
+  reported so the flame graph cannot imply serial execution.
+- GPU timings come from nonblocking device timestamp queries. Collect only
+  completed query slots, accept that results arrive frames late and out of
+  order, and report every submitted measurement exactly once. Use the `Gpu`
+  category and a `gpu ` name prefix; never fold device time into CPU `Render`
+  time or place a late result at a fabricated wall-clock position.
+- "Async eligible" is not proof of physical overlap. Report dependency waves,
+  queue transfers and the command buffers actually submitted separately. The
+  SDL backend currently uses one unified queue, so its split command buffers are
+  structural boundaries for a future multi-queue backend, not evidence that the
+  GPU ran them concurrently.
+
+## Allocation and byte counters
+
+- If a path allocates, uploads, downloads or transfers memory, report byte and
+  operation counts at the boundary that performs the work. Do not infer bytes
+  from entity counts or treat a non-zero boolean as an allocation profile.
+- CPU allocation attribution comes from the heap tag opened by every
+  `ENGINE_PROFILE` scope. Add `ENGINE_HEAP_SCOPE` only where an allocation-only
+  boundary would otherwise be untagged. Use bounded subsystem names, not names
+  generated per entity, asset or script chunk.
+- Report live bytes, live blocks, peak bytes, total allocated bytes and profiler
+  overhead as different figures. Live bytes describe residency; a large total
+  with flat live bytes describes churn. A leak is a sustained live-byte slope
+  with a credible fit, not one scene-load step or a high allocation total.
+- CPU heap sampling belongs on its one-second sampler, not in every frame.
+  `--heap-report` writes the tagged tree and growth rates, and `just heap-soak`
+  is the automatic slope-and-fit check. Heap hooks are compiled out of the
+  shipped `release` build, so use a profiling-enabled preset or the diagnostic
+  `-dev` archive and say when the hooks were unavailable.
+- GPU memory counters are logical payload, not driver heap commitments. Route
+  buffer, transfer-buffer and texture creation and release through the tracked
+  wrappers, including mip levels and sample counts. Report live and peak bytes
+  beside cumulative allocated and released bytes and resource creation counts,
+  because a flat live heap can still be rebuilding a target every frame.
+- Use `Metrics::Count` for a per-frame byte or operation total, and a gauge for
+  a current level. Counters are drained rates; gauges are not. Read metrics to
+  report them, never to steer engine behaviour.
+
+## Caches
+
+- An individual cache recomputes one thing when its inputs change. The Studio
+  interface is rebuilt when its state changes, not every frame.
+- A cascaded cache is a chain of layers. A change in one layer rebuilds it and
+  every layer composed from it, and no other. The checks for one are in
+  [`CODE_QUALITY.md`](CODE_QUALITY.md).

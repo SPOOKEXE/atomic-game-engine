@@ -160,12 +160,14 @@ TEST_CASE("every resumed wait and handler that fails is logged once, named", "[s
 				   "local function deferred()\n\terror('boom deferred')\nend\n"
 				   "local function handler()\n\terror('boom in handler')\nend\n"
 				   "task.spawn(function() workspace:WaitForChild('Wake', 5); afterChild() end)\n"
+				   "task.spawn(function() error('boom at once') end)\n"
 				   "task.defer(deferred)\n"
 				   "workspace.ChildAdded:Connect(handler)\n"
 				 : "function afterChild() {\n\tthrow new Error('boom after child');\n}\n"
 				   "function deferred() {\n\tthrow new Error('boom deferred');\n}\n"
 				   "function handler() {\n\tthrow new Error('boom in handler');\n}\n"
 				   "task.spawn(async () => { await workspace.WaitForChild('Wake', 5); afterChild(); });\n"
+				   "task.spawn(() => { throw new Error('boom at once'); });\n"
 				   "task.defer(async () => deferred());\n"
 				   "workspace.ChildAdded.Connect(() => handler());\n"
 		);
@@ -200,6 +202,9 @@ TEST_CASE("every resumed wait and handler that fails is logged once, named", "[s
 			REQUIRE_FALSE(line.empty());
 			CHECK(line.find(function) != std::string::npos);
 		}
+		// The spawn that failed at once did not stop the script that spawned it.
+		REQUIRE_FALSE(log.Find({"script 'Waits'", "boom at once"}).empty());
+		CHECK_FALSE(store.Has<script::Disabled>(waits));
 		// The host's own heartbeat line does not repeat a failure already named.
 		CHECK(runtime->LastErrorLogged() == !runtime->LastError().empty());
 	}

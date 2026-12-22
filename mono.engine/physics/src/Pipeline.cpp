@@ -1,11 +1,20 @@
+#include "Assemblies.hpp"
+#include "BodyTargets.hpp"
+#include "BreakReports.hpp"
+#include "Islands.hpp"
 #include "JointsInternal.hpp"
 #include "ObservationInternal.hpp"
+#include "PairFilterInternal.hpp"
 #include "PipelineInternals.hpp"
 #include "RootScope.hpp"
+#include "StaticColliders.hpp"
+#include "VehiclesInternal.hpp"
 #include "WorkBudgetInternal.hpp"
+#include "WorldOriginShift.hpp"
 #include "WorldResource.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Scheduler.hpp>
@@ -16,20 +25,22 @@
 #include <engine/physics/Clock.hpp>
 #include <engine/physics/Continuous.hpp>
 #include <engine/physics/Integrate.hpp>
-#include <engine/physics/Joints.hpp>
 #include <engine/physics/NarrowPhase.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Pipeline.hpp>
+#include <engine/physics/Ragdolls.hpp>
 #include <engine/physics/Solver.hpp>
-#include <engine/physics/Welds.hpp>
+#include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <stdexcept>
+#include <vector>
 
 namespace engine::physics {
 
@@ -161,7 +172,8 @@ namespace engine::physics {
 			if (worlds == nullptr) return;
 			for (auto &[id, state] : worlds->Roots) {
 				if (state.Failed) continue;
-				const PhysicsScope scope = RootScope(ecs::Entity(id), state);
+				PhysicsScope scope = RootScope(ecs::Entity(id), state);
+				scope.Changed = &worlds->Changed;
 				try {
 					half(scope);
 				} catch (const std::runtime_error &error) {
@@ -174,22 +186,65 @@ namespace engine::physics {
 
 		// The integration half of one step, up to the index rebuild.
 		void StepIntegration(ecs::Store &store, const PhysicsScope &scope) {
+			AimKinematics(store, scope);
 			ApplyPersistentLoads(store, scope);
+			BeginAssemblies(store, scope);
+			DriveVehicles(store, scope);
+			RefreshJointedPairs(store, scope);
+			RouseIslands(store, scope);
 			IntegrateMotion(store, scope);
-			SolveRigidJoints(store, scope);
+			MoveAssemblies(store, scope);
+
+			// **After the positions have been stepped, so there is a motion to
+			// sweep; before the index is rebuilt**, so the index the sync
+			// produces describes where the bodies actually ended up rather than
+			// where the integrator would have put them. See `Continuous.hpp`.
 			SweepFastBodies(store, scope);
+			HoldAssemblies(store, scope);
 			SyncBroadphase(store, scope);
 		}
 
-		// The contact half of one step, from the pair list to the joints.
+		// The contact half of one step, from the pair list to the published poses.
 		void StepContacts(ecs::Store &store, const PhysicsScope &scope) {
 			BroadPhase(store, scope);
 			NarrowPhase(store, scope);
 			Solve(store, scope);
 			Publish(store, scope);
-			SolveConstraintJoints(store, scope);
-			SolveRigidJoints(store, scope);
+			ApplyJointBreaks(store, scope);
+			ReportBreaks(store, scope);
+			ReportWheels(store, scope);
 		}
+	}
+
+	bool StepOnly(ecs::Store &store, std::span<const ecs::Entity> bodies) {
+		if (bodies.empty() || PreparedWorld(store) == nullptr || PhysicsClockOf(store) == nullptr ||
+			IsPhysicsPaused(store))
+			return false;
+		const PhysicsWorkBudget *found = PhysicsWorkBudgetOf(store);
+		if (found == nullptr || found->InProgress || found->Blocked) return false;
+		std::vector<uint64_t> only;
+		only.reserve(bodies.size());
+		for (const ecs::Entity body : bodies)
+			only.push_back(body.Id);
+		std::sort(only.begin(), only.end());
+		only.erase(std::unique(only.begin(), only.end()), only.end());
+		store.ResourceMutable<PhysicsWorkBudget>()->Only = std::move(only);
+		bool stepped = false;
+		try {
+			BeginPhysicsWorkTick(store);
+			BeginPhysicsTick(store);
+			while (BeginPhysicsStep(store)) {
+				StepIntegration(store, PrimaryScope(store));
+				StepContacts(store, PrimaryScope(store));
+				stepped = true;
+			}
+			FinishPhysicsWorkTick(store);
+		} catch (const std::runtime_error &error) {
+			ENGINE_ERROR("physics: stepping {} owned bodies stopped: {}", bodies.size(), error.what());
+			stepped = false;
+		}
+		store.ResourceMutable<PhysicsWorkBudget>()->Only.clear();
+		return stepped;
 	}
 
 	// What each component is for, shown on hover in Studio and written into
@@ -204,6 +259,11 @@ namespace engine::physics {
 		 "Per-world joint solver state: the world frame each joint with no `Attachment1` is pinned to, "
 		 "captured on the first step it is seen. Only these anchors outlive a step.",
 		 true},
+		{"physics.BreakReports",
+		 "Per-world: this tick's parts that were pushed past their `BreakLimits`, and the force and time "
+		 "each "
+		 "stressed part has behind it.",
+		 true},
 		{"physics.PhysicsWorkBudget",
 		 "Per-world deterministic scheduled physics work limits, shared tick accounting and sticky overload "
 		 "status.",
@@ -217,8 +277,8 @@ namespace engine::physics {
 		 "arrays that one physics step builds and walks.",
 		 true},
 		{"physics.observation-log",
-		 "Per-world bounded log of completed physics-step summaries at the post-integration, pre-solve, and "
-		 "completed-solver boundaries.",
+		 "Per-world bounded log of what each physics stage did, one record per stage, root and step. Empty "
+		 "until a host turns the physics hook family on.",
 		 true},
 	};
 
@@ -241,9 +301,13 @@ namespace engine::physics {
 		);
 
 		RegisterJointComponents();
+		RegisterBreakReportState();
 		RegisterPhysicsRootWorlds();
 		RegisterPhysicsObservations();
 		RegisterPhysicsWorkBudget();
+		RegisterPairFilterComponents();
+		RegisterReportedPoses();
+		RegisterPhysicsOriginShift();
 
 		ecs::Components::Register<PhysicsClock>(
 			PHYSICS_CLOCK_COMPONENT, WritePhysicsClocks, ReadPhysicsClocks
@@ -263,16 +327,43 @@ namespace engine::physics {
 		store.SetResource(PhysicsClock{});
 		PreparePhysicsObservations(store);
 		(void)PreparedJointStateMutable(store);
+		store.SetResource(BreakReportState{});
 
 		// Declared when the world is built, per `Store::Observe`: observing
 		// later moves every row already carrying the component into an
 		// archetype that has somewhere to put the bits.
 		//
-		// Without these two, `Store::Changed` is always false and
+		// Without the first two, `Store::Changed` is always false and
 		// `SyncBroadphase` would decide the static geometry never moved - an
 		// index describing where the world used to be, and no diagnostic.
+		// `ApplyPersistentLoads` reads the third, for a force put on a sleeper, and
+		// `LiveWelds` the last two.
 		store.Observe<scene::Transform>();
 		store.Observe<scene::Collider>();
+		store.Observe<scene::RigidBody>();
+		store.Observe<scene::JointInstance>();
+		store.Observe<scene::WeldConstraint>();
+	}
+
+	void SyncMeshCollision(ecs::Store &store) {
+		// Big static mesh colliders collide through cells cut here.
+		const bool split = scene::SyncSplitCollision(store);
+		const std::vector<uint64_t> deferred = ReserveEditableMeshWork(store);
+		// A bake moves the shape table, and static colliders hold pointers
+		// into it, so the static index re-resolves them. Dynamic shapes are
+		// resolved again every tick.
+		const size_t baked = scene::RefreshEditableMeshCollision(store, deferred) +
+							 scene::RefreshCompoundShapes(store, deferred);
+		if (baked != 0 || split) MarkCollisionShapesChanged(store);
+	}
+
+	void MarkCollisionShapesChanged(ecs::Store &store) {
+		if (PhysicsWorld *world = PreparedWorldMutable(store)) world->MarkStaticDirty();
+		// Each kept root has a static index of its own over the same table.
+		if (!ecs::Components::Find(core::Name{PHYSICS_ROOT_WORLDS_COMPONENT}).IsValid()) return;
+		if (PhysicsRootWorlds *roots = store.ResourceMutable<PhysicsRootWorlds>())
+			for (auto &[id, state] : roots->Roots)
+				state.World.MarkStaticDirty();
 	}
 
 	void RegisterPhysicsSystems(ecs::Scheduler &scheduler) {
@@ -290,6 +381,11 @@ namespace engine::physics {
 		scheduler.Add("scene.world-membership.late", ecs::Phase::Replication, [](ecs::Store &store) {
 			(void)scene::SyncWorldMembership(store);
 		});
+
+		// Late in the tick, so one record covers the queries every system and
+		// script of the tick asked.
+		scheduler.Add("physics.query-record", ecs::Phase::Replication, RecordPhysicsQueries);
+		scheduler.SetCategory("physics.query-record", core::ProfileCategory::Physics);
 
 		// **A mesh a script built this tick has no collision shape until
 		// something bakes one**, and this is where that happens for every host
@@ -312,18 +408,12 @@ namespace engine::physics {
 			ChargePhysicsWork(store, PhysicsWorkStage::EditableMesh, 0);
 			if (IsPhysicsPaused(store)) return;
 			BeginPhysicsWorkTick(store);
-			// Big static mesh colliders collide through cells cut here.
-			const bool split = scene::SyncSplitCollision(store);
-			const std::vector<uint64_t> deferred = ReserveEditableMeshWork(store);
-			// A bake moves the shape table, and static colliders hold pointers
-			// into it, so the static index re-resolves them. Dynamic shapes are
-			// resolved again every tick.
-			if (scene::RefreshEditableMeshCollision(store, deferred) != 0 || split)
-				if (PhysicsWorld *world = PreparedWorldMutable(store)) world->MarkStaticDirty();
+			SyncMeshCollision(store);
 		});
+		scheduler.SetCategory("physics.editable-mesh", core::ProfileCategory::Physics);
 
 		// One system per phase rather than one per step. `SyncBroadphase`
-		// reading what integration and rigid assembly projection wrote is a tight dependency, so
+		// reading what integration and the rigid assemblies wrote is a tight dependency, so
 		// this pipeline remains one indivisible scheduled operation. Each step opens its own
 		// profiler span, so the overlay still separates them.
 		scheduler.Add("physics.simulation", ecs::Phase::Simulation, [](ecs::Store &store) {
@@ -346,19 +436,7 @@ namespace engine::physics {
 				}
 			}
 
-			ApplyPersistentLoads(store);
-			IntegrateMotion(store);
-			RecordPostIntegration(store);
-			SolveRigidJoints(store);
-
-			// **Between the two, and the order is the whole of why it works.**
-			// After the positions have been stepped, so there is a motion to
-			// sweep; before the index is rebuilt, so the index the sync produces
-			// describes where the bodies actually ended up rather than where the
-			// integrator would have put them. See `Continuous.hpp`.
-			SweepFastBodies(store);
-
-			SyncBroadphase(store);
+			StepIntegration(store, PrimaryScope(store));
 
 			// **Each ViewportFrame root steps after Workspace, on its own
 			// state.** Nothing a root's stages touch belongs to another root,
@@ -367,8 +445,10 @@ namespace engine::physics {
 			PhysicsRootWorlds *roots = SyncPhysicsRoots(store);
 			if (roots == nullptr) return;
 			BeginRootTicks(store, *roots);
+			TakeRootStatics(store, *roots);
 			EachRoot(roots, [&](const PhysicsScope &scope) { StepIntegration(store, scope); });
 		});
+		scheduler.SetCategory("physics.simulation", core::ProfileCategory::Physics);
 
 		// The four `PostSimulation` steps are one system for the same reason,
 		// and here it is not a preference at all: the narrow phase reads the
@@ -398,17 +478,9 @@ namespace engine::physics {
 				return;
 			}
 
-			BroadPhase(store);
-			NarrowPhase(store);
-			RecordPreSolve(store);
-			Solve(store);
-			RecordCompletedSolver(store);
-			Publish(store);
-			SolveConstraintJoints(store);
-			SolveRigidJoints(store);
+			StepContacts(store, PrimaryScope(store));
 
-			// The roots `physics.simulation` opened this tick; their
-			// observations are not recorded, which stay Workspace's.
+			// The roots `physics.simulation` opened this tick.
 			PhysicsRootWorlds *roots =
 				PreparedWorld(store) != nullptr && store.HasResource<PhysicsRootWorlds>()
 					? store.ResourceMutable<PhysicsRootWorlds>()
@@ -417,20 +489,9 @@ namespace engine::physics {
 			EachRoot(roots, [&](const PhysicsScope &scope) { StepContacts(store, scope); });
 
 			while (BeginPhysicsStep(store)) {
-				ApplyPersistentLoads(store);
-				IntegrateMotion(store);
-				RecordPostIntegration(store);
-				SolveRigidJoints(store);
-				SweepFastBodies(store);
-				SyncBroadphase(store);
-				BroadPhase(store);
-				NarrowPhase(store);
-				RecordPreSolve(store);
-				Solve(store);
-				RecordCompletedSolver(store);
-				Publish(store);
-				SolveConstraintJoints(store);
-				SolveRigidJoints(store);
+				StepIntegration(store, PrimaryScope(store));
+				StepContacts(store, PrimaryScope(store));
+				if (roots != nullptr) TakeRootStatics(store, *roots);
 				EachRoot(roots, [&](const PhysicsScope &scope) {
 					StepIntegration(store, scope);
 					StepContacts(store, scope);
@@ -439,5 +500,16 @@ namespace engine::physics {
 			FinishRootTicks(roots);
 			FinishPhysicsWorkTick(store);
 		});
+		scheduler.SetCategory("physics.contacts", core::ProfileCategory::Physics);
+
+		// Pieces come off once every step of the tick has been solved, and before
+		// `Phase::Replication` sends the tick.
+		scheduler.Add(
+			"physics.destruction",
+			ecs::Phase::PostSimulation,
+			ApplyDestruction,
+			ecs::SystemOrder{{}, {"physics.contacts"}}
+		);
+		scheduler.SetCategory("physics.destruction", core::ProfileCategory::Physics);
 	}
 }

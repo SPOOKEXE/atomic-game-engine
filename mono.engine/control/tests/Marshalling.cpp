@@ -240,6 +240,40 @@ namespace marshalling_test {
 
 using namespace marshalling_test;
 
+TEST_CASE("instance_get reads many instances, and only what is asked for", "[control][marshalling]") {
+	Fixture fixture;
+	fixture.Write("Whole", -7);
+	const uint64_t id = fixture.Instance.Id;
+	const auto get = [&](json arguments, bool &failed) {
+		arguments["world"] = "probes";
+		return Called(fixture.Panel, "instance_get", arguments, failed);
+	};
+	bool failed = false;
+
+	const json one = get(json{{"id", id}, {"properties", {"Whole", "Missing"}}}, failed);
+	REQUIRE_FALSE(failed);
+	CHECK(one["properties"] == json{{"Whole", -7}});
+
+	const json many = get(json{{"ids", {id, 987654321, id}}, {"properties", {"Whole"}}}, failed);
+	REQUIRE_FALSE(failed);
+	CHECK(many["instances"] == json::array({one, nullptr, one}));
+	CHECK(get(json{{"ids", {id}}}, failed)["instances"][0]["properties"] == fixture.Read());
+
+	for (const json &refused :
+		 {json::object(),
+		  json{{"ids", json::array()}},
+		  json{{"ids", {id, -1}}},
+		  json{{"ids", id}},
+		  json{{"ids", {id}}, {"id", id}},
+		  json{{"id", id}, {"properties", "Whole"}},
+		  json{{"id", id}, {"properties", {1}}},
+		  json{{"ids", std::vector<uint64_t>(257, id)}}}) {
+		INFO(refused.dump());
+		get(refused, failed);
+		CHECK(failed);
+	}
+}
+
 TEST_CASE("every scalar survives the round trip", "[control][marshalling]") {
 	Fixture fixture;
 

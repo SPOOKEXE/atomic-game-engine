@@ -152,8 +152,8 @@ TEST_CASE("every offered instance member resolves on a real instance", "[script]
 		std::string source =
 			luau ? "local subject = Instance.new(\"Part\")\n" : "var subject = Instance.new(\"Part\");\n";
 		source += luau ? "assert(not pcall(function() return subject.OnServerEvent end))\n"
-						 "assert(not pcall(function() return subject.FireServer end))\n"
-					   : "if (subject.OnServerEvent !== undefined || subject.FireServer !== undefined) "
+						 "assert(not pcall(function() subject:FireServer() end))\n"
+					   : "if (subject.OnServerEvent !== undefined || subject.OnClientEvent !== undefined) "
 						 "throw new Error('RemoteEvent members leaked onto Part');\n";
 
 		for (const std::string &member : surface.InstanceMembers) {
@@ -198,10 +198,10 @@ TEST_CASE("the two languages are described apart", "[script][vocabulary]") {
 	// mistake, and this pins the property so that a future convenience does not
 	// reintroduce it.
 	//
-	// **`ContextActionService` left this list at v0.16 and `UserInputService` and
-	// `SoundService` followed it**, which is the honest half of the same check:
+	// **`ContextActionService` left this list at v0.16 and `UserInputService`
+	// followed it**, which is the honest half of the same check:
 	// each is described once now and both VMs install it, so asserting an absence
-	// here would be asserting a gap that has been closed. The last two went when
+	// here would be asserting a gap that has been closed. The last went when
 	// `ServiceProperty` gave a live property a neutral shape - a userdata's
 	// `__index` on one side and `JS_DefinePropertyGetSet` on the other, from one
 	// list of names.

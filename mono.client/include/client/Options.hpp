@@ -63,13 +63,21 @@ namespace client {
 		// where it starts and not where it stays.
 		int Height = 720;
 
+		// A `DevicePreset::Id` to play as, or empty for this machine. It sets the
+		// window size, the safe area and the input kinds scripts are told of.
+		std::string Device;
+
+		// Hold that device sideways.
+		bool DeviceLandscape = false;
+
 		// Viewer accessibility scales applied once at the ScreenGui collector.
 		// They are local presentation policy and never change authored GUI rows.
 		float InterfaceScale = 1.0f;
 		float TextScale = 1.0f; // Viewer text accessibility scale.
 
-		// The viewer's requested localization tag. It affects only presentation.
-		std::string Locale = "en";
+		// The locale the interface is shown in, as a canonical tag, or empty to
+		// follow the operating system.
+		std::string Locale;
 
 		// How many cubes the demo scene builds, per world.
 		uint32_t Entities = 2048;
@@ -114,11 +122,10 @@ namespace client {
 		// Levels of surface-seen-in-surface to resolve, or 0 to let the world
 		// and the renderer decide.
 		//
-		// **An override and not a setting, which is what changed at v0.15.** The
-		// depth is the world's - `workspace.SurfaceBounces` - and where a world
-		// says nothing the renderer measures the frame it just drew and follows
-		// it. Both are better answers than a session-wide constant, because how
-		// deep a chain of mirrors goes is a fact about the scene.
+		// **An override and not a setting.** The depth is the world's -
+		// `workspace.SurfaceBounces` - and where a world says nothing the
+		// renderer uses its own, because how deep a chain of mirrors goes is a
+		// fact about the scene.
 		//
 		// What this is still for is measuring: pinning the number is how two
 		// depths are compared on one scene, and the run that did that is what
@@ -347,7 +354,8 @@ namespace client {
 		// How many times to dial the same server again after a live session is
 		// lost. Each attempt starts from a fully released session, a second
 		// apart. Zero leaves the client disconnected. A refused admission is
-		// never retried.
+		// never retried. When the server given up on was reached by a teleport or
+		// a portal, the client then joins the server it first connected to.
 		int ReconnectAttempts = 5;
 
 		// The process this client must not outlive, or zero. Set by a program

@@ -13,8 +13,7 @@
 // a live id stack to mean anything - `NameColumnWidth` and
 // `ActionsColumnWidth` measure text in the current font, `ForceHeaderState` and
 // `TabLabel` are about imgui's own state, and `DrawBrowseDialogs` exists for
-// where on the id stack a popup is opened. Six answers had drifted across that
-// line by v0.19 and moved back; `launcher/AGENTS.md` records which.
+// where on the id stack a popup is opened. `launcher/AGENTS.md` has the rule.
 
 #include <engine/ui/Fields.hpp>
 #include <engine/ui/Icons.hpp>

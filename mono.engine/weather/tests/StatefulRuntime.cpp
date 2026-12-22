@@ -153,7 +153,7 @@ TEST_CASE(
 	const auto &checkpointDescriptor =
 		ecs::Components::Describe(ecs::Components::Assigned<weather::StatefulWeatherCheckpoint>());
 	core::ByteWriter saved;
-	saved.WriteUInt32(2);
+	saved.WriteUInt32(3);
 	checkpointDescriptor.Write(saved, &checkpoint, 1);
 	saved.WriteUInt32(seed);
 	saved.WriteUInt32(layerKey);
@@ -195,7 +195,7 @@ TEST_CASE("stateful envelopes still refuse malformed nonempty physical checkpoin
 	CHECK(destination.Tick == 99);
 	CHECK(destination.Bytes.empty());
 	core::ByteWriter stateBytes;
-	stateBytes.WriteUInt32(2);
+	stateBytes.WriteUInt32(3);
 	descriptor.Write(stateBytes, &checkpoint, 1);
 	weather::StatefulWeatherState state;
 	state.AcceptedRevision = 99;
@@ -798,4 +798,112 @@ TEST_CASE("refused initial physics survives save and recovers after a valid edit
 	CHECK_FALSE(retired.Has<weather::StatefulWeatherState>(other));
 	CHECK(retired.Get<scene::WeatherClock>(other)->Epoch == oldClock.Epoch + 1);
 	CHECK(retired.Get<scene::WeatherClock>(other)->AnchorTick == oldClock.Tick);
+}
+
+TEST_CASE("storm controls drive the solver and its hail reaches every query", "[weather][stateful][storm]") {
+	Register();
+	ecs::Store store("storm");
+	const auto provider = store.Create("weather");
+	auto controls = Controls();
+	controls.CellSizeMetres = 500;
+	controls.ThicknessMetres = 6000;
+	controls.ExtentMetres = {4000, 6000, 4000};
+	controls.TickRate = 2;
+	controls.Coverage = 0;
+	// Storm parameters without a strength change nothing, so they neither run nor restart anything.
+	controls.CellSpacingMetres = 3000;
+	controls.FrontWidthMetres = 900;
+	auto plain = weather::MakeSimulationDefinition(controls);
+	REQUIRE(plain);
+	CHECK(plain->Storm == weather::StormDefinition{});
+
+	controls.SoundingLevels = 4;
+	controls.HailIntensity = 1;
+	controls.WindMetresPerSecond = {3, 0, 0};
+	store.Set(provider, controls);
+	Tick(store, 0.5f);
+	const auto *state = store.Get<weather::StatefulWeatherState>(provider);
+	REQUIRE(state);
+	REQUIRE(state->LastStatus == weather::SimulationStatus::Success);
+	const auto &simulation = state->Simulation;
+	// The atmosphere starts on the sounding, not on the uniform control values.
+	const auto level = scene::SampleSounding(scene::SoundingOf(controls), 250);
+	CHECK(simulation.Cells[0].TemperatureCelsius == Catch::Approx(level.TemperatureCelsius).margin(0.1));
+	CHECK(
+		simulation.Cells[0].VelocityMetresPerSecond[0] ==
+		Catch::Approx(level.WindMetresPerSecond.X).margin(0.1)
+	);
+	const auto high = scene::SampleSounding(scene::SoundingOf(controls), 5750);
+	CHECK(simulation.Cells[8 * 11].TemperatureCelsius == Catch::Approx(high.TemperatureCelsius).margin(0.1));
+	CHECK(simulation.ForcingHistory.back().WindRelaxationPerSecond < 0.01f);
+
+	// Hail in the sampled air sets the rate, the diameter and the growth; an empty cell has none.
+	const float diameter = 0.02f;
+	const float stones = 0.00025f / (917 * 3.14159265f / 6 * diameter * diameter * diameter);
+	auto *edited = store.GetMutable<weather::StatefulWeatherState>(provider);
+	edited->Simulation.HailKilogramsPerCubicMetre[4 + 8 * 12 * 4] = 0.00025f;
+	edited->Simulation.HailStonesPerCubicMetre[4 + 8 * 12 * 4] = stones;
+	edited->Simulation.Budget.InitialWaterKilograms = weather::SimulationWaterKilograms(edited->Simulation);
+	REQUIRE(weather::PublishStatefulCheckpoint(store, provider));
+	const auto sampled = weather::QueryStatefulWeather(store, provider, {10, 10, 10});
+	REQUIRE(sampled);
+	CHECK(sampled->Precipitation.HailDiameterMetres == Catch::Approx(diameter));
+	CHECK(
+		sampled->Precipitation.HailMillimetresPerHour ==
+		Catch::Approx(0.00025f * weather::HailFallSpeed(diameter) * 3600)
+	);
+	CHECK(sampled->HailGrowth == Catch::Approx(0.5f));
+	CHECK(sampled->Precipitation.LiquidMillimetresPerHour == 0);
+	const auto clear = weather::QueryStatefulWeather(store, provider, {-600, 10, 10});
+	REQUIRE(clear);
+	CHECK(clear->Precipitation.HailMillimetresPerHour == 0);
+	CHECK(clear->HailGrowth == 0);
+
+	ecs::Store replica("storm.replica");
+	const auto local = replica.Create("weather");
+	replica.Set(local, controls);
+	replica.Set(local, *store.Get<weather::StatefulWeatherCheckpoint>(provider));
+	replica.SetAdoptOnly(true);
+	for (const core::Vector3 position :
+		 {core::Vector3{10, 10, 10}, {10, 600, 10}, {-600, 10, 10}, {0, 7000, 0}}) {
+		const auto host = weather::QueryStatefulWeather(store, provider, position);
+		const auto client = weather::QueryStatefulWeather(replica, local, position);
+		REQUIRE(host);
+		REQUIRE(client);
+		CHECK(client->Air.TemperatureCelsius == host->Air.TemperatureCelsius);
+		CHECK(client->Precipitation.HailMillimetresPerHour == host->Precipitation.HailMillimetresPerHour);
+		CHECK(client->Precipitation.HailDiameterMetres == host->Precipitation.HailDiameterMetres);
+		CHECK(client->HailGrowth == host->HailGrowth);
+	}
+	// Above the simulated layer the sounding carries on from the top cell.
+	const auto above = weather::QueryStatefulWeather(store, provider, {0, 7000, 0});
+	REQUIRE(above);
+	CHECK(
+		above->Air.TemperatureCelsius ==
+		Catch::Approx(scene::SampleSounding(scene::SoundingOf(controls), 7000).TemperatureCelsius).margin(0.2)
+	);
+
+	// Every active storm input is physics: editing one starts a new epoch. Wind and idle ones do not.
+	const auto restarts = [&](auto edit) {
+		const uint64_t epoch = store.Get<scene::WeatherClock>(provider)->Epoch;
+		edit(controls);
+		++controls.DefinitionRevision;
+		store.Set(provider, controls);
+		Tick(store, 0);
+		REQUIRE(
+			store.Get<weather::StatefulWeatherState>(provider)->LastStatus ==
+			weather::SimulationStatus::Success
+		);
+		return store.Get<scene::WeatherClock>(provider)->Epoch != epoch;
+	};
+	CHECK_FALSE(restarts([](auto &weather) { weather.WindMetresPerSecond.X = 5; }));
+	CHECK_FALSE(restarts([](auto &weather) { weather.CellSpacingMetres = 4000; }));
+	CHECK_FALSE(restarts([](auto &weather) { weather.ColdPoolCelsius = 4; }));
+	CHECK(restarts([](auto &weather) { weather.Levels[1].WindMetresPerSecond.Z += 1; }));
+	CHECK(restarts([](auto &weather) { weather.RainEvaporation = 0.5f; }));
+	CHECK(restarts([](auto &weather) { weather.HailIntensity = 0.5f; }));
+	CHECK(restarts([](auto &weather) { weather.CellStrength = 1; }));
+	CHECK(restarts([](auto &weather) { weather.CellSpacingMetres = 2000; }));
+	CHECK(restarts([](auto &weather) { weather.FrontDropCelsius = 5; }));
+	CHECK(restarts([](auto &weather) { weather.FrontOffsetMetres = 100; }));
 }

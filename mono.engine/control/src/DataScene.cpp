@@ -177,8 +177,9 @@ namespace engine::control {
 					  source.Frame.QuaternionW}}
 				};
 				return true;
+			default:
+				return false;
 			}
-			return false;
 		}
 
 		bool JsonValue(const script::ScriptValue &source, json &destination, size_t depth, size_t &bytes) {

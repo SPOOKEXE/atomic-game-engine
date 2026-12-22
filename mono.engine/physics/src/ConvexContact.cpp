@@ -1,3 +1,4 @@
+#include "CompoundContact.hpp"
 #include "ContactPairs.hpp"
 #include "ConvexQuery.hpp"
 #include "FaceManifold.hpp"
@@ -236,6 +237,12 @@ namespace engine::physics {
 	}
 
 	ContactSolution ConvexContact(const ShapeInstance &first, const ShapeInstance &second) {
+		if (NamesCompound(first, second)) {
+			// The deepest direction. The narrow phase reads them all.
+			const PairContacts contacts = CompoundContacts(first, second);
+			return contacts.Count == 0 ? ContactSolution{} : contacts.Solutions[0];
+		}
+
 		const bool firstIsMesh = first.Shape == scene::ShapeKind::Mesh;
 		const bool secondIsMesh = second.Shape == scene::ShapeKind::Mesh;
 
@@ -276,7 +283,7 @@ namespace engine::physics {
 			return SeparatedBoxFacePair(first, second, maximumDistance, admitFlush);
 		}
 
-		const ConvexSeparation gap = ClosestPoints(first, second);
+		const ConvexSeparation gap = ClosestPoints(first, second, maximumDistance);
 		if (gap.Overlapping || !(gap.Distance > CONVEX_EPSILON) || gap.Distance > maximumDistance) {
 			return answer;
 		}

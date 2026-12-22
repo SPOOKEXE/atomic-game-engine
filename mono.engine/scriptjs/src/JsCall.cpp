@@ -25,10 +25,12 @@
 
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Instance.hpp>
+#include <engine/script/Datatypes.hpp>
 #include <engine/script/EcsInstanceMethods.hpp>
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/ScriptCall.hpp>
 #include <engine/script/Subtree.hpp>
+#include <engine/script/WorldQueries.hpp>
 
 #include <cmath>
 #include <cstdint>
@@ -75,8 +77,11 @@ namespace engine::script {
 				return JS_NewFloat64(context, value.Float);
 			case ecs::PropertyType::Double:
 				return JS_NewFloat64(context, value.Double);
-			case ecs::PropertyType::Name:
 			case ecs::PropertyType::Enum:
+				if (EnumMember item; ReadEnumAttribute(value.Name, item))
+					return MakeJsEnumItem(context, item.Enum, item.Member);
+				[[fallthrough]];
+			case ecs::PropertyType::Name:
 				return JS_NewString(context, value.Name.Text().data());
 			case ecs::PropertyType::String:
 				return JS_NewStringLen(context, value.String.data(), value.String.size());
@@ -101,6 +106,7 @@ namespace engine::script {
 			case ecs::PropertyType::ColorSequence:
 				return MakeColorSequence(context, value.ColorSequence);
 			case ecs::PropertyType::Reference:
+			case ecs::PropertyType::Ray:
 			case ecs::PropertyType::Opaque:
 				break;
 			}
@@ -194,6 +200,10 @@ namespace engine::script {
 				return JsExecutionRole(Context);
 			}
 
+			bool Can(ScriptCapabilities required) const override {
+				return HasCapabilities(JsOf(Context).Access, required);
+			}
+
 			const std::shared_ptr<ComputeBridge> &Compute() const override {
 				return JsOf(Context).Compute;
 			}
@@ -282,11 +292,11 @@ namespace engine::script {
 					JS_FreeValue(Context, thrown);
 					return false;
 				}
-				CodecStatus why = CodecStatus::Ok;
+				ValueRefusal why;
 				const bool read = JS_IsUndefined(answer) || ToScriptValue(Context, answer, result, 0, why);
 				JS_FreeValue(Context, answer);
 				if (!read) {
-					error = "the callback returned a value with no script form";
+					error = "the callback's answer is refused: " + Describe(why);
 				}
 				return read;
 			}
@@ -313,7 +323,8 @@ namespace engine::script {
 				// `JS_ToCString` decide would turn `AddTag({})` into the tag
 				// `"[object Object]"` where Luau raises - a wrong argument
 				// answered in one language and refused in the other.
-				if (index >= Argc || !(JS_IsString(Argv[index]) || JS_IsNumber(Argv[index]))) {
+				if (index >= Argc || !(JS_IsString(Argv[index]) || JS_IsNumber(Argv[index]) ||
+									   IsJsTraceback(Context, Argv[index]))) {
 					Raise("expected a string");
 				}
 
@@ -667,6 +678,36 @@ namespace engine::script {
 				return nullptr;
 			}
 
+			RaycastParams *AsQueryParams(size_t index) override {
+				if (index >= Argc || JS_IsNull(Argv[index]) || JS_IsUndefined(Argv[index])) return nullptr;
+				RaycastParams *params = AsRaycastParams(Context, Argv[index]);
+				if (params == nullptr) Raise("expected a RaycastParams");
+				return params;
+			}
+
+			size_t ListLength(size_t index) override {
+				if (index >= Argc || !JS_IsArray(Argv[index])) Raise("expected an array");
+				JSValue held = JS_GetPropertyStr(Context, Argv[index], "length");
+				uint32_t count = 0;
+				JS_ToUint32(Context, &count, held);
+				JS_FreeValue(Context, held);
+				return count;
+			}
+
+			void ReadVectors(size_t index, std::vector<core::Vector3> &out) override {
+				const size_t count = ListLength(index);
+				out.clear();
+				out.reserve(count);
+				for (size_t at = 0; at < count; at++) {
+					JSValue item = JS_GetPropertyUint32(Context, Argv[index], static_cast<uint32_t>(at));
+					const core::Vector3 *vector = AsVector3(Context, item);
+					const bool found = vector != nullptr;
+					if (found) out.push_back(*vector);
+					JS_FreeValue(Context, item);
+					if (!found) Raise("expected an array of Vector3 values");
+				}
+			}
+
 			void ReadInstances(size_t index, std::vector<ecs::Entity> &out) override {
 				out.clear();
 				if (index >= Argc || !JS_IsArray(Argv[index])) {
@@ -712,7 +753,7 @@ namespace engine::script {
 					JS_ToFloat64(Context, &out.Double, value);
 					return;
 				}
-				if (JS_IsString(value)) {
+				if (JS_IsString(value) || IsJsTraceback(Context, value)) {
 					size_t length = 0;
 					if (const char *text = JS_ToCStringLen(Context, &length, value); text != nullptr) {
 						out.Type = ecs::PropertyType::String;
@@ -757,6 +798,9 @@ namespace engine::script {
 						   ramp != nullptr) {
 					out.Type = ecs::PropertyType::ColorSequence;
 					out.ColorSequence = *ramp;
+				} else if (EnumMember item; ReadAnyJsEnumValue(Context, value, item)) {
+					out.Type = ecs::PropertyType::Enum;
+					out.Name = EnumAttributeOf(item);
 				}
 			}
 
@@ -767,7 +811,7 @@ namespace engine::script {
 					why = CodecStatus::Unsupported;
 					return false;
 				}
-				return ToScriptValue(Context, Argv[index], out, 0, why);
+				return Answer(ToScriptValue(Context, Argv[index], out, 0, Begin()), why);
 			}
 
 			bool ReadBoundedValue(size_t index, ScriptValue &out, CodecStatus &why, size_t maximum) override {
@@ -781,9 +825,16 @@ namespace engine::script {
 					return false;
 				}
 				ScriptValue candidate;
-				if (!ToScriptValue(Context, Argv[index], candidate, 0, why, &budget)) return false;
+				if (!Answer(ToScriptValue(Context, Argv[index], candidate, 0, Begin(), &budget), why))
+					return false;
 				out = std::move(candidate);
 				return true;
+			}
+
+			bool ReadRemoteValue(size_t index, ScriptValue &out, CodecStatus &why) override {
+				ValueReadBudget budget{REMOTE_VALUE_READ_BYTES, true};
+				const JSValueConst value = index < Argc ? Argv[index] : JS_UNDEFINED;
+				return Answer(ToScriptValue(Context, value, out, 0, Begin(), &budget), why);
 			}
 
 			void ReadFieldNames(size_t index, std::vector<std::string> &out) override {
@@ -870,6 +921,14 @@ namespace engine::script {
 				return error;
 			}
 
+			std::string
+			DispatchInputSignal(SignalKind kind, ecs::Entity subject, const InputReport &report) override {
+				JSValue argument = MakeJsInputObject(Context, report);
+				const std::string error = FireJsSignal(Context, kind, subject, 1, &argument);
+				JS_FreeValue(Context, argument);
+				return error;
+			}
+
 			std::string DispatchDragSignal(
 				SignalKind kind, ecs::Entity subject, float x, float y, float dx, float dy
 			) override {
@@ -914,6 +973,10 @@ namespace engine::script {
 				Set(JS_NewStringLen(Context, value.data(), value.size()));
 			}
 
+			void ReturnTuple(std::span<const std::string_view> values) override {
+				ReturnStrings(values);
+			}
+
 			void ReturnBytes(std::span<const std::byte> value) override {
 				const auto *data = reinterpret_cast<const uint8_t *>(value.data());
 				Set(JS_NewArrayBufferCopy(Context, value.empty() ? nullptr : data, value.size()));
@@ -953,14 +1016,31 @@ namespace engine::script {
 			}
 
 			void ReturnInstances(std::span<const Entity> values) override {
+				Set(MakeInstances(values));
+			}
+
+			void ReturnInstanceLists(std::span<const std::span<const Entity>> lists) override {
 				JSValue array = JS_NewArray(Context);
-				uint32_t written = 0;
-				const auto &role = Role();
-				const bool client = role.Client && !role.Server;
-				for (const Entity value : values) {
-					if (!InstanceVisibleToScript(World(), value, client)) continue;
-					JS_SetPropertyUint32(Context, array, written++, MakeJsInstance(Context, value));
-				}
+				for (size_t index = 0; index < lists.size(); index++)
+					JS_SetPropertyUint32(
+						Context, array, static_cast<uint32_t>(index), MakeInstances(lists[index])
+					);
+				Set(array);
+			}
+
+			void ReturnHit(const ScriptHit &hit) override {
+				Set(hit.Instance == ecs::NULL_ENTITY ? JS_NULL : MakeHit(hit));
+			}
+
+			void ReturnHits(std::span<const ScriptHit> hits) override {
+				JSValue array = JS_NewArray(Context);
+				for (size_t index = 0; index < hits.size(); index++)
+					JS_SetPropertyUint32(
+						Context,
+						array,
+						static_cast<uint32_t>(index),
+						hits[index].Instance == ecs::NULL_ENTITY ? JS_FALSE : MakeHit(hits[index])
+					);
 				Set(array);
 			}
 
@@ -978,6 +1058,13 @@ namespace engine::script {
 
 			void ReturnVector2(const core::Vector2 &value) override {
 				Set(MakeVector2(Context, value));
+			}
+
+			void ReturnVector2s(std::span<const core::Vector2> values) override {
+				JSValue list = JS_NewArray(Context);
+				for (uint32_t index = 0; index < values.size(); index++)
+					JS_SetPropertyUint32(Context, list, index, MakeVector2(Context, values[index]));
+				Set(list);
 			}
 
 			void ReturnRay(const core::Ray &value) override {
@@ -1096,6 +1183,24 @@ namespace engine::script {
 				Suspend(JsOf(Context).AwaitedTickets, ticket);
 			}
 
+			void AwaitAnswer(uint64_t question) override {
+				JSValue promise = JS_UNDEFINED;
+				const JsContext::HostAwait await = MakeJsAwait(Context, promise);
+				if (JS_IsException(promise)) throw JsRaised{};
+				JsOf(Context).AwaitedAnswers.insert_or_assign(question, await);
+				Set(promise);
+			}
+
+			void FireBindable() override {
+				if (!FireJsBindable(Context, Self, static_cast<int>(Argc), Argv)) throw JsRaised{};
+			}
+
+			void InvokeBindable() override {
+				const JSValue promise = InvokeJsBindable(Context, Self, static_cast<int>(Argc), Argv);
+				if (JS_IsException(promise)) throw JsRaised{};
+				Set(promise);
+			}
+
 			void AwaitChild(uint64_t waiter) override {
 				// **The same promise under a different key**, resolved by
 				// `PumpJsChildWaiters` with one instance or `null` - which is
@@ -1124,6 +1229,37 @@ namespace engine::script {
 			}
 
 		  private:
+			JSValue MakeInstances(std::span<const Entity> values) {
+				JSValue array = JS_NewArray(Context);
+				uint32_t written = 0;
+				const auto &role = Role();
+				const bool client = role.Client && !role.Server;
+				for (const Entity value : values) {
+					if (!InstanceVisibleToScript(World(), value, client)) continue;
+					JS_SetPropertyUint32(Context, array, written++, MakeJsInstance(Context, value));
+				}
+				return array;
+			}
+
+			// One hit, as the object a script reads. `Material` is always a
+			// string, empty for a part nobody gave a surface.
+			JSValue MakeHit(const ScriptHit &hit) {
+				JSValue result = JS_NewObject(Context);
+				JS_SetPropertyStr(Context, result, "Instance", MakeJsInstance(Context, hit.Instance));
+				JS_SetPropertyStr(Context, result, "Position", MakeVector3(Context, hit.Position));
+				JS_SetPropertyStr(Context, result, "Normal", MakeVector3(Context, hit.Normal));
+				JS_SetPropertyStr(Context, result, "Distance", JS_NewFloat64(Context, hit.Distance));
+				JS_SetPropertyStr(
+					Context,
+					result,
+					"Material",
+					JS_NewStringLen(Context, hit.Material.data(), hit.Material.size())
+				);
+				JS_SetPropertyStr(Context, result, "StartsInside", JS_NewBool(Context, hit.StartsInside));
+				JS_PreventExtensions(Context, result);
+				return result;
+			}
+
 			// Hands back a promise and keeps its resolver under `key`.
 			//
 			// **`insert_or_assign` rather than `emplace`**, for the Luau half's
@@ -1155,12 +1291,12 @@ namespace engine::script {
 				JSValue record = JS_NewObject(Context);
 
 				JSValue keys = JS_NewArray(Context);
-				for (size_t index = 0; index < report.Keys.size(); index++) {
+				for (size_t index = 0; index < report.Claims.size(); index++) {
 					JS_SetPropertyUint32(
 						Context,
 						keys,
 						static_cast<uint32_t>(index),
-						MakeJsEnumItem(Context, Name("KeyCode"), report.Keys[index])
+						MakeJsEnumItem(Context, report.Claims[index].Enum, report.Claims[index].Member)
 					);
 				}
 
@@ -1347,6 +1483,13 @@ namespace engine::script {
 				)
 			);
 		}
+	}
+
+	void InstallJsGltf(JSContext *context, JSValueConst global) {
+		JSValue gltf = JS_NewObject(context);
+		InstallJsServiceMethods(context, gltf, GltfMethods());
+		JS_FreezeObject(context, gltf);
+		JS_SetPropertyStr(context, global, "Gltf", gltf);
 	}
 
 	void InstallJsServiceProperties(

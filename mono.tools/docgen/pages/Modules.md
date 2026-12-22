@@ -37,6 +37,10 @@ owning module's invariants before changing its code;
 
   Developer tools and their module guides.
 
+- @subpage docs_modules_other
+
+  Guides outside the current graph categories, preserved for discovery.
+
 
 @htmlonly
 </div>
@@ -166,6 +170,10 @@ Geometry, authored scenes, assets and simulation systems.
 
   `mono.engine/physics/`
 
+- @subpage docs_module_mono_8engine_2videocodec "videocodec"
+
+  `mono.engine/videocodec/`
+
 - @subpage docs_module_mono_8engine_2weather "weather"
 
   `mono.engine/weather/`
@@ -278,6 +286,10 @@ High-level runtime and presentation systems.
 
   `mono.network/`
 
+- @subpage md_mono_8engine_2orchestration_2AGENTS "orchestration"
+
+  `mono.engine/orchestration/`
+
 - @subpage md_mono_8engine_2render_2AGENTS "render"
 
   `mono.engine/render/`
@@ -360,6 +372,24 @@ Developer tools and their module guides.
 @endhtmlonly
 
 
+@page docs_modules_other Other guides
+
+Guides outside the current graph categories, preserved for discovery.
+
+@htmlonly
+<div class="docs-directory docs-module-directory">
+@endhtmlonly
+
+- @subpage md_mono_8complexsims_2AGENTS "complexsims"
+
+  `mono.complexsims/`
+
+
+@htmlonly
+</div>
+@endhtmlonly
+
+
 @page docs_module_mono_8engine_2ecs ecs
 
 Guides and invariants for `mono.engine/ecs/`.
@@ -401,6 +431,7 @@ Guides and invariants for `mono.engine/scene/`.
 @endhtmlonly
 
 - @subpage md_mono_8engine_2scene_2AGENTS "Invariants"
+- @subpage md_mono_8engine_2scene_2docs_2GpuBodyField
 - @subpage md_mono_8engine_2scene_2docs_2GpuParticleField
 
 @htmlonly
@@ -418,6 +449,22 @@ Guides and invariants for `mono.engine/audiocodec/`.
 
 - @subpage md_mono_8engine_2audiocodec_2AGENTS "Invariants"
 - @subpage md_mono_8engine_2audiocodec_2docs_2index
+
+@htmlonly
+</div>
+@endhtmlonly
+
+
+@page docs_module_mono_8engine_2videocodec videocodec
+
+Guides and invariants for `mono.engine/videocodec/`.
+
+@htmlonly
+<div class="docs-directory">
+@endhtmlonly
+
+- @subpage md_mono_8engine_2videocodec_2AGENTS "Invariants"
+- @subpage md_mono_8engine_2videocodec_2docs_2index
 
 @htmlonly
 </div>

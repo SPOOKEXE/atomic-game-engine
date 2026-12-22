@@ -92,7 +92,7 @@ namespace engine::core {
 		// process - the storage never moves and entries are never removed.
 		// Empty for an invalid Name.
 		//
-		// This is the serialization and diagnostic path, not a hot one.
+		// Takes no lock: two loads, safe while another thread interns.
 		std::string_view Text() const;
 
 		// Compares process-local handles for equality.

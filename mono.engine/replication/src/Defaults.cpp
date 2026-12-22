@@ -23,39 +23,32 @@ namespace engine::replication {
 		// `gui.Element` on it, so a client held the shape of an interface and
 		// none of it - which reads as the server having authored nothing.
 		//
-		// **`effects.` was proposed at v0.19 and refused, and the refusal is
-		// worth keeping here because the proposal is a reasonable one to make
-		// twice.** `docs/retired/ARCH_REVIEW.md` §D3 noticed that no particle, beam or
-		// trail ever reaches a client and read that as an omission. It is the
-		// design, and adding the prefix would break joining outright:
-		//
-		// - **A replica does not register the module at all.**
-		//   `client::BuildReplicatedWorld` registers `scene`, `gui`, `script`,
-		//   `client` and `replication` and stops there; effects arrive on a
-		//   `--game` client because the *world loader* registers them.
-		//   `ecs::LoadSnapshot` refuses a whole snapshot that names a component
-		//   the build does not have, so one `ParticleEmitter` in a server world
-		//   would fail every join.
-		// - **The rows would arrive empty if it did.** `Beam::Attachment0`,
-		//   `Trail::Attachment0` and `EmitterSlot::Index` are all deliberately
-		//   dropped by their own writers and cleared by their readers, because a
-		//   handle and a pool index are facts about one process. A replicated
-		//   beam has no endpoints and draws nothing.
-		// - **And it is the three largest rows in the engine.**
-		//   `effects.ParticleEmitter` is 1264 bytes and all of it is trivially
-		//   copyable, so it would take the signature path and be hashed per row
-		//   per tick. `examples/StressParticles.luau` builds 102,400 emitters.
-		//
-		// A server-spawned effect that a client should see is the *instance*
-		// crossing - `ecs.InstanceClass` already does - and the client rebuilding
-		// the component from its class. That is a feature with a design, not a
-		// prefix.
-		//
 		// A script-declared component never needs a prefix or an entry here. The
 		// `replicated` tag is what shares it: `Authority::DiscoverSchemas` picks
 		// it up, sends the definition by name, and the join snapshot carries it
 		// so a sealed client can register it mid-session.
 		constexpr std::string_view SHARED_PREFIXES[] = {"scene.", "gui."};
+
+		// The tags that take a row's deltas off the wire, by component. See
+		// `ReplicatedComponent::Suppressors` and `DefaultReplicatedComponents`.
+		constexpr std::string_view DEFORM_DRAWABLES[] = {
+			"scene.ClothLattice",
+			"scene.ClothStrand",
+			"scene.SoftBody",
+			"scene.MeshSoftBody",
+			"scene.MeshCloth",
+			"scene.SoftTissue",
+		};
+		constexpr std::string_view DERIVED_POSES[] = {
+			"scene.CharacterLimb",
+			"scene.ClothLattice",
+			"scene.ClothStrand",
+			"scene.SoftBody",
+			"scene.MeshSoftBody",
+			"scene.MeshCloth",
+			"scene.SoftTissue",
+		};
+		constexpr std::string_view TYPED_LABELS[] = {"gui.Entry"};
 		// Copied authority weather records are named individually. Derived caches
 		// and listener receipt state remain private even though they share a module.
 		constexpr std::string_view WEATHER_COMPONENTS[] = {
@@ -63,6 +56,17 @@ namespace engine::replication {
 		};
 		bool PartOfWeather(std::string_view component) {
 			for (const auto named : WEATHER_COMPONENTS)
+				if (component == named) return true;
+			return false;
+		}
+
+		// The authored half of an effect. The particle pool, the slots into it, the
+		// ribbon vertices and the points a trail recorded are each machine's own.
+		constexpr std::string_view EFFECT_COMPONENTS[] = {
+			"effects.Beam", "effects.Decal", "effects.ParticleEmitter", "effects.Texture", "effects.Trail"
+		};
+		bool PartOfAnEffect(std::string_view component) {
+			for (const std::string_view named : EFFECT_COMPONENTS)
 				if (component == named) return true;
 			return false;
 		}
@@ -251,19 +255,23 @@ namespace engine::replication {
 		// the dirty bit is set on the tick somebody wrote and never again.
 		// `gui.NodeCanvasNodeStatus` carries a node's status line and is written
 		// when a graph run changes it, so its dirty bit is set per change too.
+		// An `AnimationBuffer` is a clip's bytes and a track layer its bone mask;
+		// without them a client holds the `Animation` and samples nothing.
 		// The node canvas style rows and widgets are authored text in the same
 		// way; a link's value text changes once per run that changes it.
 		return component == "gui.Label" || component == "gui.LabelLocalizationArguments" ||
-			   component == "gui.Entry" || component == "gui.Binding" || component == "gui.NodeCanvasNode" ||
-			   component == "gui.NodeCanvasNodeStatus" || component == "gui.NodeCanvasGroup" ||
-			   component == "gui.NodeCanvasNodeStyle" || component == "gui.NodeCanvasPortStyle" ||
-			   component == "gui.NodeCanvasLinkStyle" || component == "gui.NodeCanvasWidget" ||
-			   component == "gui.VirtualCollection" || component == "script.Program" ||
-			   component == "scene.EditableMesh" || component == "scene.EditableImage" ||
-			   component == "scene.TextContent" || component == "scene.ShaderSource" ||
-			   component == "scene.ImageGraph" || component == "scene.GpuParticleField" ||
-			   component == "scene.WeatherAcceptedDefinition" || component == "weather.Events" ||
-			   component == "weather.StatefulCheckpoint";
+			   component == "gui.LabelShaping" || component == "gui.Entry" || component == "gui.Binding" ||
+			   component == "gui.NodeCanvasNode" || component == "gui.NodeCanvasNodeStatus" ||
+			   component == "gui.NodeCanvasGroup" || component == "gui.NodeCanvasNodeStyle" ||
+			   component == "gui.NodeCanvasPortStyle" || component == "gui.NodeCanvasLinkStyle" ||
+			   component == "gui.NodeCanvasWidget" || component == "gui.VirtualCollection" ||
+			   component == "script.Program" || component == "scene.AnimationBuffer" ||
+			   component == "scene.AnimationTrackLayer" || component == "scene.EditableMesh" ||
+			   component == "scene.EditableImage" || component == "scene.TextContent" ||
+			   component == "scene.ShaderSource" || component == "scene.ImageGraph" ||
+			   component == "scene.LocalizationSource" || component == "scene.GpuParticleField" ||
+			   component == "scene.GpuBodyField" || component == "scene.WeatherAcceptedDefinition" ||
+			   component == "weather.Events" || component == "weather.StatefulCheckpoint";
 	}
 
 	bool LocalToTheClient(std::string_view component) {
@@ -274,9 +282,32 @@ namespace engine::replication {
 			component == "weather.GroundQuery" || component == "weather.StatefulState" ||
 			component == "weather.StatefulInitializationFailure" || component == "weather.EpochHistory")
 			return true;
-		if (component == "ecs.ClientLocal" || component == "ecs.InstanceProjection") return true;
+		if (component == "ecs.ClientLocal" || component == "ecs.InstanceProjection" ||
+			component == "ecs.MembershipJournal")
+			return true;
+		// What this machine hears and has reported of its sounds.
+		if (component == "scene.SoundProgress" || component == "scene.LocalSound" ||
+			component == "scene.LocalSoundGroup" || component == "scene.SoundLengths" ||
+			component == "scene.SoundEvents")
+			return true;
+		// How far this machine has got with loading a streaming cell.
+		if (component == "scene.CellResidency") return true;
+		// And what its own scripts asked of that and have been told.
+		if (component == "scene.StreamingLeases" || component == "scene.StreamingEvents") return true;
+		// Which cells the authority simulates is its own business.
+		if (component == "scene.Suspended" || component == "scene.CellActivities" ||
+			component == "scene.SimulatedSubtrees")
+			return true;
+		// And so is which shard of a distributed world it runs.
+		if (component == "scene.WorldShard") return true;
+		// Each machine finds out for itself who is in which region.
+		if (component == "scene.RegionVisits") return true;
 		// A fit box belongs to the machine moving the mesh's vertices.
 		if (component == "scene.EditableMeshFit") return true;
+		// What a machine's own scripts posed and welded on the rigs it draws.
+		if (component == "scene.ScriptedPoses" || component == "scene.LocalWeldOffsets") return true;
+		// Each machine keeps its own lists of its own colliders.
+		if (component == "scene.ShapedColliders") return true;
 		// **The client makes its own main camera, and the component that says
 		// *which* camera that is, is the one to keep local.** `ActiveCamera`
 		// names the live one and `client::AimReplicaViewer` mints a predicted
@@ -294,8 +325,8 @@ namespace engine::replication {
 		// hypothetical: excluding it broke `studio.playlink`'s "a mirror arrives
 		// on the client whole", which is the case that exists to catch exactly
 		// this. An authored `Camera` instance is scene content like any other.
-		if (component == "scene.ActiveCamera" || component == "scene.LocalMoveIntent" ||
-			component == "scene.RenderPose") {
+		if (component == "scene.ActiveCamera" || component == "scene.ViewportPoints" ||
+			component == "scene.LocalMoveIntent" || component == "scene.RenderPose") {
 			return true;
 		}
 
@@ -304,6 +335,12 @@ namespace engine::replication {
 		if (component == "scene.InputState" || component == "scene.ControllerState" ||
 			component == "scene.TouchState" || component == "scene.LocalPlayer" ||
 			component == "scene.DeviceProfile" || component == "scene.HeadsetState") {
+			return true;
+		}
+
+		// Which language somebody reads in: a viewer's own choice, and what their
+		// client told the server about it. Nobody else is told either.
+		if (component == "scene.LocalizationViewer" || component == "scene.PlayerLocale") {
 			return true;
 		}
 
@@ -332,7 +369,19 @@ namespace engine::replication {
 		// `game::MoveInput` and the authority writes the row under the player's
 		// lease, so a replicated row would be a second, later copy of what the
 		// client already said - and the lease inside it is the authority's.
-		if (component == "scene.CharacterIntent") {
+		if (component == "scene.CharacterIntent" || component == "scene.VehicleIntent") {
+			return true;
+		}
+
+		// How a viewer blends between a clip and a limp body. The bodies cross and
+		// each viewer poses from them.
+		if (component == "scene.RagdollPose") {
+			return true;
+		}
+
+		// What physics found a wheel doing, rewritten every step. The wheel's own
+		// transform is what a client draws.
+		if (component == "scene.WheelState") {
 			return true;
 		}
 
@@ -508,7 +557,10 @@ namespace engine::replication {
 			component == "gui.TextCompositionState" || component == "gui.BindingOutput" ||
 			component == "gui.BindingDependency" || component == "gui.VirtualFocusState" ||
 			component == "gui.VirtualAnchorState" || component == "gui.PresentationState" ||
-			component == "gui.ResolvedStyle") {
+			component == "gui.ResolvedStyle" || component == "gui.PointerInteraction" ||
+			component == "gui.LoadedImages" || component == "gui.VideoPlayback" ||
+			component == "gui.VideoEvents" || component == "gui.LocalizationCache" ||
+			component == "gui.LayoutMemory" || component == "gui.ScreenAreas") {
 			return true;
 		}
 
@@ -544,12 +596,20 @@ namespace engine::replication {
 				// `os.time()` and `Workspace:GetServerTimeNow()` read. `scene.Gravity`
 				// is what a client predicts its own character's fall with, and
 				// `scene.CharacterFidelitySettings` the distances it picks its pose
-				// cadence by.
+				// cadence by. `scene.CollisionGroups` names the layer bits every
+				// replicated collider carries, and `scene.SurfaceTable` is what a
+				// client predicts a contact with. `scene.TagTable` names the bits
+				// of every replicated `Tags` mask. `world.WorldOrigin` is what every
+				// `Transform` is relative to. `scene.FallHeight` is where a client
+				// removes the bodies it made itself.
 				const bool resource = name == "ecs.AttributeTable" || name == "scene.SurfaceBounces" ||
 									  name == "scene.SurfaceLimit" || name == "world.ServerClock" ||
-									  name == "scene.Gravity" || name == "scene.CharacterFidelitySettings";
+									  name == "scene.Gravity" || name == "scene.CharacterFidelitySettings" ||
+									  name == "scene.CollisionGroups" || name == "scene.SurfaceTable" ||
+									  name == "scene.TagTable" || name == "world.WorldOrigin" ||
+									  name == "scene.FallHeight";
 				const bool shared = resource || UnderASharedPrefix(name) || PartOfAnInstance(name) ||
-									PartOfAScript(name) || PartOfWeather(name);
+									PartOfAScript(name) || PartOfWeather(name) || PartOfAnEffect(name);
 				if (!shared || LocalToTheClient(name)) {
 					continue;
 				}
@@ -568,13 +628,7 @@ namespace engine::replication {
 				// applies one layer down. A script the author disabled must not
 				// run on a client either.
 				//
-				// **What a delta cannot say is that a tag was *removed*, and
-				// that is the delta path's shape rather than this rule's.** A
-				// message names rows to write; nothing in it says "this entity
-				// stopped carrying that". A script switched back on mid-session
-				// therefore stays switched off on a client until a snapshot -
-				// which sweeps what it does not mention - reaches it. Sending
-				// the removal is a wire change and wants a caller asking for it.
+				// Taking a tag off crosses as a removal, like any component's.
 				if (type.Size > 0 && !type.Serialisable) {
 					continue;
 				}
@@ -592,7 +646,11 @@ namespace engine::replication {
 				// prefix can infer - and `CannotBeSigned` is where the three
 				// that have been made are written down, one line from the
 				// argument for each.
-				const bool observed = resource || WrittenEveryTick(name) || CannotBeSigned(name);
+				// An effect can be signed and is observed all the same: its row is
+				// the widest there is and is written about once, so hashing every
+				// emitter every tick would learn nothing.
+				const bool observed =
+					resource || WrittenEveryTick(name) || CannotBeSigned(name) || PartOfAnEffect(name);
 				if (!type.Trivial && !observed) {
 					continue;
 				}
@@ -634,16 +692,33 @@ namespace engine::replication {
 				// half of the trade and it is the same one Roblox makes from the
 				// other side, where the server's write lands on top of whatever
 				// somebody had typed.
-				const std::string_view suppressor = name == "scene.Transform" ? "scene.CharacterLimb"
-													: name == "gui.Label"	  ? "gui.Entry"
-																			  : std::string_view();
+				//
+				// **A cloth, strand or soft body is the third, and all three of
+				// its rows there are drawing.** Its `Transform`, `Bounds` and
+				// `EditableMesh` are written only by its deform system, and only
+				// on a machine that presents: a server never writes them, and a
+				// client writes its own over whatever arrived before it draws. A
+				// Studio Play server that a panel shows presents too, and sent
+				// each mesh as an oversized overlay every tick: ClothBench's link
+				// carried 620 KB a tick that its client wrote over. The class's
+				// own component is the tag, as `CharacterLimb` is for a limb. An
+				// `EditableMesh` a soft body deforms in place is not one of these:
+				// it is the author's mesh, and an edit of it must still cross.
+				// What keeps its pictures off is its content key
+				// (`scene::EditableMeshContentKey`).
+				const std::span<const std::string_view> suppressors =
+					name == "scene.Transform" ? std::span<const std::string_view>(DERIVED_POSES)
+					: name == "scene.Bounds" || name == "scene.EditableMesh"
+						? std::span<const std::string_view>(DEFORM_DRAWABLES)
+					: name == "gui.Label" ? std::span<const std::string_view>(TYPED_LABELS)
+										  : std::span<const std::string_view>();
 
 				found.push_back(
 					ReplicatedComponent{
 						name,
 						observed ? ChangeDetection::Observed : ChangeDetection::Signature,
 						resource,
-						suppressor,
+						suppressors,
 					}
 				);
 			}

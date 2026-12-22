@@ -74,7 +74,7 @@ The implementation and current strict CI steps are complete. Earlier and current
 
 These verification results passed:
 
-- Signed live integration and independent output fixture: 2 cases and 76 assertions total. `LiveImageGraphContentRender` is 1 case and 61 assertions: Luau changes tint on a signed graph, then checks ImageLabel, particles, `MeshPart.TextureID`, `EmissiveMap` and all six sky faces over 150 frames. The authored sample `[255, 64, 0]` now captures green byte 64 after the `SampledSRGB` boundary change. The missing-source fixture once captured 0 cyan pixels against a threshold above 2,000; it passes after the loader fix.
+- Signed live integration and independent output fixture: 2 cases and 76 assertions total. `LiveImageGraphContentRender` is 1 case and 61 assertions: Luau changes tint on a signed graph, then checks ImageLabel, particles, a Material's `ColorMap`, `EmissiveMap` and all six sky faces over 150 frames. The authored sample `[255, 64, 0]` now captures green byte 64 after the `SampledSRGB` boundary change. The missing-source fixture once captured 0 cyan pixels against a threshold above 2,000; it passes after the loader fix.
 - GPU renderer: 8 cases and 788 assertions, including literal R8, R16 and R32 data parity and the 1,405-byte output path. Texture GPU: 8 cases and 228 assertions.
 - `InterfacePass` target/encoding and portal ownership checks: 2 cases and 1,059 assertions. Capture, adopted-UNORM and texture-owner checks: 7 cases and 230 assertions.
 - Composer and dock CPU suites: 22 cases and 469 assertions, excluding asset suites.

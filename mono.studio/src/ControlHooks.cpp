@@ -2,6 +2,7 @@
 
 #include "ControlAutomation.hpp"
 #include "DataFactoryHost.hpp"
+#include "PlayedInput.hpp"
 
 #include <engine/control/features/DataScene.hpp>
 #include <engine/control/features/Script.hpp>
@@ -14,7 +15,9 @@
 #include <SDL3/SDL_timer.h>
 
 #include <array>
+#include <client/RenderObservation.hpp>
 #include <functional>
+#include <imgui.h>
 #include <nlohmann/json.hpp>
 #include <stdexcept>
 #include <studio/Editor.hpp>
@@ -143,6 +146,11 @@ namespace studio {
 				PermanentControlHooks.push_back(std::move(lease));
 			}
 		};
+		std::string renderFailure;
+		auto renderObservation =
+			client::ActivateRenderObservationHook(ControlSurface.Hooks(), Renderer, renderFailure);
+		if (!renderObservation.IsValid()) throw std::runtime_error(renderFailure);
+		PermanentControlHooks.push_back(std::move(renderObservation));
 		if (FactoryHost != nullptr) {
 			// A factory session owns world state and lifecycle. Ordinary Studio
 			// universe tools would mutate the same world outside that session.
@@ -189,7 +197,13 @@ namespace studio {
 							input.motion.windowID = window;
 							input.motion.x = x;
 							input.motion.y = y;
-							return push(input, "mouse motion");
+							if (host.ControlPointer.has_value()) {
+								input.motion.xrel = x - host.ControlPointer->X;
+								input.motion.yrel = y - host.ControlPointer->Y;
+							}
+							if (!push(input, "mouse motion")) return false;
+							host.ControlPointer = engine::core::Vector2{x, y};
+							return true;
 						};
 						switch (event.Kind) {
 						case engine::control::InputAutomationKind::MouseMove:
@@ -297,6 +311,41 @@ namespace studio {
 						}
 						failure = "input event is unknown";
 						return json(nullptr);
+					}
+				);
+				// Fingers land on the played panel's emulated device, so their
+				// coordinates are its canvas's and not Studio's window's.
+				inputContext.Surface.AddTouchTools(
+					[inputContext](
+						const engine::control::TouchAutomationEvent &event, std::string &failure
+					) -> json {
+						Editor &host = inputContext.Host;
+						const size_t viewport = host.TouchViewport();
+						if (!host.EmulatesTouch(viewport)) {
+							failure = "viewport " + std::to_string(viewport) +
+									  " emulates no touch device; choose one with device_emulation";
+							return nullptr;
+						}
+						if (host.PlayedInput->PendingTouches.size() >= 64) {
+							failure = "input queue is full";
+							return nullptr;
+						}
+						const engine::core::Vector2 canvas = host.DeviceCanvas(viewport);
+						if (event.X < 0.0f || event.Y < 0.0f || event.X >= canvas.X || event.Y >= canvas.Y) {
+							failure = "touch coordinates are outside the device's " +
+									  std::to_string(static_cast<int>(canvas.X)) + " by " +
+									  std::to_string(static_cast<int>(canvas.Y)) + " canvas";
+							return nullptr;
+						}
+						// Only the focused panel takes input, so a finger focuses its
+						// panel as a click on it does.
+						if (!host.FocusedIsViewport || host.FocusedViewport != viewport) {
+							ImGui::SetWindowFocus(host.ViewportIdentity(viewport));
+							host.EditThroughViewport(viewport);
+							host.FocusedIsViewport = true;
+						}
+						host.PlayedInput->PendingTouches.push_back(event);
+						return json{{"queued", true}, {"viewport", viewport}};
 					}
 				);
 			},

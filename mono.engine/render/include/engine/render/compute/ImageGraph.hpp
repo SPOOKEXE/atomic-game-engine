@@ -6,6 +6,8 @@
 // evaluates one named output per frame into an ordinary published texture.
 // Graphs too large to keep resident run in slices and report Pending; the
 // host provides the source `ImageGraphNeededSource` names and calls again.
+// A graph that has not changed for two seconds gives its resident intermediates
+// up to one that would otherwise be sliced, and keeps its published outputs.
 //
 //     imagegraph::Diagnostic diagnostic;
 //     render::SetImageGraph(renderer, owner, name, document, bindings, diagnostic);
@@ -40,7 +42,9 @@ namespace engine::render {
 
 	// Evaluates only the selected dirty dependency cone before consumers record.
 	// Publishes an ordinary texture in `owner`; unchanged calls submit no work.
-	// Same-size updates preserve TextureHandle. Refusal retains accepted pixels.
+	// Images keep only the channels that differ and sample as four. Same-size updates
+	// preserve TextureHandle until one needs more channels than the texture keeps.
+	// Refusal retains accepted pixels.
 	// A graph too large to keep resident runs as one job at a time, a slice of pixel
 	// work per call, freeing each intermediate after its last reader; those calls
 	// return Pending.

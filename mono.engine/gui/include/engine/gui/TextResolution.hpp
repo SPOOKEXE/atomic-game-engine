@@ -38,11 +38,31 @@ namespace engine::gui {
 		const FontPackage *Fonts = nullptr;
 	};
 
-	// Resolves a label using viewer-local localization and font settings.
+	// The text a label shows this viewer: its translation, then whatever a
+	// binding or an input method puts over it.
+	//
+	// A label with a `LocalizationKey` is looked up by that key. One without is
+	// looked up by its own text, unless an ancestor turns `AutoLocalize` off. A
+	// `TextBox` holds what somebody typed, so it only follows a key.
+	//
+	// @param rightToLeft When given, receives whether the text came from a
+	//                    right-to-left translation.
 	std::string ResolveText(
 		const ecs::Store &store,
 		ecs::Entity instance,
 		const Label &label,
-		const TextResolutionRequest &request
+		const TextResolutionRequest &request,
+		bool *rightToLeft = nullptr
 	);
+
+	// Whether an element's own text is looked up in the tables: nobody types into
+	// it, and neither it nor an ancestor turns `AutoLocalize` off.
+	bool LocalizesOwnText(const ecs::Store &store, ecs::Entity instance);
+
+	// The catalogue of the nearest `RootLocalizationTable` over an instance, or
+	// null when there is none or its table does not decode.
+	//
+	// @param world What `WorldLocalization` answered for this store.
+	const LocalizationCatalogue *
+	RootCatalogue(const ecs::Store &store, ecs::Entity instance, const LocalizationCatalogue &world);
 }

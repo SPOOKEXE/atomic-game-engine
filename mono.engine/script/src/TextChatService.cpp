@@ -232,12 +232,16 @@ namespace engine::script {
 			call.ReturnString(TextChatStatusName(SubmitTextChat(store, player, channel, text)));
 		}
 
-		// `channel:DisplaySystemMessage(text): string`, server only.
+		// `channel:DisplaySystemMessage(text): string`. A server's reaches every
+		// member of the channel; a client's is shown to that client alone.
 		void DisplaySystemMessageMethod(ScriptCall &call) {
 			const std::string channel = ChannelSubject(call, "DisplaySystemMessage");
-			if (!call.Role().Server) call.Raise("DisplaySystemMessage is only available on the server");
 			const std::string text = MessageArgument(call, 0);
-			call.ReturnString(TextChatStatusName(PostSystemMessage(call.World(), channel, text)));
+			ecs::Store &store = call.World();
+			call.ReturnString(TextChatStatusName(
+				call.Role().Server ? PostSystemMessage(store, channel, text)
+								   : ShowSystemMessage(store, channel, text)
+			));
 		}
 
 		// `ChatService:GetRecentMessages(): { message }`, oldest first, without
@@ -386,6 +390,18 @@ namespace engine::script {
 		message.SenderName = "System";
 		message.Text = std::move(normalized);
 		return Deliver(store, state, found, std::move(message));
+	}
+
+	TextChatStatus ShowSystemMessage(ecs::Store &store, std::string_view channel, std::string_view text) {
+		TextChatMessage message;
+		const TextChatStatus status = NormalizeTextChat(text, message.Text);
+		if (status != TextChatStatus::Success) return status;
+		if (scene::FindChatChannel(store, channel) == ecs::NULL_ENTITY) return TextChatStatus::UnknownChannel;
+		message.Channel = std::string(channel);
+		message.SenderName = "System";
+		message.Timestamp = store.Time().Elapsed;
+		Log(ReachTextChat(store), std::move(message));
+		return TextChatStatus::Success;
 	}
 
 	TextChatStatus QueueTextChat(ecs::Store &store, std::string_view channel, std::string_view text) {

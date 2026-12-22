@@ -22,6 +22,7 @@
 
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/game/TeleportFollow.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/scene/Components.hpp>
@@ -29,6 +30,7 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
+#include <engine/script/PlayerGui.hpp>
 #include <engine/world/Universe.hpp>
 
 #include <algorithm>
@@ -125,6 +127,7 @@ namespace studio {
 		}
 
 		bool drove = false;
+		bool touched = false;
 
 		Universe->Enter(world, [&](Store &store) {
 			// The device is the world's whether or not anybody is in it yet: a
@@ -155,18 +158,24 @@ namespace studio {
 				}
 
 				// A touch device's fingers are the translator's, which
-				// `EmulateTouch` fed this frame. The ring carries its own read
-				// counts, so a whole copy loses nothing a script has not read.
+				// `EmulateTouch` fed this frame. Only what happened while this panel
+				// was played is its world's, and a panel played no more hears the
+				// lifts of the fingers it held.
 				if (touch) {
-					if (driving) {
-						engine::scene::TouchState fingers = PlayedInput->Translator.Touches();
-						fingers.Enabled = true;
-						store.SetResource(fingers);
-					} else if (!store.HasResource<engine::scene::TouchState>()) {
-						engine::scene::TouchState idle;
-						idle.Enabled = true;
-						store.SetResource(idle);
+					engine::scene::TouchState fingers;
+					if (const auto *had = store.Resource<engine::scene::TouchState>()) fingers = *had;
+					const engine::scene::TouchState &heard = PlayedInput->Translator.Touches();
+					if (driving || fingers.Active > 0) {
+						for (uint64_t at = std::max(device->TouchesSeen, heard.Oldest()); at < heard.Written;
+							 at++) {
+							fingers.Push(heard.At(at));
+							touched = true;
+						}
 					}
+					device->TouchesSeen = heard.Written;
+					fingers.Active = driving ? heard.Active : 0;
+					fingers.Enabled = true;
+					store.SetResource(fingers);
 				} else if (auto *fingers = store.ResourceMutable<engine::scene::TouchState>();
 						   fingers != nullptr && fingers->Enabled) {
 					// The replica keeps its touch row; a device without touch
@@ -216,6 +225,7 @@ namespace studio {
 					device->Pad = {};
 				}
 				input->Pressed = {};
+				input->Typing = {};
 				input->PressedButtons = 0;
 				if (auto *controllers = store.ResourceMutable<engine::scene::ControllerState>();
 					controllers != nullptr) {
@@ -233,9 +243,12 @@ namespace studio {
 			// a quick tap still reaches the world once.
 			for (const KeyCode key : PlayedInput->Translator.PendingPresentation().KeyPresses)
 				input->Down.Set(key, true);
-			// While a TextBox has the keyboard, keys are typing: nobody moves
-			// and no `InputBegan` fires for them, as in the client.
-			if (engine::gui::FocusedTextBox(store) != engine::ecs::NULL_ENTITY) input->Down = {};
+			// While a TextBox has the keyboard, keys are typing: nobody moves,
+			// and `InputBegan` reports them as taken, as in the client.
+			if (engine::gui::FocusedTextBox(store) != engine::ecs::NULL_ENTITY)
+				input->TypeKeys(input->Typing, translated.Previous);
+			else
+				input->Typing = {};
 
 			// The keys as typed, before a device without a keyboard hides them:
 			// an emulated pad reads them.
@@ -244,27 +257,29 @@ namespace studio {
 			if (!keyboard) input->Down = {};
 			if (input->Down.Any()) input->LastSource = engine::scene::InputSource::Keyboard;
 
-			// The pointer moves the camera while the right button is held or a
-			// script has locked it, which is the camera script's rule; this
-			// forwards the motion in both cases and the button state.
-			if (mouse && ownsPointer && ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
-				input->Buttons = static_cast<uint8_t>(1u << static_cast<uint8_t>(MouseButton::Right));
-				input->LastSource = engine::scene::InputSource::MouseButton2;
+			// The first finger is the pointer scripts read, as in the client.
+			if (touched) {
+				input->LastSource = engine::scene::InputSource::Touch;
+				input->MousePosition = translated.MousePosition;
 			}
-			if (mouse && ownsPointer &&
-				(ImGui::IsMouseDown(ImGuiMouseButton_Right) ||
-				 input->Behaviour != engine::scene::MouseBehavior::Default))
-				input->MouseDelta = {io.MouseDelta.x, io.MouseDelta.y};
 
-			// **The left button as well, as of v0.15**, because a played world
-			// is a game and its scripts read clicks. Forwarding only the right
-			// one made a studio Play a place where aiming worked and shooting
-			// silently did not - which is the class of divergence `just
-			// client-smoke` exists to catch, one input along.
-			if (mouse && ownsPointer && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-				input->Buttons |= static_cast<uint8_t>(1u << static_cast<uint8_t>(MouseButton::Left));
-				input->LastSource = engine::scene::InputSource::MouseButton1;
+			// All pointer motion is forwarded, as in the client: whether it turns
+			// the camera is the camera script's rule, and `InputChanged` hears
+			// it either way.
+			if (mouse && ownsPointer) {
+				input->MouseDelta = {io.MouseDelta.x, io.MouseDelta.y};
+				if (input->MouseDelta.X != 0.0f || input->MouseDelta.Y != 0.0f)
+					input->LastSource = engine::scene::InputSource::MouseMovement;
 			}
+			const auto forward =
+				[&](ImGuiMouseButton held, MouseButton button, engine::scene::InputSource source) {
+					if (!mouse || !ownsPointer || !ImGui::IsMouseDown(held)) return;
+					input->Buttons |= static_cast<uint8_t>(1u << static_cast<uint8_t>(button));
+					input->LastSource = source;
+				};
+			forward(ImGuiMouseButton_Middle, MouseButton::Middle, engine::scene::InputSource::MouseButton3);
+			forward(ImGuiMouseButton_Right, MouseButton::Right, engine::scene::InputSource::MouseButton2);
+			forward(ImGuiMouseButton_Left, MouseButton::Left, engine::scene::InputSource::MouseButton1);
 
 			input->WheelDelta = mouse && ownsPointer ? io.MouseWheel : 0.0f;
 			if (input->WheelDelta != 0.0f) {
@@ -412,6 +427,9 @@ namespace studio {
 		}
 
 		view->World = replica;
+		// A client is played on the device its run was started from.
+		if (const DeviceEmulation &from = PanelPreview(splitFrom).Device; from.Active())
+			view->GuiPreview.Device.Follow(from);
 		view->CameraMemory.Place(replica, ViewportCameraPose{view->Frame, view->Yaw, view->Pitch});
 		view->SplitBeside = splitFrom + 1;
 		view->DockInto = 0;
@@ -672,6 +690,11 @@ namespace studio {
 				}
 
 				if (!portalTransfer) {
+					// The arrival was rebuilt without its client, so its own copy
+					// of the interface is made now, as a join makes one.
+					Universe->Enter(destination, [landed](Store &store) {
+						(void)engine::script::ResetPlayerGui(store, landed);
+					});
 					moved = std::make_unique<PlayLink>();
 					if (!moved->Start(*Universe, destination, Settings.TickRate, error, name, landed)) {
 						moved.reset();
@@ -684,6 +707,15 @@ namespace studio {
 					continue;
 				}
 				const WorldId replica = moved->ReplicaWorld();
+				// The client's own half goes with it. A portal shows no loading gui.
+				engine::game::TeleportLuggage luggage;
+				Universe->Enter(oldReplica, [&luggage](Store &store) {
+					luggage = engine::game::PackTeleportLuggage(store);
+				});
+				if (portalTransfer) luggage.Gui.clear();
+				Universe->Enter(replica, [&luggage](Store &store) {
+					engine::game::UnpackTeleportLuggage(store, luggage);
+				});
 				// Retarget before stopping the old link, which closes any views still
 				// showing its replica.
 				for (ViewportState &view : Extras) {

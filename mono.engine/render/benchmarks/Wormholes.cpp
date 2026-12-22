@@ -5,8 +5,8 @@
 // Device work is opt-in (MONO_WORMHOLE_GPU_BENCH=1, `just wormhole-gpu-bench`)
 // so CPU benchmark batches stay headless. Frames are paced to a capped rate.
 
+#include "RenderHookNames.hpp"
 #include "RendererTestHooks.hpp"
-#include "resources/GpuHeap.hpp"
 
 #include <engine/assets/Mesh.hpp>
 #include <engine/render/Renderer.hpp>
@@ -57,7 +57,7 @@ namespace {
 		SDL_GPUTransferBufferCreateInfo info{};
 		info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
 		info.size = uint32_t(stride * height);
-		SDL_GPUTransferBuffer *transfer = render::gpu::CreateTransferBuffer(device, &info);
+		SDL_GPUTransferBuffer *transfer = SDL_CreateGPUTransferBuffer(device, &info);
 		SDL_GPUCommandBuffer *command = SDL_AcquireGPUCommandBuffer(device);
 		SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(command);
 		SDL_GPUTextureRegion source{};
@@ -89,7 +89,7 @@ namespace {
 			}
 		}
 		SDL_UnmapGPUTransferBuffer(device, transfer);
-		render::gpu::ReleaseTransferBuffer(device, transfer);
+		SDL_ReleaseGPUTransferBuffer(device, transfer);
 		std::cout << "wormhole bench: lensed pixels " << lensed << " of " << uint64_t(width) * height << '\n';
 		return lensed ? sum / double(lensed) : 0.0;
 	}
@@ -184,16 +184,16 @@ BENCH("wormhole lens and cubes | 4 mixed mouths", 1) {
 		view.Lighting.Wormholes[index] = pair;
 	}
 	view.Lighting.WormholeCount = mouths.size();
-	render::test_support::SetWormholeSynchronousBakeForTests(true);
+	render::test_support::WormholeSynchronousBake.Arm();
 
 	render::OverlayImage overlay;
 	const core::Name lensPass("wormholes");
 	const core::Name cubePass("wormholes.cubes");
-	double lensMicroseconds = 0.0;
-	double cubeMicroseconds = 0.0;
+	double lensMilliseconds = 0.0;
+	double cubeMilliseconds = 0.0;
 	uint32_t lensSamples = 0;
 	uint32_t cubeSamples = 0;
-	uint64_t lastTiming = renderer.PassTimingSequence();
+	render::RenderPassTimes times(renderer);
 	const auto period = std::chrono::microseconds(1000000 / cap);
 	auto next = std::chrono::steady_clock::now();
 	for (uint32_t frame = 0; frame < frames; ++frame) {
@@ -202,16 +202,13 @@ BENCH("wormhole lens and cubes | 4 mixed mouths", 1) {
 			core::CFrame::LookAt({0.4f * std::sin(float(frame) * 0.05f), 0.5f, 9.0f}, {0.0f, 0.0f, 0.0f});
 		view.Damage.Scene = true;
 		(void)renderer.Render(std::span(&view, 1), overlay, nullptr, false);
-		const uint64_t sequence = renderer.PassTimingSequence();
-		if (sequence != lastTiming && frame > 8) {
-			lastTiming = sequence;
-			const auto &timings = renderer.PassTimings();
-			if (const auto found = timings.find(lensPass.Id()); found != timings.end()) {
-				lensMicroseconds += found->second;
+		if (times.Update() && frame > 8) {
+			if (const double milliseconds = times.Gpu(lensPass); milliseconds > 0.0) {
+				lensMilliseconds += milliseconds;
 				++lensSamples;
 			}
-			if (const auto found = timings.find(cubePass.Id()); found != timings.end()) {
-				cubeMicroseconds += found->second;
+			if (const double milliseconds = times.Gpu(cubePass); milliseconds > 0.0) {
+				cubeMilliseconds += milliseconds;
 				++cubeSamples;
 			}
 		}
@@ -220,20 +217,21 @@ BENCH("wormhole lens and cubes | 4 mixed mouths", 1) {
 	}
 
 	// One more frame with the step counts written instead of colour.
-	render::test_support::SetWormholeStepOutputForTests(true);
+	render::test_support::WormholeStepOutput.Arm();
 	renderer.Inspect(core::Name("wormholed"));
 	view.Damage.Scene = true;
 	(void)renderer.Render(std::span(&view, 1), overlay, nullptr, false);
 	const double steps = MeanSteps(renderer, core::Name("wormholed"), width, height);
 	renderer.Inspect({});
-	render::test_support::SetWormholeStepOutputForTests(false);
-	render::test_support::SetWormholeSynchronousBakeForTests(false);
+	render::test_support::WormholeStepOutput.Disarm();
+	render::test_support::WormholeSynchronousBake.Disarm();
 
 	std::cout << std::fixed << std::setprecision(3) << "wormhole bench " << width << "x" << height << ", "
-			  << mouths.size() << " mouths, " << frames << " frames at <= " << cap << " fps\n"
+			  << mouths.size() << " mouths, " << frames << " frames at <= " << cap << " fps"
+			  << render::bench::HookNames({render::RenderBoundary::PassGpu}) << " test.wormhole-step-output\n"
 			  << "  march steps per lensed pixel: " << steps << " (the sphere reads its table: 0 steps)\n"
-			  << "  lens pass GPU ms: " << (lensSamples ? lensMicroseconds / lensSamples / 1000.0 : -1.0)
-			  << " (" << lensSamples << " frames)\n"
-			  << "  cube update GPU ms: " << (cubeSamples ? cubeMicroseconds / cubeSamples / 1000.0 : -1.0)
-			  << " (" << cubeSamples << " frames with a refresh)\n";
+			  << "  lens pass GPU ms: " << (lensSamples ? lensMilliseconds / lensSamples : -1.0) << " ("
+			  << lensSamples << " frames)\n"
+			  << "  cube update GPU ms: " << (cubeSamples ? cubeMilliseconds / cubeSamples : -1.0) << " ("
+			  << cubeSamples << " frames with a refresh)\n";
 }

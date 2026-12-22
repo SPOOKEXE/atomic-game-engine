@@ -135,7 +135,7 @@ namespace engine::gui {
 		// Which of the parent's axes a scale resolves against.
 		SizeConstraint Constraint = SizeConstraint::RelativeXY;
 
-		// Which axes grow to fit the content.
+		// Which axes grow to fit the content. `Size` is the least they may be.
 		AutomaticSize Automatic = AutomaticSize::None;
 
 		// Explicit padding, for the reason every other `Reserved` gives.
@@ -228,7 +228,8 @@ namespace engine::gui {
 		// 0 is opaque and 1 is invisible.
 		float Transparency = 0.0f;
 
-		// The em size in pixels, before `Scaled` is applied.
+		// The line height in pixels, before `Scaled` is applied. Glyphs are drawn
+		// so that the font's ascent and descent together fill it, as in Roblox.
 		int32_t Size = 14;
 
 		// Which face to draw with, by role.
@@ -243,7 +244,8 @@ namespace engine::gui {
 		// Whether long text breaks onto further lines.
 		bool Wrapped = false;
 
-		// Whether the size shrinks until the text fits.
+		// Whether the text wraps and its size shrinks until it fits, without
+		// splitting a word.
 		//
 		// **Overrides `Size` rather than clamping it**, which is Roblox's
 		// behaviour: with this set, `Size` is the maximum and the drawn size is
@@ -260,7 +262,7 @@ namespace engine::gui {
 		// 1 draws no stroke, which is Roblox's default and its sense.
 		float StrokeTransparency = 1.0f;
 
-		// Line spacing as a multiple of the em size.
+		// Line spacing as a multiple of `Size`.
 		float LineHeight = 1.0f;
 
 		// How many characters of the string are shown, or -1 for all of it.
@@ -306,6 +308,40 @@ namespace engine::gui {
 		// An optional stable catalogue key. Label::Text remains the source
 		// fallback, while the resolved locale stays local to the viewer.
 		core::Name LocalizationKey;
+	};
+
+	// How a text instance's characters become glyphs, beyond its font and size.
+	//
+	// Outside `Label` for `LabelPresentation`'s reason: the packed `Label` row
+	// predates these fields.
+	//
+	// @since v0.27
+	struct LabelShaping {
+		// The paragraph direction. `Automatic` reads it from the text.
+		TextDirection Direction = TextDirection::Automatic;
+
+		// A comma-separated OpenType feature list, read by `ParseTextFeatures`.
+		// A refused list shapes the text as if it were empty.
+		std::string OpenTypeFeatures;
+	};
+
+	// How the text under one element finds its translation when no label names a
+	// key.
+	//
+	// Present only where an author changed one of the two, so an element without
+	// a row means `AutoLocalize` on and no table of its own.
+	//
+	// @since v0.27
+	struct LocalizationScope {
+		// A `LocalizationTable` searched before the world's own, for everything
+		// under this element, or null.
+		ecs::Entity RootLocalizationTable;
+
+		// Whether text under this element is looked up by what it says. A label
+		// with a `LocalizationKey` is translated either way.
+		bool AutoLocalize = true;
+		// Keeps the saved row free of uninitialised bytes.
+		uint8_t Reserved[7] = {};
 	};
 
 	// One bounded typed value supplied to a localized label message.
@@ -439,9 +475,9 @@ namespace engine::gui {
 		// depend on where the mouse is, which is a script bug nobody could see.
 		bool AutoButtonColor = true;
 
-		// Makes the button its own modal scope root, exactly as an enabled
-		// `UIModalScope` child would: while it draws, pointer, focus and
-		// selection in its collector stay inside the button's subtree.
+		// Frees the mouse from `MouseBehavior`'s lock while the button draws,
+		// unless the right button is held. See `FreesMouse`. It routes no input:
+		// what keeps input inside a dialog is a `UIModalScope`.
 		bool Modal = false;
 
 		// Whether this button is `GuiService.SelectedObject`. The two are kept
@@ -987,11 +1023,19 @@ namespace engine::gui {
 		// Whether the tree is rebuilt when the player respawns.
 		bool ResetOnSpawn = true;
 
-		// Whether the canvas covers the top bar's strip as well.
-		bool IgnoreGuiInset = false;
+		// The part of the screen a `ScreenGui` covers. `IgnoreGuiInset` is an older
+		// spelling of it and has no field.
+		ScreenInsets SafeInsets = ScreenInsets::CoreUISafeInsets;
+
+		// Whether a `ScreenGui` is cut to the device's safe area rather than to the
+		// screen. Nothing is cut when `SafeInsets` is `None`.
+		bool ClipToDeviceSafeArea = true;
+
+		// What a full-screen element of a `ScreenGui` does beside a cutout.
+		SafeAreaCompatibility Compatibility = SafeAreaCompatibility::FullscreenExtension;
 
 		// Keeps object-representation serialization deterministic.
-		uint8_t Reserved[3] = {};
+		uint8_t Reserved[1] = {};
 	};
 
 	// The one affine map from a collector's logical canvas into the presentation
@@ -1028,6 +1072,15 @@ namespace engine::gui {
 	struct Canvas {
 		// The rectangle this collector's roots lay out inside, in pixels.
 		core::Rect Area;
+
+		// The whole screen in the same pixels, and empty for any collector but a
+		// `ScreenGui`.
+		core::Rect Screen;
+
+		// The device's safe area in the same pixels. An element covering it draws
+		// its background over `Screen`. Empty when none does: there is no cutout,
+		// or `Layer::Compatibility` says not to.
+		core::Rect Covered;
 	};
 
 	// The pixel canvas a spatial collector was resolved to.
@@ -1201,7 +1254,18 @@ namespace engine::gui {
 		bool Active = false;
 
 		// Explicit padding, for the reason every other `Reserved` gives.
-		uint8_t Reserved[7] = {};
+		uint8_t Reserved[3] = {};
+
+		// How near the local player's character must be, in studs, for a left
+		// click to press this canvas rather than use the tool they hold.
+		//
+		// Measured from the character's root to the closest point of the canvas.
+		// Zero gives every click to the tool. With no tool in hand it changes
+		// nothing. `render::HeldToolTakesPress` is the reader.
+		//
+		// Last, where a row saved before it was declared holds zeroed padding,
+		// which reads as this default.
+		float ToolPunchThroughDistance = 0.0f;
 	};
 
 	// A collector that faces the camera at a point in the world.
@@ -1375,6 +1439,69 @@ namespace engine::gui {
 	//
 	// @since v0.26
 	struct ViewportPhysicsEnabled {};
+
+	// The video a `VideoFrame` shows and how it plays.
+	//
+	// `gui` names the video and never decodes it. A client's player does, and
+	// keeps the texture `VideoTextureName` names up to date.
+	//
+	// @since v0.27
+	struct VideoSource {
+		// The content name of an MPEG-1 program stream.
+		core::Name Video;
+
+		// How loud its sound track is: 1 as recorded, on `scene::Sound`'s scale.
+		float Volume = 1.0f;
+
+		// Whether it starts again when it ends.
+		bool Looped = false;
+
+		// Explicit padding, for the reason every other `Reserved` gives.
+		uint8_t Reserved[3] = {};
+	};
+
+	// Whether a `VideoFrame` should be playing.
+	//
+	// Apart from `VideoSource` because the two are written by different
+	// machines. A viewer's own `Play` and `Pause`, and the end of the video,
+	// write this row locally. A server write to it starts or stops the video for
+	// every viewer. A server write to the volume must do neither, and a shared
+	// row would bring the server's old answer along with it.
+	//
+	// @since v0.27
+	struct VideoPlaying {
+		// Whether the video advances.
+		bool Playing = false;
+	};
+
+	// Where this viewer's playback of a `VideoFrame` is.
+	//
+	// Derived and viewer-local: never saved and never replicated. The player
+	// writes it every frame the video advances. Assigning
+	// `VideoFrame.TimePosition` is the one other writer, and it moves `Seeks`.
+	// No draw reads this row, so a playing video leaves the compiled interface
+	// alone.
+	//
+	// @since v0.27
+	struct VideoPlayback {
+		// The position in the video, in seconds.
+		double TimePosition = 0.0;
+
+		// How long the video is, in seconds. Zero until it has loaded.
+		double TimeLength = 0.0;
+
+		// The video's own size, in pixels. Zero until it has loaded.
+		core::Vector2 Resolution;
+
+		// Moves when something other than the player set `TimePosition`.
+		uint32_t Seeks = 0;
+
+		// Whether the player holds the video and can show it.
+		bool IsLoaded = false;
+
+		// Explicit padding, for the reason every other `Reserved` gives.
+		uint8_t Reserved[3] = {};
+	};
 
 	// --- the modifiers ------------------------------------------------------
 	//
@@ -1744,11 +1871,11 @@ namespace engine::gui {
 		// Width divided by height.
 		float Ratio = 1.0f;
 
-		// Whether the ratio fits inside the resolved size or scales with the
-		// parent's.
+		// Whether the shape is the largest that fits inside the resolved size, or
+		// keeps the resolved `Dominant` axis and lets the other one overflow.
 		AspectType Type = AspectType::FitWithinMaxSize;
 
-		// Which axis the other is derived from.
+		// Which axis `ScaleWithParentSize` keeps.
 		DominantAxis Dominant = DominantAxis::Width;
 
 		// Explicit padding, for the reason every other `Reserved` gives.
@@ -1835,6 +1962,12 @@ namespace engine::gui {
 		LineJoin Join = LineJoin::Round;
 		StrokeSizing Sizing = StrokeSizing::FixedSize;
 		//@}
+
+		// Where this outline paints among its parent's other `UIStroke`s; a
+		// higher one is in front. Equal ones keep sibling order.
+		//
+		// @since v0.27
+		int32_t ZIndex = 0;
 	};
 
 	// Multiplies a ramp of colour and transparency into what the parent draws.
@@ -1883,15 +2016,66 @@ namespace engine::gui {
 		uint8_t Reserved[3] = {};
 	};
 
-	// Multiplies the parent's resolved size and text size.
+	// Grows the parent and everything inside it, pixels and writing alike.
 	//
 	// @since v0.8
 	struct Scale {
-		// What the parent's resolved size and text size are multiplied by.
-		//
-		// Applied after layout rather than during it, so scaling a container
-		// does not re-flow what is inside it.
+		// What the parent's resolved size is multiplied by, and every offset,
+		// padding, text size, corner and stroke from there down. Nested scales
+		// multiply. `SizeLimits` and `TextSizeLimits` stay in screen pixels.
 		float Factor = 1.0f;
+	};
+
+	// The modifiers an element carries itself, each behind a mode.
+	//
+	// Every `GuiObject` offers the modes as properties. The row exists only on an
+	// element where one of them was changed. A mode that is not `None` is read in
+	// place of the matching modifier child; `None` leaves the child in charge. The
+	// values behind a mode stay when it is switched off.
+	//
+	// @since v0.27
+	struct ElementModifiers {
+		// Space held back inside the edges. `PaddingMode::All` keeps the four equal.
+		Padding Inset;
+
+		// What places the children, by `Arrange`. The two share every setting they
+		// have in common, and `Arrange` decides the list's direction.
+		//@{
+		ListLayout List;
+		GridLayout Grid;
+		//@}
+
+		// The shape, read while `Shape` is set. `Shape` decides its type.
+		AspectRatio Aspect;
+
+		// The size limits, read by `Limits`.
+		SizeLimits Size;
+
+		// The sizes `TextScaled` may pick. A largest of zero is `TextSize`.
+		TextSizeLimits Text{1, 0};
+
+		// The corner radius while `Corners` is `Rounded`.
+		Corner Round;
+
+		// The outline, drawn while `Outlined` is set, which decides what it goes around.
+		Stroke Outline;
+
+		// Multiplies the element and everything inside it, as a `UIScale` child does.
+		// One leaves the child in charge.
+		Scale Zoom;
+
+		// Which of the above count.
+		//@{
+		PaddingMode Padded = PaddingMode::None;
+		ArrangeMode Arrange = ArrangeMode::None;
+		AspectMode Shape = AspectMode::None;
+		SizeLimitMode Limits = SizeLimitMode::None;
+		CornerMode Corners = CornerMode::None;
+		OutlineMode Outlined = OutlineMode::None;
+		//@}
+
+		// Explicit padding, for the reason every other `Reserved` gives.
+		uint8_t Reserved[2] = {};
 	};
 
 	// An authored presentation clip attached below the GuiObject it affects.
@@ -1972,6 +2156,15 @@ namespace engine::gui {
 		// @since v0.18
 		core::Vector2 TextBounds;
 
+		// The box text is placed in, from the element's own corner: the element
+		// inside its `UIPadding`. Only set on an element with text.
+		//
+		// @since v0.27
+		//@{
+		core::Vector2 TextMin;
+		core::Vector2 TextMax;
+		//@}
+
 		// How deep in the tree, counted from the collector. The tiebreak that
 		// makes paint order total.
 		int32_t Depth = 0;
@@ -1986,6 +2179,10 @@ namespace engine::gui {
 		// on top.
 		int32_t Order = 0;
 
+		// Every `UIScale` on this element and above it, multiplied together.
+		// What an authored pixel - a corner, a border line - is drawn at.
+		float Scale = 1.0f;
+
 		// Whether this element descends from an enabled collector and every
 		// ancestor between was visible.
 		//
@@ -1995,7 +2192,7 @@ namespace engine::gui {
 		// after being detached.
 		bool Rendered = false;
 
-		// Whether `TextBounds` fits inside `AbsoluteSize`.
+		// Whether `TextBounds` fits between `TextMin` and `TextMax`.
 		//
 		// Roblox's `TextFits`, and it is stored rather than left for a caller to
 		// derive so that the comparison happens once, in the pass that produced
@@ -2138,7 +2335,7 @@ namespace engine::gui {
 		// Length along the handle's local Z axis, in studs.
 		float Length = 1.0f;
 
-		// Width passed to the overlay drawer.
+		// Width of the drawn line, in metres.
 		float Thickness = 1.0f;
 	};
 
@@ -2266,6 +2463,39 @@ namespace engine::gui {
 		// Explicit padding, for the reason every other `Reserved` gives. Both
 		// handles align the whole component to eight.
 		uint8_t Reserved[6] = {};
+	};
+
+	// What the local viewer's pointer is over and holding.
+	//
+	// `Router` writes it onto the `GuiService` and `GuiObject.GuiState` reads it.
+	// One row per world rather than a flag per element, so a destroyed element
+	// needs no clean-up. Never saved or replicated: each client's pointer is its
+	// own.
+	//
+	// @since v0.27
+	struct PointerInteraction {
+		// The element under the pointer, or null.
+		ecs::Entity Hovered;
+		// The element the button went down on and still holds, or null.
+		ecs::Entity Pressed;
+	};
+
+	// The viewer's screen as the interface was last laid out on it, each area of
+	// `ScreenInsets` as a rectangle in `GuiObject.AbsolutePosition`'s space.
+	//
+	// `Layout` writes it onto the `GuiService`, whose `GetInsetArea`,
+	// `GetGuiInset` and `TopbarInset` read it. Never saved or replicated: each
+	// client's screen is its own.
+	//
+	// @since v0.27
+	struct ScreenAreas {
+		// Indexed by `ScreenInsets`.
+		core::Rect Areas[4];
+
+		// One area.
+		const core::Rect &Of(ScreenInsets insets) const {
+			return Areas[static_cast<size_t>(insets)];
+		}
 	};
 
 	// Viewer-local input-method text. Kept apart from the serializable service

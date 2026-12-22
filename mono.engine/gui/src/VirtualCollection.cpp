@@ -1,3 +1,5 @@
+#include "Utf8.hpp"
+
 #include <engine/ecs/Components.hpp>
 #include <engine/gui/VirtualCollection.hpp>
 
@@ -5,7 +7,6 @@
 #include <cstddef>
 #include <stdexcept>
 #include <unordered_set>
-#include <utf8proc.h>
 #include <utility>
 
 namespace engine::gui {
@@ -17,22 +18,6 @@ namespace engine::gui {
 			auto *values = static_cast<T *>(destination);
 			for (size_t index = 0; index < count; index++)
 				values[index] = {};
-		}
-
-		bool ValidUtf8(std::string_view text) {
-			for (size_t offset = 0; offset < text.size();) {
-				utf8proc_int32_t codepoint = 0;
-				const utf8proc_ssize_t consumed = utf8proc_iterate(
-					reinterpret_cast<const utf8proc_uint8_t *>(text.data() + offset),
-					static_cast<utf8proc_ssize_t>(text.size() - offset),
-					&codepoint
-				);
-				if (consumed <= 0) {
-					return false;
-				}
-				offset += static_cast<size_t>(consumed);
-			}
-			return true;
 		}
 
 		bool ValidText(std::string_view text) {
@@ -65,6 +50,7 @@ namespace engine::gui {
 			case ecs::PropertyType::ColorSequence:
 				return true;
 			case ecs::PropertyType::Reference:
+			case ecs::PropertyType::Ray:
 			case ecs::PropertyType::Opaque:
 				return false;
 			}
@@ -145,6 +131,7 @@ namespace engine::gui {
 				}
 				return true;
 			case ecs::PropertyType::Reference:
+			case ecs::PropertyType::Ray:
 			case ecs::PropertyType::Opaque:
 				return false;
 			}
@@ -194,6 +181,7 @@ namespace engine::gui {
 			case ecs::PropertyType::ColorSequence:
 				return AddBytes(total, 4 + 16 * value.ColorSequence.Count);
 			case ecs::PropertyType::Reference:
+			case ecs::PropertyType::Ray:
 			case ecs::PropertyType::Opaque:
 				return false;
 			}
@@ -310,6 +298,7 @@ namespace engine::gui {
 				}
 				break;
 			case ecs::PropertyType::Reference:
+			case ecs::PropertyType::Ray:
 			case ecs::PropertyType::Opaque:
 				break;
 			}
@@ -427,6 +416,7 @@ namespace engine::gui {
 				break;
 			}
 			case ecs::PropertyType::Reference:
+			case ecs::PropertyType::Ray:
 			case ecs::PropertyType::Opaque:
 				break;
 			}

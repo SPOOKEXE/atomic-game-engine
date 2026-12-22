@@ -1,12 +1,17 @@
+#include "CompoundContact.hpp"
+#include "PipelineInternals.hpp"
+#include "RigidSolverState.hpp"
+#include "ShapeSupport.hpp"
 #include "WorkBudgetInternal.hpp"
 #include "WorldResource.hpp"
 
+#include <engine/collision/TriangleMesh.hpp>
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Log.hpp>
-#include <engine/core/Metrics.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Shapes.hpp>
 #include <engine/scene/CollisionShapes.hpp>
@@ -14,17 +19,23 @@
 #include <engine/scene/Constraints.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/content/ShapedColliders.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/environment/Gravity.hpp>
+#include <engine/scene/streaming/CellSimulation.hpp>
 
 #include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
 #include <limits>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace engine::physics {
@@ -231,7 +242,9 @@ namespace engine::physics {
 			FailPhysicsWork(
 				store, stage, std::string(what) + "=" + std::to_string(count) + "/" + std::to_string(maximum)
 			);
-		ChargePhysicsWork(store, stage, count);
+		// The rows are counted by the store and not walked, so a world is not
+		// charged each tick for what only stands in it.
+		ChargePhysicsWork(store, stage, count == 0 ? 0 : 1);
 	}
 	namespace {
 		struct RegionHash {
@@ -243,131 +256,255 @@ namespace engine::physics {
 			}
 		};
 
+		// What a body in a heap has been seen to cost a tick, in work units, with
+		// something to spare.
+		constexpr uint64_t WORK_PER_ACTIVE_BODY = 160;
+
+		// Bodies to a worker while their regions are found.
+		constexpr size_t ADMISSION_RUN = 2048;
+
+		// Bits for the parked test over the sorted `Active`, unless the ids
+		// spread past a few words per active body.
+		void IndexActive(PhysicsWorkBudget &budget) {
+			if (budget.Active.empty()) return;
+			const uint64_t span = budget.Active.back() - budget.Active.front();
+			const uint64_t words = span / 64 + 1;
+			if (words > budget.Active.size() * 8 + 1024) return;
+			budget.ActiveLow = budget.Active.front();
+			budget.ActiveBits.assign(static_cast<size_t>(words), 0);
+			for (const uint64_t id : budget.Active) {
+				const uint64_t offset = id - budget.ActiveLow;
+				budget.ActiveBits[offset / 64] |= uint64_t{1} << (offset % 64);
+			}
+		}
+
 		// Chooses this tick's active moving bodies and returns how many. Each
 		// region keeps at most its quota (the smaller of `MovingBodies` and
 		// `RegionQuota`), a run in id order starting at `WindowTurn * quota`
 		// modulo the region's count. Humanoid root bodies are always active.
+		// A budget with `Only` set keeps those bodies and nothing else.
 		uint64_t AdmitMovingWindow(ecs::Store &store, PhysicsWorkBudget &budget) {
 			budget.Windowed = false;
 			budget.Active.clear();
 			budget.ActiveBits.clear();
 			if (budget.RegionQuota == 0) budget.RegionQuota = INITIAL_REGION_QUOTA;
-			const uint64_t perRegion = std::min(budget.Limits.MovingBodies, budget.RegionQuota);
+			uint64_t perRegion = std::min(budget.Limits.MovingBodies, budget.RegionQuota);
 			if (perRegion == 0)
 				FailPhysicsWork(store, PhysicsWorkStage::Admission, "moving bodies per region=0");
+			if (!budget.Only.empty()) {
+				budget.Windowed = true;
+				budget.Active = budget.Only;
+				IndexActive(budget);
+				return budget.Active.size();
+			}
 
 			static thread_local std::vector<uint64_t> pinned;
 			pinned.clear();
 			store.Query<const scene::Humanoid>()
-				.Without<scene::OutsideWorld, scene::PhysicsRootMember>()
+				.Without<scene::OutsideWorld, scene::PhysicsRootMember, scene::Suspended>()
 				.Each([&](ecs::Entity row, const scene::Humanoid &humanoid) {
 					const ecs::Entity body = humanoid.RootPart == ecs::NULL_ENTITY ? row : humanoid.RootPart;
 					if (store.Has<scene::Motion>(body)) pinned.push_back(body.Id);
 				});
 			std::sort(pinned.begin(), pinned.end());
 
-			// Bodies are bucketed by region through a small table rather than
-			// sorted as a whole: a region within its quota keeps every body, so
-			// only the ids of an over-quota region need sorting for its window.
-			// Region order does not matter, `Active` is sorted afterwards.
-			static thread_local std::vector<std::array<int64_t, 3>> regions;
-			static thread_local std::vector<uint32_t> regionOf;
-			static thread_local std::vector<uint64_t> ids;
-			static thread_local std::vector<size_t> starts;
-			static thread_local std::vector<uint64_t> grouped;
-			regions.clear();
-			regionOf.clear();
-			ids.clear();
-			std::unordered_map<std::array<int64_t, 3>, uint32_t, RegionHash> lookup;
+			// Each body's region, by number. Workers name the regions of a run of rows
+			// among themselves first, so the one table is asked once a run for each
+			// region in it. Region order does not matter: `Active` is in id order.
+			using Region = std::array<int64_t, 3>;
+			struct Run {
+				std::vector<Region> Regions;
+				std::vector<uint32_t> Number;
+				std::unordered_map<Region, uint32_t, RegionHash> Lookup;
+			};
+			static thread_local std::vector<Region> ownerCells;
+			static thread_local std::vector<uint32_t> ownerRegionOf;
+			static thread_local std::vector<uint64_t> ownerIds;
+			static thread_local std::vector<Run> ownerRuns;
+			std::vector<Region> &cells = ownerCells;
+			std::vector<uint32_t> &regionOf = ownerRegionOf;
+			std::vector<uint64_t> &ids = ownerIds;
+			std::vector<Run> &runs = ownerRuns;
 			const float edge = static_cast<float>(std::max<uint64_t>(budget.Limits.RegionMetres, 1));
-			// Bodies in storage are never integrated, so they take no quota.
+			// Bodies in storage are never integrated, so they take no quota. Those
+			// in a resting cell take none either and are parked.
+			budget.Windowed = store.Query<const scene::Motion, const scene::Suspended>().Count() != 0;
+			const size_t rows =
+				store.Query<const scene::Motion, const scene::Transform>()
+					.Without<scene::OutsideWorld, scene::PhysicsRootMember, scene::Suspended>()
+					.Count();
+			cells.resize(rows);
+			regionOf.resize(rows);
+			ids.resize(rows);
 			store.Query<const scene::Motion, const scene::Transform>()
-				.Without<scene::OutsideWorld, scene::PhysicsRootMember>()
-				.Each([&](ecs::Entity entity, const scene::Motion &, const scene::Transform &transform) {
-					const core::Vector3 &at = transform.Frame.Position;
-					const auto cell = [edge](float value) {
-						return std::isfinite(value) ? static_cast<int64_t>(std::floor(value / edge)) : 0;
-					};
-					const std::array<int64_t, 3> region{cell(at.X), cell(at.Y), cell(at.Z)};
+				.Without<scene::OutsideWorld, scene::PhysicsRootMember, scene::Suspended>()
+				.EachBatchEntitiesParallel(
+					[&](size_t first,
+						size_t count,
+						const ecs::Entity *entities,
+						const scene::Motion *,
+						const scene::Transform *transforms) {
+						const auto cell = [edge](float value) {
+							return std::isfinite(value) ? static_cast<int64_t>(std::floor(value / edge)) : 0;
+						};
+						for (size_t row = 0; row < count; row++) {
+							const core::Vector3 &at = transforms[row].Frame.Position;
+							cells[first + row] = {cell(at.X), cell(at.Y), cell(at.Z)};
+							ids[first + row] = entities[row].Id;
+						}
+					},
+					ADMISSION_RUN
+				);
+			const size_t runCount = (rows + ADMISSION_RUN - 1) / ADMISSION_RUN;
+			if (runs.size() < runCount) runs.resize(runCount);
+			const auto eachRun = [&](const auto &body) {
+				parallel::Jobs::For(
+					runCount,
+					1,
+					[&](size_t first, size_t last) {
+						for (size_t at = first; at < last; at++)
+							body(runs[at], at * ADMISSION_RUN, std::min(rows, (at + 1) * ADMISSION_RUN));
+					},
+					2
+				);
+			};
+			eachRun([&](Run &run, size_t begin, size_t end) {
+				run.Regions.clear();
+				run.Lookup.clear();
+				for (size_t at = begin; at < end; at++) {
 					// Neighbouring rows are usually in the same region.
-					if (regionOf.empty() || regions[regionOf.back()] != region) {
-						const auto [found, added] =
-							lookup.try_emplace(region, static_cast<uint32_t>(regions.size()));
-						if (added) regions.push_back(region);
-						regionOf.push_back(found->second);
-					} else {
-						regionOf.push_back(regionOf.back());
+					if (at != begin && cells[at] == cells[at - 1]) {
+						regionOf[at] = regionOf[at - 1];
+						continue;
 					}
-					ids.push_back(entity.Id);
-				});
-			starts.assign(regions.size() + 1, 0);
+					const auto [found, added] =
+						run.Lookup.try_emplace(cells[at], static_cast<uint32_t>(run.Regions.size()));
+					if (added) run.Regions.push_back(cells[at]);
+					regionOf[at] = found->second;
+				}
+			});
+			std::unordered_map<Region, uint32_t, RegionHash> lookup;
+			for (size_t at = 0; at < runCount; at++) {
+				Run &run = runs[at];
+				run.Number.clear();
+				for (const Region &region : run.Regions)
+					run.Number.push_back(
+						lookup.try_emplace(region, static_cast<uint32_t>(lookup.size())).first->second
+					);
+			}
+			eachRun([&](Run &run, size_t begin, size_t end) {
+				for (size_t at = begin; at < end; at++)
+					regionOf[at] = run.Number[regionOf[at]];
+			});
+			std::vector<uint64_t> counts(lookup.size(), 0);
 			for (const uint32_t region : regionOf)
-				starts[region + 1]++;
-			for (size_t region = 0; region < regions.size(); region++)
-				starts[region + 1] += starts[region];
-			grouped.resize(ids.size());
-			{
-				std::vector<size_t> cursor(starts.begin(), starts.end() - 1);
-				for (size_t at = 0; at < ids.size(); at++)
-					grouped[cursor[regionOf[at]]++] = ids[at];
+				counts[region]++;
+
+			// The quota is each region's and learns from the tick before, and a world
+			// may open with a thousand regions awake. What they simulate together is
+			// kept to what a tick can pay for.
+			const uint64_t affordable = std::max<uint64_t>(
+				{budget.Limits.WorkPerTick / WORK_PER_ACTIVE_BODY, INITIAL_REGION_QUOTA, counts.size()}
+			);
+			const auto simulated = [&](uint64_t quota) {
+				uint64_t total = 0;
+				for (const uint64_t count : counts)
+					total += std::min(count, quota);
+				return total;
+			};
+			if (simulated(perRegion) > affordable) {
+				// The largest quota that keeps to it. One body a region always does.
+				uint64_t fits = 1;
+				uint64_t over = std::min<uint64_t>(perRegion, ids.size());
+				while (over - fits > 1) {
+					const uint64_t middle = fits + (over - fits) / 2;
+					(simulated(middle) > affordable ? over : fits) = middle;
+				}
+				perRegion = fits;
 			}
 
-			for (size_t region = 0; region < regions.size(); region++) {
-				const auto begin = grouped.begin() + static_cast<std::ptrdiff_t>(starts[region]);
-				const auto end = grouped.begin() + static_cast<std::ptrdiff_t>(starts[region + 1]);
-				const size_t count = static_cast<size_t>(end - begin);
+			if (std::any_of(counts.begin(), counts.end(), [&](uint64_t count) { return count > perRegion; }))
+				budget.Windowed = true;
+			if (!budget.Windowed) return rows;
+
+			// A region over its quota keeps the bodies ranked from its window's start
+			// onwards in id order, wrapping. Bodies are visited in that order, so
+			// each one's rank is how many of its region came before.
+			struct Window {
+				uint64_t Seen = 0;
+				uint64_t From = 0;
+				uint64_t Until = 0;
+				bool Wraps = false;
+			};
+			std::vector<Window> windows(counts.size());
+			for (size_t region = 0; region < counts.size(); region++) {
+				const uint64_t count = counts[region];
 				if (count <= perRegion) {
-					budget.Active.insert(budget.Active.end(), begin, end);
+					windows[region] = {0, 0, count, false};
+					continue;
+				}
+				const uint64_t from = (budget.WindowTurn * perRegion) % count;
+				const uint64_t until = from + perRegion;
+				windows[region] = {0, from, until <= count ? until : until - count, until > count};
+			}
+			const auto visit = [&](uint64_t id, uint32_t region) {
+				Window &window = windows[region];
+				const uint64_t rank = window.Seen++;
+				const bool after = rank >= window.From, before = rank < window.Until;
+				if (window.Wraps ? after || before : after && before) budget.Active.push_back(id);
+			};
+			if (rows != 0) {
+				const auto [low, high] = std::minmax_element(ids.begin(), ids.end());
+				const uint64_t lowest = *low, span = *high - *low + 1;
+				// A table by id, unless the ids spread past a few places per body.
+				if (span <= rows * 8 + 65536) {
+					static thread_local std::vector<uint32_t> regionAt;
+					constexpr uint32_t NOBODY = UINT32_MAX;
+					regionAt.assign(static_cast<size_t>(span), NOBODY);
+					for (size_t at = 0; at < rows; at++)
+						regionAt[ids[at] - lowest] = regionOf[at];
+					for (size_t at = 0; at < regionAt.size(); at++)
+						if (regionAt[at] != NOBODY) visit(lowest + at, regionAt[at]);
 				} else {
-					budget.Windowed = true;
-					// The window is the ids ranked `offset` onwards in id order,
-					// wrapping. `Active` is sorted below, so only which ids those
-					// are matters: two selections find them without sorting the
-					// region.
-					const size_t offset = static_cast<size_t>((budget.WindowTurn * perRegion) % count);
-					const size_t last = offset + static_cast<size_t>(perRegion);
-					const auto at = [begin](size_t rank) {
-						return begin + static_cast<std::ptrdiff_t>(rank);
-					};
-					if (last <= count) {
-						std::nth_element(begin, at(offset), end);
-						std::nth_element(at(offset), at(last), end);
-						budget.Active.insert(budget.Active.end(), at(offset), at(last));
-					} else {
-						const size_t wrapped = last - count;
-						std::nth_element(begin, at(wrapped), end);
-						std::nth_element(at(wrapped), at(offset), end);
-						budget.Active.insert(budget.Active.end(), begin, at(wrapped));
-						budget.Active.insert(budget.Active.end(), at(offset), end);
-					}
+					std::vector<std::pair<uint64_t, uint32_t>> sorted(rows);
+					for (size_t at = 0; at < rows; at++)
+						sorted[at] = {ids[at], regionOf[at]};
+					std::sort(sorted.begin(), sorted.end());
+					for (const auto &[id, region] : sorted)
+						visit(id, region);
 				}
 			}
-			if (!budget.Windowed) {
-				budget.Active.clear();
-				return ids.size();
+			if (!pinned.empty()) {
+				const auto middle = static_cast<std::ptrdiff_t>(budget.Active.size());
+				budget.Active.insert(budget.Active.end(), pinned.begin(), pinned.end());
+				std::inplace_merge(
+					budget.Active.begin(), budget.Active.begin() + middle, budget.Active.end()
+				);
+				budget.Active.erase(
+					std::unique(budget.Active.begin(), budget.Active.end()), budget.Active.end()
+				);
 			}
-			budget.Active.insert(budget.Active.end(), pinned.begin(), pinned.end());
-			std::sort(budget.Active.begin(), budget.Active.end());
-			budget.Active.erase(std::unique(budget.Active.begin(), budget.Active.end()), budget.Active.end());
-			// Bits for the parked test, unless the ids spread past a few
-			// words per active body.
-			if (!budget.Active.empty()) {
-				const uint64_t span = budget.Active.back() - budget.Active.front();
-				const uint64_t words = span / 64 + 1;
-				if (words <= budget.Active.size() * 8 + 1024) {
-					budget.ActiveLow = budget.Active.front();
-					budget.ActiveBits.assign(static_cast<size_t>(words), 0);
-					for (const uint64_t id : budget.Active) {
-						const uint64_t offset = id - budget.ActiveLow;
-						budget.ActiveBits[offset / 64] |= uint64_t{1} << (offset % 64);
-					}
-				}
-			}
+			IndexActive(budget);
 			return budget.Active.size();
 		}
 	}
 
 	namespace {
+		// Tells gravity which bodies sit the tick out.
+		void PublishParked(ecs::Store &store, const PhysicsWorkBudget &budget) {
+			auto *parked = store.ResourceMutable<scene::ParkedMotion>();
+			if (parked == nullptr) {
+				if (!budget.Windowed) return;
+				store.SetResource(scene::ParkedMotion{});
+				parked = store.ResourceMutable<scene::ParkedMotion>();
+			}
+			parked->Any = budget.Windowed;
+			parked->ActiveLow = budget.ActiveLow;
+			parked->ActiveBits = budget.ActiveBits;
+			parked->Active.clear();
+			if (budget.ActiveBits.empty()) parked->Active = budget.Active;
+		}
+
 		// Counts joint rows and records which are solved this tick in
 		// `scene::JointAdmission`. Over `limit`, the `limit` lowest entity ids
 		// are admitted and the rest sit out as if disabled; nothing latches,
@@ -375,13 +512,13 @@ namespace engine::physics {
 		// each time the number left out changes.
 		void AdmitJoints(ecs::Store &store, uint64_t limit) {
 			// Joints in storage are never solved, so they never take a place
-			// under the cap from a joint in Workspace.
-			const uint64_t count = store.Query<const scene::JointInstance>()
-									   .Without<scene::OutsideWorld, scene::PhysicsRootMember>()
-									   .Count() +
-								   store.Query<const scene::WeldConstraint>()
-									   .Without<scene::OutsideWorld, scene::PhysicsRootMember>()
-									   .Count() +
+			// under the cap from a joint in Workspace. A weld between two anchored
+			// parts is not solved either.
+			static const LiveWelds NONE;
+			PhysicsWorld *world = PreparedWorldMutable(store);
+			if (world != nullptr) PipelineInternals::Solver(*world).Welds.Sync(store);
+			const LiveWelds &welds = world == nullptr ? NONE : PipelineInternals::Solver(*world).Welds;
+			const uint64_t count = welds.Joints().size() + welds.Constraints().size() +
 								   store.Query<const scene::Constraint>()
 									   .Without<scene::OutsideWorld, scene::PhysicsRootMember>()
 									   .Count();
@@ -391,12 +528,9 @@ namespace engine::physics {
 				static thread_local std::vector<uint64_t> ids;
 				ids.clear();
 				ids.reserve(count);
-				store.Query<const scene::JointInstance>()
-					.Without<scene::OutsideWorld, scene::PhysicsRootMember>()
-					.Each([&](ecs::Entity row, const scene::JointInstance &) { ids.push_back(row.Id); });
-				store.Query<const scene::WeldConstraint>()
-					.Without<scene::OutsideWorld, scene::PhysicsRootMember>()
-					.Each([&](ecs::Entity row, const scene::WeldConstraint &) { ids.push_back(row.Id); });
+				for (const auto rows : {welds.Joints(), welds.Constraints()})
+					for (const ecs::Entity row : rows)
+						ids.push_back(row.Id);
 				store.Query<const scene::Constraint>()
 					.Without<scene::OutsideWorld, scene::PhysicsRootMember>()
 					.Each([&](ecs::Entity row, const scene::Constraint &) { ids.push_back(row.Id); });
@@ -425,7 +559,6 @@ namespace engine::physics {
 				else
 					ENGINE_INFO("joint cap: all {} joints active again", admission.Joints);
 			}
-			core::Metrics::SetGauge("physics.joints.inactive", static_cast<double>(admission.Inactive));
 			store.SetResource(admission);
 		}
 	}
@@ -446,6 +579,7 @@ namespace engine::physics {
 		budget->InProgress = true;
 		const auto &limits = budget->Limits;
 		ChargePhysicsWork(store, PhysicsWorkStage::Admission, AdmitMovingWindow(store, *budget));
+		PublishParked(store, *budget);
 		AdmitPhysicsCount(
 			store,
 			PhysicsWorkStage::Admission,
@@ -478,6 +612,14 @@ namespace engine::physics {
 		if (shapes != nullptr) {
 			admitGeometry(shapes->Hulls.size());
 			admitGeometry(shapes->Meshes.size());
+			admitGeometry(shapes->Compounds.size());
+			for (const auto &compound : shapes->Compounds) {
+				for (const auto &hull : compound.Shape.Hulls) {
+					admitGeometry(hull.Points.size());
+					admitGeometry(hull.Faces.size());
+					admitGeometry(hull.Loops.size());
+				}
+			}
 			for (const auto &hull : shapes->Hulls) {
 				admitGeometry(hull.Shape.Points.size());
 				admitGeometry(hull.Shape.Faces.size());
@@ -497,19 +639,13 @@ namespace engine::physics {
 		// a mesh that is only drawn, and the normals, UVs, colours and alphas
 		// of any mesh, are never collided, so they are not physics work.
 		std::unordered_set<core::Name> collided;
-		// One unit per collider, charged once for the walk.
-		uint64_t colliders = 0;
 		// Only colliders in Workspace. A mesh in storage that a Workspace part
 		// names is still admitted below through the name it collides under.
-		store.Query<const scene::Collider>().Without<scene::OutsideWorld, scene::PhysicsRootMember>().Each(
-			[&](ecs::Entity, const scene::Collider &collider) {
-				colliders++;
-				if (collider.Geometry.IsValid() &&
-					(collider.Shape == scene::ShapeKind::Mesh || collider.Shape == scene::ShapeKind::Hull))
-					collided.insert(collider.Geometry);
-			}
-		);
-		ChargePhysicsWork(store, PhysicsWorkStage::Admission, colliders);
+		const std::span<const ecs::Entity> editable = scene::ShapedCollidersOf(store).Editable();
+		ChargePhysicsWork(store, PhysicsWorkStage::Admission, editable.size());
+		for (const ecs::Entity entity : editable)
+			if (!store.Has<scene::PhysicsRootMember>(entity))
+				collided.insert(store.Get<scene::Collider>(entity)->Geometry);
 		store.Each<const scene::EditableMesh>([&](ecs::Entity owner, const scene::EditableMesh &mesh) {
 			if (!collided.contains(scene::EditableMeshContentName(store, owner))) return;
 			// A split mesh collides through its cells, which are counted as theirs.
@@ -524,6 +660,10 @@ namespace engine::physics {
 	// linear in a world that streams hundreds of meshes beside many colliders.
 	// Returns the sorted instance ids whose bake waits for a later tick.
 	std::vector<uint64_t> ReserveEditableMeshWork(ecs::Store &store) {
+		// Splitting a mesh works on a grid of one size, so it costs about the
+		// same for every mesh. Under half the default share, so one or two fit
+		// a tick.
+		constexpr uint64_t COMPOUND_SPLIT_WORK = 3'000'000;
 		std::vector<uint64_t> deferred;
 		if (!PhysicsWorkActive(store)) return deferred;
 		// The same demand the refresh will act on, so nothing is reserved for
@@ -550,6 +690,7 @@ namespace engine::physics {
 			);
 			if (wanted == demand.end() || wanted->Instance != owner.Id || mesh.Positions.empty()) return;
 			const bool wantsHull = wanted->Hull;
+			const bool wantsCompound = wanted->Compound;
 
 			bool current = false;
 			if (ledger != nullptr) {
@@ -578,10 +719,12 @@ namespace engine::physics {
 			}
 			if (current && shapes != nullptr) {
 				const core::Name name = scene::EditableMeshContentName(store, owner);
-				if (shapes->FindMesh(name) && (!wantsHull || shapes->FindHull(name))) return;
+				if (shapes->FindMesh(name) && (!wantsHull || shapes->FindHull(name)) &&
+					(!wantsCompound || shapes->FindCompound(name)))
+					return;
 			}
 			// A split mesh bakes empty; its cells are charged as meshes of their own.
-			if (scene::EditableMeshSplitsCollision(store, owner, mesh) && !wantsHull) {
+			if (scene::EditableMeshSplitsCollision(store, owner, mesh) && !wantsHull && !wantsCompound) {
 				ChargePhysicsWork(store, PhysicsWorkStage::EditableMesh, 1);
 				return;
 			}
@@ -594,8 +737,9 @@ namespace engine::physics {
 			if (wantsHull && points > share / points) FailPhysicsWork(store, PhysicsWorkStage::EditableMesh);
 			const uint64_t triangles = mesh.Indices.size() / 3;
 			// Balanced median partitions visit each triangle once per tree level.
-			const uint64_t cost =
-				(wantsHull ? points * points : 0) + points + triangles * (std::bit_width(triangles) + 8);
+			const uint64_t cost = (wantsHull ? points * points : 0) +
+								  (wantsCompound ? COMPOUND_SPLIT_WORK : 0) + points +
+								  triangles * (std::bit_width(triangles) + 8);
 			// One mesh that can never fit is a refusal; one that does not fit
 			// beside this tick's other bakes waits for a later tick.
 			if (cost > share) FailPhysicsWork(store, PhysicsWorkStage::EditableMesh);
@@ -625,6 +769,7 @@ namespace engine::physics {
 			}
 			budget->InProgress = false;
 		}
+		if (auto *parked = store.ResourceMutable<scene::ParkedMotion>()) parked->Any = false;
 	}
 	size_t RemainingPhysicsGridEntries(const PhysicsScope &scope) {
 		const PhysicsWorkBudget *budget = scope.Budget;
@@ -652,47 +797,26 @@ namespace engine::physics {
 		if (PhysicsWorkBudget *status = scope.Budget; status && status->InProgress)
 			status->GridEntriesUsed += budget.GeneratedEntries;
 	}
-	void ChargePhysicsPairWork(
-		const PhysicsScope &scope,
-		PhysicsWorkStage stage,
-		const ShapeInstance &first,
-		const ShapeInstance &second
-	) {
+	uint64_t PhysicsPairWork(const ShapeInstance &first, const ShapeInstance &second, float reach) {
+		// All the hulls of both would be many times what a pair costs: a heap of
+		// bowls would spend a tick's share on hulls that are nowhere near.
+		if (NamesCompound(first, second)) return CompoundPairWork(first, second, reach);
 		const ShapeInstance *mesh = first.Mesh ? &first : second.Mesh ? &second : nullptr;
-		if (mesh == nullptr) {
-			ChargePhysicsWork(scope, stage, PhysicsShapeWork(first));
-			ChargePhysicsWork(scope, stage, PhysicsShapeWork(second));
-			return;
-		}
+		if (mesh == nullptr) return PhysicsShapeWork(first) + PhysicsShapeWork(second);
 		const ShapeInstance &convex = mesh == &first ? second : first;
-		ChargePhysicsWork(scope, stage, mesh->Mesh->Hierarchy.size());
-		ChargePhysicsWork(
-			scope, stage, std::max(mesh->Mesh->TriangleCount(), mesh->Mesh->HierarchyTriangles.size())
-		);
-		// Each retained triangle opens its own weighted convex kernel. Separate
-		// checked charges avoid overflowing a geometry-size product.
-		const size_t kernels = std::min<size_t>(mesh->Mesh->TriangleCount(), 64);
-		for (size_t kernel = 0; kernel < kernels; ++kernel) {
-			ChargePhysicsWork(scope, stage, PhysicsShapeWork(convex));
-			ChargePhysicsWork(scope, stage, 4); // One kernel and its triangle's three points.
-		}
-	}
-
-	uint64_t PhysicsPairWork(const ShapeInstance &first, const ShapeInstance &second) {
-		constexpr uint64_t MAXIMUM = std::numeric_limits<uint64_t>::max();
-		const auto add = [](uint64_t total, uint64_t units) {
-			return units > MAXIMUM - total ? MAXIMUM : total + units;
-		};
-		const ShapeInstance *mesh = first.Mesh ? &first : second.Mesh ? &second : nullptr;
-		if (mesh == nullptr) return add(PhysicsShapeWork(first), PhysicsShapeWork(second));
-		const ShapeInstance &convex = mesh == &first ? second : first;
-		uint64_t total =
-			add(mesh->Mesh->Hierarchy.size(),
-				std::max(mesh->Mesh->TriangleCount(), mesh->Mesh->HierarchyTriangles.size()));
-		const size_t kernels = std::min<size_t>(mesh->Mesh->TriangleCount(), 64);
-		for (size_t kernel = 0; kernel < kernels; ++kernel)
-			total = add(add(total, PhysicsShapeWork(convex)), 4);
-		return total;
+		// Two meshes are never tested against each other.
+		if (convex.Mesh) return 1;
+		// A mesh costs what the shape's box reaches of it, not its size: a map is
+		// full of bodies standing on large meshes.
+		core::AABB box = ShapeReach(convex);
+		const core::Vector3 grow{reach, reach, reach};
+		box.Minimum = box.Minimum - grow;
+		box.Maximum = box.Maximum + grow;
+		const collision::OverlapCost cost =
+			collision::MeasureOverlap(*mesh->Mesh, LocalBox(mesh->Frame, box));
+		// Each retained triangle opens its own weighted convex kernel: one kernel
+		// and its triangle's three points.
+		return cost.Tested + std::min<uint64_t>(cost.Triangles, 64) * (PhysicsShapeWork(convex) + 4);
 	}
 
 	uint64_t PhysicsShapeWork(const ShapeInstance &shape) {
@@ -703,6 +827,11 @@ namespace engine::physics {
 			work += shape.Mesh->Hierarchy.size() +
 					std::max(shape.Mesh->TriangleCount(), shape.Mesh->HierarchyTriangles.size()) +
 					std::min<size_t>(shape.Mesh->TriangleCount(), 64);
+		if (shape.Compound) {
+			work += shape.Compound->Nodes.size();
+			for (const collision::ConvexHull &hull : shape.Compound->Hulls)
+				work += hull.Points.size() + hull.Faces.size() + hull.Loops.size();
+		}
 		if (shape.Hull)
 			work += shape.Hull->Points.size() + shape.Hull->Faces.size() + shape.Hull->Loops.size();
 		return work;

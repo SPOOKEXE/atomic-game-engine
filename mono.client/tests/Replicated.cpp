@@ -11,6 +11,7 @@
 #include <engine/parallel/Jobs.hpp>
 #include <engine/physics/Broadphase.hpp>
 #include <engine/physics/Characters.hpp>
+#include <engine/physics/OwnedStep.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/physics/Query.hpp>
 #include <engine/replication/Protocol.hpp>
@@ -21,22 +22,25 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
-#include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/Wire.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/CameraContinuation.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/scene/characters/Animation.hpp>
+#include <engine/scene/characters/CharacterHold.hpp>
 #include <engine/scene/characters/CharacterState.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/scene/characters/LocalIntent.hpp>
-#include <engine/scene/content/Materials.hpp>
 #include <engine/scene/deform/Cloth.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/environment/Gravity.hpp>
+#include <engine/scene/materials/MaterialRef.hpp>
+#include <engine/scene/materials/Materials.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
+#include <engine/scene/vehicles/Seats.hpp>
 #include <engine/script/CharacterController.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Instances.hpp>
@@ -360,6 +364,23 @@ TEST_CASE(
 	CHECK(store.Get<Transform>(root)->Frame.Position == authority.Position);
 }
 
+TEST_CASE("a character that is carried is not predicted until it is let go", "[client][prediction]") {
+	Replica replica;
+	auto &store = replica.World;
+	const Entity root = replica.SpawnLocalCharacter();
+	const auto predicting = [&](uint64_t tick) {
+		client::ReconcileLocalPlayerPrediction(store, tick, {});
+		return client::PresentedPlayerPrediction(store).has_value();
+	};
+	REQUIRE(predicting(1));
+	store.Set(root, engine::scene::CharacterHold{});
+	CHECK_FALSE(predicting(2));
+	client::PredictLocalPlayerMove(store, {.Direction = {1, 0, 0}}, 1.0f / 60);
+	CHECK_FALSE(client::PresentedPlayerPrediction(store).has_value());
+	store.Remove<engine::scene::CharacterHold>(root);
+	CHECK(predicting(3));
+}
+
 TEST_CASE("prediction correction shares one bounded body and drawn root", "[client][prediction][camera]") {
 	Replica replica;
 	auto &store = replica.World;
@@ -613,6 +634,58 @@ TEST_CASE("what is drawn is interpolated between two received ticks", "[client][
 			previous = drawn;
 		}
 	}
+}
+
+TEST_CASE("a body this client steps is drawn from its step, with its driver on it", "[client][replication]") {
+	Replica replica;
+	auto &store = replica.World;
+	const Entity root = replica.SpawnLocalCharacter();
+	const Entity player = store.Resource<engine::scene::LocalPlayer>()->Instance;
+	const Entity humanoid =
+		store.Get<engine::scene::Character>(store.Get<engine::scene::PlayerCharacters>(player)->Active)
+			->Humanoid;
+	const Entity mine = store.CreateInstance(engine::scene::PartClass(), "Car");
+	REQUIRE(store.SetParent(mine, engine::scene::WorkspaceOf(store)));
+	const Entity theirs = replica.Spawn();
+	store.Set(mine, engine::scene::NetworkOwner{player});
+	store.SetResource(engine::physics::OwnedStep{.Player = player, .Bodies = {mine}});
+	store.Set(theirs, engine::scene::NetworkOwner{store.Create()});
+	const auto drawn = [&](Entity entity) {
+		const auto &instances = replica.Instances();
+		const auto found = std::find_if(instances.begin(), instances.end(), [entity](const auto &instance) {
+			return instance.Source == entity.Id;
+		});
+		REQUIRE(found != instances.end());
+		return found->Frame.Position;
+	};
+	const auto receive = [&](uint64_t tick) {
+		for (const Entity body : {mine, theirs})
+			store.GetMutable<Transform>(body)->Frame = CFrame(Vector3{static_cast<float>(tick), 0, 0});
+		client::RecordReplicatedTick(store, tick);
+		replica.DrawFrames(FRAMES_PER_TICK);
+	};
+	for (uint64_t tick = 1; tick <= 12; tick++)
+		receive(tick);
+	// Somebody else's body trails by the interpolation delay; this one does not.
+	CHECK(drawn(theirs).X < 12.0f);
+	CHECK(drawn(mine).X == Approx(12.0f));
+
+	// A driver seated on it goes where the step put the seat, not where the
+	// authority last had the character.
+	const Entity seat = store.CreateInstance(engine::scene::AttachmentClass(), "Seat");
+	store.Set(seat, engine::scene::Attachment{CFrame(Vector3{0, 1, 0}), {}});
+	store.Set(seat, engine::scene::Seat{.Occupant = humanoid});
+	REQUIRE(store.SetParent(seat, mine));
+	store.Set(root, engine::scene::CharacterHold{.By = seat, .Humanoid = humanoid});
+	client::ReconcileLocalPlayerPrediction(store, 12, {});
+	receive(13);
+	const Vector3 sitting = engine::scene::SeatedFrame(store, seat).Position;
+	CHECK(sitting.X == Approx(13.0f));
+	CHECK((drawn(root) - sitting).Magnitude() < 0.001f);
+	const auto *pose = store.Resource<engine::scene::RenderPose>();
+	REQUIRE(pose != nullptr);
+	CHECK(pose->Root == root);
+	CHECK((pose->Frame.Position - sitting).Magnitude() < 0.001f);
 }
 
 TEST_CASE(
@@ -1707,6 +1780,46 @@ TEST_CASE(
 	}
 }
 
+TEST_CASE(
+	"a replica collides with a mesh made at run time as its triangles, not its box", "[client][replication]"
+) {
+	// A floor at zero and one spike to 50: the box round both is 50 high.
+	// Plain, and over the size that collides through cells.
+	const uint32_t squares = GENERATE(4u, 5'000u);
+	CAPTURE(squares);
+	Replica replica;
+	Store &store = replica.World;
+	engine::scene::EditableMesh mesh;
+	mesh.Revision = 1;
+	const auto triangle = [&mesh](Vector3 a, Vector3 b, Vector3 c) {
+		for (const Vector3 corner : {a, b, c}) {
+			mesh.Indices.push_back(static_cast<uint32_t>(mesh.Positions.size()));
+			mesh.Positions.push_back(corner);
+		}
+	};
+	for (uint32_t square = 0; square < squares; ++square) {
+		const float x = static_cast<float>(square % 100), z = static_cast<float>(square / 100);
+		triangle({x, 0, z}, {x, 0, z + 1}, {x + 1, 0, z});
+		triangle({x + 1, 0, z}, {x, 0, z + 1}, {x + 1, 0, z + 1});
+	}
+	triangle({90, 0, 0}, {90, 50, 0}, {91, 0, 0});
+	const Entity source = store.CreatePredicted();
+	store.Set(source, mesh);
+	const Entity ground = store.CreatePredicted();
+	store.Set(ground, Transform{});
+	engine::scene::Collider collider;
+	collider.Shape = engine::scene::ShapeKind::Mesh;
+	collider.Geometry = engine::scene::EditableMeshContentName(store, source);
+	collider.Extent = Vector3{100, 50, 100};
+	store.Set(ground, collider);
+
+	client::RecordReplicatedTick(store, 10, 1);
+	const auto hit = engine::physics::Raycast(store, {{1.25f, 60, 0.25f}, {0, -1, 0}}, 100);
+	REQUIRE(hit);
+	CHECK(hit->Owner == ground);
+	CHECK(hit->Distance == Approx(60));
+}
+
 namespace {
 	// A floor, a four stud platform over it whose -Z edge is ten studs from
 	// the origin, and a character at the origin on top of it. Built the same
@@ -1732,6 +1845,139 @@ namespace {
 	}
 }
 
+namespace {
+	// The snapshot of one authority tick that a character's prediction starts over.
+	struct CharacterSample {
+		CFrame Frame;
+		std::optional<engine::scene::Motion> Motion;
+		engine::scene::Humanoid Humanoid;
+		engine::scene::CharacterState State;
+		engine::scene::RigidBody Body;
+		std::optional<engine::scene::CharacterHold> Hold;
+	};
+
+	// How far the prediction was from the authority at worst, and when.
+	struct RoundTrip {
+		std::vector<CharacterSample> States;
+		float Worst = 0.0f;
+		int WorstTick = 0;
+	};
+
+	// Plays `moves`, one a tick from 1, through the full character pipeline of an
+	// authority on `BuildLedge`, then replays them on `replica`, whose snapshots
+	// are twelve ticks behind what it has sent.
+	RoundTrip PlayRoundTrip(
+		Replica &replica,
+		const engine::scene::Gravity &gravity,
+		const std::vector<engine::game::MoveInput> &moves
+	) {
+		constexpr float STEP = 1.0f / static_cast<float>(TICK_RATE);
+		constexpr size_t LATENCY = 12;
+		const size_t ticks = moves.size() - 1;
+		RoundTrip trip;
+
+		Store authority{"client.prediction.authority"};
+		Scheduler systems;
+		engine::physics::PreparePhysicsWorld(authority);
+		authority.SetResource(gravity);
+		engine::scene::RegisterGravitySystem(systems);
+		engine::physics::RegisterPhysicsSystems(systems);
+		engine::physics::RegisterCharacterSystems(systems);
+		const auto authorityRig = *authority.Get<engine::scene::Character>(BuildLedge(authority));
+		authority.SetResource(engine::script::SourceCache{});
+		REQUIRE(engine::script::InstallDefaultPlayerScripts(authority) != engine::ecs::NULL_ENTITY);
+		engine::script::RuntimeLimits limits;
+		limits.Role = engine::script::HostRole::OfServer();
+		std::string error;
+		const auto scripts = engine::game::StartWorldScripts(authority, systems, limits, error);
+		INFO(error);
+		REQUIRE(scripts != nullptr);
+
+		const auto sample = [&] {
+			CharacterSample now;
+			now.Frame = authority.Get<Transform>(authorityRig.Root)->Frame;
+			// A body at rest has its `Motion` taken away.
+			if (const auto *motion = authority.Get<engine::scene::Motion>(authorityRig.Root))
+				now.Motion = *motion;
+			now.Humanoid = *authority.Get<engine::scene::Humanoid>(authorityRig.Humanoid);
+			now.State = *authority.Get<engine::scene::CharacterState>(authorityRig.Humanoid);
+			now.Body = *authority.Get<engine::scene::RigidBody>(authorityRig.Root);
+			if (const auto *hold = authority.Get<engine::scene::CharacterHold>(authorityRig.Root))
+				now.Hold = *hold;
+			trip.States.push_back(now);
+		};
+		for (int settle = 0; settle < 30; ++settle)
+			systems.Tick(authority, STEP);
+		sample();
+		for (size_t tick = 1; tick <= ticks; ++tick) {
+			const auto &move = moves[tick];
+			const uint32_t lease = engine::scene::ImplicitScriptDriver(authority, authorityRig.Humanoid);
+			REQUIRE(
+				engine::scene::WriteIntent(authority, authorityRig.Humanoid, lease, move.Direction, move.Jump)
+			);
+			if (move.EditsHipHeight)
+				authority.GetMutable<engine::scene::Humanoid>(authorityRig.Humanoid)->HipHeight =
+					move.HipHeight;
+			if (move.EditsPlatformStand)
+				REQUIRE(
+					engine::scene::SetPlatformStand(authority, authorityRig.Humanoid, move.PlatformStand)
+				);
+			systems.Tick(authority, STEP);
+			sample();
+		}
+
+		// The client: its answer for the newest move has to be where the authority
+		// will put the body on that tick.
+		replica.BindController();
+		Store &world = replica.World;
+		const Entity model = BuildLedge(world);
+		const auto rig = *world.Get<engine::scene::Character>(model);
+		const Entity player = world.Create();
+		world.Set(player, Possessing(model));
+		world.SetResource(engine::scene::LocalPlayer{player});
+		world.SetFrame(STEP, 0.0f);
+		world.AdvanceTick(STEP);
+		// What replication delivers: the authority's gravity resource.
+		world.SetResource(gravity);
+		for (size_t snapshot = 0; snapshot + LATENCY <= ticks; ++snapshot) {
+			const CharacterSample &received = trip.States[snapshot];
+			world.Set(rig.Root, Transform{received.Frame});
+			world.Set(rig.Root, received.Body);
+			if (received.Motion)
+				world.Set(rig.Root, *received.Motion);
+			else if (world.Has<engine::scene::Motion>(rig.Root))
+				world.Remove<engine::scene::Motion>(rig.Root);
+			if (received.Hold) {
+				engine::scene::CharacterHold hold = *received.Hold;
+				hold.By = hold.Humanoid = rig.Humanoid;
+				world.Set(rig.Root, hold);
+			} else if (world.Has<engine::scene::CharacterHold>(rig.Root)) {
+				world.Remove<engine::scene::CharacterHold>(rig.Root);
+			}
+			engine::scene::Humanoid humanoid = received.Humanoid;
+			humanoid.RootPart = rig.Root;
+			world.Set(rig.Humanoid, humanoid);
+			world.Set(rig.Humanoid, received.State);
+
+			std::vector<engine::replication::Input> pending;
+			for (size_t tick = snapshot + 1; tick <= snapshot + LATENCY; ++tick)
+				pending.push_back({tick, engine::game::EncodeMoveInput(moves[tick])});
+			client::ReconcileLocalPlayerPrediction(world, snapshot + 1, pending);
+			const auto *prediction = world.Resource<client::LocalPlayerPrediction>();
+			REQUIRE(prediction != nullptr);
+			REQUIRE(prediction->Active);
+			const CharacterSample &there = trip.States[snapshot + LATENCY];
+			CHECK(prediction->State.Name == there.State.Name);
+			const float off = (prediction->Frame.Position - there.Frame.Position).Magnitude();
+			if (off > trip.Worst) {
+				trip.Worst = off;
+				trip.WorstTick = static_cast<int>(snapshot + LATENCY);
+			}
+		}
+		return trip;
+	}
+}
+
 TEST_CASE(
 	"a predicted character walks off a ledge, falls and lands with the authority a round trip ahead",
 	"[client][replication][prediction]"
@@ -1739,121 +1985,56 @@ TEST_CASE(
 	// The replica first, because it starts the job system the authority's
 	// physics runs on.
 	Replica replica;
-
-	// The authority: the full character pipeline, ticked one move at a time,
-	// under the default gravity and under one a game set.
 	const float down = GENERATE(9.81f, 20.0f);
 	CAPTURE(down);
-	const engine::scene::Gravity gravity{Vector3{0.0f, -down, 0.0f}};
-	Store authority{"client.prediction.authority"};
-	Scheduler systems;
-	engine::physics::PreparePhysicsWorld(authority);
-	authority.SetResource(gravity);
-	engine::scene::RegisterGravitySystem(systems);
-	engine::physics::RegisterPhysicsSystems(systems);
-	engine::physics::RegisterCharacterSystems(systems);
-	const auto authorityRig = *authority.Get<engine::scene::Character>(BuildLedge(authority));
-	authority.SetResource(engine::script::SourceCache{});
-	REQUIRE(engine::script::InstallDefaultPlayerScripts(authority) != engine::ecs::NULL_ENTITY);
-	engine::script::RuntimeLimits limits;
-	limits.Role = engine::script::HostRole::OfServer();
-	std::string error;
-	const auto scripts = engine::game::StartWorldScripts(authority, systems, limits, error);
-	INFO(error);
-	REQUIRE(scripts != nullptr);
 
-	// What each tick left: the pose, the velocity and the humanoid a snapshot
-	// of that tick would carry. A walk off the edge, a fall, a landing, and a
-	// jump from the floor.
-	constexpr float STEP = 1.0f / static_cast<float>(TICK_RATE);
-	constexpr int TICKS = 200;
-	constexpr int JUMP_TICK = 140;
-	struct Sample {
-		CFrame Frame;
-		engine::scene::Motion Motion;
-		engine::scene::Humanoid Humanoid;
-		engine::scene::CharacterState State;
-	};
-	std::vector<engine::game::MoveInput> moves(TICKS + 1);
-	std::vector<Sample> states(TICKS + 1);
-	const auto sample = [&](int tick) {
-		// A body at rest has its `Motion` taken away; it is standing still.
-		const auto *motion = authority.Get<engine::scene::Motion>(authorityRig.Root);
-		states[static_cast<size_t>(tick)] = {
-			authority.Get<Transform>(authorityRig.Root)->Frame,
-			motion != nullptr ? *motion : engine::scene::Motion{},
-			*authority.Get<engine::scene::Humanoid>(authorityRig.Humanoid),
-			*authority.Get<engine::scene::CharacterState>(authorityRig.Humanoid),
-		};
-	};
-	for (int settle = 0; settle < 30; ++settle) {
-		systems.Tick(authority, STEP);
+	// A walk off the edge, a fall, a landing, and a jump from the floor.
+	constexpr size_t JUMP_TICK = 140;
+	std::vector<engine::game::MoveInput> moves(201);
+	for (size_t tick = 1; tick < moves.size(); ++tick) {
+		moves[tick].Direction = tick < 60 ? Vector3{0, 0, -1} : Vector3{};
+		moves[tick].Jump = tick == JUMP_TICK;
+		moves[tick].StepSeconds = 1.0f / static_cast<float>(TICK_RATE);
 	}
-	sample(0);
-	for (int tick = 1; tick <= TICKS; ++tick) {
-		auto &move = moves[static_cast<size_t>(tick)];
-		move.Direction = tick < 60 ? Vector3{0, 0, -1} : Vector3{};
-		move.Jump = tick == JUMP_TICK;
-		move.StepSeconds = STEP;
-		const uint32_t lease = engine::scene::ImplicitScriptDriver(authority, authorityRig.Humanoid);
-		REQUIRE(
-			engine::scene::WriteIntent(authority, authorityRig.Humanoid, lease, move.Direction, move.Jump)
-		);
-		systems.Tick(authority, STEP);
-		sample(tick);
-	}
+	const RoundTrip trip = PlayRoundTrip(replica, {Vector3{0.0f, -down, 0.0f}}, moves);
+	const auto &states = trip.States;
 	REQUIRE(states[JUMP_TICK - 1].Frame.Position.Y < states[0].Frame.Position.Y - 3.9f);
 	// And the jump left the floor, whatever the gravity.
 	REQUIRE(states[JUMP_TICK + 5].Frame.Position.Y > states[JUMP_TICK - 1].Frame.Position.Y + 0.3f);
 
-	// The client: each snapshot is `LATENCY` ticks behind the moves it has
-	// sent, and the prediction replays them over it. Its answer for the newest
-	// move has to be where the authority will put the body on that tick.
-	replica.BindController();
-	const Entity model = BuildLedge(replica.World);
-	const auto rig = *replica.World.Get<engine::scene::Character>(model);
-	const Entity player = replica.World.Create();
-	replica.World.Set(player, Possessing(model));
-	replica.World.SetResource(engine::scene::LocalPlayer{player});
-	replica.World.SetFrame(STEP, 0.0f);
-	// What replication delivers: the authority's gravity resource.
-	replica.World.SetResource(gravity);
-
-	constexpr int LATENCY = 12;
-	float worst = 0.0f;
-	int worstTick = 0;
-	for (int snapshot = 0; snapshot + LATENCY <= TICKS; ++snapshot) {
-		const Sample &received = states[static_cast<size_t>(snapshot)];
-		replica.World.Set(rig.Root, Transform{received.Frame});
-		replica.World.Set(rig.Root, received.Motion);
-		engine::scene::Humanoid humanoid = received.Humanoid;
-		humanoid.RootPart = rig.Root;
-		replica.World.Set(rig.Humanoid, humanoid);
-		replica.World.Set(rig.Humanoid, received.State);
-
-		std::vector<engine::replication::Input> pending;
-		for (int tick = snapshot + 1; tick <= snapshot + LATENCY; ++tick) {
-			pending.push_back(
-				{static_cast<uint64_t>(tick), engine::game::EncodeMoveInput(moves[static_cast<size_t>(tick)])}
-			);
-		}
-		client::ReconcileLocalPlayerPrediction(replica.World, static_cast<uint64_t>(snapshot + 1), pending);
-		const auto *prediction = replica.World.Resource<client::LocalPlayerPrediction>();
-		REQUIRE(prediction != nullptr);
-		REQUIRE(prediction->Active);
-		const float error =
-			(prediction->Frame.Position - states[static_cast<size_t>(snapshot + LATENCY)].Frame.Position)
-				.Magnitude();
-		if (error > worst) {
-			worst = error;
-			worstTick = snapshot + LATENCY;
-		}
-	}
-
 	// The two run the same `Step` over the same geometry, so the replay lands
 	// where the authority did.
-	INFO("worst prediction error " << worst << " on tick " << worstTick);
-	CHECK(worst < 0.1f);
+	INFO("worst prediction error " << trip.Worst << " on tick " << trip.WorstTick);
+	CHECK(trip.Worst < 0.1f);
+}
+
+TEST_CASE(
+	"a player's own HipHeight and PlatformStand are predicted where the authority takes them",
+	"[client][replication][prediction]"
+) {
+	Replica replica;
+	// Raised while it walks, let go as it walks off the edge, dropped to the
+	// floor, stood up again, walked on and lowered.
+	constexpr size_t RAISE = 10, LOOSE = 35, UP = 330, LOWER = 370;
+	std::vector<engine::game::MoveInput> moves(421);
+	for (size_t tick = 1; tick < moves.size(); ++tick) {
+		auto &move = moves[tick];
+		move.Direction = tick < 60 || tick > 340 ? Vector3{0, 0, -1} : Vector3{};
+		move.StepSeconds = 1.0f / static_cast<float>(TICK_RATE);
+		move.EditsHipHeight = tick >= RAISE;
+		move.HipHeight = tick < LOWER ? 2.0f : 0.5f;
+		move.EditsPlatformStand = tick >= LOOSE;
+		move.PlatformStand = tick < UP;
+	}
+	const RoundTrip trip = PlayRoundTrip(replica, {}, moves);
+	const auto height = [&](size_t tick) { return trip.States[tick].Frame.Position.Y; };
+	CHECK(height(RAISE + 2) == Approx(height(0) + 2.0f).margin(0.05f));
+	CHECK(trip.States[LOOSE + 20].State.Name == engine::core::Name("PlatformStanding"));
+	CHECK(height(UP - 1) < height(0) - 4.0f);
+	CHECK(height(LOWER - 1) == Approx(height(0) - 2.0f).margin(0.05f));
+	CHECK(height(LOWER + 5) == Approx(height(0) - 3.5f).margin(0.05f));
+	INFO("worst prediction error " << trip.Worst << " on tick " << trip.WorstTick);
+	CHECK(trip.Worst < 0.1f);
 }
 
 namespace {

@@ -1,5 +1,7 @@
 #pragma once
 
+// arch-waiver public-header: forward spatial API. No module partitions by chunk yet.
+
 // A partition of proxies into sparse cubic chunks, rebuilt from scratch.
 //
 // **This is a partition and not a second index.** `HashGrid` answers "what is
@@ -15,8 +17,8 @@
 // splitting work by it would hand the same proxy to two threads. The cost is
 // that a proxy near a chunk face pokes out of its own chunk, which is exactly
 // why a consumer has to treat anything crossing a chunk boundary as its own
-// case rather than assuming a chunk is a closed box. `physics::Solve` does that
-// by asking whether a contact's two bodies landed in the same chunk.
+// case rather than assuming a chunk is a closed box. Asking
+// whether a contact's two bodies landed in the same chunk is one way.
 //
 // **The chunk is not a smaller grid.** There is no per-chunk acceleration
 // structure here, and adding one would be an algorithmic change under the rule

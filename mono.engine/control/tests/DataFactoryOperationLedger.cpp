@@ -28,7 +28,7 @@ TEST_CASE("operation ledger fences accepted IDs when its capacity is exhausted",
 	result = {};
 	failure.clear();
 	CHECK(
-		ledger.Replay("create_world", "operation-new", "{\"id\":256}", result, failure) ==
+		ledger.Replay("create_world", "operation-new", "{\"id\":-1}", result, failure) ==
 		DataFactoryOperationReplay::Conflict
 	);
 	CHECK(failure == "operation_id_capacity: operation ledger is full; retry an existing operation_id");
@@ -44,5 +44,28 @@ TEST_CASE("operation ledger fences accepted IDs when its capacity is exhausted",
 	CHECK(
 		ledger.Recent(DataFactoryOperationLedger::MAXIMUM_ENTRIES).size() ==
 		DataFactoryOperationLedger::MAXIMUM_ENTRIES
+	);
+}
+
+TEST_CASE(
+	"operation ledger refuses new IDs once its requests fill the byte bound", "[control][data-factory]"
+) {
+	using engine::control::DataFactoryOperationLedger;
+	using engine::control::DataFactoryOperationReplay;
+	DataFactoryOperationLedger ledger;
+	const std::string package(DataFactoryOperationLedger::MAXIMUM_ARGUMENT_BYTES / 2, ' ');
+	nlohmann::json result;
+	std::string failure;
+	ledger.Store("run_script_package", "first", package, {{"status", "ok"}}, {});
+	CHECK(ledger.Replay("pause", "second", "{}", result, failure) == DataFactoryOperationReplay::Fresh);
+	ledger.Store("run_script_package", "second", package, {{"status", "ok"}}, {});
+
+	CHECK(ledger.Replay("pause", "third", "{}", result, failure) == DataFactoryOperationReplay::Conflict);
+	CHECK(failure.starts_with("operation_id_capacity:"));
+	ledger.Store("pause", "third", "{}", {{"status", "ok"}}, {});
+	CHECK(ledger.Recent(DataFactoryOperationLedger::MAXIMUM_AUDIT_ROWS).size() == 2);
+	CHECK(
+		ledger.Replay("run_script_package", "first", package, result, failure) ==
+		DataFactoryOperationReplay::Replay
 	);
 }

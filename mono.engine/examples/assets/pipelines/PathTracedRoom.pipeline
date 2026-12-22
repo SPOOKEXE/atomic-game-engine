@@ -1,0 +1,26 @@
+renderpipeline 4
+node "scene" "composite" world
+set "graph" "engine.scene"
+writes "world-entities"
+writes "resident-meshes"
+node "environment" "composite" world
+set "graph" "engine.environment"
+writes "environment-clouds"
+node "camera" view
+writes "view-camera" "camera"
+resource "radiance" storage RGBA16F
+node "reference" "reference-trace" view
+reads "view-camera" "camera"
+reads "environment-clouds" "environment"
+writes "radiance" "radiance"
+set "samples-per-frame" "4"
+set "max-bounces" "8"
+set "noise-target" "0.02"
+set "sample-target" "4096"
+node "develop" "tonemap" view
+reads "radiance" "colour"
+writes "display" "colour"
+node "output" "composite" frame
+set "graph" "engine.output"
+reads "display" "colour"
+writes "composed-image"

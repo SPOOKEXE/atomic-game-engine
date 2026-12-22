@@ -13,8 +13,9 @@
 #include <memory>
 
 namespace engine::render {
-	// Five read and five write buffers at sets 0 and 1. Terrain is immutable within a generation;
-	// full precision cells and falling water publish together after diagnostic validation.
+	// Seven read and six write buffers at sets 0 and 1, the last ones for storm dynamics. Terrain is
+	// immutable within a generation; full precision cells, falling water and hail publish together after
+	// diagnostic validation.
 	struct alignas(16) SimulationGpuUniforms {
 		std::array<uint32_t, 4> Grid{};
 		std::array<uint32_t, 4> Boundaries{};
@@ -48,12 +49,26 @@ namespace engine::render {
 		SDL_GPUBuffer *StagingTerrain = nullptr;
 		SDL_GPUBuffer *PublishedRain = nullptr;
 		SDL_GPUBuffer *WorkingRain[2]{};
+		// Hail mass and stone count per cell, one element each until a definition grows hail.
+		//@{
+		SDL_GPUBuffer *PublishedHail = nullptr;
+		SDL_GPUBuffer *WorkingHail[2]{};
+		uint32_t HailBytes = 0;
+		//@}
+		// `AppendStormFrame` rows of every tick in one transaction, kept at the largest size used.
+		SDL_GPUBuffer *StormFrames = nullptr;
+		uint32_t StormFrameBytes = 0;
 		SDL_GPUTransferBuffer *Readback = nullptr;
 		SDL_GPUFence *Fence = nullptr;
 		weather::SimulationDefinition Definition;
 		std::vector<weather::SimulationForcing> ForcingHistory;
 		weather::SimulationDefinition PendingDefinition;
 		std::vector<weather::SimulationForcing> PendingForcingHistory;
+		// Column terrain heights, which storm triggers stand on.
+		//@{
+		std::vector<float> GroundHeights;
+		std::vector<float> PendingGroundHeights;
+		//@}
 		uint64_t Tick = 0;
 		uint64_t PendingTick = 0;
 		uint64_t TerrainSignature = 0;
@@ -90,11 +105,22 @@ namespace engine::render {
 	// Returns true only after a completed and validated transition. Never waits for GPU completion.
 	[[nodiscard]] bool PollWeatherSimulationGpu(SDL_GPUDevice *device, WeatherSimulationGpu &state);
 	void ReleaseWeatherSimulationGpu(SDL_GPUDevice *device, WeatherSimulationGpu &state);
+	// Appends one tick's storm frame in the layout `weather-evolve.comp` reads and returns its first row, or
+	// -1 without storm dynamics. `Origin[3]` of the tick's uniforms carries that row.
+	[[nodiscard]] int32_t AppendStormFrame(
+		std::vector<std::array<float, 4>> &rows,
+		const weather::SimulationDefinition &definition,
+		const weather::SimulationForcing &forcing,
+		uint64_t tick,
+		std::span<const float> groundHeightMetres,
+		const weather::EncodingProfile &profile
+	);
 	[[nodiscard]] SimulationGpuUniforms SimulationUniforms(
 		const weather::SimulationDefinition &definition,
 		const weather::SimulationForcing &forcing,
 		uint32_t phase,
 		float seconds,
-		const weather::EncodingProfile &profile
+		const weather::EncodingProfile &profile,
+		int32_t stormFrame = -1
 	);
 }

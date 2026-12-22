@@ -1,6 +1,7 @@
-// What the wormhole lens and ambient shaders share: the per-mouth uniform
-// block, the pixel ray, the cube strip's face convention and the lens sphere
-// test. Include after projection.glsl.
+// What the wormhole lens, doorway and ambient shaders share: the per-mouth
+// uniform block, the pixel ray, the cube strip's face convention, the lens
+// sphere test, and which pixels a nearer mouth or a throat rider keeps.
+// Include after projection.glsl.
 
 // `WormholeUniforms` in render/src/portal/WormholeLens.hpp.
 layout(set = 3, binding = 0) uniform WormholePass {
@@ -27,6 +28,9 @@ layout(set = 3, binding = 0) uniform WormholePass {
 	vec4 Texel;
 	vec4 Covers[8];
 	vec4 CoverCount;
+	vec4 Picture;
+	vec4 PictureRect;
+	mat4 PictureFromWorld;
 } pass;
 
 const float PI = 3.141592653589793;
@@ -96,10 +100,9 @@ bool MeetsLens(vec3 origin, vec3 direction, out float enter) {
 }
 
 // Whether another mouth (one of Covers) owns the pixel along `ray`: its cover
-// sphere is ahead of the eye with no scene geometry in front of it. The lens
-// draw gets the sphere mouths drawn after it, the ambient draw every mouth
-// drawn before it (see setCovers in WormholeNodes.cpp). `sceneDistance` is
-// the pixel's linear depth.
+// sphere is ahead of the eye with no scene geometry in front of it. A mouth's
+// draw gets the sphere mouths drawn after it (see setCovers in
+// WormholeNodes.cpp). `sceneDistance` is the pixel's linear depth.
 bool CoveredByLens(vec3 eye, vec3 ray, float sceneDistance) {
 	int count = int(pass.CoverCount.x + 0.5);
 	float eyeDepth = dot(pass.CameraDepth, vec4(eye, 1.0));
@@ -119,4 +122,32 @@ bool CoveredByLens(vec3 eye, vec3 ray, float sceneDistance) {
 		}
 	}
 	return false;
+}
+
+// Whether the scene point this pixel shows is a throat rider, which the main
+// pass drew at its apparent place: it stays in front of the lens image.
+// `sceneDistance` is the pixel's linear depth.
+bool ShowsRider(vec3 eye, vec3 ray, float sceneDistance) {
+	int count = int(pass.RiderCount.x + 0.5);
+	if (count == 0) {
+		return false;
+	}
+	float rayForward = dot(pass.CameraDepth.xyz, ray);
+	if (!(rayForward > 1e-6)) {
+		return false;
+	}
+	float eyeDepth = dot(pass.CameraDepth, vec4(eye, 1.0));
+	vec3 point = eye + ray * ((sceneDistance - eyeDepth) / rayForward);
+	for (int index = 0; index < count; ++index) {
+		vec4 sphere = pass.Riders[index];
+		if (distance(point, sphere.xyz) <= sphere.w) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// Where a world direction lands in the sky pass's equirect environment image.
+vec2 EnvironmentUv(vec3 world) {
+	return vec2(atan(world.x, world.z) / (2.0 * PI) + 0.5, asin(clamp(world.y, -1.0, 1.0)) / -PI + 0.5);
 }

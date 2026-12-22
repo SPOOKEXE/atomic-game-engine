@@ -74,6 +74,52 @@ namespace engine::weather {
 		bool operator==(const SimulationForcing &) const = default;
 		//@}
 	};
+	// Reference air at one altitude, interpolated linearly between levels and held beyond the ends.
+	struct StormLevel {
+		float AltitudeMetres = 0;
+		float TemperatureCelsius = 0;
+		float VapourKilogramsPerKilogram = 0;
+		// Horizontal X and Z wind, used when `StormDefinition::WindFromLevels` is set.
+		std::array<float, 2> WindMetresPerSecond{};
+		// Compares every semantic field for checkpoint and replay verification.
+		bool operator==(const StormLevel &) const = default;
+	};
+	// Optional storm dynamics: perturbation buoyancy about a sounding, momentum transport, dry adiabatic
+	// cooling, triggered cells, a front, rain evaporation and hail. Disabled, every other field is zero
+	// and the solver is the plain moist-air model. A parameter whose strength is zero is zero too.
+	struct StormDefinition {
+		bool Enabled = false;
+		// Whether `Levels` also carry the wind target; otherwise the forcing's uniform target applies.
+		bool WindFromLevels = false;
+		// Ascending reference profile and its hydrostatic pressure at altitude zero.
+		//@{
+		uint32_t LevelCount = 0;
+		std::array<StormLevel, scene::MAX_WEATHER_LEVELS> Levels{};
+		float SurfacePressurePascals = 0;
+		//@}
+		// Warm, moist bubbles that start storm cells, 0..1 in strength.
+		//@{
+		float CellStrength = 0;
+		float CellSpacingMetres = 0;
+		float CellLifetimeSeconds = 0;
+		float CellUpdraftMetresPerSecond = 0;
+		//@}
+		// Temperature drop behind a straight front that stands at the offset along its heading at tick zero.
+		//@{
+		float FrontDropCelsius = 0;
+		float FrontHeadingDegrees = 0;
+		float FrontOffsetMetres = 0;
+		float FrontSpeedMetresPerSecond = 0;
+		float FrontWidthMetres = 0;
+		//@}
+		// Rate scales of rain evaporation and hail growth, 0..1.
+		//@{
+		float RainEvaporation = 0;
+		float HailIntensity = 0;
+		//@}
+		// Compares every semantic field for checkpoint and replay verification.
+		bool operator==(const StormDefinition &) const = default;
+	};
 	// Declared numerical model and resource ceilings, including transactional scratch storage.
 	struct SimulationDefinition {
 		// Versioned identity, canonical geometry, resource ceilings and SI model parameters.
@@ -108,6 +154,7 @@ namespace engine::weather {
 		uint32_t TerrainRevision = 1;
 		float GroundVapourFluxKilogramsPerSquareMetreSecond = 0;
 		float RainFallSpeedMetresPerSecond = 10;
+		StormDefinition Storm{};
 		// Compares every semantic field for checkpoint and replay verification.
 		bool operator==(const SimulationDefinition &) const = default;
 		//@}
@@ -124,9 +171,38 @@ namespace engine::weather {
 		double InitialEnthalpyJoules = 0;
 		double ExternalEnthalpyJoules = 0;
 		double EnthalpyResidualJoules = 0;
+		// Water and moist enthalpy that storm cell triggers added.
+		//@{
+		double TriggerWaterKilograms = 0;
+		double TriggerEnthalpyJoules = 0;
+		//@}
+		// Hail that reached the ground, apart from the liquid in `PrecipitationWaterKilograms`.
+		double HailWaterKilograms = 0;
+		// Fusion heat left in the air by hail that reached the ground.
+		double HailEnthalpyJoules = 0;
+		// Heat the air gained by sinking or, negative, spent by rising through gravity.
+		double LiftWorkJoules = 0;
+		// Heat the reference profile gained where projection left divergence, a measured numerical error.
+		double DivergenceEnthalpyJoules = 0;
 		// Compares every semantic field for checkpoint and replay verification.
 		bool operator==(const SimulationBudget &) const = default;
 		//@}
+	};
+	// Diagnostics of the last completed storm tick; all zero without storm dynamics.
+	struct StormDiagnostics {
+		// Strongest updraft at a cell centre.
+		float MaximumUpdraftMetresPerSecond = 0;
+		// Largest density-current speed sqrt(max(0, -2 * integral(B dz))) over the negatively buoyant
+		// air resting on the ground. A diagnostic, never an added acceleration.
+		float ColdPoolSpeedMetresPerSecond = 0;
+		// Ground covered by air at least one degree colder than the reference.
+		float ColdPoolAreaSquareMetres = 0;
+		// Ground under a cloudy updraft of at least 3 m/s.
+		float CellAreaSquareMetres = 0;
+		// Largest mean hail diameter in one cell.
+		float MaximumHailDiameterMetres = 0;
+		// Compares every semantic field for checkpoint and replay verification.
+		bool operator==(const StormDiagnostics &) const = default;
 	};
 	// Complete authoritative checkpoint state. Only this state, not encoded cells, is replayable.
 	struct SimulationState {
@@ -141,13 +217,63 @@ namespace engine::weather {
 		// Falling liquid remains in the water inventory until it reaches terrain or an exterior sink.
 		// Liquid sensible heat is omitted from the declared first dry-air/vapour enthalpy model.
 		std::vector<float> FallingCondensateKilogramsPerCubicMetre;
+		// Hail ice mass and stone count per cubic metre, whose ratio is the mean stone. Both are empty
+		// unless the definition grows hail.
+		//@{
+		std::vector<float> HailKilogramsPerCubicMetre;
+		std::vector<float> HailStonesPerCubicMetre;
+		//@}
 		std::vector<SimulationForcing> ForcingHistory;
 		SimulationBudget Budget;
 		uint32_t LastSubsteps = 0;
 		float LastMaximumDivergencePerSecond = 0;
+		StormDiagnostics LastStorm;
 		// Compares every semantic field for checkpoint and replay verification.
 		bool operator==(const SimulationState &) const = default;
 		//@}
+	};
+	// Reference air at one lattice row, derived from a definition.
+	struct StormRow {
+		float TemperatureCelsius = 0;
+		float VapourKilogramsPerKilogram = 0;
+		float PressurePascals = 0;
+		// Share of a front's temperature drop that reaches this height.
+		float FrontShare = 0;
+		std::array<float, 2> WindMetresPerSecond{};
+	};
+	// One active warm bubble. Its base rests on the ground beneath its centre.
+	struct StormTrigger {
+		float CentreX = 0;
+		float BaseY = 0;
+		float CentreZ = 0;
+		// Strength times life envelope, 0..1.
+		float Amount = 0;
+	};
+	// Everything one storm tick reads that does not depend on physical cells. The resident GPU solver
+	// uploads the same values.
+	struct StormFrame {
+		bool Active = false;
+		// One row per lattice level, then the row above the top.
+		std::vector<StormRow> Rows;
+		std::vector<StormTrigger> Triggers;
+		float TriggerRadiusMetres = 0;
+		float TriggerHeightMetres = 0;
+		float TriggerTemperatureCelsius = 0;
+		// Unit heading, distance along it at this tick, inverse width, drop and cold-air speed.
+		//@{
+		float FrontCos = 1;
+		float FrontSin = 0;
+		float FrontDistanceMetres = 0;
+		float FrontWidthMetres = 1;
+		float FrontDropCelsius = 0;
+		float FrontSpeedMetresPerSecond = 0;
+		//@}
+	};
+	// Air of the reference profile, with the colder side of a front blended in.
+	struct StormAir {
+		float TemperatureCelsius = 0;
+		float VapourKilogramsPerKilogram = 0;
+		std::array<float, 2> WindMetresPerSecond{};
 	};
 	// Reusable transactional scratch. Published physical authority remains in SimulationState.
 	struct SimulationWorkspace {
@@ -165,6 +291,9 @@ namespace engine::weather {
 		std::vector<uint8_t> SolidMask;
 		std::vector<float> GroundHeightMetres;
 		std::vector<float> NextFallingCondensate;
+		std::vector<float> NextHail;
+		std::vector<float> NextHailStones;
+		StormFrame Storm;
 		SimulationState Trial;
 		//@}
 	};
@@ -185,7 +314,29 @@ namespace engine::weather {
 	[[nodiscard]] bool ValidateSimulation(const SimulationState &state);
 	// Bit0 is solid, bit1 is a real ground-contact source face. No device layout is exposed.
 	[[nodiscard]] uint32_t SimulationCellFlags(const SimulationState &state, size_t index);
-	// Builds a validated fixed-domain state with uniform initial conditions.
+	// Resolves the sounding, triggers and front for the tick that starts at `tick`. Inactive without storm
+	// dynamics. Triggers are a pure function of the seed, world epoch and tick; the forcing's wind target
+	// carries each one downwind from its birth.
+	[[nodiscard]] StormFrame MakeStormFrame(
+		const SimulationDefinition &definition,
+		const SimulationForcing &forcing,
+		uint64_t tick,
+		std::span<const float> groundHeightMetres
+	);
+	// Reference air at a lattice cell; `axis` and `direction` in the second form step one cell outside.
+	//@{
+	[[nodiscard]] StormAir
+	StormAirAt(const StormFrame &frame, const SimulationGrid &grid, const std::array<int32_t, 3> &cell);
+	[[nodiscard]] StormAir StormAirOutside(
+		const StormFrame &frame,
+		const SimulationGrid &grid,
+		const std::array<uint32_t, 3> &cell,
+		size_t axis,
+		int direction
+	);
+	//@}
+	// Builds a validated fixed-domain state with uniform initial conditions. With storm dynamics the
+	// sounding and front replace the initial temperature, vapour, pressure and horizontal wind.
 	[[nodiscard]] std::optional<SimulationState> CreateSimulation(
 		const SimulationDefinition &definition,
 		const SolverCell &initial,
@@ -217,6 +368,9 @@ namespace engine::weather {
 	[[nodiscard]] double SimulationWaterKilograms(const SimulationState &state);
 	// Includes latent energy stored in vapour, allowing phase conversion to conserve moist enthalpy.
 	[[nodiscard]] double SimulationEnthalpyJoules(const SimulationState &state);
+	// Temperature that a packed temperature anomaly counts from at one world altitude: the profile's
+	// sounding, or its linear lapse without one.
+	[[nodiscard]] float EncodingBackgroundCelsius(const EncodingProfile &profile, float altitudeMetres);
 	// Quantizes a derived presentation copy; saturation here cannot modify authoritative physics.
 	[[nodiscard]] std::optional<std::vector<EncodedCell>>
 	PackSimulation(const SimulationState &state, const EncodingProfile &profile);

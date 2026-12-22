@@ -5,12 +5,13 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Enums.hpp>
-#include <engine/scene/LevelOfDetail.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
-#include <engine/scene/SurfaceAppearance.hpp>
-#include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/content/RenderFeatures.hpp>
+#include <engine/scene/lod/LevelOfDetail.hpp>
+#include <engine/scene/materials/MaterialRef.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
+#include <engine/scene/meshes/Skinning.hpp>
 #include <engine/spatial/LayerMask.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -37,6 +38,7 @@ using engine::ecs::Store;
 using engine::scene::BodyKind;
 using engine::scene::Bounds;
 using engine::scene::Collider;
+using engine::scene::CollisionDetection;
 using engine::scene::LocalTransparencyOf;
 using engine::scene::MakePart;
 using engine::scene::Motion;
@@ -259,6 +261,12 @@ TEST_CASE("Anchored and Kinematic move a part between archetypes and keep its bo
 		body->AngularDamping = 0.125f;
 	}
 
+	// The mode is an enum name, and a name nobody registered changes nothing.
+	CHECK(Read<Name>(store, part, "CollisionDetection") == Name("Swept"));
+	REQUIRE(Write(store, part, "CollisionDetection", Name("Continuous")));
+	CHECK_FALSE(Write(store, part, "CollisionDetection", Name("Perfect")));
+	CHECK(store.Get<RigidBody>(part)->Detection == CollisionDetection::Continuous);
+
 	// The Roblox property is the negation of the stored tag, and the write is
 	// structural: the row moves to another archetype.
 	REQUIRE(Write(store, part, "Anchored", true));
@@ -281,6 +289,7 @@ TEST_CASE("Anchored and Kinematic move a part between archetypes and keep its bo
 	CHECK(store.Get<RigidBody>(part)->Mass == 42.0f);
 	CHECK(store.Get<RigidBody>(part)->LinearDamping == 0.25f);
 	CHECK(store.Get<RigidBody>(part)->AngularDamping == 0.125f);
+	CHECK(Read<Name>(store, part, "CollisionDetection") == Name("Continuous"));
 
 	// Kinematic gives a script-owned part a dynamic broadphase proxy.
 	const Entity anchored = MakePart(store, PartDesc{});
@@ -364,9 +373,11 @@ TEST_CASE("Transparency keeps what a script wrote and LocalTransparency has its 
 	CHECK(LocalTransparencyOf(store, part) == 1.0f);
 	CHECK_FALSE(Write(store, part, "LocalTransparency", 0.2f));
 
-	// A replicated part arrives without the row, since it is never sent; the
-	// door adds it. Something that is not a part has no fade.
+	// A replicated part arrives without the row, since it is never sent; it
+	// reads as unfaded and the door adds the row. Something that is not a part
+	// has no fade.
 	store.Remove<engine::scene::LocalTransparency>(part);
+	CHECK(Read<float>(store, part, "LocalTransparency") == 0.0f);
 	REQUIRE(SetLocalTransparency(store, part, 0.6f));
 	CHECK(LocalTransparencyOf(store, part) == 0.6f);
 	store.SetAdoptOnly(false);
@@ -425,42 +436,10 @@ TEST_CASE("a MeshPart is a BasePart with Roblox's mesh and surface vocabulary", 
 	REQUIRE(store.Get<engine::scene::SurfaceAppearance>(part) != nullptr);
 	REQUIRE(store.Get<engine::scene::Tags>(part) != nullptr);
 
-	for (const auto &[property, value] : std::array<std::pair<const char *, const char *>, 10>{{
-			 {"MeshId", "props/fox.amesh"},
-			 {"TextureID", "props/fox.atex"},
-			 {"NormalMap", "props/fox_normal.atex"},
-			 {"RoughnessMap", "props/fox_roughness.atex"},
-			 {"MetalnessMap", "props/fox_metalness.atex"},
-			 {"OcclusionMap", "props/fox_occlusion.atex"},
-			 {"HeightMap", "props/fox_height.atex"},
-			 {"EmissiveMap", "props/fox_emissive.atex"},
-			 {"PackedPbrMap", "props/fox_orm.atex"},
-			 {"ResampleMode", "Pixelated"},
-		 }}) {
-		INFO(property);
-		REQUIRE(Write(store, part, property, Name(value)));
-		CHECK(Read<Name>(store, part, property) == Name(value));
-	}
-
-	// A packed channel is an RGBA index or 255 for none.
-	REQUIRE(Write(store, part, "PackedRoughnessChannel", int32_t{2}));
-	REQUIRE(Write(store, part, "PackedHeightChannel", int32_t{255}));
-	CHECK(Read<int32_t>(store, part, "PackedRoughnessChannel") == 2);
-	CHECK(Read<int32_t>(store, part, "PackedHeightChannel") == 255);
-	CHECK_FALSE(Write(store, part, "PackedRoughnessChannel", int32_t{4}));
-	CHECK_FALSE(Write(store, part, "PackedRoughnessChannel", int32_t{-1}));
-	CHECK(Read<int32_t>(store, part, "PackedRoughnessChannel") == 2);
-
-	// The PBR factors refuse values outside their physical range.
-	REQUIRE(Write(store, part, "SpecularFactor", 0.35f));
-	REQUIRE(Write(store, part, "IndexOfRefraction", 2.4f));
-	CHECK(Read<float>(store, part, "SpecularFactor") == 0.35f);
-	CHECK(Read<float>(store, part, "IndexOfRefraction") == 2.4f);
-	CHECK_FALSE(Write(store, part, "SpecularFactor", 1.1f));
-	CHECK_FALSE(Write(store, part, "TransmissionFactor", -0.1f));
-	CHECK_FALSE(Write(store, part, "IndexOfRefraction", 0.99f));
-	CHECK_FALSE(Write(store, part, "IndexOfRefraction", 3.01f));
-	CHECK_FALSE(Write(store, part, "Thickness", -0.1f));
+	REQUIRE(Write(store, part, "MeshId", Name("props/fox.amesh")));
+	CHECK(Read<Name>(store, part, "MeshId") == Name("props/fox.amesh"));
+	REQUIRE(Write(store, part, "ResampleMode", Name("Pixelated")));
+	CHECK(Read<Name>(store, part, "ResampleMode") == Name("Pixelated"));
 
 	// AlphaMode is an enum, so a misspelling is refused. AlphaCutoff clamps:
 	// outside zero to one a surface is entirely there or entirely gone.
@@ -481,6 +460,45 @@ TEST_CASE("a MeshPart is a BasePart with Roblox's mesh and surface vocabulary", 
 	CHECK_FALSE(store.GetProperty(part, Name("ColorMap"), &unused, sizeof(unused)));
 }
 
+TEST_CASE("a Material holds the maps and bounded factors of a surface", "[scene][part]") {
+	Store store("material_vocabulary");
+	const Entity material = MakeInstance(store, "Material", "Fur");
+	for (const auto &[property, value] : std::array<std::pair<const char *, const char *>, 8>{{
+			 {"ColorMap", "props/fox.atex"},
+			 {"NormalMap", "props/fox_normal.atex"},
+			 {"RoughnessMap", "props/fox_roughness.atex"},
+			 {"MetalnessMap", "props/fox_metalness.atex"},
+			 {"OcclusionMap", "props/fox_occlusion.atex"},
+			 {"HeightMap", "props/fox_height.atex"},
+			 {"EmissiveMap", "props/fox_emissive.atex"},
+			 {"PackedPbrMap", "props/fox_orm.atex"},
+		 }}) {
+		INFO(property);
+		REQUIRE(Write(store, material, property, Name(value)));
+		CHECK(Read<Name>(store, material, property) == Name(value));
+	}
+
+	// A packed channel is an RGBA index or 255 for none.
+	REQUIRE(Write(store, material, "PackedRoughnessChannel", int32_t{2}));
+	REQUIRE(Write(store, material, "PackedHeightChannel", int32_t{255}));
+	CHECK(Read<int32_t>(store, material, "PackedRoughnessChannel") == 2);
+	CHECK(Read<int32_t>(store, material, "PackedHeightChannel") == 255);
+	CHECK_FALSE(Write(store, material, "PackedRoughnessChannel", int32_t{4}));
+	CHECK_FALSE(Write(store, material, "PackedRoughnessChannel", int32_t{-1}));
+	CHECK(Read<int32_t>(store, material, "PackedRoughnessChannel") == 2);
+
+	// The PBR factors refuse values outside their physical range.
+	REQUIRE(Write(store, material, "SpecularFactor", 0.35f));
+	REQUIRE(Write(store, material, "IndexOfRefraction", 2.4f));
+	CHECK(Read<float>(store, material, "SpecularFactor") == 0.35f);
+	CHECK(Read<float>(store, material, "IndexOfRefraction") == 2.4f);
+	CHECK_FALSE(Write(store, material, "SpecularFactor", 1.1f));
+	CHECK_FALSE(Write(store, material, "TransmissionFactor", -0.1f));
+	CHECK_FALSE(Write(store, material, "IndexOfRefraction", 0.99f));
+	CHECK_FALSE(Write(store, material, "IndexOfRefraction", 3.01f));
+	CHECK_FALSE(Write(store, material, "Thickness", -0.1f));
+}
+
 TEST_CASE("a plain Part names no mesh and no texture", "[scene][part]") {
 	// A `Part` is one of the built-in shapes, so a mesh reference on it would
 	// be a property that does nothing. It is textured by a `Material` under it.
@@ -491,7 +509,6 @@ TEST_CASE("a plain Part names no mesh and no texture", "[scene][part]") {
 	CHECK_FALSE(store.GetProperty(part, Name("Mesh"), &unused, sizeof(unused)));
 	CHECK_FALSE(store.GetProperty(part, Name("MeshId"), &unused, sizeof(unused)));
 	CHECK_FALSE(store.GetProperty(part, Name("ColorMap"), &unused, sizeof(unused)));
-	CHECK_FALSE(store.GetProperty(part, Name("TextureID"), &unused, sizeof(unused)));
 
 	// The storage stays dense for the renderer, and the alpha pair stays
 	// because a `Material` texture's alpha still has to be interpreted.
@@ -626,6 +643,24 @@ TEST_CASE("a pivot is a handle that PivotTo places and a part's offset moves", "
 	CHECK(engine::scene::PivotOf(store, door).Position.X == Catch::Approx(10.0f));
 	CHECK(engine::scene::PivotOf(store, door).Position.Y == Catch::Approx(1.0f));
 	CHECK(Read<Vector3>(store, door, "Position").X == Catch::Approx(12.0f));
+
+	// A model carries what is inside it, however deep, turning about its handle.
+	const Entity model = MakeInstance(store, "Model", "Model");
+	REQUIRE(Write(store, model, "Position", Vector3{1.0f, 0.0f, 0.0f}));
+	const Entity group = MakeInstance(store, "Folder", "Group");
+	REQUIRE(store.SetParent(group, model));
+	const Entity inside = MakeInstance(store, "Part", "Inside");
+	REQUIRE(store.SetParent(inside, group));
+	REQUIRE(Write(store, inside, "Position", Vector3{3.0f, 0.0f, 0.0f}));
+	REQUIRE(
+		engine::scene::PivotTo(
+			store,
+			model,
+			CFrame(Vector3(0.0f, 5.0f, 0.0f)) * CFrame::FromAxisAngle({0.0f, 1.0f, 0.0f}, 3.14159265f)
+		)
+	);
+	CHECK(Read<Vector3>(store, inside, "Position").X == Catch::Approx(-2.0f));
+	CHECK(Read<Vector3>(store, inside, "Position").Y == Catch::Approx(5.0f));
 
 	// A Folder is not a PVInstance: it answers the identity rather than
 	// raising, so a script can ask any instance, and has nothing to move.

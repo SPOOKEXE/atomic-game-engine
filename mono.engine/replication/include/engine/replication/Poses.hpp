@@ -10,6 +10,9 @@
 // moves codes and never values, so the receiver decodes exactly the bytes the
 // generic path would have carried and the result is bit for bit the same.
 //
+// A pose whose wire form is longer, because it is outside the position grid, has
+// no code and crosses as an ordinary row. See `HasPoseCode`.
+//
 // One entry on the wire is a slot (LEB128), a header byte and a body:
 //
 // | Kind | Body |
@@ -39,6 +42,16 @@ namespace engine::replication {
 
 	// One pose's wire code.
 	using PoseCode = std::array<std::byte, POSE_CODE_BYTES>;
+
+	// Whether these bytes are a pose. The first axis at the lowest int16 is the
+	// mark a longer wire form starts with, so it is never one, and neither end
+	// of the lane carries it.
+	constexpr bool HasPoseCode(const PoseCode &code) {
+		return code[0] != std::byte{0x00} || code[1] != std::byte{0x80};
+	}
+
+	// What stands for a pose that has no code.
+	inline constexpr PoseCode NO_POSE_CODE{std::byte{0x00}, std::byte{0x80}};
 
 	// The oldest baseline an entry may name, in publication revisions.
 	inline constexpr uint64_t POSE_MAXIMUM_AGE = 15;

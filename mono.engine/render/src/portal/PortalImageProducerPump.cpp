@@ -1,10 +1,13 @@
 // PortalImageProducer::Pump, which serves capture requests each frame.
 #include "portal/PortalImageProducerState.hpp"
 
+#include <engine/gui/Video.hpp>
+#include <engine/scene/cameras/RenderCameras.hpp>
+
 namespace engine::render {
 	PortalProducerProgress
 	PortalImageProducer::Pump(float frameSeconds, float alpha, Time now, bool destinationPresented) {
-		ENGINE_PROFILE_CAT("portal image producer", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("portal image producer", core::ProfileCategory::Portals);
 		auto &state = *State;
 		PortalProducerProgress progress;
 		if (!Clock(state.LastTime, now) || !std::isfinite(frameSeconds) || frameSeconds < 0 ||
@@ -253,7 +256,8 @@ namespace engine::render {
 			frame.Interface.SetImageSource([&state, source = &frame](const core::Name &name) {
 				const auto text = name.Text();
 				const core::Name owner =
-					text.starts_with("imagegraph-instance://") || text.starts_with("editable-image://")
+					text.starts_with("imagegraph-instance://") || text.starts_with("editable-image://") ||
+							scene::IsRenderCameraContent(text) || text.starts_with(gui::VIDEO_TEXTURE_PREFIX)
 						? state.OwnerName
 						: state.ContentOwner;
 				InterfaceImage image;
@@ -465,6 +469,7 @@ namespace engine::render {
 				view.ParticleBlocks = state.WorldFrame.Particles.BlockCount;
 				view.ParticlePool = state.WorldFrame.Particles.Pool;
 				view.ParticleDelta = index == 0 ? frameSeconds : 0;
+				view.ParticleOrigin = state.WorldFrame.Particles.Origin;
 				view.RibbonVertices = state.Frames[index].Camera.Ribbons.Vertices;
 				view.RibbonRuns = state.Frames[index].Camera.Ribbons.Runs;
 				view.SurfaceBudget = View::SurfaceCaptureBudget{job.Request.RecursionDepth, job.LocalPixels};

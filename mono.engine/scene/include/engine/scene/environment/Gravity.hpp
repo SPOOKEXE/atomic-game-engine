@@ -21,6 +21,11 @@
 // @tier L7 · shared
 
 #include <engine/core/types/Vector3.hpp>
+#include <engine/ecs/Entity.hpp>
+
+#include <algorithm>
+#include <cstdint>
+#include <vector>
 
 namespace engine::ecs {
 	class Scheduler;
@@ -42,6 +47,32 @@ namespace engine::scene {
 		core::Vector3 Acceleration{0.0f, -9.81f, 0.0f};
 	};
 
+	// The moving bodies physics leaves out of the tick under way.
+	//
+	// **They take no weight for it either.** A body parked for five ticks of six
+	// falls at a sixth of the rate, and one that went on gaining speed the whole
+	// time lands several times faster than the height it fell from allows.
+	// Physics writes this at admission and clears it as the tick ends.
+	struct ParkedMotion {
+		// Whether any body is parked. Nothing below is read when not.
+		bool Any = false;
+		// One bit for each id from `ActiveLow`, set for a body that moves this
+		// tick. Empty when the ids spread too far, and `Active` is searched.
+		uint64_t ActiveLow = 0;
+		std::vector<uint64_t> ActiveBits;
+		// The sorted ids of every body that moves, when `ActiveBits` is empty.
+		std::vector<uint64_t> Active;
+
+		// Whether `body` sits this tick out.
+		bool Parks(ecs::Entity body) const {
+			if (!Any) return false;
+			if (ActiveBits.empty()) return !std::binary_search(Active.begin(), Active.end(), body.Id);
+			// An id below `ActiveLow` wraps to far past the last word.
+			const uint64_t offset = body.Id - ActiveLow;
+			return offset / 64 >= ActiveBits.size() || ((ActiveBits[offset / 64] >> (offset % 64)) & 1u) == 0;
+		}
+	};
+
 	// Adds the gravity step to a world's scheduler.
 	//
 	// **`PreSimulation`, and the phase is the whole of the ordering argument.**
@@ -51,7 +82,8 @@ namespace engine::scene {
 	// time and reads as a body that is slightly too light.
 	//
 	// Applies to dynamic bodies only. A static or kinematic one is moved by
-	// whatever owns it, and accelerating it here would fight that owner.
+	// whatever owns it, and accelerating it here would fight that owner. A body
+	// `ParkedMotion` holds back is passed over too.
 	//
 	// **Does nothing in a world with no `Gravity` resource**, so installing the
 	// system and authoring the weight are two decisions. `PrepareGravity` sets

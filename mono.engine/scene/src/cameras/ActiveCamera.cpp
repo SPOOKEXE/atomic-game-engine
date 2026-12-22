@@ -3,6 +3,7 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
+#include <engine/scene/cameras/ViewportRay.hpp>
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -140,32 +141,6 @@ namespace engine::scene {
 		);
 	}
 
-	glm::mat4 SurfaceMapping(const SurfaceLens &lens) {
-		const glm::mat4 rigid = lens.Mapping.ToMatrix();
-
-		// **A scale of one is the identity and is worth taking early**, because
-		// it is every mirror and every matched pair of panes - which is nearly
-		// every surface in nearly every world. Three matrix multiplies avoided
-		// per surface per frame, and no float error introduced where there was
-		// none.
-		if (lens.MappingScale == 1.0f) {
-			return rigid;
-		}
-
-		// **Taken about the source pane's centre**, which is the point the rigid
-		// half already sends to the destination's centre - so scaling here and
-		// scaling at the far end are the same map, and only the centre this lens
-		// carries is needed to say it.
-		const glm::vec3 origin{lens.MappingOrigin.X, lens.MappingOrigin.Y, lens.MappingOrigin.Z};
-
-		glm::mat4 about(1.0f);
-		about = glm::translate(about, origin);
-		about = glm::scale(about, glm::vec3(lens.MappingScale));
-		about = glm::translate(about, -origin);
-
-		return rigid * about;
-	}
-
 	CameraMatrices ResolveSurfaceCamera(const core::CFrame &frame, const glm::mat4 &projection) {
 		CameraMatrices matrices;
 		matrices.View = glm::inverse(frame.ToMatrix());
@@ -174,9 +149,16 @@ namespace engine::scene {
 		return matrices;
 	}
 
-	bool SetViewportSize(ecs::Store &store, uint32_t width, uint32_t height) {
+	bool
+	SetViewportSize(ecs::Store &store, uint32_t width, uint32_t height, std::optional<core::Vector2> points) {
 		if (width == 0 || height == 0) {
 			return false;
+		}
+		if (const auto *told = store.Resource<ViewportPoints>();
+			points && points->X > 0.0f && points->Y > 0.0f) {
+			if (told == nullptr || told->Size != *points) store.SetResource(ViewportPoints{*points});
+		} else if (told != nullptr) {
+			store.RemoveResource<ViewportPoints>();
 		}
 
 		const ActiveCamera *active = store.Resource<ActiveCamera>();

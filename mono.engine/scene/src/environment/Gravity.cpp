@@ -1,8 +1,10 @@
+#include <engine/core/FrameGraph.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/environment/Gravity.hpp>
+#include <engine/scene/streaming/CellSimulation.hpp>
 
 namespace engine::scene {
 
@@ -21,6 +23,8 @@ namespace engine::scene {
 				// while the walk runs.
 				const core::Vector3 acceleration = gravity->Acceleration;
 				const float delta = store.Time().Delta;
+				const ParkedMotion *parked = store.Resource<ParkedMotion>();
+				if (parked != nullptr && !parked->Any) parked = nullptr;
 
 				// **`Simulated` is named even though `Motion` already implies it**,
 				// because it no longer follows from `RigidBody`: every part carries
@@ -37,10 +41,10 @@ namespace engine::scene {
 				// `With` rather than naming it in the `Query<>` row, because it is a
 				// tag: there is nothing to hand the callback, and a parameter for an
 				// empty struct would be a parameter every reader has to look up.
-				// Never a body in storage: it is not integrated, so velocity
-				// added here would only pile up until a clone into Workspace
-				// set off with it.
-				const auto fall = [acceleration, delta](ecs::Entity, Motion &motion, const RigidBody &body) {
+				// Never a body in storage or in a resting cell: neither is
+				// integrated, so velocity added here would only pile up until
+				// it set off with all of it.
+				const auto weigh = [=](ecs::Entity, Motion &motion, const RigidBody &body) {
 					// Dynamic only. A static or kinematic body is moved by
 					// whatever owns it, and accelerating it here would fight
 					// that owner rather than adding weight to it.
@@ -49,17 +53,28 @@ namespace engine::scene {
 					}
 					motion.Linear = motion.Linear + acceleration * delta;
 				};
-				store.Query<Motion, const RigidBody>().With<Simulated>().Without<OutsideWorld>().Each(fall);
+				auto world = store.Query<Motion, const RigidBody>()
+								 .With<Simulated>()
+								 .Without<OutsideWorld, Suspended>();
+				if (parked == nullptr) {
+					world.Each(weigh);
+				} else {
+					// A parked body takes its weight on the tick it is simulated.
+					world.Each([&](ecs::Entity entity, Motion &motion, const RigidBody &body) {
+						if (!parked->Parks(entity)) weigh(entity, motion, body);
+					});
+				}
 				// Bodies in a physics-enabled ViewportFrame fall under the same
 				// gravity in their own physics world. The world's gravity is
 				// read-only configuration every root shares. A frame inside
 				// Workspace has its bodies in the walk above already.
 				store.Query<Motion, const RigidBody>()
 					.With<Simulated, PhysicsRootMember, OutsideWorld>()
-					.Each(fall);
+					.Each(weigh);
 			},
-			ecs::SystemOrder{{}, {}, {}, {"character.step"}}
+			ecs::SystemOrder{{}, {}, {}, {"character.step", "physics.editable-mesh"}}
 		);
+		scheduler.SetCategory("scene.gravity", core::ProfileCategory::Physics);
 	}
 
 	void PrepareGravity(ecs::Store &store) {

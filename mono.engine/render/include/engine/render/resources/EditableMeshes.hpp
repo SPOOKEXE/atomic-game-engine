@@ -46,7 +46,11 @@ namespace engine::render {
 	//         vertices and no triangle yet, which is the ordinary state
 	//         right after `Instance.new("EditableMesh")`.
 	// @since v0.18
-	engine::assets::MeshData BuildMeshData(const engine::scene::EditableMesh &mesh);
+	//
+	// `fit`, when given, is the box the mesh is placed by in place of its own.
+	engine::assets::MeshData BuildMeshData(
+		const engine::scene::EditableMesh &mesh, const engine::scene::EditableMeshFit *fit = nullptr
+	);
 	// Packs the editable mesh streams for GPU upload without a device.
 	PackedMeshData BuildPackedMeshData(const engine::scene::EditableMesh &mesh);
 	// Uploads every `scene::EditableMesh` whose revision has moved since the

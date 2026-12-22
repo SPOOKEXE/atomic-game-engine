@@ -7,7 +7,9 @@
 #include <atomic>
 #include <semaphore>
 #include <stdexcept>
+#include <string>
 #include <thread>
+#include <vector>
 
 TEST_SUITE_ID("engine.render.startupcompilation")
 
@@ -18,9 +20,19 @@ namespace {
 	// after a fixed number of its own callbacks, so this only bounds a broken
 	// handshake; a loaded machine may take seconds to pump them.
 	constexpr auto RELEASE_WAIT = std::chrono::seconds(60);
+
+	struct Pool {
+		Pool() {
+			engine::parallel::Jobs::Start(2);
+		}
+		~Pool() {
+			engine::parallel::Jobs::Stop();
+		}
+	};
 }
 
 TEST_CASE("startup compilation keeps callbacks on the owner while native work blocks", "[render][startup]") {
+	const Pool pool;
 	StartupCompilation compilation;
 	const auto owner = std::this_thread::get_id();
 	std::atomic_bool workerIsSeparate = false;
@@ -64,6 +76,7 @@ TEST_CASE("startup compilation keeps callbacks on the owner while native work bl
 TEST_CASE(
 	"startup cancellation joins after the current operation and never reports completion", "[render][startup]"
 ) {
+	const Pool pool;
 	StartupCompilation compilation;
 	std::binary_semaphore release(0);
 	bool reachedNextOperation = false;
@@ -109,6 +122,7 @@ TEST_CASE(
 }
 
 TEST_CASE("startup exceptions on either thread join before propagating", "[render][startup]") {
+	const Pool pool;
 	StartupCompilation failed;
 	bool workerFinished = false;
 	CHECK_THROWS_AS(
@@ -171,4 +185,45 @@ TEST_CASE("startup without a progress callback stays synchronous", "[render][sta
 	StartupCompilation compilation;
 	const auto owner = std::this_thread::get_id();
 	CHECK(compilation.Run([&] { return std::this_thread::get_id() == owner; }, {}));
+}
+
+TEST_CASE("startup without workers pumps the owner between operations", "[render][startup]") {
+	const auto owner = std::this_thread::get_id();
+	const auto work = [&](StartupCompilation &compilation) {
+		return [&] {
+			compilation.Plan(1);
+			compilation.BeginGroup();
+			compilation.Operation("opaque.frag");
+			compilation.Operation("OpaquePipeline");
+			compilation.Complete();
+			return std::this_thread::get_id() == owner;
+		};
+	};
+	StartupCompilation compilation;
+	std::vector<std::string> pumped;
+	size_t completed = 0;
+	CHECK(compilation.Run(work(compilation), [&](const StartupProgress &progress) {
+		pumped.emplace_back(progress.ShaderName);
+		completed = progress.Completed;
+		return true;
+	}));
+	CHECK(pumped == std::vector<std::string>{"", "opaque.frag", "OpaquePipeline", "OpaquePipeline"});
+	CHECK(completed == 1);
+
+	StartupCompilation cancelled;
+	CHECK_FALSE(cancelled.Run(work(cancelled), [](const StartupProgress &progress) {
+		return progress.ShaderName != "OpaquePipeline";
+	}));
+
+	StartupCompilation failed;
+	CHECK_THROWS_AS(
+		failed.Run(
+			work(failed),
+			[](const StartupProgress &progress) -> bool {
+				if (progress.ShaderName.empty()) return true;
+				throw std::runtime_error("popup failed");
+			}
+		),
+		std::runtime_error
+	);
 }

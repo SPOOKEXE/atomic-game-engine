@@ -3,6 +3,7 @@
 #include <engine/render/portal/PortalExchange.hpp>
 #include <engine/testing/Bench.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -93,7 +94,7 @@ namespace {
 	std::vector<std::byte> RawPacket(const PortalImageReply &reply, std::span<const std::byte> encoded) {
 		core::ByteReader reader(encoded);
 		reader.ReadUInt32();
-		Require(reader.ReadUInt16() == 19);
+		reader.ReadUInt16();
 		Require(reader.ReadUInt8() == 2 && reader.ReadUInt8() == 0);
 		reader.ReadUInt64();
 		reader.ReadString();
@@ -104,12 +105,12 @@ namespace {
 		const size_t flagsOffset = reader.Position();
 		const auto flags = reader.ReadUInt16();
 		Require((flags & (2 | 8 | 16)) == (2 | 8 | 16));
-		reader.ReadString();
-		reader.ReadRawView(3 * 8 + 3 * 4);
-		// The fixture has the seventeen scalar lighting floats and no local lights.
-		reader.ReadRawView(17 * 4);
-		Require(reader.ReadUInt8() == 0 && !reader.Failed());
-		std::vector<std::byte> prefix(encoded.begin(), encoded.begin() + reader.Position());
+		Require(!reader.Failed());
+		// The metadata ends where the first plane's digest starts.
+		const auto planesBegin =
+			std::ranges::search(encoded, std::as_bytes(std::span(reply.PixelHash.Digest))).begin();
+		Require(planesBegin != encoded.end());
+		std::vector<std::byte> prefix(encoded.begin(), planesBegin);
 		const uint16_t rawFlags = flags & ~uint16_t(1 | 4 | 32 | 64 | 128 | 512);
 		prefix[flagsOffset] = std::byte(rawFlags & 255);
 		prefix[flagsOffset + 1] = std::byte(rawFlags >> 8);

@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 TEST_SUITE_ID("engine.scene.wire")
@@ -168,25 +169,60 @@ TEST_CASE("the extremes of the world are exact, and the origin is exact", "[scen
 	CHECK(decoded.Frame.Position.Z == 0.0f);
 }
 
-TEST_CASE("an entity outside the world is clamped to it, never wrapped", "[scene][wire]") {
-	// **Stated behaviour, and the one that has to be a test rather than a
-	// sentence.** A wrapped coordinate puts an entity at the far side of the
-	// world, which is indistinguishable from a teleport the server meant; a
-	// clamped one piles up against a wall somebody can see and locate.
+TEST_CASE("a position outside the grid arrives exactly, between ones on it", "[scene][wire]") {
+	const engine::ecs::WireFormat wire = engine::scene::TransformWire();
 	const float extent = engine::scene::WIRE_POSITION_HALF_EXTENT_METRES;
+	const float limit = engine::scene::WIRE_POSITION_LIMIT_METRES;
+	const float nan = std::numeric_limits<float>::quiet_NaN();
+	const auto turn = CFrame::Angles(0.4f, 1.1f, -2.0f).Rotation();
+	const auto at = [&](float x, float y, float z) { return Transform{CFrame(Vector3{x, y, z}, turn)}; };
+	// One axis past the edge is enough, whichever it is.
+	const std::vector<Transform> rows{
+		at(1.0f, 2.0f, 3.0f),
+		at(std::nextafter(extent, limit), 0.013f, -5.0f),
+		at(0.0f, -extent - 1000.3f, 4.0f),
+		at(extent, -extent, extent),
+		at(3.0f, 4.0f, extent * 3.0f),
+		at(limit * 8.0f, -limit * 8.0f, nan),
+	};
+	ByteWriter writer;
+	wire.Write(writer, rows.data(), rows.size());
+	CHECK(
+		writer.Size() ==
+		2 * engine::scene::WIRE_TRANSFORM_BYTES + 4 * engine::scene::WIRE_TRANSFORM_WIDE_BYTES
+	);
+	ByteReader reader(writer.Bytes());
+	std::vector<Transform> decoded(rows.size());
+	wire.Read(reader, decoded.data(), decoded.size());
+	REQUIRE_FALSE(reader.Failed());
+	CHECK(reader.AtEnd());
+	for (const size_t far : {size_t{1}, size_t{2}, size_t{4}})
+		CHECK(decoded[far].Frame.Position == rows[far].Frame.Position);
+	CHECK(decoded[3].Frame.Position == rows[3].Frame.Position);
+	CHECK(std::abs(decoded[0].Frame.Position.X - 1.0f) <= engine::scene::WIRE_POSITION_ERROR_METRES);
+	CHECK(decoded[5].Frame.Position == Vector3{limit, -limit, 0.0f});
+	for (const Transform &row : decoded)
+		CHECK(AngleBetween(row.Frame, rows[0].Frame) <= engine::scene::WIRE_ROTATION_ERROR_RADIANS);
+	// What was decoded encodes to the same bytes.
+	ByteWriter again;
+	wire.Write(again, decoded.data(), decoded.size());
+	CHECK(std::ranges::equal(again.Bytes(), writer.Bytes()));
 
-	Transform beyond;
-	beyond.Frame.Position = Vector3{extent + 40.0f, -extent - 1000.0f, extent * 3.0f};
-
-	const Transform decoded = RoundTrip(beyond);
-	CHECK(decoded.Frame.Position.X == extent);
-	CHECK(decoded.Frame.Position.Y == -extent);
-	CHECK(decoded.Frame.Position.Z == extent);
-
-	// Not wrapped: every one of them kept its sign and stayed on the side of
-	// the world it was on, which is exactly what wrapping would not do.
-	CHECK(decoded.Frame.Position.X > 0.0f);
-	CHECK(decoded.Frame.Position.Y < 0.0f);
+	// A peer's floats are held to the same limit, and a cut row fails its reader.
+	ByteWriter hostile;
+	hostile.WriteInt16(INT16_MIN);
+	hostile.WriteFloat(std::numeric_limits<float>::infinity());
+	hostile.WriteFloat(-std::numeric_limits<float>::max());
+	hostile.WriteFloat(nan);
+	hostile.WriteUInt32(0);
+	ByteReader whole(hostile.Bytes());
+	Transform claimed;
+	wire.Read(whole, &claimed, 1);
+	CHECK_FALSE(whole.Failed());
+	CHECK(claimed.Frame.Position == Vector3{0.0f, -limit, 0.0f});
+	ByteReader cut(hostile.Bytes().first(engine::scene::WIRE_TRANSFORM_BYTES));
+	wire.Read(cut, &claimed, 1);
+	CHECK(cut.Failed());
 }
 
 TEST_CASE("a decode is monotone, so an entity never overtakes itself", "[scene][wire]") {
@@ -493,7 +529,8 @@ TEST_CASE("dead-reckoned error grows with time rather than with the grid", "[sce
 // --- the world it is a grid over -------------------------------------------
 
 TEST_CASE("the grid covers the world, and a code no encoder emits decodes inside it", "[scene][wire]") {
-	// **The one code a symmetric grid leaves unused**, arriving from a peer.
+	// **The one code a symmetric grid leaves unused**, arriving from a peer on
+	// an axis where it does not mark a wide position.
 	// A decoder that trusted its input would put an entity a step outside the
 	// extent this module states everything is inside - small, and exactly the
 	// sort of small that makes a containment test somewhere else disagree with
@@ -501,9 +538,9 @@ TEST_CASE("the grid covers the world, and a code no encoder emits decodes inside
 	const engine::ecs::WireFormat wire = engine::scene::TransformWire();
 
 	ByteWriter writer;
-	writer.WriteInt16(-32768);
-	writer.WriteInt16(-32768);
 	writer.WriteInt16(32767);
+	writer.WriteInt16(-32768);
+	writer.WriteInt16(-32768);
 	writer.WriteUInt32(0);
 
 	ByteReader reader(writer.Bytes());
@@ -512,12 +549,11 @@ TEST_CASE("the grid covers the world, and a code no encoder emits decodes inside
 	REQUIRE_FALSE(reader.Failed());
 
 	const float extent = engine::scene::WIRE_POSITION_HALF_EXTENT_METRES;
-	CHECK(decoded.Frame.Position.X == -extent);
+	CHECK(decoded.Frame.Position.X == extent);
 	CHECK(decoded.Frame.Position.Y == -extent);
-	CHECK(decoded.Frame.Position.Z == extent);
+	CHECK(decoded.Frame.Position.Z == -extent);
 
-	// The default world fits the grid, and an authored world past it is caught
-	// by WireCoversWorld where its size is chosen.
+	// The default world crosses in the short form throughout.
 	const engine::scene::WorldBounds defaults;
 	CHECK(engine::scene::WireCoversWorld(defaults.HalfExtent));
 	CHECK(engine::scene::WireCoversWorld(extent));

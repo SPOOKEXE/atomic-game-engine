@@ -93,7 +93,27 @@ TEST_CASE("completion heartbeat depends on sample count rather than worker speed
 	CHECK(jobs.Completions().front().Values.size() == request.Width * request.Depth);
 }
 
-TEST_CASE("destroying compute jobs cancels and joins threaded work", "[compute]") {
+TEST_CASE(
+	"destroying compute jobs cancels and joins threaded work, and an idle pool changes no bytes", "[compute]"
+) {
+	struct Pool {
+		explicit Pool(unsigned workers) {
+			engine::parallel::Jobs::Start(workers);
+		}
+		~Pool() {
+			engine::parallel::Jobs::Stop();
+		}
+	};
+	const ComputeCompletion withoutWorkers = [] {
+		ComputeJobs jobs;
+		REQUIRE(jobs.SubmitNoise(Request(), JobContext::Threaded) != 0);
+		return Await(jobs);
+	}();
+	const Pool pool(2);
+	ComputeJobs onWorkers;
+	REQUIRE(onWorkers.SubmitNoise(Request(), JobContext::Threaded) != 0);
+	CHECK(Await(onWorkers).Values == withoutWorkers.Values);
+
 	NoiseGridRequest request = Request();
 	request.Width = 1024;
 	request.Depth = 1024;

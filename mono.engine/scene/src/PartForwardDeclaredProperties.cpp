@@ -7,41 +7,6 @@
 
 namespace engine::scene::part_detail {
 
-	template <class Component, auto Member, const core::Name &(*EnumName)()>
-	PropertyDescriptor EnumFieldProperty(std::string_view name) {
-		PropertyDescriptor property;
-		property.Name = core::Name(name);
-		property.Type = PropertyType::Enum;
-		property.EnumName = EnumName();
-		property.Size = sizeof(core::Name);
-		property.Kind = PropertyKind::Field;
-		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Component>()});
-		property.Writes = property.Reads;
-		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
-			const Component *component = store.Get<Component>(instance);
-			if (component == nullptr) {
-				return false;
-			}
-			*static_cast<core::Name *>(out) =
-				ecs::EnumTable::MemberAt(EnumName(), static_cast<size_t>(component->*Member));
-			return true;
-		};
-		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-			Component *component = store.GetMutable<Component>(instance);
-			if (component == nullptr) {
-				return false;
-			}
-			size_t ordinal = 0;
-			if (!ecs::EnumTable::OrdinalOf(EnumName(), *static_cast<const core::Name *>(value), ordinal)) {
-				return false;
-			}
-			using Field = std::remove_cvref_t<decltype(component->*Member)>;
-			component->*Member = static_cast<Field>(ordinal);
-			return true;
-		};
-		return property;
-	}
-
 	// `Active` on a joint class: enabled, both ends resolved under the
 	// workspace, and inside physics' joint cap (`JointAdmitted`). Read-only.
 	template <class Link> PropertyDescriptor RigidLinkActiveProperty() {
@@ -71,7 +36,7 @@ namespace engine::scene::part_detail {
 		return property;
 	}
 
-	// `Active` on the `Constraint` family, by the rule `SolveConstraintJoints`
+	// `Active` on the `Constraint` family, by the rule the solver
 	// uses: enabled, `Attachment0` on a part, a distinct second part (or none,
 	// pinning it to the world), all under the workspace, and inside the joint
 	// cap. Read-only.
@@ -106,6 +71,90 @@ namespace engine::scene::part_detail {
 		return property;
 	}
 
+	// `Enabled` on the `Constraint` family. A setter of its own because enabling
+	// a broken joint repairs it.
+	PropertyDescriptor ConstraintEnabledProperty() {
+		PropertyDescriptor property;
+		property.Name = core::Name("Enabled");
+		property.Type = PropertyType::Bool;
+		property.Size = sizeof(bool);
+		property.Kind = PropertyKind::Computed;
+		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Constraint>()});
+		property.Writes = property.Reads;
+		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+			const Constraint *joint = store.Get<Constraint>(instance);
+			if (joint == nullptr) return false;
+			*static_cast<bool *>(out) = joint->Enabled;
+			return true;
+		};
+		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
+			Constraint *joint = store.GetMutable<Constraint>(instance);
+			if (joint == nullptr) return false;
+			SetJointEnabled(*joint, *static_cast<const bool *>(value));
+			return true;
+		};
+		return property;
+	}
+
+	// `LimitsEnabled`: whether the axes the class leaves open stop at the limits.
+	// It moves them between `Free` and `Limited` and never opens a locked one. A
+	// rope's length is its limit, so its three linear axes stay `Limited`.
+	PropertyDescriptor ConstraintLimitsEnabledProperty() {
+		PropertyDescriptor property;
+		property.Name = core::Name("LimitsEnabled");
+		property.Type = PropertyType::Bool;
+		property.Size = sizeof(bool);
+		property.Kind = PropertyKind::Computed;
+		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Constraint>()});
+		property.Writes = property.Reads;
+		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+			const Constraint *joint = store.Get<Constraint>(instance);
+			if (joint == nullptr) return false;
+			bool limited = false;
+			for (size_t axis = 0; axis < CONSTRAINT_AXES; axis++)
+				limited = limited || joint->Linear[axis] == ConstraintMotion::Limited ||
+						  joint->Angular[axis] == ConstraintMotion::Limited;
+			*static_cast<bool *>(out) = limited;
+			return true;
+		};
+		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
+			Constraint *joint = store.GetMutable<Constraint>(instance);
+			if (joint == nullptr) return false;
+			const ConstraintMotion motion =
+				*static_cast<const bool *>(value) ? ConstraintMotion::Limited : ConstraintMotion::Free;
+			const bool rope = joint->Linear[0] != ConstraintMotion::Locked &&
+							  joint->Linear[1] != ConstraintMotion::Locked &&
+							  joint->Linear[2] != ConstraintMotion::Locked;
+			if (rope) return true;
+			for (size_t axis = 0; axis < CONSTRAINT_AXES; axis++) {
+				if (joint->Linear[axis] != ConstraintMotion::Locked) joint->Linear[axis] = motion;
+				if (joint->Angular[axis] != ConstraintMotion::Locked) joint->Angular[axis] = motion;
+			}
+			return true;
+		};
+		return property;
+	}
+
+	// `Broken` on the `Constraint` family. Read-only: physics breaks a joint, and
+	// `Enabled` repairs it.
+	PropertyDescriptor ConstraintBrokenProperty() {
+		PropertyDescriptor property;
+		property.Name = core::Name("Broken");
+		property.Type = PropertyType::Bool;
+		property.Size = sizeof(bool);
+		property.Kind = PropertyKind::Computed;
+		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Constraint>()});
+		property.Writes = &ecs::ComponentSet::Intern({});
+		property.Writable = false;
+		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+			const Constraint *joint = store.Get<Constraint>(instance);
+			if (joint == nullptr) return false;
+			*static_cast<bool *>(out) = joint->Broken;
+			return true;
+		};
+		return property;
+	}
+
 	// What each property does, shown when Studio's name cell is hovered.
 	// One table per declaring class, applied after the declarations below.
 	constexpr ecs::PropertyDoc BONE_PROPERTY_DOCS[] = {
@@ -130,6 +179,7 @@ namespace engine::scene::part_detail {
 	constexpr ecs::PropertyDoc ANIMATION_BUFFER_PROPERTY_DOCS[] = {
 		{"DataSize", "Read-only: size of the clip bytes held, in bytes."},
 		{"KeyframeBytes", "Read-only: size of one procedural keyframe record, in bytes."},
+		{"Clip", "The clip bytes as saved text, for documents; scripts use SetAnimationData."},
 	};
 
 	constexpr ecs::PropertyDoc ANIMATION_PROPERTY_DOCS[] = {
@@ -231,9 +281,12 @@ namespace engine::scene::part_detail {
 		{"ShadowSteps", "Most samples per shadow ray through the volume."},
 		{"Seed", "Seed for the density noise."},
 		{"Shape", "Boundary shape: Box or Ellipsoid."},
-		{"Source", "A WeatherCompute whose sample at the centre scales the density; nil uses Density alone."},
+		{"Source",
+		 "A WeatherCompute whose sample at the centre scales the density, or a WeatherVortex whose shape the "
+		 "medium takes; nil uses Density alone."},
 		{"SourceScale", "Multiplier on the sampled channel value."},
-		{"SourceChannel", "Which weather sample scales the density: Fog, Humidity, Condensate or Rain."},
+		{"SourceChannel",
+		 "Which weather sample scales the density: Fog, Humidity, Condensate, Rain or Debris."},
 		{"Enabled", "Whether the volume is drawn."},
 	};
 
@@ -252,9 +305,12 @@ namespace engine::scene::part_detail {
 		{"MaxEventsPerStep", "Collisions reported per step, at most 256; the rest still respond."},
 		{"Response", "What a particle does on hitting an anchored part: Bounce, Stick or Die."},
 		{"Enabled", "Whether new particles spawn."},
-		{"Source", "A WeatherCompute whose clock steps the particles and whose precipitation scales Rate."},
-		{"SourceScale", "Multiplier on the source's precipitation rate."},
-		{"SourceChannel", "Which precipitation scales the rate: Rain, Snow, Hail or All."},
+		{"Source",
+		 "A WeatherCompute, or a WeatherVortex the field follows, whose clock steps the particles and whose "
+		 "weather scales Rate."},
+		{"SourceScale", "Multiplier on the source's channel."},
+		{"SourceChannel", "Which weather scales the rate: Rain, Snow, Hail, All three, or Debris."},
+		{"WindResponse", "How fast airborne particles take up the source's wind, per second; 0 ignores it."},
 		{"Effect", "Image grade applied to the particles, such as thermal."},
 		{"Shader", "Surface shader the particles are drawn with; empty uses the engine's."},
 	};
@@ -294,8 +350,21 @@ namespace engine::scene::part_detail {
 		{"Target", "The frame a driven joint pulls towards, in Attachment0's space."},
 		{"Stiffness", "How hard a driven axis pulls towards Target, in newtons per metre; 0 is undriven."},
 		{"Damping", "How much a driven axis resists its closing speed, in newton seconds per metre."},
-		{"MaxForce", "Most force a driven linear axis may apply, in newtons."},
-		{"MaxTorque", "Most torque a driven angular axis may apply, in newton metres."},
+		{"MaxForce", "Most force a driven linear axis or its actuator may apply, in newtons."},
+		{"MaxTorque", "Most torque a driven angular axis or its actuator may apply, in newton metres."},
+		{"LinearActuator",
+		 "What slides the joint along Attachment0's X axis: None, a Motor at LinearVelocity, or a Servo that "
+		 "goes to Target."},
+		{"AngularActuator",
+		 "What turns the joint about Attachment0's X axis: None, a Motor at AngularVelocity, or a Servo that "
+		 "goes to Target."},
+		{"LinearVelocity", "Speed of the linear actuator, in metres per second; a servo's top speed."},
+		{"AngularVelocity", "Speed of the angular actuator, in radians per second; a servo's top speed."},
+		{"DisableCollisions", "Whether the two joined parts pass through each other."},
+		{"BreakForce", "Pull that breaks the joint and clears Enabled, in newtons; 0 never breaks."},
+		{"BreakTorque", "Twist that breaks the joint and clears Enabled, in newton metres; 0 never breaks."},
+		{"Broken", "Read-only: whether a load broke the joint. Setting Enabled repairs it."},
+		{"LimitsEnabled", "Whether the joint's open axes stop at the limits; a rope always does."},
 		{"LowerLimit", "Lower travel limit on each limited linear axis, in metres."},
 		{"UpperLimit", "Upper travel limit on each limited linear axis, in metres."},
 		{"LowerAngle", "Lower limit on each limited angular axis, in degrees."},
@@ -311,6 +380,10 @@ namespace engine::scene::part_detail {
 		{"C1", "The joint frame in Part1's local space."},
 		{"Enabled", "Whether the joint holds the parts together."},
 		{"Active", "Read-only: enabled, both parts under Workspace, and within the joint cap."},
+	};
+
+	constexpr ecs::PropertyDoc MOTOR_PROPERTY_DOCS[] = {
+		{"Transform", "What an animation or a script adds between C0 and C1 to move Part1."},
 	};
 
 	constexpr ecs::PropertyDoc WELD_CONSTRAINT_PROPERTY_DOCS[] = {
@@ -395,6 +468,7 @@ namespace engine::scene::part_detail {
 		const ecs::ClassId springClass = classes.springClass;
 		const ecs::ClassId jointInstanceClass = classes.jointInstanceClass;
 		const ecs::ClassId weldClass = classes.weldClass;
+		const ecs::ClassId motorClass = classes.motorClass;
 		const ecs::ClassId weldConstraintClass = classes.weldConstraintClass;
 
 		// --- the forward-declared classes' properties ---------------------
@@ -405,7 +479,7 @@ namespace engine::scene::part_detail {
 		// puts the rig back where it started. `RestCFrame` is the pose it goes
 		// back to, writable because a rig assembled by a script has to be able
 		// to say where its joints sit.
-		ecs::Classes::Property<&Bone::Transform>(boneClass, "Transform");
+		ecs::Classes::Computed(boneClass, BoneTransformProperty());
 		ecs::Classes::Property<&Bone::Rest>(boneClass, "RestCFrame");
 		ecs::Classes::Property<&Bone::InverseBind>(boneClass, "InverseBindCFrame");
 		ecs::Classes::Computed(boneClass, BoneWorldProperty());
@@ -420,6 +494,7 @@ namespace engine::scene::part_detail {
 
 		ecs::Classes::Computed(animationBufferClass, AnimationBufferSizeProperty());
 		ecs::Classes::Computed(animationBufferClass, AnimationBufferKeyframeBytesProperty());
+		ecs::Classes::Computed(animationBufferClass, AnimationBufferClipProperty());
 
 		// The clip source and rig. **`RigId` beside `AnimationId`**, because a
 		// clip authored against one skeleton means nothing on another and
@@ -555,6 +630,9 @@ namespace engine::scene::part_detail {
 		ecs::Classes::Property<&Particles::Enabled>(physicalParticleClass, "Enabled");
 		ecs::Classes::Property<&PhysicalParticleSource::Source>(physicalParticleClass, "Source");
 		ecs::Classes::Property<&PhysicalParticleSource::Scale>(physicalParticleClass, "SourceScale");
+		ecs::Classes::ClampedProperty<&PhysicalParticleSource::WindResponse, 0.0f, 100.0f>(
+			physicalParticleClass, "WindResponse"
+		);
 		ecs::Classes::Computed(
 			physicalParticleClass,
 			EnumFieldProperty<PhysicalParticleSource, &PhysicalParticleSource::Channel, ParticleChannelEnum>(
@@ -608,12 +686,36 @@ namespace engine::scene::part_detail {
 		// answered `IsA("HingeConstraint")`.
 		ecs::Classes::Computed(constraintClass, Attachment0Property());
 		ecs::Classes::Computed(constraintClass, Attachment1Property());
-		ecs::Classes::Property<&Constraint::Enabled>(constraintClass, "Enabled");
+		ecs::Classes::Computed(constraintClass, ConstraintEnabledProperty());
 		ecs::Classes::Property<&Constraint::Target>(constraintClass, "Target");
-		ecs::Classes::Property<&Constraint::Stiffness>(constraintClass, "Stiffness");
-		ecs::Classes::Property<&Constraint::Damping>(constraintClass, "Damping");
-		ecs::Classes::Property<&Constraint::MaxForce>(constraintClass, "MaxForce");
-		ecs::Classes::Property<&Constraint::MaxTorque>(constraintClass, "MaxTorque");
+		// The caps are far past any useful number and keep infinity, which an
+		// author writes for "no limit", out of the solver.
+		constexpr float LARGEST = 1.0e12f;
+		ecs::Classes::ClampedProperty<&Constraint::Stiffness, 0.0f, LARGEST>(constraintClass, "Stiffness");
+		ecs::Classes::ClampedProperty<&Constraint::Damping, 0.0f, LARGEST>(constraintClass, "Damping");
+		ecs::Classes::ClampedProperty<&Constraint::MaxForce, 0.0f, LARGEST>(constraintClass, "MaxForce");
+		ecs::Classes::ClampedProperty<&Constraint::MaxTorque, 0.0f, LARGEST>(constraintClass, "MaxTorque");
+		ecs::Classes::Computed(
+			constraintClass,
+			EnumFieldProperty<Constraint, &Constraint::LinearActuator, ActuatorTypeEnum>("LinearActuator")
+		);
+		ecs::Classes::Computed(
+			constraintClass,
+			EnumFieldProperty<Constraint, &Constraint::AngularActuator, ActuatorTypeEnum>("AngularActuator")
+		);
+		ecs::Classes::ClampedProperty<&Constraint::LinearVelocity, -10000.0f, 10000.0f>(
+			constraintClass, "LinearVelocity"
+		);
+		ecs::Classes::ClampedProperty<&Constraint::AngularVelocity, -1000.0f, 1000.0f>(
+			constraintClass, "AngularVelocity"
+		);
+		ecs::Classes::Property<&Constraint::DisableCollisions>(constraintClass, "DisableCollisions");
+		ecs::Classes::ClampedProperty<&Constraint::BreakForce, 0.0f, LARGEST>(constraintClass, "BreakForce");
+		ecs::Classes::ClampedProperty<&Constraint::BreakTorque, 0.0f, LARGEST>(
+			constraintClass, "BreakTorque"
+		);
+		ecs::Classes::Computed(constraintClass, ConstraintBrokenProperty());
+		ecs::Classes::Computed(constraintClass, ConstraintLimitsEnabledProperty());
 		ecs::Classes::Computed(constraintClass, LinearLimitProperty(false));
 		ecs::Classes::Computed(constraintClass, LinearLimitProperty(true));
 		ecs::Classes::Computed(constraintClass, AngularLimitProperty(false));
@@ -627,18 +729,13 @@ namespace engine::scene::part_detail {
 		ecs::Classes::Property<&JointInstance::Enabled>(jointInstanceClass, "Enabled");
 		ecs::Classes::Computed(jointInstanceClass, RigidLinkActiveProperty<JointInstance>());
 
+		ecs::Classes::Computed(motorClass, MotorTransformProperty());
+
 		ecs::Classes::Property<&WeldConstraint::Part0>(weldConstraintClass, "Part0");
 		ecs::Classes::Property<&WeldConstraint::Part1>(weldConstraintClass, "Part1");
 		ecs::Classes::Property<&WeldConstraint::Enabled>(weldConstraintClass, "Enabled");
 		ecs::Classes::Computed(weldConstraintClass, RigidLinkActiveProperty<WeldConstraint>());
 
-		// Still not declared, and for a reason rather than an oversight:
-		// **`Surface::Material`**, which is what a part *feels* like. The
-		// `Material` class above is what it looks like, and the two are
-		// separate facts that share a word - a mirror-finish floor and a
-		// rubber floor may share a surface and never a material. Binding both
-		// under one script name would make one of them unreachable and the
-		// other ambiguous.
 		TagDeclaredProperties(pvInstance, core::Name("Transform"));
 		for (const ecs::ClassId owner : {basePart, part, meshPart, skinnedMeshPart, spawnLocation})
 			TagDeclaredProperties(owner, core::Name("Geometry"));
@@ -687,6 +784,7 @@ namespace engine::scene::part_detail {
 			  springClass,
 			  jointInstanceClass,
 			  weldClass,
+			  motorClass,
 			  weldConstraintClass})
 			TagDeclaredProperties(owner, core::Name("Physics"));
 		TagDeclaredProperties(vectorField2D, core::Name("Physics"));
@@ -710,46 +808,19 @@ namespace engine::scene::part_detail {
 			  "CastShadow"})
 			TagProperty(basePart, property, "Rendering");
 		for (const std::string_view property :
-			 {"CanCollide",
-			  "CanTouch",
-			  "CanQuery",
-			  "Anchored",
-			  "Kinematic",
-			  "CollisionGroup",
-			  "CollisionShape",
-			  "CollisionGeometry",
-			  "Material",
-			  "Mass",
-			  "CustomPhysicalProperties",
-			  "Density",
-			  "Friction",
-			  "Elasticity",
-			  "LinearDamping",
-			  "AngularDamping"})
+			 {"CanCollide",		"CanTouch",			  "CanQuery",		"Anchored",
+			  "Kinematic",		"CollisionGroup",	  "CollisionShape", "CollisionGeometry",
+			  "Material",		"SurfaceName",		  "Mass",			"CustomPhysicalProperties",
+			  "Density",		"Friction",			  "Elasticity",		"LinearDamping",
+			  "AngularDamping", "CollisionDetection", "BreakImpulse",	"BreakStress",
+			  "BreakStressTime"})
 			TagProperty(basePart, property, "Physics");
 		for (const std::string_view property :
 			 {"AlphaCutoff", "AlphaMode", "SurfaceColor", "EmissiveTint", "EmissiveStrength"})
 			TagProperty(basePart, property, "PBR");
 		TagProperty(basePart, "ResampleMode", "Rendering");
+		TagProperty(basePart, "MaterialInstance", "Material");
 
-		for (const std::string_view property :
-			 {"TextureID",
-			  "NormalMap",
-			  "RoughnessMap",
-			  "MetalnessMap",
-			  "OcclusionMap",
-			  "HeightMap",
-			  "EmissiveMap",
-			  "PackedPbrMap",
-			  "SpecularFactor",
-			  "TransmissionFactor",
-			  "IndexOfRefraction",
-			  "Thickness",
-			  "PackedRoughnessChannel",
-			  "PackedOcclusionChannel",
-			  "PackedHeightChannel",
-			  "PackedMetalnessChannel"})
-			TagProperty(meshPart, property, "PBR");
 		for (const std::string_view property : {"MaterialTexture0", "MaterialTexture1", "MaterialParameters"})
 			TagProperty(meshPart, property, "Material");
 		TagProperty(part, "Shape", "Geometry");
@@ -840,6 +911,8 @@ namespace engine::scene::part_detail {
 			TagProperty(surfaceLightClass, property, "Lighting");
 		}
 		TagProperty(toolClass, "Grip", "Transform");
+		for (const std::string_view property : {"Enabled", "ManualActivationOnly"})
+			TagProperty(toolClass, property, "Behavior");
 		for (const std::string_view property : {"RigId", "JointCount"})
 			TagProperty(skinnedMeshPart, property, "Animation");
 		for (const std::string_view property : {"Color"}) {
@@ -877,6 +950,7 @@ namespace engine::scene::part_detail {
 		ecs::Classes::Document(atmosphereProceduralClass, ATMOSPHERE_PROCEDURAL_PROPERTY_DOCS);
 		ecs::Classes::Document(constraintClass, CONSTRAINT_PROPERTY_DOCS);
 		ecs::Classes::Document(jointInstanceClass, JOINT_INSTANCE_PROPERTY_DOCS);
+		ecs::Classes::Document(motorClass, MOTOR_PROPERTY_DOCS);
 		ecs::Classes::Document(weldConstraintClass, WELD_CONSTRAINT_PROPERTY_DOCS);
 		ecs::Classes::Document(materialClass, MATERIAL_CONTENT_PROPERTY_DOCS);
 		ecs::Classes::Document(gpuParticleFieldClass, GPU_PARTICLE_FIELD_CONTENT_PROPERTY_DOCS);

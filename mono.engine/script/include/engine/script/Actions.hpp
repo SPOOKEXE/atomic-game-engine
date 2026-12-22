@@ -4,7 +4,7 @@
 //
 // **The stack is shared and the callables are not**, which is `Signals.hpp`'s
 // arrangement one door along and for the same reason. What a bound action *is* -
-// a name, the keys it claims, a priority, and the rule that the highest claim
+// a name, the inputs it claims, a priority, and the rule that the highest claim
 // hears the press first and decides whether anything below it does - names no
 // VM, and the order two actions at one priority fire in is a thing a recording
 // depends on. Two hand-written copies of that would agree until the first time
@@ -80,7 +80,25 @@ namespace engine::script {
 
 		// Where it came from.
 		scene::InputSource Source = scene::InputSource::Keyboard;
+
+		// The finger, as `scene::TouchEvent::Contact`, or zero. Reports of one
+		// finger reach a script as one `InputObject`, rewritten each time, which is
+		// the identity Roblox gives a touch: a script compares the object a button's
+		// `InputBegan` handed it with the one `UserInputService.InputEnded` does.
+		uint32_t Contact = 0;
 	};
+
+	// Rewrites a finger's report with a newer one. A report that says where the
+	// finger is but not how far it came keeps or works out `Delta`.
+	void FollowTouch(InputReport &held, const InputReport &now);
+
+	// How many lifted fingers' `InputObject`s a runtime keeps. The interface's
+	// events arrive after the input pump, so a lift is not the last report of a
+	// finger.
+	inline constexpr uint32_t LIFTED_TOUCHES_KEPT = 16;
+
+	// Whether a runtime may drop a finger's `InputObject` as `landed` lands.
+	bool TouchForgotten(const InputReport &held, uint32_t landed);
 
 	// --- the four reports a frame can produce ---------------------------------
 	//
@@ -134,11 +152,33 @@ namespace engine::script {
 	// `Enum.UserInputType.Touch` input in window pixels.
 	InputReport TouchReport(const scene::TouchEvent &event);
 
+	// The `UserInputService` signal one gesture fires. Not for a finger's own
+	// `Started`, `Moved` and `Ended`, which fire two each.
+	core::Name TouchSignalOf(scene::TouchEventKind kind);
+
+	// The `InputObject` a `GuiObject`'s `InputBegan`, `InputEnded` and
+	// `InputChanged` hand over for one router event, in canvas pixels.
+	//
+	// One made by a finger reads as `Enum.UserInputType.Touch` and carries the
+	// finger.
+	//
+	// @param event What the router said happened.
+	// @param input This world's input state, or null when nobody writes one.
+	// @return The report a handler is given.
+	// @since v0.27
+	InputReport GuiReport(const gui::GuiEvent &event, const scene::InputState *input);
+
 	// Whether a touch event belongs to the 2D interface: the finger landed on
-	// an element that takes input, or, for a pinch, either finger is on one.
+	// an element that takes input, or, for a pinch or rotation, either finger is
+	// on one.
 	// What a touch's `gameProcessedEvent` is, decided by position rather than
 	// by the router's events because every finger needs its own answer.
 	bool TouchTaken(const ecs::Store &store, const scene::TouchEvent &event);
+
+	// How many of a beat's interface events go out before its input: up to and
+	// including the last press. They were routed after the previous beat's input,
+	// so a release in this beat is newer than they are. The rest follow the tree.
+	size_t PressesBeforeInput(std::span<const gui::GuiEvent> events);
 
 	// Whether the 2D interface has the pointer this beat.
 	//
@@ -167,10 +207,19 @@ namespace engine::script {
 	// this world in one panel among several sets `InputState::PointerElsewhere`
 	// while the pointer is elsewhere, and motion there is not this world's.
 	//
+	// **A wheel turned over a still pointer asks the layout instead.** The
+	// router reports hover edges, so an element the pointer rested on before
+	// the wheel turned produces no event of its own this beat.
+	//
+	// @param store  The world, after this frame's layout.
 	// @param events What the router produced for this beat, in its order.
 	// @param input  The world's input state, or null when nobody writes one.
 	// @return `true` when a pointer event this beat should read as handled.
-	bool InterfaceHasPointer(std::span<const gui::GuiEvent> events, const scene::InputState *input = nullptr);
+	bool InterfaceHasPointer(
+		const ecs::Store &store,
+		std::span<const gui::GuiEvent> events,
+		const scene::InputState *input = nullptr
+	);
 
 	// Whether the 2D interface has the keyboard.
 	//
@@ -187,7 +236,8 @@ namespace engine::script {
 	//
 	// **The consequence worth knowing: a key is marked from the frame the box
 	// takes focus and stays marked until a press lands elsewhere**, including on
-	// frames the router produced no events at all.
+	// frames the router produced no events at all. A key pressed into the box
+	// stays the box's until it comes up, which `InputEdges::Typed` answers.
 	//
 	// @param store The world the pump is running against.
 	// @return `true` when a key this beat should read as handled.
@@ -209,6 +259,26 @@ namespace engine::script {
 	// @return `true` for a button, a motion or a wheel notch.
 	bool IsPointerReport(const InputReport &report);
 
+	// One thing a bound action listens for: a key, or every input of one
+	// `Enum.UserInputType`, which is how a mouse button or the wheel is bound.
+	struct InputClaim {
+		// The key, or `Unknown` when the claim is on a source.
+		scene::KeyCode Key = scene::KeyCode::Unknown;
+
+		// The source, or `Count` when the claim is on a key.
+		// arch-waiver ecs-copy: which source a binding listens for, which the script
+		// chose. No input's state is held here.
+		scene::InputSource Source = scene::InputSource::Count;
+
+		// The finger, for a held touch. Zero for a claim a script made.
+		uint32_t Contact = 0;
+
+		// Whether an input is one this claim is for.
+		bool Covers(const InputReport &report) const {
+			return Key != scene::KeyCode::Unknown ? Key == report.Key : Source == report.Source;
+		}
+	};
+
 	// One action bound through `ContextActionService`.
 	//
 	// @since v0.10
@@ -216,12 +286,8 @@ namespace engine::script {
 		// What the script called it. Unbinding is by this name.
 		std::string Name;
 
-		// The keys it claims, as `scene::KeyCode` ordinals.
-		//
-		// **Ordinals rather than the enum**, which costs one cast at each end
-		// and keeps the stack's rules readable without the input vocabulary
-		// beside them.
-		std::vector<uint16_t> Keys;
+		// What it listens for, in the order the script listed it.
+		std::vector<InputClaim> Claims;
 
 		// The VM's name for the handler.
 		CallbackRef Callback = 0;
@@ -233,15 +299,11 @@ namespace engine::script {
 	// One bound action as a script sees it, which is Roblox's
 	// `GetBoundActionInfo` record.
 	//
-	// **`InputReport`'s shape one door along, and it is here for that struct's
-	// reason.** The record holds `Enum.KeyCode` members, and `ScriptValue` - the
-	// tree a method may return - has no tag for an `EnumItem` and must not gain
-	// one, because it crosses a world and `Codec.hpp` is a wire format. So the
-	// *fact* is one struct and only the wrapper is two: each VM builds the table
-	// or object and its own `EnumItem`s from this, exactly as each builds its own
-	// `InputObject`.
+	// `InputReport`'s shape one door along: the *fact* is one struct and only the
+	// wrapper is two. Each VM builds the table or object and its own `EnumItem`s
+	// from this, exactly as each builds its own `InputObject`.
 	//
-	// **The keys arrive as member names rather than as ordinals**, so
+	// **The claims arrive as enum member names rather than as ordinals**, so
 	// `scene::Describe` is called once here rather than once per adapter - the
 	// same rule `KeyReport` and its three neighbours keep.
 	//
@@ -250,8 +312,13 @@ namespace engine::script {
 		// What the script bound it as, and the key it is reported under.
 		std::string_view Name;
 
-		// The keys it claims, as `Enum.KeyCode` member names.
-		std::span<const core::Name> Keys;
+		// What it listens for, each as the `Enum.KeyCode` or
+		// `Enum.UserInputType` member the script bound.
+		struct Claim {
+			core::Name Enum;
+			core::Name Member;
+		};
+		std::span<const Claim> Claims;
 
 		// Higher wins. Roblox calls this `priorityLevel`.
 		int Priority = 0;
@@ -306,7 +373,20 @@ namespace engine::script {
 		// @param released Appended with every callable the stack held.
 		void UnbindAll(std::vector<CallbackRef> &released);
 
-		// The next action claiming a key, at or after a position in the stack.
+		// Whether bound actions hear an input the interface may have taken.
+		//
+		// A press the interface took never starts an action: a click on a button
+		// is not a swing, and a letter typed into a `TextBox` is not a shortcut.
+		// Once an action has heard a press it hears the release wherever the
+		// pointer is by then, so nothing stays held.
+		//
+		// Call once for each input, in order.
+		//
+		// @param report The input.
+		// @param taken  Whether the interface took it.
+		bool Admit(const InputReport &report, bool taken);
+
+		// The next action claiming an input, at or after a position in the stack.
 		//
 		// **A walk rather than a single answer, because
 		// `Enum.ContextActionResult.Pass` exists.** The highest claim gets the key
@@ -321,10 +401,10 @@ namespace engine::script {
 		// cost of letting a handler do it at all - Roblox does not define that case
 		// either. What it must not be is a use-after-free.
 		//
-		// @param key      A `scene::KeyCode` ordinal.
+		// @param report   The input.
 		// @param position Where to start. Advanced past whatever is returned.
 		// @return The action, or null when nothing else claims it.
-		const BoundAction *ClaimingFrom(uint16_t key, size_t &position) const;
+		const BoundAction *ClaimingFrom(const InputReport &report, size_t &position) const;
 
 		// One action by name, or null.
 		const BoundAction *Find(std::string_view name) const;
@@ -334,5 +414,8 @@ namespace engine::script {
 
 	  private:
 		std::vector<BoundAction> Bound;
+
+		// The presses `Admit` let through whose release has not come yet.
+		std::vector<InputClaim> Held;
 	};
 }

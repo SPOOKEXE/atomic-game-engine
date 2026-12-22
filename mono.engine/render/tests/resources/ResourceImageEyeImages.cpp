@@ -1,10 +1,10 @@
 // Resident eye images: first use, camera following, directional samples,
 // resize and body composition against retained walls.
 #include "ResourceImageFixture.hpp"
+#include "resources/ResourceImageQueue.hpp"
 
 #include <engine/render/capture/FrameCapture.hpp>
 #include <engine/render/portal/PortalImageQueue.hpp>
-#include <engine/render/resources/ResourceImageQueue.hpp>
 #include <engine/scene/portals/PortalTransform.hpp>
 
 TEST_SUITE_ID("engine.render.resourceimageeyeimages")
@@ -662,7 +662,7 @@ TEST_CASE(
 				const auto install = [&](bool compose, bool opaque, bool seam = false) {
 					PipelineDocument document;
 					if (compose) {
-						const auto shared = DefaultPortalBodyDocument(seam);
+						const auto shared = FlatDocument(DefaultPortalBodyDocument(seam));
 						for (auto edit : shared.Edits()) {
 							// Complete-world fixtures contain only opaque geometry.
 							if (!opaque && edit.Kind == EditKind::Set && edit.Key == core::Name("scope"))
@@ -691,7 +691,7 @@ TEST_CASE(
 								{.Kind = kind, .Target = core::Name(name), .Key = core::Name(port)}
 							);
 						};
-						const auto base = DefaultPbrDocument();
+						const auto base = FlatDocument(DefaultPbrDocument());
 						for (const auto &edit : base.Edits()) {
 							if (edit.Kind == EditKind::AddNode && edit.Name == core::Name("present")) {
 								resource("opaque-depth", ResourceFormat::R32F);

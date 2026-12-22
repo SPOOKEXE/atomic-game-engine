@@ -1,3 +1,4 @@
+#include <engine/audio/Duration.hpp>
 #include <engine/audio/Sample.hpp>
 #include <engine/audio/Wav.hpp>
 #include <engine/testing/Suite.hpp>
@@ -520,4 +521,14 @@ TEST_CASE(
 	REQUIRE(empty);
 	CHECK(empty->Samples.empty());
 	CHECK_FALSE(DecodePixelComposerWav({}, 10));
+}
+
+TEST_CASE("a WAV's length is read from its header", "[audio][wav]") {
+	WavBuilder builder;
+	builder.Channels = 2;
+	builder.SampleRate = 8000;
+	builder.Payload = Signed16(std::vector<int16_t>(8000, 5));
+	CHECK(engine::audio::AudioSeconds(builder.Build()) == 0.5);
+	builder.Payload.clear();
+	CHECK_FALSE(engine::audio::AudioSeconds(builder.Build()).has_value());
 }

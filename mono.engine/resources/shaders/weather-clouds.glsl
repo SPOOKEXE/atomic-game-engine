@@ -10,7 +10,7 @@
 #ifdef WEATHER_BAKE
 #define WEATHER_BUFFER_BASE 0
 #else
-#define WEATHER_BUFFER_BASE 6
+#define WEATHER_BUFFER_BASE 7
 #endif
 #define WEATHER_CLOCK_BINDING (WEATHER_BUFFER_BASE + 4)
 #include "weather-clock.glsl"
@@ -46,7 +46,8 @@ struct WeatherSunShadow {
 };
 
 layout(set = 2, binding = 0) uniform Pass {
-	mat4 InverseViewProjection;
+	// Clip space to world space measured from the eye.
+	mat4 ClipToEye;
 	vec4 Eye;
 	vec4 Minimum;
 	vec4 Maximum;
@@ -86,6 +87,14 @@ layout(set = 2, binding = 0) uniform Pass {
 #define WEATHER_SHADOW_SAMPLER_BINDING 1
 #define weatherShadow pass.SunShadow
 #include "weather-shadow-lighting.glsl"
+
+// The view's local lights and the atlas of what casts in front of them.
+#define MEDIUM_UNIFORM_SET 2
+#define MEDIUM_SAMPLER_SET 0
+#define MEDIUM_LIGHTS_BINDING 1
+#define MEDIUM_SHADOW_BINDING 2
+#define MEDIUM_SHADOW_SAMPLER 6
+#include "medium-lighting.glsl"
 #endif
 
 WeatherField effectiveField;
@@ -99,8 +108,8 @@ WeatherField effectiveField;
 float allowedDensityError = 0.0;
 bool sampledCompact = false;
 
-vec3 WorldAt(vec2 uv, float depth) {
-	vec4 position = pass.InverseViewProjection * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0);
+vec3 FromEye(vec2 uv, float depth) {
+	vec4 position = pass.ClipToEye * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0);
 	return position.xyz / position.w;
 }
 
@@ -133,12 +142,6 @@ bool Interval(vec3 origin, vec3 direction, float maximum, out float enter, out f
 // guard over them, are not counted, so a fully resident layer is unchanged.
 const uint RECONSTRUCTION_BUDGET = 1024u;
 uint reconstructions = 0u;
-
-float ReconstructedCode(ivec3 coordinate) {
-	if (reconstructions >= RECONSTRUCTION_BUDGET) return 0.0;
-	++reconstructions;
-	return float(WeatherDensityCode(effectiveField, coordinate)) / 255.0;
-}
 
 float DensityCode(ivec3 point) {
 	point = clamp(point, ivec3(0), ivec3(effectiveField.Grid.xyz) - 1);
@@ -176,6 +179,7 @@ int PageAt(vec3 canonical) {
 }
 
 float SparseCode(ivec3 coordinate, uint lod) {
+	bool budgeted = true;
 	int index = FindPage(coordinate, lod);
 	if (index >= 0) {
 		ivec4 page = pageTable.keys[index];
@@ -191,16 +195,21 @@ float SparseCode(ivec3 coordinate, uint lod) {
 		if (kind == 1u) {
 			uvec2 address = WeatherAssemblyAddress(point);
 			uvec2 scalarWords = inputField.cells[baseWord / 2u + address.x * 4u];
-			if (WeatherAssemblyUnsafe(scalarWords))
-				return float(WeatherDensityCode(effectiveField, coordinate)) / 255.0;
-			sampledCompact = true;
-			return float(WeatherAssemblyDensityCode(scalarWords, address.y)) / 255.0;
+			if (!WeatherAssemblyUnsafe(scalarWords)) {
+				sampledCompact = true;
+				return float(WeatherAssemblyDensityCode(scalarWords, address.y)) / 255.0;
+			}
+			budgeted = false;
 		}
 	}
 	// Border and missing pages reconstruct canonical samples, so allocation
 	// refusal cannot make a hole nearby; only a ray past its reconstruction
 	// budget stops short.
-	return ReconstructedCode(coordinate);
+	if (budgeted) {
+		if (reconstructions >= RECONSTRUCTION_BUDGET) return 0.0;
+		++reconstructions;
+	}
+	return float(WeatherDensityCode(effectiveField, coordinate)) / 255.0;
 }
 
 bool SparseEmpty(vec3 canonical, int selected) {
@@ -225,52 +234,47 @@ float SparseDensityAtLod(vec3 canonical, uint lod) {
 	int stride = 1 << lod;
 	vec3 point = canonical / float(stride);
 	ivec3 cell = ivec3(floor(point)) * stride;
-	vec3 weight = fract(point);
-	float low = mix(mix(SparseCode(cell, lod), SparseCode(cell + ivec3(stride, 0, 0), lod), weight.x),
-		mix(SparseCode(cell + ivec3(0, stride, 0), lod), SparseCode(cell + ivec3(stride, stride, 0), lod), weight.x), weight.y);
-	float high = mix(mix(SparseCode(cell + ivec3(0, 0, stride), lod), SparseCode(cell + ivec3(stride, 0, stride), lod), weight.x),
-		mix(SparseCode(cell + ivec3(0, stride, stride), lod), SparseCode(cell + ivec3(stride), lod), weight.x), weight.y);
-	return mix(low, high, weight.z);
-}
-
-float CanonicalCode(ivec3 coordinate) {
-	return float(WeatherDensityCode(effectiveField, coordinate)) / 255.0;
+	float corners[8];
+	for (uint corner = 0u; corner < 8u; ++corner)
+		corners[corner] = SparseCode(cell + TrilinearCorner(corner) * stride, lod);
+	return TrilinearMix(corners, fract(point));
 }
 
 float CanonicalDensityAtLod(vec3 canonical, uint lod) {
 	int stride = 1 << lod;
 	vec3 point = canonical / float(stride);
 	ivec3 cell = ivec3(floor(point)) * stride;
-	vec3 weight = fract(point);
-	float low = mix(mix(CanonicalCode(cell), CanonicalCode(cell + ivec3(stride, 0, 0)), weight.x),
-		mix(CanonicalCode(cell + ivec3(0, stride, 0)), CanonicalCode(cell + ivec3(stride, stride, 0)), weight.x), weight.y);
-	float high = mix(mix(CanonicalCode(cell + ivec3(0, 0, stride)), CanonicalCode(cell + ivec3(stride, 0, stride)), weight.x),
-		mix(CanonicalCode(cell + ivec3(0, stride, stride)), CanonicalCode(cell + ivec3(stride)), weight.x), weight.y);
-	return mix(low, high, weight.z);
+	float corners[8];
+	for (uint corner = 0u; corner < 8u; ++corner)
+		corners[corner] = float(WeatherDensityCode(effectiveField, cell + TrilinearCorner(corner) * stride)) / 255.0;
+	return TrilinearMix(corners, fract(point));
 }
 
 float SparseCurrentDensity(vec3 canonical, int selected, out bool approximated) {
 	uint lod = selected >= 0 ? uint(pageTable.keys[selected].w) & 31u : 0u;
+	uint parentLod = lod + 1u;
+	float edgeDistance = 1.5;
+	if (selected >= 0) {
+		float stride = float(1 << lod);
+		vec3 local = canonical - vec3(pageTable.keys[selected].xyz);
+		vec3 edge = min(local, vec3(8.0 * stride) - local);
+		edgeDistance = min(min(edge.x, edge.y), edge.z) / stride;
+	}
+	// Near its edge a page blends into the nearest coarser page that holds the point.
+	bool blended = edgeDistance < 1.5;
+	if (blended) {
+		while (parentLod <= effectiveField.Phase.w && FindPage(ivec3(floor(canonical)), parentLod) < 0) ++parentLod;
+		blended = parentLod <= effectiveField.Phase.w;
+	}
 	// Compact means need the same optical error check as coarse samples.
 	// Comparing them with their own decoded means would not bound that error.
 	sampledCompact = false;
-	float density = SparseDensityAtLod(canonical, lod);
-	approximated = lod > 0u || sampledCompact;
-	if (selected < 0) return density;
-	ivec4 page = pageTable.keys[selected];
-	float stride = float(1 << lod);
-	vec3 local = canonical - vec3(page.xyz);
-	vec3 edge = min(local, vec3(8.0 * stride) - local);
-	float edgeDistance = min(min(edge.x, edge.y), edge.z) / stride;
-	if (edgeDistance >= 1.5) return density;
-	for (uint parentLod = lod + 1u; parentLod <= effectiveField.Phase.w; ++parentLod) {
-		if (FindPage(ivec3(floor(canonical)), parentLod) < 0) continue;
-		float parent = SparseDensityAtLod(canonical, parentLod);
-		// Blend one density before integrating; overlap never doubles optical depth.
-		approximated = true;
-		return mix(parent, density, smoothstep(0.5, 1.5, edgeDistance));
-	}
-	return density;
+	float densities[2];
+	for (uint level = 0u; level < (blended ? 2u : 1u); ++level)
+		densities[level] = SparseDensityAtLod(canonical, level == 0u ? lod : parentLod);
+	approximated = blended || lod > 0u || sampledCompact;
+	// Blend one density before integrating; overlap never doubles optical depth.
+	return blended ? mix(densities[1], densities[0], smoothstep(0.5, 1.5, edgeDistance)) : densities[0];
 }
 
 float SparseDensity(vec3 canonical, int selected) {
@@ -295,12 +299,10 @@ float DensityAt(vec3 world, int selected) {
 	if (effectiveField.Origin.w == 0) return SparseDensity(lattice, selected);
 	vec3 point = (lattice - vec3(effectiveField.Origin.xyz)) / float(effectiveField.Origin.w);
 	ivec3 cell = ivec3(floor(point));
-	vec3 weight = fract(point);
-	float low = mix(mix(DensityCode(cell), DensityCode(cell + ivec3(1, 0, 0)), weight.x),
-		mix(DensityCode(cell + ivec3(0, 1, 0)), DensityCode(cell + ivec3(1, 1, 0)), weight.x), weight.y);
-	float high = mix(mix(DensityCode(cell + ivec3(0, 0, 1)), DensityCode(cell + ivec3(1, 0, 1)), weight.x),
-		mix(DensityCode(cell + ivec3(0, 1, 1)), DensityCode(cell + ivec3(1, 1, 1)), weight.x), weight.y);
-	return mix(low, high, weight.z);
+	float corners[8];
+	for (uint corner = 0u; corner < 8u; ++corner)
+		corners[corner] = DensityCode(cell + TrilinearCorner(corner));
+	return TrilinearMix(corners, fract(point));
 }
 
 bool EmptyNeighborhood(vec3 world, out int selected) {
@@ -374,11 +376,10 @@ float BakedDensity(vec3 world, uint profile) {
 	if (pass.BakeVoxels.w == 0.0) return -1.0;
 	vec3 voxel = world / pass.BakeOrigin.w - pass.BakeOrigin.xyz;
 	if (any(lessThan(voxel, vec3(0.0))) || any(greaterThan(voxel, pass.BakeVoxels.xyz - 1.0))) return -1.0;
-	vec3 size = vec3(textureSize(bakedDensity, 0));
 	if (profile != PROFILE_VOXEL && all(greaterThanEqual(voxel, vec3(1.5))) &&
 		all(lessThanEqual(voxel, pass.BakeVoxels.xyz - 2.5)))
-		return max(WeatherSmoothDensity(bakedDensity, voxel + 0.5, size), 0.0);
-	return texture(bakedDensity, (voxel + 0.5) / size).r;
+		return max(WeatherSmoothDensity(bakedDensity, voxel + 0.5, pass.BakeVoxels.xyz), 0.0);
+	return texture(bakedDensity, (voxel + 0.5) / vec3(textureSize(bakedDensity, 0))).r;
 }
 
 // Finished density from one clipmap level, and how much of it to use: one
@@ -395,9 +396,10 @@ vec2 DetailSample(uint level, vec3 world) {
 	vec3 voxel = world / origin.w - origin.xyz;
 	vec3 fraction = voxel / counts.xyz;
 	if (any(lessThan(fraction, vec3(0.0))) || any(greaterThan(fraction, vec3(1.0)))) return vec2(0.0);
-	float density = level == 0u ? texture(detailDensity0, voxel / vec3(textureSize(detailDensity0, 0))).r
-		: level == 1u			? WeatherSmoothDensity(detailDensity1, voxel, vec3(textureSize(detailDensity1, 0)))
-								: WeatherSmoothDensity(detailDensity2, voxel, vec3(textureSize(detailDensity2, 0)));
+	float density = level == 0u
+		? texture(detailDensity0, min(voxel, counts.xyz - 0.5) / vec3(textureSize(detailDensity0, 0))).r
+		: level == 1u ? WeatherSmoothDensity(detailDensity1, voxel, counts.xyz)
+					  : WeatherSmoothDensity(detailDensity2, voxel, counts.xyz);
 	if (density < 0.0) return vec2(0.0);
 	vec2 horizontal = min(fraction.xz, 1.0 - fraction.xz);
 	return vec2(density, smoothstep(0.0, 0.1, min(horizontal.x, horizontal.y)));
@@ -419,6 +421,63 @@ float CoarseDensity(uint profile, vec3 world) {
 	float height = ProfileHeight(world, pass.Minimum.y, pass.Maximum.y);
 	float density = ProfileErode(profile, ProfileDensity(profile, raw, height), world, height, pass.Minimum.w);
 	return ProfileDetail(profile, density, world, pass.Minimum.w, pass.Minimum.w);
+}
+
+// The finished density the march draws at a canonical point: the finest level
+// that holds it, blended into the next one out, and the coarse path past the last.
+float CloudDensityAt(uint profile, vec3 world) {
+	vec2 levels[3];
+	uint used = 0u;
+	for (; used < 3u; ++used) {
+		levels[used] = DetailSample(used, world);
+		if (levels[used].y >= 1.0) break;
+	}
+	float density = used == 3u ? CoarseDensity(profile, world) : levels[used].x;
+	for (uint level = min(used, 3u); level > 0u; --level)
+		density = mix(density, levels[level - 1u].x, levels[level - 1u].y);
+	return density;
+}
+
+// The share of a local light that crosses the cloud between a drawn point and
+// the lamp, over the part of the way that is inside the layer.
+float LocalCloudTransmittance(uint profile, vec3 point, vec3 lamp) {
+	const uint LOCAL_SHADOW_STEPS = 4u;
+	vec3 offset = lamp - point;
+	float span = length(offset);
+	if (span < 1e-3) return 1.0;
+	vec3 toLamp = offset / span * vec3(1.0, pass.Vertical.x, 1.0);
+	vec3 origin = vec3(point.x, point.y * pass.Vertical.x + pass.Vertical.y, point.z);
+	float enter;
+	float exit;
+	if (!Interval(origin, toLamp, span, enter, exit)) return 1.0;
+	float stepLength = (exit - enter) / float(LOCAL_SHADOW_STEPS);
+	float total = 0.0;
+	for (uint index = 0u; index < LOCAL_SHADOW_STEPS; ++index)
+		total += CloudDensityAt(profile, origin + toLamp * (enter + (float(index) + 0.5) * stepLength));
+	return exp(-pass.ColourExtinction.w * total * stepLength);
+}
+
+// What the lights in `reaching` scatter to the eye from one step of the march,
+// by the same single and multiple scattering terms the sun uses.
+vec3 LocalCloudLight(uint profile, uint reaching, vec3 ray, float start, float end) {
+	vec3 total = vec3(0.0);
+	while (reaching != 0u) {
+		int index = findLSB(reaching);
+		reaching &= reaching - 1u;
+		float at;
+		float falloff = MediumLightSegment(index, pass.Eye.xyz, ray, start, end, at);
+		if (falloff <= 0.0) continue;
+		vec3 point = pass.Eye.xyz + ray * at;
+		float visibility = MediumShadowVisibility(index, point);
+		if (visibility <= 0.0) continue;
+		vec3 lamp = mediumLights.Position[index].xyz;
+		float transmittance = LocalCloudTransmittance(profile, point, lamp);
+		float cosine = dot(ray, lamp - point) / max(length(lamp - point), 1e-4);
+		float phase = mix(CloudPhase(0.6, cosine), CloudPhase(-0.3, cosine), 0.35);
+		total += mediumLights.Colour[index].rgb * falloff * visibility *
+			(phase * transmittance + 0.25 * sqrt(sqrt(transmittance)));
+	}
+	return total;
 }
 
 // Radical inverse of `index` in `base`: the Halton sequence.
@@ -459,8 +518,7 @@ void main() {
 		? ivec2(pass.ImageExtent.xy) : textureSize(depthImage, 0);
 	ivec2 depthPixel = clamp(ivec2(uv * vec2(fullExtent)), ivec2(0), fullExtent - 1);
 	float sceneDepth = texelFetch(depthImage, depthPixel, 0).r;
-	vec3 surface = WorldAt(uv, sceneDepth);
-	vec3 delta = surface - pass.Eye.xyz;
+	vec3 delta = FromEye(uv, sceneDepth);
 	float rayLength = length(delta);
 	float maximum = sceneDepth >= 0.9999995 ? max(pass.Maximum.w, rayLength) : rayLength;
 	vec4 metadata = vec4(sceneDepth >= .9999995 ? 1.0 : 0.0, 0.0, min(rayLength, 65504.0), 0.0);
@@ -480,7 +538,7 @@ void main() {
 	if (!Interval(canonicalEye, canonicalRay, maximum, enter, exit)) return;
 	// An oblique capture starts at its arrival aperture, not its virtual eye.
 	// Ordinary views use their near plane through this same inverse projection.
-	enter = max(enter, max(0.0, dot(WorldAt(uv, 0.0) - pass.Eye.xyz, ray)));
+	enter = max(enter, max(0.0, dot(FromEye(uv, 0.0), ray)));
 	if (!(exit > enter)) return;
 	allowedDensityError = max(0.0, uintBitsToFloat(pass.Quality.y)) /
 		max(pass.ColourExtinction.w * (exit - enter), .000001);
@@ -512,6 +570,13 @@ void main() {
 	// a thick cloud white: roughly a diffuse reflector's share of the sun,
 	// reaching deeper than the direct beam does.
 	vec3 multipleLight = pass.ColourExtinction.rgb * pass.SunColour.rgb * 0.25;
+	// Only the lights that reach this ray inside the layer are looked at per step.
+	uint reaching = 0u;
+	for (int index = 0; index < min(int(mediumLights.Count.x), MAX_LIGHTS); ++index) {
+		float lightEnter = enter;
+		float lightExit = exit;
+		if (MediumLightInterval(index, pass.Eye.xyz, ray, lightEnter, lightExit)) reaching |= 1u << uint(index);
+	}
 	float segmentStart = enter;
 	for (uint index = 0u; index < steps + 8u && segmentStart < exit; ++index) {
 		// The square curve's step length here, rounded up to a power of two
@@ -520,24 +585,18 @@ void main() {
 		float nominal = span * ((fraction + invSteps) * (fraction + invSteps) - fraction * fraction);
 		float quantum = exp2(ceil(log2(max(nominal * abs(axisDirection), 1e-3))));
 		float axisAt = axisEye + axisDirection * segmentStart;
-		float plane = axisDirection > 0.0 ? (floor(axisAt / quantum) + 1.0) * quantum
-										  : (ceil(axisAt / quantum) - 1.0) * quantum;
+		// A step ends on its plane only to rounding. The slack stops one that ended
+		// just short from aiming at that plane again: those slivers would use up the
+		// steps and end the ray inside the cloud.
+		float cell = axisAt / quantum;
+		float plane = (axisDirection > 0.0 ? floor(cell + 0.01) + 1.0 : ceil(cell - 0.01) - 1.0) * quantum;
 		float segmentEnd = min(max((plane - axisEye) / axisDirection, segmentStart + 1e-3), exit);
 		float stepLength = segmentEnd - segmentStart;
 		float distance = segmentStart + 0.5 * stepLength;
+		float stepStart = segmentStart;
 		segmentStart = segmentEnd;
 		vec3 world = canonicalEye + canonicalRay * distance;
-		// The finest level that holds the sample, blended into the next one
-		// out, and the coarse path past the last.
-		vec2 levels[3];
-		uint used = 0u;
-		for (; used < 3u; ++used) {
-			levels[used] = DetailSample(used, world);
-			if (levels[used].y >= 1.0) break;
-		}
-		float density = used == 3u ? CoarseDensity(profile, world) : levels[used].x;
-		for (uint level = min(used, 3u); level > 0u; --level)
-			density = mix(density, levels[level - 1u].x, levels[level - 1u].y);
+		float density = CloudDensityAt(profile, world);
 		if (!(density > 0.0)) continue;
 		float height = ProfileHeight(world, pass.Minimum.y, pass.Maximum.y);
 		float stepTransmittance = exp(-pass.ColourExtinction.w * density * stepLength);
@@ -545,6 +604,8 @@ void main() {
 		// The shadow map covers the drawn band, so it is read at the drawn position.
 		float sunShadow = WeatherShadowFactor(pass.Eye.xyz + ray * distance);
 		vec3 light = ambientLight + sunLight * sunShadow + multipleLight * sqrt(sqrt(sunShadow));
+		if (reaching != 0u)
+			light += pass.ColourExtinction.rgb * LocalCloudLight(profile, reaching, ray, stepStart, segmentEnd);
 		scattered += contribution * light * ProfileLight(profile, height);
 		weightedDistance += contribution * distance;
 		opacityWeight += contribution;

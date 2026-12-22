@@ -359,6 +359,25 @@ TEST_CASE("pose slots refuse malformed entries and skip unresolved ones", "[repl
 		CHECK_FALSE(slots.Read(entry, 1, 11, entities, codes, missed));
 	}
 
+	SECTION("the mark of a longer wire form is refused, sent whole or reached by a step") {
+		PoseSlots slots;
+		ByteWriter whole;
+		engine::replication::WritePose(whole, 0, engine::replication::NO_POSE_CODE, nullptr, 0, Entity{42});
+		CHECK_FALSE(slots.Read(whole.Bytes(), 1, 10, entities, codes, missed));
+		PoseCode low{};
+		low[0] = std::byte{0x01};
+		low[1] = std::byte{0x80};
+		REQUIRE(engine::replication::HasPoseCode(low));
+		ByteWriter bind;
+		engine::replication::WritePose(bind, 0, low, nullptr, 0, Entity{42});
+		REQUIRE(slots.Read(bind.Bytes(), 1, 10, entities, codes, missed));
+		const std::byte entry[] = {
+			std::byte{0}, std::byte{0x10}, std::byte{0xFF}, std::byte{0}, std::byte{0}
+		};
+		CHECK_FALSE(slots.Read(entry, 1, 11, entities, codes, missed));
+		CHECK(entities.size() == 1);
+	}
+
 	SECTION("trailing bytes are refused") {
 		ByteWriter writer;
 		engine::replication::WritePose(writer, 0, code, nullptr, 0, Entity{42});

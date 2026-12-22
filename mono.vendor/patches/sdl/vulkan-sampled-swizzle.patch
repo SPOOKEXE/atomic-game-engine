@@ -1,0 +1,63 @@
+Let a texture say how its stored components reach a sampler.
+
+WHY THIS IS A PATCH
+    SDL_GPU has no component mapping, so a one-channel image sampled as grey had to
+    be uploaded as four equal channels. Vulkan maps components in the image view at
+    no cost. The texture create property "Atomic.gpu.texture.sampled_swizzle" carries
+    the mapping; `gpu::CreateTexture` in mono.engine/render/src/resources/GpuHeap.cpp
+    writes it. Only the view used for samplers changes. A texture read as a storage
+    image shares that view and must not be remapped, so its property is ignored.
+
+WHEN IT STOPS APPLYING
+    Pinned SDL commit: fa2c02bb6e21974a89ea9824bc53c9932abe5f9c.
+    Re-point the fullView creation in VULKAN_INTERNAL_CreateTexture. Remove the patch
+    if SDL_GPUTextureCreateInfo gains a swizzle. Do not edit the SDL submodule.
+
+--- a/src/gpu/vulkan/SDL_gpu_vulkan.c
++++ b/src/gpu/vulkan/SDL_gpu_vulkan.c
+@@ -5736,6 +5736,36 @@
+     }
+ }
+ 
++/* Component mapping of the sampled view only. The property holds one byte per channel, red
++ * lowest: 0 to 3 pick a stored component, 4 reads zero and 5 reads one. Storage and
++ * attachment views keep the format's own mapping, which Vulkan requires of them. */
++static VkComponentMapping AtomicSampledSwizzle(
++    const SDL_GPUTextureCreateInfo *createinfo,
++    VkComponentMapping fallback)
++{
++    static const VkComponentSwizzle sources[] = {
++        VK_COMPONENT_SWIZZLE_R,
++        VK_COMPONENT_SWIZZLE_G,
++        VK_COMPONENT_SWIZZLE_B,
++        VK_COMPONENT_SWIZZLE_A,
++        VK_COMPONENT_SWIZZLE_ZERO,
++        VK_COMPONENT_SWIZZLE_ONE
++    };
++    const SDL_GPUTextureUsageFlags storageReads =
++        SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ;
++    Sint64 packed = createinfo->props ? SDL_GetNumberProperty(createinfo->props, "Atomic.gpu.texture.sampled_swizzle", -1) : -1;
++
++    if (packed < 0 || (createinfo->usage & storageReads)) {
++        return fallback;
++    }
++    return (VkComponentMapping){
++        sources[SDL_min(packed & 0xff, 5)],
++        sources[SDL_min((packed >> 8) & 0xff, 5)],
++        sources[SDL_min((packed >> 16) & 0xff, 5)],
++        sources[SDL_min((packed >> 24) & 0xff, 5)]
++    };
++}
++
+ static VulkanTexture *VULKAN_INTERNAL_CreateTexture(
+     VulkanRenderer *renderer,
+     const SDL_GPUTextureCreateInfo *createinfo)
+@@ -5843,7 +5873,7 @@
+         imageViewCreateInfo.flags = 0;
+         imageViewCreateInfo.image = texture->image;
+         imageViewCreateInfo.format = SDLToVK_TextureFormat[createinfo->format];
+-        imageViewCreateInfo.components = texture->swizzle;
++        imageViewCreateInfo.components = AtomicSampledSwizzle(createinfo, texture->swizzle);
+         imageViewCreateInfo.subresourceRange.aspectMask = texture->aspectFlags & ~VK_IMAGE_ASPECT_STENCIL_BIT; // Can't sample stencil values
+         imageViewCreateInfo.subresourceRange.baseMipLevel = 0;
+         imageViewCreateInfo.subresourceRange.levelCount = createinfo->num_levels;

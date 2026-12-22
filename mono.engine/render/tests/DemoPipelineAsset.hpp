@@ -13,7 +13,8 @@
 
 namespace engine::render::test {
 
-	// Load the same staged recipe that a runnable demo selects.
+	// The staged recipe that a runnable demo selects, with every pass and resource
+	// on a line of its own so a test can patch one.
 	inline graph::PipelineDocument DemoPipelineAsset(std::string_view name) {
 		const std::filesystem::path path =
 			core::Paths::Base().parent_path() / "assets" / "examples" / "pipelines" / std::string(name);
@@ -21,8 +22,10 @@ namespace engine::render::test {
 		REQUIRE(input);
 		const std::string text(std::istreambuf_iterator<char>(input), {});
 		graph::PipelineDocument document;
-		core::Name offender;
-		REQUIRE(graph::Read(text, document, offender) == graph::PipelineDocumentStatus::Ok);
-		return document;
+		graph::PipelineDocumentError error;
+		const graph::PipelineDocumentStatus read = graph::Read(text, document, error);
+		INFO(error.Reason);
+		REQUIRE(read == graph::PipelineDocumentStatus::Ok);
+		return graph::FlatDocument(document);
 	}
 }

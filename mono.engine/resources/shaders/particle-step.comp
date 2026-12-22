@@ -75,7 +75,7 @@ const uint INSTANCE_SLOT = 6u;
 // when layout or material grouping changes. Staging all of it every frame is
 // thirty-nine megabytes at the roadmap's hundred thousand emitters, which is
 // more than the whole particle pool used to cost. See `particle-scatter.comp`.
-const uint PARAM_WORDS = 72u;
+const uint PARAM_WORDS = 75u;
 const uint PARAM_ROTATION = 0u;  // xyzw, the emitter frame's turn
 const uint PARAM_POSITION = 4u;  // xyz
 const uint PARAM_ACCELERATION = 7u;  // xyz
@@ -104,6 +104,7 @@ const uint PARAM_FIELD_FALLOFF = 68u;
 const uint PARAM_FIELD_FLAGS = 69u;
 const uint PARAM_TIMELINE_OFFSET = 70u;
 const uint PARAM_TIMELINE_SCALE = 71u;
+const uint PARAM_NOISE_PHASE = 72u;  // xyz, what the world's origin adds to each angle
 
 // The four sixteen-sample curves, in a table indexed by block. Declared as
 // words rather than floats because the colour curve is packed RGB and the other
@@ -165,10 +166,11 @@ vec3 ProceduralForce(uint base, vec3 position, float age, vec3 origin, vec4 turn
 	if (strength != 0.0) {
 		vec3 point = position * BlockFloat(base, PARAM_NOISE_FREQUENCY);
 		float phase = age * BlockFloat(base, PARAM_NOISE_SCROLL);
+		vec3 world = BlockVector(base, PARAM_NOISE_PHASE);
 		force += vec3(
-			sin(point.y * 1.7 + point.z * 2.3 + phase),
-			sin(point.z * 1.3 + point.x * 2.1 + phase * 1.11),
-			sin(point.x * 1.9 + point.y * 1.5 + phase * 1.23)
+			sin(point.y * 1.7 + point.z * 2.3 + phase + world.x),
+			sin(point.z * 1.3 + point.x * 2.1 + phase * 1.11 + world.y),
+			sin(point.x * 1.9 + point.y * 1.5 + phase * 1.23 + world.z)
 		) * strength;
 	}
 	return force;

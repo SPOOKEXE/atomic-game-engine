@@ -23,6 +23,8 @@
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
+#include <engine/scene/materials/MaterialRef.hpp>
+#include <engine/scene/materials/Materials.hpp>
 #include <engine/script/Host.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/testing/Suite.hpp>
@@ -653,6 +655,55 @@ TEST_CASE("a cross-world move replaces the selection and carries references", "[
 	}
 }
 
+TEST_CASE("a cross-world move keeps the Material a part wears", "[studio][explorer][worlds]") {
+	studio::Editor editor;
+	studio::ToolsProbe::SearchPrepare(editor);
+	auto &universe = studio::ToolsProbe::SearchUniverse(editor);
+	const auto source = studio::ToolsProbe::SearchWorld(editor);
+	const auto target = universe.Create({.Name = Name("material-move-target")});
+	const Name bound("MaterialInstance");
+	const Name map("oak.atex");
+	Entity stays{}, first{}, second{}, together{}, worn{};
+	const auto part = [&](Store &store, const char *name, Entity material) {
+		const Entity made = store.CreateInstance(engine::scene::PartClass(), name);
+		REQUIRE(store.SetProperty(made, bound, &material, sizeof(material)));
+		return made;
+	};
+	universe.Enter(source, [&](Store &store) {
+		stays = store.CreateInstance(engine::scene::MaterialClass(), "Oak");
+		REQUIRE(store.SetProperty(stays, Name("ColorMap"), &map, sizeof(map)));
+		worn = store.CreateInstance(engine::scene::MaterialClass(), "Pine");
+		first = part(store, "first", stays);
+		second = part(store, "second", stays);
+		together = part(store, "together", worn);
+	});
+	REQUIRE(studio::ToolsProbe::MoveToWorld(editor, source, first, target));
+	REQUIRE(studio::ToolsProbe::MoveToWorld(editor, source, second, target));
+	studio::ToolsProbe::QueueSelectionMove(editor, source, {together, worn}, target);
+	studio::ToolsProbe::ApplyPending(editor);
+
+	universe.Enter(source, [&](Store &store) { CHECK(store.Alive(stays)); });
+	universe.Enter(target, [&](Store &store) {
+		const auto material = [&](const char *name) {
+			const Entity moved = store.FindFirstRoot(name);
+			REQUIRE(moved != NULL_ENTITY);
+			Entity held{};
+			REQUIRE(store.GetProperty(moved, bound, &held, sizeof(held)));
+			return held;
+		};
+		const Entity oak = material("first");
+		REQUIRE(oak != NULL_ENTITY);
+		Name kept;
+		REQUIRE(store.GetProperty(oak, Name("ColorMap"), &kept, sizeof(kept)));
+		CHECK(kept == map);
+		CHECK(material("second") == oak);
+		CHECK(material("together") == store.FindFirstRoot("Pine"));
+		size_t materials = 0;
+		store.Each<const engine::scene::MaterialRef>([&](Entity, const auto &) { ++materials; });
+		CHECK(materials == 2);
+	});
+}
+
 TEST_CASE(
 	"a cross-world move keeps what removal and cleanup callbacks changed", "[studio][explorer][worlds]"
 ) {
@@ -1157,9 +1208,9 @@ TEST_CASE(
 		});
 		universe.Enter(secondWorld, [&](Store &store) {
 			reusedAnchor = store.CreateInstance(engine::ecs::Classes::Find(Name("Folder")), "old");
-			selected = store.CreateInstance(engine::ecs::Classes::Find(Name("MeshPart")), "selected");
+			selected = store.CreateInstance(engine::ecs::Classes::Find(Name("Material")), "selected");
 			target = store.CreateInstance(engine::ecs::Classes::Find(Name("Folder")), "target");
-			REQUIRE(store.SetProperty(selected, Name("TextureID"), &asset, sizeof(asset)));
+			REQUIRE(store.SetProperty(selected, Name("ColorMap"), &asset, sizeof(asset)));
 		});
 		REQUIRE(oldAnchor == reusedAnchor);
 		bool extraViewport = false;
@@ -1196,8 +1247,8 @@ TEST_CASE(
 			selected = store.CreateInstance(engine::ecs::Classes::Find(Name("Folder")), "selected");
 		});
 		universe.Enter(oldWorld, [&](Store &store) {
-			const Entity image = store.CreateInstance(engine::ecs::Classes::Find(Name("MeshPart")), "image");
-			REQUIRE(store.SetProperty(image, Name("TextureID"), &asset, sizeof(asset)));
+			const Entity image = store.CreateInstance(engine::ecs::Classes::Find(Name("Material")), "image");
+			REQUIRE(store.SetProperty(image, Name("ColorMap"), &asset, sizeof(asset)));
 		});
 		const auto stale = studio::ToolsProbe::ScanGallery(editor, asset);
 		REQUIRE(stale.World == oldWorld);
@@ -1212,8 +1263,8 @@ TEST_CASE(
 			REQUIRE(replacement == oldWorld);
 			universe.Enter(replacement, [&](Store &store) {
 				const Entity image =
-					store.CreateInstance(engine::ecs::Classes::Find(Name("MeshPart")), "replacement");
-				REQUIRE(store.SetProperty(image, Name("TextureID"), &asset, sizeof(asset)));
+					store.CreateInstance(engine::ecs::Classes::Find(Name("Material")), "replacement");
+				REQUIRE(store.SetProperty(image, Name("ColorMap"), &asset, sizeof(asset)));
 			});
 			studio::ToolsProbe::SelectInWorld(editor, selectedWorld, selected);
 			studio::ToolsProbe::SelectGalleryEntry(editor, stale);

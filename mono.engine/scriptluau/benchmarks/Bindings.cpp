@@ -5,6 +5,7 @@
 // which is the cost a game pays. Setup is deliberately outside the script loop
 // only where the loop would otherwise measure world construction instead.
 
+#include <engine/core/FrameGraph.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/ParticleSystem.hpp>
 #include <engine/effects/Registration.hpp>
@@ -162,6 +163,127 @@ BENCH("C++ to Luau · 10000 service property reads and writes", 20) {
 				input.MouseIconEnabled = index % 2 == 0
 				local enabled = input.MouseIconEnabled
 			end
+		)")
+				? 1
+				: 0
+		);
+	}
+}
+
+// One small answer each, so the row is the cost of the call and not of the math.
+BENCH("C++ to Luau · 10000 math.raycast.triangle calls", 20) {
+	Prepare();
+	for (int pass = 0; pass < 20; pass++) {
+		Store store("bench.luau.math.values");
+		Consume(
+			Run(store, R"(
+			local a, b, c = Vector3.new(0, 0, 0), Vector3.new(2, 0, 0), Vector3.new(0, 2, 0)
+			local origin, direction = Vector3.new(0.5, 0.5, 3), Vector3.new(0, 0, -1)
+			local total = 0
+			for index = 1, 10000 do total += math.raycast.triangle(origin, direction, a, b, c) :: number end
+			assert(total == 30000)
+		)")
+				? 1
+				: 0
+		);
+	}
+}
+
+BENCH("C++ to Luau · 10000 Vector3 Cross and Dot calls", 20) {
+	Prepare();
+	for (int pass = 0; pass < 20; pass++) {
+		Store store("bench.luau.vector.methods");
+		Consume(
+			Run(store, R"(
+			local a, b, total = Vector3.new(1, 2, 3), Vector3.new(3, 1, 2), 0
+			for _ = 1, 10000 do total += a:Cross(b):Dot(b) end
+			assert(total == 0)
+		)")
+				? 1
+				: 0
+		);
+	}
+}
+
+// The shape of a script's vector loop: field reads, arithmetic and a method
+// call on values, with no instance in sight.
+BENCH("C++ to Luau · 10000 Vector3 field reads, sums and Dot calls", 20) {
+	Prepare();
+	for (int pass = 0; pass < 20; pass++) {
+		Store store("bench.luau.vector.fields");
+		Consume(
+			Run(store, R"(
+			local a, b, total = Vector3.new(1, 2, 3), Vector3.new(3, 1, 2), 0
+			for _ = 1, 10000 do
+				local d = a - b
+				total += d.X + d.Y + d.Z + d:Dot(b)
+			end
+			assert(total == -30000)
+		)")
+				? 1
+				: 0
+		);
+	}
+}
+
+// What a small per-actor script does each beat: read an attribute, write it
+// back, read a property.
+BENCH("C++ to Luau · 10000 attribute reads and writes", 20) {
+	Prepare();
+	for (int pass = 0; pass < 20; pass++) {
+		Store store("bench.luau.attributes");
+		Consume(
+			Run(store, R"(
+			local part = Instance.new('Part')
+			part:SetAttribute('Phase', 0)
+			for _ = 1, 10000 do
+				part:SetAttribute('Phase', (part:GetAttribute('Phase') :: number) + 1)
+				if part.Transparency ~= 0 then part.Transparency = 0 end
+			end
+			assert(part:GetAttribute('Phase') == 10000)
+		)")
+				? 1
+				: 0
+		);
+	}
+}
+
+// The same calls while the frame graph records, which is what a profiled
+// demo run pays for each binding call on top of the call itself.
+BENCH("C++ to Luau · 10000 attribute reads and writes, frame graph recording", 20) {
+	Prepare();
+	engine::core::FrameGraph::SetEnabled(true);
+	for (int pass = 0; pass < 20; pass++) {
+		Store store("bench.luau.attributes.profiled");
+		engine::core::FrameGraph::BeginFrame();
+		Consume(
+			Run(store, R"(
+			local part = Instance.new('Part')
+			part:SetAttribute('Phase', 0)
+			for _ = 1, 10000 do
+				part:SetAttribute('Phase', (part:GetAttribute('Phase') :: number) + 1)
+				if part.Transparency ~= 0 then part.Transparency = 0 end
+			end
+			assert(part:GetAttribute('Phase') == 10000)
+		)")
+				? 1
+				: 0
+		);
+		engine::core::FrameGraph::EndFrame();
+	}
+	engine::core::FrameGraph::SetEnabled(false);
+}
+
+BENCH("C++ to Luau · 10000 math.streams.axpy calls over 4 values", 20) {
+	Prepare();
+	for (int pass = 0; pass < 20; pass++) {
+		Store store("bench.luau.math.buffers");
+		Consume(
+			Run(store, R"(
+			local out, x = buffer.create(16), buffer.create(16)
+			buffer.writef32(x, 0, 1)
+			for index = 1, 10000 do math.streams.axpy(out, 1, x, 4) end
+			assert(buffer.readf32(out, 0) == 10000)
 		)")
 				? 1
 				: 0

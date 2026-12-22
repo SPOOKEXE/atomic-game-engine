@@ -51,6 +51,20 @@ namespace {
 		extra.push_back(std::byte{0});
 		CHECK_FALSE(game::DecodeMoveInput(extra, decoded));
 	}
+	TEST_CASE("movement carries what its player set on the body", "[game][play][move-input]") {
+		using namespace engine;
+		game::MoveInput input{{1, 0, 0}, false, 1.0 / 60};
+		game::MoveInput decoded;
+		REQUIRE(game::DecodeMoveInput(game::EncodeMoveInput(input), decoded));
+		CHECK_FALSE((decoded.EditsHipHeight || decoded.EditsPlatformStand));
+		input.EditsHipHeight = input.EditsPlatformStand = input.PlatformStand = true;
+		input.HipHeight = 1e9f;
+		REQUIRE(game::DecodeMoveInput(game::EncodeMoveInput(input), decoded));
+		CHECK((decoded.EditsHipHeight && decoded.EditsPlatformStand && decoded.PlatformStand));
+		CHECK(decoded.HipHeight == scene::MAXIMUM_HIP_HEIGHT);
+		input.HipHeight = std::numeric_limits<float>::quiet_NaN();
+		CHECK_FALSE(game::DecodeMoveInput(game::EncodeMoveInput(input), decoded));
+	}
 	TEST_CASE("movement carries the crossing its view had followed", "[game][play][move-input]") {
 		using namespace engine;
 		game::MoveInput input{{1, 0, 0}, false, 1.0 / 60};
@@ -147,12 +161,16 @@ namespace {
 		request.Id = 42;
 		request.Place = "Arena";
 		request.Data = {std::byte{0x01}, std::byte{0x02}};
+		request.Spawn = "North Gate";
+		request.Instance = "Arena@00112233445566778899aabbccddeeff";
 
 		TeleportRequest decodedRequest;
 		REQUIRE(DecodeTeleportRequest(EncodeTeleportRequest(request), decodedRequest));
 		CHECK(decodedRequest.Id == request.Id);
 		CHECK(decodedRequest.Place == request.Place);
 		CHECK(decodedRequest.Data == request.Data);
+		CHECK(decodedRequest.Spawn == request.Spawn);
+		CHECK(decodedRequest.Instance == request.Instance);
 
 		TeleportRequestResult result;
 		result.Id = request.Id;
@@ -164,6 +182,28 @@ namespace {
 		CHECK(decodedResult.Id == result.Id);
 		CHECK(decodedResult.Decision == TeleportRequestDecision::Denied);
 		CHECK(decodedResult.Message == result.Message);
+
+		engine::script::TeleportNotice notice;
+		notice.State = engine::script::TeleportState::Failed;
+		notice.Outcome = engine::script::TeleportOutcome::GameFull;
+		notice.Place = "Arena";
+		notice.Spawn = "North Gate";
+		notice.Message = "'Arena' is full";
+		const auto bytes = engine::game::EncodeTeleportNotice(notice);
+		engine::script::TeleportNotice decodedNotice;
+		REQUIRE(engine::game::DecodeTeleportNotice(bytes, decodedNotice));
+		CHECK(decodedNotice.State == notice.State);
+		CHECK(decodedNotice.Outcome == notice.Outcome);
+		CHECK(decodedNotice.Place == notice.Place);
+		CHECK(decodedNotice.Spawn == notice.Spawn);
+		CHECK(decodedNotice.Message == notice.Message);
+		for (size_t length = 0; length < bytes.size(); length++)
+			CHECK_FALSE(engine::game::DecodeTeleportNotice(std::span(bytes).first(length), decodedNotice));
+		for (const size_t field : {size_t{1}, size_t{2}}) {
+			auto unknown = bytes;
+			unknown[field] = std::byte{200};
+			CHECK_FALSE(engine::game::DecodeTeleportNotice(unknown, decodedNotice));
+		}
 	}
 
 	TEST_CASE("teleport decoders refuse foreign and incomplete messages", "[game][play]") {
@@ -182,6 +222,10 @@ namespace {
 		CHECK(EncodeTeleportRequest(request).empty());
 
 		request.Data.clear();
+		request.Spawn.resize(257, 'x');
+		CHECK(EncodeTeleportRequest(request).empty());
+
+		request.Spawn.clear();
 		request.Id = 0;
 		CHECK(EncodeTeleportRequest(request).empty());
 
@@ -206,6 +250,82 @@ namespace {
 		tooLong.WriteUInt8(static_cast<uint8_t>(TeleportRequestDecision::Denied));
 		tooLong.WriteString(std::string(1025, 'x'));
 		CHECK_FALSE(DecodeTeleportResult(tooLong.Bytes(), result));
+	}
+
+	TEST_CASE("a teleport handoff names its host by bare numeric address or not at all", "[game][play]") {
+		engine::game::TeleportHandoff handoff;
+		handoff.Place = "Arena";
+		handoff.Token = std::string(64, 'a');
+		handoff.Port = 7777;
+		handoff.Identity.Value.fill(23);
+
+		// The record as a hostile peer would write it, with nothing checked.
+		const auto wire = [&](std::string_view address) {
+			engine::core::ByteWriter writer;
+			writer.WriteUInt8(static_cast<uint8_t>(PlayMessage::TeleportHandoff));
+			writer.WriteString(handoff.Place);
+			writer.WriteString(handoff.Token);
+			writer.WriteUInt16(handoff.Port);
+			writer.WriteString(address);
+			writer.WriteRaw(handoff.Identity.Value.data(), handoff.Identity.Value.size());
+			writer.WriteString("");
+			writer.WriteUInt8(0);
+			return std::vector<std::byte>(writer.Bytes().begin(), writer.Bytes().end());
+		};
+
+		for (const std::string_view address :
+			 {"",
+			  "10.0.0.7",
+			  "255.255.255.255",
+			  "::",
+			  "::1",
+			  "2001:db8::9",
+			  "1:2:3:4:5:6:7:8",
+			  "1:2:3:4:5:6:7::",
+			  "::ffff:192.168.1.20",
+			  "1111:2222:3333:4444:5555:6666:192.168.100.200"}) {
+			CAPTURE(address);
+			handoff.Address = address;
+			CHECK(EncodeTeleportHandoff(handoff) == wire(address));
+			engine::game::TeleportHandoff decoded;
+			REQUIRE(DecodeTeleportHandoff(wire(address), decoded));
+			CHECK(decoded.Address == address);
+			CHECK(decoded.Port == handoff.Port);
+			CHECK(decoded.Identity == handoff.Identity);
+		}
+
+		const std::string overlong = "1.2.3.4" + std::string(1024, '0');
+		for (const std::string_view address :
+			 {std::string_view("localhost"),
+			  std::string_view("play.example"),
+			  std::string_view("10.0.0.7:7777"),
+			  std::string_view("[::1]"),
+			  std::string_view("[::1]:7777"),
+			  std::string_view("fe80::1%eth0"),
+			  std::string_view("10.0.0"),
+			  std::string_view("10.0.0.7.8"),
+			  std::string_view("10.0.0.256"),
+			  std::string_view("10.0.0.07"),
+			  std::string_view("10.0.0.-7"),
+			  std::string_view("10.0.0.7 "),
+			  std::string_view("10.0.0.7\0", 9),
+			  std::string_view("1:2:3:4:5:6:7"),
+			  std::string_view("1:2:3:4:5:6:7:8:9"),
+			  std::string_view("1:2:3:4::5:6:7:8"),
+			  std::string_view("1::2::3"),
+			  std::string_view(":1::2"),
+			  std::string_view(":::"),
+			  std::string_view("12345::"),
+			  std::string_view("1.2.3.4::"),
+			  std::string_view(overlong)}) {
+			CAPTURE(address);
+			handoff.Address = address;
+			CHECK(EncodeTeleportHandoff(handoff).empty());
+			engine::game::TeleportHandoff untouched;
+			untouched.Place = "before";
+			CHECK_FALSE(DecodeTeleportHandoff(wire(address), untouched));
+			CHECK(untouched.Place == "before");
+		}
 	}
 }
 

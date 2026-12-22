@@ -13,6 +13,7 @@
 #include <engine/physics/Contacts.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/spatial/HashGrid.hpp>
+#include <engine/spatial/ProxyTree.hpp>
 #include <engine/spatial/Query.hpp>
 
 #include <cstdint>
@@ -153,6 +154,10 @@ namespace engine::physics {
 			return world.StaticShapes;
 		}
 
+		static const std::vector<PlacedCollider> &StaticShapes(const PhysicsWorld &world) {
+			return world.StaticShapes;
+		}
+
 		static std::vector<spatial::Proxy> &ContinuousProxies(PhysicsWorld &world) {
 			return world.ContinuousProxies;
 		}
@@ -167,6 +172,30 @@ namespace engine::physics {
 
 		static std::vector<float> &ContinuousFractions(PhysicsWorld &world) {
 			return world.ContinuousFractions;
+		}
+
+		static std::vector<core::Vector3> &ContinuousStopNormals(PhysicsWorld &world) {
+			return world.ContinuousStopNormals;
+		}
+
+		static std::vector<StoppedBody> &ContinuousStopped(PhysicsWorld &world) {
+			return world.ContinuousStopped;
+		}
+
+		static std::vector<PlacedBody> &ContinuousPlaced(PhysicsWorld &world) {
+			return world.ContinuousPlaced;
+		}
+
+		static std::vector<SweptContact> &ContinuousContacts(PhysicsWorld &world) {
+			return world.ContinuousContacts;
+		}
+
+		static std::vector<PathTurn> &PathTurns(PhysicsWorld &world) {
+			return world.Turns;
+		}
+
+		static uint64_t &PathTurnTick(PhysicsWorld &world) {
+			return world.TurnTick;
 		}
 
 		static std::vector<float> &ContinuousThresholds(PhysicsWorld &world) {
@@ -254,29 +283,17 @@ namespace engine::physics {
 			return world.SolverBodyLoaded;
 		}
 
-		// The contact graph and queue `Solve` layers bodies with.
-		//@{
-		static std::vector<uint32_t> &LayerStart(PhysicsWorld &world) {
-			return world.SolverLayerStart;
-		}
-		static std::vector<uint32_t> &LayerNeighbours(PhysicsWorld &world) {
-			return world.SolverLayerNeighbours;
-		}
-		static std::vector<uint32_t> &LayerQueue(PhysicsWorld &world) {
-			return world.SolverLayerQueue;
-		}
-		//@}
-
-		// The per-point constraint rows, refilled by `Solve`.
-		//
-		// **`size()` is the high-water mark**; `RowCount` below is the length.
-		static std::vector<ContactRow> &Rows(PhysicsWorld &world) {
-			return world.RowList;
+		// The solver's private arrays, defined in `RigidSolverState.hpp`.
+		static RigidSolverState &Solver(PhysicsWorld &world) {
+			return *world.Solver;
 		}
 
-		// How many of those rows this tick actually filled.
-		static size_t &RowCount(PhysicsWorld &world) {
-			return world.SolverRowCount;
+		static const RigidSolverState &Solver(const PhysicsWorld &world) {
+			return *world.Solver;
+		}
+
+		static SolverCounters &Counters(PhysicsWorld &world) {
+			return world.SolveCounters;
 		}
 
 		// The gather's sort buffer, and the body indices it resolves.
@@ -286,11 +303,6 @@ namespace engine::physics {
 
 		static std::vector<ecs::Entity> &BodyOwnerSortScratch(PhysicsWorld &world) {
 			return world.BodyOwnerSortScratch;
-		}
-
-		// Lookup only. Iteration stays on `Bodies`, whose entity order is explicit.
-		static std::unordered_map<uint64_t, size_t> &BodyIndexByOwner(PhysicsWorld &world) {
-			return world.BodyIndexByOwner;
 		}
 
 		static std::vector<std::pair<uint32_t, uint32_t>> &ManifoldBodies(PhysicsWorld &world) {
@@ -343,6 +355,54 @@ namespace engine::physics {
 			return world.TouchingNow;
 		}
 
+		// The report stream, and what it keeps beside `TouchingLast`.
+		static ContactReportState &ReportState(PhysicsWorld &world) {
+			return world.ReportStream;
+		}
+
+		// The compiled contact rules and this step's resolved surfaces.
+		static ContactSurfaceState &SurfaceState(PhysicsWorld &world) {
+			return world.Surfaces;
+		}
+
+		static const ContactSurfaceState &SurfaceState(const PhysicsWorld &world) {
+			return world.Surfaces;
+		}
+
+		static std::vector<PairExclusion> &Exclusions(PhysicsWorld &world) {
+			return world.Exclusions;
+		}
+
+		static const std::vector<PairExclusion> &Exclusions(const PhysicsWorld &world) {
+			return world.Exclusions;
+		}
+
+		static std::vector<PairExclusion> &JointedPairs(PhysicsWorld &world) {
+			return world.JointedPairs;
+		}
+
+		static const std::vector<PairExclusion> &JointedPairs(const PhysicsWorld &world) {
+			return world.JointedPairs;
+		}
+
+		// Colliders at rest that were written since the last step.
+		static std::vector<ecs::Entity> &Woken(PhysicsWorld &world) {
+			return world.Woken;
+		}
+
+		static std::vector<ecs::Entity> &Disturbed(PhysicsWorld &world) {
+			return world.Disturbed;
+		}
+
+		static bool &RecheckTouching(PhysicsWorld &world) {
+			return world.RecheckTouching;
+		}
+
+		// The body whose rest speaks for a part; see `PhysicsWorld::RestingOwner`.
+		static ecs::Entity RestingOwner(const PhysicsWorld &world, ecs::Entity part) {
+			return world.RestingOwner(part);
+		}
+
 		// Scratch for an overlap query's answer, reused across every query in a
 		// tick.
 		static std::vector<uint64_t> &CandidateBuffer(PhysicsWorld &world) {
@@ -355,42 +415,37 @@ namespace engine::physics {
 		}
 
 		// Static record positions by entity id; see `PhysicsWorld::StaticSlots`.
-		static std::unordered_map<uint64_t, uint32_t> &StaticSlots(PhysicsWorld &world) {
+		static core::IdMap &StaticSlots(PhysicsWorld &world) {
 			return world.StaticSlots;
 		}
 
-		// The kinematic grid and its bookkeeping; see `PhysicsWorld::KinematicIndex`.
+		static const core::IdMap &StaticSlots(const PhysicsWorld &world) {
+			return world.StaticSlots;
+		}
+
+		// The static colliders outside the grid; see `PhysicsWorld::LooseStatics`.
 		//@{
-		static spatial::HashGrid &KinematicIndex(PhysicsWorld &world) {
-			return world.KinematicIndex;
+		static spatial::ProxyTree &LooseStatics(PhysicsWorld &world) {
+			return world.LooseStatics;
 		}
-		static const spatial::HashGrid &KinematicIndex(const PhysicsWorld &world) {
-			return world.KinematicIndex;
+		static const spatial::ProxyTree &LooseStatics(const PhysicsWorld &world) {
+			return world.LooseStatics;
 		}
-		static std::vector<uint8_t> &StaticMoving(PhysicsWorld &world) {
-			return world.StaticMoving;
+		static std::vector<uint32_t> &StaticPlaces(PhysicsWorld &world) {
+			return world.StaticPlaces;
 		}
-		static const std::vector<uint8_t> &StaticMoving(const PhysicsWorld &world) {
-			return world.StaticMoving;
+		static const std::vector<uint32_t> &StaticPlaces(const PhysicsWorld &world) {
+			return world.StaticPlaces;
 		}
-		static std::vector<spatial::Proxy> &KinematicProxies(PhysicsWorld &world) {
-			return world.KinematicProxies;
+		static std::vector<uint32_t> &VacantStatics(PhysicsWorld &world) {
+			return world.VacantStatics;
 		}
-		static std::vector<uint32_t> &KinematicAt(PhysicsWorld &world) {
-			return world.KinematicAt;
-		}
-		static std::vector<uint64_t> &StaticMovedAt(PhysicsWorld &world) {
-			return world.StaticMovedAt;
-		}
-		static uint64_t &StaticSyncs(PhysicsWorld &world) {
-			return world.StaticSyncs;
-		}
-		static uint64_t &KinematicRebuildCount(PhysicsWorld &world) {
-			return world.KinematicRebuildCount;
+		static size_t &StaticLocals(PhysicsWorld &world) {
+			return world.StaticLocals;
 		}
 		//@}
 
-		// How many times the static index was patched in place.
+		// How many syncs edited static colliders one at a time.
 		static uint64_t &StaticPatchCount(PhysicsWorld &world) {
 			return world.StaticPatchCount;
 		}
@@ -417,176 +472,53 @@ namespace engine::physics {
 			return world.SweptBodyCount;
 		}
 
+		static uint64_t &SegmentCount(PhysicsWorld &world) {
+			return world.SegmentCount;
+		}
+
+		static uint64_t &SegmentClampCount(PhysicsWorld &world) {
+			return world.SegmentClampCount;
+		}
+
+		static uint64_t &SegmentFallbackCount(PhysicsWorld &world) {
+			return world.SegmentFallbackCount;
+		}
+
 		// The cell size the world was constructed with, for a reader that has
 		// to reconstruct the grids - a snapshot, above all.
 		static float CellSize(const PhysicsWorld &world) {
 			return world.DynamicIndex.CellSize();
 		}
-
-		// The partition the parallel solve batches by, and the points it is
-		// built from.
-		//@{
-		static spatial::ChunkMap &SolverChunks(PhysicsWorld &world) {
-			return world.SolverChunks;
-		}
-
-		static std::vector<spatial::Proxy> &SolverPoints(PhysicsWorld &world) {
-			return world.SolverPoints;
-		}
-
-		// The chunk edge the last solve used, or zero when it did not partition.
-		static float &SolverChunkEdge(PhysicsWorld &world) {
-			return world.SolverChunkEdge;
-		}
-		//@}
-
-		// The counting pass's answer per manifold, and the offsets it turns
-		// into.
-		//@{
-		static std::vector<uint32_t> &GroupOfManifold(PhysicsWorld &world) {
-			return world.GroupOfManifold;
-		}
-
-		static std::vector<uint32_t> &GroupRowStart(PhysicsWorld &world) {
-			return world.GroupRowStart;
-		}
-
-		// Where the filling pass is up to in each group. A second array rather
-		// than the starts advanced in place, for `HashGrid::Rebuild`'s reason:
-		// the starts are what the sweeps read.
-		static std::vector<uint32_t> &GroupRowCursor(PhysicsWorld &world) {
-			return world.GroupRowCursor;
-		}
-
-		static std::vector<uint32_t> &SolverRememberConfirmed(PhysicsWorld &world) {
-			return world.SolverRememberConfirmed;
-		}
-
-		// Where each manifold's rows begin. What the dispatched set-up pass
-		// writes against instead of a shared cursor.
-		static std::vector<uint32_t> &RowStartOfManifold(PhysicsWorld &world) {
-			return world.RowStartOfManifold;
-		}
-
-		// Where each manifold's impulses begin. Pair order, unlike the rows.
-		static std::vector<uint32_t> &ImpulseStartOfManifold(PhysicsWorld &world) {
-			return world.ImpulseStartOfManifold;
-		}
-		//@}
-
-		// The groups a sweep dispatches over, and the rows left over.
-		//@{
-		static std::vector<SolverGroup> &SolverGroups(PhysicsWorld &world) {
-			return world.SolverGroups;
-		}
-
-		static std::vector<SolverColor> &SolverColors(PhysicsWorld &world) {
-			return world.SolverColors;
-		}
-
-		static const std::vector<SolverColor> &SolverColors(const PhysicsWorld &world) {
-			return world.SolverColors;
-		}
-
-		static std::vector<SolverTopologyEntry> &SolverTopology(PhysicsWorld &world) {
-			return world.SolverTopology;
-		}
-
-		static std::vector<SolverTopologyEntry> &SolverTopologyScratch(PhysicsWorld &world) {
-			return world.SolverTopologyScratch;
-		}
-
-		static std::vector<uint32_t> &SolverColorOfManifold(PhysicsWorld &world) {
-			return world.SolverColorOfManifold;
-		}
-
-		static const std::vector<uint32_t> &SolverColorOfManifold(const PhysicsWorld &world) {
-			return world.SolverColorOfManifold;
-		}
-
-		static std::vector<uint64_t> &SolverColorClaims(PhysicsWorld &world) {
-			return world.SolverColorClaims;
-		}
-
-		static std::vector<uint32_t> &SolverComponentParents(PhysicsWorld &world) {
-			return world.SolverComponentParents;
-		}
-
-		static std::vector<uint32_t> &SolverIslandOfManifold(PhysicsWorld &world) {
-			return world.SolverIslandOfManifold;
-		}
-
-		static const std::vector<uint32_t> &SolverIslandOfManifold(const PhysicsWorld &world) {
-			return world.SolverIslandOfManifold;
-		}
-
-		static std::vector<uint32_t> &SolverIslandOfBody(PhysicsWorld &world) {
-			return world.SolverIslandOfBody;
-		}
-
-		static std::vector<uint32_t> &SolverIslandRows(PhysicsWorld &world) {
-			return world.SolverIslandRows;
-		}
-
-		static std::vector<uint32_t> &SolverIslandRowOrderScratch(PhysicsWorld &world) {
-			return world.SolverIslandRowOrderScratch;
-		}
-
-		static bool &SolverIslandTopologyKnown(PhysicsWorld &world) {
-			return world.SolverIslandTopologyKnown;
-		}
-
-		static bool &SolverUsesIslands(PhysicsWorld &world) {
-			return world.SolverUsesIslands;
-		}
-
-		static size_t &SolverIslandCount(PhysicsWorld &world) {
-			return world.SolverIslandCount;
-		}
-
-		static bool &SolverColorTopologyAccepted(PhysicsWorld &world) {
-			return world.SolverColorTopologyAccepted;
-		}
-
-		static bool &SolverColorTopologyKnown(PhysicsWorld &world) {
-			return world.SolverColorTopologyKnown;
-		}
-
-		static bool &SolverUsesColoring(PhysicsWorld &world) {
-			return world.SolverUsesColoring;
-		}
-
-		static SolverGroup &BorderRows(PhysicsWorld &world) {
-			return world.BorderRows;
-		}
-		//@}
 	};
 
-	// Static colliders found by `query`, across the static grid and the
-	// kinematic grid. `query(grid, found)` runs one spatial query into `found`.
-	// Static-grid hits on slots that moved to the kinematic grid are dropped,
-	// then the kinematic grid writes after what is left.
+	// Where a static slot is indexed, when it is not a leaf of
+	// `PhysicsWorld::LooseStatics`.
+	inline constexpr uint32_t STATIC_IN_GRID = UINT32_MAX;
+	inline constexpr uint32_t STATIC_VACANT = UINT32_MAX - 1;
+
+	// Whether the static grid's entry for a slot is old, so a walk over the grid
+	// skips it.
+	inline bool StaleStatic(const PhysicsWorld &world, uint64_t slot) {
+		return PipelineInternals::StaticPlaces(world)[slot] != STATIC_IN_GRID;
+	}
+
+	// Static colliders found by `query`, across the static grid and the tree of
+	// those that came or moved since it was built. `query(index, found)` runs one
+	// spatial query into `found`. The grid's old entries are dropped, then the
+	// tree writes after what is left.
 	template <class Query>
 	spatial::QueryResult QueryStatic(const PhysicsWorld &world, std::span<uint64_t> found, Query &&query) {
 		spatial::QueryResult result = query(PipelineInternals::StaticIndex(world), found);
-		if (PipelineInternals::KinematicIndex(world).ProxyCount() == 0 || result.BudgetExhausted)
-			return result;
-		const std::vector<uint8_t> &moving = PipelineInternals::StaticMoving(world);
+		if (result.BudgetExhausted) return result;
 		size_t kept = 0;
 		for (size_t at = 0; at < result.Written; at++)
-			if (found[at] >= moving.size() || moving[found[at]] == 0) found[kept++] = found[at];
-		const spatial::QueryResult more =
-			query(PipelineInternals::KinematicIndex(world), found.subspan(kept));
-		result.Written = kept + more.Written;
+			if (!StaleStatic(world, found[at])) found[kept++] = found[at];
+		result.Written = kept;
+		if (PipelineInternals::LooseStatics(world).ProxyCount() == 0) return result;
+		const spatial::QueryResult more = query(PipelineInternals::LooseStatics(world), found.subspan(kept));
+		result.Written += more.Written;
 		result.Overflowed = result.Overflowed || more.Overflowed;
 		result.BudgetExhausted = more.BudgetExhausted;
 		return result;
-	}
-
-	// Whether a static-grid proxy stands for a slot that moved to the
-	// kinematic grid, so a ray walk over the static grid skips it.
-	inline bool StaleStatic(const PhysicsWorld &world, uint64_t slot) {
-		const std::vector<uint8_t> &moving = PipelineInternals::StaticMoving(world);
-		return slot < moving.size() && moving[slot] != 0;
 	}
 }

@@ -4,6 +4,7 @@
 
 #include <engine/ang/Runner.hpp>
 #include <engine/core/Float16.hpp>
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/imagegraph/Document.hpp>
@@ -484,7 +485,7 @@ namespace engine::imagegraph {
 		Image &out,
 		Diagnostic &diagnostic
 	) {
-		ENGINE_PROFILE("imagegraph 2d evaluation");
+		ENGINE_PROFILE_CAT("imagegraph 2d evaluation", core::ProfileCategory::Images);
 		Document resolved;
 		const Document *document = &authored;
 		if (!authored.Parameters.empty() || !authored.Bindings.empty()) {
@@ -540,7 +541,7 @@ namespace engine::imagegraph {
 				std::string failure;
 				bool sourceResolved;
 				{
-					ENGINE_PROFILE("imagegraph source resolution");
+					ENGINE_PROFILE_CAT("imagegraph source resolution", core::ProfileCategory::Images);
 					sourceResolved = resolvers.Sources(*source, image, failure);
 				}
 				if (!sourceResolved)
@@ -606,7 +607,7 @@ namespace engine::imagegraph {
 					const auto &extent = execution.Extents[index];
 					auto buffer = std::make_shared<Buffer>(Buffer{extent.Width, extent.Height, wide, {}});
 					{
-						ENGINE_PROFILE("imagegraph pixel allocation");
+						ENGINE_PROFILE_CAT("imagegraph pixel allocation", core::ProfileCategory::Images);
 						buffer->Data.resize(size_t(extent.Width) * extent.Height * 4);
 						core::Metrics::Count("imagegraph.allocated_pixel_bytes", extent.Bytes);
 					}
@@ -625,7 +626,7 @@ namespace engine::imagegraph {
 							}
 							inputs[slot] = static_cast<const Buffer *>(blob->Data.get());
 						}
-						ENGINE_PROFILE("imagegraph node compose");
+						ENGINE_PROFILE_CAT("imagegraph node compose", core::ProfileCategory::Images);
 						Compose(value, inputs, *buffer);
 					}
 					core::Metrics::Count("imagegraph.evaluated_nodes", 1);
@@ -664,6 +665,11 @@ namespace engine::imagegraph {
 			const size_t budget = execution.LiveBytes * (wide ? 1 : 2);
 			ang::Runner runner(std::move(compiled), {.BudgetBytes = budget});
 			const ang::RunReport report = runner.Run();
+			core::FrameGraph::Count(
+				"image nodes evaluated",
+				core::ProfileCategory::Images,
+				static_cast<double>(report.Nodes.size())
+			);
 			for (size_t index = 0; index < report.Nodes.size(); ++index) {
 				const ang::NodeReport &entry = report.Nodes[index];
 				if (entry.Status == ang::NodeStatus::Ran || entry.Status == ang::NodeStatus::Cached) continue;
@@ -710,7 +716,7 @@ namespace engine::imagegraph {
 		Diagnostic &diagnostic,
 		std::span<const InputOverride> inputs
 	) {
-		ENGINE_PROFILE("imagegraph stepped begin");
+		ENGINE_PROFILE_CAT("imagegraph stepped begin", core::ProfileCategory::Images);
 		Run.reset();
 		auto state = std::make_shared<State>();
 		state->Node = node;

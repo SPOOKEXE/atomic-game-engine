@@ -187,10 +187,12 @@ namespace engine::ecs {
 		// record it - as names, so a restore in another process resolves them
 		// to whatever ids it assigned.
 		//
-		// @param writer The writer to append to.
-		// @return `false` when a component has no serialisation, in which case
-		//         nothing usable was written.
-		bool Write(core::ByteWriter &writer) const;
+		// @param writer   The writer to append to.
+		// @param savedOnly Passes over a column with no serialisation, which
+		//                 leaves bytes to compare and not to read back.
+		// @return `false` when a component has no serialisation and was not to
+		//         be passed over, in which case nothing usable was written.
+		bool Write(core::ByteWriter &writer, bool savedOnly = false) const;
 
 		// Replaces this table's contents with `rows` rows read from `reader`.
 		//

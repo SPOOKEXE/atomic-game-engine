@@ -33,16 +33,16 @@ void main() {
 	float reciprocal = 1.0 / (min(abs(direction.x), abs(direction.y)) + reduce);
 	direction = clamp(direction * reciprocal, vec2(-8.0), vec2(8.0)) * texel;
 
-	vec3 nearPair = 0.5 * (
-		texture(colourImage, inUv + direction * (1.0 / 3.0 - 0.5)).rgb +
-		texture(colourImage, inUv + direction * (2.0 / 3.0 - 0.5)).rgb
+	vec4 nearPair = 0.5 * (
+		texture(colourImage, inUv + direction * (1.0 / 3.0 - 0.5)) +
+		texture(colourImage, inUv + direction * (2.0 / 3.0 - 0.5))
 	);
-	vec3 farPair = nearPair * 0.5 + 0.25 * (
-		texture(colourImage, inUv + direction * -0.5).rgb +
-		texture(colourImage, inUv + direction * 0.5).rgb
+	vec4 farPair = nearPair * 0.5 + 0.25 * (
+		texture(colourImage, inUv + direction * -0.5) +
+		texture(colourImage, inUv + direction * 0.5)
 	);
-	float farLuma = Luma(farPair);
+	float farLuma = Luma(farPair.rgb);
 	float low = min(middle, min(min(northWest, northEast), min(southWest, southEast)));
 	float high = max(middle, max(max(northWest, northEast), max(southWest, southEast)));
-	outColour = vec4(farLuma < low || farLuma > high ? nearPair : farPair, 1.0);
+	outColour = farLuma < low || farLuma > high ? nearPair : farPair;
 }

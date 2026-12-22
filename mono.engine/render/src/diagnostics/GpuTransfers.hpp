@@ -6,11 +6,14 @@
 //
 // Each is the SDL call plus one `GpuTraffic::Record`, which is a relaxed load
 // while the GPU Traffic panel is closed. A wait reads the clock only while
-// recording, so a closed panel adds no syscall to a fence wait.
+// recording, so a closed panel adds no syscall to a fence wait. A frame recorded
+// for the `render` hook family adds the bytes to its counts as well.
 //
 // Texture copies take their byte count from the caller: an SDL region names a
 // texture and an extent but not a format, and the caller sized the transfer
 // buffer it copies from.
+#include "pipeline/RenderCounters.hpp"
+
 #include <engine/core/GpuTraffic.hpp>
 
 #include <SDL3/SDL_gpu.h>
@@ -20,6 +23,13 @@
 #include <string_view>
 
 namespace engine::render::gpu {
+	// Reports one copy to the traffic panel and to the frame being recorded.
+	inline void RecordCopy(std::string_view label, core::GpuTransfer kind, uint64_t bytes) {
+		core::GpuTraffic::Record(label, kind, bytes);
+		if (RenderCounts *const counts = detail::ActiveCounts)
+			(kind == core::GpuTransfer::Upload ? counts->UploadedBytes : counts->DownloadedBytes) += bytes;
+	}
+
 	inline void UploadBuffer(
 		SDL_GPUCopyPass *copy,
 		const SDL_GPUTransferBufferLocation *source,
@@ -28,7 +38,7 @@ namespace engine::render::gpu {
 		std::string_view label
 	) {
 		SDL_UploadToGPUBuffer(copy, source, destination, cycle);
-		core::GpuTraffic::Record(label, core::GpuTransfer::Upload, destination->size);
+		RecordCopy(label, core::GpuTransfer::Upload, destination->size);
 	}
 
 	inline void UploadTexture(
@@ -40,7 +50,7 @@ namespace engine::render::gpu {
 		std::string_view label
 	) {
 		SDL_UploadToGPUTexture(copy, source, destination, cycle);
-		core::GpuTraffic::Record(label, core::GpuTransfer::Upload, bytes);
+		RecordCopy(label, core::GpuTransfer::Upload, bytes);
 	}
 
 	inline void DownloadBuffer(
@@ -50,7 +60,7 @@ namespace engine::render::gpu {
 		std::string_view label
 	) {
 		SDL_DownloadFromGPUBuffer(copy, source, destination);
-		core::GpuTraffic::Record(label, core::GpuTransfer::Download, source->size);
+		RecordCopy(label, core::GpuTransfer::Download, source->size);
 	}
 
 	inline void DownloadTexture(
@@ -61,7 +71,7 @@ namespace engine::render::gpu {
 		std::string_view label
 	) {
 		SDL_DownloadFromGPUTexture(copy, source, destination);
-		core::GpuTraffic::Record(label, core::GpuTransfer::Download, bytes);
+		RecordCopy(label, core::GpuTransfer::Download, bytes);
 	}
 
 	// Runs `wait`, a call that blocks the CPU on the device, and records it

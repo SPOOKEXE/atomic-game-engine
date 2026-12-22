@@ -12,6 +12,12 @@
 layout(location = 0) in vec2 inUv;
 layout(location = 1) in vec4 inColour;
 layout(location = 2) in vec2 inCanvasPosition;
+// How far inside a softened edge this is, in canvas pixels. Constant where a shape
+// has no softened edge, which divides to full coverage.
+layout(location = 3) in float inInside;
+// The command's own clip. The batch's clip below is the union of its commands'
+// for the engine's shader, so both are tested.
+layout(location = 4) flat in vec4 inClip;
 
 layout(location = 0) out vec4 outColour;
 
@@ -27,7 +33,8 @@ layout(set = 3, binding = 0) uniform Batch {
 	// limit here makes malformed lists unable to grow a fragment uniform block.
 	vec4 MaskBounds[8];
 	vec4 MaskData[8]; // x is the corner radius.
-	vec4 MaskCount;	  // x is mask count; y is opacity; z restores sampled sRGB for screen UNORM.
+	vec4 MaskCount;	  // x is mask count; y is opacity; z restores sampled sRGB for screen UNORM;
+					  // w says the texture is a composited layer, its colour weighted by alpha.
 }
 batch;
 
@@ -50,8 +57,12 @@ vec3 encodeSRGB(vec3 linear) {
 }
 
 void main() {
+	// Taken before any discard, where the neighbouring fragments still run.
+	const float canvasPerFragment = length(vec2(dFdx(inInside), dFdy(inInside)));
 	if (inCanvasPosition.x < batch.Clip.x || inCanvasPosition.y < batch.Clip.y ||
-		inCanvasPosition.x > batch.Clip.z || inCanvasPosition.y > batch.Clip.w) {
+		inCanvasPosition.x > batch.Clip.z || inCanvasPosition.y > batch.Clip.w ||
+		inCanvasPosition.x < inClip.x || inCanvasPosition.y < inClip.y || inCanvasPosition.x > inClip.z ||
+		inCanvasPosition.y > inClip.w) {
 		discard;
 	}
 	for (int index = 0; index < int(batch.MaskCount.x); index++) {
@@ -63,6 +74,9 @@ void main() {
 	// Hardware sRGB sampling is correct for spatial lighting. Screen UNORM
 	// blending needs the image's encoded RGB, matching authored interface tints.
 	if (batch.MaskCount.z != 0.0) sampled.rgb = encodeSRGB(sampled.rgb);
+	// A layer was blended onto nothing, which weighted its colour by its alpha.
+	// The blend below weights it again, which would darken every soft edge in it.
+	if (batch.MaskCount.w != 0.0 && sampled.a > 0.0) sampled.rgb /= sampled.a;
 
 	// **The atlas is coverage, not colour.** A glyph is one channel of alpha and
 	// the colour is the vertex's, which is what lets one sheet serve every
@@ -75,6 +89,10 @@ void main() {
 	// avoid a multiply by one.
 	outColour = inColour * sampled;
 	outColour.a *= batch.MaskCount.y;
+
+	// The share of this fragment the shape covers: the edge fades over the one
+	// fragment it passes through, whatever size the canvas reaches the screen.
+	outColour.a *= clamp(inInside / max(canvasPerFragment, 1e-5) + 0.5, 0.0, 1.0);
 
 	// **Discard rather than blend a zero.** The interface is drawn back to
 	// front with no depth test, so a fully transparent fragment costs a blend

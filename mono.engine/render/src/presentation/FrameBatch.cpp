@@ -4,6 +4,7 @@
 #include "RendererTestHooks.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "presentation/FramePreparation.hpp"
+#include "weather/DomeCloudShadows.hpp"
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
@@ -13,11 +14,9 @@
 #include <SDL3/SDL_gpu.h>
 
 #include <algorithm>
-#include <atomic>
-#include <cmath>
-#include <cstring>
 #include <exception>
-#include <limits>
+#include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -25,183 +24,72 @@
 namespace engine::render {
 
 	namespace {
-		constexpr size_t NO_FORCED_FAILURE_GROUP = std::numeric_limits<size_t>::max();
-		std::atomic_size_t ForcedFailureBeforeGroupForTests = NO_FORCED_FAILURE_GROUP;
-		std::atomic_bool ForcedAcquisitionFailureForTests = false;
-		std::atomic_bool ForcedSubmissionFailureForTests = false;
-		std::atomic_size_t BatchSubmissionAttemptsForTests = 0;
-
-		bool FailBeforeGroupForTests(size_t group) {
-#if ENGINE_ASSERTS_ENABLED
-			return ForcedFailureBeforeGroupForTests.load(std::memory_order_relaxed) == group;
-#else
-			(void)group;
-			return false;
-#endif
-		}
-	}
-
-	void test_support::SetFrameBatchFailureBeforeGroupForTests(std::optional<size_t> group) {
-#if ENGINE_ASSERTS_ENABLED
-		ForcedFailureBeforeGroupForTests.store(
-			group.value_or(NO_FORCED_FAILURE_GROUP), std::memory_order_relaxed
-		);
-#else
-		(void)group;
-#endif
-	}
-
-	void test_support::SetFrameBatchAcquisitionFailureForTests(bool enabled) {
-#if ENGINE_ASSERTS_ENABLED
-		ForcedAcquisitionFailureForTests.store(enabled, std::memory_order_relaxed);
-#else
-		(void)enabled;
-#endif
-	}
-
-	void test_support::SetFrameBatchSubmissionFailureForTests(bool enabled) {
-#if ENGINE_ASSERTS_ENABLED
-		ForcedSubmissionFailureForTests.store(enabled, std::memory_order_relaxed);
-#else
-		(void)enabled;
-#endif
-	}
-
-	bool test_support::ConsumeFrameBatchSubmissionFailureForTests() {
-#if ENGINE_ASSERTS_ENABLED
-		return ForcedSubmissionFailureForTests.exchange(false, std::memory_order_relaxed);
-#else
-		return false;
-#endif
-	}
-
-	std::pair<size_t, uint32_t> FrameBatch::HeadlessFramesForTests(const Renderer &renderer) {
-		if (!renderer.State) return {0, 0};
-		return {renderer.State->HeadlessFrames.size(), renderer.State->AllowedFramesInFlight};
-	}
-
-	bool
-	FrameBatch::SetWeatherPresentationSecondsForTests(Renderer &renderer, std::optional<double> seconds) {
-		renderer.RequireOwningThread("SetWeatherPresentationSecondsForTests");
-		if (!renderer.State || (seconds && (!std::isfinite(*seconds) || *seconds < 0.0))) return false;
-		renderer.State->WeatherPresentationSeconds = seconds;
-		return true;
-	}
-
-	std::optional<double> FrameBatch::WeatherPresentationSecondsForTests(const Renderer &renderer) {
-		renderer.RequireOwningThread("WeatherPresentationSecondsForTests");
-		return renderer.State ? renderer.State->WeatherPresentationSeconds : std::nullopt;
-	}
-
-	WeatherResidencyTestSnapshot
-	FrameBatch::WeatherResidencyForTests(const Renderer &renderer, uint64_t world) {
-		renderer.RequireOwningThread("WeatherResidencyForTests");
-		WeatherResidencyTestSnapshot snapshot;
-		if (!renderer.State) return snapshot;
-		for (const auto &generation : renderer.State->WeatherGenerations) {
-			if (generation.World != world) continue;
-			++snapshot.Generations;
-			snapshot.WorkActive = snapshot.WorkActive || generation.Topology.WorkActive;
-			snapshot.ClassificationActive =
-				snapshot.ClassificationActive || generation.Topology.ClassificationActive;
-			snapshot.PreviousPageKeys += generation.Topology.PreviousPageKeys.size();
-			snapshot.PreviousPageCount += generation.PreviousPageCount;
-			snapshot.TransitionComplete = snapshot.TransitionComplete && generation.TransitionAlpha == 1.0f;
-		}
-		return snapshot;
-	}
-
-	FrameBatchTestSnapshot FrameBatch::SnapshotForTests(const Renderer &renderer) {
-		FrameBatchTestSnapshot snapshot;
-		const Renderer::Impl *const state = renderer.State.get();
-		if (state == nullptr) return snapshot;
-
-		snapshot.Active = state->BatchActive;
-		snapshot.CommandOwned = state->BatchSubmit.OwnsCommand();
-		snapshot.VisibilityValid = state->VisibilityCompleted.Valid;
-		snapshot.PendingHistoryWrites = state->GraphResources.PendingHistoryWrites.size();
-		snapshot.SubmissionAttempts = BatchSubmissionAttemptsForTests.load(std::memory_order_relaxed);
-		snapshot.LegacyTimingSlot = state->BatchTimingSlot;
-		snapshot.FrameCounter = state->FrameCounter;
-		snapshot.HistoryFingerprint = 14695981039346656037ull;
-		const auto mix = [&](uint64_t value) {
-			snapshot.HistoryFingerprint ^= value;
-			snapshot.HistoryFingerprint *= 1099511628211ull;
-		};
-		const auto mixText = [&](std::string_view text) {
-			for (const unsigned char byte : text)
-				mix(byte);
-		};
-		for (const Renderer::Impl::GraphResourceCache::GraphTarget &target : state->GraphResources.Targets) {
-			if (!target.HistoryReady && target.HistorySignature == 0) continue;
-			if (target.HistoryReady) snapshot.ReadyHistoryTargets++;
-			mixText(target.Pipeline.Text());
-			mixText(target.Resource.Text());
-			mix(static_cast<uint64_t>(target.Scope));
-			mix(target.Owner);
-			mix(target.HistorySignature);
-			mix(target.HistoryReady ? 1 : 0);
-		}
-		return snapshot;
-	}
-
-	std::optional<uint32_t> FrameBatch::ParticleCellForTests(
-		const Renderer &renderer, uint64_t world, core::Name worldName, uint32_t row
-	) {
-		const Renderer::Impl *const state = renderer.State.get();
-		if (state == nullptr || state->Device == nullptr) return std::nullopt;
-		const auto found = std::find_if(
-			state->ParticleWorlds.begin(),
-			state->ParticleWorlds.end(),
-			[&](const Renderer::Impl::ParticleWorld &candidate) {
-				return candidate.Id == world && candidate.Name == worldName;
+		constexpr RenderOutcome OutcomeOf(FrameBatchOutcome outcome) {
+			switch (outcome) {
+			case FrameBatchOutcome::SkippedBeforeAcquisition:
+				return RenderOutcome::Skipped;
+			case FrameBatchOutcome::Submitted:
+				return RenderOutcome::Submitted;
+			case FrameBatchOutcome::SubmittedAfterViewFailure:
+				return RenderOutcome::SubmittedAfterViewFailure;
+			case FrameBatchOutcome::Aborted:
+				return RenderOutcome::Aborted;
 			}
-		);
-		if (found == state->ParticleWorlds.end() || found->Buffer == nullptr || row >= found->Capacity)
-			return std::nullopt;
-		SDL_GPUTransferBufferCreateInfo info{};
-		info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
-		info.size = sizeof(uint32_t);
-		SDL_GPUTransferBuffer *transfer = SDL_CreateGPUTransferBuffer(state->Device, &info);
-		if (transfer == nullptr) return std::nullopt;
-		SDL_GPUCommandBuffer *command = SDL_AcquireGPUCommandBuffer(state->Device);
-		if (command == nullptr) {
-			SDL_ReleaseGPUTransferBuffer(state->Device, transfer);
-			return std::nullopt;
+			return RenderOutcome::Skipped;
 		}
-		SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(command);
-		if (copy == nullptr) {
-			SDL_CancelGPUCommandBuffer(command);
-			SDL_ReleaseGPUTransferBuffer(state->Device, transfer);
-			return std::nullopt;
-		}
-		const SDL_GPUBufferRegion source{found->Buffer, row * 28u + 16u, sizeof(uint32_t)};
-		const SDL_GPUTransferBufferLocation destination{transfer, 0};
-		SDL_DownloadFromGPUBuffer(copy, &source, &destination);
-		SDL_EndGPUCopyPass(copy);
-		SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
-		if (fence == nullptr) {
-			SDL_ReleaseGPUTransferBuffer(state->Device, transfer);
-			return std::nullopt;
-		}
-		std::optional<uint32_t> result;
-		if (SDL_WaitForGPUFences(state->Device, true, &fence, 1)) {
-			if (const void *mapped = SDL_MapGPUTransferBuffer(state->Device, transfer, false)) {
-				uint32_t packed = 0;
-				std::memcpy(&packed, mapped, sizeof(packed));
-				result = packed >> 16;
-				SDL_UnmapGPUTransferBuffer(state->Device, transfer);
+
+		// Keeps the frame's records open for one batch, and this thread's counts
+		// pointed at them. A batch that leaves early ends as aborted.
+		class FrameRecording {
+		  public:
+			FrameRecording(PipelineRecorder &recorder, SDL_GPUDevice *device, std::span<const View> views)
+				: Recorder(recorder) {
+				Recorder.BeginFrame(device, views);
+				if (Recorder.Recording()) Counts.emplace(Recorder.Counts());
 			}
+			~FrameRecording() {
+				End({.Outcome = RenderOutcome::Aborted});
+			}
+			FrameRecording(const FrameRecording &) = delete;
+			FrameRecording &operator=(const FrameRecording &) = delete;
+
+			bool Open() const {
+				return Counts.has_value();
+			}
+
+			void End(const PipelineRecorder::FrameEnd &end) {
+				if (!Open()) return;
+				Recorder.EndFrame(end);
+				Counts.reset();
+			}
+
+		  private:
+			PipelineRecorder &Recorder;
+			std::optional<CountScope> Counts;
+		};
+
+		// What each weather world still holds, for the frame's level counters.
+		std::vector<PipelineRecorder::WorldLevels>
+		WeatherLevels(std::span<const WeatherGpuGeneration> generations) {
+			std::vector<PipelineRecorder::WorldLevels> worlds;
+			for (const auto &generation : generations) {
+				if (generation.Pages == nullptr) continue;
+				auto found = std::find_if(worlds.begin(), worlds.end(), [&](const auto &world) {
+					return world.World == generation.World;
+				});
+				if (found == worlds.end()) found = worlds.insert(worlds.end(), {.World = generation.World});
+				++found->WeatherGenerations;
+				const bool settled = !generation.Topology.WorkActive &&
+									 !generation.Topology.ClassificationActive &&
+									 generation.Topology.PreviousPageKeys.empty() &&
+									 generation.PreviousPageCount == 0 && generation.TransitionAlpha == 1.0f;
+				if (!settled) ++found->UnsettledWeatherGenerations;
+			}
+			return worlds;
 		}
-		SDL_ReleaseGPUFence(state->Device, fence);
-		SDL_ReleaseGPUTransferBuffer(state->Device, transfer);
-		return result;
 	}
 
 	bool Renderer::Impl::SubmitFrameBatchCommand(SDL_GPUCommandBuffer *command) {
-#if ENGINE_ASSERTS_ENABLED
-		BatchSubmissionAttemptsForTests.fetch_add(1, std::memory_order_relaxed);
-#endif
 		if (GpuQueues.Active() && BatchPresentationCommand && command != BatchPresentationCommand) {
 			GpuQueues.Refuse();
 			GpuQueues.Complete(false, false);
@@ -209,7 +97,7 @@ namespace engine::render {
 			DropStagedSceneFrames();
 			return false;
 		}
-		if (test_support::ConsumeFrameBatchSubmissionFailureForTests()) {
+		if (test_support::FrameBatchSubmitFailure.Consume()) {
 			FinishPortalImports(command, false);
 			DropStagedSceneFrames();
 			if (GpuQueues.Active())
@@ -247,11 +135,35 @@ namespace engine::render {
 		if (Render.State == nullptr) {
 			return {.Frame = frame, .Outcome = FrameBatchOutcome::SkippedBeforeAcquisition};
 		}
-		if (Render.State->Device == nullptr || views.empty() || Render.State->BatchActive) {
+		const auto skip = [&]() -> FrameBatchResult {
 			Render.State->VisibilityWorking.Invalidate();
 			Render.State->VisibilityCompleted = {};
 			return {.Frame = frame, .Outcome = FrameBatchOutcome::SkippedBeforeAcquisition};
-		}
+		};
+		if (Render.State->Device == nullptr || Render.State->BatchActive) return skip();
+		FrameRecording recording(Render.State->Recorder, Render.State->Device, views);
+		// Inside the record, so a frame reports this work. Streaming advances with
+		// every call, also one without views.
+		Render.State->RunSurfaceBakes(views);
+		if (Render.State->MeshDeform) Render.State->MeshDeform->Run(views);
+		for (const View &view : views)
+			Render.State->RequestTextureDetail(view);
+		Render.State->Textures.UpdateStreaming();
+		if (views.empty()) return skip();
+		const auto finish = [&](FrameBatchOutcome outcome) -> FrameBatchResult {
+			if (Render.State->Headless() && frame.Submitted) Render.State->ThrottleHeadlessFrames();
+			if (recording.Open()) {
+				const auto worlds = WeatherLevels(Render.State->WeatherGenerations);
+				recording.End({
+					.Outcome = OutcomeOf(outcome),
+					.FramesInFlight = static_cast<uint32_t>(Render.State->HeadlessFrames.size()),
+					.FrameLimit = Render.State->AllowedFramesInFlight,
+					.WeatherOwners = Render.State->WeatherPhysicalOwners.size(),
+					.Worlds = worlds,
+				});
+			}
+			return {.Frame = frame, .Outcome = outcome};
+		};
 		Render.State->BatchCaptureTimingRequested = std::any_of(
 			Render.State->GraphResources.Images.begin(),
 			Render.State->GraphResources.Images.end(),
@@ -319,11 +231,11 @@ namespace engine::render {
 			const SceneTarget *target = views[order[position]].Target;
 			if (target == nullptr || !target->IsValid()) {
 				ENGINE_ERROR("render batch view {} has no offscreen target", order[position]);
-				return {.Frame = frame, .Outcome = FrameBatchOutcome::SkippedBeforeAcquisition};
+				return finish(FrameBatchOutcome::SkippedBeforeAcquisition);
 			}
 		}
-		if (ForcedAcquisitionFailureForTests.exchange(false, std::memory_order_relaxed)) {
-			return {.Frame = frame, .Outcome = FrameBatchOutcome::SkippedBeforeAcquisition};
+		if (test_support::FrameBatchAcquisitionFailure.Consume()) {
+			return finish(FrameBatchOutcome::SkippedBeforeAcquisition);
 		}
 
 		const SceneTarget *finalTarget = views[order.back()].Target;
@@ -411,7 +323,7 @@ namespace engine::render {
 		bool presentationPrepared = false;
 		if (present) {
 			if (!Render.State->BeginFrame()) {
-				return {.Frame = frame, .Outcome = FrameBatchOutcome::SkippedBeforeAcquisition};
+				return finish(FrameBatchOutcome::SkippedBeforeAcquisition);
 			}
 			presentationPrepared = Render.State->PendingPresentationPrepared;
 			Render.State->TakeFrame(command, swapchain, width, height);
@@ -419,7 +331,7 @@ namespace engine::render {
 			command = SDL_AcquireGPUCommandBuffer(Render.State->Device);
 			if (command == nullptr) {
 				ENGINE_ERROR("SDL_AcquireGPUCommandBuffer (view batch): {}", SDL_GetError());
-				return {.Frame = frame, .Outcome = FrameBatchOutcome::SkippedBeforeAcquisition};
+				return finish(FrameBatchOutcome::SkippedBeforeAcquisition);
 			}
 		}
 		Render.State->BatchSubmit = {command, Renderer::Impl::BatchSubmitStatus::NotAttempted};
@@ -440,13 +352,13 @@ namespace engine::render {
 					Render.State->BatchSubmit = {};
 					Render.State->BatchSwapchain = nullptr;
 					Render.State->BatchPresentationCommand = nullptr;
-					return {.Frame = frame, .Outcome = FrameBatchOutcome::Aborted};
+					return finish(FrameBatchOutcome::Aborted);
 				}
 			} else if (started == GpuQueueBatch::PresentationBegin::Failed) {
 				Render.State->BatchSubmit = {};
 				Render.State->BatchSwapchain = nullptr;
 				Render.State->BatchPresentationCommand = nullptr;
-				return {.Frame = frame, .Outcome = FrameBatchOutcome::Aborted};
+				return finish(FrameBatchOutcome::Aborted);
 			} else if (Render.State->GpuQueues.Api()) {
 				Render.State->GpuQueues.ReportPresentationFallback("backend admission refused");
 			}
@@ -466,10 +378,7 @@ namespace engine::render {
 			Render.State->BatchSubmit = {};
 			Render.State->BatchSwapchain = nullptr;
 			Render.State->BatchPresentationCommand = nullptr;
-			return {
-				.Frame = frame,
-				.Outcome = submitted ? FrameBatchOutcome::Submitted : FrameBatchOutcome::Aborted,
-			};
+			return finish(submitted ? FrameBatchOutcome::Submitted : FrameBatchOutcome::Aborted);
 		}
 
 		const scene::WorldLighting previousLighting = Render.CurrentLighting();
@@ -496,7 +405,9 @@ namespace engine::render {
 		for (const View &view : views) {
 			const auto &environment =
 				view.OverrideLighting ? view.Lighting.EnvironmentState : previousLighting.EnvironmentState;
-			if (!environment.HasWeatherCompute || !environment.Weather.Enabled) continue;
+			if ((!environment.HasWeatherCompute || !environment.Weather.Enabled) &&
+				!DomeCloudCastsShadow(environment))
+				continue;
 			const uint32_t viewHeight =
 				view.Target && view.Target->IsValid() ? view.Target->Height : std::max(height, 1u);
 			const float projection =
@@ -519,7 +430,7 @@ namespace engine::render {
 		auto &restorations = scratch.Restorations;
 		size_t position = 0;
 		for (size_t groupIndex = 0; groupIndex < groups.size() && !Render.State->BatchFailed; groupIndex++) {
-			if (FailBeforeGroupForTests(groupIndex)) {
+			if (test_support::FrameBatchGroupFailure.ArmedWith(static_cast<int64_t>(groupIndex))) {
 				// This is deliberately after acquisition and before a group transition,
 				// where every batch-owned cleanup obligation is live.
 				Render.State->BatchFailed = true;
@@ -578,7 +489,6 @@ namespace engine::render {
 					view.RibbonVertices,
 					view.RibbonRuns,
 					view.Lights,
-					view.Foreign,
 					Render.State->BatchFinal && present,
 					view.Pipeline,
 					view.World
@@ -721,8 +631,10 @@ namespace engine::render {
 			Render.State->BatchSubmit = {};
 		}
 		Render.State->GpuQueues.EndScope();
-		// Completion callbacks may start another batch after BatchActive is cleared.
+		// Completion callbacks may start another batch after BatchActive is cleared,
+		// so this batch's scratch and records are finished with first.
 		clearScratch.Clear();
+		const FrameBatchResult result = finish(outcome);
 		{
 			ENGINE_PROFILE_CAT("FrameBatch::complete hooks", core::ProfileCategory::Render);
 			if (gameInterfaceHook != nullptr) {
@@ -732,6 +644,6 @@ namespace engine::render {
 				hostOverlayHook->CompleteFrame(frame.Submitted);
 			}
 		}
-		return {.Frame = frame, .Outcome = outcome};
+		return result;
 	}
 }

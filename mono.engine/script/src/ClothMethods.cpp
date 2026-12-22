@@ -339,6 +339,52 @@ namespace engine::script {
 			call.Raise("Mend needs a ClothLattice, SoftBody or MeshSoftBody");
 	}
 
+	void ClothGetPieces(ScriptCall &call) {
+		if (call.World().Get<scene::ClothGroup>(call.Subject()) == nullptr)
+			call.Raise("GetPieces needs a ClothGroup");
+		ScriptValue out(ValueTag::Array);
+		for (const deform::ClothPiece &piece : deform::PiecesOf(call.World(), call.Subject())) {
+			ScriptValue entry(ValueTag::Map);
+			ScriptValue held(piece.Held ? ValueTag::True : ValueTag::False);
+			held.Boolean = piece.Held;
+			entry.Entries.emplace_back("Id", Number(piece.Id));
+			entry.Entries.emplace_back("Held", std::move(held));
+			entry.Entries.emplace_back("Particles", Number(double(piece.Particles)));
+			entry.Entries.emplace_back("Stretch", Number(piece.Stretch));
+			out.Items.push_back(std::move(entry));
+		}
+		call.ReturnValue(out);
+	}
+
+	void ClothGetParticlePieces(ScriptCall &call) {
+		RequireLattice(call, "GetParticlePieces");
+		ScriptValue out(ValueTag::Array);
+		if (const auto particles = deform::ParticlesOf(call.World(), call.Subject()))
+			for (const uint32_t piece : particles->Pieces)
+				out.Items.push_back(Number(piece == deform::NO_PIECE ? -1.0 : double(piece)));
+		call.ReturnValue(out);
+	}
+
+	void ClothDropPiece(ScriptCall &call) {
+		if (call.World().Get<scene::ClothGroup>(call.Subject()) == nullptr)
+			call.Raise("DropPiece needs a ClothGroup");
+		const double id = call.AsNumber(0);
+		// Not a whole number a particle could be named by: no piece's id.
+		if (!(id >= 0.0) || id >= double(deform::NO_PIECE) || std::floor(id) != id) {
+			call.ReturnBoolean(false);
+			return;
+		}
+		call.ReturnBoolean(deform::DropPiece(call.World(), call.Subject(), uint32_t(id)));
+	}
+
+	void ClothGetStretch(ScriptCall &call) {
+		RequireLattice(call, "GetStretch");
+		ScriptValue out(ValueTag::Array);
+		for (const float share : deform::StretchOf(call.World(), call.Subject()))
+			out.Items.push_back(Number(share));
+		call.ReturnValue(out);
+	}
+
 	void DeformReset(ScriptCall &call) {
 		ecs::Store &world = call.World();
 		if (world.Get<scene::ClothLattice>(call.Subject()) || world.Get<scene::ClothGroup>(call.Subject()))

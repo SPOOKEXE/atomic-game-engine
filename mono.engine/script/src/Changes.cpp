@@ -2,6 +2,7 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/script/Changes.hpp>
+#include <engine/script/DataModel.hpp>
 
 #include <algorithm>
 
@@ -11,6 +12,7 @@ namespace engine::script {
 		using ecs::ComponentId;
 		using ecs::Entity;
 		using ecs::PropertyDescriptor;
+		using ecs::PropertyType;
 		using ecs::Store;
 	}
 
@@ -58,8 +60,35 @@ namespace engine::script {
 		return (instance.Id << 32) ^ (instance.Id >> 32) ^ static_cast<uint64_t>(property.Id());
 	}
 
-	void ChangeQueue::Watch(Store &store, Entity instance) {
+	std::array<std::byte, ChangeQueue::WatchedValue::BYTES>
+	ChangeQueue::WatchedValue::Read(const Store &store) const {
+		alignas(std::max_align_t) std::array<std::byte, BYTES> value{};
+		if (!store.Alive(Instance) || !Get(store, Instance, value.data())) value = {};
+		return value;
+	}
+
+	void ChangeQueue::Watch(Store &store, Entity instance, core::Name listened) {
 		Watched.insert(instance.Id);
+
+		if (listened.IsValid()) {
+			for (const PropertyDescriptor &property : store.PropertiesOf(instance)) {
+				if (property.Name != listened) continue;
+				// A string or a list owns memory, so its bytes say nothing.
+				const bool plain = property.Type != PropertyType::String &&
+								   property.Type != PropertyType::Opaque &&
+								   property.Type != PropertyType::NumberSequence &&
+								   property.Type != PropertyType::ColorSequence;
+				if (!property.Writable && property.Get != nullptr && plain &&
+					property.Size <= WatchedValue::BYTES) {
+					const auto reading = property.Settled != nullptr ? property.Settled : property.Get;
+					if (Compared(instance, listened)) break;
+					WatchedValue value{instance, property.Name, reading, {}};
+					value.Last = value.Read(store);
+					Values[instance.Id].push_back(value);
+				}
+				break;
+			}
+		}
 
 		for (const PropertyDescriptor &property : store.PropertiesOf(instance)) {
 			if (property.Reads == nullptr) {
@@ -91,24 +120,45 @@ namespace engine::script {
 	}
 
 	void ChangeQueue::WatchAttribute(const Store &store, Entity instance, Entity source, core::Name name) {
-		Attributes.try_emplace(
-			KeyOf(instance, name),
-			WatchedAttribute{instance, source, name, ecs::AttributeRevision(store, source, name)}
-		);
+		std::vector<WatchedAttribute> &held = Attributes[instance.Id];
+		if (std::ranges::find(held, name, &WatchedAttribute::Name) != held.end()) return;
+		held.push_back({instance, source, name, ScriptAttributeRevision(store, source, name)});
 	}
 
-	void ChangeQueue::PollAttributes(const Store &store) {
-		for (auto &[key, watched] : Attributes) {
-			const uint64_t revision = ecs::AttributeRevision(store, watched.Source, watched.Name);
-			if (revision == watched.Revision) continue;
-			watched.Revision = revision;
-			Record(watched.Instance, watched.Name);
+	bool ChangeQueue::Compared(Entity instance, core::Name property) const {
+		const auto held = Values.find(instance.Id);
+		return held != Values.end() &&
+			   std::ranges::find(held->second, property, &WatchedValue::Property) != held->second.end();
+	}
+
+	void ChangeQueue::Poll(const Store &store) {
+		for (auto &[instance, held] : Values) {
+			for (WatchedValue &watched : held) {
+				const auto now = watched.Read(store);
+				if (now == watched.Last) continue;
+				watched.Last = now;
+				Record(watched.Instance, watched.Property);
+			}
+		}
+		const auto *table = store.Resource<ecs::AttributeTable>();
+		const uint64_t written =
+			(table == nullptr ? 0 : table->NextRevision) + DataModelAttributesRevision(store);
+		if (written == AttributesPolled && table != nullptr) return;
+		AttributesPolled = written;
+		for (auto &[instance, held] : Attributes) {
+			for (WatchedAttribute &watched : held) {
+				const uint64_t revision = ScriptAttributeRevision(store, watched.Source, watched.Name);
+				if (revision == watched.Revision) continue;
+				watched.Revision = revision;
+				Record(watched.Instance, watched.Name);
+			}
 		}
 	}
 
 	void ChangeQueue::Unwatch(Entity instance) {
 		Watched.erase(instance.Id);
-		std::erase_if(Attributes, [&](const auto &entry) { return entry.second.Instance == instance; });
+		Attributes.erase(instance.Id);
+		Values.erase(instance.Id);
 
 		// Anything already queued for it is dropped too. A script that
 		// disconnected its last listener and then received the call it had just
@@ -133,7 +183,8 @@ namespace engine::script {
 			// both read the whole `Transform`, so a pure rotation reports
 			// `Position` as well. A spurious call a script can ignore beats a
 			// missed one it can never recover from.
-			if (Queued.Insert(KeyOf(instance, property.Name))) {
+			// One compared by value is reported by `Poll`, and only when it moved.
+			if (!Compared(instance, property.Name) && Queued.Insert(KeyOf(instance, property.Name))) {
 				Pending.push_back(Change{instance, property.Name});
 			}
 		}
@@ -178,6 +229,8 @@ namespace engine::script {
 		Subscriptions.clear();
 		Subscribed.clear();
 		Watched.clear();
+		Values.clear();
+		Attributes.clear();
 		Queued.Clear();
 		Pending.clear();
 	}

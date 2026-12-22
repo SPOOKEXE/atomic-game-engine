@@ -16,10 +16,7 @@ layout(location = 4) in vec4 inWeights;
 #include "editable-attributes.glsl"
 #include "deformed-mesh.glsl"
 
-layout(set = 1, binding = 0) uniform Light {
-	mat4 ViewProjection;
-}
-light;
+#include "shadow-caster.glsl"
 
 // Where this vertex is in the world.
 layout(location = 0) out vec3 outWorldPosition;
@@ -48,10 +45,10 @@ void main() {
 	// The colour pass's displacement, so the shadow follows the surface.
 	if (!deformed) LoadEditableAttributes(uint(gl_VertexIndex), channels);
 	vec3 normal = InstanceWorldNormal(rotation, InstanceScale(instance), meshNormal);
-	EngineAuthoredVertex(world.xyz, normal, outTexCoord, channels, InstancePosition(instance));
+	EngineAuthoredVertex(world.xyz, normal, outTexCoord, channels, InstancePosition(instance), rotation);
 #endif
 	outWorldPosition = world.xyz;
 	outAppearance = InstanceAppearance(instance);
 	outInstanceAlpha = InstanceColour(instance).a;
-	gl_Position = light.ViewProjection * world;
+	gl_Position = CasterPosition(world.xyz, InstancePosition(instance));
 }

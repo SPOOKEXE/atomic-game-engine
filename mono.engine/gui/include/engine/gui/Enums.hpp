@@ -122,6 +122,28 @@ namespace engine::gui {
 		AtEnd = 1,
 	};
 
+	// The base direction of a text paragraph.
+	//
+	// `Automatic` takes it from the first strong character, by the Unicode
+	// bidirectional algorithm. Described as Roblox's `Auto`.
+	//
+	// @since v0.27
+	enum class TextDirection : uint8_t {
+		Automatic = 0,
+		LeftToRight = 1,
+		RightToLeft = 2,
+	};
+
+	// What the local viewer's pointer is doing to an element.
+	//
+	// @since v0.27
+	enum class GuiState : uint8_t {
+		Idle = 0,
+		Hover = 1,
+		Press = 2,
+		NonInteractable = 3,
+	};
+
 	// The value representation an authored localized label argument carries.
 	//
 	// This is deliberately distinct from a property type. A localized message
@@ -395,15 +417,12 @@ namespace engine::gui {
 		Border = 1,
 	};
 
-	// How a `UIStroke` turns the corner of the element it outlines.
+	// How a `UIStroke` turns the square corners of the element it outlines.
 	//
-	// **All three are the same ring with its corner points moved**, which is
-	// what `InterfaceMesh::PushRoundedOutline` does with this: `Round` walks the
-	// arc, `Bevel` cuts straight across it and `Miter` runs out to the corner
-	// the arc was hiding. So a join costs no vertices and no second code path.
-	//
-	// A `UICorner` radius of zero is already a sharp corner, and all three
-	// members draw the same thing there.
+	// The inner edge follows the element. `Round` gives the outer edge an arc as
+	// wide as the stroke, `Bevel` cuts straight across that arc and `Miter`
+	// leaves the corner sharp. An element a `UICorner` rounds has no corner to
+	// turn, so its stroke follows the arc whichever is set.
 	//
 	// @since v0.17
 	enum class LineJoin : uint8_t {
@@ -507,6 +526,94 @@ namespace engine::gui {
 		Custom = 4,
 	};
 
+	// Which edges an element holds back by itself.
+	//
+	// @since v0.27
+	enum class PaddingMode : uint8_t {
+		// No padding of its own; a `UIPadding` child counts.
+		None = 0,
+		// One amount on all four edges.
+		All = 1,
+		// Each edge has its own amount.
+		Sides = 2,
+	};
+
+	// How an element places its own children without a layout child.
+	//
+	// @since v0.27
+	enum class ArrangeMode : uint8_t {
+		// Children place themselves, or a layout child places them.
+		None = 0,
+		// One below the other.
+		Vertical = 1,
+		// One beside the other.
+		Horizontal = 2,
+		// Cells of one size, wrapped into rows or columns.
+		Grid = 3,
+	};
+
+	// How an element keeps its width to height ratio.
+	//
+	// @since v0.27
+	enum class AspectMode : uint8_t {
+		// No ratio of its own; a `UIAspectRatioConstraint` child counts.
+		None = 0,
+		// The largest box of that ratio inside the authored size.
+		Fit = 1,
+		// The parent's size on the dominant axis decides the other.
+		FillParent = 2,
+	};
+
+	// Which ends of an element's size are limited.
+	//
+	// @since v0.27
+	enum class SizeLimitMode : uint8_t {
+		// No limit of its own; a `UISizeConstraint` child counts.
+		None = 0,
+		// Never smaller than the least size.
+		Minimum = 1,
+		// Never larger than the largest size.
+		Maximum = 2,
+		// Both.
+		Range = 3,
+	};
+
+	// How an element's corners are drawn.
+	//
+	// @since v0.27
+	enum class CornerMode : uint8_t {
+		// Square, or what a `UICorner` child says.
+		None = 0,
+		// An authored radius.
+		Rounded = 1,
+		// Half the shorter side.
+		Pill = 2,
+	};
+
+	// What an element's own outline goes around.
+	//
+	// @since v0.27
+	enum class OutlineMode : uint8_t {
+		// No outline of its own; `UIStroke` children still draw.
+		None = 0,
+		// The element's box.
+		Border = 1,
+		// The glyphs, or the box of an element with no text.
+		Text = 2,
+	};
+
+	// What a label does with text longer than its box.
+	//
+	// @since v0.27
+	enum class TextFitMode : uint8_t {
+		// One line at the authored size.
+		Overflow = 0,
+		// Further lines at the authored size.
+		Wrap = 1,
+		// Further lines, and a smaller size until it fits.
+		Scale = 2,
+	};
+
 	// Whether a layer collector's `ZIndex` values are compared across the whole
 	// collector or only among siblings.
 	//
@@ -519,6 +626,36 @@ namespace engine::gui {
 	enum class ZIndexBehavior : uint8_t {
 		Global = 0,
 		Sibling = 1,
+	};
+
+	// Which part of the screen a `ScreenGui` covers, Roblox's `Enum.ScreenInsets`.
+	//
+	// The engine draws no bar of its own, so `DeviceSafeInsets` and
+	// `CoreUISafeInsets` differ only where a host reserves one
+	// (`DisplayProfile::TopInset`) or an overlay such as a keyboard covers an edge.
+	//
+	// @since v0.27
+	enum class ScreenInsets : uint8_t {
+		// The whole screen, under cutouts and rounded corners.
+		None = 0,
+		// Clear of the device's own cutouts.
+		DeviceSafeInsets = 1,
+		// Clear of those and of everything the host covers. The default.
+		CoreUISafeInsets = 2,
+		// The strip along the safe area's top where a top bar sits.
+		TopbarSafeInsets = 3,
+	};
+
+	// Whether a `ScreenGui` hides the strips beside a screen's cutouts, Roblox's
+	// `Enum.SafeAreaCompatibility`.
+	//
+	// @since v0.27
+	enum class SafeAreaCompatibility : uint8_t {
+		// Every element draws where it is laid out.
+		None = 0,
+		// An element covering the device's safe area draws its background, image or
+		// video over the whole screen. Its size and its children stay where they are.
+		FullscreenExtension = 1,
 	};
 
 	// How a collector's authored reference canvas reaches its presentation area.
@@ -605,6 +742,8 @@ namespace engine::gui {
 	const char *Describe(TextXAlignment value);
 	const char *Describe(TextYAlignment value);
 	const char *Describe(TextTruncate value);
+	const char *Describe(TextDirection value);
+	const char *Describe(GuiState value);
 	const char *Describe(LocalizedArgumentType value);
 	const char *Describe(FontFace value);
 	const char *Describe(FillDirection value);
@@ -644,7 +783,16 @@ namespace engine::gui {
 	const char *Describe(FlexAlignment value);
 	const char *Describe(ItemLineAlignment value);
 	const char *Describe(FlexMode value);
+	const char *Describe(PaddingMode value);
+	const char *Describe(ArrangeMode value);
+	const char *Describe(AspectMode value);
+	const char *Describe(SizeLimitMode value);
+	const char *Describe(CornerMode value);
+	const char *Describe(OutlineMode value);
+	const char *Describe(TextFitMode value);
 	const char *Describe(ZIndexBehavior value);
+	const char *Describe(ScreenInsets value);
+	const char *Describe(SafeAreaCompatibility value);
 	const char *Describe(CollectorScaleMode value);
 	const char *Describe(SurfaceSizingMode value);
 	const char *Describe(ViewportUpdateMode value);

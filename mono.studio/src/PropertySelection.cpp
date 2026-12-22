@@ -69,6 +69,13 @@ namespace studio {
 			if (!shared) {
 				continue;
 			}
+			// A setting of a mode nothing selected is in would only take up a row.
+			if (descriptor.Applies != nullptr &&
+				std::none_of(liveInstances.begin(), liveInstances.end(), [&](Entity instance) {
+					return descriptor.Applies(store, instance);
+				})) {
+				continue;
+			}
 
 			auto group = std::find_if(groups.begin(), groups.end(), [owner](const auto &candidate) {
 				return candidate.Owner == owner;

@@ -1,7 +1,7 @@
 # imagecodec
 
 grug put shared image decoding at L8, shared tier. only core below it.
-Crypto++ stays private for PNG CRC and DEFLATE. no scene, assets, filesystem,
+Crypto++ stays private for PNG CRC, miniz for DEFLATE. no scene, assets, filesystem,
 GPU or VM here. bake and script adapters choose storage and colour space.
 User approved PNG/JPEG decoding for runtime image buffers; bake keeps wrappers
 but parser lives in one place.
@@ -25,7 +25,11 @@ base64 payload never becomes an interned asset name.
   standard alphabet and padding, commit complete text only.
 - PNG: validate chunks and CRC, bound header before compressed copy; inflate to
   exact bounded row count, unfilter, expand channels and full-precision
-  transparency keys, require IEND, commit complete RGBA8.
+  transparency keys, require IEND, commit complete RGBA8. each row filter has
+  its own loop, and 8-bit grey, RGB and RGBA without a colour key skip the
+  general per-pixel path.
+- EncodePng: score five filters per row, keep the cheapest, deflate at a level
+  the caller may choose. default 3 is for speed, pixels are exact at any level.
 - JPEG: validate frame before plane allocation, bound table and coefficient
   arithmetic, decode complete scan with exact restart markers (never scan
   ahead), require EOI, upsample and convert, commit complete RGBA8.
@@ -37,7 +41,8 @@ base64 payload never becomes an interned asset name.
 parser pixel and refusal tests move with parser. bake keeps adapter parity.
 new tests cover canonical base64, transactional failures, exact extent limits,
 raw byte order and hostile/truncated streams. benchmark measures base64 plus
-PNG/JPEG at 1920x1080, reports to terminal through `just imagecodec-bench`.
+PNG/JPEG at 1920x1080, plus PNG encode and decode of a shaded
+picture, reports to terminal through `just imagecodec-bench`.
 
 format checks follow [PNG specification](https://www.w3.org/TR/png-3/) and
 [canonical base64](https://www.rfc-editor.org/rfc/rfc4648.html). decode still

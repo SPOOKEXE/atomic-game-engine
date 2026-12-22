@@ -128,52 +128,27 @@ namespace engine::render {
 		for (const char *kind : {"tessellate", "global-illumination", "raytrace", "pathtrace"}) {
 			frameNodes.Set(core::Name(kind), dispatchHandler);
 		}
+		frameNodes.Set(core::Name("reference-trace"), &ViewRecording::RecordReferenceTrace);
 	}
 
 	bool ViewRecording::RecordAuthoredRaster(const graph::RunContext &context) {
-		ViewRecording &recording = *this;
-		Impl *const State = recording.State;
-		FrameResult &result = recording.Result;
-		const Impl::InstalledPipeline *const selectedPipeline = recording.Pipeline;
-		SDL_GPUCommandBuffer *const command = recording.Command;
-		const scene::Camera &drawCamera = recording.DrawCamera;
-		const scene::CameraMatrices &matrices = recording.Matrices;
-		const auto enterNamedPass = [&recording](
-										core::Name name, SDL_GPUCommandBuffer *recordedCommand = nullptr
-									) { recording.EnterNamedPass(name, recordedCommand); };
-		const auto graphTexture =
-			[&recording](graph::ResourceId resource, const graph::RunContext &runContext, bool make) {
-				return recording.GraphTexture(resource, runContext, make);
-			};
-		const auto textureBindings = [&recording](const graph::RunContext &runContext) {
-			return recording.TextureBindings(runContext);
-		};
 
-		const graph::Node *node = selectedPipeline->Graph.Find(context.Node);
+		const graph::Node *node = Prepared.Pipeline->Graph.Find(context.Node);
 		if (node == nullptr) {
 			return false;
 		}
-		enterNamedPass(context.Name);
+		EnterNamedPass(context.Name);
 		const std::string *attachment = node->Parameter(core::Name("attachment"));
 		const bool attachmentNode = attachment != nullptr && *attachment == "visual";
 		const uint32_t supported = SupportedRenderFeatures(State->Caps);
-		const bool demanded = !attachmentNode ||
-							  AttachmentDemanded(
-								  recording.Instances,
-								  node->Name,
-								  scene::RenderEffectStage::PostProcess,
-								  recording.CurrentLighting,
-								  recording.DrawCamera,
-								  supported
-							  ) ||
-							  AttachmentDemanded(
-								  recording.Foreign,
-								  node->Name,
-								  scene::RenderEffectStage::PostProcess,
-								  recording.CurrentLighting,
-								  recording.DrawCamera,
-								  supported
-							  );
+		const bool demanded = !attachmentNode || AttachmentDemanded(
+													 Prepared.Instances,
+													 node->Name,
+													 scene::RenderEffectStage::PostProcess,
+													 Prepared.CurrentLighting,
+													 Prepared.DrawCamera,
+													 supported
+												 );
 		if (!demanded) {
 			if (context.Reads.size() != 1 || context.Writes.size() != 1) {
 				ENGINE_WARN(
@@ -181,8 +156,8 @@ namespace engine::render {
 				);
 				return false;
 			}
-			const Impl::NamedTexture source = graphTexture(context.Reads.front(), context, false);
-			const Impl::NamedTexture target = graphTexture(context.Writes.front(), context, true);
+			const Impl::NamedTexture source = GraphTexture(context.Reads.front(), context, false);
+			const Impl::NamedTexture target = GraphTexture(context.Writes.front(), context, true);
 			if (!source.IsValid() || !target.IsValid()) {
 				return false;
 			}
@@ -196,15 +171,15 @@ namespace engine::render {
 			blit.load_op = SDL_GPU_LOADOP_DONT_CARE;
 			blit.filter = SDL_GPU_FILTER_LINEAR;
 			blit.cycle = true;
-			SDL_BlitGPUTexture(command, &blit);
+			SDL_BlitGPUTexture(Live.Command, &blit);
 			return true;
 		}
 		std::vector<Impl::NamedTexture> targets;
 		std::vector<SDL_GPUTextureFormat> formats;
 		for (const graph::ResourceId resource : context.Writes) {
-			const graph::ResourceDesc *desc = selectedPipeline->Graph.FindResourceDesc(resource);
+			const graph::ResourceDesc *desc = Prepared.Pipeline->Graph.FindResourceDesc(resource);
 			if (desc != nullptr && desc->Kind == graph::ResourceKind::Colour) {
-				Impl::NamedTexture target = graphTexture(resource, context, true);
+				Impl::NamedTexture target = GraphTexture(resource, context, true);
 				if (target.IsValid()) {
 					targets.push_back(target);
 					formats.push_back(target.Format);
@@ -221,9 +196,9 @@ namespace engine::render {
 				return true;
 			}
 		}
-		const std::vector<SDL_GPUTextureSamplerBinding> bindings = textureBindings(context);
+		const std::vector<SDL_GPUTextureSamplerBinding> bindings = TextureBindings(context);
 		SDL_GPUGraphicsPipeline *raster =
-			State->GraphRasterFor(*selectedPipeline, *node, formats, bindings.size());
+			State->GraphRasterFor(*Prepared.Pipeline, *node, formats, bindings.size());
 		if (raster == nullptr) {
 			return true;
 		}
@@ -231,13 +206,13 @@ namespace engine::render {
 		const GraphPassUniforms passUniforms = AuthoredPassUniforms(
 			State->Caps,
 			State->AnimationSeconds,
-			matrices,
-			recording.Request.VisibilityCameraFrame,
-			drawCamera,
-			recording.CurrentLighting,
+			Prepared.Matrices,
+			Input.VisibilityCameraFrame,
+			Prepared.DrawCamera,
+			Prepared.CurrentLighting,
 			targets.front().Width,
 			targets.front().Height,
-			recording.InstanceCount,
+			Prepared.InstanceCount,
 			*node
 		);
 
@@ -256,47 +231,24 @@ namespace engine::render {
 			colour.store_op = SDL_GPU_STOREOP_STORE;
 			colour.cycle = true;
 		}
-		SDL_GPURenderPass *pass =
-			SDL_BeginGPURenderPass(command, colours.data(), static_cast<uint32_t>(colours.size()), nullptr);
+		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(
+			Live.Command, colours.data(), static_cast<uint32_t>(colours.size()), nullptr
+		);
 		SDL_BindGPUGraphicsPipeline(pass, raster);
 		if (!bindings.empty()) {
 			SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), static_cast<uint32_t>(bindings.size()));
 		}
-		SDL_PushGPUFragmentUniformData(command, 0, &passUniforms, sizeof(passUniforms));
+		SDL_PushGPUFragmentUniformData(Live.Command, 0, &passUniforms, sizeof(passUniforms));
 		SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
 		SDL_EndGPURenderPass(pass);
-		result.DrawCalls++;
+		Result.DrawCalls++;
 		return true;
 	}
 
 	bool ViewRecording::RecordAuthoredDispatch(const graph::RunContext &context) {
-		ViewRecording &recording = *this;
-		Impl *const State = recording.State;
-		FrameResult &result = recording.Result;
-		const Impl::InstalledPipeline *const selectedPipeline = recording.Pipeline;
-		SDL_GPUCommandBuffer *const command = recording.Command;
-		uint32_t &timingSlot = recording.TimingSlot;
-		bool &mainGpuWorkRecorded = recording.MainGpuWorkRecorded;
-		bool &dedicatedComputeSubmitted = recording.DedicatedComputeSubmitted;
-		const auto scheduledFor = [&recording](graph::NodeId id) { return recording.ScheduledFor(id); };
-		const auto closePass = [&recording] { recording.ClosePass(); };
-		const auto enterNamedPass = [&recording](
-										core::Name name, SDL_GPUCommandBuffer *recordedCommand = nullptr
-									) { recording.EnterNamedPass(name, recordedCommand); };
-		const auto graphTexture = [&recording](
-									  graph::ResourceId resource,
-									  const graph::RunContext &runContext,
-									  bool make,
-									  SDL_GPUCommandBuffer *readCommand
-								  ) {
-			return recording.GraphTexture(resource, runContext, make, readCommand);
-		};
-		const auto textureBindings =
-			[&recording](const graph::RunContext &runContext, SDL_GPUCommandBuffer *readCommand) {
-				return recording.TextureBindings(runContext, readCommand);
-			};
+		SDL_GPUCommandBuffer *const command = Live.Command;
 
-		const graph::Node *node = selectedPipeline->Graph.Find(context.Node);
+		const graph::Node *node = Prepared.Pipeline->Graph.Find(context.Node);
 		if (node == nullptr) {
 			return false;
 		}
@@ -304,23 +256,14 @@ namespace engine::render {
 		const std::string *attachment = node->Parameter(core::Name("attachment"));
 		const bool attachmentNode = attachment != nullptr && *attachment == "visual";
 		const uint32_t supported = SupportedRenderFeatures(State->Caps);
-		const bool demanded = !attachmentNode ||
-							  AttachmentDemanded(
-								  recording.Instances,
-								  node->Name,
-								  scene::RenderEffectStage::Compute,
-								  recording.CurrentLighting,
-								  recording.DrawCamera,
-								  supported
-							  ) ||
-							  AttachmentDemanded(
-								  recording.Foreign,
-								  node->Name,
-								  scene::RenderEffectStage::Compute,
-								  recording.CurrentLighting,
-								  recording.DrawCamera,
-								  supported
-							  );
+		const bool demanded = !attachmentNode || AttachmentDemanded(
+													 Prepared.Instances,
+													 node->Name,
+													 scene::RenderEffectStage::Compute,
+													 Prepared.CurrentLighting,
+													 Prepared.DrawCamera,
+													 supported
+												 );
 		if (!demanded) {
 			if (context.Reads.size() != 1 || context.Writes.size() != 1) {
 				ENGINE_WARN(
@@ -339,11 +282,11 @@ namespace engine::render {
 		std::vector<SDL_GPUStorageTextureReadWriteBinding> writes;
 		Impl::NamedTexture firstTarget;
 		for (const graph::ResourceId resource : context.Writes) {
-			const graph::ResourceDesc *desc = selectedPipeline->Graph.FindResourceDesc(resource);
+			const graph::ResourceDesc *desc = Prepared.Pipeline->Graph.FindResourceDesc(resource);
 			if (desc == nullptr || desc->Kind != graph::ResourceKind::Storage) {
 				continue;
 			}
-			Impl::NamedTexture target = recording.GraphTexture(resource, context, true);
+			Impl::NamedTexture target = GraphTexture(resource, context, true);
 			if (!target.IsValid()) {
 				continue;
 			}
@@ -377,7 +320,7 @@ namespace engine::render {
 			ENGINE_WARN("'{}' asks for resident instances before any are available", context.Name.Text());
 			return true;
 		}
-		const graph::ScheduledNode *scheduled = scheduledFor(context.Node);
+		const graph::ScheduledNode *scheduled = ScheduledFor(context.Node);
 
 		// The traffic plan decides which command buffer this dispatch
 		// belongs to. A compute buffer ahead of the plan's first graphics
@@ -394,7 +337,7 @@ namespace engine::render {
 		// still carries the boundary, so a backend with an independent
 		// compute queue can lift it without re-planning.
 		const auto planLeadsGraphics = [&](graph::NodeId node) {
-			for (const graph::PlannedCommandBuffer &buffer : selectedPipeline->Buffers) {
+			for (const graph::PlannedCommandBuffer &buffer : Prepared.Pipeline->Buffers) {
 				if (buffer.Class == graph::CommandBufferClass::Graphics) {
 					return false;
 				}
@@ -407,7 +350,7 @@ namespace engine::render {
 		};
 		const bool separateCommand = !State->GpuQueues.Active() && scheduled != nullptr &&
 									 scheduled->AsyncEligible && planLeadsGraphics(context.Node) &&
-									 !mainGpuWorkRecorded && !dedicatedComputeSubmitted &&
+									 !Live.MainGpuWorkRecorded && !Live.DedicatedComputeSubmitted &&
 									 (!State->BatchActive || State->BatchFirst);
 		SDL_GPUCommandBuffer *dispatchCommand = command;
 		if (separateCommand) {
@@ -420,21 +363,20 @@ namespace engine::render {
 			// `Begin` put the query reset in the main command buffer, which is
 			// submitted after this prefix. Use another slot whose reset and marks
 			// travel together on the command buffer that reaches the queue first.
-			const uint32_t laterReset = timingSlot;
+			const uint32_t laterReset = Live.TimingSlot;
 			State->Timestamps.Abandon(laterReset);
 			if (laterReset < VulkanTimestamps::SLOTS) {
 				State->PendingMarks[laterReset].clear();
 				State->AbandonCaptureTimings(laterReset);
-				State->TimingSequence[laterReset] = 0;
 			}
-			timingSlot = State->Timestamps.Begin(dispatchCommand, laterReset);
+			Live.TimingSlot = State->Timestamps.Begin(dispatchCommand, laterReset);
 			if (State->BatchActive) {
-				State->BatchTimingSlot = timingSlot;
+				State->BatchTimingSlot = Live.TimingSlot;
 			}
 		}
-		const std::vector<SDL_GPUTextureSamplerBinding> bindings = textureBindings(context, dispatchCommand);
+		const std::vector<SDL_GPUTextureSamplerBinding> bindings = TextureBindings(context, dispatchCommand);
 		SDL_GPUComputePipeline *compute = State->GraphComputeFor(
-			*selectedPipeline,
+			*Prepared.Pipeline,
 			*node,
 			bindings.size(),
 			writes.size(),
@@ -446,27 +388,27 @@ namespace engine::render {
 		);
 		if (compute == nullptr) {
 			if (separateCommand) {
-				State->Timestamps.Abandon(timingSlot);
+				State->Timestamps.Abandon(Live.TimingSlot);
 				SDL_CancelGPUCommandBuffer(dispatchCommand);
 			}
 			return true;
 		}
-		enterNamedPass(context.Name, dispatchCommand);
+		EnterNamedPass(context.Name, dispatchCommand);
 		SDL_GPUComputePass *pass = SDL_BeginGPUComputePass(
 			dispatchCommand, writes.data(), static_cast<uint32_t>(writes.size()), nullptr, 0
 		);
 		if (pass == nullptr) {
 			ENGINE_ERROR("'{}': SDL_BeginGPUComputePass: {}", context.Name.Text(), SDL_GetError());
-			closePass();
+			ClosePass();
 			if (separateCommand) {
-				State->Timestamps.Abandon(timingSlot);
-				if (timingSlot < VulkanTimestamps::SLOTS) {
-					State->PendingMarks[timingSlot].clear();
-					State->AbandonCaptureTimings(timingSlot);
+				State->Timestamps.Abandon(Live.TimingSlot);
+				if (Live.TimingSlot < VulkanTimestamps::SLOTS) {
+					State->PendingMarks[Live.TimingSlot].clear();
+					State->AbandonCaptureTimings(Live.TimingSlot);
 				}
-				timingSlot = VulkanTimestamps::NO_SLOT;
+				Live.TimingSlot = VulkanTimestamps::NO_SLOT;
 				if (State->BatchActive) {
-					State->BatchTimingSlot = timingSlot;
+					State->BatchTimingSlot = Live.TimingSlot;
 				}
 				SDL_CancelGPUCommandBuffer(dispatchCommand);
 			}
@@ -484,13 +426,13 @@ namespace engine::render {
 			const GraphPassUniforms passUniforms = AuthoredPassUniforms(
 				State->Caps,
 				State->AnimationSeconds,
-				recording.Matrices,
-				recording.Request.VisibilityCameraFrame,
-				recording.DrawCamera,
-				recording.CurrentLighting,
+				Prepared.Matrices,
+				Input.VisibilityCameraFrame,
+				Prepared.DrawCamera,
+				Prepared.CurrentLighting,
 				firstTarget.Width,
 				firstTarget.Height,
-				recording.InstanceCount,
+				Prepared.InstanceCount,
 				*node
 			);
 			SDL_PushGPUComputeUniformData(dispatchCommand, 0, &passUniforms, sizeof(passUniforms));
@@ -498,9 +440,9 @@ namespace engine::render {
 		if (traceUniforms) {
 			bool historyAvailable = false;
 			for (const graph::ResourceId resource : context.Reads) {
-				const graph::ResourceDesc *desc = selectedPipeline->Graph.FindResourceDesc(resource);
+				const graph::ResourceDesc *desc = Prepared.Pipeline->Graph.FindResourceDesc(resource);
 				if (desc != nullptr && desc->Lifetime == graph::ResourceLifetime::History) {
-					historyAvailable = graphTexture(resource, context, false, dispatchCommand).IsValid();
+					historyAvailable = GraphTexture(resource, context, false, dispatchCommand).IsValid();
 					break;
 				}
 			}
@@ -516,25 +458,25 @@ namespace engine::render {
 		const uint32_t groupsZ = coverTarget ? 1 : node->Integer(core::Name("dispatch.z"), 1);
 		SDL_DispatchGPUCompute(pass, groupsX, groupsY, groupsZ);
 		SDL_EndGPUComputePass(pass);
-		recording.StageHistoryWrites(context, dispatchCommand);
-		result.ComputeDispatches++;
+		StageHistoryWrites(context, dispatchCommand);
+		Result.ComputeDispatches++;
 		if (separateCommand) {
-			closePass();
+			ClosePass();
 			if (!SDL_SubmitGPUCommandBuffer(dispatchCommand)) {
 				ENGINE_ERROR("'{}': SDL_SubmitGPUCommandBuffer: {}", context.Name.Text(), SDL_GetError());
-				State->Timestamps.Abandon(timingSlot);
-				if (timingSlot < VulkanTimestamps::SLOTS) {
-					State->PendingMarks[timingSlot].clear();
-					State->AbandonCaptureTimings(timingSlot);
+				State->Timestamps.Abandon(Live.TimingSlot);
+				if (Live.TimingSlot < VulkanTimestamps::SLOTS) {
+					State->PendingMarks[Live.TimingSlot].clear();
+					State->AbandonCaptureTimings(Live.TimingSlot);
 				}
 				State->DiscardPendingGraphHistoryWrites(dispatchCommand);
 				return false;
 			}
 			State->CommitPendingGraphHistoryWrites(dispatchCommand);
-			dedicatedComputeSubmitted = true;
-			result.AsyncComputeCommandBuffers++;
+			Live.DedicatedComputeSubmitted = true;
+			Result.AsyncComputeCommandBuffers++;
 		} else {
-			mainGpuWorkRecorded = true;
+			Live.MainGpuWorkRecorded = true;
 		}
 		return true;
 	}

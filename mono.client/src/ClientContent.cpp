@@ -18,10 +18,11 @@
 #include <engine/render/resources/AutomaticMeshLod.hpp>
 #include <engine/scene/Audio.hpp>
 #include <engine/scene/CollisionShapes.hpp>
-#include <engine/scene/content/Materials.hpp>
+#include <engine/scene/cameras/RenderCameras.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
 #include <engine/scene/content/PublishedCatalogue.hpp>
 #include <engine/scene/content/TextureCatalogue.hpp>
+#include <engine/scene/materials/Materials.hpp>
 #include <engine/script/MeshSource.hpp>
 
 #include <algorithm>
@@ -63,87 +64,6 @@ namespace client {
 		return true;
 	}
 
-	void Client::IndexPackagedAudio() {
-		ENGINE_PROFILE_CAT("client.packaged audio index", engine::core::ProfileCategory::Assets);
-		PackagedAudio.clear();
-		std::filesystem::path directory = engine::core::Paths::Assets() / "audio";
-		std::error_code error;
-		if (!std::filesystem::is_directory(directory, error)) {
-			const std::filesystem::path staged =
-				engine::core::Paths::Base().parent_path() / "assets" / "audio";
-			error.clear();
-			if (std::filesystem::is_directory(staged, error)) directory = staged;
-		}
-		if (error) {
-			ENGINE_WARN("audio: cannot find packaged sounds in {}", directory.string());
-			return;
-		}
-
-		std::vector<std::filesystem::path> files;
-		for (std::filesystem::directory_iterator entries(directory, error), end; entries != end && !error;
-			 entries.increment(error)) {
-			if (!entries->is_regular_file(error) || entries->path().extension() != ".wav") continue;
-			files.push_back(entries->path());
-		}
-		if (error) {
-			ENGINE_WARN("audio: cannot list packaged sounds in {}", directory.string());
-			return;
-		}
-		std::sort(files.begin(), files.end());
-		for (const std::filesystem::path &path : files) {
-			const engine::core::Name name("audio/" + path.filename().generic_string());
-			PackagedAudio.emplace(name.Id(), path);
-		}
-	}
-
-	void Client::LoadPackagedAudio(engine::ecs::Store &store) {
-		if (PackagedAudio.empty()) return;
-		size_t registered = 0;
-		const engine::audio::AudioFormat target = Sound ? Sound->Format() : engine::audio::AudioFormat{};
-		store.Each<const engine::scene::Sound>([&](engine::ecs::Entity, const engine::scene::Sound &sound) {
-			const auto pending = PackagedAudio.find(sound.SoundId.Id());
-			if (pending == PackagedAudio.end()) return;
-			const std::filesystem::path path = std::move(pending->second);
-			PackagedAudio.erase(pending);
-			if (Audible.Find(sound.SoundId)) return;
-			ENGINE_PROFILE_CAT("client.packaged audio", engine::core::ProfileCategory::Assets);
-			std::ifstream input(path, std::ios::binary | std::ios::ate);
-			if (!input) {
-				ENGINE_WARN("audio: cannot read packaged sound {}", path.string());
-				return;
-			}
-			const std::streamoff size = input.tellg();
-			if (size <= 0) {
-				ENGINE_WARN("audio: packaged sound {} is empty", path.string());
-				return;
-			}
-			input.seekg(0);
-			std::vector<std::byte> bytes(static_cast<size_t>(size));
-			input.read(reinterpret_cast<char *>(bytes.data()), size);
-			engine::core::Metrics::Count("client.audio.packaged.reads", 1.0);
-			engine::core::Metrics::Count(
-				"client.audio.packaged.read-bytes", static_cast<double>(input.gcount())
-			);
-			if (!input) {
-				ENGINE_WARN("audio: cannot read packaged sound {}", path.string());
-				return;
-			}
-			engine::core::Metrics::Count("client.audio.packaged.decodes", 1.0);
-			const std::optional<engine::audio::SampleBuffer> samples = DecodeAudio(bytes);
-			if (!samples) {
-				ENGINE_WARN("audio: packaged sound {} is not audio this engine decodes", path.string());
-				return;
-			}
-
-			auto ready = std::make_shared<const engine::audio::SampleBuffer>(samples->ConvertTo(target));
-			engine::core::Metrics::Count(
-				"client.audio.packaged.pcm-bytes", static_cast<double>(ready->Data().size_bytes())
-			);
-			if (Audible.Add(sound.SoundId, std::move(ready))) ++registered;
-		});
-		if (registered != 0) ENGINE_INFO("audio: {} packaged sound(s) registered", registered);
-	}
-
 	void Client::RefreshContentBindings() {
 		ContentBindings.clear();
 		Universe_->EachWorld([&](engine::world::WorldId world) {
@@ -172,6 +92,9 @@ namespace client {
 		if (PortalPrevious) PumpContent(*PortalPrevious->Content, std::span(&PortalPrevious->World, 1));
 		if (PortalNext && PortalNext->Content && PortalNext->World.IsValid())
 			PumpContent(*PortalNext->Content, std::span(&PortalNext->World, 1));
+		for (const auto &copy : PortalCopies)
+			if (copy->Content && copy->World.IsValid())
+				PumpContent(*copy->Content, std::span(&copy->World, 1));
 	}
 
 	bool Client::BuildContentClient(ContentSession &content) {
@@ -230,6 +153,8 @@ namespace client {
 		content.Issued.clear();
 		content.Asked.clear();
 		content.ScannedAtRevision.clear();
+		for (auto &[world, view] : content.Cells)
+			view->Streamer.ForgetFetches();
 
 		ENGINE_INFO(
 			"content: {} source(s), first is '{}'", settings.Usable().size(), settings.Usable().front().Name
@@ -333,6 +258,7 @@ namespace client {
 					keepPending(id);
 			}
 		}
+		StreamCells(content, worlds);
 		if (!content.Client) {
 			// No origin to fetch from, but script-authored graphs still need the image
 			// slots that name them; the scan records only graph references here.
@@ -757,6 +683,11 @@ namespace client {
 						target.Channels
 					);
 				}
+			} else if (asset->Kind == engine::assets::AssetKind::Video) {
+				Videos.Open(
+					name, std::move(asset->Bytes), Sound ? Sound->Format() : engine::audio::AudioFormat{}
+				);
+				ContentVideos++;
 			}
 		}
 		RefreshImageGraphs(content, worlds);
@@ -772,13 +703,15 @@ namespace client {
 		if (content.Requested && content.Pending.empty() && !content.Reported && worldHere) {
 			content.Reported = true;
 			ENGINE_INFO(
-				"content: {} mesh(es), {} texture(s), {} material(s), {} animation(s) and {} sound(s) "
+				"content: {} mesh(es), {} texture(s), {} material(s), {} animation(s), {} sound(s) and {} "
+				"video(s) "
 				"registered",
 				ContentMeshes,
 				ContentTextures,
 				ContentMaterials,
 				ContentAnimations,
-				ContentSounds
+				ContentSounds,
+				ContentVideos
 			);
 		}
 	}
@@ -828,13 +761,14 @@ namespace client {
 		ENGINE_INFO("content: {} published mesh(es) offered to the world", meshes.size());
 	}
 
-	void Client::ScanWantedContent(ContentSession &content, engine::world::WorldId world) {
+	bool Client::ScanWantedContent(ContentSession &content, engine::world::WorldId world) {
 		if (!world.IsValid()) {
-			return;
+			return false;
 		}
 
 		const auto owner = Universe_->NameOf(world);
-		Universe_->Enter(world, [&content, world, owner](engine::ecs::Store &store) {
+		bool changed = false;
+		Universe_->Enter(world, [&content, &changed, world, owner](engine::ecs::Store &store) {
 			// **The gate, and it is a small fixed set of integer compares.**
 			// `CollectWantedContent`
 			// is several walks of the store, and this used to run all of them on
@@ -852,14 +786,16 @@ namespace client {
 			}
 			content.ScannedAtRevision[world.Index] = revision;
 
+			changed = true;
 			CollectWantedContent(store, content.Wanted);
 			content.GraphReferences[owner.Id()].clear();
 		});
+		return changed;
 	}
 
 	void
 	Client::RecordGraphReferences(ContentSession &content, std::span<const engine::world::WorldId> worlds) {
-		ENGINE_PROFILE_CAT("content.graph-references", engine::core::ProfileCategory::Assets);
+		ENGINE_PROFILE_CAT("content.graph-references", engine::core::ProfileCategory::Images);
 		std::vector<engine::core::Name> wanted;
 		for (const engine::world::WorldId world : worlds) {
 			if (!world.IsValid()) continue;
@@ -891,7 +827,7 @@ namespace client {
 
 		for (const engine::world::WorldId id : worlds) {
 			content.Wanted.clear();
-			ScanWantedContent(content, id);
+			HoldCellContent(content, id, ScanWantedContent(content, id));
 			for (const engine::core::Name &name : content.Wanted) {
 				RequestAsset(content, name, Universe_->NameOf(id));
 			}
@@ -903,6 +839,7 @@ namespace client {
 	) {
 		if (!texture.IsValid()) return;
 		if (engine::imagegraph::IsEditableImageReference(texture.Text())) return;
+		if (engine::scene::IsRenderCameraContent(texture.Text())) return;
 		if (engine::imagegraph::IsReference(texture.Text())) {
 			engine::imagegraph::Reference reference;
 			if (!engine::imagegraph::ParseReference(texture.Text(), reference)) return;
@@ -971,4 +908,33 @@ namespace client {
 			Renderer.ExpectTexture(texture, owner);
 	}
 
+	void Client::ReleaseAsset(ContentSession &content, engine::core::Name name, engine::core::Name owner) {
+		if (engine::imagegraph::IsReference(name.Text())) return;
+		// Shipped with the program and uploaded once, so nothing would bring it
+		// back.
+		if (std::any_of(
+				content.PackagedTextures.begin(), content.PackagedTextures.end(), [&](const auto &held) {
+					return held.Name == name;
+				}
+			))
+			return;
+		content.Asked.erase(ContentRequestKey(owner, name));
+		Renderer.StopExpectingTexture(name, owner);
+		const bool dropped = Renderer.DropMesh(name, owner) | Renderer.DropTexture(name, owner) |
+							 Renderer.DropContentShader(name, owner);
+		VisualResourcesChanged = dropped || VisualResourcesChanged;
+		if (std::any_of(content.Owners.begin(), content.Owners.end(), [&](engine::core::Name other) {
+				return content.Asked.contains(ContentRequestKey(other, name));
+			}))
+			return;
+		(void)Audible.Remove(name);
+		if (!content.Client) return;
+		const auto abandon = [&](std::vector<engine::delivery::RequestId> &requests) {
+			std::erase_if(requests, [&](engine::delivery::RequestId id) {
+				return content.Client->NameOf(id) == name.Text() && content.Client->Cancel(id);
+			});
+		};
+		abandon(content.Pending);
+		abandon(content.Issued);
+	}
 }

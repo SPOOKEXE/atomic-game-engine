@@ -7,11 +7,11 @@
 // `SurfaceTable`'s shape almost exactly: the world holds a table mapping names
 // to rows, a component holds the row, and the hot path never sees a string.
 //
-// **Thirty-two tags per world, and the ceiling is deliberate.** A mask on a
+// **Sixty-four tags per world, and the ceiling is deliberate.** A mask on a
 // draw instance is what makes "does this surface draw this thing" an `and`
 // rather than a set lookup per instance per view, and a wider mask is bytes on
 // every drawable row. Roblox's `CollectionService` has no such limit and pays
-// for it with a hash lookup. Registering a thirty-third fails rather than
+// for it with a hash lookup. Registering one more fails rather than
 // silently aliasing onto an existing bit - an alias would mean one tag's
 // objects appearing in another's pass, which is invisible until somebody
 // notices the wrong thing reflected.
@@ -27,7 +27,8 @@
 //
 // **Every edge is logged.** `AddTag`, `RemoveTag` and `RegisterTag` append to
 // `TagTable::Changes`, a bounded log each script runtime reads past its own
-// cursor to fire `CollectionService`'s signals.
+// cursor to fire `CollectionService`'s signals. A replica adopts its tags, so a
+// runtime there compares them with what it last saw instead: see `TagCursor`.
 //
 // @tier L7 · shared
 
@@ -36,6 +37,7 @@
 #include <engine/scene/Components.hpp>
 
 #include <cstdint>
+#include <unordered_map>
 #include <vector>
 
 namespace engine::ecs {
@@ -74,7 +76,7 @@ namespace engine::scene {
 	// @since v0.9
 	struct TagTable {
 		// How many tags one world may have.
-		static constexpr size_t MAXIMUM = 32;
+		static constexpr size_t MAXIMUM = 64;
 
 		// Changes kept for runtimes to read; older ones are dropped.
 		static constexpr size_t CHANGE_CAPACITY = 4096;
@@ -104,7 +106,7 @@ namespace engine::scene {
 		// @param name The tag.
 		// @return The mask with that one bit set, or zero when the table is
 		//         full or the name is invalid.
-		uint32_t Register(const core::Name &name);
+		TagBits Register(const core::Name &name);
 
 		// Appends one change to `Changes`, dropping the oldest past capacity.
 		//
@@ -117,7 +119,7 @@ namespace engine::scene {
 		//
 		// @param name The tag.
 		// @return The mask, or zero when the name is not in the table.
-		uint32_t Find(const core::Name &name) const;
+		TagBits Find(const core::Name &name) const;
 
 		// Every registered name whose bit is set in a mask.
 		//
@@ -126,13 +128,31 @@ namespace engine::scene {
 		//
 		// @param mask The mask.
 		// @return The names, in bit order.
-		std::vector<core::Name> Describe(uint32_t mask) const;
+		std::vector<core::Name> Describe(TagBits mask) const;
 
 		// Every name that holds a slot, in bit order.
 		//
 		// @return The registered names, without released slots.
 		std::vector<core::Name> Registered() const;
 	};
+
+	// The names a replica's own scripts registered, by bit.
+	//
+	// The authority's `TagTable` arrives whole and replaces the replica's, which
+	// would give a client's own tags to whatever the authority names next. So a
+	// replica registers from the last bit down, keeps those names here, and
+	// `KeepLocalTags` puts them back.
+	struct LocalTagNames {
+		std::vector<core::Name> Names;
+	};
+
+	// Puts a replica's own tag names back into the table it adopted.
+	//
+	// A name the authority has since registered too moves to the authority's bit
+	// on every row that carries it. Does nothing in an authority.
+	//
+	// @param store The world.
+	void KeepLocalTags(ecs::Store &store);
 
 	// The world's tag table, creating it on first use.
 	//
@@ -146,13 +166,16 @@ namespace engine::scene {
 	// A slot is reclaimed only when no `Tags` row, no `SurfaceCamera` filter
 	// and no bit in `holding` has it set, so no stored mask changes meaning.
 	//
+	// A replica takes the last free bit instead and never reclaims, since the
+	// names it holds are mostly the authority's.
+	//
 	// @param store   The world.
 	// @param name    The tag.
 	// @param holding Bits the caller has taken and not stored yet, such as a
 	//                filter being assembled name by name.
 	// @return The mask with that one bit set, or zero when every slot is in
 	//         use or the name is invalid.
-	uint32_t RegisterTag(ecs::Store &store, const core::Name &name, uint32_t holding = 0);
+	TagBits RegisterTag(ecs::Store &store, const core::Name &name, TagBits holding = 0);
 
 	// Adds a tag to an instance, registering the name if the world has not
 	// seen it.
@@ -185,19 +208,110 @@ namespace engine::scene {
 	// @return `true` when the entity has the tag.
 	bool HasTag(const ecs::Store &store, ecs::Entity entity, const core::Name &name);
 
-	// The sequence a new reader should start at, so it hears only what
-	// happens after it starts.
+	// Whether `CollectionService` counts an instance: it is a service or below
+	// one.
+	//
+	// An unparented instance carries its tags and is not collected, as on
+	// Roblox, so a clone kept as a spare announces nothing until it is parented.
+	// A world with no Workspace has no tree to be in and counts every instance.
+	//
+	// @param store  The world.
+	// @param entity The instance.
+	// @return `true` when the instance is in the tree.
+	bool IsCollected(const ecs::Store &store, ecs::Entity entity);
+
+	// `IsCollected` for many instances of a world whose tree does not change
+	// while this lives. Each ancestor is looked at once, so a forest under one
+	// folder costs one step per tree.
+	class CollectedWalk {
+	  public:
+		explicit CollectedWalk(const ecs::Store &store);
+
+		bool operator()(ecs::Entity entity);
+
+	  private:
+		const ecs::Store &Store;
+		ecs::Entity Workspace;
+		std::unordered_map<uint64_t, bool> Known;
+	};
+
+	// The mask of every instance a reader knows carries a tag, in the order its
+	// world walks them. A walk that meets the same rows again reads straight
+	// along it; only a row out of place is looked up by id.
+	class HeldTags {
+	  public:
+		// One instance the reader knows, and the tags it carries.
+		struct Row {
+			uint64_t Id = 0;
+			TagBits Mask = 0;
+		};
+
+		// The row of an instance, or null for one not held.
+		Row *RowOf(uint64_t id);
+
+		// The mask held for an instance, or null for one not held. Valid until
+		// the next call that adds or replaces rows.
+		TagBits *Find(uint64_t id);
+
+		// The mask held for an instance, which is added when it is missing.
+		TagBits &operator[](uint64_t id);
+
+		const std::vector<Row> &All() const {
+			return Rows;
+		}
+
+		// Takes a new set of rows in place of this one.
+		void Replace(std::vector<Row> rows);
+
+	  private:
+		std::vector<Row> Rows;
+		// Where each id is in `Rows`; built when first asked.
+		std::unordered_map<uint64_t, size_t> Places;
+		bool Placed = false;
+	};
+
+	// One reader's place in the tag edges.
+	//
+	// An edge is an instance in the tree coming to carry a tag or ceasing to: by
+	// a tag written, by entering or leaving the tree, or by a clone that arrives
+	// tagged. Only the first is logged, and a replica adopts `Tags` rows with no
+	// log at all, so the reader keeps what it last saw and compares.
+	struct TagCursor {
+		// The next `TagTable::Changes` sequence to read.
+		uint64_t Sequence = 1;
+
+		// Whether the rest holds what the world looked like.
+		bool Compares = false;
+
+		// The epochs last compared: `Tags` writes, then `Hierarchy` writes and
+		// rows.
+		uint64_t Version = 0;
+		uint64_t TreeVersion = 0;
+		uint64_t TreeMembership = 0;
+
+		// The table's names when last compared.
+		std::vector<core::Name> Names;
+
+		// Every collected instance when last compared.
+		HeldTags Held;
+	};
+
+	// Where a new reader should start, so it hears only what happens after it
+	// starts.
 	//
 	// @param store The world.
-	// @return The next change's sequence.
-	uint64_t FirstTagChange(const ecs::Store &store);
+	// @return The place of the next change.
+	TagCursor FirstTagChange(ecs::Store &store);
 
-	// The changes at or after `cursor`, which then moves past the newest.
+	// The changes since `cursor`, which then moves past the newest.
+	//
+	// Logged edges come first and in order, then the ones only a comparison
+	// finds. An instance that lost a tag by being destroyed is not reported.
 	//
 	// @param store  The world.
 	// @param cursor The reader's position, advanced in place.
 	// @return The changes, oldest first.
-	std::vector<TagChange> TakeTagChanges(const ecs::Store &store, uint64_t &cursor);
+	std::vector<TagChange> TakeTagChanges(ecs::Store &store, TagCursor &cursor);
 
 	// Whether a mask satisfies a filter.
 	//
@@ -208,7 +322,7 @@ namespace engine::scene {
 	// @param tags   The instance's mask.
 	// @param filter The filter's mask.
 	// @return `true` when the filter is empty or the two share a bit.
-	constexpr bool MatchesTags(uint32_t tags, uint32_t filter) {
+	constexpr bool MatchesTags(TagBits tags, TagBits filter) {
 		return filter == 0 || (tags & filter) != 0;
 	}
 }

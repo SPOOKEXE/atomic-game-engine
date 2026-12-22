@@ -20,10 +20,13 @@ using engine::gui::FontPackage;
 using engine::gui::LayoutText;
 using engine::gui::MAXIMUM_FONT_PACKAGE_BYTES;
 using engine::gui::MAXIMUM_SHAPED_GLYPHS;
+using engine::gui::ParseTextFeatures;
 using engine::gui::SelectionFor;
 using engine::gui::ShapeText;
 using engine::gui::SourceAt;
 using engine::gui::TextDirection;
+using engine::gui::TextFeatures;
+using engine::gui::TextFeatureStatus;
 using engine::gui::TextShapeRequest;
 using engine::gui::TextShapeStatus;
 using engine::gui::TextStyleSpan;
@@ -326,6 +329,14 @@ TEST_CASE("missing code points use the package replacement glyph", "[gui][text]"
 	REQUIRE(missing.Glyphs.size() == 1);
 	CHECK(missing.Glyphs.front().Index == replacement.Glyphs.front().Index);
 	CHECK(missing.Glyphs.front().SourceByte == 0);
+
+	// A variation selector draws nothing, so a face without one misses nothing.
+	const auto plain = ShapeText(package, TextShapeRequest{.Text = "A"});
+	const auto varied = ShapeText(package, TextShapeRequest{.Text = "A\xEF\xB8\x8F"});
+	CHECK(varied.Advance == plain.Advance);
+	CHECK(std::none_of(varied.Glyphs.begin(), varied.Glyphs.end(), [&](const auto &glyph) {
+		return glyph.Index == replacement.Glyphs.front().Index;
+	}));
 }
 
 TEST_CASE("canonical layout wraps at Unicode break boundaries and maps carets", "[gui][text]") {
@@ -359,6 +370,22 @@ TEST_CASE("canonical layout wraps at Unicode break boundaries and maps carets", 
 	CHECK(selection[1].Line == 1);
 	CHECK(selection[0].EndX > selection[0].BeginX);
 	CHECK(selection[1].EndX > selection[1].BeginX);
+
+	// A word wider than the line starts its own and fills each before it breaks.
+	const auto ten = ShapeText(package, TextShapeRequest{.Text = "aaaaaaaaaa", .PixelSize = 18.0f});
+	const auto broken = LayoutText(
+		package,
+		TextShapeRequest{.Text = "to aaaaaaaaaaaaaaaaaaaaaaaaa", .PixelSize = 18.0f},
+		ten.Advance + 0.5f,
+		true,
+		TextTruncate::None,
+		1.25f
+	);
+	REQUIRE(broken.Lines.size() == 4);
+	CHECK(broken.Lines[0].SourceEnd == 3);
+	CHECK(broken.Lines[1].SourceEnd == 13);
+	CHECK(broken.Lines[2].SourceEnd == 23);
+	CHECK(broken.Lines[3].SourceEnd == 28);
 }
 
 TEST_CASE("selection returns one island per visual run and per wrapped line", "[gui][text]") {
@@ -441,6 +468,18 @@ TEST_CASE("canonical layout truncates only at grapheme boundaries", "[gui][text]
 	CHECK(std::count_if(layout.Glyphs.begin(), layout.Glyphs.end(), [](const auto &glyph) {
 			  return glyph.Synthetic;
 		  }) == 3);
+
+	// The cut keeps every character that fits, not only the first.
+	const auto kept = ShapeText(package, TextShapeRequest{.Text = "WEAP", .PixelSize = 18.0f});
+	const auto wider = LayoutText(
+		package,
+		TextShapeRequest{.Text = "WEAPONS", .PixelSize = 18.0f},
+		kept.Advance + dots.Advance + 0.5f,
+		false,
+		TextTruncate::AtEnd
+	);
+	REQUIRE(wider.Lines.size() == 1);
+	CHECK(wider.Lines.front().SourceEnd == 4);
 }
 
 TEST_CASE("rich-text style spans reshape their clusters and keep ligature sources", "[gui][text]") {
@@ -539,5 +578,102 @@ TEST_CASE("rich-text style spans reshape their clusters and keep ligature source
 		CHECK(styledUnwrapped.Advance > plain.Advance);
 		CHECK(styled.Lines.size() > 1);
 		CHECK(styled.Lines.front().Ascent == Catch::Approx(38.4f));
+	}
+}
+
+TEST_CASE("an OpenType feature list is read whole or refused", "[gui][text]") {
+	const TextFeatures read = ParseTextFeatures(" zero, +ss03 ,-kern, salt=2 ");
+	REQUIRE(read.Status == TextFeatureStatus::Ok);
+	REQUIRE(read.Count == 4);
+	CHECK(read.Values[0].Tag == 0x7A65726FU);
+	CHECK(read.Values[0].Value == 1);
+	CHECK(read.Values[1].Value == 1);
+	CHECK(read.Values[2].Value == 0);
+	CHECK(read.Values[3].Value == 2);
+	CHECK(ParseTextFeatures("").Status == TextFeatureStatus::Ok);
+
+	for (const std::string_view bad : {"zeroes", "zero, !!", "salt=x"}) {
+		INFO("list: " << bad);
+		const TextFeatures refused = ParseTextFeatures(bad);
+		CHECK(refused.Status == TextFeatureStatus::Malformed);
+		CHECK(refused.Count == 0);
+	}
+	CHECK(ParseTextFeatures("kern, zero[1:3]").Status == TextFeatureStatus::Partial);
+
+	std::string many = "zero";
+	for (size_t index = 0; index < engine::gui::MAXIMUM_TEXT_FEATURES; index++)
+		many += ",zero";
+	CHECK(ParseTextFeatures(many).Status == TextFeatureStatus::Malformed);
+}
+
+TEST_CASE("OpenType features choose the shaped glyphs", "[gui][text]") {
+	const StagedAssets assets;
+	FontPackage package;
+	REQUIRE(package.Add(Name("fonts/NotoSans.ttf"), FontFace::Regular, ReadFont("NotoSans.ttf")));
+	const auto request = [](std::string_view text, const TextFeatures &features) {
+		TextShapeRequest result{.Text = text, .PixelSize = 18.0f};
+		result.Features = features.View();
+		return result;
+	};
+	const TextFeatures none;
+	const TextFeatures zero = ParseTextFeatures("zero");
+	const TextFeatures ligatures = ParseTextFeatures("liga");
+
+	const auto plain = ShapeText(package, request("0", none));
+	const auto slashed = ShapeText(package, request("0", zero));
+	REQUIRE(plain.Glyphs.size() == 1);
+	REQUIRE(slashed.Glyphs.size() == 1);
+	CHECK(plain.Glyphs[0].Index != slashed.Glyphs[0].Index);
+
+	// A joined glyph still wraps between words and still has a place for the
+	// caret between the characters it joins.
+	const float word = ShapeText(package, request("fi ", ligatures)).Advance;
+	const auto joined =
+		LayoutText(package, request("fi fi", ligatures), word + 0.5f, true, TextTruncate::None);
+	REQUIRE(joined.Status == TextShapeStatus::Ok);
+	REQUIRE(joined.Lines.size() == 2);
+	CHECK(joined.Lines[1].SourceBegin == 3);
+	CHECK(std::none_of(joined.Glyphs.begin(), joined.Glyphs.end(), [](const auto &glyph) {
+		return glyph.SourceByte == 1 || glyph.SourceByte == 4;
+	}));
+	CHECK(CaretFor(joined, 1).X > CaretFor(joined, 0).X);
+	CHECK(CaretFor(joined, 1).X < CaretFor(joined, 2).X);
+}
+
+TEST_CASE("bundled faces cover the symbols game text uses", "[gui][text]") {
+	using namespace engine::gui;
+	const FontPackage package = BundledFontPackage();
+	if (package.Faces().size() < 6) SKIP("the bundled faces are not staged");
+	for (const FontFace role : {FontFace::Regular, FontFace::Bold, FontFace::Code}) {
+		for (const std::string_view text : {"⚔", "✦", "◈", "·", "\xE2\x80\x94"}) {
+			INFO(text);
+			const ShapedText shaped =
+				ShapeText(package, TextShapeRequest{.Text = text, .Role = role, .PixelSize = 16.0f});
+			REQUIRE(shaped.Glyphs.size() == 1);
+			CHECK(shaped.Glyphs[0].Index != 0);
+		}
+	}
+
+	// Each character is drawn once, whichever faces the line changes between.
+	const ShapedText mixed = ShapeText(package, TextShapeRequest{.Text = "⚔ A ⚔B", .PixelSize = 16.0f});
+	std::vector<uint32_t> bytes;
+	for (const ShapedGlyph &glyph : mixed.Glyphs) {
+		CHECK(glyph.Index != 0);
+		bytes.push_back(glyph.SourceByte);
+	}
+	CHECK(bytes == std::vector<uint32_t>{0, 3, 4, 5, 6, 9});
+}
+
+TEST_CASE("text keeps shaping past the sizes the face cache holds", "[gui][text]") {
+	using namespace engine::gui;
+	const FontPackage package = BundledFontPackage();
+	if (package.Faces().empty()) SKIP("the bundled faces are not staged");
+	float previous = 0.0f;
+	for (int size = 8; size < 120; size++) {
+		const ShapedText shaped =
+			ShapeText(package, TextShapeRequest{.Text = "Hello", .PixelSize = static_cast<float>(size)});
+		REQUIRE(shaped.Status == TextShapeStatus::Ok);
+		REQUIRE(shaped.Advance > previous);
+		previous = shaped.Advance;
 	}
 }

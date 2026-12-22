@@ -1,12 +1,15 @@
 // A player walks through a square cross-world doorway on a floor level with
 // its opening, from one product server to another, and walks back.
 
+#include "fixtures/RouteAddresses.hpp"
+
 #include <engine/core/Clock.hpp>
 #include <engine/core/Paths.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/game/Play.hpp>
 #include <engine/game/PortalSession.hpp>
+#include <engine/game/ViewerLocale.hpp>
 #include <engine/replication/Connector.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
@@ -21,6 +24,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include <algorithm>
 #include <server/Server.hpp>
 #include <thread>
 
@@ -96,6 +100,9 @@ mouth.Parent = workspace
 	options.Unpaced = true;
 	server::Server host;
 	REQUIRE(host.Initialise(options));
+	// As if this server were on another machine than the driver and the far one
+	// on the driver's. Routes carry these; the test still dials loopback.
+	server::RouteAddresses::Set(host, "198.51.100.4", "203.0.113.7");
 	std::array<std::byte, assets::SigningKey::SEED_BYTES> seed{};
 	seed.fill(std::byte{31});
 	const auto identity = assets::SigningKey::FromSeed(seed);
@@ -207,13 +214,25 @@ mouth.Parent = workspace
 	});
 	CHECK(offer.Claim.Destination == "walk.destination");
 	CHECK(offer.Port != 0);
+	CHECK(offer.Address == "203.0.113.7");
 	CHECK_FALSE(offer.Identity.IsZero());
+	// The advisory route warmed on the way names the same endpoint, or the
+	// client could not promote it.
+	const auto approach = std::find_if(source.Replies.begin(), source.Replies.end(), [](const auto &reply) {
+		return reply.Kind == game::PortalSessionKind::Approach;
+	});
+	REQUIRE(approach != source.Replies.end());
+	CHECK(approach->Port == offer.Port);
+	CHECK(approach->Address == offer.Address);
 	game::PortalSessionMessage proceed;
 	proceed.Kind = game::PortalSessionKind::Proceed;
 	proceed.Attempt = offer.Attempt;
 	proceed.Claim = offer.Claim;
 	auto &destination = connect(offer.Port, offer.Identity);
 	admitted(destination);
+	// A client speaks as soon as it is admitted; a silent one has its join held
+	// for the player it may be about to ask for.
+	REQUIRE(destination.Link->SendUser(game::EncodeViewerLocale("en"), now));
 	for (int tick = 0; tick < 300 && !destination.Link->Joined(); ++tick)
 		pump();
 	REQUIRE(destination.Link->Joined());
@@ -279,14 +298,39 @@ mouth.Parent = workspace
 	REQUIRE(returnOffer.Kind == game::PortalSessionKind::Transfer);
 	CHECK(returnOffer.Claim.Destination == "server.world");
 	CHECK(returnOffer.Port == host.ListeningOn().Port);
+	// Stamped here as the destination, and forwarded whole by the far server.
+	CHECK(returnOffer.Address == "198.51.100.4");
+	const auto returnApproach =
+		std::find_if(destination.Replies.begin(), destination.Replies.end(), [](const auto &reply) {
+			return reply.Kind == game::PortalSessionKind::Approach;
+		});
+	REQUIRE(returnApproach != destination.Replies.end());
+	CHECK(returnApproach->Address == returnOffer.Address);
 	proceed.Attempt = returnOffer.Attempt;
 	proceed.Claim = returnOffer.Claim;
 	auto &returned = connect(returnOffer.Port, returnOffer.Identity);
 	admitted(returned);
+	REQUIRE(returned.Link->SendUser(game::EncodeViewerLocale("en"), now));
 	for (int tick = 0; tick < 300 && !returned.Link->Joined(); ++tick)
 		pump();
 	REQUIRE(returned.Link->Joined());
 	(void)exchange(destination, proceed, game::PortalSessionKind::Crossed);
+	// The body turns round before its client has claimed it, steered through the
+	// world it left, and is sealed for the way back while nobody can be asked.
+	std::optional<script::PortalTransferReceipt> turned;
+	for (int tick = 0;
+		 tick < walkTicks && (!turned || turned->Stage != script::PortalTransferStage::Prepared);
+		 ++tick) {
+		(void)destination.Link->Submit(destination.Link->Applied(), walk, now);
+		pump();
+		host.Enter([&](ecs::Store &store) {
+			turned = script::PortalTransferOfPlayer(
+				store, script::PortalTransferPlayer(store, returnOffer.Claim.Transfer)
+			);
+		});
+	}
+	REQUIRE(turned);
+	REQUIRE(turned->Stage == script::PortalTransferStage::Prepared);
 	resume = proceed;
 	resume.Kind = game::PortalSessionKind::Resume;
 	const auto returnedReady = exchange(returned, resume, game::PortalSessionKind::Ready);
@@ -313,6 +357,33 @@ mouth.Parent = workspace
 	resume.Kind = game::PortalSessionKind::Commit;
 	const auto returnedCommit = exchange(returned, resume, game::PortalSessionKind::Committed);
 	CHECK(returnedCommit.Player == returnedReady.Player);
+	// Now that it has a client, the client is offered that crossing. Turning it
+	// down gives the body back to this world.
+	game::PortalSessionMessage lateOffer;
+	for (int tick = 0; tick < walkTicks && lateOffer.Kind != game::PortalSessionKind::Transfer; ++tick) {
+		pump();
+		for (const auto &reply : returned.Replies)
+			if (reply.Kind == game::PortalSessionKind::Transfer) lateOffer = reply;
+	}
+	REQUIRE(lateOffer.Kind == game::PortalSessionKind::Transfer);
+	CHECK(lateOffer.Claim.Transfer == turned->Id);
+	game::PortalSessionMessage stay;
+	stay.Kind = game::PortalSessionKind::Refused;
+	stay.Attempt = lateOffer.Attempt;
+	stay.Claim = lateOffer.Claim;
+	stay.Diagnostic = "staying";
+	REQUIRE(returned.Link->SendUser(game::EncodePortalSession(stay), now));
+	bool held = true;
+	for (int tick = 0; tick < 300 && held; ++tick) {
+		pump();
+		host.Enter([&](ecs::Store &store) {
+			const auto *rig = store.Get<scene::Character>(scene::CharacterOf(store, returnedReady.Player));
+			REQUIRE(rig);
+			const auto *rider = store.Get<scene::WormholeRider>(rig->Root);
+			held = rider != nullptr && rider->Sealed;
+		});
+	}
+	CHECK_FALSE(held);
 	for (int tick = 0; tick < 300 && destination.Replica.Alive(ready.Player); ++tick)
 		pump();
 	CHECK_FALSE(destination.Replica.Alive(ready.Player));

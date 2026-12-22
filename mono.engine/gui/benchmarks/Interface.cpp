@@ -60,6 +60,7 @@
 // these four changes, about 179 ns per element. The retained scenario rows below
 // separately measure the source-scan hit that avoids this work.
 
+#include "../tests/fixtures/DeepInterface.hpp"
 #include "../tests/fixtures/LayoutOracle.hpp"
 #include "LayoutProfile.hpp"
 
@@ -73,8 +74,10 @@
 #include <engine/gui/DrawList.hpp>
 #include <engine/gui/Layout.hpp>
 #include <engine/gui/Localization.hpp>
+#include <engine/gui/LocalizationDocument.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/Services.hpp>
+#include <engine/gui/TextResolution.hpp>
 #include <engine/gui/Typing.hpp>
 #include <engine/gui/VirtualCollection.hpp>
 #include <engine/testing/Bench.hpp>
@@ -288,6 +291,7 @@ namespace interface_bench {
 	struct HudScenario {
 		Scenario World;
 		Entity Accent;
+		std::vector<Entity> Labels;
 	};
 
 	HudScenario &Hud() {
@@ -301,6 +305,7 @@ namespace interface_bench {
 		Store &store = *made->World.Data;
 		for (size_t index = 0; index < 24; index++) {
 			const Entity label = store.CreateInstance(GuiClass("TextLabel"), "HudLabel");
+			made->Labels.push_back(label);
 			store.SetParent(label, made->World.Root);
 			SetRect(
 				store,
@@ -906,6 +911,31 @@ BENCH("UI · 1 localized label across 4 locales including RTL", 1) {
 	Consume(locales.World.List.Commands().Commands.size());
 }
 
+// The pair a table must not change: the same labels resolved with no catalogue
+// and beside one that holds none of their texts.
+BENCH("UI · 24 labels resolved with no localization table", 24) {
+	const HudScenario &hud = Hud();
+	for (const Entity label : hud.Labels)
+		Consume(ResolveText(*hud.World.Data, label, Require(hud.World.Data->Get<Label>(label)), {}));
+}
+
+BENCH("UI · 24 labels resolved beside a table without their texts, 4,096 messages", 24) {
+	static const LocalizationCatalogue catalogue = [] {
+		LocalizationDocument document;
+		for (size_t index = 0; index < 4096; index++)
+			Require(document.SetRow({}, "Message " + std::to_string(index)));
+		LocalizationCatalogue made;
+		Require(made.Add(document, "en"));
+		return made;
+	}();
+	const HudScenario &hud = Hud();
+	TextResolutionRequest request;
+	request.Catalogue = &catalogue;
+	request.Locale = "fr";
+	for (const Entity label : hud.Labels)
+		Consume(ResolveText(*hud.World.Data, label, Require(hud.World.Data->Get<Label>(label)), request));
+}
+
 BENCH("UI · 24-label display, DPI, safe-area, and accessibility profile changes", 1) {
 	HudScenario &hud = Hud();
 	static size_t profile = 0;
@@ -978,4 +1008,82 @@ BENCH("UI · compiler cache with 7 unchanged and 1 EveryFrame ViewportFrame", 1)
 	// rendering are a renderer-only measurement because gui has no device.
 	Consume(viewports.List.Rebuild(*viewports.Data, request));
 	Consume(viewports.List.Commands().Commands.size());
+}
+
+// --- a whole game's interface -----------------------------------------------------
+//
+// Twelve screens, 24 frames deep and about 4,100 elements. One frame changes at
+// most one thing, which is how a game spends its time: the rows say what that
+// one thing costs beside everything that stayed still.
+
+namespace interface_bench {
+	struct DeepScenario {
+		deep_fixture::DeepInterface World = deep_fixture::Build("gui_bench_deep");
+		Compiled List;
+
+		DeepScenario() {
+			Require(Frame({}));
+		}
+
+		bool Frame(Entity hovered) {
+			CompileRequest request;
+			request.Display = Display();
+			request.Hovered = hovered;
+			const bool rebuilt = List.Rebuild(*World.Data, request);
+			Consume(List.Commands().Commands.size());
+			return rebuilt;
+		}
+
+		template <class T> T &Of(Entity entity) {
+			return Require(World.Data->GetMutable<T>(entity));
+		}
+	};
+
+	DeepScenario &Deep() {
+		static DeepScenario made;
+		return made;
+	}
+}
+
+BENCH("UI · deep interface, unchanged", 1) {
+	Consume(Deep().Frame({}));
+}
+
+BENCH("UI · deep interface, a HUD label changes colour", 1) {
+	DeepScenario &deep = Deep();
+	static bool bright = false;
+	bright = !bright;
+	deep.Of<Label>(deep.World.HudLabel).Color.R = bright ? 1.0f : 0.0f;
+	Require(deep.Frame({}));
+}
+
+BENCH("UI · deep interface, a HUD label changes text", 1) {
+	DeepScenario &deep = Deep();
+	static bool longer = false;
+	longer = !longer;
+	deep.Of<Label>(deep.World.HudLabel).Text = longer ? "Coins 1250" : "Coins 5";
+	Require(deep.Frame({}));
+}
+
+BENCH("UI · deep interface, text under 24 automatic frames changes", 1) {
+	DeepScenario &deep = Deep();
+	static bool longer = false;
+	longer = !longer;
+	deep.Of<Label>(deep.World.DeepLabel).Text = longer ? "Two\nlines" : "Short";
+	Require(deep.Frame({}));
+}
+
+BENCH("UI · deep interface, the pointer enters and leaves a button", 1) {
+	DeepScenario &deep = Deep();
+	static bool over = false;
+	over = !over;
+	Require(deep.Frame(over ? deep.World.RowButton : Entity{}));
+}
+
+BENCH("UI · deep interface, a page scrolls", 1) {
+	DeepScenario &deep = Deep();
+	static float offset = 0.0f;
+	offset = std::fmod(offset + 37.0f, 300.0f);
+	deep.Of<Scrolling>(deep.World.Page).CanvasPosition.Y = offset;
+	Require(deep.Frame({}));
 }

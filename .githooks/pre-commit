@@ -9,6 +9,8 @@
 #   em dashes      lines the commit adds, in the files `just em-dash-check` reads
 #   unity-name     `sourcecheck --rule unity-name`, when a .cpp or CMakeLists.txt
 #                  is staged, reported for the modules the commit touches
+#   hooks          `hooks-doc.py --check`, when a file that registers or lists a
+#                  hook is staged
 #   bindings       `bindings --check` and `componentdoc --check`, when engine
 #   components     C++ or one of their generated files is staged
 #
@@ -96,6 +98,12 @@ if [ "$cpp_or_cmake" -eq 1 ] && [ "${#modules[@]}" -gt 0 ]; then
     else
         failed=1
     fi
+fi
+
+# --- hook registry --------------------------------------------------------------
+if ! python3 scripts/hooks-doc.py --check --staged "${staged[@]}"; then
+    echo "pre-commit: fix docs/hooks.toml or the registration, then run \`just hooks\` and stage docs/engine/HOOKS.md" >&2
+    failed=1
 fi
 
 # --- generated bindings and component catalogue -----------------------------------

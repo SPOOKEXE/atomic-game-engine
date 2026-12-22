@@ -33,6 +33,7 @@ namespace engine::render {
 		float OffsetX = 0.0f; // Raster offset along X.
 		float OffsetY = 0.0f; // Raster offset along Y.
 		bool Present = false; // Whether coverage was packed.
+		float Density = 1.0f; // Coverage pixels per pixel of the text's own size.
 		// Compares the packed glyph location and raster offsets.
 		bool operator==(const ShapedAtlasGlyph &) const = default;
 	};
@@ -40,19 +41,25 @@ namespace engine::render {
 	// Bounded coverage atlas for shaped text glyphs.
 	class ShapedGlyphAtlas {
 	  public:
-		static constexpr uint16_t PAGE_EXTENT = 512; // Page width and height in pixels.
-		static constexpr uint16_t MAXIMUM_PAGES = 4; // Maximum resident pages.
+		static constexpr uint16_t PAGE_EXTENT = 1024; // Page width and height in pixels.
+		static constexpr uint16_t MAXIMUM_PAGES = 4;  // Maximum resident pages.
+
+		// The em size past which a dense screen's text is enlarged rather than
+		// rasterised at its own pixels, so a title does not fill the atlas.
+		static constexpr float MAXIMUM_DENSE_SIZE = 192.0f;
 
 		// Creates an atlas with its default raster size.
 		explicit ShapedGlyphAtlas(float pixelSize);
 
 		// Resolves each shaped glyph in order. `FontPackage` owns the bytes used
-		// for rasterization and must outlive this call.
+		// for rasterization and must outlive this call. `density` is how many target
+		// pixels one pixel of the text covers; each glyph answers the one it got.
 		std::vector<ShapedAtlasGlyph> Resolve(
 			const gui::FontPackage &package,
 			std::span<const gui::ShapedGlyph> glyphs,
 			uint64_t use,
-			float pixelSize = 0.0f
+			float pixelSize = 0.0f,
+			float density = 1.0f
 		);
 
 		// Returns resident coverage pages.

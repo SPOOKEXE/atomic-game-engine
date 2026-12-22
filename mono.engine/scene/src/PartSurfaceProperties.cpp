@@ -3,8 +3,13 @@
 
 #include "PartInternal.hpp"
 
-#include <engine/scene/SurfaceAppearance.hpp>
+#include <engine/scene/CollisionGroups.hpp>
+#include <engine/scene/characters/CharacterHold.hpp>
 #include <engine/scene/characters/Fidelity.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
+
+#include <algorithm>
+#include <cmath>
 
 namespace engine::scene::part_detail {
 
@@ -212,7 +217,7 @@ namespace engine::scene::part_detail {
 	// a draw loop can `and` against. The registration happens here, once,
 	// where the name is written - so the hot path never sees a string.
 	//
-	// **Several tags, comma-separated**, because a mask holds thirty-two and
+	// **Several tags, comma-separated**, because a mask holds many and
 	// a property holds one value. `"Imported, Reflective"` is the whole
 	// syntax: a list in a string, which is what a property type of `Name`
 	// can carry without inventing a list type in `ecs::PropertyType` that
@@ -288,7 +293,7 @@ namespace engine::scene::part_detail {
 			// behind when the table filled part way through - a redirected
 			// pass drawing some of its group, which is harder to notice than
 			// one drawing none of it.
-			uint32_t mask = 0;
+			TagBits mask = 0;
 			const std::string_view text = name.Text();
 
 			for (size_t start = 0; start <= text.size();) {
@@ -306,7 +311,7 @@ namespace engine::scene::part_detail {
 					continue;
 				}
 
-				const uint32_t bit = RegisterTag(store, core::Name(entry), mask);
+				const TagBits bit = RegisterTag(store, core::Name(entry), mask);
 				if (bit == 0) {
 					// The table is full. Refused rather than left partly
 					// applied: a filter that silently became "everything" is
@@ -448,8 +453,9 @@ namespace engine::scene::part_detail {
 	// and `scene::Collider` is what it collides as. A single `Shape` would
 	// read as both and be neither.
 	//
-	// **The whole set, including the two that need geometry.** `Hull` and
-	// `Mesh` are only meaningful with a `CollisionGeometry` beside them, and
+	// **The whole set, including the three that need geometry.** `Hull`,
+	// `Mesh` and `PreciseConvexDecomposition` are only meaningful with a
+	// `CollisionGeometry` beside them, and
 	// a shape set to one with no geometry collides as the part's bound -
 	// which `scene::Collider::Geometry` states and which is visible in the
 	// studio's collider outlines. Hiding them here would leave the only way
@@ -586,6 +592,47 @@ namespace engine::scene::part_detail {
 			Surface *surface = store.GetMutable<Surface>(instance);
 			if (surface == nullptr) return false;
 			surface->Material = wanted;
+			return true;
+		};
+
+		return property;
+	}
+
+	// `BasePart.SurfaceName`: a surface a game named itself, such as a row
+	// `PhysicsService:SetSurface` made. The same field `Material` writes, so
+	// each replaces the other, and empty while that field holds one of the
+	// enum's names.
+	PropertyDescriptor SurfaceNameProperty() {
+		PropertyDescriptor property;
+		property.Name = core::Name("SurfaceName");
+		property.Type = PropertyType::Name;
+		property.Size = sizeof(core::Name);
+		property.Kind = PropertyKind::Computed;
+		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Surface>()});
+		property.Writes = property.Reads;
+
+		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+			const Surface *surface = store.Get<Surface>(instance);
+			if (surface == nullptr) return false;
+			size_t ordinal = 0;
+			const bool listed = surface->Material.IsValid() &&
+								ecs::EnumTable::OrdinalOf(MaterialEnum(), surface->Material, ordinal);
+			*static_cast<core::Name *>(out) = listed ? core::Name{} : surface->Material;
+			return true;
+		};
+
+		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
+			const core::Name wanted = *static_cast<const core::Name *>(value);
+			if (wanted.IsValid() && wanted.Text().size() > MAXIMUM_COLLISION_GROUP_NAME) return false;
+			Surface *surface = store.GetMutable<Surface>(instance);
+			if (surface == nullptr) return false;
+			size_t ordinal = 0;
+			// Emptied, it leaves what `Material` wrote alone.
+			const bool named = wanted.IsValid() && !wanted.Text().empty();
+			if (!named && surface->Material.IsValid() &&
+				ecs::EnumTable::OrdinalOf(MaterialEnum(), surface->Material, ordinal))
+				return true;
+			surface->Material = named ? wanted : core::Name{};
 			return true;
 		};
 
@@ -767,6 +814,62 @@ namespace engine::scene::part_detail {
 		};
 		return property;
 	}
+
+	// `Humanoid.HipHeight` and `Humanoid.PlatformStand`: fields the authority
+	// writes. On a replica a script may set them on its own active character,
+	// which sends the edit with its moves (`SetLocalHipHeight`), and on a rig it
+	// made itself.
+	//@{
+	PropertyDescriptor HipHeightProperty() {
+		PropertyDescriptor property;
+		property.Name = core::Name("HipHeight");
+		property.Type = PropertyType::Float;
+		property.Size = sizeof(float);
+		property.Kind = PropertyKind::Field;
+		property.ReplicaLocalWrite = true;
+		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Humanoid>()});
+		property.Writes = property.Reads;
+		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+			if (!store.Has<Humanoid>(instance)) return false;
+			*static_cast<float *>(out) = HipHeightOf(store, instance);
+			return true;
+		};
+		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
+			const float asked = *static_cast<const float *>(value);
+			if (!store.Has<Humanoid>(instance) || std::isnan(asked)) return false;
+			const float height = std::clamp(asked, 0.0f, MAXIMUM_HIP_HEIGHT);
+			if (store.AdoptOnly() && !ecs::Store::IsPredicted(instance))
+				return SetLocalHipHeight(store, instance, height);
+			store.GetMutable<Humanoid>(instance)->HipHeight = height;
+			return true;
+		};
+		return property;
+	}
+
+	PropertyDescriptor PlatformStandProperty() {
+		PropertyDescriptor property;
+		property.Name = core::Name("PlatformStand");
+		property.Type = PropertyType::Bool;
+		property.Size = sizeof(bool);
+		property.Kind = PropertyKind::Structural;
+		property.ReplicaLocalWrite = true;
+		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Humanoid>()});
+		property.Writes = property.Reads;
+		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+			if (!store.Has<Humanoid>(instance)) return false;
+			*static_cast<bool *>(out) = PlatformStandOf(store, instance);
+			return true;
+		};
+		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
+			if (!store.Has<Humanoid>(instance)) return false;
+			const bool standing = *static_cast<const bool *>(value);
+			if (store.AdoptOnly() && !ecs::Store::IsPredicted(instance))
+				return SetLocalPlatformStand(store, instance, standing);
+			return SetPlatformStand(store, instance, standing);
+		};
+		return property;
+	}
+	//@}
 
 	// `Humanoid.Jump`: whether a jump is latched for the next step.
 	//

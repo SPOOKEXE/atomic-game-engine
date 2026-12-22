@@ -10,9 +10,11 @@
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Property.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/scene/Audio.hpp>
 #include <engine/scene/Chat.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/DrawInstance.hpp>
+#include <engine/scene/Localization.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/Teams.hpp>
@@ -20,11 +22,17 @@
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/scene/characters/CharacterOutfits.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/Ragdoll.hpp>
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
+#include <engine/scene/environment/FallHeight.hpp>
+#include <engine/scene/environment/GpuBodyField.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
+#include <engine/scene/streaming/WorldStreaming.hpp>
+#include <engine/scene/vehicles/Seats.hpp>
+#include <engine/scene/vehicles/Vehicles.hpp>
 
 #include <algorithm>
 #include <array>
@@ -451,7 +459,7 @@ namespace engine::scene {
 			std::string_view Parent;
 		};
 
-		constexpr std::array<ServiceDesc, 16> SERVICES{{
+		constexpr std::array<ServiceDesc, 19> SERVICES{{
 			// **Workspace first, and the order matters.** These are created in
 			// this order and the explorer draws roots in creation order, so
 			// this is the order an author sees - Workspace at the top, exactly
@@ -519,6 +527,19 @@ namespace engine::scene {
 			// authority builds and drives them; a client may list the outfits
 			// and read who drives a body. See `script/src/CharacterMethods.hpp`.
 			{"CharacterService", ServiceScope::Shared, {}},
+
+			// **`Shared`: the tables under it are what every client translates
+			// its interface with.** The locale it answers is each viewer's own.
+			// See `Localization.hpp`.
+			{"LocalizationService", ServiceScope::Shared, {}},
+
+			// **`Shared`: a client needs the grid and the cells to know what it
+			// may ask for.** See `streaming/WorldStreaming.hpp`.
+			{"WorldStreamingService", ServiceScope::Shared, {}},
+
+			// **`Shared`: a sound under it is heard everywhere at one level, by
+			// every client.** Its methods are `script/src/SoundService.cpp`'s.
+			{"SoundService", ServiceScope::Shared, {}},
 		}};
 
 		// `workspace.CurrentCamera`: a reference over the `ActiveCamera` resource.
@@ -598,6 +619,41 @@ namespace engine::scene {
 				return true;
 			};
 
+			return property;
+		}
+
+		// `SoundService.Volume`: the master gain, over the `AudioState` resource.
+		//
+		// A read never creates the resource, and a write does. Each client's
+		// level is its own to set, as its listener is.
+		PropertyDescriptor MasterVolumeProperty() {
+			PropertyDescriptor property;
+			property.Name = core::Name("Volume");
+			property.Type = PropertyType::Float;
+			property.Size = sizeof(float);
+			property.Kind = PropertyKind::Resource;
+			property.ReplicaLocalWrite = true;
+			property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<AudioState>()});
+			property.Writes = property.Reads;
+
+			property.Get = [](const ecs::Store &store, ecs::Entity, void *out) -> bool {
+				const AudioState *audio = store.Resource<AudioState>();
+				*static_cast<float *>(out) =
+					audio == nullptr ? AudioState{}.MasterVolume : audio->MasterVolume;
+				return true;
+			};
+
+			// Above 1 is stored as written: a mixer sums, and the clamp happens
+			// once at the output stage.
+			property.Set = [](ecs::Store &store, ecs::Entity, const void *value) -> bool {
+				const float volume = *static_cast<const float *>(value);
+				if (std::isnan(volume)) return false;
+				const AudioState *existing = store.Resource<AudioState>();
+				AudioState audio = existing == nullptr ? AudioState{} : *existing;
+				audio.MasterVolume = volume;
+				store.SetResource(audio);
+				return true;
+			};
 			return property;
 		}
 
@@ -734,6 +790,33 @@ namespace engine::scene {
 					return false;
 				}
 				store.SetResource(Gravity{core::Vector3{0.0f, -down, 0.0f}});
+				return true;
+			};
+
+			return property;
+		}
+
+		// `Workspace.FallenPartsDestroyHeight`, over the `FallHeight` resource.
+		// A value that is not a number means none, as negative infinity does.
+		PropertyDescriptor FallHeightProperty() {
+			PropertyDescriptor property;
+			property.Name = core::Name("FallenPartsDestroyHeight");
+			property.Type = PropertyType::Float;
+			property.Size = sizeof(float);
+			property.Kind = PropertyKind::Resource;
+
+			property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<FallHeight>()});
+			property.Writes = property.Reads;
+
+			property.Get = [](const ecs::Store &store, ecs::Entity, void *out) -> bool {
+				const FallHeight *held = store.Resource<FallHeight>();
+				*static_cast<float *>(out) = (held != nullptr ? *held : FallHeight{}).Lowest;
+				return true;
+			};
+
+			property.Set = [](ecs::Store &store, ecs::Entity, const void *value) -> bool {
+				const float lowest = *static_cast<const float *>(value);
+				store.SetResource(std::isnan(lowest) ? FallHeight{} : FallHeight{lowest});
 				return true;
 			};
 
@@ -1009,7 +1092,15 @@ namespace engine::scene {
 			{"SurfaceBounces", "How many mirror-in-mirror levels the world resolves; 0 picks automatically."},
 			{"MaxSurfaces", "Most surface panes drawn at once; 0 draws none."},
 			{"Gravity", "Downward acceleration of every dynamic body, in metres per second squared."},
+			{"FallenPartsDestroyHeight",
+			 "Height below which moving bodies are removed and characters die; negative infinity is off."},
 			{"Terrain", "Read-only: the world's Terrain instance."},
+		};
+
+		constexpr ecs::PropertyDoc SOUND_SERVICE_PROPERTY_DOCS[] = {
+			{"Volume",
+			 "Linear level of every sound in the world, over each sound's and group's own; 1 is as "
+			 "authored."},
 		};
 
 		constexpr ecs::PropertyDoc TERRAIN_PROPERTY_DOCS[] = {
@@ -1158,6 +1249,10 @@ namespace engine::scene {
 					registered = Classes::Register(desc.Name, service, playersSet);
 				} else if (desc.Name == "StarterPlayer") {
 					registered = Classes::Register(desc.Name, service, starterPlayerSet);
+				} else if (desc.Name == "WorldStreamingService") {
+					registered = Classes::Register(
+						desc.Name, service, std::array{ecs::Components::Of<StreamingSettings>()}
+					);
 				} else {
 					registered = Classes::Register(desc.Name, service, {});
 				}
@@ -1253,6 +1348,7 @@ namespace engine::scene {
 			Classes::Computed(workspace, SurfaceBouncesProperty());
 			Classes::Computed(workspace, MaxSurfacesProperty());
 			Classes::Computed(workspace, GravityProperty());
+			Classes::Computed(workspace, FallHeightProperty());
 			RegisterRainWorkspaceProperties(workspace);
 
 			Classes::Computed(workspace, WorkspaceTerrainProperty());
@@ -1325,6 +1421,9 @@ namespace engine::scene {
 				);
 			}
 
+			const ClassId soundService = Classes::Find(core::Name("SoundService"));
+			Classes::Computed(soundService, MasterVolumeProperty());
+
 			const ClassId lighting = Classes::Find(core::Name("Lighting"));
 			Classes::Property<&LightingServiceComponent::Ambient>(lighting, "Ambient");
 			Classes::Property<&LightingServiceComponent::OutdoorAmbient>(lighting, "OutdoorAmbient");
@@ -1361,6 +1460,7 @@ namespace engine::scene {
 			TagDeclaredProperties(players, core::Name("Player"));
 			TagDeclaredProperties(starterPlayer, core::Name("Player"));
 			TagDeclaredProperties(lighting, core::Name("Lighting"));
+			TagDeclaredProperties(soundService, core::Name("Audio"));
 			TagProperty(player, "Character", "Character");
 			for (const std::string_view property : {"PlayerGui", "PlayerScripts", "Backpack", "StarterGear"})
 				TagProperty(player, property, "Identity");
@@ -1393,6 +1493,13 @@ namespace engine::scene {
 				 {"CurrentCamera", "SurfaceBounces", "MaxSurfaces", "Terrain", "RainExposureExtent"})
 				TagProperty(workspace, property, property == "CurrentCamera" ? "Camera" : "Rendering");
 
+			RegisterLocalizationProperties(player);
+			RegisterStreamingClasses(Classes::Find(core::Name("WorldStreamingService")));
+			RegisterVehicleClasses();
+			RegisterSeatClass();
+			RegisterRagdollClasses();
+			RegisterGpuBodyFieldClass();
+
 			Classes::Document(service, SERVICE_PROPERTY_DOCS);
 			Classes::Document(workspace, WORKSPACE_PROPERTY_DOCS);
 			Classes::Document(terrain, TERRAIN_PROPERTY_DOCS);
@@ -1405,6 +1512,7 @@ namespace engine::scene {
 			Classes::Document(chatChannel, CHAT_CHANNEL_PROPERTY_DOCS);
 			Classes::Document(chatMember, CHAT_MEMBER_PROPERTY_DOCS);
 			Classes::Document(lighting, LIGHTING_PROPERTY_DOCS);
+			Classes::Document(soundService, SOUND_SERVICE_PROPERTY_DOCS);
 
 			return service;
 		}
@@ -1530,6 +1638,11 @@ namespace engine::scene {
 		return ServiceOf(store, Classes::Find(core::Name("StarterPlayer")));
 	}
 
+	Entity SoundServiceOf(const Store &store) {
+		static const core::Name SOUND_SERVICE("SoundService");
+		return ServiceOf(store, Classes::Find(SOUND_SERVICE));
+	}
+
 	bool InReplicatedFirst(const Store &store, Entity instance) {
 		return InReplicatedFirst(store, instance, Classes::Find(core::Name("ReplicatedFirst")));
 	}
@@ -1554,6 +1667,13 @@ namespace engine::scene {
 			}
 		}
 		return false;
+	}
+
+	bool ArrivesFirst(const Store &store, Entity instance) {
+		const ClassId guiService = Classes::Find(core::Name("GuiService"));
+		return store.Has<ServiceComponent>(instance) || store.IsA(instance, PlayerClass()) ||
+			   (guiService.IsValid() && store.ClassOf(instance) == guiService) ||
+			   InReplicatedFirst(store, instance);
 	}
 
 	ServiceScope ScopeOfInstance(const Store &store, Entity instance) {
@@ -1587,7 +1707,10 @@ namespace engine::scene {
 	}
 
 	namespace {
-		std::array<ClassId, 13> ClientVisibleServiceClasses() {
+		// `GuiService` is last, which `ServiceVisibleToClients` relies on.
+		using VisibleServiceClasses = std::array<ClassId, 16>;
+
+		VisibleServiceClasses ClientVisibleServiceClasses() {
 			return {
 				Classes::Find(core::Name("Workspace")),
 				Classes::Find(core::Name("Lighting")),
@@ -1598,6 +1721,9 @@ namespace engine::scene {
 				Classes::Find(core::Name("Players")),
 				Classes::Find(core::Name("Teams")),
 				Classes::Find(core::Name("ChatService")),
+				Classes::Find(core::Name("LocalizationService")),
+				Classes::Find(core::Name("WorldStreamingService")),
+				Classes::Find(core::Name("SoundService")),
 				// Roblox replicates it, and its `CharacterController` is the module
 				// a predicting client binds.
 				Classes::Find(core::Name("StarterPlayer")),
@@ -1608,7 +1734,7 @@ namespace engine::scene {
 		}
 
 		bool
-		ServiceVisibleToClients(const Store &store, Entity service, const std::array<ClassId, 13> &allowed) {
+		ServiceVisibleToClients(const Store &store, Entity service, const VisibleServiceClasses &allowed) {
 			if (std::find(allowed.begin(), allowed.end(), store.ClassOf(service)) == allowed.end())
 				return false;
 
@@ -1646,7 +1772,7 @@ namespace engine::scene {
 			Entity instance,
 			Entity parent,
 			bool parentReplicated,
-			const std::array<ClassId, 13> &allowed
+			const VisibleServiceClasses &allowed
 		) {
 			const ClassId klass = store.ClassOf(instance);
 			const ecs::ClassInfo &described = Classes::Describe(klass);

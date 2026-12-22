@@ -16,6 +16,8 @@
 // checked-in expectation, a tool that compares, and a rule that says if the two
 // disagree the question is which one is wrong.
 
+#include "MathDeclarations.hpp"
+
 #include <engine/core/Arguments.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -24,13 +26,14 @@
 #include <engine/gui/Registration.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
-#include <engine/scene/content/MaterialGraphs.hpp>
-#include <engine/scene/content/MaterialLayers.hpp>
+#include <engine/scene/cameras/RenderCameras.hpp>
 #include <engine/scene/content/RenderPasses.hpp>
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
+#include <engine/scene/materials/MaterialGraphs.hpp>
+#include <engine/scene/materials/MaterialLayers.hpp>
 #include <engine/script/Datatypes.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/ServiceCatalogue.hpp>
@@ -104,6 +107,8 @@ namespace {
 			return "NumberSequence";
 		case PropertyType::ColorSequence:
 			return "ColorSequence";
+		case PropertyType::Ray:
+			return "Ray";
 		case PropertyType::Opaque:
 			break;
 		}
@@ -203,6 +208,8 @@ namespace {
 			return "NumberSequence";
 		case PropertyType::ColorSequence:
 			return "ColorSequence";
+		case PropertyType::Ray:
+			return "Ray";
 		case PropertyType::Reference:
 			return "Instance";
 		case PropertyType::Enum:
@@ -264,6 +271,8 @@ namespace {
 			return "NumberSequence";
 		case PropertyType::ColorSequence:
 			return "ColorSequence";
+		case PropertyType::Ray:
+			return "Ray";
 		case PropertyType::Reference:
 			return "Instance";
 		case PropertyType::Enum:
@@ -797,8 +806,13 @@ declare extern type ChangedSignal with
 end
 
 declare extern type RemoteEventSignal with
-	function Connect(self, handler: (payload: string, sender: Player?) -> ()): RBXScriptConnection
-	function Once(self, handler: (payload: string, sender: Player?) -> ()): RBXScriptConnection
+	function Connect(self, handler: (sender: Player, ...any) -> ()): RBXScriptConnection
+	function Once(self, handler: (sender: Player, ...any) -> ()): RBXScriptConnection
+end
+
+declare extern type RemoteClientEventSignal with
+	function Connect(self, handler: (...any) -> ()): RBXScriptConnection
+	function Once(self, handler: (...any) -> ()): RBXScriptConnection
 end
 
 -- `ChangeHistoryService`'s events, answered in Studio plugins only.
@@ -914,6 +928,112 @@ declare extern type TouchPinchSignal with
 	): RBXScriptConnection
 end
 
+-- What `TouchPan` calls a handler with.
+declare extern type TouchPanSignal with
+	function Connect(
+		self,
+		handler: (
+			touchPositions: { Vector2 },
+			totalTranslation: Vector2,
+			velocity: Vector2,
+			state: Enum_UserInputState,
+			gameProcessedEvent: boolean
+		) -> ()
+	): RBXScriptConnection
+	function Once(
+		self,
+		handler: (
+			touchPositions: { Vector2 },
+			totalTranslation: Vector2,
+			velocity: Vector2,
+			state: Enum_UserInputState,
+			gameProcessedEvent: boolean
+		) -> ()
+	): RBXScriptConnection
+end
+
+-- What `TouchSwipe` calls a handler with.
+declare extern type TouchSwipeSignal with
+	function Connect(
+		self,
+		handler: (
+			swipeDirection: Enum_SwipeDirection,
+			numberOfTouches: number,
+			gameProcessedEvent: boolean
+		) -> ()
+	): RBXScriptConnection
+	function Once(
+		self,
+		handler: (
+			swipeDirection: Enum_SwipeDirection,
+			numberOfTouches: number,
+			gameProcessedEvent: boolean
+		) -> ()
+	): RBXScriptConnection
+end
+
+-- What `TouchLongPress` calls a handler with.
+declare extern type TouchLongPressSignal with
+	function Connect(
+		self,
+		handler: (
+			touchPositions: { Vector2 },
+			state: Enum_UserInputState,
+			gameProcessedEvent: boolean
+		) -> ()
+	): RBXScriptConnection
+	function Once(
+		self,
+		handler: (
+			touchPositions: { Vector2 },
+			state: Enum_UserInputState,
+			gameProcessedEvent: boolean
+		) -> ()
+	): RBXScriptConnection
+end
+
+-- What `TouchTapInWorld` calls a handler with.
+declare extern type TouchTapInWorldSignal with
+	function Connect(
+		self,
+		handler: (
+			position: Vector2,
+			processedByUI: boolean
+		) -> ()
+	): RBXScriptConnection
+	function Once(
+		self,
+		handler: (
+			position: Vector2,
+			processedByUI: boolean
+		) -> ()
+	): RBXScriptConnection
+end
+
+-- What `TouchRotate` calls a handler with.
+declare extern type TouchRotateSignal with
+	function Connect(
+		self,
+		handler: (
+			touchPositions: { Vector2 },
+			rotation: number,
+			velocity: number,
+			state: Enum_UserInputState,
+			gameProcessedEvent: boolean
+		) -> ()
+	): RBXScriptConnection
+	function Once(
+		self,
+		handler: (
+			touchPositions: { Vector2 },
+			rotation: number,
+			velocity: number,
+			state: Enum_UserInputState,
+			gameProcessedEvent: boolean
+		) -> ()
+	): RBXScriptConnection
+end
+
 -- What the gamepad connection signals call a handler with.
 declare extern type GamepadConnectionSignal with
 	function Connect(self, handler: (gamepad: Enum_UserInputType) -> ()): RBXScriptConnection
@@ -952,6 +1072,10 @@ declare extern type UserInputServiceType with
 	-- True when the machine has a touch screen or a finger has landed.
 	read TouchEnabled: boolean
 
+	-- What to show prompts and controls for: the kind of device last used, among
+	-- the ones this machine has.
+	read PreferredInput: Enum_PreferredInput
+
 	-- These devices are not implemented, so their capability flags stay false.
 	read VREnabled: boolean
 	read AccelerometerEnabled: boolean
@@ -983,18 +1107,38 @@ declare extern type UserInputServiceType with
 	-- `UserInputType.Touch` and the finger's position in window pixels.
 	-- `gameProcessedEvent` is true when the finger landed on a GUI element
 	-- that takes input. `InputBegan`, `InputChanged` and `InputEnded` fire for
-	-- each finger as well.
+	-- each finger as well, and so do a `GuiObject`'s, all with the same object.
 	read TouchStarted: InputSignal
 	read TouchMoved: InputSignal
 	read TouchEnded: InputSignal
 
-	-- A finger lifted soon after landing without travelling or pinching.
+	-- A finger lifted soon after landing without travelling. `TouchTapInWorld`
+	-- fires for the same tap with its one position.
 	read TouchTap: TouchTapSignal
+	read TouchTapInWorld: TouchTapInWorldSignal
+
+	-- A finger held half a second where it landed, then each move until it lifts.
+	read TouchLongPress: TouchLongPressSignal
 
 	-- Two fingers moving apart or together: their positions, their distance
 	-- over the distance when the pinch began, how fast that changes per
 	-- second, and `Begin`, `Change` or `End`.
 	read TouchPinch: TouchPinchSignal
+
+	-- The same two fingers turning around each other: the turn since it began, in
+	-- radians and clockwise, and how fast it turns per second.
+	read TouchRotate: TouchRotateSignal
+
+	-- The held fingers dragged: the first two's positions, how far they moved
+	-- together since the first landed, and pixels per second.
+	read TouchPan: TouchPanSignal
+
+	-- A quick drag that lifted: which way, and how many fingers.
+	read TouchSwipe: TouchSwipeSignal
+
+	-- Fires with nothing when the property's answer changes: `TouchEnabled` and
+	-- the other device flags, `PreferredInput`, or a property a script wrote.
+	function GetPropertyChangedSignal(self, property: string): PropertyChangedSignal
 
 	function IsKeyDown(self, key: Enum_KeyCode): boolean
 
@@ -1030,9 +1174,9 @@ end
 
 -- **What `UserInputService` deliberately does not have**, which is the half a
 -- migrating author needs most. `script/src/UserInputService.cpp` names each and
--- what closing it would take; the short version is that there is no touch
--- surface, cursor image in `render` or keyboard-layout query below L12, so the
--- six touch signals, `MouseIcon` and `GetStringForKeyCode` remain absent.
+-- what closing it would take; the short version is that there is no cursor
+-- image in `render` or keyboard-layout query below L12, so `MouseIcon` and
+-- `GetStringForKeyCode` remain absent.
 -- `TextBoxFocused` and its twin are absent for a different reason: the
 -- fact exists and reaches a script as `textBox.Focused`, and a world-subject row
 -- firing about an instance would put the two input pumps in each other's work.
@@ -1046,9 +1190,8 @@ declare UserInputService: UserInputServiceType
 -- touch surface, so the pair is not bound and reporting them as empty strings
 -- would claim they had been set to nothing.
 declare extern type BoundActionInfo with
-	-- The keys this action claims. **Keys only**: `BindAction` takes
-	-- `Enum.KeyCode` here where Roblox also takes `Enum.UserInputType`.
-	read inputTypes: { Enum_KeyCode }
+	-- The keys and input types this action claims, in the order they were bound.
+	read inputTypes: { Enum_KeyCode | Enum_UserInputType }
 
 	read priorityLevel: number
 
@@ -1075,12 +1218,16 @@ declare extern type ContextActionServiceType with
 	-- `Enum.ContextActionResult.Pass` hands the press to the next claim down;
 	-- `Sink`, `nil`, or a handler that raised, stop it here. Returning nothing is
 	-- the ordinary case and sinks, which is Roblox's default.
+	--
+	-- An `Enum.UserInputType` claims every input of that type: `MouseButton1`
+	-- for clicks, `MouseWheel` for the wheel. A press the interface took, or a
+	-- key typed into a `TextBox`, does not start an action.
 	function BindAction(
 		self,
 		name: string,
 		handler: (string, Enum_UserInputState, InputObject) -> Enum_ContextActionResult?,
 		createTouchButton: boolean,
-		...: Enum_KeyCode
+		...: Enum_KeyCode | Enum_UserInputType
 	): ()
 
 	function BindActionAtPriority(
@@ -1089,7 +1236,7 @@ declare extern type ContextActionServiceType with
 		handler: (string, Enum_UserInputState, InputObject) -> Enum_ContextActionResult?,
 		createTouchButton: boolean,
 		priority: number,
-		...: Enum_KeyCode
+		...: Enum_KeyCode | Enum_UserInputType
 	): ()
 
 	function UnbindAction(self, name: string): ()
@@ -1149,21 +1296,22 @@ declare extern type AncestrySignal with
 	function Once(self, handler: (instance: Instance, parent: Instance) -> ()): RBXScriptConnection
 end
 
--- The 2D tree's input, in two shapes because the arguments differ.
+-- The 2D tree's input, in three shapes because the arguments differ.
 --
--- **`GuiSignal` takes no arguments and that is deliberate rather than
--- unfinished.** Roblox hands `Activated`, `InputBegan` and `InputEnded` an
--- `InputObject`, and a handler that cannot rely on an argument is better than
--- one relying on an argument that will move.
---
--- **The datatype exists since v0.16 and this still takes none**, which is a
--- narrower gap than it was. `gui::GuiEvent` carries a kind, an entity and two
--- points - no key, no button, no `Enum.UserInputType` - so an `InputObject`
--- built for these would have to *invent* the field a handler reads it for. What
--- closing it needs is `gui::Router` recording which button produced an event.
+-- `GuiSignal` takes no arguments: Roblox hands `Activated` an `InputObject`,
+-- and here a key, a gamepad or a screen reader can activate a button with no
+-- pointer report behind it.
 declare extern type GuiSignal with
 	function Connect(self, handler: () -> ()): RBXScriptConnection
 	function Once(self, handler: () -> ()): RBXScriptConnection
+end
+
+-- What a `GuiObject`'s `InputBegan`, `InputChanged` and `InputEnded` call a
+-- handler with: which button, finger, motion or wheel notch it was, in canvas
+-- pixels.
+declare extern type InputObjectSignal with
+	function Connect(self, handler: (input: InputObject) -> ()): RBXScriptConnection
+	function Once(self, handler: (input: InputObject) -> ()): RBXScriptConnection
 end
 
 -- `tween.Completed`, which takes no arguments.
@@ -1184,13 +1332,77 @@ declare extern type AnimationTrackSignal with
 	function Once(self, handler: () -> ()): RBXScriptConnection
 end
 
+-- A `VideoFrame`'s signals, each called with the `Video` it is about.
+declare extern type VideoSignal with
+	function Connect(self, handler: (video: string) -> ()): RBXScriptConnection
+	function Once(self, handler: (video: string) -> ()): RBXScriptConnection
+end
+
+-- A `Sound`'s signals, each called with the `SoundId` it is about.
+declare extern type SoundSignal with
+	function Connect(self, handler: (soundId: string) -> ()): RBXScriptConnection
+	function Once(self, handler: (soundId: string) -> ()): RBXScriptConnection
+end
+
+-- `sound.DidLoop`, which adds how many times it has looped since `Play`.
+declare extern type SoundLoopSignal with
+	function Connect(self, handler: (soundId: string, numOfTimesLooped: number) -> ()): RBXScriptConnection
+	function Once(self, handler: (soundId: string, numOfTimesLooped: number) -> ()): RBXScriptConnection
+end
+
 -- `humanoid.StateChanged`, called with the state left and the state entered.
 declare extern type StateChangedSignal with
 	function Connect(self, handler: (old: string, new: string) -> ()): RBXScriptConnection
 	function Once(self, handler: (old: string, new: string) -> ()): RBXScriptConnection
 end
 
--- `humanoid.Jumping` and `FreeFalling`, called with whether the state began.
+-- `WorldStreamingService.CellActivated` and `CellDeactivated`.
+declare extern type CellRevisionSignal with
+	function Connect(self, handler: (cell: string, revision: number) -> ()): RBXScriptConnection
+	function Once(self, handler: (cell: string, revision: number) -> ()): RBXScriptConnection
+end
+
+-- `WorldStreamingService.OriginMoved`, called with what to add to a position a
+-- script kept, before anything else runs after the move.
+declare extern type OriginMovedSignal with
+	function Connect(self, handler: (shift: Vector3) -> ()): RBXScriptConnection
+	function Once(self, handler: (shift: Vector3) -> ()): RBXScriptConnection
+end
+
+-- `WorldStreamingService.CellSuspended`, called with the cell.
+declare extern type CellSignal with
+	function Connect(self, handler: (cell: string) -> ()): RBXScriptConnection
+	function Once(self, handler: (cell: string) -> ()): RBXScriptConnection
+end
+
+-- `WorldStreamingService.PlayerEnteredRegion` and `PlayerLeftRegion`. The region
+-- is nil when it was destroyed.
+declare extern type RegionVisitSignal with
+	function Connect(self, handler: (player: Player, region: StreamingRegion?) -> ()): RBXScriptConnection
+	function Once(self, handler: (player: Player, region: StreamingRegion?) -> ()): RBXScriptConnection
+end
+
+-- `WorldStreamingService.RegionReady`, called with a group that is all here, and
+-- `RegionLeaving`, with one nobody wants any more.
+declare extern type RegionSignal with
+	function Connect(self, handler: (region: StreamingRegion?) -> ()): RBXScriptConnection
+	function Once(self, handler: (region: StreamingRegion?) -> ()): RBXScriptConnection
+end
+
+-- `WorldStreamingService.CellResumed`, called with the cell and the seconds of
+-- simulation it stood still if it is `OfflineAdvance`, else zero.
+declare extern type CellResumedSignal with
+	function Connect(self, handler: (cell: string, seconds: number) -> ()): RBXScriptConnection
+	function Once(self, handler: (cell: string, seconds: number) -> ()): RBXScriptConnection
+end
+
+-- `WorldStreamingService.CellFailed`, called with the cell and why.
+declare extern type CellFailedSignal with
+	function Connect(self, handler: (cell: string, reason: string) -> ()): RBXScriptConnection
+	function Once(self, handler: (cell: string, reason: string) -> ()): RBXScriptConnection
+end
+
+-- `humanoid.Jumping`, `FreeFalling` and `PlatformStanding`, called with whether the state began.
 declare extern type StateActiveSignal with
 	function Connect(self, handler: (active: boolean) -> ()): RBXScriptConnection
 	function Once(self, handler: (active: boolean) -> ()): RBXScriptConnection
@@ -1270,19 +1482,49 @@ end
 
 -- --- queries ---------------------------------------------------------------
 
+-- The filter every world query takes. What each member leaves out is decided
+-- before any exact shape is tested.
 declare extern type RaycastParams with
+	-- Finds only what this group collides with. Raises for a group nobody
+	-- registered.
 	CollisionGroup: string
 
-	-- The most entities an overlap or a cast will report. Ignored by `Raycast`,
-	-- which reports one hit or none.
-	--
-	-- A result exactly this long may have been truncated, which is the author's
-	-- own instruction rather than a silent loss. Clamped to 65536.
+	-- The most parts an overlap or a cast reports, at most 65536. `Raycast` and
+	-- the casts that answer with one hit ignore it.
 	MaxParts: number
+
+	-- `Exclude` passes through the listed instances and everything under them.
+	-- `Include` finds only those.
+	FilterType: "Exclude" | "Include"
+	FilterDescendantsInstances: { Instance }
+
+	-- What to do with parts whose `CanCollide` is false.
+	Triggers: "Include" | "Exclude" | "Only"
+
+	-- What the answer is for. A camera or an aim passes through parts marked
+	-- with `PhysicsService:SetQueryPassThrough`. Movement passes through
+	-- one-way surfaces that its direction may pass.
+	Purpose: "Any" | "Movement" | "Camera" | "Aim"
+
+	-- Whether the last query asked with this found more than it reported.
+	read Truncated: boolean
 end
 
 declare RaycastParams: {
 	new: () -> RaycastParams,
+}
+
+-- Where a query met a part. `Distance` is along the motion, and for
+-- `GetClosestPoint` it is how far the surface is, negative inside.
+export type RaycastResult = {
+	Instance: Instance,
+	Position: Vector3,
+	Normal: Vector3,
+	Distance: number,
+	-- The part's surface name: what it feels like, not what it looks like.
+	Material: string,
+	-- The query began inside the part, so `Distance` is zero.
+	StartsInside: boolean,
 }
 
 )LUAU";
@@ -1309,10 +1551,18 @@ declare extern type Vector2 with
 	function __add(self, other: Vector2): Vector2
 	function __sub(self, other: Vector2): Vector2
 	function __mul(self, other: Vector2 | number): Vector2
+	function __div(self, other: number): Vector2
+	function __unm(self): Vector2
+	function Dot(self, other: Vector2): number
+	function Lerp(self, goal: Vector2, alpha: number): Vector2
 end
 
 declare Vector2: {
 	new: (x: number?, y: number?) -> Vector2,
+	zero: Vector2,
+	one: Vector2,
+	xAxis: Vector2,
+	yAxis: Vector2,
 }
 
 declare extern type UDim with
@@ -1333,10 +1583,12 @@ declare extern type UDim2 with
 	Height: UDim
 	function __add(self, other: UDim2): UDim2
 	function __sub(self, other: UDim2): UDim2
+	function Lerp(self, goal: UDim2, alpha: number): UDim2
 end
 
 declare UDim2: {
-	new: (xScale: number?, xOffset: number?, yScale: number?, yOffset: number?) -> UDim2,
+	new: ((xScale: number?, xOffset: number?, yScale: number?, yOffset: number?) -> UDim2)
+		& ((x: UDim, y: UDim) -> UDim2),
 	-- Four numbers where two are zero is noise an author stops reading.
 	fromScale: (x: number?, y: number?) -> UDim2,
 	fromOffset: (x: number?, y: number?) -> UDim2,
@@ -1385,6 +1637,7 @@ declare NumberRange: {
 export type EngineAttribute =
 	boolean | number | string | Vector3 | Color3 | CFrame
 	| Vector2 | UDim | UDim2 | Rect | NumberRange | NumberSequence | ColorSequence
+	| EnumItem
 
 declare extern type NumberSequenceKeypoint with
 	read Time: number
@@ -1576,115 +1829,6 @@ declare DateTime: {
 	fromIsoDate: (iso: string) -> DateTime?,
 }
 
--- Bulk, deterministic kernels over packed little-endian vertex streams: f32
--- values, u32 indices, u16 skin indices. Each returns false and writes nothing
--- when a stream is too short for its count or an index is out of range.
--- `script/MeshKernels.hpp` gives every layout.
-declare MeshKernels: {
-	-- out[i] += a * x[i] for count f32 values.
-	Axpy: (out: buffer, a: number, x: buffer, count: number) -> boolean,
-	-- out[v * stride + k] += weights[v] * x[v * stride + k].
-	WeightedAxpy: (out: buffer, weights: buffer, x: buffer, count: number, stride: number) -> boolean,
-	-- Linear blend skinning: 3x4 row-major matrices, 4 u16 indices and 4 f32
-	-- weights per vertex.
-	Transform: (out: buffer, input: buffer, matrices: buffer, indices: buffer, weights: buffer, count: number) -> boolean,
-	-- Area-weighted normals over u32 triangles; weld names each vertex's
-	-- canonical vertex so seam duplicates share a normal.
-	Normals: (out: buffer, positions: buffer, triangles: buffer, weld: buffer?, count: number) -> boolean,
-	-- Masked Laplacian smoothing over CSR adjacency (u32 offsets, u32 neighbours).
-	Laplacian: (out: buffer, positions: buffer, adjacency: { buffer } | { offsets: buffer, neighbours: buffer }, mask: buffer?, iterations: number, amount: number) -> boolean,
-	-- out[i] = input[indices[i]], each element width 4-byte words.
-	Gather: (out: buffer, input: buffer, indices: buffer, width: number) -> boolean,
-	-- out[indices[i]] = input[i]; a later entry wins a shared slot.
-	Scatter: (out: buffer, input: buffer, indices: buffer, width: number) -> boolean,
-	-- components values per row from input (row indices[indexOffset / 4 + r]
-	-- when given) to out row r, converted between "u8", "u16", "u32" and
-	-- "f32" as value * multiply / divide in doubles.
-	Interleave: (out: buffer, to: { offset: number, stride: number, type: string }, input: buffer, from: { offset: number, stride: number, type: string }, components: number, count: number, indices: buffer?, indexOffset: number?, multiply: number?, divide: number?) -> boolean,
-	-- f32 depth under each vertex along its inward normal, marched through a
-	-- cell hash from starts[v] (limit skips it), plus inset.
-	InnerDepth: (out: buffer, positions: buffer, normals: buffer, triangles: buffer, triangleCount: number, vertexCount: number, starts: buffer, limit: number, cell: number, inset: number) -> boolean,
-}
-
--- Texture-space painting of a UV-mapped mesh from shapes on its surface, in
--- the same arithmetic as plain Luau loops over the same numbers. Nil and
--- nothing written when a buffer is too short or an index is out of range.
--- `script/RasterKernels.hpp` gives every layout.
-declare RasterKernels: {
-	-- Capsules (9 f32: a, b, radius, strength, kind) rasterised into one UDIM
-	-- tile of RGBA8 pixels; mesh streams are byte offsets into `mesh`. Whether
-	-- any texel was written (or raised, with channels).
-	Capsules: (pixels: buffer, width: number, height: number, tile: number, mesh: buffer, streams: { triangles: number, triangleCount: number, cornerVertex: number, cornerUV: number, positions: number }, values: buffer, capsules: buffer, count: number, kinds: buffer, cell: number, channels: boolean?) -> boolean?,
-}
-
--- The inner loops of a script's own cloth, soft tissue and soft bones, over
--- little-endian f64 buffers; each matches a Luau loop over the same numbers
--- in doubles. False and nothing written when a buffer is too short or an
--- index is out of range. `script/DeformKernels.hpp` gives every layout.
-declare DeformKernels: {
-	-- XPBD links: per link u32 a, u32 b, f64 rest, compliance, squashCompliance.
-	SolveLinks: (positions: buffer, weights: buffer, links: buffer, count: number, iterations: number) -> boolean,
-	-- Translational shape matching over CSR clusters.
-	ShapeMatch: (positions: buffer, pinned: buffer, offsets: buffer, members: buffer, rest: buffer, clusters: number, share: number) -> boolean,
-	-- Dual-quaternion skinning of a bone chain with stretch and girth.
-	DualQuaternionSkin: (out: buffer, rest: buffer, bones: buffer, boneCount: number, offsets: buffer, influences: buffer, vertices: number, girth: number) -> boolean,
-}
-
-)LUAU"
-		R"LUAU(-- Geometry-node kernels over f64 x, y, z position and u32 index buffers, in
--- the same arithmetic as plain Luau loops over the same numbers. False and
--- nothing written when a buffer is too short. `script/GeometryKernels.hpp`
--- gives every size.
-declare GeometryKernels: {
-	Bands: (indices: buffer, rings: number, sides: number, closed: boolean) -> boolean,
-	Tube: (positions: buffer, points: buffer, count: number, radius: number, taper: number, sides: number, closed: boolean) -> boolean,
-	Lathe: (positions: buffer, profile: buffer, rows: number, sides: number, ox: number, oy: number, oz: number) -> boolean,
-	Cap: (positions: buffer, indices: buffer, points: buffer, count: number, height: number, rings: number, flip: boolean) -> boolean,
-	Stitch: (positions: buffer, a: buffer, aCount: number, b: buffer, bCount: number, count: number) -> boolean,
-	Mirror: (positions: buffer, indices: buffer, source: buffer, vertices: number, sourceIndices: buffer, indexCount: number) -> boolean,
-	Merge: (positions: buffer, indices: buffer, a: buffer, aVertices: number, aIndices: buffer, aIndexCount: number, b: buffer, bVertices: number, bIndices: buffer, bIndexCount: number) -> boolean,
-	-- One level; the vertex count written, or false.
-	Subdivide: (positions: buffer, indices: buffer, source: buffer, vertices: number, sourceIndices: buffer, indexCount: number) -> number | false,
-	-- Nearest point on a list of triangles (stride f64 each: a, b, c, value)
-	-- and its value; a triangle whose first corner is reach farther than the
-	-- best so far is skipped. Nil when the buffer is short.
-	NearestOnTriangles: (triangles: buffer, count: number, stride: number, x: number, y: number, z: number, reach: number) -> (number, number, number, number),
-	-- The triangles of selected groups (u8 per vertex in mesh; selected[group]
-	-- nonzero) leaning toward (ox, oy, oz) past the threshold cosine, as a new
-	-- buffer of 11 f64 each: a, b, c, values[a] (f64 per vertex), area.
-	FacingTriangles: (mesh: buffer, streams: { positions: number, triangles: number, triangleCount: number, groups: number }, selected: buffer, values: buffer, ox: number, oy: number, oz: number, threshold: number) -> buffer?,
-}
-
--- A hit on a triangle tree. Triangle counts from 0, like the index stream;
--- A, B and C are the barycentric weights of the hit point.
-export type TriangleHit = { Triangle: number, Distance: number, Position: Vector3, A: number, B: number, C: number }
-
--- Triangle math, and trees over packed streams (f32 xyz positions, u32 ijk
--- triangles). A tree is a self-contained buffer: it copies the corners, so it
--- is rebuilt after the positions move. `script/Geometry.hpp` has the layout.
-declare Triangle: {
-	-- Weights of the point on triangle abc closest to p.
-	ClosestBarycentric: (p: Vector3, a: Vector3, b: Vector3, c: Vector3) -> (number, number, number),
-	-- That point, its weights and its squared distance from p.
-	Closest: (p: Vector3, a: Vector3, b: Vector3, c: Vector3) -> (Vector3, number, number, number, number),
-	-- The point at weights (wa, wb, wc) on abc.
-	Evaluate: (a: Vector3, b: Vector3, c: Vector3, wa: number, wb: number, wc: number) -> Vector3,
-	-- Unit normal by the right-hand rule, or zero for a degenerate triangle.
-	Normal: (a: Vector3, b: Vector3, c: Vector3) -> Vector3,
-	Area: (a: Vector3, b: Vector3, c: Vector3) -> number,
-	-- Distance (in multiples of direction) and weights where the ray meets abc.
-	-- twoSided defaults to true; false skips back faces.
-	Raycast: (origin: Vector3, direction: Vector3, a: Vector3, b: Vector3, c: Vector3, limit: number?, twoSided: boolean?) -> (number?, number?, number?, number?),
-	-- nil when a stream is too short or an index names no vertex.
-	BuildTree: (positions: buffer, triangles: buffer, count: number) -> buffer?,
-	TreeTriangleCount: (tree: buffer) -> number,
-	CastTree: (tree: buffer, origin: Vector3, direction: Vector3, limit: number?, twoSided: boolean?) -> TriangleHit?,
-	-- Every hit along the ray, nearest first.
-	CastTreeAll: (tree: buffer, origin: Vector3, direction: Vector3, limit: number?, twoSided: boolean?) -> { TriangleHit },
-	-- The closest surface point within limit; Distance is straight-line.
-	NearestInTree: (tree: buffer, point: Vector3, limit: number?) -> TriangleHit?,
-}
-
 -- PNG bytes to and from 8-bit straight alpha RGBA, top row first, as a buffer
 -- of width * height * 4 bytes, a flat array of those numbers, or rows
 -- rows[y][x] = {r, g, b, a?}. level is the deflate level, 0 to 9 (default 6).
@@ -1766,13 +1910,14 @@ declare extern type TeleportService with
 	-- A correlated authority result, delivered at the next client script beat.
 	TeleportResult: TeleportResultSignal
 
-	-- A player was handed to the server holding the destination. The player
-	-- stays until its client disconnects, when `PlayerRemoving` fires.
-	Teleported: TeleportedSignal
-
-	-- A teleport to another server did not happen: the destination refused or
-	-- never answered. The player is still here.
+	-- A teleport did not happen: the destination does not exist, refused or
+	-- never answered. The player is still here. `options` is the call's
+	-- `TeleportOptions`, for a retry.
 	TeleportInitFailed: TeleportInitFailedSignal
+
+	-- This client's player got here by teleport. Fires once, and also for a
+	-- handler connected after the arrival.
+	LocalPlayerArrivedFromTeleport: TeleportArrivedSignal
 
 	-- The authority request a client made. The server chooses whether it was
 	-- handled, and only `Processed` makes the player leave this world.
@@ -1780,25 +1925,63 @@ declare extern type TeleportService with
 		Player: Instance,
 		Place: string,
 		Data: any,
+		SpawnName: string,
+		ServerInstanceId: string,
 	}) -> {
 		Decision: Enum_TeleportRequestDecision,
 		Message: string?,
 	})?
 
-	-- Sends a player to another world, with an optional payload. Nothing
-	-- crosses but a name and the data, and the destination rebuilds them. In
-	-- this process the player is removed by the call; a place on another
-	-- server keeps the player here until its client has moved and left.
-	function Teleport(self, placeName: string, player: Instance, data: any?): ()
+	-- Moves one player to another place. Nothing crosses but a name and the
+	-- data, and the destination rebuilds them. The player stays here until the
+	-- destination has it, so a failed teleport costs nothing.
+	--
+	-- On a client the player defaults to `LocalPlayer`, and the call asks the
+	-- server's `TeleportRequested` rather than moving anybody.
+	function Teleport(self, place: string, player: Instance?, data: any?, loadingGui: Instance?): ()
 
-	-- What arrived with this client's player, or nil. Nil on a server, where
-	-- there is no local player to have arrived.
+	-- Moves 1 to 50 players to one server, all together or not at all. Server
+	-- only, like every call below that takes a list.
+	function TeleportAsync(self, place: string, players: { Instance }, options: TeleportOptions?): {
+		PrivateServerId: string,
+		ReservedServerAccessCode: string,
+	}
+
+	-- Moves a party to one server and returns that server's `game.JobId`.
+	function TeleportPartyAsync(self, place: string, players: { Instance }, data: any?, loadingGui: Instance?): string
+
+	-- Moves one player to the server whose `game.JobId` is `instanceId`.
+	function TeleportToPlaceInstance(
+		self, place: string, instanceId: string, player: Instance?, spawnName: string?, data: any?, loadingGui: Instance?
+	): ()
+
+	-- Moves a group to the reserved server `accessCode` admits to.
+	function TeleportToPrivateServer(
+		self, place: string, accessCode: string, players: { Instance }, spawnName: string?, data: any?, loadingGui: Instance?
+	): ()
+
+	-- Moves one player to the `SpawnLocation` of that name in another place.
+	function TeleportToSpawnByName(
+		self, place: string, spawnName: string, player: Instance?, data: any?, loadingGui: Instance?
+	): ()
+
+	-- A new private server's access code and its `game.PrivateServerId`. The
+	-- server starts when the first group is sent to it.
+	function ReserveServerAsync(self, place: string): (string, string)
+	function ReserveServer(self, place: string): (string, string)
+
+	-- The data this client's player arrived with, or nil. Nil on a server:
+	-- `Player:GetJoinData()` is its call.
 	function GetLocalPlayerTeleportData(self): any
 
-	-- What arrived with this player, or nil for one that walked in the front
-	-- door. The server's half of the call above: the authority decides where an
-	-- arriving character stands and needs to see what the sender wrote.
-	function GetTeleportData(self, player: Instance): any
+	-- The client's gui for the trip: what to show while leaving, and what came
+	-- along on arrival.
+	function SetTeleportGui(self, gui: Instance?): ()
+	function GetArrivingTeleportGui(self): Instance?
+
+	-- Values this client keeps across every teleport until it quits.
+	function SetTeleportSetting(self, name: string, value: any): ()
+	function GetTeleportSetting(self, name: string): any
 end
 
 declare extern type TeleportResultSignal with
@@ -1810,14 +1993,24 @@ declare extern type TeleportResultSignal with
 	): RBXScriptConnection
 end
 
-declare extern type TeleportedSignal with
-	function Connect(self, handler: (player: Instance, place: string) -> ()): RBXScriptConnection
-	function Once(self, handler: (player: Instance, place: string) -> ()): RBXScriptConnection
+declare extern type TeleportInitFailedSignal with
+	function Connect(self, handler: (
+		player: Instance, result: Enum_TeleportResult, message: string, place: string, options: TeleportOptions?
+	) -> ()): RBXScriptConnection
+	function Once(self, handler: (
+		player: Instance, result: Enum_TeleportResult, message: string, place: string, options: TeleportOptions?
+	) -> ()): RBXScriptConnection
 end
 
-declare extern type TeleportInitFailedSignal with
-	function Connect(self, handler: (player: Instance, place: string, message: string) -> ()): RBXScriptConnection
-	function Once(self, handler: (player: Instance, place: string, message: string) -> ()): RBXScriptConnection
+declare extern type TeleportArrivedSignal with
+	function Connect(self, handler: (loadingGui: Instance?, data: any) -> ()): RBXScriptConnection
+	function Once(self, handler: (loadingGui: Instance?, data: any) -> ()): RBXScriptConnection
+end
+
+-- `Player.OnTeleport`, on the server and on that player's own client.
+declare extern type PlayerTeleportSignal with
+	function Connect(self, handler: (state: Enum_TeleportState, place: string, spawnName: string) -> ()): RBXScriptConnection
+	function Once(self, handler: (state: Enum_TeleportState, place: string, spawnName: string) -> ()): RBXScriptConnection
 end
 
 -- One channel's arrivals. `OpenChannel` hands one back per channel, so two
@@ -1901,7 +2094,7 @@ declare extern type ContentService with
 	-- The sheets a mesh's own submeshes name, in submesh order.
 	--
 	-- **What a model is wearing, which nothing else can answer.** A `MeshPart`
-	-- naming no `TextureID` shows whatever each submesh recorded at bake time,
+	-- wearing no `ColorMap` shows whatever each submesh recorded at bake time,
 	-- and those names live inside the mesh file - so swapping a character's
 	-- outfit meant guessing, with no way to learn the current sheet and no name
 	-- to put back.
@@ -1912,7 +2105,7 @@ declare extern type ContentService with
 	-- none, and for a mesh this world has not been told about - the same two
 	-- answers `GetTriangleCount` folds into zero, for the same reason.
 	--
-	-- `TextureID` overrides *every* run at once, so naming one of several is a
+	-- A `Material`'s `ColorMap` overrides *every* run at once, so naming one of several is a
 	-- character wearing one sheet all over.
 	function GetMeshTextures(self, mesh: string): { string }
 
@@ -2081,7 +2274,7 @@ export type NodeGraphSignal = { Connect: (self: NodeGraphSignal, handler: (info:
 export type NodeGraphRegistry = {
 	DefineType: (self: NodeGraphRegistry, id: string, spec: { Label: string?, Wire: Color3? }?) -> (),
 	DefineNode: (self: NodeGraphRegistry, spec: NodeGraphNodeSpec) -> (),
-	-- Defines the built-in geometry.* nodes over GeometryService.
+	-- Defines the built-in geometry.* nodes over math.mesh.
 	AddGeometryNodes: (self: NodeGraphRegistry) -> (),
 	Destroy: (self: NodeGraphRegistry) -> (),
 }
@@ -2330,6 +2523,16 @@ declare extern type AffordanceService with
 	function GetClimbing(self, character: Instance): string?
 end
 
+-- One row of a LocalizationTable. Key or Source names it; Values holds a
+-- text for each locale.
+export type LocalizationEntry = {
+	Key: string?,
+	Source: string?,
+	Context: string?,
+	Example: string?,
+	Values: { [string]: string }?,
+}
+
 -- One chat message as a handler receives it. Status is "Success" for a
 -- delivered message, "Sending" for this host's own queued send, or the reason
 -- the authority refused it.
@@ -2539,54 +2742,14 @@ end
 --   Scale? (metres per unit, default 1), Extras? (any JSON value)
 -- Streams are flat number arrays; indices, parents and materials count from 0.
 -- `script/GltfCodec.hpp` has every rule. Malformed input raises.
--- Forward and inverse kinematics over bone chains. A chain is joint positions
--- (root first) or local frames, locals[i] being bone i in bone i - 1 and
--- locals[1] the root bone in base. Deterministic. `script/Kinematics.hpp`.
--- options = { Iterations?, Tolerance?, Pole?: Vector3, MaxBend?: { number } }
--- (MaxBend in radians per joint; a negative entry is unlimited).
--- Geometry nodes over mesh tables: { Positions: { Vector3 }, Indices: { number } }
--- with 0-based, counter-clockwise triangles. `core/MeshOps.hpp` has each rule.
-export type GeometryMesh = { Positions: { Vector3 }, Indices: { number } }
-declare extern type GeometryService with
-	-- A circle of radius swept along path (sides default 16).
-	function Tube(self, path: { Vector3 }, radius: number, sides: number?, closed: boolean?): GeometryMesh
-	-- A profile (X radius, Y height) turned about +Y.
-	function Lathe(self, profile: { Vector3 }, sides: number?): GeometryMesh
-	-- A loop closed by a fan, its centre raised dome along the loop's normal.
-	function Cap(self, loop: { Vector3 }, dome: number?): GeometryMesh
-	-- A band between two loops, resampled to one count.
-	function Stitch(self, a: { Vector3 }, b: { Vector3 }): GeometryMesh
-	function Merge(self, a: GeometryMesh, b: GeometryMesh): GeometryMesh
-	function Subdivide(self, mesh: GeometryMesh): GeometryMesh
-	-- Reflected across the plane through the origin normal to axis, and joined.
-	function Mirror(self, mesh: GeometryMesh, axis: ("X" | "Y" | "Z")?): GeometryMesh
-	function Weld(self, mesh: GeometryMesh, tolerance: number?): GeometryMesh
-	-- Points spread over the surface by area, the same for the same seed.
-	function Scatter(self, mesh: GeometryMesh, count: number, seed: number?): { { Triangle: number, A: number, B: number, C: number, Position: Vector3 } }
-	-- Replaces an EditableMesh's geometry with this one, normals recomputed.
-	function ApplyTo(self, mesh: GeometryMesh, editableMesh: Instance): boolean
-end
-
-declare extern type KinematicsService with
-	function Forward(self, base: CFrame, locals: { CFrame }): { CFrame }
-	function ToLocal(self, base: CFrame, worlds: { CFrame }): { CFrame }
-	-- Analytic three-joint solve; the knee bends toward pole.
-	function TwoBone(self, root: Vector3, mid: Vector3, tip: Vector3, target: Vector3, pole: Vector3?): { Mid: Vector3, Tip: Vector3, Reached: boolean }
-	function Fabrik(self, joints: { Vector3 }, target: Vector3, options: { [string]: any }?): { Joints: { Vector3 }, Error: number, Iterations: number }
-	-- Turns local rotations only, so bone twist is kept.
-	function Ccd(self, base: CFrame, locals: { CFrame }, target: Vector3, options: { [string]: any }?): { Locals: { CFrame }, Error: number, Iterations: number }
-	-- World frames moved onto solved joints, each turned the least way.
-	function Aim(self, worlds: { CFrame }, joints: { Vector3 }): { CFrame }
-end
-
-declare extern type GltfService with
-	function Encode(self, scene: { [string]: any }): buffer
+declare Gltf: {
+	Encode: (scene: { [string]: any }) -> buffer,
 	-- The scene in Encode's shape, positions divided by scale (default 1).
-	function Decode(self, glb: buffer, scale: number?): { [string]: any }
-	function ReadDocument(self, glb: buffer): { Document: { [string]: any }, Binary: buffer }
+	Decode: (glb: buffer, scale: number?) -> { [string]: any },
+	ReadDocument: (glb: buffer) -> { Document: { [string]: any }, Binary: buffer },
 	-- One accessor's values, components in order.
-	function ReadAccessor(self, glb: buffer, accessor: number): { number }
-end
+	ReadAccessor: (glb: buffer, accessor: number) -> { number },
+}
 
 declare extern type HttpService with
 	-- **The same rules `MessagingService` encodes by**, because it is the same
@@ -2596,8 +2759,9 @@ declare extern type HttpService with
 	--
 	-- Keys are written in sorted order, so one table is one document on every
 	-- run. Raises for a cycle, for nesting past sixteen deep, for a NaN or an
-	-- infinity, and for anything with no JSON form - an `Instance`, a function,
-	-- a `Vector3`, a `Color3` or a `CFrame`.
+	-- infinity, and for anything with no JSON form - an `Instance`, a function
+	-- or a datatype such as `Vector3` - naming its type and its place. A buffer
+	-- is written as Roblox writes it and `JSONDecode` gives the buffer back.
 	function JSONEncode(self, value: any): string
 )LUAU"
 		// Split for the reason the first of these gives: MSVC's 16380-byte cap.
@@ -2620,40 +2784,6 @@ declare extern type HttpService with
 	-- RFC 3986: the unreserved set through unchanged, every other byte as
 	-- `%XX`. A space is `%20` and never `+`.
 	function UrlEncode(self, text: string): string
-end
-
--- A master volume and where the ear is - **and eleven Roblox members that are
--- absent on purpose rather than missing.**
---
--- `engine::audio` is L12 `client` and the script layer is L9 `shared`, so
--- nothing in the binding can name a mixer: what a script decides lands on
--- `scene::AudioState` and the client walks it, which is the seam
--- `scene::InputState` established. Everything that would need a *node* the
--- graph does not have is therefore not here - reverb needs a filter node,
--- `DopplerScale` and `DistanceFactor` need a Doppler one, `VolumetricAudio`
--- needs a shape in the emitter, and `RolloffScale` needs a rolloff curve where
--- the engine has two distances. `script/src/SoundService.cpp` lists all eleven
--- with what each would take.
---
--- `PlayLocalSound` is absent for a different reason: `sound.Playing = true`
--- already is it.
-declare extern type SoundService with
-	-- **Not a Roblox property.** Roblox turns a group of sounds down with a
-	-- `SoundGroup`, this engine has no such class - every `Sound` gets one fader
-	-- straight into the output - and a whole-world level is the honest one-line
-	-- version of what a group is for. Linear, 1 being every sound as authored,
-	-- and above 1 is legal for the reason `Sound.Volume` is.
-	Volume: number
-
-	-- The mode, then whatever it points at. `Camera` points at nothing and hands
-	-- back nil, which is also what `SetListener` takes for it.
-	function GetListener(self): (Enum_ListenerType, Instance?)
-
-	-- **`Enum.ListenerType` has two members here and four in Roblox.** The two
-	-- missing ones place the ear *and turn it*, and the mixer is posted a
-	-- position with no facing, so they are absent from the enum rather than
-	-- refused by this method - a script naming one fails where it names it.
-	function SetListener(self, listenerType: Enum_ListenerType, listener: Instance?): ()
 end
 
 -- Interpolating a property from wherever it is to wherever it should end up.
@@ -2755,50 +2885,28 @@ declare extern type WeatherSample with
 	SnowMillimetresPerHour: number
 	HailMillimetresPerHour: number
 	MeltingFraction: number
+	HailDiameterMetres: number
+	EvaporatedFraction: number
 	SpawnSeed: number
 	FogExtinctionPerMetre: number
 	ChargeSeparation: number
 	HailGrowth: number
-end
-
--- The shared analytical tornado field. Configure and Preset require the
--- authoritative server role; the remaining queries are read-only everywhere.
-declare extern type StormFieldSample with
-	Velocity: Vector3
-	Influence: number
+	Debris: number
 	DamagePotential: number
-	Condensation: number
 end
 
-declare extern type StormVisibility with
-	Clarity: number
-	EffectiveDistance: number
-	Rain: number
-	Condensation: number
-end
-
-declare extern type StormDamage with
-	Wind: Vector3
-	DynamicPressure: number
-	Potential: number
-	Band: number
-end
-
-declare extern type StormSnapshot with
-	Position: Vector3
+-- One tornado's own air at a position, at its layer's presented time. Influence is the share of the
+-- air the layer gives up to it there.
+declare extern type WeatherVortexSample with
 	ElapsedSeconds: number
-	LifecycleEnabled: boolean
-	Enabled: boolean
-	Parameters: { [string]: any }
-end
-
-declare extern type StormService with
-	function Configure(self, values: { [string]: any }): ()
-	function Preset(self, name: string): ()
-	function Sample(self, position: Vector3): StormFieldSample
-	function Snapshot(self): StormSnapshot
-	function Visibility(self, position: Vector3, viewDistance: number): StormVisibility
-	function Damage(self, position: Vector3): StormDamage
+	CentreMetres: Vector3
+	Energy: number
+	WindMetresPerSecond: Vector3
+	PressureDeficitHectopascals: number
+	Condensation: number
+	Debris: number
+	DamagePotential: number
+	Influence: number
 end
 
 -- --- the globals -----------------------------------------------------------
@@ -2809,7 +2917,6 @@ declare CrossWorldService: CrossWorldService
 declare MemoryStoreService: MemoryStoreService
 declare DataStoreService: DataStoreService
 declare RunService: RunService
-declare Storm: StormService
 declare ComputeService: ComputeService
 declare UpdateCadenceService: UpdateCadenceService
 declare AffordanceService: AffordanceService
@@ -2823,8 +2930,133 @@ export type CollisionGroup = {
 	CollidesWith: { string },
 }
 
--- Collision groups, read only. Registration and the collide matrix are set by
--- C++ and Studio, because the registry is shared by every world.
+-- How two surfaces agree on one coefficient. The surface with the higher
+-- priority decides, and between equal priorities the one whose name sorts first.
+export type CombineMode = "GeometricMean" | "Average" | "Minimum" | "Maximum" | "Multiply"
+
+-- What a part made of something feels like.
+export type Surface = {
+	Name: string?,
+	-- Grip while sliding, from 0 to 100, and grip while at rest, which is the
+	-- same unless set.
+	Friction: number?,
+	StaticFriction: number?,
+	-- How much of an impact comes back, from 0 to 1.
+	Restitution: number?,
+	-- What slows a rolling ball, in metres, from 0 to 10.
+	RollingResistance: number?,
+	FrictionCombine: CombineMode?,
+	FrictionPriority: number?,
+	RestitutionCombine: CombineMode?,
+	RestitutionPriority: number?,
+	RollingResistanceCombine: CombineMode?,
+	RollingResistancePriority: number?,
+	-- The speed a conveyor gives what lies on it, in the part's own axes.
+	SurfaceVelocity: Vector3?,
+}
+
+-- What happens between two names, in place of what their surfaces say.
+export type ContactRule = {
+	-- Whether the names are surfaces or collision groups. `Material` unless set.
+	Match: ("Material" | "CollisionGroup")?,
+	-- Left out, the rule is for `Second` against everything.
+	First: string?,
+	Second: string,
+	Friction: number?,
+	Restitution: number?,
+	-- False lets the two pass through each other. True unless set.
+	Enabled: boolean?,
+	-- `Second` is a platform that `First` passes from below and lands on from
+	-- above, seen along the platform's own up axis.
+	OneWay: boolean?,
+}
+
+-- Which news a part makes about what it touches.
+export type ContactEvents = {
+	-- True unless set.
+	Began: boolean?,
+	Ended: boolean?,
+	-- One report every step while the two touch. False unless set.
+	Persisted: boolean?,
+	-- The push, in newton seconds, that fires `ContactImpact`. Zero fires none.
+	ImpulseThreshold: number?,
+}
+
+-- One contact. The normal points from `Part0` to `Part1`, and the velocity is
+-- that of `Part1` as seen from `Part0` before the step. `ContactEnded` has no
+-- `Position`, `Normal`, `RelativeVelocity` or impulses, and either part may be
+-- gone.
+export type Contact = {
+	Part0: Instance,
+	Part1: Instance,
+	-- One of the two is a trigger, so nothing was pushed.
+	Overlap: boolean,
+	Material0: string,
+	Material1: string,
+	Position: Vector3?,
+	Normal: Vector3?,
+	RelativeVelocity: Vector3?,
+	NormalImpulse: number?,
+	TangentImpulse: number?,
+}
+
+declare extern type ContactSignal with
+	function Connect(self, handler: (contact: Contact) -> ()): RBXScriptConnection
+	function Once(self, handler: (contact: Contact) -> ()): RBXScriptConnection
+end
+
+-- A part struck past its `BreakImpulse`. `Direction` is the way the push went,
+-- `Impulse` is in newton seconds, `Speed` is how fast the two met and `Energy` is
+-- what that motion held, in joules. A part that is gone reads as nil.
+export type PartStruck = {
+	Part: Instance?,
+	Other: Instance?,
+	Tick: number,
+	Position: Vector3,
+	Direction: Vector3,
+	Impulse: number,
+	Speed: number,
+	Energy: number,
+}
+
+-- A part that carried `Force` newtons for `Seconds`.
+export type PartStressed = { Part: Instance?, Tick: number, Force: number, Seconds: number }
+
+-- What a constraint was carrying when it broke.
+export type ConstraintBroke = {
+	Constraint: Instance?,
+	Part0: Instance?,
+	Part1: Instance?,
+	Tick: number,
+	Force: number,
+	Torque: number,
+}
+
+export type DestructionLimits = {
+	PiecesPerTick: number?,
+	FallenPieces: number?,
+	GroupPieces: number?,
+	GroupLinks: number?,
+}
+
+declare extern type PartStruckSignal with
+	function Connect(self, handler: (news: PartStruck) -> ()): RBXScriptConnection
+	function Once(self, handler: (news: PartStruck) -> ()): RBXScriptConnection
+end
+
+declare extern type PartStressedSignal with
+	function Connect(self, handler: (news: PartStressed) -> ()): RBXScriptConnection
+	function Once(self, handler: (news: PartStressed) -> ()): RBXScriptConnection
+end
+
+declare extern type ConstraintBrokeSignal with
+	function Connect(self, handler: (news: ConstraintBroke) -> ()): RBXScriptConnection
+	function Once(self, handler: (news: ConstraintBroke) -> ()): RBXScriptConnection
+end
+
+-- This world's collision groups, at most 32, its surfaces and its contact rules.
+-- The server sets them: a method that writes them raises on a client, for an
+-- unknown group and for a full table.
 declare extern type PhysicsService with
 	-- How many groups are registered, at least one: `Default` always exists.
 	read CollisionGroupCount: number
@@ -2832,8 +3064,85 @@ declare extern type PhysicsService with
 	-- The named group, or nil when nothing registered it.
 	function GetCollisionGroup(self, name: string): CollisionGroup?
 
-	-- Every group, in registration order, `Default` first.
+	-- Every group, `Default` first.
 	function GetCollisionGroups(self): { CollisionGroup }
+
+	-- Adds a group that collides with every other. Does nothing when it exists.
+	function RegisterCollisionGroup(self, name: string): ()
+
+	-- Removes a group and moves its parts to `Default`.
+	function UnregisterCollisionGroup(self, name: string): ()
+
+	-- Gives a group another name. Its parts stay in it.
+	function RenameCollisionGroup(self, from: string, to: string): ()
+
+	-- Sets whether two groups collide. The same name twice sets whether a group
+	-- collides with itself.
+	function CollisionGroupSetCollidable(self, first: string, second: string, collidable: boolean): ()
+
+	-- Whether two groups collide.
+	function CollisionGroupsAreCollidable(self, first: string, second: string): boolean
+
+	-- Makes or replaces what a surface name feels like. A part gets it from
+	-- `Material` or `SurfaceName`. What the record leaves out takes the default.
+	function SetSurface(self, name: string, surface: Surface): ()
+
+	-- Removes a surface. Parts that name it feel like a part nobody set.
+	-- Returns whether there was one.
+	function RemoveSurface(self, name: string): boolean
+
+	-- A surface with every field filled in, or nil.
+	function GetSurface(self, name: string): Surface?
+	function GetSurfaces(self): { Surface }
+
+	-- Makes or replaces the rule between two names. It wins over both surfaces.
+	function SetContactRule(self, rule: ContactRule): ()
+
+	-- Removes the rule with the same `Match`, `First` and `Second`. Returns
+	-- whether there was one.
+	function RemoveContactRule(self, rule: ContactRule): boolean
+	function GetContactRules(self): { ContactRule }
+
+	-- Keeps two parts apart whatever their groups say, such as a projectile and
+	-- its owner, or lets them meet again. The pair is forgotten when either part
+	-- is destroyed.
+	function SetPartsCollidable(self, first: Instance, second: Instance, collidable: boolean): ()
+
+	-- Whether every filter lets two parts meet.
+	function PartsAreCollidable(self, first: Instance, second: Instance): boolean
+
+	-- Which filter decides about two parts, in words.
+	function GetPairFilter(self, first: Instance, second: Instance): string
+
+	-- Which contact news a part makes. Either part of a pair can silence its
+	-- beginnings and endings, `Touched` and `TouchEnded` with them, and either
+	-- can ask for the rest.
+	function SetContactEvents(self, part: Instance, events: ContactEvents): ()
+	function GetContactEvents(self, part: Instance): ContactEvents
+
+	-- Whether camera and aim queries go through a part.
+	function SetQueryPassThrough(self, part: Instance, purposes: { Camera: boolean?, Aim: boolean? }): ()
+	function GetQueryPassThrough(self, part: Instance): { Camera: boolean, Aim: boolean }
+
+	-- Two parts began to touch, stopped, still touch, or met harder than a
+	-- part's `ImpulseThreshold`. Fired at the barrier after the step.
+	read ContactBegan: ContactSignal
+	read ContactEnded: ContactSignal
+	read ContactPersisted: ContactSignal
+	read ContactImpact: ContactSignal
+
+	-- A part with a `BreakImpulse` was struck past it, or one with a `BreakStress`
+	-- carried it for its `BreakStressTime`. Fired once, after its `BreakGroup`,
+	-- if it has one with `AutoBreak`, let it go.
+	read PartStruck: PartStruckSignal
+	read PartStressed: PartStressedSignal
+	-- A constraint went past its `BreakForce` or `BreakTorque`.
+	read ConstraintBroke: ConstraintBrokeSignal
+
+	-- How many pieces this world's BreakGroups let go in one tick and hold fallen
+	-- at once, and how large one may be. A field left out keeps what it was.
+	function SetDestructionLimits(self, limits: DestructionLimits): ()
+	function GetDestructionLimits(self): DestructionLimits
 end
 
 -- What `UserCFrameChanged` calls a handler with.
@@ -2866,9 +3175,7 @@ declare DataSceneService: DataSceneService
 declare ContentService: ContentService
 declare CollectionService: CollectionService
 declare HttpService: HttpService
-declare GltfService: GltfService
-declare KinematicsService: KinematicsService
-declare GeometryService: GeometryService
+-- The world's `SoundService` instance, which `GetService` also answers.
 declare SoundService: SoundService
 declare PhysicsService: PhysicsService
 declare VRService: VRService
@@ -2973,11 +3280,12 @@ declare extern type SelectionService with
 	SelectionChanged: GuiSignal
 end
 
--- The universe's rendering profiles, read only, offered to plugins by the
--- editor's host surface. A profile is named by the string a world's
+-- The universe's rendering profiles, offered to plugins by the editor's host
+-- surface. A profile is named by the string a world's
 -- `RenderingProfile` setting holds.
 declare extern type RenderPipelineService with
-	-- Every profile name.
+	-- Every profile a world can select. A subgraph, which is a profile with an
+	-- `input` or `output` line, is not one.
 	function GetProfiles(self): { string }
 	-- Where each moved node sits on the canvas. A node never moved is absent.
 	-- Nil for an unknown profile.
@@ -2985,23 +3293,33 @@ declare extern type RenderPipelineService with
 	-- What wiring a `from` output into a `to` input drops, such as
 	-- `("RGBA16F", "RGBA8")`, or nil when nothing is lost.
 	function WhatIsLost(self, from: string, to: string): string?
-	-- Every node in document order. `Resource` is nil for an empty row. Nil
-	-- for an unknown profile.
+	-- Every node in the order they run, with composites expanded. `Resource` is
+	-- nil for an empty row. While a composite waits for an input, the profile's
+	-- own nodes, composites with the kind `composite`. Nil for an unknown
+	-- profile.
 	function GetNodes(self, profile: string): { RenderPipelineNode }?
-	-- Every registered node kind, sorted by `Kind`.
+	-- What `AddNode` takes: every registered node kind, sorted by `Kind`, then
+	-- every subgraph, with the category `Subsystem`.
 	function GetNodeKinds(self): { RenderPipelineNodeKind }
 
 	-- The edits. Each is one undoable step in Studio's history, groups into a
 	-- `ChangeHistoryService` recording like any other edit, and raises with
 	-- the reason when refused. Every world selecting the profile renders it.
 
-	-- Adds a node of a registered kind at `(x, y)` with every port unwired.
+	-- Adds a node of a registered kind, or a composite when `kind` names a
+	-- subgraph, at `(x, y)` with every port unwired.
 	function AddNode(self, profile: string, name: string, kind: string, x: number?, y: number?): ()
 	function MoveNode(self, profile: string, name: string, x: number, y: number): ()
 	function SetNodeEnabled(self, profile: string, name: string, enabled: boolean): ()
+	-- Gives a node a parameter of its kind, or the default again for nil. A node
+	-- inside a composite is reached by the name `GetNodes` lists. `precision`
+	-- sets the width of every output that can take it, `precision.<port>` of one:
+	-- `SetNodeParameter(profile, "bloom", "precision", "float16")`.
+	function SetNodeParameter(self, profile: string, name: string, parameter: string, value: (string | number | boolean)?): ()
 	-- Wires an output into an input of the same resource kind, and answers
 	-- the resource they now share. An unwired output gets a new resource
-	-- named `<node>.<port>`.
+	-- named `<node>.<port>`. The node that writes moves in front of the one that
+	-- reads when it ran after it.
 	function ConnectPorts(self, profile: string, from: string, output: string, to: string, input: string): string
 	-- Leaves one port's row empty.
 	function DisconnectPort(self, profile: string, node: string, port: string): ()
@@ -3023,6 +3341,8 @@ export type RenderPipelineNode = {
 	Reads: { RenderPipelineBinding },
 	Writes: { RenderPipelineBinding },
 	Parameters: { [string]: string },
+	-- The composite it came out of, as `outer/inner` when they nest.
+	Composite: string?,
 }
 
 -- One slot of a node kind.
@@ -3032,9 +3352,12 @@ export type RenderPipelinePort = {
 	Format: string,
 	Required: boolean,
 	Summary: string,
+	-- The words a precision parameter may give this output. Empty for an input
+	-- and for an output with a fixed format.
+	Precisions: { string },
 }
 
--- One registered node kind and its slots.
+-- One node kind or subgraph and its slots.
 export type RenderPipelineNodeKind = {
 	Kind: string,
 	Label: string,
@@ -3084,6 +3407,79 @@ declare DockWidgetPluginGuiInfo: {
 -- put the frontend's resolver back on this binding, so a string require is
 -- typed as the module it names.
 declare require: (module: Instance | string) -> any
+
+-- One line of a `Traceback`. `Kind` is "Frame" for a function that was running,
+-- "Label" for a `debug.addlabel` mark in the frame above it, "Start" and "Stop"
+-- around what `insert` put in, and "Gap" for lines left out of a deep one.
+-- `Line` is 0 where it is not known, and `Depth` counts the blocks around it.
+export type TracebackStep = {
+	read Kind: "Frame" | "Label" | "Start" | "Stop" | "Gap",
+	read Source: string,
+	read Line: number,
+	read Name: string,
+	read Thread: string,
+	read Depth: number,
+}
+
+-- What `debug.traceback` returns: a message and the steps under it, innermost
+-- first. `tostring`, `..`, `print`, `#` and every string method read it as the
+-- text Roblox's returns; `type`, `==` and `table.concat` need `tostring` first.
+-- `Steps` is a copy, and `for index, step in trace do` walks one too.
+declare extern type Traceback with
+	read Message: string?
+	read Steps: { TracebackStep }
+	-- Copies `other` in below the calling function's own frame, or at the end when
+	-- this holds no such frame. `at` names a label or a step number to put it below
+	-- instead. `start` and `stop` copy only what lies between those two labels of
+	-- `other`. Returns the same traceback.
+	function insert(self, other: Traceback, at: (string | number)?, start: string?, stop: string?): Traceback
+	function byte(self, i: number?, j: number?): ...number
+	function find(self, pattern: string, init: number?, plain: boolean?): (number?, number?, ...string)
+	function format(self, ...: any): string
+	function gmatch(self, pattern: string): () -> ...string
+	function gsub(self, pattern: string, replace: any, most: number?): (string, number)
+	function len(self): number
+	function lower(self): string
+	function match(self, pattern: string, init: number?): ...string
+	function rep(self, count: number): string
+	function reverse(self): string
+	function split(self, separator: string?): { string }
+	function sub(self, i: number, j: number?): string
+	function upper(self): string
+	function __concat(self, other: string | number | Traceback): string
+	function __len(self): number
+	function __iter(self): ((any, number?) -> (number?, TracebackStep), { TracebackStep }, number)
+end
+
+-- Joins tracebacks: `traceback.insert(target, other)` is `target:insert(other)`.
+declare traceback: {
+	insert: (
+		target: Traceback,
+		other: Traceback,
+		at: (string | number)?,
+		start: string?,
+		stop: string?
+	) -> Traceback,
+}
+
+-- Roblox's `debug`, whose `traceback` returns a `Traceback`. `addlabel` marks the
+-- current line of the calling function in every later traceback of its thread,
+-- until that call returns; the same name moves the mark. `traceback` takes
+-- `(message: string?, level: number?)`, with a thread before them or not. Its
+-- type names neither form, or the checker refuses `xpcall(f, debug.traceback)`.
+--
+-- `info` takes any of the options "slnaf" and answers in their order. Nothing
+-- here reaches a local, an upvalue or an environment. A profile label opens a
+-- span in the frame graph, and the end of the callback closes any left open.
+declare debug: {
+	info: ((thread: thread, level: number, options: string) -> ...any)
+		& ((level: number, options: string) -> ...any)
+		& ((func: (...any) -> ...any, options: string) -> ...any),
+	traceback: (...any) -> Traceback,
+	addlabel: (name: string) -> (),
+	profilebegin: (label: string) -> (),
+	profileend: () -> (),
+}
 
 declare warn: (...any) -> ()
 declare wait: (seconds: number?) -> number
@@ -3159,7 +3555,7 @@ declare task: {
 		}
 		out << "}\n\n";
 
-		out << LUAU_DATATYPES;
+		out << LUAU_DATATYPES << "\n" << LUAU_MATH_DECLARATION;
 
 		out << "-- --- the class tree -------------------------------------------------------\n\n";
 		for (const ClassId id : AllClasses()) {
@@ -3537,15 +3933,29 @@ declare task: {
 				out << "\tfunction SetLinearVelocity(self, velocity: Vector3): ()\n";
 				out << "\tfunction SetAngularVelocity(self, velocity: Vector3): ()\n";
 				out << "\tfunction ApplyImpulse(self, impulse: Vector3): ()\n";
+				out << "\tfunction ApplyImpulseAtPosition(self, impulse: Vector3, position: Vector3): ()\n";
+				out << "\tfunction ApplyAngularImpulse(self, impulse: Vector3): ()\n";
+				out << "\t-- A constraint's load over the last physics step, newtons and newton metres.\n";
+				out << "\tfunction GetConstraintForce(self): number\n";
+				out << "\tfunction GetConstraintTorque(self): number\n";
 				out << "\tfunction SetAppliedForce(self, force: Vector3): ()\n";
 				out << "\tfunction SetAppliedTorque(self, torque: Vector3): ()\n";
 				out << "\t-- WeatherCompute only. Missing, disabled or unavailable models return nil.\n";
 				out << "\tfunction Sample(self, positionMetres: Vector3, groundHeightMetres: number?): "
 					   "WeatherSample?\n";
+				out << "\t-- WeatherVortex only. Nil while it is disabled or outside a WeatherCompute.\n";
+				out << "\tfunction SampleVortex(self, positionMetres: Vector3): WeatherVortexSample?\n";
 				out << "\tfunction SetSpawnSamples(self, samples: buffer): boolean\n";
 				out << "\tfunction SetLayer(self, index: number, colour: Color3, alpha: number, size: "
 					   "number, acceleration: Vector3): boolean\n";
 				out << "\tfunction Break(self): number\n";
+				out << "\t-- BreakGroup only. Breaks one piece off and lets go what it held up.\n";
+				out << "\tfunction BreakPiece(self, piece: Instance): number\n";
+				out << "\t-- BreakGroup only. Replaces a Block part with a grid of welded pieces, held up "
+					   "by\n";
+				out << "\t-- `foundation`. Answers how many were made.\n";
+				out << "\tfunction BakePieces(self, part: Instance, divisions: Vector3, foundation: "
+					   "Instance?): number\n";
 
 				// **The one door onto `LocalTransparency`, for the same reason
 				// `SetAttribute` is a method rather than a property write.**
@@ -3600,6 +4010,8 @@ declare task: {
 				// names where each field sits; joints are palette slots from zero.
 				out << "\tfunction SetGeometryFromBuffer(self, layout: EditableMeshBufferLayout, vertices: "
 					   "buffer, indices: buffer): boolean\n";
+				// A mesh of lists from `math.mesh`: normals computed, UVs zero, white.
+				out << "\tfunction SetGeometryFromMesh(self, mesh: MathMesh): boolean\n";
 				// The vertex buffer packed in C++ from fields read out of the
 				// trailing source buffers (sources counted from 1).
 				out << "\tfunction SetGeometryFromFields(self, layout: EditableMeshBufferLayout, fields: { { "
@@ -3672,6 +4084,14 @@ declare task: {
 				out << "\tfunction GetTornCount(self): number\n";
 				out << "\tfunction Mend(self): number\n";
 				out << "\tfunction Reset(self): boolean\n";
+				// Cloth pieces: GetPieces and DropPiece on a ClothGroup;
+				// GetParticlePieces and GetStretch on a ClothLattice, in
+				// GetParticles' order.
+				out << "\tfunction GetPieces(self): { { Id: number, Held: boolean, Particles: number, "
+					   "Stretch: number } }\n";
+				out << "\tfunction GetParticlePieces(self): { number }\n";
+				out << "\tfunction DropPiece(self, id: number): boolean\n";
+				out << "\tfunction GetStretch(self): { number }\n";
 				// IK bone controllers. SetChain, AddBone and ClearChain are for the
 				// custom kind; interpolation rows name a bone by its GetChain index.
 				out << "\tfunction Solve(self): boolean\n";
@@ -3706,14 +4126,17 @@ declare task: {
 				out << "\tfunction GetContacts(self): { { Contactor: string, Point: Vector3, "
 					   "Normal: Vector3, Depth: number, Pressure: number } }\n";
 				out << "\tfunction GetContactors(self): { Instance }\n";
-				// Fires on a SkinContact with each contactor that begins pressing it.
+				// A part's contacts, each called with the other part. On a SkinContact,
+				// `Touched` fires with each contactor that begins pressing it.
 				out << "\tTouched: InstanceSignal\n";
+				out << "\tTouchEnded: InstanceSignal\n";
 				// MeshTracker: indices count from 0; Track* creates the child.
 				out << "\tfunction TrackVertex(self, vertex: number): Instance\n";
 				out << "\tfunction TrackTriangle(self, triangle: number, weights: Vector3?, normalOffset: "
 					   "number?): Instance\n";
 				out << "\tfunction TrackClosest(self, point: Vector3): Instance?\n";
 				out << "\tfunction TrackSurface(self, count: number, seed: number?): { Instance }\n";
+				// A MeshPart's mesh as it stands, posed and deformed.
 				out << "\tfunction RaycastMesh(self, origin: Vector3, direction: Vector3, limit: number?): { "
 					   "Triangle: number, "
 					   "A: number, B: number, C: number, Distance: number, Position: Vector3, Normal: "
@@ -3776,7 +4199,7 @@ declare task: {
 					   "EditableImage's\n";
 				out << "\t-- RGBA8; nil when a graph source cannot resolve in this world.\n";
 				out << "\tfunction ReadImage(self, output: string?): buffer?\n";
-				out << "\t-- MeshPart UDIM set for one texture slot; nil or {} clears it.\n";
+				out << "\t-- Material UDIM set for one texture slot such as ColorMap; nil or {} clears it.\n";
 				out << "\tfunction SetTileTextures(self, slot: string, tiles: { [number]: string }?): ()\n";
 				out << "\t-- A value the part's shader declares with #pragma parameter; nil restores its "
 					   "default.\n";
@@ -3829,11 +4252,6 @@ declare task: {
 				// rather than to `Activated`; this engine's router produces
 				// exactly one primary button, so the two questions have one
 				// answer. `LuauInstances.cpp` says the same from the run time's side.
-				//
-				// **`InputChanged` is deliberately not here.** Roblox's fires for
-				// pointer motion and for the wheel over an element, `gui::Router`
-				// produces motion only, and `MouseMoved` already carries it with
-				// the position an argument-less signal could not.
 				out << "\tMouseButton1Click: GuiSignal\n";
 				out << "\tMouseButton1Down: GuiSignal\n";
 				out << "\tMouseButton1Up: GuiSignal\n";
@@ -3847,8 +4265,9 @@ declare task: {
 				out << "\tOnMouse2Up: GuiSignal\n";
 				out << "\tOnMouse2Changed: PointerSignal\n";
 
-				out << "\tInputBegan: GuiSignal\n";
-				out << "\tInputEnded: GuiSignal\n";
+				out << "\tInputBegan: InputObjectSignal\n";
+				out << "\tInputChanged: InputObjectSignal\n";
+				out << "\tInputEnded: InputObjectSignal\n";
 				out << "\tMouseEnter: PointerSignal\n";
 				out << "\tMouseLeave: PointerSignal\n";
 				out << "\tMouseMoved: PointerSignal\n";
@@ -3908,6 +4327,25 @@ declare task: {
 				out << "\tfunction RefreshGroups(self): number\n";
 				out << "\tInsertRequested: NodeInsertSignal\n";
 			}
+			if (name == "RenderCamera") out << "\tfunction Render(self): ()\n";
+			if (name == "GuiService") {
+				out << "\tfunction GetGuiInset(self): (Vector2, Vector2)\n";
+				out << "\tfunction GetInsetArea(self, screenInsets: Enum_ScreenInsets): Rect\n";
+				out << "\tfunction IsTenFootInterface(self): boolean\n";
+			}
+			if (name == "Sound") {
+				for (const char *method : {"Play", "Pause", "Resume", "Stop"})
+					out << "\tfunction " << method << "(self): ()\n";
+				for (const char *signal : {"Loaded", "Played", "Paused", "Resumed", "Stopped", "Ended"})
+					out << "\t" << signal << ": SoundSignal\n";
+				out << "\tDidLoop: SoundLoopSignal\n";
+			}
+			if (name == "VideoFrame") {
+				out << "\tfunction Pause(self): ()\n";
+				for (const char *signal : {"Loaded", "Played", "Paused", "DidLoop", "Ended"}) {
+					out << "\t" << signal << ": VideoSignal\n";
+				}
+			}
 			if (name == "GuiButton") {
 				// This is narrower than the shared method table on purpose. The
 				// runtime refuses a non-button receiver, so declaring it on
@@ -3919,6 +4357,13 @@ declare task: {
 				out << "\tfunction VirtualRightClick(self): ()\n";
 				out << "\tfunction VirtualRightHold(self): ()\n";
 				out << "\tfunction VirtualRightRelease(self): ()\n";
+			}
+			// Values a label's translation fills in.
+			if (name == "TextLabel" || name == "TextButton" || name == "TextBox") {
+				out << "\tfunction SetLocalizedStringArgument(self, name: string, value: string): ()\n";
+				out << "\tfunction SetLocalizedNumberArgument(self, name: string, value: number): ()\n";
+				out << "\tfunction SetLocalizedDateArgument(self, name: string, unixSeconds: number): ()\n";
+				out << "\tfunction ClearLocalizedArgument(self, name: string): ()\n";
 			}
 			if (name == "GuiObject") {
 				out << "\tfunction VirtualHover(self): ()\n";
@@ -3941,6 +4386,41 @@ declare task: {
 				out << "\tSendingMessage: ChatMessageSignal\n";
 				out << "\tfunction GetRecentMessages(self): { ChatMessage }\n";
 			}
+			// The device's side of sound. `script/src/SoundService.cpp` lists the
+			// Roblox members that are absent and what each would need.
+			if (name == "SoundService") {
+				out << "\t-- Plays a copy of the sound for this client alone, heard at one level\n";
+				out << "\t-- wherever the sound is. From a client only.\n";
+				out << "\tfunction PlayLocalSound(self, sound: Sound): ()\n";
+				out << "\t-- The mode, then what it points at, which is nil for `Camera`.\n";
+				out << "\tfunction GetListener(self): (Enum_ListenerType, Instance?)\n";
+				out << "\tfunction SetListener(self, listenerType: Enum_ListenerType, listener: Instance?): "
+					   "()\n";
+			}
+			// Translation. See `script/LocalizationService.hpp`.
+			if (name == "LocalizationService") {
+				out << "\tfunction GetTranslatorForLocaleAsync(self, locale: string): Translator\n";
+				out << "\tfunction GetTranslatorForPlayerAsync(self, player: Player): Translator\n";
+				out << "\tfunction GetTableEntries(self, table: LocalizationTable?): { LocalizationEntry }\n";
+			}
+			if (name == "Translator") {
+				out << "\tfunction Translate(self, context: Instance?, text: string): string\n";
+				out << "\tfunction FormatByKey(self, key: string, args: { [string]: string | number } | "
+					   "{ string | number } | nil): string\n";
+			}
+			if (name == "LocalizationTable") {
+				out << "\tfunction GetEntries(self): { LocalizationEntry }\n";
+				out << "\tfunction SetEntries(self, entries: { LocalizationEntry }): ()\n";
+				out << "\tfunction SetEntry(self, entry: LocalizationEntry): ()\n";
+				out << "\tfunction SetEntryValue(self, key: string?, source: string?, context: string?, "
+					   "localeId: string, text: string): ()\n";
+				out << "\tfunction SetEntryKey(self, key: string?, source: string?, context: string?, "
+					   "newKey: string): ()\n";
+				out << "\tfunction RemoveEntry(self, key: string?, source: string?, context: string?): ()\n";
+				out << "\tfunction RemoveEntryValue(self, key: string?, source: string?, context: string?, "
+					   "localeId: string): ()\n";
+				out << "\tfunction RemoveTargetLocale(self, localeId: string): ()\n";
+			}
 			// Steering, the roster and the character factory. See
 			// `script/CharacterMethods.hpp`; every writer is the server's.
 			if (name == "Humanoid") {
@@ -3949,13 +4429,14 @@ declare task: {
 				out << "\tfunction Move(self, direction: Vector3, relativeToCamera: boolean?): ()\n";
 				// The state row and its signals. See `script/CharacterController.hpp`.
 				out << "\tfunction GetState(self): string\n";
-				out << "\tfunction ChangeState(self, state: string): boolean\n";
-				out << "\tfunction SetStateEnabled(self, state: string, enabled: boolean): ()\n";
-				out << "\tfunction GetStateEnabled(self, state: string): boolean\n";
+				out << "\tfunction ChangeState(self, state: string | EnumItem): boolean\n";
+				out << "\tfunction SetStateEnabled(self, state: string | EnumItem, enabled: boolean): ()\n";
+				out << "\tfunction GetStateEnabled(self, state: string | EnumItem): boolean\n";
 				out << "\tStateChanged: StateChangedSignal\n";
 				out << "\tDied: DiedSignal\n";
 				out << "\tJumping: StateActiveSignal\n";
 				out << "\tFreeFalling: StateActiveSignal\n";
+				out << "\tPlatformStanding: StateActiveSignal\n";
 				out << "\tRunning: RunningSignal\n";
 			}
 			if (name == "Player") {
@@ -3969,6 +4450,85 @@ declare task: {
 				out << "\tfunction Move(self, direction: Vector3, relativeToCamera: boolean?): ()\n";
 				out << "\t-- The local player's facing request, sent with its moves. Zero faces the walk.\n";
 				out << "\tfunction SetFacingDirection(self, direction: Vector3): ()\n";
+				out << "\tOnTeleport: PlayerTeleportSignal\n";
+				out << "\t-- How the player got here. Empty for one who connected directly; `Members` are "
+					   "the `UserId`s here of everyone who arrived together.\n";
+				out << "\tfunction GetJoinData(self): { SourcePlaceId: string?, SourceJobId: string?, "
+					   "Members: { number }?, TeleportData: any }\n";
+			}
+			if (name == "TeleportOptions") {
+				out << "\tfunction SetTeleportData(self, data: any): ()\n";
+				out << "\tfunction GetTeleportData(self): any\n";
+			}
+			if (name == "VehicleController") {
+				out << "\t-- Server only. Takes the wheel when nobody has it; false while somebody else "
+					   "drives. The controls stand until the next call.\n";
+				out << "\tfunction Drive(self, steering: number, throttle: number, brake: number?, "
+					   "handbrake: boolean?): boolean\n";
+				out << "\tfunction StopDriving(self): boolean\n";
+			}
+			if (name == "GpuBodyField") {
+				const std::string shapeOptions =
+					"options: { Color: Color3?, Density: number?, MinimumScale: number?, Layer: number?, "
+					"EventMask: number?, Events: number?, ImpulseThreshold: number? }?";
+				out << "\t-- Shape slots are 0 to 7 and sizes are full sizes in metres.\n";
+				out << "\tfunction SetShape(self, index: number, kind: \"Sphere\" | \"Box\" | \"Capsule\" | "
+					   "\"None\", size: Vector3, "
+					<< shapeOptions << "): boolean\n";
+				out << "\tfunction SetHull(self, index: number, points: { Vector3 }, " << shapeOptions
+					<< "): boolean\n";
+				out << "\tfunction Spawn(self, index: number, frame: CFrame, velocity: Vector3?, "
+					   "angularVelocity: Vector3?, lifetime: number?): boolean\n";
+				out << "\tfunction Burst(self, count: number, frame: CFrame, size: Vector3, options: { "
+					   "Shape: "
+					   "number?, Velocity: Vector3?, AngularVelocity: Vector3?, Spread: number?, Lifetime: "
+					   "number?, Seed: number? }?): boolean\n";
+				out << "\tfunction Impulse(self, position: Vector3, radius: number, speed: number): "
+					   "boolean\n";
+				out << "\tfunction ClearBodies(self): boolean\n";
+			}
+			if (name == "WorldStreamingService") {
+				out << "\tCellActivated: CellRevisionSignal\n";
+				out << "\tCellDeactivated: CellRevisionSignal\n";
+				out << "\tCellFailed: CellFailedSignal\n";
+				out << "\tCellSuspended: CellSignal\n";
+				out << "\tCellResumed: CellResumedSignal\n";
+				out << "\tBudgetPressureChanged: StateActiveSignal\n";
+				out << "\tOriginMoved: OriginMovedSignal\n";
+				out << "\tPlayerEnteredRegion: RegionVisitSignal\n";
+				out << "\tPlayerLeftRegion: RegionVisitSignal\n";
+				out << "\tRegionReady: RegionSignal\n";
+				out << "\tRegionLeaving: RegionSignal\n";
+				out << "\t-- Makes a region that stays loaded and running until it is destroyed: a ball of\n";
+				out << "\t-- a radius, or a box of a size. Server only.\n";
+				out << "\tfunction KeepLoaded(self, centre: Vector3, extent: number | Vector3): "
+					   "StreamingRegion\n";
+				out << "\tfunction GetRegions(self): { StreamingRegion }\n";
+				out << "\tfunction GetRegionAt(self, position: Vector3): StreamingRegion?\n";
+				out << "\tfunction IsRegionReady(self, region: StreamingRegion, player: Player?): boolean\n";
+				out << "\t-- For a region whose `Load` is `Manual`, for everybody without a player. Server "
+					   "only.\n";
+				out << "\tfunction LoadRegion(self, region: StreamingRegion, player: Player?): ()\n";
+				out << "\tfunction UnloadRegion(self, region: StreamingRegion, player: Player?): ()\n";
+				out << "\t-- Places as plain numbers, which a move of the origin does not change. Save and\n";
+				out << "\t-- send these rather than a Vector3.\n";
+				out << "\tfunction GetOrigin(self): { X: number, Y: number, Z: number }\n";
+				out << "\tfunction ToAbsolute(self, position: Vector3): { X: number, Y: number, Z: number "
+					   "}\n";
+				out << "\tfunction FromAbsolute(self, point: { X: number, Y: number, Z: number }): Vector3\n";
+				out << "\tfunction GetCellName(self, position: Vector3): string?\n";
+				out << "\tfunction GetCellsInRegion(self, centre: Vector3, size: Vector3): { string }\n";
+				out << "\tfunction GetCellInfo(self, name: string): { Name: string, State: string, Policy: "
+					   "string, Simulation: string, Revision: number, Wanted: boolean, Priority: string, "
+					   "Failure: string, Attempts: number, Distance: number, Bytes: number, Instances: "
+					   "number }?\n";
+				out << "\tfunction RequestRegion(self, centre: Vector3, size: Vector3, seconds: number, "
+					   "options: { Purpose: string?, Player: Player?, Priority: (\"gameplay\" | \"travel\" | "
+					   "\"speculative\")? }?): number?\n";
+				out << "\tfunction ReleaseRegion(self, lease: number): boolean\n";
+				out << "\tfunction GetStreamingStatistics(self): { Enabled: boolean, Declared: number, "
+					   "Active: number, Wanted: number, Failed: number, Bytes: number, Resting: number, "
+					   "Stored: number, Leases: number, UnderPressure: boolean }\n";
 			}
 			if (name == "CharacterService") {
 				out << "\tfunction CreateCharacter(self, options: { Name: string?, CFrame: CFrame?, Outfit: "
@@ -3998,6 +4558,13 @@ declare task: {
 					   "number, "
 					   "Reduced: number, Coarse: number, Dormant: number }\n";
 			}
+			// Using a held tool. See `scene/characters/ToolActivation.hpp`.
+			if (name == "Tool") {
+				out << "\tActivated: GuiSignal\n";
+				out << "\tDeactivated: GuiSignal\n";
+				out << "\tfunction Activate(self): ()\n";
+				out << "\tfunction Deactivate(self): ()\n";
+			}
 			if (name == "ChatChannel") {
 				out << "\tfunction SendAsync(self, text: string): string\n";
 				out << "\tfunction DisplaySystemMessage(self, text: string): string\n";
@@ -4015,8 +4582,26 @@ declare task: {
 					   "Key: string, Extent: number?, Fields: { [string]: any } } }, revision: number): ()\n";
 			}
 			if (name == "RemoteEvent") {
-				out << "\tfunction FireServer(self, payload: string): ()\n";
+				out << "\tfunction FireServer(self, ...: any): ()\n";
+				out << "\tfunction FireClient(self, player: Player, ...: any): ()\n";
+				out << "\tfunction FireAllClients(self, ...: any): ()\n";
 				out << "\tOnServerEvent: RemoteEventSignal\n";
+				out << "\tOnClientEvent: RemoteClientEventSignal\n";
+			}
+			// The callbacks take any results, and are written and never read.
+			if (name == "RemoteFunction") {
+				out << "\tfunction InvokeServer(self, ...: any): ...any\n";
+				out << "\tfunction InvokeClient(self, player: Player, ...: any): ...any\n";
+				out << "\twrite OnServerInvoke: ((player: Player, ...any) -> ...any)?\n";
+				out << "\twrite OnClientInvoke: ((...any) -> ...any)?\n";
+			}
+			if (name == "BindableEvent") {
+				out << "\tfunction Fire(self, ...: any): ()\n";
+				out << "\tread Event: RemoteClientEventSignal\n";
+			}
+			if (name == "BindableFunction") {
+				out << "\tfunction Invoke(self, ...: any): ...any\n";
+				out << "\twrite OnInvoke: ((...any) -> ...any)?\n";
 			}
 
 			// Studio's undo history, answered by `mono.studio`'s plugin host
@@ -4064,23 +4649,60 @@ declare task: {
 			// `PropertyDescriptor` to carry which class a reference points at,
 			// which is a change to `ecs` rather than to this generator.
 			if (name == "Workspace") {
-				// **Emitted here rather than in the hand-written block above
-				// because they hang off a *class*.** `RaycastParams` is a global
-				// and lives in the literal; these are methods on `Workspace`,
-				// and the loop that writes a class's members is this one.
-				//
-				// The volume queries answer with an array of instances and no
-				// hit information, which is what `physics::OverlapBox` and the
-				// two casts return: there is no contact point for a volume test,
-				// so a result carrying `Position` would carry an invented one.
-				out << "\tfunction OverlapBox(self, centre: Vector3, size: Vector3, "
-					   "params: RaycastParams?): { Instance }\n";
-				out << "\tfunction OverlapSphere(self, centre: Vector3, radius: number, "
-					   "params: RaycastParams?): { Instance }\n";
+				// `WorkspaceQueryMethods` in `WorldQueries.cpp`.
+				out << "\t-- The first part on the way, or nil. The direction's length is how far to\n";
+				out << "\t-- look.\n";
+				out << "\tfunction Raycast(self, origin: Vector3, direction: Vector3, params: "
+					   "RaycastParams?): RaycastResult?\n";
+				out << "\t-- The same cast, for scripts written against planar portals.\n";
+				out << "\tfunction RaycastThroughPortals(self, origin: Vector3, direction: Vector3, "
+					   "params: RaycastParams?): RaycastResult?\n";
+				out << "\t-- Every part on the way, nearest first.\n";
+				out << "\tfunction RaycastAll(self, origin: Vector3, direction: Vector3, params: "
+					   "RaycastParams?): { RaycastResult }\n";
+				out << "\t-- Up to 4096 rays in one call, run over every core: one answer per ray in\n";
+				out << "\t-- order, `false` for a miss.\n";
+				out << "\tfunction RaycastBatch(self, origins: { Vector3 }, directions: { Vector3 }, "
+					   "params: RaycastParams?): { RaycastResult | false }\n";
+				out << "\t-- Where a moving box, ball, capsule or part first lands, or nil.\n";
+				out << "\tfunction Blockcast(self, from: CFrame, size: Vector3, direction: Vector3, "
+					   "params: RaycastParams?): RaycastResult?\n";
+				out << "\tfunction Spherecast(self, from: Vector3, radius: number, direction: Vector3, "
+					   "params: RaycastParams?): RaycastResult?\n";
+				out << "\tfunction Capsulecast(self, from: CFrame, radius: number, height: number, "
+					   "direction: Vector3, params: RaycastParams?): RaycastResult?\n";
+				out << "\tfunction Shapecast(self, part: Instance, direction: Vector3, params: "
+					   "RaycastParams?): RaycastResult?\n";
+				out << "\t-- Up to 4096 balls of one radius, answered as `RaycastBatch` answers.\n";
+				out << "\tfunction SpherecastBatch(self, from: { Vector3 }, radius: number, directions: "
+					   "{ Vector3 }, params: RaycastParams?): { RaycastResult | false }\n";
+				out << "\t-- Every part a moving volume meets on its way, nearest first.\n";
 				out << "\tfunction BlockCast(self, from: CFrame, size: Vector3, motion: Vector3, "
 					   "params: RaycastParams?): { Instance }\n";
 				out << "\tfunction SphereCast(self, from: Vector3, radius: number, motion: Vector3, "
 					   "params: RaycastParams?): { Instance }\n";
+				out << "\t-- Every part a volume touches. `GetPartBoundsInBox` takes a turned box.\n";
+				out << "\tfunction OverlapBox(self, centre: Vector3, size: Vector3, params: "
+					   "RaycastParams?): { Instance }\n";
+				out << "\tfunction GetPartBoundsInBox(self, frame: CFrame, size: Vector3, params: "
+					   "RaycastParams?): { Instance }\n";
+				out << "\tfunction OverlapSphere(self, centre: Vector3, radius: number, params: "
+					   "RaycastParams?): { Instance }\n";
+				out << "\tfunction GetPartBoundsInRadius(self, centre: Vector3, radius: number, params: "
+					   "RaycastParams?): { Instance }\n";
+				out << "\tfunction OverlapCapsule(self, frame: CFrame, radius: number, height: number, "
+					   "params: RaycastParams?): { Instance }\n";
+				out << "\tfunction GetPartsInPart(self, part: Instance, params: RaycastParams?): { "
+					   "Instance }\n";
+				out << "\t-- One list of parts per ball, up to 4096 balls and 65536 parts in one call.\n";
+				out << "\tfunction OverlapSphereBatch(self, centres: { Vector3 }, radius: number, "
+					   "params: RaycastParams?): { { Instance } }\n";
+				out << "\t-- The nearest surface within `radius`, or nil.\n";
+				out << "\tfunction GetClosestPoint(self, position: Vector3, radius: number, params: "
+					   "RaycastParams?): RaycastResult?\n";
+				out << "\t-- The surface name of what is at a point, or nil for open air.\n";
+				out << "\tfunction GetMaterialAt(self, position: Vector3, params: RaycastParams?): "
+					   "string?\n";
 				// The authority's Unix seconds, which a client reads from replication.
 				out << "\tfunction GetServerTimeNow(self): number\n";
 
@@ -4100,33 +4722,6 @@ declare task: {
 				out << "\t\tExitLength: number?,\n";
 				out << "\t\tExitWorld: string?,\n";
 				out << "\t\tFarDistance: number?,\n";
-				out << "\t}?\n";
-
-				// Kept for scripts written against planar portals: the same
-				// straight cast and result shape as `Raycast`, written out
-				// separately because Luau cannot name an anonymous table type once.
-				out << "\tfunction RaycastThroughPortals(self, origin: Vector3, direction: Vector3, "
-					   "params: RaycastParams?): {\n";
-				out << "\t\tInstance: Instance,\n";
-				out << "\t\tPosition: Vector3,\n";
-				out << "\t\tNormal: Vector3,\n";
-				out << "\t\tDistance: number,\n";
-				out << "\t\tMaterial: string,\n";
-				out << "\t}?\n";
-
-				out << "\tfunction Raycast(self, origin: Vector3, direction: Vector3, "
-					   "params: RaycastParams?): {\n";
-				out << "\t\tInstance: Instance,\n";
-				out << "\t\tPosition: Vector3,\n";
-				out << "\t\tNormal: Vector3,\n";
-				out << "\t\tDistance: number,\n";
-
-				// **A string, where this said `Enum_Material` until v0.10.** The
-				// enum is gone and the field is `Surface::Material` now - the row
-				// a contact reads friction out of - which is a plain name.
-				// `script/LuauQuery.cpp` carries why a hit result reports that
-				// one rather than resolving the part's `Material` instance.
-				out << "\t\tMaterial: string,\n";
 				out << "\t}?\n";
 			}
 
@@ -4172,9 +4767,6 @@ declare task: {
 		out << "\tDataSceneService: DataSceneService,\n";
 		out << "\tCollectionService: CollectionService,\n";
 		out << "\tHttpService: HttpService,\n";
-		out << "\tGltfService: GltfService,\n";
-		out << "\tKinematicsService: KinematicsService,\n";
-		out << "\tGeometryService: GeometryService,\n";
 		out << "\tCrossWorldService: CrossWorldService,\n";
 		out << "\tContextActionService: ContextActionServiceType,\n";
 		out << "\tSettingsService: SettingsServiceType,\n";
@@ -4182,18 +4774,8 @@ declare task: {
 		out << "\tSelection: SelectionService,\n";
 		out << "\tRenderPipelineService: RenderPipelineService,\n";
 
-		// **The two that carry a live property, and the TypeScript map has them
-		// too since v0.16.** They were this paragraph's exception for as long as
-		// `ServiceSurface` could describe a method and not an accessor; the type
-		// is still the hand-written one above rather than a class, because both
-		// are globals and not instances in the tree.
-		//
-		// `UserInputService` is also the row that was reachable at run time and
-		// absent from this map, which made `game:GetService("UserInputService")`
-		// - the form the docs and every test use, and the only form a live
-		// property survives, since a bare global read is a `GETIMPORT` - a
-		// typecheck error.
-		out << "\tSoundService: SoundService,\n";
+		// The ones that carry a live property. Globals and not instances in the
+		// tree, so their types are hand-written above.
 		out << "\tPhysicsService: PhysicsService,\n";
 		out << "\tVRService: VRService,\n";
 		out << "\tUserInputService: UserInputServiceType,\n";
@@ -4225,8 +4807,16 @@ declare task: {
 		// `self` is `any` does not infer: `game:GetService("RunService")`
 		// resolved `T` to `any` and handed back a service with no members. A
 		// concrete `self` is what makes the singleton argument reach `T`.
-		out << "type DataModel = {\n";
-		out << "\tWorkspace: Workspace,\n";
+		//
+		// **An `Instance`**, so a service's `Parent` compares with it and a script
+		// that climbs parents can hold it. See `script/DataModel.hpp`.
+		//
+		// The generic goes through a name: an extern type's members bind no type
+		// parameter of their own.
+		out << "type GetServiceMethod = <T>(self: DataModel, service: keyof<Services> & T) "
+			   "-> index<Services, T>\n\n";
+		out << "declare extern type DataModel extends Instance with\n";
+		out << "\tread Workspace: Workspace\n";
 
 		// **Which world this script is standing on**, by name. Roblox's
 		// `JobId` identifies the server instance, and a world here *is* that
@@ -4234,10 +4824,12 @@ declare task: {
 		// `--worlds N` runs one file in every world, so without this every view
 		// would be identical and a compositor that placed them in the wrong
 		// order would look correct.
-		out << "\tJobId: string,\n";
-		out << "\tGetService: <T>(self: DataModel, service: keyof<Services> & T) "
-			   "-> index<Services, T>,\n";
-		out << "}\n\n";
+		out << "\tread JobId: string\n";
+		// Its two halves: the place name, and the id of a reserved server.
+		out << "\tread PlaceId: string\n";
+		out << "\tread PrivateServerId: string\n";
+		out << "\tGetService: GetServiceMethod\n";
+		out << "end\n\n";
 		out << "declare game: DataModel\n\n";
 
 		// So that `Instance.new("Part")` is a `Part` rather than an `Instance`
@@ -4454,8 +5046,13 @@ declare interface RecordingFinishedSignal {
 }
 
 declare interface RemoteEventSignal {
-	Connect(handler: (payload: string, sender: Player | null) => void): RBXScriptConnection;
-	Once(handler: (payload: string, sender: Player | null) => void): RBXScriptConnection;
+	Connect(handler: (sender: Player, ...values: any[]) => void): RBXScriptConnection;
+	Once(handler: (sender: Player, ...values: any[]) => void): RBXScriptConnection;
+}
+
+declare interface RemoteClientEventSignal {
+	Connect(handler: (...values: any[]) => void): RBXScriptConnection;
+	Once(handler: (...values: any[]) => void): RBXScriptConnection;
 }
 
 // The instance tree's signals, matching the Luau half - undeclared until v0.13
@@ -4492,15 +5089,15 @@ declare interface AncestrySignal {
 // of it is that a declaration here is a claim the catalogue has to back.
 //
 // It does now. `ServiceProperty` gave a live property a neutral shape, so both
-// VMs install `UserInputService` and `SoundService` from one description -
-// `MouseBehavior` and `Volume` are accessors here where they are a userdata's
-// `__index` there - and `engine.script.servicecatalogue` asks a running VM
-// whether every row it claims is reachable.
+// VMs install `UserInputService` from one description - `MouseBehavior` is an
+// accessor here where it is a userdata's `__index` there - and
+// `engine.script.servicecatalogue` asks a running VM whether every row it
+// claims is reachable.
 //
 // **The two that were absent here are declared now**, which is what
 // `ScriptCall::ReturnBoundAction` bought: `GetBoundActionInfo` and
-// `GetAllBoundActionInfo` answer a record holding `Enum.KeyCode` members, and a
-// record with an `EnumItem` in it still has no `ScriptValue` form - so the *fact*
+// `GetAllBoundActionInfo` answer a record holding `Enum.KeyCode` members the
+// way each language holds them - so the *fact*
 // became a `BoundActionReport` and each adapter builds its own record, exactly as
 // each builds its own `InputObject`.
 
@@ -4569,6 +5166,102 @@ declare interface TouchPinchSignal {
 	): RBXScriptConnection;
 }
 
+// What `TouchPan` calls a handler with.
+declare interface TouchPanSignal {
+	Connect(
+		handler: (
+			touchPositions: Vector2[],
+			totalTranslation: Vector2,
+			velocity: Vector2,
+			state: Enum.UserInputState,
+			gameProcessedEvent: boolean
+		) => void
+	): RBXScriptConnection;
+	Once(
+		handler: (
+			touchPositions: Vector2[],
+			totalTranslation: Vector2,
+			velocity: Vector2,
+			state: Enum.UserInputState,
+			gameProcessedEvent: boolean
+		) => void
+	): RBXScriptConnection;
+}
+
+// What `TouchSwipe` calls a handler with.
+declare interface TouchSwipeSignal {
+	Connect(
+		handler: (
+			swipeDirection: Enum.SwipeDirection,
+			numberOfTouches: number,
+			gameProcessedEvent: boolean
+		) => void
+	): RBXScriptConnection;
+	Once(
+		handler: (
+			swipeDirection: Enum.SwipeDirection,
+			numberOfTouches: number,
+			gameProcessedEvent: boolean
+		) => void
+	): RBXScriptConnection;
+}
+
+// What `TouchLongPress` calls a handler with.
+declare interface TouchLongPressSignal {
+	Connect(
+		handler: (
+			touchPositions: Vector2[],
+			state: Enum.UserInputState,
+			gameProcessedEvent: boolean
+		) => void
+	): RBXScriptConnection;
+	Once(
+		handler: (
+			touchPositions: Vector2[],
+			state: Enum.UserInputState,
+			gameProcessedEvent: boolean
+		) => void
+	): RBXScriptConnection;
+}
+
+// What `TouchTapInWorld` calls a handler with.
+declare interface TouchTapInWorldSignal {
+	Connect(
+		handler: (
+			position: Vector2,
+			processedByUI: boolean
+		) => void
+	): RBXScriptConnection;
+	Once(
+		handler: (
+			position: Vector2,
+			processedByUI: boolean
+		) => void
+	): RBXScriptConnection;
+}
+
+// What `TouchRotate` calls a handler with.
+declare interface TouchRotateSignal {
+	Connect(
+		handler: (
+			touchPositions: Vector2[],
+			rotation: number,
+			velocity: number,
+			state: Enum.UserInputState,
+			gameProcessedEvent: boolean
+		) => void
+	): RBXScriptConnection;
+	Once(
+		handler: (
+			touchPositions: Vector2[],
+			rotation: number,
+			velocity: number,
+			state: Enum.UserInputState,
+			gameProcessedEvent: boolean
+		) => void
+	): RBXScriptConnection;
+}
+
 // What the gamepad connection signals call a handler with.
 declare interface GamepadConnectionSignal {
 	Connect(handler: (gamepad: Enum.UserInputType) => void): RBXScriptConnection;
@@ -4591,6 +5284,10 @@ declare interface UserInputService {
 
 	// True when the machine has a touch screen or a finger has landed.
 	readonly TouchEnabled: boolean;
+
+	// What to show prompts and controls for: the kind of device last used, among
+	// the ones this machine has.
+	readonly PreferredInput: Enum.PreferredInput;
 
 	// These devices are not implemented, so their capability flags stay false.
 	readonly VREnabled: boolean;
@@ -4615,19 +5312,40 @@ declare interface UserInputService {
 	readonly LastInputTypeChanged: LastInputTypeSignal;
 
 	// One finger landing, moving and lifting, as `UserInputType.Touch` in
-	// window pixels. Each event builds its own `InputObject` in this language.
+	// window pixels. The same `InputObject` is handed over from `TouchStarted` to
+	// `TouchEnded`, and by a `GuiObject`'s input signals.
 	// `gameProcessedEvent` is true when the finger landed on a GUI element that
 	// takes input.
 	readonly TouchStarted: InputSignal;
 	readonly TouchMoved: InputSignal;
 	readonly TouchEnded: InputSignal;
 
-	// A finger lifted soon after landing without travelling or pinching.
+	// A finger lifted soon after landing without travelling. `TouchTapInWorld`
+	// fires for the same tap with its one position.
 	readonly TouchTap: TouchTapSignal;
+	readonly TouchTapInWorld: TouchTapInWorldSignal;
+
+	// A finger held half a second where it landed, then each move until it lifts.
+	readonly TouchLongPress: TouchLongPressSignal;
 
 	// Two fingers' positions, their distance over the distance at the start,
 	// how fast that changes per second, and `Begin`, `Change` or `End`.
 	readonly TouchPinch: TouchPinchSignal;
+
+	// The same two fingers turning around each other: the turn since it began, in
+	// radians and clockwise, and how fast it turns per second.
+	readonly TouchRotate: TouchRotateSignal;
+
+	// The held fingers dragged: the first two's positions, how far they moved
+	// together since the first landed, and pixels per second.
+	readonly TouchPan: TouchPanSignal;
+
+	// A quick drag that lifted: which way, and how many fingers.
+	readonly TouchSwipe: TouchSwipeSignal;
+
+	// Fires with nothing when the property's answer changes: `TouchEnabled` and
+	// the other device flags, `PreferredInput`, or a property a script wrote.
+	GetPropertyChangedSignal(property: string): PropertyChangedSignal;
 
 	IsKeyDown(key: Enum.KeyCode): boolean;
 
@@ -4658,37 +5376,14 @@ declare interface UserInputService {
 }
 
 // What `UserInputService` deliberately does not have, and it is the half a
-// migrating author needs most: no touch surface, no cursor image in `render`,
-// and no keyboard-layout query below L12. The six touch signals, `MouseIcon`
-// and `GetStringForKeyCode` are absent rather than present and useless.
+// migrating author needs most: no cursor image in `render` and no
+// keyboard-layout query below L12. `MouseIcon` and `GetStringForKeyCode` are
+// absent rather than present and useless.
 // `TextBoxFocused` and its twin are absent for a different reason: the fact
 // exists and reaches a script as `textBox.Focused`, and a world-subject row
 // firing about an instance would put the two input pumps in each other's work.
 // `script/src/UserInputService.cpp` names each one and what closing it would
 // take.
-
-// What a world decides about how it is heard. See the Luau half for the eleven
-// Roblox members that are absent and what each would need first.
-declare interface SoundService {
-	// **Not a Roblox property**, which has a `SoundGroup` instead and this
-	// engine has no such class. Linear, 1 being every sound as authored, and
-	// above 1 is legal for the reason `Sound.Volume` is.
-	Volume: number;
-
-	// **A pair and not two values, which is the one place this surface reads
-	// differently from Luau's.** A method with more than one answer is a Luau
-	// shape; JavaScript has no multiple return, so `ScriptCall` packs the two
-	// into an array and an author destructures it:
-	//
-	//     const [mode, ear] = SoundService.GetListener();
-	GetListener(): [Enum.ListenerType, Instance | null];
-
-	// **`Enum.ListenerType` has two members here and four in Roblox.** The two
-	// missing ones place the ear *and turn it*, and the mixer is posted a
-	// position with no facing, so they are absent from the enum rather than
-	// refused by this method.
-	SetListener(listenerType: Enum.ListenerType, listener?: Instance | null): void;
-}
 
 // One collision group's properties, as `PhysicsService` hands them back. A
 // record and not a live object: read it again to see a later change.
@@ -4698,8 +5393,128 @@ declare interface CollisionGroup {
 	CollidesWith: string[];
 }
 
-// Collision groups, read only. Registration and the collide matrix are set by
-// C++ and Studio, because the registry is shared by every world.
+// How two surfaces agree on one coefficient. The surface with the higher
+// priority decides, and between equal priorities the one whose name sorts first.
+declare type CombineMode = "GeometricMean" | "Average" | "Minimum" | "Maximum" | "Multiply";
+
+// What a part made of something feels like.
+declare interface Surface {
+	Name?: string;
+	// Grip while sliding, from 0 to 100, and grip while at rest, which is the
+	// same unless set.
+	Friction?: number;
+	StaticFriction?: number;
+	// How much of an impact comes back, from 0 to 1.
+	Restitution?: number;
+	// What slows a rolling ball, in metres, from 0 to 10.
+	RollingResistance?: number;
+	FrictionCombine?: CombineMode;
+	FrictionPriority?: number;
+	RestitutionCombine?: CombineMode;
+	RestitutionPriority?: number;
+	RollingResistanceCombine?: CombineMode;
+	RollingResistancePriority?: number;
+	// The speed a conveyor gives what lies on it, in the part's own axes.
+	SurfaceVelocity?: Vector3;
+}
+
+// What happens between two names, in place of what their surfaces say.
+declare interface ContactRule {
+	// Whether the names are surfaces or collision groups. `Material` unless set.
+	Match?: "Material" | "CollisionGroup";
+	// Left out, the rule is for `Second` against everything.
+	First?: string;
+	Second: string;
+	Friction?: number;
+	Restitution?: number;
+	// False lets the two pass through each other. True unless set.
+	Enabled?: boolean;
+	// `Second` is a platform that `First` passes from below and lands on from
+	// above, seen along the platform's own up axis.
+	OneWay?: boolean;
+}
+
+// Which news a part makes about what it touches.
+declare interface ContactEvents {
+	// True unless set.
+	Began?: boolean;
+	Ended?: boolean;
+	// One report every step while the two touch. False unless set.
+	Persisted?: boolean;
+	// The push, in newton seconds, that fires `ContactImpact`. Zero fires none.
+	ImpulseThreshold?: number;
+}
+
+// One contact. The normal points from `Part0` to `Part1`, and the velocity is
+// that of `Part1` as seen from `Part0` before the step. `ContactEnded` has no
+// `Position`, `Normal`, `RelativeVelocity` or impulses, and either part may be
+// gone.
+declare interface Contact {
+	Part0: Instance;
+	Part1: Instance;
+	// One of the two is a trigger, so nothing was pushed.
+	Overlap: boolean;
+	Material0: string;
+	Material1: string;
+	Position?: Vector3;
+	Normal?: Vector3;
+	RelativeVelocity?: Vector3;
+	NormalImpulse?: number;
+	TangentImpulse?: number;
+}
+
+declare interface ContactSignal {
+	Connect(handler: (contact: Contact) => void): RBXScriptConnection;
+	Once(handler: (contact: Contact) => void): RBXScriptConnection;
+}
+
+// A part struck past its `BreakImpulse`. `Direction` is the way the push went,
+// `Impulse` is in newton seconds, `Speed` is how fast the two met and `Energy` is
+// what that motion held, in joules. A part that is gone is undefined.
+declare interface PartStruck {
+	Part?: Instance;
+	Other?: Instance;
+	Tick: number;
+	Position: Vector3;
+	Direction: Vector3;
+	Impulse: number;
+	Speed: number;
+	Energy: number;
+}
+
+// A part that carried `Force` newtons for `Seconds`.
+declare interface PartStressed {
+	Part?: Instance;
+	Tick: number;
+	Force: number;
+	Seconds: number;
+}
+
+// What a constraint was carrying when it broke.
+declare interface ConstraintBroke {
+	Constraint?: Instance;
+	Part0?: Instance;
+	Part1?: Instance;
+	Tick: number;
+	Force: number;
+	Torque: number;
+}
+
+declare interface DestructionLimits {
+	PiecesPerTick?: number;
+	FallenPieces?: number;
+	GroupPieces?: number;
+	GroupLinks?: number;
+}
+
+declare interface PhysicsSignal<News> {
+	Connect(handler: (news: News) => void): RBXScriptConnection;
+	Once(handler: (news: News) => void): RBXScriptConnection;
+}
+
+// This world's collision groups, at most 32, its surfaces and its contact rules.
+// The server sets them: a method that writes them throws on a client, for an
+// unknown group and for a full table.
 declare interface PhysicsService {
 	// How many groups are registered, at least one: `Default` always exists.
 	readonly CollisionGroupCount: number;
@@ -4707,8 +5522,85 @@ declare interface PhysicsService {
 	// The named group, or null when nothing registered it.
 	GetCollisionGroup(name: string): CollisionGroup | null;
 
-	// Every group, in registration order, `Default` first.
+	// Every group, `Default` first.
 	GetCollisionGroups(): CollisionGroup[];
+
+	// Adds a group that collides with every other. Does nothing when it exists.
+	RegisterCollisionGroup(name: string): void;
+
+	// Removes a group and moves its parts to `Default`.
+	UnregisterCollisionGroup(name: string): void;
+
+	// Gives a group another name. Its parts stay in it.
+	RenameCollisionGroup(from: string, to: string): void;
+
+	// Sets whether two groups collide. The same name twice sets whether a group
+	// collides with itself.
+	CollisionGroupSetCollidable(first: string, second: string, collidable: boolean): void;
+
+	// Whether two groups collide.
+	CollisionGroupsAreCollidable(first: string, second: string): boolean;
+
+	// Makes or replaces what a surface name feels like. A part gets it from
+	// `Material` or `SurfaceName`. What the record leaves out takes the default.
+	SetSurface(name: string, surface: Surface): void;
+
+	// Removes a surface. Parts that name it feel like a part nobody set.
+	// Returns whether there was one.
+	RemoveSurface(name: string): boolean;
+
+	// A surface with every field filled in, or null.
+	GetSurface(name: string): Surface | null;
+	GetSurfaces(): Surface[];
+
+	// Makes or replaces the rule between two names. It wins over both surfaces.
+	SetContactRule(rule: ContactRule): void;
+
+	// Removes the rule with the same `Match`, `First` and `Second`. Returns
+	// whether there was one.
+	RemoveContactRule(rule: ContactRule): boolean;
+	GetContactRules(): ContactRule[];
+
+	// Keeps two parts apart whatever their groups say, such as a projectile and
+	// its owner, or lets them meet again. The pair is forgotten when either part
+	// is destroyed.
+	SetPartsCollidable(first: Instance, second: Instance, collidable: boolean): void;
+
+	// Whether every filter lets two parts meet.
+	PartsAreCollidable(first: Instance, second: Instance): boolean;
+
+	// Which filter decides about two parts, in words.
+	GetPairFilter(first: Instance, second: Instance): string;
+
+	// Which contact news a part makes. Either part of a pair can silence its
+	// beginnings and endings, `Touched` and `TouchEnded` with them, and either
+	// can ask for the rest.
+	SetContactEvents(part: Instance, events: ContactEvents): void;
+	GetContactEvents(part: Instance): ContactEvents;
+
+	// Whether camera and aim queries go through a part.
+	SetQueryPassThrough(part: Instance, purposes: { Camera?: boolean; Aim?: boolean }): void;
+	GetQueryPassThrough(part: Instance): { Camera: boolean; Aim: boolean };
+
+	// Two parts began to touch, stopped, still touch, or met harder than a
+	// part's `ImpulseThreshold`. Fired at the barrier after the step.
+	readonly ContactBegan: ContactSignal;
+	readonly ContactEnded: ContactSignal;
+	readonly ContactPersisted: ContactSignal;
+	readonly ContactImpact: ContactSignal;
+
+	// A part with a `BreakImpulse` was struck past it, or one with a `BreakStress`
+	// carried it for its `BreakStressTime`. Fired once, after its `BreakGroup`,
+	// if it has one with `AutoBreak`, let it go.
+	readonly PartStruck: PhysicsSignal<PartStruck>;
+	readonly PartStressed: PhysicsSignal<PartStressed>;
+	// A constraint went past its `BreakForce` or `BreakTorque`.
+	readonly ConstraintBroke: PhysicsSignal<ConstraintBroke>;
+
+	// How many pieces this world's BreakGroups let go in one tick and hold fallen
+	// at once, and how large one may be. A field left out keeps what it was.
+	SetDestructionLimits(limits: DestructionLimits): void;
+	GetDestructionLimits(): DestructionLimits;
 }
 
 // What `UserCFrameChanged` calls a handler with.
@@ -4750,7 +5642,8 @@ declare type EngineAttribute =
 	| Rect
 	| NumberRange
 	| NumberSequence
-	| ColorSequence;
+	| ColorSequence
+	| EnumItem;
 
 declare interface PropertyChangedSignal {
 	Connect(handler: () => void): RBXScriptConnection;
@@ -4758,14 +5651,18 @@ declare interface PropertyChangedSignal {
 	Equals(other: PropertyChangedSignal): boolean;
 }
 
-// The 2D tree's input, in two shapes because the arguments differ. See the Luau
-// half for why the three input signals take none: Roblox hands them an
-// `InputObject`, and `gui::GuiEvent` carries nothing one could be built from
-// without inventing the field a handler reads it for.
+// The 2D tree's input, in three shapes because the arguments differ. See the
+// Luau half for why `GuiSignal` takes none.
 declare interface GuiSignal {
 	Connect(handler: () => void): RBXScriptConnection;
 	Once(handler: () => void): RBXScriptConnection;
 	Equals(other: GuiSignal): boolean;
+}
+
+declare interface InputObjectSignal {
+	Connect(handler: (input: InputObject) => void): RBXScriptConnection;
+	Once(handler: (input: InputObject) => void): RBXScriptConnection;
+	Equals(other: InputObjectSignal): boolean;
 }
 
 // `(x, y)` in canvas pixels, which is Roblox's signature exactly.
@@ -4811,45 +5708,63 @@ declare interface NodeInsertSignal {
 
 // --- queries ---------------------------------------------------------------
 
+// The filter every world query takes. What each member leaves out is decided
+// before any exact shape is tested.
 declare interface RaycastParams {
+	// Finds only what this group collides with. Throws for a group nobody
+	// registered.
 	CollisionGroup: string;
 
-	// The most entities an overlap or a cast will report. Ignored by `Raycast`,
-	// which reports one hit or none.
-	//
-	// A result exactly this long may have been truncated, which is the author's
-	// own instruction rather than a silent loss. Clamped to 65536.
+	// The most parts an overlap or a cast reports, at most 65536. `Raycast` and
+	// the casts that answer with one hit ignore it.
 	MaxParts: number;
+
+	// `Exclude` passes through the listed instances and everything under them.
+	// `Include` finds only those.
+	FilterType: "Exclude" | "Include";
+	FilterDescendantsInstances: Instance[];
+
+	// What to do with parts whose `CanCollide` is false.
+	Triggers: "Include" | "Exclude" | "Only";
+
+	// What the answer is for. A camera or an aim passes through parts marked
+	// with `PhysicsService:SetQueryPassThrough`. Movement passes through
+	// one-way surfaces that its direction may pass.
+	Purpose: "Any" | "Movement" | "Camera" | "Aim";
+
+	// Whether the last query asked with this found more than it reported.
+	readonly Truncated: boolean;
 }
 
 declare const RaycastParams: {
 	new: () => RaycastParams;
 };
 
+// Where a query met a part. `Distance` is along the motion, and for
+// `GetClosestPoint` it is how far the surface is, negative inside.
 declare interface RaycastResult {
 	readonly Instance: Instance;
 	readonly Position: Vector3;
 	readonly Normal: Vector3;
 	readonly Distance: number;
 
-	// The `Surface` name - what the part is like to touch, not what it looks
-	// like. See the Luau declaration above for why it is a string.
+	// The part's surface name: what it feels like, not what it looks like.
 	readonly Material: string;
+
+	// The query began inside the part, so `Distance` is zero.
+	readonly StartsInside: boolean;
 }
 
 )TS";
 
 	// The rest of the datatype vocabulary.
 	//
-	// **Four of these carry less than the Luau half, and none of it is an
+	// **Two of these carry less than the Luau half, and none of it is an
 	// omission here.** `JsDatatypes.cpp` installs what is listed below and
 	// nothing more:
 	//
 	//   - `UDim2` has no `Width`/`Height` aliases and no arithmetic;
-	//   - `TweenInfo` has no `EasingStyle`/`EasingDirection` getters, though its
-	//     constructor still takes both;
-	//   - `Ray` has no `Unit`;
-	//   - `ColorSequence.new` takes no keypoint array, only one colour or two.
+	//   - `Ray` has no `Unit`.
 	//
 	// Each of those is a gap in the JavaScript binding rather than in this file,
 	// and writing them down is what makes the gap visible instead of a run-time
@@ -4865,11 +5780,18 @@ declare interface Vector2 {
 	add(other: Vector2): Vector2;
 	sub(other: Vector2): Vector2;
 	mul(other: Vector2 | number): Vector2;
+	div(other: number): Vector2;
+	Dot(other: Vector2): number;
+	Lerp(goal: Vector2, alpha: number): Vector2;
 	Equals(other: Vector2): boolean;
 }
 
 declare const Vector2: {
 	new: (x?: number, y?: number) => Vector2;
+	readonly zero: Vector2;
+	readonly one: Vector2;
+	readonly xAxis: Vector2;
+	readonly yAxis: Vector2;
 };
 
 declare interface UDim {
@@ -4884,10 +5806,14 @@ declare const UDim: {
 declare interface UDim2 {
 	readonly X: UDim;
 	readonly Y: UDim;
+	Lerp(goal: UDim2, alpha: number): UDim2;
 }
 
 declare const UDim2: {
-	new: (xScale?: number, xOffset?: number, yScale?: number, yOffset?: number) => UDim2;
+	new: {
+		(xScale?: number, xOffset?: number, yScale?: number, yOffset?: number): UDim2;
+		(x: UDim, y: UDim): UDim2;
+	};
 	// Four numbers where two are zero is noise an author stops reading.
 	fromScale: (x?: number, y?: number) => UDim2;
 	fromOffset: (x?: number, y?: number) => UDim2;
@@ -4977,6 +5903,8 @@ declare const ColorSequence: {
 
 declare interface TweenInfo {
 	readonly Time: number;
+	readonly EasingStyle: Enum.EasingStyle;
+	readonly EasingDirection: Enum.EasingDirection;
 	readonly DelayTime: number;
 	readonly RepeatCount: number;
 	readonly Reverses: boolean;
@@ -5127,205 +6055,56 @@ declare const os: {
 	difftime: (later: number, earlier?: number) => number;
 };
 
-// A stream is an ArrayBuffer or a typed-array view over the bytes it covers.
-type MeshStream = ArrayBuffer | ArrayBufferView;
-
-// Bulk, deterministic kernels over packed little-endian vertex streams: f32
-// values, u32 indices, u16 skin indices. Each returns false and writes nothing
-// when a stream is too short for its count or an index is out of range.
-// `script/MeshKernels.hpp` gives every layout.
-declare const MeshKernels: {
-	// out[i] += a * x[i] for count f32 values.
-	readonly Axpy: (out: MeshStream, a: number, x: MeshStream, count: number) => boolean;
-	// out[v * stride + k] += weights[v] * x[v * stride + k].
-	readonly WeightedAxpy: (out: MeshStream, weights: MeshStream, x: MeshStream, count: number, stride: number) => boolean;
-	// Linear blend skinning: 3x4 row-major matrices, 4 u16 indices and 4 f32
-	// weights per vertex.
-	readonly Transform: (
-		out: MeshStream,
-		input: MeshStream,
-		matrices: MeshStream,
-		indices: MeshStream,
-		weights: MeshStream,
-		count: number,
-	) => boolean;
-	// Area-weighted normals over u32 triangles; weld names each vertex's
-	// canonical vertex so seam duplicates share a normal.
-	readonly Normals: (
-		out: MeshStream,
-		positions: MeshStream,
-		triangles: MeshStream,
-		weld: MeshStream | null | undefined,
-		count: number,
-	) => boolean;
-	// Masked Laplacian smoothing over CSR adjacency (u32 offsets, u32 neighbours).
-	readonly Laplacian: (
-		out: MeshStream,
-		positions: MeshStream,
-		adjacency: [MeshStream, MeshStream] | { offsets: MeshStream; neighbours: MeshStream },
-		mask: MeshStream | null | undefined,
-		iterations: number,
-		amount: number,
-	) => boolean;
-	// out[i] = input[indices[i]], each element width 4-byte words.
-	readonly Gather: (out: MeshStream, input: MeshStream, indices: MeshStream, width: number) => boolean;
-	// out[indices[i]] = input[i]; a later entry wins a shared slot.
-	readonly Scatter: (out: MeshStream, input: MeshStream, indices: MeshStream, width: number) => boolean;
-	// Strided, type-converting copy, as the Luau declaration describes.
-	readonly Interleave: (
-		out: MeshStream,
-		to: { offset: number; stride: number; type: "u8" | "u16" | "u32" | "f32" },
-		input: MeshStream,
-		from: { offset: number; stride: number; type: "u8" | "u16" | "u32" | "f32" },
-		components: number,
-		count: number,
-		indices?: MeshStream | null,
-		indexOffset?: number,
-		multiply?: number,
-		divide?: number,
-	) => boolean;
-	// Inward depth per vertex, as the Luau declaration describes.
-	readonly InnerDepth: (
-		out: MeshStream,
-		positions: MeshStream,
-		normals: MeshStream,
-		triangles: MeshStream,
-		triangleCount: number,
-		vertexCount: number,
-		starts: MeshStream,
-		limit: number,
-		cell: number,
-		inset: number,
-	) => boolean;
-};
-
-// Texture-space painting of a mesh, as the Luau declaration describes.
-declare const RasterKernels: {
-	readonly Capsules: (
-		pixels: MeshStream,
-		width: number,
-		height: number,
-		tile: number,
-		mesh: MeshStream,
-		streams: { triangles: number; triangleCount: number; cornerVertex: number; cornerUV: number; positions: number },
-		values: MeshStream,
-		capsules: MeshStream,
-		count: number,
-		kinds: MeshStream,
-		cell: number,
-		channels?: boolean,
-	) => boolean | null;
-};
-
-// The inner loops of a script's own cloth, soft tissue and soft bones, as the
-// Luau declaration describes.
-declare const DeformKernels: {
-	readonly SolveLinks: (positions: MeshStream, weights: MeshStream, links: MeshStream, count: number, iterations: number) => boolean;
-	readonly ShapeMatch: (
-		positions: MeshStream,
-		pinned: MeshStream,
-		offsets: MeshStream,
-		members: MeshStream,
-		rest: MeshStream,
-		clusters: number,
-		share: number,
-	) => boolean;
-	readonly DualQuaternionSkin: (
-		out: MeshStream,
-		rest: MeshStream,
-		bones: MeshStream,
-		boneCount: number,
-		offsets: MeshStream,
-		influences: MeshStream,
-		vertices: number,
-		girth: number,
-	) => boolean;
-};
-
-// Geometry-node kernels, as the Luau declaration describes.
-declare const GeometryKernels: {
-	readonly Bands: (indices: MeshStream, rings: number, sides: number, closed: boolean) => boolean;
-	readonly Tube: (positions: MeshStream, points: MeshStream, count: number, radius: number, taper: number, sides: number, closed: boolean) => boolean;
-	readonly Lathe: (positions: MeshStream, profile: MeshStream, rows: number, sides: number, ox: number, oy: number, oz: number) => boolean;
-	readonly Cap: (positions: MeshStream, indices: MeshStream, points: MeshStream, count: number, height: number, rings: number, flip: boolean) => boolean;
-	readonly Stitch: (positions: MeshStream, a: MeshStream, aCount: number, b: MeshStream, bCount: number, count: number) => boolean;
-	readonly Mirror: (positions: MeshStream, indices: MeshStream, source: MeshStream, vertices: number, sourceIndices: MeshStream, indexCount: number) => boolean;
-	readonly Merge: (
-		positions: MeshStream,
-		indices: MeshStream,
-		a: MeshStream,
-		aVertices: number,
-		aIndices: MeshStream,
-		aIndexCount: number,
-		b: MeshStream,
-		bVertices: number,
-		bIndices: MeshStream,
-		bIndexCount: number,
-	) => boolean;
-	readonly Subdivide: (positions: MeshStream, indices: MeshStream, source: MeshStream, vertices: number, sourceIndices: MeshStream, indexCount: number) => number | false;
-	// [x, y, z, value], or null when the buffer is short.
-	readonly NearestOnTriangles: (triangles: MeshStream, count: number, stride: number, x: number, y: number, z: number, reach: number) => [number, number, number, number] | null;
-	// A new ArrayBuffer of 11 f64 per kept triangle, or null.
-	readonly FacingTriangles: (
-		mesh: MeshStream,
-		streams: { positions: number; triangles: number; triangleCount: number; groups: number },
-		selected: MeshStream,
-		values: MeshStream,
-		ox: number,
-		oy: number,
-		oz: number,
-		threshold: number,
-	) => ArrayBuffer | null;
-};
-
-// A hit on a triangle tree. Triangle counts from 0, like the index stream;
-// A, B and C are the barycentric weights of the hit point.
-interface TriangleHit {
-	Triangle: number;
-	Distance: number;
-	Position: Vector3;
-	A: number;
-	B: number;
-	C: number;
+// One line of a `Traceback`. `Kind` is "Frame" for a function that was running,
+// "Label" for a `debug.addlabel` mark in the frame above it, "Start" and "Stop"
+// around what `insert` put in, and "Gap" for lines left out of a deep one.
+// `Line` is 0 where it is not known, and `Depth` counts the blocks around it.
+declare interface TracebackStep {
+	readonly Kind: "Frame" | "Label" | "Start" | "Stop" | "Gap";
+	readonly Source: string;
+	readonly Line: number;
+	readonly Name: string;
+	readonly Thread: string;
+	readonly Depth: number;
 }
 
-)TS"
-		R"TS(// Triangle math, and trees over packed streams (f32 xyz positions, u32 ijk
-// triangles). A tree is a self-contained ArrayBuffer: it copies the corners, so
-// it is rebuilt after the positions move. `script/Geometry.hpp` has the layout.
-declare const Triangle: {
-	// Weights of the point on triangle abc closest to p.
-	readonly ClosestBarycentric: (p: Vector3, a: Vector3, b: Vector3, c: Vector3) => [number, number, number];
-	// That point, its weights and its squared distance from p.
-	readonly Closest: (
-		p: Vector3,
-		a: Vector3,
-		b: Vector3,
-		c: Vector3,
-	) => { Position: Vector3; A: number; B: number; C: number; DistanceSquared: number };
-	// The point at weights (wa, wb, wc) on abc.
-	readonly Evaluate: (a: Vector3, b: Vector3, c: Vector3, wa: number, wb: number, wc: number) => Vector3;
-	// Unit normal by the right-hand rule, or zero for a degenerate triangle.
-	readonly Normal: (a: Vector3, b: Vector3, c: Vector3) => Vector3;
-	readonly Area: (a: Vector3, b: Vector3, c: Vector3) => number;
-	// twoSided defaults to true; false skips back faces.
-	readonly Raycast: (
-		origin: Vector3,
-		direction: Vector3,
-		a: Vector3,
-		b: Vector3,
-		c: Vector3,
-		limit?: number,
-		twoSided?: boolean,
-	) => { Distance: number; A: number; B: number; C: number } | null;
-	// null when a stream is too short or an index names no vertex.
-	readonly BuildTree: (positions: MeshStream, triangles: MeshStream, count: number) => ArrayBuffer | null;
-	readonly TreeTriangleCount: (tree: MeshStream) => number;
-	readonly CastTree: (tree: MeshStream, origin: Vector3, direction: Vector3, limit?: number, twoSided?: boolean) => TriangleHit | null;
-	// Every hit along the ray, nearest first.
-	readonly CastTreeAll: (tree: MeshStream, origin: Vector3, direction: Vector3, limit?: number, twoSided?: boolean) => TriangleHit[];
-	// The closest surface point within limit; Distance is straight-line.
-	readonly NearestInTree: (tree: MeshStream, point: Vector3, limit?: number) => TriangleHit | null;
+// What `debug.traceback` returns: a message and the steps under it, innermost
+// first. It has every method of a string, and `+`, a template and `String()` read
+// it as its text; `typeof` and `===` need `String()` first. Iterating it walks a
+// copy of the steps.
+declare interface Traceback extends Omit<String, typeof Symbol.iterator> {
+	readonly Message: string | null;
+	readonly Steps: readonly TracebackStep[];
+	// Copies `other` in below the calling function's own frame, or at the end when
+	// this holds no such frame. `at` names a label or a step number, from one, to
+	// put it below instead. `start` and `stop` copy only what lies between those
+	// two labels of `other`. Returns the same traceback.
+	insert(other: Traceback, at?: string | number | null, start?: string | null, stop?: string | null): Traceback;
+	toJSON(): string;
+	[Symbol.iterator](): IterableIterator<TracebackStep>;
+}
+
+// Joins tracebacks: `traceback.insert(target, other)` is `target.insert(other)`.
+declare const traceback: {
+	insert: (
+		target: Traceback,
+		other: Traceback,
+		at?: string | number | null,
+		start?: string | null,
+		stop?: string | null
+	) => Traceback;
+};
+
+// `traceback` is the message and the caller's stack. `addlabel` marks the current
+// line of the calling function in every later `debug.traceback`, until that call
+// returns; the same name moves the mark, and `Error.stack` does not show it. A
+// profile label opens a span in the frame graph, and the end of the callback
+// closes any left open. Luau's `debug.info` has no form here.
+declare const debug: {
+	traceback: (message?: string | Traceback | null, level?: number) => Traceback;
+	addlabel: (name: string) => void;
+	profilebegin: (label: string) => void;
+	profileend: () => void;
 };
 
 // PNG bytes to and from 8-bit straight alpha RGBA, top row first, as bytes, a
@@ -5369,11 +6148,11 @@ declare interface TeleportService {
 	/** A correlated authority result, delivered at the next client script beat. */
 	readonly TeleportResult: TeleportResultSignal;
 
-	/** A player was handed to the server holding the destination; it stays until its client leaves. */
-	readonly Teleported: TeleportedSignal;
-
-	/** A teleport to another server did not happen; the player is still here. */
+	/** A teleport did not happen; the player is still here. `options` is the call's, for a retry. */
 	readonly TeleportInitFailed: TeleportInitFailedSignal;
+
+	/** This client's player got here by teleport. Fires once, for a late handler too. */
+	readonly LocalPlayerArrivedFromTeleport: TeleportArrivedSignal;
 
 	// The ProcessReceipt-style authority hook. Only `Processed` permits the
 	// server to move the assigned player; `Message` travels back to the client.
@@ -5381,16 +6160,55 @@ declare interface TeleportService {
 		Player: Instance;
 		Place: string;
 		Data: unknown;
+		SpawnName: string;
+		ServerInstanceId: string;
 	}) => {
 		Decision: Enum.TeleportRequestDecision;
 		Message?: string;
 	}) | null;
 
-	Teleport(placeName: string, player: Instance, data?: unknown): void;
+	/** Moves one player. On a client the player defaults to `LocalPlayer` and the server decides. */
+	Teleport(place: string, player?: Instance | null, data?: unknown, loadingGui?: Instance | null): void;
+
+	/** Moves 1 to 50 players to one server, together or not at all. Server only. */
+	TeleportAsync(place: string, players: Instance[], options?: TeleportOptions | null): {
+		PrivateServerId: string;
+		ReservedServerAccessCode: string;
+	};
+
+	/** Moves a party to one server and returns that server's `game.JobId`. */
+	TeleportPartyAsync(place: string, players: Instance[], data?: unknown, loadingGui?: Instance | null): string;
+
+	/** Moves one player to the server whose `game.JobId` is `instanceId`. */
+	TeleportToPlaceInstance(
+		place: string, instanceId: string, player?: Instance | null, spawnName?: string | null,
+		data?: unknown, loadingGui?: Instance | null
+	): void;
+
+	/** Moves a group to the reserved server `accessCode` admits to. */
+	TeleportToPrivateServer(
+		place: string, accessCode: string, players: Instance[], spawnName?: string | null,
+		data?: unknown, loadingGui?: Instance | null
+	): void;
+
+	/** Moves one player to the `SpawnLocation` of that name in another place. */
+	TeleportToSpawnByName(
+		place: string, spawnName: string, player?: Instance | null, data?: unknown, loadingGui?: Instance | null
+	): void;
+
+	/** `[accessCode, privateServerId]` of a new private server, which starts on first use. */
+	ReserveServerAsync(place: string): [string, string];
+	ReserveServer(place: string): [string, string];
+
+	/** The data this client's player arrived with, or null. */
 	GetLocalPlayerTeleportData(): unknown;
 
-	/** What arrived with this player, or nil for one that walked in the front door. */
-	GetTeleportData(player: Instance): unknown;
+	SetTeleportGui(gui: Instance | null): void;
+	GetArrivingTeleportGui(): Instance | null;
+
+	/** Values this client keeps across every teleport until it quits. */
+	SetTeleportSetting(name: string, value: unknown): void;
+	GetTeleportSetting(name: string): unknown;
 }
 
 declare interface TeleportResultSignal {
@@ -5398,14 +6216,20 @@ declare interface TeleportResultSignal {
 	Once(handler: (id: number, decision: Enum.TeleportRequestDecision, message: string) => void): RBXScriptConnection;
 }
 
-declare interface TeleportedSignal {
-	Connect(handler: (player: Instance, place: string) => void): RBXScriptConnection;
-	Once(handler: (player: Instance, place: string) => void): RBXScriptConnection;
+declare interface TeleportInitFailedSignal {
+	Connect(handler: (player: Instance, result: Enum.TeleportResult, message: string, place: string, options: TeleportOptions | null) => void): RBXScriptConnection;
+	Once(handler: (player: Instance, result: Enum.TeleportResult, message: string, place: string, options: TeleportOptions | null) => void): RBXScriptConnection;
 }
 
-declare interface TeleportInitFailedSignal {
-	Connect(handler: (player: Instance, place: string, message: string) => void): RBXScriptConnection;
-	Once(handler: (player: Instance, place: string, message: string) => void): RBXScriptConnection;
+declare interface TeleportArrivedSignal {
+	Connect(handler: (loadingGui: Instance | null, data: unknown) => void): RBXScriptConnection;
+	Once(handler: (loadingGui: Instance | null, data: unknown) => void): RBXScriptConnection;
+}
+
+/** `Player.OnTeleport`, on the server and on that player's own client. */
+declare interface PlayerTeleportSignal {
+	Connect(handler: (state: Enum.TeleportState, place: string, spawnName: string) => void): RBXScriptConnection;
+	Once(handler: (state: Enum.TeleportState, place: string, spawnName: string) => void): RBXScriptConnection;
 }
 
 declare interface MemoryStoreService {
@@ -5439,10 +6263,28 @@ declare interface WeatherSample {
 	SnowMillimetresPerHour: number;
 	HailMillimetresPerHour: number;
 	MeltingFraction: number;
+	HailDiameterMetres: number;
+	EvaporatedFraction: number;
 	SpawnSeed: number;
 	FogExtinctionPerMetre: number;
 	ChargeSeparation: number;
 	HailGrowth: number;
+	Debris: number;
+	DamagePotential: number;
+}
+
+// One tornado's own air at a position, at its layer's presented time. Influence is the share of the
+// air the layer gives up to it there.
+declare interface WeatherVortexSample {
+	ElapsedSeconds: number;
+	CentreMetres: Vector3;
+	Energy: number;
+	WindMetresPerSecond: Vector3;
+	PressureDeficitHectopascals: number;
+	Condensation: number;
+	Debris: number;
+	DamagePotential: number;
+	Influence: number;
 }
 
 declare interface RunService {
@@ -5648,7 +6490,7 @@ declare class NodeGraphRegistry {
 	DefineNode(spec: { Id: string; Version?: number; Category?: string; Label?: string; Inputs?: any[]; Outputs?: any[];
 		Params?: any[]; Pure?: boolean; Bypass?: { Input: string; Output: string }[];
 		Evaluate?: (ctx: { Node: string; Params: Record<string, any> }, inputs: Record<string, any>) => Record<string, any> | undefined }): void;
-	// Defines the built-in geometry.* nodes over GeometryService.
+	// Defines the built-in geometry.* nodes over math.mesh.
 	AddGeometryNodes(): void;
 	Destroy(): void;
 }
@@ -5892,7 +6734,17 @@ declare interface AffordanceService {
 }
 
 )TS"
-		R"TS(// One chat message as a handler receives it. Status is "Success" for a
+		R"TS(// One row of a LocalizationTable. Key or Source names it; Values holds a
+// text for each locale.
+interface LocalizationEntry {
+	Key?: string;
+	Source?: string;
+	Context?: string;
+	Example?: string;
+	Values?: Record<string, string>;
+}
+
+// One chat message as a handler receives it. Status is "Success" for a
 // delivered message, "Sending" for this host's own queued send, or the reason
 // the authority refused it.
 interface ChatMessage {
@@ -6063,59 +6915,21 @@ declare interface TagSignal {
 // Binary glTF 2.0 (`.glb`) to and from a scene object, in the shape the Luau
 // declaration gives. `script/GltfCodec.hpp` has every rule. Malformed input
 // throws.
-// Forward and inverse kinematics over bone chains, as the Luau declaration
-// describes. Arrays here are zero-based like every JavaScript array.
-// Geometry nodes over mesh objects, as the Luau declaration describes.
-interface GeometryMesh {
-	Positions: Vector3[];
-	Indices: number[];
-}
-
-declare interface GeometryService {
-	Tube(path: Vector3[], radius: number, sides?: number, closed?: boolean): GeometryMesh;
-	Lathe(profile: Vector3[], sides?: number): GeometryMesh;
-	Cap(loop: Vector3[], dome?: number): GeometryMesh;
-	Stitch(a: Vector3[], b: Vector3[]): GeometryMesh;
-	Merge(a: GeometryMesh, b: GeometryMesh): GeometryMesh;
-	Subdivide(mesh: GeometryMesh): GeometryMesh;
-	Mirror(mesh: GeometryMesh, axis?: "X" | "Y" | "Z"): GeometryMesh;
-	Weld(mesh: GeometryMesh, tolerance?: number): GeometryMesh;
-	Scatter(mesh: GeometryMesh, count: number, seed?: number): { Triangle: number; A: number; B: number; C: number; Position: Vector3 }[];
-	ApplyTo(mesh: GeometryMesh, editableMesh: Instance): boolean;
-}
-
-declare interface KinematicsService {
-	Forward(base: CFrame, locals: CFrame[]): CFrame[];
-	ToLocal(base: CFrame, worlds: CFrame[]): CFrame[];
-	TwoBone(root: Vector3, mid: Vector3, tip: Vector3, target: Vector3, pole?: Vector3): { Mid: Vector3; Tip: Vector3; Reached: boolean };
-	Fabrik(
-		joints: Vector3[],
-		target: Vector3,
-		options?: { Iterations?: number; Tolerance?: number; Pole?: Vector3; MaxBend?: number[] },
-	): { Joints: Vector3[]; Error: number; Iterations: number };
-	Ccd(
-		base: CFrame,
-		locals: CFrame[],
-		target: Vector3,
-		options?: { Iterations?: number; Tolerance?: number; Pole?: Vector3; MaxBend?: number[] },
-	): { Locals: CFrame[]; Error: number; Iterations: number };
-	Aim(worlds: CFrame[], joints: Vector3[]): CFrame[];
-}
-
-declare interface GltfService {
+declare const Gltf: {
 	Encode(scene: Record<string, unknown>): ArrayBuffer;
 	// The scene in Encode's shape, positions divided by scale (default 1).
 	Decode(glb: ArrayBuffer | ArrayBufferView, scale?: number): Record<string, unknown>;
 	ReadDocument(glb: ArrayBuffer | ArrayBufferView): { Document: Record<string, unknown>; Binary: ArrayBuffer };
 	// One accessor's values, components in order.
 	ReadAccessor(glb: ArrayBuffer | ArrayBufferView, accessor: number): number[];
-}
+};
 
 declare interface HttpService {
 	// The same rules `MessagingService` encodes by, because it is the same table
 	// walk. Keys are written in sorted order. Throws for a cycle, for nesting
 	// past sixteen deep, for a NaN or an infinity, and for anything with no JSON
-	// form.
+	// form, naming its type and its place. An `ArrayBuffer` is written as Roblox
+	// writes a buffer, and `JSONDecode` gives it back.
 	JSONEncode(value: unknown): string;
 
 	// `null` becomes `null`. Throws on malformed text, on text after the value,
@@ -6143,9 +6957,8 @@ declare interface HttpService {
 // touch surface, so the pair is not bound and reporting them as empty strings
 // would claim they had been set to nothing.
 declare interface BoundActionInfo {
-	// The keys this action claims. **Keys only**: `BindAction` takes
-	// `Enum.KeyCode` here where Roblox also takes `Enum.UserInputType`.
-	readonly inputTypes: Enum.KeyCode[];
+	// The keys and input types this action claims, in the order they were bound.
+	readonly inputTypes: (Enum.KeyCode | Enum.UserInputType)[];
 
 	readonly priorityLevel: number;
 
@@ -6158,7 +6971,7 @@ declare interface BoundActionInfo {
 	readonly createTouchButton: boolean;
 }
 
-// A priority stack over the keyboard, which is what this adds over polling: the
+// A priority stack over keys and buttons, which is what this adds over polling: the
 // highest claim on a key decides, and what its handler returns decides whether
 // anything below it hears the press.
 declare interface ContextActionService {
@@ -6169,6 +6982,10 @@ declare interface ContextActionService {
 	// **What the handler returns decides who else hears the key.**
 	// `Enum.ContextActionResult.Pass` hands the press to the next claim down;
 	// `Sink`, `undefined`, or a handler that threw, stop it here.
+	//
+	// An `Enum.UserInputType` claims every input of that type: `MouseButton1`
+	// for clicks, `MouseWheel` for the wheel. A press the interface took, or a
+	// key typed into a `TextBox`, does not start an action.
 	BindAction(
 		name: string,
 		handler: (
@@ -6177,7 +6994,7 @@ declare interface ContextActionService {
 			input: InputObject
 		) => Enum.ContextActionResult | void,
 		createTouchButton: boolean,
-		...keys: Enum.KeyCode[]
+		...inputs: (Enum.KeyCode | Enum.UserInputType)[]
 	): void;
 
 	BindActionAtPriority(
@@ -6189,7 +7006,7 @@ declare interface ContextActionService {
 		) => Enum.ContextActionResult | void,
 		createTouchButton: boolean,
 		priority: number,
-		...keys: Enum.KeyCode[]
+		...inputs: (Enum.KeyCode | Enum.UserInputType)[]
 	): void;
 
 	UnbindAction(name: string): void;
@@ -6229,10 +7046,62 @@ declare interface AnimationTrackSignal {
 	Once(handler: () => void): RBXScriptConnection;
 }
 
+// A `VideoFrame`'s signals, matching the Luau half.
+declare interface VideoSignal {
+	Connect(handler: (video: string) => void): RBXScriptConnection;
+	Once(handler: (video: string) => void): RBXScriptConnection;
+}
+
+// A `Sound`'s signals, matching the Luau half.
+declare interface SoundSignal {
+	Connect(handler: (soundId: string) => void): RBXScriptConnection;
+	Once(handler: (soundId: string) => void): RBXScriptConnection;
+}
+
+declare interface SoundLoopSignal {
+	Connect(handler: (soundId: string, numOfTimesLooped: number) => void): RBXScriptConnection;
+	Once(handler: (soundId: string, numOfTimesLooped: number) => void): RBXScriptConnection;
+}
+
 // A humanoid's state signals, matching the Luau half.
 declare interface StateChangedSignal {
 	Connect(handler: (old: string, next: string) => void): RBXScriptConnection;
 	Once(handler: (old: string, next: string) => void): RBXScriptConnection;
+}
+
+declare interface CellRevisionSignal {
+	Connect(handler: (cell: string, revision: number) => void): RBXScriptConnection;
+	Once(handler: (cell: string, revision: number) => void): RBXScriptConnection;
+}
+
+declare interface OriginMovedSignal {
+	Connect(handler: (shift: Vector3) => void): RBXScriptConnection;
+	Once(handler: (shift: Vector3) => void): RBXScriptConnection;
+}
+
+declare interface CellSignal {
+	Connect(handler: (cell: string) => void): RBXScriptConnection;
+	Once(handler: (cell: string) => void): RBXScriptConnection;
+}
+
+declare interface RegionVisitSignal {
+	Connect(handler: (player: Player, region: StreamingRegion | null) => void): RBXScriptConnection;
+	Once(handler: (player: Player, region: StreamingRegion | null) => void): RBXScriptConnection;
+}
+
+declare interface RegionSignal {
+	Connect(handler: (region: StreamingRegion | null) => void): RBXScriptConnection;
+	Once(handler: (region: StreamingRegion | null) => void): RBXScriptConnection;
+}
+
+declare interface CellResumedSignal {
+	Connect(handler: (cell: string, seconds: number) => void): RBXScriptConnection;
+	Once(handler: (cell: string, seconds: number) => void): RBXScriptConnection;
+}
+
+declare interface CellFailedSignal {
+	Connect(handler: (cell: string, reason: string) => void): RBXScriptConnection;
+	Once(handler: (cell: string, reason: string) => void): RBXScriptConnection;
 }
 
 declare interface StateActiveSignal {
@@ -6307,22 +7176,17 @@ declare const DataSceneService: DataSceneService;
 declare const TweenService: TweenService;
 declare const Debris: Debris;
 
-// The seven that stopped being Luau's at v0.16 - five when `ServiceSurface`
-// stopped naming a VM, and the last two when `ServiceProperty` gave a live
-// property a neutral shape. **Every surface service this engine has is now in
-// both languages**, and `BreakpointService` is not one: it is absent outside a
-// studio and refuses a JavaScript chunk outright, which is a debugger feature
-// and not a binding.
+// **Every surface service this engine has is in both languages**, and
+// `BreakpointService` is not one: it is absent outside a studio and refuses
+// a JavaScript chunk outright, which is a debugger feature and not a binding.
 declare const CrossWorldService: CrossWorldService;
 declare const ContentService: ContentService;
 declare const CollectionService: CollectionService;
 declare const HttpService: HttpService;
-declare const GltfService: GltfService;
-declare const KinematicsService: KinematicsService;
-declare const GeometryService: GeometryService;
 declare const ContextActionService: ContextActionService;
 declare const SettingsService: SettingsService;
 declare const UserInputService: UserInputService;
+// The world's `SoundService` instance, which `GetService` also answers.
 declare const SoundService: SoundService;
 declare const PhysicsService: PhysicsService;
 declare const VRService: VRService;
@@ -6409,10 +7273,11 @@ declare interface SelectionService {
 
 declare const Selection: SelectionService;
 
-// The universe's rendering profiles, read only. A profile is named by the
+// The universe's rendering profiles. A profile is named by the
 // string a world's `RenderingProfile` setting holds.
 declare interface RenderPipelineService {
-	// Every profile name.
+	// Every profile a world can select. A subgraph, which is a profile with an
+	// `input` or `output` line, is not one.
 	GetProfiles(): string[];
 	// Where each moved node sits on the canvas. A node never moved is absent.
 	// Null for an unknown profile.
@@ -6420,22 +7285,32 @@ declare interface RenderPipelineService {
 	// What wiring a `from` output into a `to` input drops, such as
 	// `("RGBA16F", "RGBA8")`, or null when nothing is lost.
 	WhatIsLost(from: string, to: string): string | null;
-	// Every node in document order. Null for an unknown profile.
+	// Every node in the order they run, with composites expanded. While a
+	// composite waits for an input, the profile's own nodes, composites with the
+	// kind `composite`. Null for an unknown profile.
 	GetNodes(profile: string): RenderPipelineNode[] | null;
-	// Every registered node kind, sorted by `Kind`.
+	// What `AddNode` takes: every registered node kind, sorted by `Kind`, then
+	// every subgraph, with the category `Subsystem`.
 	GetNodeKinds(): RenderPipelineNodeKind[];
 
 	// The edits. Each is one undoable step in Studio's history, groups into a
 	// `ChangeHistoryService` recording like any other edit, and throws with
 	// the reason when refused. Every world selecting the profile renders it.
 
-	// Adds a node of a registered kind at `(x, y)` with every port unwired.
+	// Adds a node of a registered kind, or a composite when `kind` names a
+	// subgraph, at `(x, y)` with every port unwired.
 	AddNode(profile: string, name: string, kind: string, x?: number, y?: number): void;
 	MoveNode(profile: string, name: string, x: number, y: number): void;
 	SetNodeEnabled(profile: string, name: string, enabled: boolean): void;
+	// Gives a node a parameter of its kind, or the default again when absent. A
+	// node inside a composite is reached by the name `GetNodes` lists.
+	// `precision` sets the width of every output that can take it,
+	// `precision.<port>` of one.
+	SetNodeParameter(profile: string, name: string, parameter: string, value?: string | number | boolean | null): void;
 	// Wires an output into an input of the same resource kind, and returns
 	// the resource they now share. An unwired output gets a new resource named
-	// `<node>.<port>`.
+	// `<node>.<port>`. The node that writes moves in front of the one that reads
+	// when it ran after it.
 	ConnectPorts(profile: string, from: string, output: string, to: string, input: string): string;
 	// Leaves one port's row empty.
 	DisconnectPort(profile: string, node: string, port: string): void;
@@ -6460,6 +7335,8 @@ declare interface RenderPipelineNode {
 	Reads: RenderPipelineBinding[];
 	Writes: RenderPipelineBinding[];
 	Parameters: { [key: string]: string };
+	// The composite it came out of, as `outer/inner` when they nest.
+	Composite?: string;
 }
 
 // One slot of a node kind.
@@ -6469,9 +7346,12 @@ declare interface RenderPipelinePort {
 	Format: string;
 	Required: boolean;
 	Summary: string;
+	// The words a precision parameter may give this output. Empty for an input
+	// and for an output with a fixed format.
+	Precisions: string[];
 }
 
-// One registered node kind and its slots.
+// One node kind or subgraph and its slots.
 declare interface RenderPipelineNodeKind {
 	Kind: string;
 	Label: string;
@@ -6594,7 +7474,7 @@ declare const task: {
 		}
 		out << "}\n\n";
 
-		out << TYPESCRIPT_DATATYPES;
+		out << TYPESCRIPT_DATATYPES << "\n" << TS_MATH_DECLARATION;
 
 		out << "// --- the class tree -------------------------------------------------------\n\n";
 		for (const ClassId id : AllClasses()) {
@@ -6738,15 +7618,28 @@ declare const task: {
 				out << "\tSetLinearVelocity(velocity: Vector3): void;\n";
 				out << "\tSetAngularVelocity(velocity: Vector3): void;\n";
 				out << "\tApplyImpulse(impulse: Vector3): void;\n";
+				out << "\tApplyImpulseAtPosition(impulse: Vector3, position: Vector3): void;\n";
+				out << "\tApplyAngularImpulse(impulse: Vector3): void;\n";
+				out << "\t// A constraint's load over the last physics step, newtons and newton metres.\n";
+				out << "\tGetConstraintForce(): number;\n";
+				out << "\tGetConstraintTorque(): number;\n";
 				out << "\tSetAppliedForce(force: Vector3): void;\n";
 				out << "\tSetAppliedTorque(torque: Vector3): void;\n";
 				out << "\t// WeatherCompute only. Missing, disabled or unavailable models return null.\n";
 				out << "\tSample(positionMetres: Vector3, groundHeightMetres?: number | null): WeatherSample "
 					   "| null;\n";
+				out << "\t// WeatherVortex only. Null while it is disabled or outside a WeatherCompute.\n";
+				out << "\tSampleVortex(positionMetres: Vector3): WeatherVortexSample | null;\n";
 				out << "\tSetSpawnSamples(samples: ArrayBuffer): boolean;\n";
 				out << "\tSetLayer(index: number, colour: Color3, alpha: number, size: number, acceleration: "
 					   "Vector3): boolean;\n";
 				out << "\tBreak(): number;\n";
+				out << "\t// BreakGroup only. Breaks one piece off and lets go what it held up.\n";
+				out << "\tBreakPiece(piece: Instance): number;\n";
+				out << "\t// BreakGroup only. Replaces a Block part with a grid of welded pieces, held up "
+					   "by\n";
+				out << "\t// `foundation`. Answers how many were made.\n";
+				out << "\tBakePieces(part: Instance, divisions: Vector3, foundation?: Instance): number;\n";
 
 				// The one door onto `LocalTransparency`, matching the Luau half
 				// and for the same reason declared there.
@@ -6768,6 +7661,7 @@ declare const task: {
 					   "number[]): Promise<boolean>;\n";
 				out << "\tSetGeometryFromBuffer(layout: EditableMeshBufferLayout, vertices: ArrayBuffer | "
 					   "ArrayBufferView, indices: ArrayBuffer | ArrayBufferView): Promise<boolean>;\n";
+				out << "\tSetGeometryFromMesh(mesh: MathMesh): boolean;\n";
 				out << "\tSetGeometryFromFields(layout: EditableMeshBufferLayout, fields: { at: number; "
 					   "type: string; "
 					   "components: number; source: number; offset?: number; stride?: number; from: string; "
@@ -6824,6 +7718,11 @@ declare const task: {
 				out << "\tGetTornCount(): number;\n";
 				out << "\tMend(): number;\n";
 				out << "\tReset(): boolean;\n";
+				out << "\tGetPieces(): { Id: number; Held: boolean; Particles: number; "
+					   "Stretch: number }[];\n";
+				out << "\tGetParticlePieces(): number[];\n";
+				out << "\tDropPiece(id: number): boolean;\n";
+				out << "\tGetStretch(): number[];\n";
 				// IK bone controllers, matching the Luau half.
 				out << "\tSolve(): boolean;\n";
 				out << "\tGetChain(): Instance[];\n";
@@ -6854,12 +7753,14 @@ declare const task: {
 					   "Depth: number; Pressure: number }[];\n";
 				out << "\tGetContactors(): Instance[];\n";
 				out << "\treadonly Touched: InstanceSignal;\n";
+				out << "\treadonly TouchEnded: InstanceSignal;\n";
 				// MeshTracker, matching the Luau half.
 				out << "\tTrackVertex(vertex: number): Instance;\n";
 				out << "\tTrackTriangle(triangle: number, weights?: Vector3, normalOffset?: number): "
 					   "Instance;\n";
 				out << "\tTrackClosest(point: Vector3): Instance | undefined;\n";
 				out << "\tTrackSurface(count: number, seed?: number): Instance[];\n";
+				// A MeshPart's mesh as it stands, matching the Luau half.
 				out << "\tRaycastMesh(origin: Vector3, direction: Vector3, limit?: number): { Triangle: "
 					   "number; A: number; "
 					   "B: number; C: number; Distance: number; Position: Vector3; Normal: Vector3; U: "
@@ -6919,7 +7820,8 @@ declare const task: {
 					   "EditableImage's "
 					   "RGBA8; null when a graph source cannot resolve in this world. */\n";
 				out << "\tReadImage(output?: string): ArrayBuffer | null;\n";
-				out << "\t/** MeshPart UDIM set for one texture slot; null or {} clears it. */\n";
+				out << "\t/** Material UDIM set for one texture slot such as ColorMap; null or {} clears it. "
+					   "*/\n";
 				out << "\tSetTileTextures(slot: string, tiles: { [tile: number]: string } | null): void;\n";
 				out << "\t/** A value the part's shader declares with #pragma parameter; null restores its "
 					   "default. */\n";
@@ -6949,8 +7851,7 @@ declare const task: {
 				// the engine accepts.
 				out << "\treadonly Activated: GuiSignal;\n";
 
-				// Roblox's second name for the one event, matching the Luau half
-				// - and `InputChanged` is absent here for the reason given there.
+				// Roblox's second name for the one event, matching the Luau half.
 				out << "\treadonly MouseButton1Click: GuiSignal;\n";
 				out << "\treadonly MouseButton1Down: GuiSignal;\n";
 				out << "\treadonly MouseButton1Up: GuiSignal;\n";
@@ -6964,8 +7865,9 @@ declare const task: {
 				out << "\treadonly OnMouse2Up: GuiSignal;\n";
 				out << "\treadonly OnMouse2Changed: PointerSignal;\n";
 
-				out << "\treadonly InputBegan: GuiSignal;\n";
-				out << "\treadonly InputEnded: GuiSignal;\n";
+				out << "\treadonly InputBegan: InputObjectSignal;\n";
+				out << "\treadonly InputChanged: InputObjectSignal;\n";
+				out << "\treadonly InputEnded: InputObjectSignal;\n";
 				out << "\treadonly MouseEnter: PointerSignal;\n";
 				out << "\treadonly MouseLeave: PointerSignal;\n";
 				out << "\treadonly MouseMoved: PointerSignal;\n";
@@ -7005,6 +7907,25 @@ declare const task: {
 				out << "\tRefreshGroups(): number;\n";
 				out << "\treadonly InsertRequested: NodeInsertSignal;\n";
 			}
+			if (name == "RenderCamera") out << "\tRender(): void;\n";
+			if (name == "GuiService") {
+				out << "\tGetGuiInset(): [Vector2, Vector2];\n";
+				out << "\tGetInsetArea(screenInsets: Enum.ScreenInsets): Rect;\n";
+				out << "\tIsTenFootInterface(): boolean;\n";
+			}
+			if (name == "Sound") {
+				for (const char *method : {"Play", "Pause", "Resume", "Stop"})
+					out << "\t" << method << "(): void;\n";
+				for (const char *signal : {"Loaded", "Played", "Paused", "Resumed", "Stopped", "Ended"})
+					out << "\treadonly " << signal << ": SoundSignal;\n";
+				out << "\treadonly DidLoop: SoundLoopSignal;\n";
+			}
+			if (name == "VideoFrame") {
+				out << "\tPause(): void;\n";
+				for (const char *signal : {"Loaded", "Played", "Paused", "DidLoop", "Ended"}) {
+					out << "\treadonly " << signal << ": VideoSignal;\n";
+				}
+			}
 			if (name == "GuiButton") {
 				// This is narrower than the shared method table on purpose. The
 				// runtime refuses a non-button receiver, so declaring it on
@@ -7016,6 +7937,12 @@ declare const task: {
 				out << "\tVirtualRightClick(): void;\n";
 				out << "\tVirtualRightHold(): void;\n";
 				out << "\tVirtualRightRelease(): void;\n";
+			}
+			if (name == "TextLabel" || name == "TextButton" || name == "TextBox") {
+				out << "\tSetLocalizedStringArgument(name: string, value: string): void;\n";
+				out << "\tSetLocalizedNumberArgument(name: string, value: number): void;\n";
+				out << "\tSetLocalizedDateArgument(name: string, unixSeconds: number): void;\n";
+				out << "\tClearLocalizedArgument(name: string): void;\n";
 			}
 			if (name == "GuiObject") {
 				out << "\tVirtualHover(): void;\n";
@@ -7035,17 +7962,52 @@ declare const task: {
 				out << "\treadonly SendingMessage: ChatMessageSignal;\n";
 				out << "\tGetRecentMessages(): ChatMessage[];\n";
 			}
+			if (name == "SoundService") {
+				out << "\t// Plays a copy of the sound for this client alone, heard at one level\n";
+				out << "\t// wherever the sound is. From a client only.\n";
+				out << "\tPlayLocalSound(sound: Sound): void;\n";
+				out << "\t// An array, where Luau answers two values:\n";
+				out << "\t// `const [mode, ear] = SoundService.GetListener()`.\n";
+				out << "\tGetListener(): [Enum.ListenerType, Instance | null];\n";
+				out << "\tSetListener(listenerType: Enum.ListenerType, listener?: Instance | null): void;\n";
+			}
+			if (name == "LocalizationService") {
+				out << "\tGetTranslatorForLocaleAsync(locale: string): Translator;\n";
+				out << "\tGetTranslatorForPlayerAsync(player: Player): Translator;\n";
+				out << "\tGetTableEntries(table?: LocalizationTable | null): LocalizationEntry[];\n";
+			}
+			if (name == "Translator") {
+				out << "\tTranslate(context: Instance | null, text: string): string;\n";
+				out << "\tFormatByKey(key: string, args?: Record<string, string | number> | "
+					   "(string | number)[]): string;\n";
+			}
+			if (name == "LocalizationTable") {
+				out << "\tGetEntries(): LocalizationEntry[];\n";
+				out << "\tSetEntries(entries: LocalizationEntry[]): void;\n";
+				out << "\tSetEntry(entry: LocalizationEntry): void;\n";
+				out << "\tSetEntryValue(key: string | null, source: string | null, context: string | null, "
+					   "localeId: string, text: string): void;\n";
+				out << "\tSetEntryKey(key: string | null, source: string | null, context: string | null, "
+					   "newKey: string): void;\n";
+				out << "\tRemoveEntry(key: string | null, source?: string | null, context?: string | null): "
+					   "void;\n";
+				out << "\tRemoveEntryValue(key: string | null, source: string | null, context: string | "
+					   "null, "
+					   "localeId: string): void;\n";
+				out << "\tRemoveTargetLocale(localeId: string): void;\n";
+			}
 			// The character surface, matching the Luau half.
 			if (name == "Humanoid") {
 				out << "\tMove(direction: Vector3, relativeToCamera?: boolean): void;\n";
 				out << "\tGetState(): string;\n";
-				out << "\tChangeState(state: string): boolean;\n";
-				out << "\tSetStateEnabled(state: string, enabled: boolean): void;\n";
-				out << "\tGetStateEnabled(state: string): boolean;\n";
+				out << "\tChangeState(state: string | EnumItem): boolean;\n";
+				out << "\tSetStateEnabled(state: string | EnumItem, enabled: boolean): void;\n";
+				out << "\tGetStateEnabled(state: string | EnumItem): boolean;\n";
 				out << "\treadonly StateChanged: StateChangedSignal;\n";
 				out << "\treadonly Died: DiedSignal;\n";
 				out << "\treadonly Jumping: StateActiveSignal;\n";
 				out << "\treadonly FreeFalling: StateActiveSignal;\n";
+				out << "\treadonly PlatformStanding: StateActiveSignal;\n";
 				out << "\treadonly Running: RunningSignal;\n";
 			}
 			if (name == "Player") {
@@ -7056,6 +8018,80 @@ declare const task: {
 				out << "\tSetActiveCharacter(character?: Model | null): boolean;\n";
 				out << "\tMove(direction: Vector3, relativeToCamera?: boolean): void;\n";
 				out << "\tSetFacingDirection(direction: Vector3): void;\n";
+				out << "\treadonly OnTeleport: PlayerTeleportSignal;\n";
+				out << "\tGetJoinData(): { SourcePlaceId?: string; SourceJobId?: string; Members?: number[]; "
+					   "TeleportData?: unknown };\n";
+			}
+			if (name == "TeleportOptions") {
+				out << "\tSetTeleportData(data: unknown): void;\n";
+				out << "\tGetTeleportData(): unknown;\n";
+			}
+			if (name == "VehicleController") {
+				out << "\t// Server only. Takes the wheel when nobody has it; false while somebody else "
+					   "drives. The controls stand until the next call.\n";
+				out << "\tDrive(steering: number, throttle: number, brake?: number, handbrake?: boolean): "
+					   "boolean;\n";
+				out << "\tStopDriving(): boolean;\n";
+			}
+			if (name == "GpuBodyField") {
+				const std::string shapeOptions =
+					"options?: { Color?: Color3; Density?: number; MinimumScale?: number; Layer?: number; "
+					"EventMask?: number; Events?: number; ImpulseThreshold?: number }";
+				out << "\t// Shape slots are 0 to 7 and sizes are full sizes in metres.\n";
+				out << "\tSetShape(index: number, kind: \"Sphere\" | \"Box\" | \"Capsule\" | \"None\", size: "
+					   "Vector3, "
+					<< shapeOptions << "): boolean;\n";
+				out << "\tSetHull(index: number, points: Vector3[], " << shapeOptions << "): boolean;\n";
+				out << "\tSpawn(index: number, frame: CFrame, velocity?: Vector3, angularVelocity?: Vector3, "
+					   "lifetime?: number): boolean;\n";
+				out << "\tBurst(count: number, frame: CFrame, size: Vector3, options?: { Shape?: number; "
+					   "Velocity?: Vector3; AngularVelocity?: Vector3; Spread?: number; Lifetime?: number; "
+					   "Seed?: number }): boolean;\n";
+				out << "\tImpulse(position: Vector3, radius: number, speed: number): boolean;\n";
+				out << "\tClearBodies(): boolean;\n";
+			}
+			if (name == "WorldStreamingService") {
+				out << "\treadonly CellActivated: CellRevisionSignal;\n";
+				out << "\treadonly CellDeactivated: CellRevisionSignal;\n";
+				out << "\treadonly CellFailed: CellFailedSignal;\n";
+				out << "\treadonly CellSuspended: CellSignal;\n";
+				out << "\treadonly CellResumed: CellResumedSignal;\n";
+				out << "\treadonly BudgetPressureChanged: StateActiveSignal;\n";
+				out << "\treadonly OriginMoved: OriginMovedSignal;\n";
+				out << "\treadonly PlayerEnteredRegion: RegionVisitSignal;\n";
+				out << "\treadonly PlayerLeftRegion: RegionVisitSignal;\n";
+				out << "\treadonly RegionReady: RegionSignal;\n";
+				out << "\treadonly RegionLeaving: RegionSignal;\n";
+				out << "\t// Makes a region that stays loaded and running until it is destroyed: a ball of\n";
+				out << "\t// a radius, or a box of a size. Server only.\n";
+				out << "\tKeepLoaded(centre: Vector3, extent: number | Vector3): StreamingRegion;\n";
+				out << "\tGetRegions(): StreamingRegion[];\n";
+				out << "\tGetRegionAt(position: Vector3): StreamingRegion | undefined;\n";
+				out << "\tIsRegionReady(region: StreamingRegion, player?: Player): boolean;\n";
+				out << "\t// For a region whose `Load` is `Manual`, for everybody without a player. Server "
+					   "only.\n";
+				out << "\tLoadRegion(region: StreamingRegion, player?: Player): void;\n";
+				out << "\tUnloadRegion(region: StreamingRegion, player?: Player): void;\n";
+				out << "\t// Places as plain numbers, which a move of the origin does not change. Save and\n";
+				out << "\t// send these rather than a Vector3.\n";
+				out << "\tGetOrigin(): { X: number; Y: number; Z: number };\n";
+				out << "\tToAbsolute(position: Vector3): { X: number; Y: number; Z: number };\n";
+				out << "\tFromAbsolute(point: { X: number; Y: number; Z: number }): Vector3;\n";
+				out << "\tGetCellName(position: Vector3): string | undefined;\n";
+				out << "\tGetCellsInRegion(centre: Vector3, size: Vector3): string[];\n";
+				out << "\tGetCellInfo(name: string): { Name: string; State: string; Policy: string; "
+					   "Simulation: string; Revision: number; Wanted: boolean; Priority: string; Failure: "
+					   "string; Attempts: number; "
+					   "Distance: number; Bytes: number; Instances: number } | undefined;\n";
+				out << "\tRequestRegion(centre: Vector3, size: Vector3, seconds: number, options?: { "
+					   "Purpose?: "
+					   "string; Player?: Player; Priority?: \"gameplay\" | \"travel\" | \"speculative\" }): "
+					   "number | undefined;\n";
+				out << "\tReleaseRegion(lease: number): boolean;\n";
+				out << "\tGetStreamingStatistics(): { Enabled: boolean; Declared: number; Active: number; "
+					   "Wanted: number; Failed: number; Bytes: number; Resting: number; Stored: number; "
+					   "Leases: "
+					   "number; UnderPressure: boolean };\n";
 			}
 			if (name == "CharacterService") {
 				out << "\tCreateCharacter(options?: { Name?: string; CFrame?: CFrame; Outfit?: string; "
@@ -7083,6 +8119,13 @@ declare const task: {
 					   "Reduced: number; "
 					   "Coarse: number; Dormant: number };\n";
 			}
+			// Using a held tool, matching the Luau half.
+			if (name == "Tool") {
+				out << "\treadonly Activated: GuiSignal;\n";
+				out << "\treadonly Deactivated: GuiSignal;\n";
+				out << "\tActivate(): void;\n";
+				out << "\tDeactivate(): void;\n";
+			}
 			if (name == "ChatChannel") {
 				out << "\tSendAsync(text: string): string;\n";
 				out << "\tDisplaySystemMessage(text: string): string;\n";
@@ -7100,8 +8143,28 @@ declare const task: {
 					   "Extent?: number; Fields: Record<string, unknown> }[], revision: number): void;\n";
 			}
 			if (name == "RemoteEvent") {
-				out << "\tFireServer(payload: string): void;\n";
+				out << "\tFireServer(...values: unknown[]): void;\n";
+				out << "\tFireClient(player: Player, ...values: unknown[]): void;\n";
+				out << "\tFireAllClients(...values: unknown[]): void;\n";
 				out << "\treadonly OnServerEvent: RemoteEventSignal;\n";
+				out << "\treadonly OnClientEvent: RemoteClientEventSignal;\n";
+			}
+			// An answer is one value, so several results from a Luau callback
+			// arrive as an array.
+			if (name == "RemoteFunction") {
+				out << "\tInvokeServer(...values: unknown[]): Promise<any>;\n";
+				out << "\tInvokeClient(player: Player, ...values: unknown[]): Promise<any>;\n";
+				out << "\tset OnServerInvoke(callback: ((player: Player, ...values: any[]) => unknown) | "
+					   "null);\n";
+				out << "\tset OnClientInvoke(callback: ((...values: any[]) => unknown) | null);\n";
+			}
+			if (name == "BindableEvent") {
+				out << "\tFire(...values: unknown[]): void;\n";
+				out << "\treadonly Event: RemoteClientEventSignal;\n";
+			}
+			if (name == "BindableFunction") {
+				out << "\tInvoke(...values: unknown[]): Promise<any>;\n";
+				out << "\tset OnInvoke(callback: ((...values: any[]) => unknown) | null);\n";
 			}
 
 			// Studio's undo history, matching the Luau half. A tuple answer
@@ -7223,24 +8286,38 @@ declare const task: {
 			// `Instance` would have intersected to something no assignment
 			// satisfies.
 			if (name == "Workspace") {
+				out << "\t// The first part on the way, or null. The direction's length is how far to\n";
+				out << "\t// look.\n";
 				out << "\tRaycast(origin: Vector3, direction: Vector3, params?: RaycastParams): "
 					   "RaycastResult | null;\n";
-				out << "\tRaycastThroughPortals(origin: Vector3, direction: Vector3, "
+				out << "\t// The same cast, for scripts written against planar portals.\n";
+				out << "\tRaycastThroughPortals(origin: Vector3, direction: Vector3, params?: "
+					   "RaycastParams): RaycastResult | null;\n";
+				out << "\t// Every part on the way, nearest first.\n";
+				out << "\tRaycastAll(origin: Vector3, direction: Vector3, params?: RaycastParams): "
+					   "RaycastResult[];\n";
+				out << "\t// Up to 4096 rays in one call, run over every core: one answer per ray in\n";
+				out << "\t// order, `false` for a miss.\n";
+				out << "\tRaycastBatch(origins: Vector3[], directions: Vector3[], params?: "
+					   "RaycastParams): (RaycastResult | false)[];\n";
+				out << "\t// Where a moving box, ball, capsule or part first lands, or null.\n";
+				out << "\tBlockcast(from: CFrame, size: Vector3, direction: Vector3, params?: "
+					   "RaycastParams): RaycastResult | null;\n";
+				out << "\tSpherecast(from: Vector3, radius: number, direction: Vector3, params?: "
+					   "RaycastParams): RaycastResult | null;\n";
+				out << "\tCapsulecast(from: CFrame, radius: number, height: number, direction: Vector3, "
 					   "params?: RaycastParams): RaycastResult | null;\n";
-				out << "\tGetRainExposure(position: Vector3): number;\n";
-				out << "\tGetWormholeArm(origin: Vector3, direction: Vector3): { EntryDistance: number; "
-					   "Exits: boolean; ExitPosition?: Vector3; ExitDirection?: Vector3; ExitLength?: "
-					   "number; "
-					   "ExitWorld?: string; FarDistance?: number } "
-					   "| null;\n";
-				out << "\tOverlapBox(centre: Vector3, size: Vector3, params?: RaycastParams): "
-					   "Instance[];\n";
-				out << "\tOverlapSphere(centre: Vector3, radius: number, params?: RaycastParams): "
-					   "Instance[];\n";
-				out << "\tBlockCast(from: CFrame, size: Vector3, motion: Vector3, "
-					   "params?: RaycastParams): Instance[];\n";
-				out << "\tSphereCast(from: Vector3, radius: number, motion: Vector3, "
-					   "params?: RaycastParams): Instance[];\n";
+				out << "\tShapecast(part: Instance, direction: Vector3, params?: RaycastParams): "
+					   "RaycastResult | null;\n";
+				out << "\t// Up to 4096 balls of one radius, answered as `RaycastBatch` answers.\n";
+				out << "\tSpherecastBatch(from: Vector3[], radius: number, directions: Vector3[], "
+					   "params?: RaycastParams): (RaycastResult | false)[];\n";
+				out << "\t// Every part a moving volume meets on its way, nearest first.\n";
+				out << "\tBlockCast(from: CFrame, size: Vector3, motion: Vector3, params?: "
+					   "RaycastParams): Instance[];\n";
+				out << "\tSphereCast(from: Vector3, radius: number, motion: Vector3, params?: "
+					   "RaycastParams): Instance[];\n";
+				out << "\t// Every part a volume touches. `GetPartBoundsInBox` takes a turned box.\n";
 				out << "\tGetServerTimeNow(): number;\n";
 			}
 
@@ -7250,17 +8327,18 @@ declare const task: {
 		WriteBusStatus(out, false);
 		out << TYPESCRIPT_SERVICES;
 
-		// `game` carries `GetService` alone. The Luau half also answers
-		// `game.Workspace`, because `RunService.cpp` gives it a `__index`;
-		// `JsBindings.cpp` builds a plain object with one property, so this one
-		// does not.
-		out << "declare const game: {\n";
+		// An `Instance` as well, so a service's `Parent` compares with it. See
+		// `script/DataModel.hpp`.
+		out << "declare const game: Instance & {\n";
+		out << "\treadonly Workspace: Workspace;\n";
 
 		// Which world this script is standing on, by name - the same value the
 		// Luau half answers and for the same reason. `JsBindings.cpp` sets it
 		// as a plain string property rather than a getter, because a world's
 		// name is fixed for its life and a getter would imply otherwise.
 		out << "\treadonly JobId: string;\n";
+		out << "\treadonly PlaceId: string;\n";
+		out << "\treadonly PrivateServerId: string;\n";
 		// **Every service in the tree, from the class table.** This was a
 		// hand-written four while the Luau half had already been made to derive
 		// its list, and the two drifted immediately: a panel asking for
@@ -7291,20 +8369,13 @@ declare const task: {
 		out << "\t\t(service: \"TweenService\"): TweenService;\n";
 		out << "\t\t(service: \"Debris\"): Debris;\n";
 
-		// The seven that stopped being Luau's at v0.16. **The last asymmetry
-		// between this list and the Luau map is gone**: `UserInputService` and
-		// `SoundService` are in both, because `ServiceProperty` gave a live
-		// property a shape both VMs can install.
+		// Services both VMs install from one `ServiceSurface`.
 		out << "\t\t(service: \"CrossWorldService\"): CrossWorldService;\n";
 		out << "\t\t(service: \"ContentService\"): ContentService;\n";
 		out << "\t\t(service: \"CollectionService\"): CollectionService;\n";
 		out << "\t\t(service: \"HttpService\"): HttpService;\n";
-		out << "\t\t(service: \"GltfService\"): GltfService;\n";
-		out << "\t\t(service: \"KinematicsService\"): KinematicsService;\n";
-		out << "\t\t(service: \"GeometryService\"): GeometryService;\n";
 		out << "\t\t(service: \"ContextActionService\"): ContextActionService;\n";
 		out << "\t\t(service: \"UserInputService\"): UserInputService;\n";
-		out << "\t\t(service: \"SoundService\"): SoundService;\n";
 		out << "\t\t(service: \"PhysicsService\"): PhysicsService;\n";
 		out << "\t\t(service: \"VRService\"): VRService;\n";
 
@@ -7517,6 +8588,7 @@ int main(int argc, char **argv) {
 	(void)engine::scene::MaterialLayerClass();
 	(void)engine::scene::MaterialGraphClass();
 	(void)engine::scene::RenderPassClass();
+	(void)engine::scene::RenderCameraClass();
 	(void)engine::scene::LensShaderClass();
 	(void)engine::scene::EditableMeshClass();
 	(void)engine::scene::EditableImageClass();

@@ -212,7 +212,7 @@ namespace {
 	InstallPipeline(Device &device, std::string_view family, std::string_view scene, bool oracle = true) {
 		graph::PipelineDocument document;
 		bool omit = false;
-		const auto basis = graph::DefaultPbrDocument();
+		const auto basis = graph::FlatDocument(graph::DefaultPbrDocument());
 		for (auto edit : basis.Edits()) {
 			if (family == "fallback") {
 				if (edit.Kind == graph::EditKind::AddNode) {
@@ -837,7 +837,7 @@ namespace {
 				}
 		scene.Instances.push_back(marker);
 		scene.View.Instances = scene.Instances;
-		const double guardBefore = Counter("render.refraction_guard.pixels");
+		const uint64_t guardBefore = (*device.Work)[render::RenderCounter::RefractionGuardPixels];
 		Submit(device, scene);
 		const auto darkSource = Output(device, scene, "mirrored", true), dark = Output(device, scene);
 		scene.Instances.back().Tint = {0, 1, 0};
@@ -851,7 +851,7 @@ namespace {
 		const double guardEffect = PaneDifference(scene, dark, bright, false);
 		Require(guardEffect > 2.0 / 255, "offscreen guard marker changed no refracted pane-interior pixels");
 		Require(
-			Counter("render.refraction_guard.pixels") > guardBefore,
+			(*device.Work)[render::RenderCounter::RefractionGuardPixels] > guardBefore,
 			"refraction oracle did not rasterize the guard"
 		);
 		out << " refraction_guard_display_effect=" << guardEffect << " guard_source_identity_tolerance=0.004";
@@ -1262,10 +1262,12 @@ namespace {
 		InstallPipeline(device, family, scene, false);
 		Scene fixture;
 		Configure(device, fixture, family, scene, projection, width, height, workload);
-		const double fallbackBefore = Counter("render.weather.fragment_fallbacks"),
-					 captureBefore = Counter("render.weather.capture_canonical_fallbacks"),
-					 scratchBefore = Counter("render.weather.capture_scratch_image_creations"),
-					 captureViewsBefore = Counter("render.weather.capture_views");
+		const uint64_t fallbackBefore = (*device.Work)[render::RenderCounter::WeatherFragmentFallbacks],
+					   captureBefore =
+						   (*device.Work)[render::RenderCounter::WeatherCaptureCanonicalFallbacks],
+					   scratchBefore =
+						   (*device.Work)[render::RenderCounter::WeatherCaptureScratchImageCreations],
+					   captureViewsBefore = (*device.Work)[render::RenderCounter::WeatherCaptureViews];
 		const auto captureBase = fixture.View.CameraFrame;
 		const auto report = Measure(
 			device, std::span(&fixture.View, 1), fixture.Overlay, frames, PASSES, [&](uint32_t frame) {
@@ -1283,12 +1285,12 @@ namespace {
 			);
 			if (scene == "inactive")
 				Require(
-					Counter("render.weather.capture_views") == captureViewsBefore,
+					(*device.Work)[render::RenderCounter::WeatherCaptureViews] == captureViewsBefore,
 					"inactive moving mirror captured weather views"
 				);
 			else
 				Require(
-					Counter("render.weather.capture_views") - captureViewsBefore >= double(frames),
+					(*device.Work)[render::RenderCounter::WeatherCaptureViews] - captureViewsBefore >= frames,
 					"active moving mirror missed measured weather captures"
 				);
 		} else if (family == "mirror" && workload == "retained_static") {
@@ -1319,13 +1321,13 @@ namespace {
 			   << " god_ray_radius=" << fixture.View.Lighting.GodRayRadius
 			   << " cloud_steps=" << fixture.View.Lighting.EnvironmentState.CloudVolume.Steps
 			   << " fallback_dispatches_including_warmup_and_drain="
-			   << Counter("render.weather.fragment_fallbacks") - fallbackBefore
+			   << (*device.Work)[render::RenderCounter::WeatherFragmentFallbacks] - fallbackBefore
 			   << " canonical_captures_including_warmup_and_drain="
-			   << Counter("render.weather.capture_canonical_fallbacks") - captureBefore
+			   << (*device.Work)[render::RenderCounter::WeatherCaptureCanonicalFallbacks] - captureBefore
 			   << " capture_scratch_creations_including_warmup_and_drain="
-			   << Counter("render.weather.capture_scratch_image_creations") - scratchBefore
+			   << (*device.Work)[render::RenderCounter::WeatherCaptureScratchImageCreations] - scratchBefore
 			   << " capture_views_including_warmup_and_drain="
-			   << Counter("render.weather.capture_views") - captureViewsBefore;
+			   << (*device.Work)[render::RenderCounter::WeatherCaptureViews] - captureViewsBefore;
 		if (family == "volume" && !workload.empty())
 			cohort << " workload=" << workload
 				   << " volume_noise_scale=" << fixture.View.Lighting.Volumes[0].NoiseScale;

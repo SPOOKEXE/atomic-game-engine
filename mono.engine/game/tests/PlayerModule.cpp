@@ -84,6 +84,8 @@ namespace game_player_module_test {
 			touches.Enabled = touch;
 			Store.SetResource(touches);
 			Camera = Store.Resource<scene::ActiveCamera>()->Entity;
+			// The screen a host draws this world on, which the interface is laid out in.
+			scene::SetViewportSize(Store, 1600, 900);
 			if (eye) {
 				scene::Transform placed = *Store.Get<scene::Transform>(Camera);
 				placed.Frame = *eye;
@@ -146,16 +148,6 @@ namespace game_player_module_test {
 			event.Position = at;
 			event.StartPosition = start;
 			event.Delta = delta;
-			Store.ResourceMutable<scene::TouchState>()->Push(event);
-		}
-
-		void Pinch(scene::TouchGesturePhase phase, float scale) {
-			scene::TouchEvent event;
-			event.Kind = scene::TouchEventKind::Pinch;
-			event.Phase = phase;
-			event.Position = {1000.0f, 400.0f};
-			event.Other = {1200.0f, 400.0f};
-			event.Scale = scale;
 			Store.ResourceMutable<scene::TouchState>()->Push(event);
 		}
 
@@ -248,6 +240,24 @@ TEST_CASE(
 	CHECK((eye.Position - client.Head()).Magnitude() == Approx(12.0f).margin(0.05f));
 }
 
+TEST_CASE("a respawn keeps the player's zoom, however far off the last body fell", "[game][playermodule]") {
+	using namespace game_player_module_test;
+	Client client;
+	client.Input().Down.Set(scene::KeyCode::I, true);
+	client.Frames(10);
+	client.Input().Down.Set(scene::KeyCode::I, false);
+	client.Frames(1);
+	const CFrame before = client.Eye();
+	const float zoom = (before.Position - client.Head()).Magnitude();
+
+	client.Model = scene::LoadCharacter(client.Store, client.Player, CFrame(Vector3{0.0f, 3.0f, -25.0f}));
+	REQUIRE(client.Model != ecs::NULL_ENTITY);
+	client.Root = client.Store.Get<scene::Character>(client.Model)->Root;
+	client.Frames(2);
+	CHECK((client.Eye().Position - client.Head()).Magnitude() == Approx(zoom).margin(0.05f));
+	CHECK(client.Eye().LookVector().Dot(before.LookVector()) == Approx(1.0f).margin(1e-3f));
+}
+
 TEST_CASE("shift lock turns the body through intent and Scriptable is left alone", "[game][playermodule]") {
 	using namespace game_player_module_test;
 	Client client;
@@ -294,6 +304,17 @@ TEST_CASE("a wall between the head and the eye pulls the eye in front of it", "[
 	const float pulled = (client.Eye().Position - client.Head()).Magnitude();
 	CHECK(pulled < 3.0f);
 	CHECK(scene::LocalTransparencyOf(client.Store, wall) > 0.0f);
+
+	// Another player standing behind the first does not: the arm reaches past
+	// whatever is in a player's character.
+	const Entity other = scene::AddPlayer(client.Store, "Other", false, 2);
+	const Entity body = scene::LoadCharacter(client.Store, other, CFrame(Vector3{40.0f, 3.0f, 0.0f}));
+	REQUIRE(client.Store.SetParent(wall, body));
+	client.Frames(120);
+	CHECK((client.Eye().Position - client.Head()).Magnitude() == Approx(clear).margin(0.05f));
+	REQUIRE(client.Store.SetParent(wall, scene::WorkspaceOf(client.Store)));
+	client.Frames(2);
+	REQUIRE((client.Eye().Position - client.Head()).Magnitude() < clear / 2.0f);
 
 	// Gone, and the arm eases back out to the player's own zoom.
 	client.Store.DestroyInstance(wall);
@@ -468,7 +489,7 @@ TEST_CASE(
 }
 
 TEST_CASE(
-	"a thumb on the left half walks, the jump button jumps, a pinch zooms and a right-half drag turns",
+	"a thumb in the lower left walks, the jump button jumps, a pinch zooms and a drag turns",
 	"[game][playermodule][touch]"
 ) {
 	using namespace game_player_module_test;
@@ -480,7 +501,7 @@ TEST_CASE(
 	REQUIRE(touchGui != ecs::NULL_ENTITY);
 	REQUIRE(client.Store.FindFirstChild(touchGui, "JumpButton") != ecs::NULL_ENTITY);
 
-	// A thumb lands on the left half and pushes up the full stick radius:
+	// A thumb lands in the lower left and pushes up the full stick radius:
 	// forward, away from the camera.
 	client.Touch(scene::TouchEventKind::Started, 1, {200.0f, 600.0f}, {200.0f, 600.0f});
 	client.Touch(scene::TouchEventKind::Moved, 1, {200.0f, 540.0f}, {200.0f, 600.0f}, {0.0f, -60.0f});
@@ -497,8 +518,20 @@ TEST_CASE(
 	client.Frames(1);
 	CHECK(game::ReadLocalMove(client.Store, client.Player).Direction.Magnitude() == 0.0f);
 
-	// A finger on the jump button, at the bottom right, holds jump.
-	const core::Vector2 jump{1600.0f - 30.0f - 45.0f, 900.0f - 30.0f - 45.0f};
+	// Above that corner, and right of it, a finger is the camera's.
+	client.Touch(scene::TouchEventKind::Started, 8, {200.0f, 200.0f}, {200.0f, 200.0f});
+	client.Touch(scene::TouchEventKind::Moved, 8, {200.0f, 140.0f}, {200.0f, 200.0f}, {0.0f, -60.0f});
+	client.Frames(1);
+	CHECK(game::ReadLocalMove(client.Store, client.Player).Direction.Magnitude() == 0.0f);
+	client.Touch(scene::TouchEventKind::Ended, 8, {200.0f, 140.0f}, {200.0f, 200.0f});
+	client.Touch(scene::TouchEventKind::Started, 9, {700.0f, 600.0f}, {700.0f, 600.0f});
+	client.Touch(scene::TouchEventKind::Moved, 9, {700.0f, 660.0f}, {700.0f, 600.0f}, {0.0f, 60.0f});
+	client.Frames(1);
+	CHECK(game::ReadLocalMove(client.Store, client.Player).Direction.Magnitude() == 0.0f);
+	client.Touch(scene::TouchEventKind::Ended, 9, {700.0f, 660.0f}, {700.0f, 600.0f});
+
+	// A finger on the jump button, low on the right, holds jump.
+	const core::Vector2 jump{1600.0f - 110.0f, 900.0f - 150.0f};
 	client.Touch(scene::TouchEventKind::Started, 2, jump, jump);
 	client.Frames(1);
 	CHECK(game::ReadLocalMove(client.Store, client.Player).Jump);
@@ -513,20 +546,38 @@ TEST_CASE(
 	const float start = (client.Eye().Position - client.Head()).Magnitude();
 	const CFrame facing = client.Eye();
 
-	// Fingers spreading to twice their distance halve the zoom.
-	client.Pinch(scene::TouchGesturePhase::Begin, 1.0f);
-	client.Pinch(scene::TouchGesturePhase::Change, 2.0f);
-	client.Pinch(scene::TouchGesturePhase::End, 2.0f);
+	// Fingers spreading to twice their distance halve the zoom, and lifting one
+	// leaves the other to turn.
+	client.Touch(scene::TouchEventKind::Started, 4, {1000.0f, 400.0f}, {1000.0f, 400.0f});
+	client.Touch(scene::TouchEventKind::Started, 5, {1200.0f, 400.0f}, {1200.0f, 400.0f});
+	client.Touch(scene::TouchEventKind::Moved, 5, {1400.0f, 400.0f}, {1200.0f, 400.0f}, {200.0f, 0.0f});
+	client.Touch(scene::TouchEventKind::Ended, 4, {1000.0f, 400.0f}, {1000.0f, 400.0f});
 	client.Frames(1);
 	CHECK((client.Eye().Position - client.Head()).Magnitude() == Approx(start / 2.0f).margin(0.05f));
-
-	// One finger dragged across the right half turns the orbit.
-	client.Touch(scene::TouchEventKind::Started, 3, {1200.0f, 400.0f}, {1200.0f, 400.0f});
-	client.Touch(scene::TouchEventKind::Moved, 3, {1300.0f, 400.0f}, {1200.0f, 400.0f}, {100.0f, 0.0f});
+	CHECK(Flat(client.Eye().LookVector()).Angle(Flat(facing.LookVector())) == Approx(0.0f).margin(0.01f));
+	client.Touch(scene::TouchEventKind::Moved, 5, {1500.0f, 400.0f}, {1200.0f, 400.0f}, {100.0f, 0.0f});
+	client.Touch(scene::TouchEventKind::Ended, 5, {1500.0f, 400.0f}, {1200.0f, 400.0f});
 	client.Frames(1);
 	CHECK(Flat(client.Eye().LookVector()).Angle(Flat(facing.LookVector())) == Approx(0.6f).margin(0.01f));
-	client.Touch(scene::TouchEventKind::Ended, 3, {1300.0f, 400.0f}, {1200.0f, 400.0f});
+
+	// One thumb walks while the other looks: the two are not a pinch, and
+	// lifting the looking one leaves the walk.
+	const float zoomed = (client.Eye().Position - client.Head()).Magnitude();
+	client.Touch(scene::TouchEventKind::Started, 6, {200.0f, 600.0f}, {200.0f, 600.0f});
+	client.Touch(scene::TouchEventKind::Moved, 6, {200.0f, 540.0f}, {200.0f, 600.0f}, {0.0f, -60.0f});
+	client.Touch(scene::TouchEventKind::Started, 7, {1200.0f, 400.0f}, {1200.0f, 400.0f});
+	client.Touch(scene::TouchEventKind::Moved, 7, {1100.0f, 400.0f}, {1200.0f, 400.0f}, {-100.0f, 0.0f});
 	client.Frames(1);
+	CHECK(Flat(client.Eye().LookVector()).Angle(Flat(facing.LookVector())) == Approx(0.0f).margin(0.01f));
+	CHECK((client.Eye().Position - client.Head()).Magnitude() == Approx(zoomed).margin(0.05f));
+	client.Touch(scene::TouchEventKind::Ended, 7, {1100.0f, 400.0f}, {1200.0f, 400.0f});
+	client.Frames(1);
+	CHECK(
+		game::ReadLocalMove(client.Store, client.Player).Direction.Magnitude() == Approx(1.0f).margin(1e-3f)
+	);
+	client.Touch(scene::TouchEventKind::Ended, 6, {200.0f, 540.0f}, {200.0f, 600.0f});
+	client.Frames(1);
+	CHECK(game::ReadLocalMove(client.Store, client.Player).Direction.Magnitude() == 0.0f);
 }
 
 TEST_CASE("WASD relative to the camera reaches the server's intent as a move input", "[game][playermodule]") {

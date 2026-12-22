@@ -15,10 +15,13 @@ mono_add_library(replication
 		Engine::world
 
 		Engine::assets
+	# Packs a join snapshot (`src/SnapshotPacking.cpp`). Reaches no public header.
+	VENDOR
+		Vendor::zstd
 )
 
-# The RemoteEvent end-to-end case drives the public user lane through the
-# script host. This is test-only: replication itself still carries opaque bytes.
+# The end-to-end suites replicate real scene classes. Test-only: replication
+# itself carries components and knows none of them.
 if(TARGET test_replication)
-	target_link_libraries(test_replication PRIVATE Engine::scripthost)
+	target_link_libraries(test_replication PRIVATE Engine::scene)
 endif()

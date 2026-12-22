@@ -18,6 +18,7 @@
 #include <array>
 #include <bit>
 #include <cstdint>
+#include <vector>
 
 TEST_SUITE_ID("engine.render.meshtable")
 TEST_DEPENDS("engine.assets.builtin")
@@ -471,4 +472,41 @@ TEST_CASE("a vertex patch rewrites resident vertices in place and follows bounds
 	patch.Count = 2;
 	CHECK_FALSE(table.Patch(Name("test.PackedPatch"), patch));
 	CHECK_FALSE(table.Patch(Name("test.Missing"), patch));
+}
+
+TEST_CASE("a patched mesh is bounded exactly as the same mesh admitted fresh", "[render][meshtable]") {
+	MeshTable table;
+	const MeshData sphere = MakeBuiltin(BuiltinMesh::Sphere);
+	const Name name("test.PatchedSphere");
+	REQUIRE(table.Add(name, sphere));
+	REQUIRE(table.Resolve(name).Clusters.size() > 1);
+
+	// Every vertex moved unevenly, so each cluster's box and area change.
+	MeshData moved = sphere;
+	std::vector<float> positions;
+	for (size_t vertex = 0; vertex < moved.Vertices.size(); vertex++) {
+		float *position = moved.Vertices[vertex].Position;
+		position[0] = position[0] * 1.5f + 0.25f;
+		position[1] = position[1] * (1.0f + 0.01f * float(vertex % 7));
+		position[2] -= 0.125f * float(vertex % 3);
+		positions.insert(positions.end(), position, position + 3);
+	}
+	moved.ComputeBounds();
+	engine::render::MeshVertexPatch patch;
+	patch.First = 0;
+	patch.Count = static_cast<uint32_t>(moved.Vertices.size());
+	patch.Positions = positions;
+	REQUIRE(table.Patch(name, patch));
+	REQUIRE(table.Add(Name("test.FreshSphere"), moved));
+
+	const MeshEntry &patched = table.Resolve(name);
+	const MeshEntry &fresh = table.Resolve(Name("test.FreshSphere"));
+	CHECK(patched.Centre == fresh.Centre);
+	CHECK(patched.Extent == fresh.Extent);
+	REQUIRE(patched.Clusters.size() == fresh.Clusters.size());
+	for (size_t cluster = 0; cluster < patched.Clusters.size(); cluster++) {
+		CHECK(patched.Clusters[cluster].Centre == fresh.Clusters[cluster].Centre);
+		CHECK(patched.Clusters[cluster].Extent == fresh.Clusters[cluster].Extent);
+		CHECK(patched.Clusters[cluster].SurfaceArea == fresh.Clusters[cluster].SurfaceArea);
+	}
 }

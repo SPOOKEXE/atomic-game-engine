@@ -8,7 +8,6 @@
 #include <algorithm>
 #include <nlohmann/json.hpp>
 #include <system_error>
-#include <tuple>
 #include <vector>
 
 namespace server {
@@ -54,6 +53,21 @@ namespace server {
 		return true;
 	}
 
+	void ObservationSink::Attach(engine::world::Universe &worlds) {
+		using engine::core::HookFamily;
+		if (!Out) return;
+		for (const auto id : worlds.Worlds()) {
+			if (worlds.IsRemote(id)) continue;
+			worlds.Enter(id, [&](engine::ecs::Store &store) {
+				if (!store.Hooks().AskedBy(engine::core::HookConsumer::Host).IsEmpty()) return;
+				store.AskHooks(
+					engine::core::HookConsumer::Host, {HookFamily::Physics, HookFamily::Replication}
+				);
+				if (Trace != 0) engine::script::SetPortalObservationTrace(store, Trace);
+			});
+		}
+	}
+
 	void ObservationSink::Collect(engine::world::Universe &worlds) {
 		if (!Out) return;
 		using namespace engine::script;
@@ -62,10 +76,6 @@ namespace server {
 			const std::string world(worlds.NameOf(id).Text());
 			Cursor &cursor = Cursors[world];
 			worlds.Enter(id, [&](engine::ecs::Store &store) {
-				if (!cursor.Traced && Trace != 0) {
-					SetPortalObservationTrace(store, Trace);
-					cursor.Traced = true;
-				}
 				const auto portal = CopyPortalObservations(store);
 				const auto fresh = [&](const PortalObservationStamp &stamp) {
 					return stamp.Sequence > cursor.Portal;
@@ -107,34 +117,22 @@ namespace server {
 				}
 
 				for (const auto &record : engine::physics::CopyPhysicsObservationRecords(store)) {
-					const bool stepped = engine::physics::HasObservationValue(
-						record.Available, engine::physics::PhysicsObservationAvailability::PhysicsStep
-					);
-					// Every boundary of a step shares its step number, so compare
-					// (tick, step, boundary) as one position in the pipeline.
-					const auto position = std::make_tuple(
-						record.Tick, stepped ? record.PhysicsStep : 0, static_cast<int>(record.Boundary)
-					);
-					if (position <=
-						std::make_tuple(cursor.PhysicsTick, cursor.PhysicsStep, cursor.PhysicsBoundary))
-						continue;
-					cursor.PhysicsTick = std::get<0>(position);
-					cursor.PhysicsStep = std::get<1>(position);
-					cursor.PhysicsBoundary = std::get<2>(position);
+					if (record.Sequence <= cursor.Physics) continue;
+					cursor.Physics = record.Sequence;
 					json row = {
 						{"process", Process},
 						{"world", world},
 						{"hook", record.Hook()},
+						{"root", record.Root},
 						{"tick", record.Tick},
 						{"trace", Trace},
 						{"step", record.PhysicsStep},
 						{"step_seconds", record.StepSeconds},
-						{"moving_bodies", record.MovingBodies},
-						{"candidate_pairs", record.CandidatePairs},
-						{"manifolds", record.Manifolds},
-						{"solver_bodies", record.SolverBodies},
-						{"solver_rows", record.SolverRows},
 					};
+					if (record.Timed()) row["stage_nanoseconds"] = record.StageNanoseconds;
+					for (const auto &field : engine::physics::PhysicsFieldsOf(record.Boundary))
+						if (const auto value = record.Value(field.Field))
+							row[std::string(field.Name)] = *value;
 					Out << row.dump() << '\n';
 				}
 			});

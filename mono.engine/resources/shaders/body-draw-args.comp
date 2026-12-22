@@ -1,0 +1,24 @@
+#version 450
+
+// Turns list counts into where each list starts and the draw that covers it.
+#extension GL_GOOGLE_include_directive : require
+#include "body-cull.glsl"
+layout(local_size_x = 1) in;
+layout(set = 1, binding = 0, std430) buffer Lists { uint words[]; } lists;
+layout(set = 1, binding = 1, std430) buffer Arguments { uint words[]; } arguments;
+
+void main() {
+	uint start = 0u;
+	for (uint list = 0u; list < BODY_LISTS; list++) {
+		// Pass zero only clears the counts.
+		uint count = draw.Counts.y == 0u ? 0u : lists.words[list];
+		uvec4 mesh = draw.Meshes[list % 16u];
+		arguments.words[list * 5u] = mesh.x;
+		arguments.words[list * 5u + 1u] = count;
+		arguments.words[list * 5u + 2u] = mesh.y;
+		arguments.words[list * 5u + 3u] = mesh.z;
+		arguments.words[list * 5u + 4u] = start;
+		lists.words[list] = draw.Counts.y == 0u ? 0u : start;
+		start += count;
+	}
+}

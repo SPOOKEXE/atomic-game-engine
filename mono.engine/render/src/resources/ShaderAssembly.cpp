@@ -2,7 +2,7 @@
 
 #include <engine/render/SceneLight.hpp>
 #include <engine/render/resources/ShaderAssembly.hpp>
-#include <engine/scene/content/MaterialLayout.hpp>
+#include <engine/scene/materials/MaterialLayout.hpp>
 
 #include <algorithm>
 #include <array>
@@ -238,8 +238,9 @@ namespace engine::render {
 		};
 
 		// Sorted by name for the lookup.
-		constexpr std::array<EngineModule, 7> ENGINE_MODULES{{
+		constexpr std::array<EngineModule, 8> ENGINE_MODULES{{
 			{"engine/brdf", &ENGINE_BRDF_GLSL, true, {}},
+			{"engine/look", &ENGINE_LOOK_GLSL, false, {}},
 			{"engine/pass", &ENGINE_PASS_GLSL, true, {}},
 			{"engine/rain", &ENGINE_RAIN_GLSL, false, {}},
 			{"engine/raindrops", &ENGINE_RAINDROPS_GLSL, false, "engine/wet"},

@@ -8,6 +8,20 @@
 # the layer order, for reading - CMake resolves the real graph from each
 # module's DEPS.
 
+# The `sims` presets configure the modules `deform` stands on and nothing else,
+# so work on physics and cloth never configures a renderer, a VM or a program.
+# `world`, `assets` and the graph modules are here because `scene`, `deform` and
+# `procedural` link them; mono_check_all_tiers stops the configure if one is
+# missing.
+if(MONO_SIMS_ONLY)
+	foreach(module IN ITEMS
+			core graphcore parallel wormhole testing ecs procedural ang world
+			collision spatial scene assets physics deform)
+		add_subdirectory(${module})
+	endforeach()
+	return()
+endif()
+
 add_subdirectory(core)      # L0 platform · L1 values      [shared]
 add_subdirectory(graphcore) # L2 bounded graph declarations [shared]
 add_subdirectory(parallel)  # L2 jobs and threads          [shared]
@@ -29,6 +43,7 @@ add_subdirectory(effects)   # L8 particles, beams, trails  [shared]
 add_subdirectory(weather)   # L8 deterministic weather and timelines [shared]
 add_subdirectory(imagecodec) # L8 bounded RGBA8, PNG and JPEG [shared]
 add_subdirectory(audiocodec) # L8 byte decoders and sample values [shared]
+add_subdirectory(videocodec) # L8 checked MPEG-1 video to pictures [shared]
 add_subdirectory(deform)    # L9 cloth lattices and soft bodies [shared]
 add_subdirectory(script)    # L9 what a script may name, with no VM in it [shared]
 add_subdirectory(bakegraph) # L9 what a bake pipeline is, with no decoders [shared]
@@ -62,7 +77,8 @@ if(MONO_BUILD_CLIENT)
 	add_subdirectory(ui)      # L12 the editor's toolkit     [client]
 endif()
 
-# TODO(D00017): the hosting half of L12 - orchestration - is a [server] module
-# and gets the mirror-image guard on MONO_BUILD_SERVER when it arrives. Filed
-# rather than versioned, because no version schedules it and `--worlds N` is a
-# harness rather than a caller.
+# The hosting half of L12, configured only when something links it. The mirror
+# of the guard above: a client machine has no hosts to admit.
+if(MONO_BUILD_SERVER)
+	add_subdirectory(orchestration) # L12 hosts on other machines [server]
+endif()

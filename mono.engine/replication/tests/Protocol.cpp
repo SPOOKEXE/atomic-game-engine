@@ -54,6 +54,51 @@ TEST_CASE("a replication message refuses a trailing byte", "[replication][protoc
 	CheckSentinel(message);
 }
 
+TEST_CASE("a packed snapshot unpacks whole and refuses damage", "[replication][protocol]") {
+	std::vector<std::byte> world(200000);
+	for (size_t index = 0; index < world.size(); index++)
+		world[index] = static_cast<std::byte>(index / 1000);
+	const std::vector<std::byte> packed = engine::replication::PackSnapshot(world);
+	CHECK(packed.size() < world.size() / 10);
+
+	std::vector<std::byte> back;
+	REQUIRE(engine::replication::UnpackSnapshot(packed, back));
+	CHECK(back == world);
+
+	CHECK_FALSE(engine::replication::UnpackSnapshot(std::span(packed).first(packed.size() / 2), back));
+	CHECK_FALSE(engine::replication::UnpackSnapshot(world, back));
+	CHECK_FALSE(engine::replication::UnpackSnapshot({}, back));
+
+	// A frame that declares four gigabytes and holds nothing.
+	constexpr std::array<uint8_t, 9> BOMB{0x28, 0xB5, 0x2F, 0xFD, 0xA0, 0xFF, 0xFF, 0xFF, 0xFF};
+	CHECK_FALSE(engine::replication::UnpackSnapshot(std::as_bytes(std::span(BOMB)), back));
+	CHECK(back.size() <= world.size());
+}
+
+TEST_CASE("marking an encoded delta final is encoding it final", "[replication][protocol]") {
+	engine::replication::Delta delta;
+	delta.Tick = 7;
+	delta.Part = 3;
+	delta.Components.emplace_back().Values = {std::byte{0}, std::byte{0}};
+	ByteWriter open;
+	WriteMessage(open, delta);
+	delta.Final = true;
+	ByteWriter last;
+	WriteMessage(last, delta);
+
+	std::vector<std::byte> marked = open.TakeBytes();
+	engine::replication::MarkFinal(marked);
+	CHECK(marked == last.TakeBytes());
+
+	// Anything else is left alone.
+	ByteWriter other;
+	WriteMessage(other, User{.Bytes = std::vector<std::byte>(64)});
+	std::vector<std::byte> untouched = other.TakeBytes();
+	const std::vector<std::byte> before = untouched;
+	engine::replication::MarkFinal(untouched);
+	CHECK(untouched == before);
+}
+
 TEST_CASE("entity lists retain the scalar little endian wire", "[replication][protocol]") {
 	for (const size_t count : {size_t{0}, size_t{1}, size_t{257}, size_t{4096}}) {
 		CAPTURE(count);
@@ -64,6 +109,7 @@ TEST_CASE("entity lists retain the scalar little endian wire", "[replication][pr
 		}
 		structure.Destroyed = {engine::ecs::Entity{0}, engine::ecs::Entity{0x8877665544332211}};
 		structure.Forgotten = {engine::ecs::Entity{0xFEDCBA9876543210}};
+		structure.Owed.assign(count, std::byte{3});
 
 		ByteWriter scalar;
 		scalar.WriteUInt16(engine::replication::PROTOCOL_VERSION);
@@ -74,6 +120,8 @@ TEST_CASE("entity lists retain the scalar little endian wire", "[replication][pr
 			for (const auto entity : *entities)
 				scalar.WriteUInt64(entity.Id);
 		}
+		scalar.WriteUInt32(static_cast<uint32_t>(structure.Owed.size()));
+		scalar.WriteRaw(structure.Owed.data(), structure.Owed.size());
 		ByteWriter encoded;
 		WriteMessage(encoded, structure);
 		CHECK(
@@ -87,6 +135,7 @@ TEST_CASE("entity lists retain the scalar little endian wire", "[replication][pr
 		CHECK(decoded.Structure.Created == structure.Created);
 		CHECK(decoded.Structure.Destroyed == structure.Destroyed);
 		CHECK(decoded.Structure.Forgotten == structure.Forgotten);
+		CHECK(decoded.Structure.Owed == structure.Owed);
 
 		for (size_t length = 0; length < encoded.Size(); length++) {
 			ByteReader truncated(encoded.Bytes().first(length));

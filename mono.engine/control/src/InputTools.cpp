@@ -216,8 +216,9 @@ namespace engine::control {
 		if (!callback) return;
 		Add(Tool{
 			"emulate_touch",
-			"Puts one finger down, moves it, lifts it, or taps it at client coordinates through this "
-			"program's input boundary. Omit phase for one complete tap.",
+			"Puts one finger down, moves it, lifts it, or taps it through this program's input boundary. "
+			"Coordinates are the game screen's: the client window, or the played viewport's emulated "
+			"device in Studio. Omit phase for one complete tap.",
 			[] {
 				return Schema(
 					json{

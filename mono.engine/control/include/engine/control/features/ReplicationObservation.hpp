@@ -7,6 +7,7 @@
 // @tier L13 · shared
 
 #include <engine/control/DataFactoryReadFence.hpp>
+#include <engine/control/HookClient.hpp>
 #include <engine/control/Surface.hpp>
 #include <engine/replication/Observation.hpp>
 
@@ -86,9 +87,11 @@ namespace engine::control {
 		}
 	}
 
-	// Installs replication-observation rows for one world.
+	// Installs replication-observation rows for one world. The host points its
+	// authority at `observations` while that world's replication family is on.
 	inline void AddReplicationObservationTools(
 		Surface &surface,
+		world::Universe &universe,
 		world::DataFactorySession *session,
 		replication::ReplicationObservations &observations,
 		std::string worldName
@@ -113,7 +116,10 @@ namespace engine::control {
 		surface.Add(
 			Tool{
 				"replication_observation_poll",
-				"Polls up to 256 completed replication exchange metadata records for one world. "
+				"Polls up to 256 completed replication exchange metadata records for one world. A world "
+				"records only while somebody reads it: the first call turns recording on and returns "
+				"`was_recording: false`. Pass `subscribe: false` to turn it off; disconnecting does the "
+				"same. "
 				"Each record identifies its hook, world, authority, client generation, baseline, tick and "
 				"exchange round. Unavailable fields are null. Wire payloads and private component rows are "
 				"never "
@@ -132,14 +138,15 @@ namespace engine::control {
 						  {"expected_tick", {{"type", "integer"}, {"minimum", 0}}},
 						  {"expected_world_epoch", {{"type", "integer"}, {"minimum", 0}}},
 						  {"expected_world_version", {{"type", "integer"}, {"minimum", 0}}},
-						  {"limit", {{"type", "integer"}, {"minimum", 0}, {"maximum", 256}}}}},
+						  {"limit", {{"type", "integer"}, {"minimum", 0}, {"maximum", 256}}},
+						  {"subscribe", {{"type", "boolean"}}}}},
 						{"required", std::move(required)},
 						{"additionalProperties", false}
 					};
 				},
-				[session,
-				 &observations,
-				 worldName = std::move(worldName)](const json &arguments, std::string &failure) -> json {
+				[session, &universe, &observations, worldName = std::move(worldName)](
+					const json &arguments, std::string &failure
+				) -> json {
 					if (!arguments.is_object()) {
 						failure = "validation_failed: arguments must be an object";
 						return nullptr;
@@ -147,7 +154,8 @@ namespace engine::control {
 					for (auto field = arguments.begin(); field != arguments.end(); ++field)
 						if (field.key() != "instance_id" && field.key() != "expected_tick" &&
 							field.key() != "expected_world_epoch" &&
-							field.key() != "expected_world_version" && field.key() != "limit") {
+							field.key() != "expected_world_version" && field.key() != "limit" &&
+							field.key() != "subscribe") {
 							failure = "validation_failed: unknown argument: " + field.key();
 							return nullptr;
 						}
@@ -166,6 +174,8 @@ namespace engine::control {
 						failure = "validation_failed: this observation queue belongs to another world";
 						return nullptr;
 					}
+					bool subscribe = true;
+					if (!SubscribeArgument(arguments, subscribe, failure)) return nullptr;
 					size_t limit = replication::ReplicationObservations::MAXIMUM_RECORDS;
 					if (arguments.contains("limit")) {
 						uint64_t requested = 0;
@@ -175,6 +185,15 @@ namespace engine::control {
 							return nullptr;
 						}
 						limit = static_cast<size_t>(requested);
+					}
+					bool wasRecording = false;
+					const world::WorldStatus entered =
+						universe.Enter(universe.Find(core::Name(instance)), [&](ecs::Store &store) {
+							wasRecording = SubscribeHooks(store, core::HookFamily::Replication, subscribe);
+						});
+					if (entered != world::WorldStatus::Ok) {
+						failure = "unavailable: world cannot be entered";
+						return nullptr;
 					}
 					json records = json::array();
 					for (size_t index = 0; index < limit; ++index) {
@@ -190,9 +209,10 @@ namespace engine::control {
 					return json{
 						{"status", "ok"},
 						{"instance_id", instance},
+						{"was_recording", wasRecording},
 						{"hooks", replication_observation_detail::Hooks()},
 						{"records", std::move(records)},
-						{"dropped", observations.Dropped()},
+						{"overwritten", observations.Overwritten()},
 						{"capacity", replication::ReplicationObservations::MAXIMUM_RECORDS}
 					};
 				}

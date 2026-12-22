@@ -1,10 +1,12 @@
 #include <engine/core/HeapProfile.hpp>
 #include <engine/parallel/Channel.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <thread>
 #include <utility>
 
 namespace engine::parallel {
@@ -24,6 +26,10 @@ namespace engine::parallel {
 		}
 		// No default label, so adding a status is a compiler warning here.
 		return "?";
+	}
+
+	void Channel::Wait(std::chrono::milliseconds most) const {
+		std::this_thread::sleep_for(std::min(most, std::chrono::milliseconds(1)));
 	}
 
 	namespace {

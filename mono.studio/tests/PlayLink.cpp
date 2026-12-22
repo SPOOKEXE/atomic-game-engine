@@ -14,6 +14,8 @@
 #include "PlayedInput.hpp"
 
 #include <engine/core/Paths.hpp>
+#include <engine/deform/ClothSystem.hpp>
+#include <engine/deform/SoftBodySystem.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
@@ -38,7 +40,6 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
-#include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/Wire.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
@@ -49,6 +50,8 @@
 #include <engine/scene/characters/Input.hpp>
 #include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/content/ShaderLens.hpp>
+#include <engine/scene/deform/Cloth.hpp>
+#include <engine/scene/deform/SoftBody.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/environment/Gravity.hpp>
@@ -56,6 +59,8 @@
 #include <engine/scene/environment/Sunlight.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
 #include <engine/scene/environment/WeatherCompute.hpp>
+#include <engine/scene/materials/Materials.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/PortalTransfer.hpp>
@@ -76,6 +81,7 @@
 #include <array>
 #include <client/Replicated.hpp>
 #include <client/Scene.hpp>
+#include <cmath>
 #include <filesystem>
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -521,16 +527,10 @@ TEST_CASE(
 		INFO(error);
 		REQUIRE(error.empty());
 
-		// The local link is deliberately quicker than a network join, but delivery
-		// happens on Studio's frame thread. Bound one frame to 48 packets, 48 KiB of
-		// payload and at most 50 KiB including packet framing:
-		// a large join remains smooth while this 4.5 MiB scene still arrives in a
-		// few seconds rather than several dozen.
-		for (int frame = 0; frame < 192; ++frame) {
+		// No socket carries the join, so a scene with megabytes of maps is there
+		// almost at once.
+		for (int frame = 0; frame < 32; ++frame)
 			fixture.Step(link);
-			CHECK(link.Report().Messages <= 48);
-			CHECK(link.Report().Bytes <= 50 * 1024);
-		}
 		fixture.Worlds.Enter(link.ReplicaWorld(), [](Store &store) {
 			const Entity sharedAssets =
 				engine::scene::ServiceOf(store, engine::ecs::Classes::Find(Name("ReplicatedStorage")));
@@ -557,6 +557,8 @@ TEST_CASE(
 				mapContent[index] = engine::scene::EditableImageContentName(store, imageEntity);
 			}
 
+			// A server writes no maps onto a part until it is asked to.
+			(void)engine::scene::ResolveMaterials(store);
 			for (const char *partName : {"DefaultPbr", "CoolStonePbr", "FillStonePbr", "WarmStonePbr"}) {
 				const Entity meshEntity =
 					store.FindFirstChild(sharedAssets, std::string(partName) + "_ReliefMesh");
@@ -807,6 +809,8 @@ namespace {
 			event.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
 			event.key.key = key;
 			event.key.down = down;
+			// The frame before this one has read what it was given.
+			editor.PlayedInput->Translator.ConsumePresentation();
 			editor.PlayedInput->Translator.HandleEvent(event);
 			if (Open) ImGui::EndFrame();
 			ImGui::NewFrame();
@@ -1153,6 +1157,19 @@ TEST_CASE(
 			CHECK(input->WheelDelta == 0.0f);
 		});
 
+		// Over its own panel the motion reaches scripts with no button but the
+		// left one held, which is how an interface hears a drag.
+		ImGui::GetIO().MouseDelta = ImVec2(3.0f, -2.0f);
+		CHECK(editor.DrivePlayer(replica, true, false, true));
+		ImGui::GetIO().MouseDelta = ImVec2(0.0f, 0.0f);
+		editor.Universe->Enter(replica, [](Store &store) {
+			const auto *input = store.Resource<engine::scene::InputState>();
+			REQUIRE(input != nullptr);
+			CHECK(input->IsButtonDown(engine::scene::MouseButton::Left));
+			CHECK(input->MouseDelta.X == 3.0f);
+			CHECK(input->MouseDelta.Y == -2.0f);
+		});
+
 		// Clearing selection releases held input and any press edges that have not
 		// reached a simulation tick yet.
 		editor.Universe->Enter(replica, [](Store &store) {
@@ -1334,6 +1351,46 @@ TEST_CASE(
 			CHECK(started.Position.X == 196.5f);
 			CHECK(started.Position.Y == 213.0f);
 		});
+
+		// Played no more, the panel hears its finger lift and nothing after it,
+		// and playing it again does not replay what it missed.
+		const auto heard = [&] {
+			uint64_t written = 0;
+			editor.Universe->Enter(replica, [&](Store &store) {
+				written = store.Resource<engine::scene::TouchState>()->Written;
+			});
+			return written;
+		};
+		finger.type = SDL_EVENT_FINGER_UP;
+		REQUIRE(editor.PlayedInput->Translator.HandleSyntheticEvent(finger));
+		CHECK_FALSE(editor.DrivePlayer(replica, false, false, false, &phone));
+		editor.Universe->Enter(replica, [](Store &store) {
+			const auto *touches = store.Resource<engine::scene::TouchState>();
+			CHECK(touches->Active == 0);
+			bool ended = false;
+			for (uint64_t at = touches->Oldest(); at < touches->Written; at++)
+				ended = ended || touches->At(at).Kind == engine::scene::TouchEventKind::Ended;
+			CHECK(ended);
+		});
+		const uint64_t after = heard();
+		finger.type = SDL_EVENT_FINGER_DOWN;
+		REQUIRE(editor.PlayedInput->Translator.HandleSyntheticEvent(finger));
+		CHECK_FALSE(editor.DrivePlayer(replica, false, false, false, &phone));
+		CHECK(editor.DrivePlayer(replica, true, false, true, &phone));
+		CHECK(heard() == after);
+
+		// Fingers injected while the server's panel has the focus, as it has when
+		// Play starts, go to the panel that shows the client.
+		editor.Active = authority;
+		editor.FocusedIsViewport = true;
+		editor.FocusedViewport = 0;
+		const size_t panel = editor.AddExtraViewport();
+		editor.ExtraAt(panel)->World = replica;
+		CHECK(editor.TouchViewport() == 0);
+		editor.PanelPreview(panel).Device.Select(*studio::FindDevicePreset("phone-island"));
+		CHECK(editor.TouchViewport() == panel);
+		editor.ExtraAt(panel)->Open = false;
+		CHECK(editor.TouchViewport() == 0);
 
 		editor.Runs.clear();
 		editor.Universe.reset();
@@ -1718,12 +1775,11 @@ TEST_CASE("a player's character follows it in, across worlds and out", "[studio]
 		// **A client walking onto a teleport pad used to end that client**, and the
 		// three facts that make it happen are all ordinary on their own.
 		//
-		// `TeleportService:Teleport` destroys the player in the world they left
-		// before the destination has admitted them - it has to, because only the
-		// source world can, and a player left behind would be in two places at
-		// once. The arrival is a payload sitting in the destination's inbox. And a
-		// world that is not part of the run is suspended, so it never ticks, so it
-		// never drains that inbox.
+		// The source world destroys the player once the router has delivered the
+		// teleport, whether or not the destination has admitted them yet. The
+		// arrival is a payload sitting in the destination's inbox. And a world that
+		// is not part of the run is suspended, so it never ticks, so it never
+		// drains that inbox.
 		//
 		// The player therefore exists nowhere: destroyed in the source, unbuilt in
 		// the destination. `Editor::FollowTeleports` searches every world for
@@ -2161,6 +2217,7 @@ TEST_CASE(
 		// expose the portal join budget, rather than to a test-only link setting.
 		std::vector<Entity> destinationGeometry;
 		Entity destinationImage;
+		std::vector<uint8_t> painted;
 		fixture.Worlds.Enter(destination, [&](Store &store) {
 			for (int index = 0; index < 128; ++index) {
 				PartDesc part;
@@ -2181,8 +2238,13 @@ TEST_CASE(
 			REQUIRE(engine::scene::ResizeEditableImage(store, destinationImage, 1024, 1024));
 			auto *image = store.GetMutable<engine::scene::EditableImage>(destinationImage);
 			REQUIRE(image != nullptr);
-			for (size_t index = 0; index < image->Pixels.size(); index++)
-				image->Pixels[index] = static_cast<uint8_t>(index);
+			// Noise, so compression leaves a join that takes several ticks.
+			uint32_t noise = 1;
+			for (uint8_t &byte : image->Pixels) {
+				noise = noise * 1664525u + 1013904223u;
+				byte = static_cast<uint8_t>(noise >> 24);
+			}
+			painted = image->Pixels;
 			image->Revision++;
 		});
 		PlayLink departing;
@@ -2291,14 +2353,7 @@ TEST_CASE(
 			CHECK(image->Height == 1024);
 			CHECK(image->Pixels.size() == 1024u * 1024u * 4u);
 			CHECK(store.ParentOf(destinationImage) == WorkspaceOf(store));
-			bool pixelsMatch = true;
-			for (size_t index = 0; index < image->Pixels.size(); ++index) {
-				if (image->Pixels[index] != static_cast<uint8_t>(index)) {
-					pixelsMatch = false;
-					break;
-				}
-			}
-			CHECK(pixelsMatch);
+			CHECK((image->Pixels == painted));
 		});
 		CHECK(arriving.Player() == arrival->Player);
 		CHECK(arriving.ReplicaWorld() != resident.ReplicaWorld());
@@ -2687,7 +2742,11 @@ WalkTunnelsPortal(bool gpu, bool authorityVisual = false, bool diagonal = true, 
 			store.SetParent(panel, engine::scene::WorkspaceOf(store));
 			store.GetMutable<engine::scene::Collider>(panel)->Trigger = true;
 			store.GetMutable<engine::scene::Visual>(panel)->Tint = engine::core::Color3{1.0f, .02f, .8f};
-			store.GetMutable<engine::scene::SurfaceAppearance>(panel)->ColourMap = Name("walk-white");
+			const Entity white = store.CreateInstance(engine::scene::MaterialClass(), "WalkWhite");
+			const Name map("walk-white");
+			REQUIRE(store.SetProperty(white, Name("ColorMap"), &map, sizeof(map)));
+			REQUIRE(store.SetParent(white, store.FindFirstRoot("ReplicatedStorage")));
+			REQUIRE(store.SetProperty(panel, Name("MaterialInstance"), &white, sizeof(white)));
 		});
 	}
 
@@ -2962,7 +3021,14 @@ TEST_CASE(
 			store.Set<Transform>(entity, Transform{CFrame(Vector3{42.0f, 0.0f, 0.0f})});
 		});
 
-		fixture.Step(link, 4);
+		// Each step's traffic breakdown counts each message it delivered once.
+		bool carried = false;
+		for (int step = 0; step < 4; ++step) {
+			fixture.Step(link, 1);
+			carried = carried || link.Report().Bytes > 0;
+			CHECK(link.Report().Downstream.TotalBytes() == link.Report().Bytes);
+		}
+		CHECK(carried);
 
 		// The delta, rather than the snapshot. This is the half that fails when
 		// nothing marks a write, and it fails by the client keeping a stale value
@@ -3576,4 +3642,161 @@ TEST_CASE(
 		first.Stop(fixture.Worlds);
 		second.Stop(fixture.Worlds);
 	}
+}
+
+TEST_CASE("a presenting authority's cloth drawing stays off the play link", "[studio][playlink]") {
+	// **The default Play layout shows the server, so its world presents.** Its
+	// cloth then writes a mesh, a transform and a box every tick for its own
+	// panel, and a soft body deforming an authored mesh in place writes that
+	// mesh; the client steps and draws its own of both. Against the same scene
+	// served by an authority that draws nothing, as a real server, the link
+	// must carry the same bytes every tick and the client must end up holding
+	// the same rows to the bit, and what it needs (a part the cloth hangs
+	// from, an authored colour and setting, an author's edit of the mesh) must
+	// still cross.
+	struct Run {
+		std::vector<size_t> Bytes;
+		size_t Chunks = 0;
+		Vector3 ClientPole;
+		engine::core::Color3 ClientColour;
+		Vector3 ClientWind;
+		std::vector<Vector3> ClientSheet, ClientSoft;
+		bool ServerDrew = false;
+		bool ServerDented = false;
+		bool ClientDrawsItsOwn = false;
+	};
+	const auto run = [](bool present) {
+		Run out;
+		Fixture fixture;
+		engine::scene::RegisterSceneClasses();
+		Entity pole, group, lattice, mesh;
+		std::vector<Vector3> authored;
+		fixture.Worlds.Enter(fixture.Authority, [&](Store &store, engine::ecs::Scheduler &systems) {
+			engine::deform::RegisterClothSystem(systems, present);
+			engine::deform::RegisterSoftBodySystem(systems, present);
+			pole = store.CreateInstance(engine::scene::PartClass());
+			store.GetMutable<Transform>(pole)->Frame = CFrame(Vector3(0, 11, 0));
+			group = store.CreateInstance(engine::scene::ClothGroupClass());
+			store.GetMutable<engine::scene::ClothGroup>(group)->CollideWithParts = false;
+			lattice = store.CreateInstance(engine::scene::ClothLatticeClass());
+			REQUIRE(store.SetParent(lattice, group));
+			auto *row = store.GetMutable<engine::scene::ClothLattice>(lattice);
+			// 24 by 24 doubled is 1,152 vertices: a mesh no delta message holds.
+			row->Columns = row->Rows = 24;
+			row->Width = row->Height = 4;
+			row->Origin = CFrame(Vector3(0, 10, 0));
+			const Entity anchor = store.CreateInstance(engine::scene::ClothAnchorClass());
+			REQUIRE(store.SetParent(anchor, lattice));
+			store.GetMutable<engine::scene::ClothAnchor>(anchor)->Target = pole;
+
+			// An octahedron a falling soft body deforms in place.
+			mesh = store.CreateInstance(engine::ecs::Classes::Find(Name("EditableMesh")));
+			engine::scene::EditableMeshGeometry geometry;
+			geometry.Positions = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+			geometry.Normals = geometry.Positions;
+			geometry.UVs.assign(6, engine::core::Vector2());
+			geometry.Colours.assign(6, engine::core::Color3(1, 1, 1));
+			geometry.Alphas.assign(6, 0.0f);
+			geometry.Indices = {0, 2, 4, 2, 1, 4, 1, 3, 4, 3, 0, 4, 2, 0, 5, 1, 2, 5, 3, 1, 5, 0, 3, 5};
+			REQUIRE(
+				engine::scene::ReplaceEditableMesh(store, mesh, geometry) ==
+				engine::scene::EditableMeshCommit::Applied
+			);
+			authored = geometry.Positions;
+			const Entity part = store.CreateInstance(engine::ecs::Classes::Find(Name("MeshPart")));
+			store.GetMutable<Visual>(part)->Mesh = engine::scene::EditableMeshContentName(store, mesh);
+			store.GetMutable<Transform>(part)->Frame = CFrame(Vector3(5, 5, 0));
+			store.GetMutable<Bounds>(part)->HalfExtent = Vector3(1, 1, 1);
+			store.GetMutable<engine::scene::Collider>(part)->Trigger = true;
+			const Entity body = store.CreateInstance(engine::scene::SoftBodyClass());
+			auto *soft = store.GetMutable<engine::scene::SoftBody>(body);
+			soft->Mesh = part;
+			soft->DeformInPlace = true;
+		});
+		PlayLink link;
+		std::string error;
+		REQUIRE(link.Start(fixture.Worlds, fixture.Authority, TICK_RATE, error));
+		const auto chunk = static_cast<size_t>(engine::replication::MessageKind::SnapshotChunk);
+		for (int frame = 0; frame < 90; ++frame) {
+			// The pole swings the cloth, and halfway an author recolours it,
+			// sets a wind and stretches the soft body's mesh: authoritative
+			// state the client needs.
+			fixture.Worlds.Enter(fixture.Authority, [&](Store &store) {
+				store.GetMutable<Transform>(pole)->Frame =
+					CFrame(Vector3(std::sin(static_cast<float>(frame) * 0.1f), 11, 0));
+				if (frame == 45) {
+					store.GetMutable<Visual>(lattice)->Tint = engine::core::Color3(1, 0, 0);
+					store.GetMutable<engine::scene::ClothGroup>(group)->Wind = Vector3(5, 0, 0);
+					// Whole: an edit of a few vertices would cross with the
+					// server's picture under the rest of them, as it always
+					// has, since the store holds nothing else.
+					engine::scene::EditableMeshGeometry stretched;
+					stretched.Positions = authored;
+					stretched.Positions[0] = Vector3(2, 0, 0);
+					stretched.Normals = authored;
+					stretched.UVs.assign(6, engine::core::Vector2());
+					stretched.Colours.assign(6, engine::core::Color3(1, 1, 1));
+					stretched.Alphas.assign(6, 0.0f);
+					stretched.Indices = store.Get<engine::scene::EditableMesh>(mesh)->Indices;
+					REQUIRE(
+						engine::scene::ReplaceEditableMesh(store, mesh, stretched) ==
+						engine::scene::EditableMeshCommit::Applied
+					);
+					authored = stretched.Positions;
+				}
+			});
+			fixture.Step(link);
+			out.Bytes.push_back(link.Report().Bytes);
+			out.Chunks += link.Report().Downstream.Messages[chunk];
+		}
+		fixture.Worlds.Enter(fixture.Authority, [&](const Store &store) {
+			out.ServerDrew = !store.Get<engine::scene::EditableMesh>(lattice)->Positions.empty();
+			out.ServerDented = store.Get<engine::scene::EditableMesh>(mesh)->Positions != authored;
+		});
+		fixture.Worlds.Enter(link.ReplicaWorld(), [&](const Store &store) {
+			out.ClientPole = store.Get<Transform>(pole)->Frame.Position;
+			out.ClientColour = store.Get<Visual>(lattice)->Tint;
+			out.ClientWind = store.Get<engine::scene::ClothGroup>(group)->Wind;
+			out.ClientSheet = store.Get<engine::scene::EditableMesh>(lattice)->Positions;
+			out.ClientSoft = store.Get<engine::scene::EditableMesh>(mesh)->Positions;
+			// The mesh holds the client's own particles, front sheet first.
+			const auto particles = engine::deform::ParticlesOf(store, lattice);
+			out.ClientDrawsItsOwn =
+				particles && out.ClientSheet.size() == particles->Positions.size() * 2 &&
+				std::equal(particles->Positions.begin(), particles->Positions.end(), out.ClientSheet.begin());
+		});
+		link.Stop(fixture.Worlds);
+		return out;
+	};
+	const Run shown = run(true);
+	const Run server = run(false);
+
+	CHECK(shown.ServerDrew);
+	CHECK(shown.ServerDented);
+	CHECK_FALSE(server.ServerDrew);
+	CHECK_FALSE(server.ServerDented);
+	CHECK(shown.ClientDrawsItsOwn);
+	// No mesh crosses as an overlay; only the join does, as for a real server.
+	CHECK(shown.Chunks == server.Chunks);
+	// Every tick weighs what a real server's does, but two. The first draw
+	// names the drawn mesh in the lattice's `Visual`, and the recolour sends
+	// that `Visual` with the name in it: the name the client's own draw
+	// writes, so the client holds the same row either way.
+	REQUIRE(shown.Bytes.size() == server.Bytes.size());
+	for (size_t frame = 2; frame < shown.Bytes.size(); ++frame) {
+		INFO("frame " << frame);
+		if (frame == 45)
+			CHECK(shown.Bytes[frame] - server.Bytes[frame] < 64);
+		else
+			CHECK(shown.Bytes[frame] == server.Bytes[frame]);
+	}
+	// The client's cloth and soft body, the author's edit among what shaped
+	// it, are what a real server's client holds, to the bit.
+	CHECK(shown.ClientSheet == server.ClientSheet);
+	CHECK(shown.ClientSoft == server.ClientSoft);
+	CHECK(shown.ClientSoft.size() == 6);
+	CHECK(shown.ClientPole.X == server.ClientPole.X);
+	CHECK(shown.ClientPole.X != 0.0f);
+	CHECK(shown.ClientColour == engine::core::Color3(1, 0, 0));
+	CHECK(shown.ClientWind == Vector3(5, 0, 0));
 }

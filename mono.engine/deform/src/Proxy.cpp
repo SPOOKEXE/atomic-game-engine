@@ -2,7 +2,9 @@
 
 #include "Proxy.hpp"
 
-#include <engine/deform/BodySurface.hpp>
+#include "BodySurface.hpp"
+
+#include <engine/core/math/Mesh.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -24,14 +26,7 @@ namespace engine::deform::detail {
 		// Area-weighted vertex normals of a triangle list.
 		std::vector<Vector3>
 		VertexNormals(std::span<const Vector3> positions, std::span<const uint32_t> triangles) {
-			std::vector<Vector3> normals(positions.size());
-			for (size_t t = 0; t + 2 < triangles.size(); t += 3) {
-				const uint32_t a = triangles[t], b = triangles[t + 1], c = triangles[t + 2];
-				const Vector3 n = (positions[b] - positions[a]).Cross(positions[c] - positions[a]);
-				normals[a] = normals[a] + n;
-				normals[b] = normals[b] + n;
-				normals[c] = normals[c] + n;
-			}
+			std::vector<Vector3> normals = core::math::mesh::NormalSums(positions, triangles);
 			for (Vector3 &n : normals)
 				n = Normalised(n);
 			return normals;

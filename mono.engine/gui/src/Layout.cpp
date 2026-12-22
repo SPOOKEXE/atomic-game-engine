@@ -1,8 +1,10 @@
+#include "LabelShaping.hpp"
 #include "LayoutScratch.hpp"
 #include "NodeCanvasChrome.hpp"
 #include "TextShapeCache.hpp"
 #include "Utf8.hpp"
 
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/HeapProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
@@ -16,11 +18,17 @@
 #include <engine/gui/RichText.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/gui/VirtualCollection.hpp>
+#include <engine/gui/WorldLocalization.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
+#include <optional>
+#include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace engine::gui {
@@ -62,6 +70,7 @@ namespace engine::gui {
 			ClassId ScreenGui;
 			ClassId SurfaceGui;
 			ClassId BillboardGui;
+			ClassId ViewportFrame;
 
 			LayoutIds() {
 				RegisterGuiClasses();
@@ -70,6 +79,7 @@ namespace engine::gui {
 				ScreenGui = GuiClass("ScreenGui");
 				SurfaceGui = GuiClass("SurfaceGui");
 				BillboardGui = GuiClass("BillboardGui");
+				ViewportFrame = GuiClass("ViewportFrame");
 			}
 		};
 
@@ -122,6 +132,9 @@ namespace engine::gui {
 		//   - a `ScreenGui` also draws from `PluginGuiService` when no other
 		//     collector holds it: that is a plugin's overlay on the viewport,
 		//     Roblox's `CoreGui`. One inside a dock widget belongs to the widget.
+		//   - nothing draws from inside a `ViewportFrame`. Its parts are in a
+		//     scene of their own, so a nameplate on a character copied into one
+		//     would hang in the world where nobody stands.
 		//
 		// Walked upward rather than tested against the immediate parent: a
 		// `ScreenGui` inside a `Folder` inside `StarterGui` is contained, and
@@ -136,6 +149,7 @@ namespace engine::gui {
 
 			for (Entity above = store.ParentOf(collector); above != ecs::NULL_ENTITY;
 				 above = store.ParentOf(above)) {
+				if (store.IsA(above, LayoutClasses().ViewportFrame)) return false;
 				const core::Name name = store.InstanceNameOf(above);
 
 				if (name == roots.StarterGui || name == roots.PlayerGui) {
@@ -174,11 +188,71 @@ namespace engine::gui {
 			return parent;
 		}
 
+		// `UDim` and `UDim2` against `span`, with the pixels grown by the `UIScale`s above.
+		// The fraction is not: `span` already has them in it.
+		float Pixels(const core::UDim &value, float span, float scale) {
+			return value.Scale * span + value.Offset * scale;
+		}
+
+		Vector2 Pixels(const core::UDim2 &value, const Vector2 &span, float scale) {
+			return Vector2{Pixels(value.X, span.X, scale), Pixels(value.Y, span.Y, scale)};
+		}
+
+		// One element's answer, asked for between two layouts.
+		struct Reading {
+			// The elements from the collector's child down to the one asked for.
+			std::span<const Entity> Path;
+			Resolved Answer;
+			ScrollState Scroll;
+			bool Found = false;
+		};
+
+		// What one walk of a collector carries all the way down.
+		struct Pass {
+			const TextResolutionRequest &Text;
+
+			// Where the answers are written, or null for a walk that only reads.
+			Store *Output = nullptr;
+
+			// Set when the walk follows one path and writes nothing.
+			Reading *Read = nullptr;
+
+			// The element the walk must reach `depth` levels down, or null when it
+			// visits every one.
+			Entity Wanted(int depth) const {
+				if (Read == nullptr) return ecs::NULL_ENTITY;
+				const auto index = static_cast<size_t>(depth - 1);
+				return index < Read->Path.size() ? Read->Path[index] : ecs::NULL_ENTITY;
+			}
+
+			bool Skips(Entity instance, int depth) const {
+				return Read != nullptr && (Read->Found || Wanted(depth) != instance);
+			}
+
+			bool Answers(Entity instance) const {
+				return Read != nullptr && Read->Path.back() == instance;
+			}
+
+			// Stores one element's rectangle, or keeps it when it is the one asked for.
+			void Write(Entity instance, const Resolved &value) const {
+				if (Output != nullptr) {
+					Output->Set(instance, value);
+				} else if (Answers(instance)) {
+					Read->Answer = value;
+					Read->Found = true;
+				}
+			}
+		};
+
 		// Everything the layout of a container needs from its modifiers.
 		struct Modifiers {
 			const Padding *Inset = nullptr;
 			const ListLayout *List = nullptr;
 			const GridLayout *Grid = nullptr;
+
+			// Constraints under the `UIGridLayout` itself, which shape its cells.
+			const AspectRatio *CellAspect = nullptr;
+			const SizeLimits *CellLimits = nullptr;
 			const TableLayout *Table = nullptr;
 			const PageLayout *Page = nullptr;
 
@@ -193,8 +267,11 @@ namespace engine::gui {
 			// passing.
 			ecs::Entity PageOn;
 			const AspectRatio *Aspect = nullptr;
-			const SizeLimits *Limits = nullptr;
-			const TextSizeLimits *TextLimits = nullptr;
+
+			// Values rather than pointers, because the element's own limits are put
+			// together from a mode and what was authored.
+			std::optional<SizeLimits> Limits;
+			std::optional<TextSizeLimits> TextLimits;
 			const Scale *Factor = nullptr;
 			const PresentationState *Presentation = nullptr;
 
@@ -223,10 +300,14 @@ namespace engine::gui {
 		// and once from its own `Place`. Producing both answers at once is the
 		// whole of this struct.
 		struct Scan {
-			const TextResolutionRequest *Text = nullptr;
+			const Pass *Walk = nullptr;
 
 			// The modifier children, which are the ones with no `Element`.
 			Modifiers Mods;
+
+			// Every `UIScale` from the collector down to this node, multiplied
+			// together. What the pixels of its padding, layout and children grow by.
+			float Scale = 1.0f;
 
 			// Where this node's `GuiObject` children sit in the arena, as an
 			// index and a count rather than pointers or a span.
@@ -306,6 +387,34 @@ namespace engine::gui {
 			size_t Mark;
 		};
 
+		// What the element carries itself, which is read before its children.
+		Modifiers OwnModifiers(const Store &store, Entity instance) {
+			Modifiers out;
+			const ElementModifiers *own = store.Get<ElementModifiers>(instance);
+			if (own == nullptr) return out;
+
+			if (own->Padded != PaddingMode::None) out.Inset = &own->Inset;
+			if (own->Arrange == ArrangeMode::Grid) {
+				out.Grid = &own->Grid;
+			} else if (own->Arrange != ArrangeMode::None) {
+				out.List = &own->List;
+			}
+			if (own->Shape != AspectMode::None) out.Aspect = &own->Aspect;
+			if (own->Limits != SizeLimitMode::None) {
+				SizeLimits limits = own->Size;
+				if (own->Limits == SizeLimitMode::Minimum) limits.Max = SizeLimits{}.Max;
+				if (own->Limits == SizeLimitMode::Maximum) limits.Min = SizeLimits{}.Min;
+				out.Limits = limits;
+			}
+			const Label *label = store.Get<Label>(instance);
+			if (label != nullptr && label->Scaled && (own->Text.Min > 1 || own->Text.Max > 0)) {
+				out.TextLimits = own->Text;
+				if (own->Text.Max <= 0) out.TextLimits->Max = std::numeric_limits<int32_t>::max();
+			}
+			if (own->Zoom.Factor != 1.0f) out.Factor = &own->Zoom;
+			return out;
+		}
+
 		// Walks one node's children once, sorting them into the two things any
 		// caller wants: the modifiers, and the `GuiObject`s a layout arranges.
 		//
@@ -320,19 +429,28 @@ namespace engine::gui {
 		Scan ScanChildren(const Store &store, Entity instance, std::vector<Entity> &arena) {
 			Scan found;
 			found.ChildFirst = arena.size();
+			found.Mods = OwnModifiers(store, instance);
+
+			// An element that arranges its own children ignores a layout child.
+			const bool arranged = found.Mods.List != nullptr || found.Mods.Grid != nullptr;
 
 			// One reference fits the callable wrapper without allocating per node.
 			struct ChildScanContext {
 				const Store &Host;
 				std::vector<Entity> &Children;
 				Scan &Result;
-			} context{store, arena, found};
+				bool Arranged;
+			} context{store, arena, found, arranged};
 
 			{
 				ENGINE_HEAP_SCOPE("gui child scan");
 				store.EachChild(instance, [&context](Entity child) {
 					const Store &childStore = context.Host;
-					if (IsPlayerGuiSource(childStore, child)) return;
+					// Every walk starts under a collector that is not a source, so only
+					// the child itself can be one.
+					if (const auto *source = childStore.Get<PlayerGuiSource>(child);
+						source != nullptr && source->Active)
+						return;
 					std::vector<Entity> &children = context.Children;
 					Scan &scan = context.Result;
 					if (childStore.Get<Element>(child) != nullptr) {
@@ -343,16 +461,24 @@ namespace engine::gui {
 					if (scan.Mods.Inset == nullptr) {
 						scan.Mods.Inset = childStore.Get<Padding>(child);
 					}
-					if (scan.Mods.List == nullptr) {
+					if (scan.Mods.List == nullptr && !context.Arranged) {
 						scan.Mods.List = childStore.Get<ListLayout>(child);
 					}
-					if (scan.Mods.Grid == nullptr) {
+					if (scan.Mods.Grid == nullptr && !context.Arranged) {
 						scan.Mods.Grid = childStore.Get<GridLayout>(child);
+						if (scan.Mods.Grid != nullptr) {
+							childStore.EachChild(child, [&](Entity shaping) {
+								if (scan.Mods.CellAspect == nullptr)
+									scan.Mods.CellAspect = childStore.Get<AspectRatio>(shaping);
+								if (scan.Mods.CellLimits == nullptr)
+									scan.Mods.CellLimits = childStore.Get<SizeLimits>(shaping);
+							});
+						}
 					}
-					if (scan.Mods.Table == nullptr) {
+					if (scan.Mods.Table == nullptr && !context.Arranged) {
 						scan.Mods.Table = childStore.Get<TableLayout>(child);
 					}
-					if (scan.Mods.Page == nullptr) {
+					if (scan.Mods.Page == nullptr && !context.Arranged) {
 						scan.Mods.Page = childStore.Get<PageLayout>(child);
 						if (scan.Mods.Page != nullptr) {
 							scan.Mods.PageOn = child;
@@ -361,11 +487,13 @@ namespace engine::gui {
 					if (scan.Mods.Aspect == nullptr) {
 						scan.Mods.Aspect = childStore.Get<AspectRatio>(child);
 					}
-					if (scan.Mods.Limits == nullptr) {
-						scan.Mods.Limits = childStore.Get<SizeLimits>(child);
+					if (!scan.Mods.Limits) {
+						if (const auto *limits = childStore.Get<SizeLimits>(child))
+							scan.Mods.Limits = *limits;
 					}
-					if (scan.Mods.TextLimits == nullptr) {
-						scan.Mods.TextLimits = childStore.Get<TextSizeLimits>(child);
+					if (!scan.Mods.TextLimits) {
+						if (const auto *limits = childStore.Get<TextSizeLimits>(child))
+							scan.Mods.TextLimits = *limits;
 					}
 					if (scan.Mods.Factor == nullptr) {
 						scan.Mods.Factor = childStore.Get<Scale>(child);
@@ -429,13 +557,13 @@ namespace engine::gui {
 			float Bottom = 0.0f;
 		};
 
-		Insets InsetsOf(const Padding *padding, const Vector2 &size) {
+		Insets InsetsOf(const Padding *padding, const Vector2 &size, float scale) {
 			Insets out;
 			if (padding != nullptr) {
-				out.Left = padding->Left.Resolve(size.X);
-				out.Right = padding->Right.Resolve(size.X);
-				out.Top = padding->Top.Resolve(size.Y);
-				out.Bottom = padding->Bottom.Resolve(size.Y);
+				out.Left = Pixels(padding->Left, size.X, scale);
+				out.Right = Pixels(padding->Right, size.X, scale);
+				out.Top = Pixels(padding->Top, size.Y, scale);
+				out.Bottom = Pixels(padding->Bottom, size.Y, scale);
 			}
 			return out;
 		}
@@ -486,9 +614,9 @@ namespace engine::gui {
 
 		// The rectangle a container's children are placed inside.
 		//
-		// The container's own rectangle, less its padding, less any scroll
-		// offset. A scrolling frame's canvas is larger than the frame and moves
-		// under it, which is the whole of what scrolling is here.
+		// The container's own rectangle less its padding, or for a scrolling frame
+		// the canvas less its padding, moved by the scroll. The bars sit on the
+		// frame's own edges and the padding scrolls with the content.
 		//
 		// **It also produces the frame's `ScrollState`, and that is deliberate
 		// rather than convenient.** The canvas extent, the window after the bars
@@ -511,62 +639,52 @@ namespace engine::gui {
 			Rect &out,
 			ScrollState &state
 		) {
-			Vector2 size = own.Size();
-			Vector2 origin = own.Min;
-
-			{
-				const Insets insets = InsetsOf(modifiers.Inset, size);
-				origin = Vector2{origin.X + insets.Left, origin.Y + insets.Top};
-				size = Vector2{
-					size.X - insets.Left - insets.Right,
-					size.Y - insets.Top - insets.Bottom,
-				};
-			}
+			const Vector2 frame = own.Size();
+			const Vector2 origin = own.Min;
+			const Insets insets = InsetsOf(modifiers.Inset, frame, scan.Scale);
+			const Vector2 inset{insets.Left, insets.Top};
+			const Vector2 padding{insets.Left + insets.Right, insets.Top + insets.Bottom};
 
 			const Scrolling *scrolling = store.Get<Scrolling>(instance);
 			if (scrolling == nullptr) {
-				out = FromCorner(origin, size);
+				out = FromCorner(origin + inset, frame - padding);
 				return false;
 			}
 
-			const Vector2 padded = size;
 			const auto axes = static_cast<uint8_t>(scrolling->Direction);
 			const bool scrollsX = (axes & static_cast<uint8_t>(ScrollingDirection::X)) != 0;
 			const bool scrollsY = (axes & static_cast<uint8_t>(ScrollingDirection::Y)) != 0;
 			const float thickness = static_cast<float>(std::max(scrolling->BarThickness, 0));
-
-			// **The content is measured once, against the un-inset window.** It
-			// cannot be measured against the final one, because the final one
-			// depends on which bars show and that depends on the content - so
-			// something has to be measured first and this is the choice that
-			// keeps the pass single. A list whose rows are fixed-size, which is
-			// every list this property is for, measures the same either way.
-			Vector2 automatic;
 			const bool growsX = scrolling->AutomaticCanvas == AutomaticSize::X ||
 								scrolling->AutomaticCanvas == AutomaticSize::XY;
 			const bool growsY = scrolling->AutomaticCanvas == AutomaticSize::Y ||
 								scrolling->AutomaticCanvas == AutomaticSize::XY;
-			if ((growsX || growsY) && depth < MAXIMUM_DEPTH) {
-				automatic = ContentExtent(store, scan, padded, depth + 1, arena);
-			}
 
 			// Twice: once to find out which bars show, once with their strips
 			// taken out. A third pass would change nothing - taking a strip out
 			// can only make a bar *more* necessary, never less, so the second
-			// answer is stable.
-			Vector2 window = padded;
+			// answer is stable. The content is measured again only when a strip
+			// made the window narrower, because wrapped text then grows taller.
+			Vector2 window = frame;
 			Vector2 canvas;
+			Vector2 automatic;
+			Vector2 measuredAt{-1.0f, -1.0f};
 			for (int pass = 0; pass < 2; pass++) {
-				canvas = scrolling->CanvasSize.Resolve(window);
+				canvas = Pixels(scrolling->CanvasSize, window, scan.Scale);
+				if ((growsX || growsY) && depth < MAXIMUM_DEPTH && measuredAt != window) {
+					automatic = ContentExtent(store, scan, window - padding, depth + 1, arena) + padding;
+					measuredAt = window;
+				}
+				// The authored canvas is the least it may be.
 				if (growsX) {
-					canvas.X = automatic.X;
+					canvas.X = std::max(canvas.X, automatic.X);
 				}
 				if (growsY) {
-					canvas.Y = automatic.Y;
+					canvas.Y = std::max(canvas.Y, automatic.Y);
 				}
 				if (const VirtualCollection *collection = scan.Mods.Collection;
 					collection != nullptr && ValidateVirtualCollection(*collection)) {
-					const Vector2 virtualExtent = VirtualCanvasExtent(*collection);
+					const Vector2 virtualExtent = VirtualCanvasExtent(*collection) + padding;
 					canvas.X = std::max(canvas.X, virtualExtent.X);
 					canvas.Y = std::max(canvas.Y, virtualExtent.Y);
 				}
@@ -574,8 +692,8 @@ namespace engine::gui {
 				const bool showsY = scrollsY && canvas.Y > window.Y;
 				const bool showsX = scrollsX && canvas.X > window.X;
 				window = Vector2{
-					padded.X - BarInset(scrolling->VerticalInset, showsY, thickness),
-					padded.Y - BarInset(scrolling->HorizontalInset, showsX, thickness),
+					frame.X - BarInset(scrolling->VerticalInset, showsY, thickness),
+					frame.Y - BarInset(scrolling->HorizontalInset, showsX, thickness),
 				};
 			}
 
@@ -618,7 +736,7 @@ namespace engine::gui {
 				const auto [offset, length] =
 					ThumbAlong(std::max(window.Y, 0.0f), window.Y, canvas.Y, scrolled.Y, thickness);
 				const float left =
-					scrolling->VerticalBar == BarPosition::Left ? corner.X : corner.X + padded.X - thickness;
+					scrolling->VerticalBar == BarPosition::Left ? corner.X : corner.X + frame.X - thickness;
 				state.VerticalThumb = Rect{
 					Vector2{left, corner.Y + offset},
 					Vector2{left + thickness, corner.Y + offset + length},
@@ -630,53 +748,58 @@ namespace engine::gui {
 					ThumbAlong(std::max(window.X, 0.0f), window.X, canvas.X, scrolled.X, thickness);
 				const float shift = scrolling->VerticalBar == BarPosition::Left && showsY ? thickness : 0.0f;
 				state.HorizontalThumb = Rect{
-					Vector2{corner.X + shift + offset, corner.Y + padded.Y - thickness},
-					Vector2{corner.X + shift + offset + length, corner.Y + padded.Y},
+					Vector2{corner.X + shift + offset, corner.Y + frame.Y - thickness},
+					Vector2{corner.X + shift + offset + length, corner.Y + frame.Y},
 				};
 			}
 
 			// The canvas is at least the window, so a frame whose content does
 			// not fill it still places children against the whole rectangle.
 			out = FromCorner(
-				Vector2{origin.X - scrolled.X, origin.Y - scrolled.Y},
-				Vector2{std::max(canvas.X, window.X), std::max(canvas.Y, window.Y)}
+				origin + inset - scrolled,
+				Vector2{std::max(canvas.X, window.X), std::max(canvas.Y, window.Y)} - padding
 			);
 			return true;
 		}
 
+		// A clamp that a minimum over the maximum cannot break: the minimum wins.
+		float Limited(float value, float low, float high) {
+			return std::max(std::min(value, high), low);
+		}
+
 		// Applies the constraints that reshape a resolved size.
 		//
-		// Order is load-bearing: the scale multiplies what the `UDim2` said,
-		// the aspect ratio reshapes that, and the size limits clamp the result.
-		// Clamping before the aspect ratio would produce a rectangle that obeys
-		// neither, which is the arrangement that reads as "the constraint does
-		// not work".
-		Vector2 Constrain(Vector2 size, const Modifiers &modifiers, const Vector2 &parent) {
-			if (modifiers.Factor != nullptr) {
-				size = size * modifiers.Factor->Factor;
-			}
-
-			if (const AspectRatio *aspect = modifiers.Aspect; aspect != nullptr && aspect->Ratio > 0.0f) {
-				if (aspect->Type == AspectType::ScaleWithParentSize) {
-					// The parent's extent along the dominant axis decides both,
-					// so the element keeps its shape as the parent resizes
-					// rather than as its own `UDim2` resolves.
-					const float span = aspect->Dominant == DominantAxis::Width ? parent.X : parent.Y;
-					size = aspect->Dominant == DominantAxis::Width ? Vector2{span, span / aspect->Ratio}
-																   : Vector2{span * aspect->Ratio, span};
-				} else if (aspect->Dominant == DominantAxis::Width) {
+		// Order is load-bearing: the aspect ratio reshapes what the `UDim2` and
+		// the scale said, and the size limits clamp the result. Clamping before
+		// the aspect ratio would produce a rectangle that obeys neither, which is
+		// the arrangement that reads as "the constraint does not work".
+		Vector2 Constrain(Vector2 size, const AspectRatio *aspect, const SizeLimits *limits) {
+			if (aspect != nullptr && aspect->Ratio > 0.0f) {
+				// `FitWithinMaxSize` is the largest shape inside the resolved size, so
+				// only `ScaleWithParentSize` asks which axis is the one to keep.
+				const bool keepWidth = aspect->Type == AspectType::ScaleWithParentSize
+										   ? aspect->Dominant == DominantAxis::Width
+										   : size.X / aspect->Ratio <= size.Y;
+				if (keepWidth) {
 					size.Y = size.X / aspect->Ratio;
 				} else {
 					size.X = size.Y * aspect->Ratio;
 				}
 			}
 
-			if (const SizeLimits *limits = modifiers.Limits) {
-				size.X = std::clamp(size.X, limits->Min.X, limits->Max.X);
-				size.Y = std::clamp(size.Y, limits->Min.Y, limits->Max.Y);
+			if (limits != nullptr) {
+				size.X = Limited(size.X, limits->Min.X, limits->Max.X);
+				size.Y = Limited(size.Y, limits->Min.Y, limits->Max.Y);
 			}
 
 			return size;
+		}
+
+		// The size every cell of a grid gets.
+		Vector2 CellOf(const Modifiers &modifiers, const Vector2 &span, float scale) {
+			return Constrain(
+				Pixels(modifiers.Grid->CellSize, span, scale), modifiers.CellAspect, modifiers.CellLimits
+			);
 		}
 
 		// How far a collector that clips nothing lets its subtree reach.
@@ -709,73 +832,160 @@ namespace engine::gui {
 			return std::string(FirstCharacters(text, label.MaxVisible));
 		}
 
-		float ShapedAdvance(const FontPackage *fonts, const Label &label, std::string_view text, float size) {
+		float ShapedAdvance(
+			const FontPackage *fonts,
+			const Label &label,
+			const detail::ResolvedShaping &shaping,
+			std::string_view text,
+			float size
+		) {
 			if (fonts != nullptr) {
 				return detail::ShapedAdvanceCached(
-					*fonts, TextShapeRequest{text, label.Font, TextDirection::Automatic, size}
+					*fonts,
+					TextShapeRequest{text, label.Font, shaping.Direction, size, shaping.Features.View()}
 				);
 			}
 			return static_cast<float>(Characters(text)) * AVERAGE_ADVANCE * size;
 		}
 
-		// How many lines a label occupies, counting only the breaks it carries.
-		//
-		// **Wrapping is deliberately not modelled here.** Where a line breaks
-		// depends on the width the element ends up with, which is what this is
-		// helping to decide; `Layout.hpp`'s note on the single pass is the same
-		// argument one property along. A wrapped label therefore reports the
-		// bounds of its unwrapped text, which is the honest answer to "how much
-		// room does this string want".
-		size_t TextLines(std::string_view text) {
-			return static_cast<size_t>(std::count(text.begin(), text.end(), '\n')) + 1;
+		// How tall `lines` lines are: one em each, `LineHeight` apart.
+		float BlockHeight(size_t lines, float size, float lineHeight) {
+			return LINE_SPACING * size * (1.0f + static_cast<float>(lines - 1) * std::max(lineHeight, 0.0f));
 		}
 
-		// @param factor `UIScale`'s multiplier, or one where there is none.
+		// How much room a label's text takes at `size`.
+		//
+		// @param width What a wrapped label breaks its lines at. Zero or less is a
+		//        width nothing has decided yet, and only the breaks the text
+		//        carries count.
+		// @param whole When given, receives whether every word stayed in one piece.
+		Vector2 TextExtent(
+			const FontPackage *fonts,
+			const Label &label,
+			const detail::ResolvedShaping &shaping,
+			std::string_view text,
+			float size,
+			float width,
+			bool *whole = nullptr
+		) {
+			if (whole != nullptr) *whole = true;
+			const float advance = ShapedAdvance(fonts, label, shaping, text, size);
+			auto lines = static_cast<size_t>(std::count(text.begin(), text.end(), '\n')) + 1;
+			float widest = advance;
+			if (detail::WrapsText(label) && width > 0.0f && advance > width + detail::TEXT_WIDTH_SLACK) {
+				if (fonts != nullptr) {
+					const ShapedText laid = detail::LayoutTextCached(
+						*fonts,
+						TextShapeRequest{text, label.Font, shaping.Direction, size, shaping.Features.View()},
+						width + detail::TEXT_WIDTH_SLACK,
+						true,
+						TextTruncate::None,
+						label.LineHeight
+					);
+					lines = std::max(lines, laid.Lines.size());
+					widest = 0.0f;
+					for (const ShapedLine &line : laid.Lines) {
+						widest = std::max(widest, line.Advance);
+						if (whole != nullptr && line.SourceEnd < text.size() &&
+							text[line.SourceEnd] != '\n' &&
+							!std::binary_search(
+								laid.LineBreakBoundaries.begin(),
+								laid.LineBreakBoundaries.end(),
+								line.SourceEnd
+							)) {
+							*whole = false;
+						}
+					}
+				} else {
+					// Without fonts every character is as wide as the next, so the
+					// same greedy wrap runs over counts.
+					const auto room = static_cast<size_t>(
+						std::max(width / (AVERAGE_ADVANCE * std::max(size, 1.0f)) + 0.001f, 1.0f)
+					);
+					lines = 1;
+					size_t used = 0;
+					for (size_t begin = 0; begin <= text.size();) {
+						const size_t end = std::min(text.find_first_of(" \n", begin), text.size());
+						const size_t word = Characters(text.substr(begin, end - begin));
+						if (word > room && whole != nullptr) *whole = false;
+						if (used > 0 && used + word > room) {
+							lines++;
+							used = 0;
+						}
+						// A word longer than a line is split over as many as it takes.
+						const size_t split = word > 0 ? (word - 1) / room : 0;
+						lines += split;
+						used += word - split * room + 1;
+						if (end < text.size() && text[end] == '\n') {
+							lines++;
+							used = 0;
+						}
+						begin = end + 1;
+					}
+					widest = width;
+				}
+			}
+			return Vector2{widest, BlockHeight(lines, size, label.LineHeight)};
+		}
+
+		// The size a label is drawn at.
+		//
+		// `TextScaled` wraps the text and takes the largest size, up to the
+		// authored one, at which the lines fit and no word is split.
+		//
+		// @param visible What the reader sees, from `DrawnText`.
+		// @param box     The element's rectangle inside its padding.
+		// @param factor  `UIScale`'s multiplier, or one where there is none.
 		int32_t FittedTextSize(
 			const Label &label,
-			std::string_view text,
+			const detail::ResolvedShaping &shaping,
+			std::string_view visible,
 			const Vector2 &box,
 			const TextSizeLimits *limits,
 			float factor,
 			const FontPackage *fonts
 		) {
-			// **`UIScale` multiplies the glyphs as well as the box**, which is
-			// what `gui::Scale` says it does. It was applied in `Constrain` to
-			// the rectangle and nowhere to the text, so a scale of two gave a
-			// label twice the size with its writing at the authored size - and
-			// only when `TextScaled` was off, because a scaled fit re-derives
-			// from the enlarged box and happens to come out right. That is why
-			// this hid: it was correct in the case people test with.
-			float size = static_cast<float>(label.Size) * (factor > 0.0f ? factor : 1.0f);
+			// `UIScale` grows the glyphs as well as the box. Floored, because a
+			// size that rounds up is a size that does not fit.
+			auto fitted = static_cast<int32_t>(
+				std::floor(static_cast<float>(label.Size) * (factor > 0.0f ? factor : 1.0f))
+			);
 
-			if (label.Scaled) {
-				const std::string visible = DrawnText(label, text);
-				const float advanceAtSize = ShapedAdvance(fonts, label, visible, std::max(size, 1.0f));
-				const float byWidth = box.X * size / std::max(advanceAtSize, 1.0f);
-				const float byHeight = box.Y / LINE_SPACING;
+			// The limits are authored in the pixels the text ends up at, so they
+			// are not scaled.
+			const auto limited = [&](int32_t size) {
+				if (limits != nullptr) size = std::max(std::min(size, limits->Max), limits->Min);
+				// Never zero: a label drawn at nothing is indistinguishable from one
+				// that failed to lay out.
+				return std::max(size, 1);
+			};
+			fitted = limited(fitted);
+			if (!label.Scaled || visible.empty()) return fitted;
 
-				size = std::min({byWidth, byHeight, size});
+			const auto fits = [&](int32_t size) {
+				bool whole = true;
+				const Vector2 extent = TextExtent(
+					fonts, label, shaping, visible, static_cast<float>(size), std::max(box.X, 1.0f), &whole
+				);
+				return whole && extent.X <= box.X + detail::TEXT_WIDTH_SLACK &&
+					   extent.Y <= box.Y + detail::TEXT_WIDTH_SLACK;
+			};
+
+			int32_t low = limited(1);
+			// One line is `LINE_SPACING` of its size, so the box bounds the search.
+			int32_t high = std::min(
+				fitted, std::max(static_cast<int32_t>(box.Y / LINE_SPACING + detail::TEXT_WIDTH_SLACK), low)
+			);
+			if (fits(high)) return high;
+			while (low + 1 < high) {
+				const int32_t middle = low + (high - low) / 2;
+				(fits(middle) ? low : high) = middle;
 			}
-
-			// Floored rather than rounded. A size that rounds up is a size that
-			// does not fit, which is the one outcome this is for.
-			int32_t fitted = static_cast<int32_t>(std::floor(size));
-
-			// **The limits are last and are not scaled**, because they are
-			// authored in the pixels the text ends up at: a maximum of 24 means
-			// "never larger than 24 on screen", and scaling it with the element
-			// would make it a limit on the authored size instead.
-			if (limits != nullptr) {
-				fitted = std::clamp(fitted, limits->Min, limits->Max);
-			}
-
-			// Never zero: a label drawn at nothing is indistinguishable from one
-			// that failed to lay out.
-			return std::max(fitted, 1);
+			return low;
 		}
 
 		size_t Place(
-			Store &store,
+			const Store &store,
 			Entity instance,
 			const Rect &area,
 			const Rect &clip,
@@ -792,7 +1002,8 @@ namespace engine::gui {
 			int depth,
 			Scan &scan,
 			std::vector<Entity> &arena,
-			const TextResolutionRequest &text
+			const Pass &walk,
+			float inherited
 		);
 
 		// How many cells a grid puts on one line.
@@ -847,8 +1058,8 @@ namespace engine::gui {
 				// **The cell decides both axes, so no child is measured at all**
 				// - the same reason `RunGrid` does not consult `Measure`. What is
 				// needed is the count, and how the count wraps.
-				const Vector2 cell = modifiers.Grid->CellSize.Resolve(basis);
-				const Vector2 gap = modifiers.Grid->CellPadding.Resolve(basis);
+				const Vector2 cell = CellOf(modifiers, basis, scan.Scale);
+				const Vector2 gap = Pixels(modifiers.Grid->CellPadding, basis, scan.Scale);
 				const bool horizontal = modifiers.Grid->Direction == FillDirection::Horizontal;
 
 				int32_t counted = 0;
@@ -890,9 +1101,9 @@ namespace engine::gui {
 			// children stay one line, which is also what resolves the
 			// circularity of "wrap against the width the wrapping decides".
 			const float gap =
-				stacked ? modifiers.List->Padding.Resolve(horizontal ? basis.X : basis.Y) : 0.0f;
+				stacked ? Pixels(modifiers.List->Padding, horizontal ? basis.X : basis.Y, scan.Scale) : 0.0f;
 			const float lineGap =
-				stacked ? modifiers.List->Padding.Resolve(horizontal ? basis.Y : basis.X) : 0.0f;
+				stacked ? Pixels(modifiers.List->Padding, horizontal ? basis.Y : basis.X, scan.Scale) : 0.0f;
 			const float wrapSpan = horizontal ? basis.X : basis.Y;
 			const bool wraps = stacked && modifiers.List->Wraps && wrapSpan > 0.0f;
 
@@ -920,7 +1131,7 @@ namespace engine::gui {
 				}
 
 				Scan found;
-				const Vector2 size = Measure(store, node, basis, depth, found, arena, *scan.Text);
+				const Vector2 size = Measure(store, node, basis, depth, found, arena, *scan.Walk, scan.Scale);
 
 				if (stacked) {
 					const float mainSize = horizontal ? size.X : size.Y;
@@ -951,7 +1162,7 @@ namespace engine::gui {
 				// deliberately ignored: a child at a negative position hangs out
 				// of its parent rather than pushing the parent's origin, which is
 				// what keeps this a growth rule and not a reflow.
-				const Vector2 anchored = PresentationPosition(*child, found.Mods).Resolve(basis);
+				const Vector2 anchored = Pixels(PresentationPosition(*child, found.Mods), basis, scan.Scale);
 				along = std::max(along, anchored.X + (1.0f - child->AnchorPoint.X) * size.X);
 				across = std::max(across, anchored.Y + (1.0f - child->AnchorPoint.Y) * size.Y);
 			}
@@ -992,6 +1203,7 @@ namespace engine::gui {
 		// @param scan Filled in with the whole of what the walk found - the
 		//        modifiers this uses, and the child run `Place` will - so that
 		//        placing the node afterwards costs no second walk.
+		// @param inherited The `Scan::Scale` of the node this one sits in.
 		Vector2 Measure(
 			const Store &store,
 			Entity instance,
@@ -999,17 +1211,31 @@ namespace engine::gui {
 			int depth,
 			Scan &scan,
 			std::vector<Entity> &arena,
-			const TextResolutionRequest &text
+			const Pass &walk,
+			float inherited
 		) {
-			if (IsPlayerGuiSource(store, instance)) return Vector2::Zero;
 			const Element *element = store.Get<Element>(instance);
 			if (element == nullptr) {
 				return Vector2::Zero;
 			}
 
 			scan = ScanChildren(store, instance, arena);
-			scan.Text = &text;
-			Vector2 size = PresentationSize(*element, scan.Mods).Resolve(Basis(element->Constraint, parent));
+			scan.Walk = &walk;
+			const TextResolutionRequest &text = walk.Text;
+			const float factor = scan.Mods.Factor != nullptr ? scan.Mods.Factor->Factor : 1.0f;
+			scan.Scale = inherited * factor;
+			Vector2 size =
+				Pixels(PresentationSize(*element, scan.Mods), Basis(element->Constraint, parent), inherited) *
+				factor;
+
+			// Width decides how tall wrapped content is, so a limit on an axis that
+			// does not grow counts before the other one is measured.
+			const SizeLimits *limits = scan.Mods.Limits ? &*scan.Mods.Limits : nullptr;
+			const bool automatic = element->Automatic != AutomaticSize::None && depth < MAXIMUM_DEPTH;
+			if (automatic && limits != nullptr) {
+				if (!Grows(element->Automatic, true)) size.X = Limited(size.X, limits->Min.X, limits->Max.X);
+				if (!Grows(element->Automatic, false)) size.Y = Limited(size.Y, limits->Min.Y, limits->Max.Y);
+			}
 
 			// **Automatic sizing and TextScaled use the same measurement path as
 			// the resolved text bounds.** A validated font package supplies
@@ -1025,29 +1251,7 @@ namespace engine::gui {
 			// in a box that holds it, which is the only reading under which the
 			// pair means anything.
 			//
-			const Label *label = store.Get<Label>(instance);
-
-			if (element->Automatic != AutomaticSize::None && label != nullptr) {
-				const bool growX = Grows(element->Automatic, true);
-				const bool growY = Grows(element->Automatic, false);
-
-				const Insets insets = InsetsOf(scan.Mods.Inset, size);
-
-				const std::string resolved = ResolveText(store, instance, *label, text);
-				const std::string visible = DrawnText(*label, resolved);
-				const float scale = text.LayoutScale > 0.0f ? text.LayoutScale : 1.0f;
-				const float advance =
-					ShapedAdvance(text.Fonts, *label, visible, static_cast<float>(label->Size) * scale);
-				const float lineHeight = static_cast<float>(TextLines(visible)) * LINE_SPACING *
-										 static_cast<float>(label->Size) * scale;
-
-				if (growX) {
-					size.X = std::max(advance + insets.Left + insets.Right, 0.0f);
-				}
-				if (growY) {
-					size.Y = std::max(lineHeight + insets.Top + insets.Bottom, 0.0f);
-				}
-			} else if (element->Automatic != AutomaticSize::None && depth < MAXIMUM_DEPTH) {
+			if (automatic) {
 				const bool growX = Grows(element->Automatic, true);
 				const bool growY = Grows(element->Automatic, false);
 
@@ -1061,7 +1265,7 @@ namespace engine::gui {
 				// fills the grown parent when it is placed.
 				const Vector2 own{growX ? 0.0f : size.X, growY ? 0.0f : size.Y};
 
-				const Insets insets = InsetsOf(scan.Mods.Inset, own);
+				const Insets insets = InsetsOf(scan.Mods.Inset, own, scan.Scale);
 				const Vector2 inner{
 					own.X - insets.Left - insets.Right,
 					own.Y - insets.Top - insets.Bottom,
@@ -1071,13 +1275,40 @@ namespace engine::gui {
 				// frame's canvas is larger than the frame by definition, and a
 				// frame that grew to its own canvas would have nothing left to
 				// scroll. Roblox splits the two properties for the same reason.
-				const Vector2 content = ContentExtent(store, scan, inner, depth + 1, arena);
+				Vector2 content = ContentExtent(store, scan, inner, depth + 1, arena);
 
+				// A button with an icon and a caption inside it holds its own
+				// text as well, so the larger of the two decides.
+				if (const Label *label = store.Get<Label>(instance)) {
+					bool rightToLeft = false;
+					const std::string resolved = ResolveText(store, instance, *label, text, &rightToLeft);
+					const std::string visible = DrawnText(*label, resolved);
+					if (!visible.empty() || scan.ChildCount == 0) {
+						const float scale = (text.LayoutScale > 0.0f ? text.LayoutScale : 1.0f) * scan.Scale;
+						// Text that grows sideways wraps where a size limit stops it.
+						const bool bounded = limits != nullptr && limits->Max.X < SizeLimits{}.Max.X;
+						const float wrapAt = !growX ? inner.X
+											 : bounded
+												 ? std::max(limits->Max.X - insets.Left - insets.Right, 1.0f)
+												 : 0.0f;
+						const Vector2 written = TextExtent(
+							text.Fonts,
+							*label,
+							detail::ShapingOf(store, instance, rightToLeft),
+							visible,
+							static_cast<float>(label->Size) * scale,
+							wrapAt
+						);
+						content = Vector2{std::max(content.X, written.X), std::max(content.Y, written.Y)};
+					}
+				}
+
+				// The authored size is the least it may be.
 				if (growX) {
-					size.X = std::max(content.X + insets.Left + insets.Right, 0.0f);
+					size.X = std::max({size.X, content.X + insets.Left + insets.Right, 0.0f});
 				}
 				if (growY) {
-					size.Y = std::max(content.Y + insets.Top + insets.Bottom, 0.0f);
+					size.Y = std::max({size.Y, content.Y + insets.Top + insets.Bottom, 0.0f});
 				}
 			}
 
@@ -1085,7 +1316,11 @@ namespace engine::gui {
 			// an automatic container is a bound on what it grows to - which is
 			// the only reading under which putting both on one element means
 			// anything.
-			return Constrain(size, scan.Mods, parent);
+			size = Constrain(size, scan.Mods.Aspect, limits);
+
+			// A canvas zooms its own content, which is laid out at its own size.
+			if (store.Get<NodeCanvas>(instance) != nullptr) scan.Scale = 1.0f;
+			return size;
 		}
 
 		// The item list one level of the walk uses, reused across frames.
@@ -1152,7 +1387,7 @@ namespace engine::gui {
 				if (named) {
 					item.Label = store.InstanceNameOf(child);
 				}
-				item.Size = Measure(store, child, area, depth, item.Found, arena, *scan.Text);
+				item.Size = Measure(store, child, area, depth, item.Found, arena, *scan.Walk, scan.Scale);
 				items.push_back(item);
 			}
 		}
@@ -1356,13 +1591,14 @@ namespace engine::gui {
 		// Places a container's children in a stack - one line, or several once
 		// `Wraps` or a flex alignment is involved.
 		size_t RunList(
-			Store &store,
+			const Store &store,
 			const ListLayout &layout,
 			std::vector<Item> &items,
 			const Rect &area,
 			const Rect &clip,
 			int depth,
-			float rotation
+			float rotation,
+			float scale
 		) {
 			Sort(items, layout.Order);
 
@@ -1373,8 +1609,8 @@ namespace engine::gui {
 
 			// One `Padding` serves both axes, resolved against each: the gap
 			// between items along a line, and between lines across them.
-			const float gap = layout.Padding.Resolve(mainSpan);
-			const float lineGap = layout.Padding.Resolve(crossSpan);
+			const float gap = Pixels(layout.Padding, mainSpan, scale);
+			const float lineGap = Pixels(layout.Padding, crossSpan, scale);
 
 			// The flex pair is named by axis and the layout runs by role, so
 			// which one is "along the fill" depends on the direction.
@@ -1496,23 +1732,24 @@ namespace engine::gui {
 
 		// Places a container's children on a grid.
 		size_t RunGrid(
-			Store &store,
+			const Store &store,
 			const GridLayout &layout,
+			const Modifiers &modifiers,
 			std::vector<Item> &items,
 			const Rect &area,
 			const Rect &clip,
 			int depth,
-			float rotation
+			float rotation,
+			float scale
 		) {
 			Sort(items, layout.Order);
 
 			const Vector2 span = area.Size();
-			const Vector2 cell = layout.CellSize.Resolve(span);
-			const Vector2 gap = layout.CellPadding.Resolve(span);
+			const Vector2 cell = CellOf(modifiers, span, scale);
+			const Vector2 gap = Pixels(layout.CellPadding, span, scale);
 
-			// **The cell's own size is what the child gets, not what it asked
-			// for.** That is the difference between a grid and a list: a grid
-			// decides both axes, which is why `Measure` is not consulted here.
+			// The cell replaces the size the child asked for. The child's own
+			// `UIScale` and constraints still apply to it, as in Roblox.
 			const bool horizontal = layout.Direction == FillDirection::Horizontal;
 			const float track = horizontal ? span.X : span.Y;
 			const float step = (horizontal ? cell.X : cell.Y) + (horizontal ? gap.X : gap.Y);
@@ -1575,10 +1812,14 @@ namespace engine::gui {
 										   ? Vector2{area.Min.X + alongOffset, area.Min.Y + acrossOffset}
 										   : Vector2{area.Min.X + acrossOffset, area.Min.Y + alongOffset};
 
+				const Modifiers &own = items[index].Found.Mods;
+				const float factor = own.Factor != nullptr ? own.Factor->Factor : 1.0f;
 				placed += Place(
 					store,
 					items[index].Node,
-					FromCorner(corner, cell),
+					FromCorner(
+						corner, Constrain(cell * factor, own.Aspect, own.Limits ? &*own.Limits : nullptr)
+					),
 					clip,
 					depth,
 					rotation,
@@ -1608,20 +1849,21 @@ namespace engine::gui {
 		// allocation per row per rebuild is a cost nobody will find - and a
 		// rebuild is not a frame.
 		size_t RunTable(
-			Store &store,
+			const Store &store,
 			const TableLayout &layout,
 			std::vector<Item> &rows,
 			const Rect &area,
 			const Rect &clip,
 			int depth,
 			float rotation,
+			float scale,
 			std::vector<Entity> &arena
 		) {
 			Sort(rows, layout.Order);
 
 			const bool stacked = layout.Direction == FillDirection::Vertical;
 			const Vector2 span = area.Size();
-			const Vector2 gap = layout.Padding.Resolve(span);
+			const Vector2 gap = Pixels(layout.Padding, span, scale);
 			const bool named = layout.Order == SortOrder::Name;
 
 			// Along a row and across the rows. For a horizontal table the two
@@ -1709,6 +1951,10 @@ namespace engine::gui {
 			float acrossAt = startAcross;
 
 			for (size_t line = 0; line < rows.size(); line++) {
+				if (rows[line].Found.Walk->Skips(rows[line].Node, depth)) {
+					acrossAt += lineExtent[line] + across(gap);
+					continue;
+				}
 				const Rect rowRect =
 					FromCorner(corner(startAlong, acrossAt), extent(usedAlong, lineExtent[line]));
 
@@ -1718,8 +1964,9 @@ namespace engine::gui {
 				value.AbsoluteRotation = rotation;
 				value.Clip = clip;
 				value.Depth = depth;
+				value.Scale = rows[line].Found.Scale;
 				value.Rendered = true;
-				store.Set(rows[line].Node, value);
+				rows[line].Found.Walk->Write(rows[line].Node, value);
 				placed++;
 
 				const Element *rowElement = store.Get<Element>(rows[line].Node);
@@ -1923,21 +2170,22 @@ namespace engine::gui {
 		// - which is why nothing here reads a time and why an overshooting
 		// curve needs no special case.
 		size_t RunPages(
-			Store &store,
+			const Store &store,
 			Entity owner,
 			const PageLayout &layout,
 			std::vector<Item> &items,
 			const Rect &area,
 			const Rect &clip,
 			int depth,
-			float rotation
+			float rotation,
+			float scale
 		) {
 			Sort(items, layout.Order);
 
 			const Vector2 span = area.Size();
 			const bool horizontal = layout.Direction == FillDirection::Horizontal;
 			const float step =
-				(horizontal ? span.X : span.Y) + layout.Padding.Resolve(horizontal ? span.X : span.Y);
+				(horizontal ? span.X : span.Y) + Pixels(layout.Padding, horizontal ? span.X : span.Y, scale);
 
 			// Which page is under the container. An unset or stale `CurrentPage`
 			// is the first one, which is what an author who set nothing means and
@@ -2013,6 +2261,124 @@ namespace engine::gui {
 			return placed;
 		}
 
+		// Places one element by its own position and anchor.
+		size_t Free(
+			const Store &store,
+			const Element &element,
+			Entity instance,
+			const Scan &found,
+			const Vector2 &size,
+			const Rect &area,
+			const Rect &clip,
+			int depth,
+			float rotation,
+			float scale
+		) {
+			const Vector2 anchored = Pixels(PresentationPosition(element, found.Mods), area.Size(), scale);
+			const Vector2 corner{
+				area.Min.X + anchored.X - element.AnchorPoint.X * size.X,
+				area.Min.Y + anchored.Y - element.AnchorPoint.Y * size.Y,
+			};
+			return Place(store, instance, FromCorner(corner, size), clip, depth, rotation, found);
+		}
+
+		// Places what is inside a container, by its layout modifier or freely.
+		// Serves an element and a collector alike.
+		//
+		// @param owner What the modifiers sit under.
+		// @param area  The container's rectangle inside its padding.
+		// @param depth The container's own depth; its children are one deeper.
+		size_t Arrange(
+			const Store &store,
+			Entity owner,
+			const Scan &scan,
+			const Rect &area,
+			const Rect &inner,
+			int depth,
+			float total,
+			std::vector<Entity> &arena
+		) {
+			const Modifiers &modifiers = scan.Mods;
+			size_t placed = 0;
+
+			// This level's scratch. Live only until the loops below finish with
+			// it: every recursive call uses the next level's, and by the time
+			// this one returns nothing is reading it.
+			std::vector<Item> &items = ScratchAt(depth);
+
+			ChildItems(store, scan, area.Size(), depth, SortsByName(modifiers), items, arena);
+
+			// **One layout wins and the order is the declaration order.** Two on
+			// one container is an authoring mistake with no sensible reading -
+			// there is no arrangement that is both a grid and a page strip - so
+			// the first found decides rather than the two fighting per frame.
+			// Which of the four won is invisible afterwards, and an author who
+			// added the second one sees the first one's arrangement with nothing
+			// mentioning the one that was ignored.
+			if (const int arrangements = (modifiers.List != nullptr) + (modifiers.Grid != nullptr) +
+										 (modifiers.Table != nullptr) + (modifiers.Page != nullptr);
+				arrangements > 1) {
+				ENGINE_WARN_EVERY(
+					5.0,
+					"entity {} carries {} layout modifiers; {} wins and the rest are ignored",
+					owner.Id,
+					arrangements,
+					modifiers.List != nullptr	 ? "list"
+					: modifiers.Grid != nullptr	 ? "grid"
+					: modifiers.Table != nullptr ? "table"
+												 : "page"
+				);
+			}
+
+			if (modifiers.List != nullptr) {
+				placed += RunList(store, *modifiers.List, items, area, inner, depth + 1, total, scan.Scale);
+			} else if (modifiers.Grid != nullptr) {
+				placed += RunGrid(
+					store, *modifiers.Grid, modifiers, items, area, inner, depth + 1, total, scan.Scale
+				);
+			} else if (modifiers.Table != nullptr) {
+				placed += RunTable(
+					store, *modifiers.Table, items, area, inner, depth + 1, total, scan.Scale, arena
+				);
+			} else if (modifiers.Page != nullptr) {
+				placed += RunPages(
+					store, modifiers.PageOn, *modifiers.Page, items, area, inner, depth + 1, total, scan.Scale
+				);
+			} else {
+				for (const Item &item : items) {
+					const Element *child = store.Get<Element>(item.Node);
+					placed += Free(
+						store,
+						*child,
+						item.Node,
+						item.Found,
+						item.Size,
+						area,
+						inner,
+						depth + 1,
+						total,
+						scan.Scale
+					);
+				}
+			}
+
+			// A hidden element takes no room in the arrangement and is not drawn, but
+			// a script may still ask where it would be.
+			if (const Entity wanted = scan.Walk->Wanted(depth + 1);
+				wanted != ecs::NULL_ENTITY && !scan.Walk->Read->Found) {
+				if (const Element *hidden = store.Get<Element>(wanted);
+					hidden != nullptr && !hidden->Visible) {
+					Scan found;
+					const Vector2 size =
+						Measure(store, wanted, area.Size(), depth, found, arena, *scan.Walk, scan.Scale);
+					placed +=
+						Free(store, *hidden, wanted, found, size, area, inner, depth + 1, total, scan.Scale);
+				}
+			}
+
+			return placed;
+		}
+
 		// Writes one node's `Resolved` and descends.
 		//
 		// `rect` is where this node goes and is already final - a list layout
@@ -2023,7 +2389,7 @@ namespace engine::gui {
 		//        child is what produced its size. Null at the roots, where
 		//        nothing has measured anything yet.
 		size_t Place(
-			Store &store,
+			const Store &store,
 			Entity instance,
 			const Rect &rect,
 			const Rect &clip,
@@ -2032,7 +2398,8 @@ namespace engine::gui {
 			const Scan &scan,
 			bool virtualTemplate
 		) {
-			if (IsPlayerGuiSource(store, instance)) return 0;
+			const Pass &walk = *scan.Walk;
+			if (walk.Skips(instance, depth)) return 0;
 			if (depth > MAXIMUM_DEPTH) {
 				// `Store::SetParent` refuses a cycle, so reaching this means
 				// something built a tree deeper than any interface is, or built
@@ -2057,7 +2424,7 @@ namespace engine::gui {
 			// saying it is not on screen. That is one pass over a packed column
 			// instead of a recursion per hidden node, and it cannot miss a
 			// branch the way a hook on every parenting path can.
-			if (!element->Visible && !virtualTemplate) {
+			if (!element->Visible && !virtualTemplate && walk.Read == nullptr) {
 				return 0;
 			}
 
@@ -2071,31 +2438,35 @@ namespace engine::gui {
 			value.AbsoluteRotation = total;
 			value.Clip = clip;
 			value.Depth = depth;
+			value.Scale = scan.Scale;
 			value.Rendered = true;
 
 			if (const Label *label = store.Get<Label>(instance)) {
-				const std::string text = ResolveText(store, instance, *label, *scan.Text);
+				bool rightToLeft = false;
+				const std::string text = ResolveText(store, instance, *label, walk.Text, &rightToLeft);
+				const detail::ResolvedShaping shaping = detail::ShapingOf(store, instance, rightToLeft);
+				const std::string visible = DrawnText(*label, text);
+				const Insets insets = InsetsOf(modifiers.Inset, rect.Size(), scan.Scale);
+				value.TextMin = Vector2{insets.Left, insets.Top};
+				value.TextMax = Vector2{rect.Width() - insets.Right, rect.Height() - insets.Bottom};
+				const Vector2 box = value.TextMax - value.TextMin;
 				value.TextSize = FittedTextSize(
 					*label,
-					text,
-					rect.Size(),
-					modifiers.TextLimits,
-					(modifiers.Factor != nullptr ? modifiers.Factor->Factor : 1.0f) * scan.Text->LayoutScale,
-					scan.Text->Fonts
+					shaping,
+					visible,
+					box,
+					modifiers.TextLimits ? &*modifiers.TextLimits : nullptr,
+					scan.Scale * walk.Text.LayoutScale,
+					walk.Text.Fonts
 				);
-
-				const auto drawn = static_cast<float>(value.TextSize);
-				const std::string visible = DrawnText(*label, text);
-				const auto lines = static_cast<float>(TextLines(visible));
-				const float advance = ShapedAdvance(scan.Text->Fonts, *label, visible, drawn);
-				value.TextBounds = Vector2{
-					advance,
-					lines * LINE_SPACING * drawn,
-				};
-				value.TextFits = value.TextBounds.X <= rect.Width() && value.TextBounds.Y <= rect.Height();
+				value.TextBounds = TextExtent(
+					walk.Text.Fonts, *label, shaping, visible, static_cast<float>(value.TextSize), box.X
+				);
+				value.TextFits = value.TextBounds.X <= box.X + detail::TEXT_WIDTH_SLACK &&
+								 value.TextBounds.Y <= box.Y + detail::TEXT_WIDTH_SLACK;
 			}
 
-			store.Set(instance, value);
+			walk.Write(instance, value);
 
 			// **The clip is intersected here and inherited downwards**, so a
 			// node clipped by three ancestors costs three intersections in
@@ -2104,12 +2475,15 @@ namespace engine::gui {
 			// where the canvas rectangle and anything clipping it are not where
 			// they look: its children are laid out unclipped, and the compile
 			// clips what it draws to the canvas on screen after the transform.
+			// A CanvasGroup is one picture the size of its rectangle, so it
+			// cuts whatever its transparency is and whatever it was told.
+			const bool cuts = element->ClipsDescendants || store.Get<Group>(instance) != nullptr;
 			const Vector2 middle = rect.Center();
 			const Rect inner =
 				store.Get<NodeCanvas>(instance) != nullptr
 					? Rect{middle - Vector2{UNCLIPPED_REACH, UNCLIPPED_REACH}, middle + Vector2{UNCLIPPED_REACH, UNCLIPPED_REACH}}
-				: element->ClipsDescendants ? clip.Intersection(rect)
-											: clip;
+				: cuts ? clip.Intersection(rect)
+					   : clip;
 
 			// **Marked before the children are measured and released after they
 			// are placed.** Measuring each child appends that child's own
@@ -2128,11 +2502,17 @@ namespace engine::gui {
 			Rect area;
 			ScrollState scrolled;
 			if (ContentArea(store, instance, rect, modifiers, scan, depth, arena, area, scrolled)) {
-				store.Set(instance, scrolled);
+				if (walk.Output != nullptr) {
+					walk.Output->Set(instance, scrolled);
+				} else if (walk.Answers(instance)) {
+					walk.Read->Scroll = scrolled;
+				}
 			}
+			if (walk.Answers(instance)) return 1;
 			size_t placed = 1;
 			if (modifiers.Collection != nullptr && modifiers.CollectionTemplate != ecs::NULL_ENTITY &&
 				modifiers.Collection->FixedExtent > 0.0f) {
+				// A collection's strides are pixels on screen, so its cells are too.
 				Scan templateScan;
 				const Vector2 templateSize = Measure(
 					store,
@@ -2141,7 +2521,8 @@ namespace engine::gui {
 					depth + 1,
 					templateScan,
 					arena,
-					*scan.Text
+					walk,
+					1.0f
 				);
 				const Vector2 pageOffset =
 					VirtualCellPosition(*modifiers.Collection, modifiers.Collection->Page.First);
@@ -2160,60 +2541,7 @@ namespace engine::gui {
 				);
 			}
 
-			// This level's scratch. Live only until the loops below finish with
-			// it: every recursive call uses the next level's, and by the time
-			// this one returns nothing is reading it.
-			std::vector<Item> &items = ScratchAt(depth);
-
-			ChildItems(store, scan, area.Size(), depth, SortsByName(modifiers), items, arena);
-
-			// **One layout wins and the order is the declaration order.** Two on
-			// one container is an authoring mistake with no sensible reading -
-			// there is no arrangement that is both a grid and a page strip - so
-			// the first found decides rather than the two fighting per frame.
-			// Which of the four won is invisible afterwards, and an author who
-			// added the second one sees the first one's arrangement with nothing
-			// mentioning the one that was ignored.
-			if (const int arrangements = (modifiers.List != nullptr) + (modifiers.Grid != nullptr) +
-										 (modifiers.Table != nullptr) + (modifiers.Page != nullptr);
-				arrangements > 1) {
-				ENGINE_WARN_EVERY(
-					5.0,
-					"entity {} carries {} layout modifiers; {} wins and the rest are ignored",
-					instance.Id,
-					arrangements,
-					modifiers.List != nullptr	 ? "list"
-					: modifiers.Grid != nullptr	 ? "grid"
-					: modifiers.Table != nullptr ? "table"
-												 : "page"
-				);
-			}
-
-			if (modifiers.List != nullptr) {
-				placed += RunList(store, *modifiers.List, items, area, inner, depth + 1, total);
-			} else if (modifiers.Grid != nullptr) {
-				placed += RunGrid(store, *modifiers.Grid, items, area, inner, depth + 1, total);
-			} else if (modifiers.Table != nullptr) {
-				placed += RunTable(store, *modifiers.Table, items, area, inner, depth + 1, total, arena);
-			} else if (modifiers.Page != nullptr) {
-				placed +=
-					RunPages(store, modifiers.PageOn, *modifiers.Page, items, area, inner, depth + 1, total);
-			} else {
-				for (const Item &item : items) {
-					const Element *child = store.Get<Element>(item.Node);
-					const Vector2 anchored =
-						PresentationPosition(*child, item.Found.Mods).Resolve(area.Size());
-					const Vector2 corner{
-						area.Min.X + anchored.X - child->AnchorPoint.X * item.Size.X,
-						area.Min.Y + anchored.Y - child->AnchorPoint.Y * item.Size.Y,
-					};
-					placed += Place(
-						store, item.Node, FromCorner(corner, item.Size), inner, depth + 1, total, item.Found
-					);
-				}
-			}
-
-			return placed;
+			return placed + Arrange(store, instance, scan, area, inner, depth, total, arena);
 		}
 
 		bool ValidDisplay(const Screen &screen) {
@@ -2329,11 +2657,13 @@ namespace engine::gui {
 			const Store &store,
 			Entity collector,
 			const Screen &screen,
-			Rect &out,
+			Canvas &canvas,
 			Rect &clip,
 			CanvasTransform &transform
 		) {
 			const LayoutIds &ids = LayoutClasses();
+			Rect &out = canvas.Area;
+			canvas = {};
 
 			const auto unclipped = [](const Rect &canvas) {
 				const Vector2 centre{
@@ -2350,36 +2680,32 @@ namespace engine::gui {
 				if (!ValidDisplay(screen)) {
 					return false;
 				}
-				const Screen logical = CollectorProfile(screen);
 				const Layer *layer = store.Get<Layer>(collector);
-				if (layer != nullptr && layer->IgnoreGuiInset) {
-					out = Rect{Vector2::Zero, Vector2{logical.Width, logical.Height}};
-				} else {
-					// A cutout and a keyboard can reserve the same edge. They do not
-					// stack: both describe the first usable pixel, so the larger one
-					// wins. The legacy top inset is one more top reservation while
-					// hosts move to `DisplayProfile::SafeArea`.
-					const float left = std::max(logical.SafeArea.Left, logical.Occluded.Left);
-					const float top =
-						std::max({logical.TopInset, logical.SafeArea.Top, logical.Occluded.Top});
-					const float right = std::max(logical.SafeArea.Right, logical.Occluded.Right);
-					const float bottom = std::max(logical.SafeArea.Bottom, logical.Occluded.Bottom);
-					out = Rect{
-						Vector2{std::clamp(left, 0.0f, logical.Width), std::clamp(top, 0.0f, logical.Height)},
-						Vector2{
-							std::clamp(logical.Width - std::max(right, 0.0f), 0.0f, logical.Width),
-							std::clamp(logical.Height - std::max(bottom, 0.0f), 0.0f, logical.Height),
-						},
-					};
-					out.Max.X = std::max(out.Min.X, out.Max.X);
-					out.Max.Y = std::max(out.Min.Y, out.Max.Y);
-				}
+				const Layer authored = layer != nullptr ? *layer : Layer{};
+				out = InsetArea(screen, authored.SafeInsets);
 
-				// **A screen gui always clips and has no property saying so**,
-				// which is Roblox's shape: the canvas *is* the display, so there
-				// is nowhere past it for anything to be drawn.
-				clip = out;
-				return ApplyCollectorScale(layer, true, screen, out, clip, transform);
+				// **A screen gui always clips**, to the screen or to the part of it
+				// no cutout covers, and not to its own canvas: an element placed past
+				// the canvas's edge shows under a top bar, as on Roblox.
+				const Rect whole = InsetArea(screen, ScreenInsets::None);
+				const Rect safe = InsetArea(screen, ScreenInsets::DeviceSafeInsets);
+				const bool cut = authored.ClipToDeviceSafeArea && authored.SafeInsets != ScreenInsets::None;
+				clip = cut ? safe : whole;
+				if (!ApplyCollectorScale(layer, true, screen, out, clip, transform)) return false;
+
+				const auto inCanvas = [&](const Rect &rect) {
+					const auto point = [&](Vector2 at) {
+						return Vector2{
+							(at.X * screen.InterfaceScale - transform.Origin.X) / transform.Scale.X,
+							(at.Y * screen.InterfaceScale - transform.Origin.Y) / transform.Scale.Y,
+						};
+					};
+					return Rect{point(rect.Min), point(rect.Max)};
+				};
+				canvas.Screen = inCanvas(whole);
+				if (authored.Compatibility == SafeAreaCompatibility::FullscreenExtension && !(safe == whole))
+					canvas.Covered = inCanvas(safe);
+				return true;
 			}
 
 			// **What a host resolved wins, and its absence is not a failure.**
@@ -2419,60 +2745,43 @@ namespace engine::gui {
 			return false;
 		}
 
+		// Places a collector's tree inside its canvas. Layout, padding and scale
+		// modifiers directly under the collector work as they do under a frame.
 		size_t PlaceCollector(
-			Store &store,
+			const Store &store,
 			Entity collector,
-			const Rect &canvas,
+			const Canvas &placement,
 			const Rect &clip,
 			const CanvasTransform &transform,
-			const TextResolutionRequest &text
+			const Pass &walk
 		) {
-			// Snapshot into the existing scratch arena before component writes can
-			// move archetypes. A mark keeps this collector's roots alive while
-			// descendant runs grow, then releases all handles on return or throw.
+			const Rect &canvas = placement.Area;
+			// The collector's own child run stays on the arena while its tree is
+			// placed, and every handle is released on return or throw.
 			std::vector<Entity> &arena = ChildArena();
-			const ArenaScope rootsScope(arena);
-			const size_t firstRoot = arena.size();
-			{
-				ENGINE_HEAP_SCOPE("gui collector root snapshot");
-				store.EachChild(collector, [&](Entity child) { arena.push_back(child); });
+			const ArenaScope scope(arena);
+			Scan scan = ScanChildren(store, collector, arena);
+			scan.Walk = &walk;
+			scan.Scale = scan.Mods.Factor != nullptr ? scan.Mods.Factor->Factor : 1.0f;
+			const Insets insets = InsetsOf(scan.Mods.Inset, canvas.Size(), scan.Scale);
+
+			if (walk.Output != nullptr) {
+				walk.Output->Set(collector, placement);
+				walk.Output->Set(collector, transform);
+
+				Resolved value;
+				value.AbsolutePosition = canvas.Min;
+				value.AbsoluteSize = canvas.Size();
+				value.Clip = clip;
+				value.Rendered = true;
+				walk.Output->Set(collector, value);
 			}
-			const size_t rootCount = arena.size() - firstRoot;
 
-			store.Set(collector, Canvas{canvas});
-			store.Set(collector, transform);
-
-			Resolved collectorResolved;
-			collectorResolved.AbsolutePosition = canvas.Min;
-			collectorResolved.AbsoluteSize = canvas.Size();
-			collectorResolved.Clip = clip;
-			collectorResolved.Rendered = true;
-			store.Set(collector, collectorResolved);
-
-			size_t placed = 0;
-			for (size_t index = 0; index < rootCount; ++index) {
-				// Read by index and copy the handle: measuring descendants can
-				// reallocate the arena, so an iterator or span would not survive.
-				const Entity root = arena[firstRoot + index];
-				const Element *element = store.Get<Element>(root);
-				if (element == nullptr) {
-					continue;
-				}
-
-				// Release this root's descendant runs without discarding the
-				// collector snapshot still needed by later roots.
-				const ArenaScope scope(arena);
-
-				Scan scan;
-				const Vector2 size = Measure(store, root, canvas.Size(), 1, scan, arena, text);
-				const Vector2 anchored = PresentationPosition(*element, scan.Mods).Resolve(canvas.Size());
-				const Vector2 corner{
-					canvas.Min.X + anchored.X - element->AnchorPoint.X * size.X,
-					canvas.Min.Y + anchored.Y - element->AnchorPoint.Y * size.Y,
-				};
-				placed += Place(store, root, FromCorner(corner, size), clip, 1, 0.0f, scan);
-			}
-			return placed;
+			const Rect area{
+				canvas.Min + Vector2{insets.Left, insets.Top},
+				canvas.Max - Vector2{insets.Right, insets.Bottom}
+			};
+			return Arrange(store, collector, scan, area, clip, 0, 0.0f, arena);
 		}
 
 		void ReportPlaced(size_t placed) {
@@ -2480,6 +2789,9 @@ namespace engine::gui {
 				return;
 			}
 			core::Metrics::Count("gui.layout.placed", static_cast<double>(placed));
+			core::FrameGraph::Count(
+				"gui elements placed", core::ProfileCategory::Interface, static_cast<double>(placed)
+			);
 			ENGINE_TRACE("laid out {} element(s)", placed);
 		}
 	}
@@ -2564,6 +2876,170 @@ namespace engine::gui {
 		}
 	}
 
+	namespace {
+		template <class... T> uint64_t SumVersions(const Store &store) {
+			return (store.ComponentMutationVersion(ecs::Components::Of<T>()) + ...);
+		}
+
+		// A number that moves when anything a layout reads is written. Every term
+		// only grows, so the sum repeats only while nothing changed.
+		uint64_t LayoutVersions(const Store &store) {
+			return SumVersions<
+				ecs::Hierarchy,
+				Element,
+				Label,
+				LabelPresentation,
+				LabelShaping,
+				LabelLocalizationArguments,
+				LocalizationScope,
+				LocalizationCache,
+				Scrolling,
+				ScrollMotion,
+				VirtualCollection,
+				Layer,
+				Surface,
+				Billboard,
+				SpatialCanvas,
+				Padding,
+				ListLayout,
+				GridLayout,
+				TableLayout,
+				PageLayout,
+				PageMotion,
+				PresentationState,
+				AspectRatio,
+				SizeLimits,
+				TextSizeLimits,
+				Scale,
+				ElementModifiers,
+				FlexItem>(store);
+		}
+
+		void Remember(Store &store, Entity panel, const Screen &screen, const TextResolutionRequest &text) {
+			if (store.Resource<LayoutMemory>() == nullptr) store.SetResource(LayoutMemory{});
+			LayoutMemory &memory = *store.ResourceMutable<LayoutMemory>();
+			if (panel == ecs::NULL_ENTITY) {
+				memory.Display = screen;
+			} else {
+				std::erase_if(memory.Panels, [&](const auto &entry) {
+					return entry.first == panel || !store.Alive(entry.first);
+				});
+				memory.Panels.emplace_back(panel, screen);
+			}
+			memory.Fonts = text.Fonts != nullptr ? *text.Fonts : FontPackage{};
+			memory.Locale = text.Locale;
+			memory.StudioMissingLocalizationMarker = text.StudioMissingLocalizationMarker;
+			// A panel is one collector, so it says nothing about the rest.
+			if (panel == ecs::NULL_ENTITY) {
+				memory.Versions = LayoutVersions(store);
+				memory.Passes++;
+			}
+		}
+
+		// Resolves one element without writing. Returns whether it has a place.
+		bool ResolveOne(const Store &store, const LayoutMemory &memory, Entity instance, Reading &reading) {
+			const LayoutIds &ids = LayoutClasses();
+			std::vector<Entity> path;
+			Entity collector = instance;
+			while (collector != ecs::NULL_ENTITY && !store.IsA(collector, ids.Collector)) {
+				if (store.Get<Element>(collector) == nullptr || path.size() > MAXIMUM_DEPTH) return false;
+				path.push_back(collector);
+				collector = store.ParentOf(collector);
+			}
+			if (collector == ecs::NULL_ENTITY || IsPlayerGuiSource(store, collector)) return false;
+			std::reverse(path.begin(), path.end());
+
+			const auto panel =
+				std::find_if(memory.Panels.begin(), memory.Panels.end(), [&](const auto &entry) {
+					return entry.first == collector;
+				});
+			const Screen &screen = panel != memory.Panels.end() ? panel->second : memory.Display;
+			if (!ValidDisplay(screen)) return false;
+			Canvas canvas;
+			Rect clip;
+			CanvasTransform transform;
+			if (panel != memory.Panels.end()) {
+				const Screen logical = CollectorProfile(screen);
+				canvas.Area = Rect{Vector2::Zero, Vector2{logical.Width, logical.Height}};
+				clip = canvas.Area;
+				if (!ApplyCollectorScale(
+						store.Get<Layer>(collector), true, screen, canvas.Area, clip, transform
+					))
+					return false;
+			} else {
+				const bool spatial =
+					store.IsA(collector, ids.SurfaceGui) || store.IsA(collector, ids.BillboardGui);
+				if (!Contained(store, collector, spatial) ||
+					!CanvasFor(store, collector, screen, canvas, clip, transform))
+					return false;
+			}
+			if (path.empty()) {
+				reading.Answer.AbsolutePosition = canvas.Area.Min;
+				reading.Answer.AbsoluteSize = canvas.Area.Size();
+				return true;
+			}
+
+			const LocalizationCache *words = store.Resource<LocalizationCache>();
+			const TextResolutionRequest text{
+				words != nullptr ? words->Catalogue.get() : nullptr,
+				memory.Locale,
+				memory.StudioMissingLocalizationMarker,
+				screen.TextScale,
+				memory.Fonts.Faces().empty() ? nullptr : &memory.Fonts
+			};
+			reading.Path = path;
+			PlaceCollector(store, collector, canvas, clip, transform, Pass{.Text = text, .Read = &reading});
+			return reading.Found;
+		}
+	}
+
+	Resolved ReadResolved(const Store &store, Entity instance, ScrollState *scroll) {
+		const Resolved *row = store.Get<Resolved>(instance);
+		const ScrollState *window = store.Get<ScrollState>(instance);
+		const auto stored = [&] {
+			if (scroll != nullptr) *scroll = window != nullptr ? *window : ScrollState{};
+			return row != nullptr ? *row : Resolved{};
+		};
+		const LayoutMemory *memory = store.Resource<LayoutMemory>();
+		if (memory == nullptr) return stored();
+		const uint64_t versions = LayoutVersions(store);
+		if (row != nullptr && row->Rendered && versions == memory->Versions) return stored();
+
+		// Answers worked out since the last change, so a script that asks about
+		// every element of a hidden panel, or a watcher that asks each tick, pays
+		// for each one once.
+		struct Remembered {
+			const Store *World = nullptr;
+			uint64_t Versions = 0;
+			Screen Display;
+			std::unordered_map<uint64_t, std::pair<Resolved, ScrollState>> Answers;
+		};
+		static thread_local Remembered known;
+		const Vector2 size{memory->Display.Width, memory->Display.Height};
+		if (known.World != &store || known.Versions != versions || known.Display.Width != size.X ||
+			known.Display.Height != size.Y) {
+			known = Remembered{&store, versions, memory->Display, {}};
+		}
+		auto found = known.Answers.find(instance.Id);
+		if (found == known.Answers.end()) {
+			Reading reading;
+			if (!ResolveOne(store, *memory, instance, reading)) return stored();
+			reading.Answer.Rendered = row != nullptr && row->Rendered;
+			found = known.Answers.emplace(instance.Id, std::pair{reading.Answer, reading.Scroll}).first;
+		}
+		if (scroll != nullptr) *scroll = found->second.second;
+		return found->second.first;
+	}
+
+	namespace detail {
+		void ConfirmLayout(Store &store) {
+			const LayoutMemory *memory = store.Resource<LayoutMemory>();
+			if (memory == nullptr) return;
+			const uint64_t versions = LayoutVersions(store);
+			if (memory->Versions != versions) store.ResourceMutable<LayoutMemory>()->Versions = versions;
+		}
+	}
+
 	bool IsPluginOverlay(const Store &store, Entity collector) {
 		const LayoutIds &ids = LayoutClasses();
 		if (!store.Alive(collector) || !store.IsA(collector, ids.ScreenGui)) return false;
@@ -2579,6 +3055,200 @@ namespace engine::gui {
 		return false;
 	}
 
+	Rect InsetArea(const Screen &screen, ScreenInsets insets) {
+		if (!ValidDisplay(screen)) return {};
+		const Screen logical = CollectorProfile(screen);
+		if (insets == ScreenInsets::None) return Rect{Vector2::Zero, Vector2{logical.Width, logical.Height}};
+
+		float left = logical.SafeArea.Left;
+		float top = logical.SafeArea.Top;
+		float right = logical.SafeArea.Right;
+		float bottom = logical.SafeArea.Bottom;
+		const float bar = logical.TopInset > 0.0f ? logical.TopInset : top + TOPBAR_HEIGHT;
+		if (insets != ScreenInsets::DeviceSafeInsets) {
+			left = std::max(left, logical.Occluded.Left);
+			right = std::max(right, logical.Occluded.Right);
+		}
+		if (insets == ScreenInsets::CoreUISafeInsets) {
+			// A cutout, a bar and a keyboard can reserve the same edge. They do not
+			// stack: each describes the first usable pixel, so the largest wins.
+			top = std::max({logical.TopInset, top, logical.Occluded.Top});
+			bottom = std::max(bottom, logical.Occluded.Bottom);
+		}
+
+		Rect area{
+			Vector2{std::clamp(left, 0.0f, logical.Width), std::clamp(top, 0.0f, logical.Height)},
+			Vector2{
+				std::clamp(logical.Width - right, 0.0f, logical.Width),
+				insets == ScreenInsets::TopbarSafeInsets
+					? std::clamp(bar, 0.0f, logical.Height)
+					: std::clamp(logical.Height - bottom, 0.0f, logical.Height),
+			},
+		};
+		area.Max.X = std::max(area.Min.X, area.Max.X);
+		area.Max.Y = std::max(area.Min.Y, area.Max.Y);
+		return area;
+	}
+
+	namespace {
+		// Tells scripts what screen the interface is on, through the `GuiService`.
+		void PublishScreen(Store &store, const Screen &screen) {
+			const Entity service = GuiServiceOf(store);
+			if (service == ecs::NULL_ENTITY) return;
+			ScreenAreas areas;
+			for (size_t index = 0; index < std::size(areas.Areas); index++)
+				areas.Areas[index] = InsetArea(screen, static_cast<ScreenInsets>(index));
+			const auto *told = store.Get<ScreenAreas>(service);
+			if (told == nullptr || !std::equal(std::begin(areas.Areas), std::end(areas.Areas), told->Areas))
+				store.Set(service, areas);
+		}
+	}
+
+	namespace {
+		// Every collector, or the ones in `changed` when it is given.
+		size_t LayoutWorld(
+			Store &store,
+			const Screen &screen,
+			double seconds,
+			const TextResolutionRequest &text,
+			bool pluginOverlays,
+			const std::span<const Entity> *changed
+		) {
+			ENGINE_PROFILE_CAT("gui layout", engine::core::ProfileCategory::Interface);
+
+			// Forces the class table up before the first `IsA` below, which is
+			// what makes a store that has never seen this module still lay out.
+			LayoutClasses();
+			PublishScreen(store, screen);
+			// Node canvases place their `Rows` ports and widgets before anything
+			// resolves. A compile has already done so; a host laying out alone has not.
+			detail::ArrangeNodeCanvases(store);
+			TextResolutionRequest scaledText = text;
+			if (ValidDisplay(screen)) {
+				scaledText.LayoutScale *= screen.TextScale;
+			}
+
+			// **The only two places in this module that read the clock, and both
+			// are here rather than in the walk.** Each turns elapsed seconds into a
+			// number - a page's `Alpha`, a canvas's spring - so everything below
+			// places rectangles exactly as it did before any of this existed.
+			ReconcileVirtualCollectionAnchors(store, ecs::NULL_ENTITY);
+			AdvancePages(store, seconds);
+			AdvanceScrolling(store, seconds);
+			AdvancePresentationAnimations(store, seconds);
+
+			// **Cleared first, then set by the walk.** Anything the walk does not
+			// reach is an orphan - an element a script created and has not
+			// parented, one under a `Part`, one beneath a disabled collector or an
+			// invisible ancestor - and Roblox draws none of those.
+			//
+			// A sweep rather than a hook on every parenting path, which is
+			// `scene::Visibility`'s argument in as many words: ancestry is not
+			// local, and the path that gets missed is the one where an element
+			// draws after being detached. One pass over a packed column, against a
+			// recursion per hidden subtree.
+			//
+			// **Only the flag is cleared.** The rectangles stay, so an element
+			// scrolled out of view is distinguishable from one never laid out -
+			// `Resolved`'s own comment gives the reason.
+			//
+			// Plugin overlays left out of this pass keep their flags too: another
+			// view of this world lays them out and draws them.
+			std::vector<Entity> keptOverlays;
+			if (!pluginOverlays) {
+				store.Each<const Layer>([&](Entity entity, const Layer &) {
+					if (IsPluginOverlay(store, entity)) keptOverlays.push_back(entity);
+				});
+			}
+			const auto kept = [&](Entity entity) {
+				return std::any_of(keptOverlays.begin(), keptOverlays.end(), [&](Entity overlay) {
+					return entity == overlay || store.IsDescendantOf(entity, overlay);
+				});
+			};
+			const auto hide = [&](Entity entity, Resolved &resolved) {
+				if (!IsPlayerGuiSource(store, entity) && (keptOverlays.empty() || !kept(entity)))
+					resolved.Rendered = false;
+			};
+			if (changed == nullptr) {
+				store.Each<Resolved>(hide);
+			} else {
+				const auto hideRow = [&](Entity entity) {
+					if (Resolved *resolved = store.GetMutable<Resolved>(entity)) hide(entity, *resolved);
+				};
+				for (const Entity collector : *changed) {
+					hideRow(collector);
+					store.EachDescendant(collector, hideRow);
+				}
+			}
+
+			// **Collected before anything is written.** `Place` writes `Resolved`,
+			// which can move a row between archetypes the first time a node gets
+			// one - and moving a row out from under the query walking it is exactly
+			// what `Store::Each`'s deferral exists to prevent. A vector of handles
+			// costs one allocation per frame against a class of bug that only
+			// appears once a UI is big enough to span two archetypes.
+			std::vector<Entity> collectors;
+			{
+				ENGINE_HEAP_SCOPE("gui collector handle snapshot");
+				store.Each<const Layer>([&](Entity entity, const Layer &) {
+					if (changed != nullptr && std::ranges::find(*changed, entity) == changed->end()) return;
+					if (!IsPlayerGuiSource(store, entity)) collectors.push_back(entity);
+				});
+				// Draw order, and stable so two collectors sharing a `DisplayOrder`
+				// keep the order the store held them in rather than swapping between
+				// frames as archetypes reshuffle.
+				std::stable_sort(collectors.begin(), collectors.end(), [&](Entity left, Entity right) {
+					const Layer *a = store.Get<Layer>(left);
+					const Layer *b = store.Get<Layer>(right);
+					return (a != nullptr ? a->DisplayOrder : 0) < (b != nullptr ? b->DisplayOrder : 0);
+				});
+			}
+
+			size_t placed = 0;
+
+			const LayoutIds &ids = LayoutClasses();
+			const Pass walk{.Text = scaledText, .Output = &store};
+
+			for (const Entity collector : collectors) {
+				const Layer *layer = store.Get<Layer>(collector);
+				Canvas canvas;
+				Rect clip;
+				CanvasTransform transform;
+
+				// **Where it sits decides whether it draws at all**, before
+				// anything asks how big it is. A `SurfaceGui` or a `BillboardGui`
+				// hangs off something in the world, so `Workspace` is a legal home
+				// for it; a `ScreenGui` is the viewer's own overlay and is not in
+				// the world at all, so it is not.
+				const bool spatial =
+					store.IsA(collector, ids.SurfaceGui) || store.IsA(collector, ids.BillboardGui);
+
+				const bool drawn = layer != nullptr && layer->Enabled &&
+								   Contained(store, collector, spatial) &&
+								   (pluginOverlays || !IsPluginOverlay(store, collector)) &&
+								   CanvasFor(store, collector, screen, canvas, clip, transform);
+
+				if (!drawn) {
+					continue;
+				}
+
+				placed += PlaceCollector(store, collector, canvas, clip, transform, walk);
+			}
+
+			// Per layout pass rather than per frame: `Compiled::Rebuild` only calls
+			// this when the signature moved, so the rate reads as work done rather
+			// than as a number multiplied by the frame rate.
+			//
+			// **Nothing at all when nothing was placed**, because a client with no
+			// interface lays out zero elements on every frame and neither the
+			// counter's lock nor the line is worth paying for that.
+			RefreshVirtualCollectionAnchors(store, ecs::NULL_ENTITY);
+			Remember(store, ecs::NULL_ENTITY, screen, text);
+			ReportPlaced(placed);
+			return placed;
+		}
+	}
+
 	size_t Layout(
 		Store &store,
 		const Screen &screen,
@@ -2586,122 +3256,20 @@ namespace engine::gui {
 		const TextResolutionRequest &text,
 		bool pluginOverlays
 	) {
-		ENGINE_PROFILE_CAT("gui layout", engine::core::ProfileCategory::ECS);
+		return LayoutWorld(store, screen, seconds, text, pluginOverlays, nullptr);
+	}
 
-		// Forces the class table up before the first `IsA` below, which is
-		// what makes a store that has never seen this module still lay out.
-		LayoutClasses();
-		// Node canvases place their `Rows` ports and widgets before anything
-		// resolves. A compile has already done so; a host laying out alone has not.
-		detail::ArrangeNodeCanvases(store);
-		TextResolutionRequest scaledText = text;
-		if (ValidDisplay(screen)) {
-			scaledText.LayoutScale *= screen.TextScale;
+	namespace detail {
+		size_t LayoutChanged(
+			Store &store,
+			const Screen &screen,
+			double seconds,
+			const TextResolutionRequest &text,
+			bool pluginOverlays,
+			std::span<const Entity> changed
+		) {
+			return LayoutWorld(store, screen, seconds, text, pluginOverlays, &changed);
 		}
-
-		// **The only two places in this module that read the clock, and both
-		// are here rather than in the walk.** Each turns elapsed seconds into a
-		// number - a page's `Alpha`, a canvas's spring - so everything below
-		// places rectangles exactly as it did before any of this existed.
-		ReconcileVirtualCollectionAnchors(store, ecs::NULL_ENTITY);
-		AdvancePages(store, seconds);
-		AdvanceScrolling(store, seconds);
-		AdvancePresentationAnimations(store, seconds);
-
-		// **Cleared first, then set by the walk.** Anything the walk does not
-		// reach is an orphan - an element a script created and has not
-		// parented, one under a `Part`, one beneath a disabled collector or an
-		// invisible ancestor - and Roblox draws none of those.
-		//
-		// A sweep rather than a hook on every parenting path, which is
-		// `scene::Visibility`'s argument in as many words: ancestry is not
-		// local, and the path that gets missed is the one where an element
-		// draws after being detached. One pass over a packed column, against a
-		// recursion per hidden subtree.
-		//
-		// **Only the flag is cleared.** The rectangles stay, so an element
-		// scrolled out of view is distinguishable from one never laid out -
-		// `Resolved`'s own comment gives the reason.
-		//
-		// Plugin overlays left out of this pass keep their flags too: another
-		// view of this world lays them out and draws them.
-		std::vector<Entity> keptOverlays;
-		if (!pluginOverlays) {
-			store.Each<const Layer>([&](Entity entity, const Layer &) {
-				if (IsPluginOverlay(store, entity)) keptOverlays.push_back(entity);
-			});
-		}
-		const auto kept = [&](Entity entity) {
-			return std::any_of(keptOverlays.begin(), keptOverlays.end(), [&](Entity overlay) {
-				return entity == overlay || store.IsDescendantOf(entity, overlay);
-			});
-		};
-		store.Each<Resolved>([&](Entity entity, Resolved &resolved) {
-			if (!IsPlayerGuiSource(store, entity) && (keptOverlays.empty() || !kept(entity)))
-				resolved.Rendered = false;
-		});
-
-		// **Collected before anything is written.** `Place` writes `Resolved`,
-		// which can move a row between archetypes the first time a node gets
-		// one - and moving a row out from under the query walking it is exactly
-		// what `Store::Each`'s deferral exists to prevent. A vector of handles
-		// costs one allocation per frame against a class of bug that only
-		// appears once a UI is big enough to span two archetypes.
-		std::vector<Entity> collectors;
-		{
-			ENGINE_HEAP_SCOPE("gui collector handle snapshot");
-			store.Each<const Layer>([&](Entity entity, const Layer &) {
-				if (!IsPlayerGuiSource(store, entity)) collectors.push_back(entity);
-			});
-			// Draw order, and stable so two collectors sharing a `DisplayOrder`
-			// keep the order the store held them in rather than swapping between
-			// frames as archetypes reshuffle.
-			std::stable_sort(collectors.begin(), collectors.end(), [&](Entity left, Entity right) {
-				const Layer *a = store.Get<Layer>(left);
-				const Layer *b = store.Get<Layer>(right);
-				return (a != nullptr ? a->DisplayOrder : 0) < (b != nullptr ? b->DisplayOrder : 0);
-			});
-		}
-
-		size_t placed = 0;
-
-		const LayoutIds &ids = LayoutClasses();
-
-		for (const Entity collector : collectors) {
-			const Layer *layer = store.Get<Layer>(collector);
-			Rect canvas;
-			Rect clip;
-			CanvasTransform transform;
-
-			// **Where it sits decides whether it draws at all**, before
-			// anything asks how big it is. A `SurfaceGui` or a `BillboardGui`
-			// hangs off something in the world, so `Workspace` is a legal home
-			// for it; a `ScreenGui` is the viewer's own overlay and is not in
-			// the world at all, so it is not.
-			const bool spatial =
-				store.IsA(collector, ids.SurfaceGui) || store.IsA(collector, ids.BillboardGui);
-
-			const bool drawn = layer != nullptr && layer->Enabled && Contained(store, collector, spatial) &&
-							   (pluginOverlays || !IsPluginOverlay(store, collector)) &&
-							   CanvasFor(store, collector, screen, canvas, clip, transform);
-
-			if (!drawn) {
-				continue;
-			}
-
-			placed += PlaceCollector(store, collector, canvas, clip, transform, scaledText);
-		}
-
-		// Per layout pass rather than per frame: `Compiled::Rebuild` only calls
-		// this when the signature moved, so the rate reads as work done rather
-		// than as a number multiplied by the frame rate.
-		//
-		// **Nothing at all when nothing was placed**, because a client with no
-		// interface lays out zero elements on every frame and neither the
-		// counter's lock nor the line is worth paying for that.
-		RefreshVirtualCollectionAnchors(store, ecs::NULL_ENTITY);
-		ReportPlaced(placed);
-		return placed;
 	}
 
 	size_t LayoutCollector(
@@ -2711,7 +3279,7 @@ namespace engine::gui {
 		double seconds,
 		const TextResolutionRequest &text
 	) {
-		ENGINE_PROFILE_CAT("gui collector layout", engine::core::ProfileCategory::ECS);
+		ENGINE_PROFILE_CAT("gui collector layout", engine::core::ProfileCategory::Interface);
 
 		const LayoutIds &ids = LayoutClasses();
 		if (!store.Alive(collector) || IsPlayerGuiSource(store, collector) ||
@@ -2743,12 +3311,15 @@ namespace engine::gui {
 		const Screen logical = CollectorProfile(screen);
 		TextResolutionRequest scaledText = text;
 		scaledText.LayoutScale *= screen.TextScale;
-		Rect canvas{Vector2::Zero, Vector2{logical.Width, logical.Height}};
-		Rect clip = canvas;
+		Canvas canvas;
+		canvas.Area = Rect{Vector2::Zero, Vector2{logical.Width, logical.Height}};
+		Rect clip = canvas.Area;
 		CanvasTransform transform;
-		if (!ApplyCollectorScale(layer, true, screen, canvas, clip, transform)) return 0;
-		const size_t placed = PlaceCollector(store, collector, canvas, clip, transform, scaledText);
+		if (!ApplyCollectorScale(layer, true, screen, canvas.Area, clip, transform)) return 0;
+		const Pass walk{.Text = scaledText, .Output = &store};
+		const size_t placed = PlaceCollector(store, collector, canvas, clip, transform, walk);
 		RefreshVirtualCollectionAnchors(store, collector);
+		Remember(store, collector, screen, text);
 		ReportPlaced(placed);
 		return placed;
 	}

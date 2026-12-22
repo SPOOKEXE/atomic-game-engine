@@ -333,7 +333,7 @@ namespace engine::scene {
 	}
 
 	void SynchronizeWeatherClocks(ecs::Store &store, double nowSeconds, double roundTripSeconds) {
-		ENGINE_PROFILE("weather clock synchronization");
+		ENGINE_PROFILE_CAT("weather clock synchronization", core::ProfileCategory::Weather);
 		WeatherClockInbox receipts;
 		if (const auto *inbox = store.Resource<WeatherClockInbox>()) {
 			receipts = *inbox;

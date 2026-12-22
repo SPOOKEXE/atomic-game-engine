@@ -31,12 +31,22 @@ namespace engine::testing::detail {
 
 	// Match Catch's filename tag, including same-stem sources and hidden cases.
 	// Unusual source names remain eligible rather than risking a missed test.
-	inline bool HasSlowCases(std::span<const Catch::TestCaseHandle> cases, std::string_view suiteFile) {
-		const std::filesystem::path source{std::string(suiteFile)};
-		// The runner resolves source paths relative to its build directory, which
-		// is unavailable here. Do not guess for relative paths.
-		if (!source.is_absolute()) return true;
+	//
+	// @param build What a relative `suiteFile` is relative to, as the compiler
+	//              saw it: the build directory. Empty when it is not known.
+	inline bool HasSlowCases(
+		std::span<const Catch::TestCaseHandle> cases,
+		std::string_view suiteFile,
+		const std::filesystem::path &build = {}
+	) {
+		std::filesystem::path source{std::string(suiteFile)};
 		std::error_code error;
+		if (!source.is_absolute()) {
+			// Do not guess for a path that leads nowhere.
+			if (source.empty() || build.empty()) return true;
+			source = build / source;
+			if (!std::filesystem::exists(source, error) || error) return true;
+		}
 		const auto canonical = std::filesystem::weakly_canonical(source, error);
 		if (error) return true;
 		const auto suiteStem = canonical.stem().string();

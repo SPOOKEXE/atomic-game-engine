@@ -908,6 +908,10 @@ TEST_CASE(
 		joint.Part0 = unlabelledAssemblyRoot;
 		joint.Part1 = assemblyLeaf;
 		store.Set<engine::scene::JointInstance>(assemblyLeaf, joint);
+		// An assembly needs a part that can move: a weld between two anchored
+		// parts holds nothing and is not solved.
+		store.Set<engine::scene::Simulated>(unlabelledAssemblyRoot, {});
+		store.Set<engine::scene::Simulated>(assemblyLeaf, {});
 
 		engine::scene::ControllerState controllers;
 		controllers.Slots[0].Connected = true;
@@ -950,12 +954,18 @@ TEST_CASE(
 		snapshot.at("physics_observations").at("forces").at("timing") ==
 		"applied_once_per_completed_physics_step"
 	);
-	REQUIRE(snapshot.at("forces").size() == 1);
-	CHECK(snapshot.at("forces").at(0).at("id") == "physics/body");
-	CHECK(snapshot.at("forces").at(0).at("force_world_newtons").at("x") == 6.0);
-	REQUIRE(snapshot.at("torques").size() == 1);
-	CHECK(snapshot.at("torques").at(0).at("id") == "physics/body");
-	CHECK(snapshot.at("torques").at(0).at("torque_world_newton_metres").at("y") == 3.0);
+	const auto loadOf = [&snapshot](const char *kind, std::string_view id) {
+		for (const auto &row : snapshot.at(kind)) {
+			if (row.at("id") == id) return row;
+		}
+		return json::object();
+	};
+	REQUIRE(snapshot.at("forces").size() == 2);
+	CHECK(loadOf("forces", "physics/body").at("force_world_newtons").at("x") == 6.0);
+	CHECK(loadOf("forces", "physics/assembly-leaf").at("force_world_newtons").at("x") == 0.0);
+	REQUIRE(snapshot.at("torques").size() == 2);
+	CHECK(loadOf("torques", "physics/body").at("torque_world_newton_metres").at("y") == 3.0);
+	CHECK(loadOf("torques", "physics/assembly-leaf").at("torque_world_newton_metres").at("y") == 0.0);
 	REQUIRE(snapshot.at("contacts").is_array());
 	REQUIRE(snapshot.at("contact_events").is_array());
 	bool contactObserved = false;

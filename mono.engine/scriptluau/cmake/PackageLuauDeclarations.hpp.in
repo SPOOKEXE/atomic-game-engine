@@ -4,7 +4,14 @@
 
 namespace engine::script {
 
-inline constexpr std::string_view GENERATED_LUAU_DECLARATIONS =
+// An array first: its size gives the view its length, where a view built from a
+// bare literal counts the characters at compile time and runs out of the
+// compiler's evaluation steps.
+inline constexpr char GENERATED_LUAU_DECLARATION_TEXT[] =
 @SCRIPT_LUAU_DECLARATION_LITERALS@;
+
+inline constexpr std::string_view GENERATED_LUAU_DECLARATIONS{
+	GENERATED_LUAU_DECLARATION_TEXT, sizeof(GENERATED_LUAU_DECLARATION_TEXT) - 1
+};
 
 } // namespace engine::script

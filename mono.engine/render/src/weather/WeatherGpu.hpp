@@ -51,8 +51,14 @@ namespace engine::render {
 		glm::uvec4 Phase;
 		glm::uvec4 Bricks;
 		glm::ivec4 Thermodynamics;
+		// The sounding, storm cells, cold pool and front, packed as `WeatherField` documents.
+		glm::ivec4 Levels[4];
+		glm::ivec4 Sounding;
+		glm::uvec4 Storm;
+		glm::ivec4 Front;
+		glm::ivec4 FrontBand;
 	};
-	static_assert(sizeof(WeatherGpuUniforms) == 176);
+	static_assert(sizeof(WeatherGpuUniforms) == 304);
 
 	// The horizontal span clouds are drawn over, in world metres, as minimum X, minimum
 	// Z, maximum X and maximum Z: the authored extent, or for a horizon layer
@@ -70,7 +76,7 @@ namespace engine::render {
 	glm::uvec2 WeatherRayExtent(uint32_t width, uint32_t height);
 
 	struct WeatherRayUniforms {
-		glm::mat4 InverseViewProjection{1.0f};
+		glm::mat4 ClipToEye{1.0f};
 		glm::vec4 Eye;
 		glm::vec4 Minimum;
 		glm::vec4 Maximum;
@@ -108,7 +114,7 @@ namespace engine::render {
 		glm::vec4 Texture{1.0f, 1.0f, 0.0f, 0.0f};
 		glm::uvec4 LookKeys{};
 	};
-	static_assert(sizeof(WeatherRayUniforms) == 688);
+	static_assert(sizeof(WeatherRayUniforms) == 816);
 
 	// Writes `look` into the march uniforms, profile included.
 	void ApplyWeatherLook(WeatherRayUniforms &uniforms, const WeatherLook &look);
@@ -132,7 +138,27 @@ namespace engine::render {
 		static constexpr glm::uvec3 DETAIL_CAPACITY{256, 64, 256};
 		static constexpr float DETAIL_PER_CELL = 4.0f;
 		std::array<SDL_GPUTexture *, DETAIL_LEVELS> Detail{};
+		// What `Texture` and each `Detail` level hold, so a march whose bake
+		// inputs did not change keeps them. See `PrepareWeatherBake`.
+		GraphHistoryGeneration Contents;
+		std::array<GraphHistoryGeneration, DETAIL_LEVELS> DetailContents{};
+
+		void Commit(const void *command) {
+			Contents.Commit(command);
+			for (auto &level : DetailContents)
+				level.Commit(command);
+		}
+		void Discard(const void *command) {
+			for (auto *content : {&Contents, &DetailContents[0], &DetailContents[1], &DetailContents[2]})
+				if (content->Pending &&
+					(!command || content->PendingCommand == GpuCommandIdentity(command))) {
+					// Cycling may have selected unwritten backing before cancellation.
+					content->Ready = false;
+					content->Discard(command);
+				}
+		}
 	};
+	static_assert(WeatherBake::DETAIL_LEVELS == 3);
 
 	// The box a bake covers for a march with `uniforms`: the cloud band from
 	// `Minimum` to `Maximum`, in whole canonical cells, centred on the eye when
@@ -140,6 +166,21 @@ namespace engine::render {
 	// and `DetailOrigin` and `DetailVoxels` for each clipmap level: the layer
 	// around the eye, inside the coarse box.
 	void PlanWeatherBake(WeatherRayUniforms &uniforms);
+
+	struct LightUniforms;
+	struct LocalShadowUniforms;
+
+	// The view's local lights as the cloud march reads them. Null lights leave
+	// the clouds to the sun and sky, and a null atlas leaves the lights unshadowed.
+	struct WeatherLocalLights {
+		const LightUniforms *Lights = nullptr;
+		const LocalShadowUniforms *Shadows = nullptr;
+		SDL_GPUTextureSamplerBinding Atlas{};
+	};
+
+	// Whether any light in `lights` reaches the layer `environment`'s cloud draws.
+	[[nodiscard]] bool
+	LocalLightsReachClouds(const LightUniforms &lights, const scene::Environment &environment);
 
 	struct WeatherGpuLighting {
 		glm::vec4 Direction;
@@ -272,7 +313,8 @@ namespace engine::render {
 		SDL_GPUBuffer *clock = nullptr,
 		SDL_GPUTexture *sunShadow = nullptr,
 		SDL_GPUTexture *baked = nullptr,
-		std::span<SDL_GPUTexture *const> detail = {}
+		std::span<SDL_GPUTexture *const> detail = {},
+		const WeatherLocalLights &local = {}
 	);
 	// Writes the box `uniforms.BakeOrigin`/`BakeVoxels` describe into `baked`.
 	[[nodiscard]] bool RecordWeatherBake(
@@ -307,6 +349,35 @@ namespace engine::render {
 		const WeatherBake &bake,
 		SDL_GPUSampler *sampler,
 		WeatherRayUniforms &uniforms
+	);
+	// Bakes the box and the clipmap levels `PlanWeatherBake` placed in
+	// `uniforms`, or keeps what `bake` already holds from the same inputs: the
+	// field moves once per weather tick, and the frames between read the same
+	// density. `fieldSignature` names the contents of the field buffers and the
+	// clock the bake reads, zero for always baking. Switches off in `uniforms`
+	// what could not be baked. Returns the dispatches recorded.
+	size_t PrepareWeatherBake(
+		SDL_GPUCommandBuffer *command,
+		SDL_GPUComputePipeline *bakePipeline,
+		SDL_GPUComputePipeline *detailPipeline,
+		SDL_GPUBuffer *cells,
+		SDL_GPUBuffer *summaries,
+		SDL_GPUBuffer *pages,
+		SDL_GPUBuffer *previousPages,
+		WeatherBake &bake,
+		SDL_GPUSampler *sampler,
+		WeatherRayUniforms &uniforms,
+		SDL_GPUBuffer *clock,
+		uint64_t fieldSignature
+	);
+	// The `fieldSignature` of `PrepareWeatherBake` for a generation's field read
+	// on `command`: its field, residency and summary contents, and the clock
+	// sample (`inputs.Time` at `sourceTick`) its clock buffer holds.
+	[[nodiscard]] uint64_t WeatherBakeFieldSignature(
+		const WeatherGpuGeneration &generation,
+		const WeatherGpuInputs &inputs,
+		uint64_t sourceTick,
+		const void *command
 	);
 	// Makes the bake textures if they are missing. False when the device refuses.
 	[[nodiscard]] bool EnsureWeatherBake(SDL_GPUDevice *device, WeatherBake &bake);

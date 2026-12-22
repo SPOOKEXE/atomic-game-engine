@@ -2,13 +2,17 @@
 
 #include <engine/gui/Registration.hpp>
 #include <engine/parallel/Jobs.hpp>
+#include <engine/scene/Components.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
+#include <engine/scene/materials/MaterialRef.hpp>
+#include <engine/scene/materials/Materials.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
 #include <stdexcept>
 #include <studio/Commands.hpp>
@@ -238,6 +242,112 @@ TEST_CASE("live image application writes selected slots as one undoable edit", "
 			CHECK(Image(store, labels[0]).Name == before.Name);
 		});
 		CHECK(studio::ImageComposerNumericSlot("NormalMap"));
-		CHECK_FALSE(studio::ImageComposerNumericSlot("TextureID"));
+		CHECK_FALSE(studio::ImageComposerNumericSlot("ColorMap"));
+	}
+}
+
+TEST_CASE("a map applied to a part lands on the Material it wears", "[studio][imagecomposer][material]") {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	gui::RegisterGuiClasses();
+	world::Universe universe;
+	const auto world = universe.Create({.Name = core::Name("composer.material")});
+	studio::CommandLog log(universe);
+	const core::Name normal("NormalMap");
+	const core::Name baked("baked.atex");
+	const auto part = ecs::Classes::Find(core::Name("Part"));
+	const auto apply = [&](ecs::Store &store, std::span<const ecs::Entity> selection) {
+		studio::ImageComposerTargets targets;
+		std::vector<studio::ImageComposerWrite> writes;
+		std::string failure;
+		REQUIRE(studio::ResolveImageComposerTargets(store, selection, normal, targets, failure));
+		REQUIRE(
+			studio::ApplyImageComposerStatic(store, targets.Instances, normal, baked, true, writes, failure)
+		);
+		studio::RecordImageComposerTargets(log, store, world, targets);
+		for (const auto &write : writes)
+			log.RecordProperty(world, write.Instance, normal, write.Before, write.After, "Apply");
+		return targets;
+	};
+	const auto folder = [](const ecs::Store &store) {
+		return store.FindFirstChild(store.FindFirstRoot("ReplicatedStorage"), "PartMaterials");
+	};
+
+	SECTION("a part offers the maps and not the same slots of its own") {
+		universe.Enter(world, [&](ecs::Store &store) {
+			const ecs::Entity wall = store.CreateInstance(part, "Wall");
+			const ecs::Entity label =
+				store.CreateInstance(ecs::Classes::Find(core::Name("ImageLabel")), "Label");
+			const ecs::Entity material = store.CreateInstance(scene::MaterialClass(), "Brick");
+			const auto slots = studio::ImageComposerSlots(store, {&wall, 1});
+			CHECK(std::ranges::count(slots, "NormalMap") == 1);
+			CHECK(std::ranges::count(slots, "ColorMap") == 1);
+			const auto mesh = store.CreateInstance(ecs::Classes::Find(core::Name("MeshPart")), "Mesh");
+			const auto meshSlots = studio::ImageComposerSlots(store, {&mesh, 1});
+			CHECK(std::ranges::count(meshSlots, "NormalMap") == 1);
+			const std::array both{wall, material};
+			CHECK(std::ranges::count(studio::ImageComposerSlots(store, both), "NormalMap") == 1);
+			const std::array mixed{wall, label};
+			CHECK(studio::ImageComposerSlots(store, mixed).empty());
+		});
+	}
+
+	SECTION("the parts that share a Material write it once") {
+		universe.Enter(world, [&](ecs::Store &store) {
+			scene::InstallServices(store);
+			const ecs::Entity material = store.CreateInstance(scene::MaterialClass(), "Brick");
+			const std::array walls{store.CreateInstance(part, "A"), store.CreateInstance(part, "B")};
+			for (const ecs::Entity wall : walls)
+				REQUIRE(store.SetProperty(wall, core::Name("MaterialInstance"), &material, sizeof(material)));
+			const auto targets = apply(store, walls);
+			CHECK(targets.Instances == std::vector{material});
+			CHECK(targets.Material == ecs::NULL_ENTITY);
+			CHECK(store.Get<scene::MaterialRef>(material)->NormalMap == baked);
+			CHECK(folder(store) == ecs::NULL_ENTITY);
+		});
+	}
+
+	SECTION("bare parts get one Material between them, and one undo takes it back") {
+		std::array<ecs::Entity, 2> walls;
+		universe.Enter(world, [&](ecs::Store &store) {
+			scene::InstallServices(store);
+			walls = {store.CreateInstance(part, "Wall"), store.CreateInstance(part, "Door")};
+		});
+		const auto recording = log.TryBeginRecording("composer.apply", "Apply");
+		REQUIRE(recording.has_value());
+		universe.Enter(world, [&](ecs::Store &store) { (void)apply(store, walls); });
+		REQUIRE(log.FinishRecording(*recording, studio::FinishOperation::Commit));
+		const auto worn = [&](ecs::Store &store) {
+			const ecs::Entity material = scene::MaterialOf(store, walls[0]);
+			REQUIRE(material != ecs::NULL_ENTITY);
+			CHECK(scene::MaterialOf(store, walls[1]) == material);
+			CHECK(store.ParentOf(material) == folder(store));
+			CHECK(store.Get<scene::MaterialRef>(material)->NormalMap == baked);
+			size_t materials = 0;
+			store.Each<scene::MaterialRef>([&](ecs::Entity, const scene::MaterialRef &) { ++materials; });
+			CHECK(materials == 1);
+		};
+		universe.Enter(world, worn);
+		REQUIRE(log.Undo());
+		universe.Enter(world, [&](ecs::Store &store) {
+			CHECK(scene::MaterialOf(store, walls[0]) == ecs::NULL_ENTITY);
+			CHECK(scene::MaterialOf(store, walls[1]) == ecs::NULL_ENTITY);
+			CHECK(folder(store) == ecs::NULL_ENTITY);
+		});
+		REQUIRE(log.Redo());
+		universe.Enter(world, worn);
+	}
+
+	SECTION("a locked part refuses and nothing is made") {
+		universe.Enter(world, [&](ecs::Store &store) {
+			scene::InstallServices(store);
+			const std::array walls{store.CreateInstance(part, "Open"), store.CreateInstance(part, "Shut")};
+			store.GetMutable<scene::Visual>(walls[1])->Locked = true;
+			studio::ImageComposerTargets targets;
+			std::string failure;
+			CHECK_FALSE(studio::ResolveImageComposerTargets(store, walls, normal, targets, failure));
+			CHECK(folder(store) == ecs::NULL_ENTITY);
+			CHECK(scene::MaterialOf(store, walls[0]) == ecs::NULL_ENTITY);
+		});
 	}
 }

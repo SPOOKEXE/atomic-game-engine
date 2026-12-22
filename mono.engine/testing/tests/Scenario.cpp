@@ -245,9 +245,9 @@ TEST_CASE("timeline payloads expire before the completed report escapes", "[scen
 TEST_CASE("native exceptions cancellation timeout and cleanup failures run teardown once", "[scenario]") {
 	for (const int phase : {0, 1, 2, 3}) {
 		int finished = 0;
-		std::stop_source cancellation;
+		bool cancelled = false;
 		ScenarioOptions options;
-		options.Cancellation = cancellation.get_token();
+		options.Cancelled = [&] { return cancelled; };
 		ScenarioDriver<int> driver{
 			.Prepare =
 				[&](auto &) {
@@ -256,7 +256,7 @@ TEST_CASE("native exceptions cancellation timeout and cleanup failures run teard
 			.Run =
 				[&](auto &session) {
 					if (phase == 1) throw std::runtime_error("native failed");
-					if (phase == 2) cancellation.request_stop();
+					if (phase == 2) cancelled = true;
 					session.Checkpoint();
 				},
 			.Finish = [&] { finished++; }

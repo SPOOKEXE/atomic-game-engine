@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <optional>
 #include <unordered_map>
+#include <vector>
 
 namespace engine::ecs {
 	class Store;
@@ -47,6 +48,24 @@ namespace engine::render {
 		std::unordered_map<ecs::Entity, BufferedClip> Buffers;
 		// Compiled masks by track entity. Local and never saved.
 		std::unordered_map<ecs::Entity, CompiledMask> Masks;
+
+		// What evaluation reads under one animator, in walk order: its tracks
+		// and its rig's bones. Values are read fresh each frame; only who is
+		// where is kept, so the two descendant walks run once per layout.
+		struct AnimatorMembers {
+			// The rig the bones were gathered under.
+			ecs::Entity Rig;
+			// Descendants of the animator with an `AnimationTrack`.
+			std::vector<ecs::Entity> Tracks;
+			// Descendants of the rig with a `Bone`.
+			std::vector<ecs::Entity> Bones;
+		};
+		// Members by animator, valid while the store, its layout and its parent
+		// column all repeat. Local and never saved.
+		std::unordered_map<ecs::Entity, AnimatorMembers> Members;
+		uint64_t MembersStore = 0;
+		uint64_t MembersLayout = 0;
+		uint64_t MembersParents = 0;
 	};
 
 	// Registers decoded clip data under a stable animation name, and its joint 0

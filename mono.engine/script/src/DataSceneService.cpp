@@ -4,6 +4,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/Clock.hpp>
 #include <engine/physics/Contacts.hpp>
+#include <engine/physics/Joints.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Query.hpp>
 #include <engine/scene/AuthoredAffordance.hpp>
@@ -11,15 +12,16 @@
 #include <engine/scene/Constraints.hpp>
 #include <engine/scene/Enums.hpp>
 #include <engine/scene/Services.hpp>
-#include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/scene/characters/Intent.hpp>
-#include <engine/scene/characters/Skinning.hpp>
-#include <engine/scene/content/SurfaceTable.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/environment/LocalLight.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
+#include <engine/scene/materials/Materials.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
+#include <engine/scene/materials/SurfaceTable.hpp>
+#include <engine/scene/meshes/Skinning.hpp>
 #include <engine/script/DataCaptureBridge.hpp>
 #include <engine/script/DataCaptureDriver.hpp>
 #include <engine/script/DataLifecycleBridge.hpp>
@@ -200,8 +202,9 @@ namespace engine::script {
 					   JsonBudgetNumber(value.Colour.G, bytes) && JsonBudgetNumber(value.Colour.B, bytes);
 			case ValueTag::CFrame:
 				return JsonBudgetFrame(value.Frame, bytes);
+			default:
+				return false;
 			}
-			return false;
 		}
 		bool Finite(const core::CFrame &value) {
 			const double length = std::hypot(
@@ -450,6 +453,18 @@ namespace engine::script {
 				return "limited";
 			case scene::ConstraintMotion::Free:
 				return "free";
+			}
+			return "unknown";
+		}
+
+		const char *ConstraintActuatorName(scene::ConstraintActuator actuator) {
+			switch (actuator) {
+			case scene::ConstraintActuator::None:
+				return "none";
+			case scene::ConstraintActuator::Motor:
+				return "motor";
+			case scene::ConstraintActuator::Servo:
+				return "servo";
 			}
 			return "unknown";
 		}
@@ -802,7 +817,7 @@ namespace engine::script {
 				return {"invalid_argument", Map({{"status", String("invalid_aabb_query")}})};
 			std::array<ecs::Entity, 64> found;
 			const spatial::QueryResult result =
-				physics::OverlapBox(store, core::AABB{minimum, maximum}, spatial::LayerMask::All(), found);
+				physics::OverlapBox(store, core::AABB{minimum, maximum}, {}, found);
 			return {"ok", QueryIds(store, found, result.Written, result.Overflowed)};
 		}
 
@@ -814,9 +829,8 @@ namespace engine::script {
 				!(halfExtent.X > 0.0f) || !(halfExtent.Y > 0.0f) || !(halfExtent.Z > 0.0f))
 				return {"invalid_argument", Map({{"status", String("invalid_obb_query")}})};
 			std::array<ecs::Entity, 64> found;
-			const spatial::QueryResult result = physics::OverlapOrientedBox(
-				store, frame->Frame, halfExtent, spatial::LayerMask::All(), found
-			);
+			const spatial::QueryResult result =
+				physics::OverlapOrientedBox(store, frame->Frame, halfExtent, {}, found);
 			return {
 				"ok",
 				QueryIds(store, found, result.Written, result.Overflowed, "physics_exact_oriented_box_query")
@@ -1916,23 +1930,25 @@ namespace engine::script {
 				}
 				entries.emplace_back("surface_material", Map(std::move(material)));
 			}
-			if (const auto *appearance = store.Get<scene::SurfaceAppearance>(entity); appearance != nullptr) {
+			if (store.Has<scene::SurfaceAppearance>(entity)) {
+				// Worked out here, as nothing resolves a server's rows.
+				const scene::SurfaceAppearance appearance = scene::ResolvedAppearance(store, entity);
 				entries.emplace_back(
 					"pbr",
 					Map({
-						{"base_color_map", String(appearance->ColourMap.Text())},
-						{"normal_map", String(appearance->NormalMap.Text())},
-						{"roughness_map", String(appearance->RoughnessMap.Text())},
-						{"metalness_map", String(appearance->MetalnessMap.Text())},
-						{"emissive_map", String(appearance->EmissiveMap.Text())},
-						{"base_color", Colour(appearance->Colour)},
-						{"emissive_tint", Colour(appearance->EmissiveTint)},
-						{"emissive_strength", Number(appearance->EmissiveStrength)},
-						{"specular_factor", Number(appearance->SpecularFactor)},
-						{"transmission_factor", Number(appearance->TransmissionFactor)},
-						{"index_of_refraction", Number(appearance->IndexOfRefraction)},
-						{"thickness_metres", Number(appearance->Thickness)},
-						{"alpha_cutoff", Number(appearance->AlphaCutoff)},
+						{"base_color_map", String(appearance.ColourMap.Text())},
+						{"normal_map", String(appearance.NormalMap.Text())},
+						{"roughness_map", String(appearance.RoughnessMap.Text())},
+						{"metalness_map", String(appearance.MetalnessMap.Text())},
+						{"emissive_map", String(appearance.EmissiveMap.Text())},
+						{"base_color", Colour(appearance.Colour)},
+						{"emissive_tint", Colour(appearance.EmissiveTint)},
+						{"emissive_strength", Number(appearance.EmissiveStrength)},
+						{"specular_factor", Number(appearance.SpecularFactor)},
+						{"transmission_factor", Number(appearance.TransmissionFactor)},
+						{"index_of_refraction", Number(appearance.IndexOfRefraction)},
+						{"thickness_metres", Number(appearance.Thickness)},
+						{"alpha_cutoff", Number(appearance.AlphaCutoff)},
 					})
 				);
 			}
@@ -2040,6 +2056,7 @@ namespace engine::script {
 					const auto found = ids.find(target.Id);
 					return String(found == ids.end() ? "" : found->second);
 				};
+				const physics::JointLoad load = physics::JointLoadOf(store, entity);
 				std::vector<ScriptValue> linearMotion;
 				std::vector<ScriptValue> angularMotion;
 				std::vector<ScriptValue> linearLower;
@@ -2061,7 +2078,7 @@ namespace engine::script {
 					{"attachment0_has_stable_id", Boolean(ids.contains(constraint->Attachment0.Id))},
 					{"attachment1_has_stable_id", Boolean(ids.contains(constraint->Attachment1.Id))},
 					{"enabled", Boolean(constraint->Enabled)},
-					{"physics_support", String("authored_only")},
+					{"physics_support", String("solved")},
 					{"target", Frame(constraint->Target)},
 					{"linear_motion", Array(std::move(linearMotion))},
 					{"angular_motion", Array(std::move(angularMotion))},
@@ -2073,6 +2090,17 @@ namespace engine::script {
 					{"damping_newton_seconds_per_metre", Number(constraint->Damping)},
 					{"max_force_n", Number(constraint->MaxForce)},
 					{"max_torque_nm", Number(constraint->MaxTorque)},
+					{"linear_actuator", String(ConstraintActuatorName(constraint->LinearActuator))},
+					{"angular_actuator", String(ConstraintActuatorName(constraint->AngularActuator))},
+					{"linear_velocity_mps", Number(constraint->LinearVelocity)},
+					{"angular_velocity_radps", Number(constraint->AngularVelocity)},
+					{"disable_collisions", Boolean(constraint->DisableCollisions)},
+					{"break_force_n", Number(constraint->BreakForce)},
+					{"break_torque_nm", Number(constraint->BreakTorque)},
+					{"broken", Boolean(constraint->Broken)},
+					{"solved", Boolean(load.Active)},
+					{"current_force_n", Number(load.Force)},
+					{"current_torque_nm", Number(load.Torque)},
 					{"units",
 					 Map({
 						 {"linear", String("m")},
@@ -2267,11 +2295,22 @@ namespace engine::script {
 		ObservationRecords ContactEventRecords(
 			const physics::PhysicsWorld &world, const std::unordered_map<uint64_t, std::string> &ids
 		) {
+			// What rests has no event of its own, and still touches.
+			std::vector<physics::ContactEvent> events;
+			for (const physics::CandidatePair &pair : world.PairsAtRest())
+				events.push_back({pair.A, pair.B, physics::ContactPhase::Persisted});
+			const auto resting = static_cast<std::ptrdiff_t>(events.size());
+			events.insert(events.end(), world.Events().begin(), world.Events().end());
+			std::inplace_merge(
+				events.begin(), events.begin() + resting, events.end(), [](const auto &a, const auto &b) {
+					return a.A.Id != b.A.Id ? a.A.Id < b.A.Id : a.B.Id < b.B.Id;
+				}
+			);
 			std::vector<ScriptValue> records;
-			records.reserve(std::min(world.Events().size(), MAX_DATA_SCENE_ENTITIES));
+			records.reserve(std::min(events.size(), MAX_DATA_SCENE_ENTITIES));
 			size_t omittedUnidentifiedEndpoints = 0;
 			size_t omittedResourceLimit = 0;
-			for (const physics::ContactEvent &event : world.Events()) {
+			for (const physics::ContactEvent &event : events) {
 				const auto first = ids.find(event.A.Id);
 				const auto second = ids.find(event.B.Id);
 				if (first == ids.end() || second == ids.end()) {

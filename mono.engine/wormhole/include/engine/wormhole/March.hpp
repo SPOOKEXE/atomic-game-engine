@@ -53,9 +53,16 @@ namespace engine::wormhole {
 		bool RecordTrace = false;
 	};
 
+	// `RenderSettings`' step cap: the base up to a throat a quarter of the
+	// bounding radius long, more for a longer one, and never past the maximum,
+	// which bounds what one pixel can cost the GPU.
+	inline constexpr int RENDER_BASE_STEPS = 96;
+	inline constexpr int RENDER_MAXIMUM_STEPS = 512;
+
 	// Render parity: the step cap and step bounds the lens shader will use.
 	MarchSettings RenderSettings(const WormholeShape &shape);
-	// The reference: about ten times finer than RenderSettings, with a large cap.
+	// The reference: about ten times finer than RenderSettings. The cap is three
+	// times the longest march measured that leaves; past it a ray orbits the throat.
 	MarchSettings ReferenceSettings(const WormholeShape &shape);
 	// Riders: steps five times finer than RenderSettings in the throat (a rider is
 	// one point, not a pixel), capped at 4096 substeps per AdvanceRider call.

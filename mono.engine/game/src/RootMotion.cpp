@@ -3,6 +3,7 @@
 #include <engine/assets/ContentForm.hpp>
 #include <engine/assets/Manifest.hpp>
 #include <engine/core/Bytes.hpp>
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Scheduler.hpp>
@@ -13,7 +14,8 @@
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
-#include <engine/scene/characters/Skinning.hpp>
+#include <engine/scene/meshes/Skinning.hpp>
+#include <engine/scene/streaming/CellSimulation.hpp>
 
 #include <algorithm>
 #include <array>
@@ -236,7 +238,7 @@ namespace engine::game {
 		std::vector<RigMove> moves;
 		// Root motion moves exactly the rigs the pose evaluator samples: one in
 		// Workspace or a ViewportFrame moves, a template in storage holds still.
-		store.Query<const scene::Animator>().Without<scene::Unpresented>().Each(
+		store.Query<const scene::Animator>().Without<scene::Unpresented, scene::Suspended>().Each(
 			[&](ecs::Entity animator, const scene::Animator &driver) {
 				if (!driver.RootMotion || !(driver.RootMotionWeight > 0.0f)) {
 					return;
@@ -339,6 +341,7 @@ namespace engine::game {
 				[](ecs::Store &store) { (void)RefreshClipTimelines(store); },
 				ecs::SystemOrder{{}, {}, {"animation.root-motion"}, {}}
 			);
+			scheduler.SetCategory("animation.clip-timelines", core::ProfileCategory::Animation);
 		}
 		if (scheduler.HasSystem("animation.root-motion", ecs::Phase::PreSimulation)) return;
 		scheduler.Add(
@@ -350,5 +353,6 @@ namespace engine::game {
 			},
 			ecs::SystemOrder{{}, {}, {"character.step"}, {"character.link"}}
 		);
+		scheduler.SetCategory("animation.root-motion", core::ProfileCategory::Animation);
 	}
 }

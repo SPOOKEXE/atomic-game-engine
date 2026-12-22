@@ -126,6 +126,13 @@ namespace {
 		"gui.NodeCanvasWaypoint",
 		"gui.NodeCanvasWidget",
 		"gui.Highlight",
+		"gui.LabelShaping",
+		"gui.PointerInteraction",
+		"gui.LoadedImages",
+		"gui.VideoSource",
+		"gui.VideoPlaying",
+		"gui.VideoPlayback",
+		"gui.VideoEvents",
 	};
 
 	struct ExpectedProperty {
@@ -142,6 +149,7 @@ namespace {
 		{"SurfaceGui", "MaxDistance"},
 		{"SurfaceGui", "ClipsDescendants"},
 		{"SurfaceGui", "Active"},
+		{"SurfaceGui", "ToolPunchThroughDistance"},
 		{"BillboardGui", "Active"},
 		{"BillboardGui", "Brightness"},
 		{"BillboardGui", "ClipsDescendants"},
@@ -205,6 +213,14 @@ namespace {
 		{"UIModalScope", "Enabled"},
 		{"UIAnimation", "StartTime"},
 		{"UIAnimation", "Playing"},
+		{"GuiObject", "GuiState", false},
+		{"ImageLabel", "IsLoaded", false},
+		{"ImageButton", "IsLoaded", false},
+		{"TextLabel", "TextDirection"},
+		{"TextLabel", "OpenTypeFeatures"},
+		{"TextLabel", "OpenTypeFeaturesError", false},
+		{"TextBox", "TextDirection"},
+		{"UIStroke", "ZIndex"},
 	};
 }
 
@@ -342,7 +358,7 @@ TEST_CASE("the class tree registers every promised class", "[gui][registration]"
 	// `scene`'s because it is a `gui` class - the two modules may not link each
 	// other - and it is registered at all because it owns the selection, which
 	// is what finally gave `GuiObject::Selectable` a reader.
-	CHECK(GuiClassNames().size() == 66);
+	CHECK(GuiClassNames().size() == 67);
 }
 
 TEST_CASE("the 2D tree descends the way a script expects", "[gui][registration]") {
@@ -403,8 +419,8 @@ TEST_CASE("the property surface exposes no controls without consumers", "[gui][r
 	// arrived to allow it. A property leaving this case is the only evidence
 	// that "absent because the thing behind it is" was a statement about the
 	// engine rather than a permanent excuse.
-	// **`Modal` and `Selected` left this list at v0.26**: the router reads
-	// `Modal` as a modal scope root and `SyncButtonSelection` keeps `Selected`
+	// **`Modal` and `Selected` left this list at v0.26**: the window reads
+	// `Modal` through `FreesMouse` and `SyncButtonSelection` keeps `Selected`
 	// equal to `GuiService.SelectedObject`.
 	CHECK(has("TextButton", "Modal"));
 	CHECK(has("TextButton", "Selected"));
@@ -417,14 +433,8 @@ TEST_CASE("the property surface exposes no controls without consumers", "[gui][r
 	CHECK(has("ScrollingFrame", "ScrollingEnabled"));
 	CHECK(has("ScrollingFrame", "AutomaticCanvasSize"));
 
-	// **The three `SelectionBox` members left this list at v0.17**, and what
-	// unblocked them is worth recording because it was not what the entry that
-	// held them back predicted. `docs/DEFERRED.md` said they needed "a triangle
-	// path for adornments"; what was actually missing was any path at all -
-	// `render::AdornmentGeometry` had no caller anywhere and no pass in the
-	// engine drew a world-space line, so a `SelectionBox` drew nothing whatever
-	// its properties said. `Editor::DrawAdornments` is the consumer, and the
-	// surface arrived with it rather than after it.
+	// Each `SelectionBox` member has a consumer: `render::AdornmentGeometry` makes
+	// the edges and the faces, and the `adornments` pass draws them in the world.
 	CHECK(has("SelectionBox", "LineThickness"));
 	CHECK(has("SelectionBox", "SurfaceColor3"));
 	CHECK(has("SelectionBox", "SurfaceTransparency"));
@@ -563,6 +573,33 @@ TEST_CASE(
 	}
 }
 
+TEST_CASE("text shaping choices round-trip and report a refused feature list", "[gui][registration]") {
+	RegisterGuiClasses();
+	const LabelShaping written{TextDirection::RightToLeft, "zero, -kern"};
+	const TypeDescriptor &descriptor = Components::Describe(Components::Of<LabelShaping>());
+	ByteWriter writer;
+	descriptor.Write(writer, &written, 1);
+	LabelShaping read;
+	ByteReader reader(writer.Bytes());
+	descriptor.Read(reader, &read, 1);
+	REQUIRE_FALSE(reader.Failed());
+	CHECK(read.Direction == TextDirection::RightToLeft);
+	CHECK(read.OpenTypeFeatures == "zero, -kern");
+
+	Store store("gui_registration.label_shaping");
+	const Entity label = store.CreateInstance(GuiClass("TextLabel"), "Label");
+	const auto errorFor = [&](std::string_view features) {
+		const std::string authored(features);
+		REQUIRE(store.SetProperty(label, Name("OpenTypeFeatures"), &authored, sizeof(authored)));
+		std::string error = "unread";
+		REQUIRE(store.GetProperty(label, Name("OpenTypeFeaturesError"), &error, sizeof(error)));
+		return error;
+	};
+	CHECK(errorFor("zero, ss03").empty());
+	CHECK(errorFor("nonsense") == "Failed to parse features.");
+	CHECK(errorFor("zero[1:3]") == "Partial feature enabling not supported.");
+}
+
 TEST_CASE("localized label arguments round-trip and save only what resolution uses", "[gui][registration]") {
 	SECTION("localized label arguments round-trip through their independent component") {
 		RegisterGuiComponents();
@@ -692,6 +729,60 @@ TEST_CASE("a GUI snapshot retains explicit default visual values", "[gui][regist
 	const StyleDirect *direct = restored.Get<StyleDirect>(label);
 	REQUIRE(direct != nullptr);
 	CHECK(direct->Has(StyleDirectProperty::TextColor));
+}
+
+TEST_CASE(
+	"a video frame seeks through TimePosition and reports what it loaded", "[gui][registration][video]"
+) {
+	RegisterGuiClasses();
+	Store store("gui_video_properties");
+	const Entity video = store.CreateInstance(GuiClass("VideoFrame"), "Intro");
+	const auto read = [&]<class T>(std::string_view name, T value) {
+		REQUIRE(store.GetProperty(video, Name(name), &value, sizeof(value)));
+		return value;
+	};
+	const auto write = [&]<class T>(std::string_view name, T value) {
+		return store.SetProperty(video, Name(name), &value, sizeof(value));
+	};
+
+	CHECK(read("TimeLength", -1.0) == 0.0);
+	CHECK_FALSE(read("IsLoaded", true));
+	CHECK(read("Volume", 0.0f) == 1.0f);
+	CHECK_FALSE(write("TimeLength", 4.0));
+
+	// Before the video is here nothing is known to clamp against, and the
+	// position is where it will start.
+	REQUIRE(write("TimePosition", 30.0));
+	CHECK(read("TimePosition", 0.0) == 30.0);
+	CHECK(store.Get<VideoPlayback>(video)->Seeks == 1);
+
+	VideoPlayback loaded = *store.Get<VideoPlayback>(video);
+	loaded.TimeLength = 4.0;
+	loaded.IsLoaded = true;
+	store.Set(video, loaded);
+	REQUIRE(write("TimePosition", 30.0));
+	CHECK(read("TimePosition", 0.0) == 4.0);
+	REQUIRE(write("TimePosition", -1.0));
+	CHECK(read("TimePosition", 9.0) == 0.0);
+	CHECK_FALSE(write("TimePosition", std::numeric_limits<double>::quiet_NaN()));
+	CHECK(store.Get<VideoPlayback>(video)->Seeks == 3);
+
+	// The source and its start state are saved. The position is not.
+	store.Set(video, VideoSource{.Video = Name("clips/intro.mpg"), .Volume = 0.25f, .Looped = true});
+	store.Set(video, VideoPlaying{true});
+	ByteWriter writer;
+	REQUIRE(store.Save(writer));
+	Store restored("gui_video_restored");
+	ByteReader reader(writer.Bytes());
+	REQUIRE(restored.Load(reader));
+	const VideoSource *source = restored.Get<VideoSource>(video);
+	REQUIRE(source != nullptr);
+	CHECK(source->Video == Name("clips/intro.mpg"));
+	CHECK(source->Volume == 0.25f);
+	CHECK(source->Looped);
+	CHECK(restored.Get<VideoPlaying>(video)->Playing);
+	CHECK_FALSE(restored.Get<VideoPlayback>(video)->IsLoaded);
+	CHECK(restored.Get<VideoPlayback>(video)->Seeks == 0);
 }
 
 TEST_CASE("local and transient state stays out of a GUI snapshot", "[gui][registration][snapshot]") {

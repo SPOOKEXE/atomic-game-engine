@@ -1,5 +1,7 @@
 #include "DockLayout.hpp"
+#include "EditorState.hpp"
 #include "PlayedInput.hpp"
+#include "StreamedWorlds.hpp"
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Paths.hpp>
@@ -18,6 +20,7 @@
 #include <engine/ui/Prompts.hpp>
 #include <engine/ui/Theme.hpp>
 
+#include <SDL3/SDL_timer.h>
 #include <SDL3/SDL_video.h>
 
 #include <algorithm>
@@ -36,6 +39,7 @@
 #include <studio/PlayLink.hpp>
 #include <studio/Presentation.hpp>
 #include <studio/Widgets.hpp>
+#include <utility>
 #include <vector>
 
 namespace studio {
@@ -61,7 +65,7 @@ namespace studio {
 		// layout is rebuilt once and then owned by the ini again. **Bump this
 		// when a panel is added or the arrangement changes**, and not otherwise
 		// - every bump costs everybody their layout.
-		constexpr const char *DOCKSPACE = "StudioDockSpace.v23";
+		constexpr const char *DOCKSPACE = "StudioDockSpace.v26";
 
 		constexpr const char *VIEWPORT = "Viewport 1";
 		constexpr const char *VIEWPORT2 = "Viewport 2";
@@ -134,6 +138,9 @@ namespace studio {
 			{DOCK_WIDGET_EDITOR, PluginDock::Right},
 			{"Dataset Editor", PluginDock::Bottom},
 			{"DataStores", PluginDock::Right},
+			{"Localization", PluginDock::Bottom},
+			{"World Streaming", PluginDock::Bottom},
+			{"Physics Settings", PluginDock::Bottom},
 			{"CDN", PluginDock::Right},
 			{"Roblox Import", PluginDock::Bottom},
 			{"Bus", PluginDock::Bottom},
@@ -605,6 +612,9 @@ namespace studio {
 			Skinned("Asset Profiler", [&] { DrawAssetProfiler(); });
 			Skinned("Physics Profiler", [&] { DrawPhysicsSolver(); });
 			Skinned("DataStores", [&] { DrawDataStores(); });
+			Skinned("Localization", [&] { DrawLocalizationTables(); });
+			Skinned("World Streaming", [&] { DrawWorldStreaming(); });
+			Skinned("Physics Settings", [&] { DrawPhysicsSettings(); });
 			Skinned("CDN", [&] { DrawCdn(); });
 			Skinned(ROJO_SYNC, [&] { DrawRojoSync(); });
 			Skinned("Render Pipeline", [&] { DrawRenderPipeline(); });
@@ -612,6 +622,7 @@ namespace studio {
 			Skinned("Procedural Generation", [&] { DrawProceduralGeneration(); });
 			Skinned("Material Preview", [&] { DrawMaterialPreview(); });
 			Skinned("Pipeline Profile", [&] { DrawPipelineProfile(); });
+			State->RenderPipelineFrames.EndPanels();
 			Skinned("Asset Pipeline", [&] { DrawAssetPipeline(); });
 			Skinned("Network", [&] { DrawNetwork(); });
 			Skinned("Team Create", [&] { DrawTeamCreate(); });
@@ -806,6 +817,16 @@ namespace studio {
 		// panel or moving focus elsewhere.
 		const WorldId driven = target == NONE ? WorldId{} : ViewportWorld(target);
 
+		// Fingers belong to the panel they landed on.
+		if (PlayedInput->FingerViewport != target) {
+			PlayedInput->Translator.CancelSyntheticInput();
+			PlayedInput->Fingers.clear();
+			const size_t left = std::exchange(PlayedInput->FingerViewport, target);
+			if (left < GuiRouters.size() && !GuiRouters[left].HeldFingers().empty())
+				RetireViewportGuiInput(left);
+		}
+		PlayedInput->Translator.Advance(SDL_GetTicksNS());
+
 		size_t played = NONE;
 		for (size_t index = 0; index <= Extras.size(); index++) {
 			const ViewportState *panel = ExtraAt(index);
@@ -841,6 +862,7 @@ namespace studio {
 				panel != nullptr ? panel->Hovered || panel->Panning : ViewportHovered || ViewportPanning;
 
 			EmulateTouch(index, mine && (pointer || (panel != nullptr ? panel->Active : ViewportActive)));
+			if (mine) PlayQueuedTouches(index);
 			if (DrivePlayer(
 					world,
 					mine && pointer,
@@ -1423,10 +1445,27 @@ namespace studio {
 			if (index < Overlays.size()) {
 				OverlaySlot &slot = Overlays[index];
 				slot.List = ImGui::GetWindowDrawList();
-				slot.X = origin.x + imageRect.Min.x;
-				slot.Y = origin.y + imageRect.Min.y;
-				slot.Width = imageRect.Size.x;
-				slot.Height = imageRect.Size.y;
+				// A screenshot's image has its own shape. The game's interface is
+				// laid out as if the panel still showed its own, or every script
+				// would hear its screen resized and back.
+				ViewportImageRect interfaceRect = imageRect;
+				if (ScreenshotImageViewport == index) {
+					const bool showing = extent.DrawnWidth == client::SCREENSHOT_WIDTH &&
+										 extent.DrawnHeight == client::SCREENSHOT_HEIGHT;
+					if (showing)
+						interfaceRect = FitViewportImage(
+							glm::vec2{stereo ? size.x * 0.5f : size.x, size.y},
+							ScreenshotPriorImage.x,
+							ScreenshotPriorImage.y
+						);
+					else if (ScreenshotImageShown)
+						ScreenshotImageViewport.reset();
+					ScreenshotImageShown = showing;
+				}
+				slot.X = origin.x + interfaceRect.Min.x;
+				slot.Y = origin.y + interfaceRect.Min.y;
+				slot.Width = interfaceRect.Size.x;
+				slot.Height = interfaceRect.Size.y;
 				slot.RenderWidth = extent.DrawnWidth > 0 ? extent.DrawnWidth : target.Width;
 				slot.RenderHeight = extent.DrawnHeight > 0 ? extent.DrawnHeight : target.Height;
 				slot.Drawn = true;
@@ -1623,7 +1662,7 @@ namespace studio {
 		// viewport owns the current ImGui window. Drawing them after `End` makes
 		// ImGui create its fallback Debug window and detaches them from the image.
 		{
-			ENGINE_PROFILE_CAT("viewport interface", engine::core::ProfileCategory::Render);
+			ENGINE_PROFILE_CAT("viewport interface", engine::core::ProfileCategory::Interface);
 			DrawViewportGui(index, ProjectionFor(index));
 		}
 		ImGui::End();
@@ -1641,6 +1680,9 @@ namespace studio {
 			{"scripts", "Scripts", &ShowScripts},
 			{"datasets", "DataStore Editor", &ShowDatasets},
 			{"dataStores", "DataStore Config", &ShowDataStores},
+			{"localization", "Localization", &ShowLocalization},
+			{"worldStreaming", "World Streaming", &ShowWorldStreaming},
+			{"physicsSettings", "Physics Settings", &ShowPhysicsSettings},
 			{"cdn", "CDN", &ShowCdn},
 			{"output", "Output", &ShowOutput},
 			{"preferences", "Preferences", &ShowSettings},
@@ -2891,6 +2933,7 @@ namespace studio {
 
 	void Editor::DrawDialogs() {
 		PumpWorldImport();
+		PumpCellWait();
 		if (PendingDestructiveAction != DestructiveAction::None) {
 			ImGui::OpenPopup("Unsaved Changes");
 			if (ImGui::BeginPopupModal("Unsaved Changes", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
@@ -2953,6 +2996,9 @@ namespace studio {
 		}
 		if (WorldImportInProgress()) {
 			ImGui::OpenPopup("Import World Progress");
+		}
+		if (State->CellWait) {
+			ImGui::OpenPopup("###CellWait");
 		}
 		if (AskingImport) {
 			ImGui::OpenPopup("Import World");
@@ -3316,6 +3362,8 @@ namespace studio {
 					const float fraction = static_cast<float>(ExportAssetGrounding.Completed) /
 										   static_cast<float>(ExportAssetGrounding.Requests.size());
 					ImGui::ProgressBar(fraction, ImVec2(-1.0f, 0.0f));
+					if (const auto [cells, in] = CellBundlesIn(ExportAssetGrounding); cells != 0)
+						ImGui::Text("cell bundles: %zu of %zu", in, cells);
 				}
 				if (ImGui::Button("Cancel")) {
 					CancelExport();
@@ -3347,6 +3395,9 @@ namespace studio {
 				case engine::game::WorldImportPhase::Build:
 					label = "building world";
 					break;
+				case engine::game::WorldImportPhase::Cells:
+					label = "loading cell bundles";
+					break;
 				case engine::game::WorldImportPhase::Encode:
 					label = "preparing transfer";
 					break;
@@ -3356,12 +3407,34 @@ namespace studio {
 				}
 				ImGui::TextUnformatted(label);
 				ImGui::ProgressBar(WorldImportFraction.load(std::memory_order_relaxed), ImVec2(-1.0f, 0.0f));
+				// Only this phase waits on somebody else.
+				if (phase == engine::game::WorldImportPhase::Cells && ImGui::Button("Cancel"))
+					State->WorldImport->Cancelled.store(true, std::memory_order_relaxed);
+			}
+			ImGui::EndPopup();
+		}
+
+		const std::string waiting =
+			std::string(State->CellWait ? State->CellWait->Title : "") + "###CellWait";
+		ImGui::SetNextWindowSize(ImVec2(engine::ui::Scaled(460.0f), 0.0f), ImGuiCond_Appearing);
+		if (ImGui::BeginPopupModal(
+				waiting.c_str(), nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings
+			)) {
+			if (!State->CellWait) {
+				ImGui::CloseCurrentPopup();
+			} else {
+				ImGui::TextUnformatted("loading cell bundles");
+				ImGui::ProgressBar(
+					State->CellWait->Fraction.load(std::memory_order_relaxed), ImVec2(-1.0f, 0.0f)
+				);
+				if (ImGui::Button("Cancel"))
+					State->CellWait->Cancelled.store(true, std::memory_order_relaxed);
 			}
 			ImGui::EndPopup();
 		}
 
 		if (engine::ui::FilePrompt("Import Universe", PathBuffer, "Import", GAME_FILES, true)) {
-			ImportUniverseFile(std::filesystem::path(PathBuffer));
+			BeginImportUniverse(std::filesystem::path(PathBuffer));
 			AskingImportUniverse = false;
 		} else if (!ImGui::IsPopupOpen("Import Universe")) {
 			AskingImportUniverse = false;

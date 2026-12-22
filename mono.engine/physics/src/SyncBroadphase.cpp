@@ -1,12 +1,13 @@
+#include "ColliderEntry.hpp"
+#include "ObservationInternal.hpp"
 #include "PipelineInternals.hpp"
 #include "RootScope.hpp"
-#include "ShapeSupport.hpp"
+#include "StaticColliders.hpp"
 #include "WorkBudgetInternal.hpp"
 #include "WorldResource.hpp"
 
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
-#include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/ecs/Instance.hpp>
@@ -22,6 +23,7 @@
 #include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/spatial/HashGrid.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -35,16 +37,6 @@ namespace engine::physics {
 			size_t Total = 0;
 			size_t Dynamic = 0;
 		};
-
-		bool ClientLocalForPhysics(ecs::Store &store, const PhysicsScope &scope, ecs::Entity entity) {
-			// ECS already caps this locality kernel's ancestry depth. Preserve its
-			// marker and RuntimeLocal rules rather than copying them here.
-			ChargePhysicsWork(scope, PhysicsWorkStage::BroadphaseSync, 1);
-			// A terrain chunk is runtime-local, but every host builds the same one
-			// from the replicated recipe, so it collides as world geometry.
-			if (store.Has<scene::TerrainChunk>(entity)) return false;
-			return ecs::IsClientLocalInstance(store, entity);
-		}
 
 		LocalColliderCounts CountLocalColliders(ecs::Store &store, const PhysicsScope &scope) {
 			LocalColliderCounts counts;
@@ -104,211 +96,15 @@ namespace engine::physics {
 		// places a shape and measures its reach, far more than the three adds
 		// the `EachParallel` crossover was measured against.
 		constexpr size_t DYNAMIC_FILL_GRAIN = 1024;
-
-		// Syncs an anchored mover must stay still before it may return to the
-		// static grid. A second at 60 Hz: a door or a lift that pauses briefly
-		// stays kinematic, while geometry that has settled returns.
-		constexpr uint64_t KINEMATIC_QUIET_SYNCS = 60;
-
-		// `PhysicsWorld::KinematicAt` for a slot with no kinematic entry.
-		constexpr uint32_t KINEMATIC_NOWHERE = UINT32_MAX;
-
-		// Writes one collider's proxy and its record: in place when the tables
-		// already hold `index`, appended otherwise.
-		//
-		// `Proxy::Id` is the index the two arrays share, not the entity - see
-		// `PhysicsWorld`, which explains why. The entity is on the record, so
-		// resolving a candidate is a subscript and never a store lookup.
-		core::AABB WriteEntry(
-			spatial::Proxy &proxy,
-			uint64_t index,
-			std::vector<ColliderRecord> &records,
-			std::vector<PlacedCollider> &shapes,
-			const scene::CollisionShapes *baked,
-			ecs::Entity entity,
-			const scene::Transform &transform,
-			const scene::Collider &collider,
-			const scene::Motion *motion,
-			float deltaSeconds
-		) {
-			// A caller filling rows in parallel sizes both tables first and each
-			// worker writes only its own index; a serial caller appends.
-			const bool positional = index < records.size();
-			if (positional) {
-				records[index] = ColliderRecord{entity, collider.Layer, collider.Mask};
-			} else {
-				records.push_back(ColliderRecord{entity, collider.Layer, collider.Mask});
-			}
-
-			// **The placed shape, resolved here because this is where the two
-			// components are already in hand.** The narrow phase used to do this
-			// once per *pair* - twenty-five thousand times for ten thousand
-			// colliders - and every one of those was a re-read of the
-			// `Transform` this loop has just read. See `PlacedCollider`, which
-			// carries the measurement.
-			//
-			// The table is looked up only for the kinds that name one, so a
-			// world of boxes pays nothing for a feature it does not use.
-			const collision::ConvexHull *hull = nullptr;
-			const collision::TriangleMesh *mesh = nullptr;
-			if (baked != nullptr) {
-				if (collider.Shape == scene::ShapeKind::Hull) {
-					hull = baked->FindHull(collider.Geometry);
-				} else if (collider.Shape == scene::ShapeKind::Mesh) {
-					mesh = baked->FindMesh(collider.Geometry);
-				}
-			}
-
-			PlacedCollider placed{
-				ShapeInstance{transform.Frame, collider.Extent, collider.Shape, hull, mesh},
-				collider.Trigger,
-				core::Vector3::Zero,
-				core::Vector3::Zero,
-			};
-			placed.TouchDisabled = collider.TouchDisabled;
-			const core::AABB bounds = ShapeReach(placed.Shape);
-			core::AABB queryBounds = bounds;
-			placed.MaximumRadius = bounds.Size().Magnitude() * 0.5f;
-			if (motion != nullptr && deltaSeconds > 0.0f) {
-				placed.LinearVelocity = motion->Linear;
-				placed.AngularVelocity = motion->Angular;
-
-				if (motion->Linear.MagnitudeSquared() > 0.0f || motion->Angular.MagnitudeSquared() > 0.0f) {
-					const core::Vector3 margin{
-						SPECULATIVE_DISTANCE, SPECULATIVE_DISTANCE, SPECULATIVE_DISTANCE
-					};
-					queryBounds = core::AABB{queryBounds.Minimum - margin, queryBounds.Maximum + margin};
-				}
-			}
-
-			proxy = spatial::Proxy{index, bounds, collider.Layer};
-			if (positional) {
-				shapes[index] = placed;
-			} else {
-				shapes.push_back(placed);
-			}
-			return queryBounds;
-		}
-
-		// Whether every collider the static index was built from still belongs
-		// in it. With the count unchanged, all old members present means the set
-		// is the same set, however the tree around them was relinked.
-		template <class Admitted>
-		bool StaticMembersHold(
-			const ecs::Store &store, const PhysicsScope &scope, PhysicsWorld &world, const Admitted &admitted
-		) {
-			for (const ColliderRecord &record : PipelineInternals::StaticRecords(world)) {
-				const ecs::Entity entity = record.Owner;
-				if (!store.Alive(entity) || !store.Has<scene::Transform>(entity) ||
-					!store.Has<scene::Collider>(entity) || store.Has<scene::Motion>(entity) ||
-					!InScope(store, entity, scope) || !admitted(entity)) {
-					return false;
-				}
-			}
-			return true;
-		}
-
-		// Whether a collider that cannot move has been created, destroyed or
-		// written since the static index was last built.
-		//
-		// Two gates, and the outer one is what makes this cheap. `Changes` only
-		// moves for a write through `Set` to an observed component, so an
-		// unchanged counter means nothing authored has happened and there is
-		// nothing to walk. The inner gate is the walk itself, which asks which
-		// of the changed rows were static ones.
-		//
-		// **A consumer calling `Store::MarkAllChanged<Transform>` every tick
-		// defeats the outer gate**, because that claim covers the anchored rows
-		// too. The static index then rebuilds every tick: correct, and the cost
-		// the second index exists to avoid. It is why `IntegrateMotion` does not
-		// make that claim.
-		// What changed in the static set since the index was built. `Moved`
-		// means only existing static colliders were moved or reshaped, listed
-		// in `moved`, which the caller may patch in place.
-		enum class StaticChange : uint8_t { None, Moved, Rebuild };
-
-		template <class Admitted>
-		StaticChange StaticSetChanged(
-			ecs::Store &store,
-			const PhysicsScope &scope,
-			PhysicsWorld &world,
-			size_t staticCount,
-			const Admitted &admitted,
-			std::vector<ecs::Entity> &moved
-		) {
-			moved.clear();
-			if (PipelineInternals::StaticStale(world)) {
-				return StaticChange::Rebuild;
-			}
-			if (staticCount != PipelineInternals::StaticRecords(world).size()) {
-				return StaticChange::Rebuild;
-			}
-			const uint64_t version = store.ChangeVersion();
-			if (version == PipelineInternals::StaticChangeVersion(world)) {
-				return StaticChange::None;
-			}
-			PipelineInternals::StaticChangeVersion(world) = version;
-			bool ownershipChanged = false;
-			const bool limited = PhysicsWorkActive(scope);
-			if (limited)
-				ChargePhysicsWork(
-					scope, PhysicsWorkStage::BroadphaseSync, store.Query<const ecs::Hierarchy>().Count()
-				);
-			store.EachChanged<const ecs::Hierarchy>([&](ecs::Entity, const ecs::Hierarchy &) {
-				ownershipChanged = true;
-			});
-			if (limited)
-				ChargePhysicsWork(
-					scope, PhysicsWorkStage::BroadphaseSync, store.Query<const ecs::ClientLocal>().Count()
-				);
-			store.EachChanged<const ecs::ClientLocal>([&](ecs::Entity, const ecs::ClientLocal &) {
-				ownershipChanged = true;
-			});
-			// Parenting anything relinks its new siblings and parent, so a changed
-			// tree row says nothing about which static colliders moved owner.
-			if (ownershipChanged) {
-				if (limited)
-					ChargePhysicsWork(
-						scope,
-						PhysicsWorkStage::BroadphaseSync,
-						PipelineInternals::StaticRecords(world).size()
-					);
-				if (!StaticMembersHold(store, scope, world, admitted)) return StaticChange::Rebuild;
-			}
-
-			// A row with a `Motion` is in the other index and its change is
-			// nothing to do with this one. Neither is a row with no `Collider`:
-			// a camera orbiting every tick is not in either index, and counting
-			// it rebuilt every static collider each tick.
-			if (limited)
-				ChargePhysicsWork(
-					scope, PhysicsWorkStage::BroadphaseSync, store.Query<const scene::Transform>().Count()
-				);
-			store.EachChanged<const scene::Transform>([&](ecs::Entity entity, const scene::Transform &) {
-				if (!store.Has<scene::Motion>(entity) && store.Has<scene::Collider>(entity) &&
-					InScope(store, entity, scope))
-					moved.push_back(entity);
-			});
-
-			if (limited)
-				ChargePhysicsWork(
-					scope, PhysicsWorkStage::BroadphaseSync, store.Query<const scene::Collider>().Count()
-				);
-			store.EachChanged<const scene::Collider>([&](ecs::Entity entity, const scene::Collider &) {
-				if (!store.Has<scene::Motion>(entity) && InScope(store, entity, scope))
-					moved.push_back(entity);
-			});
-			return moved.empty() ? StaticChange::None : StaticChange::Moved;
-		}
 	}
 
-	void SyncBroadphase(ecs::Store &store) {
-		SyncBroadphase(store, PrimaryScope(store));
-	}
-
-	void SyncBroadphase(ecs::Store &store, const PhysicsScope &scope) {
+	// @param pairs Whether `BroadPhase` may be asked for pairs. Without, the
+	//              moving colliders always go into the grid: the tree keeps the
+	//              pairs of a heap, which costs many grids to find.
+	static void IndexColliders(ecs::Store &store, const PhysicsScope &scope, bool pairs) {
 		ChargePhysicsWork(scope, PhysicsWorkStage::BroadphaseSync, 0);
 		ENGINE_PROFILE_CAT("physics.sync-broadphase", core::ProfileCategory::Physics);
+		StageRecord observed(store, scope, PhysicsObservationBoundary::BroadPhaseIndex);
 
 		PhysicsWorld *world = scope.World;
 		if (world == nullptr) return;
@@ -334,12 +130,8 @@ namespace engine::physics {
 		std::vector<PlacedCollider> &dynamicShapes = PipelineInternals::DynamicShapes(*world);
 		std::vector<core::AABB> &previous = PipelineInternals::PreviousDynamicBounds(*world);
 		std::vector<ecs::Entity> &previousOwners = PipelineInternals::PreviousDynamicOwners(*world);
+		if (!pairs) PipelineInternals::DynamicTreeActive(*world) = false;
 		const bool treeWasActive = PipelineInternals::DynamicTreeActive(*world);
-		dynamicBounds.clear();
-		speculativeBounds.clear();
-		dynamicProxies.clear();
-		dynamicRecords.clear();
-		dynamicShapes.clear();
 
 		// Resolved once for the walk rather than per collider, which is the same
 		// decision the solver makes about `scene::SurfaceTable`.
@@ -348,9 +140,14 @@ namespace engine::physics {
 		// A ViewportFrame root's walks also visit other such roots' rows, so it
 		// admits row by row and never takes the positional parallel fill.
 		const bool exactRows = scope.Primary;
-		const auto admitted = [&](ecs::Entity entity) {
-			return InScopeRow(store, entity, scope) &&
-				   (localCounts.Total == 0 || !ClientLocalForPhysics(store, scope, entity));
+		const ColliderAdmission admitted{&store, &scope, localCounts.Total};
+		// A parked body keeps its velocity and does not move by it, so it closes
+		// on nothing this tick.
+		const PhysicsWorkBudget *window = scope.Budget;
+		const auto moves =
+			[window](ecs::Entity entity, const scene::Motion &motion) -> const scene::Motion & {
+			static constexpr scene::Motion STILL{};
+			return PhysicsBodyParked(window, entity) ? STILL : motion;
 		};
 
 		{
@@ -387,8 +184,8 @@ namespace engine::physics {
 				) -
 				localCounts.Dynamic;
 			const bool recoveryProbe =
-				!treeWasActive && PipelineInternals::DynamicTreeSettledFrames(*world) <= 1;
-			const bool gatherProxies = treeWasActive || tree.ProxyCount() == 0;
+				pairs && !treeWasActive && PipelineInternals::DynamicTreeSettledFrames(*world) <= 1;
+			const bool gatherProxies = pairs ? treeWasActive || tree.ProxyCount() == 0 : dynamicCount == 0;
 			dynamicBounds.resize(dynamicCount);
 			speculativeBounds.resize(dynamicCount);
 			dynamicProxies.resize(gatherProxies ? dynamicCount : 0);
@@ -409,6 +206,8 @@ namespace engine::physics {
 					// place in the iteration is its proxy index and rows fill on
 					// workers. The result is the same arrays the serial walk writes.
 					if (localCounts.Total == 0 && exactRows) {
+						// The last tick's rows stay until they are written over. Making
+						// empty ones first is serial work as large as the fill.
 						dynamicRecords.reserve(dynamicCount);
 						dynamicShapes.reserve(dynamicCount);
 						dynamicRecords.resize(dynamicCount);
@@ -435,7 +234,7 @@ namespace engine::physics {
 											entities[row],
 											transforms[row],
 											colliders[row],
-											&motions[row],
+											&moves(entities[row], motions[row]),
 											deltaSeconds
 										);
 										dynamicBounds[at] = proxies[at].Bounds;
@@ -445,6 +244,8 @@ namespace engine::physics {
 							);
 						return;
 					}
+					dynamicRecords.clear();
+					dynamicShapes.clear();
 					size_t written = 0;
 					Scoped(
 						store.Query<const scene::Transform, const scene::Collider, const scene::Motion>(),
@@ -464,7 +265,7 @@ namespace engine::physics {
 								entity,
 								transform,
 								collider,
-								&motion,
+								&moves(entity, motion),
 								deltaSeconds
 							);
 							dynamicBounds[written] = proxies[written].Bounds;
@@ -483,6 +284,8 @@ namespace engine::physics {
 			}
 			const auto gather = [&](auto &&writeProxy) {
 				ENGINE_PROFILE_CAT("physics.gather-dynamic", core::ProfileCategory::Physics);
+				dynamicRecords.clear();
+				dynamicShapes.clear();
 				size_t written = 0;
 				Scoped(
 					store.Query<const scene::Transform, const scene::Collider, const scene::Motion>(), scope
@@ -507,7 +310,7 @@ namespace engine::physics {
 							entity,
 							transform,
 							collider,
-							&motion,
+							&moves(entity, motion),
 							deltaSeconds
 						);
 						dynamicBounds[written] = proxy.Bounds;
@@ -565,7 +368,7 @@ namespace engine::physics {
 			bool preflightSampled = false;
 			bool useTree = PipelineInternals::DynamicTreeActive(*world) && !treeWasActive;
 			if (directGridGather) {
-				PipelineInternals::DynamicTreeSettledFrames(*world)--;
+				if (pairs) PipelineInternals::DynamicTreeSettledFrames(*world)--;
 			} else if (!gatherProxies) {
 				if (!useTree && recoveryProbe) {
 					PipelineInternals::DynamicTreeSettledFrames(*world) = DYNAMIC_TREE_SETTLED_FRAMES;
@@ -629,44 +432,20 @@ namespace engine::physics {
 			if (compareRecovery) {
 				previous = dynamicBounds;
 			}
-			if (treeWasActive != useTree) {
-				core::Metrics::SetGauge("physics.dynamic_index.mode", useTree ? 1.0 : 0.0);
-			}
-			if (treeWasActive || recoveryProbe || useTree) {
+			if (observed && preflightSampled) {
 				const spatial::DynamicBvhStats treeStats = tree.Stats();
-				core::Metrics::SetGauge(
-					"physics.dynamic_bvh.preflight_escaped", static_cast<double>(preflight.EscapedLeaves)
-				);
-				core::Metrics::SetGauge(
-					"physics.dynamic_bvh.preflight_sampled", preflightSampled ? 1.0 : 0.0
-				);
-				core::Metrics::SetGauge(
-					"physics.dynamic_bvh.refitted",
-					preflightSampled && useTree ? static_cast<double>(treeStats.RefittedLeaves) : 0.0
-				);
-				core::Metrics::SetGauge(
-					"physics.dynamic_bvh.reinserted",
-					preflightSampled && useTree ? static_cast<double>(treeStats.ReinsertedLeaves) : 0.0
-				);
-				core::Metrics::SetGauge(
-					"physics.dynamic_bvh.full_rebuilds", static_cast<double>(treeStats.Rebuilds)
-				);
-				core::Metrics::SetGauge(
-					"physics.dynamic_bvh.support_retained_bytes",
-					static_cast<double>(
-						treeStats.RetainedBytes + dynamicProxies.capacity() * sizeof(spatial::Proxy) +
-						previous.capacity() * sizeof(core::AABB) +
-						previousOwners.capacity() * sizeof(ecs::Entity)
-					)
-				);
+				observed.Set(PhysicsField::EscapedLeaves, preflight.EscapedLeaves);
+				if (useTree) {
+					observed.Set(PhysicsField::RefittedLeaves, treeStats.RefittedLeaves);
+					observed.Set(PhysicsField::ReinsertedLeaves, treeStats.ReinsertedLeaves);
+				}
 			}
 		}
 		PipelineInternals::DynamicRebuildCount(*world)++;
 
 		// Every collider, minus the ones that just went into the dynamic index.
 		// `ecs::Store` has no "without this component" query term, so the count
-		// is a subtraction and the pass below asks per row - which is affordable
-		// exactly because it is not a per-tick pass.
+		// is a subtraction.
 		size_t colliders = 0;
 		{
 			ENGINE_PROFILE_CAT("physics.count-colliders", core::ProfileCategory::Physics);
@@ -676,157 +455,18 @@ namespace engine::physics {
 				) -
 				localCounts.Total;
 		}
-		const size_t staticCount = colliders - dynamicRecords.size();
+		SyncStaticColliders(store, scope, admitted, colliders - dynamicRecords.size(), baked);
+	}
 
-		static thread_local std::vector<ecs::Entity> moved;
-		StaticChange change = StaticSetChanged(store, scope, *world, staticCount, admitted, moved);
+	void SyncBroadphase(ecs::Store &store) {
+		SyncBroadphase(store, PrimaryScope(store));
+	}
 
-		std::vector<ColliderRecord> &staticRecords = PipelineInternals::StaticRecords(*world);
-		std::vector<PlacedCollider> &staticShapes = PipelineInternals::StaticShapes(*world);
-		std::unordered_map<uint64_t, uint32_t> &staticSlots = PipelineInternals::StaticSlots(*world);
-		spatial::HashGrid &staticIndex = PipelineInternals::StaticIndex(*world);
-		spatial::HashGrid &kinematicIndex = PipelineInternals::KinematicIndex(*world);
-		std::vector<uint8_t> &staticMoving = PipelineInternals::StaticMoving(*world);
-		std::vector<spatial::Proxy> &kinematic = PipelineInternals::KinematicProxies(*world);
-		std::vector<uint32_t> &kinematicAt = PipelineInternals::KinematicAt(*world);
-		std::vector<uint64_t> &movedAt = PipelineInternals::StaticMovedAt(*world);
-		const uint64_t sync = ++PipelineInternals::StaticSyncs(*world);
+	void SyncBroadphase(ecs::Store &store, const PhysicsScope &scope) {
+		IndexColliders(store, scope, true);
+	}
 
-		// **Movers that have gone still return to the static grid**, by the
-		// rebuild below, once a quarter of the kinematic grid has been still for
-		// `KINEMATIC_QUIET_SYNCS`. One rebuild returns the whole quiet batch.
-		if (change != StaticChange::Rebuild && !kinematic.empty()) {
-			size_t quiet = 0;
-			for (const spatial::Proxy &proxy : kinematic)
-				if (sync - movedAt[proxy.Id] > KINEMATIC_QUIET_SYNCS) quiet++;
-			if (quiet * 4 >= kinematic.size()) change = StaticChange::Rebuild;
-		}
-		if (change == StaticChange::None) {
-			return;
-		}
-
-		// **Moved anchored parts: patch or move to the kinematic grid, never
-		// rebuild every static collider.** Each moved row is rewritten in its
-		// own slot. Within the cells the static grid holds it in, it is refitted
-		// there; otherwise it moves to the kinematic grid, which is small and
-		// refitted or rebuilt alone. The static grid keeps the slot's old entry,
-		// which `StaticMoving` hides from queries.
-		if (change == StaticChange::Moved) {
-			ENGINE_PROFILE_CAT("physics.patch-static", core::ProfileCategory::Physics);
-			static thread_local std::vector<ColliderRecord> record;
-			static thread_local std::vector<PlacedCollider> shape;
-			staticMoving.resize(staticRecords.size(), 0);
-			kinematicAt.resize(staticRecords.size(), KINEMATIC_NOWHERE);
-			movedAt.resize(staticRecords.size(), 0);
-			bool patched = true;
-			bool kinematicChanged = false;
-			bool kinematicRefits = true;
-			for (const ecs::Entity entity : moved) {
-				const auto slot = staticSlots.find(entity.Id);
-				const auto *transform = store.Get<scene::Transform>(entity);
-				const auto *collider = store.Get<scene::Collider>(entity);
-				if (slot == staticSlots.end() || transform == nullptr || collider == nullptr) {
-					patched = false;
-					break;
-				}
-				const uint32_t at = slot->second;
-				record.clear();
-				shape.clear();
-				spatial::Proxy proxy;
-				(void)WriteEntry(
-					proxy, at, record, shape, baked, entity, *transform, *collider, nullptr, 0.0f
-				);
-				staticRecords[at] = record.front();
-				staticShapes[at] = shape.front();
-				movedAt[at] = sync;
-				if (staticMoving[at] != 0) {
-					kinematic[kinematicAt[at]] = proxy;
-					kinematicRefits = kinematicRefits && kinematicIndex.Refit(kinematicAt[at], proxy.Bounds);
-					kinematicChanged = true;
-				} else if (!staticIndex.Refit(at, proxy.Bounds)) {
-					staticMoving[at] = 1;
-					kinematicAt[at] = static_cast<uint32_t>(kinematic.size());
-					kinematic.push_back(proxy);
-					kinematicChanged = true;
-					kinematicRefits = false;
-				}
-			}
-			if (patched) {
-				if (kinematicChanged && !kinematicRefits) {
-					ENGINE_PROFILE_CAT("physics.index-kinematic", core::ProfileCategory::Physics);
-					if (world->CellSizeMeasured())
-						kinematicIndex.SetCellSize(spatial::SuggestCellSize(kinematic));
-					RebuildPhysicsGrid(scope, kinematicIndex, std::span<const spatial::Proxy>(kinematic));
-					PipelineInternals::KinematicRebuildCount(*world)++;
-				}
-				PipelineInternals::StaticPatchCount(*world)++;
-				PipelineInternals::StaticChangeVersion(*world) = store.ChangeVersion();
-				return;
-			}
-		}
-
-		// A rebuild returns every mover to the static grid.
-		staticMoving.clear();
-		kinematic.clear();
-		kinematicAt.clear();
-		movedAt.clear();
-		kinematicIndex.Clear();
-
-		staticRecords.clear();
-		staticShapes.clear();
-		staticSlots.clear();
-
-		{
-			// Only on a tick where the static set actually changed, which is what
-			// makes it worth its own row: a span that is absent from most frames
-			// and 4 ms on one of them is exactly what the RMAX column is for.
-			ENGINE_PROFILE_CAT("physics.index-static", core::ProfileCategory::Physics);
-
-			// **Sized independently of the dynamic half, because the two hold
-			// different things.** A scene's static geometry is walls and floors
-			// and its dynamic set is crates and characters; one spacing chosen
-			// for the union of them is chosen for neither. Both are queried by
-			// the same dynamic proxies, and a query costs what the *index* it
-			// walks costs rather than what the querying box is.
-			RebuildPhysicsGridGenerated(
-				scope,
-				staticIndex,
-				staticCount,
-				[&store, &scope, &staticRecords, &staticShapes, &staticSlots, &admitted, baked](
-					std::span<spatial::Proxy> proxies
-				) {
-					size_t written = 0;
-					Scoped(store.Query<const scene::Transform, const scene::Collider>(), scope)
-						.Each([&](ecs::Entity entity,
-								  const scene::Transform &transform,
-								  const scene::Collider &collider) {
-							// The per-row question the ECS cannot express as a query term.
-							// It costs a sparse-set lookup per collider, and it is paid when
-							// the static set changes rather than once a tick.
-							if (store.Has<scene::Motion>(entity) || !admitted(entity)) {
-								return;
-							}
-							(void)WriteEntry(
-								proxies[written],
-								static_cast<uint64_t>(written),
-								staticRecords,
-								staticShapes,
-								baked,
-								entity,
-								transform,
-								collider,
-								nullptr,
-								0.0f
-							);
-							staticSlots[entity.Id] = static_cast<uint32_t>(written);
-							written++;
-						});
-				},
-				world->CellSizeMeasured()
-			);
-		}
-		PipelineInternals::StaticRebuildCount(*world)++;
-		PipelineInternals::StaticStale(*world) = false;
-		PipelineInternals::StaticChangeVersion(*world) = store.ChangeVersion();
+	void SyncQueryIndex(ecs::Store &store) {
+		IndexColliders(store, PrimaryScope(store), false);
 	}
 }

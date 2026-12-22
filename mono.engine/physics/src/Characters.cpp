@@ -1,10 +1,17 @@
+#include "HeldCharacters.hpp"
+
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/Characters.hpp>
 #include <engine/physics/Clock.hpp>
+#include <engine/physics/PlatformStand.hpp>
+#include <engine/physics/Ragdolls.hpp>
 #include <engine/physics/Wormholes.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/MotorRigs.hpp>
+#include <engine/scene/vehicles/Seats.hpp>
 
 namespace engine::physics {
 
@@ -43,6 +50,69 @@ namespace engine::physics {
 			LinkCharacters(store);
 		});
 
+		// Before the link, which looks for the root part a rig is steered by.
+		scene::RegisterMotorRigSystems(scheduler, ecs::Phase::PreSimulation);
+
+		// Who is limp and who is in which seat is settled before anybody walks or any
+		// wheel is driven: up first, so that a character back on its feet steps this
+		// tick. Ragdolls before seats, since going limp takes a character out of one.
+		scheduler.Add(
+			"character.ragdolls",
+			ecs::Phase::PreSimulation,
+			[](ecs::Store &store) {
+				if (!IsPhysicsPaused(store)) (void)StepRagdolls(store);
+			},
+			ecs::SystemOrder{{"character.seats"}, {"character.link"}, {"character.step"}}
+		);
+		scheduler.SetCategory("character.ragdolls", core::ProfileCategory::Bones);
+		scheduler.Add(
+			"character.ragdolls.carry",
+			ecs::Phase::PostSimulation,
+			[](ecs::Store &store) {
+				if (!IsPhysicsPaused(store)) (void)CarryRagdolls(store);
+			},
+			ecs::SystemOrder{{}, {}, {"wormhole.ride"}, {"physics.contacts"}}
+		);
+		scheduler.SetCategory("character.ragdolls.carry", core::ProfileCategory::Bones);
+		scheduler.Add(
+			"character.seats",
+			ecs::Phase::PreSimulation,
+			[](ecs::Store &store) {
+				ENGINE_PROFILE_CAT("character.seats", core::ProfileCategory::Physics);
+				if (IsPhysicsPaused(store)) return;
+				(void)scene::DriveSeats(store);
+				(void)ReleaseHeldCharacters(store);
+			},
+			ecs::SystemOrder{{}, {"character.link"}, {"character.step"}, {"character-control"}}
+		);
+		scheduler.Add(
+			"character.seats.carry",
+			ecs::Phase::PostSimulation,
+			[](ecs::Store &store) {
+				if (!IsPhysicsPaused(store)) (void)CarrySeated(store);
+			},
+			ecs::SystemOrder{{}, {}, {"wormhole.ride"}, {"physics.contacts"}}
+		);
+
+		// A platform standing character is loose for the whole step, and is seen in
+		// that state after it.
+		scheduler.Add(
+			"character.platform",
+			ecs::Phase::PreSimulation,
+			[](ecs::Store &store) {
+				if (!IsPhysicsPaused(store)) (void)StepPlatformStands(store);
+			},
+			ecs::SystemOrder{{}, {"character.seats"}, {"character.step", "scene.gravity"}}
+		);
+		scheduler.Add(
+			"character.platform.carry",
+			ecs::Phase::PostSimulation,
+			[](ecs::Store &store) {
+				if (!IsPhysicsPaused(store)) (void)CarryPlatformStands(store);
+			},
+			ecs::SystemOrder{{}, {}, {"wormhole.ride"}, {"physics.contacts"}}
+		);
+
 		// Wormhole riders, doorway frames and the eye through a throat.
 		RegisterWormholeSystems(scheduler);
 
@@ -62,5 +132,6 @@ namespace engine::physics {
 			},
 			ecs::SystemOrder{{}, {}, {}, {"evaluate-animations", "scene.ik"}}
 		);
+		scheduler.SetCategory("character.pose", core::ProfileCategory::Bones);
 	}
 }

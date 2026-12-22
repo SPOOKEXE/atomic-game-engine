@@ -8,11 +8,15 @@
 // simpler test.
 
 #include "DataFactoryHost.hpp"
+#include "EditorState.hpp"
 #include "ExternalEditor.hpp"
 #include "ImageComposer.hpp"
 #include "RenderPipelineDocumentAdapter.hpp"
+#include "StreamedWorlds.hpp"
 
 #include <engine/assets/ContentHash.hpp>
+#include <engine/assets/LocalStore.hpp>
+#include <engine/assets/Signature.hpp>
 #include <engine/control/Surface.hpp>
 #include <engine/core/HeapProfile.hpp>
 #include <engine/core/Paths.hpp>
@@ -31,6 +35,7 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
+#include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/script/Clock.hpp>
 #include <engine/script/Host.hpp>
 #include <engine/script/Instances.hpp>
@@ -45,6 +50,8 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <cdn/LocalPublish.hpp>
+#include <chrono>
 #include <csignal>
 #include <fstream>
 #include <functional>
@@ -65,6 +72,7 @@
 #include <studio/Plugins.hpp>
 #include <studio/RenderPipelineGraph.hpp>
 #include <studio/Termination.hpp>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -416,7 +424,7 @@ namespace studio {
 
 		static std::pair<engine::angview::View *, engine::ang::Graph *> RenderGraph(Editor &editor) {
 			editor.PrepareRenderPipelineCanvas();
-			return {editor.RenderPipelineCanvas.get(), &editor.RenderPipelineGraph};
+			return {editor.RenderPipelineCanvas.get(), &editor.State->RenderPipelines.ViewedCanvas()};
 		}
 
 		static ImageComposerState &ImageComposer(Editor &editor) {
@@ -440,6 +448,14 @@ namespace studio {
 			editor.ShowSettings = false;
 		}
 
+		static bool HistoryVisible(const Editor &editor) {
+			return editor.ShowHistory;
+		}
+
+		static void ClearPlugins(Editor &editor) {
+			editor.Plugins.clear();
+		}
+
 		static bool HeapVisible(const Editor &editor) {
 			return editor.ShowHeap;
 		}
@@ -461,6 +477,19 @@ namespace studio {
 
 		static void AcceptUniverse(Editor &editor) {
 			editor.AcceptUniverseOpen();
+		}
+
+		static ContentSources &Sources(Editor &editor) {
+			return editor.Content;
+		}
+		static engine::world::Universe &Worlds(Editor &editor) {
+			return *editor.Universe;
+		}
+		static bool WaitingForCells(const Editor &editor) {
+			return editor.State->CellWait != nullptr;
+		}
+		static void CancelCellWait(Editor &editor) {
+			editor.State->CellWait->Cancelled.store(true);
 		}
 
 		static void Discard(Editor &editor) {
@@ -2197,6 +2226,76 @@ TEST_CASE("replacing the game asks before discarding unsaved work", "[studio][to
 		studio::ToolsProbe::AcceptUniverse(editor);
 		CHECK(studio::ToolsProbe::GamePath(editor) == path);
 		CHECK_FALSE(studio::ToolsProbe::HasUnsavedScene(editor));
+	}
+
+	SECTION("a game whose cells are in bundles opens once they are in") {
+		namespace game = engine::game;
+		Context context;
+		TemporaryConfig config;
+		game::RegisterGameClasses();
+		const auto paths = engine::assets::LocalPathsUnder(config.Root / "store");
+		REQUIRE(engine::assets::EnsureLocalStore(paths));
+		engine::world::Universe source;
+		const auto town = source.Create({.Name = Name("Town")});
+		(void)source.Enter(town, [](Store &store) {
+			const Entity workspace = engine::scene::InstallServices(store);
+			const bool on = true;
+			REQUIRE(store.SetProperty(
+				engine::scene::WorldStreamingServiceOf(store), Name("Enabled"), &on, sizeof(on)
+			));
+			const Entity house = store.CreateInstance(engine::scene::PartClass(), "House");
+			REQUIRE(store.SetParent(house, workspace));
+		});
+		size_t cells = 0;
+		std::string error;
+		REQUIRE(studio::BakeStreamedWorlds(source, paths.Baked, cells, error));
+		REQUIRE(cells == 1);
+		const auto signing = engine::assets::SigningKey::FromSeed(std::vector<std::byte>(32, std::byte{7}));
+		REQUIRE(cdn::PublishLocal(paths, *signing, 1).has_value());
+		const auto path = config.Root / "town.auniverse";
+		game::UniverseFileOptions options;
+		options.BakedCells = paths.Baked;
+		REQUIRE(game::SaveUniverse(source, Name("Game"), {}, path, options, error));
+
+		studio::Editor editor;
+		studio::ToolsProbe::PrepareUnsavedGame(editor);
+		studio::ToolsProbe::SetModified(editor, false);
+		studio::ContentSources &content = studio::ToolsProbe::Sources(editor);
+		content.Sources = {
+			{.Name = "here",
+			 .Kind = engine::delivery::SourceKind::Directory,
+			 .Location = paths.Processed.string(),
+			 .Enabled = true,
+			 .Role = engine::delivery::SourceRole::Read}
+		};
+		content.PublisherKey = signing->Public().ToHex();
+		const auto open = [&](bool cancel) {
+			studio::ToolsProbe::RequestOpen(editor, path);
+			REQUIRE(studio::ToolsProbe::UniversePermissionPending(editor));
+			studio::ToolsProbe::AcceptUniverse(editor);
+			// Nothing is replaced while the window is up.
+			REQUIRE(studio::ToolsProbe::WaitingForCells(editor));
+			CHECK(studio::ToolsProbe::GamePath(editor) != path);
+			if (cancel) studio::ToolsProbe::CancelCellWait(editor);
+			for (int frame = 0; frame < 4'000 && studio::ToolsProbe::WaitingForCells(editor); frame++) {
+				ImGui::NewFrame();
+				studio::ToolsProbe::DrawDialogs(editor);
+				ImGui::Render();
+				std::this_thread::sleep_for(std::chrono::milliseconds(5));
+			}
+			REQUIRE_FALSE(studio::ToolsProbe::WaitingForCells(editor));
+		};
+		open(true);
+		CHECK(studio::ToolsProbe::GamePath(editor) != path);
+		open(false);
+		CHECK(studio::ToolsProbe::GamePath(editor) == path);
+		engine::world::Universe &opened = studio::ToolsProbe::Worlds(editor);
+		bool here = false;
+		(void)opened.Enter(opened.Find(Name("Town")), [&](Store &store) {
+			here =
+				store.FindFirstChild(engine::scene::WorkspaceOf(store), "House") != engine::ecs::NULL_ENTITY;
+		});
+		CHECK(here);
 	}
 
 	SECTION("new game palette and shortcut ask before replacing work") {
@@ -6079,6 +6178,75 @@ TEST_CASE(
 		studio::Keybinds::SetScope(oldScope);
 	}
 
+	SECTION("a key saved for a plugin widget works once the plugin runs, and a panel key toggles") {
+		Context context;
+		studio::Editor editor;
+		studio::ToolsProbe::PrepareUnsavedGame(editor);
+		const auto oldScope = studio::Keybinds::CurrentScope();
+		studio::Keybinds::SetScope(studio::Scope::Global);
+
+		// Read before the rows exist, as start-up does.
+		TemporaryConfig config;
+		const std::filesystem::path path = studio::ConfigPath("late-keybinds.ini");
+		{
+			std::ofstream out(path, std::ios::trunc);
+			out << "plugin.test_late.panel = F21\n";
+		}
+		REQUIRE(studio::Keybinds::Load(path));
+
+		const auto press = [&](ImGuiKey key) {
+			ImGui::GetIO().AddKeyEvent(key, true);
+			ImGui::NewFrame();
+			studio::ToolsProbe::DrawShortcuts(editor);
+			ImGui::Render();
+			ImGui::GetIO().AddKeyEvent(key, false);
+			ImGui::NewFrame();
+			studio::ToolsProbe::DrawShortcuts(editor);
+			ImGui::Render();
+		};
+		press(ImGuiKey_F21);
+		CHECK(studio::Keybinds::Find("plugin.test_late.panel") == nullptr);
+
+		studio::LoadedCppPlugin plugin;
+		plugin.Manifest.Id = "test late";
+		plugin.Manifest.Name = "Test Late";
+		studio::PluginWidget widget;
+		widget.Id = "panel";
+		widget.Title = "Late Panel";
+		plugin.Widgets.push_back(std::move(widget));
+		studio::ToolsProbe::AddPlugin(editor, plugin);
+
+		// Not running yet, so it has no row and its key does nothing.
+		press(ImGuiKey_F21);
+		CHECK(studio::Keybinds::Find("plugin.test_late.panel") == nullptr);
+
+		// The first frame it runs gives it the row and the saved key.
+		plugin.Running = true;
+		press(ImGuiKey_F22);
+		REQUIRE(studio::Keybinds::Find("plugin.test_late.panel") != nullptr);
+		press(ImGuiKey_F21);
+		CHECK(plugin.Widgets.front().Open);
+		press(ImGuiKey_F21);
+		CHECK_FALSE(plugin.Widgets.front().Open);
+
+		// A panel with no `Action` toggles once per press.
+		REQUIRE(studio::Keybinds::Set("panel.history", studio::Chord{ImGuiKey_F23}));
+		const bool history = studio::ToolsProbe::HistoryVisible(editor);
+		ImGui::NewFrame();
+		ImGui::Render();
+		press(ImGuiKey_F23);
+		CHECK(studio::ToolsProbe::HistoryVisible(editor) != history);
+
+		plugin.Running = false;
+		press(ImGuiKey_F21);
+		CHECK_FALSE(plugin.Widgets.front().Open);
+
+		studio::ToolsProbe::ClearPlugins(editor);
+		studio::Keybinds::Set("plugin.test_late.panel", {});
+		studio::Keybinds::Set("panel.history", {});
+		studio::Keybinds::SetScope(oldScope);
+	}
+
 	SECTION("Escape closes the command palette with no matches") {
 		Context context;
 		studio::Editor editor;
@@ -9194,6 +9362,9 @@ TEST_CASE("plugins read and edit rendering profiles as undoable steps", "[studio
 		move.Y = -4.0f;
 		document.Record(move);
 		editor.RenderingProfiles.Set(engine::core::Name("Moved"), document);
+		const engine::core::Name shared("engine.post");
+		editor.RenderingProfiles.Set(shared, *engine::graph::BuiltinSubgraph(shared));
+		editor.RenderingProfiles.Set(engine::core::Name("Frame"), engine::graph::DefaultPbrDocument());
 
 		const auto world = editor.Universe->Worlds().front();
 		studio::LoadedPlugin plugin;
@@ -9207,6 +9378,24 @@ TEST_CASE("plugins read and edit rendering profiles as undoable steps", "[studio
 				return item.AsText() == "Moved";
 			});
 			CHECK(listed);
+			// A subgraph is a part of a frame, so no world can select it.
+			CHECK(std::none_of(result.Items.begin(), result.Items.end(), [](const auto &item) {
+				return item.AsText() == "engine.post";
+			}));
+
+			const auto frame = engine::script::HostValue::Of(std::string_view("Frame"));
+			result = {};
+			REQUIRE(surface->Call("RenderPipelineService.GetNodes", std::span(&frame, 1), result, failure));
+			const auto field = [](const engine::script::HostValue &record, std::string_view key) {
+				for (const auto &[name, value] : record.Entries)
+					if (name == key) return std::string(value.AsText());
+				return std::string();
+			};
+			const auto bloom = std::find_if(result.Items.begin(), result.Items.end(), [&](const auto &item) {
+				return field(item, "Name") == "bloom";
+			});
+			REQUIRE(bloom != result.Items.end());
+			CHECK(field(*bloom, "Composite") == "post");
 
 			const auto profile = engine::script::HostValue::Of(std::string_view("Moved"));
 			REQUIRE(surface->Call(
@@ -9295,7 +9484,9 @@ TEST_CASE("plugins read and edit rendering profiles as undoable steps", "[studio
 			HostValue result;
 
 			REQUIRE(call("GetNodeKinds", {}, result));
-			CHECK(result.Items.size() == NodeCatalogue::All().size());
+			CHECK(
+				result.Items.size() == NodeCatalogue::All().size() + engine::graph::BuiltinSubgraphs().size()
+			);
 
 			const bool added = call(
 				"AddNode", {text("Plugin"), text("Source"), text(producerKind), HostValue::Of(10.0)}, result
@@ -9356,6 +9547,11 @@ TEST_CASE("plugins read and edit rendering profiles as undoable steps", "[studio
 			);
 
 			REQUIRE(call("DisconnectPort", {text("Plugin"), text("Sink"), text(input)}, result));
+			const auto cut = studio::render_pipeline::AuthoredNodes(
+				*editor.RenderingProfiles.Find(engine::core::Name("Plugin"))
+			);
+			for (const auto &read : cut[1].Reads)
+				CHECK((read.Port != input || !read.Resource.IsValid()));
 		});
 
 		// Each edit is its own step: undo walks them back, redo replays one.
@@ -9373,6 +9569,80 @@ TEST_CASE("plugins read and edit rendering profiles as undoable steps", "[studio
 		CHECK(nodes().size() == 1);
 		studio::ToolsProbe::RedoEdit(editor);
 		CHECK(nodes().size() == 2);
+	}
+
+	SECTION("plugins place, wire and tune composites") {
+		using engine::script::HostValue;
+		Context context;
+		TemporaryConfig config;
+		engine::scene::RegisterSceneClasses();
+		engine::graph::RegisterRenderNodeKinds();
+		studio::Editor editor;
+		studio::ToolsProbe::PrepareUnsavedGame(editor);
+		studio::ToolsProbe::PrepareCommands(editor);
+		const engine::core::Name frame("Default PBR");
+		editor.RenderingProfiles.Set(frame, engine::graph::DefaultPbrDocument());
+		const auto world = editor.Universe->Worlds().front();
+		studio::LoadedPlugin plugin;
+		editor.Universe->Enter(world, [&](Store &store) {
+			const auto surface = studio::MakePluginSurface(editor, plugin, store);
+			std::string failure;
+			HostValue result;
+			const auto call = [&](std::string_view method, std::vector<std::string_view> words) {
+				std::vector<HostValue> arguments{HostValue::Of(frame.Text())};
+				for (const std::string_view word : words)
+					arguments.push_back(word.empty() ? HostValue{} : HostValue::Of(word));
+				result = {};
+				failure.clear();
+				return surface->Call(
+					"RenderPipelineService." + std::string(method), arguments, result, failure
+				);
+			};
+			const auto done = [&](std::string_view method, std::vector<std::string_view> words) {
+				const bool ok = call(method, std::move(words));
+				INFO(failure);
+				REQUIRE(ok);
+			};
+			const auto text = [&] { return engine::graph::Write(*editor.RenderingProfiles.Find(frame)); };
+			const std::string before = text();
+
+			// A composite is added by its subgraph's name and waits for its wires.
+			done("AddNode", {"second", "engine.lighting"});
+			done("GetNodes", {});
+			for (const char *port : {"albedo", "normal", "material", "emissive", "linear-depth"})
+				done("ConnectPorts", {"geometry", port, "second", port});
+			CHECK(text().find("reads \"linear-depth\" \"linear-depth\"") != std::string::npos);
+			done("GetNodes", {});
+			const auto field = [](const HostValue &record, std::string_view key) -> const HostValue & {
+				static const HostValue nil;
+				for (const auto &[name, value] : record.Entries)
+					if (name == key) return value;
+				return nil;
+			};
+			const auto named = [&](std::string_view wanted) {
+				HostValue found;
+				for (const HostValue &node : result.Items)
+					if (field(node, "Name").AsText() == wanted) found = node;
+				return found;
+			};
+			CHECK(field(named("second/ssao"), "Composite").AsText() == "second");
+
+			// A node inside a composite takes a parameter by the name it runs as.
+			done("SetNodeParameter", {"ssao", "precision", "unorm16"});
+			done("GetNodes", {});
+			CHECK(field(field(named("ssao"), "Parameters"), "precision").AsText() == "unorm16");
+			CHECK(field(field(named("second/ssao"), "Parameters"), "precision").AsText().empty());
+			CHECK_FALSE(call("SetNodeParameter", {"ssao", "precision", "depth16"}));
+			CHECK(failure.find("depth16") != std::string::npos);
+			CHECK_FALSE(call("SetNodeParameter", {"ssao", "no-such-parameter", "1"}));
+			CHECK_FALSE(call("SetNodeParameter", {"lighting", "precision", "unorm16"}));
+			done("SetNodeParameter", {"ssao", "precision", ""});
+			CHECK(text().find("precision") == std::string::npos);
+
+			while (editor.Commands->CanUndo())
+				studio::ToolsProbe::UndoEdit(editor);
+			CHECK(text() == before);
+		});
 	}
 }
 

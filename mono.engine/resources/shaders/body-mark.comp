@@ -1,0 +1,97 @@
+#version 450
+
+// Decides which bodies this step simulates: the ones awake, woken, pushed, in a
+// box where the world's colliders changed, or about to be removed.
+#extension GL_GOOGLE_include_directive : require
+#include "body-common.glsl"
+layout(local_size_x = 64) in;
+// Low and high corners, `body.Levels.w` of them.
+layout(set = 0, binding = 0, std430) readonly buffer WakeBoxes { vec4 rows[]; } wakeBoxes;
+layout(set = 1, binding = 0, std430) buffer States { uint words[]; } states;
+layout(set = 1, binding = 1, std430) buffer Wakes { uint words[]; } wakes;
+layout(set = 1, binding = 2, std430) buffer Flags { uint words[]; } flags;
+layout(set = 1, binding = 3, std430) buffer Counters { uint words[]; } counters;
+#define BODY_STATE_WORDS states.words
+#define BODY_STATE_WRITES
+#include "body-state.glsl"
+shared uint alive;
+shared uint low[3];
+shared uint high[3];
+
+// How a push falls off: full at the centre, nothing at its radius.
+vec3 Pushed(vec3 position) {
+	vec3 change = vec3(0.0);
+	for (uint at = 0u; at < body.Step.y; at++) {
+		vec3 away = position - body.Extra[at * 2u].xyz;
+		float radius = body.Extra[at * 2u].w, distance = length(away);
+		if (distance >= radius) continue;
+		vec3 way = distance > 1e-4 ? away / distance : vec3(0.0, 1.0, 0.0);
+		change += way * body.Extra[at * 2u + 1u].x * (1.0 - distance / radius);
+	}
+	return change;
+}
+
+void main() {
+	if (gl_LocalInvocationIndex == 0u) {
+		alive = 0u;
+		for (uint axis = 0u; axis < 3u; axis++) {
+			low[axis] = 0xFFFFu;
+			high[axis] = 0u;
+		}
+	}
+	memoryBarrierShared();
+	barrier();
+	uint slot = gl_GlobalInvocationID.x;
+	if (slot <= body.Limits.x) flags.words[slot] = 0u;
+	if (slot < body.Limits.x && BodyAlive(slot)) {
+		BodyState s = LoadBody(slot);
+		bool changed = false;
+		if ((body.Step.w & BODY_CLEAR) != 0u) {
+			s.Alive = false;
+			changed = true;
+		}
+		// The ones a new burst is about to write over go first, so what rests
+		// on them is woken.
+		uint into = (slot + body.Limits.x - body.Levels.y) % body.Limits.x;
+		if (into < body.Levels.z && s.Expiry != 1u) {
+			s.Expiry = 1u;
+			changed = true;
+		}
+		bool dying = s.Expiry != 0u && s.Expiry <= body.Step.x;
+		vec3 push = body.Step.y == 0u ? vec3(0.0) : Pushed(s.Position);
+		if (push != vec3(0.0)) {
+			s.Linear += push;
+			s.Timer = 0u;
+			changed = true;
+		}
+		bool moved = false;
+		for (uint box = 0u; box < body.Levels.w && s.Asleep; box++)
+			moved = moved || all(greaterThanEqual(s.Position, wakeBoxes.rows[box * 2u].xyz)) &&
+								 all(lessThanEqual(s.Position, wakeBoxes.rows[box * 2u + 1u].xyz));
+		if (s.Asleep && (dying || moved || wakes.words[slot] != 0u || push != vec3(0.0) ||
+						 (body.Step.w & (BODY_CAN_SLEEP | BODY_WAKE_ALL)) != BODY_CAN_SLEEP)) {
+			s.Asleep = false;
+			s.Timer = TIMER_WOKEN;
+			changed = true;
+		}
+		if (changed) StoreBody(slot, s);
+		if (s.Alive) {
+			atomicAdd(alive, 1u);
+			uvec3 cell = uvec3(clamp(s.Position / body.Half.xyz * 0.5 + 0.5, 0.0, 1.0) * 65535.0);
+			for (uint axis = 0u; axis < 3u; axis++) {
+				atomicMin(low[axis], cell[axis]);
+				atomicMax(high[axis], cell[axis]);
+			}
+			if (!s.Asleep) flags.words[slot] = 1u;
+		}
+		wakes.words[slot] = 0u;
+	}
+	memoryBarrierShared();
+	barrier();
+	if (gl_LocalInvocationIndex != 0u || alive == 0u) return;
+	atomicAdd(counters.words[TOTAL_ALIVE], alive);
+	for (uint axis = 0u; axis < 3u; axis++) {
+		atomicMin(counters.words[BOUNDS_LOW + axis], low[axis]);
+		atomicMax(counters.words[BOUNDS_HIGH + axis], high[axis]);
+	}
+}

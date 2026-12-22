@@ -1,10 +1,5 @@
-// The world lifetime policy, which existed only inside a running editor before.
-//
-// **Every case here was previously reachable by opening the studio and waiting
-// five minutes.** That is the actual argument for hoisting it - `DEFERRED.md`
-// D00017 makes the case about a second copy, and it is right, but the dividend
-// that arrived first is that the three refusals now have assertions instead of
-// comments.
+// The world lifetime policy: when an idle world suspends, what resumes it, and
+// the three refusals that keep one running.
 
 #include <engine/testing/Suite.hpp>
 #include <engine/world/Enums.hpp>

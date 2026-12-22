@@ -6,12 +6,17 @@
 #include <engine/core/Log.hpp>
 #include <engine/core/Paths.hpp>
 #include <engine/scene/AuthoredAffordance.hpp>
+#include <engine/scene/Services.hpp>
 #include <engine/scene/Tagging.hpp>
+#include <engine/scene/characters/ToolActivation.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
+#include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/script/AffordanceService.hpp>
+#include <engine/script/ContactSignals.hpp>
 #include <engine/script/DataScriptExecutor.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/ParticleEvents.hpp>
+#include <engine/script/RemoteEvent.hpp>
 #include <engine/script/RequirePath.hpp>
 #include <engine/script/SkinContactEvents.hpp>
 #include <engine/script/SourceCache.hpp>
@@ -143,21 +148,7 @@ namespace engine::script {
 			if (message.empty()) {
 				return "the script failed";
 			}
-			for (const auto &[atom, origin] : JsOf(context).SourceOrigins) {
-				size_t position = 0;
-				while ((position = message.find(origin.CompiledName, position)) != std::string::npos) {
-					message.replace(position, origin.CompiledName.size(), origin.OriginalName);
-					position += origin.OriginalName.size();
-				}
-			}
-
-			// **The frames name what the author wrote, when a map says what that
-			// was.** A `.ts` scene is transpiled before it ever reaches this VM,
-			// so every line number QuickJS knows is a line in generated
-			// JavaScript. `MapStackFrames` rewrites the ones it can and leaves
-			// the rest alone, which is why this is unconditional rather than
-			// asking first whether the chunk was TypeScript.
-			return MapStackFrames(message);
+			return NameJsSources(context, std::move(message));
 		}
 
 		JSValue PackageDeferred(JSContext *context, JSValueConst, int, JSValueConst *) {
@@ -351,7 +342,6 @@ namespace engine::script {
 		JsOf(Context).NodeGraphSource = limits.NodeGraphs;
 		JsOf(Context).Compute = ComputeEndpoint();
 		JsOf(Context).DataLifecycle = limits.DataLifecycle;
-		JsOf(Context).RemoteEventSender = limits.RemoteEventSender;
 		JsOf(Context).ModuleHost = limits.Modules;
 		OpenJsSurface(Context);
 		OpenJsScopes(Context);
@@ -515,16 +505,6 @@ namespace engine::script {
 		return DrainJobs();
 	}
 
-	bool JavaScriptRuntime::DeliverRemoteEvent(std::span<const std::byte> message, ecs::Entity sender) {
-		EntryGuard guard(*this);
-		if (!guard) return false;
-		if (auto *budget = static_cast<Budget *>(JS_GetRuntimeOpaque(Vm)); budget != nullptr)
-			budget->Base = budget->Taken;
-		ReapJsScripts(Context);
-		if (!DeliverJsRemoteEvent(Context, message, sender, Error)) return false;
-		return DrainJobs();
-	}
-
 	JavaScriptRuntime::~JavaScriptRuntime() {
 		// **The store's listeners go before the VM does.** The removal hook
 		// captures this `JSContext *`, and a store that outlived the runtime
@@ -532,9 +512,10 @@ namespace engine::script {
 		// was destroyed - which is the ordinary case, because a world is
 		// destroyed after the scripts that built it. `CloseJsBindings` takes
 		// the change subscriptions back for the same reason.
-		Store.ClearDescendantRemoving();
-
 		if (Context != nullptr) {
+			const JsContext *bound = &JsOf(Context);
+			Store.ClearDescendantRemoving(bound);
+			Store.StopObservingTree(bound);
 			for (auto &[promise, reason] : Rejections) {
 				JS_FreeValue(Context, promise);
 				JS_FreeValue(Context, reason);
@@ -586,6 +567,14 @@ namespace engine::script {
 		// per tick bounded rather than pretending the queue can be emptied.
 		auto *budget = static_cast<Budget *>(JS_GetRuntimeOpaque(Vm));
 		const uint64_t jobLimit = budget != nullptr ? budget->JobLimit : 0;
+
+		// Every way out closes what the chunk and its reactions left open.
+		const struct SpanCloser {
+			ProfileSpans &Spans;
+			~SpanCloser() {
+				Spans.CloseFrom(0);
+			}
+		} closer{JsOf(Context).Spans};
 
 		for (uint64_t drained = 0;; drained++) {
 			if (jobLimit != 0 && drained >= jobLimit) {
@@ -742,6 +731,7 @@ namespace engine::script {
 			scoped += "\n})";
 			source = scoped;
 		}
+		JsOf(Context).SpawnFailure.clear();
 		// **Strict mode, and it is load-bearing rather than tidy.** An instance
 		// is made non-extensible so a script cannot bolt a field onto it, and
 		// in sloppy mode assigning to a non-extensible object *silently does
@@ -769,6 +759,7 @@ namespace engine::script {
 		}
 
 		if (JS_IsException(result)) {
+			JsOf(Context).Spans.CloseFrom(0);
 			Error = ExceptionText(Context);
 			JS_FreeValue(Context, result);
 			return false;
@@ -788,6 +779,12 @@ namespace engine::script {
 		// the collector runs at a point the host chose, so its timing cannot
 		// differ between two runs of one recording.
 		JS_RunGC(Vm);
+		// As `LuauRuntime::Run` answers: host text hears of a spawned failure, and
+		// a script in the world keeps running.
+		if (instance == ecs::NULL_ENTITY && !JsOf(Context).SpawnFailure.empty()) {
+			Error = std::exchange(JsOf(Context).SpawnFailure, {});
+			return false;
+		}
 		return true;
 	}
 
@@ -842,6 +839,7 @@ namespace engine::script {
 	}
 
 	bool JavaScriptRuntime::RenderStepped(float delta) {
+		DeliverOriginMove();
 		EntryGuard guard(*this);
 		if (!guard) {
 			return false;
@@ -858,7 +856,21 @@ namespace engine::script {
 		return Error.empty();
 	}
 
+	void JavaScriptRuntime::FireOriginMoved(const core::Vector3 &shift) {
+		EntryGuard guard(*this);
+		const ecs::Entity service = scene::WorldStreamingServiceOf(Store);
+		if (!guard || !JsOf(Context).Signals.Connected(SignalKind::OriginMoved, service)) return;
+		// Its own budget: a move is nobody's beat.
+		if (auto *budget = static_cast<Budget *>(JS_GetRuntimeOpaque(Vm)); budget != nullptr)
+			budget->Base = budget->Taken;
+		JSValue argument = MakeVector3(Context, shift);
+		Error = FireJsSignal(Context, SignalKind::OriginMoved, service, 1, &argument);
+		JS_FreeValue(Context, argument);
+		(void)DrainJobs();
+	}
+
 	bool JavaScriptRuntime::Heartbeat(float delta) {
+		DeliverOriginMove();
 		EntryGuard guard(*this);
 		if (!guard) {
 			return false;
@@ -921,71 +933,54 @@ namespace engine::script {
 					JS_FreeValue(Context, argument);
 				}
 			}
-			std::vector<std::pair<ecs::Entity, std::string>> teleported;
-			teleported.swap(PendingTeleported);
-			for (const auto &[player, place] : teleported) {
-				JSValue arguments[2];
-				arguments[0] = MakeJsInstance(Context, player);
-				arguments[1] = JS_NewStringLen(Context, place.data(), place.size());
-				note(FireJsSignal(Context, SignalKind::Teleported, ecs::NULL_ENTITY, 2, arguments));
-				for (JSValue &argument : arguments) {
-					JS_FreeValue(Context, argument);
-				}
-			}
-			std::vector<TeleportFailure> failures;
-			failures.swap(PendingTeleportFailures);
-			for (const auto &failure : failures) {
-				JSValue arguments[3];
-				arguments[0] = MakeJsInstance(Context, failure.Player);
-				arguments[1] = JS_NewStringLen(Context, failure.Place.data(), failure.Place.size());
-				arguments[2] = JS_NewStringLen(Context, failure.Message.data(), failure.Message.size());
-				note(FireJsSignal(Context, SignalKind::TeleportInitFailed, ecs::NULL_ENTITY, 3, arguments));
-				for (JSValue &argument : arguments) {
-					JS_FreeValue(Context, argument);
-				}
-			}
-		}
-
-		// Particle collisions, beside the teleport replies for the Luau side's reason.
-		for (const scene::ParticleCollision &collision :
-			 TakeParticleCollisions(Store, ParticleCollisionCursor)) {
-			JSValue payload = FromScriptValue(Context, ParticleCollisionPayload(collision));
-			if (Store.Alive(collision.Hit))
-				JS_SetPropertyStr(Context, payload, "Instance", MakeJsInstance(Context, collision.Hit));
-			JS_SetPropertyStr(Context, payload, "Field", MakeJsInstance(Context, collision.Field));
-			note(FireJsSignal(Context, SignalKind::ParticleCollision, collision.Field, 1, &payload));
-			JS_FreeValue(Context, payload);
-		}
-
-		// Contactors that began pressing a SkinContact, beside the particle collisions.
-		for (const scene::SkinContactTouch &touch : TakeSkinContactTouches(Store, SkinContactCursor)) {
-			JSValue contactor = MakeJsInstance(Context, touch.Contactor);
-			note(FireJsSignal(Context, SignalKind::SkinContactTouched, touch.Contact, 1, &contactor));
-			JS_FreeValue(Context, contactor);
-		}
-
-		// Accepted affordance interactions, beside the particle collisions.
-		for (const scene::AffordanceInteraction &interaction :
-			 TakeAffordanceInteractions(Store, AffordanceInteractionCursor)) {
-			JSValue payload = FromScriptValue(Context, AffordanceInteractionPayload(interaction));
-			if (Store.Alive(interaction.Character))
-				JS_SetPropertyStr(
-					Context, payload, "Character", MakeJsInstance(Context, interaction.Character)
+			const auto fire = [&](SignalKind kind, ecs::Entity subject, std::span<JSValue> arguments) {
+				note(
+					FireJsSignal(Context, kind, subject, static_cast<int>(arguments.size()), arguments.data())
 				);
-			note(FireJsSignal(Context, SignalKind::AffordanceInteracted, interaction.Part, 1, &payload));
-			JS_FreeValue(Context, payload);
-		}
-
-		// Chat entries, beside the interactions, as the Luau side delivers them.
-		const ecs::Entity chat = scene::ChatServiceOf(Store);
-		for (const TextChatMessage &message : TakeTextChatRecords(Store, TextChatCursor)) {
-			if (chat == ecs::NULL_ENTITY) continue;
-			JSValue payload = FromScriptValue(Context, TextChatMessagePayload(message));
-			const SignalKind kind = message.Status == TextChatStatus::Sending
-										? SignalKind::TextChatSendingMessage
-										: SignalKind::TextChatMessageReceived;
-			note(FireJsSignal(Context, kind, chat, 1, &payload));
-			JS_FreeValue(Context, payload);
+				for (JSValue &argument : arguments)
+					JS_FreeValue(Context, argument);
+			};
+			const auto text = [&](const std::string &value) {
+				return JS_NewStringLen(Context, value.data(), value.size());
+			};
+			const auto *viewer = Store.Resource<scene::LocalPlayer>();
+			const SignalTable &signals = JsOf(Context).Signals;
+			const bool listening =
+				signals.Count(SignalKind::TeleportInitFailed, ecs::NULL_ENTITY) != 0 ||
+				(viewer != nullptr && signals.Count(SignalKind::PlayerTeleport, viewer->Instance) != 0);
+			for (const TeleportNotice &notice : TakeTeleportSteps(listening)) {
+				JSValue step[] = {
+					MakeJsEnumItem(
+						Context, core::Name("TeleportState"), core::Name(TeleportStateName(notice.State))
+					),
+					text(notice.Place),
+					text(notice.Spawn),
+				};
+				fire(SignalKind::PlayerTeleport, notice.Player, step);
+				if (notice.State != TeleportState::Failed) continue;
+				JSValue failure[] = {
+					MakeJsInstance(Context, notice.Player),
+					MakeJsEnumItem(
+						Context, core::Name("TeleportResult"), core::Name(TeleportOutcomeName(notice.Outcome))
+					),
+					text(notice.Message),
+					text(notice.Place),
+					MakeJsInstance(Context, Store.Alive(notice.Options) ? notice.Options : ecs::NULL_ENTITY),
+				};
+				fire(SignalKind::TeleportInitFailed, ecs::NULL_ENTITY, failure);
+			}
+			const bool awaited =
+				JsOf(Context).Signals.Count(SignalKind::LocalPlayerArrivedFromTeleport, ecs::NULL_ENTITY) !=
+				0;
+			if (const auto join = TakeTeleportArrival(awaited); join.has_value()) {
+				const auto *baggage = Store.Resource<TeleportBaggage>();
+				const ecs::Entity gui = baggage == nullptr ? ecs::NULL_ENTITY : baggage->ArrivedGui;
+				JSValue arrival[] = {
+					MakeJsInstance(Context, Store.Alive(gui) ? gui : ecs::NULL_ENTITY),
+					FromScriptValue(Context, join->Data),
+				};
+				fire(SignalKind::LocalPlayerArrivedFromTeleport, ecs::NULL_ENTITY, arrival);
+			}
 		}
 
 		// **The world's own timed work first, exactly where the Luau side puts
@@ -1002,9 +997,14 @@ namespace engine::script {
 		//
 		// **It is handed this beat's interface events even though it dispatches
 		// none of them**, which is what `gameProcessedEvent` is: a click the 2D
-		// tree consumed has to arrive at `InputBegan` marked. They are still
-		// queued at this point and are drained below.
-		note(PumpJsInput(Context, PendingGuiEvents));
+		// tree consumed has to arrive at `InputBegan` marked. The presses go out
+		// before it, as the Luau side sends them, and the rest below.
+		std::vector<gui::GuiEvent> interfaceEvents;
+		interfaceEvents.swap(PendingGuiEvents);
+		const std::span<const gui::GuiEvent> interfaceSpan(interfaceEvents);
+		const size_t presses = PressesBeforeInput(interfaceSpan);
+		note(PumpJsGuiEvents(Context, interfaceSpan.first(presses)));
+		note(PumpJsInput(Context, interfaceEvents));
 
 		{
 			std::vector<core::Name> actions;
@@ -1017,6 +1017,91 @@ namespace engine::script {
 				));
 				JS_FreeValue(Context, argument);
 			}
+		}
+
+		// Collisions the particle step logged, then everything else the previous
+		// tick recorded, in the order the Luau side delivers it.
+		for (const scene::ParticleCollision &collision :
+			 TakeParticleCollisions(Store, ParticleCollisionCursor)) {
+			JSValue payload = FromScriptValue(Context, ParticleCollisionPayload(collision));
+			if (Store.Alive(collision.Hit))
+				JS_SetPropertyStr(Context, payload, "Instance", MakeJsInstance(Context, collision.Hit));
+			JS_SetPropertyStr(Context, payload, "Field", MakeJsInstance(Context, collision.Field));
+			note(FireJsSignal(Context, SignalKind::ParticleCollision, collision.Field, 1, &payload));
+			JS_FreeValue(Context, payload);
+		}
+
+		// Contactors that began pressing a SkinContact, beside the particle collisions.
+		for (const scene::SkinContactTouch &touch : TakeSkinContactTouches(Store, SkinContactCursor)) {
+			JSValue contactor = MakeJsInstance(Context, touch.Contactor);
+			note(FireJsSignal(Context, SignalKind::Touched, touch.Contact, 1, &contactor));
+			JS_FreeValue(Context, contactor);
+		}
+
+		// What the physics step published, as the Luau side delivers it.
+		const SignalTable &signals = JsOf(Context).Signals;
+		for (const physics::ContactReport &report : TakeContactReports(Store, signals, ContactReportCursor)) {
+			if (const SignalKind kind = TouchSignal(report.Kind); kind != SignalKind::PhysicsContact) {
+				for (const auto &[part, other] : {std::pair{report.A, report.B}, {report.B, report.A}}) {
+					if (!signals.Connected(kind, part)) continue;
+					JSValue argument = MakeJsInstance(Context, other);
+					note(FireJsSignal(Context, kind, part, 1, &argument));
+					JS_FreeValue(Context, argument);
+				}
+			}
+			if (!signals.Connected(SignalKind::PhysicsContact, ecs::NULL_ENTITY)) continue;
+			JSValue payload = FromScriptValue(Context, ContactReportPayload(report));
+			JS_SetPropertyStr(Context, payload, "Part0", MakeJsInstance(Context, report.A));
+			JS_SetPropertyStr(Context, payload, "Part1", MakeJsInstance(Context, report.B));
+			note(FireJsSignal(
+				Context,
+				SignalKind::PhysicsContact,
+				ecs::NULL_ENTITY,
+				1,
+				&payload,
+				ContactSignalName(report.Kind)
+			));
+			JS_FreeValue(Context, payload);
+		}
+		for (const BreakNews &news : TakeBreakNews(Store, signals, BreakCursor)) {
+			JSValue payload = FromScriptValue(Context, news.Record);
+			for (const auto &[name, instance] : news.Instances)
+				if (name != nullptr && Store.Alive(instance))
+					JS_SetPropertyStr(Context, payload, name, MakeJsInstance(Context, instance));
+			note(
+				FireJsSignal(Context, SignalKind::PhysicsContact, ecs::NULL_ENTITY, 1, &payload, news.Signal)
+			);
+			JS_FreeValue(Context, payload);
+		}
+
+		// Accepted affordance interactions, beside the particle collisions.
+		for (const scene::AffordanceInteraction &interaction :
+			 TakeAffordanceInteractions(Store, AffordanceInteractionCursor)) {
+			JSValue payload = FromScriptValue(Context, AffordanceInteractionPayload(interaction));
+			if (Store.Alive(interaction.Character))
+				JS_SetPropertyStr(
+					Context, payload, "Character", MakeJsInstance(Context, interaction.Character)
+				);
+			note(FireJsSignal(Context, SignalKind::AffordanceInteracted, interaction.Part, 1, &payload));
+			JS_FreeValue(Context, payload);
+		}
+
+		// Uses of held tools, beside the interactions.
+		for (const scene::ToolActivation &use : scene::TakeToolActivations(Store, ToolActivationCursor)) {
+			const SignalKind kind = use.Active ? SignalKind::GuiActivated : SignalKind::ToolDeactivated;
+			note(FireJsSignal(Context, kind, use.Tool, 0, nullptr));
+		}
+
+		// Chat entries, beside the interactions, as the Luau side delivers them.
+		const ecs::Entity chat = scene::ChatServiceOf(Store);
+		for (const TextChatMessage &message : TakeTextChatRecords(Store, TextChatCursor)) {
+			if (chat == ecs::NULL_ENTITY) continue;
+			JSValue payload = FromScriptValue(Context, TextChatMessagePayload(message));
+			const SignalKind kind = message.Status == TextChatStatus::Sending
+										? SignalKind::TextChatSendingMessage
+										: SignalKind::TextChatMessageReceived;
+			note(FireJsSignal(Context, kind, chat, 1, &payload));
+			JS_FreeValue(Context, payload);
 		}
 
 		note(PumpJsChanges(Context));
@@ -1037,13 +1122,18 @@ namespace engine::script {
 		// model parented into `Workspace` *and* a link written onto the
 		// `Player`, and a `CharacterAdded` handler should find a world whose
 		// tree signals have already agreed the model is there.
-		note(PumpJsCharacters(Context));
+		note(PumpJsCharacters(Context, CharacterCursor));
 
 		// The track clock's reports, where the Luau side delivers them.
 		note(PumpJsAnimationEvents(Context, AnimationEventCursor));
+		note(PumpJsVideoEvents(Context, VideoEventCursor));
+		note(PumpJsSoundEvents(Context, SoundEventCursor));
 
 		// The character step's state changes, where the Luau side delivers them.
-		note(PumpJsCharacterStates(Context, CharacterStateCursor));
+		note(PumpJsCharacterStates(Context, StateCursor));
+
+		// Streaming cells that came and went, where the Luau side delivers them.
+		note(PumpJsStreamingEvents(Context, StreamingCursor));
 
 		// `CollectionService`'s tag edges, where the Luau side delivers them.
 		for (const scene::TagChange &change : scene::TakeTagChanges(Store, TagChangeCursor)) {
@@ -1084,12 +1174,43 @@ namespace engine::script {
 		}
 
 		// Last within step 2 and before the tasks, exactly as the Luau side
-		// orders it - see `LuauRuntime::Heartbeat`, which also gives the reason
-		// the queue is moved out before the walk rather than drained in place.
-		{
-			std::vector<gui::GuiEvent> events;
-			events.swap(PendingGuiEvents);
-			note(PumpJsGuiEvents(Context, events));
+		// orders it - see `LuauRuntime::Heartbeat`.
+		note(PumpJsGuiEvents(Context, interfaceSpan.subspan(presses)));
+
+		// RemoteEvent calls from the other end of the link, as the Luau side delivers them.
+		const auto remoteKind = [](bool toServer) {
+			return toServer ? SignalKind::RemoteEvent : SignalKind::RemoteClientEvent;
+		};
+		const InvokeCallbacks &callbacks = JsOf(Context).InvokeHandlers;
+		for (const RemoteEventArrival &call :
+			 TakeRemoteEvents(Store, Role(), [&](ecs::Entity event, bool toServer) {
+				 return signals.Connected(remoteKind(toServer), event) ||
+						callbacks.Find(event, toServer ? InvokeKind::Server : InvokeKind::Client).has_value();
+			 })) {
+			if (auto *budget = static_cast<Budget *>(JS_GetRuntimeOpaque(Vm)); budget != nullptr)
+				budget->Base = budget->Taken;
+			if (call.Kind == RemoteCallKind::Ask) {
+				AnswerJsQuestion(Context, call);
+				continue;
+			}
+			if (call.Kind != RemoteCallKind::Fire) {
+				ResumeJsAnswer(Context, call);
+				continue;
+			}
+			std::vector<JSValue> arguments;
+			arguments.reserve(call.Arguments.Items.size() + 1);
+			if (call.ToServer) arguments.push_back(MakeJsInstance(Context, call.Sender));
+			for (const ScriptValue &argument : call.Arguments.Items)
+				arguments.push_back(FromScriptValue(Context, argument));
+			note(FireJsSignal(
+				Context,
+				remoteKind(call.ToServer),
+				call.Event,
+				static_cast<int>(arguments.size()),
+				arguments.data()
+			));
+			for (JSValue &argument : arguments)
+				JS_FreeValue(Context, argument);
 		}
 
 		note(PumpJsTasks(Context));
@@ -1101,6 +1222,8 @@ namespace engine::script {
 		if (!DrainJobs()) {
 			return false;
 		}
+		if (std::string spawned = std::exchange(JsOf(Context).SpawnFailure, {}); Error.empty())
+			Error = std::move(spawned);
 		ErrorLogged = !Error.empty() && JsOf(Context).LoggedFailures.contains(Error);
 		return Error.empty();
 	}

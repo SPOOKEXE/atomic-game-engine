@@ -43,9 +43,17 @@ namespace engine::game {
 		Motion,
 		LeaseAdopted,
 		// A bounded, non-authoritative route discovery used to warm a visible
-		// destination before any player transfer exists.
+		// destination before any player transfer exists. A client that follows it
+		// says it back to the destination, to be sent what a viewer is sent.
 		Approach
 	};
+
+	// How near a wormhole's lens sphere a player must be for the world behind it
+	// to be opened to them, so its door shows that world and a crossing finds it
+	// ready.
+	inline constexpr float PORTAL_APPROACH_DISTANCE = 64.0f;
+	// The most worlds opened to one player at once.
+	inline constexpr size_t MAX_PORTAL_APPROACHES = 3;
 
 	// One bounded application message, carried inside the authenticated play
 	// connection or an authenticated world-bus envelope. Attempt correlates
@@ -69,9 +77,17 @@ namespace engine::game {
 		assets::PublicKey Identity;
 		// Network port carried by the session message.
 		uint16_t Port = 0;
+		// The numeric IP a `Transfer`, `LeaseRoute` or `Approach` destination is
+		// reached at, or empty for the host the source is reached at. The decoder
+		// refuses anything `IsNumericAddress` does.
+		std::string Address;
 		// Stable authored source-mouth identity. It is a route string, never a
 		// process-local entity handle, so a client can retire one prewarm safely.
 		std::string Seam;
+		// How far around its wormholes a world sends a client that only looks in,
+		// in metres, answered to an `Approach` made on that client's own
+		// connection. Zero when it sends everything.
+		float Reach = 0.0f;
 		// Diagnostic text carried with the session message.
 		std::string Diagnostic;
 		// Authoritative or transferred motion sample.
@@ -94,7 +110,10 @@ namespace engine::game {
 		// Lifetimeseconds used by this object.
 		static constexpr double LIFETIME_SECONDS = 30.0;
 
-		// Records a fresh destination claim when its capacity and identity checks pass.
+		// Records a fresh destination claim when its capacity and identity checks
+		// pass. A full table gives up its oldest committed claim for a new one, so
+		// arrivals are bounded by how many are under way and not by how many came
+		// in the last lifetime.
 		bool Offer(const PortalResume &claim, const assets::PublicKey &identity, double now);
 		// Binds an offered claim to the authenticated peer and committed player.
 		bool Reserve(

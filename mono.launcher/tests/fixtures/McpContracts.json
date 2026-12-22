@@ -350,6 +350,12 @@
       "uri": "atomic://agents/client"
     },
     {
+      "description": "The invariants specific to complexsims. AGENTS.md rule: read this before changing anything in it.",
+      "mimeType": "text/markdown",
+      "name": "AGENTS.md (complexsims)",
+      "uri": "atomic://agents/complexsims"
+    },
+    {
       "description": "The invariants specific to discord. AGENTS.md rule: read this before changing anything in it.",
       "mimeType": "text/markdown",
       "name": "AGENTS.md (discord)",
@@ -506,6 +512,12 @@
       "uri": "atomic://agents/engine/net"
     },
     {
+      "description": "The invariants specific to engine/orchestration. AGENTS.md rule: read this before changing anything in it.",
+      "mimeType": "text/markdown",
+      "name": "AGENTS.md (engine/orchestration)",
+      "uri": "atomic://agents/engine/orchestration"
+    },
+    {
       "description": "The invariants specific to engine/parallel. AGENTS.md rule: read this before changing anything in it.",
       "mimeType": "text/markdown",
       "name": "AGENTS.md (engine/parallel)",
@@ -588,6 +600,12 @@
       "mimeType": "text/markdown",
       "name": "AGENTS.md (engine/ui)",
       "uri": "atomic://agents/engine/ui"
+    },
+    {
+      "description": "The invariants specific to engine/videocodec. AGENTS.md rule: read this before changing anything in it.",
+      "mimeType": "text/markdown",
+      "name": "AGENTS.md (engine/videocodec)",
+      "uri": "atomic://agents/engine/videocodec"
     },
     {
       "description": "The invariants specific to engine/weather. AGENTS.md rule: read this before changing anything in it.",

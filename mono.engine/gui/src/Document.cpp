@@ -252,6 +252,7 @@ namespace engine::gui {
 			case PropertyType::ColorSequence:
 				return &value.ColorSequence;
 			case PropertyType::Reference:
+			case PropertyType::Ray:
 			case PropertyType::Opaque:
 				return nullptr;
 			}
@@ -309,6 +310,7 @@ namespace engine::gui {
 					instance, descriptor, &out.Value.ColorSequence, sizeof(out.Value.ColorSequence)
 				);
 			case PropertyType::Reference:
+			case PropertyType::Ray:
 			case PropertyType::Opaque:
 				return false;
 			}
@@ -339,6 +341,7 @@ namespace engine::gui {
 			case PropertyType::NumberSequence:
 			case PropertyType::ColorSequence:
 				return true;
+			case PropertyType::Ray:
 			case PropertyType::Opaque:
 				return false;
 			}
@@ -435,6 +438,7 @@ namespace engine::gui {
 					writer.WriteFloat(stop.Value.B);
 				}
 				break;
+			case PropertyType::Ray:
 			case PropertyType::Opaque:
 				break;
 			}
@@ -539,6 +543,7 @@ namespace engine::gui {
 					);
 				break;
 			}
+			case PropertyType::Ray:
 			case PropertyType::Opaque:
 				reader.Fail();
 				return false;

@@ -3,8 +3,8 @@
 #include "presentation/PresentationSource.hpp"
 
 #include <engine/ecs/Store.hpp>
-#include <engine/scene/InheritedLod.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
+#include <engine/scene/lod/InheritedLod.hpp>
 
 #include <algorithm>
 

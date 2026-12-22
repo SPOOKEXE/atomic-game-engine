@@ -11,8 +11,12 @@
 #include <engine/physics/Pipeline.hpp>
 #include <engine/scene/Ownership.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
+#include <engine/scene/environment/FallHeight.hpp>
 #include <engine/scene/environment/Gravity.hpp>
+#include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/weather/Clock.hpp>
+
+#include <memory>
 
 namespace client {
 	void InstallClientWorldSystems(
@@ -29,11 +33,15 @@ namespace client {
 		engine::physics::RegisterPhysicsSystems(systems);
 		engine::scene::PrepareGravity(store);
 		engine::scene::RegisterGravitySystem(systems);
+		engine::scene::RegisterFallHeightSystem(systems);
 		// Presenting: lattices write their meshes for drawing.
 		engine::deform::RegisterClothSystem(systems, true);
 		engine::deform::RegisterSoftBodySystem(systems, true);
 		engine::deform::RegisterStrandSystem(systems, true);
 		engine::scene::RegisterOwnershipSystem(systems);
+		engine::scene::RegisterCellSimulationSystem(
+			systems, {.Viewed = true, .Spill = std::make_shared<engine::world::CellSpill>()}
+		);
 		engine::scene::RegisterTerrainSystem(systems);
 		engine::weather::RegisterWeatherClockSystem(systems);
 		engine::game::RegisterWeatherGroundSystem(systems);

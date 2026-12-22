@@ -1,0 +1,119 @@
+#version 450
+
+// Contacts between simulated bodies and the world's colliders, one pair a
+// thread from `body-world-pairs.comp`. The world moves on its own, so its side
+// takes no impulse and brings its surface speed instead.
+#extension GL_GOOGLE_include_directive : require
+#define BODY_NARROW_WORLD
+#define BODY_WORLD_SHAPES_BINDING 7
+#include "body-common.glsl"
+#include "body-narrow.glsl"
+#include "body-world.glsl"
+#include "body-round.glsl"
+#include "body-hull.glsl"
+#include "body-hulls.glsl"
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 5, std430) readonly buffer Pairs { WorldPair rows[]; } pairs;
+layout(set = 0, binding = 6, std430) readonly buffer Colliders { WorldCollider rows[]; } colliders;
+
+void main() {
+	uint index = gl_GlobalInvocationID.x;
+	if (index >= min(counters.words[COUNT_WORLD_PAIRS], body.Limits.y * WORLD_PAIRS_PER_BODY)) return;
+	WorldPair pair = pairs.rows[index];
+	WorldCollider collider = colliders.rows[pair.Info.y];
+	if (collider.Info.x == COLLIDER_NONE) return;
+	Solid a = SolidOfActive(pair.Info.x);
+	oldIndexOfA = pair.Info.w;
+
+	// The collider in the field's frame.
+	vec3 place = FieldPoint(collider.Position.xyz);
+	vec4 turn = Multiply(Conjugate(body.Turn), collider.Rotation);
+	vec3 linear = RotateBack(body.Turn, collider.Linear.xyz), angular = RotateBack(body.Turn, collider.Angular.xyz);
+	vec3 moving = linear + cross(angular, a.Position - place);
+	float most = NEAR + body.Half.w * (length(a.Target) + length(moving) + a.Spin);
+
+	BodyShape own = shapes.rows[a.Shape];
+	bool round = IsRound(own.Kind);
+	vec3 halfA = Rotate(a.Rotation, vec3(0.0, own.Size.y * a.Scale, 0.0));
+	float radiusA = own.Size.x * a.Scale;
+	vec3 normal = vec3(0.0, 1.0, 0.0);
+	vec4 points[4];
+	uint count = 0u;
+
+	if (pair.Info.z != 0u) {
+		// A triangle, touched from its front, or from its back when its mesh is
+		// open and the whole body is behind it. A body pressed in deeper than
+		// that is still pushed out of the front.
+		uint run = floatBitsToUint(pair.A.w);
+		vec3 ca = pair.A.xyz - a.Position, cb = pair.B.xyz - a.Position, cc = pair.C.xyz - a.Position;
+		vec3 front = normalize(cross(cb - ca, cc - ca));
+		uint edges = run & 7u;
+		if (dot(front, -ca) < -own.Size.w * a.Scale) {
+			if ((run & MESH_CLOSED) != 0u) return;
+			vec3 held = cb;
+			cb = cc;
+			cc = held;
+			edges = run >> EDGES_BACK_SHIFT & 7u;
+		}
+		if (round) {
+			LoadTriangle(ca, cb, cc);
+			count = RoundOnHull(-halfA, 2.0 * halfA, radiusA, most, edges, normal, points);
+			for (uint at = 0u; at < count; at++)
+				points[at].xyz += normal * 0.5 * points[at].w;
+			normal = -normal;
+		} else {
+			LoadTriangle(RotateBack(a.Rotation, ca), RotateBack(a.Rotation, cb), RotateBack(a.Rotation, cc));
+			count = HullsMeet(a, vec4(0.0, 0.0, 0.0, 1.0), vec3(0.0), most, edges, normal, points);
+			for (uint at = 0u; at < count; at++)
+				points[at].xyz = Rotate(a.Rotation, points[at].xyz);
+			normal = Rotate(a.Rotation, normal);
+		}
+	} else if (collider.Info.x == COLLIDER_SPHERE || collider.Info.x == COLLIDER_CAPSULE) {
+		float radiusB = collider.Scale.x;
+		vec3 halfB = collider.Info.x == COLLIDER_CAPSULE ? Rotate(turn, vec3(0.0, collider.Scale.y, 0.0)) : vec3(0.0);
+		if (round) {
+			count = RoundsMeet(place - a.Position, halfA, radiusA, halfB, radiusB, normal, points);
+		} else {
+			LoadBodyHull(a.Shape, a.Scale);
+			vec3 to = RotateBack(a.Rotation, place - a.Position), along = RotateBack(a.Rotation, halfB);
+			count = RoundOnHull(to - along, 2.0 * along, radiusB, most, ~0u, normal, points);
+			for (uint at = 0u; at < count; at++)
+				points[at].xyz = Rotate(a.Rotation, points[at].xyz + normal * 0.5 * points[at].w);
+			normal = Rotate(a.Rotation, normal);
+		}
+	} else {
+		LoadWorldHull(collider.Info.y, collider.Scale.xyz);
+		if (round) {
+			vec3 to = RotateBack(turn, a.Position - place), along = RotateBack(turn, halfA);
+			count = RoundOnHull(to - along, 2.0 * along, radiusA, most, ~0u, normal, points);
+			for (uint at = 0u; at < count; at++)
+				points[at].xyz = Rotate(turn, points[at].xyz + normal * 0.5 * points[at].w) + place - a.Position;
+			normal = -Rotate(turn, normal);
+		} else {
+			count = HullsMeet(
+				a, Multiply(Conjugate(a.Rotation), turn), RotateBack(a.Rotation, place - a.Position), most, ~0u, normal,
+				points
+			);
+			for (uint at = 0u; at < count; at++)
+				points[at].xyz = Rotate(a.Rotation, points[at].xyz);
+			normal = Rotate(a.Rotation, normal);
+		}
+	}
+
+	uint kept = 0u;
+	vec3 middle = vec3(0.0);
+	for (uint at = 0u; at < count; at++)
+		if (points[at].w < most) {
+			middle += points[at].xyz;
+			points[kept++] = points[at];
+		}
+	if (kept == 0u) return;
+	middle /= float(kept);
+	vec3 surface = linear + cross(angular, a.Position + middle - place);
+	layersOfWorld = collider.Info.z;
+	Solid world = Solid(place, turn, 1.0, 0.0, 0u, BODY_NONE, BODY_NONE, vec3(0.0), vec3(0.0), vec3(0.0), 0.0);
+	EmitContact(
+		a, world, WORLD_KEY | COLLIDER_KEY | pair.Info.y, pair.Info.z & 0xFFFFFFu, normal, kept, points, surface,
+		sqrt(max(body.Gravity.w * collider.Position.w, 0.0)), max(body.Tuning.x, collider.Scale.w)
+	);
+}

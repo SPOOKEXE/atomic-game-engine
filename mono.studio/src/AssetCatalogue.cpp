@@ -1,6 +1,8 @@
 #include <engine/assets/AssetKind.hpp>
 #include <engine/assets/Builtin.hpp>
 #include <engine/assets/LocalStore.hpp>
+#include <engine/render/resources/ShaderLibrary.hpp>
+#include <engine/scene/content/StockShaders.hpp>
 
 #include <algorithm>
 #include <array>
@@ -63,6 +65,21 @@ namespace studio {
 				}
 			);
 		}
+
+		const auto shader = [&entries](std::string_view name) {
+			entries.push_back(
+				CatalogueEntry{
+					.Name = std::string(name),
+					.Kind = engine::assets::AssetKind::Shader,
+					.Root = {},
+					.Source = ENGINE_SOURCE,
+				}
+			);
+		};
+		for (const std::string_view name : engine::render::BuiltInShaderNames())
+			shader(name);
+		for (const engine::scene::StockShaderFile &file : engine::scene::StockShaderFiles())
+			shader(file.Name());
 
 		SortByName(entries);
 		return entries;

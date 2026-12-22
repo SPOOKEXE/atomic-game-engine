@@ -10,11 +10,17 @@ namespace engine::script {
 	// `animator:LoadAnimation(animation)` -> AnimationTrack. Creates a new track
 	// under the animator every call; reusing one is the caller's job. From a
 	// client, or in a replica, the track is a client-local row on any animator.
+	// The track is runtime-made: a clone and a portal transfer leave it out.
 	void AnimatorLoadAnimation(ScriptCall &call);
 
 	// `track:Play(fadeTime: number?, weight: number?, speed: number?)`, with
 	// Roblox's defaults of 0.1, 1 and 1.
 	void AnimationTrackPlay(ScriptCall &call);
+
+	// `VideoFrame:Play`, in `GuiMethods.cpp`.
+	//
+	// @return Whether the subject is a `VideoFrame`. Nothing was done otherwise.
+	bool PlayVideo(ScriptCall &call);
 
 	// `track:Stop(fadeTime: number?)`, fading out over 0.1 seconds by default.
 	void AnimationTrackStop(ScriptCall &call);

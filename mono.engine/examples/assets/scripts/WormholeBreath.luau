@@ -75,7 +75,7 @@ RunService.Heartbeat:Connect(function(deltaTime: number)
 		return
 	end
 	local breathing = elapsed - OPEN_SECONDS
-	-- Depth is read up to a quarter of the door's size; Squash from 0.25 to 3.
+	-- Depth is read up to 10 studs; Squash from 0.25 to 3.
 	near.Depth = 0.05 + 0.4 * (0.5 + 0.5 * math.sin(breathing * 0.9))
 	near.Squash = 1.1 + 0.85 * math.sin(breathing * 1.7)
 	near.Softness = 0.3 * near.Depth

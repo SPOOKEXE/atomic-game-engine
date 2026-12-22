@@ -14,11 +14,9 @@
 namespace engine::ecs {
 
 	bool AttributeTypeAllowed(PropertyType type) {
-		// A closed refusal rather than a closed acceptance, so a type added to
-		// `PropertyType` is storable by default. That is the right direction:
-		// the list exists to describe what userland can hold, and an attribute is
-		// the least restricted place userland holds anything.
-		return type != PropertyType::Reference && type != PropertyType::Opaque;
+		// A closed refusal rather than a closed acceptance: an attribute is the
+		// least restricted place userland holds anything. Roblox's holds no ray.
+		return type != PropertyType::Reference && type != PropertyType::Opaque && type != PropertyType::Ray;
 	}
 
 	namespace {
@@ -98,6 +96,7 @@ namespace engine::ecs {
 			case PropertyType::NumberSequence:
 			case PropertyType::ColorSequence:
 			case PropertyType::Reference:
+			case PropertyType::Ray:
 			case PropertyType::Opaque:
 				return false;
 			}
@@ -635,6 +634,7 @@ namespace engine::ecs {
 				}
 				break;
 			case PropertyType::Reference:
+			case PropertyType::Ray:
 			case PropertyType::Opaque:
 				// Never stored - `AttributeTypeAllowed` refuses both - so nothing
 				// is written and the reader writes nothing back.
@@ -742,6 +742,7 @@ namespace engine::ecs {
 				break;
 			}
 			case PropertyType::Reference:
+			case PropertyType::Ray:
 			case PropertyType::Opaque:
 				break;
 			}
@@ -972,5 +973,13 @@ namespace engine::ecs {
 
 	void RegisterAttributeComponents() {
 		Components::Register<AttributeTable>("ecs.AttributeTable", WriteTables, ReadTables);
+	}
+
+	void WriteAttributeValue(core::ByteWriter &writer, const AttributeValue &value) {
+		WriteValue(writer, value);
+	}
+
+	AttributeValue ReadAttributeValue(core::ByteReader &reader) {
+		return ReadValue(reader);
 	}
 }

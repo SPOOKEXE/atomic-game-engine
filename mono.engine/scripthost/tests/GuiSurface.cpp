@@ -32,6 +32,7 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/characters/Input.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/scripthost/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
@@ -142,12 +143,15 @@ namespace {
 		// exactly the bug that shipped - so the pointer goes in and a signal
 		// comes out.
 		void Frame(Runtime &runtime, float x, float y, bool down) {
-			Compile();
-
 			engine::gui::Pointer pointer;
 			pointer.Position = Vector2{x, y};
 			pointer.Down = down;
+			Step(runtime, pointer);
+		}
 
+		// `Frame` for a pointer that does more than point and press.
+		void Step(Runtime &runtime, const engine::gui::Pointer &pointer) {
+			Compile();
 			runtime.DeliverGuiEvents(Route.Update(Data, List.Commands(), pointer));
 
 			Data.FlushSignals();
@@ -359,6 +363,110 @@ TEST_CASE("every gui signal a button has actually fires, in both languages", "[s
 	}
 }
 
+TEST_CASE(
+	"a gui input handler is told which button, where, and how far the wheel", "[scripting][guisurface]"
+) {
+	for (const Language language : LANGUAGES) {
+		INFO((language == Language::Luau ? "luau" : "javascript"));
+		Interface world("guisurface.inputobject");
+		const Entity panel = world.Box("Frame", "Panel", 0.0f, 0.0f, 300.0f, 300.0f);
+		const Entity button = world.Make("TextButton", "Button", panel);
+		engine::gui::Element element;
+		element.Size = UDim2{0.0f, 100.0f, 0.0f, 100.0f};
+		world.Data.Set(button, element);
+
+		const auto runtime = MakeRuntime(world.Data, language);
+		REQUIRE(runtime != nullptr);
+		const std::string connect =
+			language == Language::Luau
+				? Note(language) +
+					  "local gui = game:GetService('Players').LocalPlayer\n"
+					  "local button = gui:FindFirstChild('Button', true)\n"
+					  "local panel = gui:FindFirstChild('Panel', true)\n"
+					  "local function say(input)\n"
+					  "	note(input.UserInputType.Name .. ':' .. input.UserInputState.Name .. ':' ..\n"
+					  "		input.Position.X .. ',' .. input.Position.Z .. ' ')\n"
+					  "end\n"
+					  "button.InputBegan:Connect(say)\n"
+					  "button.InputChanged:Connect(say)\n"
+					  "button.InputEnded:Connect(say)\n"
+					  "button.MouseButton2Click:Connect(function() note('right ') end)\n"
+					  "panel.InputChanged:Connect(function(input) note('panel ' .. input.Position.Z .. ' ') "
+					  "end)\n"
+				: Note(language) +
+					  "const gui = game.GetService('Players').LocalPlayer\n"
+					  "const button = gui.FindFirstChild('Button', true)\n"
+					  "const panel = gui.FindFirstChild('Panel', true)\n"
+					  "const say = input => note(input.UserInputType.Name + ':' + input.UserInputState.Name "
+					  "+ ':' +\n"
+					  "	input.Position.X + ',' + input.Position.Z + ' ')\n"
+					  "button.InputBegan.Connect(say)\n"
+					  "button.InputChanged.Connect(say)\n"
+					  "button.InputEnded.Connect(say)\n"
+					  "button.MouseButton2Click.Connect(() => note('right '))\n"
+					  "panel.InputChanged.Connect(input => note('panel ' + input.Position.Z + ' '))\n";
+		const bool connected = runtime->Run(connect.c_str());
+		INFO(runtime->LastError());
+		REQUIRE(connected);
+
+		const auto frame = [&](float x, bool primary, bool secondary, float wheel) {
+			engine::gui::Pointer pointer;
+			pointer.Position = Vector2{x, 20.0f};
+			pointer.Down = primary;
+			pointer.SecondaryDown = secondary;
+			pointer.Wheel = wheel;
+			world.Step(*runtime, pointer);
+		};
+		frame(20.0f, false, false, 0.0f);
+		frame(30.0f, true, false, 0.0f);
+		frame(30.0f, false, false, 0.0f);
+		frame(30.0f, false, true, 0.0f);
+		frame(30.0f, false, false, 0.0f);
+		frame(30.0f, false, false, 2.0f);
+		// A secondary press let go of elsewhere ends where it began and is no click.
+		frame(30.0f, false, true, 0.0f);
+		frame(200.0f, false, false, 0.0f);
+
+		CHECK(
+			world.Log() == "MouseMovement:Change:30,0 panel 0 MouseButton1:Begin:30,0 MouseButton1:End:30,0 "
+						   "MouseButton2:Begin:30,0 MouseButton2:End:30,0 right "
+						   "MouseWheel:Change:30,2 panel 2 "
+						   "MouseButton2:Begin:30,0 MouseButton2:End:200,0 panel 0 "
+		);
+	}
+}
+
+TEST_CASE("the 2D datatypes have their constants, division, Dot and Lerp", "[scripting][guisurface]") {
+	for (const Language language : LANGUAGES) {
+		INFO((language == Language::Luau ? "luau" : "javascript"));
+		Interface world("guisurface.datatypes");
+		const auto runtime = MakeRuntime(world.Data, language);
+		REQUIRE(runtime != nullptr);
+		const bool ran = runtime->Run(
+			language == Language::Luau ? R"(
+			assert(Vector2.zero.X == 0 and Vector2.one.Y == 1 and Vector2.xAxis.X == 1 and Vector2.yAxis.X == 0)
+			local half = -Vector2.new(4, 8) / 2
+			assert(half.X == -2 and half.Y == -4)
+			assert(Vector2.new(1, 2):Dot(Vector2.new(3, 4)) == 11)
+			assert(Vector2.zero:Lerp(Vector2.new(4, 8), 0.5) == Vector2.new(2, 4))
+			local size = UDim2.new(UDim.new(0, 0), UDim.new(1, 10)):Lerp(UDim2.new(1, 20, 1, 30), 0.5)
+			assert(size == UDim2.new(0.5, 10, 1, 20))
+		)"
+									   : R"(
+			const check = (ok, what) => { if (!ok) throw new Error(what) }
+			check(Vector2.zero.X === 0 && Vector2.one.Y === 1 && Vector2.xAxis.X === 1 && Vector2.yAxis.X === 0, 'constants')
+			check(Vector2.new(4, 8).div(2).Equals(Vector2.new(2, 4)), 'div')
+			check(Vector2.new(1, 2).Dot(Vector2.new(3, 4)) === 11, 'dot')
+			check(Vector2.zero.Lerp(Vector2.new(4, 8), 0.5).Equals(Vector2.new(2, 4)), 'lerp')
+			const size = UDim2.new(UDim.new(0, 0), UDim.new(1, 10)).Lerp(UDim2.new(1, 20, 1, 30), 0.5)
+			check(size.X.Scale === 0.5 && size.X.Offset === 10 && size.Y.Offset === 20, 'udim2')
+		)"
+		);
+		INFO(runtime->LastError());
+		CHECK(ran);
+	}
+}
+
 TEST_CASE("a script reads what is under a point, front to back", "[scripting][guisurface]") {
 	// **Two overlapping objects, so the order is asserted and not merely the
 	// count.** The `ZIndex` decides, and the second half of each case moves it -
@@ -429,6 +537,43 @@ TEST_CASE("a script reads what is under a point, front to back", "[scripting][gu
 		// Neither answer was ever the frame nowhere near the point, and the
 		// handles name the two that were.
 		CHECK(under != over);
+	}
+}
+
+TEST_CASE("a wheel over an element that takes input is game-processed", "[scripting][guisurface]") {
+	// The pointer rests, so the router reports no edge: the layout alone says whose the wheel is.
+	for (const Language language : LANGUAGES) {
+		INFO((language == Language::Luau ? "luau" : "javascript"));
+		Interface world("guisurface.wheel");
+		world.Data.SetResource(engine::scene::InputState{});
+		const Entity panel = world.Box("Frame", "Panel", 0.0f, 0.0f, 100.0f, 200.0f);
+		world.Data.GetMutable<engine::gui::Element>(panel)->Active = true;
+		// Nothing in it to scroll, and the wheel is still its own.
+		world.Box("ScrollingFrame", "List", 100.0f, 0.0f, 100.0f, 200.0f);
+		world.Box("Frame", "Backdrop", 0.0f, 0.0f, 800.0f, 600.0f);
+		world.Compile();
+
+		const auto runtime = MakeRuntime(world.Data, language);
+		REQUIRE(runtime != nullptr);
+		const std::string source =
+			Note(language) +
+			(language == Language::Luau
+				 ? "game:GetService('UserInputService').InputChanged:Connect(function(input, processed)\n"
+				   "	note(input.UserInputType.Name .. '=' .. tostring(processed) .. ';')\n"
+				   "end)\n"
+				 : "game.GetService('UserInputService').InputChanged.Connect((input, processed) => {\n"
+				   "	note(input.UserInputType.Name + '=' + String(processed) + ';')\n"
+				   "})\n");
+		const bool ran = runtime->Run(source.c_str());
+		INFO(runtime->LastError());
+		REQUIRE(ran);
+		for (const float x : {50.0f, 150.0f, 400.0f}) {
+			auto *input = world.Data.ResourceMutable<engine::scene::InputState>();
+			input->MousePosition = {x, 50.0f};
+			input->WheelDelta = 1.0f;
+			REQUIRE(runtime->Heartbeat(1.0f / 60.0f));
+		}
+		CHECK(world.Log() == "MouseWheel=true;MouseWheel=true;MouseWheel=false;");
 	}
 }
 
@@ -580,6 +725,86 @@ TEST_CASE("a tween refuses a property with no midpoint, in both languages", "[sc
 		INFO(source);
 		CHECK_FALSE(runtime->Run(source.c_str()));
 		CHECK_FALSE(runtime->LastError().empty());
+	}
+}
+
+TEST_CASE(
+	"a script reads the screen's insets and picks which area a ScreenGui covers", "[scripting][guisurface]"
+) {
+	for (const Language language : LANGUAGES) {
+		INFO((language == Language::Luau ? "luau" : "javascript"));
+		Interface world("guisurface.insets");
+		const Entity full = world.Make("ScreenGui", "Full", world.PlayerGui);
+		// A phone held sideways: a cutout each side and a home indicator.
+		world.Request.Display.Width = 844.0f;
+		world.Request.Display.Height = 390.0f;
+		world.Request.Display.SafeArea = {47.0f, 0.0f, 47.0f, 21.0f};
+		world.Compile();
+
+		const auto runtime = MakeRuntime(world.Data, language);
+		REQUIRE(runtime != nullptr);
+		const std::string source = Note(language) + (language == Language::Luau ? R"(
+			local service = game:GetService('GuiService')
+			local gui = game:GetService('Players').LocalPlayer.PlayerGui
+			local near, far = service:GetGuiInset()
+			local safe = service:GetInsetArea(Enum.ScreenInsets.CoreUISafeInsets)
+			local whole = service:GetInsetArea(Enum.ScreenInsets.None)
+			local bar = service.TopbarInset
+			assert(gui.ScreenGui.ScreenInsets == Enum.ScreenInsets.CoreUISafeInsets)
+			gui.Full.ScreenInsets = Enum.ScreenInsets.None
+			assert(gui.Full.IgnoreGuiInset)
+			gui.Full.IgnoreGuiInset = false
+			assert(gui.Full.ScreenInsets == Enum.ScreenInsets.CoreUISafeInsets)
+			gui.Full.IgnoreGuiInset = true
+			assert(gui.Full.ScreenInsets == Enum.ScreenInsets.DeviceSafeInsets)
+			assert(gui.Full.ClipToDeviceSafeArea)
+			assert(gui.Full.SafeAreaCompatibility == Enum.SafeAreaCompatibility.FullscreenExtension)
+			gui.Full.ScreenInsets = Enum.ScreenInsets.None
+			service:GetPropertyChangedSignal('TopbarInset'):Connect(function() note('turned') end)
+			note(near.X .. ' ' .. far.Y .. ' ' .. safe.Min.X .. ' ' .. safe.Max.X .. ' ' .. safe.Max.Y .. ' '
+				.. whole.Max.X .. ' ' .. bar.Max.Y)
+		)"
+																				: R"(
+			const service = game.GetService('GuiService');
+			const gui = game.GetService('Players').LocalPlayer.FindFirstChild('PlayerGui');
+			const [near, far] = service.GetGuiInset();
+			const safe = service.GetInsetArea(Enum.ScreenInsets.CoreUISafeInsets);
+			const whole = service.GetInsetArea(Enum.ScreenInsets.None);
+			const bar = service.TopbarInset;
+			const full = gui.FindFirstChild('Full');
+			const check = (ok) => { if (!ok) throw new Error('insets'); };
+			full.ScreenInsets = Enum.ScreenInsets.None;
+			check(full.IgnoreGuiInset);
+			full.IgnoreGuiInset = false;
+			check(full.ScreenInsets === Enum.ScreenInsets.CoreUISafeInsets);
+			full.IgnoreGuiInset = true;
+			check(full.ScreenInsets === Enum.ScreenInsets.DeviceSafeInsets);
+			check(full.ClipToDeviceSafeArea);
+			check(full.SafeAreaCompatibility === Enum.SafeAreaCompatibility.FullscreenExtension);
+			full.ScreenInsets = Enum.ScreenInsets.None;
+			service.GetPropertyChangedSignal('TopbarInset').Connect(() => note('turned'));
+			note([near.X, far.Y, safe.Min.X, safe.Max.X, safe.Max.Y, whole.Max.X, bar.Max.Y].join(' '));
+		)");
+		const bool ran = runtime->Run(source.c_str());
+		INFO(runtime->LastError());
+		REQUIRE(ran);
+		CHECK(world.Log() == "47 21 47 797 369 844 58");
+
+		world.Compile();
+		CHECK(world.Data.Get<engine::gui::Canvas>(world.Screen)->Area.Min == Vector2{47.0f, 0.0f});
+		CHECK(world.Data.Get<engine::gui::Canvas>(full)->Area.Max == Vector2{844.0f, 390.0f});
+
+		// Turned upright, the cutout moves to the top and the script hears it.
+		world.Request.Display.Width = 390.0f;
+		world.Request.Display.Height = 844.0f;
+		world.Request.Display.SafeArea = {0.0f, 47.0f, 0.0f, 34.0f};
+		world.Data.ClearChanges();
+		world.Compile();
+		world.Data.FlushSignals();
+		(void)runtime->Heartbeat(1.0f / 60.0f);
+		INFO(runtime->LastError());
+		CHECK(world.Log().find("turned") != std::string::npos);
+		CHECK(world.Data.Get<engine::gui::Canvas>(world.Screen)->Area.Min == Vector2{0.0f, 47.0f});
 	}
 }
 
@@ -1022,5 +1247,44 @@ TEST_CASE("the host menu opening and closing fires MenuIsOpen's signal", "[scrip
 		world.Data.FlushSignals();
 		REQUIRE(runtime->Heartbeat(1.0f / 60.0f));
 		CHECK(world.Log() == "true;false;");
+	}
+}
+
+TEST_CASE(
+	"a script hears the size a layout gives an element, the first one included", "[gui][scripting][layout]"
+) {
+	for (const Language language : LANGUAGES) {
+		INFO((language == Language::Luau ? "luau" : "javascript"));
+
+		Interface world("guisurface.size_signal");
+		const Entity frame = world.Box("Frame", "Sized", 0.0f, 0.0f, 120.0f, 32.0f);
+		REQUIRE(frame != NULL_ENTITY);
+		const auto runtime = MakeRuntime(world.Data, language);
+		const bool ran = runtime->Run(
+			language == Language::Luau
+				? "local frame = game:GetService('Players').LocalPlayer:FindFirstChild('Sized', true)\n"
+				  "frame:GetPropertyChangedSignal('AbsoluteSize'):Connect(function()\n"
+				  "  frame:SetAttribute('Heard', frame.AbsoluteSize.X)\n"
+				  "end)\n"
+				: "const frame = game.GetService('Players').LocalPlayer.FindFirstChild('Sized', true);\n"
+				  "frame.GetPropertyChangedSignal('AbsoluteSize').Connect(() => {\n"
+				  "  frame.SetAttribute('Heard', frame.AbsoluteSize.X);\n"
+				  "});\n"
+		);
+		INFO(runtime->LastError());
+		REQUIRE(ran);
+
+		const auto heard = [&] {
+			// A host lays out after the barrier, and the next tick starts clean.
+			world.Compile();
+			world.Data.ClearChanges();
+			world.Data.FlushSignals();
+			REQUIRE(runtime->Heartbeat(1.0f / 60.0f));
+			engine::ecs::AttributeValue value;
+			return engine::ecs::GetAttribute(world.Data, frame, Name("Heard"), value) ? value.Double : -1.0;
+		};
+		CHECK(heard() == 120.0);
+		world.Data.GetMutable<engine::gui::Element>(frame)->Size = UDim2{0.0f, 200.0f, 0.0f, 32.0f};
+		CHECK(heard() == 200.0);
 	}
 }

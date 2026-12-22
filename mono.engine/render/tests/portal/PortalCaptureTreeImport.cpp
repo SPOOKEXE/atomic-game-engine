@@ -1,9 +1,9 @@
 #include "portal/PortalCaptureTreeImport.hpp"
 
 #include "../RenderFixture.hpp"
-#include "PortalRendererTerminalTrace.hpp"
+#include "PortalReleaseTrace.hpp"
+#include "portal/PortalCaptureTreeQueue.hpp"
 
-#include <engine/render/portal/PortalCaptureTreeQueue.hpp>
 #include <engine/render/portal/PortalGeometry.hpp>
 #include <engine/render/portal/PortalImageQueue.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
@@ -96,9 +96,7 @@ namespace {
 
 // Capture tree imports publish and retire as one owned group.
 static void CheckGroupPublishAndRetire(test::FixtureDevice &fixture) {
-#if ENGINE_ASSERTS_ENABLED
-	test_support::PortalRendererTerminalTrace terminals(fixture.Render);
-#endif
+	test_support::PortalReleaseTrace terminals(fixture.Render);
 	ShaderCompiler compiler;
 	const auto compiled = compiler.Compile(
 		"#version 450\nlayout(location=0) out vec4 colour; void main(){colour=vec4(1);}",
@@ -192,33 +190,30 @@ static void CheckGroupPublishAndRetire(test::FixtureDevice &fixture) {
 	badLenses.Programs[0].Hash = assets::Hasher::Of(std::as_bytes(std::span(badLenses.Programs[0].SpirV)));
 	badLenses.Entries[0].ProgramHash = badLenses.Programs[0].Hash;
 	REQUIRE(ValidPortalCaptureTree(malformed));
-#if ENGINE_ASSERTS_ENABLED
-	const size_t rollbackStart = terminals.Calls.size();
-#endif
+	const size_t rollbackStart = terminals.Calls().size();
 	CHECK(render::QueuePortalCaptureTree(fixture.Render, binding, std::move(malformed)) == 0);
-#if ENGINE_ASSERTS_ENABLED
-	const auto rollbackCalls = std::span(terminals.Calls).subspan(rollbackStart);
+	const auto calls = terminals.Calls();
+	const auto rollbackCalls = std::span(calls).subspan(rollbackStart);
 	std::vector<uint64_t> dropped, released;
 	for (const auto &call : rollbackCalls) {
 		if (!call.Applied || call.Token == 0) continue;
-		if (call.Kind == test_support::PortalRendererTerminalKind::DropPortalImage)
+		if (call.Release == RenderRelease::DropPortalImage)
 			dropped.push_back(call.Token);
-		else if (call.Kind == test_support::PortalRendererTerminalKind::ReleasePortalImport)
+		else if (call.Release == RenderRelease::ReleasePortalImport)
 			released.push_back(call.Token);
 	}
 	REQUIRE(dropped.size() == 1);
 	REQUIRE(released.size() == 3);
 	for (const auto handle : dropped)
 		CHECK(std::count_if(rollbackCalls.begin(), rollbackCalls.end(), [&](const auto &call) {
-				  return call.Kind == test_support::PortalRendererTerminalKind::DropPortalImage &&
-						 call.Token == handle && call.Applied;
+				  return call.Release == RenderRelease::DropPortalImage && call.Token == handle &&
+						 call.Applied;
 			  }) == 1);
 	for (const auto handle : released)
 		CHECK(std::count_if(rollbackCalls.begin(), rollbackCalls.end(), [&](const auto &call) {
-				  return call.Kind == test_support::PortalRendererTerminalKind::ReleasePortalImport &&
-						 call.Token == handle && call.Applied;
+				  return call.Release == RenderRelease::ReleasePortalImport && call.Token == handle &&
+						 call.Applied;
 			  }) == 1);
-#endif
 	CHECK(render::PortalImageUsage(fixture.Render).Images == usage.Images);
 	CHECK(render::PortalImageUsage(fixture.Render).TextureBytes == usage.TextureBytes);
 	CHECK(render::PortalImageUsage(fixture.Render).PendingCpuBytes == usage.PendingCpuBytes);

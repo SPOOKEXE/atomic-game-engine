@@ -35,6 +35,13 @@ namespace engine::scene {
 	//
 	// @since v0.26
 	struct LocalMoveIntent {
+		// The humanoid the edits below are for, and the input tick that first
+		// carried them to the authority, zero until one has.
+		//@{
+		ecs::Entity EditedHumanoid;
+		uint64_t EditTick = 0;
+		//@}
+
 		// The active root's cumulative portal map when `Direction` was set, so a
 		// host can turn a direction read before a crossing it has not seen yet.
 		core::CFrame TransitFrame;
@@ -48,6 +55,10 @@ namespace engine::scene {
 		// The active root's `PortalTransit::Serial` when `Direction` was set.
 		uint32_t TransitSerial = 0;
 
+		// The `Humanoid.HipHeight` this client's script set, while
+		// `EditsHipHeight`.
+		float HipHeight = 0.0f;
+
 		// Whether the root carried a `PortalTransit` when `Direction` was set.
 		bool HasTransit = false;
 
@@ -58,8 +69,16 @@ namespace engine::scene {
 		// so a tap between two ticks still reaches one.
 		bool JumpPending = false;
 
+		// What a script here set on its own humanoid and the authority has not
+		// answered yet: sent with every move until it does.
+		//@{
+		bool EditsHipHeight = false;
+		bool EditsPlatformStand = false;
+		bool PlatformStand = false;
+		//@}
+
 		// Explicit padding.
-		uint8_t Reserved = 0;
+		uint8_t Reserved[6] = {};
 	};
 
 	// The pose one root is drawn at this frame, when that is not its row. A
@@ -124,6 +143,33 @@ namespace engine::scene {
 
 	// Clears the pending jump once a tick has sent or applied it.
 	void ConsumeLocalJump(ecs::Store &store);
+
+	// Records `Humanoid.HipHeight` or `Humanoid.PlatformStand` set by a script of
+	// this replica on its own character. The row stays the authority's; the edit
+	// goes with the next moves and the prediction follows it at once.
+	//
+	// @return `false` when `humanoid` is not the local active character's.
+	//@{
+	bool SetLocalHipHeight(ecs::Store &store, ecs::Entity humanoid, float height);
+	bool SetLocalPlatformStand(ecs::Store &store, ecs::Entity humanoid, bool standing);
+	//@}
+
+	// `LocalMoveIntent` while it holds an edit of `humanoid`, otherwise null.
+	const LocalMoveIntent *LocalEditsOf(const ecs::Store &store, ecs::Entity humanoid);
+
+	// What the two properties read as here: the pending edit, else the row.
+	//@{
+	float HipHeightOf(const ecs::Store &store, ecs::Entity humanoid);
+	bool PlatformStandOf(const ecs::Store &store, ecs::Entity humanoid);
+	//@}
+
+	// Notes that the move of input `tick` carried the pending edits.
+	void NoteLocalEditsSent(ecs::Store &store, uint64_t tick);
+
+	// Drops the edits once the authority has answered an input that carried them.
+	//
+	// @param oldestPending The oldest input it has not answered, or zero for none.
+	void SettleLocalEdits(ecs::Store &store, uint64_t oldestPending);
 
 	// Turns a camera-space direction (X right, Z back, as Roblox's
 	// `relativeToCamera`) into world space by the active camera's yaw about the

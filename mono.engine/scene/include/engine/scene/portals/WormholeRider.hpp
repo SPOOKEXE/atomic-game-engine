@@ -224,6 +224,27 @@ namespace engine::scene {
 		uint32_t AnsweredCount = 0;
 	};
 
+	// Where the active camera's eye is when it left this world through a
+	// stand-in: its `Transform` is then a point in the far world. A resource,
+	// there only while the eye is away, written by
+	// `physics::TraverseWormholeCameras`; a host draws the far world for it.
+	// Never saved: world names are process-local.
+	//
+	// @since v0.27
+	struct EyeWorld {
+		// The stand-in the eye left through, and the only way back in for an eye
+		// that follows nobody.
+		ecs::Entity StandIn;
+		// The far world, as `WormholeState::RemoteWorld` names it.
+		core::Name World;
+	};
+
+	// Where a world that `EyeWorld` says its eye has left is heard from: the
+	// mouth the eye went in by, or `eye` when the eye is in this world.
+	//
+	// @since v0.27
+	core::Vector3 EarOf(const ecs::Store &store, const core::Vector3 &eye);
+
 	// Bookkeeping for things moved by an owner rather than by physics: a
 	// camera's controller, a script or a tween. A relative owner (a fly
 	// camera) adds to what was written last, so its step is its write minus
@@ -246,7 +267,20 @@ namespace engine::scene {
 		core::CFrame Chart;
 		// Whether the owner writes absolute poses.
 		bool Absolute = false;
+		// Whether this is an eye on an arm behind the body it follows: Written is
+		// then where the arm's end came out, Intended where it would be with no
+		// mouth in the way, for a frame in which nobody places the camera, and
+		// Chart the drawn frame of the body it was placed for.
+		bool Following = false;
 	};
+
+	// Where a camera's owner left it: its `Transform`, but the straight end of a
+	// following eye's arm while `Transform` is still that arm folded through a
+	// mouth, which is not a pose its owner wrote.
+	//
+	// @return Identity for an entity with no `Transform`.
+	// @since v0.27
+	core::CFrame OwnerPoseOf(const ecs::Store &store, ecs::Entity camera);
 
 	// An eye its owner places itself every frame with no entity behind it, such
 	// as Studio's free camera: the pose last handed back and its throat state.

@@ -646,7 +646,7 @@ namespace {
 	};
 }
 
-TEST_CASE("an empty local store fails requests without logging an error", "[delivery][direct]") {
+TEST_CASE("an empty source fails requests without logging an error", "[delivery][direct][relay]") {
 	const Published signer("empty-store-signer");
 	DeliverySettings settings;
 	settings.Publisher = signer.Publisher;
@@ -665,6 +665,17 @@ TEST_CASE("an empty local store fails requests without logging an error", "[deli
 			}
 		);
 	}
+	std::unique_ptr<LoopbackRelay> link;
+	SECTION("a server with nothing published to relay is only empty") {
+		DeliverySettings serving;
+		serving.Sources.push_back(
+			Source{
+				.Name = "empty", .Kind = SourceKind::Directory, .Location = empty.string(), .Enabled = true
+			}
+		);
+		link = std::make_unique<LoopbackRelay>(MakeRouteFetcher(serving));
+		settings = Relayed(signer.Publisher);
+	}
 	SECTION("a manifest that does not verify is still an error") {
 		settings.Sources.push_back(signer.Directory());
 		settings.Publisher = Published("empty-store-other", "7c").Publisher;
@@ -672,10 +683,11 @@ TEST_CASE("an empty local store fails requests without logging an error", "[deli
 	}
 
 	ErrorWatch watch;
-	auto client = MakeAssetClient(settings);
+	auto client = MakeAssetClient(settings, link.get());
 	REQUIRE(client != nullptr);
 	const auto request = client->Request(signer.AssetName);
-	client->Pump();
+	for (int pump = 0; pump < 16 && client->StateOf(request) == RequestState::Pending; ++pump)
+		client->Pump();
 	CHECK(client->StateOf(request) == RequestState::Failed);
 	CHECK((watch.Errors.load() > 0) == expectError);
 	fs::remove_all(empty, failed);

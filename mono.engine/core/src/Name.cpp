@@ -1,31 +1,37 @@
 #include <engine/core/Name.hpp>
 
+#include <array>
+#include <atomic>
+#include <bit>
+#include <cstring>
 #include <deque>
+#include <memory>
 #include <mutex>
 #include <shared_mutex>
+#include <string>
 #include <unordered_map>
-#include <vector>
 
 namespace engine::core {
 
 	namespace {
 
+		// Where an id's text is stored, in fixed pages so a reader takes no lock:
+		// a page never moves, an entry is written once, and nothing is removed.
+		constexpr uint32_t PAGE_BITS = 16;
+		constexpr uint32_t PAGE_SIZE = 1u << PAGE_BITS;
+		using TextPage = std::array<std::atomic<const std::string *>, PAGE_SIZE>;
+		constinit std::array<std::atomic<TextPage *>, PAGE_SIZE> Pages{};
+
+		// The stored text of an id, or null for an id nothing has.
+		const std::string *StoredText(uint32_t id) {
+			const TextPage *const page = Pages[id >> PAGE_BITS].load(std::memory_order_acquire);
+			return page == nullptr ? nullptr : (*page)[id & (PAGE_SIZE - 1)].load(std::memory_order_acquire);
+		}
+
 		struct NameTable {
-			// **A shared mutex, because reading a name's text is one of the
-			// hottest things in the engine and needs nothing exclusive.**
-			//
-			// `Text()` is called on every property comparison, every log line,
-			// every panel row and every save-file field. The registry it reads
-			// is append-only - the deque never moves what it holds and nothing
-			// is ever removed, which `Text()`'s own return comment already
-			// relies on - so concurrent readers do not interfere with each
-			// other at all. With a plain mutex they serialised anyway, and with
-			// `ExecutionMode::WorldParallel` two worlds ticking on two workers
-			// contended on this one lock for every name either of them touched.
-			//
-			// `Slots` is the one thing a reader indexes that a writer can
-			// *reallocate*, which is why this is a shared lock rather than no
-			// lock: the deque could be read unsynchronised, that vector cannot.
+			// Guards `Texts`, `Ids` and `NextId`. Shared for the lookups by text,
+			// which happen continuously; `Text()` and `FromId()` read `Pages` and
+			// take no lock at all.
 			std::shared_mutex Guard;
 
 			// A deque, not a vector: references into it stay valid when it
@@ -38,9 +44,8 @@ namespace engine::core {
 			// string already stored. Safe for the same reason.
 			std::unordered_map<std::string_view, uint32_t> Ids;
 
-			// id -> index into Texts. Usually the identity, and not when
-			// Reserve has pinned something out of order.
-			std::vector<uint32_t> Slots;
+			// Owns what `Pages` points at.
+			std::deque<std::unique_ptr<TextPage>> Storage;
 
 			uint32_t NextId = 0;
 		};
@@ -50,12 +55,15 @@ namespace engine::core {
 			return registry;
 		}
 
-		// Caller holds the lock.
-		void Bind(NameTable &registry, uint32_t id, uint32_t slot) {
-			if (registry.Slots.size() <= id) {
-				registry.Slots.resize(static_cast<size_t>(id) + 1, Name::INVALID);
+		// Caller holds the lock exclusively.
+		void Bind(NameTable &registry, uint32_t id, const std::string &text) {
+			std::atomic<TextPage *> &entry = Pages[id >> PAGE_BITS];
+			TextPage *page = entry.load(std::memory_order_relaxed);
+			if (page == nullptr) {
+				page = registry.Storage.emplace_back(std::make_unique<TextPage>()).get();
+				entry.store(page, std::memory_order_release);
 			}
-			registry.Slots[id] = slot;
+			(*page)[id & (PAGE_SIZE - 1)].store(&text, std::memory_order_release);
 		}
 
 		// The next free id, skipping anything Reserve has pinned.
@@ -67,17 +75,46 @@ namespace engine::core {
 		// gets consumed by ordinary interning. Skipping instead keeps both
 		// properties, at the cost of a walk that only ever advances.
 		uint32_t AllocateId(NameTable &registry) {
-			while (registry.NextId < registry.Slots.size() &&
-				   registry.Slots[registry.NextId] != Name::INVALID) {
+			while (StoredText(registry.NextId) != nullptr) {
 				registry.NextId++;
 			}
 			return registry.NextId++;
+		}
+
+		// The last id each thread interned from a text at a given address, so
+		// the same literal named again skips the hash and the shared lock.
+		//
+		// **A hit is checked against the stored text, never trusted by address.**
+		// A reused buffer can hold other text at the same address, and the
+		// comparison is what makes the answer the registry's: a text maps to
+		// one id for the life of the process, so equal text is that id.
+		struct RecentName {
+			const char *Data = nullptr;
+			size_t Size = 0;
+			uint32_t Id = Name::INVALID;
+		};
+		constexpr size_t RECENT_NAMES = 256;
+		constinit thread_local std::array<RecentName, RECENT_NAMES> Recent{};
+
+		RecentName &RecentSlot(std::string_view text) {
+			const auto address = std::bit_cast<uintptr_t>(text.data());
+			return Recent[((address >> 3) ^ (address >> 11) ^ text.size()) % RECENT_NAMES];
 		}
 	}
 
 	Name::Name(std::string_view text) {
 		if (text.empty()) {
 			return;
+		}
+
+		RecentName &recent = RecentSlot(text);
+		if (recent.Data == text.data() && recent.Size == text.size()) {
+			const std::string *const stored = StoredText(recent.Id);
+			if (stored != nullptr && stored->size() == text.size() &&
+				std::memcmp(stored->data(), text.data(), text.size()) == 0) {
+				Identifier = recent.Id;
+				return;
+			}
 		}
 
 		auto &registry = Names();
@@ -92,14 +129,14 @@ namespace engine::core {
 		// was made a `shared_mutex` to avoid, and it was still happening:
 		// `engine.core.bench.names` measured the same total work at 23 ns a
 		// lookup on one thread and 136 on eight, which is worse than serial and
-		// is what full exclusion looks like. `Text()` on the same ladder went 10
-		// to 30, because it was already taking the lock shared.
+		// is what full exclusion looks like.
 		{
 			std::shared_lock lock(registry.Guard);
 
 			const auto existing = registry.Ids.find(text);
 			if (existing != registry.Ids.end()) {
 				Identifier = existing->second;
+				recent = {text.data(), text.size(), Identifier};
 				return;
 			}
 		}
@@ -118,14 +155,13 @@ namespace engine::core {
 			return;
 		}
 
-		const auto slot = static_cast<uint32_t>(registry.Texts.size());
 		registry.Texts.emplace_back(text);
 		Identifier = AllocateId(registry);
 
 		// The key views the stored copy, not the caller's argument, which may
 		// be a temporary.
 		registry.Ids.emplace(std::string_view(registry.Texts.back()), Identifier);
-		Bind(registry, Identifier, slot);
+		Bind(registry, Identifier, registry.Texts.back());
 	}
 
 	Name Name::Reserve(std::string_view text, uint32_t id) {
@@ -143,32 +179,21 @@ namespace engine::core {
 			return existing->second == id ? Name(id) : Name();
 		}
 
-		if (id < registry.Slots.size() && registry.Slots[id] != INVALID) {
+		if (StoredText(id) != nullptr) {
 			// The id is taken by another name. Pinning it anyway would make two
 			// names compare equal.
 			return {};
 		}
 
-		const auto slot = static_cast<uint32_t>(registry.Texts.size());
 		registry.Texts.emplace_back(text);
 		registry.Ids.emplace(std::string_view(registry.Texts.back()), id);
-		Bind(registry, id, slot);
+		Bind(registry, id, registry.Texts.back());
 
 		return Name(id);
 	}
 
 	Name Name::FromId(uint32_t id) {
-		auto &registry = Names();
-
-		// Shared: this reads `Slots` and writes nothing. It was exclusive, which
-		// meant a deserialiser resolving ids on two worlds' threads serialised
-		// on a bounds check.
-		std::shared_lock lock(registry.Guard);
-
-		if (id >= registry.Slots.size() || registry.Slots[id] == INVALID) {
-			return {};
-		}
-		return Name(id);
+		return id != INVALID && StoredText(id) != nullptr ? Name(id) : Name();
 	}
 
 	bool Name::Exists(std::string_view text) {
@@ -188,23 +213,7 @@ namespace engine::core {
 	}
 
 	std::string_view Name::Text() const {
-		if (!IsValid()) {
-			return {};
-		}
-
-		auto &registry = Names();
-		std::shared_lock lock(registry.Guard);
-
-		if (Identifier >= registry.Slots.size()) {
-			return {};
-		}
-		const uint32_t slot = registry.Slots[Identifier];
-		if (slot == INVALID) {
-			return {};
-		}
-
-		// Safe to return past the lock: the deque never moves what it holds and
-		// nothing is ever removed.
-		return registry.Texts[slot];
+		const std::string *const text = IsValid() ? StoredText(Identifier) : nullptr;
+		return text != nullptr ? std::string_view(*text) : std::string_view();
 	}
 }

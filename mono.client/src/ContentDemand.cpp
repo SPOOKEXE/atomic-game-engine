@@ -4,17 +4,20 @@
 #include <engine/gui/Components.hpp>
 #include <engine/imagegraph/Content.hpp>
 #include <engine/scene/Components.hpp>
-#include <engine/scene/LevelOfDetail.hpp>
-#include <engine/scene/SurfaceAppearance.hpp>
+#include <engine/scene/Sounds.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
 #include <engine/scene/content/TileSets.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
 #include <engine/scene/environment/Atmosphere.hpp>
+#include <engine/scene/lod/LevelOfDetail.hpp>
+#include <engine/scene/materials/MaterialRef.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
 
 #include <array>
 #include <client/ContentDemand.hpp>
 #include <cstddef>
+#include <string_view>
 #include <unordered_set>
 
 namespace client {
@@ -82,9 +85,11 @@ namespace client {
 		ObserveRevision<engine::scene::Visual>(store, revision);
 		ObserveRevision<engine::scene::MaterialRef>(store, revision);
 		ObserveRevision<engine::scene::Sound>(store, revision);
+		ObserveRevision<engine::scene::LocalSound>(store, revision);
 		ObserveRevision<engine::scene::SurfaceAppearance>(store, revision);
 		ObserveRevision<engine::gui::Picture>(store, revision);
 		ObserveRevision<engine::gui::Scrolling>(store, revision);
+		ObserveRevision<engine::gui::VideoSource>(store, revision);
 		ObserveRevision<engine::scene::LODAuto>(store, revision);
 		ObserveRevision<engine::scene::LODCustom>(store, revision);
 		ObserveRevision<engine::scene::ImageGraph>(store, revision);
@@ -116,17 +121,18 @@ namespace client {
 			[&out, &seen](engine::ecs::Entity, const engine::scene::ImageGraph &graph) {
 				Want(out, seen, graph.Graph);
 				// A script graph that reads another instance's output demands that
-				// output like an image slot would, so the producer is evaluated.
-				if (graph.Document.empty() ||
-					graph.Document.find("imagegraph-instance://") == std::string::npos)
-					return;
-				engine::imagegraph::Document document;
-				engine::imagegraph::Diagnostic diagnostic;
-				if (!engine::imagegraph::Read(graph.Document, document, diagnostic)) return;
-				for (const auto &node : document.Nodes)
-					if (const auto *source = std::get_if<engine::imagegraph::Source>(&node.Value))
-						if (engine::imagegraph::IsInstanceSource(source->Path))
-							Want(out, seen, engine::core::Name(source->Path));
+				// output like an image slot would, so the producer is evaluated. The
+				// quoted references are read straight from the text: this runs whenever
+				// an input moves, and parsing every document then costs milliseconds.
+				constexpr std::string_view OPENING = "\"imagegraph-instance://";
+				const std::string_view text = graph.Document;
+				for (size_t at = text.find(OPENING); at != text.npos; at = text.find(OPENING, at + 1)) {
+					const size_t end = text.find('"', at + 1);
+					if (end == text.npos) return;
+					const std::string_view source = text.substr(at + 1, end - at - 1);
+					if (engine::imagegraph::IsInstanceSource(source))
+						Want(out, seen, engine::core::Name(source));
+				}
 			}
 		);
 
@@ -142,18 +148,39 @@ namespace client {
 			}
 		);
 
-		RepeatFilter<2> materials;
+		RepeatFilter<12> materials;
 		store.Each<const engine::scene::MaterialRef>(
 			[&out, &seen, &materials](engine::ecs::Entity, const engine::scene::MaterialRef &material) {
-				if (materials.Repeat({material.Asset, material.Shader})) return;
-				Want(out, seen, material.Asset);
-				if (material.Shader.Text().ends_with(".ashader")) Want(out, seen, material.Shader);
+				const std::array<engine::core::Name, 12> names{
+					material.Asset,
+					material.Shader,
+					material.ColourMap,
+					material.NormalMap,
+					material.RoughnessMap,
+					material.OcclusionMap,
+					material.HeightMap,
+					material.MetalnessMap,
+					material.EmissiveMap,
+					material.PackedPbrMap,
+					material.MaterialTexture0,
+					material.MaterialTexture1
+				};
+				if (materials.Repeat(names)) return;
+				for (const engine::core::Name &name : names)
+					if (name != material.Shader || name.Text().ends_with(".ashader")) Want(out, seen, name);
 			}
 		);
 
 		store.Each<const engine::scene::Sound>([&out, &seen](
 												   engine::ecs::Entity, const engine::scene::Sound &sound
 											   ) { Want(out, seen, sound.SoundId); });
+
+		// What this client's own scripts put on a server's sound.
+		store.Each<const engine::scene::LocalSound>(
+			[&out, &seen](engine::ecs::Entity, const engine::scene::LocalSound &local) {
+				Want(out, seen, local.Value.SoundId);
+			}
+		);
 
 		store.Each<const engine::scene::AnimationClip>(
 			[&out, &seen](engine::ecs::Entity, const engine::scene::AnimationClip &clip) {
@@ -209,6 +236,11 @@ namespace client {
 				Want(out, seen, scrolling.TopImage);
 				Want(out, seen, scrolling.MidImage);
 				Want(out, seen, scrolling.BottomImage);
+			}
+		);
+		store.Each<const engine::gui::VideoSource>(
+			[&out, &seen](engine::ecs::Entity, const engine::gui::VideoSource &source) {
+				Want(out, seen, source.Video);
 			}
 		);
 		store.Each<const engine::scene::LODAuto>([&out, &seen](

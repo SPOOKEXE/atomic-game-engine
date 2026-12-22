@@ -2,15 +2,358 @@
 
 ## Status
 
-World streaming is future work. This document defines how authored content,
-runtime entities, replication, asset delivery, portals, and travel fit together.
-It does not introduce a second world model beside `world::Universe`, a second
-asset cache beside `delivery`, or a second replication protocol.
+Phases 0 to 5 are built: a world can be cut into named cells, baked into
+bundles, put back whole before play, sent to each client only where that client
+is, filled in with scenery each client builds for itself, and seen or entered
+through a wormhole. Phase 6 is built: a cell can stop simulating while nobody is
+near it, and leave the world for the disk while nobody is in range. Nothing of
+that outlives the run: a world that starts again starts from its file. Regions
+are built: boxes and balls that stay loaded, load by distance, load for who goes
+in, or load when a script says so. Phase 7 is built where travel meets cells, and
+phase 8 found nothing left to remove. The Studio panel is built; its limits are
+listed under it below.
 
-The first useful release should stream presentation content on clients while the
-server remains authoritative over a complete simulation. Server-side simulation
-streaming follows only after activation rules, persistence, and replay behavior
-are proven. That order keeps missing scenery from becoming missing gameplay.
+| Part | Where it is |
+|---|---|
+| Cell names, grid, spans, state machine, demand order | `world/CellGrid.hpp`, `CellState.hpp`, `CellDemand.hpp` |
+| Settings, declared cells, membership, interest sources, leases, events | `scene/streaming/` |
+| Regions, groups and the one query for who owns a position | `world/CellSpace.hpp`, `scene/streaming/StreamingRegions.hpp` |
+| Bundle format and its limits | `assets/CellBundle.hpp`, fuzzed by `just cell-fuzz` |
+| Bake, partitioned world files | `game/CellBake.hpp`, `UniverseFileOptions::BakedCells` |
+| Requests, checking, staging, publication, eviction | `game/CellStreamer.hpp` |
+| Which cells each client is sent, shrinking under pressure | `replication/SpatialInterest.hpp`, `mono.server/src/CellInterest.hpp` |
+| Client cells and content that goes with them | `mono.client/src/ClientCells.cpp`, `ContentResidency.hpp` |
+| Cells behind a wormhole's mouth | `scene/streaming/PortalInterest.hpp` |
+| Cells that rest or leave the world while nobody is there | `scene/streaming/CellSimulation.hpp` |
+| Where the cells that left the world are, for one run of it | `world/CellSpill.hpp`, `parallel/FileLock.hpp` |
+| Travel into a streamed world | `scene/portals/PortalTransfer.hpp`, `ReadyCellAt` |
+| A world origin that follows the players, cells named across a move, and what scripts see of it (X9) | `world/WorldOrigin.hpp`, `scene/streaming/WorldOrigin.hpp` |
+| World Streaming panel and overlay in Studio | `mono.studio/src/StreamingCells.hpp`, `StreamingPanel.cpp` |
+| `WorldStreamingService` in Luau and JavaScript | `script/src/StreamingMethods.cpp` |
+| Publishing and opening in Studio | `mono.studio/src/StreamedWorlds.hpp` |
+| Example | `StreamedTown.luau`, with a dungeon, a vault in it and a mill that stays loaded |
+
+Decisions the build made that the sections below leave open:
+
+- Cells are authored as `StreamingCell` instances under `WorldStreamingService`,
+  not as a section of their own in the world file. Saving, packaging,
+  replication, undo and team edits carry them as they carry any instance.
+- A cell's contents are whatever `AssignCells` finds there. `StreamingMode` on an
+  instance is `Automatic`, `AlwaysLoaded` or `Children`. The always-loaded group
+  is everything with `AlwaysLoaded` and everything that has no cell.
+- A world file that leaves its cells in bundles is format 4. An older build
+  refuses it instead of opening half a world. Studio always writes whole worlds
+  and opens either kind.
+- The bundle's content root is on the cell's row, so a host or client takes the
+  bundle the world was saved with or none.
+- `game` links no transport. A product hands its delivery client over through
+  `CellSourceOf`.
+- A viewer builds a cell for itself only when its policy is `PresentationOnly`
+  and everything in it is scenery (`IsSceneryOnly`). The server checks at start
+  that the published bundle is what its world holds, and sends the cell itself
+  when it is not. Every other cell reaches a client through replication.
+- A script's lease on a client affects only what that client builds for itself,
+  and is never sent to the server. A server script's lease may name a player and
+  a priority. A game that wants a client to ask the server uses a `RemoteEvent`
+  and decides there.
+- The renderer and the window layer report no lost device anywhere, so there is
+  no rebuild to hook. Live cells keep no device handle, so the content scan that
+  fills the renderer at a join would fill a new one.
+
+- A cell's name starts with its place. A connected client's world has no name of
+  its own, so the host writes the place on `StreamingSettings::Place` and both
+  sides say the same cell name.
+- A row with no position, such as a chat member, scores in the middle of the
+  distance falloff on the server. Scripts read those rows, and behind a few
+  hundred parts of a new cell they arrived after the scripts had looked.
+
+- Seeing a wormhole asks for the cells behind it as `PortalView`, at most three
+  mouths deep and eight views for one source, and a view that would cover less
+  than a 4,096th of the picture is dropped. Standing near a mouth asks for the
+  same cells with their collision.
+- Whoever reaches the far mouth before its ground is there waits in the throat.
+- A world drawn through another world's window takes its interest from the mouth
+  it is seen through, and a connection with no player there is sent those cells.
+
+- The server simulates every cell unless `WorldStreamingService.Simulation` or a
+  cell's own `Simulation` says otherwise, so a game gets this by asking for it.
+- Within `SimulationRange` of a player, a lease or a window into the world a cell
+  runs. Further out it rests: bodies, characters, animations and scripts stop
+  where they are and stay solid, visible and in queries. Past `LeaveRange` and
+  `GraceSeconds`, a cell with `UnloadWhenEmpty` or `OfflineAdvance` leaves the
+  world and comes back under the same handles. A player's own character never
+  rests, and subtrees joined by a weld or a joint rest together.
+- The step runs before anything that simulates, every fourth tick, and reads only
+  the world. That is what makes it replay.
+- A moving body about to reach a stored cell brings it back in the same tick, so
+  nothing falls through ground that is not there.
+- A resting script's `task.wait` takes up where it stopped. A script that left
+  with its cell starts again from the top when it returns. Waits on a tween, on
+  `WaitForChild` or on an answer from outside run on, and cloth, soft bodies and
+  particles do not rest.
+- `CellSuspended` and `CellResumed(cell, seconds)` tell a game when a cell stops
+  and starts. `seconds` is how long an `OfflineAdvance` cell stood still and zero
+  for any other. Nothing is caught up unless the game does it there.
+- A cell that leaves the world is held as the bytes `ecs::Store::Shelve` writes,
+  which keep everything the rows hold, velocities too, and the handles. A host
+  gives them to a `world::CellSpill`: a directory made by this run and deleted
+  when the world closes. No other run reads it, and it is not a save. What a game
+  has to keep goes through DataStore, written by the game.
+- The directory is `atomic-cell-spill-<pid>-<nonce>` under the one
+  `server.cell-spill-directory` names, or `/var/tmp`. A run holds a lock on a
+  file in it for as long as it lives. The first world a process starts looks for
+  directories with that name whose lock nobody holds, holding nothing but what a
+  spill writes and no links, and deletes those. Nothing else is ever deleted, and
+  no path in a game, a world file or a script reaches it.
+- Writing is off the world thread, and a cell is in memory until its file is
+  complete. A cell 1.25 times its leave range away is read ahead the same way. If
+  it is needed sooner it is read at once on the world thread, so what the world
+  does never depends on the disk.
+- `server.cell-spill-megabytes` is how much one world may write, 8,192 unless it
+  says otherwise. A cell that does not fit, or that the disk refuses, stays
+  loaded or comes back, the log says why, and nothing is tried for 30 seconds.
+- A checkpoint and a snapshot read stored cells back and hold them, so a world
+  restored on another host goes on with everything. A hosted world has its spill
+  on its host.
+- A live run whose disk refused a write keeps a cell that its replay, with a
+  working disk, lets go. That is the one way the two can differ.
+
+- Travel is the portal transfer that was there before this plan:
+  `script/PortalTransfer.hpp` prepares, commits, waits for the destination's
+  answer, keeps a decision journal and a tombstone, and recovers by asking. Its
+  tests cover duplicate and lost messages and a separate process under loss.
+  What cells add: a body arriving in a stored cell has the cell back before its
+  first step (`ReadyCellAt`), and cell rows (`CellMember`, `CellCoverage`,
+  `Suspended`) never cross, so the destination's own streaming places what
+  arrives. `StreamingMode` crosses as the author set it.
+- What crosses is the list of component types `PortalTransfer.cpp` copies, each
+  owned by `scene`, plus tags by name, attributes, and any type a game names
+  with `RegisterPortalComponent`. A game's type crosses through its own codec,
+  must hold no entity handle, and may have a check that refuses a value. A row
+  on no list refuses the body before anything is frozen. A destination with no
+  room for another tag refuses it whole.
+- A body that flies or slides from a running cell into a resting one stops at
+  the edge with its velocity kept, and goes on from there when somebody comes.
+- One path (8): a world without `Enabled` is one always-loaded cell. Every
+  check of `Enabled` is that cell's answer given early: everything is sent,
+  nothing rests, nothing is fetched. A partitioned document is read by the one
+  world reader and its cells filled by `CellStreamer`, replication has one
+  interest predicate with cells narrowing it, and portals have one transfer.
+  There was no second path to delete.
+- The World Streaming panel (Windows, Engine) shows every declared cell with
+  its policy, simulation, bundle, state, ring, the reasons it is wanted,
+  members, instances and bytes, and counters for each state. Declare cells and
+  Selection always loaded are recorded, so undo and team edit carry them, and
+  only declarations and properties are edited. Validate lists contradicting
+  ranges, repeated cells, content in undeclared cells, lost placeholders and
+  cells a publish still has to bake. Record path follows the edit camera, and
+  Budget says the most cells and instances a walk along it wants at once, how
+  many arrive together and where it passes `MaximumActiveCells`. Picking a cell
+  selects its members. The overlay draws the nearest 512 cells coloured by what
+  they do, pinned ones thicker, everything the picked cell's contents touch, the
+  range at which each player loads and lets go, what wormholes show them, the
+  box of every lease, and every region as the turned box or ball it is, brighter
+  when it is a group and pink while it is asked for. In an edit world the player is the edit camera.
+- Regions have a table of their own above the cells: load rule, whether it is a
+  cell of its own, size, whether it is asked for and how many players are in it.
+  A region is placed and resized with the same gizmos as a part. It is picked in
+  that table or the Explorer and never by a click in the view, where it is around
+  what one wants to pick. Validate names a region that does nothing and why.
+- Split halves `CellSize` and Merge doubles it, because the grid is even. A
+  cell's policy, simulation, priority and placeholder go to all eight cells it
+  becomes, so a split and a merge give back what was there. A merge of cells set
+  differently is refused. It is one undo step, and a world that was baked is
+  baked again after it.
+- A bake and a publish first save the script tabs that are open. One that cannot
+  be saved stops them.
+- Rebake reads the tree once and then writes every cell's bundle over several
+  frames, with progress and Cancel. Publishing uses the same baker and always
+  bakes all. A bake writes nothing until every cell is encoded: files first,
+  then the rows' names. One refused cell keeps every last good bundle, and the
+  panel names each refused cell and why. Compare does the same without writing,
+  and marks each cell same, edited, new, emptied or refused. An edit in the
+  middle ends a bake.
+- A cell's row keeps its baked root until a whole bake succeeds, so editing a
+  cell never changes what is published. In a running world whose cells may rest,
+  the cells and groups of the selection (16 at most) are leased, so none is rested
+  or stored under an edit. A cell that failed to load shows why, how often it was tried and
+  when it is tried again.
+- Wormhole cost says what wormholes add along the recorded path, or at the eye:
+  far sides seen and arrived at, how deep, loops, and cells and instances wanted
+  only because of a mouth. A path is looked at in 256 places at most. Validate
+  names mouths that lead nowhere or to a world that is not there, and spawns or
+  cells farther apart than one world origin serves.
+- Importing a world file loads its cells on the thread that prepares it, in the
+  progress window, and can be cancelled. An export's window counts cell bundles.
+  Opening a game, opening a universe and importing one fetch the bundles they
+  lack on a thread in the same kind of window, with Cancel, and the world that
+  is open stays until they are in. One with nothing to fetch opens at once, and
+  a game named on the command line is waited for, since there is no window yet.
+- Limits: a resize that would pass 65,536 cells or
+  leave the 4 m to 16,384 m edge range is refused. Studio holds whole worlds and
+  never evicts, so nothing it edits can be lost to eviction.
+
+### Migrating a world
+
+1. Set `WorldStreamingService.Enabled` and a `CellSize` near the distance a
+   player sees across a room or street, not the view distance.
+2. In the World Streaming panel, Declare cells, then Validate.
+3. Put what every player needs at once (spawns, global scripts' parts, a sky
+   box) under an instance set to `AlwaysLoaded`, or select it and use
+   Selection always loaded.
+4. Choose `Simulation` for the world and for cells that differ:
+   `SuspendWhenEmpty` for most, `UnloadWhenEmpty` for large ones nobody visits
+   often, `OfflineAdvance` where scripts catch up through `CellResumed`.
+   Put a `StreamingRegion` with `Group` and `Load` set to `Inside` around a
+   dungeon or an interior, and one with `Always` around what must run with
+   nobody near.
+5. Compare, and put right any cell it refuses. Then Publish. Publishing bakes
+   the cells, and the server checks the bundles against its world at start.
+6. Record a path through the busiest part and read Budget against
+   `MaximumActiveCells` and the memory budget.
+
+### Measured
+
+`bench` preset, Linux, 24 threads, median of 15 at low priority. Other builds
+kept the machine busy, so read the ratios and not the third digit. The
+whole-world rows are the path every project used before cells. Scene: 1,024
+cells of 64 m, 1,024 houses, 17,408 instances.
+
+| Step | Time |
+|---|---|
+| Save, whole world | 145 ms |
+| Load, whole world, 5.7 MB | 126 ms |
+| Load the always-loaded part, 0.55 MB | 11 ms |
+| Load that part and every cell from 1,024 bundles, 5.3 MB | 264 ms |
+| Assign every subtree to its cell | 5 ms |
+| Bake 1,024 bundles | 305 ms |
+| Check and prepare one bundle | 0.07 ms |
+| The same for each of 2 or 4 bundles, on lanes | 0.04 ms |
+| `CellStreamer::Tick`, viewer standing | 0.008 ms |
+| `CellStreamer::Tick`, viewer walking a metre a tick | 0.03 to 0.3 ms over two runs |
+
+Lanes pay from two bundles, which is where `CellStreamer` starts using them. At
+64 bundles they were no faster than one thread on the busy machine, so that end
+needs a quiet one. Putting every cell back before play costs 2.1 times a whole
+load, which a host pays once at start.
+
+100 clients spread over 25,600 entities, 500 of them changing each tick:
+
+| | Whole world | Cells |
+|---|---|---|
+| Entities held by one client | 25,600 | 704 |
+| Bytes to one client each tick | 22,400 | 611 |
+| Publish, for each client | 0.012 ms | 0.008 ms |
+
+Choosing the cells of 100 clients out of 1,600 costs 0.18 ms a publish. The two
+times are from the quiet machine of the tables further down.
+
+`StreamedTown.luau`, `release` preset, one server and one client in 640 by 360:
+
+| | Streaming off | Streaming on |
+|---|---|---|
+| Connect to joined | 24.6 s | 1.0 s |
+| Entities held | 12,816 | 450 |
+| Parts drawn | 9,804 | 246 |
+| Instance rows walked over the run | 9.9 million | 2.2 million |
+
+A join snapshot carries the entity directory, where a free id used to cost nine
+bytes. Ids a client never sees are free ids to it, so 36 entities out of 11,500
+were 243,539 bytes. Snapshots now write runs of equal slots, and the same join is
+129,374 bytes, of which 120,693 is script source.
+
+The tables below are from the `bench` preset with a load average of 2 to 6.
+
+**The resting step**, `just cell-simulation-bench`, the same town on cells of
+32 m, a simulation range of 48 m and a leave range of 128 m:
+
+| Step, one `StepCellSimulation` and its four ticks | Time |
+|---|---|
+| 1,024 cells resting, nobody near | 0.056 ms |
+| A lease walking 4 m a step, cells waking and resting | 0.060 ms |
+| The same, 88 cells leaving and coming back | 0.18 ms |
+
+**A sparse world**, `just sparse-world-bench`. Eight players walk in a few cells
+of a world of up to a million instances. A million takes 0.41 s to build, 0.29 s
+to declare and 557 MB.
+
+| Each look or publish | 63 thousand | 250 thousand | a million |
+|---|---|---|---|
+| `StepCellSimulation` and its four ticks | 0.023 ms | 0.094 ms | 0.45 ms |
+| The same, a part made and one dropped | 0.025 ms | 0.093 ms | 0.45 ms |
+| The same, four cells leaving | 0.58 ms | 1.9 ms | 7.8 ms |
+| `CellStreamer::Tick` | 0.012 ms | 0.055 ms | 0.25 ms |
+| Server cell interest, players walking | 0.015 ms | 0.031 ms | 0.080 ms |
+| The same, a part made and one dropped | 0.018 ms | 0.034 ms | 0.084 ms |
+| The same, a cell leaving or coming back | 0.048 ms | 0.065 ms | 0.12 ms |
+| The same, a group region moving | 0.12 ms | 0.45 ms | 1.8 ms |
+
+Before this bench a part made or lost, or a cell that left, made the server read
+every instance again: 142 ms at a million. The step that sends cells out of the
+world still walks every subtree root, which is the 7.8 ms.
+
+**A slow link with loss**, `just cells-over-link-bench`. A client walks through
+cells of 64 m with 16 rows of 128 bytes, 40 ms away each way, asking 1.5 s ahead.
+One row in 64 changes ten times a second. A cell is late when it is not whole at
+192 m. The session is the datagram one and not QUIC.
+
+| Link | Loss | Speed | Cells late | Median late | Time without a cell within 64 m | Range it shrank to |
+|---|---|---|---|---|---|---|
+| 4,000 kbit/s | 0 to 2% | 8 m/s | 0 | | 0 | 1 |
+| 4,000 kbit/s | 10% | 8 m/s | 0 | | 0 | 0.8 |
+| 4,000 kbit/s | 30% | 8 m/s | 76 | 9.3 s | 0 | 0.25 |
+| 4,000 kbit/s | 2% | 30 m/s | 0 | | 0 | 1 |
+| 1,000 kbit/s | 0% | 8 m/s | 46 | 5.2 s | 0 | 0.64 |
+| 1,000 kbit/s | 10% | 8 m/s | 40 | 10.4 s | 0 | 0.51 |
+| 1,000 kbit/s | 30% | 8 m/s | 28 | 16.4 s | 0.6% | 0.25 |
+| 1,000 kbit/s | 2% | 30 m/s | 108 | 3.9 s | 0 | 0.41 |
+| 1,000 kbit/s | 10% | 30 m/s | 110 | 4.5 s | 2.3% | 0.25 |
+
+What is far comes late and what is near comes in time, which is what the
+shrinking range is for. A link held under about 64 KB/s by `BytesPerTick` cannot
+join at all, because one snapshot chunk does not fit a tick of it.
+
+**Portals**, `just portal-interest-bench`. One camera with a range of 160 m over
+cells of 32 m, rooms 500 m apart. Without mouths it wants 192 cells.
+
+| Mouths in view | In the world | Far sides | Time | Cells wanted |
+|---|---|---|---|---|
+| 1 | 32 | 3 | 2.1 us | 586 |
+| 4 | 128 | 8 | 3.6 us | 905 |
+| 16 | 512 | 8 | 3.8 us | 1,526 |
+| 4 | 2,048 | 8 | 7.2 us | 905 |
+| 4 | 8,192 | 8 | 22 us | 905 |
+
+**Cold and warm**, `just cell-cache-bench`. A viewer in the middle of 1,024 cells
+waits for the 68 within 128 m. The store is a folder on the same disk, so there is
+no network in it, and the kernel has the files in memory.
+
+| Where the cells are | Time | Ticks | Longest tick |
+|---|---|---|---|
+| Cold, from the signed store, 0.5 MB | 10.4 ms | 25 | 1.4 ms |
+| A new program, from the disk cache | 10.0 ms | 18 | 1.5 ms |
+| The same program, after the cells were let go | 8.5 ms | 18 | 1.4 ms |
+| Back within the grace time | 0.01 ms | 1 | 0.01 ms |
+
+A live cell is the only decoded copy kept, so the last row is the warm decoded
+cache. This bench found that a publish put a world's cells in one download: the
+cold row was 35 ms with a tick of 27 ms, and the first cell brought all 5.3 MB.
+
+**Travel to another process**, `just cell-travel-bench`. A lobby teleports a
+player to a town in a host process, 60 ticks a second on one machine, with 512
+parts around the spawn.
+
+| The town's cells | Handoff | Claimed | Character and all parts | Together |
+|---|---|---|---|---|
+| Held | 100 ms | 66 ms | 783 ms | 950 ms |
+| On the host's disk | 100 ms | 67 ms | 783 ms | 950 ms |
+
+They are back before the first rows are sent, so the player cannot tell.
+
+Not measured: device memory by itself, and GPU residency by cell.
+
+This document does not introduce a second world model beside `world::Universe`, a
+second asset cache beside `delivery`, or a second replication protocol.
 
 ## Product goal
 
@@ -143,8 +486,8 @@ plain settings and copied requests.
 Each cell has a stable `CellName`, a world-space bound, and a content reference.
 The initial implementation uses an axis-aligned grid because it gives constant
 time lookup, predictable neighboring cells, and straightforward authoring.
-Irregular authored regions may be added as an index over the same cell records,
-not as a separate streaming mechanism.
+Regions, below, are the one other kind of cell, over the same records and not a
+separate streaming mechanism.
 
 A canonical generated name should contain the world name and signed integer
 coordinates, for example `Rings/cell/-12/0/7`. An author may assign a readable
@@ -194,6 +537,74 @@ the child is promoted into the parent's cell or both are placed in an
 always-loaded group. An unload must never leave a live child naming a removed
 parent.
 
+### Regions and groups
+
+A `StreamingRegion` is a box or a ball that a developer places, resizes and
+names like any other instance, or that a script makes. It says when what is in it
+is loaded:
+
+| `Load` | Loaded |
+|---|---|
+| `Always` | as long as the region is there |
+| `Range` | by distance, as cells are |
+| `Inside` | while a player is in it or within its `EntryMargin` |
+| `Manual` | while a script says so, for everybody or for one player |
+
+Without `Group` it asks for the grid cells it touches, by a real box or ball test,
+beside whatever else asks for them.
+
+With `Group` it is a cell of its own. This is how it goes beyond a grid-only
+index, and why it has to: a box cut to grid cells would take the ground around a
+dungeon with it, and a town above shares its cells with the dungeon below. What
+is kept from the grid is everything behind the index. A group has a
+`CellCoordinate` off the grid, `world::GroupCell(number)`, so its declaration,
+members, bundle, activity, spill file, bundle requests, replication unit, events
+and name (`Town/group/3`) are a cell's, in the same lists and through the same
+code. There is no second loader and no second owner.
+
+**One query says who owns a position**: `world::CellSpace::OwnerOf`, from
+`scene::StreamingSpaceOf`. It asks the groups first and the grid after them.
+Membership, resting, storing, what a client is sent, arrivals, Studio and the
+shards of a distributed world all ask it and nothing else.
+
+- **The edge.** The streaming pivot decides, as it does between two cells.
+  Whatever is inside with its pivot belongs to the group whole, even where it
+  sticks out, and something whose pivot is outside never does.
+- **Overlap.** The smallest box owns the position, and the lower number when two
+  are the same size. So a vault inside a dungeon is a group of its own.
+- **Turned boxes** are tested in their own space.
+- A region counts under Workspace, in folders and in other regions. Inside
+  something that itself streams it would go with it, so there it is ignored and
+  Validate says so. What is in a region's own subtree is placed one by one.
+- A world has 256 regions at most, each reaching at most 4,096 m from its middle
+  on an axis. More are ignored in the order of their numbers, and the log,
+  Validate and the script that made one say so.
+- `Number` is what names a region in a cell's name. The engine gives it once and
+  saves it. A copy gets a new one.
+
+A range source never reaches into an `Inside` or `Manual` group: walking over a
+dungeon or along its wall does not load it, send it or run it. A body that is not
+a player's and whose middle is about to get in brings it back first, so nothing
+falls through a floor that is not there.
+
+**A player is held at the edge** of any group that is not all there for them: not
+in the world yet, not loaded by the script, or not yet with their machine. The
+server holds the body, so it is true whatever the client does. It knows what the
+client has from what the client has acknowledged, for every part of the group
+that stands still and collides, and writes the groups that are complete on the
+player (`RegionPasses`). The client's own prediction stops at the same edge by
+the same row. Somebody put into the middle of such a group stands still there
+until it is complete. A wormhole whose far mouth is in the box counts as being at
+the door: it loads while somebody can go or see through, and the rider waits in
+the throat.
+
+When the last player has left, the group rests, and after `GraceSeconds` it goes
+to the spill like any cell, under the same handles on return.
+
+`PlayerEnteredRegion(player, region)`, `PlayerLeftRegion(player, region)`,
+`RegionReady(region)` and `RegionLeaving(region)` tell a script. `RegionLeaving`
+comes when nobody wants the group any more, a whole grace time before it goes.
+
 ### Authored bundles
 
 A cell bundle is an immutable asset artifact. It contains a validated entity
@@ -212,6 +623,10 @@ The bundle signature covers:
 
 Editor-only selection, viewport, fold state, and preview data do not affect the
 signature.
+
+A publish downloads cells in blocks of two by two by two (`CellBundleBlock`), and
+a group region alone. One cell each would be a round trip each, and a block is at
+most seven cells nobody asked for, which are the next ones somebody walks into.
 
 Repeated component and string data should use the existing package compression
 and dictionary path. A new bespoke compression stream would duplicate delivery
@@ -306,8 +721,8 @@ Distance is measured to cell bounds, not cell centers. Large cells therefore do
 not disappear while the viewer still stands inside them.
 
 The initial spatial query uses integer grid spans and visits only intersecting
-cells. It must not scan every declared cell per player per tick. Irregular cells
-later require a shared spatial index with explicit rebuild invalidation.
+cells. It must not scan every declared cell per player per tick. Regions are at
+most 256, so they are asked one by one.
 
 ### Priority order
 
@@ -426,7 +841,7 @@ budgets allow eviction, the owner:
 4. removes the authored subtree in hierarchy-safe order;
 5. releases physics, navigation, audio, and render residency through current
    owners;
-6. records persistent mutations before discarding their live rows;
+6. gives the cell's rows to the spill before discarding them;
 7. marks the cell absent only after every required release succeeds.
 
 An entity referenced by an active lease, handoff, persistent transaction, or
@@ -451,7 +866,8 @@ one of:
 
 - `AlwaysSimulate` for global or time-sensitive gameplay;
 - `SuspendWhenEmpty` for state that may pause exactly while no source needs it;
-- `PersistAndUnload` for state serialized at a known tick and restored later;
+- `UnloadWhenEmpty` for state taken out at a known tick and put back later in the
+  same run;
 - `OfflineAdvance` only for a system that provides a deterministic closed-form
   catch-up operation.
 
@@ -476,8 +892,8 @@ of overlapping cells. Fast motion expands the query by swept bounds so an
 entity cannot skip the destination safety cell.
 
 Persistent runtime entities have stable gameplay identities independent from
-authored bundle-local names. Their rows are saved through the chosen DataStore
-backend before a `PersistAndUnload` cell is released.
+authored bundle-local names. They leave the world with the cell they are in and
+come back with it. What has to outlive the run the game writes to a DataStore.
 
 ## Replication integration
 
@@ -695,9 +1111,28 @@ operations are:
 - inspect public per-cell diagnostics where permissions allow;
 - ask `CrossWorldService` for travel using a stable destination name.
 
-The simple case is one call that requests a region for a bounded duration. More
-advanced controls remain server-only. A client request is a hint subject to
-rate, range, ownership, and permission checks.
+| Method | Answer |
+|---|---|
+| `GetCellName(position)` | The cell's name, or nil outside the grid |
+| `GetCellsInRegion(centre, size)` | Names of the declared cells a box touches, sorted |
+| `GetCellInfo(name)` | State, policy, revision, demand, last failure, size, or nil |
+| `RequestRegion(centre, size, seconds, options)` | A lease number, or nil when the owner holds too many |
+| `ReleaseRegion(lease)` | Whether the lease was there |
+| `GetStreamingStatistics()` | Counts for the whole world |
+| `KeepLoaded(centre, radius or size)` | A new `StreamingRegion` that keeps its cells loaded and running. Server only |
+| `GetRegions()` | Every region that counts, by number |
+| `GetRegionAt(position)` | The group region that owns a position, or nil |
+| `IsRegionReady(region, player)` | Whether a group is all here: in the world, and on the machine of that player or of the client that asks |
+| `LoadRegion(region, player)` and `UnloadRegion(region, player)` | Loads a `Manual` region, for everybody without a player. Server only |
+
+The events are `CellActivated`, `CellDeactivated`, `CellFailed`,
+`CellSuspended`, `CellResumed`, `BudgetPressureChanged`, `OriginMoved`, and for
+regions `PlayerEnteredRegion`, `PlayerLeftRegion`, `RegionReady` and
+`RegionLeaving`. A region moves by its `CFrame` and `Size` and goes with
+`Destroy`, as any instance does.
+
+The simple case is `RequestRegion` with a region and a time. The `Player` and
+`Priority` options are server-only and raise an error on a client.
 
 ### Event timing
 
@@ -811,7 +1246,7 @@ Candidate order is:
 3. cooled presentation-only cells;
 4. distant audio and optional quality data;
 5. decoded artifacts whose source bytes remain cached;
-6. inactive simulation cells that have completed persistence;
+6. resting simulation cells the spill has taken;
 7. never an active safety, travel, edit, or transaction pin.
 
 Within a class use last demanded tick, rebuild cost, bytes freed, then stable
@@ -842,7 +1277,8 @@ layer. Baselines commit only after successful writes.
 ### Authored state
 
 The universe manifest continues to list worlds and content sources. A world file
-gains a versioned streaming section containing:
+carries the following as instances and their properties, and a format 4 file adds
+one `<Partition>` element with the references that cross into a bundle:
 
 - cell dimensions and coordinate convention;
 - stable cell declarations and policies;
@@ -857,17 +1293,19 @@ resolution rules.
 
 ### Runtime state
 
-Runtime mutations are keyed by universe, world, cell, and stable gameplay
-identity in the configured DataStore. The record contains a schema version,
-saved simulation tick, source bundle revision, and game-owned component data.
+Runtime state belongs to one run of a world. A start, a restart and a travel to a
+fresh server begin from the authored world file, and nothing the engine wrote
+while the last run was up is read.
 
-Loading a cell applies runtime mutations to the authored base in a scratch
-description before publication. Deleted authored entities use explicit
-tombstones. Silence never means deletion.
+Within a run, a cell that leaves the world is written whole to the run's spill
+and read back when it is needed, under the same handles. The spill has no format
+of its own to migrate: its bytes are `Shelve`'s, and only the process that wrote
+them reads them. It is gone when the world closes, and the next start deletes one
+a crash left.
 
-Writes are transactional per cell revision. A host crash during eviction leaves
-either the previous durable record or the new complete one. It cannot leave
-half the entities persisted and half discarded.
+A game that keeps something between runs, such as a player's house or an opened
+chest, writes it to a DataStore under a name of its own and applies it when the
+world starts.
 
 ### Versioning and migration
 
@@ -906,8 +1344,8 @@ On failure:
 - an absent presentation cell uses an explicit placeholder or nothing;
 - an absent collision cell blocks traversal according to host policy;
 - a travel destination refuses prepare before source authority is released;
-- failed persistence pins the live simulation cell and raises operator-visible
-  pressure;
+- a full or failing spill disk keeps the cell in the world, or puts it back, and
+  says so in the log;
 - a device-loss rebuild requests current active visual cells from existing
   decoded or content residency, not from a shadow scene copy.
 
@@ -1053,12 +1491,12 @@ Current non-Euclidean portal tests remain valid.
 
 - add explicit cell simulation policies;
 - preload simulation dependencies before recorded activation ticks;
-- persist and unload eligible runtime entities transactionally;
+- take eligible cells out to the spill, and lose none when the disk fails;
 - add deterministic restore and optional game-owned offline advance;
 - integrate physics, navigation, scripts, and bots at one activation barrier.
 
-Gate: replay reproduces activation ticks and gameplay state. Failure to persist
-never destroys live authority.
+Gate: replay reproduces activation ticks and gameplay state. A disk that refuses
+a cell never destroys live authority.
 
 ### Phase 7: seamless travel
 
@@ -1140,10 +1578,10 @@ Gate: there is one load path, one replication path, and one portal path.
 
 ### Persistence tests
 
-- cell runtime state overlays the matching authored revision;
-- explicit tombstones survive unload and reload;
-- interrupted persistence leaves the prior durable record valid;
-- failed persistence pins the live cell;
+- a restarted world is the authored one;
+- a spill left by a crash is deleted at the next start, and nothing else is;
+- a cell comes back from the disk under its handles with its velocities;
+- a full spill or a failed write leaves every cell in the world or in memory;
 - save, export, import, package, and universe discovery preserve cell references;
 - migration failure leaves old bundle roots and project files intact.
 
@@ -1212,7 +1650,8 @@ The first implementation does not include:
 - an infinite procedural universe with no authored or bounded cell catalogue;
 - peer-to-peer authority migration;
 - transparent shared-memory access between worlds or processes;
-- client-authoritative cell activation, collision, travel, or persistence;
+- client-authoritative cell activation, collision or travel;
+- keeping a world's changes over a restart;
 - automatic simulation of unloaded time for arbitrary scripts;
 - a second renderer for portals or streamed cells;
 - a second asset cache, replication protocol, ECS, or package format;
@@ -1225,11 +1664,11 @@ The first implementation does not include:
 
 ## Decisions to keep visible
 
-- Grid cells are the first spatial index. Add irregular regions only after a
-  measured authored case needs them.
+- Grid cells are the first spatial index. A group region is the only other kind of
+  cell, and one query says which of them owns a position.
 - Client presentation streaming ships before server simulation streaming.
-- Static bundle content and dynamic persistent state remain separate inputs to
-  one staged ECS publication.
+- The engine keeps nothing of a running world past that run. Only a game's own
+  DataStore writes outlive it.
 - Interest loss and authoritative destruction are distinct replication events.
 - Cross-world portals are presentation windows until an explicit handoff
   commits.

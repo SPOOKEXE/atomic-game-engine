@@ -200,6 +200,9 @@ foreach(root IN ITEMS
 	"${MONO_DOCS_OUTPUT}/FutureWork.md"
 	"${MONO_DOCS_OUTPUT}/Archive.md"
 	"${CMAKE_SOURCE_DIR}/AGENTS.md"
+	# The guide alone: the cloth lab beside it holds copies of engine headers,
+	# which would document every solver type twice.
+	"${CMAKE_SOURCE_DIR}/mono.complexsims/AGENTS.md"
 	"${CMAKE_SOURCE_DIR}/CONTRIBUTING.md"
 	"${CMAKE_SOURCE_DIR}/RUNNING.md"
 	"${CMAKE_SOURCE_DIR}/ROADMAP.md"

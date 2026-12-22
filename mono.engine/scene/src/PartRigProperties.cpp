@@ -2,6 +2,9 @@
 // keypoints, animation buffers and tracks, constraint anchors and joint limits.
 
 #include "PartInternal.hpp"
+#include "editable/SavedBlob.hpp"
+
+#include <engine/scene/characters/MotorRigs.hpp>
 
 namespace engine::scene::part_detail {
 
@@ -55,6 +58,68 @@ namespace engine::scene::part_detail {
 			}
 			*static_cast<core::CFrame *>(out) = ResolveBone(store, instance);
 			return true;
+		};
+		return property;
+	}
+
+	// `Bone.Transform`: the field, with a script's pose kept over the animation.
+	// See `ScriptedPoses`.
+	//
+	// A replica may write it: every client samples animation into this field for
+	// itself, so it is the client's own picture of the rig, as on Roblox.
+	PropertyDescriptor BoneTransformProperty() {
+		PropertyDescriptor property;
+		property.Name = core::Name("Transform");
+		property.Type = PropertyType::CFrame;
+		property.Size = sizeof(core::CFrame);
+		property.Kind = PropertyKind::Field;
+		property.ReplicaLocalWrite = true;
+		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Bone>()});
+		property.Writes = property.Reads;
+
+		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+			const Bone *bone = store.Get<Bone>(instance);
+			if (bone == nullptr) return false;
+			const core::CFrame *pose = &bone->Transform;
+			if (const auto *scripted = store.Resource<ScriptedPoses>()) {
+				const auto found = scripted->Bones.find(instance);
+				if (found != scripted->Bones.end() && found->second.Evaluated) pose = &found->second.Animated;
+			}
+			*static_cast<core::CFrame *>(out) = *pose;
+			return true;
+		};
+		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
+			Bone *bone = store.GetMutable<Bone>(instance);
+			if (bone == nullptr) return false;
+			bone->Transform = *static_cast<const core::CFrame *>(value);
+			if (auto *scripted = store.ResourceMutable<ScriptedPoses>()) {
+				scripted->Bones[instance].Evaluated = false;
+			}
+			return true;
+		};
+		return property;
+	}
+
+	// `Motor6D.Transform`: the pose of the bone the motor moves, and the identity
+	// for a motor that moves none.
+	PropertyDescriptor MotorTransformProperty() {
+		PropertyDescriptor property = BoneTransformProperty();
+		property.Reads =
+			&ecs::ComponentSet::Intern({ecs::Components::Of<MotorJoint>(), ecs::Components::Of<Bone>()});
+		property.Writes = &ecs::ComponentSet::Intern({ecs::Components::Of<Bone>()});
+		// The bone saves its own pose.
+		property.Kind = PropertyKind::Computed;
+		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+			static const PropertyDescriptor bone = BoneTransformProperty();
+			const MotorJoint *motor = store.Get<MotorJoint>(instance);
+			if (motor == nullptr) return false;
+			if (!bone.Get(store, motor->Bone, out)) *static_cast<core::CFrame *>(out) = core::CFrame();
+			return true;
+		};
+		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
+			static const PropertyDescriptor bone = BoneTransformProperty();
+			const MotorJoint *motor = store.Get<MotorJoint>(instance);
+			return motor != nullptr && bone.Set(store, motor->Bone, value);
 		};
 		return property;
 	}
@@ -173,6 +238,35 @@ namespace engine::scene::part_detail {
 			}
 			*static_cast<int32_t *>(out) = static_cast<int32_t>(AnimationBuffer::KEYFRAME_BYTES);
 			return true;
+		};
+		return property;
+	}
+
+	// A clip as saved text. Hidden from scripts, which have `SetAnimationData`;
+	// written by documents only.
+	PropertyDescriptor AnimationBufferClipProperty() {
+		static constexpr std::string_view RAW = "atomic-clip-1:", PACKED = "atomic-clip-2:";
+		PropertyDescriptor property;
+		property.Name = core::Name("Clip");
+		property.Type = PropertyType::String;
+		property.Size = sizeof(std::string);
+		property.Scriptable = false;
+		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<AnimationBuffer>()});
+		property.Writes = property.Reads;
+		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+			const AnimationBuffer *buffer = store.Get<AnimationBuffer>(instance);
+			if (buffer == nullptr) return false;
+			*static_cast<std::string *>(out) =
+				buffer->Data.empty() ? std::string() : detail::EncodeSavedBlob(PACKED, buffer->Data);
+			return true;
+		};
+		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
+			const auto &text = *static_cast<const std::string *>(value);
+			std::vector<std::byte> bytes;
+			if (!text.empty() &&
+				!detail::DecodeSavedBlob(text, RAW, PACKED, AnimationBuffer::MAXIMUM_BYTES, bytes))
+				return false;
+			return SetAnimationBuffer(store, instance, bytes);
 		};
 		return property;
 	}

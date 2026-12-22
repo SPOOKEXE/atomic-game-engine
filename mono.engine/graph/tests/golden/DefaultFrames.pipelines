@@ -1,0 +1,666 @@
+renderpipelines 4
+pipeline "capture"
+resource "shadow" depth D32F external=yes
+resource "local-shadows" depth D32F external=yes
+resource "last-frame" colour RGBA8_SRGB external=yes
+resource "mirror-views" colour RGBA16F external=yes
+resource "world-entities" entities R8
+resource "view-camera" camera R8
+resource "view-entities" entities R8
+resource "visible-entities" entities R8
+resource "ordered-entities" entities R8
+resource "resident-meshes" buffer R8
+resource "environment-sky" storage RGBA16F size=1024x512 lifetime=history
+resource "environment-clouds" storage RGBA16F size=1024x512 lifetime=history
+resource "weather-pages" buffer R8 size=512x1 stride=16 lifetime=history
+resource "weather-previous-pages" buffer R8 size=512x1 stride=16 lifetime=history
+resource "weather-field" buffer R8 size=262144x1 stride=8 lifetime=history
+resource "weather-summary" buffer R8 size=512x1 stride=16 lifetime=history
+resource "weather-cloud-history" texture RGBA16F divisor=2 external=yes lifetime=external
+resource "weather-depth-history" texture RGBA16F divisor=2 external=yes lifetime=external
+resource "weather-clouds" storage RGBA16F divisor=2
+resource "weather-cloud-depth" storage RGBA16F divisor=2
+resource "weather-resolved" storage RGBA16F divisor=2
+resource "weather-shadow" storage RGBA16F size=256x256 lifetime=history
+resource "view-instances" buffer R8
+resource "lod-instances" buffer R8
+resource "albedo" colour RGBA8_SRGB
+resource "normal" colour RGB10A2
+resource "material" colour RGBA8
+resource "emissive" colour RGBA16F
+resource "mesh-uv" colour RG16F
+resource "object-ids" colour R32U
+resource "semantic-ids" colour R32U
+resource "part-ids" colour R32U
+resource "depth" depth D24S8
+resource "linear-depth" colour R32F
+resource "first-surface-validity" colour R8
+resource "camera-motion-vectors" colour RG16F
+resource "second-surface-z" depth D24S8
+resource "second-surface-depth" colour R32F
+resource "second-surface-validity" colour R8
+resource "occlusion-trace" colour R8 divisor=2 external=yes
+resource "occlusion" colour R8 divisor=2 external=yes
+resource "lit" colour RGBA16F
+resource "lighting-baseline" colour RGBA32F
+resource "directional-response" colour RGBA32F
+resource "local-light-response-0" colour RGBA32F
+resource "local-light-shadow-visibility-0" colour R8
+resource "local-light-response-1" colour RGBA32F
+resource "local-light-shadow-visibility-1" colour R8
+resource "local-light-response-2" colour RGBA32F
+resource "local-light-shadow-visibility-2" colour R8
+resource "local-light-response-3" colour RGBA32F
+resource "local-light-shadow-visibility-3" colour R8
+resource "sky-lit" colour RGBA16F
+resource "weather-lit" storage RGBA16F
+resource "volume-lit" colour RGBA16F
+resource "lens-b" colour RGBA16F
+resource "lens-scratch" colour RGBA16F
+resource "dof" colour RGBA16F
+resource "god-rays" colour RGBA16F
+resource "bloom" colour RGBA16F
+resource "tonemapped" colour RGBA8_SRGB
+resource "mirrored" colour RGBA16F
+resource "display" colour RGBA16F
+resource "wormholed" colour RGBA16F
+resource "scene-image" colour RGBA8_SRGB
+resource "interface-image" colour RGBA8_SRGB external=yes
+resource "composed-image" colour RGBA8_SRGB
+resource "rain-exposure" buffer R8
+resource "surface-wetness" buffer R8
+node "world" world
+writes "world-entities" "entities"
+node "mesh-residency" world
+writes "resident-meshes" "meshes"
+node "shadow" world
+reads "world-entities" "entities"
+reads "resident-meshes" "meshes"
+writes "shadow" "shadow"
+node "rain-exposure" world
+reads "world-entities" "entities"
+reads "resident-meshes" "meshes"
+writes "rain-exposure" "rain"
+node "surface-wetness" world
+reads "rain-exposure" "rain"
+reads "resident-meshes" "meshes"
+writes "surface-wetness" "wetness"
+node "skybox-compute" world
+writes "environment-sky" "sky"
+node "clouds-compute" world
+reads "environment-sky" "sky"
+writes "environment-clouds" "clouds"
+node "weather-residency" world
+writes "weather-pages" "pages"
+writes "weather-previous-pages" "previous-pages"
+node "weather-field" world
+reads "weather-pages" "pages"
+writes "weather-field" "field"
+node "weather-summary" world
+reads "weather-field" "field"
+reads "weather-pages" "pages"
+writes "weather-summary" "summary"
+node "weather-shadow-map" world
+reads "weather-field" "field"
+reads "weather-pages" "pages"
+writes "weather-shadow" "shadow"
+node "camera" view
+writes "view-camera" "camera"
+node "last-frame" view
+writes "last-frame" "image"
+node "entities" view
+writes "view-entities" "entities"
+node "cull-frustum" view
+reads "view-entities" "entities"
+reads "view-camera" "camera"
+writes "visible-entities" "entities"
+node "order-draw" view
+reads "visible-entities" "entities"
+reads "view-camera" "camera"
+writes "ordered-entities" "entities"
+node "delta-upload" view
+reads "resident-meshes" "meshes"
+reads "ordered-entities" "entities"
+writes "view-instances" "instances"
+node "select-lod" view
+reads "view-instances" "instances"
+reads "view-camera" "camera"
+writes "lod-instances" "instances"
+node "local-shadows" view
+reads "world-entities" "entities"
+reads "view-instances" "instances"
+writes "local-shadows" "atlas"
+node "surface-capture" view
+reads "world-entities" "world-state"
+reads "shadow" "shadow"
+reads "ordered-entities" "entities"
+reads "lod-instances" "instances"
+reads "local-shadows" "local-shadows"
+writes "mirror-views" "surface"
+node "gbuffer" view
+reads "shadow" "shadow"
+reads "rain-exposure" "rain"
+reads "surface-wetness" "wetness"
+reads "ordered-entities" "entities"
+reads "lod-instances" "instances"
+writes "albedo" "albedo"
+writes "normal" "normal"
+writes "material" "material"
+writes "emissive" "emissive"
+writes "mesh-uv" "mesh-uv"
+writes "object-ids" "object-ids"
+writes "semantic-ids" "semantic-ids"
+writes "part-ids" "part-ids"
+writes "depth" "depth"
+node "depth-peel" view
+reads "depth" "first-depth"
+reads "ordered-entities" "entities"
+reads "lod-instances" "instances"
+writes "second-surface-z" "z"
+writes "second-surface-depth" "depth"
+writes "second-surface-validity" "validity"
+enable "depth-peel" no
+node "depth-linearise" view
+reads "depth" "depth"
+writes "linear-depth" "linear"
+node "depth-validity" view
+reads "depth" "depth"
+writes "first-surface-validity" "validity"
+node "camera-motion" view
+reads "depth" "depth"
+writes "camera-motion-vectors" "velocity"
+node "ssao" view
+reads "linear-depth" "depth"
+reads "normal" "normal"
+writes "occlusion-trace" "occlusion"
+node "ssao-upsample" view
+reads "occlusion-trace" "occlusion"
+reads "linear-depth" "depth"
+writes "occlusion" "occlusion"
+node "deferred-lighting" view
+reads "albedo" "albedo"
+reads "normal" "normal"
+reads "material" "material"
+reads "emissive" "emissive"
+reads "linear-depth" "depth"
+reads "occlusion" "occlusion"
+reads "shadow" "shadow"
+reads "weather-shadow" "weather-shadow"
+writes "lit" "colour"
+writes "lighting-baseline" "lighting-baseline"
+writes "directional-response" "directional-response"
+writes "local-light-response-0" "local-light-response-0"
+writes "local-light-shadow-visibility-0" "local-light-shadow-visibility-0"
+writes "local-light-response-1" "local-light-response-1"
+writes "local-light-shadow-visibility-1" "local-light-shadow-visibility-1"
+writes "local-light-response-2" "local-light-response-2"
+writes "local-light-shadow-visibility-2" "local-light-shadow-visibility-2"
+writes "local-light-response-3" "local-light-response-3"
+writes "local-light-shadow-visibility-3" "local-light-shadow-visibility-3"
+node "screen-space-reflections" view
+reads "lit" "colour"
+reads "linear-depth" "depth"
+reads "normal" "normal"
+reads "material" "material"
+reads "albedo" "albedo"
+reads "environment-clouds" "environment"
+reads "rain-exposure" "rain"
+writes "lit" "colour"
+node "lighting-passes" "authored-passes" view
+reads "lit" "colour"
+reads "linear-depth" "depth"
+reads "normal" "normal"
+reads "albedo" "albedo"
+reads "emissive" "emissive"
+writes "lit" "colour"
+set "stage" "lighting"
+node "sky" view
+reads "lit" "colour"
+reads "depth" "depth"
+reads "environment-clouds" "environment"
+writes "sky-lit" "colour"
+node "weather-integrate" view
+reads "sky-lit" "colour"
+reads "depth" "depth"
+reads "weather-field" "field"
+reads "weather-summary" "summary"
+reads "weather-pages" "pages"
+reads "weather-previous-pages" "previous-pages"
+reads "local-shadows" "local-shadows"
+writes "weather-clouds" "clouds"
+writes "weather-cloud-depth" "cloud-depth"
+node "weather-history" view
+writes "weather-cloud-history" "history"
+writes "weather-depth-history" "history-depth"
+node "weather-reconstruct" view
+reads "sky-lit" "colour"
+reads "depth" "depth"
+reads "weather-clouds" "clouds"
+reads "weather-cloud-depth" "cloud-depth"
+reads "weather-cloud-history" "history"
+reads "weather-depth-history" "history-depth"
+writes "weather-resolved" "resolved"
+writes "weather-lit" "colour"
+node "fog" view
+reads "weather-lit" "colour"
+reads "depth" "depth"
+reads "local-shadows" "local-shadows"
+writes "volume-lit" "colour"
+node "mirror-overlay" view
+reads "volume-lit" "colour"
+reads "depth" "depth"
+reads "mirror-views" "surface"
+reads "ordered-entities" "entities"
+reads "lod-instances" "instances"
+writes "mirrored" "colour"
+node "transparent" view
+reads "mirrored" "colour"
+reads "depth" "depth"
+reads "ordered-entities" "entities"
+reads "lod-instances" "instances"
+reads "local-shadows" "local-shadows"
+writes "display" "colour"
+node "highlights" view
+reads "display" "colour"
+reads "depth" "depth"
+reads "ordered-entities" "entities"
+reads "lod-instances" "instances"
+writes "display" "colour"
+node "transparent-passes" "authored-passes" view
+reads "display" "colour"
+reads "linear-depth" "depth"
+reads "normal" "normal"
+reads "albedo" "albedo"
+reads "emissive" "emissive"
+writes "display" "colour"
+set "stage" "transparent"
+node "wormholes" view
+reads "display" "colour"
+reads "linear-depth" "depth"
+reads "environment-clouds" "environment"
+writes "wormholed" "colour"
+node "shader-lenses" view
+reads "wormholed" "colour"
+reads "linear-depth" "depth"
+writes "lens-b" "colour"
+writes "lens-scratch" "scratch"
+node "dof" view
+reads "lens-b" "colour"
+reads "linear-depth" "depth"
+writes "dof" "colour"
+node "god-rays" view
+reads "dof" "colour"
+reads "linear-depth" "depth"
+writes "god-rays" "colour"
+node "bloom" view
+reads "god-rays" "source"
+writes "bloom" "bloom"
+node "tonemap" view
+reads "god-rays" "colour"
+reads "bloom" "bloom"
+writes "tonemapped" "colour"
+node "adornments" view
+reads "tonemapped" "colour"
+reads "depth" "depth"
+writes "tonemapped" "colour"
+node "present" frame
+reads "tonemapped" "image"
+writes "scene-image" "image"
+node "interface" frame
+writes "interface-image" "image"
+node "overlay" frame
+reads "scene-image" "scene"
+reads "interface-image" "interface"
+writes "composed-image" "image"
+node "output-image" frame
+reads "composed-image" "image"
+enable "depth-peel" yes
+node "data-capture" "capture" frame
+reads "display" "source"
+reads "linear-depth" "depth"
+reads "normal" "normal"
+node "data-capture-albedo" "capture" frame
+reads "albedo" "source"
+node "data-capture-material" "capture" frame
+reads "material" "source"
+node "data-capture-emissive" "capture" frame
+reads "emissive" "source"
+node "data-capture-specular" "capture" frame
+reads "material" "source"
+node "data-capture-transmission" "capture" frame
+reads "emissive" "source"
+node "data-capture-mesh-uv" "capture" frame
+reads "mesh-uv" "source"
+node "data-capture-motion-vectors" "capture" frame
+reads "camera-motion-vectors" "source"
+node "data-capture-ambient-occlusion" "capture" frame
+reads "occlusion" "source"
+node "data-capture-directional-response" "capture" frame
+reads "directional-response" "source"
+node "data-capture-local-light-response-0" "capture" frame
+reads "local-light-response-0" "source"
+node "data-capture-local-light-response-1" "capture" frame
+reads "local-light-response-1" "source"
+node "data-capture-local-light-response-2" "capture" frame
+reads "local-light-response-2" "source"
+node "data-capture-local-light-response-3" "capture" frame
+reads "local-light-response-3" "source"
+node "data-capture-local-light-shadow-visibility-0" "capture" frame
+reads "local-light-shadow-visibility-0" "source"
+node "data-capture-local-light-shadow-visibility-1" "capture" frame
+reads "local-light-shadow-visibility-1" "source"
+node "data-capture-local-light-shadow-visibility-2" "capture" frame
+reads "local-light-shadow-visibility-2" "source"
+node "data-capture-local-light-shadow-visibility-3" "capture" frame
+reads "local-light-shadow-visibility-3" "source"
+resource "packed-gpu" colour RGBA32F
+node "data-capture-pack-channels" "pack-channels" frame
+reads "linear-depth" "r"
+reads "occlusion" "g"
+reads "material" "b"
+reads "material" "a"
+writes "packed-gpu" "packed"
+set "r-component" "0"
+set "g-component" "0"
+set "b-component" "0"
+set "a-component" "2"
+node "data-capture-packed-gpu" "capture" frame
+reads "packed-gpu" "source"
+node "data-capture-first-surface-validity" "capture" frame
+reads "first-surface-validity" "source"
+node "data-capture-second-surface" "capture" frame
+reads "second-surface-validity" "source"
+reads "second-surface-depth" "depth"
+node "data-capture-object-ids" "capture" frame
+reads "object-ids" "source"
+node "data-capture-semantic-ids" "capture" frame
+reads "semantic-ids" "source"
+node "data-capture-part-ids" "capture" frame
+reads "part-ids" "source"
+pipeline "default"
+resource "shadow" depth D32F external=yes
+resource "local-shadows" depth D32F external=yes
+resource "last-frame" colour RGBA8_SRGB external=yes
+resource "mirror-views" colour RGBA16F external=yes
+resource "world-entities" entities R8
+resource "view-camera" camera R8
+resource "view-entities" entities R8
+resource "visible-entities" entities R8
+resource "ordered-entities" entities R8
+resource "resident-meshes" buffer R8
+resource "environment-sky" storage RGBA16F size=1024x512 lifetime=history
+resource "environment-clouds" storage RGBA16F size=1024x512 lifetime=history
+resource "weather-pages" buffer R8 size=512x1 stride=16 lifetime=history
+resource "weather-previous-pages" buffer R8 size=512x1 stride=16 lifetime=history
+resource "weather-field" buffer R8 size=262144x1 stride=8 lifetime=history
+resource "weather-summary" buffer R8 size=512x1 stride=16 lifetime=history
+resource "weather-cloud-history" texture RGBA16F divisor=2 external=yes lifetime=external
+resource "weather-depth-history" texture RGBA16F divisor=2 external=yes lifetime=external
+resource "weather-clouds" storage RGBA16F divisor=2
+resource "weather-cloud-depth" storage RGBA16F divisor=2
+resource "weather-resolved" storage RGBA16F divisor=2
+resource "weather-shadow" storage RGBA16F size=256x256 lifetime=history
+resource "view-instances" buffer R8
+resource "lod-instances" buffer R8
+resource "albedo" colour RGBA8_SRGB
+resource "normal" colour RGB10A2
+resource "material" colour RGBA8
+resource "emissive" colour RGBA16F
+resource "mesh-uv" colour RG16F
+resource "object-ids" colour R32U
+resource "semantic-ids" colour R32U
+resource "part-ids" colour R32U
+resource "depth" depth D24S8
+resource "linear-depth" colour R32F
+resource "second-surface-z" depth D24S8
+resource "second-surface-depth" colour R32F
+resource "second-surface-validity" colour R8
+resource "occlusion-trace" colour R8 divisor=2 external=yes
+resource "occlusion" colour R8 divisor=2 external=yes
+resource "lit" colour RGBA16F
+resource "sky-lit" colour RGBA16F
+resource "weather-lit" storage RGBA16F
+resource "volume-lit" colour RGBA16F
+resource "lens-b" colour RGBA16F
+resource "lens-scratch" colour RGBA16F
+resource "dof" colour RGBA16F
+resource "god-rays" colour RGBA16F
+resource "bloom" colour RGBA16F
+resource "tonemapped" colour RGBA8_SRGB
+resource "mirrored" colour RGBA16F
+resource "display" colour RGBA16F
+resource "wormholed" colour RGBA16F
+resource "scene-image" colour RGBA8_SRGB
+resource "interface-image" colour RGBA8_SRGB external=yes
+resource "composed-image" colour RGBA8_SRGB
+resource "rain-exposure" buffer R8
+resource "surface-wetness" buffer R8
+node "world" world
+writes "world-entities" "entities"
+node "mesh-residency" world
+writes "resident-meshes" "meshes"
+node "shadow" world
+reads "world-entities" "entities"
+reads "resident-meshes" "meshes"
+writes "shadow" "shadow"
+node "rain-exposure" world
+reads "world-entities" "entities"
+reads "resident-meshes" "meshes"
+writes "rain-exposure" "rain"
+node "surface-wetness" world
+reads "rain-exposure" "rain"
+reads "resident-meshes" "meshes"
+writes "surface-wetness" "wetness"
+node "skybox-compute" world
+writes "environment-sky" "sky"
+node "clouds-compute" world
+reads "environment-sky" "sky"
+writes "environment-clouds" "clouds"
+node "weather-residency" world
+writes "weather-pages" "pages"
+writes "weather-previous-pages" "previous-pages"
+node "weather-field" world
+reads "weather-pages" "pages"
+writes "weather-field" "field"
+node "weather-summary" world
+reads "weather-field" "field"
+reads "weather-pages" "pages"
+writes "weather-summary" "summary"
+node "weather-shadow-map" world
+reads "weather-field" "field"
+reads "weather-pages" "pages"
+writes "weather-shadow" "shadow"
+node "camera" view
+writes "view-camera" "camera"
+node "last-frame" view
+writes "last-frame" "image"
+node "entities" view
+writes "view-entities" "entities"
+node "cull-frustum" view
+reads "view-entities" "entities"
+reads "view-camera" "camera"
+writes "visible-entities" "entities"
+node "order-draw" view
+reads "visible-entities" "entities"
+reads "view-camera" "camera"
+writes "ordered-entities" "entities"
+node "delta-upload" view
+reads "resident-meshes" "meshes"
+reads "ordered-entities" "entities"
+writes "view-instances" "instances"
+node "select-lod" view
+reads "view-instances" "instances"
+reads "view-camera" "camera"
+writes "lod-instances" "instances"
+node "local-shadows" view
+reads "world-entities" "entities"
+reads "view-instances" "instances"
+writes "local-shadows" "atlas"
+node "surface-capture" view
+reads "world-entities" "world-state"
+reads "shadow" "shadow"
+reads "ordered-entities" "entities"
+reads "lod-instances" "instances"
+reads "local-shadows" "local-shadows"
+writes "mirror-views" "surface"
+node "gbuffer" view
+reads "shadow" "shadow"
+reads "rain-exposure" "rain"
+reads "surface-wetness" "wetness"
+reads "ordered-entities" "entities"
+reads "lod-instances" "instances"
+writes "albedo" "albedo"
+writes "normal" "normal"
+writes "material" "material"
+writes "emissive" "emissive"
+writes "mesh-uv" "mesh-uv"
+writes "object-ids" "object-ids"
+writes "semantic-ids" "semantic-ids"
+writes "part-ids" "part-ids"
+writes "depth" "depth"
+node "depth-peel" view
+reads "depth" "first-depth"
+reads "ordered-entities" "entities"
+reads "lod-instances" "instances"
+writes "second-surface-z" "z"
+writes "second-surface-depth" "depth"
+writes "second-surface-validity" "validity"
+enable "depth-peel" no
+node "depth-linearise" view
+reads "depth" "depth"
+writes "linear-depth" "linear"
+node "ssao" view
+reads "linear-depth" "depth"
+reads "normal" "normal"
+writes "occlusion-trace" "occlusion"
+node "ssao-upsample" view
+reads "occlusion-trace" "occlusion"
+reads "linear-depth" "depth"
+writes "occlusion" "occlusion"
+node "deferred-lighting" view
+reads "albedo" "albedo"
+reads "normal" "normal"
+reads "material" "material"
+reads "emissive" "emissive"
+reads "linear-depth" "depth"
+reads "occlusion" "occlusion"
+reads "shadow" "shadow"
+reads "weather-shadow" "weather-shadow"
+writes "lit" "colour"
+node "screen-space-reflections" view
+reads "lit" "colour"
+reads "linear-depth" "depth"
+reads "normal" "normal"
+reads "material" "material"
+reads "albedo" "albedo"
+reads "environment-clouds" "environment"
+reads "rain-exposure" "rain"
+writes "lit" "colour"
+node "lighting-passes" "authored-passes" view
+reads "lit" "colour"
+reads "linear-depth" "depth"
+reads "normal" "normal"
+reads "albedo" "albedo"
+reads "emissive" "emissive"
+writes "lit" "colour"
+set "stage" "lighting"
+node "sky" view
+reads "lit" "colour"
+reads "depth" "depth"
+reads "environment-clouds" "environment"
+writes "sky-lit" "colour"
+node "weather-integrate" view
+reads "sky-lit" "colour"
+reads "depth" "depth"
+reads "weather-field" "field"
+reads "weather-summary" "summary"
+reads "weather-pages" "pages"
+reads "weather-previous-pages" "previous-pages"
+reads "local-shadows" "local-shadows"
+writes "weather-clouds" "clouds"
+writes "weather-cloud-depth" "cloud-depth"
+node "weather-history" view
+writes "weather-cloud-history" "history"
+writes "weather-depth-history" "history-depth"
+node "weather-reconstruct" view
+reads "sky-lit" "colour"
+reads "depth" "depth"
+reads "weather-clouds" "clouds"
+reads "weather-cloud-depth" "cloud-depth"
+reads "weather-cloud-history" "history"
+reads "weather-depth-history" "history-depth"
+writes "weather-resolved" "resolved"
+writes "weather-lit" "colour"
+node "fog" view
+reads "weather-lit" "colour"
+reads "depth" "depth"
+reads "local-shadows" "local-shadows"
+writes "volume-lit" "colour"
+node "mirror-overlay" view
+reads "volume-lit" "colour"
+reads "depth" "depth"
+reads "mirror-views" "surface"
+reads "ordered-entities" "entities"
+reads "lod-instances" "instances"
+writes "mirrored" "colour"
+node "transparent" view
+reads "mirrored" "colour"
+reads "depth" "depth"
+reads "ordered-entities" "entities"
+reads "lod-instances" "instances"
+reads "local-shadows" "local-shadows"
+writes "display" "colour"
+node "highlights" view
+reads "display" "colour"
+reads "depth" "depth"
+reads "ordered-entities" "entities"
+reads "lod-instances" "instances"
+writes "display" "colour"
+node "transparent-passes" "authored-passes" view
+reads "display" "colour"
+reads "linear-depth" "depth"
+reads "normal" "normal"
+reads "albedo" "albedo"
+reads "emissive" "emissive"
+writes "display" "colour"
+set "stage" "transparent"
+node "wormholes" view
+reads "display" "colour"
+reads "linear-depth" "depth"
+reads "environment-clouds" "environment"
+writes "wormholed" "colour"
+node "shader-lenses" view
+reads "wormholed" "colour"
+reads "linear-depth" "depth"
+writes "lens-b" "colour"
+writes "lens-scratch" "scratch"
+node "dof" view
+reads "lens-b" "colour"
+reads "linear-depth" "depth"
+writes "dof" "colour"
+node "god-rays" view
+reads "dof" "colour"
+reads "linear-depth" "depth"
+writes "god-rays" "colour"
+node "bloom" view
+reads "god-rays" "source"
+writes "bloom" "bloom"
+node "tonemap" view
+reads "god-rays" "colour"
+reads "bloom" "bloom"
+writes "tonemapped" "colour"
+node "adornments" view
+reads "tonemapped" "colour"
+reads "depth" "depth"
+writes "tonemapped" "colour"
+node "present" frame
+reads "tonemapped" "image"
+writes "scene-image" "image"
+node "interface" frame
+writes "interface-image" "image"
+node "overlay" frame
+reads "scene-image" "scene"
+reads "interface-image" "interface"
+writes "composed-image" "image"
+node "output-image" frame
+reads "composed-image" "image"

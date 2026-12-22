@@ -1,5 +1,6 @@
 #include "HookFixture.hpp"
 
+#include <engine/control/HookClient.hpp>
 #include <engine/control/Surface.hpp>
 #include <engine/control/features/PhysicsObservation.hpp>
 #include <engine/control/features/ReplicationObservation.hpp>
@@ -25,14 +26,15 @@ namespace engine::control::test {
 				}};
 	}
 	inline Spec ReplicationObservation(
+		world::Universe &universe,
 		world::DataFactorySession *session,
 		replication::ReplicationObservations &observations,
 		std::string worldName
 	) {
 		return {
 			"replication_observation",
-			[session, &observations, worldName = std::move(worldName)](Surface &surface) {
-				AddReplicationObservationTools(surface, session, observations, worldName);
+			[&universe, session, &observations, worldName = std::move(worldName)](Surface &surface) {
+				AddReplicationObservationTools(surface, universe, session, observations, worldName);
 			}
 		};
 	}
@@ -79,7 +81,7 @@ TEST_CASE(
 		.BaselineAvailable = true,
 		.TickAvailable = true,
 	};
-	REQUIRE(queue.Record(
+	queue.Record(
 		{.Hook = engine::replication::ReplicationHook::AuthorityRejected,
 		 .Context = engine::replication::AuthorityRejectedObservation{
 			 .Identity = identity,
@@ -88,20 +90,21 @@ TEST_CASE(
 			 .ByteCount = 64,
 			 .MessageAvailable = true,
 		 }}
-	));
+	);
 
 	engine::control::Surface surface("test", "test");
 	engine::control::test::Install(
 		surface,
 		std::array{
 			engine::control::test::PhysicsObservation(session),
-			engine::control::test::ReplicationObservation(&session, queue, "observed"),
+			engine::control::test::ReplicationObservation(universe, &session, queue, "observed"),
 		}
 	);
 	bool failed = false;
 	const json physicsHooks = Call(surface, "physics_observation_hooks", json::object(), failed);
 	REQUIRE_FALSE(failed);
-	CHECK(physicsHooks.at("hooks").at(0) == "physics.post-integration");
+	CHECK(physicsHooks.at("hooks").at(0) == "physics.assemblies");
+	CHECK(physicsHooks.at("fields").at("physics.broad-phase").at(0) == "pairs");
 	const json replicationHooks = Call(surface, "replication_observation_hooks", json::object(), failed);
 	REQUIRE_FALSE(failed);
 	CHECK(replicationHooks.at("hooks").at(0) == "replication.authority.published");
@@ -116,7 +119,8 @@ TEST_CASE(
 	const json physics = Call(surface, "physics_observation_records", revision, failed);
 	REQUIRE_FALSE(failed);
 	CHECK(physics.at("available") == false);
-	CHECK(physics.at("hooks").size() == 3);
+	CHECK(physics.at("was_recording") == false);
+	CHECK(physics.at("hooks").size() == engine::physics::PHYSICS_OBSERVATION_BOUNDARY_COUNT);
 	CHECK(physics.at("records").empty());
 
 	json foreign = revision;
@@ -145,9 +149,10 @@ TEST_CASE(
 
 	engine::control::Surface listening("test", "listening");
 	engine::control::test::Install(
-		listening, std::array{engine::control::test::ReplicationObservation(nullptr, queue, "observed")}
+		listening,
+		std::array{engine::control::test::ReplicationObservation(universe, nullptr, queue, "observed")}
 	);
-	REQUIRE(queue.Record(
+	queue.Record(
 		{.Hook = engine::replication::ReplicationHook::AuthorityRejected,
 		 .Context = engine::replication::AuthorityRejectedObservation{
 			 .Identity = identity,
@@ -156,9 +161,35 @@ TEST_CASE(
 			 .ByteCount = 64,
 			 .MessageAvailable = true,
 		 }}
-	));
+	);
 	const json unfenced =
 		Call(listening, "replication_observation_poll", {{"instance_id", "observed"}}, failed);
 	REQUIRE_FALSE(failed);
 	CHECK(unfenced.at("records").size() == 1);
+
+	// Each read turned its own family on for this world. One is put back by the
+	// argument, the rest when the client leaves.
+	const auto enabled = [&universe](engine::core::HookFamily family) {
+		bool on = false;
+		universe.Enter(universe.Find(engine::core::Name("observed")), [&](engine::ecs::Store &store) {
+			on = store.Hooks().Has(family);
+		});
+		return on;
+	};
+	CHECK(enabled(engine::core::HookFamily::Physics));
+	CHECK(enabled(engine::core::HookFamily::Replication));
+	json leave = revision;
+	leave["subscribe"] = false;
+	CHECK(Call(surface, "physics_observation_records", leave, failed).at("was_recording") == true);
+	CHECK_FALSE(enabled(engine::core::HookFamily::Physics));
+	leave["subscribe"] = "no";
+	Call(surface, "physics_observation_records", leave, failed);
+	CHECK(failed);
+
+	engine::control::HookClient client;
+	CHECK_FALSE(client.Follow(true, universe));
+	CHECK(enabled(engine::core::HookFamily::Replication));
+	CHECK(client.Follow(false, universe));
+	CHECK_FALSE(client.Follow(false, universe));
+	CHECK_FALSE(enabled(engine::core::HookFamily::Replication));
 }

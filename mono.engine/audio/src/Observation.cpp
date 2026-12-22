@@ -38,6 +38,8 @@ namespace engine::audio {
 				return "set_muted";
 			case CommandKind::SetLooping:
 				return "set_looping";
+			case CommandKind::SetRate:
+				return "set_rate";
 			case CommandKind::SetPlacement:
 				return "set_placement";
 			case CommandKind::SetListener:

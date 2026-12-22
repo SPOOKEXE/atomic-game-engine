@@ -20,12 +20,14 @@
 //   engine/vertex    VertexInput for an optional `void Vertex(inout VertexInput v)`,
 //                    which runs after skinning in world space in every pass the
 //                    surface draws through, shadows included
+//   engine/look      noise, tiles, shells and sprites in the part's own space, for
+//                    a script whose Vertex calls `PassObjectSpace`
 //   engine/rain      RainExposure, RainRate, RainDirection and Lagarde's ripples
 //   engine/wet       ApplyWetness, standing water and the part's `SurfaceWetness`
 //                    state (brings engine/rain)
 //   engine/raindrops ApplyRainDrops, drops drawn as lenses (brings engine/wet)
 //
-// The last three are included only when asked, since each declares a sampler.
+// The rain three are included only when asked, since each declares a sampler.
 //   engine/wrinkle   folds shaded from a Tension channel (`WrinkleHeight`,
 //                    `WrinkleNormal`, `TensionAxis`, `TensionDebugColour`)
 //

@@ -103,14 +103,15 @@ TEST_CASE("reparent prepares change queues after nested callbacks", "[ecs][insta
 	REQUIRE(engine::ecs::SetParent(state, child, original));
 	state.WatchTree = true;
 	bool callbackRan = false;
-	state.BeforeRemoving =
-		std::make_shared<const std::function<void(Entity, Entity)>>([&](Entity, Entity subject) {
-			if (subject != child || callbackRan) return;
-			callbackRan = true;
-			REQUIRE(engine::ecs::SetParent(state, child, intermediate));
-			state.TreeChanges.shrink_to_fit();
-			state.ChangedEntities[hierarchy.Index].shrink_to_fit();
-		});
+	state.BeforeRemoving.push_back(
+		{nullptr, std::make_shared<const std::function<void(Entity, Entity)>>([&](Entity, Entity subject) {
+			 if (subject != child || callbackRan) return;
+			 callbackRan = true;
+			 REQUIRE(engine::ecs::SetParent(state, child, intermediate));
+			 state.TreeChanges.shrink_to_fit();
+			 state.ChangedEntities[hierarchy.Index].shrink_to_fit();
+		 })}
+	);
 	REQUIRE(engine::ecs::SetParent(state, child, destination));
 	CHECK(callbackRan);
 	CHECK(engine::ecs::ParentOf(state, child) == destination);
@@ -485,6 +486,47 @@ TEST_CASE("children keep insertion order and every move relinks the list", "[ecs
 	REQUIRE(store.ParentOf(parts[4]) == NULL_ENTITY);
 	REQUIRE(ChildNames(store, other) == std::vector<Name>{Name("Part0"), Name("Part7")});
 	REQUIRE(store.Alive(parts[4]));
+}
+
+TEST_CASE("a child is put back in front of a named sibling", "[ecs][instance]") {
+	const Tree &tree = ClassTree();
+	Store store("place-before");
+	const Entity model = store.CreateInstance(tree.Model, "Model");
+	const Entity other = store.CreateInstance(tree.Model, "Other");
+	std::vector<Entity> parts;
+	for (int index = 0; index < 4; index++) {
+		parts.push_back(store.CreateInstance(tree.Part, "Part" + std::to_string(index)));
+		REQUIRE(store.SetParent(parts.back(), model));
+	}
+	const Entity elsewhere = store.CreateInstance(tree.Part, "Elsewhere");
+	REQUIRE(store.SetParent(elsewhere, other));
+	const auto order = [&](std::initializer_list<int> wanted) {
+		std::vector<Name> names;
+		for (const int index : wanted)
+			names.emplace_back("Part" + std::to_string(index));
+		return ChildNames(store, model) == names;
+	};
+
+	// Last to first, first to the middle, a neighbour, and one already there.
+	REQUIRE(store.PlaceBefore(parts[3], parts[0]));
+	CHECK(order({3, 0, 1, 2}));
+	REQUIRE(store.PlaceBefore(parts[3], parts[2]));
+	CHECK(order({0, 1, 3, 2}));
+	REQUIRE(store.PlaceBefore(parts[1], parts[0]));
+	CHECK(order({1, 0, 3, 2}));
+	REQUIRE(store.PlaceBefore(parts[1], parts[0]));
+	CHECK(order({1, 0, 3, 2}));
+
+	CHECK_FALSE(store.PlaceBefore(parts[0], parts[0]));
+	CHECK_FALSE(store.PlaceBefore(parts[0], elsewhere));
+	CHECK_FALSE(store.PlaceBefore(model, other));
+	CHECK_FALSE(store.PlaceBefore(parts[0], NULL_ENTITY));
+
+	// The links still hold for an append and a removal from either end.
+	REQUIRE(store.SetParent(elsewhere, model));
+	store.DestroyInstance(parts[1]);
+	store.DestroyInstance(elsewhere);
+	CHECK(order({0, 3, 2}));
 }
 
 TEST_CASE("tree changes report the parent left after a removing callback reparents", "[ecs][instance]") {
@@ -1872,6 +1914,42 @@ TEST_CASE("a listener that moves what it is told about still stops", "[ecs][inst
 	CHECK(calls > 1);
 	CHECK(calls < 64);
 	CHECK(store.Alive(child));
+}
+
+TEST_CASE("each reader of the tree hears everything", "[ecs][instance][removal]") {
+	// Two script runtimes on one world, named by address as they name themselves.
+	const Tree &tree = ClassTree();
+	Store store("tree-readers");
+	const int game = 0, plugin = 0;
+	store.ObserveTree(&game);
+	store.ObserveTree(&plugin);
+	int gameHeard = 0, pluginHeard = 0;
+	store.OnDescendantRemoving([&](Entity, Entity) { ++gameHeard; }, &game);
+	store.OnDescendantRemoving([&](Entity, Entity) { ++pluginHeard; }, &plugin);
+
+	const Entity parent = store.CreateInstance(tree.Model, "parent");
+	const Entity child = store.CreateInstance(tree.Part, "child");
+	REQUIRE(store.SetParent(child, parent));
+	std::vector<engine::ecs::TreeChange> changes;
+	store.TakeTreeChanges(changes, &plugin);
+	CHECK(changes.size() == 1);
+	store.TakeTreeChanges(changes, &game);
+	CHECK(changes.size() == 1);
+	store.TakeTreeChanges(changes, &game);
+	CHECK(changes.empty());
+
+	// One runtime closing leaves the other listening.
+	store.StopObservingTree(&plugin);
+	store.ClearDescendantRemoving(&plugin);
+	CHECK(store.TreeObserved());
+	REQUIRE(store.SetParent(child, NULL_ENTITY));
+	CHECK(gameHeard == 1);
+	CHECK(pluginHeard == 0);
+	store.TakeTreeChanges(changes, &game);
+	CHECK(changes.size() == 1);
+
+	store.StopObservingTree(&game);
+	CHECK_FALSE(store.TreeObserved());
 }
 
 TEST_CASE("removal listener can clear or replace itself safely", "[ecs][instance][removal]") {

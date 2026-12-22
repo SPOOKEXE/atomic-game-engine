@@ -17,6 +17,10 @@
 //
 // @tier L8 · shared
 
+#include <engine/ecs/Entity.hpp>
+
+#include <span>
+
 namespace engine::ecs {
 	class Scheduler;
 	class Store;
@@ -54,6 +58,32 @@ namespace engine::physics {
 	//                 measurement behind the default is in that header.
 	void PreparePhysicsWorld(ecs::Store &store, float cellSize = 0.0f);
 
+	// Builds the collision shapes the world's `EditableMesh` rows are wanted as:
+	// a big static one is cut into cells, the rest are baked whole. In a
+	// physics tick the work budget may leave some for the next; outside one
+	// everything is built at once. Until it has run, a collider naming a mesh made at
+	// run time collides as its bounding box.
+	//
+	// `RegisterPhysicsSystems` runs it every tick. A replica, which steps no
+	// physics, calls it before `SyncBroadphase`.
+	//
+	// @param store A world with a prepared physics world.
+	// @since v0.27
+	void SyncMeshCollision(ecs::Store &store);
+
+	// Tells every static index of the world that `scene::CollisionShapes` was
+	// written, so the next `SyncBroadphase` resolves its shapes again.
+	//
+	// **Static colliders hold pointers into the shape table**, and a bake can
+	// move or drop its rows. Anything that bakes outside `SyncMeshCollision`,
+	// such as Studio refreshing the shapes of the world it shows, has to call
+	// this, or the next step reads a freed mesh. Safe on a world with no
+	// physics.
+	//
+	// @param store The world whose shape table changed.
+	// @since v0.27
+	void MarkCollisionShapesChanged(ecs::Store &store);
+
 	// Adds the physics steps to a world's scheduler.
 	//
 	// Two systems: `physics.simulation` in `Phase::Simulation`, which
@@ -69,4 +99,15 @@ namespace engine::physics {
 	//
 	// @param scheduler The scheduler to add to.
 	void RegisterPhysicsSystems(ecs::Scheduler &scheduler);
+
+	// Runs one world tick of physics for `bodies` alone. Every other moving
+	// body is parked for it: not integrated, fixed in the solver and still
+	// collided with. A replica steps the assembly its player owns this way
+	// (`StepOwned`); a world with `RegisterPhysicsSystems` has no use for it.
+	//
+	// @param store  A prepared world whose `Time().Delta` is the tick to step.
+	// @param bodies Moving bodies, in any order. Others in Workspace are parked.
+	// @return Whether any step ran. `false` for no bodies, an unprepared or
+	//         paused world, a tick already in progress, or a refused one.
+	bool StepOnly(ecs::Store &store, std::span<const ecs::Entity> bodies);
 }

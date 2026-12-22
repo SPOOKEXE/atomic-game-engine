@@ -23,14 +23,19 @@
 #include <engine/scene/characters/Device.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/script/Actions.hpp>
+#include <engine/script/InputEdges.hpp>
 #include <engine/script/LuauTags.hpp>
 #include <engine/script/ScriptCall.hpp>
+#include <engine/script/ServiceCatalogue.hpp>
 #include <engine/script/ServiceSurface.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace engine::script {
@@ -417,64 +422,43 @@ namespace engine::script {
 			call.ReturnInstance(gui::FocusedTextBox(call.World()));
 		}
 
-		// **An emulated device answers for the hardware.** Studio's device
-		// emulator sets `scene::DeviceProfile` on a played world, and then a
-		// phone has no keyboard even though the author's desk does. Null on
-		// real hardware, where each getter below falls back to the resources.
-		const scene::DeviceProfile *DeviceOf(ScriptCall &call) {
-			return scene::EmulatedDevice(call.World());
-		}
-
-		// `UserInputService.KeyboardEnabled`.
-		//
-		// True on anything with a window and false headless, which is what "is
-		// there a keyboard" actually asks. A world with no input state is a world
-		// nobody is typing at.
+		// `KeyboardEnabled` and the rest of the device flags, which
+		// `ReadInputDevices` answers for every caller.
+		//@{
 		void GetKeyboardPresent(ScriptCall &call) {
-			const scene::DeviceProfile *device = DeviceOf(call);
-			call.ReturnBoolean(
-				device != nullptr ? device->Has(scene::DeviceInput::Keyboard) : InputOf(call) != nullptr
-			);
+			call.ReturnBoolean(ReadInputDevices(call.World()).Keyboard);
 		}
-
-		// `UserInputService.MouseEnabled`, on the same rule.
 		void GetMousePresent(ScriptCall &call) {
-			const scene::DeviceProfile *device = DeviceOf(call);
-			call.ReturnBoolean(
-				device != nullptr ? device->Has(scene::DeviceInput::Mouse) : InputOf(call) != nullptr
+			call.ReturnBoolean(ReadInputDevices(call.World()).Mouse);
+		}
+		void GetGamepadPresent(ScriptCall &call) {
+			call.ReturnBoolean(ReadInputDevices(call.World()).Gamepad);
+		}
+		void GetTouchPresent(ScriptCall &call) {
+			call.ReturnBoolean(ReadInputDevices(call.World()).Touch);
+		}
+		void GetHeadsetPresent(ScriptCall &call) {
+			call.ReturnBoolean(ReadInputDevices(call.World()).Headset);
+		}
+		//@}
+
+		// `UserInputService.PreferredInput`: which prompts and controls to show.
+		void GetPreferredInput(ScriptCall &call) {
+			call.ReturnEnum(
+				core::Name("PreferredInput"), core::Name(ReadInputDevices(call.World()).Preferred)
 			);
 		}
 
-		// `UserInputService.GamepadEnabled`: a pad is connected, or the
-		// emulated device is one that has a pad.
-		void GetGamepadPresent(ScriptCall &call) {
-			const scene::DeviceProfile *device = DeviceOf(call);
-			if (device != nullptr && device->Has(scene::DeviceInput::Gamepad)) {
-				call.ReturnBoolean(true);
+		// `UserInputService:GetPropertyChangedSignal("TouchEnabled")`, fired by the
+		// input pump when the property's answer changes.
+		void GetPropertyChangedSignal(ScriptCall &call) {
+			const std::string_view property = call.AsString(0);
+			for (const ServiceProperty &row : UserInputServiceSurface().Properties) {
+				if (property != row.Name) continue;
+				call.ReturnSignal(SignalKind::Input, InputPropertySignal(property));
 				return;
 			}
-			const auto *controllers = ControllersOf(call);
-			call.ReturnBoolean(controllers != nullptr && controllers->AnyConnected());
-		}
-
-		// `UserInputService.TouchEnabled`: the host found a touch screen, or a
-		// finger has landed. False headless and on a world with no touch row.
-		// An emulated device decides outright.
-		void GetTouchPresent(ScriptCall &call) {
-			if (const scene::DeviceProfile *device = DeviceOf(call)) {
-				call.ReturnBoolean(device->Has(scene::DeviceInput::Touch));
-				return;
-			}
-			const auto *touches = call.World().Resource<scene::TouchState>();
-			call.ReturnBoolean(touches != nullptr && touches->Enabled);
-		}
-
-		// `UserInputService.VREnabled`: a headset is offered and tracking. The
-		// same answer as `VRService.VREnabled`.
-		void GetHeadsetPresent(ScriptCall &call) {
-			const scene::DeviceProfile *device = DeviceOf(call);
-			const bool offered = device == nullptr || device->Has(scene::DeviceInput::Headset);
-			call.ReturnBoolean(offered && call.World().Resource<scene::HeadsetState>() != nullptr);
+			call.Raise("GetPropertyChangedSignal expects the name of a UserInputService property");
 		}
 
 		// `AccelerometerEnabled` and `GyroscopeEnabled`.
@@ -498,10 +482,6 @@ namespace engine::script {
 		// scheme, and a false answer is true.
 		//
 		// What is missing, and what each would need first:
-		//
-		// - **`TouchLongPress`, `TouchRotate`, `TouchSwipe` and `TouchPan`.**
-		//   `input::Translator` recognises taps and pinches; these four need
-		//   their own thresholds there before a signal here could fire.
 		//
 		// - **`TextBoxFocused` and `TextBoxFocusReleased`**, which are the
 		//   service-wide twins of the pair a `TextBox` now carries. Not absent
@@ -529,8 +509,70 @@ namespace engine::script {
 		//   three constant properties above already say.
 	}
 
+	InputDevices ReadInputDevices(const ecs::Store &store) {
+		const auto *input = store.Resource<InputState>();
+		const auto *controllers = store.Resource<scene::ControllerState>();
+		const auto *touches = store.Resource<scene::TouchState>();
+		// An emulated device answers for the hardware: a phone has no keyboard
+		// even though the author's desk does. Null on real hardware.
+		const scene::DeviceProfile *device = scene::EmulatedDevice(store);
+		const auto offers = [device](scene::DeviceInput kind, bool real) {
+			return device != nullptr ? device->Has(kind) : real;
+		};
+
+		InputDevices devices;
+		// A world nobody writes input to is one nobody is typing at.
+		devices.Keyboard = offers(scene::DeviceInput::Keyboard, input != nullptr);
+		devices.Mouse = offers(scene::DeviceInput::Mouse, input != nullptr);
+		// A touch screen was found, or a finger has landed.
+		devices.Touch = offers(scene::DeviceInput::Touch, touches != nullptr && touches->Enabled);
+		// A pad plugged into the desk works on an emulated phone too.
+		devices.Gamepad = offers(scene::DeviceInput::Gamepad, false) ||
+						  (controllers != nullptr && controllers->AnyConnected());
+		devices.Headset =
+			offers(scene::DeviceInput::Headset, true) && store.Resource<scene::HeadsetState>() != nullptr;
+		if (input != nullptr) {
+			devices.MouseIcon = input->MouseIconEnabled;
+			devices.Behaviour = input->Behaviour;
+			devices.MouseDeltaSensitivity = input->MouseDeltaSensitivity;
+		}
+
+		const bool desk = devices.Keyboard || devices.Mouse;
+		const scene::InputSource last = input != nullptr ? input->LastSource : scene::InputSource::Keyboard;
+		const bool pad = last >= scene::InputSource::Gamepad1 && last <= scene::InputSource::Gamepad8;
+		if (devices.Gamepad && (pad || (!desk && !devices.Touch))) {
+			devices.Preferred = "Gamepad";
+		} else if (devices.Touch && (last == scene::InputSource::Touch || !desk)) {
+			devices.Preferred = "Touch";
+		}
+		return devices;
+	}
+
+	core::Name InputPropertySignal(std::string_view property) {
+		return core::Name("Changed:" + std::string(property));
+	}
+
+	std::vector<core::Name> InputEdges::TakeChangedProperties(const InputDevices &devices) {
+		std::vector<core::Name> changed;
+		const InputDevices seen = std::exchange(SeenDevices, devices);
+		if (!std::exchange(DevicesPrimed, true) || seen == devices) return changed;
+		const auto compare = [&](std::string_view property, auto InputDevices::*field) {
+			if (seen.*field != devices.*field) changed.push_back(InputPropertySignal(property));
+		};
+		compare("KeyboardEnabled", &InputDevices::Keyboard);
+		compare("MouseEnabled", &InputDevices::Mouse);
+		compare("TouchEnabled", &InputDevices::Touch);
+		compare("GamepadEnabled", &InputDevices::Gamepad);
+		compare("VREnabled", &InputDevices::Headset);
+		compare("PreferredInput", &InputDevices::Preferred);
+		compare("MouseBehavior", &InputDevices::Behaviour);
+		compare("MouseIconEnabled", &InputDevices::MouseIcon);
+		compare("MouseDeltaSensitivity", &InputDevices::MouseDeltaSensitivity);
+		return changed;
+	}
+
 	const ServiceSurface &UserInputServiceSurface() {
-		static constexpr std::array<ServiceMethod, 12> METHODS{{
+		static constexpr std::array<ServiceMethod, 13> METHODS{{
 			{"IsKeyDown", IsKeyDown},
 			{"IsMouseButtonPressed", IsMouseButtonPressed},
 			{"GetMouseLocation", GetMouseLocation},
@@ -543,12 +585,13 @@ namespace engine::script {
 			{"GetGamepadState", GetGamepadState},
 			{"GetSupportedGamepadKeyCodes", GetSupportedGamepadKeyCodes},
 			{"IsGamepadButtonDown", IsGamepadButtonDown},
+			{"GetPropertyChangedSignal", GetPropertyChangedSignal},
 		}};
 
-		// **Ten properties, three of them writable.** The seven read-only rows
+		// **Eleven properties, three of them writable.** The eight read-only rows
 		// carry a null setter, which both languages turn into a refusal naming
 		// the member rather than into a write that goes nowhere.
-		static constexpr std::array<ServiceProperty, 10> PROPERTIES{{
+		static constexpr std::array<ServiceProperty, 11> PROPERTIES{{
 			{"MouseBehavior", GetMouseBehavior, SetMouseBehavior},
 			{"MouseIconEnabled", GetMouseIconEnabled, SetMouseIconEnabled},
 			{"MouseDeltaSensitivity", GetMouseDeltaSensitivity, SetMouseDeltaSensitivity},
@@ -557,6 +600,7 @@ namespace engine::script {
 			{"GamepadEnabled", GetGamepadPresent, nullptr},
 			{"TouchEnabled", GetTouchPresent, nullptr},
 			{"VREnabled", GetHeadsetPresent, nullptr},
+			{"PreferredInput", GetPreferredInput, nullptr},
 			{"AccelerometerEnabled", GetNoSuchDevice, nullptr},
 			{"GyroscopeEnabled", GetNoSuchDevice, nullptr},
 		}};
@@ -567,10 +611,10 @@ namespace engine::script {
 		// are the world's edges and not any instance's, and both pumps fire the
 		// row whose name matches.
 		//
-		// The five touch signals fire from `scene::TouchState`'s ring: a
-		// finger's `InputObject` for the first three, Roblox's position lists
-		// for `TouchTap` and `TouchPinch`.
-		static constexpr std::array<ServiceSignal, 13> SIGNALS{{
+		// The touch signals fire from `scene::TouchState`'s ring: a finger's
+		// `InputObject` for the first three, Roblox's position lists for the
+		// gestures.
+		static constexpr std::array<ServiceSignal, 18> SIGNALS{{
 			{"InputBegan", SignalKind::Input, "InputBegan"},
 			{"InputEnded", SignalKind::Input, "InputEnded"},
 			{"InputChanged", SignalKind::Input, "InputChanged"},
@@ -583,7 +627,12 @@ namespace engine::script {
 			{"TouchMoved", SignalKind::Input, "TouchMoved"},
 			{"TouchEnded", SignalKind::Input, "TouchEnded"},
 			{"TouchTap", SignalKind::Input, "TouchTap"},
+			{"TouchTapInWorld", SignalKind::Input, "TouchTapInWorld"},
 			{"TouchPinch", SignalKind::Input, "TouchPinch"},
+			{"TouchRotate", SignalKind::Input, "TouchRotate"},
+			{"TouchPan", SignalKind::Input, "TouchPan"},
+			{"TouchSwipe", SignalKind::Input, "TouchSwipe"},
+			{"TouchLongPress", SignalKind::Input, "TouchLongPress"},
 		}};
 
 		static const ServiceSurface SURFACE = [] {

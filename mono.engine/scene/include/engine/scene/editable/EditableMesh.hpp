@@ -224,6 +224,13 @@ namespace engine::scene {
 		// comparison it exists to avoid, so an integer that only moves
 		// forward is compared instead.
 		uint32_t Revision = 0;
+
+		// The `Revision` the last picture a presenting deform system drew into
+		// this mesh left, zero for none, and replication's content key from
+		// before its run of pictures began. Derived state, never saved or sent.
+		// See `EditableMeshContentKey`.
+		uint32_t PresentedRevision = 0;
+		uint64_t PresentedKey = 0;
 	};
 
 	// All semantic arrays needed to replace one editable mesh in one operation.
@@ -405,6 +412,36 @@ namespace engine::scene {
 	// @return The name, or an invalid one for anything but an `EditableMesh`.
 	// @since v0.18
 	core::Name EditableMeshContentName(const ecs::Store &store, ecs::Entity instance);
+
+	// Replication's content key: it moves whenever an edit would change the
+	// mesh's bytes, and not for a picture drawn into it.
+	//
+	// **A soft body deforming an authored mesh in place draws into the
+	// author's own row.** A server never draws, but Studio's Play server does
+	// while a panel shows it, and its every step crossed to the client as an
+	// oversized overlay, which the client took for an author's edit and built
+	// the body's rest shape again from. While the last write was such a
+	// picture (`NotePresentedEdit`) the key is the one from before it, so the
+	// link sends what a server that draws nothing sends. Any other edit moves
+	// the key, and the bytes cross as they are.
+	//
+	// @since v0.27
+	uint64_t EditableMeshContentKey(const EditableMesh &mesh);
+
+	// Marks the write just made to `instance`'s mesh as a picture drawn by a
+	// presenting deform system. `held` is `EditableMeshContentKey` read just
+	// before the write.
+	//
+	// @since v0.27
+	void NotePresentedEdit(ecs::Store &store, ecs::Entity instance, uint64_t held);
+
+	// Reads the entity id back out of an `EditableMeshContentName`.
+	//
+	// @param geometry Any geometry name.
+	// @param instance Receives the complete entity id, which may be dead.
+	// @return False for a name that is not an editable mesh's.
+	// @since v0.27
+	bool EditableMeshInstanceOf(core::Name geometry, uint64_t &instance);
 
 	// Appends a vertex and returns its id.
 	//
@@ -639,7 +676,9 @@ namespace engine::scene {
 	// Revision-tracked and demand-driven, because baking is quickhull plus a
 	// triangle soup and a streamed visual world can build a mesh a frame. A
 	// mesh with no collider naming it allocates no collision storage; adding a
-	// matching `Mesh` or `Hull` collider makes the next refresh bake it.
+	// matching `Mesh`, `Hull` or `Compound` collider makes the next refresh bake
+	// it. A `Compound` is split from the mesh afterwards, by
+	// `RefreshCompoundShapes`.
 	//
 	// Call it wherever the geometry is settled and before physics reads it -
 	// which for every host in this repository is once a tick.
@@ -658,11 +697,14 @@ namespace engine::scene {
 
 		// Whether a convex hull is wanted as well as the triangle soup.
 		bool Hull = false;
+
+		// Whether the mesh is wanted split into convex hulls.
+		bool Compound = false;
 	};
 
 	// Which editable meshes need a baked collision shape now, sorted by
-	// instance with one row per mesh. A `Mesh` or `Hull` collider naming one
-	// demands it when:
+	// instance with one row per mesh. A `Mesh`, `Hull` or `Compound` collider
+	// naming one demands it when:
 	//
 	// - `CanQuery` is on: queries run on a const store and cannot build a
 	//   shape on first use, so these are baked up front.
@@ -683,8 +725,10 @@ namespace engine::scene {
 	inline constexpr float SPLIT_COLLISION_CELL = 512.0f;
 
 	// One cell of a split mesh collider: a bare row (no instance class, never
-	// saved or replicated) carrying a `Transform`, a copy of the owner's
-	// `Collider` naming the cell's own `EditableMesh`, and this.
+	// saved) carrying a `Transform`, a copy of the owner's `Collider` naming the
+	// cell's own `EditableMesh`, and this. It lives in the predicted range, so it
+	// is never replicated and a replica cuts its own. Its mesh holds positions
+	// and indices only, which is all a collider reads.
 	//
 	// **Why cells.** A terrain mesh of millions of triangles is too much to
 	// bake in one tick, and every body near it would pay for the whole tree.
@@ -704,6 +748,13 @@ namespace engine::scene {
 		// its collider's `Extent` bounds the cell alone.
 		core::Vector3 Centre;
 	};
+
+	// The part a collider stands for: the owner of a `SplitCollisionCell`, and
+	// any other row itself. What queries and contact signals report, so a game
+	// never meets a cell.
+	//
+	// @since v0.27
+	ecs::Entity CollisionPartOf(const ecs::Store &store, ecs::Entity collider);
 
 	// Whether `mesh` on `instance` collides through cells: more than
 	// `SPLIT_COLLISION_TRIANGLES` and not itself a cell.

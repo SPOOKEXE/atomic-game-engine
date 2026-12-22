@@ -34,6 +34,7 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/cameras/RenderCameras.hpp>
 #include <engine/scene/cameras/ViewportRay.hpp>
 #include <engine/scene/characters/Accessories.hpp>
 #include <engine/scene/characters/Characters.hpp>
@@ -44,6 +45,7 @@
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
 #include <engine/scene/environment/GpuParticleField.hpp>
+#include <engine/scene/materials/Materials.hpp>
 #include <engine/script/EcsInstanceMethods.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/ScriptCall.hpp>
@@ -236,14 +238,14 @@ if (!imageRefused || !graphRefused) throw new Error('authority image or graph ed
 	}
 }
 
-TEST_CASE("SetTileTextures writes a UDIM set into one MeshPart slot", "[script][udim]") {
+TEST_CASE("SetTileTextures writes a UDIM set into one Material slot and refuses a part", "[script][udim]") {
 	for (const auto language : {Language::Luau, Language::JavaScript}) {
 		engine::scene::RegisterSceneClasses();
 		Store store("scriptcall.udim");
 		const auto runtime = MakeRuntime(store, language);
 		const bool ran = runtime->Run(
 			language == Language::Luau
-				? "local p = Instance.new('MeshPart'); p.Parent = workspace\n"
+				? "local p = Instance.new('Material')\n"
 				  "p:SetTileTextures('NormalMap', { [1002] = 'editable-image://9', [1001] = 'body.1001' })\n"
 				  "assert(p.NormalMap == 'udim:1001=body.1001|1002=editable-image://9')\n"
 				  "assert(not pcall(function() p:SetTileTextures('NormalMap', { [7] = 'x' }) end))\n"
@@ -254,9 +256,13 @@ TEST_CASE("SetTileTextures writes a UDIM set into one MeshPart slot", "[script][
 				  "assert(p.MaterialTexture1 == 'udim:1002=lobe.1002')\n"
 				  "p:SetTileTextures('NormalMap', nil)\n"
 				  "assert(not string.find(p.NormalMap or '', 'udim'))\n"
-				: "const p = Instance.new('MeshPart'); p.Parent = workspace;\n"
-				  "p.SetTileTextures('TextureID', { 1001: 'a', 1003: 'c' });\n"
-				  "if (p.TextureID !== 'udim:1001=a|1003=c') throw new Error(p.TextureID);\n",
+				  "local part = Instance.new('MeshPart'); part.MaterialInstance = p\n"
+				  "local ok, why = pcall(function() part:SetTileTextures('NormalMap', { [1001] = 'x' }) "
+				  "end)\n"
+				  "assert(not ok and string.find(why, 'needs a Material'), why)\n"
+				: "const p = Instance.new('Material');\n"
+				  "p.SetTileTextures('ColorMap', { 1001: 'a', 1003: 'c' });\n"
+				  "if (p.ColorMap !== 'udim:1001=a|1003=c') throw new Error(p.ColorMap);\n",
 			"udim"
 		);
 		INFO(runtime->LastError());
@@ -971,6 +977,37 @@ TEST_CASE("a neutral method answers the same in both languages", "[scripting][sc
 							 Text(language, Call(language, "part", "GetAppliedTorque()") + ".Y")}));
 		 },
 		 "3/2/3/4/5/6",
+		 0,
+		 [](Store &store) { engine::physics::PreparePhysicsWorld(store); }},
+
+		{"a push off centre turns a body, and a joint says what it carries",
+		 [](Language language) {
+			 return APart(language) + Let(language, "hinge", "Instance.new('HingeConstraint')") +
+					"part.Anchored = false\n"
+					"part.Parent = workspace\n"
+					"hinge.Parent = part\n"
+					"hinge.AngularActuator = Enum.ActuatorType.Motor\n"
+					"hinge.AngularVelocity = 3\n" +
+					Send(
+						language, "part", "ApplyImpulseAtPosition(Vector3.new(0, 0, 2), Vector3.new(1, 0, 0))"
+					) +
+					Let(language, "pushed", Call(language, "part", "GetAngularVelocity()") + ".Y") +
+					Send(language, "part", "ApplyAngularImpulse(Vector3.new(0, 2, 0))") +
+					Say(language,
+						Cat(language,
+							{Text(language, "pushed < 0"),
+							 "'/'",
+							 Text(language, Call(language, "part", "GetLinearVelocity()") + ".Z > 0"),
+							 "'/'",
+							 Text(language, Call(language, "part", "GetAngularVelocity()") + ".Y == 0"),
+							 "'/'",
+							 Text(language, "hinge.AngularVelocity"),
+							 "'/'",
+							 Text(language, Call(language, "hinge", "GetConstraintForce()")),
+							 "'/'",
+							 Text(language, Call(language, "hinge", "GetConstraintTorque()"))}));
+		 },
+		 "true/true/true/3/0/0",
 		 0,
 		 [](Store &store) { engine::physics::PreparePhysicsWorld(store); }},
 
@@ -1926,9 +1963,7 @@ TEST_CASE("a service property is live in both languages", "[scripting][scriptcal
 
 		// **An enum-valued property, which is the one that could genuinely have
 		// failed to cross.** `ScriptCall::ReturnEnum` is what lets it: the two
-		// VMs spell an `EnumItem` differently and each builds its own, where a
-		// `ScriptValue` - which crosses a world - has no tag for one and must not
-		// gain one.
+		// VMs spell an `EnumItem` differently and each builds its own.
 		// A bare string where an `EnumItem` is expected is the same latitude
 		// `part.AlphaMode = "Transparency"` has, from one `ScriptCall::ReadEnum`.
 		{"MouseBehavior round-trips as an EnumItem and takes a bare member name",
@@ -2609,6 +2644,45 @@ TEST_CASE(
 			store.Get<engine::scene::PreviousTransform>(camera)->Frame.Position ==
 			engine::core::Vector3(7, 8, 9)
 		);
+	}
+}
+
+TEST_CASE("both VMs create a RenderCamera and ask it for a picture", "[scripting][scriptcall][camera]") {
+	for (const auto language : LANGUAGES) {
+		Store store = Fresh("scriptcall-render-camera");
+		(void)engine::scene::RenderCameraClass();
+		(void)engine::scene::MaterialClass();
+		engine::script::RuntimeLimits limits;
+		limits.Role = engine::script::HostRole::OfClient();
+		const auto runtime = MakeRuntime(store, language, limits);
+		REQUIRE(runtime != nullptr);
+		const bool luau = language == Language::Luau;
+		const auto source =
+			Let(language, "camera", "Instance.new('RenderCamera')") +
+			"camera.Name = 'Monitor'\ncamera.AutoRender = false\ncamera.FPS = 12\n"
+			"camera.Parent = workspace\n" +
+			Let(language, "label", "Instance.new('Material')") +
+			"label.Name = 'Screen'\nlabel.ColorMap = camera.ContentId\nlabel.Parent = camera\n" +
+			(luau ? "camera:Render()\ncamera:Render()\n" : "camera.Render();\ncamera.Render();\n");
+		const bool ran = runtime->Run(source.c_str());
+		INFO(runtime->LastError());
+		REQUIRE(ran);
+		const auto camera = store.FindFirstChild(engine::scene::WorkspaceOf(store), "Monitor");
+		const auto *held = store.Get<engine::scene::RenderCamera>(camera);
+		REQUIRE(held != nullptr);
+		CHECK(held->Requests == 2);
+		CHECK_FALSE(held->AutoRender);
+		CHECK(held->FPS == 12.0f);
+		const auto label = store.FindFirstChild(camera, "Screen");
+		REQUIRE(label != engine::ecs::NULL_ENTITY);
+		engine::core::Name image;
+		REQUIRE(store.GetProperty(label, engine::core::Name("ColorMap"), &image, sizeof(image)));
+		CHECK(image == engine::scene::RenderCameraContentName(store, camera));
+
+		const auto wrong = Let(language, "plain", "Instance.new('Camera')") +
+						   (luau ? "plain:Render()\n" : "plain.Render();\n");
+		CHECK_FALSE(runtime->Run(wrong.c_str()));
+		CHECK(std::string(runtime->LastError()).find("RenderCamera") != std::string::npos);
 	}
 }
 

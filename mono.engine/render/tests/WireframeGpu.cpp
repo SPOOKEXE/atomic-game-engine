@@ -5,10 +5,10 @@
 
 #include <engine/assets/Mesh.hpp>
 #include <engine/core/Assert.hpp>
-#include <engine/core/Metrics.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/PipelineDocument.hpp>
+#include <engine/render/pipeline/PipelineReaders.hpp>
 #include <engine/render/resources/EditableMeshes.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/scene/DrawInstance.hpp>
@@ -77,11 +77,6 @@ namespace {
 		REQUIRE(renderer.SetPipeline(core::Name("wireframe.gpu"), graph));
 	}
 
-	double CounterValue(std::string_view name) {
-		const auto counter = core::Metrics::Get(name);
-		return counter ? counter->Value : 0.0;
-	}
-
 	struct ColourCounts {
 		size_t Red = 0;
 		size_t Green = 0;
@@ -103,7 +98,6 @@ namespace {
 	}
 }
 
-#if ENGINE_ASSERTS_ENABLED
 TEST_CASE(
 	"a refused wireframe state keeps solid pixels and retries only after renderer reinitialisation",
 	"[render][gpu][wireframe][deferred-pipeline][.]"
@@ -113,10 +107,10 @@ TEST_CASE(
 
 	struct ForcedFailure {
 		ForcedFailure() {
-			render::test_support::SetForceDeferredPipelineFailure(true);
+			render::test_support::DeferredPipelineFailure.Arm();
 		}
 		~ForcedFailure() {
-			render::test_support::SetForceDeferredPipelineFailure(false);
+			render::test_support::DeferredPipelineFailure.Disarm();
 		}
 	};
 	FixtureDevice fixture;
@@ -138,11 +132,11 @@ TEST_CASE(
 	for (unsigned generation = 0; generation < 2; ++generation) {
 		INFO("renderer generation " << generation);
 		if (generation != 0) fixture.Render.Shutdown();
-		(void)core::Metrics::Drain();
 		fixture.Initialise();
+		render::RenderCounterReader work(fixture.Render);
 		InstallCapturePipeline(fixture.Render);
 		REQUIRE(fixture.Render.AddMesh(mesh, Quad()));
-		CHECK(CounterValue("render.pipeline.deferred.creates") == 0);
+		CHECK(work[render::RenderCounter::PipelineDeferredCreates] == 0);
 		fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
 		const auto solid = CaptureResource(
 			fixture.Render, core::Name("albedo"), 0, target.Width, target.Height, ImageFormat::Rgba8Unorm
@@ -155,21 +149,21 @@ TEST_CASE(
 				ForcedFailure failure;
 				fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
 			}
-			const double failedAttempts = CounterValue("render.pipeline.deferred.failures");
+			const uint64_t failedAttempts = work[render::RenderCounter::PipelineDeferredFailures];
 			CHECK(failedAttempts > 0);
-			CHECK(CounterValue("render.pipeline.deferred.creates") == 0);
+			CHECK(work[render::RenderCounter::PipelineDeferredCreates] == 0);
 			view.Damage.Objects = true;
 			fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
-			CHECK(CounterValue("render.pipeline.deferred.failures") == failedAttempts);
-			CHECK(CounterValue("render.pipeline.deferred.creates") == 0);
+			CHECK(work[render::RenderCounter::PipelineDeferredFailures] == failedAttempts);
+			CHECK(work[render::RenderCounter::PipelineDeferredCreates] == 0);
 			const auto fallback = CaptureResource(
 				fixture.Render, core::Name("albedo"), 0, target.Width, target.Height, ImageFormat::Rgba8Unorm
 			);
 			CHECK(fallback.Bytes == solid.Bytes);
 		} else {
 			fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
-			CHECK(CounterValue("render.pipeline.deferred.failures") == 0);
-			CHECK(CounterValue("render.pipeline.deferred.creates") > 0);
+			CHECK(work[render::RenderCounter::PipelineDeferredFailures] == 0);
+			CHECK(work[render::RenderCounter::PipelineDeferredCreates] > 0);
 			const auto wireframe = CaptureResource(
 				fixture.Render, core::Name("albedo"), 0, target.Width, target.Height, ImageFormat::Rgba8Unorm
 			);
@@ -178,7 +172,6 @@ TEST_CASE(
 		}
 	}
 }
-#endif
 
 TEST_CASE(
 	"wireframe rasterizes ordinary, authored-shader MeshPart and packed EditableMesh edges in the PBR graph",
@@ -192,9 +185,9 @@ TEST_CASE(
 	for (unsigned generation = 0; generation < 2; ++generation) {
 		INFO("renderer generation " << generation);
 		if (generation != 0) fixture.Render.Shutdown();
-		(void)core::Metrics::Drain();
 		fixture.Initialise();
-		CHECK(CounterValue("render.pipeline.deferred.creates") == 0);
+		render::RenderCounterReader work(fixture.Render);
+		CHECK(work[render::RenderCounter::PipelineDeferredCreates] == 0);
 		InstallCapturePipeline(fixture.Render);
 
 		const core::Name meshPartMesh("wireframe.meshpart");
@@ -265,11 +258,11 @@ TEST_CASE(
 
 		fixture.Render.SetWireframe(false);
 		fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
-		const double packedCreates = CounterValue("render.pipeline.deferred.creates");
+		const uint64_t packedCreates = work[render::RenderCounter::PipelineDeferredCreates];
 		CHECK(packedCreates > 0);
 		view.Damage.Objects = true;
 		fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
-		CHECK(CounterValue("render.pipeline.deferred.creates") == packedCreates);
+		CHECK(work[render::RenderCounter::PipelineDeferredCreates] == packedCreates);
 		const ColourCounts filled = CountGeometry(CaptureResource(
 			fixture.Render,
 			core::Name("albedo"),
@@ -287,15 +280,15 @@ TEST_CASE(
 			ImageFormat::Rgba8Unorm
 		));
 
-		(void)core::Metrics::Drain();
+		work.Reset();
 		fixture.Render.SetWireframe(true);
 		view.Damage.Objects = true;
 		fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
-		const double wireframeCreates = CounterValue("render.pipeline.deferred.creates");
+		const uint64_t wireframeCreates = work[render::RenderCounter::PipelineDeferredCreates];
 		CHECK(wireframeCreates > 0);
 		view.Damage.Objects = true;
 		fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
-		CHECK(CounterValue("render.pipeline.deferred.creates") == wireframeCreates);
+		CHECK(work[render::RenderCounter::PipelineDeferredCreates] == wireframeCreates);
 		const ColourCounts wireframe = CountGeometry(CaptureResource(
 			fixture.Render,
 			core::Name("albedo"),
@@ -327,7 +320,7 @@ TEST_CASE(
 		fixture.Render.SetWireframe(false);
 		view.Damage.Objects = true;
 		fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
-		CHECK(CounterValue("render.pipeline.deferred.creates") == wireframeCreates);
+		CHECK(work[render::RenderCounter::PipelineDeferredCreates] == wireframeCreates);
 		const auto restored = CountGeometry(CaptureResource(
 			fixture.Render,
 			core::Name("albedo"),

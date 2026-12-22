@@ -33,7 +33,8 @@ namespace server {
 			Tool{
 				"engine_info",
 				"This server's own state: how many scenes it holds, whether the game socket is bound "
-				"and where, how many clients are on it, and what it is set to do. Call it first. Use "
+				"and where, how many clients are on it, which hosts hold its worlds, and what it is set to "
+				"do. Call it first. Use "
 				"host_link for the admission counters and host_players for who is here.",
 				[] { return json{{"type", "object"}}; },
 				[host](const json &, std::string &) {
@@ -45,7 +46,41 @@ namespace server {
 					const engine::replication::Listener *clients = host->Replication.get();
 					const engine::net::Endpoint bound = host->ListeningOn();
 
+					json hosts = json::array();
+					for (const engine::world::HostStatus &running : host->Hosts()->Hosts().Hosts()) {
+						hosts.push_back(
+							json{
+								{"name", running.Name.Text()},
+								{"state", engine::world::Describe(running.State)},
+								{"joined", running.Joined},
+								{"address", running.Address},
+								{"port", running.Port},
+								{"tick", running.Tick},
+								{"tickMilliseconds", running.Milliseconds},
+							}
+						);
+					}
+					json placements = json::array();
+					for (const engine::world::WorldPlacement &placed : host->Hosts()->Placements()) {
+						placements.push_back(
+							json{
+								{"world", placed.World.Text()},
+								{"host", placed.Host.IsValid() ? placed.Host.Text() : std::string_view()},
+								{"running", placed.Running},
+								{"heldDown", placed.HeldDown},
+								{"losses", placed.Losses},
+								{"checkpointTick", placed.CheckpointTick},
+							}
+						);
+					}
+
 					return json{
+						{"hosting",
+						 json{
+							 {"acceptingOn", host->AcceptingHostsOn()},
+							 {"hosts", std::move(hosts)},
+							 {"placements", std::move(placements)},
+						 }},
 						{"game",
 						 json{
 							 {"path", host->Settings.GamePath},
@@ -59,6 +94,7 @@ namespace server {
 							 {"endpoint", clients == nullptr ? std::string() : bound.Text()},
 							 {"clients", clients == nullptr ? size_t(0) : clients->Count()},
 							 {"maximumClients", host->Settings.MaximumClients},
+							 {"maximumViewers", host->Settings.MaximumViewers},
 							 {"advertised", host->Settings.Advertise},
 						 }},
 						{"universe", json{{"worlds", std::move(worlds)}, {"count", host->Worlds().Count()}}},

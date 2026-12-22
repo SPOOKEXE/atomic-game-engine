@@ -7,6 +7,9 @@
 #include <engine/core/Flags.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
+#include <engine/core/Name.hpp>
+#include <engine/deform/ClothSystem.hpp>
+#include <engine/deform/StepCapture.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/parallel/Settings.hpp>
@@ -19,6 +22,7 @@
 #include <discord/Settings.hpp>
 #include <server/Server.hpp>
 #include <server/Settings.hpp>
+#include <server/TestHooks.hpp>
 
 namespace {
 	server::Server *Running = nullptr;
@@ -69,9 +73,6 @@ int main(int argc, char **argv) {
 		"Run every parallel dispatch on one thread, so the frame graph keeps every span"
 	);
 	arguments.Value(
-		"test-portal-fault-report", "PATH", "Test only: append fired portal fault markers to PATH"
-	);
-	arguments.Value(
 		"observe-dir", "DIR", "Write physics and portal observation records to DIR/<process>.jsonl"
 	);
 	arguments.Value("observe-trace", "ID", "Default trace id stamped on portal observation records");
@@ -116,22 +117,84 @@ int main(int argc, char **argv) {
 	arguments.Flag("host-tick-exchange", "Use driver-controlled tick phases for a supervised host");
 	arguments.Value("world", "NAME", "A world this host was granted (repeatable, host mode only)");
 	arguments.Value("remote-world", "NAME", "Place this world in a supervised host process (repeatable)");
+	arguments.Value(
+		"split-world",
+		"WORLD=AXIS:CELLS",
+		"Run one world of a saved game as several, cut before these cells, such as Town=x:0 (experimental, "
+		"without players)"
+	);
+	arguments.Value(
+		"reserved-servers", "N", "How many TeleportService reserved servers may run at once (default 0)"
+	);
+	arguments.Value(
+		"reserved-server-idle", "SECONDS", "How long a reserved server stays up empty (default 60)"
+	);
 	arguments.Value("worlds-per-host", "N", "Shared worlds per host process (default 8)");
+	arguments.Value(
+		"accept-hosts", "PORT", "Give the --remote-world worlds to hosts that join on this TCP port"
+	);
+	arguments.Value("join", "HOST:PORT", "Run as a host of the driver there, under the --host name");
+	arguments.Value(
+		"host-key",
+		"HEX",
+		"64 hex characters of random bytes that a driver and the hosts joining it share (or server.host-key)"
+	);
+	arguments.Value("host-address", "IP", "Where clients reach this host, if not where the driver sees it");
+	arguments.Value("gather-hosts", "N", "Hosts to wait for before the first world is placed (default 1)");
+	arguments.Value(
+		"spawn-hosts-after",
+		"SECONDS",
+		"Start a host here for a world that has waited this long for one to join (default: never)"
+	);
+	arguments.Value(
+		"checkpoint-seconds",
+		"SECONDS",
+		"Keep a copy of every hosted world this often, to start it from if its host dies (default 0: none)"
+	);
+	arguments.Value(
+		"cell-spill-directory",
+		"PATH",
+		"Put streaming cells nobody is near here while the server runs (default: this machine's place for "
+		"large temporary files)"
+	);
+	arguments.Value(
+		"cell-spill-megabytes", "N", "Most disk those cells may take for each world (default 8192)"
+	);
+	arguments.Flag("await-grants", "Start a supervised host without worlds; a driver passes this");
 	arguments.Value("host-program", "PATH", "The program a host runs (default: this one)");
 	arguments.Value(
 		"presentation-program",
 		"PATH",
 		"Client executable to launch for live portal images on each listening host"
 	);
+#if ENGINE_TEST_HOOKS
 	arguments.Value(
-		"test-restart-presentation-world",
+		"test-portal-producer-restart",
 		"NAME",
-		"Test only: restart this world's portal image producer on its first portal lease"
+		"Test hook: stop this world's portal image producer at its first portal lease"
 	);
 	arguments.Flag(
-		"test-drop-next-portal-crossed-acknowledgement",
-		"Test only: lose the next inbound portal-crossing acknowledgement"
+		"test-portal-acknowledgement-loss", "Test hook: lose the next inbound portal lease acknowledgement"
 	);
+	arguments.Value(
+		"test-cloth-step-capture",
+		"DIRECTORY",
+		"Test hook: write what each cloth and soft body step is given, for just cloth-replay-bench"
+	);
+	arguments.Value(
+		"test-cloth-step-capture-every", "TICKS", "Ticks between captured cloth steps (default 100)"
+	);
+	arguments.Value(
+		"test-cloth-islands",
+		"TICKS",
+		"Test hook: log each world's cloth islands and state hash every TICKS ticks"
+	);
+	arguments.Value(
+		"test-cloth-energy",
+		"TICKS",
+		"Test hook: meter each world's cloth islands' energy and log it every TICKS ticks"
+	);
+#endif
 	arguments.Value("processes", "N", "How many processes share this machine (default: worked out)");
 	arguments.Value("physical-core", "N", "Physical-core slot assigned by a supervising driver");
 	arguments.Value("process-index", "N", "Stable child index assigned by a supervising driver");
@@ -152,6 +215,9 @@ int main(int argc, char **argv) {
 	);
 	arguments.Value("listen", "PORT", "Serve the world to clients on this UDP port (0 for ephemeral)");
 	arguments.Value("max-clients", "N", "The hard cap on connected clients (default 64)");
+	arguments.Value(
+		"max-viewers", "N", "How many more may look in through a wormhole in another world (default 64)"
+	);
 	arguments.Flag("advertise", "Announce this server on the local subnet so clients can find it");
 	arguments.Value("session-name", "NAME", "What to call this session in somebody's browser");
 	arguments.Value(
@@ -384,20 +450,49 @@ int main(int argc, char **argv) {
 	for (const std::string_view world : arguments.GetAll("remote-world")) {
 		options.RemoteWorlds.emplace_back(world);
 	}
+	if (const auto split = arguments.Get("split-world")) options.SplitWorld = std::string(*split);
 	options.WorldsPerHost =
 		static_cast<uint32_t>(arguments.GetInteger("worlds-per-host", options.WorldsPerHost));
+	options.AcceptHostsPort = static_cast<int>(arguments.GetInteger("accept-hosts", options.AcceptHostsPort));
+	if (auto driver = arguments.Get("join")) options.JoinAddress = std::string(*driver);
+	if (auto key = arguments.Get("host-key")) options.HostKey = std::string(*key);
+	if (auto address = arguments.Get("host-address")) options.HostAddress = std::string(*address);
+	options.GatherHosts = static_cast<uint32_t>(
+		std::max<int64_t>(1, arguments.GetInteger("gather-hosts", options.GatherHosts))
+	);
+	options.SpawnHostsAfterSeconds = arguments.GetNumber("spawn-hosts-after", options.SpawnHostsAfterSeconds);
+	options.CheckpointSeconds = arguments.GetNumber("checkpoint-seconds", options.CheckpointSeconds);
+	if (const auto root = arguments.Get("cell-spill-directory"))
+		options.CellSpill.Root = std::filesystem::path(*root);
+	options.CellSpill.MaximumBytes = engine::world::CellSpillBytes(arguments.GetInteger(
+		"cell-spill-megabytes", static_cast<int64_t>(options.CellSpill.MaximumBytes >> 20)
+	));
+	options.AwaitGrants = arguments.Has("await-grants");
+	options.ReservedServers = static_cast<uint32_t>(
+		std::max<int64_t>(0, arguments.GetInteger("reserved-servers", options.ReservedServers))
+	);
+	options.ReservedServerIdleSeconds =
+		arguments.GetNumber("reserved-server-idle", options.ReservedServerIdleSeconds);
 	if (auto program = arguments.Get("host-program")) {
 		options.HostProgram = std::filesystem::path(*program);
 	}
 	if (auto program = arguments.Get("presentation-program")) {
 		options.PresentationProgram = std::filesystem::absolute(std::filesystem::path(*program));
 	}
-	if (auto world = arguments.Get("test-restart-presentation-world")) {
-		options.TestRestartPresentationWorld = std::string(*world);
-	}
-	options.TestDropNextPortalCrossedAcknowledgement =
-		arguments.Has("test-drop-next-portal-crossed-acknowledgement");
-	if (auto report = arguments.Get("test-portal-fault-report")) options.TestPortalFaultReport = *report;
+#if ENGINE_TEST_HOOKS
+	if (auto world = arguments.Get("test-portal-producer-restart"))
+		server::test_support::PortalProducerRestart.Arm(engine::core::Name(*world).Id());
+	if (arguments.Has("test-portal-acknowledgement-loss"))
+		server::test_support::PortalAcknowledgementLoss.Arm();
+	if (auto directory = arguments.Get("test-cloth-step-capture"))
+		engine::deform::CaptureSteps(
+			*directory, static_cast<int>(arguments.GetNumber("test-cloth-step-capture-every", 100.0))
+		);
+	if (arguments.Has("test-cloth-islands"))
+		engine::deform::WatchClothIslands(static_cast<int>(arguments.GetNumber("test-cloth-islands", 100.0)));
+	if (arguments.Has("test-cloth-energy"))
+		engine::deform::WatchClothEnergy(static_cast<int>(arguments.GetNumber("test-cloth-energy", 100.0)));
+#endif
 	if (auto directory = arguments.Get("observe-dir")) options.ObserveDirectory = *directory;
 	options.ObserveTrace =
 		static_cast<uint64_t>(std::max<int64_t>(0, arguments.GetInteger("observe-trace", 0)));
@@ -423,6 +518,8 @@ int main(int argc, char **argv) {
 
 	options.MaximumClients =
 		static_cast<uint32_t>(arguments.GetInteger("max-clients", options.MaximumClients));
+	options.MaximumViewers =
+		static_cast<uint32_t>(arguments.GetInteger("max-viewers", options.MaximumViewers));
 
 	options.Advertise = options.Advertise || arguments.Has("advertise");
 	if (auto name = arguments.Get("session-name")) {

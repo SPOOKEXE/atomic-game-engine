@@ -58,6 +58,28 @@ namespace engine::scene {
 		Dynamic,
 	};
 
+	// How a moving body is kept from passing through what it meets between two
+	// steps.
+	//
+	// The ordinal is stored in `RigidBody`, where a save from before the field has
+	// zeroes, so `Swept` stays first.
+	//
+	// @since v0.27
+	enum class CollisionDetection : uint8_t {
+		// A body that moves further than its own thickness in a step is stopped at
+		// the first thing in its way, and goes on from there next step.
+		Swept,
+
+		// Only where the step ends is looked at. The cheapest, and a fast body may
+		// pass through a thin one.
+		Discrete,
+
+		// The contact is solved at the moment it happens and the body carries on
+		// through the rest of the step, several times if it has to. For small fast
+		// bodies whose bounce must not lose a step.
+		Continuous,
+	};
+
 	// What shape a collider actually is.
 	//
 	// Three, because the exact narrow phase needs a pair function per unordered
@@ -105,6 +127,17 @@ namespace engine::scene {
 		//
 		// @since v0.20
 		Capsule,
+
+		// A baked set of convex hulls over the mesh named by
+		// `Collider::Geometry`: `collision::CompoundHull`. Registered as
+		// `PreciseConvexDecomposition`, Roblox's name for the choice.
+		//
+		// The kind for a moving body that is not convex. It is solid, unlike
+		// `Mesh`, and keeps its hollows and holes, unlike `Hull`. `Extent` is
+		// not read. Until the mesh is loaded it collides as its bound.
+		//
+		// @since v0.27
+		Compound,
 	};
 
 	// Returns a stable, human-readable name for a body kind.
@@ -126,8 +159,7 @@ namespace engine::scene {
 	// **Roblox's `Enum.NormalId`, including its names.** `Top` and `Bottom`
 	// rather than Up and Down, for the reason `Part.cpp` gives about the class
 	// tree: a script written against Roblox says `Enum.NormalId.Top`, and a
-	// second spelling of one face is the duplicate `scene/AGENTS.md` calls the
-	// most expensive kind of debt.
+	// second spelling of one face is the duplicate `scene/AGENTS.md` refuses.
 	//
 	// The values are Roblox's ordinals too, so a saved game file carrying a
 	// number means the same thing in both places.

@@ -59,6 +59,10 @@ namespace engine::game {
 
 		bool FenceValid(const script::PortalTransferFence &fence);
 
+		bool AddressValid(const std::string &address) {
+			return address.empty() || IsNumericAddress(address);
+		}
+
 		bool Valid(const PortalSessionMessage &message) {
 			if (message.Attempt == 0) return false;
 			switch (message.Kind) {
@@ -82,10 +86,12 @@ namespace engine::game {
 			case PortalSessionKind::Transfer:
 			case PortalSessionKind::LeaseRoute:
 				return ClaimValid(message.Claim) && ThroughValid(message.Through) &&
-					   !message.Identity.IsZero() && message.Port != 0;
+					   !message.Identity.IsZero() && message.Port != 0 && AddressValid(message.Address);
 			case PortalSessionKind::Approach:
 				return NameValid(message.World) && NameValid(message.Destination) &&
-					   NameValid(message.Seam) && ThroughValid(message.Through) && !message.Identity.IsZero();
+					   NameValid(message.Seam) && ThroughValid(message.Through) &&
+					   !message.Identity.IsZero() && AddressValid(message.Address) &&
+					   std::isfinite(message.Reach) && message.Reach >= 0.0f;
 			case PortalSessionKind::LeaseRequest:
 				return ClaimValid(message.Claim, true) && ThroughValid(message.Through) &&
 					   !message.Identity.IsZero();
@@ -220,7 +226,10 @@ namespace engine::game {
 			WriteClaim(writer, message.Claim);
 			WriteThrough(writer, message.Through);
 			writer.WriteRaw(message.Identity.Value.data(), message.Identity.Value.size());
-			if (message.Kind != PortalSessionKind::LeaseRequest) writer.WriteUInt16(message.Port);
+			if (message.Kind != PortalSessionKind::LeaseRequest) {
+				writer.WriteUInt16(message.Port);
+				writer.WriteString(message.Address);
+			}
 			break;
 		case PortalSessionKind::Approach:
 			writer.WriteString(message.World);
@@ -228,7 +237,9 @@ namespace engine::game {
 			writer.WriteString(message.Seam);
 			WriteThrough(writer, message.Through);
 			writer.WriteRaw(message.Identity.Value.data(), message.Identity.Value.size());
+			writer.WriteFloat(message.Reach);
 			writer.WriteUInt16(message.Port);
+			writer.WriteString(message.Address);
 			break;
 		case PortalSessionKind::Refused:
 			writer.WriteString(message.Diagnostic);
@@ -284,7 +295,10 @@ namespace engine::game {
 			if (!ReadClaim(reader, message.Claim)) return false;
 			ReadThrough(reader, message.Through);
 			if (!reader.ReadRaw(message.Identity.Value.data(), message.Identity.Value.size())) return false;
-			if (message.Kind != PortalSessionKind::LeaseRequest) message.Port = reader.ReadUInt16();
+			if (message.Kind != PortalSessionKind::LeaseRequest) {
+				message.Port = reader.ReadUInt16();
+				message.Address = reader.ReadString();
+			}
 			break;
 		case PortalSessionKind::Approach:
 			if (!ReadName(reader, message.World) || !ReadName(reader, message.Destination) ||
@@ -292,7 +306,9 @@ namespace engine::game {
 				return false;
 			ReadThrough(reader, message.Through);
 			if (!reader.ReadRaw(message.Identity.Value.data(), message.Identity.Value.size())) return false;
+			message.Reach = reader.ReadFloat();
 			message.Port = reader.ReadUInt16();
+			message.Address = reader.ReadString();
 			break;
 		case PortalSessionKind::Refused: {
 			const auto diagnostic = reader.ReadString();
@@ -322,7 +338,17 @@ namespace engine::game {
 				lease.Claim.DestinationIncarnation == claim.DestinationIncarnation)
 				return false;
 		}
-		if (Entries.size() >= MAXIMUM_LEASES) return false;
+		if (Entries.size() >= MAXIMUM_LEASES) {
+			// A committed lease only waits for a dropped client to come back. One
+			// whose source has not heard of the commit is still renewed, so the
+			// oldest is the first a new arrival can do without.
+			auto oldest = Entries.end();
+			for (auto lease = Entries.begin(); lease != Entries.end(); ++lease)
+				if (lease->Committed && (oldest == Entries.end() || lease->Deadline < oldest->Deadline))
+					oldest = lease;
+			if (oldest == Entries.end()) return false;
+			Entries.erase(oldest);
+		}
 		Entries.push_back(
 			{.Claim = claim,
 			 .Identity = identity,

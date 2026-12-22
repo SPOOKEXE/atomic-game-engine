@@ -35,7 +35,7 @@ namespace engine::gui {
 		// Absolute cap on children per node.
 		static constexpr uint32_t HARD_MAXIMUM_CHILDREN = 1024;
 		// Absolute cap on properties per node.
-		static constexpr uint32_t HARD_MAXIMUM_PROPERTIES = 64;
+		static constexpr uint32_t HARD_MAXIMUM_PROPERTIES = 128;
 		// Absolute cap on one UTF-8 string.
 		static constexpr uint32_t HARD_MAXIMUM_STRING_BYTES = 65536;
 		// Absolute cap on preserved extension values.
@@ -58,7 +58,7 @@ namespace engine::gui {
 		// Allowed children per document node.
 		uint32_t MaximumChildren = 1024;
 		// Allowed properties per document node.
-		uint32_t MaximumProperties = 64;
+		uint32_t MaximumProperties = HARD_MAXIMUM_PROPERTIES;
 		// Allowed bytes in one UTF-8 string.
 		uint32_t MaximumStringBytes = 65536;
 		// Allowed preserved extension values.

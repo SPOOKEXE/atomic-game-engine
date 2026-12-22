@@ -18,7 +18,9 @@
 #include <engine/replication/Defaults.hpp>
 #include <engine/replication/Protocol.hpp>
 #include <engine/replication/Replica.hpp>
+#include <engine/scene/Attachments.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/Constraints.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/testing/Suite.hpp>
@@ -440,6 +442,66 @@ TEST_CASE("dirty transforms beyond one column chunk reach their replicas", "[rep
 		received += client.Has<engine::scene::Transform>(entity);
 	INFO(progress);
 	CHECK(received == made.size());
+}
+
+TEST_CASE("an authored joint reaches a replica, and so does its breaking", "[replication][recovery]") {
+	using engine::scene::Constraint;
+	using engine::scene::ConstraintActuator;
+	engine::scene::RegisterSceneClasses();
+	Store server("joint-server");
+	Store client("joint-client");
+	Authority authority;
+	for (const auto &component : engine::replication::DefaultReplicatedComponents())
+		authority.Replicate(Name(component.Name), component.Detection, component.Resource);
+	server.Observe<Constraint>();
+	const auto handle = authority.Admit();
+	Replica replica;
+	uint64_t now = 0;
+	const auto settle = [&] {
+		for (int attempt = 0; attempt < 32; ++attempt) {
+			authority.Publish(server, ++now);
+			for (const auto &message : authority.Outgoing(handle))
+				replica.Receive(client, message);
+			authority.Receive(handle, replica.Acknowledge());
+			server.ClearChanges();
+		}
+	};
+
+	const Entity anchor = server.CreateInstance(engine::scene::AttachmentClass(), "Anchor");
+	const Entity hinge = server.CreateInstance(engine::scene::ConstraintClass(), "Hinge");
+	Constraint authored;
+	authored.Attachment0 = anchor;
+	authored.LinearActuator = ConstraintActuator::Servo;
+	authored.AngularActuator = ConstraintActuator::Motor;
+	authored.LinearVelocity = 2.0f;
+	authored.AngularVelocity = -4.0f;
+	authored.DisableCollisions = true;
+	authored.BreakForce = 900.0f;
+	authored.BreakTorque = 70.0f;
+	server.Set(hinge, authored);
+	settle();
+	REQUIRE(replica.Joined());
+	const Constraint *arrived = client.Get<Constraint>(hinge);
+	REQUIRE(arrived != nullptr);
+	CHECK(arrived->Attachment0 == anchor);
+	CHECK(arrived->LinearActuator == ConstraintActuator::Servo);
+	CHECK(arrived->AngularActuator == ConstraintActuator::Motor);
+	CHECK(arrived->LinearVelocity == 2.0f);
+	CHECK(arrived->AngularVelocity == -4.0f);
+	CHECK(arrived->DisableCollisions);
+	CHECK(arrived->BreakForce == 900.0f);
+	CHECK(arrived->BreakTorque == 70.0f);
+	CHECK(arrived->Enabled);
+
+	// What physics writes when a load breaks it.
+	Constraint *breaking = server.GetMutable<Constraint>(hinge);
+	breaking->Enabled = false;
+	breaking->Broken = true;
+	settle();
+	arrived = client.Get<Constraint>(hinge);
+	REQUIRE(arrived != nullptr);
+	CHECK_FALSE(arrived->Enabled);
+	CHECK(arrived->Broken);
 }
 
 TEST_CASE("initial values arrive before higher-priority continuing changes", "[replication][recovery]") {

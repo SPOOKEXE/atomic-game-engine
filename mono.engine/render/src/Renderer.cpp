@@ -2,12 +2,14 @@
 #include "RenderTypes.hpp"
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
-#include "SurfaceScale.hpp"
+#include "bodies/BodyField.hpp"
 #include "capture/ViewRecording.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
-#include "portal/PortalRendererTerminalObserver.hpp"
+#include "pipeline/BlendSupport.hpp"
+#include "portal/PortalCaptureTreeQueue.hpp"
 #include "presentation/FrameBatch.hpp"
+#include "raytrace/RayScene.hpp"
 #include "resources/MaterialSamplerAdmission.hpp"
 #include "resources/ResourcePreview.hpp"
 #include "resources/ShaderBinary.hpp"
@@ -28,8 +30,6 @@
 #include <engine/render/Renderer.hpp>
 #include <engine/render/capture/DataFactoryHookBind.hpp>
 #include <engine/render/pipeline/GraphRunner.hpp>
-#include <engine/render/pipeline/PipelineObserver.hpp>
-#include <engine/render/portal/PortalCaptureTreeQueue.hpp>
 #include <engine/render/portal/PortalExchange.hpp>
 #include <engine/render/resources/MeshTable.hpp>
 #include <engine/render/resources/MissingTexture.hpp>
@@ -73,19 +73,11 @@
 #include <tuple>
 #include <type_traits>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace engine::render {
 	namespace {
-		bool IsDepthFormat(graph::ResourceFormat format) {
-			return format == graph::ResourceFormat::D24S8 || format == graph::ResourceFormat::D32F;
-		}
-
-		bool IsCompressedFormat(graph::ResourceFormat format) {
-			return format == graph::ResourceFormat::BC1_SRGB || format == graph::ResourceFormat::BC3 ||
-				   format == graph::ResourceFormat::BC5 || format == graph::ResourceFormat::BC7_SRGB;
-		}
-
 		// @param sceneDepth The renderer's chosen depth format, which the graph's
 		// `D24S8` allocates in. See `DeviceFormat`.
 		DeviceCaps ProbeCapabilities(
@@ -123,21 +115,27 @@ namespace engine::render {
 			);
 
 			for (uint8_t value = static_cast<uint8_t>(graph::ResourceFormat::R8);
-				 value <= static_cast<uint8_t>(graph::ResourceFormat::BC7_SRGB);
+				 value <= static_cast<uint8_t>(graph::LAST_RESOURCE_FORMAT);
 				 value++) {
 				const auto format = static_cast<graph::ResourceFormat>(value);
 				SDL_GPUTextureUsageFlags usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
-				if (IsDepthFormat(format)) {
+				if (graph::IsDepth(format)) {
 					usage |= SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
-				} else if (!IsCompressedFormat(format)) {
+				} else if (!graph::IsBlockCompressed(format)) {
 					usage |= SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
 				}
 				if (SDL_GPUTextureSupportsFormat(
 						device, DeviceFormat(format, sceneDepth), SDL_GPU_TEXTURETYPE_2D, usage
 					)) {
 					caps.Formats.push_back(format);
+					if ((usage & SDL_GPU_TEXTUREUSAGE_COLOR_TARGET) != 0 &&
+						!SDL_GPUTextureSupportsFormat(
+							device, DeviceFormat(format, sceneDepth), SDL_GPU_TEXTURETYPE_2D, storageUsage
+						))
+						caps.Unstorable.push_back(format);
 				}
 			}
+			caps.Unblendable = UnblendableFormats(device);
 			return caps;
 		}
 	}
@@ -153,46 +151,25 @@ namespace engine::render {
 				continue;
 			}
 
-			// **Published only when this slot is not older than what is already
-			// on show.** Slots resolve out of order, and a stale one overwriting
-			// a fresh one would make the panel walk backwards in time.
-			const bool publish = TimingSequence[slot] >= ResolvedTimingSequence;
-			if (publish) {
-				GpuTimings.clear();
-			}
-
 			for (const PassMarks &marks : PendingMarks[slot]) {
 				if (marks.Opened >= count || marks.Closed >= count) {
 					continue;
 				}
-				// **Microseconds, which is what `PassTimings` documents itself to
-				// report.** `VulkanTimestamps::Between` returns nanoseconds -
-				// ticks already multiplied by the device's `timestampPeriod` -
-				// so this divide is the one that fixes the unit, and the
-				// frame graph below has to divide again because it takes
-				// milliseconds. Getting that second divide wrong reads as a
-				// renderer spending three seconds of GPU time in a third of a
-				// second of wall clock, which is how it was caught.
-				const double microseconds =
-					VulkanTimestamps::Between(times, marks.Opened, marks.Closed) / 1000.0;
+				// `Between` returns nanoseconds; both readers take milliseconds.
+				const double milliseconds =
+					VulkanTimestamps::Between(times, marks.Opened, marks.Closed) / 1.0e6;
 
-				if (publish) {
-					GpuTimings[marks.Name.Id()] += microseconds;
-				}
+				// This loop runs once per submitted slot and clears its marks below,
+				// so each pass is reported exactly once however late it resolves.
+				if (marks.Source) Recorder.AddGpuPass(*marks.Source, marks.Name, milliseconds);
 
-				// **Every slot, not just the published one.** `GpuTimings` is a
-				// snapshot for a panel, so dropping a straggler is right for
-				// it. The GPU frame graph is a total over a run, so every slot
-				// reaches it exactly once: this loop runs once per submitted
-				// slot and each slot's marks are cleared below.
-				//
 				// **Its own graph, not the CPU one.** A query pool resolves a
 				// few frames late and device time overlaps the CPU's, so a GPU
 				// range in the CPU tree read as render cost it was not.
 				// `GpuSpanName` owns the decorated text (`gpu ssao`).
 				core::GpuFrameGraph::Report(
 					GpuSpanName(marks.Name),
-					static_cast<float>(microseconds / 1000.0),
+					static_cast<float>(milliseconds),
 					static_cast<float>(times[marks.Opened] / 1.0e6)
 				);
 			}
@@ -221,12 +198,8 @@ namespace engine::render {
 				capture.Reason.clear();
 			}
 
-			if (publish) {
-				ResolvedTimingSequence = TimingSequence[slot];
-			}
 			PendingMarks[slot].clear();
 			PendingCaptureTimings[slot].clear();
-			TimingSequence[slot] = 0;
 		}
 	}
 
@@ -408,63 +381,6 @@ namespace engine::render {
 		return State == nullptr ? core::Name{} : State->Inspected;
 	}
 
-	void ObservePipeline(Renderer &renderer, core::Name pipeline) {
-		auto &State = RendererAccess::State(renderer);
-		RendererAccess::RequireOwningThread(renderer, "ObservePipeline");
-		if (State == nullptr || State->ObservedPipeline == pipeline) return;
-		State->ObservedPipeline = pipeline;
-		State->ObservedScratch = {};
-		State->ObservedRun = {};
-		State->Observer = {};
-		if (!pipeline.IsValid()) return;
-		const auto now = [] {
-			return std::chrono::duration_cast<std::chrono::nanoseconds>(
-					   std::chrono::steady_clock::now().time_since_epoch()
-			)
-				.count();
-		};
-		auto *state = State.get();
-		state->Observer.Hooks.PreNode = [state, now](const ang::NodeInfo &) {
-			state->ObservedNodeStart = now();
-		};
-		state->Observer.Hooks.PostNode = [state, now](const ang::NodeInfo &info, ang::NodeStatus status) {
-			// The engine executor names nodes `render.<authored name>`.
-			constexpr std::string_view PREFIX = "render.";
-			std::string_view name = info.Id;
-			if (name.starts_with(PREFIX)) name.remove_prefix(PREFIX.size());
-			const int64_t end = now();
-			state->ObservedScratch.Nodes.push_back({
-				.Node = core::Name(name),
-				.Status = status,
-				.BeginMilliseconds =
-					static_cast<double>(state->ObservedNodeStart - state->ObservedStart) / 1.0e6,
-				.Milliseconds = static_cast<double>(end - state->ObservedNodeStart) / 1.0e6,
-			});
-			state->ObservedScratch.Milliseconds = static_cast<double>(end - state->ObservedStart) / 1.0e6;
-		};
-	}
-
-	const PipelineRun &ObservedRun(const Renderer &renderer) {
-		const auto &State = RendererAccess::State(renderer);
-		static const PipelineRun NONE;
-		return State != nullptr ? State->ObservedRun : NONE;
-	}
-
-	graph::EngineObserver *Renderer::Impl::ObserverFor(core::Name pipeline) {
-		if (!ObservedPipeline.IsValid() || pipeline != ObservedPipeline) return nullptr;
-		if (ObservedFrame != FrameCounter || ObservedScratch.Nodes.empty()) {
-			if (!ObservedScratch.Nodes.empty()) ObservedRun = std::move(ObservedScratch);
-			ObservedScratch = {};
-			ObservedScratch.Pipeline = pipeline;
-			ObservedFrame = FrameCounter;
-			ObservedStart = std::chrono::duration_cast<std::chrono::nanoseconds>(
-								std::chrono::steady_clock::now().time_since_epoch()
-			)
-								.count();
-		}
-		return &Observer;
-	}
-
 	Renderer::ReadbackImage Renderer::Readback() const {
 		ReadbackImage image;
 		if (State == nullptr || !State->Preview.Pending.HasImage()) {
@@ -478,18 +394,6 @@ namespace engine::render {
 		image.Histogram = State->Preview.Histogram;
 		image.Age = State->Preview.Pending.Age(State->FrameCounter);
 		return image;
-	}
-
-	const std::unordered_map<uint32_t, double> &Renderer::PassTimings() const {
-		return State->GpuTimings;
-	}
-
-	uint64_t Renderer::PassTimingSequence() const {
-		return State->ResolvedTimingSequence;
-	}
-
-	const std::unordered_map<uint32_t, double> &Renderer::PassWallTimes() const {
-		return State->WallTimings;
 	}
 
 	bool Renderer::Timed() const {
@@ -800,6 +704,7 @@ namespace engine::render {
 		// shader is created. `docs/DEFERRED.md` D00001's guess at what would
 		// break first on a Mac was this line naming SPIR-V and nothing else.
 		State->Binary = ShaderBinaryFor(State->Device);
+		State->Graphics.Open(State->Device);
 		State->MeshDeform = std::make_unique<MeshDeformStage>(State.get());
 
 		if (window != nullptr && !SDL_ClaimWindowForGPUDevice(State->Device, window)) {
@@ -945,6 +850,7 @@ namespace engine::render {
 			Shutdown();
 			return false;
 		}
+		ReadmitPipelines();
 
 		ENGINE_INFO("renderer ready on {}", State->Backend);
 		return true;
@@ -1010,6 +916,9 @@ namespace engine::render {
 
 		State->GpuQueues.Shutdown();
 		State->ImageGraphs.Shutdown(device, State->Textures);
+		for (const auto &[format, pipeline] : State->TextureDrawPipelines)
+			if (pipeline != nullptr) SDL_ReleaseGPUGraphicsPipeline(device, pipeline);
+		State->TextureDrawPipelines.clear();
 
 		for (Impl::PendingSceneSubmission &submission : State->GraphResources.PendingSceneSubmissions) {
 			if (submission.Fence != nullptr) {
@@ -1026,18 +935,14 @@ namespace engine::render {
 			slot = {};
 		}
 		for (auto &image : State->ImportedPortals) {
-#if ENGINE_ASSERTS_ENABLED
 			const uint64_t released = image.Handle;
-#endif
 			State->ReleasePortalImport(image);
-#if ENGINE_ASSERTS_ENABLED
-			if (released != 0)
-				test_support::ObservePortalRendererTerminal(
-					{this, test_support::PortalRendererTerminalKind::ReleasePortalImport, released, true}
-				);
-#endif
+			if (released != 0) State->Recorder.AddRelease(RenderRelease::ReleasePortalImport, released, true);
 		}
 		State->ReleaseResidentImageCache();
+		for (const Impl::DoorwayImage &image : State->DoorwayImages)
+			gpu::ReleaseTexture(device, image.Texture);
+		State->DoorwayImages.clear();
 		gpu::ReleaseTransferBuffer(device, State->PortalImportStaging);
 		State->PortalImportStaging = nullptr;
 		State->PortalImportStagingBytes = 0;
@@ -1066,127 +971,16 @@ namespace engine::render {
 		State->ReleaseParticlePool();
 		State->ReleaseEnvironments();
 
-		if (State->OpaquePipeline) {
-			SDL_ReleaseGPUGraphicsPipeline(device, State->OpaquePipeline);
-		}
-		for (const auto &pending : State->DeferredPipelines)
-			if (pending.TwoSided && pending.Pipeline)
-				SDL_ReleaseGPUGraphicsPipeline(device, pending.Pipeline);
-		State->DeferredPipelines.clear();
-		if (State->ForwardPipeline) {
-			SDL_ReleaseGPUGraphicsPipeline(device, State->ForwardPipeline);
-		}
-		if (State->WireframeOpaquePipeline) {
-			SDL_ReleaseGPUGraphicsPipeline(device, State->WireframeOpaquePipeline);
-		}
-		if (State->WireframeTransparentPipeline) {
-			SDL_ReleaseGPUGraphicsPipeline(device, State->WireframeTransparentPipeline);
-		}
-		if (State->WireframeGBufferPipeline) {
-			SDL_ReleaseGPUGraphicsPipeline(device, State->WireframeGBufferPipeline);
-		}
-		for (SDL_GPUGraphicsPipeline *pipeline :
-			 {State->PackedOpaquePipeline,
-			  State->PackedForwardPipeline,
-			  State->PackedTransparentPipeline,
-			  State->PackedWireframeOpaquePipeline,
-			  State->PackedWireframeTransparentPipeline,
-			  State->PackedHdrOpaquePipeline,
-			  State->PackedHdrTransparentPipeline,
-			  State->PackedHdrWireframeOpaquePipeline,
-			  State->PackedHdrWireframeTransparentPipeline,
-			  State->PackedGBufferPipeline,
-			  State->PackedGBufferTransparentPipeline,
-			  State->PackedWireframeGBufferPipeline,
-			  State->PackedDepthPeelPipeline,
-			  State->PackedMeshShadowPipeline,
-			  State->PackedTransparentLayerPipeline,
-			  State->PackedTransparentLayerColourPipeline,
-			  State->ParticleLayerPipeline,
-			  State->ParticleLayerColourPipeline,
-			  State->AdditiveParticleLayerColourPipeline,
-			  State->RibbonLayerPipeline,
-			  State->RibbonLayerColourPipeline,
-			  State->AdditiveRibbonLayerColourPipeline,
-			  State->ParticlePipeline,
-			  State->AdditiveParticlePipeline,
-			  State->RibbonPipeline,
-			  State->AdditiveRibbonPipeline,
-			  State->HdrParticlePipeline,
-			  State->HdrAdditiveParticlePipeline,
-			  State->HdrRibbonPipeline,
-			  State->HdrAdditiveRibbonPipeline,
-			  State->HdrOpaquePipeline,
-			  State->HdrTransparentPipeline,
-			  State->GridPipeline,
-			  State->HdrGridPipeline,
-			  State->HdrGridCompositePipeline,
-			  State->HdrWireframeOpaquePipeline,
-			  State->HdrWireframeTransparentPipeline,
-			  State->GBufferPipeline,
-			  State->GBufferTransparentPipeline,
-			  State->DepthPeelPipeline,
-			  State->DepthLinearPipeline,
-			  State->DepthValidityPipeline,
-			  State->CameraMotionPipeline,
-			  State->DepthComposePipeline,
-			  State->ColourComposePipeline,
-			  State->AmbientResponsePipeline,
-			  State->DeferredLightingBaselinePipeline,
-			  State->DeferredLightingDirectionalPipeline,
-			  State->DeferredLocalLightAccumulationPipeline,
-			  State->AmbientMergePipeline,
-			  State->AmbientCorrectPipeline,
-			  State->DirectionalCorrectPipeline,
-			  State->TransparentLayerPipeline,
-			  State->TransparentLayerColourPipeline,
-			  State->InterfaceLayerPipeline,
-			  State->InterfaceLayerColourPipeline,
-			  State->SsaoPipeline,
-			  State->SsaoUpsamplePipeline,
-			  State->PackChannelsPipeline,
-			  State->DeferredLightingPipeline,
-			  State->SkyPipeline,
-			  State->WeatherFallbackPipeline,
-			  State->VolumePipeline,
-			  State->WormholePipeline,
-			  State->WormholeAmbientPipeline,
-			  State->BloomPipeline,
-			  State->DepthOfFieldPipeline,
-			  State->GodRaysPipeline,
-			  State->TonemapPipeline}) {
-			if (pipeline != nullptr) {
-				SDL_ReleaseGPUGraphicsPipeline(device, pipeline);
-			}
-		}
-		State->ParticlePipeline = nullptr;
-		State->AdditiveParticlePipeline = nullptr;
-		State->RibbonPipeline = nullptr;
-		State->AdditiveRibbonPipeline = nullptr;
-		for (const auto &[owner, variant] : State->PostProcessPipelines) {
-			(void)owner;
-			SDL_ReleaseGPUGraphicsPipeline(device, variant.Pipeline);
-		}
-		State->PostProcessPipelines.clear();
 		for (auto &[key, variant] : State->PassPipelines)
 			State->ReleasePass(variant);
 		State->PassPipelines.clear();
-		for (const auto &[name, variant] : State->LensPipelines) {
-			(void)name;
-			if (variant.Pipeline != nullptr) {
-				SDL_ReleaseGPUGraphicsPipeline(device, variant.Pipeline);
-			}
-		}
+		State->DeferredPipelines.clear();
+		State->PostProcessPipelines.clear();
 		State->LensPipelines.clear();
-		for (const auto &group : State->PortalLensPrograms)
-			for (const auto &binding : group.Bindings)
-				SDL_ReleaseGPUGraphicsPipeline(State->Device, binding.Pipeline);
 		State->PortalLensPrograms = {};
+		State->Graphics.Close();
 		for (auto &refusals : State->ShaderRefusals)
 			refusals.clear();
-		if (State->TransparentPipeline) {
-			SDL_ReleaseGPUGraphicsPipeline(device, State->TransparentPipeline);
-		}
 		if (State->EnvironmentSkyCompute != nullptr) {
 			SDL_ReleaseGPUComputePipeline(device, State->EnvironmentSkyCompute);
 			State->EnvironmentSkyCompute = nullptr;
@@ -1195,17 +989,11 @@ namespace engine::render {
 			SDL_ReleaseGPUComputePipeline(device, State->EnvironmentCloudCompute);
 			State->EnvironmentCloudCompute = nullptr;
 		}
-		if (State->ShadowPipeline) {
-			SDL_ReleaseGPUGraphicsPipeline(device, State->ShadowPipeline);
-		}
-		if (State->RainCasterPipeline) {
-			SDL_ReleaseGPUGraphicsPipeline(device, State->RainCasterPipeline);
-		}
-		if (State->ShadowTexture) {
-			gpu::ReleaseTexture(device, State->ShadowTexture);
-		}
-		if (State->LocalShadowAtlas) {
-			gpu::ReleaseTexture(device, State->LocalShadowAtlas);
+		State->SunShadows.Release(device);
+		State->LocalShadowAtlases.Release(device);
+		if (State->InterfaceImage.Texture) {
+			gpu::ReleaseTexture(device, State->InterfaceImage.Texture);
+			State->InterfaceImage = {};
 		}
 		if (State->BeamTexture) {
 			gpu::ReleaseTexture(device, State->BeamTexture);
@@ -1213,59 +1001,18 @@ namespace engine::render {
 		if (State->ShadowSampler) {
 			SDL_ReleaseGPUSampler(device, State->ShadowSampler);
 		}
-		for (Impl::SurfaceBank &bank : State->SurfaceBanks) {
-			ReleaseWeatherCapture(device, bank.WeatherCapture);
-			for (Impl::SurfaceSlotState &surface : bank.Surfaces) {
-				for (SDL_GPUTexture *texture : surface.Texture) {
-					if (texture) {
-						gpu::ReleaseTexture(device, texture);
-					}
-				}
-				if (surface.Depth) {
-					gpu::ReleaseTexture(device, surface.Depth);
-				}
-			}
-
-			for (Impl::MirrorLevel &level : bank.Mirrors) {
-				for (Impl::MirrorTarget &target : level.Targets) {
-					if (target.Colour) {
-						gpu::ReleaseTexture(device, target.Colour);
-					}
-					if (target.Depth) {
-						gpu::ReleaseTexture(device, target.Depth);
-					}
-				}
-			}
-			for (const Impl::SpareMirror &spare : bank.SpareMirrors) {
-				gpu::ReleaseTexture(device, spare.Colour);
-				gpu::ReleaseTexture(device, spare.Depth);
-			}
-			for (const Impl::SpareSurface &spare : bank.SpareSurfaces) {
-				gpu::ReleaseTexture(device, spare.Texture[0]);
-				gpu::ReleaseTexture(device, spare.Texture[1]);
-				gpu::ReleaseTexture(device, spare.Depth);
-			}
-			for (SDL_GPUTexture *page : bank.RootPages) {
-				if (page) {
-					gpu::ReleaseTexture(device, page);
-				}
-			}
-			if (bank.AtlasDepth) {
-				gpu::ReleaseTexture(device, bank.AtlasDepth);
-			}
-		}
+		for (Impl::SurfaceBank &bank : State->SurfaceBanks)
+			State->ReleaseSurfaces(bank);
 		State->SurfaceBanks.clear();
-		if (State->CaptureClearPipeline) {
-			SDL_ReleaseGPUGraphicsPipeline(device, State->CaptureClearPipeline);
-			State->CaptureClearPipeline = nullptr;
-		}
 		// Its destructor releases the cubes, lens tables and sampler, so it goes
 		// while the device is still alive.
 		State->WormholeCache.reset();
-		// Rain maps, wetness states, reflections and highlights, the same way and for the same reason.
+		// Rain maps, wetness states, reflections, highlights and adornments, the
+		// same way and for the same reason.
 		State->Rain.reset();
 		State->Reflections.reset();
 		State->Highlights.reset();
+		State->Adornments.reset();
 		State->HighlightMaskPipelines = {};
 		State->PackedHighlightMaskPipelines = {};
 		if (State->SurfaceSampler) {
@@ -1282,10 +1029,8 @@ namespace engine::render {
 				gpu::ReleaseTexture(device, slot.Texture);
 				slot.Texture = nullptr;
 			}
-			if (slot.Depth) {
-				gpu::ReleaseTexture(device, slot.Depth);
-				slot.Depth = nullptr;
-			}
+			if (slot.Depth.Texture != nullptr) gpu::ReleaseTexture(device, slot.Depth.Texture);
+			slot.Depth = {};
 			if (slot.History) {
 				gpu::ReleaseTexture(device, slot.History);
 				slot.History = nullptr;
@@ -1346,25 +1091,17 @@ namespace engine::render {
 		// this to `DrainRetiredScenes` would leak a texture per resize on exit.
 		State->DrainRetiredScenes();
 
-		if (State->ImagePipeline) {
-			SDL_ReleaseGPUGraphicsPipeline(device, State->ImagePipeline);
-		}
-		if (State->OverlayPipeline) {
-			SDL_ReleaseGPUGraphicsPipeline(device, State->OverlayPipeline);
-		}
 		State->Meshes.Shutdown();
 		State->Textures.Shutdown();
-		if (State->DepthTexture) {
-			gpu::ReleaseTexture(device, State->DepthTexture);
+		if (State->WindowDepth.Texture) {
+			gpu::ReleaseTexture(device, State->WindowDepth.Texture);
 		}
 		if (State->FallbackTexture) {
 			gpu::ReleaseTexture(device, State->FallbackTexture);
 		}
 		if (State->FallbackArrayTexture) gpu::ReleaseTexture(device, State->FallbackArrayTexture);
-		if (State->Reference.Accumulation) gpu::ReleaseTexture(device, State->Reference.Accumulation);
-		if (State->Reference.ColourAtlas) gpu::ReleaseTexture(device, State->Reference.ColourAtlas);
-		if (State->Reference.MaterialAtlas) gpu::ReleaseTexture(device, State->Reference.MaterialAtlas);
-		if (State->Reference.Pipeline) SDL_ReleaseGPUComputePipeline(device, State->Reference.Pipeline);
+		ReleaseRays(*State);
+		ReleaseBodies(*State);
 		for (auto &[key, layered] : State->LayeredTextures)
 			if (layered.Texture != nullptr) gpu::ReleaseTexture(device, layered.Texture);
 		if (State->OverlayTexture) {
@@ -1404,7 +1141,8 @@ namespace engine::render {
 		// `Shutdown` above already did.
 		const ProfilingTier profileTier = State->ProfileTier;
 		const uint32_t profileSampleRate = State->ProfileSampleRate;
-		State = std::make_unique<Impl>();
+		const auto ended = std::exchange(State, std::make_unique<Impl>());
+		State->Recorder.Continue(ended->Recorder);
 		State->ProfileTier = profileTier;
 		State->ProfileSampleRate = profileSampleRate;
 	}
@@ -1429,16 +1167,10 @@ namespace engine::render {
 				DropPortalCaptureTree(*this, tree.Token);
 		for (auto &image : State->ImportedPortals) {
 			if (image.Binding.World == world && image.Binding.WorldName == name) {
-#if ENGINE_ASSERTS_ENABLED
 				const uint64_t released = image.Handle;
-#endif
 				State->ReleasePortalImport(image);
-#if ENGINE_ASSERTS_ENABLED
 				if (released != 0)
-					test_support::ObservePortalRendererTerminal(
-						{this, test_support::PortalRendererTerminalKind::ReleasePortalImport, released, true}
-					);
-#endif
+					State->Recorder.AddRelease(RenderRelease::ReleasePortalImport, released, true);
 			}
 		}
 		// World-scoped graph resources use the world id as their owner. Retire
@@ -1466,6 +1198,8 @@ namespace engine::render {
 		const auto sameWorld = [world, name](const auto &resident) {
 			return resident.Id == world && resident.Name == name;
 		};
+		ForgetRays(*State, world, name);
+		ForgetBodies(*State, world, name);
 		for (Impl::InstanceWorld &resident : State->InstanceWorlds) {
 			if (!sameWorld(resident)) {
 				continue;

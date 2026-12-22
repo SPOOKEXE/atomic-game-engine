@@ -30,10 +30,12 @@
 #include "LuauBindings.hpp"
 
 #include <engine/ecs/Attributes.hpp>
+#include <engine/script/Datatypes.hpp>
 #include <engine/script/EcsInstanceMethods.hpp>
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/ScriptCall.hpp>
 #include <engine/script/Subtree.hpp>
+#include <engine/script/WorldQueries.hpp>
 
 #include <array>
 #include <cmath>
@@ -75,6 +77,7 @@ namespace engine::script {
 		void ReadLuauAttribute(lua_State *state, int index, AttributeValue &value) {
 			value.Type = ecs::PropertyType::Opaque;
 
+			(void)ReplaceTraceback(state, index);
 			switch (lua_type(state, index)) {
 			case LUA_TBOOLEAN:
 				value.Type = ecs::PropertyType::Bool;
@@ -105,7 +108,7 @@ namespace engine::script {
 				break;
 			}
 
-			if (lua_touserdatatagged(state, index, TAG_VECTOR3) != nullptr) {
+			if (lua_isvector(state, index)) {
 				value.Type = ecs::PropertyType::Vector3;
 				value.Vector3 = CheckVector3(state, index);
 			} else if (lua_touserdatatagged(state, index, TAG_COLOR3) != nullptr) {
@@ -135,6 +138,9 @@ namespace engine::script {
 			} else if (lua_touserdatatagged(state, index, TAG_COLOR_SEQUENCE) != nullptr) {
 				value.Type = ecs::PropertyType::ColorSequence;
 				value.ColorSequence = CheckColorSequence(state, index);
+			} else if (EnumMember item; ReadAnyEnumValue(state, index, item.Enum, item.Member)) {
+				value.Type = ecs::PropertyType::Enum;
+				value.Name = EnumAttributeOf(item);
 			}
 		}
 
@@ -160,15 +166,20 @@ namespace engine::script {
 			case ecs::PropertyType::Double:
 				lua_pushnumber(state, value.Double);
 				return true;
-			case ecs::PropertyType::Name:
 			case ecs::PropertyType::Enum:
+				if (EnumMember item; ReadEnumAttribute(value.Name, item)) {
+					PushEnumItem(state, item.Enum, item.Member);
+					return true;
+				}
+				[[fallthrough]];
+			case ecs::PropertyType::Name:
 				lua_pushstring(state, value.Name.Text().data());
 				return true;
 			case ecs::PropertyType::String:
 				lua_pushlstring(state, value.String.data(), value.String.size());
 				return true;
 			case ecs::PropertyType::Vector3:
-				*PushVector3(state) = value.Vector3;
+				PushVector3(state, value.Vector3);
 				return true;
 			case ecs::PropertyType::Color3:
 				*PushColor3(state) = value.Color3;
@@ -198,6 +209,7 @@ namespace engine::script {
 				*PushColorSequence(state) = value.ColorSequence;
 				return true;
 			case ecs::PropertyType::Reference:
+			case ecs::PropertyType::Ray:
 			case ecs::PropertyType::Opaque:
 				break;
 			}
@@ -307,6 +319,10 @@ namespace engine::script {
 				return Execution;
 			}
 
+			bool Can(ScriptCapabilities required) const override {
+				return HasCapabilities(Context.Access, required);
+			}
+
 			const std::shared_ptr<ComputeBridge> &Compute() const override {
 				return Context.Compute;
 			}
@@ -386,16 +402,16 @@ namespace engine::script {
 					Context.ReadOnlyDepth--;
 				}
 				if (status != LUA_OK) {
-					const char *message = lua_tostring(State, -1);
+					const char *message = ErrorText(State, -1);
 					error = message != nullptr ? message : "the callback raised";
 					lua_pop(State, 1);
 					return false;
 				}
-				CodecStatus why = CodecStatus::Ok;
+				ValueRefusal why;
 				const bool read = ReadScriptValue(State, lua_gettop(State), result, 0, why);
 				lua_pop(State, 1);
 				if (!read) {
-					error = "the callback returned a value with no script form";
+					error = "the callback's answer is refused: " + Describe(why);
 				}
 				return read;
 			}
@@ -432,6 +448,7 @@ namespace engine::script {
 			}
 
 			std::string AsString(size_t index) override {
+				(void)ReplaceTraceback(State, Slot(index));
 				size_t length = 0;
 				const char *text = luaL_checklstring(State, Slot(index), &length);
 
@@ -442,6 +459,7 @@ namespace engine::script {
 			}
 
 			Name AsName(size_t index) override {
+				(void)ReplaceTraceback(State, Slot(index));
 				size_t length = 0;
 				const char *text = luaL_checklstring(State, Slot(index), &length);
 				return NameOfLuauString(text, length);
@@ -660,6 +678,27 @@ namespace engine::script {
 				lua_pop(State, 2);
 			}
 
+			RaycastParams *AsQueryParams(size_t index) override {
+				const int slot = Slot(index);
+				return lua_isnoneornil(State, slot) ? nullptr : &CheckRaycastParams(State, slot);
+			}
+
+			size_t ListLength(size_t index) override {
+				luaL_checktype(State, Slot(index), LUA_TTABLE);
+				return static_cast<size_t>(lua_objlen(State, Slot(index)));
+			}
+
+			void ReadVectors(size_t index, std::vector<core::Vector3> &out) override {
+				const size_t count = ListLength(index);
+				out.clear();
+				out.reserve(count);
+				for (size_t at = 1; at <= count; at++) {
+					lua_rawgeti(State, Slot(index), static_cast<int>(at));
+					out.push_back(CheckVector3(State, -1));
+					lua_pop(State, 1);
+				}
+			}
+
 			void ReadInstances(size_t index, std::vector<ecs::Entity> &out) override {
 				out.clear();
 				const int list = Slot(index);
@@ -689,7 +728,7 @@ namespace engine::script {
 				// becomes, so a value published on a bus and a value written as
 				// JSON are one shape rather than two that agree until somebody
 				// edits one.
-				return ReadScriptValue(State, Slot(index), out, 0, why);
+				return Answer(ReadScriptValue(State, Slot(index), out, 0, Begin()), why);
 			}
 
 			bool ReadBoundedValue(size_t index, ScriptValue &out, CodecStatus &why, size_t maximum) override {
@@ -699,9 +738,15 @@ namespace engine::script {
 					return false;
 				}
 				ScriptValue candidate;
-				if (!ReadScriptValue(State, Slot(index), candidate, 0, why, &budget)) return false;
+				if (!Answer(ReadScriptValue(State, Slot(index), candidate, 0, Begin(), &budget), why))
+					return false;
 				out = std::move(candidate);
 				return true;
+			}
+
+			bool ReadRemoteValue(size_t index, ScriptValue &out, CodecStatus &why) override {
+				ValueReadBudget budget{REMOTE_VALUE_READ_BYTES, true};
+				return Answer(ReadScriptValue(State, Slot(index), out, 0, Begin(), &budget), why);
 			}
 
 			void ReadFieldNames(size_t index, std::vector<std::string> &out) override {
@@ -801,6 +846,12 @@ namespace engine::script {
 				return FireSignal(State, kind, subject, 2);
 			}
 
+			std::string
+			DispatchInputSignal(SignalKind kind, ecs::Entity subject, const InputReport &report) override {
+				PushInputObject(State, report);
+				return FireSignal(State, kind, subject, 1);
+			}
+
 			std::string DispatchDragSignal(
 				SignalKind kind, ecs::Entity subject, float x, float y, float dx, float dy
 			) override {
@@ -843,6 +894,11 @@ namespace engine::script {
 				Pushed++;
 			}
 
+			void ReturnTuple(std::span<const std::string_view> values) override {
+				for (const std::string_view value : values)
+					ReturnString(value);
+			}
+
 			void ReturnBytes(std::span<const std::byte> value) override {
 				void *destination = lua_newbuffer(State, value.size());
 				if (!value.empty()) {
@@ -862,13 +918,35 @@ namespace engine::script {
 			}
 
 			void ReturnInstances(std::span<const Entity> values) override {
-				lua_createtable(State, static_cast<int>(values.size()), 0);
-				int written = 0;
-				const bool client = Execution.Client && !Execution.Server;
-				for (const Entity value : values) {
-					if (!InstanceVisibleToScript(*Context.World, value, client)) continue;
-					PushInstanceValue(State, value);
-					lua_rawseti(State, -2, ++written);
+				PushInstances(values);
+				Pushed++;
+			}
+
+			void ReturnInstanceLists(std::span<const std::span<const Entity>> lists) override {
+				lua_createtable(State, static_cast<int>(lists.size()), 0);
+				for (size_t index = 0; index < lists.size(); index++) {
+					PushInstances(lists[index]);
+					lua_rawseti(State, -2, static_cast<int>(index) + 1);
+				}
+				Pushed++;
+			}
+
+			void ReturnHit(const ScriptHit &hit) override {
+				if (hit.Instance == ecs::NULL_ENTITY)
+					lua_pushnil(State);
+				else
+					PushHit(hit);
+				Pushed++;
+			}
+
+			void ReturnHits(std::span<const ScriptHit> hits) override {
+				lua_createtable(State, static_cast<int>(hits.size()), 0);
+				for (size_t index = 0; index < hits.size(); index++) {
+					if (hits[index].Instance == ecs::NULL_ENTITY)
+						lua_pushboolean(State, 0);
+					else
+						PushHit(hits[index]);
+					lua_rawseti(State, -2, static_cast<int>(index) + 1);
 				}
 				Pushed++;
 			}
@@ -884,13 +962,18 @@ namespace engine::script {
 			}
 
 			void ReturnVector3(const core::Vector3 &value) override {
-				*PushVector3(State) = value;
+				PushVector3(State, value);
 				Pushed++;
 			}
 
 			void ReturnVector2(const core::Vector2 &value) override {
 				*PushVector2(State) = value;
 				Pushed++;
+			}
+
+			void ReturnVector2s(std::span<const core::Vector2> values) override {
+				for (const core::Vector2 &value : values)
+					ReturnVector2(value);
 			}
 
 			void ReturnRay(const core::Ray &value) override {
@@ -1014,6 +1097,21 @@ namespace engine::script {
 				Suspend(Context.AwaitedTickets, ticket);
 			}
 
+			void AwaitAnswer(uint64_t question) override {
+				if (Context.Package != nullptr) Raise("data-script packages may not suspend");
+				Suspend(Context.AwaitedAnswers, question);
+			}
+
+			void FireBindable() override {
+				FireLuauBindable(State, Self);
+			}
+
+			void InvokeBindable() override {
+				const int results = InvokeLuauBindable(State, Self);
+				Yielded = results < 0;
+				Pushed = std::max(results, 0);
+			}
+
 			void AwaitChild(uint64_t waiter) override {
 				if (Context.Package != nullptr) {
 					Raise("data-script packages may not suspend");
@@ -1028,8 +1126,17 @@ namespace engine::script {
 
 			void AwaitEditableMesh(scene::EditableMeshGeometry geometry) override {
 				if (Context.Package != nullptr) {
-					Raise("data-script packages may not suspend");
+					// A package is one atomic boundary with no later barrier to
+					// resume it, so its mesh commits before the call returns.
+					const scene::EditableMeshCommit result =
+						scene::ReplaceEditableMesh(*Context.World, Self, std::move(geometry));
+					ReturnBoolean(
+						result == scene::EditableMeshCommit::Applied ||
+						result == scene::EditableMeshCommit::Unchanged
+					);
+					return;
 				}
+				RequireSuspendable(State);
 				const uint64_t ticket =
 					Context.EditableMeshes.Submit(*Context.World, Self, std::move(geometry));
 				Suspend(Context.AwaitedEditableMeshes, ticket);
@@ -1050,6 +1157,36 @@ namespace engine::script {
 			}
 
 		  private:
+			void PushInstances(std::span<const Entity> values) {
+				lua_createtable(State, static_cast<int>(values.size()), 0);
+				int written = 0;
+				const bool client = Execution.Client && !Execution.Server;
+				for (const Entity value : values) {
+					if (!InstanceVisibleToScript(*Context.World, value, client)) continue;
+					PushInstanceValue(State, value);
+					lua_rawseti(State, -2, ++written);
+				}
+			}
+
+			// One hit, as the table a script reads once and drops.
+			void PushHit(const ScriptHit &hit) {
+				lua_createtable(State, 0, 6);
+				PushInstanceValue(State, hit.Instance);
+				lua_setfield(State, -2, "Instance");
+				PushVector3(State, hit.Position);
+				lua_setfield(State, -2, "Position");
+				PushVector3(State, hit.Normal);
+				lua_setfield(State, -2, "Normal");
+				lua_pushnumber(State, hit.Distance);
+				lua_setfield(State, -2, "Distance");
+				// Always present: a part nobody gave a surface reads back an empty
+				// string. Luau asserts on the null pointer an empty view holds.
+				lua_pushlstring(State, hit.Material.empty() ? "" : hit.Material.data(), hit.Material.size());
+				lua_setfield(State, -2, "Material");
+				lua_pushboolean(State, hit.StartsInside);
+				lua_setfield(State, -2, "StartsInside");
+			}
+
 			// Parks the running thread until something keyed on `key` comes back
 			// for it.
 			//
@@ -1065,6 +1202,7 @@ namespace engine::script {
 			// @param waiting Which table the resume will look in.
 			// @param key     What that table keys this thread on.
 			void Suspend(std::unordered_map<uint64_t, lua_State *> &waiting, uint64_t key) {
+				RequireSuspendable(State);
 				lua_pushthread(State);
 				const CallbackRef reference = RetainLuauValue(State, -1);
 				lua_pop(State, 1);
@@ -1085,9 +1223,9 @@ namespace engine::script {
 			void PushBoundAction(const BoundActionReport &report) {
 				lua_createtable(State, 0, 4);
 
-				lua_createtable(State, static_cast<int>(report.Keys.size()), 0);
-				for (size_t index = 0; index < report.Keys.size(); index++) {
-					PushEnumItem(State, Name("KeyCode"), report.Keys[index]);
+				lua_createtable(State, static_cast<int>(report.Claims.size()), 0);
+				for (size_t index = 0; index < report.Claims.size(); index++) {
+					PushEnumItem(State, report.Claims[index].Enum, report.Claims[index].Member);
 					lua_rawseti(State, -2, static_cast<int>(index) + 1);
 				}
 				lua_setfield(State, -2, "inputTypes");
@@ -1124,7 +1262,9 @@ namespace engine::script {
 		int NeutralLuauMethod(lua_State *state) {
 			const int row = static_cast<int>(lua_tointeger(state, lua_upvalueindex(3)));
 			const char *name = NeutralInstanceMethods()[static_cast<size_t>(row)].Name;
-			if (!ReadOnlyMethodName(name)) RequireWorldWritable(state, name);
+			// The name test only matters inside a read-only pass, so it waits for one.
+			if (ContextOf(state).ReadOnlyDepth > 0 && !ReadOnlyMethodName(name))
+				RequireWorldWritable(state, name);
 
 			LuauCall call(state);
 			NeutralInstanceMethods()[static_cast<size_t>(row)].Function(call);
@@ -1153,7 +1293,8 @@ namespace engine::script {
 			const auto *row =
 				static_cast<const ServiceMethod *>(lua_tolightuserdata(state, lua_upvalueindex(3)));
 
-			if (!row->ReadsOnly && !ReadOnlyMethodName(row->Name)) RequireWorldWritable(state, row->Name);
+			if (ContextOf(state).ReadOnlyDepth > 0 && !row->ReadsOnly && !ReadOnlyMethodName(row->Name))
+				RequireWorldWritable(state, row->Name);
 
 			LuauCall call(state, LuauCall::OnService{});
 			row->Function(call);
@@ -1168,6 +1309,14 @@ namespace engine::script {
 				return lua_yield(state, 0);
 			}
 			return call.Results();
+		}
+
+		// The same for a function on a plain global, called with a dot: an empty
+		// receiver takes the slot a service's own table would.
+		int NeutralLuauFunction(lua_State *state) {
+			lua_pushnil(state);
+			lua_insert(state, 1);
+			return NeutralLuauServiceMethod(state);
 		}
 
 		// The service a metamethod's second upvalue names.
@@ -1271,6 +1420,21 @@ namespace engine::script {
 			lua_pushcclosure(state, NeutralLuauServiceMethod, method.Name, 2);
 			lua_setfield(state, -2, method.Name);
 		}
+	}
+
+	void OpenGltf(lua_State *state) {
+		LuauContext &context = ContextOf(state);
+		const std::span<const ServiceMethod> methods = GltfMethods();
+
+		lua_createtable(state, 0, int(methods.size()));
+		for (const ServiceMethod &method : methods) {
+			lua_pushlightuserdata(state, &context);
+			lua_pushlightuserdata(state, const_cast<ServiceMethod *>(&method));
+			lua_pushcclosure(state, NeutralLuauFunction, method.Name, 2);
+			lua_setfield(state, -2, method.Name);
+		}
+		lua_setreadonly(state, -1, 1);
+		lua_setglobal(state, "Gltf");
 	}
 
 	void InstallLuauNeutralMethods(lua_State *state) {

@@ -69,7 +69,7 @@ local function squareDoor(halfWidth: number, halfHeight: number): Door
 		Size = Vector3.new(halfWidth, halfHeight, 0.05),
 		Centre = halfHeight,
 		HalfWidth = function(y: number): number?
-			return if math.abs(y) < halfHeight then halfWidth else nil
+			return if math.abs(y) <= halfHeight then halfWidth else nil
 		end,
 		Bound = Vector3.new(halfWidth, halfHeight, 0),
 	}
@@ -109,7 +109,9 @@ end
 -- A wall `width` wide and `height` high centred on `cframe` (on the floor,
 -- facing its look vector), with an opening the shape of `door` in its middle.
 -- Around the opening the wall is built from horizontal strips, so a round or
--- pointed door is round or pointed in the wall too.
+-- pointed door is round or pointed in the wall too. Each strip is as narrow as
+-- the opening is anywhere in it: a wider one would leave a notch beside the
+-- mouth that shows this side of the wall through it.
 local function doorWall(parent: Instance, cframe: CFrame, width: number, height: number, door: Door, colour: Color3)
 	local half = width / 2
 	local boundX = door.Bound.X
@@ -127,10 +129,12 @@ local function doorWall(parent: Instance, cframe: CFrame, width: number, height:
 	local y = 0
 	while y < top - 1e-6 do
 		local high = math.min(y + STRIP, top)
-		local opening = door.HalfWidth((y + high) / 2 - door.Centre)
-		if opening == nil then
+		local below = door.HalfWidth(y - door.Centre)
+		local above = door.HalfWidth(high - door.Centre)
+		if below == nil or above == nil then
 			piece(-boundX, boundX, y, high)
 		else
+			local opening = math.min(below, above)
 			piece(-boundX, -opening, y, high)
 			piece(opening, boundX, y, high)
 		end

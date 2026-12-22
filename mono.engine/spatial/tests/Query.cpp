@@ -8,7 +8,6 @@
 // Private: forcing a bucket collision needs the hash, and no public caller has
 // any business knowing which bucket a cell lands in.
 #include "GridInternals.hpp"
-#include "RayBox.hpp"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -26,6 +25,7 @@ TEST_DEPENDS("engine.spatial.hashgrid")
 // Rays and hits come from here, and RayHit has no suite of its own - this is
 // where it is covered.
 TEST_DEPENDS("engine.core.types.ray")
+TEST_DEPENDS("engine.core.math.raycast")
 // Candidates are boxes and the exact tests are box arithmetic.
 TEST_DEPENDS("engine.core.types.aabb")
 
@@ -46,8 +46,8 @@ using engine::spatial::Proxy;
 using engine::spatial::QueryResult;
 using engine::spatial::Raycast;
 using engine::spatial::RaycastAll;
-using engine::spatial::RayReciprocal;
 using engine::spatial::ShapeCast;
+namespace raycast = engine::core::math::raycast;
 
 namespace {
 	// One metre cells, so a cell coordinate and a world coordinate are the same
@@ -165,8 +165,8 @@ TEST_CASE("a raycast over a proxy list matches the grid's answer", "[query]") {
 				(entry > actual->Distance || (entry == actual->Distance && proxy.Id >= actual->Id))) {
 				return reach;
 			}
-			actual = engine::spatial::RaycastBox(ray, proxy.Bounds, reach);
-			actual->Id = proxy.Id;
+			const raycast::Hit box = raycast::Box(ray, proxy.Bounds, reach);
+			actual = RayHit{proxy.Id, box.Distance, ray.PointAt(box.Distance), box.Normal};
 			return entry;
 		};
 		CastRay(std::span<const Proxy>{proxies}, ray, 100.0f, LayerMask::All(), nearest);
@@ -561,7 +561,7 @@ TEST_CASE("the swept-box walk visits the thick line and not its bounding corners
 	const Vector3 motion{64.0f, 64.0f, 0.0f};
 	const float distance = motion.Magnitude();
 	const Ray ray{start.Centre(), motion / distance};
-	const RayReciprocal reciprocal{ray.Direction};
+	const raycast::Reciprocal reciprocal{ray.Direction};
 	const AABB swept = start.Union(AABB{start.Minimum + motion, start.Maximum + motion});
 
 	std::array<int, 6> visits{};
@@ -1027,11 +1027,11 @@ namespace {
 	// Every proxy the ray enters within reach, nearest first then by id.
 	std::vector<RayHit>
 	BruteForce(std::span<const Proxy> proxies, const Ray &ray, float maxDistance, LayerMask mask) {
-		const RayReciprocal reciprocal{ray.Direction};
+		const raycast::Reciprocal reciprocal{ray.Direction};
 		std::vector<RayHit> hits;
 		for (const Proxy &proxy : proxies) {
 			if (!proxy.Layers.Overlaps(mask)) continue;
-			const auto box = engine::spatial::IntersectRayBox(ray, reciprocal, proxy.Bounds, maxDistance);
+			const auto box = raycast::Box(ray, reciprocal, proxy.Bounds, maxDistance);
 			if (box.Touched) hits.push_back({proxy.Id, box.Distance, ray.PointAt(box.Distance), box.Normal});
 		}
 		std::sort(hits.begin(), hits.end(), [](const RayHit &a, const RayHit &b) {

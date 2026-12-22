@@ -158,6 +158,16 @@ namespace engine::script {
 		bool requirePlayerAdmission = false,
 		PortalTransferDurability durability = PortalTransferDurability::InMemoryOnly
 	);
+	// Ends every transfer a world still carries from the host it last ran on, so
+	// `ConfigurePortalTransfers` can give it this host's incarnation. For a world
+	// brought back from a checkpoint.
+	//
+	// A body whose handover had not been decided stays here and moves again. One
+	// whose commit was already sent belongs to the other world and is removed.
+	// New body identities are numbered from one, under the new incarnation.
+	//
+	// @param store The world, before it ticks here.
+	void AbandonPortalTransfers(ecs::Store &store);
 	// Returns sealed durable decisions that still require a host acknowledgement.
 	std::vector<PortalTransferDecision> PortalTransferPendingDecisions(const ecs::Store &store);
 	// Marks a matching sealed decision durable after the host's journal write completes.

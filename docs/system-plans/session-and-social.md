@@ -101,33 +101,80 @@ plane never edits a world ECS store.
 The world bus currently provides `MessagingService`, `CrossWorldService`,
 `MemoryStoreService`, `DataStoreService`, and `TeleportService`. Current
 teleporting addresses another world in the same universe process, copies a
-bounded payload, removes the source player, and rebuilds the player at the
-destination. `RegisterTeleportAdmission` allows a destination with no script
+bounded payload, rebuilds the player at the destination, and removes the source
+player once the destination has answered that it has room.
+`RegisterTeleportAdmission` allows a destination with no script
 runtime to admit arrivals.
+
+`TeleportService` follows Roblox's. One call moves up to 50 players, all of them
+or none: they go in one envelope to one server, and the destination refuses the
+whole group when it has no room for it. A place is a world name where Roblox has
+a number. `GetPlayerPlaceInstanceAsync` is absent because a `UserId` belongs to
+one world here, and `PromptExperienceDetailsAsync` because there is no catalogue
+to show.
+
+A client cannot move a player. Its `TeleportService:Teleport` sends the place,
+the spawn and the server as `game::TeleportRequest`, which names no player. The
+server asks the game's `TeleportService.TeleportRequested` callback, and a game
+that sets none refuses everything. The callback answers `Processed`,
+`NotProcessed` or `Denied` with a reason. A request it processes is an
+ordinary server teleport from there.
+
+The server does the work before the client moves. It sends each step as it
+happens as `game::TeleportNotice`: started, waiting for the destination, failed,
+or in progress, which comes with the address to dial. A client leaves only on
+the last one. `game::TeleportFollow` is the client's half, and the client
+program and the tests' raw clients both follow its rules.
 
 A place held by another server process under the same driver also hands the
 client over. The source adds a random token and the client's key to the
 envelope. The destination rebuilds the player, holds it for 30 seconds, and
-answers on the `teleport-handoff` bus channel with its port and identity. The
-source forwards that to the client as `game::TeleportHandoff`. The client drops
-its session, dials that port on the same host, and presents the token in a
+answers on the `teleport-handoff` bus channel with its address, port and
+identity. The source forwards that to the client as `game::TeleportHandoff`. The
+client drops its session, dials the destination, and presents the token in a
 `game::TeleportClaim`. The token is single use and bound to the client's key.
+The destination then tells the source, which drops a client that kept its old
+session as well, so nobody plays in two places.
 
-The source keeps its player for the whole exchange. `TeleportService.Teleported`
-fires there with the player and the place once the destination has accepted
-it. `PlayerRemoving` fires only when the client disconnects. A destination that
+A route names its destination's machine, and a teleport handoff and a portal
+session message follow one rule. The destination stamps its own public address.
+It stamps nothing when it runs on the driver's machine. A source elsewhere fills
+an empty address with the driver machine's address before it forwards the route.
+A client reads an empty address as the host it is connected to. So servers on
+one machine send no address at all. The address is one bare IPv4 or IPv6
+address. The decoder refuses a name, a port or anything longer.
+
+The source keeps its player for the whole exchange. `Player.OnTeleport` fires
+there with `InProgress` and the place once the destination has accepted it.
+`PlayerRemoving` fires only when the client disconnects. A destination that
 cannot take the player, because it is full or has no `Players`, answers with a
-refusal. That, or no answer in 10 seconds, fails the teleport:
-`TeleportService.TeleportInitFailed` fires with the player, the place and why,
-and the player stays where it was, so `PlayerAdded` does not fire again. A
+refusal. That, or no answer in 10 seconds, or 60 for a reserved server that has
+to start, fails the teleport: `TeleportService.TeleportInitFailed` fires with
+the player, the result and why, and the player stays where it was, so
+`PlayerAdded` does not fire again. A
 client whose claim is refused or not answered in 20 seconds, or that cannot
 reach the destination, rejoins the source. That is a fresh join, so
 `PlayerAdded` fires again there.
 
-Future work: servers on different machines. The destination is assumed to
-share the source's host address, which a portal handoff also assumes. Swapping
-to a server on another machine needs an address the destination or the control
-plane hands out, and a join ticket issued before the source lets go.
+A client whose server dies goes home. It dials the lost server again up to
+`client.reconnect-attempts` times, a second apart, and a redial that nothing
+answers ends that early. Home is the server the person first asked for, with the
+key they pinned, and it is kept through every teleport and portal. When the
+server given up on is not home, the client joins home once, as a fresh join with
+a full set of retries. Losing home itself leaves the client disconnected, and so
+does `client.reconnect-attempts` of zero. A deliberate connect or disconnect
+picks a new home.
+
+A reserved server is a second copy of a place that only its access code reaches.
+Its world is named `Place@` and 32 hex digits hashed from the code, so
+`game.PrivateServerId` can be shown without admitting anybody.
+`ReserveServerAsync` only draws a code. The driver starts the host when the
+first teleport addresses it, holds the envelope until the host is up, and allows
+`--reserved-servers` of them at once. A host with nobody on it for
+`--reserved-server-idle` seconds retires, and the same code starts it again with
+a fresh world. Studio starts none, so a reserve fails there with the reason.
+
+Future work: a join ticket issued before the source lets go.
 
 The current stores are gameplay services. They are not a session ledger,
 account database, chat archive, or moderation audit log. Control-plane state

@@ -202,6 +202,11 @@ namespace engine::game {
 		for (const scene::CollisionShapes::MeshRow &row : from.Meshes) {
 			into.SetMesh(row.Name, row.Shape);
 		}
+		// After the meshes, because a new mesh drops the compound split from the
+		// one before it.
+		for (const scene::CollisionShapes::CompoundRow &row : from.Compounds) {
+			into.SetCompound(row.Name, row.Shape);
+		}
 	}
 
 	void RecordBuiltinCollisionShapes(ecs::Store &store) {

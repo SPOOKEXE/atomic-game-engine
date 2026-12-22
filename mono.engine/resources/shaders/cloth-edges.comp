@@ -1,0 +1,206 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Device cloth with `CollisionMode` Edge: one colour of Stretch links, each a
+// thin capsule kept off the spheres, capsules and boxes it passes between its
+// particles, as `ParticleSystem::CollideEdges` and `CollideEdgesWithBox` do for
+// shapes that cannot be pushed. Out is back to the side of the shape the link
+// was on when the substep began. A plane is the particles' own test there too.
+
+layout(local_size_x = 64) in;
+
+#include "cloth-common.glsl"
+#include "cloth-shapes.glsl"
+
+// Two particles, then unused.
+layout(set = 0, binding = 2, std430) readonly buffer Edges {
+	uvec4 rows[];
+} edges;
+layout(set = 0, binding = 3, std430) readonly buffer Previous {
+	vec4 rows[];
+} previous;
+
+layout(set = 1, binding = 0, std430) buffer Positions {
+	vec4 rows[];
+} positions;
+
+// `segments::ClosestBetween`: how far along each segment the two come closest.
+vec2 ClosestBetween(vec3 p0, vec3 p1, vec3 q0, vec3 q1) {
+	vec3 d1 = p1 - p0, d2 = q1 - q0, r = p0 - q0;
+	float a = dot(d1, d1), e = dot(d2, d2), f = dot(d2, r);
+	if (a <= 1e-12 && e <= 1e-12) return vec2(0.0);
+	if (a <= 1e-12) return vec2(0.0, clamp(f / e, 0.0, 1.0));
+	float c = dot(d1, r);
+	if (e <= 1e-12) return vec2(clamp(-c / a, 0.0, 1.0), 0.0);
+	float b = dot(d1, d2), determinant = a * e - b * b;
+	float s = determinant > 1e-12 ? clamp((b * f - c * e) / determinant, 0.0, 1.0) : 0.0;
+	float t = (b * s + f) / e;
+	if (t < 0.0) return vec2(clamp(-c / a, 0.0, 1.0), 0.0);
+	if (t > 1.0) return vec2(clamp((b - c) / a, 0.0, 1.0), 1.0);
+	return vec2(s, t);
+}
+
+// `ShareContact` for two particles and a shape that cannot move: how far each
+// goes to close the gap, in gaps. One whose share would take it further than
+// `FurthestMove` goes that far and the other makes up the rest.
+float FurthestMove(float share) {
+	return min(1.5, 4.5 * share);
+}
+
+vec2 Share(vec2 weights, vec2 shares) {
+	bvec2 full = bvec2(false);
+	float scale = 0.0;
+	for (int pass = 0; pass <= 2; ++pass) {
+		float left = 1.0, inverse = 0.0;
+		for (int k = 0; k < 2; ++k)
+			if (full[k])
+				left -= FurthestMove(shares[k]) * shares[k];
+			else
+				inverse += weights[k] * shares[k] * shares[k];
+		scale = inverse > 1e-12 ? max(left, 0.0) / inverse : 0.0;
+		bool settled = true;
+		for (int k = 0; k < 2; ++k)
+			if (!full[k] && weights[k] * shares[k] * scale > FurthestMove(shares[k])) {
+				full[k] = true;
+				settled = false;
+			}
+		if (settled) break;
+	}
+	vec2 moves;
+	for (int k = 0; k < 2; ++k)
+		moves[k] = full[k] ? FurthestMove(shares[k]) : weights[k] * shares[k] * scale;
+	return moves;
+}
+
+float BoxDistance(vec3 extent, vec3 p) {
+	vec3 q = abs(p) - extent;
+	return length(max(q, vec3(0.0))) + min(max(q.x, max(q.y, q.z)), 0.0);
+}
+
+// `BoxDistanceFloor`: no point of the link a to b is nearer the box than this.
+float BoxDistanceFloor(vec3 extent, float size, vec3 a, vec3 b) {
+	vec3 least = mix(min(abs(a), abs(b)), vec3(0.0), notEqual(lessThan(a, vec3(0.0)), lessThan(b, vec3(0.0))));
+	vec3 far = max(abs(a), abs(b));
+	return max(least.x - extent.x, max(least.y - extent.y, least.z - extent.z)) -
+		   1e-4 * (max(far.x, max(far.y, far.z)) + size) - 1e-6;
+}
+
+// `LevelBeyond`: the link lies level along a face, at least `reach` off it.
+bool LevelBeyond(vec3 extent, float reach, vec3 a, vec3 b) {
+	return reach > 0.0 && ((a.y == b.y && abs(a.y) - extent.y >= reach) ||
+						   (a.x == b.x && abs(a.x) - extent.x >= reach) ||
+						   (a.z == b.z && abs(a.z) - extent.z >= reach));
+}
+
+// `LinkSearch`: the place along the link a to b nearest the box, by a ternary
+// search, since distance to a convex box is convex along a line.
+float NearestAlong(vec3 extent, vec3 a, vec3 b) {
+	float low = 0.0, high = 1.0;
+	for (int k = 0; k < 24; ++k) {
+		float third = (high - low) / 3.0;
+		float near = low + third, far = high - third;
+		if (BoxDistance(extent, mix(a, b, near)) <= BoxDistance(extent, mix(a, b, far)))
+			high = far;
+		else
+			low = near;
+	}
+	return (low + high) * 0.5;
+}
+
+// How far to move the link's ends `a` and `b` (in the shape's frame) along a
+// normal to keep it off a sphere or capsule, or zero; `pa` and `pb` are where
+// they began the substep.
+bool OffRound(uint shape, vec3 size, float thickness, vec3 a, vec3 b, vec3 pa, vec3 pb, out vec3 push, out float s) {
+	float reach = size.x + thickness;
+	vec3 top = vec3(0.0, shape == CAPSULE ? size.y : 0.0, 0.0), bottom = -top;
+	vec2 near = ClosestBetween(a, b, bottom, top);
+	s = near.x;
+	// The ends are tested as particles already.
+	if (s <= 0.0 || s >= 1.0) return false;
+	vec3 offset = mix(a, b, s) - mix(bottom, top, near.y);
+	if (dot(offset, offset) >= reach * reach) return false;
+	// Only a shape between two particles that both stand clear of it.
+	for (int k = 0; k < 2; ++k) {
+		vec3 end = k == 0 ? a : b;
+		float u = ClosestBetween(end, end, bottom, top).y;
+		vec3 away = end - mix(bottom, top, u);
+		if (dot(away, away) <= reach * reach * 1.0001) return false;
+	}
+	vec2 was = ClosestBetween(pa, pb, bottom, top);
+	vec3 side = mix(pa, pb, was.x) - mix(bottom, top, was.y);
+	float sideLength = length(side);
+	if (sideLength < 1e-6) {
+		side = offset;
+		sideLength = length(side);
+		if (sideLength < 1e-9) return false;
+	}
+	vec3 normal = side / sideLength;
+	// A chord between two ends resting at the reach dips inside it by its
+	// sagitta; only a link deeper than that is pushed.
+	float along = length(b - a) * 0.5;
+	float gap = sqrt(max(reach * reach - along * along, 0.0)) - dot(offset, normal);
+	if (gap <= 0.0) return false;
+	push = normal * gap;
+	return true;
+}
+
+bool OffBox(vec3 h, float reach, vec3 a, vec3 b, vec3 pa, vec3 pb, out vec3 push, out float s) {
+	float size = max(abs(h.x), max(abs(h.y), abs(h.z))) + abs(reach);
+	float lowest = BoxDistanceFloor(h, size, a, b);
+	if (lowest >= reach || LevelBeyond(h, reach, a, b)) return false;
+	// Where an end touches about as deep as the link does anywhere, the
+	// particles' own test holds it.
+	float nearer = min(BoxDistance(h, a), BoxDistance(h, b));
+	if (nearer <= reach && nearer <= lowest + reach * 0.25) return false;
+	s = NearestAlong(h, a, b);
+	vec3 point = mix(a, b, s);
+	float inner = BoxDistance(h, point);
+	if (inner >= reach || s <= 0.0 || s >= 1.0) return false;
+	if (nearer <= reach && nearer <= inner + reach * 0.25) return false;
+	vec3 surface, normal;
+	float depth;
+	Closest(BOX, h, mix(pa, pb, NearestAlong(h, pa, pb)), surface, normal, depth);
+	if (depth > 0.0) Closest(BOX, h, point, surface, normal, depth);
+	float gap = reach - dot(point - surface, normal);
+	if (gap <= 0.0) return false;
+	push = normal * gap;
+	return true;
+}
+
+void main() {
+	if (gl_GlobalInvocationID.x >= cloth.Counts.w) return;
+	uvec4 link = edges.rows[cloth.Counts.z + gl_GlobalInvocationID.x];
+	uvec4 first = particles.rows[link.x], second = particles.rows[link.y];
+	Sheet sheet = SheetOf(first.x);
+	if (cloth.At.y >= sheet.Substeps || first.z == 0u || second.z == 0u) return;
+	vec4 rowA = positions.rows[link.x], rowB = positions.rows[link.y];
+	vec2 weights = vec2(rowA.w, rowB.w);
+	if (weights.x + weights.y == 0.0) return;
+	vec3 worldA = rowA.xyz, worldB = rowB.xyz;
+	vec3 beganA = previous.rows[link.x].xyz, beganB = previous.rows[link.y].xyz;
+	bool moved = false;
+	for (uint c = 0u; c < sheet.ColliderCount; ++c) {
+		uint at = sheet.Colliders + c * COLLIDER_ROWS;
+		vec4 from = steps.rows[at], fromTurn = steps.rows[at + 1u];
+		vec4 to = steps.rows[at + 2u], toTurn = steps.rows[at + 3u];
+		vec3 size = steps.rows[at + 4u].xyz;
+		uint shape = uint(from.w);
+		if (shape == PLANE) continue;
+		vec3 startAt = mix(from.xyz, to.xyz, sheet.From), endAt = mix(from.xyz, to.xyz, sheet.To);
+		vec4 startTurn = Blend(fromTurn, toTurn, sheet.From), endTurn = Blend(fromTurn, toTurn, sheet.To);
+		vec3 a = TurnBack(endTurn, worldA - endAt), b = TurnBack(endTurn, worldB - endAt);
+		vec3 pa = TurnBack(startTurn, beganA - startAt), pb = TurnBack(startTurn, beganB - startAt);
+		vec3 push;
+		float s;
+		bool met = shape == BOX ? OffBox(size, sheet.Thickness, a, b, pa, pb, push, s)
+								: OffRound(shape, size, sheet.Thickness, a, b, pa, pb, push, s);
+		if (!met) continue;
+		vec2 moves = Share(weights, vec2(1.0 - s, s));
+		worldA = endAt + Turn(endTurn, a + push * moves.x);
+		worldB = endAt + Turn(endTurn, b + push * moves.y);
+		moved = true;
+	}
+	if (!moved) return;
+	positions.rows[link.x].xyz = worldA;
+	positions.rows[link.y].xyz = worldB;
+}

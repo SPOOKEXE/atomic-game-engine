@@ -1,90 +1,70 @@
 # graph - module invariants
 
-L9. What is drawn, decided before anything is bound.
+L9, `shared` tier. What is drawn, in what order, through what passes. `render` owns
+the device.
 
-## This module owns decisions; `render` owns the device
+## No device types
 
-The split is the reason the module exists, and it is the one thing to keep.
+No `SDL_GPU*`, pipeline, buffer or texture handle. Decisions live here because they
+can be tested here, on any machine. A headless host also culls the view it
+publishes, so this module cannot be `client`.
 
-| | `graph` | `render` |
-|---|---|---|
-| Answers | which instances, in what order, through what passes | how to bind, upload and draw them |
-| Tier | `shared` | `client` |
-| Testable | fully, on any machine | only by running the client |
+## Culling
 
-**A frustum test is six dot products and can be asserted against; a draw call
-needs a GPU and can only be looked at.** Every decision that moved here moved
-because it could then be tested - `tests/Frustum.cpp` pins the clip convention,
-the plane orientation and the conservative direction of the box test, and none
-of that was checkable while it lived inside a render pass.
+- A wrong "visible" costs a draw call and a wrong "hidden" is a hole in the world.
+  Lean to visible. A degenerate matrix gives a frustum that accepts everything.
+- A change that culls tighter has to show that it rejects nothing real.
+- Build the frustum from the matrix `scene::ResolveCamera` made, never from field of
+  view and aspect ratio kept apart.
+- The near plane is `z >= 0`, because `core` pins `GLM_FORCE_DEPTH_ZERO_TO_ONE`. The
+  OpenGL form clips the whole scene, so check this first when nothing draws.
 
-So: **nothing here may name a device type.** No `SDL_GPU*`, no pipeline, no
-buffer, no texture handle. If a change wants one, it belongs on the other side
-of the seam.
+## Order is authored
 
-## `shared`, and that is load-bearing
+`RenderGraph` runs nodes in declaration order. Reads and writes check that order and
+never derive it: passes that draw over one image both read and write it, so a
+derived order is a cycle. `Validate` refuses a node that reads what nothing earlier
+wrote, which on a GPU shows as a lighting bug, not a crash.
 
-A server-tier host publishes a view for a world it hosts - `world::ViewChannel`
-is the seam - and culling that view is the same arithmetic wherever it runs. A
-`client` tier here would mean a headless host shipping its whole draw list
-across a process boundary for the far side to throw most of it away.
-
-## Culling is the one optimisation that changes what is correct
-
-Every other one makes the same picture faster. This one makes a **different**
-picture, and is only allowed because the difference is invisible.
-
-So the direction of the error is not a preference: **a wrong "visible" costs a
-draw call and a wrong "hidden" is a hole in the world.** Every test here is
-biased that way - the box test uses the positive vertex, which never rejects
-something visible, and a degenerate matrix produces a frustum that accepts
-everything rather than nothing.
-
-A change that makes culling tighter is a change that has to argue it cannot
-reject anything real.
-
-## The frustum comes from the matrix, never from the camera's fields
-
-`scene::ResolveCamera` is the one place the engine decides what a camera's
-matrices are. A frustum built from a field of view and an aspect ratio kept
-separately is a second answer to the same question, and the two disagree the
-first time one of them is changed - which reads as geometry popping at the
-screen edge on one machine and not another.
-
-## The clip convention is Vulkan's and it is not negotiable
-
-`GLM_FORCE_DEPTH_ZERO_TO_ONE` is pinned in `core`'s build for the whole engine,
-so the near plane is `z ≥ 0` rather than `z ≥ -w`. The OpenGL extraction puts
-the near plane behind the camera and clips the entire scene - which presents as
-a renderer that draws nothing rather than as a convention mismatch, and is the
-first thing to check if it ever does.
-
-## The pipeline is a list, not a resolver
-
-`Pipeline` is stages in declaration order with a validity check, and that is
-deliberately less than a general frame graph. The kind that topologically sorts
-resource reads and writes earns its complexity at twenty passes and costs more
-than it returns at four.
-
-**What `Validate` checks is the mistake that actually happens at this size**: a
-stage reading a target nothing earlier wrote. On a GPU that is not a crash - it
-is a frame lit by whatever was in that memory, which reads as a lighting bug
-rather than an ordering one.
-
-If the stage count ever justifies a resolver, replacing this is the change to
-make. Growing it into one a field at a time is not.
+`Node::Scope` says what several views share. A wrong scope repeats work per view or
+shares an image that is per view.
 
 ## Data-flow nodes run on ang
 
-`BuiltinNodes.hpp` registers the logical, scalar, flow and conversion nodes as
-`ang::NodeDef`s into a host's own registry. There is no evaluator, cache or
-port compatibility check here: caching by hash, bypass routes and Async
-completion are the ang runner's, and link legality is
-`ang::Registry::CheckLink` / `ang::CheckNewLink`. Cycles are refused; delayed
-or feedback values are modelled outside the same-run dependency list.
+`BuiltinNodes.hpp` registers `ang::NodeDef`s into a host's registry. Add no
+evaluator, cache or port check here. Cycles are refused, and feedback values are
+modelled outside the same-run dependencies.
 
-## Edit logs share graphcore's text reader
+Quoting, numbers and section framing of documents are `graphcore/Document.hpp`'s.
+`PipelineDocument` owns its words and fields only.
 
-`PipelineDocument` owns its words and fields only. Quoting, numbers, headers,
-`pipeline` sections and the sorted `PipelineSet` come from
-`graphcore/Document.hpp`, the same reader `bakegraph` uses.
+## Composites exist only in documents
+
+A document with an `input` or `output` line is a subgraph. `Build` refuses one as a
+frame, and `FrameNames` lists what a world may select. `RenderGraph`, the scheduler
+and the renderer never see a `composite` node. Code that walks or patches a frame
+starts from `FlatDocument`. The order is fixed:
+
+1. Expand, against the owning `PipelineSet`, then `src/PipelineLibrary.cpp`.
+2. Apply `enable` and `set` lines that name an inner node. The last one wins.
+3. Declare resources: `resource` lines, then the output port that first writes an
+   undeclared name.
+4. Resolve precision onto those resources.
+
+## Golden frames
+
+- `tests/golden/DefaultFrames.pipelines` is the expanded default frame. Add a new
+  pass to both.
+- `tests/golden/DefaultFramesVersion3.pipelines` never changes, and has to read as
+  the current default frame.
+- A pass split out of another node is stated in `src/PipelineUpgrade.cpp` for the
+  document versions that hid it, so old documents draw the same.
+
+## Precision lands on the resource
+
+- `precision` settings change the format of the resource an output writes. Readers
+  see the format and never the word. A disabled node asks for nothing, and two nodes
+  that write one resource must agree.
+- `PortSpec` states what the shader writes: channels, `Range`, `Alpha`,
+  `FixedFormat`. Change the row when the shader changes. Never widen it to make a
+  document load.

@@ -40,11 +40,13 @@ set_property(DIRECTORY APPEND
 # docs/engine/ECS_COMPONENTS.md reads differently under clang), and `just check`
 # compares builds against files the GCC `ci` preset wrote. The libFuzzer builds
 # are the exception, since libFuzzer is clang-only; they arrive with a
-# MONO_FUZZ_* option set on the command line.
+# MONO_FUZZ_* option set on the command line. A cross build ships nothing and
+# takes the compiler its toolchain file names.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND
+   NOT CMAKE_CROSSCOMPILING AND
    NOT (MONO_FUZZ_GUI OR MONO_FUZZ_BAKE OR MONO_FUZZ_SHADER OR MONO_FUZZ_PRESENTATION OR
         MONO_FUZZ_PORTAL_EXCHANGE OR MONO_FUZZ_WEATHER OR MONO_FUZZ_PROCEDURAL OR
-        MONO_FUZZ_PROCEDURAL_DESCRIPTION OR MONO_FUZZ_PROCEDURAL_STATE))
+        MONO_FUZZ_PROCEDURAL_DESCRIPTION OR MONO_FUZZ_PROCEDURAL_STATE OR MONO_FUZZ_VIDEO))
 	message(FATAL_ERROR
 		"Linux builds use GCC; this configure picked ${CMAKE_CXX_COMPILER_ID} (${CMAKE_CXX_COMPILER}).\n"
 		"  Reconfigure without a compiler override: `cmake --preset <name> --fresh`.")
@@ -64,6 +66,8 @@ option(MONO_BUILD_TESTS  "Build the test binaries"     ON)
 # binaries nobody times is a longer build for nothing - `just bench` turns it on
 # for the preset it uses.
 option(MONO_BUILD_BENCH  "Build the benchmark binaries" OFF)
+# Set by the `sims` presets, which turn every program off as well.
+option(MONO_SIMS_ONLY    "Configure physics, deform and what they link, and nothing else" OFF)
 option(MONO_TRACY        "Compile in the Tracy client" ON)
 option(MONO_WERROR       "Treat warnings as errors"    OFF)
 
@@ -128,6 +132,13 @@ endif()
 # unaffected - they are compiled in whatever this says, because neither has
 # anywhere to carry on to and both are on cold paths.
 option(MONO_ASSERTS "Check ENGINE_ASSERT conditions" ON)
+
+# `core::TestHook` and the test hook family - core/TestHook.hpp.
+#
+# On by default and off in `release` and every archive built from it, because a
+# shipped program must not contain a switch that forces a fault. `bench` and
+# `release-tests` turn it back on over `release`: they are what arms the hooks.
+option(MONO_TEST_HOOKS "Compile the test hook family" ON)
 
 # Off by default, and the `release` preset is the one place it goes back on.
 #
@@ -277,8 +288,11 @@ endif()
 #
 # Applied to vendored code too, through the directory's compile options, since
 # vendors take the build type's full `-g` and are linked into every program.
+# So on for every Debug build, `line-tables` or not: `dev` and `ci` then share
+# each vendored object through ccache instead of compiling it once each.
 set(mono_split_dwarf_default OFF)
-if(MONO_DEBUG_INFO STREQUAL "full" AND NOT MSVC AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND
+if((MONO_DEBUG_INFO STREQUAL "full" OR CMAKE_BUILD_TYPE STREQUAL "Debug") AND
+	NOT MSVC AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND
 	CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang)$")
 	set(mono_split_dwarf_default ON)
 endif()
@@ -341,6 +355,11 @@ if(MSVC)
 	# missing one.
 else()
 	set(MONO_COMPILE_OPTIONS -Wall -Wextra -Wpedantic)
+	# GCC takes a `.cpp` inside a unity file for a header, and warns that its
+	# unnamed-namespace types could differ between files. They cannot.
+	if(MONO_UNITY_BUILD AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+		list(APPEND MONO_COMPILE_OPTIONS -Wno-subobject-linkage)
+	endif()
 	if(MONO_WERROR)
 		list(APPEND MONO_COMPILE_OPTIONS -Werror)
 	endif()
@@ -631,35 +650,13 @@ if(MONO_BUILD_CLIENT)
 			DOC "GLSL to SPIR-V compiler, from shaderc")
 	endif()
 
-	# **A macOS client was stopped here and at v0.15 is warned instead.** The
-	# refusal was right while this build produced SPIR-V and nothing else: SDL's
-	# Metal backend takes MSL or a metallib and never SPIR-V, so a client
-	# configured, compiled, linked, staged, started and died inside
-	# `SDL_CreateGPUDevice`, having been knowable before the first object.
-	#
-	# What changed is that the translation runs. `mono.tools/shadercross` writes
-	# an `.msl` beside every `.spv` the build compiles, `Engine::msl` does the
-	# same for a `ShaderScript` inside the running client, `just shader-check`
-	# reads every emitted module back against the SPIR-V it came from, and the
-	# format handed to SDL is asked of the device rather than written down.
-	#
-	# **A warning that can fire is worth more than a refusal that cannot.**
-	# `docs/DEFERRED.md` D00001's reopen trigger is somebody configuring a client
-	# on Darwin, and a `FATAL_ERROR` there yields no information - the first
-	# person to try is now the only source of the answers that are left, so this
-	# asks them for the right ones instead of turning them away.
+	# A warning rather than a refusal: whoever configures a client on Darwin is
+	# the only source of the answers docs/DEFERRED.md D00001 still needs.
 	if(APPLE)
 		message(WARNING
-			"No client has ever been built or run on macOS. This configures, and "
-			"beyond that nothing is known.\n"
-			"  Every shader is translated to MSL during the build and checked by "
-			"`just shader-check` - but no Metal compiler and no Metal device has "
-			"seen one, because neither exists on the machines this was written on.\n"
-			"  If it fails, the three guesses in the order they were made: the "
-			"argument-buffer default against what SDL's Metal backend binds; the "
-			"depth range, which is the classic difference and is silent; and a "
-			"ShaderScript, which goes through the runtime translator nothing on "
-			"Linux can exercise end to end.\n"
+			"macOS builds link, but nobody has reported a client running there.\n"
+			"  The renderer uses Vulkan through MoltenVK. `just weather-metal` checks "
+			"the generated MSL and the GPU weather cases on this machine.\n"
 			"  docs/DEFERRED.md D00001 is the entry. Say what happened, either way.")
 	endif()
 endif()
@@ -685,6 +682,13 @@ endif()
 # test directory.
 add_subdirectory(mono.engine)
 
+# The suites of `physics` and `deform`. They live beside the cloth lab so that
+# simulation work has one home, and every preset with tests still builds them.
+# Only `suites/`: the lab itself is a project of its own (its CMakeLists.txt).
+if(MONO_BUILD_TESTS OR MONO_BUILD_BENCH)
+	add_subdirectory(mono.complexsims/suites)
+endif()
+
 # Finding a peer, and being findable. Above `Engine::net` and below every
 # program: the client, the server, the studio and the content origin all import
 # it, and none of them is a layer of the engine - which is why it is a member
@@ -693,7 +697,9 @@ add_subdirectory(mono.engine)
 # Unconditional, like `mono.engine`. It is `shared` tier and links `core`, `net`
 # and Crypto++, so a `server` or `cdn` preset pays a static library holding a
 # socket and an HMAC and nothing that wants a window.
-add_subdirectory(mono.network)
+if(NOT MONO_SIMS_ONLY)
+	add_subdirectory(mono.network)
+endif()
 
 # What a person's Discord profile says while an Atomic program is running. Above
 # `Engine::core` and below every program: the studio, the client, the server and
@@ -705,7 +711,9 @@ add_subdirectory(mono.network)
 # `core` and a header-only JSON parser, so a `server` or `cdn` preset pays a
 # static library holding a unix socket and a string formatter and nothing that
 # wants a window.
-add_subdirectory(mono.discord)
+if(NOT MONO_SIMS_ONLY)
+	add_subdirectory(mono.discord)
+endif()
 
 if(MONO_BUILD_CLIENT)
 	add_subdirectory(mono.client)
@@ -749,7 +757,9 @@ endif()
 
 # The test runner and the architecture check. Built always, not only under
 # MONO_BUILD_TESTS: the runner is a tool, and `just test` needs it to exist.
-add_subdirectory(mono.tools)
+if(NOT MONO_SIMS_ONLY)
+	add_subdirectory(mono.tools)
+endif()
 
 # Every target now exists, so the tier rule can be checked across the whole
 # graph rather than only against what had been declared at each point.

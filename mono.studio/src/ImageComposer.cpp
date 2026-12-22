@@ -520,7 +520,7 @@ namespace studio {
 			state.Error = std::move(failure);
 			return false;
 		};
-		ENGINE_PROFILE_CAT("image composer evaluate", engine::core::ProfileCategory::Assets);
+		ENGINE_PROFILE_CAT("image composer evaluate", engine::core::ProfileCategory::Images);
 		Document document;
 		Diagnostic diagnostic;
 		if (!SaveImageComposerDocument(state, document, diagnostic)) {

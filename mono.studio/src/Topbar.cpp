@@ -133,6 +133,9 @@ namespace studio {
 				 }
 			 }});
 
+		// Joins the two selected parts; see `ConnectSelection`.
+		run({.Menu = "Insert", .Label = "Constraint", .Draw = [this] { DrawConnectMenu(); }});
+
 		// --- World ----------------------------------------------------------
 		command("World", "", "New World...", Action::NewWorld);
 		run({.Menu = "World", .Label = "Scenes", .Divider = true, .Draw = [this] {
@@ -214,6 +217,19 @@ namespace studio {
 		}
 		// Off by default, see `ShowColliders`.
 		toggle("View", "Viewport Diagnostics", "Collider Outlines", &ShowColliders);
+		// Off by default, see `ShowPhysicsContacts`.
+		toggle("View", "Viewport Diagnostics", "Contact Points", &ShowPhysicsContacts);
+		toggle("View", "Viewport Diagnostics", "Contact Impulses", &ShowPhysicsImpulses);
+		toggle("View", "Viewport Diagnostics", "Joints and Limits", &ShowPhysicsJoints);
+		toggle("View", "Viewport Diagnostics", "Centres of Mass", &ShowPhysicsMass);
+		toggle("View", "Viewport Diagnostics", "Sleep and Islands", &ShowPhysicsSleep);
+		toggle("View", "Viewport Diagnostics", "Wheels", &ShowPhysicsVehicles);
+		toggle("View", "Viewport Diagnostics", "Ragdoll Limbs", &ShowPhysicsRagdolls);
+		toggle("View", "Viewport Diagnostics", "Inertia", &ShowPhysicsInertia);
+		toggle("View", "Viewport Diagnostics", "Assembly Roots", &ShowPhysicsAssemblies);
+		toggle("View", "Viewport Diagnostics", "Continuous Collision", &ShowPhysicsContinuous);
+		toggle("View", "Viewport Diagnostics", "Triggers", &ShowPhysicsTriggers);
+		toggle("View", "Viewport Diagnostics", "Network Owners", &ShowPhysicsOwners);
 		run({.Menu = "View", .Label = "Collider Shape", .Section = "Viewport Diagnostics", .Draw = [this] {
 				 DrawColliderShapeMenu();
 			 }});
@@ -283,6 +299,9 @@ namespace studio {
 
 		toggle("Windows", "Engine", "DataStore Config", &ShowDataStores);
 		toggle("Windows", "Engine", "DataStore Editor", &ShowDatasets);
+		toggle("Windows", "Engine", "Localization", &ShowLocalization);
+		toggle("Windows", "Engine", "World Streaming", &ShowWorldStreaming);
+		toggle("Windows", "Engine", "Physics Settings", &ShowPhysicsSettings);
 		toggle("Windows", "Engine", "Network", &ShowNetwork);
 		toggle("Windows", "Engine", "Team Create", &ShowTeamCreate);
 		toggle("Windows", "Engine", "Team Chat", &ShowTeamChat);

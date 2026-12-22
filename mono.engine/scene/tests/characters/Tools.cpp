@@ -17,14 +17,15 @@
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Characters.hpp>
-#include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/characters/Tools.hpp>
+#include <engine/scene/meshes/Skinning.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -317,12 +318,9 @@ TEST_CASE("one hand holds one tool", "[scene][tools]") {
 }
 
 TEST_CASE("a script equips by assigning Parent and the pass picks it up", "[scene][tools]") {
-	// **The whole script surface, and it is deliberately not a method.** Class
-	// tables here carry properties and no methods - `Sound.Playing` is a
-	// property for exactly that reason - so `Humanoid:EquipTool` cannot exist
-	// and does not need to: a Roblox script equips by writing `tool.Parent`,
-	// which is a declared property on `Instance`, and `UpdateToolGrips` is what
-	// makes the world agree with the tree afterwards.
+	// A Roblox script may equip by writing `tool.Parent`, which is a declared
+	// property on `Instance`, and `UpdateToolGrips` is what makes the world agree
+	// with the tree afterwards.
 	World world;
 	const Entity player = world.Join();
 	const Entity character = CharacterOf(world.Store_, player);
@@ -412,6 +410,7 @@ TEST_CASE("a held tool survives a save round trip still held", "[scene][tools]")
 	CHECK(back->Grip.Position.Z == Approx(-1.5f));
 	CHECK(restored.IsA(tool, ToolClass()));
 	CHECK(restored.ParentOf(tool) == character);
+	CHECK(back->Enabled);
 
 	// The derived half is derived again rather than trusted, and it lands on the
 	// same answer - which is what makes it safe for a replica to run.
@@ -419,6 +418,41 @@ TEST_CASE("a held tool survives a save round trip still held", "[scene][tools]")
 	const CharacterLimb *worn = restored.Get<CharacterLimb>(handle);
 	REQUIRE(worn != nullptr);
 	CHECK(UpdateToolGrips(restored) == 0);
+}
+
+TEST_CASE("a saved tool keeps its switches and a row that is only a grip still reads", "[scene][tools]") {
+	RegisterSceneClasses();
+	const auto &info = engine::ecs::Components::Describe(engine::ecs::Components::Of<Tool>());
+
+	Tool sent{CFrame(Vector3{0.5f, 0.25f, -1.5f})};
+	sent.Enabled = false;
+	sent.ManualActivationOnly = true;
+
+	// Two rows in one column, so a wrong length in the first breaks the second.
+	const Tool pair[] = {sent, Tool{CFrame(Vector3{3.0f, 0.0f, 0.0f})}};
+	ByteWriter writer;
+	info.Write(writer, pair, 2);
+	Tool back[2];
+	ByteReader reader(writer.Bytes());
+	info.Read(reader, back, 2);
+	CHECK(reader.AtEnd());
+	CHECK(back[0].Grip.Position.Z == -1.5f);
+	CHECK_FALSE(back[0].Enabled);
+	CHECK(back[0].ManualActivationOnly);
+	CHECK(back[1].Grip.Position.X == 3.0f);
+	CHECK(back[1].Enabled);
+
+	const CFrame grips[] = {CFrame(Vector3{0.5f, 0.0f, 2.0f}), CFrame(Vector3{-4.0f, 0.0f, 0.0f})};
+	ByteWriter bare;
+	bare.WriteRaw(grips, sizeof(grips));
+	Tool old[2] = {sent, sent};
+	ByteReader bareReader(bare.Bytes());
+	info.Read(bareReader, old, 2);
+	CHECK(bareReader.AtEnd());
+	CHECK(old[0].Grip.Position.Z == 2.0f);
+	CHECK(old[1].Grip.Position.X == -4.0f);
+	CHECK(old[0].Enabled);
+	CHECK_FALSE(old[0].ManualActivationOnly);
 }
 
 TEST_CASE("dying keeps the tool and the respawn refills from StarterGear", "[scene][tools]") {

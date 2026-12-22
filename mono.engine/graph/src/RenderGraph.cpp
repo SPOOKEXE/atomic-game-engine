@@ -43,59 +43,111 @@ namespace engine::graph {
 		return "?";
 	}
 
-	bool RunsPerView(NodeScope scope) {
-		return scope == NodeScope::View;
-	}
-
-	const char *Describe(ResourceFormat format) {
-		switch (format) {
-		case ResourceFormat::R8:
-			return "R8";
-		case ResourceFormat::RG8:
-			return "RG8";
-		case ResourceFormat::RGBA8:
-			return "RGBA8";
-		case ResourceFormat::RGBA8_SRGB:
-			return "RGBA8_SRGB";
-		case ResourceFormat::RGB10A2:
-			return "RGB10A2";
-		case ResourceFormat::RG11B10F:
-			return "RG11B10F";
-		case ResourceFormat::R16F:
-			return "R16F";
-		case ResourceFormat::RG16F:
-			return "RG16F";
-		case ResourceFormat::RGBA16F:
-			return "RGBA16F";
-		case ResourceFormat::R32F:
-			return "R32F";
-		case ResourceFormat::R32U:
-			return "R32U";
-		case ResourceFormat::RG32F:
-			return "RG32F";
-		case ResourceFormat::RGBA32F:
-			return "RGBA32F";
-		case ResourceFormat::D24S8:
-			return "D24S8";
-		case ResourceFormat::D32F:
-			return "D32F";
-		case ResourceFormat::BC1_SRGB:
-			return "BC1_SRGB";
-		case ResourceFormat::BC3:
-			return "BC3";
-		case ResourceFormat::BC5:
-			return "BC5";
-		case ResourceFormat::BC7_SRGB:
-			return "BC7_SRGB";
+	const char *Describe(NumericClass numeric) {
+		switch (numeric) {
+		case NumericClass::Float:
+			return "float";
+		case NumericClass::Unsigned:
+			return "unsigned integer";
+		case NumericClass::Signed:
+			return "signed integer";
+		case NumericClass::Depth:
+			return "depth";
 		}
 		return "?";
 	}
 
+	bool RunsPerView(NodeScope scope) {
+		return scope == NodeScope::View;
+	}
+
+	namespace {
+		struct FormatFacts {
+			ResourceFormat Format;
+			const char *Name;
+			uint32_t Bits;
+			uint32_t Channels;
+			NumericClass Class;
+		};
+
+		// One row per format, in enum order, so the enum value is the index.
+		constexpr auto FORMATS = [] {
+			using Format = ResourceFormat;
+			using Class = NumericClass;
+			return std::to_array<FormatFacts>({
+				{Format::R8, "R8", 8, 1, Class::Float},
+				{Format::RG8, "RG8", 16, 2, Class::Float},
+				{Format::RGBA8, "RGBA8", 32, 4, Class::Float},
+				{Format::RGBA8_SRGB, "RGBA8_SRGB", 32, 4, Class::Float},
+				{Format::RGB10A2, "RGB10A2", 32, 4, Class::Float},
+				{Format::RG11B10F, "RG11B10F", 32, 3, Class::Float},
+				{Format::R16F, "R16F", 16, 1, Class::Float},
+				{Format::RG16F, "RG16F", 32, 2, Class::Float},
+				{Format::RGBA16F, "RGBA16F", 64, 4, Class::Float},
+				{Format::R32F, "R32F", 32, 1, Class::Float},
+				{Format::R32U, "R32U", 32, 1, Class::Unsigned},
+				{Format::RG32F, "RG32F", 64, 2, Class::Float},
+				{Format::RGBA32F, "RGBA32F", 128, 4, Class::Float},
+				{Format::D24S8, "D24S8", 32, 1, Class::Depth},
+				{Format::D32F, "D32F", 32, 1, Class::Depth},
+				// Amortised over a 4x4 block: eight bytes for BC1, sixteen for the rest.
+				{Format::BC1_SRGB, "BC1_SRGB", 4, 3, Class::Float},
+				{Format::BC3, "BC3", 8, 4, Class::Float},
+				{Format::BC5, "BC5", 8, 2, Class::Float},
+				{Format::BC7_SRGB, "BC7_SRGB", 8, 4, Class::Float},
+				{Format::R16, "R16", 16, 1, Class::Float},
+				{Format::RG16, "RG16", 32, 2, Class::Float},
+				{Format::RGBA16, "RGBA16", 64, 4, Class::Float},
+				{Format::R8_SNORM, "R8_SNORM", 8, 1, Class::Float},
+				{Format::RG8_SNORM, "RG8_SNORM", 16, 2, Class::Float},
+				{Format::RGBA8_SNORM, "RGBA8_SNORM", 32, 4, Class::Float},
+				{Format::R16_SNORM, "R16_SNORM", 16, 1, Class::Float},
+				{Format::RG16_SNORM, "RG16_SNORM", 32, 2, Class::Float},
+				{Format::RGBA16_SNORM, "RGBA16_SNORM", 64, 4, Class::Float},
+				{Format::R8U, "R8U", 8, 1, Class::Unsigned},
+				{Format::RG8U, "RG8U", 16, 2, Class::Unsigned},
+				{Format::RGBA8U, "RGBA8U", 32, 4, Class::Unsigned},
+				{Format::R16U, "R16U", 16, 1, Class::Unsigned},
+				{Format::RG16U, "RG16U", 32, 2, Class::Unsigned},
+				{Format::RGBA16U, "RGBA16U", 64, 4, Class::Unsigned},
+				{Format::RG32U, "RG32U", 64, 2, Class::Unsigned},
+				{Format::RGBA32U, "RGBA32U", 128, 4, Class::Unsigned},
+				{Format::R8I, "R8I", 8, 1, Class::Signed},
+				{Format::RG8I, "RG8I", 16, 2, Class::Signed},
+				{Format::RGBA8I, "RGBA8I", 32, 4, Class::Signed},
+				{Format::R16I, "R16I", 16, 1, Class::Signed},
+				{Format::RG16I, "RG16I", 32, 2, Class::Signed},
+				{Format::RGBA16I, "RGBA16I", 64, 4, Class::Signed},
+				{Format::R32I, "R32I", 32, 1, Class::Signed},
+				{Format::RG32I, "RG32I", 64, 2, Class::Signed},
+				{Format::RGBA32I, "RGBA32I", 128, 4, Class::Signed},
+				{Format::D16, "D16", 16, 1, Class::Depth},
+			});
+		}();
+
+		consteval bool FormatsInOrder() {
+			if (std::size(FORMATS) != static_cast<size_t>(LAST_RESOURCE_FORMAT) + 1) return false;
+			for (size_t index = 0; index < std::size(FORMATS); ++index)
+				if (static_cast<size_t>(FORMATS[index].Format) != index) return false;
+			return true;
+		}
+		static_assert(FormatsInOrder(), "every ResourceFormat has a row, in enum order");
+
+		const FormatFacts *Facts(ResourceFormat format) {
+			const auto index = static_cast<size_t>(format);
+			return index < std::size(FORMATS) ? &FORMATS[index] : nullptr;
+		}
+	}
+
+	const char *Describe(ResourceFormat format) {
+		const FormatFacts *facts = Facts(format);
+		return facts == nullptr ? "?" : facts->Name;
+	}
+
 	bool ParseResourceFormat(std::string_view text, ResourceFormat &out) {
-		for (uint8_t value = 0; value <= static_cast<uint8_t>(ResourceFormat::BC7_SRGB); value++) {
-			const ResourceFormat candidate = static_cast<ResourceFormat>(value);
-			if (text == Describe(candidate)) {
-				out = candidate;
+		for (const FormatFacts &facts : FORMATS) {
+			if (text == facts.Name) {
+				out = facts.Format;
 				return true;
 			}
 		}
@@ -103,72 +155,36 @@ namespace engine::graph {
 	}
 
 	uint32_t BitsPerPixel(ResourceFormat format) {
-		switch (format) {
-		case ResourceFormat::BC1_SRGB:
-			// Eight bytes a 4x4 block.
-			return 4;
-		case ResourceFormat::BC3:
-		case ResourceFormat::BC5:
-		case ResourceFormat::BC7_SRGB:
-			// Sixteen bytes a 4x4 block. **This is the number that makes a BC5
-			// normal map expensive** - twice what a BC1 pays for the same
-			// pixels.
-			return 8;
-		case ResourceFormat::R8:
-			return 8;
-		case ResourceFormat::RG8:
-		case ResourceFormat::R16F:
-			return 16;
-		case ResourceFormat::RGBA8:
-		case ResourceFormat::RGBA8_SRGB:
-		case ResourceFormat::RGB10A2:
-		case ResourceFormat::RG11B10F:
-		case ResourceFormat::RG16F:
-		case ResourceFormat::R32F:
-		case ResourceFormat::R32U:
-		case ResourceFormat::D24S8:
-		case ResourceFormat::D32F:
-			return 32;
-		case ResourceFormat::RGBA16F:
-		case ResourceFormat::RG32F:
-			return 64;
-		case ResourceFormat::RGBA32F:
-			return 128;
-		}
-		return 32;
+		const FormatFacts *facts = Facts(format);
+		return facts == nullptr ? 32 : facts->Bits;
 	}
 
 	uint32_t ChannelCount(ResourceFormat format) {
-		switch (format) {
-		case ResourceFormat::R8:
-		case ResourceFormat::R16F:
-		case ResourceFormat::R32F:
-		case ResourceFormat::R32U:
-		case ResourceFormat::D24S8:
-		case ResourceFormat::D32F:
-			return 1;
-		case ResourceFormat::RG8:
-		case ResourceFormat::RG16F:
-		case ResourceFormat::RG32F:
-		case ResourceFormat::BC5:
-			return 2;
-		case ResourceFormat::RG11B10F:
-		case ResourceFormat::BC1_SRGB:
-			return 3;
-		case ResourceFormat::RGBA8:
-		case ResourceFormat::RGBA8_SRGB:
-		case ResourceFormat::RGB10A2:
-		case ResourceFormat::RGBA16F:
-		case ResourceFormat::BC3:
-		case ResourceFormat::BC7_SRGB:
-		case ResourceFormat::RGBA32F:
-			return 4;
-		}
-		return 4;
+		const FormatFacts *facts = Facts(format);
+		return facts == nullptr ? 4 : facts->Channels;
 	}
 
 	bool HasAlpha(ResourceFormat format) {
 		return ChannelCount(format) == 4;
+	}
+
+	NumericClass NumericClassOf(ResourceFormat format) {
+		const FormatFacts *facts = Facts(format);
+		return facts == nullptr ? NumericClass::Float : facts->Class;
+	}
+
+	bool IsDepth(ResourceFormat format) {
+		return NumericClassOf(format) == NumericClass::Depth;
+	}
+
+	bool IsInteger(ResourceFormat format) {
+		return NumericClassOf(format) == NumericClass::Unsigned ||
+			   NumericClassOf(format) == NumericClass::Signed;
+	}
+
+	bool IsBlockCompressed(ResourceFormat format) {
+		return format == ResourceFormat::BC1_SRGB || format == ResourceFormat::BC3 ||
+			   format == ResourceFormat::BC5 || format == ResourceFormat::BC7_SRGB;
 	}
 
 	const char *Describe(ResourceAccess access) {
@@ -416,6 +432,14 @@ namespace engine::graph {
 			return false;
 		}
 		Nodes[node.Value - 1].Enabled = enabled;
+		return true;
+	}
+
+	bool RenderGraph::SetFormat(ResourceId resource, ResourceFormat format) {
+		if (!resource.IsValid() || resource.Value > Resources.size()) {
+			return false;
+		}
+		Resources[resource.Value - 1].Format = format;
 		return true;
 	}
 

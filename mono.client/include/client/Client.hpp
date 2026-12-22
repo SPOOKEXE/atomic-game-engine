@@ -6,6 +6,7 @@
 #include <engine/assets/Signature.hpp>
 #include <engine/assets/Texture.hpp>
 #include <engine/audio/Device.hpp>
+#include <engine/control/HookClient.hpp>
 #include <engine/control/HookRegistry.hpp>
 #include <engine/control/Server.hpp>
 #include <engine/control/Surface.hpp>
@@ -19,6 +20,7 @@
 #include <engine/game/Content.hpp>
 #include <engine/game/Play.hpp>
 #include <engine/game/PortalSession.hpp>
+#include <engine/game/TeleportFollow.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/gui/Compile.hpp>
 #include <engine/gui/Highlights.hpp>
@@ -38,8 +40,11 @@
 #include <engine/render/interface/SpatialCanvas.hpp>
 #include <engine/render/interface/SpatialInputQueue.hpp>
 #include <engine/render/interface/ViewportFrames.hpp>
+#include <engine/render/pipeline/PipelineReaders.hpp>
+#include <engine/render/portal/DoorwayPictures.hpp>
 #include <engine/render/portal/PortalImageHost.hpp>
 #include <engine/render/presentation/PresentationSchedule.hpp>
+#include <engine/render/presentation/RenderCameras.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/render/presentation/WorldView.hpp>
 #include <engine/render/resources/EditableImages.hpp>
@@ -61,17 +66,21 @@
 #include <client/Accessibility.hpp>
 #include <client/Actions.hpp>
 #include <client/ActiveScenes.hpp>
+#include <client/CellView.hpp>
+#include <client/ClientLocale.hpp>
 #include <client/Compositor.hpp>
 #include <client/ContentLink.hpp>
 #include <client/DataAudioObservation.hpp>
 #include <client/DataFactoryRehydrator.hpp>
 #include <client/DataFactoryRenderOnly.hpp>
 #include <client/DebugPanel.hpp>
+#include <client/EmulatedDevice.hpp>
 #include <client/Options.hpp>
 #include <client/ProceduralContent.hpp>
 #include <client/Scene.hpp>
 #include <client/SettingsMenu.hpp>
 #include <client/Sounds.hpp>
+#include <client/Videos.hpp>
 #include <client/WeatherSounds.hpp>
 #include <cstdint>
 #include <discord/Link.hpp>
@@ -151,6 +160,9 @@ namespace client {
 		// client moves to a different server with a hard cut. The portal
 		// handoff is the seamless path; this is the one with nothing carried.
 		//
+		// The server dialled becomes the home server: where a client goes when a
+		// server a teleport or portal led it to is lost for good.
+		//
 		// @param address `host:port` of the server.
 		// @return False when the address does not parse or the socket or the
 		//         replicated world could not be made. The client is then left
@@ -210,8 +222,14 @@ namespace client {
 		void ClearPlayPresentationRoutes();
 
 		void PumpEvents();
+
+		// Plays as another device from here on: the window takes its size and
+		// every world is told its input kinds. See `EmulatedDevice::Select`.
+		bool EmulateDevice(std::string_view id, bool landscape, std::string &failure);
 		void CaptureFrame(const engine::render::View &view, engine::world::WorldId inputWorld);
 		float PresentationAlpha(engine::world::WorldId world) const;
+		// Answers what has arrived on the control port, sleeping up to `patience` for it.
+		void PumpControl(std::chrono::nanoseconds patience);
 		void StampCameraTemporalSamples(std::span<engine::render::View> views);
 
 		// Removes a world's installed render pipeline and its bookkeeping row.
@@ -221,6 +239,14 @@ namespace client {
 		void SubmitTeleportRequests(double nowSeconds);
 		// Sends the replica's queued `ChatChannel:SendAsync` sends to the server.
 		void SubmitTextChat(double nowSeconds);
+
+		// Sends RemoteEvent requests scripts queued since the last frame.
+		void SubmitRemoteEvents(double nowSeconds);
+		// Shows the interface world in the player's locale, takes a change a script
+		// made, and tells the server when either moved it.
+		void SyncLocale(double nowSeconds);
+		// Sends the replica's queued uses of its player's held tool to the server.
+		void SubmitToolActivations(double nowSeconds);
 		// Exit code for a run whose heap kept climbing, and for one that was
 		// asked to check and could not.
 		//
@@ -337,8 +363,6 @@ namespace client {
 		void PumpContent();
 		void RefreshContentBindings();
 		void LoadPackagedExampleTextures(ContentSession &content);
-		void IndexPackagedAudio();
-		void LoadPackagedAudio(engine::ecs::Store &store);
 		void PumpContent(ContentSession &content, std::span<const engine::world::WorldId> worlds);
 		void RefreshImageGraphs(ContentSession &, std::span<const engine::world::WorldId>);
 
@@ -357,7 +381,25 @@ namespace client {
 		// Collects one world's demand when content references change.
 		//
 		// @param world The world to scan. A world with no valid id is skipped.
-		void ScanWantedContent(ContentSession &content, engine::world::WorldId world);
+		// @return Whether `content.Wanted` holds a new answer.
+		bool ScanWantedContent(ContentSession &content, engine::world::WorldId world);
+
+		// Puts back what streamed local worlds left in cell bundles. The world
+		// shown is the world simulated here, so its scenery stays in it.
+		bool OpenStreamedWorlds(std::span<const engine::world::WorldId> worlds);
+
+		// Moves the streaming cells of the session's worlds one tick along. Worlds
+		// that do not stream have none.
+		void StreamCells(ContentSession &content, std::span<const engine::world::WorldId> worlds);
+
+		// Adds what a streamed world's cells lease to `content.Wanted`, and lets go
+		// of what nothing in it has named for its grace period.
+		//
+		// @param scanned Whether `content.Wanted` is this world's new demand.
+		void HoldCellContent(ContentSession &content, engine::world::WorldId world, bool scanned);
+
+		// Lets one world's copy of an asset go. Naming it again fetches it again.
+		void ReleaseAsset(ContentSession &content, engine::core::Name name, engine::core::Name owner);
 
 		// Records which image slots name image graphs before the catalogue is
 		// ready. A script-authored graph needs no catalogue, so it should draw
@@ -382,6 +424,24 @@ namespace client {
 		// path exercised on a machine with no output rather than only on one
 		// with speakers.
 		void PumpSounds();
+
+		// Moves the videos of every drawn world on by some time.
+		//
+		// After the tick and before `PumpSounds`, so a script's `Play` is seen
+		// this frame and a factory run hears it in this tick's audio. Works
+		// without a device, and then the videos are silent.
+		//
+		// @param seconds Time since the last call. Not called while the world is
+		//        paused.
+		// @since v0.27
+		void AdvanceVideos(double seconds);
+
+		// Hands a world's new pictures to the renderer.
+		//
+		// @param owner The world's residency namespace.
+		// @return Whether any texture changed.
+		// @since v0.27
+		bool UploadVideos(engine::world::WorldId world, engine::core::Name owner);
 
 		// Tells Discord what is being played, and keeps that connection alive.
 		//
@@ -422,7 +482,10 @@ namespace client {
 		void ReceiveServerMessage(std::span<const std::byte> message);
 		bool ReceivePortalSession(const engine::game::PortalSessionMessage &message);
 		void PumpPortalSuccessor(double nowSeconds, bool presentationReady);
-		void PumpPortalApproach(double nowSeconds);
+		struct PortalCopy;
+		void PumpPortalCopies(double nowSeconds);
+		// Pumps one copy. False when it is over and must be dropped.
+		bool PumpPortalCopy(PortalCopy &copy, float distance, double nowSeconds);
 		bool PortalSuccessorDrawable();
 		void PumpPortalObservation(double nowSeconds);
 		void DropPortalObservation();
@@ -432,13 +495,31 @@ namespace client {
 		// local replica of it when there is one, else its remote endpoint.
 		engine::world::WorldId PortalEyeProducer(engine::core::Name destination, double nowSeconds);
 		struct PortalWorldView;
+		// Copies a presented world's content and camera-independent layers.
+		bool CollectPortalWorld(PortalWorldView &packet, engine::world::WorldId world);
+		// Draws what the doorways of `eyeWorld` lead to from the copies held here,
+		// and gives `view`, that world's eye, their pictures.
+		void DrawDoorways(
+			engine::render::View &view, engine::world::WorldId eyeWorld, uint32_t width, uint32_t height
+		);
+		// @param presented Whether this display frame already presented `world`.
 		bool PreparePortalWorldView(
 			PortalWorldView &packet,
 			engine::world::WorldId world,
 			engine::render::View &view,
 			uint32_t width,
-			uint32_t height
+			uint32_t height,
+			bool presented = false
 		);
+		// Draws the frame from the copy of the world the eye is in, when it has
+		// left `inputWorld` through a wormhole ahead of its body or behind it.
+		//
+		// @return Whether `view` was bound to that world.
+		bool PrepareAwayEye(
+			engine::render::View &view, engine::world::WorldId inputWorld, uint32_t width, uint32_t height
+		);
+		// Whether this display frame has already presented a world.
+		bool PresentedThisFrame(engine::world::WorldId world) const;
 		bool WaitingForPortalViews() const;
 		bool PreparePortalEye(
 			engine::render::View &view,
@@ -450,7 +531,10 @@ namespace client {
 			bool primaryPresented = false
 		);
 		void DropPortalReplica(engine::world::WorldId world);
-		void DropPortalApproach();
+		// Drops the copies `over` picks, with their worlds.
+		void DropPortalCopies(const std::function<bool(const PortalCopy &)> &over);
+		// The nearest copy still being looked at, or null.
+		const PortalCopy *NearestPortalCopy() const;
 
 		// Copies this frame's keyboard and pointer onto a world's `InputState`.
 		//
@@ -476,6 +560,15 @@ namespace client {
 		// @param nowSeconds The current time.
 		void SubmitMove(double nowSeconds);
 		std::optional<uint64_t> InputTickAt(uint64_t localTick) const;
+
+		// Steps what the local player owns (`physics::StepOwned`) with the move
+		// just sent, and sends the server where that left it, stamped `tick`.
+		void SubmitOwned(const engine::game::MoveInput &move, uint64_t tick, double nowSeconds);
+
+		// Every `game::LIMB_POSE_TICKS` input ticks, tells the server where this
+		// machine's animation has the local character's limbs, which is the pose
+		// a fall there starts from.
+		void SubmitLimbPose(uint64_t tick, double nowSeconds);
 
 		// Gathers what the F4 panel shows, and moves the rate window on.
 		//
@@ -540,9 +633,10 @@ namespace client {
 
 		engine::render::OverlayImage Overlay;
 
-		// F2 screenshot state. `ScreenshotRequested` asks the next submitted
-		// frame for an extra 1920x1080 view of the shown camera; the token is
-		// that view's pending capture. `ScreenshotToastUntil` is the `Clock`
+		// Screenshot state, for F2 and the `screenshot` control tool.
+		// `ScreenshotRequested` asks the next submitted frame for an extra
+		// 1920x1080 view of the shown camera; the token is that view's pending
+		// capture. `ScreenshotToastUntil` is the `Clock`
 		// time the "Screenshot Taken" toast hides, drawn on `Overlay` so it is
 		// never in the captured scene.
 		bool ScreenshotRequested = false;
@@ -573,6 +667,7 @@ namespace client {
 		engine::render::InterfacePass Interface;
 		bool BundledFontsAttempted = false;
 		engine::render::ViewportFrames ViewportImages;
+		engine::render::RenderCameras RenderCameras;
 
 		// Whether the interface pass has been given its image resolver. Set
 		// once; see the call site for why it is not done at start-up.
@@ -623,7 +718,6 @@ namespace client {
 		// nothing to compare it against and rebuild every time - every cost of
 		// the design and none of its benefit.
 		engine::gui::Compiled InterfaceList;
-		engine::gui::LocalizationCache InterfaceLocalization;
 		engine::world::WorldId InterfaceViewportWorld;
 		bool InterfaceHasViewport = false;
 
@@ -742,6 +836,7 @@ namespace client {
 		// The loopback MCP surface. It registers nothing and opens no socket when
 		// `Options::ControlPort` is negative.
 		engine::control::Server ControlServer;
+		engine::control::HookClient ControlHookClient;
 		engine::control::Surface ControlSurface{
 			"atomic-client",
 			"A shipped atomic game client. Its universe contains local scenes and may also contain a "
@@ -752,10 +847,15 @@ namespace client {
 		// A tap releases on the next input frame so scripts and GUI see its down edge.
 		std::vector<engine::control::InputAutomationEvent> PendingControlInput;
 		std::vector<engine::control::InputAutomationEvent> DeferredControlRelease;
+		// Where the last injected motion put the pointer. The next one takes its
+		// relative motion from here, as a device reports it.
+		std::optional<engine::core::Vector2> ControlPointer;
 		// Emulated fingers, delivered as SDL finger events; a tap's lift waits
 		// for the next input frame for the same reason a click's release does.
 		std::vector<engine::control::TouchAutomationEvent> PendingControlTouch;
 		std::vector<engine::control::TouchAutomationEvent> DeferredControlLift;
+		// The device `--device` or the `device_emulation` tool plays as.
+		EmulatedDevice Device;
 		std::optional<engine::control::HookLease> InputControlHook;
 		std::optional<engine::control::HookLease> VisibilityObservationHook;
 		std::optional<engine::control::HookLease> PhysicsObservationHook;
@@ -872,8 +972,11 @@ namespace client {
 
 		// Settings.FrameTimings output and the state its rows are measured from.
 		std::ofstream FrameTimingFile;
+		// `<FrameTimings>.passes.csv`: one row per pass of each timed frame.
+		std::ofstream FramePassTimingFile;
 		std::optional<engine::render::PresentationSchedule::TimePoint> LastTimedFrame;
-		uint64_t LastGpuTimingSequence = 0;
+		// Holds the device time of each pass while Settings.FrameTimings is set.
+		std::optional<engine::render::RenderPassTimes> FramePassTimes;
 		void RecordFrameTiming(engine::render::PresentationSchedule::TimePoint stepStarted);
 
 		// The socket and the connection to a server. Both null unless
@@ -985,7 +1088,7 @@ namespace client {
 			bool Refused = false;
 			std::string Failure;
 		};
-		struct PortalApproachReplica {
+		struct PortalCopy {
 			engine::game::PortalSessionMessage Route;
 			engine::net::Endpoint Endpoint;
 			engine::world::WorldId World;
@@ -996,8 +1099,15 @@ namespace client {
 			float LastDistance = 0;
 			bool HasDistance = false;
 			bool Active = false;
+			// Whether the server has heard from this connection, which it would
+			// otherwise hold the join for.
+			bool Greeted = false;
+			// How far around its wormholes the copy goes, or zero for all of it.
+			float Reach = 0.0f;
 		};
-		std::unique_ptr<PortalApproachReplica> PortalApproach;
+		// Worlds behind the wormholes near the player, held before anybody goes
+		// through: one a destination, for the doors to show and a crossing to adopt.
+		std::vector<std::unique_ptr<PortalCopy>> PortalCopies;
 		struct PortalObservation {
 			PortalWorldView View;
 			engine::world::WorldId World;
@@ -1012,6 +1122,17 @@ namespace client {
 		};
 		// One former body world, retained while the eye world still has a mouth into it.
 		std::unique_ptr<PortalObservation> PortalPrevious;
+		// Pictures of the worlds behind flat doorways, and the packets they are
+		// drawn from, by world index.
+		engine::render::DoorwayPictures DoorwayImages;
+		std::unordered_map<uint32_t, std::unique_ptr<PortalWorldView>> DoorwayPackets;
+		// The displayed world's rows while a body in them is part way through a doorway.
+		std::vector<engine::scene::DrawInstance> GuestRows;
+		// The packet of an eye away in a world no other packet draws, and that world.
+		std::unique_ptr<PortalWorldView> AwayEye;
+		engine::world::WorldId AwayEyeWorld;
+		// Copies this display frame has already presented.
+		std::vector<engine::world::WorldId> PortalPresented;
 		// Borrows the selected packet for this draw; cleared when its session retires.
 		PortalWorldView *PortalDrawing = nullptr;
 
@@ -1093,6 +1214,10 @@ namespace client {
 				std::optional<engine::imagegraph::Document> Runtime;
 				// Signature of the lowered mesh attribute sources last installed.
 				uint64_t Lowered = 0;
+				// Mesh references of the graph last lowered, and their LoweringSignature then;
+				// zero until a lowering is installed, so the next scan resolves and lowers again.
+				std::vector<std::string> Meshes;
+				uint64_t MeshSignature = 0;
 				// Last refusal logged for this graph.
 				std::string Reported;
 				// Whether this graph appeared in the latest scan.
@@ -1106,6 +1231,8 @@ namespace client {
 			std::unordered_map<uint32_t, uint64_t> GraphScannedAtRevision;
 			std::vector<engine::core::Name> Wanted;
 			std::vector<engine::core::Name> Owners;
+			// The streaming cells of each world that has them, by world index.
+			std::unordered_map<uint32_t, std::unique_ptr<CellView>> Cells;
 			std::vector<PackagedTexture> PackagedTextures;
 			std::unordered_set<uint32_t> PackagedOwners;
 			bool PackagedExamplesLoaded = false;
@@ -1123,6 +1250,7 @@ namespace client {
 		size_t ContentMaterials = 0;
 		size_t ContentAnimations = 0;
 		size_t ContentSounds = 0;
+		size_t ContentVideos = 0;
 
 		// The decoded audio this client has, by the name the manifest published
 		// it under. **Converted to the device's format once, here** - the graph
@@ -1130,7 +1258,7 @@ namespace client {
 		// per voice would do it once per part playing a footstep.
 		SoundCatalogue Audible;
 		// Pending files are consumed once, when a world first names the sound.
-		std::unordered_map<uint32_t, std::filesystem::path> PackagedAudio;
+		PackagedSounds PackagedAudio;
 
 		// The voices standing in for each world's `Sound` rows, one stage per
 		// world. Node ids are minted per mixer and an entity is only unique
@@ -1139,6 +1267,12 @@ namespace client {
 		std::unordered_map<uint32_t, SoundStage> Stages;
 		// Thunder bindings remain listener-local and independent of authored sounds.
 		std::unordered_map<uint32_t, WeatherSoundStage> WeatherStages;
+
+		VideoLibrary Videos;
+
+		// One per world, for the reason `Stages` gives. After the library, whose
+		// worker they hold.
+		std::unordered_map<uint32_t, VideoStage> VideoStages;
 
 		// The busiest frame's counters, for the run's closing line. See where
 		// they are folded for why the *last* frame's would be zero.
@@ -1208,33 +1342,59 @@ namespace client {
 		// not every frame at six hundred a second.
 		bool ReportedJoin = false;
 
+		// The operating system's locale, the interface world's, and the one this
+		// server was last told, which is empty until it has been.
+		std::string SystemLocale;
+		LocaleFollower Locales;
+		std::string SentLocale;
+
 		// The automatic redial after a lost session. `ReconnectAt` is zero when
 		// none is pending; `ReconnectsLeft` refills on every successful join.
 		double ReconnectAt = 0.0;
 		int ReconnectsLeft = 0;
 
+		// The server the person asked for, as opposed to one a teleport or a
+		// portal led to. Set by the first dial after a deliberate `Connect`,
+		// `Disconnect` or start, and kept through every move after it.
+		struct HomeServer {
+			engine::net::Endpoint Server;
+			// The key the person pinned it with, or empty.
+			std::string ServerKey;
+		};
+		std::optional<HomeServer> Home;
+
+		// `Connect` and `Disconnect` without touching `Home`: what a teleport, a
+		// redial and a lost session use.
+		bool Dial(const std::string &address);
+		void ReleaseSession();
+
+		// Plans a fresh join of the home server, with a full set of retries, when
+		// the server given up on is a different one. At home there is nowhere
+		// left to go, so this happens once. `ReconnectAttempts` of zero asked
+		// for no automatic dialling, this included.
+		void GoHome(double nowSeconds);
+
+		// After a session was lost or could not be dialled: the same server again
+		// while attempts are left, then home.
+		void PlanRedial(double nowSeconds);
+
 		// A handoff the server sent during a poll, acted on after it: the
 		// connection that delivered it cannot be torn down inside its own poll.
 		std::optional<engine::game::TeleportHandoff> PendingHandoff;
-		// The token to claim with once the destination admits this client.
-		std::string TeleportToken;
+		// Which server to dial for a teleport, and the way back from one.
+		engine::game::TeleportFollow Teleport;
+		// Set from a teleport's dial until a server gives this client a player.
+		// A server that refuses one then is left, not watched.
+		bool PlayerOwed = false;
+		// Set by that refusal, and acted on after the poll that delivered it.
+		bool AdmissionRefused = false;
+		// The loading gui and settings between two servers' worlds.
+		engine::game::TeleportLuggage Luggage;
 
-		// Leaves this server for the one a handoff names, with a hard cut.
-		void FollowTeleportHandoff(const engine::game::TeleportHandoff &handoff);
-
-		// Where to go back to while a teleport's claim is unanswered. Cleared
-		// when the destination hands over the player.
-		struct TeleportReturn {
-			std::string Address;
-			std::string ServerKey;
-			double Deadline = 0.0;
-		};
-		std::optional<TeleportReturn> TeleportBack;
-		// Set when the destination refused the claim during a poll.
-		bool TeleportReturnPending = false;
-
-		// Rejoins the server a failed teleport left, as a fresh join.
-		void ReturnFromFailedTeleport(const char *why);
+		// Starts following a handoff and dials what the follow asks for.
+		//
+		// @return Whether it dialled, which replaced the connection.
+		bool PumpTeleportFollow(double nowSeconds);
 
 		// Whether the key exchange's outcome has been reported.
 		//
@@ -1248,6 +1408,7 @@ namespace client {
 		// One input timeline survives replica replacement. The epochs map the
 		// current replica's clock without changing that world's simulation time.
 		uint64_t SubmittedMoveTick = 0;
+		uint64_t SubmittedPoseTick = 0;
 		std::array<float, 3> CapturedSubmittedMoveDirection{};
 		uint64_t InputLocalEpoch = 0;
 		uint64_t InputSequenceEpoch = 0;

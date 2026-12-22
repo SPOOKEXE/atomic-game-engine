@@ -10,7 +10,8 @@
 -- StrafeLeft and StrafeRight (looped, one stride per cycle, "Footstep"
 -- markers at a quarter and three quarters), Jump (arms up, held), Fall (arms
 -- up and out, looped), Land (an impact dip, "Footstep" at the start), Climb
--- (alternating reach, looped, "Footstep" at a quarter and three quarters).
+-- (alternating reach, looped, "Footstep" at a quarter and three quarters), Sit
+-- (thighs level, hands forward, held).
 -- The locomotion clips share one phase layout, so a sync group keeps their
 -- feet together. Two action examples: Reload (upper body, both hands down to
 -- the hip and back, "Grab" and "Release" markers) and Stun (full body, a
@@ -231,6 +232,20 @@ local DEFINITIONS: { ClipDefinition } = {
 				[RIGHT_SHOULDER] = { 2.4 + 0.6 * reach, 0, 0 },
 				[LEFT_HIP] = { 0.5 * math.max(reach, 0), 0, 0 },
 				[RIGHT_HIP] = { 0.5 * math.max(-reach, 0), 0, 0 },
+			}
+		end,
+	},
+	{
+		Name = "Sit",
+		Duration = 1,
+		Keys = 2,
+		Markers = {},
+		Pose = function()
+			return {
+				[LEFT_SHOULDER] = { 1.1, 0, 0.1 },
+				[RIGHT_SHOULDER] = { 1.1, 0, -0.1 },
+				[LEFT_HIP] = { 0.5 * math.pi, 0, 0 },
+				[RIGHT_HIP] = { 0.5 * math.pi, 0, 0 },
 			}
 		end,
 	},

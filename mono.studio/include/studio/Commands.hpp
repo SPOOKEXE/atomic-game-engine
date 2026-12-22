@@ -5,11 +5,9 @@
 
 // Undo and redo, as a log of what the author asked for.
 //
-// **The editor applied every action straight to the store until v0.7**, which
-// `mono.studio/AGENTS.md` recorded as deferred with the reason attached: a
-// half-undo covering property edits and not deletions would be worse than none,
-// because the one thing an undo stack has to be is trustworthy. This is the
-// whole of it rather than the easy half.
+// Every edit goes through it, deletions included: an undo that covered only
+// some of them would be worse than none, because the one thing an undo stack
+// has to be is trustworthy.
 //
 // ## Nothing here is world state
 //
@@ -68,6 +66,9 @@
 #include <engine/ecs/Entity.hpp>
 #include <engine/game/Values.hpp>
 #include <engine/gui/Document.hpp>
+#include <engine/scene/materials/SurfaceTable.hpp>
+#include <engine/spatial/CollisionGroups.hpp>
+#include <engine/spatial/LayerMask.hpp>
 #include <engine/world/Universe.hpp>
 
 #include <cstddef>
@@ -81,6 +82,10 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
+
+namespace engine::game {
+	struct InstanceDocumentIdentity;
+}
 
 namespace studio {
 
@@ -147,6 +152,24 @@ namespace studio {
 		// `Before`/`After` hold its values, `Opaque` for absent. Local to this
 		// editor and not part of the peer protocol.
 		Attribute,
+
+		// The world's collision groups, surfaces or contact rules changed. Local
+		// to this editor and not part of the peer protocol.
+		WorldPhysics,
+	};
+
+	// A world's collision groups, surfaces and contact rules, as one value.
+	//
+	// @since v0.27
+	struct WorldPhysicsTables {
+		engine::spatial::CollisionGroups Groups;
+		// arch-waiver ecs-copy: an undo record holds the table as it was.
+		engine::scene::SurfaceTable Surfaces;
+
+		// Reads both from an entered world.
+		static WorldPhysicsTables Of(const engine::ecs::Store &store);
+
+		bool operator==(const WorldPhysicsTables &) const = default;
 	};
 
 	// What to do with a recording that has finished.
@@ -230,7 +253,8 @@ namespace studio {
 		// Tracked identities belonging to the serialized subtree.
 		std::vector<DocumentBinding> DocumentBindings;
 
-		// A reference from a single-node document to a surviving instance.
+		// A reference from the document to an instance outside it. A single-node
+		// rebuild needs every one; a subtree lands without one whose target is gone.
 		struct DocumentReference {
 			// The reference property on the rebuilt node.
 			engine::core::Name Property;
@@ -240,10 +264,15 @@ namespace studio {
 			std::vector<std::string> TargetPath;
 			// Whether the captured target path was unique before mutation.
 			bool TargetPathUnique = false;
+			// The document item holding the reference. Zero in a single-node document.
+			uint32_t Item = 0;
+			// The saved script component the property is a field of, if it is one.
+			engine::core::Name Component{};
 		};
-		// References omitted from a single-node document.
+		// References the document itself cannot carry.
 		std::vector<DocumentReference> DocumentReferences;
-		// A surviving instance which referred to the destroyed node.
+		// A surviving instance which referred to the destroyed node, or, for a
+		// subtree, a part wearing a `Material` inside it.
 		struct IncomingReference {
 			// Stable editor identity of the owner.
 			EditId Owner;
@@ -251,8 +280,10 @@ namespace studio {
 			engine::core::Name Property;
 			// Owner path before destruction, for peer publication.
 			std::vector<std::string> OwnerPath;
+			// The document item referred to. Zero in a single-node document.
+			uint32_t Item = 0;
 		};
-		// Incoming references to restore when rebuilding a single node.
+		// Incoming references to restore when rebuilding the document.
 		std::vector<IncomingReference> IncomingReferences;
 		// Children attached after the original deletion and detached by a later redo.
 		std::vector<EditId> AdditionalChildren;
@@ -319,6 +350,22 @@ namespace studio {
 		engine::core::Name ProfileName;
 		std::string ProfileBefore;
 		std::string ProfileAfter;
+
+		// `WorldPhysics`: both tables on each side, and the colliders a removed
+		// group gave up. Held by pointer so other kinds do not carry the size.
+		struct PhysicsEdit {
+			// A collider the edit moved out of its group, and its bits before.
+			struct Member {
+				EditId Instance;
+				engine::spatial::LayerMask Layer;
+				engine::spatial::LayerMask Mask;
+			};
+			WorldPhysicsTables Before;
+			WorldPhysicsTables After;
+			std::vector<Member> Moved;
+		};
+		// Set for `WorldPhysics` only.
+		std::shared_ptr<const PhysicsEdit> Physics;
 
 		// The world name before the rename.
 		engine::core::Name WorldNameBefore;
@@ -610,6 +657,24 @@ namespace studio {
 			std::vector<std::byte> before,
 			std::vector<std::byte> after,
 			std::string description
+		);
+
+		// Runs an edit of the world's collision groups, surfaces or contact rules
+		// and records it when it changed them.
+		//
+		// Undo puts both tables back and returns the colliders of a removed group
+		// to it, with the bits they had.
+		//
+		// @param store       The world's store, already entered.
+		// @param world       Which scene.
+		// @param description What to call it in the Edit menu.
+		// @param edit        Changes the tables through `scene`.
+		// @return Whether anything changed.
+		bool EditWorldPhysics(
+			engine::ecs::Store &store,
+			engine::world::WorldId world,
+			std::string description,
+			const std::function<void(engine::ecs::Store &)> &edit
 		);
 
 		// Records one canonical procedural authority replacement. Empty before
@@ -1052,6 +1117,13 @@ namespace studio {
 		bool Apply(Command &command, bool forward);
 		bool ApplyWorldRename(const Command &command, bool forward);
 		void CaptureInstanceDocument(Command &command, engine::ecs::Store &store, engine::ecs::Entity root);
+		// Notes the parts outside a subtree that wear a `Material` inside it, so a
+		// rebuild can point them back at the new one.
+		void CaptureMaterialUsers(
+			Command &command,
+			engine::ecs::Store &store,
+			std::span<const engine::game::InstanceDocumentIdentity> identities
+		);
 		void FinalizeWorldRename(engine::world::WorldId world, engine::core::Name previous);
 
 		// Points an id at a different entity, after a rebuild gave it one.

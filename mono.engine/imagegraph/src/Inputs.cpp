@@ -41,7 +41,17 @@ namespace engine::imagegraph {
 		Document &out,
 		Diagnostic &diagnostic
 	) {
-		ENGINE_PROFILE("imagegraph input resolution");
+		Plan plan;
+		return ResolveInputs(document, overrides, out, plan, diagnostic);
+	}
+	bool ResolveInputs(
+		const Document &document,
+		std::span<const InputOverride> overrides,
+		Document &out,
+		Plan &plan,
+		Diagnostic &diagnostic
+	) {
+		ENGINE_PROFILE_CAT("imagegraph input resolution", core::ProfileCategory::Images);
 		if (document.Nodes.size() > Limits::MaximumNodes ||
 			document.Outputs.size() > Limits::MaximumOutputs ||
 			document.Parameters.size() > Limits::MaximumParameters ||
@@ -131,6 +141,7 @@ namespace engine::imagegraph {
 			Plan checked;
 			if (!detail::CompileResolved(resolved, checked, diagnostic)) return false;
 			out = std::move(resolved);
+			plan = std::move(checked);
 			diagnostic = {};
 			return true;
 		} catch (const std::exception &error) {
@@ -138,6 +149,7 @@ namespace engine::imagegraph {
 		}
 	}
 	bool Compile(const Document &document, Plan &out, Diagnostic &diagnostic) {
+		ENGINE_PROFILE_CAT("imagegraph compile", core::ProfileCategory::Images);
 		if (document.Parameters.empty() && document.Bindings.empty())
 			return detail::CompileResolved(document, out, diagnostic);
 		Document resolved;

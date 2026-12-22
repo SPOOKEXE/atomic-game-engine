@@ -43,7 +43,7 @@ TEST_CASE("sections split a set and refuse lines outside one", "[graphcore][docu
 	std::string_view text = "doc 1\r\npipeline \"b\"\nx\n\npipeline \"a\"\ny\nz\n";
 	REQUIRE(TakeHeader(text, headers) == 1);
 	std::vector<std::string> seen;
-	std::string offender;
+	std::string_view offender;
 	REQUIRE(ReadSections(
 		text,
 		[&](std::string_view name) { seen.push_back("open " + std::string(name)); },
@@ -72,4 +72,14 @@ TEST_CASE("sections split a set and refuse lines outside one", "[graphcore][docu
 	CHECK(*set.Find(Name("zeta")) == 3);
 	CHECK(set.Remove(Name("alpha")));
 	CHECK(set.Find(Name("alpha")) == nullptr);
+
+	// A copy has the same contents and so the same revision, until either changes.
+	DocumentSet<int> copy = set;
+	CHECK(copy.Revision() == set.Revision());
+	CHECK(copy.Set(Name("zeta"), 5));
+	CHECK(copy.Revision() != set.Revision());
+	const uint64_t before = set.Revision();
+	CHECK(set.Set(Name("zeta"), 6));
+	CHECK(set.Revision() != before);
+	CHECK(set.Revision() != copy.Revision());
 }

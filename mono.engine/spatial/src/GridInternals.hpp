@@ -19,8 +19,7 @@
 // stored in one cell and looked for in another, and it produces a broad phase
 // that misses about one contact in a thousand.
 
-#include "RayBox.hpp"
-
+#include <engine/core/math/Raycast.hpp>
 #include <engine/spatial/HashGrid.hpp>
 
 #include <algorithm>
@@ -34,6 +33,8 @@
 #include <vector>
 
 namespace engine::spatial {
+
+	namespace raycast = core::math::raycast;
 
 	// How far a cell coordinate may travel from the origin.
 	//
@@ -190,17 +191,13 @@ namespace engine::spatial {
 		}
 
 		static size_t ParallelScratchCapacity(const HashGrid &grid) {
-			return grid.ParallelBucketScratch.capacity() * sizeof(uint32_t) +
-				   grid.ParallelEntryScratch.capacity() * sizeof(HashGrid::Entry) +
-				   grid.ParallelKeys.capacity() * sizeof(uint32_t) +
-				   grid.ParallelKeyScratch.capacity() * sizeof(uint32_t);
+			return grid.ParallelHistogram.capacity() * sizeof(uint32_t) +
+				   grid.ParallelEntryScratch.capacity() * sizeof(HashGrid::Entry);
 		}
 
 		static size_t ParallelScratchBytes(const HashGrid &grid) {
-			return grid.ParallelBucketScratch.size() * sizeof(uint32_t) +
-				   grid.ParallelEntryScratch.size() * sizeof(HashGrid::Entry) +
-				   grid.ParallelKeys.size() * sizeof(uint32_t) +
-				   grid.ParallelKeyScratch.size() * sizeof(uint32_t);
+			return grid.ParallelHistogram.size() * sizeof(uint32_t) +
+				   grid.ParallelEntryScratch.size() * sizeof(HashGrid::Entry);
 		}
 
 		// Which bucket a cell lands in, for a test that needs to force a collision.
@@ -495,7 +492,7 @@ namespace engine::spatial {
 		// exact ray-box test answers that question better, so repeating a
 		// coarser version of it first is work with no result.
 		//
-		// @param reciprocal  `RayReciprocal` for the same ray, which the caller
+		// @param reciprocal  `raycast::Reciprocal` for the same ray, which the caller
 		//                    already holds for its exact test.
 		// @param visit       Called with each candidate. Returning false stops
 		//                    the walk.
@@ -511,7 +508,7 @@ namespace engine::spatial {
 		static bool ForEachCandidateAlongRay(
 			const HashGrid &grid,
 			const core::Ray &ray,
-			const RayReciprocal &reciprocal,
+			const raycast::Reciprocal &reciprocal,
 			float maxDistance,
 			LayerMask mask,
 			Visit &&visit,
@@ -742,7 +739,7 @@ namespace engine::spatial {
 		// 262 ns, so a swept envelope containing fewer cells keeps the volume
 		// walk. This choice is geometry only and does not change the answer.
 		//
-		// @param reciprocal `RayReciprocal` for the centre line.
+		// @param reciprocal `raycast::Reciprocal` for the centre line.
 		// @param halfExtent  Half the swept box size on each axis.
 		// @param sweptBounds The exact axis-aligned envelope, used by the scan fallback.
 		// @param visit       Called with each candidate. Returning false stops the walk.
@@ -751,7 +748,7 @@ namespace engine::spatial {
 		static bool ForEachCandidateAlongSweptBox(
 			const HashGrid &grid,
 			const core::Ray &ray,
-			const RayReciprocal &reciprocal,
+			const raycast::Reciprocal &reciprocal,
 			float maxDistance,
 			const core::Vector3 &halfExtent,
 			const core::AABB &sweptBounds,
@@ -1008,7 +1005,7 @@ namespace engine::spatial {
 			float spacing,
 			float inverseSpacing,
 			const core::Ray &ray,
-			const RayReciprocal &reciprocal,
+			const raycast::Reciprocal &reciprocal,
 			float maxDistance,
 			VisitCell &&visitCell,
 			KeepWalking &&keepWalking

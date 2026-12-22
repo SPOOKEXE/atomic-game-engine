@@ -2,6 +2,7 @@
 
 #include "ShapeSupport.hpp"
 
+#include <engine/core/math/Segments.hpp>
 #include <engine/core/types/Vector3.hpp>
 #include <engine/physics/Contacts.hpp>
 
@@ -133,78 +134,75 @@ namespace engine::physics {
 			}
 			return polygon;
 		}
+	}
 
-		// One candidate contact, before the four best are chosen.
-		struct Candidate {
-			core::Vector3 Position;
-			float Penetration = 0.0f;
-			size_t Source = 0;
-		};
-
-		// Keeps the four candidates that best hold the pair apart.
-		//
-		// The deepest one, the one furthest from it, and the two that push the
-		// enclosed area widest to either side. Four points chosen this way hold
-		// a face against translation and both rotations; four chosen by taking
-		// the first four leave a manifold whose area collapses as soon as the
-		// clip order changes.
-		size_t ReduceToBudget(Candidate *candidates, size_t count, const core::Vector3 &normal) {
-			if (count <= ContactManifold::MAXIMUM_POINTS) {
-				return count;
-			}
-
-			size_t deepest = 0;
-			for (size_t index = 1; index < count; index++) {
-				if (candidates[index].Penetration > candidates[deepest].Penetration) {
-					deepest = index;
-				}
-			}
-
-			const core::Vector3 origin = candidates[deepest].Position;
-			size_t furthest = deepest;
-			float furthestDistance = -1.0f;
-			for (size_t index = 0; index < count; index++) {
-				const float distance = (candidates[index].Position - origin).MagnitudeSquared();
-				if (distance > furthestDistance) {
-					furthestDistance = distance;
-					furthest = index;
-				}
-			}
-
-			const core::Vector3 spread = (candidates[furthest].Position - origin).Cross(normal);
-			size_t left = deepest;
-			size_t right = deepest;
-			float leftExtreme = 0.0f;
-			float rightExtreme = 0.0f;
-			for (size_t index = 0; index < count; index++) {
-				const float side = spread.Dot(candidates[index].Position - origin);
-				if (side < leftExtreme) {
-					leftExtreme = side;
-					left = index;
-				} else if (side > rightExtreme) {
-					rightExtreme = side;
-					right = index;
-				}
-			}
-
-			const size_t keep[ContactManifold::MAXIMUM_POINTS] = {deepest, furthest, left, right};
-			Candidate chosen[ContactManifold::MAXIMUM_POINTS];
-			size_t kept = 0;
-			for (const size_t index : keep) {
-				bool already = false;
-				for (size_t at = 0; at < kept; at++) {
-					already = already || chosen[at].Source == candidates[index].Source;
-				}
-				if (!already) {
-					chosen[kept++] = candidates[index];
-				}
-			}
-
-			for (size_t index = 0; index < kept; index++) {
-				candidates[index] = chosen[index];
-			}
-			return kept;
+	// Keeps the four candidates that best hold the pair apart.
+	//
+	// The deepest one, the one furthest from it, and the two that push the
+	// enclosed area widest to either side. Four points chosen this way hold
+	// a face against translation and both rotations; four chosen by taking
+	// the first four leave a manifold whose area collapses as soon as the
+	// clip order changes.
+	size_t ReduceToBudget(ManifoldCandidate *candidates, size_t count, const core::Vector3 &normal) {
+		if (count <= ContactManifold::MAXIMUM_POINTS) {
+			return count;
 		}
+
+		size_t deepest = 0;
+		for (size_t index = 1; index < count; index++) {
+			if (candidates[index].Penetration > candidates[deepest].Penetration) {
+				deepest = index;
+			}
+		}
+
+		const core::Vector3 origin = candidates[deepest].Position;
+		size_t furthest = deepest;
+		float furthestDistance = -1.0f;
+		for (size_t index = 0; index < count; index++) {
+			const float distance = (candidates[index].Position - origin).MagnitudeSquared();
+			if (distance > furthestDistance) {
+				furthestDistance = distance;
+				furthest = index;
+			}
+		}
+
+		const core::Vector3 spread = (candidates[furthest].Position - origin).Cross(normal);
+		size_t left = deepest;
+		size_t right = deepest;
+		float leftExtreme = 0.0f;
+		float rightExtreme = 0.0f;
+		for (size_t index = 0; index < count; index++) {
+			const float side = spread.Dot(candidates[index].Position - origin);
+			if (side < leftExtreme) {
+				leftExtreme = side;
+				left = index;
+			} else if (side > rightExtreme) {
+				rightExtreme = side;
+				right = index;
+			}
+		}
+
+		const size_t keep[ContactManifold::MAXIMUM_POINTS] = {deepest, furthest, left, right};
+		ManifoldCandidate chosen[ContactManifold::MAXIMUM_POINTS];
+		size_t kept = 0;
+		for (const size_t index : keep) {
+			bool already = false;
+			for (size_t at = 0; at < kept; at++) {
+				already = already || chosen[at].Source == candidates[index].Source;
+			}
+			if (!already) {
+				chosen[kept++] = candidates[index];
+			}
+		}
+
+		for (size_t index = 0; index < kept; index++) {
+			candidates[index] = chosen[index];
+		}
+		return kept;
+	}
+
+	namespace {
+		using Candidate = ManifoldCandidate;
 
 		ContactSolution Assemble(
 			const core::Vector3 &normal,
@@ -225,46 +223,6 @@ namespace engine::physics {
 			return solution;
 		}
 
-		// Where two segments come closest, as parameters along each.
-		struct ClosestParameters {
-			float First = 0.0f;
-			float Second = 0.0f;
-		};
-
-		ClosestParameters ClosestOnSegments(
-			const core::Vector3 &firstFrom,
-			const core::Vector3 &firstTo,
-			const core::Vector3 &secondFrom,
-			const core::Vector3 &secondTo
-		) {
-			const core::Vector3 firstEdge = firstTo - firstFrom;
-			const core::Vector3 secondEdge = secondTo - secondFrom;
-			const core::Vector3 between = firstFrom - secondFrom;
-
-			const float firstLength = firstEdge.MagnitudeSquared();
-			const float secondLength = secondEdge.MagnitudeSquared();
-			const float crossTerm = firstEdge.Dot(secondEdge);
-			const float firstProjection = firstEdge.Dot(between);
-			const float secondProjection = secondEdge.Dot(between);
-
-			const float determinant = firstLength * secondLength - crossTerm * crossTerm;
-
-			// A zero determinant is the parallel case, which the caller has
-			// already taken another route for; clamping to the start of the
-			// first segment keeps this from dividing by nothing if it is ever
-			// reached from a near-degenerate one.
-			float alongFirst = 0.0f;
-			if (determinant > 1.0e-12f) {
-				alongFirst = (crossTerm * secondProjection - secondLength * firstProjection) / determinant;
-				alongFirst = alongFirst < 0.0f ? 0.0f : (alongFirst > 1.0f ? 1.0f : alongFirst);
-			}
-
-			float alongSecond =
-				(crossTerm * alongFirst + secondProjection) / (secondLength > 0.0f ? secondLength : 1.0f);
-			alongSecond = alongSecond < 0.0f ? 0.0f : (alongSecond > 1.0f ? 1.0f : alongSecond);
-			return ClosestParameters{alongFirst, alongSecond};
-		}
-
 		// Two edges against each other: the crossed case and the parallel one.
 		ContactSolution SegmentManifold(
 			const SupportFeature &first,
@@ -278,8 +236,9 @@ namespace engine::physics {
 
 			const bool parallel = std::abs(firstEdge.Unit().Dot(secondEdge.Unit())) > PARALLEL_LIMIT;
 			if (!parallel || secondLength <= 0.0f) {
-				const ClosestParameters closest =
-					ClosestOnSegments(first.Points[0], first.Points[1], second.Points[0], second.Points[1]);
+				const core::math::segments::Pair closest = core::math::segments::ClosestBetween(
+					{first.Points[0], first.Points[1]}, {second.Points[0], second.Points[1]}
+				);
 				const core::Vector3 position = second.Points[0] + secondEdge * closest.Second;
 				return SinglePoint(normal, position, depth, ContactFeature(first.Id, second.Id, 0));
 			}

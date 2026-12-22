@@ -3,6 +3,7 @@
 #include <engine/core/Name.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -30,15 +31,38 @@ namespace studio::render_pipeline {
 
 	std::vector<AuthoredNode> AuthoredNodes(const engine::graph::PipelineDocument &document);
 
+	// The passes of a profile an effect component can attach to, in the order they
+	// run.
+	struct EffectNodes {
+		std::vector<engine::core::Name> Compute;
+		std::vector<engine::core::Name> PostProcess;
+	};
+	EffectNodes FindEffectNodes(const engine::graph::PipelineSet &profiles, engine::core::Name profile);
+
+	// The effect passes of the profile asked for last. Finding them expands the
+	// whole frame, so it is done again only when the set or the profile changed.
+	class EffectNodeCache {
+	  public:
+		const EffectNodes &For(const engine::graph::PipelineSet &profiles, engine::core::Name profile);
+
+	  private:
+		EffectNodes Found;
+		engine::core::Name Profile;
+		std::optional<uint64_t> Revision;
+	};
+
 	// Edits a plugin may make to a document. Each one checks the edit against
 	// the node catalogue and replays the result, and on refusal fills `error`
-	// and leaves the document unchanged.
+	// and leaves the document unchanged. `library` is the set the document belongs
+	// to, where its composites are looked up. A name may be a node's, a composite's
+	// or, to place or switch it, a node's inside one.
 
-	// Adds a node of a registered kind, with one empty row per port, placed
-	// at `(x, y)`. Refuses a taken name, an unknown kind, and a second node of
-	// a kind that is not `Repeatable`.
+	// Adds a node of a registered kind, or a composite of the subgraph `kind`
+	// names, with one empty row per port, placed at `(x, y)`. Refuses a taken name,
+	// an unknown kind, and a second node of a kind that is not `Repeatable`.
 	bool AddNode(
 		engine::graph::PipelineDocument &document,
+		const engine::graph::PipelineSet &library,
 		engine::core::Name name,
 		engine::core::Name kind,
 		float x,
@@ -49,6 +73,7 @@ namespace studio::render_pipeline {
 	// Places an existing node on the canvas.
 	bool MoveNode(
 		engine::graph::PipelineDocument &document,
+		const engine::graph::PipelineSet &library,
 		engine::core::Name name,
 		float x,
 		float y,
@@ -57,16 +82,22 @@ namespace studio::render_pipeline {
 
 	// Turns an existing node on or off.
 	bool SetNodeEnabled(
-		engine::graph::PipelineDocument &document, engine::core::Name name, bool enabled, std::string &error
+		engine::graph::PipelineDocument &document,
+		const engine::graph::PipelineSet &library,
+		engine::core::Name name,
+		bool enabled,
+		std::string &error
 	);
 
 	// Wires an output port into an input port. The output's resource is reused
-	// when it has one; otherwise a resource named `<node>.<port>` is declared
-	// with the output's kind and format. Refuses ports of different kinds.
+	// when it has one; otherwise it gets one named `<node>.<port>`. The node that
+	// writes moves in front of the one that reads when it ran after it. Refuses
+	// ports of different kinds.
 	//
 	// @param resource Set to the resource the two ports now share.
 	bool ConnectPorts(
 		engine::graph::PipelineDocument &document,
+		const engine::graph::PipelineSet &library,
 		engine::core::Name from,
 		engine::core::Name output,
 		engine::core::Name to,
@@ -75,14 +106,26 @@ namespace studio::render_pipeline {
 		std::string &error
 	);
 
-	// Unbinds one port of a node, leaving its row empty.
+	// Unbinds one port of a node, leaving its row empty. A pass that draws over its
+	// image has an input and an output of one name: the input goes first.
 	bool DisconnectPort(
 		engine::graph::PipelineDocument &document,
+		const engine::graph::PipelineSet &library,
 		engine::core::Name node,
 		engine::core::Name port,
 		std::string &error
 	);
-	void AppendUncontrolledAuthoringMetadata(
-		const engine::graph::PipelineDocument &basis, engine::graph::PipelineDocument &document
+
+	// Gives a node's parameter a value as the document writes it, `float16` for a
+	// precision, or removes the line for an empty one, which is the default again.
+	// Refuses a parameter the kind does not have and a precision the output cannot
+	// be stored at.
+	bool SetNodeParameter(
+		engine::graph::PipelineDocument &document,
+		const engine::graph::PipelineSet &library,
+		engine::core::Name name,
+		engine::core::Name parameter,
+		const std::string &value,
+		std::string &error
 	);
 }

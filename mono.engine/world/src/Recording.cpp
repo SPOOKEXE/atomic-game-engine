@@ -1,11 +1,41 @@
 #include <engine/core/Log.hpp>
 #include <engine/world/Recording.hpp>
 
+#include <algorithm>
+#include <string>
+
 namespace engine::world {
 
 	namespace {
 		// Recognises a recording before anything else is read.
 		constexpr uint64_t RECORDING_MAGIC = 0x4443'4552'4F4E'4F4Dull;
+	}
+
+	std::optional<uint64_t> FingerprintOf(const Universe &universe) {
+		core::ByteWriter writer;
+		std::vector<core::Name> leftOut;
+		if (!universe.SaveForComparison(writer, leftOut)) {
+			return std::nullopt;
+		}
+		if (!leftOut.empty()) {
+			std::sort(leftOut.begin(), leftOut.end(), [](core::Name left, core::Name right) {
+				return left.Text() < right.Text();
+			});
+			std::string names;
+			for (const core::Name name : leftOut) {
+				if (!names.empty()) names += ", ";
+				names += name.Text();
+			}
+			ENGINE_INFO("the fingerprint leaves out what has no serialisation: {}", names);
+		}
+
+		// FNV-1a.
+		uint64_t hash = 14695981039346656037ull;
+		for (const std::byte value : writer.Bytes()) {
+			hash ^= std::to_integer<uint8_t>(value);
+			hash *= 1099511628211ull;
+		}
+		return hash;
 	}
 
 	// --- Recorder ----------------------------------------------------------
@@ -39,6 +69,15 @@ namespace engine::world {
 		Timeline.push_back(std::move(barrier));
 	}
 
+	void Recorder::End(const Universe &universe) {
+		if (Started) {
+			EndState = FingerprintOf(universe);
+			if (!EndState) {
+				ENGINE_WARN("recorder: the end state cannot be read, so a replay will not be checked.");
+			}
+		}
+	}
+
 	bool Recorder::Write(core::ByteWriter &writer) const {
 		if (!Started) {
 			return false;
@@ -60,6 +99,9 @@ namespace engine::world {
 			}
 		}
 
+		writer.WriteBool(EndState.has_value());
+		writer.WriteUInt64(EndState.value_or(0));
+
 		return true;
 	}
 
@@ -67,6 +109,7 @@ namespace engine::world {
 		Started = false;
 		Initial.clear();
 		Timeline.clear();
+		EndState.reset();
 	}
 
 	// --- Replayer ----------------------------------------------------------
@@ -74,6 +117,7 @@ namespace engine::world {
 	bool Replayer::Load(core::ByteReader &reader) {
 		Initial.clear();
 		Timeline.clear();
+		EndState.reset();
 		Position = 0;
 
 		if (reader.ReadUInt64() != RECORDING_MAGIC) {
@@ -83,7 +127,8 @@ namespace engine::world {
 
 		const uint32_t version = reader.ReadUInt32();
 		// Version 1 has no timer sample per barrier, so it replays with zero.
-		if (version != Recorder::VERSION && version != 1) {
+		// Version 2 has no end fingerprint, so its replay has nothing to check.
+		if (version == 0 || version > Recorder::VERSION) {
 			ENGINE_ERROR("replayer: recording version {}, this build reads {}.", version, Recorder::VERSION);
 			return false;
 		}
@@ -108,11 +153,18 @@ namespace engine::world {
 			Timeline.push_back(std::move(barrier));
 		}
 
+		if (version >= 3) {
+			const bool ended = reader.ReadBool();
+			const uint64_t fingerprint = reader.ReadUInt64();
+			if (ended) EndState = fingerprint;
+		}
+
 		if (reader.Failed()) {
 			// Left empty rather than partly loaded, for the same reason a store
 			// is: half a recording replays into a world nobody can reason about.
 			Initial.clear();
 			Timeline.clear();
+			EndState.reset();
 			return false;
 		}
 

@@ -30,15 +30,6 @@
       }
     },
     {
-      "name": "dev-quick",
-      "inherits": "dev",
-      "displayName": "dev-quick - dev tests with the fallback Tracy timer",
-      "cacheVariables": {
-        "TRACY_TIMER_FALLBACK": "ON",
-        "TRACY_DISALLOW_HW_TIMER": "ON"
-      }
-    },
-    {
       "name": "release",
       "inherits": "base",
       "displayName": "release \u2014 the one preset that optimises first-party code",
@@ -51,6 +42,7 @@
         "MONO_TRACY": "ON",
         "MONO_OPTIMISE": "ON",
         "MONO_HEAP_PROFILE": "OFF",
+        "MONO_TEST_HOOKS": "OFF",
         "MONO_LOG_LEVEL": "debug",
         "MONO_ASSERTS": "OFF",
         "MONO_DEBUG_INFO": "line-tables",
@@ -62,7 +54,8 @@
       "inherits": "release",
       "displayName": "release tests with release optimisation",
       "cacheVariables": {
-        "MONO_BUILD_TESTS": "ON"
+        "MONO_BUILD_TESTS": "ON",
+        "MONO_TEST_HOOKS": "ON"
       }
     },
     {
@@ -119,7 +112,34 @@
         "MONO_BUILD_TESTS": "OFF",
         "MONO_BUILD_CDN": "OFF",
         "MONO_THIN_VENDOR_ARCHIVES": "ON",
-        "MONO_HEAP_PROFILE": "ON"
+        "MONO_HEAP_PROFILE": "ON",
+        "MONO_TEST_HOOKS": "ON"
+      }
+    },
+    {
+      "name": "sims",
+      "inherits": "base",
+      "displayName": "sims: physics and deform with their suites, optimised and checked, no programs",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "MONO_SIMS_ONLY": "ON",
+        "MONO_BUILD_CLIENT": "OFF",
+        "MONO_BUILD_SERVER": "OFF",
+        "MONO_BUILD_CDN": "OFF",
+        "MONO_BUILD_TESTS": "ON",
+        "MONO_THIN_VENDOR_ARCHIVES": "ON",
+        "MONO_TRACY": "OFF",
+        "MONO_OPTIMISE": "ON"
+      }
+    },
+    {
+      "name": "sims-bench",
+      "inherits": "bench",
+      "displayName": "sims-bench: the bench preset for physics and deform alone",
+      "cacheVariables": {
+        "MONO_SIMS_ONLY": "ON",
+        "MONO_BUILD_CLIENT": "OFF",
+        "MONO_BUILD_SERVER": "OFF"
       }
     },
     {
@@ -181,10 +201,6 @@
       "configurePreset": "dev"
     },
     {
-      "name": "dev-quick",
-      "configurePreset": "dev-quick"
-    },
-    {
       "name": "release",
       "configurePreset": "release"
     },
@@ -211,6 +227,14 @@
     {
       "name": "bench",
       "configurePreset": "bench"
+    },
+    {
+      "name": "sims",
+      "configurePreset": "sims"
+    },
+    {
+      "name": "sims-bench",
+      "configurePreset": "sims-bench"
     },
     {
       "name": "bench-o0",
@@ -241,13 +265,6 @@
     {
       "name": "dev",
       "configurePreset": "dev",
-      "output": {
-        "outputOnFailure": true
-      }
-    },
-    {
-      "name": "dev-quick",
-      "configurePreset": "dev-quick",
       "output": {
         "outputOnFailure": true
       }

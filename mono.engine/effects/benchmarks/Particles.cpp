@@ -100,7 +100,7 @@ namespace particle_bench {
 	// A world of `count` emitters, built once and reused.
 	//
 	// Lazily rather than at static-initialisation time, because a store binds its
-	// owning thread on construction - `physics/benchmarks/Broadphase.cpp`'s
+	// owning thread on construction - `mono.complexsims/suites/physics/benchmarks/Broadphase.cpp`'s
 	// reason, and it is the same store.
 	//
 	// **Every emitter is on its own part**, which is what the shape actually is:

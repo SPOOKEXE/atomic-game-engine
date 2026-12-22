@@ -12,8 +12,11 @@ namespace engine::replication {
 
 		core::Vector3 eye;
 		core::Vector3 at;
-		if (!Viewpoint(client, eye) || !Position(entity, at)) {
+		if (!Viewpoint(client, eye)) {
 			return 0.0f;
+		}
+		if (!Position(entity, at)) {
+			return std::isfinite(Placeless) ? std::clamp(Placeless, 0.0f, 1.0f) : 0.0f;
 		}
 
 		const float dx = at.X - eye.X;

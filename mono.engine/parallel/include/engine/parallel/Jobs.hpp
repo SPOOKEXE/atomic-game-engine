@@ -4,9 +4,12 @@
 //
 // This is not the userland `thread` datatype or process dispatch. Jobs are
 // fork-joined inside the call that starts them and cannot outlive that call.
+// Work that waits for something, or outlives its call, is a task: `Tasks.hpp`,
+// on the same workers.
 //
-// One batch occupies the pool at a time. A second dispatch - nested, or from
-// another thread - is not refused and does not wait: it runs its span inline on
+// A dispatch never waits for another one. The first takes the pool and names the
+// workers it wants. One made meanwhile, nested or from another thread, shares
+// its span with whichever workers are idle, and with none idle it runs inline on
 // the thread that asked. So the pool never has to be reasoned about globally,
 // only locally, and the worst case is serial rather than wrong.
 //
@@ -53,16 +56,16 @@ namespace engine::parallel {
 		float WallMilliseconds = 0.0f;
 
 		// How many threads took at least one range. One means it ran inline -
-		// too little work to hand over, no workers, or another dispatch already
-		// held the pool.
+		// too little work to hand over, no workers, or every worker busy
+		// elsewhere.
 		uint32_t Participants = 0;
 	};
 
 	// Dispatches one blocking parallel-for batch across the caller and a worker
 	// pool.
 	//
-	// The pool is process-wide and admits only one batch at a time. There are no
-	// handles: every range finishes before For returns.
+	// The pool is process-wide and shared with `TaskScope`. There are no handles:
+	// every range finishes before For returns.
 	class Jobs {
 	  public:
 		// Starts the process-wide worker pool if it is not already running.
@@ -80,7 +83,9 @@ namespace engine::parallel {
 		//
 		// This does nothing when no pool is running and is safe to repeat. Call it
 		// only after the active For has returned; Stop does not cancel a batch. Do
-		// not call Stop concurrently with another Jobs operation.
+		// not call Stop concurrently with another Jobs operation. A worker inside a
+		// task finishes that step first; tasks left over run on whichever thread
+		// joins, polls or destroys their scope.
 		static void Stop();
 
 		// Reports how many pool workers exist, excluding the calling thread.
@@ -108,19 +113,19 @@ namespace engine::parallel {
 		// ranges of at most `grain` indices. A zero count does not invoke `body`;
 		// a zero grain selects DEFAULT_GRAIN.
 		//
-		// **Only one batch occupies the pool at a time, and a call that finds it
-		// occupied runs its whole span inline on the calling thread.** That
-		// covers a nested For from inside `body` and two threads dispatching at
-		// once, and neither deadlocks. Which of two racing callers wins is not
-		// defined; both return with every index visited.
+		// **A call that finds the pool occupied is helped by idle workers only,
+		// and with none idle runs its whole span inline on the calling thread.**
+		// That covers a nested For from inside `body` and two threads
+		// dispatching at once, and neither deadlocks: a caller never waits for
+		// a worker to become free. Which of two racing callers takes the pool is
+		// not defined; both return with every index visited.
 		//
 		// Inline and pooled execution are **observationally identical**. A body
 		// may only write what its own range names, so the same span run whole on
 		// one thread produces the same bytes as the same span split across
-		// twenty. Losing the pool costs wall time and changes no result, which
-		// is what makes a world tick safe to run as a range inside a larger
-		// batch: the world's own parallel loops degrade to serial instead of
-		// corrupting the batch that dispatched them.
+		// twenty. How much help a call gets changes wall time and no result,
+		// which is what makes a world tick safe to run as a range inside a
+		// larger batch.
 		//
 		// If a pooled invocation throws, the failed range is abandoned, the
 		// other ranges finish, and the first captured exception is rethrown on
@@ -165,7 +170,9 @@ namespace engine::parallel {
 
 		// Runs each index on the pinned worker named for it and blocks until done.
 		//
-		// Unlike For(), the calling thread never takes a range. Each worker in the
+		// Unlike For(), the calling thread takes no range unless a named worker is
+		// inside a task; then it runs that worker's tasks itself, because it would
+		// otherwise wait for work nobody has started. Each worker in the
 		// pinned prefix has one distinct physical-core binding, so tasks assigned to
 		// different workers cannot execute on sibling logical CPUs. Several tasks
 		// may name one worker; that worker executes them serially in index order.
@@ -178,7 +185,7 @@ namespace engine::parallel {
 		//
 		// A pooled exception is captured and rethrown on the caller after every
 		// other task has finished, matching For(). A nested For() from an assigned
-		// task runs inline because this batch owns the process-wide pool.
+		// task is helped by the workers this batch did not name.
 		//
 		// @param workerByIndex The pinned worker assigned to every task index.
 		// @param body          Callable receiving either one assigned index or the
@@ -188,15 +195,29 @@ namespace engine::parallel {
 		static void
 		ForWorkers(std::span<const unsigned> workerByIndex, const std::function<void(size_t, size_t)> &body);
 
+		// While it lives, a `For` on this thread leaves its helpers' time off the
+		// frame graph, for a caller that reports what they ran by name.
+		//
+		// Otherwise the helpers' total appears as `jobs.helpers` under the span
+		// that dispatched, in that span's category.
+		//
+		// @since v0.27
+		class Itemised {
+		  public:
+			Itemised();
+			~Itemised();
+			Itemised(const Itemised &) = delete;
+			Itemised &operator=(const Itemised &) = delete;
+
+		  private:
+			bool Previous = false;
+		};
+
 		// What the calling thread's most recent `For` cost.
 		//
-		// **This is how parallel work reaches the frame graph.** A worker
-		// cannot record its own span - `FrameGraph::Push` refuses anything off
-		// the frame's owning thread, and locking there would put contention on
-		// every span of every frame - so the workers measure themselves, the
-		// dispatch sums what they reported, and the caller hands the number to
-		// `FrameGraph::Report`. The graph plots the latest timing received
-		// rather than a clock reading that belongs to another thread.
+		// The workers measure themselves and the dispatch sums what they took, so
+		// this is work done and not wall time. The frame graph already has it;
+		// see `Itemised`.
 		//
 		// Per calling thread, so two threads dispatching at once each read
 		// their own. Reset by every `For`, including the ones that ran inline.
@@ -257,7 +278,7 @@ namespace engine::parallel {
 		// | 128 | 23 | 15-34 us |
 		//
 		// The wide rows wait on the slowest of twenty-three threads, so they are
-		// the ones a loaded machine moves. `parallel/AGENTS.md` has the rest.
+		// the ones a loaded machine moves.
 		//
 		// **At 8 the default floor pays for the cheap body.** Three float adds
 		// per row, `engine.ecs.bench.iteration`, default grain: `EachParallel`

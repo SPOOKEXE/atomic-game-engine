@@ -56,4 +56,13 @@ namespace engine::imagegraph {
 		Diagnostic &,
 		std::span<const std::string_view> outputs = {}
 	);
+	// The same with the plan Compile (or ResolveInputs) made of this document, which it
+	// would otherwise compile again.
+	bool RuntimeSources(
+		const Document &,
+		const Plan &,
+		std::vector<std::string> &out,
+		Diagnostic &,
+		std::span<const std::string_view> outputs = {}
+	);
 }

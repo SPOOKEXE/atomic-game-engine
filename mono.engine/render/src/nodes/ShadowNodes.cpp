@@ -2,13 +2,15 @@
 // around the eye, and a second pass draws the whole-world far cascade into the
 // shared shadow atlas; `graph::DirectionalShadowDomain` decides.
 
+#include "bodies/BodyField.hpp"
 #include "capture/LocalShadowFaces.hpp"
 #include "capture/ViewRecording.hpp"
+#include "pipeline/RenderCounters.hpp"
 #include "resources/Primitives.hpp"
 
 #include <engine/core/Log.hpp>
-#include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/graph/Frustum.hpp>
 #include <engine/graph/Shadow.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 
@@ -16,44 +18,64 @@
 
 namespace engine::render {
 
-	bool ViewRecording::RecordLocalLightShadow(const glm::mat4 &viewProjection) {
-		if (!State->EnsureShadow() || State->ShadowTexture == nullptr) return false;
-		return RecordCasterDepth(State->ShadowTexture, viewProjection);
+	bool ViewRecording::RecordLocalLightShadow(const glm::mat4 &viewProjection, const glm::vec4 &housing) {
+		if (!State->EnsureShadow(Prepared.Pipeline->Formats.Shadow)) return false;
+		return RecordCasterDepth(
+			State->ShadowTexture, State->ShadowFormat, viewProjection, nullptr, true, {}, housing
+		);
 	}
 
-	void ViewRecording::EnsureLocalShadowAtlas() {
-		if (LocalShadowAtlasRecorded) return;
-		LocalShadowAtlasRecorded = true;
-		const bool readers = ParticleCount > 0 || GraphEnabled(core::Name("fog"));
-		if (!readers || !HaveInstances || SceneCount == 0) return;
-		if (!RecordLocalShadowAtlas()) {
+	// A failure leaves the lights without shadows rather than failing the frame.
+	bool ViewRecording::RecordNodeLocalShadows(const graph::RunContext &context) {
+		const bool sampled =
+			Prepared.ParticleCount > 0 || (GraphEnabled(core::Name("fog")) && FogDraws()) ||
+			(GraphEnabled(core::Name("weather-integrate")) &&
+			 LocalLightsReachClouds(Prepared.SceneLights, Prepared.CurrentLighting.EnvironmentState));
+		if (!sampled || !Prepared.HaveInstances || Prepared.SceneCount == 0) return true;
+		ENGINE_PROFILE_CAT("local shadows", core::ProfileCategory::Render);
+		if (!RecordLocalShadowAtlas(context.Name)) {
 			ENGINE_ERROR("local shadow atlas could not be recorded");
 			State->LocalShadows = LocalShadowUniforms{};
 		}
+		return true;
 	}
 
-	bool ViewRecording::RecordLocalShadowAtlas() {
+	void ViewRecording::ReadLocalShadows(const graph::RunContext &context) {
+		const auto *node = Prepared.Pipeline->Graph.Find(context.Node);
+		const bool wired =
+			node != nullptr &&
+			std::find(node->ReadPorts.begin(), node->ReadPorts.end(), core::Name("local-shadows")) !=
+				node->ReadPorts.end();
+		State->LocalShadowReads = wired ? State->LocalShadows : LocalShadowUniforms{};
+	}
+
+	bool ViewRecording::RecordLocalShadowAtlas(core::Name node) {
 		State->LocalShadows = LocalShadowUniforms{};
 		bool any = false;
-		for (uint32_t row = 0; row < static_cast<uint32_t>(SceneLights.Count.x); ++row)
-			any = any || SceneLightShadows[row];
-		if (!any || !State->EnsureLocalShadowAtlas()) return true;
+		for (uint32_t row = 0; row < static_cast<uint32_t>(Prepared.SceneLights.Count.x); ++row)
+			any = any || Prepared.SceneLightShadows[row];
+		if (!any) return true;
+		if (!State->EnsureLocalShadowAtlas(Prepared.Pipeline->Formats.LocalShadows)) return false;
+		EnterNamedPass(node);
 		bool first = true;
-		for (uint32_t row = 0; row < static_cast<uint32_t>(SceneLights.Count.x); ++row) {
-			if (!SceneLightShadows[row]) continue;
+		for (uint32_t row = 0; row < static_cast<uint32_t>(Prepared.SceneLights.Count.x); ++row) {
+			if (!Prepared.SceneLightShadows[row]) continue;
 			const float tile = static_cast<float>(LOCAL_SHADOW_TILE);
-			for (uint32_t face = 0; face < LocalShadowFaceCount(SceneLights, row); ++face) {
+			for (uint32_t face = 0; face < LocalShadowFaceCount(Prepared.SceneLights, row); ++face) {
 				const AtlasQuadrant region{float(face) * tile, float(row) * tile, tile, tile, {}};
 				if (!RecordCasterDepth(
-						State->LocalShadowAtlas,
-						LocalShadowFace(SceneLights, row, face, SceneLightShadowNear[row]),
+						State->LocalShadowAtlas.Texture,
+						State->LocalShadowAtlas.Format,
+						LocalShadowFace(Prepared.SceneLights, row, face, Prepared.SceneLightShadowNear[row]),
 						&region,
-						first
+						first,
+						{},
+						Prepared.SceneLightHousing[row]
 					))
 					return false;
 				first = false;
 			}
-			State->LocalShadows.Near[row] = glm::vec4{SceneLightShadowNear[row], 1.0f, 0.0f, 0.0f};
+			State->LocalShadows.Near[row] = glm::vec4{Prepared.SceneLightShadowNear[row], 1.0f, 0.0f, 0.0f};
 		}
 		State->LocalShadows.Atlas = glm::vec4{
 			1.0f,
@@ -66,10 +88,12 @@ namespace engine::render {
 
 	bool ViewRecording::RecordCasterDepth(
 		SDL_GPUTexture *texture,
+		SDL_GPUTextureFormat format,
 		const glm::mat4 &viewProjection,
 		const AtlasQuadrant *region,
 		bool clear,
-		SDL_GPUGraphicsPipeline *pipeline
+		const TargetPipeline &pipeline,
+		const glm::vec4 &housing
 	) {
 		SDL_GPUDepthStencilTargetInfo target{};
 		target.texture = texture;
@@ -80,7 +104,7 @@ namespace engine::render {
 		target.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
 		target.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
 		target.cycle = region == nullptr;
-		auto *pass = SDL_BeginGPURenderPass(Command, nullptr, 0, &target);
+		auto *pass = SDL_BeginGPURenderPass(Live.Command, nullptr, 0, &target);
 		if (pass == nullptr) return false;
 		if (region != nullptr) {
 			const SDL_GPUViewport viewport{region->X, region->Y, region->Width, region->Height, 0.0f, 1.0f};
@@ -94,26 +118,36 @@ namespace engine::render {
 			SDL_SetGPUScissor(pass, &scissor);
 		}
 		// With no casters the pass is only a clear, and there may be no instance buffers.
-		if (ReflectedCasters > 0 || SurfaceCasters > 0) {
-			State->BindPipeline(
-				pass, pipeline != nullptr ? pipeline : State->ShadowPipeline, Impl::PipelineFamily::Shadow
-			);
+		if (Prepared.ReflectedCasters > 0 || Prepared.SurfaceCasters > 0) {
+			const TargetPipeline &caster = pipeline != nullptr ? pipeline : State->ShadowPipeline;
+			State->BindPipeline(pass, caster, Impl::PipelineFamily::Shadow, PackDepthFormat(format));
 			State->BindInstanceBuffers(pass);
 			const SDL_GPUBufferBinding indices{State->Meshes.Indices(), 0};
 			SDL_BindGPUIndexBuffer(pass, &indices, SDL_GPU_INDEXELEMENTSIZE_32BIT);
-			SDL_PushGPUVertexUniformData(Command, 0, &viewProjection, sizeof(viewProjection));
+			const ShadowCasterUniforms uniforms{viewProjection, housing};
+			SDL_PushGPUVertexUniformData(Live.Command, 0, &uniforms, sizeof(uniforms));
 		}
 		uint64_t triangles = 0;
-		if (ReflectedCasters > 0)
+		if (Prepared.ReflectedCasters > 0)
 			Result.DrawCalls += State->DrawSlots(
-				Command, pass, 0, ReflectedCasters, nullptr, nullptr, nullptr, nullptr, nullptr, 0, triangles
-			);
-		if (SurfaceCasters > 0)
-			Result.DrawCalls += State->DrawSlots(
-				Command,
+				Live.Command,
 				pass,
-				SceneReflected,
-				SurfaceCasters,
+				0,
+				Prepared.ReflectedCasters,
+				nullptr,
+				nullptr,
+				nullptr,
+				nullptr,
+				nullptr,
+				0,
+				triangles
+			);
+		if (Prepared.SurfaceCasters > 0)
+			Result.DrawCalls += State->DrawSlots(
+				Live.Command,
+				pass,
+				Prepared.SceneReflected,
+				Prepared.SurfaceCasters,
 				nullptr,
 				nullptr,
 				nullptr,
@@ -128,26 +162,14 @@ namespace engine::render {
 
 	void ViewRecording::RegisterShadowNodes(ContextNodeTable<ViewRecording> &frameNodes) {
 		frameNodes.Set(core::Name("shadow"), &ViewRecording::RecordNodeShadow);
+		frameNodes.Set(core::Name("local-shadows"), &ViewRecording::RecordNodeLocalShadows);
 		// The rain map draws the same casters; the wetness update reads it.
 		RegisterRainNodes(frameNodes);
 	}
 
 	bool ViewRecording::RecordNodeShadow(const graph::RunContext &context) {
-		ViewRecording &recording = *this;
-		Impl *const State = recording.State;
-		FrameResult &result = recording.Result;
-		SDL_GPUCommandBuffer *const command = recording.Command;
-		const glm::mat4 &lightViewProjection = recording.LightViewProjection;
-		const uint32_t sceneReflected = recording.SceneReflected;
-		const uint32_t reflectedCasters = recording.ReflectedCasters;
-		const uint32_t surfaceCasters = recording.SurfaceCasters;
-		const bool haveShadow = recording.HaveShadow;
-		const auto enterNamedPass = [&recording](
-										core::Name name, SDL_GPUCommandBuffer *recordedCommand = nullptr
-									) { recording.EnterNamedPass(name, recordedCommand); };
-		enterNamedPass(context.Name);
-		recording.EnsureLocalShadowAtlas();
-		if (!haveShadow) {
+		EnterNamedPass(context.Name);
+		if (!Prepared.HaveShadow) {
 			return true;
 		}
 
@@ -169,18 +191,22 @@ namespace engine::render {
 				shadowTarget.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
 				shadowTarget.cycle = true;
 
-				pass = SDL_BeginGPURenderPass(command, nullptr, 0, &shadowTarget);
+				pass = SDL_BeginGPURenderPass(Live.Command, nullptr, 0, &shadowTarget);
 				if (!pass) return false;
-				core::Metrics::Count("render.shadow.clears", 1);
+				Count(RenderCounter::ShadowClears, 1);
 				// Empty source captures need a clear without nonexistent instance buffers.
-				if (reflectedCasters > 0 || surfaceCasters > 0) {
-					State->BindPipeline(pass, State->ShadowPipeline, Impl::PipelineFamily::Shadow);
+				if (Prepared.ReflectedCasters > 0 || Prepared.SurfaceCasters > 0) {
+					State->BindPipeline(
+						pass,
+						State->ShadowPipeline,
+						Impl::PipelineFamily::Shadow,
+						PackDepthFormat(State->ShadowFormat)
+					);
 					State->BindInstanceBuffers(pass);
 					const SDL_GPUBufferBinding indexBinding{State->Meshes.Indices(), 0};
 					SDL_BindGPUIndexBuffer(pass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_32BIT);
-					SDL_PushGPUVertexUniformData(
-						command, 0, &lightViewProjection, sizeof(lightViewProjection)
-					);
+					const ShadowCasterUniforms uniforms{Prepared.LightViewProjection};
+					SDL_PushGPUVertexUniformData(Live.Command, 0, &uniforms, sizeof(uniforms));
 				}
 			}
 
@@ -198,14 +224,51 @@ namespace engine::render {
 			// let clipped surfaces cast their authored silhouette. The null
 			// lighting pointer selects that path.
 			uint64_t shadowTriangles = 0;
+			// Masks the caster slots the near sun cascade cannot see, or leaves every
+			// slot drawn. That map covers only the eye's surroundings in a large
+			// world, while the caster runs hold the whole world. Each slot is tested
+			// as the sphere around its box, which needs no rotation, against the
+			// side planes only: the shadow pipeline clamps depth instead of clipping
+			// it, so a caster before the near plane or past the far one still
+			// writes the map. A device body slot stands for bodies its row does not
+			// bound, so it is kept. On StreamedTown the sphere test costs 0.05 ms a
+			// frame where the rotated-box test cost 0.16 ms, more than it saved.
+			const auto nearCascadeCasters = [&]() -> std::span<const uint8_t> {
+				static thread_local std::vector<uint8_t> mask;
+				if (!Prepared.SunCascade) return {};
+				ENGINE_PROFILE_CAT("cull near cascade casters", core::ProfileCategory::Render);
+				const uint32_t slots = Prepared.SceneReflected + Prepared.SurfaceCasters;
+				if (slots > State->SceneOrder.size()) return {};
+				const graph::Frustum frustum =
+					graph::Frustum::FromViewProjection(Prepared.LightViewProjection);
+				const graph::Plane *const sides = &frustum.Planes[graph::Frustum::Left];
+				static_assert(graph::Frustum::Top == graph::Frustum::Left + 3);
+				mask.assign(slots, 0u);
+				for (uint32_t slot = 0; slot < slots; ++slot) {
+					const uint32_t row = State->SceneOrder[slot];
+					if (row >= State->SceneInstances.size()) return {};
+					const scene::DrawInstance &instance = State->SceneInstances[row];
+					const float radius = instance.HalfExtent.Magnitude();
+					bool inside = true;
+					for (uint32_t side = 0; side < 4 && inside; ++side)
+						inside = sides[side].SignedDistance(instance.Frame.Position) >= -radius;
+					mask[slot] = inside ? 1u : 0u;
+				}
+				if (State->Bodies != nullptr)
+					for (uint32_t slot = 0; slot < slots; ++slot)
+						if (State->Bodies->CarrierAt(slot) != nullptr) mask[slot] = 1u;
+				return mask;
+			};
+			const std::span<const uint8_t> previousMask = State->SecondarySlotMask;
+			State->SecondarySlotMask = nearCascadeCasters();
 			{
 				ENGINE_PROFILE_CAT("shadow draws", core::ProfileCategory::Render);
-				if (reflectedCasters > 0) {
-					result.DrawCalls += State->DrawSlots(
-						command,
+				if (Prepared.ReflectedCasters > 0) {
+					Result.DrawCalls += State->DrawSlots(
+						Live.Command,
 						pass,
 						0,
-						reflectedCasters,
+						Prepared.ReflectedCasters,
 						nullptr,
 						nullptr,
 						nullptr,
@@ -215,12 +278,12 @@ namespace engine::render {
 						shadowTriangles
 					);
 				}
-				if (surfaceCasters > 0) {
-					result.DrawCalls += State->DrawSlots(
-						command,
+				if (Prepared.SurfaceCasters > 0) {
+					Result.DrawCalls += State->DrawSlots(
+						Live.Command,
 						pass,
-						sceneReflected,
-						surfaceCasters,
+						Prepared.SceneReflected,
+						Prepared.SurfaceCasters,
 						nullptr,
 						nullptr,
 						nullptr,
@@ -232,6 +295,7 @@ namespace engine::render {
 				}
 			}
 
+			State->SecondarySlotMask = previousMask;
 			{
 				ENGINE_PROFILE_CAT("shadow end", core::ProfileCategory::Render);
 				SDL_EndGPURenderPass(pass);
@@ -244,12 +308,14 @@ namespace engine::render {
 		// whole-world far cascade goes into the cascade atlas, which every lit
 		// pass already binds at `beamMap`, and the shaders read it past the near
 		// map's edge.
-		if (recording.SunCascade && State->EnsureBeams()) {
+		if (Prepared.SunCascade && State->EnsureBeams()) {
 			ENGINE_PROFILE_CAT("sun far cascade", core::ProfileCategory::Render);
 			const AtlasQuadrant region = SunCascadeQuadrant(SUN_CASCADE_RESOLUTION);
-			if (!recording.RecordCasterDepth(State->BeamTexture, recording.FarLightViewProjection, &region))
+			if (!RecordCasterDepth(
+					State->BeamTexture, State->DepthFormat, Prepared.FarLightViewProjection, &region
+				))
 				return false;
-			State->Beams.SunFar = recording.FarLightViewProjection;
+			State->Beams.SunFar = Prepared.FarLightViewProjection;
 			State->Beams.SunFarRegion = region.Window;
 			State->Beams.SunCascade = glm::vec4{
 				1.0f, 1.0f / static_cast<float>(SUN_CASCADE_TILES * SUN_CASCADE_RESOLUTION), 0.0f, 0.0f

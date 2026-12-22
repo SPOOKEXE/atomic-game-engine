@@ -14,6 +14,7 @@
 #include <engine/render/SceneLight.hpp>
 #include <engine/render/SceneTarget.hpp>
 #include <engine/render/SurfaceView.hpp>
+#include <engine/render/bodies/GpuBodies.hpp>
 #include <engine/render/capture/DataCapture.hpp>
 #include <engine/render/presentation/PresentationDamage.hpp>
 #include <engine/scene/Components.hpp>
@@ -22,8 +23,12 @@
 #include <engine/scene/environment/GpuParticleField.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
 #include <engine/scene/environment/VectorField.hpp>
+#include <engine/scene/environment/WeatherVortex.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <glm/mat4x4.hpp>
+#include <glm/vec2.hpp>
+#include <glm/vec4.hpp>
 
 #include <array>
 #include <cstddef>
@@ -39,6 +44,8 @@ namespace engine::scene {
 }
 
 namespace engine::render {
+	class AdornmentGeometry;
+
 	// One emitter's worth of particles, and the state they share.
 	//
 	// **A batch rather than a per-particle description, and that is the whole of
@@ -142,6 +149,34 @@ namespace engine::render {
 		core::Name Owner;
 	};
 
+	// Makes a weather packet follow the precipitation round it. The renderer samples the weather's own
+	// field on the device, so a particle shows only where its phase falls, in the wind that blows there.
+	struct LocalPrecipitation {
+		// Rate in mm/h the whole population stands for; heavier local rain shows no more particles.
+		// Zero leaves the packet to its spawn samples alone.
+		float BoundMillimetresPerHour = 0;
+		// Multiplies local rates before they are compared with the bound.
+		float Scale = 1;
+		// Wind the spawn samples were cleared of geometry along. Their own velocities exclude it.
+		core::Vector3 PathWindMetresPerSecond;
+		// Whether the samples are authored, so they keep their velocity and lifetime rather than
+		// falling a cleared distance at the speed the weather gives them.
+		bool AuthoredSamples = false;
+		// Whether hail is drawn at its local size rather than its style's alone, which then stands
+		// for a 25 mm stone.
+		bool SizedStones = false;
+		bool operator==(const LocalPrecipitation &) const = default;
+	};
+
+	// Whether a field belongs to a tornado, which makes its sample velocities relative to the air.
+	enum class VortexParticles : uint8_t {
+		None = 0,
+		// The field's own samples.
+		Authored = 1,
+		// Samples made for the vortex, which any turn about its axis leaves as likely.
+		Generated = 2,
+	};
+
 	// An owned copy of authored initial conditions and the generic force field.
 	// No renderer path retains or dereferences a world row.
 	struct GpuParticleFieldView {
@@ -157,10 +192,24 @@ namespace engine::render {
 		uint64_t DefinitionRevision = 0;
 		// Source-world time keeps retained images current while device positions advance.
 		double Seconds = 0;
+		// The origin `Frame` and the particles are relative to. They move with it.
+		world::WorldOrigin Origin;
 		// The source's `scene::ContentEffect` grade.
 		scene::SurfaceEffect Effect = scene::SurfaceEffect::None;
 		// The source's `Content` hook shader, or invalid for the engine's.
 		core::Name Shader{};
+		// Weather packets only. With a bound, `Field.SpawnSamples` are sorted by layer.
+		LocalPrecipitation Precipitation{};
+		// Tornadoes whose wind carries the particles, in place of the air round them as far as each
+		// one's influence goes.
+		//@{
+		std::array<scene::VortexField, scene::MAX_WEATHER_VORTICES> Vortices{};
+		uint32_t VortexCount = 0;
+		// Multiplies their wind.
+		float VortexScale = 1;
+		//@}
+		// What the vortex a field is sourced from did to its samples.
+		VortexParticles Vortex = VortexParticles::None;
 	};
 
 	// One camera invocation in a graph-owned frame.
@@ -206,6 +255,26 @@ namespace engine::render {
 		uint64_t Image = 0;
 		// Names the request, like a portal's image key.
 		core::Name Key;
+	};
+
+	// What one flat cross-world doorway shows (`DoorwayPictures`): an image of
+	// the world behind it, and the camera that image was taken with.
+	struct DoorwayPicture {
+		// Store-local id of the mouth, in the world of the view that shows it.
+		uint64_t Mouth = 0;
+		// Renderer-local doorway image.
+		uint64_t Image = 0;
+		// Changes whenever the image is drawn again.
+		uint64_t Revision = 0;
+		// A point of the mouth's own world to the image's clip space.
+		glm::mat4 FromWorld{1.0f};
+		// The scene slot whose view looks through the same eye this frame, or
+		// `NO_EYE`. That view reads the image pixel for pixel, at `Offset` plus
+		// `Scale` times its own UV; every other one sees it laid on the opening.
+		static constexpr size_t NO_EYE = size_t(-1);
+		size_t EyeSlot = NO_EYE;
+		glm::vec2 Scale{1.0f};
+		glm::vec2 Offset{0.0f};
 	};
 
 	// The camera frame of one cube face at a mouth: 90 degree square faces in
@@ -328,6 +397,9 @@ namespace engine::render {
 
 		// The offscreen destination, or null for the presenting view.
 		const SceneTarget *Target = nullptr;
+		// Draws the screen interface into this view too. Without it only a batch's
+		// last view has one, as the cameras before it do not show it.
+		bool ScreenInterface = false;
 
 		// Which persistent renderer target bank this view owns.
 		size_t Slot = 0;
@@ -432,6 +504,12 @@ namespace engine::render {
 		// prepared state, which is also what a paused view wants.
 		float ParticleDelta = 0.0f;
 
+		// The origin the blocks in `Particles` are relative to. The resident
+		// particles move when it does.
+		//
+		// arch-waiver ecs-copy: a frame's value for the renderer, which reads no store.
+		world::WorldOrigin ParticleOrigin;
+
 		// How many blocks the world's pool has ever handed out, from
 		// `effects::ParticleSystem::Blocks`.
 		//
@@ -453,17 +531,33 @@ namespace engine::render {
 		std::span<const effects::RibbonVertex> RibbonVertices;
 		std::span<const effects::RibbonRun> RibbonRuns;
 		std::optional<GpuParticleFieldView> GpuParticles;
+		// Borrowed: the world's fields of device bodies, stepped by
+		// `ParticleDelta` on the same terms.
+		std::span<const GpuBodyFieldView> Bodies;
+		// Borrowed: the colliders those fields meet, or none.
+		const GpuBodyObstacles *BodyObstacles = nullptr;
 		std::span<const SceneLight> Lights;
 		//@}
 
-		// Borrowed cross-world geometry and wormhole faces.
-		//@{
-		std::span<const scene::DrawInstance> Foreign;
-		std::span<const core::CFrame> ForeignJointFrames;
-		// Faces of cross-world wormhole cubes; a stand-in's cube is filled from
-		// these instead of being captured from this world.
+		// Borrowed faces of cross-world wormhole cubes; a stand-in's cube is
+		// filled from these instead of being captured from this world.
 		std::span<const WormholeImportedFace> WormholeFaces;
-		//@}
+
+		// Borrowed pictures of the worlds behind this world's flat cross-world
+		// doorways. A doorway with neither a picture nor a face above is closed.
+		std::span<const DoorwayPicture> DoorwayPictures;
+
+		// The doorway image this view's capture node writes, or zero.
+		uint64_t DoorwayImage = 0;
+
+		// The plane of the mouth this view looks out of, its normal pointing away
+		// from the eye, or zero. A mouth that does not stand past it is not drawn.
+		glm::vec4 DoorwayPlane{0.0f};
+
+		// Distances from the eye where the scene starts to dissolve into its own
+		// sky and where only sky is left, or zeroes. It hides the edge of a world
+		// that is held only in part.
+		glm::vec2 EdgeFade{0.0f};
 
 		// Surfaces to bake before this view draws; each runs once per revision.
 		std::span<const SurfaceBake> Bakes;
@@ -501,6 +595,10 @@ namespace engine::render {
 		// Whether to replace the renderer's current lighting for this view.
 		bool OverrideLighting = false;
 
+		// Leaves a pixel no object covers empty instead of drawing a sky there, so
+		// the image can be laid over an interface.
+		bool TransparentBackground = false;
+
 		// Complete shadow domain in this world's coordinates.
 		// Must be finite, ordered and contain every drawable row in this view.
 		std::optional<core::AABB> DirectionalShadowBounds;
@@ -518,6 +616,11 @@ namespace engine::render {
 		// names the view's own world. Empty draws none.
 		std::span<const gui::HighlightStyle> Highlights;
 		std::span<const gui::HighlightSource> HighlightSources;
+
+		// The adornments drawn over this view by the `adornments` node, already
+		// built, or null for none. Read during the `Render` call; its revision
+		// decides whether they upload again.
+		const AdornmentGeometry *Adornments = nullptr;
 	};
 
 }

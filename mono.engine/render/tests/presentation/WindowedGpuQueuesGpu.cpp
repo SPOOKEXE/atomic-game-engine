@@ -1,4 +1,5 @@
 #include "../RenderFixture.hpp"
+#include "FrameBatchState.hpp"
 #include "RendererTestHooks.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "presentation/FrameBatch.hpp"
@@ -109,9 +110,9 @@ namespace {
 
 	struct ResetWindowedFrameBatchFailures {
 		~ResetWindowedFrameBatchFailures() {
-			test_support::SetFrameBatchFailureBeforeGroupForTests(std::nullopt);
-			test_support::SetFrameBatchAcquisitionFailureForTests(false);
-			test_support::SetFrameBatchSubmissionFailureForTests(false);
+			test_support::FrameBatchGroupFailure.Disarm();
+			test_support::FrameBatchAcquisitionFailure.Disarm();
+			test_support::FrameBatchSubmitFailure.Disarm();
 		}
 	};
 
@@ -181,7 +182,7 @@ void main(){ colour=vec4(0.25,0.0,0.0,0.5); })",
 		bool Prepare(void *commandBuffer) override {
 			PrepareCommand = static_cast<SDL_GPUCommandBuffer *>(commandBuffer);
 			PrepareThread = std::this_thread::get_id();
-			const FrameBatchTestSnapshot snapshot = FrameBatch::SnapshotForTests(*RendererOwner);
+			const test::FrameBatchState snapshot = test::ReadFrameBatchState(*RendererOwner);
 			ObservedFrameCounter = snapshot.FrameCounter;
 			ObservedLegacyTimingSlot = snapshot.LegacyTimingSlot;
 			ObservedActiveBatch = snapshot.Active;
@@ -423,9 +424,6 @@ TEST_CASE(
 	"[render][gpu][queues][windowed][wsi][.]"
 ) {
 	RequireWindowedQueueOptIn();
-#if !ENGINE_ASSERTS_ENABLED
-	SKIP("The first handoff refusal hook is active only when ENGINE_ASSERTS_ENABLED is non-zero.");
-#else
 	WindowedFixture fixture;
 	fixture.Initialise();
 	const QueueFixture queues = RequireQueueFixture(fixture.Render);
@@ -433,8 +431,8 @@ TEST_CASE(
 	const SceneTarget target{WIDTH, HEIGHT};
 	auto views = MakeViews(instances, target);
 	OverlayImage overlay;
-	queues.Batch->RefuseFirstHandoffResultForTests();
-	queues.Batch->RefuseDrainForTests();
+	test_support::QueueHandoffResultLoss.Arm();
+	test_support::QueueDrainFailure.Arm();
 
 	const FrameResult refused = fixture.Render.Render(views, overlay, nullptr, true);
 	CHECK_FALSE(refused.Submitted);
@@ -457,10 +455,8 @@ TEST_CASE(
 	REQUIRE(recovery.Submitted);
 	REQUIRE(recovery.Presented);
 	CheckPresentationStatistics(queues.Batch->LastStatistics(), queues.Parallel);
-#endif
 }
 
-#if ENGINE_ASSERTS_ENABLED
 TEST_CASE(
 	"a late window owner prefix failure retains uncertain GPU ownership until retirement",
 	"[render][gpu][queues][windowed][wsi][.]"
@@ -487,8 +483,8 @@ TEST_CASE(
 		CheckPresentationStatistics(queues.Batch->LastStatistics(), queues.Parallel);
 	}
 
-	queues.Batch->RefuseSubmissionAfterForTests(2);
-	queues.Batch->RefuseDrainForTests();
+	test_support::QueueSubmissionFailure.Arm(2);
+	test_support::QueueDrainFailure.Arm();
 	for (View &view : views) {
 		view.Damage.Scene = true;
 		view.Damage.Viewport = true;
@@ -520,7 +516,6 @@ TEST_CASE(
 	REQUIRE(recovery.Presented);
 	CheckPresentationStatistics(queues.Batch->LastStatistics(), queues.Parallel);
 }
-#endif
 
 TEST_CASE(
 	"a hidden window with no acquired swapchain image shuts down cleanly",
@@ -547,7 +542,6 @@ TEST_CASE(
 	fixture.Render.Shutdown();
 }
 
-#if ENGINE_ASSERTS_ENABLED
 TEST_CASE(
 	"a group-zero window frame failure submits cleanup presentation once",
 	"[render][gpu][queues][windowed][wsi][.]"
@@ -561,7 +555,7 @@ TEST_CASE(
 	auto views = MakeViews(instances, target);
 	OverlayImage overlay;
 	ResetWindowedFrameBatchFailures reset;
-	test_support::SetFrameBatchFailureBeforeGroupForTests(0);
+	test_support::FrameBatchGroupFailure.Arm(0);
 
 	const FrameResult failed = fixture.Render.Render(views, overlay, nullptr, true);
 	CHECK_FALSE(failed.Submitted);
@@ -570,7 +564,7 @@ TEST_CASE(
 	CHECK(queues.Batch->LastStatistics().PresentationHandoffs == 1);
 	CHECK_FALSE(queues.Batch->LastStatistics().Complete);
 
-	test_support::SetFrameBatchFailureBeforeGroupForTests(std::nullopt);
+	test_support::FrameBatchGroupFailure.Disarm();
 	for (View &view : views) {
 		view.Damage.Scene = true;
 		view.Damage.Viewport = true;
@@ -594,7 +588,7 @@ TEST_CASE(
 	auto views = MakeViews(instances, target);
 	OverlayImage overlay;
 	ResetWindowedFrameBatchFailures reset;
-	test_support::SetFrameBatchSubmissionFailureForTests(true);
+	test_support::FrameBatchSubmitFailure.Arm();
 
 	const FrameResult failed = fixture.Render.Render(views, overlay, nullptr, true);
 	CHECK_FALSE(failed.Submitted);
@@ -604,7 +598,7 @@ TEST_CASE(
 	CHECK(queues.Batch->LastStatistics().Submitted > 0);
 	CHECK_FALSE(queues.Batch->LastStatistics().Complete);
 
-	test_support::SetFrameBatchSubmissionFailureForTests(false);
+	test_support::FrameBatchSubmitFailure.Disarm();
 	for (View &view : views) {
 		view.Damage.Scene = true;
 		view.Damage.Viewport = true;
@@ -614,4 +608,3 @@ TEST_CASE(
 	REQUIRE(recovered.Presented);
 	CheckPresentationStatistics(queues.Batch->LastStatistics(), queues.Parallel);
 }
-#endif

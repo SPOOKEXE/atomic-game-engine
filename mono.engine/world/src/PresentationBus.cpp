@@ -177,8 +177,10 @@ namespace engine::world {
 			std::find_if(DirectoryVersions.begin(), DirectoryVersions.end(), [host](const auto &entry) {
 				return entry.Host == host;
 			});
+		// The process that takes a retired host's name draws its own session, which
+		// may be lower. Only the one that was retired must not come back.
 		if (version != DirectoryVersions.end() &&
-			(directory.Session < version->Session ||
+			((!version->Retired && directory.Session < version->Session) ||
 			 (directory.Session == version->Session &&
 			  (version->Retired || directory.Revision <= version->Revision))))
 			return PresentationStatus::StaleEndpoint;
@@ -224,6 +226,11 @@ namespace engine::world {
 			RoutesRevision++;
 			return true;
 		});
+	}
+
+	void PresentationBus::ForgetHost(core::Name host) {
+		RetireHost(host);
+		std::erase_if(DirectoryVersions, [host](const auto &version) { return version.Host == host; });
 	}
 
 	PresentationBus::PresentationBus(uint64_t session, const PresentationLimits &limits)
@@ -292,12 +299,12 @@ namespace engine::world {
 			std::find_if(DirectoryVersions.begin(), DirectoryVersions.end(), [host](const auto &entry) {
 				return entry.Host == host;
 			});
-		if (version != DirectoryVersions.end() && version->Retired && address.Session <= version->Session)
+		if (version != DirectoryVersions.end() && version->Retired && address.Session == version->Session)
 			return PresentationStatus::StaleEndpoint;
 		if (version == DirectoryVersions.end()) {
 			if (DirectoryVersions.size() >= Limits.Endpoints) return PresentationStatus::Full;
 			DirectoryVersions.push_back({host, address.Session, 0});
-		} else if (address.Session > version->Session) {
+		} else if (version->Retired || address.Session > version->Session) {
 			*version = {host, address.Session, 0};
 		}
 		Endpoints.push_back({address, host, 0});

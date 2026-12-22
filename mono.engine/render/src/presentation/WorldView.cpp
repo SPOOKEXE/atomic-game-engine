@@ -12,18 +12,18 @@
 #include <engine/render/interface/SpatialCanvas.hpp>
 #include <engine/render/presentation/WorldView.hpp>
 #include <engine/render/resources/ShaderLibrary.hpp>
-#include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/content/ContentEffect.hpp>
-#include <engine/scene/content/MaterialLayers.hpp>
-#include <engine/scene/content/Materials.hpp>
 #include <engine/scene/content/RenderPasses.hpp>
 #include <engine/scene/content/ShaderLens.hpp>
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/deform/MeshDeformers.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
+#include <engine/scene/materials/MaterialLayers.hpp>
+#include <engine/scene/materials/Materials.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/weather/Consumers.hpp>
 #include <engine/weather/Runtime.hpp>
@@ -143,7 +143,7 @@ namespace engine::render {
 								store.ComponentClearedChangeVersion<weather::StatefulWeatherCheckpoint>());
 			if (replaced || frame.WeatherCheckpoint.empty() ||
 				(selectedChanged && frame.WeatherCheckpoint != checkpoint->Bytes)) {
-				ENGINE_PROFILE_CAT("weather checkpoint collect", core::ProfileCategory::Render);
+				ENGINE_PROFILE_CAT("weather checkpoint collect", core::ProfileCategory::Weather);
 				frame.WeatherCheckpoint = checkpoint->Bytes;
 				frame.WeatherCheckpointSource = environment.CloudProvider;
 				frame.WeatherCheckpointTick = checkpoint->Tick;
@@ -151,6 +151,7 @@ namespace engine::render {
 				frame.WeatherCheckpointRevision = checkpoint->Revision;
 				frame.WeatherCheckpointVersion =
 					frame.WeatherCheckpointVersion == UINT64_MAX ? 1 : frame.WeatherCheckpointVersion + 1;
+				frame.CopiedCheckpointBytes += checkpoint->Bytes.size();
 				core::Metrics::Count("render.weather.checkpoint_collect_bytes", checkpoint->Bytes.size());
 				core::Metrics::Count("render.weather.checkpoint_collect_copies", 1);
 			}
@@ -271,6 +272,10 @@ namespace engine::render {
 		if (ScreenReady) Screen->Record(commandBuffer, pass);
 	}
 
+	bool WorldViewInterface::DrawScreenInto(uint32_t format) {
+		return Screen == nullptr || Screen->DrawScreenInto(format);
+	}
+
 	OverlayRecordStatus WorldViewInterface::RecordChecked(void *commandBuffer, void *pass) {
 		if (typeid(*this) != typeid(WorldViewInterface)) {
 			return FrameOverlayHook::RecordChecked(commandBuffer, pass);
@@ -330,7 +335,7 @@ namespace engine::render {
 		view.ContentOwner = binding.ContentOwner;
 		view.ForeignContentOwners = binding.ForeignContentOwners;
 		view.Pipeline = binding.Pipeline;
-		view.Instances = frame.Instances;
+		view.Instances = frame.Rows.data() != nullptr ? frame.Rows : std::span(frame.Instances);
 		view.InstanceRevision = frame.InstanceRevision;
 		view.ObjectLabels = frame.ObjectLabels;
 		view.SemanticLabels = frame.SemanticLabels;
@@ -348,18 +353,6 @@ namespace engine::render {
 		view.WeatherCheckpointTick = frame.WeatherCheckpointTick;
 		view.WeatherCheckpointEpoch = frame.WeatherCheckpointEpoch;
 		view.WeatherCheckpointRevision = frame.WeatherCheckpointRevision;
-		view.Lighting.Volumes = camera.Volumes;
-		view.Lighting.VolumeCount = camera.VolumeCount;
-		if (camera.WeatherEffects.HasLighting) view.Lighting = camera.WeatherEffects.Lighting;
-		view.WeatherParticles =
-			camera.WeatherEffects.Precipitation
-				? std::span<const GpuParticleFieldView>(&*camera.WeatherEffects.Precipitation, 1)
-				: std::span<const GpuParticleFieldView>{};
-		view.OverrideLighting = true;
-		view.Lights = camera.Lights;
-		view.Surfaces = camera.Surfaces;
-		view.RibbonVertices = camera.Ribbons.Vertices;
-		view.RibbonRuns = camera.Ribbons.Runs;
 		view.Particles = frame.Particles.Batches;
 		view.ParticleWorld = binding.World;
 		view.ParticleWorldName = frame.Name;
@@ -368,6 +361,7 @@ namespace engine::render {
 		view.ParticleResidentRevision = frame.Particles.ResidentRevision;
 		view.ParticlePool = frame.Particles.Pool;
 		view.ParticleDelta = frame.ParticleDelta;
+		view.ParticleOrigin = frame.Particles.Origin;
 		view.ParticleBlocks = frame.Particles.BlockCount;
 		view.GpuParticles = frame.GpuParticles;
 		if (view.GpuParticles)
@@ -375,16 +369,12 @@ namespace engine::render {
 				"render.gpu_particle_field.sample_bind_bytes",
 				view.GpuParticles->Field.SpawnSamples.size() * sizeof(scene::GpuParticleSpawnSample)
 			);
+		view.Bodies = frame.Bodies;
+		view.BodyObstacles = &frame.BodyObstacles;
 		view.Bakes = frame.Bakes;
 		view.RainExposureExtentMetres = frame.RainExposureExtentMetres;
-		view.RainMillimetresPerHour = 0.0f;
-		view.RainDirection = {0.0f, -1.0f, 0.0f};
-		if (const auto &sample = camera.WeatherEffects.Sample; sample && camera.WeatherEffects.HasLighting) {
-			view.RainMillimetresPerHour = sample->Precipitation.LiquidMillimetresPerHour;
-			view.RainDirection = weather::RainDirection(*sample);
-		}
-		view.RainSeconds =
-			view.RainMillimetresPerHour > 0.0f || frame.HasSurfaceWetness ? frame.Seconds : 0.0;
+		view.RainSeconds = frame.HasSurfaceWetness ? frame.Seconds : 0.0;
+		BindWorldCameraScene(camera, frame.Seconds, view);
 		view.MeshDeformers = frame.MeshDeformers.Rows;
 		view.ContactBricks = frame.MeshDeformers.Bricks;
 		view.DeformSeconds = frame.Seconds;
@@ -398,8 +388,7 @@ namespace engine::render {
 		return true;
 	}
 
-	uint64_t
-	ApplyMeshDeformers(std::vector<scene::DrawInstance> &instances, const scene::MeshDeformRows &rows) {
+	uint64_t ApplyMeshDeformers(std::span<scene::DrawInstance> instances, const scene::MeshDeformRows &rows) {
 		uint64_t revision = 1;
 		if (rows.Rows.empty()) return revision;
 		for (scene::DrawInstance &instance : instances) {
@@ -445,9 +434,53 @@ namespace engine::render {
 				std::memcpy(out + begin, source.data() + begin, (end - begin) * sizeof(scene::DrawInstance));
 			});
 		}
+
+		// Rows copied per batch when a sink's rows are stamped, small enough
+		// that a batch is still in cache when it is stamped.
+		constexpr size_t STAMP_BATCH = 64;
+
+		// Copies a draw list into a sink's rows, stamping each as
+		// `client::Compositor::Publish` does: a row naming no world takes
+		// `world`, and a skin range past `joints` is dropped.
+		void StampDrawRows(
+			std::span<const scene::DrawInstance> source,
+			std::span<scene::DrawInstance> rows,
+			core::Name world,
+			size_t joints
+		) {
+			parallel::Jobs::For(source.size(), DRAW_ROW_COPY_GRAIN, [&](size_t begin, size_t end) {
+				for (size_t first = begin; first < end; first += STAMP_BATCH) {
+					const size_t count = std::min(STAMP_BATCH, end - first);
+					std::memcpy(
+						rows.data() + first, source.data() + first, count * sizeof(scene::DrawInstance)
+					);
+					for (size_t at = first; at < first + count; at++) {
+						scene::DrawInstance &row = rows[at];
+						if (!row.SourceWorld.IsValid()) row.SourceWorld = world;
+						if (row.SkinCount != 0 &&
+							static_cast<uint64_t>(row.SkinFirst) + row.SkinCount > joints) {
+							row.SkinFirst = 0;
+							row.SkinCount = 0;
+						}
+					}
+				}
+			});
+		}
 	}
 
+	// Both `CollectWorldView`s; `sink` may be null.
+	static void Collect(ecs::Store &store, core::Name owner, WorldViewFrame &frame, const DrawRowSink *sink);
+
 	void CollectWorldView(ecs::Store &store, core::Name owner, WorldViewFrame &frame) {
+		Collect(store, owner, frame, nullptr);
+	}
+
+	void
+	CollectWorldView(ecs::Store &store, core::Name owner, WorldViewFrame &frame, const DrawRowSink &sink) {
+		Collect(store, owner, frame, &sink);
+	}
+
+	static void Collect(ecs::Store &store, core::Name owner, WorldViewFrame &frame, const DrawRowSink *sink) {
 		ENGINE_PROFILE_CAT("world view collect", core::ProfileCategory::Render);
 		const ecs::WorldTime time = store.Time();
 		// A collected packet can be rebound for another camera while its source
@@ -461,13 +494,23 @@ namespace engine::render {
 		frame.ParticleDelta = advanced ? time.Delta : 0.0f;
 		bool fieldCollected = false;
 		store.Observe<scene::GpuParticleField>();
-		const uint64_t fieldDefinitionRevision = store.ComponentChangeVersion<scene::GpuParticleField>() + 1;
+		store.Observe<scene::GpuParticleSource>();
+		store.Observe<scene::WeatherVortex>();
+		// Each count only grows, so the sum changes whenever a field, its source or a vortex does.
+		const uint64_t fieldDefinitionRevision = store.ComponentChangeVersion<scene::GpuParticleField>() +
+												 store.ComponentChangeVersion<scene::GpuParticleSource>() +
+												 store.ComponentChangeVersion<scene::WeatherVortex>() + 1;
 		store.Query<const scene::GpuParticleField, const scene::Transform>()
 			.Without<scene::OutsideWorld>()
 			.Each([&](ecs::Entity instance,
 					  const scene::GpuParticleField &field,
 					  const scene::Transform &transform) {
-				if (!fieldCollected && field.Enabled && !field.SpawnSamples.empty() &&
+				const auto *link = store.Get<scene::GpuParticleSource>(instance);
+				const ecs::Entity source = link ? link->Source : ecs::NULL_ENTITY;
+				const bool sourced = store.Alive(source) && store.Has<scene::WeatherVortex>(source);
+				const auto vortex = sourced ? scene::VortexFieldOf(store, source) : std::nullopt;
+				if (sourced && !vortex) return;
+				if (!fieldCollected && field.Enabled && (vortex || !field.SpawnSamples.empty()) &&
 					scene::ValidGpuParticleField(field)) {
 					// Refresh the owned packet in place so its sample capacity survives each tick.
 					if (!frame.GpuParticles) frame.GpuParticles.emplace();
@@ -475,22 +518,36 @@ namespace engine::render {
 					if (newWorld || packet.Source != instance ||
 						packet.DefinitionRevision != fieldDefinitionRevision) {
 						packet.Field = field;
-						core::Metrics::Count(
-							"render.gpu_particle_field.sample_collect_bytes",
-							field.SpawnSamples.size() * sizeof(scene::GpuParticleSpawnSample)
-						);
+						packet.Vortex = !vortex						 ? VortexParticles::None
+										: field.SpawnSamples.empty() ? VortexParticles::Generated
+																	 : VortexParticles::Authored;
+						if (packet.Vortex == VortexParticles::Generated)
+							packet.Field.SpawnSamples = scene::VortexParticleSamples(*vortex, field.Seed);
+						const size_t bytes =
+							field.SpawnSamples.size() * sizeof(scene::GpuParticleSpawnSample);
+						frame.CopiedParticleSampleBytes += bytes;
+						core::Metrics::Count("render.gpu_particle_field.sample_collect_bytes", bytes);
 					}
 					packet.Frame = transform.Frame;
+					packet.VortexCount = vortex ? 1 : 0;
+					if (vortex) {
+						packet.Vortices[0] = *vortex;
+						packet.VortexScale = std::max(link->Scale, 0.0f);
+						packet.Frame.Position = packet.Frame.Position + vortex->CentreMetres;
+					}
 					packet.ForceField = scene::ResolveVectorField(store, instance);
 					packet.Source = instance;
 					packet.Effect = scene::ContentEffectOf(store, instance);
 					packet.Shader = scene::ContentShaderOf(store, instance);
 					packet.DefinitionRevision = fieldDefinitionRevision;
 					packet.Seconds = time.Elapsed;
+					packet.Origin = world::WorldOriginOf(store);
 					fieldCollected = true;
 				}
 			});
 		if (!fieldCollected) frame.GpuParticles.reset();
+		CollectGpuBodyFields(store, frame.Bodies);
+		CollectGpuBodyObstacles(store, frame.Bodies, frame.BodyObstacles);
 
 		frame.Lighting = scene::LightingOf(store);
 		CollectWeatherSimulationLayer(store, frame, newWorld);
@@ -505,8 +562,23 @@ namespace engine::render {
 		frame.InstanceRevision = 0;
 		const auto *draw = store.Resource<DrawList>();
 		if (draw == nullptr) frame.Instances.clear();
+		frame.Rows = frame.Instances;
 		if (draw != nullptr) {
-			CopyDrawRows(draw->Instances, frame.Instances);
+			// A sink takes the rows in the one copy they need. The packet keeps
+			// its own copy only without one, or when the sink has no room.
+			const std::span<scene::DrawInstance> sunk =
+				sink != nullptr && sink->Open && sink->SourceWorld == owner
+					? sink->Open(draw->Instances.size(), draw->JointFrames.size())
+					: std::span<scene::DrawInstance>{};
+			if (!sunk.empty() && sunk.size() == draw->Instances.size()) {
+				StampDrawRows(draw->Instances, sunk, sink->SourceWorld, draw->JointFrames.size());
+				// Emptied but not freed: a later collect without room refills it.
+				frame.Instances.clear();
+				frame.Rows = sunk;
+			} else {
+				CopyDrawRows(draw->Instances, frame.Instances);
+				frame.Rows = frame.Instances;
+			}
 			frame.InstanceRevision = draw->RowsRevision;
 			frame.ObjectLabels = draw->ObjectLabels;
 			frame.SemanticLabels = draw->SemanticLabels;
@@ -517,9 +589,9 @@ namespace engine::render {
 			frame.Joints = draw->JointFrames;
 		}
 		scene::GatherSurfaceSlots(store, frame.Slots);
-		ApplySurfaceSlots(frame.Instances, frame.Slots, owner);
+		ApplySurfaceSlots(frame.Rows, frame.Slots, owner);
 		scene::CollectMeshDeformers(store, frame.MeshDeformers);
-		const uint64_t deformRevision = ApplyMeshDeformers(frame.Instances, frame.MeshDeformers);
+		const uint64_t deformRevision = ApplyMeshDeformers(frame.Rows, frame.MeshDeformers);
 		// The copy's rows are the source rows plus this slot assignment, so the
 		// inputs it read join the revision.
 		if (frame.InstanceRevision != 0) {
@@ -549,10 +621,10 @@ namespace engine::render {
 		frame.Particles.Detach();
 	}
 
-	void CollectWorldCamera(
-		ecs::Store &store, const View &view, const core::Vector2 &extent, WorldCameraFrame &frame, bool frozen
+	void CollectWorldCameraScene(
+		ecs::Store &store, const View &view, const core::Vector2 &extent, WorldCameraFrame &frame
 	) {
-		ENGINE_PROFILE_CAT("world camera collect", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("world camera scene", core::ProfileCategory::Render);
 		const core::CFrame &visibilityFrame = view.VisibilityCameraFrame();
 		static thread_local std::vector<uint32_t> visible;
 		static thread_local std::vector<core::AABB> receivers;
@@ -580,6 +652,36 @@ namespace engine::render {
 		weatherView.Lighting.Volumes = frame.Volumes;
 		weatherView.Lighting.VolumeCount = frame.VolumeCount;
 		CollectWeatherEffects(store, weatherView, frame.WeatherEffects, frame.Ribbons, frame.Lights);
+	}
+
+	void BindWorldCameraScene(const WorldCameraFrame &frame, double seconds, View &view) {
+		view.Lighting.Volumes = frame.Volumes;
+		view.Lighting.VolumeCount = frame.VolumeCount;
+		if (frame.WeatherEffects.HasLighting) view.Lighting = frame.WeatherEffects.Lighting;
+		view.WeatherParticles =
+			frame.WeatherEffects.Precipitation
+				? std::span<const GpuParticleFieldView>(&*frame.WeatherEffects.Precipitation, 1)
+				: std::span<const GpuParticleFieldView>{};
+		view.OverrideLighting = true;
+		view.Lights = frame.Lights;
+		view.Surfaces = frame.Surfaces;
+		view.RibbonVertices = frame.Ribbons.Vertices;
+		view.RibbonRuns = frame.Ribbons.Runs;
+		view.RainMillimetresPerHour = 0.0f;
+		view.RainDirection = {0.0f, -1.0f, 0.0f};
+		if (const auto &sample = frame.WeatherEffects.Sample; sample && frame.WeatherEffects.HasLighting) {
+			view.RainMillimetresPerHour = sample->Precipitation.LiquidMillimetresPerHour;
+			view.RainDirection = weather::RainDirection(*sample);
+		}
+		if (view.RainMillimetresPerHour > 0.0f) view.RainSeconds = seconds;
+	}
+
+	void CollectWorldCamera(
+		ecs::Store &store, const View &view, const core::Vector2 &extent, WorldCameraFrame &frame, bool frozen
+	) {
+		ENGINE_PROFILE_CAT("world camera collect", core::ProfileCategory::Render);
+		CollectWorldCameraScene(store, view, extent, frame);
+		const core::CFrame &visibilityFrame = view.VisibilityCameraFrame();
 		// A world with no surface, billboard or resolved spatial collector has no
 		// spatial command to draw, so it skips the whole-store compile and its
 		// layout. A fresh `Compiled` carries signature zero, which moves the

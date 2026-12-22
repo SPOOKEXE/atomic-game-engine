@@ -2,6 +2,7 @@
 #include "RendererState.hpp"
 
 #include <engine/assets/Texture.hpp>
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/render/Renderer.hpp>
@@ -111,7 +112,7 @@ namespace engine::render {
 			}
 			spent += image.Pixels.size();
 
-			ENGINE_PROFILE_CAT("editable image upload", core::ProfileCategory::Assets);
+			ENGINE_PROFILE_CAT("editable image upload", core::ProfileCategory::Images);
 			const engine::core::Name name = engine::scene::EditableImageContentName(store, entity);
 			if (AddEditableTexture(renderer, name, image, owner)) {
 				uploaded++;
@@ -137,6 +138,12 @@ namespace engine::render {
 			if (!waited.contains(entity.Id)) offer(entity, image);
 		});
 
+		core::FrameGraph::Count(
+			"editable images uploaded", core::ProfileCategory::Images, static_cast<double>(uploaded)
+		);
+		core::FrameGraph::Count(
+			"editable bytes uploaded", core::ProfileCategory::Images, static_cast<double>(spent)
+		);
 		return uploaded;
 	}
 	void EditableImageUploader::ForgetWorld(uint64_t identity) {

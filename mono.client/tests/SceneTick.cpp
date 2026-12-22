@@ -43,6 +43,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/Volume.hpp>
 #include <engine/scene/Wire.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
@@ -50,10 +51,10 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
-#include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/environment/Atmosphere.hpp>
 #include <engine/scene/environment/GpuParticleField.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
+#include <engine/scene/meshes/Skinning.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/PlayerGui.hpp>
@@ -63,6 +64,7 @@
 #include <engine/testing/Suite.hpp>
 #include <engine/world/Postbox.hpp>
 #include <engine/world/Universe.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -76,6 +78,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <iostream>
 #include <string_view>
 #include <vector>
@@ -204,14 +207,6 @@ namespace {
 				store.InstanceNameOf(entity) == engine::core::Name(name)) {
 				found = entity;
 			}
-		});
-		return found;
-	}
-
-	engine::ecs::Entity LastNamedDescendant(Store &store, engine::ecs::Entity root, std::string_view name) {
-		engine::ecs::Entity found = engine::ecs::NULL_ENTITY;
-		store.EachDescendant(root, [&](engine::ecs::Entity entity) {
-			if (store.InstanceNameOf(entity) == engine::core::Name(name)) found = entity;
 		});
 		return found;
 	}
@@ -1102,6 +1097,33 @@ TEST_CASE("the hallway camera and NPC cross doorways in a standalone client", "[
 	CHECK(CrossesDoorway(session, root, 0, 30.0f, 360));
 }
 
+TEST_CASE(
+	"the placeholder camera over a town wider than the rebase distance moves the origin once",
+	"[demo][streaming]"
+) {
+	// The placeholder orbit sits past StreamedTown's rebase distance. Written
+	// at fixed local coordinates it dragged the origin a step out every tick
+	// and shifted the whole world each time; kept at one place in the world it
+	// moves the origin to itself once and then rests.
+	Session session("StreamedTown.luau");
+	const engine::ecs::Entity camera = session.World.Resource<ActiveCamera>()->Entity;
+	REQUIRE(camera != engine::ecs::NULL_ENTITY);
+
+	session.Tick(4);
+	const uint32_t settled = engine::world::WorldOriginOf(session.World).Shifts;
+	CHECK(settled <= 1);
+	const engine::world::WorldPoint before =
+		engine::world::WorldPointOf(session.World, session.World.Get<Transform>(camera)->Frame.Position);
+
+	session.Tick(30);
+	CHECK(engine::world::WorldOriginOf(session.World).Shifts == settled);
+	const engine::world::WorldPoint after =
+		engine::world::WorldPointOf(session.World, session.World.Get<Transform>(camera)->Frame.Position);
+	CHECK(after.X == Approx(before.X).margin(0.01));
+	CHECK(after.Y == Approx(before.Y).margin(0.01));
+	CHECK(after.Z == Approx(before.Z).margin(0.01));
+}
+
 namespace {
 	// Simulation state, not render output. The two differ once interpolation
 	// exists, and most of what these tests are about is the former.
@@ -1235,8 +1257,8 @@ TEST_CASE("a tick reports itself to the frame graph and the metrics sink", "[dem
 	REQUIRE(named("collect-instances"));
 
 	// A span per phase between the scheduler and its systems, so "which part of
-	// the tick" is answerable before "which system" - and every one of them is
-	// ECS time, because every engine and game system runs through the ECS.
+	// the tick" is answerable before "which system". A system is ECS time
+	// unless it was registered under a category of its own.
 	REQUIRE(named("simulation"));
 	REQUIRE(named("physics"));
 	REQUIRE(named("animation"));
@@ -1244,13 +1266,13 @@ TEST_CASE("a tick reports itself to the frame graph and the metrics sink", "[dem
 	REQUIRE(named("render preparation"));
 	REQUIRE(named("render"));
 
-	const auto categorised = [&spans](std::string_view name) {
+	const auto categorised = [&spans](std::string_view name, engine::core::ProfileCategory category) {
 		const auto found =
 			std::find_if(spans.begin(), spans.end(), [name](const auto &span) { return span.Name == name; });
-		return found != spans.end() && found->Category == engine::core::ProfileCategory::ECS;
+		return found != spans.end() && found->Category == category;
 	};
-	REQUIRE(categorised("script-heartbeat"));
-	REQUIRE(categorised("collect-instances"));
+	REQUIRE(categorised("script-heartbeat", engine::core::ProfileCategory::Script));
+	REQUIRE(categorised("collect-instances", engine::core::ProfileCategory::ECS));
 
 	const auto counters = Metrics::Drain();
 	const auto instances = std::find_if(counters.begin(), counters.end(), [](const auto &counter) {
@@ -1345,10 +1367,15 @@ TEST_CASE("the panels render a real tick's data", "[demo]") {
 	// physics, again at the end of the tick and once before collection. Wormhole frames precede
 	// simulation, riders follow physics and the eye follows the camera; cloth,
 	// soft bodies and strands step with simulation. Scripts get RenderStepped, where
-	// the camera script places the eye. Clip timelines, root motion and terrain
-	// streaming precede simulation, and the character controller's tier, step
-	// and animate run beside the script runtime.
-	REQUIRE(timings.size() == 50);
+	// the camera script reads the pose it wrote last and places the eye. Clip timelines, root motion and
+	// terrain streaming precede simulation, and the character controller's tier, step and animate run beside
+	// the script runtime. Which streaming cells rest is settled before any of them, and the world origin
+	// follows its reference before that. Seats are settled before that step and carry who sits in them after
+	// physics, and so are ragdolls, whose bones are posed before collection. Motor joints become a rig's
+	// bones before the characters step. Who is in which streaming region is settled after physics. The
+	// physics hooks close each tick's query record last. What fell below the world is removed before
+	// simulation. Sounds are moved along their clips after the scripts.
+	REQUIRE(timings.size() == 66);
 	const auto hasTiming = [&timings](const std::string_view name) {
 		return std::ranges::any_of(timings, [name](const auto &timing) { return timing.Name == name; });
 	};
@@ -1365,7 +1392,12 @@ TEST_CASE("the panels render a real tick's data", "[demo]") {
 	CHECK(hasTiming("animation.root-motion"));
 	CHECK(hasTiming("scene.terrain"));
 	for (const auto name :
-		 {"wormhole.frames", "wormhole.ride", "wormhole.camera", "deform.cloth", "deform.softbody"}) {
+		 {"wormhole.frames",
+		  "wormhole.ride",
+		  "wormhole.camera",
+		  "wormhole.camera.owner",
+		  "deform.cloth",
+		  "deform.softbody"}) {
 		CAPTURE(name);
 		CHECK(hasTiming(name));
 	}
@@ -1521,45 +1553,37 @@ TEST_CASE(
 		REQUIRE(runtime->Run(R"(
 			assert(World:Count("Tornado.Response") >= 80)
 			assert(World:Count("Tornado.Link") >= 60)
-			local state = workspace:FindFirstChild("StormAnchor", true):GetComponent("Tornado.State")
-			assert(state ~= nil)
+			local vortex = game:GetService("Lighting"):FindFirstChild("Tornado Vortex", true)
+			local weather = vortex.Parent
 			local expected = {
-				Energy = 0.72, CoreRadius = 34, InfluenceRadius = 260,
-				PeakTangentialSpeed = 92, PeakInflowSpeed = 34, PeakUpdraftSpeed = 58,
-				PeakDowndraftSpeed = 32, SurfaceOutflowSpeed = 28, PressureDrop = 72,
-				Humidity = 0.82, RainRate = 0.68, Turbulence = 13, GroundFriction = 0.28,
-				DebrisDensity = 0.65, VortexTightness = 2.25, TopHeight = 360,
+				Energy = 0.72, CoreRadiusMetres = 34, InfluenceRadiusMetres = 260, TangentialMetresPerSecond = 92,
+				InflowMetresPerSecond = 34, UpdraftMetresPerSecond = 58, DowndraftMetresPerSecond = 32,
+				OutflowMetresPerSecond = 28, PressureDropHectopascals = 72, Humidity = 0.82,
+				TurbulenceMetresPerSecond = 13, GroundFriction = 0.28, DebrisDensity = 0.65, Tightness = 2.25,
+				TopHeightMetres = 360,
 			}
 			for field, wanted in expected do
-				assert(math.abs(state[field] - wanted) < 0.0001, field)
+				assert(math.abs(vortex[field] - wanted) < 0.0001, field)
 			end
-			assert(state.UpperWind == Vector3.new(18, 0, -6))
-			assert(state.TranslationVelocity == Vector3.new(4, 0, 1.5))
-		)"));
-
-		REQUIRE(runtime->Run(R"(
-			game:GetService("ReplicatedStorage").TornadoControl:FireServer('{"kind":"motion","x":-15,"y":5,"z":25}')
-			game:GetService("ReplicatedStorage").TornadoControl:FireServer('{"kind":"rotation","counterClockwise":false}')
-		)"));
-		REQUIRE(runtime->Run(R"(
-			local state = workspace:FindFirstChild("StormAnchor", true):GetComponent("Tornado.State")
-			assert(state.TranslationVelocity == Vector3.new(-15, 5, 25))
-			assert(not state.CounterClockwise)
+			assert(weather.PrecipitationRate == 68 and not weather.Paused)
+			assert(vortex.UpperWindMetresPerSecond == Vector3.new(18, 0, -6))
+			assert(vortex.TranslationMetresPerSecond == Vector3.new(4, 0, 1.5))
+			assert(vortex.OriginMetres == Vector3.new(0, 0, 95))
+			local storm = workspace:FindFirstChild("Storm")
+			for _, name in { "Tornado Funnel", "Tornado Dust Skirt", "TornadoParticles", "Tornado Debris" } do
+				assert(storm:FindFirstChild(name).Source == vortex, name)
+			end
+			assert(storm:FindFirstChild("Tornado Rain").Source == weather)
+			assert(game:GetService("Lighting"):FindFirstChild("Tornado Anvil Cloud Deck").Source == weather)
 		)"));
 
 		const engine::ecs::Entity playerGui = store.FindFirstChild(localPlayer, engine::gui::PLAYER_GUI);
 		REQUIRE(playerGui != engine::ecs::NULL_ENTITY);
-		const engine::ecs::Entity condensationButton = FirstNamedDescendant(store, playerGui, "COND");
-		// A combined host runs the StarterPlayerScripts template and the local
-		// player's clone. The panel belongs to the clone, whose cosmetic emitter
-		// was created last; asserting against the template's earlier emitter
-		// would observe a different client script's local state.
-		const engine::ecs::Entity condensationEmitter =
-			LastNamedDescendant(store, engine::scene::WorkspaceOf(store), "Condensation Streamers");
+		const engine::ecs::Entity funnelVolume =
+			FirstNamedDescendant(store, engine::scene::WorkspaceOf(store), "Tornado Funnel");
 		const engine::ecs::Entity gpuParticles =
 			FirstNamedDescendant(store, engine::scene::WorkspaceOf(store), "TornadoParticles");
-		REQUIRE(condensationButton != engine::ecs::NULL_ENTITY);
-		REQUIRE(condensationEmitter != engine::ecs::NULL_ENTITY);
+		REQUIRE(funnelVolume != engine::ecs::NULL_ENTITY);
 		REQUIRE(gpuParticles != engine::ecs::NULL_ENTITY);
 
 		engine::gui::CompileRequest panelRequest;
@@ -1587,35 +1611,91 @@ TEST_CASE(
 			runtime->DeliverGuiEvents(panelRouter.Update(store, panel.Commands(), pointer));
 			systems.Tick(store, STEP);
 		};
-		panelFrame({0.0f, 0.0f}, false);
-		const engine::gui::Resolved *condensationResolved =
-			store.Get<engine::gui::Resolved>(condensationButton);
-		REQUIRE(condensationResolved != nullptr);
-		const engine::core::Vector2 condensationCentre =
-			condensationResolved->AbsolutePosition + condensationResolved->AbsoluteSize * 0.5f;
-		panelFrame(condensationCentre, false);
-		panelFrame(condensationCentre, true);
-		panelFrame(condensationCentre, false);
+		const auto press = [&](std::string_view name) {
+			INFO(name);
+			const engine::ecs::Entity control = FirstNamedDescendant(store, playerGui, name);
+			REQUIRE(control != engine::ecs::NULL_ENTITY);
+			panelFrame({0.0f, 0.0f}, false);
+			const engine::gui::Resolved *resolved = store.Get<engine::gui::Resolved>(control);
+			REQUIRE(resolved != nullptr);
+			const engine::core::Vector2 centre = resolved->AbsolutePosition + resolved->AbsoluteSize * 0.5f;
+			panelFrame(centre, false);
+			panelFrame(centre, true);
+			panelFrame(centre, false);
+		};
+		press("COND");
 
-		const auto *condensation = store.Get<engine::effects::ParticleEmitter>(condensationEmitter);
+		const auto *funnel = store.Get<engine::scene::Volume>(funnelVolume);
 		const auto *field = store.Get<engine::scene::GpuParticleField>(gpuParticles);
-		REQUIRE(condensation != nullptr);
+		REQUIRE(funnel != nullptr);
 		REQUIRE(field != nullptr);
-		CHECK_FALSE(condensation->Enabled);
-		CHECK(condensation->Rate == Approx(0.0f));
+		CHECK_FALSE(funnel->Enabled);
 		CHECK_FALSE(engine::scene::HasGpuParticleLayer(*field, engine::scene::GpuParticleLayer::First));
 
+		// Presses panel controls by name, lets the server and the weather's clock answer, and checks
+		// the storm they reach.
+		const auto drive = [&](std::initializer_list<const char *> controls, const char *expectation) {
+			for (const char *control : controls)
+				press(control);
+			const std::string source = std::string(R"(
+				local Lighting = game:GetService("Lighting")
+				local vortex = Lighting:FindFirstChild("Tornado Vortex", true)
+				local weather = vortex.Parent
+				local deck = Lighting:FindFirstChild("Tornado Anvil Cloud Deck")
+				local storm = workspace:FindFirstChild("Storm")
+				local funnel = storm:FindFirstChild("Tornado Funnel")
+				local dust = storm:FindFirstChild("Tornado Dust Skirt")
+				local rain = storm:FindFirstChild("Tornado Rain")
+				local particles = storm:FindFirstChild("TornadoParticles")
+				local now = vortex:SampleVortex(Vector3.zero)
+			)") + expectation;
+			const bool held = runtime->Run(source.c_str());
+			INFO(expectation);
+			INFO(runtime->LastError());
+			CHECK(held);
+		};
+		drive({"COND", "DUST"}, "assert(funnel.Enabled and not dust.Enabled and particles.Layers == 3)");
+		drive({"DUST", "RAIN DEN-"}, "assert(dust.Enabled and math.abs(rain.SourceScale - 0.9) < 0.001)");
+		drive(
+			{"FUNNEL"},
+			"assert(funnel.Enabled and not dust.Enabled and not rain.Enabled and not deck.Enabled)"
+		);
+		drive({"FUNNEL"}, "assert(dust.Enabled and rain.Enabled and deck.Enabled and particles.Layers == 7)");
+		drive({"P5M"}, "assert(particles.RequestedCount == 5000000)");
+		drive({"PAUSE"}, "assert(weather.Paused) workspace:SetAttribute('Held', now.ElapsedSeconds)");
+		systems.Tick(store, STEP);
+		drive({}, "assert(math.abs(now.ElapsedSeconds - workspace:GetAttribute('Held')) < 0.0001)");
+		drive({"PLAY"}, "assert(not weather.Paused)");
+		for (int tick = 0; tick < 4; tick++)
+			systems.Tick(store, STEP);
+		drive(
+			{},
+			"assert(now.ElapsedSeconds > workspace:GetAttribute('Held') + 0.01) "
+			"workspace:SetAttribute('Foot', now.CentreMetres)"
+		);
+		// Steering turns the storm from where it stands, so its foot moves one step and does not jump.
+		drive({"WIND X+", "WIND Z-"}, R"(
+			assert((vortex.TranslationMetresPerSecond - Vector3.new(9, 0, -3.5)).Magnitude < 0.0001)
+			assert((now.CentreMetres - workspace:GetAttribute("Foot")).Magnitude < 2)
+		)");
+		drive({"CCW"}, "assert(not vortex.CounterClockwise)");
+		drive({"LIFE"}, "assert(vortex.LifecycleSeconds == 90)");
+		drive({"EF5"}, R"(
+			assert(math.abs(vortex.CoreRadiusMetres - 45) < 0.0001 and vortex.CounterClockwise)
+			assert(vortex.InfluenceRadiusMetres == 520 and weather.PrecipitationRate == 88)
+			assert(funnel.Bounds.Y > 250 and particles.Bounds.Y == 500, "the drawn storm grows with it")
+			assert(weather.BaseHeightMetres > 256, "the deck rises with the column")
+		)");
 		REQUIRE(runtime->Run(R"(
-			game:GetService("ReplicatedStorage").TornadoControl:FireServer('{"kind":"preset","name":"EF5"}')
-		)"));
-		REQUIRE(runtime->Run(R"(
-			local state = workspace:FindFirstChild("StormAnchor", true):GetComponent("Tornado.State")
-			assert(math.abs(state.CoreRadius - 45) < 0.0001)
+			game:GetService("ReplicatedStorage").TornadoControl:FireServer(
+				'{"kind":"parameters","values":{"Energy":0.5,"CoreRadiusMetres":9999,"OriginSeconds":4}}'
+			)
 		)"));
 		systems.Tick(store, STEP);
-		REQUIRE(runtime->Run(R"(
-			assert(workspace:FindFirstChild("StormAnchor", true):GetComponent("Tornado.State").ElapsedSeconds > 0)
-		)"));
+		drive({}, R"(
+			assert(vortex.Energy == 0.5)
+			assert(math.abs(vortex.CoreRadiusMetres - 45) < 0.0001 and vortex.OriginSeconds == 0)
+		)");
 
 		// The first fixed step delivers the user-lane request after the server
 		// heartbeat. The second consumes its refresh flag without a long physics run.
@@ -1648,9 +1728,13 @@ TEST_CASE(
 		REQUIRE(runtime->Run(R"(
 			game:GetService("ReplicatedStorage").TornadoControl:FireServer('{"kind":"reset"}')
 		)"));
-		REQUIRE(runtime->Run(R"(
-			assert(workspace:FindFirstChild("StormAnchor", true):GetComponent("Tornado.State").ElapsedSeconds == 0)
-		)"));
+		systems.Tick(store, STEP);
+		drive({}, R"(
+			assert(math.abs(now.ElapsedSeconds - vortex.OriginSeconds) < 0.0001, "a reset storm is new")
+			assert((now.CentreMetres - Vector3.new(0, 0, 95)).Magnitude < 0.0001)
+			assert(math.abs(vortex.Energy - 0.72) < 0.0001 and math.abs(vortex.CoreRadiusMetres - 34) < 0.0001)
+			assert(vortex.LifecycleSeconds == 0 and weather.PrecipitationRate == 68)
+		)");
 		systems.Tick(store, STEP);
 
 		CHECK(childCount(environment) == 26);
@@ -1662,10 +1746,5 @@ TEST_CASE(
 		CHECK(
 			FirstNamedDescendant(store, resetInteraction, "Wood Sign Wind Link") != engine::ecs::NULL_ENTITY
 		);
-		REQUIRE(runtime->Run(R"(
-			local state = workspace:FindFirstChild("StormAnchor", true):GetComponent("Tornado.State")
-			assert(math.abs(state.Energy - 0.72) < 0.0001)
-			assert(math.abs(state.CoreRadius - 34) < 0.0001)
-		)"));
 	});
 }

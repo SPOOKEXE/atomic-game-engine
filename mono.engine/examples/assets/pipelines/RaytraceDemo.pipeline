@@ -1,23 +1,17 @@
-renderpipeline 3
-resource "camera" camera R8 0 0 1 yes auto 1 1 1 0 1 auto auto 0 transient "" 0
-resource "coarse-instances" buffer R8 0 0 1 yes auto 1 1 1 0 1 auto auto 0 transient "" 0
-resource "albedo" colour RGBA8 0 0 1 yes auto 1 1 1 0 1 auto auto 0 transient "" 0
-resource "normal" colour RGB10A2 0 0 1 yes auto 1 1 1 0 1 auto auto 0 transient "" 0
-resource "material" colour RGBA8 0 0 1 yes auto 1 1 1 0 1 auto auto 0 transient "" 0
-resource "linear-depth" colour R32F 0 0 1 yes auto 1 1 1 0 1 auto auto 0 transient "" 0
-resource "occlusion" colour R8 0 0 1 yes auto 1 1 1 0 1 auto auto 0 transient "" 0
-resource "scene-radiance" colour RGBA16F 0 0 1 yes auto 1 1 1 0 1 auto auto 0 transient "" 0
-resource "tessellated-vertices" buffer R8 524288 1 1 no auto 1 1 1 0 1 auto auto 48 transient "" 0
-resource "tessellated-indices" buffer R8 1572864 1 1 no auto 1 1 1 0 1 auto auto 4 transient "" 0
-resource "tessellated-commands" buffer R8 4096 1 1 no auto 1 1 1 0 1 auto auto 20 transient "" 0
-resource "tessellated-colour" colour RGBA16F 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
-resource "tessellated-depth" depth D32F 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
-resource "indirect" storage RGBA16F 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
-resource "reflections" storage RGBA16F 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
-resource "combined-radiance" colour RGBA16F 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
-resource "display" colour RGBA8_SRGB 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
-resource "scene-image" colour RGBA8_SRGB 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
-node "adaptive-tessellation" "tessellate" view no
+renderpipeline 4
+resource "camera" camera R8 external=yes
+resource "coarse-instances" buffer R8 external=yes
+resource "albedo" colour RGBA8 external=yes
+resource "normal" colour RGB10A2 external=yes
+resource "material" colour RGBA8 external=yes
+resource "occlusion" colour R8 external=yes
+resource "scene-radiance" colour RGBA16F external=yes
+resource "tessellated-vertices" buffer R8 size=524288x1 stride=48
+resource "tessellated-indices" buffer R8 size=1572864x1 stride=4
+resource "tessellated-commands" buffer R8 size=4096x1 stride=20
+resource "display" colour RGBA8_SRGB
+resource "scene-image" colour RGBA8_SRGB
+node "adaptive-tessellation" "tessellate" view
 reads "coarse-instances" "instances"
 reads "camera" "camera"
 writes "tessellated-vertices" "vertices"
@@ -25,13 +19,13 @@ writes "tessellated-indices" "indices"
 writes "tessellated-commands" "commands"
 set "target-pixels" "12"
 set "max-subdivisions" "2"
-node "tessellated-geometry" "tessellated-draw" view no
+node "tessellated-geometry" "tessellated-draw" view
 reads "tessellated-vertices" "vertices"
 reads "tessellated-indices" "indices"
 reads "tessellated-commands" "commands"
 writes "tessellated-colour" "colour"
 writes "tessellated-depth" "depth"
-node "indirect-light" "global-illumination" view no
+node "indirect-light" "global-illumination" view
 reads "albedo" "albedo"
 reads "normal" "normal"
 reads "material" "material"
@@ -39,7 +33,7 @@ reads "tessellated-depth" "depth"
 reads "occlusion" "occlusion"
 writes "indirect" "indirect"
 set "uniforms" "view"
-node "screen-raytrace" "raytrace" view no
+node "screen-raytrace" "raytrace" view
 reads "tessellated-colour" "scene"
 reads "tessellated-depth" "depth"
 reads "normal" "normal"
@@ -50,13 +44,17 @@ set "uniforms" "view"
 set "steps" "32"
 set "max-distance" "100"
 set "thickness" "0.1"
-node "compose-reflections" "mix" view no
+node "compose-reflections" "mix" view
 reads "scene-radiance" "a"
 reads "reflections" "b"
 writes "combined-radiance" "colour"
-node "display-transform" "tonemap" view no
+node "display-transform" "tonemap" view
 reads "combined-radiance" "colour"
 writes "display" "colour"
-node "present" "present" frame no
+node "adornments" view
+reads "display" "colour"
+reads "tessellated-depth" "depth"
+writes "display" "colour"
+node "present" frame
 reads "display" "image"
 writes "scene-image" "image"

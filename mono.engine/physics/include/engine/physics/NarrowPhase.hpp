@@ -69,7 +69,7 @@ namespace engine::physics {
 	// first; the second is `Publish`'s to fill.
 	//
 	// Manifolds come out in pair order, which is `(min id, max id)` - the
-	// solver visits them in that order and sequential impulse is
+	// solver gathers them in that order and its answer is
 	// order-dependent, so the ordering is a determinism requirement rather than
 	// tidiness.
 	//

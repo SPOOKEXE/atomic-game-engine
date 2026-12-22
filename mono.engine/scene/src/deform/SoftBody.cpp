@@ -8,10 +8,10 @@
 #include <engine/ecs/EnumTable.hpp>
 #include <engine/ecs/Property.hpp>
 #include <engine/scene/Components.hpp>
-#include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/deform/DeformCollider.hpp>
 #include <engine/scene/deform/SoftBody.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
 
 #include <array>
 #include <string_view>
@@ -126,7 +126,7 @@ namespace engine::scene {
 			{"Friction", "Friction against what it touches, 0 to 1."},
 			{"TearStretch",
 			 "Stretch past which a surface edge tears (1.5 is half again its length); 0 never tears."},
-			{"Substeps", "Simulation steps per frame."},
+			{"Substeps", "Solver substeps each 1/60 s, 1 to 64, whatever the tick rate."},
 			{"Iterations", "Constraint solver passes per substep."},
 			{"PreviewMode", "What is drawn: the Deformed copy, the Rest mesh, or Both with a faint ghost."},
 			{"Enabled", "Whether the body is simulated."},
@@ -201,7 +201,7 @@ namespace engine::scene {
 			{"Thickness", "Collision radius of each particle, in metres."},
 			{"Friction", "Friction against what it touches, 0 to 1."},
 			{"TearStretch", "Stretch past which a surface edge tears; 0 never tears."},
-			{"Substeps", "Simulation steps per frame."},
+			{"Substeps", "Solver substeps each 1/60 s, 1 to 64, whatever the tick rate."},
 			{"Iterations", "Constraint solver passes per substep."},
 			{"Resolution",
 			 "Times each triangle of a copied mesh is split in four, 0 to 4, so a coarse mesh can dent."},
@@ -280,7 +280,7 @@ namespace engine::scene {
 			{"Thickness", "Collision radius of each particle, in metres."},
 			{"Friction", "Friction against what it touches, 0 to 1."},
 			{"TearStretch", "Stretch past which an edge tears; 0 never tears."},
-			{"Substeps", "Simulation steps per frame."},
+			{"Substeps", "Solver substeps each 1/60 s, 1 to 64, whatever the tick rate."},
 			{"Iterations", "Constraint solver passes per substep."},
 			{"Resolution", "Times each triangle of a copied mesh is split in four, 0 to 4."},
 			{"Enabled", "Whether the cloth is simulated."},
@@ -342,7 +342,7 @@ namespace engine::scene {
 			{"Mass", "Total mass, spread evenly over the particles."},
 			{"Thickness", "Collision radius of each particle, in metres."},
 			{"Friction", "Friction against what it touches, 0 to 1."},
-			{"Substeps", "Simulation steps per frame."},
+			{"Substeps", "Solver substeps each 1/60 s, 1 to 64, whatever the tick rate."},
 			{"Iterations", "Constraint solver passes per substep."},
 			{"Enabled", "Whether the tissue is simulated."},
 			{"CollideWithParts", "Push particles out of parts' collision shapes."},

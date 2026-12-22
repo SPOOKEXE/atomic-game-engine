@@ -67,10 +67,19 @@ TEST_CASE("past the falloff, or with half a scorer, everything scores nothing", 
 	CHECK(blind(Client(), At(0)) == Approx(0.0f));
 	CHECK(blind(Client(), At(1000)) == Approx(0.0f));
 
-	// An entity with no position sinks to the bottom.
+	// An entity with no position sinks to the bottom unless the host gives
+	// such entities a place in the order.
 	DistancePriority nowhere = Ramp();
 	nowhere.Position = [](Entity, Vector3 &) { return false; };
 	CHECK(nowhere(Client(), At(0)) == Approx(0.0f));
+	nowhere.Placeless = 0.5f;
+	CHECK(nowhere(Client(), At(0)) == Approx(0.5f));
+	nowhere.Placeless = 7.0f;
+	CHECK(nowhere(Client(), At(0)) == Approx(1.0f));
+	nowhere.Placeless = std::numeric_limits<float>::quiet_NaN();
+	CHECK(nowhere(Client(), At(0)) == Approx(0.0f));
+	blind.Placeless = 0.5f;
+	CHECK(blind(Client(), At(0)) == Approx(0.0f));
 
 	// A scorer missing either half scores everything the same.
 	DistancePriority missingPosition;

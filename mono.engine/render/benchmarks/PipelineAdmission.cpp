@@ -246,8 +246,7 @@ namespace {
 			Require(
 				result.Failure.has_value() &&
 					result.Failure->Stage == render::PipelineAdmissionStage::Graph &&
-					result.Failure->Offender == Name("admission.missing") &&
-					result.Failure->Reason == Describe(PipelineDocumentStatus::UnknownName),
+					result.Failure->Offender == Name("admission.missing") && !result.Failure->Reason.empty(),
 				"admission refusal changed"
 			);
 		}

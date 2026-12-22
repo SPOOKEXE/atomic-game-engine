@@ -145,8 +145,8 @@ namespace engine::replication {
 		// policy, including the half deliberately left to the host.
 		//
 		// Nothing is predicted or replayed here: an owned entity is simulated by
-		// this machine and there is no correction to reconcile against, which is
-		// exactly what being the owner means. `Prediction` remains the local
+		// this machine. A host that will not have what was said writes its own
+		// value, which arrives as ordinary state. `Prediction` remains the local
 		// player's alone.
 		//
 		// @param delta      The state to send. `BuildSubmission` in

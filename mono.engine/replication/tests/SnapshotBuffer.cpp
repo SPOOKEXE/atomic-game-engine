@@ -529,6 +529,44 @@ TEST_CASE("a tick that repeats a value invents no motion", "[replication][interp
 	REQUIRE(buffer.Sample(MOVER).value().Position.X == Approx(10.0).margin(1e-4));
 }
 
+TEST_CASE("a long rest is held, and motion starts at its last tick", "[replication][interpolation]") {
+	// Far longer than the history, so a rest that cost a pose a tick would have
+	// lost where it began.
+	InterpolationSettings settings = Steady();
+	settings.DelayTicks = 4.0;
+	SnapshotBuffer buffer(settings);
+	constexpr uint64_t RESTED = 60;
+	for (uint64_t tick = 1; tick <= RESTED; tick++)
+		buffer.Record(tick, MOVER, At(3.0));
+	// The editor publishes the last rested tick again with another pose: only
+	// that tick changes.
+	buffer.RecordTick(RESTED, 2);
+	buffer.Record(RESTED, MOVER, At(5.0));
+	buffer.Record(RESTED + 1, MOVER, At(5.0));
+	buffer.Record(RESTED + 2, MOVER, At(9.0));
+
+	bool rested = false, blended = false, held = false, left = false;
+	for (int frame = 0; frame < 60 * 8 * FRAMES_PER_TICK; frame++) {
+		buffer.Advance(FRAME_SECONDS / 8.0);
+		const double render = buffer.RenderTick() - static_cast<double>(RESTED);
+		const double x = buffer.Sample(MOVER).value().Position.X;
+		CAPTURE(render);
+		const double expected = render <= -1.0	? 3.0
+								: render <= 0.0 ? 5.0 + 2.0 * render
+								: render <= 1.0 ? 5.0
+												: 5.0 + 4.0 * (render - 1.0);
+		REQUIRE(x == Approx(expected).margin(1e-3));
+		rested = rested || render <= -1.0;
+		blended = blended || (render > -1.0 && render < 0.0);
+		held = held || (render > 0.0 && render < 1.0);
+		left = left || render > 1.0;
+	}
+	CHECK(rested);
+	CHECK(blended);
+	CHECK(held);
+	CHECK(left);
+}
+
 TEST_CASE(
 	"polling many times for one tick does not fill the buffer with it", "[replication][interpolation]"
 ) {

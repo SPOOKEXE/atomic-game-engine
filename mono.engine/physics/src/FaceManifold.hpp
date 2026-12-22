@@ -13,8 +13,8 @@
 // other, cut the second against the side planes of the first, and keep the
 // pieces that are actually inside. Every pair uses this - a box face against a
 // box face, a cylinder cap against a box face, two barrels lying side by side -
-// which is what `AGENTS.md` means by the cylinder cases being additions to the
-// box-box machinery rather than a second approach.
+// so the cylinder cases are additions to the box-box machinery rather than a
+// second approach.
 
 #include "ShapeSupport.hpp"
 
@@ -73,6 +73,24 @@ namespace engine::physics {
 	// contacts are the general form of this and are not in scope at v0.4; this
 	// is the narrow version that keeps a resting face whole.
 	inline constexpr float CONTACT_TOLERANCE = 0.001f;
+
+	// One contact point before the ones worth keeping are chosen.
+	struct ManifoldCandidate {
+		core::Vector3 Position;
+		float Penetration = 0.0f;
+		// Which candidate this is. Unique in one list, and what becomes of the
+		// point's feature key.
+		size_t Source = 0;
+	};
+
+	// Keeps the candidates that best hold a pair apart, at most
+	// `ContactManifold::MAXIMUM_POINTS`.
+	//
+	// @param candidates The list. The kept ones are moved to its front.
+	// @param count      How many there are.
+	// @param normal     The contact normal.
+	// @return How many were kept.
+	size_t ReduceToBudget(ManifoldCandidate *candidates, size_t count, const core::Vector3 &normal);
 
 	// Builds the cache key for one contact point.
 	//

@@ -69,6 +69,14 @@ namespace engine::render {
 		glm::vec4 Count{0.0f, 0.0f, 0.0f, 0.0f};
 	};
 
+	// The vertex block every caster depth pass pushes; see `shadow-caster.glsl`.
+	struct ShadowCasterUniforms {
+		glm::mat4 ViewProjection{1.0f};
+		// The centre of a lamp's own part, left out of the map, and how near an
+		// instance's centre must be to it. Zero reach leaves nothing out.
+		glm::vec4 Housing{};
+	};
+
 	// The local shadow atlas: one 256-texel tile per cube face (columns)
 	// and light row (rows), so fog and camera-facing particles can test every
 	// shadow-casting local light. `medium-lighting.glsl` rebuilds each face's
@@ -272,10 +280,15 @@ namespace engine::render {
 		glm::vec4 CloudCentreEnabled{};
 	};
 
-	// The sky pass block: the leading PbrUniforms members through Shadow, then
-	// the resolved StarsEffect. `SkyUniformsOf` copies the shared prefix.
+	// Clip space to world space measured from `eye`. Sky and cloud rays use it:
+	// a world point minus the eye loses a ray's direction to rounding, more so
+	// the farther the eye is from the origin, and the sky shakes as it moves.
+	glm::mat4 ClipToEye(const glm::mat4 &viewProjection, const glm::vec3 &eye);
+
+	// The sky and weather fallback pass block: `ClipToEye`, the PbrUniforms
+	// members after its inverse through Shadow, then the resolved StarsEffect.
 	struct SkyUniforms {
-		glm::mat4 InverseViewProjection{1.0f};
+		glm::mat4 ClipToEye{1.0f};
 		glm::mat4 LightViewProjection{1.0f};
 		glm::vec4 Planes{};
 		glm::vec4 Target{};
@@ -299,10 +312,12 @@ namespace engine::render {
 	static_assert(offsetof(SkyUniforms, StarShape) == offsetof(PbrUniforms, Volumes));
 	static_assert(offsetof(SkyUniforms, Shadow) == offsetof(PbrUniforms, Shadow));
 
-	// The sky pass uniforms for one view: `pass` supplies the shared prefix and
+	// The sky pass uniforms for one view: `pass` supplies the shared members and
 	// `stars` the star field. A disabled field leaves StarMotion.w at zero, and
 	// the shader then skips the star loop entirely.
-	SkyUniforms SkyUniformsOf(const PbrUniforms &pass, const scene::StarsEffect &stars, double seconds);
+	SkyUniforms SkyUniformsOf(
+		const PbrUniforms &pass, const glm::mat4 &clipToEye, const scene::StarsEffect &stars, double seconds
+	);
 
 	// The built-in bloom and tone-map passes share these controls. This stays
 	// separate from PbrUniforms because authored post-process shaders have a
@@ -595,8 +610,61 @@ namespace engine::render {
 			return SDL_GPU_TEXTUREFORMAT_BC5_RG_UNORM;
 		case graph::ResourceFormat::BC7_SRGB:
 			return SDL_GPU_TEXTUREFORMAT_BC7_RGBA_UNORM_SRGB;
-		default:
-			return SDL_GPU_TEXTUREFORMAT_INVALID;
+		case graph::ResourceFormat::R16:
+			return SDL_GPU_TEXTUREFORMAT_R16_UNORM;
+		case graph::ResourceFormat::RG16:
+			return SDL_GPU_TEXTUREFORMAT_R16G16_UNORM;
+		case graph::ResourceFormat::RGBA16:
+			return SDL_GPU_TEXTUREFORMAT_R16G16B16A16_UNORM;
+		case graph::ResourceFormat::R8_SNORM:
+			return SDL_GPU_TEXTUREFORMAT_R8_SNORM;
+		case graph::ResourceFormat::RG8_SNORM:
+			return SDL_GPU_TEXTUREFORMAT_R8G8_SNORM;
+		case graph::ResourceFormat::RGBA8_SNORM:
+			return SDL_GPU_TEXTUREFORMAT_R8G8B8A8_SNORM;
+		case graph::ResourceFormat::R16_SNORM:
+			return SDL_GPU_TEXTUREFORMAT_R16_SNORM;
+		case graph::ResourceFormat::RG16_SNORM:
+			return SDL_GPU_TEXTUREFORMAT_R16G16_SNORM;
+		case graph::ResourceFormat::RGBA16_SNORM:
+			return SDL_GPU_TEXTUREFORMAT_R16G16B16A16_SNORM;
+		case graph::ResourceFormat::R8U:
+			return SDL_GPU_TEXTUREFORMAT_R8_UINT;
+		case graph::ResourceFormat::RG8U:
+			return SDL_GPU_TEXTUREFORMAT_R8G8_UINT;
+		case graph::ResourceFormat::RGBA8U:
+			return SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UINT;
+		case graph::ResourceFormat::R16U:
+			return SDL_GPU_TEXTUREFORMAT_R16_UINT;
+		case graph::ResourceFormat::RG16U:
+			return SDL_GPU_TEXTUREFORMAT_R16G16_UINT;
+		case graph::ResourceFormat::RGBA16U:
+			return SDL_GPU_TEXTUREFORMAT_R16G16B16A16_UINT;
+		case graph::ResourceFormat::RG32U:
+			return SDL_GPU_TEXTUREFORMAT_R32G32_UINT;
+		case graph::ResourceFormat::RGBA32U:
+			return SDL_GPU_TEXTUREFORMAT_R32G32B32A32_UINT;
+		case graph::ResourceFormat::R8I:
+			return SDL_GPU_TEXTUREFORMAT_R8_INT;
+		case graph::ResourceFormat::RG8I:
+			return SDL_GPU_TEXTUREFORMAT_R8G8_INT;
+		case graph::ResourceFormat::RGBA8I:
+			return SDL_GPU_TEXTUREFORMAT_R8G8B8A8_INT;
+		case graph::ResourceFormat::R16I:
+			return SDL_GPU_TEXTUREFORMAT_R16_INT;
+		case graph::ResourceFormat::RG16I:
+			return SDL_GPU_TEXTUREFORMAT_R16G16_INT;
+		case graph::ResourceFormat::RGBA16I:
+			return SDL_GPU_TEXTUREFORMAT_R16G16B16A16_INT;
+		case graph::ResourceFormat::R32I:
+			return SDL_GPU_TEXTUREFORMAT_R32_INT;
+		case graph::ResourceFormat::RG32I:
+			return SDL_GPU_TEXTUREFORMAT_R32G32_INT;
+		case graph::ResourceFormat::RGBA32I:
+			return SDL_GPU_TEXTUREFORMAT_R32G32B32A32_INT;
+		case graph::ResourceFormat::D16:
+			return SDL_GPU_TEXTUREFORMAT_D16_UNORM;
 		}
+		return SDL_GPU_TEXTUREFORMAT_INVALID;
 	}
 }

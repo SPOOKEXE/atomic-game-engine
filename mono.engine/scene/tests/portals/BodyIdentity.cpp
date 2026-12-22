@@ -53,6 +53,21 @@ TEST_CASE(
 }
 
 TEST_CASE(
+	"characters a scene made before its world was hosted join the host's keys", "[scene][body-identity]"
+) {
+	RegisterSceneClasses();
+	Store store("body identity scene");
+	InstallServices(store);
+	const Entity first = store.Get<Character>(MakeCharacter(store, CharacterDesc{}))->Root;
+	const Entity second = store.Get<Character>(MakeCharacter(store, CharacterDesc{}))->Root;
+	REQUIRE(ConfigureBodyIdentityAuthority(store, 0x1234));
+	CHECK(store.Get<BodyIdentity>(first)->Key == BodyKey{0x1234, 1});
+	CHECK(store.Get<BodyIdentity>(second)->Key == BodyKey{0x1234, 2});
+	CHECK(MintBodyIdentity(store).Key == BodyKey{0x1234, 3});
+	CHECK_FALSE(ConfigureBodyIdentityAuthority(store, 0x9876));
+}
+
+TEST_CASE(
 	"a newly spawned or cloned character root receives one unique body identity", "[scene][body-identity]"
 ) {
 	RegisterSceneClasses();

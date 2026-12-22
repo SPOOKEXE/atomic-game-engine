@@ -1,5 +1,6 @@
 #include "portal/SurfaceCapturePlan.hpp"
 
+#include "RenderTypes.hpp"
 #include "portal/SurfaceCaptureCache.hpp"
 
 #include <engine/scene/cameras/SurfaceCameras.hpp>
@@ -124,9 +125,8 @@ TEST_CASE("surface capture cache reuses only an unchanged retained scene", "[ren
 	const uint64_t signature = SurfaceCaptureSignature(scene.Request);
 	CHECK(cache.NeedsRefresh(signature));
 
-	cache.Commit(signature, 512, false);
+	cache.Commit(signature, false);
 	CHECK_FALSE(cache.NeedsRefresh(signature));
-	CHECK(cache.Pixels == 512);
 	CHECK_FALSE(cache.BudgetExceeded);
 
 	scene.Request.Frame.Position.X = 1.0f;
@@ -140,9 +140,12 @@ TEST_CASE("surface capture cache reuses only an unchanged retained scene", "[ren
 	const uint64_t movedSignature = SurfaceCaptureSignature(scene.Request);
 	scene.Request.MirrorDepth = 1;
 	CHECK(SurfaceCaptureSignature(scene.Request) != movedSignature);
+	const uint64_t depthSignature = SurfaceCaptureSignature(scene.Request);
+	scene.Request.RootLimit = 1;
+	CHECK(SurfaceCaptureSignature(scene.Request) != depthSignature);
 
 	const uint64_t changedSignature = SurfaceCaptureSignature(scene.Request);
-	cache.Commit(changedSignature, 0, true);
+	cache.Commit(changedSignature, true);
 	CHECK_FALSE(cache.NeedsRefresh(changedSignature));
 	CHECK(cache.BudgetExceeded);
 }
@@ -222,6 +225,69 @@ TEST_CASE(
 	REQUIRE(PlanSurfaceCaptures(scene.Request, plan) == SurfaceCaptureStatus::Ok);
 	CHECK(plan.Entries.data() == allocation);
 }
+
+TEST_CASE("facing mirrors nest to the full path bound and no further", "[render][surface-capture-plan]") {
+	MirrorCaptures scene;
+	// Two wide mirrors facing each other, with the eye between them, show each
+	// other at every level.
+	for (auto &mirror : scene.Mirrors) {
+		mirror.PaneFirst = {40, 0, 0};
+		mirror.PaneSecond = {0, 40, 0};
+	}
+	scene.Request.Depth = MAX_CAPTURE_DEPTH;
+	SurfaceCapturePlan plan;
+	REQUIRE(PlanSurfaceCaptures(scene.Request, plan) == SurfaceCaptureStatus::Ok);
+	REQUIRE(plan.Entries.size() == MAX_CAPTURE_DEPTH);
+	for (uint32_t index = 0; index < MAX_CAPTURE_DEPTH; ++index) {
+		INFO("level " << index);
+		const auto &entry = plan.Entries[index];
+		CHECK(entry.Depth == index + 1);
+		CHECK(entry.Slot == int16_t(index % 2));
+		CHECK(entry.RootSlot == 0);
+		CHECK(plan.Postorder[index] == MAX_CAPTURE_DEPTH - 1 - index);
+		if (index + 1 < MAX_CAPTURE_DEPTH) {
+			CHECK(entry.Children[(index + 1) % 2] == index + 1);
+		}
+	}
+
+	scene.Request.Depth = MAX_CAPTURE_DEPTH + 1;
+	CHECK(PlanSurfaceCaptures(scene.Request, plan) == SurfaceCaptureStatus::Invalid);
+	CHECK(plan.Entries.empty());
+}
+
+TEST_CASE("a root limit keeps the mirrors that cover most of the view", "[render][surface-capture-plan]") {
+	MirrorCaptures scene;
+	std::vector<SurfaceView> mirrors(4, scene.Mirrors[0]);
+	const std::array<float, 4> distances{20, 5, 10, 5};
+	for (size_t index = 0; index < mirrors.size(); ++index) {
+		mirrors[index].Index = int16_t(index);
+		mirrors[index].PaneCentre.Z = -distances[index];
+	}
+	// Behind every one of those and facing them, so each picture shows it.
+	mirrors.push_back(scene.Mirrors[1]);
+	mirrors.back().Index = 4;
+	scene.Request.Mirrors = mirrors;
+	scene.Request.Width = 1024;
+	scene.Request.Height = 512;
+	SurfaceCapturePlan plan;
+	const auto roots = [&](uint32_t limit) {
+		scene.Request.RootLimit = limit;
+		REQUIRE(PlanSurfaceCaptures(scene.Request, plan) == SurfaceCaptureStatus::Ok);
+		std::vector<int16_t> slots;
+		for (size_t slot = 0; slot < plan.Roots.size(); ++slot) {
+			if (plan.Roots[slot] != NO_SURFACE_CAPTURE) slots.push_back(int16_t(slot));
+		}
+		return slots;
+	};
+	CHECK(roots(4) == std::vector<int16_t>{0, 1, 2, 3});
+	CHECK(roots(3) == std::vector<int16_t>{1, 2, 3});
+	// The two nearest tie, and the lower slot wins.
+	CHECK(roots(1) == std::vector<int16_t>{1});
+	// The limit counts the view's own mirrors, not the ones inside a picture.
+	CHECK(plan.Entries[plan.Roots[1]].Children[4] != NO_SURFACE_CAPTURE);
+	CHECK(roots(0).empty());
+}
+
 TEST_CASE(
 	"surface planning refuses exhausted budgets before leaving partial captures",
 	"[render][surface-capture-plan]"
@@ -451,6 +517,33 @@ TEST_CASE("a capture keeps only the world slots its frustum can see", "[render][
 	CHECK(bounds.Blocks.empty());
 }
 
+TEST_CASE("a pane box reaches a pixel only if it covers a pixel centre", "[render][surface-capture-plan]") {
+	// An identity projection onto a 4x4 image: world x and y in [-1, 1] land
+	// on pixels [0, 4], so the centres sit at world -0.75, -0.25, 0.25, 0.75.
+	const glm::mat4 flat{1.0f};
+	const auto at = [](float x, float y) { return core::CFrame(core::Vector3{x, y, 0.5f}); };
+
+	// Between four centres, and on one.
+	CHECK_FALSE(BoxReachesPixelCentre(flat, at(0, 0), {0.1f, 0.1f, 0.1f}, 4, 4));
+	CHECK(BoxReachesPixelCentre(flat, at(0.25f, 0.25f), {0.01f, 0.01f, 0.01f}, 4, 4));
+	// Within the sixteenth-of-a-pixel margin of a centre.
+	CHECK(BoxReachesPixelCentre(flat, at(0.25f + 0.03f, 0.25f), {0.01f, 0.01f, 0.01f}, 4, 4));
+	// Outside the image.
+	CHECK_FALSE(BoxReachesPixelCentre(flat, at(1.5f, 0), {0.2f, 0.2f, 0.2f}, 4, 4));
+
+	// A diagonal sliver whose bounds hold several centres but whose outline,
+	// on the pixel line y = x + 0.5, passes between them.
+	const core::CFrame turned = core::CFrame::FromAxisAngle(core::Vector3{0, 0, 1}, 0.78539816f);
+	const core::Vector3 sliver{0.6f, 0.02f, 0.02f};
+	CHECK_FALSE(BoxReachesPixelCentre(flat, at(0, 0.25f) * turned, sliver, 4, 4));
+	CHECK(BoxReachesPixelCentre(flat, at(0.25f, 0.25f) * turned, sliver, 4, 4));
+
+	// A corner behind the eye has no bounded footprint.
+	scene::Camera camera;
+	const glm::mat4 viewProjection = scene::ResolveCamera({}, camera, 1).ViewProjection;
+	CHECK(BoxReachesPixelCentre(viewProjection, core::CFrame(core::Vector3{0, 0, 0}), {1, 1, 1}, 4, 4));
+}
+
 TEST_CASE("a one-sided mirror seen from behind gets no capture", "[render][surface-capture-plan]") {
 	MirrorCaptures scene;
 	scene.Request.Depth = 1;
@@ -506,4 +599,18 @@ TEST_CASE(
 	REQUIRE(child != NO_SURFACE_CAPTURE);
 	CHECK(plan.Entries[child].Depth == 2);
 	CHECK(plan.Entries[child].Slot == 1);
+}
+
+TEST_CASE("a surface's rate cap drops frames rather than queueing them", "[render][surface-capture-plan]") {
+	using engine::render::DueToDraw;
+	// Never drawn draws now, whatever the cap says: a pane walked up to must
+	// not show its own tint for an interval before the picture arrives.
+	CHECK(DueToDraw(-1.0, 120.0f, 0.0));
+	CHECK_FALSE(DueToDraw(1.0, 120.0f, 1.0 + 1.0 / 240.0));
+	CHECK(DueToDraw(1.0, 120.0f, 1.0 + 1.0 / 60.0));
+	// Zero asks for every frame, a negative rate must not black a surface out,
+	// and a clock that has not advanced must not freeze every capped one.
+	CHECK(DueToDraw(1.0, 0.0f, 1.0));
+	CHECK(DueToDraw(1.0, -30.0f, 1.0));
+	CHECK(DueToDraw(1.0, 120.0f, 1.0));
 }

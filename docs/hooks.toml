@@ -1,0 +1,529 @@
+# Hook registry. This is the file to edit.
+#
+# `just hooks` writes docs/engine/HOOKS.md from this file. `just hooks-check`
+# fails when the page is stale, when a hook registered in code is missing here
+# (or the reverse), or when a shipped preset compiles the test family in.
+#
+# [[family]]    one `core::HookFamily`, in that enum's order. `sites` are the
+#               files whose string literals are its registered names. A test hook
+#               is found by its `ENGINE_TEST_HOOK` declaration, wherever it is.
+# [[hook]]      one registered hook: its family, stable name and the boundary it
+#               records at. The data factory hooks also say where they are
+#               admitted and collected.
+# [[rule]]      a contract every hook keeps.
+# [[planned]]   render cleanup still owed after the hook work.
+
+summary = """
+A hook is a named, fixed point in an engine pipeline where a benchmark, test,
+data factory, MCP client or Studio panel reads an owned value record. Each hook
+belongs to one family, and a family is what a host switches on.
+"""
+
+[[family]]
+name = "data-factory"
+prefixes = ["data_capture.", "view."]
+shipped = true
+switch = "A live hook connection of a data factory session"
+sites = [
+	"mono.engine/render/src/capture/DataFactoryHookBind.cpp",
+]
+readers = [
+	"mono.engine/render/src/capture/ScriptDataCaptureBridge.cpp",
+]
+tests = ["mono.engine/render/tests/capture/DataFactoryHookBind.cpp"]
+bench = "just data-capture-hook-bench 5"
+limits = "mono.engine/render/include/engine/render/capture/DataFactoryHookBind.hpp"
+summary = """
+`DataFactoryHookBind` owns hook registration, session connections, pending
+batches, completed bundles, generation-checked handles, budgets and teardown.
+Hooks run at static render graph seams. There is no callback graph and no user
+code on a render thread.
+"""
+
+[[family]]
+name = "render"
+prefixes = ["render."]
+shipped = true
+switch = "`HookSwitch::Ask` on the renderer"
+sites = ["mono.engine/render/include/engine/render/pipeline/PipelineRecords.hpp"]
+readers = [
+	"mono.engine/render/include/engine/render/pipeline/PipelineReaders.hpp",
+	"mono.client/src/RenderObservation.cpp",
+	"mono.studio/src/RenderPipelineFrames.cpp",
+]
+tests = [
+	"mono.engine/render/tests/pipeline/PipelineRecords.cpp",
+	"mono.engine/render/tests/pipeline/PipelineReaders.cpp",
+	"mono.engine/render/tests/pipeline/PipelineRecordsGpu.cpp",
+]
+bench = "just render-hook-bench"
+summary = """
+What each `Renderer::Render` call did: records per world, view, graph node and
+pass, and one record per stage that did work, with its draws, dispatches, moved
+bytes and counters. Device time arrives on later `render.pass-gpu` records. The
+switch belongs to the renderer, because one frame draws several worlds.
+"""
+
+[[family]]
+name = "physics"
+prefixes = ["physics."]
+shipped = true
+switch = "`Store::AskHooks` on the world"
+sites = ["mono.engine/physics/include/engine/physics/Observation.hpp"]
+readers = [
+	"mono.engine/control/include/engine/control/features/PhysicsObservation.hpp",
+	"mono.server/src/ObservationSink.cpp",
+]
+tests = ["mono.complexsims/suites/physics/tests/Observation.cpp"]
+summary = """
+One record per stage, physics root and step: counts, and the stage's time on the
+calling thread. Workspace is root 0, and each ViewportFrame with physics records
+under its own id. `core::Metrics` mirrors the numbers while the family is on.
+"""
+
+[[family]]
+name = "replication"
+prefixes = ["replication.", "portal."]
+shipped = true
+switch = "`Store::AskHooks` on the world"
+sites = [
+	"mono.engine/replication/src/Observation.cpp",
+	"mono.engine/script/include/engine/script/PortalObservation.hpp",
+]
+readers = [
+	"mono.engine/control/include/engine/control/features/ReplicationObservation.hpp",
+	"mono.server/src/ObservationSink.cpp",
+]
+tests = [
+	"mono.engine/replication/tests/Observation.cpp",
+	"mono.engine/script/tests/PortalTransfer.cpp",
+]
+summary = """
+Completed authority and replica exchanges, and the portal transfers that hand a
+body from one world to another. Wire payloads and component rows stay private.
+"""
+
+[[family]]
+name = "test"
+prefixes = ["test."]
+shipped = false
+switch = "`TestHook::Arm` in a test or benchmark"
+sites = []
+readers = ["tests and benchmarks of the module that declares the hook"]
+tests = ["mono.engine/core/tests/TestHook.cpp"]
+summary = """
+Fault injection and output overrides. `MONO_TEST_HOOKS` is off in every shipped
+preset, where `core::TestHook` is an empty type and no hook name is in the
+program.
+"""
+
+[[hook]]
+family = "data-factory"
+name = "data_capture.<channel>"
+boundary = "At the derived capture node, after the base node's output is recorded"
+kind = "data_capture"
+access = "async_observation"
+node_kind = "capture"
+registered = "DataFactoryHookBind::RegisterBuiltInDataCaptureHooks"
+admitted = "mono.engine/render/src/capture/ScriptDataCaptureBridge.cpp (ArmDataCapture, CallHooks)"
+observed = "mono.engine/render/src/nodes/OutputNodes.cpp (Observe at the derived capture node)"
+collected = "DataFactoryHookBind::Pump, TakeCompleted"
+summary = """
+One hook per capture channel. A connection names the authored base node and
+`DataCaptureNode` derives the channel node. The node freezes an owned
+`RenderObservationContext` and queues a `ResourceImage` readback; `Pump`
+publishes a bundle only when every required plane agrees on world, snapshot,
+frame, pipeline revision, view slot, camera, crop and dimensions.
+"""
+# Channels registered from DataCaptureChannelName in
+# mono.engine/render/src/capture/DataCapture.cpp. Each becomes `data_capture.<name>`.
+channels = [
+	{ name = "rgb_linear_hdr", what = "Linear HDR colour." },
+	{ name = "linear_depth", what = "Linear view depth." },
+	{ name = "shading_normal", what = "Shading normal." },
+	{ name = "pbr_albedo", what = "Authored base colour." },
+	{ name = "pbr_material", what = "Roughness and metallic." },
+	{ name = "pbr_emissive", what = "Authored emissive." },
+	{ name = "pbr_specular", what = "Authored specular factor." },
+	{ name = "pbr_transmission", what = "Authored transmission factor." },
+	{ name = "mesh_uv", what = "Interpolated mesh texcoords at visible opaque pixels." },
+	{ name = "ambient_occlusion", what = "Screen-space AO estimate, not ground truth." },
+	{ name = "object_ids", what = "Per-pixel object label." },
+	{ name = "semantic_ids", what = "Per-pixel semantic label." },
+	{ name = "part_ids", what = "Per-pixel part label." },
+	{ name = "first_surface_validity", what = "Where the first surface is valid." },
+	{ name = "second_surface_depth", what = "Depth of the second surface." },
+	{ name = "second_surface_validity", what = "Where the second surface is valid." },
+	{ name = "motion_vectors", what = "Screen-space motion from temporal history." },
+	{ name = "directional_response", what = "Directional light response." },
+	{ name = "shadow_visibility", what = "Directional shadow visibility." },
+	{ name = "local_light_contribution", what = "Selected local light contribution, via ApplyLocalLightCapture in Renderer.cpp." },
+	{ name = "local_light_shadow_visibility", what = "Selected local light shadow visibility." },
+	{ name = "packed_gpu", what = "Packed GPU planes for bulk export." },
+]
+# Channels in the enum that are not registered as hooks.
+skipped = [
+	{ name = "optical_flow", why = "Not a hook yet; skipped in RegisterBuiltInDataCaptureHooks." },
+]
+
+[[hook]]
+family = "data-factory"
+name = "view.camera"
+boundary = "Before `RenderView` records the matching view"
+kind = "view_mutation"
+access = "synchronous_mutation"
+node_kind = "view"
+registered = "DataFactoryHookBind::RegisterBuiltInViewMutationHooks"
+admitted = "DataFactoryHookBind::ArmViewMutation"
+observed = "mono.engine/render/src/presentation/FrameBatch.cpp (ConsumeViewMutation before RenderView)"
+collected = "DataFactoryHookBind::PollViewMutation, ReleaseViewMutation"
+mutates = ["camera_frame", "camera", "projection"]
+summary = """
+One-shot owned patch for one exact world, snapshot, pipeline revision and view
+slot. The renderer copies the caller view, applies the patch, forces camera
+damage and leaves the caller view unchanged. The next matching submission
+restores the original view; only a successful submission reports `applied`.
+"""
+
+[[hook]]
+family = "render"
+name = "render.frame"
+boundary = "After `Render` returned: outcome, CPU time, work, memory and frames in flight, once per world"
+
+[[hook]]
+family = "render"
+name = "render.view"
+boundary = "After one view recorded its commands: CPU time, work, visible and culled instances"
+
+[[hook]]
+family = "render"
+name = "render.node"
+boundary = "After one graph node ran: its CPU time, its work and whether its handler accepted it"
+
+[[hook]]
+family = "render"
+name = "render.pass"
+boundary = "After one named pass was recorded: its CPU time and its work"
+
+[[hook]]
+family = "render"
+name = "render.pass-gpu"
+boundary = "When the timestamps of one earlier pass completed: its device time, each reported once"
+
+[[hook]]
+family = "render"
+name = "render.scene-plan"
+boundary = "After a view chose what to draw, before its first command"
+
+[[hook]]
+family = "render"
+name = "render.shadow"
+boundary = "The shadow maps a frame drew or cleared"
+
+[[hook]]
+family = "render"
+name = "render.surface-capture"
+boundary = "The mirror and portal views a frame captured and the panes it looked up"
+
+[[hook]]
+family = "render"
+name = "render.wormholes"
+boundary = "The lens pass: mouths, pixels, cube texels and table uploads"
+
+[[hook]]
+family = "render"
+name = "render.weather"
+boundary = "Weather fields, rays, history, wetness and rain maps"
+
+[[hook]]
+family = "render"
+name = "render.weather-shadow"
+boundary = "The cloud shadow map: dispatches, rebuilds and refusals"
+
+[[hook]]
+family = "render"
+name = "render.weather-simulation"
+boundary = "The stateful weather cells stepped on the device"
+
+[[hook]]
+family = "render"
+name = "render.particles"
+boundary = "Particle emission and integration, and the bytes they uploaded"
+
+[[hook]]
+family = "render"
+name = "render.composite"
+boundary = "Clears, copies, transparency, overlays and the other full-screen work"
+
+[[hook]]
+family = "render"
+name = "render.capture"
+boundary = "Scene and data capture readbacks"
+
+[[hook]]
+family = "render"
+name = "render.image-release"
+boundary = "A resource, portal or capture tree image was asked to leave, frame or not"
+
+[[hook]]
+family = "physics"
+name = "physics.assemblies"
+boundary = "After the welded assemblies were found, before anything moved: how many, their parts, the changed ones"
+
+[[hook]]
+family = "physics"
+name = "physics.post-integration"
+boundary = "After the awake bodies moved: how many"
+
+[[hook]]
+family = "physics"
+name = "physics.continuous"
+boundary = "After fast bodies were swept: bodies stopped at an impact, resweeps, conservative fallbacks"
+
+[[hook]]
+family = "physics"
+name = "physics.broad-phase-index"
+boundary = "After the collider indexes were updated: grid or tree, refits, reinserts, rebuilds, cell sizes"
+
+[[hook]]
+family = "physics"
+name = "physics.broad-phase"
+boundary = "After the candidate pairs were written"
+
+[[hook]]
+family = "physics"
+name = "physics.pre-solve"
+boundary = "After narrow phase, before Solve: manifolds, the contact cache, speculative contacts, what a contact rule let pass"
+
+[[hook]]
+family = "physics"
+name = "physics.completed-solver"
+boundary = "After Solve, before Publish changes a row: bodies, rows, islands solved and asleep, sleepers roused, worker time"
+
+[[hook]]
+family = "physics"
+name = "physics.joints"
+boundary = "The joints the same solve held: solved, driving, broken by their load, and left out past the cap"
+
+[[hook]]
+family = "physics"
+name = "physics.publish"
+boundary = "After the answer was written back: bodies written, woken, slept"
+
+[[hook]]
+family = "physics"
+name = "physics.contact-events"
+boundary = "The touches Publish reported: began, persisted, ended, and the contact reports made and dropped"
+
+[[hook]]
+family = "physics"
+name = "physics.memory"
+boundary = "What the root's storage holds after Publish"
+
+[[hook]]
+family = "physics"
+name = "physics.queries"
+boundary = "Once per tick: the world's queries, their hits and the colliders they tested"
+
+[[hook]]
+family = "replication"
+name = "replication.authority.published"
+boundary = "One authority-to-client publication was handed to the transport"
+
+[[hook]]
+family = "replication"
+name = "replication.authority.received"
+boundary = "One valid inbound message was accepted for processing"
+
+[[hook]]
+family = "replication"
+name = "replication.authority.applied"
+boundary = "One inbound message changed authority state"
+
+[[hook]]
+family = "replication"
+name = "replication.authority.rejected"
+boundary = "One inbound message was refused"
+
+[[hook]]
+family = "replication"
+name = "replication.authority.repaired"
+boundary = "One audit answer scheduled rows for recovery"
+
+[[hook]]
+family = "replication"
+name = "replication.authority.dropped"
+boundary = "The transport declined a message the authority had built"
+
+[[hook]]
+family = "replication"
+name = "replication.replica.applied"
+boundary = "One server message was applied to the replica world"
+
+[[hook]]
+family = "replication"
+name = "replication.replica.rejected"
+boundary = "One server message was refused before it changed the replica world"
+
+[[hook]]
+family = "replication"
+name = "portal.arrival"
+boundary = "The destination world admitted a transferred body"
+
+[[hook]]
+family = "replication"
+name = "portal.input"
+boundary = "One player input was applied, scheduled or skipped around a transfer"
+
+[[hook]]
+family = "replication"
+name = "portal.handoff"
+boundary = "One side of a transfer changed handoff stage"
+
+[[hook]]
+family = "test"
+name = "test.frame-batch-group-failure"
+boundary = "Before the view group the hook's value names is recorded"
+
+[[hook]]
+family = "test"
+name = "test.frame-batch-acquisition-failure"
+boundary = "Before the next batch acquires its swapchain image"
+
+[[hook]]
+family = "test"
+name = "test.frame-batch-submit-failure"
+boundary = "Before the next batch command is submitted"
+
+[[hook]]
+family = "test"
+name = "test.queue-submission-failure"
+boundary = "Before a queue batch submits the packet the hook's value counts to"
+
+[[hook]]
+family = "test"
+name = "test.queue-handoff-result-loss"
+boundary = "After the next queue packet was submitted, before its result is read"
+
+[[hook]]
+family = "test"
+name = "test.queue-cancellation-result-loss"
+boundary = "After a failed batch cancelled its commands, before the results are read"
+
+[[hook]]
+family = "test"
+name = "test.queue-drain-failure"
+boundary = "Before a partly submitted batch waits for the device"
+
+[[hook]]
+family = "test"
+name = "test.gbuffer-pipeline-failure"
+boundary = "Before `Initialise` creates the eight-target G-buffer pipeline"
+
+[[hook]]
+family = "test"
+name = "test.deferred-pipeline-failure"
+boundary = "Before a pipeline variant is created on first use"
+
+[[hook]]
+family = "test"
+name = "test.particle-field-allocation-failure"
+boundary = "Before the next device particle field buffer is created"
+
+[[hook]]
+family = "test"
+name = "test.wormhole-exit-output"
+boundary = "The lens pass writes each pixel's encoded exit instead of colour"
+
+[[hook]]
+family = "test"
+name = "test.wormhole-step-output"
+boundary = "The lens pass writes each pixel's march step count instead of colour"
+
+[[hook]]
+family = "test"
+name = "test.wormhole-synchronous-bake"
+boundary = "A missing lens table is baked on the recording thread"
+
+[[hook]]
+family = "test"
+name = "test.wormhole-parallax-off"
+boundary = "The lens pass samples its cubes without parallax correction"
+
+[[hook]]
+family = "test"
+name = "test.weather-presentation-clock"
+boundary = "Weather presents at the hook's value in nanoseconds, not the live clock"
+
+[[hook]]
+family = "test"
+name = "test.portal-producer-restart"
+boundary = "A destination server stops its portal image producer at a lease request"
+
+[[hook]]
+family = "test"
+name = "test.portal-acknowledgement-loss"
+boundary = "A source server loses the next portal lease acknowledgement"
+
+[[hook]]
+family = "test"
+name = "test.cloth-step-capture"
+boundary = "Before a cloth or soft body solver step, whose inputs are written to a directory"
+
+[[hook]]
+family = "test"
+name = "test.cloth-islands"
+boundary = "At the end of a cloth step, which keeps its islands, a hash of every particle and island part it left, and a hash of every particle's piece"
+
+[[hook]]
+family = "test"
+name = "test.cloth-energy"
+boundary = "At the end of a cloth step, which keeps each island's energy at its start and end, its counted losses and the remainder"
+
+[[rule]]
+title = "Stable string names"
+body = "`<prefix><boundary>` is the identity in manifests, logs, MCP and benchmark output. Enum values and slot indices are process-local and never saved."
+
+[[rule]]
+title = "Owned values only"
+body = "Records, contexts and bundles hold names, counts, timings and copied values. No world, renderer, texture, command buffer, ECS row or callback pointer enters them."
+
+[[rule]]
+title = "Records, not callbacks"
+body = "The pipeline appends to a bounded `core::HookRing`. Consumers copy completed records after the tick or frame, so no consumer code runs on a solver or render thread."
+
+[[rule]]
+title = "Bounded and counted"
+body = "A ring has a fixed capacity, overwrites its oldest record when full and counts every overwrite. A full data factory budget returns Capacity or Backpressured and changes no ownership."
+
+[[rule]]
+title = "Availability mask"
+body = "A record says which of its fields were measured. Zero never means not measured."
+
+[[rule]]
+title = "Read to report"
+body = "Nothing reads a record or a family switch to decide what the engine computes. A recorded run replays the same with any family on or off."
+
+[[rule]]
+title = "An off family is one branch"
+body = "A boundary asks `HookSwitch::Has` once. Off, it measures nothing, records nothing and allocates nothing."
+
+[[rule]]
+title = "No waiting"
+body = "A hook never waits for a GPU fence or another thread. Readback is queued; Pump only checks completed work."
+
+[[rule]]
+title = "Atomic connect and bundles"
+body = "ConnectHooks validates the whole set before changing anything. A failed required hook fails the whole bundle; partial bytes are never presented as success."
+
+[[rule]]
+title = "Generation handles"
+body = "Handles are {slot, generation}. A released slot bumps its generation, so a stale handle cannot touch a new object."
+
+[[rule]]
+title = "Teardown order"
+body = "Close the connection, cancel pending readback tokens, drop completed bundles, release scratch, invalidate the generation. World teardown and renderer shutdown do the same."
+
+[[rule]]
+title = "Saving is outside"
+body = "The binder returns owned records. The external data factory saves payloads, verifies hashes and commits the manifest last."

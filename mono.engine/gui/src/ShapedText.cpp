@@ -1,3 +1,4 @@
+#include <engine/core/Paths.hpp>
 #include <engine/gui/ShapedText.hpp>
 
 #include <ft2build.h>
@@ -5,11 +6,15 @@
 
 #include <SheenBidi/SheenBidi.h>
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <fstream>
 #include <hb-ft.h>
 #include <hb.h>
 #include <limits>
 #include <linebreak.h>
+#include <memory>
+#include <mutex>
 #include <numeric>
 #include <unordered_map>
 #include <unordered_set>
@@ -39,6 +44,18 @@ namespace engine::gui {
 			return library.Value;
 		}
 
+		// FreeType asks for opening and closing faces of one library to be
+		// serialised. Using separate faces on separate threads needs nothing.
+		std::mutex &LibraryGuard() {
+			static std::mutex guard;
+			return guard;
+		}
+
+		void CloseFace(FT_Face face) {
+			const std::scoped_lock held(LibraryGuard());
+			FT_Done_Face(face);
+		}
+
 		struct OpenFace {
 			const FontPackageFace *Definition = nullptr;
 			FT_Face Value = nullptr;
@@ -51,11 +68,19 @@ namespace engine::gui {
 			uint32_t End = 0;
 		};
 
+		// Sizes a face so one line of it is `pixels` tall.
+		bool SizeToLine(FT_Face face, FT_UInt pixels) {
+			const FT_F26Dot6 em =
+				EmForLine(face->units_per_EM, face->ascender, face->descender, static_cast<float>(pixels));
+			return FT_Set_Char_Size(face, 0, em, 72, 72) == 0;
+		}
+
 		bool Open(const FontPackageFace &definition, FT_Face &out) {
 			out = nullptr;
 			if (Library() == nullptr || definition.Bytes.empty()) {
 				return false;
 			}
+			const std::scoped_lock held(LibraryGuard());
 			return FT_New_Memory_Face(
 					   Library(),
 					   reinterpret_cast<const FT_Byte *>(definition.Bytes.data()),
@@ -70,11 +95,21 @@ namespace engine::gui {
 		// far more than shaping a label, and a label whose text changes every
 		// frame is shaped every frame. An entry is keyed by the package's content
 		// signature and the face's byte address and length, so it is reused only
-		// while those same bytes are live. A full cache is emptied, not evicted.
+		// while those same bytes are live. A cache without room for the next
+		// request is emptied before it, never during it: one request holds a face
+		// of every family at once.
 		class FaceCache {
 		  public:
 			~FaceCache() {
 				Clear();
+			}
+
+			// Makes room for `count` more faces. Every face handed out before is
+			// closed when there was none.
+			void Reserve(size_t count) {
+				if (Entries.size() + count > CAPACITY) {
+					Clear();
+				}
 			}
 
 			// The face at that size, opened on a miss. A null face when the bytes
@@ -90,17 +125,14 @@ namespace engine::gui {
 				if (!Open(definition, face)) {
 					return {};
 				}
-				if (FT_Set_Pixel_Sizes(face, 0, pixels) != 0) {
-					FT_Done_Face(face);
+				if (!SizeToLine(face, pixels)) {
+					CloseFace(face);
 					return {};
 				}
 				hb_font_t *font = hb_ft_font_create_referenced(face);
 				if (font == nullptr) {
-					FT_Done_Face(face);
+					CloseFace(face);
 					return {};
-				}
-				if (Entries.size() == CAPACITY) {
-					Clear();
 				}
 				Entries.push_back(
 					Entry{package, definition.Bytes.data(), definition.Bytes.size(), pixels, face, font}
@@ -109,8 +141,9 @@ namespace engine::gui {
 			}
 
 		  private:
-			// A few faces at a few sizes each, with room to spare.
-			static constexpr size_t CAPACITY = 64;
+			// Every bundled family at some forty sizes, which is more than a busy
+			// interface shows.
+			static constexpr size_t CAPACITY = 256;
 
 			struct Entry {
 				uint64_t Package = 0;
@@ -124,7 +157,7 @@ namespace engine::gui {
 			void Clear() {
 				for (const Entry &entry : Entries) {
 					hb_font_destroy(entry.Font);
-					FT_Done_Face(entry.Face);
+					CloseFace(entry.Face);
 				}
 				Entries.clear();
 			}
@@ -217,6 +250,14 @@ namespace engine::gui {
 			return order.front();
 		}
 
+		// Whether a face can draw `codepoint`. Variation selectors, joiners and the
+		// other default ignorable characters draw nothing, so no face has to hold
+		// them.
+		bool Draws(const OpenFace &face, utf8proc_int32_t codepoint) {
+			return FT_Get_Char_Index(face.Value, static_cast<FT_ULong>(codepoint)) != 0 ||
+				   utf8proc_get_property(codepoint)->ignorable != 0;
+		}
+
 		size_t FaceForGrapheme(
 			const std::vector<OpenFace> &faces,
 			const std::vector<size_t> &order,
@@ -228,9 +269,7 @@ namespace engine::gui {
 				const bool supportsEveryCodepoint = std::all_of(
 					codepoints.begin() + static_cast<std::ptrdiff_t>(begin),
 					codepoints.begin() + static_cast<std::ptrdiff_t>(end),
-					[&faces, face](utf8proc_int32_t codepoint) {
-						return FT_Get_Char_Index(faces[face].Value, static_cast<FT_ULong>(codepoint)) != 0;
-					}
+					[&faces, face](utf8proc_int32_t codepoint) { return Draws(faces[face], codepoint); }
 				);
 				if (supportsEveryCodepoint) {
 					return face;
@@ -252,6 +291,7 @@ namespace engine::gui {
 			size_t endIndex,
 			uint32_t sourceEnd,
 			bool rightToLeft,
+			std::span<const TextFeature> requested,
 			ShapedText &out
 		) {
 			hb_font_t *font = face.Font;
@@ -267,20 +307,27 @@ namespace engine::gui {
 			hb_buffer_set_direction(buffer, rightToLeft ? HB_DIRECTION_RTL : HB_DIRECTION_LTR);
 			for (size_t index = beginIndex; index < endIndex; index++) {
 				const utf8proc_int32_t codepoint = codepoints[index];
-				const hb_codepoint_t shaped =
-					FT_Get_Char_Index(face.Value, static_cast<FT_ULong>(codepoint)) != 0
-						? static_cast<hb_codepoint_t>(codepoint)
-						: static_cast<hb_codepoint_t>(0xFFFD);
+				const hb_codepoint_t shaped = Draws(face, codepoint) ? static_cast<hb_codepoint_t>(codepoint)
+																	 : static_cast<hb_codepoint_t>(0xFFFD);
 				hb_buffer_add(buffer, shaped, offsets[index]);
 			}
 			hb_buffer_guess_segment_properties(buffer);
 			// Source spans, carets and selection are addressed in UTF-8 boundaries.
 			// A discretionary ligature collapses two independently stylable source
 			// characters into one cluster, so keep those characters separate until
-			// the API can represent an intra-ligature paint split.
-			hb_feature_t features[1]{};
-			hb_feature_from_string("liga=0", -1, &features[0]);
-			hb_shape(font, buffer, features, 1);
+			// the API can represent an intra-ligature paint split. An author who
+			// asks for `liga` by name gets it, because later settings win.
+			std::array<hb_feature_t, MAXIMUM_TEXT_FEATURES + 1> features{};
+			unsigned int featureCount = 0;
+			const auto select = [&](uint32_t tag, uint32_t value) {
+				features[featureCount++] =
+					hb_feature_t{tag, value, HB_FEATURE_GLOBAL_START, HB_FEATURE_GLOBAL_END};
+			};
+			select(HB_TAG('l', 'i', 'g', 'a'), 0);
+			for (const TextFeature &feature :
+				 requested.first(std::min(requested.size(), MAXIMUM_TEXT_FEATURES)))
+				select(feature.Tag, feature.Value);
+			hb_shape(font, buffer, features.data(), featureCount);
 
 			unsigned int count = 0;
 			const hb_glyph_info_t *info = hb_buffer_get_glyph_infos(buffer, &count);
@@ -323,18 +370,52 @@ namespace engine::gui {
 		}
 	}
 
+	TextFeatures ParseTextFeatures(std::string_view list) {
+		TextFeatures out;
+		const auto refuse = [&out](TextFeatureStatus status) {
+			out.Count = 0;
+			out.Status = status;
+			return out;
+		};
+		const auto trim = [](std::string_view text) {
+			constexpr std::string_view BLANK = " \t\r\n";
+			const size_t first = text.find_first_not_of(BLANK);
+			if (first == std::string_view::npos) return std::string_view{};
+			return text.substr(first, text.find_last_not_of(BLANK) - first + 1);
+		};
+		if (trim(list).empty()) return out;
+
+		while (true) {
+			const size_t comma = list.find(',');
+			const std::string_view entry = trim(list.substr(0, comma));
+			if (entry.empty()) return refuse(TextFeatureStatus::Malformed);
+			if (entry.find('[') != std::string_view::npos) return refuse(TextFeatureStatus::Partial);
+			// HarfBuzz pads a short tag with spaces; no registered tag is short.
+			hb_feature_t feature{};
+			if (out.Count == MAXIMUM_TEXT_FEATURES ||
+				!hb_feature_from_string(entry.data(), static_cast<int>(entry.size()), &feature) ||
+				(feature.tag & 0xFFu) == ' ') {
+				return refuse(TextFeatureStatus::Malformed);
+			}
+			out.Values[out.Count++] = TextFeature{feature.tag, feature.value};
+			if (comma == std::string_view::npos) return out;
+			list.remove_prefix(comma + 1);
+		}
+	}
+
 	bool FontPackage::Add(core::Name name, FontFace role, std::span<const std::byte> bytes) {
+		const std::vector<FontPackageFace> &known = Faces();
 		const size_t usedBytes = std::accumulate(
-			Entries.begin(), Entries.end(), size_t{0}, [](size_t total, const FontPackageFace &entry) {
+			known.begin(), known.end(), size_t{0}, [](size_t total, const FontPackageFace &entry) {
 				return total + entry.Bytes.size();
 			}
 		);
 		if (!name.IsValid() || bytes.empty() || bytes.size() > MAXIMUM_FONT_PACKAGE_BYTES ||
-			Entries.size() == MAXIMUM_FONT_PACKAGE_FACES ||
+			known.size() == MAXIMUM_FONT_PACKAGE_FACES ||
 			bytes.size() > MAXIMUM_FONT_PACKAGE_TOTAL_BYTES - usedBytes || Library() == nullptr) {
 			return false;
 		}
-		if (std::any_of(Entries.begin(), Entries.end(), [name](const FontPackageFace &entry) {
+		if (std::any_of(known.begin(), known.end(), [name](const FontPackageFace &entry) {
 				return entry.Name == name;
 			})) {
 			return false;
@@ -348,7 +429,7 @@ namespace engine::gui {
 		if (!Open(candidate, face)) {
 			return false;
 		}
-		FT_Done_Face(face);
+		CloseFace(face);
 		const auto fold = [this](uint8_t byte) { Fingerprint = (Fingerprint ^ byte) * 1099511628211ull; };
 		const auto foldSize = [&fold](size_t size) {
 			const uint64_t width = size;
@@ -362,12 +443,36 @@ namespace engine::gui {
 		foldSize(bytes.size());
 		for (std::byte byte : bytes)
 			fold(std::to_integer<uint8_t>(byte));
-		Entries.push_back(std::move(candidate));
+		if (Entries.use_count() != 1) Entries = std::make_shared<std::vector<FontPackageFace>>(known);
+		Entries->push_back(std::move(candidate));
 		return true;
 	}
 
+	FontPackage BundledFontPackage() {
+		FontPackage package;
+		for (const auto &[file, role] : std::array{
+				 std::pair{"Inter.ttf", FontFace::Regular},
+				 std::pair{"Roboto.ttf", FontFace::Bold},
+				 std::pair{"NotoSans.ttf", FontFace::Italic},
+				 std::pair{"JetBrainsMono.ttf", FontFace::Code},
+				 std::pair{"NotoSansSymbols2.ttf", FontFace::Regular},
+				 std::pair{"NotoSansSymbols.ttf", FontFace::Regular},
+			 }) {
+			std::ifstream input(core::Paths::Fonts() / file, std::ios::binary | std::ios::ate);
+			if (!input) continue;
+			const std::streamsize size = input.tellg();
+			if (size <= 0 || static_cast<uint64_t>(size) > MAXIMUM_FONT_PACKAGE_BYTES) continue;
+			std::vector<std::byte> bytes(static_cast<size_t>(size));
+			input.seekg(0);
+			if (!input.read(reinterpret_cast<char *>(bytes.data()), size)) continue;
+			(void)package.Add(core::Name(std::string("fonts/") + file), role, bytes);
+		}
+		return package;
+	}
+
 	const std::vector<FontPackageFace> &FontPackage::Faces() const {
-		return Entries;
+		static const std::vector<FontPackageFace> none;
+		return Entries != nullptr ? *Entries : none;
 	}
 
 	uint64_t FontPackage::Signature() const {
@@ -410,6 +515,7 @@ namespace engine::gui {
 
 		std::vector<OpenFace> faces;
 		faces.reserve(package.Faces().size());
+		OpenFaces().Reserve(package.Faces().size());
 		for (const FontPackageFace &definition : package.Faces()) {
 			const OpenFace face =
 				OpenFaces().Find(package.Signature(), definition, static_cast<FT_UInt>(pixelHeight));
@@ -476,7 +582,7 @@ namespace engine::gui {
 							}
 						);
 					}
-					if (previousFace == std::numeric_limits<size_t>::max()) {
+					if (selected != previousFace) {
 						sliceBegin = index;
 					}
 					previousFace = selected;
@@ -507,6 +613,7 @@ namespace engine::gui {
 							slice.End,
 							sourceEnd,
 							rightToLeft,
+							request.Features,
 							out
 						)) {
 						withinGlyphLimit = false;
@@ -551,7 +658,8 @@ namespace engine::gui {
 					request.Text.substr(paragraph, end - paragraph),
 					request.Role,
 					request.Direction,
-					request.PixelSize
+					request.PixelSize,
+					request.Features
 				}
 			);
 			if (part.Status != TextShapeStatus::Ok) return part;
@@ -646,8 +754,9 @@ namespace engine::gui {
 			for (ContextShape &context : contexts)
 				if (context.Role == role && context.PixelSize == pixelSize) return &context;
 			if (contexts.size() == 64) return nullptr;
-			ShapedText contextual =
-				ShapeText(package, TextShapeRequest{request.Text, role, request.Direction, pixelSize});
+			ShapedText contextual = ShapeText(
+				package, TextShapeRequest{request.Text, role, request.Direction, pixelSize, request.Features}
+			);
 			if (contextual.Status != TextShapeStatus::Ok) return nullptr;
 			contexts.push_back(indexed(role, pixelSize, std::move(contextual)));
 			return &contexts.back();
@@ -881,6 +990,31 @@ namespace engine::gui {
 					descent
 				}
 			);
+			// Where the caret stands between two characters drawn as one joined
+			// glyph: its share of the way across, in reading order.
+			const auto insideCluster = [&](uint32_t boundary, bool rtl) {
+				uint32_t first = begin;
+				uint32_t next = end;
+				for (const uint32_t sourceIndex : lineGlyphs) {
+					const uint32_t source = shaped.Glyphs[sourceIndex].SourceByte;
+					if (source < boundary) first = std::max(first, source);
+					if (source > boundary) next = std::min(next, source);
+				}
+				float low = std::numeric_limits<float>::max();
+				float high = std::numeric_limits<float>::lowest();
+				for (const uint32_t sourceIndex : lineGlyphs) {
+					const ShapedGlyph &glyph = shaped.Glyphs[sourceIndex];
+					if (glyph.SourceByte != first) continue;
+					low = std::min(low, glyph.X);
+					high = std::max(high, glyph.X + glyph.AdvanceX);
+				}
+				const size_t from = boundaryIndex(first);
+				const size_t to = boundaryIndex(next);
+				if (low > high || to <= from) return left <= right ? left : 0.0f;
+				const float share =
+					static_cast<float>(boundaryIndex(boundary) - from) / static_cast<float>(to - from);
+				return rtl ? high - (high - low) * share : low + (high - low) * share;
+			};
 			for (size_t boundaryIndexValue = boundaryIndex(begin); boundaryIndexValue <= boundaryIndex(end);
 				 ++boundaryIndexValue) {
 				const uint32_t boundary = out.GraphemeBoundaries[boundaryIndexValue];
@@ -902,6 +1036,9 @@ namespace engine::gui {
 					found = true;
 				}
 				if (!found && boundary == end && run != nullptr && run->RightToLeft) stop = 0.0f;
+				if (!found && boundary != end) {
+					stop = insideCluster(boundary, run != nullptr && run->RightToLeft) - origin;
+				}
 				out.CaretStops.push_back(ShapedCaretStop{line, boundary, stop});
 			}
 			out.Advance = std::max(out.Advance, advance);
@@ -921,12 +1058,15 @@ namespace engine::gui {
 				if (truncate == TextTruncate::AtEnd && available > 0.0f &&
 					lineWidth(paragraph, end) > available) {
 					dots = ShapeText(
-						package, TextShapeRequest{"...", request.Role, request.Direction, request.PixelSize}
+						package,
+						TextShapeRequest{
+							"...", request.Role, request.Direction, request.PixelSize, request.Features
+						}
 					);
 					fit = paragraph;
 					for (uint32_t boundary : out.GraphemeBoundaries) {
-						if (boundary <= paragraph || boundary > end ||
-							lineWidth(paragraph, boundary) + dots.Advance > available)
+						if (boundary <= paragraph) continue;
+						if (boundary > end || lineWidth(paragraph, boundary) + dots.Advance > available)
 							break;
 						fit = boundary;
 					}
@@ -978,12 +1118,17 @@ namespace engine::gui {
 						if (lineWidth(begin, *boundary) > available) break;
 						fit = *boundary;
 					}
+					// A word longer than a line breaks where the line is full, and one
+					// grapheme too wide for any line still owns one.
 					if (fit == begin)
-						for (uint32_t boundary : out.GraphemeBoundaries)
-							if (boundary > begin) {
-								fit = std::min(boundary, end);
-								break;
-							}
+						for (auto boundary = std::upper_bound(
+								 out.GraphemeBoundaries.begin(), out.GraphemeBoundaries.end(), begin
+							 );
+							 boundary != out.GraphemeBoundaries.end() && *boundary <= end;
+							 ++boundary) {
+							if (fit != begin && lineWidth(begin, *boundary) > available) break;
+							fit = *boundary;
+						}
 					if (fit == begin || !append(begin, fit)) break;
 					begin = fit;
 				}

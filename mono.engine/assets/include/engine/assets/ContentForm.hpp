@@ -9,7 +9,7 @@
 // one table with three columns now, so a format added to it arrives everywhere
 // at once and there is no second list to forget.
 //
-// - **The form** is the format - `Png`, `Gif`, `Svg`, `Mp4`, `AMesh`. This is
+// - **The form** is the format - `Png`, `Gif`, `Svg`, `Mpg`, `AMesh`. This is
 //   the fine-grained answer, and the one a policy is written against, because
 //   "turn GIF off" is not a statement about textures.
 // - **The kind** is the routing label - `assets::AssetKind`. Several forms map
@@ -107,11 +107,13 @@ namespace engine::assets {
 		TypeScript,
 		JavaScript,
 
-		// **Moving pictures, with nothing behind them.** `AssetKind::Video` is a
-		// routing label and this engine holds no decoder - `examples/Assets.luau`
-		// has a bay that says "no decoder" rather than showing a stand-in. The
-		// form exists so a deployment can refuse the bytes rather than deliver
-		// megabytes nothing will ever draw.
+		// Moving pictures. `Mpg` is an MPEG-1 program stream, what
+		// `engine::video` decodes and a `VideoFrame` plays.
+		//
+		// `Mp4` has no decoder here: its H.264 or H.265 payload is patented and
+		// needs a far larger one. The form exists so a deployment can refuse the
+		// bytes rather than deliver megabytes nothing will ever draw.
+		Mpg,
 		Mp4,
 
 		// Whole documents.
@@ -138,6 +140,9 @@ namespace engine::assets {
 		// Canonical generated region source and its ordinary baked placement list.
 		RegionArtifact,
 		AProcedural,
+
+		// One streaming cell of a world, cooked. See `CellBundle`.
+		ACell,
 	};
 
 	// The lowercase name for a form, which is also its canonical extension.

@@ -97,9 +97,10 @@ TEST_CASE(
 		}
 		return made;
 	};
+	uint64_t cursor = 0;
 	const auto changes = [&] {
 		std::vector<engine::scene::CharacterChange> out;
-		engine::scene::TakeCharacterChanges(store, out);
+		engine::scene::TakeCharacterChanges(store, cursor, out);
 		std::erase_if(out, [](const auto &change) { return change.Kind == CharacterChangeKind::Roster; });
 		return out;
 	};

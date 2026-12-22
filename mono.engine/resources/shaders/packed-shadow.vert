@@ -4,9 +4,7 @@
 #include "instance.glsl"
 #include "packed-mesh.glsl"
 
-layout(set = 1, binding = 0) uniform Light {
-	mat4 ViewProjection;
-} light;
+#include "shadow-caster.glsl"
 
 layout(location = 0) out vec3 outWorldPosition;
 layout(location = 1) out vec2 outTexCoord;
@@ -25,10 +23,10 @@ void main() {
 #ifdef AUTHORED_VERTEX
 	vec4 channels[4] = vec4[4](vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0));
 	vec3 normal = InstanceWorldNormal(rotation, InstanceScale(instance), PackedNormal(uint(gl_VertexIndex)));
-	EngineAuthoredVertex(world.xyz, normal, outTexCoord, channels, InstancePosition(instance));
+	EngineAuthoredVertex(world.xyz, normal, outTexCoord, channels, InstancePosition(instance), rotation);
 #endif
 	outWorldPosition = world.xyz;
 	outAppearance = InstanceAppearance(instance);
 	outInstanceAlpha = InstanceColour(instance).a;
-	gl_Position = light.ViewProjection * world;
+	gl_Position = CasterPosition(world.xyz, InstancePosition(instance));
 }

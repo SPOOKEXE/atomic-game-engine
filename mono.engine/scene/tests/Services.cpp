@@ -127,7 +127,8 @@ TEST_CASE("a furnished world has every fixture, once", "[scene][services]") {
 		  "StarterGui",
 		  "ChangeHistoryService",
 		  "StarterPack",
-		  "StarterPlayer"}) {
+		  "StarterPlayer",
+		  "SoundService"}) {
 		CHECK(services_test::RootsNamed(store, name) == 1);
 	}
 
@@ -601,7 +602,8 @@ TEST_CASE("visibility surveys use exact service classes and fresh nearest scopes
 		  "Players",
 		  "Teams",
 		  "StarterPlayerScripts",
-		  "StarterCharacterScripts"}) {
+		  "StarterCharacterScripts",
+		  "SoundService"}) {
 		const Entity service = store.CreateInstance(Classes::Find(Name(name)), name);
 		REQUIRE(service != NULL_ENTITY);
 		store.Set(service, ServiceComponent{ServiceScope::Shared, false});
@@ -769,7 +771,8 @@ TEST_CASE("batched player visibility preserves scopes and private ownership", "[
 		  "Players",
 		  "Teams",
 		  "StarterPlayerScripts",
-		  "StarterCharacterScripts"}) {
+		  "StarterCharacterScripts",
+		  "SoundService"}) {
 		const Entity service = store.CreateInstance(Classes::Find(Name(name)), name);
 		store.Set(service, ServiceComponent{ServiceScope::Shared, false});
 		REQUIRE(store.SetParent(service, workspace));
@@ -1213,6 +1216,16 @@ TEST_CASE("only ReplicatedFirst is replicated first", "[scene][services]") {
 	CHECK(engine::scene::InReplicatedFirst(store, deep));
 	CHECK(!engine::scene::InReplicatedFirst(store, shared));
 	CHECK(!engine::scene::InReplicatedFirst(store, workspace));
+
+	// A script in it needs the services and the players to exist, not their contents.
+	const Entity player = engine::scene::AddPlayer(store, "First");
+	const Entity held = store.CreateInstance(plain, "Held");
+	store.SetParent(held, shared);
+	CHECK(engine::scene::ArrivesFirst(store, deep));
+	CHECK(engine::scene::ArrivesFirst(store, shared));
+	CHECK(engine::scene::ArrivesFirst(store, workspace));
+	CHECK(engine::scene::ArrivesFirst(store, player));
+	CHECK(!engine::scene::ArrivesFirst(store, held));
 
 	// Reparenting changes the answer immediately and the next ordering follows it.
 	store.SetParent(screen, shared);

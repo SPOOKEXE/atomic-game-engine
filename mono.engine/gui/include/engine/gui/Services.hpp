@@ -11,7 +11,7 @@
 //
 // The plan named `GuiService`, `Path2D` and `GuidRegistryService`. Only the
 // first is here, and the other two are refused for the reason the version's own
-// rule gives - the one that kept `VideoFrame` out of the class tree:
+// rule gives:
 //
 // > Fifty registered classes with no layout, no rendering and no input would
 // > put `TextLabel` in the insert palette, let somebody parent one under a
@@ -198,6 +198,13 @@ namespace engine::gui {
 	// @return The focused `TextBox`, or `ecs::NULL_ENTITY`.
 	// @since v0.15
 	ecs::Entity FocusedTextBox(const ecs::Store &store);
+
+	// Whether a button with `Modal` set is drawn, so a dialog can be clicked while
+	// a first-person camera asks for a locked mouse.
+	//
+	// @param store The world.
+	// @param list  What it draws, from `Compile`.
+	bool FreesMouse(const ecs::Store &store, const DrawList &list);
 
 	// Points the keyboard at one `TextBox`, or releases it.
 	//

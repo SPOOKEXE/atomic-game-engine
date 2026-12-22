@@ -1,0 +1,66 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Device cloth: one colour of links, no two of which share a particle. `At.z`
+// is the pass: 0 links, 1 the tethers (each moves only its free end), 2 the
+// damping of a substep's end (`DampSprings`), which takes a share of each
+// damped link's stretching speed off its ends by their weights.
+
+layout(local_size_x = 64) in;
+
+#include "cloth-common.glsl"
+
+// Two particles, then the rest length and the compliance as floats; the
+// compliance's sign bit marks a damped link, whose rate is in its particles' w.
+layout(set = 0, binding = 2, std430) readonly buffer Links {
+	uvec4 rows[];
+} links;
+
+layout(set = 1, binding = 0, std430) buffer Positions {
+	vec4 rows[];
+} positions;
+layout(set = 1, binding = 1, std430) buffer Previous {
+	vec4 rows[];
+} previous;
+
+#define DAMPED 0x80000000u
+
+void Damp(uvec4 link, Sheet sheet) {
+	vec4 a = positions.rows[link.x], b = positions.rows[link.y];
+	float w = a.w + b.w;
+	if (w == 0.0) return;
+	vec3 d = b.xyz - a.xyz;
+	float size = length(d);
+	if (size < 1e-9) return;
+	vec3 along = d / size;
+	float share = 1.0 - exp(-uintBitsToFloat(particles.rows[link.x].w) * sheet.H);
+	vec3 relative = (b.xyz - previous.rows[link.y].xyz) - (a.xyz - previous.rows[link.x].xyz);
+	vec3 taken = along * (dot(relative, along) * share / w);
+	previous.rows[link.x].xyz -= taken * a.w;
+	previous.rows[link.y].xyz += taken * b.w;
+}
+
+void main() {
+	if (gl_GlobalInvocationID.x >= cloth.Counts.w) return;
+	uint l = cloth.Counts.z + gl_GlobalInvocationID.x;
+	uvec4 link = links.rows[l];
+	Sheet sheet = SheetOf(particles.rows[link.x].x);
+	if (cloth.At.y >= sheet.Substeps) return;
+	if (cloth.At.z == 2u) {
+		if ((link.w & DAMPED) != 0u) Damp(link, sheet);
+		return;
+	}
+	vec4 a = positions.rows[link.x], b = positions.rows[link.y];
+	bool tether = cloth.At.z == 1u;
+	float w = a.w + b.w;
+	if (w == 0.0) return;
+	vec3 d = b.xyz - a.xyz;
+	float size = length(d);
+	if (size < 1e-9) return;
+	float c = size - uintBitsToFloat(link.z);
+	if (tether && c <= 0.0) return;
+	float alpha = uintBitsToFloat(link.w & ~DAMPED) / (sheet.H * sheet.H);
+	vec3 correction = d * (-c / (w + alpha) / size);
+	if (!tether && a.w > 0.0) positions.rows[link.x].xyz = a.xyz - correction * a.w;
+	if (b.w > 0.0) positions.rows[link.y].xyz = b.xyz + correction * b.w;
+}

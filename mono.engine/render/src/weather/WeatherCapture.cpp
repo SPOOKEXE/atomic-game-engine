@@ -1,10 +1,10 @@
 #include "weather/WeatherCapture.hpp"
 
 #include "capture/ViewRecording.hpp"
+#include "pipeline/RenderCounters.hpp"
 #include "resources/GpuHeap.hpp"
 #include "weather/WeatherFallback.hpp"
 
-#include <engine/core/Metrics.hpp>
 #include <engine/weather/Clock.hpp>
 
 #include <algorithm>
@@ -46,7 +46,7 @@ namespace engine::render {
 			image.sample_count = SDL_GPU_SAMPLECOUNT_1;
 			const auto makeImage = [&] {
 				auto *texture = gpu::CreateTexture(device, &image);
-				if (texture) core::Metrics::Count("render.weather.capture_scratch_image_creations", 1);
+				if (texture) Count(RenderCounter::WeatherCaptureScratchImageCreations, 1);
 				return texture;
 			};
 			if (compute) {
@@ -103,12 +103,12 @@ namespace engine::render {
 		if (!colour || !depth || !width || !height) return false;
 		const bool cropped =
 			(backingWidth && backingWidth != width) || (backingHeight && backingHeight != height);
-		auto &scratch = Bank->WeatherCapture;
-		const auto found = State->WeatherFieldOf(Request.World, Pipeline->Name);
-		const bool resident =
-			found != nullptr && WeatherProductsReady(found, Command) && &lighting == &CurrentLighting;
+		auto &scratch = Prepared.Bank->WeatherCapture;
+		const auto found = State->WeatherFieldOf(Input.World, Prepared.Pipeline->Name);
+		const bool resident = found != nullptr && WeatherProductsReady(found, Live.Command) &&
+							  &lighting == &Prepared.CurrentLighting;
 		std::optional<WeatherGpuInputs> canonical;
-		const WeatherGpuInputs *inputs = resident ? found->InputsFor(Command) : nullptr;
+		const WeatherGpuInputs *inputs = resident ? found->InputsFor(Live.Command) : nullptr;
 		if (!inputs && environment.Weather.Mode == scene::WeatherMode::Procedural) {
 			const auto compiled = weather::Compile(environment.Weather);
 			const auto grid = WeatherGridOf(environment.Weather);
@@ -133,7 +133,7 @@ namespace engine::render {
 		if (cropped) {
 			// Legacy portal targets may be larger than their rendered viewport. The
 			// ray shader must see this capture's active depth rectangle, not the padding.
-			auto *copy = SDL_BeginGPUCopyPass(Command);
+			auto *copy = SDL_BeginGPUCopyPass(Live.Command);
 			if (!copy) return false;
 			const SDL_GPUTextureLocation from{depth, 0, 0, 0, 0, 0};
 			const SDL_GPUTextureLocation to{scratch.HardwareDepth, 0, 0, 0, 0, 0};
@@ -150,14 +150,13 @@ namespace engine::render {
 				// Zero page count selects canonical reconstruction. Initialize every bound
 				// placeholder anyway so speculative device reads never see unwritten bytes.
 				const std::array<glm::ivec4, 2> empty{};
-				if (!RecordWeatherPages(State->Device, Command, scratch.Bindings, empty)) return false;
-				core::Metrics::Count("render.weather.capture_canonical_fallbacks", 1);
+				if (!RecordWeatherPages(State->Device, Live.Command, scratch.Bindings, empty)) return false;
+				Count(RenderCounter::WeatherCaptureCanonicalFallbacks, 1);
 			}
 			const auto &controls = environment.Weather;
 			const auto &appearance = environment.CloudLayer;
 			const auto light = WeatherLightingOf(lighting);
 			WeatherRayUniforms rays;
-			rays.InverseViewProjection = glm::inverse(viewProjection);
 			// z selects the preset's presentation profile in weather-clouds.comp.
 			const glm::uvec2 marched = WeatherRayExtent((width + 1) / 2, (height + 1) / 2);
 			rays.ImageExtent = {
@@ -167,6 +166,7 @@ namespace engine::render {
 				marched.x | (marched.y << 16)
 			};
 			rays.Eye = {camera.Position.X, camera.Position.Y, camera.Position.Z, 0};
+			rays.ClipToEye = ClipToEye(viewProjection, glm::vec3(rays.Eye));
 			const glm::vec4 span = WeatherHorizontalSpan(controls, glm::vec3(rays.Eye));
 			rays.Minimum = {span.x, controls.BaseHeightMetres, span.y, controls.CellSizeMetres};
 			rays.Maximum = {span.z, controls.BaseHeightMetres + controls.ThicknessMetres, span.w, 0};
@@ -193,7 +193,7 @@ namespace engine::render {
 			// The same cached sun transmittance the main view lights clouds with.
 			SDL_GPUTexture *sunShadow = nullptr;
 			if (resident && controls.ShadowsEnabled && found->Shadows.Texture != nullptr)
-				if (const auto *sunLighting = found->Shadows.LightingFor(Command)) {
+				if (const auto *sunLighting = found->Shadows.LightingFor(Live.Command)) {
 					rays.SunShadow = *sunLighting;
 					sunShadow = found->Shadows.Texture;
 				}
@@ -203,24 +203,29 @@ namespace engine::render {
 			WeatherBake &bake = resident ? found->Bake : State->WeatherFallbackBake;
 			if (!EnsureWeatherBake(State->Device, bake)) return false;
 			PlanWeatherBake(rays);
-			if (!State->WeatherBakeCompute || !RecordWeatherBake(
-												  Command,
-												  State->WeatherBakeCompute,
-												  cells,
-												  summaries,
-												  pages,
-												  previous,
-												  bake.Texture,
-												  rays,
-												  resident ? found->Clock.Buffer : nullptr
-											  ))
-				rays.BakeVoxels = {};
-			else
-				++Result.ComputeDispatches;
-			Result.ComputeDispatches +=
-				RecordWeatherDetails(Command, State->WeatherDetailCompute, bake, State->WeatherSampler, rays);
+			// The canonical fallback's scratch bindings name no field contents.
+			Result.ComputeDispatches += PrepareWeatherBake(
+				Live.Command,
+				State->WeatherBakeCompute,
+				State->WeatherDetailCompute,
+				cells,
+				summaries,
+				pages,
+				previous,
+				bake,
+				State->WeatherSampler,
+				rays,
+				resident ? found->Clock.Buffer : nullptr,
+				resident ? WeatherBakeFieldSignature(
+							   *found,
+							   *inputs,
+							   environment.HasWeatherClock ? environment.Clock.Tick : inputs->Time.PhaseTick,
+							   Live.Command
+						   )
+						 : 0
+			);
 			if (!RecordWeatherRays(
-					Command,
+					Live.Command,
 					State->WeatherRaysCompute,
 					cells,
 					summaries,
@@ -236,18 +241,19 @@ namespace engine::render {
 					resident ? found->Clock.Buffer : nullptr,
 					sunShadow,
 					bake.Texture,
-					bake.Detail
+					bake.Detail,
+					{&Prepared.SceneLights, &State->LocalShadowReads, State->LocalShadowAtlasBinding()}
 				))
 				return false;
 			WeatherReconstructionUniforms reconstruction;
-			reconstruction.InverseViewProjection = rays.InverseViewProjection;
+			reconstruction.ClipToEye = rays.ClipToEye;
 			reconstruction.Eye = rays.Eye;
 			reconstruction.Limits.x = 0;
 			reconstruction.Extents = {width, height, marched.x, marched.y};
 			reconstruction.CloudDisplacement.w = static_cast<float>(environment.CloudEffect);
 			WeatherTemporalHistory noHistory;
 			if (!RecordWeatherReconstruction(
-					Command,
+					Live.Command,
 					State->WeatherTemporalCompute,
 					State->WeatherReconstructFor(environment.CloudShader),
 					colour,
@@ -264,9 +270,14 @@ namespace engine::render {
 				return false;
 			Result.ComputeDispatches += 3;
 		} else {
-			PbrUniforms capture = Uniforms;
-			capture.InverseViewProjection = glm::inverse(viewProjection);
-			capture.Eye = {camera.Position.X, camera.Position.Y, camera.Position.Z, 0};
+			const glm::vec4 eye{camera.Position.X, camera.Position.Y, camera.Position.Z, 0};
+			SkyUniforms capture = SkyUniformsOf(
+				Prepared.Uniforms,
+				ClipToEye(viewProjection, glm::vec3(eye)),
+				scene::StarsEffect{.Enabled = false},
+				0
+			);
+			capture.Eye = eye;
 			capture.Target = {
 				float(width),
 				float(height),
@@ -277,7 +288,7 @@ namespace engine::render {
 			capture.CameraDepth = {forward.X, forward.Y, forward.Z, -forward.Dot(camera.Position)};
 			if (!RecordWeatherFallback(
 					context,
-					{colour, width, height, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT},
+					{colour, width, height, Prepared.Bank->Format},
 					{depth, width, height, State->DepthFormat},
 					{scratch.Composite, width, height, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT},
 					{},
@@ -289,14 +300,24 @@ namespace engine::render {
 				))
 				return false;
 		}
-		auto *copy = SDL_BeginGPUCopyPass(Command);
-		if (!copy) return false;
-		const SDL_GPUTextureLocation source{scratch.Composite, 0, 0, 0, 0, 0};
-		const SDL_GPUTextureLocation destination{colour, 0, 0, 0, 0, 0};
-		SDL_CopyGPUTextureToTexture(copy, &source, &destination, width, height, 1, false);
-		SDL_EndGPUCopyPass(copy);
-		core::Metrics::Count("render.weather.capture_views", 1);
-		StageHistoryWrites(context, Command);
+		if (Prepared.Bank->Format == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT) {
+			auto *copy = SDL_BeginGPUCopyPass(Live.Command);
+			if (!copy) return false;
+			const SDL_GPUTextureLocation source{scratch.Composite, 0, 0, 0, 0, 0};
+			const SDL_GPUTextureLocation destination{colour, 0, 0, 0, 0, 0};
+			SDL_CopyGPUTextureToTexture(copy, &source, &destination, width, height, 1, false);
+			SDL_EndGPUCopyPass(copy);
+		} else {
+			// A copy needs equal formats, so a capture of another width is drawn.
+			SDL_GPUBlitInfo blit{};
+			blit.source = {scratch.Composite, 0, 0, 0, 0, width, height};
+			blit.destination = {colour, 0, 0, 0, 0, width, height};
+			blit.load_op = SDL_GPU_LOADOP_LOAD;
+			blit.filter = SDL_GPU_FILTER_NEAREST;
+			SDL_BlitGPUTexture(Live.Command, &blit);
+		}
+		Count(RenderCounter::WeatherCaptureViews, 1);
+		StageHistoryWrites(context, Live.Command);
 		return true;
 	}
 }

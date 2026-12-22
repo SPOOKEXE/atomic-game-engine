@@ -25,7 +25,7 @@ build or runtime yet.
 | Platform source selection | `mono.build/MonoLibrary.cmake` recognises `android` and `ios` platform directories, with `posix` as their shared family | There are no Android or iOS product presets, packages or platform hosts |
 | Rendering | SDL3 GPU is the renderer boundary. Built-in shaders are staged as SPIR-V and MSL | Android Vulkan capabilities need a defined floor, iOS must be exercised on Metal, and device suspension must be handled |
 | Client structure | `Mono::client` is a library with a thin `mono.client/app/main.cpp` executable | The startup and frame loop are still owned by a desktop `main` function |
-| Input | `engine::input::Translator` handles keyboard, committed text, mouse, focus and gamepad events | It has no touch contacts, composition text, safe area or mobile orientation state |
+| Input | `engine::input::Translator` handles keyboard, committed text, mouse, focus and gamepad events | Touch contacts, gestures and safe areas exist and `--device` emulates them; there is no on-screen keyboard or app lifecycle state |
 | Paths | `engine::core::Paths` centralises the executable-relative asset root | Mobile resources are read-only packaged data, while saves, preferences and caches require writable sandbox locations |
 | Networking | Endpoints and transports already represent IPv4 and IPv6 | Hostname resolution, IPv6-only networks, suspend and resume, and local-network permissions need device validation |
 

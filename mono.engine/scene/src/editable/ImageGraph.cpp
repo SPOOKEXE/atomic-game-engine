@@ -300,6 +300,9 @@ namespace engine::scene {
 		++graph->Revision;
 		return true;
 	}
+	uint64_t ImageGraphDocumentHash(std::string_view document) {
+		return document.empty() ? 0 : std::hash<std::string_view>{}(document) | 1;
+	}
 	bool SetImageGraphDocument(ecs::Store &store, ecs::Entity instance, std::string_view document) {
 		if (!ImageGraphMutationAllowed(store, instance) || !DocumentValid(document)) return false;
 		const auto *held = store.Get<ImageGraph>(instance);
@@ -307,6 +310,7 @@ namespace engine::scene {
 		if (held->Document == document) return true;
 		auto *graph = store.GetMutable<ImageGraph>(instance);
 		graph->Document = document;
+		graph->DocumentHash = ImageGraphDocumentHash(document);
 		++graph->Revision;
 		return true;
 	}
@@ -500,6 +504,7 @@ namespace engine::scene {
 						return;
 					}
 					graph.Document = document;
+					graph.DocumentHash = ImageGraphDocumentHash(document);
 					key = reader.ReadString();
 				}
 				const auto asset = reader.ReadString();

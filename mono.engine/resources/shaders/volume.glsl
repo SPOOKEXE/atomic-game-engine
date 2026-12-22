@@ -4,16 +4,18 @@
 #define MAX_VOLUMES 8
 #endif
 
-layout(location = 0) in vec2 inUv;
-layout(location = 0) out vec4 outColour;
+#include "weather-vortex.glsl"
 
-layout(set = 2, binding = 0) uniform sampler2D litImage;
-layout(set = 2, binding = 1) uniform sampler2D depthImage;
+// rgb: light the media scatter toward the eye. a: transmittance to the surface.
+layout(location = 0) out vec4 outMedium;
+
+layout(set = 2, binding = 0) uniform sampler2D depthImage;
 
 struct Volume {
 	// xyz: centre. w: fraction of each local half extent used to soften the edge.
 	vec4 Origin;
 	vec4 AxisX;
+	// xyz: local +Y axis. w: 1 when the medium follows its vortex's cloud, 2 its debris.
 	vec4 AxisY;
 	// xyz: local +Z axis. w: local Z half extent.
 	vec4 AxisZ;
@@ -31,8 +33,8 @@ struct CloudNode {
 	vec4 Values;
 };
 
-// SDL places storage buffers after every sampler: lit, depth, shadow atlas.
-layout(set = 2, binding = 3, std430) readonly buffer CloudNodes {
+// SDL places storage buffers after every sampler: depth, shadow atlas.
+layout(set = 2, binding = 2, std430) readonly buffer CloudNodes {
 	CloudNode nodes[];
 } cloud;
 
@@ -57,9 +59,14 @@ layout(set = 3, binding = 0) uniform Pass {
 	vec4 CloudCentreEnabled;
 } pass;
 
+// The vortex each volume follows, in volume order.
+layout(set = 3, binding = 3) uniform Vortices {
+	VortexField Fields[MAX_VOLUMES];
+} vortices;
+
 #define MEDIUM_LIGHTS_BINDING 1
 #define MEDIUM_SHADOW_BINDING 2
-#define MEDIUM_SHADOW_SAMPLER 2
+#define MEDIUM_SHADOW_SAMPLER 1
 #include "medium-lighting.glsl"
 
 float Hash(vec3 point) {
@@ -147,7 +154,14 @@ bool Interval(Volume volume, vec3 origin, vec3 direction, float maximum, out flo
 	return exit > enter;
 }
 
-float DensityAt(Volume volume, vec3 world, inout NoiseCache cache) {
+// What the vortex of volume `index` makes of the medium at a point, or 1 without one.
+float VortexDensity(Volume volume, uint index, vec3 world) {
+	if (volume.AxisY.w < 0.5) return 1.0;
+	VortexSample air = SampleVortex(vortices.Fields[index], world);
+	return volume.AxisY.w < 1.5 ? air.Condensation : air.Debris;
+}
+
+float DensityAt(Volume volume, uint index, vec3 world, inout NoiseCache cache) {
 	vec3 offset = world - volume.Origin.xyz;
 	vec3 local = vec3(dot(offset, volume.AxisX.xyz), dot(offset, volume.AxisY.xyz), dot(offset, volume.AxisZ.xyz));
 	float fade = 1.0;
@@ -159,12 +173,13 @@ float DensityAt(Volume volume, vec3 world, inout NoiseCache cache) {
 		fade = smoothstep(0.0, volume.Origin.w, edge);
 	}
 	float signal = Noise(local * volume.ExtinctionNoise.y + volume.ExtinctionNoise.www, cache);
-	return volume.ColourDensity.w * fade * mix(1.0, signal, volume.ExtinctionNoise.z);
+	return volume.ColourDensity.w * fade * mix(1.0, signal, volume.ExtinctionNoise.z) *
+		VortexDensity(volume, index, world);
 }
 
-float DensityAt(Volume volume, vec3 world) {
+float DensityAt(Volume volume, uint index, vec3 world) {
 	NoiseCache cache = NoiseCache(uvec3(0u), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, false);
-	return DensityAt(volume, world, cache);
+	return DensityAt(volume, index, world, cache);
 }
 
 bool CloudInterval(vec3 origin, vec3 direction, float maximum, out float enter, out float exit) {
@@ -208,7 +223,7 @@ float CloudDensityAt(vec3 world) {
 	return 0.0;
 }
 
-float LightTransmittance(Volume volume, vec3 point) {
+float LightTransmittance(Volume volume, uint volumeIndex, vec3 point) {
 	vec3 toLight = normalize(-pass.Direction.xyz);
 	float enter;
 	float exit;
@@ -225,17 +240,20 @@ float LightTransmittance(Volume volume, vec3 point) {
 		if (index >= steps) {
 			break;
 		}
-		opticalDepth += DensityAt(volume, point + toLight * (enter + (float(index) + 0.5) * delta), cache) * delta;
+		vec3 shaded = point + toLight * (enter + (float(index) + 0.5) * delta);
+		opticalDepth += DensityAt(volume, volumeIndex, shaded, cache) * delta;
 	}
 	return exp(-volume.ExtinctionNoise.x * opticalDepth);
 }
 
 // The fraction of light that crosses every medium between `point` and a local
 // light at `lightPosition`. This is how a local light casts the shadow of a
-// volume or a cloud onto the medium behind it. Two samples per light keep the
-// cost bounded at sixteen lights and sixty-four view steps.
+// volume or a cloud onto the medium behind it. One sample at the middle of each
+// medium's stretch keeps the cost bounded at sixteen lights and sixty-four view
+// steps: this loop was the largest part of LightingStress's fog, and a second
+// sample changed no pixel of its capture by more than 1 in 255.
 float LocalLightTransmittance(vec3 point, vec3 lightPosition) {
-	const uint SHADOW_STEPS = 2u;
+	const uint SHADOW_STEPS = 1u;
 	vec3 offset = lightPosition - point;
 	float span = length(offset);
 	if (span < 1e-3) return 1.0;
@@ -251,7 +269,7 @@ float LocalLightTransmittance(vec3 point, vec3 lightPosition) {
 		float volumeDelta = (exit - enter) / float(SHADOW_STEPS);
 		float depth = 0.0;
 		for (uint index = 0u; index < SHADOW_STEPS; index++)
-			depth += DensityAt(volume, point + toLight * (enter + (float(index) + 0.5) * volumeDelta));
+			depth += DensityAt(volume, volumeIndex, point + toLight * (enter + (float(index) + 0.5) * volumeDelta));
 		opticalDepth += volume.ExtinctionNoise.x * depth * volumeDelta;
 	}
 	if (pass.CloudCentreEnabled.w > 0.5) {
@@ -263,12 +281,30 @@ float LocalLightTransmittance(vec3 point, vec3 lightPosition) {
 	return exp(-opticalDepth);
 }
 
-// The local light scattered at `point`, each light dimmed by the media between
-// and, for shadow-casting lights, by the scene's casters in the shadow atlas.
-vec3 LocalInScatter(vec3 point) {
-	vec3 total = vec3(0.0);
+// The local lights whose range reaches the view ray between `first` and
+// `last`, one bit each. A light that misses the whole marched span gives every
+// sample a falloff of zero, so it is dropped once per pixel instead of once per
+// sample. The margin keeps a light whose range only grazes the span.
+uint MarchedLights(vec3 ray, float first, float last) {
+	uint mask = 0u;
 	for (int index = 0; index < MAX_LIGHTS; index++) {
 		if (index >= int(mediumLights.Count.x)) break;
+		float range = mediumLights.Position[index].w;
+		if (range <= 0.0) continue;
+		vec3 offset = mediumLights.Position[index].xyz - pass.Eye.xyz;
+		vec3 nearest = offset - ray * clamp(dot(offset, ray), first, last);
+		if (dot(nearest, nearest) <= range * range * 1.001 + 1e-3) mask |= 1u << uint(index);
+	}
+	return mask;
+}
+
+// The local light scattered at `point`, each light dimmed by the media between
+// and, for shadow-casting lights, by the scene's casters in the shadow atlas.
+// `lights` holds the lights `MarchedLights` kept, visited in index order.
+vec3 LocalInScatter(vec3 point, uint lights) {
+	vec3 total = vec3(0.0);
+	for (uint remaining = lights; remaining != 0u; remaining &= remaining - 1u) {
+		int index = findLSB(remaining);
 		float falloff = MediumLightFalloff(index, point);
 		if (falloff <= 0.0) continue;
 		// Geometry first: a blocked sample needs no march through the media.
@@ -279,4 +315,3 @@ vec3 LocalInScatter(vec3 point) {
 	}
 	return total;
 }
-

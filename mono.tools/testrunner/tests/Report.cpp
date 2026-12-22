@@ -231,6 +231,17 @@ TEST_CASE("the summary states the totals, a failure and a cached row", "[report]
 	CHECK(green.find("7 of 7 case(s) passed") != std::string::npos);
 	CHECK(green.find("All suites green") != std::string::npos);
 
+	// Suites overlap, so the sum must not read as the time a person waited. A
+	// caller that does not know the wall time gets no sentence about it.
+	const std::vector<SuiteReport> pair{Make("engine.core.arguments", 4), Make("engine.ecs.store", 3)};
+	const testrunner::RunReport run{.WallMicroseconds = 2'500'000, .Workers = 6};
+	CHECK(green.find("summed over suites") != std::string::npos);
+	CHECK(green.find("Wall time") == std::string::npos);
+	CHECK(
+		testrunner::RenderMarkdown(pair, run).find("Wall time 2.50 s with 6 worker(s).") != std::string::npos
+	);
+	CHECK(testrunner::RenderHtml(pair, run).find("Wall time 2.50 s with 6 worker(s).") != std::string::npos);
+
 	auto red = Make("engine.ecs.store", 3, 1);
 	red.Cases.back().Name = "a column keeps its order";
 	const std::string failing = testrunner::RenderMarkdown({Make("engine.core.arguments", 4), red});
@@ -283,7 +294,7 @@ TEST_CASE("every row carries its suite's cost and its worst case's", "[report]")
 	CHECK(page.find("| Time |") != std::string::npos);
 	CHECK(page.find("| 14 ms |") != std::string::npos);
 	// 14 ms + 13 ms.
-	CHECK(page.find("in 27 ms.") != std::string::npos);
+	CHECK(page.find("27 ms summed over suites.") != std::string::npos);
 
 	// A suite that is slow because one case is pathological and a suite that
 	// is slow because two hundred are ordinary want different fixes, and the

@@ -5,6 +5,7 @@
 #include <client/SettingsMenu.hpp>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace client {
@@ -13,6 +14,15 @@ namespace client {
 		std::string ToggleRow(std::string_view name, bool enabled) {
 			return std::string(name) + ": " + (enabled ? "ON" : "OFF");
 		}
+	}
+
+	void SettingsMenu::SetLocales(std::vector<std::string> locales, std::string_view system) {
+		Locales = std::move(locales);
+		System = system;
+	}
+
+	std::string SettingsMenu::LanguageRow(const Options &settings) const {
+		return "LANGUAGE: " + (settings.Locale.empty() ? "SYSTEM (" + System + ")" : settings.Locale);
 	}
 
 	void SettingsMenu::Toggle() {
@@ -52,11 +62,22 @@ namespace client {
 		case 3:
 			settings.EnablePostProcessing = !settings.EnablePostProcessing;
 			return {SettingsMenuResult::Changed, {}};
+		case 4: {
+			// The system, then each locale, then the system again. A choice no
+			// table has goes back to the system.
+			const auto held = std::ranges::find(Locales, settings.Locale);
+			const bool last = held == Locales.end() || held + 1 == Locales.end();
+			if (settings.Locale.empty())
+				settings.Locale = Locales.empty() ? std::string() : Locales.front();
+			else
+				settings.Locale = last ? std::string() : *(held + 1);
+			return {SettingsMenuResult::Changed, {}};
+		}
 		default:
 			break;
 		}
 
-		const size_t action = Selection - BUILTIN_TOGGLES;
+		const size_t action = Selection - BUILTIN_ROWS;
 		if (action < actions.size()) {
 			return {SettingsMenuResult::Action, actions[action].Id};
 		}
@@ -89,13 +110,14 @@ namespace client {
 		image.Blend(left, top, panelWidth, panelHeight, 18, 24, 34, 245);
 		image.Blend(left, top, panelWidth, 2 * scale, 80, 170, 255, 255);
 
-		const std::array<std::string, SettingsMenu::BUILTIN_TOGGLES> toggles{
+		const std::array<std::string, SettingsMenu::BUILTIN_ROWS> builtin{
 			ToggleRow("EDITABLE MESH UPDATES", settings.EnableEditableMeshes),
 			ToggleRow("EDITABLE IMAGE UPDATES", settings.EnableEditableImages),
 			ToggleRow("PARTICLES", settings.EnableParticles),
 			ToggleRow("POST PROCESSING", settings.EnablePostProcessing),
+			menu.LanguageRow(settings),
 		};
-		std::vector<std::string> rows(toggles.begin(), toggles.end());
+		std::vector<std::string> rows(builtin.begin(), builtin.end());
 		rows.reserve(rowCount);
 		for (const engine::gui::SettingsMenuAction &action : actions) {
 			rows.push_back(action.Label);

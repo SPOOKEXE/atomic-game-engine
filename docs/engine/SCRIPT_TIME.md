@@ -9,7 +9,7 @@ runs, so a recording replays and two runs from one snapshot agree.
 | `tick()` | Completed ticks | `store.Time().Tick` |
 | `os.time()`, `DateTime.now()`, `DateTime:GetUTCNow()` | Unix time | The world's anchor plus simulated time |
 | `workspace:GetServerTimeNow()` | The server's Unix time, in seconds | The same, read from the server on a client |
-| `os.clock()` | A real timer, in seconds | Sampled once per driver tick |
+| `os.clock()` | A real timer, in seconds | Sampled once per driver tick, and stepped at each read |
 | `os.date(format, time)` | A formatted date or a `*t` table | The anchored clock |
 
 ## The anchored clock
@@ -32,12 +32,13 @@ on a client is the client's time zone.
 ## `os.clock()`
 
 The universe reads a real timer once per driver tick and gives the value to
-every world before any world ticks. Every script in one tick reads the same
-`os.clock()`, so two scripts that compare it agree. A recording keeps the
-sample of each barrier, and a replay gives the recorded value back.
+every world before any world ticks. Each read in a tick returns 0.1 microseconds
+more than the read before it, so a script can order two events in one tick, as
+interface libraries do. A recording keeps the sample of each barrier, and the
+reads a script makes are the same in a replay, so it reads the same values.
 
 Use the difference between two `os.clock()` reads from different ticks to
-measure time. Two reads in the same tick are equal.
+measure time. Two reads in the same tick only say which came first.
 
 A Studio plugin is the exception: it is not recorded, so its `os.clock()` reads
 a monotonic clock on every call. See [STUDIO_PLUGINS.md](STUDIO_PLUGINS.md).

@@ -6,4 +6,5 @@
 
 namespace engine::scene {
 	void RegisterWeatherComputeProperties(ecs::ClassId owner);
+	void RegisterWeatherVortexProperties(ecs::ClassId owner);
 }

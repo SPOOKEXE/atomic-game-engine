@@ -74,8 +74,8 @@ TEST_CASE("the joint chains run past the cap with the excess inactive", "[exampl
 	engine::scene::RegisterGravitySystem(systems);
 
 	// Past one second, so the scene has counted after physics admitted.
-	for (int tick = 0; tick < 70; ++tick) {
-		REQUIRE_NOTHROW(systems.Tick(world, 1.0f / 60.0f));
+	for (int tick = 0; tick < 35; ++tick) {
+		REQUIRE_NOTHROW(systems.Tick(world, 1.0f / 30.0f));
 		world.FlushSignals();
 	}
 	INFO(runtime->LastError());

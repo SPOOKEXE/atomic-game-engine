@@ -10,6 +10,7 @@
 #include <engine/effects/Ribbon.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/streaming/WorldOrigin.hpp>
 
 #include <array>
 #include <string_view>
@@ -260,15 +261,54 @@ namespace engine::effects {
 	}
 
 	namespace {
+		// Moves live particles, the noise that pushes them and recorded trail
+		// points with a world's origin.
+		// An emitter's own frame and the ribbons are worked out again from the
+		// instances, which the scene moves.
+		void ShiftEffects(ecs::Store &store, const core::Vector3 &delta) {
+			if (auto *particles = store.ResourceMutable<ParticleSystem>()) {
+				for (ParticleState &state : particles->States)
+					state.Position = state.Position + delta;
+				for (ParticleInstance &instance : particles->Instances)
+					instance.Position = instance.Position + delta;
+				const world::WorldPoint origin = world::WorldPointOf(store, {});
+				for (EmitterBlock &block : particles->Blocks) {
+					block.NoisePhase = NoisePhaseAt(origin, block.NoiseFrequency);
+					if (block.NoiseStrength != 0.0f) block.Revision++;
+				}
+			}
+			store.Each<TrailHistory>([&](ecs::Entity entity, TrailHistory &history) {
+				if (scene::HasOwnSpace(store, entity)) return;
+				for (size_t point = 0; point < TRAIL_POINTS; point++) {
+					history.Top[point] = history.Top[point] + delta;
+					history.Bottom[point] = history.Bottom[point] + delta;
+				}
+			});
+		}
+
 		void RegisterEffectComponentsOnce() {
 			scene::RegisterSceneComponents();
+			(void)world::RegisterOriginShift("effects", ShiftEffects);
 
+			// The row is wider than one delta message, so it declares a bound and is
+			// sent in pieces: the whole struct, and the name of its texture.
+			constexpr uint32_t EMITTER_BYTES = static_cast<uint32_t>(sizeof(ParticleEmitter)) + 1024;
 			ecs::Components::Register<ParticleEmitter>(
-				"effects.ParticleEmitter", WriteEmitters, ReadEmitters
+				"effects.ParticleEmitter", WriteEmitters, ReadEmitters, EMITTER_BYTES
 			);
 			ecs::Components::Register<EmitterSlot>("effects.EmitterSlot", WriteSlots, ReadSlots);
 			ecs::Components::Register<Beam>("effects.Beam", WriteBeams, ReadBeams);
 			ecs::Components::Register<Trail>("effects.Trail", WriteTrails, ReadTrails);
+			// Points a run recorded, so nothing is written and a load starts over.
+			ecs::Components::Register<TrailHistory>(
+				"effects.TrailHistory",
+				[](core::ByteWriter &, const void *, size_t) {},
+				[](core::ByteReader &, void *destination, size_t count) {
+					auto *histories = static_cast<TrailHistory *>(destination);
+					for (size_t index = 0; index < count; index++)
+						histories[index] = {};
+				}
+			);
 			ecs::Components::Register<Decal>("effects.Decal", WriteDecals, ReadDecals);
 			ecs::Components::Register<Texture>("effects.Texture", WriteTextures, ReadTextures);
 			ecs::Components::Register<ParticleSystem>("effects.ParticleSystem", WriteSystems, ReadSystems);
@@ -337,8 +377,10 @@ namespace engine::effects {
 		 "were built into, ready for the renderer.",
 		 true},
 		{"effects.Trail",
-		 "A trail following two attachments: its authored colour, transparency, lifetime and texture, plus "
-		 "the ring of recorded edge points it is drawn from."},
+		 "A trail following two attachments: its authored colour, transparency, lifetime and texture."},
+		{"effects.TrailHistory",
+		 "The ring of recorded edge points one trail is drawn from, kept by each machine that draws it.",
+		 true},
 		{"effects.Texture",
 		 "A tiled image projected onto one face of its parent BasePart, including tile size, offset, colour, "
 		 "transparency and draw order."},

@@ -119,6 +119,39 @@ namespace client {
 			uint64_t rows = 0
 		);
 
+		// Opens a world's free channel slot so a collector copies its rows
+		// straight in (`render::DrawRowSink`), instead of into a packet that
+		// `Publish` then copies again. The caller stamps the rows as `Publish`
+		// would, and `CloseRows` publishes them. The rows stay readable through
+		// the world's next publish.
+		//
+		// One world opens and closes on one thread; different worlds may do so
+		// at once, each on its own channel.
+		//
+		// @param id       The world publishing.
+		// @param rows     How many rows the slot holds.
+		// @param joints   How many joint frames follow them.
+		// @return The rows to fill, or empty for an untracked world.
+		std::span<engine::scene::DrawInstance>
+		OpenRows(engine::world::WorldId id, size_t rows, size_t joints);
+
+		// Publishes the rows `OpenRows` opened, with `Publish`'s other fields.
+		// Joints past the count `OpenRows` was given are left out.
+		//
+		// @return `false` when no slot is open for the world.
+		bool CloseRows(
+			engine::world::WorldId id,
+			const engine::core::CFrame &frame,
+			const engine::scene::Camera &camera,
+			uint64_t tick,
+			float alpha,
+			std::span<const engine::core::CFrame> joints,
+			uint64_t rows
+		);
+
+		// The name a tracked world's rows are stamped with, or invalid.
+		engine::core::Name WorldOf(engine::world::WorldId id) const;
+
 		// Takes the newest frame from every channel and rebuilds the draw list.
 		//
 		// @param spacing World units between adjacent views along X. Zero
@@ -218,6 +251,11 @@ namespace client {
 			// Borrowed from the channel's consumer-held slot. The third channel
 			// slot keeps a stale view drawable without a fourth payload copy here.
 			std::span<const std::byte> Payload;
+
+			// The slot `OpenRows` opened until `CloseRows`, and its counts.
+			std::span<std::byte> Opened;
+			size_t OpenedRows = 0;
+			size_t OpenedJoints = 0;
 		};
 
 		// One composed view's rows and joints, borrowed from its slot.
@@ -228,6 +266,9 @@ namespace client {
 		};
 
 		Slot *Find(engine::world::WorldId id);
+
+		// Grows a slot's channel to hold a list, returning the list's payload size.
+		size_t Fit(Slot &slot, size_t instances, size_t joints);
 
 		std::vector<Slot> Slots;
 		std::vector<ViewState> States;

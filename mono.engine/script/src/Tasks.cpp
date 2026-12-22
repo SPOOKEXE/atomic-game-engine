@@ -137,6 +137,31 @@ namespace engine::script {
 		}
 	}
 
+	void TaskQueue::Hold(uint64_t tick, const std::function<bool(CallbackRef)> &rests) {
+		std::vector<Wait> held;
+		std::vector<Wait> back;
+		for (const Wait &wait : Held)
+			(rests(wait.Thread) ? held : back).push_back(wait);
+		std::erase_if(Waiting, [&](const Wait &wait) {
+			if (!rests(wait.Thread)) return false;
+			held.push_back({wait.ResumeAt > tick ? wait.ResumeAt - tick : 0, wait.Sequence, wait.Thread});
+			return true;
+		});
+		std::erase_if(Deferred, [&](CallbackRef thread) {
+			if (!rests(thread)) return false;
+			held.push_back({0, NextSequence++, thread});
+			return true;
+		});
+		Held = std::move(held);
+		if (back.empty()) return;
+		for (const Wait &wait : back)
+			Waiting.push_back({tick + wait.ResumeAt, wait.Sequence, wait.Thread});
+		std::sort(Waiting.begin(), Waiting.end(), [](const Wait &left, const Wait &right) {
+			return left.ResumeAt != right.ResumeAt ? left.ResumeAt < right.ResumeAt
+												   : left.Sequence < right.Sequence;
+		});
+	}
+
 	bool TaskQueue::Cancel(CallbackRef thread) {
 		const auto found = std::find_if(Waiting.begin(), Waiting.end(), [thread](const Wait &wait) {
 			return wait.Thread == thread;
@@ -144,6 +169,14 @@ namespace engine::script {
 
 		if (found != Waiting.end()) {
 			Waiting.erase(found);
+			return true;
+		}
+
+		const auto held = std::find_if(Held.begin(), Held.end(), [thread](const Wait &wait) {
+			return wait.Thread == thread;
+		});
+		if (held != Held.end()) {
+			Held.erase(held);
 			return true;
 		}
 
@@ -159,9 +192,13 @@ namespace engine::script {
 		for (const Wait &wait : Waiting) {
 			released.push_back(wait.Thread);
 		}
+		for (const Wait &wait : Held) {
+			released.push_back(wait.Thread);
+		}
 		released.insert(released.end(), Deferred.begin(), Deferred.end());
 
 		Waiting.clear();
+		Held.clear();
 		Deferred.clear();
 	}
 }

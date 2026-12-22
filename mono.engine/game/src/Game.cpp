@@ -1,8 +1,11 @@
+#include "PhysicsDocument.hpp"
 #include "UniversePaths.hpp"
+#include "WorldPartition.hpp"
 
 #include <engine/bakegraph/Document.hpp>
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Chars.hpp>
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -20,11 +23,13 @@
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/Tagging.hpp>
+#include <engine/scene/cameras/RenderCameras.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/script/BakedProceduralReference.hpp>
 #include <engine/script/CharacterController.hpp>
 #include <engine/script/Clock.hpp>
@@ -34,6 +39,7 @@
 #include <engine/script/Runtime.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/scripthost/Runtime.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <algorithm>
 #include <array>
@@ -66,6 +72,7 @@ namespace engine::game {
 		// Large published places port to world documents of a few hundred
 		// MiB, about one XML element per 85 bytes. The element cap is raised
 		// with the byte cap so neither binds first on a real world.
+		// A game document holds its worlds, so it has the same two limits.
 		constexpr size_t MAXIMUM_WORLD_BYTES = 512u * 1024u * 1024u;
 		constexpr uint32_t MAXIMUM_WORLD_ELEMENTS = 16u * 1000u * 1000u;
 		constexpr uint32_t UNIVERSE_FORMAT_VERSION = 1;
@@ -82,6 +89,7 @@ namespace engine::game {
 		// would make a file's meaning depend on which build wrote it.
 		constexpr std::string_view ASSET_PIPELINES = "AssetPipelines";
 		constexpr std::string_view PROCEDURAL_AUTHORITY = "ProceduralAuthority";
+		constexpr std::string_view WORLD_ORIGIN = "WorldOrigin";
 		constexpr std::string_view BAKED_PROCEDURAL_REFERENCES = "BakedProceduralReferences";
 
 		// One instance and its subtree, on its own. See
@@ -210,9 +218,20 @@ namespace engine::game {
 		struct Numbering {
 			std::unordered_map<uint64_t, uint32_t> Ids;
 			uint32_t Next = 1;
+			// Write viewer-local instances too, for a document that never leaves
+			// the viewer.
+			bool KeepLocal = false;
+			// Subtrees a partitioned document leaves out.
+			const std::unordered_set<uint64_t> *Omitted = nullptr;
+
+			bool Skips(const Store &store, Entity instance) const {
+				if (Omitted != nullptr && Omitted->contains(instance.Id)) return true;
+				return KeepLocal ? store.Has<scene::TransientComponent>(instance)
+								 : IsTransient(store, instance);
+			}
 
 			void Walk(const Store &store, Entity instance) {
-				if (IsTransient(store, instance)) {
+				if (Skips(store, instance)) {
 					return;
 				}
 
@@ -235,20 +254,20 @@ namespace engine::game {
 			}
 		};
 
-		// **An EditableMesh or EditableImage named by its content name, written
-		// by item id.** `scene::EditableMeshContentName` is
-		// `editable-mesh://<entity id>` (and an image's `editable-image://`),
-		// and entity ids are minted again on load, so the text alone would name
-		// whatever took that id. A Name property pointing at one inside this
-		// document is written as `<prefix>#<item id>` instead and resolved
-		// after every instance exists, like a `ref`. One outside the document is
-		// written unchanged.
+		// **An EditableMesh, EditableImage or RenderCamera named by its content
+		// name, written by item id.** The name is `editable-mesh://<entity id>`
+		// (or `editable-image://`, or `render-camera://`), and entity ids are
+		// minted again on load, so the text alone would name whatever took that
+		// id. A Name property pointing at one inside this document is written as
+		// `<prefix>#<item id>` instead and resolved after every instance exists,
+		// like a `ref`. One outside the document is written unchanged.
 		constexpr std::string_view EDITABLE_MESH_PREFIX = "editable-mesh://";
 		constexpr std::string_view EDITABLE_IMAGE_PREFIX = "editable-image://";
 
 		// The content prefix a Name value starts with, if it names editable content.
 		std::optional<std::string_view> EditablePrefix(std::string_view text) {
-			for (const std::string_view prefix : {EDITABLE_MESH_PREFIX, EDITABLE_IMAGE_PREFIX})
+			for (const std::string_view prefix :
+				 {EDITABLE_MESH_PREFIX, EDITABLE_IMAGE_PREFIX, scene::RENDER_CAMERA_PREFIX})
 				if (text.starts_with(prefix)) return prefix;
 			return std::nullopt;
 		}
@@ -322,8 +341,13 @@ namespace engine::game {
 		// property is. `<Attribute name type>` holds one attribute each, and
 		// `<Tag>` one tag name each, sorted, because a mask's bits mean nothing
 		// outside the world that numbered them.
-		void
-		WriteScriptState(XmlWriter &writer, const Store &store, Entity instance, const Numbering &numbering) {
+		void WriteScriptState(
+			XmlWriter &writer,
+			const Store &store,
+			Entity instance,
+			const Numbering &numbering,
+			std::vector<InstanceDocumentExternalReference> *externalReferences = nullptr
+		) {
 			for (const ecs::ComponentId component : SavedComponentsOf(store, instance)) {
 				const ecs::Schema &schema = *ecs::Schemas::Of(component);
 				const void *held = store.GetComponent(instance, component);
@@ -339,7 +363,17 @@ namespace engine::game {
 					if (field.Type == PropertyType::Reference) {
 						const uint32_t target =
 							value.Reference == NULL_ENTITY ? 0 : numbering.Of(value.Reference);
-						if (target == 0) continue;
+						if (target == 0) {
+							if (externalReferences != nullptr && value.Reference != NULL_ENTITY)
+								externalReferences->push_back(
+									{core::Name(field.Spelling),
+									 value.Reference,
+									 numbering.Of(instance),
+									 ecs::Components::Describe(component).Name,
+									 instance}
+								);
+							continue;
+						}
 						text = std::to_string(target);
 					} else {
 						text = FormatValue(value);
@@ -394,7 +428,7 @@ namespace engine::game {
 			std::vector<InstanceDocumentExternalReference> *externalReferences = nullptr
 		) {
 			// Viewer-local instances and their subtrees do not belong in a game file.
-			if (IsTransient(store, instance)) {
+			if (numbering.Skips(store, instance)) {
 				return;
 			}
 
@@ -444,7 +478,9 @@ namespace engine::game {
 						value.Reference == NULL_ENTITY ? 0 : numbering.Of(value.Reference);
 					if (target == 0) {
 						if (externalReferences != nullptr && value.Reference != NULL_ENTITY) {
-							externalReferences->push_back({descriptor.Name, value.Reference});
+							externalReferences->push_back(
+								{descriptor.Name, value.Reference, numbering.Of(instance), {}, instance}
+							);
 						}
 						continue;
 					}
@@ -471,11 +507,13 @@ namespace engine::game {
 				writer.Close();
 			}
 
-			WriteScriptState(writer, store, instance, numbering);
+			WriteScriptState(writer, store, instance, numbering, externalReferences);
 
 			if (includeChildren) {
 				store.EachChild(instance, [&](Entity child) {
-					WriteInstance(writer, store, child, numbering, defaults, identities);
+					WriteInstance(
+						writer, store, child, numbering, defaults, identities, true, externalReferences
+					);
 				});
 			}
 
@@ -519,6 +557,7 @@ namespace engine::game {
 			if (reference.MeshContent) {
 				core::Name content = scene::EditableMeshContentName(store, target);
 				if (!content.IsValid()) content = scene::EditableImageContentName(store, target);
+				if (!content.IsValid()) content = scene::RenderCameraContentName(store, target);
 				const auto &info = Classes::Describe(store.ClassOf(reference.Instance));
 				const auto descriptor =
 					std::find_if(info.Properties.begin(), info.Properties.end(), [&](const auto &candidate) {
@@ -531,10 +570,14 @@ namespace engine::game {
 					WriteProperty(store, reference.Instance, *descriptor, value))
 					return true;
 				error = "'" + std::string(info.Name.Text()) + "." + std::string(reference.Property.Text()) +
-						"' refused the EditableMesh of instance " + std::to_string(reference.Target);
+						"' refused the content of instance " + std::to_string(reference.Target);
 				return false;
 			}
-			if (store.RestoreReference(reference.Instance, reference.Property, target)) {
+			if (store.AdoptOnly() && ecs::IsClientLocalInstance(store, reference.Instance)
+					? store.SetPropertyAuthored(
+						  reference.Instance, reference.Property, &target, sizeof(target)
+					  )
+					: store.RestoreReference(reference.Instance, reference.Property, target)) {
 				return true;
 			}
 			const auto &owner = Classes::Describe(store.ClassOf(reference.Instance));
@@ -827,7 +870,8 @@ namespace engine::game {
 			std::vector<PendingReference> &pending,
 			std::string &error,
 			const std::vector<core::Name> &refusedComponents,
-			const std::unordered_map<uint32_t, Entity> *handles = nullptr
+			const std::unordered_map<uint32_t, Entity> *handles = nullptr,
+			bool viewerLocal = false
 		) {
 			if (SkipRetiredPortal(element)) return true;
 			const std::string_view className = element.Attribute("class");
@@ -853,7 +897,7 @@ namespace engine::game {
 			// A restore hands back the handle this instance had when it was
 			// written. One that is taken here, or a class that cannot hold it,
 			// falls back to a new handle rather than refusing the world.
-			const bool localParent = ecs::IsClientLocalInstance(store, parent);
+			const bool localParent = viewerLocal || ecs::IsClientLocalInstance(store, parent);
 			Entity instance = NULL_ENTITY;
 			if (!localParent && handles != nullptr && local != 0) {
 				if (const auto wanted = handles->find(local); wanted != handles->end())
@@ -1026,7 +1070,12 @@ namespace engine::game {
 						continue;
 					}
 
-					if (!WriteProperty(store, instance, *descriptor, value)) {
+					// A viewer-local instance is this process's own, so a replica
+					// that refuses runtime writes still takes it.
+					const bool written = localParent
+											 ? WriteAuthoredProperty(store, instance, *descriptor, value)
+											 : WriteProperty(store, instance, *descriptor, value);
+					if (!written) {
 						error = "'" + std::string(info.Name.Text()) + "." + std::string(property.Text()) +
 								"' refused the value '" + child->Text + "'";
 						return false;
@@ -1152,17 +1201,12 @@ namespace engine::game {
 		}
 
 		void ReadRenderingProfiles(const XmlElement &element, graph::PipelineSet &profiles) {
-			core::Name offender;
-			const graph::PipelineDocumentStatus status = graph::Read(element.Text, profiles, offender);
-			if (status == graph::PipelineDocumentStatus::Ok) {
+			graph::PipelineDocumentError error;
+			if (graph::Read(element.Text, profiles, error) == graph::PipelineDocumentStatus::Ok) {
 				return;
 			}
 
-			ENGINE_WARN(
-				"rendering profiles: {} at '{}'; the universe loads with the standard graph",
-				graph::Describe(status),
-				offender.IsValid() ? offender.Text() : ""
-			);
+			ENGINE_WARN("rendering profiles: {}; the universe loads with the standard graph", error.Reason);
 			profiles.Clear();
 		}
 
@@ -1171,14 +1215,9 @@ namespace engine::game {
 		// repairable in Studio.
 		void ReadPipelines(const XmlElement &element, Store &store) {
 			graph::PipelineSet set;
-			core::Name offender;
-			const graph::PipelineDocumentStatus status = graph::Read(element.Text, set, offender);
-			if (status != graph::PipelineDocumentStatus::Ok) {
-				ENGINE_WARN(
-					"world pipelines: {} at '{}'; the world loads with the standard graph",
-					graph::Describe(status),
-					offender.IsValid() ? offender.Text() : ""
-				);
+			graph::PipelineDocumentError error;
+			if (graph::Read(element.Text, set, error) != graph::PipelineDocumentStatus::Ok) {
+				ENGINE_WARN("world pipelines: {}; the world loads with the standard graph", error.Reason);
 				return;
 			}
 
@@ -1194,26 +1233,11 @@ namespace engine::game {
 				return {};
 			}
 
+			const auto names = graph::MergePipelines(renderingProfiles, *legacy, worldName.Text());
 			core::Name selected;
-			for (const core::Name name : legacy->Names()) {
-				const graph::PipelineDocument *document = legacy->Find(name);
-				if (document == nullptr) {
-					continue;
-				}
-
-				core::Name destination = name;
-				if (const graph::PipelineDocument *existing = renderingProfiles.Find(name);
-					existing != nullptr && graph::Write(*existing) != graph::Write(*document)) {
-					const std::string base = std::string(worldName.Text()) + "/" + std::string(name.Text());
-					destination = core::Name(base);
-					for (uint32_t suffix = 2; renderingProfiles.Find(destination) != nullptr; suffix++) {
-						destination = core::Name(base + " " + std::to_string(suffix));
-					}
-				}
-
-				renderingProfiles.Set(destination, *document);
+			for (const core::Name name : graph::FrameNames(*legacy)) {
 				if (!selected.IsValid() || name == core::Name("main")) {
-					selected = destination;
+					selected = names.at(name.Id());
 				}
 			}
 
@@ -1331,14 +1355,22 @@ namespace engine::game {
 		// Collects the saved script components carried anywhere in `instance`'s
 		// subtree (or on `instance` alone) into `out`, once each.
 		void CollectSavedComponents(
-			const Store &store, Entity instance, bool includeChildren, std::vector<ecs::ComponentId> &out
+			const Store &store,
+			Entity instance,
+			bool includeChildren,
+			std::vector<ecs::ComponentId> &out,
+			bool keepLocal = false,
+			const std::unordered_set<uint64_t> *omitted = nullptr
 		) {
-			if (IsTransient(store, instance) || !store.ClassOf(instance).IsValid()) return;
+			if (omitted != nullptr && omitted->contains(instance.Id)) return;
+			if ((!keepLocal && IsTransient(store, instance)) || !store.ClassOf(instance).IsValid()) return;
 			for (const ecs::ComponentId component : SavedComponentsOf(store, instance)) {
 				if (std::find(out.begin(), out.end(), component) == out.end()) out.push_back(component);
 			}
 			if (!includeChildren) return;
-			store.EachChild(instance, [&](Entity child) { CollectSavedComponents(store, child, true, out); });
+			store.EachChild(instance, [&](Entity child) {
+				CollectSavedComponents(store, child, true, out, keepLocal, omitted);
+			});
 		}
 
 		// Writes each component's definition and tags once, ahead of the
@@ -1452,6 +1484,38 @@ namespace engine::game {
 					diagnostic.Field
 				);
 			}
+		}
+
+		// What every position in the document is relative to. Left out at the
+		// world's zero, which is where an authored world is.
+		void WriteDocumentOrigin(XmlWriter &writer, const Store &store) {
+			const world::WorldOrigin origin = world::WorldOriginOf(store);
+			if (origin.Steps == std::array<int64_t, 3>{}) return;
+			writer.Open(WORLD_ORIGIN);
+			writer.Attribute("x", std::to_string(origin.Steps[0]));
+			writer.Attribute("y", std::to_string(origin.Steps[1]));
+			writer.Attribute("z", std::to_string(origin.Steps[2]));
+			writer.Attribute("step", std::to_string(static_cast<int64_t>(origin.Step)));
+			writer.Close();
+		}
+
+		bool ReadDocumentOrigin(const XmlElement &element, Store &store, std::string &error) {
+			const auto number = [&](std::string_view name, int64_t &into) {
+				const std::string_view text = element.Attribute(name);
+				const auto read = std::from_chars(text.data(), text.data() + text.size(), into);
+				return read.ec == std::errc{} && read.ptr == text.data() + text.size();
+			};
+			world::WorldOrigin origin = world::WorldOriginOf(store);
+			int64_t step = 0;
+			const bool whole = number("x", origin.Steps[0]) && number("y", origin.Steps[1]) &&
+							   number("z", origin.Steps[2]) && number("step", step);
+			origin.Step = static_cast<float>(step);
+			if (!whole || !world::IsValid(origin)) {
+				error = "the document's WorldOrigin is not one a world can have";
+				return false;
+			}
+			store.SetResource(origin);
+			return true;
 		}
 
 		bool EncodeBakedReferences(
@@ -1752,6 +1816,11 @@ namespace engine::game {
 		 "Per-world singleton holding the asset bake pipelines a world document carries, written and read as "
 		 "one text block.",
 		 true},
+		{"game.CellPartition",
+		 "What a partitioned world document still owes: the references into and out of the cells that are "
+		 "not "
+		 "loaded. Gone once every baked cell is back.",
+		 true},
 	};
 
 	void RegisterGameClasses() {
@@ -1805,29 +1874,61 @@ namespace engine::game {
 		// impossible to get wrong from outside.
 		graph::RegisterPipelineComponents();
 		script::RegisterProceduralComponents();
+		RegisterCellPartition();
 	}
 
+	std::vector<InstanceDocumentExternalReference>
+	ReferencesLeaving(Store &store, const std::unordered_set<uint64_t> &omitted) {
+		XmlWriter writer;
+		writer.Open(WORLD_ROOT);
+		Numbering numbering;
+		numbering.Omitted = &omitted;
+		store.EachRoot([&](Entity root) { numbering.Walk(store, root); });
+		Defaults defaults;
+		std::vector<InstanceDocumentExternalReference> references;
+		store.EachRoot([&](Entity root) {
+			WriteInstance(writer, store, root, numbering, defaults, nullptr, true, &references);
+		});
+		return references;
+	}
+
+	// @param partitioned Leave baked cells out and mark the document for it. A
+	//                    world still missing its cells is always written so.
 	bool WriteWorldBodyWithIdentities(
-		XmlWriter &writer, Store &store, std::string &error, std::vector<InstanceDocumentIdentity> *identities
+		XmlWriter &writer,
+		Store &store,
+		std::string &error,
+		std::vector<InstanceDocumentIdentity> *identities,
+		bool partitioned = false
 	) {
 		RegisterGameClasses();
 
+		WriteDocumentOrigin(writer, store);
 		WriteSources(writer, store);
 		WriteAssetPipelines(writer, store);
+		WritePhysicsDocument(writer, store);
 		if (!WriteProceduralAuthority(writer, store, error)) return false;
 
+		const std::unordered_set<uint64_t> omitted =
+			partitioned ? BakedCellRoots(store) : std::unordered_set<uint64_t>{};
 		Numbering numbering;
+		numbering.Omitted = &omitted;
 		store.EachRoot([&](Entity root) { numbering.Walk(store, root); });
 		if (!WriteBakedReferences(writer, store, numbering, error)) return false;
 
 		std::vector<ecs::ComponentId> saved;
-		store.EachRoot([&](Entity root) { CollectSavedComponents(store, root, true, saved); });
+		store.EachRoot([&](Entity root) {
+			CollectSavedComponents(store, root, true, saved, false, &omitted);
+		});
 		WriteComponentDefinitions(writer, std::move(saved));
 
 		Defaults defaults;
+		std::vector<InstanceDocumentExternalReference> references;
 		store.EachRoot([&](Entity root) {
-			WriteInstance(writer, store, root, numbering, defaults, identities);
+			WriteInstance(writer, store, root, numbering, defaults, identities, true, &references);
 		});
+		if (partitioned || store.Resource<CellPartition>() != nullptr)
+			WritePartition(writer, store, references, numbering.Ids);
 		return true;
 	}
 
@@ -1868,6 +1969,16 @@ namespace engine::game {
 
 			if (child->Name == ASSET_PIPELINES) {
 				ReadAssetPipelines(*child, store);
+				continue;
+			}
+
+			if (child->Name == PHYSICS_DOCUMENT) {
+				ReadPhysicsDocument(document, *child, store);
+				continue;
+			}
+
+			if (child->Name == WORLD_ORIGIN) {
+				if (!ReadDocumentOrigin(*child, store, error)) return false;
 				continue;
 			}
 
@@ -1921,6 +2032,9 @@ namespace engine::game {
 			const XmlElement *child = document.At(index);
 			if (child != nullptr && child->Name == BAKED_PROCEDURAL_REFERENCES)
 				ReadBakedReferences(*child, store, byId);
+			if (child != nullptr && child->Name == PARTITION &&
+				!ReadPartition(document, *child, store, byId, error))
+				return false;
 		}
 
 		if (identities != nullptr) {
@@ -2028,6 +2142,7 @@ namespace engine::game {
 			{},
 			ecs::SystemLifetime::WorldBound
 		);
+		scheduler.SetCategory("script-heartbeat", core::ProfileCategory::Script);
 		// A client world's frame: `BindToRenderStep` functions and
 		// `RunService.RenderStepped` with the frame's wall seconds. The camera
 		// script places the eye here, so everything aimed from or drawn through
@@ -2040,6 +2155,7 @@ namespace engine::game {
 				ScriptRenderSteppedOrder(),
 				ecs::SystemLifetime::WorldBound
 			);
+		scheduler.SetCategory("script-render-stepped", core::ProfileCategory::Script);
 
 		if (ran > 0) {
 			ENGINE_INFO("world '{}': {} script(s) started", store.Name(), ran);
@@ -2381,7 +2497,22 @@ namespace engine::game {
 			const std::filesystem::path worldPath =
 				worldDirectory / (std::to_string(localOrdinal) + "-" +
 								  detail::SafeWorldFileStem(settings.Name) + std::string(WORLD_EXTENSION));
-			const std::string document = WriteWorldDocument(universe, id, error);
+			bool partitioned = false;
+			if (!options.BakedCells.empty()) {
+				bool baked = true;
+				(void)universe.Enter(id, [&](Store &store) {
+					// Cells that were never loaded have nothing to bake again.
+					if (!scene::StreamingSettingsOf(store).Enabled || store.Resource<CellPartition>()) return;
+					CellBakeReport report;
+					partitioned = true;
+					baked = BakeCells(store, settings.Name.Text(), nullptr, report, error) &&
+							WriteBakedCells(options.BakedCells, settings.Name.Text(), report, error);
+				});
+				if (!baked) return false;
+			}
+			const std::string document = WriteWorldDocument(
+				universe, id, error, nullptr, std::numeric_limits<size_t>::max(), partitioned
+			);
 			if (document.empty()) {
 				return false;
 			}
@@ -2648,7 +2779,9 @@ namespace engine::game {
 		}
 
 		XmlDocument document;
-		if (!Parse(text, GAME_ROOT, document, error)) {
+		if (!Parse(
+				text, GAME_ROOT, document, error, FORMAT_VERSION, MAXIMUM_WORLD_BYTES, MAXIMUM_WORLD_ELEMENTS
+			)) {
 			return 0;
 		}
 
@@ -2758,7 +2891,9 @@ namespace engine::game {
 		}
 
 		XmlDocument document;
-		if (!Parse(text, GAME_ROOT, document, error)) {
+		if (!Parse(
+				text, GAME_ROOT, document, error, FORMAT_VERSION, MAXIMUM_WORLD_BYTES, MAXIMUM_WORLD_ELEMENTS
+			)) {
 			return false;
 		}
 
@@ -2881,8 +3016,9 @@ namespace engine::game {
 		return result;
 	}
 
-	std::string
-	WriteInstanceDocument(Store &store, Entity instance, std::vector<InstanceDocumentIdentity> *identities) {
+	std::string WriteInstanceDocument(
+		Store &store, Entity instance, std::vector<InstanceDocumentIdentity> *identities, bool keepLocal
+	) {
 		RegisterGameClasses();
 		if (identities != nullptr) identities->clear();
 
@@ -2902,10 +3038,11 @@ namespace engine::game {
 		CollectSourcePaths(store, instance, paths);
 		WriteSourcesFor(writer, store, paths);
 		std::vector<ecs::ComponentId> saved;
-		CollectSavedComponents(store, instance, true, saved);
+		CollectSavedComponents(store, instance, true, saved, keepLocal);
 		WriteComponentDefinitions(writer, std::move(saved));
 
 		Numbering numbering;
+		numbering.KeepLocal = keepLocal;
 		numbering.Walk(store, instance);
 
 		Defaults defaults;
@@ -2986,12 +3123,17 @@ namespace engine::game {
 		return ValidateParsedInstanceDocument(document, error);
 	}
 
+	// @param parents One for each `<Item>` directly under the root, or one for
+	//                all of them.
+	// @param created Filled with every instance made, on a failure too.
 	static Entity ReadParsedInstanceDocument(
 		Store &store,
 		const XmlDocument &parsed,
-		Entity parent,
+		std::span<const Entity> parents,
+		bool viewerLocal,
 		std::string &error,
-		std::vector<InstanceDocumentIdentity> *identities
+		std::vector<InstanceDocumentIdentity> *identities,
+		std::unordered_map<uint32_t, Entity> &byId
 	) {
 		if (identities != nullptr) identities->clear();
 		if (identities != nullptr) {
@@ -3004,9 +3146,9 @@ namespace engine::game {
 
 		const XmlElement &root = *parsed.Root();
 
-		std::unordered_map<uint32_t, Entity> byId;
 		std::vector<PendingReference> pending;
 		uint32_t rootId = 0;
+		size_t ordinal = 0;
 		std::vector<core::Name> refusedComponents;
 
 		for (const uint32_t index : root.Children) {
@@ -3033,7 +3175,20 @@ namespace engine::game {
 				continue;
 			}
 
-			if (!ReadInstance(parsed, *child, store, parent, byId, pending, error, refusedComponents)) {
+			const Entity parent = parents[parents.size() == 1 ? 0 : ordinal];
+			ordinal++;
+			if (!ReadInstance(
+					parsed,
+					*child,
+					store,
+					parent,
+					byId,
+					pending,
+					error,
+					refusedComponents,
+					nullptr,
+					viewerLocal
+				)) {
 				return NULL_ENTITY;
 			}
 
@@ -3085,14 +3240,19 @@ namespace engine::game {
 		if (!Parse(std::string(document), INSTANCE_ROOT, parsed, error) ||
 			!ValidateParsedInstanceDocument(parsed, error))
 			return NULL_ENTITY;
-		return ReadParsedInstanceDocument(store, parsed, parent, error, identities);
+		std::unordered_map<uint32_t, Entity> created;
+		return ReadParsedInstanceDocument(store, parsed, {&parent, 1}, false, error, identities, created);
 	}
 
 	std::string WriteInstanceForestDocument(
-		Store &store, std::span<const Entity> roots, std::vector<InstanceDocumentIdentity> *identities
+		Store &store,
+		std::span<const Entity> roots,
+		std::vector<InstanceDocumentIdentity> *identities,
+		std::vector<InstanceDocumentExternalReference> *externalReferences
 	) {
 		RegisterGameClasses();
 		if (identities != nullptr) identities->clear();
+		if (externalReferences != nullptr) externalReferences->clear();
 		if (roots.empty()) return {};
 
 		std::unordered_set<uint64_t> selected;
@@ -3112,22 +3272,115 @@ namespace engine::game {
 		writer.Open(INSTANCE_ROOT);
 		writer.Attribute("format", std::to_string(FORMAT_VERSION));
 		std::vector<core::Name> paths;
+		std::vector<ecs::ComponentId> saved;
 		Numbering numbering;
 		for (const Entity root : roots) {
 			CollectSourcePaths(store, root, paths);
+			CollectSavedComponents(store, root, true, saved);
 			numbering.Walk(store, root);
 		}
 		WriteSourcesFor(writer, store, paths);
+		WriteComponentDefinitions(writer, std::move(saved));
 		Defaults defaults;
 		std::vector<InstanceDocumentIdentity> written;
 		for (const Entity root : roots)
 			WriteInstance(
-				writer, store, root, numbering, defaults, identities != nullptr ? &written : nullptr
+				writer,
+				store,
+				root,
+				numbering,
+				defaults,
+				identities != nullptr ? &written : nullptr,
+				true,
+				externalReferences
 			);
 		writer.Close();
 		std::string result = writer.Finish();
 		if (identities != nullptr && !result.empty()) *identities = std::move(written);
 		return result;
+	}
+
+	bool PrepareInstanceForest(std::string_view document, PreparedInstanceForest &out, std::string &error) {
+		RegisterGameClasses();
+		error.clear();
+		PreparedInstanceForest prepared;
+		if (!Parse(std::string(document), INSTANCE_ROOT, prepared.Document, error)) return false;
+
+		std::unordered_set<uint32_t> ids;
+		for (const auto &element : prepared.Document.Elements) {
+			if (element.Name != "Item") continue;
+			const auto value = element.Attribute("id");
+			uint32_t id = 0;
+			const auto result = std::from_chars(value.data(), value.data() + value.size(), id);
+			if (value.empty() || result.ec != std::errc{} || result.ptr != value.data() + value.size() ||
+				id == 0 || !ids.insert(id).second) {
+				error = "instance forest contains a missing or duplicate id";
+				return false;
+			}
+		}
+		prepared.Instances = static_cast<uint32_t>(ids.size());
+		for (const uint32_t index : prepared.Document.Root()->Children) {
+			const XmlElement *child = prepared.Document.At(index);
+			if (child != nullptr && child->Name == "Item") prepared.Roots.push_back(CountOf(*child, "id", 0));
+		}
+		if (prepared.Roots.empty()) {
+			error = "instance forest has no roots";
+			return false;
+		}
+		if (!ValidateParsedInstanceDocument(prepared.Document, error)) return false;
+		out = std::move(prepared);
+		return true;
+	}
+
+	bool RestoreInstanceForest(
+		Store &store,
+		const PreparedInstanceForest &forest,
+		std::span<const Entity> parents,
+		bool viewerLocal,
+		std::string &error,
+		std::vector<Entity> &roots,
+		std::vector<InstanceDocumentIdentity> *identities
+	) {
+		roots.clear();
+		if (identities != nullptr) identities->clear();
+		if (parents.empty() || (parents.size() != 1 && parents.size() != forest.Roots.size())) {
+			error = "instance forest was given the wrong number of parents";
+			return false;
+		}
+		for (const Entity parent : parents) {
+			if (parent != NULL_ENTITY && (!store.Alive(parent) || !store.ClassOf(parent).IsValid())) {
+				error = "instance forest parent is not a live instance";
+				return false;
+			}
+		}
+		RegisterGameClasses();
+		error.clear();
+		std::unordered_map<uint32_t, Entity> created;
+		std::vector<InstanceDocumentIdentity> restored;
+		// A refusal half way takes back what it made, root by root.
+		const auto discard = [&] {
+			roots.clear();
+			for (const uint32_t id : forest.Roots)
+				if (const auto found = created.find(id); found != created.end() && store.Alive(found->second))
+					store.DestroyInstance(found->second);
+			return false;
+		};
+		if (ReadParsedInstanceDocument(
+				store, forest.Document, parents, viewerLocal, error, &restored, created
+			) == NULL_ENTITY)
+			return discard();
+		roots.reserve(forest.Roots.size());
+		for (size_t index = 0; index < forest.Roots.size(); index++) {
+			const auto found = created.find(forest.Roots[index]);
+			if (found == created.end() || !store.Alive(found->second) ||
+				store.ParentOf(found->second) != parents[parents.size() == 1 ? 0 : index]) {
+				error = "instance forest root was not restored under its parent";
+				return discard();
+			}
+			roots.push_back(found->second);
+		}
+		if (identities != nullptr) *identities = std::move(restored);
+		return true;
 	}
 
 	bool ReadInstanceForestDocument(
@@ -3140,61 +3393,29 @@ namespace engine::game {
 	) {
 		roots.clear();
 		if (identities != nullptr) identities->clear();
-		if (parent != NULL_ENTITY && (!store.Alive(parent) || !store.ClassOf(parent).IsValid())) {
-			error = "instance forest parent is not a live instance";
-			return false;
-		}
-		XmlDocument parsed;
-		if (!Parse(std::string(document), INSTANCE_ROOT, parsed, error)) return false;
+		PreparedInstanceForest forest;
+		return PrepareInstanceForest(document, forest, error) &&
+			   RestoreInstanceForest(store, forest, {&parent, 1}, false, error, roots, identities);
+	}
 
-		std::unordered_set<uint32_t> ids;
-		for (const auto &element : parsed.Elements) {
-			if (element.Name != "Item") continue;
-			const auto value = element.Attribute("id");
-			if (value.empty()) {
-				error = "instance forest contains a missing or duplicate id";
+	bool WriteForestReference(
+		Store &store,
+		Entity instance,
+		core::Name property,
+		core::Name component,
+		Entity target,
+		std::string &error
+	) {
+		PendingReference reference{instance, property};
+		if (component.IsValid()) {
+			reference.Component = ecs::Components::Find(component);
+			if (!reference.Component.IsValid() ||
+				store.GetComponent(instance, reference.Component) == nullptr) {
+				error = "no '" + std::string(component.Text()) + "' on the instance holding the reference";
 				return false;
 			}
-			uint32_t id = 0;
-			const auto result = std::from_chars(value.data(), value.data() + value.size(), id);
-			if (result.ec != std::errc{} || result.ptr != value.data() + value.size() || id == 0 ||
-				!ids.insert(id).second) {
-				error = "instance forest contains a missing or duplicate id";
-				return false;
-			}
 		}
-		std::vector<uint32_t> rootIds;
-		for (const uint32_t index : parsed.Root()->Children) {
-			const XmlElement *child = parsed.At(index);
-			if (child != nullptr && child->Name == "Item") rootIds.push_back(CountOf(*child, "id", 0));
-		}
-		if (rootIds.empty()) {
-			error = "instance forest has no roots";
-			return false;
-		}
-		// Refuse malformed serialized content before merging sources or creating roots.
-		RegisterGameClasses();
-		error.clear();
-		if (!ValidateParsedInstanceDocument(parsed, error)) return false;
-		std::vector<InstanceDocumentIdentity> restored;
-		if (ReadParsedInstanceDocument(store, parsed, parent, error, &restored) == NULL_ENTITY) return false;
-		std::unordered_map<uint32_t, Entity> byId;
-		byId.reserve(restored.size());
-		for (const auto &identity : restored)
-			byId.emplace(identity.LocalId, identity.Instance);
-		roots.reserve(rootIds.size());
-		for (const uint32_t id : rootIds) {
-			const auto found = byId.find(id);
-			if (found == byId.end() || !store.Alive(found->second) ||
-				store.ParentOf(found->second) != parent) {
-				roots.clear();
-				error = "instance forest root was not restored under its parent";
-				return false;
-			}
-			roots.push_back(found->second);
-		}
-		if (identities != nullptr) *identities = std::move(restored);
-		return true;
+		return RestoreDocumentReference(store, reference, target, error);
 	}
 
 	std::string WriteWorldDocument(
@@ -3202,7 +3423,8 @@ namespace engine::game {
 		world::WorldId world,
 		std::string &error,
 		std::vector<InstanceDocumentIdentity> *identities,
-		size_t maximumBytes
+		size_t maximumBytes,
+		bool partitioned
 	) try {
 		error.clear();
 		if (identities != nullptr) identities->clear();
@@ -3219,9 +3441,14 @@ namespace engine::game {
 			return {};
 		}
 
+		(void)universe.Enter(world, [&](Store &store) {
+			partitioned = partitioned || store.Resource<CellPartition>() != nullptr;
+		});
 		XmlWriter writer(0, maximumBytes);
 		writer.Open(WORLD_ROOT);
-		writer.Attribute("format", std::to_string(FORMAT_VERSION));
+		// A build that cannot put the cells back refuses the document instead of
+		// opening half a world.
+		writer.Attribute("format", std::to_string(partitioned ? PARTITIONED_FORMAT_VERSION : FORMAT_VERSION));
 
 		// The world's own settings, for `WriteGame`'s reason: an exported world
 		// that came back at a tick rate it was never authored at is a scene
@@ -3233,7 +3460,7 @@ namespace engine::game {
 		bool written = false;
 		const world::WorldStatus status = universe.Enter(world, [&](Store &store) {
 			written = WriteWorldBodyWithIdentities(
-				writer, store, error, identities != nullptr ? &writtenIdentities : nullptr
+				writer, store, error, identities != nullptr ? &writtenIdentities : nullptr, partitioned
 			);
 		});
 		if (status != world::WorldStatus::Ok) {
@@ -3270,7 +3497,7 @@ namespace engine::game {
 				WORLD_ROOT,
 				parsed,
 				error,
-				FORMAT_VERSION,
+				PARTITIONED_FORMAT_VERSION,
 				MAXIMUM_WORLD_BYTES,
 				MAXIMUM_WORLD_ELEMENTS
 			)) {
@@ -3366,7 +3593,8 @@ namespace engine::game {
 		const std::filesystem::path &path,
 		PreparedWorldImport &out,
 		std::string &error,
-		const WorldImportProgress &progress
+		const WorldImportProgress &progress,
+		const WorldImportFill &fill
 	) {
 		out = {};
 		error.clear();
@@ -3412,7 +3640,13 @@ namespace engine::game {
 		}
 		XmlDocument parsed;
 		if (!Parse(
-				text, WORLD_ROOT, parsed, error, FORMAT_VERSION, MAXIMUM_WORLD_BYTES, MAXIMUM_WORLD_ELEMENTS
+				text,
+				WORLD_ROOT,
+				parsed,
+				error,
+				PARTITIONED_FORMAT_VERSION,
+				MAXIMUM_WORLD_BYTES,
+				MAXIMUM_WORLD_ELEMENTS
 			)) {
 			return false;
 		}
@@ -3426,6 +3660,16 @@ namespace engine::game {
 		if (!ReadWorldBody(parsed, root, staged, error)) {
 			out = {};
 			return false;
+		}
+		if (fill) {
+			const auto cells = [&](float fraction) {
+				if (progress) progress(WorldImportPhase::Cells, fraction);
+			};
+			cells(0.0f);
+			if (!fill(staged, out.Settings.Name.Text(), cells, error)) {
+				out = {};
+				return false;
+			}
 		}
 
 		if (progress) {

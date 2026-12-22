@@ -83,8 +83,42 @@ namespace engine::script {
 	// `body:GetTornCount()` -> number of torn links, segments or edges
 	void DeformGetTornCount(ScriptCall &call);
 
-	// `lattice:Mend()` or `body:Mend()` -> number rejoined
+	// `lattice:Mend()` or `body:Mend()` -> number rejoined. A lattice
+	// rejoins the torn cell sides inside it that may hold: it skips any now
+	// longer than its rest times the TearStretch its group tears by (a
+	// scrap fallen away stays torn, as the next step would tear it again)
+	// and any to a particle DropPiece took out; the pieces are found again
+	// and the scraps it rejoins tethered as before they tore.
 	void DeformMend(ScriptCall &call);
+
+	// `group:GetPieces()` -> { { Id: number, Held: boolean, Particles:
+	// number, Stretch: number } } by ascending Id, or empty before the group
+	// has stepped. A piece is the particles whole Stretch and Seam links
+	// still join, across seams too; its Id is its lowest particle counted
+	// over the group, valid until the next step that tears or the next Mend.
+	// Held: an anchor or PinParticle holds one of them. Stretch: its largest
+	// particle's, as GetStretch reads it.
+	void ClothGetPieces(ScriptCall &call);
+
+	// `lattice:GetParticlePieces()` -> { number }, each particle's piece Id
+	// (as GetPieces names it) in GetParticles' order, -1 for one DropPiece
+	// took out, or empty before its group has stepped.
+	void ClothGetParticlePieces(ScriptCall &call);
+
+	// `group:DropPiece(id: number)` -> boolean: takes the free piece `id`
+	// (as GetPieces names it) out of the cloth until the group is rebuilt.
+	// Its particles stay frozen where they are, draw nothing, meet nothing
+	// and are in no piece. False for an id GetPieces does not list (one
+	// already dropped, or not a whole number) and for a held piece. A step
+	// that tears drops each free particle it leaves alone by itself.
+	void ClothDropPiece(ScriptCall &call);
+
+	// `lattice:GetStretch()` -> { number }, in GetParticles' order, each
+	// particle's most stretched whole link over its rest length times the
+	// TearStretch the group tears by, so 1 tears as the step ends; over its
+	// rest length alone when the group does not tear. 0 for a particle no
+	// whole link holds; empty before its group has stepped.
+	void ClothGetStretch(ScriptCall &call);
 
 	// `group:Reset()`, `lattice:Reset()` (its whole group), `strand:Reset()`
 	// (every strand of its parent) or `body:Reset()` -> boolean: rebuilt from

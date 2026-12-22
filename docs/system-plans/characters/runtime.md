@@ -257,16 +257,43 @@ reads tuning through `ctx.Humanoid`; nothing in C++ interprets it except
 | `StepHeight` | 1.0 m | `MoveCharacter` |
 | `MaxSlopeAngle` | 53.13 degrees (a normal with 0.6 up) | `MoveCharacter` walkable test |
 | `GroundSnapDistance` | 0.5 m | `MoveCharacter` |
-| `HipHeight` | 0 (Roblox R6: the legs reach the ground) | scripts only |
+| `HipHeight` | 0 m (Roblox R6: the legs reach the ground), at most 100 | `MoveCharacter` hover |
+| `PlatformStand` | false | `physics::StepPlatformStands` |
 | `Health`, `MaxHealth` | 100 | State policy, `Players` |
 | `MoveDirection` | read-only | committed intent direction |
 | `Grounded`, `GroundNormal`, `ExternalVelocity` | read-only | committed by the step |
 | `SimulationTier` | read-only | `"Full"`, `"Reduced"`, `"Coarse"` or `"Dormant"` |
 
+`HipHeight` is how far above the ground the body stands. The built-in capsule
+reaches from head to feet, so at 0 it stands on its feet and at 2 it hovers 2 m
+up: grounded, walking, climbing the same steps and jumping as high. A rig with
+motor joints (R15 and the like) has its authored `HipHeight`, the ground to the
+bottom of the root, built into the capsule when it is bound
+(`CapsuleHipHeight`); what is set after that raises or lowers it from there.
+`MoveCharacter` sweeps the capsule and the gap under it as one longer capsule, so
+a low wall the feet would meet still stops a hovering body, and a ceiling limits
+the hover.
+
+`PlatformStand` lets go of the body. The root becomes an ordinary dynamic body
+under a `CharacterHold` of kind `Platform`: it falls, tumbles and takes
+velocities, forces, joints and a script's `CFrame`, and no `Step` runs. The state
+is `PlatformStanding`. Set false, the character gets up upright where it lies,
+through the same search a ragdoll uses, and stays loose while there is no room.
+Disabling the `PlatformStanding` state keeps the property from acting.
+
+A client's script may set both on its own active character. The edit is kept in
+`LocalMoveIntent`, read back at once, sent in every `MoveInput` until the server
+has answered one that carried it, and applied to the predicted copy; the
+replicated row is never written. On another character, or a replica's row, the
+write is refused.
+
 `GroundEntity` (the support the next step rides) is a committed field with no
 script property. `BasePart:ApplyImpulse` on a character's root adds
-`impulse / mass` to `ExternalVelocity`; each step decays it to a tenth per
-second (`script::EXTERNAL_VELOCITY_DECAY`) and the motor adds what is left.
+`impulse / mass` to `ExternalVelocity` while it stands; each step decays it to a
+tenth per second (`script::EXTERNAL_VELOCITY_DECAY`) and the motor adds what is
+left. In the air the impulse goes to the root's velocity and `ExternalVelocity`
+is zero. `SetLinearVelocity` on a standing root puts what the walk does not
+supply there too.
 
 Tools stay on `Tool`, `Backpack` and the grip path. Animations load through
 `Animator:LoadAnimation`.
@@ -350,6 +377,12 @@ The predicting client runs the same bound module the authority runs.
   another world's coordinates carry the pose on at its velocity. With no
   controller bound, a replayed input falls as the authority does.
 
+A platform standing character is predicted too: `script::PredictCharacter` moves
+the copy with `physics::StepPlatformBody`, the solver's step of that one body in
+the replica's world. A seated or limp character, and a platform standing one that
+is joined to another moving part, goes where the server says. A platform standing
+body is never claimed for client simulation, so a server script's push counts.
+
 `Step` must be a pure function of `ctx` ([player-scripts.md](player-scripts.md#the-step-contract)).
 Replays are bounded by the input window; beyond it the client snaps.
 
@@ -373,13 +406,16 @@ Unknown custom names round-trip through save, replication and portal transfer
 as text. The engine stores and replicates the row; `ctx:SetState(name)` is the
 only writer of `Name`, and the last call in a step wins. At most one state
 change commits per character per tick. Each change appends to the bounded
-`CharacterStateEvents` resource (cleared each step); after the barrier each
+`CharacterStateEvents` resource (the last two steps); after the barrier each
 script runtime reads it with a cursor and fires `Humanoid.StateChanged(old,
-new)`, then `Jumping(false)` / `FreeFalling(false)` when leaving those states,
-`Died()` entering `Dead`, `Jumping(true)` and `FreeFalling(true)` entering
-them, and `Running(speed)` entering `Running` (or `Running(0)` entering `Idle`
+new)`, then `Jumping(false)`, `FreeFalling(false)` or `PlatformStanding(false)`
+when leaving those states, `Died()` entering `Dead`, the same three with `true`
+entering them, and `Running(speed)` entering `Running` (or `Running(0)` entering `Idle`
 from it), in Luau and JavaScript alike. `Humanoid:GetState()` returns the
-name.
+name as a string. `ChangeState`, `SetStateEnabled` and `GetStateEnabled` take an
+`Enum.HumanoidStateType` or a name. `ChangeState` to `PlatformStanding` sets
+`PlatformStand`, and to any other enabled state clears it; those two are what a
+client may ask for on its own character.
 
 ### Default state policy
 
@@ -479,12 +515,13 @@ next `character.tier`, so the `Dead` state is decided by a Full step.
 Metrics (`core::Metrics`, process-wide: with several worlds the last one ticked
 wins): gauges `character.tier.full`, `.reduced`, `.coarse`, `.dormant`,
 `character.step.stepped`, `character.step.microseconds` (wall time of the last
-`character.step`) and `character.step.staleness_ticks` (the most ticks any step
+`character.step`), `character.animate.microseconds` (the same for
+`character.animate`) and `character.step.staleness_ticks` (the most ticks any step
 that tick covered), and the counter `character.tier.promotions`.
 `CharacterService:GetStatistics()` returns the gauges to a script, for display
 only.
 
-Studio shows tiers in three places (`studio/SimulationInspection.hpp`):
+Studio shows tiers in three places (`mono.studio/src/SimulationInspection.hpp`):
 View > Character Tiers labels each character's root part with its tier,
 reason and interval in the tier's colour; the Properties panel's Simulation
 section on a selected `Humanoid`, character model or part inside one lists
@@ -542,13 +579,97 @@ separately, so AI-only worlds omit `Players` and keep the full stack.
 
   The whole tick includes physics, `Animate` and the track clock; it does not
   include presentation sampling or skinning, which only a drawing host runs.
+
+  Remeasured 2026-12-18 on `release-tests` with the machine shared (paired
+  `scripts/ab-bench.py` runs for each change), the same bench before and after
+  four changes:
+
+  | Tiers | Whole tick | `character.step` | `character.animate` |
+  |---|---|---|---|
+  | off, before | 14.0 ms | 7.3 ms | not measured |
+  | off, after | 4.9 to 5.3 ms | 1.7 to 1.8 ms | 1.8 to 2.0 ms |
+  | on, before | 6.9 to 7.1 ms | 3.2 ms | not measured |
+  | on, after | 2.7 to 3.0 ms | 0.8 ms | 0.7 to 0.9 ms |
+
+  Kept:
+  - `MoveCharacter` skips the ledge-edge probe when the contact normal is
+    within 1e-6 of upright: every ground contact of a crowd on flat ground.
+    Step 32 % lower.
+  - A base-sphere sweep straight down onto a box whose face looks exactly up,
+    with the base over the face's inside, is answered in closed form, and so
+    is its normal. Through GJK it was three distance searches against a
+    200 m floor box per move. Step another 50 % lower. A floor tilted by a
+    hair still goes through GJK, and a test checks the two agree.
+  - `AnimationGraph`: each runtime keeps its last 2D blend sample and the
+    weights it gave, a point's band weight stops at zero, and each state's
+    leaving transitions are listed at compile time. `character.animate` 22 %
+    lower here, where every walker turns every tick; more in the demo, where
+    steering changes a sixth of the crowd per tick.
+  - `render::EvaluateAnimations` asks player ownership in one ancestor walk:
+    `evaluate-animations` 56 to 59 down to 48 to 51 ms a second in
+    `CrowdStress`, three interleaved runs of each binary.
+
+  Refused: a separating-plane test before the level travel sweep and the
+  depenetration search, which measured 0.5 % fewer instructions, because the
+  move's envelope already skips those shapes.
+
+  In `CrowdStress` (release, headless, 1280x720, 120 fps cap) the demo went
+  from 71 to the 120 fps cap with other agents' work in the same run; per
+  second of wall time, `input` (the phase holding `character.step` and
+  `character.animate`) went from 269 to about 110 ms, `character.step` from
+  154 to about 47 ms, and `ctx:Move` from 101 to about 17 ms. Left:
+  `character.pose` (about 60 ms a second, every rendered frame: each limb
+  multiplies its whole bone chain, which the other limbs of its character
+  share), `evaluate-animations` (about 50 ms, every rendered frame: two
+  descendant walks per animator) and the `Animate` Luau itself (about 45 ms),
+  which compiles at level 1.
+
+  Second pass, 2026-12-18, timed in process: a `test_client` session loads
+  `CrowdStress.luau` (300 characters) on `release-tests`, ticks 120 times, then
+  calls each pass repeatedly; best of seven rounds, three interleaved runs of
+  each binary, machine shared.
+
+  | Pass | Before | After |
+  |---|---|---|
+  | `render::EvaluateAnimations` | 214 to 229 us | 172 to 182 us |
+  | `scene::PoseCharacters` | 399 to 406 us | 330 to 354 us |
+
+  Kept:
+  - Evaluation keeps each animator's tracks and its rig's bones in
+    `AnimationCatalogue::Members` while the store's identity, layout revision
+    and parent column version repeat, instead of two descendant walks per
+    animator per frame. Values are still read every frame. With the parent
+    column escaped it walks as before.
+  - The player-owned check walks up from the animator once and walks the rig
+    or the cadence owner again only when that walk did not pass it; the
+    character's own cadence names the model as owner, so it was three walks of
+    one chain.
+  - Each worker posing limbs keeps the bones of the character it is on, each
+    with its `Rest * Transform` and parent, so a character's limbs share the
+    products. The multiplication order is unchanged and a test checks every
+    limb against `CharacterLimbFrame` to the bit.
+
+  Refused: composing each bone's world frame once from the root down, which
+  would cut the limb pass further but associates the products differently,
+  so limbs would move by float rounding against `CharacterLimbFrame`.
+
+  Found in `StreamedTown.luau`: its `input` phase was 0.73 ms a frame because
+  the client's placeholder camera wrote fixed local coordinates 3,700 m out,
+  past the 2,048 m rebase distance, so `scene.world-origin` shifted the whole
+  world every tick and the origin ran away. The camera now orbits the world's
+  zero: `input` 84 down to 18 ms a second, `scene.world-origin` 67 down to
+  0.2 ms a second (release, headless, 8 s, one run each).
+
+  Left in `CrowdStress`: `CFrame` products in the limb pass (its largest
+  share), component lookups across both passes, and
+  `UpdateAccessoryAttachments`, which rebinds every accessory every frame.
 - **Joint chains.** Long joint and weld chains against the 4,096 joint cap
   (`JointChainStress.luau`, `just joint-chain-stress`). The cap degrades, not
   faults: each scheduled tick physics counts `JointInstance`, `WeldConstraint`
   and `Constraint` rows, solves the 4,096 lowest entity ids and leaves the rest
   out as if disabled (`scene::JointAdmission`). Older joints keep solving,
   removing joints admits the next ones on the next tick, a warning names the
-  inactive count each time it changes, the `physics.joints.inactive` gauge
+  inactive count each time it changes, the `physics.joints` hook record
   holds it, and the read-only `Active` property on every joint class reports
   it to Luau and JavaScript. Creation is not refused, so a saved place past
   the cap still loads. Studio's Statistics panel shows the joint count
@@ -584,8 +705,7 @@ Luau and JavaScript), `engine.game.charactercontroller` (the binding),
   scale, an accessory list on the outfit, and a `StarterCharacter` model under
   `StarterPlayer` overriding the preset.
 - **Humanoid compatibility.** A checked-in manifest classifying every Roblox
-  `Humanoid` member, `Humanoid:LoadAnimation`, `FloorMaterial`, and
-  `Enum.HumanoidStateType` accepted beside state names.
+  `Humanoid` member, `Humanoid:LoadAnimation` and `FloorMaterial`.
 - **Tier budgets.** A per-world tier budget, a promotion budget per tick and
   waking on contact.
 - **Profiling.** A release profile reporting `Step` time per tier, `ctx:Move`
@@ -611,6 +731,14 @@ capsule pose (overlap and support check), copies root velocity, disables the
 bodies and resumes `Step`; with no safe pose the character stays ragdolled.
 Place files save configuration, not a collapsed pose.
 
+Built in v0.27.0, as "Character ragdolls" in the
+[physics plan](../physics-expansion.md#character-ragdolls) says. The whole rig
+goes limp rather than a masked part of it: a bone with no limb keeps what the
+animator last gave it. The character is held through `CharacterHold`, the same
+hold a seat uses, and the limbs are written back to the bones by
+`scene::PoseRagdolls` on each viewer. A player's character starts its fall from
+the pose its own client last reported.
+
 ### Swim and seat
 
 Climbing is built: a `Climbable` hit from `MoveCharacter` lets the motor rise
@@ -618,6 +746,12 @@ and the `Climbing` state follow. Swim and seat each become a motor path in
 `CharacterController.Motor` plus a state, with an engine query where needed
 (water volume lookup, seat attachment) returning facts into `ctx`; policy
 stays in Luau.
+
+Seat is built in v0.27.0, not as a motor path: a `Seat` holds its occupant
+through `CharacterHold`, the capsule rides where the seat is, and the occupant's
+walking intent becomes the vehicle's (`scene::DriveTowards`). Jump leaves, beside
+the vehicle where there is room. `Animate.luau` plays the sit pose for the
+`Seated` state. Swim is still to do.
 
 ### Authored state graphs
 

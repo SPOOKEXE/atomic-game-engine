@@ -1,0 +1,16 @@
+#version 450
+
+// Lists the bodies colour by colour. `COLOUR_STARTS` goes from each colour's
+// start to its end.
+#extension GL_GOOGLE_include_directive : require
+#include "body-common.glsl"
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 0, std430) readonly buffer Colours { uint words[]; } colours;
+layout(set = 1, binding = 0, std430) buffer Order { uint words[]; } order;
+layout(set = 1, binding = 1, std430) buffer Counters { uint words[]; } counters;
+
+void main() {
+	uint index = gl_GlobalInvocationID.x;
+	if (index >= counters.words[COUNT_ACTIVE]) return;
+	order.words[atomicAdd(counters.words[COLOUR_STARTS + colours.words[index]], 1u)] = index;
+}

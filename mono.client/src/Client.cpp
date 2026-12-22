@@ -8,6 +8,7 @@
 #include "PortalReadiness.hpp"
 #include "PresentationFrameMetadata.hpp"
 #include "PresentationPacing.hpp"
+#include "RouteEndpoint.hpp"
 #include "WorldSystems.hpp"
 
 #include <engine/assets/ContentHash.hpp>
@@ -31,16 +32,21 @@
 #include <engine/effects/Ribbon.hpp>
 #include <engine/examples/DemosLoader.hpp>
 #include <engine/game/Game.hpp>
+#include <engine/game/LimbPose.hpp>
 #include <engine/game/Play.hpp>
 #include <engine/game/PortalSession.hpp>
 #include <engine/game/Project.hpp>
+#include <engine/game/TeleportFollow.hpp>
 #include <engine/game/TextChat.hpp>
+#include <engine/game/ToolActivation.hpp>
 #include <engine/gui/Compile.hpp>
 #include <engine/gui/Components.hpp>
+#include <engine/gui/ImageLoads.hpp>
 #include <engine/gui/Layout.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/gui/SettingsMenu.hpp>
 #include <engine/gui/Typing.hpp>
+#include <engine/gui/WorldLocalization.hpp>
 #include <engine/input/Translate.hpp>
 #include <engine/net/LossyTransport.hpp>
 #include <engine/parallel/Jobs.hpp>
@@ -48,30 +54,37 @@
 #include <engine/parallel/ProcessChannel.hpp>
 #include <engine/parallel/Settings.hpp>
 #include <engine/physics/Clock.hpp>
+#include <engine/physics/OwnedStep.hpp>
 #include <engine/render/capture/FrameCapture.hpp>
 #include <engine/render/compute/MeshDeform.hpp>
 #include <engine/render/interface/DebugText.hpp>
+#include <engine/render/pipeline/PipelineRecords.hpp>
 #include <engine/render/presentation/WorldView.hpp>
 #include <engine/render/resources/MeshTable.hpp>
 #include <engine/render/resources/TextureStreaming.hpp>
 #include <engine/render/resources/TextureTable.hpp>
 #include <engine/render/weather/SurfaceWetness.hpp>
+#include <engine/replication/Submission.hpp>
+#include <engine/scene/Localization.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/characters/Device.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/scene/characters/LocalIntent.hpp>
-#include <engine/scene/content/Materials.hpp>
+#include <engine/scene/characters/ToolActivation.hpp>
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/deform/MeshDeformers.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
+#include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/script/DataSceneService.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/PlayerGui.hpp>
+#include <engine/script/RemoteEvent.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/TeleportRequest.hpp>
 #include <engine/script/TextChatService.hpp>
@@ -82,7 +95,6 @@
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_gpu.h>
-#include <glm/vec4.hpp>
 
 #include <algorithm>
 #include <array>
@@ -311,6 +323,8 @@ namespace client {
 			case SDL_EVENT_DROP_FILE:
 			case SDL_EVENT_DROP_TEXT:
 				return "drop";
+			case SDL_EVENT_LOCALE_CHANGED:
+				return "locale";
 			case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
 			case SDL_EVENT_GAMEPAD_BUTTON_UP:
 			case SDL_EVENT_GAMEPAD_AXIS_MOTION:
@@ -324,15 +338,17 @@ namespace client {
 
 	namespace {
 		// Whether the interface world has text to shape: a non-empty label or
-		// text box placeholder on an element that it and its ancestors leave
-		// visible. Empty or hidden text, such as the idle default chat window,
-		// lays out the same with or without fonts, so it does not pay for
-		// loading the package. Called each interface frame until fonts load.
+		// text box placeholder that its element, its ancestors and its screen
+		// leave visible. Empty or hidden text lays out the same with or without fonts,
+		// so it does not pay for loading the package. Called each interface
+		// frame until fonts load.
 		bool WantsInterfaceFonts(engine::ecs::Store &store) {
 			const auto shown = [&](engine::ecs::Entity entity) {
 				while (entity != engine::ecs::NULL_ENTITY) {
 					const auto *element = store.Get<engine::gui::Element>(entity);
 					if (element != nullptr && !element->Visible) return false;
+					const auto *layer = store.Get<engine::gui::Layer>(entity);
+					if (layer != nullptr && !layer->Enabled) return false;
 					const auto *node = store.Get<engine::ecs::Hierarchy>(entity);
 					entity = node != nullptr ? node->Parent : engine::ecs::NULL_ENTITY;
 				}
@@ -364,28 +380,9 @@ namespace client {
 		BundledFontsAttempted = true;
 
 		engine::gui::FontPackage interfaceFonts;
-		size_t fontPackageBytes = 0;
 		{
 			ENGINE_PROFILE_CAT("client.font package", engine::core::ProfileCategory::Assets);
-			for (const auto &[file, face] : std::array{
-					 std::pair{"Inter.ttf", engine::gui::FontFace::Regular},
-					 std::pair{"Roboto.ttf", engine::gui::FontFace::Bold},
-					 std::pair{"NotoSans.ttf", engine::gui::FontFace::Italic},
-					 std::pair{"JetBrainsMono.ttf", engine::gui::FontFace::Code},
-				 }) {
-				std::ifstream input(engine::core::Paths::Fonts() / file, std::ios::binary | std::ios::ate);
-				if (!input) continue;
-				const std::streamsize size = input.tellg();
-				if (size <= 0 || static_cast<uint64_t>(size) > engine::gui::MAXIMUM_FONT_PACKAGE_BYTES ||
-					static_cast<uint64_t>(size) >
-						engine::gui::MAXIMUM_FONT_PACKAGE_TOTAL_BYTES - fontPackageBytes)
-					continue;
-				std::vector<std::byte> bytes(static_cast<size_t>(size));
-				input.seekg(0);
-				if (!input.read(reinterpret_cast<char *>(bytes.data()), size)) continue;
-				if (interfaceFonts.Add(engine::core::Name(std::string("fonts/") + file), face, bytes))
-					fontPackageBytes += bytes.size();
-			}
+			interfaceFonts = engine::gui::BundledFontPackage();
 		}
 		if (interfaceFonts.Faces().empty()) {
 			ENGINE_WARN("no GUI font package; text shaping uses the fallback path");
@@ -403,12 +400,19 @@ namespace client {
 			return false;
 		}
 		Input.EnablePresentationInput();
-		SubmittedMoveTick = 0;
+		SubmittedMoveTick = SubmittedPoseTick = 0;
 		InputLocalEpoch = InputSequenceEpoch = 0;
 		if (!std::isfinite(Settings.InterfaceScale) || Settings.InterfaceScale <= 0.0f ||
 			!std::isfinite(Settings.TextScale) || Settings.TextScale <= 0.0f) {
 			ENGINE_ERROR("interface and text scales must be finite and positive");
 			return false;
+		}
+		if (!Settings.Device.empty()) {
+			std::string failure;
+			if (!EmulateDevice(Settings.Device, Settings.DeviceLandscape, failure)) {
+				ENGINE_ERROR("--device: {}", failure);
+				return false;
+			}
 		}
 		if (!Settings.RenderPipelineFile.empty()) {
 			if (!Settings.GameFile.empty()) {
@@ -475,6 +479,8 @@ namespace client {
 			ENGINE_ERROR("SDL_Init: {}", SDL_GetError());
 			return false;
 		}
+		// A data factory's output may not depend on the machine it ran on.
+		SystemLocale = Settings.DataFactory ? std::string(engine::scene::DEFAULT_LOCALE) : PlatformLocale();
 
 		// A touch screen makes `UserInputService.TouchEnabled` true before the
 		// first finger lands, so the default controls can draw their stick.
@@ -549,8 +555,8 @@ namespace client {
 		}
 
 		// **Said once here and applied every frame, beside the sun.** The depth
-		// is the world's now - `workspace.SurfaceBounces`, or the renderer's own
-		// measurement when nothing says - so a value pushed once at startup would
+		// is the world's - `workspace.SurfaceBounces`, or the renderer's own
+		// when nothing says - so a value pushed once at startup would
 		// be overwritten by the first world drawn. What this line is for is the
 		// log: a run that pins the number has done something the scene did not
 		// ask for, and that is worth one line rather than a silent override.
@@ -566,7 +572,7 @@ namespace client {
 		// one that draws a world with no interface over it, and the log says
 		// which happened.
 		{
-			ENGINE_PROFILE_CAT("client.interface", engine::core::ProfileCategory::Render);
+			ENGINE_PROFILE_CAT("client.interface", engine::core::ProfileCategory::Interface);
 			const engine::render::BackendHandles backend = Renderer.Backend();
 			if (!Interface.Initialise(backend.Device, backend.ColourFormat)) {
 				ENGINE_WARN("no interface pass; a ScreenGui will not be drawn");
@@ -604,7 +610,7 @@ namespace client {
 		ENGINE_INFO("simulation at {:.0f} Hz, rendering unlocked from it", Settings.TickRate);
 
 		engine::world::UniverseSettings interactiveWorlds;
-		interactiveWorlds.MaximumCatchUpTicks = engine::world::INTERACTIVE_CATCH_UP_TICKS;
+		interactiveWorlds.CatchUpShare = engine::world::INTERACTIVE_CATCH_UP_SHARE;
 		Universe_ = std::make_unique<engine::world::Universe>(interactiveWorlds);
 		(void)Universe_->OnState([](engine::world::WorldId,
 									engine::ecs::Store &store,
@@ -659,7 +665,8 @@ namespace client {
 				);
 				if (!graph) {
 					const engine::graph::PipelineDocument *document = RenderingProfiles.Find(requested);
-					if (document != nullptr && RenderGraphAdmissionFailure(Renderer, *document, failure)) {
+					if (document != nullptr &&
+						RenderGraphAdmissionFailure(Renderer, *document, RenderingProfiles, failure)) {
 						return nlohmann::json(nullptr);
 					}
 					failure = "unavailable: pipeline is not installed";
@@ -1188,6 +1195,7 @@ namespace client {
 			}
 			worlds = {selected};
 		}
+		if (!OpenStreamedWorlds(worlds)) return false;
 
 		// **Both halves, in one process.** A single-player run is a server and
 		// a client at once - `HostRole::OfBoth` says so and `RunService.hpp`
@@ -1437,6 +1445,8 @@ namespace client {
 			return false;
 		}
 
+		if (Settings.DataFactory) Videos.DecodeInline();
+		Videos.IndexPackaged();
 		if (!BeginAudio()) {
 			return false;
 		}
@@ -1585,6 +1595,18 @@ namespace client {
 	}
 
 	void Client::PumpSounds() {
+		// **Every world learns the lengths, heard or not.** A sound's position and
+		// its end are read by scripts on a machine with no device as well.
+		const auto learn = [&](engine::world::WorldId id) {
+			Universe_->Enter(id, [&](engine::ecs::Store &store) {
+				PackagedAudio.Load(store, Audible, Sound ? Sound->Format() : engine::audio::AudioFormat{});
+				engine::scene::PublishSoundLengths(store, Audible.Lengths());
+			});
+		};
+		for (const engine::world::WorldId id : Simulated)
+			learn(id);
+		if (ReportedJoin) learn(Replicated);
+
 		// **Runs with or without a device.** A null device drains the queue like
 		// a real one, so a machine with no output still exercises every hop but
 		// the last - which is the property that keeps this path from only working
@@ -1601,6 +1623,7 @@ namespace client {
 				DataAudio->Clear(clock.InstanceId);
 				Stages.clear();
 				WeatherStages.clear();
+				VideoStages.clear();
 				Sound = std::unique_ptr<engine::audio::Device>(engine::audio::OpenNullDevice({}));
 				if (Sound == nullptr) return;
 				DataAudio->ResetTickClock(clock, Sound->Format().SampleRate);
@@ -1634,6 +1657,8 @@ namespace client {
 				ear = DataFactoryListener(store, ear);
 			});
 		}
+		if (const engine::world::WorldId heard = InterfaceWorld(); heard.IsValid())
+			Universe_->Enter(heard, [&](engine::ecs::Store &store) { ear = ResolveListener(store, ear); });
 		const uint32_t rate = Sound->Format().SampleRate;
 
 		const auto sync = [&](engine::world::WorldId id) {
@@ -1642,7 +1667,6 @@ namespace client {
 			}
 			SoundStage &stage = Stages[id.Index];
 			Universe_->Enter(id, [&](engine::ecs::Store &store) {
-				LoadPackagedAudio(store);
 				stage.Sync(store, Sound->Mixer(), Audible, ear, rate);
 				WeatherStages[id.Index].Sync(store, Sound->Mixer(), ear, Audible);
 			});
@@ -1751,7 +1775,7 @@ namespace client {
 					decoded->Seconds()
 				);
 			}
-			IndexPackagedAudio();
+			PackagedAudio.Index();
 			return true;
 		}
 		if (Settings.DataFactory && DataAudio && DataFactory && Rendered.IsValid()) {
@@ -1760,7 +1784,7 @@ namespace client {
 			DataAudio->ResetTickClock(clock, Sound->Format().SampleRate);
 			DataAudioEpoch = clock.WorldEpoch;
 		}
-		IndexPackagedAudio();
+		PackagedAudio.Index();
 		if (!decoded) {
 			return true;
 		}
@@ -1920,6 +1944,9 @@ namespace client {
 		// process hangs having already run, reported and returned 0.
 		Interface.Shutdown();
 		Interface.SetFontPackage({});
+		DoorwayPackets.clear();
+		AwayEye.reset();
+		DoorwayImages.Clear(Renderer);
 		if (PresentationLink && PortalImages) {
 			PortalImages->Clear();
 			(void)PresentationLink->PublishPresentationDirectory(Universe_->LocalPresentationDirectory());
@@ -1955,6 +1982,7 @@ namespace client {
 		// headless run also makes.
 		SDL_Quit();
 
+		FinishScreenshots();
 		engine::parallel::Jobs::Stop();
 	}
 
@@ -2125,6 +2153,7 @@ namespace client {
 			ENGINE_ERROR("--connect '{}' is not a host:port", Settings.ConnectAddress);
 			return false;
 		}
+		if (!Home) Home = HomeServer{*server, Settings.ServerKey};
 
 		engine::world::WorldSettings world;
 		world.Name = engine::core::Name(
@@ -2186,10 +2215,6 @@ namespace client {
 				engine::script::RuntimeLimits limits;
 				limits.NodeGraphs = PipelineGraphHost(RenderingProfiles);
 				limits.Compute = compute;
-				limits.RemoteEventSender = [this](std::span<const std::byte> payload) {
-					return Connection != nullptr &&
-						   Connection->SendUser(payload, engine::core::Clock::Seconds());
-				};
 
 				replicaScripts = BuildReplicatedWorld(store, systems, interpolation, limits);
 				if (replicaScripts) PendingReplicaLanguages.push_back({Replicated, limits});
@@ -2281,34 +2306,29 @@ namespace client {
 		return true;
 	}
 
-	void Client::FollowTeleportHandoff(const engine::game::TeleportHandoff &handoff) {
-		// The destination listens on the host this client already reached, which
-		// is the same assumption a portal successor makes.
-		engine::net::Endpoint destination = ConnectedServer;
-		destination.Port = handoff.Port;
-		ENGINE_INFO("client: teleporting to '{}' at {}", handoff.Place, destination.Text());
-		// Twenty seconds covers the destination's handshake and its answer, and
-		// stays inside the thirty it holds the player for.
-		TeleportBack = TeleportReturn{
-			Settings.ConnectAddress, Settings.ServerKey, engine::core::Clock::Seconds() + 20.0
-		};
-		TeleportReturnPending = false;
-		Settings.ServerKey = handoff.Identity.ToHex();
-		if (!Connect(destination.Text())) {
-			ReturnFromFailedTeleport("the destination could not be dialled");
-			return;
+	bool Client::PumpTeleportFollow(double nowSeconds) {
+		if (PendingHandoff) {
+			const engine::game::TeleportHandoff handoff = std::move(*PendingHandoff);
+			PendingHandoff.reset();
+			const engine::net::Endpoint destination =
+				RouteEndpoint(ConnectedServer, handoff.Address, handoff.Port);
+			ENGINE_INFO("client: teleporting to '{}' at {}", handoff.Place, destination.Text());
+			Teleport.Offer(
+				handoff,
+				{destination.Text(), handoff.Identity.ToHex()},
+				{Settings.ConnectAddress, Settings.ServerKey},
+				nowSeconds
+			);
 		}
-		TeleportToken = handoff.Token;
-	}
-
-	void Client::ReturnFromFailedTeleport(const char *why) {
-		if (!TeleportBack) return;
-		const TeleportReturn back = *TeleportBack;
-		TeleportBack.reset();
-		TeleportReturnPending = false;
-		ENGINE_WARN("client: teleport failed ({}); rejoining {}", why, back.Address);
-		Settings.ServerKey = back.ServerKey;
-		if (!Connect(back.Address)) ENGINE_ERROR("client: could not rejoin {}", back.Address);
+		const std::optional<engine::game::PlayRoute> route = Teleport.Next(nowSeconds);
+		if (!route) return false;
+		Settings.ServerKey = route->ServerKey;
+		PlayerOwed = true;
+		if (Dial(route->Address)) return true;
+		Teleport.Fail("the server could not be dialled");
+		// The way back failed too, so this is now an ordinary lost session.
+		if (!Teleport.Active()) PlanRedial(nowSeconds);
+		return true;
 	}
 
 	size_t Client::WorldCount() const {
@@ -2328,19 +2348,24 @@ namespace client {
 		if (engine::game::DecodePortalSession(message, admission) &&
 			(Settings.PresentationSession != 0 || ReceivePortalSession(admission)))
 			return;
-		if (TeleportBack && engine::game::DecodePortalSession(message, admission) &&
+		if (PlayerOwed && engine::game::DecodePortalSession(message, admission) &&
 			admission.Kind == engine::game::PortalSessionKind::Refused && admission.Attempt == 1) {
-			ENGINE_WARN("client: the destination refused the teleport claim: {}", admission.Diagnostic);
-			TeleportReturnPending = true;
+			Teleport.Fail("the claim was refused: " + admission.Diagnostic);
+			// Its place in the server it came from was taken meanwhile. Released
+			// from the poll, because this runs inside the connection's own.
+			if (!Teleport.Active()) AdmissionRefused = true;
 			return;
 		}
 		const bool fresh = FreshAdmissionSent && engine::game::DecodePortalSession(message, admission) &&
 						   admission.Kind == engine::game::PortalSessionKind::Ready && admission.Attempt == 1;
 		engine::game::JoinNotice notice;
 		if (fresh) notice.Player = admission.Player;
-		if (fresh) TeleportBack.reset();
+		if (fresh) {
+			Teleport.Admitted();
+			PlayerOwed = false;
+		}
 		if (fresh || engine::game::DecodeJoinNotice(message, notice)) {
-			Universe_->Enter(Replicated, [notice, fresh, &admission](engine::ecs::Store &store) {
+			Universe_->Enter(Replicated, [this, notice, fresh, &admission](engine::ecs::Store &store) {
 				store.SetResource(engine::scene::LocalPlayer{notice.Player});
 				if (fresh) {
 					if (const auto *replica = store.Resource<engine::world::Replica>()) {
@@ -2354,6 +2379,12 @@ namespace client {
 			ENGINE_INFO("client: this is player {}", notice.Player.Id);
 			return;
 		}
+
+		bool remote = false;
+		Universe_->Enter(Replicated, [&](engine::ecs::Store &store) {
+			remote = engine::script::AcceptRemoteEvent(store, message);
+		});
+		if (remote) return;
 
 		engine::script::TextChatMessage chat;
 		if (engine::game::DecodeTextChatMessage(message, chat)) {
@@ -2369,42 +2400,11 @@ namespace client {
 			return;
 		}
 
-		engine::game::TeleportRequestResult teleport;
-		if (engine::game::DecodeTeleportResult(message, teleport)) {
-			bool accepted = false;
-			Universe_->Enter(Replicated, [&accepted, &teleport](engine::ecs::Store &store) {
-				accepted = engine::script::AcceptTeleportResult(store, teleport.Id);
-			});
-			if (!accepted) {
-				return;
-			}
-
-			engine::script::TeleportRequestDecision decision =
-				engine::script::TeleportRequestDecision::NotProcessed;
-			switch (teleport.Decision) {
-			case engine::game::TeleportRequestDecision::NotProcessed:
-				break;
-			case engine::game::TeleportRequestDecision::Denied:
-				decision = engine::script::TeleportRequestDecision::Denied;
-				break;
-			case engine::game::TeleportRequestDecision::Processed:
-				decision = engine::script::TeleportRequestDecision::Processed;
-				break;
-			}
-			if (engine::script::Runtime *runtime = RuntimeOf(Replicated); runtime != nullptr) {
-				runtime->DeliverTeleportResult({teleport.Id, decision, teleport.Message});
-			}
-
-			ENGINE_INFO(
-				"teleport request {}: {}{}",
-				teleport.Id,
-				teleport.Decision == engine::game::TeleportRequestDecision::Processed ? "processed"
-				: teleport.Decision == engine::game::TeleportRequestDecision::Denied  ? "denied"
-																					  : "not processed",
-				teleport.Message.empty() ? "" : std::string(" (" + teleport.Message + ")")
-			);
-			return;
-		}
+		bool teleport = false;
+		Universe_->Enter(Replicated, [&](engine::ecs::Store &store) {
+			teleport = engine::game::AcceptTeleportMessage(RuntimeOf(Replicated), store, message);
+		});
+		if (teleport) return;
 
 		// **Where content is, said once at admission.** It cannot be
 		// replicated for `LocalPlayer`'s reason and one more: the grant in it
@@ -2459,7 +2459,32 @@ namespace client {
 		return nullptr;
 	}
 
+	bool Client::EmulateDevice(std::string_view id, bool landscape, std::string &failure) {
+		// Whatever the mouse held was on the screen this one replaces.
+		if (!Device.Select(id, landscape, failure)) return false;
+		Input.CancelSyntheticInput();
+		Device.Mouse = {};
+		Device.MouseHeld = false;
+		if (Device.Active()) {
+			const glm::vec2 size = Device.Size();
+			Settings.Width = static_cast<int>(size.x);
+			Settings.Height = static_cast<int>(size.y);
+			if (Window != nullptr && !SDL_SetWindowSize(Window, Settings.Width, Settings.Height))
+				ENGINE_WARN("device {}: could not size the window: {}", id, SDL_GetError());
+		}
+		PresentationInvalidated = true;
+		return true;
+	}
+
 	void Client::WriteInput(engine::ecs::Store &store) {
+		// Before the input, so a script that asks on its first frame reads the
+		// emulated device.
+		if (Device.Active()) {
+			store.SetResource(Device.Profile());
+		} else if (store.HasResource<engine::scene::DeviceProfile>()) {
+			store.RemoveResource<engine::scene::DeviceProfile>();
+		}
+
 		auto *state = store.ResourceMutable<engine::scene::InputState>();
 		if (state == nullptr) {
 			return;
@@ -2491,6 +2516,7 @@ namespace client {
 		// latched two frames ago and not yet consumed by a tick is in the
 		// resource and nowhere else.
 		const uint8_t buttonTaps = state->PressedButtons;
+		const engine::scene::KeyBits typing = state->Typing;
 
 		// A script's sensitivity, and the motion the frame's scripts have not
 		// read yet, survive for the pointer mode's reason.
@@ -2498,10 +2524,9 @@ namespace client {
 		const engine::core::Vector2 unread = state->FrameMouseDelta;
 
 		*state = Input.State();
-		// While a TextBox has the keyboard, keys are typing: nobody moves and
-		// no `InputBegan` fires for them. Escape and Return still reach the
-		// box through the gui router.
-		if (TextInputActive) state->Down = {};
+		// While a TextBox has the keyboard, keys are typing: nobody moves, and
+		// `InputBegan` reports them as taken.
+		if (TextInputActive) state->TypeKeys(typing, Input.State().Previous);
 		state->Behaviour = wanted;
 		state->MouseIconEnabled = wantedIcon;
 		state->Pressed = taps;
@@ -2613,13 +2638,16 @@ namespace client {
 				(void)RecordPortalPredictionInput(store, tick, move, store.Time().Delta);
 				PredictLocalPlayerMove(store, move, store.Time().Delta);
 			});
+			SubmitOwned(move, tick, nowSeconds);
+			SubmitLimbPose(tick, nowSeconds);
 
 			// **Cleared once the tap is actually on the wire**, and not when it
 			// was read. A submission that failed has not told the server
 			// anything, and forgetting the jump there is the dropped press this
 			// latch exists to prevent.
-			Universe_->Enter(Replicated, [](engine::ecs::Store &store) {
+			Universe_->Enter(Replicated, [tick](engine::ecs::Store &store) {
 				engine::scene::ConsumeLocalJump(store);
+				engine::scene::NoteLocalEditsSent(store, tick);
 				if (auto *input = store.ResourceMutable<engine::scene::InputState>(); input != nullptr) {
 					input->ConsumeKeyTaps();
 				}
@@ -2631,6 +2659,36 @@ namespace client {
 		}
 	}
 
+	void Client::SubmitOwned(const engine::game::MoveInput &move, uint64_t tick, double nowSeconds) {
+		engine::replication::Delta claim;
+		Universe_->Enter(Replicated, [&](engine::ecs::Store &store) {
+			const auto *local = store.Resource<engine::scene::LocalPlayer>();
+			const engine::ecs::Entity player = local == nullptr ? engine::ecs::NULL_ENTITY : local->Instance;
+			if (!store.HasResource<engine::physics::OwnedStep>())
+				store.SetResource(engine::physics::OwnedStep{});
+			const std::span<const engine::ecs::Entity> stepped = engine::physics::StepOwned(
+				store, *store.ResourceMutable<engine::physics::OwnedStep>(), player, move.Direction
+			);
+			if (stepped.empty()) return;
+			const std::array<engine::core::Name, 2> state{
+				engine::core::Name("scene.Transform"), engine::core::Name("scene.Motion")
+			};
+			claim = engine::replication::BuildSubmission(store, tick, stepped, state);
+		});
+		if (!claim.Components.empty()) (void)Connection->SubmitState(claim, nowSeconds);
+	}
+
+	void Client::SubmitLimbPose(uint64_t tick, double nowSeconds) {
+		if (tick < SubmittedPoseTick + engine::game::LIMB_POSE_TICKS) return;
+		std::vector<engine::physics::LimbPose> pose;
+		Universe_->Enter(Replicated, [&pose](engine::ecs::Store &store) {
+			if (const auto *local = store.Resource<engine::scene::LocalPlayer>())
+				pose = engine::game::ReadLimbPose(store, local->Instance);
+		});
+		if (!pose.empty() && Connection->SendUser(engine::game::EncodeLimbPose(pose), nowSeconds))
+			SubmittedPoseTick = tick;
+	}
+
 	void Client::PollServer(double nowSeconds, bool presentationReady) {
 		PumpPortalObservation(nowSeconds);
 		if (Discovery != nullptr) {
@@ -2640,21 +2698,13 @@ namespace client {
 			Discovery->Pump(nowSeconds);
 		}
 
-		if (TeleportBack && (TeleportReturnPending || nowSeconds >= TeleportBack->Deadline)) {
-			ReturnFromFailedTeleport(
-				TeleportReturnPending ? "the claim was refused" : "the claim was not answered"
-			);
-			return;
-		}
+		if (PumpTeleportFollow(nowSeconds)) return;
 		if (Connection == nullptr) {
 			if (ReconnectAt != 0.0 && nowSeconds >= ReconnectAt) {
 				ReconnectAt = 0.0;
 				const std::string address = Settings.ConnectAddress;
 				ENGINE_INFO("client: redialling {} ({} attempt(s) left)", address, ReconnectsLeft);
-				if (!Connect(address) && ReconnectsLeft > 0) {
-					ReconnectsLeft--;
-					ReconnectAt = nowSeconds + 1.0;
-				}
+				if (!Dial(address)) PlanRedial(nowSeconds);
 			}
 			return;
 		}
@@ -2703,17 +2753,7 @@ namespace client {
 		if (Settings.PresentationSession == 0 && !FreshAdmissionSent && Connection->Admitted()) {
 			// A teleported client claims the player the destination holds for it;
 			// the reply is the same `Ready` a fresh admission gets.
-			if (!TeleportToken.empty()) {
-				FreshAdmissionSent =
-					Connection->SendUser(engine::game::EncodeTeleportClaim({TeleportToken}), nowSeconds);
-				if (FreshAdmissionSent) TeleportToken.clear();
-			} else {
-				engine::game::PortalSessionMessage fresh;
-				fresh.Kind = engine::game::PortalSessionKind::Fresh;
-				fresh.Attempt = 1;
-				FreshAdmissionSent =
-					Connection->SendUser(engine::game::EncodePortalSession(fresh), nowSeconds);
-			}
+			FreshAdmissionSent = Connection->SendUser(Teleport.Admission(), nowSeconds);
 		}
 
 		// The exchange, before the world. A client that sat there with an empty
@@ -2744,52 +2784,63 @@ namespace client {
 			ReconnectsLeft = Settings.ReconnectAttempts;
 
 			size_t entities = 0;
-			Universe_->Enter(Replicated, [&entities](engine::ecs::Store &store) {
+			Universe_->Enter(Replicated, [this, &entities](engine::ecs::Store &store) {
 				store.EachEntity([&entities](engine::ecs::Entity) { entities++; });
+				engine::game::UnpackTeleportLuggage(store, Luggage);
 			});
+			// Shown once: a later redial of this server is not an arrival.
+			Luggage.Gui.clear();
 
 			Views.Track(Replicated, engine::core::Name("client.replica"), entities * 2);
 
 			ENGINE_INFO("joined: {} entities at tick {}", entities, Connection->Applied());
 		}
 
+		if (ReportedJoin)
+			Universe_->Enter(Replicated, [this](engine::ecs::Store &store) {
+				// Back where a failed teleport started, once its player has
+				// replicated and there is somebody to tell.
+				const auto *local = store.Resource<engine::scene::LocalPlayer>();
+				if (local == nullptr || !store.Alive(local->Instance)) return;
+				if (auto failure = Teleport.TakeFailure()) {
+					failure->Player = local->Instance;
+					engine::script::LogTeleportNotice(store, std::move(*failure));
+				}
+			});
+
 		Connection->Advance(nowSeconds);
 		PumpPortalSuccessor(nowSeconds, presentationReady);
-		PumpPortalApproach(nowSeconds);
-
-		if (PendingHandoff) {
-			const auto handoff = std::move(*PendingHandoff);
-			PendingHandoff.reset();
-			FollowTeleportHandoff(handoff);
-			return;
-		}
-		if (TeleportReturnPending) {
-			ReturnFromFailedTeleport("the claim was refused");
-			return;
-		}
+		PumpPortalCopies(nowSeconds);
 
 		// **A lost session is released here, not left frozen.** A presentation
 		// host is the exception: `PumpPresentationHost` ends that process on loss.
-		// A refusal is final; a session that was admitted and then died is
-		// redialled a bounded number of times, each from a clean slate.
+		// A refusal is final, and a server that never answers counts as one; a
+		// session that was admitted and then died is redialled a bounded number of
+		// times, each from a clean slate. Past either, only home is left to try.
 		if (PresentationLink == nullptr && Connection != nullptr) {
 			const bool refused = Connection->Rejected();
 			const bool lost = Connection->Admitted() && !Connection->Live();
-			if (refused || lost) {
+			if (AdmissionRefused) {
+				// Watching a world with no player in it is not being back. Home may
+				// have room; a full home is tried again.
+				ENGINE_WARN("client: {} has no room to come back to", Settings.ConnectAddress);
+				ReleaseSession();
+				GoHome(nowSeconds);
+				if (ReconnectAt == 0.0) PlanRedial(nowSeconds);
+			} else if (refused || lost) {
 				ENGINE_WARN(
 					"client: session with {} {}",
 					Settings.ConnectAddress,
 					refused ? "was refused" : "was lost"
 				);
-				if (TeleportBack) {
-					ReturnFromFailedTeleport("the destination could not be reached");
-					return;
-				}
-				Disconnect();
-				if (lost && ReconnectsLeft > 0) {
-					ReconnectsLeft--;
-					ReconnectAt = nowSeconds + 1.0;
-				}
+				// A running teleport has its own way back.
+				Teleport.Fail("the connection was lost");
+				if (Teleport.Active()) return;
+				ReleaseSession();
+				if (lost)
+					PlanRedial(nowSeconds);
+				else
+					GoHome(nowSeconds);
 			}
 		}
 	}
@@ -2801,21 +2852,20 @@ namespace client {
 		}
 
 		Universe_->Enter(Replicated, [this, nowSeconds](engine::ecs::Store &store) {
-			while (true) {
-				const std::span<const engine::script::PendingTeleportRequest> pending =
-					engine::script::PendingTeleportRequests(store);
-				if (pending.empty()) {
-					return;
-				}
+			engine::game::SubmitTeleportRequests(store, [&](std::span<const std::byte> message) {
+				return Connection->SendUser(message, nowSeconds);
+			});
+		});
+	}
 
-				const engine::script::PendingTeleportRequest &request = pending.front();
-				const std::vector<std::byte> message =
-					engine::game::EncodeTeleportRequest({request.Id, request.Place, request.Data});
-				if (!Connection->SendUser(message, nowSeconds)) {
-					return;
-				}
-				engine::script::MarkTeleportRequestSent(store);
-			}
+	void Client::SubmitRemoteEvents(double nowSeconds) {
+		if (Settings.PresentationSession != 0) return;
+		if (Connection == nullptr || !ReportedJoin) return;
+
+		Universe_->Enter(Replicated, [this, nowSeconds](engine::ecs::Store &store) {
+			engine::script::SubmitRemoteEvents(store, [&](std::span<const std::byte> message) {
+				return Connection->SendUser(message, nowSeconds);
+			});
 		});
 	}
 
@@ -2839,6 +2889,24 @@ namespace client {
 		});
 	}
 
+	void Client::SubmitToolActivations(double nowSeconds) {
+		if (Settings.PresentationSession != 0) return;
+		if (Connection == nullptr || !ReportedJoin) return;
+
+		Universe_->Enter(Replicated, [this, nowSeconds](engine::ecs::Store &store) {
+			const std::vector<engine::scene::ToolActivationRequest> uses =
+				engine::scene::TakeToolActivationOutbox(store);
+			for (size_t index = 0; index < uses.size(); index++) {
+				if (Connection->SendUser(engine::game::EncodeToolActivation(uses[index]), nowSeconds))
+					continue;
+				// No room on the link: the rest wait, in order, for the next frame.
+				auto &outbox = store.ResourceMutable<engine::scene::ToolActivationState>()->Outbox;
+				outbox.insert(outbox.begin(), uses.begin() + static_cast<std::ptrdiff_t>(index), uses.end());
+				return;
+			}
+		});
+	}
+
 	void Client::PumpEvents() {
 		ENGINE_PROFILE("pump events");
 
@@ -2855,12 +2923,13 @@ namespace client {
 		{
 			// Finger positions arrive normalized; scale them into the window
 			// units the mouse uses.
-			int touchWidth = 0;
-			int touchHeight = 0;
-			if (Window != nullptr && SDL_GetWindowSize(Window, &touchWidth, &touchHeight))
-				Input.SetTouchSurface(
-					engine::core::Vector2{static_cast<float>(touchWidth), static_cast<float>(touchHeight)}
-				);
+			int touchWidth = Settings.Width;
+			int touchHeight = Settings.Height;
+			if (Window != nullptr) (void)SDL_GetWindowSize(Window, &touchWidth, &touchHeight);
+			Input.SetTouchSurface(
+				engine::core::Vector2{static_cast<float>(touchWidth), static_cast<float>(touchHeight)}
+			);
+			Input.Advance(SDL_GetTicksNS());
 		}
 
 		// Control requests arrive after the previous event pump. Feed them into
@@ -2887,6 +2956,11 @@ namespace client {
 				event.motion.windowID = windowId;
 				event.motion.x = input.X;
 				event.motion.y = input.Y;
+				if (ControlPointer.has_value()) {
+					event.motion.xrel = input.X - ControlPointer->X;
+					event.motion.yrel = input.Y - ControlPointer->Y;
+				}
+				ControlPointer = engine::core::Vector2{input.X, input.Y};
 				break;
 			case engine::control::InputAutomationKind::MouseButton:
 				event.type = input.State == engine::control::InputAutomationState::Up
@@ -3052,6 +3126,8 @@ namespace client {
 
 			SDL_Event event;
 			while (SDL_PollEvent(&event)) {
+				if (event.type == SDL_EVENT_LOCALE_CHANGED && !Settings.DataFactory)
+					SystemLocale = PlatformLocale();
 				if (event.type == SDL_EVENT_JOYSTICK_ADDED) {
 					if (SDL_IsGamepad(event.jdevice.which)) {
 						if (SDL_Gamepad *gamepad = SDL_OpenGamepad(event.jdevice.which); gamepad != nullptr) {
@@ -3179,9 +3255,20 @@ namespace client {
 				Actions.HandleEvent(event);
 
 				// Host close controls own their pointer gesture. Every other event
-				// still reaches game input, even when Actions handled the same key.
+				// still reaches game input, even when Actions handled the same key,
+				// unless the emulated device has no such input.
 				if (!debugPanelConsumedEvent) {
-					Input.HandleEvent(event);
+					int width = Settings.Width;
+					int height = Settings.Height;
+					if (Window != nullptr && Device.Active())
+						(void)SDL_GetWindowSize(Window, &width, &height);
+					std::vector<SDL_Event> fingers;
+					const bool taken = Device.Take(
+						event, static_cast<float>(width), static_cast<float>(height), TextInputActive, fingers
+					);
+					for (const SDL_Event &finger : fingers)
+						(void)Input.HandleSyntheticEvent(finger);
+					if (!taken) Input.HandleEvent(event);
 				}
 			}
 		}
@@ -3206,11 +3293,15 @@ namespace client {
 		if (Window != nullptr && Universe_ != nullptr) {
 			const engine::world::WorldId focus = InterfaceWorld();
 			if (focus.IsValid()) {
-				Universe_->Enter(focus, [&pointerMode, &pointerIcon, &focusName](engine::ecs::Store &store) {
+				Universe_->Enter(focus, [&](engine::ecs::Store &store) {
 					focusName = store.Name();
 					if (const auto *state = store.Resource<engine::scene::InputState>(); state != nullptr) {
 						pointerMode = state->Behaviour;
 						pointerIcon = state->MouseIconEnabled;
+						if (pointerMode != engine::scene::MouseBehavior::Default &&
+							!state->IsButtonDown(engine::scene::MouseButton::Right) &&
+							engine::gui::FreesMouse(store, InterfaceList.Commands()))
+							pointerMode = engine::scene::MouseBehavior::Default;
 					}
 				});
 			}
@@ -3264,6 +3355,8 @@ namespace client {
 			Universe_->Enter(menuWorld, [this](engine::ecs::Store &store) {
 				const auto actions = engine::gui::SettingsMenuActionsOf(store);
 				MenuActions.assign(actions.begin(), actions.end());
+				const auto locales = engine::gui::WorldLocalization(store).Locales();
+				Menu.SetLocales({locales.begin(), locales.end()}, SystemLocale);
 			});
 		}
 
@@ -3286,6 +3379,8 @@ namespace client {
 			}
 			PresentationInvalidated = true;
 		}
+
+		SyncLocale(engine::core::Clock::Seconds());
 
 		// Scripts see the menu through `GuiService.MenuIsOpen`. Written when the
 		// menu or the interface world changes, so each open and close is one
@@ -3497,17 +3592,31 @@ namespace client {
 				return;
 			}
 			FrameTimingFile << "frame,interval_ms,cpu_ms,gpu_ms\n";
+			// The device time of each pass, beside the totals, so a run with no
+			// panel open can still say which pass the GPU spent its frame on.
+			std::filesystem::path passes = Settings.FrameTimings;
+			passes += ".passes.csv";
+			FramePassTimingFile.open(passes, std::ios::trunc);
+			if (FramePassTimingFile)
+				FramePassTimingFile << "frame,pass,gpu_ms\n";
+			else
+				ENGINE_ERROR("could not write pass timings to {}", passes.string());
 		}
 		const auto now = engine::render::PresentationSchedule::Clock::now();
 		FrameTimingFile << FramesDrawn << ',';
 		if (LastTimedFrame) FrameTimingFile << Milliseconds(now - *LastTimedFrame).count();
 		FrameTimingFile << ',' << Milliseconds(now - stepStarted).count() << ',';
-		if (const uint64_t sequence = Renderer.PassTimingSequence(); sequence > LastGpuTimingSequence) {
-			LastGpuTimingSequence = sequence;
-			double microseconds = 0.0;
-			for (const auto &[pass, time] : Renderer.PassTimings())
-				microseconds += time;
-			FrameTimingFile << microseconds / 1000.0;
+		if (!FramePassTimes) FramePassTimes.emplace(Renderer);
+		if (FramePassTimes->Update()) {
+			double milliseconds = 0.0;
+			for (const auto &[pass, time] : FramePassTimes->Gpu()) {
+				milliseconds += time;
+				// Pass names, not ids: the file outlives the process.
+				if (FramePassTimingFile)
+					FramePassTimingFile << FramesDrawn << ',' << engine::core::Name::FromId(pass).Text()
+										<< ',' << time << '\n';
+			}
+			FrameTimingFile << milliseconds;
 		}
 		FrameTimingFile << '\n';
 		LastTimedFrame = now;
@@ -3576,6 +3685,24 @@ namespace client {
 		if (ObservationEnabled(*this, Settings.CaptureSequence) && Settings.CaptureAlpha)
 			return *Settings.CaptureAlpha;
 		return Universe_->AlphaOf(world);
+	}
+
+	void Client::PumpControl(std::chrono::nanoseconds patience) {
+		ControlServer.Pump(
+			[this](const std::string &line) {
+				if (!Settings.DataFactory || !DataFactory || !Rendered.IsValid())
+					return ControlSurface.Answer(line);
+				const std::string answer = AnswerDataFactoryControlLine(
+					*DataFactory,
+					Universe_->NameOf(Rendered).Text(),
+					[this, &line] { return ControlSurface.Answer(line); },
+					[this](const engine::world::DataFactoryReply &) { PumpSounds(); }
+				);
+				(void)ReconcileDataFactoryWorlds();
+				return answer;
+			},
+			patience
+		);
 	}
 
 	void Client::Step() {
@@ -3652,18 +3779,9 @@ namespace client {
 		}
 
 		if (ControlServer.IsRunning()) {
-			ControlServer.Pump([this](const std::string &line) {
-				if (!Settings.DataFactory || !DataFactory || !Rendered.IsValid())
-					return ControlSurface.Answer(line);
-				const std::string answer = AnswerDataFactoryControlLine(
-					*DataFactory,
-					Universe_->NameOf(Rendered).Text(),
-					[this, &line] { return ControlSurface.Answer(line); },
-					[this](const engine::world::DataFactoryReply &) { PumpSounds(); }
-				);
-				(void)ReconcileDataFactoryWorlds();
-				return answer;
-			});
+			PumpControl({});
+			if (ControlHookClient.Follow(ControlServer.IsConnected(), *Universe_))
+				engine::render::AskRenderHooks(Renderer, engine::core::HookConsumer::Control, {});
 		}
 		if (Settings.DataFactory) (void)ReconcileDataFactoryWorlds();
 		auto allSystemsPaused = [this] {
@@ -3673,6 +3791,8 @@ namespace client {
 		bool factoryPaused = allSystemsPaused();
 		const bool renderOnlyPending = DataFactoryRenderOnly.Pending();
 		const bool capturePending = DataCapture != nullptr && DataCapture->HasPending();
+		// Somebody waits for this frame, so it does not wait for the cadence.
+		const bool frameWanted = renderOnlyPending || (capturePending && DataCapture->WantsFrame());
 		ControlSurface.PumpHooks();
 		auto failRenderOnly = [this](std::string detail) {
 			const auto *request = DataFactoryRenderOnly.Request();
@@ -3741,6 +3861,7 @@ namespace client {
 		// A normal data-factory tick is a completed world boundary before queued
 		// lifecycle work. Capture it now so a following pause or manual Step cannot
 		// relabel its audio with a later scene state.
+		if (!factoryPaused) AdvanceVideos(delta);
 		if (Settings.DataFactory) PumpSounds();
 		if (DataLifecycle) {
 			for (;;) {
@@ -3749,6 +3870,8 @@ namespace client {
 				// A paused Step owns one completed world tick. Capture it before the
 				// next queued request can mutate the same scene, so every waveform
 				// record retains that exact tick's source state and clock.
+				if (lifecycle.CompletedTick && Rendered.IsValid())
+					AdvanceVideos(1.0 / std::max(1.0, Universe_->SettingsOf(Rendered).TickRate));
 				if (lifecycle.CompletedTick || lifecycle.Restored) PumpSounds();
 				if (lifecycle.PendingRenderOnly) break;
 			}
@@ -3936,7 +4059,9 @@ namespace client {
 				ENGINE_PROFILE_CAT("replication.submit", engine::core::ProfileCategory::Network);
 				SubmitMove(engine::core::Clock::Seconds());
 				SubmitTeleportRequests(engine::core::Clock::Seconds());
+				SubmitRemoteEvents(engine::core::Clock::Seconds());
 				SubmitTextChat(engine::core::Clock::Seconds());
+				SubmitToolActivations(engine::core::Clock::Seconds());
 			}
 		}
 
@@ -3961,10 +4086,10 @@ namespace client {
 		// while PreRender and every GPU allocation below remain demand driven.
 		// Headless rendering still returns true so captures and bounded runs keep
 		// their existing behaviour.
-		if (!renderingActive || (!presentationDue && !renderOnlyPending)) {
+		if (!renderingActive || (!presentationDue && !frameWanted)) {
 			if (!renderingActive && renderOnlyPending)
 				failRenderOnly("renderer did not provide a presentation frame");
-			if (renderingActive && !presentationDue && !renderOnlyPending &&
+			if (renderingActive && !presentationDue && !frameWanted &&
 				(Settings.Uncapped || PresentationLink || (Settings.DataFactory && Settings.Headless)) &&
 				Presentations.Rate() > 0) {
 				// Keep simulation and services independent from a lower presentation
@@ -3977,7 +4102,13 @@ namespace client {
 					Presentations.Remaining(engine::render::PresentationSchedule::Clock::now());
 				if (remaining > engine::render::PresentationSchedule::Clock::duration{}) {
 					ENGINE_PROFILE_CAT("wait for presentation", engine::core::ProfileCategory::Idle);
-					std::this_thread::sleep_for(std::min(remaining, MAXIMUM_PRESENTATION_IDLE));
+					const auto idle = std::min(remaining, MAXIMUM_PRESENTATION_IDLE);
+					// A request ends the sleep, or each one would cost its caller
+					// up to a whole idle period.
+					if (ControlServer.IsConnected())
+						PumpControl(idle);
+					else
+						std::this_thread::sleep_for(idle);
 				}
 			}
 			FrameGraph::EndFrame();
@@ -4003,6 +4134,11 @@ namespace client {
 		int pixelHeight = Settings.Height;
 		if (Window != nullptr) {
 			SDL_GetWindowSizeInPixels(Window, &pixelWidth, &pixelHeight);
+		} else if (Device.Active()) {
+			// With no monitor to bound it, the picture has the device's own pixels.
+			const float ratio = Device.Selected().PixelRatio;
+			pixelWidth = static_cast<int>(std::lround(static_cast<float>(pixelWidth) * ratio));
+			pixelHeight = static_cast<int>(std::lround(static_cast<float>(pixelHeight) * ratio));
 		}
 
 		// **The window's logical size as well as its pixel one, because the
@@ -4023,6 +4159,7 @@ namespace client {
 		if (Window != nullptr) {
 			SDL_GetWindowSize(Window, &windowWidth, &windowHeight);
 		}
+		const engine::core::Vector2 points{static_cast<float>(windowWidth), static_cast<float>(windowHeight)};
 		const ActiveScene *displayedActiveScene = nullptr;
 		std::string displayedCameraTemporalId;
 		std::vector<engine::render::DataCaptureObjectLabel> drawnObjectLabels;
@@ -4100,9 +4237,12 @@ namespace client {
 				// A frozen factory snapshot is byte-compared at the capture barrier.
 				// Resizing it here would turn a read-only capture into a stale snapshot.
 				if (!(factoryPaused && id == Rendered)) {
-					Universe_->Enter(id, [pixelWidth, pixelHeight](engine::ecs::Store &store) {
+					Universe_->Enter(id, [pixelWidth, pixelHeight, points](engine::ecs::Store &store) {
 						(void)engine::scene::SetViewportSize(
-							store, static_cast<uint32_t>(pixelWidth), static_cast<uint32_t>(pixelHeight)
+							store,
+							static_cast<uint32_t>(pixelWidth),
+							static_cast<uint32_t>(pixelHeight),
+							points
 						);
 					});
 				}
@@ -4121,7 +4261,8 @@ namespace client {
 				*Universe_,
 				presentationDemand,
 				engine::core::Vector2{static_cast<float>(pixelWidth), static_cast<float>(pixelHeight)},
-				factoryPaused && (renderOnlyPending || capturePending)
+				factoryPaused && (renderOnlyPending || capturePending),
+				&Views
 			);
 
 			const auto collectPresentation =
@@ -4164,6 +4305,24 @@ namespace client {
 					(void)engine::render::CollectLights(store, eye, Lights);
 				};
 
+			// Makes one collected packet the displayed game view.
+			const auto showScene = [&](const ActiveScene &scene) {
+				displayedActiveScene = &scene;
+				drawnObjectLabels = scene.Frame->ObjectLabels;
+				drawnSemanticLabels = scene.Frame->SemanticLabels;
+				drawnPartLabels = scene.Frame->PartLabels;
+				drawnObjectLabelsValid = scene.Frame->ObjectLabelsValid;
+				drawnSemanticLabelsValid = scene.Frame->SemanticLabelsValid;
+				drawnPartLabelsValid = scene.Frame->PartLabelsValid;
+				Surfaces.assign(scene.View.Surfaces.begin(), scene.View.Surfaces.end());
+				Windowed = scene.Frame->CrossWorld;
+				RibbonVertices = scene.View.RibbonVertices;
+				RibbonRuns = scene.View.RibbonRuns;
+				Lights.assign(scene.View.Lights.begin(), scene.View.Lights.end());
+				particleFrameCollected = true;
+				PipelineSelected = installWorldPipeline(scene.World);
+			};
+
 			for (const auto &scene : ActiveScenes.Scenes()) {
 				if (scene.World == Rendered) {
 					// Kept for the replicated view below, which has no camera of its own.
@@ -4171,27 +4330,16 @@ namespace client {
 					ComposedCamera = scene.View.Camera;
 					displayedCameraTemporalId = scene.View.CameraTemporalId;
 					if (!ReportedJoin) {
-						displayedActiveScene = &scene;
-						drawnObjectLabels = scene.Frame->ObjectLabels;
-						drawnSemanticLabels = scene.Frame->SemanticLabels;
-						drawnPartLabels = scene.Frame->PartLabels;
-						drawnObjectLabelsValid = scene.Frame->ObjectLabelsValid;
-						drawnSemanticLabelsValid = scene.Frame->SemanticLabelsValid;
-						drawnPartLabelsValid = scene.Frame->PartLabelsValid;
-						Surfaces.assign(scene.View.Surfaces.begin(), scene.View.Surfaces.end());
-						Windowed = scene.Frame->CrossWorld;
-						RibbonVertices = scene.View.RibbonVertices;
-						RibbonRuns = scene.View.RibbonRuns;
-						Lights.assign(scene.View.Lights.begin(), scene.View.Lights.end());
-						particleFrameCollected = true;
-						PipelineSelected = installWorldPipeline(scene.World);
+						showScene(scene);
 					}
 				}
+				// A scene whose rows the collect already copied into its channel.
+				if (scene.Published) continue;
 				Views.Publish(
 					scene.World,
 					scene.View.CameraFrame,
 					scene.View.Camera,
-					scene.Frame->Instances,
+					scene.Frame->Rows,
 					scene.Frame->Tick,
 					PresentationAlpha(scene.World),
 					scene.Frame->Joints,
@@ -4261,22 +4409,27 @@ namespace client {
 			// through it, so setting the eye afterwards would aim every mirror
 			// at where the client stood last frame.
 			if (ReportedJoin) {
-				Universe_->Enter(Replicated, [this, pixelWidth, pixelHeight](engine::ecs::Store &store) {
-					// The source rig can retire before destination admission finishes.
-					// Keep its last eye in that gap instead of borrowing the local demo's.
-					if (!PortalNext || !PortalNext->Camera)
-						// The local demo fits its far plane to its own bounds. That lens
-						// must not become the network character's persistent camera lens.
-						(void)AimReplicaViewer(store, ComposedFrame, engine::scene::Camera{});
+				Universe_->Enter(
+					Replicated, [this, pixelWidth, pixelHeight, points](engine::ecs::Store &store) {
+						// The source rig can retire before destination admission finishes.
+						// Keep its last eye in that gap instead of borrowing the local demo's.
+						if (!PortalNext || !PortalNext->Camera)
+							// The local demo fits its far plane to its own bounds. That lens
+							// must not become the network character's persistent camera lens.
+							(void)AimReplicaViewer(store, ComposedFrame, engine::scene::Camera{});
 
-					// **After `AimReplicaViewer` and not before it**, because
-					// that call writes a whole `ActiveCamera` out when it mints
-					// the viewer, and `SetResource` replaces rather than merges.
-					// See `scene::SetViewportSize`.
-					(void)engine::scene::SetViewportSize(
-						store, static_cast<uint32_t>(pixelWidth), static_cast<uint32_t>(pixelHeight)
-					);
-				});
+						// **After `AimReplicaViewer` and not before it**, because
+						// that call writes a whole `ActiveCamera` out when it mints
+						// the viewer, and `SetResource` replaces rather than merges.
+						// See `scene::SetViewportSize`.
+						(void)engine::scene::SetViewportSize(
+							store,
+							static_cast<uint32_t>(pixelWidth),
+							static_cast<uint32_t>(pixelHeight),
+							points
+						);
+					}
+				);
 
 				Universe_->Present(Replicated, presentationDelta, PresentationAlpha(Replicated));
 
@@ -4303,6 +4456,32 @@ namespace client {
 							frame = placement->Frame;
 							lens = *found;
 						}
+					}
+
+					// The replica takes the packet the local world takes, so its
+					// particle fields, weather and lights reach the view too.
+					if (const ActiveScene *scene = ActiveScenes.CollectSeparate(
+							store,
+							Replicated,
+							Universe_->NameOf(Replicated),
+							installWorldPipeline(Replicated),
+							engine::core::Vector2{
+								static_cast<float>(pixelWidth), static_cast<float>(pixelHeight)
+							}
+						)) {
+						displayedCameraTemporalId = scene->View.CameraTemporalId;
+						showScene(*scene);
+						Views.Publish(
+							Replicated,
+							scene->View.CameraFrame,
+							scene->View.Camera,
+							scene->Frame->Rows,
+							scene->Frame->Tick,
+							store.Time().Alpha,
+							scene->Frame->Joints,
+							scene->Frame->InstanceRevision
+						);
+						return;
 					}
 
 					collectPresentation(Replicated, store, frame.Position);
@@ -4512,70 +4691,6 @@ namespace client {
 					Overlay, x + pad, y + pad, SCREENSHOT_TOAST_TEXT, 255, 255, 255, scale
 				);
 			}
-
-			// The CPU overlay is already composited after the world image. Reuse it
-			// while it is otherwise empty, which gives game adornments a visible
-			// client path without inventing a second line pipeline beside Studio's.
-			if (!Overlay.HasContent() && Rendered.IsValid()) {
-				Universe_->Enter(Rendered, [this](engine::ecs::Store &store) {
-					ClientAdornments.Build(store);
-				});
-				if (!ClientAdornments.Lines().empty() && pixelWidth > 0 && pixelHeight > 0) {
-					Overlay.Resize(pixelWidth, pixelHeight);
-					const engine::scene::CameraMatrices camera = engine::scene::ResolveCamera(
-						Views.CameraFrame(),
-						Views.Camera(),
-						static_cast<float>(pixelWidth) / static_cast<float>(pixelHeight)
-					);
-					const auto project = [&](const engine::core::Vector3 &point, int &x, int &y) {
-						const glm::vec4 clip =
-							camera.ViewProjection * glm::vec4(point.X, point.Y, point.Z, 1.0f);
-						if (clip.w <= 0.0f) return false;
-						const float inverse = 1.0f / clip.w;
-						x = static_cast<int>(
-							(clip.x * inverse * 0.5f + 0.5f) * static_cast<float>(pixelWidth)
-						);
-						y = static_cast<int>(
-							(0.5f - clip.y * inverse * 0.5f) * static_cast<float>(pixelHeight)
-						);
-						return true;
-					};
-					size_t segments = 0;
-					for (const engine::render::AdornmentLine &line : ClientAdornments.Lines()) {
-						if (segments == 2048) break;
-						int fromX = 0;
-						int fromY = 0;
-						int toX = 0;
-						int toY = 0;
-						if (!project(line.From, fromX, fromY) || !project(line.To, toX, toY)) continue;
-						const int steps = std::max(std::abs(toX - fromX), std::abs(toY - fromY));
-						if (steps > 8192) continue;
-						segments++;
-						const uint8_t red =
-							static_cast<uint8_t>(std::clamp(line.Colour.R, 0.0f, 1.0f) * 255.0f);
-						const uint8_t green =
-							static_cast<uint8_t>(std::clamp(line.Colour.G, 0.0f, 1.0f) * 255.0f);
-						const uint8_t blue =
-							static_cast<uint8_t>(std::clamp(line.Colour.B, 0.0f, 1.0f) * 255.0f);
-						const uint8_t alpha =
-							static_cast<uint8_t>(std::clamp(1.0f - line.Transparency, 0.0f, 1.0f) * 255.0f);
-						for (int step = 0; step <= steps; step++) {
-							const float t =
-								steps == 0 ? 0.0f : static_cast<float>(step) / static_cast<float>(steps);
-							Overlay.Blend(
-								static_cast<int>(std::lround(fromX + (toX - fromX) * t)),
-								static_cast<int>(std::lround(fromY + (toY - fromY) * t)),
-								1,
-								1,
-								red,
-								green,
-								blue,
-								alpha
-							);
-						}
-					}
-				}
-			}
 		}
 
 		// Drawn from what the compositor took off the view channels, not from a
@@ -4737,7 +4852,8 @@ namespace client {
 					Settings.EnableEditableImages ? EditableImages.Refresh(store, Renderer, owner) : 0;
 				editableImagesChanged = images > 0 || editableImagesChanged;
 				engine::render::PublishMeshDeformReadbacks(Renderer, store, owner);
-				VisualResourcesChanged = meshes > 0 || images > 0 || VisualResourcesChanged;
+				const bool videos = UploadVideos(world, owner);
+				VisualResourcesChanged = meshes > 0 || images > 0 || videos || VisualResourcesChanged;
 				engine::render::SyncSurfaceWetness(Renderer, store, owner);
 			});
 		};
@@ -4785,6 +4901,11 @@ namespace client {
 			// but no independent display-density value. They describe the same
 			// ratio here and must not be multiplied together.
 			request.Display.DevicePixelRatio = request.Display.FramebufferScale;
+			request.Display.Orientation = windowWidth >= windowHeight
+											  ? engine::gui::DisplayOrientation::Landscape
+											  : engine::gui::DisplayOrientation::Portrait;
+			if (Device.Active())
+				request.Display.SafeArea = Device.SafeArea(request.Display.Width, request.Display.Height);
 			request.Display.InterfaceScale = Settings.InterfaceScale;
 			request.Display.TextScale = Settings.TextScale;
 			request.ScreenGuis = engine::gui::ScreenGuiSource::PlayerGui;
@@ -4805,8 +4926,8 @@ namespace client {
 			Universe_->Enter(interfaceWorld, [&](engine::ecs::Store &store) {
 				if (!BundledFontsAttempted && WantsInterfaceFonts(store)) LoadBundledInterfaceFonts();
 				request.Fonts = Interface.FontPackageForCompile();
-				request.Catalogue = InterfaceLocalization.Refresh(store);
-				request.Locale = Settings.Locale;
+				request.Catalogue = &engine::gui::WorldLocalization(store);
+				request.Locale = engine::scene::ViewerLocale(store);
 				// **Before the layout, and that order is the whole of it.** A
 				// `SurfaceGui` sized in pixels-per-stud and a `BillboardGui`
 				// sized in studs both need numbers `gui` cannot reach - the
@@ -4835,6 +4956,14 @@ namespace client {
 				if (const auto *local = store.Resource<engine::scene::LocalPlayer>()) {
 					request.Viewer = local->Instance;
 				}
+
+				engine::gui::RefreshLoadedImages(
+					store,
+					Renderer.TextureRevision(),
+					[this, owner = Universe_->NameOf(interfaceWorld)](engine::core::Name image) {
+						return Renderer.TextureHandle(image, owner) != nullptr;
+					}
+				);
 
 				const bool interfaceRebuilt = InterfaceList.Rebuild(store, request);
 				if (NextInterfaceSnapshot != 0 && (DisplayedInterfaceSnapshot != 0 ||
@@ -4976,7 +5105,11 @@ namespace client {
 				// window pixels, and a pointer that has left the window stops
 				// producing motion - what it does *not* do is end the hover,
 				// which is what this flag is for.
-				pointer.Inside = Input.State().Focused;
+				//
+				// After a touch the mouse is nowhere: its position is the first
+				// finger's, which has samples of its own.
+				pointer.Inside = Input.State().Focused && Device.Offers(engine::scene::DeviceInput::Mouse) &&
+								 Input.State().LastSource != engine::scene::InputSource::Touch;
 				pointer.ScreenOnly = true;
 
 				// **The wheel, in notches, straight from the translator.** How
@@ -5068,7 +5201,11 @@ namespace client {
 					// a list cache hit. Its renderer owns that narrower cache, while the
 					// outer interface submission only changes with the compiled list.
 					(void)ViewportImages.Render(
-						Renderer, store, InterfaceList.Commands(), 1, Universe_->NameOf(interfaceWorld)
+						Renderer,
+						store,
+						InterfaceList.Commands(),
+						engine::render::VIEWPORT_FRAME_SLOT,
+						Universe_->NameOf(interfaceWorld)
 					);
 					if (interfaceRebuilt) {
 						Interface.Submit(
@@ -5134,19 +5271,23 @@ namespace client {
 		// is: this is a window-manager round trip on some platforms and a client
 		// that made it every frame would pay for it every frame to say what it
 		// already said.
-		if (Window != nullptr && wantsTextInput != TextInputActive) {
+		//
+		// A headless client has no window to ask and still tracks the answer: typed
+		// keys must not walk there either.
+		if (wantsTextInput != TextInputActive) {
 			TextInputActive = wantsTextInput;
-
-			// **Logged because nothing else can see it.** Whether the platform
-			// accepted the request is SDL's answer and there is no test that can
-			// ask - a headless run has no input method to raise - so the one
-			// record that the call was made on the frame the focus changed is
-			// this line. `--type` synthesises the event SDL would have sent and
-			// therefore proves the hop after this one, never this one.
-			const bool accepted = wantsTextInput ? SDL_StartTextInput(Window) : SDL_StopTextInput(Window);
-			ENGINE_INFO(
-				"text input: {} - SDL {}", wantsTextInput ? "on" : "off", accepted ? "ok" : SDL_GetError()
-			);
+			if (Window != nullptr) {
+				// **Logged because nothing else can see it.** Whether the platform
+				// accepted the request is SDL's answer and there is no test that can
+				// ask - a headless run has no input method to raise - so the one
+				// record that the call was made on the frame the focus changed is
+				// this line. `--type` synthesises the event SDL would have sent and
+				// therefore proves the hop after this one, never this one.
+				const bool accepted = wantsTextInput ? SDL_StartTextInput(Window) : SDL_StopTextInput(Window);
+				ENGINE_INFO(
+					"text input: {} - SDL {}", wantsTextInput ? "on" : "off", accepted ? "ok" : SDL_GetError()
+				);
+			}
 		}
 
 		// **A capture needs an offscreen target, so asking for one turns the
@@ -5247,6 +5388,7 @@ namespace client {
 			deformSeconds = store.Time().Elapsed;
 			// Rows of this world carry no `SourceWorld`, so the sources name none.
 			engine::gui::CollectHighlights(store, {}, Highlights);
+			ClientAdornments.Build(store);
 		});
 		if (!deformRows.Rows.empty()) {
 			deformedDrawn.assign(drawn.begin(), drawn.end());
@@ -5278,6 +5420,7 @@ namespace client {
 		view.DeformSeconds = deformSeconds;
 		view.Highlights = Highlights.Styles;
 		view.HighlightSources = Highlights.Sources;
+		view.Adornments = &ClientAdornments;
 		if (Settings.EnableParticles) {
 			const auto &particles =
 				displayedActiveScene == nullptr ? Particles : displayedActiveScene->Frame->Particles;
@@ -5287,6 +5430,7 @@ namespace client {
 			view.ParticleResidentRevision = particles.ResidentRevision;
 			view.ParticlePool = particles.Pool;
 			view.ParticleBlocks = particles.BlockCount;
+			view.ParticleOrigin = particles.Origin;
 		}
 		// The collected scene packet owns the storm's device-local field request.
 		// Omitting it here leaves the normal game view with only authored puffs.
@@ -5359,10 +5503,30 @@ namespace client {
 
 		const uint32_t targetWidth = static_cast<uint32_t>(std::max(pixelWidth, 0));
 		const uint32_t targetHeight = static_cast<uint32_t>(std::max(pixelHeight, 0));
+		// After the interface is submitted, so a SurfaceGui is in a camera's picture,
+		// and before the displayed frame, which shows the pictures. A capture keeps
+		// its frame to itself.
+		if (presentationWorld.IsValid() && !namedCaptureBound && !capturePending && !renderOnlyPending &&
+			!PresentationLink) {
+			Universe_->Enter(presentationWorld, [&](engine::ecs::Store &store) {
+				(void)RenderCameras.Render(
+					Renderer,
+					store,
+					{.Displayed = view,
+					 .Lighting = visualLighting,
+					 .Extent = {static_cast<float>(targetWidth), static_cast<float>(targetHeight)},
+					 .Seconds = AnimationSeconds,
+					 .Owners = std::span(&view.WorldName, 1),
+					 .Spatial = hook}
+				);
+			});
+		}
 		PortalDrawing = nullptr;
+		PortalPresented.clear();
 		// Delegated producers answer requested cameras and own no viewer endpoints.
 		if (!namedCaptureBound && !PresentationLink &&
-			PreparePortalEye(view, presentationWorld, targetWidth, targetHeight, true, true, true)) {
+			(PreparePortalEye(view, presentationWorld, targetWidth, targetHeight, true, true, true) ||
+			 PrepareAwayEye(view, presentationWorld, targetWidth, targetHeight))) {
 			// This eye may be copied through a portal or taken from another world.
 			// The active-camera source no longer proves its temporal lineage.
 			view.CameraTemporalId.clear();
@@ -5417,6 +5581,16 @@ namespace client {
 			Renderer.SetSurfaceLimit(visualSurfaceLimit);
 		}
 		if (namedCaptureBound) spatialSignature = namedCaptureCamera->Compiled.Signature();
+		// A retained frame shows the pictures it was drawn with.
+		if (!PresentationLink && !renderOnlyPending) {
+			DrawDoorways(
+				view,
+				observedEye ? Universe_->Find(view.WorldName) : presentationWorld,
+				targetWidth,
+				targetHeight
+			);
+			Renderer.SetAnimationTime(visualSeconds);
+		}
 
 		const uint64_t viewportSignature =
 			engine::render::ViewportPresentationSignature(targetWidth, targetHeight);
@@ -5427,7 +5601,7 @@ namespace client {
 				view,
 				engine::render::ScenePresentationState{
 					.Lighting = visualLighting,
-					.Animation = Renderer.TextureAnimationSignature(visualSeconds),
+					.Animation = Renderer.DrawnAnimationSignature(visualSeconds),
 					.Resources = spatialSignature ^ Renderer.ResourceRevision(),
 					.SurfaceBounces = visualSurfaceBounces,
 					.SurfaceLimit = visualSurfaceLimit,
@@ -5524,7 +5698,14 @@ namespace client {
 			CaptureFrame(view, presentationWorld);
 			if (ScreenshotRequested) {
 				ScreenshotRequested = false;
-				ActiveScenes.RequestScreenshotView(SCREENSHOT_WIDTH, SCREENSHOT_HEIGHT);
+				// A picture of an emulated device has that device's own shape.
+				if (Device.Active())
+					ActiveScenes.RequestScreenshotView(
+						static_cast<uint32_t>(std::max(pixelWidth, 1)),
+						static_cast<uint32_t>(std::max(pixelHeight, 1))
+					);
+				else
+					ActiveScenes.RequestScreenshotView(SCREENSHOT_WIDTH, SCREENSHOT_HEIGHT);
 			}
 			// Capture cameras are separate from the displayed camera. Each active
 			// world gets an offscreen target and the selected display view stays

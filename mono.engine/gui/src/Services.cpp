@@ -122,6 +122,9 @@ namespace engine::gui {
 		if (store.Get<TextCompositionState>(service) == nullptr) {
 			store.Set(service, TextCompositionState{});
 		}
+		if (store.Get<PointerInteraction>(service) == nullptr) {
+			store.Set(service, PointerInteraction{});
+		}
 
 		return service;
 	}
@@ -131,10 +134,7 @@ namespace engine::gui {
 	}
 
 	Vector2 GuiInset(const Screen &screen) {
-		return Vector2{
-			std::max(screen.SafeArea.Left, screen.Occluded.Left),
-			std::max({screen.TopInset, screen.SafeArea.Top, screen.Occluded.Top}),
-		};
+		return InsetArea(screen, ScreenInsets::CoreUISafeInsets).Min;
 	}
 
 	bool Select(Store &store, Entity instance) {
@@ -255,6 +255,13 @@ namespace engine::gui {
 		else if (trace.Scored)
 			ENGINE_DEBUG("selection: {} -> {} at score {}", current.Id, chosen.Id, trace.Score);
 		return chosen != ecs::NULL_ENTITY && Select(store, chosen);
+	}
+
+	bool FreesMouse(const Store &store, const DrawList &list) {
+		return std::ranges::any_of(list.Commands, [&store](const DrawCommand &command) {
+			const Button *button = store.Get<Button>(command.Source);
+			return button != nullptr && button->Modal;
+		});
 	}
 
 	Entity FocusedTextBox(const Store &store) {

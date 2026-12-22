@@ -458,9 +458,9 @@ through a bounded message format. It cannot call script, read arbitrary
 properties, access files, or perform network requests.
 
 Unicode bidirectional resolution occurs before shaping and after localization.
-The collector has an inherited `TextDirection` policy of automatic, left to
-right, or right to left. Direction-aware start and end alignment are distinct
-from physical left and right. Mirroring of layout, icons, page motion, and
+A label has a `TextDirection` of automatic, left to right, or right to left. The
+collector adds an inherited policy that a label can override. Direction-aware
+start and end alignment are distinct from physical left and right. Mirroring of layout, icons, page motion, and
 navigation is opt-in per property or semantic asset. User-provided text is
 isolated so control characters cannot reorder surrounding trusted labels.
 
@@ -718,7 +718,7 @@ and never with Workspace, even at the same coordinates. The property is the
 `scene::SyncWorldMembership` derives `scene::PhysicsRoot` from it at the next
 sync. Setting it false drops the frame's physics world, and true again starts
 a fresh one. A raycast asks Workspace unless it names the frame as its root
-(`physics::RaycastFilter::Root`). See `mono.engine/physics/AGENTS.md`, "One
+(`physics::PhysicsQueryParams::Root`). See `mono.engine/physics/AGENTS.md`, "One
 physics world per physics root".
 
 ## Responsive displays and safe areas

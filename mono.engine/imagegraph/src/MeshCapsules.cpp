@@ -1,7 +1,7 @@
 #include "Properties.hpp"
 
 #include <engine/core/Profiling.hpp>
-#include <engine/core/Raster.hpp>
+#include <engine/core/math/Raster.hpp>
 #include <engine/imagegraph/Document.hpp>
 
 #include <algorithm>
@@ -61,7 +61,7 @@ namespace engine::imagegraph {
 		std::vector<float> &out,
 		Diagnostic &diagnostic
 	) {
-		ENGINE_PROFILE("imagegraph mesh capsules rasterize");
+		ENGINE_PROFILE_CAT("imagegraph mesh capsules rasterize", core::ProfileCategory::Images);
 		const std::string failure = detail::Validate(node);
 		if (!failure.empty()) return RefuseCapsules(diagnostic, failure);
 		if (mesh.Indices.size() % 3 != 0)
@@ -101,7 +101,7 @@ namespace engine::imagegraph {
 		const auto count = uint32_t(vertices);
 		std::vector<std::byte> streams;
 		streams.reserve(mesh.Indices.size() * 4 + size_t(count) * 24);
-		core::raster::SurfaceStreams layout;
+		core::math::raster::SurfaceStreams layout;
 		layout.Triangles = 0;
 		layout.TriangleCount = uint32_t(mesh.Indices.size() / 3);
 		for (const uint32_t index : mesh.Indices)
@@ -137,7 +137,7 @@ namespace engine::imagegraph {
 				rgba[pixel * 4] = std::byte{128};
 				rgba[pixel * 4 + 2] = std::byte{128};
 			}
-		const auto drawn = core::raster::Capsules(
+		const auto drawn = core::math::raster::Capsules(
 			rgba,
 			node.Width,
 			node.Height,

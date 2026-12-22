@@ -4,6 +4,7 @@
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/gui/Registration.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
@@ -534,6 +535,17 @@ assert(not ok and string.find(tostring(err), "output bytes"), tostring(err))
 }
 
 namespace {
+	// Workers for the host's async nodes. Without any, a beat runs the work on
+	// the script's own thread, and a node that waits for `Release` never returns.
+	struct Workers {
+		Workers() {
+			engine::parallel::Jobs::Start(2);
+		}
+		~Workers() {
+			engine::parallel::Jobs::Stop();
+		}
+	};
+
 	// A host graph of two nodes: an async one that makes an opaque value once
 	// `Release` is set, and one that counts what it is given.
 	struct HostGraph {
@@ -609,6 +621,7 @@ namespace {
 
 TEST_CASE("RunAsync yields on async work and a host value is an opaque handle", "[scripthost][nodegraph]") {
 	for (const Language language : {Language::Luau, Language::JavaScript}) {
+		const Workers workers;
 		Store store("nodegraph_async");
 		HostGraph host;
 		host.Release->store(false);
@@ -782,7 +795,7 @@ assert(not pcall(function() NodeGraph.Graph.fromProcedural() end))
 )");
 }
 
-TEST_CASE("the built-in geometry nodes build what GeometryService builds", "[scripthost][nodegraph]") {
+TEST_CASE("the built-in geometry nodes build what math.mesh builds", "[scripthost][nodegraph]") {
 	Store store("nodegraph_geometry");
 	const auto runtime = Make(store, Language::Luau);
 	engine::scene::RegisterSceneClasses();
@@ -801,9 +814,9 @@ g:Link(mirror, "mesh", weld, "mesh")
 local runner = NG.Runner.new(g, "Tick")
 runner:Run({ [lathe] = { profile = profile } })
 local built = Instance.new("EditableMesh")
-assert(GeometryService:ApplyTo(runner:Output(weld, "mesh"), built), "graph mesh applies")
+assert(built:SetGeometryFromMesh(runner:Output(weld, "mesh")), "graph mesh applies")
 local direct = Instance.new("EditableMesh")
-GeometryService:ApplyTo(GeometryService:Weld(GeometryService:Mirror(GeometryService:Lathe(profile, 12), "Y"), 1e-4), direct)
+direct:SetGeometryFromMesh(math.mesh.weld(math.mesh.mirror(math.mesh.lathe(profile, 12), "Y"), 1e-4))
 assert(built.VertexCount == direct.VertexCount and built.TriangleCount == direct.TriangleCount,
 	`graph {built.VertexCount}/{built.TriangleCount} direct {direct.VertexCount}/{direct.TriangleCount}`)
 assert(built.VertexCount > 0)

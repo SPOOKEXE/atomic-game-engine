@@ -1,8 +1,8 @@
 #pragma once
 
 // A bounded copy of an actual character or movable part subtree, including
-// owned animation definitions. Packet-local names replace source-world handles;
-// component bytes use the registered lossless same-build codecs.
+// owned animation definitions and the Materials its parts wear. Packet-local names replace source-world
+// handles; component bytes use the registered lossless same-build codecs.
 
 #include <engine/core/Bytes.hpp>
 #include <engine/ecs/ComponentId.hpp>
@@ -24,6 +24,25 @@ namespace engine::scene {
 	inline constexpr size_t MAXIMUM_PORTAL_BODY_BYTES = 262144;
 	// Maximum owned animation bytes admitted in one portal body.
 	inline constexpr size_t MAXIMUM_PORTAL_ANIMATION_BYTES = 128 * 1024;
+
+	// What a game says about one of its own component types that may travel.
+	struct PortalComponentRule {
+		// Refuses a value read back from a copy. Null admits whatever the
+		// component's codec reads whole.
+		bool (*Valid)(const void *value) = nullptr;
+	};
+
+	// Lets bodies that carry `component` travel. The engine's own rows, tags
+	// (by name) and attributes travel without this.
+	//
+	// The component's registered codec must write and read it whole, and it
+	// must hold no entity handle: a handle names nothing in the other world.
+	// Its value crosses as it is and is never moved through the portal. Call at
+	// startup, before any world transfers.
+	//
+	// @return False for a component with no codec, one the engine already
+	//         copies or keeps behind, or one already registered.
+	bool RegisterPortalComponent(ecs::ComponentId component, PortalComponentRule rule = {});
 
 	// Lossless same-build copy of one component on a portal node.
 	struct PortalComponentCopy {
@@ -130,7 +149,12 @@ namespace engine::scene {
 	bool MapPortalBody(PortalBodyCopy &body, const PortalTransform &through, std::string &failure);
 	// Creates a destination subtree and returns its local entity handles. An
 	// arriving player's `PlayerScripts` is filled from this world's
-	// `StarterPlayerScripts`, as a join fills it.
+	// `StarterPlayerScripts`, as a join fills it. A stored streaming cell under
+	// the arrival is put back first. Cell rows never cross: this world's
+	// streaming places what arrives. A Material the body's parts are bound to
+	// that the body does not hold crosses beside it: the parts are bound to an
+	// equal one under this world's `ReplicatedStorage`, which gains one if it has
+	// none.
 	bool AdmitPortalBody(
 		ecs::Store &store, const PortalBodyCopy &body, PortalBodyArrival &out, std::string &failure
 	);

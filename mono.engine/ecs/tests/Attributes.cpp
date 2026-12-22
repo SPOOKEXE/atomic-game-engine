@@ -175,6 +175,7 @@ namespace attributes_test {
 			return true;
 		}
 		case PropertyType::Reference:
+		case PropertyType::Ray:
 		case PropertyType::Opaque:
 			return true;
 		}

@@ -4,6 +4,8 @@
 // in `AssetPipeline.cpp` because `Editor` owns it through a `unique_ptr` and its
 // destructor needs the complete type.
 
+#include "GraphHistory.hpp"
+
 #include <engine/bakegraph/Document.hpp>
 #include <engine/core/Name.hpp>
 

@@ -1,4 +1,5 @@
 #include <engine/core/Flags.hpp>
+#include <engine/core/Locale.hpp>
 
 #include <algorithm>
 #include <client/Settings.hpp>
@@ -20,6 +21,11 @@ namespace client {
 				built.Integer("client.height", defaults.Height, "Window height in logical pixels");
 				built.Number("client.interface-scale", defaults.InterfaceScale, "Screen interface scale");
 				built.Number("client.text-scale", defaults.TextScale, "Screen text accessibility scale");
+				built.Text(
+					"client.locale",
+					defaults.Locale,
+					"Show the interface in this locale, such as pt-BR. Empty follows the system"
+				);
 				built.Integer("client.entities", defaults.Entities, "Cubes in the demo scene, per world");
 				built.Integer("client.worlds", defaults.Worlds, "Worlds to simulate and composite");
 				built.Number(
@@ -173,6 +179,7 @@ namespace client {
 		options.Height = static_cast<int>(Flag("client.height").Integer());
 		options.InterfaceScale = static_cast<float>(Flag("client.interface-scale").Number());
 		options.TextScale = static_cast<float>(Flag("client.text-scale").Number());
+		options.Locale = engine::core::NormalizeLocale(Flag("client.locale").Text());
 		options.Entities = static_cast<uint32_t>(Flag("client.entities").Integer());
 		options.Worlds = static_cast<uint32_t>(Flag("client.worlds").Integer());
 		options.ViewSpacing = static_cast<float>(Flag("client.view-spacing").Number());

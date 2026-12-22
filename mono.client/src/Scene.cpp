@@ -1,6 +1,8 @@
+#include "DefaultChat.hpp"
 #include "EffectsPresentation.hpp"
 
 #include <engine/assets/Builtin.hpp>
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
@@ -30,6 +32,7 @@
 #include <engine/physics/Pipeline.hpp>
 #include <engine/physics/Query.hpp>
 #include <engine/physics/Wormholes.hpp>
+#include <engine/render/portal/DoorwayPictures.hpp>
 #include <engine/render/portal/PortalDraws.hpp>
 #include <engine/render/presentation/Animation.hpp>
 #include <engine/replication/SnapshotBuffer.hpp>
@@ -40,6 +43,7 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/Sounds.hpp>
 #include <engine/scene/Wire.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
@@ -51,14 +55,17 @@
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/scene/characters/LocalIntent.hpp>
-#include <engine/scene/characters/Skinning.hpp>
-#include <engine/scene/content/Materials.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/deform/BoneControllers.hpp>
+#include <engine/scene/environment/FallHeight.hpp>
 #include <engine/scene/environment/GpuParticleField.hpp>
 #include <engine/scene/environment/Gravity.hpp>
+#include <engine/scene/environment/WeatherVortex.hpp>
+#include <engine/scene/materials/Materials.hpp>
+#include <engine/scene/meshes/Skinning.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
+#include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/NodeGraphService.hpp>
 #include <engine/script/PlayerGui.hpp>
@@ -67,14 +74,15 @@
 #include <engine/weather/Runtime.hpp>
 #include <engine/weather/StatefulRuntime.hpp>
 #include <engine/world/Postbox.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <algorithm>
-#include <client/DefaultChat.hpp>
 #include <client/Replicated.hpp>
 #include <client/Scene.hpp>
 #include <cmath>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <numbers>
 #include <span>
 #include <string>
@@ -189,7 +197,14 @@ namespace client {
 				std::sin(angle) * distance,
 			};
 
-			store.Set(entity, Transform{CFrame::LookAt(eye, Vector3::Zero)});
+			// The orbit is around the world's zero, not the origin's: a camera
+			// written at fixed local coordinates past the rebase distance drags
+			// the origin a step further out every tick, and every tick shifts
+			// the whole world after it.
+			const engine::world::WorldOrigin origin = engine::world::WorldOriginOf(store);
+			const Vector3 localEye = engine::world::LocalPositionOf(origin, {eye.X, eye.Y, eye.Z});
+			const Vector3 localCentre = engine::world::LocalPositionOf(origin, {});
+			store.Set(entity, Transform{CFrame::LookAt(localEye, localCentre)});
 
 			if (engine::scene::Camera *lens = store.GetMutable<engine::scene::Camera>(entity)) {
 				// The far plane follows the orbit rather than being a constant,
@@ -473,11 +488,26 @@ namespace client {
 		PortalImageWorldSelection selection,
 		std::vector<engine::render::WormholeImportedFace> *wormholeFaces
 	) {
-		ENGINE_PROFILE("product.portal images");
+		ENGINE_PROFILE_CAT("product.portal images", engine::core::ProfileCategory::Portals);
 		std::vector<engine::scene::WormholeRoute> wormholes;
+		std::vector<WorldIdentity> worlds;
 		if (wormholeFaces != nullptr) {
+			SurveyWorlds(universe, worlds);
 			universe.Enter(world, [&](engine::ecs::Store &store) {
 				engine::scene::GatherWormholeRoutes(store, wormholes);
+				std::array<engine::scene::WormholeState, engine::scene::MAX_SCENE_WORMHOLES> pairs;
+				const size_t count = engine::scene::ResolveWormholes(store, pairs);
+				// A doorway to a world held here shows a picture drawn here.
+				std::erase_if(wormholes, [&](const engine::scene::WormholeRoute &route) {
+					const auto pair =
+						std::find_if(pairs.begin(), pairs.begin() + count, [&](const auto &found) {
+							return found.EntityA == route.StandIn.Id || found.EntityB == route.StandIn.Id;
+						});
+					if (pair == pairs.begin() + count || !engine::render::TakesDoorwayPicture(*pair))
+						return false;
+					const auto far = ResolveDestinationWorld(worlds, world, route.DestinationWorld);
+					return far.IsValid() && !universe.IsRemote(far);
+				});
 			});
 			wormholeFaces->clear();
 		}
@@ -486,8 +516,6 @@ namespace client {
 			return;
 		}
 		std::vector<engine::render::PortalImageDemand> demands;
-		std::vector<WorldIdentity> worlds;
-		SurveyWorlds(universe, worlds);
 		const auto admitted = std::find_if(worlds.begin(), worlds.end(), [&](const auto &candidate) {
 			return candidate.Id == selection.AdmittedDestination && candidate.Id != world &&
 				   candidate.IsReplica && candidate.Ready && candidate.Authored.IsValid();
@@ -634,9 +662,11 @@ namespace client {
 					{}, {"resolve-attachments-after-scripts", "step-particles"}, {}, {"script-heartbeat"}
 				}
 			);
+			scheduler.SetCategory("refresh-emitters-after-scripts", engine::core::ProfileCategory::Particles);
 			scheduler.Add("step-particles", Phase::Simulation, [](Store &world) {
 				(void)engine::effects::StepParticles(world, static_cast<float>(world.Time().Delta));
 			});
+			scheduler.SetCategory("step-particles", engine::core::ProfileCategory::Particles);
 			scheduler.Add(
 				"record-trails",
 				Phase::Simulation,
@@ -645,6 +675,7 @@ namespace client {
 				},
 				SystemOrder{{}, {"step-particles"}}
 			);
+			scheduler.SetCategory("record-trails", engine::core::ProfileCategory::Particles);
 			// The `PreRender` half of the pair above. `build-ribbons` depends on
 			// it, so everything the host reads after `Present` -
 			// `render::CollectLights`, `CollectParticleBatches` - see a frame
@@ -666,6 +697,7 @@ namespace client {
 				},
 				SystemOrder{{}, {"resolve-attachments"}}
 			);
+			scheduler.SetCategory("build-ribbons", engine::core::ProfileCategory::Particles);
 		}
 
 		// The two resources a script writes `UserInputService` through.
@@ -863,10 +895,14 @@ namespace client {
 		engine::physics::RegisterPhysicsSystems(scheduler);
 		engine::scene::PrepareGravity(store);
 		engine::scene::RegisterGravitySystem(scheduler);
+		engine::scene::RegisterFallHeightSystem(scheduler);
 		engine::deform::RegisterClothSystem(scheduler, true);
 		engine::deform::RegisterSoftBodySystem(scheduler, true);
 		engine::deform::RegisterStrandSystem(scheduler, true);
 		engine::scene::RegisterOwnershipSystem(scheduler);
+		engine::scene::RegisterCellSimulationSystem(
+			scheduler, {.Viewed = true, .Spill = std::make_shared<engine::world::CellSpill>()}
+		);
 		engine::weather::RegisterWeatherClockSystem(scheduler);
 		engine::game::RegisterWeatherGroundSystem(scheduler);
 		engine::game::RegisterPhysicalParticleSystem(scheduler);
@@ -912,13 +948,14 @@ namespace client {
 		// `PreRender`, ahead of the pass that reads it - `InstallPresentation`
 		// carries the argument, and this is the same three lines.
 		scheduler.Add("resolve-materials", Phase::PreRender, [](Store &world) {
-			(void)engine::scene::ResolveMaterials(world);
+			(void)engine::scene::SyncMaterials(world);
 		});
 		scheduler.Add("sync-rendered", Phase::PreRender, SyncVisibility);
 		scheduler.Add("sync-rendered-tick", Phase::Replication, SyncVisibility);
 		scheduler.Add(
 			"aim-surface-cameras", Phase::PreRender, AimSurfaces, SystemOrder{{}, {"sync-rendered"}}
 		);
+		scheduler.SetCategory("aim-surface-cameras", engine::core::ProfileCategory::Portals);
 
 		// **Before the collection, and it was not.** Everything these two
 		// install in `PreRender` produces what the draw list is built *from*:
@@ -934,6 +971,7 @@ namespace client {
 		InstallEffectsPresentation(store, scheduler);
 		InstallControls(store, scheduler);
 		engine::scene::RegisterAnimationClockSystem(scheduler);
+		engine::scene::RegisterSoundClockSystem(scheduler);
 		engine::game::RegisterRootMotionSystem(scheduler);
 		engine::render::RegisterAnimationPresentationSystems(scheduler);
 		engine::scene::RegisterBoneControllerSystem(scheduler);
@@ -1040,20 +1078,17 @@ namespace client {
 		const std::string text(std::istreambuf_iterator<char>(input), {});
 
 		engine::graph::PipelineDocument document;
-		engine::core::Name offender;
-		const engine::graph::PipelineDocumentStatus read = engine::graph::Read(text, document, offender);
-		if (read != engine::graph::PipelineDocumentStatus::Ok) {
-			error = engine::graph::Describe(read);
-			if (offender.IsValid()) error += ": " + std::string(offender.Text());
+		engine::graph::PipelineDocumentError refused;
+		if (engine::graph::Read(text, document, refused) != engine::graph::PipelineDocumentStatus::Ok) {
+			error = std::move(refused.Reason);
 			return false;
 		}
 
 		engine::graph::RegisterRenderNodeKinds();
 		engine::graph::RenderGraph graph;
-		const engine::graph::PipelineDocumentStatus built = engine::graph::Build(document, graph, offender);
-		if (built != engine::graph::PipelineDocumentStatus::Ok) {
-			error = engine::graph::Describe(built);
-			if (offender.IsValid()) error += ": " + std::string(offender.Text());
+		if (engine::graph::Build(document, &profiles, graph, refused) !=
+			engine::graph::PipelineDocumentStatus::Ok) {
+			error = std::move(refused.Reason);
 			return false;
 		}
 
@@ -1087,6 +1122,10 @@ namespace client {
 		 true},
 		{"client.NativePlayerPrediction",
 		 "The replay clock and retained inputs the client reconciles its natively predicted player against.",
+		 true},
+		{"client.OwnedStep",
+		 "The bodies the local player owns as this client last stepped them, with their recent places, so "
+		 "an arriving row is told apart from the authority overruling them. Never saved.",
 		 true},
 	};
 
@@ -1133,7 +1172,10 @@ namespace client {
 
 	void InstallPresentation(Store &store, Scheduler &scheduler, uint32_t reserve) {
 		RegisterClientComponents();
+		store.Observe<engine::scene::GpuBodyField>();
 		store.Observe<engine::scene::GpuParticleField>();
+		store.Observe<engine::scene::GpuParticleSource>();
+		store.Observe<engine::scene::WeatherVortex>();
 		store.Observe<engine::weather::StatefulWeatherCheckpoint>();
 
 		// Game-file and studio worlds need the same built-in metadata.
@@ -1175,6 +1217,7 @@ namespace client {
 		scheduler.Add("snap-portal-transit", Phase::PreRender, [](Store &world) {
 			(void)engine::scene::SnapPortalTransit(world);
 		});
+		scheduler.SetCategory("snap-portal-transit", engine::core::ProfileCategory::Portals);
 
 		// **Who a teleport brings in, and it must not depend on scripts.** A
 		// destination is chosen by a script in *another* world, so a world can be
@@ -1199,11 +1242,10 @@ namespace client {
 		// through `PreviousTransform`; `studio::PresentationAlpha` is that one.
 		//
 		// Nothing in the tick reads a `SurfaceAppearance`, so the phase this
-		// belongs in is the one its only consumer runs in. It now costs once per
-		// *frame* rather than once per tick, which is a walk of the material
-		// instances - a handful in a scene, against a draw list of thousands.
+		// belongs in is the one its only consumer runs in. A frame in which
+		// no material, part look or shader text moved costs a few revisions.
 		scheduler.Add("resolve-materials", Phase::PreRender, [](Store &world) {
-			(void)engine::scene::ResolveMaterials(world);
+			(void)engine::scene::SyncMaterials(world);
 		});
 
 		scheduler.Add("sync-rendered", Phase::PreRender, SyncVisibility);
@@ -1229,6 +1271,7 @@ namespace client {
 		scheduler.Add(
 			"aim-surface-cameras", Phase::PreRender, AimSurfaces, SystemOrder{{}, {"sync-rendered"}}
 		);
+		scheduler.SetCategory("aim-surface-cameras", engine::core::ProfileCategory::Portals);
 
 		// **The same three systems `BuildScriptedWorld` installs, from the same
 		// place.** This is the argument `aim-surface-cameras` already makes one
@@ -1242,6 +1285,7 @@ namespace client {
 		InstallEffectsPresentation(store, scheduler);
 		InstallControls(store, scheduler);
 		engine::scene::RegisterAnimationClockSystem(scheduler);
+		engine::scene::RegisterSoundClockSystem(scheduler);
 		engine::game::RegisterRootMotionSystem(scheduler);
 		engine::render::RegisterAnimationPresentationSystems(scheduler);
 		engine::scene::RegisterBoneControllerSystem(scheduler);

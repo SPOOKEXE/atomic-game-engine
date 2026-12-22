@@ -10,11 +10,13 @@
 #include <engine/core/Flags.hpp>
 #include <engine/core/Log.hpp>
 
+#include <charconv>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <loadtest/Harness.hpp>
 #include <loadtest/Options.hpp>
+#include <loadtest/Travel.hpp>
 #include <optional>
 
 int main(int argc, char **argv) {
@@ -41,6 +43,10 @@ int main(int argc, char **argv) {
 	arguments.Value("random-heading-every-ticks", "N", "Submitted inputs per random heading (default 30)");
 	arguments.Value("stall-seconds", "N", "How long a session may make no progress (default 20)");
 	arguments.Value("profile-out", "PATH", "Fold this run's frame graph into a .folded flamegraph capture");
+	arguments.Value(
+		"travel", "N", "Walk each client through N cross-world doorways and check every handover"
+	);
+	arguments.Value("ports", "LIST", "With --travel, the UDP port of each world's server, comma separated");
 	arguments.Flag("cdn-only", "Run the signed, hash-checked HTTP content cohort instead of UDP clients");
 	arguments.Value("cdn-store", "DIR", "Trusted local content store to compare with the CDN response");
 	arguments.Value("cdn-publisher-key", "HEX", "Publisher public key for the signed manifest");
@@ -147,6 +153,33 @@ int main(int argc, char **argv) {
 	options.StallSeconds = arguments.GetNumber("stall-seconds", options.StallSeconds);
 	if (auto profile = arguments.Get("profile-out")) {
 		options.ProfilePath = std::filesystem::path(*profile);
+	}
+
+	if (arguments.Has("travel")) {
+		loadtest::TravelOptions travel;
+		travel.Clients = options.Clients;
+		travel.Address = options.Address;
+		travel.TickRate = options.TickRate;
+		const int64_t crossings = arguments.GetInteger("travel", 0);
+		std::string_view list = arguments.Get("ports").value_or("");
+		while (!list.empty()) {
+			uint16_t port = 0;
+			const auto read = std::from_chars(list.data(), list.data() + list.size(), port);
+			if (read.ec != std::errc{} || port == 0) break;
+			travel.Ports.push_back(port);
+			list.remove_prefix(static_cast<size_t>(read.ptr - list.data()));
+			if (list.size() > 1 && list.front() == ',') list.remove_prefix(1);
+		}
+		if (crossings < 1 || crossings > 1000 || travel.Clients == 0 || travel.TickRate <= 0.0 ||
+			travel.Ports.empty() || !list.empty()) {
+			std::fprintf(stderr, "--travel needs 1 to 1000 crossings and --ports, such as 4000,4001.\n");
+			return 2;
+		}
+		travel.Crossings = static_cast<uint32_t>(crossings);
+		if (arguments.Has("stall-seconds")) travel.StallSeconds = options.StallSeconds;
+		if (options.Seconds > 0.0) travel.Seconds = options.Seconds;
+		engine::core::Flags::Freeze();
+		return loadtest::RunTravel(travel) ? 0 : 1;
 	}
 
 	if (options.Port == 0) {

@@ -5,7 +5,9 @@
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/gui/Localization.hpp>
 #include <engine/gui/Registration.hpp>
+#include <engine/gui/WorldLocalization.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Registration.hpp>
@@ -64,28 +66,24 @@ TEST_CASE(
 	REQUIRE(store.SetProperty(first, engine::core::Name("Value"), &base, sizeof(base)));
 	REQUIRE(store.SetProperty(override, engine::core::Name("Value"), &later, sizeof(later)));
 
-	engine::gui::LocalizationCache cache;
-	const auto *catalogue = cache.Refresh(store);
 	engine::gui::LocalizedMessage message{.Key = engine::core::Name("menu.play"), .Source = "Play"};
-	CHECK(catalogue->Resolve(message, "fr-CA") == "Lancer");
-	CHECK(catalogue->Resolve(message, "de") == "Play");
-	const uint64_t revision = catalogue->Revision();
+	CHECK(engine::gui::WorldLocalization(store).Resolve(message, "fr-CA") == "Lancer");
+	CHECK(engine::gui::WorldLocalization(store).Resolve(message, "de") == "Play");
+	const uint64_t revision = engine::gui::WorldLocalization(store).Revision();
 
 	const auto unrelated = store.Create();
 	store.Set(unrelated, UnrelatedWrite{1});
-	CHECK(cache.Refresh(store)->Revision() == revision);
+	CHECK(engine::gui::WorldLocalization(store).Revision() == revision);
 
 	later = "locale,key,text\nfr,menu.play,Démarrer\n";
 	REQUIRE(store.SetProperty(override, engine::core::Name("Value"), &later, sizeof(later)));
-	CHECK(cache.Refresh(store)->Resolve(message, "fr") == "Démarrer");
+	CHECK(engine::gui::WorldLocalization(store).Resolve(message, "fr") == "Démarrer");
 
 	// Removing an observed component changes membership without a value write.
 	store.Remove<engine::scene::TextContent>(override);
-	engine::gui::LocalizationCache fresh;
-	CHECK(cache.Refresh(store)->Resolve(message, "fr") == fresh.Refresh(store)->Resolve(message, "fr"));
-	CHECK(cache.Refresh(store)->Resolve(message, "fr") == "Play");
+	CHECK(engine::gui::WorldLocalization(store).Resolve(message, "fr") == "Jouer");
 	store.Set(override, engine::scene::TextContent{later});
-	CHECK(cache.Refresh(store)->Resolve(message, "fr") == "Démarrer");
+	CHECK(engine::gui::WorldLocalization(store).Resolve(message, "fr") == "Démarrer");
 }
 
 TEST_CASE("external UI imports are one undoable, bounded transaction", "[studio][ui_import]") {
@@ -189,7 +187,11 @@ TEST_CASE("external UI imports are one undoable, bounded transaction", "[studio]
 		}
 		std::string text = "keep";
 		engine::gui::DocumentReport report;
-		CHECK_FALSE(studio::ReadUiExternalImportFile(path, text, report));
+		CHECK_FALSE(
+			studio::ReadUiExternalImportFile(
+				path, text, report, studio::UiDesignImportLimits::HARD_MAXIMUM_BYTES
+			)
+		);
 		CHECK(text == "keep");
 		REQUIRE_FALSE(report.Issues.empty());
 		CHECK(report.Issues.front().Message == "UI import exceeds byte limit");

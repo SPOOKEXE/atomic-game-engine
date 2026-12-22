@@ -20,8 +20,7 @@
 // **The subset is deliberately small, and each omission closes something.**
 // This is a content origin's protocol, not a web framework:
 //
-// - **`GET` and `HEAD` only.** An origin serves. Upload is `control/`'s, in
-//   TypeScript, over its own API.
+// - **`GET`, `HEAD` and `PUT` only**, and only `PUT` carries a body.
 // - **`Content-Length` framing only. No `Transfer-Encoding`.** A body that can
 //   be framed two ways is request smuggling: two parsers in a chain disagree
 //   about where one message ends and the next begins, and the disagreement is

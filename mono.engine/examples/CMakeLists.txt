@@ -264,6 +264,24 @@ foreach(audio IN LISTS example_audio)
 	list(APPEND staged_scenes "${audio_staged}")
 endforeach()
 
+# Example videos, staged where a client indexes packaged ones, so a scene names
+# one as `video/<file>`.
+file(GLOB example_videos CONFIGURE_DEPENDS
+	"${CMAKE_CURRENT_SOURCE_DIR}/assets/video/*.mpg")
+
+foreach(video IN LISTS example_videos)
+	get_filename_component(video_name "${video}" NAME)
+	set(video_staged "${MONO_STAGE_ROOT}/assets/video/${video_name}")
+	add_custom_command(
+		OUTPUT "${video_staged}"
+		COMMAND ${CMAKE_COMMAND} -E make_directory "${MONO_STAGE_ROOT}/assets/video"
+		COMMAND ${CMAKE_COMMAND} -E copy_if_different "${video}" "${video_staged}"
+		DEPENDS "${video}"
+		COMMENT "Staging example video ${video_name}"
+		VERBATIM)
+	list(APPEND staged_scenes "${video_staged}")
+endforeach()
+
 # A packaged example texture is an ordinary baked asset, not a developer-local
 # CDN import. The authored RGBA8 atlas keeps soft alpha edges; the explicit
 # layout records animation metadata that a still PNG cannot carry itself.

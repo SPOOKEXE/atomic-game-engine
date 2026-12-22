@@ -1,3 +1,4 @@
+#include "Noise.hpp"
 #include "Wire.hpp"
 
 #include <engine/ecs/Store.hpp>
@@ -25,6 +26,10 @@ using engine::net::MakeLoopbackTransport;
 using engine::net::Transport;
 
 using namespace replication_wire;
+
+namespace {
+	struct Mark {};
+}
 
 TEST_CASE(
 	"editable image space and pixels survive encrypted snapshot and observed delta",
@@ -144,15 +149,17 @@ TEST_CASE("a snapshot chunk the link refuses is sent again", "[replication]") {
 	authority.ChunksPerTick = 8;
 
 	Wire wire(session, authority);
-	for (int index = 0; index < 200; index++) {
-		wire.Server.Set<Spot>(wire.Server.Create(), Spot{static_cast<float>(index), 0.0f});
+	for (int index = 0; index < 1200; index++) {
+		wire.Server.Set<Spot>(
+			wire.Server.Create(), Spot{replication_test::Noise(index), replication_test::Noise(~index)}
+		);
 	}
 
 	REQUIRE(wire.Join(512));
 
 	REQUIRE(wire.ServerSide->Link().Stats().SendsOverBudget > 0);
 
-	REQUIRE(wire.Client.CountMatching<Spot>() == 200);
+	REQUIRE(wire.Client.CountMatching<Spot>() == 1200);
 }
 
 TEST_CASE("a refused chunk rewinds its own cursor and not the other one", "[replication]") {
@@ -440,6 +447,26 @@ TEST_CASE("movement streams as deltas after the join", "[replication]") {
 		REQUIRE(wire.Client.Get<Spot>(entity)->X == 20.0f);
 	}
 	REQUIRE(wire.Replica_.Stats().Deltas > 0);
+}
+
+TEST_CASE("a tag put on and taken off after the join crosses both ways", "[replication]") {
+	engine::ecs::Components::Register<Mark>("replication.test.Mark");
+	Wire wire;
+	wire.Authority_.Replicate(Name("replication.test.Mark"), engine::replication::ChangeDetection::Signature);
+	const Entity entity = wire.Server.Create();
+	wire.Server.Set<Spot>(entity, Spot{});
+	REQUIRE(wire.Join());
+
+	wire.Server.Set(entity, Mark{});
+	for (int tick = 0; tick < 8; tick++)
+		wire.Tick();
+	REQUIRE(wire.Client.Has<Mark>(entity));
+
+	wire.Server.Remove<Mark>(entity);
+	for (int tick = 0; tick < 8; tick++)
+		wire.Tick();
+	CHECK_FALSE(wire.Client.Has<Mark>(entity));
+	CHECK(wire.Client.Alive(entity));
 }
 
 TEST_CASE("a value no delta message can hold crosses as a staged overlay", "[replication]") {

@@ -1,10 +1,12 @@
 #include "DisplayedSceneView.hpp"
 
 #include <engine/ecs/Store.hpp>
+#include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 
 #include <algorithm>
 #include <client/ActiveScenes.hpp>
+#include <client/Compositor.hpp>
 #include <string>
 
 namespace client {
@@ -19,6 +21,49 @@ namespace client {
 			return left.Request.World.Index < right.Request.World.Index;
 		}
 
+		// Copies the world's rows and its active camera's layers into `scene`,
+		// whose handle, name, pipeline and two packets the caller has filled in.
+		// False, leaving `scene.Camera` as it was, when no camera can be drawn.
+		// With a `sink`, the rows go into its storage rather than the packet's.
+		bool CopyActiveCamera(
+			engine::ecs::Store &store,
+			const engine::core::Vector2 &extent,
+			bool frozen,
+			ActiveScene &scene,
+			const engine::render::DrawRowSink *sink = nullptr
+		) {
+			const auto *active = store.Resource<engine::scene::ActiveCamera>();
+			if (active == nullptr || !store.Alive(active->Entity)) return false;
+			const auto *placement = store.Get<engine::scene::Transform>(active->Entity);
+			const auto *lens = store.Get<engine::scene::Camera>(active->Entity);
+			if (placement == nullptr || lens == nullptr) return false;
+
+			if (sink != nullptr)
+				engine::render::CollectWorldView(store, scene.Name, *scene.Frame, *sink);
+			else
+				engine::render::CollectWorldView(store, scene.Name, *scene.Frame);
+			scene.View.CameraFrame = placement->Frame;
+			scene.View.Camera = *lens;
+			// The camera layers read the world's lighting for its weather; the
+			// view is fresh each collect, so it takes the packet's before binding.
+			scene.View.Lighting = scene.Frame->Lighting;
+			engine::render::CollectWorldCamera(store, scene.View, extent, *scene.CameraLayers, frozen);
+			if (!engine::render::BindWorldView(
+					*scene.Frame,
+					*scene.CameraLayers,
+					{.World = scene.World.Index,
+					 .Name = scene.Name,
+					 .Identity = store.Identity(),
+					 .ContentOwner = scene.Name,
+					 .ForeignContentOwners = {},
+					 .Pipeline = scene.Pipeline},
+					scene.View
+				))
+				return false;
+			scene.View.CameraTemporalId = CameraTemporalId(scene.Name, store, active->Entity);
+			scene.Camera = active->Entity;
+			return true;
+		}
 	}
 
 	std::string CameraTemporalId(
@@ -37,6 +82,11 @@ namespace client {
 	void BindDisplayedSceneFields(const ActiveScene *scene, engine::render::View &view) {
 		view.GpuParticles =
 			scene == nullptr || scene->Frame == nullptr ? std::nullopt : scene->Frame->GpuParticles;
+		view.Bodies = scene == nullptr || scene->Frame == nullptr
+						  ? std::span<const engine::render::GpuBodyFieldView>{}
+						  : scene->Frame->Bodies;
+		view.BodyObstacles =
+			scene == nullptr || scene->Frame == nullptr ? nullptr : &scene->Frame->BodyObstacles;
 		if (scene == nullptr) return;
 		// The weather's falling rain and what it wets, as the scene's camera
 		// layers bound them; the particles are borrowed from those layers,
@@ -52,7 +102,8 @@ namespace client {
 		engine::world::Universe &universe,
 		std::span<const ActiveSceneDemand> requests,
 		const engine::core::Vector2 &extent,
-		bool frozen
+		bool frozen,
+		Compositor *views
 	) {
 		Demands.assign(requests.begin(), requests.end());
 		Submitted.clear();
@@ -99,37 +150,44 @@ namespace client {
 			});
 			if (found == Collected.end() || !found->Name.IsValid()) return;
 			ActiveScene &scene = *found;
-			const auto *active = store.Resource<engine::scene::ActiveCamera>();
-			if (active == nullptr || !store.Alive(active->Entity)) return;
-			const auto *placement = store.Get<engine::scene::Transform>(active->Entity);
-			const auto *lens = store.Get<engine::scene::Camera>(active->Entity);
-			if (placement == nullptr || lens == nullptr) return;
-
-			engine::render::CollectWorldView(store, scene.Name, *scene.Frame);
-			scene.View.CameraFrame = placement->Frame;
-			scene.View.Camera = *lens;
-			// The camera layers read the world's lighting for its weather; the
-			// view is fresh each collect, so it takes the packet's before binding.
-			scene.View.Lighting = scene.Frame->Lighting;
-			engine::render::CollectWorldCamera(store, scene.View, extent, *scene.CameraLayers, frozen);
-			if (!engine::render::BindWorldView(
-					*scene.Frame,
-					*scene.CameraLayers,
-					{.World = world.Index,
-					 .Name = scene.Name,
-					 .Identity = store.Identity(),
-					 .ContentOwner = scene.Name,
-					 .ForeignContentOwners = {},
-					 .Pipeline = scene.Pipeline},
-					scene.View
-				))
+			if (views == nullptr || views->WorldOf(world) != scene.Name) {
+				(void)CopyActiveCamera(store, extent, frozen, scene);
 				return;
-			scene.View.CameraTemporalId = CameraTemporalId(scene.Name, store, active->Entity);
-			scene.Camera = active->Entity;
+			}
+			// One copy of the rows, into the channel slot, instead of one into
+			// the packet and a second when the caller publishes the packet. At
+			// 100,000 rows each copy cost about 3.3 ms.
+			bool opened = false;
+			const engine::render::DrawRowSink sink{
+				.Open =
+					[&](size_t rows, size_t joints) {
+						const auto slot = views->OpenRows(world, rows, joints);
+						opened = !slot.empty();
+						return slot;
+					},
+				.SourceWorld = scene.Name,
+			};
+			const bool copied = CopyActiveCamera(store, extent, frozen, scene, &sink);
+			if (!copied || !opened || scene.Frame->Rows.data() == scene.Frame->Instances.data()) return;
+			const auto alpha = std::find_if(Demands.begin(), Demands.end(), [world](const auto &demand) {
+				return demand.Request.World == world;
+			});
+			scene.Published = views->CloseRows(
+				world,
+				scene.View.CameraFrame,
+				scene.View.Camera,
+				scene.Frame->Tick,
+				alpha != Demands.end() ? alpha->Request.Alpha : 0.0f,
+				scene.Frame->Joints,
+				scene.Frame->InstanceRevision
+			);
 		};
 		if (frozen) {
 			for (const ActiveScene &scene : Collected)
 				(void)universe.Enter(scene.World, [&](engine::ecs::Store &store) {
+					// No PreRender has run since the last step, so the retained
+					// draw list may still hold an earlier tick.
+					engine::render::CollectInstances(store, engine::render::DrawCollectionTime::CurrentTick);
 					collect(scene.World, store);
 				});
 		} else {
@@ -141,6 +199,24 @@ namespace client {
 		for (const auto &scene : Collected)
 			Submitted.push_back(scene.View);
 		return Submitted.size();
+	}
+
+	const ActiveScene *ActiveSceneCollector::CollectSeparate(
+		engine::ecs::Store &store,
+		engine::world::WorldId world,
+		const engine::core::Name &name,
+		const engine::core::Name &pipeline,
+		const engine::core::Vector2 &extent
+	) {
+		if (!name.IsValid()) return nullptr;
+		Separate.World = world;
+		Separate.Name = name;
+		Separate.Pipeline = pipeline;
+		Separate.View = {};
+		if (!Separate.Frame) Separate.Frame = std::make_unique<engine::render::WorldViewFrame>();
+		if (!Separate.CameraLayers)
+			Separate.CameraLayers = std::make_unique<engine::render::WorldCameraFrame>();
+		return CopyActiveCamera(store, extent, false, Separate) ? &Separate : nullptr;
 	}
 
 	engine::render::FrameResult ActiveSceneCollector::SubmitBatch(
@@ -187,6 +263,7 @@ namespace client {
 			view.Target = &BatchTargets.back();
 			view.Slot = BatchViews.size() + 1;
 			view.ForeignContentOwners = foreignContentOwners;
+			view.ScreenInterface = true;
 			// A fresh slot has nothing retained to reuse.
 			view.Damage = engine::render::PresentationDamage{
 				.Scene = true,

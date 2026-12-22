@@ -26,6 +26,7 @@ namespace server {
 		// The replication reader borrows only these server-owned services for one hook lease.
 		struct ReplicationObservationControlHookContext {
 			engine::control::Surface &Surface;
+			engine::world::Universe &Universe;
 			engine::world::DataFactorySession *Session = nullptr;
 			engine::replication::ReplicationObservations &Records;
 			std::string PrimaryWorld;
@@ -58,6 +59,19 @@ namespace server {
 				.Limits = {}
 			};
 		}
+	}
+
+	void Server::FollowHookConsumers() {
+		(void)ControlHookClient.Follow(ControlServer.IsConnected(), Worlds());
+		if (Replication == nullptr || ReplicationObservationRecords == nullptr) return;
+		bool recording = false;
+		Worlds().Enter(PrimaryWorld, [&recording](engine::ecs::Store &store) {
+			recording = store.Hooks().Has(engine::core::HookFamily::Replication);
+		});
+		const engine::core::Name world = Worlds().NameOf(PrimaryWorld);
+		Replication->Authority().SetObservations(
+			world, world, recording ? ReplicationObservationRecords.get() : nullptr
+		);
 	}
 
 	void Server::ConfigureControlHooks() {
@@ -110,6 +124,7 @@ namespace server {
 		if (ReplicationObservationRecords != nullptr) {
 			const ReplicationObservationControlHookContext context{
 				.Surface = ControlSurface,
+				.Universe = Worlds(),
 				.Session = DataFactory.get(),
 				.Records = *ReplicationObservationRecords,
 				.PrimaryWorld = std::string(Worlds().NameOf(PrimaryWorld).Text()),
@@ -122,7 +137,11 @@ namespace server {
 				  .Limits = {{"records", engine::replication::ReplicationObservations::MAXIMUM_RECORDS}}},
 				 [context](engine::control::HookRegistration &) {
 					 engine::control::AddReplicationObservationTools(
-						 context.Surface, context.Session, context.Records, context.PrimaryWorld
+						 context.Surface,
+						 context.Universe,
+						 context.Session,
+						 context.Records,
+						 context.PrimaryWorld
 					 );
 				 },
 				 &ReplicationObservationControlHook}

@@ -38,14 +38,11 @@ namespace engine::weather {
 			uint32_t Mask = 0;
 		};
 
-		NoiseAxis Axis(uint32_t coordinate, uint32_t displacement, uint32_t shift) {
-			const uint32_t fraction = displacement & 255u;
-			// A 24-bit cell torus matches the Q8 displacement period, including negative wind.
-			const uint32_t shifted =
-				(coordinate - (displacement >> 8u) - (fraction != 0 ? 1u : 0u)) & 0x00ffffffu;
-			const uint32_t remainder = fraction != 0 ? 256u - fraction : 0u;
-			const uint32_t cellFraction = ((shifted & ((1u << shift) - 1u)) * 256u + remainder) >> shift;
-			return {shifted >> shift, Smooth(cellFraction), 0x00ffffffu >> shift};
+		// `positionQ8` is the material position in Q8 cells. Its uint32 wrap is the 24-bit cell
+		// torus, so it stays continuous across the displacement period and under negative wind.
+		NoiseAxis Axis(uint32_t positionQ8, uint32_t shift) {
+			const uint32_t local = positionQ8 & ((256u << shift) - 1u);
+			return {positionQ8 >> (shift + 8u), Smooth(local >> shift), 0x00ffffffu >> shift};
 		}
 
 		uint32_t Corner(uint32_t seed, uint32_t purpose, uint32_t epoch, uint32_t x, uint32_t y, uint32_t z) {
@@ -79,28 +76,135 @@ namespace engine::weather {
 			const WeatherDefinition &definition,
 			const WeatherTime &time,
 			CellCoordinate coordinate,
+			const detail::MaterialShift &material,
 			uint32_t purpose,
 			uint32_t shift
 		) {
 			const detail::LatticeRotation rotation = detail::PurposeRotation(purpose);
-			const uint32_t cx = static_cast<uint32_t>(coordinate.X);
-			const uint32_t cz = static_cast<uint32_t>(coordinate.Z);
-			const uint32_t dx = time.DisplacementQ8[0];
-			const uint32_t dz = time.DisplacementQ8[2];
+			const uint32_t px = static_cast<uint32_t>(coordinate.X) * 256u - time.DisplacementQ8[0];
+			const uint32_t pz = static_cast<uint32_t>(coordinate.Z) * 256u - time.DisplacementQ8[2];
 			const uint32_t horizontalShift = shift + rotation.ExtraShift;
-			const NoiseAxis x = Axis(
-				cx * rotation.Cos + cz * rotation.Sin, dx * rotation.Cos + dz * rotation.Sin, horizontalShift
-			);
-			const NoiseAxis y = Axis(static_cast<uint32_t>(coordinate.Y), time.DisplacementQ8[1], shift);
-			const NoiseAxis z = Axis(
-				cz * rotation.Cos - cx * rotation.Sin, dz * rotation.Cos - dx * rotation.Sin, horizontalShift
+			const NoiseAxis y = Axis(
+				static_cast<uint32_t>(coordinate.Y) * 256u - time.DisplacementQ8[1] - material.RiseQ8, shift
 			);
 			const uint32_t seed = definition.Seed ^ Hash(definition.LayerKey);
+			const auto epochs = detail::NoiseEpochs(time.PhaseTick, purpose);
+			std::array<uint32_t, 2> values{};
+			for (uint32_t index = 0; index < 2; ++index) {
+				const uint32_t x = px - detail::DriftQ8(material.DriftQ16[0], epochs[index].Age);
+				const uint32_t z = pz - detail::DriftQ8(material.DriftQ16[1], epochs[index].Age);
+				values[index] = NoiseAt(
+					seed,
+					purpose,
+					epochs[index].Epoch,
+					Axis(x * rotation.Cos + z * rotation.Sin, horizontalShift),
+					y,
+					Axis(z * rotation.Cos - x * rotation.Sin, horizontalShift)
+				);
+			}
 			const uint64_t tick = detail::EvolutionTick(time.PhaseTick, purpose);
-			const uint32_t epoch = static_cast<uint32_t>(tick >> 8u);
-			const uint32_t phase = Smooth(static_cast<uint32_t>(tick & 255u));
-			return Interpolate(
-				NoiseAt(seed, purpose, epoch, x, y, z), NoiseAt(seed, purpose, epoch + 1u, x, y, z), phase
+			return Interpolate(values[0], values[1], Smooth(static_cast<uint32_t>(tick & 255u)));
+		}
+
+		// Quantizes the sounding, storm cells, cold pool and front after the base controls.
+		void CompileStorm(const scene::WeatherCompute &controls, CompiledWeather &compiled) {
+			WeatherDefinition &definition = compiled.Definition;
+			const float cell = controls.CellSizeMetres;
+			const float cellsPerTick = 1.0f / (cell * static_cast<float>(controls.TickRate));
+			compiled.Profile.Sounding = scene::SoundingOf(controls);
+			const scene::WeatherSounding &sounding = compiled.Profile.Sounding;
+			definition.LevelCount = sounding.Count;
+			for (uint32_t index = 0; index < sounding.Count; ++index) {
+				const scene::WeatherLevel &authored = sounding.Levels[index];
+				WeatherDefinitionLevel &level = definition.Levels[index];
+				level.Cell = static_cast<int32_t>(std::floor(authored.AltitudeMetres / cell));
+				const std::array relative{
+					authored.WindMetresPerSecond.X - controls.WindMetresPerSecond.X,
+					authored.WindMetresPerSecond.Z - controls.WindMetresPerSecond.Z
+				};
+				// One cell per tick keeps the lean's product with a lattice age inside int32.
+				for (size_t axis = 0; axis < relative.size(); ++axis)
+					level.DriftQ16[axis] = static_cast<int32_t>(
+						std::lround(std::clamp(relative[axis] * cellsPerTick, -1.0f, 1.0f) * 65535.0f)
+					);
+				level.Wind = {
+					SignedCode(authored.WindMetresPerSecond.X, 64.0f),
+					SignedCode(authored.WindMetresPerSecond.Y, 16.0f),
+					SignedCode(authored.WindMetresPerSecond.Z, 64.0f)
+				};
+				level.Vapour = UnsignedCode(authored.VapourMixingRatio, controls.VapourScale);
+				level.Saturation = static_cast<uint32_t>(std::lround(
+					std::clamp(
+						(0.008f + authored.TemperatureCelsius * 0.0004f) * 255.0f / controls.VapourScale,
+						0.0f,
+						255.0f
+					)
+				));
+			}
+			if (sounding.Count != 0) {
+				// Storms and fronts lift the moistest air the sounding holds.
+				definition.Vapour = 0;
+				for (uint32_t index = 0; index < sounding.Count; ++index)
+					definition.Vapour = std::max(definition.Vapour, definition.Levels[index].Vapour);
+				const auto altitudeOf = [&](float temperature) {
+					for (uint32_t index = 0; index < sounding.Count; ++index) {
+						const auto &level = sounding.Levels[index];
+						if (level.TemperatureCelsius > temperature) continue;
+						if (index == 0) return level.AltitudeMetres;
+						const auto &below = sounding.Levels[index - 1];
+						return std::lerp(
+							below.AltitudeMetres,
+							level.AltitudeMetres,
+							(below.TemperatureCelsius - temperature) /
+								(below.TemperatureCelsius - level.TemperatureCelsius)
+						);
+					}
+					return 1000000.0f;
+				};
+				definition.IceCell = static_cast<int32_t>(std::floor(altitudeOf(0.0f) / cell));
+				const auto allIce = static_cast<int32_t>(std::floor(altitudeOf(-25.0f) / cell));
+				definition.IceSpanCells = static_cast<uint32_t>(std::max(allIce - definition.IceCell, 1));
+			}
+			const auto nearestPower = [](float value, uint32_t minimum, uint32_t maximum) {
+				return static_cast<uint32_t>(std::clamp(
+					std::lround(std::log2(std::max(value, 1.0f))),
+					static_cast<long>(minimum),
+					static_cast<long>(maximum)
+				));
+			};
+			definition.CellStrength = UnsignedCode(controls.CellStrength, 1.0f);
+			definition.CellShift = nearestPower(controls.CellSpacingMetres / cell, 4u, 16u);
+			definition.CellLifetimeShift =
+				nearestPower(controls.CellLifetimeSeconds * static_cast<float>(controls.TickRate), 8u, 24u);
+			definition.CellUpdraft = static_cast<uint32_t>(
+				SignedCode(std::min(controls.CellUpdraftMetresPerSecond, 16.0f), 16.0f)
+			);
+			definition.CellInflow =
+				static_cast<uint32_t>(SignedCode(controls.CellUpdraftMetresPerSecond * 0.5f, 64.0f));
+			definition.ColdPool = static_cast<uint32_t>(SignedCode(controls.ColdPoolCelsius, 32.0f));
+			definition.ColdPoolCells = static_cast<uint32_t>(
+				std::clamp(std::ceil(controls.ColdPoolDepthMetres / cell), 1.0f, 65535.0f)
+			);
+			// Density current speed, sqrt(2 g h dT / T), for a pool this deep and this much colder.
+			const auto currentSpeed = [](float deficit, float depth) {
+				return std::min(std::sqrt(2.0f * 9.81f * depth * std::abs(deficit) / 290.0f), 64.0f);
+			};
+			definition.ColdPoolGust = static_cast<uint32_t>(
+				SignedCode(currentSpeed(controls.ColdPoolCelsius, controls.ColdPoolDepthMetres), 64.0f)
+			);
+			definition.FrontDrop = SignedCode(controls.FrontDropCelsius, 32.0f);
+			definition.FrontGust =
+				static_cast<uint32_t>(SignedCode(currentSpeed(controls.FrontDropCelsius, 500.0f), 64.0f));
+			const double heading = static_cast<double>(controls.FrontHeadingDegrees) * 0.017453292519943295;
+			definition.FrontCosQ8 = static_cast<int32_t>(std::lround(std::cos(heading) * 256.0));
+			definition.FrontSinQ8 = static_cast<int32_t>(std::lround(std::sin(heading) * 256.0));
+			definition.FrontOffsetQ8 =
+				static_cast<int32_t>(std::lround(controls.FrontOffsetMetres / cell * 256.0f));
+			definition.FrontSpeedQ20 = static_cast<uint32_t>(std::llround(
+				static_cast<double>(controls.FrontSpeedMetresPerSecond) * cellsPerTick * 1048576.0
+			));
+			definition.FrontStepQ8 = static_cast<uint32_t>(
+				std::clamp(std::lround(controls.FrontWidthMetres * 0.5f / cell), 1L, 1048576L)
 			);
 		}
 
@@ -190,6 +294,7 @@ namespace engine::weather {
 		profile.BaseTemperatureCelsius = controls.BaseTemperatureCelsius;
 		profile.BasePressureHectopascals = controls.BasePressureHectopascals;
 		profile.TemperatureLapseCelsiusPerKilometre = controls.TemperatureLapseCelsiusPerKilometre;
+		CompileStorm(controls, compiled);
 		return compiled;
 	}
 
@@ -309,17 +414,32 @@ namespace engine::weather {
 	EncodedCell
 	Evaluate(const WeatherDefinition &definition, const WeatherTime &time, CellCoordinate coordinate) {
 		const uint32_t shift = std::min(definition.FeatureShift, 10u);
-		const std::array<uint32_t, 8> noise{
-			Noise(definition, time, coordinate, 0x46524f4eu, std::min(shift + 2u, 12u)),
-			Noise(definition, time, coordinate, 0x4d4f4953u, shift),
-			Noise(definition, time, coordinate, 0x424f4459u, shift),
-			Noise(definition, time, coordinate, 0x45524f53u, shift > 2u ? shift - 2u : 0u),
-			Noise(definition, time, coordinate, 0x54454d50u, shift),
-			Noise(definition, time, coordinate, 0x57494e44u, shift),
-			Noise(definition, time, coordinate, 0x57494e45u, shift),
-			Noise(definition, time, coordinate, 0x57494e46u, shift)
+		const detail::CellBackground background = detail::SampleBackground(definition, time, coordinate);
+		const auto noiseOf = [&](uint32_t purpose, uint32_t width) {
+			return Noise(definition, time, coordinate, background.Material, purpose, width);
 		};
-		return detail::FinishWeatherSample(definition, coordinate, noise);
+		const std::array<uint32_t, 8> noise{
+			noiseOf(0x46524f4eu, std::min(shift + 2u, 12u)),
+			noiseOf(0x4d4f4953u, shift),
+			noiseOf(0x424f4459u, shift),
+			noiseOf(0x45524f53u, shift > 2u ? shift - 2u : 0u),
+			noiseOf(0x54454d50u, shift),
+			noiseOf(0x57494e44u, shift),
+			noiseOf(0x57494e45u, shift),
+			noiseOf(0x57494e46u, shift)
+		};
+		return detail::FinishWeatherSample(definition, time, coordinate, noise, background);
+	}
+
+	uint32_t PrecipitationCode(
+		const WeatherDefinition &definition, const WeatherTime &time, int32_t cellX, int32_t cellZ
+	) {
+		if (definition.CellStrength == 0) return 255;
+		const CellCoordinate coordinate{cellX, definition.BaseCell, cellZ};
+		const detail::CellBackground background = detail::SampleBackground(definition, time, coordinate);
+		const uint32_t front = detail::SampleFront(definition, time, {cellX, 0, cellZ}, 0).Band;
+		const uint32_t storm = background.Storm.Rain + front * definition.CellStrength / 255u;
+		return std::min(255u - definition.CellStrength + storm, 255u);
 	}
 
 	std::optional<uint8_t>
@@ -333,7 +453,8 @@ namespace engine::weather {
 			definition.PressureVariation > 127 || definition.Turbulence > 127 || definition.Shear < -127 ||
 			definition.Shear > 127 || definition.Lift < -127 || definition.Lift > 127 ||
 			definition.FrontContrast > 255 || definition.Growth > 255 || definition.Ice > 255 ||
-			definition.TimeScaleQ16 > 16u * 65536u || definition.TickRate == 0 || definition.TickRate > 120) {
+			definition.TimeScaleQ16 > 16u * 65536u || definition.TickRate == 0 || definition.TickRate > 120 ||
+			definition.LevelCount > scene::MAX_WEATHER_LEVELS || definition.CellStrength > 255) {
 			return std::nullopt;
 		}
 		for (size_t axis = 0; axis < 3; axis++) {
@@ -348,7 +469,9 @@ namespace engine::weather {
 			static_cast<int64_t>(maximumY),
 			static_cast<int64_t>(definition.BaseCell) + definition.ThicknessCells - 1
 		);
-		if (definition.Coverage == 0 || lower > upper) return uint8_t{0};
+		if (lower > upper) return uint8_t{0};
+		if (definition.Coverage == 0 && definition.CellStrength == 0 && definition.FrontDrop == 0)
+			return uint8_t{0};
 		const int64_t minimumOffset = lower - definition.BaseCell;
 		const int64_t maximumOffset = upper - definition.BaseCell;
 		// The integer triangle is monotone on either side of its two central cells.
@@ -361,17 +484,35 @@ namespace engine::weather {
 			),
 			std::clamp(static_cast<int64_t>(definition.ThicknessCells / 2), minimumOffset, maximumOffset)
 		};
+		const bool storms = definition.CellStrength != 0 || definition.FrontDrop != 0;
 		uint32_t maximumEnvelope = 0;
 		for (int64_t offset : offsets) {
 			const uint32_t fraction = static_cast<uint32_t>(
 				(offset * 2 + 1) * 255 / (static_cast<int64_t>(definition.ThicknessCells) * 2)
 			);
 			maximumEnvelope = std::max(maximumEnvelope, std::min(fraction * 2u, (255u - fraction) * 2u));
+			if (storms) maximumEnvelope = std::max(maximumEnvelope, detail::StormEnvelope(fraction));
 		}
 		// Noise codes include 255, so their signed positive extreme is 128 rather than 127.
 		const int32_t maximumFront = 128 * static_cast<int32_t>(definition.FrontContrast) / 255;
-		const int32_t maximumVapour =
-			std::min(255, static_cast<int32_t>(definition.Vapour) + 32 + maximumFront / 4);
+		int32_t meanVapour = static_cast<int32_t>(definition.Vapour);
+		// Interpolation between levels is monotone, so the interval's ends and the levels inside
+		// it hold its wettest and coldest altitudes.
+		int32_t minimumLevelSaturation = 255;
+		if (definition.LevelCount != 0) {
+			meanVapour = 0;
+			const auto consider = [&](int64_t y) {
+				const auto level = detail::SampleLevels(definition, static_cast<int32_t>(y));
+				meanVapour = std::max(meanVapour, level.Vapour);
+				minimumLevelSaturation = std::min(minimumLevelSaturation, level.Saturation);
+			};
+			consider(lower);
+			consider(upper);
+			for (uint32_t index = 0; index < definition.LevelCount; ++index)
+				if (definition.Levels[index].Cell > lower && definition.Levels[index].Cell < upper)
+					consider(definition.Levels[index].Cell);
+		}
+		const int32_t maximumVapour = std::min(255, meanVapour + 32 + maximumFront / 4);
 		const int32_t minimumTemperature = detail::ClampSigned(
 			(-127 - maximumFront / 2) * static_cast<int32_t>(definition.TemperatureVariation) / 127
 		);
@@ -380,13 +521,15 @@ namespace engine::weather {
 		const int32_t maximumAltitudeResponse =
 			static_cast<int32_t>(altitudeEndpoint * definition.SaturationLapseQ8 / 256);
 		const int32_t minimumSaturation = std::clamp(
-			definition.SaturationBase - maximumAltitudeResponse +
+			(definition.LevelCount != 0 ? minimumLevelSaturation
+										: definition.SaturationBase - maximumAltitudeResponse) +
 				minimumTemperature * static_cast<int32_t>(definition.TemperatureSaturationQ8) / 256,
 			0,
 			255
 		);
-		const uint32_t maximumExcess =
+		uint32_t maximumExcess =
 			maximumVapour > minimumSaturation ? static_cast<uint32_t>(maximumVapour - minimumSaturation) : 0u;
+		if (storms) maximumExcess = std::max(maximumExcess, definition.Vapour * 3u / 4u);
 		// Coverage and growth each multiply by at most 255 and divide by 255, so cannot increase density.
 		return static_cast<uint8_t>(maximumEnvelope * maximumExcess / 255u);
 	}
@@ -397,7 +540,7 @@ namespace engine::weather {
 		std::span<const CellCoordinate> coordinates,
 		std::span<EncodedCell> output
 	) {
-		ENGINE_PROFILE("weather.evaluate");
+		ENGINE_PROFILE_CAT("weather.evaluate", core::ProfileCategory::Weather);
 		if (coordinates.size() != output.size()) {
 			return false;
 		}
@@ -428,9 +571,13 @@ namespace engine::weather {
 		sample.CondensateKilogramsPerCubicMetre =
 			values->Condensate * profile.CondensateKilogramsPerCubicMetre / 255.0f;
 		sample.VapourKilogramsPerKilogram = values->Vapour * profile.VapourKilogramsPerKilogram / 255.0f;
-		sample.TemperatureCelsius = profile.BaseTemperatureCelsius -
-									altitudeMetres * profile.TemperatureLapseCelsiusPerKilometre / 1000.0f +
-									values->TemperatureAnomaly * profile.TemperatureAnomalyCelsius / 127.0f;
+		const float meanTemperature =
+			profile.Sounding.Count != 0
+				? scene::SampleSounding(profile.Sounding, altitudeMetres).TemperatureCelsius
+				: profile.BaseTemperatureCelsius -
+					  altitudeMetres * profile.TemperatureLapseCelsiusPerKilometre / 1000.0f;
+		sample.TemperatureCelsius =
+			meanTemperature + values->TemperatureAnomaly * profile.TemperatureAnomalyCelsius / 127.0f;
 		// The reference atmosphere is a declared linear cosmetic profile, bounded above vacuum.
 		sample.PressureHectopascals = std::max(
 			1.0f,

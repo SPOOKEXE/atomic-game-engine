@@ -7,7 +7,7 @@
 //                 gravity, wind, substep count and collision setting
 //   ClothLattice  a grid of particles laid in its CFrame's XY plane; drawn as
 //                 its own EditableMesh, two triangles a cell, with Color,
-//                 Transparency and its SurfaceAppearance's maps
+//                 Transparency and its Material's maps
 //   ClothSeam     joins an edge of one lattice to an edge of another
 //   ClothAnchor   under a lattice: holds a point, an edge, a corner or the
 //                 whole lattice to its Target (a part, attachment, bone or
@@ -93,6 +93,23 @@ namespace engine::scene {
 		Spring,
 	};
 
+	// What a lattice's cloth is made of: its own settings (Custom), or a
+	// preset whose settings are read in their place (`ClothMaterialOf`), as
+	// a part's Material is unless its PhysicsProperties are Custom.
+	enum class ClothFabric : uint8_t {
+		Custom,
+		// Spring, stretchy and bouncy, never tears; its links stiffen
+		// toward 3 x their rest.
+		RubberMat,
+		// The catch net: Fixed, a little elastic, never tears, and catches
+		// dead (Bounciness 0).
+		Net,
+		// Spring and stiff; tears at 1.75 x its rest.
+		Canvas,
+		// Fixed, barely stretches, folds freely, never tears.
+		Silk,
+	};
+
 	// How a lattice's texture coordinates are laid.
 	enum class ClothUVMode : uint8_t {
 		// Fixed per particle: the image covers the lattice once and stretches
@@ -112,9 +129,18 @@ namespace engine::scene {
 		float WindDrag = 1.0f;
 		// Velocity kept per second.
 		float Damping = 0.98f;
+		// Below 0, unset: Damping steps as typed. 0 to 1, the share of its
+		// speed a ball thrown into the cloth at 15 studs a second comes back
+		// with, by measured tables clamped to the band each reaches (deform's
+		// `Bounciness.hpp`): with a Fixed lattice it replaces Damping. Under
+		// XPBD a group of only Spring lattices gives a part it pushes back at
+		// most that share of the speed it came in at (its contact loss); under
+		// VBD it damps each Spring link's stretching, from 0.5 up.
+		float Bounciness = -1.0f;
 		// Distance kept from parts and, with SelfCollision, from itself.
 		float Thickness = 0.05f;
 		float Friction = 0.3f;
+		// Substeps each 1/60 s, 1 to 64: a 30 Hz tick takes twice as many.
 		int32_t Substeps = 4;
 		int32_t Iterations = 2;
 		bool Enabled = true;
@@ -130,7 +156,11 @@ namespace engine::scene {
 		// Push back the unanchored parts it meets, by the momentum their
 		// contacts give it: bricks heaped on a sheet rest on it and sag it.
 		bool PushParts = false;
-		uint8_t Reserved[1] = {};
+		// Paint each drawn vertex by its particle's most stretched whole link's
+		// strain past rest over the strain allowed: white at rest, red at the
+		// group's TearStretch, else the lattice's MaxStretch, else twice its
+		// rest. Off writes no colours.
+		bool ShowStress = false;
 	};
 
 	// The ClothLattice row: one grid of particles and its cloth material.
@@ -171,6 +201,10 @@ namespace engine::scene {
 		// Spring: how fast a stretching or shrinking spring loses that speed,
 		// per second; 0 leaves it to the group's Damping.
 		float SpringDamping = 4.0f;
+		// Spring: above 1, the stretch its links stiffen toward, so they
+		// store what a load puts in and give it back rather than stretching
+		// without end; 0 for none.
+		float MaxStretch = 0.0f;
 		// Studs of cloth one image repeat covers with UVMode Unrolled.
 		float TextureScale = 4.0f;
 		ClothStretchMode StretchMode = ClothStretchMode::Fixed;
@@ -178,8 +212,27 @@ namespace engine::scene {
 		// Whether parts push this lattice's particles out; off lets it pass
 		// through them. Self collision is the group's and stays on.
 		bool CollideParticles = true;
-		uint8_t Reserved = 0;
+		ClothFabric Fabric = ClothFabric::Custom;
 	};
+
+	// The settings a lattice is stepped with: its own where its Fabric is
+	// Custom, else its fabric's, which replace them without writing them.
+	struct ClothMaterial {
+		ClothStretchMode StretchMode = ClothStretchMode::Fixed;
+		float Elasticity = 0.1f;
+		float Rigidity = 0.2f;
+		float StretchStrength = 10.0f;
+		float TearStretch = 0.0f;
+		float MaxStretch = 0.0f;
+		// The fabric's Bounciness for its group, below 0 for none (Custom). A
+		// group whose own Bounciness is unset takes the lowest of its
+		// lattices' fabrics'.
+		float Bounciness = -1.0f;
+	};
+
+	// What `lattice` is stepped with. The one rule: deform reads a lattice's
+	// material only through it.
+	ClothMaterial ClothMaterialOf(const ClothLattice &lattice, const ClothLatticeTuning &tuning);
 
 	// The ClothSeam row: joins an edge of LatticeA to an edge of LatticeB.
 	struct ClothSeam {
@@ -262,6 +315,7 @@ namespace engine::scene {
 	const core::Name &ClothSolverEnum();
 	const core::Name &ClothStretchModeEnum();
 	const core::Name &ClothUVModeEnum();
+	const core::Name &ClothFabricEnum();
 
 	ecs::ClassId ClothGroupClass();
 	ecs::ClassId ClothLatticeClass();

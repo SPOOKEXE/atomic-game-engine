@@ -1,186 +1,19 @@
-#include "RayBox.hpp"
+
+#include "TreeInternals.hpp"
 
 #include <engine/core/Metrics.hpp>
 #include <engine/spatial/DynamicBvh.hpp>
-#include <engine/spatial/Query.hpp>
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstddef>
 #include <limits>
 #include <numeric>
-#include <optional>
 #include <utility>
 
 namespace engine::spatial {
-	struct DynamicBvhInternals {
-		template <bool Bounded = false, class Visit>
-		static bool ForEachCandidate(
-			const DynamicBvh &tree,
-			const core::AABB &volume,
-			LayerMask mask,
-			Visit &&visit,
-			TraversalBudget *budget = nullptr
-		) {
-			if (tree.Root == DynamicBvh::INVALID_NODE) {
-				return true;
-			}
-
-			// Parent links make this a stackless depth-first walk. A const query
-			// therefore owns no visited state and does not allocate in proportion
-			// to a malformed or deliberately skewed hierarchy.
-			uint32_t at = tree.Root;
-			uint32_t previous = DynamicBvh::INVALID_NODE;
-			while (at != DynamicBvh::INVALID_NODE) {
-				if constexpr (Bounded) {
-					if (!budget->Consume()) return false;
-				}
-				const DynamicBvh::Node &node = tree.Nodes[at];
-				uint32_t next = node.Parent;
-				if (previous == node.Parent && node.Bounds.Overlaps(volume)) {
-					if (node.ProxyIndex == DynamicBvh::INVALID_NODE) {
-						next = node.Left;
-					} else {
-						const Proxy &proxy = tree.Proxies[node.ProxyIndex];
-						if (proxy.Layers.Overlaps(mask) && proxy.Bounds.Overlaps(volume) && !visit(proxy)) {
-							return false;
-						}
-					}
-				} else if (previous == node.Left) {
-					next = node.Right;
-				}
-				previous = at;
-				at = next;
-			}
-			return true;
-		}
-
-		// Where a ray enters a node's box, or infinity when it misses within
-		// `reach`. Clamped at zero for an origin inside.
-		static float
-		NodeEntry(const core::Ray &ray, const RayReciprocal &reciprocal, const core::AABB &box, float reach) {
-			constexpr float MISS = std::numeric_limits<float>::infinity();
-			const float origin[3] = {ray.Origin.X, ray.Origin.Y, ray.Origin.Z};
-			const float minimum[3] = {box.Minimum.X, box.Minimum.Y, box.Minimum.Z};
-			const float maximum[3] = {box.Maximum.X, box.Maximum.Y, box.Maximum.Z};
-			float entry = 0.0f;
-			float exit = reach;
-			for (int axis = 0; axis < 3; axis++) {
-				if (reciprocal.Parallel[axis]) {
-					if (origin[axis] < minimum[axis] || origin[axis] > maximum[axis]) return MISS;
-					continue;
-				}
-				float near = (minimum[axis] - origin[axis]) * reciprocal.Inverse[axis];
-				float far = (maximum[axis] - origin[axis]) * reciprocal.Inverse[axis];
-				if (near > far) std::swap(near, far);
-				entry = std::max(entry, near);
-				exit = std::min(exit, far);
-			}
-			return entry <= exit ? entry : MISS;
-		}
-
-		// Nodes held by the ordered ray walk. A tree is rebuilt once its height
-		// passes `2 * ceil(log2(n)) + 1`, which is 65 for four billion leaves,
-		// and the walk holds at most one pending sibling per level.
-		static constexpr size_t RAY_STACK = 96;
-
-		// The ordered closest-hit walk behind `spatial::CastRay`.
-		//
-		// Each node is tested against the ray itself, not the segment's
-		// bounding box: a diagonal ray's box covers the whole scene, and walking
-		// by it visited every node. The nearer child is descended first and a
-		// pending node is dropped once the reach ends before it, so a hit
-		// prunes everything behind it. Equal entries descend the left child
-		// first, which keeps the visit order a function of the tree and ray.
-		static void CastRay(
-			const DynamicBvh &tree, const core::Ray &ray, float maxDistance, LayerMask mask, RayVisitor visit
-		) {
-			if (tree.Root == DynamicBvh::INVALID_NODE) {
-				return;
-			}
-			const RayReciprocal reciprocal{ray.Direction};
-			float reach = maxDistance;
-			const auto visitLeaf = [&](const Proxy &proxy) {
-				if (!proxy.Layers.Overlaps(mask)) return;
-				const BoxHit hit = IntersectRayBox(ray, reciprocal, proxy.Bounds, reach);
-				if (hit.Touched) reach = visit(proxy, hit.Distance, reach);
-			};
-			if (tree.CachedHeight + 1 >= RAY_STACK) {
-				// Unreachable while the height limit holds; answered by the
-				// unordered segment walk rather than by overrunning the stack.
-				const core::Vector3 end = ray.PointAt(maxDistance);
-				const core::AABB segment = core::AABB{ray.Origin, ray.Origin}.Union(core::AABB{end, end});
-				ForEachCandidate(tree, segment, mask, [&](const Proxy &proxy) {
-					visitLeaf(proxy);
-					return true;
-				});
-				return;
-			}
-
-			struct Pending {
-				uint32_t Node;
-				float Entry;
-			};
-			std::array<Pending, RAY_STACK> stack;
-			size_t count = 0;
-			const float rootEntry = NodeEntry(ray, reciprocal, tree.Nodes[tree.Root].Bounds, reach);
-			if (rootEntry <= reach) stack[count++] = {tree.Root, rootEntry};
-			while (count != 0) {
-				const Pending pending = stack[--count];
-				if (pending.Entry > reach) continue;
-				const DynamicBvh::Node &node = tree.Nodes[pending.Node];
-				if (node.ProxyIndex != DynamicBvh::INVALID_NODE) {
-					visitLeaf(tree.Proxies[node.ProxyIndex]);
-					continue;
-				}
-				const float left = NodeEntry(ray, reciprocal, tree.Nodes[node.Left].Bounds, reach);
-				const float right = NodeEntry(ray, reciprocal, tree.Nodes[node.Right].Bounds, reach);
-				const bool leftFirst = left <= right;
-				const Pending nearer = leftFirst ? Pending{node.Left, left} : Pending{node.Right, right};
-				const Pending further = leftFirst ? Pending{node.Right, right} : Pending{node.Left, left};
-				if (further.Entry <= reach) stack[count++] = further;
-				if (nearer.Entry <= reach) stack[count++] = nearer;
-			}
-		}
-	};
-
 	namespace {
 		struct TraversalStopped {};
-		float SurfaceArea(const core::AABB &bounds) {
-			const core::Vector3 extent = bounds.Size();
-			return 2.0f * (extent.X * extent.Y + extent.Y * extent.Z + extent.Z * extent.X);
-		}
-
-		bool Finite(const core::AABB &bounds) {
-			return std::isfinite(bounds.Minimum.X) && std::isfinite(bounds.Minimum.Y) &&
-				   std::isfinite(bounds.Minimum.Z) && std::isfinite(bounds.Maximum.X) &&
-				   std::isfinite(bounds.Maximum.Y) && std::isfinite(bounds.Maximum.Z);
-		}
-
-		bool DynamicCanTravel(const core::Ray &ray, float maxDistance) {
-			return !(ray.Direction == core::Vector3::Zero) && maxDistance > 0.0f;
-		}
-
-		bool InsertId(std::span<uint64_t> found, uint64_t id, QueryResult &result) {
-			if (result.Written == found.size()) {
-				if (found.empty() || id >= found.back()) {
-					result.Overflowed = true;
-					return true;
-				}
-				result.Overflowed = true;
-				result.Written--;
-			}
-			size_t slot = result.Written;
-			while (slot > 0 && found[slot - 1] > id) {
-				found[slot] = found[slot - 1];
-				slot--;
-			}
-			found[slot] = id;
-			result.Written++;
-			return true;
-		}
-
 	}
 
 	uint32_t DynamicBvh::AllocateNode() {
@@ -601,6 +434,13 @@ namespace engine::spatial {
 		};
 	}
 
+	void DynamicBvh::ReleaseSpare() {
+		// Freed nodes keep their places, so `Nodes` is cut to the highest in use.
+		const auto cut = [](auto &...values) { (values.shrink_to_fit(), ...); };
+		cut(Proxies, Nodes, LeafNodes, BuildOrder, BuildKeys, FreeNodes, CandidatePairs, PairScratch);
+		cut(EscapedProxyIndices, EscapedProxyFlags);
+	}
+
 	void DynamicBvh::PublishMetrics() const {
 		const DynamicBvhStats stats = Stats();
 		core::Metrics::SetGauge("spatial.bvh.proxies", static_cast<double>(stats.ProxyCount));
@@ -712,19 +552,12 @@ namespace engine::spatial {
 	void CastRay(
 		const DynamicBvh &tree, const core::Ray &ray, float maxDistance, LayerMask mask, RayVisitor visit
 	) {
-		if (!DynamicCanTravel(ray, maxDistance)) {
-			return;
-		}
-		DynamicBvhInternals::CastRay(tree, ray, maxDistance, mask, visit);
+		TreeCastRay(tree, ray, maxDistance, mask, visit);
 	}
 
 	QueryResult
 	OverlapBox(const DynamicBvh &tree, const core::AABB &box, LayerMask mask, std::span<uint64_t> found) {
-		QueryResult result;
-		DynamicBvhInternals::ForEachCandidate(tree, box, mask, [&](const Proxy &proxy) {
-			return InsertId(found, proxy.Id, result);
-		});
-		return result;
+		return TreeOverlapBox(tree, box, mask, found);
 	}
 
 	QueryResult OverlapSphere(
@@ -734,17 +567,7 @@ namespace engine::spatial {
 		LayerMask mask,
 		std::span<uint64_t> found
 	) {
-		QueryResult result;
-		if (!(radius >= 0.0f)) {
-			return result;
-		}
-		const core::AABB volume = core::AABB::FromCentre(centre, core::Vector3{radius, radius, radius});
-		const float radiusSquared = radius * radius;
-		DynamicBvhInternals::ForEachCandidate(tree, volume, mask, [&](const Proxy &proxy) {
-			const core::Vector3 offset = proxy.Bounds.ClosestPoint(centre) - centre;
-			return offset.MagnitudeSquared() > radiusSquared || InsertId(found, proxy.Id, result);
-		});
-		return result;
+		return TreeOverlapSphere(tree, centre, radius, mask, found);
 	}
 
 	QueryResult ShapeCast(
@@ -754,26 +577,9 @@ namespace engine::spatial {
 		LayerMask mask,
 		std::span<uint64_t> found
 	) {
-		if (motion == core::Vector3::Zero) {
-			return OverlapBox(tree, box, mask, found);
-		}
-		QueryResult result;
-		const float distance = motion.Magnitude();
-		if (!(distance > 0.0f)) {
-			return result;
-		}
-		const core::Vector3 halfExtent = box.Size() * 0.5f;
-		const core::Ray ray{box.Centre(), motion / distance};
-		const RayReciprocal reciprocal{ray.Direction};
-		const core::AABB swept = box.Union(core::AABB{box.Minimum + motion, box.Maximum + motion});
-		DynamicBvhInternals::ForEachCandidate(tree, swept, mask, [&](const Proxy &proxy) {
-			const core::AABB expanded =
-				core::AABB::FromCentre(proxy.Bounds.Centre(), proxy.Bounds.Size() * 0.5f + halfExtent);
-			return !IntersectRayBox(ray, reciprocal, expanded, distance).Touched ||
-				   InsertId(found, proxy.Id, result);
-		});
-		return result;
+		return TreeShapeCast(tree, box, motion, mask, found);
 	}
+
 	QueryResult OverlapBox(
 		const DynamicBvh &tree,
 		const core::AABB &box,
@@ -781,18 +587,7 @@ namespace engine::spatial {
 		std::span<uint64_t> found,
 		TraversalBudget &budget
 	) {
-		QueryResult result;
-		DynamicBvhInternals::ForEachCandidate<true>(
-			tree,
-			box,
-			mask,
-			[&](const Proxy &proxy) {
-				return budget.Consume(result.Written + 1) && InsertId(found, proxy.Id, result);
-			},
-			&budget
-		);
-		result.BudgetExhausted = budget.Exhausted;
-		return result;
+		return TreeOverlapBox(tree, box, mask, found, budget);
 	}
 
 	QueryResult ShapeCast(
@@ -803,28 +598,6 @@ namespace engine::spatial {
 		std::span<uint64_t> found,
 		TraversalBudget &budget
 	) {
-		if (motion == core::Vector3::Zero) return OverlapBox(tree, box, mask, found, budget);
-		QueryResult result;
-		const float distance = motion.Magnitude();
-		if (!(distance > 0.0f)) return result;
-		const core::Vector3 halfExtent = box.Size() * 0.5f;
-		const core::Ray ray{box.Centre(), motion / distance};
-		const RayReciprocal reciprocal{ray.Direction};
-		const core::AABB swept = box.Union(core::AABB{box.Minimum + motion, box.Maximum + motion});
-		DynamicBvhInternals::ForEachCandidate<true>(
-			tree,
-			swept,
-			mask,
-			[&](const Proxy &proxy) {
-				const core::AABB expanded =
-					core::AABB::FromCentre(proxy.Bounds.Centre(), proxy.Bounds.Size() * 0.5f + halfExtent);
-				return !IntersectRayBox(ray, reciprocal, expanded, distance).Touched ||
-					   (budget.Consume(result.Written + 1) && InsertId(found, proxy.Id, result));
-			},
-			&budget
-		);
-		result.BudgetExhausted = budget.Exhausted;
-		return result;
+		return TreeShapeCast(tree, box, motion, mask, found, budget);
 	}
-
 }

@@ -28,8 +28,8 @@
 //
 // 1. a `ShaderScript` in this world with that instance name, whose GLSL is
 //    compiled while the engine runs, and
-// 2. failing that, a shader this engine ships, which was compiled by `glslc`
-//    during the build.
+// 2. failing that, a shader this engine ships: the source of a surface
+//    (`content/StockShaders.hpp`), or one `glslc` compiled during the build.
 //
 // **That order is what makes an author's shader an override rather than a
 // separate mechanism.** A world that names `toon` and holds no `ShaderScript`
@@ -93,6 +93,10 @@ namespace engine::scene {
 		// the same as no script: the first says "compile nothing and say why",
 		// the second says "look for a built-in of that name".
 		bool Found = false;
+
+		// Whether the text is the engine's own (`StockSurfaceShader`), which a
+		// shader installed for the world under the same name comes before.
+		bool Stock = false;
 	};
 
 	// The `ShaderScript` class id, registering the tree if nobody has yet.

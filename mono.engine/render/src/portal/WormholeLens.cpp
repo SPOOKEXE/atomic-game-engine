@@ -199,11 +199,13 @@ namespace engine::render {
 				extent = std::max(extent, mouth.EyeInside ? 2 * MAX_WORMHOLE_FACE : mouth.Extent);
 			}
 			const uint32_t held = index < request.Held.size() ? request.Held[index] : 0;
-			plan.Face = std::clamp(
-				MirrorCaptureExtent(MAX_WORMHOLE_FACE, std::min(sharp, extent), held),
-				MIN_WORMHOLE_FACE,
-				MAX_WORMHOLE_FACE
-			);
+			plan.Face = IsFlatOpening(pair)
+							? MIN_WORMHOLE_FACE
+							: std::clamp(
+								  MirrorCaptureExtent(MAX_WORMHOLE_FACE, std::min(sharp, extent), held),
+								  MIN_WORMHOLE_FACE,
+								  MAX_WORMHOLE_FACE
+							  );
 			plan.RefreshInterval = RefreshIntervalFor(nearest[count]);
 			candidates[count++] = plan;
 		}
@@ -336,6 +338,9 @@ namespace engine::render {
 		for (const scene::WormholeRiderState &rider : riders) {
 			if (rider.Entity == 0 || rider.Pair >= pairs.size() || placed == placements.size()) continue;
 			const scene::WormholeState &pair = pairs[rider.Pair];
+			// A flat opening bends nothing, and past one to another world the rows
+			// can stand on either side of it (the host's `DrawDoorways`).
+			if (pair.RemoteSide != scene::WORMHOLE_LOCAL_PAIR && IsFlatOpening(pair)) continue;
 			const wormhole::Double4 point{
 				rider.Position[0], rider.Position[1], rider.Position[2], rider.Position[3]
 			};
@@ -377,6 +382,153 @@ namespace engine::render {
 		const core::CFrame &near = from == 0 ? pair.FrameA : pair.FrameB;
 		const core::CFrame &far = from == 0 ? pair.FrameB : pair.FrameA;
 		return (far * near.Inverse()).ToMatrix();
+	}
+
+	bool IsFlatDoorway(const scene::WormholeState &pair) {
+		return pair.RemoteSide == scene::WORMHOLE_LOCAL_PAIR && IsFlatOpening(pair);
+	}
+
+	bool IsFlatOpening(const scene::WormholeState &pair) {
+		const wormhole::WormholeShape shape = LibraryShape(pair);
+		if (!wormhole::IsThinShape(shape) || std::abs(wormhole::EffectiveSquash(shape) - 1.0) > 1e-3)
+			return false;
+		const double opening = -wormhole::OpeningDistance(shape, 0.0, 0.0);
+		const double bend =
+			shape.Size.Z + wormhole::EffectiveDepth(shape) + wormhole::EffectiveSoftness(shape);
+		return bend <= 0.05 * opening;
+	}
+
+	bool StandsPast(const glm::vec4 &plane, const core::Vector3 &centre) {
+		return plane == glm::vec4(0.0f) ||
+			   glm::dot(plane, glm::vec4(centre.X, centre.Y, centre.Z, 1.0f)) > 0.05f;
+	}
+
+	glm::mat4 NarrowTo(const PixelRect &rect, uint32_t width, uint32_t height) {
+		const glm::vec2 scale{float(width) / float(rect.Width), float(height) / float(rect.Height)};
+		const glm::vec2 middle{
+			(float(rect.X) + 0.5f * float(rect.Width)) / float(width) * 2.0f - 1.0f,
+			1.0f - (float(rect.Y) + 0.5f * float(rect.Height)) / float(height) * 2.0f
+		};
+		glm::mat4 narrow(1.0f);
+		narrow[0][0] = scale.x;
+		narrow[1][1] = scale.y;
+		narrow[3][0] = -middle.x * scale.x;
+		narrow[3][1] = -middle.y * scale.y;
+		return narrow;
+	}
+
+	DoorwayView ViewThroughDoorway(
+		const scene::WormholeState &pair,
+		size_t mouth,
+		const core::CFrame &camera,
+		const glm::mat4 &projection,
+		uint32_t width,
+		uint32_t height
+	) {
+		DoorwayView view;
+		const core::CFrame &near = mouth == 0 ? pair.FrameA : pair.FrameB;
+		const core::CFrame &far = mouth == 0 ? pair.FrameB : pair.FrameA;
+		const glm::mat4 seen = scene::ResolveSurfaceCamera(camera, projection).ViewProjection;
+		const MouthFootprint footprint = FootprintOf(
+			near, float(wormhole::BoundingRadius(LibraryShape(pair))), seen, camera.Position, width, height
+		);
+		if (!footprint.Visible) return view;
+		view.Rect = footprint.Rect;
+
+		const core::CFrame carried = far * (near.Inverse() * camera);
+		view.Eye = {carried.Position.X, carried.Position.Y, carried.Position.Z};
+		const core::Vector3 forward = carried.LookVector();
+		view.Forward = {forward.X, forward.Y, forward.Z};
+		const glm::vec3 centre{far.Position.X, far.Position.Y, far.Position.Z};
+		glm::vec3 normal = glm::mat3_cast(far.Rotation()) * glm::vec3(0.0f, 0.0f, 1.0f);
+		float separation = glm::dot(centre - view.Eye, normal);
+		if (separation < 0.0f) {
+			normal = -normal;
+			separation = -separation;
+		}
+		const float offset = glm::dot(normal, centre);
+		view.Plane = glm::vec4(normal, -offset);
+
+		view.ViewProjection = scene::ResolveSurfaceCamera(carried, projection).ViewProjection;
+		view.Clipped = view.ViewProjection;
+		view.Camera = carried;
+		view.Projection = projection;
+		// The skew is derived for a perspective projection, the one kind whose
+		// last row reads the view depth.
+		if (separation > DOORWAY_CLIP_SEPARATION && projection[2][3] != 0.0f) {
+			view.Projection = scene::ObliqueProjection(
+				projection, carried, core::Vector3{normal.x, normal.y, normal.z}, offset
+			);
+			view.Clipped = scene::ResolveSurfaceCamera(carried, view.Projection).ViewProjection;
+		}
+		view.Opening = NarrowTo(view.Rect, width, height) * view.Clipped;
+		return view;
+	}
+
+	bool StandsInDoorway(const scene::DrawInstance &row, const scene::WormholeState &pair, size_t side) {
+		// Every row of the view comes through here, so the ones nowhere near the
+		// mouth go first. Twice the size's length holds any shape's opening.
+		const core::CFrame &mouth = side == 0 ? pair.FrameA : pair.FrameB;
+		const core::Vector3 offset = row.Frame.Position - mouth.Position;
+		const float reach = 2.0f * pair.Size.Magnitude() + row.HalfExtent.Magnitude();
+		if (!(offset.Dot(offset) <= reach * reach)) return false;
+		const wormhole::WormholeShape shape = LibraryShape(pair);
+		if (!wormhole::IsThinShape(shape)) return false;
+
+		// The row's bounds in the mouth's axes.
+		const core::CFrame local = mouth.Inverse() * row.Frame;
+		const glm::mat3 axes = glm::mat3_cast(local.Rotation());
+		const glm::dvec3 centre{local.Position.X, local.Position.Y, local.Position.Z};
+		glm::dvec3 half{0.0};
+		for (int axis = 0; axis < 3; ++axis) {
+			const float extent =
+				axis == 0 ? row.HalfExtent.X : (axis == 1 ? row.HalfExtent.Y : row.HalfExtent.Z);
+			half += glm::dvec3(glm::abs(axes[axis]) * extent);
+		}
+		// Out of both faces of the slab the mouth fills.
+		const double slab = shape.Size.Z + wormhole::EffectiveSoftness(shape);
+		if (!(half.z - std::abs(centre.z) > slab)) return false;
+
+		glm::dvec2 opening{shape.Size.X};
+		if (shape.Kind == wormhole::ShapeKind::Box) opening.y = shape.Size.Y;
+		if (shape.Kind == wormhole::ShapeKind::Prism)
+			opening = glm::dvec2{2.0 * shape.Size.X / std::sqrt(3.0)};
+		if (half.x > opening.x || half.y > opening.y) return false;
+		// The point of the bounds nearest the opening's middle, a little inside
+		// the rim, so a post flush with the opening is not in it.
+		const double x = std::clamp(0.0, centre.x - half.x, centre.x + half.x);
+		const double y = std::clamp(0.0, centre.y - half.y, centre.y + half.y);
+		return wormhole::OpeningDistance(shape, x, y) < -0.01 * std::min(opening.x, opening.y);
+	}
+
+	void AppendDoorwayTwins(
+		std::span<const scene::DrawInstance> rows,
+		std::span<const scene::WormholeState> pairs,
+		std::span<const scene::WormholeRiderState> riders,
+		std::vector<scene::DrawInstance> &twins
+	) {
+		for (const scene::WormholeState &pair : pairs) {
+			if (pair.RemoteSide != scene::WORMHOLE_LOCAL_PAIR || !wormhole::IsThinShape(LibraryShape(pair)))
+				continue;
+			for (const scene::DrawInstance &row : rows) {
+				if (row.Rig != 0 || row.SkinCount != 0 || row.Surface >= 0) continue;
+				for (size_t side = 0; side < 2; ++side) {
+					if (!StandsInDoorway(row, pair, side)) continue;
+					const bool rides = std::any_of(riders.begin(), riders.end(), [&](const auto &rider) {
+						return InRiderBody(row, rider.Entity, 0);
+					});
+					if (rides) break;
+					const core::CFrame &near = side == 0 ? pair.FrameA : pair.FrameB;
+					const core::CFrame &far = side == 0 ? pair.FrameB : pair.FrameA;
+					scene::DrawInstance &twin = twins.emplace_back(row);
+					twin.Frame = far * (near.Inverse() * row.Frame);
+					// One resident GPU row per twin: the mouth it comes out of
+					// tells the twins of one part apart.
+					const uint64_t out = side == 0 ? pair.EntityB : pair.EntityA;
+					twin.Variant = scene::MixSignature(row.Variant ^ 0xD00Dull, out) | 1;
+				}
+			}
+		}
 	}
 
 	size_t MarkDoorwayBodies(
@@ -425,10 +577,52 @@ namespace engine::render {
 			const scene::DrawInstance *row = rowAt(slot);
 			if (!row) return;
 			const bool body = row->Rig != 0 && std::find(rigs.begin(), rigs.end(), row->Rig) != rigs.end();
-			if (!body && !(blended && reaches(*row))) return;
+			if (!body && !(blended && reaches(*row)) && !(row->Rig == 0 && StandsInDoorway(*row, pair, side)))
+				return;
 			if (marked[slot] == 0) ++count;
 			marked[slot] = 1;
 		});
 		return count;
+	}
+
+	size_t KeepTrailingLimbs(
+		std::span<const scene::DrawInstance> instances,
+		std::span<const uint32_t> order,
+		const glm::vec4 &plane,
+		std::vector<uint8_t> &marked
+	) {
+		// How far past the plane a row's centre is, and its box's reach along the
+		// plane's normal. A sphere would call a limb a whole height away trailing,
+		// and it would then be drawn over the glass in front of it.
+		const auto placed = [&](const scene::DrawInstance &row) {
+			const glm::vec3 centre{row.Frame.Position.X, row.Frame.Position.Y, row.Frame.Position.Z};
+			const glm::vec3 half{row.HalfExtent.X, row.HalfExtent.Y, row.HalfExtent.Z};
+			const glm::vec3 across = glm::transpose(glm::mat3_cast(row.Frame.Rotation())) * glm::vec3(plane);
+			return std::pair{glm::dot(glm::vec3(plane), centre) + plane.w, glm::dot(glm::abs(across), half)};
+		};
+		const auto rowAt = [&](size_t slot) -> const scene::DrawInstance * {
+			if (marked[slot] == 0 || slot >= order.size() || order[slot] >= instances.size()) return nullptr;
+			return &instances[order[slot]];
+		};
+		std::vector<uint64_t> crossing;
+		for (size_t slot = 0; slot < marked.size(); ++slot) {
+			const scene::DrawInstance *row = rowAt(slot);
+			if (!row || row->Rig == 0) continue;
+			const auto [past, reach] = placed(*row);
+			if (past + reach > 0.0f) crossing.push_back(row->Rig);
+		}
+		size_t kept = 0;
+		for (size_t slot = 0; slot < marked.size(); ++slot) {
+			const scene::DrawInstance *row = rowAt(slot);
+			bool trails = false;
+			if (row && row->Rig != 0) {
+				const auto [past, reach] = placed(*row);
+				trails = past - reach < 0.0f &&
+						 std::find(crossing.begin(), crossing.end(), row->Rig) != crossing.end();
+			}
+			marked[slot] = trails ? 1 : 0;
+			kept += trails ? 1 : 0;
+		}
+		return kept;
 	}
 }

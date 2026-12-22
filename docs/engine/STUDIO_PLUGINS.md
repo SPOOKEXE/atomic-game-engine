@@ -133,9 +133,9 @@ view. Before the pointer has been over a view, the overlay is in the first open
 view of the world.
 
 `debug.profilebegin(label)` and `debug.profileend()` open and close a span in
-the frame graph (Script category, Studio owner). A span still open when the
-current callback returns or yields is closed there. The rest of Luau's `debug`
-library is not available.
+the frame graph (Script category). A span still open when the current callback
+returns or yields is closed there. `debug.traceback` and `debug.addlabel` are in
+[SCRIPT_TRACEBACKS.md](SCRIPT_TRACEBACKS.md).
 
 An `AnimationTrack` with `IsPlaying` set plays in a world that is not running,
 as a preview: Studio advances playing tracks by the frame time and the
@@ -175,8 +175,9 @@ The log line names the backend: `plugin 'Anatomy' started (native)`, or
 Game, server and client scripts always run as bytecode, because
 `just determinism` and `just replay-check` compare runs byte for byte.
 
-For bulk mesh work, `MeshKernels` is faster than either backend and works in
-game scripts too. See [MESH_KERNELS.md](MESH_KERNELS.md).
+For bulk mesh work, `math.mesh`, `math.streams` and `math.deform` are faster
+than either backend and work in game scripts too. See [MATH.md](MATH.md), which
+also maps the old `MeshKernels`, `Triangle` and `GeometryService` calls.
 
 ## Hot reload
 

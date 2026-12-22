@@ -5,10 +5,8 @@
 -- decision here.** A scene that names a destination only works where that
 -- destination exists - `Playground.luau` is also what
 -- `scripts/demos/run-local-server.sh` hosts on its own, and a pad in it would
--- send whoever touched it to a world that is not there. `TeleportService`
--- destroys the player in the world they left before the router discovers there
--- is nowhere to put them, so that is not a no-op: it is a character that
--- vanishes and never arrives.
+-- send whoever touched it to a world that is not there, over and over:
+-- `TeleportInitFailed` keeps the player where they were, standing on the pad.
 --
 -- So the geometry is one script and the destination is another. The studio's
 -- new-game template installs both into its Playground world, because that
@@ -62,6 +60,17 @@ if not RunService:IsServer() then
 	return
 end
 
+-- Who this pad has sent. The player stays in this world until the destination
+-- has them, so without this the next heartbeat would send them twice.
+local leaving: { [Instance]: boolean } = {}
+TeleportService.TeleportInitFailed:Connect(function(player, _result, message)
+	warn(player.Name .. " could not be teleported: " .. message)
+	leaving[player] = nil
+end)
+Players.PlayerRemoving:Connect(function(player)
+	leaving[player] = nil
+end)
+
 RunService.Heartbeat:Connect(function()
 	for _, player in Players:GetPlayers() do
 		local character = workspace:FindFirstChild(player.Name)
@@ -73,9 +82,8 @@ RunService.Heartbeat:Connect(function()
 			local root = character:FindFirstChild("HumanoidRootPart") :: BasePart?
 			if root then
 				local gap = root.Position - pad.Position
-				if gap.Magnitude < REACH then
-					-- The player is removed from this world by the call, so the
-					-- next heartbeat does not find them and send them twice.
+				if gap.Magnitude < REACH and not leaving[player] then
+					leaving[player] = true
 					TeleportService:Teleport(DESTINATION, player, { From = "Playground" })
 				end
 			end

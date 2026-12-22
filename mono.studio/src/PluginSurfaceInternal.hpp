@@ -28,6 +28,7 @@ namespace studio {
 		"RenderPipelineService.AddNode",
 		"RenderPipelineService.MoveNode",
 		"RenderPipelineService.SetNodeEnabled",
+		"RenderPipelineService.SetNodeParameter",
 		"RenderPipelineService.ConnectPorts",
 		"RenderPipelineService.DisconnectPort",
 		"ChangeHistoryService.TryBeginRecording",

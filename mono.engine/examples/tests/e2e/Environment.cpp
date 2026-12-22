@@ -11,10 +11,11 @@
 #include <engine/examples/Scene.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Services.hpp>
-#include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/environment/Atmosphere.hpp>
 #include <engine/scene/environment/LightingEffects.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
+#include <engine/scene/materials/Materials.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -169,6 +170,7 @@ TEST_CASE(
 	}
 	{
 		// The mip probe floor: 9 x 90 tiles, each wearing the whole built-in checker.
+		engine::scene::ResolveMaterials(scene.Store);
 		const std::vector<engine::ecs::Entity> tiles = scene.ChildrenOf("Causeway");
 		CHECK(tiles.size() == 9 * 90);
 		size_t checkered = 0;

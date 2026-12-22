@@ -28,6 +28,8 @@
 #include <engine/core/types/Ray.hpp>
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Entity.hpp>
+#include <engine/physics/ContactResponse.hpp>
+#include <engine/physics/QueryParams.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/spatial/LayerMask.hpp>
 #include <engine/spatial/Query.hpp>
@@ -61,14 +63,10 @@ namespace engine::physics {
 	// 8 gave 187 ns a ray, 32 gave 150 ns and 128 gave 169 ns.
 	inline constexpr size_t RAYCAST_GRAIN = 32;
 
-	// How many broad-phase candidates one volume query may consider per index.
-	// Rays have no such limit: they test each candidate inside the index walk.
-	//
-	// The grid walk writes into a stack buffer this size, which is what keeps
-	// these queries allocation-free and safe to run from several threads. A
-	// query that finds more says so through `QueryResult::Overflowed` rather
-	// than quietly answering from a prefix - a truncated overlap read as "and
-	// nothing more" is a contact that never happens.
+	// How many broad-phase candidates the occupancy, signed-distance and
+	// placement queries consider per index, in a stack buffer this size. One that
+	// finds more says its answer is incomplete. Rays, overlaps, casts and nearest
+	// points have no such limit.
 	inline constexpr size_t QUERY_CANDIDATE_LIMIT = 256;
 
 	// A conservative collider occupancy answer for one finite AABB. It is
@@ -185,39 +183,26 @@ namespace engine::physics {
 		// The outward surface normal at the entry, pointing away from the
 		// collider that was hit.
 		core::Vector3 Normal;
+
+		// A shape cast whose volume already touched this collider before it
+		// moved. `Distance` is zero and `Normal` is the way out.
+		bool StartsInside = false;
+
+		// A shape cast spent its advance budget on a grazing approach, so
+		// `Distance` is safe to travel and may be short of the surface.
+		bool Approximate = false;
 	};
 
-	// Which colliders a ray may stop on. Applied during the index walk, so a
-	// collider the filter passes over never shortens the ray and whatever is
-	// behind it is still found in the same cast.
-	//
-	// @since v0.26
-	struct RaycastFilter {
-		// Which layers to consider. A collider is a candidate when it shares
-		// any layer with this.
-		spatial::LayerMask Mask = spatial::LayerMask::All();
+	// One slice of a caller's results, as a batch answered it.
+	struct QueryRange {
+		// Where the slice starts in the caller's span.
+		size_t Begin = 0;
 
-		// Colliders the ray goes straight through. **Usually the caster**: a
-		// character asking what is under its feet starts the ray inside its own
-		// capsule, and a ray that begins exactly on a face is a coin flip about
-		// whether it hits it, so its own body is always the nearest hit unless
-		// it is skipped here. Comparing the *result* against the caster cannot
-		// fix that: the answer has already been thrown away. Searched linearly,
-		// so keep it to a handful.
-		std::span<const ecs::Entity> Ignore{};
+		// How many results it holds.
+		size_t Count = 0;
 
-		// False for solid obstruction queries such as camera arms and ground probes.
-		bool IncludeTriggers = true;
-
-		// Optional per-collider test, called before the exact shape test. False
-		// passes the ray through that collider. For rules a mask cannot say,
-		// such as "not a simulated body" or "not tagged camera-transparent".
-		bool (*Accept)(const ecs::Store &store, ecs::Entity collider) = nullptr;
-
-		// The physics root to cast in: null or Workspace for Workspace's
-		// world, or a ViewportFrame whose PhysicsEnabled is true for that
-		// frame's own world. A ray never sees another root's colliders.
-		ecs::Entity Root{};
+		// Whether there was more than the slice had room for.
+		bool Overflowed = false;
 	};
 
 	// Finds the nearest collider a ray meets.
@@ -242,11 +227,28 @@ namespace engine::physics {
 	//                    finds nothing.
 	// @param maxDistance How far to travel, in metres. Zero or less finds
 	//                    nothing.
-	// @param filter      Which colliders may stop the ray.
+	// @param params      Which colliders may stop the ray.
 	// @return The nearest hit, or nothing. There is no "invalid hit".
 	// @threadsafe
 	std::optional<ColliderHit> Raycast(
-		const ecs::Store &store, const core::Ray &ray, float maxDistance, const RaycastFilter &filter = {}
+		const ecs::Store &store,
+		const core::Ray &ray,
+		float maxDistance,
+		const PhysicsQueryParams &params = {}
+	);
+
+	// Finds every collider a ray meets, nearest first and by entity id at equal
+	// distances.
+	//
+	// @param hits Where to write, owned by the caller. A span too small keeps
+	//             the nearest and says there were more.
+	// @threadsafe
+	spatial::QueryResult RaycastAll(
+		const ecs::Store &store,
+		const core::Ray &ray,
+		float maxDistance,
+		const PhysicsQueryParams &params,
+		std::span<ColliderHit> hits
 	);
 
 	// One ray of a batch: where it starts, which way, and how far.
@@ -267,33 +269,64 @@ namespace engine::physics {
 	//
 	// @param store  The world to ask.
 	// @param rays   The rays.
-	// @param filter Which colliders may stop any of them.
+	// @param params Which colliders may stop any of them.
 	// @param hits   One slot per ray, owned by the caller. Only the first
 	//               `min(rays.size(), hits.size())` rays are cast.
 	// @threadsafe
 	void RaycastBatch(
 		const ecs::Store &store,
 		std::span<const RaycastRequest> rays,
-		const RaycastFilter &filter,
+		const PhysicsQueryParams &params,
 		std::span<std::optional<ColliderHit>> hits
 	);
 
-	// Finds every collider whose exact shape overlaps an axis-aligned box.
+	// `RaycastAll` for many rays. `ranges[i]` says where ray `i`'s hits are:
+	// each ray owns an equal slice of `hits`.
+	// @threadsafe
+	void RaycastAllBatch(
+		const ecs::Store &store,
+		std::span<const RaycastRequest> rays,
+		const PhysicsQueryParams &params,
+		std::span<ColliderHit> hits,
+		std::span<QueryRange> ranges
+	);
+
+	// Finds every collider whose exact shape overlaps an axis-aligned box, by
+	// ascending entity id.
 	//
-	// @param store The world to ask.
-	// @param box   The volume to test, in world space.
-	// @param mask  Which layers to consider.
-	// @param found Where to write the entities, owned by the caller.
-	// @param root The physics root to ask: null or Workspace for Workspace's world, or
-	//             a ViewportFrame whose PhysicsEnabled is true. Defaults to Workspace.
+	// @param store  The world to ask.
+	// @param box    The volume to test, in world space.
+	// @param params Which colliders to consider.
+	// @param found  Where to write the entities, owned by the caller.
 	// @return How many were written, and whether there were more.
 	// @threadsafe
 	spatial::QueryResult OverlapBox(
 		const ecs::Store &store,
 		const core::AABB &box,
-		spatial::LayerMask mask,
-		std::span<ecs::Entity> found,
-		ecs::Entity root = ecs::NULL_ENTITY
+		const PhysicsQueryParams &params,
+		std::span<ecs::Entity> found
+	);
+
+	// Finds the collider rows of Workspace whose indexed bounds meet a box, by
+	// ascending entity id: the still ones that meet `still`, and the moving
+	// ones (with a `scene::Motion`) that meet `moving`, which may be larger
+	// for a caller that also wants what may arrive. Every row the index holds
+	// counts, triggers and colliders queries may not report among them, and
+	// no shape is tested: for a caller that reads and tests each row itself,
+	// as cloth does. The bounds are those of the last `SyncBroadphase`, so a
+	// collider moved or made since is not where it is now.
+	//
+	// @param store  The world to ask.
+	// @param still  Where to look for still colliders, in world space.
+	// @param moving Where to look for moving ones.
+	// @param found  Where to write the rows, owned by the caller.
+	// @return How many were written, and whether there were more.
+	// @threadsafe
+	spatial::QueryResult CollidersInBox(
+		const ecs::Store &store,
+		const core::AABB &still,
+		const core::AABB &moving,
+		std::span<ecs::Entity> found
 	);
 
 	// Tests up to a caller-bounded batch of world-space AABBs. Contact includes
@@ -326,83 +359,157 @@ namespace engine::physics {
 		std::span<ColliderSignedDistance> results
 	);
 
-	// Finds colliders whose exact shape overlaps an oriented box. The broad phase
-	// uses its conservative world bound; the final admission is narrow phase.
-	// `root` picks the physics root as `OverlapBox` describes.
+	// The same against a turned box. `halfExtent` is half the size on each axis.
 	spatial::QueryResult OverlapOrientedBox(
 		const ecs::Store &store,
 		const core::CFrame &frame,
 		const core::Vector3 &halfExtent,
-		spatial::LayerMask mask,
-		std::span<ecs::Entity> found,
-		ecs::Entity root = ecs::NULL_ENTITY
+		const PhysicsQueryParams &params,
+		std::span<ecs::Entity> found
 	);
 
-	// Finds every collider whose exact shape overlaps a sphere.
+	// The same against a sphere. A zero radius is a point and a negative one
+	// finds nothing.
 	//
 	// Against the shape and not its bound, which is the difference from
 	// `spatial::OverlapSphere`: a cylinder standing in the corner of its own
 	// box is reported by that one from a metre away, correctly, and by this one
 	// only when the sphere really reaches it.
-	//
-	// @param store  The world to ask.
-	// @param centre The middle of the sphere, in world space.
-	// @param radius Its radius in metres. A negative radius finds nothing.
-	// @param mask   Which layers to consider.
-	// @param found  Where to write the entities, owned by the caller.
-	// @param root  The physics root to ask: null or Workspace for Workspace's world, or
-	//              a ViewportFrame whose PhysicsEnabled is true. Defaults to Workspace.
-	// @return How many were written, and whether there were more.
-	// @threadsafe
 	spatial::QueryResult OverlapSphere(
 		const ecs::Store &store,
 		const core::Vector3 &centre,
 		float radius,
-		spatial::LayerMask mask,
-		std::span<ecs::Entity> found,
-		ecs::Entity root = ecs::NULL_ENTITY
+		const PhysicsQueryParams &params,
+		std::span<ecs::Entity> found
 	);
 
-	// Finds every collider a moving shape could meet on its way.
+	// The same against any solid shape: a capsule, a cylinder, or the baked hull
+	// or compound `collider` names. Only its shape is read. A triangle mesh has
+	// no inside and finds nothing.
+	spatial::QueryResult OverlapShape(
+		const ecs::Store &store,
+		const scene::Collider &collider,
+		const core::CFrame &frame,
+		const PhysicsQueryParams &params,
+		std::span<ecs::Entity> found
+	);
+
+	// Finds the first collider a moving shape meets.
 	//
-	// **Conservative, and it says so rather than pretending to a time of
-	// impact.** The volume tested is the moving shape's own world bound, swept:
-	// candidates come from a grid walk along the sweep itself rather than the
-	// start-to-end union box, a candidate is kept only while that bound really
-	// meets its bound somewhere along the motion, and its exact shape is then
-	// intersected with the bound's envelope over just that stretch. So nothing
-	// on the path is ever missed; what can still be over-reported is a collider
-	// the bound covers and the shape does not - a thin cylinder lying
-	// diagonally, for instance, whose bound is much larger than itself - and,
-	// on a diagonal sweep, one tucked into a corner of a candidate's own
-	// envelope window. A collider inside the old union box but away from the
-	// sweep is no longer returned.
-	//
-	// A first-time-of-impact sweep needs a distance function between two convex
-	// shapes, which this module does not have and which `AGENTS.md` records as
-	// deliberately absent rather than approximated. A caller needing the moment
-	// of contact steps the shape and uses this to bound the search.
+	// The shape keeps its rotation. The distance is where the two surfaces meet,
+	// well within a millimetre for anything but a grazing pass. Equal distances
+	// resolve to the smaller entity id. No candidate is dropped, however long
+	// the path.
 	//
 	// @param store    The world to ask.
-	// @param collider What is moving, read exactly as `scene::Collider` is.
+	// @param collider What is moving. Only its shape is read: a box, sphere,
+	//                 cylinder, capsule, baked hull or compound. A triangle mesh
+	//                 finds nothing.
 	// @param from     Where it starts, in world space.
-	// @param motion   How far and which way it travels, in metres. Zero motion
-	//                 is an overlap and is answered as one.
-	// @param mask     Which layers to consider.
-	// @param found    Where to write the entities, owned by the caller.
-	// @param root    The physics root to ask: null or Workspace for Workspace's world, or
-	//                a ViewportFrame whose PhysicsEnabled is true. Defaults to Workspace.
-	// @return How many were written, and whether there were more.
+	// @param motion   How far and which way it travels, in metres. None at all
+	//                 reports what it already touches, at distance zero.
+	// @param params   Which colliders may stop it.
 	// @threadsafe
-	spatial::QueryResult ShapeCast(
+	std::optional<ColliderHit> ShapeCast(
 		const ecs::Store &store,
 		const scene::Collider &collider,
 		const core::CFrame &from,
 		const core::Vector3 &motion,
-		spatial::LayerMask mask,
-		std::span<ecs::Entity> found,
-		ecs::Entity root = ecs::NULL_ENTITY
+		const PhysicsQueryParams &params = {}
 	);
+
+	// Finds every collider a moving shape passes through, nearest first and by
+	// entity id at equal distances. See `RaycastAll` for `hits`.
+	// @threadsafe
+	spatial::QueryResult ShapeCastAll(
+		const ecs::Store &store,
+		const scene::Collider &collider,
+		const core::CFrame &from,
+		const core::Vector3 &motion,
+		const PhysicsQueryParams &params,
+		std::span<ColliderHit> hits
+	);
+
+	// One shape cast of a batch.
+	struct ShapeCastRequest {
+		scene::Collider Shape;
+		core::CFrame From;
+		core::Vector3 Motion;
+	};
+
+	// `ShapeCast` for many shapes, one answer each, split across the job pool as
+	// `RaycastBatch` is.
+	// @threadsafe
+	void ShapeCastBatch(
+		const ecs::Store &store,
+		std::span<const ShapeCastRequest> casts,
+		const PhysicsQueryParams &params,
+		std::span<std::optional<ColliderHit>> hits
+	);
+
+	// One overlap of a batch.
+	struct OverlapRequest {
+		scene::Collider Shape;
+		core::CFrame Frame;
+	};
+
+	// `OverlapShape` for many volumes. Each owns an equal slice of `found`.
+	// @threadsafe
+	void OverlapBatch(
+		const ecs::Store &store,
+		std::span<const OverlapRequest> volumes,
+		const PhysicsQueryParams &params,
+		std::span<ecs::Entity> found,
+		std::span<QueryRange> ranges
+	);
+
+	// The nearest point of a collider's surface to somewhere else.
+	struct SurfacePoint {
+		ecs::Entity Owner;
+
+		// On the surface, in world space.
+		core::Vector3 Position;
+
+		// The way out of the collider there. For a point outside, toward it.
+		core::Vector3 Normal;
+
+		// In metres, negative inside. Never negative for a triangle mesh, which
+		// has no inside.
+		float SignedDistance = 0.0f;
+
+		// False inside a compound, where the true surface may lie past a seam
+		// between two of its hulls and the depth is the least it can be.
+		bool Exact = true;
+	};
+
+	// Finds the collider surface nearest a point and no farther than `radius`.
+	// A point inside something answers the collider it is deepest in. Equal
+	// distances resolve to the smaller entity id.
+	// @threadsafe
+	std::optional<SurfacePoint> ClosestSurface(
+		const ecs::Store &store,
+		const core::Vector3 &point,
+		float radius,
+		const PhysicsQueryParams &params = {}
+	);
+
+	// The same for one part, wherever it is and whatever queries may find it.
+	// Nothing for an entity with no collider.
+	// @threadsafe
+	std::optional<SurfacePoint>
+	ClosestPointOn(const ecs::Store &store, ecs::Entity collider, const core::Vector3 &point);
+
+	// What a collider is made of, as a contact against it would read it.
+	struct ColliderSurface {
+		ecs::Entity Owner;
+		ContactSurface Surface;
+	};
+
+	// The surface a point rests on or lies in, within a centimetre.
+	// @threadsafe
+	std::optional<ColliderSurface>
+	SurfaceAt(const ecs::Store &store, const core::Vector3 &point, const PhysicsQueryParams &params = {});
+
 	// Placement Sweep declaration.
 	struct PlacementSweep {
 		// Whether the result covers all requested data.

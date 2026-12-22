@@ -9,6 +9,10 @@
 // already ordered before it is applied. So a recording is a faithful
 // log rather than a reconstruction.
 //
+// It ends with a fingerprint of the state the run reached. The traffic is
+// injected on replay rather than derived again, so that fingerprint is the part
+// that says whether the simulation itself came out the same.
+//
 // It also costs almost nothing to build, because both halves already existed
 // for another reason - the snapshot for restarting a crashed world, the ordered
 // traffic for making the barrier deterministic. Replay is what those two turn
@@ -33,9 +37,23 @@
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <vector>
 
 namespace engine::world {
+
+	// A hash of everything a universe holds that can be saved.
+	//
+	// The values of a component with no serialisation are not in it. The log
+	// names each such component, because two runs may differ there and still have
+	// one fingerprint. The Unix time each world was made at is in it, so two
+	// runs made apart agree only when one was restored from the other.
+	//
+	// Costs one full save, so it is for the end of a run rather than each tick.
+	//
+	// @param universe The universe to read, between ticks.
+	// @return The hash, or nothing when the universe cannot be read now.
+	std::optional<uint64_t> FingerprintOf(const Universe &universe);
 
 	// One barrier's worth of recorded input.
 	//
@@ -60,10 +78,15 @@ namespace engine::world {
 	class Recorder {
 	  public:
 		// The recording format this build writes and accepts.
-		// Version 2 added `RecordedBarrier::ClockSeconds`; version 1 still loads.
-		static constexpr uint32_t VERSION = 2;
+		// Version 2 added `RecordedBarrier::ClockSeconds` and version 3 the end
+		// fingerprint; both older versions still load.
+		static constexpr uint32_t VERSION = 3;
 
 		// Captures the universe's current state as the starting point.
+		//
+		// A replay starts the snapshot's scripts again, so a host calls this
+		// before it runs them. A recording begun later replays their top-level
+		// code on the world that code already changed.
 		//
 		// Everything recorded afterwards is relative to this, so a recording
 		// begun mid-run replays from mid-run rather than from nothing.
@@ -81,6 +104,11 @@ namespace engine::world {
 		// @param universe     The universe that just ticked.
 		// @param frameSeconds The value that tick was given.
 		void Capture(const Universe &universe, float frameSeconds);
+
+		// Takes the fingerprint of the state the run ended in.
+		//
+		// @param universe The universe after its last barrier.
+		void End(const Universe &universe);
 
 		// Whether a recording has been started.
 		//
@@ -109,6 +137,7 @@ namespace engine::world {
 		bool Started = false;
 		std::vector<std::byte> Initial;
 		std::vector<RecordedBarrier> Timeline;
+		std::optional<uint64_t> EndState;
 	};
 
 	// Plays a recording back into a universe.
@@ -180,6 +209,14 @@ namespace engine::world {
 			return LastFrame;
 		}
 
+		// The fingerprint of the state the recorded run ended in.
+		//
+		// @return The value to compare with `FingerprintOf`, or nothing when the
+		//         recording has none.
+		std::optional<uint64_t> RecordedEnd() const {
+			return EndState;
+		}
+
 		// Rewinds to the start without reloading.
 		void Rewind() {
 			Position = 0;
@@ -189,6 +226,7 @@ namespace engine::world {
 	  private:
 		std::vector<std::byte> Initial;
 		std::vector<RecordedBarrier> Timeline;
+		std::optional<uint64_t> EndState;
 		size_t Position = 0;
 		float LastFrame = 0.0f;
 	};

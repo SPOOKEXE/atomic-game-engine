@@ -136,6 +136,10 @@ namespace engine::ecs {
 		NumberRange,
 		NumberSequence,
 		ColorSequence,
+
+		// `core::Ray`, which a `RayValue` holds. An attribute cannot, as in
+		// Roblox. Last, because files and messages store these as numbers.
+		Ray,
 	};
 
 	struct PropertyDescriptor;

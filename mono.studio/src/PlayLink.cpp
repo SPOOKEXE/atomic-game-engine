@@ -4,10 +4,12 @@
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/Play.hpp>
+#include <engine/game/TeleportFollow.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/physics/WorkBudget.hpp>
 #include <engine/replication/Defaults.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/Localization.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/characters/Characters.hpp>
@@ -44,13 +46,13 @@ namespace studio {
 
 		engine::replication::AuthoritySettings StudioLinkSettings() {
 			engine::replication::AuthoritySettings settings;
-			// The replica is local, but `StepMany` decodes every admitted message on
-			// Studio's frame thread. A join gets six times the normal chunk budget so
-			// procedural content still arrives promptly, while one frame cannot turn
-			// into 128 snapshot applications just because no socket is involved.
-			settings.ChunksPerTick = 48;
+			// `StepMany` decodes every admitted message on Studio's frame thread,
+			// so a tick of changes stays close to a served client's.
 			settings.MessagesPerTick = 48;
 			settings.BytesPerTick = 48 * 1024;
+			// A join chunk is a copy into the blob being assembled, and no socket
+			// carries it, so a large place arrives in seconds.
+			settings.ChunksPerTick = 1024;
 			return settings;
 		}
 
@@ -124,9 +126,10 @@ namespace studio {
 
 		engine::replication::InterpolationSettings interpolation;
 		interpolation.TickRate = tickRate;
-		RemoteEvents_.clear();
-		RemoteEventBytes_ = 0;
+		RemoteRequests_.clear();
+		RemotePushes_.clear();
 		engine::script::RuntimeLimits limits;
+		limits.Role.Studio = true;
 		// The replica starts empty; its client runtime must speak the language the
 		// authority's scripts will arrive in.
 		universe.Enter(authority, [&](Store &store) {
@@ -158,18 +161,6 @@ namespace studio {
 		limits.Compute = ComputeHost ? ComputeHost(std::string(settings.Name.Text()))
 									 : engine::script::ComputeBridgeFactory{};
 		limits.NodeGraphs = NodeGraphs;
-		limits.RemoteEventSender = [this](std::span<const std::byte> message) {
-			constexpr size_t maximumMessages = 64;
-			constexpr size_t maximumBytes =
-				maximumMessages * engine::script::REMOTE_EVENT_MAXIMUM_MESSAGE_BYTES;
-			if (!IsRunning() || Player_ == engine::ecs::NULL_ENTITY || message.empty() ||
-				message.size() > engine::script::REMOTE_EVENT_MAXIMUM_MESSAGE_BYTES ||
-				RemoteEvents_.size() >= maximumMessages || message.size() > maximumBytes - RemoteEventBytes_)
-				return false;
-			RemoteEvents_.push_back({Handle, std::vector<std::byte>(message.begin(), message.end())});
-			RemoteEventBytes_ += message.size();
-			return true;
-		};
 
 		universe.Enter(
 			replica,
@@ -225,9 +216,8 @@ namespace studio {
 			// After `Replicate`, which is what declares the slot this names. The
 			// editor applies the same filter as a real server, or playing in the
 			// editor and playing for real would send different rows.
-			if (!component.Suppressor.empty()) {
-				Server.SuppressWhenTagged(Name(component.Name), Name(component.Suppressor));
-			}
+			for (const std::string_view tag : component.Suppressors)
+				Server.SuppressWhenTagged(Name(component.Name), Name(tag));
 		}
 
 		// Cameras made by a server viewport belong to that viewport alone. The
@@ -294,6 +284,7 @@ namespace studio {
 		// studio pass follows.
 		universe.Enter(authority, [this, label, adopt](Store &store) {
 			engine::scene::ClientVisibilityCache::Observe(store);
+			TeleportCursor_ = engine::script::NextTeleportNotice(store);
 			// **An adopted player is already in the world with a body.** A
 			// teleport rebuilt them there from the arriving payload; admitting a
 			// second would put the same person in twice, which is the one thing
@@ -635,6 +626,17 @@ namespace studio {
 					universe.Enter(link->Replica_, [&wanted, &arrived, &hasInput, link](Store &store) {
 						for (auto &send : engine::script::TakeTextChatOutbox(store))
 							link->ChatSends_.push_back(std::move(send));
+						engine::script::SubmitRemoteEvents(store, [link](std::span<const std::byte> message) {
+							link->RemoteRequests_.emplace_back(message.begin(), message.end());
+							return true;
+						});
+						link->Locale_ = engine::scene::ViewerLocale(store);
+						for (const auto &use : engine::scene::TakeToolActivationOutbox(store))
+							link->ToolUses_.push_back(use);
+						engine::game::SubmitTeleportRequests(store, [link](std::span<const std::byte> bytes) {
+							link->TeleportRequests_.emplace_back(bytes.begin(), bytes.end());
+							return true;
+						});
 						const uint64_t tick = store.Time().Tick;
 						if (tick == link->MoveReadTick_) return;
 						link->MoveReadTick_ = tick;
@@ -655,6 +657,7 @@ namespace studio {
 						hasInput = engine::game::DecodeMoveInput(encoded, arrived);
 						if (hasInput) {
 							(void)link->Moves_.Record(++link->MoveSequence_, encoded);
+							engine::scene::NoteLocalEditsSent(store, link->MoveSequence_);
 							if (link->Moves_.Ahead() <= MAXIMUM_PREDICTED_MOVES) {
 								client::PredictLocalPlayerMove(store, arrived, store.Time().Delta);
 							}
@@ -693,16 +696,16 @@ namespace studio {
 								);
 							}
 						}
-						// Identity comes from this admitted link, never replica state or event payload.
-						if (store.Alive(link->Player_) &&
-							store.IsA(link->Player_, engine::scene::PlayerClass()) && runtimeOf) {
-							if (auto *runtime = runtimeOf(link->Authority_); runtime != nullptr)
-								for (const auto &message : link->RemoteEvents_)
-									if (message.Sender == link->Handle)
-										(void)runtime->DeliverRemoteEvent(message.Bytes, link->Player_);
-						}
-						link->RemoteEvents_.clear();
-						link->RemoteEventBytes_ = 0;
+						// Identity comes from this admitted link, never from the message.
+						for (const auto &message : link->RemoteRequests_)
+							(void)engine::script::AcceptRemoteEvent(store, message, link->Player_);
+						link->RemoteRequests_.clear();
+						engine::script::DeliverRemoteEvents(
+							store, link->Player_, [link](std::span<const std::byte> message) {
+								link->RemotePushes_.emplace_back(message.begin(), message.end());
+								return true;
+							}
+						);
 						// Chat as the server host carries it: the sender is this
 						// link's player, and only messages addressed to it come back.
 						engine::script::ReachTextChat(store).Fanout = true;
@@ -711,6 +714,23 @@ namespace studio {
 								store, link->Player_, send.Channel, send.Text
 							);
 						link->ChatSends_.clear();
+						if (!link->Locale_.empty())
+							(void)engine::scene::SetPlayerLocale(store, link->Player_, link->Locale_);
+						for (const auto &use : link->ToolUses_)
+							(void)engine::scene::AcceptToolActivation(store, link->Player_, use);
+						link->ToolUses_.clear();
+						for (const auto &request : link->TeleportRequests_)
+							if (auto reply = engine::game::AnswerTeleportRequest(
+									runtimeOf ? runtimeOf(link->Authority_) : nullptr,
+									store,
+									link->Player_,
+									request
+								))
+								link->TeleportInbox_.push_back(std::move(*reply));
+						link->TeleportRequests_.clear();
+						for (auto &[player, notice] :
+							 engine::game::TeleportNoticeMessages(store, link->TeleportCursor_))
+							if (player == link->Player_) link->TeleportInbox_.push_back(std::move(notice));
 						engine::script::DeliverTextChat(
 							store, link->Player_, [link](const engine::script::TextChatMessage &message) {
 								link->ChatInbox_.push_back(message);
@@ -776,20 +796,25 @@ namespace studio {
 					for (const std::vector<std::byte> &message : messages) {
 						step.Report.Bytes += message.size();
 						step.Report.Downstream.Count(message);
-						step.Report.Downstream.Count(message);
 						step.Report.LargestMessage = std::max(step.Report.LargestMessage, message.size());
 						link.Client.Receive(store, message);
 					}
+					for (const auto &message : link.RemotePushes_)
+						(void)engine::script::AcceptRemoteEvent(store, message);
+					link.RemotePushes_.clear();
 					for (auto &message : link.ChatInbox_)
 						engine::script::AcceptTextChatMessage(store, std::move(message));
 					link.ChatInbox_.clear();
+					const auto replicaRuntime = link.ReplicaRuntime_.lock();
+					for (const auto &message : link.TeleportInbox_)
+						(void)engine::game::AcceptTeleportMessage(replicaRuntime.get(), store, message);
+					link.TeleportInbox_.clear();
 					// Out of view on the authority, so out of this world too.
 					client::ForgetReplicatedRows(store, link.Client.Forgotten());
 					link.Client.ClearForgotten();
 					for (const auto &anchor : step.ClockAnchors) {
 						++step.Report.Messages;
 						step.Report.Bytes += anchor.size();
-						step.Report.Downstream.Count(anchor);
 						step.Report.Downstream.Count(anchor);
 						step.Report.LargestMessage = std::max(step.Report.LargestMessage, anchor.size());
 						(void)engine::scene::AcceptWeatherClockUpdate(store, anchor, nowSeconds, 0);
@@ -918,9 +943,12 @@ namespace studio {
 		Server = engine::replication::Authority{};
 		Client = engine::replication::Replica{};
 		Handle = engine::replication::ClientId{};
-		RemoteEvents_.clear();
-		RemoteEventBytes_ = 0;
+		RemoteRequests_.clear();
+		RemotePushes_.clear();
 		ChatSends_.clear();
+		ToolUses_.clear();
 		ChatInbox_.clear();
+		TeleportRequests_.clear();
+		TeleportInbox_.clear();
 	}
 }

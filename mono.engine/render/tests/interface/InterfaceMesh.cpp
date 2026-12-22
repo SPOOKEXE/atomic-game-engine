@@ -161,12 +161,12 @@ TEST_CASE("filled shapes become quads with alpha, rotation and rounded corners",
 }
 
 TEST_CASE(
-	"an outline is quads, and a join moves its corners without changing its cost", "[render][interfacemesh]"
+	"an outline is triangles whose edges fade, and a square one is four quads", "[render][interfacemesh]"
 ) {
 	GlyphAtlas atlas;
 	const auto outlineFor = [&](float thickness, float radius, engine::gui::LineJoin join) {
 		engine::gui::DrawList list;
-		auto outline = Rectangle(0.0f, 0.0f, 100.0f, radius > 0.0f ? 60.0f : 40.0f);
+		auto outline = Rectangle(0.0f, 0.0f, 100.0f, 60.0f);
 		outline.Kind = engine::gui::DrawKind::Outline;
 		outline.Thickness = thickness;
 		outline.CornerRadius = radius;
@@ -183,58 +183,73 @@ TEST_CASE(
 	CHECK(square.size() == 16);
 	CHECK(squareIndices == 24);
 	CHECK(outlineFor(0.0f, 0.0f, engine::gui::LineJoin::Round).first.size() == 16);
+	CHECK(outlineFor(2.0f, 12.0f, engine::gui::LineJoin::Miter).first.size() == 16);
 
-	// A square corner reaches the four-rectangle branch, where a join has nothing to decide.
-	const auto squareMiter = outlineFor(2.0f, 0.0f, engine::gui::LineJoin::Miter).first;
-	REQUIRE(square.size() == squareMiter.size());
-	for (size_t index = 0; index < square.size(); index++) {
-		CHECK(square[index].X == Approx(squareMiter[index].X));
-		CHECK(square[index].Y == Approx(squareMiter[index].Y));
-	}
-
-	// The three joins are one ring with its corner points moved, so the counts match.
-	const auto round = outlineFor(4.0f, 12.0f, engine::gui::LineJoin::Round).first;
-	const auto bevel = outlineFor(4.0f, 12.0f, engine::gui::LineJoin::Bevel).first;
-	const auto miter = outlineFor(4.0f, 12.0f, engine::gui::LineJoin::Miter).first;
-	REQUIRE(round.size() == bevel.size());
-	REQUIRE(round.size() == miter.size());
-	CHECK(!round.empty());
-
-	const auto nearestToOrigin = [](const std::vector<engine::render::InterfaceVertex> &vertices) {
-		float best = std::numeric_limits<float>::max();
+	// The closest the edge itself comes to the corner: where the distance inside passes zero,
+	// halfway between a vertex one pixel outside and one a pixel inside.
+	const auto reach = [](const std::vector<engine::render::InterfaceVertex> &vertices) {
+		float outside = std::numeric_limits<float>::max(), inside = outside;
 		for (const engine::render::InterfaceVertex &vertex : vertices) {
-			best = std::min(best, std::hypot(vertex.X, vertex.Y));
+			float &best = vertex.Inside < 0.0f ? outside : inside;
+			best = std::min(best, std::hypot(vertex.X + 1.0f, vertex.Y + 1.0f) - std::sqrt(2.0f));
 		}
-		return best;
+		return (outside + inside) * 0.5f;
 	};
 
-	// Miter reaches the corner. Round is an arc centred at (12, 12) of radius 12, closest at
-	// 12 * sqrt(2) - 12. Bevel's chord from (0, 12) to (12, 0) has its midpoint at 6 * sqrt(2),
-	// further than the arc, which bulges toward the corner.
-	CHECK(nearestToOrigin(miter) == Approx(0.0f).margin(0.001f));
-	CHECK(nearestToOrigin(round) == Approx(12.0f * std::sqrt(2.0f) - 12.0f).margin(0.01f));
-	CHECK(nearestToOrigin(bevel) == Approx(6.0f * std::sqrt(2.0f)).margin(0.01f));
+	// An arc of radius 12 comes within 12 * sqrt(2) - 12 of the corner, its chord 6 * sqrt(2).
+	CHECK(
+		reach(outlineFor(4.0f, 12.0f, engine::gui::LineJoin::Round).first) ==
+		Approx(12.0f * std::sqrt(2.0f) - 12.0f).margin(0.1f)
+	);
+	// The chord's two ends are its only vertices, 12 along either side.
+	for (const auto &vertex : outlineFor(4.0f, 12.0f, engine::gui::LineJoin::Bevel).first) {
+		CHECK(vertex.X + vertex.Y >= 12.0f - 1.5f);
+	}
 }
 
 TEST_CASE(
-	"batches split on clip, image, shader, collector and mask, and merge otherwise", "[render][interfacemesh]"
+	"batches split on image, shader, collector, mask and group, and on clip only for an authored shader",
+	"[render][interfacemesh]"
 ) {
 	GlyphAtlas atlas;
 	InterfaceMesh mesh;
 
 	{
-		// A clip is pipeline state, so a different clip ends the run; matching runs merge.
+		// Each vertex carries its command's clip, so differently clipped commands share one
+		// draw whose clip is their union.
 		engine::gui::DrawList list;
 		list.Commands.push_back(Rectangle(0.0f, 0.0f, 10.0f, 10.0f));
 		list.Commands.push_back(Rectangle(20.0f, 0.0f, 10.0f, 10.0f));
 		auto clipped = Rectangle(40.0f, 0.0f, 10.0f, 10.0f);
-		clipped.Clip = Rect{Vector2{0.0f, 0.0f}, Vector2{100.0f, 100.0f}};
+		clipped.Clip = Rect{Vector2{30.0f, -5.0f}, Vector2{900.0f, 100.0f}};
 		list.Commands.push_back(clipped);
 		list.Commands.push_back(Rectangle(60.0f, 0.0f, 10.0f, 10.0f));
+		mesh.Build(list, atlas);
+		REQUIRE(mesh.Batches().size() == 1);
+		CHECK(mesh.Batches()[0].IndexCount == 24);
+		CHECK(mesh.Batches()[0].Clip.Min.X == Approx(0.0f));
+		CHECK(mesh.Batches()[0].Clip.Min.Y == Approx(-5.0f));
+		CHECK(mesh.Batches()[0].Clip.Max.X == Approx(900.0f));
+		CHECK(mesh.Batches()[0].Clip.Max.Y == Approx(600.0f));
+		REQUIRE(mesh.Vertices().size() == 16);
+		CHECK(mesh.Vertices()[0].ClipMaxX == Approx(800.0f));
+		CHECK(mesh.Vertices()[8].ClipMinX == Approx(30.0f));
+		CHECK(mesh.Vertices()[11].ClipMaxY == Approx(100.0f));
+		CHECK(mesh.Vertices()[12].ClipMinY == Approx(0.0f));
+	}
+	{
+		// An authored shader reads only the batch's clip, so its runs still split on it.
+		engine::gui::DrawList list;
+		auto toon = Rectangle(0.0f, 0.0f, 10.0f, 10.0f);
+		toon.Shader = engine::core::Name("toon");
+		auto other = toon;
+		other.Clip = Rect{Vector2{0.0f, 0.0f}, Vector2{100.0f, 100.0f}};
+		list.Commands = {toon, toon, other, toon};
 		mesh.Build(list, atlas);
 		REQUIRE(mesh.Batches().size() == 3);
 		CHECK(mesh.Batches()[0].IndexCount == 12);
 		CHECK(mesh.Batches()[1].IndexCount == 6);
+		CHECK(mesh.Batches()[1].Clip.Max.X == Approx(100.0f));
 		CHECK(mesh.Batches()[2].IndexCount == 6);
 
 		// The ranges tile the index buffer exactly, which the submission loop depends on.
@@ -244,6 +259,53 @@ TEST_CASE(
 			expected += batch.IndexCount;
 		}
 		CHECK(expected == mesh.Indices().size());
+	}
+	{
+		// A group is drawn as its own range, so a batch ends where one opens and closes.
+		engine::gui::DrawList list;
+		list.Commands = {
+			Rectangle(0.0f, 0.0f, 10.0f, 10.0f),
+			Rectangle(20.0f, 0.0f, 10.0f, 10.0f),
+			Rectangle(40.0f, 0.0f, 10.0f, 10.0f),
+		};
+		engine::gui::DrawOperation open;
+		open.Kind = engine::gui::DrawOperationKind::BeginGroup;
+		open.Command = 1;
+		engine::gui::DrawOperation close;
+		close.Kind = engine::gui::DrawOperationKind::EndGroup;
+		close.Command = 2;
+		list.Operations = {open, close};
+		mesh.Build(list, atlas);
+		REQUIRE(mesh.Batches().size() == 3);
+		CHECK(mesh.Batches()[1].FirstCommand == 1);
+		CHECK(mesh.Batches()[2].FirstCommand == 2);
+	}
+	{
+		// A batch never crosses a collector range's edge, and inside a range a run split by an
+		// image joins up again after it rather than splitting at every later command.
+		engine::gui::DrawList list;
+		auto picture = Rectangle(0.0f, 0.0f, 10.0f, 10.0f);
+		picture.Kind = engine::gui::DrawKind::Image;
+		picture.Image = engine::core::Name("rbxasset://textures/wall");
+		list.Commands = {
+			Rectangle(0.0f, 0.0f, 10.0f, 10.0f),
+			picture,
+			Rectangle(20.0f, 0.0f, 10.0f, 10.0f),
+			Rectangle(40.0f, 0.0f, 10.0f, 10.0f),
+			Rectangle(60.0f, 0.0f, 10.0f, 10.0f),
+			Rectangle(80.0f, 0.0f, 10.0f, 10.0f),
+		};
+		list.CollectorRanges = {
+			{.Collector = engine::ecs::Entity{}, .First = 0, .Count = 4, .Spatial = false},
+		};
+		mesh.Build(list, atlas);
+		REQUIRE(mesh.Batches().size() == 4);
+		CHECK(mesh.Batches()[0].FirstCommand == 0);
+		CHECK(mesh.Batches()[1].FirstCommand == 1);
+		CHECK(mesh.Batches()[2].FirstCommand == 2);
+		CHECK(mesh.Batches()[2].IndexCount == 12);
+		CHECK(mesh.Batches()[3].FirstCommand == 4);
+		CHECK(mesh.Batches()[3].IndexCount == 12);
 	}
 	{
 		// An image starts its own batch carrying its content name; the caller resolves it. A

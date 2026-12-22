@@ -1,15 +1,15 @@
 #include "RenderFixture.hpp"
 #include "portal/SurfaceCapturePlan.hpp"
+#include "resources/ResourceImageQueue.hpp"
 
 #include <engine/core/FrameGraph.hpp>
-#include <engine/core/Metrics.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/Ribbon.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/render/interface/InterfacePass.hpp>
+#include <engine/render/pipeline/PipelineReaders.hpp>
 #include <engine/render/resources/ResourceImage.hpp>
-#include <engine/render/resources/ResourceImageQueue.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/testing/Suite.hpp>
@@ -113,7 +113,7 @@ TEST_CASE("mirror capture preserves declared HDR radiance", "[render][gpu][mirro
 	fixture.Initialise();
 	auto &renderer = fixture.Render;
 	graph::PipelineDocument document;
-	const auto basis = graph::DefaultWorldHdrDocument();
+	const auto basis = graph::FlatDocument(graph::DefaultWorldHdrDocument());
 	for (auto edit : basis.Edits()) {
 		if (edit.Kind == graph::EditKind::AddResource && edit.Name == core::Name("mirror-views")) {
 			edit.Format = graph::ResourceFormat::RGBA16F;
@@ -258,12 +258,7 @@ TEST_CASE("mirror capture preserves declared HDR radiance", "[render][gpu][mirro
 		view.Instances = mirrorRows;
 		view.Surfaces = mirrorViews;
 		BuildSurfaces(renderer, view);
-		const auto lookupProbes = [] {
-			for (const auto &counter : core::Metrics::Snapshot().Counters)
-				if (counter.Name == core::Name("render.surface_lookup.probes")) return counter.Value;
-			return 0.0;
-		};
-		const auto probesBefore = lookupProbes();
+		render::RenderCounterReader work(renderer);
 		const bool profilingBefore = core::FrameGraph::IsEnabled();
 		struct RestoreProfiling {
 			bool Enabled;
@@ -280,14 +275,15 @@ TEST_CASE("mirror capture preserves declared HDR radiance", "[render][gpu][mirro
 		for (const auto &span : core::FrameGraph::Spans())
 			if (span.Name == "compose capture opaque panes") paneMilliseconds += span.Milliseconds;
 		std::cout << "mirror composition facets=" << FACETS << " views=1 backend=SDL_GPU"
-				  << " probes=" << lookupProbes() - probesBefore << " opaque_panes_ms=" << paneMilliseconds
+				  << " probes=" << work[render::RenderCounter::SurfaceLookupProbes]
+				  << " opaque_panes_ms=" << paneMilliseconds
 				  << " dropped_spans=" << core::FrameGraph::Dropped() << '\n';
 		REQUIRE_FALSE(frame.SurfaceBudgetExceeded);
 		CHECK(frame.SurfacePasses == FACETS);
 		// The panes are coplanar, so each lies behind every other capture's clip
 		// plane, and the per-capture block and hull tests reject them before any
 		// pane lookup: the work no longer grows with the square of the panes.
-		CHECK(lookupProbes() - probesBefore < FACETS);
+		CHECK(work[render::RenderCounter::SurfaceLookupProbes] < FACETS);
 		const auto image = render::test::CaptureResource(
 			renderer,
 			core::Name("scene-image"),
@@ -742,6 +738,7 @@ TEST_CASE(
 			surface.Height = 64;
 		}
 	}
+	renderer.SetSurfaceLimit(static_cast<uint32_t>(surfaces.size()));
 	render::SceneTarget target{256, 256};
 	render::View view;
 	view.Pipeline = pipelineName;

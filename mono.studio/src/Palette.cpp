@@ -13,8 +13,11 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
+#include <functional>
 #include <imgui.h>
 #include <string>
+#include <string_view>
 #include <studio/CommandList.hpp>
 #include <studio/Editor.hpp>
 #include <studio/Keybinds.hpp>
@@ -375,6 +378,40 @@ namespace studio {
 		view("Lock Camera Direction", "Keep the camera facing one way while it moves", &DirectionLocked);
 		view("Particle Emitters", "Draw particle emitters in edit mode", &ShowParticleEmitters);
 		view("Collider Outlines", "Outline the shapes parts collide as", &ShowColliders);
+		view("Contact Points", "Show where bodies touch and which way they push", &ShowPhysicsContacts);
+		view(
+			"Contact Impulses",
+			"Show how hard each contact pushes and between which materials",
+			&ShowPhysicsImpulses
+		);
+		view(
+			"Joints and Limits",
+			"Show joints, their axes and limits, and drag a selected one's limits",
+			&ShowPhysicsJoints
+		);
+		view("Centres of Mass", "Mark where each body turns about", &ShowPhysicsMass);
+		view(
+			"Sleep and Islands",
+			"Outline bodies green while awake and by sleeping set while asleep",
+			&ShowPhysicsSleep
+		);
+		view("Wheels", "Show where each wheel touches the ground", &ShowPhysicsVehicles);
+		view(
+			"Ragdoll Limbs",
+			"Show the limbs a character would go limp into and their joint limits",
+			&ShowPhysicsRagdolls
+		);
+		view(
+			"Inertia",
+			"Show how far each body's mass sits from its centre about each axis",
+			&ShowPhysicsInertia
+		);
+		view("Assembly Roots", "Link each welded part to the root of its assembly", &ShowPhysicsAssemblies);
+		view(
+			"Continuous Collision", "Outline bodies that continuous collision sweeps", &ShowPhysicsContinuous
+		);
+		view("Triggers", "Outline trigger colliders", &ShowPhysicsTriggers);
+		view("Network Owners", "Outline simulated parts by the player that owns them", &ShowPhysicsOwners);
 		view("Show Active LOD", "Label each mesh with the level of detail it draws", &ShowActiveLod);
 		view("Character Tiers", "Label each character with its simulation tier", &ShowCharacterTiers);
 		view("LOD Debug Radii", "Draw the distances levels of detail switch at", &ShowLodDebugRadii);
@@ -447,9 +484,35 @@ namespace studio {
 		return commands;
 	}
 
+	uint64_t Editor::ToggleCommandShape() {
+		size_t shape = FocusedDiagnostics().FrustumLocked ? 1 : 0;
+		const auto mix = [&shape](std::string_view text) {
+			shape = shape * 31 + std::hash<std::string_view>{}(text);
+		};
+		for (const PluginPresentation *plugin : Plugins) {
+			if (plugin == nullptr || !plugin->Running) {
+				continue;
+			}
+			mix(PluginIdentity(*plugin));
+			for (const PluginWidget &widget : plugin->Widgets) {
+				if (widget.BuiltinPanel == BuiltinStudioPanel::None) {
+					mix(widget.Id);
+				}
+			}
+		}
+		return shape;
+	}
+
 	void Editor::RunToggleShortcuts() {
-		// Registered every frame because the list changes as plugins start and
-		// stop; `Register` finds an existing row by id and does nothing else.
+		// The whole list is a few hundred strings and closures, so it is built
+		// only when it can hold a new row or when a key it answers was pressed.
+		const uint64_t shape = ToggleCommandShape();
+		const bool changed = RegisteredToggleShape != shape;
+		if (!changed && !Keybinds::FiredRegistered()) {
+			return;
+		}
+		RegisteredToggleShape = shape;
+
 		for (const EditorCommand &command : ToggleCommands()) {
 			const Keybind &row =
 				Keybinds::Register(command.Id, command.Name, command.Description, Scope::Global);

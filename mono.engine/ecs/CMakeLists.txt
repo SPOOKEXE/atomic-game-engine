@@ -7,7 +7,6 @@
 # No vendor appears here at all, and that is the point. The storage is the
 # engine's own - Column, ComponentSet, SparseSet and the archetype behind them -
 # so nothing about a third-party ECS propagates into the templates in Store.hpp.
-# `Store::Native()` was the debt AGENTS.md described; it is paid.
 mono_add_library(ecs
 	TIER shared
 	DEPS

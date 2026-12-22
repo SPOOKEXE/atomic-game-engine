@@ -34,16 +34,15 @@
 //
 // --- the signals ----------------------------------------------------------
 //
-// `scene::AddTag`, `RemoveTag` and `RegisterTag` append each edge to the
-// table's own bounded log, and each runtime reads it past its own cursor at the
-// barrier, after the tree signals. `GetInstanceAddedSignal(tag)` is one
-// `SignalKind` filtered by the tag name on the connection, which is how
-// `GetPropertyChangedSignal` and `OpenChannel` already work.
+// Each runtime reads `scene::TakeTagChanges` at the barrier, after the tree
+// signals. `GetInstanceAddedSignal(tag)` is one `SignalKind` filtered by the tag
+// name on the connection, which is how `GetPropertyChangedSignal` and
+// `OpenChannel` already work.
 //
-// **Only edits this machine made are heard.** A replica receives masks in
-// deltas, which do not pass through `AddTag`, and a mask restored by an editor
-// undo is a component write. An instance destroyed before the barrier fires
-// nothing, because a signal cannot carry a destroyed instance.
+// An edge is an instance in the tree coming to carry the tag or ceasing to, so a
+// tagged instance fires the added signal when it is parented and the removed one
+// when it is taken out. One destroyed before the barrier fires nothing, because
+// a signal cannot carry a destroyed instance.
 //
 // @tier L9 · shared
 
@@ -87,7 +86,7 @@ namespace engine::script {
 		// spells it from cannot change what happens.
 		//
 		// Answers `false` for an instance with no `Tags` component and for a
-		// world whose thirty-two tags are spoken for, rather than raising -
+		// world whose tags are all spoken for, rather than raising -
 		// `ScriptMethods.cpp` argues that one out: a full tag table is a scene
 		// mistake and not a script one. Roblox returns nothing here; a boolean
 		// is a superset, and a script that ignores it reads identically.
@@ -123,6 +122,8 @@ namespace engine::script {
 		// answer it from a script: a mask says what one row carries and only a
 		// walk says who carries a bit.
 		//
+		// An unparented instance is left out, as on Roblox: `scene::IsCollected`.
+		//
 		// **An unregistered tag is an empty list, not an error**, which departs
 		// from the ECS surface's rule that a query naming an undeclared
 		// component raises. The two look alike and are not: a component is
@@ -145,15 +146,16 @@ namespace engine::script {
 			// use: asking what carries a tag is not a reason to give a world a
 			// tag table it had no use for.
 			const scene::TagTable *table = store.Resource<scene::TagTable>();
-			const uint32_t bit = table != nullptr ? table->Find(tag) : 0;
+			const scene::TagBits bit = table != nullptr ? table->Find(tag) : 0;
 			if (bit == 0) {
 				call.ReturnInstances({});
 				return;
 			}
 
 			std::vector<ecs::Entity> tagged;
-			store.Each<const scene::Tags>([bit, &tagged](ecs::Entity entity, const scene::Tags &tags) {
-				if ((tags.Mask & bit) != 0) {
+			scene::CollectedWalk collected(store);
+			store.Each<const scene::Tags>([&](ecs::Entity entity, const scene::Tags &tags) {
+				if ((tags.Mask & bit) != 0 && collected(entity)) {
 					tagged.push_back(entity);
 				}
 			});

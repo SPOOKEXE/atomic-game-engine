@@ -1,17 +1,27 @@
 #pragma once
 
-// Fixed-boundary, read-only observations of a physics step.
+// Read-only records of the physics pipeline, one per stage that ran.
 //
 // These are records rather than callbacks. A callback would run arbitrary host
-// code in the solver's tick and could retain or mutate world state. The pipeline
-// instead copies a small summary into a bounded world resource, and consumers
-// take completed value copies after the tick.
+// code in the solver's tick and could retain or mutate world state. A stage
+// instead copies a small summary into a bounded world resource when it ends, and
+// consumers take value copies after the tick.
+//
+// A world records while `Store::Hooks` has `core::HookFamily::Physics`, which a
+// host turns on with `Store::AskHooks` for the consumer that asked. Every physics
+// root records: Workspace, and each ViewportFrame whose `PhysicsEnabled` is true.
+// Stages called directly, outside the scheduled pipeline, record the same way.
 //
 // @tier L8 · shared
 
+#include <engine/core/HookRing.hpp>
+#include <engine/core/Name.hpp>
+
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -22,184 +32,305 @@ namespace engine::ecs {
 
 namespace engine::physics {
 
-	// Stable discovery names. These strings, rather than their enum values,
-	// identify observations outside this process.
+	// Stable discovery names, in pipeline order. These strings, rather than the
+	// enum values, identify records outside this process.
+	//@{
+	inline constexpr std::string_view PHYSICS_ASSEMBLIES_OBSERVATION = "physics.assemblies";
 	inline constexpr std::string_view PHYSICS_POST_INTEGRATION_OBSERVATION = "physics.post-integration";
-	// Discovery name for observations after narrow phase and before solving.
+	inline constexpr std::string_view PHYSICS_CONTINUOUS_OBSERVATION = "physics.continuous";
+	inline constexpr std::string_view PHYSICS_BROAD_PHASE_INDEX_OBSERVATION = "physics.broad-phase-index";
+	inline constexpr std::string_view PHYSICS_BROAD_PHASE_OBSERVATION = "physics.broad-phase";
 	inline constexpr std::string_view PHYSICS_PRE_SOLVE_OBSERVATION = "physics.pre-solve";
-	// Discovery name for observations after solving and before publication.
 	inline constexpr std::string_view PHYSICS_COMPLETED_SOLVER_OBSERVATION = "physics.completed-solver";
+	inline constexpr std::string_view PHYSICS_JOINTS_OBSERVATION = "physics.joints";
+	inline constexpr std::string_view PHYSICS_PUBLISH_OBSERVATION = "physics.publish";
+	inline constexpr std::string_view PHYSICS_CONTACT_EVENTS_OBSERVATION = "physics.contact-events";
+	inline constexpr std::string_view PHYSICS_MEMORY_OBSERVATION = "physics.memory";
+	inline constexpr std::string_view PHYSICS_QUERIES_OBSERVATION = "physics.queries";
+	//@}
 
-	// The complete discovery surface in deterministic pipeline order.
+	// The point in the pipeline a record describes.
+	enum class PhysicsObservationBoundary : uint8_t {
+		// After the welded assemblies were found, before anything moved.
+		Assemblies,
+		// After `IntegrateMotion` moved the awake bodies.
+		PostIntegration,
+		// After `SweepFastBodies`.
+		Continuous,
+		// After `SyncBroadphase` updated the dynamic and static indexes.
+		BroadPhaseIndex,
+		// After `BroadPhase` wrote the candidate pairs.
+		BroadPhase,
+		// After `NarrowPhase`, before `Solve`.
+		PreSolve,
+		// After `Solve`, before `Publish` changes a row.
+		CompletedSolver,
+		// The joints the same solve held.
+		Joints,
+		// After `Publish` wrote the solver's answer back.
+		Publish,
+		// The touches `Publish` reported.
+		ContactEvents,
+		// What the root's storage holds after `Publish`.
+		Memory,
+		// The world's queries since the previous record, once per tick. Every root's
+		// queries count together, under the Workspace root.
+		Queries,
+	};
+
+	// How many boundaries there are.
+	inline constexpr size_t PHYSICS_OBSERVATION_BOUNDARY_COUNT = 12;
+
+	// Every measured number. The comment above a group names its boundary.
+	enum class PhysicsField : uint8_t {
+		// Assemblies: the welded wholes, the parts in them, and the roots whose
+		// parts are not last step's.
+		Assemblies,
+		AssemblyParts,
+		ChangedAssemblies,
+
+		// PostIntegration
+		MovingBodies,
+
+		// Continuous. `SweptBodies` were stopped at an impact. `AdvanceFallbacks` are
+		// impacts placed by the conservative step because the exact sweep did not
+		// settle. `ImpactSegments` are the impacts of `Continuous` bodies,
+		// `ImpactClamps` the bodies held at their last one because the step ran out
+		// of segments, and `ImpactFallbacks` the pairs left to the plain sweep.
+		SweptBodies,
+		Resweeps,
+		AdvanceFallbacks,
+		DynamicCandidates,
+		InitialEvents,
+		ImpactSegments,
+		ImpactClamps,
+		ImpactFallbacks,
+
+		// BroadPhaseIndex. `TreeActive` is 1 when the dynamic half is a tree and 0
+		// when it is a grid. `EscapedLeaves` is measured only on a tree sync.
+		DynamicProxies,
+		StaticProxies,
+		TreeActive,
+		EscapedLeaves,
+		RefittedLeaves,
+		ReinsertedLeaves,
+		TreeRebuilds,
+		StaticRebuilds,
+		StaticPatches,
+		LooseStatics,
+		DynamicCellMillimetres,
+		StaticCellMillimetres,
+
+		// BroadPhase
+		Pairs,
+
+		// PreSolve
+		CandidatePairs,
+		Manifolds,
+		ReusedManifolds,
+		RebuiltManifolds,
+		RejectedManifolds,
+		CachedManifolds,
+		PendingCandidates,
+		SpeculativeManifolds,
+		SpeculativeTested,
+		SpeculativeWithinSkin,
+		// Dropped by a contact rule: one way, or switched off.
+		PassedManifolds,
+
+		// CompletedSolver. The two times are nanoseconds: solving summed over every
+		// worker, and the calling thread waiting for it.
+		SolverBodies,
+		SolverRows,
+		Islands,
+		LargestIslandBodies,
+		SerialConstraints,
+		Waves,
+		SolverSleepingBodies,
+		SleepingIslands,
+		// Sleepers this solve found disturbed and woke before it ran.
+		RousedBodies,
+		// Manifolds that push, without triggers and immovable pairs.
+		SolvedManifolds,
+		WorkerNanoseconds,
+		JoinNanoseconds,
+
+		// Joints. `CountedJoints` and `InactiveJoints` cover the whole world, so only
+		// the Workspace root has them. A working joint is driving its parts, and a
+		// broken one was loaded past its limit this step.
+		JointRows,
+		CountedJoints,
+		InactiveJoints,
+		SolvedJoints,
+		WorkingJoints,
+		BrokenJoints,
+
+		// Publish
+		WrittenBodies,
+		WokenBodies,
+		SleptBodies,
+		SleepingBodies,
+
+		// ContactEvents. Reports are what `PhysicsWorld::Reports` gained, and the
+		// dropped ones did not fit the tick.
+		BeganContacts,
+		PersistedContacts,
+		EndedContacts,
+		ContactReports,
+		DroppedReports,
+
+		// Memory
+		BroadPhaseLiveBytes,
+		BroadPhaseRetainedBytes,
+		DynamicGridLiveBytes,
+		DynamicGridRetainedBytes,
+		StaticGridLiveBytes,
+		StaticGridRetainedBytes,
+		DynamicTreeLiveBytes,
+		DynamicTreeRetainedBytes,
+		SolverLiveBytes,
+		SolverRetainedBytes,
+		PersistentLiveBytes,
+		PersistentRetainedBytes,
+		TotalLiveBytes,
+		TotalRetainedBytes,
+
+		// Queries. `TestedColliders` are the candidates the indexes handed to the
+		// exact shape test.
+		Queries,
+		QueryHits,
+		TestedColliders,
+	};
+
+	// How many fields there are.
+	inline constexpr size_t PHYSICS_FIELD_COUNT = 80;
+
+	// One measured number as a reader outside this process sees it.
+	struct PhysicsFieldInfo {
+		// The field this row describes.
+		PhysicsField Field;
+		// The boundary whose records carry it.
+		PhysicsObservationBoundary Boundary;
+		// Its stable name in MCP replies, logs and benchmark output.
+		std::string_view Name;
+		// The gauge or counter that mirrors it into `core::Metrics`.
+		std::string_view Metric;
+		// Whether the mirror adds up over records instead of holding the last one.
+		bool Counter = false;
+	};
+
+	// The complete discovery surface in pipeline order.
 	std::span<const std::string_view> PhysicsObservationHooks();
 
-	// The declared point in a fixed physics step that a record describes.
-	enum class PhysicsObservationBoundary : uint8_t {
-		// Transforms after integration and before the broad phase rebuild.
-		PostIntegration,
-		// Candidate pairs and manifolds after narrow phase, before Solve.
-		PreSolve,
-		// Solver bodies and rows after Solve, before Publish changes ECS rows.
-		CompletedSolver,
-	};
+	// The hook name of one boundary.
+	std::string_view PhysicsHookOf(PhysicsObservationBoundary boundary);
 
-	// Units used by `PhysicsObservationRecord::StepSeconds`.
-	enum class PhysicsObservationTimeUnit : uint8_t {
-		Seconds,
-	};
+	// Every field in enum order.
+	std::span<const PhysicsFieldInfo> PhysicsFields();
 
-	// Which optional values are valid in one record. A consumer must inspect this
-	// mask instead of treating zero as an unavailable count.
-	enum class PhysicsObservationAvailability : uint16_t {
-		None = 0,
-		World = 1 << 0,
-		Tick = 1 << 1,
-		PhysicsStep = 1 << 2,
-		StepInTick = 1 << 3,
-		StepSeconds = 1 << 4,
-		MovingBodies = 1 << 5,
-		CandidatePairs = 1 << 6,
-		Manifolds = 1 << 7,
-		SolverBodies = 1 << 8,
-		SolverRows = 1 << 9,
-	};
+	// The fields one boundary's records carry, in enum order.
+	std::span<const PhysicsFieldInfo> PhysicsFieldsOf(PhysicsObservationBoundary boundary);
 
-	// Combines independent observation availability flags.
-	constexpr PhysicsObservationAvailability
-	operator|(PhysicsObservationAvailability left, PhysicsObservationAvailability right) {
-		return static_cast<PhysicsObservationAvailability>(
-			static_cast<uint16_t>(left) | static_cast<uint16_t>(right)
-		);
-	}
-
-	// Reports whether an observation availability flag is present.
-	constexpr bool
-	HasObservationValue(PhysicsObservationAvailability values, PhysicsObservationAvailability value) {
-		return (static_cast<uint16_t>(values) & static_cast<uint16_t>(value)) != 0;
-	}
-
-	// The immutable identity every hook context shares. `World` is copied into
-	// the completed record, so an observation never transports a Store pointer.
-	struct PhysicsObservationIdentity {
-		// Stable discovery name of the observed boundary.
-		std::string_view Hook;
-		// Stable name of the observed world.
-		std::string_view World;
-		// World tick that contains this observation.
-		uint64_t Tick = 0;
-		// Physics step number when the clock supplies one.
-		uint64_t PhysicsStep = 0;
-		// Step ordinal within Tick when available.
-		uint32_t StepInTick = 0;
-		// Duration of the physics step.
-		float StepSeconds = 0.0f;
-		// Unit used by StepSeconds.
-		PhysicsObservationTimeUnit TimeUnit = PhysicsObservationTimeUnit::Seconds;
-		// Whether PhysicsStep identifies this record.
-		bool PhysicsStepAvailable = false;
-		// Whether StepInTick identifies this record.
-		bool StepInTickAvailable = false;
-	};
-
-	// Read-only input available immediately after `IntegrateMotion`.
-	struct PostIntegrationObservationContext {
-		// Shared immutable boundary identity.
-		const PhysicsObservationIdentity Identity;
-		// Bodies integrated at this boundary.
-		const size_t MovingBodies;
-	};
-
-	// Read-only input available after `NarrowPhase` and before `Solve`.
-	struct PreSolveObservationContext {
-		// Shared immutable boundary identity.
-		const PhysicsObservationIdentity Identity;
-		// Broad-phase candidates entering narrow phase.
-		const size_t CandidatePairs;
-		// Contact manifolds entering the solver.
-		const size_t Manifolds;
-	};
-
-	// Read-only input available after `Solve` and before `Publish`.
-	struct CompletedSolverObservationContext {
-		// Shared immutable boundary identity.
-		const PhysicsObservationIdentity Identity;
-		// Bodies processed by the solver.
-		const size_t SolverBodies;
-		// Constraint rows processed by the solver.
-		const size_t SolverRows;
-	};
-
-	// A completed copy from one declared observation point. Counts are deliberately
-	// summaries: manifold, body, and ECS storage remain private to the physics
-	// world and cannot be mutated through an observation.
+	// A completed copy from one boundary. Counts and times only: manifold, body and
+	// ECS storage stay private to the physics world.
 	struct PhysicsObservationRecord {
-		// DataFactory world ids permit 128 UTF-8 bytes. One extra byte preserves
-		// the terminating zero in this fixed, allocation-free record.
-		static constexpr size_t MAXIMUM_WORLD_NAME_BYTES = 129;
+		// The most fields one boundary has.
+		static constexpr size_t MAXIMUM_FIELDS = 14;
 
 		// Pipeline boundary described by this record.
 		PhysicsObservationBoundary Boundary = PhysicsObservationBoundary::PostIntegration;
-		// Mask of fields with meaningful values.
-		PhysicsObservationAvailability Available = PhysicsObservationAvailability::None;
-		// Null-terminated world name copied into the record.
-		std::array<char, MAXIMUM_WORLD_NAME_BYTES> World = {};
+		// Whether the world had a physics clock, which is what numbers steps.
+		bool Stepped = false;
+		// Which of `Values` were measured. `Value` reads it; zero is never "not
+		// measured".
+		uint16_t Available = 0;
+		// Name of the observed world.
+		core::Name World;
+		// The physics root's instance id, or 0 for Workspace.
+		uint64_t Root = 0;
+		// This record's place in the world's log, counted from 1.
+		uint64_t Sequence = 0;
 		// World tick containing the boundary.
 		uint64_t Tick = 0;
-		// Physics step number when supplied.
+		// Physics step number, when `Stepped`.
 		uint64_t PhysicsStep = 0;
-		// Step ordinal within Tick when supplied.
+		// Step ordinal within `Tick`, when `Stepped`.
 		uint32_t StepInTick = 0;
-		// Physics step duration.
+		// Physics step duration in seconds.
 		float StepSeconds = 0.0f;
-		// Count of integrated moving bodies.
-		uint32_t MovingBodies = 0;
-		// Count of broad-phase candidate pairs.
-		uint32_t CandidatePairs = 0;
-		// Count of narrow-phase manifolds.
-		uint32_t Manifolds = 0;
-		// Count of solver bodies.
-		uint32_t SolverBodies = 0;
-		// Count of solver constraint rows.
-		uint32_t SolverRows = 0;
-		// Unit used by StepSeconds.
-		PhysicsObservationTimeUnit TimeUnit = PhysicsObservationTimeUnit::Seconds;
+		// How long the stage ran on the calling thread. Zero for `Joints`,
+		// `ContactEvents`, `Memory` and `Queries`, which are parts of other work.
+		uint64_t StageNanoseconds = 0;
+		// Measured numbers, by place in `PhysicsFieldsOf(Boundary)`.
+		std::array<uint64_t, MAXIMUM_FIELDS> Values = {};
 
 		// Returns this boundary's stable hook name.
-		std::string_view Hook() const;
-		// Returns the copied stable world name.
-		std::string_view WorldName() const;
+		std::string_view Hook() const {
+			return PhysicsHookOf(Boundary);
+		}
+
+		// Returns a measured number, or nothing when this record does not have it.
+		std::optional<uint64_t> Value(PhysicsField field) const;
+
+		// Writes a measured number. A field of another boundary is ignored.
+		void Set(PhysicsField field, uint64_t value);
+
+		// Whether the boundary is a stage with a time of its own.
+		bool Timed() const;
 	};
 
-	// Per-world, overwrite-on-full storage. Its fixed capacity keeps observation
-	// from becoming a backlog when a consumer is absent or slow.
-	class PhysicsObservationLog {
-	  public:
-		// Maximum completed records retained for one world.
-		static constexpr size_t CAPACITY = 96;
+	// Work of the world's queries since the last `physics.queries` record. Queries
+	// take a const store and may run on several threads, so the counts are atomic.
+	// A copy starts empty.
+	struct PhysicsQueryTally {
+		mutable std::atomic<uint64_t> Queries{0};
+		mutable std::atomic<uint64_t> Hits{0};
+		mutable std::atomic<uint64_t> Tested{0};
 
-		// Copies retained records in production order.
-		std::vector<PhysicsObservationRecord> Copy() const;
-		// Returns records overwritten after the ring became full.
-		uint64_t Overwritten() const;
-
-	  private:
-		friend void RecordPostIntegration(ecs::Store &store);
-		friend void RecordPreSolve(ecs::Store &store);
-		friend void RecordCompletedSolver(ecs::Store &store);
-
-		void Append(const PhysicsObservationRecord &record);
-
-		std::array<PhysicsObservationRecord, CAPACITY> Records = {};
-		size_t First = 0;
-		size_t Count = 0;
-		uint64_t OverwrittenRecords = 0;
+		PhysicsQueryTally() = default;
+		PhysicsQueryTally(const PhysicsQueryTally &) {}
+		PhysicsQueryTally &operator=(const PhysicsQueryTally &) {
+			Queries = 0;
+			Hits = 0;
+			Tested = 0;
+			return *this;
+		}
 	};
 
-	// Returns completed observations in production order as values. The caller
-	// owns the returned records and receives no access to physics state.
+	// One world's completed records, without storage until the physics family
+	// records there. See `ecs::Store::AskHooks`.
+	struct PhysicsObservationLog {
+		// The most records kept: about ten steps of a Workspace and two frames.
+		static constexpr size_t CAPACITY = 384;
+
+		core::HookRing<PhysicsObservationRecord, CAPACITY> Records;
+		PhysicsQueryTally Tally;
+		// How many records were ever appended.
+		uint64_t Appended = 0;
+		// The world's name, interned once.
+		core::Name World;
+	};
+
+	// Returns completed records in production order as values. The caller owns
+	// them and receives no access to physics state.
 	std::vector<PhysicsObservationRecord> CopyPhysicsObservationRecords(const ecs::Store &store);
 
+	// The newest record of one boundary and root, or nothing.
+	//
+	// @param store    The world.
+	// @param boundary The boundary.
+	// @param root     The physics root's instance id, or 0 for Workspace.
+	std::optional<PhysicsObservationRecord>
+	LastPhysicsObservation(const ecs::Store &store, PhysicsObservationBoundary boundary, uint64_t root = 0);
+
+	// One number of the newest record of the boundary that carries it, or nothing
+	// when that boundary has no record or did not measure it.
+	std::optional<uint64_t> LastPhysicsValue(const ecs::Store &store, PhysicsField field, uint64_t root = 0);
+
+	// Drops a world's records. What a benchmark calls before the run it measures.
+	void ClearPhysicsObservations(ecs::Store &store);
+
 	// Number of completed records overwritten because this world's fixed ring
-	// was full. The counter is monotonic until the world is prepared again.
+	// was full. Counted until the world is prepared again or cleared.
 	uint64_t OverwrittenPhysicsObservationRecords(const ecs::Store &store);
 }

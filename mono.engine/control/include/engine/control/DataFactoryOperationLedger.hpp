@@ -5,6 +5,8 @@
 // the process: callers can inspect outcomes, but not replay raw arguments from
 // another client session.
 
+#include <engine/world/DataFactory.hpp>
+
 #include <cstddef>
 #include <deque>
 #include <nlohmann/json.hpp>
@@ -40,9 +42,18 @@ namespace engine::control {
 	class DataFactoryOperationLedger final {
 	  public:
 		// Every accepted identifier remains fenced for this surface lifetime.
-		// Admission refuses a new identifier once this bound is reached, rather
+		// Admission refuses a new identifier once either bound is reached, rather
 		// than forgetting an older lifecycle operation and allowing it to recur.
-		static constexpr size_t MAXIMUM_ENTRIES = 256;
+		//
+		// The count lets one host take thousands of pictures, at a few operations
+		// each. The bytes hold back requests that carry content, such as packages.
+		//@{
+		static constexpr size_t MAXIMUM_ENTRIES = world::MAXIMUM_DATA_FACTORY_OPERATIONS;
+		static constexpr size_t MAXIMUM_ARGUMENT_BYTES = 256 * 1024 * 1024;
+		//@}
+
+		// The most rows one audit reply may hold.
+		static constexpr size_t MAXIMUM_AUDIT_ROWS = 256;
 
 		// Replays a prior result only when tool name and canonical arguments match its key.
 		DataFactoryOperationReplay Replay(
@@ -70,6 +81,8 @@ namespace engine::control {
 		std::vector<DataFactoryOperationAudit> Recent(size_t maximum) const;
 
 	  private:
+		bool Full() const;
+
 		struct Entry {
 			std::string Tool;
 			std::string Arguments;
@@ -79,5 +92,6 @@ namespace engine::control {
 
 		std::unordered_map<std::string, Entry> Entries;
 		std::deque<std::string> Order;
+		size_t ArgumentBytes = 0;
 	};
 }

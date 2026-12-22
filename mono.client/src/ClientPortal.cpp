@@ -1,8 +1,10 @@
 #include "FrameObservation.hpp"
 #include "PortalReadiness.hpp"
+#include "RouteEndpoint.hpp"
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/game/ViewerLocale.hpp>
 #include <engine/render/weather/SurfaceWetness.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
@@ -51,7 +53,7 @@ namespace client {
 
 	void Client::PumpPortalObservation(double nowSeconds) {
 		if (!PortalPrevious) return;
-		ENGINE_PROFILE("client portal observation");
+		ENGINE_PROFILE_CAT("client portal observation", engine::core::ProfileCategory::Portals);
 		auto &observation = *PortalPrevious;
 		Universe_->Enter(observation.World, [&](engine::ecs::Store &store) {
 			observation.Connection->Poll(store, nowSeconds);
@@ -114,12 +116,60 @@ namespace client {
 		}
 	}
 
+	bool Client::CollectPortalWorld(PortalWorldView &packet, engine::world::WorldId world) {
+		using namespace engine;
+		if (!packet.InterfaceReady) {
+			const auto backend = Renderer.Backend();
+			if (!backend.Device) return false;
+			packet.InterfaceReady = packet.Interface.Initialise(backend.Device, backend.ColourFormat);
+			if (!packet.InterfaceReady) return false;
+			packet.Interface.SetImageSource([this, captured = &packet, world](const core::Name &name) {
+				const auto owner = Universe_->NameOf(world);
+				render::InterfaceImage image;
+				image.Texture = Renderer.TextureHandle(name, owner);
+				image.SampledSRGB = Renderer.TextureSamplesSRGB(name, owner);
+				image.Cell = Renderer.TextureCell(name, captured->Frame.Seconds, owner);
+				Renderer.TextureSize(name, image.Width, image.Height, owner);
+				return image;
+			});
+		}
+		bool editableImagesChanged = false;
+		const auto entered = Universe_->Enter(world, [&](ecs::Store &store) {
+			const auto owner = Universe_->NameOf(world);
+			const auto images =
+				Settings.EnableEditableImages ? EditableImages.Refresh(store, Renderer, owner) : 0;
+			editableImagesChanged = images > 0;
+			const auto meshes = Settings.EnableEditableMeshes
+									? EditableMeshes.Refresh(store, Renderer, owner)
+									: EditableMeshes.RefreshLods(store, Renderer, owner);
+			const bool shaders = render::PrepareWorldShaders(
+				store, owner, Shaders, Renderer, &packet.Interface, Settings.EnablePostProcessing
+			);
+			const bool videos = UploadVideos(world, owner);
+			VisualResourcesChanged = images > 0 || meshes > 0 || shaders || videos || VisualResourcesChanged;
+			render::SyncSurfaceWetness(Renderer, store, owner);
+			render::CollectWorldView(store, owner, packet.Frame);
+		});
+		if (entered != world::WorldStatus::Ok) return false;
+		if (editableImagesChanged) {
+			if (PortalPrevious && PortalPrevious->World == world && PortalPrevious->Content)
+				RefreshImageGraphs(*PortalPrevious->Content, std::span(&world, 1));
+			if (PortalNext && PortalNext->World == world && PortalNext->Content)
+				RefreshImageGraphs(*PortalNext->Content, std::span(&world, 1));
+			for (const auto &copy : PortalCopies)
+				if (copy->World == world && copy->Content)
+					RefreshImageGraphs(*copy->Content, std::span(&world, 1));
+		}
+		return true;
+	}
+
 	bool Client::PreparePortalWorldView(
 		PortalWorldView &packet,
 		engine::world::WorldId world,
 		engine::render::View &view,
 		uint32_t width,
-		uint32_t height
+		uint32_t height,
+		bool presented
 	) {
 		using namespace engine;
 		if (!PortalImages || width == 0 || height == 0) return false;
@@ -143,43 +193,16 @@ namespace client {
 				if (!applied) return false;
 			}
 		}
-		if (!packet.InterfaceReady) {
-			const auto backend = Renderer.Backend();
-			if (!backend.Device) return false;
-			packet.InterfaceReady = packet.Interface.Initialise(backend.Device, backend.ColourFormat);
-			if (!packet.InterfaceReady) return false;
-			packet.Interface.SetImageSource([this, captured = &packet, world](const core::Name &name) {
-				const auto owner = Universe_->NameOf(world);
-				render::InterfaceImage image;
-				image.Texture = Renderer.TextureHandle(name, owner);
-				image.SampledSRGB = Renderer.TextureSamplesSRGB(name, owner);
-				image.Cell = Renderer.TextureCell(name, captured->Frame.Seconds, owner);
-				Renderer.TextureSize(name, image.Width, image.Height, owner);
-				return image;
-			});
+		if (!presented) {
+			if (Universe_->Present(world, ParticleDeltaSeconds, Universe_->AlphaOf(world)) !=
+				world::WorldStatus::Ok)
+				return false;
+			PortalPresented.push_back(world);
 		}
-		if (Universe_->Present(world, ParticleDeltaSeconds, Universe_->AlphaOf(world)) !=
-			world::WorldStatus::Ok)
-			return false;
+		if (!CollectPortalWorld(packet, world)) return false;
 		const core::Vector2 extent{float(width), float(height)};
 		uint64_t nativeEyeRig = 0;
-		uint64_t storeIdentity = 0;
-		bool editableImagesChanged = false;
 		const auto entered = Universe_->Enter(world, [&](ecs::Store &store) {
-			const auto owner = Universe_->NameOf(world);
-			storeIdentity = store.Identity();
-			const auto images =
-				Settings.EnableEditableImages ? EditableImages.Refresh(store, Renderer, owner) : 0;
-			editableImagesChanged = images > 0;
-			const auto meshes = Settings.EnableEditableMeshes
-									? EditableMeshes.Refresh(store, Renderer, owner)
-									: EditableMeshes.RefreshLods(store, Renderer, owner);
-			const bool shaders = render::PrepareWorldShaders(
-				store, owner, Shaders, Renderer, &packet.Interface, Settings.EnablePostProcessing
-			);
-			VisualResourcesChanged = images > 0 || meshes > 0 || shaders || VisualResourcesChanged;
-			render::SyncSurfaceWetness(Renderer, store, owner);
-			render::CollectWorldView(store, Universe_->NameOf(world), packet.Frame);
 			render::View nativeEye;
 			nativeEye.EyePlayer = view.EyePlayer;
 			render::ResolveEyeBody(store, nativeEye);
@@ -192,12 +215,6 @@ namespace client {
 			packet.SurfaceLimit = uint32_t(std::max(scene::SurfaceLimitOf(store), 0));
 		});
 		if (entered != world::WorldStatus::Ok) return false;
-		if (editableImagesChanged) {
-			if (PortalPrevious && PortalPrevious->World == world && PortalPrevious->Content)
-				RefreshImageGraphs(*PortalPrevious->Content, std::span(&world, 1));
-			if (PortalNext && PortalNext->World == world && PortalNext->Content)
-				RefreshImageGraphs(*PortalNext->Content, std::span(&world, 1));
-		}
 		auto &frame = packet.Frame;
 		view.EyeHiddenRows = {};
 		view.EyeRig = nativeEyeRig;
@@ -206,7 +223,7 @@ namespace client {
 				packet.Camera,
 				{.World = world.Index,
 				 .Name = Universe_->NameOf(world),
-				 .Identity = storeIdentity,
+				 .Identity = frame.Identity,
 				 .ContentOwner = frame.Name,
 				 .ForeignContentOwners = ContentBindings,
 				 .Pipeline = packet.Pipeline},
@@ -224,12 +241,51 @@ namespace client {
 			Universe_->AlphaOf(world),
 			std::chrono::steady_clock::now(),
 			{.AdmittedDestination = Replicated,
-			 .PresentedDestination = ReportedJoin ? Replicated : world::WorldId{}}
+			 .PresentedDestination = ReportedJoin ? Replicated : world::WorldId{}},
+			&WormholeFaces
 		);
 		view.Surfaces = packet.Surfaces;
+		view.WormholeFaces = WormholeFaces;
 		packet.Interface.SetContentOwner(Universe_->NameOf(world));
 		packet.Interface.Submit(packet.Camera, extent, extent);
 		PortalDrawing = &packet;
+		return true;
+	}
+
+	bool Client::PresentedThisFrame(engine::world::WorldId world) const {
+		return world == Replicated || std::ranges::count(Simulated, world) != 0 ||
+			   std::ranges::count(PortalPresented, world) != 0;
+	}
+
+	bool Client::PrepareAwayEye(
+		engine::render::View &view, engine::world::WorldId inputWorld, uint32_t width, uint32_t height
+	) {
+		using namespace engine;
+		if (!inputWorld.IsValid() || Universe_->IsRemote(inputWorld)) return false;
+		core::Name away;
+		Universe_->Enter(inputWorld, [&](ecs::Store &store) {
+			if (const auto *eye = store.Resource<scene::EyeWorld>()) away = eye->World;
+		});
+		if (!away.IsValid()) return false;
+		static thread_local std::vector<WorldIdentity> known;
+		SurveyWorlds(*Universe_, known);
+		const auto world = ResolveDestinationWorld(known, inputWorld, away);
+		if (!world.IsValid() || Universe_->IsRemote(world)) return false;
+
+		PortalWorldView *packet = nullptr;
+		if (PortalPrevious && PortalPrevious->World == world)
+			packet = &PortalPrevious->View;
+		else {
+			if (!AwayEye || AwayEyeWorld != world) AwayEye = std::make_unique<PortalWorldView>();
+			AwayEyeWorld = world;
+			AwayEye->Pipeline = PipelineSelected;
+			packet = AwayEye.get();
+		}
+		auto eye = view;
+		eye.Slot = PORTAL_OBSERVATION_VIEW;
+		if (!PreparePortalWorldView(*packet, world, eye, width, height, PresentedThisFrame(world)))
+			return false;
+		view = std::move(eye);
 		return true;
 	}
 
@@ -247,7 +303,7 @@ namespace client {
 		bool primaryPresented
 	) {
 		using namespace engine;
-		ENGINE_PROFILE("client portal eye");
+		ENGINE_PROFILE_CAT("client portal eye", engine::core::ProfileCategory::Portals);
 		bool retainedCharacter = false;
 		Universe_->Enter(inputWorld, [&](ecs::Store &store) {
 			render::SelectFirstPersonBody(store, view);
@@ -315,6 +371,7 @@ namespace client {
 				) == world::WorldStatus::Ok) {
 				admitted = PortalPrevious->World;
 				presentedPrevious = PortalPrevious->World;
+				PortalPresented.push_back(PortalPrevious->World);
 			}
 			const auto activeDestination = AdmittedPortalCaptureWorld(core::Clock::Seconds());
 			if (activeDestination.IsValid() && activeDestination != Rendered) admitted = activeDestination;
@@ -399,7 +456,7 @@ namespace client {
 
 	bool Client::PortalSuccessorDrawable() {
 		using namespace engine;
-		ENGINE_PROFILE("client portal drawable");
+		ENGINE_PROFILE_CAT("client portal drawable", engine::core::ProfileCategory::Portals);
 		if (!PortalNext || !PortalNext->Camera || !PortalImages) return false;
 		auto &next = *PortalNext;
 		next.ProceedEyeSource = Universe_->NameOf(next.World).Text();
@@ -446,22 +503,36 @@ namespace client {
 	bool Client::ReceivePortalSession(const engine::game::PortalSessionMessage &message) {
 		using namespace engine;
 		if (message.Kind == game::PortalSessionKind::Approach) {
-			if (message.Port == 0 || PortalNext) return false;
-			if (PortalApproach && PortalApproach->Route.Seam == message.Seam &&
-				PortalApproach->Route.Destination == message.Destination) {
-				if (PortalApproach->Route.Identity == message.Identity &&
-					PortalApproach->Route.Port == message.Port) {
-					PortalApproach->Route = message;
-					PortalApproach->Deadline = core::Clock::Seconds() + 20.0;
-					return true;
-				}
+			if (message.Port == 0) return false;
+			const double deadline = core::Clock::Seconds() + 20.0;
+			const auto same = [&](const auto &copy) {
+				return copy->Route.Destination == message.Destination &&
+					   copy->Route.Identity == message.Identity && copy->Route.Port == message.Port &&
+					   copy->Route.Address == message.Address;
+			};
+			// Named again, from this world or the one just left.
+			if (const auto held = std::ranges::find_if(PortalCopies, same); held != PortalCopies.end()) {
+				(*held)->Route = message;
+				(*held)->Deadline = deadline;
+				return true;
 			}
-			DropPortalApproach();
-			PortalApproach = std::make_unique<PortalApproachReplica>();
-			PortalApproach->Route = message;
-			PortalApproach->Endpoint = ConnectedServer;
-			PortalApproach->Endpoint.Port = message.Port;
-			PortalApproach->Deadline = core::Clock::Seconds() + 20.0;
+			// The room just left and the one being entered are copies already.
+			if ((PortalPrevious && PortalPrevious->Authored.Text() == message.Destination) ||
+				(PortalNext && PortalNext->Offer.Claim.Destination == message.Destination))
+				return true;
+			DropPortalCopies([&](const PortalCopy &copy) {
+				return copy.Route.Destination == message.Destination;
+			});
+			if (PortalCopies.size() >= game::MAX_PORTAL_APPROACHES) {
+				const auto farthest = std::ranges::max_element(PortalCopies, {}, [](const auto &copy) {
+					return copy->LastDistance;
+				});
+				DropPortalCopies([over = farthest->get()](const PortalCopy &copy) { return &copy == over; });
+			}
+			auto &copy = *PortalCopies.emplace_back(std::make_unique<PortalCopy>());
+			copy.Route = message;
+			copy.Endpoint = RouteEndpoint(ConnectedServer, message.Address, message.Port);
+			copy.Deadline = deadline;
 			return true;
 		}
 		if (message.Kind == game::PortalSessionKind::Transfer) {
@@ -479,8 +550,7 @@ namespace client {
 			PortalNext = std::make_unique<PortalSuccessor>();
 			auto &next = *PortalNext;
 			next.Offer = message;
-			next.Endpoint = ConnectedServer;
-			next.Endpoint.Port = message.Port;
+			next.Endpoint = RouteEndpoint(ConnectedServer, message.Address, message.Port);
 			next.Deadline = core::Clock::Seconds() + 15;
 			next.View.Pipeline = PipelineSelected;
 			next.Readiness = std::make_shared<PortalReadinessController>(PortalReadinessSettings{
@@ -488,17 +558,21 @@ namespace client {
 				.ExitDistance = 20,
 				.CapacityBytes = static_cast<uint64_t>(Settings.PortalReadinessBudgetBytes)
 			});
-			if (PortalApproach && PortalApproach->World.IsValid() && PortalApproach->Connection &&
-				PortalApproach->Content && PortalApproachMatchesTransfer(PortalApproach->Route, message)) {
+			const auto held = std::ranges::find_if(PortalCopies, [&](const auto &copy) {
+				return copy->World.IsValid() && copy->Connection && copy->Content &&
+					   PortalApproachMatchesTransfer(copy->Route, message);
+			});
+			if (held != PortalCopies.end()) {
 				// The advisory route proved this endpoint before a receipt existed.
 				// Rebinding its callback is enough to turn the same replica into the
 				// authoritative successor without reopening a socket or reloading content.
-				auto warmed = std::move(PortalApproach);
+				auto warmed = std::move(*held);
+				PortalCopies.erase(held);
 				next.World = warmed->World;
 				next.Socket = std::move(warmed->Socket);
 				next.Connection = std::move(warmed->Connection);
 				next.Content = std::move(warmed->Content);
-				next.ReadinessDistance = warmed->LastDistance;
+				next.ReadinessDistance = std::max(warmed->LastDistance, 0.0f);
 				next.HasReadinessDistance = warmed->HasDistance;
 				if (const auto reservation = PortalPrewarmReservation(Settings))
 					(void)next.Readiness->Reserve(*reservation);
@@ -555,9 +629,10 @@ namespace client {
 						reply.Player == pending.Player)
 						pending.Committed = true;
 				});
-			} else {
-				DropPortalApproach();
 			}
+			DropPortalCopies([&](const PortalCopy &copy) {
+				return copy.Route.Destination == message.Claim.Destination;
+			});
 			return true;
 		}
 		if (!PortalNext || message.Attempt != PortalNext->Offer.Attempt) return false;
@@ -585,24 +660,37 @@ namespace client {
 		return false;
 	}
 
-	void Client::DropPortalApproach() {
-		if (!PortalApproach) return;
-		const auto world = PortalApproach->World;
-		PortalApproach.reset();
-		DropPortalReplica(world);
+	void Client::DropPortalCopies(const std::function<bool(const PortalCopy &)> &over) {
+		for (size_t index = 0; index < PortalCopies.size();) {
+			if (!over(*PortalCopies[index])) {
+				++index;
+				continue;
+			}
+			const auto world = PortalCopies[index]->World;
+			PortalCopies.erase(PortalCopies.begin() + ptrdiff_t(index));
+			DropPortalReplica(world);
+		}
+	}
+
+	const Client::PortalCopy *Client::NearestPortalCopy() const {
+		const PortalCopy *nearest = nullptr;
+		for (const auto &copy : PortalCopies)
+			if (copy->Connection && (!nearest || copy->LastDistance < nearest->LastDistance))
+				nearest = copy.get();
+		return nearest;
 	}
 
 	engine::world::WorldId Client::AdmittedPortalCaptureWorld(double nowSeconds) const {
 		PortalCaptureCandidate approach;
-		if (PortalApproach && PortalApproach->Connection) {
-			const auto &connection = *PortalApproach->Connection;
+		if (const PortalCopy *copy = NearestPortalCopy()) {
+			const auto &connection = *copy->Connection;
 			approach = {
-				PortalApproach->World,
+				copy->World,
 				connection.Admitted(),
 				connection.Joined(),
 				connection.Live(),
 				connection.Rejected(),
-				nowSeconds >= PortalApproach->Deadline
+				nowSeconds >= copy->Deadline
 			};
 		}
 		PortalCaptureCandidate successor;
@@ -637,28 +725,49 @@ namespace client {
 		return Universe_->Find(destination);
 	}
 
-	void Client::PumpPortalApproach(double nowSeconds) {
+	void Client::PumpPortalCopies(double nowSeconds) {
 		using namespace engine;
-		if (!PortalApproach) return;
-		auto &approach = *PortalApproach;
-		if (nowSeconds >= approach.Deadline) {
-			DropPortalApproach();
-			return;
-		}
-		float distance = std::numeric_limits<float>::infinity();
+		if (PortalCopies.empty()) return;
+		ENGINE_PROFILE_CAT("client portal copies", core::ProfileCategory::Portals);
+		// How far each destination's nearest mouth is, from the player or the eye.
+		std::vector<scene::WormholeRoute> routes;
+		std::vector<core::Vector3> places;
 		Universe_->Enter(Replicated, [&](ecs::Store &store) {
-			const auto *player = store.Resource<scene::LocalPlayer>();
-			const auto character = player ? scene::CharacterOf(store, player->Instance) : ecs::NULL_ENTITY;
-			const auto *placement = store.Get<scene::Transform>(character);
-			if (placement) distance = (placement->Frame.Position - approach.Route.Through.Origin).Magnitude();
+			scene::GatherWormholeRoutes(store, routes);
+			const auto place = [&](ecs::Entity entity) {
+				const auto *placement = store.Get<scene::Transform>(entity);
+				if (placement) places.push_back(placement->Frame.Position);
+			};
+			if (const auto *player = store.Resource<scene::LocalPlayer>())
+				place(scene::CharacterOf(store, player->Instance));
+			if (const auto *camera = store.Resource<scene::ActiveCamera>()) place(camera->Entity);
 		});
-		const float limit = approach.Active ? 20.0f : 16.0f;
-		if (distance > limit) {
-			DropPortalApproach();
-			return;
+		std::vector<const PortalCopy *> over;
+		for (const auto &copy : PortalCopies) {
+			float distance = std::numeric_limits<float>::infinity();
+			for (const auto &route : routes) {
+				if (route.DestinationWorld.Text() != copy->Route.Destination) continue;
+				for (const core::Vector3 &place : places)
+					distance =
+						std::min(distance, (route.MouthFrame.Position - place).Magnitude() - route.Reach);
+			}
+			if (!PumpPortalCopy(*copy, distance, nowSeconds)) over.push_back(copy.get());
 		}
+		DropPortalCopies([&](const PortalCopy &copy) { return std::ranges::count(over, &copy) != 0; });
+	}
+
+	bool Client::PumpPortalCopy(PortalCopy &approach, float distance, double nowSeconds) {
+		using namespace engine;
+		if (nowSeconds >= approach.Deadline) return false;
 		approach.LastDistance = distance;
-		approach.HasDistance = true;
+		// The world just entered may not have its mouths yet, and a copy brought
+		// along is kept for them. Its deadline still runs.
+		const float limit =
+			approach.Active ? game::PORTAL_APPROACH_DISTANCE * 1.25f : game::PORTAL_APPROACH_DISTANCE;
+		const bool near = distance <= limit;
+		if (std::isfinite(distance) && !near) return false;
+		if (!near && !approach.World.IsValid()) return true;
+		approach.HasDistance = near;
 		approach.Active = true;
 		if (!approach.World.IsValid()) {
 			world::WorldSettings settings;
@@ -666,8 +775,7 @@ namespace client {
 			settings.TickRate = Settings.TickRate;
 			approach.World = Universe_->Create(settings);
 			if (!approach.World.IsValid()) {
-				DropPortalApproach();
-				return;
+				return false;
 			}
 			Universe_->Enter(approach.World, [&](ecs::Store &store, ecs::Scheduler &systems) {
 				store.SetResource(
@@ -683,8 +791,7 @@ namespace client {
 			});
 			approach.Socket = OpenSocket(1);
 			if (!approach.Socket || !ClientIdentity) {
-				DropPortalApproach();
-				return;
+				return false;
 			}
 			replication::ConnectorSettings connecting;
 			connecting.Prediction.MaximumPending = PortalInputHistory::CAPACITY;
@@ -706,13 +813,20 @@ namespace client {
 			if (!Settings.ContentPublisherKey.empty()) (void)BuildContentClient(*approach.Content);
 			const auto world = approach.World;
 			approach.Connection->OnUserMessage([this, world](std::span<const std::byte> bytes) {
-				if (!PortalApproach || PortalApproach->World != world) return;
+				const auto held = std::ranges::find_if(PortalCopies, [&](const auto &copy) {
+					return copy->World == world;
+				});
+				if (held == PortalCopies.end()) return;
 				game::ContentDirectory directory;
 				if (game::DecodeContentDirectory(bytes, directory)) {
-					AdoptContentDirectory(*PortalApproach->Content, directory);
+					AdoptContentDirectory(*(*held)->Content, directory);
 					return;
 				}
-				if (PortalApproach->Content->Relay) (void)PortalApproach->Content->Relay->Receive(bytes);
+				if (game::PortalSessionMessage answer; game::DecodePortalSession(bytes, answer)) {
+					if (answer.Kind == game::PortalSessionKind::Approach) (*held)->Reach = answer.Reach;
+					return;
+				}
+				if ((*held)->Content->Relay) (void)(*held)->Content->Relay->Receive(bytes);
 			});
 		}
 		Universe_->Enter(approach.World, [&](ecs::Store &store) {
@@ -722,17 +836,32 @@ namespace client {
 			);
 		});
 		approach.Connection->Advance(nowSeconds);
+		// A server holds a join back for the player its client may be about to ask
+		// for. This one asks for none, and says at once that it only looks.
+		if (!approach.Greeted && approach.Connection->Admitted())
+			approach.Greeted =
+				approach.Connection->SendUser(game::EncodePortalSession(approach.Route), nowSeconds);
 		// A connector may replace a failed wire during its initial handshake.
 		// Its deadline owns that provisional period; only an exhausted exchange is terminal here.
-		if (approach.Connection->Rejected()) DropPortalApproach();
+		return !approach.Connection->Rejected();
 	}
 
 	void Client::Disconnect() {
+		// A pin a teleport or a portal brought belongs to that server alone, so
+		// the next dial gets the person's own back.
+		if (Home) Settings.ServerKey = Home->ServerKey;
+		Home.reset();
+		Teleport.Cancel();
+		PlayerOwed = false;
+		ReleaseSession();
+		Luggage = {};
+	}
+
+	void Client::ReleaseSession() {
 		using namespace engine;
 		ReconnectAt = 0.0;
 		PendingHandoff.reset();
-		TeleportToken.clear();
-		if (Connection == nullptr && !Replicated.IsValid() && !PortalNext && !PortalApproach &&
+		if (Connection == nullptr && !Replicated.IsValid() && !PortalNext && PortalCopies.empty() &&
 			!PortalPrevious)
 			return;
 		const double now = core::Clock::Seconds();
@@ -753,11 +882,13 @@ namespace client {
 			}
 			DropPortalReplica(world);
 		}
-		if (PortalApproach && PortalApproach->Connection) PortalApproach->Connection->Disconnect(now);
-		DropPortalApproach();
+		for (const auto &copy : PortalCopies)
+			if (copy->Connection) copy->Connection->Disconnect(now);
+		DropPortalCopies([](const PortalCopy &) { return true; });
 		if (PortalPrevious && PortalPrevious->Connection) PortalPrevious->Connection->Disconnect(now);
 		DropPortalObservation();
 
+		DoorwayImages.Clear(Renderer);
 		// The content session before the connection its relay sends through.
 		ContentState = std::make_unique<ContentSession>();
 		if (Connection != nullptr) Connection->Disconnect(now);
@@ -770,6 +901,14 @@ namespace client {
 
 		const world::WorldId replica = Replicated;
 		Replicated = {};
+		// A replica that never joined has no luggage, and what the client carried
+		// into it is still packed.
+		if (replica.IsValid() && ReportedJoin)
+			Universe_->Enter(replica, [this](ecs::Store &store) {
+				Luggage = game::PackTeleportLuggage(store);
+			});
+		// Only a teleport has an arrival to show the gui at.
+		if (!Teleport.Active()) Luggage.Gui.clear();
 		if (Rendered == replica) Rendered = Simulated.empty() ? world::WorldId{} : Simulated.front();
 		std::erase_if(PendingReplicaLanguages, [replica](const auto &pending) {
 			return pending.World == replica;
@@ -778,8 +917,10 @@ namespace client {
 
 		ConnectedServer = {};
 		ReportedJoin = false;
+		SentLocale.clear();
 		ReportedAdmission = false;
 		FreshAdmissionSent = false;
+		AdmissionRefused = false;
 		InitialPortalViewsReady = false;
 		NetworkSampled = false;
 		CapturedReadyDestinations.clear();
@@ -792,11 +933,35 @@ namespace client {
 
 	bool Client::Connect(const std::string &address) {
 		Disconnect();
+		return Dial(address);
+	}
+
+	bool Client::Dial(const std::string &address) {
+		ReleaseSession();
 		Settings.ConnectAddress = address;
 		if (address.empty()) return false;
 		if (BeginConnecting()) return true;
-		Disconnect();
+		ReleaseSession();
 		return false;
+	}
+
+	void Client::GoHome(double nowSeconds) {
+		if (Settings.ReconnectAttempts <= 0 || !Home) return;
+		if (engine::net::Endpoint::Parse(Settings.ConnectAddress) == Home->Server) return;
+		ENGINE_WARN("client: gave up on {}; going home to {}", Settings.ConnectAddress, Home->Server.Text());
+		Settings.ConnectAddress = Home->Server.Text();
+		Settings.ServerKey = Home->ServerKey;
+		ReconnectsLeft = Settings.ReconnectAttempts;
+		ReconnectAt = nowSeconds;
+	}
+
+	void Client::PlanRedial(double nowSeconds) {
+		if (ReconnectsLeft <= 0) {
+			GoHome(nowSeconds);
+			return;
+		}
+		ReconnectsLeft--;
+		ReconnectAt = nowSeconds + 1.0;
 	}
 
 	void Client::DropPortalReplica(engine::world::WorldId world) {
@@ -810,12 +975,20 @@ namespace client {
 		Views.Untrack(world);
 		if (PortalImages) PortalImages->RemoveWorld(world);
 		Renderer.ForgetWorld(world.Index, Universe_->NameOf(world));
+		DoorwayPackets.erase(world.Index);
+		if (AwayEyeWorld == world) {
+			if (PortalDrawing == AwayEye.get()) PortalDrawing = nullptr;
+			AwayEye.reset();
+			AwayEyeWorld = {};
+		}
 		Shaders.DropOwner(Universe_->NameOf(world));
 		Interface.DropContentOwner(Universe_->NameOf(world));
 		Renderer.DropContentOwner(Universe_->NameOf(world));
 		VisualResourcesChanged = true;
 		if (auto sound = Stages.find(world.Index); sound != Stages.end() && Sound)
 			sound->second.Clear(Sound->Mixer());
+		if (auto video = VideoStages.find(world.Index); video != VideoStages.end())
+			(void)video->second.Clear(Sound ? &Sound->Mixer() : nullptr);
 		std::erase_if(Runtimes, [world](const auto &runtime) { return runtime.first == world; });
 		ForgetWorldPipeline(world);
 		// Camera histories are keyed by world name, and each hop names a new world.
@@ -832,7 +1005,7 @@ namespace client {
 	void Client::PumpPortalSuccessor(double nowSeconds, bool presentationReady) {
 		using namespace engine;
 		if (!PortalNext) return;
-		ENGINE_PROFILE("client portal successor");
+		ENGINE_PROFILE_CAT("client portal successor", engine::core::ProfileCategory::Portals);
 		auto &next = *PortalNext;
 		next.PromotionBlocker = nullptr;
 		next.ProceedBlocker = nullptr;
@@ -1124,7 +1297,8 @@ namespace client {
 				evidence.RequiredAssetRevision = scanned->second;
 				evidence.ResidentAssetRevision = evidence.AssetsResident ? scanned->second : 0;
 			}
-			if (!next.Content->Client) {
+			const bool nothingPublished = next.Content->Client && next.Content->Client->Exhausted();
+			if (!next.Content->Client || nothingPublished) {
 				// Embedded images must reach owner-scoped residency before adoption;
 				// no external origin is needed to upload their replicated pixels.
 				Universe_->Enter(next.World, [&](ecs::Store &store) {
@@ -1140,6 +1314,11 @@ namespace client {
 						CollectWantedContent(store, wanted);
 						next.UndeliverableAssetNames = static_cast<size_t>(
 							std::count_if(wanted.begin(), wanted.end(), [&](core::Name name) {
+								// Like a name the catalogue lacks, one that no source can
+								// answer is drawn as missing and holds nobody back.
+								if (nothingPublished &&
+									OriginFreePortalContent(name.Text()) == PortalOriginFreeContent::External)
+									return false;
 								return !OriginFreePortalContentResident(name, Renderer, owner);
 							})
 						);
@@ -1349,8 +1528,18 @@ namespace client {
 		PlayDirectorySession = PlayDirectoryRevision = 0;
 		ConnectedServer = next.Endpoint;
 		Settings.ConnectAddress = next.Endpoint.Text();
+		// A redial must expect this server's key, not the one it was reached from.
+		Settings.ServerKey = next.Offer.Identity.ToHex();
 		Replicated = next.World;
+		// Teleport settings last as long as the client, and this is a new store.
+		game::TeleportLuggage settings;
+		Universe_->Enter(previous, [&](ecs::Store &store) { settings = game::PackTeleportLuggage(store); });
+		settings.Gui.clear();
+		Universe_->Enter(Replicated, [&](ecs::Store &store) {
+			game::UnpackTeleportLuggage(store, settings);
+		});
 		ReportedJoin = true;
+		SentLocale.clear();
 		ReportedAdmission = true;
 		FreshAdmissionSent = true;
 		InputLocalEpoch = localInputEpoch;

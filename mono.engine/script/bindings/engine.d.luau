@@ -192,8 +192,13 @@ declare extern type ChangedSignal with
 end
 
 declare extern type RemoteEventSignal with
-	function Connect(self, handler: (payload: string, sender: Player?) -> ()): RBXScriptConnection
-	function Once(self, handler: (payload: string, sender: Player?) -> ()): RBXScriptConnection
+	function Connect(self, handler: (sender: Player, ...any) -> ()): RBXScriptConnection
+	function Once(self, handler: (sender: Player, ...any) -> ()): RBXScriptConnection
+end
+
+declare extern type RemoteClientEventSignal with
+	function Connect(self, handler: (...any) -> ()): RBXScriptConnection
+	function Once(self, handler: (...any) -> ()): RBXScriptConnection
 end
 
 -- `ChangeHistoryService`'s events, answered in Studio plugins only.
@@ -309,6 +314,112 @@ declare extern type TouchPinchSignal with
 	): RBXScriptConnection
 end
 
+-- What `TouchPan` calls a handler with.
+declare extern type TouchPanSignal with
+	function Connect(
+		self,
+		handler: (
+			touchPositions: { Vector2 },
+			totalTranslation: Vector2,
+			velocity: Vector2,
+			state: Enum_UserInputState,
+			gameProcessedEvent: boolean
+		) -> ()
+	): RBXScriptConnection
+	function Once(
+		self,
+		handler: (
+			touchPositions: { Vector2 },
+			totalTranslation: Vector2,
+			velocity: Vector2,
+			state: Enum_UserInputState,
+			gameProcessedEvent: boolean
+		) -> ()
+	): RBXScriptConnection
+end
+
+-- What `TouchSwipe` calls a handler with.
+declare extern type TouchSwipeSignal with
+	function Connect(
+		self,
+		handler: (
+			swipeDirection: Enum_SwipeDirection,
+			numberOfTouches: number,
+			gameProcessedEvent: boolean
+		) -> ()
+	): RBXScriptConnection
+	function Once(
+		self,
+		handler: (
+			swipeDirection: Enum_SwipeDirection,
+			numberOfTouches: number,
+			gameProcessedEvent: boolean
+		) -> ()
+	): RBXScriptConnection
+end
+
+-- What `TouchLongPress` calls a handler with.
+declare extern type TouchLongPressSignal with
+	function Connect(
+		self,
+		handler: (
+			touchPositions: { Vector2 },
+			state: Enum_UserInputState,
+			gameProcessedEvent: boolean
+		) -> ()
+	): RBXScriptConnection
+	function Once(
+		self,
+		handler: (
+			touchPositions: { Vector2 },
+			state: Enum_UserInputState,
+			gameProcessedEvent: boolean
+		) -> ()
+	): RBXScriptConnection
+end
+
+-- What `TouchTapInWorld` calls a handler with.
+declare extern type TouchTapInWorldSignal with
+	function Connect(
+		self,
+		handler: (
+			position: Vector2,
+			processedByUI: boolean
+		) -> ()
+	): RBXScriptConnection
+	function Once(
+		self,
+		handler: (
+			position: Vector2,
+			processedByUI: boolean
+		) -> ()
+	): RBXScriptConnection
+end
+
+-- What `TouchRotate` calls a handler with.
+declare extern type TouchRotateSignal with
+	function Connect(
+		self,
+		handler: (
+			touchPositions: { Vector2 },
+			rotation: number,
+			velocity: number,
+			state: Enum_UserInputState,
+			gameProcessedEvent: boolean
+		) -> ()
+	): RBXScriptConnection
+	function Once(
+		self,
+		handler: (
+			touchPositions: { Vector2 },
+			rotation: number,
+			velocity: number,
+			state: Enum_UserInputState,
+			gameProcessedEvent: boolean
+		) -> ()
+	): RBXScriptConnection
+end
+
 -- What the gamepad connection signals call a handler with.
 declare extern type GamepadConnectionSignal with
 	function Connect(self, handler: (gamepad: Enum_UserInputType) -> ()): RBXScriptConnection
@@ -333,6 +444,10 @@ declare extern type UserInputServiceType with
 
 	-- True when the machine has a touch screen or a finger has landed.
 	read TouchEnabled: boolean
+
+	-- What to show prompts and controls for: the kind of device last used, among
+	-- the ones this machine has.
+	read PreferredInput: Enum_PreferredInput
 
 	-- These devices are not implemented, so their capability flags stay false.
 	read VREnabled: boolean
@@ -365,18 +480,38 @@ declare extern type UserInputServiceType with
 	-- `UserInputType.Touch` and the finger's position in window pixels.
 	-- `gameProcessedEvent` is true when the finger landed on a GUI element
 	-- that takes input. `InputBegan`, `InputChanged` and `InputEnded` fire for
-	-- each finger as well.
+	-- each finger as well, and so do a `GuiObject`'s, all with the same object.
 	read TouchStarted: InputSignal
 	read TouchMoved: InputSignal
 	read TouchEnded: InputSignal
 
-	-- A finger lifted soon after landing without travelling or pinching.
+	-- A finger lifted soon after landing without travelling. `TouchTapInWorld`
+	-- fires for the same tap with its one position.
 	read TouchTap: TouchTapSignal
+	read TouchTapInWorld: TouchTapInWorldSignal
+
+	-- A finger held half a second where it landed, then each move until it lifts.
+	read TouchLongPress: TouchLongPressSignal
 
 	-- Two fingers moving apart or together: their positions, their distance
 	-- over the distance when the pinch began, how fast that changes per
 	-- second, and `Begin`, `Change` or `End`.
 	read TouchPinch: TouchPinchSignal
+
+	-- The same two fingers turning around each other: the turn since it began, in
+	-- radians and clockwise, and how fast it turns per second.
+	read TouchRotate: TouchRotateSignal
+
+	-- The held fingers dragged: the first two's positions, how far they moved
+	-- together since the first landed, and pixels per second.
+	read TouchPan: TouchPanSignal
+
+	-- A quick drag that lifted: which way, and how many fingers.
+	read TouchSwipe: TouchSwipeSignal
+
+	-- Fires with nothing when the property's answer changes: `TouchEnabled` and
+	-- the other device flags, `PreferredInput`, or a property a script wrote.
+	function GetPropertyChangedSignal(self, property: string): PropertyChangedSignal
 
 	function IsKeyDown(self, key: Enum_KeyCode): boolean
 
@@ -412,9 +547,9 @@ end
 
 -- **What `UserInputService` deliberately does not have**, which is the half a
 -- migrating author needs most. `script/src/UserInputService.cpp` names each and
--- what closing it would take; the short version is that there is no touch
--- surface, cursor image in `render` or keyboard-layout query below L12, so the
--- six touch signals, `MouseIcon` and `GetStringForKeyCode` remain absent.
+-- what closing it would take; the short version is that there is no cursor
+-- image in `render` or keyboard-layout query below L12, so `MouseIcon` and
+-- `GetStringForKeyCode` remain absent.
 -- `TextBoxFocused` and its twin are absent for a different reason: the
 -- fact exists and reaches a script as `textBox.Focused`, and a world-subject row
 -- firing about an instance would put the two input pumps in each other's work.
@@ -428,9 +563,8 @@ declare UserInputService: UserInputServiceType
 -- touch surface, so the pair is not bound and reporting them as empty strings
 -- would claim they had been set to nothing.
 declare extern type BoundActionInfo with
-	-- The keys this action claims. **Keys only**: `BindAction` takes
-	-- `Enum.KeyCode` here where Roblox also takes `Enum.UserInputType`.
-	read inputTypes: { Enum_KeyCode }
+	-- The keys and input types this action claims, in the order they were bound.
+	read inputTypes: { Enum_KeyCode | Enum_UserInputType }
 
 	read priorityLevel: number
 
@@ -457,12 +591,16 @@ declare extern type ContextActionServiceType with
 	-- `Enum.ContextActionResult.Pass` hands the press to the next claim down;
 	-- `Sink`, `nil`, or a handler that raised, stop it here. Returning nothing is
 	-- the ordinary case and sinks, which is Roblox's default.
+	--
+	-- An `Enum.UserInputType` claims every input of that type: `MouseButton1`
+	-- for clicks, `MouseWheel` for the wheel. A press the interface took, or a
+	-- key typed into a `TextBox`, does not start an action.
 	function BindAction(
 		self,
 		name: string,
 		handler: (string, Enum_UserInputState, InputObject) -> Enum_ContextActionResult?,
 		createTouchButton: boolean,
-		...: Enum_KeyCode
+		...: Enum_KeyCode | Enum_UserInputType
 	): ()
 
 	function BindActionAtPriority(
@@ -471,7 +609,7 @@ declare extern type ContextActionServiceType with
 		handler: (string, Enum_UserInputState, InputObject) -> Enum_ContextActionResult?,
 		createTouchButton: boolean,
 		priority: number,
-		...: Enum_KeyCode
+		...: Enum_KeyCode | Enum_UserInputType
 	): ()
 
 	function UnbindAction(self, name: string): ()
@@ -531,21 +669,22 @@ declare extern type AncestrySignal with
 	function Once(self, handler: (instance: Instance, parent: Instance) -> ()): RBXScriptConnection
 end
 
--- The 2D tree's input, in two shapes because the arguments differ.
+-- The 2D tree's input, in three shapes because the arguments differ.
 --
--- **`GuiSignal` takes no arguments and that is deliberate rather than
--- unfinished.** Roblox hands `Activated`, `InputBegan` and `InputEnded` an
--- `InputObject`, and a handler that cannot rely on an argument is better than
--- one relying on an argument that will move.
---
--- **The datatype exists since v0.16 and this still takes none**, which is a
--- narrower gap than it was. `gui::GuiEvent` carries a kind, an entity and two
--- points - no key, no button, no `Enum.UserInputType` - so an `InputObject`
--- built for these would have to *invent* the field a handler reads it for. What
--- closing it needs is `gui::Router` recording which button produced an event.
+-- `GuiSignal` takes no arguments: Roblox hands `Activated` an `InputObject`,
+-- and here a key, a gamepad or a screen reader can activate a button with no
+-- pointer report behind it.
 declare extern type GuiSignal with
 	function Connect(self, handler: () -> ()): RBXScriptConnection
 	function Once(self, handler: () -> ()): RBXScriptConnection
+end
+
+-- What a `GuiObject`'s `InputBegan`, `InputChanged` and `InputEnded` call a
+-- handler with: which button, finger, motion or wheel notch it was, in canvas
+-- pixels.
+declare extern type InputObjectSignal with
+	function Connect(self, handler: (input: InputObject) -> ()): RBXScriptConnection
+	function Once(self, handler: (input: InputObject) -> ()): RBXScriptConnection
 end
 
 -- `tween.Completed`, which takes no arguments.
@@ -566,13 +705,77 @@ declare extern type AnimationTrackSignal with
 	function Once(self, handler: () -> ()): RBXScriptConnection
 end
 
+-- A `VideoFrame`'s signals, each called with the `Video` it is about.
+declare extern type VideoSignal with
+	function Connect(self, handler: (video: string) -> ()): RBXScriptConnection
+	function Once(self, handler: (video: string) -> ()): RBXScriptConnection
+end
+
+-- A `Sound`'s signals, each called with the `SoundId` it is about.
+declare extern type SoundSignal with
+	function Connect(self, handler: (soundId: string) -> ()): RBXScriptConnection
+	function Once(self, handler: (soundId: string) -> ()): RBXScriptConnection
+end
+
+-- `sound.DidLoop`, which adds how many times it has looped since `Play`.
+declare extern type SoundLoopSignal with
+	function Connect(self, handler: (soundId: string, numOfTimesLooped: number) -> ()): RBXScriptConnection
+	function Once(self, handler: (soundId: string, numOfTimesLooped: number) -> ()): RBXScriptConnection
+end
+
 -- `humanoid.StateChanged`, called with the state left and the state entered.
 declare extern type StateChangedSignal with
 	function Connect(self, handler: (old: string, new: string) -> ()): RBXScriptConnection
 	function Once(self, handler: (old: string, new: string) -> ()): RBXScriptConnection
 end
 
--- `humanoid.Jumping` and `FreeFalling`, called with whether the state began.
+-- `WorldStreamingService.CellActivated` and `CellDeactivated`.
+declare extern type CellRevisionSignal with
+	function Connect(self, handler: (cell: string, revision: number) -> ()): RBXScriptConnection
+	function Once(self, handler: (cell: string, revision: number) -> ()): RBXScriptConnection
+end
+
+-- `WorldStreamingService.OriginMoved`, called with what to add to a position a
+-- script kept, before anything else runs after the move.
+declare extern type OriginMovedSignal with
+	function Connect(self, handler: (shift: Vector3) -> ()): RBXScriptConnection
+	function Once(self, handler: (shift: Vector3) -> ()): RBXScriptConnection
+end
+
+-- `WorldStreamingService.CellSuspended`, called with the cell.
+declare extern type CellSignal with
+	function Connect(self, handler: (cell: string) -> ()): RBXScriptConnection
+	function Once(self, handler: (cell: string) -> ()): RBXScriptConnection
+end
+
+-- `WorldStreamingService.PlayerEnteredRegion` and `PlayerLeftRegion`. The region
+-- is nil when it was destroyed.
+declare extern type RegionVisitSignal with
+	function Connect(self, handler: (player: Player, region: StreamingRegion?) -> ()): RBXScriptConnection
+	function Once(self, handler: (player: Player, region: StreamingRegion?) -> ()): RBXScriptConnection
+end
+
+-- `WorldStreamingService.RegionReady`, called with a group that is all here, and
+-- `RegionLeaving`, with one nobody wants any more.
+declare extern type RegionSignal with
+	function Connect(self, handler: (region: StreamingRegion?) -> ()): RBXScriptConnection
+	function Once(self, handler: (region: StreamingRegion?) -> ()): RBXScriptConnection
+end
+
+-- `WorldStreamingService.CellResumed`, called with the cell and the seconds of
+-- simulation it stood still if it is `OfflineAdvance`, else zero.
+declare extern type CellResumedSignal with
+	function Connect(self, handler: (cell: string, seconds: number) -> ()): RBXScriptConnection
+	function Once(self, handler: (cell: string, seconds: number) -> ()): RBXScriptConnection
+end
+
+-- `WorldStreamingService.CellFailed`, called with the cell and why.
+declare extern type CellFailedSignal with
+	function Connect(self, handler: (cell: string, reason: string) -> ()): RBXScriptConnection
+	function Once(self, handler: (cell: string, reason: string) -> ()): RBXScriptConnection
+end
+
+-- `humanoid.Jumping`, `FreeFalling` and `PlatformStanding`, called with whether the state began.
 declare extern type StateActiveSignal with
 	function Connect(self, handler: (active: boolean) -> ()): RBXScriptConnection
 	function Once(self, handler: (active: boolean) -> ()): RBXScriptConnection
@@ -652,19 +855,49 @@ end
 
 -- --- queries ---------------------------------------------------------------
 
+-- The filter every world query takes. What each member leaves out is decided
+-- before any exact shape is tested.
 declare extern type RaycastParams with
+	-- Finds only what this group collides with. Raises for a group nobody
+	-- registered.
 	CollisionGroup: string
 
-	-- The most entities an overlap or a cast will report. Ignored by `Raycast`,
-	-- which reports one hit or none.
-	--
-	-- A result exactly this long may have been truncated, which is the author's
-	-- own instruction rather than a silent loss. Clamped to 65536.
+	-- The most parts an overlap or a cast reports, at most 65536. `Raycast` and
+	-- the casts that answer with one hit ignore it.
 	MaxParts: number
+
+	-- `Exclude` passes through the listed instances and everything under them.
+	-- `Include` finds only those.
+	FilterType: "Exclude" | "Include"
+	FilterDescendantsInstances: { Instance }
+
+	-- What to do with parts whose `CanCollide` is false.
+	Triggers: "Include" | "Exclude" | "Only"
+
+	-- What the answer is for. A camera or an aim passes through parts marked
+	-- with `PhysicsService:SetQueryPassThrough`. Movement passes through
+	-- one-way surfaces that its direction may pass.
+	Purpose: "Any" | "Movement" | "Camera" | "Aim"
+
+	-- Whether the last query asked with this found more than it reported.
+	read Truncated: boolean
 end
 
 declare RaycastParams: {
 	new: () -> RaycastParams,
+}
+
+-- Where a query met a part. `Distance` is along the motion, and for
+-- `GetClosestPoint` it is how far the surface is, negative inside.
+export type RaycastResult = {
+	Instance: Instance,
+	Position: Vector3,
+	Normal: Vector3,
+	Distance: number,
+	-- The part's surface name: what it feels like, not what it looks like.
+	Material: string,
+	-- The query began inside the part, so `Distance` is zero.
+	StartsInside: boolean,
 }
 
 -- --- the enums ------------------------------------------------------------
@@ -672,6 +905,9 @@ declare RaycastParams: {
 declare extern type EnumItem with
 	Name: string
 	EnumType: string
+end
+
+declare extern type Enum_ActuatorType extends EnumItem with
 end
 
 declare extern type Enum_AlphaMode extends EnumItem with
@@ -687,6 +923,12 @@ declare extern type Enum_AnimationPriority extends EnumItem with
 end
 
 declare extern type Enum_ApplyStrokeMode extends EnumItem with
+end
+
+declare extern type Enum_ArrangeMode extends EnumItem with
+end
+
+declare extern type Enum_AspectMode extends EnumItem with
 end
 
 declare extern type Enum_AspectType extends EnumItem with
@@ -725,6 +967,9 @@ end
 declare extern type Enum_ClothEdge extends EnumItem with
 end
 
+declare extern type Enum_ClothFabric extends EnumItem with
+end
+
 declare extern type Enum_ClothSolver extends EnumItem with
 end
 
@@ -740,10 +985,16 @@ end
 declare extern type Enum_CollectorScaleMode extends EnumItem with
 end
 
+declare extern type Enum_CollisionDetection extends EnumItem with
+end
+
 declare extern type Enum_ConstraintMotion extends EnumItem with
 end
 
 declare extern type Enum_ContextActionResult extends EnumItem with
+end
+
+declare extern type Enum_CornerMode extends EnumItem with
 end
 
 declare extern type Enum_DeformColliderShape extends EnumItem with
@@ -779,10 +1030,16 @@ end
 declare extern type Enum_Font extends EnumItem with
 end
 
+declare extern type Enum_GuiState extends EnumItem with
+end
+
 declare extern type Enum_HighlightDepthMode extends EnumItem with
 end
 
 declare extern type Enum_HorizontalAlignment extends EnumItem with
+end
+
+declare extern type Enum_HumanoidStateType extends EnumItem with
 end
 
 declare extern type Enum_IKSolver extends EnumItem with
@@ -854,6 +1111,12 @@ end
 declare extern type Enum_NormalId extends EnumItem with
 end
 
+declare extern type Enum_OutlineMode extends EnumItem with
+end
+
+declare extern type Enum_PaddingMode extends EnumItem with
+end
+
 declare extern type Enum_PartType extends EnumItem with
 end
 
@@ -884,6 +1147,9 @@ end
 declare extern type Enum_PassStage extends EnumItem with
 end
 
+declare extern type Enum_PreferredInput extends EnumItem with
+end
+
 declare extern type Enum_RenderPriority extends EnumItem with
 end
 
@@ -893,7 +1159,13 @@ end
 declare extern type Enum_RibbonTool extends EnumItem with
 end
 
+declare extern type Enum_SafeAreaCompatibility extends EnumItem with
+end
+
 declare extern type Enum_ScaleType extends EnumItem with
+end
+
+declare extern type Enum_ScreenInsets extends EnumItem with
 end
 
 declare extern type Enum_ScreenSpaceReflectionsQuality extends EnumItem with
@@ -917,6 +1189,9 @@ end
 declare extern type Enum_SizeConstraint extends EnumItem with
 end
 
+declare extern type Enum_SizeLimitMode extends EnumItem with
+end
+
 declare extern type Enum_SkyboxComputeShader extends EnumItem with
 end
 
@@ -932,6 +1207,21 @@ end
 declare extern type Enum_StartCorner extends EnumItem with
 end
 
+declare extern type Enum_StreamingCellPolicy extends EnumItem with
+end
+
+declare extern type Enum_StreamingCellSimulation extends EnumItem with
+end
+
+declare extern type Enum_StreamingMode extends EnumItem with
+end
+
+declare extern type Enum_StreamingRegionLoad extends EnumItem with
+end
+
+declare extern type Enum_StreamingRegionShape extends EnumItem with
+end
+
 declare extern type Enum_StrokeSizingMode extends EnumItem with
 end
 
@@ -941,10 +1231,25 @@ end
 declare extern type Enum_SurfaceSizingMode extends EnumItem with
 end
 
+declare extern type Enum_SwipeDirection extends EnumItem with
+end
+
 declare extern type Enum_TeleportRequestDecision extends EnumItem with
 end
 
+declare extern type Enum_TeleportResult extends EnumItem with
+end
+
+declare extern type Enum_TeleportState extends EnumItem with
+end
+
 declare extern type Enum_TensionSource extends EnumItem with
+end
+
+declare extern type Enum_TextDirection extends EnumItem with
+end
+
+declare extern type Enum_TextFitMode extends EnumItem with
 end
 
 declare extern type Enum_TextTruncate extends EnumItem with
@@ -1011,6 +1316,11 @@ declare extern type Enum_ZIndexBehavior extends EnumItem with
 end
 
 declare Enum: {
+	ActuatorType: {
+		None: Enum_ActuatorType,
+		Motor: Enum_ActuatorType,
+		Servo: Enum_ActuatorType,
+	},
 	AlphaMode: {
 		Overlay: Enum_AlphaMode,
 		Transparency: Enum_AlphaMode,
@@ -1035,6 +1345,17 @@ declare Enum: {
 	ApplyStrokeMode: {
 		Contextual: Enum_ApplyStrokeMode,
 		Border: Enum_ApplyStrokeMode,
+	},
+	ArrangeMode: {
+		None: Enum_ArrangeMode,
+		Vertical: Enum_ArrangeMode,
+		Horizontal: Enum_ArrangeMode,
+		Grid: Enum_ArrangeMode,
+	},
+	AspectMode: {
+		None: Enum_AspectMode,
+		Fit: Enum_AspectMode,
+		FillParent: Enum_AspectMode,
 	},
 	AspectType: {
 		FitWithinMaxSize: Enum_AspectType,
@@ -1102,6 +1423,13 @@ declare Enum: {
 		Left: Enum_ClothEdge,
 		Right: Enum_ClothEdge,
 	},
+	ClothFabric: {
+		Custom: Enum_ClothFabric,
+		RubberMat: Enum_ClothFabric,
+		Net: Enum_ClothFabric,
+		Canvas: Enum_ClothFabric,
+		Silk: Enum_ClothFabric,
+	},
 	ClothSolver: {
 		XPBD: Enum_ClothSolver,
 		VBD: Enum_ClothSolver,
@@ -1127,6 +1455,11 @@ declare Enum: {
 		Integer: Enum_CollectorScaleMode,
 		None: Enum_CollectorScaleMode,
 	},
+	CollisionDetection: {
+		Swept: Enum_CollisionDetection,
+		Discrete: Enum_CollisionDetection,
+		Continuous: Enum_CollisionDetection,
+	},
 	ConstraintMotion: {
 		Locked: Enum_ConstraintMotion,
 		Limited: Enum_ConstraintMotion,
@@ -1135,6 +1468,11 @@ declare Enum: {
 	ContextActionResult: {
 		Sink: Enum_ContextActionResult,
 		Pass: Enum_ContextActionResult,
+	},
+	CornerMode: {
+		None: Enum_CornerMode,
+		Rounded: Enum_CornerMode,
+		Pill: Enum_CornerMode,
 	},
 	DeformColliderShape: {
 		Sphere: Enum_DeformColliderShape,
@@ -1202,6 +1540,12 @@ declare Enum: {
 		Italic: Enum_Font,
 		Code: Enum_Font,
 	},
+	GuiState: {
+		Idle: Enum_GuiState,
+		Hover: Enum_GuiState,
+		Press: Enum_GuiState,
+		NonInteractable: Enum_GuiState,
+	},
 	HighlightDepthMode: {
 		AlwaysOnTop: Enum_HighlightDepthMode,
 		Occluded: Enum_HighlightDepthMode,
@@ -1210,6 +1554,26 @@ declare Enum: {
 		Left: Enum_HorizontalAlignment,
 		Center: Enum_HorizontalAlignment,
 		Right: Enum_HorizontalAlignment,
+	},
+	HumanoidStateType: {
+		FallingDown: Enum_HumanoidStateType,
+		Ragdoll: Enum_HumanoidStateType,
+		GettingUp: Enum_HumanoidStateType,
+		Jumping: Enum_HumanoidStateType,
+		Swimming: Enum_HumanoidStateType,
+		Freefall: Enum_HumanoidStateType,
+		Flying: Enum_HumanoidStateType,
+		Landed: Enum_HumanoidStateType,
+		Running: Enum_HumanoidStateType,
+		RunningNoPhysics: Enum_HumanoidStateType,
+		StrafingNoPhysics: Enum_HumanoidStateType,
+		Climbing: Enum_HumanoidStateType,
+		Seated: Enum_HumanoidStateType,
+		PlatformStanding: Enum_HumanoidStateType,
+		Dead: Enum_HumanoidStateType,
+		Physics: Enum_HumanoidStateType,
+		None: Enum_HumanoidStateType,
+		Idle: Enum_HumanoidStateType,
 	},
 	IKSolver: {
 		TwoBone: Enum_IKSolver,
@@ -1302,6 +1666,22 @@ declare Enum: {
 		F11: Enum_KeyCode,
 		F12: Enum_KeyCode,
 		Slash: Enum_KeyCode,
+		Semicolon: Enum_KeyCode,
+		Quote: Enum_KeyCode,
+		Comma: Enum_KeyCode,
+		Period: Enum_KeyCode,
+		Minus: Enum_KeyCode,
+		Equals: Enum_KeyCode,
+		LeftBracket: Enum_KeyCode,
+		RightBracket: Enum_KeyCode,
+		BackSlash: Enum_KeyCode,
+		Backquote: Enum_KeyCode,
+		Insert: Enum_KeyCode,
+		Delete: Enum_KeyCode,
+		Home: Enum_KeyCode,
+		End: Enum_KeyCode,
+		PageUp: Enum_KeyCode,
+		PageDown: Enum_KeyCode,
 		ButtonA: Enum_KeyCode,
 		ButtonB: Enum_KeyCode,
 		ButtonX: Enum_KeyCode,
@@ -1461,6 +1841,16 @@ declare Enum: {
 		Bottom: Enum_NormalId,
 		Front: Enum_NormalId,
 	},
+	OutlineMode: {
+		None: Enum_OutlineMode,
+		Border: Enum_OutlineMode,
+		Text: Enum_OutlineMode,
+	},
+	PaddingMode: {
+		None: Enum_PaddingMode,
+		All: Enum_PaddingMode,
+		Sides: Enum_PaddingMode,
+	},
 	PartType: {
 		Ball: Enum_PartType,
 		Block: Enum_PartType,
@@ -1473,6 +1863,7 @@ declare Enum: {
 		Snow: Enum_ParticleChannel,
 		Hail: Enum_ParticleChannel,
 		All: Enum_ParticleChannel,
+		Debris: Enum_ParticleChannel,
 	},
 	ParticleEmitterShape: {
 		Box: Enum_ParticleEmitterShape,
@@ -1519,6 +1910,11 @@ declare Enum: {
 		Lighting: Enum_PassStage,
 		Transparent: Enum_PassStage,
 	},
+	PreferredInput: {
+		KeyboardAndMouse: Enum_PreferredInput,
+		Gamepad: Enum_PreferredInput,
+		Touch: Enum_PreferredInput,
+	},
 	RenderPriority: {
 		First: Enum_RenderPriority,
 		Input: Enum_RenderPriority,
@@ -1542,12 +1938,22 @@ declare Enum: {
 		Group: Enum_RibbonTool,
 		Ungroup: Enum_RibbonTool,
 	},
+	SafeAreaCompatibility: {
+		None: Enum_SafeAreaCompatibility,
+		FullscreenExtension: Enum_SafeAreaCompatibility,
+	},
 	ScaleType: {
 		Stretch: Enum_ScaleType,
 		Slice: Enum_ScaleType,
 		Tile: Enum_ScaleType,
 		Fit: Enum_ScaleType,
 		Crop: Enum_ScaleType,
+	},
+	ScreenInsets: {
+		None: Enum_ScreenInsets,
+		DeviceSafeInsets: Enum_ScreenInsets,
+		CoreUISafeInsets: Enum_ScreenInsets,
+		TopbarSafeInsets: Enum_ScreenInsets,
 	},
 	ScreenSpaceReflectionsQuality: {
 		Off: Enum_ScreenSpaceReflectionsQuality,
@@ -1580,11 +1986,18 @@ declare Enum: {
 		Hull: Enum_ShapeKind,
 		Mesh: Enum_ShapeKind,
 		Capsule: Enum_ShapeKind,
+		PreciseConvexDecomposition: Enum_ShapeKind,
 	},
 	SizeConstraint: {
 		RelativeXY: Enum_SizeConstraint,
 		RelativeXX: Enum_SizeConstraint,
 		RelativeYY: Enum_SizeConstraint,
+	},
+	SizeLimitMode: {
+		None: Enum_SizeLimitMode,
+		Minimum: Enum_SizeLimitMode,
+		Maximum: Enum_SizeLimitMode,
+		Range: Enum_SizeLimitMode,
 	},
 	SkyboxComputeShader: {
 		Gradient: Enum_SkyboxComputeShader,
@@ -1615,6 +2028,33 @@ declare Enum: {
 		BottomLeft: Enum_StartCorner,
 		BottomRight: Enum_StartCorner,
 	},
+	StreamingCellPolicy: {
+		Streamed: Enum_StreamingCellPolicy,
+		AlwaysLoaded: Enum_StreamingCellPolicy,
+		PresentationOnly: Enum_StreamingCellPolicy,
+	},
+	StreamingCellSimulation: {
+		Automatic: Enum_StreamingCellSimulation,
+		AlwaysSimulate: Enum_StreamingCellSimulation,
+		SuspendWhenEmpty: Enum_StreamingCellSimulation,
+		UnloadWhenEmpty: Enum_StreamingCellSimulation,
+		OfflineAdvance: Enum_StreamingCellSimulation,
+	},
+	StreamingMode: {
+		Automatic: Enum_StreamingMode,
+		AlwaysLoaded: Enum_StreamingMode,
+		Children: Enum_StreamingMode,
+	},
+	StreamingRegionLoad: {
+		Always: Enum_StreamingRegionLoad,
+		Range: Enum_StreamingRegionLoad,
+		Inside: Enum_StreamingRegionLoad,
+		Manual: Enum_StreamingRegionLoad,
+	},
+	StreamingRegionShape: {
+		Box: Enum_StreamingRegionShape,
+		Ball: Enum_StreamingRegionShape,
+	},
 	StrokeSizingMode: {
 		FixedSize: Enum_StrokeSizingMode,
 		ScaledSize: Enum_StrokeSizingMode,
@@ -1630,14 +2070,48 @@ declare Enum: {
 		FixedSize: Enum_SurfaceSizingMode,
 		PixelsPerStud: Enum_SurfaceSizingMode,
 	},
+	SwipeDirection: {
+		Right: Enum_SwipeDirection,
+		Left: Enum_SwipeDirection,
+		Up: Enum_SwipeDirection,
+		Down: Enum_SwipeDirection,
+		None: Enum_SwipeDirection,
+	},
 	TeleportRequestDecision: {
 		NotProcessed: Enum_TeleportRequestDecision,
 		Denied: Enum_TeleportRequestDecision,
 		Processed: Enum_TeleportRequestDecision,
 	},
+	TeleportResult: {
+		Success: Enum_TeleportResult,
+		Failure: Enum_TeleportResult,
+		GameNotFound: Enum_TeleportResult,
+		GameEnded: Enum_TeleportResult,
+		GameFull: Enum_TeleportResult,
+		Unauthorized: Enum_TeleportResult,
+		Flooded: Enum_TeleportResult,
+		IsTeleporting: Enum_TeleportResult,
+	},
+	TeleportState: {
+		RequestedFromServer: Enum_TeleportState,
+		Started: Enum_TeleportState,
+		WaitingForServer: Enum_TeleportState,
+		Failed: Enum_TeleportState,
+		InProgress: Enum_TeleportState,
+	},
 	TensionSource: {
 		Rest: Enum_TensionSource,
 		Attribute: Enum_TensionSource,
+	},
+	TextDirection: {
+		Auto: Enum_TextDirection,
+		LeftToRight: Enum_TextDirection,
+		RightToLeft: Enum_TextDirection,
+	},
+	TextFitMode: {
+		Overflow: Enum_TextFitMode,
+		Wrap: Enum_TextFitMode,
+		Scale: Enum_TextFitMode,
 	},
 	TextTruncate: {
 		None: Enum_TextTruncate,
@@ -1728,6 +2202,7 @@ declare Enum: {
 		Humidity: Enum_VolumeChannel,
 		Condensate: Enum_VolumeChannel,
 		Rain: Enum_VolumeChannel,
+		Debris: Enum_VolumeChannel,
 	},
 	VolumeShape: {
 		Box: Enum_VolumeShape,
@@ -1774,10 +2249,18 @@ declare extern type Vector2 with
 	function __add(self, other: Vector2): Vector2
 	function __sub(self, other: Vector2): Vector2
 	function __mul(self, other: Vector2 | number): Vector2
+	function __div(self, other: number): Vector2
+	function __unm(self): Vector2
+	function Dot(self, other: Vector2): number
+	function Lerp(self, goal: Vector2, alpha: number): Vector2
 end
 
 declare Vector2: {
 	new: (x: number?, y: number?) -> Vector2,
+	zero: Vector2,
+	one: Vector2,
+	xAxis: Vector2,
+	yAxis: Vector2,
 }
 
 declare extern type UDim with
@@ -1798,10 +2281,12 @@ declare extern type UDim2 with
 	Height: UDim
 	function __add(self, other: UDim2): UDim2
 	function __sub(self, other: UDim2): UDim2
+	function Lerp(self, goal: UDim2, alpha: number): UDim2
 end
 
 declare UDim2: {
-	new: (xScale: number?, xOffset: number?, yScale: number?, yOffset: number?) -> UDim2,
+	new: ((xScale: number?, xOffset: number?, yScale: number?, yOffset: number?) -> UDim2)
+		& ((x: UDim, y: UDim) -> UDim2),
 	-- Four numbers where two are zero is noise an author stops reading.
 	fromScale: (x: number?, y: number?) -> UDim2,
 	fromOffset: (x: number?, y: number?) -> UDim2,
@@ -1850,6 +2335,7 @@ declare NumberRange: {
 export type EngineAttribute =
 	boolean | number | string | Vector3 | Color3 | CFrame
 	| Vector2 | UDim | UDim2 | Rect | NumberRange | NumberSequence | ColorSequence
+	| EnumItem
 
 declare extern type NumberSequenceKeypoint with
 	read Time: number
@@ -2041,114 +2527,6 @@ declare DateTime: {
 	fromIsoDate: (iso: string) -> DateTime?,
 }
 
--- Bulk, deterministic kernels over packed little-endian vertex streams: f32
--- values, u32 indices, u16 skin indices. Each returns false and writes nothing
--- when a stream is too short for its count or an index is out of range.
--- `script/MeshKernels.hpp` gives every layout.
-declare MeshKernels: {
-	-- out[i] += a * x[i] for count f32 values.
-	Axpy: (out: buffer, a: number, x: buffer, count: number) -> boolean,
-	-- out[v * stride + k] += weights[v] * x[v * stride + k].
-	WeightedAxpy: (out: buffer, weights: buffer, x: buffer, count: number, stride: number) -> boolean,
-	-- Linear blend skinning: 3x4 row-major matrices, 4 u16 indices and 4 f32
-	-- weights per vertex.
-	Transform: (out: buffer, input: buffer, matrices: buffer, indices: buffer, weights: buffer, count: number) -> boolean,
-	-- Area-weighted normals over u32 triangles; weld names each vertex's
-	-- canonical vertex so seam duplicates share a normal.
-	Normals: (out: buffer, positions: buffer, triangles: buffer, weld: buffer?, count: number) -> boolean,
-	-- Masked Laplacian smoothing over CSR adjacency (u32 offsets, u32 neighbours).
-	Laplacian: (out: buffer, positions: buffer, adjacency: { buffer } | { offsets: buffer, neighbours: buffer }, mask: buffer?, iterations: number, amount: number) -> boolean,
-	-- out[i] = input[indices[i]], each element width 4-byte words.
-	Gather: (out: buffer, input: buffer, indices: buffer, width: number) -> boolean,
-	-- out[indices[i]] = input[i]; a later entry wins a shared slot.
-	Scatter: (out: buffer, input: buffer, indices: buffer, width: number) -> boolean,
-	-- components values per row from input (row indices[indexOffset / 4 + r]
-	-- when given) to out row r, converted between "u8", "u16", "u32" and
-	-- "f32" as value * multiply / divide in doubles.
-	Interleave: (out: buffer, to: { offset: number, stride: number, type: string }, input: buffer, from: { offset: number, stride: number, type: string }, components: number, count: number, indices: buffer?, indexOffset: number?, multiply: number?, divide: number?) -> boolean,
-	-- f32 depth under each vertex along its inward normal, marched through a
-	-- cell hash from starts[v] (limit skips it), plus inset.
-	InnerDepth: (out: buffer, positions: buffer, normals: buffer, triangles: buffer, triangleCount: number, vertexCount: number, starts: buffer, limit: number, cell: number, inset: number) -> boolean,
-}
-
--- Texture-space painting of a UV-mapped mesh from shapes on its surface, in
--- the same arithmetic as plain Luau loops over the same numbers. Nil and
--- nothing written when a buffer is too short or an index is out of range.
--- `script/RasterKernels.hpp` gives every layout.
-declare RasterKernels: {
-	-- Capsules (9 f32: a, b, radius, strength, kind) rasterised into one UDIM
-	-- tile of RGBA8 pixels; mesh streams are byte offsets into `mesh`. Whether
-	-- any texel was written (or raised, with channels).
-	Capsules: (pixels: buffer, width: number, height: number, tile: number, mesh: buffer, streams: { triangles: number, triangleCount: number, cornerVertex: number, cornerUV: number, positions: number }, values: buffer, capsules: buffer, count: number, kinds: buffer, cell: number, channels: boolean?) -> boolean?,
-}
-
--- The inner loops of a script's own cloth, soft tissue and soft bones, over
--- little-endian f64 buffers; each matches a Luau loop over the same numbers
--- in doubles. False and nothing written when a buffer is too short or an
--- index is out of range. `script/DeformKernels.hpp` gives every layout.
-declare DeformKernels: {
-	-- XPBD links: per link u32 a, u32 b, f64 rest, compliance, squashCompliance.
-	SolveLinks: (positions: buffer, weights: buffer, links: buffer, count: number, iterations: number) -> boolean,
-	-- Translational shape matching over CSR clusters.
-	ShapeMatch: (positions: buffer, pinned: buffer, offsets: buffer, members: buffer, rest: buffer, clusters: number, share: number) -> boolean,
-	-- Dual-quaternion skinning of a bone chain with stretch and girth.
-	DualQuaternionSkin: (out: buffer, rest: buffer, bones: buffer, boneCount: number, offsets: buffer, influences: buffer, vertices: number, girth: number) -> boolean,
-}
-
--- Geometry-node kernels over f64 x, y, z position and u32 index buffers, in
--- the same arithmetic as plain Luau loops over the same numbers. False and
--- nothing written when a buffer is too short. `script/GeometryKernels.hpp`
--- gives every size.
-declare GeometryKernels: {
-	Bands: (indices: buffer, rings: number, sides: number, closed: boolean) -> boolean,
-	Tube: (positions: buffer, points: buffer, count: number, radius: number, taper: number, sides: number, closed: boolean) -> boolean,
-	Lathe: (positions: buffer, profile: buffer, rows: number, sides: number, ox: number, oy: number, oz: number) -> boolean,
-	Cap: (positions: buffer, indices: buffer, points: buffer, count: number, height: number, rings: number, flip: boolean) -> boolean,
-	Stitch: (positions: buffer, a: buffer, aCount: number, b: buffer, bCount: number, count: number) -> boolean,
-	Mirror: (positions: buffer, indices: buffer, source: buffer, vertices: number, sourceIndices: buffer, indexCount: number) -> boolean,
-	Merge: (positions: buffer, indices: buffer, a: buffer, aVertices: number, aIndices: buffer, aIndexCount: number, b: buffer, bVertices: number, bIndices: buffer, bIndexCount: number) -> boolean,
-	-- One level; the vertex count written, or false.
-	Subdivide: (positions: buffer, indices: buffer, source: buffer, vertices: number, sourceIndices: buffer, indexCount: number) -> number | false,
-	-- Nearest point on a list of triangles (stride f64 each: a, b, c, value)
-	-- and its value; a triangle whose first corner is reach farther than the
-	-- best so far is skipped. Nil when the buffer is short.
-	NearestOnTriangles: (triangles: buffer, count: number, stride: number, x: number, y: number, z: number, reach: number) -> (number, number, number, number),
-	-- The triangles of selected groups (u8 per vertex in mesh; selected[group]
-	-- nonzero) leaning toward (ox, oy, oz) past the threshold cosine, as a new
-	-- buffer of 11 f64 each: a, b, c, values[a] (f64 per vertex), area.
-	FacingTriangles: (mesh: buffer, streams: { positions: number, triangles: number, triangleCount: number, groups: number }, selected: buffer, values: buffer, ox: number, oy: number, oz: number, threshold: number) -> buffer?,
-}
-
--- A hit on a triangle tree. Triangle counts from 0, like the index stream;
--- A, B and C are the barycentric weights of the hit point.
-export type TriangleHit = { Triangle: number, Distance: number, Position: Vector3, A: number, B: number, C: number }
-
--- Triangle math, and trees over packed streams (f32 xyz positions, u32 ijk
--- triangles). A tree is a self-contained buffer: it copies the corners, so it
--- is rebuilt after the positions move. `script/Geometry.hpp` has the layout.
-declare Triangle: {
-	-- Weights of the point on triangle abc closest to p.
-	ClosestBarycentric: (p: Vector3, a: Vector3, b: Vector3, c: Vector3) -> (number, number, number),
-	-- That point, its weights and its squared distance from p.
-	Closest: (p: Vector3, a: Vector3, b: Vector3, c: Vector3) -> (Vector3, number, number, number, number),
-	-- The point at weights (wa, wb, wc) on abc.
-	Evaluate: (a: Vector3, b: Vector3, c: Vector3, wa: number, wb: number, wc: number) -> Vector3,
-	-- Unit normal by the right-hand rule, or zero for a degenerate triangle.
-	Normal: (a: Vector3, b: Vector3, c: Vector3) -> Vector3,
-	Area: (a: Vector3, b: Vector3, c: Vector3) -> number,
-	-- Distance (in multiples of direction) and weights where the ray meets abc.
-	-- twoSided defaults to true; false skips back faces.
-	Raycast: (origin: Vector3, direction: Vector3, a: Vector3, b: Vector3, c: Vector3, limit: number?, twoSided: boolean?) -> (number?, number?, number?, number?),
-	-- nil when a stream is too short or an index names no vertex.
-	BuildTree: (positions: buffer, triangles: buffer, count: number) -> buffer?,
-	TreeTriangleCount: (tree: buffer) -> number,
-	CastTree: (tree: buffer, origin: Vector3, direction: Vector3, limit: number?, twoSided: boolean?) -> TriangleHit?,
-	-- Every hit along the ray, nearest first.
-	CastTreeAll: (tree: buffer, origin: Vector3, direction: Vector3, limit: number?, twoSided: boolean?) -> { TriangleHit },
-	-- The closest surface point within limit; Distance is straight-line.
-	NearestInTree: (tree: buffer, point: Vector3, limit: number?) -> TriangleHit?,
-}
-
 -- PNG bytes to and from 8-bit straight alpha RGBA, top row first, as a buffer
 -- of width * height * 4 bytes, a flat array of those numbers, or rows
 -- rows[y][x] = {r, g, b, a?}. level is the deflate level, 0 to 9 (default 6).
@@ -2162,6 +2540,251 @@ declare Png: {
 	ToArray2D: (png: buffer) -> ({ { { number } } }?, string?),
 }
 
+
+-- Luau's own `math`, and the engine's groups on it. `docs/engine/MATH.md` is
+-- the reference, with every buffer layout.
+--
+-- Rays are an origin and a direction: distances are in multiples of the
+-- direction, so a direction that spans a segment with a limit of 1 tests the
+-- segment. A miss is nil. A mesh is lists or buffers, and a function that
+-- answers with a mesh answers in the kind it was given. A function ending in
+-- `Into` writes to buffers the caller owns and returns false, having written
+-- nothing, when one is too short or an index is out of range.
+export type MathMesh = { Positions: { Vector3 }, Indices: { number } }
+export type MathBufferMesh = {
+	Positions: buffer,
+	Indices: buffer,
+	-- Counts default to what the buffers hold.
+	VertexCount: number?,
+	IndexCount: number?,
+	-- Defaults to "f32" and "u32".
+	PositionType: ("f32" | "f64")?,
+	IndexType: ("u16" | "u32")?,
+	-- Bytes. A stride of 0 is tightly packed.
+	PositionOffset: number?,
+	PositionStride: number?,
+	IndexOffset: number?,
+}
+-- A hit on a mesh. Triangle counts from 0, like the indices; A, B and C are
+-- the weights of the hit point on the triangle's corners.
+export type TriangleHit = { Triangle: number, Distance: number, Position: Vector3, A: number, B: number, C: number }
+-- Where one value per row sits in a buffer, in bytes.
+export type MathField = { Offset: number, Stride: number, Type: "u8" | "u16" | "u32" | "f32" }
+-- MaxBend is radians per joint; a negative entry is unlimited.
+export type ChainOptions = { Iterations: number?, Tolerance: number?, Pole: Vector3?, MaxBend: { number }? }
+
+declare math: {
+	pi: number,
+	huge: number,
+	nan: number,
+	e: number,
+	phi: number,
+	sqrt2: number,
+	tau: number,
+	abs: (n: number) -> number,
+	acos: (n: number) -> number,
+	asin: (n: number) -> number,
+	atan: (n: number) -> number,
+	atan2: (y: number, x: number) -> number,
+	ceil: (n: number) -> number,
+	clamp: (n: number, min: number, max: number) -> number,
+	cos: (n: number) -> number,
+	cosh: (n: number) -> number,
+	deg: (n: number) -> number,
+	exp: (n: number) -> number,
+	floor: (n: number) -> number,
+	fmod: (a: number, b: number) -> number,
+	frexp: (n: number) -> (number, number),
+	isfinite: (n: number) -> boolean,
+	isinf: (n: number) -> boolean,
+	isnan: (n: number) -> boolean,
+	ldexp: (s: number, e: number) -> number,
+	lerp: (a: number, b: number, t: number) -> number,
+	log: (n: number, base: number?) -> number,
+	log10: (n: number) -> number,
+	map: (n: number, inmin: number, inmax: number, outmin: number, outmax: number) -> number,
+	max: (number, ...number) -> number,
+	min: (number, ...number) -> number,
+	modf: (n: number) -> (number, number),
+	noise: (x: number, y: number?, z: number?) -> number,
+	pow: (n: number, exponent: number) -> number,
+	rad: (n: number) -> number,
+	random: (number?, number?) -> number,
+	randomseed: (seed: number) -> (),
+	round: (n: number) -> number,
+	sign: (n: number) -> number,
+	sin: (n: number) -> number,
+	sinh: (n: number) -> number,
+	sqrt: (n: number) -> number,
+	tan: (n: number) -> number,
+	tanh: (n: number) -> number,
+
+	raycast: {
+		-- Distance and corner weights. twoSided defaults to true; false skips a
+		-- triangle seen from behind.
+		triangle: (origin: Vector3, direction: Vector3, a: Vector3, b: Vector3, c: Vector3, limit: number?, twoSided: boolean?) -> (number?, number?, number?, number?),
+		-- Distance, and u, v with a at (0, 0), b at (1, 0), c at (1, 1), d at (0, 1).
+		quad: (origin: Vector3, direction: Vector3, a: Vector3, b: Vector3, c: Vector3, d: Vector3, limit: number?, twoSided: boolean?) -> (number?, number?, number?),
+		-- Distance, position and normal against a turned box of a full size.
+		box: (origin: Vector3, direction: Vector3, frame: CFrame, size: Vector3, limit: number?) -> (number?, Vector3?, Vector3?),
+		-- The same against an axis-aligned box.
+		bounds: (origin: Vector3, direction: Vector3, minimum: Vector3, maximum: Vector3, limit: number?) -> (number?, Vector3?, Vector3?),
+		sphere: (origin: Vector3, direction: Vector3, centre: Vector3, radius: number, limit: number?) -> (number?, Vector3?, Vector3?),
+		-- Distance and position, from either side.
+		plane: (origin: Vector3, direction: Vector3, point: Vector3, normal: Vector3, limit: number?) -> (number?, Vector3?),
+		-- The nearest triangle of a tree from `math.mesh.buildTree`, or of a mesh.
+		nearest: (triangles: buffer | MathMesh | MathBufferMesh, origin: Vector3, direction: Vector3, limit: number?, twoSided: boolean?) -> TriangleHit?,
+		-- Every triangle met, nearest first.
+		all: (triangles: buffer | MathMesh | MathBufferMesh, origin: Vector3, direction: Vector3, limit: number?, twoSided: boolean?) -> { TriangleHit },
+	},
+
+	triangles: {
+		-- The closest point, its weights, and its squared distance from p.
+		closestTo: (p: Vector3, a: Vector3, b: Vector3, c: Vector3) -> (Vector3, number, number, number, number),
+		-- The weights of p moved straight onto the plane; negative outside.
+		barycentric: (p: Vector3, a: Vector3, b: Vector3, c: Vector3) -> (number, number, number),
+		evaluate: (a: Vector3, b: Vector3, c: Vector3, wa: number, wb: number, wc: number) -> Vector3,
+		-- Unit, by the right-hand rule; zero when there is no area.
+		normal: (a: Vector3, b: Vector3, c: Vector3) -> Vector3,
+		area: (a: Vector3, b: Vector3, c: Vector3) -> number,
+		-- The nearest point on rows of stride f64 (a, b, c, value) and its value.
+		-- A row whose first corner is reach farther than the best is skipped.
+		nearest: (rows: buffer, count: number, stride: number, x: number, y: number, z: number, reach: number) -> (number?, number?, number?, number?),
+		-- The triangles of selected groups that lean toward (ox, oy, oz) past the
+		-- threshold cosine, as a new buffer of rows of 11 f64 for `nearest`.
+		facing: (mesh: buffer, streams: { Positions: number, Triangles: number, TriangleCount: number, Groups: number }, selected: buffer, values: buffer, ox: number, oy: number, oz: number, threshold: number) -> buffer?,
+	},
+
+	quads: {
+		-- The closest point, its u and v, and its squared distance from p.
+		closestTo: (p: Vector3, a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> (Vector3, number, number, number),
+		evaluate: (a: Vector3, b: Vector3, c: Vector3, d: Vector3, u: number, v: number) -> Vector3,
+		normal: (a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> Vector3,
+		area: (a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> number,
+	},
+
+	segments: {
+		-- The closest point and how far along it is, 0 to 1.
+		closestTo: (p: Vector3, a: Vector3, b: Vector3) -> (Vector3, number),
+		-- The closest point on each segment, and how far along each.
+		closestBetween: (a1: Vector3, b1: Vector3, a2: Vector3, b2: Vector3) -> (Vector3, Vector3, number, number),
+	},
+
+	boxes: {
+		-- p itself when it is inside.
+		closestTo: (p: Vector3, frame: CFrame, size: Vector3) -> Vector3,
+		contains: (p: Vector3, frame: CFrame, size: Vector3) -> boolean,
+		-- Zero inside.
+		distance: (p: Vector3, frame: CFrame, size: Vector3) -> number,
+		-- The smallest world-aligned box around a turned one: its two corners.
+		bounds: (frame: CFrame, size: Vector3) -> (Vector3, Vector3),
+	},
+
+	planes: {
+		closestTo: (p: Vector3, point: Vector3, normal: Vector3) -> Vector3,
+		-- Positive on the side the normal points to.
+		distance: (p: Vector3, point: Vector3, normal: Vector3) -> number,
+	},
+
+	mesh: {
+		-- A circle of radius swept along path. Sides default to 16, 3 to 256.
+		tube: ((path: { Vector3 }, radius: number, sides: number?, closed: boolean?) -> MathMesh) & ((path: buffer, radius: number, sides: number?, closed: boolean?) -> MathBufferMesh),
+		-- A profile (X radius, Y height) turned about +Y.
+		lathe: ((profile: { Vector3 }, sides: number?) -> MathMesh) & ((profile: buffer, sides: number?) -> MathBufferMesh),
+		-- A loop closed by a fan, its centre raised dome along the loop's normal.
+		cap: ((loop: { Vector3 }, dome: number?) -> MathMesh) & ((loop: buffer, dome: number?) -> MathBufferMesh),
+		-- A band between two loops, resampled to one count.
+		stitch: ((a: { Vector3 }, b: { Vector3 }) -> MathMesh) & ((a: buffer, b: buffer) -> MathBufferMesh),
+		merge: ((a: MathMesh, b: MathMesh) -> MathMesh) & ((a: MathBufferMesh, b: MathBufferMesh) -> MathBufferMesh),
+		-- Every triangle split into four, flat.
+		subdivide: ((mesh: MathMesh) -> MathMesh) & ((mesh: MathBufferMesh) -> MathBufferMesh),
+		-- Reflected across the plane through the origin normal to axis, and joined.
+		mirror: ((mesh: MathMesh, axis: ("X" | "Y" | "Z")?) -> MathMesh) & ((mesh: MathBufferMesh, axis: ("X" | "Y" | "Z")?) -> MathBufferMesh),
+		-- Vertices within tolerance (default 1e-4) become one.
+		weld: ((mesh: MathMesh, tolerance: number?) -> MathMesh) & ((mesh: MathBufferMesh, tolerance: number?) -> MathBufferMesh),
+		-- Points spread over the surface by area, the same for the same seed.
+		scatter: (mesh: MathMesh | MathBufferMesh, count: number, seed: number?) -> { { Triangle: number, A: number, B: number, C: number, Position: Vector3 } },
+		-- One unit normal per vertex, each face weighted by its area.
+		normals: ((mesh: MathMesh) -> { Vector3 }) & ((mesh: MathBufferMesh) -> buffer),
+		-- A tree for `math.raycast` and `closestTo`. It copies the corners, so
+		-- build it again after they move.
+		buildTree: (mesh: MathMesh | MathBufferMesh) -> buffer?,
+		treeTriangleCount: (tree: buffer) -> number,
+		-- The closest surface point within limit of p.
+		closestTo: (triangles: buffer | MathMesh | MathBufferMesh, p: Vector3, limit: number?) -> TriangleHit?,
+		-- Whether the mesh is buffers these functions read in place: the layout
+		-- fits the buffers. Never raises.
+		isBufferCompatible: (mesh: any) -> boolean,
+		-- What is wrong with a mesh, its indices included; nil when it is whole.
+		validate: (mesh: any) -> string?,
+
+		bandsInto: (indices: buffer, rings: number, sides: number, closed: boolean) -> boolean,
+		tubeInto: (positions: buffer, points: buffer, count: number, radius: number, taper: number, sides: number, closed: boolean) -> boolean,
+		latheInto: (positions: buffer, profile: buffer, rows: number, sides: number, ox: number, oy: number, oz: number) -> boolean,
+		capInto: (positions: buffer, indices: buffer, points: buffer, count: number, height: number, rings: number, flip: boolean) -> boolean,
+		stitchInto: (positions: buffer, a: buffer, aCount: number, b: buffer, bCount: number, count: number) -> boolean,
+		mirrorInto: (positions: buffer, indices: buffer, source: buffer, vertices: number, sourceIndices: buffer, indexCount: number) -> boolean,
+		-- The vertex count written, or false.
+		subdivideInto: (positions: buffer, indices: buffer, source: buffer, vertices: number, sourceIndices: buffer, indexCount: number) -> number | false,
+		mergeInto: (positions: buffer, indices: buffer, a: buffer, aVertices: number, aIndices: buffer, aIndexCount: number, b: buffer, bVertices: number, bIndices: buffer, bIndexCount: number) -> boolean,
+		-- Linear blend skinning: 3x4 row-major matrices, 4 u16 indices and 4 f32
+		-- weights per vertex.
+		skinInto: (out: buffer, input: buffer, matrices: buffer, indices: buffer, weights: buffer, count: number) -> boolean,
+		-- weld names each vertex's canonical vertex, so a seam shares a normal.
+		normalsInto: (out: buffer, positions: buffer, triangles: buffer, weld: buffer?, count: number) -> boolean,
+		-- Masked Laplacian smoothing; vertex v's neighbours are
+		-- neighbours[offsets[v]] up to neighbours[offsets[v + 1]].
+		smoothInto: (out: buffer, positions: buffer, offsets: buffer, neighbours: buffer, mask: buffer?, iterations: number, amount: number) -> boolean,
+		-- f32 depth under each vertex along its inward normal, marched through a
+		-- cell hash from starts[v] (limit skips it), plus inset.
+		depthInto: (out: buffer, positions: buffer, normals: buffer, triangles: buffer, triangleCount: number, vertexCount: number, starts: buffer, limit: number, cell: number, inset: number) -> boolean,
+	},
+
+	-- Arithmetic over f32 values and u32 indices.
+	streams: {
+		-- out[i] += a * x[i].
+		axpy: (out: buffer, a: number, x: buffer, count: number) -> boolean,
+		-- out[v * stride + k] += weights[v] * x[v * stride + k].
+		weightedAxpy: (out: buffer, weights: buffer, x: buffer, count: number, stride: number) -> boolean,
+		-- out[i] = input[indices[i]], each element width 4-byte words.
+		gather: (out: buffer, input: buffer, indices: buffer, width: number) -> boolean,
+		-- out[indices[i]] = input[i]; a later entry wins a shared slot.
+		scatter: (out: buffer, input: buffer, indices: buffer, width: number) -> boolean,
+		-- components values per row from input (row indices[indexOffset / 4 + r]
+		-- when given) to out row r, converted as value * multiply / divide.
+		interleave: (out: buffer, to: MathField, input: buffer, from: MathField, components: number, count: number, indices: buffer?, indexOffset: number?, multiply: number?, divide: number?) -> boolean,
+	},
+
+	-- The inner loops of a script's own cloth, soft tissue and soft bones, over
+	-- f64 values.
+	deform: {
+		-- XPBD links: per link u32 a, u32 b, f64 rest, compliance, squashCompliance.
+		solveLinks: (positions: buffer, weights: buffer, links: buffer, count: number, iterations: number) -> boolean,
+		shapeMatch: (positions: buffer, pinned: buffer, offsets: buffer, members: buffer, rest: buffer, clusters: number, share: number) -> boolean,
+		dualQuaternionSkin: (out: buffer, rest: buffer, bones: buffer, boneCount: number, offsets: buffer, influences: buffer, vertices: number, girth: number) -> boolean,
+	},
+
+	raster: {
+		-- Capsules (9 f32: a, b, radius, strength, kind) painted into one UDIM
+		-- tile of RGBA8 pixels; mesh streams are byte offsets into `mesh`. Whether
+		-- any texel was written (or raised, with channels); nil when refused.
+		capsules: (pixels: buffer, width: number, height: number, tile: number, mesh: buffer, streams: { Triangles: number, TriangleCount: number, CornerVertex: number, CornerUV: number, Positions: number }, values: buffer, capsules: buffer, count: number, kinds: buffer, cell: number, channels: boolean?) -> boolean?,
+	},
+
+	-- Bone chains: joint positions root first, or local frames where locals[i] is
+	-- bone i in bone i - 1 and locals[1] the root bone in base.
+	kinematics: {
+		forward: (base: CFrame, locals: { CFrame }) -> { CFrame },
+		toLocal: (base: CFrame, worlds: { CFrame }) -> { CFrame },
+		-- Analytic three-joint solve; the knee bends toward pole.
+		twoBone: (root: Vector3, mid: Vector3, tip: Vector3, target: Vector3, pole: Vector3?) -> { Mid: Vector3, Tip: Vector3, Reached: boolean },
+		fabrik: (joints: { Vector3 }, target: Vector3, options: ChainOptions?) -> { Joints: { Vector3 }, Error: number, Iterations: number },
+		-- Turns local rotations only, so bone twist is kept.
+		ccd: (base: CFrame, locals: { CFrame }, target: Vector3, options: ChainOptions?) -> { Locals: { CFrame }, Error: number, Iterations: number },
+		-- World frames moved onto solved joints, each turned the least way.
+		aim: (worlds: { CFrame }, joints: { Vector3 }) -> { CFrame },
+	},
+}
 -- --- the class tree -------------------------------------------------------
 
 declare extern type Instance with
@@ -2229,13 +2852,25 @@ declare extern type Instance with
 	function SetLinearVelocity(self, velocity: Vector3): ()
 	function SetAngularVelocity(self, velocity: Vector3): ()
 	function ApplyImpulse(self, impulse: Vector3): ()
+	function ApplyImpulseAtPosition(self, impulse: Vector3, position: Vector3): ()
+	function ApplyAngularImpulse(self, impulse: Vector3): ()
+	-- A constraint's load over the last physics step, newtons and newton metres.
+	function GetConstraintForce(self): number
+	function GetConstraintTorque(self): number
 	function SetAppliedForce(self, force: Vector3): ()
 	function SetAppliedTorque(self, torque: Vector3): ()
 	-- WeatherCompute only. Missing, disabled or unavailable models return nil.
 	function Sample(self, positionMetres: Vector3, groundHeightMetres: number?): WeatherSample?
+	-- WeatherVortex only. Nil while it is disabled or outside a WeatherCompute.
+	function SampleVortex(self, positionMetres: Vector3): WeatherVortexSample?
 	function SetSpawnSamples(self, samples: buffer): boolean
 	function SetLayer(self, index: number, colour: Color3, alpha: number, size: number, acceleration: Vector3): boolean
 	function Break(self): number
+	-- BreakGroup only. Breaks one piece off and lets go what it held up.
+	function BreakPiece(self, piece: Instance): number
+	-- BreakGroup only. Replaces a Block part with a grid of welded pieces, held up by
+	-- `foundation`. Answers how many were made.
+	function BakePieces(self, part: Instance, divisions: Vector3, foundation: Instance?): number
 	function SetLocalTransparency(self, value: number): ()
 	function GetPortalTransit(self): (number, CFrame, number)
 	function GetRenderCFrame(self): CFrame
@@ -2248,6 +2883,7 @@ declare extern type Instance with
 	function SetVertexColor(self, vertex: number, colour: Color3, alpha: number?): boolean
 	function SetGeometry(self, vertices: { { Position: Vector3, Normal: Vector3?, UV: Vector2?, Color: Color3?, Alpha: number?, Joints: { number }?, Weights: { number }? } }, indices: { number }): boolean
 	function SetGeometryFromBuffer(self, layout: EditableMeshBufferLayout, vertices: buffer, indices: buffer): boolean
+	function SetGeometryFromMesh(self, mesh: MathMesh): boolean
 	function SetGeometryFromFields(self, layout: EditableMeshBufferLayout, fields: { { at: number, type: string, components: number, source: number, offset: number?, stride: number?, from: string, rows: number?, rowOffset: number?, multiply: number?, divide: number? } }, indices: buffer, ...: buffer): boolean
 	function SetVertexSkin(self, vertex: number, joints: { number }, weights: { number }): boolean
 	function GetVertexSkin(self, vertex: number): { Joints: { number }, Weights: { number } }?
@@ -2286,6 +2922,10 @@ declare extern type Instance with
 	function GetTornCount(self): number
 	function Mend(self): number
 	function Reset(self): boolean
+	function GetPieces(self): { { Id: number, Held: boolean, Particles: number, Stretch: number } }
+	function GetParticlePieces(self): { number }
+	function DropPiece(self, id: number): boolean
+	function GetStretch(self): { number }
 	function Solve(self): boolean
 	function GetChain(self): { Instance }
 	function SetChain(self, bones: { Instance }): boolean
@@ -2309,6 +2949,7 @@ declare extern type Instance with
 	function GetContacts(self): { { Contactor: string, Point: Vector3, Normal: Vector3, Depth: number, Pressure: number } }
 	function GetContactors(self): { Instance }
 	Touched: InstanceSignal
+	TouchEnded: InstanceSignal
 	function TrackVertex(self, vertex: number): Instance
 	function TrackTriangle(self, triangle: number, weights: Vector3?, normalOffset: number?): Instance
 	function TrackClosest(self, point: Vector3): Instance?
@@ -2352,7 +2993,7 @@ declare extern type Instance with
 	-- CPU-evaluated texels of an ImageGraph output in its format, or an EditableImage's
 	-- RGBA8; nil when a graph source cannot resolve in this world.
 	function ReadImage(self, output: string?): buffer?
-	-- MeshPart UDIM set for one texture slot; nil or {} clears it.
+	-- Material UDIM set for one texture slot such as ColorMap; nil or {} clears it.
 	function SetTileTextures(self, slot: string, tiles: { [number]: string }?): ()
 	-- A value the part's shader declares with #pragma parameter; nil restores its default.
 	function SetMaterialParameter(self, name: string, value: (number | Vector2 | Vector3 | Color3 | Rect)?): ()
@@ -2378,8 +3019,9 @@ declare extern type Instance with
 	OnMouse2Down: GuiSignal
 	OnMouse2Up: GuiSignal
 	OnMouse2Changed: PointerSignal
-	InputBegan: GuiSignal
-	InputEnded: GuiSignal
+	InputBegan: InputObjectSignal
+	InputChanged: InputObjectSignal
+	InputEnded: InputObjectSignal
 	MouseEnter: PointerSignal
 	MouseLeave: PointerSignal
 	MouseMoved: PointerSignal
@@ -2406,6 +3048,7 @@ declare extern type Folder extends Instance with
 	Lod1Distance: number
 	Lod2Distance: number
 	Lod3Distance: number
+	StreamingMode: Enum_StreamingMode
 end
 
 declare extern type Configuration extends Instance with
@@ -2416,6 +3059,7 @@ declare extern type PVInstance extends Instance with
 	Orientation: Vector3
 	PivotOffset: CFrame
 	Position: Vector3
+	StreamingMode: Enum_StreamingMode
 end
 
 declare extern type VectorField2D extends PVInstance with
@@ -2467,10 +3111,14 @@ declare extern type BasePart extends PVInstance with
 	AutoLodLevels: number
 	AutoLodStrategy: Enum_AutoMeshLODStrategy
 	AutoLodTargetQuadArea: number
+	BreakImpulse: number
+	BreakStress: number
+	BreakStressTime: number
 	CanCollide: boolean
 	CanQuery: boolean
 	CanTouch: boolean
 	CastShadow: boolean
+	CollisionDetection: Enum_CollisionDetection
 	read CollisionGeometry: string
 	write CollisionGeometry: string?
 	read CollisionGroup: string
@@ -2495,6 +3143,7 @@ declare extern type BasePart extends PVInstance with
 	Lod3Distance: number
 	read Mass: number
 	Material: Enum_Material
+	MaterialInstance: Material?
 	read PostProcessEffectNode: string
 	write PostProcessEffectNode: string?
 	RenderFeatureDisableMask: number
@@ -2502,6 +3151,8 @@ declare extern type BasePart extends PVInstance with
 	ResampleMode: Enum_ResamplerMode
 	Size: Vector3
 	SurfaceColor: Color3
+	read SurfaceName: string
+	write SurfaceName: string?
 	Transparency: number
 	Visible: boolean
 end
@@ -2532,6 +3183,9 @@ declare extern type Model extends PVInstance with
 end
 
 declare extern type BreakGroup extends Model with
+	AutoBreak: boolean
+	DebrisLifetime: number
+	MaximumDebris: number
 end
 
 declare extern type WorldRoot extends Model with
@@ -2541,7 +3195,13 @@ declare extern type WorldModel extends WorldRoot with
 end
 
 declare extern type Tool extends Model with
+	Enabled: boolean
 	Grip: CFrame
+	ManualActivationOnly: boolean
+	Activated: GuiSignal
+	Deactivated: GuiSignal
+	function Activate(self): ()
+	function Deactivate(self): ()
 end
 
 declare extern type Accessory extends Model with
@@ -2570,11 +3230,6 @@ declare extern type MeshPart extends BasePart with
 	write CustomLodBillboardTexture: string?
 	CustomLodLevels: number
 	CustomLodTargetQuadArea: number
-	read EmissiveMap: string
-	write EmissiveMap: string?
-	read HeightMap: string
-	write HeightMap: string?
-	IndexOfRefraction: number
 	read Lod1MeshId: string
 	write Lod1MeshId: string?
 	Lod1Ratio: number
@@ -2594,25 +3249,6 @@ declare extern type MeshPart extends BasePart with
 	write MaterialTexture1: string?
 	read MeshId: string
 	write MeshId: string?
-	read MetalnessMap: string
-	write MetalnessMap: string?
-	read NormalMap: string
-	write NormalMap: string?
-	read OcclusionMap: string
-	write OcclusionMap: string?
-	PackedHeightChannel: number
-	PackedMetalnessChannel: number
-	PackedOcclusionChannel: number
-	read PackedPbrMap: string
-	write PackedPbrMap: string?
-	PackedRoughnessChannel: number
-	read RoughnessMap: string
-	write RoughnessMap: string?
-	SpecularFactor: number
-	read TextureID: string
-	write TextureID: string?
-	Thickness: number
-	TransmissionFactor: number
 	read TrianglesCount: number
 end
 
@@ -2653,17 +3289,36 @@ declare extern type SurfaceCamera extends Camera with
 end
 
 declare extern type Sound extends Instance with
+	read IsLoaded: boolean
+	read IsPaused: boolean
+	read IsPlaying: boolean
 	Looped: boolean
 	Pan: number
+	PlaybackSpeed: number
 	Playing: boolean
 	RollOffMaxDistance: number
 	RollOffMinDistance: number
+	SoundGroup: SoundGroup?
 	read SoundId: string
 	write SoundId: string?
+	read TimeLength: number
+	TimePosition: number
 	Volume: number
+	function Play(self): ()
+	function Pause(self): ()
+	function Resume(self): ()
+	function Stop(self): ()
+	Loaded: SoundSignal
+	Played: SoundSignal
+	Paused: SoundSignal
+	Resumed: SoundSignal
+	Stopped: SoundSignal
+	Ended: SoundSignal
+	DidLoop: SoundLoopSignal
 end
 
 declare extern type SoundGroup extends Instance with
+	Volume: number
 end
 
 declare extern type Attachment extends Instance with
@@ -2674,7 +3329,14 @@ declare extern type Attachment extends Instance with
 end
 
 declare extern type Material extends Instance with
+	read ColorMap: string
+	write ColorMap: string?
 	Effect: Enum_SurfaceEffect
+	read EmissiveMap: string
+	write EmissiveMap: string?
+	read HeightMap: string
+	write HeightMap: string?
+	IndexOfRefraction: number
 	read Keywords: string
 	write Keywords: string?
 	read MaterialId: string
@@ -2683,9 +3345,26 @@ declare extern type Material extends Instance with
 	write MaterialTexture0: string?
 	read MaterialTexture1: string
 	write MaterialTexture1: string?
+	read MetalnessMap: string
+	write MetalnessMap: string?
+	read NormalMap: string
+	write NormalMap: string?
+	read OcclusionMap: string
+	write OcclusionMap: string?
+	PackedHeightChannel: number
+	PackedMetalnessChannel: number
+	PackedOcclusionChannel: number
+	read PackedPbrMap: string
+	write PackedPbrMap: string?
+	PackedRoughnessChannel: number
 	Parameters: string
+	read RoughnessMap: string
+	write RoughnessMap: string?
 	read Shader: string
 	write Shader: string?
+	SpecularFactor: number
+	Thickness: number
+	TransmissionFactor: number
 end
 
 declare extern type Humanoid extends Instance with
@@ -2702,6 +3381,7 @@ declare extern type Humanoid extends Instance with
 	MaxHealth: number
 	MaxSlopeAngle: number
 	read MoveDirection: Vector3
+	PlatformStand: boolean
 	RootPart: Instance
 	read SimulationTier: string
 	StepHeight: number
@@ -2709,13 +3389,14 @@ declare extern type Humanoid extends Instance with
 	-- Steers through a script lease taken when nothing else drives it. relativeToCamera is ignored where there is no camera (a dedicated server).
 	function Move(self, direction: Vector3, relativeToCamera: boolean?): ()
 	function GetState(self): string
-	function ChangeState(self, state: string): boolean
-	function SetStateEnabled(self, state: string, enabled: boolean): ()
-	function GetStateEnabled(self, state: string): boolean
+	function ChangeState(self, state: string | EnumItem): boolean
+	function SetStateEnabled(self, state: string | EnumItem, enabled: boolean): ()
+	function GetStateEnabled(self, state: string | EnumItem): boolean
 	StateChanged: StateChangedSignal
 	Died: DiedSignal
 	Jumping: StateActiveSignal
 	FreeFalling: StateActiveSignal
+	PlatformStanding: StateActiveSignal
 	Running: RunningSignal
 end
 
@@ -2748,7 +3429,16 @@ declare extern type StringValue extends ValueBase with
 end
 
 declare extern type LocalizationTable extends ValueBase with
+	SourceLocaleId: string
 	Value: string
+	function GetEntries(self): { LocalizationEntry }
+	function SetEntries(self, entries: { LocalizationEntry }): ()
+	function SetEntry(self, entry: LocalizationEntry): ()
+	function SetEntryValue(self, key: string?, source: string?, context: string?, localeId: string, text: string): ()
+	function SetEntryKey(self, key: string?, source: string?, context: string?, newKey: string): ()
+	function RemoveEntry(self, key: string?, source: string?, context: string?): ()
+	function RemoveEntryValue(self, key: string?, source: string?, context: string?, localeId: string): ()
+	function RemoveTargetLocale(self, localeId: string): ()
 end
 
 declare extern type BoolValue extends ValueBase with
@@ -2777,6 +3467,10 @@ end
 
 declare extern type Vector3Value extends ValueBase with
 	Value: Vector3
+end
+
+declare extern type RayValue extends ValueBase with
+	Value: Ray
 end
 
 declare extern type Bone extends Instance with
@@ -2919,6 +3613,7 @@ declare extern type PhysicalParticleField extends PVInstance with
 	SourceChannel: Enum_ParticleChannel
 	SourceScale: number
 	Velocity: Vector3
+	WindResponse: number
 end
 
 declare extern type ShaderLens extends PVInstance with
@@ -2967,10 +3662,19 @@ end
 
 declare extern type Constraint extends Instance with
 	read Active: boolean
+	AngularActuator: Enum_ActuatorType
+	AngularVelocity: number
 	Attachment0: Instance
 	Attachment1: Instance
+	BreakForce: number
+	BreakTorque: number
+	read Broken: boolean
 	Damping: number
+	DisableCollisions: boolean
 	Enabled: boolean
+	LimitsEnabled: boolean
+	LinearActuator: Enum_ActuatorType
+	LinearVelocity: number
 	LowerAngle: number
 	LowerLimit: number
 	MaxForce: number
@@ -3011,6 +3715,10 @@ end
 declare extern type Weld extends JointInstance with
 end
 
+declare extern type Motor6D extends JointInstance with
+	Transform: CFrame
+end
+
 declare extern type WeldConstraint extends Instance with
 	read Active: boolean
 	Enabled: boolean
@@ -3049,6 +3757,7 @@ end
 
 declare extern type WeatherCompute extends CloudCompute with
 	read AlgorithmVersion: number
+	AmbientDimming: number
 	AtmosphereDensityStrength: number
 	AtmosphereGlareSuppression: number
 	AtmosphereHazeStrength: number
@@ -3057,7 +3766,13 @@ declare extern type WeatherCompute extends CloudCompute with
 	BaseTemperatureCelsius: number
 	BoundaryX: Enum_WeatherBoundary
 	BoundaryZ: Enum_WeatherBoundary
+	CellLifetimeSeconds: number
 	CellSizeMetres: number
+	CellSpacingMetres: number
+	CellStrength: number
+	CellUpdraftMetresPerSecond: number
+	ColdPoolCelsius: number
+	ColdPoolDepthMetres: number
 	CondensateScale: number
 	Coverage: number
 	read DefinitionRevision: number
@@ -3066,6 +3781,11 @@ declare extern type WeatherCompute extends CloudCompute with
 	FeatureCells: number
 	FogStrength: number
 	FrontContrast: number
+	FrontDropCelsius: number
+	FrontHeadingDegrees: number
+	FrontOffsetMetres: number
+	FrontSpeedMetresPerSecond: number
+	FrontWidthMetres: number
 	GroundVapourFluxKilogramsPerSquareMetreSecond: number
 	GrowthRate: number
 	HailIntensity: number
@@ -3073,6 +3793,22 @@ declare extern type WeatherCompute extends CloudCompute with
 	IceFraction: number
 	read LayerName: string
 	write LayerName: string?
+	Level1AltitudeMetres: number
+	Level1TemperatureCelsius: number
+	Level1VapourMixingRatio: number
+	Level1WindMetresPerSecond: Vector3
+	Level2AltitudeMetres: number
+	Level2TemperatureCelsius: number
+	Level2VapourMixingRatio: number
+	Level2WindMetresPerSecond: Vector3
+	Level3AltitudeMetres: number
+	Level3TemperatureCelsius: number
+	Level3VapourMixingRatio: number
+	Level3WindMetresPerSecond: Vector3
+	Level4AltitudeMetres: number
+	Level4TemperatureCelsius: number
+	Level4VapourMixingRatio: number
+	Level4WindMetresPerSecond: Vector3
 	LiftMetresPerSecond: number
 	LightningRate: number
 	LodError: number
@@ -3083,6 +3819,7 @@ declare extern type WeatherCompute extends CloudCompute with
 	Paused: boolean
 	PrecipitationRate: number
 	PressureVariationHectopascals: number
+	RainEvaporation: number
 	RainFallSpeedMetresPerSecond: number
 	ShadowCascades: number
 	ShadowDistanceMetres: number
@@ -3091,6 +3828,7 @@ declare extern type WeatherCompute extends CloudCompute with
 	ShadowUpdateSeconds: number
 	ShadowsEnabled: boolean
 	ShearMetresPerSecond: number
+	SoundingLevels: number
 	StormIntensity: number
 	TemperatureLapseCelsiusPerKilometre: number
 	TemperatureVariationCelsius: number
@@ -3127,6 +3865,7 @@ declare extern type LightEmitter extends Instance with
 end
 
 declare extern type ClothGroup extends Instance with
+	Bounciness: number
 	CentrifugalScale: number
 	CollideWithParts: boolean
 	read ColliderGroup: string
@@ -3142,6 +3881,7 @@ declare extern type ClothGroup extends Instance with
 	PushParts: boolean
 	SelfCollision: boolean
 	ShowParticles: boolean
+	ShowStress: boolean
 	Solver: Enum_ClothSolver
 	Substeps: number
 	TeleportDistance: number
@@ -3164,26 +3904,19 @@ declare extern type ClothLattice extends Instance with
 	Color: Color3
 	Columns: number
 	Elasticity: number
-	read EmissiveMap: string
-	write EmissiveMap: string?
 	EmissiveStrength: number
+	Fabric: Enum_ClothFabric
 	Height: number
 	Mass: number
-	read MetalnessMap: string
-	write MetalnessMap: string?
-	read NormalMap: string
-	write NormalMap: string?
+	MaterialInstance: Material?
+	MaxStretch: number
 	Rigidity: number
-	read RoughnessMap: string
-	write RoughnessMap: string?
 	Rows: number
 	ShearStrength: number
 	SpringDamping: number
 	StretchMode: Enum_ClothStretchMode
 	StretchStrength: number
 	TearStretch: number
-	read TextureID: string
-	write TextureID: string?
 	TextureScale: number
 	Transparency: number
 	UVMode: Enum_ClothUVMode
@@ -3566,6 +4299,31 @@ declare extern type MeshDeformer extends Instance with
 	write Program: string?
 end
 
+declare extern type WeatherVortex extends Instance with
+	CoreRadiusMetres: number
+	CounterClockwise: boolean
+	DebrisDensity: number
+	DowndraftMetresPerSecond: number
+	Enabled: boolean
+	Energy: number
+	GroundFriction: number
+	Humidity: number
+	InflowMetresPerSecond: number
+	InfluenceRadiusMetres: number
+	LifecycleSeconds: number
+	OriginMetres: Vector3
+	OriginSeconds: number
+	OutflowMetresPerSecond: number
+	PressureDropHectopascals: number
+	TangentialMetresPerSecond: number
+	Tightness: number
+	TopHeightMetres: number
+	TranslationMetresPerSecond: Vector3
+	TurbulenceMetresPerSecond: number
+	UpdraftMetresPerSecond: number
+	UpperWindMetresPerSecond: Vector3
+end
+
 declare extern type ShaderScript extends Instance with
 	read CompileError: string
 	read Revision: number
@@ -3608,6 +4366,15 @@ declare extern type RenderPass extends Instance with
 	read Shader: string
 	write Shader: string?
 	Stage: Enum_PassStage
+end
+
+declare extern type RenderCamera extends Camera with
+	AutoRender: boolean
+	read ContentId: string
+	FPS: number
+	TransparentBackground: boolean
+	WorldPasses: boolean
+	function Render(self): ()
 end
 
 declare extern type LensShader extends Instance with
@@ -3663,11 +4430,42 @@ declare extern type ModuleScript extends LuaSourceContainer with
 end
 
 declare extern type RemoteEvent extends Instance with
-	function FireServer(self, payload: string): ()
+	function FireServer(self, ...: any): ()
+	function FireClient(self, player: Player, ...: any): ()
+	function FireAllClients(self, ...: any): ()
 	OnServerEvent: RemoteEventSignal
+	OnClientEvent: RemoteClientEventSignal
+end
+
+declare extern type RemoteFunction extends Instance with
+	function InvokeServer(self, ...: any): ...any
+	function InvokeClient(self, player: Player, ...: any): ...any
+	write OnServerInvoke: ((player: Player, ...any) -> ...any)?
+	write OnClientInvoke: ((...any) -> ...any)?
 end
 
 declare extern type BindableEvent extends Instance with
+	function Fire(self, ...: any): ()
+	read Event: RemoteClientEventSignal
+end
+
+declare extern type BindableFunction extends Instance with
+	function Invoke(self, ...: any): ...any
+	write OnInvoke: ((...any) -> ...any)?
+end
+
+declare extern type TeleportOptions extends Instance with
+	ReservedServerAccessCode: string
+	ServerInstanceId: string
+	ShouldReserveServer: boolean
+	function SetTeleportData(self, data: any): ()
+	function GetTeleportData(self): any
+end
+
+declare extern type Translator extends Instance with
+	read LocaleId: string
+	function Translate(self, context: Instance?, text: string): string
+	function FormatByKey(self, key: string, args: { [string]: string | number } | { string | number } | nil): string
 end
 
 declare extern type PluginGuiService extends Instance with
@@ -3862,6 +4660,10 @@ declare extern type GuiService extends Instance with
 	AutoSelectGuiEnabled: boolean
 	MenuIsOpen: boolean
 	SelectedObject: Instance
+	read TopbarInset: Rect
+	function GetGuiInset(self): (Vector2, Vector2)
+	function GetInsetArea(self, screenInsets: Enum_ScreenInsets): Rect
+	function IsTenFootInterface(self): boolean
 end
 
 declare extern type GuiBase3d extends GuiBase with
@@ -3942,11 +4744,30 @@ declare extern type GuiBase2d extends GuiBase with
 	read AbsolutePosition: Vector2
 	read AbsoluteRotation: number
 	read AbsoluteSize: Vector2
+	AutoLocalize: boolean
+	RootLocalizationTable: LocalizationTable?
 end
 
 declare extern type GuiObject extends GuiBase2d with
 	Active: boolean
 	AnchorPoint: Vector2
+	ArrangeCellPadding: UDim2
+	ArrangeCellSize: UDim2
+	ArrangeFillDirection: Enum_FillDirection
+	ArrangeHorizontalAlignment: Enum_HorizontalAlignment
+	ArrangeHorizontalFlex: Enum_UIFlexAlignment
+	ArrangeItemLineAlignment: Enum_ItemLineAlignment
+	ArrangeMaxCells: number
+	ArrangeMode: Enum_ArrangeMode
+	ArrangePadding: UDim
+	ArrangeSortOrder: Enum_SortOrder
+	ArrangeStartCorner: Enum_StartCorner
+	ArrangeVerticalAlignment: Enum_VerticalAlignment
+	ArrangeVerticalFlex: Enum_UIFlexAlignment
+	ArrangeWraps: boolean
+	AspectDominantAxis: Enum_DominantAxis
+	AspectMode: Enum_AspectMode
+	AspectRatioValue: number
 	AutomaticSize: Enum_AutomaticSize
 	BackgroundColor3: Color3
 	BackgroundTransparency: number
@@ -3954,19 +4775,37 @@ declare extern type GuiObject extends GuiBase2d with
 	BorderMode: Enum_BorderMode
 	BorderSizePixel: number
 	ClipsDescendants: boolean
+	CornerMode: Enum_CornerMode
+	CornerSize: UDim
+	read GuiState: Enum_GuiState
 	Interactable: boolean
 	LayoutOrder: number
 	NextSelectionDown: Instance
 	NextSelectionLeft: Instance
 	NextSelectionRight: Instance
 	NextSelectionUp: Instance
+	OutlineColor3: Color3
+	OutlineLineJoin: Enum_LineJoinMode
+	OutlineMode: Enum_OutlineMode
+	OutlineThickness: number
+	OutlineTransparency: number
+	PaddingAll: UDim
+	PaddingBottom: UDim
+	PaddingLeft: UDim
+	PaddingMode: Enum_PaddingMode
+	PaddingRight: UDim
+	PaddingTop: UDim
 	Position: UDim2
 	Rotation: number
+	ScaleFactor: number
 	Selectable: boolean
 	SelectionImageObject: Instance
 	SelectionOrder: number
 	Size: UDim2
 	SizeConstraint: Enum_SizeConstraint
+	SizeLimitMax: Vector2
+	SizeLimitMin: Vector2
+	SizeLimitMode: Enum_SizeLimitMode
 	Visible: boolean
 	ZIndex: number
 	function VirtualHover(self): ()
@@ -4143,10 +4982,16 @@ declare extern type TextButton extends GuiButton with
 	read LocalizationKey: string
 	write LocalizationKey: string?
 	MaxVisibleGraphemes: number
+	OpenTypeFeatures: string
+	read OpenTypeFeaturesError: string
 	RichText: boolean
 	Text: string
 	read TextBounds: Vector2
 	TextColor3: Color3
+	TextDirection: Enum_TextDirection
+	TextFitMax: number
+	TextFitMin: number
+	TextFitMode: Enum_TextFitMode
 	read TextFits: boolean
 	TextScaled: boolean
 	TextSize: number
@@ -4157,6 +5002,10 @@ declare extern type TextButton extends GuiButton with
 	TextWrapped: boolean
 	TextXAlignment: Enum_TextXAlignment
 	TextYAlignment: Enum_TextYAlignment
+	function SetLocalizedStringArgument(self, name: string, value: string): ()
+	function SetLocalizedNumberArgument(self, name: string, value: number): ()
+	function SetLocalizedDateArgument(self, name: string, unixSeconds: number): ()
+	function ClearLocalizedArgument(self, name: string): ()
 end
 
 declare extern type ImageButton extends GuiButton with
@@ -4168,6 +5017,7 @@ declare extern type ImageButton extends GuiButton with
 	ImageRectOffset: Vector2
 	ImageRectSize: Vector2
 	ImageTransparency: number
+	read IsLoaded: boolean
 	read PressedImage: string
 	write PressedImage: string?
 	ResampleMode: Enum_ResamplerMode
@@ -4190,10 +5040,16 @@ declare extern type TextLabel extends GuiLabel with
 	read LocalizationKey: string
 	write LocalizationKey: string?
 	MaxVisibleGraphemes: number
+	OpenTypeFeatures: string
+	read OpenTypeFeaturesError: string
 	RichText: boolean
 	Text: string
 	read TextBounds: Vector2
 	TextColor3: Color3
+	TextDirection: Enum_TextDirection
+	TextFitMax: number
+	TextFitMin: number
+	TextFitMode: Enum_TextFitMode
 	read TextFits: boolean
 	TextScaled: boolean
 	TextSize: number
@@ -4204,6 +5060,10 @@ declare extern type TextLabel extends GuiLabel with
 	TextWrapped: boolean
 	TextXAlignment: Enum_TextXAlignment
 	TextYAlignment: Enum_TextYAlignment
+	function SetLocalizedStringArgument(self, name: string, value: string): ()
+	function SetLocalizedNumberArgument(self, name: string, value: number): ()
+	function SetLocalizedDateArgument(self, name: string, unixSeconds: number): ()
+	function ClearLocalizedArgument(self, name: string): ()
 end
 
 declare extern type ImageLabel extends GuiLabel with
@@ -4213,6 +5073,7 @@ declare extern type ImageLabel extends GuiLabel with
 	ImageRectOffset: Vector2
 	ImageRectSize: Vector2
 	ImageTransparency: number
+	read IsLoaded: boolean
 	ResampleMode: Enum_ResamplerMode
 	ScaleType: Enum_ScaleType
 	read Shader: string
@@ -4233,6 +5094,8 @@ declare extern type TextBox extends GuiObject with
 	write LocalizationKey: string?
 	MaxVisibleGraphemes: number
 	MultiLine: boolean
+	OpenTypeFeatures: string
+	read OpenTypeFeaturesError: string
 	Password: boolean
 	PlaceholderColor3: Color3
 	PlaceholderText: string
@@ -4241,7 +5104,11 @@ declare extern type TextBox extends GuiObject with
 	Text: string
 	read TextBounds: Vector2
 	TextColor3: Color3
+	TextDirection: Enum_TextDirection
 	TextEditable: boolean
+	TextFitMax: number
+	TextFitMin: number
+	TextFitMode: Enum_TextFitMode
 	read TextFits: boolean
 	TextScaled: boolean
 	TextSize: number
@@ -4252,6 +5119,10 @@ declare extern type TextBox extends GuiObject with
 	TextWrapped: boolean
 	TextXAlignment: Enum_TextXAlignment
 	TextYAlignment: Enum_TextYAlignment
+	function SetLocalizedStringArgument(self, name: string, value: string): ()
+	function SetLocalizedNumberArgument(self, name: string, value: number): ()
+	function SetLocalizedDateArgument(self, name: string, unixSeconds: number): ()
+	function ClearLocalizedArgument(self, name: string): ()
 	function CaptureFocus(self): ()
 	function ReleaseFocus(self): ()
 	function VirtualFocus(self): ()
@@ -4274,6 +5145,24 @@ declare extern type ViewportFrame extends GuiObject with
 	UpdateMode: Enum_ViewportUpdateMode
 end
 
+declare extern type VideoFrame extends GuiObject with
+	read IsLoaded: boolean
+	Looped: boolean
+	Playing: boolean
+	read Resolution: Vector2
+	read TimeLength: number
+	TimePosition: number
+	read Video: string
+	write Video: string?
+	Volume: number
+	function Pause(self): ()
+	Loaded: VideoSignal
+	Played: VideoSignal
+	Paused: VideoSignal
+	DidLoop: VideoSignal
+	Ended: VideoSignal
+end
+
 declare extern type LayerCollector extends GuiBase2d with
 	DisplayOrder: number
 	Enabled: boolean
@@ -4285,7 +5174,10 @@ declare extern type LayerCollector extends GuiBase2d with
 end
 
 declare extern type ScreenGui extends LayerCollector with
+	ClipToDeviceSafeArea: boolean
 	IgnoreGuiInset: boolean
+	SafeAreaCompatibility: Enum_SafeAreaCompatibility
+	ScreenInsets: Enum_ScreenInsets
 end
 
 declare extern type SurfaceGui extends LayerCollector with
@@ -4300,6 +5192,7 @@ declare extern type SurfaceGui extends LayerCollector with
 	MaxDistance: number
 	PixelsPerStud: number
 	SizingMode: Enum_SurfaceSizingMode
+	ToolPunchThroughDistance: number
 	ZOffset: number
 end
 
@@ -4428,6 +5321,7 @@ declare extern type UIStroke extends UIComponent with
 	StrokeSizingMode: Enum_StrokeSizingMode
 	Thickness: number
 	Transparency: number
+	ZIndex: number
 end
 
 declare extern type UIScale extends UIComponent with
@@ -4502,15 +5396,45 @@ end
 
 declare extern type Workspace extends WorldRoot with
 	CurrentCamera: Instance
+	FallenPartsDestroyHeight: number
 	Gravity: number
 	MaxSurfaces: number
 	RainExposureExtent: number
 	SurfaceBounces: number
 	read Terrain: Terrain
-	function OverlapBox(self, centre: Vector3, size: Vector3, params: RaycastParams?): { Instance }
-	function OverlapSphere(self, centre: Vector3, radius: number, params: RaycastParams?): { Instance }
+	-- The first part on the way, or nil. The direction's length is how far to
+	-- look.
+	function Raycast(self, origin: Vector3, direction: Vector3, params: RaycastParams?): RaycastResult?
+	-- The same cast, for scripts written against planar portals.
+	function RaycastThroughPortals(self, origin: Vector3, direction: Vector3, params: RaycastParams?): RaycastResult?
+	-- Every part on the way, nearest first.
+	function RaycastAll(self, origin: Vector3, direction: Vector3, params: RaycastParams?): { RaycastResult }
+	-- Up to 4096 rays in one call, run over every core: one answer per ray in
+	-- order, `false` for a miss.
+	function RaycastBatch(self, origins: { Vector3 }, directions: { Vector3 }, params: RaycastParams?): { RaycastResult | false }
+	-- Where a moving box, ball, capsule or part first lands, or nil.
+	function Blockcast(self, from: CFrame, size: Vector3, direction: Vector3, params: RaycastParams?): RaycastResult?
+	function Spherecast(self, from: Vector3, radius: number, direction: Vector3, params: RaycastParams?): RaycastResult?
+	function Capsulecast(self, from: CFrame, radius: number, height: number, direction: Vector3, params: RaycastParams?): RaycastResult?
+	function Shapecast(self, part: Instance, direction: Vector3, params: RaycastParams?): RaycastResult?
+	-- Up to 4096 balls of one radius, answered as `RaycastBatch` answers.
+	function SpherecastBatch(self, from: { Vector3 }, radius: number, directions: { Vector3 }, params: RaycastParams?): { RaycastResult | false }
+	-- Every part a moving volume meets on its way, nearest first.
 	function BlockCast(self, from: CFrame, size: Vector3, motion: Vector3, params: RaycastParams?): { Instance }
 	function SphereCast(self, from: Vector3, radius: number, motion: Vector3, params: RaycastParams?): { Instance }
+	-- Every part a volume touches. `GetPartBoundsInBox` takes a turned box.
+	function OverlapBox(self, centre: Vector3, size: Vector3, params: RaycastParams?): { Instance }
+	function GetPartBoundsInBox(self, frame: CFrame, size: Vector3, params: RaycastParams?): { Instance }
+	function OverlapSphere(self, centre: Vector3, radius: number, params: RaycastParams?): { Instance }
+	function GetPartBoundsInRadius(self, centre: Vector3, radius: number, params: RaycastParams?): { Instance }
+	function OverlapCapsule(self, frame: CFrame, radius: number, height: number, params: RaycastParams?): { Instance }
+	function GetPartsInPart(self, part: Instance, params: RaycastParams?): { Instance }
+	-- One list of parts per ball, up to 4096 balls and 65536 parts in one call.
+	function OverlapSphereBatch(self, centres: { Vector3 }, radius: number, params: RaycastParams?): { { Instance } }
+	-- The nearest surface within `radius`, or nil.
+	function GetClosestPoint(self, position: Vector3, radius: number, params: RaycastParams?): RaycastResult?
+	-- The surface name of what is at a point, or nil for open air.
+	function GetMaterialAt(self, position: Vector3, params: RaycastParams?): string?
 	function GetServerTimeNow(self): number
 	function GetRainExposure(self, position: Vector3): number
 	function GetWormholeArm(self, origin: Vector3, direction: Vector3): {
@@ -4521,20 +5445,6 @@ declare extern type Workspace extends WorldRoot with
 		ExitLength: number?,
 		ExitWorld: string?,
 		FarDistance: number?,
-	}?
-	function RaycastThroughPortals(self, origin: Vector3, direction: Vector3, params: RaycastParams?): {
-		Instance: Instance,
-		Position: Vector3,
-		Normal: Vector3,
-		Distance: number,
-		Material: string,
-	}?
-	function Raycast(self, origin: Vector3, direction: Vector3, params: RaycastParams?): {
-		Instance: Instance,
-		Position: Vector3,
-		Normal: Vector3,
-		Distance: number,
-		Material: string,
 	}?
 end
 
@@ -4643,6 +5553,73 @@ declare extern type CharacterService extends Service with
 	function GetStatistics(self): { Stepped: number, StepMicroseconds: number, Full: number, Reduced: number, Coarse: number, Dormant: number }
 end
 
+declare extern type LocalizationService extends Service with
+	LocaleId: string
+	read SystemLocaleId: string
+	function GetTranslatorForLocaleAsync(self, locale: string): Translator
+	function GetTranslatorForPlayerAsync(self, player: Player): Translator
+	function GetTableEntries(self, table: LocalizationTable?): { LocalizationEntry }
+end
+
+declare extern type WorldStreamingService extends Service with
+	ActivationsPerTick: number
+	AudioRange: number
+	CellSize: Vector3
+	Enabled: boolean
+	GraceSeconds: number
+	LeaveRange: number
+	LookaheadSeconds: number
+	MaxActiveCells: number
+	MemoryBudget: number
+	NearRange: number
+	OriginDistance: number
+	Simulation: Enum_StreamingCellSimulation
+	SimulationRange: number
+	StagingBudget: number
+	StreamingRange: number
+	CellActivated: CellRevisionSignal
+	CellDeactivated: CellRevisionSignal
+	CellFailed: CellFailedSignal
+	CellSuspended: CellSignal
+	CellResumed: CellResumedSignal
+	BudgetPressureChanged: StateActiveSignal
+	OriginMoved: OriginMovedSignal
+	PlayerEnteredRegion: RegionVisitSignal
+	PlayerLeftRegion: RegionVisitSignal
+	RegionReady: RegionSignal
+	RegionLeaving: RegionSignal
+	-- Makes a region that stays loaded and running until it is destroyed: a ball of
+	-- a radius, or a box of a size. Server only.
+	function KeepLoaded(self, centre: Vector3, extent: number | Vector3): StreamingRegion
+	function GetRegions(self): { StreamingRegion }
+	function GetRegionAt(self, position: Vector3): StreamingRegion?
+	function IsRegionReady(self, region: StreamingRegion, player: Player?): boolean
+	-- For a region whose `Load` is `Manual`, for everybody without a player. Server only.
+	function LoadRegion(self, region: StreamingRegion, player: Player?): ()
+	function UnloadRegion(self, region: StreamingRegion, player: Player?): ()
+	-- Places as plain numbers, which a move of the origin does not change. Save and
+	-- send these rather than a Vector3.
+	function GetOrigin(self): { X: number, Y: number, Z: number }
+	function ToAbsolute(self, position: Vector3): { X: number, Y: number, Z: number }
+	function FromAbsolute(self, point: { X: number, Y: number, Z: number }): Vector3
+	function GetCellName(self, position: Vector3): string?
+	function GetCellsInRegion(self, centre: Vector3, size: Vector3): { string }
+	function GetCellInfo(self, name: string): { Name: string, State: string, Policy: string, Simulation: string, Revision: number, Wanted: boolean, Priority: string, Failure: string, Attempts: number, Distance: number, Bytes: number, Instances: number }?
+	function RequestRegion(self, centre: Vector3, size: Vector3, seconds: number, options: { Purpose: string?, Player: Player?, Priority: ("gameplay" | "travel" | "speculative")? }?): number?
+	function ReleaseRegion(self, lease: number): boolean
+	function GetStreamingStatistics(self): { Enabled: boolean, Declared: number, Active: number, Wanted: number, Failed: number, Bytes: number, Resting: number, Stored: number, Leases: number, UnderPressure: boolean }
+end
+
+declare extern type SoundService extends Service with
+	Volume: number
+	-- Plays a copy of the sound for this client alone, heard at one level
+	-- wherever the sound is. From a client only.
+	function PlayLocalSound(self, sound: Sound): ()
+	-- The mode, then what it points at, which is nil for `Camera`.
+	function GetListener(self): (Enum_ListenerType, Instance?)
+	function SetListener(self, listenerType: Enum_ListenerType, listener: Instance?): ()
+end
+
 -- One occupant. `LoadCharacter`, `CharacterAdded` and
 -- `CharacterRemoving` are inherited from `Instance` and are about
 -- this one: the first destroys the possessed body and spawns a new one
@@ -4663,6 +5640,7 @@ declare extern type Player extends Instance with
 	read DisplayName: string
 	write DisplayName: string?
 	LocalSimulatedNetworkLatency: number
+	read LocaleId: string
 	read PlayerGui: Instance
 	read PlayerScripts: Instance
 	RespawnTime: number
@@ -4678,6 +5656,9 @@ declare extern type Player extends Instance with
 	function Move(self, direction: Vector3, relativeToCamera: boolean?): ()
 	-- The local player's facing request, sent with its moves. Zero faces the walk.
 	function SetFacingDirection(self, direction: Vector3): ()
+	OnTeleport: PlayerTeleportSignal
+	-- How the player got here. Empty for one who connected directly; `Members` are the `UserId`s here of everyone who arrived together.
+	function GetJoinData(self): { SourcePlaceId: string?, SourceJobId: string?, Members: { number }?, TeleportData: any }
 end
 
 declare extern type Team extends Instance with
@@ -4712,6 +5693,124 @@ end
 declare extern type TerrainChunk extends MeshPart with
 end
 
+declare extern type StreamingCell extends Instance with
+	read Bundle: string
+	write Bundle: string?
+	BundleRoot: string
+	Coordinate: Vector3
+	Placeholder: Instance
+	Policy: Enum_StreamingCellPolicy
+	PriorityBias: number
+	ReachMaximum: Vector3
+	ReachMinimum: Vector3
+	Simulation: Enum_StreamingCellSimulation
+end
+
+declare extern type StreamingRegion extends PVInstance with
+	Enabled: boolean
+	EntryMargin: number
+	Group: boolean
+	Load: Enum_StreamingRegionLoad
+	Loaded: boolean
+	Shape: Enum_StreamingRegionShape
+	Simulate: boolean
+	Size: Vector3
+end
+
+declare extern type VehicleController extends Instance with
+	read Brake: number
+	BrakeTorque: number
+	Chassis: Instance
+	CoastTorque: number
+	DriveTorque: number
+	read Driver: string
+	Enabled: boolean
+	read Handbrake: boolean
+	HandbrakeTorque: number
+	MaxSpeed: number
+	ReverseSpeed: number
+	read Speed: number
+	SteerSpeed: number
+	read Steering: number
+	read Throttle: number
+	-- Server only. Takes the wheel when nobody has it; false while somebody else drives. The controls stand until the next call.
+	function Drive(self, steering: number, throttle: number, brake: number?, handbrake: boolean?): boolean
+	function StopDriving(self): boolean
+end
+
+declare extern type WheelConstraint extends Constraint with
+	BrakeShare: number
+	read Compression: number
+	DriveShare: number
+	read Ground: Instance
+	read Grounded: boolean
+	HandbrakeShare: number
+	read Load: number
+	MaxSteerAngle: number
+	read SlipAngle: number
+	read SlipRatio: number
+	read SpinSpeed: number
+	read SteerAngle: number
+end
+
+declare extern type Seat extends Attachment with
+	Enabled: boolean
+	Occupant: Instance
+	Vehicle: Instance
+end
+
+declare extern type RagdollController extends Instance with
+	Active: boolean
+	AutoRecover: boolean
+	read Blocked: boolean
+	Enabled: boolean
+	read Limp: boolean
+	Mass: number
+	MinimumTime: number
+	RestSpeed: number
+	read Revision: number
+end
+
+declare extern type RagdollLimb extends Instance with
+	read Bone: string
+	write Bone: string?
+	read Group: string
+	write Group: string?
+	LowerAngles: Vector3
+	MassShare: number
+	Offset: CFrame
+	read ParentBone: string
+	write ParentBone: string?
+	Shape: Enum_ShapeKind
+	Size: Vector3
+	UpperAngles: Vector3
+end
+
+declare extern type GpuBodyField extends PVInstance with
+	AngularDamping: number
+	Bounds: Vector3
+	CanSleep: boolean
+	CastShadow: boolean
+	CollideWithWorld: boolean
+	Enabled: boolean
+	Friction: number
+	FullPrecision: boolean
+	GravityScale: number
+	Iterations: number
+	LinearDamping: number
+	MaxBodies: number
+	read RefusedCommands: number
+	Restitution: number
+	SolidBounds: boolean
+	-- Shape slots are 0 to 7 and sizes are full sizes in metres.
+	function SetShape(self, index: number, kind: "Sphere" | "Box" | "Capsule" | "None", size: Vector3, options: { Color: Color3?, Density: number?, MinimumScale: number?, Layer: number?, EventMask: number?, Events: number?, ImpulseThreshold: number? }?): boolean
+	function SetHull(self, index: number, points: { Vector3 }, options: { Color: Color3?, Density: number?, MinimumScale: number?, Layer: number?, EventMask: number?, Events: number?, ImpulseThreshold: number? }?): boolean
+	function Spawn(self, index: number, frame: CFrame, velocity: Vector3?, angularVelocity: Vector3?, lifetime: number?): boolean
+	function Burst(self, count: number, frame: CFrame, size: Vector3, options: { Shape: number?, Velocity: Vector3?, AngularVelocity: Vector3?, Spread: number?, Lifetime: number?, Seed: number? }?): boolean
+	function Impulse(self, position: Vector3, radius: number, speed: number): boolean
+	function ClearBodies(self): boolean
+end
+
 -- --- the bus services ------------------------------------------------------
 
 -- Every word `script::DescribeStatus` can hand back, generated from that
@@ -4729,13 +5828,14 @@ declare extern type TeleportService with
 	-- A correlated authority result, delivered at the next client script beat.
 	TeleportResult: TeleportResultSignal
 
-	-- A player was handed to the server holding the destination. The player
-	-- stays until its client disconnects, when `PlayerRemoving` fires.
-	Teleported: TeleportedSignal
-
-	-- A teleport to another server did not happen: the destination refused or
-	-- never answered. The player is still here.
+	-- A teleport did not happen: the destination does not exist, refused or
+	-- never answered. The player is still here. `options` is the call's
+	-- `TeleportOptions`, for a retry.
 	TeleportInitFailed: TeleportInitFailedSignal
+
+	-- This client's player got here by teleport. Fires once, and also for a
+	-- handler connected after the arrival.
+	LocalPlayerArrivedFromTeleport: TeleportArrivedSignal
 
 	-- The authority request a client made. The server chooses whether it was
 	-- handled, and only `Processed` makes the player leave this world.
@@ -4743,25 +5843,63 @@ declare extern type TeleportService with
 		Player: Instance,
 		Place: string,
 		Data: any,
+		SpawnName: string,
+		ServerInstanceId: string,
 	}) -> {
 		Decision: Enum_TeleportRequestDecision,
 		Message: string?,
 	})?
 
-	-- Sends a player to another world, with an optional payload. Nothing
-	-- crosses but a name and the data, and the destination rebuilds them. In
-	-- this process the player is removed by the call; a place on another
-	-- server keeps the player here until its client has moved and left.
-	function Teleport(self, placeName: string, player: Instance, data: any?): ()
+	-- Moves one player to another place. Nothing crosses but a name and the
+	-- data, and the destination rebuilds them. The player stays here until the
+	-- destination has it, so a failed teleport costs nothing.
+	--
+	-- On a client the player defaults to `LocalPlayer`, and the call asks the
+	-- server's `TeleportRequested` rather than moving anybody.
+	function Teleport(self, place: string, player: Instance?, data: any?, loadingGui: Instance?): ()
 
-	-- What arrived with this client's player, or nil. Nil on a server, where
-	-- there is no local player to have arrived.
+	-- Moves 1 to 50 players to one server, all together or not at all. Server
+	-- only, like every call below that takes a list.
+	function TeleportAsync(self, place: string, players: { Instance }, options: TeleportOptions?): {
+		PrivateServerId: string,
+		ReservedServerAccessCode: string,
+	}
+
+	-- Moves a party to one server and returns that server's `game.JobId`.
+	function TeleportPartyAsync(self, place: string, players: { Instance }, data: any?, loadingGui: Instance?): string
+
+	-- Moves one player to the server whose `game.JobId` is `instanceId`.
+	function TeleportToPlaceInstance(
+		self, place: string, instanceId: string, player: Instance?, spawnName: string?, data: any?, loadingGui: Instance?
+	): ()
+
+	-- Moves a group to the reserved server `accessCode` admits to.
+	function TeleportToPrivateServer(
+		self, place: string, accessCode: string, players: { Instance }, spawnName: string?, data: any?, loadingGui: Instance?
+	): ()
+
+	-- Moves one player to the `SpawnLocation` of that name in another place.
+	function TeleportToSpawnByName(
+		self, place: string, spawnName: string, player: Instance?, data: any?, loadingGui: Instance?
+	): ()
+
+	-- A new private server's access code and its `game.PrivateServerId`. The
+	-- server starts when the first group is sent to it.
+	function ReserveServerAsync(self, place: string): (string, string)
+	function ReserveServer(self, place: string): (string, string)
+
+	-- The data this client's player arrived with, or nil. Nil on a server:
+	-- `Player:GetJoinData()` is its call.
 	function GetLocalPlayerTeleportData(self): any
 
-	-- What arrived with this player, or nil for one that walked in the front
-	-- door. The server's half of the call above: the authority decides where an
-	-- arriving character stands and needs to see what the sender wrote.
-	function GetTeleportData(self, player: Instance): any
+	-- The client's gui for the trip: what to show while leaving, and what came
+	-- along on arrival.
+	function SetTeleportGui(self, gui: Instance?): ()
+	function GetArrivingTeleportGui(self): Instance?
+
+	-- Values this client keeps across every teleport until it quits.
+	function SetTeleportSetting(self, name: string, value: any): ()
+	function GetTeleportSetting(self, name: string): any
 end
 
 declare extern type TeleportResultSignal with
@@ -4773,14 +5911,24 @@ declare extern type TeleportResultSignal with
 	): RBXScriptConnection
 end
 
-declare extern type TeleportedSignal with
-	function Connect(self, handler: (player: Instance, place: string) -> ()): RBXScriptConnection
-	function Once(self, handler: (player: Instance, place: string) -> ()): RBXScriptConnection
+declare extern type TeleportInitFailedSignal with
+	function Connect(self, handler: (
+		player: Instance, result: Enum_TeleportResult, message: string, place: string, options: TeleportOptions?
+	) -> ()): RBXScriptConnection
+	function Once(self, handler: (
+		player: Instance, result: Enum_TeleportResult, message: string, place: string, options: TeleportOptions?
+	) -> ()): RBXScriptConnection
 end
 
-declare extern type TeleportInitFailedSignal with
-	function Connect(self, handler: (player: Instance, place: string, message: string) -> ()): RBXScriptConnection
-	function Once(self, handler: (player: Instance, place: string, message: string) -> ()): RBXScriptConnection
+declare extern type TeleportArrivedSignal with
+	function Connect(self, handler: (loadingGui: Instance?, data: any) -> ()): RBXScriptConnection
+	function Once(self, handler: (loadingGui: Instance?, data: any) -> ()): RBXScriptConnection
+end
+
+-- `Player.OnTeleport`, on the server and on that player's own client.
+declare extern type PlayerTeleportSignal with
+	function Connect(self, handler: (state: Enum_TeleportState, place: string, spawnName: string) -> ()): RBXScriptConnection
+	function Once(self, handler: (state: Enum_TeleportState, place: string, spawnName: string) -> ()): RBXScriptConnection
 end
 
 -- One channel's arrivals. `OpenChannel` hands one back per channel, so two
@@ -4864,7 +6012,7 @@ declare extern type ContentService with
 	-- The sheets a mesh's own submeshes name, in submesh order.
 	--
 	-- **What a model is wearing, which nothing else can answer.** A `MeshPart`
-	-- naming no `TextureID` shows whatever each submesh recorded at bake time,
+	-- wearing no `ColorMap` shows whatever each submesh recorded at bake time,
 	-- and those names live inside the mesh file - so swapping a character's
 	-- outfit meant guessing, with no way to learn the current sheet and no name
 	-- to put back.
@@ -4875,7 +6023,7 @@ declare extern type ContentService with
 	-- none, and for a mesh this world has not been told about - the same two
 	-- answers `GetTriangleCount` folds into zero, for the same reason.
 	--
-	-- `TextureID` overrides *every* run at once, so naming one of several is a
+	-- A `Material`'s `ColorMap` overrides *every* run at once, so naming one of several is a
 	-- character wearing one sheet all over.
 	function GetMeshTextures(self, mesh: string): { string }
 
@@ -5043,7 +6191,7 @@ export type NodeGraphSignal = { Connect: (self: NodeGraphSignal, handler: (info:
 export type NodeGraphRegistry = {
 	DefineType: (self: NodeGraphRegistry, id: string, spec: { Label: string?, Wire: Color3? }?) -> (),
 	DefineNode: (self: NodeGraphRegistry, spec: NodeGraphNodeSpec) -> (),
-	-- Defines the built-in geometry.* nodes over GeometryService.
+	-- Defines the built-in geometry.* nodes over math.mesh.
 	AddGeometryNodes: (self: NodeGraphRegistry) -> (),
 	Destroy: (self: NodeGraphRegistry) -> (),
 }
@@ -5291,6 +6439,16 @@ declare extern type AffordanceService with
 	function GetClimbing(self, character: Instance): string?
 end
 
+-- One row of a LocalizationTable. Key or Source names it; Values holds a
+-- text for each locale.
+export type LocalizationEntry = {
+	Key: string?,
+	Source: string?,
+	Context: string?,
+	Example: string?,
+	Values: { [string]: string }?,
+}
+
 -- One chat message as a handler receives it. Status is "Success" for a
 -- delivered message, "Sending" for this host's own queued send, or the reason
 -- the authority refused it.
@@ -5499,54 +6657,14 @@ end
 --   Scale? (metres per unit, default 1), Extras? (any JSON value)
 -- Streams are flat number arrays; indices, parents and materials count from 0.
 -- `script/GltfCodec.hpp` has every rule. Malformed input raises.
--- Forward and inverse kinematics over bone chains. A chain is joint positions
--- (root first) or local frames, locals[i] being bone i in bone i - 1 and
--- locals[1] the root bone in base. Deterministic. `script/Kinematics.hpp`.
--- options = { Iterations?, Tolerance?, Pole?: Vector3, MaxBend?: { number } }
--- (MaxBend in radians per joint; a negative entry is unlimited).
--- Geometry nodes over mesh tables: { Positions: { Vector3 }, Indices: { number } }
--- with 0-based, counter-clockwise triangles. `core/MeshOps.hpp` has each rule.
-export type GeometryMesh = { Positions: { Vector3 }, Indices: { number } }
-declare extern type GeometryService with
-	-- A circle of radius swept along path (sides default 16).
-	function Tube(self, path: { Vector3 }, radius: number, sides: number?, closed: boolean?): GeometryMesh
-	-- A profile (X radius, Y height) turned about +Y.
-	function Lathe(self, profile: { Vector3 }, sides: number?): GeometryMesh
-	-- A loop closed by a fan, its centre raised dome along the loop's normal.
-	function Cap(self, loop: { Vector3 }, dome: number?): GeometryMesh
-	-- A band between two loops, resampled to one count.
-	function Stitch(self, a: { Vector3 }, b: { Vector3 }): GeometryMesh
-	function Merge(self, a: GeometryMesh, b: GeometryMesh): GeometryMesh
-	function Subdivide(self, mesh: GeometryMesh): GeometryMesh
-	-- Reflected across the plane through the origin normal to axis, and joined.
-	function Mirror(self, mesh: GeometryMesh, axis: ("X" | "Y" | "Z")?): GeometryMesh
-	function Weld(self, mesh: GeometryMesh, tolerance: number?): GeometryMesh
-	-- Points spread over the surface by area, the same for the same seed.
-	function Scatter(self, mesh: GeometryMesh, count: number, seed: number?): { { Triangle: number, A: number, B: number, C: number, Position: Vector3 } }
-	-- Replaces an EditableMesh's geometry with this one, normals recomputed.
-	function ApplyTo(self, mesh: GeometryMesh, editableMesh: Instance): boolean
-end
-
-declare extern type KinematicsService with
-	function Forward(self, base: CFrame, locals: { CFrame }): { CFrame }
-	function ToLocal(self, base: CFrame, worlds: { CFrame }): { CFrame }
-	-- Analytic three-joint solve; the knee bends toward pole.
-	function TwoBone(self, root: Vector3, mid: Vector3, tip: Vector3, target: Vector3, pole: Vector3?): { Mid: Vector3, Tip: Vector3, Reached: boolean }
-	function Fabrik(self, joints: { Vector3 }, target: Vector3, options: { [string]: any }?): { Joints: { Vector3 }, Error: number, Iterations: number }
-	-- Turns local rotations only, so bone twist is kept.
-	function Ccd(self, base: CFrame, locals: { CFrame }, target: Vector3, options: { [string]: any }?): { Locals: { CFrame }, Error: number, Iterations: number }
-	-- World frames moved onto solved joints, each turned the least way.
-	function Aim(self, worlds: { CFrame }, joints: { Vector3 }): { CFrame }
-end
-
-declare extern type GltfService with
-	function Encode(self, scene: { [string]: any }): buffer
+declare Gltf: {
+	Encode: (scene: { [string]: any }) -> buffer,
 	-- The scene in Encode's shape, positions divided by scale (default 1).
-	function Decode(self, glb: buffer, scale: number?): { [string]: any }
-	function ReadDocument(self, glb: buffer): { Document: { [string]: any }, Binary: buffer }
+	Decode: (glb: buffer, scale: number?) -> { [string]: any },
+	ReadDocument: (glb: buffer) -> { Document: { [string]: any }, Binary: buffer },
 	-- One accessor's values, components in order.
-	function ReadAccessor(self, glb: buffer, accessor: number): { number }
-end
+	ReadAccessor: (glb: buffer, accessor: number) -> { number },
+}
 
 declare extern type HttpService with
 	-- **The same rules `MessagingService` encodes by**, because it is the same
@@ -5556,8 +6674,9 @@ declare extern type HttpService with
 	--
 	-- Keys are written in sorted order, so one table is one document on every
 	-- run. Raises for a cycle, for nesting past sixteen deep, for a NaN or an
-	-- infinity, and for anything with no JSON form - an `Instance`, a function,
-	-- a `Vector3`, a `Color3` or a `CFrame`.
+	-- infinity, and for anything with no JSON form - an `Instance`, a function
+	-- or a datatype such as `Vector3` - naming its type and its place. A buffer
+	-- is written as Roblox writes it and `JSONDecode` gives the buffer back.
 	function JSONEncode(self, value: any): string
 
 	-- Arrays come back **one-based**, which is what `#` and `ipairs` mean.
@@ -5578,40 +6697,6 @@ declare extern type HttpService with
 	-- RFC 3986: the unreserved set through unchanged, every other byte as
 	-- `%XX`. A space is `%20` and never `+`.
 	function UrlEncode(self, text: string): string
-end
-
--- A master volume and where the ear is - **and eleven Roblox members that are
--- absent on purpose rather than missing.**
---
--- `engine::audio` is L12 `client` and the script layer is L9 `shared`, so
--- nothing in the binding can name a mixer: what a script decides lands on
--- `scene::AudioState` and the client walks it, which is the seam
--- `scene::InputState` established. Everything that would need a *node* the
--- graph does not have is therefore not here - reverb needs a filter node,
--- `DopplerScale` and `DistanceFactor` need a Doppler one, `VolumetricAudio`
--- needs a shape in the emitter, and `RolloffScale` needs a rolloff curve where
--- the engine has two distances. `script/src/SoundService.cpp` lists all eleven
--- with what each would take.
---
--- `PlayLocalSound` is absent for a different reason: `sound.Playing = true`
--- already is it.
-declare extern type SoundService with
-	-- **Not a Roblox property.** Roblox turns a group of sounds down with a
-	-- `SoundGroup`, this engine has no such class - every `Sound` gets one fader
-	-- straight into the output - and a whole-world level is the honest one-line
-	-- version of what a group is for. Linear, 1 being every sound as authored,
-	-- and above 1 is legal for the reason `Sound.Volume` is.
-	Volume: number
-
-	-- The mode, then whatever it points at. `Camera` points at nothing and hands
-	-- back nil, which is also what `SetListener` takes for it.
-	function GetListener(self): (Enum_ListenerType, Instance?)
-
-	-- **`Enum.ListenerType` has two members here and four in Roblox.** The two
-	-- missing ones place the ear *and turn it*, and the mixer is posted a
-	-- position with no facing, so they are absent from the enum rather than
-	-- refused by this method - a script naming one fails where it names it.
-	function SetListener(self, listenerType: Enum_ListenerType, listener: Instance?): ()
 end
 
 -- Interpolating a property from wherever it is to wherever it should end up.
@@ -5713,50 +6798,28 @@ declare extern type WeatherSample with
 	SnowMillimetresPerHour: number
 	HailMillimetresPerHour: number
 	MeltingFraction: number
+	HailDiameterMetres: number
+	EvaporatedFraction: number
 	SpawnSeed: number
 	FogExtinctionPerMetre: number
 	ChargeSeparation: number
 	HailGrowth: number
-end
-
--- The shared analytical tornado field. Configure and Preset require the
--- authoritative server role; the remaining queries are read-only everywhere.
-declare extern type StormFieldSample with
-	Velocity: Vector3
-	Influence: number
+	Debris: number
 	DamagePotential: number
-	Condensation: number
 end
 
-declare extern type StormVisibility with
-	Clarity: number
-	EffectiveDistance: number
-	Rain: number
-	Condensation: number
-end
-
-declare extern type StormDamage with
-	Wind: Vector3
-	DynamicPressure: number
-	Potential: number
-	Band: number
-end
-
-declare extern type StormSnapshot with
-	Position: Vector3
+-- One tornado's own air at a position, at its layer's presented time. Influence is the share of the
+-- air the layer gives up to it there.
+declare extern type WeatherVortexSample with
 	ElapsedSeconds: number
-	LifecycleEnabled: boolean
-	Enabled: boolean
-	Parameters: { [string]: any }
-end
-
-declare extern type StormService with
-	function Configure(self, values: { [string]: any }): ()
-	function Preset(self, name: string): ()
-	function Sample(self, position: Vector3): StormFieldSample
-	function Snapshot(self): StormSnapshot
-	function Visibility(self, position: Vector3, viewDistance: number): StormVisibility
-	function Damage(self, position: Vector3): StormDamage
+	CentreMetres: Vector3
+	Energy: number
+	WindMetresPerSecond: Vector3
+	PressureDeficitHectopascals: number
+	Condensation: number
+	Debris: number
+	DamagePotential: number
+	Influence: number
 end
 
 -- --- the globals -----------------------------------------------------------
@@ -5767,7 +6830,6 @@ declare CrossWorldService: CrossWorldService
 declare MemoryStoreService: MemoryStoreService
 declare DataStoreService: DataStoreService
 declare RunService: RunService
-declare Storm: StormService
 declare ComputeService: ComputeService
 declare UpdateCadenceService: UpdateCadenceService
 declare AffordanceService: AffordanceService
@@ -5781,8 +6843,133 @@ export type CollisionGroup = {
 	CollidesWith: { string },
 }
 
--- Collision groups, read only. Registration and the collide matrix are set by
--- C++ and Studio, because the registry is shared by every world.
+-- How two surfaces agree on one coefficient. The surface with the higher
+-- priority decides, and between equal priorities the one whose name sorts first.
+export type CombineMode = "GeometricMean" | "Average" | "Minimum" | "Maximum" | "Multiply"
+
+-- What a part made of something feels like.
+export type Surface = {
+	Name: string?,
+	-- Grip while sliding, from 0 to 100, and grip while at rest, which is the
+	-- same unless set.
+	Friction: number?,
+	StaticFriction: number?,
+	-- How much of an impact comes back, from 0 to 1.
+	Restitution: number?,
+	-- What slows a rolling ball, in metres, from 0 to 10.
+	RollingResistance: number?,
+	FrictionCombine: CombineMode?,
+	FrictionPriority: number?,
+	RestitutionCombine: CombineMode?,
+	RestitutionPriority: number?,
+	RollingResistanceCombine: CombineMode?,
+	RollingResistancePriority: number?,
+	-- The speed a conveyor gives what lies on it, in the part's own axes.
+	SurfaceVelocity: Vector3?,
+}
+
+-- What happens between two names, in place of what their surfaces say.
+export type ContactRule = {
+	-- Whether the names are surfaces or collision groups. `Material` unless set.
+	Match: ("Material" | "CollisionGroup")?,
+	-- Left out, the rule is for `Second` against everything.
+	First: string?,
+	Second: string,
+	Friction: number?,
+	Restitution: number?,
+	-- False lets the two pass through each other. True unless set.
+	Enabled: boolean?,
+	-- `Second` is a platform that `First` passes from below and lands on from
+	-- above, seen along the platform's own up axis.
+	OneWay: boolean?,
+}
+
+-- Which news a part makes about what it touches.
+export type ContactEvents = {
+	-- True unless set.
+	Began: boolean?,
+	Ended: boolean?,
+	-- One report every step while the two touch. False unless set.
+	Persisted: boolean?,
+	-- The push, in newton seconds, that fires `ContactImpact`. Zero fires none.
+	ImpulseThreshold: number?,
+}
+
+-- One contact. The normal points from `Part0` to `Part1`, and the velocity is
+-- that of `Part1` as seen from `Part0` before the step. `ContactEnded` has no
+-- `Position`, `Normal`, `RelativeVelocity` or impulses, and either part may be
+-- gone.
+export type Contact = {
+	Part0: Instance,
+	Part1: Instance,
+	-- One of the two is a trigger, so nothing was pushed.
+	Overlap: boolean,
+	Material0: string,
+	Material1: string,
+	Position: Vector3?,
+	Normal: Vector3?,
+	RelativeVelocity: Vector3?,
+	NormalImpulse: number?,
+	TangentImpulse: number?,
+}
+
+declare extern type ContactSignal with
+	function Connect(self, handler: (contact: Contact) -> ()): RBXScriptConnection
+	function Once(self, handler: (contact: Contact) -> ()): RBXScriptConnection
+end
+
+-- A part struck past its `BreakImpulse`. `Direction` is the way the push went,
+-- `Impulse` is in newton seconds, `Speed` is how fast the two met and `Energy` is
+-- what that motion held, in joules. A part that is gone reads as nil.
+export type PartStruck = {
+	Part: Instance?,
+	Other: Instance?,
+	Tick: number,
+	Position: Vector3,
+	Direction: Vector3,
+	Impulse: number,
+	Speed: number,
+	Energy: number,
+}
+
+-- A part that carried `Force` newtons for `Seconds`.
+export type PartStressed = { Part: Instance?, Tick: number, Force: number, Seconds: number }
+
+-- What a constraint was carrying when it broke.
+export type ConstraintBroke = {
+	Constraint: Instance?,
+	Part0: Instance?,
+	Part1: Instance?,
+	Tick: number,
+	Force: number,
+	Torque: number,
+}
+
+export type DestructionLimits = {
+	PiecesPerTick: number?,
+	FallenPieces: number?,
+	GroupPieces: number?,
+	GroupLinks: number?,
+}
+
+declare extern type PartStruckSignal with
+	function Connect(self, handler: (news: PartStruck) -> ()): RBXScriptConnection
+	function Once(self, handler: (news: PartStruck) -> ()): RBXScriptConnection
+end
+
+declare extern type PartStressedSignal with
+	function Connect(self, handler: (news: PartStressed) -> ()): RBXScriptConnection
+	function Once(self, handler: (news: PartStressed) -> ()): RBXScriptConnection
+end
+
+declare extern type ConstraintBrokeSignal with
+	function Connect(self, handler: (news: ConstraintBroke) -> ()): RBXScriptConnection
+	function Once(self, handler: (news: ConstraintBroke) -> ()): RBXScriptConnection
+end
+
+-- This world's collision groups, at most 32, its surfaces and its contact rules.
+-- The server sets them: a method that writes them raises on a client, for an
+-- unknown group and for a full table.
 declare extern type PhysicsService with
 	-- How many groups are registered, at least one: `Default` always exists.
 	read CollisionGroupCount: number
@@ -5790,8 +6977,85 @@ declare extern type PhysicsService with
 	-- The named group, or nil when nothing registered it.
 	function GetCollisionGroup(self, name: string): CollisionGroup?
 
-	-- Every group, in registration order, `Default` first.
+	-- Every group, `Default` first.
 	function GetCollisionGroups(self): { CollisionGroup }
+
+	-- Adds a group that collides with every other. Does nothing when it exists.
+	function RegisterCollisionGroup(self, name: string): ()
+
+	-- Removes a group and moves its parts to `Default`.
+	function UnregisterCollisionGroup(self, name: string): ()
+
+	-- Gives a group another name. Its parts stay in it.
+	function RenameCollisionGroup(self, from: string, to: string): ()
+
+	-- Sets whether two groups collide. The same name twice sets whether a group
+	-- collides with itself.
+	function CollisionGroupSetCollidable(self, first: string, second: string, collidable: boolean): ()
+
+	-- Whether two groups collide.
+	function CollisionGroupsAreCollidable(self, first: string, second: string): boolean
+
+	-- Makes or replaces what a surface name feels like. A part gets it from
+	-- `Material` or `SurfaceName`. What the record leaves out takes the default.
+	function SetSurface(self, name: string, surface: Surface): ()
+
+	-- Removes a surface. Parts that name it feel like a part nobody set.
+	-- Returns whether there was one.
+	function RemoveSurface(self, name: string): boolean
+
+	-- A surface with every field filled in, or nil.
+	function GetSurface(self, name: string): Surface?
+	function GetSurfaces(self): { Surface }
+
+	-- Makes or replaces the rule between two names. It wins over both surfaces.
+	function SetContactRule(self, rule: ContactRule): ()
+
+	-- Removes the rule with the same `Match`, `First` and `Second`. Returns
+	-- whether there was one.
+	function RemoveContactRule(self, rule: ContactRule): boolean
+	function GetContactRules(self): { ContactRule }
+
+	-- Keeps two parts apart whatever their groups say, such as a projectile and
+	-- its owner, or lets them meet again. The pair is forgotten when either part
+	-- is destroyed.
+	function SetPartsCollidable(self, first: Instance, second: Instance, collidable: boolean): ()
+
+	-- Whether every filter lets two parts meet.
+	function PartsAreCollidable(self, first: Instance, second: Instance): boolean
+
+	-- Which filter decides about two parts, in words.
+	function GetPairFilter(self, first: Instance, second: Instance): string
+
+	-- Which contact news a part makes. Either part of a pair can silence its
+	-- beginnings and endings, `Touched` and `TouchEnded` with them, and either
+	-- can ask for the rest.
+	function SetContactEvents(self, part: Instance, events: ContactEvents): ()
+	function GetContactEvents(self, part: Instance): ContactEvents
+
+	-- Whether camera and aim queries go through a part.
+	function SetQueryPassThrough(self, part: Instance, purposes: { Camera: boolean?, Aim: boolean? }): ()
+	function GetQueryPassThrough(self, part: Instance): { Camera: boolean, Aim: boolean }
+
+	-- Two parts began to touch, stopped, still touch, or met harder than a
+	-- part's `ImpulseThreshold`. Fired at the barrier after the step.
+	read ContactBegan: ContactSignal
+	read ContactEnded: ContactSignal
+	read ContactPersisted: ContactSignal
+	read ContactImpact: ContactSignal
+
+	-- A part with a `BreakImpulse` was struck past it, or one with a `BreakStress`
+	-- carried it for its `BreakStressTime`. Fired once, after its `BreakGroup`,
+	-- if it has one with `AutoBreak`, let it go.
+	read PartStruck: PartStruckSignal
+	read PartStressed: PartStressedSignal
+	-- A constraint went past its `BreakForce` or `BreakTorque`.
+	read ConstraintBroke: ConstraintBrokeSignal
+
+	-- How many pieces this world's BreakGroups let go in one tick and hold fallen
+	-- at once, and how large one may be. A field left out keeps what it was.
+	function SetDestructionLimits(self, limits: DestructionLimits): ()
+	function GetDestructionLimits(self): DestructionLimits
 end
 
 -- What `UserCFrameChanged` calls a handler with.
@@ -5824,9 +7088,7 @@ declare DataSceneService: DataSceneService
 declare ContentService: ContentService
 declare CollectionService: CollectionService
 declare HttpService: HttpService
-declare GltfService: GltfService
-declare KinematicsService: KinematicsService
-declare GeometryService: GeometryService
+-- The world's `SoundService` instance, which `GetService` also answers.
 declare SoundService: SoundService
 declare PhysicsService: PhysicsService
 declare VRService: VRService
@@ -5925,11 +7187,12 @@ declare extern type SelectionService with
 	SelectionChanged: GuiSignal
 end
 
--- The universe's rendering profiles, read only, offered to plugins by the
--- editor's host surface. A profile is named by the string a world's
+-- The universe's rendering profiles, offered to plugins by the editor's host
+-- surface. A profile is named by the string a world's
 -- `RenderingProfile` setting holds.
 declare extern type RenderPipelineService with
-	-- Every profile name.
+	-- Every profile a world can select. A subgraph, which is a profile with an
+	-- `input` or `output` line, is not one.
 	function GetProfiles(self): { string }
 	-- Where each moved node sits on the canvas. A node never moved is absent.
 	-- Nil for an unknown profile.
@@ -5937,23 +7200,33 @@ declare extern type RenderPipelineService with
 	-- What wiring a `from` output into a `to` input drops, such as
 	-- `("RGBA16F", "RGBA8")`, or nil when nothing is lost.
 	function WhatIsLost(self, from: string, to: string): string?
-	-- Every node in document order. `Resource` is nil for an empty row. Nil
-	-- for an unknown profile.
+	-- Every node in the order they run, with composites expanded. `Resource` is
+	-- nil for an empty row. While a composite waits for an input, the profile's
+	-- own nodes, composites with the kind `composite`. Nil for an unknown
+	-- profile.
 	function GetNodes(self, profile: string): { RenderPipelineNode }?
-	-- Every registered node kind, sorted by `Kind`.
+	-- What `AddNode` takes: every registered node kind, sorted by `Kind`, then
+	-- every subgraph, with the category `Subsystem`.
 	function GetNodeKinds(self): { RenderPipelineNodeKind }
 
 	-- The edits. Each is one undoable step in Studio's history, groups into a
 	-- `ChangeHistoryService` recording like any other edit, and raises with
 	-- the reason when refused. Every world selecting the profile renders it.
 
-	-- Adds a node of a registered kind at `(x, y)` with every port unwired.
+	-- Adds a node of a registered kind, or a composite when `kind` names a
+	-- subgraph, at `(x, y)` with every port unwired.
 	function AddNode(self, profile: string, name: string, kind: string, x: number?, y: number?): ()
 	function MoveNode(self, profile: string, name: string, x: number, y: number): ()
 	function SetNodeEnabled(self, profile: string, name: string, enabled: boolean): ()
+	-- Gives a node a parameter of its kind, or the default again for nil. A node
+	-- inside a composite is reached by the name `GetNodes` lists. `precision`
+	-- sets the width of every output that can take it, `precision.<port>` of one:
+	-- `SetNodeParameter(profile, "bloom", "precision", "float16")`.
+	function SetNodeParameter(self, profile: string, name: string, parameter: string, value: (string | number | boolean)?): ()
 	-- Wires an output into an input of the same resource kind, and answers
 	-- the resource they now share. An unwired output gets a new resource
-	-- named `<node>.<port>`.
+	-- named `<node>.<port>`. The node that writes moves in front of the one that
+	-- reads when it ran after it.
 	function ConnectPorts(self, profile: string, from: string, output: string, to: string, input: string): string
 	-- Leaves one port's row empty.
 	function DisconnectPort(self, profile: string, node: string, port: string): ()
@@ -5975,6 +7248,8 @@ export type RenderPipelineNode = {
 	Reads: { RenderPipelineBinding },
 	Writes: { RenderPipelineBinding },
 	Parameters: { [string]: string },
+	-- The composite it came out of, as `outer/inner` when they nest.
+	Composite: string?,
 }
 
 -- One slot of a node kind.
@@ -5984,9 +7259,12 @@ export type RenderPipelinePort = {
 	Format: string,
 	Required: boolean,
 	Summary: string,
+	-- The words a precision parameter may give this output. Empty for an input
+	-- and for an output with a fixed format.
+	Precisions: { string },
 }
 
--- One registered node kind and its slots.
+-- One node kind or subgraph and its slots.
 export type RenderPipelineNodeKind = {
 	Kind: string,
 	Label: string,
@@ -6037,6 +7315,79 @@ declare DockWidgetPluginGuiInfo: {
 -- typed as the module it names.
 declare require: (module: Instance | string) -> any
 
+-- One line of a `Traceback`. `Kind` is "Frame" for a function that was running,
+-- "Label" for a `debug.addlabel` mark in the frame above it, "Start" and "Stop"
+-- around what `insert` put in, and "Gap" for lines left out of a deep one.
+-- `Line` is 0 where it is not known, and `Depth` counts the blocks around it.
+export type TracebackStep = {
+	read Kind: "Frame" | "Label" | "Start" | "Stop" | "Gap",
+	read Source: string,
+	read Line: number,
+	read Name: string,
+	read Thread: string,
+	read Depth: number,
+}
+
+-- What `debug.traceback` returns: a message and the steps under it, innermost
+-- first. `tostring`, `..`, `print`, `#` and every string method read it as the
+-- text Roblox's returns; `type`, `==` and `table.concat` need `tostring` first.
+-- `Steps` is a copy, and `for index, step in trace do` walks one too.
+declare extern type Traceback with
+	read Message: string?
+	read Steps: { TracebackStep }
+	-- Copies `other` in below the calling function's own frame, or at the end when
+	-- this holds no such frame. `at` names a label or a step number to put it below
+	-- instead. `start` and `stop` copy only what lies between those two labels of
+	-- `other`. Returns the same traceback.
+	function insert(self, other: Traceback, at: (string | number)?, start: string?, stop: string?): Traceback
+	function byte(self, i: number?, j: number?): ...number
+	function find(self, pattern: string, init: number?, plain: boolean?): (number?, number?, ...string)
+	function format(self, ...: any): string
+	function gmatch(self, pattern: string): () -> ...string
+	function gsub(self, pattern: string, replace: any, most: number?): (string, number)
+	function len(self): number
+	function lower(self): string
+	function match(self, pattern: string, init: number?): ...string
+	function rep(self, count: number): string
+	function reverse(self): string
+	function split(self, separator: string?): { string }
+	function sub(self, i: number, j: number?): string
+	function upper(self): string
+	function __concat(self, other: string | number | Traceback): string
+	function __len(self): number
+	function __iter(self): ((any, number?) -> (number?, TracebackStep), { TracebackStep }, number)
+end
+
+-- Joins tracebacks: `traceback.insert(target, other)` is `target:insert(other)`.
+declare traceback: {
+	insert: (
+		target: Traceback,
+		other: Traceback,
+		at: (string | number)?,
+		start: string?,
+		stop: string?
+	) -> Traceback,
+}
+
+-- Roblox's `debug`, whose `traceback` returns a `Traceback`. `addlabel` marks the
+-- current line of the calling function in every later traceback of its thread,
+-- until that call returns; the same name moves the mark. `traceback` takes
+-- `(message: string?, level: number?)`, with a thread before them or not. Its
+-- type names neither form, or the checker refuses `xpcall(f, debug.traceback)`.
+--
+-- `info` takes any of the options "slnaf" and answers in their order. Nothing
+-- here reaches a local, an upvalue or an environment. A profile label opens a
+-- span in the frame graph, and the end of the callback closes any left open.
+declare debug: {
+	info: ((thread: thread, level: number, options: string) -> ...any)
+		& ((level: number, options: string) -> ...any)
+		& ((func: (...any) -> ...any, options: string) -> ...any),
+	traceback: (...any) -> Traceback,
+	addlabel: (name: string) -> (),
+	profilebegin: (label: string) -> (),
+	profileend: () -> (),
+}
+
 declare warn: (...any) -> ()
 declare wait: (seconds: number?) -> number
 declare spawn: (callback: (...any) -> (), ...any) -> thread
@@ -6072,6 +7423,9 @@ type Services = {
 	Teams: Teams,
 	ChatService: ChatService,
 	CharacterService: CharacterService,
+	LocalizationService: LocalizationService,
+	WorldStreamingService: WorldStreamingService,
+	SoundService: SoundService,
 	RunService: RunService,
 	MessagingService: MessagingService,
 	TeleportService: TeleportService,
@@ -6084,15 +7438,11 @@ type Services = {
 	DataSceneService: DataSceneService,
 	CollectionService: CollectionService,
 	HttpService: HttpService,
-	GltfService: GltfService,
-	KinematicsService: KinematicsService,
-	GeometryService: GeometryService,
 	CrossWorldService: CrossWorldService,
 	ContextActionService: ContextActionServiceType,
 	SettingsService: SettingsServiceType,
 	Selection: SelectionService,
 	RenderPipelineService: RenderPipelineService,
-	SoundService: SoundService,
 	PhysicsService: PhysicsService,
 	VRService: VRService,
 	UserInputService: UserInputServiceType,
@@ -6137,6 +7487,7 @@ type CreatableInstances = {
 	NumberValue: NumberValue,
 	ObjectValue: ObjectValue,
 	Vector3Value: Vector3Value,
+	RayValue: RayValue,
 	Bone: Bone,
 	RigKeypoint: RigKeypoint,
 	AnimationBuffer: AnimationBuffer,
@@ -6161,6 +7512,7 @@ type CreatableInstances = {
 	RopeConstraint: RopeConstraint,
 	SpringConstraint: SpringConstraint,
 	Weld: Weld,
+	Motor6D: Motor6D,
 	WeldConstraint: WeldConstraint,
 	BloomEffect: BloomEffect,
 	DepthOfFieldEffect: DepthOfFieldEffect,
@@ -6194,11 +7546,13 @@ type CreatableInstances = {
 	WrinkleMesh: WrinkleMesh,
 	SkinContact: SkinContact,
 	MeshDeformer: MeshDeformer,
+	WeatherVortex: WeatherVortex,
 	ShaderScript: ShaderScript,
 	ShaderModule: ShaderModule,
 	MaterialLayer: MaterialLayer,
 	MaterialGraph: MaterialGraph,
 	RenderPass: RenderPass,
+	RenderCamera: RenderCamera,
 	LensShader: LensShader,
 	EditableMesh: EditableMesh,
 	EditableImage: EditableImage,
@@ -6207,7 +7561,10 @@ type CreatableInstances = {
 	LocalScript: LocalScript,
 	ModuleScript: ModuleScript,
 	RemoteEvent: RemoteEvent,
+	RemoteFunction: RemoteFunction,
 	BindableEvent: BindableEvent,
+	BindableFunction: BindableFunction,
+	TeleportOptions: TeleportOptions,
 	ParticleEmitter: ParticleEmitter,
 	Beam: Beam,
 	Trail: Trail,
@@ -6240,6 +7597,7 @@ type CreatableInstances = {
 	ImageLabel: ImageLabel,
 	TextBox: TextBox,
 	ViewportFrame: ViewportFrame,
+	VideoFrame: VideoFrame,
 	ScreenGui: ScreenGui,
 	SurfaceGui: SurfaceGui,
 	BillboardGui: BillboardGui,
@@ -6269,13 +7627,25 @@ type CreatableInstances = {
 	Team: Team,
 	ChatChannel: ChatChannel,
 	ChatMember: ChatMember,
+	StreamingCell: StreamingCell,
+	StreamingRegion: StreamingRegion,
+	VehicleController: VehicleController,
+	WheelConstraint: WheelConstraint,
+	Seat: Seat,
+	RagdollController: RagdollController,
+	RagdollLimb: RagdollLimb,
+	GpuBodyField: GpuBodyField,
 }
 
-type DataModel = {
-	Workspace: Workspace,
-	JobId: string,
-	GetService: <T>(self: DataModel, service: keyof<Services> & T) -> index<Services, T>,
-}
+type GetServiceMethod = <T>(self: DataModel, service: keyof<Services> & T) -> index<Services, T>
+
+declare extern type DataModel extends Instance with
+	read Workspace: Workspace
+	read JobId: string
+	read PlaceId: string
+	read PrivateServerId: string
+	GetService: GetServiceMethod
+end
 
 declare game: DataModel
 

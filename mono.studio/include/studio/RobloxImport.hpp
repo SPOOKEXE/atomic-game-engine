@@ -147,8 +147,8 @@ namespace studio {
 		// file byte for byte. Each mesh becomes one EditableMesh, in an
 		// `ImportedMeshes` Folder in ReplicatedStorage, that every part naming
 		// it shares. Images saved as `<asset id>.png` or `.jpg` likewise become
-		// shared EditableImages in `ImportedTextures`, drawn by every colour,
-		// normal, roughness and metalness map and Decal or Texture naming them.
+		// shared EditableImages in `ImportedTextures`, drawn by every Material
+		// map, Decal and Texture naming them.
 		std::filesystem::path RobloxAssets;
 	};
 
@@ -190,6 +190,12 @@ namespace studio {
 		// Roblox mesh that was missing or unreadable; the notes say why.
 		size_t PartMeshes = 0;
 		size_t PartMeshesMissing = 0;
+		// Of the drawn ones, those a rig's bones deform.
+		size_t SkinnedParts = 0;
+		// `Motor6D` joints that became bones, and `KeyframeSequence`s that became
+		// clips.
+		size_t RigJoints = 0;
+		size_t Clips = 0;
 		// Loose mesh parts and unions whose mesh has too many vertices for a
 		// hull collider, which collide as their box instead.
 		size_t BoxCollisions = 0;
@@ -198,6 +204,12 @@ namespace studio {
 		size_t Textures = 0;
 		size_t TextureSlots = 0;
 		size_t TextureSlotsMissing = 0;
+		// Images that script sources name, imported so that a script can show them.
+		size_t ScriptImages = 0;
+		// Materials made in ReplicatedStorage's `PartMaterials` folder, one for
+		// each distinct set of maps, and the parts wearing one.
+		size_t Materials = 0;
+		size_t MaterialParts = 0;
 		// Human-readable import notes.
 		std::vector<std::string> Notes;
 	};

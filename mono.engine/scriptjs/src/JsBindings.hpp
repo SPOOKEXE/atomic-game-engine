@@ -56,10 +56,7 @@
 #include <string>
 
 namespace engine::script {
-	// Delivers a bounded request to the unique authority-visible event in this world.
-	bool DeliverJsRemoteEvent(
-		JSContext *context, std::span<const std::byte> message, ecs::Entity sender, std::string &error
-	);
+	struct RaycastParams;
 
 	// Installs the property surface: `Instance`, the value types, `Enum`,
 	// `game`, `workspace`, `MessagingService` and `print`.
@@ -73,6 +70,17 @@ namespace engine::script {
 	// Host-labelled bytecode retains creation and write authority across delayed invocation.
 	std::string RegisterJsSource(JSContext *, std::string_view name, const HostRole &, ecs::Entity source);
 	const HostRole &JsExecutionRole(JSContext *);
+
+	// Rewrites the compiled chunk names `RegisterJsSource` made, and the lines a
+	// source map covers, into script paths an author can open.
+	std::string NameJsSources(JSContext *context, std::string text);
+
+	// `debug.traceback` and `debug.addlabel` on the `debug` table, and the
+	// `traceback` library. See `JsTraceback.cpp`.
+	void InstallJsTraceback(JSContext *context, JSValueConst global, JSValueConst debug);
+
+	// Whether a value is a `Traceback`, which `JS_ToString` turns into its text.
+	bool IsJsTraceback(JSContext *context, JSValueConst value);
 	JSValue MakeJsInstanceConstructor(JSContext *, bool clientExecution);
 	// Releases every callback whose source script is destroyed, or is `stopped`.
 	void ReapJsScripts(JSContext *, ecs::Entity stopped = ecs::NULL_ENTITY);
@@ -148,6 +156,34 @@ namespace engine::script {
 	void InstallJsInstanceMethods(JSContext *context);
 	// Class-specific members stay off the shared instance vocabulary.
 	void InstallJsRemoteEventMembers(JSContext *context, JSValueConst prototype);
+
+	// `Event` and the callback members, on the prototype of the class `sample` is.
+	void InstallJsCallbackMembers(JSContext *context, JSValueConst prototype, ecs::Entity sample);
+
+	// A new promise and the settlers that will end it.
+	JsContext::HostAwait MakeJsAwait(JSContext *context, JSValue &promise);
+
+	// `event.Fire(...)`. `false` leaves the refusal on the context.
+	bool FireJsBindable(JSContext *context, ecs::Entity event, int count, JSValueConst *values);
+
+	// `function.Invoke(...)`, as a promise or an exception.
+	JSValue InvokeJsBindable(JSContext *context, ecs::Entity function, int count, JSValueConst *values);
+
+	// Runs the callback a `RemoteFunction` question names and sends its answer.
+	void AnswerJsQuestion(JSContext *context, const RemoteEventArrival &question);
+
+	// Settles the promise of whoever asked.
+	void ResumeJsAnswer(JSContext *context, const RemoteEventArrival &answer);
+
+	// Ends every waiting callback of a script that is gone.
+	void DropJsInvocations(JSContext *context, ecs::Entity source);
+
+	// Puts a `VideoFrame`'s five signals on its own prototype, ahead of the ones
+	// every instance answers.
+	void InstallJsVideoFrameMembers(JSContext *context, JSValueConst prototype);
+
+	// The same for a `Sound`'s seven.
+	void InstallJsSoundMembers(JSContext *context, JSValueConst prototype);
 
 	// Adds every neutral instance method to the shared method object.
 	//
@@ -302,15 +338,25 @@ namespace engine::script {
 	// The JavaScript half of `PumpCharacters`.
 	//
 	// @param context The VM to deliver into.
+	// @param cursor  The runtime's position in the change sequence.
 	// @return The first error a handler raised, or empty.
 	// @since v0.17
-	std::string PumpJsCharacters(JSContext *context);
+	std::string PumpJsCharacters(JSContext *context, uint64_t &cursor);
 
 	// The JavaScript half of `PumpAnimationEvents`.
 	std::string PumpJsAnimationEvents(JSContext *context, uint64_t &cursor);
 
+	// The Luau `PumpVideoEvents`' twin.
+	std::string PumpJsVideoEvents(JSContext *context, uint64_t &cursor);
+
+	// The Luau `PumpSoundEvents`' twin.
+	std::string PumpJsSoundEvents(JSContext *context, uint64_t &cursor);
+
 	// The Luau `PumpCharacterStates`' twin.
-	std::string PumpJsCharacterStates(JSContext *context, uint64_t &cursor);
+	std::string PumpJsCharacterStates(JSContext *context, scene::CharacterStateCursor &cursor);
+
+	// The Luau `PumpStreamingEvents`' twin.
+	std::string PumpJsStreamingEvents(JSContext *context, scene::StreamingEventCursor &cursor);
 
 	// The JavaScript half of `PumpGuiEvents`, with the same argument rule:
 	// `MouseEnter`, `MouseLeave` and `MouseMoved` get `(x, y)`, and the three
@@ -350,13 +396,16 @@ namespace engine::script {
 	// in front, and returns the text for the beat's first error.
 	std::string ReportJsFailure(JSContext *context, JSValueConst thrown, std::string_view prefix = {});
 
+	// `arriving` is the instance whose arrival this announces, if it does: once a
+	// handler destroys it, the handlers after it are not called.
 	std::string FireJsSignal(
 		JSContext *context,
 		SignalKind kind,
 		ecs::Entity subject,
 		int count,
 		JSValueConst *arguments,
-		core::Name property = {}
+		core::Name property = {},
+		ecs::Entity arriving = ecs::NULL_ENTITY
 	);
 
 	// A signal handle, and a connection handle.
@@ -369,6 +418,9 @@ namespace engine::script {
 	JSValue MakeCFrame(JSContext *context, const core::CFrame &value);
 
 	core::Vector3 *AsVector3(JSContext *context, JSValueConst value);
+
+	// The `RaycastParams` a value holds, or null.
+	RaycastParams *AsRaycastParams(JSContext *context, JSValueConst value);
 	core::Color3 *AsColor3(JSContext *context, JSValueConst value);
 	core::CFrame *AsCFrame(JSContext *context, JSValueConst value);
 
@@ -452,27 +504,18 @@ namespace engine::script {
 	// rather than against the class table.
 	void InstallJsDatatypes(JSContext *context, JSValueConst global);
 
-	// The frozen `MeshKernels` object: bulk, deterministic kernels over packed
-	// vertex streams (`script/MeshKernels.hpp`). Twin of `OpenMeshKernels`.
-	void InstallJsMeshKernels(JSContext *context, JSValueConst global);
+	// The frozen `math` object: `math.raycast`, `math.mesh` and the rest
+	// (`script/MathLibrary.hpp`). Twin of `OpenMathLibrary`.
+	void InstallJsMathLibrary(JSContext *context, JSValueConst global);
 
-	// Installs the frozen `Triangle` object (`script/Geometry.hpp`).
-	void InstallJsGeometry(JSContext *context, JSValueConst global);
+	// Installs the frozen `Gltf` object (`script/GltfCodec.hpp`).
+	void InstallJsGltf(JSContext *context, JSValueConst global);
 
 	// Installs the frozen `Png` object (`imagecodec`).
 	void InstallJsPng(JSContext *context, JSValueConst global);
 
 	// Installs the `Spline` datatype (`core/types/Spline.hpp`).
 	void InstallJsSpline(JSContext *context, JSValueConst global);
-
-	// Installs the frozen `DeformKernels` object (`script/DeformKernels.hpp`).
-	void InstallJsDeformKernels(JSContext *context, JSValueConst global);
-
-	// Installs the frozen `RasterKernels` object (`script/RasterKernels.hpp`).
-	void InstallJsRasterKernels(JSContext *context, JSValueConst global);
-
-	// Installs the frozen `GeometryKernels` object (`script/GeometryKernels.hpp`).
-	void InstallJsGeometryKernels(JSContext *context, JSValueConst global);
 
 	// Every service this language binds, from the catalogue.
 	//
@@ -537,13 +580,26 @@ namespace engine::script {
 	// **The same tree the Luau side builds**, which is what makes "identical
 	// bytes from both VMs" a property of the format rather than of either
 	// binding.
+	//
+	// @param why Set when the answer is `false`, with the type and the place of
+	//            the value that was refused.
 	bool ToScriptValue(
 		JSContext *context,
 		JSValueConst value,
 		ScriptValue &out,
 		uint32_t depth,
-		CodecStatus &why,
+		ValueRefusal &why,
 		ValueReadBudget *budget = nullptr
 	);
 	JSValue FromScriptValue(JSContext *context, const ScriptValue &value);
+
+	// One of the datatypes in `DataValue`, to the shared tree and back. Reading
+	// answers `false` for any other value.
+	//@{
+	bool ReadDataValue(JSContext *context, JSValueConst value, ScriptValue &out);
+	JSValue MakeDataValue(JSContext *context, const DataValue &value);
+	//@}
+
+	// The enum and the member of an `EnumItem`, or `false` for another value.
+	bool ReadAnyJsEnumValue(JSContext *context, JSValueConst value, EnumMember &out);
 }

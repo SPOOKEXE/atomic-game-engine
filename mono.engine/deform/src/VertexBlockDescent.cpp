@@ -38,14 +38,23 @@
 // found in index order; the job system changes when, never what.
 
 #include "Descent.hpp"
+#include "Four.hpp"
+#include "LinkSearch.hpp"
+#include "NearLists.hpp"
 #include "ParticleGeometry.hpp"
+#include "StepProfile.hpp"
 
+#include <engine/core/math/Segments.hpp>
+#include <engine/core/math/Triangles.hpp>
 #include <engine/deform/ParticleSystem.hpp>
 #include <engine/parallel/Jobs.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <optional>
 #include <tuple>
+#include <utility>
 
 namespace engine::deform {
 
@@ -54,10 +63,17 @@ namespace engine::deform {
 		using detail::Descent;
 		using detail::Dual;
 		using detail::Enter;
+		using detail::Four;
+		using detail::LinkEnd;
 		using detail::ParticleLength;
 		using detail::ParticleLerp;
+		using detail::PhaseTimer;
+		using detail::StepPhase;
 		using detail::Touch;
 		using detail::TouchKind;
+		using detail::TurnBetween;
+		namespace segments = core::math::segments;
+		namespace triangles = core::math::triangles;
 
 		// AVBD's warm start: the share of a multiplier kept from one substep
 		// to the next (its alpha times gamma) and the share of a penalty
@@ -82,11 +98,6 @@ namespace engine::deform {
 		constexpr float PENALTY_MOST = 1e4f;
 		constexpr float CONTACT_GROWTH = 1.0f;
 		constexpr float CONTACT_MOST = 100.0f;
-		// A link whose compliance makes it stiffer than this many times its
-		// substep inertia (m / h^2) is held hard. Measured on the sawn strip
-		// and the spinner: 1 and 10 hold them equally well, 100 lets the
-		// spinner's strips stretch 19% instead of 5%.
-		constexpr float HARD_RATIO = 10.0f;
 		// Stiffness-proportional (Rayleigh) damping, in seconds: a link damps
 		// its ends' motion along it by this times its stiffness. Overdamps the
 		// stiff stretching modes (thousands of radians a second) that would
@@ -103,10 +114,11 @@ namespace engine::deform {
 		// Particles per pooled range when a colour is solved on the job system,
 		// and the fewest a colour must hold to be handed over. Measured in
 		// `engine.deform.bench.cloth-solvers` (bench preset, 24 logical
-		// processors, 4 substeps of 3 iterations): a 64 x 64 lattice (colours
-		// of about 300) took 33 ms a step dispatched against 18 ms inline, the
-		// wake cost of some two hundred small batches a step outweighing the
-		// work; a 128 x 128 one (colours of about 1300) took 59 ms against 72.
+		// processors, 4 substeps of 3 iterations): a 128 x 128 lattice (colours
+		// of about 1300) takes 30 ms a step dispatched and 33 inline, and
+		// longer dispatched than inline when other work has the cores. Ranges
+		// of 256 take as long. A 64 x 64 one (colours of about 300, 8 ms) has
+		// too little in a colour to be worth waking a worker for.
 		constexpr size_t COLOUR_GRAIN = 64;
 		constexpr size_t COLOUR_MINIMUM = 1024;
 
@@ -136,6 +148,11 @@ namespace engine::deform {
 				AddOuter(n, -s);
 			}
 		};
+
+		// A link solved as a pull or push toward a length of its own.
+		bool IsPlain(const Link &link) {
+			return !link.Torn && link.Kind != LinkKind::Tether && link.Rest >= 1e-6f;
+		}
 
 		// H x = f for a symmetric positive definite H, by LDL^T; no move when
 		// H is singular.
@@ -270,7 +287,7 @@ namespace engine::deform {
 			case TouchKind::Face: {
 				// The shape where it stands, moved by what contacts gave it.
 				const uint32_t c = touch.Shape;
-				const CFrame &frame = atStart ? state.ShapeStart[c] : state.ShapeEnd[c];
+				const detail::FrameMath &frame = atStart ? state.ShapeStart[c] : state.ShapeEnd[c];
 				const Vector3 surface =
 					frame.PointToWorldSpace(touch.Point) + (atStart ? state.StartShoves[c] : state.Shoves[c]);
 				Vector3 point;
@@ -306,10 +323,12 @@ namespace engine::deform {
 					w[1] = t;
 					nearest = a + ab * t;
 				} else {
-					int corners = 0;
-					nearest = detail::NearestOnTriangle(
-						x, positions[p[1]], positions[p[2]], positions[p[3]], w, corners
-					);
+					const core::math::Triangle corners{positions[p[1]], positions[p[2]], positions[p[3]]};
+					const core::math::Barycentric at = triangles::Closest(x, corners).Weights;
+					w[0] = at.A;
+					w[1] = at.B;
+					w[2] = at.C;
+					nearest = triangles::Evaluate(corners, at);
 				}
 				const Vector3 offset = x - nearest;
 				const float distance = ParticleLength(offset);
@@ -321,9 +340,8 @@ namespace engine::deform {
 				break;
 			}
 			case TouchKind::Edges: {
-				float s = 0.0f, t = 0.0f;
-				detail::ClosestSegments(
-					positions[p[0]], positions[p[1]], positions[p[2]], positions[p[3]], s, t
+				const auto [s, t] = segments::ClosestBetween(
+					{positions[p[0]], positions[p[1]]}, {positions[p[2]], positions[p[3]]}
 				);
 				const Vector3 offset = ParticleLerp(positions[p[0]], positions[p[1]], s) -
 									   ParticleLerp(positions[p[2]], positions[p[3]], t);
@@ -369,6 +387,7 @@ namespace engine::deform {
 		float to,
 		const PlaneSource &planes
 	) {
+		std::optional<PhaseTimer> predicting(std::in_place, Profile, StepPhase::Predict);
 		if (!Descent) Descent = std::make_unique<detail::Descent>();
 		detail::Descent &state = *Descent;
 		const size_t n = Positions.size();
@@ -377,7 +396,7 @@ namespace engine::deform {
 		const float mu = std::max(0.0f, settings.Friction);
 		PrepareGraph(*this, state);
 		const bool selfContact = settings.SelfCollision && !Faces.empty() && thickness > 0.0f;
-		if (selfContact) detail::PrepareSurface(*this, state);
+		if (selfContact) detail::PrepareSurface(*this, FaceWhole, state);
 
 		auto targetAt = [](const Anchor &anchor, float t) {
 			return anchor.From ? ParticleLerp(*anchor.From, anchor.Target, t) : anchor.Target;
@@ -385,6 +404,10 @@ namespace engine::deform {
 		Weights.assign(InverseMasses.begin(), InverseMasses.end());
 		for (const Anchor &anchor : Anchors)
 			if (anchor.Particle < n && anchor.Strength >= 1.0f) Weights[anchor.Particle] = 0.0f;
+		// A sleeper weighs nothing, so no link, contact or Newton step moves it.
+		if (Sleeping)
+			for (size_t i = 0; i < n; ++i)
+				if (Asleep[i]) Weights[i] = 0.0f;
 
 		// Inertia, and the first guess: where the particle would go keeping
 		// only as much of gravity as it actually accelerated by last substep
@@ -452,24 +475,28 @@ namespace engine::deform {
 			}
 		}
 
-		state.ShapeStart.resize(colliders.size());
-		state.ShapeEnd.resize(colliders.size());
+		state.ShapeStart.clear();
+		state.ShapeEnd.clear();
 		for (size_t c = 0; c < colliders.size(); ++c) {
-			const Collider &collider = colliders[c];
-			state.ShapeStart[c] =
-				collider.From ? Between(*collider.From, collider.Frame, from) : collider.Frame;
-			state.ShapeEnd[c] = collider.From ? Between(*collider.From, collider.Frame, to) : collider.Frame;
+			state.ShapeStart.push_back(Standing(colliders[c], SubstepTurns, c, from));
+			state.ShapeEnd.push_back(Standing(colliders[c], ColliderTurns, c, to));
 		}
-		std::vector<Vector3> before = state.StartShoves;
+		// A shape goes on as fast as the last substep's solve left it
+		// (`ShoveDrift`, `TurnDrift`, kept by Step). A carried one Step has
+		// already moved there, with its share of `Collider::Gained`.
 		state.StartShoves = SubstepShoves;
 		state.Shoves = ColliderShoves;
 		state.StartShoves.resize(colliders.size());
 		state.Shoves.resize(colliders.size());
-		before.resize(colliders.size());
 		state.ShoveAims = state.StartShoves;
-		if (from > 0.0f)
-			for (size_t c = 0; c < colliders.size(); ++c)
-				state.ShoveAims[c] = state.StartShoves[c] + (state.StartShoves[c] - before[c]);
+		state.TurnAims.assign(colliders.size(), Vector3());
+		for (size_t c = 0; c < colliders.size() && c < ShoveDrift.size(); ++c) {
+			state.ShoveAims[c] =
+				colliders[c].Carried ? state.Shoves[c] : state.StartShoves[c] + ShoveDrift[c];
+			if (colliders[c].Turns) state.TurnAims[c] = TurnDrift[c];
+		}
+		state.StartTurns = SubstepTurns;
+		state.StartTurns.resize(colliders.size(), glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
 		// Whether particle i meets the colliders at all.
 		auto collides = [&](uint32_t i) { return i >= Collides.size() || Collides[i] != 0; };
 		// One over the mass of the shape a touch pushes, 0 for a fixed one or
@@ -489,14 +516,26 @@ namespace engine::deform {
 			return shoveWeightOf(touch) > 0.0f ? std::min(pressure, touch.Pressed) : pressure;
 		};
 		// A touch's inverse mass along its normal: its particles' by their
-		// shares (none into a fixed shape under them) and its shape's.
+		// shares (none into a fixed shape under them) and its shape's. For a
+		// link or face it is no less than lets each particle go its
+		// FurthestMove: a free corner far from a contact its held ones carry
+		// would otherwise be thrown by the penalty this sets.
 		auto inverseOf = [&](const Touch &touch, const TouchNow &now) {
+			const bool spread = touch.Kind == TouchKind::Link || touch.Kind == TouchKind::Face;
 			const float shove = shoveWeightOf(touch);
-			float inverse = shove;
-			for (int k = 0; k < touch.Count; ++k)
-				inverse +=
-					now.Shares[k] * now.Shares[k] * WeightAgainst(touch.Particles[k], shove, now.Normal);
-			return inverse;
+			float inverse = shove, least = 0.0f;
+			if (shove > 0.0f && colliders[touch.Shape].Turns)
+				inverse = detail::ShapeWeightAt(
+					colliders[touch.Shape], state.ShapeEnd[touch.Shape], touch.Point, now.Normal
+				);
+			for (int k = 0; k < touch.Count; ++k) {
+				const float share = now.Shares[k];
+				const float weight = WeightAgainst(touch.Particles[k], shove, now.Normal);
+				inverse += share * share * weight;
+				if (spread && share > 0.0f)
+					least = std::max(least, weight * share / detail::FurthestMove(share));
+			}
+			return std::max(inverse, least);
 		};
 
 		// Warm start: what links, tethers and contacts learned last substep,
@@ -512,32 +551,47 @@ namespace engine::deform {
 		// allows under a load it was never sized for (a heavy weight on a
 		// light strip). Softer links keep their compliance.
 		auto complianceOf = [&](const Link &link) {
-			return link.Compliance * massOf(link.A, link.B) / h2 * HARD_RATIO < 1.0f ? 0.0f : link.Compliance;
+			return detail::HeldHard(link.Compliance, InverseMasses[link.A], InverseMasses[link.B], h2)
+					   ? 0.0f
+					   : link.Compliance;
 		};
 		auto warm = [&](const Link &link, Dual &dual, bool tether) {
 			const float least = PENALTY_START * massOf(link.A, link.B) / h2;
+			dual.Unit = massOf(link.A, link.B) / h2;
+			dual.Compliance = complianceOf(link);
 			if (link.Torn) {
-				dual = Dual{least, Vector3(), Vector3()};
+				dual = Dual{least};
 				return;
 			}
 			dual.Lambda = dual.Lambda * MULTIPLIER_KEPT;
 			dual.Penalty =
 				std::clamp(dual.Penalty * PENALTY_KEPT, least, PENALTY_MOST * massOf(link.A, link.B) / h2);
+			dual.Soften();
 			// What the link was already off by, less what its compliance
 			// allows for the force it starts with.
 			const Vector3 d = state.Start[link.B] - state.Start[link.A];
 			if (link.Rest < 1e-6f) {
-				dual.Error = d - dual.Lambda * complianceOf(link);
+				dual.Error = d - dual.Lambda * dual.Compliance;
 			} else if (tether) {
 				dual.Error.X = std::max(0.0f, ParticleLength(d) - link.Rest);
 			} else {
-				dual.Error.X = ParticleLength(d) - link.Rest - dual.Lambda.X * complianceOf(link);
+				dual.Error.X = ParticleLength(d) - link.Rest - dual.Lambda.X * dual.Compliance;
 			}
 		};
+		// A link between two sleepers keeps what it learned until they wake.
+		auto sleeps = [&](const Link &link) { return Sleeping && Asleep[link.A] && Asleep[link.B]; };
 		for (size_t l = 0; l < Links.size(); ++l)
-			warm(Links[l], state.LinkDuals[l], Links[l].Kind == LinkKind::Tether);
+			if (!sleeps(Links[l])) warm(Links[l], state.LinkDuals[l], Links[l].Kind == LinkKind::Tether);
 		for (size_t l = 0; l < Tethers.size(); ++l)
 			warm(Tethers[l], state.TetherDuals[l], true);
+		state.LinkEnds.resize(state.LinkItems.size());
+		for (uint32_t i = 0; i < n; ++i)
+			for (uint32_t k = state.LinkStart[i]; k < state.LinkStart[i + 1]; ++k) {
+				const Link &link = Links[state.LinkItems[k]];
+				state.LinkEnds[k] = {
+					link.A == i ? link.B : link.A, state.LinkItems[k], link.Rest, IsPlain(link)
+				};
+			}
 		for (Touch &touch : state.Touches) {
 			touch.Lambda *= MULTIPLIER_KEPT;
 			touch.Pressed = touch.Lambda;
@@ -552,18 +606,45 @@ namespace engine::deform {
 		// keeps its multipliers.
 		const float radius = 2.0f * thickness;
 		auto search = [&](const std::vector<Vector3> &aim) {
+			std::optional<PhaseTimer> searching(std::in_place, Profile, StepPhase::Search);
 			state.Kept.swap(state.Touches);
 			state.Touches.clear();
+			if (Sleeping || !state.Dormant.empty()) [[unlikely]] {
+				// A sleeper's contacts wait; a woken one's are kept again.
+				auto dormant = [&](const Touch &touch) {
+					for (int k = 0; k < touch.Count; ++k)
+						if (!Sleeping || touch.Particles[k] >= n || !Asleep[touch.Particles[k]]) return false;
+					return true;
+				};
+				std::vector<Touch> waiting;
+				for (const Touch &touch : state.Dormant)
+					(dormant(touch) ? waiting : state.Kept).push_back(touch);
+				std::erase_if(state.Kept, [&](const Touch &touch) {
+					if (!dormant(touch)) return false;
+					waiting.push_back(touch);
+					return true;
+				});
+				state.Dormant.swap(waiting);
+			}
 			std::sort(state.Kept.begin(), state.Kept.end(), [](const Touch &a, const Touch &b) {
 				return KeyOf(a) < KeyOf(b);
 			});
 			state.Found = Positions;
 			state.Bounds.assign(n, INFINITY);
+			// Nothing below reaches further from a shape than this.
+			const float grow = 3.0f * thickness;
+			Near->Follow(aim, state.Start);
+			auto nearTo = [&](uint32_t c) -> const detail::Near & {
+				const detail::FrameMath &begin = state.ShapeStart[c], &end = state.ShapeEnd[c];
+				return Near->Of(
+					c, colliders[c], {end, state.Shoves[c], begin, state.StartShoves[c]}, grow, {}
+				);
+			};
 			for (uint32_t c = 0; c < colliders.size(); ++c) {
 				const Collider &collider = colliders[c];
-				const CFrame &begin = state.ShapeStart[c], &end = state.ShapeEnd[c];
+				const detail::FrameMath &begin = state.ShapeStart[c], &end = state.ShapeEnd[c];
 				const float friction = collider.Friction >= 0.0f ? collider.Friction : mu;
-				for (uint32_t i = 0; i < n; ++i) {
+				for (const uint32_t i : nearTo(c).Particles) {
 					if (Weights[i] == 0.0f || !collides(i)) continue;
 					const Vector3 a = begin.PointToObjectSpace(state.Start[i] - state.StartShoves[c]);
 					const Vector3 b = end.PointToObjectSpace(aim[i] - state.Shoves[c]);
@@ -621,28 +702,26 @@ namespace engine::deform {
 					const Collider &collider = colliders[c];
 					if (collider.Shape != ColliderShape::Sphere && collider.Shape != ColliderShape::Capsule)
 						continue;
-					const CFrame &begin = state.ShapeStart[c], &end = state.ShapeEnd[c];
+					const detail::FrameMath &begin = state.ShapeStart[c], &end = state.ShapeEnd[c];
 					const float reach = collider.Size.X + thickness;
 					const Vector3 top(
 						0, collider.Shape == ColliderShape::Capsule ? collider.Size.Y : 0.0f, 0
 					);
 					const Vector3 bottom = top * -1.0f;
-					for (uint32_t l = 0; l < Links.size(); ++l) {
+					for (const uint32_t l : nearTo(c).Links) {
 						const Link &link = Links[l];
 						if (link.Torn || link.Kind != LinkKind::Stretch) continue;
 						if (Weights[link.A] + Weights[link.B] == 0.0f) continue;
 						if (!collides(link.A) || !collides(link.B)) continue;
 						const Vector3 a = end.PointToObjectSpace(aim[link.A] - state.Shoves[c]);
 						const Vector3 b = end.PointToObjectSpace(aim[link.B] - state.Shoves[c]);
-						float s = 0.0f, u = 0.0f;
-						detail::ClosestSegments(a, b, bottom, top, s, u);
+						const auto [s, u] = segments::ClosestBetween({a, b}, {bottom, top});
 						if (s <= 0.0f || s >= 1.0f) continue;
 						const Vector3 core = ParticleLerp(bottom, top, u);
 						const float margin = reach + 2.0f * thickness;
 						if ((ParticleLerp(a, b, s) - core).MagnitudeSquared() >= margin * margin) continue;
 						auto clear = [&](const Vector3 &point) {
-							float ps = 0.0f, pu = 0.0f;
-							detail::ClosestSegments(point, point, bottom, top, ps, pu);
+							const float pu = segments::ClosestBetween({point, point}, {bottom, top}).Second;
 							return (point - ParticleLerp(bottom, top, pu)).MagnitudeSquared() >
 								   reach * reach * 1.0001f;
 						};
@@ -651,8 +730,7 @@ namespace engine::deform {
 							begin.PointToObjectSpace(state.Start[link.A] - state.StartShoves[c]);
 						const Vector3 pb =
 							begin.PointToObjectSpace(state.Start[link.B] - state.StartShoves[c]);
-						float ps = 0.0f, pu = 0.0f;
-						detail::ClosestSegments(pa, pb, bottom, top, ps, pu);
+						const auto [ps, pu] = segments::ClosestBetween({pa, pb}, {bottom, top});
 						Vector3 side = ParticleLerp(pa, pb, ps) - ParticleLerp(bottom, top, pu);
 						if (side.MagnitudeSquared() < 1e-12f) side = ParticleLerp(a, b, s) - core;
 						if (side.MagnitudeSquared() < 1e-18f) continue;
@@ -680,74 +758,77 @@ namespace engine::deform {
 				// A box smaller than the particle spacing (a brick) slips between
 				// two particles; the link between them is held off it. Distance to
 				// a convex box is convex along a line, so the link's nearest point
-				// is found by a ternary search; out is the side of the box the link
-				// was on when the substep began.
+				// is searched for, several links at a time; out is the side of the
+				// box the link was on when the substep began.
 				for (uint32_t c = 0; c < colliders.size(); ++c) {
 					const Collider &collider = colliders[c];
 					if (collider.Shape != ColliderShape::Box) continue;
-					const CFrame &begin = state.ShapeStart[c], &end = state.ShapeEnd[c];
+					const detail::FrameMath &begin = state.ShapeStart[c], &end = state.ShapeEnd[c];
 					const Vector3 &half = collider.Size;
-					auto distance = [&](const Vector3 &p) {
-						const Vector3 q(
-							std::abs(p.X) - half.X, std::abs(p.Y) - half.Y, std::abs(p.Z) - half.Z
-						);
-						const Vector3 outside(std::max(q.X, 0.0f), std::max(q.Y, 0.0f), std::max(q.Z, 0.0f));
-						return ParticleLength(outside) + std::min(std::max({q.X, q.Y, q.Z}), 0.0f);
+					const float widest = std::max({half.X, half.Y, half.Z}) + 3.0f * thickness;
+					auto placed = [&](uint32_t particle) {
+						return end.PointToObjectSpace(aim[particle] - state.Shoves[c]);
 					};
-					auto nearest = [&](const Vector3 &a, const Vector3 &b) {
-						float lo = 0.0f, hi = 1.0f;
-						for (int k = 0; k < 24; ++k) {
-							const float m1 = lo + (hi - lo) / 3.0f, m2 = hi - (hi - lo) / 3.0f;
-							if (distance(ParticleLerp(a, b, m1)) <= distance(ParticleLerp(a, b, m2)))
-								hi = m2;
-							else
-								lo = m1;
+					detail::LinkSearch search;
+					std::array<uint32_t, detail::LinkSearch::LANES> lanes{};
+					auto meet = [&]() {
+						search.Run(half);
+						for (size_t lane = 0; lane < search.Count(); ++lane) {
+							const uint32_t l = lanes[lane];
+							const Link &link = Links[l];
+							const float s = search.At[lane];
+							if (search.Distance[lane] >= 3.0f * thickness || s <= 0.0f || s >= 1.0f) continue;
+							const Vector3 point = ParticleLerp(placed(link.A), placed(link.B), s);
+							const Vector3 pa =
+								begin.PointToObjectSpace(state.Start[link.A] - state.StartShoves[c]);
+							const Vector3 pb =
+								begin.PointToObjectSpace(state.Start[link.B] - state.StartShoves[c]);
+							Vector3 surface, normal;
+							float depth = 0.0f;
+							ClosestLocal(
+								collider.Shape,
+								half,
+								ParticleLerp(pa, pb, detail::NearestAlong(half, pa, pb)),
+								surface,
+								normal,
+								depth
+							);
+							if (depth > 0.0f)
+								ClosestLocal(collider.Shape, half, point, surface, normal, depth);
+							Touch touch;
+							touch.Kind = TouchKind::Link;
+							touch.Count = 2;
+							touch.Particles[0] = link.A;
+							touch.Particles[1] = link.B;
+							touch.KeyA = l;
+							touch.KeyB = c;
+							touch.Shape = c;
+							touch.Point = surface;
+							touch.Normal = normal;
+							touch.Blend[0] = 1.0f - s;
+							touch.Blend[1] = s;
+							touch.Offset = thickness;
+							touch.Friction = collider.Friction >= 0.0f ? collider.Friction : mu;
+							state.Touches.push_back(touch);
 						}
-						return (lo + hi) * 0.5f;
+						search.Clear();
 					};
-					for (uint32_t l = 0; l < Links.size(); ++l) {
+					for (const uint32_t l : nearTo(c).Links) {
 						const Link &link = Links[l];
 						if (link.Torn || link.Kind != LinkKind::Stretch) continue;
 						if (Weights[link.A] + Weights[link.B] == 0.0f) continue;
 						if (!collides(link.A) || !collides(link.B)) continue;
-						const Vector3 a = end.PointToObjectSpace(aim[link.A] - state.Shoves[c]);
-						const Vector3 b = end.PointToObjectSpace(aim[link.B] - state.Shoves[c]);
+						const Vector3 a = placed(link.A), b = placed(link.B);
+						if (detail::BoxDistanceFloor(half, widest, a, b) >= 3.0f * thickness) continue;
 						// Where an end touches, the particles' own contact holds it.
-						if (distance(a) <= thickness || distance(b) <= thickness) continue;
-						const float s = nearest(a, b);
-						const Vector3 point = ParticleLerp(a, b, s);
-						if (distance(point) >= 3.0f * thickness || s <= 0.0f || s >= 1.0f) continue;
-						const Vector3 pa =
-							begin.PointToObjectSpace(state.Start[link.A] - state.StartShoves[c]);
-						const Vector3 pb =
-							begin.PointToObjectSpace(state.Start[link.B] - state.StartShoves[c]);
-						Vector3 surface, normal;
-						float depth = 0.0f;
-						ClosestLocal(
-							collider.Shape,
-							half,
-							ParticleLerp(pa, pb, nearest(pa, pb)),
-							surface,
-							normal,
-							depth
-						);
-						if (depth > 0.0f) ClosestLocal(collider.Shape, half, point, surface, normal, depth);
-						Touch touch;
-						touch.Kind = TouchKind::Link;
-						touch.Count = 2;
-						touch.Particles[0] = link.A;
-						touch.Particles[1] = link.B;
-						touch.KeyA = l;
-						touch.KeyB = c;
-						touch.Shape = c;
-						touch.Point = surface;
-						touch.Normal = normal;
-						touch.Blend[0] = 1.0f - s;
-						touch.Blend[1] = s;
-						touch.Offset = thickness;
-						touch.Friction = collider.Friction >= 0.0f ? collider.Friction : mu;
-						state.Touches.push_back(touch);
+						if (detail::BoxDistance(half, a) <= thickness ||
+							detail::BoxDistance(half, b) <= thickness)
+							continue;
+						lanes[search.Count()] = l;
+						search.Add(a, b);
+						if (search.Count() == detail::LinkSearch::LANES) meet();
 					}
+					meet();
 				}
 				// Points of each shape (a sphere's centre, a capsule's core, a
 				// box's corners, edge middles, face middles and centre) are kept
@@ -755,12 +836,21 @@ namespace engine::deform {
 				// began, by the thickness plus their own radius, so a shape
 				// smaller than a cell meets the cloth there instead of passing
 				// through the hole between links. A point found on the other side,
-				// however far, crossed the face this substep and goes back.
-				if (!Faces.empty())
+				// as far as the face's motion could have taken it, crossed the
+				// face this substep and goes back.
+				if (!Faces.empty()) {
+					state.Local.resize(n);
 					for (uint32_t c = 0; c < colliders.size(); ++c) {
 						const Collider &collider = colliders[c];
 						if (collider.Shape == ColliderShape::Plane) continue;
-						const CFrame &begin = state.ShapeStart[c], &end = state.ShapeEnd[c];
+						const detail::Near &nearby = nearTo(c);
+						if (nearby.Faces.empty()) continue;
+						const detail::FrameMath &begin = state.ShapeStart[c], &end = state.ShapeEnd[c];
+						for (const uint32_t i : nearby.Particles)
+							state.Local[i] = {
+								end.PointToObjectSpace(aim[i] - state.Shoves[c]),
+								begin.PointToObjectSpace(state.Start[i] - state.StartShoves[c])
+							};
 						std::vector<std::pair<Vector3, float>> points;
 						const Vector3 &size = collider.Size;
 						float bound = 0.0f;
@@ -782,18 +872,27 @@ namespace engine::deform {
 							bound = ParticleLength(size);
 						}
 						const float margin = 2.0f * thickness;
-						for (uint32_t f = 0; f < Faces.size(); ++f) {
+						Vector3 extent;
+						float widest = 0.0f;
+						for (const auto &[point, radius] : points) {
+							widest = std::max(widest, radius);
+							extent = Vector3(
+								std::max(extent.X, std::abs(point.X)),
+								std::max(extent.Y, std::abs(point.Y)),
+								std::max(extent.Z, std::abs(point.Z))
+							);
+						}
+						const Vector3 *grid = collider.Shape == ColliderShape::Box ? &size : nullptr;
+						for (const uint32_t f : nearby.Faces) {
 							const auto &face = Faces[f];
+							if (!FaceWhole.empty() && !FaceWhole[f]) continue;
 							if (face[0] >= n || face[1] >= n || face[2] >= n) continue;
 							if (!collides(face[0]) || !collides(face[1]) || !collides(face[2])) continue;
 							if (Weights[face[0]] + Weights[face[1]] + Weights[face[2]] == 0.0f) continue;
-							Vector3 p[3], q[3];
-							for (int k = 0; k < 3; ++k) {
-								p[k] = end.PointToObjectSpace(aim[face[size_t(k)]] - state.Shoves[c]);
-								q[k] = begin.PointToObjectSpace(
-									state.Start[face[size_t(k)]] - state.StartShoves[c]
-								);
-							}
+							const std::array<Vector3, 2> *const corners[3] = {
+								&state.Local[face[0]], &state.Local[face[1]], &state.Local[face[2]]
+							};
+							const Vector3 p[3] = {(*corners[0])[0], (*corners[1])[0], (*corners[2])[0]};
 							const Vector3 centre = (p[0] + p[1] + p[2]) / 3.0f;
 							const float span = std::max(
 								{ParticleLength(p[0] - centre),
@@ -805,16 +904,35 @@ namespace engine::deform {
 							const float area = ParticleLength(normal);
 							if (area < 1e-12f) continue;
 							normal = normal / area;
+							const Vector3 q[3] = {(*corners[0])[1], (*corners[1])[1], (*corners[2])[1]};
+							// Most faces near a shape have none of its points over them.
+							uint32_t near = detail::FacePoints(
+								p, q, area, extent, points, grid, widest + thickness + margin
+							);
+							if (near == 0) continue;
+							const Vector3 v0 = p[1] - p[0], v1 = p[2] - p[0];
+							const float d00 = v0.Dot(v0), d01 = v0.Dot(v1), d11 = v1.Dot(v1);
+							const float denom = d00 * d11 - d01 * d01;
+							if (std::abs(denom) < 1e-18f) continue;
+							const detail::PrismTest prism(p[0], v0, v1, d00, d01, d11, denom, extent);
+							if (prism.Misses()) continue;
+							near &= prism.Inside(points, grid);
+							if (near == 0) continue;
 							const Vector3 was = (q[1] - q[0]).Cross(q[2] - q[0]);
+							const float crossing = detail::FaceCrossing(
+								std::max(
+									{ParticleLength(p[0] - q[0]),
+									 ParticleLength(p[1] - q[1]),
+									 ParticleLength(p[2] - q[2])}
+								)
+							);
 							for (uint32_t k = 0; k < points.size(); ++k) {
+								if (!(near >> k & 1u)) continue;
 								const auto &[point, radius] = points[k];
 								// Inside the face's prism only: its edges and corners are
 								// the links' and particles' own contacts.
-								const Vector3 v0 = p[1] - p[0], v1 = p[2] - p[0], v2 = point - p[0];
-								const float d00 = v0.Dot(v0), d01 = v0.Dot(v1), d11 = v1.Dot(v1),
-											d20 = v2.Dot(v0), d21 = v2.Dot(v1);
-								const float denom = d00 * d11 - d01 * d01;
-								if (std::abs(denom) < 1e-18f) continue;
+								const Vector3 v2 = point - p[0];
+								const float d20 = v2.Dot(v0), d21 = v2.Dot(v1);
 								const float v = (d11 * d20 - d01 * d21) / denom,
 											u = (d00 * d21 - d01 * d20) / denom;
 								const float weights[3] = {1.0f - v - u, v, u};
@@ -824,7 +942,7 @@ namespace engine::deform {
 								float side = (point - q[0]).Dot(was);
 								if (std::abs(side) < 1e-12f) side = height;
 								const float sign = side >= 0.0f ? 1.0f : -1.0f;
-								if (height * sign >= wanted + margin) continue;
+								if (height * sign >= wanted + margin || height * sign < -crossing) continue;
 								Touch touch;
 								touch.Kind = TouchKind::Face;
 								touch.Count = 3;
@@ -844,6 +962,7 @@ namespace engine::deform {
 							}
 						}
 					}
+				}
 			}
 			if (planes) {
 				state.Planes.clear();
@@ -863,8 +982,11 @@ namespace engine::deform {
 					state.Touches.push_back(touch);
 				}
 			}
-			if (selfContact)
+			if (selfContact) {
+				searching.emplace(Profile, StepPhase::Self);
 				detail::FindSelfContacts(*this, Weights, state, radius, radius * QUERY_RADII, mu);
+				searching.emplace(Profile, StepPhase::Search);
+			}
 
 			// Each touch's mass, its warm start, and each particle's touches.
 			for (Touch &touch : state.Touches) {
@@ -886,6 +1008,12 @@ namespace engine::deform {
 					touch.Grip = found->Grip;
 				}
 			}
+			state.ShapeTouches.resize(colliders.size());
+			for (std::vector<uint32_t> &list : state.ShapeTouches)
+				list.clear();
+			for (uint32_t t = 0; t < state.Touches.size(); ++t)
+				if (shoveWeightOf(state.Touches[t]) > 0.0f)
+					state.ShapeTouches[state.Touches[t].Shape].push_back(t);
 			state.TouchStart.assign(n + 1, 0);
 			for (const Touch &touch : state.Touches)
 				for (int k = 0; k < touch.Count; ++k)
@@ -915,6 +1043,7 @@ namespace engine::deform {
 		for (size_t i = 0; i < n; ++i)
 			free += Weights[i] != 0.0f ? 1 : 0;
 		const size_t tolerated = size_t(float(free) * RESEARCH_SHARE);
+		predicting.reset();
 		state.Clamped.assign(n, 0);
 		for (int walk = 0; walk < GUESS_SEARCHES; ++walk) {
 			search(guess);
@@ -939,8 +1068,8 @@ namespace engine::deform {
 		};
 		auto linkForce = [&](const Link &link, const Dual &dual, bool tether, float hold, const Vector3 &d) {
 			LinkForce out;
-			const float soft = 1.0f / (1.0f + dual.Penalty * complianceOf(link));
-			out.Stiffness = dual.Penalty * soft;
+			const float soft = dual.Soft;
+			out.Stiffness = dual.Stiffness;
 			if (link.Rest < 1e-6f) {
 				out.Force = ((d - dual.Error * hold) * dual.Penalty + dual.Lambda) * soft;
 				return out;
@@ -966,7 +1095,13 @@ namespace engine::deform {
 			Vector3 force = (state.Inertia[i] - x) * inertia;
 			const Vector3 movedHere = x - state.Start[i];
 			const float damping = RAYLEIGH_SECONDS / h;
-			auto pull = [&](const Link &link, const Dual &dual, bool tether) {
+			// A link's damping a substep: a set `LinkDampings` adds its own
+			// seconds to Rayleigh's.
+			const bool damped = !LinkDampings.empty();
+			auto dampingOf = [&](uint32_t l) {
+				return damped ? (RAYLEIGH_SECONDS + LinkDampings[l]) / h : damping;
+			};
+			auto pull = [&](const Link &link, const Dual &dual, bool tether, float damping) {
 				const uint32_t j = link.A == i ? link.B : link.A;
 				// From A to B, the constraint's own direction.
 				const Vector3 d = Positions[link.B] - Positions[link.A];
@@ -988,13 +1123,113 @@ namespace engine::deform {
 				hessian.AddOuter(along, pulled.Stiffness * (1.0f + damping));
 				if (tension > 0.0f) hessian.AddAcross(along, tension / length);
 			};
-			for (uint32_t k = state.LinkStart[i]; k < state.LinkStart[i + 1]; ++k) {
-				const uint32_t l = state.LinkItems[k];
-				if (!Links[l].Torn) pull(Links[l], state.LinkDuals[l], Links[l].Kind == LinkKind::Tether);
+			// `pull` for four plain links at once, added in their order so the
+			// sums come out as they would one at a time. Returns whether it
+			// could: not when a link has no length to speak of.
+			auto pullFour = [&](const LinkEnd *ends) {
+				auto each = [&](auto &&value) {
+					return Four::From(value(ends[0]), value(ends[1]), value(ends[2]), value(ends[3]));
+				};
+				auto dual = [&](const LinkEnd &end) -> const Dual & { return state.LinkDuals[end.Link]; };
+				const Four px = each([&](const LinkEnd &end) { return Positions[end.Other].X; });
+				const Four py = each([&](const LinkEnd &end) { return Positions[end.Other].Y; });
+				const Four pz = each([&](const LinkEnd &end) { return Positions[end.Other].Z; });
+				const Four dx = px - Four::Of(x.X), dy = py - Four::Of(x.Y), dz = pz - Four::Of(x.Z);
+				const Four length = Four::Sqrt(dx * dx + dy * dy + dz * dz);
+				const Four stiffness = each([&](const LinkEnd &end) { return dual(end).Stiffness; });
+				float lengths[4], stiffnesses[4];
+				length.Store(lengths);
+				stiffness.Store(stiffnesses);
+				for (int k = 0; k < 4; ++k)
+					if (!(lengths[k] >= 1e-9f) || !(stiffnesses[k] > 0.0f)) return false;
+
+				const Four rest = each([&](const LinkEnd &end) { return end.Rest; });
+				const Four error = each([&](const LinkEnd &end) { return dual(end).Error.X; });
+				const Four penalty = each([&](const LinkEnd &end) { return dual(end).Penalty; });
+				const Four lambda = each([&](const LinkEnd &end) { return dual(end).Lambda.X; });
+				const Four soft = each([&](const LinkEnd &end) { return dual(end).Soft; });
+				const Four tension = (penalty * (length - rest - error * Four::Of(hold)) + lambda) * soft;
+
+				// Toward the other end, and how fast it is going that way.
+				const Four inverse = Four::Of(1.0f) / length;
+				const Four nx = dx * inverse, ny = dy * inverse, nz = dz * inverse;
+				const Four rx = px - each([&](const LinkEnd &end) { return state.Start[end.Other].X; }) -
+								Four::Of(movedHere.X);
+				const Four ry = py - each([&](const LinkEnd &end) { return state.Start[end.Other].Y; }) -
+								Four::Of(movedHere.Y);
+				const Four rz = pz - each([&](const LinkEnd &end) { return state.Start[end.Other].Z; }) -
+								Four::Of(movedHere.Z);
+				const Four lanes = damped ? each([&](const LinkEnd &end) { return dampingOf(end.Link); })
+										  : Four::Of(damping);
+				const Four along = tension + lanes * stiffness * (nx * rx + ny * ry + nz * rz);
+
+				// Each link's force, then what AddOuter and AddAcross add to
+				// the diagonal and to the rest of the Hessian.
+				const Four none = Four::Of(0.0f);
+				const Four outer = stiffness * (damped ? Four::Of(1.0f) + lanes : Four::Of(1.0f + damping));
+				const Four across = Four::Max(tension, none) / length;
+				const Four inward = none - across;
+				Four pulls[4] = {nx * along, ny * along, nz * along, across};
+				Four sides[4] = {outer * nx * nx, outer * ny * ny, outer * nz * nz, none};
+				Four corners[4] = {outer * nx * ny, outer * nx * nz, outer * ny * nz, none};
+				Four lessSides[4] = {inward * nx * nx, inward * ny * ny, inward * nz * nz, none};
+				Four lessCorners[4] = {inward * nx * ny, inward * nx * nz, inward * ny * nz, none};
+				for (Four *block : {pulls, sides, corners, lessSides, lessCorners})
+					Four::Transpose(block[0], block[1], block[2], block[3]);
+				float acrosses[4];
+				across.Store(acrosses);
+				Four sum = Four::From(force.X, force.Y, force.Z, 0.0f);
+				Four side = Four::From(hessian.XX, hessian.YY, hessian.ZZ, 0.0f);
+				Four corner = Four::From(hessian.XY, hessian.XZ, hessian.YZ, 0.0f);
+				for (int k = 0; k < 4; ++k) {
+					sum = sum + pulls[k];
+					side = side + sides[k] + Four::Of(acrosses[k]) + lessSides[k];
+					corner = corner + corners[k] + lessCorners[k];
+				}
+				float out[4];
+				sum.Store(out);
+				force = Vector3(out[0], out[1], out[2]);
+				side.Store(out);
+				hessian.XX = out[0], hessian.YY = out[1], hessian.ZZ = out[2];
+				corner.Store(out);
+				hessian.XY = out[0], hessian.XZ = out[1], hessian.YZ = out[2];
+				return true;
+			};
+			const LinkEnd *end = state.LinkEnds.data() + state.LinkStart[i];
+			const LinkEnd *const last = state.LinkEnds.data() + state.LinkStart[i + 1];
+			while (end < last) {
+				if (last - end >= 4 && end[0].Plain && end[1].Plain && end[2].Plain && end[3].Plain &&
+					pullFour(end)) {
+					end += 4;
+					continue;
+				}
+				const Link &link = Links[end->Link];
+				if (!link.Torn)
+					pull(
+						link, state.LinkDuals[end->Link], link.Kind == LinkKind::Tether, dampingOf(end->Link)
+					);
+				++end;
 			}
+			// An elastic cap past its knee: a spring of its own that only
+			// pulls, an energy beside the link's dual, so it stores what it
+			// takes as XPBD's does.
+			if (!LinkCaps.empty()) [[unlikely]]
+				for (const LinkEnd *at = state.LinkEnds.data() + state.LinkStart[i]; at < last; ++at) {
+					const LinkCap &cap = LinkCaps[at->Link];
+					if (!(cap.Knee > 0.0f) || Links[at->Link].Torn) continue;
+					const Vector3 d = Positions[at->Other] - x;
+					const float length = ParticleLength(d);
+					if (length <= cap.Knee || length < 1e-9f) continue;
+					const float stiffness = 1.0f / cap.Compliance;
+					const Vector3 along = d / length;
+					const float tension = stiffness * (length - cap.Knee);
+					force = force + along * tension;
+					hessian.AddOuter(along, stiffness);
+					hessian.AddAcross(along, tension / length);
+				}
 			for (uint32_t k = state.TetherStart[i]; k < state.TetherStart[i + 1]; ++k) {
 				const uint32_t l = state.TetherItems[k];
-				pull(Tethers[l], state.TetherDuals[l], true);
+				pull(Tethers[l], state.TetherDuals[l], true, damping);
 			}
 			for (uint32_t k = state.AnchorStart[i]; k < state.AnchorStart[i + 1]; ++k) {
 				const uint32_t a = state.AnchorItems[k];
@@ -1030,25 +1265,75 @@ namespace engine::deform {
 		// After an iteration: AVBD's dual step for every link, tether and
 		// contact, and each one's penalty grown by the error it has left.
 		auto update = [&]() {
+			const PhaseTimer timer(Profile, StepPhase::Duals);
 			auto step = [&](const Link &link, Dual &dual, bool tether) {
-				const float unit = massOf(link.A, link.B) / h2;
+				const float unit = dual.Unit;
 				const Vector3 d = Positions[link.B] - Positions[link.A];
 				const LinkForce pulled = linkForce(link, dual, tether, STABILISATION, d);
 				dual.Lambda = pulled.Force;
 				float error = 0.0f;
 				if (link.Rest < 1e-6f) {
-					error = ParticleLength(d - dual.Lambda * complianceOf(link)) /
+					error = ParticleLength(d - dual.Lambda * dual.Compliance) /
 							std::max(ParticleLength(RestPositions[link.B] - RestPositions[link.A]), 1e-3f);
 				} else {
 					if (tether && pulled.Force.X <= 0.0f) return;
 					// Off from where its compliance would have it for this force.
-					error = std::abs(ParticleLength(d) - link.Rest - dual.Lambda.X * complianceOf(link)) /
-							link.Rest;
+					error =
+						std::abs(ParticleLength(d) - link.Rest - dual.Lambda.X * dual.Compliance) / link.Rest;
 				}
 				dual.Penalty = std::min(dual.Penalty + PENALTY_GROWTH * unit * error, PENALTY_MOST * unit);
+				dual.Soften();
 			};
-			for (size_t l = 0; l < Links.size(); ++l)
-				if (!Links[l].Torn) step(Links[l], state.LinkDuals[l], Links[l].Kind == LinkKind::Tether);
+			// `step` for the four plain links from `l`.
+			auto stepFour = [&](size_t l) {
+				const Link *links = &Links[l];
+				Dual *duals = &state.LinkDuals[l];
+				auto each = [&](auto &&value) { return Four::From(value(0), value(1), value(2), value(3)); };
+				auto apart = [&](int k) { return Positions[links[k].B] - Positions[links[k].A]; };
+				const Vector3 d[4] = {apart(0), apart(1), apart(2), apart(3)};
+				const Four dx = each([&](int k) { return d[k].X; });
+				const Four dy = each([&](int k) { return d[k].Y; });
+				const Four dz = each([&](int k) { return d[k].Z; });
+				const Four rest = each([&](int k) { return links[k].Rest; });
+				const Four compliance = each([&](int k) { return duals[k].Compliance; });
+				const Four unit = each([&](int k) { return duals[k].Unit; });
+				const Four penalty = each([&](int k) { return duals[k].Penalty; });
+				const Four past = Four::Sqrt(dx * dx + dy * dy + dz * dz) - rest;
+				const Four held = each([&](int k) { return duals[k].Error.X; }) * Four::Of(STABILISATION);
+				const Four lambda =
+					(penalty * (past - held) + each([&](int k) { return duals[k].Lambda.X; })) *
+					each([&](int k) { return duals[k].Soft; });
+				const Four error = Four::Abs(past - lambda * compliance) / rest;
+				const Four grown = Four::Min(
+					penalty + Four::Of(PENALTY_GROWTH) * unit * error, Four::Of(PENALTY_MOST) * unit
+				);
+				const Four one = Four::Of(1.0f);
+				const Four soft = one / (one + grown * compliance);
+				float lambdas[4], penalties[4], softs[4], stiffnesses[4];
+				lambda.Store(lambdas);
+				grown.Store(penalties);
+				soft.Store(softs);
+				(grown * soft).Store(stiffnesses);
+				for (int k = 0; k < 4; ++k) {
+					duals[k].Lambda = Vector3(lambdas[k], 0.0f, 0.0f);
+					duals[k].Penalty = penalties[k];
+					duals[k].Soft = softs[k];
+					duals[k].Stiffness = stiffnesses[k];
+				}
+			};
+			for (size_t l = 0; l < Links.size();) {
+				if (l + 4 <= Links.size() && IsPlain(Links[l]) && IsPlain(Links[l + 1]) &&
+					IsPlain(Links[l + 2]) && IsPlain(Links[l + 3])) {
+					if (!(sleeps(Links[l]) && sleeps(Links[l + 1]) && sleeps(Links[l + 2]) &&
+						  sleeps(Links[l + 3])))
+						stepFour(l);
+					l += 4;
+					continue;
+				}
+				if (!Links[l].Torn && !sleeps(Links[l]))
+					step(Links[l], state.LinkDuals[l], Links[l].Kind == LinkKind::Tether);
+				++l;
+			}
 			for (size_t l = 0; l < Tethers.size(); ++l)
 				step(Tethers[l], state.TetherDuals[l], true);
 			for (Touch &touch : state.Touches) {
@@ -1076,6 +1361,7 @@ namespace engine::deform {
 		// positions committed only once the whole colour is done.
 		state.Next.resize(n);
 		auto sweep = [&](float hold) {
+			const PhaseTimer timer(Profile, StepPhase::Solve);
 			for (size_t colour = 0; colour + 1 < state.ColourStart.size(); ++colour) {
 				const uint32_t first = state.ColourStart[colour];
 				const size_t count = state.ColourStart[colour + 1] - first;
@@ -1101,18 +1387,65 @@ namespace engine::deform {
 			}
 		};
 
+		// The same for the turn of one that turns, on its inertia (toward
+		// `TurnAims`) and what every contact's force does about its centre.
+		auto turnShape = [&](size_t c, float hold) {
+			detail::FrameMath frame = state.ShapeEnd[c];
+			const Vector3 inverse = detail::InverseInertia(colliders[c]);
+			const Vector3 own = frame.VectorToObjectSpace(
+				state.TurnAims[c] - TurnBetween(state.StartTurns[c], ColliderTurns[c])
+			);
+			Symmetric hessian;
+			Vector3 moment;
+			const float inertias[3] = {
+				1.0f / (inverse.X * h2), 1.0f / (inverse.Y * h2), 1.0f / (inverse.Z * h2)
+			};
+			const Vector3 axes[3] = {
+				frame.VectorToWorldSpace(Vector3(1, 0, 0)),
+				frame.VectorToWorldSpace(Vector3(0, 1, 0)),
+				frame.VectorToWorldSpace(Vector3(0, 0, 1))
+			};
+			const float left[3] = {own.X, own.Y, own.Z};
+			for (int k = 0; k < 3; ++k) {
+				hessian.AddOuter(axes[k], inertias[k]);
+				moment = moment + axes[k] * (inertias[k] * left[k]);
+			}
+			for (const uint32_t t : state.ShapeTouches[c]) {
+				const Touch &touch = state.Touches[t];
+				const TouchNow now = Measure(touch, Positions, state.Start, state);
+				const float pressure =
+					std::max(0.0f, touch.Penalty * (now.Depth - touch.Error * hold) + touch.Lambda);
+				if (pressure <= 0.0f) continue;
+				const Vector3 arm = frame.VectorToWorldSpace(touch.Point), lever = arm.Cross(now.Normal);
+				moment = moment - lever * pressure;
+				hessian.AddOuter(lever, touch.Penalty);
+				float grip = 0.0f;
+				const Vector3 friction = FrictionOf(touch, now, rubbing(touch, pressure), grip);
+				if (grip > 0.0f) {
+					moment = moment + arm.Cross(friction);
+					// [arm] (I - n n^T) [arm]^T.
+					hessian.AddDiagonal(grip * arm.MagnitudeSquared());
+					hessian.AddOuter(arm, -grip);
+					hessian.AddOuter(lever, -grip);
+				}
+			}
+			TurnShape(c, colliders[c], frame, SolveSymmetric(hessian, moment));
+			state.ShapeEnd[c] = frame;
+		};
+
 		// One Newton step for each shape with a mass on its inertia (toward
 		// `ShoveAims`) and every contact pressing it, each the opposite of what
 		// it gives its particles.
 		auto pushShapes = [&](float hold) {
+			const PhaseTimer timer(Profile, StepPhase::Pushed);
 			for (size_t c = 0; c < colliders.size(); ++c) {
 				if (colliders[c].Mass <= 0.0f) continue;
 				const float inertia = colliders[c].Mass / h2;
 				Symmetric hessian;
 				hessian.AddDiagonal(inertia);
 				Vector3 force = (state.ShoveAims[c] - state.Shoves[c]) * inertia;
-				for (const Touch &touch : state.Touches) {
-					if (shoveWeightOf(touch) == 0.0f || touch.Shape != c) continue;
+				for (const uint32_t t : state.ShapeTouches[c]) {
+					const Touch &touch = state.Touches[t];
 					const TouchNow now = Measure(touch, Positions, state.Start, state);
 					const float pressure =
 						std::max(0.0f, touch.Penalty * (now.Depth - touch.Error * hold) + touch.Lambda);
@@ -1127,6 +1460,7 @@ namespace engine::deform {
 					}
 				}
 				state.Shoves[c] = state.Shoves[c] + SolveSymmetric(hessian, force);
+				if (colliders[c].Turns) turnShape(c, hold);
 			}
 		};
 
@@ -1163,6 +1497,8 @@ namespace engine::deform {
 			Positions[anchor.Particle] = targetAt(anchor, to);
 			Previous[anchor.Particle] = targetAt(anchor, from);
 		}
+		if (Profile != nullptr) [[unlikely]]
+			Profile->Counts.Touches += state.Touches.size();
 		// What is pressing a shape or a plane is touching it.
 		for (const Touch &touch : state.Touches) {
 			if (touch.Kind != TouchKind::Shape && touch.Kind != TouchKind::Plane &&
@@ -1175,10 +1511,14 @@ namespace engine::deform {
 		// The backstop: a particle the solve left inside a shape itself (not
 		// only its thickness) goes out the nearest way.
 		for (size_t c = 0; c < colliders.size(); ++c) {
-			const CFrame &end = state.ShapeEnd[c];
+			const detail::FrameMath &end = state.ShapeEnd[c];
 			const Vector3 shove = state.Shoves[c];
+			// Its reach, with room for rounding.
+			const float reach =
+				detail::ShapeReach(colliders[c].Shape, colliders[c].Size, thickness) * 1.01f + 1e-3f;
 			for (uint32_t i = 0; i < n; ++i) {
 				if (Weights[i] == 0.0f || !collides(i)) continue;
+				if (((Positions[i] - shove) - end.Position).MagnitudeSquared() > reach * reach) continue;
 				Vector3 surface, normal;
 				float depth = 0.0f;
 				ClosestLocal(

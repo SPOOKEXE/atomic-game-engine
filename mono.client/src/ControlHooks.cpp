@@ -57,9 +57,9 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
-#include <engine/scene/content/Materials.hpp>
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
+#include <engine/scene/materials/Materials.hpp>
 #include <engine/script/DataSceneService.hpp>
 #include <engine/script/DataScriptPackageTransaction.hpp>
 #include <engine/script/Runtime.hpp>
@@ -77,7 +77,9 @@
 #include <bit>
 #include <chrono>
 #include <client/Client.hpp>
+#include <client/RenderObservation.hpp>
 #include <client/Replicated.hpp>
+#include <client/Screenshot.hpp>
 #include <cmath>
 #include <cstddef>
 #include <fstream>
@@ -96,9 +98,11 @@ namespace client {
 	bool RenderGraphAdmissionFailure(
 		const engine::render::Renderer &renderer,
 		const engine::graph::PipelineDocument &document,
+		const engine::graph::PipelineSet &library,
 		std::string &failure
 	) {
-		const engine::render::PipelineAdmissionResult admission = renderer.ValidatePipelineDocument(document);
+		const engine::render::PipelineAdmissionResult admission =
+			renderer.ValidatePipelineDocument(document, &library);
 		if (admission) {
 			failure.clear();
 			return false;
@@ -270,6 +274,93 @@ namespace client {
 			PermanentHook{"builtin.diagnostics", [this] { ControlSurface.AddDiagnosticTools(); }},
 			PermanentHook{"builtin.resources", [this] { ControlSurface.AddStandardResources(); }},
 			PermanentHook{"builtin.prompts", [this] { ControlSurface.AddStandardPrompts(); }},
+			PermanentHook{
+				"client.screenshot",
+				[this] {
+					ControlSurface.Add(
+						engine::control::Tool{
+							"screenshot",
+							"Queues one PNG of the shown world and its interface, as F2 does, without "
+							"pressing a key the game would see: 1920x1080, or an emulated device's own "
+							"pixels. "
+							"Answers the folder it is written to; the newest file there is the picture once "
+							"the "
+							"log says it was saved.",
+							[] { return nlohmann::json{{"type", "object"}}; },
+							[this](const nlohmann::json &, std::string &failure) -> nlohmann::json {
+								if (ScreenshotRequested || ScreenshotToken != 0) {
+									failure = "a screenshot is already in progress";
+									return nullptr;
+								}
+								ScreenshotRequested = true;
+								return nlohmann::json{
+									{"queued", true}, {"directory", ScreenshotDirectory().string()}
+								};
+							},
+						}
+					);
+				}
+			},
+			PermanentHook{
+				"client.device",
+				[this] {
+					ControlSurface.Add(
+						engine::control::Tool{
+							"device_emulation",
+							"Read or set the device this client plays as: its size, safe area and the input "
+							"kinds scripts are told of. Turning it lays the interface out again. Answers the "
+							"canvas and every preset id.",
+							[] {
+								using nlohmann::json;
+								return json{
+									{"type", "object"},
+									{"additionalProperties", false},
+									{"properties",
+									 json{
+										 {"device",
+										  json{
+											  {"type", "string"},
+											  {"description", "A preset id; `panel` is this machine itself."}
+										  }},
+										 {"landscape", json{{"type", "boolean"}}},
+									 }},
+								};
+							},
+							[this](const nlohmann::json &arguments, std::string &failure) -> nlohmann::json {
+								using nlohmann::json;
+								if (arguments.contains("device") || arguments.contains("landscape")) {
+									const std::string id =
+										arguments.value("device", std::string(Device.Selected().Id));
+									if (!EmulateDevice(
+											id, arguments.value("landscape", Device.Landscape), failure
+										))
+										return nullptr;
+								}
+								json presets = json::array();
+								for (const DevicePreset &preset : DevicePresets())
+									presets.push_back(std::string(preset.Id));
+								json canvas = nullptr;
+								if (Device.Active()) {
+									const glm::vec2 size = Device.Size();
+									const engine::gui::DisplayInsets safe = Device.SafeArea(size.x, size.y);
+									canvas = json{
+										{"width", size.x},
+										{"height", size.y},
+										{"pixelRatio", Device.Selected().PixelRatio},
+										{"safeArea", {safe.Left, safe.Top, safe.Right, safe.Bottom}},
+									};
+								}
+								return json{
+									{"device", std::string(Device.Selected().Id)},
+									{"landscape", Device.Landscape},
+									{"canvas", std::move(canvas)},
+									{"presets", std::move(presets)},
+								};
+							},
+						}
+					);
+				}
+			},
 			PermanentHook{"builtin.discovery", [this] { ControlSurface.AddDiscoveryTools(); }},
 		};
 		PermanentControlHooks.reserve(manifest.size());
@@ -622,6 +713,13 @@ namespace client {
 				RigExportHook.reset();
 			}
 		}
+		std::string renderObservationFailure;
+		auto renderObservation =
+			ActivateRenderObservationHook(ControlSurface.Hooks(), Renderer, renderObservationFailure);
+		if (renderObservation.IsValid())
+			PermanentControlHooks.push_back(std::move(renderObservation));
+		else
+			ENGINE_ERROR("control: render observation hook did not activate: {}", renderObservationFailure);
 		std::string visibilityFailure;
 		VisibilityObservationHook.emplace(ActivateVisibilityObservationHook(
 			{.Hooks = ControlSurface.Hooks(),

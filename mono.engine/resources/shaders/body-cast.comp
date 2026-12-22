@@ -1,0 +1,390 @@
+#version 450
+
+// Casts a batch of rays and swept balls at a field's bodies and its world's
+// colliders; see GpuCasts.hpp. One thread a cast, one answer each.
+//
+// Colliders are found through R08's trees, bodies through the cells, with every
+// box and cell grown by the ball. What is found is met exactly: a ball against a
+// solid is a ray against that solid grown by the ball's radius.
+#extension GL_GOOGLE_include_directive : require
+#define BODY_WORLD_SHAPES_BINDING 5
+#define BODY_SHAPES_BINDING 6
+#include "body-common.glsl"
+#include "body-shapes.glsl"
+#include "body-cells.glsl"
+#include "body-world.glsl"
+#include "body-hull.glsl"
+#include "ray-tests.glsl"
+layout(local_size_x = 64) in;
+
+struct Request {
+	vec4 Origin; // w the ball's radius
+	vec4 Along;	 // a unit direction, and how far
+};
+struct Answer {
+	// What was met (bit 0 a body, bit 1 a collider, bit 2 given up early), the
+	// body's or the collider's slot, the body's shape, cells looked in.
+	uvec4 Where;
+	// From what was met, and how far along.
+	vec4 Normal;
+};
+layout(set = 0, binding = 0, std430) readonly buffer InstanceNodes { WorldNode rows[]; } instanceNodes;
+layout(set = 0, binding = 1, std430) readonly buffer Instances { WorldInstance rows[]; } instances;
+layout(set = 0, binding = 2, std430) readonly buffer MeshNodes { WorldNode rows[]; } meshNodes;
+layout(set = 0, binding = 3, std430) readonly buffer Triangles { WorldTriangle rows[]; } triangles;
+layout(set = 0, binding = 4, std430) readonly buffer Colliders { WorldCollider rows[]; } colliders;
+layout(set = 0, binding = 7, std430) readonly buffer Requests { Request rows[]; } requests;
+layout(set = 1, binding = 0, std430) writeonly buffer Answers { Answer rows[]; } answers;
+layout(set = 1, binding = 1, std430) buffer Cells { uint words[]; } cells;
+layout(set = 1, binding = 2, std430) buffer Sorted { SortedBody rows[]; } sorted;
+layout(set = 1, binding = 3, std430) buffer States { uint words[]; } states;
+layout(set = 1, binding = 4, std430) buffer Reach { uint words[]; } bounds;
+#define BODY_STATE_WORDS states.words
+#include "body-state.glsl"
+
+const uint CAST_BODY = 1u;
+const uint CAST_COLLIDER = 2u;
+const uint CAST_UNFINISHED = 4u;
+const int STACK = 48;
+// Cells one cast looks in before it gives up and says so.
+const uint MOST_CELLS = 16384u;
+
+// The nearest so far, and the ball's radius.
+float best;
+vec3 bestNormal;
+float thick;
+
+bool Nearer(float t, vec3 normal) {
+	if (t >= best) return false;
+	best = t;
+	bestNormal = normal;
+	return true;
+}
+
+// Against a ball about `c`. From inside it is met at once.
+bool MeetBall(vec3 o, vec3 d, vec3 c, float radius) {
+	vec3 m = o - c;
+	float out_ = dot(m, m) - radius * radius;
+	if (out_ <= 0.0) return Nearer(0.0, length(m) > 1e-6 ? normalize(m) : -d);
+	float b = dot(m, d);
+	if (b >= 0.0) return false;
+	// From the point nearest the centre, which keeps a far start's precision.
+	vec3 side = m - d * b;
+	float under = radius * radius - dot(side, side);
+	if (under < 0.0) return false;
+	float t = -b - sqrt(under);
+	return Nearer(t, normalize(side + d * (t + b)));
+}
+
+// Against a ball swept from `a` to `b`.
+bool MeetCapsule(vec3 o, vec3 d, vec3 a, vec3 b, float radius) {
+	vec3 axis = b - a;
+	float size = length(axis);
+	if (size < 1e-6) return MeetBall(o, d, a, radius);
+	axis /= size;
+	vec3 m = o - a;
+	float along = dot(m, axis), slant = dot(d, axis);
+	vec3 across = m - axis * along, going = d - axis * slant;
+	float out_ = dot(across, across) - radius * radius;
+	if (out_ <= 0.0 && along >= 0.0 && along <= size)
+		return Nearer(0.0, length(across) > 1e-6 ? normalize(across) : -d);
+	float square = dot(going, going);
+	if (out_ > 0.0 && square > 1e-12) {
+		float middle = -dot(across, going) / square;
+		vec3 side = across + going * middle;
+		float under = radius * radius - dot(side, side);
+		if (under < 0.0) return false;
+		float t = middle - sqrt(under / square), place = along + slant * t;
+		if (t < 0.0) return false;
+		if (place >= 0.0 && place <= size) return Nearer(t, normalize(across + going * t));
+		return MeetBall(o, d, place < 0.0 ? a : b, radius);
+	}
+	// Inside the endless barrel and past an end: that end is met first.
+	return MeetBall(o, d, along < 0.0 ? a : b, radius);
+}
+
+// Whether a point on one of the solid's faces is inside all its others.
+bool OnFace(vec3 p, uint face, uint faces) {
+	for (uint at = 0u; at < faces; at++)
+		if (at != face && dot(hullPlanes[at].xyz, p) - hullPlanes[at].w > 1e-5) return false;
+	return true;
+}
+
+bool MeetEdges(vec3 o, vec3 d) {
+	bool met = false;
+	uint edges = TopoEdgeCount();
+	for (uint at = 0u; at < edges; at++) {
+		uint ends = TopoEdge(at);
+		met = MeetCapsule(o, d, hullPoints[ends & 0xFFu], hullPoints[ends >> 8u & 0xFFu], thick) || met;
+	}
+	return met;
+}
+
+// Against the loaded solid, grown by the ball. The planes moved out by its
+// radius bound the grown solid and touch it wherever a face is what is met, so
+// only past a face's rim are the edges asked.
+bool MeetHull(vec3 o, vec3 d) {
+	uint faces = TopoFaceCount();
+	float enter = -1e30, leave = best, nearest = -1e30;
+	uint entered = 0u, over = 0u;
+	for (uint face = 0u; face < faces; face++) {
+		float gap = dot(hullPlanes[face].xyz, o) - hullPlanes[face].w, rate = dot(hullPlanes[face].xyz, d);
+		if (gap > nearest) {
+			nearest = gap;
+			over = face;
+		}
+		if (abs(rate) < 1e-9) {
+			if (gap > thick) return false;
+			continue;
+		}
+		float t = (thick - gap) / rate;
+		if (rate < 0.0 && t > enter) {
+			enter = t;
+			entered = face;
+		} else if (rate > 0.0)
+			leave = min(leave, t);
+	}
+	if (enter > leave || leave < 0.0) return false;
+	if (nearest <= thick) {
+		// Starts within the planes.
+		if (nearest <= 0.0) return Nearer(0.0, thick == 0.0 ? -d : hullPlanes[over].xyz);
+		if (OnFace(o - hullPlanes[over].xyz * nearest, over, faces)) return Nearer(0.0, hullPlanes[over].xyz);
+		return MeetEdges(o, d);
+	}
+	vec3 normal = hullPlanes[entered].xyz;
+	if (thick == 0.0 || OnFace(o + d * enter - normal * thick, entered, faces)) return Nearer(enter, normal);
+	return MeetEdges(o, d);
+}
+
+bool MeetTriangle(vec3 o, vec3 d, RayShear shear, vec3 a, vec3 b, vec3 c) {
+	vec3 normal = cross(b - a, c - a);
+	float area = length(normal);
+	if (area == 0.0) return false;
+	normal /= area;
+	// Both sides are met, from the one the cast starts on.
+	float gap = dot(normal, o - a);
+	if (gap < 0.0) normal = -normal;
+	gap = abs(gap);
+	float t;
+	vec2 weights;
+	if (thick == 0.0) return RayMeetsTriangle(o, shear, a, b, c, 0.0, best, t, weights) && Nearer(t, normal);
+	float rate = dot(normal, d);
+	vec3 at = o - normal * gap;
+	t = 0.0;
+	if (gap > thick) {
+		if (rate >= 0.0) return false;
+		t = (thick - gap) / rate;
+		at = o + d * t - normal * thick;
+	}
+	if (t < best) {
+		vec3 ab = b - a, bc = c - b, ca = a - c, n = cross(ab, c - a);
+		if (dot(cross(ab, at - a), n) >= 0.0 && dot(cross(bc, at - b), n) >= 0.0 && dot(cross(ca, at - c), n) >= 0.0)
+			return Nearer(t, normal);
+	}
+	bool met = MeetCapsule(o, d, a, b, thick);
+	met = MeetCapsule(o, d, b, c, thick) || met;
+	return MeetCapsule(o, d, c, a, thick) || met;
+}
+
+// One of the world's colliders. `o` and `d` are the world's.
+bool MeetCollider(uint slot, vec3 o, vec3 d) {
+	WorldCollider collider = colliders.rows[slot];
+	vec3 from = RotateBack(collider.Rotation, o - collider.Position.xyz), along = RotateBack(collider.Rotation, d);
+	bool met = false;
+	if (collider.Info.x == COLLIDER_SPHERE) {
+		met = MeetBall(from, along, vec3(0.0), collider.Scale.x + thick);
+	} else if (collider.Info.x == COLLIDER_CAPSULE) {
+		vec3 core = vec3(0.0, collider.Scale.y, 0.0);
+		met = MeetCapsule(from, along, -core, core, collider.Scale.x + thick);
+	} else if (collider.Info.x == COLLIDER_CONVEX) {
+		LoadWorldHull(collider.Info.y, collider.Scale.xyz);
+		met = MeetHull(from, along);
+	} else if (collider.Info.x == COLLIDER_MESH) {
+		// Mesh colliders stand in the scene unstretched, so lengths hold.
+		WorldInstance instance = instances.rows[slot];
+		vec3 inverse = RayInverse(along);
+		RayShear shear = RayShearOf(along);
+		uint root = floatBitsToUint(instance.Position.w), stack[STACK], at = root;
+		float entries[STACK], entry;
+		int depth = 0;
+		bool going = RayBox(
+			from, inverse, meshNodes.rows[root].Low.xyz - thick, meshNodes.rows[root].High.xyz + thick, 0.0, best, entry
+		);
+		while (going) {
+			WorldNode node = meshNodes.rows[at];
+			uint first = floatBitsToUint(node.Low.w), count = floatBitsToUint(node.High.w);
+			if (count == 0u) {
+				uint left = root + first;
+				float one, two;
+				bool hitLeft = RayBox(
+					from, inverse, meshNodes.rows[left].Low.xyz - thick, meshNodes.rows[left].High.xyz + thick, 0.0, best, one
+				);
+				bool hitRight = RayBox(
+					from, inverse, meshNodes.rows[left + 1u].Low.xyz - thick, meshNodes.rows[left + 1u].High.xyz + thick, 0.0,
+					best, two
+				);
+				if (hitLeft || hitRight) {
+					bool leftFirst = hitLeft && (!hitRight || one <= two);
+					if (hitLeft && hitRight && depth < STACK) {
+						stack[depth] = leftFirst ? left + 1u : left;
+						entries[depth++] = leftFirst ? two : one;
+					}
+					at = leftFirst ? left : left + 1u;
+					continue;
+				}
+			}
+			for (uint item = 0u; item < count; item++) {
+				WorldTriangle t = triangles.rows[instance.Where.x + first + item];
+				met = MeetTriangle(from, along, shear, t.A.xyz, t.B.xyz, t.C.xyz) || met;
+			}
+			going = false;
+			while (depth > 0 && !going) {
+				at = stack[--depth];
+				going = entries[depth] <= best;
+			}
+		}
+	}
+	if (met) bestNormal = Rotate(collider.Rotation, bestNormal);
+	return met;
+}
+
+// The nearest collider, or `BODY_NONE`.
+uint CastAtColliders(vec3 o, vec3 d, uint layers) {
+	uint found = BODY_NONE, stack[STACK], at = 0u;
+	float entries[STACK], entry;
+	int depth = 0;
+	vec3 inverse = RayInverse(d);
+	if (!RayBox(o, inverse, instanceNodes.rows[0].Low.xyz - thick, instanceNodes.rows[0].High.xyz + thick, 0.0, best, entry))
+		return found;
+	while (true) {
+		WorldNode node = instanceNodes.rows[at];
+		uint first = floatBitsToUint(node.Low.w), count = floatBitsToUint(node.High.w);
+		if (count == 0u) {
+			float one, two;
+			bool hitLeft = RayBox(
+				o, inverse, instanceNodes.rows[first].Low.xyz - thick, instanceNodes.rows[first].High.xyz + thick, 0.0, best, one
+			);
+			bool hitRight = RayBox(
+				o, inverse, instanceNodes.rows[first + 1u].Low.xyz - thick, instanceNodes.rows[first + 1u].High.xyz + thick, 0.0,
+				best, two
+			);
+			if (hitLeft || hitRight) {
+				bool leftFirst = hitLeft && (!hitRight || one <= two);
+				if (hitLeft && hitRight && depth < STACK) {
+					stack[depth] = leftFirst ? first + 1u : first;
+					entries[depth++] = leftFirst ? two : one;
+				}
+				at = leftFirst ? first : first + 1u;
+				continue;
+			}
+		} else if ((instances.rows[first].Where.z & COLLIDES) != 0u && (colliders.rows[first].Info.z & layers) != 0u &&
+				   MeetCollider(first, o, d))
+			found = first;
+		bool waiting = false;
+		while (depth > 0 && !waiting) {
+			at = stack[--depth];
+			waiting = entries[depth] <= best;
+		}
+		if (!waiting) return found;
+	}
+	return found;
+}
+
+uint foundSlot = BODY_NONE, foundShape = 0u, looked = 0u;
+
+void LookInCell(ivec3 cell, uint level, vec3 o, vec3 d, uint layers) {
+	looked++;
+	uint key = CellKey(cell, level), end = cells.words[key];
+	for (uint at = key == 0u ? 0u : cells.words[key - 1u]; at < end; at++) {
+		SortedBody held = sorted.rows[at];
+		// The ball round it first.
+		vec3 m = held.Position.xyz - o;
+		float wide = held.Position.w + thick, near = clamp(dot(m, d), 0.0, best);
+		vec3 off = m - d * near;
+		if (dot(off, off) > wide * wide * 1.0001) continue;
+		BodyState s = LoadBody(held.Info.x);
+		if ((shapes.rows[s.Shape].Report.x & layers) == 0u) continue;
+		vec3 from = RotateBack(s.Rotation, o - s.Position), along = RotateBack(s.Rotation, d);
+		bool met;
+		if (IsRound(shapes.rows[s.Shape].Kind)) {
+			vec3 core = vec3(0.0, shapes.rows[s.Shape].Size.y * s.Scale, 0.0);
+			met = MeetCapsule(from, along, -core, core, shapes.rows[s.Shape].Size.x * s.Scale + thick);
+		} else {
+			LoadBodyHull(s.Shape, s.Scale);
+			met = MeetHull(from, along);
+		}
+		if (!met) continue;
+		bestNormal = Rotate(s.Rotation, bestNormal);
+		foundSlot = held.Info.x;
+		foundShape = s.Shape;
+	}
+}
+
+// Walks the cells under the cast, a level at a time, looking in every cell near
+// enough to hold what it meets there. Both are in the field's frame.
+void CastAtBodies(vec3 o, vec3 d, uint layers) {
+	uvec3 least = uvec3(bounds.words[0], bounds.words[1], bounds.words[2]);
+	uvec3 most = uvec3(bounds.words[3], bounds.words[4], bounds.words[5]);
+	if (most.x == 0u) return;
+	vec3 low = ((65535.0 - vec3(least)) / 65535.0 * 2.0 - 1.0) * body.Half.xyz;
+	vec3 high = (vec3(most) / 65535.0 * 2.0 - 1.0) * body.Half.xyz;
+	vec3 inverse = RayInverse(d);
+	for (uint level = 0u; level < CELL_LEVELS; level++) {
+		if ((bounds.words[6] & 1u << level) == 0u) continue;
+		// A body is at most half an edge from its centre.
+		float edge = CellEdge(level), wide = thick + 0.5 * edge;
+		float begin;
+		if (!RayBox(o, inverse, low - wide, high + wide, 0.0, best, begin)) continue;
+		ivec3 lowest = CellOf(low, level), highest = CellOf(high, level);
+		int near = int(ceil(wide / edge));
+		ivec3 cell = CellOf(o + d * begin, level), way = ivec3(sign(d));
+		vec3 next = vec3(1e30), stride = abs(edge * inverse);
+		for (uint axis = 0u; axis < 3u; axis++)
+			if (way[axis] != 0)
+				next[axis] = (float(cell[axis] + (way[axis] > 0 ? 1 : 0)) * edge - body.Half[axis] - o[axis]) * inverse[axis];
+		ivec3 from = max(cell - near, lowest), to = min(cell + near, highest);
+		while (true) {
+			for (int z = from.z; z <= to.z; z++)
+			for (int y = from.y; y <= to.y; y++)
+			for (int x = from.x; x <= to.x; x++)
+				LookInCell(ivec3(x, y, z), level, o, d, layers);
+			if (looked > MOST_CELLS) return;
+			uint axis = next.x <= next.y && next.x <= next.z ? 0u : next.y <= next.z ? 1u : 2u;
+			if (next[axis] > best) break;
+			cell[axis] += way[axis];
+			next[axis] += stride[axis];
+			// Past the last of them on this axis.
+			if (way[axis] > 0 ? cell[axis] - near > highest[axis] : cell[axis] + near < lowest[axis]) break;
+			from = max(cell - near, lowest);
+			to = min(cell + near, highest);
+			from[axis] = to[axis] = cell[axis] + way[axis] * near;
+			if (from[axis] < lowest[axis] || from[axis] > highest[axis]) to[axis] = from[axis] - 1;
+		}
+	}
+}
+
+void main() {
+	uint index = gl_GlobalInvocationID.x;
+	uint count = floatBitsToUint(body.Extra[0].x), layers = floatBitsToUint(body.Extra[0].y),
+		 wanted = floatBitsToUint(body.Extra[0].z);
+	if (index >= count) return;
+	vec3 o = requests.rows[index].Origin.xyz, d = requests.rows[index].Along.xyz;
+	thick = requests.rows[index].Origin.w;
+	best = requests.rows[index].Along.w;
+	bestNormal = vec3(0.0);
+	uint kind = 0u, slot = BODY_NONE;
+	if ((wanted & CAST_COLLIDER) != 0u) {
+		slot = CastAtColliders(o, d, layers);
+		if (slot != BODY_NONE) kind = CAST_COLLIDER;
+	}
+	if ((wanted & CAST_BODY) != 0u) {
+		CastAtBodies(FieldPoint(o), RotateBack(body.Turn, d), layers);
+		if (foundSlot != BODY_NONE) {
+			kind = CAST_BODY;
+			slot = foundSlot;
+			bestNormal = Rotate(body.Turn, bestNormal);
+		}
+		if (looked > MOST_CELLS) kind |= CAST_UNFINISHED;
+	}
+	answers.rows[index] = Answer(uvec4(kind, slot, foundShape, looked), vec4(bestNormal, best));
+}

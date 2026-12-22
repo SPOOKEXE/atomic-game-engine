@@ -1,9 +1,11 @@
+#include <engine/core/Bytes.hpp>
 #include <engine/game/PortalSession.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <limits>
+#include <string>
 
 TEST_SUITE_ID("engine.game.portalsession")
 
@@ -59,6 +61,8 @@ TEST_CASE(
 		message.Through.Scale = 1.5f;
 		message.Identity = Identity();
 		message.Port = 9000;
+		message.Address = "2001:db8::9";
+		message.Reach = 128.0f;
 		message.Diagnostic = "destination was recreated";
 		if (kind == game::PortalSessionKind::Ready || kind == game::PortalSessionKind::Committed ||
 			kind == game::PortalSessionKind::Crossed) {
@@ -90,6 +94,11 @@ TEST_CASE(
 		REQUIRE(game::DecodePortalSession(bytes, decoded));
 		CHECK(decoded.Kind == kind);
 		CHECK(decoded.Attempt == message.Attempt);
+		const bool route = kind == game::PortalSessionKind::Transfer ||
+						   kind == game::PortalSessionKind::LeaseRoute ||
+						   kind == game::PortalSessionKind::Approach;
+		CHECK(decoded.Address == (route ? message.Address : ""));
+		CHECK(decoded.Reach == (kind == game::PortalSessionKind::Approach ? message.Reach : 0.0f));
 		CHECK(game::EncodePortalSession(decoded) == bytes);
 		for (size_t length = 0; length < bytes.size(); length++) {
 			decoded.Attempt = 999;
@@ -119,6 +128,47 @@ TEST_CASE("portal session wire validates names mapping identity and capability",
 	SECTION("unbounded world name") {
 		message.Claim.Destination.assign(257, 'a');
 		CHECK(game::EncodePortalSession(message).empty());
+	}
+	SECTION("a destination address that is not a bare numeric one") {
+		message.World = "near";
+		message.Destination = "far";
+		message.Seam = "near/Portal|far/Portal";
+		for (const auto kind :
+			 {game::PortalSessionKind::Transfer,
+			  game::PortalSessionKind::LeaseRoute,
+			  game::PortalSessionKind::Approach}) {
+			CAPTURE(kind);
+			message.Kind = kind;
+			message.Address = "198.51.100.4";
+			const auto numeric = game::EncodePortalSession(message);
+			REQUIRE_FALSE(numeric.empty());
+			game::PortalSessionMessage decoded;
+			REQUIRE(game::DecodePortalSession(numeric, decoded));
+			CHECK(decoded.Address == message.Address);
+
+			// The address is the last field, so a hostile one replaces the tail.
+			const std::span<const std::byte> head(
+				numeric.data(), numeric.size() - message.Address.size() - sizeof(uint32_t)
+			);
+			const std::string overlong = "1.2.3.4" + std::string(1024, '0');
+			for (const std::string &hostile :
+				 {std::string("play.example"), std::string("1.2.3.4:80"), std::string("[::1]"), overlong}) {
+				CAPTURE(hostile);
+				core::ByteWriter writer;
+				writer.WriteRaw(head.data(), head.size());
+				writer.WriteString(hostile);
+				CHECK_FALSE(game::DecodePortalSession(writer.Bytes(), decoded));
+				message.Address = hostile;
+				CHECK(game::EncodePortalSession(message).empty());
+			}
+			// The same splice with an empty address decodes, so the refusals above
+			// are about the text and not the splice.
+			core::ByteWriter writer;
+			writer.WriteRaw(head.data(), head.size());
+			writer.WriteString("");
+			REQUIRE(game::DecodePortalSession(writer.Bytes(), decoded));
+			CHECK(decoded.Address.empty());
+		}
 	}
 	SECTION("empty capability or unknown destination incarnation") {
 		message.Claim.Capability.fill(std::byte{0});
@@ -191,6 +241,36 @@ TEST_CASE(
 	leases.Expire(31);
 	CHECK(leases.Size() == 0);
 	CHECK(leases.Offer(Claim(1000), Identity(), 31));
+}
+
+TEST_CASE(
+	"a full lease table gives up its oldest arrival and never one under way", "[game][portal-session]"
+) {
+	game::PortalSessionLeases leases;
+	const auto arrive = [&](uint64_t transfer, double now) {
+		return leases.Reserve(Claim(transfer), Identity(), transfer, ecs::Entity(100 + transfer), now) &&
+			   leases.Commit(Claim(transfer), transfer, now);
+	};
+	// The first is under way, and the second's source has not heard yet.
+	for (uint64_t transfer = 1; transfer <= game::PortalSessionLeases::MAXIMUM_LEASES; transfer++)
+		REQUIRE(leases.Offer(Claim(transfer), Identity(), 1 + 0.01 * double(transfer)));
+	for (uint64_t transfer = 2; transfer <= game::PortalSessionLeases::MAXIMUM_LEASES; transfer++)
+		REQUIRE(arrive(transfer, 2));
+	REQUIRE(leases.Offer(Claim(2), Identity(), 3));
+
+	// Three times the table in one lifetime, each settled before the next.
+	for (uint64_t transfer = 1000; transfer < 1000 + 3 * game::PortalSessionLeases::MAXIMUM_LEASES;
+		 transfer++) {
+		const double now = 3 + 0.01 * double(transfer - 1000);
+		REQUIRE(leases.Offer(Claim(transfer), Identity(), now));
+		REQUIRE(arrive(transfer, now));
+		CHECK(leases.Size() == game::PortalSessionLeases::MAXIMUM_LEASES);
+		if (transfer == 1000) {
+			CHECK_FALSE(leases.Adopted(Claim(3), Identity(), now));
+			CHECK(leases.Adopted(Claim(2), Identity(), now));
+		}
+	}
+	CHECK(leases.Reserve(Claim(1), Identity(), 1, ecs::Entity(53), 6));
 }
 
 TEST_CASE("one portal connection reserves only one transferred player", "[game][portal-session]") {

@@ -1,7 +1,9 @@
 // See `engine/physics/Wormholes.hpp`.
 
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/physics/Clock.hpp>
+#include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Query.hpp>
 #include <engine/physics/Wormholes.hpp>
 #include <engine/scene/Components.hpp>
@@ -9,11 +11,14 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/Tagging.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/cameras/CameraContinuation.hpp>
+#include <engine/scene/characters/CharacterHold.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
+#include <engine/scene/streaming/PortalInterest.hpp>
 #include <engine/wormhole/Traverse.hpp>
 
 #include <glm/gtc/quaternion.hpp>
@@ -356,27 +361,110 @@ namespace engine::physics {
 			Vector3 At;
 		};
 
+		// Points a walking character along `move` and gives it its speed, as far
+		// from a doorway's edge as the frame outside holds it. There is no frame in the
+		// throat, and one that walked onto the edge would stay there: the way
+		// forward meets the surface head on.
+		//
+		// @param seconds How long it is about to walk for.
+		void SteerCharacter(
+			const Pair &pair,
+			MouthSide entry,
+			const Vector3 &move,
+			float walkSpeed,
+			double seconds,
+			const wormhole::RiderAxes &axes,
+			wormhole::WormholeRider &rider
+		) {
+			rider.Speed = 0.0;
+			const double input = move.Magnitude();
+			const double step = input * walkSpeed * seconds;
+			if (!(step > 0.0)) return;
+			Double4 wanted = wormhole::AlongAxes(axes, VectorToChart(pair, entry, move));
+			const double length = wanted.Length();
+			if (!(length > 0.0)) return;
+			double share = 1.0;
+			if (wormhole::IsThinShape(pair.Shape)) {
+				const double x = rider.State.Position.X;
+				const double y = rider.State.Position.Y;
+				const auto distance = [&](double atX, double atY) {
+					return wormhole::OpeningDistance(pair.Shape, atX, atY);
+				};
+				const double half = -distance(0.0, 0.0);
+				const double room = std::min(double(scene::R6_CAPSULE_RADIUS), 0.75 * half);
+				const double probe = 1e-4 * half;
+				const Double3 slope{
+					distance(x + probe, y) - distance(x - probe, y),
+					distance(x, y + probe) - distance(x, y - probe),
+					0.0,
+				};
+				if (slope.Length() > 0.0) {
+					const Double3 out = slope.Unit();
+					// What is left before it touches, or how far it is past that.
+					const double gap = -distance(x, y) - room;
+					const double outward = wanted.X * out.X + wanted.Y * out.Y;
+					const double most = length * std::clamp(gap / step, -1.0, 1.0);
+					if (outward > most) {
+						wanted.X += out.X * (most - outward);
+						wanted.Y += out.Y * (most - outward);
+						share = std::min(wanted.Length() / length, 1.0);
+					}
+				}
+			}
+			if (wormhole::SteerRider(pair.Shape, rider, wanted)) rider.Speed = share * input * walkSpeed;
+		}
+
 		// Whether a side's mouth is a stand-in for another world's mouth.
 		bool Remote(const Pair &pair, MouthSide side) {
 			return pair.State.RemoteSide == IndexOf(side);
 		}
 
+		// Whether nothing may leave through a side: its mouth is a stand-in, or
+		// the cells around it are not loaded yet (`scene::IsRegionLoaded`). For the
+		// player whose body it is, or null.
+		bool Shut(const ecs::Store &store, const Pair &pair, MouthSide side, ecs::Entity player) {
+			return Remote(pair, side) || !scene::IsRegionLoaded(
+											 store,
+											 FrameOf(pair, side).Position,
+											 pair.State.LensRadius + scene::PORTAL_ARRIVAL_MARGIN,
+											 player
+										 );
+		}
+
+		// The player a rider's body is the character of, or null.
+		ecs::Entity PlayerOfRider(const ecs::Store &store, ecs::Entity body) {
+			const ecs::Entity model = store.ParentOf(body);
+			return store.Has<scene::Character>(model) ? scene::PlayerOf(store, model) : ecs::NULL_ENTITY;
+		}
+
+		// The player a client predicts, or null.
+		ecs::Entity PredictedPlayer(const ecs::Store &store) {
+			const auto *local = store.Resource<scene::LocalPlayer>();
+			return local == nullptr ? ecs::NULL_ENTITY : local->Instance;
+		}
+
 		// Advances a rider by `seconds`. A rider that would leave through a
-		// stand-in is the far world's to finish, so it stops inside the throat
-		// instead: at the longest halving of `seconds` that keeps it in, which
-		// takes it at least half way to the far edge each tick and so across
-		// w = 0 however short the throat and however long the tick. It then
-		// waits there for its handoff to seal. The returned step never leaves
-		// through a stand-in.
+		// stand-in is the far world's to finish, and one that would leave into
+		// cells that are not here would fall out of the world, so either stops
+		// inside the throat: at the longest halving of `seconds` that keeps it
+		// in, which takes it at least half way to the far edge each tick and so
+		// across w = 0 however short the throat and however long the tick. It
+		// then waits there for its handoff to seal, or for the cells. The
+		// returned step never leaves through a side that is shut.
 		wormhole::RiderStep AdvanceHeld(
-			const Pair &pair, wormhole::WormholeRider &rider, wormhole::RiderAxes &axes, double seconds
+			const ecs::Store &store,
+			const Pair &pair,
+			wormhole::WormholeRider &rider,
+			wormhole::RiderAxes &axes,
+			double seconds,
+			ecs::Entity player
 		) {
 			const wormhole::WormholeRider before = rider;
 			const wormhole::RiderAxes axesBefore = axes;
 			const wormhole::MarchSettings settings = wormhole::RiderSettings(pair.Shape);
 			const wormhole::RiderStep step =
 				wormhole::AdvanceOrientedRider(pair.Shape, rider, axes, seconds, settings);
-			if (!step.Left || !Remote(pair, step.LeftSide)) return step;
+			if (!step.Left || !Shut(store, pair, step.LeftSide, player)) return step;
 			rider = before;
 			axes = axesBefore;
 			double part = seconds;
@@ -398,14 +486,23 @@ namespace engine::physics {
 		}
 
 		// The earliest capture over every mouth this world owns. A stand-in's
-		// surroundings are another world's, so nothing here enters through it.
+		// surroundings are another world's, so nothing here enters through it:
+		// only an eye already away beyond `awayBeyond` does, and through no other.
 		// The segment's start is taken against the mouth where it was at the
 		// tick's start, so a moving mouth sweeps up what it passes over.
-		Capture FirstCaptureOf(const std::vector<Pair> &pairs, const Vector3 &from, const Vector3 &to) {
+		Capture FirstCaptureOf(
+			const std::vector<Pair> &pairs,
+			const Vector3 &from,
+			const Vector3 &to,
+			ecs::Entity awayBeyond = ecs::NULL_ENTITY
+		) {
 			Capture best;
 			for (const Pair &pair : pairs) {
 				for (const MouthSide side : {MouthSide::A, MouthSide::B}) {
-					if (Remote(pair, side)) continue;
+					const ecs::Entity mouth = side == MouthSide::A ? pair.A : pair.B;
+					const bool open =
+						awayBeyond == ecs::NULL_ENTITY ? !Remote(pair, side) : mouth == awayBeyond;
+					if (!open) continue;
 					const CFrame &previous = pair.Motion[IndexOf(side)].Previous;
 					const Double3 start =
 						Scaled(ToDouble(previous.PointToObjectSpace(from)), ChartSign(pair, side));
@@ -423,13 +520,58 @@ namespace engine::physics {
 			return best;
 		}
 
+		// Where a simulated body's path over the tick enters a mouth first. One
+		// that bounced inside a step flew from turn to turn, so it can have gone
+		// in and come back out between two end points that both lie outside.
+		struct PathEntry {
+			Capture At;
+			// Its velocity there, and where that leg of the path led.
+			Vector3 Linear;
+			Vector3 Toward;
+		};
+
+		PathEntry FirstEntryOf(
+			const std::vector<Pair> &pairs,
+			std::span<const PathTurn> turns,
+			ecs::Entity entity,
+			const Vector3 &from,
+			const Vector3 &to,
+			const Vector3 &linear,
+			double seconds
+		) {
+			Vector3 start = from;
+			double spent = 0.0;
+			auto turn =
+				std::lower_bound(turns.begin(), turns.end(), entity, [](const PathTurn &a, ecs::Entity b) {
+					return a.Owner.Id < b.Id;
+				});
+			const auto leg = [&](const Vector3 &end, double until, const Vector3 &speed) {
+				PathEntry entry{FirstCaptureOf(pairs, start, end), speed, end};
+				entry.At.Fraction = spent + (until - spent) * entry.At.Fraction;
+				start = end;
+				spent = until;
+				return entry;
+			};
+			for (; turn != turns.end() && turn->Owner == entity; ++turn) {
+				const double until = seconds > 0.0 ? std::clamp(turn->Seconds / seconds, spent, 1.0) : spent;
+				const PathEntry entry = leg(turn->At, until, turn->Linear);
+				if (entry.At.Into != nullptr) return entry;
+			}
+			return leg(to, 1.0, linear);
+		}
+
 		// The mouth an owner-moved thing (a part a script moves, a camera)
 		// enters on its step. A step that starts already inside a capture region
 		// is no entry: a rider started there is lost on its first step and put
 		// back where it started, so a camera spawned at a mouth's centre (a
 		// replica's starts at the origin) would stay there for every later write.
-		Capture OwnerEntryOf(const std::vector<Pair> &pairs, const Vector3 &from, const Vector3 &to) {
-			const Capture capture = FirstCaptureOf(pairs, from, to);
+		Capture OwnerEntryOf(
+			const std::vector<Pair> &pairs,
+			const Vector3 &from,
+			const Vector3 &to,
+			ecs::Entity awayBeyond = ecs::NULL_ENTITY
+		) {
+			const Capture capture = FirstCaptureOf(pairs, from, to, awayBeyond);
 			return capture.Fraction > 0.0 ? capture : Capture{};
 		}
 
@@ -621,6 +763,31 @@ namespace engine::physics {
 			return std::memcmp(&left, &right, sizeof(CFrame)) == 0;
 		}
 
+		// Records that the active camera's eye left through `side` of `pair`:
+		// away in the far world when that is a stand-in, else here.
+		void PlaceEye(ecs::Store &store, const Pair &pair, MouthSide side) {
+			if (Remote(pair, side))
+				store.SetResource(
+					scene::EyeWorld{side == MouthSide::A ? pair.A : pair.B, pair.State.RemoteWorld}
+				);
+			else
+				store.RemoveResource<scene::EyeWorld>();
+		}
+
+		// The stand-in the active camera's eye is away beyond, or null. An eye
+		// whose stand-in no longer opens anything is back here.
+		ecs::Entity EyeAwayBeyond(ecs::Store &store, const std::vector<Pair> &pairs) {
+			const auto *away = store.Resource<scene::EyeWorld>();
+			if (away == nullptr) return ecs::NULL_ENTITY;
+			for (const Pair &pair : pairs)
+				for (const MouthSide side : {MouthSide::A, MouthSide::B})
+					if (Remote(pair, side) && (side == MouthSide::A ? pair.A : pair.B) == away->StandIn &&
+						pair.State.RemoteWorld == away->World)
+						return away->StandIn;
+			store.RemoveResource<scene::EyeWorld>();
+			return ecs::NULL_ENTITY;
+		}
+
 		// Moves an owner-moved thing (a part or a free camera) by its owner's
 		// latest write, through any mouth it enters, and writes its Transform.
 		// The first call only records where it is.
@@ -636,8 +803,11 @@ namespace engine::physics {
 			const scene::Transform *placed = store.Get<scene::Transform>(entity);
 			if (placed == nullptr) return false;
 			const CFrame intended = placed->Frame;
+			const bool eye = kind == scene::WormholeRiderKind::Camera;
+			const ecs::Entity awayBeyond = eye ? EyeAwayBeyond(store, pairs) : ecs::NULL_ENTITY;
 			const auto *known = store.Get<scene::WormholeTraveller>(entity);
-			if (known == nullptr) {
+			if (known == nullptr || known->Following) {
+				if (eye) store.RemoveResource<scene::EyeWorld>();
 				store.Set(entity, scene::WormholeTraveller{intended, intended, CFrame{}, absolute});
 				return false;
 			}
@@ -646,6 +816,7 @@ namespace engine::physics {
 			if (SameFrame(intended, traveller.Written)) return store.Has<scene::WormholeRider>(entity);
 			const OwnerStep step = StepOf(traveller, intended);
 			if (step.Cut) {
+				if (eye) store.RemoveResource<scene::EyeWorld>();
 				if (const auto *stored = store.Get<scene::WormholeRider>(entity))
 					Eject(store, entity, *stored);
 				store.Set(entity, scene::WormholeTraveller{intended, intended, CFrame{}, absolute});
@@ -675,7 +846,7 @@ namespace engine::physics {
 				}
 			} else if (distance > 0.0) {
 				const Vector3 to = position + step.Move;
-				const Capture capture = OwnerEntryOf(pairs, position, to);
+				const Capture capture = OwnerEntryOf(pairs, position, to, awayBeyond);
 				const Vector3 at = capture.Into == nullptr ? to : Along(position, to, capture.Fraction);
 				if (capture.Into != nullptr) {
 					if (auto started = StartRider(capture, at, step.Move, 1.0)) {
@@ -727,6 +898,7 @@ namespace engine::physics {
 						CFrame(Vector3::Zero, glm::normalize(turn * traveller.Chart.Rotation()));
 					store.Remove<scene::WormholeRider>(entity);
 					if (stored->HadCollider) store.Set(entity, stored->Parked);
+					if (eye) PlaceEye(store, *pair, advanced.LeftSide);
 				} else {
 					store.Set(entity, *stored);
 					position = Projection(*pair, rider);
@@ -935,19 +1107,15 @@ namespace engine::physics {
 				if (const scene::Humanoid *humanoid = HumanoidOf(store, entity, &row)) {
 					core::Vector3 move = humanoid->MoveDirection;
 					if (!store.AdoptOnly()) {
-						move = scene::CommandOf(store, row).Move;
+						move = humanoid->PlatformStand ? core::Vector3{} : scene::CommandOf(store, row).Move;
 						store.GetMutable<scene::Humanoid>(row)->MoveDirection = move;
 						humanoid = store.Get<scene::Humanoid>(row);
 					}
-					const Double4 wanted = wormhole::AlongAxes(axes, VectorToChart(*pair, entry, move));
-					const double input = move.Magnitude();
-					if (input > 0.0 && wormhole::SteerRider(pair->Shape, rider, wanted))
-						rider.Speed = input * humanoid->WalkSpeed;
-					else
-						rider.Speed = 0.0;
+					SteerCharacter(*pair, entry, move, humanoid->WalkSpeed, seconds, axes, rider);
 				}
 			}
-			const wormhole::RiderStep step = AdvanceHeld(*pair, rider, axes, seconds);
+			const wormhole::RiderStep step =
+				AdvanceHeld(store, *pair, rider, axes, seconds, PlayerOfRider(store, entity));
 			StoreRider(stored, rider, axes);
 			UpdateAuthority(store, entity, stored, *pair);
 			if (step.Lost) {
@@ -1014,6 +1182,10 @@ namespace engine::physics {
 				moved.push_back({entity, before.Frame, now.Frame});
 			}
 		);
+		const PhysicsWorld *physics =
+			HasPhysicsWorld(store) ? PhysicsWorldOfRoot(store, ecs::NULL_ENTITY) : nullptr;
+		const std::span<const PathTurn> turns =
+			physics != nullptr ? physics->PathTurns(store.Time().Tick) : std::span<const PathTurn>();
 		size_t captured = 0;
 		for (const Candidate &candidate : moved) {
 			const ecs::Entity entity = candidate.Entity;
@@ -1021,17 +1193,24 @@ namespace engine::physics {
 				store.Has<scene::Wormhole>(entity) || store.Has<scene::WormholeFramePiece>(entity) ||
 				store.Has<scene::Camera>(entity) || store.Has<scene::CharacterLimb>(entity))
 				continue;
-			const Capture capture = FirstCaptureOf(pairs, candidate.From.Position, candidate.To.Position);
+			// A seat or a ragdoll takes its character through with it.
+			if (const auto *hold = store.Get<scene::CharacterHold>(entity);
+				hold != nullptr && hold->Kind != scene::HoldKind::Platform)
+				continue;
+			const scene::Motion *motion = store.Get<scene::Motion>(entity);
+			if (motion == nullptr || !store.Has<scene::Simulated>(entity)) continue;
+			const PathEntry path = FirstEntryOf(
+				pairs, turns, entity, candidate.From.Position, candidate.To.Position, motion->Linear, seconds
+			);
+			const Capture &capture = path.At;
 			if (capture.Into == nullptr) continue;
-			if (!store.Has<scene::Simulated>(entity) || !store.Has<scene::Motion>(entity)) continue;
-			const scene::Motion &motion = *store.Get<scene::Motion>(entity);
 			// Relative to the entry mouth, which may itself be moving.
 			const MouthMotion &entry = capture.Into->Motion[IndexOf(capture.Side)];
 			const Vector3 entryPoint = capture.At;
 			const Vector3 relative =
-				motion.Linear - CarriedVelocity(entry, FrameOf(*capture.Into, capture.Side), entryPoint);
+				path.Linear - CarriedVelocity(entry, FrameOf(*capture.Into, capture.Side), entryPoint);
 			const double speed = relative.Magnitude();
-			const Vector3 heading = speed > 0.0 ? relative : candidate.To.Position - candidate.From.Position;
+			const Vector3 heading = speed > 0.0 ? relative : path.Toward - candidate.From.Position;
 			auto started = StartRider(capture, entryPoint, heading, speed);
 			if (!started) continue;
 			scene::WormholeRider stored;
@@ -1049,8 +1228,14 @@ namespace engine::physics {
 			stored.Angular = stored.Angular - entry.Angular;
 			wormhole::WormholeRider rider = started->first;
 			wormhole::RiderAxes axes = started->second;
-			const wormhole::RiderStep step =
-				AdvanceHeld(*capture.Into, rider, axes, seconds * (1.0 - capture.Fraction));
+			const wormhole::RiderStep step = AdvanceHeld(
+				store,
+				*capture.Into,
+				rider,
+				axes,
+				seconds * (1.0 - capture.Fraction),
+				PlayerOfRider(store, entity)
+			);
 			StoreRider(stored, rider, axes);
 			UpdateAuthority(store, entity, stored, *capture.Into);
 			++captured;
@@ -1080,13 +1265,16 @@ namespace engine::physics {
 
 	bool TraverseWormholeCameras(ecs::Store &store) {
 		const auto *active = store.Resource<scene::ActiveCamera>();
-		if (active == nullptr || !store.Alive(active->Entity)) return false;
-		const ecs::Entity camera = active->Entity;
-		const scene::Transform *placed = store.Get<scene::Transform>(camera);
-		if (placed == nullptr) return false;
+		const ecs::Entity camera = active == nullptr ? ecs::NULL_ENTITY : active->Entity;
+		const scene::Transform *placed = store.Alive(camera) ? store.Get<scene::Transform>(camera) : nullptr;
+		if (placed == nullptr) {
+			store.RemoveResource<scene::EyeWorld>();
+			return false;
+		}
 		const std::vector<Pair> pairs = ResolvePairs(store);
 		if (pairs.empty() && !store.Has<scene::WormholeRider>(camera)) {
 			store.Remove<scene::WormholeTraveller>(camera);
+			store.RemoveResource<scene::EyeWorld>();
 			return false;
 		}
 
@@ -1104,9 +1292,23 @@ namespace engine::physics {
 		// the body.
 		// A subject drawn away from its row (a predicting client's own
 		// character) is followed where it is drawn.
-		store.Remove<scene::WormholeTraveller>(camera);
-		const CFrame intended = placed->Frame;
+		// A pose this call wrote is not one to carry through again.
+		const CFrame intended = scene::OwnerPoseOf(store, camera);
 		CFrame followed = subjectPlaced->Frame;
+		// A pose nobody placed anew is still the one placed for the body as it
+		// stood then, however far the body has moved since.
+		std::optional<CFrame> placedFor;
+		if (const auto *last = store.Get<scene::WormholeTraveller>(camera);
+			last != nullptr && last->Following && SameFrame(last->Intended, intended))
+			placedFor = last->Chart;
+		const auto carry = [&](const CFrame &written) {
+			store.Set(camera, scene::Transform{written});
+			store.Set(
+				camera, scene::WormholeTraveller{written, intended, placedFor.value_or(followed), false, true}
+			);
+		};
+		// Said again below when this frame's arm leaves through a stand-in.
+		store.RemoveResource<scene::EyeWorld>();
 		if (const auto *drawn = store.Resource<scene::RenderPose>();
 			drawn != nullptr && drawn->Root == subject)
 			followed = drawn->Frame;
@@ -1154,6 +1356,8 @@ namespace engine::physics {
 		}
 		if (!rider || pair == nullptr) {
 			store.Remove<scene::WormholeRider>(camera);
+			store.Remove<scene::WormholeTraveller>(camera);
+			store.Set(camera, scene::Transform{intended});
 			return false;
 		}
 		if (store.Has<scene::WormholeRider>(subject)) rider->Speed = length;
@@ -1168,7 +1372,8 @@ namespace engine::physics {
 									 VectorFromChart(*pair, step.LeftSide, step.Velocity).Unit() *
 										 float(step.RemainingSeconds * rider->Speed);
 			store.Remove<scene::WormholeRider>(camera);
-			store.Set(camera, scene::Transform{CFrame(position, glm::normalize(turn * intended.Rotation()))});
+			PlaceEye(store, *pair, step.LeftSide);
+			carry(CFrame(position, glm::normalize(turn * intended.Rotation())));
 			return false;
 		}
 		scene::WormholeRider eye;
@@ -1179,7 +1384,7 @@ namespace engine::physics {
 		StoreShape(eye, *pair);
 		StoreRider(eye, *rider, axes);
 		store.Set(camera, eye);
-		store.Set(camera, scene::Transform{CFrame(Projection(*pair, *rider), intended.Rotation())});
+		carry(CFrame(Projection(*pair, *rider), intended.Rotation()));
 		return true;
 	}
 
@@ -1293,8 +1498,8 @@ namespace engine::physics {
 	void RaycastWormholeFarCast(const ecs::Store &far, scene::WormholeFarCast &cast) {
 		cast.Hit = false;
 		if (!(cast.Length > 0.0f) || !(cast.Direction.Magnitude() > 0.0f)) return;
-		RaycastFilter filter;
-		filter.IncludeTriggers = false;
+		PhysicsQueryParams filter;
+		filter.Triggers = QueryTriggers::Exclude;
 		filter.Accept = FarCastAccepts;
 		const auto hit = Raycast(far, core::Ray{cast.Origin, cast.Direction.Unit()}, cast.Length, filter);
 		if (!hit) return;
@@ -1464,14 +1669,9 @@ namespace engine::physics {
 		wormhole::WormholeRider rider = LoadRider(stored);
 		wormhole::RiderAxes axes = LoadAxes(stored);
 		// Steered as `StepWormholeRiders` steers a character rider.
-		const MouthSide entry = SideFromIndex(stored.EntrySide);
-		const Double4 wanted = wormhole::AlongAxes(axes, VectorToChart(*pair, entry, move));
-		const double input = move.Magnitude();
-		if (input > 0.0 && wormhole::SteerRider(pair->Shape, rider, wanted))
-			rider.Speed = input * walkSpeed;
-		else
-			rider.Speed = 0.0;
-		const wormhole::RiderStep step = AdvanceHeld(*pair, rider, axes, seconds);
+		SteerCharacter(*pair, SideFromIndex(stored.EntrySide), move, walkSpeed, seconds, axes, rider);
+		const wormhole::RiderStep step =
+			AdvanceHeld(store, *pair, rider, axes, seconds, PredictedPlayer(store));
 		return SettlePredicted(throat, stored, *pair, rider, axes, step, frame, linear);
 	}
 
@@ -1504,8 +1704,9 @@ namespace engine::physics {
 		StoreShape(stored, *capture.Into);
 		wormhole::WormholeRider rider = started->first;
 		wormhole::RiderAxes axes = started->second;
-		const wormhole::RiderStep step =
-			AdvanceHeld(*capture.Into, rider, axes, seconds * (1.0 - capture.Fraction));
+		const wormhole::RiderStep step = AdvanceHeld(
+			store, *capture.Into, rider, axes, seconds * (1.0 - capture.Fraction), PredictedPlayer(store)
+		);
 		// A capture whose first step is lost stays a rider, as on the authority,
 		// and the next step decides.
 		wormhole::RiderStep settled = step;
@@ -1556,6 +1757,7 @@ namespace engine::physics {
 		scheduler.Add("wormhole.frames", ecs::Phase::PreSimulation, [](ecs::Store &store) {
 			(void)PlaceWormholeFrames(store);
 		});
+		scheduler.SetCategory("wormhole.frames", core::ProfileCategory::Portals);
 		// After the solver, so the tick segment is final.
 		scheduler.Add(
 			"wormhole.ride",
@@ -1566,11 +1768,30 @@ namespace engine::physics {
 			},
 			ecs::SystemOrder{}
 		);
+		scheduler.SetCategory("wormhole.ride", core::ProfileCategory::Portals);
 		RegisterWormholeCameraSystem(scheduler);
 	}
 
 	void RegisterWormholeCameraSystem(ecs::Scheduler &scheduler) {
 		if (scheduler.HasSystem("wormhole.camera", ecs::Phase::PreRender)) return;
+		// A following camera's script reads the pose it wrote, not where the last
+		// frame folded it to, before it writes the next. On a client the drawn body
+		// is known first (`replica-camera`), since a carried camera hangs from it.
+		scheduler.Add(
+			"wormhole.camera.owner",
+			ecs::Phase::PreRender,
+			[](ecs::Store &store) {
+				const auto *active = store.Resource<scene::ActiveCamera>();
+				if (active == nullptr) return;
+				const ecs::Entity camera = active->Entity;
+				const auto *arm = store.Get<scene::WormholeTraveller>(camera);
+				if (arm != nullptr && arm->Following)
+					store.Set(camera, scene::Transform{scene::OwnerPoseOf(store, camera)});
+				scene::FollowCarriedCamera(store);
+			},
+			ecs::SystemOrder{{}, {}, {"script-render-stepped", "wormhole.camera"}, {"replica-camera"}}
+		);
+		scheduler.SetCategory("wormhole.camera.owner", core::ProfileCategory::Portals);
 		// After the camera scripts and the character pose (a replica's is
 		// `pose-characters`), before the frame's draw rows are collected.
 		scheduler.Add(
@@ -1584,5 +1805,6 @@ namespace engine::physics {
 				{"script-render-stepped", "character.pose", "pose-characters"}
 			}
 		);
+		scheduler.SetCategory("wormhole.camera", core::ProfileCategory::Portals);
 	}
 }

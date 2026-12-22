@@ -11,7 +11,6 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
-#include <atomic>
 #include <string_view>
 #include <thread>
 #include <variant>
@@ -38,28 +37,26 @@ TEST_CASE("replication observation names and records are stable and bounded", "[
 		"replication.replica.rejected"
 	);
 
+	// A full ring keeps the newest exchanges and counts what it replaced.
 	ReplicationObservations observations;
-	for (size_t index = 0; index < ReplicationObservations::MAXIMUM_RECORDS; index++) {
-		CHECK(observations.Record({ReplicationHook::AuthorityPublished, AuthorityPublishedObservation{}}));
-	}
-	CHECK_FALSE(observations.Record({ReplicationHook::AuthorityPublished, AuthorityPublishedObservation{}}));
-	CHECK(observations.Dropped() == 1);
-	CHECK(std::holds_alternative<AuthorityPublishedObservation>(observations.Poll()->Context));
+	for (uint32_t index = 0; index <= ReplicationObservations::MAXIMUM_RECORDS; index++)
+		observations.Record(
+			{ReplicationHook::AuthorityPublished, AuthorityPublishedObservation{.MessageCount = index}}
+		);
+	CHECK(observations.Overwritten() == 1);
+	CHECK(std::get<AuthorityPublishedObservation>(observations.Poll()->Context).MessageCount == 1);
 	observations.Clear();
 	CHECK_FALSE(observations.Poll().has_value());
-	CHECK(observations.Dropped() == 0);
+	CHECK(observations.Overwritten() == 0);
 }
 
 TEST_CASE(
 	"replication observation queue accepts concurrent exchange producers", "[replication][observation]"
 ) {
 	ReplicationObservations observations;
-	std::atomic<size_t> refused = 0;
-	const auto produce = [&observations, &refused] {
-		for (size_t index = 0; index < 64; index++) {
-			if (!observations.Record({ReplicationHook::AuthorityPublished, AuthorityPublishedObservation{}}))
-				refused.fetch_add(1, std::memory_order_relaxed);
-		}
+	const auto produce = [&observations] {
+		for (size_t index = 0; index < 64; index++)
+			observations.Record({ReplicationHook::AuthorityPublished, AuthorityPublishedObservation{}});
 	};
 
 	std::thread first(produce);
@@ -71,8 +68,7 @@ TEST_CASE(
 	while (observations.Poll().has_value())
 		records++;
 	CHECK(records == 128);
-	CHECK(refused.load(std::memory_order_relaxed) == 0);
-	CHECK(observations.Dropped() == 0);
+	CHECK(observations.Overwritten() == 0);
 }
 
 TEST_CASE(

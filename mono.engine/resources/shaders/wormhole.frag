@@ -27,6 +27,9 @@
 // Mode 3 is the eye in a throat: one full-screen draw marching every pixel
 // from the eye's own surface point, so walking through has no switch to pop.
 //
+// A doorway too flat to bend a ray (`IsFlatDoorway` in WormholeLens.hpp) is not
+// drawn here but by wormhole-doorway.frag.
+//
 // Marched draws (modes 2 and 3) run twice. The exit pass (Mode.w 3) marches
 // every ray that meets the lens at half resolution and writes its encoded
 // exit. The full-resolution draw then blends the four exits around each pixel
@@ -300,6 +303,12 @@ bool DecodeTexel(vec4 encoded, out float side, out vec3 direction, out bool scat
 	return true;
 }
 
+// The half-resolution exit grid over the whole image. The exit texture holds
+// only the part of it a mouth's lens covers, starting at texel Table.xy.
+vec2 ExitGridSize() {
+	return floor((round(1.0 / pass.Texel.xy) + 1.0) * 0.5);
+}
+
 // How the full-resolution draw takes a pixel from the four half-resolution
 // exits around it.
 const int EXITS_MARCH = 0;
@@ -317,14 +326,15 @@ float exitWeights[4];
 int ReadExits(out MarchResult result, out bool diverged) {
 	diverged = false;
 	bool split = false;
-	vec2 size = vec2(textureSize(lensTable, 0));
+	vec2 size = ExitGridSize();
+	ivec2 origin = ivec2(pass.Table.xy);
 	vec2 at = inUv * size - 0.5;
 	ivec2 base = ivec2(floor(at));
 	vec2 f = at - vec2(base);
 	ivec2 last = ivec2(size) - 1;
 	bool scattered = false;
 	for (int corner = 0; corner < 4; ++corner) {
-		ivec2 texel = clamp(base + ivec2(corner & 1, corner >> 1), ivec2(0), last);
+		ivec2 texel = clamp(base + ivec2(corner & 1, corner >> 1), ivec2(0), last) - origin;
 		bool cornerScattered;
 		MarchResult exit;
 		if (!DecodeTexel(texelFetch(lensTable, texel, 0), exit.Side, exit.Direction, cornerScattered)) {
@@ -507,8 +517,7 @@ vec3 ExitColour(MarchResult result, vec3 momentum, out vec3 hit, out float found
 	}
 	// Partly covered texels blend toward the sky with their coverage.
 	vec3 world = normalize(mat3(own ? pass.OwnToWorld : pass.OtherToWorld) * local);
-	vec2 uv = vec2(atan(world.x, world.z) / (2.0 * PI) + 0.5, asin(clamp(world.y, -1.0, 1.0)) / -PI + 0.5);
-	vec3 sky = texture(environmentImage, uv).rgb;
+	vec3 sky = texture(environmentImage, EnvironmentUv(world)).rgb;
 	return mix(sky, texel.rgb, clamp(texel.a * 2.0, 0.0, 1.0));
 }
 
@@ -563,12 +572,13 @@ vec3 ShadeExit(MarchResult result, vec3 momentum, float sceneWeight) {
 
 // How far along a mouth-local ray, starting at `from` (its lens sphere
 // entry), it first comes within reach of the shape: the throat bends a ray
-// only within `Softness` of the shape, and the throat's depth is added as a
-// margin. Sphere-traced on the shape's distance field; a ray that never comes
+// only within `Softness` of the shape, and the throat's depth, up to a quarter
+// of the bounding radius, is added as a margin (a long throat bends a ray no
+// farther out, and must not paint over what stands in front of the mouth). Sphere-traced on the shape's distance field; a ray that never comes
 // that near inside the lens sphere returns its exit, where it is unbent.
 float BendEnter(vec3 origin, vec3 direction, float from) {
 	WormholeSurface surface = SurfaceOf();
-	float reach = surface.Softness + surface.Depth;
+	float reach = surface.Softness + min(surface.Depth, 0.25 * surface.Bound);
 	float tolerance = 1e-4 * max(surface.Feature, 1.0);
 	float along = dot(origin, direction);
 	float exit = -along + sqrt(max(along * along - dot(origin, origin) + pass.Throat.z * pass.Throat.z, 0.0));
@@ -581,29 +591,6 @@ float BendEnter(vec3 origin, vec3 direction, float from) {
 		t += gap;
 	}
 	return exit;
-}
-
-// Whether the scene point this pixel shows is a throat rider, which the main
-// pass drew at its apparent place: it stays in front of the lens image.
-bool ShowsRider(vec3 eye, vec3 ray) {
-	int count = int(pass.RiderCount.x + 0.5);
-	if (count == 0) {
-		return false;
-	}
-	float rayForward = dot(pass.CameraDepth.xyz, ray);
-	if (!(rayForward > 1e-6)) {
-		return false;
-	}
-	float sceneDistance = texture(linearDepth, inUv).r;
-	float eyeDepth = dot(pass.CameraDepth, vec4(eye, 1.0));
-	vec3 point = eye + ray * ((sceneDistance - eyeDepth) / rayForward);
-	for (int index = 0; index < count; ++index) {
-		vec4 sphere = pass.Riders[index];
-		if (distance(point, sphere.xyz) <= sphere.w) {
-			return true;
-		}
-	}
-	return false;
 }
 
 void main() {
@@ -661,7 +648,7 @@ void main() {
 		}
 	}
 
-	if (ShowsRider(eye, ray)) {
+	if (ShowsRider(eye, ray, texture(linearDepth, inUv).r)) {
 		discard;
 	}
 	MarchResult result;
@@ -679,7 +666,7 @@ void main() {
 		// counted once per 2x2 block.
 		float steps = float(result.Steps);
 		if (pass.Table.z > 0.5 && ((int(gl_FragCoord.x) | int(gl_FragCoord.y)) & 1) == 0) {
-			vec2 centre = (floor(gl_FragCoord.xy * 0.5) + 0.5) / vec2(textureSize(lensTable, 0));
+			vec2 centre = (floor(gl_FragCoord.xy * 0.5) + 0.5) / ExitGridSize();
 			vec3 texelEye;
 			vec3 texelRay;
 			if (RayAt(centre, texelEye, texelRay)) {

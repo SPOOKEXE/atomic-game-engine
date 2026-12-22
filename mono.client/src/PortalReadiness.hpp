@@ -8,6 +8,7 @@
 #include <engine/assets/ContentHash.hpp>
 #include <engine/imagegraph/Reference.hpp>
 #include <engine/render/Renderer.hpp>
+#include <engine/scene/cameras/RenderCameras.hpp>
 #include <engine/world/World.hpp>
 
 #include <cstddef>
@@ -25,7 +26,7 @@ namespace client {
 		return approach.Kind == engine::game::PortalSessionKind::Approach &&
 			   transfer.Kind == engine::game::PortalSessionKind::Transfer &&
 			   approach.Destination == transfer.Claim.Destination && approach.Identity == transfer.Identity &&
-			   approach.Port == transfer.Port;
+			   approach.Port == transfer.Port && approach.Address == transfer.Address;
 	}
 	// Only a live authenticated replica may keep producing an aperture image.
 	// The successor takes precedence once an advisory approach becomes a transfer.
@@ -102,6 +103,7 @@ namespace client {
 		engine::assets::BuiltinTexture texture;
 		if (engine::assets::BuiltinFromName(name, texture)) return PortalOriginFreeContent::Texture;
 		if (engine::imagegraph::IsEditableImageReference(name)) return PortalOriginFreeContent::Texture;
+		if (engine::scene::IsRenderCameraContent(name)) return PortalOriginFreeContent::Texture;
 		engine::imagegraph::Reference reference;
 		if (engine::imagegraph::ParseReference(name, reference)) return PortalOriginFreeContent::Texture;
 		return PortalOriginFreeContent::External;

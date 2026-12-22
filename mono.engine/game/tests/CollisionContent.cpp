@@ -23,6 +23,7 @@
 #include <engine/assets/Manifest.hpp>
 #include <engine/assets/Mesh.hpp>
 #include <engine/assets/Signature.hpp>
+#include <engine/collision/CompoundHull.hpp>
 #include <engine/collision/ConvexHull.hpp>
 #include <engine/core/Bytes.hpp>
 #include <engine/ecs/Store.hpp>
@@ -420,6 +421,20 @@ TEST_CASE("merging keeps what a world or table already had, and the newer name w
 		const auto *hull = session.FindHull(Name("props/crate.amesh"));
 		REQUIRE(hull != nullptr);
 		CHECK(hull->Bounds.Maximum.X > 3.0f);
+
+		// The compound split of a mesh goes along with the mesh, and a mesh
+		// that arrives without one drops what its name had.
+		const Name crate("props/crate.amesh");
+		const auto *mesh = republished.FindMesh(crate);
+		REQUIRE(mesh != nullptr);
+		republished.SetCompound(crate, engine::collision::BuildCompoundHull(mesh->Vertices, mesh->Indices));
+		MergeCollisionShapes(session, republished);
+		REQUIRE(session.FindCompound(crate) != nullptr);
+		CHECK(session.FindCompound(crate)->Hulls.size() == 1);
+		CollisionShapes plain;
+		AddCollisionShapes(plain, crate, Box());
+		MergeCollisionShapes(session, plain);
+		CHECK(session.FindCompound(crate) == nullptr);
 	}
 }
 

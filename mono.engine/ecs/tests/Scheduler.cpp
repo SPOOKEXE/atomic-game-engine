@@ -699,16 +699,19 @@ TEST_CASE("systems appear in the frame graph without their own instrumentation",
 	REQUIRE(spans[3].Category == engine::core::ProfileCategory::ECS);
 }
 
-TEST_CASE("every system's time is ECS time", "[scheduler]") {
+TEST_CASE("a system's time is ECS time unless it is filed under its own category", "[scheduler]") {
 	// Each engine and game system runs through the scheduler, so a slow system
-	// is ECS time and the category bar has to say so. Before this the same work
-	// was filed under `Simulation` alongside the driver's own machinery, and
-	// the two could not be told apart.
+	// is ECS time and the category bar has to say so, apart from the driver's
+	// own machinery and from the systems that name a category.
 	Store store("test");
 	Scheduler scheduler;
 	scheduler.Add("busy", Phase::Simulation, [](Store &) {
 		std::this_thread::sleep_for(std::chrono::milliseconds(2));
 	});
+	scheduler.Add("sheets", Phase::Simulation, [](Store &) {
+		std::this_thread::sleep_for(std::chrono::milliseconds(2));
+	});
+	scheduler.SetCategory("sheets", engine::core::ProfileCategory::Cloth);
 
 	struct Collecting {
 		Collecting() {
@@ -723,6 +726,13 @@ TEST_CASE("every system's time is ECS time", "[scheduler]") {
 	scheduler.Tick(store, 0.016f);
 	FrameGraph::EndFrame();
 
+	const auto &spans = FrameGraph::Spans();
+	const auto sheets = std::ranges::find(spans, "sheets", &engine::core::FrameSpan::Name);
+	REQUIRE(sheets != spans.end());
+	CHECK(sheets->Category == engine::core::ProfileCategory::Cloth);
+	const auto busy = std::ranges::find(spans, "busy", &engine::core::FrameSpan::Name);
+	REQUIRE(busy != spans.end());
+	CHECK(busy->Category == engine::core::ProfileCategory::ECS);
 	REQUIRE(FrameGraph::CategoryMilliseconds(engine::core::ProfileCategory::ECS) >= 1.0f);
 	REQUIRE(FrameGraph::CategoryMilliseconds(engine::core::ProfileCategory::Simulation) == 0.0f);
 }

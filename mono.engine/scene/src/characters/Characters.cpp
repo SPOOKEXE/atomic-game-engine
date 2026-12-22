@@ -1,6 +1,7 @@
 #include "CharacterDressing.hpp"
 #include "IntentLease.hpp"
 
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
@@ -17,8 +18,8 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Intent.hpp>
-#include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/characters/Tools.hpp>
+#include <engine/scene/meshes/Skinning.hpp>
 #include <engine/scene/portals/BodyIdentity.hpp>
 
 #include <algorithm>
@@ -27,6 +28,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -221,18 +223,11 @@ namespace engine::scene {
 		// path that adds, removes or possesses a character goes through them, so
 		// recording here is recording once.
 		//
-		// The most a world will hold before it starts dropping the oldest.
-		//
-		// **A bound, because nothing guarantees a drain.** A world with no
-		// script runtime - a client replica, a headless world a host never
-		// scripted - records here and never empties, which is an allocation that
-		// grows with the session and nothing to notice it. Dropping the *oldest*
-		// is the conservative direction for a signal nobody is listening to: the
-		// newest transition is the one a runtime attached later would care about.
-		//
-		// A hundred and twenty-eight is two respawns a second for a minute in a
-		// world nothing drains, which is far past any real barrier interval.
-		constexpr size_t MAXIMUM_PENDING_CHANGES = 128;
+		void AppendChange(CharacterChanges &changes, const CharacterChange &change) {
+			changes.Log.push_back(change);
+			changes.NextSequence++;
+			if (changes.Log.size() > CharacterChanges::MAXIMUM_LOG) changes.Log.erase(changes.Log.begin());
+		}
 
 		void RecordCharacterChange(
 			ecs::Store &store, ecs::Entity player, ecs::Entity model, CharacterChangeKind kind
@@ -241,12 +236,48 @@ namespace engine::scene {
 			if (const CharacterChanges *held = store.Resource<CharacterChanges>()) {
 				changes = *held;
 			}
-			changes.Pending.push_back(CharacterChange{player, model, kind, {}});
-
-			if (changes.Pending.size() > MAXIMUM_PENDING_CHANGES) {
-				changes.Pending.erase(changes.Pending.begin());
-			}
+			AppendChange(changes, {player, model, kind, {}});
 			store.SetResource(changes);
+		}
+
+		// Compares every player's adopted row with what the last read saw, logs
+		// the differences and returns whether `changes` moved.
+		//
+		// A character whose model has not arrived yet, or has gone, counts as
+		// none, so the arrival is reported on the tick a handler can read it.
+		bool NoteAdoptedCharacters(ecs::Store &store, CharacterChanges &changes) {
+			bool moved = std::erase_if(changes.Known, [&](const CharacterChanges::Seen &seen) {
+							 return !store.Alive(seen.Player);
+						 }) > 0;
+			store.Each<const PlayerCharacters>([&](ecs::Entity player, const PlayerCharacters &row) {
+				PlayerCharacters held = row;
+				if (held.Active != ecs::NULL_ENTITY && !store.Alive(held.Active))
+					held.Active = ecs::NULL_ENTITY;
+
+				const auto seen = std::ranges::find(changes.Known, player, &CharacterChanges::Seen::Player);
+				if (seen == changes.Known.end()) {
+					changes.Known.push_back({player, held});
+					moved = true;
+					return;
+				}
+				const PlayerCharacters before = seen->Held;
+				const bool roster =
+					before.Count != held.Count || !std::ranges::equal(before.Roster, held.Roster);
+				if (!roster && before.Active == held.Active) return;
+
+				seen->Held = held;
+				moved = true;
+				if (roster) AppendChange(changes, {player, held.Active, CharacterChangeKind::Roster, {}});
+				if (before.Active == held.Active) return;
+				// A destroyed body already fired from the store's removal hook.
+				if (before.Active != ecs::NULL_ENTITY && store.Alive(before.Active)) {
+					AppendChange(changes, {player, before.Active, CharacterChangeKind::Removing, {}});
+				}
+				if (held.Active != ecs::NULL_ENTITY) {
+					AppendChange(changes, {player, held.Active, CharacterChangeKind::Added, {}});
+				}
+			});
+			return moved;
 		}
 
 		// How many ticks a delay in seconds is.
@@ -766,19 +797,27 @@ namespace engine::scene {
 		return held == nullptr ? 0 : held->Revision;
 	}
 
-	void TakeCharacterChanges(ecs::Store &store, std::vector<CharacterChange> &out) {
+	uint64_t CharacterChangeCursor(const ecs::Store &store) {
+		const CharacterChanges *changes = store.Resource<CharacterChanges>();
+		return changes == nullptr ? 1 : changes->NextSequence;
+	}
+
+	void TakeCharacterChanges(ecs::Store &store, uint64_t &cursor, std::vector<CharacterChange> &out) {
 		out.clear();
 
-		auto *changes = store.ResourceMutable<CharacterChanges>();
-		if (changes == nullptr) {
-			return;
+		if (store.AdoptOnly()) {
+			CharacterChanges changes;
+			if (const CharacterChanges *held = store.Resource<CharacterChanges>()) changes = *held;
+			if (NoteAdoptedCharacters(store, changes)) store.SetResource(changes);
 		}
 
-		// **Swapped rather than copied**, which is what makes the list a handler
-		// causes belong to the next drain: a respawn inside a `CharacterAdded`
-		// handler records into an empty list rather than appending to the one
-		// being walked.
-		out.swap(changes->Pending);
+		const CharacterChanges *changes = store.Resource<CharacterChanges>();
+		if (changes == nullptr) return;
+		const uint64_t oldest = changes->NextSequence - changes->Log.size();
+		if (cursor > changes->NextSequence) cursor = oldest;
+		const auto unread = static_cast<std::ptrdiff_t>(std::max(cursor, oldest) - oldest);
+		out.assign(changes->Log.begin() + unread, changes->Log.end());
+		cursor = changes->NextSequence;
 	}
 
 	size_t UpdateRespawns(ecs::Store &store, std::vector<ecs::Entity> &spawned) {
@@ -1044,6 +1083,18 @@ namespace engine::scene {
 			});
 			return CFrame(Vector3{0.0f, top, 0.0f});
 		}
+
+		// **The top face, so a character stands on the pad rather than in it.**
+		// A spawn with no `Bounds` is a bare point in space and is taken as it
+		// is, which is what an `Attachment` used as a spawn would be. Nothing for
+		// a pad with no placement.
+		std::optional<CFrame> TopOfSpawn(const ecs::Store &store, ecs::Entity spawn) {
+			const Transform *placement = store.Get<Transform>(spawn);
+			if (placement == nullptr) return std::nullopt;
+			const Bounds *bounds = store.Get<Bounds>(spawn);
+			const float lift = bounds == nullptr ? 0.0f : bounds->HalfExtent.Y;
+			return placement->Frame * CFrame(Vector3{0.0f, lift, 0.0f});
+		}
 	}
 
 	ecs::Entity SpawnFor(const ecs::Store &store, ecs::Entity player) {
@@ -1145,25 +1196,98 @@ namespace engine::scene {
 			return AboveOrigin(store, workspace);
 		}
 
-		const Transform *placement = store.Get<Transform>(spawn);
-		if (placement == nullptr) {
+		const std::optional<CFrame> top = TopOfSpawn(store, spawn);
+		if (!top.has_value()) {
 			ENGINE_WARN(
 				"the chosen spawn has no Transform; spawning on the highest part over the world origin"
 			);
 			return AboveOrigin(store, workspace);
 		}
+		return *top;
+	}
 
-		// **The top face, so a character stands on the pad rather than in it.**
-		// A spawn with no `Bounds` is a bare point in space and is taken as it
-		// is, which is what an `Attachment` used as a spawn would be.
-		const Bounds *bounds = store.Get<Bounds>(spawn);
-		const float lift = bounds == nullptr ? 0.0f : bounds->HalfExtent.Y;
-		return placement->Frame * CFrame(Vector3{0.0f, lift, 0.0f});
+	std::optional<CFrame> FindSpawnNamed(const ecs::Store &store, std::string_view name) {
+		const ecs::Entity workspace = WorkspaceOf(store);
+		if (name.empty() || workspace == ecs::NULL_ENTITY) return std::nullopt;
+		std::optional<CFrame> found;
+		store.EachDescendant(workspace, [&](ecs::Entity candidate) {
+			if (found.has_value() || !IsSpawn(store, candidate) ||
+				store.InstanceNameOf(candidate).Text() != name)
+				return;
+			const SpawnLocation *pad = store.Get<SpawnLocation>(candidate);
+			if (pad == nullptr || pad->Enabled) found = TopOfSpawn(store, candidate);
+		});
+		return found;
 	}
 
 	namespace {
 		// Limbs per worker: one component lookup and a frame product each.
 		constexpr size_t LIMB_POSE_GRAIN = 1024;
+
+		// One bone of the character a worker is posing: its `Rest * Transform`
+		// and its parent, or a marker that the entity is no bone.
+		struct ChainLink {
+			ecs::Entity Entity;
+			ecs::Entity Parent;
+			CFrame Local;
+			bool IsBone = false;
+		};
+
+		// A worker's bones of the last character it posed in one pass. A
+		// character's limbs sit in adjacent rows, so most share every bone of
+		// their chain with the limb before. Bones do not change during a pass.
+		struct ChainMemo {
+			uint64_t Pass = 0;
+			ecs::Entity Root;
+			std::vector<ChainLink> Links;
+		};
+
+		// Past this many bones a rig is posed without the memo, whose search
+		// is linear.
+		constexpr size_t CHAIN_MEMO_LINKS = 64;
+
+		std::atomic<uint64_t> PosePasses{0};
+
+		// `CharacterLimbFrame` with each bone's `Rest * Transform` and parent
+		// looked up once per character instead of once per limb. The products
+		// associate exactly as there, so the frames are the same bits.
+		CFrame
+		MemoLimbFrame(const ecs::Store &store, const CharacterLimb &limb, ChainMemo &memo, uint64_t pass) {
+			if (memo.Pass != pass || memo.Root != limb.Root) {
+				memo.Pass = pass;
+				memo.Root = limb.Root;
+				memo.Links.clear();
+			}
+			CFrame frame = limb.Offset;
+			for (ecs::Entity walk = limb.Bone; walk != ecs::NULL_ENTITY;) {
+				const ChainLink *link = nullptr;
+				for (const ChainLink &known : memo.Links) {
+					if (known.Entity == walk) {
+						link = &known;
+						break;
+					}
+				}
+				if (link == nullptr) {
+					const Bone *bone = store.Get<Bone>(walk);
+					if (memo.Links.size() >= CHAIN_MEMO_LINKS) {
+						if (bone == nullptr) break;
+						frame = bone->Rest * bone->Transform * frame;
+						walk = store.ParentOf(walk);
+						continue;
+					}
+					memo.Links.push_back(
+						bone == nullptr
+							? ChainLink{walk, ecs::NULL_ENTITY, CFrame{}, false}
+							: ChainLink{walk, store.ParentOf(walk), bone->Rest * bone->Transform, true}
+					);
+					link = &memo.Links.back();
+				}
+				if (!link->IsBone) break;
+				frame = link->Local * frame;
+				walk = link->Parent;
+			}
+			return frame;
+		}
 	}
 
 	CFrame CharacterLimbFrame(const ecs::Store &store, const CharacterLimb &limb) {
@@ -1190,6 +1314,7 @@ namespace engine::scene {
 		// bones', and neither a root nor a bone is a limb, so limbs pose on workers.
 		std::atomic<size_t> placed{0};
 		const ecs::Store &reader = store;
+		const uint64_t pass = PosePasses.fetch_add(1, std::memory_order_relaxed) + 1;
 		// A rig in storage is not shown, so its limbs are not posed; one in a
 		// ViewportFrame is.
 		store.Query<const CharacterLimb, Transform>().Without<Unpresented>().EachParallel(
@@ -1201,13 +1326,16 @@ namespace engine::scene {
 					return;
 				}
 
-				placement.Frame = root->Frame * CharacterLimbFrame(reader, limb);
+				thread_local ChainMemo memo;
+				placement.Frame = root->Frame * MemoLimbFrame(reader, limb, memo, pass);
 				placed.fetch_add(1, std::memory_order_relaxed);
 			},
 			LIMB_POSE_GRAIN
 		);
 
-		return placed.load(std::memory_order_relaxed);
+		const size_t limbs = placed.load(std::memory_order_relaxed);
+		core::FrameGraph::Count("limbs posed", core::ProfileCategory::Bones, static_cast<double>(limbs));
+		return limbs;
 	}
 
 	ecs::ClassId ModelClass() {

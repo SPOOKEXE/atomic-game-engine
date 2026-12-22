@@ -206,8 +206,13 @@ declare interface RecordingFinishedSignal {
 }
 
 declare interface RemoteEventSignal {
-	Connect(handler: (payload: string, sender: Player | null) => void): RBXScriptConnection;
-	Once(handler: (payload: string, sender: Player | null) => void): RBXScriptConnection;
+	Connect(handler: (sender: Player, ...values: any[]) => void): RBXScriptConnection;
+	Once(handler: (sender: Player, ...values: any[]) => void): RBXScriptConnection;
+}
+
+declare interface RemoteClientEventSignal {
+	Connect(handler: (...values: any[]) => void): RBXScriptConnection;
+	Once(handler: (...values: any[]) => void): RBXScriptConnection;
 }
 
 // The instance tree's signals, matching the Luau half - undeclared until v0.13
@@ -244,15 +249,15 @@ declare interface AncestrySignal {
 // of it is that a declaration here is a claim the catalogue has to back.
 //
 // It does now. `ServiceProperty` gave a live property a neutral shape, so both
-// VMs install `UserInputService` and `SoundService` from one description -
-// `MouseBehavior` and `Volume` are accessors here where they are a userdata's
-// `__index` there - and `engine.script.servicecatalogue` asks a running VM
-// whether every row it claims is reachable.
+// VMs install `UserInputService` from one description - `MouseBehavior` is an
+// accessor here where it is a userdata's `__index` there - and
+// `engine.script.servicecatalogue` asks a running VM whether every row it
+// claims is reachable.
 //
 // **The two that were absent here are declared now**, which is what
 // `ScriptCall::ReturnBoundAction` bought: `GetBoundActionInfo` and
-// `GetAllBoundActionInfo` answer a record holding `Enum.KeyCode` members, and a
-// record with an `EnumItem` in it still has no `ScriptValue` form - so the *fact*
+// `GetAllBoundActionInfo` answer a record holding `Enum.KeyCode` members the
+// way each language holds them - so the *fact*
 // became a `BoundActionReport` and each adapter builds its own record, exactly as
 // each builds its own `InputObject`.
 
@@ -319,6 +324,102 @@ declare interface TouchPinchSignal {
 	): RBXScriptConnection;
 }
 
+// What `TouchPan` calls a handler with.
+declare interface TouchPanSignal {
+	Connect(
+		handler: (
+			touchPositions: Vector2[],
+			totalTranslation: Vector2,
+			velocity: Vector2,
+			state: Enum.UserInputState,
+			gameProcessedEvent: boolean
+		) => void
+	): RBXScriptConnection;
+	Once(
+		handler: (
+			touchPositions: Vector2[],
+			totalTranslation: Vector2,
+			velocity: Vector2,
+			state: Enum.UserInputState,
+			gameProcessedEvent: boolean
+		) => void
+	): RBXScriptConnection;
+}
+
+// What `TouchSwipe` calls a handler with.
+declare interface TouchSwipeSignal {
+	Connect(
+		handler: (
+			swipeDirection: Enum.SwipeDirection,
+			numberOfTouches: number,
+			gameProcessedEvent: boolean
+		) => void
+	): RBXScriptConnection;
+	Once(
+		handler: (
+			swipeDirection: Enum.SwipeDirection,
+			numberOfTouches: number,
+			gameProcessedEvent: boolean
+		) => void
+	): RBXScriptConnection;
+}
+
+// What `TouchLongPress` calls a handler with.
+declare interface TouchLongPressSignal {
+	Connect(
+		handler: (
+			touchPositions: Vector2[],
+			state: Enum.UserInputState,
+			gameProcessedEvent: boolean
+		) => void
+	): RBXScriptConnection;
+	Once(
+		handler: (
+			touchPositions: Vector2[],
+			state: Enum.UserInputState,
+			gameProcessedEvent: boolean
+		) => void
+	): RBXScriptConnection;
+}
+
+// What `TouchTapInWorld` calls a handler with.
+declare interface TouchTapInWorldSignal {
+	Connect(
+		handler: (
+			position: Vector2,
+			processedByUI: boolean
+		) => void
+	): RBXScriptConnection;
+	Once(
+		handler: (
+			position: Vector2,
+			processedByUI: boolean
+		) => void
+	): RBXScriptConnection;
+}
+
+// What `TouchRotate` calls a handler with.
+declare interface TouchRotateSignal {
+	Connect(
+		handler: (
+			touchPositions: Vector2[],
+			rotation: number,
+			velocity: number,
+			state: Enum.UserInputState,
+			gameProcessedEvent: boolean
+		) => void
+	): RBXScriptConnection;
+	Once(
+		handler: (
+			touchPositions: Vector2[],
+			rotation: number,
+			velocity: number,
+			state: Enum.UserInputState,
+			gameProcessedEvent: boolean
+		) => void
+	): RBXScriptConnection;
+}
+
 // What the gamepad connection signals call a handler with.
 declare interface GamepadConnectionSignal {
 	Connect(handler: (gamepad: Enum.UserInputType) => void): RBXScriptConnection;
@@ -341,6 +442,10 @@ declare interface UserInputService {
 
 	// True when the machine has a touch screen or a finger has landed.
 	readonly TouchEnabled: boolean;
+
+	// What to show prompts and controls for: the kind of device last used, among
+	// the ones this machine has.
+	readonly PreferredInput: Enum.PreferredInput;
 
 	// These devices are not implemented, so their capability flags stay false.
 	readonly VREnabled: boolean;
@@ -365,19 +470,40 @@ declare interface UserInputService {
 	readonly LastInputTypeChanged: LastInputTypeSignal;
 
 	// One finger landing, moving and lifting, as `UserInputType.Touch` in
-	// window pixels. Each event builds its own `InputObject` in this language.
+	// window pixels. The same `InputObject` is handed over from `TouchStarted` to
+	// `TouchEnded`, and by a `GuiObject`'s input signals.
 	// `gameProcessedEvent` is true when the finger landed on a GUI element that
 	// takes input.
 	readonly TouchStarted: InputSignal;
 	readonly TouchMoved: InputSignal;
 	readonly TouchEnded: InputSignal;
 
-	// A finger lifted soon after landing without travelling or pinching.
+	// A finger lifted soon after landing without travelling. `TouchTapInWorld`
+	// fires for the same tap with its one position.
 	readonly TouchTap: TouchTapSignal;
+	readonly TouchTapInWorld: TouchTapInWorldSignal;
+
+	// A finger held half a second where it landed, then each move until it lifts.
+	readonly TouchLongPress: TouchLongPressSignal;
 
 	// Two fingers' positions, their distance over the distance at the start,
 	// how fast that changes per second, and `Begin`, `Change` or `End`.
 	readonly TouchPinch: TouchPinchSignal;
+
+	// The same two fingers turning around each other: the turn since it began, in
+	// radians and clockwise, and how fast it turns per second.
+	readonly TouchRotate: TouchRotateSignal;
+
+	// The held fingers dragged: the first two's positions, how far they moved
+	// together since the first landed, and pixels per second.
+	readonly TouchPan: TouchPanSignal;
+
+	// A quick drag that lifted: which way, and how many fingers.
+	readonly TouchSwipe: TouchSwipeSignal;
+
+	// Fires with nothing when the property's answer changes: `TouchEnabled` and
+	// the other device flags, `PreferredInput`, or a property a script wrote.
+	GetPropertyChangedSignal(property: string): PropertyChangedSignal;
 
 	IsKeyDown(key: Enum.KeyCode): boolean;
 
@@ -408,37 +534,14 @@ declare interface UserInputService {
 }
 
 // What `UserInputService` deliberately does not have, and it is the half a
-// migrating author needs most: no touch surface, no cursor image in `render`,
-// and no keyboard-layout query below L12. The six touch signals, `MouseIcon`
-// and `GetStringForKeyCode` are absent rather than present and useless.
+// migrating author needs most: no cursor image in `render` and no
+// keyboard-layout query below L12. `MouseIcon` and `GetStringForKeyCode` are
+// absent rather than present and useless.
 // `TextBoxFocused` and its twin are absent for a different reason: the fact
 // exists and reaches a script as `textBox.Focused`, and a world-subject row
 // firing about an instance would put the two input pumps in each other's work.
 // `script/src/UserInputService.cpp` names each one and what closing it would
 // take.
-
-// What a world decides about how it is heard. See the Luau half for the eleven
-// Roblox members that are absent and what each would need first.
-declare interface SoundService {
-	// **Not a Roblox property**, which has a `SoundGroup` instead and this
-	// engine has no such class. Linear, 1 being every sound as authored, and
-	// above 1 is legal for the reason `Sound.Volume` is.
-	Volume: number;
-
-	// **A pair and not two values, which is the one place this surface reads
-	// differently from Luau's.** A method with more than one answer is a Luau
-	// shape; JavaScript has no multiple return, so `ScriptCall` packs the two
-	// into an array and an author destructures it:
-	//
-	//     const [mode, ear] = SoundService.GetListener();
-	GetListener(): [Enum.ListenerType, Instance | null];
-
-	// **`Enum.ListenerType` has two members here and four in Roblox.** The two
-	// missing ones place the ear *and turn it*, and the mixer is posted a
-	// position with no facing, so they are absent from the enum rather than
-	// refused by this method.
-	SetListener(listenerType: Enum.ListenerType, listener?: Instance | null): void;
-}
 
 // One collision group's properties, as `PhysicsService` hands them back. A
 // record and not a live object: read it again to see a later change.
@@ -448,8 +551,128 @@ declare interface CollisionGroup {
 	CollidesWith: string[];
 }
 
-// Collision groups, read only. Registration and the collide matrix are set by
-// C++ and Studio, because the registry is shared by every world.
+// How two surfaces agree on one coefficient. The surface with the higher
+// priority decides, and between equal priorities the one whose name sorts first.
+declare type CombineMode = "GeometricMean" | "Average" | "Minimum" | "Maximum" | "Multiply";
+
+// What a part made of something feels like.
+declare interface Surface {
+	Name?: string;
+	// Grip while sliding, from 0 to 100, and grip while at rest, which is the
+	// same unless set.
+	Friction?: number;
+	StaticFriction?: number;
+	// How much of an impact comes back, from 0 to 1.
+	Restitution?: number;
+	// What slows a rolling ball, in metres, from 0 to 10.
+	RollingResistance?: number;
+	FrictionCombine?: CombineMode;
+	FrictionPriority?: number;
+	RestitutionCombine?: CombineMode;
+	RestitutionPriority?: number;
+	RollingResistanceCombine?: CombineMode;
+	RollingResistancePriority?: number;
+	// The speed a conveyor gives what lies on it, in the part's own axes.
+	SurfaceVelocity?: Vector3;
+}
+
+// What happens between two names, in place of what their surfaces say.
+declare interface ContactRule {
+	// Whether the names are surfaces or collision groups. `Material` unless set.
+	Match?: "Material" | "CollisionGroup";
+	// Left out, the rule is for `Second` against everything.
+	First?: string;
+	Second: string;
+	Friction?: number;
+	Restitution?: number;
+	// False lets the two pass through each other. True unless set.
+	Enabled?: boolean;
+	// `Second` is a platform that `First` passes from below and lands on from
+	// above, seen along the platform's own up axis.
+	OneWay?: boolean;
+}
+
+// Which news a part makes about what it touches.
+declare interface ContactEvents {
+	// True unless set.
+	Began?: boolean;
+	Ended?: boolean;
+	// One report every step while the two touch. False unless set.
+	Persisted?: boolean;
+	// The push, in newton seconds, that fires `ContactImpact`. Zero fires none.
+	ImpulseThreshold?: number;
+}
+
+// One contact. The normal points from `Part0` to `Part1`, and the velocity is
+// that of `Part1` as seen from `Part0` before the step. `ContactEnded` has no
+// `Position`, `Normal`, `RelativeVelocity` or impulses, and either part may be
+// gone.
+declare interface Contact {
+	Part0: Instance;
+	Part1: Instance;
+	// One of the two is a trigger, so nothing was pushed.
+	Overlap: boolean;
+	Material0: string;
+	Material1: string;
+	Position?: Vector3;
+	Normal?: Vector3;
+	RelativeVelocity?: Vector3;
+	NormalImpulse?: number;
+	TangentImpulse?: number;
+}
+
+declare interface ContactSignal {
+	Connect(handler: (contact: Contact) => void): RBXScriptConnection;
+	Once(handler: (contact: Contact) => void): RBXScriptConnection;
+}
+
+// A part struck past its `BreakImpulse`. `Direction` is the way the push went,
+// `Impulse` is in newton seconds, `Speed` is how fast the two met and `Energy` is
+// what that motion held, in joules. A part that is gone is undefined.
+declare interface PartStruck {
+	Part?: Instance;
+	Other?: Instance;
+	Tick: number;
+	Position: Vector3;
+	Direction: Vector3;
+	Impulse: number;
+	Speed: number;
+	Energy: number;
+}
+
+// A part that carried `Force` newtons for `Seconds`.
+declare interface PartStressed {
+	Part?: Instance;
+	Tick: number;
+	Force: number;
+	Seconds: number;
+}
+
+// What a constraint was carrying when it broke.
+declare interface ConstraintBroke {
+	Constraint?: Instance;
+	Part0?: Instance;
+	Part1?: Instance;
+	Tick: number;
+	Force: number;
+	Torque: number;
+}
+
+declare interface DestructionLimits {
+	PiecesPerTick?: number;
+	FallenPieces?: number;
+	GroupPieces?: number;
+	GroupLinks?: number;
+}
+
+declare interface PhysicsSignal<News> {
+	Connect(handler: (news: News) => void): RBXScriptConnection;
+	Once(handler: (news: News) => void): RBXScriptConnection;
+}
+
+// This world's collision groups, at most 32, its surfaces and its contact rules.
+// The server sets them: a method that writes them throws on a client, for an
+// unknown group and for a full table.
 declare interface PhysicsService {
 	// How many groups are registered, at least one: `Default` always exists.
 	readonly CollisionGroupCount: number;
@@ -457,8 +680,85 @@ declare interface PhysicsService {
 	// The named group, or null when nothing registered it.
 	GetCollisionGroup(name: string): CollisionGroup | null;
 
-	// Every group, in registration order, `Default` first.
+	// Every group, `Default` first.
 	GetCollisionGroups(): CollisionGroup[];
+
+	// Adds a group that collides with every other. Does nothing when it exists.
+	RegisterCollisionGroup(name: string): void;
+
+	// Removes a group and moves its parts to `Default`.
+	UnregisterCollisionGroup(name: string): void;
+
+	// Gives a group another name. Its parts stay in it.
+	RenameCollisionGroup(from: string, to: string): void;
+
+	// Sets whether two groups collide. The same name twice sets whether a group
+	// collides with itself.
+	CollisionGroupSetCollidable(first: string, second: string, collidable: boolean): void;
+
+	// Whether two groups collide.
+	CollisionGroupsAreCollidable(first: string, second: string): boolean;
+
+	// Makes or replaces what a surface name feels like. A part gets it from
+	// `Material` or `SurfaceName`. What the record leaves out takes the default.
+	SetSurface(name: string, surface: Surface): void;
+
+	// Removes a surface. Parts that name it feel like a part nobody set.
+	// Returns whether there was one.
+	RemoveSurface(name: string): boolean;
+
+	// A surface with every field filled in, or null.
+	GetSurface(name: string): Surface | null;
+	GetSurfaces(): Surface[];
+
+	// Makes or replaces the rule between two names. It wins over both surfaces.
+	SetContactRule(rule: ContactRule): void;
+
+	// Removes the rule with the same `Match`, `First` and `Second`. Returns
+	// whether there was one.
+	RemoveContactRule(rule: ContactRule): boolean;
+	GetContactRules(): ContactRule[];
+
+	// Keeps two parts apart whatever their groups say, such as a projectile and
+	// its owner, or lets them meet again. The pair is forgotten when either part
+	// is destroyed.
+	SetPartsCollidable(first: Instance, second: Instance, collidable: boolean): void;
+
+	// Whether every filter lets two parts meet.
+	PartsAreCollidable(first: Instance, second: Instance): boolean;
+
+	// Which filter decides about two parts, in words.
+	GetPairFilter(first: Instance, second: Instance): string;
+
+	// Which contact news a part makes. Either part of a pair can silence its
+	// beginnings and endings, `Touched` and `TouchEnded` with them, and either
+	// can ask for the rest.
+	SetContactEvents(part: Instance, events: ContactEvents): void;
+	GetContactEvents(part: Instance): ContactEvents;
+
+	// Whether camera and aim queries go through a part.
+	SetQueryPassThrough(part: Instance, purposes: { Camera?: boolean; Aim?: boolean }): void;
+	GetQueryPassThrough(part: Instance): { Camera: boolean; Aim: boolean };
+
+	// Two parts began to touch, stopped, still touch, or met harder than a
+	// part's `ImpulseThreshold`. Fired at the barrier after the step.
+	readonly ContactBegan: ContactSignal;
+	readonly ContactEnded: ContactSignal;
+	readonly ContactPersisted: ContactSignal;
+	readonly ContactImpact: ContactSignal;
+
+	// A part with a `BreakImpulse` was struck past it, or one with a `BreakStress`
+	// carried it for its `BreakStressTime`. Fired once, after its `BreakGroup`,
+	// if it has one with `AutoBreak`, let it go.
+	readonly PartStruck: PhysicsSignal<PartStruck>;
+	readonly PartStressed: PhysicsSignal<PartStressed>;
+	// A constraint went past its `BreakForce` or `BreakTorque`.
+	readonly ConstraintBroke: PhysicsSignal<ConstraintBroke>;
+
+	// How many pieces this world's BreakGroups let go in one tick and hold fallen
+	// at once, and how large one may be. A field left out keeps what it was.
+	SetDestructionLimits(limits: DestructionLimits): void;
+	GetDestructionLimits(): DestructionLimits;
 }
 
 // What `UserCFrameChanged` calls a handler with.
@@ -500,7 +800,8 @@ declare type EngineAttribute =
 	| Rect
 	| NumberRange
 	| NumberSequence
-	| ColorSequence;
+	| ColorSequence
+	| EnumItem;
 
 declare interface PropertyChangedSignal {
 	Connect(handler: () => void): RBXScriptConnection;
@@ -508,14 +809,18 @@ declare interface PropertyChangedSignal {
 	Equals(other: PropertyChangedSignal): boolean;
 }
 
-// The 2D tree's input, in two shapes because the arguments differ. See the Luau
-// half for why the three input signals take none: Roblox hands them an
-// `InputObject`, and `gui::GuiEvent` carries nothing one could be built from
-// without inventing the field a handler reads it for.
+// The 2D tree's input, in three shapes because the arguments differ. See the
+// Luau half for why `GuiSignal` takes none.
 declare interface GuiSignal {
 	Connect(handler: () => void): RBXScriptConnection;
 	Once(handler: () => void): RBXScriptConnection;
 	Equals(other: GuiSignal): boolean;
+}
+
+declare interface InputObjectSignal {
+	Connect(handler: (input: InputObject) => void): RBXScriptConnection;
+	Once(handler: (input: InputObject) => void): RBXScriptConnection;
+	Equals(other: InputObjectSignal): boolean;
 }
 
 // `(x, y)` in canvas pixels, which is Roblox's signature exactly.
@@ -561,40 +866,64 @@ declare interface NodeInsertSignal {
 
 // --- queries ---------------------------------------------------------------
 
+// The filter every world query takes. What each member leaves out is decided
+// before any exact shape is tested.
 declare interface RaycastParams {
+	// Finds only what this group collides with. Throws for a group nobody
+	// registered.
 	CollisionGroup: string;
 
-	// The most entities an overlap or a cast will report. Ignored by `Raycast`,
-	// which reports one hit or none.
-	//
-	// A result exactly this long may have been truncated, which is the author's
-	// own instruction rather than a silent loss. Clamped to 65536.
+	// The most parts an overlap or a cast reports, at most 65536. `Raycast` and
+	// the casts that answer with one hit ignore it.
 	MaxParts: number;
+
+	// `Exclude` passes through the listed instances and everything under them.
+	// `Include` finds only those.
+	FilterType: "Exclude" | "Include";
+	FilterDescendantsInstances: Instance[];
+
+	// What to do with parts whose `CanCollide` is false.
+	Triggers: "Include" | "Exclude" | "Only";
+
+	// What the answer is for. A camera or an aim passes through parts marked
+	// with `PhysicsService:SetQueryPassThrough`. Movement passes through
+	// one-way surfaces that its direction may pass.
+	Purpose: "Any" | "Movement" | "Camera" | "Aim";
+
+	// Whether the last query asked with this found more than it reported.
+	readonly Truncated: boolean;
 }
 
 declare const RaycastParams: {
 	new: () => RaycastParams;
 };
 
+// Where a query met a part. `Distance` is along the motion, and for
+// `GetClosestPoint` it is how far the surface is, negative inside.
 declare interface RaycastResult {
 	readonly Instance: Instance;
 	readonly Position: Vector3;
 	readonly Normal: Vector3;
 	readonly Distance: number;
 
-	// The `Surface` name - what the part is like to touch, not what it looks
-	// like. See the Luau declaration above for why it is a string.
+	// The part's surface name: what it feels like, not what it looks like.
 	readonly Material: string;
+
+	// The query began inside the part, so `Distance` is zero.
+	readonly StartsInside: boolean;
 }
 
 declare interface EnumItem { readonly Name: string; readonly EnumType: string; Equals(other: EnumItem): boolean; }
 
 declare namespace Enum {
+	interface ActuatorType extends EnumItem { readonly __enum: "ActuatorType"; }
 	interface AlphaMode extends EnumItem { readonly __enum: "AlphaMode"; }
 	interface AmbientOcclusionQuality extends EnumItem { readonly __enum: "AmbientOcclusionQuality"; }
 	interface AnimationBlendMode extends EnumItem { readonly __enum: "AnimationBlendMode"; }
 	interface AnimationPriority extends EnumItem { readonly __enum: "AnimationPriority"; }
 	interface ApplyStrokeMode extends EnumItem { readonly __enum: "ApplyStrokeMode"; }
+	interface ArrangeMode extends EnumItem { readonly __enum: "ArrangeMode"; }
+	interface AspectMode extends EnumItem { readonly __enum: "AspectMode"; }
 	interface AspectType extends EnumItem { readonly __enum: "AspectType"; }
 	interface AtmosphereProceduralShader extends EnumItem { readonly __enum: "AtmosphereProceduralShader"; }
 	interface AuthoredAffordanceKind extends EnumItem { readonly __enum: "AuthoredAffordanceKind"; }
@@ -607,13 +936,16 @@ declare namespace Enum {
 	interface ClothAnchorRegion extends EnumItem { readonly __enum: "ClothAnchorRegion"; }
 	interface ClothCollisionMode extends EnumItem { readonly __enum: "ClothCollisionMode"; }
 	interface ClothEdge extends EnumItem { readonly __enum: "ClothEdge"; }
+	interface ClothFabric extends EnumItem { readonly __enum: "ClothFabric"; }
 	interface ClothSolver extends EnumItem { readonly __enum: "ClothSolver"; }
 	interface ClothStretchMode extends EnumItem { readonly __enum: "ClothStretchMode"; }
 	interface ClothUVMode extends EnumItem { readonly __enum: "ClothUVMode"; }
 	interface CloudComputeShader extends EnumItem { readonly __enum: "CloudComputeShader"; }
 	interface CollectorScaleMode extends EnumItem { readonly __enum: "CollectorScaleMode"; }
+	interface CollisionDetection extends EnumItem { readonly __enum: "CollisionDetection"; }
 	interface ConstraintMotion extends EnumItem { readonly __enum: "ConstraintMotion"; }
 	interface ContextActionResult extends EnumItem { readonly __enum: "ContextActionResult"; }
+	interface CornerMode extends EnumItem { readonly __enum: "CornerMode"; }
 	interface DeformColliderShape extends EnumItem { readonly __enum: "DeformColliderShape"; }
 	interface DeformTeleportMode extends EnumItem { readonly __enum: "DeformTeleportMode"; }
 	interface DevComputerMovementMode extends EnumItem { readonly __enum: "DevComputerMovementMode"; }
@@ -625,8 +957,10 @@ declare namespace Enum {
 	interface FillDirection extends EnumItem { readonly __enum: "FillDirection"; }
 	interface FinishRecordingOperation extends EnumItem { readonly __enum: "FinishRecordingOperation"; }
 	interface Font extends EnumItem { readonly __enum: "Font"; }
+	interface GuiState extends EnumItem { readonly __enum: "GuiState"; }
 	interface HighlightDepthMode extends EnumItem { readonly __enum: "HighlightDepthMode"; }
 	interface HorizontalAlignment extends EnumItem { readonly __enum: "HorizontalAlignment"; }
+	interface HumanoidStateType extends EnumItem { readonly __enum: "HumanoidStateType"; }
 	interface IKSolver extends EnumItem { readonly __enum: "IKSolver"; }
 	interface InitialDockState extends EnumItem { readonly __enum: "InitialDockState"; }
 	interface InputPortLayout extends EnumItem { readonly __enum: "InputPortLayout"; }
@@ -650,6 +984,8 @@ declare namespace Enum {
 	interface NodeState extends EnumItem { readonly __enum: "NodeState"; }
 	interface NodeWidgetKind extends EnumItem { readonly __enum: "NodeWidgetKind"; }
 	interface NormalId extends EnumItem { readonly __enum: "NormalId"; }
+	interface OutlineMode extends EnumItem { readonly __enum: "OutlineMode"; }
+	interface PaddingMode extends EnumItem { readonly __enum: "PaddingMode"; }
 	interface PartType extends EnumItem { readonly __enum: "PartType"; }
 	interface ParticleChannel extends EnumItem { readonly __enum: "ParticleChannel"; }
 	interface ParticleEmitterShape extends EnumItem { readonly __enum: "ParticleEmitterShape"; }
@@ -660,10 +996,13 @@ declare namespace Enum {
 	interface ParticleOrientation extends EnumItem { readonly __enum: "ParticleOrientation"; }
 	interface ParticleResponse extends EnumItem { readonly __enum: "ParticleResponse"; }
 	interface PassStage extends EnumItem { readonly __enum: "PassStage"; }
+	interface PreferredInput extends EnumItem { readonly __enum: "PreferredInput"; }
 	interface RenderPriority extends EnumItem { readonly __enum: "RenderPriority"; }
 	interface ResamplerMode extends EnumItem { readonly __enum: "ResamplerMode"; }
 	interface RibbonTool extends EnumItem { readonly __enum: "RibbonTool"; }
+	interface SafeAreaCompatibility extends EnumItem { readonly __enum: "SafeAreaCompatibility"; }
 	interface ScaleType extends EnumItem { readonly __enum: "ScaleType"; }
+	interface ScreenInsets extends EnumItem { readonly __enum: "ScreenInsets"; }
 	interface ScreenSpaceReflectionsQuality extends EnumItem { readonly __enum: "ScreenSpaceReflectionsQuality"; }
 	interface ScriptLanguage extends EnumItem { readonly __enum: "ScriptLanguage"; }
 	interface ScrollBarInset extends EnumItem { readonly __enum: "ScrollBarInset"; }
@@ -671,16 +1010,27 @@ declare namespace Enum {
 	interface ServiceScope extends EnumItem { readonly __enum: "ServiceScope"; }
 	interface ShapeKind extends EnumItem { readonly __enum: "ShapeKind"; }
 	interface SizeConstraint extends EnumItem { readonly __enum: "SizeConstraint"; }
+	interface SizeLimitMode extends EnumItem { readonly __enum: "SizeLimitMode"; }
 	interface SkyboxComputeShader extends EnumItem { readonly __enum: "SkyboxComputeShader"; }
 	interface SoftBodyPreview extends EnumItem { readonly __enum: "SoftBodyPreview"; }
 	interface SortOrder extends EnumItem { readonly __enum: "SortOrder"; }
 	interface SplineKind extends EnumItem { readonly __enum: "SplineKind"; }
 	interface StartCorner extends EnumItem { readonly __enum: "StartCorner"; }
+	interface StreamingCellPolicy extends EnumItem { readonly __enum: "StreamingCellPolicy"; }
+	interface StreamingCellSimulation extends EnumItem { readonly __enum: "StreamingCellSimulation"; }
+	interface StreamingMode extends EnumItem { readonly __enum: "StreamingMode"; }
+	interface StreamingRegionLoad extends EnumItem { readonly __enum: "StreamingRegionLoad"; }
+	interface StreamingRegionShape extends EnumItem { readonly __enum: "StreamingRegionShape"; }
 	interface StrokeSizingMode extends EnumItem { readonly __enum: "StrokeSizingMode"; }
 	interface SurfaceEffect extends EnumItem { readonly __enum: "SurfaceEffect"; }
 	interface SurfaceSizingMode extends EnumItem { readonly __enum: "SurfaceSizingMode"; }
+	interface SwipeDirection extends EnumItem { readonly __enum: "SwipeDirection"; }
 	interface TeleportRequestDecision extends EnumItem { readonly __enum: "TeleportRequestDecision"; }
+	interface TeleportResult extends EnumItem { readonly __enum: "TeleportResult"; }
+	interface TeleportState extends EnumItem { readonly __enum: "TeleportState"; }
 	interface TensionSource extends EnumItem { readonly __enum: "TensionSource"; }
+	interface TextDirection extends EnumItem { readonly __enum: "TextDirection"; }
+	interface TextFitMode extends EnumItem { readonly __enum: "TextFitMode"; }
 	interface TextTruncate extends EnumItem { readonly __enum: "TextTruncate"; }
 	interface TextXAlignment extends EnumItem { readonly __enum: "TextXAlignment"; }
 	interface TextYAlignment extends EnumItem { readonly __enum: "TextYAlignment"; }
@@ -703,6 +1053,11 @@ declare namespace Enum {
 	interface WormholeShape extends EnumItem { readonly __enum: "WormholeShape"; }
 	interface ZIndexBehavior extends EnumItem { readonly __enum: "ZIndexBehavior"; }
 
+	const ActuatorType: {
+		readonly None: ActuatorType;
+		readonly Motor: ActuatorType;
+		readonly Servo: ActuatorType;
+	};
 	const AlphaMode: {
 		readonly Overlay: AlphaMode;
 		readonly Transparency: AlphaMode;
@@ -727,6 +1082,17 @@ declare namespace Enum {
 	const ApplyStrokeMode: {
 		readonly Contextual: ApplyStrokeMode;
 		readonly Border: ApplyStrokeMode;
+	};
+	const ArrangeMode: {
+		readonly None: ArrangeMode;
+		readonly Vertical: ArrangeMode;
+		readonly Horizontal: ArrangeMode;
+		readonly Grid: ArrangeMode;
+	};
+	const AspectMode: {
+		readonly None: AspectMode;
+		readonly Fit: AspectMode;
+		readonly FillParent: AspectMode;
 	};
 	const AspectType: {
 		readonly FitWithinMaxSize: AspectType;
@@ -794,6 +1160,13 @@ declare namespace Enum {
 		readonly Left: ClothEdge;
 		readonly Right: ClothEdge;
 	};
+	const ClothFabric: {
+		readonly Custom: ClothFabric;
+		readonly RubberMat: ClothFabric;
+		readonly Net: ClothFabric;
+		readonly Canvas: ClothFabric;
+		readonly Silk: ClothFabric;
+	};
 	const ClothSolver: {
 		readonly XPBD: ClothSolver;
 		readonly VBD: ClothSolver;
@@ -819,6 +1192,11 @@ declare namespace Enum {
 		readonly Integer: CollectorScaleMode;
 		readonly None: CollectorScaleMode;
 	};
+	const CollisionDetection: {
+		readonly Swept: CollisionDetection;
+		readonly Discrete: CollisionDetection;
+		readonly Continuous: CollisionDetection;
+	};
 	const ConstraintMotion: {
 		readonly Locked: ConstraintMotion;
 		readonly Limited: ConstraintMotion;
@@ -827,6 +1205,11 @@ declare namespace Enum {
 	const ContextActionResult: {
 		readonly Sink: ContextActionResult;
 		readonly Pass: ContextActionResult;
+	};
+	const CornerMode: {
+		readonly None: CornerMode;
+		readonly Rounded: CornerMode;
+		readonly Pill: CornerMode;
 	};
 	const DeformColliderShape: {
 		readonly Sphere: DeformColliderShape;
@@ -894,6 +1277,12 @@ declare namespace Enum {
 		readonly Italic: Font;
 		readonly Code: Font;
 	};
+	const GuiState: {
+		readonly Idle: GuiState;
+		readonly Hover: GuiState;
+		readonly Press: GuiState;
+		readonly NonInteractable: GuiState;
+	};
 	const HighlightDepthMode: {
 		readonly AlwaysOnTop: HighlightDepthMode;
 		readonly Occluded: HighlightDepthMode;
@@ -902,6 +1291,26 @@ declare namespace Enum {
 		readonly Left: HorizontalAlignment;
 		readonly Center: HorizontalAlignment;
 		readonly Right: HorizontalAlignment;
+	};
+	const HumanoidStateType: {
+		readonly FallingDown: HumanoidStateType;
+		readonly Ragdoll: HumanoidStateType;
+		readonly GettingUp: HumanoidStateType;
+		readonly Jumping: HumanoidStateType;
+		readonly Swimming: HumanoidStateType;
+		readonly Freefall: HumanoidStateType;
+		readonly Flying: HumanoidStateType;
+		readonly Landed: HumanoidStateType;
+		readonly Running: HumanoidStateType;
+		readonly RunningNoPhysics: HumanoidStateType;
+		readonly StrafingNoPhysics: HumanoidStateType;
+		readonly Climbing: HumanoidStateType;
+		readonly Seated: HumanoidStateType;
+		readonly PlatformStanding: HumanoidStateType;
+		readonly Dead: HumanoidStateType;
+		readonly Physics: HumanoidStateType;
+		readonly None: HumanoidStateType;
+		readonly Idle: HumanoidStateType;
 	};
 	const IKSolver: {
 		readonly TwoBone: IKSolver;
@@ -994,6 +1403,22 @@ declare namespace Enum {
 		readonly F11: KeyCode;
 		readonly F12: KeyCode;
 		readonly Slash: KeyCode;
+		readonly Semicolon: KeyCode;
+		readonly Quote: KeyCode;
+		readonly Comma: KeyCode;
+		readonly Period: KeyCode;
+		readonly Minus: KeyCode;
+		readonly Equals: KeyCode;
+		readonly LeftBracket: KeyCode;
+		readonly RightBracket: KeyCode;
+		readonly BackSlash: KeyCode;
+		readonly Backquote: KeyCode;
+		readonly Insert: KeyCode;
+		readonly Delete: KeyCode;
+		readonly Home: KeyCode;
+		readonly End: KeyCode;
+		readonly PageUp: KeyCode;
+		readonly PageDown: KeyCode;
 		readonly ButtonA: KeyCode;
 		readonly ButtonB: KeyCode;
 		readonly ButtonX: KeyCode;
@@ -1153,6 +1578,16 @@ declare namespace Enum {
 		readonly Bottom: NormalId;
 		readonly Front: NormalId;
 	};
+	const OutlineMode: {
+		readonly None: OutlineMode;
+		readonly Border: OutlineMode;
+		readonly Text: OutlineMode;
+	};
+	const PaddingMode: {
+		readonly None: PaddingMode;
+		readonly All: PaddingMode;
+		readonly Sides: PaddingMode;
+	};
 	const PartType: {
 		readonly Ball: PartType;
 		readonly Block: PartType;
@@ -1165,6 +1600,7 @@ declare namespace Enum {
 		readonly Snow: ParticleChannel;
 		readonly Hail: ParticleChannel;
 		readonly All: ParticleChannel;
+		readonly Debris: ParticleChannel;
 	};
 	const ParticleEmitterShape: {
 		readonly Box: ParticleEmitterShape;
@@ -1211,6 +1647,11 @@ declare namespace Enum {
 		readonly Lighting: PassStage;
 		readonly Transparent: PassStage;
 	};
+	const PreferredInput: {
+		readonly KeyboardAndMouse: PreferredInput;
+		readonly Gamepad: PreferredInput;
+		readonly Touch: PreferredInput;
+	};
 	const RenderPriority: {
 		readonly First: RenderPriority;
 		readonly Input: RenderPriority;
@@ -1234,12 +1675,22 @@ declare namespace Enum {
 		readonly Group: RibbonTool;
 		readonly Ungroup: RibbonTool;
 	};
+	const SafeAreaCompatibility: {
+		readonly None: SafeAreaCompatibility;
+		readonly FullscreenExtension: SafeAreaCompatibility;
+	};
 	const ScaleType: {
 		readonly Stretch: ScaleType;
 		readonly Slice: ScaleType;
 		readonly Tile: ScaleType;
 		readonly Fit: ScaleType;
 		readonly Crop: ScaleType;
+	};
+	const ScreenInsets: {
+		readonly None: ScreenInsets;
+		readonly DeviceSafeInsets: ScreenInsets;
+		readonly CoreUISafeInsets: ScreenInsets;
+		readonly TopbarSafeInsets: ScreenInsets;
 	};
 	const ScreenSpaceReflectionsQuality: {
 		readonly Off: ScreenSpaceReflectionsQuality;
@@ -1272,11 +1723,18 @@ declare namespace Enum {
 		readonly Hull: ShapeKind;
 		readonly Mesh: ShapeKind;
 		readonly Capsule: ShapeKind;
+		readonly PreciseConvexDecomposition: ShapeKind;
 	};
 	const SizeConstraint: {
 		readonly RelativeXY: SizeConstraint;
 		readonly RelativeXX: SizeConstraint;
 		readonly RelativeYY: SizeConstraint;
+	};
+	const SizeLimitMode: {
+		readonly None: SizeLimitMode;
+		readonly Minimum: SizeLimitMode;
+		readonly Maximum: SizeLimitMode;
+		readonly Range: SizeLimitMode;
 	};
 	const SkyboxComputeShader: {
 		readonly Gradient: SkyboxComputeShader;
@@ -1307,6 +1765,33 @@ declare namespace Enum {
 		readonly BottomLeft: StartCorner;
 		readonly BottomRight: StartCorner;
 	};
+	const StreamingCellPolicy: {
+		readonly Streamed: StreamingCellPolicy;
+		readonly AlwaysLoaded: StreamingCellPolicy;
+		readonly PresentationOnly: StreamingCellPolicy;
+	};
+	const StreamingCellSimulation: {
+		readonly Automatic: StreamingCellSimulation;
+		readonly AlwaysSimulate: StreamingCellSimulation;
+		readonly SuspendWhenEmpty: StreamingCellSimulation;
+		readonly UnloadWhenEmpty: StreamingCellSimulation;
+		readonly OfflineAdvance: StreamingCellSimulation;
+	};
+	const StreamingMode: {
+		readonly Automatic: StreamingMode;
+		readonly AlwaysLoaded: StreamingMode;
+		readonly Children: StreamingMode;
+	};
+	const StreamingRegionLoad: {
+		readonly Always: StreamingRegionLoad;
+		readonly Range: StreamingRegionLoad;
+		readonly Inside: StreamingRegionLoad;
+		readonly Manual: StreamingRegionLoad;
+	};
+	const StreamingRegionShape: {
+		readonly Box: StreamingRegionShape;
+		readonly Ball: StreamingRegionShape;
+	};
 	const StrokeSizingMode: {
 		readonly FixedSize: StrokeSizingMode;
 		readonly ScaledSize: StrokeSizingMode;
@@ -1322,14 +1807,48 @@ declare namespace Enum {
 		readonly FixedSize: SurfaceSizingMode;
 		readonly PixelsPerStud: SurfaceSizingMode;
 	};
+	const SwipeDirection: {
+		readonly Right: SwipeDirection;
+		readonly Left: SwipeDirection;
+		readonly Up: SwipeDirection;
+		readonly Down: SwipeDirection;
+		readonly None: SwipeDirection;
+	};
 	const TeleportRequestDecision: {
 		readonly NotProcessed: TeleportRequestDecision;
 		readonly Denied: TeleportRequestDecision;
 		readonly Processed: TeleportRequestDecision;
 	};
+	const TeleportResult: {
+		readonly Success: TeleportResult;
+		readonly Failure: TeleportResult;
+		readonly GameNotFound: TeleportResult;
+		readonly GameEnded: TeleportResult;
+		readonly GameFull: TeleportResult;
+		readonly Unauthorized: TeleportResult;
+		readonly Flooded: TeleportResult;
+		readonly IsTeleporting: TeleportResult;
+	};
+	const TeleportState: {
+		readonly RequestedFromServer: TeleportState;
+		readonly Started: TeleportState;
+		readonly WaitingForServer: TeleportState;
+		readonly Failed: TeleportState;
+		readonly InProgress: TeleportState;
+	};
 	const TensionSource: {
 		readonly Rest: TensionSource;
 		readonly Attribute: TensionSource;
+	};
+	const TextDirection: {
+		readonly Auto: TextDirection;
+		readonly LeftToRight: TextDirection;
+		readonly RightToLeft: TextDirection;
+	};
+	const TextFitMode: {
+		readonly Overflow: TextFitMode;
+		readonly Wrap: TextFitMode;
+		readonly Scale: TextFitMode;
 	};
 	const TextTruncate: {
 		readonly None: TextTruncate;
@@ -1420,6 +1939,7 @@ declare namespace Enum {
 		readonly Humidity: VolumeChannel;
 		readonly Condensate: VolumeChannel;
 		readonly Rain: VolumeChannel;
+		readonly Debris: VolumeChannel;
 	};
 	const VolumeShape: {
 		readonly Box: VolumeShape;
@@ -1466,11 +1986,18 @@ declare interface Vector2 {
 	add(other: Vector2): Vector2;
 	sub(other: Vector2): Vector2;
 	mul(other: Vector2 | number): Vector2;
+	div(other: number): Vector2;
+	Dot(other: Vector2): number;
+	Lerp(goal: Vector2, alpha: number): Vector2;
 	Equals(other: Vector2): boolean;
 }
 
 declare const Vector2: {
 	new: (x?: number, y?: number) => Vector2;
+	readonly zero: Vector2;
+	readonly one: Vector2;
+	readonly xAxis: Vector2;
+	readonly yAxis: Vector2;
 };
 
 declare interface UDim {
@@ -1485,10 +2012,14 @@ declare const UDim: {
 declare interface UDim2 {
 	readonly X: UDim;
 	readonly Y: UDim;
+	Lerp(goal: UDim2, alpha: number): UDim2;
 }
 
 declare const UDim2: {
-	new: (xScale?: number, xOffset?: number, yScale?: number, yOffset?: number) => UDim2;
+	new: {
+		(xScale?: number, xOffset?: number, yScale?: number, yOffset?: number): UDim2;
+		(x: UDim, y: UDim): UDim2;
+	};
 	// Four numbers where two are zero is noise an author stops reading.
 	fromScale: (x?: number, y?: number) => UDim2;
 	fromOffset: (x?: number, y?: number) => UDim2;
@@ -1578,6 +2109,8 @@ declare const ColorSequence: {
 
 declare interface TweenInfo {
 	readonly Time: number;
+	readonly EasingStyle: Enum.EasingStyle;
+	readonly EasingDirection: Enum.EasingDirection;
 	readonly DelayTime: number;
 	readonly RepeatCount: number;
 	readonly Reverses: boolean;
@@ -1728,204 +2261,56 @@ declare const os: {
 	difftime: (later: number, earlier?: number) => number;
 };
 
-// A stream is an ArrayBuffer or a typed-array view over the bytes it covers.
-type MeshStream = ArrayBuffer | ArrayBufferView;
-
-// Bulk, deterministic kernels over packed little-endian vertex streams: f32
-// values, u32 indices, u16 skin indices. Each returns false and writes nothing
-// when a stream is too short for its count or an index is out of range.
-// `script/MeshKernels.hpp` gives every layout.
-declare const MeshKernels: {
-	// out[i] += a * x[i] for count f32 values.
-	readonly Axpy: (out: MeshStream, a: number, x: MeshStream, count: number) => boolean;
-	// out[v * stride + k] += weights[v] * x[v * stride + k].
-	readonly WeightedAxpy: (out: MeshStream, weights: MeshStream, x: MeshStream, count: number, stride: number) => boolean;
-	// Linear blend skinning: 3x4 row-major matrices, 4 u16 indices and 4 f32
-	// weights per vertex.
-	readonly Transform: (
-		out: MeshStream,
-		input: MeshStream,
-		matrices: MeshStream,
-		indices: MeshStream,
-		weights: MeshStream,
-		count: number,
-	) => boolean;
-	// Area-weighted normals over u32 triangles; weld names each vertex's
-	// canonical vertex so seam duplicates share a normal.
-	readonly Normals: (
-		out: MeshStream,
-		positions: MeshStream,
-		triangles: MeshStream,
-		weld: MeshStream | null | undefined,
-		count: number,
-	) => boolean;
-	// Masked Laplacian smoothing over CSR adjacency (u32 offsets, u32 neighbours).
-	readonly Laplacian: (
-		out: MeshStream,
-		positions: MeshStream,
-		adjacency: [MeshStream, MeshStream] | { offsets: MeshStream; neighbours: MeshStream },
-		mask: MeshStream | null | undefined,
-		iterations: number,
-		amount: number,
-	) => boolean;
-	// out[i] = input[indices[i]], each element width 4-byte words.
-	readonly Gather: (out: MeshStream, input: MeshStream, indices: MeshStream, width: number) => boolean;
-	// out[indices[i]] = input[i]; a later entry wins a shared slot.
-	readonly Scatter: (out: MeshStream, input: MeshStream, indices: MeshStream, width: number) => boolean;
-	// Strided, type-converting copy, as the Luau declaration describes.
-	readonly Interleave: (
-		out: MeshStream,
-		to: { offset: number; stride: number; type: "u8" | "u16" | "u32" | "f32" },
-		input: MeshStream,
-		from: { offset: number; stride: number; type: "u8" | "u16" | "u32" | "f32" },
-		components: number,
-		count: number,
-		indices?: MeshStream | null,
-		indexOffset?: number,
-		multiply?: number,
-		divide?: number,
-	) => boolean;
-	// Inward depth per vertex, as the Luau declaration describes.
-	readonly InnerDepth: (
-		out: MeshStream,
-		positions: MeshStream,
-		normals: MeshStream,
-		triangles: MeshStream,
-		triangleCount: number,
-		vertexCount: number,
-		starts: MeshStream,
-		limit: number,
-		cell: number,
-		inset: number,
-	) => boolean;
-};
-
-// Texture-space painting of a mesh, as the Luau declaration describes.
-declare const RasterKernels: {
-	readonly Capsules: (
-		pixels: MeshStream,
-		width: number,
-		height: number,
-		tile: number,
-		mesh: MeshStream,
-		streams: { triangles: number; triangleCount: number; cornerVertex: number; cornerUV: number; positions: number },
-		values: MeshStream,
-		capsules: MeshStream,
-		count: number,
-		kinds: MeshStream,
-		cell: number,
-		channels?: boolean,
-	) => boolean | null;
-};
-
-// The inner loops of a script's own cloth, soft tissue and soft bones, as the
-// Luau declaration describes.
-declare const DeformKernels: {
-	readonly SolveLinks: (positions: MeshStream, weights: MeshStream, links: MeshStream, count: number, iterations: number) => boolean;
-	readonly ShapeMatch: (
-		positions: MeshStream,
-		pinned: MeshStream,
-		offsets: MeshStream,
-		members: MeshStream,
-		rest: MeshStream,
-		clusters: number,
-		share: number,
-	) => boolean;
-	readonly DualQuaternionSkin: (
-		out: MeshStream,
-		rest: MeshStream,
-		bones: MeshStream,
-		boneCount: number,
-		offsets: MeshStream,
-		influences: MeshStream,
-		vertices: number,
-		girth: number,
-	) => boolean;
-};
-
-// Geometry-node kernels, as the Luau declaration describes.
-declare const GeometryKernels: {
-	readonly Bands: (indices: MeshStream, rings: number, sides: number, closed: boolean) => boolean;
-	readonly Tube: (positions: MeshStream, points: MeshStream, count: number, radius: number, taper: number, sides: number, closed: boolean) => boolean;
-	readonly Lathe: (positions: MeshStream, profile: MeshStream, rows: number, sides: number, ox: number, oy: number, oz: number) => boolean;
-	readonly Cap: (positions: MeshStream, indices: MeshStream, points: MeshStream, count: number, height: number, rings: number, flip: boolean) => boolean;
-	readonly Stitch: (positions: MeshStream, a: MeshStream, aCount: number, b: MeshStream, bCount: number, count: number) => boolean;
-	readonly Mirror: (positions: MeshStream, indices: MeshStream, source: MeshStream, vertices: number, sourceIndices: MeshStream, indexCount: number) => boolean;
-	readonly Merge: (
-		positions: MeshStream,
-		indices: MeshStream,
-		a: MeshStream,
-		aVertices: number,
-		aIndices: MeshStream,
-		aIndexCount: number,
-		b: MeshStream,
-		bVertices: number,
-		bIndices: MeshStream,
-		bIndexCount: number,
-	) => boolean;
-	readonly Subdivide: (positions: MeshStream, indices: MeshStream, source: MeshStream, vertices: number, sourceIndices: MeshStream, indexCount: number) => number | false;
-	// [x, y, z, value], or null when the buffer is short.
-	readonly NearestOnTriangles: (triangles: MeshStream, count: number, stride: number, x: number, y: number, z: number, reach: number) => [number, number, number, number] | null;
-	// A new ArrayBuffer of 11 f64 per kept triangle, or null.
-	readonly FacingTriangles: (
-		mesh: MeshStream,
-		streams: { positions: number; triangles: number; triangleCount: number; groups: number },
-		selected: MeshStream,
-		values: MeshStream,
-		ox: number,
-		oy: number,
-		oz: number,
-		threshold: number,
-	) => ArrayBuffer | null;
-};
-
-// A hit on a triangle tree. Triangle counts from 0, like the index stream;
-// A, B and C are the barycentric weights of the hit point.
-interface TriangleHit {
-	Triangle: number;
-	Distance: number;
-	Position: Vector3;
-	A: number;
-	B: number;
-	C: number;
+// One line of a `Traceback`. `Kind` is "Frame" for a function that was running,
+// "Label" for a `debug.addlabel` mark in the frame above it, "Start" and "Stop"
+// around what `insert` put in, and "Gap" for lines left out of a deep one.
+// `Line` is 0 where it is not known, and `Depth` counts the blocks around it.
+declare interface TracebackStep {
+	readonly Kind: "Frame" | "Label" | "Start" | "Stop" | "Gap";
+	readonly Source: string;
+	readonly Line: number;
+	readonly Name: string;
+	readonly Thread: string;
+	readonly Depth: number;
 }
 
-// Triangle math, and trees over packed streams (f32 xyz positions, u32 ijk
-// triangles). A tree is a self-contained ArrayBuffer: it copies the corners, so
-// it is rebuilt after the positions move. `script/Geometry.hpp` has the layout.
-declare const Triangle: {
-	// Weights of the point on triangle abc closest to p.
-	readonly ClosestBarycentric: (p: Vector3, a: Vector3, b: Vector3, c: Vector3) => [number, number, number];
-	// That point, its weights and its squared distance from p.
-	readonly Closest: (
-		p: Vector3,
-		a: Vector3,
-		b: Vector3,
-		c: Vector3,
-	) => { Position: Vector3; A: number; B: number; C: number; DistanceSquared: number };
-	// The point at weights (wa, wb, wc) on abc.
-	readonly Evaluate: (a: Vector3, b: Vector3, c: Vector3, wa: number, wb: number, wc: number) => Vector3;
-	// Unit normal by the right-hand rule, or zero for a degenerate triangle.
-	readonly Normal: (a: Vector3, b: Vector3, c: Vector3) => Vector3;
-	readonly Area: (a: Vector3, b: Vector3, c: Vector3) => number;
-	// twoSided defaults to true; false skips back faces.
-	readonly Raycast: (
-		origin: Vector3,
-		direction: Vector3,
-		a: Vector3,
-		b: Vector3,
-		c: Vector3,
-		limit?: number,
-		twoSided?: boolean,
-	) => { Distance: number; A: number; B: number; C: number } | null;
-	// null when a stream is too short or an index names no vertex.
-	readonly BuildTree: (positions: MeshStream, triangles: MeshStream, count: number) => ArrayBuffer | null;
-	readonly TreeTriangleCount: (tree: MeshStream) => number;
-	readonly CastTree: (tree: MeshStream, origin: Vector3, direction: Vector3, limit?: number, twoSided?: boolean) => TriangleHit | null;
-	// Every hit along the ray, nearest first.
-	readonly CastTreeAll: (tree: MeshStream, origin: Vector3, direction: Vector3, limit?: number, twoSided?: boolean) => TriangleHit[];
-	// The closest surface point within limit; Distance is straight-line.
-	readonly NearestInTree: (tree: MeshStream, point: Vector3, limit?: number) => TriangleHit | null;
+// What `debug.traceback` returns: a message and the steps under it, innermost
+// first. It has every method of a string, and `+`, a template and `String()` read
+// it as its text; `typeof` and `===` need `String()` first. Iterating it walks a
+// copy of the steps.
+declare interface Traceback extends Omit<String, typeof Symbol.iterator> {
+	readonly Message: string | null;
+	readonly Steps: readonly TracebackStep[];
+	// Copies `other` in below the calling function's own frame, or at the end when
+	// this holds no such frame. `at` names a label or a step number, from one, to
+	// put it below instead. `start` and `stop` copy only what lies between those
+	// two labels of `other`. Returns the same traceback.
+	insert(other: Traceback, at?: string | number | null, start?: string | null, stop?: string | null): Traceback;
+	toJSON(): string;
+	[Symbol.iterator](): IterableIterator<TracebackStep>;
+}
+
+// Joins tracebacks: `traceback.insert(target, other)` is `target.insert(other)`.
+declare const traceback: {
+	insert: (
+		target: Traceback,
+		other: Traceback,
+		at?: string | number | null,
+		start?: string | null,
+		stop?: string | null
+	) => Traceback;
+};
+
+// `traceback` is the message and the caller's stack. `addlabel` marks the current
+// line of the calling function in every later `debug.traceback`, until that call
+// returns; the same name moves the mark, and `Error.stack` does not show it. A
+// profile label opens a span in the frame graph, and the end of the callback
+// closes any left open. Luau's `debug.info` has no form here.
+declare const debug: {
+	traceback: (message?: string | Traceback | null, level?: number) => Traceback;
+	addlabel: (name: string) => void;
+	profilebegin: (label: string) => void;
+	profileend: () => void;
 };
 
 // PNG bytes to and from 8-bit straight alpha RGBA, top row first, as bytes, a
@@ -1940,6 +2325,238 @@ declare const Png: {
 	readonly ToArray2D: (png: MeshStream) => number[][][];
 };
 
+
+// The engine's `math`, beside the language's own `Math`.
+// `docs/engine/MATH.md` is the reference, with every buffer layout.
+//
+// As the Luau declaration describes, with three differences: a miss is `null`,
+// several results are one array, and a buffer is an ArrayBuffer or a
+// typed-array view over the bytes it covers. A buffer answered is an
+// ArrayBuffer.
+type MeshStream = ArrayBuffer | ArrayBufferView;
+
+interface MathMesh {
+	Positions: Vector3[];
+	Indices: number[];
+}
+
+interface MathBufferMesh {
+	Positions: MeshStream;
+	Indices: MeshStream;
+	// Counts default to what the buffers hold.
+	VertexCount?: number;
+	IndexCount?: number;
+	// Defaults to "f32" and "u32".
+	PositionType?: "f32" | "f64";
+	IndexType?: "u16" | "u32";
+	// Bytes. A stride of 0 is tightly packed.
+	PositionOffset?: number;
+	PositionStride?: number;
+	IndexOffset?: number;
+}
+
+// A hit on a mesh. Triangle counts from 0, like the indices; A, B and C are
+// the weights of the hit point on the triangle's corners.
+interface TriangleHit {
+	Triangle: number;
+	Distance: number;
+	Position: Vector3;
+	A: number;
+	B: number;
+	C: number;
+}
+
+// Where one value per row sits in a buffer, in bytes.
+interface MathField {
+	Offset: number;
+	Stride: number;
+	Type: "u8" | "u16" | "u32" | "f32";
+}
+
+// MaxBend is radians per joint; a negative entry is unlimited.
+interface ChainOptions {
+	Iterations?: number;
+	Tolerance?: number;
+	Pole?: Vector3;
+	MaxBend?: number[];
+}
+
+declare const math: {
+	readonly raycast: {
+		// Distance and corner weights. twoSided defaults to true; false skips a
+		// triangle seen from behind.
+		triangle(origin: Vector3, direction: Vector3, a: Vector3, b: Vector3, c: Vector3, limit?: number, twoSided?: boolean): [number, number, number, number] | null;
+		// Distance, and u, v with a at (0, 0), b at (1, 0), c at (1, 1), d at (0, 1).
+		quad(origin: Vector3, direction: Vector3, a: Vector3, b: Vector3, c: Vector3, d: Vector3, limit?: number, twoSided?: boolean): [number, number, number] | null;
+		// Distance, position and normal against a turned box of a full size.
+		box(origin: Vector3, direction: Vector3, frame: CFrame, size: Vector3, limit?: number): [number, Vector3, Vector3] | null;
+		// The same against an axis-aligned box.
+		bounds(origin: Vector3, direction: Vector3, minimum: Vector3, maximum: Vector3, limit?: number): [number, Vector3, Vector3] | null;
+		sphere(origin: Vector3, direction: Vector3, centre: Vector3, radius: number, limit?: number): [number, Vector3, Vector3] | null;
+		// Distance and position, from either side.
+		plane(origin: Vector3, direction: Vector3, point: Vector3, normal: Vector3, limit?: number): [number, Vector3] | null;
+		// The nearest triangle of a tree from `math.mesh.buildTree`, or of a mesh.
+		nearest(triangles: MeshStream | MathMesh | MathBufferMesh, origin: Vector3, direction: Vector3, limit?: number, twoSided?: boolean): TriangleHit | null;
+		// Every triangle met, nearest first.
+		all(triangles: MeshStream | MathMesh | MathBufferMesh, origin: Vector3, direction: Vector3, limit?: number, twoSided?: boolean): TriangleHit[];
+	};
+
+	readonly triangles: {
+		// The closest point, its weights, and its squared distance from p.
+		closestTo(p: Vector3, a: Vector3, b: Vector3, c: Vector3): [Vector3, number, number, number, number];
+		// The weights of p moved straight onto the plane; negative outside.
+		barycentric(p: Vector3, a: Vector3, b: Vector3, c: Vector3): [number, number, number];
+		evaluate(a: Vector3, b: Vector3, c: Vector3, wa: number, wb: number, wc: number): Vector3;
+		// Unit, by the right-hand rule; zero when there is no area.
+		normal(a: Vector3, b: Vector3, c: Vector3): Vector3;
+		area(a: Vector3, b: Vector3, c: Vector3): number;
+		// The nearest point on rows of stride f64 (a, b, c, value) and its value.
+		// A row whose first corner is reach farther than the best is skipped.
+		nearest(rows: MeshStream, count: number, stride: number, x: number, y: number, z: number, reach: number): [number, number, number, number] | null;
+		// The triangles of selected groups that lean toward (ox, oy, oz) past the
+		// threshold cosine, as a new buffer of rows of 11 f64 for `nearest`.
+		facing(mesh: MeshStream, streams: { Positions: number; Triangles: number; TriangleCount: number; Groups: number }, selected: MeshStream, values: MeshStream, ox: number, oy: number, oz: number, threshold: number): ArrayBuffer | null;
+	};
+
+	readonly quads: {
+		// The closest point, its u and v, and its squared distance from p.
+		closestTo(p: Vector3, a: Vector3, b: Vector3, c: Vector3, d: Vector3): [Vector3, number, number, number];
+		evaluate(a: Vector3, b: Vector3, c: Vector3, d: Vector3, u: number, v: number): Vector3;
+		normal(a: Vector3, b: Vector3, c: Vector3, d: Vector3): Vector3;
+		area(a: Vector3, b: Vector3, c: Vector3, d: Vector3): number;
+	};
+
+	readonly segments: {
+		// The closest point and how far along it is, 0 to 1.
+		closestTo(p: Vector3, a: Vector3, b: Vector3): [Vector3, number];
+		// The closest point on each segment, and how far along each.
+		closestBetween(a1: Vector3, b1: Vector3, a2: Vector3, b2: Vector3): [Vector3, Vector3, number, number];
+	};
+
+	readonly boxes: {
+		// p itself when it is inside.
+		closestTo(p: Vector3, frame: CFrame, size: Vector3): Vector3;
+		contains(p: Vector3, frame: CFrame, size: Vector3): boolean;
+		// Zero inside.
+		distance(p: Vector3, frame: CFrame, size: Vector3): number;
+		// The smallest world-aligned box around a turned one: its two corners.
+		bounds(frame: CFrame, size: Vector3): [Vector3, Vector3];
+	};
+
+	readonly planes: {
+		closestTo(p: Vector3, point: Vector3, normal: Vector3): Vector3;
+		// Positive on the side the normal points to.
+		distance(p: Vector3, point: Vector3, normal: Vector3): number;
+	};
+
+	readonly mesh: {
+		// A circle of radius swept along path. Sides default to 16, 3 to 256.
+		tube(path: Vector3[], radius: number, sides?: number, closed?: boolean): MathMesh;
+		tube(path: MeshStream, radius: number, sides?: number, closed?: boolean): MathBufferMesh;
+		// A profile (X radius, Y height) turned about +Y.
+		lathe(profile: Vector3[], sides?: number): MathMesh;
+		lathe(profile: MeshStream, sides?: number): MathBufferMesh;
+		// A loop closed by a fan, its centre raised dome along the loop's normal.
+		cap(loop: Vector3[], dome?: number): MathMesh;
+		cap(loop: MeshStream, dome?: number): MathBufferMesh;
+		// A band between two loops, resampled to one count.
+		stitch(a: Vector3[], b: Vector3[]): MathMesh;
+		stitch(a: MeshStream, b: MeshStream): MathBufferMesh;
+		merge(a: MathMesh, b: MathMesh): MathMesh;
+		merge(a: MathBufferMesh, b: MathBufferMesh): MathBufferMesh;
+		// Every triangle split into four, flat.
+		subdivide(mesh: MathMesh): MathMesh;
+		subdivide(mesh: MathBufferMesh): MathBufferMesh;
+		// Reflected across the plane through the origin normal to axis, and joined.
+		mirror(mesh: MathMesh, axis?: "X" | "Y" | "Z"): MathMesh;
+		mirror(mesh: MathBufferMesh, axis?: "X" | "Y" | "Z"): MathBufferMesh;
+		// Vertices within tolerance (default 1e-4) become one.
+		weld(mesh: MathMesh, tolerance?: number): MathMesh;
+		weld(mesh: MathBufferMesh, tolerance?: number): MathBufferMesh;
+		// Points spread over the surface by area, the same for the same seed.
+		scatter(mesh: MathMesh | MathBufferMesh, count: number, seed?: number): { Triangle: number; A: number; B: number; C: number; Position: Vector3 }[];
+		// One unit normal per vertex, each face weighted by its area.
+		normals(mesh: MathMesh): Vector3[];
+		normals(mesh: MathBufferMesh): ArrayBuffer;
+		// A tree for `math.raycast` and `closestTo`. It copies the corners, so
+		// build it again after they move.
+		buildTree(mesh: MathMesh | MathBufferMesh): ArrayBuffer | null;
+		treeTriangleCount(tree: MeshStream): number;
+		// The closest surface point within limit of p.
+		closestTo(triangles: MeshStream | MathMesh | MathBufferMesh, p: Vector3, limit?: number): TriangleHit | null;
+		// Whether the mesh is buffers these functions read in place: the layout
+		// fits the buffers. Never raises.
+		isBufferCompatible(mesh: unknown): boolean;
+		// What is wrong with a mesh, its indices included; null when it is whole.
+		validate(mesh: unknown): string | null;
+
+		bandsInto(indices: MeshStream, rings: number, sides: number, closed: boolean): boolean;
+		tubeInto(positions: MeshStream, points: MeshStream, count: number, radius: number, taper: number, sides: number, closed: boolean): boolean;
+		latheInto(positions: MeshStream, profile: MeshStream, rows: number, sides: number, ox: number, oy: number, oz: number): boolean;
+		capInto(positions: MeshStream, indices: MeshStream, points: MeshStream, count: number, height: number, rings: number, flip: boolean): boolean;
+		stitchInto(positions: MeshStream, a: MeshStream, aCount: number, b: MeshStream, bCount: number, count: number): boolean;
+		mirrorInto(positions: MeshStream, indices: MeshStream, source: MeshStream, vertices: number, sourceIndices: MeshStream, indexCount: number): boolean;
+		// The vertex count written, or false.
+		subdivideInto(positions: MeshStream, indices: MeshStream, source: MeshStream, vertices: number, sourceIndices: MeshStream, indexCount: number): number | false;
+		mergeInto(positions: MeshStream, indices: MeshStream, a: MeshStream, aVertices: number, aIndices: MeshStream, aIndexCount: number, b: MeshStream, bVertices: number, bIndices: MeshStream, bIndexCount: number): boolean;
+		// Linear blend skinning: 3x4 row-major matrices, 4 u16 indices and 4 f32
+		// weights per vertex.
+		skinInto(out: MeshStream, input: MeshStream, matrices: MeshStream, indices: MeshStream, weights: MeshStream, count: number): boolean;
+		// weld names each vertex's canonical vertex, so a seam shares a normal.
+		normalsInto(out: MeshStream, positions: MeshStream, triangles: MeshStream, weld: MeshStream | null | undefined, count: number): boolean;
+		// Masked Laplacian smoothing; vertex v's neighbours are
+		// neighbours[offsets[v]] up to neighbours[offsets[v + 1]].
+		smoothInto(out: MeshStream, positions: MeshStream, offsets: MeshStream, neighbours: MeshStream, mask: MeshStream | null | undefined, iterations: number, amount: number): boolean;
+		// f32 depth under each vertex along its inward normal, marched through a
+		// cell hash from starts[v] (limit skips it), plus inset.
+		depthInto(out: MeshStream, positions: MeshStream, normals: MeshStream, triangles: MeshStream, triangleCount: number, vertexCount: number, starts: MeshStream, limit: number, cell: number, inset: number): boolean;
+	};
+
+	// Arithmetic over f32 values and u32 indices.
+	readonly streams: {
+		// out[i] += a * x[i].
+		axpy(out: MeshStream, a: number, x: MeshStream, count: number): boolean;
+		// out[v * stride + k] += weights[v] * x[v * stride + k].
+		weightedAxpy(out: MeshStream, weights: MeshStream, x: MeshStream, count: number, stride: number): boolean;
+		// out[i] = input[indices[i]], each element width 4-byte words.
+		gather(out: MeshStream, input: MeshStream, indices: MeshStream, width: number): boolean;
+		// out[indices[i]] = input[i]; a later entry wins a shared slot.
+		scatter(out: MeshStream, input: MeshStream, indices: MeshStream, width: number): boolean;
+		// components values per row from input (row indices[indexOffset / 4 + r]
+		// when given) to out row r, converted as value * multiply / divide.
+		interleave(out: MeshStream, to: MathField, input: MeshStream, from: MathField, components: number, count: number, indices?: MeshStream, indexOffset?: number, multiply?: number, divide?: number): boolean;
+	};
+
+	// The inner loops of a script's own cloth, soft tissue and soft bones, over
+	// f64 values.
+	readonly deform: {
+		// XPBD links: per link u32 a, u32 b, f64 rest, compliance, squashCompliance.
+		solveLinks(positions: MeshStream, weights: MeshStream, links: MeshStream, count: number, iterations: number): boolean;
+		shapeMatch(positions: MeshStream, pinned: MeshStream, offsets: MeshStream, members: MeshStream, rest: MeshStream, clusters: number, share: number): boolean;
+		dualQuaternionSkin(out: MeshStream, rest: MeshStream, bones: MeshStream, boneCount: number, offsets: MeshStream, influences: MeshStream, vertices: number, girth: number): boolean;
+	};
+
+	readonly raster: {
+		// Capsules (9 f32: a, b, radius, strength, kind) painted into one UDIM
+		// tile of RGBA8 pixels; mesh streams are byte offsets into `mesh`. Whether
+		// any texel was written (or raised, with channels); null when refused.
+		capsules(pixels: MeshStream, width: number, height: number, tile: number, mesh: MeshStream, streams: { Triangles: number; TriangleCount: number; CornerVertex: number; CornerUV: number; Positions: number }, values: MeshStream, capsules: MeshStream, count: number, kinds: MeshStream, cell: number, channels?: boolean): boolean | null;
+	};
+
+	// Bone chains: joint positions root first, or local frames where locals[i] is
+	// bone i in bone i - 1 and locals[1] the root bone in base.
+	readonly kinematics: {
+		forward(base: CFrame, locals: CFrame[]): CFrame[];
+		toLocal(base: CFrame, worlds: CFrame[]): CFrame[];
+		// Analytic three-joint solve; the knee bends toward pole.
+		twoBone(root: Vector3, mid: Vector3, tip: Vector3, target: Vector3, pole?: Vector3): { Mid: Vector3; Tip: Vector3; Reached: boolean };
+		fabrik(joints: Vector3[], target: Vector3, options?: ChainOptions): { Joints: Vector3[]; Error: number; Iterations: number };
+		// Turns local rotations only, so bone twist is kept.
+		ccd(base: CFrame, locals: CFrame[], target: Vector3, options?: ChainOptions): { Locals: CFrame[]; Error: number; Iterations: number };
+		// World frames moved onto solved joints, each turned the least way.
+		aim(worlds: CFrame[], joints: Vector3[]): CFrame[];
+	};
+};
 // --- the class tree -------------------------------------------------------
 
 declare interface Instance {
@@ -2006,13 +2623,25 @@ declare interface Instance {
 	SetLinearVelocity(velocity: Vector3): void;
 	SetAngularVelocity(velocity: Vector3): void;
 	ApplyImpulse(impulse: Vector3): void;
+	ApplyImpulseAtPosition(impulse: Vector3, position: Vector3): void;
+	ApplyAngularImpulse(impulse: Vector3): void;
+	// A constraint's load over the last physics step, newtons and newton metres.
+	GetConstraintForce(): number;
+	GetConstraintTorque(): number;
 	SetAppliedForce(force: Vector3): void;
 	SetAppliedTorque(torque: Vector3): void;
 	// WeatherCompute only. Missing, disabled or unavailable models return null.
 	Sample(positionMetres: Vector3, groundHeightMetres?: number | null): WeatherSample | null;
+	// WeatherVortex only. Null while it is disabled or outside a WeatherCompute.
+	SampleVortex(positionMetres: Vector3): WeatherVortexSample | null;
 	SetSpawnSamples(samples: ArrayBuffer): boolean;
 	SetLayer(index: number, colour: Color3, alpha: number, size: number, acceleration: Vector3): boolean;
 	Break(): number;
+	// BreakGroup only. Breaks one piece off and lets go what it held up.
+	BreakPiece(piece: Instance): number;
+	// BreakGroup only. Replaces a Block part with a grid of welded pieces, held up by
+	// `foundation`. Answers how many were made.
+	BakePieces(part: Instance, divisions: Vector3, foundation?: Instance): number;
 	SetLocalTransparency(value: number): void;
 	GetPortalTransit(): [number, CFrame, number];
 	GetRenderCFrame(): CFrame;
@@ -2025,6 +2654,7 @@ declare interface Instance {
 	SetVertexColor(vertex: number, colour: Color3, alpha?: number): boolean;
 	SetGeometry(vertices: { Position: Vector3; Normal?: Vector3; UV?: Vector2; Color?: Color3; Alpha?: number; Joints?: number[]; Weights?: number[] }[], indices: number[]): Promise<boolean>;
 	SetGeometryFromBuffer(layout: EditableMeshBufferLayout, vertices: ArrayBuffer | ArrayBufferView, indices: ArrayBuffer | ArrayBufferView): Promise<boolean>;
+	SetGeometryFromMesh(mesh: MathMesh): boolean;
 	SetGeometryFromFields(layout: EditableMeshBufferLayout, fields: { at: number; type: string; components: number; source: number; offset?: number; stride?: number; from: string; rows?: number; rowOffset?: number; multiply?: number; divide?: number }[], indices: ArrayBuffer | ArrayBufferView, ...sources: (ArrayBuffer | ArrayBufferView)[]): Promise<boolean>;
 	SetVertexSkin(vertex: number, joints: number[], weights: number[]): boolean;
 	GetVertexSkin(vertex: number): { Joints: number[]; Weights: number[] } | null;
@@ -2063,6 +2693,10 @@ declare interface Instance {
 	GetTornCount(): number;
 	Mend(): number;
 	Reset(): boolean;
+	GetPieces(): { Id: number; Held: boolean; Particles: number; Stretch: number }[];
+	GetParticlePieces(): number[];
+	DropPiece(id: number): boolean;
+	GetStretch(): number[];
 	Solve(): boolean;
 	GetChain(): Instance[];
 	SetChain(bones: Instance[]): boolean;
@@ -2086,6 +2720,7 @@ declare interface Instance {
 	GetContacts(): { Contactor: string; Point: Vector3; Normal: Vector3; Depth: number; Pressure: number }[];
 	GetContactors(): Instance[];
 	readonly Touched: InstanceSignal;
+	readonly TouchEnded: InstanceSignal;
 	TrackVertex(vertex: number): Instance;
 	TrackTriangle(triangle: number, weights?: Vector3, normalOffset?: number): Instance;
 	TrackClosest(point: Vector3): Instance | undefined;
@@ -2128,7 +2763,7 @@ declare interface Instance {
 	ClearCache(): void;
 	/** CPU-evaluated texels of an ImageGraph output in its format, or an EditableImage's RGBA8; null when a graph source cannot resolve in this world. */
 	ReadImage(output?: string): ArrayBuffer | null;
-	/** MeshPart UDIM set for one texture slot; null or {} clears it. */
+	/** Material UDIM set for one texture slot such as ColorMap; null or {} clears it. */
 	SetTileTextures(slot: string, tiles: { [tile: number]: string } | null): void;
 	/** A value the part's shader declares with #pragma parameter; null restores its default. */
 	SetMaterialParameter(name: string, value: number | Vector2 | Vector3 | Color3 | Rect | null): void;
@@ -2154,8 +2789,9 @@ declare interface Instance {
 	readonly OnMouse2Down: GuiSignal;
 	readonly OnMouse2Up: GuiSignal;
 	readonly OnMouse2Changed: PointerSignal;
-	readonly InputBegan: GuiSignal;
-	readonly InputEnded: GuiSignal;
+	readonly InputBegan: InputObjectSignal;
+	readonly InputChanged: InputObjectSignal;
+	readonly InputEnded: InputObjectSignal;
 	readonly MouseEnter: PointerSignal;
 	readonly MouseLeave: PointerSignal;
 	readonly MouseMoved: PointerSignal;
@@ -2182,6 +2818,7 @@ declare interface Folder extends Instance {
 	Lod1Distance: number;
 	Lod2Distance: number;
 	Lod3Distance: number;
+	StreamingMode: Enum.StreamingMode;
 }
 
 declare interface Configuration extends Instance {
@@ -2192,6 +2829,7 @@ declare interface PVInstance extends Instance {
 	Orientation: Vector3;
 	PivotOffset: CFrame;
 	Position: Vector3;
+	StreamingMode: Enum.StreamingMode;
 }
 
 declare interface VectorField2D extends PVInstance {
@@ -2241,10 +2879,14 @@ declare interface BasePart extends PVInstance {
 	AutoLodLevels: number;
 	AutoLodStrategy: Enum.AutoMeshLODStrategy;
 	AutoLodTargetQuadArea: number;
+	BreakImpulse: number;
+	BreakStress: number;
+	BreakStressTime: number;
 	CanCollide: boolean;
 	CanQuery: boolean;
 	CanTouch: boolean;
 	CastShadow: boolean;
+	CollisionDetection: Enum.CollisionDetection;
 	CollisionGeometry: string;
 	CollisionGroup: string;
 	CollisionShape: Enum.ShapeKind;
@@ -2266,12 +2908,14 @@ declare interface BasePart extends PVInstance {
 	Lod3Distance: number;
 	readonly Mass: number;
 	Material: Enum.Material;
+	MaterialInstance: Material | null;
 	PostProcessEffectNode: string;
 	RenderFeatureDisableMask: number;
 	RenderFeatureEnableMask: number;
 	ResampleMode: Enum.ResamplerMode;
 	Size: Vector3;
 	SurfaceColor: Color3;
+	SurfaceName: string;
 	Transparency: number;
 	Visible: boolean;
 }
@@ -2302,6 +2946,9 @@ declare interface Model extends PVInstance {
 }
 
 declare interface BreakGroup extends Model {
+	AutoBreak: boolean;
+	DebrisLifetime: number;
+	MaximumDebris: number;
 }
 
 declare interface WorldRoot extends Model {
@@ -2311,7 +2958,13 @@ declare interface WorldModel extends WorldRoot {
 }
 
 declare interface Tool extends Model {
+	Enabled: boolean;
 	Grip: CFrame;
+	ManualActivationOnly: boolean;
+	readonly Activated: GuiSignal;
+	readonly Deactivated: GuiSignal;
+	Activate(): void;
+	Deactivate(): void;
 }
 
 declare interface Accessory extends Model {
@@ -2332,9 +2985,6 @@ declare interface MeshPart extends BasePart {
 	CustomLodBillboardTexture: string;
 	CustomLodLevels: number;
 	CustomLodTargetQuadArea: number;
-	EmissiveMap: string;
-	HeightMap: string;
-	IndexOfRefraction: number;
 	Lod1MeshId: string;
 	Lod1Ratio: number;
 	Lod2MeshId: string;
@@ -2347,19 +2997,6 @@ declare interface MeshPart extends BasePart {
 	MaterialTexture0: string;
 	MaterialTexture1: string;
 	MeshId: string;
-	MetalnessMap: string;
-	NormalMap: string;
-	OcclusionMap: string;
-	PackedHeightChannel: number;
-	PackedMetalnessChannel: number;
-	PackedOcclusionChannel: number;
-	PackedPbrMap: string;
-	PackedRoughnessChannel: number;
-	RoughnessMap: string;
-	SpecularFactor: number;
-	TextureID: string;
-	Thickness: number;
-	TransmissionFactor: number;
 	readonly TrianglesCount: number;
 }
 
@@ -2398,16 +3035,35 @@ declare interface SurfaceCamera extends Camera {
 }
 
 declare interface Sound extends Instance {
+	readonly IsLoaded: boolean;
+	readonly IsPaused: boolean;
+	readonly IsPlaying: boolean;
 	Looped: boolean;
 	Pan: number;
+	PlaybackSpeed: number;
 	Playing: boolean;
 	RollOffMaxDistance: number;
 	RollOffMinDistance: number;
+	SoundGroup: SoundGroup | null;
 	SoundId: string;
+	readonly TimeLength: number;
+	TimePosition: number;
 	Volume: number;
+	Play(): void;
+	Pause(): void;
+	Resume(): void;
+	Stop(): void;
+	readonly Loaded: SoundSignal;
+	readonly Played: SoundSignal;
+	readonly Paused: SoundSignal;
+	readonly Resumed: SoundSignal;
+	readonly Stopped: SoundSignal;
+	readonly Ended: SoundSignal;
+	readonly DidLoop: SoundLoopSignal;
 }
 
 declare interface SoundGroup extends Instance {
+	Volume: number;
 }
 
 declare interface Attachment extends Instance {
@@ -2418,13 +3074,29 @@ declare interface Attachment extends Instance {
 }
 
 declare interface Material extends Instance {
+	ColorMap: string;
 	Effect: Enum.SurfaceEffect;
+	EmissiveMap: string;
+	HeightMap: string;
+	IndexOfRefraction: number;
 	Keywords: string;
 	MaterialId: string;
 	MaterialTexture0: string;
 	MaterialTexture1: string;
+	MetalnessMap: string;
+	NormalMap: string;
+	OcclusionMap: string;
+	PackedHeightChannel: number;
+	PackedMetalnessChannel: number;
+	PackedOcclusionChannel: number;
+	PackedPbrMap: string;
+	PackedRoughnessChannel: number;
 	Parameters: string;
+	RoughnessMap: string;
 	Shader: string;
+	SpecularFactor: number;
+	Thickness: number;
+	TransmissionFactor: number;
 }
 
 declare interface Humanoid extends Instance {
@@ -2441,19 +3113,21 @@ declare interface Humanoid extends Instance {
 	MaxHealth: number;
 	MaxSlopeAngle: number;
 	readonly MoveDirection: Vector3;
+	PlatformStand: boolean;
 	RootPart: Instance;
 	readonly SimulationTier: string;
 	StepHeight: number;
 	WalkSpeed: number;
 	Move(direction: Vector3, relativeToCamera?: boolean): void;
 	GetState(): string;
-	ChangeState(state: string): boolean;
-	SetStateEnabled(state: string, enabled: boolean): void;
-	GetStateEnabled(state: string): boolean;
+	ChangeState(state: string | EnumItem): boolean;
+	SetStateEnabled(state: string | EnumItem, enabled: boolean): void;
+	GetStateEnabled(state: string | EnumItem): boolean;
 	readonly StateChanged: StateChangedSignal;
 	readonly Died: DiedSignal;
 	readonly Jumping: StateActiveSignal;
 	readonly FreeFalling: StateActiveSignal;
+	readonly PlatformStanding: StateActiveSignal;
 	readonly Running: RunningSignal;
 }
 
@@ -2486,7 +3160,16 @@ declare interface StringValue extends ValueBase {
 }
 
 declare interface LocalizationTable extends ValueBase {
+	SourceLocaleId: string;
 	Value: string;
+	GetEntries(): LocalizationEntry[];
+	SetEntries(entries: LocalizationEntry[]): void;
+	SetEntry(entry: LocalizationEntry): void;
+	SetEntryValue(key: string | null, source: string | null, context: string | null, localeId: string, text: string): void;
+	SetEntryKey(key: string | null, source: string | null, context: string | null, newKey: string): void;
+	RemoveEntry(key: string | null, source?: string | null, context?: string | null): void;
+	RemoveEntryValue(key: string | null, source: string | null, context: string | null, localeId: string): void;
+	RemoveTargetLocale(localeId: string): void;
 }
 
 declare interface BoolValue extends ValueBase {
@@ -2515,6 +3198,10 @@ declare interface ObjectValue extends ValueBase {
 
 declare interface Vector3Value extends ValueBase {
 	Value: Vector3;
+}
+
+declare interface RayValue extends ValueBase {
+	Value: Ray;
 }
 
 declare interface Bone extends Instance {
@@ -2651,6 +3338,7 @@ declare interface PhysicalParticleField extends PVInstance {
 	SourceChannel: Enum.ParticleChannel;
 	SourceScale: number;
 	Velocity: Vector3;
+	WindResponse: number;
 }
 
 declare interface ShaderLens extends PVInstance {
@@ -2692,10 +3380,19 @@ declare interface SkyboxCompute extends Instance {
 
 declare interface Constraint extends Instance {
 	readonly Active: boolean;
+	AngularActuator: Enum.ActuatorType;
+	AngularVelocity: number;
 	Attachment0: Instance;
 	Attachment1: Instance;
+	BreakForce: number;
+	BreakTorque: number;
+	readonly Broken: boolean;
 	Damping: number;
+	DisableCollisions: boolean;
 	Enabled: boolean;
+	LimitsEnabled: boolean;
+	LinearActuator: Enum.ActuatorType;
+	LinearVelocity: number;
 	LowerAngle: number;
 	LowerLimit: number;
 	MaxForce: number;
@@ -2736,6 +3433,10 @@ declare interface JointInstance extends Instance {
 declare interface Weld extends JointInstance {
 }
 
+declare interface Motor6D extends JointInstance {
+	Transform: CFrame;
+}
+
 declare interface WeldConstraint extends Instance {
 	readonly Active: boolean;
 	Enabled: boolean;
@@ -2774,6 +3475,7 @@ declare interface FogEffect extends Instance {
 
 declare interface WeatherCompute extends CloudCompute {
 	readonly AlgorithmVersion: number;
+	AmbientDimming: number;
 	AtmosphereDensityStrength: number;
 	AtmosphereGlareSuppression: number;
 	AtmosphereHazeStrength: number;
@@ -2782,7 +3484,13 @@ declare interface WeatherCompute extends CloudCompute {
 	BaseTemperatureCelsius: number;
 	BoundaryX: Enum.WeatherBoundary;
 	BoundaryZ: Enum.WeatherBoundary;
+	CellLifetimeSeconds: number;
 	CellSizeMetres: number;
+	CellSpacingMetres: number;
+	CellStrength: number;
+	CellUpdraftMetresPerSecond: number;
+	ColdPoolCelsius: number;
+	ColdPoolDepthMetres: number;
 	CondensateScale: number;
 	Coverage: number;
 	readonly DefinitionRevision: number;
@@ -2791,12 +3499,33 @@ declare interface WeatherCompute extends CloudCompute {
 	FeatureCells: number;
 	FogStrength: number;
 	FrontContrast: number;
+	FrontDropCelsius: number;
+	FrontHeadingDegrees: number;
+	FrontOffsetMetres: number;
+	FrontSpeedMetresPerSecond: number;
+	FrontWidthMetres: number;
 	GroundVapourFluxKilogramsPerSquareMetreSecond: number;
 	GrowthRate: number;
 	HailIntensity: number;
 	HorizonDistanceMetres: number;
 	IceFraction: number;
 	LayerName: string;
+	Level1AltitudeMetres: number;
+	Level1TemperatureCelsius: number;
+	Level1VapourMixingRatio: number;
+	Level1WindMetresPerSecond: Vector3;
+	Level2AltitudeMetres: number;
+	Level2TemperatureCelsius: number;
+	Level2VapourMixingRatio: number;
+	Level2WindMetresPerSecond: Vector3;
+	Level3AltitudeMetres: number;
+	Level3TemperatureCelsius: number;
+	Level3VapourMixingRatio: number;
+	Level3WindMetresPerSecond: Vector3;
+	Level4AltitudeMetres: number;
+	Level4TemperatureCelsius: number;
+	Level4VapourMixingRatio: number;
+	Level4WindMetresPerSecond: Vector3;
 	LiftMetresPerSecond: number;
 	LightningRate: number;
 	LodError: number;
@@ -2807,6 +3536,7 @@ declare interface WeatherCompute extends CloudCompute {
 	Paused: boolean;
 	PrecipitationRate: number;
 	PressureVariationHectopascals: number;
+	RainEvaporation: number;
 	RainFallSpeedMetresPerSecond: number;
 	ShadowCascades: number;
 	ShadowDistanceMetres: number;
@@ -2815,6 +3545,7 @@ declare interface WeatherCompute extends CloudCompute {
 	ShadowUpdateSeconds: number;
 	ShadowsEnabled: boolean;
 	ShearMetresPerSecond: number;
+	SoundingLevels: number;
 	StormIntensity: number;
 	TemperatureLapseCelsiusPerKilometre: number;
 	TemperatureVariationCelsius: number;
@@ -2851,6 +3582,7 @@ declare interface LightEmitter extends Instance {
 }
 
 declare interface ClothGroup extends Instance {
+	Bounciness: number;
 	CentrifugalScale: number;
 	CollideWithParts: boolean;
 	ColliderGroup: string;
@@ -2865,6 +3597,7 @@ declare interface ClothGroup extends Instance {
 	PushParts: boolean;
 	SelfCollision: boolean;
 	ShowParticles: boolean;
+	ShowStress: boolean;
 	Solver: Enum.ClothSolver;
 	Substeps: number;
 	TeleportDistance: number;
@@ -2887,21 +3620,19 @@ declare interface ClothLattice extends Instance {
 	Color: Color3;
 	Columns: number;
 	Elasticity: number;
-	EmissiveMap: string;
 	EmissiveStrength: number;
+	Fabric: Enum.ClothFabric;
 	Height: number;
 	Mass: number;
-	MetalnessMap: string;
-	NormalMap: string;
+	MaterialInstance: Material | null;
+	MaxStretch: number;
 	Rigidity: number;
-	RoughnessMap: string;
 	Rows: number;
 	ShearStrength: number;
 	SpringDamping: number;
 	StretchMode: Enum.ClothStretchMode;
 	StretchStrength: number;
 	TearStretch: number;
-	TextureID: string;
 	TextureScale: number;
 	Transparency: number;
 	UVMode: Enum.ClothUVMode;
@@ -3270,6 +4001,31 @@ declare interface MeshDeformer extends Instance {
 	Program: string;
 }
 
+declare interface WeatherVortex extends Instance {
+	CoreRadiusMetres: number;
+	CounterClockwise: boolean;
+	DebrisDensity: number;
+	DowndraftMetresPerSecond: number;
+	Enabled: boolean;
+	Energy: number;
+	GroundFriction: number;
+	Humidity: number;
+	InflowMetresPerSecond: number;
+	InfluenceRadiusMetres: number;
+	LifecycleSeconds: number;
+	OriginMetres: Vector3;
+	OriginSeconds: number;
+	OutflowMetresPerSecond: number;
+	PressureDropHectopascals: number;
+	TangentialMetresPerSecond: number;
+	Tightness: number;
+	TopHeightMetres: number;
+	TranslationMetresPerSecond: Vector3;
+	TurbulenceMetresPerSecond: number;
+	UpdraftMetresPerSecond: number;
+	UpperWindMetresPerSecond: Vector3;
+}
+
 declare interface ShaderScript extends Instance {
 	readonly CompileError: string;
 	readonly Revision: number;
@@ -3307,6 +4063,15 @@ declare interface RenderPass extends Instance {
 	Scale: number;
 	Shader: string;
 	Stage: Enum.PassStage;
+}
+
+declare interface RenderCamera extends Camera {
+	AutoRender: boolean;
+	readonly ContentId: string;
+	FPS: number;
+	TransparentBackground: boolean;
+	WorldPasses: boolean;
+	Render(): void;
 }
 
 declare interface LensShader extends Instance {
@@ -3356,11 +4121,42 @@ declare interface ModuleScript extends LuaSourceContainer {
 }
 
 declare interface RemoteEvent extends Instance {
-	FireServer(payload: string): void;
+	FireServer(...values: unknown[]): void;
+	FireClient(player: Player, ...values: unknown[]): void;
+	FireAllClients(...values: unknown[]): void;
 	readonly OnServerEvent: RemoteEventSignal;
+	readonly OnClientEvent: RemoteClientEventSignal;
+}
+
+declare interface RemoteFunction extends Instance {
+	InvokeServer(...values: unknown[]): Promise<any>;
+	InvokeClient(player: Player, ...values: unknown[]): Promise<any>;
+	set OnServerInvoke(callback: ((player: Player, ...values: any[]) => unknown) | null);
+	set OnClientInvoke(callback: ((...values: any[]) => unknown) | null);
 }
 
 declare interface BindableEvent extends Instance {
+	Fire(...values: unknown[]): void;
+	readonly Event: RemoteClientEventSignal;
+}
+
+declare interface BindableFunction extends Instance {
+	Invoke(...values: unknown[]): Promise<any>;
+	set OnInvoke(callback: ((...values: any[]) => unknown) | null);
+}
+
+declare interface TeleportOptions extends Instance {
+	ReservedServerAccessCode: string;
+	ServerInstanceId: string;
+	ShouldReserveServer: boolean;
+	SetTeleportData(data: unknown): void;
+	GetTeleportData(): unknown;
+}
+
+declare interface Translator extends Instance {
+	readonly LocaleId: string;
+	Translate(context: Instance | null, text: string): string;
+	FormatByKey(key: string, args?: Record<string, string | number> | (string | number)[]): string;
 }
 
 declare interface PluginGuiService extends Instance {
@@ -3549,6 +4345,10 @@ declare interface GuiService extends Instance {
 	AutoSelectGuiEnabled: boolean;
 	MenuIsOpen: boolean;
 	SelectedObject: Instance;
+	readonly TopbarInset: Rect;
+	GetGuiInset(): [Vector2, Vector2];
+	GetInsetArea(screenInsets: Enum.ScreenInsets): Rect;
+	IsTenFootInterface(): boolean;
 }
 
 declare interface GuiBase3d extends GuiBase {
@@ -3629,11 +4429,30 @@ declare interface GuiBase2d extends GuiBase {
 	readonly AbsolutePosition: Vector2;
 	readonly AbsoluteRotation: number;
 	readonly AbsoluteSize: Vector2;
+	AutoLocalize: boolean;
+	RootLocalizationTable: LocalizationTable | null;
 }
 
 declare interface GuiObject extends GuiBase2d {
 	Active: boolean;
 	AnchorPoint: Vector2;
+	ArrangeCellPadding: UDim2;
+	ArrangeCellSize: UDim2;
+	ArrangeFillDirection: Enum.FillDirection;
+	ArrangeHorizontalAlignment: Enum.HorizontalAlignment;
+	ArrangeHorizontalFlex: Enum.UIFlexAlignment;
+	ArrangeItemLineAlignment: Enum.ItemLineAlignment;
+	ArrangeMaxCells: number;
+	ArrangeMode: Enum.ArrangeMode;
+	ArrangePadding: UDim;
+	ArrangeSortOrder: Enum.SortOrder;
+	ArrangeStartCorner: Enum.StartCorner;
+	ArrangeVerticalAlignment: Enum.VerticalAlignment;
+	ArrangeVerticalFlex: Enum.UIFlexAlignment;
+	ArrangeWraps: boolean;
+	AspectDominantAxis: Enum.DominantAxis;
+	AspectMode: Enum.AspectMode;
+	AspectRatioValue: number;
 	AutomaticSize: Enum.AutomaticSize;
 	BackgroundColor3: Color3;
 	BackgroundTransparency: number;
@@ -3641,19 +4460,37 @@ declare interface GuiObject extends GuiBase2d {
 	BorderMode: Enum.BorderMode;
 	BorderSizePixel: number;
 	ClipsDescendants: boolean;
+	CornerMode: Enum.CornerMode;
+	CornerSize: UDim;
+	readonly GuiState: Enum.GuiState;
 	Interactable: boolean;
 	LayoutOrder: number;
 	NextSelectionDown: Instance;
 	NextSelectionLeft: Instance;
 	NextSelectionRight: Instance;
 	NextSelectionUp: Instance;
+	OutlineColor3: Color3;
+	OutlineLineJoin: Enum.LineJoinMode;
+	OutlineMode: Enum.OutlineMode;
+	OutlineThickness: number;
+	OutlineTransparency: number;
+	PaddingAll: UDim;
+	PaddingBottom: UDim;
+	PaddingLeft: UDim;
+	PaddingMode: Enum.PaddingMode;
+	PaddingRight: UDim;
+	PaddingTop: UDim;
 	Position: UDim2;
 	Rotation: number;
+	ScaleFactor: number;
 	Selectable: boolean;
 	SelectionImageObject: Instance;
 	SelectionOrder: number;
 	Size: UDim2;
 	SizeConstraint: Enum.SizeConstraint;
+	SizeLimitMax: Vector2;
+	SizeLimitMin: Vector2;
+	SizeLimitMode: Enum.SizeLimitMode;
 	Visible: boolean;
 	ZIndex: number;
 	VirtualHover(): void;
@@ -3811,10 +4648,16 @@ declare interface TextButton extends GuiButton {
 	LocalizationArgumentCount: number;
 	LocalizationKey: string;
 	MaxVisibleGraphemes: number;
+	OpenTypeFeatures: string;
+	readonly OpenTypeFeaturesError: string;
 	RichText: boolean;
 	Text: string;
 	readonly TextBounds: Vector2;
 	TextColor3: Color3;
+	TextDirection: Enum.TextDirection;
+	TextFitMax: number;
+	TextFitMin: number;
+	TextFitMode: Enum.TextFitMode;
 	readonly TextFits: boolean;
 	TextScaled: boolean;
 	TextSize: number;
@@ -3825,6 +4668,10 @@ declare interface TextButton extends GuiButton {
 	TextWrapped: boolean;
 	TextXAlignment: Enum.TextXAlignment;
 	TextYAlignment: Enum.TextYAlignment;
+	SetLocalizedStringArgument(name: string, value: string): void;
+	SetLocalizedNumberArgument(name: string, value: number): void;
+	SetLocalizedDateArgument(name: string, unixSeconds: number): void;
+	ClearLocalizedArgument(name: string): void;
 }
 
 declare interface ImageButton extends GuiButton {
@@ -3834,6 +4681,7 @@ declare interface ImageButton extends GuiButton {
 	ImageRectOffset: Vector2;
 	ImageRectSize: Vector2;
 	ImageTransparency: number;
+	readonly IsLoaded: boolean;
 	PressedImage: string;
 	ResampleMode: Enum.ResamplerMode;
 	ScaleType: Enum.ScaleType;
@@ -3853,10 +4701,16 @@ declare interface TextLabel extends GuiLabel {
 	LocalizationArgumentCount: number;
 	LocalizationKey: string;
 	MaxVisibleGraphemes: number;
+	OpenTypeFeatures: string;
+	readonly OpenTypeFeaturesError: string;
 	RichText: boolean;
 	Text: string;
 	readonly TextBounds: Vector2;
 	TextColor3: Color3;
+	TextDirection: Enum.TextDirection;
+	TextFitMax: number;
+	TextFitMin: number;
+	TextFitMode: Enum.TextFitMode;
 	readonly TextFits: boolean;
 	TextScaled: boolean;
 	TextSize: number;
@@ -3867,6 +4721,10 @@ declare interface TextLabel extends GuiLabel {
 	TextWrapped: boolean;
 	TextXAlignment: Enum.TextXAlignment;
 	TextYAlignment: Enum.TextYAlignment;
+	SetLocalizedStringArgument(name: string, value: string): void;
+	SetLocalizedNumberArgument(name: string, value: number): void;
+	SetLocalizedDateArgument(name: string, unixSeconds: number): void;
+	ClearLocalizedArgument(name: string): void;
 }
 
 declare interface ImageLabel extends GuiLabel {
@@ -3875,6 +4733,7 @@ declare interface ImageLabel extends GuiLabel {
 	ImageRectOffset: Vector2;
 	ImageRectSize: Vector2;
 	ImageTransparency: number;
+	readonly IsLoaded: boolean;
 	ResampleMode: Enum.ResamplerMode;
 	ScaleType: Enum.ScaleType;
 	Shader: string;
@@ -3893,6 +4752,8 @@ declare interface TextBox extends GuiObject {
 	LocalizationKey: string;
 	MaxVisibleGraphemes: number;
 	MultiLine: boolean;
+	OpenTypeFeatures: string;
+	readonly OpenTypeFeaturesError: string;
 	Password: boolean;
 	PlaceholderColor3: Color3;
 	PlaceholderText: string;
@@ -3901,7 +4762,11 @@ declare interface TextBox extends GuiObject {
 	Text: string;
 	readonly TextBounds: Vector2;
 	TextColor3: Color3;
+	TextDirection: Enum.TextDirection;
 	TextEditable: boolean;
+	TextFitMax: number;
+	TextFitMin: number;
+	TextFitMode: Enum.TextFitMode;
 	readonly TextFits: boolean;
 	TextScaled: boolean;
 	TextSize: number;
@@ -3912,6 +4777,10 @@ declare interface TextBox extends GuiObject {
 	TextWrapped: boolean;
 	TextXAlignment: Enum.TextXAlignment;
 	TextYAlignment: Enum.TextYAlignment;
+	SetLocalizedStringArgument(name: string, value: string): void;
+	SetLocalizedNumberArgument(name: string, value: number): void;
+	SetLocalizedDateArgument(name: string, unixSeconds: number): void;
+	ClearLocalizedArgument(name: string): void;
 	CaptureFocus(): void;
 	ReleaseFocus(): void;
 	VirtualFocus(): void;
@@ -3934,6 +4803,23 @@ declare interface ViewportFrame extends GuiObject {
 	UpdateMode: Enum.ViewportUpdateMode;
 }
 
+declare interface VideoFrame extends GuiObject {
+	readonly IsLoaded: boolean;
+	Looped: boolean;
+	Playing: boolean;
+	readonly Resolution: Vector2;
+	readonly TimeLength: number;
+	TimePosition: number;
+	Video: string;
+	Volume: number;
+	Pause(): void;
+	readonly Loaded: VideoSignal;
+	readonly Played: VideoSignal;
+	readonly Paused: VideoSignal;
+	readonly DidLoop: VideoSignal;
+	readonly Ended: VideoSignal;
+}
+
 declare interface LayerCollector extends GuiBase2d {
 	DisplayOrder: number;
 	Enabled: boolean;
@@ -3945,7 +4831,10 @@ declare interface LayerCollector extends GuiBase2d {
 }
 
 declare interface ScreenGui extends LayerCollector {
+	ClipToDeviceSafeArea: boolean;
 	IgnoreGuiInset: boolean;
+	SafeAreaCompatibility: Enum.SafeAreaCompatibility;
+	ScreenInsets: Enum.ScreenInsets;
 }
 
 declare interface SurfaceGui extends LayerCollector {
@@ -3960,6 +4849,7 @@ declare interface SurfaceGui extends LayerCollector {
 	MaxDistance: number;
 	PixelsPerStud: number;
 	SizingMode: Enum.SurfaceSizingMode;
+	ToolPunchThroughDistance: number;
 	ZOffset: number;
 }
 
@@ -4088,6 +4978,7 @@ declare interface UIStroke extends UIComponent {
 	StrokeSizingMode: Enum.StrokeSizingMode;
 	Thickness: number;
 	Transparency: number;
+	ZIndex: number;
 }
 
 declare interface UIScale extends UIComponent {
@@ -4160,19 +5051,33 @@ declare interface Service extends Instance {
 
 declare interface Workspace extends WorldRoot {
 	CurrentCamera: Instance;
+	FallenPartsDestroyHeight: number;
 	Gravity: number;
 	MaxSurfaces: number;
 	RainExposureExtent: number;
 	SurfaceBounces: number;
 	readonly Terrain: Terrain;
+	// The first part on the way, or null. The direction's length is how far to
+	// look.
 	Raycast(origin: Vector3, direction: Vector3, params?: RaycastParams): RaycastResult | null;
+	// The same cast, for scripts written against planar portals.
 	RaycastThroughPortals(origin: Vector3, direction: Vector3, params?: RaycastParams): RaycastResult | null;
-	GetRainExposure(position: Vector3): number;
-	GetWormholeArm(origin: Vector3, direction: Vector3): { EntryDistance: number; Exits: boolean; ExitPosition?: Vector3; ExitDirection?: Vector3; ExitLength?: number; ExitWorld?: string; FarDistance?: number } | null;
-	OverlapBox(centre: Vector3, size: Vector3, params?: RaycastParams): Instance[];
-	OverlapSphere(centre: Vector3, radius: number, params?: RaycastParams): Instance[];
+	// Every part on the way, nearest first.
+	RaycastAll(origin: Vector3, direction: Vector3, params?: RaycastParams): RaycastResult[];
+	// Up to 4096 rays in one call, run over every core: one answer per ray in
+	// order, `false` for a miss.
+	RaycastBatch(origins: Vector3[], directions: Vector3[], params?: RaycastParams): (RaycastResult | false)[];
+	// Where a moving box, ball, capsule or part first lands, or null.
+	Blockcast(from: CFrame, size: Vector3, direction: Vector3, params?: RaycastParams): RaycastResult | null;
+	Spherecast(from: Vector3, radius: number, direction: Vector3, params?: RaycastParams): RaycastResult | null;
+	Capsulecast(from: CFrame, radius: number, height: number, direction: Vector3, params?: RaycastParams): RaycastResult | null;
+	Shapecast(part: Instance, direction: Vector3, params?: RaycastParams): RaycastResult | null;
+	// Up to 4096 balls of one radius, answered as `RaycastBatch` answers.
+	SpherecastBatch(from: Vector3[], radius: number, directions: Vector3[], params?: RaycastParams): (RaycastResult | false)[];
+	// Every part a moving volume meets on its way, nearest first.
 	BlockCast(from: CFrame, size: Vector3, motion: Vector3, params?: RaycastParams): Instance[];
 	SphereCast(from: Vector3, radius: number, motion: Vector3, params?: RaycastParams): Instance[];
+	// Every part a volume touches. `GetPartBoundsInBox` takes a turned box.
 	GetServerTimeNow(): number;
 }
 
@@ -4274,6 +5179,74 @@ declare interface CharacterService extends Service {
 	GetStatistics(): { Stepped: number; StepMicroseconds: number; Full: number; Reduced: number; Coarse: number; Dormant: number };
 }
 
+declare interface LocalizationService extends Service {
+	LocaleId: string;
+	readonly SystemLocaleId: string;
+	GetTranslatorForLocaleAsync(locale: string): Translator;
+	GetTranslatorForPlayerAsync(player: Player): Translator;
+	GetTableEntries(table?: LocalizationTable | null): LocalizationEntry[];
+}
+
+declare interface WorldStreamingService extends Service {
+	ActivationsPerTick: number;
+	AudioRange: number;
+	CellSize: Vector3;
+	Enabled: boolean;
+	GraceSeconds: number;
+	LeaveRange: number;
+	LookaheadSeconds: number;
+	MaxActiveCells: number;
+	MemoryBudget: number;
+	NearRange: number;
+	OriginDistance: number;
+	Simulation: Enum.StreamingCellSimulation;
+	SimulationRange: number;
+	StagingBudget: number;
+	StreamingRange: number;
+	readonly CellActivated: CellRevisionSignal;
+	readonly CellDeactivated: CellRevisionSignal;
+	readonly CellFailed: CellFailedSignal;
+	readonly CellSuspended: CellSignal;
+	readonly CellResumed: CellResumedSignal;
+	readonly BudgetPressureChanged: StateActiveSignal;
+	readonly OriginMoved: OriginMovedSignal;
+	readonly PlayerEnteredRegion: RegionVisitSignal;
+	readonly PlayerLeftRegion: RegionVisitSignal;
+	readonly RegionReady: RegionSignal;
+	readonly RegionLeaving: RegionSignal;
+	// Makes a region that stays loaded and running until it is destroyed: a ball of
+	// a radius, or a box of a size. Server only.
+	KeepLoaded(centre: Vector3, extent: number | Vector3): StreamingRegion;
+	GetRegions(): StreamingRegion[];
+	GetRegionAt(position: Vector3): StreamingRegion | undefined;
+	IsRegionReady(region: StreamingRegion, player?: Player): boolean;
+	// For a region whose `Load` is `Manual`, for everybody without a player. Server only.
+	LoadRegion(region: StreamingRegion, player?: Player): void;
+	UnloadRegion(region: StreamingRegion, player?: Player): void;
+	// Places as plain numbers, which a move of the origin does not change. Save and
+	// send these rather than a Vector3.
+	GetOrigin(): { X: number; Y: number; Z: number };
+	ToAbsolute(position: Vector3): { X: number; Y: number; Z: number };
+	FromAbsolute(point: { X: number; Y: number; Z: number }): Vector3;
+	GetCellName(position: Vector3): string | undefined;
+	GetCellsInRegion(centre: Vector3, size: Vector3): string[];
+	GetCellInfo(name: string): { Name: string; State: string; Policy: string; Simulation: string; Revision: number; Wanted: boolean; Priority: string; Failure: string; Attempts: number; Distance: number; Bytes: number; Instances: number } | undefined;
+	RequestRegion(centre: Vector3, size: Vector3, seconds: number, options?: { Purpose?: string; Player?: Player; Priority?: "gameplay" | "travel" | "speculative" }): number | undefined;
+	ReleaseRegion(lease: number): boolean;
+	GetStreamingStatistics(): { Enabled: boolean; Declared: number; Active: number; Wanted: number; Failed: number; Bytes: number; Resting: number; Stored: number; Leases: number; UnderPressure: boolean };
+}
+
+declare interface SoundService extends Service {
+	Volume: number;
+	// Plays a copy of the sound for this client alone, heard at one level
+	// wherever the sound is. From a client only.
+	PlayLocalSound(sound: Sound): void;
+	// An array, where Luau answers two values:
+	// `const [mode, ear] = SoundService.GetListener()`.
+	GetListener(): [Enum.ListenerType, Instance | null];
+	SetListener(listenerType: Enum.ListenerType, listener?: Instance | null): void;
+}
+
 declare interface Player extends Instance {
 	readonly Backpack: Instance;
 	CameraMaxZoomDistance: number;
@@ -4285,6 +5258,7 @@ declare interface Player extends Instance {
 	DevTouchMovementMode: Enum.DevTouchMovementMode;
 	DisplayName: string;
 	LocalSimulatedNetworkLatency: number;
+	readonly LocaleId: string;
 	readonly PlayerGui: Instance;
 	readonly PlayerScripts: Instance;
 	RespawnTime: number;
@@ -4298,6 +5272,8 @@ declare interface Player extends Instance {
 	SetActiveCharacter(character?: Model | null): boolean;
 	Move(direction: Vector3, relativeToCamera?: boolean): void;
 	SetFacingDirection(direction: Vector3): void;
+	readonly OnTeleport: PlayerTeleportSignal;
+	GetJoinData(): { SourcePlaceId?: string; SourceJobId?: string; Members?: number[]; TeleportData?: unknown };
 }
 
 declare interface Team extends Instance {
@@ -4329,6 +5305,120 @@ declare interface Terrain extends Instance {
 }
 
 declare interface TerrainChunk extends MeshPart {
+}
+
+declare interface StreamingCell extends Instance {
+	Bundle: string;
+	BundleRoot: string;
+	Coordinate: Vector3;
+	Placeholder: Instance;
+	Policy: Enum.StreamingCellPolicy;
+	PriorityBias: number;
+	ReachMaximum: Vector3;
+	ReachMinimum: Vector3;
+	Simulation: Enum.StreamingCellSimulation;
+}
+
+declare interface StreamingRegion extends PVInstance {
+	Enabled: boolean;
+	EntryMargin: number;
+	Group: boolean;
+	Load: Enum.StreamingRegionLoad;
+	Loaded: boolean;
+	Shape: Enum.StreamingRegionShape;
+	Simulate: boolean;
+	Size: Vector3;
+}
+
+declare interface VehicleController extends Instance {
+	readonly Brake: number;
+	BrakeTorque: number;
+	Chassis: Instance;
+	CoastTorque: number;
+	DriveTorque: number;
+	readonly Driver: string;
+	Enabled: boolean;
+	readonly Handbrake: boolean;
+	HandbrakeTorque: number;
+	MaxSpeed: number;
+	ReverseSpeed: number;
+	readonly Speed: number;
+	SteerSpeed: number;
+	readonly Steering: number;
+	readonly Throttle: number;
+	// Server only. Takes the wheel when nobody has it; false while somebody else drives. The controls stand until the next call.
+	Drive(steering: number, throttle: number, brake?: number, handbrake?: boolean): boolean;
+	StopDriving(): boolean;
+}
+
+declare interface WheelConstraint extends Constraint {
+	BrakeShare: number;
+	readonly Compression: number;
+	DriveShare: number;
+	readonly Ground: Instance;
+	readonly Grounded: boolean;
+	HandbrakeShare: number;
+	readonly Load: number;
+	MaxSteerAngle: number;
+	readonly SlipAngle: number;
+	readonly SlipRatio: number;
+	readonly SpinSpeed: number;
+	readonly SteerAngle: number;
+}
+
+declare interface Seat extends Attachment {
+	Enabled: boolean;
+	Occupant: Instance;
+	Vehicle: Instance;
+}
+
+declare interface RagdollController extends Instance {
+	Active: boolean;
+	AutoRecover: boolean;
+	readonly Blocked: boolean;
+	Enabled: boolean;
+	readonly Limp: boolean;
+	Mass: number;
+	MinimumTime: number;
+	RestSpeed: number;
+	readonly Revision: number;
+}
+
+declare interface RagdollLimb extends Instance {
+	Bone: string;
+	Group: string;
+	LowerAngles: Vector3;
+	MassShare: number;
+	Offset: CFrame;
+	ParentBone: string;
+	Shape: Enum.ShapeKind;
+	Size: Vector3;
+	UpperAngles: Vector3;
+}
+
+declare interface GpuBodyField extends PVInstance {
+	AngularDamping: number;
+	Bounds: Vector3;
+	CanSleep: boolean;
+	CastShadow: boolean;
+	CollideWithWorld: boolean;
+	Enabled: boolean;
+	Friction: number;
+	FullPrecision: boolean;
+	GravityScale: number;
+	Iterations: number;
+	LinearDamping: number;
+	MaxBodies: number;
+	readonly RefusedCommands: number;
+	Restitution: number;
+	SolidBounds: boolean;
+	// Shape slots are 0 to 7 and sizes are full sizes in metres.
+	SetShape(index: number, kind: "Sphere" | "Box" | "Capsule" | "None", size: Vector3, options?: { Color?: Color3; Density?: number; MinimumScale?: number; Layer?: number; EventMask?: number; Events?: number; ImpulseThreshold?: number }): boolean;
+	SetHull(index: number, points: Vector3[], options?: { Color?: Color3; Density?: number; MinimumScale?: number; Layer?: number; EventMask?: number; Events?: number; ImpulseThreshold?: number }): boolean;
+	Spawn(index: number, frame: CFrame, velocity?: Vector3, angularVelocity?: Vector3, lifetime?: number): boolean;
+	Burst(count: number, frame: CFrame, size: Vector3, options?: { Shape?: number; Velocity?: Vector3; AngularVelocity?: Vector3; Spread?: number; Lifetime?: number; Seed?: number }): boolean;
+	Impulse(position: Vector3, radius: number, speed: number): boolean;
+	ClearBodies(): boolean;
 }
 
 // --- the bus services ------------------------------------------------------
@@ -4365,11 +5455,11 @@ declare interface TeleportService {
 	/** A correlated authority result, delivered at the next client script beat. */
 	readonly TeleportResult: TeleportResultSignal;
 
-	/** A player was handed to the server holding the destination; it stays until its client leaves. */
-	readonly Teleported: TeleportedSignal;
-
-	/** A teleport to another server did not happen; the player is still here. */
+	/** A teleport did not happen; the player is still here. `options` is the call's, for a retry. */
 	readonly TeleportInitFailed: TeleportInitFailedSignal;
+
+	/** This client's player got here by teleport. Fires once, for a late handler too. */
+	readonly LocalPlayerArrivedFromTeleport: TeleportArrivedSignal;
 
 	// The ProcessReceipt-style authority hook. Only `Processed` permits the
 	// server to move the assigned player; `Message` travels back to the client.
@@ -4377,16 +5467,55 @@ declare interface TeleportService {
 		Player: Instance;
 		Place: string;
 		Data: unknown;
+		SpawnName: string;
+		ServerInstanceId: string;
 	}) => {
 		Decision: Enum.TeleportRequestDecision;
 		Message?: string;
 	}) | null;
 
-	Teleport(placeName: string, player: Instance, data?: unknown): void;
+	/** Moves one player. On a client the player defaults to `LocalPlayer` and the server decides. */
+	Teleport(place: string, player?: Instance | null, data?: unknown, loadingGui?: Instance | null): void;
+
+	/** Moves 1 to 50 players to one server, together or not at all. Server only. */
+	TeleportAsync(place: string, players: Instance[], options?: TeleportOptions | null): {
+		PrivateServerId: string;
+		ReservedServerAccessCode: string;
+	};
+
+	/** Moves a party to one server and returns that server's `game.JobId`. */
+	TeleportPartyAsync(place: string, players: Instance[], data?: unknown, loadingGui?: Instance | null): string;
+
+	/** Moves one player to the server whose `game.JobId` is `instanceId`. */
+	TeleportToPlaceInstance(
+		place: string, instanceId: string, player?: Instance | null, spawnName?: string | null,
+		data?: unknown, loadingGui?: Instance | null
+	): void;
+
+	/** Moves a group to the reserved server `accessCode` admits to. */
+	TeleportToPrivateServer(
+		place: string, accessCode: string, players: Instance[], spawnName?: string | null,
+		data?: unknown, loadingGui?: Instance | null
+	): void;
+
+	/** Moves one player to the `SpawnLocation` of that name in another place. */
+	TeleportToSpawnByName(
+		place: string, spawnName: string, player?: Instance | null, data?: unknown, loadingGui?: Instance | null
+	): void;
+
+	/** `[accessCode, privateServerId]` of a new private server, which starts on first use. */
+	ReserveServerAsync(place: string): [string, string];
+	ReserveServer(place: string): [string, string];
+
+	/** The data this client's player arrived with, or null. */
 	GetLocalPlayerTeleportData(): unknown;
 
-	/** What arrived with this player, or nil for one that walked in the front door. */
-	GetTeleportData(player: Instance): unknown;
+	SetTeleportGui(gui: Instance | null): void;
+	GetArrivingTeleportGui(): Instance | null;
+
+	/** Values this client keeps across every teleport until it quits. */
+	SetTeleportSetting(name: string, value: unknown): void;
+	GetTeleportSetting(name: string): unknown;
 }
 
 declare interface TeleportResultSignal {
@@ -4394,14 +5523,20 @@ declare interface TeleportResultSignal {
 	Once(handler: (id: number, decision: Enum.TeleportRequestDecision, message: string) => void): RBXScriptConnection;
 }
 
-declare interface TeleportedSignal {
-	Connect(handler: (player: Instance, place: string) => void): RBXScriptConnection;
-	Once(handler: (player: Instance, place: string) => void): RBXScriptConnection;
+declare interface TeleportInitFailedSignal {
+	Connect(handler: (player: Instance, result: Enum.TeleportResult, message: string, place: string, options: TeleportOptions | null) => void): RBXScriptConnection;
+	Once(handler: (player: Instance, result: Enum.TeleportResult, message: string, place: string, options: TeleportOptions | null) => void): RBXScriptConnection;
 }
 
-declare interface TeleportInitFailedSignal {
-	Connect(handler: (player: Instance, place: string, message: string) => void): RBXScriptConnection;
-	Once(handler: (player: Instance, place: string, message: string) => void): RBXScriptConnection;
+declare interface TeleportArrivedSignal {
+	Connect(handler: (loadingGui: Instance | null, data: unknown) => void): RBXScriptConnection;
+	Once(handler: (loadingGui: Instance | null, data: unknown) => void): RBXScriptConnection;
+}
+
+/** `Player.OnTeleport`, on the server and on that player's own client. */
+declare interface PlayerTeleportSignal {
+	Connect(handler: (state: Enum.TeleportState, place: string, spawnName: string) => void): RBXScriptConnection;
+	Once(handler: (state: Enum.TeleportState, place: string, spawnName: string) => void): RBXScriptConnection;
 }
 
 declare interface MemoryStoreService {
@@ -4435,10 +5570,28 @@ declare interface WeatherSample {
 	SnowMillimetresPerHour: number;
 	HailMillimetresPerHour: number;
 	MeltingFraction: number;
+	HailDiameterMetres: number;
+	EvaporatedFraction: number;
 	SpawnSeed: number;
 	FogExtinctionPerMetre: number;
 	ChargeSeparation: number;
 	HailGrowth: number;
+	Debris: number;
+	DamagePotential: number;
+}
+
+// One tornado's own air at a position, at its layer's presented time. Influence is the share of the
+// air the layer gives up to it there.
+declare interface WeatherVortexSample {
+	ElapsedSeconds: number;
+	CentreMetres: Vector3;
+	Energy: number;
+	WindMetresPerSecond: Vector3;
+	PressureDeficitHectopascals: number;
+	Condensation: number;
+	Debris: number;
+	DamagePotential: number;
+	Influence: number;
 }
 
 declare interface RunService {
@@ -4643,7 +5796,7 @@ declare class NodeGraphRegistry {
 	DefineNode(spec: { Id: string; Version?: number; Category?: string; Label?: string; Inputs?: any[]; Outputs?: any[];
 		Params?: any[]; Pure?: boolean; Bypass?: { Input: string; Output: string }[];
 		Evaluate?: (ctx: { Node: string; Params: Record<string, any> }, inputs: Record<string, any>) => Record<string, any> | undefined }): void;
-	// Defines the built-in geometry.* nodes over GeometryService.
+	// Defines the built-in geometry.* nodes over math.mesh.
 	AddGeometryNodes(): void;
 	Destroy(): void;
 }
@@ -4886,6 +6039,16 @@ declare interface AffordanceService {
 	GetClimbing(character: Instance): string | null;
 }
 
+// One row of a LocalizationTable. Key or Source names it; Values holds a
+// text for each locale.
+interface LocalizationEntry {
+	Key?: string;
+	Source?: string;
+	Context?: string;
+	Example?: string;
+	Values?: Record<string, string>;
+}
+
 // One chat message as a handler receives it. Status is "Success" for a
 // delivered message, "Sending" for this host's own queued send, or the reason
 // the authority refused it.
@@ -5054,59 +6217,21 @@ declare interface TagSignal {
 // Binary glTF 2.0 (`.glb`) to and from a scene object, in the shape the Luau
 // declaration gives. `script/GltfCodec.hpp` has every rule. Malformed input
 // throws.
-// Forward and inverse kinematics over bone chains, as the Luau declaration
-// describes. Arrays here are zero-based like every JavaScript array.
-// Geometry nodes over mesh objects, as the Luau declaration describes.
-interface GeometryMesh {
-	Positions: Vector3[];
-	Indices: number[];
-}
-
-declare interface GeometryService {
-	Tube(path: Vector3[], radius: number, sides?: number, closed?: boolean): GeometryMesh;
-	Lathe(profile: Vector3[], sides?: number): GeometryMesh;
-	Cap(loop: Vector3[], dome?: number): GeometryMesh;
-	Stitch(a: Vector3[], b: Vector3[]): GeometryMesh;
-	Merge(a: GeometryMesh, b: GeometryMesh): GeometryMesh;
-	Subdivide(mesh: GeometryMesh): GeometryMesh;
-	Mirror(mesh: GeometryMesh, axis?: "X" | "Y" | "Z"): GeometryMesh;
-	Weld(mesh: GeometryMesh, tolerance?: number): GeometryMesh;
-	Scatter(mesh: GeometryMesh, count: number, seed?: number): { Triangle: number; A: number; B: number; C: number; Position: Vector3 }[];
-	ApplyTo(mesh: GeometryMesh, editableMesh: Instance): boolean;
-}
-
-declare interface KinematicsService {
-	Forward(base: CFrame, locals: CFrame[]): CFrame[];
-	ToLocal(base: CFrame, worlds: CFrame[]): CFrame[];
-	TwoBone(root: Vector3, mid: Vector3, tip: Vector3, target: Vector3, pole?: Vector3): { Mid: Vector3; Tip: Vector3; Reached: boolean };
-	Fabrik(
-		joints: Vector3[],
-		target: Vector3,
-		options?: { Iterations?: number; Tolerance?: number; Pole?: Vector3; MaxBend?: number[] },
-	): { Joints: Vector3[]; Error: number; Iterations: number };
-	Ccd(
-		base: CFrame,
-		locals: CFrame[],
-		target: Vector3,
-		options?: { Iterations?: number; Tolerance?: number; Pole?: Vector3; MaxBend?: number[] },
-	): { Locals: CFrame[]; Error: number; Iterations: number };
-	Aim(worlds: CFrame[], joints: Vector3[]): CFrame[];
-}
-
-declare interface GltfService {
+declare const Gltf: {
 	Encode(scene: Record<string, unknown>): ArrayBuffer;
 	// The scene in Encode's shape, positions divided by scale (default 1).
 	Decode(glb: ArrayBuffer | ArrayBufferView, scale?: number): Record<string, unknown>;
 	ReadDocument(glb: ArrayBuffer | ArrayBufferView): { Document: Record<string, unknown>; Binary: ArrayBuffer };
 	// One accessor's values, components in order.
 	ReadAccessor(glb: ArrayBuffer | ArrayBufferView, accessor: number): number[];
-}
+};
 
 declare interface HttpService {
 	// The same rules `MessagingService` encodes by, because it is the same table
 	// walk. Keys are written in sorted order. Throws for a cycle, for nesting
 	// past sixteen deep, for a NaN or an infinity, and for anything with no JSON
-	// form.
+	// form, naming its type and its place. An `ArrayBuffer` is written as Roblox
+	// writes a buffer, and `JSONDecode` gives it back.
 	JSONEncode(value: unknown): string;
 
 	// `null` becomes `null`. Throws on malformed text, on text after the value,
@@ -5134,9 +6259,8 @@ declare interface HttpService {
 // touch surface, so the pair is not bound and reporting them as empty strings
 // would claim they had been set to nothing.
 declare interface BoundActionInfo {
-	// The keys this action claims. **Keys only**: `BindAction` takes
-	// `Enum.KeyCode` here where Roblox also takes `Enum.UserInputType`.
-	readonly inputTypes: Enum.KeyCode[];
+	// The keys and input types this action claims, in the order they were bound.
+	readonly inputTypes: (Enum.KeyCode | Enum.UserInputType)[];
 
 	readonly priorityLevel: number;
 
@@ -5149,7 +6273,7 @@ declare interface BoundActionInfo {
 	readonly createTouchButton: boolean;
 }
 
-// A priority stack over the keyboard, which is what this adds over polling: the
+// A priority stack over keys and buttons, which is what this adds over polling: the
 // highest claim on a key decides, and what its handler returns decides whether
 // anything below it hears the press.
 declare interface ContextActionService {
@@ -5160,6 +6284,10 @@ declare interface ContextActionService {
 	// **What the handler returns decides who else hears the key.**
 	// `Enum.ContextActionResult.Pass` hands the press to the next claim down;
 	// `Sink`, `undefined`, or a handler that threw, stop it here.
+	//
+	// An `Enum.UserInputType` claims every input of that type: `MouseButton1`
+	// for clicks, `MouseWheel` for the wheel. A press the interface took, or a
+	// key typed into a `TextBox`, does not start an action.
 	BindAction(
 		name: string,
 		handler: (
@@ -5168,7 +6296,7 @@ declare interface ContextActionService {
 			input: InputObject
 		) => Enum.ContextActionResult | void,
 		createTouchButton: boolean,
-		...keys: Enum.KeyCode[]
+		...inputs: (Enum.KeyCode | Enum.UserInputType)[]
 	): void;
 
 	BindActionAtPriority(
@@ -5180,7 +6308,7 @@ declare interface ContextActionService {
 		) => Enum.ContextActionResult | void,
 		createTouchButton: boolean,
 		priority: number,
-		...keys: Enum.KeyCode[]
+		...inputs: (Enum.KeyCode | Enum.UserInputType)[]
 	): void;
 
 	UnbindAction(name: string): void;
@@ -5220,10 +6348,62 @@ declare interface AnimationTrackSignal {
 	Once(handler: () => void): RBXScriptConnection;
 }
 
+// A `VideoFrame`'s signals, matching the Luau half.
+declare interface VideoSignal {
+	Connect(handler: (video: string) => void): RBXScriptConnection;
+	Once(handler: (video: string) => void): RBXScriptConnection;
+}
+
+// A `Sound`'s signals, matching the Luau half.
+declare interface SoundSignal {
+	Connect(handler: (soundId: string) => void): RBXScriptConnection;
+	Once(handler: (soundId: string) => void): RBXScriptConnection;
+}
+
+declare interface SoundLoopSignal {
+	Connect(handler: (soundId: string, numOfTimesLooped: number) => void): RBXScriptConnection;
+	Once(handler: (soundId: string, numOfTimesLooped: number) => void): RBXScriptConnection;
+}
+
 // A humanoid's state signals, matching the Luau half.
 declare interface StateChangedSignal {
 	Connect(handler: (old: string, next: string) => void): RBXScriptConnection;
 	Once(handler: (old: string, next: string) => void): RBXScriptConnection;
+}
+
+declare interface CellRevisionSignal {
+	Connect(handler: (cell: string, revision: number) => void): RBXScriptConnection;
+	Once(handler: (cell: string, revision: number) => void): RBXScriptConnection;
+}
+
+declare interface OriginMovedSignal {
+	Connect(handler: (shift: Vector3) => void): RBXScriptConnection;
+	Once(handler: (shift: Vector3) => void): RBXScriptConnection;
+}
+
+declare interface CellSignal {
+	Connect(handler: (cell: string) => void): RBXScriptConnection;
+	Once(handler: (cell: string) => void): RBXScriptConnection;
+}
+
+declare interface RegionVisitSignal {
+	Connect(handler: (player: Player, region: StreamingRegion | null) => void): RBXScriptConnection;
+	Once(handler: (player: Player, region: StreamingRegion | null) => void): RBXScriptConnection;
+}
+
+declare interface RegionSignal {
+	Connect(handler: (region: StreamingRegion | null) => void): RBXScriptConnection;
+	Once(handler: (region: StreamingRegion | null) => void): RBXScriptConnection;
+}
+
+declare interface CellResumedSignal {
+	Connect(handler: (cell: string, seconds: number) => void): RBXScriptConnection;
+	Once(handler: (cell: string, seconds: number) => void): RBXScriptConnection;
+}
+
+declare interface CellFailedSignal {
+	Connect(handler: (cell: string, reason: string) => void): RBXScriptConnection;
+	Once(handler: (cell: string, reason: string) => void): RBXScriptConnection;
 }
 
 declare interface StateActiveSignal {
@@ -5298,22 +6478,17 @@ declare const DataSceneService: DataSceneService;
 declare const TweenService: TweenService;
 declare const Debris: Debris;
 
-// The seven that stopped being Luau's at v0.16 - five when `ServiceSurface`
-// stopped naming a VM, and the last two when `ServiceProperty` gave a live
-// property a neutral shape. **Every surface service this engine has is now in
-// both languages**, and `BreakpointService` is not one: it is absent outside a
-// studio and refuses a JavaScript chunk outright, which is a debugger feature
-// and not a binding.
+// **Every surface service this engine has is in both languages**, and
+// `BreakpointService` is not one: it is absent outside a studio and refuses
+// a JavaScript chunk outright, which is a debugger feature and not a binding.
 declare const CrossWorldService: CrossWorldService;
 declare const ContentService: ContentService;
 declare const CollectionService: CollectionService;
 declare const HttpService: HttpService;
-declare const GltfService: GltfService;
-declare const KinematicsService: KinematicsService;
-declare const GeometryService: GeometryService;
 declare const ContextActionService: ContextActionService;
 declare const SettingsService: SettingsService;
 declare const UserInputService: UserInputService;
+// The world's `SoundService` instance, which `GetService` also answers.
 declare const SoundService: SoundService;
 declare const PhysicsService: PhysicsService;
 declare const VRService: VRService;
@@ -5399,10 +6574,11 @@ declare interface SelectionService {
 
 declare const Selection: SelectionService;
 
-// The universe's rendering profiles, read only. A profile is named by the
+// The universe's rendering profiles. A profile is named by the
 // string a world's `RenderingProfile` setting holds.
 declare interface RenderPipelineService {
-	// Every profile name.
+	// Every profile a world can select. A subgraph, which is a profile with an
+	// `input` or `output` line, is not one.
 	GetProfiles(): string[];
 	// Where each moved node sits on the canvas. A node never moved is absent.
 	// Null for an unknown profile.
@@ -5410,22 +6586,32 @@ declare interface RenderPipelineService {
 	// What wiring a `from` output into a `to` input drops, such as
 	// `("RGBA16F", "RGBA8")`, or null when nothing is lost.
 	WhatIsLost(from: string, to: string): string | null;
-	// Every node in document order. Null for an unknown profile.
+	// Every node in the order they run, with composites expanded. While a
+	// composite waits for an input, the profile's own nodes, composites with the
+	// kind `composite`. Null for an unknown profile.
 	GetNodes(profile: string): RenderPipelineNode[] | null;
-	// Every registered node kind, sorted by `Kind`.
+	// What `AddNode` takes: every registered node kind, sorted by `Kind`, then
+	// every subgraph, with the category `Subsystem`.
 	GetNodeKinds(): RenderPipelineNodeKind[];
 
 	// The edits. Each is one undoable step in Studio's history, groups into a
 	// `ChangeHistoryService` recording like any other edit, and throws with
 	// the reason when refused. Every world selecting the profile renders it.
 
-	// Adds a node of a registered kind at `(x, y)` with every port unwired.
+	// Adds a node of a registered kind, or a composite when `kind` names a
+	// subgraph, at `(x, y)` with every port unwired.
 	AddNode(profile: string, name: string, kind: string, x?: number, y?: number): void;
 	MoveNode(profile: string, name: string, x: number, y: number): void;
 	SetNodeEnabled(profile: string, name: string, enabled: boolean): void;
+	// Gives a node a parameter of its kind, or the default again when absent. A
+	// node inside a composite is reached by the name `GetNodes` lists.
+	// `precision` sets the width of every output that can take it,
+	// `precision.<port>` of one.
+	SetNodeParameter(profile: string, name: string, parameter: string, value?: string | number | boolean | null): void;
 	// Wires an output into an input of the same resource kind, and returns
 	// the resource they now share. An unwired output gets a new resource named
-	// `<node>.<port>`.
+	// `<node>.<port>`. The node that writes moves in front of the one that reads
+	// when it ran after it.
 	ConnectPorts(profile: string, from: string, output: string, to: string, input: string): string;
 	// Leaves one port's row empty.
 	DisconnectPort(profile: string, node: string, port: string): void;
@@ -5450,6 +6636,8 @@ declare interface RenderPipelineNode {
 	Reads: RenderPipelineBinding[];
 	Writes: RenderPipelineBinding[];
 	Parameters: { [key: string]: string };
+	// The composite it came out of, as `outer/inner` when they nest.
+	Composite?: string;
 }
 
 // One slot of a node kind.
@@ -5459,9 +6647,12 @@ declare interface RenderPipelinePort {
 	Format: string;
 	Required: boolean;
 	Summary: string;
+	// The words a precision parameter may give this output. Empty for an input
+	// and for an output with a fixed format.
+	Precisions: string[];
 }
 
-// One registered node kind and its slots.
+// One node kind or subgraph and its slots.
 declare interface RenderPipelineNodeKind {
 	Kind: string;
 	Label: string;
@@ -5520,8 +6711,11 @@ declare const task: {
 	cancel: (handle: unknown) => void;
 };
 
-declare const game: {
+declare const game: Instance & {
+	readonly Workspace: Workspace;
 	readonly JobId: string;
+	readonly PlaceId: string;
+	readonly PrivateServerId: string;
 	GetService: {
 		(service: "Workspace"): Workspace;
 		(service: "Lighting"): Lighting;
@@ -5539,6 +6733,9 @@ declare const game: {
 		(service: "Teams"): Teams;
 		(service: "ChatService"): ChatService;
 		(service: "CharacterService"): CharacterService;
+		(service: "LocalizationService"): LocalizationService;
+		(service: "WorldStreamingService"): WorldStreamingService;
+		(service: "SoundService"): SoundService;
 		(service: "RunService"): RunService;
 		(service: "ComputeService"): ComputeService;
 		(service: "UpdateCadenceService"): UpdateCadenceService;
@@ -5555,12 +6752,8 @@ declare const game: {
 		(service: "ContentService"): ContentService;
 		(service: "CollectionService"): CollectionService;
 		(service: "HttpService"): HttpService;
-		(service: "GltfService"): GltfService;
-		(service: "KinematicsService"): KinematicsService;
-		(service: "GeometryService"): GeometryService;
 		(service: "ContextActionService"): ContextActionService;
 		(service: "UserInputService"): UserInputService;
-		(service: "SoundService"): SoundService;
 		(service: "PhysicsService"): PhysicsService;
 		(service: "VRService"): VRService;
 		(service: "Selection"): SelectionService;
@@ -5604,6 +6797,7 @@ declare const Instance: {
 		(className: "NumberValue", parent?: Instance): NumberValue;
 		(className: "ObjectValue", parent?: Instance): ObjectValue;
 		(className: "Vector3Value", parent?: Instance): Vector3Value;
+		(className: "RayValue", parent?: Instance): RayValue;
 		(className: "Bone", parent?: Instance): Bone;
 		(className: "RigKeypoint", parent?: Instance): RigKeypoint;
 		(className: "AnimationBuffer", parent?: Instance): AnimationBuffer;
@@ -5628,6 +6822,7 @@ declare const Instance: {
 		(className: "RopeConstraint", parent?: Instance): RopeConstraint;
 		(className: "SpringConstraint", parent?: Instance): SpringConstraint;
 		(className: "Weld", parent?: Instance): Weld;
+		(className: "Motor6D", parent?: Instance): Motor6D;
 		(className: "WeldConstraint", parent?: Instance): WeldConstraint;
 		(className: "BloomEffect", parent?: Instance): BloomEffect;
 		(className: "DepthOfFieldEffect", parent?: Instance): DepthOfFieldEffect;
@@ -5661,11 +6856,13 @@ declare const Instance: {
 		(className: "WrinkleMesh", parent?: Instance): WrinkleMesh;
 		(className: "SkinContact", parent?: Instance): SkinContact;
 		(className: "MeshDeformer", parent?: Instance): MeshDeformer;
+		(className: "WeatherVortex", parent?: Instance): WeatherVortex;
 		(className: "ShaderScript", parent?: Instance): ShaderScript;
 		(className: "ShaderModule", parent?: Instance): ShaderModule;
 		(className: "MaterialLayer", parent?: Instance): MaterialLayer;
 		(className: "MaterialGraph", parent?: Instance): MaterialGraph;
 		(className: "RenderPass", parent?: Instance): RenderPass;
+		(className: "RenderCamera", parent?: Instance): RenderCamera;
 		(className: "LensShader", parent?: Instance): LensShader;
 		(className: "EditableMesh", parent?: Instance): EditableMesh;
 		(className: "EditableImage", parent?: Instance): EditableImage;
@@ -5674,7 +6871,10 @@ declare const Instance: {
 		(className: "LocalScript", parent?: Instance): LocalScript;
 		(className: "ModuleScript", parent?: Instance): ModuleScript;
 		(className: "RemoteEvent", parent?: Instance): RemoteEvent;
+		(className: "RemoteFunction", parent?: Instance): RemoteFunction;
 		(className: "BindableEvent", parent?: Instance): BindableEvent;
+		(className: "BindableFunction", parent?: Instance): BindableFunction;
+		(className: "TeleportOptions", parent?: Instance): TeleportOptions;
 		(className: "ParticleEmitter", parent?: Instance): ParticleEmitter;
 		(className: "Beam", parent?: Instance): Beam;
 		(className: "Trail", parent?: Instance): Trail;
@@ -5707,6 +6907,7 @@ declare const Instance: {
 		(className: "ImageLabel", parent?: Instance): ImageLabel;
 		(className: "TextBox", parent?: Instance): TextBox;
 		(className: "ViewportFrame", parent?: Instance): ViewportFrame;
+		(className: "VideoFrame", parent?: Instance): VideoFrame;
 		(className: "ScreenGui", parent?: Instance): ScreenGui;
 		(className: "SurfaceGui", parent?: Instance): SurfaceGui;
 		(className: "BillboardGui", parent?: Instance): BillboardGui;
@@ -5736,5 +6937,13 @@ declare const Instance: {
 		(className: "Team", parent?: Instance): Team;
 		(className: "ChatChannel", parent?: Instance): ChatChannel;
 		(className: "ChatMember", parent?: Instance): ChatMember;
+		(className: "StreamingCell", parent?: Instance): StreamingCell;
+		(className: "StreamingRegion", parent?: Instance): StreamingRegion;
+		(className: "VehicleController", parent?: Instance): VehicleController;
+		(className: "WheelConstraint", parent?: Instance): WheelConstraint;
+		(className: "Seat", parent?: Instance): Seat;
+		(className: "RagdollController", parent?: Instance): RagdollController;
+		(className: "RagdollLimb", parent?: Instance): RagdollLimb;
+		(className: "GpuBodyField", parent?: Instance): GpuBodyField;
 	};
 };

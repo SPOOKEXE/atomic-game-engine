@@ -9,7 +9,7 @@
 namespace engine::weather {
 	namespace {
 		constexpr uint32_t CHECKPOINT_MAGIC = 0x31524857;
-		constexpr uint32_t CHECKPOINT_VERSION = 4;
+		constexpr uint32_t CHECKPOINT_VERSION = 5;
 
 		uint64_t Digest(std::span<const std::byte> bytes) {
 			uint64_t digest = 14695981039346656037ull;
@@ -41,6 +41,10 @@ namespace engine::weather {
 				Field(static_cast<uint16_t>(text.size()));
 				for (unsigned char character : text)
 					Bytes.push_back(static_cast<std::byte>(character));
+			}
+
+			void Flag(const bool &flag) {
+				Field(static_cast<uint8_t>(flag));
 			}
 
 			void Boundary(const SolverBoundary &boundary) {
@@ -91,6 +95,13 @@ namespace engine::weather {
 				if (text.find('\0') != std::string::npos) Valid = false;
 			}
 
+			void Flag(bool &flag) {
+				uint8_t number = 0;
+				Field(number);
+				if (number > 1) Valid = false;
+				flag = number == 1;
+			}
+
 			void Boundary(SolverBoundary &boundary) {
 				std::string name;
 				Field(name);
@@ -115,6 +126,31 @@ namespace engine::weather {
 			for (auto &velocity : cell.VelocityMetresPerSecond)
 				codec.Field(velocity);
 			codec.Field(cell.ProjectionPressurePascals);
+		}
+
+		template <class Codec, class Storm> void StormFields(Codec &codec, Storm &storm) {
+			codec.Flag(storm.Enabled);
+			codec.Flag(storm.WindFromLevels);
+			codec.Field(storm.LevelCount);
+			for (auto &level : storm.Levels) {
+				codec.Field(level.AltitudeMetres);
+				codec.Field(level.TemperatureCelsius);
+				codec.Field(level.VapourKilogramsPerKilogram);
+				for (auto &wind : level.WindMetresPerSecond)
+					codec.Field(wind);
+			}
+			codec.Field(storm.SurfacePressurePascals);
+			codec.Field(storm.CellStrength);
+			codec.Field(storm.CellSpacingMetres);
+			codec.Field(storm.CellLifetimeSeconds);
+			codec.Field(storm.CellUpdraftMetresPerSecond);
+			codec.Field(storm.FrontDropCelsius);
+			codec.Field(storm.FrontHeadingDegrees);
+			codec.Field(storm.FrontOffsetMetres);
+			codec.Field(storm.FrontSpeedMetresPerSecond);
+			codec.Field(storm.FrontWidthMetres);
+			codec.Field(storm.RainEvaporation);
+			codec.Field(storm.HailIntensity);
 		}
 
 		template <class Codec, class Definition> void DefinitionFields(Codec &codec, Definition &definition) {
@@ -154,6 +190,7 @@ namespace engine::weather {
 			codec.Field(definition.TerrainRevision);
 			codec.Field(definition.GroundVapourFluxKilogramsPerSquareMetreSecond);
 			codec.Field(definition.RainFallSpeedMetresPerSecond);
+			StormFields(codec, definition.Storm);
 		}
 
 		template <class Codec, class Forcing> void ForcingFields(Codec &codec, Forcing &forcing) {
@@ -180,18 +217,34 @@ namespace engine::weather {
 			codec.Field(budget.InitialEnthalpyJoules);
 			codec.Field(budget.ExternalEnthalpyJoules);
 			codec.Field(budget.EnthalpyResidualJoules);
+			codec.Field(budget.TriggerWaterKilograms);
+			codec.Field(budget.TriggerEnthalpyJoules);
+			codec.Field(budget.HailWaterKilograms);
+			codec.Field(budget.HailEnthalpyJoules);
+			codec.Field(budget.LiftWorkJoules);
+			codec.Field(budget.DivergenceEnthalpyJoules);
+		}
+
+		template <class Codec, class Diagnostics>
+		void DiagnosticFields(Codec &codec, Diagnostics &diagnostics) {
+			codec.Field(diagnostics.MaximumUpdraftMetresPerSecond);
+			codec.Field(diagnostics.ColdPoolSpeedMetresPerSecond);
+			codec.Field(diagnostics.ColdPoolAreaSquareMetres);
+			codec.Field(diagnostics.CellAreaSquareMetres);
+			codec.Field(diagnostics.MaximumHailDiameterMetres);
 		}
 	}
 
 	std::optional<std::vector<std::byte>>
 	EncodeCheckpoint(const SimulationState &state, CheckpointLimits limits) {
-		ENGINE_PROFILE("weather checkpoint encode");
+		ENGINE_PROFILE_CAT("weather checkpoint encode", core::ProfileCategory::Weather);
 		if (!ValidateSimulation(state) || state.Cells.size() > limits.MaximumCells ||
 			state.ForcingHistory.size() > limits.MaximumForcingRecords ||
 			state.Definition.LayerName.find('\0') != std::string::npos)
 			return std::nullopt;
 		const uint64_t maximumEncoded =
 			1024 + state.Cells.size() * (sizeof(SolverCell) + sizeof(float)) + state.SolidMask.size() +
+			(state.HailKilogramsPerCubicMetre.size() + state.HailStonesPerCubicMetre.size()) * sizeof(float) +
 			state.GroundHeightMetres.size() * sizeof(float) + state.ForcingHistory.size() * 128;
 		if (maximumEncoded > limits.MaximumBytes) return std::nullopt;
 		try {
@@ -204,6 +257,7 @@ namespace engine::weather {
 			BudgetFields(writer, state.Budget);
 			writer.Field(state.LastSubsteps);
 			writer.Field(state.LastMaximumDivergencePerSecond);
+			DiagnosticFields(writer, state.LastStorm);
 			writer.Field(static_cast<uint32_t>(state.ForcingHistory.size()));
 			for (const auto &forcing : state.ForcingHistory)
 				ForcingFields(writer, forcing);
@@ -216,6 +270,11 @@ namespace engine::weather {
 			writer.Field(static_cast<uint32_t>(state.FallingCondensateKilogramsPerCubicMetre.size()));
 			for (float rain : state.FallingCondensateKilogramsPerCubicMetre)
 				writer.Field(rain);
+			writer.Field(static_cast<uint32_t>(state.HailKilogramsPerCubicMetre.size()));
+			for (float ice : state.HailKilogramsPerCubicMetre)
+				writer.Field(ice);
+			for (float stones : state.HailStonesPerCubicMetre)
+				writer.Field(stones);
 			writer.Field(static_cast<uint32_t>(state.Cells.size()));
 			for (const auto &cell : state.Cells)
 				CellFields(writer, cell);
@@ -229,7 +288,7 @@ namespace engine::weather {
 	bool DecodeCheckpoint(
 		std::span<const std::byte> bytes, SimulationState &destination, CheckpointLimits limits
 	) {
-		ENGINE_PROFILE("weather checkpoint decode");
+		ENGINE_PROFILE_CAT("weather checkpoint decode", core::ProfileCategory::Weather);
 		if (bytes.size() < 16 || bytes.size() > limits.MaximumBytes) return false;
 		Reader checksum{bytes.last(8)};
 		uint64_t expectedDigest = 0;
@@ -248,13 +307,15 @@ namespace engine::weather {
 				if (extent < 2 || extent > 128) return false;
 				gridCount *= extent;
 			}
+			const uint64_t cellBytes = decoded.Definition.Storm.HailIntensity > 0 ? 224 : 200;
 			if (!reader.Valid || gridCount > limits.MaximumCells || gridCount > 65536 ||
-				gridCount * 200 > decoded.Definition.MaximumStateBytes)
+				gridCount * cellBytes > decoded.Definition.MaximumStateBytes)
 				return false;
 			reader.Field(decoded.Tick);
 			BudgetFields(reader, decoded.Budget);
 			reader.Field(decoded.LastSubsteps);
 			reader.Field(decoded.LastMaximumDivergencePerSecond);
+			DiagnosticFields(reader, decoded.LastStorm);
 			uint32_t forcingCount = 0;
 			reader.Field(forcingCount);
 			if (!reader.Valid || forcingCount == 0 || forcingCount > limits.MaximumForcingRecords ||
@@ -263,7 +324,7 @@ namespace engine::weather {
 			decoded.ForcingHistory.resize(forcingCount);
 			for (auto &forcing : decoded.ForcingHistory)
 				ForcingFields(reader, forcing);
-			uint32_t columns = 0, maskBytes = 0, rainCount = 0;
+			uint32_t columns = 0, maskBytes = 0, rainCount = 0, hailCount = 0;
 			reader.Field(columns);
 			if (!reader.Valid ||
 				columns != static_cast<uint64_t>(decoded.Definition.Grid.Cells[0]) *
@@ -287,12 +348,21 @@ namespace engine::weather {
 			decoded.FallingCondensateKilogramsPerCubicMetre.resize(rainCount);
 			for (float &rain : decoded.FallingCondensateKilogramsPerCubicMetre)
 				reader.Field(rain);
+			reader.Field(hailCount);
+			if (!reader.Valid || hailCount != (decoded.Definition.Storm.HailIntensity > 0 ? gridCount : 0) ||
+				hailCount > (reader.Bytes.size() - reader.Position) / (2 * sizeof(float)))
+				return false;
+			decoded.HailKilogramsPerCubicMetre.resize(hailCount);
+			for (float &ice : decoded.HailKilogramsPerCubicMetre)
+				reader.Field(ice);
+			decoded.HailStonesPerCubicMetre.resize(hailCount);
+			for (float &stones : decoded.HailStonesPerCubicMetre)
+				reader.Field(stones);
 			uint32_t cellCount = 0;
 			reader.Field(cellCount);
 			if (!reader.Valid || cellCount == 0 || cellCount > limits.MaximumCells || cellCount > 65536 ||
 				cellCount != gridCount ||
-				cellCount > (reader.Bytes.size() - reader.Position) / sizeof(SolverCell) ||
-				static_cast<uint64_t>(cellCount) * 200 > decoded.Definition.MaximumStateBytes)
+				cellCount > (reader.Bytes.size() - reader.Position) / sizeof(SolverCell))
 				return false;
 			decoded.Cells.resize(cellCount);
 			for (auto &cell : decoded.Cells)

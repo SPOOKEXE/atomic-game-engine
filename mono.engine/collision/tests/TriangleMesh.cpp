@@ -1,4 +1,5 @@
 #include <engine/collision/TriangleMesh.hpp>
+#include <engine/collision/TriangleSweep.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -16,12 +17,11 @@ TEST_DEPENDS("engine.core.types.aabb")
 
 using Catch::Approx;
 using engine::collision::BuildTriangleMesh;
-using engine::collision::ClosestPointOnTriangle;
 using engine::collision::OverlapTriangles;
-using engine::collision::Triangle;
 using engine::collision::TriangleMesh;
 using engine::core::AABB;
 using engine::core::Vector3;
+using engine::core::math::Triangle;
 
 namespace {
 	// A flat grid of quads on the XZ plane, `side` quads on an edge, each one
@@ -186,54 +186,52 @@ TEST_CASE("hierarchy overlap matches a complete bounds scan", "[trianglemesh]") 
 	CHECK(found == expected);
 }
 
+TEST_CASE("a sweep visits what its path meets and nothing past where it is told to stop", "[trianglemesh]") {
+	const TriangleMesh mesh = Ground(40);
+	const AABB box = Around(Vector3{2.5f, 0.5f, 3.5f}, 0.3f);
+	const auto sweep = [&](const Vector3 &direction, float distance, auto &&visit) {
+		std::vector<uint32_t> met;
+		engine::collision::SweepTriangles(mesh, box, direction, distance, [&](uint32_t index, float entry) {
+			met.push_back(index);
+			return visit(entry);
+		});
+		std::ranges::sort(met);
+		return met;
+	};
+	// Level above the ground, down onto it, and standing still in it.
+	CHECK(sweep(Vector3::XAxis, 30.0f, [](float) { return 30.0f; }).empty());
+	const Vector3 slant = Vector3{0.95f, -0.02f, 0.3f}.Unit();
+	const auto all = sweep(slant, 30.0f, [](float) { return 30.0f; });
+	std::vector<uint32_t> expected;
+	for (uint32_t index = 0; index < mesh.TriangleCount(); index++) {
+		const auto window = engine::core::math::raycast::BoxWindow(
+			{box.Centre(), slant},
+			engine::core::math::raycast::Reciprocal{slant},
+			AABB{
+				mesh.TriangleBounds[index].Minimum - box.Size() * 0.5f,
+				mesh.TriangleBounds[index].Maximum + box.Size() * 0.5f
+			},
+			30.0f
+		);
+		if (window.Touched) expected.push_back(index);
+	}
+	CHECK(expected.size() > 64);
+	CHECK(all == expected);
+	// The first one ends the walk, but for those that begin at the same place.
+	float nearest = 30.0f;
+	const auto few = sweep(slant, 30.0f, [&](float entry) { return nearest = std::min(nearest, entry); });
+	CHECK(few.size() >= 1);
+	CHECK(few.size() < 12);
+	CHECK(sweep(slant, 1.0f, [](float) { return 1.0f; }).empty());
+	CHECK(sweep(Vector3::Zero, 0.0f, [](float) { return 0.0f; }).empty());
+}
+
 TEST_CASE("an empty mesh answers nothing rather than reading past its arrays", "[trianglemesh]") {
 	const TriangleMesh mesh = BuildTriangleMesh({}, {});
 	CHECK(mesh.TriangleCount() == 0);
 
 	uint32_t found[4] = {};
 	CHECK(OverlapTriangles(mesh, Around(Vector3::Zero, 10.0f), found) == 0);
-}
-
-TEST_CASE("the closest point covers every barycentric region", "[trianglemesh]") {
-	// Seven regions - three vertices, three edges and the face - and each one is
-	// a different branch. A version that got the edge regions wrong still passes
-	// a test that only probes above the middle.
-	const Triangle triangle{
-		Vector3{0.0f, 0.0f, 0.0f},
-		Vector3{2.0f, 0.0f, 0.0f},
-		Vector3{0.0f, 0.0f, 2.0f},
-	};
-
-	// The face.
-	CHECK(ClosestPointOnTriangle(triangle, Vector3{0.5f, 5.0f, 0.5f}) == Vector3{0.5f, 0.0f, 0.5f});
-
-	// Each vertex, approached from outside its own corner.
-	CHECK(ClosestPointOnTriangle(triangle, Vector3{-1.0f, 0.0f, -1.0f}) == triangle.A);
-	CHECK(ClosestPointOnTriangle(triangle, Vector3{5.0f, 0.0f, -1.0f}) == triangle.B);
-	CHECK(ClosestPointOnTriangle(triangle, Vector3{-1.0f, 0.0f, 5.0f}) == triangle.C);
-
-	// Each edge.
-	CHECK(ClosestPointOnTriangle(triangle, Vector3{1.0f, 0.0f, -3.0f}) == Vector3{1.0f, 0.0f, 0.0f});
-	CHECK(ClosestPointOnTriangle(triangle, Vector3{-3.0f, 0.0f, 1.0f}) == Vector3{0.0f, 0.0f, 1.0f});
-
-	const Vector3 acrossHypotenuse = ClosestPointOnTriangle(triangle, Vector3{3.0f, 0.0f, 3.0f});
-	CHECK(acrossHypotenuse.X == Approx(1.0f));
-	CHECK(acrossHypotenuse.Z == Approx(1.0f));
-}
-
-TEST_CASE("the closest point on a triangle with no area is a corner", "[trianglemesh]") {
-	// `BuildTriangleMesh` drops these, but a caller passing a `Triangle`
-	// directly has not been through it - and the face branch divides by the
-	// barycentric sum, which is exactly zero here.
-	const Triangle sliver{
-		Vector3{0.0f, 0.0f, 0.0f},
-		Vector3{1.0f, 0.0f, 0.0f},
-		Vector3{2.0f, 0.0f, 0.0f},
-	};
-
-	const Vector3 closest = ClosestPointOnTriangle(sliver, Vector3{0.5f, 1.0f, 0.0f});
-	CHECK(closest.Y == Approx(0.0f));
-	CHECK(closest.Z == Approx(0.0f));
 }
 
 TEST_CASE("median hierarchy preserves the canonical full-sort layout", "[trianglemesh]") {

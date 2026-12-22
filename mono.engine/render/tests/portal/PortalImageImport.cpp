@@ -1,5 +1,5 @@
 #include "../RenderFixture.hpp"
-#include "PortalRendererTerminalTrace.hpp"
+#include "PortalReleaseTrace.hpp"
 
 #include <engine/assets/Mesh.hpp>
 #include <engine/assets/Texture.hpp>
@@ -130,9 +130,7 @@ namespace {
 
 // Portal image admission bounds owned pixels and validates the complete binding.
 static void CheckAdmissionBounds(FixtureDevice &fixture) {
-#if ENGINE_ASSERTS_ENABLED
-	render::test_support::PortalRendererTerminalTrace terminals(fixture.Render);
-#endif
+	render::test_support::PortalReleaseTrace terminals(fixture.Render);
 	render::PortalImageBinding binding;
 	binding.World = 940;
 	binding.WorldName = core::Name("import.admission");
@@ -184,21 +182,13 @@ static void CheckAdmissionBounds(FixtureDevice &fixture) {
 	fixture.Render.ForgetWorld(binding.World, binding.WorldName);
 	CHECK(render::PortalImageUsage(fixture.Render).Images == 0);
 	CHECK(render::PortalImageUsage(fixture.Render).PendingCpuBytes == 0);
-#if ENGINE_ASSERTS_ENABLED
 	for (const uint64_t handle : handles)
-		CHECK(
-			terminals.AppliedCount(
-				render::test_support::PortalRendererTerminalKind::ReleasePortalImport, handle
-			) == 1
-		);
-#endif
+		CHECK(terminals.AppliedCount(render::RenderRelease::ReleasePortalImport, handle) == 1);
 }
 
 // Portal image shutdown retires the remaining import once.
 static void CheckShutdownRetiresOnce(FixtureDevice &fixture) {
-#if ENGINE_ASSERTS_ENABLED
-	render::test_support::PortalRendererTerminalTrace terminals(fixture.Render);
-#endif
+	render::test_support::PortalReleaseTrace terminals(fixture.Render);
 	render::PortalImageBinding binding;
 	binding.World = 941;
 	binding.WorldName = core::Name("import.shutdown");
@@ -208,19 +198,9 @@ static void CheckShutdownRetiresOnce(FixtureDevice &fixture) {
 	REQUIRE(handle != 0);
 	fixture.Render.Shutdown();
 	CHECK(render::PortalImageUsage(fixture.Render).Images == 0);
-#if ENGINE_ASSERTS_ENABLED
-	CHECK(
-		terminals.AppliedCount(
-			render::test_support::PortalRendererTerminalKind::ReleasePortalImport, handle
-		) == 1
-	);
-#endif
+	CHECK(terminals.AppliedCount(render::RenderRelease::ReleasePortalImport, handle) == 1);
 	fixture.Render.Shutdown();
-#if ENGINE_ASSERTS_ENABLED
-	CHECK(
-		terminals.Count(render::test_support::PortalRendererTerminalKind::ReleasePortalImport, handle) == 1
-	);
-#endif
+	CHECK(terminals.Count(render::RenderRelease::ReleasePortalImport, handle) == 1);
 }
 
 TEST_CASE(

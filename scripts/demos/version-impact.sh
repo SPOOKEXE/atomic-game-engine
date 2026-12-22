@@ -36,7 +36,7 @@ label=${label:-$(git -C "$root" branch --show-current)}
 label=${label:-$(git -C "$root" rev-parse --short HEAD)}
 dirty=false
 test -z "$(git -C "$root" status --porcelain --untracked-files=normal)" || dirty=true
-source_diff=$( { git -C "$root" diff HEAD -- . ':!docs/VERSION_IMPACT.md'; while IFS= read -r -d '' changed_path; do sha256sum "$root/$changed_path"; done < <(git -C "$root" ls-files --others --exclude-standard -z); } | sha256sum | cut -d' ' -f1)
+source_diff=$( { git -C "$root" diff HEAD; while IFS= read -r -d '' changed_path; do sha256sum "$root/$changed_path"; done < <(git -C "$root" ls-files --others --exclude-standard -z); } | sha256sum | cut -d' ' -f1)
 client_binary=$(sha256sum "$build/client/client" | cut -d' ' -f1)
 server_binary=$(sha256sum "$build/server/server" | cut -d' ' -f1)
 os=$(uname -srvmo)

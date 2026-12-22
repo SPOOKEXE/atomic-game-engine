@@ -87,6 +87,8 @@ namespace engine::assets {
 			{ContentForm::TypeScript, "ts", AssetKind::Script, false},
 			{ContentForm::JavaScript, "js", AssetKind::Script, false},
 
+			{ContentForm::Mpg, "mpg", AssetKind::Video, false},
+			{ContentForm::Mpg, "mpeg", AssetKind::Video, false},
 			{ContentForm::Mp4, "mp4", AssetKind::Video, false},
 
 			{ContentForm::AGame, "agame", AssetKind::Data, false},
@@ -110,6 +112,7 @@ namespace engine::assets {
 			{ContentForm::AImageGraph, "aimagegraph", AssetKind::ImageGraph, false},
 			{ContentForm::RegionArtifact, "rga", AssetKind::Data, true},
 			{ContentForm::AProcedural, "aproc", AssetKind::Data, false},
+			{ContentForm::ACell, "acell", AssetKind::Data, false},
 		};
 
 		const Row *RowOf(ContentForm form) {

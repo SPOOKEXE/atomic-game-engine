@@ -1,48 +1,37 @@
+#include "RowHash.hpp"
+
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/replication/Submission.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <algorithm>
-#include <cstring>
 #include <unordered_set>
 #include <vector>
 
 namespace engine::replication {
 	namespace {
-		uint64_t HashBytes(const void *bytes, size_t count) {
-			constexpr uint64_t OFFSET = 1469598103934665603ull;
-			constexpr uint64_t PRIME = 1099511628211ull;
-
-			const auto *cursor = static_cast<const unsigned char *>(bytes);
-			uint64_t hash = OFFSET;
-
-			// Match authority signatures without assuming component alignment.
-			size_t index = 0;
-			for (; index + sizeof(uint64_t) <= count; index += sizeof(uint64_t)) {
-				uint64_t word = 0;
-				std::memcpy(&word, cursor + index, sizeof(word));
-				hash = (hash ^ word) * PRIME;
-			}
-
-			if (index < count) {
-				uint64_t word = 0;
-				std::memcpy(&word, cursor + index, count - index);
-				hash = (hash ^ word) * PRIME;
-			}
-
-			return hash;
+		// Whether two values of one component cross as the same bytes.
+		bool SameOnWire(const ecs::TypeDescriptor &descriptor, const void *left, const void *right) {
+			if (left == nullptr) return false;
+			const auto write = descriptor.Wire.Present() ? descriptor.Wire.Write : descriptor.Write;
+			core::ByteWriter first;
+			core::ByteWriter second;
+			write(first, left, 1);
+			write(second, right, 1);
+			return std::ranges::equal(first.Bytes(), second.Bytes());
 		}
-
 	}
 
 	WriteOutcome WriteComponents(
 		ecs::Store &store,
 		const Delta &delta,
 		const std::function<bool(core::Name, ecs::Entity)> &allow,
-		const std::function<bool(core::Name)> &resourceAllow
+		const std::function<bool(core::Name)> &resourceAllow,
+		const core::Vector3 &moved
 	) {
 		WriteOutcome outcome;
 		static const core::LogCategory rowTrace("replication-row");
@@ -87,7 +76,10 @@ namespace engine::replication {
 				} else if (resource) {
 					store.RemoveResourceById(id);
 				} else if (store.Alive(entity)) {
-					if (id == hierarchy) (void)store.SetParent(entity, ecs::NULL_ENTITY);
+					if (id == hierarchy) {
+						(void)store.SetParent(entity, ecs::NULL_ENTITY);
+						outcome.Linked.push_back(entity);
+					}
 					store.RemoveComponent(entity, id);
 				} else {
 					outcome.Whole = false;
@@ -97,6 +89,12 @@ namespace engine::replication {
 			const bool traceComponent = traceRows && component.Component.Text() == "scene.Humanoid";
 			core::ByteReader values(component.Values);
 			std::vector<std::byte> scratch(descriptor.Size);
+			// A delta lands between two ticks, and the next one starts by
+			// clearing: a script's listener hears the write only if it is kept.
+			// An unconfirmed value is sent again, and that is no news.
+			const bool heard = store.Listened(id);
+			const world::OriginPlace place =
+				moved == core::Vector3{} ? nullptr : world::OriginPlaceOf(component.Component);
 
 			for (const ecs::Entity entity : component.Entities) {
 				const bool resource = entity == ecs::NULL_ENTITY;
@@ -154,6 +152,7 @@ namespace engine::replication {
 					outcome.Status = ApplyStatus::Malformed;
 					return outcome;
 				}
+				if (place != nullptr && !resource) place(scratch.data(), moved);
 
 				uint64_t beforeHash = 0;
 				uint64_t incomingHash = 0;
@@ -217,11 +216,16 @@ namespace engine::replication {
 					// is not here: one that is here but has no node yet, and one
 					// that is already below this row. Asking it and keeping
 					// what it would not take covers every reason at once.
-					if (!store.SetParent(entity, node->Parent) && node->Parent != ecs::NULL_ENTITY) {
+					if (store.SetParent(entity, node->Parent) || node->Parent == ecs::NULL_ENTITY) {
+						outcome.Linked.push_back(entity);
+					} else {
 						outcome.Deferred.push_back(DeferredParent{entity, node->Parent});
 					}
 				} else {
+					const bool news =
+						heard && !SameOnWire(descriptor, store.GetComponent(entity, id), scratch.data());
 					store.SetComponent(entity, id, scratch.data());
+					if (news) store.KeepChangedRaw(entity, id);
 				}
 
 				if (traceComponent && (beforeHash != incomingHash || !permitted || !store.Alive(entity))) {
@@ -258,6 +262,7 @@ namespace engine::replication {
 	) {
 		Delta delta;
 		delta.Tick = tick;
+		delta.Origin = OriginOf(store);
 
 		// **One part, and marked final.** A submission is small by construction
 		// - it is what one client owns - so the splitting `Authority` does for a

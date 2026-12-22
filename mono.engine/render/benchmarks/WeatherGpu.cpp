@@ -1,9 +1,8 @@
 #include "weather/WeatherGpu.hpp"
 
 #include "RayConsumerProfile.hpp"
-#include "presentation/FrameBatch.hpp"
+#include "RendererTestHooks.hpp"
 
-#include <engine/core/Metrics.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/testing/Bench.hpp>
 
@@ -54,21 +53,33 @@ namespace {
 		"weather-reconstruct",
 		"weather-shadow-map"
 	};
-	constexpr std::array<const char *, 25> WEATHER_WORK{
-		"field_dispatches",	   "summary_dispatches",	 "ray_dispatches",		 "shadow_dispatches",
-		"temporal_dispatches", "reconstruct_dispatches", "generated_bytes",		 "page_upload_bytes",
-		"history_copy_bytes",  "history_samples",		 "history_resets",		 "field_cache_hits",
-		"summary_cache_hits",  "shadow_cache_hits",		 "residency_cache_hits", "generated_cells",
-		"ray_pixels",		   "shadow_texels",			 "page_uploads",		 "resident_bricks",
-		"clock_dispatches",	   "clock_anchors",			 "clock_advances",		 "clock_cache_hits",
-		"clock_uniform_bytes"
+	using render::RenderCounter;
+	constexpr std::array WEATHER_WORK{
+		RenderCounter::WeatherFieldDispatches,	  RenderCounter::WeatherSummaryDispatches,
+		RenderCounter::WeatherRayDispatches,	  RenderCounter::WeatherShadowDispatches,
+		RenderCounter::WeatherTemporalDispatches, RenderCounter::WeatherReconstructDispatches,
+		RenderCounter::WeatherGeneratedBytes,	  RenderCounter::WeatherPageUploadBytes,
+		RenderCounter::WeatherHistoryCopyBytes,	  RenderCounter::WeatherHistorySamples,
+		RenderCounter::WeatherHistoryResets,	  RenderCounter::WeatherFieldCacheHits,
+		RenderCounter::WeatherSummaryCacheHits,	  RenderCounter::WeatherShadowCacheHits,
+		RenderCounter::WeatherResidencyCacheHits, RenderCounter::WeatherGeneratedCells,
+		RenderCounter::WeatherRayPixels,		  RenderCounter::WeatherShadowTexels,
+		RenderCounter::WeatherPageUploads,		  RenderCounter::WeatherResidentBricks,
+		RenderCounter::WeatherClockDispatches,	  RenderCounter::WeatherClockAnchors,
+		RenderCounter::WeatherClockAdvances,	  RenderCounter::WeatherClockCacheHits,
+		RenderCounter::WeatherClockUniformBytes,
 	};
-	constexpr std::array<std::string_view, 4> DISPATCH_COUNTERS{
-		"render.weather.field_dispatches",
-		"render.weather.summary_dispatches",
-		"render.weather.page_uploads",
-		"render.weather.clock_dispatches"
+	constexpr std::array DISPATCH_COUNTERS{
+		RenderCounter::WeatherFieldDispatches,
+		RenderCounter::WeatherSummaryDispatches,
+		RenderCounter::WeatherPageUploads,
+		RenderCounter::WeatherClockDispatches,
 	};
+
+	// A counter's name in the report: its metric name without the module.
+	std::string_view WorkName(RenderCounter counter) {
+		return render::Describe(counter).substr(sizeof("render.weather.") - 1);
+	}
 
 	uint32_t BenchmarkExtent(const char *name, uint32_t fallback, uint32_t maximum) {
 		const char *configured = std::getenv(name);
@@ -130,27 +141,18 @@ namespace {
 		uint64_t CounterEventTotal = 0, CounterEventDropped = 0;
 	};
 
-	std::array<double, DISPATCH_COUNTERS.size()> ReadDispatchCounters() {
-		std::array<double, DISPATCH_COUNTERS.size()> values{};
-		for (size_t index = 0; index < DISPATCH_COUNTERS.size(); ++index) {
-			const auto counter = core::Metrics::Get(DISPATCH_COUNTERS[index]);
-			if (counter) values[index] = counter->Value;
-		}
+	template <size_t COUNT>
+	std::array<double, COUNT>
+	ReadCounters(render::RenderCounterReader &work, const std::array<RenderCounter, COUNT> &counters) {
+		std::array<double, COUNT> values{};
+		for (size_t index = 0; index < COUNT; ++index)
+			values[index] = static_cast<double>(work[counters[index]]);
 		return values;
 	}
 
-	std::array<double, WEATHER_WORK.size()> ReadWeatherWork() {
-		std::array<double, WEATHER_WORK.size()> values{};
-		for (size_t index = 0; index < WEATHER_WORK.size(); ++index) {
-			const auto counter = core::Metrics::Get(std::string("render.weather.") + WEATHER_WORK[index]);
-			if (counter) values[index] = counter->Value;
-		}
-		return values;
-	}
-
-	double PhaseWork(const WeatherPhase &phase, std::string_view name) {
+	double PhaseWork(const WeatherPhase &phase, RenderCounter counter) {
 		for (size_t index = 0; index < WEATHER_WORK.size(); ++index)
-			if (name == WEATHER_WORK[index]) return phase.After[index] - phase.Before[index];
+			if (counter == WEATHER_WORK[index]) return phase.After[index] - phase.Before[index];
 		return 0;
 	}
 
@@ -166,11 +168,11 @@ namespace {
 		const std::array<WeatherPhase, 4> &phases, bool inactive, std::string_view scenario
 	) {
 		bool valid = true;
-		const auto expect = [&](const WeatherPhase &phase, std::string_view counter, bool positive) {
+		const auto expect = [&](const WeatherPhase &phase, RenderCounter counter, bool positive) {
 			const double observed = PhaseWork(phase, counter);
 			if (positive ? observed > 0 : observed == 0) return;
 			std::cerr << "weather-gpu workload refused: scenario=" << scenario << " phase=" << phase.Name
-					  << " counter=" << counter << " expected=" << (positive ? "positive" : "zero")
+					  << " counter=" << WorkName(counter) << " expected=" << (positive ? "positive" : "zero")
 					  << " observed=";
 			PrintCount(std::cerr, observed);
 			std::cerr << '\n';
@@ -178,39 +180,43 @@ namespace {
 		};
 		if (inactive) {
 			for (const auto &phase : phases)
-				for (const char *counter :
-					 {"clock_dispatches",
-					  "field_dispatches",
-					  "summary_dispatches",
-					  "ray_dispatches",
-					  "shadow_dispatches"})
+				for (const RenderCounter counter :
+					 {RenderCounter::WeatherClockDispatches,
+					  RenderCounter::WeatherFieldDispatches,
+					  RenderCounter::WeatherSummaryDispatches,
+					  RenderCounter::WeatherRayDispatches,
+					  RenderCounter::WeatherShadowDispatches})
 					expect(phase, counter, false);
 			return valid;
 		}
 		// Work counters remain required even when completed device timestamps are unavailable.
-		for (const auto *counter :
-			 {"clock_dispatches",
-			  "clock_anchors",
-			  "field_dispatches",
-			  "summary_dispatches",
-			  "ray_dispatches",
-			  "shadow_dispatches"})
+		for (const RenderCounter counter :
+			 {RenderCounter::WeatherClockDispatches,
+			  RenderCounter::WeatherClockAnchors,
+			  RenderCounter::WeatherFieldDispatches,
+			  RenderCounter::WeatherSummaryDispatches,
+			  RenderCounter::WeatherRayDispatches,
+			  RenderCounter::WeatherShadowDispatches})
 			expect(phases[0], counter, true);
-		expect(phases[1], "clock_dispatches", false);
-		expect(phases[1], "clock_cache_hits", true);
-		expect(phases[1], "field_cache_hits", true);
-		expect(phases[1], "ray_dispatches", true);
-		expect(phases[1], "summary_cache_hits", true);
-		for (const auto *counter : {"clock_dispatches", "field_dispatches"})
+		expect(phases[1], RenderCounter::WeatherClockDispatches, false);
+		expect(phases[1], RenderCounter::WeatherClockCacheHits, true);
+		expect(phases[1], RenderCounter::WeatherFieldCacheHits, true);
+		expect(phases[1], RenderCounter::WeatherRayDispatches, true);
+		expect(phases[1], RenderCounter::WeatherSummaryCacheHits, true);
+		for (const RenderCounter counter :
+			 {RenderCounter::WeatherClockDispatches, RenderCounter::WeatherFieldDispatches})
 			expect(phases[2], counter, false);
-		for (const auto *counter : {"clock_cache_hits", "field_cache_hits", "ray_dispatches"})
+		for (const RenderCounter counter :
+			 {RenderCounter::WeatherClockCacheHits,
+			  RenderCounter::WeatherFieldCacheHits,
+			  RenderCounter::WeatherRayDispatches})
 			expect(phases[2], counter, true);
-		for (const auto *counter :
-			 {"clock_dispatches",
-			  "clock_advances",
-			  "field_dispatches",
-			  "summary_dispatches",
-			  "ray_dispatches"})
+		for (const RenderCounter counter :
+			 {RenderCounter::WeatherClockDispatches,
+			  RenderCounter::WeatherClockAdvances,
+			  RenderCounter::WeatherFieldDispatches,
+			  RenderCounter::WeatherSummaryDispatches,
+			  RenderCounter::WeatherRayDispatches})
 			expect(phases[3], counter, true);
 		return valid;
 	}
@@ -233,7 +239,7 @@ namespace {
 			ray_consumer_bench::PrintTails(WEATHER_PASSES[index], timing.Nanoseconds, out);
 		}
 		for (size_t index = 0; index < WEATHER_WORK.size(); ++index) {
-			out << ' ' << WEATHER_WORK[index] << "=";
+			out << ' ' << WorkName(WEATHER_WORK[index]) << "=";
 			PrintCount(out, phase.After[index] - phase.Before[index]);
 		}
 		out << " live_bytes=" << phase.FinalHeap.LiveBytes << " peak_bytes=" << phase.FinalHeap.PeakBytes
@@ -283,7 +289,7 @@ namespace {
 				out << "weather-gpu-counter-event phase=" << phase.Name << " frame_0based=" << event.Frame
 					<< " tick=" << event.Tick;
 				for (size_t counter = 0; counter < DISPATCH_COUNTERS.size(); ++counter) {
-					out << ' ' << DISPATCH_COUNTERS[counter].substr(sizeof("render.weather.") - 1) << '=';
+					out << ' ' << WorkName(DISPATCH_COUNTERS[counter]) << '=';
 					PrintCount(out, event.Deltas[counter]);
 				}
 				out << '\n';
@@ -308,6 +314,13 @@ BENCH("opt-in weather device scenario CPU harness", 1) {
 	if (scenario != "inactive" && scenario != "empty" && scenario != "simple" && scenario != "complex" &&
 		scenario != "busy")
 		throw std::runtime_error("unknown weather GPU benchmark scene");
+	// The cloud preset shapes the shadow march: stratus fills a third of the layer.
+	const auto profile =
+		ray_consumer_bench::Setting("MONO_WEATHER_GPU_BENCH_PROFILE", std::string_view("cumulus"));
+	constexpr std::array<std::string_view, 4> PROFILES{"cumulus", "stratus", "storm", "voxel"};
+	const auto profileIndex = std::ranges::find(PROFILES, profile) - PROFILES.begin();
+	if (profileIndex == std::ssize(PROFILES))
+		throw std::runtime_error("unknown weather GPU benchmark profile");
 	try {
 		const char *configuredDiagnostics = std::getenv("MONO_WEATHER_GPU_BENCH_DIAGNOSTICS");
 		const std::string_view diagnosticsText = configuredDiagnostics ? configuredDiagnostics : "0";
@@ -415,6 +428,7 @@ BENCH("opt-in weather device scenario CPU harness", 1) {
 	environment.Clock.Tick = initialTick;
 	environment.CloudLayer.Cover = 1;
 	environment.CloudLayer.Density = 1;
+	environment.CloudVolume.Shader = static_cast<scene::CloudComputeShader>(profileIndex);
 	const auto compiled = weather::Compile(environment.Weather);
 	if (!compiled) throw std::runtime_error("weather benchmark descriptor refused");
 	environment.Clock.WindQ20 = compiled->Definition.WindQ20;
@@ -442,32 +456,35 @@ BENCH("opt-in weather device scenario CPU harness", 1) {
 		for (auto &timing : phase.Timings)
 			timing.Nanoseconds.reserve(reservedFrames);
 	}
-	uint64_t lastTiming = renderer.PassTimingSequence();
+	render::RenderCounterReader work(renderer);
+	render::RenderPassTimes times(renderer);
 	WeatherPhase *previousSubmission = nullptr;
 	const auto collect = [&] {
-		const uint64_t sequence = renderer.PassTimingSequence();
-		if (!previousSubmission || sequence == lastTiming) return;
-		lastTiming = sequence;
-		const auto &completed = renderer.PassTimings();
+		if (!times.Update() || !previousSubmission) return;
+		const auto &completed = times.Gpu();
 		for (size_t index = 0; index < WEATHER_PASSES.size(); ++index) {
 			const auto found = completed.find(core::Name(WEATHER_PASSES[index]).Id());
 			if (found == completed.end()) continue;
-			previousSubmission->Timings[index].Microseconds += found->second;
+			previousSubmission->Timings[index].Microseconds += found->second * 1000;
 			++previousSubmission->Timings[index].Samples;
-			previousSubmission->Timings[index].Nanoseconds.push_back(uint64_t(found->second * 1000));
+			previousSubmission->Timings[index].Nanoseconds.push_back(uint64_t(found->second * 1.0e6));
 		}
 	};
 	uint64_t presentationOrdinal = 0;
+	struct RestoreLiveClock {
+		~RestoreLiveClock() {
+			render::test_support::WeatherPresentationClock.Disarm();
+		}
+	} restoreLiveClock;
 	const auto submit = [&](WeatherPhase *phase) {
 		budget.Begin();
 		// Presentation continues while the semantic weather tick stays fixed.
-		if (!render::FrameBatch::SetWeatherPresentationSecondsForTests(
-				renderer, double(++presentationOrdinal) / 60.0
-			))
-			throw std::runtime_error("weather benchmark presentation clock refused");
+		render::test_support::WeatherPresentationClock.Arm(
+			int64_t(++presentationOrdinal * 1'000'000'000 / 60)
+		);
 		std::array<double, DISPATCH_COUNTERS.size()> counterBefore{};
 		const auto observerBefore = std::chrono::steady_clock::now();
-		if (phase) counterBefore = ReadDispatchCounters();
+		if (phase) counterBefore = ReadCounters(work, DISPATCH_COUNTERS);
 		const auto start = std::chrono::steady_clock::now();
 		if (phase) phase->LastStarted = start;
 		const auto result = renderer.Render(std::span(&view, 1), overlay, nullptr, false);
@@ -476,7 +493,7 @@ BENCH("opt-in weather device scenario CPU harness", 1) {
 			std::chrono::duration_cast<std::chrono::nanoseconds>(recordingEnd - start).count();
 		std::array<double, DISPATCH_COUNTERS.size()> counterAfter{};
 		const auto observerAfter = std::chrono::steady_clock::now();
-		if (phase) counterAfter = ReadDispatchCounters();
+		if (phase) counterAfter = ReadCounters(work, DISPATCH_COUNTERS);
 		const auto observerEnd = std::chrono::steady_clock::now();
 		if (!result.Submitted) throw std::runtime_error("weather benchmark submission refused");
 		if (renderer.DroppedProfileMarks())
@@ -516,20 +533,20 @@ BENCH("opt-in weather device scenario CPU harness", 1) {
 	budget.Complete();
 	budget.Wait();
 	phases[0].InitialHeap = renderer.MemoryStatistics();
-	phases[0].Before = ReadWeatherWork();
+	phases[0].Before = ReadCounters(work, WEATHER_WORK);
 	phases[0].CpuBefore = core::HeapProfile::Totals();
 	submit(&phases[0]);
 	if (!SDL_WaitForGPUIdle(device)) throw std::runtime_error(SDL_GetError());
 	phases[0].CompletionSamples.push_back(ray_consumer_bench::Elapsed(phases[0].LastStarted));
 	phases[0].CpuAfter = core::HeapProfile::Totals();
 	phases[0].FinalHeap = renderer.MemoryStatistics();
-	phases[0].After = ReadWeatherWork();
+	phases[0].After = ReadCounters(work, WEATHER_WORK);
 	budget.Complete();
 	budget.Wait();
 	for (size_t phaseIndex = 1; phaseIndex < phases.size(); ++phaseIndex) {
 		auto &phase = phases[phaseIndex];
 		phase.InitialHeap = renderer.MemoryStatistics();
-		phase.Before = ReadWeatherWork();
+		phase.Before = ReadCounters(work, WEATHER_WORK);
 		phase.CpuBefore = core::HeapProfile::Totals();
 		const uint32_t frames = phaseIndex == 1 ? MAINTENANCE_FRAMES : phaseFrames;
 		for (uint32_t frame = 0; frame < frames; ++frame) {
@@ -545,15 +562,13 @@ BENCH("opt-in weather device scenario CPU harness", 1) {
 			}
 		}
 		if (phaseIndex == 1) {
-			const auto settled = render::FrameBatch::WeatherResidencyForTests(renderer, view.World);
-			if ((scenario != "inactive" && settled.Generations == 0) || settled.WorkActive ||
-				settled.ClassificationActive || settled.PreviousPageKeys != 0 ||
-				settled.PreviousPageCount != 0 || !settled.TransitionComplete)
+			if ((scenario != "inactive" && work[RenderCounter::WeatherGenerations] == 0) ||
+				work[RenderCounter::WeatherUnsettledGenerations] != 0)
 				throw std::runtime_error("weather benchmark maintenance did not settle before strict reuse");
 		}
 		phase.FinalHeap = renderer.MemoryStatistics();
 		phase.CpuAfter = core::HeapProfile::Totals();
-		phase.After = ReadWeatherWork();
+		phase.After = ReadCounters(work, WEATHER_WORK);
 		budget.Complete();
 		budget.Wait();
 	}
@@ -565,7 +580,13 @@ BENCH("opt-in weather device scenario CPU harness", 1) {
 	budget.Wait();
 	std::ostringstream cohort;
 	const auto properties = SDL_GetGPUDeviceProperties(device);
-	cohort << "# weather-gpu-budget";
+	cohort << "# weather-gpu-budget"
+		   << render::bench::HookNames(
+				  {render::RenderBoundary::PassGpu,
+				   render::RenderBoundary::Weather,
+				   render::RenderBoundary::WeatherShadow}
+			  )
+		   << " test.weather-presentation-clock";
 	budget.Print(cohort);
 	cohort << '\n';
 	cohort << "weather-gpu backend=" << renderer.BackendName() << " device="
@@ -577,22 +598,22 @@ BENCH("opt-in weather device scenario CPU harness", 1) {
 		   << " page_budget=" << environment.Weather.MaximumResidentBricks
 		   << " lod=" << environment.Weather.MaximumLod
 		   << " cell_size_metres=" << environment.Weather.CellSizeMetres
-		   << " cloud_steps=" << environment.CloudVolume.Steps
+		   << " cloud_steps=" << environment.CloudVolume.Steps << " profile=" << profile
 		   << " tick_rate=" << environment.Weather.TickRate
 		   << " shadow_resolution=" << environment.Weather.ShadowResolution
 		   << " shadow_cascades=" << environment.Weather.ShadowCascades << " initial_tick=" << initialTick
 		   << " field_dispatch_cells_per_generation=";
 	const auto ratioPrecision = cohort.precision();
 	cohort << std::setprecision(std::numeric_limits<double>::max_digits10);
-	const double fieldGenerations = PhaseWork(phases[0], "field_dispatches");
+	const double fieldGenerations = PhaseWork(phases[0], RenderCounter::WeatherFieldDispatches);
 	if (fieldGenerations > 0)
-		cohort << PhaseWork(phases[0], "generated_cells") / fieldGenerations;
+		cohort << PhaseWork(phases[0], RenderCounter::WeatherGeneratedCells) / fieldGenerations;
 	else
 		cohort << "unavailable";
 	cohort << " resident_pages_per_summary=";
-	const double summaries = PhaseWork(phases[0], "summary_dispatches");
+	const double summaries = PhaseWork(phases[0], RenderCounter::WeatherSummaryDispatches);
 	if (summaries > 0)
-		cohort << PhaseWork(phases[0], "resident_bricks") / summaries;
+		cohort << PhaseWork(phases[0], RenderCounter::WeatherResidentBricks) / summaries;
 	else
 		cohort << "unavailable";
 	cohort.precision(ratioPrecision);

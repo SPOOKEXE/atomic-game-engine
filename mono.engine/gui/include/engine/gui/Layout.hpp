@@ -21,16 +21,23 @@
 // the draw list. Backends consume the compiled glyph positions when available.
 //
 // `AutomaticSize` measures children and the visible string of a labelled
-// element. Markup and the visible grapheme limit are applied before measuring.
+// element, takes the larger, and never goes below the authored size. Markup and
+// the visible grapheme limit are applied before measuring.
 //
 // @tier L7 · shared
 
 #include <engine/core/types/Vector2.hpp>
 #include <engine/ecs/Entity.hpp>
+#include <engine/gui/Components.hpp>
+#include <engine/gui/ShapedText.hpp>
 #include <engine/gui/TextResolution.hpp>
 
 #include <cstdint>
+#include <span>
+#include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace engine::ecs {
 	class Store;
@@ -119,13 +126,23 @@ namespace engine::gui {
 	// @since v0.8
 	using Screen = DisplayProfile;
 
+	// How tall the strip of `ScreenInsets::TopbarSafeInsets` is when no host
+	// reserves one: Roblox's bar, in logical pixels.
+	constexpr float TOPBAR_HEIGHT = 58.0f;
+
+	// The rectangle of one area of a screen, in the logical pixels a `ScreenGui`
+	// lays out in. Empty for a screen whose numbers are not usable.
+	//
+	// @since v0.27
+	core::Rect InsetArea(const Screen &screen, ScreenInsets insets);
+
 	// The host presentation extent before collector transforms are applied.
 	core::Vector2 ScreenPresentationSize(const Screen &screen);
 
 	// Fallback glyph-width multiple without a validated font package.
-	constexpr float AVERAGE_ADVANCE = 0.52f;
+	constexpr float AVERAGE_ADVANCE = 0.45f;
 	// Fallback line-height multiple without shaped text metrics.
-	constexpr float LINE_SPACING = 1.2f;
+	constexpr float LINE_SPACING = 1.0f;
 
 	// The containers a `LayerCollector` may draw from, by name.
 	//
@@ -230,4 +247,66 @@ namespace engine::gui {
 	// Preserves the first visible keyed row's screen offset after its source
 	// publishes new measured extents. Called before a compile signature is read.
 	void ReconcileVirtualCollectionAnchors(ecs::Store &store, ecs::Entity collector);
+
+	// What the last layout of a world was asked for, kept so a read between two
+	// layouts resolves against the same screen and the same fonts.
+	//
+	// A resource of this machine. It never crosses and is never saved.
+	//
+	// @since v0.27
+	struct LayoutMemory {
+		// The display the world's collectors were laid out on.
+		Screen Display;
+
+		// The display of each collector a host laid out alone, such as a panel.
+		std::vector<std::pair<ecs::Entity, Screen>> Panels;
+
+		// The viewer's fonts and language.
+		FontPackage Fonts;
+		std::string Locale;
+		bool StudioMissingLocalizationMarker = false;
+
+		// What the layout components had been through when it finished.
+		uint64_t Versions = 0;
+
+		// How many times the world's collectors have been laid out. A caller that
+		// remembers its own pass can tell whether the rows are still its answer.
+		uint64_t Passes = 0;
+	};
+
+	// Where an element is now, with every write since the last layout counted.
+	//
+	// A script that sets `Size` and reads `AbsoluteSize` on the next line gets
+	// the new size, and so does one that asks about an element a hidden parent
+	// keeps off the screen. A world nothing has laid out answers with the row it
+	// has, as does an element under no collector.
+	//
+	// Cheap while nothing changed. Otherwise it costs the element's ancestors and
+	// what they must measure to arrange themselves, never the whole tree.
+	//
+	// @param scroll When given, receives the window and canvas of a scrolling
+	//        frame, or the defaults.
+	// @since v0.27
+	Resolved ReadResolved(const ecs::Store &store, ecs::Entity instance, ScrollState *scroll = nullptr);
+
+	namespace detail {
+		// Says the last layout still describes the world. A compile that found
+		// nothing to lay out calls it, so a read does not resolve again.
+		void ConfirmLayout(ecs::Store &store);
+
+		// `Layout` for some of the world's collectors. The rest keep the rows
+		// they have, so this is only for a caller that knows the last pass was
+		// its own and that nothing the others read has changed.
+		//
+		// @param changed The collectors to lay out, any nested in one included.
+		// @return The elements placed.
+		size_t LayoutChanged(
+			ecs::Store &store,
+			const Screen &screen,
+			double seconds,
+			const TextResolutionRequest &text,
+			bool pluginOverlays,
+			std::span<const ecs::Entity> changed
+		);
+	}
 }

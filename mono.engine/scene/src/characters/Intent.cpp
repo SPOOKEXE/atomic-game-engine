@@ -48,28 +48,9 @@ namespace engine::scene {
 			intent.Jump = false;
 		}
 
-		// Moves the lease to `kind` and `holder` under a fresh generation, with
-		// neutral intent: a lease change routes future intent only.
 		uint32_t Lease(ecs::Store &store, CharacterIntent &intent, DriverKind kind, ecs::Entity holder) {
-			intent.Kind = kind;
-			intent.Holder = holder;
-			intent.Generation++;
-			// Zero is the refusal every caller tests for, so a wrapped counter
-			// skips it.
-			if (intent.Generation == 0) intent.Generation = 1;
-			intent.Sequence = 0;
-			intent.WrittenTick = store.Time().Tick;
 			Neutral(intent);
-			return intent.Generation;
-		}
-
-		// How many ticks a player intent stands, at least one.
-		uint64_t ExpiryTicks(const ecs::Store &store) {
-			const float delta = store.Time().Delta;
-			if (!(delta > 0.0f)) return 1;
-			const double ticks =
-				std::ceil(static_cast<double>(PLAYER_INTENT_EXPIRY_SECONDS) / static_cast<double>(delta));
-			return ticks < 1.0 ? 1 : static_cast<uint64_t>(ticks);
+			return MoveLease(store, intent, kind, holder);
 		}
 	}
 
@@ -98,9 +79,7 @@ namespace engine::scene {
 		if (intent == nullptr) {
 			return 0;
 		}
-		const bool free = intent->Kind == DriverKind::None;
-		const bool same = intent->Kind == kind && intent->Holder == holder;
-		if (!free && !same) {
+		if (!LeaseOpen(*intent, kind, holder)) {
 			return 0;
 		}
 		return Lease(store, *intent, kind, holder);
@@ -172,12 +151,9 @@ namespace engine::scene {
 		// A player's input arrives every tick, so one that stops arriving is a
 		// player who is no longer there to steer. Movement and facing lapse; a
 		// latched jump was a real press and is still owed.
-		if (intent->Kind == DriverKind::Player) {
-			const uint64_t tick = store.Time().Tick;
-			if (tick > intent->WrittenTick && tick - intent->WrittenTick > ExpiryTicks(store)) {
-				command.Move = Vector3{};
-				command.Facing = Vector3{};
-			}
+		if (LeaseLapsed(store, *intent)) {
+			command.Move = Vector3{};
+			command.Facing = Vector3{};
 		}
 		return command;
 	}

@@ -208,6 +208,10 @@ namespace engine::delivery {
 		// made too early is the most ordinary thing that could happen.
 		virtual bool Ready() const = 0;
 
+		// Whether every source was asked and none had a manifest that verified.
+		// Nothing will ever arrive then, so nothing should wait for it.
+		virtual bool Exhausted() const = 0;
+
 		// What this client knows it can fetch.
 		//
 		// @return The verified manifest, or nullptr before one has arrived.

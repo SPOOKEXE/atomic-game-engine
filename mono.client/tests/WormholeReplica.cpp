@@ -132,8 +132,8 @@ namespace {
 			);
 			for (const auto &component : engine::replication::DefaultReplicatedComponents()) {
 				Server->Authority().Replicate(Name(component.Name), component.Detection, component.Resource);
-				if (!component.Suppressor.empty())
-					Server->Authority().SuppressWhenTagged(Name(component.Name), Name(component.Suppressor));
+				for (const std::string_view tag : component.Suppressors)
+					Server->Authority().SuppressWhenTagged(Name(component.Name), Name(tag));
 			}
 			REQUIRE(client::BuildReplicatedWorld(Replica, ReplicaSystems, {}) != nullptr);
 			if (simulates) {
@@ -329,8 +329,16 @@ namespace {
 		return walkClock;
 	}
 
-	// An authority world with a floor, a doorway pair and Ada's character, and
-	// a replica made by `BuildReplicatedWorld` alone that predicts Ada's walk,
+	// How far over the floor a doorway's centre stands.
+	constexpr float DOOR_HEIGHT = 4.0f;
+	// Where each pair's far mouth stands, in the order one walk meets them.
+	const Vector3 SQUARE_OUT{20.0f, DOOR_HEIGHT, -6.0f};
+	const Vector3 TURNED_OUT{70.0f, DOOR_HEIGHT, -40.0f};
+	// The far mouth that stands in for one in another world.
+	const Vector3 HANDOFF_OUT{70.0f, DOOR_HEIGHT, 60.0f};
+
+	// An authority world with a floor, three doorway pairs and Ada's character,
+	// and a replica made by `BuildReplicatedWorld` alone that predicts Ada's walk,
 	// over a loopback link delayed by `rtt` seconds both ways together. Each
 	// tick runs the way a server and a client do: the authority applies the
 	// moves that arrived, steps and publishes; the client applies what
@@ -351,15 +359,13 @@ namespace {
 		uint64_t InputTick = 0;
 		Entity Ada = NULL_ENTITY;
 		Entity Root = NULL_ENTITY;
-		Entity MouthA = NULL_ENTITY;
 
-		// `farWorld` makes mouth B a stand-in for a mouth in that world, so
-		// mouth A is a cross-world doorway whose rider the authority holds
-		// at the stand-in's edge for a handoff nothing here makes.
-		//
-		// `turn` yaws mouth B, in radians, so a crossing turns the body.
-		Walk(int rate, double rtt, const char *farWorld = nullptr, float turn = 0.0f)
-			: Rate(rate), FrameSeconds(1.0f / float(rate)) {
+		// Walking forward from the origin meets the pairs in turn: one whose
+		// mouths are square with each other, one whose far mouth is a quarter
+		// turn round and so turns the body to -X, and a cross-world doorway
+		// whose rider the authority holds at the stand-in's edge for a handoff
+		// nothing here makes.
+		Walk(int rate, double rtt) : Rate(rate), FrameSeconds(1.0f / float(rate)) {
 			engine::parallel::Jobs::Start(1);
 			walkClock = 0.0;
 			engine::scene::EnsureClassTree();
@@ -380,24 +386,29 @@ namespace {
 			floor.Size = {200.0f, 2.0f, 200.0f};
 			floor.Simulated = false;
 			REQUIRE(World.SetParent(engine::scene::MakePart(World, floor), workspace));
-			// A 6 by 8 doorway on the floor with a throat a stud deep, so a
-			// walk rides it for several ticks; mouth B is 20 studs along X.
+			// 6 by 8 doorways on the floor with a throat a stud deep, so a
+			// walk rides each for several ticks.
 			const auto mouth = [&](CFrame frame, const char *name) {
 				const Entity made = World.CreateInstance(engine::ecs::Classes::Find(Name("Wormhole")), name);
 				World.Set(made, engine::scene::Transform{frame});
 				REQUIRE(World.SetParent(made, workspace));
 				return made;
 			};
-			MouthA = mouth(CFrame{Vector3{0.0f, 4.0f, -6.0f}}, "MouthA");
-			const Entity b =
-				mouth(CFrame{Vector3{20.0f, 4.0f, -6.0f}} * CFrame::Angles(0.0f, turn, 0.0f), "MouthB");
-			REQUIRE(World.SetProperty(MouthA, Name("Destination"), &b, sizeof(b)));
-			auto &shape = *World.GetMutable<engine::scene::Wormhole>(MouthA);
-			shape.Shape = engine::scene::WormholeShape::Box;
-			shape.Size = {3.0f, 4.0f, 0.05f};
-			shape.Depth = 1.0f;
-			shape.Softness = 0.05f;
-			if (farWorld != nullptr) shape.DestinationWorld = Name(farWorld);
+			const auto pair = [&](CFrame in, CFrame out, const char *farWorld) {
+				const Entity entrance = mouth(in, "MouthA");
+				const Entity exit = mouth(out, "MouthB");
+				REQUIRE(World.SetProperty(entrance, Name("Destination"), &exit, sizeof(exit)));
+				auto &shape = *World.GetMutable<engine::scene::Wormhole>(entrance);
+				shape.Shape = engine::scene::WormholeShape::Box;
+				shape.Size = {3.0f, 4.0f, 0.05f};
+				shape.Depth = 1.0f;
+				shape.Softness = 0.05f;
+				if (farWorld != nullptr) shape.DestinationWorld = Name(farWorld);
+			};
+			const CFrame quarter = CFrame::Angles(0.0f, 1.5707964f, 0.0f);
+			pair(CFrame{Vector3{0.0f, DOOR_HEIGHT, -6.0f}}, CFrame{SQUARE_OUT}, nullptr);
+			pair(CFrame{Vector3{20.0f, DOOR_HEIGHT, -40.0f}}, CFrame{TURNED_OUT} * quarter, nullptr);
+			pair(CFrame{Vector3{44.0f, DOOR_HEIGHT, -40.0f}} * quarter, CFrame{HANDOFF_OUT} * quarter, "far");
 
 			World.SetResource(engine::script::SourceCache{});
 			REQUIRE(engine::script::InstallDefaultPlayerScripts(World) != NULL_ENTITY);
@@ -426,8 +437,8 @@ namespace {
 			);
 			for (const auto &component : engine::replication::DefaultReplicatedComponents()) {
 				Server->Authority().Replicate(Name(component.Name), component.Detection, component.Resource);
-				if (!component.Suppressor.empty())
-					Server->Authority().SuppressWhenTagged(Name(component.Name), Name(component.Suppressor));
+				for (const std::string_view tag : component.Suppressors)
+					Server->Authority().SuppressWhenTagged(Name(component.Name), Name(tag));
 			}
 			REQUIRE(client::BuildReplicatedWorld(Replica, ReplicaSystems, {}) != nullptr);
 			Replica.SetAdoptOnly(true);
@@ -553,13 +564,13 @@ namespace {
 		}
 	};
 
-	// What a walk through the doorway looked like from the client.
+	// What a walk through one doorway looked like from the client.
 	struct WalkRecord {
 		// The largest move a reconcile made to the prediction of the newest move.
 		float WorstCorrection = 0.0f;
 		// The largest move a reconcile made to the drawn pose.
 		float WorstPop = 0.0f;
-		// The largest step the drawn root took toward +Z, against the walk.
+		// The largest step the drawn root took toward +Z, against a walk along -Z.
 		float WorstBackward = 0.0f;
 		// Frames on which the drawn root moved more than a stud: the crossing.
 		int Jumps = 0;
@@ -572,7 +583,7 @@ namespace {
 		int TransitLead = 0;
 	};
 
-	// Walks Ada along -Z for `seconds`, recording every frame.
+	// Walks Ada forward for `seconds`, recording every frame.
 	WalkRecord WalkThrough(Walk &walk, double seconds) {
 		WalkRecord record;
 		const Vector3 forward{0.0f, 0.0f, -1.0f};
@@ -614,85 +625,78 @@ namespace {
 }
 
 TEST_CASE(
-	"a replica predicts its own character through a doorway pair and is not corrected",
-	"[client][replication][wormhole][prediction]"
-) {
-	const int rate = GENERATE(30, 60, 144, 240);
-	const double rtt = GENERATE(0.0, 0.1);
-	// Mouth B square with mouth A, or a quarter turn round, which turns the
-	// body as it comes out.
-	const float turn = GENERATE(0.0f, 1.5707964f);
-	CAPTURE(rate, rtt, turn);
-	Walk walk(rate, rtt, nullptr, turn);
-	walk.Join();
-	const WalkRecord record = WalkThrough(walk, 3.0);
-	CAPTURE(
-		record.WorstCorrection,
-		record.WorstPop,
-		record.WorstBackward,
-		record.Jumps,
-		record.Doubled,
-		record.TransitLead
-	);
-	CHECK(record.AuthorityRode);
-	// The replica's own prediction rode the throat, not the authority's pose.
-	CHECK(record.PredictedRide);
-	// Reconciles agree with what was predicted, through the throat as well,
-	// and never move what is drawn.
-	CHECK(record.WorstCorrection < 0.1f);
-	CHECK(record.WorstPop < 0.1f);
-	// Drawn once, and through the throat in one jump.
-	CHECK(record.Doubled == 0);
-	CHECK(record.Jumps == 1);
-	// Walking -Z throughout, a square pair never draws a step back.
-	if (turn == 0.0f) CHECK(record.WorstBackward < 0.01f);
-	// With the link delayed, the drawn body reported its crossing before the
-	// authority's row did.
-	if (rtt > 0.0) CHECK(record.TransitLead > 0);
-	// Out of mouth B and walking on from it; once it stops, drawn where the
-	// authority put it.
-	for (int tick = 0; tick < walk.FramesIn(1.0); ++tick)
-		walk.Tick();
-	const Vector3 drawn = walk.Drawn();
-	const Vector3 authority = walk.World.Get<engine::scene::Transform>(walk.Root)->Frame.Position;
-	CAPTURE(drawn.X, drawn.Z, authority.X, authority.Z);
-	CHECK((drawn - Vector3{20.0f, drawn.Y, -6.0f}).Magnitude() > 10.0f);
-	CHECK((drawn - authority).Magnitude() < 0.1f);
-	CHECK_FALSE(walk.Prediction()->Throat.Riding);
-	CHECK_FALSE(walk.Replica.Has<WormholeRider>(walk.Prediction()->Root));
-	// The drawn crossing is the authority's once its row arrives.
-	engine::scene::PortalTransit drawnTransit;
-	REQUIRE(engine::scene::DrawnTransitOf(walk.Replica, walk.Prediction()->Root, drawnTransit));
-	CHECK(drawnTransit.Serial == walk.World.Get<engine::scene::PortalTransit>(walk.Root)->Serial);
-}
-
-TEST_CASE(
-	"a replica predicts its character up to a cross-world doorway's handoff and no further",
+	"a replica predicts its own character through doorway pairs up to a cross-world handoff, uncorrected",
 	"[client][replication][wormhole][prediction]"
 ) {
 	const int rate = GENERATE(30, 60, 144, 240);
 	const double rtt = GENERATE(0.0, 0.1);
 	CAPTURE(rate, rtt);
-	// Mouth B is a stand-in for a mouth in "far": the authority holds the
+	Walk walk(rate, rtt);
+	walk.Join();
+
+	// Walks through the next doorway, then checks what every doorway holds to.
+	const auto walkDoorway = [&](double seconds) {
+		const WalkRecord record = WalkThrough(walk, seconds);
+		CAPTURE(record.WorstCorrection, record.WorstPop, record.Doubled);
+		CHECK(record.AuthorityRode);
+		// The replica's own prediction rode the throat, not the authority's pose.
+		CHECK(record.PredictedRide);
+		// Reconciles agree with what was predicted, through the throat as well,
+		// and never move what is drawn.
+		CHECK(record.WorstCorrection < 0.1f);
+		CHECK(record.WorstPop < 0.1f);
+		CHECK(record.Doubled == 0);
+		return record;
+	};
+	const auto drawnWhereAuthorityIs = [&] {
+		const Vector3 drawn = walk.Drawn();
+		const Vector3 authority = walk.World.Get<engine::scene::Transform>(walk.Root)->Frame.Position;
+		CAPTURE(drawn.X, drawn.Z, authority.X, authority.Z);
+		CHECK((drawn - authority).Magnitude() < 0.1f);
+		return drawn;
+	};
+	const auto comesOutOf = [&](const Vector3 &mouth, const WalkRecord &record) {
+		CAPTURE(record.Jumps, record.TransitLead);
+		// Through the throat in one jump.
+		CHECK(record.Jumps == 1);
+		// With the link delayed, the drawn body reported its crossing before the
+		// authority's row did.
+		if (rtt > 0.0) CHECK(record.TransitLead > 0);
+		// Out of the far mouth and walking on from it; once it stops, drawn
+		// where the authority put it.
+		for (int tick = 0; tick < walk.FramesIn(0.5); ++tick)
+			walk.Tick();
+		const Vector3 drawn = drawnWhereAuthorityIs();
+		CHECK((drawn - Vector3{mouth.X, drawn.Y, mouth.Z}).Magnitude() > 10.0f);
+		CHECK_FALSE(walk.Prediction()->Throat.Riding);
+		CHECK_FALSE(walk.Replica.Has<WormholeRider>(walk.Prediction()->Root));
+		// The drawn crossing is the authority's once its row arrives.
+		engine::scene::PortalTransit drawnTransit;
+		REQUIRE(engine::scene::DrawnTransitOf(walk.Replica, walk.Prediction()->Root, drawnTransit));
+		CHECK(drawnTransit.Serial == walk.World.Get<engine::scene::PortalTransit>(walk.Root)->Serial);
+	};
+
+	{
+		INFO("the square pair");
+		const WalkRecord record = walkDoorway(1.5);
+		// Walking -Z throughout, a square pair never draws a step back.
+		CHECK(record.WorstBackward < 0.01f);
+		comesOutOf(SQUARE_OUT, record);
+	}
+	{
+		INFO("the pair that turns the body");
+		comesOutOf(TURNED_OUT, walkDoorway(2.0));
+	}
+	// The far mouth is a stand-in for a mouth in "far": the authority holds the
 	// rider at its edge for the transfer, which `script` makes and which
 	// `server/tests/WormholeWalk.cpp` completes between two servers.
-	Walk walk(rate, rtt, "far");
-	walk.Join();
-	const WalkRecord record = WalkThrough(walk, 3.0);
-	CAPTURE(record.WorstCorrection, record.WorstPop, record.Jumps, record.Doubled);
-	CHECK(record.AuthorityRode);
-	CHECK(record.PredictedRide);
-	CHECK(record.WorstCorrection < 0.1f);
-	CHECK(record.WorstPop < 0.1f);
-	CHECK(record.Doubled == 0);
+	INFO("the cross-world doorway");
+	(void)walkDoorway(2.0);
 	// Held in the throat with the authority: never placed out of the stand-in
 	// in this world.
 	REQUIRE(walk.World.Has<WormholeRider>(walk.Root));
 	CHECK(walk.Prediction()->Throat.Riding);
 	CHECK(walk.Replica.Has<WormholeRider>(walk.Prediction()->Root));
-	const Vector3 drawn = walk.Drawn();
-	const Vector3 authority = walk.World.Get<engine::scene::Transform>(walk.Root)->Frame.Position;
-	CAPTURE(drawn.X, drawn.Z, authority.X, authority.Z);
-	CHECK((drawn - authority).Magnitude() < 0.1f);
-	CHECK(drawn.Z > -8.0f);
+	const Vector3 drawn = drawnWhereAuthorityIs();
+	CHECK((drawn - Vector3{HANDOFF_OUT.X, drawn.Y, HANDOFF_OUT.Z}).Magnitude() < 2.0f);
 }

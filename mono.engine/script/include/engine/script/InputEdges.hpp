@@ -1,10 +1,43 @@
 #pragma once
 
+#include <engine/core/Name.hpp>
+#include <engine/ecs/StoreFwd.hpp>
 #include <engine/scene/characters/Input.hpp>
 
+#include <cstddef>
 #include <cstdint>
+#include <string_view>
+#include <vector>
 
 namespace engine::script {
+
+	// Everything `UserInputService`'s properties answer, read in one place so a
+	// getter and its changed signal cannot disagree.
+	//
+	// @since v0.27
+	struct InputDevices {
+		bool Keyboard = false;
+		bool Mouse = false;
+		bool Touch = false;
+		bool Gamepad = false;
+		bool Headset = false;
+		bool MouseIcon = true;
+		scene::MouseBehavior Behaviour = scene::MouseBehavior::Default;
+		float MouseDeltaSensitivity = 1.0f;
+		// An `Enum.PreferredInput` member: the kind of device last used, among
+		// the ones this machine has.
+		std::string_view Preferred = "KeyboardAndMouse";
+
+		bool operator==(const InputDevices &) const = default;
+	};
+
+	// Reads a world's input devices. An emulated `scene::DeviceProfile` answers
+	// for the hardware.
+	InputDevices ReadInputDevices(const ecs::Store &store);
+
+	// The `SignalKind::Input` row `UserInputService:GetPropertyChangedSignal`
+	// connects to for one property.
+	core::Name InputPropertySignal(std::string_view property);
 
 	// The keys, mouse buttons and window focus a script runtime last reported.
 	//
@@ -17,6 +50,10 @@ namespace engine::script {
 	struct InputEdges {
 		scene::KeyBits Seen;
 		uint8_t SeenButtons = 0;
+
+		// Which of `Seen` a `TextBox` took, kept until the key comes up so its
+		// `InputEnded` is taken too.
+		scene::KeyBits SeenTyping;
 
 		// Focus last reported. A runtime's first pump primes it from the host's
 		// previous frame, so its first edge is the host's own.
@@ -46,25 +83,46 @@ namespace engine::script {
 			return touches.Written != TouchRead;
 		}
 
-		// The first unread event still held, after which every index below
-		// `touches.Written` is unread.
+		// The first unread event still held.
 		uint64_t TouchFrom(const scene::TouchState &touches) const {
 			return TouchRead > touches.Oldest() ? TouchRead : touches.Oldest();
 		}
+
+		// One past the last event this pump reports. A finger that landed and
+		// lifted since the last pump keeps its lift for the next one, because the
+		// element it pressed hears the press from the interface in between: a
+		// button held from `InputBegan` to the service's `InputEnded` would
+		// otherwise never be let go.
+		uint64_t TouchUntil(const scene::TouchState &touches) const;
+
+		// The input properties last reported, primed on the first pump.
+		InputDevices SeenDevices;
+		bool DevicesPrimed = false;
+
+		// The `InputPropertySignal` of each property that changed since the last
+		// call, and records them as reported.
+		std::vector<core::Name> TakeChangedProperties(const InputDevices &devices);
 
 		// Whether `input` holds a key, button or focus this runtime has not reported.
 		bool Pending(const scene::InputState &input) const {
 			if (input.Buttons != SeenButtons || input.Focused != SeenFocused) return true;
 			for (size_t word = 0; word < sizeof(Seen.Words) / sizeof(Seen.Words[0]); word++)
-				if (input.Down.Words[word] != Seen.Words[word]) return true;
+				if ((input.Down.Words[word] | input.Typing.Words[word]) != Seen.Words[word]) return true;
 			return false;
 		}
 
 		bool Began(const scene::InputState &input, scene::KeyCode key) const {
-			return input.Down.Has(key) && !Seen.Has(key);
+			return Held(input, key) && !Seen.Has(key);
 		}
 		bool Ended(const scene::InputState &input, scene::KeyCode key) const {
-			return !input.Down.Has(key) && Seen.Has(key);
+			return !Held(input, key) && Seen.Has(key);
+		}
+
+		// Whether this key's edge belongs to a `TextBox`, which is what its
+		// `gameProcessedEvent` is. Asked per key because Return gives the
+		// keyboard back on the frame it is pressed.
+		bool Typed(const scene::InputState &input, scene::KeyCode key) const {
+			return input.Typing.Has(key) || SeenTyping.Has(key);
 		}
 		bool Began(const scene::InputState &input, scene::MouseButton button) const {
 			const uint8_t bit = static_cast<uint8_t>(1u << static_cast<uint8_t>(button));
@@ -83,9 +141,17 @@ namespace engine::script {
 			return !input.Focused && SeenFocused;
 		}
 
+		static bool Held(const scene::InputState &input, scene::KeyCode key) {
+			return input.Down.Has(key) || input.Typing.Has(key);
+		}
+
 		// Records `input` as reported. Called once the pump has fired.
 		void Report(const scene::InputState &input) {
-			Seen = input.Down;
+			for (size_t word = 0; word < sizeof(Seen.Words) / sizeof(Seen.Words[0]); word++) {
+				const uint64_t typing = input.Typing.Words[word];
+				Seen.Words[word] = input.Down.Words[word] | typing;
+				SeenTyping.Words[word] = (SeenTyping.Words[word] | typing) & Seen.Words[word];
+			}
 			SeenButtons = input.Buttons;
 			SeenFocused = input.Focused;
 		}

@@ -28,7 +28,7 @@ because anybody can stand one up and point a player at it. So:
   `mono.engine/audiocodec/include/engine/audio/Wav.hpp`,
   `mono.studio/src/ContentSources.cpp:80`.
 - A client that is told to fetch from an arbitrary host is a vulnerability, not
-  a feature. `mono.engine/delivery/AGENTS.md:124`.
+  a feature. `mono.engine/delivery/AGENTS.md`, "Sources".
 
 **Decoding is the largest attack surface in a game engine and this engine
 decodes untrusted bytes in six modules.** If a change adds a seventh, the
@@ -64,7 +64,7 @@ outside `mono.engine/`; `mono.cdn` is a program-band entry the `server` links.
 | `architecture` | `CheckTargetGraph.cmake` and `expected_graph.json`, read by `just test-architecture`; `WriteModulePages.cmake` | script, not a target |
 | `sourcecheck` | the source-text architecture rules (§11) | yes, links nothing |
 | `testrunner` | the selective test runner, library and main | yes |
-| `benchrunner` | selective microbenchmarks over `testrunner`'s discovery, and demo-impact reports | no |
+| `benchrunner` | selective microbenchmarks over `testrunner`'s discovery, and version impact reports | no |
 | `assetc` | the asset compiler: bakes sources into a content store | yes |
 | `contentimport` | brings named content into the local store, repeatably | no, client-gated |
 | `loadtest` | many real replication clients in one process | yes |
@@ -158,21 +158,22 @@ checks it.
 | 12 | `render` `ui` `input` `audio` | client | presentation |
 | 12 | `datastore` `replication` `network` | shared | persistence, what the wire means, and finding a peer |
 | 12 | `game` `examples` | shared | what a game file is |
+| 12 | `orchestration` | server | admitting a host from another machine |
 | 11 | `net` `delivery` `discord` | shared | transport, fetching, presence |
 | 11 | `resources` `msl` | client | built-in GLSL, SPIR-V to MSL |
 | 11 | `scripthost` | shared | which VM to open |
 | 10 | `scriptluau` `scriptjs` | shared | one adapter each, and neither names the other |
-| 9 | `script` `graph` `bake` `bakegraph` `imagegraph` | shared | what a script may name, what is drawn, importing |
-| 8 | `assets` `audiocodec` `effects` `imagecodec` `physics` `weather` | shared | content addressing, codecs, simulation |
+| 9 | `script` `graph` `bake` `bakegraph` `deform` `imagegraph` | shared | what a script may name, what is drawn, what bends, importing |
+| 8 | `assets` `audiocodec` `effects` `imagecodec` `physics` `videocodec` `weather` | shared | content addressing, codecs, simulation |
 | 7 | `scene` `gui` | shared | what a thing in a world is, what a 2D thing is |
 | 6 | `spatial` | shared | where things are |
 | 5 | `collision` | shared | hulls and triangle soups |
-| 4 | `world` | shared | universe, worlds, ticking |
-| 3 | `computegraph` `ecs` `procedural` `testing` | shared | authored GPU graphs, columns, bounded generation, scenario observations for tests |
-| 2 | `graphcore` `parallel` | shared | shared dependency compilation, jobs, threads, processes, ipc |
+| 4 | `world` `angview` | shared | universe, worlds, ticking, a node graph as a canvas |
+| 3 | `ang` `computegraph` `ecs` `procedural` `testing` | shared | node graphs, authored GPU graphs, columns, bounded generation, scenario observations for tests |
+| 2 | `graphcore` `parallel` `wormhole` | shared | shared dependency compilation, jobs, threads, processes, ipc, wormhole lensing |
 | 1 | `core` | shared | platform and values |
 
-The current graph has 55 module entries: 41 layered entries and 14 entries in
+The current graph has 66 module entries: 47 layered entries and 19 entries in
 the program band.
 
 **`testing` is L3 and linked by no program.** It owns scenario observations
@@ -386,34 +387,39 @@ that can no longer be changed.
 this table is stale.
 
 The `loadtest` column uses `modules.loadtest.links`; `tests` uses the
-`programs.unified_tests` closure. The checked-in closure sizes are 38 for
-client, 32 for server, 45 for studio, 24 for launcher, 22 for cdn, 25 for
-loadtest and 42 for tests.
+`programs.unified_tests` closure. The checked-in closure sizes are 43 for
+client, 39 for server, 50 for studio, 28 for launcher, 27 for cdn, 31 for
+loadtest and 48 for tests.
 
 | module | L | tier | client | server | studio | launcher | cdn | loadtest | tests |
 |---|---|---|---|---|---|---|---|---|---|
 | `core` | 1 | shared | O | O | O | O | O | O | O |
 | `graphcore` | 2 | shared | O | O | O | O | O | O | O |
 | `parallel` | 2 | shared | O | O | O | O | O | O | O |
+| `wormhole` | 2 | shared | O | O | O | O | O | O | O |
+| `ang` | 3 | shared | O | O | O | O | O | O | O |
 | `computegraph` | 3 | shared | O | O | O | O | O | O | O |
 | `ecs` | 3 | shared | O | O | O | O | O | O | O |
 | `procedural` | 3 | shared | O | O | O | O | O | O | O |
 | `testing` | 3 | shared | . | . | . | . | . | . | . |
+| `angview` | 4 | shared | O | O | O | O | O | O | O |
 | `world` | 4 | shared | O | O | O | O | O | O | O |
 | `collision` | 5 | shared | O | O | O | O | O | O | O |
 | `spatial` | 6 | shared | O | O | O | O | O | O | O |
 | `gui` | 7 | shared | O | O | O | O | O | O | O |
 | `scene` | 7 | shared | O | O | O | O | O | O | O |
 | `assets` | 8 | shared | O | O | O | O | O | O | O |
-| `audiocodec` | 8 | shared | O | . | O | . | . | . | O |
+| `audiocodec` | 8 | shared | O | O | O | . | . | O | O |
 | `effects` | 8 | shared | O | O | O | O | O | O | O |
 | `imagecodec` | 8 | shared | O | O | O | O | O | O | O |
 | `physics` | 8 | shared | O | O | O | O | O | O | O |
+| `videocodec` | 8 | shared | O | . | O | . | . | . | O |
 | `weather` | 8 | shared | O | O | O | O | O | O | O |
 | `bake` | 9 | shared | . | . | O | . | . | . | . |
 | `bakegraph` | 9 | shared | O | O | O | . | . | O | O |
+| `deform` | 9 | shared | O | O | O | O | O | O | O |
 | `graph` | 9 | shared | O | O | O | O | . | O | O |
-| `imagegraph` | 9 | shared | O | . | O | O | . | . | O |
+| `imagegraph` | 9 | shared | O | O | O | O | O | O | O |
 | `script` | 9 | shared | O | O | O | O | O | O | O |
 | `scriptjs` | 10 | shared | O | O | O | . | . | O | O |
 | `scriptluau` | 10 | shared | O | O | O | . | . | O | O |
@@ -429,6 +435,7 @@ loadtest and 42 for tests.
 | `game` | 12 | shared | O | O | O | . | . | O | O |
 | `input` | 12 | client | O | . | O | . | . | . | O |
 | `network` | 12 | shared | O | O | O | . | O | . | O |
+| `orchestration` | 12 | server | . | O | O | . | . | . | O |
 | `render` | 12 | client | O | . | O | O | . | . | O |
 | `replication` | 12 | shared | O | O | O | . | . | O | O |
 | `ui` | 12 | client | O | . | O | O | . | . | O |
@@ -441,7 +448,7 @@ Three rows are worth reading twice.
 in one of those cells has made the server contain a graphics stack, and
 `just check-server-is-headless` is the recipe that notices.
 
-**The `cdn` column lists the content-origin closure.** It contains 22 modules,
+**The `cdn` column lists the content-origin closure.** It contains 27 modules,
 all with the `shared` tier, including `ecs`.
 
 **One module is absent from the `tests` column**: `bake`. It is covered only

@@ -132,6 +132,15 @@ namespace engine::replication {
 		// @return The allowance in bytes.
 		virtual size_t SendAllowanceBytes() const = 0;
 
+		// How many join snapshot bytes this session will take this tick.
+		//
+		// A wire that paces a join by its path alone reports that here.
+		//
+		// @return The allowance in bytes.
+		virtual size_t JoinAllowanceBytes() const {
+			return SendAllowanceBytes();
+		}
+
 		// Adds deterministic one-way delay before datagrams reach the transport.
 		//
 		// @param milliseconds The added delay.

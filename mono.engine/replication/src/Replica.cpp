@@ -1,5 +1,6 @@
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Schema.hpp>
 #include <engine/ecs/Store.hpp>
@@ -8,8 +9,10 @@
 #include <engine/replication/Submission.hpp>
 #include <engine/world/Postbox.hpp>
 #include <engine/world/WallClock.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <algorithm>
+#include <array>
 #include <unordered_set>
 
 namespace engine::replication {
@@ -80,6 +83,7 @@ namespace engine::replication {
 			Counting.Revision = revision;
 			Counting.ConsumedInput = delta.ConsumedInput;
 			Counting.Counting = true;
+			Publications_++;
 		} else if (revision < Counting.Revision) {
 			return false;
 		}
@@ -193,21 +197,24 @@ namespace engine::replication {
 		// would destroy everything it does not mention - which on a re-snapshot
 		// is the entire world the client already holds, wiped a moment before
 		// being sent it again.
+		FollowOrigin(store, chunk.Origin);
 		const bool preface = Stage != SnapshotStage::World;
 		std::vector<core::Name> resources;
 
-		core::ByteReader reader(Snapshot);
-		if (!store.Apply(
-				reader,
-				preface ? ecs::ApplyMode::Overlay : ecs::ApplyMode::Authoritative,
-				ecs::ApplyClock::PreserveLocal,
-				[&](ecs::ComponentId id) {
-					const core::Name component = ecs::Components::Describe(id).Name;
-					if (ResourceTick(component) > SnapshotRevision) return false;
-					resources.push_back(component);
-					return true;
-				}
-			)) {
+		std::vector<std::byte> world;
+		const bool unpacked = UnpackSnapshot(Snapshot, world);
+		core::ByteReader reader(world);
+		if (!unpacked || !store.Apply(
+							 reader,
+							 preface ? ecs::ApplyMode::Overlay : ecs::ApplyMode::Authoritative,
+							 ecs::ApplyClock::PreserveLocal,
+							 [&](ecs::ComponentId id) {
+								 const core::Name component = ecs::Components::Describe(id).Name;
+								 if (ResourceTick(component) > SnapshotRevision) return false;
+								 resources.push_back(component);
+								 return true;
+							 }
+						 )) {
 			// Apply through the store's scratch path to avoid partial state.
 			ENGINE_ERROR("replication: the joining snapshot could not be restored.");
 			Assembling = false;
@@ -245,6 +252,9 @@ namespace engine::replication {
 		}
 
 		if (Stage == SnapshotStage::Overlay) {
+			TakeRows(world);
+			// Its rows may hold the node somebody waits for.
+			LinkWaiting(store);
 			Stats_.Overlays++;
 			Applied_ = SnapshotTick;
 			AppliedRevision_ = SnapshotRevision;
@@ -259,6 +269,8 @@ namespace engine::replication {
 		// say - keeping it would re-parent an entity the snapshot may have put
 		// somewhere else.
 		Arriving_.clear();
+		Waiting_.clear();
+		Stats_.Waiting = 0;
 
 		Applied_ = SnapshotTick;
 		AppliedRevision_ = SnapshotRevision;
@@ -296,6 +308,35 @@ namespace engine::replication {
 		return true;
 	}
 
+	void Replica::FollowOrigin(ecs::Store &store, const MessageOrigin &arriving) {
+		world::WorldOrigin held = world::WorldOriginOf(store);
+		const bool home = arriving.Steps == std::array<int64_t, 3>{};
+		if (arriving.Steps == held.Steps && (home || arriving.Step == held.Step)) return;
+
+		static const bool registered = (world::RegisterWorldOriginTypes(), true);
+		(void)registered;
+		const auto moveTo = [&store](const std::array<int64_t, 3> &target) {
+			world::WorldOrigin now = world::WorldOriginOf(store);
+			std::array<int64_t, 3> steps{};
+			for (size_t axis = 0; axis < 3; axis++)
+				steps[axis] = target[axis] - now.Steps[axis];
+			if (world::ShiftWorldOrigin(store, steps)) return;
+			// Farther than one shift goes. What this world holds is past any
+			// use there, and the authority sends what it holds again.
+			now.Steps = target;
+			store.SetResource(now);
+		};
+		// Steps of another size are counted from zero.
+		if (!home && arriving.Step != held.Step) {
+			moveTo({});
+			held = world::WorldOriginOf(store);
+			held.Step = arriving.Step;
+			held.RebaseDistance = 0.0f;
+			store.SetResource(held);
+		}
+		moveTo(arriving.Steps);
+	}
+
 	ApplyStatus Replica::Apply(ecs::Store &store, replication::Delta &delta) {
 		ENGINE_PROFILE_CAT("replica.delta", core::ProfileCategory::Network);
 
@@ -326,6 +367,10 @@ namespace engine::replication {
 			return ApplyStatus::Malformed;
 		}
 
+		// Before the rows, so one that was sent again agrees and one that was
+		// not is still right.
+		FollowOrigin(store, delta.Origin);
+
 		std::vector<core::Name> resources;
 		const WriteOutcome outcome = WriteComponents(store, delta, {}, [&](core::Name component) {
 			if (ResourceTick(component) > revision) return false;
@@ -341,36 +386,14 @@ namespace engine::replication {
 		}
 		const bool whole = outcome.Whole && posesWhole;
 
-		// **A parent that could not be linked joins the queue that already
-		// exists for exactly this.** `Arriving_` holds an entity out of the tree
-		// until its tick is whole and re-parents it on release, bounded by
-		// `HOLD_DELTAS` - which is the same shape a parent waiting for its own
-		// row needs. Two queues doing one job would be two bounds to keep in
-		// step, and the one nobody looked at would be the one that grew.
-		//
-		// An entity already waiting has its parent filled in rather than a
-		// second entry made: `HoldArrivals` reads a null `Parent` as "not known
-		// yet" and would overwrite it from the tree.
-		for (const DeferredParent &deferred : outcome.Deferred) {
-			const auto held = std::find_if(Arriving_.begin(), Arriving_.end(), [&](const Arrival &one) {
-				return one.Entity == deferred.Child;
-			});
-
-			if (held != Arriving_.end()) {
-				held->Parent = deferred.Parent;
-				continue;
-			}
-
-			if (Arriving_.size() >= MAXIMUM_DEFERRED) {
-				Stats_.Orphaned++;
-				continue;
-			}
-			Arriving_.push_back(Arrival{deferred.Child, deferred.Parent, Stats_.Deltas});
-		}
+		TakeParents(outcome);
+		const bool relink = !outcome.Deferred.empty() || !outcome.Linked.empty();
 
 		const bool complete = Count(delta, whole);
 
 		Stats_.Deltas++;
+
+		TakeRows(delta);
 
 		// **Straight after the write and before anything can draw.** The rows
 		// this delta carried may have put an arriving entity into the tree; the
@@ -378,25 +401,26 @@ namespace engine::replication {
 		if (!Arriving_.empty()) {
 			HoldArrivals(store);
 
-			// The bound. An entity held past `HOLD_DELTAS` is shown wherever it
-			// has got to, because content that is simply missing is worse than
-			// content that arrived in two steps - `HOLD_DELTAS` carries why.
-			const uint64_t seen = Stats_.Deltas;
+			// The bound. An entity held past `HOLD_PUBLICATIONS` is shown
+			// wherever it has got to, because content that is simply missing is
+			// worse than content that arrived in two steps.
 			std::vector<Arrival> overdue;
 			std::erase_if(Arriving_, [&](const Arrival &arriving) {
-				if (seen - arriving.Since < HOLD_DELTAS) {
-					return false;
-				}
+				// Nothing of it has come, so there is nothing to show early.
+				if (arriving.Owed > 0 && arriving.Rows.empty()) return false;
+				if (Publications_ - arriving.Since < HOLD_PUBLICATIONS) return false;
 				overdue.push_back(arriving);
 				return true;
 			});
 
 			for (const Arrival &arriving : overdue) {
-				if (arriving.Parent != ecs::NULL_ENTITY) {
-					(void)store.SetParent(arriving.Entity, arriving.Parent);
+				if (arriving.Parent != ecs::NULL_ENTITY &&
+					!store.SetParent(arriving.Entity, arriving.Parent)) {
+					WaitForParent(arriving.Entity, arriving.Parent);
 				}
 			}
 		}
+		if (relink) LinkWaiting(store);
 
 		if (!whole) {
 			Stats_.Partial++;
@@ -406,8 +430,8 @@ namespace engine::replication {
 		}
 
 		// **The tick is whole: everything the sender emitted for it is applied.**
-		// That is the moment "all the properties are set", so it is the moment
-		// the parents go back on.
+		// The parents go back on for every arrival whose rows are all here. One
+		// the budget left rows of for a later tick stays held.
 		ReleaseArrivals(store);
 
 		Applied_ = delta.Tick;
@@ -416,7 +440,52 @@ namespace engine::replication {
 		return ApplyStatus::Ok;
 	}
 
+	void Replica::TakeRows(const replication::Delta &delta) {
+		if (Arriving_.empty()) return;
+		for (const ComponentDelta &component : delta.Components) {
+			const auto take = [&](ecs::Entity entity) {
+				const auto at = std::lower_bound(
+					Arriving_.begin(), Arriving_.end(), entity.Id, [](const Arrival &arriving, uint64_t id) {
+						return arriving.Entity.Id < id;
+					}
+				);
+				if (at == Arriving_.end() || at->Entity != entity || at->Owed == 0) return;
+				if (std::ranges::find(at->Rows, component.Component) != at->Rows.end()) return;
+				at->Rows.push_back(component.Component);
+				at->Since = Publications_;
+			};
+			std::ranges::for_each(component.Entities, take);
+			std::ranges::for_each(component.Removed, take);
+		}
+	}
+
+	void Replica::TakeRows(std::span<const std::byte> overlay) {
+		if (Arriving_.empty()) return;
+		// Read again into an empty store, because the live one cannot say which of
+		// its rows came from here and which this client added itself.
+		ecs::Store carried("replica.overlay");
+		core::ByteReader reader(overlay);
+		if (!carried.Apply(reader, ecs::ApplyMode::Overlay)) return;
+		const auto *attributes = carried.Resource<ecs::AttributeTable>();
+		for (Arrival &arriving : Arriving_) {
+			const auto take = [&](core::Name row) {
+				if (std::ranges::find(arriving.Rows, row) == arriving.Rows.end())
+					arriving.Rows.push_back(row);
+			};
+			if (carried.Alive(arriving.Entity)) {
+				arriving.Since = Publications_;
+				for (const ecs::ComponentId id : carried.ComponentsOf(arriving.Entity))
+					take(ecs::Components::Describe(id).Name);
+			}
+			if (attributes != nullptr &&
+				attributes->Find(static_cast<uint32_t>(arriving.Entity.Id)) != nullptr)
+				take(ecs::Components::Describe(ecs::Components::Of<ecs::AttributeTable>()).Name);
+		}
+	}
+
 	void Replica::HoldArrivals(ecs::Store &store) {
+		static thread_local std::vector<ecs::Entity> held;
+		held.clear();
 		for (Arrival &arriving : Arriving_) {
 			if (arriving.Parent != ecs::NULL_ENTITY) {
 				// Already held. The server goes on sending this entity's rows
@@ -432,11 +501,15 @@ namespace engine::replication {
 
 			arriving.Parent = parent;
 			store.SetParent(arriving.Entity, ecs::NULL_ENTITY);
+			held.push_back(arriving.Entity);
 		}
+		// Scripts hear of an arrival once, when it is put back for good.
+		store.ForgetTreeChanges(held);
 	}
 
 	void Replica::ReleaseArrivals(ecs::Store &store) {
 		for (const Arrival &arriving : Arriving_) {
+			if (!arriving.Whole()) continue;
 			if (arriving.Parent == ecs::NULL_ENTITY) {
 				// It never had one. A replicated root is an ordinary thing -
 				// `Instance.new` with no parent is exactly this - and putting it
@@ -444,20 +517,69 @@ namespace engine::replication {
 				continue;
 			}
 
-			// **Destroyed while it was held is not a fault.** The entity can be
-			// gone by now: a projectile that lived two ticks, or a spawn the
-			// server took back. `SetParent` answering false is the honest
-			// outcome and there is nothing to do about it.
+			// The tick being whole does not put the parent in the tree: the
+			// budget may have left the parent's own row for a later one.
 			if (!store.SetParent(arriving.Entity, arriving.Parent)) {
-				// **Counted, because the child is now a root that the sender
-				// never made one.** It is visible in the wrong place rather
-				// than missing, which is the better failure, but a figure that
-				// climbs means the sender is emitting children of rows this
-				// replica is not being sent. See `Statistics::Orphaned`.
-				Stats_.Orphaned++;
+				WaitForParent(arriving.Entity, arriving.Parent);
 			}
 		}
-		Arriving_.clear();
+		std::erase_if(Arriving_, [](const Arrival &arriving) { return arriving.Whole(); });
+	}
+
+	void Replica::TakeParents(const WriteOutcome &outcome) {
+		if (outcome.Deferred.empty() && outcome.Linked.empty()) return;
+
+		struct Named {
+			ecs::Entity Child;
+			ecs::Entity Parent;
+			bool Held = false;
+		};
+		std::vector<Named> named;
+		named.reserve(outcome.Deferred.size() + outcome.Linked.size());
+		for (const DeferredParent &deferred : outcome.Deferred)
+			named.push_back({deferred.Child, deferred.Parent});
+		for (const ecs::Entity child : outcome.Linked)
+			named.push_back({child, ecs::NULL_ENTITY});
+		std::sort(named.begin(), named.end(), [](const Named &left, const Named &right) {
+			return left.Child.Id < right.Child.Id;
+		});
+		const auto find = [&named](ecs::Entity child) -> Named * {
+			const auto at =
+				std::lower_bound(named.begin(), named.end(), child.Id, [](const Named &one, uint64_t id) {
+					return one.Child.Id < id;
+				});
+			return at != named.end() && at->Child == child ? &*at : nullptr;
+		};
+
+		std::erase_if(Waiting_, [&find](const auto &waiting) { return find(waiting.first) != nullptr; });
+		// A linked arrival forgets the parent it was held for, so that
+		// `HoldArrivals` takes the new one from the tree.
+		for (Arrival &arriving : Arriving_) {
+			if (Named *one = find(arriving.Entity)) {
+				arriving.Parent = one->Parent;
+				one->Held = true;
+			}
+		}
+		for (const Named &one : named) {
+			if (!one.Held && one.Parent != ecs::NULL_ENTITY) WaitForParent(one.Child, one.Parent);
+		}
+		Stats_.Waiting = Waiting_.size();
+	}
+
+	void Replica::WaitForParent(ecs::Entity child, ecs::Entity parent) {
+		if (Waiting_.size() >= MAXIMUM_DEFERRED) {
+			Stats_.Orphaned++;
+			return;
+		}
+		Waiting_.emplace_back(child, parent);
+		Stats_.Waiting = Waiting_.size();
+	}
+
+	void Replica::LinkWaiting(ecs::Store &store) {
+		std::erase_if(Waiting_, [&store](const auto &waiting) {
+			return !store.Alive(waiting.first) || store.SetParent(waiting.first, waiting.second);
+		});
+		Stats_.Waiting = Waiting_.size();
 	}
 
 	ApplyStatus Replica::Apply(ecs::Store &store, const replication::Structure &structure) {
@@ -484,32 +606,63 @@ namespace engine::replication {
 		// Nothing to give a parent back to. Left in the list it would be a
 		// `SetParent` on a dead handle every time a tick completed. One pass over
 		// the held arrivals rather than one per destroyed row.
-		if (!structure.Destroyed.empty() && !Arriving_.empty()) {
+		if (!structure.Destroyed.empty() && (!Arriving_.empty() || !Waiting_.empty())) {
 			static thread_local std::vector<uint64_t> gone;
 			gone.clear();
 			for (const ecs::Entity entity : structure.Destroyed)
 				gone.push_back(entity.Id);
 			std::sort(gone.begin(), gone.end());
-			std::erase_if(Arriving_, [](const Arrival &arriving) {
-				return std::binary_search(gone.begin(), gone.end(), arriving.Entity.Id);
+			const auto isGone = [](ecs::Entity entity) {
+				return std::binary_search(gone.begin(), gone.end(), entity.Id);
+			};
+			std::erase_if(Arriving_, [&isGone](const Arrival &arriving) { return isGone(arriving.Entity); });
+			std::erase_if(Waiting_, [&isGone](const auto &waiting) {
+				return isGone(waiting.first) || isGone(waiting.second);
 			});
 		}
-		for (const ecs::Entity entity : structure.Created) {
-			// One poll can drain a forget and a later reappearance. The newest
-			// structure says this row is visible again. Discard its old row before
-			// creating the new arrival, or a component removed while it was hidden
-			// would survive because the reappearance only carries what exists now.
-			if (std::erase(Forgotten_, entity) > 0) {
-				store.Destroy(entity);
-			}
-			store.CreateAt(entity);
-
+		// What an earlier life of a returning entity waited for is not this one's.
+		if (!structure.Created.empty() && !Waiting_.empty()) {
+			const std::unordered_set<ecs::Entity> created(structure.Created.begin(), structure.Created.end());
+			std::erase_if(Waiting_, [&created](const auto &waiting) {
+				return created.contains(waiting.first);
+			});
+		}
+		Stats_.Waiting = Waiting_.size();
+		if (!structure.Created.empty() && !Arriving_.empty()) {
+			const std::unordered_set<ecs::Entity> created(structure.Created.begin(), structure.Created.end());
+			std::erase_if(Arriving_, [&created](const Arrival &arriving) {
+				return created.contains(arriving.Entity);
+			});
+		}
+		// One poll can drain a forget and a later reappearance. The newest
+		// structure says this row is visible again. Discard its old row before
+		// creating the new arrival, or a component removed while it was hidden
+		// would survive because the reappearance only carries what exists now.
+		for (const ecs::Entity entity : structure.Created)
+			if (std::erase(Forgotten_, entity) > 0) store.Destroy(entity);
+		// All at once: one at a time, each index a churning world reuses
+		// rebuilt the directory's free list over every index it ever issued.
+		store.CreateAt(structure.Created);
+		for (size_t at = 0; at < structure.Created.size(); at++) {
+			const ecs::Entity entity = structure.Created[at];
 			// **Recorded before a single component of it has arrived.** The
 			// hold is what stops a half-built entity being drawn - see
 			// `HoldArrivals` - and the moment to start holding is the moment the
 			// entity exists, because the delta that parents it may be the very
 			// next message.
-			Arriving_.push_back(Arrival{entity, ecs::NULL_ENTITY, Stats_.Deltas});
+			Arriving_.push_back(
+				Arrival{
+					.Entity = entity,
+					.Since = Publications_,
+					.Owed =
+						structure.Owed.empty() ? uint8_t{0} : std::to_integer<uint8_t>(structure.Owed[at]),
+				}
+			);
+		}
+		if (!structure.Created.empty()) {
+			std::sort(Arriving_.begin(), Arriving_.end(), [](const Arrival &left, const Arrival &right) {
+				return left.Entity.Id < right.Entity.Id;
+			});
 		}
 		Forgotten_.insert(Forgotten_.end(), structure.Forgotten.begin(), structure.Forgotten.end());
 

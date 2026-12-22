@@ -61,7 +61,7 @@ BENCH("weather consumers | 10,000 bounds | unchanged emission", 64) {
 BENCH("weather consumers | 10,000 bounds | cold emission and bounded clipping", 4) {
 	auto &fixture = WeatherFixture();
 	for (uint32_t iteration = 0; iteration < 4; ++iteration) {
-		fixture.Frame.HasLighting = false;
+		fixture.Frame = {};
 		engine::render::CollectWeatherEffects(
 			fixture.Store, fixture.View, fixture.Frame, fixture.Ribbons, fixture.Lights
 		);

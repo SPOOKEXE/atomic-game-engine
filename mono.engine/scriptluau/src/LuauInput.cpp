@@ -108,11 +108,11 @@ namespace engine::script {
 				return 1;
 			}
 			if (field == "Position") {
-				*PushVector3(state) = report->Position;
+				PushVector3(state, report->Position);
 				return 1;
 			}
 			if (field == "Delta") {
-				*PushVector3(state) = report->Delta;
+				PushVector3(state, report->Delta);
 				return 1;
 			}
 
@@ -120,15 +120,122 @@ namespace engine::script {
 		}
 	}
 
+	namespace {
+		void NewInputObject(lua_State *state, const InputReport &report) {
+			void *memory = lua_newuserdatatagged(state, sizeof(InputReport), TAG_INPUT_OBJECT);
+			new (memory) InputReport(report);
+			luaL_getmetatable(state, INPUT_OBJECT_TYPE);
+			lua_setmetatable(state, -2);
+		}
+
+		// The registry table of fingers' `InputObject`s, by contact.
+		constexpr const char *TOUCH_OBJECTS_KEY = "engine.userinput.touches";
+
+		// Pushes a finger's `InputObject`, rewritten with this report. One object
+		// from the finger's landing on: a control script keys a table by the object
+		// `TouchStarted` gave it and finds the same one in `TouchMoved`.
+		void PushTouchObject(lua_State *state, const InputReport &report) {
+			lua_getfield(state, LUA_REGISTRYINDEX, TOUCH_OBJECTS_KEY);
+			if (lua_isnil(state, -1)) {
+				lua_pop(state, 1);
+				lua_newtable(state);
+				lua_pushvalue(state, -1);
+				lua_setfield(state, LUA_REGISTRYINDEX, TOUCH_OBJECTS_KEY);
+			}
+			const int objects = lua_gettop(state);
+			const auto key = static_cast<double>(report.Contact);
+			lua_pushnumber(state, key);
+			lua_rawget(state, objects);
+			if (auto *held = static_cast<InputReport *>(lua_touserdatatagged(state, -1, TAG_INPUT_OBJECT))) {
+				FollowTouch(*held, report);
+				lua_remove(state, objects);
+				return;
+			}
+			lua_pop(state, 1);
+
+			// A new finger is when the ones lifted long ago are dropped.
+			lua_pushnil(state);
+			while (lua_next(state, objects) != 0) {
+				const auto *held =
+					static_cast<const InputReport *>(lua_touserdatatagged(state, -1, TAG_INPUT_OBJECT));
+				lua_pop(state, 1);
+				if (held == nullptr || !TouchForgotten(*held, report.Contact)) continue;
+				lua_pushvalue(state, -1);
+				lua_pushnil(state);
+				lua_rawset(state, objects);
+			}
+			NewInputObject(state, report);
+			lua_pushnumber(state, key);
+			lua_pushvalue(state, -2);
+			lua_rawset(state, objects);
+			lua_remove(state, objects);
+		}
+
+		// Pushes a gesture's `{Vector2}`.
+		void PushTouchPositions(lua_State *state, const scene::TouchEvent &event) {
+			lua_createtable(state, 2, 0);
+			*PushVector2(state) = event.Position;
+			lua_rawseti(state, -2, 1);
+			if (event.Fingers > 1) {
+				*PushVector2(state) = event.Other;
+				lua_rawseti(state, -2, 2);
+			}
+		}
+
+		void PushTouchPhase(lua_State *state, const scene::TouchEvent &event) {
+			PushEnumItem(state, core::Name("UserInputState"), core::Name(scene::Describe(event.Phase)));
+		}
+
+		// Pushes the arguments Roblox gives one gesture's signal, in its order.
+		// Returns how many.
+		int PushGesture(lua_State *state, const scene::TouchEvent &event, bool processed) {
+			switch (event.Kind) {
+			case scene::TouchEventKind::Swipe:
+				PushEnumItem(
+					state, core::Name("SwipeDirection"), core::Name(scene::Describe(event.Direction))
+				);
+				lua_pushinteger(state, event.Fingers);
+				lua_pushboolean(state, processed);
+				return 3;
+			case scene::TouchEventKind::LongPress:
+				PushTouchPositions(state, event);
+				PushTouchPhase(state, event);
+				lua_pushboolean(state, processed);
+				return 3;
+			case scene::TouchEventKind::Pan:
+				PushTouchPositions(state, event);
+				*PushVector2(state) = event.Delta;
+				*PushVector2(state) = event.PanVelocity;
+				PushTouchPhase(state, event);
+				lua_pushboolean(state, processed);
+				return 5;
+			case scene::TouchEventKind::Pinch:
+			case scene::TouchEventKind::Rotate:
+				PushTouchPositions(state, event);
+				lua_pushnumber(state, event.Scale);
+				lua_pushnumber(state, event.Velocity);
+				PushTouchPhase(state, event);
+				lua_pushboolean(state, processed);
+				return 5;
+			default:
+				PushTouchPositions(state, event);
+				lua_pushboolean(state, processed);
+				return 2;
+			}
+		}
+	}
+
 	void PushInputObject(lua_State *state, const InputReport &report) {
+		if (report.Contact != 0) {
+			PushTouchObject(state, report);
+			return;
+		}
+
 		// **Not file-local since v0.16**, because `LuauCall.cpp` builds the list
 		// `GetMouseButtonsPressed` answers with and that method is neutral now.
 		// The metatable stays this file's; what crosses is one pusher, exactly as
 		// `PushInstanceValue` does one door along.
-		void *memory = lua_newuserdatatagged(state, sizeof(InputReport), TAG_INPUT_OBJECT);
-		new (memory) InputReport(report);
-		luaL_getmetatable(state, INPUT_OBJECT_TYPE);
-		lua_setmetatable(state, -2);
+		NewInputObject(state, report);
 	}
 
 	void OpenInputObject(lua_State *state) {
@@ -201,13 +308,8 @@ namespace engine::script {
 				PushLuauValue(state, connection.Callback);
 				const int arguments = push();
 
-				if (CallLuauValue(state, arguments, 0, 0) != LUA_OK) {
-					if (firstError.empty()) {
-						const char *message = lua_tostring(state, -1);
-						firstError = message != nullptr ? message : "an input listener failed";
-					}
-					lua_pop(state, 1);
-				}
+				std::string failure = ResumeLuauValue(state, arguments, 0, "an input listener failed");
+				if (firstError.empty()) firstError = std::move(failure);
 
 				if (connection.Once) {
 					spent.push_back(connection.Id);
@@ -230,7 +332,7 @@ namespace engine::script {
 			}
 		}
 
-		// Hands one key edge down the claims until one of them sinks it.
+		// Hands one input down the claims until one of them sinks it.
 		//
 		// **The highest claim decides, and until v0.16 it was the only one that
 		// heard.** `Enum.ContextActionResult` is how Roblox lets a handler decline
@@ -244,21 +346,18 @@ namespace engine::script {
 		// the key down on the strength of a crash would make a broken script change
 		// which *other* script runs.
 		//
-		// **Keys only.** `BoundAction::Keys` holds `scene::KeyCode` ordinals, and
-		// Roblox's `BindAction` also takes `Enum.UserInputType` members - binding a
-		// mouse button would need the vector to say which of the two spaces each
-		// entry is in, which is a change to `Actions.hpp`'s `BoundAction` rather
-		// than to this loop.
-		//
 		// **`ActionStack::ClaimingFrom` decides the order, not this function**,
 		// which is what makes `PumpJsInput` the same pump rather than a second one
 		// that agrees today.
+		//
+		// @param taken Whether the interface already took this input.
 		void
-		RunBoundActions(lua_State *state, KeyCode key, const InputReport &report, std::string &firstError) {
+		RunBoundActions(lua_State *state, const InputReport &report, bool taken, std::string &firstError) {
+			if (!ContextOf(state).Actions.Admit(report, taken)) return;
+
 			size_t position = 0;
 			while (true) {
-				const BoundAction *action =
-					ContextOf(state).Actions.ClaimingFrom(static_cast<uint16_t>(key), position);
+				const BoundAction *action = ContextOf(state).Actions.ClaimingFrom(report, position);
 				if (action == nullptr) {
 					return;
 				}
@@ -274,11 +373,10 @@ namespace engine::script {
 				// got nil. A behaviour change, and a stated one.
 				PushInputObject(state, report);
 
-				if (CallLuauValue(state, 3, 1, 0) != LUA_OK) {
-					if (firstError.empty()) {
-						const char *message = lua_tostring(state, -1);
-						firstError = message != nullptr ? message : "a bound action failed";
-					}
+				// One that waits has not answered, which sinks as nil does.
+				std::string failure = ResumeLuauValue(state, 3, 1, "a bound action failed");
+				if (!failure.empty()) {
+					if (firstError.empty()) firstError = std::move(failure);
 					lua_pop(state, 1);
 					return;
 				}
@@ -300,52 +398,6 @@ namespace engine::script {
 		}
 	}
 
-	namespace {
-		// Where each held finger's `InputObject` is kept between events.
-		constexpr const char *TOUCH_OBJECTS_KEY = "engine.userinput.touches";
-
-		// Pushes the registry table of held fingers' objects, making it once.
-		void PushTouchObjects(lua_State *state) {
-			lua_getfield(state, LUA_REGISTRYINDEX, TOUCH_OBJECTS_KEY);
-			if (lua_isnil(state, -1)) {
-				lua_pop(state, 1);
-				lua_newtable(state);
-				lua_pushvalue(state, -1);
-				lua_setfield(state, LUA_REGISTRYINDEX, TOUCH_OBJECTS_KEY);
-			}
-		}
-
-		// Pushes the `InputObject` for a finger, rewritten with this event's
-		// report. **One object per finger from `Started` to `Ended`**, which is
-		// Roblox's identity: a control script keys a table by the object
-		// `TouchStarted` gave it and finds the same one in `TouchMoved`.
-		void PushTouchObject(lua_State *state, uint32_t contact, const InputReport &report) {
-			PushTouchObjects(state);
-			lua_pushnumber(state, static_cast<double>(contact));
-			lua_rawget(state, -2);
-			auto *held = static_cast<InputReport *>(lua_touserdatatagged(state, -1, TAG_INPUT_OBJECT));
-			if (held == nullptr) {
-				lua_pop(state, 1);
-				PushInputObject(state, report);
-				lua_pushnumber(state, static_cast<double>(contact));
-				lua_pushvalue(state, -2);
-				lua_rawset(state, -4);
-			} else {
-				*held = report;
-			}
-			lua_remove(state, -2);
-		}
-
-		// Drops a lifted finger's object, so the next touch gets a new one.
-		void ForgetTouchObject(lua_State *state, uint32_t contact) {
-			PushTouchObjects(state);
-			lua_pushnumber(state, static_cast<double>(contact));
-			lua_pushnil(state);
-			lua_rawset(state, -3);
-			lua_pop(state, 1);
-		}
-	}
-
 	std::string PumpInput(lua_State *state, std::span<const gui::GuiEvent> interface) {
 		const InputState *input = StateOf(state);
 		const scene::ControllerState *controllers = ControllersOf(state);
@@ -354,22 +406,24 @@ namespace engine::script {
 		if (input == nullptr && controllers == nullptr && touches == nullptr && headset == nullptr) {
 			return {};
 		}
+		std::string firstError;
 		InputEdges &edges = ContextOf(state).ReportedInput;
+		for (const core::Name changed :
+			 edges.TakeChangedProperties(ReadInputDevices(*ContextOf(state).World)))
+			FireInputSignal(state, changed, [] { return 0; }, firstError);
 		if (input != nullptr) edges.PrimeFocus(*input);
 		const bool touched = touches != nullptr && edges.TouchPending(*touches);
 		const bool moved = headset != nullptr && headset->AnyChanged();
 		if ((input == nullptr || (!input->HasFrameEvents() && !edges.Pending(*input))) &&
 			(controllers == nullptr || !controllers->HasFrameEvents()) && !touched && !moved) {
-			return {};
+			return firstError;
 		}
-
-		std::string firstError;
 
 		// **What the interface already took, decided once for the whole beat.**
 		// `InterfaceHasPointer` and `InterfaceHasKeyboard` carry what each answer
 		// means; asking the first per edge would walk the same queue for every
 		// button on a frame that produced several.
-		const bool pointerTaken = InterfaceHasPointer(interface, input);
+		const bool pointerTaken = InterfaceHasPointer(*ContextOf(state).World, interface, input);
 		const bool keyboardTaken = InterfaceHasKeyboard(*ContextOf(state).World);
 
 		// The two shapes every input signal below is fired with. **Named rather
@@ -377,8 +431,8 @@ namespace engine::script {
 		// pump gets wrong - a signal that quietly passed one argument where its
 		// neighbour passed two is `InputChanged` again.
 		const auto pushNothing = [] { return 0; };
-		const auto pushReport = [state, pointerTaken, keyboardTaken](const InputReport &report) {
-			return [state, pointerTaken, keyboardTaken, &report] {
+		const auto pushReport = [state, pointerTaken](const InputReport &report, bool keyTaken = false) {
+			return [state, pointerTaken, keyTaken, &report] {
 				PushInputObject(state, report);
 
 				// **Roblox's second argument, and it is `false` rather than
@@ -387,11 +441,7 @@ namespace engine::script {
 				// written `if not processed then` on a signal that passed nothing
 				// would too, which is exactly why the gap was invisible for six
 				// versions.
-				lua_pushboolean(
-					state,
-					IsPointerReport(report) ? pointerTaken
-											: report.Source == scene::InputSource::Keyboard && keyboardTaken
-				);
+				lua_pushboolean(state, IsPointerReport(report) ? pointerTaken : keyTaken);
 				return 2;
 			};
 		};
@@ -456,14 +506,15 @@ namespace engine::script {
 			}
 
 			const InputReport report = KeyReport(key, began);
-			RunBoundActions(state, key, report, firstError);
+			const bool taken = keyboardTaken || edges.Typed(*input, key);
+			RunBoundActions(state, report, taken, firstError);
 
 			// The service's own signals, after the bound actions. **Not gated by
 			// them**: `InputBegan` is a report of what happened and a claim on a
 			// key does not stop it having happened, which is Roblox's split and
 			// the one that lets a debug overlay watch every key regardless.
 			FireInputSignal(
-				state, core::Name(began ? "InputBegan" : "InputEnded"), pushReport(report), firstError
+				state, core::Name(began ? "InputBegan" : "InputEnded"), pushReport(report, taken), firstError
 			);
 		}
 
@@ -495,7 +546,7 @@ namespace engine::script {
 					const bool began = slot.WasPressed(button);
 					if (!began && !slot.WasReleased(button)) continue;
 					const InputReport report = ControllerButtonReport(slotIndex, button, began);
-					RunBoundActions(state, report.Key, report, firstError);
+					RunBoundActions(state, report, false, firstError);
 					FireInputSignal(
 						state, core::Name(began ? "InputBegan" : "InputEnded"), pushReport(report), firstError
 					);
@@ -511,6 +562,7 @@ namespace engine::script {
 					if (slot.Axes[x] == slot.PreviousAxes[x] && slot.Axes[y] == slot.PreviousAxes[y])
 						continue;
 					const InputReport report = ControllerStickReport(slotIndex, slot, right);
+					RunBoundActions(state, report, false, firstError);
 					FireInputSignal(state, core::Name("InputChanged"), pushReport(report), firstError);
 				}
 
@@ -519,6 +571,7 @@ namespace engine::script {
 					const size_t index = static_cast<size_t>(axis);
 					if (slot.Axes[index] == slot.PreviousAxes[index]) continue;
 					const InputReport report = ControllerTriggerReport(slotIndex, slot, axis);
+					RunBoundActions(state, report, false, firstError);
 					FireInputSignal(state, core::Name("InputChanged"), pushReport(report), firstError);
 				}
 			}
@@ -528,7 +581,7 @@ namespace engine::script {
 		// has carried `WasButtonPressed` since v0.10 and nothing in the script
 		// layer ever asked it, so a click was invisible to a script that was not
 		// polling - the one input this engine had that a Roblox place could not
-		// hear. No bound actions here, for the reason `RunBoundActions` gives.
+		// hear.
 		for (size_t index = 0; input != nullptr && index < static_cast<size_t>(MouseButton::Count); index++) {
 			const auto button = static_cast<MouseButton>(index);
 			const bool began = edges.Began(*input, button);
@@ -537,6 +590,7 @@ namespace engine::script {
 			}
 
 			const InputReport report = ButtonReport(*input, button, began);
+			RunBoundActions(state, report, pointerTaken, firstError);
 			FireInputSignal(
 				state, core::Name(began ? "InputBegan" : "InputEnded"), pushReport(report), firstError
 			);
@@ -555,11 +609,13 @@ namespace engine::script {
 		// that a slow drag is made of.
 		if (input != nullptr && (input->MouseDelta.X != 0.0f || input->MouseDelta.Y != 0.0f)) {
 			const InputReport report = MotionReport(*input);
+			RunBoundActions(state, report, pointerTaken, firstError);
 			FireInputSignal(state, core::Name("InputChanged"), pushReport(report), firstError);
 		}
 
 		if (input != nullptr && input->WheelDelta != 0.0f) {
 			const InputReport report = WheelReport(*input);
+			RunBoundActions(state, report, pointerTaken, firstError);
 			FireInputSignal(state, core::Name("InputChanged"), pushReport(report), firstError);
 		}
 
@@ -570,7 +626,8 @@ namespace engine::script {
 		// `Enum.UserInputType.Touch`.
 		if (touched) {
 			const ecs::Store &world = *ContextOf(state).World;
-			for (uint64_t index = edges.TouchFrom(*touches); index < touches->Written; index++) {
+			const uint64_t until = edges.TouchUntil(*touches);
+			for (uint64_t index = edges.TouchFrom(*touches); index < until; index++) {
 				const scene::TouchEvent &event = touches->At(index);
 				const bool processed = TouchTaken(world, event);
 				switch (event.Kind) {
@@ -578,8 +635,9 @@ namespace engine::script {
 				case scene::TouchEventKind::Moved:
 				case scene::TouchEventKind::Ended: {
 					const InputReport report = TouchReport(event);
-					const auto pushTouch = [state, &event, &report, processed] {
-						PushTouchObject(state, event.Contact, report);
+					RunBoundActions(state, report, processed, firstError);
+					const auto pushTouch = [state, &report, processed] {
+						PushInputObject(state, report);
 						lua_pushboolean(state, processed);
 						return 2;
 					};
@@ -605,47 +663,31 @@ namespace engine::script {
 						pushTouch,
 						firstError
 					);
-					if (ended) ForgetTouchObject(state, event.Contact);
 					break;
 				}
-				case scene::TouchEventKind::Tap:
+				default:
 					FireInputSignal(
 						state,
-						core::Name("TouchTap"),
-						[state, &event, processed] {
-							lua_createtable(state, 1, 0);
-							*PushVector2(state) = event.Position;
-							lua_rawseti(state, -2, 1);
-							lua_pushboolean(state, processed);
-							return 2;
-						},
+						TouchSignalOf(event.Kind),
+						[&] { return PushGesture(state, event, processed); },
 						firstError
 					);
-					break;
-				case scene::TouchEventKind::Pinch:
-					FireInputSignal(
-						state,
-						core::Name("TouchPinch"),
-						[state, &event, processed] {
-							lua_createtable(state, 2, 0);
-							*PushVector2(state) = event.Position;
-							lua_rawseti(state, -2, 1);
-							*PushVector2(state) = event.Other;
-							lua_rawseti(state, -2, 2);
-							lua_pushnumber(state, event.Scale);
-							lua_pushnumber(state, event.Velocity);
-							PushEnumItem(
-								state, core::Name("UserInputState"), core::Name(scene::Describe(event.Phase))
-							);
-							lua_pushboolean(state, processed);
-							return 5;
-						},
-						firstError
-					);
+					if (event.Kind == scene::TouchEventKind::Tap) {
+						FireInputSignal(
+							state,
+							core::Name("TouchTapInWorld"),
+							[&] {
+								*PushVector2(state) = event.Position;
+								lua_pushboolean(state, processed);
+								return 2;
+							},
+							firstError
+						);
+					}
 					break;
 				}
 			}
-			edges.TouchRead = touches->Written;
+			edges.TouchRead = until;
 		}
 
 		if (input != nullptr) edges.Report(*input);

@@ -3,12 +3,11 @@
 #include "SecondSurfaceDepth.hpp"
 #include "capture/AmbientOcclusionCapture.hpp"
 #include "diagnostics/GpuTransfers.hpp"
-#include "portal/PortalRendererTerminalObserver.hpp"
+#include "resources/ResourceImageQueue.hpp"
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
-#include <engine/render/resources/ResourceImageQueue.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -283,9 +282,7 @@ namespace engine::render {
 				slot.Image.Request.Token != token) {
 				continue;
 			}
-#if ENGINE_ASSERTS_ENABLED
 			const bool firstCancellation = !slot.Cancelled;
-#endif
 			slot.Cancelled = true;
 			if (slot.Phase == RendererAccess::Impl::ResourceImagePhase::Queued ||
 				slot.Phase == RendererAccess::Impl::ResourceImagePhase::Ready) {
@@ -293,21 +290,10 @@ namespace engine::render {
 				slot.Image = {};
 				slot.Phase = RendererAccess::Impl::ResourceImagePhase::Free;
 			}
-#if ENGINE_ASSERTS_ENABLED
-			test_support::ObservePortalRendererTerminal(
-				{&renderer,
-				 test_support::PortalRendererTerminalKind::CancelResourceImage,
-				 token,
-				 firstCancellation}
-			);
-#endif
+			State->Recorder.AddRelease(RenderRelease::CancelResourceImage, token, firstCancellation);
 			return true;
 		}
-#if ENGINE_ASSERTS_ENABLED
-		test_support::ObservePortalRendererTerminal(
-			{&renderer, test_support::PortalRendererTerminalKind::CancelResourceImage, token, false}
-		);
-#endif
+		State->Recorder.AddRelease(RenderRelease::CancelResourceImage, token, false);
 		return false;
 	}
 
@@ -467,7 +453,7 @@ namespace engine::render {
 			if (slot.Phase != ResourceImagePhase::Queued || request.Pipeline != pipeline ||
 				request.Node != node || request.ViewSlot != viewSlot)
 				continue;
-			ENGINE_PROFILE("resource image download");
+			ENGINE_PROFILE_CAT("resource image download", core::ProfileCategory::Images);
 			if (!request.ExpectedSnapshotId.empty() &&
 				request.ExpectedSnapshotId != captureSource.SnapshotId) {
 				slot.Image.Status = ResourceImageStatus::Failed;
@@ -490,22 +476,23 @@ namespace engine::render {
 			slot.Image.CaptureHeight = captureSource.Height;
 			slot.Image.Resource = resource;
 			const bool builtInOcclusion = resource == core::Name("occlusion") && viewSlot < PbrSlots.size() &&
-										  source.Texture == PbrSlots[viewSlot].Occlusion;
+										  source.Texture == PbrSlots[viewSlot].Occlusion.Texture;
 			slot.Image.AmbientOcclusion = CapturedAmbientOcclusion(
 				sourceCaptureFormat,
 				builtInOcclusion,
 				builtInOcclusion ? PbrSlots[viewSlot].OcclusionProvenance : AmbientOcclusionProvenance{}
 			);
 			slot.Image.DepthResource = depthResource;
-			const bool builtInSecondSurface = resource == core::Name("second-surface-validity") &&
-											  depthResource == core::Name("second-surface-depth") &&
-											  viewSlot < PbrSlots.size() &&
-											  source.Texture == PbrSlots[viewSlot].SecondSurfaceValidity &&
-											  depth.Texture == PbrSlots[viewSlot].SecondSurfaceDepth;
+			const bool builtInSecondSurface =
+				resource == core::Name("second-surface-validity") &&
+				depthResource == core::Name("second-surface-depth") && viewSlot < PbrSlots.size() &&
+				source.Texture == PbrSlots[viewSlot].SecondSurfaceValidity.Texture &&
+				depth.Texture == PbrSlots[viewSlot].SecondSurfaceDepth.Texture;
 			const bool builtInCameraMotion = resource == core::Name("camera-motion-vectors") &&
 											 viewSlot < PbrSlots.size() &&
-											 source.Texture == PbrSlots[viewSlot].CameraMotionVectors;
-			slot.Image.Provenance = builtInSecondSurface ? SecondSurfaceProvenance(DepthFormat) : "";
+											 source.Texture == PbrSlots[viewSlot].CameraMotionVectors.Texture;
+			slot.Image.Provenance =
+				builtInSecondSurface ? SecondSurfaceProvenance(PbrSlots[viewSlot].PeeledDepth) : "";
 			if (builtInCameraMotion && !PbrSlots[viewSlot].CameraMotionProduced) {
 				slot.Image.Status = ResourceImageStatus::Unsupported;
 				slot.Phase = ResourceImagePhase::Ready;
@@ -745,7 +732,7 @@ namespace engine::render {
 			slot.Phase = ResourceImagePhase::Free;
 			return;
 		}
-		ENGINE_PROFILE("resource image collect");
+		ENGINE_PROFILE_CAT("resource image collect", core::ProfileCategory::Images);
 		slot.Phase = ResourceImagePhase::Ready;
 		if (slot.Image.Request.Delivery == ResourceImageDelivery::Resident) {
 			return;

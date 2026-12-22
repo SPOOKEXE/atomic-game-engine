@@ -1,0 +1,36 @@
+#version 450
+
+// Files every body in the grid where it is now, between steps, so a cast finds
+// it there. A step files them where it starts from.
+#extension GL_GOOGLE_include_directive : require
+#include "body-common.glsl"
+#define BODY_SHAPES_BINDING 0
+#include "body-shapes.glsl"
+#include "body-cells.glsl"
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 1, std430) readonly buffer States { uint words[]; } states;
+layout(set = 1, binding = 0, std430) buffer Cells { uint words[]; } cells;
+layout(set = 1, binding = 1, std430) buffer CellsOf { uint words[]; } cellsOf;
+// The box round every body's centre, as `body-mark.comp` measures it with the
+// low corner taken from the far end, and the levels in use. Starts at zero.
+layout(set = 1, binding = 2, std430) buffer Reach { uint words[]; } bounds;
+#define BODY_STATE_WORDS states.words
+#include "body-state.glsl"
+
+void main() {
+	uint slot = gl_GlobalInvocationID.x;
+	if (slot >= body.Limits.x) return;
+	cellsOf.words[slot] = BODY_NONE;
+	if (!BodyAlive(slot)) return;
+	BodyState s = LoadBody(slot);
+	uint level = CellLevelOf(shapes.rows[s.Shape].Size.w * s.Scale);
+	uint key = CellKey(CellOf(s.Position, level), level);
+	cellsOf.words[slot] = key;
+	atomicAdd(cells.words[key], 1u);
+	uvec3 at = uvec3(clamp(s.Position / body.Half.xyz * 0.5 + 0.5, 0.0, 1.0) * 65535.0);
+	for (uint axis = 0u; axis < 3u; axis++) {
+		atomicMax(bounds.words[axis], 65535u - at[axis]);
+		atomicMax(bounds.words[3u + axis], min(at[axis] + 1u, 65535u));
+	}
+	atomicOr(bounds.words[6], 1u << level);
+}

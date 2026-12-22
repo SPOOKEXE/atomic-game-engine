@@ -26,6 +26,31 @@ local Workspace = game:GetService("Workspace")
 
 local MAXIMUM_FRAME_SECONDS = 1 / 20
 
+-- One height of the air a storm grows in: warm and moist below, cold and dry
+-- above, with the wind that blows there.
+type Level = {
+	AltitudeMetres: number,
+	TemperatureCelsius: number,
+	VapourMixingRatio: number,
+	WindMetresPerSecond: Vector3,
+}
+
+-- What a preset with real storm structure adds. Presets without it keep one
+-- even layer of air.
+type Dynamics = {
+	Levels: { Level },
+	CellStrength: number,
+	CellSpacingMetres: number,
+	CellLifetimeSeconds: number,
+	CellUpdraftMetresPerSecond: number,
+	ColdPoolCelsius: number,
+	ColdPoolDepthMetres: number,
+	RainEvaporation: number,
+	FrontDropCelsius: number,
+	FrontHeadingDegrees: number,
+	FrontSpeedMetresPerSecond: number,
+}
+
 type Weather = {
 	Name: string,
 	CloudShader: "Cumulus" | "Stratus" | "Storm" | "Voxel",
@@ -67,8 +92,13 @@ type Weather = {
 	AtmosphereDensityStrength: number,
 	AtmosphereHazeStrength: number,
 	AtmosphereGlareSuppression: number,
+	Dynamics: Dynamics?,
 }
 
+-- `Brightness` and `OutdoorAmbient` are the light above the cloud at each hour.
+-- The engine darkens both under it: the sun through the cloud shadows, the sky
+-- light by `WeatherCompute.AmbientDimming`. `Ambient` also lights indoors and is
+-- not dimmed, so each preset sets it as it should look.
 local presets: { Weather } = {
 	{
 		Name = "CLEAR",
@@ -157,10 +187,10 @@ local presets: { Weather } = {
 	{
 		Name = "OVERCAST STRATUS",
 		CloudShader = "Stratus",
-		Brightness = 1.35,
+		Brightness = 2.6,
 		ClockTime = 14.4,
 		Ambient = Color3.fromRGB(24, 30, 42),
-		OutdoorAmbient = Color3.fromRGB(57, 73, 104),
+		OutdoorAmbient = Color3.fromRGB(106, 127, 158),
 		BloomIntensity = 1.0,
 		DepthOfFieldIntensity = 0.54,
 		GodRayIntensity = 0.68,
@@ -199,10 +229,10 @@ local presets: { Weather } = {
 	{
 		Name = "TOWERING STORM",
 		CloudShader = "Storm",
-		Brightness = 0.55,
+		Brightness = 2.6,
 		ClockTime = 19.3,
 		Ambient = Color3.fromRGB(10, 14, 25),
-		OutdoorAmbient = Color3.fromRGB(25, 37, 64),
+		OutdoorAmbient = Color3.fromRGB(52, 76, 130),
 		BloomIntensity = 1.8,
 		DepthOfFieldIntensity = 0.72,
 		GodRayIntensity = 0.9,
@@ -232,11 +262,51 @@ local presets: { Weather } = {
 		PrecipitationRate = 150,
 		IceFraction = 0.24,
 		StormIntensity = 0.88,
-		HailIntensity = 0.3,
+		HailIntensity = 0.6,
 		LightningRate = 1.4,
 		AtmosphereDensityStrength = 0.68,
 		AtmosphereHazeStrength = 0.82,
 		AtmosphereGlareSuppression = 0.72,
+		-- The freezing level sits inside this shallow layer, so hail grows in the
+		-- updrafts. Rain comes from cells that pass with cold gusts under them.
+		Dynamics = {
+			Levels = {
+				{
+					AltitudeMetres = 0,
+					TemperatureCelsius = 18,
+					VapourMixingRatio = 0.013,
+					WindMetresPerSecond = Vector3.new(14, 0, 10),
+				},
+				{
+					AltitudeMetres = 900,
+					TemperatureCelsius = 11,
+					VapourMixingRatio = 0.0184,
+					WindMetresPerSecond = Vector3.new(20, 0, 7),
+				},
+				{
+					AltitudeMetres = 1400,
+					TemperatureCelsius = -7,
+					VapourMixingRatio = 0.0128,
+					WindMetresPerSecond = Vector3.new(28, 0, 6),
+				},
+				{
+					AltitudeMetres = 1950,
+					TemperatureCelsius = -28,
+					VapourMixingRatio = 0.0048,
+					WindMetresPerSecond = Vector3.new(36, 0, 4),
+				},
+			},
+			CellStrength = 0.35,
+			CellSpacingMetres = 4096,
+			CellLifetimeSeconds = 900,
+			CellUpdraftMetresPerSecond = 18,
+			ColdPoolCelsius = 7,
+			ColdPoolDepthMetres = 500,
+			RainEvaporation = 0.5,
+			FrontDropCelsius = 6,
+			FrontHeadingDegrees = 18,
+			FrontSpeedMetresPerSecond = 12,
+		},
 	},
 	{
 		Name = "WISPY ICE",
@@ -438,9 +508,8 @@ precipitation:SetLayer(2, Color3.new(0.9, 0.95, 1), 0.8, 0.045, Vector3.zero)
 precipitation.Parent = Workspace
 
 -- Hail that lands: it bounces off the roof and ruins and settles on the
--- ground, on server and client alike. The weather melts nearly all falling ice
--- before the warm ground, so the field reads the storm's whole precipitation
--- rate and only the storm preset turns it on.
+-- ground, on server and client alike. Small stones melt in the warm air below
+-- the cloud, so it falls only where the storm grows large ones.
 local hail = Instance.new("PhysicalParticleField")
 hail.Name = "Weather Hail"
 hail.Position = Vector3.new(0, 40, -40)
@@ -454,8 +523,8 @@ hail.MaxParticles = 2048
 hail.Rate = 40
 hail.Response = Enum.ParticleResponse.Bounce
 hail.Source = weather
-hail.SourceChannel = Enum.ParticleChannel.All
-hail.SourceScale = 0.02
+hail.SourceChannel = Enum.ParticleChannel.Hail
+hail.SourceScale = 2
 hail.Enabled = false
 hail.Parent = Workspace
 
@@ -597,7 +666,31 @@ local viewName = "GROUND"
 local weatherMode = "PROCEDURAL"
 local weatherPaused = false
 
+local function applyDynamics(dynamics: Dynamics?)
+	weather.SoundingLevels = if dynamics then #dynamics.Levels else 0
+	weather.CellStrength = if dynamics then dynamics.CellStrength else 0
+	weather.ColdPoolCelsius = if dynamics then dynamics.ColdPoolCelsius else 0
+	weather.RainEvaporation = if dynamics then dynamics.RainEvaporation else 0
+	weather.FrontDropCelsius = if dynamics then dynamics.FrontDropCelsius else 0
+	if dynamics == nil then
+		return
+	end
+	for index, level in dynamics.Levels do
+		local prefix = "Level" .. index
+		for name, value in level :: any do
+			(weather :: any)[prefix .. name] = value
+		end
+	end
+	weather.CellSpacingMetres = dynamics.CellSpacingMetres
+	weather.CellLifetimeSeconds = dynamics.CellLifetimeSeconds
+	weather.CellUpdraftMetresPerSecond = dynamics.CellUpdraftMetresPerSecond
+	weather.ColdPoolDepthMetres = dynamics.ColdPoolDepthMetres
+	weather.FrontHeadingDegrees = dynamics.FrontHeadingDegrees
+	weather.FrontSpeedMetresPerSecond = dynamics.FrontSpeedMetresPerSecond
+end
+
 local function applyWeather(preset: Weather)
+	applyDynamics(preset.Dynamics)
 	weather.WindMetresPerSecond = Vector3.new(0.9, 0, 0.3).Unit * preset.WeatherWindMetresPerSecond
 	if preset.CloudShader == "Storm" then
 		clouds.Shader = Enum.CloudComputeShader.Storm
@@ -870,7 +963,7 @@ end
 local controlRemote = Instance.new("RemoteEvent")
 controlRemote.Name = "WeatherControl"
 controlRemote.Parent = game:GetService("ReplicatedStorage")
-controlRemote.OnServerEvent:Connect(function(payload: string)
+controlRemote.OnServerEvent:Connect(function(_sender: Player?, payload: any)
 	local action = actions[payload]
 	if action ~= nil then
 		action()

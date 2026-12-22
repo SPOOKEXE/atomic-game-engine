@@ -9,10 +9,11 @@
 #include <engine/ecs/Property.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
-#include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/deform/Cloth.hpp>
 #include <engine/scene/deform/DeformCollider.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/materials/Materials.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
 
 #include <algorithm>
 #include <array>
@@ -49,6 +50,39 @@ namespace engine::scene {
 	const core::Name &ClothUVModeEnum() {
 		static const core::Name name("ClothUVMode");
 		return name;
+	}
+
+	const core::Name &ClothFabricEnum() {
+		static const core::Name name("ClothFabric");
+		return name;
+	}
+
+	ClothMaterial ClothMaterialOf(const ClothLattice &lattice, const ClothLatticeTuning &tuning) {
+		using enum ClothStretchMode;
+		// Each row's readings on the weight ladder are in cloth-remake.md's
+		// S20 record. Net is ClothBench's catch net at Bounciness 0 (D13);
+		// Canvas tears between the ladder's 8 and 16 kg balls.
+		switch (tuning.Fabric) {
+		case ClothFabric::RubberMat:
+			return {Spring, 1.0f, 0.2f, 20.0f, 0.0f, 3.0f, 1.0f};
+		case ClothFabric::Net:
+			return {Fixed, 0.15f, 0.02f, 10.0f, 0.0f, 0.0f, 0.0f};
+		case ClothFabric::Canvas:
+			return {Spring, 0.05f, 0.2f, 120.0f, 1.75f, 0.0f, 0.25f};
+		case ClothFabric::Silk:
+			return {Fixed, 0.02f, 0.0f, 10.0f, 0.0f, 0.0f, -1.0f};
+		case ClothFabric::Custom:
+			break;
+		}
+		return {
+			tuning.StretchMode,
+			lattice.Elasticity,
+			lattice.Rigidity,
+			tuning.StretchStrength,
+			lattice.TearStretch,
+			tuning.MaxStretch,
+			-1.0f
+		};
 	}
 
 	ecs::ClassId ClothGroupClass() {
@@ -100,8 +134,8 @@ namespace engine::scene {
 	}
 
 	void RegisterClothTuningComponents() {
-		// Seven floats, two enums, a flag and a named spare byte: no padding.
-		static_assert(sizeof(ClothLatticeTuning) == 32);
+		// Eight floats, three enums and a flag: no padding.
+		static_assert(sizeof(ClothLatticeTuning) == 36);
 		ecs::Components::Register<ClothLatticeTuning>("scene.ClothLatticeTuning");
 	}
 
@@ -122,6 +156,10 @@ namespace engine::scene {
 		ecs::EnumTable::Register(
 			ClothUVModeEnum().Text(), std::array<std::string_view, 2>{"Rest", "Unrolled"}
 		);
+		ecs::EnumTable::Register(
+			ClothFabricEnum().Text(),
+			std::array<std::string_view, 5>{"Custom", "RubberMat", "Net", "Canvas", "Silk"}
+		);
 
 		const ecs::ClassId group = ecs::Classes::Register(
 			"ClothGroup",
@@ -136,6 +174,7 @@ namespace engine::scene {
 		ecs::Classes::Property<&ClothGroup::Wind>(group, "Wind");
 		ecs::Classes::ClampedProperty<&ClothGroup::WindDrag, 0.0f, 100.0f>(group, "WindDrag");
 		ecs::Classes::ClampedProperty<&ClothGroup::Damping, 0.0f, 1.0f>(group, "Damping");
+		ecs::Classes::ClampedProperty<&ClothGroup::Bounciness, -1.0f, 1.0f>(group, "Bounciness");
 		ecs::Classes::ClampedProperty<&ClothGroup::Thickness, 0.0f, 10.0f>(group, "Thickness");
 		ecs::Classes::ClampedProperty<&ClothGroup::Friction, 0.0f, 1.0f>(group, "Friction");
 		ecs::Classes::Property<&ClothGroup::Substeps>(group, "Substeps");
@@ -154,6 +193,7 @@ namespace engine::scene {
 		);
 		ecs::Classes::Property<&ClothGroup::ShowParticles>(group, "ShowParticles");
 		ecs::Classes::Property<&ClothGroup::PushParts>(group, "PushParts");
+		ecs::Classes::Property<&ClothGroup::ShowStress>(group, "ShowStress");
 		RegisterColliderGroupProperty(group);
 		RegisterInertiaProperties(group);
 		TagDeclaredProperties(group, core::Name("Physics"));
@@ -163,9 +203,20 @@ namespace engine::scene {
 			{"Wind", "Air velocity, in metres per second, that WindDrag carries the cloth toward."},
 			{"WindDrag", "How strongly cloth is carried toward the wind's speed, per second."},
 			{"Damping", "Share of velocity kept per second, 0 to 1."},
+			{"Bounciness",
+			 "Share of its speed a ball thrown into the cloth at 15 metres per second comes back with, 0 "
+			 "to 1, by measured tables. With a Fixed lattice it replaces Damping, which reaches about 0.03 "
+			 "to 0.17 under XPBD and 0.08 to 0.27 under VBD at 60 ticks a second, 0.03 to 0.15 and 0.08 "
+			 "to 0.22 at 30. Under XPBD a group of only Spring lattices that pushes parts gives a part "
+			 "back at most this share of the speed it came in at, from 0 up to the sheet's own rebound "
+			 "(about 0.84). On Spring lattices under VBD it damps each link's stretching, reaching about "
+			 "0.50 to 0.71, and VBD then takes 1.5 times the Substeps; it goes no lower, since a deader "
+			 "Spring cloth throws cups off it under VBD. A value past those ends is held to them; low "
+			 "values slow every motion of a Fixed cloth. Below 0, unset: Damping is used as typed, links "
+			 "are not damped and a Spring sheet gives back what its springs do."},
 			{"Thickness", "Distance kept from parts and, with SelfCollision, from itself, in metres."},
 			{"Friction", "Friction against what the cloth touches, 0 to 1."},
-			{"Substeps", "Simulation steps per frame."},
+			{"Substeps", "Solver substeps each 1/60 s, 1 to 64, whatever the tick rate."},
 			{"Iterations", "Constraint solver passes per substep."},
 			{"Enabled", "Whether the lattices under this group are simulated."},
 			{"SelfCollision", "Keep the cloth from passing through itself."},
@@ -184,6 +235,10 @@ namespace engine::scene {
 			{"PushParts",
 			 "Push back the unanchored parts it meets with the momentum their contacts give it, so bricks "
 			 "heaped on a sheet rest on it and sag it."},
+			{"ShowStress",
+			 "Tint each vertex by how far its most stretched link is past its rest: white at rest and under, "
+			 "red, the pinned colour of ShowParticles, at the TearStretch the group tears by, or when none "
+			 "tears at the lattice's MaxStretch, or else at twice its rest, and past it."},
 		};
 		ecs::Classes::Document(group, GROUP_PROPERTY_DOCS);
 
@@ -232,6 +287,13 @@ namespace engine::scene {
 		ecs::Classes::ClampedProperty<&ClothLatticeTuning::SpringDamping, 0.0f, 1000.0f>(
 			lattice, "SpringDamping"
 		);
+		ecs::Classes::ClampedProperty<&ClothLatticeTuning::MaxStretch, 0.0f, 100.0f>(lattice, "MaxStretch");
+		ecs::Classes::Computed(
+			lattice,
+			deform_detail::EnumField<ClothLatticeTuning, &ClothLatticeTuning::Fabric, ClothFabricEnum>(
+				"Fabric"
+			)
+		);
 		ecs::Classes::Property<&ClothLatticeTuning::CollideParticles>(lattice, "CollideParticles");
 		ecs::Classes::Computed(
 			lattice,
@@ -244,28 +306,13 @@ namespace engine::scene {
 		);
 		ecs::Classes::Property<&Visual::Tint>(lattice, "Color");
 		ecs::Classes::ClampedProperty<&Visual::Transparency, 0.0f, 1.0f>(lattice, "Transparency");
-		// A MeshPart's maps under a MeshPart's names, so an image, an
-		// ImageGraph output or a material's maps texture a lattice the same way.
-		ecs::Classes::Property<&SurfaceAppearance::ColourMap>(lattice, "TextureID");
-		ecs::Classes::Property<&SurfaceAppearance::NormalMap>(lattice, "NormalMap");
-		ecs::Classes::Property<&SurfaceAppearance::RoughnessMap>(lattice, "RoughnessMap");
-		ecs::Classes::Property<&SurfaceAppearance::MetalnessMap>(lattice, "MetalnessMap");
-		ecs::Classes::Property<&SurfaceAppearance::EmissiveMap>(lattice, "EmissiveMap");
 		ecs::Classes::ClampedProperty<&SurfaceAppearance::EmissiveStrength, 0.0f, 16.0f>(
 			lattice, "EmissiveStrength"
 		);
+		ecs::Classes::Computed(lattice, MaterialInstanceProperty());
 		TagDeclaredProperties(lattice, core::Name("Physics"));
 		for (const std::string_view property :
-			 {"Color",
-			  "Transparency",
-			  "UVMode",
-			  "TextureScale",
-			  "TextureID",
-			  "NormalMap",
-			  "RoughnessMap",
-			  "MetalnessMap",
-			  "EmissiveMap",
-			  "EmissiveStrength"})
+			 {"Color", "Transparency", "UVMode", "TextureScale", "EmissiveStrength", "MaterialInstance"})
 			TagProperty(lattice, property, "Appearance");
 
 		constexpr ecs::PropertyDoc LATTICE_PROPERTY_DOCS[] = {
@@ -296,18 +343,27 @@ namespace engine::scene {
 			{"SpringDamping",
 			 "Spring: how fast a stretching or shrinking spring loses that speed, per second; 0 leaves it to "
 			 "the group's Damping."},
+			{"MaxStretch",
+			 "Spring: above 1, the stretch its links stiffen toward, so a heavy load is stopped short of it "
+			 "and given back what it put in; 0 for none, and a Spring lattice then stretches as far as its "
+			 "load takes it. Past half way there its links are about 34 times as stiff."},
+			{"Fabric",
+			 "What the cloth is made of. Custom steps by this lattice's own settings. A fabric steps by its "
+			 "own StretchMode, Elasticity, Rigidity, StretchStrength, TearStretch and MaxStretch in their "
+			 "place, leaving them as typed, and gives its group a Bounciness while the group's own is unset. "
+			 "RubberMat: Spring, StretchStrength 20, never tears, MaxStretch 3, Bounciness 1. Net: the catch "
+			 "net, Fixed, Elasticity 0.15, Rigidity 0.02, never tears, Bounciness 0. Canvas: Spring, "
+			 "StretchStrength 120, tears at 1.75, Bounciness 0.25. Silk: Fixed, Elasticity 0.02, Rigidity 0, "
+			 "never tears. A Fixed fabric stops at its stretch limit, which takes most of what a hit puts in "
+			 "(StretchLimit); only a MaxStretch gives it back."},
 			{"CollideParticles",
 			 "Whether parts push this lattice's particles out; off lets it pass through them."},
 			{"UVMode",
 			 "Rest keeps each particle's grid UV so the image stretches with the cloth; Unrolled maps it by "
 			 "where the particle lies along the sheet, so the image keeps its size as the cloth grows."},
 			{"TextureScale", "Metres of cloth one image repeat covers with UVMode Unrolled."},
-			{"TextureID", "Colour image drawn on the cloth."},
-			{"NormalMap", "Normal image drawn on the cloth."},
-			{"RoughnessMap", "Roughness image drawn on the cloth."},
-			{"MetalnessMap", "Metalness image drawn on the cloth."},
-			{"EmissiveMap", "Image whose colour the cloth gives off as light."},
-			{"EmissiveStrength", "How brightly EmissiveMap glows, 0 to 16."},
+			{"EmissiveStrength", "How brightly the Material's EmissiveMap glows, 0 to 16."},
+			{"MaterialInstance", "The Material the cloth is drawn with; empty uses a Material child."},
 		};
 		ecs::Classes::Document(lattice, LATTICE_PROPERTY_DOCS);
 

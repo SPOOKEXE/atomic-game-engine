@@ -1,3 +1,4 @@
+#include <engine/audio/Duration.hpp>
 #include <engine/audio/Mp3.hpp>
 #include <engine/core/Random.hpp>
 #include <engine/testing/Suite.hpp>
@@ -114,6 +115,10 @@ TEST_CASE("a real MPEG stream decodes to its own shape", "[engine][audio][mp3]")
 	// because anything here attenuated it.
 	CHECK(decoded->Peak() > 0.0890f);
 	CHECK(decoded->Peak() < 0.0892f);
+
+	// The headers alone say how long that is.
+	CHECK(engine::audio::AudioSeconds(Bytes(TONE)) == 8064.0 / 44100.0);
+	CHECK_FALSE(engine::audio::AudioSeconds(Bytes(std::vector<uint8_t>(64, 0x20))).has_value());
 }
 
 TEST_CASE("an ID3v2 tag is skipped by the length it really has", "[engine][audio][mp3]") {

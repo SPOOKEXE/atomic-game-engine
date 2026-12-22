@@ -2,14 +2,17 @@
 
 #include "platform/Socket.hpp"
 
+#include <engine/core/Log.hpp>
+
 #include <cstdint>
 
 namespace engine::parallel {
 
 	namespace {
 		// The frame header. A length and nothing else - there is no version,
-		// because both ends of a channel are the same binary by construction:
-		// a host is `mono.server` started in host mode.
+		// because both ends of a local channel are the same binary by
+		// construction, and a channel between machines carries its version in
+		// its own first frame (`orchestration::SealedChannel`).
 		constexpr size_t HEADER = sizeof(uint32_t);
 
 		// How much is read from the socket in one call.
@@ -17,7 +20,7 @@ namespace engine::parallel {
 	}
 
 	SocketChannel::SocketChannel(int64_t handle, const ChannelSettings &settings)
-		: Handle(handle), Settings_(settings) {}
+		: Handle(handle), Settings_(settings), InboundSettings_(settings) {}
 
 	SocketChannel::~SocketChannel() {
 		Close();
@@ -67,6 +70,22 @@ namespace engine::parallel {
 	ChannelStatus SocketChannel::Receive(std::vector<std::byte> &frame) {
 		std::lock_guard lock(Guard);
 		Pump();
+
+		if (InboundRead + HEADER <= Inbound.size() && LengthAt(InboundRead) > InboundSettings_.MaximumFrame) {
+			// The stream cannot be resumed past a length that is not believed,
+			// so the peer is finished. Checked on the front frame only, because
+			// `LimitInbound` may widen before a later one is due.
+			ENGINE_WARN_EVERY(
+				1.0,
+				"a channel peer announced a {} byte frame over the {} byte limit",
+				LengthAt(InboundRead),
+				InboundSettings_.MaximumFrame
+			);
+			PeerAlive = false;
+			Inbound.clear();
+			InboundRead = 0;
+			return ChannelStatus::Closed;
+		}
 
 		if (!Complete()) {
 			// Closed *and* drained, in that order. A peer that exits cleanly
@@ -129,6 +148,20 @@ namespace engine::parallel {
 		return Usable();
 	}
 
+	void SocketChannel::Wait(std::chrono::milliseconds most) const {
+		int64_t handle = -1;
+		bool sending = false;
+		{
+			std::lock_guard lock(Guard);
+			Pump();
+			if (Complete() || !Usable()) return;
+			handle = Handle;
+			sending = OutboundRead < Outbound.size();
+		}
+		// Without the guard, so another thread can send meanwhile.
+		platform::SocketWait(handle, sending, static_cast<int>(most.count()));
+	}
+
 	void SocketChannel::Close() {
 		std::lock_guard lock(Guard);
 		if (Handle < 0) {
@@ -141,6 +174,11 @@ namespace engine::parallel {
 
 		platform::SocketClose(Handle);
 		Handle = -1;
+	}
+
+	void SocketChannel::LimitInbound(const ChannelSettings &settings) {
+		std::lock_guard lock(Guard);
+		InboundSettings_ = settings;
 	}
 
 	void SocketChannel::Pump() const {
@@ -208,7 +246,7 @@ namespace engine::parallel {
 
 	void SocketChannel::PumpIn() const {
 		while (Handle >= 0 && PeerAlive) {
-			if (Inbound.size() - InboundRead >= Settings_.Capacity) {
+			if (Inbound.size() - InboundRead >= InboundSettings_.Capacity) {
 				// Left in the kernel deliberately. That is what makes the
 				// peer's `Send` start refusing, which is backpressure reaching
 				// the producer rather than the machine filling up quietly.

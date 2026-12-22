@@ -55,16 +55,16 @@ float CodeAt(ivec3 coordinate, uint lod) {
 		if (kind == 1u) {
 			uvec2 address = WeatherAssemblyAddress(local);
 			uvec2 scalarWords = field.cells[offset + address.x * 4u];
-			if (WeatherAssemblyUnsafe(scalarWords))
-				return float(WeatherDensityCode(effectiveField, coordinate)) / 255.0;
-			approximationUsed = true;
-			return float(WeatherAssemblyDensityCode(scalarWords, address.y)) / 255.0;
+			if (!WeatherAssemblyUnsafe(scalarWords)) {
+				approximationUsed = true;
+				return float(WeatherAssemblyDensityCode(scalarWords, address.y)) / 255.0;
+			}
+		} else {
+			if (lod > 0u) approximationUsed = true;
+			uint index = offset + local.x + 8u * (local.y + 8u * local.z);
+			return float(WeatherChannelCode(field.cells[index], WEATHER_CHANNEL_DENSITY)) / 255.0;
 		}
-		if (lod > 0u) approximationUsed = true;
-		uint index = offset + local.x + 8u * (local.y + 8u * local.z);
-		return float(WeatherChannelCode(field.cells[index], WEATHER_CHANNEL_DENSITY)) / 255.0;
-	}
-	if (pass.Quality.w != 0u) return 0.0;
+	} else if (pass.Quality.w != 0u) return 0.0;
 	return float(WeatherDensityCode(effectiveField, coordinate)) / 255.0;
 }
 
@@ -72,12 +72,10 @@ float DensityAtLod(vec3 canonical, uint lod) {
 	int stride = 1 << lod;
 	vec3 point = canonical / float(stride);
 	ivec3 cell = ivec3(floor(point)) * stride;
-	vec3 weight = fract(point);
-	float low = mix(mix(CodeAt(cell, lod), CodeAt(cell + ivec3(stride, 0, 0), lod), weight.x),
-		mix(CodeAt(cell + ivec3(0, stride, 0), lod), CodeAt(cell + ivec3(stride, stride, 0), lod), weight.x), weight.y);
-	float high = mix(mix(CodeAt(cell + ivec3(0, 0, stride), lod), CodeAt(cell + ivec3(stride, 0, stride), lod), weight.x),
-		mix(CodeAt(cell + ivec3(0, stride, stride), lod), CodeAt(cell + ivec3(stride), lod), weight.x), weight.y);
-	return mix(low, high, weight.z);
+	float corners[8];
+	for (uint corner = 0u; corner < 8u; ++corner)
+		corners[corner] = CodeAt(cell + TrilinearCorner(corner) * stride, lod);
+	return TrilinearMix(corners, fract(point));
 }
 
 float DensityAt(vec3 world) {
@@ -145,9 +143,11 @@ void main() {
 		float stepLength = (exit - enter) / float(steps);
 		for (uint index = 0u; index < steps; ++index) {
 			vec3 world = origin + pass.ToSun.xyz * (enter + (float(index) + 0.5) * stepLength);
-			uint band = min(uint((world.y - pass.Minimum.y) * 4.0 / (pass.Maximum.y - pass.Minimum.y)), 3u);
 			uint profile = uint(pass.OpticalError.z);
 			float height = ProfileHeight(world, pass.Minimum.y, pass.Maximum.y);
+			// A stratus sheet fills a third of the layer: the rest adds nothing.
+			if (ProfileEmpty(profile, height)) continue;
+			uint band = min(uint((world.y - pass.Minimum.y) * 4.0 / (pass.Maximum.y - pass.Minimum.y)), 3u);
 			// The field and texture are read at canonical height, as the march reads them.
 			vec3 canonical = vec3(world.x, world.y * pass.Vertical.x + pass.Vertical.y, world.z);
 			float density = ProfileErode(

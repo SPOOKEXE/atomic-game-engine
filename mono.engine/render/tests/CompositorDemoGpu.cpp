@@ -2,12 +2,12 @@
 #include "RenderFixture.hpp"
 #include "RendererTestHooks.hpp"
 
-#include <engine/core/Metrics.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/graph/RenderGraph.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/capture/SceneTextures.hpp>
+#include <engine/render/pipeline/PipelineReaders.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -31,13 +31,6 @@ namespace {
 	using namespace engine;
 	using namespace engine::render;
 	using namespace engine::render::test;
-	double CounterValue(std::string_view name) {
-		const auto snapshot = core::Metrics::Snapshot();
-		for (const auto &counter : snapshot.Counters)
-			if (counter.Name == core::Name(name)) return counter.Value;
-		return 0;
-	}
-
 	void InstallBoundary(
 		Renderer &renderer,
 		graph::RenderGraph &pipeline,
@@ -655,6 +648,7 @@ TEST_CASE(
 TEST_CASE("bloom spreads HDR highlights before tone mapping on Vulkan", "[render][gpu][bloom]") {
 	FixtureDevice fixture;
 	fixture.Initialise();
+	RenderCounterReader work(fixture.Render);
 	REQUIRE(
 		fixture.Render.Backend().ColourFormat == static_cast<uint32_t>(SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM)
 	);
@@ -670,11 +664,11 @@ TEST_CASE("bloom spreads HDR highlights before tone mapping on Vulkan", "[render
 	lighting.BloomThreshold = 0.5f;
 	lighting.BloomRadius = 6.0f;
 	fixture.Render.SetLighting(lighting);
-	const auto clearBefore = CounterValue("render.colour_clear.commands");
-	const auto clearBytesBefore = CounterValue("render.colour_clear.bytes");
+	const auto clearBefore = work[RenderCounter::ColourClearCommands];
+	const auto clearBytesBefore = work[RenderCounter::ColourClearBytes];
 	const auto disabled = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
-	CHECK(CounterValue("render.colour_clear.commands") - clearBefore == 1);
-	CHECK(CounterValue("render.colour_clear.bytes") - clearBytesBefore == 41 * 31 * 8);
+	CHECK(work[RenderCounter::ColourClearCommands] - clearBefore == 1);
+	CHECK(work[RenderCounter::ColourClearBytes] - clearBytesBefore == 41 * 31 * 8);
 	CHECK(disabled.DrawCalls == 2);
 	const auto zeroBloom = Capture16(fixture.Render, core::Name("bloom-result"), view.Slot, 41, 31);
 	const std::vector<std::byte> zero(zeroBloom.size());
@@ -829,6 +823,7 @@ TEST_CASE(
 		INFO(kind);
 		FixtureDevice fixture;
 		fixture.Initialise();
+		RenderCounterReader work(fixture.Render);
 		InstallEffect(fixture.Render, name, kind, Solid(), FocusDepth());
 		SceneTarget target{41, 31};
 		View view;
@@ -840,18 +835,18 @@ TEST_CASE(
 		lighting.Direction = {0, 0, 1};
 		const auto expectIdentity = [&] {
 			fixture.Render.SetLighting(lighting);
-			const auto copiesBefore = CounterValue("render.identity_copy.commands");
-			const auto bytesBefore = CounterValue("render.identity_copy.bytes");
+			const auto copiesBefore = work[RenderCounter::IdentityCopyCommands];
+			const auto bytesBefore = work[RenderCounter::IdentityCopyBytes];
 			const auto frame = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
 			CHECK(frame.DrawCalls == 2);
 			CHECK(frame.ComputeDispatches == 0);
-			CHECK(CounterValue("render.identity_copy.commands") - copiesBefore == 0);
+			CHECK(work[RenderCounter::IdentityCopyCommands] - copiesBefore == 0);
 			CHECK_FALSE(frame.Ran(core::Name("effect-pass")));
 			CHECK(
 				fixture.Render.ResourceTexture(core::Name("effect-source"), view.Slot) ==
 				fixture.Render.ResourceTexture(core::Name("effect-result"), view.Slot)
 			);
-			CHECK(CounterValue("render.identity_copy.bytes") - bytesBefore == 0);
+			CHECK(work[RenderCounter::IdentityCopyBytes] - bytesBefore == 0);
 			const auto source = Capture16(fixture.Render, core::Name("effect-source"), view.Slot, 41, 31);
 			const auto output = Capture16(fixture.Render, core::Name("effect-result"), view.Slot, 41, 31);
 			CHECK(Diff16(source, output, 41, 31) == 0);
@@ -882,6 +877,7 @@ TEST_CASE(
 ) {
 	FixtureDevice fixture;
 	fixture.Initialise();
+	RenderCounterReader work(fixture.Render);
 	InstallEffect(
 		fixture.Render, "inactive-history-dof", "dof", Solid(), FocusDepth(), graph::ResourceLifetime::History
 	);
@@ -891,10 +887,10 @@ TEST_CASE(
 	view.Pipeline = core::Name("inactive-history-dof");
 	view.Target = &target;
 	OverlayImage overlay;
-	const auto before = CounterValue("render.identity_copy.commands");
+	const auto before = work[RenderCounter::IdentityCopyCommands];
 	const auto frame = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
 	CHECK(frame.Ran(core::Name("effect-pass")));
-	CHECK(CounterValue("render.identity_copy.commands") - before == 1);
+	CHECK(work[RenderCounter::IdentityCopyCommands] - before == 1);
 	CHECK(
 		fixture.Render.ResourceTexture(core::Name("effect-source"), view.Slot) !=
 		fixture.Render.ResourceTexture(core::Name("effect-result"), view.Slot)
@@ -910,6 +906,7 @@ TEST_CASE(
 ) {
 	FixtureDevice fixture;
 	fixture.Initialise();
+	RenderCounterReader work(fixture.Render);
 	graph::RenderGraph pipeline;
 	core::Name offender;
 	REQUIRE(
@@ -925,28 +922,28 @@ TEST_CASE(
 	view.Lighting.EnvironmentState.Skybox = scene::SkyboxSource::Compute;
 	OverlayImage overlay;
 	fixture.Render.Inspect(core::Name("lit"));
-	const auto copiesBefore = CounterValue("render.identity_copy.commands");
-	const auto copyBytesBefore = CounterValue("render.identity_copy.bytes");
+	const auto copiesBefore = work[RenderCounter::IdentityCopyCommands];
+	const auto copyBytesBefore = work[RenderCounter::IdentityCopyBytes];
 	const auto inspected = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
-	const auto copyBytesAfter = CounterValue("render.identity_copy.bytes");
+	const auto copyBytesAfter = work[RenderCounter::IdentityCopyBytes];
 	REQUIRE(fixture.Render.ViewPassActivity(view.Slot).Sky);
 	CHECK(inspected.Ran(core::Name("fog")));
 	// Present and overlay copy one native BGRA image each; inspected fog adds its HDR publication.
 	CHECK(copyBytesAfter - copyBytesBefore == 41 * 31 * (4 + 4 + 8));
-	CHECK(CounterValue("render.identity_copy.commands") - copiesBefore == 3);
+	CHECK(work[RenderCounter::IdentityCopyCommands] - copiesBefore == 3);
 	const auto sky = Capture16(fixture.Render, core::Name("sky-lit"), view.Slot, 41, 31);
 	const auto lit = Capture16(fixture.Render, core::Name("lit"), view.Slot, 41, 31);
 	CHECK(Diff16(sky, lit, 41, 31) == 0);
 
 	fixture.Render.Inspect({});
-	const auto unobservedCopiesBefore = CounterValue("render.identity_copy.commands");
-	const auto unobservedCopyBytesBefore = CounterValue("render.identity_copy.bytes");
+	const auto unobservedCopiesBefore = work[RenderCounter::IdentityCopyCommands];
+	const auto unobservedCopyBytesBefore = work[RenderCounter::IdentityCopyBytes];
 	const auto unobserved = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
-	const auto unobservedCopyBytesAfter = CounterValue("render.identity_copy.bytes");
+	const auto unobservedCopyBytesAfter = work[RenderCounter::IdentityCopyBytes];
 	CHECK_FALSE(unobserved.Ran(core::Name("fog")));
 	// Without inspected fog, present and overlay still copy their two BGRA images.
 	CHECK(unobservedCopyBytesAfter - unobservedCopyBytesBefore == 41 * 31 * (4 + 4));
-	CHECK(CounterValue("render.identity_copy.commands") - unobservedCopiesBefore == 2);
+	CHECK(work[RenderCounter::IdentityCopyCommands] - unobservedCopiesBefore == 2);
 	CHECK(
 		fixture.Render.ResourceTexture(core::Name("volume-lit"), view.Slot) ==
 		fixture.Render.ResourceTexture(core::Name("sky-lit"), view.Slot)
@@ -965,7 +962,7 @@ TEST_CASE("later fixed publication preserves an earlier identity image", "[rende
 	);
 	core::Name currentNode;
 	std::vector<graph::Edit> fog;
-	const auto basis = graph::DefaultPbrDocument();
+	const auto basis = graph::FlatDocument(graph::DefaultPbrDocument());
 	for (auto edit : basis.Edits()) {
 		if (edit.Kind == graph::EditKind::AddNode) currentNode = edit.Name;
 		if (currentNode == core::Name("fog")) {
@@ -1037,6 +1034,7 @@ TEST_CASE(
 ) {
 	FixtureDevice fixture;
 	fixture.Initialise();
+	RenderCounterReader work(fixture.Render);
 	InstallEffect(
 		fixture.Render,
 		"inactive-scaled-lenses",
@@ -1053,11 +1051,11 @@ TEST_CASE(
 	view.Pipeline = core::Name("inactive-scaled-lenses");
 	view.Target = &target;
 	OverlayImage overlay;
-	const auto before = CounterValue("render.identity_blit.commands");
+	const auto before = work[RenderCounter::IdentityBlitCommands];
 	const auto frame = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
 	REQUIRE(frame.Submitted);
 	CHECK(frame.Ran(core::Name("effect-pass")));
-	CHECK(CounterValue("render.identity_blit.commands") - before == 1);
+	CHECK(work[RenderCounter::IdentityBlitCommands] - before == 1);
 	CHECK_FALSE(fixture.Render.ViewPassActivity(view.Slot).ShaderLenses);
 	CHECK(fixture.Render.ResourceTexture(core::Name("effect-scratch"), view.Slot) == nullptr);
 	const auto extent = render::ResourceTextureExtent(fixture.Render, core::Name("effect-result"), view.Slot);
@@ -1146,7 +1144,6 @@ TEST_CASE(
 	CHECK(Diff16(output, later, 41, 31) > 0);
 }
 
-#if ENGINE_ASSERTS_ENABLED
 TEST_CASE(
 	"forwarded images publish only after successful submission and recover after refusal",
 	"[render][gpu][inactive-effects]"
@@ -1171,16 +1168,16 @@ TEST_CASE(
 	);
 	struct ResetFailure {
 		~ResetFailure() {
-			test_support::SetFrameBatchSubmissionFailureForTests(false);
+			test_support::FrameBatchSubmitFailure.Disarm();
 		}
 	} reset;
 	lighting.DepthOfFieldIntensity = 1;
 	fixture.Render.SetLighting(lighting);
-	test_support::SetFrameBatchSubmissionFailureForTests(true);
+	test_support::FrameBatchSubmitFailure.Arm();
 	CHECK_FALSE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
 	CHECK_FALSE(fixture.Render.ViewPassActivity(view.Slot).Valid);
 	CHECK(fixture.Render.ResourceTexture(core::Name("effect-result"), view.Slot) == nullptr);
-	test_support::SetFrameBatchSubmissionFailureForTests(false);
+	test_support::FrameBatchSubmitFailure.Disarm();
 	REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
 	CHECK(fixture.Render.ViewPassActivity(view.Slot).DepthOfField);
 	CHECK(
@@ -1188,7 +1185,6 @@ TEST_CASE(
 		fixture.Render.ResourceTexture(core::Name("effect-result"), view.Slot)
 	);
 }
-#endif
 
 TEST_CASE("god rays stop at linear-depth occluders on Vulkan", "[render][gpu][god-rays]") {
 	FixtureDevice clearFixture;
@@ -1249,6 +1245,7 @@ TEST_CASE(
 ) {
 	FixtureDevice fixture;
 	fixture.Initialise();
+	RenderCounterReader work(fixture.Render);
 	graph::RenderGraph pipeline;
 	core::Name offender;
 	REQUIRE(
@@ -1273,10 +1270,10 @@ TEST_CASE(
 	CHECK_FALSE(fixture.Render.ViewPassActivity(view.Slot).Sky);
 	CHECK(Constant16(skyImage(), 41, 31, {0.f, 0.f, 0.f, 1.f}));
 	const auto black = skyImage();
-	const auto copies = CounterValue("render.identity_environment_copy.commands");
+	const auto copies = work[RenderCounter::IdentityEnvironmentCopyCommands];
 	const auto cached = render();
 	CHECK_FALSE(cached.Ran(core::Name("sky")));
-	CHECK(CounterValue("render.identity_environment_copy.commands") == copies);
+	CHECK(work[RenderCounter::IdentityEnvironmentCopyCommands] == copies);
 	fixture.Render.Inspect(core::Name("lit"));
 	view.Lighting.FogColor = {0.45f, 0.2f, 0.1f};
 	const auto inspected = render();
@@ -1311,7 +1308,7 @@ TEST_CASE("authored environment output keeps the sky draw", "[render][gpu][empty
 	fixture.Initialise();
 	graph::PipelineDocument document;
 	bool inserted = false;
-	const auto baseDocument = graph::DefaultWorldHdrDocument();
+	const auto baseDocument = graph::FlatDocument(graph::DefaultWorldHdrDocument());
 	for (const auto &edit : baseDocument.Edits()) {
 		if (!inserted && edit.Kind == graph::EditKind::AddNode && edit.Scope == graph::NodeScope::View) {
 			document.Record(
@@ -1417,7 +1414,7 @@ TEST_CASE("early Lit readers keep fog colour and capture baseline", "[render][gp
 		 .Format = graph::ResourceFormat::RGBA16F}
 	);
 	bool inserted = false;
-	const auto captureDocument = graph::DefaultPbrDataCaptureDocument();
+	const auto captureDocument = graph::FlatDocument(graph::DefaultPbrDataCaptureDocument());
 	for (const auto &edit : captureDocument.Edits()) {
 		if (edit.Kind == graph::EditKind::AddNode && edit.Name == core::Name("sky")) {
 			document.Record(
@@ -1481,6 +1478,7 @@ TEST_CASE(
 ) {
 	FixtureDevice fixture;
 	fixture.Initialise();
+	RenderCounterReader work(fixture.Render);
 	graph::RenderGraph pipeline;
 	const auto history = [&](const char *name) {
 		return pipeline.AddResource(
@@ -1523,22 +1521,22 @@ TEST_CASE(
 	const auto cloudImage = [&] {
 		return Capture16(fixture.Render, core::Name("environment-clouds"), view.Slot, 32, 16);
 	};
-	const auto copiesBefore = CounterValue("render.identity_environment_copy.commands");
-	const auto clearBefore = CounterValue("render.empty_environment.clears");
+	const auto copiesBefore = work[RenderCounter::IdentityEnvironmentCopyCommands];
+	const auto clearBefore = work[RenderCounter::EmptyEnvironmentClears];
 	CHECK(render().ComputeDispatches == 0);
-	CHECK(CounterValue("render.empty_environment.clears") - clearBefore == 1);
+	CHECK(work[RenderCounter::EmptyEnvironmentClears] - clearBefore == 1);
 	const auto dark = skyImage();
 	CHECK(Constant16(dark, 32, 16, {0.f, 0.f, 0.f, 1.f}));
 	CHECK(Diff16(dark, cloudImage(), 32, 16) == 0);
-	CHECK(CounterValue("render.identity_environment_copy.commands") - copiesBefore == 1);
+	CHECK(work[RenderCounter::IdentityEnvironmentCopyCommands] - copiesBefore == 1);
 	// An unchanged disabled provider keeps both completed outputs.
-	const auto cachedCopies = CounterValue("render.identity_environment_copy.commands");
-	const auto cachedClears = CounterValue("render.empty_environment.clears");
+	const auto cachedCopies = work[RenderCounter::IdentityEnvironmentCopyCommands];
+	const auto cachedClears = work[RenderCounter::EmptyEnvironmentClears];
 	environment.CloudTime = 91;
 	environment.SkyCompute.Zenith = {0.3f, 0.2f, 0.1f};
 	CHECK(render().ComputeDispatches == 0);
-	CHECK(CounterValue("render.identity_environment_copy.commands") == cachedCopies);
-	CHECK(CounterValue("render.empty_environment.clears") == cachedClears);
+	CHECK(work[RenderCounter::IdentityEnvironmentCopyCommands] == cachedCopies);
+	CHECK(work[RenderCounter::EmptyEnvironmentClears] == cachedClears);
 	// An atmosphere remains a live provider even without a selected skybox.
 	environment.HasAtmosphere = true;
 	CHECK(render().ComputeDispatches == 1);
@@ -1600,6 +1598,7 @@ TEST_CASE(
 ) {
 	FixtureDevice fixture;
 	fixture.Initialise();
+	RenderCounterReader work(fixture.Render);
 	graph::RenderGraph pipeline;
 	const auto source = pipeline.AddResource(
 		{.Name = core::Name("authored-sky"),
@@ -1647,9 +1646,9 @@ void main(){
 	view.Pipeline = core::Name("authored-clouds");
 	view.Target = &target;
 	OverlayImage overlay;
-	const auto clearsBefore = CounterValue("render.empty_environment.clears");
+	const auto clearsBefore = work[RenderCounter::EmptyEnvironmentClears];
 	CHECK(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).ComputeDispatches == 2);
-	CHECK(CounterValue("render.empty_environment.clears") - clearsBefore == 1);
+	CHECK(work[RenderCounter::EmptyEnvironmentClears] - clearsBefore == 1);
 	CHECK(Constant16(
 		Capture16(fixture.Render, core::Name("authored-sky"), view.Slot, 32, 16),
 		32,
@@ -1662,9 +1661,9 @@ void main(){
 		16,
 		{0.f, 4.f, 0.5f, 1.f}
 	));
-	const auto repeatedClears = CounterValue("render.empty_environment.clears");
+	const auto repeatedClears = work[RenderCounter::EmptyEnvironmentClears];
 	CHECK(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).ComputeDispatches == 2);
-	CHECK(CounterValue("render.empty_environment.clears") - repeatedClears == 1);
+	CHECK(work[RenderCounter::EmptyEnvironmentClears] - repeatedClears == 1);
 	CHECK(Constant16(
 		Capture16(fixture.Render, core::Name("authored-cloud-result"), view.Slot, 32, 16),
 		32,
@@ -1683,6 +1682,7 @@ TEST_CASE(
 		CAPTURE(authoredInterface, copyOverlay);
 		FixtureDevice fixture;
 		fixture.Initialise();
+		RenderCounterReader work(fixture.Render);
 		graph::PipelineDocument document;
 		for (const char *name :
 			 {"output-authored-source",
@@ -1795,7 +1795,7 @@ void main(){ colour=vec4(0.25,0.0,0.0,0.5); })");
 		view.Pipeline = core::Name(pipelineName);
 		view.Target = &target;
 		OverlayImage overlay;
-		const auto copiesBefore = CounterValue("render.identity_copy.commands");
+		const auto copiesBefore = work[RenderCounter::IdentityCopyCommands];
 		const auto empty = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
 		const auto source = CaptureResource(
 			fixture.Render, core::Name("output-source"), view.Slot, 41, 31, ImageFormat::Rgba8Unorm
@@ -1804,7 +1804,7 @@ void main(){ colour=vec4(0.25,0.0,0.0,0.5); })");
 			fixture.Render, core::Name("output-composed"), view.Slot, 41, 31, ImageFormat::Rgba8Unorm
 		);
 		CHECK(empty.DrawCalls == (authoredInterface ? 4 : 2));
-		CHECK(CounterValue("render.identity_copy.commands") - copiesBefore == 1);
+		CHECK(work[RenderCounter::IdentityCopyCommands] - copiesBefore == 1);
 		const auto changedPixels =
 			copyOverlay ? Different(source, composed) : NativeConversionMismatch(source, composed);
 		if (authoredInterface)

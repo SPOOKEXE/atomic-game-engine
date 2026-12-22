@@ -1,0 +1,23 @@
+#version 450
+
+// Lists the contacts of each simulated body. Pass zero counts them, and after a
+// scan pass one files them, which leaves each body's end in the first entries
+// and the lists after those.
+#extension GL_GOOGLE_include_directive : require
+#include "body-common.glsl"
+#include "body-contact.glsl"
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 0, std430) readonly buffer Contacts { BodyContact rows[]; } contacts;
+layout(set = 0, binding = 1, std430) readonly buffer Counters { uint words[]; } counters;
+layout(set = 1, binding = 0, std430) buffer Adjacency { uint words[]; } adjacency;
+
+void main() {
+	uint row = gl_GlobalInvocationID.x;
+	if (row >= min(counters.words[COUNT_MANIFOLDS], body.Limits.z)) return;
+	uvec2 ends = contacts.rows[row].Info.xy;
+	for (uint side = 0u; side < 2u; side++) {
+		if (ends[side] == BODY_NONE) continue;
+		uint at = atomicAdd(adjacency.words[ends[side]], 1u);
+		if (body.Step.y == 1u) adjacency.words[body.Limits.y + 1u + at] = row;
+	}
+}

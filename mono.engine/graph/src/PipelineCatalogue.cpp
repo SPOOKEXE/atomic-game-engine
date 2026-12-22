@@ -225,8 +225,7 @@ namespace engine::graph {
 		// **A block-compressed destination is always lossy**, and there is no
 		// such thing as a block-compressed render target - so this is really a
 		// statement that nothing should be declaring one as an output.
-		if (to == ResourceFormat::BC1_SRGB || to == ResourceFormat::BC3 || to == ResourceFormat::BC5 ||
-			to == ResourceFormat::BC7_SRGB) {
+		if (IsBlockCompressed(to)) {
 			return true;
 		}
 
@@ -323,6 +322,7 @@ namespace engine::graph {
 					 "global-illumination",
 					 "raytrace",
 					 "pathtrace",
+					 "reference-trace",
 					 "dispatch"}
 				)) {
 				return ExecutionQueue::Compute;
@@ -342,12 +342,6 @@ namespace engine::graph {
 			if (spec.Kind == core::Name("filter-tag")) {
 				spec.Params.push_back(TextParam("mask", "Tag mask", "0"));
 			}
-			if (spec.Kind == core::Name("mirror-capture")) {
-				spec.Params.push_back(
-					SelectParam("feedback", "Feedback", "last-frame", {"last-frame", "flat"})
-				);
-				spec.Params.push_back(NumberParam("max-recursion", "Max recursion", "3", 1.0, 32.0));
-			}
 			if (spec.Kind == core::Name("tessellate")) {
 				spec.Params.push_back(NumberParam("target-pixels", "Target edge pixels", "12", 1.0, 128.0));
 				spec.Params.push_back(NumberParam("max-subdivisions", "Max subdivisions", "4", 1.0, 8.0));
@@ -366,6 +360,16 @@ namespace engine::graph {
 					NumberParam("samples-per-frame", "Samples per frame", "1", 1.0, 4096.0)
 				);
 				spec.Params.push_back(NumberParam("max-bounces", "Max bounces", "3", 1.0, 64.0));
+			}
+			if (spec.Kind == core::Name("reference-trace")) {
+				// The ranges and defaults of `render::ReferenceSettings`.
+				spec.Params.push_back(NumberParam("samples-per-frame", "Samples per frame", "1", 1.0, 64.0));
+				spec.Params.push_back(NumberParam("max-bounces", "Max bounces", "8", 0.0, 32.0));
+				spec.Params.push_back(NumberParam("seed", "Seed", "0", 0.0, 4'294'967'295.0));
+				spec.Params.push_back(NumberParam("noise-target", "Noise target", "0.02", 0.0, 1.0));
+				spec.Params.push_back(
+					NumberParam("sample-target", "Sample target", "4096", 1.0, 1'048'576.0)
+				);
 			}
 			if (spec.Kind == core::Name("exposure-grade")) {
 				spec.Params.push_back(NumberParam("exposure", "Exposure stops", "0", -16.0, 16.0));
@@ -453,6 +457,9 @@ namespace engine::graph {
 			if (Named(spec.Kind, {"viewer", "capture"})) {
 				spec.Params.push_back(NumberParam("view", "Viewport slot", "0", 0.0, 65'535.0));
 			}
+			if (spec.Kind == core::Name("authored-passes")) {
+				spec.Params.push_back(SelectParam("stage", "Stage", "lighting", {"lighting", "transparent"}));
+			}
 			if (spec.Kind == core::Name("depth-compose")) {
 				spec.Params.push_back(SelectParam(
 					"mode", "Foreground mode", "opaque", {"opaque", "transparent", "premultiplied"}
@@ -501,6 +508,126 @@ namespace engine::graph {
 			}
 		}
 
+		// What each output's pixels hold, where its format alone does not say.
+		//
+		// The default reads the port's own format: floats run past one, the rest
+		// stay inside zero to one, a full-width fourth channel is used and the two
+		// bits of `RGB10A2` are a flag. A row here corrects that from the shader
+		// that writes the output and the passes that read it.
+		void AddOutputValues(NodeKindSpec &spec) {
+			struct Row {
+				const char *Kind;
+				const char *Port;
+				AlphaUse Alpha;
+				ValueRange Range;
+			};
+			using A = AlphaUse;
+			using R = ValueRange;
+			static constexpr Row ROWS[] = {
+				// The opaque scene in HDR. Every pass carries the alpha along and none
+				// reads it: the blended passes use their own source alpha.
+				{"deferred-lighting", "colour", A::Unused, R::Positive},
+				{"screen-space-reflections", "colour", A::Unused, R::Positive},
+				{"authored-passes", "colour", A::Unused, R::Positive},
+				{"sky", "colour", A::Unused, R::Positive},
+				{"fog", "colour", A::Unused, R::Positive},
+				{"particles", "colour", A::Unused, R::Positive},
+				{"mirror-overlay", "colour", A::Unused, R::Positive},
+				{"transparent", "colour", A::Unused, R::Positive},
+				{"highlights", "colour", A::Unused, R::Positive},
+				{"wormholes", "colour", A::Unused, R::Positive},
+				{"shader-lenses", "colour", A::Unused, R::Positive},
+				{"shader-lenses", "scratch", A::Unused, R::Positive},
+				{"dof", "colour", A::Unused, R::Positive},
+				{"god-rays", "colour", A::Unused, R::Positive},
+				{"motion-blur", "colour", A::Unused, R::Positive},
+				{"bloom", "bloom", A::Unused, R::Positive},
+				// The same scene after the tone map.
+				{"tonemap", "colour", A::Unused, R::Unit},
+				{"forward", "colour", A::Unused, R::Unit},
+				{"last-frame", "image", A::Unused, R::Unit},
+				{"taa", "colour", A::Unused, R::Unit},
+				{"taa", "history", A::Unused, R::Unit},
+				{"fxaa", "colour", A::Unused, R::Unit},
+				{"smaa-resolve", "colour", A::Unused, R::Unit},
+				{"sharpen", "colour", A::Unused, R::Unit},
+				{"grade", "colour", A::Unused, R::Unit},
+				{"present", "image", A::Unused, R::Unit},
+				{"adornments", "colour", A::Unused, R::Unit},
+				{"overlay", "image", A::Unused, R::Unit},
+				// Signed values.
+				{"gbuffer", "mesh-uv", A::Unused, R::Signed},
+				{"velocity", "velocity", A::Unused, R::Signed},
+				{"camera-motion", "velocity", A::Unused, R::Signed},
+				{"mix", "colour", A::Full, R::Signed},
+				// The author writes the shader or the constant, so nothing is ruled out.
+				{"raster", "colour", A::Unused, R::Unit},
+				{"dispatch", "result", A::Unused, R::Unit},
+				{"clear", "target", A::Unused, R::Unit},
+			};
+			for (PortSpec &output : spec.Outputs) {
+				Precision own{};
+				const bool unorm =
+					PrecisionOf(output.Format, own) &&
+					(own == Precision::UNorm8 || own == Precision::UNorm10 || own == Precision::UNorm16);
+				output.Range = unorm ? ValueRange::Unit : ValueRange::Positive;
+				output.Alpha = own == Precision::UNorm10 ? AlphaUse::Flag
+							   : HasAlpha(output.Format) ? AlphaUse::Full
+														 : AlphaUse::Unused;
+				for (const Row &row : ROWS)
+					if (spec.Kind == core::Name(row.Kind) && output.Name == core::Name(row.Port)) {
+						output.Alpha = row.Alpha;
+						output.Range = row.Range;
+					}
+				// Every built-in storage image has its format spelled in the shader,
+				// the weather history images hold copies of two of them, a packed plane
+				// is read back as four float32 values, `blit` has its own `format`, and
+				// the last frame is a copy of what the view showed.
+				output.FixedFormat =
+					(output.Kind == ResourceKind::Storage && spec.Kind != core::Name("dispatch")) ||
+					Named(spec.Kind, {"weather-history", "pack-channels", "blit", "last-frame"});
+			}
+		}
+
+		// Replaces the generated precision settings with ones that match the outputs.
+		void AddPrecisionParameters(NodeKindSpec &spec) {
+			std::erase_if(spec.Params, [](const ParameterSpec &parameter) {
+				const std::string_view name = parameter.Name.Text();
+				return name == PRECISION_SETTING || name.starts_with(PRECISION_PORT_SETTING);
+			});
+			const auto select = [](std::string name, std::string label, const std::vector<Precision> &legal) {
+				ParameterSpec parameter;
+				parameter.Name = core::Name(name);
+				parameter.Label = std::move(label);
+				parameter.Widget = ParameterWidget::Select;
+				parameter.Default = PRECISION_AUTO;
+				parameter.Options.emplace_back(PRECISION_AUTO);
+				for (const Precision word : legal)
+					parameter.Options.emplace_back(Describe(word));
+				return parameter;
+			};
+			std::vector<ParameterSpec> perPort;
+			std::vector<Precision> any;
+			for (const PortSpec &output : spec.Outputs) {
+				const std::vector<Precision> legal = LegalPrecisions(output);
+				// One legal word is the format the port already has.
+				if (legal.size() < 2) continue;
+				for (const Precision word : legal)
+					if (std::find(any.begin(), any.end(), word) == any.end()) any.push_back(word);
+				const std::string port(output.Name.Text());
+				perPort.push_back(
+					select(std::string(PRECISION_PORT_SETTING) + port, "Precision of " + port, legal)
+				);
+			}
+			if (any.empty()) return;
+			std::sort(any.begin(), any.end());
+			spec.Params.push_back(select(std::string(PRECISION_SETTING), "Precision", any));
+			// One output is already all of them.
+			if (perPort.size() < 2) return;
+			for (ParameterSpec &parameter : perPort)
+				spec.Params.push_back(std::move(parameter));
+		}
+
 		void AddExecutionMetadata(NodeKindSpec &spec) {
 			spec.Queue = QueueFor(spec);
 			spec.TransferOnlyFallback = Named(spec.Kind, {"mesh-residency", "delta-upload"});
@@ -508,6 +635,7 @@ namespace engine::graph {
 				spec.Kind,
 				{"world",
 				 "shadow",
+				 "local-shadows",
 				 "rain-exposure",
 				 "surface-wetness",
 				 "camera",
@@ -520,7 +648,6 @@ namespace engine::graph {
 				 "delta-upload",
 				 "select-lod",
 				 "last-frame",
-				 "mirror-capture",
 				 "surface-capture",
 				 "forward",
 				 "gbuffer",
@@ -551,7 +678,10 @@ namespace engine::graph {
 				 "weather-reconstruct",
 				 "weather-shadow-map",
 				 "ssao",
+				 "ssao-upsample",
 				 "deferred-lighting",
+				 "screen-space-reflections",
+				 "authored-passes",
 				 "sky",
 				 "fog",
 				 "wormholes",
@@ -560,9 +690,11 @@ namespace engine::graph {
 				 "dof",
 				 "god-rays",
 				 "tonemap",
+				 "adornments",
 				 "eye-image",
 				 "mirror-overlay",
 				 "transparent",
+				 "highlights",
 				 "exposure-grade",
 				 "hsv",
 				 "mix",
@@ -582,11 +714,13 @@ namespace engine::graph {
 				 "tessellated-draw",
 				 "global-illumination",
 				 "raytrace",
-				 "pathtrace"}
+				 "pathtrace",
+				 "reference-trace"}
 			);
 			spec.Repeatable = Named(
 				spec.Kind,
-				{"depth-compose",
+				{"authored-passes",
+				 "depth-compose",
 				 "ambient-response",
 				 "ambient-merge",
 				 "ambient-correct",
@@ -613,12 +747,16 @@ namespace engine::graph {
 				 "raster",
 				 "dispatch",
 				 "viewer",
-				 "capture"}
+				 "capture",
+				 "reference-trace"}
 			);
 			spec.FlexibleScope =
 				spec.Kind == core::Name("dispatch") || spec.Kind == core::Name("pack-channels");
-			spec.Needs.Compute = spec.Queue == ExecutionQueue::Compute;
+			// The reflections draw over their image after the dispatches that trace them.
+			const bool traces = spec.Kind == core::Name("screen-space-reflections");
+			spec.Needs.Compute = spec.Queue == ExecutionQueue::Compute || traces;
 			spec.Needs.StorageTextures =
+				traces ||
 				std::any_of(
 					spec.Outputs.begin(),
 					spec.Outputs.end(),
@@ -628,12 +766,13 @@ namespace engine::graph {
 			spec.Needs.IndirectDraws = Named(
 				spec.Kind,
 				{"shadow",
-				 "mirror-capture",
+				 "local-shadows",
 				 "surface-capture",
 				 "select-lod",
 				 "gbuffer",
 				 "depth-peel",
 				 "transparent",
+				 "highlights",
 				 "wormholes"}
 			);
 			if (spec.Kind == core::Name("gbuffer")) {
@@ -655,6 +794,7 @@ namespace engine::graph {
 				}
 			}
 			spec.Needs.TimestampsUseful = spec.Queue != ExecutionQueue::Cpu;
+			AddOutputValues(spec);
 			AddParameters(spec);
 		}
 	}
@@ -663,6 +803,7 @@ namespace engine::graph {
 		if (!spec.Kind.IsValid()) return false;
 		try {
 			if (!BuildDeclaration(spec)) return false;
+			AddPrecisionParameters(spec);
 			Table &table = Kinds();
 			const std::lock_guard<std::mutex> held(table.Guard);
 			const auto found = table.Index.find(spec.Kind.Id());
@@ -722,15 +863,8 @@ namespace engine::graph {
 		return NodeCatalogue::Register(std::move(spec));
 	}
 
-	void RegisterRenderNodeKinds() {
-		Table &registry = Kinds();
-		uint64_t startRevision;
-		{
-			const std::lock_guard<std::mutex> held(registry.Guard);
-			if (registry.BuiltinsCanonical) return;
-			startRevision = registry.Revision;
-		}
-
+	// Every built-in kind, before anything replaces one in the catalogue.
+	static std::vector<NodeKindSpec> MakeBuiltinKinds() {
 		using K = ResourceKind;
 		using F = ResourceFormat;
 		using C = NodeCategory;
@@ -810,6 +944,16 @@ namespace engine::graph {
 			 "Draws the casters from the light, into a depth map every view samples.",
 			 false},
 
+			{"local-shadows",
+			 "Local shadows",
+			 C::Draw,
+			 S::View,
+			 {{"entities", K::Entities, F::R8, false, "The casters."},
+			  {"instances", K::Buffer, F::R8, true, "The uploaded instance attributes."}},
+			 {{"atlas", K::Depth, D32, true, "One depth tile per face of every shadow-casting light."}},
+			 "Draws the casters from each point and spot light that casts, into one atlas that fog "
+			 "and particles sample. Free while no such light is on or nothing samples it."},
+
 			{"last-frame",
 			 "Last Frame",
 			 C::Composite,
@@ -819,19 +963,6 @@ namespace engine::graph {
 			 "Exposes the viewport's previous completed image without creating a same-frame cycle.",
 			 true},
 
-			{"mirror-capture",
-			 "Mirror Capture",
-			 C::Draw,
-			 S::View,
-			 {{"last-frame", K::Texture, LDR, true, "The previous completed viewport image."},
-			  {"world-state", K::Entities, F::R8, true, "The complete world state mirrors may reveal."},
-			  {"shadow", K::Texture, D32, false, "Shadows, if any."},
-			  {"entities", K::Entities, F::R8, false, "What each mirror draws."},
-			  {"instances", K::Buffer, F::R8, false, "The uploaded instance attributes."}},
-			 {{"surface", K::Colour, RGBA8, true, "One image per surface index."}},
-			 "Renders each mirror's own view. Deeper panes resolve at most three levels and use the "
-			 "previous frame when that bound is reached."},
-
 			{"surface-capture",
 			 "Surface Capture",
 			 C::Draw,
@@ -839,7 +970,8 @@ namespace engine::graph {
 			 {{"world-state", K::Entities, F::R8, true, "The complete world revealed by child cameras."},
 			  {"shadow", K::Texture, D32, false, "The owning world's shadows."},
 			  {"entities", K::Entities, F::R8, false, "The ordered world draw ranges."},
-			  {"instances", K::Buffer, F::R8, false, "Uploaded instance attributes."}},
+			  {"instances", K::Buffer, F::R8, false, "Uploaded instance attributes."},
+			  {"local-shadows", K::Texture, D32, false, "Shadows of local lights on particles."}},
 			 {{"surface", K::Colour, HDR, true, "Root mirror radiance."}},
 			 "Captures a bounded mirror tree in child-first order, before composition."},
 
@@ -949,9 +1081,22 @@ namespace engine::graph {
 			  {"depth", K::Depth, D24, true, "The opaque depth."},
 			  {"surface", K::Texture, RGBA16, false, "Mirror and portal images to project."},
 			  {"entities", K::Entities, F::R8, false, "The blended tail, already ordered back to front."},
-			  {"instances", K::Buffer, F::R8, false, "The uploaded instance attributes."}},
+			  {"instances", K::Buffer, F::R8, false, "The uploaded instance attributes."},
+			  {"local-shadows", K::Texture, D32, false, "Shadows of local lights on particles."}},
 			 {{"colour", K::Colour, RGBA16, true, "The blended frame."}},
 			 "The blended tail, back to front, tested against the opaque depth."},
+
+			{"highlights",
+			 "Highlights",
+			 C::Draw,
+			 S::View,
+			 {{"colour", K::Colour, RGBA16, true, "The finished scene."},
+			  {"depth", K::Depth, D24, true, "What hides an occluded highlight."},
+			  {"entities", K::Entities, F::R8, false, "The instances a highlight may cover."},
+			  {"instances", K::Buffer, F::R8, false, "The uploaded instance attributes."}},
+			 {{"colour", K::Colour, RGBA16, true, "The same image, drawn on in place."}},
+			 "Fills and outlines the instances each Highlight covers. Wire the output to the resource it "
+			 "reads. Free while the view has no highlight."},
 
 			{"sky",
 			 "Sky",
@@ -1037,7 +1182,8 @@ namespace engine::graph {
 			  {"field", K::Buffer, F::R8, true, "The world's completed packed weather field."},
 			  {"summary", K::Buffer, F::R8, true, "Conservative brick traversal bounds."},
 			  {"pages", K::Buffer, F::R8, true, "Current resident weather brick page keys."},
-			  {"previous-pages", K::Buffer, F::R8, true, "Previous LOD page keys for temporal transitions."}},
+			  {"previous-pages", K::Buffer, F::R8, true, "Previous LOD page keys for temporal transitions."},
+			  {"local-shadows", K::Texture, D32, false, "Shadows of local lights in the clouds."}},
 			 {{"clouds", K::Storage, RGBA16, true, "Half-resolution cloud scattering and transmittance."},
 			  {"cloud-depth", K::Storage, RGBA16, true, "Half-resolution cloud depth metadata."}},
 			 "Integrates world-space volumetric weather at half resolution independently for each view."},
@@ -1210,19 +1356,17 @@ namespace engine::graph {
 			 false,
 			 "ssao.frag"},
 
-			{"ssr",
-			 "Screen-space reflections",
+			{"ssao-upsample",
+			 "Ambient occlusion upsample",
 			 C::Composite,
 			 S::View,
-			 {{"colour", K::Texture, RGBA16, true, "Last frame's lit colour."},
-			  {"depth", K::Texture, R32, true, "Linear depth."},
-			  {"normal", K::Texture, LDR, true, "World normals."},
-			  {"hzb", K::Texture, R32, false, "To march the ray cheaply."}},
-			 {{"reflection", K::Colour, RGBA16, true, "Reflected colour and confidence."}},
-			 "Marches rays through the depth buffer. Should cost less than tracing "
-			 "the real geometry, and often does not.",
+			 {{"occlusion", K::Texture, F::R8, true, "What `ssao` traced."},
+			  {"depth", K::Texture, R32, true, "Linear depth."}},
+			 {{"occlusion", K::Colour, F::R8, true, "How shut in each pixel is."}},
+			 "Widens occlusion traced at half the resolution, weighted by depth so it stops at edges. "
+			 "Free while ambient occlusion is traced at full resolution.",
 			 false,
-			 "ssr.frag"},
+			 "ssao-upsample.frag"},
 
 			{"raytrace",
 			 "Ray trace",
@@ -1299,12 +1443,29 @@ namespace engine::graph {
 			 false,
 			 "pathtrace.comp"},
 
+			{"reference-trace",
+			 "Reference path trace",
+			 C::Composite,
+			 S::View,
+			 {{"camera", K::Camera, F::R8, true, "The camera the picture is seen from."},
+			  {"environment",
+			   K::Texture,
+			   RGBA16,
+			   false,
+			   "The sky or cloud image. Without it the sky is the world's even ambient light."}},
+			 {{"radiance", K::Storage, RGBA16, true, "The picture so far, in the scene's own units."}},
+			 "Follows light through the world's real geometry, on screen or not, and adds samples until "
+			 "its noise or sample target is met. It starts again when anything changes. For checking "
+			 "the other passes against, as a frame of it is far from finished.",
+			 false},
+
 			{"fog",
 			 "Volumetric fog",
 			 C::Composite,
 			 S::View,
 			 {{"colour", K::Colour, RGBA16, true, "The lit frame."},
-			  {"depth", K::Texture, R32, true, "Linear depth."}},
+			  {"depth", K::Texture, R32, true, "Linear depth."},
+			  {"local-shadows", K::Texture, D32, false, "Shadows of local lights in the fog."}},
 			 {{"colour", K::Colour, RGBA16, true, "The frame with fog in it."}},
 			 "Froxel fog, composited over the frame. Use blue noise, not an "
 			 "interleaved gradient, or the pattern shows."},
@@ -1465,7 +1626,8 @@ namespace engine::graph {
 			  {"previous-z", K::Depth, D32, false, "Previous peeled device depth; one is empty."},
 			  {"entities", K::Buffer, RG16, true, "Ordered entity slots."},
 			  {"instances", K::Buffer, RG16, true, "Uploaded instance data."},
-			  {"shadow", K::Texture, D32, false, "Current shadow atlas, if used by the surface lighting."}},
+			  {"shadow", K::Texture, D32, false, "Current shadow atlas, if used by the surface lighting."},
+			  {"local-shadows", K::Texture, D32, false, "Shadows of local lights on particles."}},
 			 {{"colour",
 			   K::Colour,
 			   RGBA16,
@@ -1626,6 +1788,47 @@ namespace engine::graph {
 			 "once.",
 			 false,
 			 "tonemap.frag"},
+
+			{"screen-space-reflections",
+			 "Screen-space reflections",
+			 C::Composite,
+			 S::View,
+			 {{"colour", K::Colour, RGBA16, true, "The lit frame, which rays also sample."},
+			  {"depth", K::Texture, R32, true, "Linear depth."},
+			  {"normal", K::Texture, LDR, true, "World normals."},
+			  {"material", K::Texture, RGBA8, true, "Roughness and metalness."},
+			  {"albedo", K::Texture, RGBA8, true, "Base colour, which tints a metal's reflection."},
+			  {"environment", K::Texture, RGBA16, false, "The sky a ray that hits nothing sees."},
+			  {"rain", K::Buffer, F::R8, false, "Where rain reaches, so a puddle ripples."}},
+			 {{"colour", K::Colour, RGBA16, true, "The same image, drawn on in place."}},
+			 "Marches a depth pyramid from every smooth pixel and adds what it hits. Wire the output to "
+			 "the resource it reads. Free while `Lighting` asks for no reflections.",
+			 false,
+			 "ssr-composite.frag"},
+
+			{"authored-passes",
+			 "Authored passes",
+			 C::Composite,
+			 S::View,
+			 {{"colour", K::Colour, RGBA16, true, "The scene image the passes draw over."},
+			  {"depth", K::Texture, R32, true, "Linear depth."},
+			  {"normal", K::Texture, LDR, false, "World normals."},
+			  {"albedo", K::Texture, RGBA8, false, "Base colour."},
+			  {"emissive", K::Texture, RGBA16, false, "Surface emission in linear HDR."}},
+			 {{"colour", K::Colour, RGBA16, true, "The same image, drawn on in place."}},
+			 "Runs the world's `RenderPass` instances of one stage, in their order. Wire the output to "
+			 "the resource it reads. Free while the world has no pass of that stage."},
+
+			{"adornments",
+			 "Adornments",
+			 C::Composite,
+			 S::View,
+			 {{"colour", K::Colour, LDR, true, "The finished display image."},
+			  {"depth", K::Depth, D24, false, "The scene depth. Unwired, nothing hides an adornment."}},
+			 {{"colour", K::Colour, LDR, true, "The same image, drawn on in place."}},
+			 "Draws selection boxes and handle adornments over the display image, hidden behind the "
+			 "scene unless they are always on top. Wire the output to the resource it reads, after "
+			 "tone mapping and any antialiasing."},
 
 			{"mirror-overlay",
 			 "Mirror Overlay",
@@ -1833,7 +2036,7 @@ namespace engine::graph {
 			 C::Interface,
 			 S::Frame,
 			 {},
-			 {{"image", K::Colour, LDR, true, "The in-game widget tree on transparency."}},
+			 {{"image", K::Colour, F::RGBA8_SRGB, true, "The in-game widget tree on transparency."}},
 			 "Renders the in-game widget tree to a transparent image for a compositor. "
 			 "Studio chrome is a host overlay outside the universe graph.",
 			 true},
@@ -2050,7 +2253,8 @@ namespace engine::graph {
 			 "Writes a frame to a file. What --capture does today, as a node."},
 		};
 
-		uint64_t installed = 0;
+		std::vector<NodeKindSpec> made;
+		made.reserve(table.size());
 		for (const Kind &row : table) {
 			NodeKindSpec spec;
 			spec.Kind = core::Name(row.Name);
@@ -2067,27 +2271,55 @@ namespace engine::graph {
 
 			const auto fill = [](const std::vector<Port> &from, std::vector<PortSpec> &into) {
 				for (const Port &port : from) {
-					PortSpec made;
-					made.Name = core::Name(port.Name);
-					made.Kind = port.Kind;
-					made.Format = port.Format;
-					made.Required = port.Required;
-					made.Summary = port.Summary;
-					made.InternalUse = port.InternalUse;
-					into.push_back(std::move(made));
+					PortSpec filled;
+					filled.Name = core::Name(port.Name);
+					filled.Kind = port.Kind;
+					filled.Format = port.Format;
+					filled.Required = port.Required;
+					filled.Summary = port.Summary;
+					filled.InternalUse = port.InternalUse;
+					into.push_back(std::move(filled));
 				}
 			};
 			fill(row.Inputs, spec.Inputs);
 			fill(row.Outputs, spec.Outputs);
 			AddExecutionMetadata(spec);
-
-			if (NodeCatalogue::Register(std::move(spec))) ++installed;
+			AddPrecisionParameters(spec);
+			BuildDeclaration(spec);
+			made.push_back(std::move(spec));
 		}
+		return made;
+	}
+
+	static const std::vector<NodeKindSpec> &BuiltinKinds() {
+		static const std::vector<NodeKindSpec> kinds = MakeBuiltinKinds();
+		return kinds;
+	}
+
+	const NodeKindSpec *FindNodeKind(core::Name kind) {
+		if (const NodeKindSpec *registered = NodeCatalogue::Find(kind)) return registered;
+		for (const NodeKindSpec &builtin : BuiltinKinds())
+			if (builtin.Kind == kind) return &builtin;
+		return nullptr;
+	}
+
+	void RegisterRenderNodeKinds() {
+		Table &registry = Kinds();
+		uint64_t startRevision;
+		{
+			const std::lock_guard<std::mutex> held(registry.Guard);
+			if (registry.BuiltinsCanonical) return;
+			startRevision = registry.Revision;
+		}
+
+		uint64_t installed = 0;
+		for (const NodeKindSpec &builtin : BuiltinKinds())
+			if (NodeCatalogue::Register(builtin)) ++installed;
 		{
 			const std::lock_guard<std::mutex> held(registry.Guard);
 			// Only this invocation may have changed the registry during the
 			// rebuild, or a concurrent replacement could have won after its row.
-			if (!registry.RevisionExhausted && installed == table.size() &&
+			if (!registry.RevisionExhausted && installed == BuiltinKinds().size() &&
 				registry.Revision - startRevision == installed) {
 				registry.BuiltinsCanonical = true;
 			}

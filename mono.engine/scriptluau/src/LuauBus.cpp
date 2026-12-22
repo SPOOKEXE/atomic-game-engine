@@ -25,6 +25,7 @@
 #include <engine/script/Codec.hpp>
 #include <engine/world/Postbox.hpp>
 
+#include <algorithm>
 #include <lualib.h>
 #include <string>
 #include <string_view>
@@ -109,7 +110,7 @@ namespace engine::script {
 			int index,
 			ScriptValue &out,
 			uint32_t depth,
-			CodecStatus &why,
+			ValueRefusal &why,
 			ValueReadBudget *budget
 		) {
 			// **Grow the stack before recursing.** A C function is guaranteed
@@ -117,19 +118,15 @@ namespace engine::script {
 			// table, the key, the value and the stringified key at the same
 			// time - so a table nested five deep already wants more than the VM
 			// promised, and `CODEC_MAX_DEPTH` allows sixteen. `ReadHostValue`
-			// grows for exactly this reason and `script/AGENTS.md` records what
+			// grows for exactly this reason and `scriptluau/AGENTS.md` records what
 			// overrunning looked like: an illegal instruction from a script that
 			// merely nested a table.
-			if (lua_checkstack(state, 8) == 0) {
-				why = CodecStatus::TooDeep;
-				return false;
-			}
+			if (lua_checkstack(state, 8) == 0) return why.Because(CodecStatus::TooDeep);
 
 			// A dense prefix alone cannot fit once its element storage exceeds the owned budget.
 			if (budget &&
 				static_cast<size_t>(lua_objlen(state, index)) > budget->Remaining / sizeof(ScriptValue)) {
-				why = CodecStatus::TooLarge;
-				return false;
+				return why.Because(CodecStatus::TooLarge);
 			}
 			// **A cycle is an error, not a hang.** `Codec.hpp` §3's third
 			// requirement, and the check has to be here rather than in the
@@ -145,8 +142,7 @@ namespace engine::script {
 
 			if (seen) {
 				lua_pop(state, 1);
-				why = CodecStatus::Cyclic;
-				return false;
+				return why.Because(CodecStatus::Cyclic);
 			}
 
 			lua_pushvalue(state, index);
@@ -161,8 +157,7 @@ namespace engine::script {
 			if (array) {
 				const int length = lua_objlen(state, index);
 				if (budget && !budget->Charge(static_cast<size_t>(length), sizeof(ScriptValue))) {
-					why = CodecStatus::TooLarge;
-					ok = false;
+					ok = why.Because(CodecStatus::TooLarge);
 				}
 				if (ok) out.Items.resize(static_cast<size_t>(length));
 
@@ -171,6 +166,7 @@ namespace engine::script {
 					ok = ReadScriptValue(
 						state, lua_gettop(state), out.Items[item - 1], depth + 1, why, budget
 					);
+					if (!ok) why.Under(static_cast<size_t>(item));
 					lua_pop(state, 1);
 				}
 			} else {
@@ -182,8 +178,7 @@ namespace engine::script {
 						++count;
 						if (count > budget->Remaining / sizeof(std::pair<std::string, ScriptValue>)) {
 							lua_pop(state, 1);
-							why = CodecStatus::TooLarge;
-							ok = false;
+							ok = why.Because(CodecStatus::TooLarge);
 							break;
 						}
 					}
@@ -207,8 +202,7 @@ namespace engine::script {
 					// and nothing else: `"a"`, `"1.5"`, `"true"`.
 					const int keyType = lua_type(state, -2);
 					if (keyType != LUA_TSTRING && keyType != LUA_TNUMBER && keyType != LUA_TBOOLEAN) {
-						why = CodecStatus::Unsupported;
-						ok = false;
+						ok = why.Unsupported(std::string(luaL_typename(state, -2)) + " key");
 						lua_pop(state, 1);
 						continue;
 					}
@@ -222,10 +216,12 @@ namespace engine::script {
 
 					ScriptValue value;
 					if (budget && (length > CODEC_MAX_BYTES || !budget->Charge(length + 1, 2))) {
-						why = CodecStatus::TooLarge;
-						ok = false;
+						ok = why.Because(CodecStatus::TooLarge);
 					}
-					if (ok) ok = ReadScriptValue(state, lua_gettop(state) - 1, value, depth + 1, why, budget);
+					if (ok) {
+						ok = ReadScriptValue(state, lua_gettop(state) - 1, value, depth + 1, why, budget);
+						if (!ok) why.Under(std::string_view(text, length));
+					}
 					if (ok) {
 						out.Entries.emplace_back(std::string(text, length), std::move(value));
 					}
@@ -254,14 +250,15 @@ namespace engine::script {
 		int index,
 		ScriptValue &out,
 		uint32_t depth,
-		CodecStatus &why,
+		ValueRefusal &why,
 		ValueReadBudget *budget
 	) {
-		if (depth > CODEC_MAX_DEPTH) {
-			why = CodecStatus::TooDeep;
-			return false;
-		}
+		if (depth > CODEC_MAX_DEPTH) return why.Because(CodecStatus::TooDeep);
 
+		// A Traceback crosses as its text.
+		if (ReplaceTraceback(state, index)) {
+			return ReadScriptValue(state, index, out, depth, why, budget);
+		}
 		if (lua_isnil(state, index)) {
 			out = ScriptValue{ValueTag::Nil};
 			return true;
@@ -276,10 +273,8 @@ namespace engine::script {
 		if (lua_type(state, index) == LUA_TSTRING) {
 			size_t length = 0;
 			const char *text = lua_tolstring(state, index, &length);
-			if (budget && (length > CODEC_MAX_BYTES || !budget->Charge(length + 1, 2))) {
-				why = CodecStatus::TooLarge;
-				return false;
-			}
+			if (budget && (length > CODEC_MAX_BYTES || !budget->Charge(length + 1, 2)))
+				return why.Because(CodecStatus::TooLarge);
 			out = ScriptValue{ValueTag::String};
 			out.Text.assign(text, length);
 			return true;
@@ -290,11 +285,6 @@ namespace engine::script {
 			return true;
 		}
 
-		if (lua_touserdatatagged(state, index, TAG_VECTOR3) != nullptr) {
-			out = ScriptValue{ValueTag::Vector3};
-			out.Vector = CheckVector3(state, index);
-			return true;
-		}
 		if (lua_touserdatatagged(state, index, TAG_COLOR3) != nullptr) {
 			out = ScriptValue{ValueTag::Color3};
 			out.Colour = CheckColor3(state, index);
@@ -306,19 +296,56 @@ namespace engine::script {
 			return true;
 		}
 
+		if (const float *vector = lua_tovector(state, index)) {
+			out = ScriptValue{ValueTag::Vector3};
+			out.Vector = {vector[0], vector[1], vector[2]};
+			return true;
+		}
+		if (int64_t millis = 0; ReadDateTime(state, index, millis)) {
+			out = ScriptValue{ValueTag::DateTime};
+			out.Number = static_cast<double>(millis);
+			return true;
+		}
+		size_t size = 0;
+		if (const void *bytes = lua_tobuffer(state, index, &size)) {
+			if (size > CODEC_MAX_BYTES || (budget && !budget->Charge(size + 1)))
+				return why.Because(CodecStatus::TooLarge);
+			out = ScriptValue{ValueTag::Buffer};
+			out.Text.assign(static_cast<const char *>(bytes), size);
+			return true;
+		}
+		if (lua_isuserdata(state, index)) {
+			// Each datatype costs its own allocation beside its node.
+			if (budget && budget->Remaining < sizeof(DataValue)) return why.Because(CodecStatus::TooLarge);
+			if (ReadDataValue(state, index, out)) {
+				if (budget) budget->Charge(sizeof(DataValue));
+				return true;
+			}
+		}
+
 		if (lua_istable(state, index)) {
 			return TableToScriptValue(state, index, out, depth, why, budget);
+		}
+
+		if (budget && budget->Instances) {
+			if (const void *held = lua_touserdatatagged(state, index, TAG_INSTANCE)) {
+				out = ScriptValue{ValueTag::Instance};
+				out.Instance = *static_cast<const ecs::Entity *>(held);
+				return true;
+			}
 		}
 
 		// A function, a thread, or an instance. **An `Entity` is meaningless
 		// outside this world**, so a reference must cross as whatever the
 		// game uses to name things rather than as a handle - rule 3, stated
 		// as a refusal an author can read.
-		why = CodecStatus::Unsupported;
-		return false;
+		return why.Unsupported(luaL_typename(state, index));
 	}
 
 	void PushScriptValue(lua_State *state, const ScriptValue &value) {
+		// One level holds its table and a key while the next is pushed, and a
+		// value may nest `CODEC_MAX_DEPTH` levels.
+		lua_rawcheckstack(state, 4);
 		switch (value.Tag) {
 		case ValueTag::Nil:
 			lua_pushnil(state);
@@ -349,7 +376,7 @@ namespace engine::script {
 			}
 			return;
 		case ValueTag::Vector3:
-			*PushVector3(state) = value.Vector;
+			PushVector3(state, value.Vector);
 			return;
 		case ValueTag::Color3:
 			*PushColor3(state) = value.Colour;
@@ -357,8 +384,24 @@ namespace engine::script {
 		case ValueTag::CFrame:
 			*PushCFrame(state) = value.Frame;
 			return;
+		case ValueTag::Instance:
+			PushInstanceValue(state, value.Instance);
+			return;
+		case ValueTag::DateTime:
+			PushDateTime(state, static_cast<int64_t>(value.Number));
+			return;
+		case ValueTag::Buffer: {
+			void *bytes = lua_newbuffer(state, value.Text.size());
+			std::copy(value.Text.begin(), value.Text.end(), static_cast<char *>(bytes));
+			return;
 		}
-		lua_pushnil(state);
+		default:
+			if (value.Data != nullptr)
+				PushDataValue(state, *value.Data);
+			else
+				lua_pushnil(state);
+			return;
+		}
 	}
 
 	std::string PumpDeliveries(lua_State *state, ecs::Store &store) {
@@ -497,13 +540,8 @@ namespace engine::script {
 				// Every subscriber runs even when one raises, for the reason
 				// the heartbeat gives: half a world reacting points nowhere
 				// near the cause.
-				if (CallLuauValue(state, 2, 0, 0) != LUA_OK) {
-					if (firstError.empty()) {
-						const char *message = lua_tostring(state, -1);
-						firstError = message != nullptr ? message : "a subscriber failed";
-					}
-					lua_pop(state, 1);
-				}
+				std::string failure = ResumeLuauValue(state, 2, 0, "a subscriber failed");
+				if (firstError.empty()) firstError = std::move(failure);
 			}
 		}
 		return firstError;

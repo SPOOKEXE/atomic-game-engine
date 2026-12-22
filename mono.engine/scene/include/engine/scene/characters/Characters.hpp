@@ -39,6 +39,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -67,6 +69,12 @@ namespace engine::scene {
 
 		// The `Humanoid` instance steering it.
 		ecs::Entity Humanoid;
+
+		// A cloned character is its own rig. See `ecs::TypeDescriptor::Relink`.
+		void Relink(const std::function<ecs::Entity(ecs::Entity)> &replace) {
+			Root = replace(Root);
+			Humanoid = replace(Humanoid);
+		}
 	};
 
 	// How many characters one player's roster holds.
@@ -151,6 +159,12 @@ namespace engine::scene {
 		// gives - and see `Root` for why the order of these three is the part
 		// that makes it true.
 		uint32_t Reserved = 0;
+
+		// A cloned limb follows the cloned root. See `ecs::TypeDescriptor::Relink`.
+		void Relink(const std::function<ecs::Entity(ecs::Entity)> &replace) {
+			Root = replace(Root);
+			Bone = replace(Bone);
+		}
 	};
 
 	// Everything that decides what one character looks like.
@@ -277,7 +291,7 @@ namespace engine::scene {
 		uint8_t Reserved[7] = {};
 	};
 
-	// Every character arrival and departure since the last drain.
+	// The latest character arrivals and departures.
 	//
 	// **A resource rather than a component, because there is one of it** -
 	// `ecs/AGENTS.md`'s rule - and because the order two players respawning on
@@ -285,26 +299,51 @@ namespace engine::scene {
 	//
 	// @since v0.17
 	struct CharacterChanges {
-		// What has happened since the last drain, oldest first.
-		//
-		// **Order is the point of the vector.** Two players respawning on one
-		// tick are reported in the order the tick produced them, which is a fact
-		// a recording reproduces - a set or a map would make it whatever the
-		// hash happened to be.
-		std::vector<CharacterChange> Pending;
+		// The most kept. Nothing guarantees a reader, and a hundred and
+		// twenty-eight is far past what one barrier interval records, so the
+		// oldest go first.
+		static constexpr size_t MAXIMUM_LOG = 128;
+
+		// What happened, oldest first, in the order the ticks produced it. The
+		// last one has sequence `NextSequence - 1`.
+		std::vector<CharacterChange> Log;
+
+		// The sequence the next change gets.
+		uint64_t NextSequence = 1;
+
+		// What a replica last saw each player holding.
+		struct Seen {
+			ecs::Entity Player;
+			PlayerCharacters Held;
+		};
+
+		// A replica adopts `PlayerCharacters` rather than changing it through
+		// the calls that record, so reading compares against this instead.
+		// Empty in an authority.
+		std::vector<Seen> Known;
 	};
 
-	// Hands over what has happened and empties the list.
+	// The sequence the next change will have, where a reader that only wants
+	// what happens from now on starts.
+	uint64_t CharacterChangeCursor(const ecs::Store &store);
+
+	// Copies out the changes with a sequence at or after `cursor`, which then
+	// moves past the newest.
 	//
-	// **Taken, not read**, for `Store::TakeTreeChanges`' reason: a handler may
-	// respawn somebody, and a swap leaves the list empty before the first one
-	// runs - so the spawn it causes belongs to the next drain instead of being
-	// appended to the list being walked.
+	// **Each reader keeps its own cursor**, because a world can hold several
+	// script runtimes and all of them are told. The copy also means a respawn a
+	// handler causes belongs to the next read instead of the list being walked.
 	//
-	// @param store The world.
-	// @param out   Filled with what happened, in order. Cleared first.
+	// In a replica the changes are what moved in the adopted rows since the last
+	// read by anyone. A player first seen already holding a character reports
+	// nothing: whoever meets that player reads `Character`.
+	//
+	// @param store  The world.
+	// @param cursor Where this reader had got to. One past the newest, which a
+	//               replaced world leaves behind, starts over.
+	// @param out    Filled with what happened, in order. Cleared first.
 	// @since v0.17
-	void TakeCharacterChanges(ecs::Store &store, std::vector<CharacterChange> &out);
+	void TakeCharacterChanges(ecs::Store &store, uint64_t &cursor, std::vector<CharacterChange> &out);
 
 	// Subtracts life, and is the only door damage comes through.
 	//
@@ -643,6 +682,12 @@ namespace engine::scene {
 	// @return Where to stand them.
 	// @since v0.15
 	core::CFrame FindSpawn(const ecs::Store &store, ecs::Entity player);
+
+	// Where a player stands on the first enabled spawn called `name`, whichever
+	// side owns it, or nothing when there is none. For
+	// `TeleportService:TeleportToSpawnByName`; the caller falls back to
+	// `FindSpawn`.
+	std::optional<core::CFrame> FindSpawnNamed(const ecs::Store &store, std::string_view name);
 
 	// The spawn `FindSpawn` would stand somebody on, by the same rules.
 	//

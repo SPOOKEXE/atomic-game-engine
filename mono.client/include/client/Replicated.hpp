@@ -135,6 +135,8 @@ namespace client {
 		// camera turns, and a move is read, when the body is drawn through.
 		engine::core::CFrame PendingTransit;
 		uint32_t PendingTransits = 0;
+		// Whether the authority has the platform standing body asleep.
+		bool Resting = false;
 		// Whether this state is currently active.
 		bool Active = false;
 	};
@@ -297,7 +299,8 @@ namespace client {
 	// @param interpolation How far behind the newest received tick to draw, and
 	//        the rate that delay is measured against. The tick rate must be the
 	//        authority's, not this client's frame rate.
-	// @param limits The client script role and user-message sender for this replica.
+	// @param limits The runtime settings of this replica. Its role is always a
+	//        client's; only `Role.Studio` is taken from the caller.
 	// @return The world's runtime, which is never null. The scheduler holds a
 	//         reference too and drops it with the world, so a caller that keeps
 	//         none still leaves the VM alive for exactly as long as the store -

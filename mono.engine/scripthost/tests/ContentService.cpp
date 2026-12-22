@@ -19,11 +19,11 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
-#include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
 #include <engine/scene/content/PublishedCatalogue.hpp>
 #include <engine/scene/content/TextureCatalogue.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/meshes/Skinning.hpp>
 #include <engine/script/MeshSource.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/scripthost/Runtime.hpp>
@@ -249,7 +249,7 @@ TEST_CASE("an invalid published name is dropped", "[scripting][content]") {
 }
 
 TEST_CASE("a script can read what a mesh is wearing", "[scripting][content]") {
-	// **The handle an outfit swap needs.** A `MeshPart` naming no `TextureID`
+	// **The handle an outfit swap needs.** A `MeshPart` wearing no `ColorMap`
 	// shows whatever each submesh recorded at bake time, and those names live
 	// inside the mesh file - so without this a script has no way to learn the
 	// current sheet and no name to put back.

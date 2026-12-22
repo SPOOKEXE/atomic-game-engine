@@ -788,6 +788,33 @@ TEST_CASE(
 	CHECK(rig.Engine.PollPlaybackEvents(events) == 0);
 }
 
+TEST_CASE("a player's rate moves its cursor and its pitch, and 0 holds it silent", "[audio][mixer]") {
+	Rig rig;
+	const auto rate = [&](float value) {
+		Command command = Act(CommandKind::SetRate, rig.Player);
+		command.Value = value;
+		rig.Post(command);
+	};
+	rig.Post(SetSound(rig.Player, Ramp(BLOCK * 8)));
+	rig.Post(Act(CommandKind::Play, rig.Player));
+	rate(2.0f);
+	rig.Render();
+	CHECK(FrameOf(rig.At(1)) == 2);
+	CHECK(FrameOf(rig.At(BLOCK - 1)) == 2 * (BLOCK - 1));
+
+	// Between frames it reads between them.
+	rate(0.5f);
+	rig.Render();
+	CHECK(std::abs(rig.At(1) - (static_cast<float>(BLOCK * 2) + 0.5f) * RAMP_STEP) < RAMP_STEP * 0.01f);
+
+	rate(0.0f);
+	rig.Render();
+	CHECK(rig.At(0) == 0.0f);
+	rate(1.0f);
+	rig.Render();
+	CHECK(FrameOf(rig.At(0)) == BLOCK * 2 + BLOCK / 2);
+}
+
 TEST_CASE(
 	"seek refusals and stale incarnations leave the current player intact", "[audio][mixer][playback_events]"
 ) {

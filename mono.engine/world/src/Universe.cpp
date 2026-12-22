@@ -1,5 +1,4 @@
 #include "BusRouter.hpp"
-#include "UniverseProfiling.hpp"
 
 #include <engine/core/Clock.hpp>
 #include <engine/core/Log.hpp>
@@ -16,62 +15,6 @@
 
 namespace engine::world {
 
-	void ReportWorkerSchedulerTimings(
-		World &world,
-		std::span<const ecs::Scheduler::Timing> timings,
-		float worldMilliseconds,
-		const std::array<float, 3> &tickPhaseMilliseconds
-	) {
-		float systemsMilliseconds = 0.0f;
-		for (const ecs::Scheduler::Timing &timing : timings) {
-			systemsMilliseconds += timing.Milliseconds;
-		}
-
-		const std::string_view worldName = world.Name().Text();
-		core::FrameGraph::ReportedScope worldScope(
-			worldName.empty() ? std::string_view("world") : worldName,
-			core::ProfileCategory::ECS,
-			worldMilliseconds
-		);
-		constexpr std::array<std::string_view, 3> phaseNames{"tick setup", "tick prepare", "tick commit"};
-		const auto reportTickPhase = [&](WorldProfiling::Phase phase) {
-			if (tickPhaseMilliseconds[phase] > 0.0f) {
-				core::FrameGraph::Report(
-					phaseNames[phase], core::ProfileCategory::Simulation, tickPhaseMilliseconds[phase]
-				);
-			}
-		};
-		reportTickPhase(WorldProfiling::Setup);
-		reportTickPhase(WorldProfiling::Prepare);
-		{
-			core::FrameGraph::ReportedScope systemsScope(
-				"ecs.systems", core::ProfileCategory::ECS, systemsMilliseconds
-			);
-
-			for (uint8_t phaseIndex = 0; phaseIndex < static_cast<uint8_t>(ecs::Phase::Count); phaseIndex++) {
-				const auto phase = static_cast<ecs::Phase>(phaseIndex);
-				float phaseMilliseconds = 0.0f;
-				for (const ecs::Scheduler::Timing &timing : timings) {
-					if (timing.RunPhase == phase) {
-						phaseMilliseconds += timing.Milliseconds;
-					}
-				}
-
-				core::FrameGraph::ReportedScope phaseScope(
-					ecs::GetPhaseName(phase), core::ProfileCategory::ECS, phaseMilliseconds
-				);
-				for (const ecs::Scheduler::Timing &timing : timings) {
-					if (timing.RunPhase == phase) {
-						core::FrameGraph::Report(
-							timing.Name, core::ProfileCategory::ECS, timing.Milliseconds
-						);
-					}
-				}
-			}
-		}
-		reportTickPhase(WorldProfiling::Commit);
-	}
-
 	Universe::Universe(const UniverseSettings &settings)
 		: Settings_(settings), Router(std::make_unique<BusRouter>()), Driver(std::this_thread::get_id()) {
 		// The mailbox resource types need serialisers of their own - an outbox
@@ -81,6 +24,27 @@ namespace engine::world {
 	}
 
 	Universe::~Universe() = default;
+
+	// The batch's bar is the *sum* across workers, so it exceeds the wall time of
+	// the scope around it whenever more than one of them ran: it says how much
+	// work there was, and the scope says how long it took. The spans are reported,
+	// so the two are never subtracted from each other.
+	void Universe::SpliceWorkerTraces(std::string_view batch, std::span<const float> milliseconds) {
+		if (!core::FrameGraph::IsEnabled()) return;
+		core::FrameGraph::ReportedScope workers(
+			batch, core::ProfileCategory::ECS, parallel::Jobs::LastBatch().BusyMilliseconds
+		);
+		for (size_t at = 0; at < ActiveList.size(); at++) {
+			World &world = *ActiveList[at];
+			// A world no work reached this time is left out.
+			if (world.Profile.IsEmpty() && milliseconds[at] < 0.01f) continue;
+			const std::string_view name = world.Name().Text();
+			core::FrameGraph::ReportedScope scope(
+				name.empty() ? std::string_view("world") : name, core::ProfileCategory::ECS, milliseconds[at]
+			);
+			core::FrameGraph::Splice(world.Profile);
+		}
+	}
 
 	bool Universe::IsOnDriverThread() const {
 		return std::this_thread::get_id() == Driver;
@@ -311,6 +275,21 @@ namespace engine::world {
 		return HostOf(id).IsValid();
 	}
 
+	WorldStatus Universe::MoveRemote(WorldId id, core::Name host) {
+		RequireDriverThread("MoveRemote");
+		NoteGlobalMutation();
+		if (RetainedMutation(id) || Ticking || TickExchangeFrameOpen()) return WorldStatus::Busy;
+		if (!host.IsValid()) return WorldStatus::NoName;
+		if (!IsRemote(id)) return WorldStatus::NoSuchWorld;
+		if (Hosts[id.Index] == host) return WorldStatus::Ok;
+
+		// What the old host published for it is gone with the old host. The new
+		// one publishes its own when it has built the world.
+		PresentationMessages.RemoveWorld(NameOf(id));
+		Hosts[id.Index] = host;
+		return WorldStatus::Ok;
+	}
+
 	WorldStatus Universe::Destroy(WorldId id) {
 		RequireDriverThread("Destroy");
 		NoteGlobalMutation();
@@ -464,6 +443,24 @@ namespace engine::world {
 		}
 	}
 
+	void Universe::SetAbsentDestinationHandler(std::function<void(core::Name)> handler) {
+		RequireDriverThread("SetAbsentDestinationHandler");
+		AbsentDestination = std::move(handler);
+	}
+
+	void Universe::RouteBarrier() {
+		// Asked before the router walks the registry, because an answer adds to it.
+		if (AbsentDestination && !Settings_.Federated) {
+			for (const core::Name name : Router->AbsentDestinations(WorldDirectory{Registry, Hosts})) {
+				AbsentDestination(name);
+			}
+		}
+
+		const BarrierCounts barrier = Router->Route(WorldDirectory{Registry, Hosts}, Settings_);
+		Stats.BusOperations = barrier.BusOperations;
+		Stats.Deliveries = barrier.Deliveries;
+	}
+
 	WorldId Universe::Find(core::Name name) const {
 		return WorldDirectory{Registry, Hosts}.Find(name);
 	}
@@ -610,6 +607,25 @@ namespace engine::world {
 		Settings_.Mode = mode;
 	}
 
+	void Universe::BudgetCatchUp(float frameSeconds) {
+		const size_t lanes = LaneLoads.size();
+		CatchUpByLane.assign(lanes + 1, Settings_.MaximumCatchUpTicks);
+		if (!(Settings_.CatchUpShare > 0.0f)) return;
+		std::vector<float> cost(lanes + 1);
+		for (size_t index = 0; index < Registry.size(); index++)
+			if (Registry[index] != nullptr)
+				cost[std::min<size_t>(LaneByWorld[index], lanes)] +=
+					Registry[index]->Statistics().LastTickMilliseconds;
+		const float budget = std::max(frameSeconds, 0.0f) * 1000.0f * Settings_.CatchUpShare;
+		for (size_t lane = 0; lane <= lanes; lane++)
+			if (cost[lane] * static_cast<float>(Settings_.MaximumCatchUpTicks) > budget)
+				CatchUpByLane[lane] = std::max(static_cast<int>(budget / cost[lane]), 1);
+	}
+
+	int Universe::CatchUpLimit(size_t index) const {
+		return CatchUpByLane[std::min<size_t>(LaneByWorld[index], CatchUpByLane.size() - 1)];
+	}
+
 	void Universe::SetMaximumCatchUpTicks(int ticks) {
 		RequireDriverThread("SetMaximumCatchUpTicks");
 		NoteGlobalMutation();
@@ -714,14 +730,75 @@ namespace engine::world {
 	namespace {
 		// Recognises a universe snapshot before anything else is read.
 		constexpr uint64_t UNIVERSE_MAGIC = 0x5649'4E55'4F4E'4F4Dull;
+
+		// Recognises one world saved on its own.
+		constexpr uint64_t WORLD_MAGIC = 0x444C'5257'4F4E'4F4Dull;
 	}
 
 	bool Universe::Save(core::ByteWriter &writer) const {
 		return SaveInternal(writer, {}, nullptr);
 	}
 
+	bool Universe::SaveForComparison(core::ByteWriter &writer, std::vector<core::Name> &leftOut) const {
+		return SaveInternal(writer, {}, nullptr, &leftOut);
+	}
+
+	bool Universe::WriteWorld(
+		core::ByteWriter &writer,
+		const World &world,
+		core::Name host,
+		std::vector<std::byte> *storeCopy,
+		std::vector<core::Name> *leftOut
+	) {
+		writer.WriteName(world.Name());
+		writer.WriteDouble(world.Settings().TickRate);
+		writer.WriteDouble(world.Settings().IdleTickRate);
+		writer.WriteDouble(world.Settings().PhysicsTickRate);
+		writer.WriteDouble(world.Settings().ReplicationTickRate);
+		writer.WriteDouble(world.Settings().ScriptTickRate);
+		writer.WriteDouble(world.Settings().GlobalSimulatedNetworkLatency);
+		writer.WriteUInt8(static_cast<uint8_t>(world.Settings().IsolationLevel));
+		writer.WriteUInt32(world.Settings().FaultLimit);
+		writer.WriteName(world.Settings().RenderingProfile);
+		writer.WriteUInt8(static_cast<uint8_t>(world.State()));
+
+		writer.WriteName(host);
+
+		const auto clock = world.Timestep.Capture();
+		core::FixedTimestep checkedClock;
+		if (!checkedClock.Restore(clock) || !std::isfinite(world.ReplicationAccumulator) ||
+			world.ReplicationAccumulator < 0.0) {
+			return false;
+		}
+		writer.WriteDouble(clock.Rate);
+		writer.WriteDouble(clock.Accumulator);
+		writer.WriteUInt64(clock.Ticks);
+		writer.WriteUInt64(clock.DroppedTicks);
+		writer.WriteDouble(world.ReplicationAccumulator);
+		writer.WriteBool(world.ReplicationPending);
+		writer.WriteBool(world.HoldingChanges);
+		writer.WriteUInt64(world.Stats.ReplicationTicks);
+		writer.WriteUInt32(world.Stats.Faults);
+		writer.WriteUInt32(world.ConsecutiveFaults);
+
+		// Length-prefixed, so a reader that does not understand a world can
+		// skip it rather than losing its place in the stream.
+		core::ByteWriter storage(0, writer.Remaining());
+		const ecs::Store &store = const_cast<World &>(world).Storage();
+		if (!(leftOut == nullptr ? store.Save(storage) : store.SaveForComparison(storage, *leftOut))) {
+			return false;
+		}
+		writer.WriteUInt32(static_cast<uint32_t>(storage.Size()));
+		writer.WriteRaw(storage.Bytes().data(), storage.Size());
+		if (storeCopy != nullptr) *storeCopy = storage.TakeBytes();
+		return true;
+	}
+
 	bool Universe::SaveInternal(
-		core::ByteWriter &writer, core::Name affected, std::vector<std::byte> *affectedStore
+		core::ByteWriter &writer,
+		core::Name affected,
+		std::vector<std::byte> *affectedStore,
+		std::vector<core::Name> *leftOut
 	) const {
 		RequireDriverThread("Save");
 		if (Ticking) return false;
@@ -744,50 +821,15 @@ namespace engine::world {
 				continue;
 			}
 
-			writer.WriteName(world->Name());
-			writer.WriteDouble(world->Settings().TickRate);
-			writer.WriteDouble(world->Settings().IdleTickRate);
-			writer.WriteDouble(world->Settings().PhysicsTickRate);
-			writer.WriteDouble(world->Settings().ReplicationTickRate);
-			writer.WriteDouble(world->Settings().ScriptTickRate);
-			writer.WriteDouble(world->Settings().GlobalSimulatedNetworkLatency);
-			writer.WriteUInt8(static_cast<uint8_t>(world->Settings().IsolationLevel));
-			writer.WriteUInt32(world->Settings().FaultLimit);
-			writer.WriteName(world->Settings().RenderingProfile);
-			writer.WriteUInt8(static_cast<uint8_t>(world->State()));
-
 			// The host holding it, or an invalid Name for a world this process
 			// holds. Without it a restored driver would bring every remote
 			// world back as a local one - with an empty store, ticking, and
 			// answering for a world that is still running somewhere else.
-			writer.WriteName(index < Hosts.size() ? Hosts[index] : core::Name{});
-
-			const auto clock = world->Timestep.Capture();
-			core::FixedTimestep checkedClock;
-			if (!checkedClock.Restore(clock) || !std::isfinite(world->ReplicationAccumulator) ||
-				world->ReplicationAccumulator < 0.0) {
+			const core::Name host = index < Hosts.size() ? Hosts[index] : core::Name{};
+			const bool wanted = affectedStore != nullptr && world->Name() == affected;
+			if (!WriteWorld(writer, *world, host, wanted ? affectedStore : nullptr, leftOut)) {
 				return false;
 			}
-			writer.WriteDouble(clock.Rate);
-			writer.WriteDouble(clock.Accumulator);
-			writer.WriteUInt64(clock.Ticks);
-			writer.WriteUInt64(clock.DroppedTicks);
-			writer.WriteDouble(world->ReplicationAccumulator);
-			writer.WriteBool(world->ReplicationPending);
-			writer.WriteBool(world->HoldingChanges);
-			writer.WriteUInt64(world->Stats.ReplicationTicks);
-			writer.WriteUInt32(world->Stats.Faults);
-			writer.WriteUInt32(world->ConsecutiveFaults);
-
-			// Length-prefixed, so a reader that does not understand a world can
-			// skip it rather than losing its place in the stream.
-			core::ByteWriter storage(0, writer.Remaining());
-			if (!const_cast<World *>(world.get())->Storage().Save(storage)) {
-				return false;
-			}
-			writer.WriteUInt32(static_cast<uint32_t>(storage.Size()));
-			writer.WriteRaw(storage.Bytes().data(), storage.Size());
-			if (affectedStore != nullptr && world->Name() == affected) *affectedStore = storage.TakeBytes();
 		}
 
 		// --- buses ---
@@ -853,6 +895,126 @@ namespace engine::world {
 		return true;
 	}
 
+	struct Universe::SavedWorld {
+		WorldSettings Settings;
+		WorldState State = WorldState::Active;
+		core::Name Host;
+
+		// Empty in a snapshot older than version 8, which did not carry one.
+		std::optional<core::FixedTimestep::State> Clock;
+		double ReplicationAccumulator = 0.0;
+		bool ReplicationPending = false;
+		bool HoldingChanges = false;
+		uint64_t ReplicationTicks = 0;
+		uint32_t Faults = 0;
+		uint32_t ConsecutiveFaults = 0;
+		std::vector<std::byte> Store;
+	};
+
+	bool Universe::ReadWorld(core::ByteReader &reader, uint32_t version, SavedWorld &saved) {
+		saved.Settings.Name = reader.ReadName();
+		saved.Settings.TickRate = reader.ReadDouble();
+		saved.Settings.IdleTickRate = reader.ReadDouble();
+		saved.Settings.PhysicsTickRate = reader.ReadDouble();
+		saved.Settings.ReplicationTickRate = reader.ReadDouble();
+		if (version >= 7) saved.Settings.ScriptTickRate = reader.ReadDouble();
+		saved.Settings.GlobalSimulatedNetworkLatency = reader.ReadDouble();
+		saved.Settings.IsolationLevel = static_cast<Isolation>(reader.ReadUInt8());
+		saved.Settings.FaultLimit = reader.ReadUInt32();
+		saved.Settings.RenderingProfile = reader.ReadName();
+
+		saved.State = static_cast<WorldState>(reader.ReadUInt8());
+		saved.Host = reader.ReadName();
+		if (version >= 8) {
+			core::FixedTimestep::State clock;
+			clock.Rate = reader.ReadDouble();
+			clock.Accumulator = reader.ReadDouble();
+			clock.Ticks = reader.ReadUInt64();
+			clock.DroppedTicks = reader.ReadUInt64();
+			saved.Clock = clock;
+			saved.ReplicationAccumulator = reader.ReadDouble();
+			const uint8_t replicationPending = reader.ReadUInt8();
+			const uint8_t holdingChanges = reader.ReadUInt8();
+			saved.ReplicationTicks = reader.ReadUInt64();
+			saved.Faults = reader.ReadUInt32();
+			saved.ConsecutiveFaults = reader.ReadUInt32();
+			if (!std::isfinite(saved.ReplicationAccumulator) || saved.ReplicationAccumulator < 0.0 ||
+				replicationPending > 1 || holdingChanges > 1) {
+				return false;
+			}
+			saved.ReplicationPending = replicationPending != 0;
+			saved.HoldingChanges = holdingChanges != 0;
+		}
+
+		// The other side of the length prefix `WriteWorld` wrote. Checked
+		// against what is left, because a length read out of a damaged buffer
+		// is not a length.
+		const uint32_t length = reader.ReadUInt32();
+		if (reader.Failed() || length > reader.Remaining()) return false;
+		saved.Store.resize(length);
+		if (length != 0) reader.ReadRaw(saved.Store.data(), length);
+		return !reader.Failed() && saved.Settings.Name.IsValid();
+	}
+
+	bool Universe::RestoreWorld(WorldId id, const SavedWorld &saved) {
+		World *world = Reach(id);
+		core::ByteReader reader(saved.Store);
+		if (!world->Storage().Load(reader)) return false;
+		if (saved.Clock) {
+			if (!world->Timestep.Restore(*saved.Clock)) return false;
+			world->ReplicationAccumulator = saved.ReplicationAccumulator;
+			world->ReplicationPending = saved.ReplicationPending;
+			world->HoldingChanges = saved.HoldingChanges;
+			world->Stats.DroppedTicks = saved.Clock->DroppedTicks;
+			world->Stats.ReplicationTicks = saved.ReplicationTicks;
+			world->Stats.Faults = saved.Faults;
+			world->ConsecutiveFaults = saved.ConsecutiveFaults;
+		}
+		ApplyState(id, saved.State);
+		return true;
+	}
+
+	bool Universe::SaveWorld(WorldId id, core::ByteWriter &writer) const {
+		RequireDriverThread("SaveWorld");
+		const World *world = Reach(id);
+		if (Ticking || TickExchangeFrameOpen() || world == nullptr || IsRemote(id)) return false;
+		writer.WriteUInt64(WORLD_MAGIC);
+		writer.WriteUInt32(SNAPSHOT_VERSION);
+		return WriteWorld(writer, *world, {}, nullptr, nullptr);
+	}
+
+	WorldId Universe::LoadWorld(core::ByteReader &reader, core::Name expected) {
+		RequireDriverThread("LoadWorld");
+		NoteGlobalMutation();
+		if (Ticking || TickExchangeFrameOpen()) return {};
+		if (reader.ReadUInt64() != WORLD_MAGIC || reader.ReadUInt32() != SNAPSHOT_VERSION) {
+			ENGINE_ERROR("universe: not a copy of a world this build can read.");
+			return {};
+		}
+
+		SavedWorld saved;
+		if (!ReadWorld(reader, SNAPSHOT_VERSION, saved) || saved.Settings.Name != expected ||
+			saved.Host.IsValid() || saved.State == WorldState::Remote || Find(expected).IsValid()) {
+			ENGINE_ERROR("universe: the copy of world '{}' is damaged or misplaced.", expected.Text());
+			return {};
+		}
+
+		const WorldId id = Adopt(saved.Settings);
+		if (!RestoreWorld(id, saved)) {
+			ENGINE_ERROR("universe: the copy of world '{}' would not load.", expected.Text());
+			Destroy(id);
+			return {};
+		}
+
+		// The host sent these to the buses before it died, and the buses are not
+		// what went back in time. Applying them again would write an old value
+		// over a newer one.
+		ecs::Store &store = Registry[id.Index]->Storage();
+		if (auto *outbox = store.ResourceMutable<Outbox>()) outbox->Pending.clear();
+		if (auto *inbox = store.ResourceMutable<Inbox>()) inbox->Arrived.clear();
+		return id;
+	}
+
 	bool Universe::LoadInternal(core::ByteReader &reader, const Universe *layout, core::Name affected) {
 		RequireDriverThread("Load");
 		if (Ticking) return false;
@@ -901,80 +1063,15 @@ namespace engine::world {
 
 		const uint32_t worlds = reader.ReadUInt32();
 		for (uint32_t index = 0; index < worlds && !reader.Failed(); index++) {
-			WorldSettings settings;
-			settings.Name = reader.ReadName();
-			settings.TickRate = reader.ReadDouble();
-			settings.IdleTickRate = reader.ReadDouble();
-			settings.PhysicsTickRate = reader.ReadDouble();
-			settings.ReplicationTickRate = reader.ReadDouble();
-			if (version >= 7) settings.ScriptTickRate = reader.ReadDouble();
-			settings.GlobalSimulatedNetworkLatency = reader.ReadDouble();
-			settings.IsolationLevel = static_cast<Isolation>(reader.ReadUInt8());
-			settings.FaultLimit = reader.ReadUInt32();
-			settings.RenderingProfile = reader.ReadName();
+			SavedWorld saved;
+			if (!ReadWorld(reader, version, saved)) return abandon();
 
-			const auto state = static_cast<WorldState>(reader.ReadUInt8());
-			const core::Name host = reader.ReadName();
-			core::FixedTimestep::State clock;
-			double replicationAccumulator = 0.0;
-			uint8_t replicationPending = 0;
-			uint8_t holdingChanges = 0;
-			uint64_t replicationTicks = 0;
-			uint32_t faults = 0;
-			uint32_t consecutiveFaults = 0;
-			if (version >= 8) {
-				clock.Rate = reader.ReadDouble();
-				clock.Accumulator = reader.ReadDouble();
-				clock.Ticks = reader.ReadUInt64();
-				clock.DroppedTicks = reader.ReadUInt64();
-				replicationAccumulator = reader.ReadDouble();
-				replicationPending = reader.ReadUInt8();
-				holdingChanges = reader.ReadUInt8();
-				replicationTicks = reader.ReadUInt64();
-				faults = reader.ReadUInt32();
-				consecutiveFaults = reader.ReadUInt32();
-				if (!std::isfinite(replicationAccumulator) || replicationAccumulator < 0.0 ||
-					replicationPending > 1 || holdingChanges > 1) {
-					return abandon();
-				}
-			}
-
-			// The other side of the length prefix Save wrote. Sized to nothing
-			// when the reader has already failed, because a length read out of
-			// a spent buffer is not a length.
-			const uint32_t length = reader.ReadUInt32();
-			std::vector<std::byte> storage(reader.Failed() ? 0 : length);
-			if (!storage.empty()) {
-				reader.ReadRaw(storage.data(), storage.size());
-			}
-
-			if (reader.Failed() || !settings.Name.IsValid()) {
+			const WorldId requested = layout == nullptr ? WorldId{} : layout->Find(saved.Settings.Name);
+			if (layout != nullptr && (!requested.IsValid() || layout->HostOf(requested) != saved.Host))
 				return abandon();
-			}
-
-			const WorldId requested = layout == nullptr ? WorldId{} : layout->Find(settings.Name);
-			if (layout != nullptr && (!requested.IsValid() || layout->HostOf(requested) != host))
-				return abandon();
-			const WorldId id =
-				layout == nullptr ? Adopt(settings, host) : AdoptAt(settings, host, requested.Index);
-			if (!id.IsValid()) return abandon();
-			World *world = Reach(id);
-
-			core::ByteReader worldReader(storage);
-			if (!world->Storage().Load(worldReader)) {
-				return abandon();
-			}
-			if (version >= 8) {
-				if (!world->Timestep.Restore(clock)) return abandon();
-				world->ReplicationAccumulator = replicationAccumulator;
-				world->ReplicationPending = replicationPending != 0;
-				world->HoldingChanges = holdingChanges != 0;
-				world->Stats.DroppedTicks = clock.DroppedTicks;
-				world->Stats.ReplicationTicks = replicationTicks;
-				world->Stats.Faults = faults;
-				world->ConsecutiveFaults = consecutiveFaults;
-			}
-			ApplyState(id, state);
+			const WorldId id = layout == nullptr ? Adopt(saved.Settings, saved.Host)
+												 : AdoptAt(saved.Settings, saved.Host, requested.Index);
+			if (!id.IsValid() || !RestoreWorld(id, saved)) return abandon();
 		}
 
 		// After the worlds, so a subscriber naming one resolves against the
@@ -1093,6 +1190,7 @@ namespace engine::world {
 		// parser and rehydration check has accepted the checkpoint.
 		using std::swap;
 		swap(PresentationMessages, candidate.PresentationMessages);
+		candidate.Settings_.CatchUpShare = Settings_.CatchUpShare;
 		swap(Settings_, candidate.Settings_);
 		swap(Stats, candidate.Stats);
 		swap(Registry, candidate.Registry);
@@ -1173,10 +1271,7 @@ namespace engine::world {
 		{
 			ENGINE_PROFILE_CAT("barrier", engine::core::ProfileCategory::Simulation);
 			DrainControls();
-
-			const BarrierCounts barrier = Router->Route(WorldDirectory{Registry, Hosts}, Settings_);
-			Stats.BusOperations = barrier.BusOperations;
-			Stats.Deliveries = barrier.Deliveries;
+			RouteBarrier();
 		}
 
 		// --- 2. who owes a tick ---
@@ -1184,6 +1279,7 @@ namespace engine::world {
 		{
 			ENGINE_PROFILE_CAT("schedule worlds", engine::core::ProfileCategory::Simulation);
 			RefreshLanes(parallel::Jobs::PinnedWorkerCount());
+			BudgetCatchUp(frameSeconds);
 			ActiveList.clear();
 			OwedList.clear();
 			ActiveLanes.clear();
@@ -1194,7 +1290,7 @@ namespace engine::world {
 					continue;
 				}
 
-				const int owed = world->Owed(frameSeconds, Settings_.MaximumCatchUpTicks);
+				const int owed = world->Owed(frameSeconds, CatchUpLimit(index));
 				if (owed <= 0) {
 					continue;
 				}
@@ -1241,23 +1337,17 @@ namespace engine::world {
 		// **And a universe of one world ticks here rather than on a lane, which
 		// is a performance decision rather than a tidiness one.**
 		//
-		// `Jobs::ForWorkers` owns the process-wide pool for the length of its
-		// batch, and `Jobs.hpp` is explicit that a nested `For` from an assigned
-		// task therefore runs inline. Every parallel loop a world contains is
-		// nested inside this dispatch - `StepParticles` over its blocks,
-		// `CapturePreviousTransforms` over its transforms, the physics integrate
-		// - so handing one world to a lane does not make it parallel, it makes
-		// everything *inside* it serial while twenty-two workers watch.
+		// Every parallel loop a world contains is nested inside this dispatch:
+		// `StepParticles` over its blocks, `CapturePreviousTransforms` over its
+		// transforms, the physics integrate. Idle workers help a nested `For`,
+		// but waking them costs more than naming them, so a world that is alone
+		// gains nothing from a lane and pays for both handovers.
 		//
 		// With two or more substantial worlds the lanes overlap the worlds
 		// themselves, which is the coarser and better-balanced split. Cheap worlds
 		// stay here because the measured dispatch floor says the handoff costs more
 		// than their previous ticks. With one there is nothing to overlap at all.
-		// Ticking it here leaves the pool free for whatever the world dispatches,
-		// and measured on
-		// `StressParticles.luau` - one world, 5,120 emitters, 512,000 particles -
-		// that is the difference between `particles.age` having twenty-three
-		// workers and having one.
+		// Ticking it here leaves the pool free for whatever the world dispatches.
 		//
 		// It also makes the frame graph better rather than worse, which the
 		// paragraph above worries about for the flag: the world's spans are now
@@ -1286,41 +1376,18 @@ namespace engine::world {
 			parallel::Jobs::ForWorkers(DispatchLanes, [this, &order](size_t begin, size_t end) {
 				for (size_t at = begin; at < end; at++) {
 					const size_t index = order[at];
-					ActiveList[index]->Tick(OwedList[index]);
+					World &world = *ActiveList[index];
+					const core::FrameGraph::TraceRecording recording(world.Profile);
+					world.Tick(OwedList[index]);
 				}
 			});
 
-			// **The workers' time, reported rather than timed from here.**
-			// Every span a world opened ran on a worker thread, and the frame
-			// graph refuses those - so without this the most expensive thing a
-			// driver does shows up only in the drop counter. The workers
-			// measured themselves; this is the number they handed back.
-			//
-			// It is the *sum* across workers, so it exceeds the wall time this
-			// scope took whenever more than one of them ran. That is the point:
-			// the bar says how much work the tick contained, and the scope
-			// around it says how long it took to do. `FrameGraph::Report`
-			// keeps the two from being subtracted from each other.
-			const parallel::BatchTiming batch = parallel::Jobs::LastBatch();
-			core::FrameGraph::ReportedScope workers(
-				"worlds (pinned workers)", core::ProfileCategory::ECS, batch.BusyMilliseconds
-			);
-
-			// Preserve tick housekeeping beside the scheduler subtree so worker
-			// setup, preparation and commit remain attributable after the join.
+			WorkerMilliseconds.assign(ActiveList.size(), 0.0f);
 			for (size_t at = 0; at < ActiveList.size(); at++) {
-				World *world = ActiveList[at];
-				if (world == nullptr || OwedList[at] == 0) {
-					continue;
-				}
-
-				ReportWorkerSchedulerTimings(
-					*world,
-					world->Systems().Timings(),
-					world->Statistics().LastTickMilliseconds,
-					WorldProfiling::TickPhases(*world)
-				);
+				if (OwedList[at] > 0)
+					WorkerMilliseconds[at] = ActiveList[at]->Statistics().LastTickMilliseconds;
 			}
+			SpliceWorkerTraces("worlds (pinned workers)", WorkerMilliseconds);
 		} else {
 			const bool serialRequested =
 				Settings_.Mode == ExecutionMode::WorldSerial || parallel::ForceSerialCompute();
@@ -1394,9 +1461,7 @@ namespace engine::world {
 		if (world == nullptr) return WorldStatus::NoSuchWorld;
 		if (world->State() != WorldState::Suspended) return WorldStatus::WrongThread;
 
-		const BarrierCounts barrier = Router->Route(WorldDirectory{Registry, Hosts}, Settings_);
-		Stats.BusOperations = barrier.BusOperations;
-		Stats.Deliveries = barrier.Deliveries;
+		RouteBarrier();
 
 		Ticking = true;
 		try {

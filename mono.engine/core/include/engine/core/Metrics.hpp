@@ -9,9 +9,9 @@
 // ## It has a read side now, and what that changed
 //
 // Until v0.19 there was no `Get`, no gauge, no histogram and one reader:
-// `Drain`, which empties the sink. `core/AGENTS.md` said not to add a `Get`,
-// with a good argument - the moment one subsystem *steers on* another
-// subsystem's counter, the sink is a global variable with extra steps.
+// `Drain`, which empties the sink. A `Get` was refused with a good argument -
+// the moment one subsystem *steers on* another subsystem's counter, the sink is
+// a global variable with extra steps.
 //
 // **That argument is about control flow, and it is still the rule.** What it
 // also prevented was *reporting*, which is not the same thing and was the

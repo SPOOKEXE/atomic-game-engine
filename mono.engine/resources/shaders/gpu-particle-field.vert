@@ -19,7 +19,11 @@ void main() {
 	}
 	vec2 corner = vec2((gl_VertexIndex & 1) == 0 ? -0.5 : 0.5, (gl_VertexIndex & 2) == 0 ? -0.5 : 0.5);
 	vec3 right = frame.CameraRight.xyz, up = frame.CameraUp.xyz;
-	float width = frame.Sizes[layer], height = width;
+	float width = frame.Sizes[layer];
+	// Sized hail carries a quarter of its scale in the layer's fraction.
+	float scale = fract(inPositionLayer.w) * 4.0;
+	if (scale > 0.0) width *= scale;
+	float height = width;
 	// Weather uses the same generic population. Its first group is a short
 	// velocity-aligned liquid streak; authored groups keep their square billboards.
 	if (frame.Options.z > 0.0 && layer == 0u) {

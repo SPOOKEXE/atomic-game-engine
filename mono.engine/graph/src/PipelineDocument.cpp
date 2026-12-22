@@ -1,10 +1,13 @@
+#include "PipelineInternal.hpp"
+
 #include <engine/ecs/Components.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/graph/Schedule.hpp>
 
-#include <array>
+#include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <optional>
 #include <unordered_map>
 
 namespace engine::graph {
@@ -12,24 +15,21 @@ namespace engine::graph {
 	using namespace graphcore::text;
 
 	namespace {
-		// The header every document starts with, and the version beside it.
+		// The newest version, which is the one `Write` writes. A header's position
+		// in its list is this minus its version.
 		//
-		// **A version from the first release rather than added at the second**,
-		// which is `bake::GraphDocument`'s argument and the same one.
-		constexpr std::string_view HEADER = "renderpipeline 3";
-		constexpr std::string_view VERSION_TWO_HEADER = "renderpipeline 2";
-		constexpr std::string_view LEGACY_HEADER = "renderpipeline 1";
-
-		// The set's header. **A different word rather than a flag on the same
-		// one**, so a reader knows which shape it is holding from the first
-		// line instead of from whether a `pipeline` line ever turns up.
-		constexpr std::string_view SET_HEADER = "renderpipelines 3";
-		constexpr std::string_view VERSION_TWO_SET_HEADER = "renderpipelines 2";
-		constexpr std::string_view LEGACY_SET_HEADER = "renderpipelines 1";
-
-		// Accepted headers, newest first; a header's position is 3 minus its version.
-		constexpr std::string_view HEADERS[] = {HEADER, VERSION_TWO_HEADER, LEGACY_HEADER};
-		constexpr std::string_view SET_HEADERS[] = {SET_HEADER, VERSION_TWO_SET_HEADER, LEGACY_SET_HEADER};
+		// **The set's header is a different word rather than a flag on the same
+		// one**, so a reader knows which shape it is holding from the first line
+		// instead of from whether a `pipeline` line ever turns up.
+		constexpr int NEWEST_VERSION = 4;
+		// The last version whose nodes run passes the document does not name.
+		constexpr int LAST_HIDING_VERSION = 3;
+		constexpr std::string_view HEADERS[] = {
+			"renderpipeline 4", "renderpipeline 3", "renderpipeline 2", "renderpipeline 1"
+		};
+		constexpr std::string_view SET_HEADERS[] = {
+			"renderpipelines 4", "renderpipelines 3", "renderpipelines 2", "renderpipelines 1"
+		};
 
 		std::string_view ResourceText(ResourceKind kind) {
 			switch (kind) {
@@ -144,6 +144,10 @@ namespace engine::graph {
 			return "mute";
 		case EditKind::Preview:
 			return "preview";
+		case EditKind::Input:
+			return "input";
+		case EditKind::Output:
+			return "output";
 		}
 		return "unknown";
 	}
@@ -160,6 +164,28 @@ namespace engine::graph {
 			return "not a render pipeline document";
 		case PipelineDocumentStatus::Invalid:
 			return "the document builds a graph that will not compile";
+		case PipelineDocumentStatus::Subgraph:
+			return "the document is a subgraph and not a frame";
+		case PipelineDocumentStatus::UnknownSubgraph:
+			return "a composite names a subgraph nothing holds";
+		case PipelineDocumentStatus::NotSubgraph:
+			return "a composite names a pipeline with no boundary";
+		case PipelineDocumentStatus::RecursiveSubgraph:
+			return "a subgraph contains itself";
+		case PipelineDocumentStatus::TooDeep:
+			return "composites nest too deep";
+		case PipelineDocumentStatus::UnboundInput:
+			return "a composite leaves a required input unbound";
+		case PipelineDocumentStatus::UnknownPort:
+			return "a composite binds a port its subgraph does not have, or binds one twice";
+		case PipelineDocumentStatus::ScopeMismatch:
+			return "a composite's scope is not the scope of its nodes";
+		case PipelineDocumentStatus::BadInput:
+			return "a boundary line cannot be what it says";
+		case PipelineDocumentStatus::BadSetting:
+			return "a node cannot take a setting it is given";
+		case PipelineDocumentStatus::PrecisionConflict:
+			return "two nodes ask for different precisions of one resource";
 		}
 		return "unknown";
 	}
@@ -180,167 +206,458 @@ namespace engine::graph {
 		Records.clear();
 	}
 
-	PipelineDocumentStatus
-	ReplayDocument(const PipelineDocument &document, RenderGraph &graph, core::Name &offender) {
-		// **Nodes are built up and added at the end of their run of edits**,
-		// because `RenderGraph::AddNode` takes a whole node and the document
-		// states its reads and writes as separate edits. So a `node` edit opens
-		// one, `reads` and `writes` accumulate into it, and the next `node` - or
-		// the end of the document - closes it.
-		std::unordered_map<uint32_t, ResourceId> resources;
-		std::unordered_map<uint32_t, NodeId> nodes;
-
-		Node pending;
-		bool building = false;
-
-		const auto closePending = [&]() {
-			if (!building) {
-				return true;
-			}
-			building = false;
-
-			const NodeId added = graph.AddNode(pending);
-			if (!added.IsValid()) {
-				offender = pending.Name;
-				return false;
-			}
-			nodes[pending.Name.Id()] = added;
-			return true;
+	namespace {
+		// The nodes and resources of a flat document, before a graph holds them.
+		struct Replayed {
+			std::vector<ResourceDesc> Resources;
+			// `Reads` and `Writes` hold positions in `Resources` plus one, which is
+			// the id the graph will give each.
+			std::vector<Node> Nodes;
 		};
 
-		for (const Edit &edit : document.Edits()) {
-			if (edit.Kind == EditKind::AddResource || edit.Kind == EditKind::AddNode ||
-				edit.Kind == EditKind::Enable) {
-				if (!closePending()) {
-					return PipelineDocumentStatus::Refused;
-				}
-			}
-
-			switch (edit.Kind) {
-			case EditKind::AddResource: {
-				const ResourceId added = graph.AddResource({
-					.Name = edit.Name,
-					.Kind = edit.Resource,
-					.Format = edit.Format,
-					.Width = edit.Width,
-					.Height = edit.Height,
-					.External = edit.External || edit.Lifetime != ResourceLifetime::Transient,
-					.Divisor = edit.Divisor,
-					.Access = edit.Access,
-					.Samples = edit.Samples,
-					.Depth = edit.Depth,
-					.Layers = edit.Layers,
-					.FirstMip = edit.FirstMip,
-					.MipCount = edit.MipCount,
-					.ColourSpace = edit.ColourSpace,
-					.AlphaSpace = edit.AlphaSpace,
-					.BufferStride = edit.BufferStride,
-					.Lifetime = edit.Lifetime,
-					.Owner = edit.Owner,
-					.HistoryGeneration = edit.HistoryGeneration,
-				});
-				if (!added.IsValid()) {
-					offender = edit.Name;
-					return PipelineDocumentStatus::Refused;
-				}
-				resources[edit.Name.Id()] = added;
-				break;
-			}
-			case EditKind::AddNode:
-				pending = Node{};
-				pending.Name = edit.Name;
-				pending.Kind = edit.NodeKind;
-				pending.Scope = edit.Scope;
-				building = true;
-				break;
-			case EditKind::Set: {
-				// **The node above it, for `reads`' reason.** A `set` with no
-				// node before it configures nothing, which is a document
-				// somebody built wrong rather than a line to skip.
-				if (!building) {
-					offender = edit.Key;
-					return PipelineDocumentStatus::UnknownName;
-				}
-				if (!edit.Key.IsValid()) {
-					offender = edit.Key;
-					return PipelineDocumentStatus::UnknownName;
-				}
-
-				bool replaced = false;
-				for (NodeParameter &parameter : pending.Parameters) {
-					if (parameter.Key == edit.Key) {
-						parameter.Value = edit.Value;
-						replaced = true;
-						break;
-					}
-				}
-				if (!replaced) {
-					pending.Parameters.push_back(NodeParameter{edit.Key, edit.Value});
-				}
-				break;
-			}
-			case EditKind::Reads:
-			case EditKind::Writes: {
-				if (!building) {
-					offender = edit.Target;
-					return PipelineDocumentStatus::UnknownName;
-				}
-
-				// **An unnamed target is an empty slot, not a mistake.** An
-				// editor's node has a fixed row of ports and some of them are
-				// unwired; writing one line per row - empty ones included - is
-				// what lets a reader put each binding back in the row it came
-				// from, because a document has no slot index and position in
-				// the list is the index. The runtime has no such notion, so
-				// this is where the two part company.
-				if (!edit.Target.IsValid()) {
-					break;
-				}
-				const auto found = resources.find(edit.Target.Id());
-				if (found == resources.end()) {
-					offender = edit.Target;
-					return PipelineDocumentStatus::UnknownName;
-				}
-				if (edit.Kind == EditKind::Reads) {
-					pending.Reads.push_back(found->second);
-					pending.ReadPorts.push_back(edit.Key);
-				} else {
-					pending.Writes.push_back(found->second);
-					pending.WritePorts.push_back(edit.Key);
-				}
-				break;
-			}
-			case EditKind::Move:
-				// **Ignored, and that is the whole point of it.** See `EditKind::Move`:
-				// where a box sits must not be able to change what a frame computes.
-				break;
-			case EditKind::Group:
-			case EditKind::Comment:
-			case EditKind::Mute:
-			case EditKind::Preview:
-				// Authoring records survive text replay but cannot alter runtime work.
-				break;
-
-			case EditKind::Enable: {
-				const auto found = nodes.find(edit.Name.Id());
-				if (found == nodes.end()) {
-					offender = edit.Name;
-					return PipelineDocumentStatus::UnknownName;
-				}
-				graph.SetEnabled(found->second, edit.Enabled);
-				break;
-			}
-			}
+		const PortSpec *OutputAt(const NodeKindSpec &kind, core::Name port, size_t position) {
+			if (!port.IsValid()) return position < kind.Outputs.size() ? &kind.Outputs[position] : nullptr;
+			for (const PortSpec &output : kind.Outputs)
+				if (output.Name == port) return &output;
+			return nullptr;
 		}
 
-		if (!closePending()) {
-			return PipelineDocumentStatus::Refused;
+		// One output's request for a width.
+		struct PrecisionRequest {
+			core::Name Node;
+			Precision Word = Precision::Float16;
+			ResourceFormat Format = ResourceFormat::RGBA16F;
+		};
+
+		bool NamesPrecision(const Node &node) {
+			return std::any_of(
+				node.Parameters.begin(), node.Parameters.end(), [](const NodeParameter &setting) {
+					const std::string_view key = setting.Key.Text();
+					return key == PRECISION_SETTING || key.starts_with(PRECISION_PORT_SETTING);
+				}
+			);
+		}
+
+		std::string EveryPrecision() {
+			std::string words(PRECISION_AUTO);
+			for (uint8_t value = 0; value <= static_cast<uint8_t>(LAST_PRECISION); ++value)
+				words += std::string(", ") + Describe(static_cast<Precision>(value));
+			return words;
+		}
+
+		// Reads one node's settings into a request per output of its kind.
+		PipelineDocumentStatus RequestsOf(
+			const Node &node,
+			const NodeKindSpec &kind,
+			std::vector<std::optional<PrecisionRequest>> &requests,
+			PipelineDocumentError &error
+		) {
+			const std::string who = "node " + Quoted(node.Name);
+			requests.assign(kind.Outputs.size(), std::nullopt);
+			std::optional<Precision> general;
+			for (const NodeParameter &setting : node.Parameters) {
+				const std::string_view key = setting.Key.Text();
+				const bool every = key == PRECISION_SETTING;
+				if (!every && !key.starts_with(PRECISION_PORT_SETTING)) continue;
+
+				size_t output = kind.Outputs.size();
+				if (!every) {
+					const core::Name port(key.substr(PRECISION_PORT_SETTING.size()));
+					for (size_t index = 0; index < kind.Outputs.size(); ++index)
+						if (kind.Outputs[index].Name == port) output = index;
+					if (output == kind.Outputs.size())
+						return Refuse(
+							error,
+							PipelineDocumentStatus::BadSetting,
+							node.Name,
+							who + " has no output " + Quoted(port) + " to set a precision for"
+						);
+				}
+				if (setting.Value == PRECISION_AUTO) continue;
+				Precision word{};
+				if (!ParsePrecision(setting.Value, word))
+					return Refuse(
+						error,
+						PipelineDocumentStatus::BadSetting,
+						node.Name,
+						who + " sets \"" + std::string(key) + "\" to \"" + setting.Value +
+							"\", which is not a precision; use one of " + EveryPrecision()
+					);
+				if (every) {
+					general = word;
+					continue;
+				}
+				ResourceFormat format{};
+				std::string reason;
+				if (!CheckPrecision(kind.Outputs[output], word, format, reason))
+					return Refuse(error, PipelineDocumentStatus::BadSetting, node.Name, who + ": " + reason);
+				requests[output] = PrecisionRequest{node.Name, word, format};
+			}
+			if (!general) return PipelineDocumentStatus::Ok;
+
+			bool fits = false;
+			std::string first;
+			for (size_t index = 0; index < kind.Outputs.size(); ++index) {
+				ResourceFormat format{};
+				std::string reason;
+				if (!CheckPrecision(kind.Outputs[index], *general, format, reason)) {
+					if (first.empty()) first = reason;
+					continue;
+				}
+				fits = true;
+				if (!requests[index]) requests[index] = PrecisionRequest{node.Name, *general, format};
+			}
+			if (!fits)
+				return Refuse(
+					error,
+					PipelineDocumentStatus::BadSetting,
+					node.Name,
+					who + " has no output that can be " + Describe(*general) +
+						(first.empty() ? std::string() : ": " + first)
+				);
+			return PipelineDocumentStatus::Ok;
+		}
+
+		// Puts every precision setting onto the resource its output writes.
+		PipelineDocumentStatus ResolvePrecision(Replayed &replayed, PipelineDocumentError &error) {
+			if (std::none_of(replayed.Nodes.begin(), replayed.Nodes.end(), NamesPrecision))
+				return PipelineDocumentStatus::Ok;
+
+			std::vector<std::optional<PrecisionRequest>> asked(replayed.Resources.size());
+			for (const Node &node : replayed.Nodes) {
+				if (!node.Enabled || !NamesPrecision(node)) continue;
+				const NodeKindSpec *kind = FindNodeKind(node.Kind);
+				if (kind == nullptr)
+					return Refuse(
+						error,
+						PipelineDocumentStatus::BadSetting,
+						node.Name,
+						"node " + Quoted(node.Name) + " sets a precision but its kind " + Quoted(node.Kind) +
+							" is not registered, so its outputs are unknown"
+					);
+				std::vector<std::optional<PrecisionRequest>> requests;
+				if (const auto read = RequestsOf(node, *kind, requests, error);
+					read != PipelineDocumentStatus::Ok)
+					return read;
+				for (size_t index = 0; index < node.Writes.size(); ++index) {
+					const PortSpec *port = OutputAt(*kind, node.WritePorts[index], index);
+					if (port == nullptr) continue;
+					const auto &request = requests[static_cast<size_t>(port - kind->Outputs.data())];
+					if (!request) continue;
+					auto &held = asked[node.Writes[index].Value - 1];
+					if (held && held->Format != request->Format)
+						return Refuse(
+							error,
+							PipelineDocumentStatus::PrecisionConflict,
+							replayed.Resources[node.Writes[index].Value - 1].Name,
+							"resource " + Quoted(replayed.Resources[node.Writes[index].Value - 1].Name) +
+								" is " + Describe(held->Word) + " for node " + Quoted(held->Node) + " and " +
+								Describe(request->Word) + " for node " + Quoted(request->Node) +
+								"; give both one precision"
+						);
+					held = request;
+				}
+			}
+
+			// The other passes that write the same target have to be able to as well.
+			for (const Node &node : replayed.Nodes) {
+				if (!node.Enabled) continue;
+				const NodeKindSpec *kind = FindNodeKind(node.Kind);
+				for (size_t index = 0; kind != nullptr && index < node.Writes.size(); ++index) {
+					const auto &held = asked[node.Writes[index].Value - 1];
+					const PortSpec *port = OutputAt(*kind, node.WritePorts[index], index);
+					if (!held || held->Node == node.Name || port == nullptr) continue;
+					ResourceFormat format{};
+					std::string reason;
+					if (!CheckPrecision(*port, held->Word, format, reason))
+						return Refuse(
+							error,
+							PipelineDocumentStatus::PrecisionConflict,
+							replayed.Resources[node.Writes[index].Value - 1].Name,
+							"node " + Quoted(held->Node) + " asks for " + Describe(held->Word) +
+								" and node " + Quoted(node.Name) + " writes the same resource: " + reason
+						);
+				}
+			}
+
+			for (size_t index = 0; index < asked.size(); ++index) {
+				if (!asked[index]) continue;
+				ResourceFormat &format = replayed.Resources[index].Format;
+				// A declared format of that width already stays, which keeps sRGB targets sRGB.
+				Precision own{};
+				if (PrecisionOf(format, own) && own == asked[index]->Word &&
+					NumericClassOf(format) == NumericClassOf(asked[index]->Format) &&
+					ChannelCount(format) == ChannelCount(asked[index]->Format))
+					continue;
+				format = asked[index]->Format;
+			}
+			return PipelineDocumentStatus::Ok;
+		}
+
+		ResourceDesc DescOf(const Edit &edit) {
+			return {
+				.Name = edit.Name,
+				.Kind = edit.Resource,
+				.Format = edit.Format,
+				.Width = edit.Width,
+				.Height = edit.Height,
+				.External = edit.External || edit.Lifetime != ResourceLifetime::Transient,
+				.Divisor = edit.Divisor,
+				.Access = edit.Access,
+				.Samples = edit.Samples,
+				.Depth = edit.Depth,
+				.Layers = edit.Layers,
+				.FirstMip = edit.FirstMip,
+				.MipCount = edit.MipCount,
+				.ColourSpace = edit.ColourSpace,
+				.AlphaSpace = edit.AlphaSpace,
+				.BufferStride = edit.BufferStride,
+				.Lifetime = edit.Lifetime,
+				.Owner = edit.Owner,
+				.HistoryGeneration = edit.HistoryGeneration,
+			};
+		}
+
+		// Reads a flat document's edits into nodes and resources.
+		//
+		// **A node is a run of edits**, because `RenderGraph::AddNode` takes a whole
+		// node and the document states its reads, writes and settings as separate
+		// lines. A `resource`, `node` or `enable` line ends the run.
+		PipelineDocumentStatus
+		Collect(const PipelineDocument &document, Replayed &out, PipelineDocumentError &error) {
+			std::unordered_map<uint32_t, ResourceId> resources;
+			std::unordered_map<uint32_t, size_t> nodes;
+			bool building = false;
+			// How many `writes` lines the open node has had, empty slots included.
+			size_t written = 0;
+
+			const auto declare = [&](const Edit &resource) {
+				out.Resources.push_back(DescOf(resource));
+				resources[resource.Name.Id()] = ResourceId{static_cast<uint32_t>(out.Resources.size())};
+			};
+			const auto noNode = [&](const Edit &edit, core::Name offender) {
+				return Refuse(
+					error,
+					PipelineDocumentStatus::UnknownName,
+					offender,
+					std::string("a `") + Describe(edit.Kind) + "` line for " + Quoted(offender) +
+						" has no node above it"
+				);
+			};
+			const auto unknownNode = [&](core::Name name) {
+				return Refuse(
+					error,
+					PipelineDocumentStatus::UnknownName,
+					name,
+					"no node " + Quoted(name) + " is declared above the line that names it"
+				);
+			};
+
+			for (const Edit &edit : document.Edits()) {
+				if (edit.Kind == EditKind::AddResource || edit.Kind == EditKind::AddNode ||
+					edit.Kind == EditKind::Enable)
+					building = false;
+
+				switch (edit.Kind) {
+				case EditKind::AddResource:
+					if (!edit.Name.IsValid() || resources.contains(edit.Name.Id()))
+						return Refuse(
+							error,
+							PipelineDocumentStatus::Refused,
+							edit.Name,
+							edit.Name.IsValid()
+								? "resource " + Quoted(edit.Name) + " is already declared above this line"
+								: std::string("a resource has no name")
+						);
+					declare(edit);
+					break;
+				case EditKind::AddNode:
+					nodes[edit.Name.Id()] = out.Nodes.size();
+					out.Nodes.push_back({});
+					out.Nodes.back().Name = edit.Name;
+					out.Nodes.back().Kind = edit.NodeKind;
+					out.Nodes.back().Scope = edit.Scope;
+					building = true;
+					written = 0;
+					break;
+				case EditKind::Set: {
+					if (!edit.Key.IsValid()) return noNode(edit, edit.Key);
+					Node *node = building ? &out.Nodes.back() : nullptr;
+					if (edit.Name.IsValid()) {
+						const auto found = nodes.find(edit.Name.Id());
+						if (found == nodes.end()) return unknownNode(edit.Name);
+						node = &out.Nodes[found->second];
+					}
+					if (node == nullptr) return noNode(edit, edit.Key);
+
+					const auto existing = std::find_if(
+						node->Parameters.begin(), node->Parameters.end(), [&](const NodeParameter &setting) {
+							return setting.Key == edit.Key;
+						}
+					);
+					if (existing != node->Parameters.end())
+						existing->Value = edit.Value;
+					else
+						node->Parameters.push_back({edit.Key, edit.Value});
+					break;
+				}
+				case EditKind::Reads:
+				case EditKind::Writes: {
+					if (!building) return noNode(edit, edit.Target);
+					Node &node = out.Nodes.back();
+					const size_t position = edit.Kind == EditKind::Writes ? written++ : 0;
+
+					// **An unnamed target is an empty slot, not a mistake.** An
+					// editor's node has a fixed row of ports and some of them are
+					// unwired; writing one line per row - empty ones included - is
+					// what lets a reader put each binding back in the row it came
+					// from, because a document has no slot index and position in
+					// the list is the index. The runtime has no such notion, so
+					// this is where the two part company.
+					if (!edit.Target.IsValid()) break;
+					auto found = resources.find(edit.Target.Id());
+					if (found == resources.end() && edit.Kind == EditKind::Writes) {
+						if (const std::optional<Edit> implied = DeclaredByPort(node.Kind, edit, position)) {
+							declare(*implied);
+							found = resources.find(edit.Target.Id());
+						}
+					}
+					if (found == resources.end())
+						return Refuse(
+							error,
+							PipelineDocumentStatus::UnknownName,
+							edit.Target,
+							"node " + Quoted(node.Name) +
+								(edit.Kind == EditKind::Reads
+									 ? " reads " + Quoted(edit.Target) +
+										   ", which nothing above it declares or writes"
+									 : " writes " + Quoted(edit.Target) +
+										   ", which has no `resource` line and no output port of kind " +
+										   Quoted(node.Kind) + " to declare it")
+						);
+					if (edit.Kind == EditKind::Reads) {
+						node.Reads.push_back(found->second);
+						node.ReadPorts.push_back(edit.Key);
+					} else {
+						node.Writes.push_back(found->second);
+						node.WritePorts.push_back(edit.Key);
+					}
+					break;
+				}
+				case EditKind::Enable: {
+					const auto found = nodes.find(edit.Name.Id());
+					if (found == nodes.end()) return unknownNode(edit.Name);
+					out.Nodes[found->second].Enabled = edit.Enabled;
+					break;
+				}
+				case EditKind::Move:
+					// **Ignored, and that is the whole point of it.** See `EditKind::Move`:
+					// where a box sits must not be able to change what a frame computes.
+				case EditKind::Group:
+				case EditKind::Comment:
+				case EditKind::Mute:
+				case EditKind::Preview:
+					// Authoring records survive text replay but cannot alter runtime work.
+				case EditKind::Output:
+					break;
+				case EditKind::Input:
+					// Handled once every resource is known.
+					break;
+				}
+			}
+
+			// A subgraph on its own has nobody to hand it anything, so what it would
+			// be given counts as already there.
+			for (const Edit &edit : document.Edits()) {
+				if (edit.Kind != EditKind::Input) continue;
+				if (const auto found = resources.find(edit.Name.Id()); found != resources.end())
+					out.Resources[found->second.Value - 1].External = true;
+			}
+			return PipelineDocumentStatus::Ok;
+		}
+	}
+
+	std::optional<Edit> DeclaredByPort(core::Name kind, const Edit &write, size_t position) {
+		const NodeKindSpec *spec = FindNodeKind(kind);
+		const PortSpec *port = spec == nullptr ? nullptr : OutputAt(*spec, write.Key, position);
+		if (port == nullptr) return std::nullopt;
+		return Edit{
+			.Kind = EditKind::AddResource,
+			.Name = write.Target,
+			.Resource = port->Kind,
+			.Format = port->Format,
+			.Lifetime = spec->Lifetime,
+		};
+	}
+
+	PipelineDocumentStatus ReplayDocument(
+		const PipelineDocument &document,
+		const PipelineSet *library,
+		RenderGraph &graph,
+		PipelineDocumentError &error
+	) {
+		PipelineExpansion expansion;
+		if (const auto expanded = ExpandDocument(document, library, expansion, error);
+			expanded != PipelineDocumentStatus::Ok)
+			return expanded;
+		Replayed replayed;
+		if (const auto collected = Collect(expansion.Flat, replayed, error);
+			collected != PipelineDocumentStatus::Ok)
+			return collected;
+		if (const auto resolved = ResolvePrecision(replayed, error); resolved != PipelineDocumentStatus::Ok)
+			return resolved;
+
+		for (const ResourceDesc &resource : replayed.Resources)
+			if (!graph.AddResource(resource).IsValid())
+				return Refuse(
+					error,
+					PipelineDocumentStatus::Refused,
+					resource.Name,
+					"the graph refused resource " + Quoted(resource.Name) + ": it holds at most " +
+						std::to_string(RenderGraph::MAXIMUM_RESOURCES) +
+						", and samples, depth, layers and mips start at one"
+				);
+		for (Node &node : replayed.Nodes) {
+			const core::Name name = node.Name;
+			const bool enabled = node.Enabled;
+			const NodeId added = graph.AddNode(std::move(node));
+			if (!added.IsValid())
+				return Refuse(
+					error,
+					PipelineDocumentStatus::Refused,
+					name,
+					"the graph refused node " + Quoted(name) +
+						": it needs a name, and a graph holds at most " +
+						std::to_string(RenderGraph::MAXIMUM_NODES)
+				);
+			graph.SetEnabled(added, enabled);
 		}
 		return PipelineDocumentStatus::Ok;
 	}
 
-	PipelineDocumentStatus Build(const PipelineDocument &document, RenderGraph &graph, core::Name &offender) {
-		const PipelineDocumentStatus replay = ReplayDocument(document, graph, offender);
+	PipelineDocumentStatus
+	ReplayDocument(const PipelineDocument &document, RenderGraph &graph, core::Name &offender) {
+		PipelineDocumentError error;
+		const PipelineDocumentStatus replayed = ReplayDocument(document, nullptr, graph, error);
+		if (replayed != PipelineDocumentStatus::Ok) offender = error.Offender;
+		return replayed;
+	}
+
+	PipelineDocumentStatus Build(
+		const PipelineDocument &document,
+		const PipelineSet *library,
+		RenderGraph &graph,
+		PipelineDocumentError &error
+	) {
+		if (IsSubgraph(document))
+			return Refuse(
+				error,
+				PipelineDocumentStatus::Subgraph,
+				{},
+				"this pipeline has `input` or `output` lines, so it is a part to place in a frame and "
+				"not a frame"
+			);
+		const PipelineDocumentStatus replay = ReplayDocument(document, library, graph, error);
 		if (replay != PipelineDocumentStatus::Ok) return replay;
 
 		// **Compiled here rather than left to the caller.** A document that
@@ -348,11 +665,20 @@ namespace engine::graph {
 		// load is the difference between a diagnostic naming the node and a
 		// frame lit by whatever was in that memory.
 		ExecutionSchedule schedule;
-		if (CompileSchedule(graph, schedule, offender) != ScheduleStatus::Ok) {
+		const ScheduleStatus compiled = CompileSchedule(graph, schedule, error.Offender);
+		if (compiled != ScheduleStatus::Ok) {
+			error.Reason = Quoted(error.Offender) + ": " + Describe(compiled);
 			return PipelineDocumentStatus::Invalid;
 		}
-
+		error = {};
 		return PipelineDocumentStatus::Ok;
+	}
+
+	PipelineDocumentStatus Build(const PipelineDocument &document, RenderGraph &graph, core::Name &offender) {
+		PipelineDocumentError error;
+		const PipelineDocumentStatus built = Build(document, nullptr, graph, error);
+		offender = error.Offender;
+		return built;
 	}
 
 	std::unordered_map<uint32_t, std::pair<float, float>> PositionsOf(const PipelineDocument &document) {
@@ -371,89 +697,98 @@ namespace engine::graph {
 	}
 
 	namespace {
+		// A resource field with a value of its own, as `key=value`.
+		template <typename T> void AppendField(std::string &out, const char *key, T value, T usual) {
+			if (value == usual) return;
+			out += std::string(" ") + key + '=';
+			if constexpr (std::is_same_v<T, uint32_t>)
+				out += std::to_string(value);
+			else
+				out += Describe(value);
+		}
+
+		void AppendResource(std::string &out, const Edit &edit) {
+			const Edit usual;
+			out.push_back(' ');
+			AppendQuoted(out, edit.Name.Text());
+			out += ' ' + std::string(ResourceText(edit.Resource)) + ' ' + Describe(edit.Format);
+			if (edit.Width != 0 || edit.Height != 0)
+				out += " size=" + std::to_string(edit.Width) + 'x' + std::to_string(edit.Height);
+			AppendField(out, "divisor", edit.Divisor, usual.Divisor);
+			if (edit.External) out += " external=yes";
+			AppendField(out, "access", edit.Access, usual.Access);
+			AppendField(out, "samples", edit.Samples, usual.Samples);
+			AppendField(out, "depth", edit.Depth, usual.Depth);
+			AppendField(out, "layers", edit.Layers, usual.Layers);
+			AppendField(out, "first-mip", edit.FirstMip, usual.FirstMip);
+			AppendField(out, "mips", edit.MipCount, usual.MipCount);
+			AppendField(out, "colour-space", edit.ColourSpace, usual.ColourSpace);
+			AppendField(out, "alpha", edit.AlphaSpace, usual.AlphaSpace);
+			AppendField(out, "stride", edit.BufferStride, usual.BufferStride);
+			AppendField(out, "lifetime", edit.Lifetime, usual.Lifetime);
+			if (edit.Owner.IsValid()) {
+				out += " owner=";
+				AppendQuoted(out, edit.Owner.Text());
+			}
+			AppendField(out, "generation", edit.HistoryGeneration, usual.HistoryGeneration);
+		}
+
 		// One edit per line, shared by the document and the set writer.
 		void AppendEdits(std::string &out, const PipelineDocument &document) {
+			const auto name = [&out](core::Name text) {
+				out.push_back(' ');
+				AppendQuoted(out, text.Text());
+			};
 			for (const Edit &edit : document.Edits()) {
 				out += Describe(edit.Kind);
 
 				switch (edit.Kind) {
 				case EditKind::AddResource:
-					out.push_back(' ');
-					AppendQuoted(out, edit.Name.Text());
-					out += ' ' + std::string(ResourceText(edit.Resource));
-					out += ' ' + std::string(Describe(edit.Format));
-					out += ' ' + std::to_string(edit.Width) + ' ' + std::to_string(edit.Height);
-					out += ' ' + std::to_string(edit.Divisor);
-					out += ' ' + std::string(FlagText(edit.External));
-					out += ' ' + std::string(Describe(edit.Access));
-					out += ' ' + std::to_string(edit.Samples);
-					out += ' ' + std::to_string(edit.Depth);
-					out += ' ' + std::to_string(edit.Layers);
-					out += ' ' + std::to_string(edit.FirstMip);
-					out += ' ' + std::to_string(edit.MipCount);
-					out += ' ' + std::string(Describe(edit.ColourSpace));
-					out += ' ' + std::string(Describe(edit.AlphaSpace));
-					out += ' ' + std::to_string(edit.BufferStride);
-					out += ' ' + std::string(Describe(edit.Lifetime));
-					out.push_back(' ');
-					AppendQuoted(out, edit.Owner.Text());
-					out += ' ' + std::to_string(edit.HistoryGeneration);
+					AppendResource(out, edit);
 					break;
 				case EditKind::AddNode:
-					out.push_back(' ');
-					AppendQuoted(out, edit.Name.Text());
-					out.push_back(' ');
-					AppendQuoted(out, edit.NodeKind.Text());
+					name(edit.Name);
+					if (edit.NodeKind != edit.Name) name(edit.NodeKind);
 					out += ' ' + std::string(Describe(edit.Scope));
-					// Kept as false in version 2 documents so older readers retain the
-					// same token shape. The old optional field never affected a schedule.
-					out += " no";
 					break;
 				case EditKind::Reads:
 				case EditKind::Writes:
-					out.push_back(' ');
-					AppendQuoted(out, edit.Target.Text());
-					if (edit.Key.IsValid()) {
-						out.push_back(' ');
-						AppendQuoted(out, edit.Key.Text());
-					}
+					name(edit.Target);
+					if (edit.Key.IsValid()) name(edit.Key);
 					break;
 				case EditKind::Enable:
-					out.push_back(' ');
-					AppendQuoted(out, edit.Name.Text());
+				case EditKind::Mute:
+					name(edit.Name);
 					out += ' ' + std::string(FlagText(edit.Enabled));
 					break;
 				case EditKind::Set:
-					out.push_back(' ');
-					AppendQuoted(out, edit.Key.Text());
+					name(edit.Key);
 					out.push_back(' ');
 					AppendQuoted(out, edit.Value);
+					if (edit.Name.IsValid()) name(edit.Name);
 					break;
 				case EditKind::Move:
-					out.push_back(' ');
-					AppendQuoted(out, edit.Name.Text());
+					name(edit.Name);
 					out += ' ' + Rounded(edit.X) + ' ' + Rounded(edit.Y);
 					break;
 				case EditKind::Group:
-					out.push_back(' ');
-					AppendQuoted(out, edit.Name.Text());
-					out.push_back(' ');
-					AppendQuoted(out, edit.Target.Text());
+					name(edit.Name);
+					name(edit.Target);
 					break;
 				case EditKind::Comment:
-					out.push_back(' ');
-					AppendQuoted(out, edit.Name.Text());
+					name(edit.Name);
 					out.push_back(' ');
 					AppendQuoted(out, edit.Value);
 					break;
-				case EditKind::Mute:
-					out.push_back(' ');
-					AppendQuoted(out, edit.Name.Text());
-					out += ' ' + std::string(FlagText(edit.Enabled));
-					break;
 				case EditKind::Preview:
-					out.push_back(' ');
-					AppendQuoted(out, edit.Target.Text());
+					name(edit.Target);
+					break;
+				case EditKind::Input:
+					name(edit.Name);
+					if (edit.Optional) out += " optional";
+					break;
+				case EditKind::Output:
+					name(edit.Name);
 					break;
 				}
 
@@ -461,133 +796,334 @@ namespace engine::graph {
 			}
 		}
 
-		// One edit from one line of a version 1, 2 or 3 document.
-		bool ParseEdit(std::string_view whole, int version, Edit &edit) {
-			std::string_view line = whole;
-			const std::string_view word = TakeWord(line);
+		// One line being read, which remembers the first thing it did not find.
+		class LineReader {
+		  public:
+			explicit LineReader(std::string_view line) : Rest(line) {}
 
-			std::string name;
-			std::string second;
-			bool parsed = true;
+			bool Name(core::Name &out, const char *expected) {
+				std::string text;
+				if (!Need(TakeQuoted(Rest, text), expected)) return false;
+				out = core::Name(text);
+				return true;
+			}
+			bool Text(std::string &out, const char *expected) {
+				return Need(TakeQuoted(Rest, out), expected);
+			}
+			bool Number(uint32_t &out, const char *expected) {
+				return Need(TakeUnsigned(Rest, out), expected);
+			}
+			bool Coordinate(float &out, const char *expected) {
+				return Need(TakeCoordinate(Rest, out), expected);
+			}
+			bool Flag(bool &out) {
+				return Need(TakeFlag(Rest, out), "`yes` or `no`");
+			}
+			// The next word, through one of the `Parse...` functions.
+			template <typename T, typename Parser> bool Word(T &out, Parser parse, const char *expected) {
+				return Need(parse(TakeWord(Rest), out), expected);
+			}
+			std::string_view Word() {
+				return TakeWord(Rest);
+			}
+			// Whether a quoted name comes next.
+			bool AtName() {
+				while (!Rest.empty() && Rest.front() == ' ')
+					Rest.remove_prefix(1);
+				return !Rest.empty() && Rest.front() == '"';
+			}
+			bool More() const {
+				return !AtEnd(Rest);
+			}
+			bool Need(bool found, std::string_view expected) {
+				if (!found && Expected.empty()) Expected = expected;
+				return found;
+			}
 
+			std::string_view Rest;
+			std::string Expected;
+		};
+
+		// The `key=value` fields that end a version 4 resource line.
+		bool ReadResourceFields(LineReader &line, Edit &edit) {
+			while (line.More()) {
+				line.AtName();
+				const size_t equals = line.Rest.find('=');
+				const std::string key(line.Rest.substr(0, equals));
+				if (!line.Need(
+						equals != std::string_view::npos && key.find(' ') == std::string::npos,
+						"`key=value` fields after the format"
+					))
+					return false;
+				line.Rest.remove_prefix(equals + 1);
+				if (key == "owner") {
+					if (!line.Name(edit.Owner, "a quoted name after `owner=`")) return false;
+					continue;
+				}
+				std::string_view value = line.Word();
+				const auto number = [&](uint32_t &out) {
+					std::string_view rest = value;
+					return line.Need(
+						TakeUnsigned(rest, out) && AtEnd(rest), "a whole number after `" + key + "=`"
+					);
+				};
+				const auto word = [&](auto &out, auto parse, const char *expected) {
+					return line.Need(parse(value, out), expected);
+				};
+				bool read = false;
+				if (key == "size") {
+					const size_t cross = value.find('x');
+					std::string_view width = value.substr(0, cross);
+					std::string_view height =
+						cross == std::string_view::npos ? std::string_view{} : value.substr(cross + 1);
+					read = line.Need(
+						TakeUnsigned(width, edit.Width) && TakeUnsigned(height, edit.Height),
+						"`size=` as WIDTHxHEIGHT"
+					);
+				} else if (key == "divisor") {
+					read = number(edit.Divisor);
+				} else if (key == "external") {
+					read = line.Need(TakeFlag(value, edit.External), "`external=yes` or `external=no`");
+				} else if (key == "access") {
+					read =
+						word(edit.Access, ParseResourceAccess, "an access: auto, read, write or read-write");
+				} else if (key == "samples") {
+					read = number(edit.Samples);
+				} else if (key == "depth") {
+					read = number(edit.Depth);
+				} else if (key == "layers") {
+					read = number(edit.Layers);
+				} else if (key == "first-mip") {
+					read = number(edit.FirstMip);
+				} else if (key == "mips") {
+					read = number(edit.MipCount);
+				} else if (key == "colour-space") {
+					read = word(
+						edit.ColourSpace, ParseResourceColourSpace, "a colour space: auto, linear or srgb"
+					);
+				} else if (key == "alpha") {
+					read = word(
+						edit.AlphaSpace,
+						ParseResourceAlphaSpace,
+						"an alpha space: auto, opaque, straight or premultiplied"
+					);
+				} else if (key == "stride") {
+					read = number(edit.BufferStride);
+				} else if (key == "lifetime") {
+					read = word(
+						edit.Lifetime, ParseResourceLifetime, "a lifetime: transient, external or history"
+					);
+				} else if (key == "generation") {
+					read = number(edit.HistoryGeneration);
+				} else {
+					line.Need(
+						false,
+						"a resource field and not `" + key +
+							"`: size, divisor, external, access, samples, depth, layers, first-mip, mips, "
+							"colour-space, alpha, stride, lifetime, owner or generation"
+					);
+				}
+				if (!read) return false;
+			}
+			return true;
+		}
+
+		constexpr const char *SCOPE_WORDS = "a scope: world, view or frame";
+
+		bool ReadResource(LineReader &line, int version, Edit &edit) {
+			edit.Kind = EditKind::AddResource;
+			if (!line.Name(edit.Name, "the resource's name in quotes") ||
+				!line.Word(
+					edit.Resource,
+					ResourceFromText,
+					"a resource kind: colour, depth, texture, storage, buffer, camera or entities"
+				) ||
+				!line.Word(edit.Format, ParseResourceFormat, "a format such as RGBA16F or D32F"))
+				return false;
+			if (version >= 4) return ReadResourceFields(line, edit);
+
+			// Versions 1 to 3 state every field by position.
+			if (!line.Number(edit.Width, "a width") || !line.Number(edit.Height, "a height") ||
+				!line.Number(edit.Divisor, "a divisor"))
+				return false;
+			if (version == 1) return true;
+			if (!line.Flag(edit.External)) return false;
+			if (version == 2) {
+				if (edit.External) edit.Lifetime = ResourceLifetime::External;
+				return true;
+			}
+			return line.Word(edit.Access, ParseResourceAccess, "an access word") &&
+				   line.Number(edit.Samples, "a sample count") && line.Number(edit.Depth, "a depth") &&
+				   line.Number(edit.Layers, "a layer count") && line.Number(edit.FirstMip, "a first mip") &&
+				   line.Number(edit.MipCount, "a mip count") &&
+				   line.Word(edit.ColourSpace, ParseResourceColourSpace, "a colour space") &&
+				   line.Word(edit.AlphaSpace, ParseResourceAlphaSpace, "an alpha space") &&
+				   line.Number(edit.BufferStride, "a buffer stride") &&
+				   line.Word(edit.Lifetime, ParseResourceLifetime, "a lifetime") &&
+				   line.Name(edit.Owner, "an owner in quotes") &&
+				   line.Number(edit.HistoryGeneration, "a history generation");
+		}
+
+		bool ReadNode(LineReader &line, int version, Edit &edit) {
+			edit.Kind = EditKind::AddNode;
+			if (!line.Name(edit.Name, "the node's name in quotes")) return false;
+			edit.NodeKind = edit.Name;
+			if ((version < 4 || line.AtName()) && !line.Name(edit.NodeKind, "the node's kind in quotes"))
+				return false;
+			if (!line.Word(edit.Scope, ScopeFromText, SCOPE_WORDS)) return false;
+			// Older lines end in a flag that never affected a schedule.
+			bool ignored = false;
+			return version >= 4 || line.Flag(ignored);
+		}
+
+		// One edit from one line of a document of any version. `expected` says what
+		// was missing when it returns false.
+		bool ParseEdit(std::string_view whole, int version, Edit &edit, std::string &expected) {
+			LineReader line(whole);
+			const std::string_view word = line.Word();
+			constexpr const char *NODE = "a node's name in quotes";
+			constexpr const char *RESOURCE = "a resource's name in quotes";
+
+			bool parsed = false;
 			if (word == "resource") {
-				edit.Kind = EditKind::AddResource;
-				parsed = TakeQuoted(line, name) && ResourceFromText(TakeWord(line), edit.Resource) &&
-						 ParseResourceFormat(TakeWord(line), edit.Format) && TakeUnsigned(line, edit.Width) &&
-						 TakeUnsigned(line, edit.Height) && TakeUnsigned(line, edit.Divisor);
-				if (parsed && version != 1) {
-					parsed = TakeFlag(line, edit.External);
-				}
-				if (parsed && version == 3) {
-					parsed = ParseResourceAccess(TakeWord(line), edit.Access) &&
-							 TakeUnsigned(line, edit.Samples) && TakeUnsigned(line, edit.Depth) &&
-							 TakeUnsigned(line, edit.Layers) && TakeUnsigned(line, edit.FirstMip) &&
-							 TakeUnsigned(line, edit.MipCount) &&
-							 ParseResourceColourSpace(TakeWord(line), edit.ColourSpace) &&
-							 ParseResourceAlphaSpace(TakeWord(line), edit.AlphaSpace) &&
-							 TakeUnsigned(line, edit.BufferStride) &&
-							 ParseResourceLifetime(TakeWord(line), edit.Lifetime) &&
-							 TakeQuoted(line, second) && TakeUnsigned(line, edit.HistoryGeneration);
-					edit.Owner = core::Name(second);
-				} else if (parsed && edit.External) {
-					edit.Lifetime = ResourceLifetime::External;
-				}
-				edit.Name = core::Name(name);
+				parsed = ReadResource(line, version, edit);
 			} else if (word == "node") {
-				edit.Kind = EditKind::AddNode;
-				bool ignoredOptional = false;
-				parsed = TakeQuoted(line, name) && TakeQuoted(line, second) &&
-						 ScopeFromText(TakeWord(line), edit.Scope) && TakeFlag(line, ignoredOptional);
-				edit.Name = core::Name(name);
-				edit.NodeKind = core::Name(second);
+				parsed = ReadNode(line, version, edit);
 			} else if (word == "reads" || word == "writes") {
 				edit.Kind = word == "reads" ? EditKind::Reads : EditKind::Writes;
-				parsed = TakeQuoted(line, name);
-				edit.Target = core::Name(name);
-				while (!line.empty() && line.front() == ' ') {
-					line.remove_prefix(1);
-				}
-				if (parsed && !line.empty()) {
-					parsed = TakeQuoted(line, second);
-					edit.Key = core::Name(second);
-				}
-			} else if (word == "move") {
-				edit.Kind = EditKind::Move;
-				parsed =
-					TakeQuoted(line, name) && TakeCoordinate(line, edit.X) && TakeCoordinate(line, edit.Y);
-				edit.Name = core::Name(name);
+				parsed = line.Name(edit.Target, RESOURCE) &&
+						 (!line.More() || line.Name(edit.Key, "a port name in quotes"));
 			} else if (word == "set") {
 				edit.Kind = EditKind::Set;
-				parsed = TakeQuoted(line, name) && TakeQuoted(line, second);
-				edit.Key = core::Name(name);
-				edit.Value = second;
-			} else if (word == "enable") {
-				edit.Kind = EditKind::Enable;
-				parsed = TakeQuoted(line, name) && TakeFlag(line, edit.Enabled);
-				edit.Name = core::Name(name);
+				parsed = line.Name(edit.Key, "the setting's name in quotes") &&
+						 line.Text(edit.Value, "the setting's value in quotes") &&
+						 (version < 4 || !line.More() || line.Name(edit.Name, NODE));
+			} else if (word == "enable" || word == "mute") {
+				edit.Kind = word == "enable" ? EditKind::Enable : EditKind::Mute;
+				parsed = line.Name(edit.Name, NODE) && line.Flag(edit.Enabled);
+			} else if (word == "move") {
+				edit.Kind = EditKind::Move;
+				parsed = line.Name(edit.Name, NODE) && line.Coordinate(edit.X, "a whole x in pixels") &&
+						 line.Coordinate(edit.Y, "a whole y in pixels");
 			} else if (word == "group") {
 				edit.Kind = EditKind::Group;
-				parsed = TakeQuoted(line, name) && TakeQuoted(line, second);
-				edit.Name = core::Name(name);
-				edit.Target = core::Name(second);
+				parsed = line.Name(edit.Name, NODE) && line.Name(edit.Target, "the group's name in quotes");
 			} else if (word == "comment") {
 				edit.Kind = EditKind::Comment;
-				parsed = TakeQuoted(line, name) && TakeQuoted(line, second);
-				edit.Name = core::Name(name);
-				edit.Value = second;
-			} else if (word == "mute") {
-				edit.Kind = EditKind::Mute;
-				parsed = TakeQuoted(line, name) && TakeFlag(line, edit.Enabled);
-				edit.Name = core::Name(name);
+				parsed = line.Name(edit.Name, NODE) && line.Text(edit.Value, "the comment in quotes");
 			} else if (word == "preview") {
 				edit.Kind = EditKind::Preview;
-				parsed = TakeQuoted(line, name);
-				edit.Target = core::Name(name);
+				parsed = line.Name(edit.Target, RESOURCE);
+			} else if (version >= 4 && (word == "input" || word == "output")) {
+				edit.Kind = word == "input" ? EditKind::Input : EditKind::Output;
+				parsed = line.Name(edit.Name, RESOURCE);
+				if (parsed && word == "input" && line.More())
+					parsed = edit.Optional =
+						line.Need(line.Word() == "optional", "`optional` or nothing after the input's name");
 			} else {
-				parsed = false;
+				line.Need(
+					false,
+					"a line that starts with resource, node, reads, writes, set, enable, input, output, "
+					"move, "
+					"group, comment, mute or preview"
+				);
 			}
 
 			// **Trailing text is a refusal, not something to ignore.** A line
 			// with a spare word on it is somebody's misunderstanding of the
 			// format, and accepting it silently would build something other than
 			// what they wrote.
-			return parsed && AtEnd(line);
+			parsed = parsed && line.Need(!line.More(), "the line to end there");
+			expected = std::move(line.Expected);
+			return parsed;
 		}
+
+		PipelineDocumentStatus Malformed(
+			std::string_view text,
+			std::string_view line,
+			const std::string &expected,
+			PipelineDocumentError &error
+		) {
+			const auto number = 1 + std::count(text.data(), line.data(), '\n');
+			return Refuse(
+				error,
+				PipelineDocumentStatus::Malformed,
+				core::Name(line),
+				"line " + std::to_string(number) + ": expected " + expected + ", got: " + std::string(line)
+			);
+		}
+
+		PipelineDocumentStatus NoHeader(std::string_view header, PipelineDocumentError &error) {
+			return Refuse(
+				error,
+				PipelineDocumentStatus::Malformed,
+				core::Name(header),
+				"line 1: expected `" + std::string(header) + "`, or an older version of it"
+			);
+		}
+
+		// Records parsed edits in order, renaming the one node kind saved
+		// documents may still carry under an old name: `mirror-capture` is
+		// `surface-capture`, which has no previous-frame input and no settings.
+		class SavedEdits {
+		  public:
+			void RecordInto(PipelineDocument &document, Edit edit) {
+				if (edit.Kind == EditKind::AddNode) {
+					InMirrorCapture = edit.NodeKind == core::Name("mirror-capture");
+					ReadCount = 0;
+					if (InMirrorCapture) edit.NodeKind = core::Name("surface-capture");
+				} else if (InMirrorCapture && edit.Kind == EditKind::Set) {
+					return;
+				} else if (InMirrorCapture && edit.Kind == EditKind::Reads) {
+					// An unnamed read is positional, and the previous frame was the first slot.
+					const bool first = ReadCount++ == 0;
+					if (edit.Key == core::Name("last-frame") || (first && !edit.Key.IsValid())) return;
+				}
+				document.Record(std::move(edit));
+			}
+
+		  private:
+			size_t ReadCount = 0;
+			bool InMirrorCapture = false;
+		};
 	}
 
 	std::string Write(const PipelineDocument &document) {
-		std::string out;
-		out += HEADER;
+		std::string out(HEADERS[0]);
 		out.push_back('\n');
 		AppendEdits(out, document);
 		return out;
 	}
 
-	PipelineDocumentStatus Read(std::string_view text, PipelineDocument &document, core::Name &offender) {
+	PipelineDocumentStatus
+	Read(std::string_view text, PipelineDocument &document, PipelineDocumentError &error) {
 		document.Clear();
+		const std::string_view all = text;
 		const int header = TakeHeader(text, HEADERS);
-		if (header < 0) {
-			offender = core::Name(HEADER);
-			return PipelineDocumentStatus::Malformed;
-		}
+		if (header < 0) return NoHeader(HEADERS[0], error);
+		SavedEdits saved;
 		while (!text.empty()) {
 			const std::string_view whole = NextLine(text);
-			if (whole.empty()) {
-				continue;
-			}
+			if (whole.empty()) continue;
 			Edit edit;
-			if (!ParseEdit(whole, 3 - header, edit)) {
-				offender = core::Name(whole);
-				return PipelineDocumentStatus::Malformed;
-			}
-			document.Record(std::move(edit));
+			std::string expected;
+			if (!ParseEdit(whole, NEWEST_VERSION - header, edit, expected))
+				return Malformed(all, whole, expected, error);
+			saved.RecordInto(document, std::move(edit));
 		}
+		if (NEWEST_VERSION - header <= LAST_HIDING_VERSION) StateHiddenPasses(document);
 		return PipelineDocumentStatus::Ok;
 	}
 
+	PipelineDocumentStatus Read(std::string_view text, PipelineDocument &document, core::Name &offender) {
+		PipelineDocumentError error;
+		const PipelineDocumentStatus read = Read(text, document, error);
+		if (read != PipelineDocumentStatus::Ok) offender = error.Offender;
+		return read;
+	}
+
 	std::string Write(const PipelineSet &set) {
-		std::string out;
-		out += SET_HEADER;
+		std::string out(SET_HEADERS[0]);
 		out.push_back('\n');
 		for (const core::Name name : set.Names()) {
 			AppendSection(out, name.Text());
@@ -596,22 +1132,24 @@ namespace engine::graph {
 		return out;
 	}
 
-	PipelineDocumentStatus Read(std::string_view text, PipelineSet &set, core::Name &offender) {
+	PipelineDocumentStatus Read(std::string_view text, PipelineSet &set, PipelineDocumentError &error) {
 		set.Clear();
+		const std::string_view all = text;
 		const int header = TakeHeader(text, SET_HEADERS);
-		if (header < 0) {
-			offender = core::Name(SET_HEADER);
-			return PipelineDocumentStatus::Malformed;
-		}
+		if (header < 0) return NoHeader(SET_HEADERS[0], error);
 		core::Name open;
 		PipelineDocument document;
+		SavedEdits saved;
 		const auto flush = [&] {
 			if (open.IsValid()) {
+				if (NEWEST_VERSION - header <= LAST_HIDING_VERSION) StateHiddenPasses(document);
 				set.Set(open, std::move(document));
 			}
 			document.Clear();
+			saved = {};
 		};
-		std::string refused;
+		std::string_view refused;
+		std::string expected;
 		const bool read = ReadSections(
 			text,
 			[&](std::string_view name) {
@@ -620,20 +1158,25 @@ namespace engine::graph {
 			},
 			[&](std::string_view line) {
 				Edit edit;
-				if (!ParseEdit(line, 3 - header, edit)) {
-					return false;
-				}
-				document.Record(std::move(edit));
+				if (!ParseEdit(line, NEWEST_VERSION - header, edit, expected)) return false;
+				saved.RecordInto(document, std::move(edit));
 				return true;
 			},
 			refused
 		);
 		if (!read) {
-			offender = core::Name(refused);
-			return PipelineDocumentStatus::Malformed;
+			if (expected.empty()) expected = "a `pipeline \"name\"` line first";
+			return Malformed(all, refused, expected, error);
 		}
 		flush();
 		return PipelineDocumentStatus::Ok;
+	}
+
+	PipelineDocumentStatus Read(std::string_view text, PipelineSet &set, core::Name &offender) {
+		PipelineDocumentError error;
+		const PipelineDocumentStatus read = Read(text, set, error);
+		if (read != PipelineDocumentStatus::Ok) offender = error.Offender;
+		return read;
 	}
 
 	// What each component is for, shown on hover in Studio and written into
@@ -654,1008 +1197,5 @@ namespace engine::graph {
 		// snapshot. Registering it with serialisers would claim it belonged on
 		// the wire.
 		ecs::Components::Register<PipelineSet>("graph.PipelineSet");
-	}
-
-	static PipelineDocument BuildDefaultPbrDocument(bool captureObservations) {
-		PipelineDocument document;
-
-		const auto resource = [&document](
-								  std::string_view name,
-								  ResourceKind kind,
-								  ResourceFormat format,
-								  uint32_t divisor = 1,
-								  bool external = false
-							  ) {
-			Edit edit;
-			edit.Kind = EditKind::AddResource;
-			edit.Name = core::Name(name);
-			edit.Resource = kind;
-			edit.Format = format;
-			edit.Divisor = divisor;
-			edit.External = external;
-			document.Record(std::move(edit));
-		};
-		const auto historyResource = [&document](std::string_view name) {
-			Edit edit;
-			edit.Kind = EditKind::AddResource;
-			edit.Name = core::Name(name);
-			edit.Resource = ResourceKind::Storage;
-			edit.Format = ResourceFormat::RGBA16F;
-			edit.Width = 1024;
-			edit.Height = 512;
-			edit.Lifetime = ResourceLifetime::History;
-			document.Record(std::move(edit));
-		};
-		const auto weatherBuffer = [&document](std::string_view name, uint32_t count, uint32_t stride) {
-			Edit edit;
-			edit.Kind = EditKind::AddResource;
-			edit.Name = core::Name(name);
-			edit.Resource = ResourceKind::Buffer;
-			edit.Format = ResourceFormat::R8;
-			edit.Width = count;
-			edit.Height = 1;
-			edit.BufferStride = stride;
-			edit.Lifetime = ResourceLifetime::History;
-			document.Record(std::move(edit));
-		};
-		const auto weatherImage = [&document](
-									  std::string_view name,
-									  ResourceKind kind,
-									  uint32_t divisor,
-									  ResourceLifetime lifetime = ResourceLifetime::Transient
-								  ) {
-			Edit edit;
-			edit.Kind = EditKind::AddResource;
-			edit.Name = core::Name(name);
-			edit.Resource = kind;
-			edit.Format = ResourceFormat::RGBA16F;
-			edit.Divisor = divisor;
-			edit.Lifetime = lifetime;
-			edit.External = lifetime == ResourceLifetime::External;
-			document.Record(std::move(edit));
-		};
-
-		const auto node = [&document](std::string_view name, NodeScope scope) {
-			Edit edit;
-			edit.Kind = EditKind::AddNode;
-			edit.Name = core::Name(name);
-			edit.NodeKind = core::Name(name);
-			edit.Scope = scope;
-			document.Record(std::move(edit));
-		};
-
-		const auto touches = [&document](EditKind kind, std::string_view target, std::string_view port) {
-			Edit edit;
-			edit.Kind = kind;
-			edit.Target = core::Name(target);
-			edit.Key = core::Name(port);
-			document.Record(std::move(edit));
-		};
-
-		resource("shadow", ResourceKind::Depth, ResourceFormat::D32F, 1, true);
-		resource("last-frame", ResourceKind::Colour, ResourceFormat::RGBA8_SRGB, 1, true);
-		resource("mirror-views", ResourceKind::Colour, ResourceFormat::RGBA16F, 1, true);
-		resource("world-entities", ResourceKind::Entities, ResourceFormat::R8);
-		resource("view-camera", ResourceKind::Camera, ResourceFormat::R8);
-		resource("view-entities", ResourceKind::Entities, ResourceFormat::R8);
-		resource("visible-entities", ResourceKind::Entities, ResourceFormat::R8);
-		resource("ordered-entities", ResourceKind::Entities, ResourceFormat::R8);
-		resource("resident-meshes", ResourceKind::Buffer, ResourceFormat::R8);
-		historyResource("environment-sky");
-		historyResource("environment-clouds");
-		weatherBuffer("weather-pages", 512, 16);
-		weatherBuffer("weather-previous-pages", 512, 16);
-		weatherBuffer("weather-field", 262144, 8);
-		weatherBuffer("weather-summary", 512, 16);
-		weatherImage("weather-cloud-history", ResourceKind::Texture, 2, ResourceLifetime::External);
-		weatherImage("weather-depth-history", ResourceKind::Texture, 2, ResourceLifetime::External);
-		weatherImage("weather-clouds", ResourceKind::Storage, 2);
-		weatherImage("weather-cloud-depth", ResourceKind::Storage, 2);
-		weatherImage("weather-resolved", ResourceKind::Storage, 2);
-		Edit weatherShadow;
-		weatherShadow.Kind = EditKind::AddResource;
-		weatherShadow.Name = core::Name("weather-shadow");
-		weatherShadow.Resource = ResourceKind::Storage;
-		weatherShadow.Format = ResourceFormat::RGBA16F;
-		weatherShadow.Width = 256;
-		weatherShadow.Height = 256;
-		weatherShadow.Lifetime = ResourceLifetime::History;
-		document.Record(std::move(weatherShadow));
-		resource("view-instances", ResourceKind::Buffer, ResourceFormat::R8);
-		resource("lod-instances", ResourceKind::Buffer, ResourceFormat::R8);
-		resource("albedo", ResourceKind::Colour, ResourceFormat::RGBA8_SRGB);
-		resource("normal", ResourceKind::Colour, ResourceFormat::RGB10A2);
-		resource("material", ResourceKind::Colour, ResourceFormat::RGBA8);
-		resource("emissive", ResourceKind::Colour, ResourceFormat::RGBA16F);
-		resource("mesh-uv", ResourceKind::Colour, ResourceFormat::RG16F);
-		resource("object-ids", ResourceKind::Colour, ResourceFormat::R32U);
-		resource("semantic-ids", ResourceKind::Colour, ResourceFormat::R32U);
-		resource("part-ids", ResourceKind::Colour, ResourceFormat::R32U);
-		resource("depth", ResourceKind::Depth, ResourceFormat::D24S8);
-		resource("linear-depth", ResourceKind::Colour, ResourceFormat::R32F);
-		if (captureObservations) {
-			resource("first-surface-validity", ResourceKind::Colour, ResourceFormat::R8);
-			resource("camera-motion-vectors", ResourceKind::Colour, ResourceFormat::RG16F);
-		}
-		resource("second-surface-z", ResourceKind::Depth, ResourceFormat::D24S8);
-		resource("second-surface-depth", ResourceKind::Colour, ResourceFormat::R32F);
-		resource("second-surface-validity", ResourceKind::Colour, ResourceFormat::R8);
-		resource("occlusion", ResourceKind::Colour, ResourceFormat::R8, 2, true);
-		resource("lit", ResourceKind::Colour, ResourceFormat::RGBA16F);
-		if (captureObservations) {
-			// Directional response keeps the source radiance and shadow factor before
-			// later scene passes alter the lit image.
-			resource("lighting-baseline", ResourceKind::Colour, ResourceFormat::RGBA32F);
-			resource("directional-response", ResourceKind::Colour, ResourceFormat::RGBA32F);
-			for (uint32_t index = 0; index < 4; ++index) {
-				resource(
-					"local-light-response-" + std::to_string(index),
-					ResourceKind::Colour,
-					ResourceFormat::RGBA32F
-				);
-				resource(
-					"local-light-shadow-visibility-" + std::to_string(index),
-					ResourceKind::Colour,
-					ResourceFormat::R8
-				);
-			}
-		}
-		resource("sky-lit", ResourceKind::Colour, ResourceFormat::RGBA16F);
-		resource("weather-lit", ResourceKind::Storage, ResourceFormat::RGBA16F);
-		resource("volume-lit", ResourceKind::Colour, ResourceFormat::RGBA16F);
-		resource("lens-b", ResourceKind::Colour, ResourceFormat::RGBA16F);
-		resource("lens-scratch", ResourceKind::Colour, ResourceFormat::RGBA16F);
-		resource("dof", ResourceKind::Colour, ResourceFormat::RGBA16F);
-		resource("god-rays", ResourceKind::Colour, ResourceFormat::RGBA16F);
-		resource("bloom", ResourceKind::Colour, ResourceFormat::RGBA16F);
-		resource("tonemapped", ResourceKind::Colour, ResourceFormat::RGBA8_SRGB);
-		resource("mirrored", ResourceKind::Colour, ResourceFormat::RGBA16F);
-		resource("display", ResourceKind::Colour, ResourceFormat::RGBA16F);
-		resource("wormholed", ResourceKind::Colour, ResourceFormat::RGBA16F);
-		resource("scene-image", ResourceKind::Colour, ResourceFormat::RGBA8_SRGB);
-		resource("interface-image", ResourceKind::Colour, ResourceFormat::RGBA8_SRGB, 1, true);
-		resource("composed-image", ResourceKind::Colour, ResourceFormat::RGBA8_SRGB);
-
-		// The rain exposure map and the SurfaceWetness states: the renderer owns
-		// both, so these only order their writers before the G-buffer.
-		resource("rain-exposure", ResourceKind::Buffer, ResourceFormat::R8);
-		resource("surface-wetness", ResourceKind::Buffer, ResourceFormat::R8);
-
-		node("world", NodeScope::World);
-		touches(EditKind::Writes, "world-entities", "entities");
-
-		node("mesh-residency", NodeScope::World);
-		touches(EditKind::Writes, "resident-meshes", "meshes");
-
-		node("shadow", NodeScope::World);
-		touches(EditKind::Reads, "world-entities", "entities");
-		touches(EditKind::Reads, "resident-meshes", "meshes");
-		touches(EditKind::Writes, "shadow", "shadow");
-
-		node("rain-exposure", NodeScope::World);
-		touches(EditKind::Reads, "world-entities", "entities");
-		touches(EditKind::Reads, "resident-meshes", "meshes");
-		touches(EditKind::Writes, "rain-exposure", "rain");
-
-		node("surface-wetness", NodeScope::World);
-		touches(EditKind::Reads, "rain-exposure", "rain");
-		touches(EditKind::Reads, "resident-meshes", "meshes");
-		touches(EditKind::Writes, "surface-wetness", "wetness");
-
-		node("skybox-compute", NodeScope::World);
-		touches(EditKind::Writes, "environment-sky", "sky");
-
-		node("clouds-compute", NodeScope::World);
-		touches(EditKind::Reads, "environment-sky", "sky");
-		touches(EditKind::Writes, "environment-clouds", "clouds");
-
-		node("weather-residency", NodeScope::World);
-		touches(EditKind::Writes, "weather-pages", "pages");
-		touches(EditKind::Writes, "weather-previous-pages", "previous-pages");
-
-		node("weather-field", NodeScope::World);
-		touches(EditKind::Reads, "weather-pages", "pages");
-		touches(EditKind::Writes, "weather-field", "field");
-
-		node("weather-summary", NodeScope::World);
-		touches(EditKind::Reads, "weather-field", "field");
-		touches(EditKind::Reads, "weather-pages", "pages");
-		touches(EditKind::Writes, "weather-summary", "summary");
-
-		node("weather-shadow-map", NodeScope::World);
-		touches(EditKind::Reads, "weather-field", "field");
-		touches(EditKind::Reads, "weather-pages", "pages");
-		touches(EditKind::Writes, "weather-shadow", "shadow");
-
-		node("camera", NodeScope::View);
-		touches(EditKind::Writes, "view-camera", "camera");
-
-		node("last-frame", NodeScope::View);
-		touches(EditKind::Writes, "last-frame", "image");
-
-		node("entities", NodeScope::View);
-		touches(EditKind::Writes, "view-entities", "entities");
-
-		node("cull-frustum", NodeScope::View);
-		touches(EditKind::Reads, "view-entities", "entities");
-		touches(EditKind::Reads, "view-camera", "camera");
-		touches(EditKind::Writes, "visible-entities", "entities");
-
-		node("order-draw", NodeScope::View);
-		touches(EditKind::Reads, "visible-entities", "entities");
-		touches(EditKind::Reads, "view-camera", "camera");
-		touches(EditKind::Writes, "ordered-entities", "entities");
-
-		node("delta-upload", NodeScope::View);
-		touches(EditKind::Reads, "resident-meshes", "meshes");
-		touches(EditKind::Reads, "ordered-entities", "entities");
-		touches(EditKind::Writes, "view-instances", "instances");
-
-		node("select-lod", NodeScope::View);
-		touches(EditKind::Reads, "view-instances", "instances");
-		touches(EditKind::Reads, "view-camera", "camera");
-		touches(EditKind::Writes, "lod-instances", "instances");
-
-		node("surface-capture", NodeScope::View);
-		touches(EditKind::Reads, "world-entities", "world-state");
-		touches(EditKind::Reads, "shadow", "shadow");
-		touches(EditKind::Reads, "ordered-entities", "entities");
-		touches(EditKind::Reads, "lod-instances", "instances");
-		touches(EditKind::Writes, "mirror-views", "surface");
-
-		node("gbuffer", NodeScope::View);
-		touches(EditKind::Reads, "shadow", "shadow");
-		touches(EditKind::Reads, "rain-exposure", "rain");
-		touches(EditKind::Reads, "surface-wetness", "wetness");
-		touches(EditKind::Reads, "ordered-entities", "entities");
-		touches(EditKind::Reads, "lod-instances", "instances");
-		touches(EditKind::Writes, "albedo", "albedo");
-		touches(EditKind::Writes, "normal", "normal");
-		touches(EditKind::Writes, "material", "material");
-		touches(EditKind::Writes, "emissive", "emissive");
-		touches(EditKind::Writes, "mesh-uv", "mesh-uv");
-		touches(EditKind::Writes, "object-ids", "object-ids");
-		touches(EditKind::Writes, "semantic-ids", "semantic-ids");
-		touches(EditKind::Writes, "part-ids", "part-ids");
-		touches(EditKind::Writes, "depth", "depth");
-
-		node("depth-peel", NodeScope::View);
-		touches(EditKind::Reads, "depth", "first-depth");
-		touches(EditKind::Reads, "ordered-entities", "entities");
-		touches(EditKind::Reads, "lod-instances", "instances");
-		touches(EditKind::Writes, "second-surface-z", "z");
-		touches(EditKind::Writes, "second-surface-depth", "depth");
-		touches(EditKind::Writes, "second-surface-validity", "validity");
-		document.Record({.Kind = EditKind::Enable, .Name = core::Name("depth-peel"), .Enabled = false});
-
-		node("depth-linearise", NodeScope::View);
-		touches(EditKind::Reads, "depth", "depth");
-		touches(EditKind::Writes, "linear-depth", "linear");
-
-		if (captureObservations) {
-			node("depth-validity", NodeScope::View);
-			touches(EditKind::Reads, "depth", "depth");
-			touches(EditKind::Writes, "first-surface-validity", "validity");
-
-			// The G-buffer already uses all eight portable colour attachments.
-			// Capture computes camera reprojection in a separate pass.
-			node("camera-motion", NodeScope::View);
-			touches(EditKind::Reads, "depth", "depth");
-			touches(EditKind::Writes, "camera-motion-vectors", "velocity");
-		}
-
-		node("ssao", NodeScope::View);
-		touches(EditKind::Reads, "linear-depth", "depth");
-		touches(EditKind::Reads, "normal", "normal");
-		touches(EditKind::Writes, "occlusion", "occlusion");
-
-		node("deferred-lighting", NodeScope::View);
-		touches(EditKind::Reads, "albedo", "albedo");
-		touches(EditKind::Reads, "normal", "normal");
-		touches(EditKind::Reads, "material", "material");
-		touches(EditKind::Reads, "emissive", "emissive");
-		touches(EditKind::Reads, "linear-depth", "depth");
-		touches(EditKind::Reads, "occlusion", "occlusion");
-		touches(EditKind::Reads, "shadow", "shadow");
-		touches(EditKind::Reads, "weather-shadow", "weather-shadow");
-		touches(EditKind::Writes, "lit", "colour");
-		if (captureObservations) {
-			touches(EditKind::Writes, "lighting-baseline", "lighting-baseline");
-			touches(EditKind::Writes, "directional-response", "directional-response");
-			for (uint32_t index = 0; index < 4; ++index) {
-				touches(
-					EditKind::Writes,
-					"local-light-response-" + std::to_string(index),
-					"local-light-response-" + std::to_string(index)
-				);
-				touches(
-					EditKind::Writes,
-					"local-light-shadow-visibility-" + std::to_string(index),
-					"local-light-shadow-visibility-" + std::to_string(index)
-				);
-			}
-		}
-
-		node("sky", NodeScope::View);
-		touches(EditKind::Reads, "lit", "colour");
-		touches(EditKind::Reads, "depth", "depth");
-		touches(EditKind::Reads, "environment-clouds", "environment");
-		touches(EditKind::Writes, "sky-lit", "colour");
-
-		node("weather-integrate", NodeScope::View);
-		touches(EditKind::Reads, "sky-lit", "colour");
-		touches(EditKind::Reads, "depth", "depth");
-		touches(EditKind::Reads, "weather-field", "field");
-		touches(EditKind::Reads, "weather-summary", "summary");
-		touches(EditKind::Reads, "weather-pages", "pages");
-		touches(EditKind::Reads, "weather-previous-pages", "previous-pages");
-		touches(EditKind::Writes, "weather-clouds", "clouds");
-		touches(EditKind::Writes, "weather-cloud-depth", "cloud-depth");
-
-		node("weather-history", NodeScope::View);
-		touches(EditKind::Writes, "weather-cloud-history", "history");
-		touches(EditKind::Writes, "weather-depth-history", "history-depth");
-
-		node("weather-reconstruct", NodeScope::View);
-		touches(EditKind::Reads, "sky-lit", "colour");
-		touches(EditKind::Reads, "depth", "depth");
-		touches(EditKind::Reads, "weather-clouds", "clouds");
-		touches(EditKind::Reads, "weather-cloud-depth", "cloud-depth");
-		touches(EditKind::Reads, "weather-cloud-history", "history");
-		touches(EditKind::Reads, "weather-depth-history", "history-depth");
-		touches(EditKind::Writes, "weather-resolved", "resolved");
-		touches(EditKind::Writes, "weather-lit", "colour");
-
-		node("fog", NodeScope::View);
-		touches(EditKind::Reads, "weather-lit", "colour");
-		touches(EditKind::Reads, "depth", "depth");
-		touches(EditKind::Writes, "volume-lit", "colour");
-
-		node("mirror-overlay", NodeScope::View);
-		touches(EditKind::Reads, "volume-lit", "colour");
-		touches(EditKind::Reads, "depth", "depth");
-		touches(EditKind::Reads, "mirror-views", "surface");
-		touches(EditKind::Reads, "ordered-entities", "entities");
-		touches(EditKind::Reads, "lod-instances", "instances");
-		touches(EditKind::Writes, "mirrored", "colour");
-
-		node("transparent", NodeScope::View);
-		touches(EditKind::Reads, "mirrored", "colour");
-		touches(EditKind::Reads, "depth", "depth");
-		touches(EditKind::Reads, "ordered-entities", "entities");
-		touches(EditKind::Reads, "lod-instances", "instances");
-		touches(EditKind::Writes, "display", "colour");
-
-		node("wormholes", NodeScope::View);
-		touches(EditKind::Reads, "display", "colour");
-		touches(EditKind::Reads, "linear-depth", "depth");
-		touches(EditKind::Reads, "environment-clouds", "environment");
-		touches(EditKind::Writes, "wormholed", "colour");
-
-		node("shader-lenses", NodeScope::View);
-		touches(EditKind::Reads, "wormholed", "colour");
-		touches(EditKind::Reads, "linear-depth", "depth");
-		touches(EditKind::Writes, "lens-b", "colour");
-		touches(EditKind::Writes, "lens-scratch", "scratch");
-
-		node("dof", NodeScope::View);
-		touches(EditKind::Reads, "lens-b", "colour");
-		touches(EditKind::Reads, "linear-depth", "depth");
-		touches(EditKind::Writes, "dof", "colour");
-
-		node("god-rays", NodeScope::View);
-		touches(EditKind::Reads, "dof", "colour");
-		touches(EditKind::Reads, "linear-depth", "depth");
-		touches(EditKind::Writes, "god-rays", "colour");
-
-		node("bloom", NodeScope::View);
-		touches(EditKind::Reads, "god-rays", "source");
-		touches(EditKind::Writes, "bloom", "bloom");
-
-		node("tonemap", NodeScope::View);
-		touches(EditKind::Reads, "god-rays", "colour");
-		touches(EditKind::Reads, "bloom", "bloom");
-		touches(EditKind::Writes, "tonemapped", "colour");
-
-		node("present", NodeScope::Frame);
-		touches(EditKind::Reads, "tonemapped", "image");
-		touches(EditKind::Writes, "scene-image", "image");
-
-		node("interface", NodeScope::Frame);
-		touches(EditKind::Writes, "interface-image", "image");
-
-		node("overlay", NodeScope::Frame);
-		touches(EditKind::Reads, "scene-image", "scene");
-		touches(EditKind::Reads, "interface-image", "interface");
-		touches(EditKind::Writes, "composed-image", "image");
-
-		node("output-image", NodeScope::Frame);
-		touches(EditKind::Reads, "composed-image", "image");
-
-		return document;
-	}
-
-	PipelineDocument DefaultPbrDocument() {
-		return BuildDefaultPbrDocument(false);
-	}
-
-	PipelineDocument DefaultPbrDataCaptureDocument() {
-		PipelineDocument document = BuildDefaultPbrDocument(true);
-		document.Record({.Kind = EditKind::Enable, .Name = core::Name("depth-peel"), .Enabled = true});
-		document.Record(
-			{.Kind = EditKind::AddNode,
-			 .Name = core::Name("data-capture"),
-			 .NodeKind = core::Name("capture"),
-			 .Scope = NodeScope::Frame}
-		);
-		// `lit` is retained as the immutable opaque refraction source. RGB capture
-		// reads `display`, the HDR scene after transparent composition and before
-		// optional lenses and tonemapping.
-		for (const auto &[resource, port] : std::array<std::pair<const char *, const char *>, 3>{
-				 {{"display", "source"}, {"linear-depth", "depth"}, {"normal", "normal"}}
-			 }) {
-			document.Record(
-				{.Kind = EditKind::Reads, .Target = core::Name(resource), .Key = core::Name(port)}
-			);
-		}
-		for (const auto &[node, resource] : std::array<std::pair<const char *, const char *>, 5>{
-				 {{"data-capture-albedo", "albedo"},
-				  {"data-capture-material", "material"},
-				  {"data-capture-emissive", "emissive"},
-				  {"data-capture-specular", "material"},
-				  {"data-capture-transmission", "emissive"}}
-			 }) {
-			document.Record(
-				{.Kind = EditKind::AddNode,
-				 .Name = core::Name(node),
-				 .NodeKind = core::Name("capture"),
-				 .Scope = NodeScope::Frame}
-			);
-			document.Record(
-				{.Kind = EditKind::Reads, .Target = core::Name(resource), .Key = core::Name("source")}
-			);
-		}
-		document.Record(
-			{.Kind = EditKind::AddNode,
-			 .Name = core::Name("data-capture-mesh-uv"),
-			 .NodeKind = core::Name("capture"),
-			 .Scope = NodeScope::Frame}
-		);
-		document.Record(
-			{.Kind = EditKind::Reads, .Target = core::Name("mesh-uv"), .Key = core::Name("source")}
-		);
-		document.Record(
-			{.Kind = EditKind::AddNode,
-			 .Name = core::Name("data-capture-motion-vectors"),
-			 .NodeKind = core::Name("capture"),
-			 .Scope = NodeScope::Frame}
-		);
-		document.Record(
-			{.Kind = EditKind::Reads,
-			 .Target = core::Name("camera-motion-vectors"),
-			 .Key = core::Name("source")}
-		);
-		// SSAO is a half-size R8 screen-space estimate, so it has its own source-only
-		// capture rather than pretending it shares the full-size lit attachment.
-		document.Record(
-			{.Kind = EditKind::AddNode,
-			 .Name = core::Name("data-capture-ambient-occlusion"),
-			 .NodeKind = core::Name("capture"),
-			 .Scope = NodeScope::Frame}
-		);
-		document.Record(
-			{.Kind = EditKind::Reads, .Target = core::Name("occlusion"), .Key = core::Name("source")}
-		);
-		// RGB includes fog and cloud transmission, while alpha is solid directional
-		// shadow and portal-beam visibility. ShadowVisibility derives its display plane
-		// from alpha.
-		document.Record(
-			{.Kind = EditKind::AddNode,
-			 .Name = core::Name("data-capture-directional-response"),
-			 .NodeKind = core::Name("capture"),
-			 .Scope = NodeScope::Frame}
-		);
-		document.Record(
-			{.Kind = EditKind::Reads,
-			 .Target = core::Name("directional-response"),
-			 .Key = core::Name("source")}
-		);
-		// Each requested local light has a dedicated capture node. The response resources
-		// are populated by the shading pass only when their selected light is visible.
-		const std::array<std::pair<const char *, const char *>, 8> localLightResponses{{
-			{"data-capture-local-light-response-0", "local-light-response-0"},
-			{"data-capture-local-light-response-1", "local-light-response-1"},
-			{"data-capture-local-light-response-2", "local-light-response-2"},
-			{"data-capture-local-light-response-3", "local-light-response-3"},
-			{"data-capture-local-light-shadow-visibility-0", "local-light-shadow-visibility-0"},
-			{"data-capture-local-light-shadow-visibility-1", "local-light-shadow-visibility-1"},
-			{"data-capture-local-light-shadow-visibility-2", "local-light-shadow-visibility-2"},
-			{"data-capture-local-light-shadow-visibility-3", "local-light-shadow-visibility-3"},
-		}};
-		for (const auto &[node, resource] : localLightResponses) {
-			document.Record(
-				{.Kind = EditKind::AddNode,
-				 .Name = core::Name(node),
-				 .NodeKind = core::Name("capture"),
-				 .Scope = NodeScope::Frame}
-			);
-			document.Record(
-				{.Kind = EditKind::Reads, .Target = core::Name(resource), .Key = core::Name("source")}
-			);
-		}
-		// The packed target is capture-only: native depth and material facts stay available
-		// independently, while this resource provides an opt-in GPU RGBA32F readback.
-		document.Record(
-			{.Kind = EditKind::AddResource,
-			 .Name = core::Name("packed-gpu"),
-			 .Resource = ResourceKind::Colour,
-			 .Format = ResourceFormat::RGBA32F}
-		);
-		document.Record(
-			{.Kind = EditKind::AddNode,
-			 .Name = core::Name("data-capture-pack-channels"),
-			 .NodeKind = core::Name("pack-channels"),
-			 .Scope = NodeScope::Frame}
-		);
-		for (const auto &[resource, port] : std::array<std::pair<const char *, const char *>, 4>{
-				 {{"linear-depth", "r"}, {"occlusion", "g"}, {"material", "b"}, {"material", "a"}}
-			 })
-			document.Record(
-				{.Kind = EditKind::Reads, .Target = core::Name(resource), .Key = core::Name(port)}
-			);
-		document.Record(
-			{.Kind = EditKind::Writes, .Target = core::Name("packed-gpu"), .Key = core::Name("packed")}
-		);
-		document.Record({.Kind = EditKind::Set, .Key = core::Name("r-component"), .Value = "0"});
-		document.Record({.Kind = EditKind::Set, .Key = core::Name("g-component"), .Value = "0"});
-		document.Record({.Kind = EditKind::Set, .Key = core::Name("b-component"), .Value = "0"});
-		document.Record({.Kind = EditKind::Set, .Key = core::Name("a-component"), .Value = "2"});
-		document.Record(
-			{.Kind = EditKind::AddNode,
-			 .Name = core::Name("data-capture-packed-gpu"),
-			 .NodeKind = core::Name("capture"),
-			 .Scope = NodeScope::Frame}
-		);
-		document.Record(
-			{.Kind = EditKind::Reads, .Target = core::Name("packed-gpu"), .Key = core::Name("source")}
-		);
-		// The G-buffer writes depth only for visible opaque or masked geometry. This
-		// R8 pass keeps background separate from a far-depth surface.
-		document.Record(
-			{.Kind = EditKind::AddNode,
-			 .Name = core::Name("data-capture-first-surface-validity"),
-			 .NodeKind = core::Name("capture"),
-			 .Scope = NodeScope::Frame}
-		);
-		document.Record(
-			{.Kind = EditKind::Reads,
-			 .Target = core::Name("first-surface-validity"),
-			 .Key = core::Name("source")}
-		);
-		// Validity is the primary R8 source and depth is its aligned optional R32F plane.
-		// One capture node therefore publishes both without a second render or readback epoch.
-		document.Record(
-			{.Kind = EditKind::AddNode,
-			 .Name = core::Name("data-capture-second-surface"),
-			 .NodeKind = core::Name("capture"),
-			 .Scope = NodeScope::Frame}
-		);
-		document.Record(
-			{.Kind = EditKind::Reads,
-			 .Target = core::Name("second-surface-validity"),
-			 .Key = core::Name("source")}
-		);
-		document.Record(
-			{.Kind = EditKind::Reads,
-			 .Target = core::Name("second-surface-depth"),
-			 .Key = core::Name("depth")}
-		);
-		document.Record(
-			{.Kind = EditKind::AddNode,
-			 .Name = core::Name("data-capture-object-ids"),
-			 .NodeKind = core::Name("capture"),
-			 .Scope = NodeScope::Frame}
-		);
-		document.Record(
-			{.Kind = EditKind::Reads, .Target = core::Name("object-ids"), .Key = core::Name("source")}
-		);
-		for (const auto &[node, resource] : std::array<std::pair<const char *, const char *>, 2>{
-				 {{"data-capture-semantic-ids", "semantic-ids"}, {"data-capture-part-ids", "part-ids"}}
-			 }) {
-			document.Record(
-				{.Kind = EditKind::AddNode,
-				 .Name = core::Name(node),
-				 .NodeKind = core::Name("capture"),
-				 .Scope = NodeScope::Frame}
-			);
-			document.Record(
-				{.Kind = EditKind::Reads, .Target = core::Name(resource), .Key = core::Name("source")}
-			);
-		}
-
-		return document;
-	}
-
-	PipelineDocument DefaultPortalBodyDocument(
-		bool seamProjection,
-		bool orderedLayers,
-		bool spatialOverlay,
-		bool shaderLenses,
-		size_t transparentLayerCount,
-		bool retainedAmbient,
-		bool retainedDirectional
-	) {
-		PipelineDocument document;
-		retainedAmbient = retainedAmbient || retainedDirectional;
-		if (retainedAmbient) {
-			for (const auto &[name, format] :
-				 {std::pair{"ambient-depth", ResourceFormat::R32F},
-				  std::pair{"ambient-normal", ResourceFormat::RGB10A2}}) {
-				document.Record(
-					{.Kind = EditKind::AddResource,
-					 .Name = core::Name(name),
-					 .Resource = ResourceKind::Colour,
-					 .Format = format}
-				);
-			}
-		}
-		const auto base = DefaultPbrDocument();
-		core::Name currentNode;
-		std::vector<Edit> ambientShading;
-		for (auto edit : base.Edits()) {
-			if (edit.Kind == EditKind::AddNode) currentNode = edit.Name;
-			if (edit.Kind == EditKind::AddNode && edit.Name == core::Name("sky")) break;
-			if (retainedAmbient && currentNode == core::Name("ssao") && edit.Kind == EditKind::Reads) {
-				if (edit.Key == core::Name("depth")) edit.Target = core::Name("ambient-depth");
-				if (edit.Key == core::Name("normal")) edit.Target = core::Name("ambient-normal");
-			}
-			if (retainedAmbient &&
-				(currentNode == core::Name("ssao") || currentNode == core::Name("deferred-lighting")))
-				ambientShading.push_back(edit);
-			else
-				document.Record(edit);
-		}
-		const auto resource = [&](const char *name, ResourceFormat format) {
-			document.Record(
-				{.Kind = EditKind::AddResource,
-				 .Name = core::Name(name),
-				 .Resource = ResourceKind::Colour,
-				 .Format = format}
-			);
-		};
-		const auto node = [&](const char *name, const char *kind, NodeScope scope = NodeScope::View) {
-			document.Record(
-				{.Kind = EditKind::AddNode,
-				 .Name = core::Name(name),
-				 .NodeKind = core::Name(kind),
-				 .Scope = scope}
-			);
-		};
-		const auto edge = [&](EditKind kind, const char *name, const char *port) {
-			document.Record({.Kind = kind, .Target = core::Name(name), .Key = core::Name(port)});
-		};
-		const auto appendOpaque = [&] {
-			resource("opaque-depth", ResourceFormat::R32F);
-			node("opaque-depth-export", "depth-linearise");
-			edge(EditKind::Reads, "depth", "depth");
-			edge(EditKind::Writes, "opaque-depth", "linear");
-			document.Record({.Kind = EditKind::Set, .Key = core::Name("background"), .Value = "zero"});
-		};
-		if (!retainedAmbient) appendOpaque();
-		resource("room-colour", ResourceFormat::RGBA16F);
-		resource("room-depth", ResourceFormat::R32F);
-		resource("composed-colour", ResourceFormat::RGBA16F);
-		resource("composed-depth", ResourceFormat::R32F);
-		if (retainedAmbient) {
-			resource("room-normal", ResourceFormat::RGB10A2);
-			resource("room-ambient-response", ResourceFormat::RGBA32F);
-			resource("room-lighting-baseline", ResourceFormat::RGBA32F);
-			if (retainedDirectional) resource("room-directional-response", ResourceFormat::RGBA32F);
-		}
-		node("room-image", "eye-image");
-		document.Record({.Kind = EditKind::Set, .Key = core::Name("scope"), .Value = "opaque-lighting"});
-		document.Record(
-			{.Kind = EditKind::Set, .Key = core::Name("projection"), .Value = seamProjection ? "seam" : "eye"}
-		);
-		edge(EditKind::Writes, "room-depth", "depth");
-		edge(EditKind::Writes, "room-colour", "colour");
-		if (retainedAmbient) {
-			edge(EditKind::Writes, "room-normal", "normal");
-			edge(EditKind::Writes, "room-ambient-response", "ambient-response");
-			edge(EditKind::Writes, "room-lighting-baseline", "lighting-baseline");
-			if (retainedDirectional)
-				edge(EditKind::Writes, "room-directional-response", "directional-response");
-			node("ambient-merge", "ambient-merge");
-			edge(EditKind::Reads, "linear-depth", "body-depth");
-			edge(EditKind::Reads, "normal", "body-normal");
-			edge(EditKind::Reads, "room-depth", "room-depth");
-			edge(EditKind::Reads, "room-normal", "room-normal");
-			edge(EditKind::Writes, "ambient-depth", "depth");
-			edge(EditKind::Writes, "ambient-normal", "normal");
-			for (const auto &edit : ambientShading)
-				document.Record(edit);
-			resource("room-ambient-colour", ResourceFormat::RGBA16F);
-			node("ambient-correct", "ambient-correct");
-			edge(EditKind::Reads, "room-lighting-baseline", "lighting-baseline");
-			edge(EditKind::Reads, "room-ambient-response", "response");
-			edge(EditKind::Reads, "occlusion", "occlusion");
-			if (retainedDirectional) {
-				edge(EditKind::Reads, "room-directional-response", "directional-response");
-				edge(EditKind::Reads, "room-depth", "room-depth");
-				edge(EditKind::Reads, "room-normal", "room-normal");
-				edge(EditKind::Reads, "shadow", "shadow");
-			}
-			edge(EditKind::Writes, "room-ambient-colour", "colour");
-		}
-		if (retainedAmbient) appendOpaque();
-		node("body-compose", "depth-compose");
-		edge(EditKind::Reads, "room-depth", "background-depth");
-		edge(EditKind::Reads, "lit", "foreground");
-		edge(EditKind::Reads, retainedAmbient ? "room-ambient-colour" : "room-colour", "background");
-		edge(EditKind::Reads, "opaque-depth", "foreground-depth");
-		edge(EditKind::Writes, "composed-depth", "depth");
-		edge(EditKind::Writes, "composed-colour", "colour");
-		std::string composedColour = "composed-colour", composedDepth = "composed-depth";
-		if (orderedLayers) {
-			for (int layer = static_cast<int>(std::min(transparentLayerCount, size_t{2})) - 1; layer >= 0;
-				 --layer) {
-				const auto name = "transparent-" + std::to_string(layer);
-				const auto colour = name + "-colour", depth = name + "-depth";
-				const auto outputColour = name + "-composed-colour", outputDepth = name + "-composed-depth";
-				resource(colour.c_str(), ResourceFormat::RGBA16F);
-				resource(depth.c_str(), ResourceFormat::R32F);
-				resource(outputColour.c_str(), ResourceFormat::RGBA16F);
-				resource(outputDepth.c_str(), ResourceFormat::R32F);
-				node((name + "-image").c_str(), "eye-image");
-				document.Record(
-					{.Kind = EditKind::Set, .Key = core::Name("scope"), .Value = "opaque-lighting"}
-				);
-				document.Record(
-					{.Kind = EditKind::Set,
-					 .Key = core::Name("projection"),
-					 .Value = seamProjection ? "seam" : "eye"}
-				);
-				document.Record({.Kind = EditKind::Set, .Key = core::Name("layer"), .Value = name});
-				edge(EditKind::Writes, colour.c_str(), "colour");
-				edge(EditKind::Writes, depth.c_str(), "depth");
-				node((name + "-compose").c_str(), "depth-compose");
-				document.Record({.Kind = EditKind::Set, .Key = core::Name("mode"), .Value = "premultiplied"});
-				edge(EditKind::Reads, colour.c_str(), "foreground");
-				edge(EditKind::Reads, depth.c_str(), "foreground-depth");
-				edge(EditKind::Reads, composedColour.c_str(), "background");
-				edge(EditKind::Reads, composedDepth.c_str(), "background-depth");
-				edge(EditKind::Writes, outputColour.c_str(), "colour");
-				edge(EditKind::Writes, outputDepth.c_str(), "depth");
-				composedColour = outputColour;
-				composedDepth = outputDepth;
-			}
-		}
-		if (spatialOverlay) {
-			resource("spatial-overlay-colour", ResourceFormat::RGBA16F);
-			resource("overlay-composed-colour", ResourceFormat::RGBA16F);
-			node("spatial-overlay-image", "eye-image");
-			document.Record({.Kind = EditKind::Set, .Key = core::Name("scope"), .Value = "opaque-lighting"});
-			document.Record(
-				{.Kind = EditKind::Set,
-				 .Key = core::Name("projection"),
-				 .Value = seamProjection ? "seam" : "eye"}
-			);
-			document.Record({.Kind = EditKind::Set, .Key = core::Name("layer"), .Value = "spatial-overlay"});
-			edge(EditKind::Writes, "spatial-overlay-colour", "colour");
-			node("spatial-overlay-compose", "colour-compose");
-			edge(EditKind::Reads, "spatial-overlay-colour", "foreground");
-			edge(EditKind::Reads, composedColour.c_str(), "background");
-			edge(EditKind::Writes, "overlay-composed-colour", "colour");
-			composedColour = "overlay-composed-colour";
-		}
-		if (shaderLenses) {
-			resource("body-lens-colour", ResourceFormat::RGBA16F);
-			resource("body-lens-scratch", ResourceFormat::RGBA16F);
-			node("shader-lenses", "shader-lenses");
-			edge(EditKind::Reads, composedColour.c_str(), "colour");
-			edge(EditKind::Reads, composedDepth.c_str(), "depth");
-			edge(EditKind::Writes, "body-lens-colour", "colour");
-			edge(EditKind::Writes, "body-lens-scratch", "scratch");
-			composedColour = "body-lens-colour";
-		}
-
-		node("export", "capture", NodeScope::Frame);
-		edge(EditKind::Reads, composedColour.c_str(), "source");
-		edge(EditKind::Reads, composedDepth.c_str(), "depth");
-		return document;
-	}
-
-	PipelineDocument DefaultEyeDocument() {
-		PipelineDocument result;
-		result.Record(
-			{.Kind = EditKind::AddResource,
-			 .Name = core::Name("eye-hdr"),
-			 .Resource = ResourceKind::Colour,
-			 .Format = ResourceFormat::RGBA16F}
-		);
-		const auto basis = DefaultPbrDocument();
-		bool keep = false;
-		for (auto edit : basis.Edits()) {
-			if (edit.Kind == EditKind::AddResource) {
-				if (edit.Name == core::Name("bloom") || edit.Name == core::Name("tonemapped") ||
-					edit.Name == core::Name("scene-image") || edit.Name == core::Name("interface-image") ||
-					edit.Name == core::Name("composed-image"))
-					result.Record(std::move(edit));
-				continue;
-			}
-			if (edit.Kind == EditKind::AddNode) {
-				keep = edit.Name == core::Name("bloom") || edit.Name == core::Name("tonemap") ||
-					   edit.Name == core::Name("present") || edit.Name == core::Name("interface") ||
-					   edit.Name == core::Name("overlay") || edit.Name == core::Name("output-image");
-				if (edit.Name == core::Name("bloom")) {
-					result.Record(
-						{.Kind = EditKind::AddNode,
-						 .Name = core::Name("eye-image"),
-						 .NodeKind = core::Name("eye-image"),
-						 .Scope = NodeScope::View}
-					);
-					result.Record(
-						{.Kind = EditKind::Writes,
-						 .Target = core::Name("eye-hdr"),
-						 .Key = core::Name("colour")}
-					);
-				}
-			}
-			if (!keep) continue;
-			if (edit.Kind == EditKind::Reads && edit.Target == core::Name("god-rays"))
-				edit.Target = core::Name("eye-hdr");
-			if (edit.Kind == EditKind::Reads && edit.Target == core::Name("display"))
-				edit.Target = core::Name("tonemapped");
-			result.Record(std::move(edit));
-		}
-		return result;
-	}
-
-	PipelineDocument DefaultWorldHdrDocument() {
-		// Native and captured worlds share the spatial chain before display encoding.
-		return DefaultPbrDocument();
-	}
-
-	PipelineDocument DefaultPbrTierBDocument() {
-		const PipelineDocument full = DefaultPbrDocument();
-		PipelineDocument reduced;
-		bool skipNode = false;
-		for (const Edit &edit : full.Edits()) {
-			if (edit.Kind == EditKind::AddResource) {
-				skipNode = false;
-				if (edit.Name == core::Name("depth-pyramid") || edit.Name == core::Name("occlusion") ||
-					edit.Name == core::Name("lod-instances") || edit.Name == core::Name("environment-sky") ||
-					edit.Name == core::Name("environment-clouds")) {
-					continue;
-				}
-				if (edit.Name == core::Name("weather-pages") ||
-					edit.Name == core::Name("weather-previous-pages") ||
-					edit.Name == core::Name("weather-field") || edit.Name == core::Name("weather-summary") ||
-					edit.Name == core::Name("weather-lit") || edit.Name == core::Name("weather-shadow") ||
-					edit.Name == core::Name("weather-cloud-history") ||
-					edit.Name == core::Name("weather-depth-history") ||
-					edit.Name == core::Name("weather-clouds") ||
-					edit.Name == core::Name("weather-cloud-depth") ||
-					edit.Name == core::Name("weather-resolved")) {
-					continue;
-				}
-			}
-			if (edit.Kind == EditKind::AddNode) {
-				skipNode = edit.NodeKind == core::Name("hzb") || edit.NodeKind == core::Name("ssao") ||
-						   edit.NodeKind == core::Name("select-lod") ||
-						   edit.NodeKind == core::Name("skybox-compute") ||
-						   edit.NodeKind == core::Name("clouds-compute") ||
-						   edit.NodeKind == core::Name("weather-residency") ||
-						   edit.NodeKind == core::Name("weather-field") ||
-						   edit.NodeKind == core::Name("weather-summary") ||
-						   edit.NodeKind == core::Name("weather-integrate") ||
-						   edit.NodeKind == core::Name("weather-history") ||
-						   edit.NodeKind == core::Name("weather-reconstruct") ||
-						   edit.NodeKind == core::Name("weather-shadow-map");
-			}
-			if (skipNode ||
-				(edit.Kind == EditKind::Reads &&
-				 (edit.Target == core::Name("occlusion") || edit.Target == core::Name("environment-clouds") ||
-				  edit.Target == core::Name("weather-shadow")))) {
-				continue;
-			}
-			Edit reducedEdit = edit;
-			if (reducedEdit.Kind == EditKind::Reads && reducedEdit.Target == core::Name("weather-lit")) {
-				reducedEdit.Target = core::Name("sky-lit");
-			}
-			if (reducedEdit.Kind == EditKind::Reads && reducedEdit.Target == core::Name("lod-instances")) {
-				reducedEdit.Target = core::Name("view-instances");
-			}
-			reduced.Record(std::move(reducedEdit));
-		}
-		return reduced;
-	}
-
-	PipelineDocument DefaultForwardTierCDocument() {
-		PipelineDocument document;
-		const auto resource =
-			[&document](
-				std::string_view name, ResourceKind kind, ResourceFormat format, bool external = false
-			) {
-				document.Record(
-					Edit{
-						.Kind = EditKind::AddResource,
-						.Name = core::Name(name),
-						.Resource = kind,
-						.Format = format,
-						.External = external,
-					}
-				);
-			};
-		const auto node = [&document](std::string_view name, NodeScope scope) {
-			document.Record(
-				Edit{
-					.Kind = EditKind::AddNode,
-					.Name = core::Name(name),
-					.NodeKind = core::Name(name),
-					.Scope = scope,
-				}
-			);
-		};
-		const auto touches = [&document](EditKind kind, std::string_view target, std::string_view port) {
-			document.Record(
-				Edit{
-					.Kind = kind,
-					.Target = core::Name(target),
-					.Key = core::Name(port),
-				}
-			);
-		};
-
-		resource("world-entities", ResourceKind::Entities, ResourceFormat::R8);
-		resource("view-camera", ResourceKind::Camera, ResourceFormat::R8);
-		resource("view-entities", ResourceKind::Entities, ResourceFormat::R8);
-		resource("visible-entities", ResourceKind::Entities, ResourceFormat::R8);
-		resource("ordered-entities", ResourceKind::Entities, ResourceFormat::R8);
-		resource("resident-meshes", ResourceKind::Buffer, ResourceFormat::R8);
-		resource("view-instances", ResourceKind::Buffer, ResourceFormat::R8);
-		resource("forward-colour", ResourceKind::Colour, ResourceFormat::RGB10A2);
-		resource("depth", ResourceKind::Depth, ResourceFormat::D24S8);
-		resource("scene-image", ResourceKind::Colour, ResourceFormat::RGBA8_SRGB);
-		resource("interface-image", ResourceKind::Colour, ResourceFormat::RGBA8_SRGB, true);
-		resource("composed-image", ResourceKind::Colour, ResourceFormat::RGBA8_SRGB);
-
-		node("world", NodeScope::World);
-		touches(EditKind::Writes, "world-entities", "entities");
-		node("mesh-residency", NodeScope::World);
-		touches(EditKind::Writes, "resident-meshes", "meshes");
-		node("camera", NodeScope::View);
-		touches(EditKind::Writes, "view-camera", "camera");
-		node("entities", NodeScope::View);
-		touches(EditKind::Writes, "view-entities", "entities");
-		node("cull-frustum", NodeScope::View);
-		touches(EditKind::Reads, "view-entities", "entities");
-		touches(EditKind::Reads, "view-camera", "camera");
-		touches(EditKind::Writes, "visible-entities", "entities");
-		node("order-draw", NodeScope::View);
-		touches(EditKind::Reads, "visible-entities", "entities");
-		touches(EditKind::Reads, "view-camera", "camera");
-		touches(EditKind::Writes, "ordered-entities", "entities");
-		node("delta-upload", NodeScope::View);
-		touches(EditKind::Reads, "resident-meshes", "meshes");
-		touches(EditKind::Reads, "ordered-entities", "entities");
-		touches(EditKind::Writes, "view-instances", "instances");
-		node("forward", NodeScope::View);
-		touches(EditKind::Reads, "ordered-entities", "entities");
-		touches(EditKind::Reads, "view-instances", "instances");
-		touches(EditKind::Writes, "forward-colour", "colour");
-		touches(EditKind::Writes, "depth", "depth");
-		node("present", NodeScope::Frame);
-		touches(EditKind::Reads, "forward-colour", "image");
-		touches(EditKind::Writes, "scene-image", "image");
-		node("interface", NodeScope::Frame);
-		touches(EditKind::Writes, "interface-image", "image");
-		node("overlay", NodeScope::Frame);
-		touches(EditKind::Reads, "scene-image", "scene");
-		touches(EditKind::Reads, "interface-image", "interface");
-		touches(EditKind::Writes, "composed-image", "image");
-		node("output-image", NodeScope::Frame);
-		touches(EditKind::Reads, "composed-image", "image");
-		return document;
 	}
 }

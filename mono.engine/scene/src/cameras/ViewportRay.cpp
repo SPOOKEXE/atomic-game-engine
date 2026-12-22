@@ -29,6 +29,7 @@ namespace engine::scene {
 			active->AspectRatio > 0.0f) {
 			const auto height = static_cast<float>(active->ViewportHeight);
 			viewport.Size = core::Vector2{std::round(height * active->AspectRatio), height};
+			if (const auto *points = store.Resource<ViewportPoints>()) viewport.Size = points->Size;
 		} else if (lens->ImageWidth > 0 && lens->ImageHeight > 0) {
 			viewport.Size =
 				core::Vector2{static_cast<float>(lens->ImageWidth), static_cast<float>(lens->ImageHeight)};

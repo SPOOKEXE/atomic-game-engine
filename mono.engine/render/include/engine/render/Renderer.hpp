@@ -72,6 +72,7 @@ struct SDL_Window;
 
 namespace engine::graph {
 	class PipelineDocument;
+	class PipelineSet;
 }
 
 namespace engine::imagegraph {
@@ -275,6 +276,21 @@ namespace engine::render {
 		//         upload.
 		bool AddTexture(const core::Name &name, const assets::TextureData &image, core::Name owner = {});
 
+		// Replaces the pixels of a texture that changes many times a second,
+		// keeping its handle while the size and format hold. See
+		// `TextureTable::Refill`.
+		//
+		// @param shape  Width, height and format, with empty `Pixels`.
+		// @param pixels The picture, laid out as `TextureData::Pixels`.
+		// @return As `AddTexture`.
+		// @since v0.27
+		bool RefillTexture(
+			const core::Name &name,
+			const assets::TextureData &shape,
+			std::span<const std::byte> pixels,
+			core::Name owner = {}
+		);
+
 		// Says that content is on its way under this name, and that it is not.
 		//
 		// **The fact the renderer cannot learn for itself.** It knows what it
@@ -338,11 +354,20 @@ namespace engine::render {
 		PipelineAdmissionResult SetPipelineWithResult(core::Name name, const graph::RenderGraph &pipeline);
 
 		// Builds and installs an authored document with the same diagnostics as
-		// direct graph admission.
-		PipelineAdmissionResult SetPipelineDocument(core::Name name, const graph::PipelineDocument &document);
+		// direct graph admission. A subgraph is refused: it is not a frame.
+		//
+		// @param library The set the document belongs to, where its composites look
+		//                before the built-in library. Null for the library alone.
+		PipelineAdmissionResult SetPipelineDocument(
+			core::Name name,
+			const graph::PipelineDocument &document,
+			const graph::PipelineSet *library = nullptr
+		);
 
 		// Checks an authored document against this renderer without installing it.
-		PipelineAdmissionResult ValidatePipelineDocument(const graph::PipelineDocument &document) const;
+		PipelineAdmissionResult ValidatePipelineDocument(
+			const graph::PipelineDocument &document, const graph::PipelineSet *library = nullptr
+		) const;
 
 		// Installs, or replaces, the native implementation of a custom node kind.
 		//
@@ -433,19 +458,6 @@ namespace engine::render {
 		// Borrows render-owned hook state for inspection.
 		const DataFactoryHookBind &Hooks() const;
 
-		// GPU execution time and CPU command-recording wall time for each
-		// physical pass, in microseconds and keyed by Name::Id. GPU results lag
-		// until the query pool resolves; wall time is from the latest Render.
-		//@{
-		const std::unordered_map<uint32_t, double> &PassTimings() const;
-		const std::unordered_map<uint32_t, double> &PassWallTimes() const;
-		//@}
-
-		// Sequence number of the frame whose GPU times PassTimings shows. It only
-		// grows, when a newer frame's timestamps resolve, so a caller can take
-		// each resolved frame's GPU totals exactly once.
-		uint64_t PassTimingSequence() const;
-
 		// Whether this backend can produce GPU timestamps.
 		bool Timed() const;
 
@@ -466,94 +478,49 @@ namespace engine::render {
 		// Before initialisation every feature is unavailable.
 		const DeviceCaps &Capabilities() const;
 
-		// How many times the surface pass runs per frame.
+		// How many levels of mirror-in-mirror a view captures.
 		//
-		// **In-frame recursion, and since v0.15 it is a real one.** A surface pass
-		// draws the *other* panes, and with one level it draws them flat: the
-		// only camera it has for them is the one placed from the eye, and that
-		// camera is not the one this picture is being taken from. The coordinate
-		// leaves the texture and `opaque.frag` falls back to the plain lit pane,
-		// which is the blank slab a mirror seen in a mirror used to show.
-		//
-		// This used to be a count of times to run the pass again, which fixed the
-		// staleness `D00112` was about and could never fix the viewpoint -
-		// iterating refreshes textures and never moves a camera. It is now the
-		// number of levels of a depth-first recursion, each level's camera being
-		// `scene::ReflectCamera` applied to the level above, so reflections
-		// compose. One level is the surface pass itself; the rest are the
-		// recursion's.
-		//
-		// **The meaning of a given number is unchanged**: two has always meant
-		// "two levels of mirror-in-mirror" and still does. What changed is that
-		// the second level is now drawn from where it is actually seen from.
-		//
-		// **Superlinear in visible panes**, which the iterating version was not: a
-		// level descends into every *other* pane it can see, so the passes go as
+		// A pane's picture shows the other panes in it, each captured from the
+		// camera `scene::ReflectCamera` places for that chain of reflections, so
+		// depth multiplies rather than adds: the captures go as
 		// `panes × (panes - 1) ^ (levels - 1)` before `graph::VisiblePane` takes
-		// them back down. That is why there is a ceiling now - see
-		// `MAX_SURFACE_DEPTH`.
+		// them back down. One level is a mirror with flat panes inside it.
 		//
-		// **Zero is `scene::AUTOMATIC_SURFACE_BOUNCES` and is the default.** It
-		// used to mean "no surface pass at all", which nobody ever wanted and
-		// which has a clearer spelling. What it means now is that each viewport
-		// measures the frame it just drew - how deep the chain of panes actually
-		// went, and whether the deepest level still had a pane in view it was not
-		// allowed to descend into - and draws one level deeper next frame when
-		// there was and one shallower when the depth was not being used. So a
-		// corridor of facing panes deepens itself to the ceiling and a room with
-		// one mirror in it costs one level, with nobody having stated anything.
-		// `scene::NextSurfaceBounces` is the rule and is where the argument for
-		// it being free of oscillation lives.
+		// **Zero is `scene::AUTOMATIC_SURFACE_BOUNCES` and is the default**: the
+		// renderer's own capture depth, which a `View::SurfaceBudget` replaces.
 		//
-		// **A stated number overrides the measurement outright**, and there are
-		// two of them: a world's `workspace.SurfaceBounces`, which is the one a
-		// scene author should reach for, and `--surface-bounces` on the client
-		// and the studio, which is a session overriding the world. Both arrive
-		// here, so this call does not know or care which it got. A stated number
-		// is floored at one and clamped at `MAX_SURFACE_DEPTH`.
+		// **A stated number is floored at one and clamped at
+		// `MAX_SURFACE_DEPTH`**, and there are two of them: a world's
+		// `workspace.SurfaceBounces`, which is the one a scene author should
+		// reach for, and `--surface-bounces` on the client and the studio, which
+		// is a session overriding the world. Both arrive here.
 		//
-		// **A pane with no rectangle keeps the old behaviour**, because nothing
-		// can reflect a camera through a pane it was never told about: a surface
-		// camera parented to the world, or one showing a second world, still
-		// resolves whatever chain it has by iterating -
-		// `scene::DEFAULT_SURFACE_BOUNCES` of them, since there is nothing there
-		// to measure. See `SurfaceView::PaneNormal`.
-		//
-		// @param bounces How many levels to resolve, or zero to measure it.
+		// @param bounces How many levels to capture, or zero for the default.
 		// @since v0.15
 		void SetSurfaceBounces(uint32_t bounces);
 
-		// How many surface panes a viewport draws at once.
+		// How many mirrors a view captures from its own eye.
 		//
-		// **A budget, and the frame keeps the panes covering the most screen.**
-		// A pane costs a whole render of the world into a texture, so the count
-		// is the second thing after the depth that decides what a hall of
-		// mirrors costs - `SetSurfaceBounces` is how *deep* and this is how
-		// *many*. When more panes are visible than this allows, the ones drawn
-		// are the ones with the largest share of the screen, as
-		// `graph::VisibleSurfaces` measured it; the rest keep whatever texture
-		// they last drew, so a mirror that drops out of the budget goes stale
-		// rather than blank.
+		// **A budget, and the mirrors covering the most screen keep it.** Each is
+		// a whole render of the world into a texture, so the count is the second
+		// thing after the depth that decides what a hall of mirrors costs:
+		// `SetSurfaceBounces` is how *deep* and this is how *many*. A mirror past
+		// it keeps the picture it last had, or its own tint before a first one. A
+		// mirror inside another's picture is counted by the depth and not here.
 		//
-		// **Ranked rather than taken in list order**, and that is the whole
-		// design. Dropping the last few views in the order they arrived makes
-		// which mirrors work a property of what order the level was built in,
-		// which is invisible to the author and changes when they move something.
-		// Coverage is a property of where the player is standing, which is the
-		// thing they are actually judging.
+		// **Ranked by screen size rather than taken in list order**, so which
+		// mirrors work depends on where the player is standing and not on what
+		// order the level was built in. See `SurfaceCaptureRequest::RootLimit`.
 		//
-		// **Clamped to what there is storage for.** `scene::MAX_SURFACES` bounds
-		// the slot arrays; a world asking for more is drawn at what the renderer
-		// has, exactly as an over-ambitious `SetSurfaceBounces` is.
-		//
-		// **Zero draws no surfaces at all**, which is a legitimate low-detail
-		// setting and is not a special value meaning anything else.
+		// **Clamped to `scene::MAX_SURFACES`**, which is how far the slot arrays
+		// reach. **Zero draws no mirror pictures at all**, which is a legitimate
+		// low-detail setting.
 		//
 		// The world states it as `workspace.MaxSurfaces` and
 		// `scene::SurfaceLimitOf` reads it; a host passes that through here, the
 		// same path `SurfaceBounces` takes.
 		//
-		// @param panes How many surface panes to draw per frame.
+		// @param panes How many mirrors to capture per view.
 		// @since v0.17
 		void SetSurfaceLimit(uint32_t panes);
 
@@ -724,6 +691,15 @@ namespace engine::render {
 		// @since v0.10
 		void *TextureHandle(const core::Name &name, core::Name owner = {}) const;
 
+		// Moves whenever a texture is added, replaced or dropped.
+		//
+		// For a caller that keeps an answer derived from `TextureHandle` and wants
+		// to know when to ask again.
+		//
+		// @return The revision, which is never zero.
+		// @since v0.27
+		uint64_t TextureRevision() const;
+
 		// Whether TextureHandle's RGB is decoded from sRGB during hardware sampling.
 		// Missing textures return false, with the same exact owner lookup as the handle.
 		bool TextureSamplesSRGB(const core::Name &name, core::Name owner = {}) const;
@@ -745,10 +721,21 @@ namespace engine::render {
 		//
 		// This lets a presentation scheduler distinguish a still visual state from
 		// one whose pixels changed only because a resident flipbook advanced.
-		// Static textures contribute nothing.
+		// Static textures contribute nothing. Device bodies on the move change it
+		// too, as no other input says they moved.
 		//
 		// @since v0.19
 		uint64_t TextureAnimationSignature(double seconds) const;
+
+		// `TextureAnimationSignature` without the sheets nothing has drawn, for a
+		// host deciding whether to present again. A sheet joins when it is first
+		// drawn, so this depends on what was drawn before: not for a revision that
+		// has to come out the same for the same content.
+		//
+		// @param seconds How long animation has been running.
+		// @return The signature, or zero when nothing drawn moves.
+		// @since v0.27
+		uint64_t DrawnAnimationSignature(double seconds) const;
 
 		// Changes when registered render resources are admitted, replaced or removed.
 		// Scoped to this renderer lifetime; callers also track their world/endpoint identity.
@@ -1150,6 +1137,10 @@ namespace engine::render {
 		// @return The texture, or `nullptr` before the first frame completes.
 		void *SceneTexture(size_t slot = 0) const;
 
+		// The `RenderGeneration` that drew the image `SceneTexture` returns, 0
+		// before the first one completes.
+		uint64_t SceneTextureGeneration(size_t slot = 0) const;
+
 		// The counters belonging to the completed image `SceneTexture` returns.
 		// They publish at the same fence, so a retained image is never labelled
 		// with the draw counts of a newer frame still running on the device.
@@ -1201,7 +1192,6 @@ namespace engine::render {
 			std::span<const effects::RibbonVertex> ribbonVertices,
 			std::span<const effects::RibbonRun> ribbonRuns,
 			std::span<const SceneLight> lights,
-			std::span<const scene::DrawInstance> foreign,
 			bool present,
 			core::Name pipeline,
 			uint64_t world
@@ -1218,6 +1208,11 @@ namespace engine::render {
 
 		// Rebuilds the unnamed fallback from the selected capability tier.
 		bool InstallEngineDefault(const graph::PipelineDocument &document);
+
+		// Admits every named graph again for the device that now exists, and
+		// removes the ones it cannot serve, so their views draw the fallback.
+		// A graph installed before the device was opened was checked without one.
+		void ReadmitPipelines();
 
 		struct Impl;
 		std::unique_ptr<Impl> State;
@@ -1240,7 +1235,7 @@ namespace engine::render {
 		// against the device objects `Impl` holds - so the type has to be
 		// nameable from `src/nodes/`. Naming it through one class keeps the
 		// definition private to `src/RendererState.hpp` and adds no type a
-		// consumer of this header can do anything with. `src/ViewRecording.hpp`
+		// consumer of this header can do anything with. `src/capture/ViewRecording.hpp`
 		// carries the split's argument; `docs/retired/ARCH_REVIEW.md` C2 is the finding.
 		friend class ViewRecording;
 		friend class DataFactoryHookBind;

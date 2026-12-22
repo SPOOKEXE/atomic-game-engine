@@ -46,8 +46,8 @@ namespace engine::gui::detail {
 	// keyboard. Writes only what changed, so a still canvas costs a read.
 	void ArrangeNodeCanvases(ecs::Store &store);
 
-	// The body corner radius: a `UICorner` child's when there is one,
-	// otherwise the node style's.
+	// The body corner radius: the node's own `CornerMode`, else a `UICorner`
+	// child's, else the node style's.
 	float NodeCanvasNodeRadius(const ecs::Store &store, ecs::Entity node, core::Vector2 size);
 
 	// The colour a node draws its accents in.

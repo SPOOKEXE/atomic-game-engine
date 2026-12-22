@@ -4,7 +4,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/MakeDrawInstance.hpp>
-#include <engine/scene/SurfaceAppearance.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -242,6 +242,68 @@ TEST_CASE("PartitionCasters moves casters to the front and keeps world order", "
 	// The empty range is the mirror run of a scene with no mirror in it.
 	order.clear();
 	CHECK(engine::scene::PartitionCasters(instances, order) == 0);
+}
+
+TEST_CASE(
+	"OrderByLabel gives one order whatever order the world lists its rows in", "[scene][drawinstance]"
+) {
+	std::vector<DrawInstance> instances(6);
+	const uint32_t labels[] = {3, 0, 1, 2, 0, 1};
+	for (size_t index = 0; index < instances.size(); index++)
+		instances[index].ObjectLabel = labels[index];
+	std::vector<uint32_t> order = {0, 1, 2, 3, 4, 5};
+	engine::scene::OrderByLabel(instances, order);
+	// Rows without a label, and rows that share one, stay in world order.
+	CHECK(order == std::vector<uint32_t>{1, 4, 2, 5, 3, 0});
+
+	// An index past the end counts as a row without a label.
+	order = {0, 9, 2};
+	engine::scene::OrderByLabel(instances, order);
+	CHECK(order == std::vector<uint32_t>{9, 2, 0});
+}
+
+TEST_CASE("GroupByLook gathers each look and keeps its own order", "[scene][drawinstance]") {
+	constexpr uint32_t COUNT = 900;
+	std::vector<DrawInstance> instances(COUNT);
+	std::vector<uint32_t> order(COUNT);
+	engine::scene::LookGrouping storage;
+	const engine::core::Name parts[] = {
+		engine::core::Name("trunk"), engine::core::Name("leaf"), engine::core::Name("leaf")
+	};
+	for (uint32_t index = 0; index < COUNT; index++) {
+		instances[index].Mesh = parts[index % 3];
+		// One mesh in two materials is two looks.
+		instances[index].SpecularFactor = index % 3 == 2 ? 0.5f : 1.0f;
+		order[index] = index;
+	}
+	REQUIRE(engine::scene::GroupByLook(instances, order, storage));
+	for (uint32_t at = 0; at < COUNT; at++)
+		REQUIRE(order[at] == (at % (COUNT / 3)) * 3 + at / (COUNT / 3));
+
+	// Nothing to gather: grouped already, or every entry its own look.
+	const std::vector<uint32_t> grouped = order;
+	CHECK_FALSE(engine::scene::GroupByLook(instances, order, storage));
+	CHECK(order == grouped);
+	for (uint32_t index = 0; index < COUNT; index++)
+		instances[index].SpecularFactor = static_cast<float>(index);
+	CHECK_FALSE(engine::scene::GroupByLook(instances, order, storage));
+	CHECK(order == grouped);
+
+	// Shader values are part of a look only while the mask names them.
+	std::vector<uint32_t> identity(COUNT);
+	for (uint32_t index = 0; index < COUNT; index++) {
+		instances[index] = DrawInstance{};
+		instances[index].MaterialParameters[3] = static_cast<float>(index % 2);
+		identity[index] = index;
+	}
+	order = identity;
+	CHECK_FALSE(engine::scene::GroupByLook(instances, order, storage));
+	CHECK(order == identity);
+	for (DrawInstance &instance : instances)
+		instance.MaterialParameterMask = 1u << 3;
+	REQUIRE(engine::scene::GroupByLook(instances, order, storage));
+	for (uint32_t at = 0; at < COUNT; at++)
+		REQUIRE(order[at] == (at % (COUNT / 2)) * 2 + at / (COUNT / 2));
 }
 
 // The arithmetic the shadow pass performs, exercised through the function the

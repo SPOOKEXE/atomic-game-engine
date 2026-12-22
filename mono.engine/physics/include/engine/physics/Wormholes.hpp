@@ -31,6 +31,9 @@
 // A camera arm through a stand-in asks its host to cast the far piece in the
 // far world (`AskWormholeArm`, `ServeWormholeFarCasts`).
 //
+// Streamed worlds: a rider that would come out where the cells around the far
+// mouth are not loaded waits in the throat until they are.
+//
 // Observers: the authority publishes each body rider as `scene::WormholeRiding`;
 // a replica adopts one for a body it predicts (simulates, owns through
 // `NetworkOwner`, or drives as its local character) and has no rider for.
@@ -69,7 +72,9 @@ namespace engine::physics {
 
 	// Carries the active camera through any mouth its frame's motion or its
 	// follow arm enters, so an eye walking or flying through has no pop.
-	// PreRender, after the camera is placed.
+	// PreRender, after the camera is placed. An eye that comes out of a
+	// cross-world mouth is in the far world, which `scene::EyeWorld` names until
+	// it is back. A free eye away there meets only the mouth it left by.
 	//
 	// @return Whether the camera is inside a throat after the call.
 	bool TraverseWormholeCameras(ecs::Store &store);

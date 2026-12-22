@@ -9,10 +9,11 @@
 // so a graph preview or an authored capture holds only the game image.
 
 #include "capture/ViewRecording.hpp"
+#include "pipeline/RenderCounters.hpp"
+#include "portal/DoorwayImage.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
 
 #include <engine/core/Log.hpp>
-#include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/render/capture/DataFactoryHookBind.hpp>
 
@@ -41,7 +42,7 @@ namespace engine::render {
 	}
 
 	bool ViewRecording::RecordNodeSpatialOverlay(const graph::RunContext &context) {
-		const auto *node = Pipeline->Graph.Find(context.Node);
+		const auto *node = Prepared.Pipeline->Graph.Find(context.Node);
 		if (!node || context.Writes.size() != 2) return false;
 		const auto resolve = [&](core::Name port) {
 			const auto found = std::find(node->WritePorts.begin(), node->WritePorts.end(), port);
@@ -50,10 +51,8 @@ namespace engine::render {
 					   : GraphTexture(context.Writes[found - node->WritePorts.begin()], context, true);
 		};
 		const auto colour = resolve(core::Name("colour")), depth = resolve(core::Name("z"));
-		if (!colour.IsValid() || !depth.IsValid() ||
-			colour.Format != SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT ||
-			depth.Format != SDL_GPU_TEXTUREFORMAT_D32_FLOAT || colour.Width != depth.Width ||
-			colour.Height != depth.Height)
+		if (!colour.IsValid() || !depth.IsValid() || !HoldsLight(colour.Format) ||
+			!HoldsDepth(depth.Format) || colour.Width != depth.Width || colour.Height != depth.Height)
 			return false;
 		EnterNamedPass(context.Name);
 		SDL_GPUColorTargetInfo target{};
@@ -67,39 +66,40 @@ namespace engine::render {
 		z.load_op = SDL_GPU_LOADOP_CLEAR;
 		z.store_op = SDL_GPU_STOREOP_DONT_CARE;
 		z.cycle = true;
-		auto *pass = SDL_BeginGPURenderPass(Command, &target, 1, &z);
+		auto *pass = SDL_BeginGPURenderPass(Live.Command, &target, 1, &z);
 		if (!pass) return false;
 		const SDL_GPUViewport viewport{0, 0, float(colour.Width), float(colour.Height), 0, 1};
 		SDL_SetGPUViewport(pass, &viewport);
-		if (DrawInterface && Request.GameInterfaceHook) {
-			const auto lighting = LightingAt(Request.VisibilityCameraFrame.Position, 0, 0);
-			Result.DrawCalls += Request.GameInterfaceHook->RecordWorld(
+		if (Prepared.DrawInterface && Input.GameInterfaceHook) {
+			const auto lighting = LightingAt(Input.VisibilityCameraFrame.Position, 0, 0);
+			Result.DrawCalls += Input.GameInterfaceHook->RecordWorld(
 				WorldInterfaceCapture{
-					Command,
+					Live.Command,
 					pass,
-					Matrices.ViewProjection,
-					Request.VisibilityCameraFrame,
+					Prepared.Matrices.ViewProjection,
+					Input.VisibilityCameraFrame,
 					{lighting.Ambient.x, lighting.Ambient.y, lighting.Ambient.z},
 					{lighting.Direction.x, lighting.Direction.y, lighting.Direction.z},
 					colour.Width,
-					colour.Height
+					colour.Height,
+					0,
+					0,
+					PackTargetFormats(colour.Format, depth.Format)
 				},
 				true,
 				WorldColourTarget::Hdr
 			);
 		}
 		SDL_EndGPURenderPass(pass);
-		core::Metrics::Count(
-			"render.spatial_overlay.output_bytes", uint64_t(colour.Width) * colour.Height * 8
-		);
+		Count(RenderCounter::SpatialOverlayOutputBytes, colour.Bytes());
 		return true;
 	}
 
 	bool ViewRecording::RecordNodeEyeImage(const graph::RunContext &context) {
 		EnterNamedPass(context.Name);
-		if (Request.Source == nullptr || context.Writes.empty() || context.Writes.size() > 6) return false;
-		const auto &view = *Request.Source;
-		const auto *node = Pipeline->Graph.Find(context.Node);
+		if (Input.Source == nullptr || context.Writes.empty() || context.Writes.size() > 6) return false;
+		const auto &view = *Input.Source;
+		const auto *node = Prepared.Pipeline->Graph.Find(context.Node);
 		if (node == nullptr) return false;
 		const auto *layer = node->Parameter(core::Name("layer"));
 		const bool spatialOverlay = layer && *layer == "spatial-overlay";
@@ -136,7 +136,7 @@ namespace engine::render {
 				colourId = context.Writes[i];
 		}
 		const auto target = GraphTexture(colourId, context, true);
-		if (!target.IsValid() || target.Format != SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT) return false;
+		if (!target.IsValid() || !HoldsLight(target.Format)) return false;
 		const bool paired = depthId.IsValid();
 		const bool directional = directionalId.IsValid();
 		const bool ambient = normalId.IsValid() || responseId.IsValid() || baselineId.IsValid();
@@ -147,34 +147,33 @@ namespace engine::render {
 		const auto normal = ambient ? GraphTexture(normalId, context, true) : Impl::NamedTexture{};
 		const auto response = ambient ? GraphTexture(responseId, context, true) : Impl::NamedTexture{};
 		const auto baseline = ambient ? GraphTexture(baselineId, context, true) : Impl::NamedTexture{};
-		if (ambient &&
-			(!normal.IsValid() || !response.IsValid() || !baseline.IsValid() ||
-			 baseline.Format != SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT || baseline.Width != target.Width ||
-			 baseline.Height != target.Height || normal.Format != SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM ||
-			 response.Format != SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT || normal.Width != target.Width ||
-			 normal.Height != target.Height || response.Width != target.Width ||
-			 response.Height != target.Height))
+		if (ambient && (!normal.IsValid() || !response.IsValid() || !baseline.IsValid() ||
+						!HoldsLightAndAlpha(baseline.Format) || baseline.Width != target.Width ||
+						baseline.Height != target.Height || !HoldsSurface(normal.Format) ||
+						!HoldsLightAndAlpha(response.Format) || normal.Width != target.Width ||
+						normal.Height != target.Height || response.Width != target.Width ||
+						response.Height != target.Height))
 			return false;
 		const auto directionalResponse =
 			directional ? GraphTexture(directionalId, context, true) : Impl::NamedTexture{};
 		if (directional &&
-			(!directionalResponse.IsValid() ||
-			 directionalResponse.Format != SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT ||
+			(!directionalResponse.IsValid() || !HoldsLightAndAlpha(directionalResponse.Format) ||
 			 directionalResponse.Width != target.Width || directionalResponse.Height != target.Height))
 			return false;
 		if (spatialOverlay ? paired : (layerIndex != 0 && !paired)) return false;
 		const auto depth = paired ? GraphTexture(depthId, context, true) : Impl::NamedTexture{};
-		if (paired && (!depth.IsValid() || depth.Format != SDL_GPU_TEXTUREFORMAT_R32_FLOAT ||
-					   depth.Width != target.Width || depth.Height != target.Height))
+		if (paired && (!depth.IsValid() || !HoldsDistance(depth.Format) || depth.Width != target.Width ||
+					   depth.Height != target.Height))
 			return false;
-		State->RecordPortalImports(Command, view, Request.TargetSlot);
+		State->RecordPortalImports(Live.Command, view, Input.TargetSlot);
 		for (const auto &image : State->ImportedPortals) {
 			const auto &owner = image.Binding;
 			if (handle == 0 || image.Handle != handle || owner.Layer != layerIndex ||
 				owner.World != view.World || owner.WorldName != view.WorldName ||
-				owner.ViewSlot != Request.TargetSlot || owner.Portal != view.EyeImageKey ||
+				owner.ViewSlot != Input.TargetSlot || owner.Portal != view.EyeImageKey ||
 				owner.ExpectedProjection != expectedProjection || owner.ExpectedScope != expectedScope ||
-				image.Texture == nullptr || (!image.Ready && image.Recorded != GpuCommandIdentity(Command)))
+				image.Texture == nullptr ||
+				(!image.Ready && image.Recorded != GpuCommandIdentity(Live.Command)))
 				continue;
 			if (layerIndex != 0) {
 				const auto base = std::find_if(
@@ -192,7 +191,7 @@ namespace engine::render {
 					base->Binding.Sampling != owner.Sampling || base->Width != image.Width ||
 					base->Height != image.Height || base->ContentRevision != image.ContentRevision ||
 					base->LightingRevision != image.LightingRevision ||
-					(!base->Ready && base->Recorded != GpuCommandIdentity(Command)))
+					(!base->Ready && base->Recorded != GpuCommandIdentity(Live.Command)))
 					return false;
 			}
 			if (directional && !image.DirectionalResponseTexture) return false;
@@ -212,37 +211,34 @@ namespace engine::render {
 			// Paired samples describe one surface; color filtering across depths breaks occlusion.
 			blit.filter = paired ? SDL_GPU_FILTER_NEAREST : SDL_GPU_FILTER_LINEAR;
 			blit.cycle = true;
-			SDL_BlitGPUTexture(Command, &blit);
+			SDL_BlitGPUTexture(Live.Command, &blit);
 			if (paired) {
 				blit.source.texture = image.DepthTexture;
 				blit.destination.texture = depth.Texture;
 				blit.filter = SDL_GPU_FILTER_NEAREST;
-				SDL_BlitGPUTexture(Command, &blit);
+				SDL_BlitGPUTexture(Live.Command, &blit);
 			}
 			if (ambient) {
 				blit.source.texture = image.NormalTexture;
 				blit.destination.texture = normal.Texture;
-				SDL_BlitGPUTexture(Command, &blit);
+				SDL_BlitGPUTexture(Live.Command, &blit);
 				blit.source.texture = image.AmbientResponseTexture;
 				blit.destination.texture = response.Texture;
-				SDL_BlitGPUTexture(Command, &blit);
+				SDL_BlitGPUTexture(Live.Command, &blit);
 				blit.source.texture = image.LightingBaselineTexture;
 				blit.destination.texture = baseline.Texture;
-				SDL_BlitGPUTexture(Command, &blit);
+				SDL_BlitGPUTexture(Live.Command, &blit);
 			}
 			if (directional) {
 				blit.source.texture = image.DirectionalResponseTexture;
 				blit.destination.texture = directionalResponse.Texture;
-				SDL_BlitGPUTexture(Command, &blit);
+				SDL_BlitGPUTexture(Live.Command, &blit);
 			}
-			core::Metrics::Count("render.eye_image.blits", directional ? 6 : ambient ? 5 : paired ? 2 : 1);
-			core::Metrics::Count(
-				"render.eye_image.output_bytes",
-				uint64_t(target.Width) * target.Height *
-					(directional ? 64
-					 : ambient	 ? 48
-					 : paired	 ? 12
-								 : 8)
+			Count(RenderCounter::EyeImageBlits, directional ? 6 : ambient ? 5 : paired ? 2 : 1);
+			Count(
+				RenderCounter::EyeImageOutputBytes,
+				target.Bytes() + depth.Bytes() + normal.Bytes() + response.Bytes() + baseline.Bytes() +
+					directionalResponse.Bytes()
 			);
 			return true;
 		}
@@ -254,33 +250,21 @@ namespace engine::render {
 		clear.load_op = SDL_GPU_LOADOP_CLEAR;
 		clear.store_op = SDL_GPU_STOREOP_STORE;
 		clear.cycle = true;
-		auto *pass = SDL_BeginGPURenderPass(Command, &clear, 1, nullptr);
+		auto *pass = SDL_BeginGPURenderPass(Live.Command, &clear, 1, nullptr);
 		if (pass == nullptr) return false;
 		SDL_EndGPURenderPass(pass);
 		return true;
 	}
 
 	bool ViewRecording::RecordNodeInterface(const graph::RunContext &context) {
-		ViewRecording &recording = *this;
-		if (!recording.Request.Damage.GameInterface) {
+		if (!Prepared.Damage.GameInterface) {
 			return true;
 		}
-		FrameResult &result = recording.Result;
-		SDL_GPUCommandBuffer *const command = recording.Command;
-		FrameOverlayHook *const gameInterfaceHook = recording.Request.GameInterfaceHook;
-		const bool drawInterface = recording.DrawInterface;
-		const auto enterNamedPass = [&recording](
-										core::Name name, SDL_GPUCommandBuffer *recordedCommand = nullptr
-									) { recording.EnterNamedPass(name, recordedCommand); };
-		const auto graphTexture =
-			[&recording](graph::ResourceId resource, const graph::RunContext &runContext, bool make) {
-				return recording.GraphTexture(resource, runContext, make);
-			};
 
-		enterNamedPass(context.Name);
+		EnterNamedPass(context.Name);
 		Impl::NamedTexture target;
 		for (const graph::ResourceId resource : context.Writes) {
-			target = graphTexture(resource, context, true);
+			target = GraphTexture(resource, context, true);
 			if (target.IsValid()) {
 				break;
 			}
@@ -292,73 +276,71 @@ namespace engine::render {
 
 		SDL_GPUColorTargetInfo interfaceTarget{};
 		interfaceTarget.texture = target.Texture;
+		// The screen interface belongs to the batch's last view and any other that
+		// asked for it. The rest get a clear layer.
+		const bool drawInterface = Prepared.DrawInterface && (!State->BatchActive || State->BatchFinal ||
+															  Input.Source->ScreenInterface);
+		// A hook that draws only in the window's format draws beside the image and
+		// is copied into it.
+		if (drawInterface && !Input.GameInterfaceHook->DrawScreenInto(target.Format) &&
+			target.Format != State->ColourFormat()) {
+			interfaceTarget.texture = State->EnsureInterfaceImage(target.Width, target.Height);
+			if (interfaceTarget.texture == nullptr) return false;
+		}
 		interfaceTarget.clear_color = SDL_FColor{0.0f, 0.0f, 0.0f, 0.0f};
 		interfaceTarget.load_op = SDL_GPU_LOADOP_CLEAR;
 		interfaceTarget.store_op = SDL_GPU_STOREOP_STORE;
 		interfaceTarget.cycle = true;
-		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(command, &interfaceTarget, 1, nullptr);
+		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Live.Command, &interfaceTarget, 1, nullptr);
 		if (pass == nullptr) return false;
 		if (!drawInterface) {
 			SDL_EndGPURenderPass(pass);
-			recording.ClearedInterfaceTexture = target.Texture;
-			if (recording.Request.Source->SnapshotLayersKnown &&
-				!recording.Request.Source->SnapshotScreenCommands) {
-				recording.SnapshotScreenStatus = OverlayRecordStatus::Complete;
-				recording.SnapshotNodePerformed = true;
-				recording.SnapshotNodeOutput = target.Texture;
-			} else if (recording.Request.Source->SnapshotLayersKnown &&
-					   recording.SnapshotPreparationStatus == OverlayRecordStatus::Failed) {
-				recording.SnapshotScreenStatus = OverlayRecordStatus::Failed;
-				recording.SnapshotNodeOutput = target.Texture;
+			Live.ClearedInterfaceTexture = target.Texture;
+			if (Input.Source->SnapshotLayersKnown && !Input.Source->SnapshotScreenCommands) {
+				Live.SnapshotScreenStatus = OverlayRecordStatus::Complete;
+				Live.SnapshotNodePerformed = true;
+				Live.SnapshotNodeOutput = target.Texture;
+			} else if (Input.Source->SnapshotLayersKnown &&
+					   Prepared.SnapshotPreparationStatus == OverlayRecordStatus::Failed) {
+				Live.SnapshotScreenStatus = OverlayRecordStatus::Failed;
+				Live.SnapshotNodeOutput = target.Texture;
 			}
 			return true;
 		}
-		ENGINE_PROFILE_CAT("interface pass", core::ProfileCategory::Render);
-		recording.SnapshotScreenStatus = gameInterfaceHook->RecordChecked(command, pass);
-		recording.SnapshotNodePerformed = recording.SnapshotScreenStatus == OverlayRecordStatus::Complete;
-		recording.SnapshotNodeOutput = interfaceTarget.texture;
+		ENGINE_PROFILE_CAT("interface pass", core::ProfileCategory::Interface);
+		Live.SnapshotScreenStatus = Input.GameInterfaceHook->RecordChecked(Live.Command, pass);
+		Live.SnapshotNodePerformed = Live.SnapshotScreenStatus == OverlayRecordStatus::Complete;
+		Live.SnapshotNodeOutput = target.Texture;
 		SDL_EndGPURenderPass(pass);
-		result.DrawCalls++;
+		if (interfaceTarget.texture != target.Texture) {
+			SDL_GPUBlitInfo blit{};
+			blit.source = {interfaceTarget.texture, 0, 0, 0, 0, target.Width, target.Height};
+			blit.destination = {target.Texture, 0, 0, 0, 0, target.Width, target.Height};
+			blit.load_op = SDL_GPU_LOADOP_DONT_CARE;
+			blit.filter = SDL_GPU_FILTER_NEAREST;
+			blit.cycle = true;
+			SDL_BlitGPUTexture(Live.Command, &blit);
+		}
+		Result.DrawCalls++;
 		return true;
 	}
 
 	bool ViewRecording::RecordNodeOverlay(const graph::RunContext &context) {
-		ViewRecording &recording = *this;
-		if (!recording.Request.Damage.SceneImage() && !recording.UploadOverlay) {
+		if (!Prepared.Damage.SceneImage() && !Prepared.UploadOverlay) {
 			return true;
 		}
-		Impl *const State = recording.State;
-		const bool haveOverlay = recording.HaveOverlay;
-		const auto graphEnabled = [&recording](core::Name kind) { return recording.GraphEnabled(kind); };
-		const auto enterNamedPass = [&recording](
-										core::Name name, SDL_GPUCommandBuffer *recordedCommand = nullptr
-									) { recording.EnterNamedPass(name, recordedCommand); };
-		const auto graphTexture =
-			[&recording](graph::ResourceId resource, const graph::RunContext &runContext, bool make) {
-				return recording.GraphTexture(resource, runContext, make);
-			};
-		const auto drawImage = [&recording](
-								   const Impl::NamedTexture &source,
-								   const Impl::NamedTexture &target,
-								   SDL_GPULoadOp load,
-								   bool reverseSpectrum = false
-							   ) { return recording.DrawImage(source, target, load, reverseSpectrum); };
-		const auto drawOverlayImage =
-			[&recording](SDL_GPUTexture *source, const Impl::NamedTexture &target, SDL_GPULoadOp load) {
-				return recording.DrawOverlayImage(source, target, load);
-			};
 
 		Impl::NamedTexture sceneImage;
 		Impl::NamedTexture interfaceImage;
 		Impl::NamedTexture target;
 		if (!context.Reads.empty()) {
-			sceneImage = graphTexture(context.Reads[0], context, false);
+			sceneImage = GraphTexture(context.Reads[0], context, false);
 		}
 		if (context.Reads.size() > 1) {
-			interfaceImage = graphTexture(context.Reads[1], context, false);
+			interfaceImage = GraphTexture(context.Reads[1], context, false);
 		}
 		for (const graph::ResourceId resource : context.Writes) {
-			target = graphTexture(resource, context, true);
+			target = GraphTexture(resource, context, true);
 			if (target.IsValid()) {
 				break;
 			}
@@ -366,73 +348,59 @@ namespace engine::render {
 		const bool exactCopy = sceneImage.IsValid() && target.IsValid() &&
 							   sceneImage.Format == target.Format && sceneImage.Width == target.Width &&
 							   sceneImage.Height == target.Height;
-		if (!exactCopy || sceneImage.Texture == target.Texture) enterNamedPass(context.Name);
-		const bool published = exactCopy ? recording.CopyImage(context.Name, sceneImage, target)
-										 : drawImage(sceneImage, target, SDL_GPU_LOADOP_CLEAR);
+		if (!exactCopy || sceneImage.Texture == target.Texture) EnterNamedPass(context.Name);
+		const bool published = exactCopy ? CopyImage(context.Name, sceneImage, target)
+										 : DrawImage(sceneImage, target, SDL_GPU_LOADOP_CLEAR);
 		if (!published) {
 			ENGINE_WARN("'{}' has no scene image to compose", context.Name.Text());
 			return true;
 		}
 
-		if (haveOverlay) {
+		if (Prepared.HaveOverlay) {
 			ENGINE_PROFILE_CAT("debug image overlay", core::ProfileCategory::Render);
-			drawOverlayImage(State->OverlayTexture, target, SDL_GPU_LOADOP_LOAD);
+			DrawOverlayImage(State->OverlayTexture, target, SDL_GPU_LOADOP_LOAD);
 		}
-		if (graphEnabled(core::Name("interface")) && interfaceImage.IsValid() &&
-			interfaceImage.Texture != recording.ClearedInterfaceTexture) {
-			const bool composited = drawOverlayImage(interfaceImage.Texture, target, SDL_GPU_LOADOP_LOAD);
-			recording.SnapshotNodeComposited = composited && !haveOverlay;
-			if (recording.SnapshotNodeComposited) recording.SnapshotNodeOutput = target.Texture;
-		} else if (!haveOverlay && recording.Request.Source->SnapshotLayersKnown &&
-				   interfaceImage.IsValid() && interfaceImage.Texture == recording.ClearedInterfaceTexture) {
+		if (GraphEnabled(core::Name("interface")) && interfaceImage.IsValid() &&
+			interfaceImage.Texture != Live.ClearedInterfaceTexture) {
+			const bool composited = DrawOverlayImage(interfaceImage.Texture, target, SDL_GPU_LOADOP_LOAD);
+			Live.SnapshotNodeComposited = composited && !Prepared.HaveOverlay;
+			if (Live.SnapshotNodeComposited) Live.SnapshotNodeOutput = target.Texture;
+		} else if (!Prepared.HaveOverlay && Input.Source->SnapshotLayersKnown && interfaceImage.IsValid() &&
+				   interfaceImage.Texture == Live.ClearedInterfaceTexture) {
 			// The clear can also carry a failed or unknown expected screen layer.
-			recording.SnapshotNodeComposited = true;
-			recording.SnapshotNodeOutput = target.Texture;
+			Live.SnapshotNodeComposited = true;
+			Live.SnapshotNodeOutput = target.Texture;
 		}
 		return true;
 	}
 
 	bool ViewRecording::RecordNodePresent(const graph::RunContext &context) {
-		ViewRecording &recording = *this;
-		if (!recording.Request.Damage.SceneImage() && !recording.UploadOverlay) {
+		if (!Prepared.Damage.SceneImage() && !Prepared.UploadOverlay) {
 			return true;
 		}
-		const auto enterNamedPass = [&recording](
-										core::Name name, SDL_GPUCommandBuffer *recordedCommand = nullptr
-									) { recording.EnterNamedPass(name, recordedCommand); };
-		const auto graphTexture =
-			[&recording](graph::ResourceId resource, const graph::RunContext &runContext, bool make) {
-				return recording.GraphTexture(resource, runContext, make);
-			};
-		const auto drawImage = [&recording](
-								   const Impl::NamedTexture &source,
-								   const Impl::NamedTexture &target,
-								   SDL_GPULoadOp load,
-								   bool reverseSpectrum = false
-							   ) { return recording.DrawImage(source, target, load, reverseSpectrum); };
 
 		Impl::NamedTexture source;
 		Impl::NamedTexture target;
 		for (const graph::ResourceId resource : context.Reads) {
-			source = graphTexture(resource, context, false);
+			source = GraphTexture(resource, context, false);
 			if (source.IsValid()) {
 				break;
 			}
 		}
 		for (const graph::ResourceId resource : context.Writes) {
-			target = graphTexture(resource, context, true);
+			target = GraphTexture(resource, context, true);
 			if (target.IsValid()) {
 				break;
 			}
 		}
 		const bool exactCopy = source.IsValid() && target.IsValid() && source.Format == target.Format &&
 							   source.Width == target.Width && source.Height == target.Height;
-		if (!exactCopy || source.Texture == target.Texture) enterNamedPass(context.Name);
-		const bool published = exactCopy ? recording.CopyImage(context.Name, source, target)
-										 : drawImage(source, target, SDL_GPU_LOADOP_CLEAR);
-		recording.SnapshotNodePerformed =
+		if (!exactCopy || source.Texture == target.Texture) EnterNamedPass(context.Name);
+		const bool published = exactCopy ? CopyImage(context.Name, source, target)
+										 : DrawImage(source, target, SDL_GPU_LOADOP_CLEAR);
+		Live.SnapshotNodePerformed =
 			published && source.Width == target.Width && source.Height == target.Height;
-		if (recording.SnapshotNodePerformed) recording.SnapshotNodeOutput = target.Texture;
+		if (Live.SnapshotNodePerformed) Live.SnapshotNodeOutput = target.Texture;
 		if (!published) {
 			ENGINE_WARN("'{}' needs one readable image and one writable image", context.Name.Text());
 		}
@@ -440,27 +408,16 @@ namespace engine::render {
 	}
 
 	bool ViewRecording::RecordNodeViewer(const graph::RunContext &context) {
-		ViewRecording &recording = *this;
-		Impl *const State = recording.State;
-		const Impl::InstalledPipeline *const selectedPipeline = recording.Pipeline;
-		const size_t targetSlot = recording.Request.TargetSlot;
-		const auto enterNamedPass = [&recording](
-										core::Name name, SDL_GPUCommandBuffer *recordedCommand = nullptr
-									) { recording.EnterNamedPass(name, recordedCommand); };
-		const auto graphTexture =
-			[&recording](graph::ResourceId resource, const graph::RunContext &runContext, bool make) {
-				return recording.GraphTexture(resource, runContext, make);
-			};
 
-		enterNamedPass(context.Name);
+		EnterNamedPass(context.Name);
 		for (const graph::ResourceId resource : context.Reads) {
-			const graph::ResourceDesc *desc = selectedPipeline->Graph.FindResourceDesc(resource);
-			const Impl::NamedTexture source = graphTexture(resource, context, false);
+			const graph::ResourceDesc *desc = Prepared.Pipeline->Graph.FindResourceDesc(resource);
+			const Impl::NamedTexture source = GraphTexture(resource, context, false);
 			if (desc == nullptr || !source.IsValid()) {
 				continue;
 			}
-			const graph::Node *node = selectedPipeline->Graph.Find(context.Node);
-			const size_t slot = node != nullptr ? node->Integer(core::Name("view"), 0) : targetSlot;
+			const graph::Node *node = Prepared.Pipeline->Graph.Find(context.Node);
+			const size_t slot = node != nullptr ? node->Integer(core::Name("view"), 0) : Input.TargetSlot;
 			// Onto the later-transfer buffer, per the traffic plan: this node
 			// reads finished images, and the main buffer is submitted first.
 			(void)State->RequestPreview(
@@ -478,37 +435,30 @@ namespace engine::render {
 	}
 
 	bool ViewRecording::RecordNodeCapture(const graph::RunContext &context) {
-		ViewRecording &recording = *this;
-		Impl *const State = recording.State;
-		const Impl::InstalledPipeline *const selectedPipeline = recording.Pipeline;
-		Impl::NamedTexture &authoredCapture = recording.AuthoredCapture;
-		std::filesystem::path &authoredCapturePath = recording.AuthoredCapturePath;
-		core::Name &authoredCaptureNode = recording.AuthoredCaptureNode;
-		bool &authoredCaptureOnce = recording.AuthoredCaptureOnce;
-		const auto enterNamedPass = [&recording](
-										core::Name name, SDL_GPUCommandBuffer *recordedCommand = nullptr
-									) { recording.EnterNamedPass(name, recordedCommand); };
-		const auto graphTexture =
-			[&recording](graph::ResourceId resource, const graph::RunContext &runContext, bool make) {
-				return recording.GraphTexture(resource, runContext, make);
-			};
 
-		enterNamedPass(context.Name);
-		const graph::Node *node = selectedPipeline->Graph.Find(context.Node);
+		EnterNamedPass(context.Name);
+		const graph::Node *node = Prepared.Pipeline->Graph.Find(context.Node);
 		const std::string *path = node != nullptr ? node->Parameter(core::Name("path")) : nullptr;
+		if (node != nullptr && !context.Reads.empty() && Input.Source != nullptr &&
+			Input.Source->DoorwayImage != 0 && context.Name == DoorwayCaptureNode())
+			return State->RecordDoorwayImage(
+				Live.Command,
+				Input.Source->DoorwayImage,
+				ResourceTexture(context.Reads[0], Input.TargetSlot, false)
+			);
 		if (node != nullptr && !context.Reads.empty() && context.Reads.size() <= 6) {
 			std::vector<size_t> slots;
 			const bool frameCapture = context.View == graph::RunContext::WHOLE_FRAME;
 			const bool pinnedView = frameCapture && node->Parameter(core::Name("view")) != nullptr;
 			if (!frameCapture) {
-				slots.push_back(recording.Request.TargetSlot);
+				slots.push_back(Input.TargetSlot);
 			} else if (pinnedView) {
 				slots.push_back(node->Integer(core::Name("view"), 0));
 			} else {
 				for (const Impl::ResourceImageSlot &image : State->GraphResources.Images) {
 					const auto &request = image.Image.Request;
 					if (image.Phase != Impl::ResourceImagePhase::Queued ||
-						request.Pipeline != selectedPipeline->Name || request.Node != context.Name ||
+						request.Pipeline != Prepared.Pipeline->Name || request.Node != context.Name ||
 						std::find(slots.begin(), slots.end(), request.ViewSlot) != slots.end()) {
 						continue;
 					}
@@ -534,22 +484,20 @@ namespace engine::render {
 				else
 					colorId = context.Reads[i];
 			}
-			const auto *desc = selectedPipeline->Graph.FindResourceDesc(colorId);
-			const auto *depthDesc = selectedPipeline->Graph.FindResourceDesc(depthId);
-			const auto *normalDesc = selectedPipeline->Graph.FindResourceDesc(normalId);
-			const auto *ambientResponseDesc = selectedPipeline->Graph.FindResourceDesc(ambientResponseId);
-			const auto *lightingBaselineDesc = selectedPipeline->Graph.FindResourceDesc(lightingBaselineId);
+			const auto *desc = Prepared.Pipeline->Graph.FindResourceDesc(colorId);
+			const auto *depthDesc = Prepared.Pipeline->Graph.FindResourceDesc(depthId);
+			const auto *normalDesc = Prepared.Pipeline->Graph.FindResourceDesc(normalId);
+			const auto *ambientResponseDesc = Prepared.Pipeline->Graph.FindResourceDesc(ambientResponseId);
+			const auto *lightingBaselineDesc = Prepared.Pipeline->Graph.FindResourceDesc(lightingBaselineId);
 			const auto *directionalResponseDesc =
-				selectedPipeline->Graph.FindResourceDesc(directionalResponseId);
+				Prepared.Pipeline->Graph.FindResourceDesc(directionalResponseId);
 			for (const size_t slot : slots) {
 				const DataCaptureSource &captureSource = slot < State->DataCaptureSources.size()
 															 ? State->DataCaptureSources[slot]
 															 : State->ActiveDataCaptureSource;
-				auto source = recording.ResourceTexture(colorId, slot, false);
-				const auto depth =
-					depthDesc ? recording.ResourceTexture(depthId, slot, false) : Impl::NamedTexture{};
-				auto normal =
-					normalDesc ? recording.ResourceTexture(normalId, slot, false) : Impl::NamedTexture{};
+				auto source = ResourceTexture(colorId, slot, false);
+				const auto depth = depthDesc ? ResourceTexture(depthId, slot, false) : Impl::NamedTexture{};
+				auto normal = normalDesc ? ResourceTexture(normalId, slot, false) : Impl::NamedTexture{};
 				if (slot < State->PbrSlots.size()) {
 					const auto &pbr = State->PbrSlots[slot];
 					const auto cropNative = [&](Impl::NamedTexture &image) {
@@ -558,14 +506,14 @@ namespace engine::render {
 							image.Width < captureSource.Width || image.Height < captureSource.Height)
 							return;
 						for (SDL_GPUTexture *native :
-							 {pbr.Albedo,
-							  pbr.Normal,
-							  pbr.Material,
-							  pbr.Emissive,
-							  pbr.MeshUv,
-							  pbr.ObjectIds,
-							  pbr.SemanticIds,
-							  pbr.PartIds}) {
+							 {pbr.Albedo.Texture,
+							  pbr.Normal.Texture,
+							  pbr.Material.Texture,
+							  pbr.Emissive.Texture,
+							  pbr.MeshUv.Texture,
+							  pbr.ObjectIds.Texture,
+							  pbr.SemanticIds.Texture,
+							  pbr.PartIds.Texture}) {
 							if (image.Texture != native) continue;
 							// These targets are block-padded, but the image outside the
 							// viewport was never rasterized by the camera.
@@ -578,13 +526,13 @@ namespace engine::render {
 					cropNative(normal);
 				}
 				const RenderObservationContext observation =
-					DataFactoryObservation(recording, context, selectedPipeline->Name, slot, captureSource);
-				recording.Owner.Hooks().Observe(observation);
+					DataFactoryObservation(*this, context, Prepared.Pipeline->Name, slot, captureSource);
+				Owner.Hooks().Observe(observation);
 				State->RecordResourceImages(
-					recording.Command,
+					Live.Command,
 					observation,
 					captureSource,
-					selectedPipeline->Name,
+					Prepared.Pipeline->Name,
 					context.Name,
 					slot,
 					desc != nullptr ? desc->Name : core::Name{},
@@ -594,23 +542,23 @@ namespace engine::render {
 					normalDesc ? normalDesc->Name : core::Name{},
 					normal,
 					ambientResponseDesc ? ambientResponseDesc->Name : core::Name{},
-					ambientResponseDesc ? recording.ResourceTexture(ambientResponseId, slot, false)
+					ambientResponseDesc ? ResourceTexture(ambientResponseId, slot, false)
 										: Impl::NamedTexture{},
 					lightingBaselineDesc ? lightingBaselineDesc->Name : core::Name{},
-					lightingBaselineDesc ? recording.ResourceTexture(lightingBaselineId, slot, false)
+					lightingBaselineDesc ? ResourceTexture(lightingBaselineId, slot, false)
 										 : Impl::NamedTexture{},
 					directionalResponseDesc ? directionalResponseDesc->Name : core::Name{},
-					directionalResponseDesc ? recording.ResourceTexture(directionalResponseId, slot, false)
+					directionalResponseDesc ? ResourceTexture(directionalResponseId, slot, false)
 											: Impl::NamedTexture{}
 				);
 			}
 		}
-		if (node == nullptr || path == nullptr || path->empty() || authoredCapture.IsValid()) {
+		if (node == nullptr || path == nullptr || path->empty() || Live.AuthoredCapture.IsValid()) {
 			return true;
 		}
 		const std::string *mode = node->Parameter(core::Name("capture.mode"));
-		authoredCaptureOnce = mode == nullptr || *mode != "every-frame";
-		if (authoredCaptureOnce) {
+		Live.AuthoredCaptureOnce = mode == nullptr || *mode != "every-frame";
+		if (Live.AuthoredCaptureOnce) {
 			const auto done = std::find_if(
 				State->GraphCaptureReceipts.begin(),
 				State->GraphCaptureReceipts.end(),
@@ -634,7 +582,7 @@ namespace engine::render {
 		for (size_t read = 0; read < context.Reads.size(); ++read) {
 			if (read < node->ReadPorts.size() && node->ReadPorts[read] == core::Name("depth")) continue;
 			const auto resource = context.Reads[read];
-			const Impl::NamedTexture source = graphTexture(resource, context, false);
+			const Impl::NamedTexture source = GraphTexture(resource, context, false);
 			if (!source.IsValid()) {
 				continue;
 			}
@@ -645,12 +593,12 @@ namespace engine::render {
 				ENGINE_WARN("capture node '{}' needs a four-byte display target", context.Name.Text());
 				return true;
 			}
-			authoredCapture = source;
-			authoredCapturePath = *path;
-			authoredCaptureNode = context.Name;
-			if (authoredCaptureOnce) {
+			Live.AuthoredCapture = source;
+			Live.AuthoredCapturePath = *path;
+			Live.AuthoredCaptureNode = context.Name;
+			if (Live.AuthoredCaptureOnce) {
 				State->GraphCaptureReceipts.push_back(
-					{selectedPipeline->Name, authoredCaptureNode, authoredCapturePath.string()}
+					{Prepared.Pipeline->Name, Live.AuthoredCaptureNode, Live.AuthoredCapturePath.string()}
 				);
 			}
 			break;
@@ -659,55 +607,28 @@ namespace engine::render {
 	}
 
 	bool ViewRecording::RecordNodeOutputImage(const graph::RunContext &context) {
-		ViewRecording &recording = *this;
-		if (!recording.Request.Damage.SceneImage() && !recording.UploadOverlay) {
+		if (!Prepared.Damage.SceneImage() && !Prepared.UploadOverlay) {
 			return true;
 		}
-		Impl *const State = recording.State;
-		const Impl::InstalledPipeline *const selectedPipeline = recording.Pipeline;
-		const size_t targetSlot = recording.Request.TargetSlot;
-		SDL_GPUTexture *const swapchain = recording.Swapchain;
-		const uint32_t width = recording.Width;
-		const uint32_t height = recording.Height;
-		const bool offscreen = recording.Offscreen;
-		const uint32_t sceneWidth = recording.SceneWidth;
-		const uint32_t sceneHeight = recording.SceneHeight;
-		SDL_GPUTexture *const viewTarget = recording.ViewTarget;
-		SDL_GPUColorTargetInfo &windowTarget = recording.WindowTarget;
-		const auto enterNamedPass = [&recording](
-										core::Name name, SDL_GPUCommandBuffer *recordedCommand = nullptr
-									) { recording.EnterNamedPass(name, recordedCommand); };
-		const auto resourceTexture = [&recording](
-										 graph::ResourceId resource, size_t selectedSlot, bool make
-									 ) { return recording.ResourceTexture(resource, selectedSlot, make); };
-		const auto graphTexture =
-			[&recording](graph::ResourceId resource, const graph::RunContext &runContext, bool make) {
-				return recording.GraphTexture(resource, runContext, make);
-			};
-		const auto drawImage = [&recording](
-								   const Impl::NamedTexture &source,
-								   const Impl::NamedTexture &target,
-								   SDL_GPULoadOp load,
-								   bool reverseSpectrum = false
-							   ) { return recording.DrawImage(source, target, load, reverseSpectrum); };
+		SDL_GPUTexture *const swapchain = Live.Swapchain;
 
-		enterNamedPass(context.Name);
+		EnterNamedPass(context.Name);
 		for (Impl::ResourcePreviewTarget &preview : State->GraphResources.Previews) {
-			if (!preview.Refresh || preview.Route.Pipeline != selectedPipeline->Name ||
-				preview.Route.Slot != targetSlot) {
+			if (!preview.Refresh || preview.Route.Pipeline != Prepared.Pipeline->Name ||
+				preview.Route.Slot != Input.TargetSlot) {
 				continue;
 			}
 			graph::ResourceId resource;
-			for (uint32_t value = 1; value <= selectedPipeline->Graph.ResourceCount(); value++) {
+			for (uint32_t value = 1; value <= Prepared.Pipeline->Graph.ResourceCount(); value++) {
 				const graph::ResourceId candidate{value};
-				const graph::ResourceDesc *desc = selectedPipeline->Graph.FindResourceDesc(candidate);
+				const graph::ResourceDesc *desc = Prepared.Pipeline->Graph.FindResourceDesc(candidate);
 				if (desc != nullptr && desc->Name == preview.Route.Resource) {
 					resource = candidate;
 					break;
 				}
 			}
 			const Impl::NamedTexture source = resource.IsValid()
-												  ? resourceTexture(resource, preview.Route.Slot, false)
+												  ? ResourceTexture(resource, preview.Route.Slot, false)
 												  : Impl::NamedTexture{};
 			if (!source.IsValid()) {
 				continue;
@@ -753,31 +674,33 @@ namespace engine::render {
 				preview.Slots.Made(writeSlot, previewWidth, previewHeight);
 			}
 			const Impl::NamedTexture target{writeTexture, previewWidth, previewHeight, State->ColourFormat()};
-			if (drawImage(source, target, SDL_GPU_LOADOP_CLEAR, preview.ReverseSpectrum)) {
+			if (DrawImage(source, target, SDL_GPU_LOADOP_CLEAR, preview.ReverseSpectrum)) {
 				preview.Slots.Publish(writeSlot);
 				preview.Refresh = false;
 			}
 		}
-		if (swapchain == nullptr && !offscreen) {
+		if (swapchain == nullptr && !Prepared.Offscreen) {
 			return true;
 		}
 		Impl::NamedTexture source;
 		for (const graph::ResourceId resource : context.Reads) {
-			source = graphTexture(resource, context, false);
+			source = GraphTexture(resource, context, false);
 			if (source.IsValid()) {
 				break;
 			}
 		}
 		const Impl::NamedTexture target =
-			offscreen ? Impl::NamedTexture{viewTarget, sceneWidth, sceneHeight, State->ColourFormat()}
-					  : Impl::NamedTexture{swapchain, width, height, State->ColourFormat()};
-		if (!drawImage(source, target, SDL_GPU_LOADOP_CLEAR)) {
+			Prepared.Offscreen
+				? Impl::
+					  NamedTexture{Prepared.ViewTarget, Prepared.SceneWidth, Prepared.SceneHeight, State->ColourFormat()}
+				: Impl::NamedTexture{swapchain, Prepared.Width, Prepared.Height, State->ColourFormat()};
+		if (!DrawImage(source, target, SDL_GPU_LOADOP_CLEAR)) {
 			ENGINE_WARN("'{}' has no image wired into it", context.Name.Text());
 			return true;
 		}
-		recording.SnapshotOutputValid = source.Width == target.Width && source.Height == target.Height;
-		if (State->EnsureHistory(targetSlot, sceneWidth, sceneHeight)) {
-			Impl::SceneSlot &history = State->SlotAt(targetSlot);
+		Live.SnapshotOutputValid = source.Width == target.Width && source.Height == target.Height;
+		if (State->EnsureHistory(Input.TargetSlot, Prepared.SceneWidth, Prepared.SceneHeight)) {
+			Impl::SceneSlot &history = State->SlotAt(Input.TargetSlot);
 			const Impl::NamedTexture historyTarget{
 				history.History,
 				history.HistoryWidth,
@@ -785,11 +708,11 @@ namespace engine::render {
 				State->ColourFormat(),
 			};
 			if (source.Texture == historyTarget.Texture ||
-				drawImage(source, historyTarget, SDL_GPU_LOADOP_CLEAR)) {
+				DrawImage(source, historyTarget, SDL_GPU_LOADOP_CLEAR)) {
 				history.HistoryReady = true;
 			}
 		}
-		windowTarget.load_op = SDL_GPU_LOADOP_LOAD;
+		Live.WindowTarget.load_op = SDL_GPU_LOADOP_LOAD;
 		return true;
 	}
 }

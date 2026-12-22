@@ -493,7 +493,7 @@ namespace engine::gui {
 	}
 
 	size_t RefreshPlayerGuiProjection(Store &store, Entity player, Entity character) {
-		ENGINE_PROFILE_CAT("player gui projection", core::ProfileCategory::ECS);
+		ENGINE_PROFILE_CAT("player gui projection", core::ProfileCategory::Interface);
 		const Entity target = store.FindFirstChild(player, "PlayerGui");
 		if (target == ecs::NULL_ENTITY) return 0;
 		Entity controller = Controller(store, player);

@@ -17,14 +17,34 @@
 //
 // @tier L9 · shared
 
+#include "ParticleGeometry.hpp"
+
 #include <engine/deform/ParticleSystem.hpp>
 
 #include <array>
 #include <cstdint>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace engine::deform::detail {
+
+	// A link whose compliance makes it stiffer than this many times its
+	// substep inertia (m / h^2) is held hard. Measured on the sawn strip and
+	// the spinner: 1 and 10 hold them equally well, 100 lets the spinner's
+	// strips stretch 19% instead of 5%.
+	inline constexpr float HARD_RATIO = 10.0f;
+
+	// Whether VBD holds a link of `compliance` between ends of inverse masses
+	// `a` and `b` as hard in a substep of h^2 = `h2`, its stretch taken out by
+	// a multiplier rather than left at what its compliance allows. The energy
+	// meter counts such a link as hard too: what it stores is the solve's
+	// leftover error (cloth-remake.md U11).
+	inline bool HeldHard(float compliance, float a, float b, float h2) {
+		const float w = a + b;
+		const float mass = w > 0.0f ? 1.0f / w : 0.0f;
+		return compliance * mass / h2 * HARD_RATIO < 1.0f;
+	}
 
 	// What a contact is between.
 	enum class TouchKind : uint8_t {
@@ -93,8 +113,31 @@ namespace engine::deform::detail {
 	// other uses `.X`.
 	struct Dual {
 		float Penalty = 0.0f;
-		Vector3 Lambda;
-		Vector3 Error;
+		Vector3 Lambda{};
+		Vector3 Error{};
+		// This substep's, for every sweep to read: the link's mass over h^2
+		// and the compliance it is held with (none for one held hard).
+		float Unit = 0.0f;
+		float Compliance = 0.0f;
+		// How much of its penalty that compliance leaves it, as a share and as
+		// a stiffness, kept with `Penalty` by Soften.
+		float Soft = 1.0f;
+		float Stiffness = 0.0f;
+
+		void Soften() {
+			Soft = 1.0f / (1.0f + Penalty * Compliance);
+			Stiffness = Penalty * Soft;
+		}
+	};
+
+	// One end of a link, in its particle's list.
+	struct LinkEnd {
+		uint32_t Other = 0;
+		uint32_t Link = 0;
+		float Rest = 0.0f;
+		// A whole link that pushes and pulls toward a length, which is what
+		// four at once are solved as.
+		bool Plain = false;
 	};
 
 	// The VBD solver's state for one ParticleSystem.
@@ -108,6 +151,8 @@ namespace engine::deform::detail {
 		// Each particle's links and tethers, in the same layout.
 		std::vector<uint32_t> LinkStart;
 		std::vector<uint32_t> LinkItems;
+		// `LinkItems` with what this substep's sweeps read of each link.
+		std::vector<LinkEnd> LinkEnds;
 		std::vector<uint32_t> TetherStart;
 		std::vector<uint32_t> TetherItems;
 		std::vector<Dual> LinkDuals;
@@ -126,39 +171,51 @@ namespace engine::deform::detail {
 		std::vector<Vector3> AnchorTargets;
 		std::vector<float> AnchorStiffness;
 		// Each collider's frame at the substep's start and end.
-		std::vector<CFrame> ShapeStart;
-		std::vector<CFrame> ShapeEnd;
+		std::vector<FrameMath> ShapeStart;
+		std::vector<FrameMath> ShapeEnd;
 		// How far contacts have moved each collider with a mass this step, as
 		// the substep began and as it stands (`ColliderShoves`): a shape is
 		// met at its frame moved by these.
 		std::vector<Vector3> StartShoves;
 		std::vector<Vector3> Shoves;
 		// Where each such shape is headed with no contact: its shove carried
-		// on at the speed contacts gave it over the substeps before (none at
-		// a step's start, the scene having given the shape the last step's).
+		// on at the speed the last substep's solve left it (none at a step's
+		// start, the scene having given the shape the last step's).
 		std::vector<Vector3> ShoveAims;
+		// Both again for how contacts turned each shape that turns (about its
+		// centre, after its frame's own rotation), the aim as an axis times
+		// radians from `StartTurns`.
+		std::vector<glm::quat> StartTurns;
+		std::vector<Vector3> TurnAims;
 
 		// Contacts, and each particle's (in the same layout as links).
 		std::vector<Touch> Touches;
 		std::vector<Touch> Kept;
+		// The contacts sleepers had as they fell asleep (cloth-pieces.md
+		// PS13), unsolved until they wake, when the search that finds them
+		// again starts from what they had learned.
+		std::vector<Touch> Dormant;
 		std::vector<uint32_t> TouchStart;
 		std::vector<uint32_t> TouchItems;
+		// Those that press each collider with a mass.
+		std::vector<std::vector<uint32_t>> ShapeTouches;
 		std::vector<ContactPlane> Planes;
 		// Where each particle was at the last search, and how far it may move
 		// from there before searching again (offset contact's bound;
 		// infinite without self contact).
 		std::vector<Vector3> Found;
+		// Each particle near the collider being searched, in its frame: where
+		// it is headed and where it began.
+		std::vector<std::array<Vector3, 2>> Local;
 		std::vector<float> Bounds;
 		std::vector<uint8_t> Clamped;
 		// One colour's results before they are committed.
 		std::vector<Vector3> Next;
 
-		// The surface for self contact, rebuilt when `Faces` or `Links` change:
-		// each face's links along its edges (UINT32_MAX where none), its
+		// The surface for self contact, rebuilt when `Faces` change: its
 		// unique edges with the faces beside them, and each particle's faces
 		// and edges.
 		uint64_t SurfaceSignature = 0;
-		std::vector<std::array<uint32_t, 3>> FaceLinks;
 		std::vector<std::array<uint32_t, 2>> Edges;
 		std::vector<std::array<uint32_t, 2>> EdgeFaces;
 		std::vector<uint32_t> FaceStart;
@@ -168,14 +225,23 @@ namespace engine::deform::detail {
 		std::vector<uint8_t> FaceAlive;
 		std::vector<uint8_t> EdgeAlive;
 		// The search's scratch: nearest distances per particle, face and edge,
-		// the grid of faces and edges, and which candidates were seen.
+		// and the grid of faces and edges.
 		std::vector<float> NearestParticle;
 		std::vector<float> NearestFace;
 		std::vector<float> NearestEdge;
 		std::vector<uint32_t> CellStart;
 		std::vector<uint32_t> CellItems;
+		std::vector<float> CellBoxes;
 		std::vector<uint32_t> CellKeys;
-		std::vector<uint32_t> Seen;
+		// What one share of a search found: each gap under the query it
+		// measured to a face or edge, and its contacts in their order. Shares
+		// are fixed runs of the search's items, so their union is the same at
+		// any worker count.
+		struct SearchShare {
+			std::vector<std::pair<uint32_t, float>> Nearest;
+			std::vector<Touch> Touches;
+		};
+		std::vector<SearchShare> Shares;
 	};
 
 	// Adds the offset contacts of `system`'s own surface (particle against
@@ -192,7 +258,8 @@ namespace engine::deform::detail {
 		float friction
 	);
 
-	// Rebuilds the surface lists when the faces or links changed, and marks
-	// which faces and edges still hold.
-	void PrepareSurface(const ParticleSystem &system, Descent &state);
+	// Rebuilds the surface lists when the faces changed, and marks which
+	// faces and edges still hold: those of the faces `whole` marks (empty for
+	// all of them).
+	void PrepareSurface(const ParticleSystem &system, std::span<const uint8_t> whole, Descent &state);
 }

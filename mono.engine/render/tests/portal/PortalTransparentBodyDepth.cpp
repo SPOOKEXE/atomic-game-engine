@@ -1,11 +1,11 @@
 #include "../RenderFixture.hpp"
+#include "resources/ResourceImageQueue.hpp"
 
 #include <engine/core/Bytes.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/render/portal/PortalImageImport.hpp>
 #include <engine/render/portal/PortalImageQueue.hpp>
 #include <engine/render/resources/ResourceImage.hpp>
-#include <engine/render/resources/ResourceImageQueue.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -20,7 +20,7 @@ namespace {
 
 	void Install(render::Renderer &renderer, bool imported) {
 		PipelineDocument document;
-		const auto base = DefaultWorldHdrDocument();
+		const auto base = FlatDocument(DefaultWorldHdrDocument());
 		for (const auto &edit : base.Edits()) {
 			if (edit.Kind == EditKind::AddNode && edit.Scope == NodeScope::Frame) break;
 			document.Record(edit);

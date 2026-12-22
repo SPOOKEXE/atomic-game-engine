@@ -7,6 +7,7 @@
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Entity.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <array>
 #include <cstddef>
@@ -118,7 +119,53 @@ namespace engine::replication {
 	// Version 18 sends `ecs.AttributeTable` as one entry per instance holding its
 	// changed attributes (`ecs::WriteAttributeChanges`) instead of the whole table
 	// as a resource value; snapshots still carry the table whole.
-	inline constexpr uint16_t PROTOCOL_VERSION = 18;
+	// Version 19 gives a teleport handoff and a portal route the destination's
+	// address (`game::TeleportHandoff::Address`, `game::PortalSessionMessage::Address`).
+	// Version 20 gives every snapshot chunk and delta, in both directions, the
+	// origin its positions are relative to (`Delta::Origin`).
+	// Version 21 sends a position outside the grid of `scene/Wire.hpp` as floats.
+	// Version 22 sends only what a part authors in `scene.SurfaceAppearance`, and
+	// lets a portal body carry the Materials its parts are bound to.
+	// Version 23 sends a `scene.RenderPass`'s `Output` and `Stage`.
+	// Version 24 packs a snapshot (`PackSnapshot`) before it is cut into chunks.
+	// Version 25 says how many rows each created entity has (`Structure::Owed`).
+	// Version 26 sends a `game::MoveInput`'s edits of its character's `HipHeight`
+	// and `PlatformStand`, and the same fields of `scene.Humanoid`.
+	// Version 27 sends where a sound is in its clip as `scene.SoundPlayback`, and
+	// a sound's group.
+	// Version 28 sends `gui.Layer`'s `ScreenInsets`, `ClipToDeviceSafeArea` and
+	// `SafeAreaCompatibility` in place of `IgnoreGuiInset`.
+	inline constexpr uint16_t PROTOCOL_VERSION = 28;
+
+	// The world origin a message's positions are relative to, in
+	// `world::WorldOrigin`'s terms. One byte on the wire at zero.
+	//
+	// On every message rather than only beside a change, because messages are
+	// lost and reordered and a position alone does not say which zero it means.
+	struct MessageOrigin {
+		// Whole steps from the world's true zero.
+		std::array<int64_t, 3> Steps{};
+		// Metres in one step. Says nothing while `Steps` is all zero.
+		float Step = world::DEFAULT_ORIGIN_STEP;
+
+		bool operator==(const MessageOrigin &) const = default;
+	};
+
+	// The origin a world's positions are relative to now.
+	MessageOrigin OriginOf(const ecs::Store &store);
+
+	// The largest snapshot a receiver unpacks.
+	inline constexpr size_t MAXIMUM_SNAPSHOT_BYTES = size_t{1} << 30;
+
+	// The bytes of an `ecs::Store::Save` as snapshot chunks carry them.
+	//
+	// @return The packed bytes, or nothing for an empty snapshot or one over
+	//         `MAXIMUM_SNAPSHOT_BYTES`.
+	std::vector<std::byte> PackSnapshot(std::span<const std::byte> snapshot);
+
+	// The snapshot `PackSnapshot` was given. False when `packed` is malformed or
+	// declares more than `MAXIMUM_SNAPSHOT_BYTES`.
+	bool UnpackSnapshot(std::span<const std::byte> packed, std::vector<std::byte> &snapshot);
 
 	// One piece of one immutable script-defined component description.
 	struct SchemaChunk {
@@ -178,7 +225,7 @@ namespace engine::replication {
 		// tell a late chunk of a superseded snapshot from one it still wants.
 		uint64_t Tick = 0;
 
-		// How long the assembled snapshot is, so a receiver can size its buffer
+		// How long the assembled packed snapshot is, so a receiver can size its buffer
 		// once and refuse a total it will not accept before any of it arrives.
 		uint32_t TotalBytes = 0;
 
@@ -194,6 +241,10 @@ namespace engine::replication {
 
 		// Publication identity, independent of the simulation clock.
 		uint64_t Revision = 0;
+
+		// The origin when the snapshot was taken, which may be older than the
+		// one its last chunk is sent under.
+		MessageOrigin Origin;
 	};
 
 	// One component's changed rows, for one publication.
@@ -263,6 +314,9 @@ namespace engine::replication {
 
 		// Last fully acknowledged publication used to build this delta.
 		uint64_t BaselineRevision = 0;
+
+		// What every position in `Components` is relative to.
+		MessageOrigin Origin;
 	};
 
 	// Which entities a client holds, and the three ways that changes.
@@ -277,6 +331,16 @@ namespace engine::replication {
 		// Carried at the sender's exact index *and* generation, because a handle
 		// stored inside a component has to mean the same entity at both ends.
 		std::vector<ecs::Entity> Created;
+
+		// How many component rows each of `Created` has on the server, the
+		// attribute row included, capped at 255. Empty, or as long as `Created`.
+		//
+		// The rows follow in deltas that the budget may spread over many ticks.
+		// This is how a receiver knows that it holds all of an entity. Zero
+		// says nothing, and the end of a whole tick has to do.
+		//
+		// @since v0.27
+		std::vector<std::byte> Owed = {};
 
 		// Entities that no longer exist anywhere.
 		std::vector<ecs::Entity> Destroyed;
@@ -426,6 +490,13 @@ namespace engine::replication {
 	// @param delta  The delta to write.
 	// @since v0.3
 	void WriteMessage(core::ByteWriter &writer, const Delta &delta);
+
+	// Sets `Delta::Final` in a delta `WriteMessage` has already encoded, for a
+	// sender that learns which part is the last one only after writing it.
+	//
+	// @param message An encoded delta.
+	// @since v0.27
+	void MarkFinal(std::span<std::byte> message);
 
 	// Writes a structural change.
 	//

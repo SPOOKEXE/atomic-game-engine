@@ -21,8 +21,8 @@
 // on disk. What it could not produce is a GPU buffer offset, and that is why
 // `render::MeshRange` stays where it is.
 //
-// **Nothing here reads a mesh.** `scene` depends on `core`, `ecs` and `spatial`
-// and that list is not growing - see AGENTS.md - so this takes an integer from
+// **Nothing here reads a mesh.** `scene` may not link `assets` - see
+// AGENTS.md - so this takes an integer from
 // whoever *did* read the mesh rather than taking `assets::MeshData` and pulling
 // the number out itself. The client's content pump is that caller today.
 //
@@ -152,8 +152,8 @@ namespace engine::scene {
 
 		// The sheets a mesh's own submeshes name, keyed the same way.
 		//
-		// **What a script cannot otherwise find out.** A `MeshPart` naming no
-		// `TextureID` wears whatever each submesh recorded at bake time, and
+		// **What a script cannot otherwise find out.** A `MeshPart` wearing no
+		// `ColorMap` shows whatever each submesh recorded at bake time, and
 		// those names live *inside* the mesh file - so an author who wants to
 		// swap a model's sheet has no way to learn what it is wearing, and no
 		// name to put back. Recorded here at intake, where the file is open and

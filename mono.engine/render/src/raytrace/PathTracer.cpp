@@ -1,481 +1,547 @@
-#include "RenderTypes.hpp"
-#include "RendererAccess.hpp"
+#include "raytrace/PathTracer.hpp"
+
+#include "RayScene.hpp"
+#include "ReferencePicture.hpp"
 #include "RendererState.hpp"
 #include "diagnostics/GpuTransfers.hpp"
+#include "resources/GpuHeap.hpp"
 
-#include <engine/assets/Mesh.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
-#include <engine/render/raytrace/Bvh.hpp>
-#include <engine/render/raytrace/PathTracer.hpp>
 
-#include <SDL3/SDL_gpu.h>
+#include <glm/geometric.hpp>
 #include <glm/gtc/quaternion.hpp>
 
+#include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 
 namespace engine::render {
 	namespace {
-		// Most mesh trees one call builds: the update budget.
-		constexpr uint32_t MESH_BUILD_BUDGET = 8;
-		constexpr uint32_t MAXIMUM_LIGHTS = 8;
-		// Texture atlases: cells of `ATLAS_CELL` texels, `ATLAS_SIDE` across.
-		constexpr uint32_t ATLAS_CELL = 256;
-		constexpr uint32_t ATLAS_SIDE = 4096;
-		constexpr uint32_t ATLAS_CELLS = (ATLAS_SIDE / ATLAS_CELL) * (ATLAS_SIDE / ATLAS_CELL);
-		// The rasteriser's roughness when nothing gives one.
-		constexpr float DEFAULT_ROUGHNESS = 0.65f;
-
-		struct TracedNode {
-			float Low[3];
-			uint32_t First;
-			float High[3];
-			uint32_t Count;
-		};
-		struct TracedInstance {
-			float Rotation[4];
-			float Position[3];
-			uint32_t Root;
-			float Scale[3];
-			uint32_t Triangles;
-			float Albedo[4];
-			float Emission[4];
-			// x the colour cell, y the material cell (-1 for none), z the
-			// material cell's roughness channel and w its metalness channel
-			// (-1 for none).
-			float Maps[4];
-			// x roughness without a map, y specular factor.
-			float Shading[4];
-		};
+		// Matches `path-trace.comp`.
 		struct TraceUniforms {
-			float Eye[4], Right[4], Up[4], Forward[4];
-			float SunDirection[4], SunColour[4], Sky[4];
-			float Settings[4];
-			float LightPosition[MAXIMUM_LIGHTS][4];
-			float LightColour[MAXIMUM_LIGHTS][4];
-			uint32_t Size[4];
+			glm::vec4 Eye{0.0f}, Right{0.0f}, Up{0.0f}, Forward{0.0f};
+			glm::vec4 ToSun{0.0f}, Sun{0.0f}, Ambient{0.0f}, Outdoor{0.0f};
+			glm::uvec4 Size{0u}, Counts{0u};
+			glm::vec4 Values{0.0f};
 		};
+		// Matches `ray-environment.glsl`: each row's shares, the rows', the whole.
+		constexpr uint32_t SHARES_ACROSS = 64, SHARES_DOWN = 32;
+		constexpr uint32_t SHARE_BYTES = (SHARES_ACROSS * SHARES_DOWN + SHARES_DOWN + 1) * 4;
+
+		constexpr uint32_t FIRST_MEASURE = 16;
+		// A pixel dimmer than this is measured as if it were this bright, so black
+		// corners do not keep a picture from settling.
+		constexpr float DARKEST = 0.01f;
+		// Paths one submission traces, so no single one holds the device for long.
+		constexpr uint64_t MOST_PATHS = uint64_t(1) << 22;
+		// Pixels a picture may have, sixteen bytes each in one buffer.
+		constexpr uint64_t MOST_PIXELS = uint64_t(1) << 26;
+		// Pictures kept; the one drawn longest ago gives way.
+		constexpr size_t MOST_PICTURES = 8;
 
 		uint64_t Mix(uint64_t hash, uint64_t value) {
 			hash ^= value + 0x9E3779B97F4A7C15ull + (hash << 6) + (hash >> 2);
 			return hash * 0xBF58476D1CE4E5B9ull;
 		}
-		uint64_t Bits(float value) {
-			uint32_t bits = 0;
-			std::memcpy(&bits, &value, sizeof(bits));
-			return bits;
+		uint64_t Mix(uint64_t hash, const glm::vec4 &value) {
+			for (int axis = 0; axis < 4; ++axis)
+				hash = Mix(hash, std::bit_cast<uint32_t>(value[axis]));
+			return hash;
 		}
 
-		// An RGBA8 atlas the tracer samples and blits draw into.
-		SDL_GPUTexture *Atlas(SDL_GPUDevice *device) {
-			SDL_GPUTextureCreateInfo info{};
-			info.type = SDL_GPU_TEXTURETYPE_2D;
-			info.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-			info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
-			info.width = ATLAS_SIDE;
-			info.height = ATLAS_SIDE;
-			info.layer_count_or_depth = 1;
-			info.num_levels = 1;
-			info.sample_count = SDL_GPU_SAMPLECOUNT_1;
-			return gpu::CreateTexture(device, &info);
+		glm::vec3 Vector(const core::Vector3 &value) {
+			return {value.X, value.Y, value.Z};
+		}
+		glm::vec4 Light(const core::Color3 &colour) {
+			return {std::max(colour.R, 0.0f), std::max(colour.G, 0.0f), std::max(colour.B, 0.0f), 0.0f};
 		}
 
-		// A storage buffer holding `bytes`, filled through one transfer.
-		SDL_GPUBuffer *Storage(
-			SDL_GPUDevice *device,
-			SDL_GPUCopyPass *copy,
-			std::vector<SDL_GPUTransferBuffer *> &transfers,
-			const void *data,
-			size_t size
-		) {
-			// Never empty: a binding needs a buffer even with nothing in it.
-			const size_t bytes = std::max<size_t>(size, 16);
+		SDL_GPUBuffer *Buffer(SDL_GPUDevice *device, uint32_t size, SDL_GPUBufferUsageFlags usage) {
 			SDL_GPUBufferCreateInfo info{};
-			info.usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ;
-			info.size = static_cast<Uint32>(bytes);
-			SDL_GPUBuffer *buffer = SDL_CreateGPUBuffer(device, &info);
-			SDL_GPUTransferBufferCreateInfo transferInfo{};
-			transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-			transferInfo.size = static_cast<Uint32>(bytes);
-			SDL_GPUTransferBuffer *transfer = SDL_CreateGPUTransferBuffer(device, &transferInfo);
-			if (buffer == nullptr || transfer == nullptr) return buffer;
-			void *mapped = SDL_MapGPUTransferBuffer(device, transfer, false);
-			std::memset(mapped, 0, bytes);
-			if (data != nullptr && size > 0) std::memcpy(mapped, data, size);
-			SDL_UnmapGPUTransferBuffer(device, transfer);
-			const SDL_GPUTransferBufferLocation source{transfer, 0};
-			const SDL_GPUBufferRegion destination{buffer, 0, static_cast<Uint32>(bytes)};
-			gpu::UploadBuffer(copy, &source, &destination, false, "path tracer scene");
-			transfers.push_back(transfer);
-			return buffer;
+			info.size = size;
+			info.usage = usage;
+			return gpu::CreateBuffer(device, &info);
+		}
+		SDL_GPUTransferBuffer *
+		Transfer(SDL_GPUDevice *device, uint32_t size, SDL_GPUTransferBufferUsage usage) {
+			SDL_GPUTransferBufferCreateInfo info{};
+			info.size = size;
+			info.usage = usage;
+			return gpu::CreateTransferBuffer(device, &info);
+		}
+
+		// The camera rays and the light every surface gets. False for a camera
+		// that is not a perspective one, or a picture past any sensible size.
+		bool Describe(const View &view, uint32_t width, uint32_t height, TraceUniforms &out) {
+			if (width == 0 || height == 0 || uint64_t(width) * height > MOST_PIXELS) return false;
+			const glm::vec3 right = Vector(view.CameraFrame.RightVector());
+			const glm::vec3 up = Vector(view.CameraFrame.UpVector());
+			const glm::vec3 look = Vector(view.CameraFrame.LookVector());
+			const float tall = std::tan(view.Camera.FieldOfViewRadians * 0.5f);
+			glm::vec2 half(tall * float(width) / float(height), tall), middle(0.0f);
+			if (view.Projection) {
+				const glm::mat4 &projection = *view.Projection;
+				if (projection[2][3] == 0.0f || projection[0][0] == 0.0f || projection[1][1] == 0.0f)
+					return false;
+				// A point at depth one lands at `P00 x - P20`, so solve for `x`.
+				half = 1.0f / glm::vec2(projection[0][0], projection[1][1]);
+				middle = glm::vec2(projection[2][0], projection[2][1]) * half;
+			}
+			out.Eye = glm::vec4(Vector(view.CameraFrame.Position), 1.0f);
+			out.Right = glm::vec4(right * half.x, 0.0f);
+			out.Up = glm::vec4(up * half.y, 0.0f);
+			out.Forward = glm::vec4(look + right * middle.x + up * middle.y, 0.0f);
+
+			const scene::WorldLighting &lighting = view.Lighting;
+			const glm::vec3 towards = -Vector(lighting.Direction);
+			const float length = glm::length(towards);
+			if (length > 0.0f) {
+				out.ToSun = glm::vec4(towards / length, 0.0f);
+				out.Sun = Light(lighting.Direct);
+			}
+			out.Ambient = Light(lighting.Ambient);
+			out.Outdoor = Light(lighting.OutdoorAmbient);
+			out.Size.x = width;
+			out.Size.y = height;
+			for (const glm::vec4 &value :
+				 {out.Eye, out.Right, out.Up, out.Forward, out.ToSun, out.Sun, out.Ambient, out.Outdoor})
+				if (!std::isfinite(glm::dot(value, value))) return false;
+			return true;
+		}
+
+		// The running picture of a view slot and node, made on first use.
+		ReferencePicture &PictureFor(RendererAccess::Impl &state, size_t slot, core::Name node) {
+			RayTraceState &rays = RaysOf(state);
+			const auto key = std::pair(slot, node.Id());
+			const auto found = rays.Pictures.find(key);
+			if (found == rays.Pictures.end() && rays.Pictures.size() >= MOST_PICTURES) {
+				const auto oldest = std::min_element(
+					rays.Pictures.begin(), rays.Pictures.end(), [](const auto &a, const auto &b) {
+						return a.second->LastUsed < b.second->LastUsed;
+					}
+				);
+				ReleasePicture(state.Device, *oldest->second);
+				rays.Pictures.erase(oldest);
+			}
+			std::shared_ptr<ReferencePicture> &picture = rays.Pictures[key];
+			if (picture == nullptr) picture = std::make_shared<ReferencePicture>();
+			picture->LastUsed = ++rays.Uses;
+			return *picture;
+		}
+
+		bool LoadPipelines(RendererAccess::Impl &state, RayTraceState &rays) {
+			if (rays.TracePipeline == nullptr)
+				rays.TracePipeline = state.LoadComputePipeline("path-trace.comp", 3, 8, 0, 1, 8, 8);
+			if (rays.ResolvePipeline == nullptr)
+				rays.ResolvePipeline = state.LoadComputePipeline("path-resolve.comp", 0, 1, 1, 1, 8, 8);
+			if (rays.SharesPipeline == nullptr)
+				rays.SharesPipeline = state.LoadComputePipeline("ray-environment.comp", 1, 0, 0, 1, 64, 1);
+			return rays.TracePipeline != nullptr && rays.ResolvePipeline != nullptr &&
+				   rays.SharesPipeline != nullptr && rays.Sampler != nullptr;
+		}
+
+		bool SizePicture(SDL_GPUDevice *device, ReferencePicture &picture, uint32_t width, uint32_t height) {
+			if (picture.Shares == nullptr)
+				picture.Shares = Buffer(
+					device,
+					SHARE_BYTES,
+					SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE
+				);
+			if (picture.Noise == nullptr)
+				picture.Noise = Buffer(device, 16, SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE);
+			if (picture.Readback == nullptr)
+				picture.Readback = Transfer(device, 16, SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD);
+			if (picture.Cleared == nullptr) {
+				picture.Cleared = Transfer(device, 16, SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD);
+				void *const mapped = picture.Cleared != nullptr
+										 ? SDL_MapGPUTransferBuffer(device, picture.Cleared, false)
+										 : nullptr;
+				if (mapped == nullptr) return false;
+				std::memset(mapped, 0, 16);
+				SDL_UnmapGPUTransferBuffer(device, picture.Cleared);
+			}
+			if (picture.Sums == nullptr || picture.Width != width || picture.Height != height) {
+				if (picture.Sums != nullptr) gpu::ReleaseBuffer(device, picture.Sums);
+				picture.Sums = Buffer(
+					device,
+					width * height * 16,
+					SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE
+				);
+				picture.Width = width;
+				picture.Height = height;
+				picture.Signature = 0;
+			}
+			return picture.Shares != nullptr && picture.Noise != nullptr && picture.Readback != nullptr &&
+				   picture.Sums != nullptr;
+		}
+
+		// What the sky image shows this frame. The sky and cloud passes keep a
+		// signature with each image they draw.
+		uint64_t SkySignatureOf(const RendererAccess::Impl &state, const ReferenceFrame &frame) {
+			if (frame.Environment == nullptr) return 1;
+			uint64_t signature = Mix(2, uint64_t(reinterpret_cast<uintptr_t>(frame.Environment)));
+			for (const auto &held : state.Environments) {
+				if (held.SkyTarget == frame.Environment)
+					signature = Mix(signature, held.Sky.SignatureFor(frame.Command));
+				if (held.CloudTarget == frame.Environment)
+					signature = Mix(signature, held.Cloud.SignatureFor(frame.Command));
+			}
+			return signature;
+		}
+
+		// Starts the picture again when anything it shows changed.
+		void Match(
+			ReferencePicture &picture,
+			const TraceUniforms &uniforms,
+			const RayScene &scene,
+			const ReferenceSettings &settings,
+			uint64_t sky
+		) {
+			uint64_t signature = Mix(Mix(Mix(0, uniforms.Size.x), uniforms.Size.y), sky);
+			for (const glm::vec4 &value :
+				 {uniforms.Eye,
+				  uniforms.Right,
+				  uniforms.Up,
+				  uniforms.Forward,
+				  uniforms.ToSun,
+				  uniforms.Sun,
+				  uniforms.Ambient,
+				  uniforms.Outdoor})
+				signature = Mix(signature, value);
+			signature = Mix(Mix(signature, scene.Serial), scene.Revision());
+			signature = Mix(Mix(signature, settings.Bounces), settings.Seed) | 1;
+			if (signature == picture.Signature) return;
+			if (picture.Progress.Samples > 0) ++picture.Progress.Restarts;
+			picture.Signature = signature;
+			picture.Progress.Samples = picture.Progress.NoiseSamples = 0;
+			picture.Progress.Noise = 1.0f;
+		}
+
+		// The sample count at which the noise is measured next.
+		uint32_t NextMeasure(const ReferenceState &progress, uint32_t target) {
+			const uint32_t next = progress.NoiseSamples == 0
+									  ? FIRST_MEASURE
+									  : std::max(progress.NoiseSamples * 2, FIRST_MEASURE);
+			return std::min(next, target);
+		}
+
+		bool Converged(const ReferenceState &progress, const ReferenceSettings &settings) {
+			return progress.Samples >= settings.SampleTarget ||
+				   (settings.NoiseTarget > 0.0f && progress.NoiseSamples > 0 &&
+					progress.Noise <= settings.NoiseTarget);
+		}
+
+		ReferenceSettings Bounded(ReferenceSettings settings) {
+			settings.SamplesPerFrame =
+				std::clamp(settings.SamplesPerFrame, 1u, MAXIMUM_REFERENCE_SAMPLES_PER_FRAME);
+			settings.Bounces = std::min(settings.Bounces, MAXIMUM_REFERENCE_BOUNCES);
+			settings.SampleTarget = std::clamp(settings.SampleTarget, 1u, MAXIMUM_REFERENCE_SAMPLES);
+			if (!std::isfinite(settings.NoiseTarget) || settings.NoiseTarget < 0.0f)
+				settings.NoiseTarget = 0.0f;
+			return settings;
+		}
+
+		// Measures the sky image's brightness for `path-trace.comp` to aim by.
+		void RecordShares(
+			RayTraceState &rays, SDL_GPUCommandBuffer *command, SDL_GPUTexture *sky, SDL_GPUBuffer *shares
+		) {
+			for (const uint32_t whole : {0u, 1u}) {
+				SDL_GPUStorageBufferReadWriteBinding write{};
+				write.buffer = shares;
+				SDL_GPUComputePass *pass = SDL_BeginGPUComputePass(command, nullptr, 0, &write, 1);
+				SDL_BindGPUComputePipeline(pass, rays.SharesPipeline);
+				const SDL_GPUTextureSamplerBinding image{sky, rays.Sampler};
+				SDL_BindGPUComputeSamplers(pass, 0, &image, 1);
+				const glm::uvec4 values(whole, 0u, 0u, 0u);
+				SDL_PushGPUComputeUniformData(command, 0, &values, sizeof(values));
+				SDL_DispatchGPUCompute(pass, 1, whole != 0 ? 1 : SHARES_DOWN, 1);
+				SDL_EndGPUComputePass(pass);
+			}
+		}
+
+		// Traces `uniforms.Counts.x` more samples into the sums.
+		void RecordTrace(
+			RendererAccess::Impl &state,
+			RayTraceState &rays,
+			const RayScene &scene,
+			const ReferencePicture &picture,
+			SDL_GPUCommandBuffer *command,
+			SDL_GPUTexture *sky,
+			const TraceUniforms &uniforms
+		) {
+			SDL_GPUStorageBufferReadWriteBinding write{};
+			write.buffer = picture.Sums;
+			SDL_GPUComputePass *pass = SDL_BeginGPUComputePass(command, nullptr, 0, &write, 1);
+			SDL_BindGPUComputePipeline(pass, rays.TracePipeline);
+			const SDL_GPUTextureSamplerBinding images[] = {
+				{scene.Colours.Texture, rays.Sampler},
+				{scene.Data.Texture, rays.Sampler},
+				{sky != nullptr ? sky : state.Textures.Default(), rays.Sampler},
+			};
+			SDL_BindGPUComputeSamplers(pass, 0, images, uint32_t(std::size(images)));
+			scene.Bind(pass);
+			SDL_GPUBuffer *const lights[] = {scene.LightRows.Handle, picture.Shares};
+			SDL_BindGPUComputeStorageBuffers(pass, 6, lights, uint32_t(std::size(lights)));
+			SDL_PushGPUComputeUniformData(command, 0, &uniforms, sizeof(uniforms));
+			SDL_DispatchGPUCompute(pass, (uniforms.Size.x + 7) / 8, (uniforms.Size.y + 7) / 8, 1);
+			SDL_EndGPUComputePass(pass);
+		}
+
+		void CountScene(TraceUniforms &uniforms, const RayScene &scene, const ReferenceSettings &settings) {
+			uniforms.Size.w = settings.Seed;
+			uniforms.Counts = {0u, settings.Bounces, scene.LightCount, scene.EmitterCount};
+			uniforms.Values.x = scene.EmitterPower;
+		}
+
+		// Takes a measurement that has arrived, or sends for one a past frame made.
+		void CollectNoise(SDL_GPUDevice *device, ReferencePicture &picture) {
+			if (!picture.Measuring) return;
+			if (picture.Fence == nullptr) {
+				SDL_GPUCommandBuffer *command = SDL_AcquireGPUCommandBuffer(device);
+				if (command == nullptr) return;
+				SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(command);
+				const SDL_GPUBufferRegion source{picture.Noise, 0, 8};
+				const SDL_GPUTransferBufferLocation into{picture.Readback, 0};
+				gpu::DownloadBuffer(copy, &source, &into, "reference picture noise");
+				SDL_EndGPUCopyPass(copy);
+				picture.Fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
+				return;
+			}
+			if (!SDL_QueryGPUFence(device, picture.Fence)) return;
+			SDL_ReleaseGPUFence(device, picture.Fence);
+			picture.Fence = nullptr;
+			picture.Measuring = false;
+			const auto *values =
+				static_cast<const uint32_t *>(SDL_MapGPUTransferBuffer(device, picture.Readback, false));
+			if (values == nullptr) return;
+			// No pixels means the frame that measured was never submitted.
+			if (picture.MeasuredRestart == picture.Progress.Restarts && values[1] > 0) {
+				picture.Progress.Noise = float(double(values[0]) / 64.0 / double(values[1]));
+				picture.Progress.NoiseSamples = picture.MeasuredAt;
+			}
+			SDL_UnmapGPUTransferBuffer(device, picture.Readback);
 		}
 	}
 
-	uint32_t ReferenceSamples(const Renderer &renderer) {
-		const auto &State = RendererAccess::State(renderer);
-		return State == nullptr ? 0 : State->Reference.Samples;
+	bool RecordReference(
+		RendererAccess::Impl &state,
+		const View &view,
+		const ReferenceSettings &asked,
+		const ReferenceFrame &frame,
+		uint32_t &dispatches
+	) {
+		ENGINE_PROFILE_CAT("reference picture", core::ProfileCategory::Render);
+		const ReferenceSettings settings = Bounded(asked);
+		RayTraceState &rays = RaysOf(state);
+		ReferencePicture &picture = PictureFor(state, view.Slot, frame.Node);
+		picture.Progress.Phase = ReferencePhase::Unavailable;
+		TraceUniforms uniforms;
+		if (frame.Output == nullptr || !Describe(view, frame.Width, frame.Height, uniforms) ||
+			!LoadPipelines(state, rays) ||
+			!SizePicture(state.Device, picture, uniforms.Size.x, uniforms.Size.y))
+			return false;
+		RayScene &scene = RaySceneFor(state, view);
+		scene.Sync(state, view, {});
+		if (!scene.Upload(state, frame.Command)) return false;
+
+		const uint64_t sky = SkySignatureOf(state, frame);
+		uniforms.Outdoor.w = frame.Environment != nullptr ? 1.0f : 0.0f;
+		Match(picture, uniforms, scene, settings, sky);
+		CollectNoise(state.Device, picture);
+		if (frame.Environment != nullptr && picture.SkySignature != sky) {
+			RecordShares(rays, frame.Command, frame.Environment, picture.Shares);
+			dispatches += 2;
+		}
+		picture.SkySignature = sky;
+
+		ReferenceState &progress = picture.Progress;
+		const uint32_t measure = NextMeasure(progress, settings.SampleTarget);
+		uint32_t samples = 0;
+		if (!Converged(progress, settings)) {
+			samples = std::min(settings.SamplesPerFrame, settings.SampleTarget - progress.Samples);
+			// Stops at each measurement, and stays there while its answer decides.
+			if (progress.Samples < measure)
+				samples = std::min(samples, measure - progress.Samples);
+			else if (settings.NoiseTarget > 0.0f)
+				samples = 0;
+		}
+		if (samples > 0) {
+			CountScene(uniforms, scene, settings);
+			uniforms.Size.z = progress.Samples;
+			uniforms.Counts.x = samples;
+			RecordTrace(state, rays, scene, picture, frame.Command, frame.Environment, uniforms);
+			progress.Samples += samples;
+			++dispatches;
+		}
+
+		const bool measuring =
+			!picture.Measuring && progress.Samples >= measure && progress.NoiseSamples < progress.Samples;
+		if (measuring) {
+			SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(frame.Command);
+			const SDL_GPUTransferBufferLocation source{picture.Cleared, 0};
+			const SDL_GPUBufferRegion destination{picture.Noise, 0, 16};
+			gpu::UploadBuffer(copy, &source, &destination, false, "reference picture noise");
+			SDL_EndGPUCopyPass(copy);
+			picture.Measuring = true;
+			picture.MeasuredAt = progress.Samples;
+			picture.MeasuredRestart = progress.Restarts;
+		}
+		SDL_GPUStorageTextureReadWriteBinding image{};
+		image.texture = frame.Output;
+		image.cycle = true;
+		SDL_GPUStorageBufferReadWriteBinding noise{};
+		noise.buffer = picture.Noise;
+		SDL_GPUComputePass *pass = SDL_BeginGPUComputePass(frame.Command, &image, 1, &noise, 1);
+		SDL_BindGPUComputePipeline(pass, rays.ResolvePipeline);
+		SDL_BindGPUComputeStorageBuffers(pass, 0, &picture.Sums, 1);
+		const struct {
+			glm::uvec4 Size;
+			glm::vec4 Values;
+		} resolve{
+			{uniforms.Size.x, uniforms.Size.y, progress.Samples, measuring ? 1u : 0u}, glm::vec4(DARKEST)
+		};
+		SDL_PushGPUComputeUniformData(frame.Command, 0, &resolve, sizeof(resolve));
+		SDL_DispatchGPUCompute(pass, (uniforms.Size.x + 7) / 8, (uniforms.Size.y + 7) / 8, 1);
+		SDL_EndGPUComputePass(pass);
+		++dispatches;
+
+		progress.Phase = scene.Working()				 ? ReferencePhase::Building
+						 : Converged(progress, settings) ? ReferencePhase::Converged
+														 : ReferencePhase::Accumulating;
+		return true;
+	}
+
+	bool TraceReference(
+		Renderer &renderer,
+		const View &view,
+		uint32_t samples,
+		std::vector<float> &rgba,
+		const ReferenceSettings &asked
+	) {
+		RendererAccess::RequireOwningThread(renderer, "TraceReference");
+		auto &State = RendererAccess::State(renderer);
+		if (State == nullptr || State->Device == nullptr || view.Target == nullptr) return false;
+		ENGINE_PROFILE_CAT("reference path trace", core::ProfileCategory::Render);
+		const ReferenceSettings settings = Bounded(asked);
+		SDL_GPUDevice *const device = State->Device;
+		RayTraceState &rays = RaysOf(*State);
+		ReferencePicture &picture = PictureFor(*State, view.Slot, {});
+		rays.LastPicture = {view.Slot, core::Name().Id()};
+		ReferenceState &progress = picture.Progress;
+		progress.Phase = ReferencePhase::Unavailable;
+		TraceUniforms uniforms;
+		if (!Describe(view, view.Target->Width, view.Target->Height, uniforms) ||
+			!LoadPipelines(*State, rays) || !SizePicture(device, picture, uniforms.Size.x, uniforms.Size.y))
+			return false;
+		RayScene &scene = RaySceneFor(*State, view);
+		scene.Settle(*State, view);
+
+		const uint32_t bytes = uniforms.Size.x * uniforms.Size.y * 16;
+		SDL_GPUTransferBuffer *const readback = Transfer(device, bytes, SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD);
+		if (readback == nullptr) return false;
+		const uint64_t pixels = uint64_t(uniforms.Size.x) * uniforms.Size.y;
+		const uint32_t most = uint32_t(std::clamp<uint64_t>(MOST_PATHS / pixels, 1, 4096));
+		SDL_GPUFence *fence = nullptr;
+		bool sound = true;
+		uint32_t left = 0;
+		for (bool first = true; sound && (first || left > 0); first = false) {
+			SDL_GPUCommandBuffer *command = SDL_AcquireGPUCommandBuffer(device);
+			if (command == nullptr) {
+				sound = false;
+				break;
+			}
+			if (first) {
+				// Textures are scaled into the scene here, which may start it again.
+				sound = scene.Upload(*State, command);
+				Match(picture, uniforms, scene, settings, 1);
+				CountScene(uniforms, scene, settings);
+				left = std::min(samples, MAXIMUM_REFERENCE_SAMPLES - progress.Samples);
+			}
+			if (sound && left > 0) {
+				uniforms.Size.z = progress.Samples;
+				uniforms.Counts.x = std::min(left, most);
+				RecordTrace(*State, rays, scene, picture, command, nullptr, uniforms);
+				progress.Samples += uniforms.Counts.x;
+				left -= uniforms.Counts.x;
+			}
+			if (sound && left == 0) {
+				SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(command);
+				const SDL_GPUBufferRegion source{picture.Sums, 0, bytes};
+				const SDL_GPUTransferBufferLocation into{readback, 0};
+				gpu::DownloadBuffer(copy, &source, &into, "path tracer readback");
+				SDL_EndGPUCopyPass(copy);
+			}
+			fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
+			if (fence == nullptr) {
+				sound = false;
+				break;
+			}
+			// One at a time, so a long trace leaves the device room for others.
+			gpu::WaitForFences(device, true, &fence, 1, "path tracer readback");
+			SDL_ReleaseGPUFence(device, fence);
+		}
+		const auto *sums =
+			sound ? static_cast<const glm::vec4 *>(SDL_MapGPUTransferBuffer(device, readback, false))
+				  : nullptr;
+		if (sums == nullptr) {
+			picture.Signature = 0;
+			gpu::ReleaseTransferBuffer(device, readback);
+			return false;
+		}
+		rgba.assign(size_t(pixels) * 4, 0.0f);
+		const double count = std::max(progress.Samples, 1u);
+		double error = 0.0;
+		for (size_t index = 0; index < pixels && progress.Samples > 0; ++index) {
+			const glm::dvec4 mean = glm::dvec4(sums[index]) / count;
+			for (int channel = 0; channel < 3; ++channel)
+				rgba[index * 4 + size_t(channel)] = float(mean[channel]);
+			rgba[index * 4 + 3] = 1.0f;
+			// As `path-resolve.comp` measures it.
+			const double bright = mean.r * 0.2126 + mean.g * 0.7152 + mean.b * 0.0722;
+			const double spread = std::max(mean.a - bright * bright, 0.0) / std::max(count - 1.0, 1.0);
+			error += std::min(std::sqrt(spread) / std::max(bright, double(DARKEST)), 1.0);
+		}
+		SDL_UnmapGPUTransferBuffer(device, readback);
+		gpu::ReleaseTransferBuffer(device, readback);
+		if (progress.Samples > 1) {
+			progress.Noise = float(error / double(pixels));
+			progress.NoiseSamples = progress.Samples;
+		}
+		progress.Phase =
+			Converged(progress, settings) ? ReferencePhase::Converged : ReferencePhase::Accumulating;
+		return true;
 	}
 
 	bool TraceReference(
 		Renderer &renderer, const View &view, uint32_t samples, std::vector<float> &rgba, uint32_t bounces
 	) {
-		auto &State = RendererAccess::State(renderer);
-		if (State == nullptr || State->Device == nullptr || view.Target == nullptr ||
-			view.Target->Width == 0 || view.Target->Height == 0)
-			return false;
-		ENGINE_PROFILE_CAT("reference path trace", core::ProfileCategory::Render);
-		auto &trace = State->Reference;
-		SDL_GPUDevice *device = State->Device;
-		if (trace.Pipeline == nullptr) {
-			trace.Pipeline = State->LoadComputePipeline("path-trace.comp", 2, 4, 1, 0, 8, 8);
-			if (trace.Pipeline == nullptr) return false;
-		}
-		if (trace.ColourAtlas == nullptr) trace.ColourAtlas = Atlas(device);
-		if (trace.MaterialAtlas == nullptr) trace.MaterialAtlas = Atlas(device);
-		if (trace.ColourAtlas == nullptr || trace.MaterialAtlas == nullptr || !State->EnsureSurfaceSampler())
-			return false;
-		const uint32_t width = view.Target->Width, height = view.Target->Height;
+		ReferenceSettings settings;
+		settings.Bounces = bounces;
+		return TraceReference(renderer, view, samples, rgba, settings);
+	}
 
-		// Mesh trees, within the build budget.
-		uint32_t built = 0;
-		std::vector<BvhInstance> placed;
-		std::vector<const scene::DrawInstance *> sources;
-		uint64_t signature = Mix(Mix(0, width), height);
-		for (const scene::DrawInstance &instance : view.Instances) {
-			if (!instance.Mesh.IsValid()) continue;
-			const core::Name owner = view.ContentOwnerOf(instance.SourceWorld);
-			const uint64_t key = (uint64_t(owner.Id()) << 32) | instance.Mesh.Id();
-			const uint64_t revision = State->Meshes.RevisionOf(instance.Mesh, owner);
-			auto &tree = trace.Meshes[key];
-			if (tree.Tree == nullptr || tree.Revision != revision) {
-				if (built >= MESH_BUILD_BUDGET) continue;
-				assets::MeshData data;
-				if (State->Meshes.Copy(instance.Mesh, data, 1u << 24, 1u << 26, owner) !=
-					MeshCopyStatus::Copied)
-					continue;
-				std::vector<float> positions;
-				positions.reserve(data.Vertices.size() * 3);
-				for (const auto &vertex : data.Vertices)
-					positions.insert(
-						positions.end(), {vertex.Position[0], vertex.Position[1], vertex.Position[2]}
-					);
-				tree.Tree = std::make_unique<MeshBvh>();
-				tree.Tree->Build(positions, data.Indices);
-				tree.Revision = revision;
-				tree.Uvs.clear();
-				tree.Uvs.reserve(tree.Tree->Order().size() * 3);
-				for (const uint32_t source : tree.Tree->Order())
-					for (uint32_t corner = 0; corner < 3; ++corner) {
-						const auto &vertex = data.Vertices[data.Indices[source * 3 + corner]];
-						tree.Uvs.emplace_back(vertex.TexCoord[0], vertex.TexCoord[1]);
-					}
-				++built;
-			}
-			// Unit meshes are scaled to the part's size.
-			const glm::vec3 scale(
-				instance.HalfExtent.X * 2.0f, instance.HalfExtent.Y * 2.0f, instance.HalfExtent.Z * 2.0f
-			);
-			placed.push_back({tree.Tree.get(), instance.Frame, scale});
-			sources.push_back(&instance);
-			for (const float value :
-				 {instance.Frame.Position.X,
-				  instance.Frame.Position.Y,
-				  instance.Frame.Position.Z,
-				  scale.x,
-				  scale.y,
-				  scale.z})
-				signature = Mix(signature, Bits(value));
-			signature = Mix(signature, key ^ revision);
-		}
-		SceneBvh scene;
-		scene.Build(placed);
+	uint32_t ReferenceSamples(const Renderer &renderer) {
+		const auto &State = RendererAccess::State(renderer);
+		if (State == nullptr || State->Rays == nullptr) return 0;
+		const auto found = State->Rays->Pictures.find(State->Rays->LastPicture);
+		return found == State->Rays->Pictures.end() ? 0 : found->second->Progress.Samples;
+	}
 
-		// One node array: the instance tree, then each mesh's tree.
-		std::vector<TracedNode> nodes;
-		std::vector<float> corners;
-		std::vector<float> uvs;
-		std::unordered_map<const MeshBvh *, const std::vector<glm::vec2> *> meshUvs;
-		for (const auto &[key, tree] : trace.Meshes)
-			if (tree.Tree) meshUvs[tree.Tree.get()] = &tree.Uvs;
-		std::unordered_map<const MeshBvh *, std::pair<uint32_t, uint32_t>> offsets;
-		const auto pushNodes = [&](const std::vector<BvhNode> &tree) {
-			for (const BvhNode &node : tree)
-				nodes.push_back(
-					{{node.Minimum.x, node.Minimum.y, node.Minimum.z},
-					 node.First,
-					 {node.Maximum.x, node.Maximum.y, node.Maximum.z},
-					 node.Count}
-				);
-		};
-		pushNodes(scene.Nodes());
-		for (const BvhInstance &instance : placed) {
-			if (offsets.contains(instance.Mesh)) continue;
-			offsets[instance.Mesh] = {uint32_t(nodes.size()), uint32_t(corners.size() / 12)};
-			pushNodes(instance.Mesh->Nodes());
-			for (const glm::vec3 &corner : instance.Mesh->Corners())
-				corners.insert(corners.end(), {corner.x, corner.y, corner.z, 0.0f});
-			const auto *meshUv = meshUvs[instance.Mesh];
-			for (size_t corner = 0; corner < instance.Mesh->Corners().size(); ++corner) {
-				const glm::vec2 uv =
-					meshUv != nullptr && corner < meshUv->size() ? (*meshUv)[corner] : glm::vec2(0.0f);
-				uvs.insert(uvs.end(), {uv.x, uv.y});
-			}
-		}
+	ReferenceState ReferenceStateOf(const Renderer &renderer, size_t slot, core::Name node) {
+		const auto &State = RendererAccess::State(renderer);
+		if (State == nullptr || State->Rays == nullptr) return {};
+		const auto found = State->Rays->Pictures.find(std::pair(slot, node.Id()));
+		return found == State->Rays->Pictures.end() ? ReferenceState{} : found->second->Progress;
+	}
 
-		// Textures: each distinct colour and material texture gets an atlas
-		// cell, filled by a blit from its resident top level.
-		struct Cell {
-			SDL_GPUTexture *Texture = nullptr;
-			uint32_t Width = 0, Height = 0;
-		};
-		std::vector<Cell> colourCells, materialCells;
-		std::unordered_map<uint64_t, int32_t> colourIndex, materialIndex;
-		const auto cellFor = [&](core::Name name,
-								 core::Name owner,
-								 std::vector<Cell> &cells,
-								 std::unordered_map<uint64_t, int32_t> &index) {
-			if (!name.IsValid()) return -1;
-			const uint64_t key = (uint64_t(owner.Id()) << 32) | name.Id();
-			if (const auto found = index.find(key); found != index.end()) return found->second;
-			SDL_GPUTexture *texture = State->Textures.Find(name, owner);
-			uint32_t width = 0, height = 0;
-			// The name counts whether or not it is here yet, so the picture
-			// restarts when it arrives.
-			signature = Mix(signature, key ^ (texture != nullptr ? 1u : 0u));
-			if (texture == nullptr || !State->Textures.SizeOf(name, width, height, owner) ||
-				cells.size() >= ATLAS_CELLS) {
-				index[key] = -1;
-				return -1;
-			}
-			// A streamed texture's handle starts at its resident level.
-			const TextureTable::StreamState stream = State->Textures.StreamingState(name, owner);
-			if (stream.Streamed) {
-				width = std::max(width >> stream.Resident, 1u);
-				height = std::max(height >> stream.Resident, 1u);
-			}
-			const int32_t cell = int32_t(cells.size());
-			cells.push_back({texture, width, height});
-			index[key] = cell;
-			signature = Mix(signature, key ^ State->Textures.RevisionOf(name, owner));
-			return cell;
-		};
-		// Instances in the instance tree's leaf order, so a leaf names them directly.
-		std::vector<TracedInstance> instances;
-		for (const uint32_t which : scene.Order()) {
-			const scene::DrawInstance &source = *sources[which];
-			const BvhInstance &instance = placed[which];
-			const glm::quat rotation = instance.Frame.Rotation();
-			const auto [root, triangles] = offsets[instance.Mesh];
-			const bool mirror = source.Surface >= 0;
-			const core::Name owner = view.ContentOwnerOf(source.SourceWorld);
-			const float colourCell = float(cellFor(source.Texture, owner, colourCells, colourIndex));
-			// One material texture: a packed map with its channels, else a
-			// roughness map (red), else a metalness map (red).
-			float materialCell = -1.0f, roughnessChannel = -1.0f, metalnessChannel = -1.0f;
-			if (source.PackedPbrMap.IsValid()) {
-				materialCell = float(cellFor(source.PackedPbrMap, owner, materialCells, materialIndex));
-				roughnessChannel = source.RoughnessChannel < 4 ? float(source.RoughnessChannel) : -1.0f;
-				metalnessChannel = source.MetalnessChannel < 4 ? float(source.MetalnessChannel) : -1.0f;
-			} else if (source.RoughnessMap.IsValid()) {
-				materialCell = float(cellFor(source.RoughnessMap, owner, materialCells, materialIndex));
-				roughnessChannel = 0.0f;
-			} else if (source.MetalnessMap.IsValid()) {
-				materialCell = float(cellFor(source.MetalnessMap, owner, materialCells, materialIndex));
-				metalnessChannel = 0.0f;
-			}
-			signature = Mix(signature, Bits(source.SpecularFactor));
-			instances.push_back({
-				{rotation.x, rotation.y, rotation.z, rotation.w},
-				{instance.Frame.Position.X, instance.Frame.Position.Y, instance.Frame.Position.Z},
-				root,
-				{instance.Scale.x, instance.Scale.y, instance.Scale.z},
-				triangles,
-				{source.Tint.R * source.SurfaceColour.R,
-				 source.Tint.G * source.SurfaceColour.G,
-				 source.Tint.B * source.SurfaceColour.B,
-				 mirror ? 1.0f : 0.0f},
-				{source.EmissiveTint.R * source.EmissiveStrength,
-				 source.EmissiveTint.G * source.EmissiveStrength,
-				 source.EmissiveTint.B * source.EmissiveStrength,
-				 0.0f},
-				{colourCell, materialCell, roughnessChannel, metalnessChannel},
-				{DEFAULT_ROUGHNESS, source.SpecularFactor, 0.0f, 0.0f},
-			});
-		}
-
-		// The camera, the sun, the sky and the lights.
-		TraceUniforms uniforms{};
-		const core::CFrame &camera = view.CameraFrame;
-		const core::Vector3 right = camera.RightVector(), up = camera.UpVector(), look = camera.LookVector();
-		const float tanHalf = std::tan(view.Camera.FieldOfViewRadians * 0.5f);
-		const float aspect = float(width) / float(height);
-		const auto set = [](float *out, float x, float y, float z, float w = 0.0f) {
-			out[0] = x, out[1] = y, out[2] = z, out[3] = w;
-		};
-		set(uniforms.Eye, camera.Position.X, camera.Position.Y, camera.Position.Z);
-		set(
-			uniforms.Right, right.X * tanHalf * aspect, right.Y * tanHalf * aspect, right.Z * tanHalf * aspect
-		);
-		set(uniforms.Up, up.X * tanHalf, up.Y * tanHalf, up.Z * tanHalf);
-		set(uniforms.Forward, look.X, look.Y, look.Z);
-		const auto &lighting = view.Lighting;
-		const glm::vec3 sun =
-			glm::normalize(-glm::vec3(lighting.Direction.X, lighting.Direction.Y, lighting.Direction.Z));
-		set(uniforms.SunDirection, sun.x, sun.y, sun.z);
-		set(uniforms.SunColour, lighting.Direct.R, lighting.Direct.G, lighting.Direct.B);
-		set(uniforms.Sky, lighting.Ambient.R, lighting.Ambient.G, lighting.Ambient.B);
-		const uint32_t lightCount = std::min<uint32_t>(uint32_t(view.Lights.size()), MAXIMUM_LIGHTS);
-		for (uint32_t index = 0; index < lightCount; ++index) {
-			const SceneLight &light = view.Lights[index];
-			set(uniforms.LightPosition[index],
-				light.Position.X,
-				light.Position.Y,
-				light.Position.Z,
-				light.Range);
-			set(uniforms.LightColour[index], light.Colour.R, light.Colour.G, light.Colour.B);
-			signature =
-				Mix(signature,
-					Bits(light.Position.X) ^ Bits(light.Position.Y) << 1 ^ Bits(light.Position.Z) << 2);
-		}
-		for (const float value :
-			 {camera.Position.X,
-			  camera.Position.Y,
-			  camera.Position.Z,
-			  look.X,
-			  look.Y,
-			  look.Z,
-			  sun.x,
-			  sun.y,
-			  sun.z})
-			signature = Mix(signature, Bits(value));
-
-		// The running average restarts with a new picture.
-		const bool restart = trace.Accumulation == nullptr || trace.Width != width ||
-							 trace.Height != height || trace.Signature != signature;
-		if (trace.Accumulation == nullptr || trace.Width != width || trace.Height != height) {
-			if (trace.Accumulation != nullptr) gpu::ReleaseTexture(device, trace.Accumulation);
-			SDL_GPUTextureCreateInfo info{};
-			info.type = SDL_GPU_TEXTURETYPE_2D;
-			info.format = SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
-			info.usage = SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ |
-						 SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET |
-						 SDL_GPU_TEXTUREUSAGE_SAMPLER;
-			info.width = width;
-			info.height = height;
-			info.layer_count_or_depth = 1;
-			info.num_levels = 1;
-			info.sample_count = SDL_GPU_SAMPLECOUNT_1;
-			trace.Accumulation = gpu::CreateTexture(device, &info);
-			trace.Width = width;
-			trace.Height = height;
-			if (trace.Accumulation == nullptr) return false;
-		}
-		if (restart) trace.Samples = 0;
-		trace.Signature = signature;
-		set(uniforms.Settings, float(trace.Frame++), float(samples), float(bounces), float(lightCount));
-		uniforms.Size[0] = width;
-		uniforms.Size[1] = height;
-
-		SDL_GPUCommandBuffer *command = SDL_AcquireGPUCommandBuffer(device);
-		if (command == nullptr) return false;
-		if (restart) {
-			SDL_GPUColorTargetInfo clear{};
-			clear.texture = trace.Accumulation;
-			clear.load_op = SDL_GPU_LOADOP_CLEAR;
-			clear.store_op = SDL_GPU_STOREOP_STORE;
-			SDL_EndGPURenderPass(SDL_BeginGPURenderPass(command, &clear, 1, nullptr));
-		}
-		// The atlas cells, linear-filtered down (or up) to the cell size.
-		const auto blitCells = [&](const std::vector<Cell> &cells, SDL_GPUTexture *atlas) {
-			const uint32_t across = ATLAS_SIDE / ATLAS_CELL;
-			for (size_t cell = 0; cell < cells.size(); ++cell) {
-				SDL_GPUBlitInfo blit{};
-				blit.source.texture = cells[cell].Texture;
-				blit.source.w = cells[cell].Width;
-				blit.source.h = cells[cell].Height;
-				blit.destination.texture = atlas;
-				blit.destination.x = uint32_t(cell % across) * ATLAS_CELL;
-				blit.destination.y = uint32_t(cell / across) * ATLAS_CELL;
-				blit.destination.w = ATLAS_CELL;
-				blit.destination.h = ATLAS_CELL;
-				blit.load_op = SDL_GPU_LOADOP_LOAD;
-				blit.filter = SDL_GPU_FILTER_LINEAR;
-				SDL_BlitGPUTexture(command, &blit);
-			}
-		};
-		blitCells(colourCells, trace.ColourAtlas);
-		blitCells(materialCells, trace.MaterialAtlas);
-		std::vector<SDL_GPUTransferBuffer *> transfers;
-		SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(command);
-		SDL_GPUBuffer *buffers[4] = {
-			Storage(device, copy, transfers, nodes.data(), nodes.size() * sizeof(TracedNode)),
-			Storage(device, copy, transfers, corners.data(), corners.size() * sizeof(float)),
-			Storage(device, copy, transfers, instances.data(), instances.size() * sizeof(TracedInstance)),
-			Storage(device, copy, transfers, uvs.data(), uvs.size() * sizeof(float)),
-		};
-		SDL_EndGPUCopyPass(copy);
-		const SDL_GPUStorageTextureReadWriteBinding target{
-			.texture = trace.Accumulation,
-			.mip_level = 0,
-			.layer = 0,
-			.cycle = false,
-			.padding1 = 0,
-			.padding2 = 0,
-			.padding3 = 0
-		};
-		SDL_GPUComputePass *pass = SDL_BeginGPUComputePass(command, &target, 1, nullptr, 0);
-		SDL_BindGPUComputePipeline(pass, trace.Pipeline);
-		const SDL_GPUTextureSamplerBinding atlases[2] = {
-			{trace.ColourAtlas, State->SurfaceSampler},
-			{trace.MaterialAtlas, State->SurfaceSampler},
-		};
-		SDL_BindGPUComputeSamplers(pass, 0, atlases, 2);
-		SDL_BindGPUComputeStorageBuffers(pass, 0, buffers, 4);
-		SDL_PushGPUComputeUniformData(command, 0, &uniforms, sizeof(uniforms));
-		if (!instances.empty()) SDL_DispatchGPUCompute(pass, (width + 7) / 8, (height + 7) / 8, 1);
-		SDL_EndGPUComputePass(pass);
-
-		// Read the average back.
-		const size_t bytes = size_t(width) * height * 16;
-		SDL_GPUTransferBufferCreateInfo download{};
-		download.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
-		download.size = static_cast<Uint32>(bytes);
-		SDL_GPUTransferBuffer *readback = SDL_CreateGPUTransferBuffer(device, &download);
-		SDL_GPUCopyPass *back = SDL_BeginGPUCopyPass(command);
-		SDL_GPUTextureRegion region{};
-		region.texture = trace.Accumulation;
-		region.w = width;
-		region.h = height;
-		region.d = 1;
-		SDL_GPUTextureTransferInfo destination{};
-		destination.transfer_buffer = readback;
-		destination.pixels_per_row = width;
-		destination.rows_per_layer = height;
-		gpu::DownloadTexture(back, &region, &destination, bytes, "path tracer readback");
-		SDL_EndGPUCopyPass(back);
-		SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
-		if (fence != nullptr) {
-			gpu::WaitForFences(device, true, &fence, 1, "path tracer readback");
-			SDL_ReleaseGPUFence(device, fence);
-		}
-		for (SDL_GPUTransferBuffer *transfer : transfers)
-			SDL_ReleaseGPUTransferBuffer(device, transfer);
-		for (SDL_GPUBuffer *buffer : buffers)
-			if (buffer != nullptr) SDL_ReleaseGPUBuffer(device, buffer);
-		if (!instances.empty()) trace.Samples += samples;
-		rgba.assign(size_t(width) * height * 4, 0.0f);
-		if (const auto *pixels =
-				static_cast<const float *>(SDL_MapGPUTransferBuffer(device, readback, false))) {
-			for (size_t index = 0; index < size_t(width) * height; ++index) {
-				const float count = std::max(pixels[index * 4 + 3], 1.0f);
-				for (int channel = 0; channel < 3; ++channel)
-					rgba[index * 4 + channel] = pixels[index * 4 + channel] / count;
-				rgba[index * 4 + 3] = 1.0f;
-			}
-			SDL_UnmapGPUTransferBuffer(device, readback);
-		}
-		SDL_ReleaseGPUTransferBuffer(device, readback);
-		return true;
+	void ReleasePicture(SDL_GPUDevice *device, ReferencePicture &picture) {
+		if (picture.Fence != nullptr) SDL_ReleaseGPUFence(device, picture.Fence);
+		for (SDL_GPUBuffer *buffer : {picture.Sums, picture.Shares, picture.Noise})
+			if (buffer != nullptr) gpu::ReleaseBuffer(device, buffer);
+		for (SDL_GPUTransferBuffer *buffer : {picture.Cleared, picture.Readback})
+			if (buffer != nullptr) gpu::ReleaseTransferBuffer(device, buffer);
+		picture = {};
 	}
 }

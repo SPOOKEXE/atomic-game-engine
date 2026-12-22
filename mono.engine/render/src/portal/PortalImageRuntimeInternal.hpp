@@ -177,8 +177,10 @@ namespace engine::render {
 			if (!renderer.HasDevice()) {
 				return false;
 			}
-			const auto base = scope == PortalImageScope::CompleteWorld ? graph::DefaultWorldHdrDocument()
-																	   : graph::DefaultPbrDocument();
+			const auto base = graph::FlatDocument(
+				scope == PortalImageScope::CompleteWorld ? graph::DefaultWorldHdrDocument()
+														 : graph::DefaultPbrDocument()
+			);
 			graph::PipelineDocument document;
 			const bool opaque = scope != PortalImageScope::CompleteWorld;
 			if (ordered)
@@ -319,6 +321,7 @@ namespace engine::render {
 					edge(graph::EditKind::Reads, "ordered-entities", "entities");
 					edge(graph::EditKind::Reads, "view-instances", "instances");
 					edge(graph::EditKind::Reads, "shadow", "shadow");
+					edge(graph::EditKind::Reads, "local-shadows", "local-shadows");
 					edge(graph::EditKind::Writes, name, "colour");
 					edge(graph::EditKind::Writes, name + "-depth", "depth");
 					edge(graph::EditKind::Writes, name + "-z", "z");

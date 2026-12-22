@@ -210,6 +210,7 @@
         "scriptluau",
         "spatial",
         "ui",
+        "videocodec",
         "weather",
         "world",
         "wormhole"
@@ -296,6 +297,7 @@
         "procedural",
         "scene",
         "spatial",
+        "world",
         "wormhole"
       ]
     },
@@ -357,6 +359,7 @@
         "parallel",
         "scene",
         "spatial",
+        "world",
         "wormhole"
       ]
     },
@@ -399,6 +402,7 @@
         "ang",
         "angview",
         "assets",
+        "audiocodec",
         "bakegraph",
         "collision",
         "computegraph",
@@ -437,6 +441,7 @@
         "parallel",
         "scene",
         "spatial",
+        "world",
         "wormhole"
       ]
     },
@@ -469,6 +474,7 @@
         "parallel",
         "scene",
         "spatial",
+        "world",
         "wormhole"
       ],
       "requires": "MONO_BUILD_CLIENT"
@@ -519,6 +525,7 @@
         "ang",
         "angview",
         "assets",
+        "audiocodec",
         "bakegraph",
         "collision",
         "computegraph",
@@ -579,6 +586,16 @@
         "parallel"
       ]
     },
+    "orchestration": {
+      "tier": "server",
+      "layer": 12,
+      "links": [
+        "core",
+        "net",
+        "parallel"
+      ],
+      "requires": "MONO_BUILD_SERVER"
+    },
     "parallel": {
       "tier": "shared",
       "layer": 2,
@@ -596,6 +613,7 @@
         "parallel",
         "scene",
         "spatial",
+        "world",
         "wormhole"
       ]
     },
@@ -676,6 +694,7 @@
         "ecs",
         "parallel",
         "spatial",
+        "world",
         "wormhole"
       ]
     },
@@ -808,6 +827,7 @@
         "ang",
         "angview",
         "assets",
+        "audiocodec",
         "bakegraph",
         "cdn",
         "collision",
@@ -829,6 +849,7 @@
         "imagegraph",
         "net",
         "network",
+        "orchestration",
         "parallel",
         "physics",
         "procedural",
@@ -898,6 +919,7 @@
         "msl",
         "net",
         "network",
+        "orchestration",
         "parallel",
         "physics",
         "procedural",
@@ -912,6 +934,7 @@
         "server",
         "spatial",
         "ui",
+        "videocodec",
         "weather",
         "world",
         "wormhole"
@@ -992,6 +1015,7 @@
         "msl",
         "net",
         "network",
+        "orchestration",
         "parallel",
         "physics",
         "procedural",
@@ -1006,6 +1030,7 @@
         "server",
         "spatial",
         "ui",
+        "videocodec",
         "weather",
         "world",
         "wormhole"
@@ -1022,6 +1047,7 @@
         "parallel",
         "scene",
         "spatial",
+        "world",
         "wormhole"
       ]
     },
@@ -1042,6 +1068,13 @@
       ]
     },
     "audiocodec": {
+      "tier": "shared",
+      "layer": 8,
+      "links": [
+        "core"
+      ]
+    },
+    "videocodec": {
       "tier": "shared",
       "layer": 8,
       "links": [
@@ -1142,6 +1175,7 @@
         "scriptluau",
         "spatial",
         "ui",
+        "videocodec",
         "weather",
         "world",
         "wormhole"
@@ -1188,6 +1222,7 @@
         "ang",
         "angview",
         "assets",
+        "audiocodec",
         "bakegraph",
         "cdn",
         "collision",
@@ -1209,6 +1244,7 @@
         "imagegraph",
         "net",
         "network",
+        "orchestration",
         "parallel",
         "physics",
         "procedural",
@@ -1259,6 +1295,7 @@
         "msl",
         "net",
         "network",
+        "orchestration",
         "parallel",
         "physics",
         "procedural",
@@ -1273,6 +1310,7 @@
         "server",
         "spatial",
         "ui",
+        "videocodec",
         "weather",
         "world",
         "wormhole"
@@ -1311,6 +1349,7 @@
         "msl",
         "net",
         "network",
+        "orchestration",
         "parallel",
         "physics",
         "procedural",
@@ -1325,6 +1364,7 @@
         "server",
         "spatial",
         "ui",
+        "videocodec",
         "weather",
         "world",
         "wormhole"

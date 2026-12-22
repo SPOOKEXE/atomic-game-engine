@@ -1,9 +1,11 @@
 #include "weather/WeatherGpu.hpp"
 
+#include "RenderTypes.hpp"
 #include "diagnostics/GpuTransfers.hpp"
+#include "pipeline/RenderCounters.hpp"
 #include "resources/GpuHeap.hpp"
+#include "weather/WeatherFallback.hpp"
 
-#include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/scene/DrawInstance.hpp>
 
@@ -154,6 +156,7 @@ namespace engine::render {
 		profile.BaseTemperatureCelsius = controls.BaseTemperatureCelsius;
 		profile.BasePressureHectopascals = controls.BasePressureHectopascals;
 		profile.TemperatureLapseCelsiusPerKilometre = controls.TemperatureLapseCelsiusPerKilometre;
+		profile.Sounding = scene::SoundingOf(controls);
 		return profile;
 	}
 
@@ -167,11 +170,13 @@ namespace engine::render {
 				? glm::vec4{direction.X / length, direction.Y / length, direction.Z / length, 0}
 				: glm::vec4{0, -1, 0, 0};
 		result.Direct = {lighting.Direct.R, lighting.Direct.G, lighting.Direct.B, 0};
-		// The cloud volume receives the base ambient and the average hemispheric sky contribution.
+		// The cloud volume receives the base ambient and the average hemispheric sky
+		// contribution, from the sky above it rather than what is left below it.
+		const auto &sky = lighting.EnvironmentState.SkyAmbientAboveCloud.value_or(lighting.OutdoorAmbient);
 		result.Ambient = {
-			lighting.Ambient.R + lighting.OutdoorAmbient.R * .5f,
-			lighting.Ambient.G + lighting.OutdoorAmbient.G * .5f,
-			lighting.Ambient.B + lighting.OutdoorAmbient.B * .5f,
+			lighting.Ambient.R + sky.R * .5f,
+			lighting.Ambient.G + sky.G * .5f,
+			lighting.Ambient.B + sky.B * .5f,
 			0
 		};
 		return result;
@@ -182,7 +187,7 @@ namespace engine::render {
 		const weather::WeatherTime &time,
 		const WeatherGpuGrid &grid
 	) {
-		return {
+		WeatherGpuUniforms uniforms{
 			.Grid = {grid.Dimensions, grid.CellCount},
 			.Origin = {grid.Origin.X, grid.Origin.Y, grid.Origin.Z, int32_t(grid.Stride)},
 			.Identity = {definition.Seed, definition.LayerKey, definition.Revision, definition.Version},
@@ -209,13 +214,42 @@ namespace engine::render {
 			.Time = {time.DisplacementQ8[0], time.DisplacementQ8[1], time.DisplacementQ8[2], time.Revision},
 			.Phase = {uint32_t(time.PhaseTick), uint32_t(time.PhaseTick >> 32), 0, 0},
 			.Bricks = {grid.BrickDimensions, grid.BrickCount},
-			.Thermodynamics = {
-				definition.SaturationBase,
-				definition.SaturationLapseQ8,
-				int32_t(definition.TemperatureSaturationQ8),
-				0
+			.Thermodynamics =
+				{definition.SaturationBase,
+				 definition.SaturationLapseQ8,
+				 int32_t(definition.TemperatureSaturationQ8),
+				 0},
+			.Levels = {},
+			.Sounding =
+				{int32_t(definition.LevelCount), 0, definition.IceCell, int32_t(definition.IceSpanCells)},
+			.Storm =
+				{definition.CellStrength,
+				 definition.CellShift,
+				 definition.CellLifetimeShift,
+				 definition.CellUpdraft | definition.CellInflow << 8 | definition.ColdPool << 16 |
+					 definition.ColdPoolGust << 24},
+			.Front =
+				{definition.FrontCosQ8,
+				 definition.FrontSinQ8,
+				 definition.FrontOffsetQ8,
+				 int32_t(definition.FrontSpeedQ20)},
+			.FrontBand = {
+				int32_t(definition.FrontStepQ8),
+				definition.FrontDrop,
+				int32_t(definition.FrontGust),
+				int32_t(definition.ColdPoolCells)
 			},
 		};
+		uint32_t saturations = 0;
+		for (uint32_t index = 0; index < definition.LevelCount; ++index) {
+			const auto &level = definition.Levels[index];
+			const uint32_t codes = uint32_t(level.Wind[0] + 127) | uint32_t(level.Wind[1] + 127) << 8 |
+								   uint32_t(level.Wind[2] + 127) << 16 | level.Vapour << 24;
+			uniforms.Levels[index] = {level.Cell, level.DriftQ16[0], level.DriftQ16[1], int32_t(codes)};
+			saturations |= level.Saturation << (8 * index);
+		}
+		uniforms.Sounding.y = int32_t(saturations);
+		return uniforms;
 	}
 
 	uint64_t WeatherSignature(const WeatherGpuUniforms &uniforms) {
@@ -240,6 +274,12 @@ namespace engine::render {
 			  profile.BasePressureHectopascals,
 			  profile.TemperatureLapseCelsiusPerKilometre})
 			signature = scene::MixSignature(signature, std::bit_cast<uint32_t>(value));
+		// Only the temperature of a level decodes cells; its wind and vapour are already in them.
+		for (uint32_t index = 0; index < profile.Sounding.Count; ++index)
+			for (float value :
+				 {profile.Sounding.Levels[index].AltitudeMetres,
+				  profile.Sounding.Levels[index].TemperatureCelsius})
+				signature = scene::MixSignature(signature, std::bit_cast<uint32_t>(value));
 		return signature;
 	}
 
@@ -287,8 +327,28 @@ namespace engine::render {
 			  controls.GrowthRate,
 			  controls.PrecipitationRate,
 			  controls.GroundVapourFluxKilogramsPerSquareMetreSecond,
-			  controls.RainFallSpeedMetresPerSecond})
+			  controls.RainFallSpeedMetresPerSecond,
+			  controls.CellStrength,
+			  controls.CellSpacingMetres,
+			  controls.CellLifetimeSeconds,
+			  controls.CellUpdraftMetresPerSecond,
+			  controls.FrontDropCelsius,
+			  controls.FrontHeadingDegrees,
+			  controls.FrontOffsetMetres,
+			  controls.FrontSpeedMetresPerSecond,
+			  controls.FrontWidthMetres,
+			  controls.RainEvaporation,
+			  controls.HailIntensity})
 			signature = scene::MixSignature(signature, std::bit_cast<uint32_t>(value));
+		const auto sounding = scene::SoundingOf(controls);
+		for (uint32_t index = 0; index < sounding.Count; ++index)
+			for (float value :
+				 {sounding.Levels[index].AltitudeMetres,
+				  sounding.Levels[index].TemperatureCelsius,
+				  sounding.Levels[index].VapourMixingRatio,
+				  sounding.Levels[index].WindMetresPerSecond.X,
+				  sounding.Levels[index].WindMetresPerSecond.Z})
+				signature = scene::MixSignature(signature, std::bit_cast<uint32_t>(value));
 		return signature;
 	}
 
@@ -298,7 +358,7 @@ namespace engine::render {
 		SDL_GPUBuffer *pages,
 		std::span<const glm::ivec4> keys
 	) {
-		ENGINE_PROFILE_CAT("weather residency upload", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("weather residency upload", core::ProfileCategory::Weather);
 		if (!device || !command || !pages || keys.empty() || keys.size() > WEATHER_MAX_BRICKS) return false;
 		SDL_GPUTransferBufferCreateInfo info{};
 		info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
@@ -322,13 +382,13 @@ namespace engine::render {
 		gpu::UploadBuffer(pass, &source, &destination, true, "weather pages");
 		SDL_EndGPUCopyPass(pass);
 		gpu::ReleaseTransferBuffer(device, transfer);
-		core::Metrics::Count("render.weather.page_upload_bytes", info.size);
-		core::Metrics::Count("render.weather.page_uploads", 1);
+		Count(RenderCounter::WeatherPageUploadBytes, info.size);
+		Count(RenderCounter::WeatherPageUploads, 1);
 		return true;
 	}
 
 	bool RecordWeatherEmptyField(SDL_GPUDevice *device, SDL_GPUCommandBuffer *command, SDL_GPUBuffer *cells) {
-		ENGINE_PROFILE_CAT("weather empty binding initialization", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("weather empty binding initialization", core::ProfileCategory::Weather);
 		if (!device || !command || !cells) return false;
 		SDL_GPUTransferBufferCreateInfo info{};
 		info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
@@ -353,7 +413,7 @@ namespace engine::render {
 		gpu::UploadBuffer(copy, &source, &destination, true, "weather cells");
 		SDL_EndGPUCopyPass(copy);
 		gpu::ReleaseTransferBuffer(device, transfer);
-		core::Metrics::Count("render.weather.empty_binding_initialized_bytes", 8);
+		Count(RenderCounter::WeatherEmptyBindingInitializedBytes, 8);
 		return true;
 	}
 
@@ -366,7 +426,7 @@ namespace engine::render {
 		uint64_t physicalBytes,
 		SDL_GPUBuffer *clock
 	) {
-		ENGINE_PROFILE_CAT("weather field generation", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("weather field generation", core::ProfileCategory::Weather);
 		if (!command || !pipeline || !cells || !pages || uniforms.Grid.w == 0) return false;
 		SDL_GPUStorageBufferReadWriteBinding output{};
 		output.buffer = cells;
@@ -384,12 +444,12 @@ namespace engine::render {
 		SDL_PushGPUComputeUniformData(command, 0, &resolved, sizeof(resolved));
 		SDL_DispatchGPUCompute(pass, (uniforms.Grid.w + 63) / 64, 1, 1);
 		SDL_EndGPUComputePass(pass);
-		core::Metrics::Count("render.weather.generated_cells", uniforms.Grid.w);
-		core::Metrics::Count(
-			"render.weather.generated_bytes",
+		Count(RenderCounter::WeatherGeneratedCells, uniforms.Grid.w);
+		Count(
+			RenderCounter::WeatherGeneratedBytes,
 			physicalBytes ? physicalBytes : uint64_t(uniforms.Grid.w) * weather::ENCODED_CELL_BYTES
 		);
-		core::Metrics::Count("render.weather.field_dispatches", 1);
+		Count(RenderCounter::WeatherFieldDispatches, 1);
 		return true;
 	}
 
@@ -402,7 +462,7 @@ namespace engine::render {
 		const WeatherGpuUniforms &uniforms,
 		SDL_GPUBuffer *clock
 	) {
-		ENGINE_PROFILE_CAT("weather brick summary", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("weather brick summary", core::ProfileCategory::Weather);
 		if (!command || !pipeline || !cells || !pages || !summaries || uniforms.Bricks.w == 0) return false;
 		SDL_GPUStorageBufferReadWriteBinding output{};
 		output.buffer = summaries;
@@ -421,8 +481,8 @@ namespace engine::render {
 		// One 64-lane workgroup reduces each complete or partial page in weather-summary.comp.
 		SDL_DispatchGPUCompute(pass, uniforms.Bricks.w, 1, 1);
 		SDL_EndGPUComputePass(pass);
-		core::Metrics::Count("render.weather.summary_dispatches", 1);
-		core::Metrics::Count("render.weather.resident_bricks", uniforms.Bricks.w);
+		Count(RenderCounter::WeatherSummaryDispatches, 1);
+		Count(RenderCounter::WeatherResidentBricks, uniforms.Bricks.w);
 		return true;
 	}
 
@@ -443,9 +503,10 @@ namespace engine::render {
 		SDL_GPUBuffer *clock,
 		SDL_GPUTexture *sunShadow,
 		SDL_GPUTexture *baked,
-		std::span<SDL_GPUTexture *const> detail
+		std::span<SDL_GPUTexture *const> detail,
+		const WeatherLocalLights &local
 	) {
-		ENGINE_PROFILE_CAT("weather volume rays", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("weather volume rays", core::ProfileCategory::Weather);
 		if (!command || !pipeline || !cells || !summaries || !pages || !previousPages || !depth ||
 			!destination || !cloudDepth || !sampler || !baked || !width || !height || depth == destination ||
 			depth == cloudDepth || destination == cloudDepth)
@@ -464,7 +525,7 @@ namespace engine::render {
 		// The bake texture fills the 3D bindings even when `BakeVoxels.w` is
 		// zero and the march reads the field everywhere; a clipmap level
 		// without its texture is switched off.
-		SDL_GPUTextureSamplerBinding images[3 + WeatherBake::DETAIL_LEVELS]{
+		SDL_GPUTextureSamplerBinding images[4 + WeatherBake::DETAIL_LEVELS]{
 			{depth, sampler}, {sunShadow ? sunShadow : depth, sampler}, {baked, sampler}
 		};
 		for (size_t level = 0; level < WeatherBake::DETAIL_LEVELS; ++level) {
@@ -472,6 +533,10 @@ namespace engine::render {
 			if (!texture) resolved.DetailVoxels[level] = {};
 			images[3 + level] = {texture ? texture : baked, sampler};
 		}
+		// The depth image stands in for a missing atlas, which `Atlas.x` then hides.
+		const bool shadowed = local.Shadows != nullptr && local.Atlas.texture != nullptr;
+		images[3 + WeatherBake::DETAIL_LEVELS] =
+			shadowed ? local.Atlas : SDL_GPUTextureSamplerBinding{depth, sampler};
 		SDL_BindGPUComputeSamplers(pass, 0, images, uint32_t(std::size(images)));
 		SDL_GPUBuffer *buffers[5]{cells, summaries, pages, previousPages, clock ? clock : pages};
 		SDL_BindGPUComputeStorageBuffers(pass, 0, buffers, 5);
@@ -481,11 +546,26 @@ namespace engine::render {
 			resolved.Field.Phase = {0, 0, 1, resolved.Field.Phase.w};
 		}
 		SDL_PushGPUComputeUniformData(command, 0, &resolved, sizeof(resolved));
+		const LightUniforms lights = local.Lights != nullptr ? *local.Lights : LightUniforms{};
+		const LocalShadowUniforms shadows = shadowed ? *local.Shadows : LocalShadowUniforms{};
+		SDL_PushGPUComputeUniformData(command, 1, &lights, sizeof(lights));
+		SDL_PushGPUComputeUniformData(command, 2, &shadows, sizeof(shadows));
 		SDL_DispatchGPUCompute(pass, (width + 7) / 8, (height + 7) / 8, 1);
 		SDL_EndGPUComputePass(pass);
-		core::Metrics::Count("render.weather.ray_dispatches", 1);
-		core::Metrics::Count("render.weather.ray_pixels", uint64_t(width) * height);
+		Count(RenderCounter::WeatherRayDispatches, 1);
+		Count(RenderCounter::WeatherRayPixels, uint64_t(width) * height);
 		return true;
+	}
+
+	bool LocalLightsReachClouds(const LightUniforms &lights, const scene::Environment &environment) {
+		if (!VisibleWeatherMedium(environment)) return false;
+		const WeatherLook look = WeatherLookOf(environment, environment.Weather);
+		for (int index = 0; index < int(lights.Count.x); ++index) {
+			const glm::vec4 &light = lights.Position[index];
+			if (light.w > 0 && light.y + light.w > look.Vertical.z && light.y - light.w < look.Vertical.w)
+				return true;
+		}
+		return false;
 	}
 
 	SDL_GPUSamplerCreateInfo WeatherSamplerInfo() {
@@ -533,14 +613,14 @@ namespace engine::render {
 		uniforms.BakeVoxels = glm::vec4(counts, 1.0f);
 
 		// Each clipmap level, in its own voxels: the layer's height range
-		// around the eye, clamped inside the coarse box so every voxel has
-		// coarse data. Level k's voxel is 2^k times level 0's.
+		// around the eye, clamped inside the coarse box so every voxel centre
+		// has coarse data. Level k's voxel is 2^k times level 0's.
 		const glm::vec3 detailCapacity(WeatherBake::DETAIL_CAPACITY);
 		for (size_t level = 0; level < WeatherBake::DETAIL_LEVELS; ++level) {
 			const float per = WeatherBake::DETAIL_PER_CELL / float(1u << level);
 			const float voxel = cell / per;
 			const glm::vec3 coarseLow = glm::ceil(origin * per);
-			const glm::vec3 coarseHigh = glm::floor((origin + counts - 1.0f) * per);
+			const glm::vec3 coarseHigh = glm::floor((origin + counts - 1.0f) * per - 0.5f);
 			// The centre snaps to a quarter of the level's span, so the box moves
 			// in steps rather than every frame, and eyes close together (a view
 			// and the virtual eye of a portal looking into it) share one box.
@@ -570,6 +650,11 @@ namespace engine::render {
 			info.num_levels = 1;
 			return gpu::CreateTexture(device, &info);
 		};
+		// New textures hold nothing yet.
+		if (!bake.Texture || std::ranges::find(bake.Detail, nullptr) != bake.Detail.end()) {
+			bake.Contents = {};
+			bake.DetailContents = {};
+		}
 		if (!bake.Texture) bake.Texture = make(WeatherBake::CAPACITY);
 		bool made = bake.Texture != nullptr;
 		for (auto &detail : bake.Detail) {
@@ -586,6 +671,8 @@ namespace engine::render {
 			detail = nullptr;
 		}
 		bake.Texture = nullptr;
+		bake.Contents = {};
+		bake.DetailContents = {};
 	}
 
 	bool RecordWeatherDetail(
@@ -597,7 +684,7 @@ namespace engine::render {
 		const WeatherRayUniforms &uniforms,
 		size_t level
 	) {
-		ENGINE_PROFILE_CAT("weather detail bake", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("weather detail bake", core::ProfileCategory::Weather);
 		if (!command || !pipeline || !baked || !detail || !sampler || level >= WeatherBake::DETAIL_LEVELS ||
 			uniforms.BakeVoxels.w == 0.0f || uniforms.DetailVoxels[level].w == 0.0f)
 			return false;
@@ -623,7 +710,7 @@ namespace engine::render {
 		const auto voxels = glm::uvec3(uniforms.DetailVoxels[level]);
 		SDL_DispatchGPUCompute(pass, (voxels.x + 7) / 8, (voxels.z + 7) / 8, 1);
 		SDL_EndGPUComputePass(pass);
-		core::Metrics::Count("render.weather.detail_dispatches", 1);
+		Count(RenderCounter::WeatherDetailDispatches, 1);
 		return true;
 	}
 
@@ -646,6 +733,120 @@ namespace engine::render {
 		return recorded;
 	}
 
+	namespace {
+		// Whether `contents` hold `signature` for a read recorded on `command`.
+		// A write still pending on another command may already have cycled the
+		// texture, so it never certifies the older contents.
+		bool BakeHolds(const GraphHistoryGeneration &contents, uint64_t signature, const void *command) {
+			if (contents.Pending && contents.PendingCommand != GpuCommandIdentity(command)) return false;
+			return contents.Matches(signature, command);
+		}
+
+		uint64_t MixVector(uint64_t signature, const glm::vec4 &vector) {
+			for (int lane = 0; lane < 4; ++lane)
+				signature = scene::MixSignature(signature, std::bit_cast<uint32_t>(vector[lane]));
+			return signature;
+		}
+	}
+
+	uint64_t WeatherBakeFieldSignature(
+		const WeatherGpuGeneration &generation,
+		const WeatherGpuInputs &inputs,
+		uint64_t sourceTick,
+		const void *command
+	) {
+		uint64_t signature = scene::MixSignature(1, generation.Field.SignatureFor(command));
+		signature = scene::MixSignature(signature, generation.Residency.SignatureFor(command));
+		signature = scene::MixSignature(signature, generation.Summary.SignatureFor(command));
+		signature = scene::MixSignature(signature, sourceTick);
+		const auto &time = inputs.Time;
+		for (const uint64_t word : {time.Tick, time.PhaseTick})
+			signature = scene::MixSignature(signature, word);
+		for (const auto &words : {time.DisplacementQ8, time.DisplacementRemainderQ12})
+			for (const uint32_t word : words)
+				signature = scene::MixSignature(signature, word);
+		signature = scene::MixSignature(signature, time.PhaseFractionQ16);
+		signature = scene::MixSignature(signature, time.Revision);
+		return scene::MixSignature(signature, inputs.Stateful ? 1u : 0u);
+	}
+
+	size_t PrepareWeatherBake(
+		SDL_GPUCommandBuffer *command,
+		SDL_GPUComputePipeline *bakePipeline,
+		SDL_GPUComputePipeline *detailPipeline,
+		SDL_GPUBuffer *cells,
+		SDL_GPUBuffer *summaries,
+		SDL_GPUBuffer *pages,
+		SDL_GPUBuffer *previousPages,
+		WeatherBake &bake,
+		SDL_GPUSampler *sampler,
+		WeatherRayUniforms &uniforms,
+		SDL_GPUBuffer *clock,
+		uint64_t fieldSignature
+	) {
+		size_t dispatches = 0;
+		// Every input the bake shader reads: the field, its buffers and clock,
+		// the cell size, the LOD and transition controls, and the box.
+		uint64_t bakeSignature = scene::MixSignature(fieldSignature, WeatherSignature(uniforms.Field));
+		for (const void *buffer :
+			 {static_cast<const void *>(cells),
+			  static_cast<const void *>(summaries),
+			  static_cast<const void *>(pages),
+			  static_cast<const void *>(previousPages),
+			  static_cast<const void *>(clock)})
+			bakeSignature = scene::MixSignature(bakeSignature, std::bit_cast<uintptr_t>(buffer));
+		bakeSignature = scene::MixSignature(bakeSignature, std::bit_cast<uint32_t>(uniforms.Minimum.w));
+		for (int lane = 1; lane < 4; ++lane)
+			bakeSignature = scene::MixSignature(bakeSignature, uniforms.Quality[lane]);
+		bakeSignature = MixVector(MixVector(bakeSignature, uniforms.BakeOrigin), uniforms.BakeVoxels);
+		const bool cached = fieldSignature != 0;
+		if (cached && uniforms.BakeVoxels.w != 0.0f && BakeHolds(bake.Contents, bakeSignature, command)) {
+			// Kept: fewer `WeatherBakeDispatches` than marches shows it.
+		} else if (bakePipeline && RecordWeatherBake(
+									   command,
+									   bakePipeline,
+									   cells,
+									   summaries,
+									   pages,
+									   previousPages,
+									   bake.Texture,
+									   uniforms,
+									   clock
+								   )) {
+			++dispatches;
+			bake.Contents.Stage(cached ? bakeSignature : 0, command);
+		} else {
+			uniforms.BakeVoxels = {};
+			bake.Contents.Ready = false;
+			bake.Contents.Discard();
+		}
+		for (size_t level = 0; level < WeatherBake::DETAIL_LEVELS; ++level) {
+			auto &contents = bake.DetailContents[level];
+			// The coarse bake it samples and every word of its uniform block.
+			uint64_t signature = MixVector(bakeSignature, uniforms.DetailOrigin[level]);
+			signature = MixVector(signature, uniforms.DetailVoxels[level]);
+			signature = MixVector(
+				signature,
+				glm::vec4(uniforms.Minimum.y, uniforms.Maximum.y, float(uniforms.ImageExtent.z), 0.0f)
+			);
+			signature = MixVector(signature, uniforms.Texture);
+			signature = scene::MixSignature(signature, uniforms.LookKeys.x);
+			if (cached && uniforms.BakeVoxels.w != 0.0f && uniforms.DetailVoxels[level].w != 0.0f &&
+				detailPipeline && BakeHolds(contents, signature, command))
+				continue;
+			if (detailPipeline &&
+				RecordWeatherDetail(
+					command, detailPipeline, bake.Texture, bake.Detail[level], sampler, uniforms, level
+				)) {
+				++dispatches;
+				contents.Stage(cached ? signature : 0, command);
+			} else {
+				uniforms.DetailVoxels[level] = {};
+			}
+		}
+		return dispatches;
+	}
+
 	bool RecordWeatherBake(
 		SDL_GPUCommandBuffer *command,
 		SDL_GPUComputePipeline *pipeline,
@@ -657,7 +858,7 @@ namespace engine::render {
 		const WeatherRayUniforms &uniforms,
 		SDL_GPUBuffer *clock
 	) {
-		ENGINE_PROFILE_CAT("weather density bake", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("weather density bake", core::ProfileCategory::Weather);
 		if (!command || !pipeline || !cells || !summaries || !pages || !previousPages || !baked ||
 			uniforms.BakeVoxels.w == 0.0f)
 			return false;
@@ -678,7 +879,7 @@ namespace engine::render {
 		const auto voxels = glm::uvec3(uniforms.BakeVoxels);
 		SDL_DispatchGPUCompute(pass, (voxels.x + 7) / 8, (voxels.z + 7) / 8, 1);
 		SDL_EndGPUComputePass(pass);
-		core::Metrics::Count("render.weather.bake_dispatches", 1);
+		Count(RenderCounter::WeatherBakeDispatches, 1);
 		return true;
 	}
 }

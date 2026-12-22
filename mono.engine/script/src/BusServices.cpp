@@ -1,36 +1,18 @@
-// The four services that reach out of a world, in neither language.
+// The three services that send and store values, in neither language.
 //
-// **`MessagingService` fans out, `TeleportService` addresses, and the two stores
-// answer a key.** All four sit on `world::Postbox`, which is the only crossing -
-// rule 3 expressed as an API rather than as a convention: nothing crossing a
-// world boundary is a pointer, so what goes is bytes and the far side gets a
-// copy.
+// **`MessagingService` fans out and the two stores answer a key.** All three sit
+// on `world::Postbox`, which is the only crossing: nothing crossing a world
+// boundary is a pointer, so what goes is bytes and the far side gets a copy.
+// `TeleportService` sits on the same crossing and is `TeleportService.cpp`.
 //
-// **Written twice until v0.16, and one of the two copies was missing a
-// method.** A retired `Services.cpp` held the Luau half and `JsBindings.cpp` and
-// `JsDatatypes.cpp` held the JavaScript one, so `TeleportService.GetTeleportData`
-// existed in one language and not the other - the per-service gap
-// `ServiceSurface::LuauMethods` was invented to make visible and which the
-// catalogue's row could not express. Describing the four once closes it: the
-// method is a `ServiceMethod` row, both VMs install every row, and a JavaScript
-// authority can now read what arrived with a player.
-//
-// **What made the stores describable is `ScriptCall::Await`.** A `Get` returns a
+// **What makes the stores describable is `ScriptCall::Await`.** A `Get` returns a
 // `Ticket`, the reply lands at a later barrier applied in sorted order, and the
 // two languages suspend on it completely differently - a yielded coroutine and a
 // `Promise`. That is one member on the interface rather than four methods
 // written twice, and it is the last thing about these services that a VM
 // decides.
 //
-// **Four descriptions and no system, since v0.18.** `AdmitTeleports` - the pass
-// that takes in the people a teleport sent here - ran on every world whether or
-// not it had a script, and compiling it beside these four meant it was built
-// against `<lua.h>`. It is `Teleport.cpp` now, and what the two still share is
-// one child name.
-//
 // @tier L9 · shared
-
-#include "Teleport.hpp"
 
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
@@ -40,7 +22,6 @@
 #include <engine/script/LuauTags.hpp>
 #include <engine/script/ScriptCall.hpp>
 #include <engine/script/ServiceSurface.hpp>
-#include <engine/script/TeleportRequest.hpp>
 #include <engine/world/Postbox.hpp>
 
 #include <array>
@@ -59,8 +40,6 @@ namespace engine::script {
 		using world::Postbox;
 		using world::Ticket;
 
-		constexpr const char *TELEPORT_METHODS_KEY = "engine.teleportservice.methods";
-
 		// Whether this world's writes belong to somebody else.
 		//
 		// **Two flags, and checking one would have been checking half.**
@@ -76,16 +55,14 @@ namespace engine::script {
 
 		// Reads an argument and encodes it, raising a named refusal.
 		//
-		// **One helper for all four services**, because "the value cannot cross a
-		// world boundary" is one sentence and it was four copies of it.
+		// **One helper for all three services**, because "the value cannot cross a
+		// world boundary" is one sentence and it was three copies of it.
 		std::vector<std::byte> EncodeArgument(ScriptCall &call, size_t index) {
 			ScriptValue value;
 			CodecStatus why = CodecStatus::Ok;
 
 			if (!call.ReadValue(index, value, why)) {
-				call.Raise(
-					(std::string("the value cannot cross a world boundary: ") + Describe(why)).c_str()
-				);
+				call.Raise(("the value cannot cross a world boundary: " + call.Refused(why)).c_str());
 			}
 
 			std::vector<std::byte> bytes;
@@ -237,166 +214,6 @@ namespace engine::script {
 			{"SetAsync", StoreSetAsync<BusKind::DataStore>},
 			{"RemoveAsync", StoreRemoveAsync<BusKind::DataStore>},
 		}};
-
-		// --- TeleportService --------------------------------------------------
-		//
-		// **The one bus operation that names a world, and no script could reach
-		// it until v0.15.** `world::BusKind::Teleport` and `Postbox::Teleport`
-		// have existed since v0.2 with a router that delivers and an inbox that
-		// receives - and the delivery pump dropped every arrival on the floor,
-		// because it only ever looked for `Messaging`. So the crossing worked and
-		// nothing could ask for one or notice one.
-		//
-		// **What crosses is a name and a payload, never an entity.** That is rule
-		// 3 and it is also what makes the feature work: the destination rebuilds
-		// the player from its *own* class definitions, so two worlds never have to
-		// agree about what a `Player` is made of. Roblox works the same way and
-		// for the same reason - the far side is another server.
-
-		// The data a player is carrying, as the language's own value, or nil.
-		//
-		// **Nil for a player who walked in the front door**, because that is the
-		// ordinary case and not a mistake: a game asks every arrival and acts on
-		// the ones that came through a portal.
-		void ReturnCarriedData(ScriptCall &call, ecs::Entity player) {
-			const Store &store = call.World();
-
-			const ecs::Entity held = store.FindFirstChild(player, TELEPORT_DATA);
-			const auto *text = held == ecs::NULL_ENTITY ? nullptr : store.Get<scene::TextContent>(held);
-			if (text == nullptr || text->Value.empty()) {
-				call.ReturnNil();
-				return;
-			}
-
-			const auto *bytes = reinterpret_cast<const std::byte *>(text->Value.data());
-
-			ScriptValue value;
-			if (Decode({bytes, text->Value.size()}, value) != CodecStatus::Ok) {
-				call.ReturnNil();
-				return;
-			}
-
-			call.ReturnValue(value);
-		}
-
-		// `TeleportService:Teleport(placeName, player, data?)`
-		void Teleport(ScriptCall &call) {
-			Store &store = call.World();
-
-			const std::string place = call.AsString(0);
-			const ecs::Entity player = call.AsInstance(1);
-
-			if (!store.Alive(player) || !store.IsA(player, scene::PlayerClass())) {
-				call.Raise("Teleport: the second argument must be a Player");
-			}
-
-			ScriptValue data;
-			const ScriptValue *carried = nullptr;
-			if (!call.IsNil(2)) {
-				CodecStatus why = CodecStatus::Ok;
-				if (!call.ReadValue(2, data, why)) {
-					call.Raise((std::string("Teleport: the data cannot cross a world boundary: ") +
-								Describe(why))
-								   .c_str());
-				}
-				carried = &data;
-			}
-
-			Postbox box(store);
-			if (WritesBelongElsewhere(box, store)) {
-				const auto *local = store.Resource<scene::LocalPlayer>();
-				if (local == nullptr || local->Instance != player) {
-					call.Raise("Teleport: a replica may request a teleport only for its local Player");
-				}
-				std::string failure;
-				if (!QueueTeleportRequest(store, place, data, failure)) {
-					call.Raise(failure.c_str());
-				}
-				return;
-			}
-
-			std::string failure;
-			if (!TeleportPlayer(store, place, player, carried, failure)) {
-				call.Raise(failure.c_str());
-			}
-		}
-
-		// `TeleportService.TeleportRequested = function(request) -> result`
-		//
-		// The handler is write-only: only the authority invokes it, and handing a
-		// script another script's closure would violate the VM boundary.
-		void GetTeleportRequested(ScriptCall &call) {
-			call.ReturnNil();
-		}
-
-		void SetTeleportRequested(ScriptCall &call) {
-			Store &store = call.World();
-			if (auto *previous = store.ResourceMutable<TeleportRequestHandler>();
-				previous != nullptr && previous->Callback.Valid()) {
-				call.ReleaseHostCallback(previous->Callback);
-			}
-
-			if (call.IsNil(0)) {
-				store.RemoveResource<TeleportRequestHandler>();
-				return;
-			}
-			store.SetResource(TeleportRequestHandler{call.RetainHostCallback(0)});
-		}
-
-		// `TeleportService:GetLocalPlayerTeleportData()`
-		void GetLocalPlayerTeleportData(ScriptCall &call) {
-			const Store &store = call.World();
-
-			const auto *local = store.Resource<scene::LocalPlayer>();
-			if (local == nullptr || !store.Alive(local->Instance)) {
-				// **Nil on a server, which is the point of the name.** Roblox's
-				// is a client call; a `Script` reaching for it gets nothing
-				// rather than somebody else's data.
-				call.ReturnNil();
-				return;
-			}
-
-			ReturnCarriedData(call, local->Instance);
-		}
-
-		// `TeleportService:GetTeleportData(player)`
-		//
-		// **The server's half of the call above, and the reason it exists is that
-		// the payload had no reader on the side that can act on it.**
-		// `GetLocalPlayerTeleportData` is Roblox's and is a *client* call - it
-		// answers for `LocalPlayer` and nobody else, deliberately, so a script
-		// cannot read somebody else's data. But the machine that decides where an
-		// arriving character stands is the authority, and it had no way to see
-		// what the sender wrote. A payload that only the arriving client can read
-		// cannot place the arriving body.
-		//
-		// **Reachable from JavaScript since v0.16**, which is what describing the
-		// service once bought: this was the per-method gap the roadmap named, and
-		// closing it took no new mechanism at all.
-		void GetTeleportData(ScriptCall &call) {
-			const ecs::Entity player = call.AsInstance(0);
-			if (!call.World().Alive(player) || !call.World().IsA(player, scene::PlayerClass())) {
-				call.Raise("GetTeleportData: the argument must be a Player");
-			}
-
-			ReturnCarriedData(call, player);
-		}
-
-		constexpr std::array<ServiceMethod, 3> TELEPORT{{
-			{"Teleport", Teleport},
-			{"GetLocalPlayerTeleportData", GetLocalPlayerTeleportData},
-			{"GetTeleportData", GetTeleportData},
-		}};
-
-		constexpr std::array<ServiceProperty, 1> TELEPORT_PROPERTIES{{
-			{"TeleportRequested", GetTeleportRequested, SetTeleportRequested},
-		}};
-
-		constexpr std::array<ServiceSignal, 3> TELEPORT_SIGNALS{{
-			{"TeleportResult", SignalKind::TeleportResult},
-			{"Teleported", SignalKind::Teleported},
-			{"TeleportInitFailed", SignalKind::TeleportInitFailed},
-		}};
 	}
 
 	const ServiceSurface &MessagingServiceSurface() {
@@ -404,20 +221,6 @@ namespace engine::script {
 			ServiceSurface surface;
 			surface.Name = "MessagingService";
 			surface.Methods = MESSAGING;
-			return surface;
-		}();
-		return SURFACE;
-	}
-
-	const ServiceSurface &TeleportServiceSurface() {
-		static const ServiceSurface SURFACE = [] {
-			ServiceSurface surface;
-			surface.Name = "TeleportService";
-			surface.Methods = TELEPORT;
-			surface.Properties = TELEPORT_PROPERTIES;
-			surface.Signals = TELEPORT_SIGNALS;
-			surface.Tag = TAG_TELEPORT_SERVICE;
-			surface.MethodsKey = TELEPORT_METHODS_KEY;
 			return surface;
 		}();
 		return SURFACE;

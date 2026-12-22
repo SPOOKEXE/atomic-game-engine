@@ -1,5 +1,6 @@
 // See `CharacterController.hpp`.
 
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
@@ -7,11 +8,13 @@
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/MoveCharacter.hpp>
+#include <engine/physics/PlatformStand.hpp>
 #include <engine/scene/AuthoredAffordance.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/characters/Animation.hpp>
+#include <engine/scene/characters/CharacterHold.hpp>
 #include <engine/scene/characters/CharacterState.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
@@ -20,6 +23,7 @@
 #include <engine/scene/characters/RootMotion.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
+#include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/script/CharacterController.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/Runtime.hpp>
@@ -89,8 +93,11 @@ namespace engine::script {
 			return true;
 		}
 
-		// `ExternalVelocity` after `seconds` of decay.
-		Vector3 Decayed(const Vector3 &velocity, float seconds) {
+		// `ExternalVelocity` after `seconds` of decay. A body in the air has
+		// it in its velocity already, from the move that left the ground.
+		Vector3 Decayed(const scene::Humanoid &humanoid, float seconds) {
+			if (!humanoid.Grounded) return {};
+			const Vector3 &velocity = humanoid.ExternalVelocity;
 			if (!(seconds > 0.0f)) return velocity;
 			const Vector3 kept = velocity * std::pow(EXTERNAL_VELOCITY_DECAY, seconds);
 			return kept.Magnitude() < DIRECTION_EPSILON ? Vector3{} : kept;
@@ -161,6 +168,56 @@ namespace engine::script {
 			return copy != ecs::NULL_ENTITY ? copy : module;
 		}
 
+		// The commit `scene::CommitCharacterState` makes, on a predicted copy.
+		void CommitPredicted(scene::CharacterState &state, core::Name next, size_t consumed, float seconds) {
+			std::fill(state.Requests, state.Requests + scene::MAXIMUM_STATE_REQUESTS, core::Name{});
+			state.RequestCount =
+				static_cast<uint8_t>(state.RequestCount - std::min<size_t>(consumed, state.RequestCount));
+			if (next.IsValid() && next != state.Name) {
+				state.Previous = state.Name;
+				state.Name = next;
+				state.Elapsed = 0.0f;
+				state.Revision++;
+			} else {
+				state.Elapsed += seconds;
+			}
+		}
+
+		// One input of a copy that is, or becomes, platform standing: what
+		// `physics::StepPlatformStands` and the solver do to the authority's.
+		//
+		// @return `false` when the copy is on its feet and the controller steps it.
+		bool PredictPlatformStand(
+			ecs::Store &store, ecs::Entity root, PredictedCharacter &character, float seconds
+		) {
+			static const core::Name STANDING(scene::PLATFORM_STATE);
+			const bool wanted = scene::WantsPlatformStand(character.Humanoid, character.State);
+			if (character.State.Name == STANDING) {
+				if (!wanted) {
+					if (const auto up = physics::FindPlatformStandEnd(store, root, character.Frame)) {
+						character.Frame = *up;
+						character.Angular = {};
+						character.Resting = false;
+						return false;
+					}
+				}
+			} else if (wanted) {
+				character.Velocity = scene::LoosenedVelocity(
+					store, character.Humanoid, character.Frame.Position, character.Velocity
+				);
+				character.Resting = false;
+			} else {
+				return false;
+			}
+			if (!character.Resting)
+				(void)physics::StepPlatformBody(
+					store, root, character.Frame, character.Velocity, character.Angular
+				);
+			character.Humanoid.MoveDirection = {};
+			CommitPredicted(character.State, STANDING, character.State.RequestCount, seconds);
+			return true;
+		}
+
 		size_t HandedRequests(const CharacterStepFrame &frame) {
 			return frame.State.RequestCount;
 		}
@@ -178,11 +235,14 @@ namespace engine::script {
 		params.StepHeight = Tuning.StepHeight;
 		params.MaxSlopeAngle = Tuning.MaxSlopeAngle;
 		params.GroundSnapDistance = Tuning.GroundSnapDistance;
+		params.Hover = scene::HoverOf(Tuning);
+		params.StoodHover = Tuning.StoodHipHeight - Tuning.CapsuleHipHeight;
 		params.GroundEntity = Grounded ? GroundEntity : ecs::NULL_ENTITY;
 		// The support carries the body once a step, on its first move.
 		params.CarrySupport = Moves == 0;
 		Last = physics::MoveCharacter(*World, Root, *Collider, Frame, velocity, DeltaTime, params);
 		LastRequested = velocity;
+		Tuning.StoodHipHeight = Tuning.HipHeight;
 		Frame = Last.Frame;
 		Velocity = Last.Velocity;
 		Grounded = Last.Grounded;
@@ -336,6 +396,9 @@ namespace engine::script {
 		signals.LeftJumping = event.From == jumping;
 		signals.EnteredFreefall = event.To == freefall;
 		signals.LeftFreefall = event.From == freefall;
+		const core::Name standing(scene::PLATFORM_STATE);
+		signals.EnteredPlatformStand = event.To == standing;
+		signals.LeftPlatformStand = event.From == standing;
 		signals.Running = event.To == running || (event.To == idle && event.From == running);
 		signals.RunningSpeed = event.To == running ? event.Speed : 0.0f;
 		return signals;
@@ -358,10 +421,13 @@ namespace engine::script {
 		const uint64_t tick = store.Time().Tick;
 		std::vector<Due> due;
 		std::vector<ecs::Entity> riding;
+		// One in a resting cell stands still, and its ticks there are not owed.
+		store.Query<const scene::Humanoid, const scene::Suspended>().Each(
+			[&](ecs::Entity row, const scene::Humanoid &, const scene::Suspended &) { riding.push_back(row); }
+		);
 		// A character in storage (a template rig under ReplicatedStorage,
 		// ServerStorage or StarterPlayer) is not simulated, so it does not step.
-		store.Query<scene::Humanoid>().Without<scene::OutsideWorld>().Each([&](ecs::Entity row,
-																			   scene::Humanoid &humanoid) {
+		const auto consider = [&](ecs::Entity row, scene::Humanoid &humanoid) {
 			// A row that arrived another way (a delta, a file, a raw `Set`) is
 			// held inside its ceiling here, as every engine write is.
 			(void)scene::ClampHealth(humanoid);
@@ -370,8 +436,10 @@ namespace engine::script {
 			// A rider parked in a wormhole throat is moved by the throat. Its
 			// ticks there are not owed: the first step out covers one tick,
 			// not every tick it rode.
-			if (!store.Has<scene::Simulated>(root) || !store.Has<scene::Collider>(root)) {
-				if (store.Has<scene::WormholeRider>(root)) riding.push_back(row);
+			// So is one a seat or its ragdoll carries.
+			const bool held = store.Has<scene::CharacterHold>(root);
+			if (held || !store.Has<scene::Simulated>(root) || !store.Has<scene::Collider>(root)) {
+				if (held || store.Has<scene::WormholeRider>(root)) riding.push_back(row);
 				return;
 			}
 			Due character{row, root};
@@ -381,7 +449,8 @@ namespace engine::script {
 				character.Tier = fidelity->Tier;
 			}
 			due.push_back(character);
-		});
+		};
+		store.Query<scene::Humanoid>().Without<scene::OutsideWorld, scene::Suspended>().Each(consider);
 
 		for (const ecs::Entity row : riding)
 			if (scene::CharacterFidelity *fidelity = store.GetMutable<scene::CharacterFidelity>(row))
@@ -396,7 +465,7 @@ namespace engine::script {
 			const float delta = fixed * static_cast<float>(character.Ticks);
 			frame.DeltaTime = delta;
 			frame.Tier = character.Tier;
-			frame.ExternalVelocity = Decayed(frame.Tuning.ExternalVelocity, delta);
+			frame.ExternalVelocity = Decayed(frame.Tuning, delta);
 			const CFrame before = frame.Frame;
 			// A dormant character only falls and lands.
 			if (bound && character.Tier != scene::SimulationTier::Dormant) {
@@ -459,6 +528,8 @@ namespace engine::script {
 	size_t AnimateCharacters(ecs::Store &store, CharacterControllerBinding &binding) {
 		if (store.AdoptOnly()) return 0;
 		ENGINE_PROFILE_CAT("character.animate", core::ProfileCategory::Script);
+		// Wall time for the `character.animate.microseconds` gauge, as the step's.
+		const auto started = std::chrono::steady_clock::now();
 		binding.Forget(store);
 		if (binding.Luau() == nullptr) return 0;
 		std::vector<CharacterAnimateFrame> frames;
@@ -466,8 +537,8 @@ namespace engine::script {
 		const uint64_t tick = store.Time().Tick;
 		const ecs::ClassId animatorClass = scene::AnimatorClass();
 		// Only characters in Workspace animate, as Roblox runs `Animate` only
-		// there; a template rig in storage costs nothing.
-		store.Query<const scene::Humanoid>().Without<scene::OutsideWorld>().Each(
+		// there; a template rig in storage costs nothing. Nor does one that rests.
+		store.Query<const scene::Humanoid>().Without<scene::OutsideWorld, scene::Suspended>().Each(
 			[&](ecs::Entity row, const scene::Humanoid &humanoid) {
 				if (!humanoid.Enabled) return;
 				CharacterAnimateFrame frame;
@@ -503,6 +574,10 @@ namespace engine::script {
 		);
 		for (const CharacterAnimateFrame &frame : frames)
 			binding.Animate(frame);
+		core::Metrics::SetGauge(
+			"character.animate.microseconds",
+			std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - started).count()
+		);
 		return frames.size();
 	}
 
@@ -560,6 +635,7 @@ namespace engine::script {
 			},
 			ecs::SystemLifetime::WorldBound
 		);
+		scheduler.SetCategory("character.step", core::ProfileCategory::Script);
 		scheduler.Add(
 			"character.animate",
 			ecs::Phase::PreSimulation,
@@ -570,6 +646,7 @@ namespace engine::script {
 			ecs::SystemOrder{{}, {}, {}, {"character.step"}},
 			ecs::SystemLifetime::WorldBound
 		);
+		scheduler.SetCategory("character.animate", core::ProfileCategory::Animation);
 	}
 
 	bool PredictCharacter(
@@ -581,6 +658,7 @@ namespace engine::script {
 	) {
 		const std::shared_ptr<Runtime> owner = CharacterControllerOf(store);
 		if (owner == nullptr) return false;
+		if (PredictPlatformStand(store, root, character, seconds)) return true;
 		CharacterControllerBinding &binding = owner->CharacterController();
 		const bool bound = binding.Refresh(store);
 		// A root held for the camera across a crossing has no collider of its
@@ -609,7 +687,7 @@ namespace engine::script {
 		frame.State = character.State;
 		frame.DeltaTime = seconds;
 		frame.Predicting = true;
-		frame.ExternalVelocity = Decayed(character.Humanoid.ExternalVelocity, seconds);
+		frame.ExternalVelocity = Decayed(character.Humanoid, seconds);
 		if (const scene::Gravity *gravity = store.Resource<scene::Gravity>())
 			frame.Gravity = gravity->Acceleration;
 		const CFrame before = frame.Frame;
@@ -623,26 +701,14 @@ namespace engine::script {
 		character.Frame = ended;
 		character.Velocity = frame.Velocity;
 		character.Angular = Vector3{0.0f, YawRate(before, ended, seconds), 0.0f};
+		character.Humanoid.StoodHipHeight = frame.Tuning.StoodHipHeight;
 		character.Humanoid.Grounded = frame.Grounded;
 		character.Humanoid.GroundNormal = frame.GroundNormal;
 		character.Humanoid.GroundEntity = frame.Grounded ? frame.GroundEntity : ecs::NULL_ENTITY;
 		character.Humanoid.MoveDirection = intent.Move;
 		character.Humanoid.ExternalVelocity = frame.ExternalVelocity;
 
-		// The commit `scene::CommitCharacterState` makes, on the copy.
-		scene::CharacterState &state = character.State;
-		const size_t consumed = HandedRequests(frame);
-		std::fill(state.Requests, state.Requests + scene::MAXIMUM_STATE_REQUESTS, core::Name{});
-		state.RequestCount =
-			static_cast<uint8_t>(state.RequestCount - std::min<size_t>(consumed, state.RequestCount));
-		if (frame.StagedState.IsValid() && frame.StagedState != state.Name) {
-			state.Previous = state.Name;
-			state.Name = frame.StagedState;
-			state.Elapsed = 0.0f;
-			state.Revision++;
-		} else {
-			state.Elapsed += seconds;
-		}
+		CommitPredicted(character.State, frame.StagedState, HandedRequests(frame), seconds);
 		return true;
 	}
 

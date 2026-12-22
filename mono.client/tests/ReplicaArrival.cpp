@@ -20,6 +20,9 @@
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/effects/Particles.hpp>
+#include <engine/effects/Registration.hpp>
+#include <engine/effects/Ribbon.hpp>
 #include <engine/gui/Animation.hpp>
 #include <engine/gui/Compile.hpp>
 #include <engine/gui/Components.hpp>
@@ -47,6 +50,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <client/Replicated.hpp>
 #include <functional>
 #include <memory>
@@ -109,6 +113,7 @@ namespace {
 			engine::scene::RegisterSceneClasses();
 			engine::physics::RegisterPhysicsComponents();
 			(void)engine::gui::RegisterGuiClasses();
+			engine::effects::RegisterEffectClasses();
 			(void)engine::script::ScriptClass();
 
 			REQUIRE(engine::scene::InstallServices(World) != NULL_ENTITY);
@@ -144,9 +149,8 @@ namespace {
 			for (const engine::replication::ReplicatedComponent &component :
 				 engine::replication::DefaultReplicatedComponents()) {
 				Server->Authority().Replicate(Name(component.Name), component.Detection, component.Resource);
-				if (!component.Suppressor.empty()) {
-					Server->Authority().SuppressWhenTagged(Name(component.Name), Name(component.Suppressor));
-				}
+				for (const std::string_view tag : component.Suppressors)
+					Server->Authority().SuppressWhenTagged(Name(component.Name), Name(tag));
 			}
 
 			ReplicaScripts = client::BuildReplicatedWorld(Replica, ReplicaSystems, {});
@@ -352,16 +356,17 @@ namespace {
 		engine::scene::RegisterSceneComponents();
 		engine::physics::RegisterPhysicsComponents();
 		(void)engine::gui::RegisterGuiClasses();
+		engine::effects::RegisterEffectClasses();
 		(void)engine::script::ScriptClass();
 	}
 }
 
-TEST_CASE("every interface and script component is classified", "[client][replication][defaults]") {
+TEST_CASE("every interface, script and effect component is classified", "[client][replication][defaults]") {
 	RegisterEverything();
 
-	// **`AGENTS.md` rule 6 for the two sets that started crossing at v0.15**, and
+	// **`AGENTS.md` rule 6 for the sets that cross**, and
 	// the same check `engine.replication.defaults` makes for `ecs.` - here rather
-	// than there because `replication` links neither `gui` nor `script` and must
+	// than there because `replication` links none of those modules and must
 	// not, so that suite can only ask about spellings it registers itself.
 	//
 	// A component added to either module is a red suite until somebody decides
@@ -374,7 +379,7 @@ TEST_CASE("every interface and script component is classified", "[client][replic
 			engine::ecs::Components::Describe(engine::ecs::ComponentId{static_cast<uint32_t>(index)});
 
 		const std::string_view name = type.Name.Text();
-		if (!name.starts_with("gui.") && !name.starts_with("script.")) {
+		if (!name.starts_with("gui.") && !name.starts_with("script.") && !name.starts_with("effects.")) {
 			continue;
 		}
 
@@ -427,16 +432,24 @@ TEST_CASE("every interface and script component is classified", "[client][replic
 		// Text composition, binding results, virtual focus and anchors, presentation
 		// samples, and resolved styles are derived from one viewer's input, source
 		// revisions, timeline, or display. Their authored inputs cross separately.
+		// Where a viewer is in a video, and what its player reported, are that viewer's.
+		// So are what its pointer is over and which images its textures hold.
 		// NPC decisions and perception are authority-side combat state; pending
 		// admissions are bound to one runtime and tick. Procedural authority and
 		// published artifacts stay with that world, while scene regions are derived
 		// geometry and the queue owner is a process-local handle. Baked references
 		// drive only local-world delivery; the client content pump refuses replicas.
-		// Teleport handoffs hold other clients' keys and live connections' tokens.
+		// Teleport handoffs hold other clients' keys and live connections' tokens,
+		// and a `TeleportOptions` holds an access code. The rest of the teleport
+		// state is each world's own.
 		// A source root is a folder on this machine; Studio hands each Play
 		// client its own rather than sending the authority's.
+		// The translation catalogue is built from tables that cross, and a
+		// `Translator` is made by each run and each client for itself.
 		// Chat state is per connection: a message crosses as a user-lane copy
 		// addressed to its recipients, never as the authority's whole log.
+		// `RemoteEvent` calls wait in queues that belong to one end of one link.
+		// `game` has no entity to replicate, so its attributes are each world's own.
 		const bool excluded =
 			name == "gui.Canvas" || name == "gui.CanvasTransform" || name == "gui.Resolved" ||
 			name == "gui.SpatialCanvas" || name == "gui.GuiServiceState" || name == "gui.ScrollState" ||
@@ -444,17 +457,27 @@ TEST_CASE("every interface and script component is classified", "[client][replic
 			name == "gui.TextCompositionState" || name == "gui.BindingOutput" ||
 			name == "gui.BindingDependency" || name == "gui.VirtualFocusState" ||
 			name == "gui.VirtualAnchorState" || name == "gui.PresentationState" ||
-			name == "gui.ResolvedStyle" || name == "script.SourceCache" || name == "script.ScriptClock" ||
-			name == "script.DataCaptureDriver" || name == "script.EventNarratives" ||
-			name == "script.TeleportRequestHandler" || name == "script.TeleportRequestOutbox" ||
-			name == "script.TeleportHandoffs" || name == "script.PortalTransfers" ||
-			name == "script.PortalContactRequests" || name == "script.PortalPlayerInput" ||
-			name == "script.PortalObservationLog" || name == "script.NpcPerception" ||
-			name == "script.NpcBehaviour" || name == "script.NpcCadencePending" ||
-			name == "script.ProceduralAuthority" || name == "script.ProceduralPublished" ||
-			name == "script.ProceduralSceneRegion" || name == "script.ProceduralQueueOwner" ||
-			name == "script.BakedProceduralReference" || name == "script.SourceRoot" ||
-			name == "script.TextChatState" || name == "script.CharacterControllerHost";
+			name == "gui.ResolvedStyle" || name == "gui.VideoPlayback" || name == "gui.VideoEvents" ||
+			name == "gui.PointerInteraction" || name == "gui.LoadedImages" || name == "script.SourceCache" ||
+			name == "script.ScriptClock" || name == "script.DataCaptureDriver" ||
+			name == "script.EventNarratives" || name == "script.TeleportRequestHandler" ||
+			name == "script.TeleportRequestOutbox" || name == "script.TeleportHandoffs" ||
+			name == "script.TeleportFlights" || name == "script.TeleportNoticeLog" ||
+			name == "script.TeleportBaggage" || name == "script.TeleportOptions" ||
+			name == "script.PortalTransfers" || name == "script.PortalContactRequests" ||
+			name == "script.PortalPlayerInput" || name == "script.PortalObservationLog" ||
+			name == "script.NpcPerception" || name == "script.NpcBehaviour" ||
+			name == "script.NpcCadencePending" || name == "script.ProceduralAuthority" ||
+			name == "script.ProceduralPublished" || name == "script.ProceduralSceneRegion" ||
+			name == "script.ProceduralQueueOwner" || name == "script.BakedProceduralReference" ||
+			name == "script.SourceRoot" || name == "script.TextChatState" ||
+			name == "script.CharacterControllerHost" || name == "gui.LocalizationCache" ||
+			name == "gui.LayoutMemory" || name == "gui.ScreenAreas" || name == "script.Translator" ||
+			name == "script.RemoteTraffic" || name == "script.DataModelAttributes" ||
+			// What each machine that draws makes for itself.
+			name == "effects.EmitterSlot" || name == "effects.ParticleSystem" ||
+			name == "effects.RibbonBuffer" || name == "effects.BeamCadenceCache" ||
+			name == "effects.TrailHistory";
 
 		CHECK((excluded == (Row(name) == nullptr)));
 	}
@@ -490,8 +513,9 @@ TEST_CASE(
 	// the only class carrying a `gui.Entry`, so it is the tag that says "the two
 	// ends are meant to disagree about this row" - and an entity carrying it is
 	// out of the audit entirely, which is the other half of the same answer.
-	CHECK(Row("gui.Label")->Suppressor == "gui.Entry");
-	CHECK(Row("gui.Element")->Suppressor.empty());
+	REQUIRE(Row("gui.Label")->Suppressors.size() == 1);
+	CHECK(Row("gui.Label")->Suppressors.front() == "gui.Entry");
+	CHECK(Row("gui.Element")->Suppressors.empty());
 }
 
 TEST_CASE("a LocalScript authored on the authority runs on the client", "[client][replication][scripting]") {
@@ -593,6 +617,49 @@ TEST_CASE("a disabled script arrives disabled", "[client][replication][scripting
 	// switched off.
 	CHECK(link.Replica.Has<engine::script::Disabled>(off));
 	CHECK(link.Log().empty());
+}
+
+TEST_CASE("an effect authored on the authority arrives with its settings", "[client][replication][effects]") {
+	Link link;
+
+	const Entity workspace = engine::scene::WorkspaceOf(link.World);
+	const auto make = [&](const char *type, const char *name) {
+		const Entity made =
+			link.World.CreateInstance(engine::ecs::Classes::Find(Name(type)), std::string(name));
+		REQUIRE(made != NULL_ENTITY);
+		REQUIRE(link.World.SetParent(made, workspace));
+		return made;
+	};
+	const Entity first = make("Attachment", "First");
+	const Entity second = make("Attachment", "Second");
+	const Entity beam = make("Beam", "Bolt");
+	link.World.GetMutable<engine::effects::Beam>(beam)->Attachment0 = first;
+	link.World.GetMutable<engine::effects::Beam>(beam)->Attachment1 = second;
+	const Entity decal = make("Decal", "Sign");
+	link.World.GetMutable<engine::effects::Decal>(decal)->Image = Name("sign.atex");
+	const Entity emitter = make("ParticleEmitter", "Smoke");
+	link.World.GetMutable<engine::effects::ParticleEmitter>(emitter)->Rate = 7.0f;
+
+	REQUIRE(link.Join());
+	link.Settle();
+
+	const auto *arrived = link.Replica.Get<engine::effects::Beam>(beam);
+	REQUIRE(arrived != nullptr);
+	CHECK(arrived->Attachment0 == first);
+	CHECK(arrived->Attachment1 == second);
+	const auto *sign = link.Replica.Get<engine::effects::Decal>(decal);
+	REQUIRE(sign != nullptr);
+	CHECK(sign->Image == Name("sign.atex"));
+	REQUIRE(link.Replica.Get<engine::effects::ParticleEmitter>(emitter) != nullptr);
+
+	// One switched while a client watches, and one made then.
+	link.World.GetMutable<engine::effects::ParticleEmitter>(emitter)->Rate = 30.0f;
+	const Entity late = make("Decal", "Late");
+	link.World.GetMutable<engine::effects::Decal>(late)->Image = Name("late.atex");
+	link.Settle();
+	CHECK(link.Replica.Get<engine::effects::ParticleEmitter>(emitter)->Rate == 30.0f);
+	REQUIRE(link.Replica.Get<engine::effects::Decal>(late) != nullptr);
+	CHECK(link.Replica.Get<engine::effects::Decal>(late)->Image == Name("late.atex"));
 }
 
 TEST_CASE("a ScreenGui authored on the authority arrives drawable", "[client][replication][gui]") {
@@ -1039,4 +1106,42 @@ assert(walk.Value.AnimationBuffer == storage:FindFirstChild('DefaultAnimations')
 )");
 	INFO(link.ReplicaScripts->LastError());
 	CHECK(read);
+}
+
+// A component with a hand-written codec and no hash is left off the wire unless
+// somebody names it, and nothing is said when nobody does. An `AnimationBuffer`
+// crossed that way for versions: the clip's name arrived and its keys did not.
+TEST_CASE("every row a class holds crosses or is declared local", "[client][replication]") {
+	engine::scene::RegisterSceneComponents();
+	engine::scene::RegisterSceneClasses();
+	(void)engine::gui::RegisterGuiClasses();
+	engine::effects::RegisterEffectClasses();
+	(void)engine::script::ScriptClass();
+	std::vector<std::string_view> crossing;
+	for (const engine::replication::ReplicatedComponent &row :
+		 engine::replication::DefaultReplicatedComponents())
+		crossing.push_back(row.Name);
+
+	std::vector<std::string_view> forgotten;
+	for (size_t index = 0; index < engine::ecs::Classes::Count(); index++) {
+		const auto &info = engine::ecs::Classes::Describe(engine::ecs::ClassId{static_cast<uint32_t>(index)});
+		for (const engine::ecs::ComponentId component : info.Set->Ids()) {
+			const auto &type = engine::ecs::Components::Describe(component);
+			const std::string_view name = type.Name.Text();
+			if (type.Size == 0 || !type.Serialisable || engine::replication::LocalToTheClient(name) ||
+				std::ranges::find(crossing, name) != crossing.end() ||
+				std::ranges::find(forgotten, name) != forgotten.end())
+				continue;
+			forgotten.push_back(name);
+		}
+	}
+	std::ranges::sort(forgotten);
+	// Each machine's own particle block and trail points, and two objects one
+	// script makes and nobody else is told of.
+	CHECK(
+		forgotten ==
+		std::vector<std::string_view>{
+			"effects.EmitterSlot", "effects.TrailHistory", "script.TeleportOptions", "script.Translator"
+		}
+	);
 }

@@ -31,8 +31,8 @@
 //
 // ## Why names and not entries
 //
-// `assets::AssetKind` lives in `engine/assets` and this module depends on `core`,
-// `ecs` and `spatial` - see `scene/AGENTS.md`, that list is not growing. So the
+// `assets::AssetKind` lives in `engine/assets` which this module may not link -
+// see `scene/AGENTS.md`. So the
 // filtering by kind happens in whoever read the manifest, and what crosses into
 // the world is the same thing that crosses everywhere else in this engine: a
 // name. `MeshCatalogue` makes the identical trade for the identical reason,

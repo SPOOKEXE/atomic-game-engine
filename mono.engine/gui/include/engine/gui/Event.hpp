@@ -40,10 +40,26 @@ namespace engine::gui {
 		MouseButton2Began,
 		MouseButton2Ended,
 
+		// The secondary button went down and came up on the same element, the
+		// way `Activated` says it for the primary one.
+		//
+		// @since v0.27
+		MouseButton2Activated,
+
 		// Motion while a captured adornment button remains down. Unlike
 		// `MouseMoved`, each kind names the button that owns the capture.
 		MouseButton1Changed,
 		MouseButton2Changed,
+
+		// The wheel turned over an element. The element drawn under the pointer
+		// gets it first and then each `GuiObject` above it, whether or not they
+		// take clicks, because a wheel is for the panel as much as for the button
+		// it happens to be over. Elements behind hear it too, down to the first
+		// one that takes clicks.
+		// `GuiEvent::Wheel` is how far.
+		//
+		// @since v0.27
+		Scrolled,
 
 		// The button went down and came up on the same element.
 		//
@@ -150,6 +166,23 @@ namespace engine::gui {
 		//
 		// @since v0.26
 		ecs::Entity Link = ecs::NULL_ENTITY;
+
+		// How many notches the wheel turned, up being positive. Only set on
+		// `Scrolled`.
+		//
+		// @since v0.27
+		float Wheel = 0.0f;
+
+		// Whether the element only noticed the pointer passing over it. It takes
+		// no clicks, so the game behind still has the pointer.
+		//
+		// @since v0.27
+		bool Passive = false;
+
+		// The finger that did it, as `Pointer::Finger`, or zero for the mouse.
+		//
+		// @since v0.27
+		uint32_t Finger = 0;
 	};
 
 }

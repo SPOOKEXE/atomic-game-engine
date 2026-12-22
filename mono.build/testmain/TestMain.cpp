@@ -16,9 +16,13 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <iostream>
 #include <map>
+#include <random>
 #include <set>
 #include <string>
 #include <utility>
@@ -149,9 +153,13 @@ namespace {
 				Catch::StreamingReporterBase::testRunEnded(stats);
 				return;
 			}
-			m_stream << "total\t" << stats.totals.testCases.passed << '\t' << stats.totals.testCases.failed
-					 << '\t' << stats.totals.testCases.skipped << '\t' << stats.totals.assertions.passed
-					 << '\t' << stats.totals.assertions.failed << '\n';
+			// A `[!mayfail]` case that failed is Catch's failedButOk: its case
+			// line says pass, so the total counts it passed too, or the runner
+			// would find the two disagree and refuse the report.
+			const auto &cases = stats.totals.testCases;
+			m_stream << "total\t" << cases.passed + cases.failedButOk << '\t' << cases.failed << '\t'
+					 << cases.skipped << '\t' << stats.totals.assertions.passed << '\t'
+					 << stats.totals.assertions.failed << '\n';
 			m_stream.flush();
 
 			Catch::StreamingReporterBase::testRunEnded(stats);
@@ -172,6 +180,41 @@ namespace {
 			}
 			return flattened;
 		}
+	};
+
+	// A temporary directory of this process's own, for as long as it runs.
+	//
+	// Tests name their files under `temp_directory_path`, and two copies of one
+	// suite may run at once: two checkouts, or two presets. Without this one copy
+	// deletes or rewrites what the other is reading. Programs a test starts
+	// inherit it.
+	class PrivateTemporaryDirectory {
+	  public:
+		PrivateTemporaryDirectory() {
+			std::random_device random;
+			std::error_code failed;
+			const std::filesystem::path shared = std::filesystem::temp_directory_path(failed);
+			if (failed) return;
+			const uint64_t drawn = (static_cast<uint64_t>(random()) << 32) | random();
+			// Short, because a socket path has about a hundred characters.
+			const std::filesystem::path own = shared / ("mono-test-" + std::to_string(drawn));
+			if (!std::filesystem::create_directory(own, failed)) return;
+			Path = own;
+#ifdef _WIN32
+			(void)_putenv_s("TMP", Path.string().c_str());
+#else
+			(void)setenv("TMPDIR", Path.c_str(), 1);
+#endif
+		}
+		~PrivateTemporaryDirectory() {
+			std::error_code ignored;
+			if (!Path.empty()) std::filesystem::remove_all(Path, ignored);
+		}
+		PrivateTemporaryDirectory(const PrivateTemporaryDirectory &) = delete;
+		PrivateTemporaryDirectory &operator=(const PrivateTemporaryDirectory &) = delete;
+
+	  private:
+		std::filesystem::path Path;
 	};
 }
 
@@ -199,6 +242,9 @@ int main(int argc, char **argv) {
 		}
 
 		const auto &cases = Catch::getRegistryHub().getTestCaseRegistry().getAllTests();
+		// Test binaries are built into `<build>/tests`.
+		std::error_code error;
+		const auto build = std::filesystem::weakly_canonical(argv[0], error).parent_path().parent_path();
 		for (const auto &suite : engine::testing::Registry::All()) {
 			std::cout << suite.Id << '\t' << suite.File << '\t';
 			for (size_t depth = 0; depth < suite.Depends.size(); depth++) {
@@ -208,10 +254,11 @@ int main(int argc, char **argv) {
 				std::cout << suite.Depends[depth];
 			}
 			std::cout << '\t' << suite.Tier << '\t' << suite.ScenarioGroup
-					  << "\tslow=" << engine::testing::detail::HasSlowCases(cases, suite.File) << '\n';
+					  << "\tslow=" << engine::testing::detail::HasSlowCases(cases, suite.File, build) << '\n';
 		}
 		return 0;
 	}
 
+	const PrivateTemporaryDirectory temporary;
 	return Catch::Session().run(argc, argv);
 }

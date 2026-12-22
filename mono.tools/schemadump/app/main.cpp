@@ -126,6 +126,8 @@ namespace {
 			return "NumberSequence";
 		case PropertyType::ColorSequence:
 			return "ColorSequence";
+		case PropertyType::Ray:
+			return "Ray";
 		default:
 			return "Opaque";
 		}

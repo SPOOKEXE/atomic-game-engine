@@ -1,18 +1,26 @@
 #include "LuauBindings.hpp"
 
 #include <engine/core/Log.hpp>
+#include <engine/gui/Components.hpp>
+#include <engine/gui/Video.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/Sounds.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/streaming/StreamingLeases.hpp>
+#include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/script/CharacterController.hpp>
+#include <engine/script/DataModel.hpp>
 #include <engine/script/InstanceShim.hpp>
-#include <engine/script/RemoteEvent.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/script/Subtree.hpp>
+#include <engine/world/CellGrid.hpp>
+#include <engine/world/CellState.hpp>
 
 #include <algorithm>
 #include <cstdint>
 #include <lualib.h>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -48,61 +56,15 @@ namespace engine::script {
 			const bool builtin = &instance == ContextOf(state).WorkspaceHandle;
 			// Only the builtin service follows replica arrival or a reminted scene.
 			// Ordinary instances retain their exact authored generation.
-			if (builtin) instance = scene::WorkspaceOf(*ContextOf(state).World);
+			if (builtin)
+				instance = scene::WorkspaceOf(*ContextOf(state).World);
+			else if (&instance == ContextOf(state).SoundServiceHandle)
+				instance = scene::SoundServiceOf(*ContextOf(state).World);
 			return instance;
 		}
 
 		bool IsRemoteEvent(const Store &store, Entity instance) {
 			return store.IsA(instance, ecs::Classes::Find(core::Name("RemoteEvent")));
-		}
-
-		int RemoteEventFireServer(lua_State *state) {
-			LuauContext &context = UpvalueContext(state);
-			const Entity instance = CheckInstance(state, 1);
-			if (!ExecutionRole(state).Client || !IsRemoteEvent(*context.World, instance) ||
-				scene::ScopeOfInstance(*context.World, instance) == scene::ServiceScope::Server) {
-				luaL_errorL(state, "FireServer is only available on a client RemoteEvent");
-				return 0;
-			}
-			size_t bytes = 0;
-			const char *payload = luaL_checklstring(state, 2, &bytes);
-			std::vector<std::byte> message;
-			if (!EncodeRemoteEvent(
-					context.World->GetFullName(instance), std::as_bytes(std::span(payload, bytes)), message
-				)) {
-				luaL_errorL(state, "RemoteEvent:FireServer could not send this payload");
-				return 0;
-			}
-
-			// A combined host owns both roles in one VM, so its client request has
-			// no connection to cross. Keep the same bounded envelope and dispatch
-			// it through the server signal rather than inventing a local transport.
-			if (context.Role.Server) {
-				RemoteEventMessage delivered;
-				if (!DecodeRemoteEvent(message, delivered)) {
-					luaL_errorL(state, "RemoteEvent:FireServer could not deliver this payload");
-					return 0;
-				}
-				lua_pushlstring(
-					state, reinterpret_cast<const char *>(delivered.Payload.data()), delivered.Payload.size()
-				);
-				const auto *local = context.World->Resource<scene::LocalPlayer>();
-				if (local != nullptr && context.World->Alive(local->Instance) &&
-					context.World->IsA(local->Instance, scene::PlayerClass()))
-					PushInstance(state, local->Instance);
-				else
-					lua_pushnil(state);
-				if (const std::string error = FireSignal(state, SignalKind::RemoteEvent, instance, 2);
-					!error.empty()) {
-					luaL_errorL(state, "RemoteEvent:FireServer handler failed: %s", error.c_str());
-				}
-				return 0;
-			}
-
-			if (!context.RemoteEventSender || !context.RemoteEventSender(message)) {
-				luaL_errorL(state, "RemoteEvent:FireServer could not send this payload");
-			}
-			return 0;
 		}
 
 		// This world's builtin `Workspace`, including a scene arriving after VM startup.
@@ -126,6 +88,10 @@ namespace engine::script {
 		// across every path that returns an instance. The current Workspace
 		// always comes back as the builtin `workspace` global.
 		void PushInstance(lua_State *state, Entity entity) {
+			if (entity == DATA_MODEL) {
+				lua_getfield(state, LUA_REGISTRYINDEX, "engine.game");
+				return;
+			}
 			// `WorkspaceOf` scans every root, so it is asked only about an
 			// instance of the Workspace class: the one that can be the service.
 			static const core::Name WORKSPACE("Workspace");
@@ -151,8 +117,17 @@ namespace engine::script {
 				}
 				lua_pop(state, 1);
 			}
-			void *memory = NewTypedUserdata(state, sizeof(Entity), TAG_INSTANCE, "Instance");
-			*static_cast<Entity *>(memory) = entity;
+			// The service comes back as its global, so a table key made from one
+			// finds the other. Asked only when no userdata is held yet.
+			const bool soundService = ContextOf(state).SoundServiceHandle != nullptr && world != nullptr &&
+									  entity != ecs::NULL_ENTITY && entity == scene::SoundServiceOf(*world);
+			if (soundService) {
+				lua_getfield(state, LUA_REGISTRYINDEX, "engine.soundservice");
+				(void)CheckInstance(state, -1);
+			} else {
+				void *memory = NewTypedUserdata(state, sizeof(Entity), TAG_INSTANCE, "Instance");
+				*static_cast<Entity *>(memory) = entity;
+			}
 			if (cached) {
 				lua_pushlightuserdata(state, key);
 				lua_pushvalue(state, -2);
@@ -214,11 +189,18 @@ namespace engine::script {
 		constexpr SignalMember SIGNAL_MEMBERS[] = {
 			{"Activated", SignalKind::GuiActivated},
 			{"AncestryChanged", SignalKind::AncestryChanged},
+			{"BudgetPressureChanged", SignalKind::BudgetPressureChanged},
+			{"CellActivated", SignalKind::CellActivated},
+			{"CellDeactivated", SignalKind::CellDeactivated},
+			{"CellFailed", SignalKind::CellFailed},
+			{"CellResumed", SignalKind::CellResumed},
+			{"CellSuspended", SignalKind::CellSuspended},
 			{"CharacterAdded", SignalKind::CharacterAdded},
 			{"CharacterRemoving", SignalKind::CharacterRemoving},
 			{"CharacterRosterChanged", SignalKind::CharacterRosterChanged},
 			{"ChildAdded", SignalKind::ChildAdded},
 			{"ChildRemoved", SignalKind::ChildRemoved},
+			{"Deactivated", SignalKind::ToolDeactivated},
 			{"DescendantAdded", SignalKind::DescendantAdded},
 			{"DescendantRemoving", SignalKind::DescendantRemoving},
 			{"DidLoop", SignalKind::AnimationDidLoop},
@@ -230,6 +212,7 @@ namespace engine::script {
 			{"Focused", SignalKind::GuiFocused},
 			{"FreeFalling", SignalKind::HumanoidFreeFalling},
 			{"InputBegan", SignalKind::GuiInputBegan},
+			{"InputChanged", SignalKind::GuiInputChanged},
 			{"InputEnded", SignalKind::GuiInputEnded},
 			{"InsertRequested", SignalKind::GuiNodeInsertRequested},
 			{"Interacted", SignalKind::AffordanceInteracted},
@@ -251,13 +234,21 @@ namespace engine::script {
 			{"OnMouse2Down", SignalKind::GuiMouseButton2Down},
 			{"OnMouse2Up", SignalKind::GuiMouseButton2Up},
 			{"OnParticleCollision", SignalKind::ParticleCollision},
+			{"OnTeleport", SignalKind::PlayerTeleport},
+			{"OriginMoved", SignalKind::OriginMoved},
+			{"PlatformStanding", SignalKind::HumanoidPlatformStanding},
 			{"PlayerAdded", SignalKind::PlayerAdded},
+			{"PlayerEnteredRegion", SignalKind::PlayerEnteredRegion},
+			{"PlayerLeftRegion", SignalKind::PlayerLeftRegion},
 			{"PlayerRemoving", SignalKind::PlayerRemoving},
+			{"RegionLeaving", SignalKind::RegionLeaving},
+			{"RegionReady", SignalKind::RegionReady},
 			{"Running", SignalKind::HumanoidRunning},
 			{"SendingMessage", SignalKind::TextChatSendingMessage},
 			{"StateChanged", SignalKind::HumanoidStateChanged},
 			{"Stopped", SignalKind::AnimationStopped},
-			{"Touched", SignalKind::SkinContactTouched},
+			{"TouchEnded", SignalKind::TouchEnded},
+			{"Touched", SignalKind::Touched},
 		};
 
 		static_assert(
@@ -273,28 +264,243 @@ namespace engine::script {
 			return found != std::end(SIGNAL_MEMBERS) && found->Name == name ? found : nullptr;
 		}
 
+		// Raises unless this runtime was granted what a property needs.
+		void RequirePropertyAccess(lua_State *state, const PropertyDescriptor &property) {
+			const ScriptCapabilities needed = PropertyCapabilities(property);
+			if (HasCapabilities(ContextOf(state).Access, needed)) return;
+			const std::string_view capability = CapabilityName(needed);
+			luaL_errorL(
+				state,
+				"'%s' requires the '%.*s' script capability",
+				property.Name.Text().data(),
+				static_cast<int>(capability.size()),
+				capability.data()
+			);
+		}
+
+		// --- members by atom ------------------------------------------------
+		//
+		// `part:GetAttribute(name)` asks `__index` for `GetAttribute`, which
+		// tried every signal name, the class's properties and the other-class
+		// methods before it reached the method table, and hashed the name again
+		// to look it up there. `part.Transparency` took the same signal tests
+		// and a hash before it found the property. What wins depends only on
+		// the name and the class, so the answer is kept per class and atom.
+
+		constexpr uint8_t ROUTE_UNKNOWN = 0;
+		constexpr uint8_t ROUTE_METHOD = 1;
+		constexpr uint8_t ROUTE_PROPERTY = 2;
+		constexpr uint8_t ROUTE_INDEX = 3;
+		constexpr int METHOD_REF_UNKNOWN = -2;
+
+		// Whether a branch that comes before the property and method lookups
+		// in `InstanceIndex` or `InstanceNewIndex` may claim `name`. Every
+		// signal name counts whatever the class, since some of them depend on
+		// a component rather than the class.
+		bool NameIsSpecial(std::string_view name) {
+			if (name == "Changed" || name == "Event" || name == "OnServerEvent" || name == "OnClientEvent" ||
+				name == "CurrentCamera" || name == "Source")
+				return true;
+			if (name.starts_with("On") && name.ends_with("Invoke")) return true;
+			return VideoSignalNamed(name).has_value() || SoundSignalNamed(name).has_value() ||
+				   FindSignal(name);
+		}
+
+		// The registry ref of the method closure `atom` names, or `LUA_NOREF`.
+		int MethodRef(lua_State *state, LuauContext &context, int atom) {
+			std::vector<int> &refs = context.InstanceMethodRefs;
+			if (refs.size() <= static_cast<size_t>(atom)) refs.resize(MethodAtomCount(), METHOD_REF_UNKNOWN);
+			int &ref = refs[static_cast<size_t>(atom)];
+			if (ref != METHOD_REF_UNKNOWN) return ref;
+			const std::string name(MethodAtomName(atom));
+			PushMethods(state);
+			lua_getfield(state, -1, name.c_str());
+			ref = lua_isfunction(state, -1) ? lua_ref(state, -1) : LUA_NOREF;
+			lua_pop(state, 2);
+			return ref;
+		}
+
+		// What a live, classed `instance` answers for `atom`: the shared
+		// method, a scriptable property, or neither, which takes the full
+		// lookup. The property is the one `ScriptableProperty` finds.
+		const LuauContext::InstanceRoute &
+		RouteOf(lua_State *state, const Store &store, Entity instance, int atom) {
+			static constexpr LuauContext::InstanceRoute FULL{nullptr, LUA_NOREF, ROUTE_INDEX};
+			const ecs::ClassId id = store.ClassOf(instance);
+			if (!id.IsValid()) return FULL;
+			LuauContext &context = ContextOf(state);
+			if (const uint64_t revision = ecs::Classes::Revision();
+				context.InstanceRoutesRevision != revision) {
+				context.InstanceRoutes.clear();
+				context.InstanceRoutesRevision = revision;
+			}
+			std::vector<std::vector<LuauContext::InstanceRoute>> &routes = context.InstanceRoutes;
+			if (routes.size() <= id.Index) routes.resize(static_cast<size_t>(id.Index) + 1);
+			std::vector<LuauContext::InstanceRoute> &row = routes[id.Index];
+			if (row.size() <= static_cast<size_t>(atom)) row.resize(MethodAtomCount());
+			LuauContext::InstanceRoute &route = row[static_cast<size_t>(atom)];
+			if (route.Kind != ROUTE_UNKNOWN) return route;
+			route.Kind = ROUTE_INDEX;
+			const std::string_view name = MethodAtomName(atom);
+			if (NameIsSpecial(name)) return route;
+			if (const PropertyDescriptor *property = ScriptableProperty(store, instance, name)) {
+				route.Property = property;
+				route.Kind = ROUTE_PROPERTY;
+			} else if (!IsOtherClassMethod(store, instance, name)) {
+				route.Method = MethodRef(state, context, atom);
+				if (route.Method != LUA_NOREF) route.Kind = ROUTE_METHOD;
+			}
+			return route;
+		}
+
+		// The route for the key at index two on a held instance, or null when
+		// the key has no atom or the instance takes the full lookup: the game,
+		// a destroyed instance or a classless one.
+		const LuauContext::InstanceRoute *KeyRoute(lua_State *state, const Store &store, Entity held) {
+			int atom = -1;
+			if (lua_tostringatom(state, 2, &atom) == nullptr || atom < 0) return nullptr;
+			if (held == DATA_MODEL || !store.Alive(held)) return nullptr;
+			const LuauContext::InstanceRoute &route = RouteOf(state, store, held, atom);
+			return route.Kind == ROUTE_INDEX ? nullptr : &route;
+		}
+
+		// Pushes a property's value, which `InstanceIndex` has found.
+		int PushInstanceProperty(
+			lua_State *state,
+			const Store &store,
+			Entity instance,
+			const PropertyDescriptor &property,
+			bool clientExecution,
+			const char *field
+		) {
+			RequirePropertyAccess(state, property);
+
+			// **The one type that cannot ride the shared byte buffer**, and
+			// it is worth saying why rather than leaving it to look like an
+			// inconsistency. Every other property is trivially copyable, so
+			// a `descriptor.Get` into raw bytes is a copy into storage that
+			// needed no construction. A `PropertyType::String` value owns an
+			// allocation and its getter *assigns* - assigning into
+			// uninitialised bytes is undefined behaviour, not a fast path.
+			//
+			// So this one gets a real object to be assigned into. The cost
+			// is one `std::string` on the stack, on the path that already
+			// scanned a class's property list.
+			if (property.Type == PropertyType::String) {
+				std::string text;
+				if (!ReadInstanceProperty(store, instance, property, &text, sizeof(text), clientExecution)) {
+					luaL_errorL(state, "could not read '%s'", field);
+				}
+				lua_pushlstring(state, text.data(), text.size());
+				return 1;
+			}
+
+			// Sized from the descriptor rather than from a guess, so this
+			// cannot be the place a size mismatch is introduced.
+			// **Through the descriptor this function already found**, not
+			// through its name. The by-name overload would call
+			// `Classes::Describe` and scan the class's property list a
+			// second time, for a descriptor that is in scope - which is
+			// half the class-table traffic of a scripted frame.
+			alignas(16) unsigned char bytes[WIDEST_PROPERTY] = {};
+			if (property.Size > sizeof(bytes) ||
+				!ReadInstanceProperty(store, instance, property, bytes, property.Size, clientExecution)) {
+				luaL_errorL(state, "could not read '%s'", field);
+			}
+
+			if (!PushPropertyValue(state, property.Type, property.EnumName, bytes)) {
+				luaL_errorL(state, "'%s' has no script representation", field);
+			}
+			return 1;
+		}
+
+		// Writes the value at index three to a property `InstanceNewIndex`
+		// has found on a live instance.
+		void WriteInstancePropertyFrom(
+			lua_State *state,
+			Store &store,
+			Entity instance,
+			const PropertyDescriptor &property,
+			bool clientExecution,
+			const char *field
+		) {
+			if (!property.Writable) {
+				luaL_errorL(state, "'%s' is read-only", field);
+			}
+			RequirePropertyAccess(state, property);
+
+			// The write half of the same exception - see the getter above.
+			// `luaL_checklstring` rather than `luaL_checkstring`, so an embedded
+			// zero in a string a script built survives instead of truncating the
+			// value at it.
+			if (property.Type == PropertyType::String) {
+				(void)ReplaceTraceback(state, 3);
+				size_t length = 0;
+				const char *text = luaL_checklstring(state, 3, &length);
+				const std::string value(text, length);
+
+				if (!WriteInstanceProperty(
+						store, instance, property, &value, sizeof(value), clientExecution
+					)) {
+					luaL_errorL(state, "could not write '%s'", field);
+				}
+				return;
+			}
+
+			alignas(16) unsigned char bytes[WIDEST_PROPERTY] = {};
+			if (property.Size > sizeof(bytes) ||
+				!ReadPropertyValue(state, 3, property.Type, property.EnumName, bytes)) {
+				luaL_errorL(state, "'%s' cannot take that value", field);
+			}
+
+			// A refusal is an error rather than a silent no-op. A replica
+			// rejecting the write is the case that matters: a script author
+			// cannot tell "rejected" from "applied and then overwritten by the
+			// next delta" without being told.
+			if (!WriteInstanceProperty(store, instance, property, bytes, property.Size, clientExecution)) {
+				if (store.AdoptOnly()) {
+					luaL_errorL(
+						state,
+						"'%s' cannot be set here: this world is a replica, and the authority owns it. "
+						"Test RunService:IsServer() first",
+						field
+					);
+				}
+				luaL_errorL(state, "could not set '%s'", field);
+			}
+		}
+
 		int InstanceIndex(lua_State *state) {
 			Store &store = InstanceStoreOf(state);
+			const Entity held = CheckInstance(state, 1);
+			const LuauContext::InstanceRoute *route = KeyRoute(state, store, held);
+			if (route != nullptr && route->Kind == ROUTE_METHOD) {
+				lua_getref(state, route->Method);
+				return 1;
+			}
 			const HostRole role = ExecutionRole(state);
 			const bool clientExecution = role.Client && !role.Server;
-			const Entity held = CheckInstance(state, 1);
 			const char *field = luaL_checkstring(state, 2);
+			if (route != nullptr && InstanceForScriptRead(store, held, clientExecution) == held)
+				return PushInstanceProperty(state, store, held, *route->Property, clientExecution, field);
 			const std::string_view name(field);
 
-			// **A destroyed instance keeps its name until its removal is
-			// delivered**, so a `ChildRemoved` handler can read the child it
-			// was handed, as in Roblox. Its parent is nil. See `DepartedInstances`.
-			if (!store.Alive(held)) {
-				if (const DepartedInstance *departed = ContextOf(state).Departed.Find(held)) {
-					if (name == "Name") {
-						const std::string_view text = departed->Name.Text();
-						lua_pushlstring(state, text.data(), text.size());
-						return 1;
-					}
-					if (name == "Parent") {
-						lua_pushnil(state);
-						return 1;
-					}
+			// **A destroyed instance has a nil parent for good**, which is how a
+			// script that held on to one finds out. It keeps its name until its
+			// removal is delivered, so a `ChildRemoved` handler can read the
+			// child it was handed. See `DepartedInstances`.
+			if (held == DATA_MODEL) {
+				if (PushGameMember(state, name)) return 1;
+			} else if (!store.Alive(held)) {
+				if (name == "Parent") {
+					lua_pushnil(state);
+					return 1;
+				}
+				if (const DepartedInstance *departed = ContextOf(state).Departed.Find(held);
+					departed != nullptr && name == "Name") {
+					const std::string_view text = departed->Name.Text();
+					lua_pushlstring(state, text.data(), text.size());
+					return 1;
 				}
 			}
 
@@ -308,13 +514,28 @@ namespace engine::script {
 				PushSignal(state, SignalKind::Changed, instance);
 				return 1;
 			}
+			if (name == "Event" && store.IsA(instance, ecs::Classes::Find(core::Name("BindableEvent")))) {
+				PushSignal(state, SignalKind::BindableEvent, instance);
+				return 1;
+			}
+			if (InvokeKindNamed(store, instance, name).has_value())
+				luaL_errorL(state, "%s can only be assigned, not read", field);
 			if (name == "OnServerEvent" && IsRemoteEvent(store, instance)) {
 				PushSignal(state, SignalKind::RemoteEvent, instance);
 				return 1;
 			}
-			if (name == "FireServer" && IsRemoteEvent(store, instance)) {
-				lua_pushlightuserdata(state, &UpvalueContext(state));
-				lua_pushcclosure(state, RemoteEventFireServer, "FireServer", 1);
+			if (name == "OnClientEvent" && IsRemoteEvent(store, instance)) {
+				PushSignal(state, SignalKind::RemoteClientEvent, instance);
+				return 1;
+			}
+			if (const std::optional<SignalKind> video = VideoSignalNamed(name);
+				video.has_value() && store.Has<gui::VideoSource>(instance)) {
+				PushSignal(state, *video, instance);
+				return 1;
+			}
+			if (const std::optional<SignalKind> sound = SoundSignalNamed(name);
+				sound.has_value() && store.Has<scene::Sound>(instance)) {
+				PushSignal(state, *sound, instance);
 				return 1;
 			}
 			if (const SignalMember *signal = FindSignal(name)) {
@@ -322,52 +543,12 @@ namespace engine::script {
 				return 1;
 			}
 
-			const PropertyDescriptor *property = ScriptableProperty(store, instance, field);
-			if (property != nullptr) {
-				// **The one type that cannot ride the shared byte buffer**, and
-				// it is worth saying why rather than leaving it to look like an
-				// inconsistency. Every other property is trivially copyable, so
-				// a `descriptor.Get` into raw bytes is a copy into storage that
-				// needed no construction. A `PropertyType::String` value owns an
-				// allocation and its getter *assigns* - assigning into
-				// uninitialised bytes is undefined behaviour, not a fast path.
-				//
-				// So this one gets a real object to be assigned into. The cost
-				// is one `std::string` on the stack, on the path that already
-				// scanned a class's property list.
-				if (property->Type == PropertyType::String) {
-					std::string text;
-					if (!ReadInstanceProperty(
-							store, instance, *property, &text, sizeof(text), clientExecution
-						)) {
-						luaL_errorL(state, "could not read '%s'", field);
-					}
-					lua_pushlstring(state, text.data(), text.size());
-					return 1;
-				}
+			if (const PropertyDescriptor *property = ScriptableProperty(store, instance, field))
+				return PushInstanceProperty(state, store, instance, *property, clientExecution, field);
 
-				// Sized from the descriptor rather than from a guess, so this
-				// cannot be the place a size mismatch is introduced.
-				// **Through the descriptor this function already found**, not
-				// through its name. The by-name overload would call
-				// `Classes::Describe` and scan the class's property list a
-				// second time, for a descriptor that is in scope - which is
-				// half the class-table traffic of a scripted frame.
-				alignas(16) unsigned char bytes[WIDEST_PROPERTY] = {};
-				if (property->Size > sizeof(bytes) ||
-					!ReadInstanceProperty(
-						store, instance, *property, bytes, property->Size, clientExecution
-					)) {
-					luaL_errorL(state, "could not read '%s'", field);
-				}
-
-				if (!PushPropertyValue(state, property->Type, property->EnumName, bytes)) {
-					luaL_errorL(state, "'%s' has no script representation", field);
-				}
-				return 1;
-			}
-
-			// A method next.
+			// A method next. One that belongs to another class gives way to a
+			// host member of this one, such as `Plugin:Activate`.
+			if (IsOtherClassMethod(store, instance, name) && PushHostMember(state, instance, name)) return 1;
 			PushMethods(state);
 			lua_getfield(state, -1, field);
 			if (!lua_isnil(state, -1)) {
@@ -436,6 +617,7 @@ namespace engine::script {
 				return 1;
 			}
 
+			if (held == DATA_MODEL) luaL_errorL(state, "game has no member '%s'", field);
 			luaL_errorL(state, "'%s' is not a valid member of this instance", field);
 		}
 
@@ -443,9 +625,15 @@ namespace engine::script {
 			RequireWorldWritable(state, "property assignment");
 			Store &store = InstanceStoreOf(state);
 			const Entity instance = CheckInstance(state, 1);
+			const LuauContext::InstanceRoute *route = KeyRoute(state, store, instance);
 			const char *field = luaL_checkstring(state, 2);
 			const HostRole role = ExecutionRole(state);
 			const bool clientExecution = role.Client && !role.Server;
+			if (route != nullptr && route->Kind == ROUTE_PROPERTY) {
+				WriteInstancePropertyFrom(state, store, instance, *route->Property, clientExecution, field);
+				return 0;
+			}
+			if (instance == DATA_MODEL) luaL_errorL(state, "game's '%s' cannot be assigned", field);
 
 			// The other half of the Workspace's own members. Before the property
 			// lookup rather than after it only because there is no property of
@@ -469,6 +657,16 @@ namespace engine::script {
 				return 0;
 			}
 
+			// Nothing is left of a destroyed instance to change, so a late write
+			// is dropped, as Roblox's reaches an object nobody can see. Putting
+			// it back in the tree is the one request that has to be refused.
+			if (!store.Alive(instance)) {
+				if (std::string_view(field) != "Parent" || lua_isnil(state, 3)) return 0;
+				luaL_errorL(state, "a destroyed instance cannot be given a Parent");
+			}
+
+			if (WriteInvokeCallback(state, instance, field, 3)) return 0;
+
 			const PropertyDescriptor *property = ScriptableProperty(store, instance, field);
 			if (property == nullptr && WriteHostMember(state, instance, field, 3)) {
 				return 0;
@@ -476,55 +674,67 @@ namespace engine::script {
 			if (property == nullptr) {
 				luaL_errorL(state, "'%s' is not a valid member of this instance", field);
 			}
-			if (!property->Writable) {
-				luaL_errorL(state, "'%s' is read-only", field);
-			}
-
-			// The write half of the same exception - see the getter above.
-			// `luaL_checklstring` rather than `luaL_checkstring`, so an embedded
-			// zero in a string a script built survives instead of truncating the
-			// value at it.
-			if (property->Type == PropertyType::String) {
-				size_t length = 0;
-				const char *text = luaL_checklstring(state, 3, &length);
-				const std::string value(text, length);
-
-				if (!WriteInstanceProperty(
-						store, instance, *property, &value, sizeof(value), clientExecution
-					)) {
-					luaL_errorL(state, "could not write '%s'", field);
-				}
-				return 0;
-			}
-
-			alignas(16) unsigned char bytes[WIDEST_PROPERTY] = {};
-			if (property->Size > sizeof(bytes) ||
-				!ReadPropertyValue(state, 3, property->Type, property->EnumName, bytes)) {
-				luaL_errorL(state, "'%s' cannot take that value", field);
-			}
-
-			// A refusal is an error rather than a silent no-op. A replica
-			// rejecting the write is the case that matters: a script author
-			// cannot tell "rejected" from "applied and then overwritten by the
-			// next delta" without being told.
-			if (!WriteInstanceProperty(store, instance, *property, bytes, property->Size, clientExecution)) {
-				if (store.AdoptOnly()) {
-					luaL_errorL(
-						state,
-						"'%s' cannot be set here: this world is a replica, and the authority owns it. "
-						"Test RunService:IsServer() first",
-						field
-					);
-				}
-				luaL_errorL(state, "could not set '%s'", field);
-			}
+			WriteInstancePropertyFrom(state, store, instance, *property, clientExecution, field);
 			return 0;
+		}
+
+		// `part:Method(...)`. A method the route knows takes this call's frame
+		// with no `__index` call before it; any other name is looked up as
+		// `__index` would and called, which is what the VM did before the
+		// metatable had a `__namecall`.
+		int InstanceNamecall(lua_State *state) {
+			int atom = -1;
+			const char *name = lua_namecallatom(state, &atom);
+			if (name == nullptr) luaL_errorL(state, "a method call needs a name");
+			const Store &store = *ContextOf(state).World;
+			const Entity held = CheckInstance(state, 1);
+			if (atom >= 0 && held != DATA_MODEL && store.Alive(held)) {
+				if (const LuauContext::InstanceRoute &route = RouteOf(state, store, held, atom);
+					route.Kind == ROUTE_METHOD) {
+					lua_getref(state, route.Method);
+					return ContinueAsCFunction(state);
+				}
+			}
+			lua_getfield(state, 1, name);
+			if (lua_iscfunction(state, -1)) return ContinueAsCFunction(state);
+			// A script function, such as a host's, or a callable value: called
+			// from here, so it cannot yield.
+			const int count = lua_gettop(state) - 1;
+			lua_insert(state, 1);
+			lua_call(state, count, LUA_MULTRET);
+			return lua_gettop(state);
+		}
+
+		// The VM's entries for an instance field or method whose name has an
+		// atom: the same handlers, reached without the generic metatable walk.
+		// The frame's function is the profiled `__index` or `__newindex`.
+		void InstanceDirectIndex(lua_State *state, void *, int, uint16_t *, int) {
+			(void)InvokeProfiledBinding(state);
+		}
+		void InstanceDirectNewIndex(lua_State *state, void *, int, uint16_t *, int) {
+			(void)InvokeProfiledBinding(state);
+		}
+		int InstanceDirectNamecall(lua_State *state, void *, int, uint16_t *, int) {
+			return InstanceNamecall(state);
 		}
 
 		int InstanceToString(lua_State *state) {
 			Store &store = InstanceStoreOf(state);
 			const Entity instance = CheckInstance(state, 1);
-			lua_pushstring(state, InstanceNameOf(store, instance).Text().data());
+			if (instance == DATA_MODEL) {
+				lua_pushstring(state, DATA_MODEL_NAME);
+				return 1;
+			}
+			core::Name name;
+			if (store.Alive(instance)) {
+				name = InstanceNameOf(store, instance);
+			} else if (const DepartedInstance *departed = ContextOf(state).Departed.Find(instance)) {
+				name = departed->Name;
+			}
+			// A metamethod has to answer with a string, so a name that is gone is
+			// spelled as what happened to it.
+			const std::string_view text = store.Alive(instance) || name.IsValid() ? name.Text() : "destroyed";
+			lua_pushlstring(state, text.data(), text.size());
 			return 1;
 		}
 
@@ -643,7 +853,7 @@ namespace engine::script {
 			PushEnumItem(state, enumName, *static_cast<const Name *>(bytes));
 			return true;
 		case PropertyType::Vector3:
-			*PushVector3(state) = *static_cast<const core::Vector3 *>(bytes);
+			PushVector3(state, *static_cast<const core::Vector3 *>(bytes));
 			return true;
 		case PropertyType::Color3:
 			*PushColor3(state) = *static_cast<const core::Color3 *>(bytes);
@@ -671,6 +881,9 @@ namespace engine::script {
 			return true;
 		case PropertyType::ColorSequence:
 			*PushColorSequence(state) = *static_cast<const core::ColorSequence *>(bytes);
+			return true;
+		case PropertyType::Ray:
+			PushDataValue(state, *static_cast<const core::Ray *>(bytes));
 			return true;
 		case PropertyType::Reference: {
 			// **Nil, and this is where "an orphan is not in the world"
@@ -774,6 +987,15 @@ namespace engine::script {
 		case PropertyType::ColorSequence:
 			*static_cast<core::ColorSequence *>(out) = CheckColorSequence(state, index);
 			return true;
+		case PropertyType::Ray: {
+			ScriptValue read;
+			const core::Ray *ray = ReadDataValue(state, index, read) ? read.As<core::Ray>() : nullptr;
+			if (ray == nullptr) luaL_typeerrorL(state, index, "Ray");
+			const core::Ray held = *ray;
+			read = {};
+			*static_cast<core::Ray *>(out) = held;
+			return true;
+		}
 		case PropertyType::Reference:
 			// `part.Parent = nil` detaches. `part.Parent = workspace` is now
 			// an ordinary instance reference and needs no case of its own -
@@ -856,6 +1078,10 @@ namespace engine::script {
 		lua_pushcfunction(state, InstanceEqual, "__eq");
 		lua_setfield(state, -2, "__eq");
 
+		// Unprofiled: the method it hands the frame to keeps its own span.
+		lua_pushcclosurek(state, InstanceNamecall, "__namecall", 0, nullptr);
+		lua_setfield(state, -2, "__namecall");
+
 		// Hidden, for the reason the value types hide theirs: a metatable a
 		// script can reach is one it can rewrite, and then every instance in
 		// the world changes behaviour underneath everything holding one.
@@ -866,7 +1092,17 @@ namespace engine::script {
 		lua_pushstring(state, "Instance");
 		lua_setfield(state, -2, "__type");
 
+		lua_getuserdatametatable(state, TAG_INSTANCE);
+		const bool tagged = lua_istable(state, -1);
 		lua_pop(state, 1);
+		if (tagged) {
+			lua_pop(state, 1);
+		} else {
+			lua_setuserdatametatable(state, TAG_INSTANCE);
+		}
+		lua_registeruserdatadirectaccess(
+			state, TAG_INSTANCE, InstanceDirectIndex, InstanceDirectNewIndex, InstanceDirectNamecall
+		);
 
 		lua_newtable(state);
 		lua_pushlightuserdata(state, &context);
@@ -877,7 +1113,7 @@ namespace engine::script {
 
 	std::string PumpChanges(lua_State *state) {
 		LuauContext &context = ContextOf(state);
-		context.Changes.PollAttributes(*context.World);
+		context.Changes.Poll(*context.World);
 		if (context.Changes.Empty()) {
 			return {};
 		}
@@ -908,13 +1144,8 @@ namespace engine::script {
 				}
 
 				PushLuauValue(state, connection.Callback);
-				if (CallLuauValue(state, 0, 0, 0) != LUA_OK) {
-					if (firstError.empty()) {
-						const char *message = lua_tostring(state, -1);
-						firstError = message != nullptr ? message : "a property listener failed";
-					}
-					lua_pop(state, 1);
-				}
+				std::string failure = ResumeLuauValue(state, 0, 0, "a property listener failed");
+				if (firstError.empty()) firstError = std::move(failure);
 			});
 		});
 		return firstError;
@@ -931,7 +1162,7 @@ namespace engine::script {
 		// it makes belongs to the next delivery instead of being appended to
 		// the list being walked.
 		std::vector<ecs::TreeChange> changes;
-		context.World->TakeTreeChanges(changes);
+		context.World->TakeTreeChanges(changes, &context);
 
 		// The names recorded so far stay readable until this delivery ends.
 		context.Departed.Begin();
@@ -973,10 +1204,10 @@ namespace engine::script {
 				note(FireSignal(state, SignalKind::ChildRemoved, change.From, 1));
 			}
 
-			if (change.To != ecs::NULL_ENTITY) {
+			if (change.To != ecs::NULL_ENTITY && ArrivalReachesScripts(*context.World, change.Instance)) {
 				if (listened(SignalKind::ChildAdded, change.To)) {
 					PushInstance(state, change.Instance);
-					note(FireSignal(state, SignalKind::ChildAdded, change.To, 1));
+					note(FireSignal(state, SignalKind::ChildAdded, change.To, 1, {}, change.Instance));
 				}
 
 				// **`PlayerAdded` is that same arrival, filtered.** Fired here
@@ -988,7 +1219,7 @@ namespace engine::script {
 				if (listened(SignalKind::PlayerAdded, change.To) &&
 					IsPlayerOfService(*context.World, change.To, change.Instance)) {
 					PushInstance(state, change.Instance);
-					note(FireSignal(state, SignalKind::PlayerAdded, change.To, 1));
+					note(FireSignal(state, SignalKind::PlayerAdded, change.To, 1, {}, change.Instance));
 				}
 
 				// `DescendantAdded` is every ancestor's, not just the new
@@ -1004,7 +1235,15 @@ namespace engine::script {
 					}
 					if (!listened(SignalKind::DescendantAdded, above)) continue;
 					PushInstance(state, change.Instance);
-					note(FireSignal(state, SignalKind::DescendantAdded, above, 1));
+					note(FireSignal(state, SignalKind::DescendantAdded, above, 1, {}, change.Instance));
+				}
+
+				// `game` is above every root, and hears what enters the tree.
+				if (listened(SignalKind::DescendantAdded, DATA_MODEL) &&
+					!UnderDataModel(*context.World, change.From) &&
+					UnderDataModel(*context.World, change.Instance)) {
+					PushInstance(state, change.Instance);
+					note(FireSignal(state, SignalKind::DescendantAdded, DATA_MODEL, 1, {}, change.Instance));
 				}
 			}
 
@@ -1078,11 +1317,11 @@ namespace engine::script {
 		return firstError;
 	}
 
-	std::string PumpCharacters(lua_State *state) {
+	std::string PumpCharacters(lua_State *state, uint64_t &cursor) {
 		LuauContext &context = ContextOf(state);
 
 		std::vector<scene::CharacterChange> changes;
-		scene::TakeCharacterChanges(*context.World, changes);
+		scene::TakeCharacterChanges(*context.World, cursor, changes);
 		if (changes.empty()) {
 			return {};
 		}
@@ -1154,7 +1393,41 @@ namespace engine::script {
 		return firstError;
 	}
 
-	std::string PumpCharacterStates(lua_State *state, uint64_t &cursor) {
+	std::string PumpVideoEvents(lua_State *state, uint64_t &cursor) {
+		LuauContext &context = ContextOf(state);
+		std::string firstError;
+		for (const gui::VideoEvent &event : gui::TakeVideoEvents(*context.World, cursor)) {
+			// A handler earlier in this loop may have destroyed the element.
+			if (!InstanceAlive(*context.World, event.Instance)) {
+				continue;
+			}
+			const std::string_view video = event.Video.Text();
+			lua_pushlstring(state, video.data(), video.size());
+			std::string failed = FireSignal(state, VideoSignalOf(event.Kind), event.Instance, 1);
+			if (firstError.empty() && !failed.empty()) {
+				firstError = std::move(failed);
+			}
+		}
+		return firstError;
+	}
+
+	std::string PumpSoundEvents(lua_State *state, uint64_t &cursor) {
+		LuauContext &context = ContextOf(state);
+		std::string firstError;
+		for (const scene::SoundEvent &event : scene::TakeSoundEvents(*context.World, cursor)) {
+			if (!InstanceAlive(*context.World, event.Instance)) continue;
+			const std::string_view clip =
+				event.SoundId.IsValid() ? event.SoundId.Text() : std::string_view("");
+			lua_pushlstring(state, clip.data(), clip.size());
+			const bool looped = event.Kind == scene::SoundEventKind::DidLoop;
+			if (looped) lua_pushnumber(state, static_cast<double>(event.Loops));
+			std::string failed = FireSignal(state, SoundSignalOf(event.Kind), event.Instance, looped ? 2 : 1);
+			if (firstError.empty() && !failed.empty()) firstError = std::move(failed);
+		}
+		return firstError;
+	}
+
+	std::string PumpCharacterStates(lua_State *state, scene::CharacterStateCursor &cursor) {
 		LuauContext &context = ContextOf(state);
 		const std::vector<scene::CharacterStateEvent> events =
 			scene::TakeCharacterStateEvents(*context.World, cursor);
@@ -1180,13 +1453,71 @@ namespace engine::script {
 			note(FireSignal(state, SignalKind::HumanoidStateChanged, event.Humanoid, 2));
 			if (signals.LeftJumping) toggle(SignalKind::HumanoidJumping, event.Humanoid, false);
 			if (signals.LeftFreefall) toggle(SignalKind::HumanoidFreeFalling, event.Humanoid, false);
+			if (signals.LeftPlatformStand)
+				toggle(SignalKind::HumanoidPlatformStanding, event.Humanoid, false);
 			if (signals.Died) note(FireSignal(state, SignalKind::HumanoidDied, event.Humanoid, 0));
 			if (signals.EnteredJumping) toggle(SignalKind::HumanoidJumping, event.Humanoid, true);
 			if (signals.EnteredFreefall) toggle(SignalKind::HumanoidFreeFalling, event.Humanoid, true);
+			if (signals.EnteredPlatformStand)
+				toggle(SignalKind::HumanoidPlatformStanding, event.Humanoid, true);
 			if (signals.Running) {
 				lua_pushnumber(state, signals.RunningSpeed);
 				note(FireSignal(state, SignalKind::HumanoidRunning, event.Humanoid, 1));
 			}
+		}
+		return firstError;
+	}
+
+	std::string PumpStreamingEvents(lua_State *state, scene::StreamingEventCursor &cursor) {
+		LuauContext &context = ContextOf(state);
+		const scene::StreamingNews news = scene::TakeStreamingNews(*context.World, cursor);
+		const std::string place(scene::StreamedPlaceOf(*context.World));
+		std::string firstError;
+		const auto fire = [&](SignalKind kind, int arguments) {
+			const ecs::Entity service = scene::WorldStreamingServiceOf(*context.World);
+			std::string failed = FireSignal(state, kind, service, arguments);
+			if (firstError.empty() && !failed.empty()) firstError = std::move(failed);
+		};
+		for (const scene::StreamingEvent &event : news.Events) {
+			if (const auto kind = RegionSignalOf(event.Kind)) {
+				const bool aboutPlayer = event.Player != ecs::NULL_ENTITY;
+				const auto push = [&](Entity about) {
+					if (InstanceAlive(*context.World, about))
+						PushInstance(state, about);
+					else
+						lua_pushnil(state);
+				};
+				if (aboutPlayer) push(event.Player);
+				push(event.Region);
+				fire(*kind, aboutPlayer ? 2 : 1);
+				continue;
+			}
+			const std::string cell = world::CellNameOf(place, event.Coordinate);
+			lua_pushlstring(state, cell.data(), cell.size());
+			if (event.Kind == scene::StreamingEventKind::Failed) {
+				lua_pushstring(state, world::Describe(event.Failure));
+				fire(SignalKind::CellFailed, 2);
+				continue;
+			}
+			if (event.Kind == scene::StreamingEventKind::Suspended) {
+				fire(SignalKind::CellSuspended, 1);
+				continue;
+			}
+			if (event.Kind == scene::StreamingEventKind::Resumed) {
+				lua_pushnumber(state, scene::SecondsAway(*context.World, event));
+				fire(SignalKind::CellResumed, 2);
+				continue;
+			}
+			lua_pushnumber(state, static_cast<double>(event.Revision));
+			fire(
+				event.Kind == scene::StreamingEventKind::Activated ? SignalKind::CellActivated
+																   : SignalKind::CellDeactivated,
+				2
+			);
+		}
+		if (news.UnderPressure) {
+			lua_pushboolean(state, *news.UnderPressure);
+			fire(SignalKind::BudgetPressureChanged, 1);
 		}
 		return firstError;
 	}
@@ -1203,6 +1534,10 @@ namespace engine::script {
 			if (firstError.empty()) {
 				firstError = std::move(message);
 			}
+		};
+		const auto fireInput = [&](SignalKind kind, const gui::GuiEvent &event) {
+			PushInputObject(state, GuiReport(event, context.World->Resource<scene::InputState>()));
+			note(FireSignal(state, kind, event.Instance, 1));
 		};
 
 		for (const gui::GuiEvent &event : events) {
@@ -1228,25 +1563,38 @@ namespace engine::script {
 				lua_pushnumber(state, event.Position.X);
 				lua_pushnumber(state, event.Position.Y);
 				note(FireSignal(state, kind, event.Instance, 2));
+				if (event.Kind == gui::EventKind::MouseMoved) {
+					fireInput(SignalKind::GuiInputChanged, event);
+				}
 				break;
 			}
 
+			case gui::EventKind::Scrolled:
+				fireInput(SignalKind::GuiInputChanged, event);
+				break;
+
 			case gui::EventKind::InputBegan:
-				note(FireSignal(state, SignalKind::GuiInputBegan, event.Instance, 0));
+				fireInput(SignalKind::GuiInputBegan, event);
 				note(FireSignal(state, SignalKind::GuiMouseButton1Down, event.Instance, 0));
 				break;
 
 			case gui::EventKind::InputEnded:
-				note(FireSignal(state, SignalKind::GuiInputEnded, event.Instance, 0));
+				fireInput(SignalKind::GuiInputEnded, event);
 				note(FireSignal(state, SignalKind::GuiMouseButton1Up, event.Instance, 0));
 				break;
 
 			case gui::EventKind::MouseButton2Began:
+				fireInput(SignalKind::GuiInputBegan, event);
 				note(FireSignal(state, SignalKind::GuiMouseButton2Down, event.Instance, 0));
 				break;
 
 			case gui::EventKind::MouseButton2Ended:
+				fireInput(SignalKind::GuiInputEnded, event);
 				note(FireSignal(state, SignalKind::GuiMouseButton2Up, event.Instance, 0));
+				break;
+
+			case gui::EventKind::MouseButton2Activated:
+				note(FireSignal(state, SignalKind::GuiMouseButton2Click, event.Instance, 0));
 				break;
 
 			case gui::EventKind::MouseButton1Changed:
@@ -1366,6 +1714,19 @@ namespace engine::script {
 		lua_newtable(state);
 		lua_setfield(state, LUA_REGISTRYINDEX, "engine.workspace.methods");
 	}
+
+	void OpenSoundService(lua_State *state) {
+		// Minted here rather than through `PushInstance`, which would hand back
+		// one shared null handle in a replica that has no services yet.
+		void *memory = NewTypedUserdata(state, sizeof(Entity), TAG_INSTANCE, "Instance");
+		*static_cast<Entity *>(memory) = ecs::NULL_ENTITY;
+		ContextOf(state).SoundServiceHandle = memory;
+		(void)CheckInstance(state, -1);
+		lua_pushvalue(state, -1);
+		lua_setfield(state, LUA_REGISTRYINDEX, "engine.soundservice");
+		lua_setglobal(state, "SoundService");
+	}
+
 	ecs::Entity CheckInstanceArgument(lua_State *state, int index) {
 		return CheckInstance(state, index);
 	}
@@ -1394,6 +1755,8 @@ namespace engine::script {
 					resolvedWorkspace = true;
 				}
 				stored = workspace;
+			} else if (&stored == ContextOf(state).SoundServiceHandle) {
+				stored = scene::SoundServiceOf(*ContextOf(state).World);
 			}
 			const ecs::Entity instance = stored;
 			lua_pop(state, 1);

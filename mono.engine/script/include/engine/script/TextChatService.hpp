@@ -178,6 +178,10 @@ namespace engine::script {
 	// membership and the rate limit, never the text checks.
 	TextChatStatus PostSystemMessage(ecs::Store &store, std::string_view channel, std::string_view text);
 
+	// A line from "System" in this world's log alone, for a client telling its
+	// own player something. Nothing is sent.
+	TextChatStatus ShowSystemMessage(ecs::Store &store, std::string_view channel, std::string_view text);
+
 	// A client's send: checks the text, logs a `Sending` entry and queues the
 	// request for the host. The authority checks it again.
 	TextChatStatus QueueTextChat(ecs::Store &store, std::string_view channel, std::string_view text);

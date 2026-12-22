@@ -50,7 +50,7 @@
 #include <engine/render/View.hpp>
 #include <engine/render/capture/SceneTextures.hpp>
 #include <engine/scene/DrawInstance.hpp>
-#include <engine/scene/SurfaceAppearance.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
 
 #include <algorithm>
 #include <cmath>

@@ -3,6 +3,7 @@
 // Image graph source bindings and the per-evaluation statistics the renderer reports.
 
 #include <engine/assets/Texture.hpp>
+#include <engine/core/ChannelLayout.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/imagegraph/Document.hpp>
 #include <engine/render/ImageGraphStatistics.hpp>
@@ -30,6 +31,8 @@ namespace engine::render {
 		uint32_t Width = 0, Height = 0;
 		// Declared format of a content-addressed texture.
 		assets::TextureFormat Format = assets::TextureFormat::RGBA8;
+		// Channels a content-addressed texture is known to repeat.
+		core::ChannelLayout Layout{};
 	};
 
 	// Accepted GPU update, unchanged resident output, last-good output retained, or work

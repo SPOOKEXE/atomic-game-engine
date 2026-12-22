@@ -15,6 +15,8 @@
 // populated the world before `BuildReplicatedWorld` would be testing
 // `RunWorldScripts`, which is the host path and not this one.
 
+#include "DefaultChat.hpp"
+
 #include <engine/core/Paths.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -27,9 +29,11 @@
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/parallel/Jobs.hpp>
+#include <engine/scene/Chat.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/characters/Device.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/Runtime.hpp>
@@ -40,7 +44,6 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include <client/DefaultChat.hpp>
 #include <client/Replicated.hpp>
 #include <fstream>
 #include <iterator>
@@ -492,6 +495,20 @@ TEST_CASE(
 	CHECK(mintedVisual->Transparency == 0.25f);
 }
 
+TEST_CASE("a replica is a client to its scripts, and Studio's when Studio hosts it", "[client][scripting]") {
+	for (const bool studio : {false, true}) {
+		Store world("client.replica.role");
+		Scheduler systems;
+		engine::script::RuntimeLimits limits;
+		limits.Role.Studio = studio;
+		const auto runtime = client::BuildReplicatedWorld(world, systems, {}, limits);
+		REQUIRE(runtime != nullptr);
+		CHECK_FALSE(runtime->Role().Server);
+		CHECK(runtime->Role().Client);
+		CHECK(runtime->Role().Studio == studio);
+	}
+}
+
 TEST_CASE("tearing a replica down leaves no runtime alive", "[client][replication][scripting]") {
 	std::weak_ptr<Runtime> watched;
 
@@ -699,6 +716,88 @@ TEST_CASE(
 		CHECK(sends[0].Channel == "General");
 		CHECK(sends[0].Text == "Hello There");
 		CHECK(engine::gui::FocusedTextBox(replica.World) == NULL_ENTITY);
+
+		// A click focuses the entry as "/" does; letting go without Enter sends
+		// nothing and clears what was typed.
+		CHECK(replica.World.Get<engine::gui::Element>(entry)->Visible);
+		REQUIRE(scripts->Run(
+			javascript ? "entry.CaptureFocus(); entry.VirtualText('Never mind'); entry.ReleaseFocus();\n"
+					   : "local entry = game:GetService('Players').LocalPlayer.PlayerGui.Chat.Window.Entry\n"
+						 "entry:CaptureFocus() entry:VirtualText('Never mind') entry:ReleaseFocus()\n",
+			"cancel"
+		));
+		replica.Tick();
+		CHECK(engine::script::TakeTextChatOutbox(replica.World).empty());
+		CHECK(replica.World.Get<engine::gui::Label>(entry)->Text.empty());
+
+		// Markup is shown as it was typed, a long line takes the room it needs,
+		// and the log scrolls to the newest line while keeping the older ones.
+		const auto arrive = [&](std::string text) {
+			message.Text = std::move(text);
+			engine::script::AcceptTextChatMessage(replica.World, message);
+			replica.Tick();
+			engine::gui::Layout(replica.World, request.Display);
+			replica.Tick();
+		};
+		arrive("<b>x</b>");
+		std::string wide;
+		while (wide.size() < 180)
+			wide += "words ";
+		arrive(wide);
+		for (int index = 0; index < 10; index++)
+			arrive("line " + std::to_string(index));
+		engine::gui::Layout(replica.World, request.Display);
+		const Entity log = replica.World.FindFirstChild(screen, "Log", true);
+		const auto *scrolling = replica.World.Get<engine::gui::Scrolling>(log);
+		REQUIRE(scrolling != nullptr);
+		CHECK(scrolling->CanvasPosition.Y > 0.0f);
+		const Entity marked = replica.World.FindFirstChild(log, "Line2");
+		CHECK(replica.World.Get<engine::gui::Label>(marked)->Text == "Alice: <b>x</b>");
+		CHECK_FALSE(replica.World.Get<engine::gui::Label>(marked)->Rich);
+		const auto *plainBox = replica.World.Get<engine::gui::Resolved>(marked);
+		const auto *wideBox =
+			replica.World.Get<engine::gui::Resolved>(replica.World.FindFirstChild(log, "Line3"));
+		REQUIRE(plainBox != nullptr);
+		REQUIRE(wideBox != nullptr);
+		CHECK(wideBox->AbsoluteSize.Y > plainBox->AbsoluteSize.Y * 1.5f);
+
+		// On glass the bottom left is the thumbstick's, so the window leaves it.
+		const Entity window = replica.World.FindFirstChild(screen, "Window");
+		const auto box = [&] { return *replica.World.Get<engine::gui::Resolved>(window); };
+		const float keyboardTop = box().AbsolutePosition.Y;
+		engine::scene::DeviceProfile phone;
+		phone.Inputs = static_cast<uint8_t>(engine::scene::DeviceInput::Touch);
+		replica.World.SetResource(phone);
+		replica.Tick();
+		engine::gui::Layout(replica.World, request.Display);
+		CHECK(keyboardTop > request.Display.Height * 0.5f);
+		CHECK(box().AbsolutePosition.Y + box().AbsoluteSize.Y < request.Display.Height * 0.5f);
+		CHECK(box().AbsoluteSize.X <= request.Display.Width * 0.4f);
+
+		// A channel nobody has spoken in keeps the tabs, so there is a way back.
+		for (const char *channel : {"General", "System"})
+			REQUIRE(
+				engine::scene::AddChatMember(
+					replica.World, engine::scene::FindChatChannel(replica.World, channel), replica.Local
+				) != NULL_ENTITY
+			);
+		replica.Tick();
+		replica.Tick();
+		REQUIRE(scripts->Run(
+			javascript
+				? "game.GetService('Players').LocalPlayer.FindFirstChild('PlayerGui').FindFirstChild('Chat')"
+				  ".FindFirstChild('Window').FindFirstChild('Channels').FindFirstChild('System')"
+				  ".VirtualLeftClick();\n"
+				: "game:GetService('Players').LocalPlayer.PlayerGui.Chat.Window.Channels.System:"
+				  "VirtualLeftClick()\n",
+			"tab"
+		));
+		replica.Tick();
+		const Entity shownLine = replica.World.FindFirstChild(log, "Line1");
+		CHECK_FALSE(replica.World.Get<engine::gui::Element>(shownLine)->Visible);
+		const Entity tabs = replica.World.FindFirstChild(window, "Channels");
+		CHECK(replica.World.Get<engine::gui::Element>(tabs)->Visible);
+
 		const Entity installed = replica.World.FindFirstChild(
 			engine::scene::ServiceOf(replica.World, engine::ecs::Classes::Find(Name("ReplicatedFirst"))),
 			client::DEFAULT_CHAT_NAME

@@ -1,0 +1,47 @@
+#version 450
+
+// Divides `path-trace.comp`'s sums by their sample count into an image, and
+// measures how far the image still is from settled: the mean over its pixels of
+// each one's standard error against its brightness.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0, std430) readonly buffer Sums { vec4 Data[]; } sums;
+layout(set = 1, binding = 0, rgba16f) uniform writeonly image2D radiance;
+// The pixels' errors in 64ths, summed, and how many pixels there are. Metal has a
+// function named `noise`, so the block cannot be called that.
+layout(set = 1, binding = 1, std430) buffer Noise { uint Error; uint Pixels; } tally;
+layout(set = 2, binding = 0) uniform ResolveValues {
+	uvec4 Size;	  // width, height, samples, 1 to measure
+	vec4 Values;  // brightness under which a pixel counts as this bright
+} resolve;
+
+shared float errors[64];
+
+void main() {
+	uvec2 pixel = gl_GlobalInvocationID.xy;
+	bool inside = all(lessThan(pixel, resolve.Size.xy));
+	float count = float(max(resolve.Size.z, 1u)), error = 0.0;
+	if (inside) {
+		vec4 sum = sums.Data[pixel.y * resolve.Size.x + pixel.x];
+		vec3 mean = sum.rgb / count;
+		imageStore(radiance, ivec2(pixel), vec4(min(mean, vec3(65000.0)), 1.0));
+		if (resolve.Size.z > 1u) {
+			float bright = dot(mean, vec3(0.2126, 0.7152, 0.0722));
+			float variance = max(sum.a / count - bright * bright, 0.0) / (count - 1.0);
+			error = min(sqrt(variance) / max(bright, resolve.Values.x), 1.0);
+		} else {
+			error = 1.0;
+		}
+	}
+	if (resolve.Size.w == 0u) return;
+	errors[gl_LocalInvocationIndex] = error;
+	barrier();
+	if (gl_LocalInvocationIndex != 0u) return;
+	float total = 0.0;
+	for (uint index = 0u; index < 64u; ++index)
+		total += errors[index];
+	uvec2 covered = min(resolve.Size.xy - gl_WorkGroupID.xy * 8u, uvec2(8u));
+	atomicAdd(tally.Error, uint(total * 64.0 + 0.5));
+	atomicAdd(tally.Pixels, covered.x * covered.y);
+}

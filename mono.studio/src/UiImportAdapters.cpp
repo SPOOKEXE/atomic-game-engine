@@ -288,19 +288,4 @@ namespace studio {
 		out = std::move(document);
 		return true;
 	}
-
-	bool ImportUiLocalizationCsv(
-		const std::string_view source,
-		engine::gui::LocalizationCatalogue &out,
-		DocumentReport &report,
-		const UiDesignImportLimits &limits
-	) {
-		report = {};
-		if (!LimitsValid(limits, report)) return false;
-		if (source.size() > limits.MaximumBytes) {
-			Issue(report, "$", "localization source exceeds byte limit", 1);
-			return false;
-		}
-		return engine::gui::DecodeLocalizationCsv(source, out, report);
-	}
 }

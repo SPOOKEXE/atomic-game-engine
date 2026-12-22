@@ -167,8 +167,20 @@ namespace studio {
 					  value.Frame.QuaternionZ,
 					  value.Frame.QuaternionW}},
 				};
+			default: {
+				// A datatype with no columns of its own keeps its stored bytes,
+				// beside the name that says what they are.
+				ScriptValue copy = value;
+				std::vector<std::byte> bytes;
+				if (engine::script::Encode(copy, bytes) != engine::script::CodecStatus::Ok)
+					return {{"type", "nil"}};
+				return {
+					{"type", "datatype"},
+					{"of", engine::script::Describe(value.Tag)},
+					{"value", Hex({reinterpret_cast<const char *>(bytes.data()), bytes.size()})},
+				};
 			}
-			return {{"type", "nil"}};
+			}
 		}
 
 		bool ParseFloat(const json &value, float &out) {
@@ -241,6 +253,17 @@ namespace studio {
 				}
 				out = ScriptValue(ValueTag::Number);
 				out.Number = number;
+				return true;
+			}
+			if (kind == "datatype") {
+				std::string bytes;
+				const json encoded{{"encoding", "hex"}, {"value", *value}};
+				if (!TextFromJson(encoded, bytes) ||
+					engine::script::Decode(std::as_bytes(std::span(bytes)), out) !=
+						engine::script::CodecStatus::Ok) {
+					error = "datatype value has invalid bytes";
+					return false;
+				}
 				return true;
 			}
 			if (kind == "string") {

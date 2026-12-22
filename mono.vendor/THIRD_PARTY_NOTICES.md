@@ -45,6 +45,7 @@ distributions must carry its notice. Configuration lives in
 | cryptopp-cmake | **no** | **no** | **no** | BSD-3-Clause |
 | BLAKE3 | once `assets` is linked | once `assets` is linked | — | CC0-1.0 **or** Apache-2.0 **or** Apache-2.0-LLVM |
 | Zstandard | once `cdn` links it | once `cdn` links it | — | BSD-3-Clause **or** GPLv2 — **we take BSD** |
+| pl_mpeg | yes | **no** | - | MIT |
 
 shaderc is one submodule and **four** notices: it pins glslang, SPIRV-Tools and
 SPIRV-Headers in its own `DEPS` file rather than as submodules, so they arrive
@@ -494,6 +495,18 @@ grep -oE '[a-z0-9_]+\.cpp' mono.vendor/cryptopp-cmake/cryptopp/sources.cmake | s
 ls mono.vendor/cryptopp/*.cpp | xargs -n1 basename | sort -u > /tmp/have
 comm -13 /tmp/want /tmp/have   # sources present but unbuilt — must be empty
 ```
+
+### pl_mpeg, MIT
+
+- Upstream: https://github.com/phoboslab/pl_mpeg, branch `master`
+- Full text: the header of `mono.vendor/pl_mpeg/pl_mpeg.h` (SPDX `MIT`)
+
+```
+Dominic Szablewski - https://phoboslab.org
+```
+
+Compiled into `Engine::videocodec` from its one header. The client and Studio
+link that module and no server does.
 
 ---
 

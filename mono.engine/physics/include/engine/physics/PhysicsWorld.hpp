@@ -20,26 +20,30 @@
 // "only re-insert what moved" is not a call this module can make - it is a
 // decision about *what to hand to `Rebuild`*. Static geometry gets its own grid
 // and its own rebuild, which happens when the static set changes and not once
-// per tick. `spatial/AGENTS.md` names the second grid as the answer to
-// re-measuring the world every tick, and this is it.
+// per tick. That second grid is what saves re-measuring the
+// world every tick.
 //
 // @tier L8 · shared
 
+#include <engine/core/IdMap.hpp>
 #include <engine/core/types/AABB.hpp>
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Entity.hpp>
+#include <engine/physics/ContactReport.hpp>
+#include <engine/physics/ContactResponse.hpp>
 #include <engine/physics/Contacts.hpp>
+#include <engine/physics/PairFilter.hpp>
 #include <engine/physics/Shapes.hpp>
-#include <engine/spatial/ChunkMap.hpp>
 #include <engine/spatial/DynamicBvh.hpp>
 #include <engine/spatial/HashGrid.hpp>
 #include <engine/spatial/LayerMask.hpp>
+#include <engine/spatial/ProxyTree.hpp>
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -73,16 +77,70 @@ namespace engine::physics {
 		core::CFrame Part0ToPart1;
 	};
 
-	// Rigid Node declaration.
+	// One body the continuous sweep stopped short, and the share of the step it
+	// had travelled by then.
+	struct StoppedBody {
+		ecs::Entity Owner;
+		float Fraction = 1.0f;
+		// The way the fixed thing that stopped it pushes it, or zero when a
+		// movable body or what it is held to stopped it.
+		core::Vector3 Normal{};
+	};
+
+	// Where the continuous step left one body, or the root of one assembly,
+	// that met something.
+	// @since v0.27
+	struct PlacedBody {
+		ecs::Entity Owner;
+		core::CFrame Frame{};
+		core::Vector3 Linear{};
+		core::Vector3 Angular{};
+		// The share of the step its last velocity carried it for; zero for one
+		// that stopped where it stands.
+		float Carried = 0.0f;
+		// The line every impact of the step pushed it along, or zero when they
+		// did not share one. Across it the body kept its speed the whole step.
+		core::Vector3 Bend{};
+	};
+
+	// One impact that stopped or turned a body inside the step. Its end points and
+	// its last velocity say nothing about how it came there, so whatever follows
+	// its path (`StepWormholeRiders`) goes by these.
+	// @since v0.27
+	struct PathTurn {
+		// The body, or the root of its assembly.
+		ecs::Entity Owner;
+		core::Vector3 At;
+		// How fast it came in.
+		core::Vector3 Linear;
+		// Since the first step of the tick began.
+		float Seconds = 0.0f;
+	};
+
+	// One pair the continuous step solved inside the step, as `Publish` reports
+	// it: the first impact's place, and what every impact of the step gave.
+	// @since v0.27
+	struct SweptContact {
+		ecs::Entity A;
+		ecs::Entity B;
+		// From `A` toward `B`.
+		core::Vector3 Normal;
+		core::Vector3 Point;
+		core::Vector3 RelativeVelocity;
+		float NormalImpulse = 0.0f;
+		float TangentImpulse = 0.0f;
+		core::Name MaterialA;
+		core::Name MaterialB;
+	};
+
+	// One part of a rigid assembly.
 	struct RigidNode {
 		// Entity associated with part.
 		ecs::Entity Part;
-		// Root entity associated with this record.
+		// The part that leads its assembly.
 		ecs::Entity Root;
-		// Coordinate frame associated with this record.
-		core::CFrame Frame;
-		// Whether placed.
-		bool Placed = false;
+		// The part in the root's frame.
+		core::CFrame Frame{};
 	};
 
 	// What the broad phase remembers about one collider, beside its box.
@@ -125,6 +183,8 @@ namespace engine::physics {
 		bool Dynamic = false;
 		// Whether reswept.
 		bool Reswept = false;
+		// The way the hit pushes `First`, from `Second` toward it.
+		core::Vector3 Normal;
 	};
 
 	// Two colliders whose world boxes overlap, and which the layer masks admit.
@@ -151,7 +211,7 @@ namespace engine::physics {
 		// Orders by the smaller entity id, then the larger.
 		//
 		// **This ordering is a determinism requirement and not tidiness.** The
-		// solver visits contacts in pair order, sequential impulse is
+		// solver gathers contacts in pair order, its answer is
 		// order-dependent, and a list assembled in whatever sequence a grid walk
 		// produced would put two runs of one scene on different trajectories -
 		// which `just determinism` reports a long way from here.
@@ -258,129 +318,58 @@ namespace engine::physics {
 		//@}
 	};
 
-	// `SolverBody::Depth` for a body no chain of contacts connects to anything
-	// immovable, such as a pile tumbling in free fall.
-	inline constexpr uint32_t SOLVER_UNLAYERED = UINT32_MAX;
-
-	// One body the solver may push, gathered once per tick.
+	// One body the solver may push, gathered once per step.
 	//
-	// **A compact array and not the components themselves.** A sequential
-	// impulse solver reads and writes a body's velocity once per contact per
-	// iteration; at sixteen iterations and four points that is sixty-four visits
-	// to the same row. Through `Store::Get` every one of them is a sparse-set
-	// lookup into a column that is not the one visited before it. Gathered, the
-	// whole iteration runs over one array, and `Publish` is the single pass
-	// that puts the answers back - which is exactly what the pipeline table
-	// means by a `Publish` step that writes back velocities.
-	//
-	// **The first five fields are the ones a sweep touches, and they are first
-	// on purpose.** The iteration reads and writes two bodies per row at random
-	// offsets, `SOLVER_ITERATIONS` times over, so what decides whether that hits
-	// cache is how many lines a body's *hot* half spans. The three velocities,
-	// the inverse mass and the movable flag are forty-one bytes; the
-	// sixty-four-byte alignment below puts all of them in one line and
-	// everything the sweeps never look at in the next. Scattered - inverse mass
-	// sat ninety-six bytes after the velocities - it was two lines per body per
-	// access.
-	//
-	// @since v0.4
-	struct alignas(64) SolverBody {
-		// Metres per second, in world space.
+	// A compact array and not the components themselves: the solve visits a body
+	// once per contact per iteration, and `Publish` is the single pass that puts
+	// the answers back.
+	struct SolverBody {
+		// Metres per second at `Centre`, in world space.
 		core::Vector3 LinearVelocity;
 
 		// Radians per second about each world axis.
 		core::Vector3 AngularVelocity;
 
-		// The correction velocity, which moves the body and nothing else.
-		//
-		// **Split from the real velocity on purpose.** Pushing two overlapping
-		// bodies apart through their actual velocity is indistinguishable, one
-		// tick later, from them having been thrown apart - the stack bounces,
-		// and a box at rest carries a permanent upward velocity that no
-		// sleeping threshold can tell from creeping. This is added to the
-		// transform by `Publish` and then thrown away.
-		//
-		// **There is no angular twin, and that is a decision rather than an
-		// omission.** A correction that also turns bodies has nothing damping
-		// it: the real solve never sees the rotation, so nothing resists it,
-		// and a stack acquires a permanent lean that grows every tick until it
-		// slides apart. Measured on a six-box tower over four seconds, the
-		// angular half costs 326 millimetres of drift against 40 without it.
-		// The price is that an overlap which really is rotational - a box
-		// resting on one corner, sunk in - is pushed straight out rather than
-		// tipped out, which is slower and never wrong.
+		// Velocities that move the body and nothing else, on top of the motion it
+		// was integrated with. `Publish` applies them to the transform for one
+		// step and drops them: the constraint forces of this step reach the pose
+		// this way, and overlap taken up this way never becomes speed.
+		//@{
 		core::Vector3 CorrectionLinear;
-
-		// One over the mass, in reciprocal kilograms. **Zero means immovable**
-		// - static geometry, a kinematic body, or a sleeping one.
-		//
-		// Here rather than beside the other scalars because `ApplyImpulse` reads
-		// it, so it belongs in the hot line with the velocities it scales.
-		float InverseMass = 0.0f;
-
-		// Whether the solver is allowed to change its velocity at all.
-		//
-		// **In the hot line for `InverseMass`' reason, and it moved here in
-		// v0.17.** `ApplyImpulse` reads it once per body per row per sweep to
-		// decide whether to write at all - see the branch there, which is what
-		// lets two workers share a floor - so a flag left down among the setup
-		// fields would pull a second cache line per body on every access and
-		// cost more than the writes it was added to avoid.
-		//
-		// It is always `InverseMass > 0`, and the redundancy is deliberate: a
-		// sweep asking "may I write this" should not have to know that the
-		// answer happens to be encoded in a reciprocal mass.
-		bool Movable = false;
-
-		// --- everything below is set up once and never read by a sweep -------
+		core::Vector3 CorrectionAngular;
+		//@}
 
 		// Which entity this is.
 		ecs::Entity Owner;
 
-		// Where the body turns about - its transform's position, because
-		// nothing in this engine offsets a centre of mass from its origin.
+		// Where the body turns about, in world space.
 		core::Vector3 Centre;
 
-		// The body's principal axes, in world space.
-		//
-		// Held as axes and a diagonal rather than as a three-by-three matrix
-		// because that is the form the inertia is *derived* in - every shape
-		// here is symmetric about its own axes, so the local tensor is
-		// diagonal and the world one is `R diag Rt`. Multiplying a vector
-		// through the axes costs three dots and three scales and never builds
-		// the matrix, and it keeps a vendor matrix type out of a public header.
-		core::Vector3 PrincipalAxis[3];
+		// Whether the owner is the root of several welded parts, and the mass,
+		// inertia, centre and velocities are the whole assembly's. The other
+		// parts have bodies for their surfaces alone, and none is `Movable`.
+		bool Assembly = false;
 
-		// One over each principal moment of inertia, in the body's own axes.
-		// Zero on every axis for a body the solver may not turn.
-		core::Vector3 InverseInertia;
+		// Kilograms, and zero for anything immovable.
+		float Mass = 0.0f;
 
-		// Coulomb friction, resolved from the body's `scene::Surface` once per
-		// tick. The narrow phase reads the table; the solver reads this.
-		float Friction = 0.5f;
+		// The world inertia tensor about `Centre`: xx, yy, zz, xy, xz, yz.
+		float Inertia[6] = {};
 
-		// Restitution, resolved the same way.
-		float Restitution = 0.0f;
+		// Whether the solver is allowed to change its velocity at all.
+		bool Movable = false;
 
-		// Whether the body is at rest and out of the dynamic archetype.
-		//
-		// Read by the gather and by the resting merge, never by a sweep - which
-		// is why it stayed here when `Movable` moved up. A sleeping body is
-		// immovable for the tick, so a sweep asks `Movable` and gets the answer
-		// without a second question.
+		// Whether it may turn. False for a movable body with no inertia.
+		bool Turns = false;
+
+		// Whether the body is at rest and out of the dynamic archetype. Immovable
+		// for the step.
 		bool Asleep = false;
 
 		// Whether the body sits outside this tick's rotating window (see
 		// `PhysicsWorkBudget::WindowTurn`). Immovable like a sleeper, but it
 		// keeps its `scene::Motion` and its resting time.
 		bool Parked = false;
-
-		// How many contacts separate this body from something immovable: zero
-		// for the immovable body itself, one for a box on the floor, two for
-		// the box on that one. `SOLVER_UNLAYERED` for a body no contact chain
-		// grounds. Read by row setup and by the support pass in `Solve`, which
-		// treat the shallower body of a contact as the one holding the other.
-		uint32_t Depth = 0;
 	};
 
 	// One contact point's accumulated impulse, kept for the next tick.
@@ -437,146 +426,6 @@ namespace engine::physics {
 		}
 	};
 
-	// One direction an impulse may act along at a contact, fully resolved.
-	//
-	// The three of them - the normal and the two friction directions - differ
-	// only in which way they point, so they are one type used three times
-	// rather than three sets of parallel fields. Keeping the direction, the
-	// response it produces and the impulse accumulated along it in one place is
-	// what makes it impossible to apply a magnitude against the wrong response.
-	//
-	// @since v0.14
-	struct ContactAxis {
-		// Which way the impulse acts, unit length. For the normal, pointing
-		// from the first body toward the second.
-		core::Vector3 Direction;
-
-		// The angular velocity each body picks up per unit of impulse: its
-		// world inverse inertia applied to `lever` crossed into `Direction`.
-		//
-		// **Resolved here because no sweep changes it.** A body's inertia and
-		// its lever arms are fixed for the tick, so this is three vectors per
-		// row - but derived inside the iteration it was two inertia products
-		// per body per direction per sweep, which at sixteen sweeps is
-		// ninety-six evaluations of three constants and was the largest single
-		// cost in the solve.
-		//@{
-		core::Vector3 FirstAngular;
-		core::Vector3 SecondAngular;
-		//@}
-
-		// Each body's lever arm crossed into `Direction`.
-		//
-		// The torque a unit impulse applies, and - by the scalar triple product
-		// - also the vector that turns a body's angular velocity into its share
-		// of the closing speed along `Direction`. That second reading is what a
-		// sweep uses: `(w x lever) . Direction` becomes `w . Torque`, so probing
-		// the contact is two dot products instead of two cross products, three
-		// times per row per sweep.
-		//@{
-		core::Vector3 FirstTorque;
-		core::Vector3 SecondTorque;
-		//@}
-
-		// The mass the pair presents along `Direction` at this point. It is the
-		// reciprocal of what the two responses above already add up to, so all
-		// three come out of one calculation.
-		float Mass = 0.0f;
-
-		// The impulse accumulated along `Direction` so far, in newton seconds.
-		float Impulse = 0.0f;
-	};
-
-	// One contact point turned into the numbers an impulse iteration needs.
-	//
-	// **Set up once and read every iteration.** Everything here is constant for
-	// the tick apart from the accumulated impulses - the directions, the
-	// responses each body gives them, the effective masses, the friction the
-	// two `scene::Surface` rows combine to, the target speed the penetration
-	// asks for. Recomputing any of it inside the iteration loop would multiply
-	// it by `SOLVER_ITERATIONS`, which is the "read the surface once" rule
-	// applied where it bites.
-	//
-	// The lever arms are deliberately **not** here. Everything that needs them
-	// folds them into `Along` during setup, and a field the sweeps would reload
-	// sixteen times without reading is a field that costs cache and nothing
-	// else.
-	//
-	// There is no public accessor for these. They are the solver's working set
-	// and nothing outside the pipeline has a use for one.
-	//
-	// @since v0.4
-	struct ContactRow {
-		// Index into `Bodies` of the collider with the smaller entity id. Four
-		// bytes, like every body index the solver resolves, which keeps a row
-		// at four cache lines.
-		uint32_t First = 0;
-
-		// Index into `Bodies` of the other one.
-		uint32_t Second = 0;
-
-		// The three directions this contact acts along.
-		//
-		// `NORMAL` is the manifold's normal; `TANGENT` and the slot after it
-		// are the two friction directions across it. Two friction directions
-		// rather than one because friction resists sliding anywhere in the
-		// contact plane, and one direction leaves the perpendicular one free.
-		ContactAxis Along[3];
-
-		// The mass for the correction, which is translation only - so it is
-		// the two inverse masses and no lever arm at all.
-		float CorrectionMass = 0.0f;
-
-		// The separating speed the penetration asks for, in metres per second.
-		float Bias = 0.0f;
-
-		// The separating speed the bounce asks for.
-		float Bounce = 0.0f;
-
-		// The combined Coulomb coefficient for this pair.
-		float Friction = 0.5f;
-
-		// The impulse accumulated against the correction velocities.
-		//
-		// Never warm-started, unlike the three above: it answers "how far apart
-		// do these two have to be pushed *this* tick", and last tick's answer
-		// is about a penetration that has already been unwound.
-		float CorrectionImpulse = 0.0f;
-
-		// Pre-solve speed retained across the speculative-to-real transition.
-		float SpeculativeClosingSpeed = 0.0f;
-
-		// Whether this row predicts a contact that has not happened yet.
-		// Speculative rows constrain only normal closing speed. They do not warm
-		// start, apply friction, correct position, or become contact events.
-		bool Speculative = false;
-
-		// The contact's cache key, carried so the tick's answer can be stored
-		// under the same key it was warm-started from.
-		uint32_t Feature = 0;
-
-		// How much each body's inverse mass and inertia are scaled by in this
-		// row. One, except for a body resting on one more than
-		// `SOLVER_MASS_RATIO` times lighter than itself.
-		float FirstScale = 1.0f;
-		float SecondScale = 1.0f;
-
-		// The impulse the support pass accumulated on this row's upper body.
-		// Never cached: it answers what the sweeps left unsolved this tick.
-		float SupportImpulse = 0.0f;
-
-		// Slots in `Along`. The normal first, so the friction pair is the two
-		// after it and both can be walked with one loop.
-		//@{
-		static constexpr size_t NORMAL = 0;
-		static constexpr size_t TANGENT = 1;
-		//@}
-	};
-
-	// A sweep walks rows in order, so a row that straddles a cache line costs
-	// a line it does not use. Adding a field here is a measurement.
-	static_assert(sizeof(ContactRow) == 256, "a contact row is four cache lines");
-
 	// One entry in the pair-sorted merge the solver consumes.
 	struct SolverManifoldIndex {
 		// Index used by this object.
@@ -585,78 +434,48 @@ namespace engine::physics {
 		bool Speculative = false;
 	};
 
-	// A contiguous solver task. Chunk-fallback groups share no movable body;
-	// colour groups are one complete manifold block and are disjoint only from
-	// the other groups in their `SolverColor` wave.
-	//
-	// **This is what makes a sequential-impulse solve parallel without making it
-	// approximate.** Two groups name disjoint sets of bodies the solver may
-	// write, so a worker sweeping one group and a worker sweeping another cannot
-	// see each other's arithmetic - and the answer is therefore the same however
-	// the two were scheduled, which is the property `Solver.hpp` says a parallel
-	// solve needs. The persistent colour path assigns the lowest available wave
-	// in manifold order; the chunk partition remains the fallback.
-	//
-	// **Disjoint in *movable* bodies and not in all of them**, which is the
-	// distinction that makes the scheme work at all. Every contact in a scene
-	// with a floor names that floor, so a rule about all bodies would put every
-	// contact in one group. An immovable body is only ever read during a sweep -
-	// its inverse mass and inverse inertia are zero, so every impulse applied to
-	// it is a no-op - and `ApplyImpulse` skips the write outright, so two workers
-	// touching one floor is two reads.
-	//
-	// @since v0.17
-	struct SolverGroup {
-		// Where this group's rows start, as an index into `PhysicsWorld::Rows`.
-		uint32_t FirstRow = 0;
-
-		// How many there are. The rows are contiguous, which is the point: a
-		// sweep over a group is a walk rather than a filtered pass over the
-		// whole list.
-		uint32_t RowCount = 0;
-	};
-
-	// One deterministic barrier wave in the contact-constraint colouring.
-	// `SolverGroups[FirstGroup, FirstGroup + GroupCount)` are whole manifold
-	// blocks that may run together. Their rows remain contiguous so no point
-	// in a manifold can migrate to another worker.
-	//
-	// @since v0.22
-	struct SolverColor {
-		// The first manifold block in this wave.
-		uint32_t FirstGroup = 0;
-
-		// How many consecutive blocks belong to the wave.
-		uint32_t GroupCount = 0;
-
-		// The total contact rows across those blocks.
-		uint32_t RowCount = 0;
-	};
-
-	// The exact conflict identity retained between solver ticks.
-	//
-	// Full entity ids carry their generations. `State` carries the flags that
-	// decide whether the manifold claims a colour, so equality is enough to
-	// decide whether the prior assignment remains safe.
-	//
-	// @since v0.22
-	struct SolverTopologyEntry {
-		// The manifold's canonical entity pair.
+	// What the last solve was made of. Diagnostics: nothing in a step reads them.
+	struct SolverCounters {
+		// Connected sets of movable bodies.
+		size_t Islands = 0;
+		size_t LargestIslandBodies = 0;
+		// Contact points.
+		size_t ContactRows = 0;
+		// Joint axes.
+		size_t JointRows = 0;
+		// Contacts and joint blocks solved without handing work to another
+		// thread.
+		size_t SerialConstraints = 0;
+		// Sets of bodies asleep together.
+		size_t SleepingIslands = 0;
+		// Waves the largest island was coloured with.
+		size_t Waves = 0;
+		// Seconds of solving summed over every worker, and seconds the calling
+		// thread waited for it.
 		//@{
-		uint64_t First = 0;
-		uint64_t Second = 0;
+		double WorkerSeconds = 0.0;
+		double JoinSeconds = 0.0;
 		//@}
+	};
 
-		// Trigger, movable-side and nonempty-manifold bits.
-		uint8_t State = 0;
+	struct RigidSolverState;
 
-		// Whether both entries describe the same solver conflict.
-		//
-		// @param other The entry to compare.
-		// @return `true` when its pair and eligibility flags match.
-		constexpr bool operator==(const SolverTopologyEntry &other) const {
-			return First == other.First && Second == other.Second && State == other.State;
+	// Owns the solver's retained arrays, whose layout is private to this module.
+	class RigidSolverStorage {
+	  public:
+		RigidSolverStorage();
+		RigidSolverStorage(const RigidSolverStorage &other);
+		RigidSolverStorage(RigidSolverStorage &&other) noexcept;
+		RigidSolverStorage &operator=(const RigidSolverStorage &other);
+		RigidSolverStorage &operator=(RigidSolverStorage &&other) noexcept;
+		~RigidSolverStorage();
+
+		RigidSolverState &operator*() const {
+			return *State;
 		}
+
+	  private:
+		std::unique_ptr<RigidSolverState> State;
 	};
 
 	// One contact point retained in both colliders' local spaces.
@@ -816,6 +635,18 @@ namespace engine::physics {
 		// `scene::Motion` away.
 		bool Asleep = false;
 
+		// Which of the solver's sleeping sets it wakes with, or zero for one that
+		// wakes alone.
+		uint32_t Island = 0;
+
+		// Its linear velocity at the end of the last solve that named it, and
+		// how much of it that solve's constraints made. They choose where the
+		// next solve starts, see `SOLVER_STEADY_FRACTION`.
+		//@{
+		core::Vector3 LastLinear{};
+		core::Vector3 LastChange{};
+		//@}
+
 		// Orders by entity, so the list is a sorted array and carrying it from
 		// one tick to the next is a merge rather than a map lookup.
 		//
@@ -901,11 +732,30 @@ namespace engine::physics {
 		//
 		// Written by `Publish` - one entry per pair that started touching,
 		// kept touching, or stopped. In the same `(min id, max id)` order the
-		// pairs are in, so two runs of a scene deliver them identically.
+		// pairs are in, so two runs of a scene deliver them identically. A pair
+		// of which neither part moves has no entry, or a settled world would
+		// list itself every tick.
 		//
 		// @return The events for this tick.
 		std::span<const ContactEvent> Events() const {
 			return EventList;
+		}
+
+		// This world tick's contact news, oldest first: every step's, in pair
+		// order within a step. Filtered by `scene::ContactReporting` and bounded
+		// by `MAXIMUM_CONTACT_REPORTS`.
+		std::span<const ContactReport> Reports() const {
+			return ReportStream.Reports;
+		}
+
+		// The sequence number of the first of `Reports`. They are consecutive.
+		uint64_t FirstReport() const {
+			return ReportStream.First;
+		}
+
+		// How many reports did not fit their tick, over the world's life.
+		uint64_t DroppedReports() const {
+			return ReportStream.Dropped;
 		}
 
 		// The bodies the solver gathered this tick.
@@ -935,13 +785,19 @@ namespace engine::physics {
 
 		// Logical storage owned by this world's physics pipeline.
 		//
-		// `BodyIndexByOwner` contributes its bucket pointers and live key-value
-		// payload. Standard containers do not expose node allocation overhead, so
-		// heap profiling remains the source for allocator overhead.
+		// Standard containers do not expose allocation overhead, so heap profiling
+		// remains the source for that.
 		// @since v0.22
 		PhysicsMemoryStats MemoryStats() const;
 
-		// Whether a body is asleep, and therefore out of the dynamic set.
+		// Gives back the memory a busier time needed. Called after every step: when
+		// the bodies and contacts of the last few seconds are under half of what
+		// the buffers grew for, each one is cut to what it holds. No answer of a
+		// step or a query depends on it.
+		void ReleaseSpare();
+
+		// Whether a body is asleep, and therefore out of the dynamic set. Parts
+		// welded together sleep and wake as one, so any of them answers for all.
 		//
 		// **The one reader of the sleeping state**, and the reason it is a
 		// query rather than a field on `scene::RigidBody`: the state belongs to
@@ -957,6 +813,26 @@ namespace engine::physics {
 		// @return The count, which a settling scene drives up and a disturbance
 		//         drives down.
 		size_t SleepingBodies() const;
+
+		// The awake bodies that have begun to rest, by entity id, and the bodies
+		// asleep with the set each wakes with, in no order and with gaps whose
+		// owner is null. For debug views.
+		//@{
+		std::span<const RestingBody> RestingBodies() const {
+			return RestingList;
+		}
+		std::span<const RestingBody> Sleepers() const;
+		//@}
+
+		// How many pairs touch and have no event, because neither part moves.
+		size_t RestingPairs() const;
+
+		// Those pairs, in pair order, for a capture that lists everything that
+		// touches. It walks all of them.
+		std::vector<CandidatePair> PairsAtRest() const;
+
+		// Whether two parts are such a pair.
+		bool RestsAgainst(ecs::Entity a, ecs::Entity b) const;
 
 		// Takes a body out of the resting set, so the next tick simulates it.
 		//
@@ -1033,11 +909,11 @@ namespace engine::physics {
 			return DynamicRecords.size();
 		}
 
-		// How many colliders the static index held after the last sync.
+		// How many static colliders there were after the last sync.
 		//
 		// @return The static collider count.
 		size_t StaticColliders() const {
-			return StaticRecords.size();
+			return StaticRecords.size() - VacantStatics.size();
 		}
 
 		// How many times the dynamic index has been rebuilt.
@@ -1054,8 +930,8 @@ namespace engine::physics {
 		//
 		// **The number the second-grid design exists to keep small.** A world
 		// whose static rebuild count climbs with its tick count has static
-		// geometry being re-measured every tick, which is the cost
-		// `spatial/AGENTS.md` says the second grid removes - and it is what the
+		// geometry being re-measured every tick, which is the cost the second
+		// grid removes - and it is what the
 		// suite for this module asserts against.
 		//
 		// @return A counter that only increases.
@@ -1063,36 +939,22 @@ namespace engine::physics {
 			return StaticRebuildCount;
 		}
 
-		// How many times moved anchored colliders were patched into the static
-		// index in place instead of rebuilding it.
+		// How many syncs edited static colliders one at a time.
 		//
 		// @return A counter that only increases.
 		uint64_t StaticPatches() const {
 			return StaticPatchCount;
 		}
 
-		// How many anchored colliders are in the kinematic grid: moved out of
-		// their static cells and not yet still long enough to return.
-		size_t KinematicColliders() const {
-			return KinematicProxies.size();
+		// How many static colliders came or moved since the static grid was last
+		// built, and are found through a tree of their own.
+		size_t LooseColliders() const {
+			return LooseStatics.ProxyCount();
 		}
 
-		// How many times the kinematic grid was rebuilt for a move.
-		//
-		// @return A counter that only increases.
-		uint64_t KinematicRebuilds() const {
-			return KinematicRebuildCount;
-		}
-
-		// How many contact rows the last solve built.
-		//
-		// **The length of `Rows()`, which is not `Rows().size()`.** The row
-		// array is grown and never shrunk, so its size is the largest this world
-		// has ever needed and its tail is whatever a busier tick left there.
-		//
-		// @return Rows as of the last `Solve`.
-		size_t RowCount() const {
-			return SolverRowCount;
+		// What the last solve was made of, and where its time went.
+		const SolverCounters &Counters() const {
+			return SolveCounters;
 		}
 
 		// How many bodies have been stopped at a surface they would otherwise
@@ -1109,93 +971,48 @@ namespace engine::physics {
 			return SweptBodyCount;
 		}
 
-		// How many independent groups the last solve split its rows into.
+		// How many impacts were solved inside a step since the world was built,
+		// for bodies whose `CollisionDetection` is `Continuous`.
 		//
-		// **The number that says whether a scene can use the machine.** One
-		// group is a solve that runs on one thread whatever the pool holds; a
-		// scene wanting every worker busy needs several groups per worker,
-		// because they are not the same size. Zero means the solve took the
-		// serial path, which it does below `PARALLEL_SOLVE_ROWS`.
-		//
-		// @return Groups as of the last `Solve`.
-		size_t SolverGroupCount() const {
-			return SolverGroups.size();
+		// @return A counter that only increases.
+		// @since v0.27
+		uint64_t ImpactSegments() const {
+			return SegmentCount;
 		}
 
-		// How many independent movable-body constraint islands the last solve found.
+		// How many times such a body still had way to go and was held where it
+		// was: its segments were spent, or it left the space it was searched in.
 		//
-		// Static geometry is deliberately absent from this count: one floor is
-		// read-only in every solve task and cannot couple two stacks.
-		//
-		// @return The canonical island count, or zero when the serial path ran.
-		// @since v0.22
-		size_t ConstraintIslandCount() const {
-			return SolverIslandCount;
+		// @return A counter that only increases.
+		// @since v0.27
+		uint64_t ImpactClamps() const {
+			return SegmentClampCount;
 		}
 
-		// Whether the last solve dispatched independent constraint islands.
+		// How many times such a body was stopped by the sweep instead: it has a
+		// joint, its pair has no impact search, or the search ran out of
+		// advances.
 		//
-		// @return `true` when island scheduling, rather than colouring or chunks, ran.
-		// @since v0.22
-		bool UsesIslandSchedule() const {
-			return SolverUsesIslands;
+		// @return A counter that only increases.
+		// @since v0.27
+		uint64_t ImpactFallbacks() const {
+			return SegmentFallbackCount;
 		}
 
-		// Whether the last solve dispatched independent contact-colour waves.
-		//
-		// @return `true` when colour scheduling, rather than chunks or islands, ran.
-		// @since v0.23
-		bool UsesColourSchedule() const {
-			return SolverUsesColoring;
+		// The pairs the last step solved inside the step, in pair order.
+		// @since v0.27
+		std::span<const SweptContact> SweptContacts() const {
+			return ContinuousContacts;
 		}
 
-		// How many colour waves the last coloured solve constructed.
+		// Where the bodies the continuous step stopped or turned in one tick were,
+		// by body and then in order.
 		//
-		// @return Colour waves as of the last `Solve`, or zero on another path.
-		// @since v0.23
-		size_t SolverColourCount() const {
-			return SolverColors.size();
-		}
-
-		// Retained bytes used by the island plan, including the exact topology and
-		// union-find storage it shares with colouring.
-		//
-		// @return The current high-water capacity in bytes.
-		// @since v0.22
-		size_t SolverIslandRetainedBytes() const {
-			return SolverTopology.capacity() * sizeof(SolverTopologyEntry) +
-				   SolverTopologyScratch.capacity() * sizeof(SolverTopologyEntry) +
-				   SolverComponentParents.capacity() * sizeof(uint32_t) +
-				   SolverIslandOfManifold.capacity() * sizeof(uint32_t) +
-				   SolverIslandOfBody.capacity() * sizeof(uint32_t) +
-				   SolverIslandRows.capacity() * sizeof(uint32_t) +
-				   SolverIslandRowOrderScratch.capacity() * sizeof(uint32_t);
-		}
-
-		// How many contact rows the last solve could not put in a group.
-		//
-		// **The Amdahl term, and the reason it is worth publishing.** These are
-		// the contacts whose two movable bodies landed in different chunks, and
-		// they are solved on one thread after every group has finished - so a
-		// scene where this is a large fraction of `Rows().size()` is a scene
-		// whose chunks are too small for what is in them.
-		//
-		// @return Border rows as of the last `Solve`.
-		size_t BorderRowCount() const {
-			return BorderRows.RowCount;
-		}
-
-		// The chunk edge the last solve partitioned its bodies with, in metres.
-		//
-		// **Zero means the solve took the serial path**, which it does below
-		// `PARALLEL_SOLVE_ROWS`. Reading the map's own size instead would report
-		// whatever edge it was last set to - or its default on a world that has
-		// never partitioned at all - and a number that looks like an answer is
-		// worse than one that says there is none.
-		//
-		// @return A size in metres, or zero when the solve took the serial path.
-		float SolverChunkSize() const {
-			return SolverChunkEdge;
+		// @param tick `Store::Time().Tick` of the tick asked about.
+		// @return The turns, or nothing when the last step was another tick's.
+		// @since v0.27
+		std::span<const PathTurn> PathTurns(uint64_t tick) const {
+			return tick == TurnTick ? std::span<const PathTurn>(Turns) : std::span<const PathTurn>();
 		}
 
 	  private:
@@ -1220,21 +1037,16 @@ namespace engine::physics {
 		spatial::HashGrid StaticIndex;
 		spatial::HashGrid ContinuousIndex;
 
-		// Anchored colliders that moved out of the cells the static grid holds
-		// them in, in a small grid of their own so a move does not rebuild every
-		// static collider. A mover keeps its static slot, its record and its
-		// stale entry in `StaticIndex`; `StaticMoving` marks the slot so static
-		// queries skip that entry, and `KinematicIndex` holds its current
-		// bounds with `Proxy::Id` the same slot. Movers return to the static
-		// grid by a rebuild once enough of them have been still for
-		// `KINEMATIC_QUIET_SYNCS` syncs, and every full rebuild returns them.
-		spatial::HashGrid KinematicIndex;
-		std::vector<uint8_t> StaticMoving;
-		std::vector<spatial::Proxy> KinematicProxies;
-		std::vector<uint32_t> KinematicAt;
-		std::vector<uint64_t> StaticMovedAt;
-		uint64_t StaticSyncs = 0;
-		uint64_t KinematicRebuildCount = 0;
+		// The static colliders that came or moved since `StaticIndex` was built,
+		// in a tree that takes one at a time. `StaticPlaces` says for each slot
+		// where it is indexed: in the grid, nowhere because it is vacant, or at a
+		// leaf of this tree. The grid's entry for a slot that is not in the grid is
+		// old, and `QueryStatic` drops it. See `src/StaticColliders.hpp`.
+		spatial::ProxyTree LooseStatics;
+		std::vector<uint32_t> StaticPlaces;
+		std::vector<uint32_t> VacantStatics;
+		// How many of the root's colliders were a viewer's own at the last sync.
+		size_t StaticLocals = 0;
 		bool DynamicTreeActive = false;
 		size_t DynamicTreeSettledFrames = 0;
 
@@ -1266,6 +1078,18 @@ namespace engine::physics {
 		std::vector<ColliderRecord> ContinuousRecords;
 		std::vector<PlacedCollider> ContinuousShapes;
 		std::vector<float> ContinuousFractions;
+		// Per swept body, `StoppedBody::Normal`.
+		std::vector<core::Vector3> ContinuousStopNormals;
+		// Bodies the sweep stopped short this step, sorted. The solver reads
+		// their pose as the point of impact rather than the end of the step.
+		std::vector<StoppedBody> ContinuousStopped;
+		// Bodies the continuous step moved itself, and the pairs it solved, both
+		// sorted.
+		std::vector<PlacedBody> ContinuousPlaced;
+		std::vector<SweptContact> ContinuousContacts;
+		// Every turn of the tick `TurnTick`, sorted by body.
+		std::vector<PathTurn> Turns;
+		uint64_t TurnTick = 0;
 		std::vector<float> ContinuousThresholds;
 		std::vector<float> ContinuousReaches;
 		std::vector<float> ContinuousAngularLinearSpeeds;
@@ -1321,29 +1145,12 @@ namespace engine::physics {
 		std::vector<std::vector<PersistentContactCandidate>> PersistentCandidateBatches;
 		std::vector<PersistentContactBatchStats> PersistentManifoldBatchStats;
 
-		// What the solver works on, refilled every tick from the manifolds.
-		//
-		// **`RowList.size()` is a high-water mark and not this tick's row
-		// count.** Every byte of every row is written by the set-up pass, so
-		// resizing to the exact count would memset megabytes a tick to produce
-		// zeroes nothing reads. The vector therefore only ever grows, and
-		// `SolverRowCount` is the length anything walking it must take. Reading
-		// `size()` instead is a walk over last tick's tail, and a stale row is a
-		// contact between two bodies that are no longer touching.
+		// What the solver works on, refilled every step from the manifolds.
 		std::vector<SolverBody> BodyList;
-		// Lookup-only index over `BodyList`, retaining nodes for surviving full entity ids.
-		// No system walks the table: body and contact order stay in their sorted arrays.
-		std::unordered_map<uint64_t, size_t> BodyIndexByOwner;
 		// A retained membership list for Solve's dense BasePart load pass.
 		std::vector<uint8_t> SolverBodyLoaded;
-		// The movable-to-movable contact graph `Solve` walks breadth first to
-		// fill `SolverBody::Depth`: per-body offsets into the neighbour list,
-		// the neighbour list, and the walk's queue.
-		std::vector<uint32_t> SolverLayerStart;
-		std::vector<uint32_t> SolverLayerNeighbours;
-		std::vector<uint32_t> SolverLayerQueue;
-		std::vector<ContactRow> RowList;
-		size_t SolverRowCount = 0;
+		RigidSolverStorage Solver;
+		SolverCounters SolveCounters;
 
 		// The scratch the solver's gather sorts, and where it puts the body
 		// indices it resolves per manifold.
@@ -1361,96 +1168,6 @@ namespace engine::physics {
 		std::vector<ecs::Entity> BodyOwnerSortScratch;
 		std::vector<std::pair<uint32_t, uint32_t>> ManifoldBodies;
 
-		// The spatial partition the solve is batched by, and the points it is
-		// built from.
-		//
-		// **Over the solver's bodies rather than over the broad phase's
-		// proxies**, and they are not the same set: the bodies are the ones a
-		// manifold named, which is a fraction of the colliders in a busy world
-		// and includes anchored geometry the dynamic index never held. Reusing
-		// the dynamic proxies would put a resting body in no chunk and a body
-		// touching a wall in a chunk that does not contain the wall.
-		//
-		// A point per body rather than its box, because the partition wants one
-		// answer per body - see `spatial::ChunkMap`, which explains why binning
-		// a box gives a set and a set cannot be split across workers.
-		spatial::ChunkMap SolverChunks;
-		std::vector<spatial::Proxy> SolverPoints;
-
-		// Which group each manifold's rows went into, and the groups themselves.
-		//
-		// `GroupOfManifold` is the counting pass's answer and the filling pass's
-		// input, kept between them rather than recomputed - the alternative is
-		// asking each manifold's two bodies for their chunks twice, which is two
-		// random accesses per manifold for a number that is already known.
-		//
-		// `SolverGroups` holds only the groups that ended up with rows in them,
-		// so a dispatch over it never hands a worker an empty range.
-		// The chunk edge the last partitioned solve used, or zero for a solve
-		// that did not partition. See `SolverChunkSize`.
-		float SolverChunkEdge = 0.0f;
-
-		std::vector<uint32_t> GroupOfManifold;
-		std::vector<uint32_t> GroupRowStart;
-		std::vector<uint32_t> GroupRowCursor;
-
-		// One total per dispatched cache-emission range. The owner reduces these
-		// after the join, so confirming speculative rows does not need a second
-		// pass over every solver row or a shared counter between workers.
-		std::vector<uint32_t> SolverRememberConfirmed;
-
-		// Where each manifold's rows begin, as an index into `RowList`.
-		//
-		// **Handed out before any row is built, which is what lets the set-up
-		// pass be dispatched.** A cursor advanced while the rows are built is a
-		// shared write and would have pinned the expensive half of the solve to
-		// one thread; this is the cheap walk that turns it into an address per
-		// manifold nobody else writes to.
-		std::vector<uint32_t> RowStartOfManifold;
-
-		// Where each manifold's impulses begin, as an index into `ImpulseNext`.
-		//
-		// **Not the same offset as `RowStartOfManifold`, and the difference is
-		// the reason both exist.** The rows are grouped by chunk so a sweep can
-		// walk one group; the impulse cache is a sorted array a binary search
-		// answers, so it has to come out in pair order. The manifolds are
-		// already sorted on the pair, so this is a running total over them.
-		std::vector<uint32_t> ImpulseStartOfManifold;
-		std::vector<SolverGroup> SolverGroups;
-		std::vector<SolverColor> SolverColors;
-
-		// The exact contact topology which made the retained colouring. The
-		// entity id contains its generation, so destroying a body and reusing its
-		// slot cannot inherit a colour that belonged to the old entity.
-		std::vector<SolverTopologyEntry> SolverTopology;
-		std::vector<SolverTopologyEntry> SolverTopologyScratch;
-		std::vector<uint32_t> SolverColorOfManifold;
-		std::vector<uint64_t> SolverColorClaims;
-		std::vector<uint32_t> SolverComponentParents;
-		// The topology key above is shared with colouring. The island assignment is
-		// a canonical movable-root id per manifold, retained for both accepted and
-		// rejected plans so unchanged contact graphs skip union-find work.
-		std::vector<uint32_t> SolverIslandOfManifold;
-		std::vector<uint32_t> SolverIslandOfBody;
-		std::vector<uint32_t> SolverIslandRows;
-		std::vector<uint32_t> SolverIslandRowOrderScratch;
-		bool SolverColorTopologyAccepted = false;
-		bool SolverColorTopologyKnown = false;
-		bool SolverIslandTopologyKnown = false;
-		bool SolverUsesColoring = false;
-		bool SolverUsesIslands = false;
-		size_t SolverIslandCount = 0;
-
-		// The rows whose two movable bodies landed in different chunks.
-		//
-		// **Solved after every group and on one thread**, because they are what
-		// the groups are disjoint *despite*: a contact straddling a chunk face
-		// names a body in each, so it conflicts with both chunks' interiors. It
-		// is a surface-area effect - the fraction of contacts that straddle
-		// falls as a chunk holds more bodies - and `PhysicsWorld::BorderRows` is
-		// what says whether it has stopped being one in a given scene.
-		SolverGroup BorderRows;
-
 		// The impulses, double-buffered: `ImpulseCache` is what this tick's
 		// warm start reads and `ImpulseNext` is what it writes for the tick
 		// after. Two buffers rather than one, because a tick both reads last
@@ -1459,15 +1176,13 @@ namespace engine::physics {
 		std::vector<ContactImpulse> ImpulseCache;
 		std::vector<ContactImpulse> ImpulseNext;
 
-		// Which bodies have been still, and for how long.
-		//
-		// **The one thing here that outlives a tick's contacts.** A body that
-		// fell asleep on top of static geometry produces no candidate pair at
-		// all - both sides are anchored as far as the broad phase is concerned
-		// - so it is not gathered, and an entry rebuilt from this tick's bodies
-		// would lose it and wake it for no reason. Entries for sleepers are
-		// carried; entries for awake bodies that stopped touching anything are
-		// not, because a body in mid-air is not resting.
+		// The body whose rest speaks for `entity`: its assembly's root, or itself.
+		ecs::Entity RestingOwner(ecs::Entity entity) const;
+
+		// Which awake bodies have been still, and for how long, sorted by owner.
+		// One that stopped touching anything leaves, because a body in mid-air is
+		// not resting. One that falls asleep goes to `SleepGroups`, where no step
+		// visits it.
 		std::vector<RestingBody> RestingList;
 		std::vector<RestingBody> RestingNext;
 
@@ -1478,10 +1193,34 @@ namespace engine::physics {
 		std::vector<RigidEdge> RigidEdges;
 		std::vector<RigidNode> RigidNodes;
 
-		// The pairs that were touching last tick, sorted, so `Publish` can say
-		// which began, which persisted and which ended without holding a set.
+		// The pairs that were touching last tick and of which a part moves,
+		// sorted, so `Publish` can say which began, which persisted and which
+		// ended without holding a set.
 		std::vector<CandidatePair> TouchingLast;
 		std::vector<CandidatePair> TouchingNow;
+		ContactReportState ReportStream;
+
+		// What this step's contacts are made of.
+		ContactSurfaceState Surfaces;
+
+		// This step's copy of the store's `PairExclusions`, sorted.
+		std::vector<PairExclusion> Exclusions;
+
+		// The parts joined by a constraint with `DisableCollisions`, sorted.
+		std::vector<PairExclusion> JointedPairs;
+
+		// Colliders with no `Motion` whose pose, shape or filter was written
+		// since the last step, sorted. `Publish` wakes the sleepers among them
+		// and the ones resting on them.
+		std::vector<ecs::Entity> Disturbed;
+
+		// The sleepers woken since the static index was last looked at.
+		std::vector<ecs::Entity> Woken;
+
+		// Set when the static set or the exclusions changed, so `Publish` asks
+		// again whether each pair with a sleeper may still touch. Pairs at rest
+		// are asked by name; see `RestingTouches`.
+		bool RecheckTouching = false;
 
 		// Where an overlap query writes its candidate ids. One buffer reused by
 		// every query in a tick, grown to the largest answer any of them needed.
@@ -1489,10 +1228,8 @@ namespace engine::physics {
 
 		bool StaticStale = true;
 
-		// Each static collider's position in the static records and index, by
-		// entity id, so a moved anchored part can be patched in place rather
-		// than rebuilding every static collider. Filled by each rebuild.
-		std::unordered_map<uint64_t, uint32_t> StaticSlots;
+		// Each static collider's slot in the static records, by entity id.
+		core::IdMap StaticSlots;
 
 		// Whether the grids size themselves. See `CellSizeMeasured`.
 		//
@@ -1516,6 +1253,10 @@ namespace engine::physics {
 		// How many bodies the continuous step has clamped short of a surface.
 		uint64_t SweptBodyCount = 0;
 
+		uint64_t SegmentCount = 0;
+		uint64_t SegmentClampCount = 0;
+		uint64_t SegmentFallbackCount = 0;
+
 		// The systems, the suites and the benchmarks all read the arrays above,
 		// and not one of them is another module. Publishing the storage to reach
 		// it would turn the layout into an API somebody outside could depend on;
@@ -1523,6 +1264,10 @@ namespace engine::physics {
 		// directory is for. `spatial::HashGrid` does the same with
 		// `GridInternals` and for the same reason.
 		friend struct PipelineInternals;
+
+		// Calls `visit` with every buffer of this world and which total of
+		// `PhysicsMemoryStats` it belongs to.
+		template <class World, class Visit> static void EachBuffer(World &world, Visit &&visit);
 	};
 
 	// The physics world of one physics root (`scene::PhysicsRoot`).
@@ -1538,4 +1283,8 @@ namespace engine::physics {
 	//         that is not a physics root.
 	// @since v0.26
 	const PhysicsWorld *PhysicsWorldOfRoot(const ecs::Store &store, ecs::Entity root);
+
+	// Whether `PreparePhysicsWorld` was called. Never logs, where asking for the
+	// world of a store that has none is reported as a mistake.
+	bool HasPhysicsWorld(const ecs::Store &store);
 }

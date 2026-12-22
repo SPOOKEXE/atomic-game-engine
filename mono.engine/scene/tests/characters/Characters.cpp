@@ -23,7 +23,7 @@
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/scene/characters/LocalIntent.hpp>
-#include <engine/scene/characters/Skinning.hpp>
+#include <engine/scene/meshes/Skinning.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -74,9 +74,9 @@ using engine::scene::Transform;
 namespace {
 	// The possession changes since the last drain, without the roster records
 	// that accompany them.
-	std::vector<engine::scene::CharacterChange> Possessions(Store &store) {
+	std::vector<engine::scene::CharacterChange> Possessions(Store &store, uint64_t &cursor) {
 		std::vector<engine::scene::CharacterChange> changes;
-		engine::scene::TakeCharacterChanges(store, changes);
+		engine::scene::TakeCharacterChanges(store, cursor, changes);
 		std::erase_if(changes, [](const engine::scene::CharacterChange &change) {
 			return change.Kind == engine::scene::CharacterChangeKind::Roster;
 		});
@@ -240,6 +240,73 @@ TEST_CASE("limbs follow the root and their bones, and the root stays the only bo
 	store.DestroyInstance(character->Root);
 	CHECK(PoseCharacters(store) == 0);
 	CHECK(store.Get<Transform>(head)->Frame.Position.X == Approx(fell));
+}
+
+// The pass shares each bone's product between a character's limbs, and must
+// land every limb on the very bits the one-limb walk gives.
+TEST_CASE("posed limbs are the bits of their own bone chain walk", "[scene][characters]") {
+	World world;
+	Store &store = world.Store_;
+	std::vector<Entity> models;
+	for (int index = 0; index < 3; index++) {
+		CharacterDesc desc;
+		desc.Frame = CFrame(Vector3{static_cast<float>(index) * 5.0f, 3.0f, 0.0f});
+		models.push_back(MakeCharacter(store, desc));
+	}
+	// A different turn on every bone, so no two chains multiply alike.
+	float angle = 0.1f;
+	store.Each<engine::scene::Bone>([&](Entity, engine::scene::Bone &bone) {
+		bone.Transform =
+			CFrame::Angles(angle, angle * 0.7f, -angle * 0.3f) * CFrame(Vector3{angle, 0.0f, 0.0f});
+		angle += 0.137f;
+	});
+	for (const Entity model : models) {
+		const Character *character = store.Get<Character>(model);
+		REQUIRE(character != nullptr);
+		store.Set(
+			character->Root, Transform{CFrame(Vector3{1.25f, 7.5f, -2.0f}) * CFrame::Angles(0.0f, 0.4f, 0.0f)}
+		);
+	}
+	REQUIRE(PoseCharacters(store) == 21);
+
+	size_t compared = 0;
+	store.Each<const CharacterLimb, const Transform>(
+		[&](Entity, const CharacterLimb &limb, const Transform &placed) {
+			const CFrame expected =
+				store.Get<Transform>(limb.Root)->Frame * engine::scene::CharacterLimbFrame(store, limb);
+			CHECK(placed.Frame.Position.X == expected.Position.X);
+			CHECK(placed.Frame.Position.Y == expected.Position.Y);
+			CHECK(placed.Frame.Position.Z == expected.Position.Z);
+			CHECK(placed.Frame.QuaternionX == expected.QuaternionX);
+			CHECK(placed.Frame.QuaternionY == expected.QuaternionY);
+			CHECK(placed.Frame.QuaternionZ == expected.QuaternionZ);
+			CHECK(placed.Frame.QuaternionW == expected.QuaternionW);
+			compared++;
+		}
+	);
+	CHECK(compared == 21);
+}
+
+TEST_CASE("a cloned character is its own rig", "[scene][characters]") {
+	World world;
+	Store &store = world.Store_;
+
+	const Entity model = MakeCharacter(store, CharacterDesc{});
+	const Entity copy = store.CloneInstance(model);
+	REQUIRE(copy != NULL_ENTITY);
+	const Character rig = *store.Get<Character>(model);
+	const Character copied = *store.Get<Character>(copy);
+	CHECK(store.ParentOf(copied.Root) == copy);
+	CHECK(store.ParentOf(copied.Humanoid) == copy);
+
+	// The original walks away and the copy's limbs stay with the copy's root.
+	const Entity head = Limb(store, copy, "Head");
+	const CFrame rest = engine::scene::CharacterLimbFrame(store, *store.Get<CharacterLimb>(head));
+	store.Set(rig.Root, Transform{CFrame(Vector3{100.0f, 20.0f, -3.0f})});
+	store.Set(copied.Root, Transform{CFrame(Vector3{-5.0f, 0.0f, 0.0f})});
+	PoseCharacters(store);
+	CHECK(store.Get<Transform>(head)->Frame.Position.X == Approx(-5.0f + rest.Position.X));
+	CHECK(store.Get<Transform>(head)->Frame.Position.Y == Approx(rest.Position.Y));
 }
 
 TEST_CASE("the local player's input drives one character and never somebody else's", "[scene][characters]") {
@@ -615,6 +682,7 @@ TEST_CASE("a wounded character comes back wounded from a file", "[scene][charact
 }
 
 TEST_CASE("a character arriving and leaving is recorded once, in order", "[scene][characters]") {
+	uint64_t cursor = 0;
 	// **What `Player.CharacterAdded` and `CharacterRemoving` are built on, and
 	// the queue deliberately does not carry all of it.** `scene` is L7 and a
 	// signal is L9, so the transitions are written down here and whoever owns a
@@ -634,13 +702,13 @@ TEST_CASE("a character arriving and leaving is recorded once, in order", "[scene
 	REQUIRE(player != NULL_ENTITY);
 
 	std::vector<engine::scene::CharacterChange> changes;
-	changes = Possessions(store);
+	changes = Possessions(store, cursor);
 	CHECK(changes.empty());
 
 	const Entity firstBody = LoadCharacter(store, player);
 	REQUIRE(firstBody != NULL_ENTITY);
 
-	changes = Possessions(store);
+	changes = Possessions(store, cursor);
 	REQUIRE(changes.size() == 1);
 	CHECK(changes[0].Kind == engine::scene::CharacterChangeKind::Added);
 	CHECK(changes[0].Player == player);
@@ -648,7 +716,7 @@ TEST_CASE("a character arriving and leaving is recorded once, in order", "[scene
 
 	// **Drained, not read**, so a handler that respawns somebody records into an
 	// empty list rather than appending to the one being walked.
-	changes = Possessions(store);
+	changes = Possessions(store, cursor);
 	CHECK(changes.empty());
 
 	// **A release that keeps the body is the one departure this queue carries**,
@@ -657,7 +725,7 @@ TEST_CASE("a character arriving and leaving is recorded once, in order", "[scene
 	REQUIRE(SetPlayerCharacter(store, player, NULL_ENTITY));
 	CHECK(store.Alive(firstBody));
 
-	changes = Possessions(store);
+	changes = Possessions(store, cursor);
 	REQUIRE(changes.size() == 1);
 	CHECK(changes[0].Kind == engine::scene::CharacterChangeKind::Removing);
 	CHECK(changes[0].Character == firstBody);
@@ -671,7 +739,7 @@ TEST_CASE("a character arriving and leaving is recorded once, in order", "[scene
 	REQUIRE(thirdBody != NULL_ENTITY);
 	CHECK_FALSE(store.Alive(secondBody));
 
-	changes = Possessions(store);
+	changes = Possessions(store, cursor);
 	REQUIRE(changes.size() == 2);
 	CHECK(changes[0].Kind == engine::scene::CharacterChangeKind::Added);
 	CHECK(changes[0].Character == secondBody);
@@ -683,6 +751,45 @@ TEST_CASE("a character arriving and leaving is recorded once, in order", "[scene
 	// recorded would fire `CharacterAdded` once per tick for ever.
 	CHECK(SetPlayerCharacter(store, player, thirdBody));
 	(void)LinkPlayerCharacters(store);
-	changes = Possessions(store);
+	changes = Possessions(store, cursor);
 	CHECK(changes.empty());
+}
+
+TEST_CASE("A replica reports the characters it adopts", "[scene][characters]") {
+	uint64_t cursor = 0;
+	// The rows arrive from a snapshot, as a client's do, so nothing here goes
+	// through the calls that record a change.
+	World world;
+	Store &store = world.Store_;
+	const Entity player = AddPlayer(store, "Adopted");
+	const Entity first = LoadCharacter(store, player);
+	REQUIRE(first != NULL_ENTITY);
+	const auto held = *store.Get<engine::scene::PlayerCharacters>(player);
+	(void)Possessions(store, cursor);
+
+	store.SetAdoptOnly(true);
+
+	// Met already holding one.
+	CHECK(Possessions(store, cursor).empty());
+
+	const auto adopt = [&](Entity active) {
+		store.SetAdoptOnly(false);
+		auto row = held;
+		row.Active = active;
+		store.Set(player, row);
+		store.SetAdoptOnly(true);
+		return Possessions(store, cursor);
+	};
+
+	std::vector<engine::scene::CharacterChange> changes = adopt(NULL_ENTITY);
+	REQUIRE(changes.size() == 1);
+	CHECK(changes[0].Kind == engine::scene::CharacterChangeKind::Removing);
+	CHECK(changes[0].Character == first);
+
+	changes = adopt(first);
+	REQUIRE(changes.size() == 1);
+	CHECK(changes[0].Kind == engine::scene::CharacterChangeKind::Added);
+	CHECK(changes[0].Player == player);
+	CHECK(changes[0].Character == first);
+	CHECK(Possessions(store, cursor).empty());
 }

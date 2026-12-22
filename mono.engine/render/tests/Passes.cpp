@@ -127,23 +127,11 @@ namespace {
 	}
 
 	engine::graph::PipelineDocument
-	WithSetting(const engine::graph::PipelineDocument &source, Name node, Name key, std::string value) {
-		engine::graph::PipelineDocument configured;
-		bool found = false;
-		for (const engine::graph::Edit &edit : source.Edits()) {
-			configured.Record(edit);
-			if (edit.Kind != engine::graph::EditKind::AddNode || edit.Name != node) {
-				continue;
-			}
-			engine::graph::Edit setting;
-			setting.Kind = engine::graph::EditKind::Set;
-			setting.Key = key;
-			setting.Value = std::move(value);
-			configured.Record(std::move(setting));
-			found = true;
-		}
-		REQUIRE(found);
-		return configured;
+	WithSetting(engine::graph::PipelineDocument document, Name node, Name key, std::string value) {
+		document.Record(
+			{.Kind = engine::graph::EditKind::Set, .Name = node, .Key = key, .Value = std::move(value)}
+		);
+		return document;
 	}
 }
 
@@ -528,29 +516,27 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 	CHECK(package.RetainedFamilies == 0);
 
 	const std::vector<std::string> expectedResources{
-		"shadow",
-		"last-frame",
-		"mirror-views",
 		"world-entities",
-		"view-camera",
-		"view-entities",
-		"visible-entities",
-		"ordered-entities",
 		"resident-meshes",
+		"shadow",
+		"rain-exposure",
+		"surface-wetness",
 		"environment-sky",
 		"environment-clouds",
 		"weather-pages",
 		"weather-previous-pages",
 		"weather-field",
 		"weather-summary",
-		"weather-cloud-history",
-		"weather-depth-history",
-		"weather-clouds",
-		"weather-cloud-depth",
-		"weather-resolved",
 		"weather-shadow",
+		"view-camera",
+		"last-frame",
+		"view-entities",
+		"visible-entities",
+		"ordered-entities",
 		"view-instances",
 		"lod-instances",
+		"local-shadows",
+		"mirror-views",
 		"albedo",
 		"normal",
 		"material",
@@ -560,29 +546,33 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"semantic-ids",
 		"part-ids",
 		"depth",
-		"linear-depth",
 		"second-surface-z",
 		"second-surface-depth",
 		"second-surface-validity",
+		"linear-depth",
+		"occlusion-trace",
 		"occlusion",
 		"lit",
 		"sky-lit",
+		"weather-clouds",
+		"weather-cloud-depth",
+		"weather-cloud-history",
+		"weather-depth-history",
+		"weather-resolved",
 		"weather-lit",
 		"volume-lit",
+		"mirrored",
+		"display",
+		"wormholed",
 		"lens-b",
 		"lens-scratch",
 		"dof",
 		"god-rays",
 		"bloom",
 		"tonemapped",
-		"mirrored",
-		"display",
-		"wormholed",
 		"scene-image",
 		"interface-image",
 		"composed-image",
-		"rain-exposure",
-		"surface-wetness",
 	};
 	CHECK(ResourceNames(installed->Graph) == expectedResources);
 
@@ -605,12 +595,16 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"order-draw",
 		"delta-upload",
 		"select-lod",
+		"local-shadows",
 		"surface-capture",
 		"gbuffer",
 		"depth-peel",
 		"depth-linearise",
 		"ssao",
+		"ssao-upsample",
 		"deferred-lighting",
+		"screen-space-reflections",
+		"lighting-passes",
 		"sky",
 		"weather-integrate",
 		"weather-history",
@@ -618,12 +612,15 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"fog",
 		"mirror-overlay",
 		"transparent",
+		"highlights",
+		"transparent-passes",
 		"wormholes",
 		"shader-lenses",
 		"dof",
 		"god-rays",
 		"bloom",
 		"tonemap",
+		"adornments",
 		"present",
 		"interface",
 		"overlay",
@@ -666,23 +663,30 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"order-draw",
 		"delta-upload",
 		"select-lod",
+		"local-shadows",
 		"surface-capture",
 		"gbuffer",
 		"depth-linearise",
 		"ssao",
+		"ssao-upsample",
 		"deferred-lighting",
+		"screen-space-reflections",
+		"lighting-passes",
 		"sky",
 		"weather-integrate",
 		"weather-reconstruct",
 		"fog",
 		"mirror-overlay",
 		"transparent",
+		"highlights",
+		"transparent-passes",
 		"wormholes",
 		"shader-lenses",
 		"dof",
 		"god-rays",
 		"bloom",
 		"tonemap",
+		"adornments",
 	};
 	const std::vector<std::string> expectedFinal{"present", "interface", "overlay", "output-image"};
 	CHECK(NodeNames(installed->Graph, installed->Compiled.Shared) == expectedShared);
@@ -710,23 +714,30 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"order-draw",
 		"delta-upload",
 		"select-lod",
+		"local-shadows",
 		"surface-capture",
 		"gbuffer",
 		"depth-linearise",
 		"ssao",
+		"ssao-upsample",
 		"deferred-lighting",
+		"screen-space-reflections",
+		"lighting-passes",
 		"sky",
 		"weather-integrate",
 		"weather-reconstruct",
 		"fog",
 		"mirror-overlay",
 		"transparent",
+		"highlights",
+		"transparent-passes",
 		"wormholes",
 		"shader-lenses",
 		"dof",
 		"god-rays",
 		"bloom",
 		"tonemap",
+		"adornments",
 		"present",
 		"interface",
 		"overlay",
@@ -742,7 +753,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		CHECK(pass.Name == Name(expectedPasses[index]));
 		CHECK(pass.Name == node->Name);
 		CHECK(pass.Kind == node->Kind);
-		CHECK(pass.Where == (index < 11 ? Band::Shared : (index < 36 ? Band::PerView : Band::Final)));
+		CHECK(pass.Where == (index < 11 ? Band::Shared : (index < 43 ? Band::PerView : Band::Final)));
 		CHECK(pass.Elapsed == 0.0);
 		CHECK(pass.Wall == 0.0);
 	}
@@ -752,27 +763,38 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		CHECK(resource.Name == Name(expectedResources[index]));
 		CHECK(resource.Allocation == installed->Aliases.AllocationOf(resource.Id));
 	}
-	CHECK(profile.At(23, 20) == Access::Write);
-	CHECK(profile.At(31, 20) == Access::Write);
-	CHECK(profile.At(31, 21) == Access::Read);
-	CHECK(profile.At(32, 22) == Access::Read);
-	CHECK(profile.At(50, 36) == Access::Write);
-	CHECK(profile.At(51, 38) == Access::Read);
-	CHECK(profile.At(53, 5) == Access::Write);
-	CHECK(profile.At(53, 8) == Access::Read);
-	CHECK(profile.At(54, 8) == Access::Write);
-	CHECK(profile.At(53, 20) == Access::Read);
-	CHECK(profile.At(54, 20) == Access::Read);
-	CHECK(profile.Resources[9].Width == 1024);
-	CHECK(profile.Resources[9].Height == 512);
-	CHECK(profile.Resources[36].Width == 320);
-	CHECK(profile.Resources[36].Height == 240);
+	const auto access = [&](std::string_view resource, std::string_view pass) {
+		const auto row = std::find(expectedResources.begin(), expectedResources.end(), resource);
+		const auto column = std::find(expectedPasses.begin(), expectedPasses.end(), pass);
+		REQUIRE(row != expectedResources.end());
+		REQUIRE(column != expectedPasses.end());
+		return profile.At(
+			static_cast<size_t>(row - expectedResources.begin()),
+			static_cast<size_t>(column - expectedPasses.begin())
+		);
+	};
+	CHECK(access("albedo", "gbuffer") == Access::Write);
+	CHECK(access("depth", "gbuffer") == Access::Write);
+	CHECK(access("depth", "depth-linearise") == Access::Read);
+	CHECK(access("linear-depth", "ssao") == Access::Read);
+	CHECK(access("scene-image", "present") == Access::Write);
+	CHECK(access("interface-image", "overlay") == Access::Read);
+	CHECK(access("rain-exposure", "rain-exposure") == Access::Write);
+	CHECK(access("rain-exposure", "surface-wetness") == Access::Read);
+	CHECK(access("surface-wetness", "surface-wetness") == Access::Write);
+	CHECK(access("rain-exposure", "gbuffer") == Access::Read);
+	CHECK(access("surface-wetness", "gbuffer") == Access::Read);
+	CHECK(profile.Resources[5].Width == 1024);
+	CHECK(profile.Resources[5].Height == 512);
+	CHECK(profile.Resources[35].Width == 320);
+	CHECK(profile.Resources[35].Height == 240);
 	// Potential identity inputs stay alive for named previews and captures.
 	// At 640x480 the sky/weather bypass pins two 2,457,600-byte RGBA16F images.
 	// One extra physical target permits inactive forwarding with only the final
 	// composition copy. These are plan bounds; inactive outputs allocate no target.
-	CHECK(profile.PeakBytes == 46'746'624);
-	CHECK(profile.TotalBytes == 71'322'624);
+	// The adornments pass keeps the 1,228,800-byte depth live past the tone map.
+	CHECK(profile.PeakBytes == 49'281'024);
+	CHECK(profile.TotalBytes == 72'628'224);
 	CHECK(profile.AllocatedBytes == 42'393'600);
 	CHECK(profile.AliasedResources == 3);
 
@@ -797,9 +819,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"-",
 		"-",
 		"-",
-		"weather-clouds",
-		"weather-cloud-depth",
-		"weather-resolved",
+		"-",
 		"-",
 		"-",
 		"-",
@@ -812,29 +832,33 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"semantic-ids",
 		"part-ids",
 		"depth",
+		"-",
+		"-",
+		"-",
 		"linear-depth",
 		"-",
 		"-",
-		"-",
-		"-",
 		"lit",
-		"emissive",
+		"sky-lit",
+		"weather-clouds",
+		"weather-cloud-depth",
+		"-",
+		"-",
+		"weather-resolved",
 		"weather-lit",
 		"volume-lit",
+		"mirrored",
+		"display",
+		"emissive",
 		"lens-b",
 		"lens-scratch",
 		"lens-scratch",
 		"god-rays",
 		"bloom",
 		"albedo",
-		"mirrored",
-		"display",
-		"wormholed",
 		"scene-image",
 		"-",
 		"composed-image",
-		"-",
-		"-",
 	};
 	CHECK(AliasOwnerNames(installed->Graph, installed->Aliases) == expectedAliases);
 	const std::vector<std::string> expectedWaves{
@@ -845,23 +869,29 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"serial:cull-frustum@cpu",
 		"serial:order-draw@cpu",
 		"serial:delta-upload@graphics",
-		"serial:select-lod@compute",
+		"concurrent:select-lod@compute:local-shadows@graphics",
 		"serial:surface-capture@graphics:gbuffer@graphics",
 		"serial:depth-linearise@graphics",
 		"serial:ssao@graphics",
+		"serial:ssao-upsample@graphics",
 		"serial:deferred-lighting@graphics",
+		"serial:screen-space-reflections@graphics",
+		"serial:lighting-passes@graphics",
 		"serial:sky@graphics",
 		"serial:weather-integrate@compute",
 		"serial:weather-reconstruct@compute",
 		"serial:fog@graphics",
 		"serial:mirror-overlay@graphics",
 		"serial:transparent@graphics",
+		"serial:highlights@graphics",
+		"serial:transparent-passes@graphics",
 		"serial:wormholes@graphics",
 		"serial:shader-lenses@graphics",
 		"serial:dof@graphics",
 		"serial:god-rays@graphics",
 		"serial:bloom@graphics",
 		"serial:tonemap@graphics",
+		"serial:adornments@graphics",
 		"serial:present@graphics:interface@graphics",
 		"serial:overlay@graphics",
 		"serial:output-image@transfer",
@@ -875,11 +905,13 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"compute:2-2:weather-summary:weather-shadow-map",
 		"graphics:2-6:surface-wetness:last-frame:weather-history:delta-upload",
 		"compute:7-7:select-lod",
-		"graphics:8-12:surface-capture:gbuffer:depth-linearise:ssao:deferred-lighting:sky",
-		"compute:13-14:weather-integrate:weather-reconstruct",
-		"graphics:15-25:fog:mirror-overlay:transparent:wormholes:shader-lenses:dof:god-rays:bloom:tonemap:"
-		"present:interface:overlay",
-		"transfer:26-26:output-image",
+		"graphics:7-15:local-shadows:surface-capture:gbuffer:depth-linearise:ssao:ssao-upsample:"
+		"deferred-lighting:screen-space-reflections:lighting-passes:sky",
+		"compute:16-17:weather-integrate:weather-reconstruct",
+		"graphics:18-31:fog:mirror-overlay:transparent:highlights:transparent-passes:wormholes:shader-lenses:"
+		"dof:"
+		"god-rays:bloom:tonemap:adornments:present:interface:overlay",
+		"transfer:32-32:output-image",
 	};
 	const std::vector<PlannedCommandBuffer> replannedBuffers = PlanCommandBuffers(package.Schedule);
 	REQUIRE_FALSE(package.Buffers.empty());
@@ -890,6 +922,45 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		CHECK(buffer.FirstWave <= buffer.LastWave);
 		CHECK(buffer.LastWave < package.Schedule.Waves.size());
 	}
+}
+
+TEST_CASE("an installed pipeline's resource tables answer what a walk of its graph does", "[render][graph]") {
+	using namespace engine::graph;
+	const engine::render::PipelineCompilation compilation =
+		engine::render::CompilePipeline(Name("Engine Default"), DefaultGraph(), nullptr, {});
+	REQUIRE(compilation);
+	const engine::render::InstalledPipeline &package = *compilation.Package;
+	REQUIRE(package.ResourceScopes.size() == package.Graph.ResourceCount());
+	size_t viewScoped = 0;
+	size_t renamed = 0;
+	for (uint32_t value = 1; value <= package.Graph.ResourceCount(); ++value) {
+		const ResourceId id{value};
+		const ResourceDesc *desc = package.Graph.FindResourceDesc(id);
+		REQUIRE(desc != nullptr);
+		const NodeScope scope = engine::render::WriterScope(package.Graph, id);
+		CHECK(package.ResourceScopes[value - 1] == scope);
+		viewScoped += scope == NodeScope::View ? 1 : 0;
+		const Name target = engine::render::AllocationName(package.Graph, package.Aliases, desc->Name);
+		const auto found = std::find_if(
+			package.TargetNamesByName.begin(), package.TargetNamesByName.end(), [&](const auto &entry) {
+				return entry.first == desc->Name.Id();
+			}
+		);
+		REQUIRE(found != package.TargetNamesByName.end());
+		CHECK(found->second == target);
+		renamed += target != desc->Name ? 1 : 0;
+	}
+	// Both branches of each answer are exercised by the default graph.
+	CHECK(viewScoped > 0);
+	CHECK(viewScoped < package.Graph.ResourceCount());
+	CHECK(renamed > 0);
+	CHECK(
+		std::is_sorted(
+			package.TargetNamesByName.begin(),
+			package.TargetNamesByName.end(),
+			[](const auto &left, const auto &right) { return left.first < right.first; }
+		)
+	);
 }
 
 TEST_CASE("render graph snapshots require an exact installed name", "[render][graph][diagnostic]") {
@@ -945,7 +1016,7 @@ TEST_CASE(
 	"retained shadow correction requires its complete input group", "[render][graph][directional-correct]"
 ) {
 	using namespace engine::graph;
-	const auto base = DefaultPortalBodyDocument(false, true, true, true, 2, true);
+	const auto base = FlatDocument(DefaultPortalBodyDocument(false, true, true, true, 2, true));
 	for (unsigned mask = 0; mask < 16; ++mask) {
 		CAPTURE(mask);
 		PipelineDocument document;
@@ -993,7 +1064,7 @@ TEST_CASE(
 TEST_CASE("depth exports preserve the lighting depth singleton", "[render][graph][depth-export]") {
 	using namespace engine::graph;
 	for (const bool zeroBackground : {false, true}) {
-		const auto base = DefaultPbrDocument();
+		const auto base = FlatDocument(DefaultPbrDocument());
 		PipelineDocument document;
 		for (const auto &edit : base.Edits()) {
 			if (edit.Kind == EditKind::AddNode && edit.Name == Name("present")) {
@@ -1427,6 +1498,33 @@ TEST_CASE("culling hints cannot be attached to a pass that ignores entity filter
 	// path: the default document carries the gbuffer pass whose early phase
 	// seeds the pyramid.
 	CHECK(install(Name("occlusion#1"), Name("cull-frustum"), "occlusion"));
+}
+
+TEST_CASE(
+	"precisions on built-in passes and added nodes install, and a part of a frame does not", "[render][graph]"
+) {
+	Renderer renderer;
+	engine::graph::PipelineSet library;
+	// The lines go in ahead of the output passes, where a view pass still can.
+	const auto install = [&](const std::string &lines) {
+		engine::graph::PipelineDocument document;
+		engine::graph::PipelineDocumentError error;
+		std::string text = Write(engine::graph::DefaultPbrDocument());
+		text.insert(text.find("node \"output\""), lines);
+		REQUIRE(engine::graph::Read(text, document, error) == engine::graph::PipelineDocumentStatus::Ok);
+		return renderer.SetPipelineDocument(Name("precision#1"), document, &library);
+	};
+	CHECK(install("set \"precision\" \"float11\" \"deferred-lighting\"\n"));
+	CHECK(install("set \"precision\" \"depth16\" \"shadow\"\n"));
+	CHECK(install(
+		"node \"soft\" \"blur\" view\nreads \"lit\" \"source\"\nwrites \"soft\" \"colour\"\n"
+		"set \"precision\" \"float32\"\n"
+	));
+
+	// A part of a frame is never installed, whoever asks.
+	CHECK_FALSE(renderer.SetPipelineDocument(
+		Name("part#1"), *engine::graph::BuiltinSubgraph(Name("engine.post")), &library
+	));
 }
 
 TEST_CASE("occlusion culling is refused without the pass that seeds its pyramid", "[render][graph][cull]") {

@@ -170,14 +170,8 @@ TEST_CASE(
 	CHECK(value == replacement);
 }
 
-TEST_CASE("the button latch keeps InputState the size a save file expects", "[scene][controls][aim]") {
-	// **The layout is pinned.** A field appended grows the object and rewrites
-	// the layout `Column::Write` sends - `SIZE_IS_PINNED` in `Input.cpp` is the
-	// check, and this is the statement of why it matters that a *reader* can
-	// find. 96 since `MouseDeltaSensitivity` and `FrameMouseDelta`.
-	CHECK(sizeof(InputState) == 96);
-
-	// And `ConsumeTaps` is still the whole question, so the one caller that
+TEST_CASE("consuming taps clears both latches", "[scene][controls][aim]") {
+	// `ConsumeTaps` is the whole question, so the one caller that
 	// asks it whole is not a caller that clears half.
 	InputState input;
 	input.Focused = true;
@@ -201,12 +195,11 @@ TEST_CASE("the button latch keeps InputState the size a save file expects", "[sc
 // that from `mono.server` with no clue which type is at fault; this reports it
 // by name.
 //
-// The two entities align the object to eight, so the three bools and the one
-// named `Reserved` byte land exactly on a boundary.
+// The two entities align the object to eight, so the four bools
+// land exactly on a boundary.
 TEST_CASE("a humanoid carries no unnamed padding", "[scene][controls]") {
 	CHECK(
-		sizeof(Humanoid) ==
-		2 * sizeof(Entity) + 3 * sizeof(Vector3) + 8 * sizeof(float) + 3 * sizeof(bool) + sizeof(uint8_t)
+		sizeof(Humanoid) == 2 * sizeof(Entity) + 3 * sizeof(Vector3) + 10 * sizeof(float) + 4 * sizeof(bool)
 	);
 	CHECK(sizeof(Humanoid) % alignof(Humanoid) == 0);
 }

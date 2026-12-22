@@ -38,6 +38,7 @@
 #include <functional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace engine::ecs {
 
@@ -47,10 +48,18 @@ namespace engine::ecs {
 	// @param name   The world's diagnostic name, which is carried in the
 	//               snapshot and used in the refusal messages.
 	// @param writer The writer to append to.
-	// @return `false` when the world holds a component with no serialisation,
-	//         which is refused rather than written as bytes nothing can read
-	//         back.
-	bool SaveSnapshot(const StoreState &state, std::string_view name, core::ByteWriter &writer);
+	// @param leftOut Null for a snapshot to load. Otherwise the values of a
+	//               component with no serialisation are skipped and its name is
+	//               added here once; see `Store::SaveForComparison`.
+	// @return `false` when the world holds a component with no serialisation
+	//         and `leftOut` is null. That is refused rather than written as
+	//         bytes nothing can read back.
+	bool SaveSnapshot(
+		const StoreState &state,
+		std::string_view name,
+		core::ByteWriter &writer,
+		std::vector<core::Name> *leftOut
+	);
 
 	// Replaces a world's entire contents with a snapshot.
 	//

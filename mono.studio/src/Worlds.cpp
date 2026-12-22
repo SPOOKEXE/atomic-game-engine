@@ -476,7 +476,7 @@ namespace studio {
 
 			// **What this host knows, handed to the policy that both hosts
 			// share.** The decision itself is `world::DecideLifecycle` - see
-			// `Lifecycle.hpp` and `DEFERRED.md` D00017: an editor that closes a
+			// `Lifecycle.hpp`: an editor that closes a
 			// world and a server that does not would be one policy written
 			// twice, and the copy nobody compares is the one that drifts.
 			engine::world::LifecycleInputs inputs;
@@ -516,10 +516,9 @@ namespace studio {
 			//
 			// **Unless something has arrived for it, which is not the same
 			// thing at all.** A teleport destroys the player in the world they
-			// left *before* the destination has admitted them -
-			// `TeleportService:Teleport` says why it must, and
-			// `PlaygroundPad.luau` says what it costs - so an arrival sitting in
-			// a closed world's inbox is a player who no longer exists anywhere.
+			// left once the router has delivered it, whether or not the
+			// destination has admitted them, so an arrival sitting in a closed
+			// world's inbox is a player who no longer exists anywhere.
 			// Refusing to wake that world does not leave the scene unstarted; it
 			// strands somebody in it, and `Editor::FollowTeleports` then spends
 			// `LOST_FRAMES` looking for them before reporting the client gone.

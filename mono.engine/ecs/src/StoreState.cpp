@@ -5,6 +5,7 @@
 #include <engine/ecs/ChangeChannel.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
+#include <engine/ecs/MembershipJournal.hpp>
 #include <engine/ecs/Time.hpp>
 
 #include <algorithm>
@@ -44,6 +45,14 @@ namespace engine::ecs {
 			for (const ComponentId id : toSet.Ids()) {
 				if (!fromSet.Contains(id)) MarkMembershipChanged(state, id, rows);
 			}
+		}
+
+		// The world's membership journal, or null in a world nobody reads it in.
+		MembershipJournal *JournalOf(StoreState &state) {
+			const ComponentId id = Components::Assigned<MembershipJournal>();
+			Column *column = id.IsValid() ? state.Resources.Find(id.Index) : nullptr;
+			return column == nullptr || column->Empty() ? nullptr
+														: static_cast<MembershipJournal *>(column->At(0));
 		}
 
 		// A dropped component with its bit set stays in its changed list, so a
@@ -212,6 +221,8 @@ namespace engine::ecs {
 		// DirtyBits can change with tracking setup, but observed user membership
 		// only changes when one of these watched IDs differs between the sets.
 		MarkMembershipMoved(state, fromSet, toSet, 1);
+		if (MembershipJournal *journal = JournalOf(state); journal != nullptr)
+			journal->Note(fromSet, toSet, entity);
 
 		uint32_t row = 0;
 		if (from.Archetype == EntityLocation::NO_ARCHETYPE) {
@@ -242,6 +253,8 @@ namespace engine::ecs {
 		for (const ComponentId id : table.Set().Ids()) {
 			MarkMembershipChanged(state, id);
 		}
+		if (MembershipJournal *journal = JournalOf(state); journal != nullptr)
+			journal->Note(table.Set(), ComponentSet::Empty(), table.EntityAt(from.Row));
 		const Entity moved = table.RemoveSwapBack(from.Row);
 		if (moved != NULL_ENTITY) {
 			state.Directory.Relocate(EntityId::Of(moved).Index, EntityLocation{from.Archetype, from.Row});
@@ -305,6 +318,34 @@ namespace engine::ecs {
 		State.Roots.SeenClasses = MutationVersionOf(State, Components::Assigned<InstanceClass>());
 	}
 
+	void NoteRenamed(StoreState &state, Entity from, Entity to) {
+		if (MembershipJournal *journal = JournalOf(state); journal != nullptr) {
+			journal->Note(from);
+			journal->Note(to);
+		}
+	}
+
+	void NoteCleared(StoreState &state) {
+		MembershipJournal *journal = JournalOf(state);
+		if (journal == nullptr) return;
+		for (MembershipJournal::Reader &reader : journal->Readers) {
+			if (reader.Lost) continue;
+			for (const ComponentId written : reader.Written) {
+				if (written.Index >= state.ChangedEntities.size()) continue;
+				for (const Entity entity : state.ChangedEntities[written.Index]) {
+					const EntityId key = EntityId::Of(entity);
+					if (!state.Directory.Alive(key.Index, key.Generation)) continue;
+					const EntityLocation at = *state.Directory.Locate(key.Index);
+					if (at.Archetype == EntityLocation::NO_ARCHETYPE ||
+						(reader.Without.IsValid() &&
+						 state.Tables[at.Archetype].Set().Contains(reader.Without)))
+						continue;
+					reader.Add(entity);
+				}
+			}
+		}
+	}
+
 	void MarkRootChanged(StoreState &state, ClassId id) {
 		std::vector<uint64_t> &byClass = state.Roots.ByClass;
 		for (const ClassId ancestor : Classes::Describe(id).Ancestry) {
@@ -313,17 +354,8 @@ namespace engine::ecs {
 		}
 	}
 
-	void DestroyEntity(StoreState &state, Entity entity) {
+	void ShelveEntity(StoreState &state, Entity entity) {
 		const EntityId id = EntityId::Of(entity);
-		if (!state.Directory.Alive(id.Index, id.Generation)) {
-			return;
-		}
-
-		if (state.DeferDepth > 0) {
-			state.Commands.push_back(Command{Command::Kind::Destroy, entity, ComponentId{}, nullptr});
-			return;
-		}
-
 		// **Attributes go with the row, because entity ids are reused.** The
 		// table is keyed by id and a freed slot is handed straight to the next
 		// `Create`, so an entry left behind surfaces as somebody else's attribute
@@ -361,6 +393,21 @@ namespace engine::ecs {
 			state.NamesByIndex.erase(named);
 		}
 
+		state.Directory.Relocate(id.Index, EntityLocation{});
+	}
+
+	void DestroyEntity(StoreState &state, Entity entity) {
+		const EntityId id = EntityId::Of(entity);
+		if (!state.Directory.Alive(id.Index, id.Generation)) {
+			return;
+		}
+
+		if (state.DeferDepth > 0) {
+			state.Commands.push_back(Command{Command::Kind::Destroy, entity, ComponentId{}, nullptr});
+			return;
+		}
+
+		ShelveEntity(state, entity);
 		state.Directory.Free(id.Index);
 	}
 
@@ -460,12 +507,8 @@ namespace engine::ecs {
 
 	const void *GetComponent(const StoreState &state, Entity entity, ComponentId id) {
 		const EntityId key = EntityId::Of(entity);
-		if (!state.Directory.Alive(key.Index, key.Generation) || !id.IsValid()) {
-			return nullptr;
-		}
-
-		const EntityLocation *location = state.Directory.Locate(key.Index);
-		if (location->Archetype == EntityLocation::NO_ARCHETYPE) {
+		const EntityLocation *location = state.Directory.Locate(key.Index, key.Generation);
+		if (location == nullptr || !id.IsValid() || location->Archetype == EntityLocation::NO_ARCHETYPE) {
 			return nullptr;
 		}
 
@@ -574,6 +617,10 @@ namespace engine::ecs {
 			const size_t rows = source.Rows();
 			state.LayoutRevision += rows;
 			MarkMembershipMoved(state, source.Set(), destination.Set(), rows);
+			if (MembershipJournal *journal = JournalOf(state); journal != nullptr) {
+				for (size_t row = 0; row < rows; row++)
+					journal->Note(source.Set(), destination.Set(), source.EntityAt(row));
+			}
 			for (size_t row = 0; row < rows; row++) {
 				KeepDroppedListed(state, source, row, destination.Set(), source.EntityAt(row));
 			}
@@ -693,6 +740,8 @@ namespace engine::ecs {
 		state.ChangedEntities.clear();
 		state.ListedWithoutBit.clear();
 		state.TreeChanges.clear();
+		for (StoreState::TreeReader &reader : state.TreeReaders)
+			reader.Pending.clear();
 		state.DeferDepth = 0;
 	}
 

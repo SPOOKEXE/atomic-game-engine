@@ -1,9 +1,13 @@
 #include "ImportedValues.hpp"
+#include "PartMaterials.hpp"
+#include "RobloxRigs.hpp"
 
+#include <engine/assets/Animation.hpp>
 #include <engine/bake/Image.hpp>
 #include <engine/bake/RobloxMesh.hpp>
 #include <engine/bake/RobloxUnion.hpp>
 #include <engine/core/Name.hpp>
+#include <engine/core/types/AABB.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/EnumTable.hpp>
@@ -14,13 +18,21 @@
 #include <engine/game/Values.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/parallel/Process.hpp>
+#include <engine/scene/CollisionGroups.hpp>
+#include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/Tagging.hpp>
+#include <engine/scene/characters/Animation.hpp>
+#include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/MotorRigs.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/materials/MaterialRef.hpp>
+#include <engine/scene/materials/Materials.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
+#include <engine/scene/meshes/Skinning.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/SourceCache.hpp>
-#include <engine/spatial/CollisionGroups.hpp>
 #include <engine/ui/Metrics.hpp>
 #include <engine/ui/Prompts.hpp>
 
@@ -35,9 +47,11 @@
 #include <fstream>
 #include <functional>
 #include <imgui.h>
+#include <limits>
 #include <map>
 #include <nlohmann/json.hpp>
 #include <optional>
+#include <set>
 #include <span>
 #include <sstream>
 #include <string>
@@ -129,6 +143,7 @@ namespace studio {
 				return value == RobloxValueKind::NumberRange;
 			case PropertyType::Reference:
 				return value == RobloxValueKind::Reference;
+			case PropertyType::Ray:
 			case PropertyType::Opaque:
 				return false;
 			}
@@ -257,6 +272,9 @@ namespace studio {
 			},
 			BuiltinClassSubstitution{"TrussPart", "Part", "truss geometry is approximated as a box"},
 			BuiltinClassSubstitution{"UnionOperation", "Part", "union geometry is approximated as a box"},
+			BuiltinClassSubstitution{
+				"KeyframeSequence", "Animation", "keyframes are baked into an AnimationBuffer"
+			},
 			BuiltinClassSubstitution{
 				"Sky", "SkyboxTextures", "sky settings are approximated as six textures"
 			},
@@ -511,6 +529,9 @@ namespace studio {
 			if (BookkeepingProperty(name)) {
 				return true;
 			}
+			if (node.ClassName == "Model" && (name == "WorldPivotData" || name == "PrimaryPart")) {
+				return true;
+			}
 			// A block is a plain part, so a `Part`'s shape is always accounted for.
 			if ((shape != nullptr || node.ClassName == "Part") && name == "Shape") {
 				return true;
@@ -545,22 +566,33 @@ namespace studio {
 			const BuiltinClassSubstitution *Substitution = nullptr;
 		};
 
+		// The engine class of the source's name, then the author's mapping, then a
+		// built-in substitution. A native class that is not a part gives way to a
+		// mapping or substitution that is one: Roblox's `Seat` is a part, and the
+		// engine's is the place on a part somebody sits.
 		ClassResolution ResolveClass(const ClassTable &mappings, std::string_view source) {
+			const engine::ecs::ClassId basePart = engine::ecs::Classes::Find(engine::core::Name("BasePart"));
+			const auto part = [&](engine::ecs::ClassId id) {
+				return basePart.IsValid() && id.IsValid() && engine::ecs::Classes::IsA(id, basePart);
+			};
 			const engine::ecs::ClassId native =
 				engine::ecs::Classes::Find(engine::core::Name(std::string(source)));
-			if (native.IsValid()) {
+			const auto mapped = mappings.find(std::string(source));
+			const BuiltinClassSubstitution *substitution = BuiltinSubstitution(source);
+			const engine::ecs::ClassId target =
+				substitution == nullptr
+					? engine::ecs::ClassId{}
+					: engine::ecs::Classes::Find(engine::core::Name(std::string(substitution->Target)));
+			if (native.IsValid() &&
+				(part(native) || !(mapped != mappings.end() ? part(mapped->second) : part(target)))) {
 				return {native};
 			}
-			const auto mapped = mappings.find(std::string(source));
 			if (mapped != mappings.end()) {
 				return {mapped->second};
 			}
-			const BuiltinClassSubstitution *substitution = BuiltinSubstitution(source);
 			if (substitution == nullptr) {
 				return {FolderClass()};
 			}
-			const engine::ecs::ClassId target =
-				engine::ecs::Classes::Find(engine::core::Name(std::string(substitution->Target)));
 			return target.IsValid() ? ClassResolution{target, substitution} : ClassResolution{FolderClass()};
 		}
 
@@ -602,10 +634,15 @@ namespace studio {
 			std::string_view sourceClass, engine::ecs::ClassId classId, std::string_view propertyName
 		) {
 			// Roblox's `Content`-typed spellings since release 645. A MeshPart's
-			// texture is its `TextureID`; a Decal's, Texture's or particle's is
-			// its `Texture`.
+			// texture is its Material's `ColorMap`; a Decal's, Texture's or
+			// particle's is its own `Texture`.
 			if (propertyName == "MeshContent") return "MeshId";
-			if (propertyName == "TextureContent") return sourceClass == "MeshPart" ? "TextureID" : "Texture";
+			// A Roblox bone's `CFrame` is where it rests.
+			if (sourceClass == "Bone" && propertyName == "CFrame") return "RestCFrame";
+			if (sourceClass == "MeshPart" &&
+				(propertyName == "TextureID" || propertyName == "TextureContent"))
+				return "ColorMap";
+			if (propertyName == "TextureContent") return "Texture";
 			if (propertyName == "ImageContent") return "Image";
 			if (sourceClass != "Sky") {
 				return propertyName;
@@ -624,12 +661,22 @@ namespace studio {
 		}
 
 		std::string_view SurfaceAppearancePropertyName(std::string_view propertyName) {
-			if (propertyName == "ColorMap" || propertyName == "ColorMapContent") return "TextureID";
+			if (propertyName == "ColorMap" || propertyName == "ColorMapContent") return "ColorMap";
 			if (propertyName == "NormalMapContent") return "NormalMap";
 			if (propertyName == "RoughnessMapContent") return "RoughnessMap";
 			if (propertyName == "MetalnessMapContent") return "MetalnessMap";
 			return propertyName == "Color" ? "SurfaceColor" : propertyName;
 		}
+
+		// The class that holds an imported property of a `classId` instance: a
+		// part's maps belong to the Material it wears.
+		engine::ecs::ClassId ImportedPropertyOwner(engine::ecs::ClassId classId, std::string_view name) {
+			return IsMaterialMap(name) && IsBasePart(classId) ? engine::scene::MaterialClass() : classId;
+		}
+
+		constexpr const char *SURFACE_APPEARANCE_NOTE =
+			"maps go to a Material shared by every part with the same maps, colour and alpha to the part; "
+			"material behaviour is approximated";
 
 		std::string ReplacementKey(std::string_view path, std::string_view property) {
 			return std::string(path) + '\n' + std::string(property);
@@ -732,6 +779,7 @@ namespace studio {
 				out.NumberRange = source.As<engine::core::NumberRange>();
 				return true;
 			case PropertyType::Reference:
+			case PropertyType::Ray:
 			case PropertyType::Opaque:
 				return false;
 			}
@@ -827,6 +875,8 @@ namespace studio {
 			std::unordered_map<std::string, std::optional<engine::bake::RobloxMesh>> Files;
 			// The shared EditableMesh or EditableImage for each asset, by key.
 			std::unordered_map<std::string, engine::core::Name> Shared;
+			// The shared images with next to no see-through texel, by name id.
+			std::unordered_set<uint32_t> Solid;
 			// The Folders the shared meshes and images live in, made on first use.
 			engine::ecs::Entity Container = engine::ecs::NULL_ENTITY;
 			engine::ecs::Entity Images = engine::ecs::NULL_ENTITY;
@@ -865,6 +915,42 @@ namespace studio {
 				}))
 				return number(content);
 			return std::nullopt;
+		}
+
+		constexpr std::string_view BUILTIN_SCHEME = "rbxasset://";
+
+		// The file a Roblox image has in the assets folder, without its
+		// extension: the id of an uploaded one, or the path of one that Roblox
+		// itself installs, such as `textures/particles/smoke_main`.
+		std::optional<std::string> RobloxImageFile(std::string_view content) {
+			if (!content.starts_with(BUILTIN_SCHEME)) {
+				const std::optional<uint64_t> id = RobloxAssetId(content);
+				return id ? std::optional(std::to_string(*id)) : std::nullopt;
+			}
+			content.remove_prefix(BUILTIN_SCHEME.size());
+			// Only ever a path inside the folder.
+			if (content.find("..") != std::string_view::npos || content.starts_with('/')) return std::nullopt;
+			if (const size_t dot = content.rfind('.'); dot != std::string_view::npos)
+				content = content.substr(0, dot);
+			return content.empty() ? std::nullopt : std::optional(std::string(content));
+		}
+
+		constexpr std::array<const char *, 2> IMAGE_EXTENSIONS{".png", ".jpg"};
+
+		// Notes every image address in a script, for `ImportScriptImages`.
+		void CollectScriptImages(std::string_view source, std::set<std::string> &out) {
+			for (const std::string_view scheme : {std::string_view("rbxassetid://"), BUILTIN_SCHEME}) {
+				for (size_t at = source.find(scheme); at != std::string_view::npos;
+					 at = source.find(scheme, at + scheme.size())) {
+					size_t end = at + scheme.size();
+					while (end < source.size() &&
+						   (std::isalnum(static_cast<unsigned char>(source[end])) ||
+							std::string_view("/._-@").find(source[end]) != std::string_view::npos))
+						++end;
+					if (auto file = RobloxImageFile(source.substr(at, end - at)))
+						out.insert(std::move(*file));
+				}
+			}
 		}
 
 		// Reads every `<id>.physics` in the folder. A missing folder is a note,
@@ -933,6 +1019,16 @@ namespace studio {
 			std::vector<PendingReference> PendingReferences;
 			// Set when the import was given a Roblox assets folder.
 			AssetLibrary *Assets = nullptr;
+			// One Material per distinct set of maps, by the maps' name ids, in
+			// the `PartMaterials` folder. `MaterialNames` is the last suffix
+			// given to each name, so finding a free one is not a search.
+			std::map<std::array<uint32_t, 8>, engine::ecs::Entity> Materials{};
+			std::unordered_map<std::string, size_t> MaterialNames{};
+			engine::ecs::Entity MaterialFolder = engine::ecs::NULL_ENTITY;
+			// The image files that script sources name.
+			std::set<std::string> ScriptImages{};
+			// Parts whose mesh names bones, with its path, until the rigs are bound.
+			std::vector<std::pair<engine::ecs::Entity, std::string>> SkinnedParts{};
 		};
 
 		// `ResolveNode` and `UsesFolderFallback`, remembered per class name for
@@ -1017,14 +1113,21 @@ namespace studio {
 					ApplyAssetMappings(state.Replacements, path, property.Name, mapped.As<std::string>())
 				);
 			}
+			if (source.ClassName == "LineHandleAdornment" && property.Name == "Thickness" &&
+				mapped.Kind() == RobloxValueKind::Number) {
+				// Roblox gives it in pixels and the engine in metres. This is a
+				// pixel's width from some twenty metres away.
+				constexpr double METRES_PER_PIXEL = 0.02;
+				mapped.Set(mapped.As<double>() * METRES_PER_PIXEL);
+			}
 			if (descriptor->Spelling == "CollisionGroup" &&
 				mapped.Kind() == engine::bake::RobloxValueKind::Text) {
 				// Roblox stores the group name on each part. The computed engine
 				// property rightly refuses unknown names, so declare the imported
 				// name before asking that property to apply it.
 				const std::string &group = mapped.As<std::string>();
-				if (group.empty() ||
-					engine::spatial::CollisionGroups::Register(group) == engine::spatial::NO_GROUP) {
+				if (group.empty() || engine::scene::RegisterCollisionGroup(state.Store, group) !=
+										 engine::scene::CollisionGroupStatus::Ok) {
 					SkipProperty(state, source, property, "collision group is empty or unavailable");
 					return;
 				}
@@ -1055,6 +1158,51 @@ namespace studio {
 				SkipProperty(state, source, property, "engine property rejected value");
 				return;
 			}
+			state.Report.Properties++;
+		}
+
+		// The field of `maps` a Material map property writes.
+		engine::core::Name *MapField(engine::scene::MaterialRef &maps, std::string_view name) {
+			if (name == "ColorMap") return &maps.ColourMap;
+			if (name == "NormalMap") return &maps.NormalMap;
+			if (name == "RoughnessMap") return &maps.RoughnessMap;
+			if (name == "MetalnessMap") return &maps.MetalnessMap;
+			if (name == "OcclusionMap") return &maps.OcclusionMap;
+			if (name == "HeightMap") return &maps.HeightMap;
+			if (name == "EmissiveMap") return &maps.EmissiveMap;
+			return name == "PackedPbrMap" ? &maps.PackedPbrMap : nullptr;
+		}
+
+		bool HasMaps(const engine::scene::MaterialRef &maps) {
+			return maps.ColourMap.IsValid() || maps.NormalMap.IsValid() || maps.RoughnessMap.IsValid() ||
+				   maps.MetalnessMap.IsValid() || maps.OcclusionMap.IsValid() || maps.HeightMap.IsValid() ||
+				   maps.EmissiveMap.IsValid() || maps.PackedPbrMap.IsValid();
+		}
+
+		// Applies a source property to the imported part, or to the maps it will
+		// wear. The maps wait in `maps` until the part's children are read, since
+		// a SurfaceAppearance child adds to them.
+		void ApplyPartProperty(
+			BuildState &state,
+			const engine::bake::RobloxInstance &source,
+			std::string_view path,
+			engine::ecs::Entity instance,
+			const engine::bake::RobloxProperty &property,
+			std::string_view targetName,
+			engine::scene::MaterialRef &maps
+		) {
+			engine::core::Name *field = MapField(maps, targetName);
+			if (field == nullptr || !IsBasePart(state.Store.ClassOf(instance))) {
+				ApplyRobloxProperty(state, source, path, instance, property, targetName);
+				return;
+			}
+			if (property.Value.Kind() != RobloxValueKind::Text) {
+				SkipProperty(state, source, property, "source value type is incompatible");
+				return;
+			}
+			*field = engine::core::Name(
+				ApplyAssetMappings(state.Replacements, path, property.Name, property.Value.As<std::string>())
+			);
 			state.Report.Properties++;
 		}
 
@@ -1115,6 +1263,47 @@ namespace studio {
 					return engine::game::WriteProperty(store, instance, descriptor, value);
 			}
 			return false;
+		}
+
+		// Points an imported part at the one Material holding its maps, made the
+		// first time a part needs that set and named after that part.
+		bool WearSharedMaterial(
+			BuildState &state,
+			engine::ecs::Entity part,
+			const engine::scene::MaterialRef &maps,
+			const std::string &name
+		) {
+			const std::array<uint32_t, 8> key{
+				maps.ColourMap.Id(),
+				maps.NormalMap.Id(),
+				maps.RoughnessMap.Id(),
+				maps.MetalnessMap.Id(),
+				maps.OcclusionMap.Id(),
+				maps.HeightMap.Id(),
+				maps.EmissiveMap.Id(),
+				maps.PackedPbrMap.Id()
+			};
+			engine::ecs::Entity &material = state.Materials[key];
+			if (material == engine::ecs::NULL_ENTITY) {
+				if (state.MaterialFolder == engine::ecs::NULL_ENTITY)
+					state.MaterialFolder = EnsurePartMaterialsFolder(state.Store).Folder;
+				size_t &suffix = state.MaterialNames[name];
+				std::string unique;
+				do
+					unique = suffix++ == 0 ? name : name + " " + std::to_string(suffix);
+				while (state.Store.FindFirstChild(state.MaterialFolder, unique) != engine::ecs::NULL_ENTITY);
+				material = state.Store.CreateInstance(engine::scene::MaterialClass(), unique);
+				if (material == engine::ecs::NULL_ENTITY) return false;
+				state.Store.Set(material, maps);
+				state.Store.SetParent(material, state.MaterialFolder);
+				state.Report.Materials++;
+			}
+			engine::game::PropertyValue worn;
+			worn.Type = PropertyType::Reference;
+			worn.Reference = material;
+			if (!SetEngineProperty(state.Store, part, "MaterialInstance", worn)) return false;
+			state.Report.MaterialParts++;
+			return true;
 		}
 
 		// Pixels per side of one material's block in the terrain palette. Wide
@@ -1197,13 +1386,12 @@ namespace studio {
 			engine::game::PropertyValue shape;
 			shape.Type = engine::ecs::PropertyType::Enum;
 			shape.Name = engine::core::Name("Mesh");
-			engine::game::PropertyValue texture;
-			texture.Type = engine::ecs::PropertyType::Name;
-			texture.Name = engine::scene::EditableImageContentName(state.Store, palette);
+			engine::scene::MaterialRef maps;
+			maps.ColourMap = engine::scene::EditableImageContentName(state.Store, palette);
 			// Water names no collision geometry: a default hull over its surface
 			// would cost points squared for a part that collides with nothing.
 			if (!SetEngineProperty(state.Store, built, "MeshId", content) ||
-				!SetEngineProperty(state.Store, built, "TextureID", texture) ||
+				!WearSharedMaterial(state, built, maps, "TerrainPalette") ||
 				(!water && (!SetEngineProperty(state.Store, built, "CollisionShape", shape) ||
 							!SetEngineProperty(state.Store, built, "CollisionGeometry", content)))) {
 				state.Report.Notes.push_back(partPath + ": terrain mesh could not be attached to its part");
@@ -1270,7 +1458,11 @@ namespace studio {
 		// Play client receives it with the parts. `white` replaces the vertex
 		// colours with white, for a union drawn in its part colour.
 		engine::core::Name SharedMesh(
-			BuildState &state, const std::string &key, const engine::bake::RobloxMesh &mesh, bool white
+			BuildState &state,
+			const std::string &key,
+			const engine::bake::RobloxMesh &mesh,
+			bool white,
+			const std::function<void(engine::scene::EditableMeshGeometry &)> &skin = {}
 		) {
 			AssetLibrary &library = *state.Assets;
 			const std::string fullKey = key + (white ? " white" : "");
@@ -1293,6 +1485,7 @@ namespace studio {
 					geometry.Alphas.push_back(1.0f - opacity);
 			}
 			geometry.Indices = mesh.Indices;
+			if (skin) skin(geometry);
 			const engine::ecs::Entity editable =
 				state.Store.CreateInstance(engine::scene::EditableMeshClass(), fullKey);
 			engine::core::Name name;
@@ -1404,7 +1597,12 @@ namespace studio {
 		// part fits the mesh to its Size, as Roblox does. A collidable part
 		// collides per `SetMeshCollision`. A part whose mesh is not in the folder
 		// keeps its MeshId and draws the engine's fallback.
-		void AttachPartMesh(BuildState &state, const std::string &path, engine::ecs::Entity part) {
+		//
+		// A mesh that names bones waits until `rigsBound`, and is then skinned to
+		// the rig whose limb the part is, if it is one.
+		void AttachPartMesh(
+			BuildState &state, const std::string &path, engine::ecs::Entity part, bool rigsBound = false
+		) {
 			if (state.Assets == nullptr) return;
 			engine::core::Name meshId;
 			if (!state.Store.GetProperty(part, engine::core::Name("MeshId"), &meshId, sizeof(meshId)) ||
@@ -1416,9 +1614,25 @@ namespace studio {
 			const engine::bake::RobloxMesh *mesh =
 				LoadAssetMesh(library, std::to_string(*id) + ".mesh", library.Parts);
 			if (mesh == nullptr) return;
+			if (!mesh->Bones.empty() && !rigsBound) {
+				state.SkinnedParts.emplace_back(part, path);
+				return;
+			}
+			std::string key = "Mesh " + std::to_string(*id);
+			std::function<void(engine::scene::EditableMeshGeometry &)> skin;
+			const auto *limb = state.Store.Get<engine::scene::CharacterLimb>(part);
+			if (limb != nullptr && !mesh->Bones.empty()) {
+				// A bone the rig lacks leaves its vertices to the limb's own.
+				const uint16_t own = state.Store.Get<engine::scene::Bone>(limb->Bone)->Joint;
+				const auto &rig = state.Store.Get<engine::scene::Skeleton>(limb->Root)->Rig;
+				key += " " + std::string(rig.Text()) + " " + std::to_string(own);
+				skin = [&store = state.Store, root = limb->Root, mesh, own](auto &geometry) {
+					SkinToRig(*mesh, RigSlotsOf(store, root), own, geometry);
+				};
+			}
 			engine::game::PropertyValue content;
 			content.Type = engine::ecs::PropertyType::Name;
-			content.Name = SharedMesh(state, "Mesh " + std::to_string(*id), *mesh, false);
+			content.Name = SharedMesh(state, key, *mesh, false, skin);
 			if (!content.Name.IsValid()) return;
 			bool collides = false;
 			bool anchored = false;
@@ -1432,34 +1646,88 @@ namespace studio {
 				return;
 			}
 			state.Report.PartMeshes++;
+			if (skin) {
+				engine::scene::SkinMotorLimb(state.Store, part);
+				state.Report.SkinnedParts++;
+			}
 		}
 
-		// The content name of the shared EditableImage for image asset `id`,
-		// read from `<id>.png` or `<id>.jpg` in the assets folder and made on
+		// Binds the place's `Motor6D` rigs, then what names their bones: skinned
+		// meshes and `KeyframeSequence` clips.
+		void
+		BindRobloxRigs(BuildState &state, const std::vector<const engine::bake::RobloxInstance *> &preorder) {
+			engine::ecs::Store &store = state.Store;
+			// Roblox makes a controller's Animator when its first track loads.
+			for (const engine::bake::RobloxInstance *node : preorder) {
+				const auto built = state.Built.find(node);
+				if (built == state.Built.end()) continue;
+				const engine::ecs::Entity instance = built->second;
+				const engine::ecs::ClassId animator =
+					engine::ecs::Classes::Find(engine::core::Name("Animator"));
+				if (node->ClassName == "AnimationController" &&
+					store.FindFirstChildOfClass(instance, animator) == engine::ecs::NULL_ENTITY)
+					store.SetParent(store.CreateInstance(animator, "Animator"), instance);
+			}
+			state.Report.RigJoints = engine::scene::BindMotorRigs(store);
+
+			for (const auto &[part, path] : state.SkinnedParts)
+				AttachPartMesh(state, path, part, true);
+
+			for (const engine::bake::RobloxInstance *node : preorder) {
+				const auto built = state.Built.find(node);
+				if (built == state.Built.end() || node->ClassName != "KeyframeSequence") continue;
+				const engine::ecs::Entity instance = built->second;
+				if (!store.Has<engine::scene::AnimationClip>(instance)) continue;
+				const engine::ecs::Entity rig = RigForSequence(store, instance, *node);
+				engine::core::ByteWriter bytes;
+				if (rig == engine::ecs::NULL_ENTITY ||
+					!engine::assets::Animation::Write(
+						bytes, ReadKeyframeSequence(*node, RigSlotsOf(store, rig))
+					)) {
+					state.Report.Notes.push_back(node->Name + ": no rig in the place has its bones");
+					continue;
+				}
+				const engine::ecs::Entity buffer = store.CreateInstance(
+					engine::ecs::Classes::Find(engine::core::Name("AnimationBuffer")), "Keyframes"
+				);
+				if (!engine::scene::SetAnimationBuffer(store, buffer, bytes.Bytes())) {
+					state.Report.Notes.push_back(node->Name + ": the engine refused its keyframes");
+					continue;
+				}
+				store.SetParent(buffer, instance);
+				auto *clip = store.GetMutable<engine::scene::AnimationClip>(instance);
+				clip->Rig = store.Get<engine::scene::Skeleton>(rig)->Rig;
+				clip->Buffer = buffer;
+				state.Report.Clips++;
+			}
+		}
+
+		// The content name of the shared EditableImage for image `asset`
+		// (`RobloxImageFile`), read from its `.png` or `.jpg` in the assets folder and made on
 		// first use in ReplicatedStorage/ImportedTextures. Colour maps are sRGB;
 		// normal, roughness and metalness maps are data and stay linear. An
 		// invalid name when the image is missing or unreadable, counted once
 		// per slot in `library.Textures`.
-		engine::core::Name SharedImage(BuildState &state, uint64_t id, bool colour) {
+		engine::core::Name SharedImage(BuildState &state, const std::string &asset, bool colour) {
 			AssetLibrary &library = *state.Assets;
-			const std::string key = "Image " + std::to_string(id) + (colour ? "" : " linear");
+			const std::string key = "Image " + asset + (colour ? "" : " linear");
 			if (const auto found = library.Shared.find(key); found != library.Shared.end()) {
 				if (!found->second.IsValid())
-					library.Textures["image " + std::to_string(id) + " could not be read (see above)"]++;
+					library.Textures["image " + asset + " could not be read (see above)"]++;
 				return found->second;
 			}
 			engine::core::Name name;
 			std::vector<std::byte> bytes;
 			std::string failure;
 			std::string file;
-			for (const char *extension : {".png", ".jpg"}) {
-				file = std::to_string(id) + extension;
+			for (const char *extension : IMAGE_EXTENSIONS) {
+				file = asset + extension;
 				if (ReadBytes(library.Folder / file, bytes, failure)) break;
 				bytes.clear();
 			}
 			engine::assets::TextureData image;
 			if (bytes.empty()) {
-				library.Textures["its image is not in the folder (" + std::to_string(id) + ".png)"]++;
+				library.Textures["its image is not in the folder (" + asset + ".png)"]++;
 			} else if (!engine::bake::ReadImage(bytes, image, failure)) {
 				library.Textures[file + ": " + failure]++;
 			} else {
@@ -1479,6 +1747,10 @@ namespace studio {
 								   : engine::scene::EditableImageSpace::Linear
 						)) {
 						name = engine::scene::EditableImageContentName(state.Store, editable);
+						size_t seeThrough = 0;
+						for (size_t alpha = 3; alpha < image.Pixels.size(); alpha += 4)
+							seeThrough += std::to_integer<uint8_t>(image.Pixels[alpha]) < 250 ? 1 : 0;
+						if (seeThrough * 400 <= image.Pixels.size()) library.Solid.insert(name.Id());
 						state.Report.Textures++;
 					} else {
 						library.Textures
@@ -1491,38 +1763,79 @@ namespace studio {
 			return name;
 		}
 
-		// Points each image slot of an imported instance that names a Roblox
-		// image at that image from the assets folder: a part's colour, normal,
-		// roughness and metalness maps (a SurfaceAppearance child has already
-		// been folded into them), a Decal's, Texture's, ParticleEmitter's,
-		// Beam's or Trail's texture, and an ImageLabel's or ImageButton's image.
-		// A slot whose image is not there keeps its asset id and draws without
-		// it.
-		void AttachTextures(BuildState &state, engine::ecs::Entity instance) {
+		// Points a slot naming a Roblox image at that image from the assets
+		// folder. A slot whose image is not there keeps its asset id and draws
+		// without it.
+		bool AttachTexture(BuildState &state, engine::core::Name &slot, bool colour) {
+			if (state.Assets == nullptr || !slot.IsValid()) return false;
+			const std::optional<std::string> asset = RobloxImageFile(slot.Text());
+			if (!asset) return false;
+			const engine::core::Name content = SharedImage(state, *asset, colour);
+			if (!content.IsValid()) return false;
+			slot = content;
+			return true;
+		}
+
+		// Imports the images that scripts name and the assets folder has, so a
+		// script can show one. The rest of the addresses are sounds, clips and
+		// the like, so a missing file is not a fault.
+		void ImportScriptImages(BuildState &state) {
 			if (state.Assets == nullptr) return;
-			constexpr std::array<std::pair<std::string_view, bool>, 6> SLOTS{{
-				{"TextureID", true},
-				{"Texture", true},
-				{"Image", true},
-				{"NormalMap", false},
-				{"RoughnessMap", false},
-				{"MetalnessMap", false},
-			}};
-			for (const auto &[slot, colour] : SLOTS) {
-				engine::core::Name current;
-				if (!state.Store.GetProperty(
-						instance, engine::core::Name(std::string(slot)), &current, sizeof(current)
-					) ||
-					!current.IsValid())
-					continue;
-				const std::optional<uint64_t> id = RobloxAssetId(current.Text());
-				if (!id) continue;
-				engine::game::PropertyValue content;
-				content.Type = engine::ecs::PropertyType::Name;
-				content.Name = SharedImage(state, *id, colour);
-				if (!content.Name.IsValid()) continue;
-				if (SetEngineProperty(state.Store, instance, slot, content)) state.Report.TextureSlots++;
+			for (const std::string &asset : state.ScriptImages) {
+				std::error_code failed;
+				if (std::ranges::any_of(
+						IMAGE_EXTENSIONS,
+						[&](const char *extension) {
+							return std::filesystem::is_regular_file(
+								state.Assets->Folder / (asset + extension), failed
+							);
+						}
+					) &&
+					SharedImage(state, asset, true).IsValid())
+					state.Report.ScriptImages++;
 			}
+		}
+
+		// Makes a textured part white. Roblox shows a colour map as it is and the
+		// part's colour only through its holes; the engine multiplies the two. A
+		// part whose map has holes over its colour keeps that colour.
+		void WhitenUnderTexture(BuildState &state, engine::ecs::Entity part, engine::core::Name colourMap) {
+			if (!colourMap.IsValid()) return;
+			const auto *appearance = state.Store.Get<engine::scene::SurfaceAppearance>(part);
+			if (!state.Assets->Solid.contains(colourMap.Id()) &&
+				(appearance == nullptr || appearance->Mode != engine::scene::AlphaMode::Transparency))
+				return;
+			engine::game::PropertyValue white;
+			white.Type = engine::ecs::PropertyType::Color3;
+			white.Color3 = engine::core::Color3{1.0f, 1.0f, 1.0f};
+			SetEngineProperty(state.Store, part, "Color", white);
+		}
+
+		// Attaches the images an imported instance and its maps name: a part's
+		// colour, normal, roughness and metalness maps, a Decal's, Texture's,
+		// ParticleEmitter's, Beam's or Trail's texture, and an ImageLabel's or
+		// ImageButton's image.
+		void
+		AttachTextures(BuildState &state, engine::ecs::Entity instance, engine::scene::MaterialRef &maps) {
+			if (state.Assets == nullptr) return;
+			for (const std::string_view slot : {"Texture", "Image"}) {
+				engine::game::PropertyValue content;
+				content.Type = PropertyType::Name;
+				if (state.Store.GetProperty(
+						instance, engine::core::Name(slot), &content.Name, sizeof(content.Name)
+					) &&
+					AttachTexture(state, content.Name, true) &&
+					SetEngineProperty(state.Store, instance, slot, content))
+					state.Report.TextureSlots++;
+			}
+			for (const auto &[slot, colour] : {
+					 std::pair{&maps.ColourMap, true},
+					 std::pair{&maps.NormalMap, false},
+					 std::pair{&maps.RoughnessMap, false},
+					 std::pair{&maps.MetalnessMap, false},
+				 })
+				if (AttachTexture(state, *slot, colour)) state.Report.TextureSlots++;
+			WhitenUnderTexture(state, instance, maps.ColourMap);
 		}
 
 		// Rebuilds a Roblox terrain as surface meshes in a `TerrainMesh` model
@@ -1662,6 +1975,7 @@ namespace studio {
 				std::string source = ApplyAssetMappings(
 					state.Replacements, path, sourceProperty->Name, sourceProperty->Value.As<std::string>()
 				);
+				CollectScriptImages(source, state.ScriptImages);
 				if (!sourceKey.empty() && StageSource(state.Store, sourceKey, std::move(source))) {
 					instance = node.ClassName == "ModuleScript"
 								   ? engine::script::MakeModule(state.Store, sourceKey, node.Name)
@@ -1712,19 +2026,31 @@ namespace studio {
 			const engine::ecs::ClassId instanceClass = state.Store.ClassOf(instance);
 			const bool shaped = shape != nullptr &&
 								instanceClass == engine::ecs::Classes::Find(engine::core::Name("MeshPart"));
+			engine::scene::MaterialRef maps;
 			for (const engine::bake::RobloxProperty &property : node.Properties) {
 				if (&property == sourceProperty ||
 					ConsumedProperty(node, shaped ? shape : nullptr, property.Name)) {
 					continue;
 				}
-				ApplyRobloxProperty(
+				ApplyPartProperty(
 					state,
 					node,
 					path,
 					instance,
 					shaped ? ShapedProperty(*shape, property) : property,
-					ImportedPropertyName(node.ClassName, instanceClass, property.Name)
+					ImportedPropertyName(node.ClassName, instanceClass, property.Name),
+					maps
 				);
+			}
+			// Roblox scales text up to 100 whatever `TextSize` says. Here
+			// `TextSize` is the largest size scaled text tries.
+			if (const engine::bake::RobloxValue *scaled =
+					PropertyValueOf(node, "TextScaled", RobloxValueKind::Bool);
+				scaled != nullptr && scaled->As<bool>()) {
+				engine::bake::RobloxProperty largest;
+				largest.Name = "TextSize";
+				largest.Value.Set(100.0);
+				ApplyRobloxProperty(state, node, path, instance, largest, "TextSize");
 			}
 			if (shaped) {
 				const auto text = [](std::string_view name, std::string_view value) {
@@ -1757,13 +2083,14 @@ namespace studio {
 					for (const engine::bake::RobloxProperty &property : special->Properties) {
 						const bool mesh = property.Name == "MeshId" || property.Name == "MeshContent";
 						if (mesh || property.Name == "TextureId" || property.Name == "TextureContent") {
-							ApplyRobloxProperty(
+							ApplyPartProperty(
 								state,
 								*special,
 								specialPath,
 								instance,
 								property,
-								mesh ? "MeshId" : "TextureID"
+								mesh ? "MeshId" : "ColorMap",
+								maps
 							);
 						}
 					}
@@ -1811,6 +2138,11 @@ namespace studio {
 				state.Report.DisabledScripts++;
 			}
 
+			// Baked whole by `BindRobloxRigs`.
+			if (node.ClassName == "KeyframeSequence" &&
+				state.Store.Has<engine::scene::AnimationClip>(instance))
+				return instance;
+
 			const bool specialConsumed = shaped && shape->FromSpecialMesh;
 			for (const engine::bake::RobloxInstance &child : node.Children) {
 				if (specialConsumed && &child == SpecialMeshOf(node)) {
@@ -1821,10 +2153,7 @@ namespace studio {
 				if (child.ClassName == "SurfaceAppearance" && IsBasePart(instanceClass)) {
 					state.Report.Instances++;
 					AddSubstitution(
-						state.Substitutions,
-						"SurfaceAppearance",
-						engine::ecs::Classes::Describe(instanceClass).Name.Text(),
-						"surface properties were applied to the parent; material behaviour is approximated"
+						state.Substitutions, "SurfaceAppearance", "Material", SURFACE_APPEARANCE_NOTE
 					);
 					for (const engine::bake::RobloxProperty &property : child.Properties) {
 						// Roblox lights a surface only where its EmissiveMaskContent
@@ -1839,13 +2168,14 @@ namespace studio {
 							);
 							continue;
 						}
-						ApplyRobloxProperty(
+						ApplyPartProperty(
 							state,
 							child,
 							childPath,
 							instance,
 							property,
-							SurfaceAppearancePropertyName(property.Name)
+							SurfaceAppearancePropertyName(property.Name),
+							maps
 						);
 					}
 					continue;
@@ -1870,15 +2200,14 @@ namespace studio {
 				}
 			}
 			// After the children: a SurfaceAppearance child has set the maps.
-			AttachTextures(state, instance);
+			AttachTextures(state, instance, maps);
+			if (HasMaps(maps) && !WearSharedMaterial(state, instance, maps, node.Name))
+				state.Report.Notes.push_back(path + ": its Material could not be made");
 			return instance;
 		}
 
-		// Writes every reference property collected while building, once each
-		// source node has its entity. A target that was dropped, folded into
-		// its parent or never built is a skip, not a guess.
-		void ResolveRobloxReferences(BuildState &state, const engine::bake::RobloxModel &model) {
-			if (state.PendingReferences.empty()) return;
+		// Every source node in the order the file's references count them.
+		std::vector<const engine::bake::RobloxInstance *> PreorderOf(const engine::bake::RobloxModel &model) {
 			std::vector<const engine::bake::RobloxInstance *> preorder;
 			std::vector<const engine::bake::RobloxInstance *> stack;
 			for (auto root = model.Roots.rbegin(); root != model.Roots.rend(); ++root)
@@ -1890,6 +2219,57 @@ namespace studio {
 				for (auto child = node->Children.rbegin(); child != node->Children.rend(); ++child)
 					stack.push_back(&*child);
 			}
+			return preorder;
+		}
+
+		// Gives each model the pivot Roblox reads for it: its primary part's, or
+		// the one the file stores, or the middle of its parts.
+		void PlaceModelPivots(
+			BuildState &state, const std::vector<const engine::bake::RobloxInstance *> &preorder
+		) {
+			engine::ecs::Store &store = state.Store;
+			for (const auto &[node, instance] : state.Built) {
+				if (node->ClassName != "Model" || !store.Has<engine::scene::Transform>(instance)) continue;
+				engine::core::CFrame frame;
+				const auto *primary = PropertyValueOf(*node, "PrimaryPart", RobloxValueKind::Reference);
+				const auto *stored = PropertyValueOf(*node, "WorldPivotData", RobloxValueKind::CFrame);
+				const uint32_t index = primary == nullptr
+										   ? std::numeric_limits<uint32_t>::max()
+										   : primary->As<engine::bake::RobloxReference>().Preorder;
+				const auto part =
+					index < preorder.size() ? state.Built.find(preorder[index]) : state.Built.end();
+				if (part != state.Built.end()) {
+					frame = engine::scene::PivotOf(store, part->second);
+				} else if (stored != nullptr) {
+					frame = stored->As<engine::core::CFrame>();
+				} else {
+					std::optional<engine::core::AABB> box;
+					store.EachDescendant(instance, [&](engine::ecs::Entity child) {
+						const auto *bounds = store.Get<engine::scene::Bounds>(child);
+						const auto *placed = store.Get<engine::scene::Transform>(child);
+						if (bounds == nullptr || placed == nullptr) return;
+						for (int corner = 0; corner < 8; corner++) {
+							const engine::core::Vector3 at = placed->Frame.PointToWorldSpace({
+								(corner & 1) != 0 ? bounds->HalfExtent.X : -bounds->HalfExtent.X,
+								(corner & 2) != 0 ? bounds->HalfExtent.Y : -bounds->HalfExtent.Y,
+								(corner & 4) != 0 ? bounds->HalfExtent.Z : -bounds->HalfExtent.Z,
+							});
+							box = box ? box->Union({at, at}) : engine::core::AABB{at, at};
+						}
+					});
+					if (!box) continue;
+					frame.Position = box->Centre();
+				}
+				store.Set(instance, engine::scene::Transform{frame});
+			}
+		}
+
+		// Writes every reference property collected while building, once each
+		// source node has its entity. A target that was dropped, folded into
+		// its parent or never built is a skip, not a guess.
+		void ResolveRobloxReferences(
+			BuildState &state, const std::vector<const engine::bake::RobloxInstance *> &preorder
+		) {
 			for (const BuildState::PendingReference &pending : state.PendingReferences) {
 				const uint32_t index = pending.Preorder;
 				const auto built =
@@ -2234,23 +2614,18 @@ namespace studio {
 				missingClasses[instance.ClassName]++;
 			}
 			if (surfaceAppearance) {
-				AddSubstitution(
-					substitutions,
-					"SurfaceAppearance",
-					engine::ecs::Classes::Describe(parentClass).Name.Text(),
-					"surface properties were applied to the parent; material behaviour is approximated"
-				);
+				AddSubstitution(substitutions, "SurfaceAppearance", "Material", SURFACE_APPEARANCE_NOTE);
 			}
 			if (classId.IsValid()) {
 				for (const engine::bake::RobloxProperty &property : instance.Properties) {
 					if (ConsumedProperty(instance, shape, property.Name)) {
 						continue;
 					}
-					const engine::ecs::PropertyDescriptor *descriptor = propertyNamed(
-						classId,
+					const std::string_view name =
 						surfaceAppearance ? SurfaceAppearancePropertyName(property.Name)
-										  : ImportedPropertyName(instance.ClassName, classId, property.Name)
-					);
+										  : ImportedPropertyName(instance.ClassName, classId, property.Name);
+					const engine::ecs::PropertyDescriptor *descriptor =
+						propertyNamed(ImportedPropertyOwner(classId, name), name);
 					if (descriptor == nullptr) {
 						AddGap(
 							missingProperties,
@@ -2270,6 +2645,7 @@ namespace studio {
 				}
 			}
 
+			if (resolution.Substitution != nullptr && instance.ClassName == "KeyframeSequence") return;
 			const engine::bake::RobloxInstance *consumed =
 				shape != nullptr && shape->FromSpecialMesh ? SpecialMeshOf(instance) : nullptr;
 			for (const engine::bake::RobloxInstance &child : instance.Children) {
@@ -2551,7 +2927,11 @@ namespace studio {
 				return false;
 			}
 		}
-		ResolveRobloxReferences(state, model);
+		const auto preorder = PreorderOf(model);
+		ResolveRobloxReferences(state, preorder);
+		PlaceModelPivots(state, preorder);
+		BindRobloxRigs(state, preorder);
+		ImportScriptImages(state);
 		for (const auto &[reason, count] : assets.Unions) {
 			candidate.UnionBoxes += count;
 			candidate.Notes.push_back(std::to_string(count) + " union(s) stayed boxes: " + reason);
@@ -2911,7 +3291,21 @@ namespace studio {
 			line(
 				"textures: " + std::to_string(import.Textures) + " images on " +
 				std::to_string(import.TextureSlots) + " slots, " +
-				std::to_string(import.TextureSlotsMissing) + " slots kept their Roblox asset"
+				std::to_string(import.TextureSlotsMissing) + " slots kept their Roblox asset, " +
+				std::to_string(import.ScriptImages) + " named by scripts"
+			);
+		}
+		if (import.RigJoints + import.Clips > 0) {
+			line(
+				"rigs: " + std::to_string(import.RigJoints) + " motors pose " +
+				std::to_string(import.SkinnedParts) + " skinned parts, " + std::to_string(import.Clips) +
+				" keyframe sequences baked"
+			);
+		}
+		if (import.Materials > 0) {
+			line(
+				"materials: " + std::to_string(import.Materials) + " shared by " +
+				std::to_string(import.MaterialParts) + " parts"
 			);
 		}
 		if (import.UnionMeshes + import.UnionBoxes > 0) {

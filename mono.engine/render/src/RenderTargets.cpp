@@ -1,22 +1,22 @@
 // Every texture this module allocates, and when it lets one go.
 //
 // **The sizes are decided elsewhere and the allocation is decided here.**
-// `ViewRecording::Begin` works out how big each image has to be; these
+// `ViewPreparation::Begin` works out how big each image has to be; these
 // functions turn that into device memory, keep it while it is the right size,
 // and retire it at a frame boundary rather than under a draw list that may
-// still name it. `render/AGENTS.md` carries what each pass may assume of them -
-// the shadow map's two usages, the surface pair, and why a portal level is
-// indexed by level *and* slot.
+// still name it. `render/AGENTS.md` carries what each pass may assume of them.
+// The shadow map needs both the sampler and the depth target usage: the shadow
+// pass writes it and every pass that shades reads it.
 
 #include "DisplayColour.hpp"
 #include "RenderTypes.hpp"
 #include "RendererState.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "pipeline/GraphBufferRoles.hpp"
+#include "pipeline/RenderCounters.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
 
 #include <engine/core/Log.hpp>
-#include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 
 #include <SDL3/SDL_gpu.h>
@@ -55,15 +55,11 @@ namespace engine::render {
 			// buffer - no interface hook can have recorded a bind of it - so the
 			// grace period the colour target needs does not apply, and a closed
 			// panel should not go on holding a megabyte of it.
-			if (target.Depth) {
-				gpu::ReleaseTexture(Device, target.Depth);
-				target.Depth = nullptr;
-			}
+			if (target.Depth.Texture != nullptr) gpu::ReleaseTexture(Device, target.Depth.Texture);
+			target.Depth = {};
 
 			target.Width = 0;
 			target.Height = 0;
-			target.DepthWidth = 0;
-			target.DepthHeight = 0;
 			return false;
 		}
 
@@ -203,7 +199,7 @@ namespace engine::render {
 		// Rendering may outrun completion. The scene still renders, but the
 		// interface keeps its last completed image until a retained slot is free.
 		if (selected == SceneSlot::NO_RETAINED_FRAME) {
-			core::Metrics::Count("render.scene_frame.retention_skipped", 1.0);
+			Count(RenderCounter::SceneFrameRetentionSkipped, 1.0);
 			return false;
 		}
 
@@ -250,9 +246,11 @@ namespace engine::render {
 		frame.DrawnHeight = scene.DrawnHeight;
 		frame.Result = result;
 		frame.Sequence = NextSceneSequence++;
+		frame.Generation = RenderGeneration;
 		frame.Pending = true;
 		GraphResources.StagedSceneFrames.push_back({slot, selected, frame.Sequence});
 		scene.NextRetainedFrame = (selected + 1) % SceneSlot::RETAINED_FRAMES;
+		scene.RetainedTargetSequence = frame.Sequence;
 		return true;
 	}
 
@@ -279,10 +277,12 @@ namespace engine::render {
 			if (staged.Slot >= SceneSlots.size() || staged.Frame >= SceneSlot::RETAINED_FRAMES) {
 				continue;
 			}
-			SceneSlot::RetainedFrame &frame = SceneSlots[staged.Slot].Retained[staged.Frame];
+			SceneSlot &scene = SceneSlots[staged.Slot];
+			SceneSlot::RetainedFrame &frame = scene.Retained[staged.Frame];
 			if (frame.Sequence == staged.Sequence) {
 				frame.Pending = false;
 			}
+			if (scene.RetainedTargetSequence == staged.Sequence) scene.RetainedTargetSequence = 0;
 		}
 		GraphResources.StagedSceneFrames.clear();
 		// Failed command retirement may be uncertain. Keep depth reservations
@@ -449,23 +449,20 @@ namespace engine::render {
 		return true;
 	}
 
-	bool Renderer::Impl::EnsureDepthIn(
-		SDL_GPUTexture *&texture, uint32_t &haveWidth, uint32_t &haveHeight, uint32_t width, uint32_t height
+	bool Renderer::Impl::EnsureDepth(
+		NamedTexture &image, uint32_t width, uint32_t height, SDL_GPUTextureFormat format
 	) {
-		if (texture && width == haveWidth && height == haveHeight) {
+		if (image.Texture != nullptr && image.Width == width && image.Height == height &&
+			image.Format == format)
 			return true;
-		}
-
-		if (texture) {
-			gpu::ReleaseTexture(Device, texture);
-			texture = nullptr;
-		}
+		if (image.Texture != nullptr) gpu::ReleaseTexture(Device, image.Texture);
+		image = {};
 
 		SDL_GPUTextureCreateInfo info{};
 		info.type = SDL_GPU_TEXTURETYPE_2D;
-		info.format = DepthFormat;
+		info.format = format;
 		// Deferred depth-linearisation samples the same depth the geometry pass
-		// writes. The chosen format was probed for both usages at initialisation.
+		// writes. Both usages were probed for the format when the device opened.
 		info.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
 		info.width = width;
 		info.height = height;
@@ -473,52 +470,26 @@ namespace engine::render {
 		info.num_levels = 1;
 		info.sample_count = SDL_GPU_SAMPLECOUNT_1;
 
-		texture = gpu::CreateTexture(Device, &info);
-		if (!texture) {
+		SDL_GPUTexture *texture = gpu::CreateTexture(Device, &info);
+		if (texture == nullptr) {
 			ENGINE_ERROR("depth texture {}x{}: {}", width, height, SDL_GetError());
-			haveWidth = 0;
-			haveHeight = 0;
 			return false;
 		}
-
-		haveWidth = width;
-		haveHeight = height;
+		image = {texture, width, height, format};
 		return true;
 	}
 
-	bool Renderer::Impl::EnsureDepth(uint32_t width, uint32_t height) {
-		return EnsureDepthIn(DepthTexture, DepthWidth, DepthHeight, width, height);
-	}
-
 	void Renderer::Impl::ReleasePbr(PbrSlot &slot) {
+		for (NamedTexture *image : slot.Images())
+			if (image->Texture != nullptr) gpu::ReleaseTexture(Device, image->Texture);
 		for (SDL_GPUTexture *texture :
-			 {slot.Albedo,
-			  slot.Normal,
-			  slot.Material,
-			  slot.Emissive,
-			  slot.MeshUv,
-			  slot.ObjectIds,
-			  slot.SemanticIds,
-			  slot.PartIds,
-			  slot.PassColour,
+			 {slot.PassColour,
 			  slot.PassScratch[0],
 			  slot.PassScratch[1],
-			  slot.LinearDepth,
-			  slot.FirstSurfaceValidity,
-			  slot.CameraMotionVectors,
-			  slot.SecondSurfaceZ,
-			  slot.SecondSurfaceDepth,
-			  slot.SecondSurfaceValidity,
-			  slot.Occlusion,
-			  slot.HalfOcclusion,
-			  slot.Lit,
-			  slot.SkyLit,
 			  slot.RefractionGuard,
-			  slot.RefractionGuardDepth}) {
-			if (texture != nullptr) {
-				gpu::ReleaseTexture(Device, texture);
-			}
-		}
+			  slot.RefractionGuardDepth,
+			  slot.FogMedium.Texture})
+			if (texture != nullptr) gpu::ReleaseTexture(Device, texture);
 		for (auto &[name, image] : slot.PassImages)
 			if (image.Texture != nullptr) gpu::ReleaseTexture(Device, image.Texture);
 		// A resized or released target must not lend its old producer frame to
@@ -561,9 +532,48 @@ namespace engine::render {
 		return true;
 	}
 
+	bool Renderer::Impl::EnsureFogMedium(PbrSlot &slot, uint32_t width, uint32_t height) {
+		if (slot.FogMedium.IsValid() && slot.FogMedium.Width == width && slot.FogMedium.Height == height)
+			return true;
+		if (slot.FogMedium.Texture != nullptr) gpu::ReleaseTexture(Device, slot.FogMedium.Texture);
+		slot.FogMedium = {};
+		SDL_GPUTextureCreateInfo info{};
+		info.type = SDL_GPU_TEXTURETYPE_2D;
+		info.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+		info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+		info.width = width;
+		info.height = height;
+		info.layer_count_or_depth = 1;
+		info.num_levels = 1;
+		info.sample_count = SDL_GPU_SAMPLECOUNT_1;
+		SDL_GPUTexture *texture = gpu::CreateTexture(Device, &info);
+		if (texture == nullptr) return false;
+		slot.FogMedium = {texture, width, height, info.format};
+		return true;
+	}
+
+	SDL_GPUTexture *Renderer::Impl::EnsureInterfaceImage(uint32_t width, uint32_t height) {
+		if (InterfaceImage.IsValid() && InterfaceImage.Width == width && InterfaceImage.Height == height)
+			return InterfaceImage.Texture;
+		if (InterfaceImage.Texture != nullptr) gpu::ReleaseTexture(Device, InterfaceImage.Texture);
+		SDL_GPUTextureCreateInfo info{};
+		info.type = SDL_GPU_TEXTURETYPE_2D;
+		info.format = ColourFormat();
+		info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+		info.width = width;
+		info.height = height;
+		info.layer_count_or_depth = 1;
+		info.num_levels = 1;
+		info.sample_count = SDL_GPU_SAMPLECOUNT_1;
+		InterfaceImage = {gpu::CreateTexture(Device, &info), width, height, info.format};
+		if (InterfaceImage.Texture == nullptr)
+			ENGINE_ERROR("interface image {}x{}: {}", width, height, SDL_GetError());
+		return InterfaceImage.Texture;
+	}
+
 	bool Renderer::Impl::EnsurePbr(size_t index, const PbrDimensions &dimensions) {
 		PbrSlot &slot = PbrAt(index);
-		if (slot.Albedo != nullptr && slot.Dimensions == dimensions) {
+		if (slot.Albedo.IsValid() && slot.Dimensions == dimensions) {
 			return true;
 		}
 		if (dimensions.TargetWidth == 0 || dimensions.TargetHeight == 0 || dimensions.ViewWidth == 0 ||
@@ -575,96 +585,70 @@ namespace engine::render {
 
 		PbrSlot made;
 		made.Dimensions = dimensions;
-		const auto texture = [&](SDL_GPUTextureFormat format, uint32_t textureWidth, uint32_t textureHeight) {
+		bool complete = true;
+		const auto make = [&](NamedTexture &image,
+							  SDL_GPUTextureFormat format,
+							  uint32_t width,
+							  uint32_t height,
+							  SDL_GPUTextureUsageFlags usage =
+								  SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER) {
 			SDL_GPUTextureCreateInfo info{};
 			info.type = SDL_GPU_TEXTURETYPE_2D;
 			info.format = format;
-			info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-			info.width = textureWidth;
-			info.height = textureHeight;
+			info.usage = usage;
+			info.width = width;
+			info.height = height;
 			info.layer_count_or_depth = 1;
 			info.num_levels = 1;
 			info.sample_count = SDL_GPU_SAMPLECOUNT_1;
-			return gpu::CreateTexture(Device, &info);
-		};
-		const auto depth = [&] {
-			SDL_GPUTextureCreateInfo info{};
-			info.type = SDL_GPU_TEXTURETYPE_2D;
-			info.format = DepthFormat;
-			info.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
-			info.width = dimensions.ViewWidth;
-			info.height = dimensions.ViewHeight;
-			info.layer_count_or_depth = 1;
-			info.num_levels = 1;
-			info.sample_count = SDL_GPU_SAMPLECOUNT_1;
-			return gpu::CreateTexture(Device, &info);
+			image = {gpu::CreateTexture(Device, &info), width, height, format};
+			complete = complete && image.Texture != nullptr;
 		};
 
-		made.Albedo = texture(
-			SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB, dimensions.TargetWidth, dimensions.TargetHeight
-		);
-		made.Normal =
-			texture(SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM, dimensions.TargetWidth, dimensions.TargetHeight);
-		made.Material =
-			texture(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, dimensions.TargetWidth, dimensions.TargetHeight);
-		made.Emissive = texture(
-			SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, dimensions.TargetWidth, dimensions.TargetHeight
-		);
-		made.MeshUv =
-			texture(SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT, dimensions.TargetWidth, dimensions.TargetHeight);
-		made.ObjectIds =
-			texture(SDL_GPU_TEXTUREFORMAT_R32_UINT, dimensions.TargetWidth, dimensions.TargetHeight);
-		made.SemanticIds =
-			texture(SDL_GPU_TEXTUREFORMAT_R32_UINT, dimensions.TargetWidth, dimensions.TargetHeight);
-		made.PartIds =
-			texture(SDL_GPU_TEXTUREFORMAT_R32_UINT, dimensions.TargetWidth, dimensions.TargetHeight);
-		made.LinearDepth =
-			texture(SDL_GPU_TEXTUREFORMAT_R32_FLOAT, dimensions.LinearWidth, dimensions.LinearHeight);
-		if (dimensions.FirstSurfaceValidity) {
-			made.FirstSurfaceValidity =
-				texture(SDL_GPU_TEXTUREFORMAT_R8_UNORM, dimensions.ViewWidth, dimensions.ViewHeight);
-		}
+		const ViewImageFormats &formats = dimensions.Formats;
+		const uint32_t targetWidth = dimensions.TargetWidth, targetHeight = dimensions.TargetHeight;
+		const uint32_t viewWidth = dimensions.ViewWidth, viewHeight = dimensions.ViewHeight;
+		const uint32_t occlusionWidth = dimensions.OcclusionWidth;
+		const uint32_t occlusionHeight = dimensions.OcclusionHeight;
+		make(made.Albedo, formats.Albedo, targetWidth, targetHeight);
+		make(made.Normal, formats.Normal, targetWidth, targetHeight);
+		make(made.Material, formats.Material, targetWidth, targetHeight);
+		make(made.Emissive, formats.Emissive, targetWidth, targetHeight);
+		make(made.MeshUv, formats.MeshUv, targetWidth, targetHeight);
+		make(made.ObjectIds, formats.ObjectIds, targetWidth, targetHeight);
+		make(made.SemanticIds, formats.SemanticIds, targetWidth, targetHeight);
+		make(made.PartIds, formats.PartIds, targetWidth, targetHeight);
+		make(made.LinearDepth, formats.LinearDepth, dimensions.LinearWidth, dimensions.LinearHeight);
+		if (dimensions.FirstSurfaceValidity)
+			make(made.FirstSurfaceValidity, formats.FirstSurfaceValidity, viewWidth, viewHeight);
 		if (dimensions.CameraMotion)
-			made.CameraMotionVectors =
-				texture(SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT, dimensions.ViewWidth, dimensions.ViewHeight);
+			make(made.CameraMotionVectors, formats.CameraMotion, viewWidth, viewHeight);
 		if (dimensions.SecondSurface) {
-			made.SecondSurfaceZ = depth();
-			made.SecondSurfaceDepth =
-				texture(SDL_GPU_TEXTUREFORMAT_R32_FLOAT, dimensions.ViewWidth, dimensions.ViewHeight);
-			made.SecondSurfaceValidity =
-				texture(SDL_GPU_TEXTUREFORMAT_R8_UNORM, dimensions.ViewWidth, dimensions.ViewHeight);
+			make(
+				made.SecondSurfaceZ,
+				DepthFormat,
+				viewWidth,
+				viewHeight,
+				SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET
+			);
+			make(made.SecondSurfaceDepth, formats.SecondSurfaceDepth, viewWidth, viewHeight);
+			make(made.SecondSurfaceValidity, formats.SecondSurfaceValidity, viewWidth, viewHeight);
 		}
-		made.Occlusion =
-			texture(SDL_GPU_TEXTUREFORMAT_R8_UNORM, dimensions.OcclusionWidth, dimensions.OcclusionHeight);
+		make(made.Occlusion, formats.Occlusion, occlusionWidth, occlusionHeight);
 		if (dimensions.HalfOcclusion)
-			made.HalfOcclusion = texture(
-				SDL_GPU_TEXTUREFORMAT_R8_UNORM,
-				(dimensions.OcclusionWidth + 1) / 2,
-				(dimensions.OcclusionHeight + 1) / 2
+			make(
+				made.HalfOcclusion,
+				formats.OcclusionTrace,
+				(occlusionWidth + 1) / 2,
+				(occlusionHeight + 1) / 2
 			);
-		made.Lit =
-			texture(SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, dimensions.LitWidth, dimensions.LitHeight);
-		made.SkyLit =
-			texture(SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, dimensions.LitWidth, dimensions.LitHeight);
+		make(made.Lit, formats.Lit, dimensions.LitWidth, dimensions.LitHeight);
+		make(made.SkyLit, formats.SkyLit, dimensions.LitWidth, dimensions.LitHeight);
 
-		if (made.Albedo == nullptr || made.Normal == nullptr || made.Material == nullptr ||
-			made.Emissive == nullptr || made.MeshUv == nullptr || made.ObjectIds == nullptr ||
-			made.SemanticIds == nullptr || made.PartIds == nullptr || made.LinearDepth == nullptr ||
-			(dimensions.FirstSurfaceValidity && made.FirstSurfaceValidity == nullptr) ||
-			(dimensions.CameraMotion && made.CameraMotionVectors == nullptr) ||
-			(dimensions.SecondSurface &&
-			 (made.SecondSurfaceZ == nullptr || made.SecondSurfaceDepth == nullptr ||
-			  made.SecondSurfaceValidity == nullptr)) ||
-			made.Occlusion == nullptr || (dimensions.HalfOcclusion && made.HalfOcclusion == nullptr) ||
-			made.Lit == nullptr || made.SkyLit == nullptr) {
-			ENGINE_ERROR(
-				"render graph targets for {}x{} view: {}",
-				dimensions.ViewWidth,
-				dimensions.ViewHeight,
-				SDL_GetError()
-			);
+		if (!complete) {
+			ENGINE_ERROR("render graph targets for {}x{} view: {}", viewWidth, viewHeight, SDL_GetError());
 			ReleasePbr(made);
-			return slot.Albedo != nullptr;
+			return slot.Albedo.IsValid();
 		}
 
 		ReleasePbr(slot);
@@ -674,21 +658,9 @@ namespace engine::render {
 
 	graph::NodeScope
 	Renderer::Impl::ResourceScope(const InstalledPipeline &pipeline, graph::ResourceId resource) const {
-		graph::NodeScope found = graph::NodeScope::Frame;
-		for (uint32_t value = 1; value <= pipeline.Graph.Count(); value++) {
-			const graph::Node *node = pipeline.Graph.Find(graph::NodeId{value});
-			if (node == nullptr ||
-				std::find(node->Writes.begin(), node->Writes.end(), resource) == node->Writes.end()) {
-				continue;
-			}
-			if (node->Scope == graph::NodeScope::View) {
-				return graph::NodeScope::View;
-			}
-			if (node->Scope == graph::NodeScope::World) {
-				found = graph::NodeScope::World;
-			}
-		}
-		return found;
+		if (resource.IsValid() && resource.Value <= pipeline.ResourceScopes.size())
+			return pipeline.ResourceScopes[resource.Value - 1];
+		return WriterScope(pipeline.Graph, resource);
 	}
 
 	Renderer::Impl::NamedTexture Renderer::Impl::FindGraphTarget(
@@ -853,17 +825,16 @@ namespace engine::render {
 	}
 
 	core::Name Renderer::Impl::GraphTargetName(const InstalledPipeline &pipeline, core::Name resource) const {
-		for (uint32_t value = 1; value <= pipeline.Graph.ResourceCount(); value++) {
-			const graph::ResourceId id{value};
-			const graph::ResourceDesc *desc = pipeline.Graph.FindResourceDesc(id);
-			if (desc == nullptr || desc->Name != resource) {
-				continue;
-			}
-			const graph::ResourceId allocation = pipeline.Aliases.AllocationOf(id);
-			const graph::ResourceDesc *physical = pipeline.Graph.FindResourceDesc(allocation);
-			return physical != nullptr ? physical->Name : resource;
-		}
-		return resource;
+		if (pipeline.TargetNamesByName.empty())
+			return AllocationName(pipeline.Graph, pipeline.Aliases, resource);
+		const auto found = std::lower_bound(
+			pipeline.TargetNamesByName.begin(),
+			pipeline.TargetNamesByName.end(),
+			resource.Id(),
+			[](const auto &entry, uint32_t id) { return entry.first < id; }
+		);
+		return found != pipeline.TargetNamesByName.end() && found->first == resource.Id() ? found->second
+																						  : resource;
 	}
 
 	bool Renderer::Impl::RetainFrameTargetExtent(
@@ -937,29 +908,11 @@ namespace engine::render {
 			return {};
 		}
 
-		bool presentationImage = false;
-		bool clearableSky = false;
-		bool haveWriter = false;
-		for (uint32_t value = 1; value <= pipeline.Graph.Count(); value++) {
-			const graph::Node *writer = pipeline.Graph.Find(graph::NodeId{value});
-			if (writer == nullptr ||
-				std::find(writer->Writes.begin(), writer->Writes.end(), resource) == writer->Writes.end()) {
-				continue;
-			}
-			if (!haveWriter) {
-				// Tonemap already produces display-encoded colour and its pipeline uses ColourFormat.
-				presentationImage =
-					writer->Kind == core::Name("tonemap") || writer->Kind == core::Name("present") ||
-					writer->Kind == core::Name("interface") || writer->Kind == core::Name("overlay");
-				haveWriter = true;
-			}
-			clearableSky |= writer->Kind == core::Name("skybox-compute");
-		}
-		if (desc->External && desc->Lifetime == graph::ResourceLifetime::External && !presentationImage) {
+		const ImageUse &use = pipeline.Images[resource.Value - 1];
+		if (desc->External && desc->Lifetime == graph::ResourceLifetime::External && !use.Presented) {
 			return {};
 		}
-		const SDL_GPUTextureFormat format =
-			presentationImage ? ColourFormat() : DeviceFormat(desc->Format, DepthFormat);
+		const SDL_GPUTextureFormat format = StoredFormat(pipeline, resource);
 		if (format == SDL_GPU_TEXTUREFORMAT_INVALID) {
 			ENGINE_WARN("graph resource '{}' uses a format the renderer cannot allocate", desc->Name.Text());
 			return {};
@@ -1013,7 +966,7 @@ namespace engine::render {
 			info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
 			if (desc->Kind == graph::ResourceKind::Storage) {
 				info.usage |= SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
-				if (clearableSky) info.usage |= SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+				if (use.Drawn) info.usage |= SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
 			} else if (desc->Kind == graph::ResourceKind::Depth) {
 				info.usage |= SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
 			} else {
@@ -1147,9 +1100,8 @@ namespace engine::render {
 			return true;
 		}
 
-		// The shadow map's own sampler and format, so the two are read the same
-		// way - and `EnsureShadow` is what makes both.
-		if (!EnsureShadow()) {
+		// The shadow map's own sampler, so the two are read the same way.
+		if (!EnsureShadowSampler()) {
 			return false;
 		}
 
@@ -1172,47 +1124,74 @@ namespace engine::render {
 		return true;
 	}
 
-	bool Renderer::Impl::EnsureLocalShadowAtlas() {
-		if (LocalShadowAtlas != nullptr) return true;
-		SDL_GPUTextureCreateInfo info{};
-		info.type = SDL_GPU_TEXTURETYPE_2D;
-		info.format = DepthFormat;
-		info.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-		info.width = LOCAL_SHADOW_TILE * 6;
-		info.height = LOCAL_SHADOW_TILE * static_cast<uint32_t>(MAX_SCENE_LIGHTS);
-		info.layer_count_or_depth = 1;
-		info.num_levels = 1;
-		info.sample_count = SDL_GPU_SAMPLECOUNT_1;
-		LocalShadowAtlas = gpu::CreateTexture(Device, &info);
-		if (!LocalShadowAtlas) ENGINE_ERROR("local shadow atlas: {}", SDL_GetError());
-		return LocalShadowAtlas != nullptr;
-	}
-
-	bool Renderer::Impl::EnsureShadow() {
-		if (ShadowTexture != nullptr) {
-			return true;
+	Renderer::Impl::NamedTexture Renderer::Impl::ShadowMaps::Ensure(
+		SDL_GPUDevice *device, SDL_GPUTextureFormat format, uint32_t width, uint32_t height, uint64_t frame
+	) {
+		constexpr uint64_t IDLE_FRAMES = 120;
+		Map *chosen = nullptr;
+		for (Map &map : Maps) {
+			if (map.Image.Format == format) {
+				chosen = &map;
+			} else if (map.Image.Texture != nullptr && map.UsedFrame + IDLE_FRAMES < frame) {
+				gpu::ReleaseTexture(device, map.Image.Texture);
+				map = {};
+			}
 		}
+		for (Map &map : Maps)
+			if (chosen == nullptr && map.Image.Texture == nullptr) chosen = &map;
+		if (chosen == nullptr) return {};
+		chosen->UsedFrame = frame;
+		if (chosen->Image.Texture != nullptr) return chosen->Image;
 
 		SDL_GPUTextureCreateInfo info{};
 		info.type = SDL_GPU_TEXTURETYPE_2D;
-		info.format = DepthFormat;
+		info.format = format;
 
 		// **Both usages, and the sampler one is the point.** A depth attachment
 		// that is only a target cannot be read, and a shadow map that cannot be
 		// read is a pass that costs a draw and changes nothing.
 		info.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-		info.width = SHADOW_RESOLUTION;
-		info.height = SHADOW_RESOLUTION;
+		info.width = width;
+		info.height = height;
 		info.layer_count_or_depth = 1;
 		info.num_levels = 1;
 		info.sample_count = SDL_GPU_SAMPLECOUNT_1;
-
-		ShadowTexture = gpu::CreateTexture(Device, &info);
-		if (!ShadowTexture) {
+		SDL_GPUTexture *const texture = gpu::CreateTexture(device, &info);
+		if (texture == nullptr) {
 			ENGINE_ERROR("shadow texture: {}", SDL_GetError());
-			return false;
+			return {};
 		}
+		chosen->Image = {texture, width, height, format};
+		return chosen->Image;
+	}
 
+	void Renderer::Impl::ShadowMaps::Release(SDL_GPUDevice *device) {
+		for (Map &map : Maps)
+			if (map.Image.Texture != nullptr) gpu::ReleaseTexture(device, map.Image.Texture);
+		Maps = {};
+	}
+
+	bool Renderer::Impl::EnsureLocalShadowAtlas(SDL_GPUTextureFormat format) {
+		LocalShadowAtlas = LocalShadowAtlases.Ensure(
+			Device,
+			format,
+			LOCAL_SHADOW_TILE * 6,
+			LOCAL_SHADOW_TILE * static_cast<uint32_t>(MAX_SCENE_LIGHTS),
+			FrameCounter
+		);
+		return LocalShadowAtlas.IsValid() && EnsureShadowSampler();
+	}
+
+	bool Renderer::Impl::EnsureShadow(SDL_GPUTextureFormat format) {
+		const NamedTexture map =
+			SunShadows.Ensure(Device, format, SHADOW_RESOLUTION, SHADOW_RESOLUTION, FrameCounter);
+		ShadowTexture = map.Texture;
+		ShadowFormat = format;
+		return map.IsValid() && EnsureShadowSampler();
+	}
+
+	bool Renderer::Impl::EnsureShadowSampler() {
+		if (ShadowSampler != nullptr) return true;
 		SDL_GPUSamplerCreateInfo sampler{};
 		sampler.min_filter = SDL_GPU_FILTER_LINEAR;
 		sampler.mag_filter = SDL_GPU_FILTER_LINEAR;
@@ -1264,12 +1243,7 @@ namespace engine::render {
 	}
 
 	bool Renderer::Impl::EnsureSurface(
-		size_t viewport,
-		size_t index,
-		uint32_t width,
-		uint32_t height,
-		SDL_GPUTextureFormat format,
-		bool atlas
+		size_t viewport, size_t index, uint32_t width, uint32_t height, bool atlas
 	) {
 		if (index >= scene::MAX_SURFACES) {
 			return false;
@@ -1278,9 +1252,8 @@ namespace engine::render {
 		SurfaceBank &bank = SurfacesAt(viewport);
 		SurfaceSlotState &state = bank.Surfaces[index];
 
-		atlas = atlas && format == CAPTURE_ATLAS_FORMAT;
-		const bool held = atlas ? state.Atlas.has_value() : state.Texture[0] != nullptr;
-		if (held && width == state.Width && height == state.Height && format == state.Format) {
+		const bool held = atlas ? state.Atlas.has_value() : state.Texture != nullptr;
+		if (held && width == state.Width && height == state.Height) {
 			return true;
 		}
 
@@ -1300,24 +1273,10 @@ namespace engine::render {
 				bank.RootCells.Free(*state.Atlas);
 				state.Atlas.reset();
 			}
-			if (state.Texture[0] != nullptr && state.Texture[1] != nullptr && state.Depth != nullptr) {
-				bank.SpareSurfaces.push_back(
-					{{state.Texture[0], state.Texture[1]},
-					 state.Depth,
-					 state.Format,
-					 state.Width,
-					 state.Height,
-					 bank.SpareFrame}
+			if (state.Texture != nullptr) {
+				bank.SpareTargets.push_back(
+					{state.Texture, state.Depth, state.Width, state.Height, bank.SpareFrame}
 				);
-			} else {
-				for (SDL_GPUTexture *texture : state.Texture) {
-					if (texture != nullptr) {
-						gpu::ReleaseTexture(Device, texture);
-					}
-				}
-				if (state.Depth != nullptr) {
-					gpu::ReleaseTexture(Device, state.Depth);
-				}
 			}
 		};
 		// Resized, so whatever it held is gone. A mirror that showed the last
@@ -1328,22 +1287,20 @@ namespace engine::render {
 		// interval, which is what a resized slot with a live stamp would do:
 		// hold an empty texture for up to a frame's worth of cap while the pane
 		// showed its own tint.
-		const auto install = [&](SDL_GPUTexture *first, SDL_GPUTexture *second, SDL_GPUTexture *depth) {
-			state.Texture[0] = first;
-			state.Texture[1] = second;
+		const auto install = [&](SDL_GPUTexture *colour, SDL_GPUTexture *depth) {
+			state.Texture = colour;
 			state.Depth = depth;
 			state.Ready = false;
 			state.Drawn = -1.0;
-			state.Format = format;
 			state.Width = width;
 			state.Height = height;
 		};
 
 		if (atlas) {
 			const auto cell = bank.RootCells.Allocate(width, height, CAPTURE_ATLAS_MAX_ROOT_PAGES);
-			if (cell && EnsureAtlasPage(bank.RootPages, cell->Page) != nullptr) {
+			if (cell && EnsureAtlasPage(bank, cell->Page) != nullptr) {
 				parkHeld();
-				install(nullptr, nullptr, nullptr);
+				install(nullptr, nullptr);
 				state.Atlas = cell;
 				return true;
 			}
@@ -1351,95 +1308,112 @@ namespace engine::render {
 			if (cell) {
 				bank.RootCells.Free(*cell);
 			}
-			if (state.Texture[0] != nullptr && width == state.Width && height == state.Height &&
-				format == state.Format) {
+			if (state.Texture != nullptr && width == state.Width && height == state.Height) {
 				return true;
 			}
 		}
 
-		for (size_t at = bank.SpareSurfaces.size(); at-- > 0;) {
-			const SpareSurface spare = bank.SpareSurfaces[at];
-			if (spare.Width != width || spare.Height != height || spare.Format != format) {
-				continue;
+		// **Built beside what the slot already holds, and swapped in only once
+		// both exist.** Releasing first is what turned a device that could not
+		// honour the new size into a pane with no texture at all: the slot kept
+		// its old `Width`, so every later frame asked for the same size, failed
+		// the same way, and the pane drew its own flat tint for the rest of the
+		// run. A resize that cannot be made is a resize that does not happen,
+		// and the picture the slot has is still a picture.
+		const CaptureTarget made = TakeCaptureTarget(bank, width, height);
+		if (made.Colour == nullptr) {
+			ENGINE_ERROR("viewport {} surface {} {}x{}: no capture target", viewport, index, width, height);
+			// **True when the slot still has its old texture**, because the
+			// caller's question is "may this surface be rendered", not "was it
+			// resized".
+			return state.Texture != nullptr;
+		}
+		parkHeld();
+		install(made.Colour, made.Depth);
+		return true;
+	}
+
+	void Renderer::Impl::ReleaseSurfaces(SurfaceBank &bank) {
+		ReleaseWeatherCapture(Device, bank.WeatherCapture);
+		for (SurfaceSlotState &surface : bank.Surfaces) {
+			if (surface.Texture) {
+				gpu::ReleaseTexture(Device, surface.Texture);
 			}
-			bank.SpareSurfaces[at] = bank.SpareSurfaces.back();
-			bank.SpareSurfaces.pop_back();
-			parkHeld();
-			install(spare.Texture[0], spare.Texture[1], spare.Depth);
-			return true;
+			if (surface.Depth) {
+				gpu::ReleaseTexture(Device, surface.Depth);
+			}
 		}
 
-		// **Built beside what the slot already holds, and swapped in only once
-		// all four exist.** Releasing first is what turned a device that could
-		// not honour the new size into a pane with no texture at all: the slot
-		// kept its old `Width`, so every later frame asked for the same size,
-		// failed the same way, and the pane drew its own flat tint for the rest
-		// of the run. A resize that cannot be made is a resize that does not
-		// happen, and the picture the slot has is still a picture.
-		SDL_GPUTextureCreateInfo colour{};
-		colour.type = SDL_GPU_TEXTURETYPE_2D;
-		colour.format = format;
-		colour.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-		colour.width = width;
-		colour.height = height;
-		colour.layer_count_or_depth = 1;
-		colour.num_levels = 1;
-		colour.sample_count = SDL_GPU_SAMPLECOUNT_1;
-
-		SDL_GPUTextureCreateInfo depth{};
-		depth.type = SDL_GPU_TEXTURETYPE_2D;
-		depth.format = DepthFormat;
-		depth.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-		depth.width = width;
-		depth.height = height;
-		depth.layer_count_or_depth = 1;
-		depth.num_levels = 1;
-		depth.sample_count = SDL_GPU_SAMPLECOUNT_1;
-
-		SDL_GPUTexture *made[2] = {nullptr, nullptr};
-		SDL_GPUTexture *madeDepth = nullptr;
-
-		const auto abandon = [&]() {
-			for (SDL_GPUTexture *texture : made) {
-				if (texture != nullptr) {
-					gpu::ReleaseTexture(Device, texture);
+		for (MirrorLevel &level : bank.Mirrors) {
+			for (CaptureTarget &target : level.Targets) {
+				if (target.Colour) {
+					gpu::ReleaseTexture(Device, target.Colour);
+				}
+				if (target.Depth) {
+					gpu::ReleaseTexture(Device, target.Depth);
 				}
 			}
-			if (madeDepth != nullptr) {
-				gpu::ReleaseTexture(Device, madeDepth);
-			}
-			// **True when the slot still has its old pair**, because the caller's
-			// question is "may this surface be rendered", not "was it resized".
-			return state.Texture[0] != nullptr && state.Format == format;
-		};
-
-		for (SDL_GPUTexture *&texture : made) {
-			texture = gpu::CreateTexture(Device, &colour);
-			if (texture == nullptr) {
-				ENGINE_ERROR(
-					"viewport {} surface {} texture {}x{}: {}", viewport, index, width, height, SDL_GetError()
-				);
-				return abandon();
+		}
+		for (const CaptureTarget &spare : bank.SpareTargets) {
+			gpu::ReleaseTexture(Device, spare.Colour);
+			gpu::ReleaseTexture(Device, spare.Depth);
+		}
+		for (SDL_GPUTexture *page : bank.RootPages) {
+			if (page) {
+				gpu::ReleaseTexture(Device, page);
 			}
 		}
+		if (bank.AtlasDepth) {
+			gpu::ReleaseTexture(Device, bank.AtlasDepth);
+		}
+		bank = SurfaceBank{};
+	}
 
-		madeDepth = gpu::CreateTexture(Device, &depth);
-		if (madeDepth == nullptr) {
-			ENGINE_ERROR(
-				"viewport {} surface {} depth {}x{}: {}", viewport, index, width, height, SDL_GetError()
-			);
-			return abandon();
+	Renderer::Impl::CaptureTarget
+	Renderer::Impl::TakeCaptureTarget(SurfaceBank &bank, uint32_t width, uint32_t height) {
+		// The most recently parked spare first: it is the likeliest to be asked
+		// for again by the next capture of the same slot.
+		for (size_t at = bank.SpareTargets.size(); at-- > 0;) {
+			const CaptureTarget spare = bank.SpareTargets[at];
+			if (spare.Width != width || spare.Height != height) {
+				continue;
+			}
+			bank.SpareTargets[at] = bank.SpareTargets.back();
+			bank.SpareTargets.pop_back();
+			return spare;
 		}
 
-		parkHeld();
-		install(made[0], made[1], madeDepth);
-		return true;
+		SDL_GPUTextureCreateInfo info{};
+		info.type = SDL_GPU_TEXTURETYPE_2D;
+		info.format = bank.Format;
+		info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+		info.width = width;
+		info.height = height;
+		info.layer_count_or_depth = 1;
+		info.num_levels = 1;
+		info.sample_count = SDL_GPU_SAMPLECOUNT_1;
+
+		CaptureTarget made{.Width = width, .Height = height};
+		made.Colour = gpu::CreateTexture(Device, &info);
+		if (made.Colour == nullptr) {
+			ENGINE_ERROR("capture colour {}x{}: {}", width, height, SDL_GetError());
+			return {};
+		}
+		info.format = DepthFormat;
+		info.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+		made.Depth = gpu::CreateTexture(Device, &info);
+		if (made.Depth == nullptr) {
+			ENGINE_ERROR("capture depth {}x{}: {}", width, height, SDL_GetError());
+			gpu::ReleaseTexture(Device, made.Colour);
+			return {};
+		}
+		return made;
 	}
 
 	Renderer::Impl::SurfaceImageView
 	Renderer::Impl::SurfaceImage(const SurfaceBank &bank, const SurfaceSlotState &surface) const {
 		if (!surface.Atlas) {
-			return {surface.Texture[surface.Slot]};
+			return {surface.Texture};
 		}
 		const auto page = static_cast<float>(CAPTURE_ATLAS_PAGE);
 		return {
@@ -1453,22 +1427,8 @@ namespace engine::render {
 		};
 	}
 
-	void Renderer::Impl::ReleaseSurfaceAtlas(SurfaceBank &bank) {
-		for (SurfaceSlotState &state : bank.Surfaces) {
-			if (!state.Atlas) {
-				continue;
-			}
-			bank.RootCells.Free(*state.Atlas);
-			state.Atlas.reset();
-			state.Ready = false;
-			state.Drawn = -1.0;
-			state.Width = 0;
-			state.Height = 0;
-			state.Format = SDL_GPU_TEXTUREFORMAT_INVALID;
-		}
-	}
-
-	SDL_GPUTexture *Renderer::Impl::EnsureAtlasPage(std::vector<SDL_GPUTexture *> &pages, size_t index) {
+	SDL_GPUTexture *Renderer::Impl::EnsureAtlasPage(SurfaceBank &bank, size_t index) {
+		std::vector<SDL_GPUTexture *> &pages = bank.RootPages;
 		if (pages.size() <= index) {
 			pages.resize(index + 1, nullptr);
 		}
@@ -1477,7 +1437,7 @@ namespace engine::render {
 		}
 		SDL_GPUTextureCreateInfo info{};
 		info.type = SDL_GPU_TEXTURETYPE_2D;
-		info.format = CAPTURE_ATLAS_FORMAT;
+		info.format = bank.Format;
 		info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
 		info.width = CAPTURE_ATLAS_PAGE;
 		info.height = CAPTURE_ATLAS_PAGE;
@@ -1519,7 +1479,7 @@ namespace engine::render {
 		SDL_GPUShader *fragment = LoadShader("capture-clear.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1);
 		if (vertex != nullptr && fragment != nullptr) {
 			SDL_GPUColorTargetDescription target{};
-			target.format = CAPTURE_ATLAS_FORMAT;
+			target.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
 			SDL_GPUGraphicsPipelineCreateInfo info{};
 			info.vertex_shader = vertex;
 			info.fragment_shader = fragment;
@@ -1534,27 +1494,18 @@ namespace engine::render {
 			info.target_info.num_color_targets = 1;
 			info.target_info.depth_stencil_format = DepthFormat;
 			info.target_info.has_depth_stencil_target = true;
-			CaptureClearPipeline = SDL_CreateGPUGraphicsPipeline(Device, &info);
+			CaptureClearPipeline = Graphics.Create(info);
 			if (CaptureClearPipeline == nullptr) {
 				ENGINE_ERROR("capture clear pipeline: {}", SDL_GetError());
 			}
 		}
-		if (vertex != nullptr) {
-			SDL_ReleaseGPUShader(Device, vertex);
-		}
-		if (fragment != nullptr) {
-			SDL_ReleaseGPUShader(Device, fragment);
-		}
+		Graphics.ReleaseShader(vertex);
+		Graphics.ReleaseShader(fragment);
 		return CaptureClearPipeline != nullptr;
 	}
 
-	Renderer::Impl::MirrorTarget *Renderer::Impl::EnsureMirror(
-		size_t viewport,
-		uint32_t level,
-		size_t index,
-		uint32_t width,
-		uint32_t height,
-		SDL_GPUTextureFormat format
+	Renderer::Impl::CaptureTarget *Renderer::Impl::EnsureMirror(
+		size_t viewport, uint32_t level, size_t index, uint32_t width, uint32_t height
 	) {
 		if (index >= scene::MAX_SURFACES || level >= MAX_SURFACE_DEPTH || width == 0 || height == 0) {
 			return nullptr;
@@ -1565,124 +1516,25 @@ namespace engine::render {
 			bank.Mirrors.resize(level + 1);
 		}
 
-		MirrorTarget &target = bank.Mirrors[level].Targets[index];
-		if (target.Colour != nullptr && width == target.Width && height == target.Height &&
-			format == target.Format) {
+		CaptureTarget &target = bank.Mirrors[level].Targets[index];
+		if (target.Colour != nullptr && width == target.Width && height == target.Height) {
 			return &target;
 		}
-
-		if (target.Colour != nullptr && target.Depth != nullptr) {
-			bank.SpareMirrors.push_back(
-				{target.Colour, target.Depth, target.Format, target.Width, target.Height, bank.SpareFrame}
-			);
-		} else {
-			if (target.Colour != nullptr) {
-				gpu::ReleaseTexture(Device, target.Colour);
-			}
-			if (target.Depth != nullptr) {
-				gpu::ReleaseTexture(Device, target.Depth);
-			}
+		if (target.Colour != nullptr) {
+			bank.SpareTargets.push_back(target);
+			bank.SpareTargets.back().Parked = bank.SpareFrame;
 		}
-		target.Colour = nullptr;
-		target.Depth = nullptr;
-		target.Width = 0;
-		target.Height = 0;
-
-		// The most recently parked spare first: it is the likeliest to be asked
-		// for again by the next capture of the same slot.
-		for (size_t at = bank.SpareMirrors.size(); at-- > 0;) {
-			const SpareMirror &spare = bank.SpareMirrors[at];
-			if (spare.Width != width || spare.Height != height || spare.Format != format) {
-				continue;
-			}
-			target.Colour = spare.Colour;
-			target.Depth = spare.Depth;
-			target.Format = format;
-			target.Width = width;
-			target.Height = height;
-			bank.SpareMirrors[at] = bank.SpareMirrors.back();
-			bank.SpareMirrors.pop_back();
-			return &target;
-		}
-
-		SDL_GPUTextureCreateInfo colour{};
-		colour.type = SDL_GPU_TEXTURETYPE_2D;
-		colour.format = format;
-		colour.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-		colour.width = width;
-		colour.height = height;
-		colour.layer_count_or_depth = 1;
-		colour.num_levels = 1;
-		colour.sample_count = SDL_GPU_SAMPLECOUNT_1;
-
-		target.Colour = gpu::CreateTexture(Device, &colour);
-		if (target.Colour == nullptr) {
-			ENGINE_ERROR(
-				"viewport {} mirror level {} slot {} colour {}x{}: {}",
-				viewport,
-				level,
-				index,
-				width,
-				height,
-				SDL_GetError()
-			);
-			return nullptr;
-		}
-
-		SDL_GPUTextureCreateInfo depth{};
-		depth.type = SDL_GPU_TEXTURETYPE_2D;
-		depth.format = DepthFormat;
-		depth.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-		depth.width = width;
-		depth.height = height;
-		depth.layer_count_or_depth = 1;
-		depth.num_levels = 1;
-		depth.sample_count = SDL_GPU_SAMPLECOUNT_1;
-
-		target.Depth = gpu::CreateTexture(Device, &depth);
-		if (target.Depth == nullptr) {
-			ENGINE_ERROR(
-				"viewport {} mirror level {} slot {} depth {}x{}: {}",
-				viewport,
-				level,
-				index,
-				width,
-				height,
-				SDL_GetError()
-			);
-			gpu::ReleaseTexture(Device, target.Colour);
-			target.Colour = nullptr;
-			return nullptr;
-		}
-
-		// The one sampler every projected image is read through: a scene of
-		// nothing but mirror levels would otherwise take a null one into `SDL_BindGPUFragmentSamplers`.
-		if (!EnsureSurfaceSampler()) {
-			return nullptr;
-		}
-
-		target.Format = format;
-		target.Width = width;
-		target.Height = height;
-		return &target;
+		target = TakeCaptureTarget(bank, width, height);
+		return target.Colour != nullptr ? &target : nullptr;
 	}
 
 	void Renderer::Impl::ReleaseStaleSpares(SurfaceBank &bank) {
 		++bank.SpareFrame;
-		std::erase_if(bank.SpareMirrors, [&](const SpareMirror &spare) {
+		std::erase_if(bank.SpareTargets, [&](const CaptureTarget &spare) {
 			if (spare.Parked + SPARE_TARGET_FRAMES >= bank.SpareFrame) {
 				return false;
 			}
 			gpu::ReleaseTexture(Device, spare.Colour);
-			gpu::ReleaseTexture(Device, spare.Depth);
-			return true;
-		});
-		std::erase_if(bank.SpareSurfaces, [&](const SpareSurface &spare) {
-			if (spare.Parked + SPARE_TARGET_FRAMES >= bank.SpareFrame) {
-				return false;
-			}
-			gpu::ReleaseTexture(Device, spare.Texture[0]);
-			gpu::ReleaseTexture(Device, spare.Texture[1]);
 			gpu::ReleaseTexture(Device, spare.Depth);
 			return true;
 		});

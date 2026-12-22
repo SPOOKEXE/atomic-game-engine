@@ -2,11 +2,11 @@
 // owner draws, sharing one installed PBR graph.
 
 #include "../RenderFixture.hpp"
+#include "resources/ResourceImageQueue.hpp"
 
 #include <engine/assets/ContentHash.hpp>
 #include <engine/assets/Mesh.hpp>
 #include <engine/assets/Texture.hpp>
-#include <engine/core/Metrics.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/PipelineDocument.hpp>
@@ -14,18 +14,18 @@
 #include <engine/gui/Registration.hpp>
 #include <engine/render/capture/SceneTextures.hpp>
 #include <engine/render/interface/InterfacePass.hpp>
+#include <engine/render/pipeline/PipelineReaders.hpp>
 #include <engine/render/presentation/WorldView.hpp>
 #include <engine/render/resources/ResourceImage.hpp>
-#include <engine/render/resources/ResourceImageQueue.hpp>
 #include <engine/render/resources/ShaderAssembly.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/render/resources/ShaderLibrary.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
-#include <engine/scene/content/Materials.hpp>
 #include <engine/scene/content/ShaderLens.hpp>
 #include <engine/scene/content/Shaders.hpp>
+#include <engine/scene/materials/Materials.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -86,48 +86,9 @@ namespace {
 		return instance;
 	}
 
-	graph::PipelineDocument InstallPortalFixture(
-		render::Renderer &renderer,
-		bool hdr = false,
-		bool separateCaptures = false,
-		bool flatMirrorFeedback = false
-	) {
-		const auto basis = hdr ? graph::DefaultWorldHdrDocument() : graph::DefaultPbrDocument();
-		graph::PipelineDocument document;
-		bool replacingCapture = false;
-		for (const auto &edit : basis.Edits()) {
-			if (edit.Kind == graph::EditKind::AddNode) {
-				replacingCapture = separateCaptures && edit.NodeKind == core::Name("surface-capture");
-				if (replacingCapture) {
-					document.Record(
-						{.Kind = graph::EditKind::AddNode,
-						 .Name = core::Name("mirror-capture"),
-						 .NodeKind = core::Name("mirror-capture"),
-						 .Scope = graph::NodeScope::View}
-					);
-					for (const auto &input :
-						 {std::pair{"shadow", "shadow"},
-						  std::pair{"ordered-entities", "entities"},
-						  std::pair{"lod-instances", "instances"},
-						  std::pair{"world-entities", "world-state"}})
-						document.Record(
-							{.Kind = graph::EditKind::Reads,
-							 .Target = core::Name(input.first),
-							 .Key = core::Name(input.second)}
-						);
-					if (flatMirrorFeedback)
-						document.Record(
-							{.Kind = graph::EditKind::Set, .Key = core::Name("feedback"), .Value = "flat"}
-						);
-					document.Record(
-						{.Kind = graph::EditKind::Writes,
-						 .Target = core::Name("mirror-views"),
-						 .Key = core::Name("surface")}
-					);
-				}
-			}
-			if (!replacingCapture) document.Record(edit);
-		}
+	graph::PipelineDocument InstallPortalFixture(render::Renderer &renderer, bool hdr = false) {
+		graph::PipelineDocument document =
+			graph::FlatDocument(hdr ? graph::DefaultWorldHdrDocument() : graph::DefaultPbrDocument());
 		const core::Name captureKind("portal-fixture-capture-boundary");
 		graph::NodeKindSpec capture;
 		capture.Kind = captureKind;
@@ -1040,12 +1001,11 @@ static void CheckInterfaceOwner(FixtureDevice &fixture, bool hdr, int placement)
 }
 
 // Weather clouds reflect inside a horizontal mirror without leaking outside.
-static void CheckWeatherMirror(FixtureDevice &fixture, bool separateCaptures) {
-	INFO("separate captures=" << separateCaptures);
+static void CheckWeatherMirror(FixtureDevice &fixture) {
 	REQUIRE(
 		fixture.Render.Backend().ColourFormat == static_cast<uint32_t>(SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM)
 	);
-	InstallPortalFixture(fixture.Render, false, separateCaptures);
+	InstallPortalFixture(fixture.Render);
 	fixture.Render.SetSurfaceBounces(1);
 	const render::SceneTarget target{WIDTH, HEIGHT};
 	constexpr float MIRROR_HALF_SIZE = 3;
@@ -1109,56 +1069,36 @@ static void CheckWeatherMirror(FixtureDevice &fixture, bool separateCaptures) {
 	surface.Height = HEIGHT;
 	view.Surfaces = std::span(&surface, 1);
 	render::OverlayImage overlay;
-	static constexpr std::array<std::string_view, 4> metricNames{
-		"render.weather.capture_views",
-		"render.weather.capture_canonical_fallbacks",
-		"render.weather.ray_dispatches",
-		"render.weather.reconstruct_dispatches"
+	static constexpr std::array weatherWork{
+		render::RenderCounter::WeatherCaptureViews,
+		render::RenderCounter::WeatherCaptureCanonicalFallbacks,
+		render::RenderCounter::WeatherRayDispatches,
+		render::RenderCounter::WeatherReconstructDispatches
 	};
 	constexpr std::array<std::string_view, 3> captureLabels{"disabled", "enabled", "restored"};
-	struct CaptureMetricSample {
-		std::array<std::optional<core::Counter>, metricNames.size()> Before;
-		std::array<std::optional<core::Counter>, metricNames.size()> After;
+	struct CaptureWork {
+		std::array<uint64_t, weatherWork.size()> Counts{};
 		uint32_t SurfacePasses = 0;
 	};
-	std::array<CaptureMetricSample, captureLabels.size()> captureMetrics{};
+	std::array<CaptureWork, captureLabels.size()> captureWork{};
 	size_t captureIndex = 0;
-	const auto readWeatherMetrics = [&] {
-		std::array<std::optional<core::Counter>, metricNames.size()> values{};
-		for (size_t index = 0; index < metricNames.size(); ++index)
-			values[index] = core::Metrics::Get(metricNames[index]);
-		return values;
-	};
-	const auto appendMetricDiagnostic = [&](std::ostringstream &out,
-											size_t index,
-											const std::optional<core::Counter> &before,
-											const std::optional<core::Counter> &after) {
-		const double beforeValue = before ? before->Value : 0.0;
-		const double afterValue = after ? after->Value : 0.0;
-		out << ' ' << metricNames[index] << "={before:" << beforeValue << ",after:" << afterValue
-			<< ",delta:";
-		if (afterValue < beforeValue)
-			out << "reset";
-		else
-			out << afterValue - beforeValue;
-		out << '}';
+	const auto describeCapture = [&](std::ostringstream &out, size_t index) {
+		const auto &work = captureWork[index];
+		out << "capture=" << captureLabels[index] << " SurfacePasses=" << work.SurfacePasses;
+		for (size_t counter = 0; counter < weatherWork.size(); ++counter)
+			out << ' ' << render::Describe(weatherWork[counter]) << '=' << work.Counts[counter];
 	};
 	const auto capture = [&](bool enabled) {
-		auto &metrics = captureMetrics[captureIndex++];
-		metrics.Before = readWeatherMetrics();
+		auto &recorded = captureWork[captureIndex];
+		render::RenderCounterReader work(fixture.Render);
 		environment.Weather.Enabled = enabled;
 		view.Damage.Scene = true;
 		const auto frame = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
-		metrics.SurfacePasses = frame.SurfacePasses;
-		metrics.After = readWeatherMetrics();
+		recorded.SurfacePasses = frame.SurfacePasses;
+		for (size_t counter = 0; counter < weatherWork.size(); ++counter)
+			recorded.Counts[counter] = work[weatherWork[counter]];
 		std::ostringstream captureDiagnostic;
-		const size_t labelIndex = captureIndex - 1;
-		captureDiagnostic << "capture=" << captureLabels[labelIndex]
-						  << " counter_scope=whole_render SurfacePasses=" << metrics.SurfacePasses;
-		for (size_t metricIndex = 0; metricIndex < metricNames.size(); ++metricIndex)
-			appendMetricDiagnostic(
-				captureDiagnostic, metricIndex, metrics.Before[metricIndex], metrics.After[metricIndex]
-			);
+		describeCapture(captureDiagnostic, captureIndex++);
 		INFO(captureDiagnostic.str());
 		REQUIRE(frame.Submitted);
 		REQUIRE(frame.SurfacePasses > 0);
@@ -1256,16 +1196,10 @@ static void CheckWeatherMirror(FixtureDevice &fixture, bool separateCaptures) {
 			}
 		}
 	std::ostringstream diagnostic;
-	diagnostic << "weather mirror diagnostics separate_captures=" << separateCaptures
-			   << " counter_scope=whole_render";
-	for (size_t captureIndex = 0; captureIndex < captureMetrics.size(); ++captureIndex) {
-		const auto &metrics = captureMetrics[captureIndex];
-		diagnostic << "\n capture=" << captureLabels[captureIndex]
-				   << " counter_scope=whole_render SurfacePasses=" << metrics.SurfacePasses;
-		for (size_t metricIndex = 0; metricIndex < metricNames.size(); ++metricIndex)
-			appendMetricDiagnostic(
-				diagnostic, metricIndex, metrics.Before[metricIndex], metrics.After[metricIndex]
-			);
+	diagnostic << "weather mirror diagnostics";
+	for (size_t index = 0; index < captureWork.size(); ++index) {
+		diagnostic << "\n ";
+		describeCapture(diagnostic, index);
 	}
 	diagnostic << "\n interior_rgb_stats rgb_units=rgb8_code";
 	for (size_t image = 0; image < captureLabels.size(); ++image) {
@@ -1294,7 +1228,7 @@ static void CheckWeatherMirror(FixtureDevice &fixture, bool separateCaptures) {
 	tolerance.Absolute = 2.0 / 255;
 	CheckImage(
 		fixture.Render,
-		separateCaptures ? "weather-mirror-separate-restored" : "weather-mirror-mixed-restored",
+		"weather-mirror-restored",
 		"tonemapped",
 		"fixed weather tick123; horizontal mirror; cloud slab24..40m; weather disabled after capture",
 		disabled.View(),
@@ -1304,9 +1238,8 @@ static void CheckWeatherMirror(FixtureDevice &fixture, bool separateCaptures) {
 }
 
 // Device particles reach mirror captures.
-static void CheckParticlesInMirror(FixtureDevice &fixture, bool separateCaptures) {
-	INFO("separate captures=" << separateCaptures);
-	InstallPortalFixture(fixture.Render, true, separateCaptures);
+static void CheckParticlesInMirror(FixtureDevice &fixture) {
+	InstallPortalFixture(fixture.Render, true);
 	const render::SceneTarget target{WIDTH, HEIGHT};
 	// Mirrors multiply the captured image by their pane tint.
 	auto pane = Plane(1, {0, 1, 0}, HALF_WIDTH, HALF_HEIGHT, core::Color3{1, 1, 1});
@@ -1379,15 +1312,13 @@ static void CheckParticlesInMirror(FixtureDevice &fixture, bool separateCaptures
 			if (red > green + 10 && red > before + 10) ++redPixels;
 		}
 	}
-	INFO("separate=" << separateCaptures << " particle pixels=" << redPixels);
+	INFO("particle pixels=" << redPixels);
 	CHECK(redPixels > 30);
 }
 
 // Editor ground grid reaches mirror captures.
-static void CheckGridInMirror(FixtureDevice &fixture, bool separateCaptures) {
-	INFO("separate captures=" << separateCaptures);
-	// Exact roundtrips cover current-frame recursion, without prior-frame feedback at the cutoff.
-	InstallPortalFixture(fixture.Render, true, separateCaptures, true);
+static void CheckGridInMirror(FixtureDevice &fixture) {
+	InstallPortalFixture(fixture.Render, true);
 	const render::SceneTarget target{WIDTH, HEIGHT};
 	auto pane = Plane(1, {0, 1, 0}, HALF_WIDTH, HALF_HEIGHT, core::Color3{1, 1, 1});
 	pane.Surface = 0;
@@ -1455,19 +1386,13 @@ static void CheckGridInMirror(FixtureDevice &fixture, bool separateCaptures) {
 	view.Grid.Offset = {.3f, 0, .4f};
 	render::OverlayImage overlay;
 	uint32_t capturedDrawCalls = 0;
-	double capturedRasterPasses = 0;
-	const auto rasterPasses = [] {
-		const core::Name name("render.transparent.raster_passes");
-		for (const auto &counter : core::Metrics::Snapshot().Counters)
-			if (counter.Name == name) return counter.Value;
-		return 0.0;
-	};
+	uint64_t capturedRasterPasses = 0;
 	const auto capture = [&] {
 		view.Damage.Scene = true;
-		const auto rasterPassesBefore = rasterPasses();
+		render::RenderCounterReader work(fixture.Render);
 		const auto frame = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
 		capturedDrawCalls = frame.DrawCalls;
-		capturedRasterPasses = rasterPasses() - rasterPassesBefore;
+		capturedRasterPasses = work[render::RenderCounter::TransparentRasterPasses];
 		CHECK(frame.SurfacePasses >= 2);
 		return CaptureResource(
 			fixture.Render, core::Name("tonemapped"), 0, WIDTH, HEIGHT, ImageFormat::Rgba8Unorm
@@ -1488,7 +1413,7 @@ static void CheckGridInMirror(FixtureDevice &fixture, bool separateCaptures) {
 			if (red > before + 10) ++gridPixels;
 		}
 	}
-	INFO("separate=" << separateCaptures << " grid pixels=" << gridPixels);
+	INFO("grid pixels=" << gridPixels);
 	CHECK(gridPixels > 30);
 	view.Grid.Enabled = false;
 	const auto restored = capture();
@@ -1690,11 +1615,9 @@ TEST_CASE(
 			CheckInterfaceOwner(fixture, hdr, placement);
 	for (const auto projection : {"perspective", "orthographic", "oblique"})
 		CheckLensInwardCurvature(fixture, projection);
-	for (const bool separateCaptures : {false, true}) {
-		CheckWeatherMirror(fixture, separateCaptures);
-		CheckParticlesInMirror(fixture, separateCaptures);
-		CheckGridInMirror(fixture, separateCaptures);
-	}
+	CheckWeatherMirror(fixture);
+	CheckParticlesInMirror(fixture);
+	CheckGridInMirror(fixture);
 	for (const bool lightFunction : {false, true})
 		CheckAuthoredSurfacesInMirror(fixture, lightFunction);
 	CheckLensOwners(fixture);

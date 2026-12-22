@@ -13,9 +13,11 @@
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/Game.hpp>
+#include <engine/physics/BodyMotion.hpp>
 #include <engine/physics/Characters.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/scene/AuthoredAffordance.hpp>
+#include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
@@ -25,6 +27,7 @@
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Fidelity.hpp>
 #include <engine/scene/characters/Intent.hpp>
+#include <engine/scene/environment/Gravity.hpp>
 #include <engine/script/CharacterController.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Runtime.hpp>
@@ -33,6 +36,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <chrono>
 #include <cmath>
@@ -320,6 +324,135 @@ TEST_CASE("a JavaScript world steps its characters in the Luau companion", "[gam
 	CHECK(walker.State(world) == "Running");
 }
 
+TEST_CASE("a script raises a character with HipHeight and lowers it again", "[game][charactercontroller]") {
+	using namespace game_character_controller_test;
+	const auto language = GENERATE(script::Language::Luau, script::Language::JavaScript);
+	World world(language);
+	world.Part(CFrame(Vector3{0.0f, 0.5f, -14.0f}), Vector3{20.0f, 1.0f, 20.0f});
+	const Walker walker(world, Vector3{0.0f, 0.0f, 0.0f});
+	world.Tick(5);
+	const auto set = [&](const std::string &height) {
+		const std::string call = language == script::Language::Luau ? ":" : ".";
+		const bool ran = world.Runtime->Run(
+			"workspace" + call + "FindFirstChildWhichIsA('Model')" + call +
+			"FindFirstChildWhichIsA('Humanoid').HipHeight = " + height
+		);
+		INFO(world.Runtime->LastError());
+		REQUIRE(ran);
+	};
+
+	set("2");
+	world.Tick(2);
+	CHECK(Feet(walker.Pose(world)) == Approx(2.0f).margin(0.05f));
+	CHECK(walker.Row(world).Grounded);
+	CHECK(walker.State(world) == "Idle");
+
+	// Up the kerb, over it, and off the ground in a jump as high as any.
+	walker.Steer(world, Vector3{0.0f, 0.0f, -1.0f});
+	world.Tick(45);
+	CHECK(walker.State(world) == "Running");
+	CHECK(Feet(walker.Pose(world)) == Approx(3.0f).margin(0.05f));
+	walker.Steer(world, Vector3{}, true);
+	world.Tick(10);
+	CHECK(Feet(walker.Pose(world)) > 3.5f);
+	walker.Steer(world, Vector3{});
+	world.Tick(120);
+	CHECK(walker.Row(world).Grounded);
+
+	// Let down onto the same ground, never in the air.
+	set("0");
+	world.Tick(1);
+	CHECK(walker.Row(world).Grounded);
+	CHECK(Feet(walker.Pose(world)) == Approx(1.0f).margin(0.05f));
+}
+
+TEST_CASE("a platform standing character is a loose body until it is let up", "[game][charactercontroller]") {
+	using namespace game_character_controller_test;
+	const auto language = GENERATE(script::Language::Luau, script::Language::JavaScript);
+	World world(language);
+	scene::PrepareGravity(world.Store);
+	scene::RegisterGravitySystem(world.Systems);
+	const Walker walker(world, Vector3{0.0f, 0.0f, 0.0f});
+	world.Tick(5);
+	const auto run = [&](const std::string &luau, const std::string &javascript) {
+		const bool ran = world.Runtime->Run(
+			language == script::Language::Luau
+				? "local humanoid = "
+				  "workspace:FindFirstChildWhichIsA('Model'):FindFirstChildWhichIsA('Humanoid')\n" +
+					  luau
+				: "{ const humanoid = workspace.FindFirstChildWhichIsA('Model')"
+				  ".FindFirstChildWhichIsA('Humanoid');\n" +
+					  javascript + "}"
+		);
+		INFO(world.Runtime->LastError());
+		REQUIRE(ran);
+	};
+	run(R"(
+humanoid:SetAttribute('Heard', '')
+local function hear(what) humanoid:SetAttribute('Heard', humanoid:GetAttribute('Heard') .. what .. ' ') end
+humanoid.StateChanged:Connect(function(_, new) hear(new) end)
+humanoid.PlatformStanding:Connect(function(active) hear(tostring(active)) end)
+humanoid.PlatformStand = true
+humanoid.RootPart:SetLinearVelocity(Vector3.new(6, 8, 0))
+humanoid.RootPart:SetAngularVelocity(Vector3.new(0, 0, 4))
+)",
+		R"(
+humanoid.SetAttribute('Heard', '');
+const hear = (what) => humanoid.SetAttribute('Heard', humanoid.GetAttribute('Heard') + what + ' ');
+humanoid.StateChanged.Connect((before, after) => hear(after));
+humanoid.PlatformStanding.Connect((active) => hear(String(active)));
+humanoid.PlatformStand = true;
+humanoid.RootPart.SetLinearVelocity(Vector3.new(6, 8, 0));
+humanoid.RootPart.SetAngularVelocity(Vector3.new(0, 0, 4));
+)");
+	// Thrown, spinning, and deaf to its driver.
+	walker.Steer(world, Vector3{0.0f, 0.0f, -1.0f}, true);
+	world.Tick(20);
+	CHECK(walker.State(world) == "PlatformStanding");
+	CHECK(walker.Pose(world).Position.X == Approx(2.0f).margin(0.3f));
+	CHECK(std::abs(walker.Pose(world).Position.Z) < 0.1f);
+	CHECK(Feet(walker.Pose(world)) > 1.0f);
+	CHECK(walker.Pose(world).UpVector().Y < 0.8f);
+
+	// A script puts it somewhere and it falls from there, to lie on its side.
+	walker.Steer(world, Vector3{});
+	run("humanoid.RootPart.CFrame = CFrame.new(20, 8, 0) * CFrame.Angles(0, 0, math.rad(80))",
+		"humanoid.RootPart.CFrame = CFrame.new(20, 8, 0).mul(CFrame.Angles(0, 0, 80 * Math.PI / 180));");
+	world.Tick(1);
+	CHECK(walker.Pose(world).Position.X == Approx(20.0f).margin(0.5f));
+	world.Tick(180);
+	CHECK(std::abs(walker.Pose(world).UpVector().Y) < 0.3f);
+	CHECK(walker.State(world) == "PlatformStanding");
+
+	run("humanoid.PlatformStand = false", "humanoid.PlatformStand = false;");
+	world.Tick(30);
+	CHECK(walker.State(world) == "Idle");
+	CHECK(walker.Pose(world).UpVector().Y == Approx(1.0f).margin(1e-3f));
+	CHECK(Feet(walker.Pose(world)) == Approx(0.0f).margin(0.05f));
+	walker.Steer(world, Vector3{0.0f, 0.0f, -1.0f});
+	world.Tick(30);
+	CHECK(walker.Pose(world).Position.Z < -4.0f);
+
+	// The state and the property are one thing.
+	run(R"(
+local heard = humanoid:GetAttribute('Heard')
+assert(string.find(heard, '^PlatformStanding true ') and string.find(heard, ' false '), heard)
+assert(humanoid:ChangeState(Enum.HumanoidStateType.PlatformStanding))
+assert(humanoid.PlatformStand)
+)",
+		R"(
+const heard = humanoid.GetAttribute('Heard');
+if (!heard.startsWith('PlatformStanding true ') || !heard.includes(' false ')) throw new Error(heard);
+if (!humanoid.ChangeState(Enum.HumanoidStateType.PlatformStanding)) throw new Error('refused');
+if (!humanoid.PlatformStand) throw new Error('not set');
+)");
+	world.Tick(2);
+	run("assert(humanoid:GetState() == 'PlatformStanding'); humanoid:ChangeState('GettingUp'); "
+		"assert(not humanoid.PlatformStand)",
+		"if (humanoid.GetState() !== 'PlatformStanding') throw new Error('state'); "
+		"humanoid.ChangeState('GettingUp'); if (humanoid.PlatformStand) throw new Error('still');");
+}
+
 TEST_CASE("two characters walking at each other stop at each other", "[game][charactercontroller]") {
 	using namespace game_character_controller_test;
 	World world;
@@ -331,6 +464,44 @@ TEST_CASE("two characters walking at each other stop at each other", "[game][cha
 	const float gap = east.Pose(world).Position.X - west.Pose(world).Position.X;
 	CHECK(gap >= 2.0f * scene::R6_CAPSULE_RADIUS - 0.01f);
 	CHECK(gap < 2.5f);
+}
+
+TEST_CASE("a knock moves a standing character, and counts once in the air", "[game][charactercontroller]") {
+	using namespace game_character_controller_test;
+	World world;
+	const Walker shoved(world, Vector3{0.0f, 0.0f, 0.0f}, "Shoved");
+	const Walker driven(world, Vector3{0.0f, 0.0f, 20.0f}, "Driven");
+	const Walker falling(world, Vector3{0.0f, 30.0f, 40.0f}, "Falling");
+	// A mob loaded from a file: a humanoid that names its root, and no `Character` row.
+	world.Store.Remove<scene::Character>(driven.Model);
+	world.Tick(3);
+	REQUIRE(shoved.Row(world).Grounded);
+	REQUIRE_FALSE(falling.Row(world).Grounded);
+
+	const float mass = scene::MassOf(
+		*world.Store.Get<scene::Collider>(shoved.Root),
+		*world.Store.Get<scene::RigidBody>(shoved.Root),
+		world.Store.Get<scene::PhysicsProperties>(shoved.Root)
+	);
+	REQUIRE(physics::ApplyImpulse(world.Store, shoved.Root, Vector3{10.0f * mass, 0.0f, 0.0f}));
+	REQUIRE(physics::SetLinearVelocity(world.Store, driven.Root, Vector3{10.0f, 0.0f, 0.0f}));
+	const float before = world.Store.Get<scene::Motion>(falling.Root)->Linear.Y;
+	REQUIRE(physics::ApplyImpulse(world.Store, falling.Root, Vector3{0.0f, 5.0f * mass, 0.0f}));
+	world.Tick(6);
+
+	// A tenth of a second at ten metres per second, a little lost to the decay.
+	CHECK(shoved.Pose(world).Position.X == Approx(1.0f).margin(0.15f));
+	CHECK(driven.Pose(world).Position.X == Approx(1.0f).margin(0.15f));
+	// The knock in the air counts once; only gravity works on it after.
+	const float gravity = scene::Gravity{}.Acceleration.Y;
+	const float after = world.Store.Get<scene::Motion>(falling.Root)->Linear.Y;
+	CHECK(after == Approx(before + 5.0f + gravity * 6.0f * TICK).margin(0.05f));
+
+	// A velocity of nothing stops it where it is.
+	REQUIRE(physics::SetLinearVelocity(world.Store, driven.Root, Vector3{}));
+	const float held = driven.Pose(world).Position.X;
+	world.Tick(6);
+	CHECK(driven.Pose(world).Position.X == Approx(held).margin(0.01f));
 }
 
 TEST_CASE("pushing into a Climbable wall climbs it and names the affordance", "[game][charactercontroller]") {
@@ -391,6 +562,13 @@ TEST_CASE(
 	CHECK(copy.Humanoid.Grounded == walker.Row(world).Grounded);
 	// It stepped onto the kerb on the way.
 	CHECK(walker.Pose(world).Position.X > 10.0f);
+
+	// A step of no time, turning round at full speed, leaves it as it was.
+	const Vector3 speed = copy.Velocity;
+	const Vector3 place = copy.Frame.Position;
+	REQUIRE(script::PredictCharacter(world.Store, walker.Root, copy, {Vector3{-1, 0, 0}, {}, false}, 0.0f));
+	CHECK((copy.Velocity - speed).Magnitude() == 0.0f);
+	CHECK((copy.Frame.Position - place).Magnitude() == 0.0f);
 }
 
 TEST_CASE("character step cost with 300 walkers", "[game][charactercontroller][.][bench]") {
@@ -453,6 +631,7 @@ TEST_CASE("crowd tick cost with and without simulation LOD", "[game][characterco
 		constexpr int TICKS = 240;
 		double tick = 0.0;
 		double step = 0.0;
+		double animate = 0.0;
 		for (int frame = 0; frame < TICKS; ++frame) {
 			for (size_t index = 0; index < walkers.size(); ++index) {
 				const Vector3 at = walkers[index].Pose(world).Position;
@@ -465,13 +644,15 @@ TEST_CASE("crowd tick cost with and without simulation LOD", "[game][characterco
 			tick +=
 				std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - started).count();
 			step += core::Metrics::GetGauge("character.step.microseconds")->Value;
+			animate += core::Metrics::GetGauge("character.animate.microseconds")->Value;
 		}
 		uint32_t tiers[4] = {};
 		for (const Walker &walker : walkers)
 			tiers[static_cast<size_t>(Fidelity(world, walker).Tier)]++;
 		std::cout << "crowd 300 characters, LOD " << (tiered ? "on " : "off") << ": tick " << tick / TICKS
 				  << " us, character.step " << step / TICKS << " us; full " << tiers[0] << ", reduced "
-				  << tiers[1] << ", coarse " << tiers[2] << ", dormant " << tiers[3] << "\n";
+				  << tiers[1] << ", coarse " << tiers[2] << ", dormant " << tiers[3] << "; character.animate "
+				  << animate / TICKS << " us\n";
 	}
 }
 

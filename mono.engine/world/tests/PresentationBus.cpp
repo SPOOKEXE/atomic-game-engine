@@ -598,8 +598,25 @@ TEST_CASE("host retirement purges queued images and retains the session tombston
 	CHECK(bus.RegisterRemote(host, directory.Endpoints.front()) == Status::StaleEndpoint);
 	bus.RetireHost({});
 	CHECK(bus.Lookup("near", "image") == local);
+
+	// A forgotten host leaves no tombstone, so any number of one-off hosts fit
+	// in the bounded table.
+	for (uint32_t index = 0; index <= engine::world::PresentationLimits{}.Endpoints; index++) {
+		const Name once("once." + std::to_string(index));
+		REQUIRE(bus.ApplyDirectory(once, {2, 1, {{"far", "image", 2, 1}}}) == Status::Ok);
+		bus.ForgetHost(once);
+		CHECK(bus.Lookup("far", "image").World.empty());
+	}
 	directory.Session++;
 	directory.Endpoints.front().Session++;
+	REQUIRE(bus.ApplyDirectory(host, directory) == Status::Ok);
+	CHECK(bus.Lookup("far", "image") == directory.Endpoints.front());
+
+	// A session is a random number, so the next process under the name may draw
+	// a lower one. Only a host that is still there must count up.
+	directory.Session = directory.Endpoints.front().Session = 1;
+	CHECK(bus.ApplyDirectory(host, directory) == Status::StaleEndpoint);
+	bus.RetireHost(host);
 	REQUIRE(bus.ApplyDirectory(host, directory) == Status::Ok);
 	CHECK(bus.Lookup("far", "image") == directory.Endpoints.front());
 }

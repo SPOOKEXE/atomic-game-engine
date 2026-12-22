@@ -24,16 +24,15 @@
 // centimetres over a four-kilometre world is a different number over a 128-metre
 // one, so the grid below is stated as *the world's extent divided into steps*
 // and the error it introduces is stated in metres rather than hoped for.
-// `WorldBounds::HalfExtent` is the world's half of that pair and defaults to the
-// same 2048 m; `WireCoversWorld` is how a world says it fits.
+// `WorldBounds::HalfExtent` is the world's half of that pair; `WireCoversWorld`
+// says whether a world of that size fits the grid.
 //
-// **Outside the stated extent, a coordinate is clamped and never wrapped.** A
-// clamped entity is visibly stuck against the boundary of the world it was
-// declared to be inside, which is a wrong answer somebody can see and locate. A
-// wrapped one is at the far side of the world, indistinguishable from a
-// teleport the server meant - the silent aliasing this file refuses. Every
-// decode clamps as well as every encode, because the sixteen bits arriving from
-// a peer are not the sixteen bits an encoder wrote.
+// **A position outside the grid crosses as three floats, marked by the one
+// axis code the grid never uses.** Only the rows out there pay for it, and they
+// arrive where they are instead of against a wall at the grid's edge. A
+// velocity outside its grid is clamped and never wrapped. Every decode clamps
+// as well as every encode, because the bits arriving from a peer are not the
+// bits an encoder wrote.
 //
 // @tier L7 · shared
 
@@ -47,7 +46,7 @@ namespace engine::scene {
 	// sixteen-bit quantity here.
 	//
 	// **32767 of the 32768 a signed sixteen-bit code offers, and the one that
-	// is dropped buys symmetry.** With all 32768 the negative edge would reach
+	// is dropped buys symmetry, and marks a wide position.** With all 32768 the negative edge would reach
 	// one step further than the positive one, so `+HalfExtent` would not be
 	// representable, an entity pinned against the far wall - which is exactly
 	// where `Bounce` puts one - would decode a whole step short, and the error
@@ -55,20 +54,21 @@ namespace engine::scene {
 	// bound with an exception in it.
 	inline constexpr int32_t WIRE_STEPS = 32767;
 
-	// How far the position grid reaches from the origin, in metres.
-	//
-	// The same 2048 m `WorldBounds::HalfExtent` defaults to, and that is not a
-	// coincidence: this is the world's extent expressed on the wire. A world
-	// authored larger does not silently lose entities - it has them clamped to
-	// this, which `WireCoversWorld` is for saying at the place the size is
-	// chosen rather than discovering per entity.
+	// How far the position grid reaches from the origin, in metres. A position
+	// past it on any axis crosses in the wide form.
 	inline constexpr float WIRE_POSITION_HALF_EXTENT_METRES = 2048.0f;
 
 	// Metres between two adjacent position codes: 6.250 cm at 2048 m.
 	inline constexpr float WIRE_POSITION_STEP_METRES =
 		WIRE_POSITION_HALF_EXTENT_METRES / static_cast<float>(WIRE_STEPS);
 
-	// The most a decoded coordinate differs from the one encoded, in metres.
+	// The farthest from the origin a position may cross at, in metres, on each
+	// axis. A float is already 64 m coarse here. It bounds what a peer can put
+	// in a world, so that a square of it is still finite.
+	inline constexpr float WIRE_POSITION_LIMIT_METRES = 1'073'741'824.0f;
+
+	// The most a decoded coordinate on the grid differs from the one encoded, in
+	// metres. One in the wide form is exact.
 	//
 	// **Half a step, everywhere in the world including both edges** - 3.125 cm
 	// at the extent above. Per axis, so the worst case on a 3D distance is
@@ -163,27 +163,30 @@ namespace engine::scene {
 	// store: three sixteen-bit axes and one packed rotation.
 	inline constexpr uint32_t WIRE_TRANSFORM_BYTES = 10;
 
+	// Bytes one occupies when its position is outside the grid: the mark, three
+	// floats and one packed rotation.
+	inline constexpr uint32_t WIRE_TRANSFORM_WIDE_BYTES = 18;
+
 	// Bytes one `Motion` occupies on the wire, against twenty-four in the
 	// store: six sixteen-bit axes.
 	inline constexpr uint32_t WIRE_MOTION_BYTES = 12;
 
 	// Whether the position grid covers a world of this size.
 	//
-	// **The check belongs where a world's size is authored**, because that is
-	// the one place that knows the number and the only place that can do
-	// anything about it. A world larger than this still replicates; its
-	// entities are clamped to `WIRE_POSITION_HALF_EXTENT_METRES` and pile up
-	// against a wall that is not the world's.
+	// A larger world still replicates. What is outside the grid costs
+	// `WIRE_TRANSFORM_WIDE_BYTES` a row and leaves the pose lane, so a game that
+	// plays out there wants a world origin that follows it.
 	//
 	// @param halfExtent The world's `WorldBounds::HalfExtent`, in metres.
-	// @return `true` when every position in that world is representable.
+	// @return `true` when every position in that world crosses in the short form.
 	constexpr bool WireCoversWorld(float halfExtent) {
 		return halfExtent <= WIRE_POSITION_HALF_EXTENT_METRES;
 	}
 
 	// The compact form `Transform` crosses a replication wire in.
 	//
-	// @return Ten bytes: three quantised axes and one packed rotation.
+	// @return Ten bytes, three quantised axes and one packed rotation, or
+	//         `WIRE_TRANSFORM_WIDE_BYTES` for a position outside the grid.
 	ecs::WireFormat TransformWire();
 
 	// The compact form `Motion` crosses a replication wire in.

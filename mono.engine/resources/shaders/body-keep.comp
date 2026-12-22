@@ -1,0 +1,18 @@
+#version 450
+
+// Puts aside the velocities the step ends with, before the settling sweeps
+// change them to ones that only take bodies out of each other.
+#extension GL_GOOGLE_include_directive : require
+#include "body-common.glsl"
+#include "body-active.glsl"
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 0, std430) readonly buffer Motions { BodyMotion rows[]; } motions;
+layout(set = 0, binding = 1, std430) readonly buffer Counters { uint words[]; } counters;
+layout(set = 1, binding = 0, std430) buffer Bodies { ActiveBody rows[]; } bodies;
+
+void main() {
+	uint index = gl_GlobalInvocationID.x;
+	if (index >= counters.words[COUNT_ACTIVE]) return;
+	bodies.rows[index].Linear = motions.rows[index].Linear;
+	bodies.rows[index].Angular = motions.rows[index].Angular;
+}

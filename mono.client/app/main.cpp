@@ -8,6 +8,8 @@
 #include <engine/core/Arguments.hpp>
 #include <engine/core/Config.hpp>
 #include <engine/core/Flags.hpp>
+#include <engine/core/FrameGraph.hpp>
+#include <engine/core/Locale.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/game/Game.hpp>
@@ -138,6 +140,10 @@ int main(int argc, char **argv) {
 	);
 	arguments.Value("width", "PX", "Window width (default 1280)");
 	arguments.Value("height", "PX", "Window height (default 720)");
+	arguments.Value(
+		"device", "ID", "Play as another device, such as phone-notch or tablet-10: size, insets and input"
+	);
+	arguments.Flag("landscape", "Hold --device sideways");
 	arguments.Value("interface-scale", "FACTOR", "Screen interface scale (default 1.0)");
 	arguments.Value("text-scale", "FACTOR", "Screen text accessibility scale (default 1.0)");
 	arguments.Value("profiler-tab", "NAME", "frame, categories, systems, counters or heap");
@@ -216,7 +222,9 @@ int main(int argc, char **argv) {
 		"TEXT",
 		"Type this into the focused TextBox once, mid-run. Pairs with --click; see Options::TypedText"
 	);
-	arguments.Value("locale", "TAG", "Use this localization tag for the interface, for example fr-CA");
+	arguments.Value(
+		"locale", "TAG", "Show the interface in this locale, for example fr-CA. Follows the system without it"
+	);
 	arguments.Value(
 		"capture",
 		"PATH",
@@ -230,7 +238,10 @@ int main(int argc, char **argv) {
 		"capture-alpha", "PHASE", "Fix interpolation to [0, 1) for --capture-sequence comparisons"
 	);
 	arguments.Value(
-		"frame-timings", "PATH", "Write one CSV row per drawn frame: interval, CPU step and resolved GPU ms"
+		"frame-timings",
+		"PATH",
+		"Write one CSV row per drawn frame: interval, CPU step and resolved GPU ms; PATH.passes.csv gets GPU "
+		"ms per pass"
 	);
 
 	const auto parsed = arguments.Parse(argc, argv);
@@ -286,6 +297,8 @@ int main(int argc, char **argv) {
 	client::Options options = client::OptionsFromFlags();
 	options.Width = static_cast<int>(arguments.GetInteger("width", options.Width));
 	options.Height = static_cast<int>(arguments.GetInteger("height", options.Height));
+	if (auto device = arguments.Get("device")) options.Device = *device;
+	options.DeviceLandscape = arguments.Has("landscape");
 	options.InterfaceScale =
 		static_cast<float>(arguments.GetNumber("interface-scale", options.InterfaceScale));
 	options.TextScale = static_cast<float>(arguments.GetNumber("text-scale", options.TextScale));
@@ -300,15 +313,11 @@ int main(int argc, char **argv) {
 	options.MaximumFrames = arguments.GetInteger("frames", -1);
 	options.DataFactory = arguments.Has("data-factory");
 	if (auto locale = arguments.Get("locale")) {
-		if (locale->empty() || locale->size() > engine::gui::LocalizationCatalogue::MAXIMUM_LOCALE_BYTES) {
-			std::fprintf(
-				stderr,
-				"--locale must contain 1 to %zu bytes.\n",
-				engine::gui::LocalizationCatalogue::MAXIMUM_LOCALE_BYTES
-			);
+		options.Locale = engine::core::NormalizeLocale(*locale);
+		if (options.Locale.empty()) {
+			std::fprintf(stderr, "--locale must be a locale tag such as fr or pt-BR.\n");
 			return 2;
 		}
-		options.Locale = *locale;
 	}
 	if (auto world = arguments.Get("presentation-world")) options.PresentationWorld = *world;
 	if (arguments.Has("presentation-session")) {
@@ -665,7 +674,11 @@ int main(int argc, char **argv) {
 	// declaration that disagrees with one already held is a readable refusal.
 	engine::ecs::Components::Seal();
 
+	// The profiler's sums and averages run beside the frame, not in it. A
+	// benchmark reads each frame back as it ends, so it keeps them inline.
+	engine::core::FrameGraph::SetBackgroundAnalysis(!arguments.Has("benchmark-report"));
 	const int runResult = client.Run();
+	engine::core::FrameGraph::SetBackgroundAnalysis(false);
 	if (frameChannel) {
 		const bool observationsCompleted = frameChannel->Finish(runResult);
 		client.Shutdown();

@@ -19,6 +19,7 @@
 // The colour is a function of the face's own index, so it is the same colour
 // every frame - a hash that changed per frame would be a shape that flickers.
 
+#include <engine/collision/CompoundHull.hpp>
 #include <engine/collision/ConvexHull.hpp>
 #include <engine/collision/TriangleMesh.hpp>
 #include <engine/core/types/CFrame.hpp>
@@ -33,6 +34,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <imgui.h>
+#include <optional>
 #include <studio/Editor.hpp>
 #include <studio/Viewports.hpp>
 
@@ -208,6 +210,9 @@ namespace studio {
 					shapes != nullptr ? shapes->FindMesh(collider.Geometry) : nullptr;
 				const engine::collision::ConvexHull *hull =
 					shapes != nullptr ? shapes->FindHull(collider.Geometry) : nullptr;
+				const engine::collision::CompoundHull *compound =
+					shapes != nullptr ? shapes->FindCompound(collider.Geometry) : nullptr;
+				if (compound != nullptr && !compound->Solid()) compound = nullptr;
 
 				// **Which of the three this part has, rather than only the
 				// one in force.** A `MeshPart` carries a bound and its
@@ -254,6 +259,54 @@ namespace studio {
 						face(quad, 4, colour);
 						for (int edge = 0; edge < 4; edge++) {
 							segment(quad[edge], quad[(edge + 1) % 4], colour);
+						}
+					}
+				};
+
+				// One convex hull: a shade per face, or one shade for the whole of
+				// it when it is a piece of a compound.
+				const auto drawHull = [&](const engine::collision::ConvexHull &shape,
+										  std::optional<uint32_t> piece) {
+					for (size_t at = 0; at < shape.Faces.size(); at++) {
+						const engine::collision::HullFace &loop = shape.Faces[at];
+						const ImU32 colour = ColourOf(tint, piece.value_or(static_cast<uint32_t>(at)));
+
+						Vector3 polygon[8];
+						const size_t corners = std::min<size_t>(loop.IndexCount, 8);
+						for (size_t corner = 0; corner < corners; corner++) {
+							polygon[corner] =
+								frame.Position +
+								frame.VectorToWorldSpace(shape.Points[shape.Loops[loop.FirstIndex + corner]]);
+						}
+						if (corners == loop.IndexCount) {
+							face(polygon, corners, colour);
+						}
+
+						for (uint32_t corner = 0; corner < loop.IndexCount; corner++) {
+							const Vector3 &from = shape.Points[shape.Loops[loop.FirstIndex + corner]];
+							const Vector3 &to =
+								shape.Points[shape.Loops[loop.FirstIndex + (corner + 1) % loop.IndexCount]];
+							segment(
+								frame.Position + frame.VectorToWorldSpace(from),
+								frame.Position + frame.VectorToWorldSpace(to),
+								colour
+							);
+						}
+					}
+
+					// **A hull with no faces still shows its points**, which
+					// is the flat, straight and single-point output
+					// `collision::BuildConvexHull` produces deliberately.
+					// Drawing nothing for one would read as a collider that
+					// is not there.
+					if (!shape.Solid()) {
+						const ImU32 colour = ColourOf(tint, piece.value_or(0));
+						for (size_t at = 0; at + 1 < shape.Points.size(); at++) {
+							segment(
+								frame.Position + frame.VectorToWorldSpace(shape.Points[at]),
+								frame.Position + frame.VectorToWorldSpace(shape.Points[at + 1]),
+								colour
+							);
 						}
 					}
 				};
@@ -413,47 +466,17 @@ namespace studio {
 						break;
 					}
 
-					for (size_t at = 0; at < hull->Faces.size(); at++) {
-						const engine::collision::HullFace &loop = hull->Faces[at];
-						const ImU32 colour = ColourOf(tint, static_cast<uint32_t>(at));
+					drawHull(*hull, std::nullopt);
+					break;
+				}
 
-						Vector3 polygon[8];
-						const size_t corners = std::min<size_t>(loop.IndexCount, 8);
-						for (size_t corner = 0; corner < corners; corner++) {
-							polygon[corner] =
-								frame.Position +
-								frame.VectorToWorldSpace(hull->Points[hull->Loops[loop.FirstIndex + corner]]);
-						}
-						if (corners == loop.IndexCount) {
-							face(polygon, corners, colour);
-						}
-
-						for (uint32_t corner = 0; corner < loop.IndexCount; corner++) {
-							const Vector3 &from = hull->Points[hull->Loops[loop.FirstIndex + corner]];
-							const Vector3 &to =
-								hull->Points[hull->Loops[loop.FirstIndex + (corner + 1) % loop.IndexCount]];
-							segment(
-								frame.Position + frame.VectorToWorldSpace(from),
-								frame.Position + frame.VectorToWorldSpace(to),
-								colour
-							);
-						}
+				case engine::scene::ShapeKind::Compound: {
+					if (compound == nullptr) {
+						unresolved();
+						break;
 					}
-
-					// **A hull with no faces still shows its points**, which
-					// is the flat, straight and single-point output
-					// `collision::BuildConvexHull` produces deliberately.
-					// Drawing nothing for one would read as a collider that
-					// is not there.
-					if (!hull->Solid()) {
-						const ImU32 colour = ColourOf(tint, 0);
-						for (size_t at = 0; at + 1 < hull->Points.size(); at++) {
-							segment(
-								frame.Position + frame.VectorToWorldSpace(hull->Points[at]),
-								frame.Position + frame.VectorToWorldSpace(hull->Points[at + 1]),
-								colour
-							);
-						}
+					for (uint32_t piece = 0; piece < compound->Hulls.size(); piece++) {
+						drawHull(compound->Hulls[piece], piece);
 					}
 					break;
 				}
@@ -466,7 +489,7 @@ namespace studio {
 
 					const size_t triangles = std::min(soup->TriangleCount(), OUTLINE_TRIANGLES);
 					for (size_t triangle = 0; triangle < triangles; triangle++) {
-						const engine::collision::Triangle corners = soup->TriangleAt(triangle);
+						const engine::core::math::Triangle corners = soup->TriangleAt(triangle);
 						const ImU32 colour = ColourOf(tint, static_cast<uint32_t>(triangle));
 
 						const Vector3 points[3]{

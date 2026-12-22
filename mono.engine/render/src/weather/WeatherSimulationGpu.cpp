@@ -1,6 +1,7 @@
 #include "weather/WeatherSimulationGpu.hpp"
 
 #include "diagnostics/GpuTransfers.hpp"
+#include "pipeline/RenderCounters.hpp"
 #include "resources/GpuHeap.hpp"
 
 #include <engine/core/FrameGraph.hpp>
@@ -33,7 +34,7 @@ namespace engine::render {
 			info.usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
 			info.size = bytes;
 			auto *buffer = gpu::CreateBuffer(device, &info);
-			if (buffer) core::Metrics::Count("render.weather.stateful.allocated_bytes", bytes);
+			if (buffer) Count(RenderCounter::WeatherStatefulAllocatedBytes, bytes);
 			return buffer;
 		}
 
@@ -58,12 +59,41 @@ namespace engine::render {
 			info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
 			info.size = ((count + 63) / 64) * 32;
 			state.Readback = gpu::CreateTransferBuffer(device, &info);
-			if (state.Readback) core::Metrics::Count("render.weather.stateful.allocated_bytes", info.size);
+			if (state.Readback) Count(RenderCounter::WeatherStatefulAllocatedBytes, info.size);
 			return state.PublishedCells && state.WorkingCells[0] && state.WorkingCells[1] &&
 				   state.ForcedCells && state.ProjectedCells && state.Scratch[0] && state.Scratch[1] &&
 				   state.Diagnostics && state.PublishedPacked && state.StagingPacked && state.Readback &&
 				   state.PublishedTerrain && state.StagingTerrain && state.PublishedRain &&
 				   state.WorkingRain[0] && state.WorkingRain[1];
+		}
+
+		// Sizes the hail and storm buffers for one transaction. A growing hail buffer drops its contents,
+		// which happens only when a checkpoint that carries hail replaces a definition without any.
+		bool AllocateStorm(
+			SDL_GPUDevice *device,
+			WeatherSimulationGpu &state,
+			const weather::SimulationDefinition &definition,
+			size_t frameBytes
+		) {
+			const uint32_t hailBytes = definition.Storm.HailIntensity > 0 ? state.CellCount * 8 : 16;
+			if (state.HailBytes < hailBytes) {
+				state.HailBytes = hailBytes;
+				for (auto **buffer : {&state.PublishedHail, &state.WorkingHail[0], &state.WorkingHail[1]}) {
+					gpu::ReleaseBuffer(device, *buffer);
+					*buffer = Buffer(device, hailBytes);
+				}
+			}
+			const uint32_t stormBytes =
+				std::bit_ceil(static_cast<uint32_t>(std::max<size_t>(16, frameBytes)));
+			if (state.StormFrameBytes < stormBytes) {
+				state.StormFrameBytes = stormBytes;
+				gpu::ReleaseBuffer(device, state.StormFrames);
+				state.StormFrames = Buffer(device, stormBytes);
+			}
+			// Forgetting a size makes the next transaction try that buffer again.
+			if (!state.PublishedHail || !state.WorkingHail[0] || !state.WorkingHail[1]) state.HailBytes = 0;
+			if (!state.StormFrames) state.StormFrameBytes = 0;
+			return state.HailBytes > 0 && state.StormFrameBytes > 0;
 		}
 
 		bool Upload(
@@ -94,7 +124,7 @@ namespace engine::render {
 			gpu::UploadBuffer(pass, &source, &destination, false, "weather simulation");
 			SDL_EndGPUCopyPass(pass);
 			gpu::ReleaseTransferBuffer(device, transfer);
-			core::Metrics::Count("render.weather.stateful.upload_bytes", info.size);
+			Count(RenderCounter::WeatherStatefulUploadBytes, info.size);
 			return true;
 		}
 
@@ -110,29 +140,35 @@ namespace engine::render {
 			SDL_GPUBuffer *outputScratch,
 			SDL_GPUBuffer *terrain,
 			SDL_GPUBuffer *inputRain,
-			SDL_GPUBuffer *outputRain
+			SDL_GPUBuffer *outputRain,
+			SDL_GPUBuffer *inputHail,
+			SDL_GPUBuffer *outputHail
 		) {
-			SDL_GPUStorageBufferReadWriteBinding outputs[5]{};
-			SDL_GPUBuffer *outputBuffers[5]{
-				outputCells, outputScratch, state.StagingPacked, state.Diagnostics, outputRain
+			SDL_GPUBuffer *outputBuffers[]{
+				outputCells, outputScratch, state.StagingPacked, state.Diagnostics, outputRain, outputHail
 			};
-			for (size_t index = 0; index < 5; ++index) {
+			SDL_GPUStorageBufferReadWriteBinding outputs[std::size(outputBuffers)]{};
+			for (size_t index = 0; index < std::size(outputs); ++index) {
 				outputs[index].buffer = outputBuffers[index];
 				outputs[index].cycle = false;
 			}
-			auto *pass = SDL_BeginGPUComputePass(command, nullptr, 0, outputs, 5);
+			auto *pass = SDL_BeginGPUComputePass(
+				command, nullptr, 0, outputs, static_cast<Uint32>(std::size(outputs))
+			);
 			if (!pass) return false;
 			SDL_BindGPUComputePipeline(pass, pipeline);
-			SDL_GPUBuffer *inputs[5]{inputCells, projectedCells, inputScratch, terrain, inputRain};
-			SDL_BindGPUComputeStorageBuffers(pass, 0, inputs, 5);
+			SDL_GPUBuffer *inputs[]{
+				inputCells, projectedCells, inputScratch, terrain, inputRain, inputHail, state.StormFrames
+			};
+			SDL_BindGPUComputeStorageBuffers(pass, 0, inputs, static_cast<Uint32>(std::size(inputs)));
 			SDL_PushGPUComputeUniformData(command, 0, &uniforms, sizeof(uniforms));
 			const uint32_t workItems = uniforms.Grid[3] == 7 ? (state.CellCount + 63) / 64 : state.CellCount;
 			const uint32_t groups = (workItems + 63) / 64;
 			SDL_DispatchGPUCompute(pass, groups, 1, 1);
 			++state.RecordedDispatches;
 			SDL_EndGPUComputePass(pass);
-			core::Metrics::Count("render.weather.stateful.dispatches", 1);
-			core::Metrics::Count("render.weather.stateful.workgroups", groups);
+			Count(RenderCounter::WeatherStatefulDispatches, 1);
+			Count(RenderCounter::WeatherStatefulWorkgroups, groups);
 			return true;
 		}
 
@@ -183,7 +219,7 @@ namespace engine::render {
 		const weather::SimulationDefinition *expectedDefinition,
 		bool boundReplayTarget
 	) {
-		ENGINE_PROFILE_CAT("weather resident evolution", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("weather resident evolution", core::ProfileCategory::Weather);
 		state.LastSubmittedDispatches = 0;
 		state.RecordedDispatches = 0;
 		if (!device || !pipeline || state.Fence || !ValidProfile(profile)) return false;
@@ -226,15 +262,38 @@ namespace engine::render {
 		if (boundReplayTarget)
 			targetTick =
 				std::min(targetTick, tick + std::min<uint64_t>(maximumReplayTicks, UINT64_MAX - tick));
-		if (targetTick < tick || targetTick - tick > maximumReplayTicks || maximumReplayTicks > 128 ||
-			definition.MaximumStateBytes <
-				uint64_t(state.CellCount ? state.CellCount : decoded.Cells.size()) * 260 +
-					((uint64_t(state.CellCount ? state.CellCount : decoded.Cells.size()) + 63) / 64) * 32)
+		if (targetTick < tick || targetTick - tick > maximumReplayTicks || maximumReplayTicks > 128)
+			return false;
+		const auto forcingAt = [&](uint64_t at) -> const weather::SimulationForcing & {
+			const auto found = std::upper_bound(
+				history.begin(), history.end(), at, [](uint64_t wanted, const auto &forcing) {
+					return wanted < forcing.Tick;
+				}
+			);
+			return *std::prev(found);
+		};
+		const auto &groundHeights = checkpoint.empty() ? state.GroundHeights : decoded.GroundHeightMetres;
+		const uint64_t firstTick = tick;
+		// One frame per tick to run and one for the packed result.
+		std::vector<std::array<float, 4>> stormRows;
+		std::vector<int32_t> stormFrames;
+		for (uint64_t at = tick;; ++at) {
+			stormFrames.push_back(
+				AppendStormFrame(stormRows, definition, forcingAt(at), at, groundHeights, profile)
+			);
+			if (at == targetTick) break;
+		}
+		const std::span stormBytes = std::as_bytes(std::span(stormRows));
+		const uint64_t cellCount = state.CellCount ? state.CellCount : decoded.Cells.size();
+		const uint64_t cellBytes = definition.Storm.HailIntensity > 0 ? 284 : 260;
+		if (definition.MaximumStateBytes <
+			cellCount * cellBytes + ((cellCount + 63) / 64) * 32 + stormBytes.size())
 			return false;
 		if (!state.CellCount && !Allocate(device, state, static_cast<uint32_t>(decoded.Cells.size()))) {
 			ReleaseWeatherSimulationGpu(device, state);
 			return false;
 		}
+		if (!AllocateStorm(device, state, definition, stormBytes.size())) return false;
 		if (!state.Published) state.Definition = definition;
 		if (!state.TimingAttempted) {
 			state.TimingAttempted = true;
@@ -258,6 +317,7 @@ namespace engine::render {
 		uint32_t currentIndex = 0;
 		SDL_GPUBuffer *currentCells = state.PublishedCells;
 		SDL_GPUBuffer *currentRain = state.PublishedRain;
+		SDL_GPUBuffer *currentHail = state.PublishedHail;
 		SDL_GPUBuffer *terrain = checkpoint.empty() ? state.PublishedTerrain : state.StagingTerrain;
 		if (!checkpoint.empty()) {
 			std::vector<uint32_t> flags(state.CellCount);
@@ -274,7 +334,17 @@ namespace engine::render {
 				return cancel();
 			currentCells = state.WorkingCells[0];
 			currentRain = state.WorkingRain[0];
+			currentHail = state.WorkingHail[0];
+			if (definition.Storm.HailIntensity > 0) {
+				std::vector<std::array<float, 2>> hail(state.CellCount);
+				for (uint32_t index = 0; index < state.CellCount; ++index)
+					hail[index] = {
+						decoded.HailKilogramsPerCubicMetre[index], decoded.HailStonesPerCubicMetre[index]
+					};
+				if (!Upload(device, command, currentHail, std::as_bytes(std::span(hail)))) return cancel();
+			}
 		}
+		if (!stormBytes.empty() && !Upload(device, command, state.StormFrames, stormBytes)) return cancel();
 		const auto dispatch = [&](const SimulationGpuUniforms &uniforms,
 								  SDL_GPUBuffer *cells,
 								  SDL_GPUBuffer *projected,
@@ -293,19 +363,19 @@ namespace engine::render {
 				nextScratch,
 				terrain,
 				currentRain,
-				state.WorkingRain[currentRain == state.WorkingRain[0] ? 1 : 0]
+				state.WorkingRain[currentRain == state.WorkingRain[0] ? 1 : 0],
+				currentHail,
+				state.WorkingHail[currentHail == state.WorkingHail[0] ? 1 : 0]
 			);
 		};
-		const auto forcingAt = [&](uint64_t at) -> const weather::SimulationForcing & {
-			const auto found = std::upper_bound(
-				history.begin(), history.end(), at, [](uint64_t wanted, const auto &forcing) {
-					return wanted < forcing.Tick;
-				}
-			);
-			return *std::prev(found);
-		};
+		const auto uniformsAt =
+			[&](const weather::SimulationForcing &forcing, uint32_t phase, float seconds) {
+				return SimulationUniforms(
+					definition, forcing, phase, seconds, profile, stormFrames[tick - firstTick]
+				);
+			};
 		if (!dispatch(
-				SimulationUniforms(definition, forcingAt(tick), 6, 1, profile),
+				uniformsAt(forcingAt(tick), 6, 1),
 				currentCells,
 				state.PublishedCells,
 				state.Scratch[0],
@@ -319,9 +389,7 @@ namespace engine::render {
 			if (!substeps) return cancel();
 			const float seconds = 1.0f / (static_cast<float>(definition.TickRate) * *substeps);
 			for (uint32_t substep = 0; substep < *substeps; ++substep) {
-				const auto uniforms = [&](uint32_t phase) {
-					return SimulationUniforms(definition, forcing, phase, seconds, profile);
-				};
+				const auto uniforms = [&](uint32_t phase) { return uniformsAt(forcing, phase, seconds); };
 				if (!dispatch(
 						uniforms(0),
 						currentCells,
@@ -375,11 +443,12 @@ namespace engine::render {
 				currentIndex = nextIndex;
 				currentCells = state.WorkingCells[currentIndex];
 				currentRain = state.WorkingRain[currentIndex];
+				currentHail = state.WorkingHail[currentIndex];
 			}
 			++tick;
 		}
 		if (!dispatch(
-				SimulationUniforms(definition, forcingAt(tick), 5, 1, profile),
+				uniformsAt(forcingAt(tick), 5, 1),
 				currentCells,
 				state.PublishedCells,
 				state.Scratch[0],
@@ -388,7 +457,7 @@ namespace engine::render {
 			))
 			return cancel();
 		if (!dispatch(
-				SimulationUniforms(definition, forcingAt(tick), 7, 1, profile),
+				uniformsAt(forcingAt(tick), 7, 1),
 				currentCells,
 				state.PublishedCells,
 				state.Scratch[0],
@@ -417,12 +486,13 @@ namespace engine::render {
 		state.PendingRainIndex = currentRain == state.PublishedRain ? 2 : currentIndex;
 		state.PendingTerrain = !checkpoint.empty();
 		state.PendingTerrainSignature = terrainSignature;
+		state.PendingGroundHeights = groundHeights;
 		state.PendingDefinition = std::move(definition);
 		state.PendingForcingHistory = std::move(history);
 		state.PendingEncoding = encoding;
 		state.LastSubmittedDispatches = state.RecordedDispatches;
-		core::Metrics::Count("render.weather.stateful.readback_bytes", diagnosticBytes);
-		core::Metrics::Count("render.weather.stateful.queue_submissions", 1);
+		Count(RenderCounter::WeatherStatefulReadbackBytes, diagnosticBytes);
+		Count(RenderCounter::WeatherStatefulQueueSubmissions, 1);
 		return true;
 	}
 
@@ -443,22 +513,25 @@ namespace engine::render {
 		}
 		SDL_UnmapGPUTransferBuffer(device, state.Readback);
 		if (!valid) {
-			core::Metrics::Count("render.weather.stateful.refused", 1);
+			Count(RenderCounter::WeatherStatefulRefused, 1);
 			return false;
 		}
 		if (state.PendingCellIndex < 2)
 			std::swap(state.PublishedCells, state.WorkingCells[state.PendingCellIndex]);
-		if (state.PendingRainIndex < 2)
+		if (state.PendingRainIndex < 2) {
 			std::swap(state.PublishedRain, state.WorkingRain[state.PendingRainIndex]);
+			std::swap(state.PublishedHail, state.WorkingHail[state.PendingRainIndex]);
+		}
 		if (state.PendingTerrain) std::swap(state.PublishedTerrain, state.StagingTerrain);
 		state.TerrainSignature = state.PendingTerrainSignature;
 		std::swap(state.PublishedPacked, state.StagingPacked);
 		state.Definition = std::move(state.PendingDefinition);
 		state.ForcingHistory = std::move(state.PendingForcingHistory);
+		state.GroundHeights = std::move(state.PendingGroundHeights);
 		state.Tick = state.PendingTick;
 		state.Published = true;
 		state.PublishedEncoding = state.PendingEncoding;
-		core::Metrics::Count("render.weather.stateful.published", 1);
+		Count(RenderCounter::WeatherStatefulPublished, 1);
 		return true;
 	}
 
@@ -486,8 +559,54 @@ namespace engine::render {
 		gpu::ReleaseBuffer(device, state.PublishedRain);
 		for (auto *buffer : state.WorkingRain)
 			gpu::ReleaseBuffer(device, buffer);
+		gpu::ReleaseBuffer(device, state.PublishedHail);
+		for (auto *buffer : state.WorkingHail)
+			gpu::ReleaseBuffer(device, buffer);
+		gpu::ReleaseBuffer(device, state.StormFrames);
 		gpu::ReleaseTransferBuffer(device, state.Readback);
 		state = {};
+	}
+
+	int32_t AppendStormFrame(
+		std::vector<std::array<float, 4>> &rows,
+		const weather::SimulationDefinition &definition,
+		const weather::SimulationForcing &forcing,
+		uint64_t tick,
+		std::span<const float> groundHeightMetres,
+		const weather::EncodingProfile &profile
+	) {
+		if (!definition.Storm.Enabled) return -1;
+		const auto first = static_cast<int32_t>(rows.size());
+		const auto frame = weather::MakeStormFrame(definition, forcing, tick, groundHeightMetres);
+		rows.push_back(
+			{static_cast<float>(frame.Rows.size()),
+			 static_cast<float>(frame.Triggers.size()),
+			 definition.Storm.HailIntensity,
+			 definition.Storm.RainEvaporation}
+		);
+		rows.push_back(
+			{frame.TriggerRadiusMetres, frame.TriggerHeightMetres, frame.TriggerTemperatureCelsius, 0}
+		);
+		rows.push_back({frame.FrontCos, frame.FrontSin, frame.FrontDistanceMetres, frame.FrontWidthMetres});
+		rows.push_back({frame.FrontDropCelsius, frame.FrontSpeedMetresPerSecond, 0, 0});
+		for (size_t level = 0; level < frame.Rows.size(); ++level) {
+			const auto &row = frame.Rows[level];
+			const float altitude =
+				(static_cast<float>(definition.Grid.Origin[1]) + static_cast<float>(level) + 0.5f) *
+				profile.CellSizeMetres;
+			rows.push_back(
+				{row.TemperatureCelsius, row.VapourKilogramsPerKilogram, row.PressurePascals, row.FrontShare}
+			);
+			rows.push_back(
+				{row.WindMetresPerSecond[0],
+				 row.WindMetresPerSecond[1],
+				 weather::EncodingBackgroundCelsius(profile, altitude),
+				 0}
+			);
+		}
+		for (const auto &trigger : frame.Triggers)
+			rows.push_back({trigger.CentreX, trigger.BaseY, trigger.CentreZ, trigger.Amount});
+		return first;
 	}
 
 	SimulationGpuUniforms SimulationUniforms(
@@ -495,7 +614,8 @@ namespace engine::render {
 		const weather::SimulationForcing &forcing,
 		uint32_t phase,
 		float seconds,
-		const weather::EncodingProfile &profile
+		const weather::EncodingProfile &profile,
+		int32_t stormFrame
 	) {
 		SimulationGpuUniforms uniforms;
 		uniforms.Grid = {definition.Grid.Cells[0], definition.Grid.Cells[1], definition.Grid.Cells[2], phase};
@@ -584,7 +704,7 @@ namespace engine::render {
 			0
 		};
 		uniforms.Origin = {
-			definition.Grid.Origin[0], definition.Grid.Origin[1], definition.Grid.Origin[2], 0
+			definition.Grid.Origin[0], definition.Grid.Origin[1], definition.Grid.Origin[2], stormFrame
 		};
 		return uniforms;
 	}

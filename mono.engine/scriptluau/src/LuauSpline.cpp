@@ -73,12 +73,12 @@ namespace engine::script {
 		}
 
 		int PositionOf(lua_State *state) {
-			*PushVector3(state) = CheckSpline(state, 1).Position(Parameter(state, 2));
+			PushVector3(state, CheckSpline(state, 1).Position(Parameter(state, 2)));
 			return 1;
 		}
 
 		int TangentOf(lua_State *state) {
-			*PushVector3(state) = CheckSpline(state, 1).Tangent(Parameter(state, 2));
+			PushVector3(state, CheckSpline(state, 1).Tangent(Parameter(state, 2)));
 			return 1;
 		}
 
@@ -91,7 +91,7 @@ namespace engine::script {
 
 		int PositionAtDistance(lua_State *state) {
 			const Spline &spline = CheckSpline(state, 1);
-			*PushVector3(state) = spline.Position(spline.ParameterAtDistance(Parameter(state, 2)));
+			PushVector3(state, spline.Position(spline.ParameterAtDistance(Parameter(state, 2))));
 			return 1;
 		}
 
@@ -119,7 +119,7 @@ namespace engine::script {
 			lua_createtable(state, int(count), 0);
 			for (int i = 0; i < int(count); ++i) {
 				const float distance = spline.Length() * float(i) / float(count - 1);
-				*PushVector3(state) = spline.Position(spline.ParameterAtDistance(distance));
+				PushVector3(state, spline.Position(spline.ParameterAtDistance(distance)));
 				lua_rawseti(state, -2, i + 1);
 			}
 			return 1;
@@ -147,7 +147,7 @@ namespace engine::script {
 			if (field == "Points") {
 				lua_createtable(state, spline.Count, 0);
 				for (int i = 0; i < spline.Count; ++i) {
-					*PushVector3(state) = spline.Points[size_t(i)];
+					PushVector3(state, spline.Points[size_t(i)]);
 					lua_rawseti(state, -2, i + 1);
 				}
 				return 1;

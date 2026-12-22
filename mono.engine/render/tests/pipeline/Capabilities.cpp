@@ -135,12 +135,23 @@ namespace engine::render::tests {
 			DeviceFormat(graph::ResourceFormat::D24S8, ChooseDepthFormat(d24Only)) ==
 			SDL_GPU_TEXTUREFORMAT_D24_UNORM
 		);
+		// Every format a document can name has a device format of its own.
+		std::vector<SDL_GPUTextureFormat> seen;
+		for (uint8_t value = 0; value <= static_cast<uint8_t>(graph::LAST_RESOURCE_FORMAT); ++value) {
+			const auto format = static_cast<graph::ResourceFormat>(value);
+			INFO(graph::Describe(format));
+			const SDL_GPUTextureFormat device = DeviceFormat(format, SDL_GPU_TEXTUREFORMAT_D24_UNORM);
+			CHECK(device != SDL_GPU_TEXTUREFORMAT_INVALID);
+			CHECK(std::find(seen.begin(), seen.end(), device) == seen.end());
+			seen.push_back(device);
+		}
+
 		const auto none = [](SDL_GPUTextureFormat) { return false; };
 		CHECK(ChooseDepthFormat(none) == SDL_GPU_TEXTUREFORMAT_D16_UNORM);
 	}
 
 	TEST_CASE("the non-compute default removes environment compute producers", "[render][capabilities]") {
-		const graph::PipelineDocument reduced = graph::DefaultPbrTierBDocument();
+		const graph::PipelineDocument reduced = graph::FlatDocument(graph::DefaultPbrTierBDocument());
 		for (const graph::Edit &edit : reduced.Edits()) {
 			CHECK(edit.Name != core::Name("environment-sky"));
 			CHECK(edit.Name != core::Name("environment-clouds"));

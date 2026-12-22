@@ -83,14 +83,26 @@ camera.CameraType = Enum.CameraType.Scriptable
 local owned = Instance.new("ObjectValue", script)
 owned.Name = "PublishedCamera"
 owned.Value = camera
-)" << heartbeat;
+)"
+			   << heartbeat
+			   // The capture shows the screen interface, and the chat bar would cover the parts.
+			   << R"(
+task.spawn(function()
+    local gui = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui", 5)
+    gui:WaitForChild("Chat", 5).Enabled = false
+end)
+)";
 		REQUIRE(output.good());
 	}
 }
 
+// One client draws three graphs from one signed store:
+// - `live-signal` changes colour from a Luau input, on a label, a particle, a material and the sky.
+// - `independent` has one output with a source and one whose source is missing.
+// - `buffer` reads an `EditableImage` that Luau repaints.
 TEST_CASE(
-	"a signed live graph responds to Luau input changes in labels particles materials and every sky face",
-	"[studio][imagegraph][live][gpu][.]"
+	"signed live graphs follow inputs and buffer sources on every consumer while a missing source waits",
+	"[studio][imagegraph][live][independent][editable][sameframe][gpu][.]"
 ) {
 	using namespace engine;
 	const auto root = core::Paths::Base() / "live-imagegraph-consumer-render";
@@ -109,13 +121,78 @@ TEST_CASE(
 	REQUIRE(bake::CookImageGraph(document, "live-signal.aimagegraph", {}, cooked, diagnostic));
 	std::string failure;
 	REQUIRE(assetc::PublishCookedImageGraph(root / "baked", cooked, failure));
+	// `missing.atex` is never published.
+	{
+		imagegraph::Document document;
+		document.Nodes = {
+			{"available", imagegraph::Source{"ready.atex"}, {}, {}},
+			{"unavailable", imagegraph::Source{"missing.atex"}, {}, {}}
+		};
+		document.Outputs = {{"ready", "available"}, {"waiting", "unavailable"}};
+		imagegraph::Diagnostic diagnostic;
+		std::string encoded;
+		REQUIRE(imagegraph::Write(document, encoded, diagnostic));
+		{
+			std::ofstream output(root / "baked/independent.aimagegraph", std::ios::binary);
+			output.write(encoded.data(), static_cast<std::streamsize>(encoded.size()));
+			REQUIRE(output.good());
+		}
+		assets::TextureData texture;
+		texture.Width = texture.Height = 16;
+		texture.Format = assets::TextureFormat::RGBA8;
+		texture.Pixels.resize(16 * 16 * 4);
+		for (size_t i = 0; i < texture.Pixels.size(); i += 4) {
+			texture.Pixels[i] = std::byte{0};
+			texture.Pixels[i + 1] = texture.Pixels[i + 2] = texture.Pixels[i + 3] = std::byte{255};
+		}
+		core::ByteWriter writer;
+		REQUIRE(assets::Texture::Write(writer, texture));
+		{
+			std::ofstream output(root / "baked/ready.atex", std::ios::binary);
+			const auto bytes = writer.Bytes();
+			output.write(
+				reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size())
+			);
+			REQUIRE(output.good());
+		}
+	}
+	// The buffer graph reads `default.atex` until Luau names its own pixels.
+	{
+		imagegraph::Document document;
+		document.Nodes = {{"source", imagegraph::Source{"default.atex"}, {}, {}}};
+		document.Outputs = {{"image", "source"}};
+		document.Parameters = {{"pixels", std::string("default.atex")}};
+		document.Bindings = {{"source", "path", "pixels"}};
+		imagegraph::Diagnostic diagnostic;
+		std::string encoded;
+		REQUIRE(imagegraph::Write(document, encoded, diagnostic));
+		{
+			std::ofstream output(root / "baked/buffer.aimagegraph", std::ios::binary);
+			output.write(encoded.data(), static_cast<std::streamsize>(encoded.size()));
+			REQUIRE(output.good());
+		}
+		assets::TextureData texture;
+		texture.Width = texture.Height = 8;
+		texture.Format = assets::TextureFormat::RGBA8_LINEAR;
+		texture.Pixels.resize(8 * 8 * 4, std::byte{255});
+		core::ByteWriter writer;
+		REQUIRE(assets::Texture::Write(writer, texture));
+		{
+			std::ofstream output(root / "baked/default.atex", std::ios::binary);
+			output.write(
+				reinterpret_cast<const char *>(writer.Bytes().data()),
+				static_cast<std::streamsize>(writer.Bytes().size())
+			);
+			REQUIRE(output.good());
+		}
+	}
 	const auto key = assets::SigningKey::FromSeed(std::array<std::byte, 32>{});
 	REQUIRE(key);
 	cdn::PublishSettings publication;
 	publication.TrainDictionary = false;
 	const auto published = cdn::Publish(root / "baked", root / "store", *key, publication);
 	REQUIRE(published);
-	CHECK(published->Assets == 1);
+	REQUIRE(published->Assets == 5);
 	const auto script = root / "live-consumers.luau";
 	{
 		std::ofstream output(script);
@@ -169,12 +246,15 @@ material.Anchored = true
 material.Size = Vector3.new(2, 2, 1)
 material.CFrame = CFrame.new(-2.5, 0, 0)
 material.Color = Color3.new(1, 0, 1)
-material.TextureID = image
-material.EmissiveMap = image
 material.EmissiveTint = Color3.new(1, 0, 1)
 material.EmissiveStrength = 1
 material.RenderFeatureEnableMask = 4
 material.Parent = workspace
+local look = Instance.new("Material")
+look.ColorMap = image
+look.EmissiveMap = image
+look.Parent = game:GetService("ReplicatedStorage")
+material.MaterialInstance = look
 
 local sky = Instance.new("SkyboxTextures")
 sky.Front = image
@@ -193,6 +273,83 @@ game:GetService("RunService").Heartbeat:Connect(function()
         assert(graph:GetInput("tint") == Color3.new(1, 1, 0))
     end
 end)
+
+-- Black behind the next two graphs' labels, so the sky never stands in for one.
+local board = Instance.new("Frame")
+board.Position = UDim2.new(0, 116, 0, 16)
+board.Size = UDim2.new(0, 204, 0, 56)
+board.BackgroundColor3 = Color3.new(0, 0, 0)
+board.BorderSizePixel = 0
+board.Parent = screen
+
+do
+local graph = Instance.new("ImageGraph")
+graph.InstanceKey = "independent"
+graph.Graph = "independent.aimagegraph"
+graph.Parent = workspace
+for index, output in ipairs({"ready", "waiting"}) do
+    local label = Instance.new("ImageLabel")
+    label.Position = UDim2.new(0, 220 + (index-1)*50, 0, 20)
+    label.Size = UDim2.new(0, 48, 0, 48)
+    label.BackgroundTransparency = 1
+    label.BorderSizePixel = 0
+    label.Image = graph:GetImage(output)
+    label.Parent = screen
+end
+end
+
+do
+local pixels = Instance.new("EditableImage")
+pixels:Resize(8, 8)
+pixels.Parent = workspace
+local graph = Instance.new("ImageGraph")
+graph.InstanceKey = "buffer-source"
+graph.Graph = "buffer.aimagegraph"
+graph.Parent = workspace
+graph:SetInput("pixels", pixels.ContentId)
+local label = Instance.new("ImageLabel")
+label.Position = UDim2.new(0, 116, 0, 20)
+label.Size = UDim2.new(0, 48, 0, 48)
+label.BackgroundTransparency = 1
+label.BorderSizePixel = 0
+label.Image = graph:GetImage("image")
+label.Parent = screen
+local marker = Instance.new("Frame")
+marker.Position = UDim2.new(0, 172, 0, 20)
+marker.Size = UDim2.new(0, 32, 0, 32)
+marker.BorderSizePixel = 0
+marker.Parent = screen
+local function paint(red, green, blue)
+    local bytes = buffer.create(8 * 8 * 4)
+    for offset = 0, buffer.len(bytes) - 4, 4 do
+        buffer.writeu8(bytes, offset, red)
+        buffer.writeu8(bytes, offset + 1, green)
+        buffer.writeu8(bytes, offset + 2, blue)
+        buffer.writeu8(bytes, offset + 3, 255)
+    end
+    assert(pixels:FromBuffer(bytes))
+    marker.BackgroundColor3 = Color3.fromRGB(red, green, blue)
+end
+paint(0, 255, 255)
+local part = Instance.new("Part")
+part.Anchored = true
+part.Transparency = 1
+part.CFrame = CFrame.new(2.5, -3, 0)
+part.Parent = workspace
+local emitter = Instance.new("ParticleEmitter")
+emitter.Texture = graph:GetImage("image")
+emitter.Rate = 60
+emitter.Lifetime = NumberRange.new(10)
+emitter.Speed = NumberRange.new(0)
+emitter.Size = NumberSequence.new(1.5)
+emitter.Color = ColorSequence.new(Color3.new(1, 0, 1))
+emitter.Parent = part
+local beat = 0
+game:GetService("RunService").Heartbeat:Connect(function()
+    beat += 1
+    if beat == 25 then paint(255, 255, 0) end
+end)
+end
 )";
 	}
 	WriteLiveConsumerCamera(script, R"(
@@ -244,215 +401,10 @@ end)
 		const auto frame = ReadFrame(options.CaptureSequence, 87 + face * 10);
 		CHECK(CountPixels(frame.get(), PixelColour::Yellow, 80, 130, 150, 175) > 2800);
 	}
-}
 
-TEST_CASE(
-	"a signed graph renders its ready output while another demanded output has no source",
-	"[studio][imagegraph][live][independent][gpu][.]"
-) {
-	using namespace engine;
-	const auto root = core::Paths::Base() / "live-imagegraph-independent-outputs";
-	std::filesystem::remove_all(root);
-	std::filesystem::create_directories(root / "baked");
-	imagegraph::Document document;
-	document.Nodes = {
-		{"available", imagegraph::Source{"ready.atex"}, {}, {}},
-		{"unavailable", imagegraph::Source{"missing.atex"}, {}, {}}
-	};
-	document.Outputs = {{"ready", "available"}, {"waiting", "unavailable"}};
-	imagegraph::Diagnostic diagnostic;
-	std::string encoded;
-	REQUIRE(imagegraph::Write(document, encoded, diagnostic));
-	{
-		std::ofstream output(root / "baked/independent.aimagegraph", std::ios::binary);
-		output.write(encoded.data(), static_cast<std::streamsize>(encoded.size()));
-		REQUIRE(output.good());
-	}
-	assets::TextureData texture;
-	texture.Width = texture.Height = 16;
-	texture.Format = assets::TextureFormat::RGBA8;
-	texture.Pixels.resize(16 * 16 * 4);
-	for (size_t i = 0; i < texture.Pixels.size(); i += 4) {
-		texture.Pixels[i] = std::byte{0};
-		texture.Pixels[i + 1] = texture.Pixels[i + 2] = texture.Pixels[i + 3] = std::byte{255};
-	}
-	core::ByteWriter writer;
-	REQUIRE(assets::Texture::Write(writer, texture));
-	{
-		std::ofstream output(root / "baked/ready.atex", std::ios::binary);
-		const auto bytes = writer.Bytes();
-		output.write(
-			reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size())
-		);
-		REQUIRE(output.good());
-	}
-	const auto key = assets::SigningKey::FromSeed(std::array<std::byte, 32>{});
-	REQUIRE(key);
-	cdn::PublishSettings publication;
-	publication.TrainDictionary = false;
-	const auto published = cdn::Publish(root / "baked", root / "store", *key, publication);
-	REQUIRE(published);
-	REQUIRE(published->Assets == 2);
-	const auto script = root / "independent.luau";
-	{
-		std::ofstream output(script);
-		output << R"(
-local player = game:GetService("Players").LocalPlayer
-assert(player)
-local screen = Instance.new("ScreenGui")
-screen.Parent = player:FindFirstChild("PlayerGui")
-local graph = Instance.new("ImageGraph")
-graph.InstanceKey = "independent"
-graph.Graph = "independent.aimagegraph"
-graph.Parent = workspace
-for index, output in ipairs({"ready", "waiting"}) do
-    local label = Instance.new("ImageLabel")
-    label.Position = UDim2.new(0, 20 + (index-1)*60, 0, 20)
-    label.Size = UDim2.new(0, 48, 0, 48)
-    label.BackgroundTransparency = 1
-    label.BorderSizePixel = 0
-    label.Image = graph:GetImage(output)
-    label.Parent = screen
-end
-)";
-		REQUIRE(output.good());
-	}
-	client::Options options;
-	options.Headless = true;
-	options.Width = WIDTH;
-	options.Height = HEIGHT;
-	options.MaximumFrames = 45;
-	options.MaximumFrameRate = 60;
-	options.Uncapped = true;
-	options.ScriptPath = script.string();
-	options.ContentSources = {"dir:" + (root / "store").string()};
-	options.ContentPublisherKey = key->Public().ToHex();
-	options.Capture = root / "ready-and-waiting.bmp";
-	client::Client player;
-	REQUIRE(player.Initialise(options));
-	REQUIRE(player.Run() == 0);
-	Surface surface(SDL_LoadBMP(options.Capture.string().c_str()), SDL_DestroySurface);
-	REQUIRE(surface);
-	CHECK(CountPixels(surface.get(), PixelColour::Cyan, 20, 20, 68, 68) > 2000);
-	CHECK(CountPixels(surface.get(), PixelColour::Cyan, 80, 20, 128, 68) == 0);
-}
+	CHECK(CountPixels(after.get(), PixelColour::Cyan, 220, 20, 268, 68) > 2000);
+	CHECK(CountPixels(after.get(), PixelColour::Cyan, 270, 20, 318, 68) == 0);
 
-TEST_CASE(
-	"signed graph buffer source updates reach labels and particles on the same Heartbeat frame",
-	"[studio][imagegraph][live][editable][sameframe][gpu][.]"
-) {
-	using namespace engine;
-	const auto root = core::Paths::Base() / "live-imagegraph-editable-sameframe";
-	std::filesystem::remove_all(root);
-	std::filesystem::create_directories(root / "baked");
-	imagegraph::Document document;
-	document.Nodes = {{"source", imagegraph::Source{"default.atex"}, {}, {}}};
-	document.Outputs = {{"image", "source"}};
-	document.Parameters = {{"pixels", std::string("default.atex")}};
-	document.Bindings = {{"source", "path", "pixels"}};
-	imagegraph::Diagnostic diagnostic;
-	std::string encoded;
-	REQUIRE(imagegraph::Write(document, encoded, diagnostic));
-	{
-		std::ofstream output(root / "baked/buffer.aimagegraph", std::ios::binary);
-		output.write(encoded.data(), static_cast<std::streamsize>(encoded.size()));
-		REQUIRE(output.good());
-	}
-	assets::TextureData texture;
-	texture.Width = texture.Height = 8;
-	texture.Format = assets::TextureFormat::RGBA8_LINEAR;
-	texture.Pixels.resize(8 * 8 * 4, std::byte{255});
-	core::ByteWriter writer;
-	REQUIRE(assets::Texture::Write(writer, texture));
-	{
-		std::ofstream output(root / "baked/default.atex", std::ios::binary);
-		output.write(
-			reinterpret_cast<const char *>(writer.Bytes().data()),
-			static_cast<std::streamsize>(writer.Bytes().size())
-		);
-		REQUIRE(output.good());
-	}
-	const auto key = assets::SigningKey::FromSeed(std::array<std::byte, 32>{});
-	REQUIRE(key);
-	cdn::PublishSettings publication;
-	publication.TrainDictionary = false;
-	const auto published = cdn::Publish(root / "baked", root / "store", *key, publication);
-	REQUIRE(published);
-	REQUIRE(published->Assets == 2);
-	const auto script = root / "sameframe.luau";
-	{
-		std::ofstream output(script);
-		REQUIRE(output.good());
-		output << R"(
-local pixels = Instance.new("EditableImage")
-pixels:Resize(8, 8)
-pixels.Parent = workspace
-local graph = Instance.new("ImageGraph")
-graph.InstanceKey = "buffer-source"
-graph.Graph = "buffer.aimagegraph"
-graph.Parent = workspace
-graph:SetInput("pixels", pixels.ContentId)
-local screen = Instance.new("ScreenGui")
-screen.Parent = game:GetService("Players").LocalPlayer:FindFirstChild("PlayerGui")
-local label = Instance.new("ImageLabel")
-label.Position = UDim2.new(0, 20, 0, 20)
-label.Size = UDim2.new(0, 48, 0, 48)
-label.BackgroundTransparency = 1
-label.BorderSizePixel = 0
-label.Image = graph:GetImage("image")
-label.Parent = screen
-local marker = Instance.new("Frame")
-marker.Position = UDim2.new(0, 80, 0, 20)
-marker.Size = UDim2.new(0, 32, 0, 32)
-marker.BorderSizePixel = 0
-marker.Parent = screen
-local function paint(red, green, blue)
-    local bytes = buffer.create(8 * 8 * 4)
-    for offset = 0, buffer.len(bytes) - 4, 4 do
-        buffer.writeu8(bytes, offset, red)
-        buffer.writeu8(bytes, offset + 1, green)
-        buffer.writeu8(bytes, offset + 2, blue)
-        buffer.writeu8(bytes, offset + 3, 255)
-    end
-    assert(pixels:FromBuffer(bytes))
-    marker.BackgroundColor3 = Color3.fromRGB(red, green, blue)
-end
-paint(0, 255, 255)
-local part = Instance.new("Part")
-part.Anchored = true
-part.Transparency = 1
-part.CFrame = CFrame.new(2.5, 0, 0)
-part.Parent = workspace
-local emitter = Instance.new("ParticleEmitter")
-emitter.Texture = graph:GetImage("image")
-emitter.Rate = 60
-emitter.Lifetime = NumberRange.new(10)
-emitter.Speed = NumberRange.new(0)
-emitter.Size = NumberSequence.new(1.5)
-emitter.Color = ColorSequence.new(Color3.new(1, 0, 1))
-emitter.Parent = part
-local beat = 0
-game:GetService("RunService").Heartbeat:Connect(function()
-    beat += 1
-    if beat == 25 then paint(255, 255, 0) end
-end)
-)";
-	}
-	WriteLiveConsumerCamera(script);
-	client::Options options;
-	options.Headless = true;
-	options.Width = WIDTH;
-	options.Height = HEIGHT;
-	options.MaximumFrames = 70;
-	options.MaximumFrameRate = 60;
-	options.Uncapped = true;
-	options.ScriptPath = script.string();
-	options.ContentSources = {"dir:" + (root / "store").string()};
-	options.ContentPublisherKey = key->Public().ToHex();
-	options.CaptureSequence = root / "frames";
-	client::Client player;
-	REQUIRE(player.Initialise(options));
-	REQUIRE(player.Run() == 0);
 	bool sawCyan = false, sawYellow = false;
 	// The marker changes in the same callback as the buffer. Compare every frame,
 	// rather than assuming a simulation tick and capture index are identical.
@@ -460,14 +412,14 @@ end)
 		CAPTURE(frame);
 		const auto surface = ReadFrame(options.CaptureSequence, frame);
 		Uint8 red = 0, green = 0, blue = 0, alpha = 0;
-		REQUIRE(SDL_ReadSurfacePixel(surface.get(), 90, 30, &red, &green, &blue, &alpha));
+		REQUIRE(SDL_ReadSurfacePixel(surface.get(), 182, 30, &red, &green, &blue, &alpha));
 		REQUIRE(green > 240);
 		REQUIRE(((red < 10 && blue > 240) || (red > 240 && blue < 10)));
 		const bool yellow = red > 240;
 		sawYellow |= yellow;
 		sawCyan |= !yellow;
 		CHECK(
-			CountPixels(surface.get(), yellow ? PixelColour::Yellow : PixelColour::Cyan, 20, 20, 68, 68) >
+			CountPixels(surface.get(), yellow ? PixelColour::Yellow : PixelColour::Cyan, 116, 20, 164, 68) >
 			2000
 		);
 		CHECK(
@@ -475,9 +427,9 @@ end)
 				surface.get(),
 				yellow ? PixelColour::Red : PixelColour::Blue,
 				WIDTH / 2,
-				0,
+				HEIGHT * 2 / 3,
 				WIDTH,
-				HEIGHT * 2 / 3
+				HEIGHT
 			) > 100
 		);
 	}

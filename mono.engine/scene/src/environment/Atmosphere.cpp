@@ -224,6 +224,8 @@ namespace engine::scene {
 							   store.Get<WeatherCompute>(link->Source) != nullptr) {
 						weatherSource = link->Source;
 					}
+					// Every field but the shadow settings belongs to weather, and stays
+					// disabled without one.
 					if (weatherSource != ecs::NULL_ENTITY) {
 						const WeatherCompute *weather = store.Get<WeatherCompute>(weatherSource);
 						environment.CloudProvider = weatherSource;
@@ -231,27 +233,28 @@ namespace engine::scene {
 						environment.HasWeatherClock = store.Has<WeatherClock>(weatherSource);
 						const auto *controls =
 							environment.HasWeatherClock ? WeatherControlsOf(store, weatherSource) : weather;
-						WeatherCompute drawn = *controls;
-						// A `CloudShadows` child of the drawing cloud replaces the
-						// weather's own shadow settings.
-						bool shadowsFound = false;
-						store.EachChild(descendant, [&](ecs::Entity child) {
-							if (shadowsFound) return;
-							if (const CloudShadows *shadows = store.Get<CloudShadows>(child)) {
-								shadowsFound = true;
-								drawn.ShadowsEnabled = shadows->Enabled;
-								drawn.ShadowStrength = shadows->Strength;
-								drawn.ShadowDistanceMetres = shadows->DistanceMetres;
-								drawn.ShadowResolution = shadows->Resolution;
-								drawn.ShadowCascades = shadows->Cascades;
-								drawn.ShadowUpdateSeconds = shadows->UpdateSeconds;
-							}
-						});
-						environment.Weather = ClampedWeatherCompute(drawn);
+						environment.Weather = *controls;
 						environment.Clock = WeatherClockOf(store, weatherSource);
 						if (const auto *estimate = store.Get<WeatherClockEstimate>(weatherSource))
 							environment.WeatherHistoryRevision = estimate->HistoryRevision;
 					}
+					// A `CloudShadows` child of the drawing cloud replaces the
+					// weather's own shadow settings, or the defaults.
+					WeatherCompute &drawn = environment.Weather;
+					bool shadowsFound = false;
+					store.EachChild(descendant, [&](ecs::Entity child) {
+						if (shadowsFound) return;
+						if (const CloudShadows *shadows = store.Get<CloudShadows>(child)) {
+							shadowsFound = true;
+							drawn.ShadowsEnabled = shadows->Enabled;
+							drawn.ShadowStrength = shadows->Strength;
+							drawn.ShadowDistanceMetres = shadows->DistanceMetres;
+							drawn.ShadowResolution = shadows->Resolution;
+							drawn.ShadowCascades = shadows->Cascades;
+							drawn.ShadowUpdateSeconds = shadows->UpdateSeconds;
+						}
+					});
+					drawn = ClampedWeatherCompute(drawn);
 				}
 			}
 		});

@@ -378,6 +378,7 @@ function(_mono_batch_headers target sources unity_allowed)
 			UNITY_BUILD_MODE BATCH
 			UNITY_BUILD_BATCH_SIZE ${MONO_UNITY_BATCH})
 		_mono_keep_spdlog_sources_apart("${sources}")
+		_mono_keep_windows_sources_apart("${sources}")
 	elseif(MONO_PCH AND source_count GREATER pch_min_sources)
 		target_precompile_headers(${target} PRIVATE ${MONO_PCH_HEADERS})
 	endif()
@@ -406,6 +407,26 @@ endfunction()
 function(_mono_keep_spdlog_sources_apart sources)
 	foreach(source IN LISTS sources)
 		file(STRINGS "${source}" hit REGEX "^#include <spdlog/" LIMIT_COUNT 1)
+		if(hit)
+			set_source_files_properties("${source}" PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+		endif()
+	endforeach()
+endfunction()
+
+# A source that includes windows.h is left out of the concatenation on Windows.
+#
+# That header defines plain words as macros, and the ones after it in a batch
+# get them too: its `Yield()` erases the name of `engine::parallel::Yield`, and
+# the compiler then reports a syntax error in Tasks.hpp. Which file is hit
+# depends on batch order, so the includes are detected rather than listed.
+# `accesskit.h` is here because it includes windows.h itself.
+function(_mono_keep_windows_sources_apart sources)
+	if(NOT WIN32)
+		return()
+	endif()
+	foreach(source IN LISTS sources)
+		file(STRINGS "${source}" hit
+			REGEX "^[ \t]*#[ \t]*include <(windows|winsock2|accesskit)\\.h>" LIMIT_COUNT 1)
 		if(hit)
 			set_source_files_properties("${source}" PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
 		endif()
@@ -569,6 +590,21 @@ function(mono_add_library name)
 	endif()
 endfunction()
 
+# The src/ directory a module's own tests or benchmarks may include from.
+#
+# It is the one beside them, unless PRIVATE_OF names the module target they
+# belong to: `mono.complexsims/suites` holds the suites of `physics` and
+# `deform` while their sources stay in `mono.engine`.
+function(_mono_reach_private_headers target owner)
+	set(directory "${CMAKE_CURRENT_SOURCE_DIR}")
+	if(owner)
+		get_target_property(directory ${owner} SOURCE_DIR)
+	endif()
+	if(IS_DIRECTORY "${directory}/src")
+		target_include_directories(${target} PRIVATE "${directory}/src")
+	endif()
+endfunction()
+
 # ---------------------------------------------------------------------------
 # mono_add_tests
 # ---------------------------------------------------------------------------
@@ -577,7 +613,7 @@ endfunction()
 # binary links mono_test_main, which handles --mono-suites before handing the
 # command line to Catch2 - that listing is what mono.tools/testrunner reads.
 function(mono_add_tests name)
-	cmake_parse_arguments(ARG "" "" "DEPS" ${ARGN})
+	cmake_parse_arguments(ARG "" "PRIVATE_OF" "DEPS" ${ARGN})
 
 	file(GLOB_RECURSE sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/*.cpp")
 	if(NOT sources)
@@ -604,9 +640,7 @@ function(mono_add_tests name)
 	# header to make a test easier - link the private one instead. Without this
 	# line the only way to test a private type is to publish it, which is the
 	# outcome the rule exists to prevent.
-	if(IS_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/src")
-		target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-	endif()
+	_mono_reach_private_headers(${target} "${ARG_PRIVATE_OF}")
 	set_target_properties(${target} PROPERTIES
 		RUNTIME_OUTPUT_DIRECTORY "${MONO_STAGE_ROOT}/tests")
 
@@ -645,6 +679,9 @@ function(mono_add_tests name)
 		_mono_stage_renderer_shaders(${target} "${MONO_STAGE_ROOT}/tests")
 	endif()
 
+	_mono_transitive_deps("${_mono_test_deps}" _mono_test_all_deps)
+	_mono_stage_moltenvk(${target} "${_mono_test_all_deps}" "${MONO_STAGE_ROOT}/tests")
+
 	add_test(NAME ${name} COMMAND ${target})
 	set_property(GLOBAL APPEND PROPERTY MONO_ALL_TEST_TARGETS ${target})
 endfunction()
@@ -664,7 +701,7 @@ endfunction()
 # and `just bench` never runs a test - the two answer different questions and a
 # suite that did both would be slow at one and imprecise at the other.
 function(mono_add_benchmarks name)
-	cmake_parse_arguments(ARG "" "" "DEPS" ${ARGN})
+	cmake_parse_arguments(ARG "" "PRIVATE_OF" "DEPS" ${ARGN})
 
 	file(GLOB_RECURSE sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/*.cpp")
 	if(NOT sources)
@@ -706,9 +743,7 @@ function(mono_add_benchmarks name)
 	# A module's own benchmarks may reach its src/ directory, for the same
 	# reason its tests may: measuring a private type must not require
 	# publishing it.
-	if(IS_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/src")
-		target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-	endif()
+	_mono_reach_private_headers(${target} "${ARG_PRIVATE_OF}")
 
 	set_target_properties(${target} PROPERTIES
 		RUNTIME_OUTPUT_DIRECTORY "${MONO_STAGE_ROOT}/bench")
@@ -719,6 +754,8 @@ function(mono_add_benchmarks name)
 	if("Engine::render" IN_LIST ARG_DEPS)
 		_mono_stage_renderer_shaders(${target} "${MONO_STAGE_ROOT}/bench")
 	endif()
+	_mono_transitive_deps("${ARG_DEPS}" _mono_bench_all_deps)
+	_mono_stage_moltenvk(${target} "${_mono_bench_all_deps}" "${MONO_STAGE_ROOT}/bench")
 	set_property(GLOBAL APPEND PROPERTY MONO_ALL_BENCH_TARGETS ${target})
 endfunction()
 
@@ -944,18 +981,23 @@ function(mono_add_program name)
 		endif()
 	endif()
 
-	# A Vulkan presentation program on Apple needs the portability driver beside
-	# its executable. The renderer links the imported runtime only to declare
-	# that packaging edge; SDL opens it dynamically through its Vulkan loader.
-	if(APPLE AND TARGET MoltenVK::Runtime)
-		list(FIND all_deps MoltenVK::Runtime links_moltenvk)
-		if(links_moltenvk GREATER_EQUAL 0)
-			add_custom_command(TARGET ${target} POST_BUILD
-				COMMAND ${CMAKE_COMMAND} -E copy_if_different
-					"$<TARGET_FILE:MoltenVK::Runtime>" "${stage}"
-				VERBATIM)
-		endif()
+	_mono_stage_moltenvk(${target} "${all_deps}" "${stage}")
+endfunction()
+
+# A Vulkan presentation executable on Apple needs the portability driver beside
+# it. The renderer links the imported runtime only to declare that packaging
+# edge; SDL opens it dynamically, from the path `Renderer::Initialise` names.
+#
+# `deps` comes from _mono_transitive_deps, which resolves aliases, so the test
+# is for the real target name rather than `MoltenVK::Runtime`.
+function(_mono_stage_moltenvk target deps stage)
+	if(NOT APPLE OR NOT "MoltenVK-runtime" IN_LIST deps)
+		return()
 	endif()
+	add_custom_command(TARGET ${target} POST_BUILD
+		COMMAND ${CMAKE_COMMAND} -E copy_if_different
+			"$<TARGET_FILE:MoltenVK::Runtime>" "${stage}"
+		VERBATIM)
 endfunction()
 
 # Walks MONO_DEPS breadth-first. Vendor targets have no such property, so the

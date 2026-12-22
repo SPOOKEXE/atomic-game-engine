@@ -1,7 +1,9 @@
 #include "LuauBindings.hpp"
 
 #include <engine/core/Log.hpp>
+#include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/script/Capabilities.hpp>
+#include <engine/script/DataModel.hpp>
 #include <engine/script/InstanceShim.hpp>
 
 #include <lualib.h>
@@ -21,20 +23,22 @@ namespace engine::script {
 		void WatchTreeFor(LuauContext &context, SignalKind kind) {
 			if (kind == SignalKind::ChildAdded || kind == SignalKind::DescendantAdded ||
 				kind == SignalKind::AncestryChanged) {
-				context.World->ObserveTree();
+				context.World->ObserveTree(&context);
 				return;
 			}
 
 			if (kind == SignalKind::PlayerAdded) {
-				context.World->ObserveTree();
+				context.World->ObserveTree(&context);
 				return;
 			}
 
 			// `ChildRemoved` is delivered at the barrier like the four above,
 			// and also needs the removal hook below to note each leaving
 			// instance's name, so a handler can read a destroyed child's `Name`.
-			if (kind == SignalKind::ChildRemoved) {
-				context.World->ObserveTree();
+			// The end of a contact may name a destroyed part for the same reason.
+			if (kind == SignalKind::ChildRemoved || kind == SignalKind::TouchEnded ||
+				kind == SignalKind::PhysicsContact) {
+				context.World->ObserveTree(&context);
 			} else if (kind == SignalKind::DescendantRemoving || kind == SignalKind::PlayerRemoving ||
 					   kind == SignalKind::CharacterRemoving) {
 				context.RemovingSignals = true;
@@ -58,61 +62,76 @@ namespace engine::script {
 
 			lua_State *state = context.State;
 			ecs::Store *world = context.World;
-			context.World->OnDescendantRemoving([state, world](ecs::Entity ancestor, ecs::Entity leaving) {
-				LuauContext &hooked = ContextOf(state);
-				// Once per leaving instance, from its own parent, and only while
-				// a tree pump will deliver and then drop the record.
-				if (world->TreeObserved() && world->ParentOf(leaving) == ancestor) {
-					hooked.Departed.Record(
-						leaving, {InstanceNameOf(*world, leaving), InstanceClassOf(*world, leaving)}
-					);
-				}
-				if (!hooked.RemovingSignals) {
-					return;
-				}
-
-				PushInstanceValue(state, leaving);
-
-				// **The error is logged rather than returned**, because there
-				// is nowhere to return it to: this runs underneath
-				// `Store::SetParent`, called from wherever in the engine chose
-				// to move something. A handler that throws must not take the
-				// reparent with it.
-				const std::string failed = FireSignal(state, SignalKind::DescendantRemoving, ancestor, 1);
-				if (!failed.empty()) {
-					ENGINE_WARN("[script] a DescendantRemoving handler failed: {}", failed);
-				}
-
-				// **`PlayerRemoving` rides this hook rather than the barrier**,
-				// which is the whole reason it is worth having: a game saving
-				// somebody's progress on the way out needs the player still
-				// there to read, and a queue drained a tick later has nothing
-				// to hand it.
-				// **`CharacterRemoving` rides it too, and for a sharper version
-				// of the same reason.** A character dies in this engine by being
-				// destroyed, so the barrier would hand a handler a model it
-				// cannot read a property off - where here it is still whole.
-				// `PlayerLosingCharacter` is the filter and it is what makes this
-				// fire once rather than once per ancestor.
-				if (const ecs::Entity losing = PlayerLosingCharacter(*world, ancestor, leaving);
-					losing != ecs::NULL_ENTITY) {
-					PushInstanceValue(state, leaving);
-					const std::string lost = FireSignal(state, SignalKind::CharacterRemoving, losing, 1);
-					if (!lost.empty()) {
-						ENGINE_WARN("[script] a CharacterRemoving handler failed: {}", lost);
+			context.World->OnDescendantRemoving(
+				[state, world](ecs::Entity ancestor, ecs::Entity leaving) {
+					LuauContext &hooked = ContextOf(state);
+					// Once per leaving instance, from its own parent, and only while
+					// a tree pump will deliver and then drop the record.
+					if (world->TreeObserved() && world->ParentOf(leaving) == ancestor) {
+						hooked.Departed.Record(
+							leaving, {InstanceNameOf(*world, leaving), InstanceClassOf(*world, leaving)}
+						);
 					}
-				}
+					if (!hooked.RemovingSignals) {
+						return;
+					}
 
-				if (!IsPlayerOfService(*world, ancestor, leaving)) {
-					return;
-				}
+					PushInstanceValue(state, leaving);
 
-				PushInstanceValue(state, leaving);
-				const std::string left = FireSignal(state, SignalKind::PlayerRemoving, ancestor, 1);
-				if (!left.empty()) {
-					ENGINE_WARN("[script] a PlayerRemoving handler failed: {}", left);
-				}
-			});
+					// **The error is logged rather than returned**, because there
+					// is nowhere to return it to: this runs underneath
+					// `Store::SetParent`, called from wherever in the engine chose
+					// to move something. A handler that throws must not take the
+					// reparent with it.
+					const std::string failed = FireSignal(state, SignalKind::DescendantRemoving, ancestor, 1);
+					if (!failed.empty()) {
+						ENGINE_WARN("[script] a DescendantRemoving handler failed: {}", failed);
+					}
+
+					// `game` is above every service, and hears what leaves the tree.
+					if (hooked.Signals.Count(SignalKind::DescendantRemoving, DATA_MODEL) != 0 &&
+						IsGameService(*world, ancestor) &&
+						!UnderDataModel(*world, world->RemovalDestination())) {
+						PushInstanceValue(state, leaving);
+						const std::string left =
+							FireSignal(state, SignalKind::DescendantRemoving, DATA_MODEL, 1);
+						if (!left.empty()) {
+							ENGINE_WARN("[script] a DescendantRemoving handler failed: {}", left);
+						}
+					}
+
+					// **`PlayerRemoving` rides this hook rather than the barrier**,
+					// which is the whole reason it is worth having: a game saving
+					// somebody's progress on the way out needs the player still
+					// there to read, and a queue drained a tick later has nothing
+					// to hand it.
+					// **`CharacterRemoving` rides it too, and for a sharper version
+					// of the same reason.** A character dies in this engine by being
+					// destroyed, so the barrier would hand a handler a model it
+					// cannot read a property off - where here it is still whole.
+					// `PlayerLosingCharacter` is the filter and it is what makes this
+					// fire once rather than once per ancestor.
+					if (const ecs::Entity losing = PlayerLosingCharacter(*world, ancestor, leaving);
+						losing != ecs::NULL_ENTITY) {
+						PushInstanceValue(state, leaving);
+						const std::string lost = FireSignal(state, SignalKind::CharacterRemoving, losing, 1);
+						if (!lost.empty()) {
+							ENGINE_WARN("[script] a CharacterRemoving handler failed: {}", lost);
+						}
+					}
+
+					if (!IsPlayerOfService(*world, ancestor, leaving)) {
+						return;
+					}
+
+					PushInstanceValue(state, leaving);
+					const std::string left = FireSignal(state, SignalKind::PlayerRemoving, ancestor, 1);
+					if (!left.empty()) {
+						ENGINE_WARN("[script] a PlayerRemoving handler failed: {}", left);
+					}
+				},
+				&context
+			);
 		}
 
 		using ecs::Entity;
@@ -181,7 +200,7 @@ namespace engine::script {
 			// be watched later is the cost that makes a feature not worth
 			// having.
 			if (signal.Kind == SignalKind::Changed || signal.Kind == SignalKind::PropertyChanged) {
-				context.Changes.Watch(*context.World, signal.Subject);
+				context.Changes.Watch(*context.World, signal.Subject, signal.Property);
 			}
 			WatchTreeFor(context, signal.Kind);
 
@@ -215,7 +234,7 @@ namespace engine::script {
 			WarnCapability(state, context, signal);
 
 			if (signal.Kind == SignalKind::Changed || signal.Kind == SignalKind::PropertyChanged) {
-				context.Changes.Watch(*context.World, signal.Subject);
+				context.Changes.Watch(*context.World, signal.Subject, signal.Property);
 			}
 			WatchTreeFor(context, signal.Kind);
 
@@ -394,8 +413,9 @@ namespace engine::script {
 		lua_pop(state, 1);
 	}
 
-	std::string
-	FireSignal(lua_State *state, SignalKind kind, Entity subject, int arguments, core::Name property) {
+	std::string FireSignal(
+		lua_State *state, SignalKind kind, Entity subject, int arguments, core::Name property, Entity arriving
+	) {
 		LuauContext &context = ContextOf(state);
 		const int base = lua_gettop(state) - arguments;
 
@@ -408,6 +428,7 @@ namespace engine::script {
 			if (property.IsValid() && connection.Property != property) {
 				return;
 			}
+			if (arriving != ecs::NULL_ENTITY && !context.World->Alive(arriving)) return;
 
 			// A callback is the root function of its own coroutine. Calling it with
 			// `lua_pcall` makes every engine method below it a C-call boundary that
@@ -428,6 +449,9 @@ namespace engine::script {
 			if (owner != ecs::NULL_ENTITY && !context.World->Alive(owner)) {
 				return;
 			}
+			// A script in a cell that rests hears nothing until it runs again,
+			// but for a move of the origin, which what it keeps has to follow.
+			if (kind != SignalKind::OriginMoved && context.World->Has<scene::Suspended>(owner)) return;
 			const LuauContext::HandlerThread handler = AcquireHandlerThread(state, owner);
 			lua_State *thread = handler.Thread;
 			lua_getref(thread, retained->second.Registry);

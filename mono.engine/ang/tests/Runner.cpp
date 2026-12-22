@@ -1,11 +1,14 @@
 #include "Fixture.hpp"
 
 #include <engine/parallel/Jobs.hpp>
+#include <engine/parallel/Tasks.hpp>
 #include <engine/testing/Suite.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <mutex>
 #include <set>
+#include <thread>
 
 TEST_SUITE_ID("engine.ang.runner")
 TEST_DEPENDS("engine.ang.compile")
@@ -221,13 +224,13 @@ TEST_CASE("async nodes never block and land on a later run", "[ang][runner]") {
 	tests::Add(graph, tests::Node("slow", "test.slow"));
 	tests::Add(graph, tests::Node("after", "test.add"));
 	tests::Wire(graph, "slow", "out", "after", "a");
-	AsyncPool pool(2);
-	Runner runner(tests::MustCompile(graph, registry), {.Pool = &pool});
+	JobPool pool(2);
+	Runner runner(tests::MustCompile(graph, registry));
 	const RunReport first = runner.Run();
 	CHECK(first.Waiting == 2);
 	CHECK(!first.Complete);
 	CHECK(runner.Output("after", "sum") == nullptr);
-	pool.Drain();
+	runner.WaitForAsync();
 	const RunReport second = runner.Run();
 	CHECK(second.Ran == 2);
 	CHECK(second.Complete);
@@ -241,24 +244,37 @@ TEST_CASE("an edit cancels in-flight async work for the changed node", "[ang][ru
 	Graph graph;
 	tests::Add(graph, tests::Node("slow", "test.slow"));
 	// One worker, blocked, so the job cannot start before the edit lands.
-	AsyncPool pool(1);
-	std::mutex gate;
-	gate.lock();
-	REQUIRE(pool.Submit([&] { std::lock_guard hold(gate); }));
-	Runner runner(tests::MustCompile(graph, registry), {.Pool = &pool});
+	JobPool pool(1);
+	std::atomic<bool> open = false;
+	std::atomic<bool> blocked = false;
+	engine::parallel::TaskScope gate("test.gate", engine::parallel::TaskLane::Background);
+	(void)gate.Start("test.gate", [&] {
+		blocked = true;
+		while (!open)
+			std::this_thread::yield();
+	});
+	while (!blocked)
+		std::this_thread::yield();
+	// Two places, which a cancelled job keeps until it has ended.
+	Runner runner(tests::MustCompile(graph, registry), {.MaximumAsync = 2});
 	CHECK(runner.Run({{"slow", {{"in", Value(2.0)}}}}).Waiting == 1);
 	CHECK(runner.InFlight() == 1);
 	// New input, new run hash: the old job is cancelled and a new one queued.
 	CHECK(runner.Run({{"slow", {{"in", Value(3.0)}}}}).Waiting == 1);
-	gate.unlock();
-	pool.Drain();
+	CHECK(runner.Run({{"slow", {{"in", Value(3.5)}}}}).Waiting == 1);
+	CHECK(runner.InFlight() == 0);
+	CHECK(runner.Run({{"slow", {{"in", Value(3.0)}}}}).Waiting == 1);
+	open = true;
+	runner.WaitForAsync();
+	CHECK(runner.Run({{"slow", {{"in", Value(3.0)}}}}).Waiting == 1);
+	runner.WaitForAsync();
 	const RunReport landed = runner.Run({{"slow", {{"in", Value(3.0)}}}});
 	CHECK(landed.Ran == 1);
 	CHECK(Number(runner, "slow", "out") == 30.0);
 	runner.Run({{"slow", {{"in", Value(4.0)}}}});
 	runner.Cancel();
 	CHECK(runner.InFlight() == 0);
-	pool.Drain();
+	runner.WaitForAsync();
 }
 
 TEST_CASE("hooks pair up and compute hooks fire only when work happens", "[ang][runner]") {
@@ -423,20 +439,15 @@ TEST_CASE("run limits stop a run part way", "[ang][runner]") {
 	CHECK(Evaluations() - before == 1);
 }
 
-TEST_CASE("forced serial compute runs async work on the submitting thread", "[ang][runner]") {
-	struct Restore {
-		bool Previous = engine::parallel::ForceSerialCompute();
-		~Restore() {
-			engine::parallel::SetForceSerialCompute(Previous);
-		}
-	} restore;
-	AsyncPool pool(1);
-	engine::parallel::SetForceSerialCompute(true);
+TEST_CASE("without workers a later run does the async work itself", "[ang][runner]") {
+	const Registry registry = tests::MakeRegistry();
+	Graph graph;
+	tests::Add(graph, tests::Node("slow", "test.slow"));
+	Runner runner(tests::MustCompile(graph, registry));
 	std::thread::id ran;
-	REQUIRE(pool.Submit([&] { ran = std::this_thread::get_id(); }));
+	runner.Callbacks().PreCompute = [&](const NodeInfo &) { ran = std::this_thread::get_id(); };
+	CHECK(runner.Run().Waiting == 1);
+	CHECK(ran == std::thread::id{});
+	CHECK(runner.Run().Ran == 1);
 	CHECK(ran == std::this_thread::get_id());
-	engine::parallel::SetForceSerialCompute(false);
-	REQUIRE(pool.Submit([&] { ran = std::this_thread::get_id(); }));
-	pool.Drain();
-	CHECK(ran != std::this_thread::get_id());
 }

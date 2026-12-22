@@ -9,6 +9,7 @@
 #include <engine/weather/Consumers.hpp>
 
 #include <memory>
+#include <span>
 
 namespace engine::ecs {
 	class Store;
@@ -70,6 +71,8 @@ namespace engine::weather {
 			uint64_t SourceWriteVersion = 0;
 			uint32_t CellOffset = 0;
 			uint32_t RainOffset = 0;
+			// First hail mass, with every stone count after every mass. Unused unless hail is simulated.
+			uint32_t HailOffset = 0;
 			std::vector<uint8_t> SolidMask{};
 			std::vector<float> GroundHeightMetres{};
 			//@}
@@ -101,6 +104,15 @@ namespace engine::weather {
 		core::Vector3 positionMetres,
 		float groundHeightMetres = 0,
 		uint64_t tick = UINT64_MAX
+	);
+	// Condensate of each canonical cell at the current solver tick, in kilograms per cubic metre.
+	// Cells outside the simulated box and cells filled by terrain read zero. Refuses, without
+	// writing, whenever `QueryStatefulWeather` would refuse a current query.
+	[[nodiscard]] bool QueryStatefulCondensate(
+		ecs::Store &store,
+		ecs::Entity provider,
+		std::span<const CellCoordinate> coordinates,
+		std::span<float> output
 	);
 	// The canonical event-column key includes seed, named layer, epoch and completed solver tick.
 	[[nodiscard]] core::Vector3 StatefulEventColumn(const StatefulWeatherState &state, uint64_t tick);

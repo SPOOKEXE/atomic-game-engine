@@ -1,3 +1,6 @@
+#include "weather/WeatherFallback.hpp"
+#include "weather/WeatherLook.hpp"
+
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
@@ -19,6 +22,7 @@ namespace engine::render {
 		constexpr double LIGHTNING_SECONDS = 0.3;
 		constexpr float FOG_HEIGHT_METRES = 40.0f;
 		constexpr float GEOMETRY_RAY_METRES = 8192.0f;
+		constexpr double SKY_SHADE_SECONDS = 1.0;
 
 		bool Finite(core::Vector3 value) {
 			return std::isfinite(value.X) && std::isfinite(value.Y) && std::isfinite(value.Z);
@@ -141,6 +145,142 @@ namespace engine::render {
 				lights.push_back(flash);
 			}
 		}
+
+		// Advances `shade` to this frame and returns the share of sky light left at `eye`.
+		float UpdateSkyShade(
+			ecs::Store &store, const scene::Environment &environment, core::Vector3 eye, SkyShade &shade
+		) {
+			const auto &controls = environment.Weather;
+			if (!VisibleWeatherMedium(environment) || !(controls.AmbientDimming > 0)) {
+				shade = {};
+				return 1.0f;
+			}
+			const auto look = WeatherLookOf(environment, controls);
+			// The eye in the field's own heights: a drawn layer can be moved and stretched.
+			const core::Vector3 viewer{eye.X, look.Canonical(eye.Y), eye.Z};
+			const auto &clock = environment.Clock;
+			const auto time = store.Time();
+			const bool sameLayer = shade.Active && shade.World == store.Identity() &&
+								   shade.Provider == environment.CloudProvider && shade.Epoch == clock.Epoch;
+			const bool sameField =
+				sameLayer && shade.Tick == clock.Tick && shade.Definition == controls.DefinitionRevision;
+			const bool jumped =
+				!sameLayer || time.Elapsed < shade.Seconds ||
+				(shade.Cloud && (eye - shade.EyeMetres).Magnitude() > shade.Cloud->SpacingMetres);
+			if (!sameField || !shade.Cloud || !shade.Cloud->Covers(viewer)) {
+				shade.Cloud = weather::QueryOverheadCloud(store, environment.CloudProvider, viewer);
+				core::Metrics::Count("weather.effects.overhead_samples", 1);
+			}
+			const float scale = environment.CloudLayer.Density *
+								std::clamp(environment.CloudLayer.Cover, 0.0f, 1.0f) / look.Vertical.x;
+			const float target =
+				shade.Cloud ? weather::SkyLightBelow(*shade.Cloud, viewer, scale, controls.AmbientDimming)
+							: 1.0f;
+			// A world that is not being shown live has no frame time and eases by its ticks.
+			const double step = time.FrameDelta > 0 ? double(time.FrameDelta) : time.Elapsed - shade.Seconds;
+			const float left = target - shade.Share;
+			// No time passing means a still image, which shows the weather it is asked for.
+			if (jumped || !(step > 0) || std::abs(left) < 0.001f)
+				shade.Share = target;
+			else
+				shade.Share += left * static_cast<float>(1.0 - std::exp(-step / SKY_SHADE_SECONDS));
+			shade.Active = true;
+			shade.World = store.Identity();
+			shade.Provider = environment.CloudProvider;
+			shade.Epoch = clock.Epoch;
+			shade.Tick = clock.Tick;
+			shade.Definition = controls.DefinitionRevision;
+			shade.EyeMetres = eye;
+			shade.Seconds = time.Elapsed;
+			return shade.Share;
+		}
+
+		// The particles that show a weather's precipitation round `centre`: how many, how they look and
+		// the paths left to them by the geometry. Which of them show, as what and how fast is decided on
+		// the device from the weather itself.
+		std::optional<GpuParticleFieldView>
+		CollectPrecipitation(ecs::Store &store, const View &view, core::Vector3 centre, uint64_t &signature) {
+			const auto &environment = view.Lighting.EnvironmentState;
+			const auto &controls = environment.Weather;
+			// An authored field drawing this weather's precipitation supplies its look, layers, seed,
+			// bounds, following, spawn samples, its population cap and a rate scale.
+			bool enabled = true;
+			float scale = 1.0f;
+			uint32_t maximumParticles = 1048576;
+			const scene::GpuParticleField *authored = nullptr;
+			store.Each<const scene::GpuParticleSource, const scene::GpuParticleField>(
+				[&](ecs::Entity, const scene::GpuParticleSource &link, const scene::GpuParticleField &look) {
+					if (authored != nullptr || link.Source != environment.CloudProvider) return;
+					enabled = look.Enabled;
+					scale = std::max(link.Scale, 0.0f);
+					maximumParticles = look.RequestedCount;
+					authored = &look;
+				}
+			);
+			if (!enabled) return std::nullopt;
+			auto emission = weather::PrecipitationEmissionOf(controls, scale, centre.Y);
+			// The samples belong to the weather layer, so a particle keeps its path across maintenance.
+			emission.SpawnSeed = weather::Hash(
+				controls.Seed ^ weather::WeatherLayerKey(controls.LayerName.Text()) ^ 0x50524543u
+			);
+			auto field = weather::BuildPrecipitationParticles(
+				emission,
+				{PRECIPITATION_RADIUS_METRES, PRECIPITATION_HEIGHT_METRES, PRECIPITATION_RADIUS_METRES},
+				maximumParticles,
+				authored
+			);
+			if (!field || !field->Enabled) return std::nullopt;
+			const float reach = std::max(field->HalfExtent.X, field->HalfExtent.Z);
+			// One broad pass bounds the spawn-sample trajectory queries. Capacity
+			// exhaustion suppresses cosmetic drops rather than assuming no roof.
+			std::array<const scene::DrawInstance *, 256> candidates{};
+			size_t candidateCount = 0;
+			bool overflow = false;
+			for (const auto &instance : view.Instances) {
+				if (instance.Transparency >= 0.5f) continue;
+				const float radius = instance.HalfExtent.Magnitude();
+				if (std::abs(instance.Frame.Position.X - centre.X) > radius + reach ||
+					std::abs(instance.Frame.Position.Z - centre.Z) > radius + reach)
+					continue;
+				if (candidateCount == candidates.size()) {
+					overflow = true;
+					break;
+				}
+				candidates[candidateCount++] = &instance;
+			}
+			const std::span<const scene::DrawInstance *const> nearby(candidates.data(), candidateCount);
+			core::Metrics::Count("weather.effects.occlusion_candidates", candidateCount);
+			if (overflow) core::Metrics::Count("weather.effects.occlusion_capacity_refused", 1);
+			std::erase_if(field->SpawnSamples, [&](scene::GpuParticleSpawnSample &spawn) {
+				const auto world = centre + spawn.Position;
+				if (overflow || NearbyWeatherHit(nearby, world, {0, 1, 0}, GEOMETRY_RAY_METRES)) return true;
+				const auto velocity = spawn.Velocity + emission.WindMetresPerSecond;
+				if (const auto hit = NearbyWeatherHit(nearby, world, velocity, spawn.Lifetime))
+					spawn.Lifetime = std::min(spawn.Lifetime, std::max(0.0f, *hit - 0.01f));
+				return spawn.Lifetime < 0.01f;
+			});
+			if (field->SpawnSamples.empty()) return std::nullopt;
+			GpuParticleFieldView packet;
+			packet.Precipitation = {
+				.BoundMillimetresPerHour = weather::PopulationMillimetresPerHour(emission, maximumParticles),
+				.Scale = scale,
+				.PathWindMetresPerSecond = emission.WindMetresPerSecond,
+				.AuthoredSamples = authored != nullptr && !authored->SpawnSamples.empty(),
+				.SizedStones = authored == nullptr
+			};
+			packet.Field = std::move(*field);
+			packet.Frame.Position = centre;
+			packet.Source = environment.CloudProvider;
+			packet.DefinitionRevision = ++signature;
+			return packet;
+		}
+
+		// Leaves the sky's own colour behind for the cloud, which is lit from above.
+		void DimSkyAmbient(scene::WorldLighting &lighting, float share) {
+			auto &ambient = lighting.OutdoorAmbient;
+			lighting.EnvironmentState.SkyAmbientAboveCloud = ambient;
+			ambient = {ambient.R * share, ambient.G * share, ambient.B * share};
+		}
 	}
 
 	std::optional<float> WeatherGeometryHit(
@@ -169,12 +309,13 @@ namespace engine::render {
 		effects::RibbonBuffer &ribbons,
 		std::vector<SceneLight> &lights
 	) {
-		ENGINE_PROFILE_CAT("weather consumers collect", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("weather consumers collect", core::ProfileCategory::Weather);
 		const auto &environment = view.Lighting.EnvironmentState;
 		if (!environment.HasWeatherCompute || !environment.Weather.Enabled) {
 			frame.Precipitation.reset();
 			frame.Sample.reset();
 			frame.Fog.reset();
+			frame.Shade = {};
 			frame.HasLighting = false;
 			return;
 		}
@@ -182,6 +323,7 @@ namespace engine::render {
 		const auto &clock = environment.Clock;
 		const auto eye = view.VisibilityCameraFrame().Position;
 		if (!Finite(eye)) return;
+		const float skyShare = UpdateSkyShade(store, environment, eye, frame.Shade);
 		const auto *events = store.Get<weather::WeatherEvents>(environment.CloudProvider);
 		const bool needsAir = controls.PrecipitationRate > 0 || controls.FogStrength > 0 ||
 							  controls.AtmosphereDensityStrength > 0 || controls.AtmosphereHazeStrength > 0 ||
@@ -190,7 +332,11 @@ namespace engine::render {
 			frame.Precipitation.reset();
 			frame.Sample.reset();
 			frame.Fog.reset();
-			frame.HasLighting = false;
+			frame.HasLighting = skyShare < 1.0f;
+			if (frame.HasLighting) {
+				frame.Lighting = view.Lighting;
+				DimSkyAmbient(frame.Lighting, skyShare);
+			}
 			if (events)
 				for (const auto &event : events->Events)
 					AppendLightning(event, clock, eye, ribbons, lights);
@@ -205,20 +351,21 @@ namespace engine::render {
 		// Half-second emission maintenance stays responsive to geometry, teleports
 		// and definition changes; particle motion itself remains a device step.
 		const uint64_t maintenanceTicks = std::max(1u, clock.TickRate / 2u);
-		const bool rebuild = !frame.HasLighting || frame.World != store.Identity() ||
+		const bool rebuild = (!frame.Sample && !frame.Precipitation) || frame.World != store.Identity() ||
 							 frame.Epoch != clock.Epoch || frame.Definition != controls.DefinitionRevision ||
 							 frame.Geometry != geometry || frame.CentreMetres != centre ||
 							 clock.Tick < frame.Tick || clock.Tick - frame.Tick >= maintenanceTicks;
-		if (rebuild) {
+		// A stateful weather has no samples until its first checkpoint arrives.
+		if (rebuild || !frame.Sample) {
 			const auto ground = WeatherGeometryHit(
 				view.Instances, eye + core::Vector3{0, 0.1f, 0}, {0, -1, 0}, GEOMETRY_RAY_METRES
 			);
 			const float groundHeight = ground ? eye.Y + 0.1f - *ground : 0.0f;
+			// Only the eye's own response: air, fog and the rain it stands in. What falls round it is
+			// sampled on the device.
 			frame.Sample = weather::QueryWeather(store, environment.CloudProvider, eye, groundHeight);
 			const auto &sample = frame.Sample;
-			frame.Precipitation.reset();
 			frame.Fog.reset();
-			frame.HasLighting = sample.has_value();
 			if (sample) {
 				// Fog exists below an observer flying above it too. Sample the
 				// cooled surface air separately from the eye's atmospheric response.
@@ -245,87 +392,10 @@ namespace engine::render {
 					fog.Falloff = 0.1f;
 					frame.Fog = fog;
 				}
-				auto emission = *sample;
-				// Reusable source samples keep one purpose seed across maintenance.
-				// Accepted weather ticks change rates and wind, never the particle id.
-				emission.Precipitation.SpawnSeed = weather::Hash(
-					controls.Seed ^ weather::WeatherLayerKey(controls.LayerName.Text()) ^ 0x50524543u
-				);
-				// An authored field drawing this weather's precipitation supplies
-				// its look, layers, seed, bounds, following, spawn samples, its
-				// population cap and a rate scale.
-				bool authored = false;
-				bool authoredEnabled = true;
-				float authoredScale = 1.0f;
-				uint32_t authoredCount = 1048576;
-				const scene::GpuParticleField *authoredField = nullptr;
-				store.Each<const scene::GpuParticleSource, const scene::GpuParticleField>(
-					[&](ecs::Entity,
-						const scene::GpuParticleSource &link,
-						const scene::GpuParticleField &look) {
-						if (authored || link.Source != environment.CloudProvider) return;
-						authored = true;
-						authoredEnabled = look.Enabled;
-						authoredScale = std::max(link.Scale, 0.0f);
-						authoredCount = look.RequestedCount;
-						authoredField = &look;
-					}
-				);
-				if (authored) {
-					emission.Precipitation.LiquidMillimetresPerHour *= authoredScale;
-					emission.Precipitation.SnowMillimetresPerHour *= authoredScale;
-					emission.Precipitation.HailMillimetresPerHour *= authoredScale;
-				}
-				auto field = !authored || authoredEnabled ? weather::BuildPrecipitationParticles(
-																emission,
-																{PRECIPITATION_RADIUS_METRES,
-																 PRECIPITATION_HEIGHT_METRES,
-																 PRECIPITATION_RADIUS_METRES},
-																authored ? authoredCount : 1048576u,
-																authoredField
-															)
-														  : std::optional<scene::GpuParticleField>{};
-				if (field && field->Enabled) {
-					const float reach = std::max(field->HalfExtent.X, field->HalfExtent.Z);
-					// One broad pass bounds the spawn-sample trajectory queries. Capacity
-					// exhaustion suppresses cosmetic drops rather than assuming no roof.
-					std::array<const scene::DrawInstance *, 256> candidates{};
-					size_t candidateCount = 0;
-					bool overflow = false;
-					for (const auto &instance : view.Instances) {
-						if (instance.Transparency >= 0.5f) continue;
-						const float radius = instance.HalfExtent.Magnitude();
-						if (std::abs(instance.Frame.Position.X - centre.X) > radius + reach ||
-							std::abs(instance.Frame.Position.Z - centre.Z) > radius + reach)
-							continue;
-						if (candidateCount == candidates.size()) {
-							overflow = true;
-							break;
-						}
-						candidates[candidateCount++] = &instance;
-					}
-					const std::span<const scene::DrawInstance *const> nearby(
-						candidates.data(), candidateCount
-					);
-					core::Metrics::Count("weather.effects.occlusion_candidates", candidateCount);
-					if (overflow) core::Metrics::Count("weather.effects.occlusion_capacity_refused", 1);
-					std::erase_if(field->SpawnSamples, [&](scene::GpuParticleSpawnSample &spawn) {
-						const auto world = centre + spawn.Position;
-						if (overflow || NearbyWeatherHit(nearby, world, {0, 1, 0}, GEOMETRY_RAY_METRES))
-							return true;
-						if (const auto hit = NearbyWeatherHit(nearby, world, spawn.Velocity, spawn.Lifetime))
-							spawn.Lifetime = std::min(spawn.Lifetime, std::max(0.0f, *hit - 0.01f));
-						return spawn.Lifetime < 0.01f;
-					});
-					if (!field->SpawnSamples.empty()) {
-						frame.Precipitation.emplace();
-						frame.Precipitation->Field = std::move(*field);
-						frame.Precipitation->Frame.Position = centre;
-						frame.Precipitation->Source = environment.CloudProvider;
-						frame.Precipitation->DefinitionRevision = ++frame.Signature;
-					}
-				}
 			}
+		}
+		if (rebuild) {
+			frame.Precipitation = CollectPrecipitation(store, view, centre, frame.Signature);
 			frame.World = store.Identity();
 			frame.Epoch = clock.Epoch;
 			frame.Tick = clock.Tick;
@@ -334,9 +404,15 @@ namespace engine::render {
 			frame.CentreMetres = centre;
 			core::Metrics::Count("weather.effects.rebuild", 1);
 		}
+		if (frame.Precipitation)
+			frame.Precipitation->VortexCount = static_cast<uint32_t>(scene::CollectVortices(
+				store, environment.CloudProvider, scene::WeatherSeconds(clock), frame.Precipitation->Vortices
+			));
 		// Authored lighting and camera-selected local volumes can change between
 		// emission maintenance passes. Compose them freshly from the current copy.
 		frame.Lighting = view.Lighting;
+		frame.HasLighting = frame.Sample.has_value() || skyShare < 1.0f;
+		if (skyShare < 1.0f) DimSkyAmbient(frame.Lighting, skyShare);
 		if (frame.Sample) {
 			weather::AtmosphereResponse response;
 			response.DensityStrength = controls.AtmosphereDensityStrength;

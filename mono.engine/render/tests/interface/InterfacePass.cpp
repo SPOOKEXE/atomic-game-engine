@@ -4,6 +4,7 @@
 #include <engine/core/Float16.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/gui/Registration.hpp>
+#include <engine/gui/Video.hpp>
 #include <engine/render/interface/InterfacePass.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -474,4 +475,74 @@ TEST_CASE(
 	CHECK(clamped->Bounds == canvas);
 	CHECK(clamped->Width == 200);
 	CHECK(clamped->Height == 160);
+}
+
+TEST_CASE(
+	"a video texture draws nothing until filled and keeps its handle when refilled",
+	"[render][gpu][interfacepass][.]"
+) {
+	render::test::FixtureDevice fixture;
+	fixture.Initialise();
+	gui::RegisterGuiClasses();
+
+	const core::Name name = gui::VideoTextureName(ecs::Entity{7}), owner("interface.video-owner");
+	assets::TextureData shape;
+	shape.Width = shape.Height = 2;
+	shape.Format = assets::TextureFormat::RGBA8;
+	const auto fill = [&](uint8_t red, uint8_t green) {
+		std::vector<std::byte> pixels(size_t{shape.Width} * shape.Height * 4, std::byte{255});
+		for (size_t at = 0; at < pixels.size(); at += 4) {
+			pixels[at] = std::byte{red};
+			pixels[at + 1] = std::byte{green};
+			pixels[at + 2] = std::byte{0};
+		}
+		return fixture.Render.RefillTexture(name, shape, pixels, owner);
+	};
+
+	InterfacePass interface;
+	REQUIRE(interface.Initialise(
+		fixture.Render.Backend().Device, static_cast<uint32_t>(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM)
+	));
+	interface.SetImageSource([&](const core::Name &requested) {
+		InterfaceImage resolved;
+		resolved.Texture = fixture.Render.TextureHandle(requested, owner);
+		(void)fixture.Render.TextureSize(requested, resolved.Width, resolved.Height, owner);
+		resolved.SampledSRGB = fixture.Render.TextureSamplesSRGB(requested, owner);
+		return resolved;
+	});
+	ecs::Store world("interface.video-fixture");
+	gui::DrawCommand picture;
+	picture.Kind = gui::DrawKind::Image;
+	picture.Bounds = {{0, 0}, {8, 8}};
+	picture.Clip = picture.Bounds;
+	picture.Image = name;
+	gui::DrawList list;
+	list.Commands.push_back(picture);
+	const auto draw = [&] {
+		interface.Submit(list, {8, 8}, {8, 8}, world);
+		return InterfacePixel(fixture.Render, interface, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, false);
+	};
+
+	// Nothing covers the element's background before there is a picture.
+	CHECK(draw()[0] == 0);
+
+	// The first picture makes the texture.
+	REQUIRE(fill(255, 0));
+	const auto handle = fixture.Render.TextureHandle(name, owner);
+	REQUIRE(handle != nullptr);
+	CHECK(draw()[0] > .99f);
+
+	REQUIRE(fill(0, 255));
+	CHECK(fixture.Render.TextureHandle(name, owner) == handle);
+	const auto second = draw();
+	CHECK(second[0] < .01f);
+	CHECK(second[1] > .99f);
+
+	// A video of another size takes the name over.
+	shape.Width = 4;
+	REQUIRE(fill(255, 255));
+	uint32_t width = 0, height = 0;
+	REQUIRE(fixture.Render.TextureSize(name, width, height, owner));
+	CHECK(width == 4);
+	CHECK(draw()[0] > .99f);
 }

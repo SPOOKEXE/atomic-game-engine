@@ -1,5 +1,5 @@
 // Checked-in render pipelines run through the shared document reader and the
-// ang-backed engine executor, compared with output recorded before either moved.
+// ang-backed engine executor, compared with the recorded text and pass order.
 
 #include <engine/core/Paths.hpp>
 #include <engine/graph/PipelineCatalogue.hpp>
@@ -76,12 +76,15 @@ namespace {
 		uint64_t Executed = 0;
 	};
 
-	// Recorded from the pre-migration reader and EngineGraph executor.
+	// `Edits` and `Written` follow the checked-in text. `Calls` and `Executed` were
+	// recorded with every pass written out by hand, so a composite that stops
+	// expanding to the same passes in the same order shows up here.
 	constexpr Golden GOLDENS[] = {
-		{"RenderFeatures.pipeline", 206, 0x4c5fc7f4f8963a26ull, 172, 0x4cb17209923d9063ull},
-		{"CompositorDemo.pipeline", 240, 0xfe2dc78da8a3e359ull, 190, 0x451b2711604884b7ull},
-		{"RaytraceDemo.pipeline", 61, 0x1c4327df3a070163ull, 38, 0x54c3e80dfeb4c0f1ull},
-		{"PathtraceDemo.pipeline", 70, 0x8e209a4af2b75478ull, 44, 0x3e952f8e03315ea9ull},
+		{"RenderFeatures.pipeline", 134, 0xc6e6829fe0016c51ull, 214, 0x6f46dace03b45a35ull},
+		{"CompositorDemo.pipeline", 162, 0x6c3539e1ef344d8aull, 232, 0x15443232f666684dull},
+		{"RaytraceDemo.pipeline", 59, 0x3058f04bce4853f4ull, 44, 0x90a8e5d92b9d1d59ull},
+		{"PathtraceDemo.pipeline", 68, 0x784c35e8ec4a444bull, 50, 0x5d4309735188f0ddull},
+		{"PathTracedRoom.pipeline", 25, 0x5b5aa3fe3b758663ull, 42, 0x146b580fef3c1c45ull},
 	};
 }
 

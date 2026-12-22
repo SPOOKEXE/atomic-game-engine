@@ -78,7 +78,8 @@ namespace engine::render {
 		}
 	}
 
-	engine::assets::MeshData BuildMeshData(const engine::scene::EditableMesh &mesh) {
+	engine::assets::MeshData
+	BuildMeshData(const engine::scene::EditableMesh &mesh, const engine::scene::EditableMeshFit *fit) {
 		// **Built once per semantic revision rather than maintained beside the
 		// scene arrays.** `EditableMeshUploader` records both drawable and
 		// incomplete revisions, and bulk transactions advance one revision for a
@@ -285,6 +286,10 @@ namespace engine::render {
 		}
 
 		built.ComputeBounds();
+		if (fit != nullptr) {
+			built.Minimum = fit->Minimum;
+			built.Maximum = fit->Maximum;
+		}
 		return built;
 	}
 
@@ -374,13 +379,16 @@ namespace engine::render {
 			std::vector<float> normals;
 			std::vector<float> texCoords;
 			std::array<std::vector<float>, engine::scene::EDITABLE_ATTRIBUTE_CHANNELS> channels;
+			// Raw pointers: a drawn cloth's mesh is patched whole every frame.
 			const auto vector3 = [&](const std::vector<engine::core::Vector3> &from,
 									 std::vector<float> &into) {
 				into.resize(count * 3);
+				const engine::core::Vector3 *source = from.data() + first;
+				float *target = into.data();
 				for (size_t record = 0; record < count; record++) {
-					into[record * 3] = from[first + record].X;
-					into[record * 3 + 1] = from[first + record].Y;
-					into[record * 3 + 2] = from[first + record].Z;
+					target[record * 3] = source[record].X;
+					target[record * 3 + 1] = source[record].Y;
+					target[record * 3 + 2] = source[record].Z;
 				}
 			};
 			MeshVertexPatch patch;
@@ -455,7 +463,7 @@ namespace engine::render {
 				mesh.StreamChanges.Covers(found->second.Mesh, mesh.Revision) &&
 				PatchResident(renderer, name, mesh, owner, fit)) {
 				size_t levels = 0;
-				if (Lods.FollowSource(store, renderer, name, mesh, owner, levels)) {
+				if (Lods.FollowSource(store, renderer, name, mesh, fit, owner, levels)) {
 					found->second.Mesh = mesh.Revision;
 					uploaded += 1 + levels;
 					return;
@@ -463,15 +471,12 @@ namespace engine::render {
 				// A level that cannot follow is rebuilt from the patched mesh.
 				found->second.Mesh = mesh.Revision;
 				uploaded++;
-				uploaded += Lods.RefreshSource(store, renderer, name, BuildMeshData(mesh), owner, mesh.Welds);
+				uploaded +=
+					Lods.RefreshSource(store, renderer, name, BuildMeshData(mesh, fit), owner, mesh.Welds);
 				return;
 			}
 
-			engine::assets::MeshData built = BuildMeshData(mesh);
-			if (fit) {
-				built.Minimum = fit->Minimum;
-				built.Maximum = fit->Maximum;
-			}
+			engine::assets::MeshData built = BuildMeshData(mesh, fit);
 			if (!built.IsValid()) {
 				// An author mid-edit - vertices added, no triangle yet -
 				// is the ordinary state right after `Instance.

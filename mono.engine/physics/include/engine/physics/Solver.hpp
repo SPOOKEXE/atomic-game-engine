@@ -9,12 +9,13 @@
 // because they are the two halves of one job: `Solve` decides what every
 // velocity should become and `Publish` is the pass that makes it so.
 //
-// **Sequential impulse remains ordered where contacts conflict.** A persistent
-// greedy colouring assigns whole manifolds to fixed waves. Tasks in one wave
-// write disjoint movable bodies, and the barrier before the next wave preserves
-// a deterministic order for contacts that share one. Independent components
-// run as persistent islands. Dense, high-degree, oversized and below-threshold
-// shapes retain the measured chunk fallback.
+// **One augmented vertex block descent over bodies.** Every iteration solves each
+// body's six by six system against everything touching it, then turns what each
+// constraint still failed to hold into its multiplier. Bodies that share no
+// constraint are solved side by side: islands as whole tasks, and one large
+// island by waves of bodies no two of which touch. Every order is canonical, so
+// the answer does not depend on how many workers there are. The comparison that
+// chose it is in `docs/system-plans/physics-expansion.md`.
 //
 // **Sleeping lives here, and `scene::RigidBody` no longer carries a flag for
 // it.** A body that has been still long enough loses its `scene::Motion`, which
@@ -34,47 +35,78 @@ namespace engine::ecs {
 
 namespace engine::physics {
 
-	// How many times the solver sweeps the contact list.
+	// How many times the solver visits every body in one step.
 	//
-	// **Measured**, and from two directions, because the two disagree about
-	// which way to move it. Solver cost per contact is the number below.
+	// Fifteen. Multipliers are warm started, so a resting scene needs very few;
+	// the rest buy stiffness when load arrives suddenly. Measured on
+	// `rigid-quality`: ten let the 1000 kg box sink 4 mm into 1 kg stacks and
+	// fifteen 3 mm, and twenty changed nothing a scene would show.
+	inline constexpr size_t SOLVER_ITERATIONS = 15;
+
+	// The same for an island only joints hold, each solved with all the others.
+	// What is left to repeat is following the bodies as they turn.
+	inline constexpr size_t SOLVER_CLUSTER_ITERATIONS = 5;
+
+	// The most bodies one may be coupled to when its turn comes in solving a
+	// joint cluster whole. The work of a body is the square of this. A chain and
+	// a ragdoll need one, a ladder two, a net of twelve by twelve about ten; past
+	// it the set is swept like everything else.
+	inline constexpr size_t SOLVER_CLUSTER_FRONT = 16;
+
+	// How many times stiffer than the mass it moves a joint's row is when the
+	// bodies on both sides are solved together. Between two that are not, a row
+	// this stiff would hold each where the other stood a sweep ago.
+	inline constexpr float SOLVER_CLUSTER_STIFFNESS = 1e4f;
+
+	// How far a cluster's equations may move before they are factored again: the
+	// share of its own size a joint's directions and levers may change by, and the
+	// share by which everything else that holds a body may stiffen or give. A sweep
+	// answers with the factor it has, and the next starts from what that missed.
 	//
-	// Cost is `benchmarks/Solver.cpp` in the `bench` preset, 3520 contacts over
-	// 200 stacks of four, minimum sample with the spread beside it. Error is a
-	// six-box tower dropped a millimetre apart and left for four seconds in the
-	// `dev` preset, measured as the furthest any box ends up from the column it
-	// started in - the number that says whether a stack stands up.
+	// A turn is missed by its square times `SOLVER_CLUSTER_STIFFNESS`, one part in a
+	// hundred here. At ten times this turn a chain wedged in its post came apart,
+	// and at thirty every chain did.
+	//@{
+	inline constexpr float SOLVER_FACTOR_TURN = 1e-3f;
+	inline constexpr float SOLVER_FACTOR_HOLD = 0.25f;
+	//@}
+
+	// Visits after a body's velocity is decided, which only move it. They take up
+	// overlap and joint error left over from earlier steps, so doing it adds no
+	// speed to anything.
+	inline constexpr size_t SOLVER_SETTLING_SWEEPS = 2;
+
+	// How much speed a constraint's load is worth, in metres per second (radians
+	// for an angular row). A row is as stiff as the mass it moves plus its
+	// impulse over this: a light box under a heavy one then holds it as firmly
+	// as another heavy one would. Lower is stiffer, and below a tenth the sweeps
+	// no longer converge in fifteen iterations.
 	//
-	// The cost column was re-measured after the row layout changed in v0.14; the
-	// error column is from the original run, because the change was arithmetic
-	// - the same sweeps in the same order - and not an algorithm the drift
-	// would answer differently.
-	//
-	// | Iterations | Solve, 3520 contacts | Per contact | Tower drift | Bottom sink |
-	// |---|---|---|---|---|
-	// | 4 | 819 us ± 87 | 0.23 us | 143 mm | 0.4 mm |
-	// | 8 | 1118 us ± 129 | 0.32 us | 32 mm | 2.1 mm |
-	// | 12 | 1473 us ± 128 | 0.42 us | 16 mm | 1.9 mm |
-	// | **16** | **1785 us ± 226** | **0.51 us** | **13 mm** | **1.5 mm** |
-	// | 24 | 2385 us ± 129 | 0.68 us | 24 mm | 0.7 mm |
-	//
-	// Sixteen, because the drift curve flattens between twelve and sixteen and
-	// does not improve after - twenty-four is worse, which is a toppling tower
-	// being chaotic rather than the solver getting worse, and either way it is
-	// not an argument for paying a third more. Below twelve the tower visibly
-	// slumps.
-	//
-	// Cost per contact is flat across scene size - 0.51 us at 3520 contacts,
-	// 0.56 at 18040, 0.55 at 10688 in taller stacks - so it really is a
-	// per-contact figure and a scene's solver budget is a multiplication.
-	//
-	// **The warm start is what makes sixteen enough, and it costs nothing.**
-	// The same benchmark with the impulse cache emptied every tick runs in
-	// 1619 us ± 114, which is inside the spread: the lookup is a binary search
-	// over a sorted array. What it buys is accuracy - the same tower drifts
-	// 105 mm instead of 13 with the cache emptied, because every tick starts
-	// its search from zero instead of from the answer the previous tick found.
-	inline constexpr size_t SOLVER_ITERATIONS = 16;
+	// A pair that closes fast uses a share of its closing speed instead, because
+	// the impulse of a blow is a mass times that speed. Without it a ball struck
+	// at 40 m/s gets a row a hundred times stiffer than the balls, and the sweeps
+	// end before the momentum has changed hands.
+	inline constexpr float SOLVER_LOAD_SPEED = 0.2f;
+
+	// That share. At a quarter two equal balls settle to a thousandth of their
+	// speed, and a pile struck hard still holds itself apart.
+	inline constexpr float SOLVER_BLOW_SHARE = 0.25f;
+
+	// The most load a row answers, as a multiple of the mass it moves. A body
+	// squeezed between two things that will not move has no answer, and its rows
+	// would otherwise push harder every step for as long as it is held there.
+	// Real loads stay far below it: a tonne resting on a gram reaches a tenth.
+	inline constexpr float SOLVER_LOAD_LIMIT = 1e7f;
+
+	// How many constraints along a blow's closing speed is felt, halved at each.
+	inline constexpr size_t SOLVER_BLOW_REACH = 4;
+
+	// How nearly last step's constraints must cancel what has pushed a body since
+	// for the solve to start from last step's velocity. A resting body has gained
+	// one step of gravity that its contacts are about to take away again, so
+	// starting before it leaves the solve almost nothing to do. Starting a body
+	// nothing holds that way makes its neighbours answer a push that is not there.
+	inline constexpr float SOLVER_STEADY_FRACTION = 0.5f;
 
 	// How much two colliders may overlap before the solver is asked to care.
 	//
@@ -86,26 +118,16 @@ namespace engine::physics {
 	// millimetre first.
 	inline constexpr float PENETRATION_SLOP = 0.0005f;
 
-	// How much of a penetration is corrected per tick, as a fraction.
-	//
-	// **The correction is a separate solve against a second set of velocities
-	// that only ever move positions**, which is what lets this be eight tenths
-	// rather than the two tenths a correction folded into the real velocity has
-	// to settle for. Folded in, the correction is energy: the bodies leave the
-	// contact faster than they arrived, so a stack bounces and - worse - a box
-	// at rest reports a permanent upward velocity of one tick's gravity, which
-	// no sleeping threshold can tell apart from a box that is genuinely
-	// creeping.
-	//
-	// Kept a little under one so that a deep overlap unwinds over two or three
-	// ticks rather than in a single jump, which reads as a shove.
-	inline constexpr float POSITION_CORRECTION = 0.8f;
+	// How much of an overlap, or of a joint's error, the settling sweeps take up
+	// per step, as a fraction. Less than one, so a deep overlap unwinds over a few
+	// steps rather than in one jump.
+	inline constexpr float POSITION_CORRECTION = 0.3f;
 
 	// The fastest a penetration may be unwound, in metres per second.
 	//
 	// A body that has been teleported into a wall, or spawned inside one, has
-	// a penetration measured in metres rather than millimetres, and eight
-	// tenths of it in one tick is a shape crossing the screen. The cap turns
+	// a penetration measured in metres rather than millimetres, and a third of
+	// it in one tick is a shape crossing the screen. The cap turns
 	// that into a firm push over several ticks. It bounds only the correction,
 	// never the contact itself, so nothing passes through anything while it
 	// unwinds.
@@ -132,172 +154,36 @@ namespace engine::physics {
 	// short enough that a settled scene is quiet before anybody notices.
 	inline constexpr float SLEEP_SETTLE_SECONDS = 0.5f;
 
-	// The fewest contact rows a solve will cut into groups.
+	// An island with at least this many constraints is solved by waves across the
+	// workers. Smaller ones are whole tasks for one worker each.
 	//
-	// **Below this the solve is one run in manifold order, which is what it was
-	// before v0.17 and is bit-for-bit the same answer.** Partitioning costs a
-	// pass over the bodies, a sort and a counting pass, and it buys nothing at
-	// all when there is one group to be had; a scene of a dozen crates is every
-	// scene in every suite in this module, and none of them should pay for a
-	// machine they cannot use.
+	// **A property of the scene, never of the machine**: both paths do the same
+	// arithmetic in the same order, so this is only a matter of cost.
 	//
-	// **It is a row count and not a worker count, and that is the load-bearing
-	// half.** Choosing the path from `Jobs::WorkerCount()` would make the
-	// trajectory of a scene a function of the machine it ran on: a recording
-	// taken with a pool and replayed without one would take the other path and
-	// diverge, and nothing would say so. A row count is a property of the scene,
-	// so the two runs agree.
-	//
-	// Two thousand is where `engine.physics.bench.solver` puts the crossover:
-	// the partition costs about as much as one sweep of the rows it partitions,
-	// and there are sixteen sweeps to win it back from.
-	//
-	// @since v0.17
-	inline constexpr size_t PARALLEL_SOLVE_ROWS = 2048;
+	// One block of touching boxes four high, `bench`, 23 workers on a loaded
+	// 24 thread machine, fastest solves: 1,078 contacts take 2.1 ms whole and
+	// 2.9 ms by waves, 2,356 take 4.6 and 4.2, and 4,972 take 10.1 and 5.1. A wave
+	// of a small island is a few bodies, which cost less than handing them out.
+	inline constexpr size_t SOLVER_WIDE_ISLAND = 2048;
 
-	// How many groups a partitioned solve aims to produce.
+	// The constraints that make one task of small islands. A solve with less than
+	// two tasks' worth stays on the calling thread.
 	//
-	// **A constant rather than a multiple of the worker count**, for
-	// `PARALLEL_SOLVE_ROWS`' reason: the chunk size is derived from this, the
-	// groups are derived from the chunk size, and the row order is derived from
-	// the groups - so a number that moved with the machine would move the
-	// answer with it.
-	//
-	// Comfortably more than the widest pool this engine expects, because groups
-	// are not the same size as each other: a chunk holding a pile has many times
-	// the rows of one holding a wall, and a dispatch with one group per worker
-	// finishes when the largest finishes. Several per worker is what lets the
-	// short ones fill in around the long ones.
-	//
-	// @since v0.17
-	inline constexpr size_t SOLVE_GROUP_TARGET = 64;
+	// Stacks of four boxes measured the same way: 64 contacts take 157 us on one
+	// thread and 97 in tasks of 32, 256 take 629 and 191, and 1,024 take 2.5 ms and
+	// 0.52. Tasks of 128 took twice as long up to 256 contacts, and tasks of 16
+	// gain under 50 us at any size.
+	inline constexpr size_t SOLVER_ISLAND_TASK = 32;
 
-	// The most colours a contact graph may take, which is the width of the
-	// per-body claim mask. A dense pile settles at about thirty; the waves all
-	// run in one dispatch, so a wave costs a counter rather than a handover.
-	// A graph needing more, such as a high-degree star, keeps the chunk path.
-	inline constexpr size_t SOLVER_COLOR_MAX_WAVES = 64;
-	// Two-wave chains are faster through the chunk path on the release benchmark.
-	// A lattice needs at least three waves before its eliminated border work pays
-	// for the fixed colour barriers.
-	inline constexpr size_t SOLVER_COLOR_MIN_WAVES = 3;
-	// Solvercolorminblocksperwave used by this object.
-	inline constexpr size_t SOLVER_COLOR_MIN_BLOCKS_PER_WAVE = 4;
-	// Below this many rows, the fixed colour-wave barriers do not repay their
-	// setup. The rejected decision is still cached by the exact topology key.
-	inline constexpr size_t SOLVER_COLOR_MIN_ROWS = 8192;
-	// Colouring is for a large connected island. Many separate stacks produce
-	// valid colours but too many barriers, so one movable component must own at
-	// least this fraction of dynamic-dynamic manifold blocks before it is used.
-	inline constexpr size_t SOLVER_COLOR_MIN_COMPONENT_BLOCK_FRACTION_DENOMINATOR = 2;
-	// One task keeps several independent manifold blocks together. The unit is
-	// still a block, never a point row, while amortising queue claims on chains
-	// and lattices whose individual contacts are deliberately tiny.
-	inline constexpr size_t SOLVER_COLOR_BLOCKS_PER_TASK = 64;
-	// Manifold blocks per claim in the colour sweeps, where one dispatch serves
-	// every wave and a claim is one atomic add. Smaller than the per-task count
-	// above because a dense pile's wave holds under a thousand blocks and has
-	// to spread across the whole pool; 16 measured best on the pile rows
-	// against 64.
-	inline constexpr size_t SOLVER_COLOR_SWEEP_BLOCK = 16;
+	// Bodies of a wave, and constraints of a multiplier update, one worker claims
+	// at a time.
+	//@{
+	inline constexpr size_t SOLVER_BODY_CLAIM = 16;
+	inline constexpr size_t SOLVER_CONSTRAINT_CLAIM = 64;
+	//@}
 
-	// Several independent islands avoid both chunk-border work and colour-wave
-	// barriers. These fixed scene-shape gates were measured in the release solver
-	// rows: fewer than four tasks loses to one chunk dispatch, while a dominant
-	// island is better served by persistent colouring or the chunk fallback.
-	//
-	// @since v0.22
-	inline constexpr size_t SOLVER_ISLAND_MINIMUM = 4;
-	// Configured limit for solverislandmaximum.
-	inline constexpr size_t SOLVER_ISLAND_MAXIMUM = 1024;
-	// A huge active world already has enough chunk work. Its full exact graph is
-	// expensive to rebuild while contact pairs churn, so it retains the proven
-	// chunk path before allocating or walking island state.
-	inline constexpr size_t SOLVER_ISLAND_DISCOVERY_MAXIMUM_BODIES = 8192;
-	// Solverislandlargestsharenumerator used by this object.
-	inline constexpr size_t SOLVER_ISLAND_LARGEST_SHARE_NUMERATOR = 1;
-	// Solverislandlargestsharedenominator used by this object.
-	inline constexpr size_t SOLVER_ISLAND_LARGEST_SHARE_DENOMINATOR = 2;
-
-	// How many sweeps a worker does over its own group before rejoining.
-	//
-	// **A handover costs about as much as a sweep, so sixteen of them would
-	// spend half the solve starting.** Measured on ten thousand boxes in
-	// `engine.physics.bench.solver`, one dispatch of the groups is 2.9 ms of
-	// worker time finished in 376 us of wall - of which roughly 190 us is
-	// waking twenty-three threads and joining them again. Sixteen dispatches is
-	// three milliseconds of that, against a solve that is eight.
-	//
-	// **It is sound because the groups are independent, not because it is
-	// approximately sound.** No two groups name a body the solver may write, so
-	// a worker sweeping its own group has nothing to hear from any other worker
-	// between one sweep and the next. The only rows that couple two groups are
-	// the border ones, and the barrier before those is the one that is kept.
-	//
-	// What it costs is how fast news crosses a chunk face: with four sweeps per
-	// round there are four rounds rather than sixteen, so a stack straddling a
-	// chunk boundary hears about the load above it four times instead of
-	// sixteen. Every row still gets `SOLVER_ITERATIONS` sweeps.
-	//
-	// **Four, and both quality columns are what chose it.** Cost is
-	// `engine.physics.bench.solver`'s tallest row in the `bench` preset - ten
-	// thousand boxes in five hundred stacks of twenty, about fifty thousand
-	// contact rows. Accuracy is `tests/SolverGroups.cpp`'s "a partitioned stack
-	// still stands up" in the `ci` preset: a hundred and twenty-eight towers of
-	// eight, two simulated seconds, drift being the furthest any box ends up
-	// from the column it started in and sink being the furthest any box ends up
-	// below where it started.
-	//
-	// | Sweeps | Rounds | Solve, 10k boxes | Drift | Sink |
-	// |---|---|---|---|---|
-	// | 1 | 16 | 8.45 ms | 142 mm | 0 mm |
-	// | 2 | 8 | 7.72 ms | 110 mm | 0 mm |
-	// | **4** | **4** | **7.57 ms** | **206 mm** | **0 mm** |
-	// | 8 | 2 | 7.10 ms | 438 mm | 28 mm |
-	//
-	// **Sink is the column that decides it and drift is the one that looks like
-	// it should.** A toppling tower is chaotic, so drift moves in both
-	// directions for reasons that are not the solver - 110 mm at two sweeps is
-	// below the sixteen-round figure and means nothing. Sink is convergence: it
-	// is zero for as long as the contacts are being solved enough, and at eight
-	// sweeps per round it is not. Eight is also where drift leaves the band the
-	// other three sit in.
-	//
-	// Above four the curve is flat anyway - 7.10 ms against 7.57 is six per cent
-	// for a stack that has started to sag.
-	//
-	// **Must divide `SOLVER_ITERATIONS`**, which a `static_assert` in `Solve`
-	// enforces: it would otherwise silently give every row fewer sweeps than the
-	// constant beside it promises.
-	//
-	// @since v0.17
-	inline constexpr size_t SOLVE_SWEEPS_PER_BATCH = 4;
-
-	// How many manifolds one worker takes at a time while their bodies are
-	// located.
-	//
-	// Two binary searches over an array that has outgrown the cache, which is
-	// two chains of dependent loads and almost no arithmetic. Wider than
-	// `GATHER_GRAIN` because each index is cheaper.
-	//
-	// @since v0.17
-	inline constexpr size_t LOCATE_GRAIN = 256;
-
-	// How many manifolds one worker takes at a time while setting rows up.
-	//
-	// **Chosen against the shape of the body rather than measured to the row**,
-	// which `parallel/AGENTS.md` allows for a body this size: setting up one
-	// manifold is up to four contacts, each three prepared axes - six angular
-	// responses and two cross products apiece - and a binary search over the
-	// impulse cache. That is hundreds of nanoseconds, so the handover pays at a
-	// few dozen and the default 4096 would refuse to dispatch a scene of ten
-	// thousand contacts at all.
-	//
-	// Sixty-four rather than one because a range claim is an atomic and a
-	// manifold is not expensive enough to be worth one each.
-	//
-	// @since v0.17
-	inline constexpr size_t SETUP_GRAIN = 64;
+	// Manifolds one worker takes at a time while contacts are prepared or stored.
+	inline constexpr size_t SOLVER_PREPARE_GRAIN = 64;
 
 	// How far a contact point may move between ticks and still inherit last
 	// tick's impulse, in metres.
@@ -309,59 +195,6 @@ namespace engine::physics {
 	// nothing: sliding friction sits at its Coulomb limit within one sweep.
 	inline constexpr float WARM_START_MATCH_DISTANCE = 0.02f;
 
-	// The heaviest a body may present itself, against a body it rests on, as a
-	// multiple of that body's mass.
-	//
-	// **Sequential impulse cannot carry a heavy body on a light one**: each
-	// sweep moves a load through a contact in proportion to the lighter mass,
-	// so a 1000 kg crate on a column of 1 kg boxes sank through it at close to
-	// free fall and the column burst sideways. Where a body rests on (is deeper
-	// than, by `SolverBody::Depth`) one more than four times lighter, its
-	// inverse mass and inertia are scaled up in that contact's rows until the
-	// ratio is four. The column then stands; the price is that the contact
-	// transmits the load of a body four times the lighter one's mass rather
-	// than the real one, so the bodies below feel less weight - and less
-	// friction - than they would. Bodies side by side are never scaled.
-	//
-	// Four, from `benchmarks/RigidQuality.cpp`'s mass-ratio scene (sixteen-box
-	// columns with a 1000 kg top) over 960 ticks: at 2 and 4 no column fell;
-	// at 3, 5 and 10 some leaned over during the long tail and at 20 most did.
-	// The tail is chaotic, so the single run per value is a guide and not a
-	// curve.
-	inline constexpr float SOLVER_MASS_RATIO = 4.0f;
-
-	// Sweeps the support pass makes over one body's supporting contacts.
-	// The lower bodies are fixed by then, so this is one body against
-	// immovable ones - four points of a face settle in a few sweeps.
-	inline constexpr size_t SOLVER_SUPPORT_SWEEPS = 4;
-
-	// The fastest a supporting body may move for the support pass to hold the
-	// body on it, in metres per second. The pass treats the support as
-	// immovable, which conserves nothing: applied to a box knocked into
-	// another at speed it launches the struck one. Measured on the wall-impact
-	// scene, where without this limit boxes were still flying at 13 m/s after
-	// four seconds.
-	inline constexpr float SUPPORT_MAXIMUM_SPEED = 1.0f;
-
-	// How many of one body's supporting rows the support pass applies
-	// friction on. Sixteen is four face contacts.
-	inline constexpr size_t SUPPORT_FRICTION_ROWS = 16;
-
-	// The closing speed, in metres per second, below which the support pass
-	// leaves a body alone. A resting body the sweeps have already settled
-	// costs one probe per supporting row and no solve.
-	inline constexpr float SUPPORT_SLACK = 0.001f;
-
-	// Bodies per worker claim in one depth level of the support pass.
-	inline constexpr size_t SUPPORT_GRAIN = 512;
-
-	// The fewest bodies one depth level of the support pass needs before it is
-	// dispatched. A level is a few rows per body and a column has one level
-	// per box, so dispatching every level cost a pool handover per box of
-	// height: 256 columns of sixteen paid 2 ms in `engine.physics.bench.solver`
-	// for work worth a tenth of that.
-	inline constexpr size_t SUPPORT_DISPATCH_BODIES = 4096;
-
 	// How fast a neighbour has to be moving to wake a sleeping body.
 	//
 	// Deliberately above `SLEEP_LINEAR_SPEED`: a body that is itself about to
@@ -369,15 +202,13 @@ namespace engine::physics {
 	// pair that never settles and never stops costing a solve.
 	inline constexpr float WAKE_SPEED = 0.1f;
 
-	// Applies contact impulses to every body a manifold names.
+	// Solves every contact of this step.
 	//
-	// `Phase::PostSimulation`, after `NarrowPhase` and before `Publish`.
-	// Gathers the bodies, layers them by contact depth from immovable ones,
-	// sets up one row per contact point, warm-starts from the previous tick's
-	// impulses matched by contact position, sweeps `SOLVER_ITERATIONS` times,
-	// then runs the support pass from the ground up. Writes
-	// `PhysicsWorld::Bodies` and leaves the components alone; `Publish` is what
-	// touches the store.
+	// `Phase::PostSimulation`, after `NarrowPhase` and before `Publish`. Gathers
+	// the bodies the manifolds name, orders them into islands and waves, starts
+	// from the previous step's impulses matched by contact position, and runs the
+	// block descent. Writes `PhysicsWorld::Bodies` and leaves the components
+	// alone; `Publish` is what touches the store.
 	//
 	// Trigger manifolds are gathered and never solved - a trigger reports and
 	// applies no impulse.

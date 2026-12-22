@@ -1,5 +1,7 @@
 #include <engine/audio/Mixer.hpp>
 #include <engine/audio/Spatial.hpp>
+#include <engine/core/Clock.hpp>
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Profiling.hpp>
 
 #include <algorithm>
@@ -159,6 +161,11 @@ namespace engine::audio {
 			}
 			break;
 
+		case CommandKind::SetRate:
+			if (!std::isfinite(command.Value)) return PlaybackStatus::Refused;
+			target->Rate = std::clamp(command.Value, 0.0f, Node::MAXIMUM_RATE);
+			break;
+
 		case CommandKind::SetPlacement:
 			if (Node *node = target) {
 				node->Placement = command.Placement;
@@ -269,16 +276,18 @@ namespace engine::audio {
 			// **A muted player still advances.** Unmuting resumes where the
 			// sound would have been rather than where it was minutes ago, which
 			// is what somebody expects of a mute button.
-			if (!node->Playing || !node->Sound || node->Sound->Empty()) {
+			if (!node->Playing || !node->Sound || node->Sound->Empty() || !(node->Rate > 0.0f)) {
 				return;
 			}
 
 			const SampleBuffer &source = *node->Sound;
 			const size_t sourceFrames = source.Frames();
 			// The rate ratio: how many source frames one output frame advances
-			// by. A sound at the mixer's own rate steps exactly one.
-			const double step =
-				static_cast<double>(source.Format().SampleRate) / static_cast<double>(Shape.SampleRate);
+			// by. A sound at the mixer's own rate and speed steps exactly one.
+			const double step = static_cast<double>(source.Format().SampleRate) /
+								static_cast<double>(Shape.SampleRate) * static_cast<double>(node->Rate);
+			// Another speed reads between frames, which nearest ones would make rough.
+			const bool between = node->Rate != 1.0f;
 
 			std::span<float> written = used;
 			const uint64_t segmentSample = Rendered + blockOffset;
@@ -295,12 +304,16 @@ namespace engine::audio {
 					}
 					// Wrapped by subtraction rather than reset to zero, so a
 					// loop keeps its fractional phase and does not drift a
-					// fraction of a sample every time round.
-					node->Cursor -= static_cast<double>(sourceFrames);
+					// fraction of a sample every time round. A fast short clip can
+					// pass its end more than once in a step.
+					node->Cursor = std::fmod(node->Cursor, static_cast<double>(sourceFrames));
 				}
 
 				const auto at = static_cast<size_t>(node->Cursor);
 				const std::span<const float> sample = source.Frame(std::min(at, sourceFrames - 1));
+				const size_t after = at + 1 < sourceFrames ? at + 1 : (node->Looping ? 0 : sourceFrames - 1);
+				const std::span<const float> next = source.Frame(after);
+				const auto blend = static_cast<float>(node->Cursor - static_cast<double>(at));
 
 				if (!node->Muted) {
 					for (uint16_t channel = 0; channel < Shape.Channels; ++channel) {
@@ -308,7 +321,9 @@ namespace engine::audio {
 							source.Format().Channels == 1
 								? 0
 								: std::min<uint16_t>(channel, source.Format().Channels - 1);
-						written[frame * Shape.Channels + channel] = sample[sourceChannel] * node->Gain;
+						float value = sample[sourceChannel];
+						if (between) value += (next[sourceChannel] - value) * blend;
+						written[frame * Shape.Channels + channel] = value * node->Gain;
 					}
 				}
 				node->Cursor += step;
@@ -411,7 +426,17 @@ namespace engine::audio {
 	}
 
 	MixReport AudioMixer::Render(SampleBuffer &out) {
-		ENGINE_PROFILE("audio::AudioMixer::Render");
+		ENGINE_PROFILE_PRODUCER_DYNAMIC_STABLE(
+			"audio::AudioMixer::Render", std::string_view("audio::AudioMixer::Render")
+		);
+		struct MixTime {
+			std::atomic<uint64_t> &Total;
+			uint64_t Started = core::FrameGraph::IsEnabled() ? core::Clock::Nanoseconds() : 0;
+			~MixTime() {
+				if (Started != 0)
+					Total.fetch_add(core::Clock::Nanoseconds() - Started, std::memory_order_relaxed);
+			}
+		} const mixTime{MixNanoseconds};
 
 		MixReport report;
 		++CurrentObservationSerial;

@@ -18,7 +18,7 @@
 // **So a model gets the two halves it can act on**: what classes and properties
 // exist, live out of the class table this process actually registered, and
 // whether a piece of source agrees with the generated declarations. Running it
-// is what `world_run` and a `Script` instance are for, and those go through the
+// is what `run_script_package`, `world_run` and a `Script` instance are for, and those go through the
 // scheduler that already owns a script's lifetime.
 //
 // The class table rather than the manifest, deliberately. `manifest.json` is
@@ -188,7 +188,7 @@ namespace engine::control {
 			"Type-checks Luau against the engine's generated declarations, without running any of "
 			"it. Give `source` for a draft or `path` for a file in the repository. Every diagnostic "
 			"the editor's language server would show comes back here, because both go through the "
-			"same declaration file. Nothing is evaluated: this surface will not run a script, "
+			"same declaration file. Nothing is evaluated: this tool will not run the script, "
 			"because a tool runs inside the program's frame and there is nothing here that could "
 			"interrupt a loop.",
 			[] {

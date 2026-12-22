@@ -1,6 +1,6 @@
 #pragma once
 
-// One end of a socket pair, presented as a queue of whole frames.
+// One end of a connected stream socket, presented as a queue of whole frames.
 //
 // **A stream carrying frames.** A stream socket is used rather than a datagram
 // one because a frame may be megabytes and a datagram socket refuses anything
@@ -42,10 +42,10 @@
 
 namespace engine::parallel {
 
-	// A Channel over one handle of a connected socket pair.
+	// A Channel over one connected stream socket.
 	class SocketChannel final : public Channel {
 	  public:
-		// @param handle   The socket end, which this takes ownership of and
+		// @param handle   The stream socket, which this takes ownership of and
 		//                 which must already be non-blocking. Negative for
 		//                 none, which is the same sentinel `ChannelEnd` uses.
 		// @param settings How the frames and the buffers are sized.
@@ -63,7 +63,11 @@ namespace engine::parallel {
 
 		bool Open() const override;
 
+		void Wait(std::chrono::milliseconds most) const override;
+
 		void Close() override;
+
+		void LimitInbound(const ChannelSettings &settings) override;
 
 	  private:
 		// Moves whatever the socket will take, in both directions.
@@ -111,7 +115,11 @@ namespace engine::parallel {
 		// yet is not a caller's question.
 		mutable std::mutex Guard;
 		mutable int64_t Handle = -1;
+
+		// What `Send` refuses past. What a peer may send is the next one, which
+		// `LimitInbound` moves on its own.
 		ChannelSettings Settings_;
+		ChannelSettings InboundSettings_;
 
 		mutable std::vector<std::byte> Outbound;
 		mutable size_t OutboundRead = 0;

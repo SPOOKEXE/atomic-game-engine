@@ -1,4 +1,5 @@
 #include "diagnostics/GpuTransfers.hpp"
+#include "pipeline/RenderCounters.hpp"
 #include "resources/GpuHeap.hpp"
 
 #include <engine/assets/Builtin.hpp>
@@ -389,7 +390,14 @@ namespace engine::render {
 				Release(FreeIndices, indexAt, mesh.Indices.size(), Generation);
 			}
 			if (carrying && !growAttributes) Release(FreeAttributes, attributeAt, records, Generation);
-			ENGINE_WARN("mesh table: full, refusing {}", name.Text());
+			ENGINE_WARN(
+				"mesh table: full, refusing {} of {} vertices and {} indices beside {} and {}",
+				name.Text(),
+				mesh.Vertices.size(),
+				mesh.Indices.size(),
+				HostVertices.size(),
+				HostIndices.size()
+			);
 			return false;
 		}
 
@@ -577,14 +585,21 @@ namespace engine::render {
 		if (patch.Count == 0) return true;
 
 		const size_t base = static_cast<size_t>(entry.Whole.VertexOffset);
-		for (size_t record = 0; record < patch.Count; record++) {
-			assets::MeshVertex &vertex = HostVertices[base + patch.First + record];
-			if (!patch.Positions.empty())
-				std::copy_n(patch.Positions.data() + record * 3, 3, vertex.Position);
-			if (!patch.Normals.empty()) std::copy_n(patch.Normals.data() + record * 3, 3, vertex.Normal);
-			if (!patch.TexCoords.empty())
-				std::copy_n(patch.TexCoords.data() + record * 2, 2, vertex.TexCoord);
-		}
+		// A stream at a time over raw pointers: a drawn cloth's mesh is
+		// patched whole every frame.
+		assets::MeshVertex *patched = HostVertices.data() + base + patch.First;
+		if (const float *from = patch.Positions.data(); !patch.Positions.empty())
+			for (size_t record = 0; record < patch.Count; record++)
+				for (int axis = 0; axis < 3; axis++)
+					patched[record].Position[axis] = from[record * 3 + axis];
+		if (const float *from = patch.Normals.data(); !patch.Normals.empty())
+			for (size_t record = 0; record < patch.Count; record++)
+				for (int axis = 0; axis < 3; axis++)
+					patched[record].Normal[axis] = from[record * 3 + axis];
+		if (const float *from = patch.TexCoords.data(); !patch.TexCoords.empty())
+			for (size_t record = 0; record < patch.Count; record++)
+				for (int axis = 0; axis < 2; axis++)
+					patched[record].TexCoord[axis] = from[record * 2 + axis];
 		const size_t firstRecord = size_t(entry.AttributeFirst) + patch.First;
 		for (size_t channel = 0; channel < patch.Attributes.size(); channel++) {
 			if (patch.Attributes[channel].empty()) continue;
@@ -600,53 +615,67 @@ namespace engine::render {
 
 		if (!patch.Positions.empty()) {
 			// The whole entry's box, since a moved vertex can shrink it as well
-			// as grow it. Clusters are rebuilt over their own unchanged indices.
-			const std::span<const assets::MeshVertex> vertices(HostVertices.data() + base, entry.VertexCount);
-			core::Vector3 minimum{vertices[0].Position[0], vertices[0].Position[1], vertices[0].Position[2]};
-			core::Vector3 maximum = minimum;
-			for (const assets::MeshVertex &vertex : vertices) {
-				minimum = {
-					std::min(minimum.X, vertex.Position[0]),
-					std::min(minimum.Y, vertex.Position[1]),
-					std::min(minimum.Z, vertex.Position[2])
-				};
-				maximum = {
-					std::max(maximum.X, vertex.Position[0]),
-					std::max(maximum.Y, vertex.Position[1]),
-					std::max(maximum.Z, vertex.Position[2])
-				};
-			}
+			// as grow it, unless the patch brings its fit. Clusters are rebuilt
+			// over their own unchanged indices, each in one pass that grows the
+			// box and sums the area triangle by triangle.
+			//
+			// Plain floats and pointers, with the comparisons `std::min` and
+			// `std::max` make: a mesh drawing every particle of a cloth bench
+			// is patched whole each frame, and on `dev` the calls per index
+			// were about 30 ms of a frame (cloth-remake.md S21).
+			const assets::MeshVertex *vertices = HostVertices.data() + base;
+			const uint32_t *indices = HostIndices.data();
+			const auto grow = [](float (&low)[3], float (&high)[3], const float *at) {
+				for (int axis = 0; axis < 3; axis++) {
+					low[axis] = at[axis] < low[axis] ? at[axis] : low[axis];
+					high[axis] = high[axis] < at[axis] ? at[axis] : high[axis];
+				}
+			};
+			core::Vector3 minimum;
+			core::Vector3 maximum;
 			if (patch.Fit) {
 				minimum = patch.Fit->first;
 				maximum = patch.Fit->second;
+			} else {
+				const float *start = vertices[0].Position;
+				float low[3] = {start[0], start[1], start[2]};
+				float high[3] = {start[0], start[1], start[2]};
+				for (uint32_t vertex = 0; vertex < entry.VertexCount; vertex++)
+					grow(low, high, vertices[vertex].Position);
+				minimum = {low[0], low[1], low[2]};
+				maximum = {high[0], high[1], high[2]};
 			}
 			entry.Centre = (minimum + maximum) * 0.5f;
 			entry.Extent = (maximum - minimum) * 0.5f;
 			for (MeshCluster &cluster : entry.Clusters) {
-				const auto point = [&](uint32_t index) {
-					const float *position = HostVertices[base + HostIndices[index]].Position;
-					return core::Vector3{position[0], position[1], position[2]};
-				};
 				const uint32_t first = cluster.Range.FirstIndex;
-				core::Vector3 low = point(first);
-				core::Vector3 high = low;
+				const uint32_t end = first + cluster.Range.IndexCount;
+				const float *start = vertices[indices[first]].Position;
+				float low[3] = {start[0], start[1], start[2]};
+				float high[3] = {start[0], start[1], start[2]};
 				float area = 0.0f;
-				for (uint32_t index = first; index < first + cluster.Range.IndexCount; index++) {
-					const core::Vector3 at = point(index);
-					low = {std::min(low.X, at.X), std::min(low.Y, at.Y), std::min(low.Z, at.Z)};
-					high = {std::max(high.X, at.X), std::max(high.Y, at.Y), std::max(high.Z, at.Z)};
-				}
-				for (uint32_t index = first; index + 2 < first + cluster.Range.IndexCount; index += 3) {
-					const core::Vector3 a = point(index);
-					const core::Vector3 ab = point(index + 1) - a;
-					const core::Vector3 ac = point(index + 2) - a;
-					const float x = ab.Y * ac.Z - ab.Z * ac.Y;
-					const float y = ab.Z * ac.X - ab.X * ac.Z;
-					const float z = ab.X * ac.Y - ab.Y * ac.X;
+				uint32_t index = first;
+				for (; index + 2 < end; index += 3) {
+					const float *a = vertices[indices[index]].Position;
+					const float *b = vertices[indices[index + 1]].Position;
+					const float *c = vertices[indices[index + 2]].Position;
+					grow(low, high, a);
+					grow(low, high, b);
+					grow(low, high, c);
+					const float abX = b[0] - a[0], abY = b[1] - a[1], abZ = b[2] - a[2];
+					const float acX = c[0] - a[0], acY = c[1] - a[1], acZ = c[2] - a[2];
+					const float x = abY * acZ - abZ * acY;
+					const float y = abZ * acX - abX * acZ;
+					const float z = abX * acY - abY * acX;
 					area += 0.5f * std::sqrt(x * x + y * y + z * z);
 				}
-				cluster.Centre = (low + high) * 0.5f;
-				cluster.Extent = (high - low) * 0.5f;
+				// Indices past the last whole triangle still bound the cluster.
+				for (; index < end; index++)
+					grow(low, high, vertices[indices[index]].Position);
+				const core::Vector3 lowest{low[0], low[1], low[2]};
+				const core::Vector3 highest{high[0], high[1], high[2]};
+				cluster.Centre = (lowest + highest) * 0.5f;
+				cluster.Extent = (highest - lowest) * 0.5f;
 				cluster.SurfaceArea = area;
 			}
 		}
@@ -896,7 +925,7 @@ namespace engine::render {
 		DirtyIndices.clear();
 		DirtyPackedBytes.clear();
 		PackedUploadBytes += packedBytes;
-		core::Metrics::Count("render.mesh.packed_upload_bytes", packedBytes);
+		render::Count(RenderCounter::MeshPackedUploadBytes, packedBytes);
 		Uploads++;
 		Dirty = false;
 		return true;

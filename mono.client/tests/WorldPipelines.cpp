@@ -89,7 +89,7 @@ TEST_CASE("a malformed command-line pipeline refuses before client startup", "[c
 	std::string error;
 
 	CHECK_FALSE(client::LoadRenderPipelineFile(malformed.Path, profiles, selected, error));
-	CHECK(error.starts_with("not a render pipeline document"));
+	CHECK(error.starts_with("line 2: "));
 	CHECK(profiles.Count() == 0);
 	CHECK(selected == Name("previous"));
 
@@ -216,6 +216,31 @@ TEST_CASE("a missing selection falls back to Default PBR", "[client][pipeline]")
 	);
 }
 
+TEST_CASE("a subgraph in the set is a part of its frames and never one itself", "[client][pipeline]") {
+	PipelineSet profiles;
+	engine::graph::PipelineDocument post;
+	engine::graph::PipelineDocumentError error;
+	REQUIRE(
+		engine::graph::Read(
+			"renderpipeline 4\nresource \"colour\" colour RGBA16F\nresource \"linear-depth\" colour R32F\n"
+			"resource \"depth\" depth D24S8\ninput \"colour\"\ninput \"linear-depth\" optional\n"
+			"input \"depth\" optional\noutput \"result\"\nresource \"result\" colour RGBA8_SRGB\n"
+			"node \"tonemap\" view\nreads \"colour\" \"colour\"\nwrites \"result\" \"colour\"\n",
+			post,
+			error
+		) == engine::graph::PipelineDocumentStatus::Ok
+	);
+	REQUIRE(profiles.Set(Name("engine.post"), post));
+	REQUIRE(profiles.Set(Name("main"), engine::graph::DefaultPbrDocument()));
+
+	Renderer renderer;
+	CHECK(client::InstallRenderingProfiles(profiles, renderer, 5, Name("engine.post")) == Name("main#5"));
+	const auto installed = renderer.DescribePipeline(Name("main#5"), 640, 480);
+	REQUIRE(installed.has_value());
+	for (uint32_t value = 1; value <= installed->Graph.Count(); ++value)
+		CHECK(installed->Graph.Find(engine::graph::NodeId{value})->Kind != Name("bloom"));
+}
+
 namespace {
 	// The default document with a `raytrace` node inserted after the linear
 	// depth it reads. Its storage target matches the compute node contract, so
@@ -224,7 +249,8 @@ namespace {
 		using engine::graph::Edit;
 		using engine::graph::EditKind;
 
-		const engine::graph::PipelineDocument stock = engine::graph::DefaultPbrDocument();
+		const engine::graph::PipelineDocument stock =
+			engine::graph::FlatDocument(engine::graph::DefaultPbrDocument());
 
 		engine::graph::PipelineDocument document;
 		const auto record = [&document](Edit edit) { document.Record(std::move(edit)); };

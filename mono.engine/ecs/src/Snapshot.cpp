@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <optional>
 #include <span>
 #include <unordered_map>
 #include <unordered_set>
@@ -170,7 +171,9 @@ namespace engine::ecs {
 			if (parent == nullptr) {
 				// A destroyed authority parent leaves the intact local subtree as
 				// a root. A reused index at another generation is a different parent.
-				if (state.WatchTree) state.TreeChanges.push_back({branch.Root, branch.Parent, NULL_ENTITY});
+				state.EachTreeList([&](std::vector<TreeChange> &list) {
+					list.push_back({branch.Root, branch.Parent, NULL_ENTITY});
+				});
 				return;
 			}
 			Entity last = parent->LastChild;
@@ -211,7 +214,127 @@ namespace engine::ecs {
 		}
 	}
 
-	bool SaveSnapshot(const StoreState &state, std::string_view name, core::ByteWriter &writer) {
+	namespace {
+		// Set on a directory's slot count when runs of equal slots follow
+		// instead of one entry a slot.
+		constexpr uint64_t SLOT_RUNS = uint64_t{1} << 63;
+
+		// The most slots runs may stand for. A run is nine bytes however long it
+		// is, so without this a few bytes from a hostile sender could ask for a
+		// directory of any size. A larger world writes every slot.
+		constexpr uint64_t MAXIMUM_RUN_SLOTS = uint64_t{1} << 22;
+
+		// What a store that is not split is written as.
+		constexpr uint32_t UNSPLIT_VERSION = 11;
+
+		constexpr uint64_t SLOT_BYTES = 5;
+		constexpr uint64_t RUN_BYTES = 9;
+
+		// Writes the generation and liveness of `count` slots from `base`.
+		//
+		// Whichever is smaller of one entry a slot and one entry a run. A world
+		// sent to a client near one corner of it is mostly free slots, and
+		// those are a few runs.
+		//
+		// @param runSlots What runs may still stand for. Several lists can share one
+		//                 budget, and the reader has to be given the same.
+		void WriteSlots(
+			const SparseSet &directory,
+			uint32_t base,
+			size_t count,
+			core::ByteWriter &writer,
+			uint64_t &runSlots
+		) {
+			const auto eachRun = [&](const auto &visit) {
+				for (size_t at = 0; at < count;) {
+					const auto index = static_cast<uint32_t>(base + at);
+					const uint32_t generation = directory.Generation(index);
+					const bool live = directory.Live(index);
+					size_t length = 1;
+					while (at + length < count &&
+						   directory.Live(static_cast<uint32_t>(index + length)) == live &&
+						   directory.Generation(static_cast<uint32_t>(index + length)) == generation)
+						length++;
+					visit(static_cast<uint32_t>(length), generation, live);
+					at += length;
+				}
+			};
+			uint64_t runs = 0;
+			if (count <= runSlots) eachRun([&](uint32_t, uint32_t, bool) { runs++; });
+			if (runs != 0 && runs * RUN_BYTES < count * SLOT_BYTES) {
+				runSlots -= count;
+				writer.WriteUInt64(count | SLOT_RUNS);
+				eachRun([&](uint32_t length, uint32_t generation, bool live) {
+					writer.WriteUInt32(length);
+					writer.WriteUInt32(generation);
+					writer.WriteBool(live);
+				});
+				return;
+			}
+			writer.WriteUInt64(count);
+			for (size_t at = 0; at < count; at++) {
+				writer.WriteUInt32(directory.Generation(static_cast<uint32_t>(base + at)));
+				writer.WriteBool(directory.Live(static_cast<uint32_t>(base + at)));
+			}
+		}
+
+		// Restores what `WriteSlots` wrote.
+		//
+		// The count is checked against what the region can hold and what the
+		// stream still has before a slot is made, so a hostile one cannot have
+		// this walk to four billion one failed read at a time.
+		//
+		// @return How many slots there were, or nothing for a malformed list.
+		std::optional<size_t> ReadSlots(
+			SparseSet &directory,
+			uint32_t base,
+			uint64_t limit,
+			uint32_t version,
+			core::ByteReader &reader,
+			uint64_t &runSlots
+		) {
+			const uint64_t header = reader.ReadUInt64();
+			const bool runs = version >= 11 && (header & SLOT_RUNS) != 0;
+			const uint64_t count = runs ? header & ~SLOT_RUNS : header;
+			if (reader.Failed() || count > limit) return std::nullopt;
+			if (runs ? count > runSlots : count > reader.Remaining() / SLOT_BYTES) return std::nullopt;
+			if (runs) runSlots -= count;
+			for (uint64_t at = 0; at < count;) {
+				const uint64_t length = runs ? reader.ReadUInt32() : 1;
+				const uint32_t generation = reader.ReadUInt32();
+				const bool live = reader.ReadBool();
+				if (reader.Failed() || length == 0 || length > count - at) return std::nullopt;
+				for (const uint64_t end = at + length; at < end; at++)
+					directory.Restore(static_cast<uint32_t>(base + at), generation, live);
+			}
+			return static_cast<size_t>(count);
+		}
+	}
+
+	bool SaveSnapshot(
+		const StoreState &state,
+		std::string_view name,
+		core::ByteWriter &writer,
+		std::vector<core::Name> *leftOut
+	) {
+		// Whether a component can be written, or may be passed over by name.
+		const auto accept = [&](const TypeDescriptor &descriptor, std::string_view kind) {
+			if (descriptor.Size == 0 || descriptor.Serialisable) return true;
+			if (leftOut == nullptr) {
+				ENGINE_ERROR(
+					"store '{}': cannot snapshot, {} '{}' has no serialisation.",
+					name,
+					kind,
+					descriptor.Name.Text()
+				);
+				return false;
+			}
+			if (std::find(leftOut->begin(), leftOut->end(), descriptor.Name) == leftOut->end()) {
+				leftOut->push_back(descriptor.Name);
+			}
+			return true;
+		};
+
 		// The component names this snapshot mentions, in the order it mentions
 		// them. Tables refer to components by their ordinal here rather than by
 		// name repeated per table, and the reader resolves ordinals once.
@@ -237,20 +360,12 @@ namespace engine::ecs {
 		for (const Archetype &table : state.Tables) {
 			body.WriteUInt32(static_cast<uint32_t>(table.Set().Size()));
 			for (const ComponentId id : table.Set().Ids()) {
-				const TypeDescriptor &descriptor = Components::Describe(id);
-				if (descriptor.Size > 0 && !descriptor.Serialisable) {
-					ENGINE_ERROR(
-						"store '{}': cannot snapshot, component '{}' has no serialisation.",
-						name,
-						descriptor.Name.Text()
-					);
-					return false;
-				}
+				if (!accept(Components::Describe(id), "component")) return false;
 				body.WriteUInt32(ordinalOf(id));
 			}
 
 			body.WriteUInt64(table.Rows());
-			if (!table.Write(body)) {
+			if (!table.Write(body, leftOut != nullptr)) {
 				return false;
 			}
 		}
@@ -279,15 +394,9 @@ namespace engine::ecs {
 			const Column &column = *state.Resources.Find(index);
 			const ComponentId id{index};
 			const TypeDescriptor &descriptor = Components::Describe(id);
-			if (descriptor.Size > 0 && !descriptor.Serialisable) {
-				ENGINE_ERROR(
-					"store '{}': cannot snapshot, resource '{}' has no serialisation.",
-					name,
-					descriptor.Name.Text()
-				);
-				return false;
-			}
+			if (!accept(descriptor, "resource")) return false;
 			body.WriteUInt32(ordinalOf(id));
+			if (descriptor.Size > 0 && !descriptor.Serialisable) continue;
 			if (!column.Write(body)) {
 				return false;
 			}
@@ -326,8 +435,13 @@ namespace engine::ecs {
 				body.WriteUInt64(entity.Id);
 		}
 		body.WriteBool(state.WatchTree);
-		body.WriteUInt64(state.TreeChanges.size());
-		for (const TreeChange &change : state.TreeChanges) {
+		// Every reader's list is a tail of one history, so the longest holds
+		// what any of them has yet to hear.
+		const std::vector<TreeChange> *unheard = &state.TreeChanges;
+		for (const StoreState::TreeReader &reader : state.TreeReaders)
+			if (reader.Pending.size() > unheard->size()) unheard = &reader.Pending;
+		body.WriteUInt64(unheard->size());
+		for (const TreeChange &change : *unheard) {
 			body.WriteUInt64(change.Instance.Id);
 			body.WriteUInt64(change.From.Id);
 			body.WriteUInt64(change.To.Id);
@@ -336,7 +450,8 @@ namespace engine::ecs {
 		// --- the header, now that the component table is complete ---
 
 		writer.WriteUInt64(SNAPSHOT_MAGIC);
-		writer.WriteUInt32(Store::SNAPSHOT_VERSION);
+		const bool split = state.Directory.IsSplit();
+		writer.WriteUInt32(split ? Store::SNAPSHOT_VERSION : UNSPLIT_VERSION);
 		writer.WriteString(name);
 
 		writer.WriteUInt32(static_cast<uint32_t>(mentioned.size()));
@@ -376,25 +491,30 @@ namespace engine::ecs {
 		// handle stored inside a component is only valid if its generation
 		// comes back too.
 		//
-		// **Two runs, one per index region.** The regions are 2³¹ indices apart
-		// and each is dense from its own base, so writing one run over the whole
-		// space would be two billion entries of nothing. Written as a count and
-		// a run each rather than as index/value pairs, because a run costs five
-		// bytes an entry against nine and the authoritative region is dense by
-		// construction. This split is what `SNAPSHOT_VERSION` 2 is.
-		const size_t issued = state.Directory.Capacity();
-		writer.WriteUInt64(issued);
-		for (size_t index = 0; index < issued; index++) {
-			writer.WriteUInt32(state.Directory.Generation(static_cast<uint32_t>(index)));
-			writer.WriteBool(state.Directory.Live(static_cast<uint32_t>(index)));
-		}
-
-		const size_t predicted = state.Directory.PredictedCapacity();
-		writer.WriteUInt64(predicted);
-		for (size_t local = 0; local < predicted; local++) {
-			const auto index = static_cast<uint32_t>(SparseSet::PREDICTED_BASE + local);
-			writer.WriteUInt32(state.Directory.Generation(index));
-			writer.WriteBool(state.Directory.Live(index));
+		// **Two lists, one per index region.** The regions are 2³¹ indices apart
+		// and each starts from its own base, so one list over the whole space
+		// would be two billion entries of nothing. See `WriteSlots`.
+		uint64_t sharedRuns = MAXIMUM_RUN_SLOTS;
+		uint64_t predictedRuns = MAXIMUM_RUN_SLOTS;
+		WriteSlots(state.Directory, 0, state.Directory.Capacity(), writer, sharedRuns);
+		WriteSlots(
+			state.Directory,
+			SparseSet::PREDICTED_BASE,
+			state.Directory.PredictedCapacity(),
+			writer,
+			predictedRuns
+		);
+		if (split) {
+			const std::vector<SparseSet::BlockMark> marks = state.Directory.BlockMarks();
+			uint64_t blockRuns = MAXIMUM_RUN_SLOTS;
+			writer.WriteUInt32(state.Directory.MintBlock());
+			writer.WriteUInt32(static_cast<uint32_t>(marks.size()));
+			for (const SparseSet::BlockMark &mark : marks) {
+				writer.WriteUInt32(mark.Block);
+				WriteSlots(
+					state.Directory, mark.Block * SparseSet::BLOCK_INDICES, mark.Issued, writer, blockRuns
+				);
+			}
 		}
 
 		state.Directory.WriteAllocationState(writer);
@@ -408,7 +528,8 @@ namespace engine::ecs {
 		ResourceTable emptyResources;
 		const WorldTime emptyClock{};
 		emptyResources.Reach(Components::Of<WorldTime>()).PushCopy(&emptyClock);
-		const bool replacing = !state.Tables.empty() || !state.Watched.empty() || !state.TreeChanges.empty();
+		bool replacing = !state.Tables.empty() || !state.Watched.empty();
+		state.EachTreeList([&](const std::vector<TreeChange> &list) { replacing |= !list.empty(); });
 		std::vector<ComponentId> previousWatched = std::move(state.Watched);
 		std::vector<uint64_t> previousChanges = std::move(state.ComponentChanges);
 		std::vector<uint64_t> previousMembership = std::move(state.ComponentMembershipChanges);
@@ -524,40 +645,69 @@ namespace engine::ecs {
 				return ordinal < resolved.size() ? resolved[ordinal] : ComponentId{};
 			};
 
-			// Two runs, one per index region - see `SaveSnapshot`. Each count is
-			// checked against what its region can actually hold before anything is
-			// allocated: a corrupt or hostile stream claiming four billion entries
-			// would otherwise have the loop below walk to it one failed read at a
-			// time, and `FinishRestore` sweep the same range again afterwards.
-			const uint64_t issued = reader.ReadUInt64();
-			if (issued > SparseSet::AUTHORITATIVE_INDICES) {
-				ENGINE_ERROR("store '{}': snapshot claims {} authoritative entities.", name, issued);
+			// A store stays split, so an ordinary snapshot loaded into a split one
+			// has to fit in block zero.
+			const bool split = version >= 12;
+			if (split && !state.Directory.Split(0)) {
+				ENGINE_ERROR("store '{}': too many handles were issued here to split it.", name);
 				return refuse();
-			}
-			for (uint64_t index = 0; index < issued && !reader.Failed(); index++) {
-				const uint32_t generation = reader.ReadUInt32();
-				const bool live = reader.ReadBool();
-				state.Directory.Restore(static_cast<uint32_t>(index), generation, live);
 			}
 
-			const uint64_t predicted = reader.ReadUInt64();
-			if (predicted > SparseSet::PREDICTED_INDICES) {
-				ENGINE_ERROR("store '{}': snapshot claims {} predicted entities.", name, predicted);
-				return refuse();
+			// Two lists, one per index region - see `SaveSnapshot`.
+			uint64_t sharedRuns = MAXIMUM_RUN_SLOTS;
+			uint64_t predictedRuns = MAXIMUM_RUN_SLOTS;
+			const auto issued = ReadSlots(
+				state.Directory,
+				0,
+				state.Directory.IsSplit() ? SparseSet::BLOCK_INDICES : SparseSet::AUTHORITATIVE_INDICES,
+				version,
+				reader,
+				sharedRuns
+			);
+			const auto predicted = issued ? ReadSlots(
+												state.Directory,
+												SparseSet::PREDICTED_BASE,
+												SparseSet::PREDICTED_INDICES,
+												version,
+												reader,
+												predictedRuns
+											)
+										  : std::nullopt;
+			std::vector<SparseSet::BlockMark> blocks;
+			uint64_t runSlots = MAXIMUM_RUN_SLOTS;
+			bool blocksRead = predicted.has_value();
+			if (blocksRead && split) {
+				blocksRead = state.Directory.Split(reader.ReadUInt32());
+				const uint32_t count = reader.ReadUInt32();
+				blocksRead = blocksRead && !reader.Failed() && count < SparseSet::BLOCKS;
+				for (uint32_t at = 0; at < count && blocksRead; at++) {
+					// Ascending, so none is given twice and block zero never is.
+					const uint32_t block = reader.ReadUInt32();
+					blocksRead = !reader.Failed() && block < SparseSet::BLOCKS &&
+								 block > (blocks.empty() ? 0 : blocks.back().Block);
+					if (!blocksRead) break;
+					const auto marked = ReadSlots(
+						state.Directory,
+						block * SparseSet::BLOCK_INDICES,
+						SparseSet::BLOCK_INDICES,
+						version,
+						reader,
+						runSlots
+					);
+					blocksRead = marked.has_value();
+					if (blocksRead) blocks.push_back({block, *marked});
+				}
 			}
-			for (uint64_t local = 0; local < predicted && !reader.Failed(); local++) {
-				const uint32_t generation = reader.ReadUInt32();
-				const bool live = reader.ReadBool();
-				state.Directory.Restore(
-					static_cast<uint32_t>(SparseSet::PREDICTED_BASE + local), generation, live
-				);
+			if (!blocksRead) {
+				ENGINE_ERROR("store '{}': snapshot has an invalid entity directory.", name);
+				return refuse();
 			}
 
 			if (reader.Failed()) {
 				return refuse();
 			}
-			state.Directory.FinishRestore(static_cast<size_t>(issued), static_cast<size_t>(predicted));
-			if (!state.Directory.ReadAllocationState(reader)) {
+			state.Directory.FinishRestore(*issued, *predicted, blocks);
+			if (!state.Directory.ReadAllocationState(reader, version >= 11)) {
 				ENGINE_ERROR("store '{}': snapshot has invalid allocation state.", name);
 				return refuse();
 			}
@@ -661,14 +811,15 @@ namespace engine::ecs {
 					return refuse();
 				}
 				state.WatchTree = state.WatchTree || watchTree;
-				state.TreeChanges.reserve(static_cast<size_t>(count));
+				std::vector<TreeChange> unheard;
+				unheard.reserve(static_cast<size_t>(count));
 				for (uint64_t index = 0; index < count; index++) {
-					state.TreeChanges.push_back(
-						{Entity{reader.ReadUInt64()},
-						 Entity{reader.ReadUInt64()},
-						 Entity{reader.ReadUInt64()}}
-					);
+					const Entity instance{reader.ReadUInt64()};
+					const Entity from{reader.ReadUInt64()};
+					const Entity to{reader.ReadUInt64()};
+					unheard.push_back({instance, from, to});
 				}
+				state.EachTreeList([&](std::vector<TreeChange> &list) { list = unheard; });
 			} else if (version == 8 && !reader.Failed()) {
 				// Version 8 recorded bits but not the row queue. Reconstruct the
 				// pending rows in table order; the original write order is unavailable.
@@ -773,6 +924,10 @@ namespace engine::ecs {
 			return false;
 		}
 
+		if (scratch.Directory.IsSplit() && !state.Directory.IsSplit() && !state.Directory.Split(0)) {
+			return false;
+		}
+
 		const ComponentId hierarchy = Components::Assigned<Hierarchy>();
 
 		// --- what the snapshot knows about ---
@@ -831,24 +986,21 @@ namespace engine::ecs {
 		}
 
 		// --- bring every incoming entity into line ---
-		// Indices nothing here holds are adopted first and in ascending order:
-		// the directory adopts the next index in one slot write, while an
-		// out-of-order adoption rebuilds its free lists, which made a join
-		// quadratic in its entity count. Only adoption order changes; every
-		// entity's component writes below keep their order.
+		// Indices nothing here holds are adopted first and together: the
+		// directory then rebuilds its free lists once, where one adoption per
+		// gap in the indices made a join quadratic in its entity count. Only
+		// adoption order changes; every entity's component writes below keep
+		// their order.
 		if (mode == ApplyMode::Authoritative) {
-			std::vector<Entity> fresh;
+			std::vector<SparseSet::Adoption> fresh;
 			for (const Entity entity : incoming) {
 				const EntityId key = EntityId::Of(entity);
-				if (!state.Directory.Live(key.Index)) fresh.push_back(entity);
+				if (!state.Directory.Live(key.Index)) fresh.push_back({key.Index, key.Generation});
 			}
-			std::sort(fresh.begin(), fresh.end(), [](Entity left, Entity right) {
-				return EntityId::Of(left).Index < EntityId::Of(right).Index;
+			std::sort(fresh.begin(), fresh.end(), [](const auto &left, const auto &right) {
+				return left.Index < right.Index;
 			});
-			for (const Entity entity : fresh) {
-				const EntityId key = EntityId::Of(entity);
-				state.Directory.Adopt(key.Index, key.Generation);
-			}
+			state.Directory.AdoptAll(fresh);
 		}
 		const ComponentId dirtyBits = Components::Of<DirtyBits>();
 		for (const Entity entity : incoming) {

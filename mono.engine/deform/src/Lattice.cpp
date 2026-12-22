@@ -51,6 +51,11 @@ namespace engine::deform {
 		return 0.005f + e * e * 0.5f;
 	}
 
+	float StretchLimit(float elasticity) {
+		const float e = std::clamp(elasticity, 0.0f, 1.0f);
+		return 0.01f + e * e * 0.2f;
+	}
+
 	LatticeMaterial FixedMaterial(
 		float cellWidth, float cellHeight, size_t particles, float mass, float elasticity, float rigidity
 	) {
@@ -96,6 +101,15 @@ namespace engine::deform {
 		material.Bend =
 			SheetCompliance(base, cellWidth + cellHeight, particles, mass) / std::max(bend, WEAKEST);
 		return material;
+	}
+
+	// The lab's pick (mono.complexsims, S20): a knee half way and a spring
+	// 0.03 of the link's compliance held the never-tearing ladder's heaviest
+	// ball under 3 x rest under both solvers; a knee three quarters of the
+	// way let XPBD past it.
+	LinkCap ElasticCap(const Link &link, float maxStretch) {
+		if (!(maxStretch > 1.0f) || !(link.Compliance > 0.0f)) return {};
+		return {link.Rest * (1.0f + CAP_KNEE * (maxStretch - 1.0f)), link.Compliance * CAP_SHARE};
 	}
 
 	void ApplyMaterial(ParticleSystem &system, const Lattice &lattice, const LatticeMaterial &material) {

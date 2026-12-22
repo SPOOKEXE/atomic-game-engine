@@ -9,10 +9,10 @@
 
 #include "RenderFixture.hpp"
 #include "RendererTestHooks.hpp"
+#include "capture/SpatialDepth.hpp"
 #include "resources/GpuHeap.hpp"
 
 #include <engine/assets/Texture.hpp>
-#include <engine/core/Metrics.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/ParticleSystem.hpp>
@@ -24,9 +24,9 @@
 #include <engine/render/Renderer.hpp>
 #include <engine/render/capture/FrameCapture.hpp>
 #include <engine/render/capture/SceneTextures.hpp>
-#include <engine/render/capture/SpatialDepth.hpp>
 #include <engine/render/interface/InterfacePass.hpp>
 #include <engine/render/interface/SpatialCanvas.hpp>
+#include <engine/render/pipeline/PipelineReaders.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/render/presentation/WorldView.hpp>
 #include <engine/render/resources/ShaderAssembly.hpp>
@@ -249,16 +249,13 @@ TEST_CASE("headless Vulkan runs resource, particle, capture, and readback paths"
 		}
 	} removeCapture{capturePath};
 	engine::render::RequestSceneCapture(renderer, capturePath, 0);
-	const auto counter = [](std::string_view name) {
-		const auto value = core::Metrics::Get(name);
-		return value ? static_cast<uint64_t>(value->Value) : 0;
-	};
-	const uint64_t downloadsBefore = counter("render.scene_capture.downloads");
-	const uint64_t downloadBytesBefore = counter("render.scene_capture.download_bytes");
+	render::RenderCounterReader work(renderer);
+	const uint64_t downloadsBefore = work[render::RenderCounter::SceneCaptureDownloads];
+	const uint64_t downloadBytesBefore = work[render::RenderCounter::SceneCaptureDownloadBytes];
 	const auto capturedFrame = renderer.Render(pollingViews, overlay, nullptr, true);
 	REQUIRE(capturedFrame.Submitted);
-	CHECK(counter("render.scene_capture.downloads") - downloadsBefore == 1);
-	CHECK(counter("render.scene_capture.download_bytes") - downloadBytesBefore == 64 * 32 * 4);
+	CHECK(work[render::RenderCounter::SceneCaptureDownloads] - downloadsBefore == 1);
+	CHECK(work[render::RenderCounter::SceneCaptureDownloadBytes] - downloadBytesBefore == 64 * 32 * 4);
 	auto owned = engine::render::TakeSceneCapture(renderer, captureToken);
 	REQUIRE(owned);
 	REQUIRE(owned->Status == render::SceneCaptureStatus::Ready);
@@ -326,7 +323,7 @@ TEST_CASE("headless Vulkan runs resource, particle, capture, and readback paths"
 	const auto exactEmptyTicket = engine::render::RequestSceneCapture(
 		renderer, render::SceneCaptureRequest{.ViewSlot = 0, .ExpectedSnapshotId = std::string{}}
 	);
-	const auto downloadsBeforeStale = counter("render.scene_capture.downloads");
+	const auto downloadsBeforeStale = work[render::RenderCounter::SceneCaptureDownloads];
 	REQUIRE(renderer.Render(pollingViews, overlay, nullptr, false).Submitted);
 	const auto staleImage = engine::render::TakeSceneCapture(renderer, staleTicket);
 	const auto exactEmptyImage = engine::render::TakeSceneCapture(renderer, exactEmptyTicket);
@@ -336,7 +333,7 @@ TEST_CASE("headless Vulkan runs resource, particle, capture, and readback paths"
 	CHECK(staleImage->Pixels.empty());
 	CHECK(exactEmptyImage->Status == render::SceneCaptureStatus::Ready);
 	CHECK(exactEmptyImage->SnapshotId.empty());
-	CHECK(counter("render.scene_capture.downloads") - downloadsBeforeStale == 1);
+	CHECK(work[render::RenderCounter::SceneCaptureDownloads] - downloadsBeforeStale == 1);
 	CHECK(
 		engine::render::RequestSceneCapture(
 			renderer, render::SceneCaptureRequest{.ExpectedSnapshotId = std::string(4097, 'x')}
@@ -381,17 +378,14 @@ TEST_CASE("headless Vulkan runs resource, particle, capture, and readback paths"
 	CHECK(secondImage->ViewSlot == 1);
 	CHECK(secondImage->SnapshotId == secondView.SnapshotId);
 
-#if ENGINE_ASSERTS_ENABLED
 	const auto failedSubmit =
 		engine::render::RequestSceneCapture(renderer, render::SceneCaptureRequest{.ViewSlot = 0});
-	render::test_support::SetFrameBatchSubmissionFailureForTests(true);
+	render::test_support::FrameBatchSubmitFailure.Arm();
 	CHECK_FALSE(renderer.Render(pollingViews, overlay, nullptr, false).Submitted);
 	const auto submitFailure = engine::render::TakeSceneCapture(renderer, failedSubmit);
 	REQUIRE(submitFailure);
 	CHECK(submitFailure->Status == render::SceneCaptureStatus::Failed);
 	CHECK(submitFailure->Pixels.empty());
-
-#endif
 
 	const auto skipped = engine::render::RequestSceneCapture(renderer, render::SceneCaptureRequest{});
 	renderer.Render({}, overlay, nullptr, false);
@@ -739,7 +733,7 @@ TEST_CASE(
 	CHECK(frame.ComputeDispatches >= 3);
 	if (genericField) CHECK(fixture.Render.MemoryStatistics().BufferBytes >= 3ull * 262144 * 32);
 	for (size_t index = 0; index < views.size(); ++index) {
-		// Frame composition runs only for the final view; compare each view's scene output.
+		// Compare each view before its frame composition, which shares one image.
 		const auto captured = render::test::CapturePresentationResource(
 			fixture.Render, core::Name("tonemapped"), index, 64, 64
 		);
@@ -809,10 +803,7 @@ TEST_CASE(
 	view.ParticleRevision = view.ParticleLayoutRevision = view.ParticleResidentRevision = 1;
 	view.ParticleDelta = .05f;
 	render::OverlayImage overlay;
-	const auto counter = [](std::string_view name) {
-		const auto value = core::Metrics::Get(name);
-		return value ? static_cast<uint64_t>(value->Value) : 0;
-	};
+	render::RenderCounterReader work(fixture.Render);
 	const auto renderFrame = [&] {
 		const auto frame = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
 		REQUIRE(frame.Submitted);
@@ -834,24 +825,24 @@ TEST_CASE(
 		}
 		return found;
 	};
-	const auto emittedBefore = counter("render.particles.emission_dispatch_lanes");
-	const auto integratedBefore = counter("render.particles.integration_dispatch_lanes");
-	const auto uploadedBefore = counter("render.particles.emit_work_upload_bytes");
+	const auto emittedBefore = work[render::RenderCounter::ParticlesEmissionDispatchLanes];
+	const auto integratedBefore = work[render::RenderCounter::ParticlesIntegrationDispatchLanes];
+	const auto uploadedBefore = work[render::RenderCounter::ParticlesEmitWorkUploadBytes];
 	const auto initial = renderFrame();
 	CHECK(colourPixels(initial, 0) > 0);
 	CHECK(colourPixels(initial, 2) > 0);
-	CHECK(counter("render.particles.emission_dispatch_lanes") - emittedBefore == 64);
-	CHECK(counter("render.particles.integration_dispatch_lanes") - integratedBefore == 256);
-	CHECK(counter("render.particles.emit_work_upload_bytes") - uploadedBefore == 16);
+	CHECK(work[render::RenderCounter::ParticlesEmissionDispatchLanes] - emittedBefore == 64);
+	CHECK(work[render::RenderCounter::ParticlesIntegrationDispatchLanes] - integratedBefore == 256);
+	CHECK(work[render::RenderCounter::ParticlesEmitWorkUploadBytes] - uploadedBefore == 16);
 
 	// The burst expires while the unmodified continuous emitter keeps advancing.
-	const auto warmUploads = counter("render.particles.emit_work_upload_bytes");
+	const auto warmUploads = work[render::RenderCounter::ParticlesEmitWorkUploadBytes];
 	view.ParticleDelta = .25f;
 	++view.ParticleRevision;
 	const auto retired = renderFrame();
 	CHECK(colourPixels(retired, 0) > 0);
 	CHECK(colourPixels(retired, 2) == 0);
-	CHECK(counter("render.particles.emit_work_upload_bytes") == warmUploads);
+	CHECK(work[render::RenderCounter::ParticlesEmitWorkUploadBytes] == warmUploads);
 
 	// A monotonic burst request changes parameters without changing work layout.
 	runtimes[1].Requested = 2;
@@ -862,7 +853,7 @@ TEST_CASE(
 	const auto secondBurst = renderFrame();
 	CHECK(colourPixels(secondBurst, 0) > 0);
 	CHECK(colourPixels(secondBurst, 2) > 0);
-	CHECK(counter("render.particles.emit_work_upload_bytes") == warmUploads);
+	CHECK(work[render::RenderCounter::ParticlesEmitWorkUploadBytes] == warmUploads);
 
 	// Recycling a block and regrouping its material must keep the new emission
 	// row tied to its absolute state range, including holes in the block table.
@@ -879,7 +870,7 @@ TEST_CASE(
 	CHECK(colourPixels(recycled, 0) > 0);
 	CHECK(colourPixels(recycled, 1) > 0);
 	CHECK(colourPixels(recycled, 2) == 0);
-	CHECK(counter("render.particles.emit_work_upload_bytes") - warmUploads == 16);
+	CHECK(work[render::RenderCounter::ParticlesEmitWorkUploadBytes] - warmUploads == 16);
 
 	view.Particles = {};
 	++view.ParticleRevision;
@@ -950,17 +941,14 @@ TEST_CASE(
 	view.ParticleRevision = view.ParticleLayoutRevision = view.ParticleResidentRevision = 1;
 	view.ParticleDelta = 1.0f / 60;
 	render::OverlayImage overlay;
-	const auto counter = [](std::string_view name) {
-		const auto value = core::Metrics::Get(name);
-		return value ? static_cast<uint64_t>(value->Value) : 0;
-	};
-	const auto emittedBefore = counter("render.particles.emission_dispatch_lanes");
-	const auto uploadedBefore = counter("render.particles.emit_work_upload_bytes");
+	render::RenderCounterReader work(fixture.Render);
+	const auto emittedBefore = work[render::RenderCounter::ParticlesEmissionDispatchLanes];
+	const auto uploadedBefore = work[render::RenderCounter::ParticlesEmitWorkUploadBytes];
 	const auto first = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
 	REQUIRE(first.Submitted);
 	CHECK(first.Particles == 2048);
-	CHECK(counter("render.particles.emission_dispatch_lanes") - emittedBefore == 2048);
-	CHECK(counter("render.particles.emit_work_upload_bytes") - uploadedBefore == 2048 * 8);
+	CHECK(work[render::RenderCounter::ParticlesEmissionDispatchLanes] - emittedBefore == 2048);
+	CHECK(work[render::RenderCounter::ParticlesEmitWorkUploadBytes] - uploadedBefore == 2048 * 8);
 	const auto incomplete =
 		render::test::CapturePresentationResource(fixture.Render, core::Name("tonemapped"), 0, 64, 64);
 	const size_t centre = 32 * incomplete.RowStrideBytes + 32 * 4;
@@ -968,14 +956,14 @@ TEST_CASE(
 		std::to_integer<uint8_t>(incomplete.Bytes[centre + 2]) <=
 		std::to_integer<uint8_t>(incomplete.Bytes[centre]) + 64
 	);
-	const auto emittedWarm = counter("render.particles.emission_dispatch_lanes");
-	const auto uploadedWarm = counter("render.particles.emit_work_upload_bytes");
+	const auto emittedWarm = work[render::RenderCounter::ParticlesEmissionDispatchLanes];
+	const auto uploadedWarm = work[render::RenderCounter::ParticlesEmitWorkUploadBytes];
 	++view.ParticleRevision;
 	const auto second = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
 	REQUIRE(second.Submitted);
 	CHECK(second.Particles == EMITTERS);
-	CHECK(counter("render.particles.emission_dispatch_lanes") - emittedWarm == 2112);
-	CHECK(counter("render.particles.emit_work_upload_bytes") - uploadedWarm == EMITTERS * 8);
+	CHECK(work[render::RenderCounter::ParticlesEmissionDispatchLanes] - emittedWarm == 2112);
+	CHECK(work[render::RenderCounter::ParticlesEmitWorkUploadBytes] - uploadedWarm == EMITTERS * 8);
 	const auto admitted =
 		render::test::CapturePresentationResource(fixture.Render, core::Name("tonemapped"), 0, 64, 64);
 	CHECK(
@@ -1000,7 +988,7 @@ TEST_CASE("retained spatial depth tracks the scene image", "[render][gpu][spatia
 	fixture.Initialise();
 	graph::RenderGraph pipeline;
 	core::Name offender;
-	const auto base = graph::DefaultPbrDocument();
+	const auto base = graph::FlatDocument(graph::DefaultPbrDocument());
 	graph::PipelineDocument document;
 	bool output = false;
 	for (auto edit : base.Edits()) {
@@ -1200,6 +1188,91 @@ TEST_CASE("retained spatial depth tracks the scene image", "[render][gpu][spatia
 	CHECK_FALSE(render::ConsiderSpatialCandidate(selection, candidate, 1, sample.Depth));
 	candidate.AlwaysOnTop = true;
 	CHECK(render::ConsiderSpatialCandidate(selection, candidate, 1, sample.Depth));
+}
+
+// A screenshot is a view of its own ahead of the window's, and shows the same screen.
+TEST_CASE("an earlier view of a batch shows the screen interface when asked", "[render][gpu]") {
+	using namespace engine;
+	render::test::FixtureDevice fixture;
+	fixture.Initialise();
+	graph::RenderGraph pipeline;
+	core::Name offender;
+	REQUIRE(
+		graph::Build(graph::DefaultPbrDocument(), pipeline, offender) == graph::PipelineDocumentStatus::Ok
+	);
+	const core::Name pipelineName("batch-interface-pipeline");
+	REQUIRE(fixture.Render.SetPipeline(pipelineName, pipeline));
+	ecs::Store world("batch-interface-world");
+	gui::DrawCommand picture;
+	picture.Kind = gui::DrawKind::Rectangle;
+	picture.Bounds = {{0, 0}, {64, 64}};
+	picture.Clip = picture.Bounds;
+	picture.Tint = {1.0f, 0.0f, 0.0f};
+	gui::DrawList list;
+	list.Commands.push_back(picture);
+	render::InterfacePass interface;
+	const auto backend = fixture.Render.Backend();
+	REQUIRE(interface.Initialise(backend.Device, backend.ColourFormat));
+	interface.Submit(list, {64, 64}, {64, 64}, world);
+
+	const bool asked = GENERATE(false, true);
+	CAPTURE(asked);
+	const render::SceneTarget target{64, 64};
+	std::array<render::View, 2> views;
+	for (size_t index = 0; index < views.size(); index++) {
+		views[index].Target = &target;
+		views[index].Slot = 1 - index;
+		views[index].World = 7;
+		views[index].WorldName = core::Name("batch-interface-world");
+		views[index].Pipeline = pipelineName;
+	}
+	views[0].ScreenInterface = asked;
+	render::OverlayImage overlay;
+	REQUIRE(fixture.Render.Render(views, overlay, &interface, false).Submitted);
+	REQUIRE(SDL_WaitForGPUIdle(static_cast<SDL_GPUDevice *>(backend.Device)));
+	fixture.Render.PumpCompute();
+	const auto shows = [&](size_t slot) {
+		const auto image = render::test::CaptureSlot(fixture.Render, slot, 64, 64);
+		const std::byte *centre = &image.Bytes[32 * image.RowStrideBytes + 32 * 4];
+		return centre[0] > std::byte{200} && centre[1] < std::byte{40} && centre[2] < std::byte{40};
+	};
+	CHECK(shows(1) == asked);
+	CHECK(shows(0));
+}
+
+TEST_CASE("repainting only the host interface keeps the published scene texture", "[render][gpu]") {
+	using namespace engine;
+	render::test::FixtureDevice fixture;
+	fixture.Initialise();
+	graph::RenderGraph pipeline;
+	core::Name offender;
+	REQUIRE(
+		graph::Build(graph::DefaultPbrDocument(), pipeline, offender) == graph::PipelineDocumentStatus::Ok
+	);
+	const core::Name pipelineName("host-repaint-pipeline");
+	REQUIRE(fixture.Render.SetPipeline(pipelineName, pipeline));
+	const auto backend = fixture.Render.Backend();
+	const render::SceneTarget target{64, 64};
+	render::View view;
+	view.Target = &target;
+	view.World = 7;
+	view.WorldName = core::Name("host-repaint-world");
+	view.Pipeline = pipelineName;
+	render::OverlayImage overlay;
+	const auto draw = [&](render::PresentationDamage damage) {
+		view.Damage = damage;
+		REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
+		REQUIRE(SDL_WaitForGPUIdle(static_cast<SDL_GPUDevice *>(backend.Device)));
+		fixture.Render.PumpCompute();
+		return fixture.Render.SceneTexture();
+	};
+
+	// The host binds this handle, so a new one is another repaint of the host.
+	void *const drawn = draw(render::View{}.Damage);
+	REQUIRE(drawn != nullptr);
+	for (int repaint = 0; repaint < 3; repaint++)
+		CHECK(draw({.HostInterface = true}) == drawn);
+	CHECK(draw({.Scene = true}) != drawn);
 }
 
 TEST_CASE("walls shadow a shadow-casting local light on particles", "[render][gpu][particle-light]") {

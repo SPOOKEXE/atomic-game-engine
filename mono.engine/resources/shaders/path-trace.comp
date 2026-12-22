@@ -1,330 +1,559 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
 
-// Reference path tracing over real scene geometry (R08). One thread per pixel
-// traces `Samples` paths and adds them to the accumulation image; the
-// renderer divides by the running count.
+// Reference path tracing over real scene geometry (R08); see PathTracer.hpp.
+// One thread a pixel traces `Counts.y` paths and adds each to the running sums,
+// so how the samples were batched does not change them.
 //
-// Geometry: one node array holding the instance tree first and every mesh
-// tree after it, triangles in each mesh's leaf order (with each corner's
-// texture coordinate), and instances in the instance tree's leaf order, each
-// carrying its transform, where its mesh's tree and triangles start, and its
-// material: colour, a colour texture cell and a material texture cell in two
-// atlases, roughness and metalness channels, and the specular factor.
-// Surfaces are diffuse plus a GGX specular lobe chosen by Fresnel.
+// Every surface is diffuse under a GGX layer, with the rasteriser's inputs and
+// its Fresnel. At each one the sun, one local light, one emissive triangle and
+// the sky are sampled directly; light a path runs into by itself is weighed
+// against those by the power heuristic. A path's numbers are scrambled Sobol
+// pairs of the seed, the pixel, the sample and the dimension, and nothing else.
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
-struct Node {
-	vec4 Low;  // xyz minimum, w first child or item (bits)
-	vec4 High; // xyz maximum, w item count, 0 for an inner node (bits)
-};
-struct Instance {
-	vec4 Rotation;	// quaternion xyzw
-	vec4 Position;	// xyz, w the mesh tree's first node (bits)
-	vec4 Scale;		// xyz, w the mesh's first triangle (bits)
-	vec4 Albedo;	// rgb, w 1 for a mirror
-	vec4 Emission;	// rgb radiance
-	vec4 Maps;		// x colour cell, y material cell (-1 none), z roughness channel, w metalness channel (-1 none)
-	vec4 Shading;	// x roughness without a map, y specular factor
-};
+#define RAY_SCENE_COLOUR 0
+#define RAY_SCENE_BUFFER 3
+#include "ray-scene.glsl"
+#include "ray-environment.glsl"
 
-const float ATLAS_CELLS_ACROSS = 16.0;
-
-layout(set = 0, binding = 0) uniform sampler2D colourAtlas;
-layout(set = 0, binding = 1) uniform sampler2D materialAtlas;
-layout(set = 0, binding = 2, std430) readonly buffer Nodes { Node Data[]; } nodes;
-layout(set = 0, binding = 3, std430) readonly buffer Triangles { vec4 Data[]; } corners;
-layout(set = 0, binding = 4, std430) readonly buffer Instances { Instance Data[]; } instances;
-layout(set = 0, binding = 5, std430) readonly buffer Uvs { vec2 Data[]; } uvs;
-layout(set = 1, binding = 0, rgba32f) uniform image2D accumulation;
+layout(set = 0, binding = 1) uniform sampler2DArray dataLayers;
+layout(set = 0, binding = 2) uniform sampler2D environmentImage;
+// Local lights, three rows each, then emissive triangles.
+layout(set = 0, binding = 9, std430) readonly buffer Lights { vec4 Data[]; } lights;
+layout(set = 0, binding = 10, std430) readonly buffer Distribution { float Data[]; } distribution;
+// Each pixel's summed radiance, and the sum of its squared luminance.
+layout(set = 1, binding = 0, std430) buffer Sums { vec4 Data[]; } sums;
 
 layout(set = 2, binding = 0) uniform TraceValues {
-	vec4 Eye;		// xyz camera position
-	vec4 Right;		// across the image, scaled to its half width
-	vec4 Up;		// up the image, scaled to its half height
-	vec4 Forward;	// the view direction
-	vec4 SunDirection; // towards the sun
-	vec4 SunColour;
-	vec4 Sky;		// radiance of a ray that escapes
-	vec4 Settings;	// x frame, y samples, z bounces, w light count
-	vec4 LightPosition[8]; // xyz, w range
-	vec4 LightColour[8];
-	uvec4 Size;		// xy image size
+	vec4 Eye;
+	vec4 Right;	  // across the image, from its middle to its edge
+	vec4 Up;	  // up the image, likewise
+	vec4 Forward; // to the middle of the image
+	vec4 ToSun;
+	vec4 Sun;		// its light on a surface facing it, over pi
+	vec4 Ambient;	// the sky's radiance everywhere
+	vec4 Outdoor;	// and more from above; w 1 when there is a sky image instead
+	uvec4 Size;		// width, height, first sample, seed
+	uvec4 Counts;	// samples, most bounces, local lights, emitters
+	vec4 Values;	// the emitters' summed power
 } trace;
 
-uint state;
-uint Pcg() {
-	state = state * 747796405u + 2891336453u;
-	uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
-	return (word >> 22u) ^ word;
-}
-float Random() {
-	return float(Pcg()) / 4294967296.0;
+const float PI = 3.14159265358979;
+
+float EnvironmentShare(uint index, uint first) {
+	return distribution.Data[index] - (index > first ? distribution.Data[index - 1u] : 0.0);
 }
 
-vec3 Rotate(vec4 q, vec3 v) {
-	vec3 t = 2.0 * cross(q.xyz, v);
-	return v + q.w * t + cross(q.xyz, t);
-}
-vec3 Unrotate(vec4 q, vec3 v) {
-	return Rotate(vec4(-q.xyz, q.w), v);
-}
-
-bool Box(vec3 origin, vec3 inverse, vec3 low, vec3 high, float limit) {
-	vec3 t0 = (low - origin) * inverse, t1 = (high - origin) * inverse;
-	vec3 near = min(t0, t1), far = max(t0, t1);
-	float entry = max(max(near.x, near.y), max(near.z, 0.0));
-	float exit = min(min(far.x, far.y), min(far.z, limit));
-	return entry <= exit;
+// How likely `EnvironmentSample` is to choose a direction, over solid angle.
+float EnvironmentDensity(vec3 direction) {
+	if (distribution.Data[ENVIRONMENT_TOTAL] <= 0.0) return 0.0;
+	vec2 uv = EnvironmentCoordinate(direction);
+	uvec2 cell = min(uvec2(fract(uv.x) * float(ENVIRONMENT_ACROSS), clamp(uv.y, 0.0, 1.0) * float(ENVIRONMENT_DOWN)),
+		uvec2(ENVIRONMENT_ACROSS - 1u, ENVIRONMENT_DOWN - 1u));
+	uint row = cell.y * ENVIRONMENT_ACROSS;
+	float share = EnvironmentShare(ENVIRONMENT_ROWS + cell.y, ENVIRONMENT_ROWS) * EnvironmentShare(row + cell.x, row);
+	float flatness = sqrt(max(1.0 - direction.y * direction.y, 1e-8));
+	return share * float(ENVIRONMENT_ROWS) / (2.0 * PI * PI * flatness);
 }
 
-bool Triangle(vec3 origin, vec3 direction, vec3 a, vec3 b, vec3 c, float limit, out float t, out float u, out float v) {
-	t = 0.0;
-	u = 0.0;
-	v = 0.0;
-	vec3 e1 = b - a, e2 = c - a;
-	vec3 p = cross(direction, e2);
-	float det = dot(e1, p);
-	if (abs(det) < 1e-12) return false;
-	float inverse = 1.0 / det;
-	vec3 s = origin - a;
-	u = dot(s, p) * inverse;
-	if (u < 0.0 || u > 1.0) return false;
-	vec3 q = cross(s, e1);
-	v = dot(direction, q) * inverse;
-	if (v < 0.0 || u + v > 1.0) return false;
-	t = dot(e2, q) * inverse;
-	return t > 1e-4 && t < limit;
+// The first of `count` running shares past `pick`, which becomes where in it.
+uint EnvironmentPick(uint first, uint count, inout float pick) {
+	uint low = 0u, high = count - 1u;
+	while (low < high) {
+		uint middle = (low + high) / 2u;
+		if (distribution.Data[first + middle] > pick) high = middle;
+		else low = middle + 1u;
+	}
+	float before = low > 0u ? distribution.Data[first + low - 1u] : 0.0;
+	pick = clamp((pick - before) / max(distribution.Data[first + low] - before, 1e-12), 0.0, 0.99999994);
+	return low;
 }
 
-vec3 Safe(vec3 d) {
-	return vec3(abs(d.x) < 1e-20 ? 1e20 : 1.0 / d.x, abs(d.y) < 1e-20 ? 1e20 : 1.0 / d.y, abs(d.z) < 1e-20 ? 1e20 : 1.0 / d.z);
+vec3 EnvironmentSample(vec2 point, out float density) {
+	uint row = EnvironmentPick(ENVIRONMENT_ROWS, ENVIRONMENT_DOWN, point.y);
+	uint column = EnvironmentPick(row * ENVIRONMENT_ACROSS, ENVIRONMENT_ACROSS, point.x);
+	vec2 uv = (vec2(column, row) + point) / vec2(ENVIRONMENT_ACROSS, ENVIRONMENT_DOWN);
+	vec3 direction = EnvironmentDirection(uv);
+	density = EnvironmentDensity(direction);
+	return direction;
 }
 
-// Closest (or any, with `shadow`) hit: distance, instance, world normal, and
-// the hit's texture coordinate.
-bool Trace(vec3 origin, vec3 direction, float limit, bool shadow, out float distance, out uint hitInstance, out vec3 normal, out vec2 uv) {
-	distance = limit;
-	hitInstance = 0u;
-	normal = vec3(0.0, 1.0, 0.0);
-	uv = vec2(0.0);
-	bool found = false;
-	vec3 inverse = Safe(direction);
-	uint stack[48];
-	int depth = 0;
-	stack[depth++] = 0u;
-	while (depth > 0) {
-		Node node = nodes.Data[stack[--depth]];
-		if (!Box(origin, inverse, node.Low.xyz, node.High.xyz, distance)) continue;
-		uint first = floatBitsToUint(node.Low.w), count = floatBitsToUint(node.High.w);
-		if (count == 0u) {
-			if (depth < 46) {
-				stack[depth++] = first;
-				stack[depth++] = first + 1u;
+// Surfaces a path or a shadow ray may pass through before it gives up.
+const int MOST_PASSES = 16;
+
+// --- random numbers ----------------------------------------------------------
+
+uint Hash(uint value) {
+	value ^= value >> 16;
+	value *= 0x21f0aaadu;
+	value ^= value >> 15;
+	value *= 0xd35a2d97u;
+	value ^= value >> 15;
+	return value;
+}
+uint Hash(uint a, uint b) {
+	return Hash(a ^ (Hash(b) + 0x9e3779b9u + (a << 6) + (a >> 2)));
+}
+
+// Owen scrambling by a Laine-Karras permutation (Burley, "Practical Hash-based
+// Owen Scrambling").
+uint Scramble(uint bits, uint seed) {
+	bits = bitfieldReverse(bits);
+	bits += seed;
+	bits ^= bits * 0x6c50b47cu;
+	bits ^= bits * 0xb82f1e52u;
+	bits ^= bits * 0xc7afe638u;
+	bits ^= bits * 0x8d22f6e6u;
+	return bitfieldReverse(bits);
+}
+
+uint pixelSeed;
+uint sampleIndex;
+
+// The sample's point in one pair of dimensions, each coordinate under one.
+vec2 Sample(uint pair) {
+	uint seed = Hash(pixelSeed, pair);
+	uint index = Scramble(sampleIndex, seed);
+	uint x = bitfieldReverse(index), y = 0u;
+	for (uint row = 1u << 31, rest = index; rest != 0u; rest >>= 1, row ^= row >> 1)
+		if ((rest & 1u) != 0u) y ^= row;
+	x = Scramble(x, Hash(seed, 1u));
+	y = Scramble(y, Hash(seed, 2u));
+	return min(vec2(x, y) * 2.3283064365386963e-10, vec2(0.99999994));
+}
+
+// Pairs each surface along a path uses.
+const uint PAIR_PASS = 0u, PAIR_LOBE = 1u, PAIR_DIRECTION = 2u, PAIR_LIGHT = 3u;
+const uint PAIR_EMITTER = 4u, PAIR_POINT = 5u, PAIR_SKY = 6u, PAIRS = 7u;
+
+// --- surfaces ----------------------------------------------------------------
+
+float Luminance(vec3 colour) {
+	return dot(colour, vec3(0.2126, 0.7152, 0.0722));
+}
+
+struct Surface {
+	vec3 Position;
+	vec3 Facing; // the flat normal on the side the ray came from
+	vec3 Normal; // the shading normal, on the same side
+	vec3 Albedo;
+	vec3 Base; // reflectance head on
+	float Grazing;
+	float Alpha; // GGX width
+	float Metal;
+	vec3 Emission;
+	float Opacity;
+	float Passing; // the share of what is not reflected that goes straight on
+	uint Flags;
+	float MirrorShare;
+};
+
+float Channel(vec4 value, int channel) {
+	return value[clamp(channel, 0, 3)];
+}
+
+vec3 CornerNormal(uint row, uint corner) {
+	return RayUnpackNormal(rayCorners.Data[row * 3u + corner].z);
+}
+
+// How much of the surface is there at a hit, and what goes straight through.
+void SurfaceCover(SceneHit hit, out float opacity, out vec3 through) {
+	vec2 uv = RayTexCoord(hit.Row, hit.Weights);
+	RayMaterial material = RayMaterialAt(hit.Material, uv);
+	uint flags = floatBitsToUint(material.Tint.w);
+	vec4 sampled = material.Maps.x < 0 ? vec4(1.0) : RayTexel(colourLayers, material.Maps.x, RayCellCoordinate(material, uv), (flags & RAY_PIXELATED) != 0u);
+	opacity = material.Surface.w;
+	if ((flags & (RAY_ALPHA_MODE | RAY_CUTOUT)) == 1u) opacity *= sampled.a * material.Base.a;
+	through = material.Values.y * material.Tint.rgb * sampled.rgb * material.Base.rgb * material.Surface.rgb;
+}
+
+Surface SurfaceAt(SceneHit hit, vec3 origin, vec3 direction) {
+	RayTriangle triangle = rayTriangles.Data[hit.Row];
+	RayInstance instance = rayInstances.Data[hit.Instance];
+	vec2 uv = RayTexCoord(hit.Row, hit.Weights);
+	RayMaterial material = RayMaterialAt(hit.Material, uv);
+	uint flags = floatBitsToUint(material.Tint.w);
+	bool pixelated = (flags & RAY_PIXELATED) != 0u;
+	vec2 at = RayCellCoordinate(material, uv);
+
+	Surface surface;
+	surface.Flags = flags;
+	surface.Position = origin + direction * hit.Distance;
+	vec3 edge1 = triangle.B.xyz - triangle.A.xyz, edge2 = triangle.C.xyz - triangle.A.xyz;
+	vec3 flat_ = RayWorldNormal(hit.Instance, cross(edge1, edge2));
+	surface.Facing = dot(flat_, direction) > 0.0 ? -flat_ : flat_;
+	vec3 smoothed = CornerNormal(hit.Row, 0u) * (1.0 - hit.Weights.x - hit.Weights.y) +
+		CornerNormal(hit.Row, 1u) * hit.Weights.x + CornerNormal(hit.Row, 2u) * hit.Weights.y;
+	vec3 normal = dot(smoothed, smoothed) > 1e-8 ? RayWorldNormal(hit.Instance, smoothed) : flat_;
+
+	if (material.Maps.y >= 0) {
+		// The directions the image runs in over the surface.
+		vec2 corner = uintBitsToFloat(rayCorners.Data[hit.Row * 3u].xy);
+		vec2 uv1 = uintBitsToFloat(rayCorners.Data[hit.Row * 3u + 1u].xy) - corner;
+		vec2 uv2 = uintBitsToFloat(rayCorners.Data[hit.Row * 3u + 2u].xy) - corner;
+		float area = uv1.x * uv2.y - uv2.x * uv1.y;
+		if (abs(area) > 1e-12) {
+			vec3 across = (edge1 * uv2.y - edge2 * uv1.y) / area, along = (edge2 * uv1.x - edge1 * uv2.x) / area;
+			// A row of the inverse over its squared length is an axis of the transform.
+			vec3 tangent = vec3(0.0), bitangent = vec3(0.0);
+			for (int axis = 0; axis < 3; ++axis) {
+				vec3 turn = instance.Rows[axis].xyz / dot(instance.Rows[axis].xyz, instance.Rows[axis].xyz);
+				tangent += turn * across[axis];
+				bitangent += turn * along[axis];
 			}
-			continue;
+			float scale = inversesqrt(max(max(dot(tangent, tangent), dot(bitangent, bitangent)), 1e-20));
+			vec3 mapped = RayTexel(dataLayers, material.Maps.y, at, pixelated).xyz * 2.0 - 1.0;
+			normal = normalize(tangent * scale * mapped.x + bitangent * scale * mapped.y + normal * mapped.z);
 		}
-		for (uint item = first; item < first + count; ++item) {
-			Instance instance = instances.Data[item];
-			vec3 localOrigin = Unrotate(instance.Rotation, origin - instance.Position.xyz) / instance.Scale.xyz;
-			vec3 localDirection = Unrotate(instance.Rotation, direction) / instance.Scale.xyz;
-			vec3 localInverse = Safe(localDirection);
-			uint root = floatBitsToUint(instance.Position.w), triangles = floatBitsToUint(instance.Scale.w);
-			uint inner[48];
-			int innerDepth = 0;
-			inner[innerDepth++] = root;
-			while (innerDepth > 0) {
-				Node mesh = nodes.Data[inner[--innerDepth]];
-				if (!Box(localOrigin, localInverse, mesh.Low.xyz, mesh.High.xyz, distance)) continue;
-				uint meshFirst = floatBitsToUint(mesh.Low.w), meshCount = floatBitsToUint(mesh.High.w);
-				if (meshCount == 0u) {
-					if (innerDepth < 46) {
-						inner[innerDepth++] = root + meshFirst;
-						inner[innerDepth++] = root + meshFirst + 1u;
-					}
-					continue;
-				}
-				for (uint tri = meshFirst; tri < meshFirst + meshCount; ++tri) {
-					uint at = (triangles + tri) * 3u;
-					vec3 a = corners.Data[at].xyz, b = corners.Data[at + 1u].xyz, c = corners.Data[at + 2u].xyz;
-					float t, u, v;
-					if (!Triangle(localOrigin, localDirection, a, b, c, distance, t, u, v)) continue;
-					found = true;
-					distance = t;
-					hitInstance = item;
-					normal = normalize(Rotate(instance.Rotation, cross(b - a, c - a) / instance.Scale.xyz));
-					uv = uvs.Data[at] * (1.0 - u - v) + uvs.Data[at + 1u] * u + uvs.Data[at + 2u] * v;
-					if (shadow) return true;
-				}
+	}
+	if (dot(normal, surface.Facing) < 0.0) normal = -normal;
+	// A shading normal the ray comes from behind would lose light it never had.
+	float seen = dot(normal, -direction);
+	if (seen < 1e-3) normal = normalize(normal - direction * (1e-3 - seen));
+	surface.Normal = normal;
+
+	vec4 sampled = material.Maps.x < 0 ? vec4(1.0) : RayTexel(colourLayers, material.Maps.x, at, pixelated);
+	float materialAlpha = sampled.a * material.Base.a;
+	vec3 mapped = sampled.rgb * material.Base.rgb;
+	uint mode = flags & RAY_ALPHA_MODE;
+	surface.Albedo = material.Tint.rgb * mapped * material.Surface.rgb;
+	if (mode == 0u) surface.Albedo = mix(material.Tint.rgb, surface.Albedo, materialAlpha);
+	else if (mode == 2u) surface.Albedo = material.Tint.rgb * mapped * mix(vec3(1.0), material.Surface.rgb, materialAlpha);
+	surface.Opacity = material.Surface.w * (mode == 1u && (flags & RAY_CUTOUT) == 0u ? materialAlpha : 1.0);
+
+	float roughness = material.Maps.z < 0 ? 0.65 : RayTexel(dataLayers, material.Maps.z, at, pixelated).r;
+	float metalness = material.Maps.w < 0 ? 0.0 : RayTexel(dataLayers, material.Maps.w, at, pixelated).r;
+	if (material.More.y >= 0) {
+		vec4 packed_ = RayTexel(dataLayers, material.More.y, at, pixelated);
+		if (material.More.z < 4) roughness = Channel(packed_, material.More.z);
+		if (material.More.w < 4) metalness = Channel(packed_, material.More.w);
+	}
+	roughness = clamp(roughness, 0.045, 1.0);
+	surface.Metal = clamp(metalness, 0.0, 1.0);
+	surface.Alpha = roughness * roughness;
+	surface.Base = mix(vec3(0.04), surface.Albedo, surface.Metal) * material.Values.x;
+	// Nothing reflects at a grazing angle when the specular factor took it away.
+	surface.Grazing = clamp(50.0 * max(surface.Base.r, max(surface.Base.g, surface.Base.b)), 0.0, 1.0);
+	surface.Emission = material.Emission.rgb;
+	if (material.More.x >= 0) surface.Emission *= RayTexel(colourLayers, material.More.x, at, pixelated).rgb;
+	surface.Passing = material.Values.y * (1.0 - surface.Metal);
+	surface.MirrorShare = (flags & RAY_MIRROR) != 0u ? material.Cell.w : 0.0;
+	return surface;
+}
+
+// --- scattering --------------------------------------------------------------
+
+void Basis(vec3 n, out vec3 t, out vec3 b) {
+	float side = n.z >= 0.0 ? 1.0 : -1.0;
+	float a = -1.0 / (side + n.z), c = n.x * n.y * a;
+	t = vec3(1.0 + side * n.x * n.x * a, side * c, -side * n.x);
+	b = vec3(c, side + n.y * n.y * a, -n.y);
+}
+
+vec3 Fresnel(Surface surface, float cosine) {
+	float rest = 1.0 - clamp(cosine, 0.0, 1.0);
+	float fifth = rest * rest * rest * rest * rest;
+	return surface.Base + (max(vec3(surface.Grazing), surface.Base) - surface.Base) * fifth;
+}
+
+float GgxDistribution(float nh, float alpha) {
+	float d = nh * nh * (alpha * alpha - 1.0) + 1.0;
+	return alpha * alpha / (PI * d * d);
+}
+// Smith's masking of one direction, as `2 / (1 + sqrt(...))`.
+float GgxMasking(float cosine, float alpha) {
+	float a2 = alpha * alpha, c2 = cosine * cosine;
+	return 2.0 * cosine / (cosine + sqrt(a2 + (1.0 - a2) * c2));
+}
+
+// How often the specular layer is the one sampled.
+float SpecularChance(Surface surface, float nv) {
+	float specular = Luminance(Fresnel(surface, nv));
+	float diffuse = Luminance(surface.Albedo) * (1.0 - surface.Metal);
+	if (diffuse <= 0.0) return 1.0;
+	if (specular <= 0.0) return 0.0;
+	return clamp(specular / (specular + diffuse), 0.1, 0.9);
+}
+
+// What leaves towards `view` of light from `light`, cosine included, and the
+// density with which `Scatter` would have chosen `light`.
+vec3 Evaluate(Surface surface, vec3 view, vec3 light, out float density) {
+	density = 0.0;
+	float nl = dot(surface.Normal, light), nv = dot(surface.Normal, view);
+	if (nl <= 0.0 || nv <= 0.0 || dot(surface.Facing, light) <= 0.0) return vec3(0.0);
+	vec3 h = normalize(view + light);
+	float nh = max(dot(surface.Normal, h), 0.0), vh = max(dot(view, h), 0.0);
+	vec3 fresnel = Fresnel(surface, vh);
+	float distribution = GgxDistribution(nh, surface.Alpha);
+	float maskedView = GgxMasking(nv, surface.Alpha), maskedLight = GgxMasking(nl, surface.Alpha);
+	float a2 = surface.Alpha * surface.Alpha;
+	float correlated = 2.0 * nl * nv /
+		(nl * sqrt(a2 + (1.0 - a2) * nv * nv) + nv * sqrt(a2 + (1.0 - a2) * nl * nl));
+	vec3 specular = fresnel * distribution * correlated / (4.0 * nv);
+	vec3 diffuse = (1.0 - fresnel) * (1.0 - surface.Metal) * surface.Albedo * nl / PI;
+	float chance = SpecularChance(surface, nv);
+	density = chance * maskedView * distribution / (4.0 * nv) + (1.0 - chance) * nl / PI;
+	return specular + diffuse;
+}
+
+// A direction to carry on in.
+vec3 Scatter(Surface surface, vec3 view, float lobe, vec2 point) {
+	vec3 tangent, bitangent;
+	Basis(surface.Normal, tangent, bitangent);
+	float phi = 2.0 * PI * point.x;
+	if (lobe >= SpecularChance(surface, dot(surface.Normal, view))) {
+		float radius = sqrt(point.y);
+		return normalize(tangent * cos(phi) * radius + bitangent * sin(phi) * radius + surface.Normal * sqrt(max(0.0, 1.0 - point.y)));
+	}
+	// The normals visible from `view` (Heitz, "Sampling the GGX Distribution of
+	// Visible Normals").
+	vec3 local = vec3(dot(view, tangent), dot(view, bitangent), dot(view, surface.Normal));
+	vec3 stretched = normalize(vec3(local.xy * surface.Alpha, local.z));
+	float across = dot(stretched.xy, stretched.xy);
+	vec3 first = across > 0.0 ? vec3(-stretched.y, stretched.x, 0.0) * inversesqrt(across) : vec3(1.0, 0.0, 0.0);
+	vec3 second = cross(stretched, first);
+	float radius = sqrt(point.y);
+	float x = radius * cos(phi), y = radius * sin(phi), s = 0.5 * (1.0 + stretched.z);
+	y = mix(sqrt(max(0.0, 1.0 - x * x)), y, s);
+	vec3 visible = x * first + y * second + sqrt(max(0.0, 1.0 - x * x - y * y)) * stretched;
+	vec3 h = normalize(vec3(visible.xy * surface.Alpha, max(visible.z, 0.0)));
+	return normalize(reflect(-view, tangent * h.x + bitangent * h.y + surface.Normal * h.z));
+}
+
+float Heuristic(float mine, float other) {
+	float a = mine * mine, b = other * other;
+	return a + b > 0.0 ? a / (a + b) : 0.0;
+}
+
+// --- light -------------------------------------------------------------------
+
+// Off the surface by more than its position's rounding.
+vec3 Leave(Surface surface, vec3 direction) {
+	vec3 size = abs(surface.Position);
+	float step = 2e-5 + 2e-6 * max(size.x, max(size.y, size.z));
+	return surface.Position + surface.Facing * (dot(surface.Facing, direction) >= 0.0 ? step : -step);
+}
+
+// How much light gets from a surface to something `distance` away.
+vec3 Reach(Surface surface, vec3 direction, float distance) {
+	vec3 origin = Leave(surface, direction);
+	SceneHit hit;
+	if (TraceScene(origin, direction, 0.0, distance, RAY_SHADOW, true, hit)) return vec3(0.0);
+	vec3 left = vec3(1.0);
+	float from = 0.0;
+	for (int pass = 0; pass < MOST_PASSES; ++pass) {
+		if (!TraceScene(origin, direction, from, distance, RAY_SHADOW_BLENDED, false, hit)) return left;
+		float opacity;
+		vec3 through;
+		SurfaceCover(hit, opacity, through);
+		left *= 1.0 - opacity + opacity * through;
+		if (max(left.r, max(left.g, left.b)) <= 0.0) return vec3(0.0);
+		from = hit.Distance * 1.00001 + 1e-5;
+	}
+	return vec3(0.0);
+}
+
+vec3 SkyTowards(vec3 direction) {
+	if (trace.Outdoor.w > 0.5) return textureLod(environmentImage, EnvironmentCoordinate(direction), 0.0).rgb;
+	return trace.Ambient.rgb + (direction.y > 0.0 ? trace.Outdoor.rgb : vec3(0.0));
+}
+
+// A local light's radiance over pi at a point, as the rasteriser falls it off.
+vec3 LocalLight(uint index, vec3 position, out vec3 direction, out float distance) {
+	vec4 place = lights.Data[index * 3u], colour = lights.Data[index * 3u + 1u], cone = lights.Data[index * 3u + 2u];
+	vec3 offset = place.xyz - position;
+	distance = length(offset);
+	direction = distance > 0.0 ? offset / distance : vec3(0.0, 1.0, 0.0);
+	if (distance >= place.w) return vec3(0.0);
+	float share = distance / place.w;
+	float window = (1.0 - share * share) * (1.0 - share * share);
+	float spot = 1.0;
+	if (cone.w > -1.0) spot = smoothstep(cone.w, mix(cone.w, 1.0, 0.1), dot(-direction, normalize(cone.xyz)));
+	return colour.rgb * window / (1.0 + distance * distance) * spot;
+}
+
+// Light reaching a surface straight from everything that can be aimed at.
+vec3 Direct(Surface surface, vec3 view, uint pairs) {
+	vec3 total = vec3(0.0);
+	float density;
+	if (max(trace.Sun.r, max(trace.Sun.g, trace.Sun.b)) > 0.0) {
+		vec3 value = Evaluate(surface, view, trace.ToSun.xyz, density);
+		if (max(value.r, max(value.g, value.b)) > 0.0)
+			total += value * PI * trace.Sun.rgb * Reach(surface, trace.ToSun.xyz, 1e30);
+	}
+
+	// One local light, chosen by how much it could give here.
+	if (trace.Counts.z > 0u) {
+		float weights = 0.0, pick = Sample(pairs + PAIR_LIGHT).x;
+		vec3 direction;
+		float distance;
+		for (uint index = 0u; index < trace.Counts.z; ++index)
+			weights += Luminance(LocalLight(index, surface.Position, direction, distance));
+		if (weights > 0.0) {
+			float reached = 0.0, target = pick * weights;
+			for (uint index = 0u; index < trace.Counts.z; ++index) {
+				vec3 arriving = LocalLight(index, surface.Position, direction, distance);
+				float weight = Luminance(arriving);
+				reached += weight;
+				if (weight <= 0.0 || (reached < target && index + 1u < trace.Counts.z)) continue;
+				vec3 value = Evaluate(surface, view, direction, density);
+				float near = lights.Data[index * 3u + 1u].w;
+				if (max(value.r, max(value.g, value.b)) > 0.0)
+					total += value * PI * arriving * (weights / weight) *
+						(near < 0.0 ? vec3(1.0) : Reach(surface, direction, distance - near));
+				break;
 			}
 		}
 	}
-	return found;
+
+	// A point on an emissive triangle, by area and brightness.
+	if (trace.Counts.w > 0u) {
+		float pick = Sample(pairs + PAIR_EMITTER).x;
+		uint base = trace.Counts.z * 3u, low = 0u, high = trace.Counts.w - 1u;
+		while (low < high) {
+			uint middle = (low + high) / 2u;
+			if (lights.Data[base + middle].z > pick) high = middle;
+			else low = middle + 1u;
+		}
+		uvec2 where = floatBitsToUint(lights.Data[base + low].xy);
+		RayTriangle triangle = rayTriangles.Data[where.y];
+		RayInstance instance = rayInstances.Data[where.x];
+		vec2 point = Sample(pairs + PAIR_POINT);
+		float root = sqrt(point.x);
+		vec2 weights = vec2(root * (1.0 - point.y), root * point.y);
+		vec3 at = triangle.A.xyz * (1.0 - weights.x - weights.y) + triangle.B.xyz * weights.x + triangle.C.xyz * weights.y;
+		vec3 world = instance.Position.xyz;
+		for (int axis = 0; axis < 3; ++axis)
+			world += instance.Rows[axis].xyz / dot(instance.Rows[axis].xyz, instance.Rows[axis].xyz) * (at[axis] - instance.Rows[axis].w);
+		vec3 offset = world - surface.Position;
+		float distance = length(offset);
+		if (distance > 1e-4) {
+			vec3 direction = offset / distance;
+			vec3 normal = RayWorldNormal(where.x, cross(triangle.B.xyz - triangle.A.xyz, triangle.C.xyz - triangle.A.xyz));
+			float facing = abs(dot(normal, direction));
+			vec3 value = Evaluate(surface, view, direction, density);
+			if (facing > 1e-4 && max(value.r, max(value.g, value.b)) > 0.0) {
+				uint row = instance.Where.y + floatBitsToUint(triangle.B.w);
+				vec2 uv = RayTexCoord(where.y, weights);
+				RayMaterial material = RayMaterialAt(row, uv);
+				vec3 emission = material.Emission.rgb;
+				float chosen = Luminance(emission) / trace.Values.x * distance * distance / facing;
+				if (material.More.x >= 0) emission *= RayTexel(colourLayers, material.More.x, RayCellCoordinate(material, uv), false).rgb;
+				// Stops short of the surface it is aimed at.
+				total += value * emission * Heuristic(chosen, density) / chosen *
+					Reach(surface, direction, distance * 0.9999 - 1e-4);
+			}
+		}
+	}
+
+	// The sky where it is brightest. An even one is found well enough by itself.
+	if (trace.Outdoor.w > 0.5 && distribution.Data[ENVIRONMENT_TOTAL] > 0.0) {
+		float chosen;
+		vec3 direction = EnvironmentSample(Sample(pairs + PAIR_SKY), chosen);
+		vec3 value = Evaluate(surface, view, direction, density);
+		if (chosen > 0.0 && max(value.r, max(value.g, value.b)) > 0.0)
+			total += value * SkyTowards(direction) * Heuristic(chosen, density) / chosen * Reach(surface, direction, 1e30);
+	}
+	return total;
 }
 
-bool Occluded(vec3 origin, vec3 direction, float limit) {
-	float d;
-	uint i;
-	vec3 n;
-	vec2 t;
-	return Trace(origin, direction, limit, true, d, i, n, t);
-}
+// --- one path ----------------------------------------------------------------
 
-// A cell of an atlas at `uv` (wrapped, kept half a texel inside the cell).
-vec4 Cell(sampler2D atlas, float cell, vec2 uv) {
-	float size = 1.0 / ATLAS_CELLS_ACROSS;
-	vec2 origin = vec2(mod(cell, ATLAS_CELLS_ACROSS), floor(cell / ATLAS_CELLS_ACROSS)) * size;
-	float inset = 0.5 / 4096.0;
-	vec2 inside = clamp(fract(uv), vec2(inset / size), vec2(1.0 - inset / size));
-	return textureLod(atlas, origin + inside * size, 0.0);
-}
+vec3 Path(uvec2 pixel) {
+	vec2 at = (vec2(pixel) + Sample(0u)) / vec2(trace.Size.xy) * 2.0 - 1.0;
+	vec3 origin = trace.Eye.xyz;
+	vec3 direction = normalize(trace.Forward.xyz + trace.Right.xyz * at.x - trace.Up.xyz * at.y);
+	uint mask = RAY_CAMERA | RAY_CAMERA_BLENDED;
+	vec3 gathered = vec3(0.0), carried = vec3(1.0);
+	// Where the path last scattered, and how likely it was to come this way: below
+	// zero when no light could have been aimed at from there.
+	vec3 scattered = origin;
+	float likely = -1.0;
+	int passes = 0;
+	for (uint bounce = 0u; ; ++bounce) {
+		uint pairs = 1u + bounce * PAIRS;
+		SceneHit hit;
+		Surface surface;
+		float nearest = 0.0;
+		bool found;
+		// Straight through what is not there, or is clear.
+		for (;;) {
+			found = TraceScene(origin, direction, nearest, 1e30, mask, false, hit);
+			if (!found) break;
+			surface = SurfaceAt(hit, origin, direction);
+			float pick = passes == 0 ? Sample(pairs + PAIR_PASS).x
+									 : float(Hash(Hash(pixelSeed, sampleIndex), pairs * 64u + uint(passes))) * 2.3283064365386963e-10;
+			bool clear = pick >= surface.Opacity;
+			bool tinted = !clear && pick < surface.Opacity * surface.Passing;
+			if (!clear && !tinted) break;
+			if (++passes > MOST_PASSES) return gathered;
+			if (tinted) carried *= surface.Albedo;
+			nearest = hit.Distance * 1.00001 + 1e-5;
+		}
+		if (!found) {
+			float weight = 1.0;
+			if (trace.Outdoor.w > 0.5 && likely >= 0.0) weight = Heuristic(likely, EnvironmentDensity(direction));
+			return gathered + carried * SkyTowards(direction) * weight;
+		}
 
-float Channel(vec4 v, float channel) {
-	return channel < 0.5 ? v.r : channel < 1.5 ? v.g : channel < 2.5 ? v.b : v.a;
-}
+		if (max(surface.Emission.r, max(surface.Emission.g, surface.Emission.b)) > 0.0) {
+			float weight = 1.0;
+			if ((surface.Flags & RAY_LISTED) != 0u && likely >= 0.0) {
+				vec3 offset = surface.Position - scattered;
+				float facing = abs(dot(surface.Facing, direction));
+				float chosen = Luminance(rayMaterials.Data[hit.Material].Emission.rgb) / trace.Values.x * dot(offset, offset) / max(facing, 1e-6);
+				weight = Heuristic(likely, chosen);
+			}
+			gathered += carried * surface.Emission * weight;
+		}
+		if (bounce >= trace.Counts.y) return gathered;
+		mask = RAY_BOUNCE | RAY_BOUNCE_BLENDED;
 
-// GGX: the distribution, Smith visibility and Schlick Fresnel.
-float GgxD(float nh, float a) {
-	float a2 = a * a;
-	float d = nh * nh * (a2 - 1.0) + 1.0;
-	return a2 / (3.14159265 * d * d);
-}
-float SmithG(float nv, float nl, float a) {
-	float k = a * 0.5;
-	return (nv / (nv * (1.0 - k) + k)) * (nl / (nl * (1.0 - k) + k));
-}
-vec3 Schlick(vec3 f0, float vh) {
-	return f0 + (1.0 - f0) * pow(1.0 - clamp(vh, 0.0, 1.0), 5.0);
-}
+		vec2 lobe = Sample(pairs + PAIR_LOBE);
+		if (lobe.y < surface.MirrorShare) {
+			carried *= rayMaterials.Data[hit.Material].Tint.rgb;
+			direction = reflect(direction, surface.Normal);
+			if (dot(direction, surface.Facing) <= 0.0) return gathered;
+			likely = -1.0;
+		} else {
+			// Conditioned on not having gone through, so the share is back to one.
+			surface.Passing = 0.0;
+			vec3 view = -direction;
+			gathered += carried * Direct(surface, view, pairs);
+			direction = Scatter(surface, view, lobe.x, Sample(pairs + PAIR_DIRECTION));
+			vec3 value = Evaluate(surface, view, direction, likely);
+			if (likely <= 0.0) return gathered;
+			carried *= value / likely;
+		}
+		origin = Leave(surface, direction);
+		scattered = surface.Position;
 
-// Diffuse plus specular for light from `l`, cosine included.
-vec3 Brdf(vec3 albedo, float roughness, float metalness, float specular, vec3 n, vec3 v, vec3 l) {
-	float nl = dot(n, l), nv = max(dot(n, v), 1e-4);
-	if (nl <= 0.0) return vec3(0.0);
-	vec3 h = normalize(v + l);
-	float a = max(roughness * roughness, 0.002);
-	vec3 f0 = mix(vec3(0.04 * specular), albedo, metalness);
-	vec3 f = Schlick(f0, dot(v, h));
-	vec3 spec = f * GgxD(max(dot(n, h), 0.0), a) * SmithG(nv, nl, a) / (4.0 * nv * nl);
-	vec3 diffuse = (1.0 - f) * (1.0 - metalness) * albedo / 3.14159265;
-	return (diffuse + spec) * nl * 3.14159265;
-}
-
-// A GGX half vector about `n`.
-vec3 GgxHalf(vec3 n, float a) {
-	float r1 = Random(), r2 = Random();
-	float phi = 6.2831853 * r1;
-	float cosTheta = sqrt((1.0 - r2) / (1.0 + (a * a - 1.0) * r2));
-	float sinTheta = sqrt(max(0.0, 1.0 - cosTheta * cosTheta));
-	vec3 tangent = normalize(abs(n.y) < 0.99 ? cross(n, vec3(0, 1, 0)) : cross(n, vec3(1, 0, 0)));
-	vec3 bitangent = cross(n, tangent);
-	return normalize(tangent * cos(phi) * sinTheta + bitangent * sin(phi) * sinTheta + n * cosTheta);
-}
-
-vec3 CosineSample(vec3 normal) {
-	float r1 = Random(), r2 = Random();
-	float phi = 6.2831853 * r1;
-	float r = sqrt(r2);
-	vec3 tangent = normalize(abs(normal.y) < 0.99 ? cross(normal, vec3(0, 1, 0)) : cross(normal, vec3(1, 0, 0)));
-	vec3 bitangent = cross(normal, tangent);
-	return normalize(tangent * cos(phi) * r + bitangent * sin(phi) * r + normal * sqrt(max(0.0, 1.0 - r2)));
+		// Past a few bounces, dim paths stop and the rest make up for them.
+		if (bounce >= 3u) {
+			float stay = clamp(max(carried.r, max(carried.g, carried.b)), 0.02, 0.95);
+			if (Sample(pairs + PAIR_PASS).y >= stay) return gathered;
+			carried /= stay;
+		}
+		if (max(carried.r, max(carried.g, carried.b)) <= 0.0) return gathered;
+	}
 }
 
 void main() {
 	uvec2 pixel = gl_GlobalInvocationID.xy;
-	if (pixel.x >= trace.Size.x || pixel.y >= trace.Size.y) return;
-	state = (pixel.x * 1973u + pixel.y * 9277u + uint(trace.Settings.x) * 26699u) | 1u;
-	vec3 total = vec3(0.0);
-	int samples = int(trace.Settings.y), bounces = int(trace.Settings.z), lights = int(trace.Settings.w);
-	for (int sampleIndex = 0; sampleIndex < samples; ++sampleIndex) {
-		vec2 jitter = (vec2(pixel) + vec2(Random(), Random())) / vec2(trace.Size.xy) * 2.0 - 1.0;
-		vec3 origin = trace.Eye.xyz;
-		vec3 direction = normalize(trace.Forward.xyz + jitter.x * trace.Right.xyz - jitter.y * trace.Up.xyz);
-		vec3 throughput = vec3(1.0), radiance = vec3(0.0);
-		bool specular = true;
-		for (int bounce = 0; bounce <= bounces; ++bounce) {
-			float distance;
-			uint which;
-			vec3 normal;
-			vec2 uv;
-			if (!Trace(origin, direction, 1e30, false, distance, which, normal, uv)) {
-				radiance += throughput * trace.Sky.rgb;
-				break;
-			}
-			Instance instance = instances.Data[which];
-			if (dot(normal, direction) > 0.0) normal = -normal;
-			vec3 point = origin + direction * distance + normal * 1e-3;
-			// Emitters are seen directly or through mirrors; diffuse bounces
-			// already counted their light by sampling it.
-			if (specular) radiance += throughput * instance.Emission.rgb;
-			if (instance.Albedo.w > 0.5) {
-				throughput *= instance.Albedo.rgb;
-				origin = point;
-				direction = reflect(direction, normal);
-				specular = true;
-				continue;
-			}
-			vec3 albedo = instance.Albedo.rgb;
-			if (instance.Maps.x >= 0.0) albedo *= Cell(colourAtlas, instance.Maps.x, uv).rgb;
-			float roughness = instance.Shading.x, metalness = 0.0;
-			if (instance.Maps.y >= 0.0) {
-				vec4 material = Cell(materialAtlas, instance.Maps.y, uv);
-				if (instance.Maps.z >= 0.0) roughness = Channel(material, instance.Maps.z);
-				if (instance.Maps.w >= 0.0) metalness = Channel(material, instance.Maps.w);
-			}
-			roughness = clamp(roughness, 0.045, 1.0);
-			float specularFactor = instance.Shading.y;
-			vec3 view = -direction;
-			// The sun and every light, through shadow rays.
-			float facing = dot(normal, trace.SunDirection.xyz);
-			if (facing > 0.0 && !Occluded(point, trace.SunDirection.xyz, 1e30))
-				radiance += throughput * Brdf(albedo, roughness, metalness, specularFactor, normal, view, trace.SunDirection.xyz) * trace.SunColour.rgb;
-			for (int light = 0; light < lights && light < 8; ++light) {
-				vec3 offset = trace.LightPosition[light].xyz - point;
-				float length2 = dot(offset, offset), range = trace.LightPosition[light].w;
-				float lengthTo = sqrt(length2);
-				if (lengthTo > range) continue;
-				vec3 towards = offset / lengthTo;
-				float cosine = dot(normal, towards);
-				if (cosine <= 0.0 || Occluded(point, towards, lengthTo)) continue;
-				radiance += throughput * Brdf(albedo, roughness, metalness, specularFactor, normal, view, towards) * trace.LightColour[light].rgb / max(length2, 1e-4);
-			}
-			// The next direction: the specular lobe with the Fresnel weight's
-			// share, otherwise diffuse.
-			float a = max(roughness * roughness, 0.002);
-			vec3 f0 = mix(vec3(0.04 * specularFactor), albedo, metalness);
-			vec3 fresnel = Schlick(f0, max(dot(normal, view), 0.0));
-			float pickSpecular = clamp(max(fresnel.r, max(fresnel.g, fresnel.b)), 0.05, 0.95);
-			origin = point;
-			if (Random() < pickSpecular) {
-				vec3 h = GgxHalf(normal, a);
-				direction = reflect(-view, h);
-				float nl = dot(normal, direction);
-				if (nl <= 0.0) break;
-				float nv = max(dot(normal, view), 1e-4), nh = max(dot(normal, h), 1e-4), vh = max(dot(view, h), 1e-4);
-				// Sampling the half vector by D: the weight is F G vh / (nh nv).
-				throughput *= Schlick(f0, vh) * SmithG(nv, nl, a) * vh / (nh * nv) / pickSpecular;
-				// Sharp lobes see emitters directly, as a mirror does.
-				specular = roughness < 0.2;
-			} else {
-				throughput *= (1.0 - fresnel) * (1.0 - metalness) * albedo / (1.0 - pickSpecular);
-				direction = CosineSample(normal);
-				specular = false;
-			}
-			if (!specular) {
-				// Indirect light from emitters: counted when a bounce hits one.
-				float d2;
-				uint w2;
-				vec3 n2;
-				vec2 t2;
-				if (Trace(origin, direction, 1e30, false, d2, w2, n2, t2)) {
-					radiance += throughput * instances.Data[w2].Emission.rgb;
-				}
-			}
-			if (max(throughput.r, max(throughput.g, throughput.b)) < 1e-3) break;
-		}
-		total += radiance;
+	if (any(greaterThanEqual(pixel, trace.Size.xy))) return;
+	uint index = pixel.y * trace.Size.x + pixel.x;
+	pixelSeed = Hash(Hash(trace.Size.w, pixel.x), pixel.y);
+	// The first sample starts a picture, whatever the buffer held.
+	vec4 sum = trace.Size.z == 0u ? vec4(0.0) : sums.Data[index];
+	for (uint step = 0u; step < trace.Counts.x; ++step) {
+		sampleIndex = trace.Size.z + step;
+		vec3 radiance = Path(pixel);
+		// A path of broken numbers would stain its pixel for good.
+		if (any(isnan(radiance)) || any(isinf(radiance))) radiance = vec3(0.0);
+		float bright = Luminance(radiance);
+		sum += vec4(radiance, bright * bright);
 	}
-	vec4 held = imageLoad(accumulation, ivec2(pixel));
-	imageStore(accumulation, ivec2(pixel), vec4(held.rgb + total, held.a + float(samples)));
+	sums.Data[index] = sum;
 }

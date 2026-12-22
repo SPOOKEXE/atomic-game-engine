@@ -38,8 +38,10 @@ namespace engine::gui::detail {
 			static std::mutex lock;
 			return lock;
 		}
+		// Never destroyed, since an editor in a static router outlives statics
+		// made after it and still takes itself out.
 		std::unordered_set<uint64_t> &LiveEditors() {
-			static std::unordered_set<uint64_t> live;
+			static auto &live = *new std::unordered_set<uint64_t>;
 			return live;
 		}
 		std::atomic<uint64_t> NextToken{1};

@@ -21,11 +21,11 @@
 // a filter over that walk. It is a lookup against the store instead, and the
 // difference is three refusals rather than a preference:
 //
-// - **`TakeTreeChanges` is a *take*.** Whichever pump drains it first empties
-//   it, so a second consumer of that list would be a second claim on one
-//   swap - and the tree pump is per language, where this is not.
-// - **A tree change is only recorded once something calls `ObserveTree`**, which
-//   is opt-in with no way back off. A `WaitForChild` in a world where nothing
+// - **`TakeTreeChanges` is a *take*.** The runtime's tree pump empties its
+//   list, so a second consumer inside one runtime would be a second claim on
+//   one swap - and the tree pump is per language, where this is not.
+// - **A tree change is only recorded once something calls `ObserveTree`.** A
+//   `WaitForChild` in a world where nothing
 //   connected a tree signal would wait for a list nobody is filling, and making
 //   the method turn observation on would charge every such world an archetype
 //   move for the life of the world.

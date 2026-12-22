@@ -1,3 +1,6 @@
+#include "SimulationGrid.hpp"
+#include "StormSimulation.hpp"
+
 #include <engine/core/Profiling.hpp>
 #include <engine/weather/Simulation.hpp>
 
@@ -8,11 +11,11 @@
 #include <new>
 
 namespace engine::weather {
+	using namespace detail;
+
 	namespace {
 		constexpr uint32_t MAXIMUM_CELLS = 65536;
 		constexpr uint32_t MAXIMUM_FORCING = 64;
-		constexpr double KELVIN_OFFSET = 273.15;
-		constexpr uint32_t BLOCKED_NEIGHBOR = UINT32_MAX - 1;
 
 		uint64_t CellCount(const SimulationGrid &grid) {
 			uint64_t count = 1;
@@ -21,10 +24,6 @@ namespace engine::weather {
 				count *= extent;
 			}
 			return count <= MAXIMUM_CELLS ? count : 0;
-		}
-
-		bool Bounded(float number, float minimum, float maximum) {
-			return std::isfinite(number) && number >= minimum && number <= maximum;
 		}
 
 		bool ValidCell(const SolverCell &cell, float maximumVelocity) {
@@ -36,6 +35,15 @@ namespace engine::weather {
 				return false;
 			for (float velocity : cell.VelocityMetresPerSecond)
 				if (!Bounded(velocity, -maximumVelocity, maximumVelocity)) return false;
+			return true;
+		}
+
+		// Ice without stones has no size, so both reservoirs of a cell are empty or neither is.
+		bool ValidHail(const std::vector<float> &mass, const std::vector<float> &stones) {
+			for (size_t index = 0; index < mass.size(); ++index)
+				if (!Bounded(mass[index], 0, 100) || !Bounded(stones[index], 0, 1e9f) ||
+					(mass[index] > 0) != (stones[index] > 0))
+					return false;
 			return true;
 		}
 
@@ -63,7 +71,7 @@ namespace engine::weather {
 				!Bounded(definition.MaximumDivergencePerSecond, 0.000001f, 0.1f) ||
 				definition.TerrainRevision == 0 ||
 				!Bounded(definition.GroundVapourFluxKilogramsPerSquareMetreSecond, 0, 1) ||
-				!Bounded(definition.RainFallSpeedMetresPerSecond, 0, 64))
+				!Bounded(definition.RainFallSpeedMetresPerSecond, 0, 64) || !ValidStorm(definition))
 				return false;
 			for (SolverBoundary boundary : definition.Grid.Boundaries)
 				if (boundary != SolverBoundary::Periodic && boundary != SolverBoundary::Closed &&
@@ -73,8 +81,9 @@ namespace engine::weather {
 				definition.Grid.Boundaries[2] == SolverBoundary::GroundOpen)
 				return false;
 			// Four physical buffers and three scalar buffers include transactional stepping and projection
-			// scratch.
-			return definition.MaximumStateBytes >= CellCount(definition.Grid) * 200;
+			// scratch. Hail adds a mass and a count to the state, the trial and the scratch.
+			const uint64_t cellBytes = definition.Storm.HailIntensity > 0 ? 224 : 200;
+			return definition.MaximumStateBytes >= CellCount(definition.Grid) * cellBytes;
 		}
 
 		bool ValidForcing(const SimulationForcing &forcing, const SimulationDefinition &definition) {
@@ -100,37 +109,6 @@ namespace engine::weather {
 			return true;
 		}
 
-		std::array<uint32_t, 3> Coordinate(size_t index, const SimulationGrid &grid) {
-			return {
-				static_cast<uint32_t>(index % grid.Cells[0]),
-				static_cast<uint32_t>((index / grid.Cells[0]) % grid.Cells[1]),
-				static_cast<uint32_t>(index / (grid.Cells[0] * grid.Cells[1]))
-			};
-		}
-
-		std::optional<size_t> Neighbor(size_t index, size_t axis, int direction, const SimulationGrid &grid) {
-			auto coordinate = Coordinate(index, grid);
-			const int shifted = static_cast<int>(coordinate[axis]) + direction;
-			if (shifted < 0 || shifted >= static_cast<int>(grid.Cells[axis])) {
-				if (grid.Boundaries[axis] != SolverBoundary::Periodic) return std::nullopt;
-				coordinate[axis] = shifted < 0 ? grid.Cells[axis] - 1 : 0;
-			} else
-				coordinate[axis] = static_cast<uint32_t>(shifted);
-			return coordinate[0] + grid.Cells[0] * (coordinate[1] + grid.Cells[1] * coordinate[2]);
-		}
-
-		std::optional<size_t>
-		Neighbor(size_t index, size_t axis, int direction, const SimulationWorkspace &workspace) {
-			const uint32_t neighbor = workspace.Neighbors[index][axis * 2 + (direction > 0 ? 1 : 0)];
-			return neighbor >= BLOCKED_NEIGHBOR ? std::nullopt : std::optional<size_t>(neighbor);
-		}
-		bool Exterior(size_t index, size_t axis, int direction, const SimulationWorkspace &workspace) {
-			return workspace.Neighbors[index][axis * 2 + (direction > 0 ? 1 : 0)] == UINT32_MAX;
-		}
-		bool OpenFace(const SimulationGrid &grid, size_t axis, int direction) {
-			return grid.Boundaries[axis] == SolverBoundary::Open ||
-				   (grid.Boundaries[axis] == SolverBoundary::GroundOpen && axis == 1 && direction > 0);
-		}
 		void PrepareWorkspace(const SimulationState &state, SimulationWorkspace &workspace) {
 			if (workspace.Grid != state.Definition.Grid || workspace.Neighbors.size() != state.Cells.size() ||
 				workspace.SolidMask != state.SolidMask ||
@@ -165,23 +143,8 @@ namespace engine::weather {
 			workspace.NextPressure.resize(state.Cells.size());
 			workspace.Divergence.resize(state.Cells.size());
 			workspace.NextFallingCondensate.resize(state.Cells.size());
-		}
-
-		float LowVelocity(
-			size_t index,
-			size_t axis,
-			const std::vector<SolverCell> &cells,
-			const SimulationWorkspace &workspace,
-			const SimulationForcing &forcing,
-			float projectionScale = 0
-		) {
-			const auto &grid = workspace.Grid;
-			const auto low = Neighbor(index, axis, -1, workspace);
-			if (low) return cells[*low].VelocityMetresPerSecond[axis];
-			return Exterior(index, axis, -1, workspace) && OpenFace(grid, axis, -1)
-					   ? forcing.OpenVelocityMetresPerSecond[axis] -
-							 projectionScale * cells[index].ProjectionPressurePascals
-					   : 0;
+			workspace.NextHail.resize(state.HailKilogramsPerCubicMetre.size());
+			workspace.NextHailStones.resize(state.HailStonesPerCubicMetre.size());
 		}
 
 		float Divergence(
@@ -443,7 +406,10 @@ namespace engine::weather {
 			auto &pressure = workspace.Pressure;
 			auto &nextPressure = workspace.NextPressure;
 			auto &divergence = workspace.Divergence;
-			for (uint32_t substep = 0; substep < substeps; ++substep) {
+			const bool storm = definition.Storm.Enabled;
+			workspace.Storm = MakeStormFrame(definition, forcing, state.Tick, state.GroundHeightMetres);
+			// The base model's forces, starting from the published velocities.
+			const auto advanceMomentum = [&] {
 				next = state.Cells;
 				for (size_t index = 0; index < state.Cells.size(); ++index)
 					for (size_t axis = 0; axis < 3; ++axis) {
@@ -472,6 +438,12 @@ namespace engine::weather {
 								 (forcing.WindTargetMetresPerSecond[axis] -
 								  state.Cells[index].VelocityMetresPerSecond[axis]));
 					}
+			};
+			for (uint32_t substep = 0; substep < substeps; ++substep) {
+				if (storm)
+					AdvanceStormMomentum(state, workspace, forcing, seconds);
+				else
+					advanceMomentum();
 				float maximumDivergence = 0;
 				if (!Project(
 						next,
@@ -488,7 +460,8 @@ namespace engine::weather {
 				state.LastMaximumDivergencePerSecond = maximumDivergence;
 				const float projectionScale =
 					seconds / (definition.DryAirKilogramsPerCubicMetre * grid.CellSizeMetres);
-				if (!TransportRain(state, next, forcing, seconds, workspace))
+				if (!TransportRain(state, next, forcing, seconds, workspace) ||
+					!TransportHail(state, workspace, forcing, seconds))
 					return SimulationStatus::Unstable;
 				for (size_t index = 0; index < state.Cells.size(); ++index) {
 					if (workspace.TerrainFlags[index] & 1) continue;
@@ -505,8 +478,22 @@ namespace engine::weather {
 						1)
 						return SimulationStatus::Unstable;
 				}
-				// Physical scalars read the old state while fluxes use projected face velocities.
 				auto &transported = workspace.NextCells;
+				if (storm) {
+					AdvanceStormScalars(state, workspace, forcing, seconds);
+					for (size_t index = 0; index < transported.size(); ++index)
+						if (!ValidCell(transported[index], definition.MaximumVelocityMetresPerSecond) ||
+							!Bounded(workspace.NextFallingCondensate[index], 0, 100))
+							return SimulationStatus::Unstable;
+					if (!ValidHail(workspace.NextHail, workspace.NextHailStones))
+						return SimulationStatus::Unstable;
+					state.Cells.swap(transported);
+					state.FallingCondensateKilogramsPerCubicMetre.swap(workspace.NextFallingCondensate);
+					state.HailKilogramsPerCubicMetre.swap(workspace.NextHail);
+					state.HailStonesPerCubicMetre.swap(workspace.NextHailStones);
+					continue;
+				}
+				// Physical scalars read the old state while fluxes use projected face velocities.
 				transported = state.Cells;
 				for (size_t index = 0; index < state.Cells.size(); ++index) {
 					if (workspace.TerrainFlags[index] & 1) continue;
@@ -605,6 +592,14 @@ namespace engine::weather {
 			state.Budget.EnthalpyResidualJoules = SimulationEnthalpyJoules(state) -
 												  state.Budget.InitialEnthalpyJoules -
 												  state.Budget.ExternalEnthalpyJoules;
+			if (storm) {
+				state.Budget.WaterResidualKilograms +=
+					state.Budget.HailWaterKilograms - state.Budget.TriggerWaterKilograms;
+				state.Budget.EnthalpyResidualJoules -=
+					state.Budget.TriggerEnthalpyJoules + state.Budget.HailEnthalpyJoules +
+					state.Budget.LiftWorkJoules + state.Budget.DivergenceEnthalpyJoules;
+				state.LastStorm = DiagnoseStorm(state, workspace);
+			}
 			return SimulationStatus::Success;
 		}
 	}
@@ -638,6 +633,20 @@ namespace engine::weather {
 			state.GroundHeightMetres.size() != static_cast<size_t>(grid.Cells[0]) * grid.Cells[2] ||
 			state.FallingCondensateKilogramsPerCubicMetre.size() != state.Cells.size())
 			return false;
+		const size_t hailCells = state.Definition.Storm.HailIntensity > 0 ? state.Cells.size() : 0;
+		if (state.HailKilogramsPerCubicMetre.size() != hailCells ||
+			state.HailStonesPerCubicMetre.size() != hailCells ||
+			!ValidHail(state.HailKilogramsPerCubicMetre, state.HailStonesPerCubicMetre))
+			return false;
+		const StormDiagnostics &storm = state.LastStorm;
+		if (!state.Definition.Storm.Enabled && storm != StormDiagnostics{}) return false;
+		for (float diagnostic :
+			 {storm.MaximumUpdraftMetresPerSecond,
+			  storm.ColdPoolSpeedMetresPerSecond,
+			  storm.ColdPoolAreaSquareMetres,
+			  storm.CellAreaSquareMetres,
+			  storm.MaximumHailDiameterMetres})
+			if (!Bounded(diagnostic, 0, std::numeric_limits<float>::max())) return false;
 		if ((state.Cells.size() & 7) && (state.SolidMask.back() >> (state.Cells.size() & 7))) return false;
 		for (float height : state.GroundHeightMetres)
 			if (height != NO_TERRAIN_HEIGHT && !Bounded(height, -1e9f, 1e9f)) return false;
@@ -658,6 +667,7 @@ namespace engine::weather {
 				const auto &cell = state.Cells[index];
 				if (cell.VapourKilogramsPerKilogram != 0 || cell.CondensateKilogramsPerCubicMetre != 0 ||
 					state.FallingCondensateKilogramsPerCubicMetre[index] != 0 ||
+					(hailCells && state.HailKilogramsPerCubicMetre[index] != 0) ||
 					cell.VelocityMetresPerSecond != std::array<float, 3>{})
 					return false;
 				continue;
@@ -679,12 +689,19 @@ namespace engine::weather {
 			   std::isfinite(budget.BoundaryWaterKilograms) &&
 			   std::isfinite(budget.PrecipitationWaterKilograms) && budget.PrecipitationWaterKilograms >= 0 &&
 			   std::isfinite(budget.WaterResidualKilograms) && std::isfinite(budget.InitialEnthalpyJoules) &&
-			   std::isfinite(budget.ExternalEnthalpyJoules) && std::isfinite(budget.EnthalpyResidualJoules);
+			   std::isfinite(budget.ExternalEnthalpyJoules) && std::isfinite(budget.EnthalpyResidualJoules) &&
+			   std::isfinite(budget.TriggerWaterKilograms) && budget.TriggerWaterKilograms >= 0 &&
+			   std::isfinite(budget.TriggerEnthalpyJoules) && budget.TriggerEnthalpyJoules >= 0 &&
+			   std::isfinite(budget.HailWaterKilograms) && budget.HailWaterKilograms >= 0 &&
+			   std::isfinite(budget.HailEnthalpyJoules) && budget.HailEnthalpyJoules >= 0 &&
+			   std::isfinite(budget.LiftWorkJoules) && std::isfinite(budget.DivergenceEnthalpyJoules);
 	}
 
 	double SimulationWaterKilograms(const SimulationState &state) {
 		if (state.SolidMask.size() != (state.Cells.size() + 7) / 8 ||
-			state.FallingCondensateKilogramsPerCubicMetre.size() != state.Cells.size())
+			state.FallingCondensateKilogramsPerCubicMetre.size() != state.Cells.size() ||
+			(!state.HailKilogramsPerCubicMetre.empty() &&
+			 state.HailKilogramsPerCubicMetre.size() != state.Cells.size()))
 			return std::numeric_limits<double>::quiet_NaN();
 		double water = 0;
 		const auto *mask = state.SolidMask.data();
@@ -695,14 +712,17 @@ namespace engine::weather {
 						 static_cast<double>(cell.VapourKilogramsPerKilogram) +
 					 cell.CondensateKilogramsPerCubicMetre +
 					 state.FallingCondensateKilogramsPerCubicMetre[index];
+			if (!state.HailKilogramsPerCubicMetre.empty()) water += state.HailKilogramsPerCubicMetre[index];
 		}
 		return water * std::pow(static_cast<double>(state.Definition.Grid.CellSizeMetres), 3);
 	}
 
 	double SimulationEnthalpyJoules(const SimulationState &state) {
-		if (state.SolidMask.size() != (state.Cells.size() + 7) / 8)
+		if (state.SolidMask.size() != (state.Cells.size() + 7) / 8 ||
+			(!state.HailKilogramsPerCubicMetre.empty() &&
+			 state.HailKilogramsPerCubicMetre.size() != state.Cells.size()))
 			return std::numeric_limits<double>::quiet_NaN();
-		double enthalpy = 0;
+		double enthalpy = 0, ice = 0;
 		const auto *mask = state.SolidMask.data();
 		for (size_t index = 0; index < state.Cells.size(); ++index) {
 			if (mask[index / 8] & (1u << (index & 7))) continue;
@@ -711,9 +731,11 @@ namespace engine::weather {
 							(static_cast<double>(cell.TemperatureCelsius) + KELVIN_OFFSET) +
 						state.Definition.LatentHeatJoulesPerKilogram *
 							static_cast<double>(cell.VapourKilogramsPerKilogram);
+			if (!state.HailKilogramsPerCubicMetre.empty()) ice += state.HailKilogramsPerCubicMetre[index];
 		}
-		return enthalpy * state.Definition.DryAirKilogramsPerCubicMetre *
-			   std::pow(static_cast<double>(state.Definition.Grid.CellSizeMetres), 3);
+		const double volume = std::pow(static_cast<double>(state.Definition.Grid.CellSizeMetres), 3);
+		const double air = enthalpy * state.Definition.DryAirKilogramsPerCubicMetre * volume;
+		return ice == 0 ? air : air - ice * FUSION_HEAT_JOULES_PER_KILOGRAM * volume;
 	}
 
 	std::optional<SimulationState> CreateSimulation(
@@ -740,6 +762,12 @@ namespace engine::weather {
 				if (height != NO_TERRAIN_HEIGHT && !Bounded(height, -1e9f, 1e9f)) return std::nullopt;
 			state.SolidMask.assign((state.Cells.size() + 7) / 8, 0);
 			state.FallingCondensateKilogramsPerCubicMetre.assign(state.Cells.size(), 0);
+			if (definition.Storm.HailIntensity > 0) {
+				state.HailKilogramsPerCubicMetre.assign(state.Cells.size(), 0);
+				state.HailStonesPerCubicMetre.assign(state.Cells.size(), 0);
+			}
+			if (definition.Storm.Enabled)
+				FillStormAir(state, MakeStormFrame(definition, forcing, 0, state.GroundHeightMetres));
 			for (size_t index = 0; index < state.Cells.size(); ++index) {
 				const auto position = Coordinate(index, definition.Grid);
 				const float height =
@@ -758,6 +786,7 @@ namespace engine::weather {
 			state.ForcingHistory.push_back(forcing);
 			state.Budget.InitialWaterKilograms = SimulationWaterKilograms(state);
 			state.Budget.InitialEnthalpyJoules = SimulationEnthalpyJoules(state);
+			if (definition.Storm.Enabled && !ValidateSimulation(state)) return std::nullopt;
 			return state;
 		} catch (const std::bad_alloc &) {
 			return std::nullopt;
@@ -830,6 +859,7 @@ namespace engine::weather {
 			controls.PrecipitationRate > 0
 				? controls.PrecipitationRate / (3600 * controls.ThicknessMetres * excessReference)
 				: 0;
+		definition.Storm = MakeStorm(controls, definition.Grid);
 		return ValidDefinition(definition) ? std::optional(definition) : std::nullopt;
 	}
 
@@ -864,7 +894,7 @@ namespace engine::weather {
 		return StepSimulation(state, workspace);
 	}
 	SimulationStatus StepSimulation(SimulationState &state, SimulationWorkspace &workspace) {
-		ENGINE_PROFILE("weather solver tick");
+		ENGINE_PROFILE_CAT("weather solver tick", core::ProfileCategory::Weather);
 		if (&state == &workspace.Trial || !ValidateSimulation(state) ||
 			state.Tick == std::numeric_limits<uint64_t>::max())
 			return SimulationStatus::Invalid;
@@ -885,7 +915,7 @@ namespace engine::weather {
 		uint32_t maximumTicks,
 		SimulationState &destination
 	) {
-		ENGINE_PROFILE("weather checkpoint replay");
+		ENGINE_PROFILE_CAT("weather checkpoint replay", core::ProfileCategory::Weather);
 		if (!ValidateSimulation(checkpoint) || targetTick < checkpoint.Tick) return SimulationStatus::Invalid;
 		if (maximumTicks > 128 || targetTick - checkpoint.Tick > maximumTicks)
 			return SimulationStatus::BudgetExceeded;
@@ -901,6 +931,13 @@ namespace engine::weather {
 		} catch (const std::bad_alloc &) {
 			return SimulationStatus::BudgetExceeded;
 		}
+	}
+
+	float EncodingBackgroundCelsius(const EncodingProfile &profile, float altitudeMetres) {
+		return profile.Sounding.Count > 0
+				   ? scene::SampleSounding(profile.Sounding, altitudeMetres).TemperatureCelsius
+				   : profile.BaseTemperatureCelsius -
+						 profile.TemperatureLapseCelsiusPerKilometre * altitudeMetres / 1000;
 	}
 
 	std::optional<std::vector<EncodedCell>>
@@ -919,6 +956,7 @@ namespace engine::weather {
 				continue;
 			}
 			const auto &cell = state.Cells[index];
+			const bool storm = state.Definition.Storm.Enabled;
 			const float altitude = (static_cast<float>(state.Definition.Grid.Origin[1]) +
 									Coordinate(index, state.Definition.Grid)[1] + 0.5f) *
 								   profile.CellSizeMetres;
@@ -934,14 +972,18 @@ namespace engine::weather {
 			);
 			codes.Vapour = unsignedCode(cell.VapourKilogramsPerKilogram / profile.VapourKilogramsPerKilogram);
 			codes.TemperatureAnomaly = signedCode(
-				(cell.TemperatureCelsius - profile.BaseTemperatureCelsius +
-				 profile.TemperatureLapseCelsiusPerKilometre * altitude / 1000) /
+				(storm ? cell.TemperatureCelsius - EncodingBackgroundCelsius(profile, altitude)
+					   : cell.TemperatureCelsius - profile.BaseTemperatureCelsius +
+							 profile.TemperatureLapseCelsiusPerKilometre * altitude / 1000) /
 				profile.TemperatureAnomalyCelsius
 			);
-			codes.PressureAnomaly = signedCode(
-				(cell.AtmosphericPressurePascals / 100 - profile.BasePressureHectopascals) /
-				profile.PressureAnomalyHectopascals
-			);
+			// Storm cells hold their reference pressure, which is no anomaly.
+			codes.PressureAnomaly =
+				storm ? int16_t{0}
+					  : signedCode(
+							(cell.AtmosphericPressurePascals / 100 - profile.BasePressureHectopascals) /
+							profile.PressureAnomalyHectopascals
+						);
 			for (size_t axis = 0; axis < 3; ++axis)
 				codes.Wind[axis] = signedCode(cell.VelocityMetresPerSecond[axis] / windScale[axis]);
 			codes.Ice = unsignedCode(std::clamp(-cell.TemperatureCelsius / 20, 0.0f, 1.0f));
@@ -957,17 +999,22 @@ namespace engine::weather {
 		float acceleration = 0;
 		for (float component : forcing.AccelerationMetresPerSecondSquared)
 			acceleration = std::max(acceleration, std::abs(component));
+		// Storm buoyancy is bounded by gravity and leaves the static pressure field out of the dynamics.
 		acceleration +=
-			definition.MaximumPressureGradientPascalsPerMetre / definition.DryAirKilogramsPerCubicMetre +
-			200 * definition.BuoyancyMetresPerSecondSquaredPerCelsius +
+			(definition.Storm.Enabled ? STORM_MAXIMUM_BUOYANCY
+									  : definition.MaximumPressureGradientPascalsPerMetre /
+												definition.DryAirKilogramsPerCubicMetre +
+											200 * definition.BuoyancyMetresPerSecondSquaredPerCelsius) +
 			2 * definition.MaximumVelocityMetresPerSecond * forcing.WindRelaxationPerSecond;
 		const float speed = 2 * (definition.MaximumVelocityMetresPerSecond + seconds * acceleration);
+		const float fall = definition.Storm.HailIntensity > 0
+							   ? std::max(definition.RainFallSpeedMetresPerSecond, MaximumHailFallSpeed())
+							   : definition.RainFallSpeedMetresPerSecond;
 		const float stability =
-			seconds *
-			((3 * speed + definition.RainFallSpeedMetresPerSecond) / definition.Grid.CellSizeMetres +
-			 6 * definition.DiffusionSquareMetresPerSecond /
-				 (definition.Grid.CellSizeMetres * definition.Grid.CellSizeMetres) +
-			 definition.PrecipitationPerSecond + forcing.WindRelaxationPerSecond);
+			seconds * ((3 * speed + fall) / definition.Grid.CellSizeMetres +
+					   6 * definition.DiffusionSquareMetresPerSecond /
+						   (definition.Grid.CellSizeMetres * definition.Grid.CellSizeMetres) +
+					   definition.PrecipitationPerSecond + forcing.WindRelaxationPerSecond);
 		if (!std::isfinite(stability) || stability > 0.8f * static_cast<float>(definition.MaximumSubsteps))
 			return std::nullopt;
 		return std::max(1u, static_cast<uint32_t>(std::ceil(stability / 0.8f)));

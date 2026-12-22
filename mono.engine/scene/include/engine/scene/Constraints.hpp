@@ -43,7 +43,7 @@
 // is the same decision already made once.
 //
 // arch-waiver public-header: forward API. The solver that reads these rows is
-// `physics::SolveConstraintJoints` in `physics/Joints.hpp`. Decision 16.
+// `physics::Solve` in `physics/Solver.hpp`. Decision 16.
 //
 // @tier L7 · shared
 
@@ -83,6 +83,22 @@ namespace engine::scene {
 
 		// Unconstrained. The axis contributes nothing unless it is driven.
 		Free = 2,
+	};
+
+	// What moves a joint along or about the X axis of `Attachment0`.
+	//
+	// @since v0.27
+	enum class ConstraintActuator : uint8_t {
+		// Nothing but `Constraint::Stiffness` and `Damping`.
+		None = 0,
+
+		// Keeps the axis moving at a speed, as hard as `MaxForce` or `MaxTorque`
+		// allows.
+		Motor = 1,
+
+		// Goes to `Constraint::Target` no faster than that speed, and holds
+		// there.
+		Servo = 2,
 	};
 
 	// How many axes a constraint has: three linear and three angular.
@@ -145,16 +161,29 @@ namespace engine::scene {
 		// move and a structural message per toggle.
 		bool Enabled = true;
 
+		// What drives the X axis, instead of `Stiffness` and `Damping`. Only an
+		// axis that is not `Locked` is driven, and the two are apart because a
+		// `CylindricalConstraint` slides and turns along one line.
+		//@{
+		ConstraintActuator LinearActuator = ConstraintActuator::None;
+		ConstraintActuator AngularActuator = ConstraintActuator::None;
+		//@}
+
+		// Whether the two joined parts pass through each other.
+		bool DisableCollisions = false;
+
+		// Whether a load past `BreakForce` or `BreakTorque` is what switched this
+		// joint off. Physics sets it together with clearing `Enabled`; enabling
+		// the joint again is the repair and clears it.
+		bool Broken = false;
+
 		// Explicit padding, for the reason `Components.hpp` opens with: this
 		// component is trivially copyable and its object representation reaches a
 		// file.
 		//
-		// **Five, and the number is what the members add up to rather than a
-		// target.** An `ecs::Entity` is eight-byte aligned and so is the whole
-		// struct, so without these the four limit arrays and the four scalars
-		// would leave a four-byte hole at the end that nothing initialises and
-		// every save and every delta would carry.
-		uint8_t Reserved[5] = {};
+		// **One, and the number is what the members add up to rather than a
+		// target.** The modes and flags above come to eleven bytes.
+		uint8_t Reserved[1] = {};
 
 		// How far a `Limited` linear axis may travel each way, in metres.
 		//@{
@@ -195,6 +224,20 @@ namespace engine::scene {
 
 		// The most torque a driven angular axis may apply, in newton metres.
 		float MaxTorque = 100000.0f;
+
+		// How fast an actuator drives its axis, in metres per second and radians
+		// per second. A servo reads the size and ignores the sign.
+		//@{
+		float LinearVelocity = 0.0f;
+		float AngularVelocity = 0.0f;
+		//@}
+
+		// The load that breaks the joint, in newtons and newton metres. Zero
+		// never breaks.
+		//@{
+		float BreakForce = 0.0f;
+		float BreakTorque = 0.0f;
+		//@}
 	};
 
 	// The shared surface of legacy rigid joints such as `Weld`.
@@ -210,9 +253,9 @@ namespace engine::scene {
 		// Second connected part entity.
 		ecs::Entity Part1;
 		// Joint frame expressed in Part0 local space.
-		core::CFrame C0;
+		core::CFrame C0{};
 		// Joint frame expressed in Part1 local space.
-		core::CFrame C1;
+		core::CFrame C1{};
 		// Whether the joint participates in constraint resolution.
 		bool Enabled = true;
 		// Explicit padding retained for the fixed joint record layout.
@@ -258,6 +301,9 @@ namespace engine::scene {
 	// @return `true` when a non-locked axis has a non-zero stiffness.
 	bool IsDrivenJoint(const Constraint &joint);
 
+	// Switches a constraint on or off. Switching a broken one on repairs it.
+	void SetJointEnabled(Constraint &joint, bool enabled);
+
 	// The bodies a constraint joins, resolved through its attachments.
 	//
 	// **A function rather than two more fields**, for the reason `EquippedTool` is
@@ -269,7 +315,9 @@ namespace engine::scene {
 	// @param joint   The constraint.
 	// @param first   Filled with the part `Attachment0` sits on.
 	// @param second  Filled with the part `Attachment1` sits on, or a null entity.
-	// @return `true` when at least the first end resolves to a part.
+	// @return Whether the first end resolves to a part and the second does too or
+	//         names nothing, which pins the joint to the world. An `Attachment1`
+	//         that was destroyed or has not arrived yet joins nothing.
 	bool
 	JointBodies(const ecs::Store &store, const Constraint &joint, ecs::Entity &first, ecs::Entity &second);
 

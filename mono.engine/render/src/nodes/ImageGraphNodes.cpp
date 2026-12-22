@@ -8,6 +8,7 @@ namespace engine::render {
 		const std::array<SDL_GPUTexture *, imagegraph::Limits::MaximumInputs> &inputs,
 		SDL_GPUTexture *target,
 		const ImageGraphGpuUniforms &uniforms,
+		uint32_t stored,
 		uint32_t firstRow,
 		uint32_t rows
 	) {
@@ -24,6 +25,7 @@ namespace engine::render {
 			bindings[index] = {inputs[index], sampler};
 		SDL_BindGPUComputeSamplers(pass, 0, bindings.data(), static_cast<uint32_t>(bindings.size()));
 		ImageGraphGpuUniforms band = uniforms;
+		band.Control[0] |= stored << 8;
 		band.Parameters[3] = static_cast<float>(firstRow);
 		SDL_PushGPUComputeUniformData(command, 0, &band, sizeof(band));
 		const uint32_t count = rows != 0 ? rows : static_cast<uint32_t>(uniforms.Extents[1]);
@@ -38,10 +40,13 @@ namespace engine::render {
 		SDL_GPUSampler *sampler,
 		SDL_GPUTexture *source,
 		SDL_GPUTexture *target,
-		bool decode
+		bool decode,
+		PublicationSource region,
+		bool cycle
 	) {
 		SDL_GPUColorTargetInfo attachment{};
 		attachment.texture = target;
+		attachment.cycle = cycle;
 		attachment.load_op = SDL_GPU_LOADOP_DONT_CARE;
 		attachment.store_op = SDL_GPU_STOREOP_STORE;
 		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(command, &attachment, 1, nullptr);
@@ -49,7 +54,9 @@ namespace engine::render {
 		SDL_BindGPUGraphicsPipeline(pass, pipeline);
 		const SDL_GPUTextureSamplerBinding binding{source, sampler};
 		SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
-		const std::array<uint32_t, 4> controls{decode ? 1u : 0u, 0, 0, 0};
+		const std::array<uint32_t, 4> controls{
+			(decode ? 1u : 0u) | region.Stored << 8, region.Width, region.Height, region.Opaque ? 1u : 0u
+		};
 		SDL_PushGPUFragmentUniformData(command, 0, controls.data(), sizeof(controls));
 		SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
 		SDL_EndGPURenderPass(pass);

@@ -13,12 +13,14 @@
 #include <engine/physics/Wormholes.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/Visibility.hpp>
+#include <engine/testing/JoiningThread.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/Universe.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <iostream>
+#include <memory>
 #include <string_view>
 #include <vector>
 
@@ -96,54 +98,89 @@ TEST_CASE("a ball rolled into each demo doorway comes out where it leads", "[ren
 		// Exhibit 1's mouth at the origin opens onto its short passage 500 away.
 		{"NonEuclidean.luau", 13, 1.0f, {{"Exhibit", {0, 3, 4}, {0, 0, -8}, {-1, 0, -506}, {1, 0, -502}}}},
 	};
-	for (const int rate : RATES) {
+	// Every demo at one rate, and the WormholeBalls demo, which fires its own
+	// balls under gravity for 14 seconds.
+	struct RateRuns {
+		std::vector<std::unique_ptr<WormholeDemo>> Demos;
+		std::vector<std::vector<ecs::Entity>> Balls;
+		ecs::Store Barrage{"wormhole.balls"};
+		ecs::Scheduler BarrageSystems;
+	};
+	std::array<RateRuns, RATES.size()> all;
+	for (size_t index = 0; index < RATES.size(); ++index) {
+		const int rate = RATES[index];
+		RateRuns &at = all[index];
 		for (const DemoRun &run : runs) {
 			INFO(run.Scene << " at " << rate << " frames a second");
-			WormholeDemo demo(run.Scene, rate);
+			WormholeDemo &demo = *at.Demos.emplace_back(std::make_unique<WormholeDemo>(run.Scene, rate));
 			CHECK(demo.Pairs() == run.Pairs);
-			std::vector<ecs::Entity> balls;
+			std::vector<ecs::Entity> &balls = at.Balls.emplace_back();
 			for (const Shot &shot : run.Shots)
 				balls.push_back(demo.Ball(shot.Name, shot.Start, shot.Velocity, run.Collide));
-			demo.Run(run.Seconds);
-			for (size_t index = 0; index < balls.size(); ++index) {
+		}
+		physics::PreparePhysicsWorld(at.Barrage);
+		physics::RegisterPhysicsSystems(at.BarrageSystems);
+		physics::RegisterWormholeSystems(at.BarrageSystems);
+		std::string failure;
+		const bool loaded = examples::LoadScene(
+			at.Barrage, at.BarrageSystems, examples::ExamplePath("WormholeBalls.luau"), failure
+		);
+		INFO(failure);
+		REQUIRE(loaded);
+	}
+
+	// No world is shared between rates, so each rate steps on its own thread.
+	{
+		std::vector<engine::testing::JoiningThread> workers;
+		for (size_t index = 0; index < RATES.size(); ++index)
+			workers.emplace_back([&runs, &at = all[index], rate = RATES[index]] {
+				for (size_t demo = 0; demo < runs.size(); ++demo) {
+					at.Demos[demo]->Store.BindToCallingThread();
+					at.Demos[demo]->Run(runs[demo].Seconds);
+				}
+				at.Barrage.BindToCallingThread();
+				for (int tick = 0; tick < rate * 14; ++tick)
+					at.BarrageSystems.Tick(at.Barrage, 1.0f / float(rate));
+			});
+	}
+
+	for (size_t rateIndex = 0; rateIndex < RATES.size(); ++rateIndex) {
+		const int rate = RATES[rateIndex];
+		RateRuns &at = all[rateIndex];
+		at.Barrage.BindToCallingThread();
+		for (const auto &demo : at.Demos)
+			demo->Store.BindToCallingThread();
+		for (size_t runIndex = 0; runIndex < runs.size(); ++runIndex) {
+			const DemoRun &run = runs[runIndex];
+			const WormholeDemo &demo = *at.Demos[runIndex];
+			INFO(run.Scene << " at " << rate << " frames a second");
+			for (size_t index = 0; index < run.Shots.size(); ++index) {
 				const Shot &shot = run.Shots[index];
-				const core::Vector3 at = demo.At(balls[index]);
-				INFO(shot.Name << " at " << at.X << ", " << at.Y << ", " << at.Z);
-				CHECK_FALSE(demo.Store.Has<scene::WormholeRider>(balls[index]));
-				CHECK(at.X >= shot.Low.X);
-				CHECK(at.X <= shot.High.X);
-				CHECK(at.Z >= shot.Low.Z);
-				CHECK(at.Z <= shot.High.Z);
+				const ecs::Entity ball = at.Balls[runIndex][index];
+				const core::Vector3 end = demo.At(ball);
+				INFO(shot.Name << " at " << end.X << ", " << end.Y << ", " << end.Z);
+				CHECK_FALSE(demo.Store.Has<scene::WormholeRider>(ball));
+				CHECK(end.X >= shot.Low.X);
+				CHECK(end.X <= shot.High.X);
+				CHECK(end.Z >= shot.Low.Z);
+				CHECK(end.Z <= shot.High.Z);
 			}
 		}
 
-		// The WormholeBalls demo fires its own balls under gravity for 14
-		// seconds: every shape lets them through, and every doorway's frame
+		// Every shape lets the barrage through, and every doorway's frame
 		// turns its frame shots (2 to 40 studs a second) away without one
 		// leaking past.
 		INFO("WormholeBalls.luau at " << rate << " frames a second");
-		ecs::Store balls("wormhole.balls");
-		ecs::Scheduler systems;
-		physics::PreparePhysicsWorld(balls);
-		physics::RegisterPhysicsSystems(systems);
-		physics::RegisterWormholeSystems(systems);
-		std::string failure;
-		const bool loaded =
-			examples::LoadScene(balls, systems, examples::ExamplePath("WormholeBalls.luau"), failure);
-		INFO(failure);
-		REQUIRE(loaded);
-		for (int tick = 0; tick < rate * 14; ++tick)
-			systems.Tick(balls, 1.0f / float(rate));
 		for (const std::string_view shape : {"Sphere", "Disc", "Box", "Prism", "Torus", "Cylinder"}) {
 			INFO(shape);
 			const std::string name(shape);
-			CHECK(WorkspaceNumber(balls, "Arrived" + name) >= 15.0);
-			CHECK(WorkspaceNumber(balls, "Leaked" + name) == 0.0);
+			CHECK(WorkspaceNumber(at.Barrage, "Arrived" + name) >= 15.0);
+			CHECK(WorkspaceNumber(at.Barrage, "Leaked" + name) == 0.0);
 			const bool framed = shape == "Disc" || shape == "Box" || shape == "Prism";
 			if (framed)
-				CHECK(WorkspaceNumber(balls, "Bounced" + name) >= 2.0);
+				CHECK(WorkspaceNumber(at.Barrage, "Bounced" + name) >= 2.0);
 			else
-				CHECK(WorkspaceNumber(balls, "Bounced" + name) == 0.0);
+				CHECK(WorkspaceNumber(at.Barrage, "Bounced" + name) == 0.0);
 		}
 	}
 }
@@ -303,10 +340,10 @@ TEST_CASE(
 //   subject never does, carried by `physics::TraverseWormholeCameras`.
 // A pop is a frame change much larger than both of its neighbours.
 TEST_CASE("an eye flown through a mouth draws every frame with no pop", "[render][gpu][wormhole][e2e][.]") {
-	test_support::SetWormholeSynchronousBakeForTests(true);
+	test_support::WormholeSynchronousBake.Arm();
 	struct Reset {
 		~Reset() {
-			test_support::SetWormholeSynchronousBakeForTests(false);
+			test_support::WormholeSynchronousBake.Disarm();
 		}
 	} reset;
 	WormholeDevice device;
@@ -336,24 +373,27 @@ TEST_CASE("an eye flown through a mouth draws every frame with no pop", "[render
 	SceneTarget target{SIDE, SIDE};
 	uint64_t world = 4340;
 
-	for (const int rate : RATES) {
-		CAPTURE(rate);
-		// A frame's change scales with its length, so the noise floor does too.
-		const double floor = FLIGHT_POP_FLOOR * 60.0 / rate;
+	// A frame's change scales with its length, so the noise floor does too.
+	const auto floorAt = [](int rate) { return FLIGHT_POP_FLOOR * 60.0 / rate; };
 
-		View view;
-		view.World = ++world;
-		view.WorldName = core::Name("wormhole.e2e.travel.library");
-		view.Pipeline = device.Pipeline;
-		view.Target = &target;
-		view.Camera.FieldOfViewRadians = 1.2f;
-		view.Camera.NearPlane = 0.02f;
-		view.Camera.FarPlane = 400.0f;
-		view.Instances = std::span(walls);
-		view.OverrideLighting = true;
-		for (const ShapeCase &shapeCase : CASES) {
-			if (std::string_view(shapeCase.Name) == "studio-disc") continue;
-			INFO("library eye through " << shapeCase.Name);
+	View view;
+	view.WorldName = core::Name("wormhole.e2e.travel.library");
+	view.Pipeline = device.Pipeline;
+	view.Target = &target;
+	view.Camera.FieldOfViewRadians = 1.2f;
+	view.Camera.NearPlane = 0.02f;
+	view.Camera.FarPlane = 400.0f;
+	view.Instances = std::span(walls);
+	view.OverrideLighting = true;
+
+	// Shape by shape, so the sphere's flights follow each other and its lens
+	// table, dropped after two idle seconds, is baked once for all of them.
+	for (const ShapeCase &shapeCase : CASES) {
+		const std::string_view name = shapeCase.Name;
+		if (name == "studio-disc") continue;
+		for (const int rate : RATES) {
+			INFO("library eye through " << shapeCase.Name << " at " << rate << " FPS");
+			view.World = ++world;
 			scene::WormholeState pair;
 			pair.FrameB = core::CFrame{core::Vector3{200.0f, 0.0f, 0.0f}};
 			pair.EntityA = 1;
@@ -391,16 +431,14 @@ TEST_CASE("an eye flown through a mouth draws every frame with no pop", "[render
 			}
 			REQUIRE(rode);
 			CHECK(flight.OnSideB);
-			const double pop = WorstPop(changes, floor);
+			const double pop = WorstPop(changes, floorAt(rate));
 			std::cout << "wormhole flight at " << rate << " FPS " << shapeCase.Name << ": pop=" << pop
 					  << '\n';
 			CHECK(pop <= FLIGHT_POP_RATIO);
 		}
-
-		for (const ShapeCase &shapeCase : CASES) {
-			const std::string_view name = shapeCase.Name;
-			if (name != "sphere" && name != "disc" && name != "box") continue;
-			INFO("Studio eye through " << shapeCase.Name);
+		if (name != "sphere" && name != "disc" && name != "box") continue;
+		for (const int rate : RATES) {
+			INFO("Studio eye through " << shapeCase.Name << " at " << rate << " FPS");
 			CarriedFlight flight(device, shapeCase, ++world);
 			scene::FreeEyeRide ride;
 			const core::Vector3 start{0.0f, 0.05f, -3.0f};
@@ -427,7 +465,7 @@ TEST_CASE("an eye flown through a mouth draws every frame with no pop", "[render
 			REQUIRE(rode);
 			REQUIRE_FALSE(ride.Rider.has_value());
 			CHECK(eye.Position.X > 150.0f);
-			const double pop = WorstPop(changes, floor);
+			const double pop = WorstPop(changes, floorAt(rate));
 			// Past mouth B, looking away from it: the plain scene from the same pose.
 			const double after = MeanChange(previous, flight.Render(eye, nullptr, false));
 			std::cout << "wormhole studio eye at " << rate << " FPS " << shapeCase.Name << ": pop=" << pop
@@ -438,60 +476,58 @@ TEST_CASE("an eye flown through a mouth draws every frame with no pop", "[render
 			CHECK(pop <= FLIGHT_POP_RATIO);
 			CHECK(after < 0.01);
 		}
+	}
 
-		{
-			INFO("follow camera swept through a box doorway");
-			CarriedFlight flight(device, CASES[2], ++world);
-			// The subject part, and an eye 4 m behind its head along +Z (the
-			// camera script's head is 1.5 m above the root).
-			constexpr float HEAD = 1.5f;
-			constexpr float DISTANCE = 4.0f;
-			scene::PartDesc desc;
-			desc.Frame = core::CFrame{core::Vector3{0.0f, 0.05f - HEAD, -6.0f}};
-			desc.Size = {0.4f, 0.4f, 0.4f};
-			const ecs::Entity subject = scene::MakePart(flight.World, desc);
-			flight.World.SetParent(subject, scene::WorkspaceOf(flight.World));
-			const ecs::Entity camera = flight.World.CreateInstance(scene::CameraClass(), "Eye");
-			flight.World.Set(camera, scene::Transform{});
-			flight.World.Set(camera, scene::CameraSubject{.Target = subject});
-			flight.World.SetResource(scene::ActiveCamera{camera});
+	for (const int rate : RATES) {
+		INFO("follow camera swept through a box doorway at " << rate << " FPS");
+		CarriedFlight flight(device, CASES[2], ++world);
+		// The subject part, and an eye 4 m behind its head along +Z (the
+		// camera script's head is 1.5 m above the root).
+		constexpr float HEAD = 1.5f;
+		constexpr float DISTANCE = 4.0f;
+		scene::PartDesc desc;
+		desc.Frame = core::CFrame{core::Vector3{0.0f, 0.05f - HEAD, -6.0f}};
+		desc.Size = {0.4f, 0.4f, 0.4f};
+		const ecs::Entity subject = scene::MakePart(flight.World, desc);
+		flight.World.SetParent(subject, scene::WorkspaceOf(flight.World));
+		const ecs::Entity camera = flight.World.CreateInstance(scene::CameraClass(), "Eye");
+		flight.World.Set(camera, scene::Transform{});
+		flight.World.Set(camera, scene::CameraSubject{.Target = subject});
+		flight.World.SetResource(scene::ActiveCamera{camera});
+		flight.Reindex();
+		std::vector<glm::vec4> previous;
+		std::vector<double> changes;
+		Defects worst;
+		bool rode = false;
+		bool out = false;
+		for (int frame = 0; frame <= 2 * rate; ++frame) {
+			const core::Vector3 head{0.0f, 0.05f, -6.0f + 2.5f * float(frame) / float(rate)};
+			flight.World.Set(subject, scene::Transform{core::CFrame{head - core::Vector3{0.0f, HEAD, 0.0f}}});
 			flight.Reindex();
-			std::vector<glm::vec4> previous;
-			std::vector<double> changes;
-			Defects worst;
-			bool rode = false;
-			bool out = false;
-			for (int frame = 0; frame <= 2 * rate; ++frame) {
-				const core::Vector3 head{0.0f, 0.05f, -6.0f + 2.5f * float(frame) / float(rate)};
-				flight.World.Set(
-					subject, scene::Transform{core::CFrame{head - core::Vector3{0.0f, HEAD, 0.0f}}}
-				);
-				flight.Reindex();
-				flight.World.Set(
-					camera, scene::Transform{core::CFrame{head + core::Vector3{0.0f, 0.0f, DISTANCE}}}
-				);
-				(void)physics::TraverseWormholeCameras(flight.World);
-				const core::CFrame eye = flight.World.Get<scene::Transform>(camera)->Frame;
-				const bool riding = flight.World.Has<scene::WormholeRider>(camera);
-				rode = rode || riding;
-				out = out || (!riding && eye.Position.X > 150.0f);
-				std::vector<glm::vec4> pixels = flight.Render(eye, nullptr);
-				const Defects found = DefectsOf(pixels);
-				worst.Garbage = std::max(worst.Garbage, found.Garbage);
-				worst.Black = std::max(worst.Black, found.Black);
-				if (!previous.empty()) changes.push_back(MeanChange(pixels, previous));
-				previous = std::move(pixels);
-			}
-			// The subject never reached the mouth; only the eye went through.
-			CHECK(flight.World.Get<scene::Transform>(subject)->Frame.Position.X < 50.0f);
-			const double pop = WorstPop(changes, floor);
-			std::cout << "wormhole follow sweep at " << rate << " FPS: pop=" << pop
-					  << " garbage=" << worst.Garbage << " black=" << worst.Black << '\n';
-			CHECK(rode);
-			CHECK(out);
-			CHECK(worst.Garbage == 0);
-			CHECK(worst.Black == 0);
-			CHECK(pop <= FLIGHT_POP_RATIO);
+			flight.World.Set(
+				camera, scene::Transform{core::CFrame{head + core::Vector3{0.0f, 0.0f, DISTANCE}}}
+			);
+			(void)physics::TraverseWormholeCameras(flight.World);
+			const core::CFrame eye = flight.World.Get<scene::Transform>(camera)->Frame;
+			const bool riding = flight.World.Has<scene::WormholeRider>(camera);
+			rode = rode || riding;
+			out = out || (!riding && eye.Position.X > 150.0f);
+			std::vector<glm::vec4> pixels = flight.Render(eye, nullptr);
+			const Defects found = DefectsOf(pixels);
+			worst.Garbage = std::max(worst.Garbage, found.Garbage);
+			worst.Black = std::max(worst.Black, found.Black);
+			if (!previous.empty()) changes.push_back(MeanChange(pixels, previous));
+			previous = std::move(pixels);
 		}
+		// The subject never reached the mouth; only the eye went through.
+		CHECK(flight.World.Get<scene::Transform>(subject)->Frame.Position.X < 50.0f);
+		const double pop = WorstPop(changes, floorAt(rate));
+		std::cout << "wormhole follow sweep at " << rate << " FPS: pop=" << pop
+				  << " garbage=" << worst.Garbage << " black=" << worst.Black << '\n';
+		CHECK(rode);
+		CHECK(out);
+		CHECK(worst.Garbage == 0);
+		CHECK(worst.Black == 0);
+		CHECK(pop <= FLIGHT_POP_RATIO);
 	}
 }

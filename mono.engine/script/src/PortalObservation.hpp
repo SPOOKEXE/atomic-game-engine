@@ -1,7 +1,7 @@
 #pragma once
 
 // Recording helpers the transfer service calls at its declared points. Each one
-// is a no-op in a world without a portal observation log.
+// is a no-op unless the world's replication hook family is on.
 
 #include <engine/ecs/Store.hpp>
 #include <engine/script/PortalObservation.hpp>
@@ -17,7 +17,7 @@ namespace engine::script::portal_observation {
 	void Prepare(ecs::Store &store);
 
 	// Fills a stamp for `subject`, whose trace comes from its own or `root`'s
-	// `scene::ObservationTrace`, else the world default. Null without a log.
+	// `scene::ObservationTrace`, else the world default. Null when nothing records.
 	PortalObservationLog *
 	Begin(ecs::Store &store, ecs::Entity subject, ecs::Entity root, PortalObservationStamp &stamp);
 

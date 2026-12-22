@@ -1,6 +1,7 @@
 #pragma once
 
 #include <engine/core/Bytes.hpp>
+#include <engine/parallel/Tasks.hpp>
 #include <engine/script/ProceduralJobs.hpp>
 
 #include <atomic>
@@ -87,5 +88,9 @@ namespace engine::script {
 		std::vector<std::unique_ptr<procedural_job_detail::Job>> Jobs{};
 		std::vector<ProceduralCompletion> Completed{};
 		procedural::Diagnostic Diagnostic{};
+		// Last, so every task has ended before its job is destroyed.
+		parallel::TaskScope Work{
+			"script.procedural", parallel::TaskLane::Background, core::ProfileCategory::Script
+		};
 	};
 }

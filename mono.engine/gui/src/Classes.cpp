@@ -1,3 +1,4 @@
+#include "ElementModifiers.hpp"
 #include "Modal.hpp"
 
 #include <engine/ecs/Classes.hpp>
@@ -7,11 +8,16 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/gui/Binding.hpp>
 #include <engine/gui/Components.hpp>
+#include <engine/gui/ImageLoads.hpp>
+#include <engine/gui/Layout.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/RichText.hpp>
+#include <engine/gui/Services.hpp>
+#include <engine/gui/ShapedText.hpp>
 #include <engine/gui/Style.hpp>
 #include <engine/gui/VirtualCollection.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <cmath>
@@ -77,6 +83,8 @@ namespace engine::gui {
 		GUI_ENUM_NAME(TextXAlignment, "TextXAlignment")
 		GUI_ENUM_NAME(TextYAlignment, "TextYAlignment")
 		GUI_ENUM_NAME(TextTruncate, "TextTruncate")
+		GUI_ENUM_NAME(TextDirection, "TextDirection")
+		GUI_ENUM_NAME(GuiState, "GuiState")
 		GUI_ENUM_NAME(LocalizedArgumentType, "LocalizedArgumentType")
 		GUI_ENUM_NAME(FontFace, "Font")
 		GUI_ENUM_NAME(FillDirection, "FillDirection")
@@ -111,6 +119,8 @@ namespace engine::gui {
 		GUI_ENUM_NAME(ItemLineAlignment, "ItemLineAlignment")
 		GUI_ENUM_NAME(FlexMode, "UIFlexMode")
 		GUI_ENUM_NAME(ZIndexBehavior, "ZIndexBehavior")
+		GUI_ENUM_NAME(ScreenInsets, "ScreenInsets")
+		GUI_ENUM_NAME(SafeAreaCompatibility, "SafeAreaCompatibility")
 		GUI_ENUM_NAME(CollectorScaleMode, "CollectorScaleMode")
 		GUI_ENUM_NAME(SurfaceSizingMode, "SurfaceSizingMode")
 		GUI_ENUM_NAME(ViewportUpdateMode, "ViewportUpdateMode")
@@ -152,6 +162,8 @@ namespace engine::gui {
 		GUI_ENUM_COUNT(TextXAlignment, 3)
 		GUI_ENUM_COUNT(TextYAlignment, 3)
 		GUI_ENUM_COUNT(TextTruncate, 2)
+		GUI_ENUM_COUNT(TextDirection, 3)
+		GUI_ENUM_COUNT(GuiState, 4)
 		GUI_ENUM_COUNT(LocalizedArgumentType, 3)
 		GUI_ENUM_COUNT(FontFace, 4)
 		GUI_ENUM_COUNT(FillDirection, 2)
@@ -186,6 +198,8 @@ namespace engine::gui {
 		GUI_ENUM_COUNT(ItemLineAlignment, 5)
 		GUI_ENUM_COUNT(FlexMode, 5)
 		GUI_ENUM_COUNT(ZIndexBehavior, 2)
+		GUI_ENUM_COUNT(ScreenInsets, 4)
+		GUI_ENUM_COUNT(SafeAreaCompatibility, 2)
 		GUI_ENUM_COUNT(CollectorScaleMode, 5)
 		GUI_ENUM_COUNT(SurfaceSizingMode, 2)
 		GUI_ENUM_COUNT(ViewportUpdateMode, 4)
@@ -461,6 +475,8 @@ namespace engine::gui {
 				return PropertyType::Bool;
 			} else if constexpr (std::is_same_v<T, int32_t> || std::is_same_v<T, uint32_t>) {
 				return PropertyType::Int32;
+			} else if constexpr (std::is_same_v<T, double>) {
+				return PropertyType::Double;
 			} else {
 				static_assert(std::is_same_v<T, float>, "add a case for this type");
 				return PropertyType::Float;
@@ -548,6 +564,27 @@ namespace engine::gui {
 			return property;
 		}
 
+		// A `DerivedField` the layout decides, read as it stands now rather than as
+		// the last layout left it. `ReadResolved` says what that costs.
+		template <auto Member> PropertyDescriptor PlacedField(std::string_view name) {
+			using Value = typename MemberOf<decltype(Member)>::Value;
+			PropertyDescriptor property = DerivedField<Member>(name);
+			// A listener hears what the last layout settled on. Asking for the value
+			// now would lay out again for each listener on each tick.
+			property.Settled = property.Get;
+			property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+				ScrollState scroll;
+				const Resolved placed = ReadResolved(store, instance, &scroll);
+				if constexpr (std::is_same_v<typename MemberOf<decltype(Member)>::Component, ScrollState>) {
+					*static_cast<Value *>(out) = scroll.*Member;
+				} else {
+					*static_cast<Value *>(out) = placed.*Member;
+				}
+				return true;
+			};
+			return property;
+		}
+
 		// A label's text with its markup stripped, read-only.
 		//
 		// **Computed on the read rather than stored.** It is a pure function of
@@ -587,6 +624,157 @@ namespace engine::gui {
 			return property;
 		}
 
+		// Why `OpenTypeFeatures` selected nothing, or empty when it was accepted.
+		//
+		// The words are Roblox's.
+		PropertyDescriptor OpenTypeFeaturesErrorField() {
+			PropertyDescriptor property;
+			property.Name = core::Name("OpenTypeFeaturesError");
+			property.Type = PropertyType::String;
+			property.Size = sizeof(std::string);
+			property.Kind = PropertyKind::Computed;
+			property.Writable = false;
+			property.Reads = &ComponentSet::Intern({Components::Of<LabelShaping>()});
+			property.Writes = &ComponentSet::Intern({});
+
+			property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+				auto &result = *static_cast<std::string *>(out);
+				result.clear();
+				const LabelShaping *shaping = store.Get<LabelShaping>(instance);
+				if (shaping == nullptr) return true;
+				switch (ParseTextFeatures(shaping->OpenTypeFeatures).Status) {
+				case TextFeatureStatus::Ok:
+					break;
+				case TextFeatureStatus::Malformed:
+					result = "Failed to parse features.";
+					break;
+				case TextFeatureStatus::Partial:
+					result = "Partial feature enabling not supported.";
+					break;
+				}
+				return true;
+			};
+
+			property.Set = [](ecs::Store &, ecs::Entity, const void *) -> bool { return false; };
+			return property;
+		}
+
+		// What the local pointer is doing to an element. Always `Idle` where no
+		// viewer routes a pointer, as on a server.
+		PropertyDescriptor GuiStateField() {
+			PropertyDescriptor property;
+			property.Name = core::Name("GuiState");
+			property.Type = PropertyType::Enum;
+			property.EnumName = EnumNameOf<GuiState>();
+			property.Size = sizeof(core::Name);
+			property.Kind = PropertyKind::Computed;
+			property.Writable = false;
+			property.Reads =
+				&ComponentSet::Intern({Components::Of<Element>(), Components::Of<PointerInteraction>()});
+			property.Writes = &ComponentSet::Intern({});
+
+			property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+				const Element *element = store.Get<Element>(instance);
+				const ecs::Entity service = GuiServiceOf(store);
+				const auto *pointer =
+					service != ecs::NULL_ENTITY ? store.Get<PointerInteraction>(service) : nullptr;
+				GuiState state = GuiState::Idle;
+				if (element != nullptr && !element->Interactable) {
+					state = GuiState::NonInteractable;
+				} else if (pointer != nullptr && pointer->Pressed == instance) {
+					state = GuiState::Press;
+				} else if (pointer != nullptr && pointer->Hovered == instance) {
+					state = GuiState::Hover;
+				}
+				*static_cast<core::Name *>(out) =
+					ecs::EnumTable::MemberAt(EnumNameOf<GuiState>(), static_cast<size_t>(state));
+				return true;
+			};
+
+			property.Set = [](ecs::Store &, ecs::Entity, const void *) -> bool { return false; };
+			return property;
+		}
+
+		// Whether this machine holds the texture `Image` names.
+		PropertyDescriptor ImageLoadedField() {
+			PropertyDescriptor property;
+			property.Name = core::Name("IsLoaded");
+			property.Type = PropertyType::Bool;
+			property.Size = sizeof(bool);
+			property.Kind = PropertyKind::Computed;
+			property.Writable = false;
+			property.Reads = &ComponentSet::Intern({Components::Of<Picture>()});
+			property.Writes = &ComponentSet::Intern({});
+
+			property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+				const Picture *picture = store.Get<Picture>(instance);
+				*static_cast<bool *>(out) = picture != nullptr && IsImageLoaded(store, picture->Image);
+				return true;
+			};
+
+			property.Set = [](ecs::Store &, ecs::Entity, const void *) -> bool { return false; };
+			return property;
+		}
+
+		// The position in a video. Assigning it seeks: the write moves
+		// `VideoPlayback::Seeks`, which is how the player tells it from its own.
+		PropertyDescriptor VideoTimePositionField() {
+			PropertyDescriptor property = DerivedField<&VideoPlayback::TimePosition>("TimePosition");
+			property.Writable = true;
+			property.Writes = property.Reads;
+
+			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
+				const double seconds = *static_cast<const double *>(value);
+				if (!std::isfinite(seconds)) return false;
+				const VideoPlayback *held = store.Get<VideoPlayback>(instance);
+				VideoPlayback playback = held != nullptr ? *held : VideoPlayback{};
+				playback.TimePosition = std::max(0.0, seconds);
+				if (playback.IsLoaded) {
+					playback.TimePosition = std::min(playback.TimePosition, playback.TimeLength);
+				}
+				playback.Seeks++;
+				store.Set(instance, playback);
+				return true;
+			};
+			return property;
+		}
+
+		// `AutoLocalize` and `RootLocalizationTable`. An element without the row
+		// answers the defaults, and the first write adds it.
+		template <auto Member> PropertyDescriptor LocalizationScopeField(std::string_view name) {
+			using Value = typename MemberOf<decltype(Member)>::Value;
+			PropertyDescriptor property;
+			property.Name = core::Name(name);
+			property.Type = std::is_same_v<Value, bool> ? PropertyType::Bool : PropertyType::Reference;
+			property.Size = sizeof(Value);
+			property.Kind = PropertyKind::Computed;
+			property.Reads = &ComponentSet::Intern({Components::Of<LocalizationScope>()});
+			property.Writes = property.Reads;
+			property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) {
+				const LocalizationScope *scope = store.Get<LocalizationScope>(instance);
+				*static_cast<Value *>(out) = scope != nullptr ? scope->*Member : LocalizationScope{}.*Member;
+				return true;
+			};
+			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) {
+				const LocalizationScope *held = store.Get<LocalizationScope>(instance);
+				LocalizationScope scope = held != nullptr ? *held : LocalizationScope{};
+				scope.*Member = *static_cast<const Value *>(value);
+				store.Set(instance, scope);
+				return true;
+			};
+			if constexpr (std::is_same_v<Value, ecs::Entity>) {
+				property.ReferenceClass = core::Name("LocalizationTable");
+				property.Nullable = true;
+				property.GetStoredReference = property.Get;
+				property.PrepareStoredReference =
+					[](ecs::Store &store, ecs::Entity instance, ecs::Entity) -> ecs::Entity * {
+					LocalizationScope *scope = store.GetMutable<LocalizationScope>(instance);
+					return scope == nullptr ? nullptr : &scope->RootLocalizationTable;
+				};
+			}
+			return property;
+		}
+
 		// Every class this module registers, in registration order.
 		//
 		// **One list, read by three callers** - the registration below, the
@@ -616,6 +804,7 @@ namespace engine::gui {
 			"ImageLabel",
 			"TextBox",
 			"ViewportFrame",
+			"VideoFrame",
 			"LayerCollector",
 			"ScreenGui",
 			"SurfaceGui",
@@ -677,6 +866,11 @@ namespace engine::gui {
 			{"AbsoluteSize", "Size the layout resolved, in canvas pixels. Read-only."},
 			{"AbsoluteRotation",
 			 "Total clockwise rotation including every ancestor's, in degrees. Read-only."},
+			{"AutoLocalize",
+			 "Whether text inside this element with no LocalizationKey is translated by matching what it "
+			 "says. False on any ancestor turns it off."},
+			{"RootLocalizationTable",
+			 "A LocalizationTable searched before the world's own for text inside this element."},
 		};
 
 		constexpr ecs::PropertyDoc GUI_OBJECT_PROPERTY_DOCS[] = {
@@ -694,6 +888,8 @@ namespace engine::gui {
 			{"Selectable", "Whether gamepad or keyboard selection may land on this element."},
 			{"Interactable",
 			 "Whether the element reacts to the pointer; off greys a button out but still swallows clicks."},
+			{"GuiState",
+			 "What this viewer's pointer is doing to it: Idle, Hover, Press or NonInteractable. Read-only."},
 			{"NextSelectionUp", "Element selection moves to on up; empty lets geometry decide."},
 			{"NextSelectionDown", "Element selection moves to on down; empty lets geometry decide."},
 			{"NextSelectionLeft", "Element selection moves to on left; empty lets geometry decide."},
@@ -718,12 +914,15 @@ namespace engine::gui {
 			{"LocalizationArgumentCount", "How many localization arguments the message uses, 0 to 8."},
 			{"TextColor3", "Glyph colour."},
 			{"TextTransparency", "How see-through the glyphs are, 0 solid to 1 invisible."},
-			{"TextSize", "Text size, in pixels; with TextScaled on it is the largest size tried."},
+			{"TextSize",
+			 "Height of one line of text, in pixels. With TextScaled on it is the largest size tried."},
 			{"TextWrapped", "Breaks long text onto further lines."},
-			{"TextScaled", "Shrinks the text until it fits, with TextSize as the largest size."},
+			{"TextScaled",
+			 "Wraps and shrinks the text until it fits inside the padding, with TextSize as the largest "
+			 "size."},
 			{"TextStrokeColor3", "Colour of the outline drawn behind the glyphs."},
 			{"TextStrokeTransparency", "How see-through the glyph outline is; 1, the default, draws none."},
-			{"LineHeight", "Line spacing as a multiple of the text size."},
+			{"LineHeight", "Distance between lines as a multiple of TextSize."},
 			{"MaxVisibleGraphemes", "How many characters are shown, counted as codepoints; -1 shows all."},
 			{"RichText", "Reads Text as markup tags rather than literal characters."},
 			{"ContentText", "Text with its markup stripped, as a person sees it. Read-only."},
@@ -733,6 +932,10 @@ namespace engine::gui {
 			{"TextXAlignment", "Horizontal placement of the text inside the element."},
 			{"TextYAlignment", "Vertical placement of the text inside the element."},
 			{"TextTruncate", "What happens to text that still does not fit; AtEnd cuts it off at the end."},
+			{"TextDirection", "Base reading direction; Auto takes it from the first strong character."},
+			{"OpenTypeFeatures",
+			 "Comma-separated OpenType features to shape with, such as zero, ss03, -kern."},
+			{"OpenTypeFeaturesError", "Why OpenTypeFeatures was refused; empty when accepted. Read-only."},
 		};
 
 		constexpr ecs::PropertyDoc TEXT_BOX_PROPERTY_DOCS[] = {
@@ -761,6 +964,7 @@ namespace engine::gui {
 			{"ResampleMode", "Texel filtering when drawn at another size; Pixelated keeps hard edges."},
 			{"Shader",
 			 "ShaderScript or built-in shader that samples and colours the image; empty uses the default."},
+			{"IsLoaded", "Whether this machine holds the image and can draw it. Read-only."},
 		};
 
 		constexpr ecs::PropertyDoc IMAGE_BUTTON_PROPERTY_DOCS[] = {
@@ -770,7 +974,7 @@ namespace engine::gui {
 
 		constexpr ecs::PropertyDoc GUI_BUTTON_PROPERTY_DOCS[] = {
 			{"AutoButtonColor", "Shifts the background colour on hover, and further on press."},
-			{"Modal", "Keeps pointer, focus and selection inside this button's subtree while it draws."},
+			{"Modal", "While the button shows, the mouse is not locked unless the right button is down."},
 			{"Selected", "Whether this button is GuiService.SelectedObject; writing it selects or clears."},
 		};
 
@@ -786,7 +990,7 @@ namespace engine::gui {
 			{"BottomImage", "Image for the bar's bottom cap."},
 			{"ScrollingDirection", "Which axes may scroll: X, Y or XY."},
 			{"AutomaticCanvasSize",
-			 "Which canvas axes grow to fit the content, replacing CanvasSize on that axis."},
+			 "Which canvas axes grow to fit the content, with CanvasSize as the smallest extent."},
 			{"ElasticBehavior", "Whether a drag may pull the canvas past its end before it springs back."},
 			{"HorizontalScrollBarInset",
 			 "Whether the horizontal bar takes room from the content: never, while shown, or always."},
@@ -907,6 +1111,18 @@ namespace engine::gui {
 			{"Enabled", "Whether the mask clips the parent and its subtree."},
 		};
 
+		constexpr ecs::PropertyDoc VIDEO_FRAME_PROPERTY_DOCS[] = {
+			{"Video", "Content id of the MPEG-1 video shown."},
+			{"Volume", "Loudness of the sound track, 1 as recorded, 0 to 10."},
+			{"Looped", "Starts again when it ends."},
+			{"Playing",
+			 "Whether it is playing. A server write reaches every client; a client's own write stays there."},
+			{"TimePosition", "Position in the video, in seconds; assigning it seeks. Local to this machine."},
+			{"TimeLength", "Length of the video, in seconds; 0 until it has loaded. Read-only."},
+			{"Resolution", "The video's own size, in pixels; 0 until it has loaded. Read-only."},
+			{"IsLoaded", "Whether this machine holds the video and can play it. Read-only."},
+		};
+
 		constexpr ecs::PropertyDoc VIEWPORT_FRAME_PROPERTY_DOCS[] = {
 			{"CurrentCamera", "Camera the frame renders from; empty renders nothing."},
 			{"Ambient", "Ambient light colour inside the frame."},
@@ -933,7 +1149,14 @@ namespace engine::gui {
 		};
 
 		constexpr ecs::PropertyDoc SCREEN_GUI_PROPERTY_DOCS[] = {
-			{"IgnoreGuiInset", "Covers the top bar's strip as well."},
+			{"ClipToDeviceSafeArea",
+			 "Cuts contents at the device's safe area. Without it they may run under a cutout."},
+			{"IgnoreGuiInset",
+			 "Reaches under a host's top bar: writing true turns ScreenInsets from CoreUISafeInsets to "
+			 "DeviceSafeInsets, and false turns it back."},
+			{"SafeAreaCompatibility",
+			 "Whether an element covering the safe area draws its background over the whole screen."},
+			{"ScreenInsets", "Which part of the screen it covers: all of it, or clear of cutouts and bars."},
 		};
 
 		constexpr ecs::PropertyDoc SURFACE_GUI_PROPERTY_DOCS[] = {
@@ -947,6 +1170,9 @@ namespace engine::gui {
 			{"MaxDistance", "Beyond this many metres from the camera it is not drawn; 0 means no limit."},
 			{"ClipsDescendants", "Cuts what the subtree draws to the canvas."},
 			{"Active", "Whether a pointer in the world can land on it."},
+			{"ToolPunchThroughDistance",
+			 "How near the character must be, in metres, for a click to press this instead of using the held "
+			 "Tool; 0 always uses the Tool."},
 			{"Face", "Which face of the part it is on."},
 			{"SizingMode", "Whether the canvas is CanvasSize pixels or the face size times PixelsPerStud."},
 		};
@@ -1029,8 +1255,10 @@ namespace engine::gui {
 
 		constexpr ecs::PropertyDoc UI_ASPECT_PROPERTY_DOCS[] = {
 			{"AspectRatio", "Width divided by height that the parent is held to."},
-			{"AspectType", "Whether the ratio fits inside the parent's size or scales with its parent's."},
-			{"DominantAxis", "Which axis the other is derived from."},
+			{"AspectType",
+			 "FitWithinMaxSize is the largest shape inside the parent's size; ScaleWithParentSize keeps "
+			 "DominantAxis."},
+			{"DominantAxis", "Which axis ScaleWithParentSize keeps; the other is derived from it."},
 		};
 
 		constexpr ecs::PropertyDoc UI_SIZE_PROPERTY_DOCS[] = {
@@ -1057,10 +1285,11 @@ namespace engine::gui {
 			 "Outlines the rectangle (Border) or the content, such as text glyphs (Contextual)."},
 			{"LineJoinMode", "How corners are turned: Round, Bevel or Miter."},
 			{"StrokeSizingMode", "Whether Thickness is pixels or a fraction of the element's smaller side."},
+			{"ZIndex", "Paint order among the parent's other UIStrokes; higher is in front."},
 		};
 
 		constexpr ecs::PropertyDoc UI_SCALE_PROPERTY_DOCS[] = {
-			{"Scale", "Multiplier on the parent's resolved size and text size, applied after layout."},
+			{"Scale", "Multiplier on the parent and everything inside it, text and offsets included."},
 		};
 
 		constexpr ecs::PropertyDoc UI_GRADIENT_PROPERTY_DOCS[] = {
@@ -1167,7 +1396,7 @@ namespace engine::gui {
 
 		constexpr ecs::PropertyDoc LINE_HANDLE_PROPERTY_DOCS[] = {
 			{"Length", "Length along its local Z axis, in metres."},
-			{"Thickness", "Width of the drawn line."},
+			{"Thickness", "Width of the drawn line, in metres."},
 		};
 
 		constexpr ecs::PropertyDoc CONE_HANDLE_PROPERTY_DOCS[] = {
@@ -1188,6 +1417,7 @@ namespace engine::gui {
 			{"SelectedObject", "Element gamepad or keyboard selection is on; empty for none."},
 			{"MenuIsOpen", "Whether a platform menu covers the game; set by the host."},
 			{"AutoSelectGuiEnabled", "Lets moving the selection pick an element when nothing is selected."},
+			{"TopbarInset", "Strip along the top of the safe area where a top bar sits, in screen pixels."},
 		};
 
 		// The node canvas classes start dark, rounded and laid out, so one made
@@ -1258,6 +1488,8 @@ namespace engine::gui {
 			RegisterEnum<TextXAlignment>();
 			RegisterEnum<TextYAlignment>();
 			RegisterEnum<TextTruncate>();
+			RegisterEnum<TextDirection>();
+			RegisterEnum<GuiState>();
 			RegisterEnum<LocalizedArgumentType>();
 			RegisterEnum<FontFace>();
 			RegisterEnum<FillDirection>();
@@ -1300,6 +1532,8 @@ namespace engine::gui {
 			RegisterEnum<ItemLineAlignment>();
 			RegisterEnum<FlexMode>();
 			RegisterEnum<ZIndexBehavior>();
+			RegisterEnum<ScreenInsets>();
+			RegisterEnum<SafeAreaCompatibility>();
 			RegisterEnum<CollectorScaleMode>();
 			RegisterEnum<SurfaceSizingMode>();
 			RegisterEnum<ViewportUpdateMode>();
@@ -1334,7 +1568,8 @@ namespace engine::gui {
 			const std::array guiServiceState{
 				Components::Of<GuiServiceState>(),
 				Components::Of<VirtualFocusState>(),
-				Components::Of<TextCompositionState>()
+				Components::Of<TextCompositionState>(),
+				Components::Of<PointerInteraction>()
 			};
 			const ClassId guiService = Classes::Register("GuiService", instance, guiServiceState);
 			Classes::SetCreatable(guiService, false);
@@ -1435,6 +1670,10 @@ namespace engine::gui {
 
 			const std::array scrolling{Components::Of<Scrolling>()};
 			const ClassId scrollingFrame = Classes::Register("ScrollingFrame", frame, scrolling);
+			// A canvas larger than its frame that drew past it would not be scrolling.
+			Element window;
+			window.ClipsDescendants = true;
+			Classes::Default<Element>(scrollingFrame, window);
 
 			const std::array nodeCanvas{Components::Of<NodeCanvas>(), Components::Of<NodeCanvasStyle>()};
 			const ClassId nodeCanvasClass = Classes::Register("NodeCanvas", frame, nodeCanvas);
@@ -1473,7 +1712,8 @@ namespace engine::gui {
 			const std::array label{
 				Components::Of<Label>(),
 				Components::Of<LabelPresentation>(),
-				Components::Of<LabelLocalizationArguments>()
+				Components::Of<LabelLocalizationArguments>(),
+				Components::Of<LabelShaping>()
 			};
 			const std::array picture{Components::Of<Picture>()};
 
@@ -1492,12 +1732,18 @@ namespace engine::gui {
 				Components::Of<Label>(),
 				Components::Of<LabelPresentation>(),
 				Components::Of<LabelLocalizationArguments>(),
+				Components::Of<LabelShaping>(),
 				Components::Of<Entry>()
 			};
 			const ClassId textBox = Classes::Register("TextBox", guiObject, entry);
 
 			const std::array viewport{Components::Of<Viewport>()};
 			const ClassId viewportFrame = Classes::Register("ViewportFrame", guiObject, viewport);
+
+			const std::array video{
+				Components::Of<VideoSource>(), Components::Of<VideoPlaying>(), Components::Of<VideoPlayback>()
+			};
+			const ClassId videoFrame = Classes::Register("VideoFrame", guiObject, video);
 
 			// --- the collectors ----------------------------------------------
 
@@ -1626,9 +1872,17 @@ namespace engine::gui {
 			// is almost every class.
 
 			// The three every 2D thing reports and nothing may assign.
-			Classes::Computed(guiBase2d, DerivedField<&Resolved::AbsolutePosition>("AbsolutePosition"));
-			Classes::Computed(guiBase2d, DerivedField<&Resolved::AbsoluteSize>("AbsoluteSize"));
-			Classes::Computed(guiBase2d, DerivedField<&Resolved::AbsoluteRotation>("AbsoluteRotation"));
+			Classes::Computed(guiBase2d, PlacedField<&Resolved::AbsolutePosition>("AbsolutePosition"));
+			Classes::Computed(guiBase2d, PlacedField<&Resolved::AbsoluteSize>("AbsoluteSize"));
+			Classes::Computed(guiBase2d, PlacedField<&Resolved::AbsoluteRotation>("AbsoluteRotation"));
+
+			Classes::Computed(
+				guiBase2d, LocalizationScopeField<&LocalizationScope::AutoLocalize>("AutoLocalize")
+			);
+			Classes::Computed(
+				guiBase2d,
+				LocalizationScopeField<&LocalizationScope::RootLocalizationTable>("RootLocalizationTable")
+			);
 
 			// The authored geometry.
 			Classes::Property<&Element::Position>(guiObject, "Position");
@@ -1642,6 +1896,7 @@ namespace engine::gui {
 			Classes::Property<&Element::Active>(guiObject, "Active");
 			Classes::Property<&Element::Selectable>(guiObject, "Selectable");
 			Classes::Property<&Element::Interactable>(guiObject, "Interactable");
+			Classes::Computed(guiObject, GuiStateField());
 			Classes::Property<&ThemeBinding::Theme>(layerCollector, "Theme");
 
 			// **The four overrides and the highlight, on `GuiObject` because
@@ -1709,12 +1964,15 @@ namespace engine::gui {
 				// What the layout measured, read-only for `AbsoluteSize`'s
 				// reason: a script assigning either would be overwritten by the
 				// next pass.
-				Classes::Computed(owner, DerivedField<&Resolved::TextBounds>("TextBounds"));
-				Classes::Computed(owner, DerivedField<&Resolved::TextFits>("TextFits"));
+				Classes::Computed(owner, PlacedField<&Resolved::TextBounds>("TextBounds"));
+				Classes::Computed(owner, PlacedField<&Resolved::TextFits>("TextFits"));
 				Classes::Computed(owner, EnumField<&Label::Font>("Font"));
 				Classes::Computed(owner, EnumField<&Label::XAlignment>("TextXAlignment"));
 				Classes::Computed(owner, EnumField<&Label::YAlignment>("TextYAlignment"));
 				Classes::Computed(owner, EnumField<&Label::Truncate>("TextTruncate"));
+				Classes::Computed(owner, EnumField<&LabelShaping::Direction>("TextDirection"));
+				Classes::Property<&LabelShaping::OpenTypeFeatures>(owner, "OpenTypeFeatures");
+				Classes::Computed(owner, OpenTypeFeaturesErrorField());
 			}
 
 			// Images, on both classes that carry a `Picture`, for the same
@@ -1743,7 +2001,17 @@ namespace engine::gui {
 				// for why an `ImageLabel` names it directly rather than
 				// through a child instance.
 				Classes::Property<&Picture::Shader>(owner, "Shader");
+				Classes::Computed(owner, ImageLoadedField());
 			}
+
+			Classes::Property<&VideoSource::Video>(videoFrame, "Video");
+			Classes::ClampedProperty<&VideoSource::Volume, 0.0f, 10.0f>(videoFrame, "Volume");
+			Classes::Property<&VideoSource::Looped>(videoFrame, "Looped");
+			Classes::Property<&VideoPlaying::Playing>(videoFrame, "Playing");
+			Classes::Computed(videoFrame, VideoTimePositionField());
+			Classes::Computed(videoFrame, DerivedField<&VideoPlayback::TimeLength>("TimeLength"));
+			Classes::Computed(videoFrame, DerivedField<&VideoPlayback::Resolution>("Resolution"));
+			Classes::Computed(videoFrame, DerivedField<&VideoPlayback::IsLoaded>("IsLoaded"));
 
 			// **On `ImageButton` alone**, because an image swapped under the
 			// pointer is what a button does with one and an `ImageLabel` has no
@@ -1777,8 +2045,8 @@ namespace engine::gui {
 
 			// What the layout worked out, read-only for `Resolved`'s reason: a
 			// script assigning either would be overwritten by the next pass.
-			Classes::Computed(scrollingFrame, DerivedField<&ScrollState::CanvasSize>("AbsoluteCanvasSize"));
-			Classes::Computed(scrollingFrame, DerivedField<&ScrollState::WindowSize>("AbsoluteWindowSize"));
+			Classes::Computed(scrollingFrame, PlacedField<&ScrollState::CanvasSize>("AbsoluteCanvasSize"));
+			Classes::Computed(scrollingFrame, PlacedField<&ScrollState::WindowSize>("AbsoluteWindowSize"));
 
 			Classes::Property<&NodeCanvas::Pan>(nodeCanvasClass, "CanvasPosition");
 			Classes::Property<&NodeCanvas::Zoom>(nodeCanvasClass, "Zoom");
@@ -1922,7 +2190,34 @@ namespace engine::gui {
 
 			// On `ScreenGui` alone, because the inset is the *screen*'s top bar
 			// and a surface gui projected onto a wall has no such thing.
-			Classes::Property<&Layer::IgnoreGuiInset>(screenGui, "IgnoreGuiInset");
+			Classes::Computed(screenGui, EnumField<&Layer::SafeInsets>("ScreenInsets"));
+			Classes::Computed(screenGui, EnumField<&Layer::Compatibility>("SafeAreaCompatibility"));
+			Classes::Property<&Layer::ClipToDeviceSafeArea>(screenGui, "ClipToDeviceSafeArea");
+
+			// Roblox's older spelling of `ScreenInsets`. Files keep only the newer one.
+			PropertyDescriptor ignoreInset = EnumField<&Layer::SafeInsets>("IgnoreGuiInset");
+			ignoreInset.Type = PropertyType::Bool;
+			ignoreInset.Size = sizeof(bool);
+			ignoreInset.Kind = PropertyKind::Computed;
+			ignoreInset.EnumName = {};
+			ignoreInset.DocumentWritable = false;
+			ignoreInset.Get = [](const ecs::Store &store, ecs::Entity subject, void *out) {
+				const auto *layer = store.Get<Layer>(subject);
+				if (layer == nullptr) return false;
+				*static_cast<bool *>(out) = layer->SafeInsets != ScreenInsets::CoreUISafeInsets;
+				return true;
+			};
+			ignoreInset.Set = [](ecs::Store &store, ecs::Entity subject, const void *value) {
+				auto *layer = store.GetMutable<Layer>(subject);
+				if (layer == nullptr) return false;
+				const bool ignore = *static_cast<const bool *>(value);
+				if (!ignore)
+					layer->SafeInsets = ScreenInsets::CoreUISafeInsets;
+				else if (layer->SafeInsets == ScreenInsets::CoreUISafeInsets)
+					layer->SafeInsets = ScreenInsets::DeviceSafeInsets;
+				return true;
+			};
+			Classes::Computed(screenGui, ignoreInset);
 
 			Classes::Property<&Surface::Adornee>(surfaceGui, "Adornee");
 			Classes::Property<&Surface::PixelsPerStud>(surfaceGui, "PixelsPerStud");
@@ -1934,6 +2229,7 @@ namespace engine::gui {
 			Classes::Property<&Surface::MaxDistance>(surfaceGui, "MaxDistance");
 			Classes::Property<&Surface::ClipsDescendants>(surfaceGui, "ClipsDescendants");
 			Classes::Property<&Surface::Active>(surfaceGui, "Active");
+			Classes::Property<&Surface::ToolPunchThroughDistance>(surfaceGui, "ToolPunchThroughDistance");
 			Classes::Computed(surfaceGui, EnumField<&Surface::On>("Face"));
 			Classes::Computed(surfaceGui, EnumField<&Surface::Sizing>("SizingMode"));
 
@@ -2022,6 +2318,7 @@ namespace engine::gui {
 			Classes::Computed(uiStroke, EnumField<&Stroke::Apply>("ApplyStrokeMode"));
 			Classes::Computed(uiStroke, EnumField<&Stroke::Join>("LineJoinMode"));
 			Classes::Computed(uiStroke, EnumField<&Stroke::Sizing>("StrokeSizingMode"));
+			Classes::Property<&Stroke::ZIndex>(uiStroke, "ZIndex");
 
 			Classes::Property<&Scale::Factor>(uiScale, "Scale");
 
@@ -2093,6 +2390,21 @@ namespace engine::gui {
 			Classes::Property<&GuiServiceState::SelectedObject>(guiService, "SelectedObject");
 			Classes::Property<&GuiServiceState::MenuIsOpen>(guiService, "MenuIsOpen");
 			Classes::Property<&GuiServiceState::AutoSelectGuiEnabled>(guiService, "AutoSelectGuiEnabled");
+			PropertyDescriptor topbarInset;
+			topbarInset.Name = core::Name("TopbarInset");
+			topbarInset.Type = PropertyType::Rect;
+			topbarInset.Size = sizeof(core::Rect);
+			topbarInset.Kind = PropertyKind::Computed;
+			topbarInset.Writable = false;
+			topbarInset.Reads = &ComponentSet::Intern({Components::Of<ScreenAreas>()});
+			topbarInset.Writes = &ComponentSet::Intern({});
+			topbarInset.Get = [](const ecs::Store &store, ecs::Entity service, void *out) {
+				const auto *areas = store.Get<ScreenAreas>(service);
+				*static_cast<core::Rect *>(out) =
+					areas != nullptr ? areas->Of(ScreenInsets::TopbarSafeInsets) : core::Rect{};
+				return true;
+			};
+			Classes::Computed(guiService, topbarInset);
 
 			// Referenced so the compiler does not warn about ids the tree needs
 			// and no property hangs off. Each is a real class a script may
@@ -2171,6 +2483,7 @@ namespace engine::gui {
 				TagDeclaredProperties(owner, core::Name("Text"));
 			for (const ClassId owner : {imageButton, imageLabel})
 				TagDeclaredProperties(owner, core::Name("Image"));
+			TagDeclaredProperties(videoFrame, core::Name("Video"));
 			for (const ClassId owner : {layerCollector, surfaceGui, billboardGui, viewportFrame})
 				TagDeclaredProperties(owner, core::Name("Rendering"));
 			for (const ClassId owner :
@@ -2214,6 +2527,8 @@ namespace engine::gui {
 
 			for (const std::string_view property : {"AbsolutePosition", "AbsoluteSize", "AbsoluteRotation"})
 				TagProperty(guiBase2d, property, "Layout");
+			for (const std::string_view property : {"AutoLocalize", "RootLocalizationTable"})
+				TagProperty(guiBase2d, property, "Localization");
 			for (const ClassId owner : {guiObject}) {
 				for (const std::string_view property :
 					 {"Visible",
@@ -2248,6 +2563,9 @@ namespace engine::gui {
 				 {"Enabled", "DisplayOrder", "ResetOnSpawn", "ZIndexBehavior"})
 				TagProperty(layerCollector, property, "Behavior");
 			TagProperty(screenGui, "IgnoreGuiInset", "Layout");
+			TagProperty(screenGui, "ClipToDeviceSafeArea", "Layout");
+			TagProperty(screenGui, "SafeAreaCompatibility", "Layout");
+			TagProperty(screenGui, "ScreenInsets", "Layout");
 			TagProperty(uiMask, "CornerRadius", "Geometry");
 			TagProperty(uiMask, "Enabled", "Behavior");
 			TagProperty(uiStroke, "Enabled", "Behavior");
@@ -2303,6 +2621,7 @@ namespace engine::gui {
 				TagProperty(surfaceGui, property, "Behavior");
 				TagProperty(billboardGui, property, "Behavior");
 			}
+			TagProperty(surfaceGui, "ToolPunchThroughDistance", "Behavior");
 			TagProperty(billboardGui, "PlayerToHideFrom", "Player");
 			for (const std::string_view property :
 				 {"Adornee", "PixelsPerStud", "CanvasSize", "ZOffset", "MaxDistance", "SizingMode", "Face"})
@@ -2321,6 +2640,26 @@ namespace engine::gui {
 
 			Classes::Document(guiBase2d, GUI_BASE_2D_PROPERTY_DOCS);
 			Classes::Document(guiObject, GUI_OBJECT_PROPERTY_DOCS);
+			const std::array texts{textButton, textLabel, textBox};
+			detail::DeclareModifierProperties(guiObject, texts);
+
+			// Settings the mode beside them can switch off.
+			constexpr auto flexes = [](const ecs::Store &store, ecs::Entity instance) {
+				const FlexItem *item = store.Get<FlexItem>(instance);
+				return item != nullptr && item->Mode == FlexMode::Custom;
+			};
+			for (const std::string_view property : {"GrowRatio", "ShrinkRatio"})
+				Classes::SetApplies(uiFlexItem, property, flexes);
+			Classes::SetApplies(surfaceGui, "CanvasSize", [](const ecs::Store &store, ecs::Entity instance) {
+				const Surface *surface = store.Get<Surface>(instance);
+				return surface != nullptr && surface->Sizing == SurfaceSizingMode::FixedSize;
+			});
+			Classes::SetApplies(
+				surfaceGui, "PixelsPerStud", [](const ecs::Store &store, ecs::Entity instance) {
+					const Surface *surface = store.Get<Surface>(instance);
+					return surface != nullptr && surface->Sizing != SurfaceSizingMode::FixedSize;
+				}
+			);
 			for (const ClassId owner : {textButton, textLabel, textBox})
 				Classes::Document(owner, TEXT_PROPERTY_DOCS);
 			Classes::Document(textBox, TEXT_BOX_PROPERTY_DOCS);
@@ -2339,6 +2678,7 @@ namespace engine::gui {
 			Classes::Document(canvasGroup, CANVAS_GROUP_PROPERTY_DOCS);
 			Classes::Document(uiMask, UI_MASK_PROPERTY_DOCS);
 			Classes::Document(viewportFrame, VIEWPORT_FRAME_PROPERTY_DOCS);
+			Classes::Document(videoFrame, VIDEO_FRAME_PROPERTY_DOCS);
 			Classes::Document(layerCollector, LAYER_COLLECTOR_PROPERTY_DOCS);
 			Classes::Document(screenGui, SCREEN_GUI_PROPERTY_DOCS);
 			Classes::Document(surfaceGui, SURFACE_GUI_PROPERTY_DOCS);

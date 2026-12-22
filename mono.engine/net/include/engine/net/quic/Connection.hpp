@@ -450,6 +450,11 @@ namespace engine::net::quic {
 		// @since v0.19
 		Statistics Stats() const;
 
+		// Bytes queued on `channel`'s stream that the peer has not acknowledged,
+		// whether or not they have been sent. What a caller with bulk to send
+		// compares with the congestion window before it queues more.
+		uint64_t QueuedBytes(uint8_t channel) const;
+
 		// Everything ngtcp2-shaped, defined in the implementation and opaque
 		// here. Named in public only because the callback table ngtcp2 is handed
 		// has to reach it, and a friend declaration per callback would be worse

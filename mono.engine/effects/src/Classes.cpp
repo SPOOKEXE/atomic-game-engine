@@ -384,7 +384,7 @@ namespace engine::effects {
 			const std::array beamSet{ecs::Components::Of<Beam>()};
 			const ecs::ClassId beam = ecs::Classes::Register("Beam", instance, beamSet);
 
-			const std::array trailSet{ecs::Components::Of<Trail>()};
+			const std::array trailSet{ecs::Components::Of<Trail>(), ecs::Components::Of<TrailHistory>()};
 			const ecs::ClassId trail = ecs::Classes::Register("Trail", instance, trailSet);
 
 			const ecs::ClassId faceInstance = ecs::Classes::Register("FaceInstance", instance, {});

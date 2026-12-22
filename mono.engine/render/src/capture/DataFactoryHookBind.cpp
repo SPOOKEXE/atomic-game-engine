@@ -1,10 +1,10 @@
+#include "capture/DataCaptureQueue.hpp"
 #include "capture/ViewRecording.hpp"
 
 #include <engine/core/Clock.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/render/Renderer.hpp>
-#include <engine/render/capture/DataCaptureQueue.hpp>
 #include <engine/render/capture/DataFactoryHookBind.hpp>
 
 #include <glm/gtc/matrix_inverse.hpp>
@@ -30,7 +30,8 @@ namespace engine::render {
 		observation.ViewSlot = viewSlot;
 		observation.SnapshotId = captureSource.SnapshotId;
 		observation.Frame = recording.State->FrameCounter;
-		observation.PipelineRevision = recording.Pipeline != nullptr ? recording.Pipeline->Revision : 0;
+		observation.PipelineRevision =
+			recording.Prepared.Pipeline != nullptr ? recording.Prepared.Pipeline->Revision : 0;
 		const glm::mat4 camera = captureSource.CameraFrame.ToMatrix();
 		for (size_t column = 0; column < 4; ++column)
 			for (size_t row = 0; row < 4; ++row)
@@ -43,7 +44,7 @@ namespace engine::render {
 		observation.Camera.Width = captureSource.Width;
 		observation.Camera.Height = captureSource.Height;
 		const auto nameOf = [&recording](graph::ResourceId resource) {
-			const graph::ResourceDesc *desc = recording.Pipeline->Graph.FindResourceDesc(resource);
+			const graph::ResourceDesc *desc = recording.Prepared.Pipeline->Graph.FindResourceDesc(resource);
 			return desc != nullptr ? desc->Name : core::Name{};
 		};
 		for (graph::ResourceId resource : context.Reads) {
@@ -544,13 +545,19 @@ namespace engine::render {
 	bool DataFactoryHookBind::ApplyLocalLightCapture(
 		const ViewMutationIdentity &identity, ViewRecording &recording
 	) {
-		std::fill(recording.LocalLightCaptureIds.begin(), recording.LocalLightCaptureIds.end(), core::Name{});
 		std::fill(
-			recording.LocalLightCaptureMatched.begin(), recording.LocalLightCaptureMatched.end(), false
+			recording.Live.LocalLightCaptureIds.begin(),
+			recording.Live.LocalLightCaptureIds.end(),
+			core::Name{}
 		);
 		std::fill(
-			recording.LocalLightShadowCaptureAvailable.begin(),
-			recording.LocalLightShadowCaptureAvailable.end(),
+			recording.Live.LocalLightCaptureMatched.begin(),
+			recording.Live.LocalLightCaptureMatched.end(),
+			false
+		);
+		std::fill(
+			recording.Live.LocalLightShadowCaptureAvailable.begin(),
+			recording.Live.LocalLightShadowCaptureAvailable.end(),
 			false
 		);
 		for (const auto &batch : State->Batches) {
@@ -572,7 +579,7 @@ namespace engine::render {
 				 ) == batch.Request.Channels.end()))
 				continue;
 			for (size_t index = 0; index < batch.Request.LocalLightIds.size(); ++index)
-				recording.LocalLightCaptureIds[index] = core::Name(batch.Request.LocalLightIds[index]);
+				recording.Live.LocalLightCaptureIds[index] = core::Name(batch.Request.LocalLightIds[index]);
 			return true;
 		}
 		return false;
@@ -599,7 +606,7 @@ namespace engine::render {
 					 DataCaptureChannel::LocalLightShadowVisibility
 				 ) == batch.Request.Channels.end()))
 				continue;
-			batch.LocalLightCaptureMatched = recording.LocalLightCaptureMatched;
+			batch.LocalLightCaptureMatched = recording.Live.LocalLightCaptureMatched;
 			for (size_t index = 0; index < batch.Ticket.Channels.size(); ++index) {
 				const DataCaptureChannel channel = batch.Ticket.Channels[index];
 				if (channel != DataCaptureChannel::LocalLightContribution &&
@@ -610,11 +617,11 @@ namespace engine::render {
 					if (batch.Ticket.Channels[prior] == channel) ++localSlot;
 				if (index < batch.Ticket.LocalLightMatched.size() &&
 					index < batch.Ticket.LocalLightShadowAvailable.size() &&
-					localSlot < recording.LocalLightCaptureMatched.size()) {
+					localSlot < recording.Live.LocalLightCaptureMatched.size()) {
 					batch.Ticket.LocalLightMatched[index] =
-						recording.LocalLightCaptureMatched[localSlot] ? 1 : 0;
+						recording.Live.LocalLightCaptureMatched[localSlot] ? 1 : 0;
 					batch.Ticket.LocalLightShadowAvailable[index] =
-						recording.LocalLightShadowCaptureAvailable[localSlot] ? 1 : 0;
+						recording.Live.LocalLightShadowCaptureAvailable[localSlot] ? 1 : 0;
 				}
 			}
 			return;

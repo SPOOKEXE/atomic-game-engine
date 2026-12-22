@@ -14,6 +14,7 @@
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/examples/Scene.hpp>
+#include <engine/game/Content.hpp>
 #include <engine/game/Play.hpp>
 #include <engine/game/PortalSession.hpp>
 #include <engine/game/TextChat.hpp>
@@ -40,6 +41,7 @@
 #include <engine/script/Runtime.hpp>
 #include <engine/scripthost/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
+#include <engine/world/Postbox.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -101,6 +103,9 @@ namespace server_replication_test {
 		// a `LocalScript` are what made that reachable.
 		(void)engine::gui::RegisterGuiClasses();
 		(void)engine::script::ScriptClass();
+		// A client registers the world's own, `world.ServerClock` among them, when
+		// it creates its universe.
+		engine::world::RegisterMailboxTypes();
 	}
 
 	inline std::string RedParts(Store &world) {
@@ -169,6 +174,8 @@ namespace server_replication_test {
 		std::optional<engine::game::PlayerMotion> NativeMotion;
 		// Chat messages the server addressed to this client, in arrival order.
 		std::vector<engine::script::TextChatMessage> Chat;
+		// Tickets of the content requests the server said no to.
+		std::vector<uint64_t> ContentRefused;
 		bool AutomaticFreshAdmission = true;
 		bool FreshAdmissionSent = false;
 
@@ -283,7 +290,14 @@ namespace server_replication_test {
 				if (engine::game::DecodeJoinNotice(message, notice)) {
 					Mine = notice.Player;
 					World.SetResource(engine::scene::LocalPlayer{notice.Player});
+					return;
 				}
+				if (engine::game::ContentRefusal refusal;
+					engine::game::DecodeContentRefusal(message, refusal)) {
+					ContentRefused.push_back(refusal.Ticket);
+					return;
+				}
+				(void)engine::script::AcceptRemoteEvent(World, message);
 			});
 		}
 

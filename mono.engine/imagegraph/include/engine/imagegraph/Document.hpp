@@ -470,8 +470,8 @@ namespace engine::imagegraph {
 		uint32_t Padding = 2;
 	};
 	// Rasterizes capsules (a segment and a radius) placed on a host mesh's surface into one
-	// UDIM tile, as `core::raster::Capsules` does, so the bytes match the `RasterKernels`
-	// script kernel. Plain mode starts from the neutral fill (128, 0, 128, 0) and writes
+	// UDIM tile, as `core::math::raster::Capsules` does, so the bytes match the `math.raster`
+	// script function. Plain mode starts from the neutral fill (128, 0, 128, 0) and writes
 	// height, pigment and tint from the kind table into red, green and blue, with the
 	// interpolated value channel in alpha. Channel mode starts from zero and raises the
 	// channel each capsule's kind names (0 to 3) to its reach. Pixels are bytes / 255.
@@ -774,6 +774,9 @@ namespace engine::imagegraph {
 	// Resolves defaults and named overrides to a validated snapshot with no bindings.
 	// Invalid names, duplicate overrides, incompatible types or values preserve out.
 	bool ResolveInputs(const Document &, std::span<const InputOverride>, Document &out, Diagnostic &);
+	// Also gives the plan Compile would make of out, which ResolveInputs has already built.
+	bool
+	ResolveInputs(const Document &, std::span<const InputOverride>, Document &out, Plan &plan, Diagnostic &);
 	// Property uses the same stable control keys as project JSON, including path/filter.
 	// Returns the InputValue variant index, or -1 for a property this node does not expose.
 	int PropertyType(const Operation &, std::string_view property) noexcept;

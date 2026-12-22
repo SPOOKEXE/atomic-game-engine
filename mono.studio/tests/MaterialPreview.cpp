@@ -3,8 +3,8 @@
 #include <engine/render/Renderer.hpp>
 #include <engine/render/resources/TextureTable.hpp>
 #include <engine/scene/Registration.hpp>
-#include <engine/scene/content/MaterialGraphs.hpp>
 #include <engine/scene/content/Shaders.hpp>
+#include <engine/scene/materials/MaterialGraphs.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <SDL3/SDL_gpu.h>
@@ -103,7 +103,10 @@ namespace studio {
 	};
 }
 
-TEST_CASE("the material preview draws the selected graph", "[studio][material][gpu][.]") {
+TEST_CASE(
+	"the material preview draws the selected graph and reports one that does not compile",
+	"[studio][material][gpu][.]"
+) {
 	studio::Editor editor;
 	REQUIRE(studio::MaterialPreviewProbe::Initialise(editor));
 	// A graph that glows red whatever the light.
@@ -130,11 +133,8 @@ TEST_CASE("the material preview draws the selected graph", "[studio][material][g
 	CHECK(r > 120);
 	CHECK(r > 3 * g);
 	CHECK(r > 3 * b);
-}
 
-TEST_CASE("the material preview reports a graph that does not compile", "[studio][material][gpu][.]") {
-	studio::Editor editor;
-	REQUIRE(studio::MaterialPreviewProbe::Initialise(editor));
+	// The next graph selected does not compile, and its first line says why.
 	studio::MaterialPreviewProbe::SelectGraph(editor, "node a = add uv normal\n");
 	(void)studio::MaterialPreviewProbe::Frame(editor);
 	CHECK(studio::MaterialPreviewProbe::Error(editor).starts_with("1: "));

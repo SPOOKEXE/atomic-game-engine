@@ -17,16 +17,29 @@ is an authored world in `mono.engine/examples/assets/worlds/`.
 | Demo | What it shows |
 |---|---|
 | `Rings`, `Playground`, `Slide`, `Workshop` | First scenes: scripted parts, a character world, a physics park, meshes and images made in Luau. |
+| `ContactRules` | What parts touch and who hears of it: a conveyor, a hazard trigger, balls that ignore their launcher, a one-way platform and batched queries. |
+| `CollisionModes` | `CollisionDetection` side by side: the same fast shots at a thin pane, and a ball that rallies along the ground twice a step, as `Discrete`, `Swept` and `Continuous`. |
+| `MidairCollision` | Two fast bodies that meet in midair, at 50 to 3200 metres a second: head on, crossing, grazing, missing by 5 mm and a bullet through a plate, with the error in point, time, speed and momentum for every collision mode. |
+| `Demolition` | Things that come apart: a wall bricks are knocked out of, a tower cut at its foot, a shelf overloaded by crates, a rope that snaps. |
+| `Rubble` | Debris simulated on the device that draws it: loads of bricks, pebbles, pipes and rocks land on a ramp, a hollow made of triangles and a sliding lift, are blasted about and swept clean. |
+| `DrivingRange` | A car to walk up to and drive, a car that a script drives round a circle, and people who fall limp where a car reaches them and stand up again. |
 | `Materials`, `Environment`, `Particles`, `Planet`, `Terrain`, `Magic` | Authored materials, sky and fog, emitters, procedural planets, endless terrain, spells that dig into it. |
+| `ShaderGallery` | The 35 looks the engine ships, such as `engine.Burn` and `engine.Grass`, each on a named ball in a hall you walk: name one in `Material.Shader`, then set its values with `SetMaterialParameter`. |
+| `ImageComposer` | One picture out of 773 Image Composer nodes in eight chained graphs, every node kind used: a lensed black hole, a fractal galaxy, and a ringed planet that turns in three minutes inside an asteroid belt that takes twelve. Click a graph in the list to see its nodes; `Speed` on `Workspace.ImageComposer` runs the clock faster. |
+| `SecurityCameras` | Screens that show what cameras made by a script see, each with its own shader: one at 15 pictures a second, one at two, one a photo taken by `Render()`. |
 | `Weather`, `TornadoSim` | Clouds, weather presets and local fog; a storm that damages structures. |
+| `PathTracedRoom` | The reference path tracer: a mirror that shows what stands behind the camera, a shadow from outside the picture, colour carried from wall to wall. Run it with `--render-pipeline` and `PathTracedRoom.pipeline`. |
 | `BlackHoleSimulator` | A gravitational lens and its light emission as two separate instances. |
-| `Cloth`, `ClothBench` | Cloth lattices, strands and garments; one station per cloth behaviour. |
+| `Cloth`, `ClothBench` | Cloth lattices, strands and garments; one station per cloth behaviour, each printing `PASS` or `FAIL` for the promise it checks (the `[slow]` case `ClothBench stations pass` fails on any `FAIL`). Its weight ladder drops balls of 0.5 to 16 kg one after another on a trampoline, shows the sheet's stretch as a share of its tear limit over the frame and prints a verdict a ball, the heaviest tearing through; the deform case `a trampoline takes heavier balls until one tears through` is its gate, and the e2e case leaves it out. V steps the ClothBench client through its stations' views. |
 | `SoftBodies`, `SkinBench`, `RainYard` | Soft bodies and spring bones; skin deformation; water on surfaces. |
 | `WormholeLab`, `WormholeDoors`, `WormholeBalls`, `WormholeBreath`, `WormholeFlythrough`, `WormholeLight` | Wormholes in one world: the lens, flat doorways, physics through every mouth shape, a throat that changes size, a long throat, light through a doorway. |
-| `WormholeHub`, `WormholeWorlds`, `WormholeLightWorlds`, `CrossWorldSeam`, `ImmersivePortals` | Wormholes between worlds, on one client or on several servers. |
+| `WormholeHub`, `WormholeLoop`, `WormholeWorlds`, `WormholeLightWorlds`, `CrossWorldSeam`, `ImmersivePortals` | Wormholes between worlds, on one client or on several servers. A flat doorway shows the world behind it, with the doorways in that world showing theirs. A bent mouth between servers is black until they run with `--presentation-program` and the client's path. |
+| `Teleport` | `TeleportService` between servers: alone, as a party, to a private server, and asked for by a client. Run `scripts/demos/run-teleport.sh`. |
+| `StreamedTown` | A town two kilometres across of which each client is sent only the cells near it, with pads that load the far end before they send a player there, a dungeon under the street that only those who go down are sent, a vault in it opened for one player, and a mill kept running for everybody. Run it with `SCENE=StreamedTown.luau scripts/demos/run-local-server.sh 1`. |
 | `NonEuclidean`, `Hallway`, `Tunnels`, `Portals-1-world` | Spaces that are larger or smaller inside than outside. |
 | `Mirrors-1-world`, `Mirrors-4-worlds`, `StressMirrors` | Planar mirrors, views between worlds, a mirror ball. |
 | `Interface`, `UiLab`, `NodeGraph` | A game HUD, the interface test scene, node graphs drawn from a script. |
+| `Localization` | A shop in five languages, switched while it runs. |
 | `CrowdStress`, `JointChainStress`, `LightingStress`, `ReplicationStress`, `StressPhysics`, `StressParticles`, `StressScripts`, `StressChurn` | Load scenes, one per system. |
 
 ## Demo GIFs

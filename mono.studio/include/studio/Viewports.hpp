@@ -25,13 +25,15 @@
 #include <engine/core/types/CFrame.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/gui/Layout.hpp>
-#include <engine/gui/Localization.hpp>
+#include <engine/scene/Localization.hpp>
 #include <engine/world/World.hpp>
 
 #include <array>
+#include <client/ClientLocale.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <string>
 #include <string_view>
 #include <studio/DeviceEmulator.hpp>
 #include <studio/Projection.hpp>
@@ -55,9 +57,14 @@ namespace studio {
 		float InterfaceScale = 1.0f;
 		// Scale applied to interface text.
 		float TextScale = 1.0f;
-		// This is viewer state, so switching the preview locale never edits a
-		// LocalizationTable in the world being inspected.
-		std::array<char, engine::gui::LocalizationCatalogue::MAXIMUM_LOCALE_BYTES + 1> Locale{'e', 'n'};
+		// The locale the interface is shown in, as a canonical tag. Viewer state,
+		// so switching it never edits the world being inspected. A played client
+		// is told, and a script of its own may change it back here.
+		std::string Locale{engine::scene::DEFAULT_LOCALE};
+		// Keeps `Locale` and a played client's `LocalizationService` the same.
+		client::LocaleFollower Follower;
+		// Whether text with no translation in `Locale` is marked.
+		bool MarkMissing = true;
 		// Viewer-only interaction state for the selected GUI instance. This is
 		// fed into CompileRequest and never changes authored interaction state.
 		GuiPreviewState State = GuiPreviewState::None;

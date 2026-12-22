@@ -21,9 +21,14 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <cstring>
+#include <future>
 #include <map>
 #include <memory>
+#include <optional>
+#include <set>
 #include <string>
+#include <thread>
+#include <utility>
 #include <vector>
 
 TEST_SUITE_ID("engine.world.driver")
@@ -613,4 +618,354 @@ TEST_CASE("routing is the same whether a world is local or remote", "[world][fuz
 	std::sort(allLocal.begin(), allLocal.end());
 	std::sort(split.begin(), split.end());
 	REQUIRE(split == allLocal);
+}
+
+// --- on demand ------------------------------------------------------------
+
+namespace driver_test {
+	// A driver that may start hosts while it runs. Every host gets a local
+	// channel, and the test holds the far end of the newest one.
+	struct DemandRig {
+		explicit DemandRig(bool coordinated, uint32_t restartLimit = 1) {
+			DriverSettings settings;
+			settings.CoordinateHostTicks = coordinated;
+			settings.TickExchangeSeconds = 30.0; // Only a hang reaches it.
+			settings.Hosts.HeartbeatSeconds = 0.0;
+			settings.Hosts.RestartLimit = restartLimit;
+			Machine = std::make_unique<Driver>(settings);
+			Machine->Hosts().SetLauncher([this](const HostPlan &plan, engine::parallel::Process &) {
+				if (Refuse) return false;
+				Launched.push_back(plan);
+				auto [driverEnd, hostEnd] = MakeLocalChannel(Channel);
+				// Refused for a host of `Start`, which is not listed this early.
+				if (Machine->Hosts().Attach(plan.Name, std::move(driverEnd)))
+					Newest = std::make_unique<HostLink>(std::move(hostEnd), plan.Name);
+				return true;
+			});
+			Machine->SetWorldProvider([this](Name destination) -> std::optional<WorldSettings> {
+				Offered.emplace_back(destination.Text());
+				if (!destination.Text().starts_with("Arena@")) return std::nullopt;
+				return Named("the name is ignored");
+			});
+			Lobby = Machine->Worlds().Create(Named("lobby"));
+		}
+
+		void Teleport(const char *destination, const char *player) {
+			Machine->Worlds().Enter(Lobby, [&](Store &store) {
+				REQUIRE(Postbox(store).Teleport(destination, Bytes(player)).Expected());
+			});
+		}
+
+		// One barrier that has to complete.
+		void Tick() {
+			Machine->Tick(1.0f / 60.0f, Now += 1.0);
+			CHECK_FALSE(Machine->Statistics().TickExchangeFailed);
+		}
+
+		// What the lobby was told by the last barrier, in order.
+		std::vector<engine::world::BusStatus> Replies() {
+			std::vector<engine::world::BusStatus> found;
+			Machine->Worlds().Enter(Lobby, [&](Store &store) {
+				for (const Delivery &delivery : Postbox(store).Deliveries())
+					found.push_back(delivery.Status);
+			});
+			return found;
+		}
+
+		bool Holds(const char *world) const {
+			return Machine->Worlds().Find(Name(world)).IsValid();
+		}
+
+		engine::parallel::ChannelSettings Channel;
+		std::unique_ptr<Driver> Machine;
+		std::unique_ptr<HostLink> Newest;
+		std::vector<HostPlan> Launched;
+		std::vector<std::string> Offered;
+		WorldId Lobby;
+		double Now = 0.0;
+		bool Refuse = false;
+	};
+
+	void SendReady(HostLink &link) {
+		HostFrame ready;
+		ready.Signal = HostSignal::Ready;
+		REQUIRE(link.Send(ready));
+	}
+
+	// The players a batch of frames put into worlds.
+	std::vector<std::string> Arrivals(HostLink &link) {
+		std::vector<HostFrame> frames;
+		link.Receive(frames);
+		std::vector<std::string> players;
+		for (const auto &delivery : Deliveries(frames))
+			if (delivery.Message.Bus == BusKind::Teleport) players.push_back(Text(delivery.Message.Payload));
+		return players;
+	}
+
+	// An on-demand host in a thread of its own: answers phases until it has seen
+	// both players, then writes a record, asks to retire and waits to be stopped.
+	struct HostRun {
+		std::set<std::string> Players;
+		uint64_t Ticks = 0;
+		bool Stopped = false;
+	};
+
+	HostRun RunArena(HostLink link, std::promise<void> ready) {
+		engine::world::UniverseSettings settings;
+		settings.Federated = true;
+		engine::world::Universe universe(settings);
+		const WorldId arena = universe.Create(Named("Arena@1"));
+		engine::world::TickExchangeHost phases(universe);
+
+		HostFrame frame;
+		frame.Signal = HostSignal::Ready;
+		(void)link.Send(frame);
+		ready.set_value();
+
+		HostRun run;
+		bool asked = false;
+		while (!run.Stopped && link.Connected()) {
+			std::vector<HostFrame> frames;
+			if (link.Receive(frames) == 0) std::this_thread::yield();
+			for (const HostFrame &got : frames) {
+				if (got.Signal == HostSignal::Stop) run.Stopped = true;
+				for (const auto &delivery : got.Deliveries)
+					(void)universe.Deliver(delivery.World, delivery.Message);
+				if (got.Signal != HostSignal::TickExchangeCommand) continue;
+
+				HostFrame answer;
+				answer.Signal = HostSignal::TickExchangeResult;
+				answer.ExchangeResult = phases.Handle(got.ExchangeCommand);
+				if (got.ExchangeCommand.Operation == engine::world::TickExchangeOperation::End) {
+					universe.Enter(arena, [&run](Store &store) {
+						for (const Delivery &delivery : Postbox(store).Deliveries())
+							run.Players.insert(Text(delivery.Payload));
+					});
+					if (run.Players.size() == 2 && !asked) {
+						asked = true;
+						Envelope record = Set(BusKind::DataStore, "arena.result", "finished");
+						record.From = Name("Arena@1");
+						(void)link.SendTraffic(std::vector<Envelope>{record});
+						(void)link.Retire();
+					}
+				}
+				(void)link.Send(answer);
+			}
+		}
+		run.Ticks = universe.StatisticsOf(arena).Ticks;
+		return run;
+	}
+}
+
+TEST_CASE("a teleport to a world nobody holds starts a host and reaches it", "[world][host-exchange]") {
+	// Outlives the rig, whose links have to close for a failed run to end.
+	std::future<HostRun> host;
+	DemandRig rig(true);
+	Driver &driver = *rig.Machine;
+
+	rig.Teleport("Arena@1", "player:1");
+	rig.Teleport("Nowhere", "player:9");
+	rig.Teleport("Arena@1", "player:2");
+	rig.Tick();
+
+	// Each name once, and only the allowed one started anything.
+	CHECK(rig.Offered == std::vector<std::string>{"Arena@1", "Nowhere"});
+	REQUIRE(rig.Launched.size() == 1);
+	CHECK(rig.Launched[0].Worlds == std::vector<Name>{Name("Arena@1")});
+	CHECK_FALSE(rig.Launched[0].Name.Text().starts_with("host."));
+	CHECK(driver.OnDemandHosts() == 1);
+	CHECK(driver.Worlds().HostOf(driver.Worlds().Find(Name("Arena@1"))) == rig.Launched[0].Name);
+	CHECK_FALSE(rig.Holds("Nowhere"));
+	using engine::world::BusStatus;
+	CHECK(rig.Replies() == std::vector<BusStatus>{BusStatus::Ok, BusStatus::NoSuchWorld, BusStatus::Ok});
+
+	// It dies before it was ever up. The lobby does not miss a tick for it, and
+	// the players wait through the restart.
+	rig.Newest->Close();
+	rig.Tick();
+	CHECK(driver.Statistics().Restarted == 1);
+	rig.Tick();
+	CHECK(driver.Worlds().StatisticsOf(rig.Lobby).Ticks == 3);
+	REQUIRE(rig.Launched.size() == 2);
+	CHECK(rig.Launched[1].Name == rig.Launched[0].Name);
+
+	std::promise<void> ready;
+	std::future<void> up = ready.get_future();
+	host = std::async(std::launch::async, RunArena, std::move(*rig.Newest), std::move(ready));
+	up.get();
+
+	// Up: takes the players, joins the phases, then retires with its last write
+	// applied and its name free.
+	size_t sent = 0;
+	for (int tick = 0; tick < 20 && driver.OnDemandHosts() != 0; tick++) {
+		rig.Tick();
+		sent += driver.Statistics().DeliveriesSent;
+		CHECK(driver.Statistics().TrafficRefused == 0);
+	}
+	CHECK(sent == 2);
+	CHECK(driver.OnDemandHosts() == 0);
+	CHECK_FALSE(rig.Holds("Arena@1"));
+	std::vector<std::byte> value;
+	REQUIRE(driver.Worlds().Peek(BusKind::DataStore, Name("arena.result"), &value) == BusStatus::Ok);
+	CHECK(Text(value) == "finished");
+
+	const HostRun run = host.get();
+	CHECK(run.Stopped);
+	CHECK(run.Players == std::set<std::string>{"player:1", "player:2"});
+	CHECK(run.Ticks > 0);
+
+	rig.Tick();
+	CHECK(driver.Hosts().Count() == 0);
+
+	// The name starts over in a host that shares nothing with the last one.
+	rig.Teleport("Arena@1", "player:3");
+	rig.Tick();
+	REQUIRE(rig.Launched.size() == 3);
+	CHECK(rig.Launched[2].Name != rig.Launched[0].Name);
+	CHECK(driver.OnDemandHosts() == 1);
+}
+
+TEST_CASE("an on-demand host leaves only when nobody is on the way to it", "[world]") {
+	DemandRig rig(false);
+	Driver &driver = *rig.Machine;
+
+	// A host the driver was started with cannot retire, however it asks.
+	REQUIRE(driver.Start({Named("remote")}) == 1);
+	const Name ordinary = driver.Hosts().Hosts().front().Name;
+	auto [driverEnd, hostEnd] = MakeLocalChannel();
+	REQUIRE(driver.Hosts().Attach(ordinary, std::move(driverEnd)));
+	HostLink remote(std::move(hostEnd), ordinary);
+	REQUIRE(remote.Retire());
+
+	// A launch that fails leaves nothing behind and the sender is told.
+	rig.Refuse = true;
+	rig.Teleport("Arena@2", "player:1");
+	rig.Tick();
+	CHECK(rig.Holds("remote"));
+	CHECK(driver.Hosts().StatusOf(ordinary).State == engine::world::HostState::Running);
+	CHECK_FALSE(driver.Hosts().StatusOf(ordinary).RetireRequested);
+	std::vector<HostFrame> frames;
+	CHECK(remote.Receive(frames) == 0);
+	CHECK(rig.Replies() == std::vector{engine::world::BusStatus::NoSuchWorld});
+	CHECK_FALSE(rig.Holds("Arena@2"));
+	CHECK(driver.Hosts().Count() == 1);
+	CHECK(driver.OnDemandHosts() == 0);
+	rig.Refuse = false;
+
+	// A hosted world's teleport is offered like a local one's. The link of the
+	// new host holds one player at a time.
+	rig.Channel.Capacity = 1500;
+	const auto remoteTeleport = [&](const std::string &player) {
+		Envelope envelope;
+		envelope.Bus = BusKind::Teleport;
+		envelope.Operation = engine::world::BusOperation::Send;
+		envelope.Key = Name("Arena@2");
+		envelope.From = Name("remote");
+		envelope.Payload = Bytes(player);
+		REQUIRE(remote.SendTraffic(std::vector<Envelope>{envelope}));
+	};
+	const std::string first = "1" + std::string(1000, '.');
+	const std::string second = "2" + std::string(1000, '.');
+	const std::string third = "3" + std::string(1000, '.');
+	remoteTeleport(first);
+	rig.Tick();
+	REQUIRE(driver.OnDemandHosts() == 1);
+	HostLink &arena = *rig.Newest;
+	CHECK(Arrivals(arena).empty());
+	SendReady(arena);
+	rig.Tick();
+
+	// The second finds the link full and goes over once there is room.
+	remoteTeleport(second);
+	rig.Tick();
+	CHECK(driver.Statistics().DeliveriesDropped == 0);
+	CHECK(Arrivals(arena) == std::vector{first});
+	rig.Tick();
+	CHECK(driver.Statistics().DeliveriesSent == 1);
+
+	// Asked with the second unread, then in the same barrier as the third. Both
+	// requests lose to the player, and the host hears no stop.
+	REQUIRE(arena.Retire());
+	rig.Tick();
+	CHECK(driver.OnDemandHosts() == 1);
+	CHECK(Arrivals(arena) == std::vector{second});
+	REQUIRE(arena.Retire());
+	remoteTeleport(third);
+	rig.Tick();
+	CHECK(driver.OnDemandHosts() == 1);
+	CHECK(Arrivals(arena) == std::vector{third});
+
+	// Empty at last.
+	REQUIRE(arena.Retire());
+	rig.Tick();
+	CHECK(driver.OnDemandHosts() == 0);
+	CHECK_FALSE(rig.Holds("Arena@2"));
+	frames.clear();
+	REQUIRE(arena.Receive(frames) == 1);
+	CHECK(frames[0].Signal == HostSignal::Stop);
+
+	// While that one is still ending, the same world starts in another host.
+	const std::unique_ptr<HostLink> ending = std::move(rig.Newest);
+	rig.Teleport("Arena@2", "player:4");
+	rig.Tick();
+	CHECK(rig.Replies() == std::vector{engine::world::BusStatus::Ok});
+	CHECK(driver.OnDemandHosts() == 1);
+	CHECK(driver.Hosts().Count() == 3);
+
+	// This one crashes past its limit, which frees the name as well.
+	rig.Newest->Close();
+	rig.Tick();
+	CHECK(driver.OnDemandHosts() == 1);
+	rig.Newest->Close();
+	rig.Tick();
+	CHECK(driver.OnDemandHosts() == 0);
+	CHECK(driver.Statistics().DeliveriesDropped == 1);
+	CHECK_FALSE(rig.Holds("Arena@2"));
+	const size_t launches = rig.Launched.size();
+	rig.Teleport("Arena@2", "player:5");
+	rig.Tick();
+	CHECK(rig.Launched.size() == launches + 1);
+	CHECK(driver.OnDemandHosts() == 1);
+}
+
+TEST_CASE("an on-demand world leaves no checkpoint and no empty host behind", "[world]") {
+	DemandRig rig(false);
+	Driver &driver = *rig.Machine;
+	const auto checkpoint = [&] {
+		REQUIRE(rig.Newest->SendCheckpoint({Name("Arena@1"), 9, 4, 0, std::vector<std::byte>(4)}));
+		rig.Tick();
+		REQUIRE(driver.Hosts().CheckpointTick(Name("Arena@1")) == 9);
+	};
+	rig.Teleport("Arena@1", "player:1");
+	rig.Tick();
+	SendReady(*rig.Newest);
+	rig.Tick();
+	checkpoint();
+
+	// Crashes, comes back, and cannot build the world from the copy.
+	rig.Newest->Close();
+	rig.Tick();
+	SendReady(*rig.Newest);
+	rig.Tick();
+	std::vector<HostFrame> frames;
+	rig.Newest->Receive(frames);
+	REQUIRE(frames.back().Signal == HostSignal::Grant);
+	REQUIRE(rig.Newest->AnswerGrant(Name("Arena@1"), false));
+	rig.Tick();
+	CHECK(driver.OnDemandHosts() == 0);
+	CHECK_FALSE(rig.Holds("Arena@1"));
+	CHECK(driver.Hosts().CheckpointTick(Name("Arena@1")) == 0);
+
+	// One that ends well takes its copy with it too.
+	const std::unique_ptr<HostLink> ending = std::move(rig.Newest);
+	rig.Teleport("Arena@1", "player:2");
+	rig.Tick();
+	SendReady(*rig.Newest);
+	rig.Tick();
+	checkpoint();
+	(void)Arrivals(*rig.Newest);
+	REQUIRE(rig.Newest->Retire());
+	rig.Tick();
+	CHECK(driver.OnDemandHosts() == 0);
+	CHECK(driver.Hosts().CheckpointTick(Name("Arena@1")) == 0);
 }

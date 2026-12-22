@@ -283,6 +283,97 @@ TEST_CASE("assigned profiling reports task owners rather than the whole pool", "
 	CHECK(signaledAfter->Value - (signaledBefore ? signaledBefore->Value : 0.0) == 2);
 }
 
+TEST_CASE("helpers' time is filed under the work that dispatched it", "[jobs][profiling]") {
+	using engine::core::FrameGraph;
+	using engine::core::ProfileCategory;
+	Pool pool{2};
+	struct Collecting {
+		Collecting() {
+			FrameGraph::SetEnabled(true);
+		}
+		~Collecting() {
+			FrameGraph::SetEnabled(false);
+		}
+	} collecting;
+
+	// Each range waits for the other, so a helper has to take one of them.
+	const auto dispatch = [] {
+		std::atomic<int> arrived{0};
+		Jobs::For(
+			2,
+			1,
+			[&](size_t, size_t) {
+				arrived.fetch_add(1);
+				while (arrived.load() < 2)
+					std::this_thread::yield();
+				std::this_thread::sleep_for(std::chrono::milliseconds(2));
+			},
+			2
+		);
+	};
+	FrameGraph::BeginFrame();
+	{
+		const FrameGraph::Scope scope("solve", ProfileCategory::Cloth);
+		dispatch();
+	}
+	{
+		const FrameGraph::Scope scope("itemised", ProfileCategory::Cloth);
+		const Jobs::Itemised itemised;
+		dispatch();
+	}
+	FrameGraph::EndFrame();
+
+	size_t helpers = 0, drains = 0;
+	for (const auto &span : FrameGraph::Spans()) {
+		if (span.Name == "jobs.drain") {
+			drains++;
+			CHECK(span.Category == ProfileCategory::Cloth);
+		}
+		if (span.Name != "jobs.helpers") continue;
+		helpers++;
+		CHECK(span.Reported);
+		CHECK(span.Category == ProfileCategory::Cloth);
+		CHECK(span.Milliseconds >= 2.0f);
+		CHECK(FrameGraph::Spans()[span.Parent].Name == "solve");
+	}
+	CHECK(drains == 2);
+	CHECK(helpers == 1);
+}
+
+TEST_CASE("work a trace recorded is not reported again as a worker's body", "[jobs][profiling]") {
+	using engine::core::FrameGraph;
+	using engine::core::ProfileCategory;
+	Pool pool{2};
+	if (Jobs::PinnedWorkerCount() < 1) {
+		SUCCEED("this platform exposes no pinned worker");
+		return;
+	}
+	struct Collecting {
+		Collecting() {
+			FrameGraph::SetEnabled(true);
+		}
+		~Collecting() {
+			FrameGraph::SetEnabled(false);
+		}
+	} collecting;
+
+	FrameGraph::Trace trace;
+	const unsigned assignments[]{0};
+	FrameGraph::BeginFrame();
+	Jobs::ForWorkers(assignments, [&](size_t, size_t) {
+		const FrameGraph::TraceRecording recording(trace);
+		const FrameGraph::Scope scope("tick", ProfileCategory::Cloth);
+		std::this_thread::sleep_for(std::chrono::milliseconds(20));
+	});
+	CHECK(Jobs::LastBatch().BusyMilliseconds >= 20.0f);
+	FrameGraph::Splice(trace);
+	FrameGraph::EndFrame();
+
+	CHECK(FrameGraph::CategoryMilliseconds(ProfileCategory::Cloth) >= 20.0f);
+	for (const auto &span : FrameGraph::Spans())
+		if (span.Name == "jobs.assigned.body") CHECK(span.Milliseconds < 20.0f);
+}
+
 TEST_CASE("private wake gates alternate range and repeated pinned mappings", "[jobs]") {
 	Pool pool{4};
 	const unsigned pinned = Jobs::PinnedWorkerCount();
@@ -311,15 +402,6 @@ TEST_CASE("private wake gates alternate range and repeated pinned mappings", "[j
 			for (size_t index = begin; index < end; ++index) {
 				assigned[index] = std::this_thread::get_id();
 				visits[index]++;
-				Jobs::For(
-					3,
-					1,
-					[&](size_t nestedBegin, size_t nestedEnd) {
-						for (size_t nested = nestedBegin; nested < nestedEnd; ++nested)
-							visits[8 + index * 3 + nested]++;
-					},
-					1
-				);
 			}
 		});
 		CHECK(Jobs::LastBatch().Participants == 2);
@@ -331,8 +413,6 @@ TEST_CASE("private wake gates alternate range and repeated pinned mappings", "[j
 		CHECK(assigned[0] == firstAssigned);
 		for (unsigned index = 0; index < 5; ++index)
 			CHECK(visits[index].load() == (index < 2 ? 2 : 1));
-		for (unsigned index = 8; index < 23; ++index)
-			CHECK(visits[index].load() == 1);
 		Jobs::For(
 			64,
 			1,
@@ -342,8 +422,8 @@ TEST_CASE("private wake gates alternate range and repeated pinned mappings", "[j
 			},
 			1
 		);
-		for (unsigned index = 23; index < 64; ++index)
-			CHECK(visits[index].load() == 1);
+		for (unsigned index = 0; index < 64; ++index)
+			CHECK(visits[index].load() == (index < 2 ? 3 : index < 5 ? 2 : 1));
 	}
 }
 
@@ -407,12 +487,12 @@ TEST_CASE("For with no pool runs everything and a count of zero runs nothing", "
 	}
 }
 
-// --- one batch at a time -------------------------------------------------
+// --- dispatches that find the pool occupied ------------------------------
 //
-// A second dispatch finding the pool occupied runs its span inline rather than
-// waiting or corrupting the batch already in flight. These cover the two ways
-// that happens - nested, and from another thread - because both become the
-// ordinary case once a world tick is itself a range in a larger batch.
+// A second dispatch takes whichever workers are idle and otherwise runs its
+// span inline. These cover the two ways that happens - nested, and from another
+// thread - because both are the ordinary case once a world tick is itself a
+// range in a larger batch.
 
 namespace {
 	// Counts entries that were not visited exactly once.
@@ -432,45 +512,64 @@ namespace {
 	}
 }
 
-TEST_CASE("a nested For runs inline rather than deadlocking", "[jobs]") {
+TEST_CASE("a nested For visits every index and is helped by an idle worker", "[jobs]") {
 	Pool pool{4};
 
 	constexpr size_t OUTER = 1'000;
 	constexpr size_t INNER = 32;
 
 	std::vector<std::atomic<int>> visits(OUTER * INNER);
-	std::atomic<size_t> dispatches{0};
-	std::atomic<size_t> stayedOnDispatcher{0};
 
-	// The outer batch owns the pool, so every inner dispatch loses the claim.
-	// The inner grain of 1 would otherwise force a pooled dispatch, which is
-	// the shape that used to deadlock.
+	// Every worker is inside the outer batch, which is the shape that deadlocks
+	// a pool whose nested dispatch waits for a free worker.
 	Jobs::For(OUTER, 8, [&](size_t begin, size_t end) {
 		for (size_t outer = begin; outer < end; outer++) {
-			const std::thread::id dispatcher = std::this_thread::get_id();
-			bool elsewhere = false;
-
 			Jobs::For(INNER, 1, [&](size_t innerBegin, size_t innerEnd) {
-				elsewhere = elsewhere || std::this_thread::get_id() != dispatcher;
 				for (size_t inner = innerBegin; inner < innerEnd; inner++) {
 					visits[outer * INNER + inner].fetch_add(1, std::memory_order_relaxed);
 				}
 			});
-
-			dispatches.fetch_add(1, std::memory_order_relaxed);
-			if (!elsewhere) {
-				stayedOnDispatcher.fetch_add(1, std::memory_order_relaxed);
-			}
 		}
 	});
-
-	REQUIRE(dispatches.load() == OUTER);
-
-	// Inline is not an optimisation the nested call may decline. A nested
-	// dispatch that reached another thread would mean two batches were live at
-	// once, which is the corruption this exists to prevent.
-	REQUIRE(stayedOnDispatcher.load() == OUTER);
 	REQUIRE(NotVisitedExactlyOnce(visits) == 0);
+
+	// Two ranges of one index hold two threads and leave three workers idle.
+	// The nested dispatch holds its first range until somebody else has taken
+	// one, so this finishes only if an idle worker joins.
+	std::atomic<bool> finished{false};
+	std::atomic<bool> helped{false};
+	Jobs::For(
+		2,
+		1,
+		[&](size_t begin, size_t) {
+			if (begin != 0) {
+				while (!finished.load()) {
+					std::this_thread::yield();
+				}
+				return;
+			}
+			const std::thread::id dispatcher = std::this_thread::get_id();
+			Jobs::For(
+				8,
+				1,
+				[&](size_t, size_t) {
+					if (std::this_thread::get_id() != dispatcher) {
+						helped = true;
+						return;
+					}
+					const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+					while (!helped.load() && std::chrono::steady_clock::now() < deadline) {
+						std::this_thread::yield();
+					}
+				},
+				1
+			);
+			CHECK(Jobs::LastBatch().Participants > 1);
+			finished = true;
+		},
+		1
+	);
+	CHECK(helped.load());
 }
 
 TEST_CASE("two threads dispatching at once both complete", "[jobs]") {
@@ -530,8 +629,8 @@ TEST_CASE("inline and pooled dispatch produce the same result", "[jobs]") {
 TEST_CASE("an exception from a nested For reaches the outer caller", "[jobs]") {
 	Pool pool{4};
 
-	// The inner dispatch is inline, so it rethrows directly into the outer
-	// body, which captures it as that batch's failure and hands it back here.
+	// The inner dispatch rethrows into the outer body, which captures it as that
+	// batch's failure and hands it back here.
 	REQUIRE_THROWS_AS(
 		Jobs::For(
 			1'000,

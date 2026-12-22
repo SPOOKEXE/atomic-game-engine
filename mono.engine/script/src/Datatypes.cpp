@@ -23,6 +23,7 @@
 
 #include <array>
 #include <cstddef>
+#include <string>
 #include <string_view>
 
 namespace engine::script {
@@ -127,4 +128,20 @@ namespace engine::script {
 		return false;
 	}
 
+	core::Name EnumAttributeOf(const EnumMember &item) {
+		return core::Name(std::string(item.Enum.Text()) + "." + std::string(item.Member.Text()));
+	}
+
+	bool ReadEnumAttribute(core::Name held, EnumMember &out) {
+		const std::string_view text = held.Text();
+		const size_t dot = text.find('.');
+		if (dot == std::string_view::npos) return false;
+		const std::string_view enumName = text.substr(0, dot);
+		const std::string_view member = text.substr(dot + 1);
+		// Looked up before either is made a name, since the registry never
+		// releases one.
+		if (!core::Name::Exists(enumName) || !core::Name::Exists(member)) return false;
+		out = {core::Name(enumName), core::Name(member)};
+		return ecs::EnumTable::Has(out.Enum, out.Member);
+	}
 }

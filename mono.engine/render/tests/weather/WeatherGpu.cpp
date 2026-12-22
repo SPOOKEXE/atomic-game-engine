@@ -3,11 +3,12 @@
 #include "../RenderFixture.hpp"
 #include "resources/ShaderBinary.hpp"
 #include "weather/WeatherAssembly.hpp"
+#include "weather/WeatherVortexGpu.hpp"
 
-#include <engine/core/Metrics.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/msl/Translate.hpp>
 #include <engine/render/capture/SceneTextures.hpp>
+#include <engine/render/pipeline/PipelineReaders.hpp>
 #include <engine/render/resources/ShaderAssembly.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/resources/Shaders.hpp>
@@ -19,13 +20,16 @@
 #include <glm/packing.hpp>
 
 #include <array>
+#include <bit>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <limits>
 #include <memory>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -333,12 +337,15 @@ TEST_CASE(
 	environment.Weather.ExtentMetres.Y += 64;
 	environment.CloudLayer.Density *= .5f;
 	CHECK(WeatherPhysicalSignature(environment) == original);
-	for (unsigned change = 0; change < 4; ++change) {
+	for (unsigned change = 0; change < 7; ++change) {
 		auto physicalEdit = environment;
 		if (change == 0) physicalEdit.Weather.TerrainRevision++;
 		if (change == 1) physicalEdit.Weather.GroundVapourFluxKilogramsPerSquareMetreSecond = .001f;
 		if (change == 2) physicalEdit.Weather.RainFallSpeedMetresPerSecond += 1;
 		if (change == 3) physicalEdit.Weather.BoundaryX = scene::WeatherBoundary::Open;
+		if (change == 4) physicalEdit.Weather.SoundingLevels = 2;
+		if (change == 5) physicalEdit.Weather.FrontDropCelsius = 3;
+		if (change == 6) physicalEdit.Weather.HailIntensity = .5f;
 		CHECK(WeatherPhysicalSignature(physicalEdit) != original);
 	}
 	environment.Weather.Seed++;
@@ -361,6 +368,11 @@ TEST_CASE("cloud GPU lighting carries scene night and coloured sunlight", "[rend
 	CHECK(day.Direction == glm::vec4(0, -1, 0, 0));
 	CHECK(day.Ambient == glm::vec4(.25f, .5f, .75f, 0));
 	CHECK(day.Direct == glm::vec4(1, .25f, 0, 0));
+	// Cloud that has dimmed the ambient below it is still lit by the whole sky.
+	lighting.EnvironmentState.SkyAmbientAboveCloud = lighting.OutdoorAmbient;
+	lighting.OutdoorAmbient = {};
+	CHECK(WeatherLightingOf(lighting).Ambient == day.Ambient);
+	lighting.EnvironmentState.SkyAmbientAboveCloud.reset();
 	lighting.Ambient = {};
 	lighting.OutdoorAmbient = {};
 	lighting.Direct = {};
@@ -372,6 +384,36 @@ TEST_CASE("cloud GPU lighting carries scene night and coloured sunlight", "[rend
 }
 
 // Sparse GPU dense pages and compact assembly words match canonical references.
+// A sounding, storm cells, cold pools and a front packed into a layer a few cells deep.
+static scene::WeatherCompute StormControls() {
+	scene::WeatherCompute controls;
+	controls.CellSizeMetres = 1;
+	controls.ExtentMetres = {17, 17, 17};
+	controls.BaseHeightMetres = 0;
+	controls.ThicknessMetres = 17;
+	controls.WindMetresPerSecond = {-12, 2, -7};
+	controls.SoundingLevels = 4;
+	controls.Levels[0] = {.AltitudeMetres = 0, .TemperatureCelsius = 12, .VapourMixingRatio = .02f};
+	controls.Levels[0].WindMetresPerSecond = {-20, 0, 9};
+	controls.Levels[1] = {.AltitudeMetres = 5, .TemperatureCelsius = 1, .VapourMixingRatio = .012f};
+	controls.Levels[1].WindMetresPerSecond = {14, 3, -6};
+	controls.Levels[2] = {.AltitudeMetres = 10, .TemperatureCelsius = -18, .VapourMixingRatio = .009f};
+	controls.Levels[2].WindMetresPerSecond = {40, -2, 11};
+	controls.Levels[3] = {.AltitudeMetres = 16, .TemperatureCelsius = -45, .VapourMixingRatio = .002f};
+	controls.Levels[3].WindMetresPerSecond = {-3, 1, -50};
+	controls.CellStrength = 1;
+	controls.CellSpacingMetres = 16;
+	controls.CellLifetimeSeconds = 60;
+	controls.ColdPoolCelsius = 9;
+	controls.ColdPoolDepthMetres = 8;
+	controls.FrontDropCelsius = 7;
+	controls.FrontHeadingDegrees = 215;
+	controls.FrontOffsetMetres = -5;
+	controls.FrontSpeedMetresPerSecond = 13;
+	controls.FrontWidthMetres = 24;
+	return controls;
+}
+
 static void CheckSparsePagesMatchCanonical(test::FixtureDevice &fixture) {
 	auto *device = static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device);
 	const auto releasePipeline = [device](SDL_GPUComputePipeline *pipeline) {
@@ -553,11 +595,15 @@ static void CheckGeneratedWordsMatchCanonical(test::FixtureDevice &fixture) {
 	}
 
 	// Each shaping control changes the generated words and still matches the CPU sample.
-	const auto generate = [&](const scene::WeatherCompute &edited) {
+	const auto generate = [&](const scene::WeatherCompute &edited, uint64_t tick = 0, uint32_t stride = 1) {
 		const auto editedCompiled = weather::Compile(edited);
 		REQUIRE(editedCompiled);
-		const auto time = weather::ResolveTime(weather::InitialAnchor(editedCompiled->Definition), 0);
+		const auto time = weather::ResolveTime(weather::InitialAnchor(editedCompiled->Definition), tick);
 		REQUIRE(time);
+		auto editedGrid = WeatherGridOf(edited);
+		REQUIRE(editedGrid);
+		REQUIRE(editedGrid->CellCount == grid->CellCount);
+		editedGrid->Stride = stride;
 		auto *command = SDL_AcquireGPUCommandBuffer(device);
 		REQUIRE(command);
 		REQUIRE(RecordWeatherField(
@@ -565,17 +611,17 @@ static void CheckGeneratedWordsMatchCanonical(test::FixtureDevice &fixture) {
 			pipeline.get(),
 			cells.get(),
 			pages.get(),
-			WeatherUniformsOf(editedCompiled->Definition, *time, *grid)
+			WeatherUniformsOf(editedCompiled->Definition, *time, *editedGrid)
 		));
 		REQUIRE(SDL_SubmitGPUCommandBuffer(command));
 		const auto words = Download(device, cells.get(), grid->CellCount);
 		for (uint32_t index = 0; index < grid->CellCount; ++index) {
 			const weather::CellCoordinate coordinate{
-				grid->Origin.X + int32_t(index % grid->Dimensions.x) * int32_t(grid->Stride),
-				grid->Origin.Y +
-					int32_t((index / grid->Dimensions.x) % grid->Dimensions.y) * int32_t(grid->Stride),
-				grid->Origin.Z +
-					int32_t(index / (grid->Dimensions.x * grid->Dimensions.y)) * int32_t(grid->Stride)
+				editedGrid->Origin.X + int32_t(index % grid->Dimensions.x) * int32_t(stride),
+				editedGrid->Origin.Y +
+					int32_t((index / grid->Dimensions.x) % grid->Dimensions.y) * int32_t(stride),
+				editedGrid->Origin.Z +
+					int32_t(index / (grid->Dimensions.x * grid->Dimensions.y)) * int32_t(stride)
 			};
 			const auto expected = weather::Evaluate(editedCompiled->Definition, *time, coordinate);
 			for (uint32_t lane = 0; lane < 8; ++lane)
@@ -599,6 +645,31 @@ static void CheckGeneratedWordsMatchCanonical(test::FixtureDevice &fixture) {
 		auto edited = controls;
 		edits[edit](edited);
 		CHECK(generate(edited) != reference);
+	}
+
+	// Storm cells grow, rain and die on the GPU exactly as they do on the CPU, near and far.
+	const auto storm = StormControls();
+	REQUIRE(weather::Compile(storm)->Definition.LevelCount == 4);
+	for (const uint32_t stride : {1u, 4u})
+		for (const uint64_t tick :
+			 {uint64_t{0},
+			  uint64_t{255},
+			  uint64_t{700},
+			  uint64_t{1333},
+			  uint64_t{2048},
+			  (uint64_t{1} << 40) + 931,
+			  UINT64_MAX}) {
+			INFO("storm tick=" << tick << " stride=" << stride);
+			(void)generate(storm, tick, stride);
+		}
+	for (const auto edit :
+		 {+[](scene::WeatherCompute &edited) { edited.SoundingLevels = 0; },
+		  +[](scene::WeatherCompute &edited) { edited.CellStrength = 0; },
+		  +[](scene::WeatherCompute &edited) { edited.ColdPoolCelsius = 0; },
+		  +[](scene::WeatherCompute &edited) { edited.FrontDropCelsius = -7; }}) {
+		auto edited = storm;
+		edit(edited);
+		CHECK(generate(edited, 1333, 4) != generate(storm, 1333, 4));
 	}
 }
 
@@ -663,29 +734,51 @@ static void CheckStaleShadowMapWaitsOneFrame(test::FixtureDevice &fixture) {
 	view.Camera.FarPlane = 64;
 	view.CameraFrame = core::CFrame::LookAt({0, -14, 10}, {0, 0, -6});
 	OverlayImage overlay;
-	const auto counter = [](std::string_view name) {
-		const auto value = core::Metrics::Get(name);
-		return value ? value->Value : 0.0;
-	};
+	RenderCounterReader work(fixture.Render);
 	const auto render = [&] {
 		REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
 	};
 	// Build the map and let it become ready.
 	for (int frame = 0; frame < 4; ++frame)
 		render();
-	const double rebuilds = counter("render.weather.shadow_rebuilds");
-	const double staggered = counter("render.weather.shadow_staggered");
+	const uint64_t rebuilds = work[RenderCounter::WeatherShadowRebuilds];
+	const uint64_t staggered = work[RenderCounter::WeatherShadowStaggered];
 
 	// The clouds change: the frame that made the map stale keeps the ready one.
 	environment.CloudLayer.Density = .45f;
 	render();
-	CHECK(counter("render.weather.shadow_staggered") == staggered + 1);
-	CHECK(counter("render.weather.shadow_rebuilds") == rebuilds);
+	CHECK(work[RenderCounter::WeatherShadowStaggered] == staggered + 1);
+	CHECK(work[RenderCounter::WeatherShadowRebuilds] == rebuilds);
 
 	// The next frame rebuilds, even though nothing new went stale.
 	render();
-	CHECK(counter("render.weather.shadow_rebuilds") == rebuilds + 1);
-	CHECK(counter("render.weather.shadow_staggered") == staggered + 1);
+	CHECK(work[RenderCounter::WeatherShadowRebuilds] == rebuilds + 1);
+	CHECK(work[RenderCounter::WeatherShadowStaggered] == staggered + 1);
+
+	// Cover eased by a fraction of a percent keeps the map until the next motion step.
+	environment.CloudLayer.Density = .451f;
+	render();
+	render();
+	CHECK(work[RenderCounter::WeatherShadowRebuilds] == rebuilds + 1);
+	CHECK(work[RenderCounter::WeatherShadowStaggered] == staggered + 1);
+
+	// The same weather tick marches again from the density it already baked,
+	// once the LOD transition (half a second of presentation time) has ended.
+	std::this_thread::sleep_for(std::chrono::milliseconds(600));
+	render();
+	const uint64_t marches = work[RenderCounter::WeatherRayDispatches];
+	const uint64_t bakes = work[RenderCounter::WeatherBakeDispatches];
+	const uint64_t details = work[RenderCounter::WeatherDetailDispatches];
+	render();
+	CHECK(work[RenderCounter::WeatherRayDispatches] == marches + 1);
+	CHECK(work[RenderCounter::WeatherBakeDispatches] == bakes);
+	CHECK(work[RenderCounter::WeatherDetailDispatches] == details);
+	// A new look reshapes the clipmap levels from the same coarse bake.
+	environment.CloudVolume.Detail *= 2.0f;
+	render();
+	CHECK(work[RenderCounter::WeatherBakeDispatches] == bakes);
+	CHECK(work[RenderCounter::WeatherDetailDispatches] > details);
+	environment.CloudVolume.Detail *= 0.5f;
 }
 
 // Each cloud preset draws its own body profile.
@@ -791,6 +884,20 @@ static void CheckCloudPresetProfiles(test::FixtureDevice &fixture) {
 				EXTENT * EXTENT / 20
 			);
 		}
+
+	// No ray ends early inside a cloud: that draws a lone pixel darker than all its neighbours.
+	for (const auto &image : images) {
+		const auto red = [&](uint32_t x, uint32_t y) {
+			return std::to_integer<int>(image.Bytes[y * image.RowStrideBytes + x * 4]);
+		};
+		uint32_t holes = 0;
+		for (uint32_t y = 1; y + 1 < EXTENT; ++y)
+			for (uint32_t x = 1; x + 1 < EXTENT; ++x)
+				holes +=
+					std::min({red(x - 1, y), red(x + 1, y), red(x, y - 1), red(x, y + 1)}) - red(x, y) > 4;
+		INFO("preset " << &image - images.data());
+		CHECK(holes == 0);
+	}
 
 	// Each sample is lit by the sun transmittance the cloud shadow map cached:
 	// with that map switched off the same Cumulus body is lit differently.
@@ -1012,21 +1119,18 @@ static void CheckWorldRaysClip(test::FixtureDevice &fixture, bool captureDiagnos
 	CHECK(test::CompareImages(inside.View(), greenSun.View()).MismatchedPixels > 0);
 	view.Lighting.Ambient = {.1f, .1f, .1f};
 	view.Lighting.Direct = {1, 1, 1};
-	const auto counter = [](std::string_view name) {
-		const auto value = core::Metrics::Get(name);
-		return value ? value->Value : 0.0;
-	};
-	const double generatedBeforeWarm = counter("render.weather.field_dispatches");
+	RenderCounterReader work(fixture.Render);
+	const uint64_t generatedBeforeWarm = work[RenderCounter::WeatherFieldDispatches];
 	const auto warmFrame = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
 	REQUIRE(warmFrame.Submitted);
 	CHECK(warmFrame.ComputeDispatches <= insideFrame.ComputeDispatches);
-	CHECK(counter("render.weather.field_dispatches") == generatedBeforeWarm);
+	CHECK(work[RenderCounter::WeatherFieldDispatches] == generatedBeforeWarm);
 	environment.HasWeatherClock = true;
 	environment.Clock.Tick = 1;
 	environment.Clock.WindQ20 = {};
 	const auto changedTickFrame = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
 	REQUIRE(changedTickFrame.Submitted);
-	CHECK(counter("render.weather.field_dispatches") == generatedBeforeWarm + 1);
+	CHECK(work[RenderCounter::WeatherFieldDispatches] == generatedBeforeWarm + 1);
 	environment.Clock.Tick = 0;
 	environment.Weather.Enabled = false;
 	const auto disabledFrame = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
@@ -1043,7 +1147,7 @@ static void CheckWorldRaysClip(test::FixtureDevice &fixture, bool captureDiagnos
 	CHECK(test::CompareImages(inside.View(), restored.View()).Passed());
 
 	// Both images start with empty renderer-owned weather history.
-	const double beforeDeviceRecreation = counter("render.weather.field_dispatches");
+	const uint64_t beforeDeviceRecreation = work[RenderCounter::WeatherFieldDispatches];
 	fixture.Render.Shutdown();
 	REQUIRE(fixture.Render.Initialise(nullptr));
 	REQUIRE(fixture.Render.IsHeadless());
@@ -1051,7 +1155,7 @@ static void CheckWorldRaysClip(test::FixtureDevice &fixture, bool captureDiagnos
 	const auto recreatedFrame = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
 	REQUIRE(recreatedFrame.Submitted);
 	CHECK(recreatedFrame.Ran(core::Name("weather-integrate")));
-	CHECK(counter("render.weather.field_dispatches") == beforeDeviceRecreation + 1);
+	CHECK(work[RenderCounter::WeatherFieldDispatches] == beforeDeviceRecreation + 1);
 	const auto recreated = test::CaptureResource(
 		fixture.Render, core::Name("tonemapped"), view.Slot, EXTENT, EXTENT, test::ImageFormat::Rgba8Unorm
 	);
@@ -1119,7 +1223,7 @@ static void CheckWorldRaysClip(test::FixtureDevice &fixture, bool captureDiagnos
 		);
 	}
 	environment.Weather.Enabled = false;
-	const double beforeDisabled = counter("render.weather.field_dispatches");
+	const uint64_t beforeDisabled = work[RenderCounter::WeatherFieldDispatches];
 	REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
 	const auto opaqueClear = test::CaptureResource(
 		fixture.Render, core::Name("tonemapped"), view.Slot, EXTENT, EXTENT, test::ImageFormat::Rgba8Unorm
@@ -1135,20 +1239,20 @@ static void CheckWorldRaysClip(test::FixtureDevice &fixture, bool captureDiagnos
 		opaqueClear.View(),
 		opaqueWeather.View()
 	);
-	CHECK(counter("render.weather.field_dispatches") == beforeDisabled);
+	CHECK(work[RenderCounter::WeatherFieldDispatches] == beforeDisabled);
 	CHECK_FALSE(fixture.Render.HasPendingWeatherWork(view.World));
 	view.Instances = {};
 	view.CameraFrame.Position = {};
 	environment.Weather.Coverage = 0;
 	environment.Weather.Enabled = true;
-	const double beforeEmpty = counter("render.weather.field_dispatches");
-	const double beforeEmptyCopies = counter("render.weather.empty_binding_initialized_bytes");
+	const uint64_t beforeEmpty = work[RenderCounter::WeatherFieldDispatches];
+	const uint64_t beforeEmptyCopies = work[RenderCounter::WeatherEmptyBindingInitializedBytes];
 	REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
-	CHECK(counter("render.weather.field_dispatches") == beforeEmpty);
-	CHECK(counter("render.weather.empty_binding_initialized_bytes") == beforeEmptyCopies + 8);
+	CHECK(work[RenderCounter::WeatherFieldDispatches] == beforeEmpty);
+	CHECK(work[RenderCounter::WeatherEmptyBindingInitializedBytes] == beforeEmptyCopies + 8);
 	REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
-	CHECK(counter("render.weather.field_dispatches") == beforeEmpty);
-	CHECK(counter("render.weather.empty_binding_initialized_bytes") == beforeEmptyCopies + 8);
+	CHECK(work[RenderCounter::WeatherFieldDispatches] == beforeEmpty);
+	CHECK(work[RenderCounter::WeatherEmptyBindingInitializedBytes] == beforeEmptyCopies + 8);
 }
 
 // Stateful GPU shares one physical owner across two graph pipelines.
@@ -1213,12 +1317,9 @@ static void CheckStatefulSharesPhysicalOwner(test::FixtureDevice &fixture) {
 		view.WeatherCheckpointEpoch = definition->WorldEpoch;
 		view.WeatherCheckpointRevision = definition->Revision;
 	}
-	const auto counter = [](std::string_view name) {
-		const auto value = core::Metrics::Get(name);
-		return value ? value->Value : 0.0;
-	};
-	const double beforeQueues = counter("render.weather.stateful.queue_submissions");
-	const double beforeAllocations = counter("render.weather.stateful.allocated_bytes");
+	RenderCounterReader work(fixture.Render);
+	const uint64_t beforeQueues = work[RenderCounter::WeatherStatefulQueueSubmissions];
+	const uint64_t beforeAllocations = work[RenderCounter::WeatherStatefulAllocatedBytes];
 	OverlayImage overlay;
 	REQUIRE(fixture.Render.Render(views, overlay, nullptr, false).Submitted);
 	const auto settle = [&] {
@@ -1231,17 +1332,18 @@ static void CheckStatefulSharesPhysicalOwner(test::FixtureDevice &fixture) {
 		REQUIRE_FALSE(fixture.Render.HasPendingWeatherWork(views[0].World));
 	};
 	settle();
-	CHECK(counter("render.weather.stateful.queue_submissions") == beforeQueues + 1);
-	CHECK(counter("render.weather.stateful.allocated_bytes") == beforeAllocations + 260 * 64 + 32);
-	const auto firstPhysicalOwners = core::Metrics::GetGauge("render.weather.stateful.physical_owners");
-	REQUIRE(firstPhysicalOwners);
-	CHECK(firstPhysicalOwners->Value == 1);
+	// Per-cell buffers, one diagnostic block, and the 16 byte hail and storm placeholders of a calm
+	// definition.
+	const uint64_t residentBytes = 260 * 64 + 32 + 3 * 16 + 16;
+	CHECK(work[RenderCounter::WeatherStatefulQueueSubmissions] == beforeQueues + 1);
+	CHECK(work[RenderCounter::WeatherStatefulAllocatedBytes] == beforeAllocations + residentBytes);
+	CHECK(work[RenderCounter::WeatherStatefulPhysicalOwners] == 1);
 	for (auto &view : views)
 		view.Lighting.EnvironmentState.Clock.Tick = 1;
 	REQUIRE(fixture.Render.Render(views, overlay, nullptr, false).Submitted);
 	settle();
-	CHECK(counter("render.weather.stateful.queue_submissions") == beforeQueues + 2);
-	CHECK(counter("render.weather.stateful.allocated_bytes") == beforeAllocations + 260 * 64 + 32);
+	CHECK(work[RenderCounter::WeatherStatefulQueueSubmissions] == beforeQueues + 2);
+	CHECK(work[RenderCounter::WeatherStatefulAllocatedBytes] == beforeAllocations + residentBytes);
 	for (auto &view : views) {
 		view.Lighting.EnvironmentState.Clock.Paused = true;
 		view.Lighting.EnvironmentState.Clock.AnchorTick = 1;
@@ -1250,9 +1352,9 @@ static void CheckStatefulSharesPhysicalOwner(test::FixtureDevice &fixture) {
 		view.Lighting.EnvironmentState.Weather.TimeScale = .5f;
 	}
 	REQUIRE(fixture.Render.Render(views, overlay, nullptr, false).Submitted);
-	CHECK(counter("render.weather.stateful.queue_submissions") == beforeQueues + 2);
-	const double residentAllocations = counter("render.weather.stateful.allocated_bytes");
-	const double residentCopies = counter("render.weather.stateful.packed_copy_bytes");
+	CHECK(work[RenderCounter::WeatherStatefulQueueSubmissions] == beforeQueues + 2);
+	const uint64_t residentAllocations = work[RenderCounter::WeatherStatefulAllocatedBytes];
+	const uint64_t residentCopies = work[RenderCounter::WeatherStatefulPackedCopyBytes];
 	for (auto &view : views) {
 		auto &environment = view.Lighting.EnvironmentState;
 		environment.Weather.DefinitionRevision++;
@@ -1263,12 +1365,10 @@ static void CheckStatefulSharesPhysicalOwner(test::FixtureDevice &fixture) {
 		environment.CloudLayer.Density *= .5f;
 	}
 	REQUIRE(fixture.Render.Render(views, overlay, nullptr, false).Submitted);
-	const auto sharedPhysicalOwners = core::Metrics::GetGauge("render.weather.stateful.physical_owners");
-	REQUIRE(sharedPhysicalOwners);
-	CHECK(sharedPhysicalOwners->Value == 1);
-	CHECK(counter("render.weather.stateful.allocated_bytes") == residentAllocations);
-	CHECK(counter("render.weather.stateful.queue_submissions") == beforeQueues + 2);
-	CHECK(counter("render.weather.stateful.packed_copy_bytes") == residentCopies);
+	CHECK(work[RenderCounter::WeatherStatefulPhysicalOwners] == 1);
+	CHECK(work[RenderCounter::WeatherStatefulAllocatedBytes] == residentAllocations);
+	CHECK(work[RenderCounter::WeatherStatefulQueueSubmissions] == beforeQueues + 2);
+	CHECK(work[RenderCounter::WeatherStatefulPackedCopyBytes] == residentCopies);
 	auto updated = *simulation;
 	REQUIRE(weather::StepSimulation(updated) == weather::SimulationStatus::Success);
 	updated.Definition.Revision = views[0].Lighting.EnvironmentState.Weather.DefinitionRevision;
@@ -1289,17 +1389,13 @@ static void CheckStatefulSharesPhysicalOwner(test::FixtureDevice &fixture) {
 	}
 	REQUIRE(fixture.Render.Render(views, overlay, nullptr, false).Submitted);
 	settle();
-	CHECK(counter("render.weather.stateful.queue_submissions") == beforeQueues + 3);
-	const auto resumedPhysicalOwners = core::Metrics::GetGauge("render.weather.stateful.physical_owners");
-	REQUIRE(resumedPhysicalOwners);
-	CHECK(resumedPhysicalOwners->Value == 1);
-	CHECK(counter("render.weather.stateful.allocated_bytes") == residentAllocations);
+	CHECK(work[RenderCounter::WeatherStatefulQueueSubmissions] == beforeQueues + 3);
+	CHECK(work[RenderCounter::WeatherStatefulPhysicalOwners] == 1);
+	CHECK(work[RenderCounter::WeatherStatefulAllocatedBytes] == residentAllocations);
 	for (auto &view : views)
 		view.Lighting.EnvironmentState.Weather.Enabled = false;
 	REQUIRE(fixture.Render.Render(views, overlay, nullptr, false).Submitted);
-	const auto releasedPhysicalOwners = core::Metrics::GetGauge("render.weather.stateful.physical_owners");
-	REQUIRE(releasedPhysicalOwners);
-	CHECK(releasedPhysicalOwners->Value == 0);
+	CHECK(work[RenderCounter::WeatherStatefulPhysicalOwners] == 0);
 	CHECK_FALSE(fixture.Render.HasPendingWeatherWork(views[0].World));
 }
 
@@ -1421,7 +1517,8 @@ void main() {
 	} else {
 		coordinate = index == 72u ? ivec3(int(0x80000000u)) : ivec3(0x7fffffff);
 	}
-	outputBuffer.values[index] = uvec2(WeatherDensityCode(pass.Field, coordinate),
+	outputBuffer.values[index] = uvec2(
+		WeatherDensityCode(pass.Field, coordinate) | (WeatherPrecipitationCode(pass.Field, coordinate.xz) << 8u),
 		WeatherEvaluate(pass.Field, coordinate).x);
 }
 )";
@@ -1443,9 +1540,10 @@ void main() {
 	);
 	REQUIRE(output);
 	scene::WeatherCompute controls;
-	const auto compiled = weather::Compile(controls);
+	const std::array fields{weather::Compile(controls), weather::Compile(StormControls())};
 	const auto grid = WeatherGridOf(controls);
-	REQUIRE(compiled);
+	REQUIRE(fields[0]);
+	REQUIRE(fields[1]);
 	REQUIRE(grid);
 	const std::array<std::array<int32_t, 2>, 8> horizontal{
 		{{0, 0},
@@ -1457,61 +1555,167 @@ void main() {
 		 {-33, 17},
 		 {29, -47}}
 	};
-	for (const uint32_t shift : {0u, 10u})
-		for (const uint64_t tick : {uint64_t{0}, uint64_t{128}, uint64_t{250}, uint64_t{256}, UINT64_MAX}) {
-			auto definition = compiled->Definition;
-			definition.BaseCell = -3;
-			definition.ThicknessCells = 7;
-			definition.FeatureShift = shift;
-			definition.Coverage = 255;
-			definition.Vapour = 255;
-			definition.SaturationBase = 0;
-			definition.SaturationLapseQ8 = 0;
-			definition.TemperatureSaturationQ8 = 0;
-			const auto time = weather::ResolveTime(weather::InitialAnchor(definition), tick);
-			REQUIRE(time);
-			const auto uniforms = WeatherUniformsOf(definition, *time, *grid);
-			const auto cancelCommand = [](SDL_GPUCommandBuffer *command) {
-				(void)SDL_CancelGPUCommandBuffer(command);
-			};
-			std::unique_ptr<SDL_GPUCommandBuffer, decltype(cancelCommand)> command(
-				SDL_AcquireGPUCommandBuffer(device), cancelCommand
+	const auto check = [&](weather::WeatherDefinition definition, uint32_t shift, uint64_t tick) {
+		definition.BaseCell = -3;
+		definition.ThicknessCells = 7;
+		definition.FeatureShift = shift;
+		definition.Coverage = 255;
+		definition.Vapour = 255;
+		definition.SaturationBase = 0;
+		definition.SaturationLapseQ8 = 0;
+		definition.TemperatureSaturationQ8 = 0;
+		const auto time = weather::ResolveTime(weather::InitialAnchor(definition), tick);
+		REQUIRE(time);
+		const auto uniforms = WeatherUniformsOf(definition, *time, *grid);
+		const auto cancelCommand = [](SDL_GPUCommandBuffer *command) {
+			(void)SDL_CancelGPUCommandBuffer(command);
+		};
+		std::unique_ptr<SDL_GPUCommandBuffer, decltype(cancelCommand)> command(
+			SDL_AcquireGPUCommandBuffer(device), cancelCommand
+		);
+		REQUIRE(command);
+		SDL_GPUStorageBufferReadWriteBinding binding{};
+		binding.buffer = output.get();
+		auto *pass = SDL_BeginGPUComputePass(command.get(), nullptr, 0, &binding, 1);
+		REQUIRE(pass);
+		SDL_BindGPUComputePipeline(pass, pipeline.get());
+		SDL_PushGPUComputeUniformData(command.get(), 0, &uniforms, sizeof(uniforms));
+		SDL_DispatchGPUCompute(pass, (CASES + 63) / 64, 1, 1);
+		SDL_EndGPUComputePass(pass);
+		REQUIRE(SDL_SubmitGPUCommandBuffer(command.release()));
+		const auto actual = Download(device, output.get(), CASES);
+		bool hasPositiveDensity = false;
+		bool hasZeroEnvelope = false;
+		for (uint32_t index = 0; index < CASES; ++index) {
+			const weather::CellCoordinate coordinate =
+				index < 72
+					? weather::
+						  CellCoordinate{horizontal[index / 9][0], -4 + int32_t(index % 9), horizontal[index / 9][1]}
+				: index == 72 ? weather::CellCoordinate{INT32_MIN, INT32_MIN, INT32_MIN}
+							  : weather::CellCoordinate{INT32_MAX, INT32_MAX, INT32_MAX};
+			const auto expected = weather::Evaluate(definition, *time, coordinate);
+			hasPositiveDensity |= expected.Codes[0] > 0;
+			const int64_t altitude = int64_t(coordinate.Y) - definition.BaseCell;
+			hasZeroEnvelope |= altitude < 0 || uint64_t(altitude) >= definition.ThicknessCells;
+			uint32_t expectedWord = 0;
+			for (uint32_t lane = 0; lane < 4; ++lane)
+				expectedWord |= uint32_t(expected.Codes[lane]) << (lane * 8);
+			CAPTURE(shift, tick, index);
+			REQUIRE(
+				actual[index][0] ==
+				(expected.Codes[0] | weather::PrecipitationCode(definition, *time, coordinate.X, coordinate.Z)
+										 << 8)
 			);
-			REQUIRE(command);
-			SDL_GPUStorageBufferReadWriteBinding binding{};
-			binding.buffer = output.get();
-			auto *pass = SDL_BeginGPUComputePass(command.get(), nullptr, 0, &binding, 1);
-			REQUIRE(pass);
-			SDL_BindGPUComputePipeline(pass, pipeline.get());
-			SDL_PushGPUComputeUniformData(command.get(), 0, &uniforms, sizeof(uniforms));
-			SDL_DispatchGPUCompute(pass, (CASES + 63) / 64, 1, 1);
-			SDL_EndGPUComputePass(pass);
-			REQUIRE(SDL_SubmitGPUCommandBuffer(command.release()));
-			const auto actual = Download(device, output.get(), CASES);
-			bool hasPositiveDensity = false;
-			bool hasZeroEnvelope = false;
-			for (uint32_t index = 0; index < CASES; ++index) {
-				const weather::CellCoordinate coordinate =
-					index < 72
-						? weather::
-							  CellCoordinate{horizontal[index / 9][0], -4 + int32_t(index % 9), horizontal[index / 9][1]}
-					: index == 72 ? weather::CellCoordinate{INT32_MIN, INT32_MIN, INT32_MIN}
-								  : weather::CellCoordinate{INT32_MAX, INT32_MAX, INT32_MAX};
-				const auto expected = weather::Evaluate(definition, *time, coordinate);
-				hasPositiveDensity |= expected.Codes[0] > 0;
-				const int64_t altitude = int64_t(coordinate.Y) - definition.BaseCell;
-				hasZeroEnvelope |= altitude < 0 || uint64_t(altitude) >= definition.ThicknessCells;
-				uint32_t expectedWord = 0;
-				for (uint32_t lane = 0; lane < 4; ++lane)
-					expectedWord |= uint32_t(expected.Codes[lane]) << (lane * 8);
-				CAPTURE(shift, tick, index);
-				REQUIRE(actual[index][0] == uint32_t(expected.Codes[0]));
-				REQUIRE(actual[index][1] == expectedWord);
-			}
-			CAPTURE(shift, tick);
-			REQUIRE(hasPositiveDensity);
-			REQUIRE(hasZeroEnvelope);
+			REQUIRE(actual[index][1] == expectedWord);
 		}
+		CAPTURE(shift, tick);
+		REQUIRE(hasPositiveDensity);
+		REQUIRE(hasZeroEnvelope);
+	};
+	for (const auto &field : fields)
+		for (const uint32_t shift : {0u, 10u})
+			for (const uint64_t tick :
+				 {uint64_t{0}, uint64_t{128}, uint64_t{250}, uint64_t{256}, uint64_t{1333}, UINT64_MAX})
+				check(field->Definition, shift, tick);
+}
+
+// The tornado the shaders compute is the one gameplay samples, up to a device's sine and exponential.
+static void CheckVortexMatchesGameplay(test::FixtureDevice &fixture) {
+	auto *device = static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device);
+	std::ifstream includeFile(
+		std::filesystem::path(MONO_SOURCE_ROOT) / "mono.engine/resources/shaders/weather-vortex.glsl",
+		std::ios::binary
+	);
+	REQUIRE(includeFile.good());
+	const std::string vortexSource{std::istreambuf_iterator<char>(includeFile), {}};
+	const std::string source = "#version 450\n" + vortexSource + R"(
+layout(local_size_x = 64) in;
+layout(set = 1, binding = 0, std430) writeonly buffer Results { vec2 values[]; } outputBuffer;
+layout(set = 2, binding = 0) uniform Pass { VortexField Field; vec4 Positions[64]; } pass;
+void main() {
+	uint index = gl_GlobalInvocationID.x;
+	VortexSample air = SampleVortex(pass.Field, pass.Positions[index].xyz);
+	outputBuffer.values[index * 4u] = air.Wind.xy;
+	outputBuffer.values[index * 4u + 1u] = vec2(air.Wind.z, air.PressureDeficit);
+	outputBuffer.values[index * 4u + 2u] = vec2(air.Condensation, air.Debris);
+	outputBuffer.values[index * 4u + 3u] = vec2(air.Influence, 0.0);
+}
+)";
+	const auto releasePipeline = [device](SDL_GPUComputePipeline *pipeline) {
+		SDL_ReleaseGPUComputePipeline(device, pipeline);
+	};
+	std::unique_ptr<SDL_GPUComputePipeline, decltype(releasePipeline)> pipeline(
+		RuntimeWeatherOraclePipeline(device, source, "weather-vortex-oracle.comp", 1), releasePipeline
+	);
+	INFO(SDL_GetError());
+	REQUIRE(pipeline);
+	constexpr uint32_t CASES = 64;
+	SDL_GPUBufferCreateInfo bufferInfo{};
+	bufferInfo.usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
+	bufferInfo.size = CASES * 4 * sizeof(std::array<uint32_t, 2>);
+	const auto releaseBuffer = [device](SDL_GPUBuffer *buffer) { gpu::ReleaseBuffer(device, buffer); };
+	std::unique_ptr<SDL_GPUBuffer, decltype(releaseBuffer)> output(
+		gpu::CreateBuffer(device, &bufferInfo), releaseBuffer
+	);
+	REQUIRE(output);
+
+	scene::WeatherVortex weak;
+	weak.Energy = 0.3f;
+	weak.CounterClockwise = false;
+	weak.UpperWindMetresPerSecond = {};
+	weak.GroundFriction = 0;
+	for (const auto &vortex : {scene::WeatherVortex{}, weak}) {
+		const auto field = scene::PrepareVortex(vortex, 4321.75);
+		struct {
+			VortexUniform Field;
+			std::array<glm::vec4, CASES> Positions{};
+		} uniforms{.Field = VortexUniformOf(field)};
+		std::array<core::Vector3, CASES> positions;
+		for (uint32_t index = 0; index < CASES; ++index) {
+			// A spiral out to four influence radii, from under the foot to over the top.
+			const float radius = index == 0 ? 0 : 0.5f * std::pow(1.13f, float(index));
+			const float angle = float(index) * 2.4f;
+			const float height = float(index % 9) * 55 - 10;
+			positions[index] = field.CentreMetres +
+							   core::Vector3{std::cos(angle) * radius, height, std::sin(angle) * radius};
+			uniforms.Positions[index] = {positions[index].X, positions[index].Y, positions[index].Z, 0};
+		}
+		const auto cancelCommand = [](SDL_GPUCommandBuffer *command) {
+			(void)SDL_CancelGPUCommandBuffer(command);
+		};
+		std::unique_ptr<SDL_GPUCommandBuffer, decltype(cancelCommand)> command(
+			SDL_AcquireGPUCommandBuffer(device), cancelCommand
+		);
+		REQUIRE(command);
+		SDL_GPUStorageBufferReadWriteBinding binding{};
+		binding.buffer = output.get();
+		auto *pass = SDL_BeginGPUComputePass(command.get(), nullptr, 0, &binding, 1);
+		REQUIRE(pass);
+		SDL_BindGPUComputePipeline(pass, pipeline.get());
+		SDL_PushGPUComputeUniformData(command.get(), 0, &uniforms, sizeof(uniforms));
+		SDL_DispatchGPUCompute(pass, 1, 1, 1);
+		SDL_EndGPUComputePass(pass);
+		REQUIRE(SDL_SubmitGPUCommandBuffer(command.release()));
+		const auto words = Download(device, output.get(), CASES * 4);
+		float strongest = 0, thickest = 0;
+		for (uint32_t index = 0; index < CASES; ++index) {
+			const auto value = [&](uint32_t lane) {
+				return std::bit_cast<float>(words[index * 4 + lane / 2][lane % 2]);
+			};
+			const auto expected = scene::SampleVortex(field, positions[index]);
+			CAPTURE(index, positions[index].X, positions[index].Y, positions[index].Z);
+			const core::Vector3 wind{value(0), value(1), value(2)};
+			CHECK((wind - expected.WindMetresPerSecond).Magnitude() < 0.1f);
+			CHECK(std::abs(value(3) - expected.PressureDeficitHectopascals) < 0.05f);
+			CHECK(std::abs(value(4) - expected.Condensation) < 0.005f);
+			CHECK(std::abs(value(5) - expected.Debris) < 0.005f);
+			CHECK(std::abs(value(6) - expected.Influence) < 0.001f);
+			strongest = std::max(strongest, wind.Magnitude());
+			thickest = std::max(thickest, value(4));
+		}
+		CHECK(strongest > 30);
+		CHECK(thickest > 0.1f);
+	}
 }
 
 TEST_CASE(
@@ -1528,4 +1732,5 @@ TEST_CASE(
 	CheckGeneratedWordsMatchCanonical(fixture);
 	CheckCompactDensityDecode(fixture);
 	CheckDensityShortcut(fixture);
+	CheckVortexMatchesGameplay(fixture);
 }

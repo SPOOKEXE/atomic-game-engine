@@ -1,5 +1,7 @@
 #include "PartInternal.hpp"
 
+#include <engine/scene/CollisionShapes.hpp>
+
 #include <algorithm>
 #include <array>
 #include <cassert>
@@ -8,6 +10,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace engine::scene {
@@ -30,9 +33,24 @@ namespace engine::scene {
 		const Pivot *pivot = store.Get<Pivot>(instance);
 		const core::CFrame placement = pivot == nullptr ? target : target * pivot->Offset.Inverse();
 
+		const Transform *transform = store.Get<Transform>(instance);
+		if (transform == nullptr) return false;
+		const core::CFrame carry = placement * transform->Frame.Inverse();
+
 		// Through the same helper a property write uses, so a script pivoting a
 		// part and an author dragging one leave the world in the same state.
-		return part_detail::PlaceInstance(store, instance, placement);
+		part_detail::PlaceInstance(store, instance, placement);
+
+		// Transforms are world space, so whatever is inside moves by the same
+		// amount. Gathered first: a write during the walk can move rows.
+		std::vector<std::pair<ecs::Entity, core::CFrame>> inside;
+		store.EachDescendant(instance, [&](ecs::Entity child) {
+			if (const Transform *held = store.Get<Transform>(child))
+				inside.emplace_back(child, carry * held->Frame);
+		});
+		for (const auto &[child, frame] : inside)
+			part_detail::PlaceInstance(store, child, frame);
+		return true;
 	}
 
 	size_t BulkMoveTo(
@@ -87,7 +105,7 @@ namespace engine::scene {
 		return true;
 	}
 
-	float VolumeOf(const Collider &collider) {
+	float VolumeOf(const Collider &collider, const CollisionShapes *shapes) {
 		// Half-extents, as everywhere else in this module - `InverseInertiaOf`
 		// reads the same field the same way.
 		const float x = std::max(collider.Extent.X, 0.0f);
@@ -109,12 +127,19 @@ namespace engine::scene {
 			return std::numbers::pi_v<float> * x * x * (2.0f * y) +
 				   (4.0f / 3.0f) * std::numbers::pi_v<float> * x * x * x;
 
+		case ShapeKind::Compound:
+			// The box of a bowl or a ring is mostly air, so a compound weighs
+			// what its hulls do.
+			if (const collision::CompoundHull *compound =
+					shapes == nullptr ? nullptr : shapes->FindCompound(collider.Geometry))
+				return compound->Mass.Volume;
+			return 8.0f * x * y * z;
+
 		case ShapeKind::Hull:
 		case ShapeKind::Mesh:
 			// **The part's bound, not the baked geometry's volume**, and the
-			// difference is deliberate. This module has no edge to `collision`
-			// and should not grow one to weigh a crate: a density times a volume
-			// is what a *part* weighs, `scene::Bounds` is the extent a part is
+			// difference is deliberate: a density times a volume is what a
+			// *part* weighs, `scene::Bounds` is the extent a part is
 			// drawn at, and a hull that is a good fit for its part differs from
 			// that box by a factor a designer will not notice and cannot be
 			// surprised by. A hull that is *not* a good fit for its part is a
@@ -126,7 +151,12 @@ namespace engine::scene {
 		return 0.0f;
 	}
 
-	float MassOf(const Collider &collider, const RigidBody &body, const PhysicsProperties *properties) {
+	float MassOf(
+		const Collider &collider,
+		const RigidBody &body,
+		const PhysicsProperties *properties,
+		const CollisionShapes *shapes
+	) {
 		if (properties == nullptr || !properties->Custom) {
 			return std::max(body.Mass, 0.0f);
 		}
@@ -135,7 +165,7 @@ namespace engine::scene {
 		// weightless.** A part with no extent is a scene being built rather than
 		// a thing with no substance, and a mass of zero is what the solver reads
 		// as immovable - the opposite of what a density of nearly nothing means.
-		const float volume = VolumeOf(collider);
+		const float volume = VolumeOf(collider, shapes);
 		if (!(volume > 0.0f) || !(properties->Density > 0.0f)) {
 			return std::max(body.Mass, 0.0f);
 		}

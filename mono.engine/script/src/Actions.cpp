@@ -14,6 +14,7 @@
 #include <engine/gui/Input.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/script/Actions.hpp>
+#include <engine/script/InputEdges.hpp>
 
 #include <algorithm>
 #include <utility>
@@ -115,25 +116,122 @@ namespace engine::script {
 		);
 		report.Position = core::Vector3{event.Position.X, event.Position.Y, 0.0f};
 		report.Delta = core::Vector3{event.Delta.X, event.Delta.Y, 0.0f};
+		report.Contact = event.Contact;
+		return report;
+	}
+
+	core::Name TouchSignalOf(scene::TouchEventKind kind) {
+		switch (kind) {
+		case scene::TouchEventKind::Pinch:
+			return core::Name("TouchPinch");
+		case scene::TouchEventKind::Rotate:
+			return core::Name("TouchRotate");
+		case scene::TouchEventKind::Pan:
+			return core::Name("TouchPan");
+		case scene::TouchEventKind::Swipe:
+			return core::Name("TouchSwipe");
+		case scene::TouchEventKind::LongPress:
+			return core::Name("TouchLongPress");
+		default:
+			return core::Name("TouchTap");
+		}
+	}
+
+	void FollowTouch(InputReport &held, const InputReport &now) {
+		const core::Vector3 moved = now.Position - held.Position;
+		const core::Vector3 delta = held.Delta;
+		held = now;
+		if (now.Delta != core::Vector3{}) return;
+		held.Delta = moved == core::Vector3{} ? delta : moved;
+	}
+
+	size_t PressesBeforeInput(std::span<const gui::GuiEvent> events) {
+		for (size_t count = events.size(); count > 0; count--) {
+			const gui::EventKind kind = events[count - 1].Kind;
+			if (kind == gui::EventKind::InputBegan || kind == gui::EventKind::MouseButton2Began) return count;
+		}
+		return 0;
+	}
+
+	uint64_t InputEdges::TouchUntil(const scene::TouchState &touches) const {
+		const uint64_t from = TouchFrom(touches);
+		for (uint64_t index = from; index < touches.Written; index++) {
+			const scene::TouchEvent &lift = touches.At(index);
+			if (lift.Kind != scene::TouchEventKind::Ended) continue;
+			for (uint64_t landed = from; landed < index; landed++) {
+				const scene::TouchEvent &event = touches.At(landed);
+				if (event.Kind == scene::TouchEventKind::Started && event.Contact == lift.Contact)
+					return index;
+			}
+		}
+		return touches.Written;
+	}
+
+	bool TouchForgotten(const InputReport &held, uint32_t landed) {
+		return held.State == core::Name("End") && landed - held.Contact > LIFTED_TOUCHES_KEPT;
+	}
+
+	InputReport GuiReport(const gui::GuiEvent &event, const scene::InputState *input) {
+		InputReport report;
+		report.Position = core::Vector3{event.Position.X, event.Position.Y, 0.0f};
+		const bool touched = event.Finger != 0;
+		report.Contact = event.Finger;
+		const scene::InputSource primary =
+			touched ? scene::InputSource::Touch : scene::InputSource::MouseButton1;
+		switch (event.Kind) {
+		case gui::EventKind::InputBegan:
+			report.Source = primary;
+			report.State = core::Name("Begin");
+			break;
+		case gui::EventKind::InputEnded:
+			report.Source = primary;
+			report.State = core::Name("End");
+			break;
+		case gui::EventKind::MouseButton2Began:
+			report.Source = scene::InputSource::MouseButton2;
+			report.State = core::Name("Begin");
+			break;
+		case gui::EventKind::MouseButton2Ended:
+			report.Source = scene::InputSource::MouseButton2;
+			report.State = core::Name("End");
+			break;
+		case gui::EventKind::Scrolled:
+			report.Source = scene::InputSource::MouseWheel;
+			report.State = core::Name("Change");
+			report.Position.Z = event.Wheel;
+			report.Delta.Z = event.Wheel;
+			break;
+		default:
+			report.Source = touched ? scene::InputSource::Touch : scene::InputSource::MouseMovement;
+			report.State = core::Name("Change");
+			if (input != nullptr && !touched) {
+				report.Delta = core::Vector3{input->MouseDelta.X, input->MouseDelta.Y, 0.0f};
+			}
+			break;
+		}
 		return report;
 	}
 
 	bool TouchTaken(const ecs::Store &store, const scene::TouchEvent &event) {
-		if (event.Kind == scene::TouchEventKind::Pinch) {
+		if (event.Kind == scene::TouchEventKind::Pinch || event.Kind == scene::TouchEventKind::Rotate) {
 			return gui::ScreenTakesInputAt(store, event.Position) ||
 				   gui::ScreenTakesInputAt(store, event.Other);
 		}
 		return gui::ScreenTakesInputAt(store, event.StartPosition);
 	}
 
-	bool InterfaceHasPointer(std::span<const gui::GuiEvent> events, const scene::InputState *input) {
+	bool InterfaceHasPointer(
+		const ecs::Store &store, std::span<const gui::GuiEvent> events, const scene::InputState *input
+	) {
 		if (input != nullptr && input->PointerElsewhere) return true;
 		for (const gui::GuiEvent &event : events) {
-			if (event.Kind != gui::EventKind::MouseLeave) {
+			// A finger's events say nothing of the mouse. `TouchTaken` answers for it.
+			if (event.Kind != gui::EventKind::MouseLeave && !event.Passive && event.Finger == 0) {
 				return true;
 			}
 		}
-		return false;
+		return input != nullptr && input->WheelDelta != 0.0f &&
+			   gui::ScreenTakesInputAt(store, input->MousePosition);
 	}
 
 	bool InterfaceHasKeyboard(const ecs::Store &store) {
@@ -193,10 +291,27 @@ namespace engine::script {
 		Bound.clear();
 	}
 
-	const BoundAction *ActionStack::ClaimingFrom(uint16_t key, size_t &position) const {
+	bool ActionStack::Admit(const InputReport &report, bool taken) {
+		const auto held = std::find_if(Held.begin(), Held.end(), [&report](const InputClaim &claim) {
+			return claim.Key == report.Key && claim.Source == report.Source &&
+				   claim.Contact == report.Contact;
+		});
+		const bool heard = held != Held.end();
+		if (report.State == core::Name("Begin")) {
+			if (!taken && !heard)
+				Held.push_back({.Key = report.Key, .Source = report.Source, .Contact = report.Contact});
+			return !taken;
+		}
+		if (heard && report.State == core::Name("End")) Held.erase(held);
+		return heard || !taken;
+	}
+
+	const BoundAction *ActionStack::ClaimingFrom(const InputReport &report, size_t &position) const {
 		for (size_t index = position; index < Bound.size(); index++) {
 			const BoundAction &action = Bound[index];
-			if (std::find(action.Keys.begin(), action.Keys.end(), key) != action.Keys.end()) {
+			if (std::ranges::any_of(action.Claims, [&report](const InputClaim &claim) {
+					return claim.Covers(report);
+				})) {
 				position = index + 1;
 				return &action;
 			}

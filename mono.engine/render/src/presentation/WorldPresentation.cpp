@@ -3,6 +3,8 @@
 #include "presentation/PresentationSourceDamage.hpp"
 #include "presentation/PresentationSourceOrder.hpp"
 #include "presentation/PresentationSourceRows.hpp"
+#include "weather/DomeCloudShadows.hpp"
+#include "weather/WeatherVortexGpu.hpp"
 
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Log.hpp>
@@ -16,6 +18,7 @@
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/render/Renderer.hpp>
+#include <engine/render/interface/AdornmentGeometry.hpp>
 #include <engine/render/presentation/Animation.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/scene/Attachments.hpp>
@@ -23,7 +26,6 @@
 #include <engine/scene/Interpolation.hpp>
 #include <engine/scene/MakeDrawInstance.hpp>
 #include <engine/scene/Services.hpp>
-#include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/CameraContinuation.hpp>
@@ -32,11 +34,12 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/LocalIntent.hpp>
-#include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/content/ContentEffect.hpp>
 #include <engine/scene/content/ShaderLens.hpp>
 #include <engine/scene/environment/LightEmitter.hpp>
 #include <engine/scene/environment/LocalLight.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
+#include <engine/scene/meshes/Skinning.hpp>
 #include <engine/weather/Clock.hpp>
 
 #include <algorithm>
@@ -94,7 +97,7 @@ namespace engine::render {
 	void ResolveEyeBody(ecs::Store &store, View &view) {
 		view.EyeRig = 0;
 		if (!view.EyePlayer) return;
-		ENGINE_PROFILE_CAT("eye body resolve", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("eye body resolve", core::ProfileCategory::Portals);
 		const auto *held = store.Resource<scene::CameraCharacterHold>();
 		bool ambiguous = false;
 		store.Each<const scene::PlayerIdentity, const scene::PlayerCharacters>(
@@ -505,6 +508,16 @@ namespace engine::render {
 				signature = FoldPresentationSpan(
 					signature, std::span<const scene::GpuParticleSpawnSample>(field.SpawnSamples)
 				);
+			const auto &fall = packet.Precipitation;
+			signature = FoldPresentationObject(signature, fall.BoundMillimetresPerHour);
+			signature = FoldPresentationObject(signature, fall.Scale);
+			signature = FoldPresentationObject(signature, fall.PathWindMetresPerSecond);
+			signature = FoldPresentation(signature, fall.AuthoredSamples);
+			signature = FoldPresentation(signature, packet.VortexCount);
+			signature = FoldPresentationObject(signature, packet.VortexScale);
+			for (const auto &vortex : std::span(packet.Vortices).first(packet.VortexCount))
+				signature = FoldPresentationObject(signature, VortexUniformOf(vortex));
+			signature = FoldPresentation(signature, fall.SizedStones);
 			const auto &flow = packet.ForceField;
 			signature = FoldCFrame(signature, flow.Frame);
 			signature = FoldPresentationObject(signature, flow.Vector);
@@ -537,6 +550,10 @@ namespace engine::render {
 			signature = FoldPresentation(signature, volume.ShadowSteps);
 			signature = FoldPresentation(signature, volume.Seed);
 			signature = FoldPresentation(signature, static_cast<uint8_t>(volume.Shape));
+			if (volume.Vortex) {
+				signature = FoldPresentationObject(signature, VortexUniformOf(*volume.Vortex));
+				signature = FoldPresentation(signature, volume.VortexDebris ? 2u : 1u);
+			}
 			return FoldPresentation(signature, volume.Enabled ? 1u : 0u);
 		}
 
@@ -639,13 +656,6 @@ namespace engine::render {
 			return signature;
 		}
 
-		bool WeatherShadowLayerPresent(const scene::Environment &environment) {
-			const auto &weather = environment.Weather;
-			return environment.HasWeatherCompute && weather.Enabled && environment.HasClouds &&
-				   weather.ShadowsEnabled && weather.ShadowStrength > 0 && weather.ShadowDistanceMetres > 0 &&
-				   environment.CloudLayer.Density > 0 && environment.CloudLayer.Cover > 0;
-		}
-
 		uint64_t FoldWeatherState(uint64_t signature, const scene::Environment &environment) {
 			const auto &controls = environment.Weather;
 			signature = FoldPresentation(signature, environment.CloudProvider.Id);
@@ -690,8 +700,33 @@ namespace engine::render {
 					 controls.StormIntensity,
 					 controls.HailIntensity,
 					 controls.LightningRate,
+					 controls.CellStrength,
+					 controls.CellSpacingMetres,
+					 controls.CellLifetimeSeconds,
+					 controls.CellUpdraftMetresPerSecond,
+					 controls.ColdPoolCelsius,
+					 controls.ColdPoolDepthMetres,
+					 controls.FrontDropCelsius,
+					 controls.FrontHeadingDegrees,
+					 controls.FrontOffsetMetres,
+					 controls.FrontSpeedMetresPerSecond,
+					 controls.FrontWidthMetres,
+					 controls.RainEvaporation,
 				 })
 				signature = FoldPresentationObject(signature, scalar == 0 ? 0.0f : scalar);
+			const auto sounding = scene::SoundingOf(controls);
+			signature = FoldPresentation(signature, sounding.Count);
+			for (uint32_t level = 0; level < sounding.Count; ++level) {
+				const auto &values = sounding.Levels[level];
+				for (const float scalar :
+					 {values.AltitudeMetres,
+					  values.TemperatureCelsius,
+					  values.VapourMixingRatio,
+					  values.WindMetresPerSecond.X,
+					  values.WindMetresPerSecond.Y,
+					  values.WindMetresPerSecond.Z})
+					signature = FoldPresentationObject(signature, scalar == 0 ? 0.0f : scalar);
+			}
 			signature = FoldPresentation(signature, controls.Seed);
 			signature = FoldPresentation(signature, controls.AlgorithmVersion);
 			signature = FoldPresentation(signature, controls.DefinitionRevision);
@@ -762,7 +797,7 @@ namespace engine::render {
 			 environment.Textures.Left.IsValid() || environment.Textures.Right.IsValid() ||
 			 environment.Textures.Up.IsValid() || environment.Textures.Down.IsValid());
 		return texturedSky || modes.Skybox == 2 || modes.Atmosphere != 0 || modes.Clouds != 0 ||
-			   WeatherShadowLayerPresent(environment);
+			   CloudCastsShadow(environment);
 	}
 
 	uint64_t
@@ -850,8 +885,10 @@ namespace engine::render {
 		const size_t lensCount = std::min<size_t>(lighting.ShaderLensCount, std::size(lighting.ShaderLenses));
 		const size_t wormholeCount = std::min<size_t>(lighting.WormholeCount, std::size(lighting.Wormholes));
 		uint64_t &objects = signatures.Objects;
-		const bool objectLayer = !view.Instances.empty() || view.Grid.Enabled ||
-								 state.PostProcess.IsValid() || lensCount != 0 || wormholeCount != 0;
+		const bool adorned = view.Adornments != nullptr && !view.Adornments->Empty();
+		const bool objectLayer = !view.Instances.empty() || view.Grid.Enabled || adorned ||
+								 state.PostProcess.IsValid() || lensCount != 0 || wormholeCount != 0 ||
+								 !view.Bodies.empty();
 		if (objectLayer) {
 			objects = InstanceRowsSignature(view);
 			objects = FoldPresentationSpan(objects, view.JointFrames);
@@ -859,6 +896,7 @@ namespace engine::render {
 			objects = FoldPresentationObject(objects, view.VisibilityCameraFrame());
 			objects = FoldPresentationObject(objects, view.Camera);
 			objects = FoldPresentation(objects, projection);
+			objects = FoldPresentationObject(objects, view.EdgeFade);
 			objects = FoldPresentation(objects, view.World);
 			objects = FoldPresentation(objects, view.WorldName.Id());
 			objects = FoldPresentation(objects, contentOwners);
@@ -871,6 +909,14 @@ namespace engine::render {
 			objects = FoldPresentationObject(objects, view.RainExposureExtentMetres);
 			// Deformer springs and filters move on the world clock alone.
 			if (!view.MeshDeformers.empty()) objects = FoldPresentationObject(objects, view.DeformSeconds);
+			// What was asked of them. `Renderer::TextureAnimationSignature` says
+			// whether they are still moving.
+			for (const GpuBodyFieldView &bodies : view.Bodies) {
+				objects = FoldPresentation(objects, bodies.Source.Id);
+				objects = FoldPresentation(objects, bodies.DefinitionRevision);
+				objects = FoldCFrame(objects, bodies.Frame);
+				objects = FoldPresentationObject(objects, bodies.Gravity);
+			}
 			// GroundGrid has padding after Enabled. Hash its visible fields so a
 			// fresh View with identical authored values keeps the same cache key.
 			objects = FoldGroundGrid(objects, view.Grid);
@@ -882,6 +928,7 @@ namespace engine::render {
 				objects = FoldPresentation(objects, source.Source);
 				objects = FoldPresentation(objects, source.Highlight);
 			}
+			objects = FoldPresentation(objects, adorned ? view.Adornments->Revision() : 0);
 			objects = FoldPresentation(objects, state.Animation);
 			objects = FoldPresentation(objects, state.Resources);
 			objects = FoldPresentation(objects, state.PostProcess.Id());
@@ -911,7 +958,7 @@ namespace engine::render {
 		// of them must not redraw an identical scene.
 		const scene::Environment &environment = lighting.EnvironmentState;
 		const EnvironmentUniformModes environmentModes = EnvironmentModesOf(environment);
-		const bool weatherShadows = WeatherShadowLayerPresent(environment);
+		const bool cloudShadows = CloudCastsShadow(environment);
 		if (!EnvironmentLayerPresent(lighting)) {
 			environmentSignature = 0;
 		} else {
@@ -960,8 +1007,8 @@ namespace engine::render {
 						FoldPresentationObject(environmentSignature, environment.CloudVolume);
 				}
 			}
-			if (environmentModes.Clouds == 3 || weatherShadows) {
-				if (weatherShadows) {
+			if (environmentModes.Clouds == 3 || cloudShadows) {
+				if (cloudShadows) {
 					environmentSignature =
 						FoldPresentationObject(environmentSignature, environment.CloudLayer.Density);
 					environmentSignature =
@@ -1036,7 +1083,11 @@ namespace engine::render {
 					return image != 0;
 				}
 			);
-		const bool portalLayer = eyeLayer || !view.Surfaces.empty() || !view.Foreign.empty();
+		for (const DoorwayPicture &picture : view.DoorwayPictures) {
+			portals = FoldPresentation(portals, picture.Mouth);
+			portals = FoldPresentation(portals, picture.Revision);
+		}
+		const bool portalLayer = eyeLayer || !view.Surfaces.empty();
 		if (portalLayer) {
 			portals = FoldPresentation(portals, contentOwners);
 			if (eyeLayer) {
@@ -1052,8 +1103,6 @@ namespace engine::render {
 			portals = FoldPresentation(portals, projection);
 			portals = FoldPresentation(portals, state.SurfaceBounces);
 			portals = FoldPresentation(portals, state.SurfaceLimit);
-			portals = FoldPresentation(portals, scene::SignatureOf(view.Foreign));
-			portals = FoldPresentationSpan(portals, view.ForeignJointFrames);
 
 			portals = FoldPresentation(portals, view.Surfaces.size());
 			for (const SurfaceView &surface : view.Surfaces) {
@@ -1066,25 +1115,12 @@ namespace engine::render {
 				portals = FoldPresentationObject(portals, surface.PaneNear);
 				portals = FoldPresentationObject(portals, surface.PaneFar);
 				portals = FoldPresentationObject(portals, surface.Projection);
-				portals = FoldPresentationObject(portals, surface.Mapping);
 				portals = FoldPresentationObject(portals, surface.Width);
 				portals = FoldPresentationObject(portals, surface.Height);
 				portals = FoldPresentationObject(portals, surface.ImageOpacity);
 				portals = FoldPresentationObject(portals, surface.Effect);
 				portals = FoldPresentationObject(portals, surface.TagFilter);
 				portals = FoldPresentationObject(portals, surface.FPS);
-				portals = FoldPresentationObject(portals, surface.InstanceFirst);
-				portals = FoldPresentationObject(portals, surface.InstanceCount);
-				portals = FoldPresentation(portals, surface.OverrideLighting ? 1u : 0u);
-				// A surface reads its own lighting only when it overrides the view's.
-				// Folded by field, since the whole WorldLighting is several kilobytes
-				// and a mirror ball carries a thousand surfaces.
-				if (surface.OverrideLighting) {
-					portals = FoldWorldLighting(portals, surface.Lighting);
-					portals = FoldPresentation(portals, surface.Lights.size());
-					for (const SceneLight &light : surface.Lights)
-						portals = FoldSceneLight(portals, light);
-				}
 			}
 		}
 		return signatures;
@@ -1532,17 +1568,20 @@ namespace engine::render {
 
 	size_t
 	CollectParticleBatches(ecs::Store &store, ParticleFrame &frame, const ParticleBatchSelection &selection) {
-		ENGINE_PROFILE_CAT("collect particle batches", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("collect particle batches", core::ProfileCategory::Particles);
 		auto *system = store.ResourceMutable<effects::ParticleSystem>();
 		const core::Name sourceWorld(store.Name());
 		const uint64_t sourceRevision = system == nullptr ? 0 : system->PresentationRevision;
 		const uint64_t sourceLayoutRevision = system == nullptr ? 0 : system->LayoutRevision;
 		const uint64_t sourceResidentRevision = system == nullptr ? 0 : system->ResidentRevision;
-		if (frame.SourceWorld == sourceWorld && frame.SourceRevision == sourceRevision &&
+		const world::WorldOrigin origin = world::WorldOriginOf(store);
+		const bool moved = world::MoveBetween(frame.Origin, origin) != core::Vector3{};
+		frame.Origin = origin;
+		if (!moved && frame.SourceWorld == sourceWorld && frame.SourceRevision == sourceRevision &&
 			frame.SourceLayoutRevision == sourceLayoutRevision &&
 			frame.SourceResidentRevision == sourceResidentRevision &&
 			frame.SourceSelection == selection.Name && frame.SourceSelectionRevision == selection.Revision) {
-			ENGINE_PROFILE_CAT("collect effects.reuse", core::ProfileCategory::Render);
+			ENGINE_PROFILE_CAT("collect effects.reuse", core::ProfileCategory::Particles);
 			return frame.Batches.size();
 		}
 
@@ -1582,7 +1621,7 @@ namespace engine::render {
 		frame.BlockCount = static_cast<uint32_t>(system->Blocks.size());
 
 		if (!rebuildLayout && refreshResident) {
-			ENGINE_PROFILE_CAT("collect effects.resident", core::ProfileCategory::Render);
+			ENGINE_PROFILE_CAT("collect effects.resident", core::ProfileCategory::Particles);
 			for (size_t at = 0; at < frame.Batches.size(); at++) {
 				ParticleBatch &batch = frame.Batches[at];
 				assert(batch.Index < system->Blocks.size());
@@ -1610,7 +1649,7 @@ namespace engine::render {
 		// metadata while changed block values refresh around it. The emitter
 		// fields copied below are the ones `BatchKeyOf` in `ParticleSystem.cpp` folds; keep the
 		// two lists the same.
-		ENGINE_PROFILE_CAT("collect effects.layout", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("collect effects.layout", core::ProfileCategory::Particles);
 		store.Each<const effects::ParticleEmitter, const effects::EmitterSlot>(
 			[&](ecs::Entity entity,
 				const effects::ParticleEmitter &emitter,
@@ -1650,6 +1689,23 @@ namespace engine::render {
 		return frame.Batches.size();
 	}
 
+	namespace {
+		// Keeps the part a light sits inside from shadowing it.
+		void HouseLight(const ecs::Store &store, ecs::Entity parent, SceneLight &light) {
+			if (store.Has<scene::Attachment>(parent)) parent = store.ParentOf(parent);
+			const auto *bounds = store.Get<scene::Bounds>(parent);
+			const auto *placed = store.Get<scene::Transform>(parent);
+			if (bounds == nullptr || placed == nullptr) return;
+			const core::Vector3 &half = bounds->HalfExtent;
+			const core::Vector3 local = placed->Frame.PointToObjectSpace(light.Position);
+			if (std::abs(local.X) > half.X || std::abs(local.Y) > half.Y || std::abs(local.Z) > half.Z)
+				return;
+			light.ShadowNear = std::min(half.Magnitude() + 0.05f, std::max(light.Range * 0.5f, 0.05f));
+			light.Housing = placed->Frame.Position;
+			light.HousingReach = std::max(0.01f, 0.5f * std::min({half.X, half.Y, half.Z}));
+		}
+	}
+
 	size_t CollectLights(
 		ecs::Store &store,
 		const core::Vector3 &eye,
@@ -1674,13 +1730,13 @@ namespace engine::render {
 			light.Direction = source.Direction;
 			light.ConeCosine = source.ConeCosine;
 			light.Shadows = bulb.Shadows;
+			HouseLight(store, store.ParentOf(entity), light);
 
 			lights.push_back(light);
 		});
 
 		// A light field is also a real point light at its centre, so it lights
-		// fog, clouds, particles and surfaces and casts shadows. Its shadow map
-		// starts past the parent part, which would otherwise hide it entirely.
+		// fog, clouds, particles and surfaces and casts shadows.
 		store.Each<const scene::LightEmitter>([&](ecs::Entity entity, const scene::LightEmitter &emitter) {
 			scene::ShaderLensState field;
 			if (!scene::ResolveLightEmitter(store, entity, emitter, field)) return;
@@ -1693,8 +1749,7 @@ namespace engine::render {
 				field.Colour.B * field.Strength
 			};
 			light.Shadows = true;
-			if (const auto *bounds = store.Get<scene::Bounds>(store.ParentOf(entity)))
-				light.ShadowNear = bounds->HalfExtent.Magnitude() + 0.05f;
+			HouseLight(store, store.ParentOf(entity), light);
 			lights.push_back(light);
 		});
 
@@ -1778,7 +1833,8 @@ namespace engine::render {
 
 		std::vector<core::Name> candidates;
 		const auto addCandidate = [&](core::Name name) {
-			if (name.IsValid() && available->Find(name) != nullptr &&
+			const graph::PipelineDocument *document = name.IsValid() ? available->Find(name) : nullptr;
+			if (document != nullptr && !graph::IsSubgraph(*document) &&
 				std::find(candidates.begin(), candidates.end(), name) == candidates.end()) {
 				candidates.push_back(name);
 			}
@@ -1794,7 +1850,7 @@ namespace engine::render {
 			assert(document != nullptr);
 
 			const core::Name key = WorldPipelineKey(name, world);
-			if (renderer.SetPipelineDocument(key, *document)) {
+			if (renderer.SetPipelineDocument(key, *document, available)) {
 				return key;
 			}
 		}
@@ -1928,7 +1984,7 @@ namespace engine::render {
 		// **The panes, measured once for the whole walk.** A mirror's camera is a
 		// function of its pane and whoever is looking at it, so the renderer needs
 		// the rectangle in order to place that camera for a viewer deeper than the
-		// eye - see `render::SurfaceView::PaneNormal`. Measuring a face is
+		// eye - see `render::SurfaceView::PaneCentre`. Measuring a face is
 		// `GatherSurfacePanes`' business and not this file's: `ReachOf` and the
 		// face's two axes were re-derived in three places once, and a marker drawn
 		// on a face the camera was not projecting off is a debugging aid that lies.
@@ -1958,7 +2014,7 @@ namespace engine::render {
 			[&store, &views, viewer, slots](
 				ecs::Entity entity,
 				const scene::SurfaceCamera &target,
-				const scene::Camera &lens,
+				const scene::Camera &,
 				const scene::Transform &placement
 			) {
 				// A surface camera in storage renders nothing; see
@@ -1976,80 +2032,52 @@ namespace engine::render {
 					return;
 				}
 
+				// **A camera with no pane draws nothing**: parented to the world
+				// rather than to a part, it has no face to reflect through.
+				//
+				// Matched by entity and not by slot. Two cameras naming one index
+				// is a scene mistake the renderer resolves by keeping the first,
+				// and matching on the number here would hand the survivor the
+				// loser's rectangle.
+				const uint32_t at = FirstForCamera(paneOf, entity.Id);
+				if (at == UINT32_MAX) {
+					return;
+				}
+				const scene::SurfacePane &pane = panes[at];
+
+				// Where its camera is: placed for the viewer when there is one,
+				// and where `AimSurfaceCameras` left it otherwise. A pane the
+				// viewer sees edge-on, or from behind when it is one-sided, has no
+				// camera, and neither has one never aimed.
+				scene::SurfaceLens lens;
+				core::CFrame frame = placement.Frame;
+				if (viewer != nullptr) {
+					const auto reflected = scene::ReflectCamera(pane, viewer->VisibilityCameraFrame(), {});
+					if (!reflected.Renders) {
+						return;
+					}
+					lens = reflected.Lens;
+					frame = reflected.Frame;
+				} else if (const auto *fitted = store.template Get<scene::SurfaceLens>(entity);
+						   fitted != nullptr) {
+					lens = *fitted;
+				} else {
+					return;
+				}
+
 				SurfaceView &view = views.emplace_back();
 				view.Index = index;
-				view.Frame = placement.Frame;
+				view.Frame = frame;
 				view.Width = target.Width;
 				view.Height = target.Height;
-
-				// **The rectangle, when this camera is a mirror on a part.** Left
-				// zero otherwise, which is what tells the pass it may not descend
-				// into this pane: a camera parented to the world has no face to
-				// reflect through, and one showing a second world has no local
-				// geometry behind the glass. Both keep the one eye-derived image
-				// they have always had, which is the arrangement that works today.
-				//
-				// **Matched by entity and not by slot.** Two cameras naming one
-				// index is a scene mistake the renderer resolves by keeping the
-				// first, and matching on the number here would hand the survivor
-				// the loser's rectangle - a camera reflecting through a pane it is
-				// not on, which reads as a mirror showing the wrong room.
-				if (const uint32_t at = FirstForCamera(paneOf, entity.Id); at != UINT32_MAX) {
-					const scene::SurfacePane &pane = panes[at];
-					view.PaneCentre = pane.Centre;
-					view.PaneNormal = pane.Normal;
-					view.PaneFirst = pane.First;
-					view.PaneSecond = pane.Second;
-					view.PaneNear = pane.NearPlane;
-					view.PaneFar = pane.FarPlane;
-					view.DoubleSided = pane.DoubleSided;
-					if (viewer != nullptr) {
-						const auto reflected =
-							scene::ReflectCamera(pane, viewer->VisibilityCameraFrame(), {});
-						if (!reflected.Renders) {
-							views.pop_back();
-							return;
-						}
-						view.Frame = reflected.Frame;
-						view.Projection = scene::SurfaceProjection(reflected.Lens, reflected.Frame);
-						view.Mapping = scene::SurfaceMapping(reflected.Lens);
-					}
-				}
-
-				// **The fitted frustum when there is one, and the plain camera
-				// when there is not.** `AimSurfaceCameras` writes a
-				// `SurfaceLens` for every camera it places - which is every one
-				// parented to a part - and that lens is off-axis and possibly
-				// obliquely clipped, neither of which a field of view can say.
-				//
-				// A surface camera parented to the *world* is placed by whoever
-				// authored it and gets no lens, so it keeps the ordinary
-				// perspective build from its `Camera`. `SurfaceCameras.hpp`
-				// promises that arrangement still works, and this is where the
-				// promise is kept.
-				if (viewer != nullptr && view.PaneNormal.Dot(view.PaneNormal) > 0) {
-					// The explicit viewer already resolved this mirror above.
-				} else if (const scene::SurfaceLens *fitted = store.template Get<scene::SurfaceLens>(entity);
-						   fitted != nullptr) {
-					view.Projection = scene::SurfaceProjection(*fitted, placement.Frame);
-
-					// **And what took the pane to where that frustum was
-					// fitted**, which for a portal is not nothing. The image is
-					// read back by projecting the pane's own world position, so
-					// a camera fitted three hundred units away needs the pane
-					// carried there too - see `scene::SurfaceLens::Mapping`. A
-					// mirror's is the identity and this line is free.
-					//
-					// **Composed by `SurfaceMapping` rather than here**, because
-					// the lens holds a rotation, a centre and a scale and the
-					// order those go in is the sort of thing that is wrong once
-					// and then wrong everywhere.
-					view.Mapping = scene::SurfaceMapping(*fitted);
-				} else {
-					const float aspect = static_cast<float>(target.Width) /
-										 static_cast<float>(std::max<uint16_t>(target.Height, 1));
-					view.Projection = scene::ResolveCamera(placement.Frame, lens, aspect).Projection;
-				}
+				view.PaneCentre = pane.Centre;
+				view.PaneNormal = pane.Normal;
+				view.PaneFirst = pane.First;
+				view.PaneSecond = pane.Second;
+				view.PaneNear = pane.NearPlane;
+				view.PaneFar = pane.FarPlane;
+				view.DoubleSided = pane.DoubleSided;
+				view.Projection = scene::SurfaceProjection(lens, frame);
 
 				// **Opacity here, transparency in the component**, and the flip
 				// happens once. `scene::SurfaceCamera::ImageTransparency` is

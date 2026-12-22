@@ -18,13 +18,13 @@
 // @tier L4 · shared
 
 #include <engine/core/FixedTimestep.hpp>
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/world/Enums.hpp>
 
-#include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -202,6 +202,10 @@ namespace engine::world {
 		// @param id       The handle the universe issued.
 		// @param settings What the world was created with.
 		World(WorldId id, const WorldSettings &settings);
+
+		// Takes the storage over from whichever worker last ticked it, because
+		// destroying the systems disconnects them from it.
+		~World();
 
 		// A world owns a store and is never copied.
 		World(const World &) = delete;
@@ -418,10 +422,9 @@ namespace engine::world {
 
 	  private:
 		friend class Universe;
-		friend struct WorldProfiling;
 
-		// Worker-owned batch totals, read by the driver only after joining.
-		std::array<float, 3> TickPhaseMilliseconds{};
+		// What this world recorded on a worker, read by the driver only after joining.
+		core::FrameGraph::Trace Profile;
 
 		void Rename(core::Name name) {
 			Store_.Rename(name.Text());

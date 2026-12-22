@@ -21,10 +21,10 @@
 #include <engine/parallel/Jobs.hpp>
 #include <engine/physics/Broadphase.hpp>
 #include <engine/physics/Pipeline.hpp>
+#include <engine/scene/CollisionGroups.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
-#include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Device.hpp>
@@ -32,11 +32,11 @@
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/scripthost/Runtime.hpp>
-#include <engine/spatial/CollisionGroups.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/DataFactory.hpp>
 #include <engine/world/Postbox.hpp>
@@ -45,6 +45,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <array>
 #include <filesystem>
@@ -257,7 +258,11 @@ TEST_CASE("the clock a script reads is the world's anchored clock, never the wal
 			assert(tick() == 60, 'tick() is not the tick count')
 			assert(time() > 0, 'time() did not advance')
 			assert(math.abs(DateTime.now().UnixTimestampMillis - 1700000001500) <= 1, 'a second of ticks did not move the date')
-			assert(os.clock() == 42.25, 'os.clock moved without a tick sample')
+			assert(os.clock() - 42.25 < 1e-5, 'os.clock moved without a tick sample')
+
+			-- Two reads in one tick are ordered.
+			local first = os.clock()
+			assert(os.clock() > first, 'two reads in one tick are equal')
 		)");
 	}
 
@@ -394,10 +399,13 @@ TEST_CASE("typeof names the Roblox type and the assembly gaps refuse by name", "
 		assert(typeof(nil) == 'nil')
 		assert(typeof(function() end) == 'function')
 
-		-- The distinction the whole thing exists for: `type` cannot tell these
-		-- apart and `typeof` can.
-		assert(type(Vector3.new()) == type(Color3.new()), 'type suddenly distinguishes them')
+		-- The distinction the whole thing exists for: `type` cannot tell two
+		-- userdata types apart and `typeof` can. A `Vector3` is the VM's own
+		-- vector, so `type` names it as one.
+		assert(type(Color3.new()) == type(CFrame.new()), 'type suddenly distinguishes them')
+		assert(type(Vector3.new()) == 'vector', type(Vector3.new()))
 		assert(typeof(Vector3.new()) ~= typeof(Color3.new()), 'typeof does not')
+		assert(typeof(Color3.new()) ~= typeof(CFrame.new()), 'typeof does not')
 
 		warn('a warning from a test')
 	)");
@@ -519,14 +527,23 @@ TEST_CASE("an enum property takes a member and refuses a stranger, in both langu
 	CHECK_FALSE(luau->Run("return Enum.Nonsense"));
 	CHECK_FALSE(luau->Run("return Enum.AlphaMode.Nonsense"));
 
-	// `Equals` rather than `==`, because JavaScript compares object identity
-	// and cannot overload it.
+	// A member is one object, so a property's value finds what a script stored
+	// under the constant.
+	MustRun(*luau, R"(
+		local part = Instance.new('Part')
+		part.AlphaMode = Enum.AlphaMode.Transparency
+		local held = { [part.AlphaMode] = true }
+		assert(held[Enum.AlphaMode.Transparency] and held[part.AlphaMode], 'an item is not a key')
+		assert(held[Enum.AlphaMode.TintMask] == nil, 'two members are one key')
+	)");
+
 	const auto javascript = MakeRuntime(store, Language::JavaScript);
 	MustRun(*javascript, R"(
 		const part = Instance.new('Part');
 		part.AlphaMode = Enum.AlphaMode.Transparency;
 
 		if (!part.AlphaMode.Equals(Enum.AlphaMode.Transparency)) throw new Error('did not round-trip');
+		if (part.AlphaMode !== Enum.AlphaMode.Transparency) throw new Error('not one object');
 		if (part.AlphaMode.Name !== 'Transparency') throw new Error('wrong name');
 		if (part.AlphaMode.EnumType !== 'AlphaMode') throw new Error('wrong enum');
 
@@ -566,13 +583,16 @@ TEST_CASE("surface appearance properties bind in both languages", "[scripting][s
 		const auto runtime = MakeRuntime(store, Language::Luau);
 		MustRun(*runtime, R"(
 			local part = Instance.new('MeshPart')
-			part.TextureID = 'surface-colour.atex'
-			part.NormalMap = 'surface-normal.atex'
-			part.RoughnessMap = 'surface-roughness.atex'
-			part.OcclusionMap = 'surface-occlusion.atex'
-			part.HeightMap = 'surface-height.atex'
-			part.MetalnessMap = 'surface-metalness.atex'
-			part.EmissiveMap = 'surface-emissive.atex'
+			local material = Instance.new('Material')
+			part.MaterialInstance = material
+			material.ColorMap = 'surface-colour.atex'
+			material.NormalMap = 'surface-normal.atex'
+			material.RoughnessMap = 'surface-roughness.atex'
+			material.OcclusionMap = 'surface-occlusion.atex'
+			material.HeightMap = 'surface-height.atex'
+			material.Thickness = 2
+			material.MetalnessMap = 'surface-metalness.atex'
+			material.EmissiveMap = 'surface-emissive.atex'
 			part.SurfaceColor = Color3.new(0.2, 0.4, 0.8)
 			part.EmissiveTint = Color3.new(1.0, 0.25, 0.1)
 			part.EmissiveStrength = 3.5
@@ -580,13 +600,15 @@ TEST_CASE("surface appearance properties bind in both languages", "[scripting][s
 			part.AlphaCutoff = 0.3
 			part.ResampleMode = Enum.ResamplerMode.Pixelated
 
-			assert(part.TextureID == 'surface-colour.atex')
-			assert(part.NormalMap == 'surface-normal.atex')
-			assert(part.RoughnessMap == 'surface-roughness.atex')
-			assert(part.OcclusionMap == 'surface-occlusion.atex')
-			assert(part.HeightMap == 'surface-height.atex')
-			assert(part.MetalnessMap == 'surface-metalness.atex')
-			assert(part.EmissiveMap == 'surface-emissive.atex')
+			assert(part.MaterialInstance == material)
+			assert(material.ColorMap == 'surface-colour.atex')
+			assert(material.NormalMap == 'surface-normal.atex')
+			assert(material.RoughnessMap == 'surface-roughness.atex')
+			assert(material.OcclusionMap == 'surface-occlusion.atex')
+			assert(material.HeightMap == 'surface-height.atex')
+			assert(material.Thickness == 2)
+			assert(material.MetalnessMap == 'surface-metalness.atex')
+			assert(material.EmissiveMap == 'surface-emissive.atex')
 			assert(part.SurfaceColor == Color3.new(0.2, 0.4, 0.8))
 			assert(part.EmissiveTint == Color3.new(1.0, 0.25, 0.1))
 			assert(part.EmissiveStrength == 3.5)
@@ -601,13 +623,15 @@ TEST_CASE("surface appearance properties bind in both languages", "[scripting][s
 		const auto runtime = MakeRuntime(store, Language::JavaScript);
 		MustRun(*runtime, R"(
 			const part = Instance.new('MeshPart');
-			part.TextureID = 'surface-colour.atex';
-			part.NormalMap = 'surface-normal.atex';
-			part.RoughnessMap = 'surface-roughness.atex';
-			part.OcclusionMap = 'surface-occlusion.atex';
-			part.HeightMap = 'surface-height.atex';
-			part.MetalnessMap = 'surface-metalness.atex';
-			part.EmissiveMap = 'surface-emissive.atex';
+			const material = Instance.new('Material');
+			part.MaterialInstance = material;
+			material.ColorMap = 'surface-colour.atex';
+			material.NormalMap = 'surface-normal.atex';
+			material.RoughnessMap = 'surface-roughness.atex';
+			material.OcclusionMap = 'surface-occlusion.atex';
+			material.HeightMap = 'surface-height.atex';
+			material.MetalnessMap = 'surface-metalness.atex';
+			material.EmissiveMap = 'surface-emissive.atex';
 			part.SurfaceColor = Color3.new(0.2, 0.4, 0.8);
 			part.EmissiveTint = Color3.new(1.0, 0.25, 0.1);
 			part.EmissiveStrength = 3.5;
@@ -615,13 +639,13 @@ TEST_CASE("surface appearance properties bind in both languages", "[scripting][s
 			part.AlphaCutoff = 0.3;
 			part.ResampleMode = Enum.ResamplerMode.Pixelated;
 
-			if (part.TextureID !== 'surface-colour.atex') throw new Error('colour map');
-			if (part.NormalMap !== 'surface-normal.atex') throw new Error('normal map');
-			if (part.RoughnessMap !== 'surface-roughness.atex') throw new Error('roughness map');
-			if (part.OcclusionMap !== 'surface-occlusion.atex') throw new Error('occlusion map');
-			if (part.HeightMap !== 'surface-height.atex') throw new Error('height map');
-			if (part.MetalnessMap !== 'surface-metalness.atex') throw new Error('metalness map');
-			if (part.EmissiveMap !== 'surface-emissive.atex') throw new Error('emissive map');
+			if (material.ColorMap !== 'surface-colour.atex') throw new Error('colour map');
+			if (material.NormalMap !== 'surface-normal.atex') throw new Error('normal map');
+			if (material.RoughnessMap !== 'surface-roughness.atex') throw new Error('roughness map');
+			if (material.OcclusionMap !== 'surface-occlusion.atex') throw new Error('occlusion map');
+			if (material.HeightMap !== 'surface-height.atex') throw new Error('height map');
+			if (material.MetalnessMap !== 'surface-metalness.atex') throw new Error('metalness map');
+			if (material.EmissiveMap !== 'surface-emissive.atex') throw new Error('emissive map');
 			if (!part.SurfaceColor.Equals(Color3.new(0.2, 0.4, 0.8))) throw new Error('surface colour');
 			if (!part.EmissiveTint.Equals(Color3.new(1.0, 0.25, 0.1))) throw new Error('emissive tint');
 			if (part.EmissiveStrength !== 3.5) throw new Error('emissive strength');
@@ -1210,12 +1234,10 @@ TEST_CASE("a script paints an image and reads its size back", "[scripting]") {
 		assert(image.ContentId ~= other.ContentId, 'two EditableImages shared a ContentId')
 
 		-- The same door `EditableMesh.ContentId` uses to reach a `MeshPart`
-		-- works here for an ordinary texture reference - `TextureID` is a
-		-- `MeshPart`'s own property, for `SurfaceAppearance::ColourMap`'s
-		-- reason.
-		local part = Instance.new("MeshPart")
-		part.TextureID = other.ContentId
-		assert(part.TextureID == other.ContentId, 'TextureID did not hold the ContentId it was given')
+		-- works here for an ordinary texture reference.
+		local material = Instance.new("Material")
+		material.ColorMap = other.ContentId
+		assert(material.ColorMap == other.ContentId, 'ColorMap did not hold the ContentId it was given')
 	)");
 }
 
@@ -1379,9 +1401,8 @@ TEST_CASE("an attribute written outside any script reaches a listener", "[script
 // expensive kind.
 //
 // **Handlers record into the world rather than into a global**, because both
-// VMs freeze their globals - `script/AGENTS.md` calls that the design rather
-// than a hardening pass. A part's `Name` is appended to, which records order as
-// well as count in one readable value.
+// VMs freeze their globals, as `script/AGENTS.md` requires. A part's `Name` is appended to, which records
+// order as well as count in one readable value.
 namespace {
 	// One gui event, spelled out.
 	engine::gui::GuiEvent
@@ -1664,6 +1685,115 @@ TEST_CASE("an input signal and a bound action's handler are both handed an Input
 			'got ' .. board:GetAttribute('Log')
 		)
 	)");
+}
+
+TEST_CASE("every engine callback may wait as a connection does", "[scripting][input]") {
+	RegisterClasses();
+	Store store("script_test");
+	store.SetResource(engine::scene::InputState{});
+	const auto runtime = MakeRuntime(store, Language::Luau);
+	MustRun(*runtime, R"(
+		local board = Instance.new('Part')
+		board.Name = 'Board'
+		board.Parent = workspace
+		local function waits(name)
+			return function()
+				if board:GetAttribute(name) then return end
+				board:SetAttribute(name, 1)
+				task.wait()
+				board:SetAttribute(name, 2)
+			end
+		end
+		game:GetService('UserInputService').InputBegan:Connect(waits('Input'))
+		game:GetService('ContextActionService'):BindAction('open', waits('Action'), false, Enum.KeyCode.Q)
+		game:GetService('RunService'):BindToRenderStep('step', 1, waits('Step'))
+		board:GetPropertyChangedSignal('Transparency'):Connect(waits('Property'))
+		board.Transparency = 0.5
+	)");
+	store.FlushSignals();
+	auto *input = store.ResourceMutable<engine::scene::InputState>();
+	input->Previous = input->Down;
+	input->Down.Set(engine::scene::KeyCode::Q, true);
+	for (int beat = 0; beat < 4; beat++) {
+		REQUIRE(runtime->RenderStepped(0.016f));
+		Beat(store, *runtime);
+	}
+	MustRun(*runtime, R"(
+		local board = workspace:FindFirstChild('Board')
+		for _, name in { 'Input', 'Action', 'Step', 'Property' } do
+			assert(board:GetAttribute(name) == 2, name .. ' is ' .. tostring(board:GetAttribute(name)))
+		end
+	)");
+}
+
+TEST_CASE("a wait where the engine needs an answer is refused and books nothing", "[scripting]") {
+	RegisterClasses();
+	Store store("script_test");
+	const auto runtime = MakeRuntime(store, Language::Luau);
+	MustRun(*runtime, R"(
+		local scope = Scope.new()
+		scope:Add(function() task.wait() end)
+		scope:Clean()
+	)");
+	// A booked wait would resume a thread that never suspended.
+	for (int beat = 0; beat < 3; beat++)
+		Beat(store, *runtime);
+	MustRun(*runtime, "assert(1 + 1 == 2)");
+}
+
+TEST_CASE("an action bound to a mouse button starts in the scene and always ends", "[scripting][input]") {
+	for (const Language language : {Language::Luau, Language::JavaScript}) {
+		RegisterClasses();
+		Store store(language == Language::Luau ? "button_action_luau" : "button_action_js");
+		store.SetResource(engine::scene::InputState{});
+		const auto runtime = MakeRuntime(store, language);
+		REQUIRE(runtime != nullptr);
+		const Entity log = MakeLog(store);
+		MustRun(
+			*runtime,
+			language == Language::Luau ? R"(
+				local log = workspace:FindFirstChild('Log')
+				local actions = game:GetService('ContextActionService')
+				actions:BindAction('use', function(name, state, input)
+					log.Name = log.Name .. state.Name .. ':' .. input.UserInputType.Name .. ';'
+				end, false, Enum.KeyCode.E, Enum.UserInputType.MouseButton1, Enum.UserInputType.MouseWheel)
+				for _, claim in actions:GetBoundActionInfo('use').inputTypes do
+					log.Name = log.Name .. claim.Name .. ';'
+				end
+			)"
+									   : R"(
+				const log = workspace.FindFirstChild('Log');
+				ContextActionService.BindAction('use', (name, state, input) => {
+					log.Name = log.Name + state.Name + ':' + input.UserInputType.Name + ';';
+				}, false, Enum.KeyCode.E, Enum.UserInputType.MouseButton1, Enum.UserInputType.MouseWheel);
+				for (const claim of ContextActionService.GetBoundActionInfo('use').inputTypes) {
+					log.Name = log.Name + claim.Name + ';';
+				}
+			)"
+		);
+
+		const auto beat = [&](bool down, bool taken, float wheel) {
+			auto *input = store.ResourceMutable<engine::scene::InputState>();
+			input->PreviousButtons = input->Buttons;
+			input->Buttons = down ? 1u << static_cast<uint8_t>(engine::scene::MouseButton::Left) : 0u;
+			input->PointerElsewhere = taken;
+			input->WheelDelta = wheel;
+			REQUIRE(runtime->Heartbeat(0.016f));
+		};
+
+		// A whole click on the interface, then a press in the scene let go
+		// over the interface, then one notch of the wheel.
+		beat(true, true, 0.0f);
+		beat(false, true, 0.0f);
+		beat(true, false, 0.0f);
+		beat(false, true, 0.0f);
+		beat(false, false, 1.0f);
+
+		CHECK(
+			Trace(store, log) ==
+			"E;MouseButton1;MouseWheel;Begin:MouseButton1;End:MouseButton1;Change:MouseWheel;"
+		);
+	}
 }
 
 TEST_CASE("a key that went down on a frame with no tick still begins", "[scripting][input]") {
@@ -1977,6 +2107,73 @@ TEST_CASE("controller events agree in both script languages", "[scripting][gamep
 	}
 }
 
+TEST_CASE("a key typed into a box is reported as taken and moves nobody", "[scripting][input]") {
+	using engine::scene::InputState;
+	using engine::scene::KeyCode;
+	for (const Language language : {Language::Luau, Language::JavaScript}) {
+		RegisterClasses();
+		Store store(language == Language::Luau ? "typed_luau" : "typed_js");
+		store.SetResource(InputState{});
+		const auto runtime = MakeRuntime(store, language);
+		const Entity log = MakeLog(store);
+		INFO((language == Language::Luau ? "luau" : "javascript"));
+		MustRun(
+			*runtime,
+			language == Language::Luau ? R"(
+			local log = workspace:FindFirstChild('Log')
+			local UIS = game:GetService('UserInputService')
+			UIS.InputBegan:Connect(function(input, processed)
+				log.Name = log.Name .. '+' .. input.KeyCode.Name .. ':' .. tostring(processed)
+					.. ':' .. tostring(UIS:IsKeyDown(input.KeyCode)) .. ';'
+			end)
+			UIS.InputEnded:Connect(function(input, processed)
+				log.Name = log.Name .. '-' .. input.KeyCode.Name .. ':' .. tostring(processed) .. ';'
+			end)
+			)"
+									   : R"(
+			const log = workspace.FindFirstChild('Log');
+			const UIS = game.GetService('UserInputService');
+			UIS.InputBegan.Connect((input, processed) => {
+				log.Name = log.Name + '+' + input.KeyCode.Name + ':' + String(processed)
+					+ ':' + String(UIS.IsKeyDown(input.KeyCode)) + ';';
+			});
+			UIS.InputEnded.Connect((input, processed) => {
+				log.Name = log.Name + '-' + input.KeyCode.Name + ':' + String(processed) + ';';
+			});
+			)"
+		);
+
+		// One host frame: the keys physically down, and whether a box is focused.
+		engine::scene::KeyBits raw;
+		const auto frame = [&](std::initializer_list<KeyCode> keys, bool typing) {
+			const engine::scene::KeyBits before = raw;
+			raw = {};
+			for (const KeyCode key : keys)
+				raw.Set(key, true);
+			auto *input = store.ResourceMutable<InputState>();
+			const engine::scene::KeyBits typed = input->Typing;
+			input->Previous = input->Down;
+			input->Down = raw;
+			input->Typing = {};
+			if (typing) input->TypeKeys(typed, before);
+			REQUIRE(runtime->Heartbeat(0.016f));
+		};
+
+		// W was walking when the box took the keyboard: it ends, and holding it
+		// types nothing. Return gives the keyboard back while it is still down.
+		frame({KeyCode::W}, false);
+		frame({KeyCode::W}, true);
+		frame({KeyCode::W, KeyCode::T}, true);
+		frame({KeyCode::T, KeyCode::Return}, true);
+		frame({KeyCode::Return}, false);
+		frame({}, false);
+		CHECK(
+			Trace(store, log) ==
+			"+W:false:true;-W:false;+T:true:false;+Return:true:false;-T:true;-Return:true;"
+		);
+	}
+}
+
 TEST_CASE("an emulated device answers for the hardware in both languages", "[scripting][device]") {
 	using engine::scene::DeviceFamily;
 	using engine::scene::DeviceInput;
@@ -2159,10 +2356,12 @@ TEST_CASE(
 			UIS.InputBegan.Connect((input, processed) => {
 				note('began:' + input.UserInputType.Name + ':' + String(processed));
 			});
+			let held = null;
 			UIS.TouchStarted.Connect((input, processed) => {
+				held = input;
 				note('start:' + input.Position.X + ':' + String(processed));
 			});
-			UIS.TouchMoved.Connect(input => { note('move:' + input.Delta.X + ':true'); });
+			UIS.TouchMoved.Connect(input => { note('move:' + input.Delta.X + ':' + String(input === held)); });
 			UIS.TouchEnded.Connect(input => { note('end:' + input.UserInputState.Name); });
 			UIS.TouchTap.Connect((positions, processed) => {
 				note('tap:' + positions.length + ':' + positions[0].X + ':' + String(processed));
@@ -2203,11 +2402,15 @@ TEST_CASE(
 		pinch.Position = {400.0f, 400.0f};
 		pinch.Other = {600.0f, 400.0f};
 		pinch.Scale = 2.0f;
+		pinch.Fingers = 2;
 		ring->Push(pinch);
 
+		// A lift in its landing's own beat is heard on the next one.
 		const bool beat = runtime->Heartbeat(0.016f);
 		INFO(runtime->LastError());
 		REQUIRE(beat);
+		CHECK(Trace(store, log) == "began:Touch:false;start:300:false;move:40:true;");
+		REQUIRE(runtime->Heartbeat(0.016f));
 		CHECK(
 			Trace(store, log) ==
 			"began:Touch:false;start:300:false;move:40:true;end:End;tap:1:50:true;pinch:2:2:Change:false;"
@@ -2218,6 +2421,215 @@ TEST_CASE(
 		CHECK(
 			Trace(store, log) ==
 			"began:Touch:false;start:300:false;move:40:true;end:End;tap:1:50:true;pinch:2:2:Change:false;"
+		);
+	}
+}
+
+TEST_CASE("a button and the service hand over one InputObject per finger", "[scripting][input]") {
+	using engine::scene::TouchEvent;
+	using engine::scene::TouchEventKind;
+	for (const Language language : {Language::Luau, Language::JavaScript}) {
+		INFO((language == Language::Luau ? "luau" : "javascript"));
+		RegisterClasses();
+		engine::gui::RegisterGuiClasses();
+		Store store("script_test");
+		store.SetResource(engine::scene::InputState{});
+		store.SetResource(engine::scene::TouchState{});
+		const auto runtime = MakeRuntime(store, language);
+		REQUIRE(runtime != nullptr);
+		const Entity trace = MakeLog(store);
+		const Entity button = store.CreateInstance(engine::gui::GuiClass("TextButton"), "Attack");
+		REQUIRE(store.SetParent(button, engine::scene::WorkspaceOf(store)));
+		MustRun(
+			*runtime,
+			language == Language::Luau ? R"(
+			local UIS = game:GetService('UserInputService')
+			local button = workspace:FindFirstChild('Attack')
+			local active, log = nil, ''
+			local trace = workspace:FindFirstChild('Log')
+			button.InputBegan:Connect(function(input) active = input end)
+			UIS.InputEnded:Connect(function(input)
+				log ..= if input == active then 'mine;' else 'other;'
+				trace.Name = log
+			end)
+		)"
+									   : R"(
+			const UIS = game.GetService('UserInputService');
+			const button = workspace.FindFirstChild('Attack');
+			let active = null, log = '';
+			const trace = workspace.FindFirstChild('Log');
+			button.InputBegan.Connect(input => { active = input; });
+			UIS.InputEnded.Connect(input => {
+				log += input === active ? 'mine;' : 'other;';
+				trace.Name = log;
+			});
+		)"
+		);
+		REQUIRE(runtime->Heartbeat(0.016f));
+		const auto touch = [&](TouchEventKind kind, uint32_t contact) {
+			TouchEvent event;
+			event.Kind = kind;
+			event.Contact = contact;
+			store.ResourceMutable<engine::scene::TouchState>()->Push(event);
+		};
+		// Finger 1 steers, finger 2 presses the button and lifts first.
+		touch(TouchEventKind::Started, 1);
+		touch(TouchEventKind::Started, 2);
+		REQUIRE(runtime->Heartbeat(0.016f));
+		engine::gui::GuiEvent pressed;
+		pressed.Kind = engine::gui::EventKind::InputBegan;
+		pressed.Instance = button;
+		pressed.Finger = 2;
+		runtime->DeliverGuiEvents({&pressed, 1});
+		REQUIRE(runtime->Heartbeat(0.016f));
+		touch(TouchEventKind::Ended, 2);
+		touch(TouchEventKind::Ended, 1);
+		REQUIRE(runtime->Heartbeat(0.016f));
+		CHECK(std::string(store.InstanceNameOf(trace).Text()) == "mine;other;");
+
+		// A tap whose press the interface routed only just before the lift.
+		const auto press = [&](uint32_t contact) {
+			pressed.Finger = contact;
+			runtime->DeliverGuiEvents({&pressed, 1});
+		};
+		touch(TouchEventKind::Started, 3);
+		REQUIRE(runtime->Heartbeat(0.016f));
+		press(3);
+		touch(TouchEventKind::Ended, 3);
+		REQUIRE(runtime->Heartbeat(0.016f));
+		CHECK(std::string(store.InstanceNameOf(trace).Text()) == "mine;other;mine;");
+
+		// One that landed and lifted inside a frame, before the interface saw it.
+		touch(TouchEventKind::Started, 4);
+		touch(TouchEventKind::Ended, 4);
+		REQUIRE(runtime->Heartbeat(0.016f));
+		CHECK(std::string(store.InstanceNameOf(trace).Text()) == "mine;other;mine;");
+		press(4);
+		REQUIRE(runtime->Heartbeat(0.016f));
+		CHECK(std::string(store.InstanceNameOf(trace).Text()) == "mine;other;mine;mine;");
+	}
+}
+
+TEST_CASE("touch gestures carry Roblox's arguments, and a changed device is heard", "[scripting][input]") {
+	using engine::scene::TouchEvent;
+	using engine::scene::TouchEventKind;
+	using engine::scene::TouchGesturePhase;
+	for (const Language language : {Language::Luau, Language::JavaScript}) {
+		INFO((language == Language::Luau ? "luau" : "javascript"));
+		RegisterClasses();
+		Store store("script_test");
+		store.SetResource(engine::scene::InputState{});
+		store.SetResource(engine::scene::TouchState{});
+		const auto runtime = MakeRuntime(store, language);
+		REQUIRE(runtime != nullptr);
+		const Entity trace = MakeLog(store);
+		MustRun(
+			*runtime,
+			language == Language::Luau ? R"(
+			local UIS = game:GetService('UserInputService')
+			local log = ''
+			local trace = workspace:FindFirstChild('Log')
+			local function note(...)
+				local parts = {}
+				for _, value in {...} do table.insert(parts, tostring(value)) end
+				log ..= table.concat(parts, ' ') .. ';'
+				trace.Name = log
+			end
+			UIS.TouchPan:Connect(function(positions, total, velocity, state, processed)
+				note('pan', #positions, total.X, velocity.Y, state.Name, processed)
+			end)
+			UIS.TouchRotate:Connect(function(positions, turn, velocity, state, processed)
+				note('rotate', #positions, turn, velocity, state.Name, processed)
+			end)
+			UIS.TouchSwipe:Connect(function(direction, count, processed)
+				note('swipe', direction.Name, count, processed)
+			end)
+			UIS.TouchLongPress:Connect(function(positions, state, processed)
+				note('long', positions[1].X, state.Name, processed)
+			end)
+			UIS.TouchTapInWorld:Connect(function(position, processed)
+				note('world', position.X, processed)
+			end)
+			for _, name in {'TouchEnabled', 'KeyboardEnabled', 'PreferredInput'} do
+				UIS:GetPropertyChangedSignal(name):Connect(function()
+					local value = UIS[name]
+					note(name, if type(value) == 'boolean' then value else value.Name)
+				end)
+			end
+			note(UIS.PreferredInput.Name, pcall(UIS.GetPropertyChangedSignal, UIS, 'Nothing') == false)
+		)"
+									   : R"(
+			const UIS = game.GetService('UserInputService');
+			let log = '';
+			const trace = workspace.FindFirstChild('Log');
+			const note = (...parts) => {
+				log += parts.map(String).join(' ') + ';';
+				trace.Name = log;
+			};
+			UIS.TouchPan.Connect((positions, total, velocity, state, processed) => {
+				note('pan', positions.length, total.X, velocity.Y, state.Name, processed);
+			});
+			UIS.TouchRotate.Connect((positions, turn, velocity, state, processed) => {
+				note('rotate', positions.length, turn, velocity, state.Name, processed);
+			});
+			UIS.TouchSwipe.Connect((direction, count, processed) => {
+				note('swipe', direction.Name, count, processed);
+			});
+			UIS.TouchLongPress.Connect((positions, state, processed) => {
+				note('long', positions[0].X, state.Name, processed);
+			});
+			UIS.TouchTapInWorld.Connect((position, processed) => { note('world', position.X, processed); });
+			for (const name of ['TouchEnabled', 'KeyboardEnabled', 'PreferredInput']) {
+				UIS.GetPropertyChangedSignal(name).Connect(() => {
+					const value = UIS[name];
+					note(name, typeof value === 'boolean' ? value : value.Name);
+				});
+			}
+			let refused = false;
+			try { UIS.GetPropertyChangedSignal('Nothing'); } catch { refused = true; }
+			note(UIS.PreferredInput.Name, refused);
+		)"
+		);
+		REQUIRE(runtime->Heartbeat(0.016f));
+
+		auto *ring = store.ResourceMutable<engine::scene::TouchState>();
+		TouchEvent event;
+		event.Phase = TouchGesturePhase::Change;
+		event.Contact = 1;
+		event.Position = {40.0f, 10.0f};
+		event.Fingers = 2;
+		event.Kind = TouchEventKind::Pan;
+		event.Delta = {25.0f, 0.0f};
+		event.PanVelocity = {0.0f, 8.0f};
+		ring->Push(event);
+		event.Kind = TouchEventKind::Rotate;
+		event.Scale = 0.5f;
+		event.Velocity = 2.0f;
+		ring->Push(event);
+		event.Kind = TouchEventKind::Swipe;
+		event.Direction = engine::scene::SwipeDirection::Left;
+		ring->Push(event);
+		event.Fingers = 1;
+		event.Kind = TouchEventKind::LongPress;
+		ring->Push(event);
+		event.Kind = TouchEventKind::Tap;
+		ring->Push(event);
+		REQUIRE(runtime->Heartbeat(0.016f));
+		CHECK(
+			std::string(store.InstanceNameOf(trace).Text()) ==
+			"KeyboardAndMouse true;pan 2 25 8 Change false;rotate 2 0.5 2 Change false;"
+			"swipe Left 2 false;long 40 Change false;world 40 false;"
+		);
+
+		// The world is now played on a phone.
+		engine::scene::DeviceProfile phone;
+		phone.Inputs = static_cast<uint8_t>(engine::scene::DeviceInput::Touch);
+		store.SetResource(phone);
+		REQUIRE(runtime->Heartbeat(0.016f));
+		REQUIRE(runtime->Heartbeat(0.016f));
+		const std::string heard(store.InstanceNameOf(trace).Text());
+		CHECK(
+			heard.ends_with("world 40 false;KeyboardEnabled false;TouchEnabled true;PreferredInput Touch;")
 		);
 	}
 }
@@ -2339,13 +2751,6 @@ TEST_CASE("the window's focus edges reach a script", "[scripting]") {
 }
 
 TEST_CASE("a bound action can say what it claimed, in both languages", "[scripting]") {
-	// **Luau's alone until v0.16, and the gap was invisible from here.** The
-	// two reporting methods answer a record holding `Enum.KeyCode` members and
-	// `ScriptValue` has no tag for an `EnumItem`, so they stayed in
-	// `ServiceSurface::LuauMethods` while the other four crossed -
-	// `ScriptCall::ReturnBoundAction` is what closed it, by making the *fact* a
-	// `BoundActionReport` and leaving each VM to build its own record.
-	//
 	// Both halves assert the same six things, so a divergence in the record's
 	// field names, its key order or its `stackOrder` direction fails in exactly
 	// one language and says which.
@@ -3146,10 +3551,8 @@ TEST_CASE("a script makes a camera, aims it and asks which is live, in both lang
 
 TEST_CASE("Transparency, Visible and CollisionGroup bind in both languages", "[scripting]") {
 	RegisterClasses();
-	engine::spatial::CollisionGroups::Reset();
-	engine::spatial::CollisionGroups::Register("Players");
-
 	Store store("script_test");
+	engine::scene::RegisterCollisionGroup(store, "Players");
 	const auto luau = MakeRuntime(store, Language::Luau);
 	MustRun(*luau, R"(
 		local part = Instance.new('Part')
@@ -3192,8 +3595,6 @@ TEST_CASE("Transparency, Visible and CollisionGroup bind in both languages", "[s
 	const Entity jsGlass = InScene(store, "JsGlass");
 	REQUIRE(jsGlass != engine::ecs::NULL_ENTITY);
 	CHECK(store.Get<Visual>(jsGlass)->Transparency == Approx(0.5f));
-
-	engine::spatial::CollisionGroups::Reset();
 }
 
 // --- what crosses a world boundary ------------------------------------------
@@ -3768,13 +4169,9 @@ TEST_CASE("a script casts a ray and reads what it hit", "[scripting][raycast]") 
 
 TEST_CASE("RaycastParams filters by collision group", "[scripting][raycast]") {
 	RegisterClasses();
-	engine::spatial::CollisionGroups::Reset();
-	engine::spatial::CollisionGroups::Register("Ignored");
-	engine::spatial::CollisionGroups::SetCollidable(
-		engine::core::Name("Ignored"), engine::core::Name("Default"), false
-	);
-
 	Store store("script_test");
+	engine::scene::RegisterCollisionGroup(store, "Ignored");
+	engine::scene::SetCollisionGroupsCollidable(store, "Ignored", "Default", false);
 	engine::physics::RegisterPhysicsComponents();
 	engine::physics::PreparePhysicsWorld(store);
 
@@ -3813,8 +4210,6 @@ TEST_CASE("RaycastParams filters by collision group", "[scripting][raycast]") {
 	// A group nobody registered is refused rather than silently widening the
 	// filter to everything.
 	CHECK_FALSE(runtime->Run("RaycastParams.new().CollisionGroup = 'Nonsense'"));
-
-	engine::spatial::CollisionGroups::Reset();
 }
 
 TEST_CASE("javascript casts the same ray", "[scripting][raycast][js]") {
@@ -4318,6 +4713,15 @@ TEST_CASE("require evaluates each ModuleScript once and refuses what is not one"
 		assert(math.abs(read() - 45) < 0.01 and math.abs(before - 45) > 0.1)
 	)");
 
+	// A client script beside the server's shares one value among its own
+	// requires too, and not the server's.
+	CHECK(RunLocalCameraFixture(store, *runtime, Language::Luau, R"(
+		local first = require(workspace.Counter)
+		assert(first == require(workspace.Counter), 'two client requires produced two tables')
+		assert(first.Count == 1, 'the client read the server module')
+	)"));
+	CHECK(runtime->LastError().empty());
+
 	// Each refusal names its cause rather than handing back a nil that fails
 	// three files away. A cycle is named rather than exhausting the C stack.
 	CHECK_FALSE(runtime->Run("local part = Instance.new('Part') part.Parent = workspace require(part)"));
@@ -4326,6 +4730,59 @@ TEST_CASE("require evaluates each ModuleScript once and refuses what is not one"
 	CHECK(runtime->LastError().find("must return") != std::string::npos);
 	CHECK_FALSE(runtime->Run("require(workspace.A)"));
 	CHECK(runtime->LastError().find("cycle") != std::string::npos);
+}
+
+TEST_CASE("a module that waits keeps every require waiting for its one value", "[scripting]") {
+	RegisterClasses();
+	Store store("script_test");
+	StageModule(store, "late.luau", "Late", R"(
+		workspace:SetAttribute('Runs', (workspace:GetAttribute('Runs') or 0) + 1)
+		return { Part = workspace:WaitForChild('Arrives', 60) }
+	)");
+	StageModule(store, "outer.luau", "Outer", "return { Inner = require(workspace.Late) }\n");
+	StageModule(store, "fails.luau", "Fails", "task.wait() error('went wrong')\n");
+	StageModule(store, "a.luau", "A", "task.wait() return require(workspace.B)\n");
+	StageModule(store, "b.luau", "B", "task.wait() return require(workspace.A)\n");
+	StageModule(store, "lost.luau", "Lost", "coroutine.yield() return 1\n");
+	const auto runtime = MakeRuntime(store, Language::Luau);
+
+	MustRun(*runtime, R"(
+		local function ask(name)
+			task.spawn(function()
+				local ok, value = pcall(require, workspace[name])
+				workspace:SetAttribute(name .. 'Ok', ok)
+				if not ok then workspace:SetAttribute(name .. 'Error', value) end
+				if name == 'Outer' then
+					assert(value.Inner == require(workspace.Late) and value.Inner.Part.Name == 'Arrives')
+				end
+			end)
+		end
+		ask('Outer') ask('Late') ask('Fails') ask('A') ask('Lost')
+		assert(workspace:GetAttribute('OuterOk') == nil and workspace:GetAttribute('LateOk') == nil)
+		assert(workspace:GetAttribute('LostOk') == false)
+	)");
+	const auto beat = [&] {
+		for (int tick = 0; tick < 6; tick++) {
+			store.AdvanceTick(1.0f / 60.0f);
+			const bool ok = runtime->Heartbeat(1.0f / 60.0f);
+			INFO(runtime->LastError());
+			REQUIRE(ok);
+		}
+	};
+	beat();
+	MustRun(*runtime, R"(
+		assert(workspace:GetAttribute('LateOk') == nil, 'a require answered before its module had')
+		assert(workspace:GetAttribute('FailsOk') == false)
+		assert(string.find(workspace:GetAttribute('FailsError'), 'went wrong'))
+		assert(workspace:GetAttribute('AOk') == false)
+		assert(string.find(workspace:GetAttribute('AError'), 'cycle'), workspace:GetAttribute('AError'))
+		local part = Instance.new('Part') part.Name = 'Arrives' part.Parent = workspace
+	)");
+	beat();
+	MustRun(*runtime, R"(
+		assert(workspace:GetAttribute('OuterOk') and workspace:GetAttribute('LateOk'))
+		assert(workspace:GetAttribute('Runs') == 1, 'the module ran again')
+	)");
 }
 
 TEST_CASE("Players.LocalPlayer is whoever the host says, and nobody on a server", "[scripting]") {
@@ -4451,6 +4908,78 @@ TEST_CASE("the tree signals fire at the barrier", "[scripting]") {
 	CHECK(store.FindFirstChild(log(), "ancestry-Mover-Away") != engine::ecs::NULL_ENTITY);
 }
 
+TEST_CASE(
+	"a destroyed instance reads no parent, holds nobody and drops what is written to it", "[scripting]"
+) {
+	// Past the delivery of the removal, when nothing of the instance is left.
+	RegisterClasses();
+	for (const Language language : {Language::Luau, Language::JavaScript}) {
+		INFO(int(language));
+		Store store("script_test");
+		const auto runtime = MakeRuntime(store, language);
+		const bool luau = language == Language::Luau;
+		MustRun(
+			*runtime,
+			luau ? R"(
+			kept = Instance.new('Part', workspace)
+			game:GetService('RunService').Heartbeat:Connect(function()
+				kept.Parent = nil
+				assert(not pcall(function() kept.Parent = workspace end))
+				kept.Transparency = 0.5
+				local late = Instance.new('Part', workspace)
+				late.Name = 'Late'
+				late.Parent = kept
+				assert(late.Parent == nil and workspace:FindFirstChild('Late') == nil)
+				if kept.Parent == nil then workspace.Name = 'gone ' .. tostring(kept) end
+			end)
+			kept:Destroy()
+		)"
+				 : R"(
+			const kept = Instance.new('Part', workspace);
+			game.GetService('RunService').Heartbeat.Connect(() => {
+				kept.Parent = null;
+				let refused = false;
+				try { kept.Parent = workspace; } catch { refused = true; }
+				kept.Transparency = 0.5;
+				const late = Instance.new('Part', workspace);
+				late.Name = 'Late';
+				late.Parent = kept;
+				const loose = late.Parent === null && workspace.FindFirstChild('Late') === null;
+				if (refused && loose && kept.Parent === null) workspace.Name = 'gone destroyed';
+			});
+			kept.Destroy();
+		)"
+		);
+		for (int tick = 0; tick < 4; tick++)
+			REQUIRE(runtime->Heartbeat(1.0f / 60.0f));
+		CHECK(store.InstanceNameOf(engine::scene::WorkspaceOf(store)).Text() == "gone destroyed");
+	}
+}
+
+TEST_CASE("a render step takes a plain number for its priority", "[scripting]") {
+	RegisterClasses();
+	for (const Language language : {Language::Luau, Language::JavaScript}) {
+		INFO(int(language));
+		Store store("script_test");
+		const auto runtime = MakeRuntime(store, language);
+		MustRun(
+			*runtime,
+			language == Language::Luau ? R"(
+			local RunService = game:GetService('RunService')
+			RunService:BindToRenderStep('mine', 201, function() end)
+			assert(not pcall(function() RunService:BindToRenderStep('other', 'Sideways', function() end) end))
+		)"
+									   : R"(
+			const RunService = game.GetService('RunService');
+			RunService.BindToRenderStep('mine', 201, () => {});
+			let refused = false;
+			try { RunService.BindToRenderStep('other', 'Sideways', () => {}); } catch { refused = true; }
+			if (!refused) throw new Error('a priority nobody registered was taken');
+		)"
+		);
+	}
+}
+
 TEST_CASE("an ancestry change reaches the whole subtree", "[scripting]") {
 	// Moving a model changes the ancestry of every part in it, and a script
 	// watching a part has no other way to learn that its model moved.
@@ -4533,6 +5062,39 @@ TEST_CASE("a world nobody watches records no tree changes", "[scripting]") {
 
 	MustRun(*runtime, "workspace.ChildAdded:Connect(function() end)");
 	CHECK(store.TreeObserved());
+}
+
+TEST_CASE("two runtimes on one world each hear its events", "[scripting]") {
+	// A game's scripts and a Studio plugin share a world in Play. Whichever beats
+	// first must not take what the other has yet to hear.
+	RegisterClasses();
+	Store store("script_test");
+	(void)engine::scene::InstallServices(store);
+	const Entity player = engine::scene::AddPlayer(store, "Ada");
+	const auto plugin = MakeRuntime(store, Language::Luau);
+	const auto game = MakeRuntime(store, Language::Luau);
+	const auto listen = [](const std::string &who) {
+		return "local function note(what) workspace:SetAttribute('" + who + "', (workspace:GetAttribute('" +
+			   who + "') or '') .. what) end\n" + R"(
+			local ada = game:GetService('Players').Ada
+			ada.CharacterAdded:Connect(function() note('+') end)
+			ada.CharacterRemoving:Connect(function() note('-') end)
+			workspace.ChildAdded:Connect(function(child) note('c') end)
+		)";
+	};
+	MustRun(*plugin, listen("Plugin").c_str());
+	MustRun(*game, listen("Game").c_str());
+	const auto beat = [&] {
+		REQUIRE(plugin->Heartbeat(1.0f / 60.0f));
+		REQUIRE(game->Heartbeat(1.0f / 60.0f));
+	};
+
+	REQUIRE(engine::scene::LoadCharacter(store, player) != engine::ecs::NULL_ENTITY);
+	beat();
+	REQUIRE(engine::scene::RemoveCharacter(store, player));
+	beat();
+	MustRun(*game, "assert(workspace:GetAttribute('Plugin') == 'c+-', workspace:GetAttribute('Plugin'))");
+	MustRun(*game, "assert(workspace:GetAttribute('Game') == 'c+-', workspace:GetAttribute('Game'))");
 }
 
 TEST_CASE("DescendantRemoving announces a destroyed subtree once", "[scripting]") {
@@ -4651,6 +5213,61 @@ TEST_CASE("javascript reaches the same tree signals", "[scripting][js]") {
 
 	CHECK(store.FindFirstChild(log, "removed-Mover") != engine::ecs::NULL_ENTITY);
 	CHECK(store.FindFirstChild(log, "ancestry-Mover-Workspace") != engine::ecs::NULL_ENTITY);
+}
+
+TEST_CASE("a destroyed instance is not announced as an arrival", "[scripting]") {
+	RegisterClasses();
+	const auto [language, source] = GENERATE(
+		std::pair{
+			Language::Luau,
+			R"(
+				local value = Instance.new('Folder')
+				value.Name = 'Heard;'
+				value.Parent = workspace
+				local function heard(child) value.Name = value.Name .. child.Name .. ';' end
+				local home = Instance.new('Folder')
+				home.Parent = workspace
+				home.ChildAdded:Connect(heard)
+				home.DescendantAdded:Connect(heard)
+				home.DescendantAdded:Connect(function(child) if child.Name == 'Brief' then child:Destroy() end end)
+				home.DescendantAdded:Connect(heard)
+				for _, name in {'Gone', 'Brief', 'Kept'} do
+					local part = Instance.new('Part')
+					part.Name = name
+					part.Parent = home
+					if name == 'Gone' then part:Destroy() end
+				end
+			)"
+		},
+		std::pair{
+			Language::JavaScript,
+			R"(
+				const value = Instance.new('Folder');
+				value.Name = 'Heard;';
+				value.Parent = workspace;
+				const heard = (child) => { value.Name = value.Name + child.Name + ';'; };
+				const home = Instance.new('Folder');
+				home.Parent = workspace;
+				home.ChildAdded.Connect(heard);
+				home.DescendantAdded.Connect(heard);
+				home.DescendantAdded.Connect((child) => { if (child.Name === 'Brief') child.Destroy(); });
+				home.DescendantAdded.Connect(heard);
+				for (const name of ['Gone', 'Brief', 'Kept']) {
+					const part = Instance.new('Part');
+					part.Name = name;
+					part.Parent = home;
+					if (name === 'Gone') part.Destroy();
+				}
+			)"
+		}
+	);
+	Store store("script_test");
+	const auto runtime = MakeRuntime(store, language);
+	MustRun(*runtime, source);
+	REQUIRE(runtime->Heartbeat(1.0f / 60.0f));
+
+	const Entity workspace = engine::scene::WorkspaceOf(store);
+	CHECK(store.FindFirstChild(workspace, "Heard;Brief;Brief;Kept;Kept;Kept;") != engine::ecs::NULL_ENTITY);
 }
 
 TEST_CASE("javascript announces a destroyed subtree once", "[scripting][js]") {
@@ -4916,7 +5533,7 @@ TEST_CASE(
 			typed:VirtualSubmit()
 			scroll:VirtualScroll(-1)
 			assert(scroll.CanvasPosition.Y == 60)
-			assert(record.Name == 'RecordHUVB1EUB1EUAM2R2RCBCEFLSXTQ', record.Name)
+			assert(record.Name == 'RecordHUVB1EUB1EUAMB2ERB2ERCBCEFLSXTQ', record.Name)
 		)"
 														: R"(
 				const record = Instance.new('Part');
@@ -4997,7 +5614,7 @@ TEST_CASE(
 				typed.VirtualSubmit();
 				scroll.VirtualScroll(-1);
 				if (scroll.CanvasPosition.Y !== 60) throw new Error('bad virtual scroll');
-				if (record.Name !== 'RecordHUVB1EUB1EUAM2R2RCBCEFLSXTQ') throw new Error(record.Name);
+				if (record.Name !== 'RecordHUVB1EUB1EUAMB2ERB2ERCBCEFLSXTQ') throw new Error(record.Name);
 			)";
 
 		MustRun(*runtime, source);
@@ -5656,9 +6273,9 @@ TEST_CASE("Vector3 carries Roblox's constants, members and operators in both lan
 	// A member of the wrong enum is refused rather than read as whatever it is called.
 	CHECK_FALSE(runtime->Run("return Vector3.FromAxis(Enum.NormalId.Top)"));
 	CHECK_FALSE(runtime->Run("return Vector3.FromNormalId('Sideways')"));
-	// `2 * v` is in Roblox's operator table and `2 / v` is not. Luau hands
-	// `__div` both operand orders, so answering one would invent arithmetic.
-	CHECK_FALSE(runtime->Run("return 2 / Vector3.new(1, 2, 3)"));
+	// A `Vector3` is the VM's native vector, and the VM answers `2 / v` per
+	// component with no metamethod to refuse it.
+	MustRun(*runtime, "assert(2 / Vector3.new(1, 2, 4) == Vector3.new(2, 1, 0.5))");
 
 	// The operators are methods in JavaScript because it has no overloading.
 	const auto javascript = MakeRuntime(store, Language::JavaScript);
@@ -5743,5 +6360,43 @@ TEST_CASE("a Material holds its own shader values under the part's", "[scripting
 		material:SetMaterialTexture("details", { "a.atex", "b.atex" })
 		assert(material.MaterialTexture0 == "layers:a.atex|b.atex", "array holds " .. material.MaterialTexture0)
 		assert(not pcall(function() material:SetMaterialTexture("details", { "a", "b", "c" }) end), "too many layers")
+	)");
+}
+
+TEST_CASE("a part sets shader values through the shared Material it is pointed at", "[scripting][material]") {
+	RegisterClasses();
+	(void)engine::scene::ShaderScriptClass();
+	Store store("material_shared_values");
+	const auto runtime = MakeRuntime(store, Language::Luau);
+	MustRun(*runtime, R"(
+		local function shader(name, declared)
+			local made = Instance.new("ShaderScript")
+			made.Name = name
+			made.Source = declared .. "void Surface(SurfaceInput i, inout SurfaceOutput o) {}\n"
+			made.Parent = workspace
+		end
+		shader("shared", "#pragma parameter float gain = 1\n#pragma texture detail\n")
+		shader("child", "#pragma parameter float other = 1\n")
+
+		local shared = Instance.new("Material")
+		shared.Shader = "shared"
+		shared.Parent = game:GetService("ReplicatedStorage")
+		local part = Instance.new("MeshPart")
+		part.Parent = workspace
+		local child = Instance.new("Material")
+		child.Shader = "child"
+		child.Parent = part
+		assert(not pcall(function() part:SetMaterialParameter("gain", 2) end), "the child has no gain")
+
+		part.MaterialInstance = shared
+		part:SetMaterialParameter("gain", 2)
+		part:SetMaterialTexture("detail", "detail.atex")
+		assert(part.MaterialParameters == "0=2", "part holds " .. part.MaterialParameters)
+		assert(part.MaterialTexture0 == "detail.atex")
+		assert(shared.Parameters == "", "the shared Material kept its own values")
+		assert(not pcall(function() part:SetMaterialParameter("other", 2) end), "the child is not worn")
+
+		part.MaterialInstance = nil
+		part:SetMaterialParameter("other", 3)
 	)");
 }

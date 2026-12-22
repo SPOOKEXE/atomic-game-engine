@@ -30,9 +30,9 @@
 --     right says the fault is in a pass rather than in content.
 --   * **Audio** - nothing to look at, so the marker above it moves while the
 --     sound is playing. A still marker is a sound that did not load.
---   * **Video** - a placeholder that says so. `AssetKind::Video` is a routing
---     label today: `mp4` maps to it and nothing decodes it, so a bay pretending
---     otherwise would be the one lie in the scene.
+--   * **Video** - a packaged MPEG-1 clip looping on a `SurfaceGui` with its
+--     sound. Failure is a black pane: the clip did not load, or this host does
+--     not play videos.
 --
 -- ## Run it
 --
@@ -193,19 +193,23 @@ local textureShow = Instance.new("MeshPart")
 textureShow.Name = "TextureShowpiece"
 textureShow.Anchored = true
 textureShow.MeshId = "engine.Cube"
-textureShow.TextureID = "engine.Checker"
 textureShow.Size = Vector3.new(SHOWPIECE_SIZE, SHOWPIECE_SIZE, SHOWPIECE_SIZE)
 textureShow.CFrame = showpieceFrame(2)
 textureShow.Parent = workspace
+local textureMaterial = Instance.new("Material")
+textureMaterial.ColorMap = "engine.Checker"
+textureMaterial.Parent = textureShow
 
 local gifShow = Instance.new("MeshPart")
 gifShow.Name = "GifShowpiece"
 gifShow.Anchored = true
 gifShow.MeshId = "engine.Cube"
-gifShow.TextureID = "engine.Checker"
 gifShow.Size = Vector3.new(SHOWPIECE_SIZE, SHOWPIECE_SIZE, SHOWPIECE_SIZE)
 gifShow.CFrame = showpieceFrame(3)
 gifShow.Parent = workspace
+local gifMaterial = Instance.new("Material")
+gifMaterial.ColorMap = "engine.Checker"
+gifMaterial.Parent = gifShow
 
 -- **Bay 4 - the same bytes through the interface pass.** A flat pane carrying a
 -- `SurfaceGui`, so the texture is sampled by `interface.frag` rather than by
@@ -251,10 +255,10 @@ sound.Name = "Showpiece"
 sound.Volume = 0.4
 sound.Parent = audioMarker
 
--- **Bay 6 - the honest one.** `AssetKind::Video` exists as a routing label and
--- `mp4` maps to it; there is no decoder, no player and no runtime path. A bay
--- showing a stand-in picture would be the only thing in this scene claiming
--- something works when it does not, so it shows its own absence instead.
+-- **Bay 6 - a video, with sound.** The clip is packaged with the engine, so this
+-- bay plays before anything is published. Each viewer decodes it for itself: the
+-- server carries the `VideoFrame` and never opens the file. The sound has no
+-- position, unlike bay 5's.
 local videoPane = Instance.new("Part")
 videoPane.Name = "VideoPane"
 videoPane.Anchored = true
@@ -269,14 +273,15 @@ videoSurface.Adornee = videoPane
 videoSurface.Face = Enum.NormalId.Back
 videoSurface.Parent = videoPane
 
-local videoText = Instance.new("TextLabel")
-videoText.Name = "Absent"
-videoText.Size = UDim2.new(1, 0, 1, 0)
-videoText.BackgroundTransparency = 1
-videoText.Text = "no decoder"
-videoText.TextColor3 = Color3.new(0.75, 0.55, 0.30)
-videoText.TextScaled = true
-videoText.Parent = videoSurface
+local video = Instance.new("VideoFrame")
+video.Name = "Showpiece"
+video.Size = UDim2.new(1, 0, 1, 0)
+video.BackgroundColor3 = Color3.new(0, 0, 0)
+video.Video = "video/test-card.mpg"
+video.Looped = true
+video.Volume = 0.2
+video.Parent = videoSurface
+video:Play()
 
 -- --- the camera ---------------------------------------------------------------
 
@@ -349,13 +354,13 @@ RunService.Heartbeat:Connect(function()
 			local flipbook = ContentService:GetFlipbook(texture)
 
 			if flipbook ~= nil and not placedFlipbook then
-				gifShow.TextureID = texture
+				gifMaterial.ColorMap = texture
 				placedFlipbook = true
 				print(
 					`assets: gif bay showing {texture} - {flipbook.Frames} frame(s) at {flipbook.FrameRate} fps`
 				)
 			elseif flipbook == nil and not placedStill then
-				textureShow.TextureID = texture
+				textureMaterial.ColorMap = texture
 				imageLabel.Image = texture
 				placedStill = true
 				print(`assets: texture and image bays showing {texture}`)

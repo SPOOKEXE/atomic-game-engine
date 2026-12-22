@@ -39,6 +39,12 @@ namespace engine::render {
 
 		// Graph formats supported for their ordinary sampled target use.
 		std::vector<graph::ResourceFormat> Formats;
+		// Colour formats among `Formats` that a pass can draw into and not blend
+		// with. Read from the Vulkan driver; other backends refuse such a pipeline
+		// when a document is installed.
+		std::vector<graph::ResourceFormat> Unblendable;
+		// Colour formats among `Formats` that a compute pass cannot write.
+		std::vector<graph::ResourceFormat> Unstorable;
 	};
 
 	// Why one node's requirements cannot run on a device.

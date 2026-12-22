@@ -161,6 +161,22 @@ namespace engine::gui {
 		double Seconds = 0.0;
 	};
 
+	namespace detail {
+		// Which steps of the signature scan can meet a row in one store. Good
+		// while `Store::Identity` and `Store::LayoutRevision` both repeat.
+		struct SignaturePlan {
+			// What the plan was read from.
+			//@{
+			uint64_t Store = 0;
+			uint64_t Layout = 0;
+			bool Known = false;
+			//@}
+
+			// Indices into the scan's pass table, in fold order.
+			std::vector<uint8_t> Passes;
+		};
+	}
+
 	// A compiled draw list and the signature that says whether it is still
 	// good.
 	//
@@ -184,6 +200,13 @@ namespace engine::gui {
 			size_t VirtualAnchorReconciliations = 0;
 			// Layout passes performed by the latest rebuild.
 			size_t Layouts = 0;
+			// Signature scans that asked about every component family, because
+			// rows had moved since the last one.
+			size_t SignaturePlans = 0;
+			// Collectors walked into draw commands by `Rebuild`, and collectors
+			// whose commands it kept because nothing they read had changed.
+			size_t CollectorsWalked = 0;
+			size_t CollectorsKept = 0;
 		};
 
 		// One conservative changed rectangle for a collector. It contains both
@@ -283,6 +306,7 @@ namespace engine::gui {
 			NoCollectors = false;
 			DamageRegions.clear();
 			DamagePrevious.clear();
+			Painted.clear();
 			DamageReady = true;
 		}
 
@@ -294,7 +318,34 @@ namespace engine::gui {
 			uint64_t Signature = 0;
 		};
 
+		// What one collector put in `List`, and what it was built from.
+		struct PaintedCollector {
+			ecs::Entity Collector;
+			uint64_t Signature = 0;
+			// Whether the collector was walked at all. One that is hidden keeps
+			// its signature and has no commands.
+			bool Painted = false;
+			size_t Elements = 0;
+			//@{
+			size_t FirstCommand = 0;
+			size_t Commands = 0;
+			size_t FirstOperation = 0;
+			size_t Operations = 0;
+			size_t FirstGradient = 0;
+			size_t Gradients = 0;
+			//@}
+		};
+
+		static void KeepCommands(const PaintedCollector &kept, DrawList &from, DrawList &to);
+
 		DrawList List;
+		// The list before this one, which lends its unchanged commands and then
+		// only its capacity.
+		DrawList Previous;
+		// Empty while the world has one collector, which nothing can be kept for.
+		std::vector<PaintedCollector> Painted;
+		// `LayoutMemory::Passes` after this compiler's last layout.
+		uint64_t LayoutPass = 0;
 		std::vector<DamageRegion> DamageRegions;
 		std::vector<DamageBaseline> DamagePrevious;
 		bool DamageReady = true;
@@ -303,6 +354,7 @@ namespace engine::gui {
 		size_t Built = 0;
 		size_t Asked = 0;
 		WorkCounters WorkDone;
+		detail::SignaturePlan Plan;
 		uint64_t DynamicEpoch = 0;
 		bool DynamicFresh = false;
 

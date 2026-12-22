@@ -17,6 +17,7 @@
 #include <engine/spatial/Query.hpp>
 
 #include <algorithm>
+#include <limits>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -77,83 +78,110 @@ namespace engine::physics {
 		size_t initial
 	);
 	uint64_t PhysicsShapeWork(const ShapeInstance &shape);
-	void ChargePhysicsPairWork(
+	// The units one pair's contact test costs, without touching a store. Worker
+	// threads total this and the owner charges the sum.
+	//
+	// @param reach How far the two may move towards each other, in metres.
+	uint64_t PhysicsPairWork(const ShapeInstance &first, const ShapeInstance &second, float reach = 0.0f);
+	// Builds an index of the world's colliders: `build(budget, entries)` runs a
+	// scheduled one and `direct()` one outside a tick.
+	//
+	// A build is a few passes over rows `PhysicsWorkLimits::Colliders` has already
+	// admitted, and `GridEntries` bounds what it generates. The tick is charged
+	// `units` and not each pass, so a world that opens with half a million bodies
+	// awake is slow for a while and not ended.
+	template <class Build, class Direct>
+	void BuildPhysicsIndex(const PhysicsScope &scope, uint64_t units, Build &&build, Direct &&direct) {
+		if (!PhysicsWorkActive(scope)) {
+			direct();
+			return;
+		}
+		ChargePhysicsWork(scope, PhysicsWorkStage::BroadphaseSync, units);
+		spatial::TraversalBudget budget{std::numeric_limits<size_t>::max()};
+		build(budget, RemainingPhysicsGridEntries(scope));
+		if (budget.Exhausted) FailPhysicsWork(scope, PhysicsWorkStage::BroadphaseSync);
+		scope.Budget->GridEntriesUsed += budget.GeneratedEntries;
+	}
+	inline void RebuildPhysicsGrid(
+		const PhysicsScope &scope, spatial::HashGrid &grid, std::span<const spatial::Proxy> proxies
+	) {
+		BuildPhysicsIndex(
+			scope,
+			proxies.size(),
+			[&](spatial::TraversalBudget &budget, size_t entries) { grid.Rebuild(proxies, budget, entries); },
+			[&] { grid.Rebuild(proxies); }
+		);
+	}
+	inline void RebuildPhysicsGridParallel(
 		const PhysicsScope &scope,
-		PhysicsWorkStage stage,
-		const ShapeInstance &first,
-		const ShapeInstance &second
-	);
-	// The units `ChargePhysicsPairWork` would charge, saturating, without touching a
-	// store. Worker threads total this and the owner charges the sum.
-	uint64_t PhysicsPairWork(const ShapeInstance &first, const ShapeInstance &second);
-	// Keep unlimited direct calls on their original overload. Scheduled builds
-	// charge the actual spatial traversal and admit generated entries in spatial.
-	template <class... Arguments>
-	void RebuildPhysicsGrid(const PhysicsScope &scope, spatial::HashGrid &grid, Arguments &&...arguments) {
-		if (!PhysicsWorkActive(scope)) {
-			grid.Rebuild(std::forward<Arguments>(arguments)...);
-			return;
-		}
-		auto budget = PhysicsTraversalBudget(scope);
-		const size_t initial = budget.Remaining;
-		grid.Rebuild(std::forward<Arguments>(arguments)..., budget, RemainingPhysicsGridEntries(scope));
-		FinishPhysicsTraversal(scope, PhysicsWorkStage::BroadphaseSync, budget, initial);
-	}
-	template <class... Arguments>
-	void
-	RebuildPhysicsGridParallel(const PhysicsScope &scope, spatial::HashGrid &grid, Arguments &&...arguments) {
-		if (!PhysicsWorkActive(scope)) {
-			grid.RebuildParallel(std::forward<Arguments>(arguments)...);
-			return;
-		}
-		auto budget = PhysicsTraversalBudget(scope);
-		const size_t initial = budget.Remaining;
-		grid.RebuildParallel(
-			std::forward<Arguments>(arguments)..., budget, RemainingPhysicsGridEntries(scope)
+		spatial::HashGrid &grid,
+		std::span<const spatial::Proxy> proxies,
+		const spatial::HashGrid::RangeDispatcher &dispatcher
+	) {
+		BuildPhysicsIndex(
+			scope,
+			proxies.size(),
+			[&](spatial::TraversalBudget &budget, size_t entries) {
+				grid.RebuildParallel(proxies, dispatcher, budget, entries);
+			},
+			[&] { grid.RebuildParallel(proxies, dispatcher); }
 		);
-		FinishPhysicsTraversal(scope, PhysicsWorkStage::BroadphaseSync, budget, initial);
 	}
-	template <class... Arguments>
+	template <class Fill>
 	void RebuildPhysicsGridGenerated(
-		const PhysicsScope &scope, spatial::HashGrid &grid, Arguments &&...arguments
+		const PhysicsScope &scope, spatial::HashGrid &grid, size_t count, Fill &&fill, bool measure
 	) {
-		if (!PhysicsWorkActive(scope)) {
-			grid.RebuildGenerated(std::forward<Arguments>(arguments)...);
-			return;
-		}
-		auto budget = PhysicsTraversalBudget(scope);
-		const size_t initial = budget.Remaining;
-		grid.RebuildGenerated(
-			std::forward<Arguments>(arguments)..., budget, RemainingPhysicsGridEntries(scope)
+		BuildPhysicsIndex(
+			scope,
+			count,
+			[&](spatial::TraversalBudget &budget, size_t entries) {
+				grid.RebuildGenerated(count, fill, measure, budget, entries);
+			},
+			[&] { grid.RebuildGenerated(count, fill, measure); }
 		);
-		FinishPhysicsTraversal(scope, PhysicsWorkStage::BroadphaseSync, budget, initial);
 	}
-	template <class... Arguments>
-	void RebuildPhysicsGridGeneratedParallel(
-		const PhysicsScope &scope, spatial::HashGrid &grid, Arguments &&...arguments
+	// The grid of what stands still, built whole when a world opens and seldom
+	// after. Nothing of the tick's is charged.
+	template <class Fill>
+	void RebuildResidentGrid(
+		const PhysicsScope &scope, spatial::HashGrid &grid, size_t count, Fill &&fill, bool measure
 	) {
-		if (!PhysicsWorkActive(scope)) {
-			grid.RebuildGeneratedParallel(std::forward<Arguments>(arguments)...);
-			return;
-		}
-		auto budget = PhysicsTraversalBudget(scope);
-		const size_t initial = budget.Remaining;
-		grid.RebuildGeneratedParallel(
-			std::forward<Arguments>(arguments)..., budget, RemainingPhysicsGridEntries(scope)
+		BuildPhysicsIndex(
+			scope,
+			0,
+			[&](spatial::TraversalBudget &budget, size_t entries) {
+				grid.RebuildGenerated(count, fill, measure, budget, entries);
+			},
+			[&] { grid.RebuildGenerated(count, fill, measure); }
 		);
-		FinishPhysicsTraversal(scope, PhysicsWorkStage::BroadphaseSync, budget, initial);
+	}
+	template <class Fill>
+	void RebuildPhysicsGridGeneratedParallel(
+		const PhysicsScope &scope,
+		spatial::HashGrid &grid,
+		size_t count,
+		Fill &&fill,
+		const spatial::HashGrid::RangeDispatcher &dispatcher,
+		bool measure
+	) {
+		BuildPhysicsIndex(
+			scope,
+			count,
+			[&](spatial::TraversalBudget &budget, size_t entries) {
+				grid.RebuildGeneratedParallel(count, fill, dispatcher, measure, budget, entries);
+			},
+			[&] { grid.RebuildGeneratedParallel(count, fill, dispatcher, measure); }
+		);
 	}
 	inline void RebuildPhysicsTree(
 		const PhysicsScope &scope, spatial::DynamicBvh &tree, std::span<const spatial::Proxy> proxies
 	) {
-		if (!PhysicsWorkActive(scope)) {
-			tree.Rebuild(proxies);
-			return;
-		}
-		auto budget = PhysicsTraversalBudget(scope);
-		const size_t initial = budget.Remaining;
-		tree.Rebuild(proxies, budget);
-		FinishPhysicsTraversal(scope, PhysicsWorkStage::BroadphaseSync, budget, initial);
+		BuildPhysicsIndex(
+			scope,
+			proxies.size(),
+			[&](spatial::TraversalBudget &budget, size_t) { tree.Rebuild(proxies, budget); },
+			[&] { tree.Rebuild(proxies); }
+		);
 	}
 	inline bool SyncPhysicsTree(
 		const PhysicsScope &scope,

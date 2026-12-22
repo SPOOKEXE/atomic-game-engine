@@ -1,6 +1,7 @@
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/scene/characters/Tools.hpp>
 #include <engine/script/Capabilities.hpp>
 
 namespace engine::script {
@@ -31,6 +32,8 @@ namespace engine::script {
 		const ecs::Store &store, const HostRole &role, SignalKind kind, ecs::Entity subject
 	) {
 		if (!IsGuiInputSignal(kind) || HasCapability(store, role, Capability::GuiInput, subject)) return {};
+		// `tool.Activated` shares the kind and does reach the server.
+		if (store.Alive(subject) && store.Has<scene::Tool>(subject)) return {};
 		const std::string where =
 			store.Alive(subject) ? store.GetFullName(subject) : std::string("a GUI object");
 		return "a server Script connected a GUI input signal on " + where +

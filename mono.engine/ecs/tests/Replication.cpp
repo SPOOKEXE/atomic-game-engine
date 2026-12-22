@@ -355,6 +355,51 @@ TEST_CASE("an adopt-only store refuses to mint and still adopts", "[ecs]") {
 	REQUIRE(replica.Alive(minted));
 }
 
+TEST_CASE("creating many handles at once leaves what creating each leaves", "[ecs]") {
+	// An authority that churns: it destroys some of what it made and makes
+	// more, so its new handles reuse freed indices at new generations, extend
+	// past the old mark and leave gaps.
+	Store authority("authority");
+	std::vector<Entity> first;
+	for (int index = 0; index < 40; ++index)
+		first.push_back(authority.Create());
+	Store one("one");
+	Store many("many");
+	for (Store *replica : {&one, &many})
+		for (const Entity entity : first)
+			REQUIRE(replica->CreateAt(entity));
+	for (size_t index = 0; index < first.size(); index += 3)
+		authority.Destroy(first[index]);
+	// Some old generations the replicas are told to retire first, as a
+	// structure's destroy list does; the rest are replaced before retirement.
+	for (Store *replica : {&one, &many})
+		for (size_t index = 0; index < first.size(); index += 6)
+			replica->Destroy(first[index]);
+	std::vector<Entity> second;
+	for (int index = 0; index < 30; ++index)
+		second.push_back(authority.Create());
+	for (int index = 0; index < 5; ++index)
+		(void)authority.Create();
+	for (int index = 0; index < 4; ++index)
+		second.push_back(authority.Create());
+	// Out of order, and one handle that is already live.
+	std::reverse(second.begin(), second.end());
+	second.push_back(first[1]);
+
+	for (const Entity entity : second)
+		(void)one.CreateAt(entity);
+	many.CreateAt(second);
+
+	for (const std::vector<Entity> *handles : {&first, &second})
+		for (const Entity entity : *handles) {
+			CAPTURE(entity.Id);
+			REQUIRE(one.Alive(entity) == many.Alive(entity));
+		}
+	// The directories agree on what they hand out next, too.
+	for (int index = 0; index < 20; ++index)
+		REQUIRE(one.Create() == many.Create());
+}
+
 TEST_CASE("a snapshot import moves the revision of a changed attribute", "[ecs][attributes]") {
 	// A replica listener polls revisions. An import renumbers them from one, so
 	// without carrying them a changed value would land on its old revision.

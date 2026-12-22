@@ -22,6 +22,7 @@
 #include <fstream>
 #include <map>
 #include <nlohmann/json.hpp>
+#include <numeric>
 
 namespace client {
 
@@ -79,15 +80,16 @@ namespace client {
 			}
 			const double portalCaptureNow = core::Clock::Seconds();
 			PortalCaptureCandidate approachCapture;
-			if (PortalApproach && PortalApproach->Connection) {
-				const auto &connection = *PortalApproach->Connection;
+			const PortalCopy *nearestCopy = NearestPortalCopy();
+			if (nearestCopy) {
+				const auto &connection = *nearestCopy->Connection;
 				approachCapture = {
-					PortalApproach->World,
+					nearestCopy->World,
 					connection.Admitted(),
 					connection.Joined(),
 					connection.Live(),
 					connection.Rejected(),
-					portalCaptureNow >= PortalApproach->Deadline
+					portalCaptureNow >= nearestCopy->Deadline
 				};
 			}
 			PortalCaptureCandidate successorCapture;
@@ -121,11 +123,11 @@ namespace client {
 				{"approach", captureCandidate(approachCapture)},
 				{"successor", captureCandidate(successorCapture)},
 			};
-			if (PortalApproach) {
-				frame["portal_capture_route"]["approach"]["active"] = PortalApproach->Active;
-				frame["portal_capture_route"]["approach"]["distance"] = PortalApproach->LastDistance;
+			if (nearestCopy) {
+				frame["portal_capture_route"]["approach"]["active"] = nearestCopy->Active;
+				frame["portal_capture_route"]["approach"]["distance"] = nearestCopy->LastDistance;
 				frame["portal_capture_route"]["approach"]["through_origin"] =
-					vector(PortalApproach->Route.Through.Origin);
+					vector(nearestCopy->Route.Through.Origin);
 			}
 			if (const auto pipeline = Renderer.ResolvePipelineIdentity(view.Pipeline)) {
 				frame["pipeline"] = {
@@ -173,9 +175,12 @@ namespace client {
 			const auto pending = [](const std::unique_ptr<ContentSession> &content) {
 				return content ? content->Pending.size() + content->Issued.size() : size_t{0};
 			};
-			frame["pending_content"] = pending(ContentState) +
-									   (PortalPrevious ? pending(PortalPrevious->Content) : 0) +
-									   (PortalNext ? pending(PortalNext->Content) : 0);
+			frame["pending_content"] =
+				pending(ContentState) + (PortalPrevious ? pending(PortalPrevious->Content) : 0) +
+				(PortalNext ? pending(PortalNext->Content) : 0) +
+				std::accumulate(PortalCopies.begin(), PortalCopies.end(), 0, [&](auto sum, const auto &copy) {
+					return sum + pending(copy->Content);
+				});
 			if (PortalPrevious)
 				frame["retained_world"] = std::string(Universe_->NameOf(PortalPrevious->World).Text());
 			// Whether every world behind a wormhole mouth of the input world has been
@@ -202,8 +207,10 @@ namespace client {
 			if (PortalDrawing) {
 				const bool successor = PortalNext && PortalDrawing == &PortalNext->View;
 				frame["observed_successor"] = successor;
-				frame["observed_world"] = successor ? PortalNext->Offer.Claim.Destination
-													: std::string(PortalPrevious->Authored.Text());
+				const bool previous = PortalPrevious && PortalDrawing == &PortalPrevious->View;
+				frame["observed_world"] = successor	 ? PortalNext->Offer.Claim.Destination
+										  : previous ? std::string(PortalPrevious->Authored.Text())
+													 : std::string(view.WorldName.Text());
 				frame["observed_tick"] = PortalDrawing->Frame.Tick;
 			}
 			// Record the accepted camera, not only the current eye, to diagnose delayed-image handoffs.

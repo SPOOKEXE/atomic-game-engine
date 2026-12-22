@@ -194,7 +194,55 @@ namespace engine::graph {
 		BC5,
 		BC7_SRGB,
 		//@}
+
+		// Sixteen bits a channel, zero to one.
+		//@{
+		R16,
+		RG16,
+		RGBA16,
+		//@}
+
+		// Signed normalised, minus one to one.
+		//@{
+		R8_SNORM,
+		RG8_SNORM,
+		RGBA8_SNORM,
+		R16_SNORM,
+		RG16_SNORM,
+		RGBA16_SNORM,
+		//@}
+
+		// Unsigned integers, read through an integer sampler. `R32U` is above.
+		//@{
+		R8U,
+		RG8U,
+		RGBA8U,
+		R16U,
+		RG16U,
+		RGBA16U,
+		RG32U,
+		RGBA32U,
+		//@}
+
+		// Signed integers.
+		//@{
+		R8I,
+		RG8I,
+		RGBA8I,
+		R16I,
+		RG16I,
+		RGBA16I,
+		R32I,
+		RG32I,
+		RGBA32I,
+		//@}
+
+		// Sixteen-bit depth: half the cost of `D32F`, for a map whose range is short.
+		D16,
 	};
+
+	// The highest `ResourceFormat`, for a loop over all of them.
+	inline constexpr ResourceFormat LAST_RESOURCE_FORMAT = ResourceFormat::D16;
 
 	// A stable, human-readable name for a format.
 	//
@@ -236,6 +284,36 @@ namespace engine::graph {
 	// @param format The format.
 	// @return Whether a fourth channel exists.
 	bool HasAlpha(ResourceFormat format);
+
+	// What a shader reads a format as. Changing a target between two of these
+	// changes the sampler its readers must declare, so a precision setting never does.
+	//
+	// @since v0.27
+	enum class NumericClass : uint8_t {
+		// Float, unsigned normalised or signed normalised: all sampled as float.
+		Float,
+		// Unsigned integers.
+		Unsigned,
+		// Signed integers.
+		Signed,
+		// Depth attachments.
+		Depth,
+	};
+
+	// A stable, human-readable name for a numeric class.
+	const char *Describe(NumericClass numeric);
+
+	// What a shader reads a format as.
+	NumericClass NumericClassOf(ResourceFormat format);
+
+	// Whether a format holds depth rather than colour or data.
+	bool IsDepth(ResourceFormat format);
+
+	// Whether a format is block compressed, which nothing can render into.
+	bool IsBlockCompressed(ResourceFormat format);
+
+	// Whether a shader reads a format as integers rather than floats.
+	bool IsInteger(ResourceFormat format);
 
 	// How graph work may reach a resource. Automatic preserves the usage
 	// inferred from its kind and wires for older documents.
@@ -790,6 +868,13 @@ namespace engine::graph {
 		// @param enabled Whether it runs.
 		// @return `false` for an unknown node.
 		bool SetEnabled(NodeId node, bool enabled);
+
+		// Changes what a resource's pixels are stored as.
+		//
+		// @param resource The resource.
+		// @param format   Its new format.
+		// @return `false` for an unknown resource.
+		bool SetFormat(ResourceId resource, ResourceFormat format);
 
 		// Checks everything that can be checked without running.
 		//

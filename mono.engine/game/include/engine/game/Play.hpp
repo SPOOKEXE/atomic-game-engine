@@ -36,11 +36,13 @@
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/script/PortalTransfer.hpp>
+#include <engine/script/Teleport.hpp>
 
 #include <cstddef>
 #include <cstdint>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace engine::ecs {
@@ -116,6 +118,22 @@ namespace engine::game {
 		//
 		// @since v0.26
 		TextChatMessage = 14,
+
+		// Client to host: my character used or stopped using the tool it holds.
+		// `game/ToolActivation.hpp`.
+		ToolActivation = 15,
+
+		// Host to client: one step of your player's teleport.
+		TeleportNotice = 16,
+
+		// Client to host: the locale its player reads in. `game/ViewerLocale.hpp`.
+		ViewerLocale = 17,
+
+		// Client to host: where its character's limbs are, for the fall that may
+		// come. `game/LimbPose.hpp`.
+		//
+		// @since v0.27
+		LimbPose = 18,
 	};
 
 	// Handles belong to this connection's replicated world, never to the previous
@@ -165,6 +183,10 @@ namespace engine::game {
 		std::string Place;
 		// Opaque client payload copied unchanged to the destination place.
 		std::vector<std::byte> Data;
+		// The `SpawnLocation` to arrive on, or empty.
+		std::string Spawn;
+		// The server instance to join, or empty for the place's public one.
+		std::string Instance;
 	};
 
 	// The server's answer to one teleport request.
@@ -239,6 +261,17 @@ namespace engine::game {
 		// current possession, so input meant for a body the player has since
 		// left never reaches the one they now hold.
 		uint32_t PossessionRevision = 0;
+
+		// `Humanoid.HipHeight` and `Humanoid.PlatformStand` as the sender's script
+		// set them on this body, and which of the two it did. Repeated in every
+		// move until the host answers one that carried them, since a move may be
+		// lost.
+		//@{
+		float HipHeight = 0.0f;
+		bool EditsHipHeight = false;
+		bool EditsPlatformStand = false;
+		bool PlatformStand = false;
+		//@}
 	};
 
 	// Packs a join notice.
@@ -293,7 +326,8 @@ namespace engine::game {
 	// and `Humanoid.Jump` wrote): direction, facing, the portal crossing the
 	// direction was read against, the possession revision and the step. The
 	// pending jump stays latched: the caller clears it with
-	// `scene::ConsumeLocalJump` once the move is actually sent, so a failed
+	// `scene::ConsumeLocalJump`, and notes its edits with
+	// `scene::NoteLocalEditsSent`, once the move is actually sent, so a failed
 	// send does not drop a tap. The client and the studio both read it.
 	//
 	// @since v0.26
@@ -333,12 +367,19 @@ namespace engine::game {
 	bool DecodeTeleportResult(std::span<const std::byte> bytes, TeleportRequestResult &out);
 	//@}
 
+	// Whether `text` is one bare IPv4 or IPv6 address: no name, no port, no
+	// brackets and no scope.
+	//
+	// What a route may carry as its `Address`. The text is hostile and a client
+	// dials what it says, so a name that would need resolving is refused here.
+	bool IsNumericAddress(std::string_view text);
+
 	// Where a teleported player's client goes next.
 	//
 	// **A hard cut, not a portal.** Nothing of the source world is kept; the
-	// client drops its session and dials `Port` on the host it is already
-	// connected to, trusting only `Identity`. The destination rebuilt the player
-	// from the teleport envelope and holds it for whoever presents `Token`.
+	// client drops its session and dials `Port` at `Address`, trusting only
+	// `Identity`. The destination rebuilt the player from the teleport envelope
+	// and holds it for whoever presents `Token`.
 	//
 	// The same record travels twice: destination host to source host over the
 	// world bus, then source host to client.
@@ -347,14 +388,19 @@ namespace engine::game {
 		std::string Place;
 		// Hex of the 32-byte claim token.
 		std::string Token;
-		// The destination server's play port on the source's host.
+		// The destination server's play port.
 		uint16_t Port = 0;
+		// The numeric IP the destination is reached at, or empty for the host
+		// the source is reached at.
+		std::string Address;
 		// The destination server's identity, pinned by the new connection.
 		assets::PublicKey Identity;
 		// Why the destination would not take the player. Set only on the bus
 		// answer, where `Port` and `Identity` are then empty; a client is never
 		// sent one.
 		std::string Refusal;
+		// `Refusal` as an outcome a script can branch on. `Success` without one.
+		script::TeleportOutcome Outcome = script::TeleportOutcome::Success;
 	};
 
 	// The claim a client presents to the destination after it is admitted.
@@ -365,11 +411,21 @@ namespace engine::game {
 
 	// Packs and unpacks the handoff pair. Both decoders refuse an unknown tag,
 	// a token that is not 64 hex characters, a route with a zero port or
-	// identity, an oversized refusal, and trailing bytes.
+	// identity, an address `IsNumericAddress` refuses, an oversized refusal, and
+	// trailing bytes.
 	//@{
 	std::vector<std::byte> EncodeTeleportHandoff(const TeleportHandoff &handoff);
 	bool DecodeTeleportHandoff(std::span<const std::byte> bytes, TeleportHandoff &out);
 	std::vector<std::byte> EncodeTeleportClaim(const TeleportClaim &claim);
 	bool DecodeTeleportClaim(std::span<const std::byte> bytes, TeleportClaim &out);
+	//@}
+
+	// Packs and unpacks one step of a client's teleport. The message is about
+	// the receiving client's own player, so it names none, and the decoder
+	// leaves `Player`, `Options` and `Sequence` at their defaults. It refuses an
+	// unknown tag, state or outcome, an oversized field and trailing bytes.
+	//@{
+	std::vector<std::byte> EncodeTeleportNotice(const script::TeleportNotice &notice);
+	bool DecodeTeleportNotice(std::span<const std::byte> bytes, script::TeleportNotice &out);
 	//@}
 }

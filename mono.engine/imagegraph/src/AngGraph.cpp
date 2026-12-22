@@ -1,6 +1,7 @@
+#include "Schema.hpp"
+
 #include <engine/ang/Compile.hpp>
 #include <engine/imagegraph/AngGraph.hpp>
-#include <engine/imagegraph/Schema.hpp>
 
 #include <algorithm>
 #include <cctype>

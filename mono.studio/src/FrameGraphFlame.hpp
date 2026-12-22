@@ -136,6 +136,16 @@ namespace studio::frame_graph_detail {
 			0.30f, // script
 			0.42f, // network
 			0.62f, // assets
+			0.95f, // gui
+			0.06f, // particles
+			0.79f, // animation
+			0.18f, // bones
+			0.47f, // cloth
+			0.35f, // audio
+			0.57f, // weather
+			0.10f, // terrain
+			0.91f, // images
+			0.67f, // portals
 			0.00f, // idle - returned above, and here so the array lines up
 		};
 		static_assert(

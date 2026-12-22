@@ -1,10 +1,11 @@
-// See `engine/script/GltfCodec.hpp`.
+// See `GltfCodec.hpp`.
 //
 // The JSON document is built as a `ScriptValue` and written by `WriteJsonText`,
 // so it follows the same number and key rules as `HttpService:JSONEncode`.
 
-#include <engine/script/GltfCodec.hpp>
-#include <engine/script/Json.hpp>
+#include "GltfCodec.hpp"
+
+#include "Json.hpp"
 
 #include <glm/gtc/quaternion.hpp>
 #include <glm/mat4x4.hpp>
@@ -538,7 +539,7 @@ namespace engine::script::gltf {
 		ScriptValue document(ValueTag::Map);
 		ScriptValue asset(ValueTag::Map);
 		Set(asset, "version", Text("2.0"));
-		Set(asset, "generator", Text("Atomic GltfService"));
+		Set(asset, "generator", Text("Atomic Game Engine"));
 		Set(document, "asset", std::move(asset));
 		Set(document, "scene", Num(0));
 		ScriptValue sceneEntry(ValueTag::Map);
@@ -567,7 +568,7 @@ namespace engine::script::gltf {
 			Set(document, "extras", *extras);
 
 		std::string json;
-		if (const char *why = WriteJsonText(document, json)) {
+		if (const std::string why = WriteJsonText(document, json); !why.empty()) {
 			failure = std::string("the document has no JSON form: ") + why;
 			return false;
 		}

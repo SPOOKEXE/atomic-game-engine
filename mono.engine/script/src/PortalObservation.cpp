@@ -128,6 +128,7 @@ namespace engine::script {
 
 		PortalObservationLog *
 		Begin(ecs::Store &store, ecs::Entity subject, ecs::Entity root, PortalObservationStamp &stamp) {
+			if (!store.Hooks().Has(core::HookFamily::Replication)) return nullptr;
 			if (!ecs::Components::Assigned<PortalObservationLog>().IsValid()) return nullptr;
 			auto *log = store.ResourceMutable<PortalObservationLog>();
 			if (log == nullptr) return nullptr;
@@ -166,6 +167,7 @@ namespace engine::script {
 			uint64_t inputTick,
 			const core::Vector3 &direction
 		) {
+			if (!store.Hooks().Has(core::HookFamily::Replication)) return;
 			PortalInputRecord record;
 			const auto *rig = store.Alive(subject)
 								  ? store.Get<scene::Character>(scene::CharacterOf(store, subject))

@@ -7,16 +7,14 @@
 
 #include <engine/assets/MeshDecimate.hpp>
 #include <engine/core/Name.hpp>
-#include <engine/scene/LevelOfDetail.hpp>
+#include <engine/parallel/Tasks.hpp>
+#include <engine/scene/lod/LevelOfDetail.hpp>
 #include <engine/world/Universe.hpp>
 
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <mutex>
 #include <span>
-#include <thread>
 #include <vector>
 
 namespace engine::ecs {
@@ -25,6 +23,7 @@ namespace engine::ecs {
 
 namespace engine::scene {
 	struct EditableMesh;
+	struct EditableMeshFit;
 }
 
 namespace engine::render {
@@ -126,6 +125,7 @@ namespace engine::render {
 		// @param base The source mesh name.
 		// @param mesh The editable source, unchanged in topology since its
 		//        levels were requested.
+		// @param fit The box the source is placed by, or null for its own.
 		// @param patched Incremented per level moved.
 		// @return `false` when a level cannot follow and the caller must call
 		//         `RefreshSource` instead.
@@ -134,6 +134,7 @@ namespace engine::render {
 			Renderer &renderer,
 			const core::Name &base,
 			const scene::EditableMesh &mesh,
+			const scene::EditableMeshFit *fit,
 			core::Name owner,
 			size_t &patched
 		);
@@ -154,22 +155,15 @@ namespace engine::render {
 			bool operator==(const Request &) const = default;
 		};
 		struct Job {
-			~Job();
-
 			uint64_t World = 0;
 			core::Name Owner;
 			core::Name Base;
 			uint64_t Generation = 0;
 			uint64_t SourceRevision = 0;
-			std::mutex Guard;
-			std::vector<AutomaticMeshLodArtifact> Result;
-			bool Ready = false;
-			std::atomic_bool CancelRequested = false;
-			std::thread Worker;
-
-			void RequestCancel() {
-				CancelRequested.store(true, std::memory_order_relaxed);
-			}
+			parallel::Arrival<std::vector<AutomaticMeshLodArtifact>> Result{"mesh levels"};
+			parallel::TaskScope Work{
+				"render.mesh-lod", parallel::TaskLane::Background, core::ProfileCategory::Assets
+			};
 		};
 		struct Queued {
 			uint64_t Ticket = 0;

@@ -38,6 +38,10 @@
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/StoreFwd.hpp>
 #include <engine/gui/Event.hpp>
+#include <engine/scene/Tagging.hpp>
+#include <engine/scene/characters/CharacterState.hpp>
+#include <engine/scene/streaming/StreamingEventCursor.hpp>
+#include <engine/script/BreakSignals.hpp>
 #include <engine/script/ComputeBridgeFwd.hpp>
 #include <engine/script/DataCaptureBridge.hpp>
 #include <engine/script/DataLifecycleBridge.hpp>
@@ -46,8 +50,10 @@
 #include <engine/script/Language.hpp>
 #include <engine/script/RemoteEvent.hpp>
 #include <engine/script/SourceCache.hpp>
+#include <engine/script/Teleport.hpp>
 #include <engine/script/TeleportRequest.hpp>
 #include <engine/script/Vocabulary.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -259,14 +265,13 @@ namespace engine::script {
 		std::shared_ptr<const NodeGraphHost> NodeGraphs{};
 		// Host-bound typed GPU work. Empty on hosts without a renderer.
 		ComputeBridgeFactory Compute{};
-		// The client host supplies the reliable, ordered user lane. It receives a
-		// complete RemoteEvent envelope and must copy it before returning.
-		std::function<bool(std::span<const std::byte>)> RemoteEventSender{};
 		// The most memory one VM may hold, in bytes.
 		//
 		// Allocation past this fails inside the VM, which surfaces as an
-		// ordinary script error rather than as a bad_alloc in the host.
-		size_t MemoryBytes = 64u * 1024u * 1024u;
+		// ordinary script error rather than as a bad_alloc in the host. A
+		// ceiling and not a reservation: a game that keeps a table for each of
+		// fifty thousand tagged parts holds well over 64 MiB.
+		size_t MemoryBytes = 256u * 1024u * 1024u;
 
 		// How many interpreter safepoints one call may pass before it is cut
 		// off. Loop back-edges and calls are safepoints, so this bounds
@@ -621,6 +626,16 @@ namespace engine::script {
 		// @return How many started on this call.
 		size_t UpdateScripts();
 
+		// Fires `WorldStreamingService.OriginMoved` when the world's origin has
+		// moved since the last call, with what to add to a position kept from
+		// before.
+		//
+		// `UpdateScripts`, `Heartbeat`, `RenderStepped` and a remote event each
+		// call it first, so no script runs with positions of the new origin
+		// before it has been told. A script that starts after a move starts with
+		// the new origin and is not told of it.
+		void DeliverOriginMove();
+
 		// Releases everything one script instance left running in this VM.
 		//
 		// Its signal connections, scheduled tasks, waiting threads and retained
@@ -662,16 +677,6 @@ namespace engine::script {
 		virtual bool RenderStepped(float delta) {
 			(void)delta;
 			return true;
-		}
-
-		// Delivers one copied RemoteEvent envelope at the authority's script
-		// barrier. The host resolves the sender from its admitted connection,
-		// never from the envelope. Local delivery without a player supplies nil.
-		virtual bool
-		DeliverRemoteEvent(std::span<const std::byte> message, ecs::Entity sender = ecs::NULL_ENTITY) {
-			(void)message;
-			(void)sender;
-			return false;
 		}
 
 		// Hands this VM what a pointer did to the 2D tree.
@@ -718,20 +723,6 @@ namespace engine::script {
 		// Queues one correlated authority reply for the next script barrier. The
 		// client calls this only after matching the id to a request it sent.
 		void DeliverTeleportResult(TeleportResult result);
-
-		// Queues `TeleportService.Teleported` for the next script barrier. The
-		// host calls this once the destination server accepted the player.
-		//
-		// @param player The player handed over, still in this world.
-		// @param place  The destination place name.
-		void DeliverTeleported(ecs::Entity player, std::string place);
-
-		// Queues `TeleportService.TeleportInitFailed` for the next script barrier.
-		//
-		// @param player  The player that stayed.
-		// @param place   The destination place name.
-		// @param message Why the teleport did not happen.
-		void DeliverTeleportInitFailed(ecs::Entity player, std::string place, std::string message);
 
 		// How many gui events are waiting for the next beat.
 		//
@@ -910,8 +901,7 @@ namespace engine::script {
 		// Reports whether queued work allows this runtime to be discarded.
 		bool CanDiscardForWorldSwap() const {
 			return WorldSwapDiscardable && PendingGuiEvents.empty() && PendingSettingsMenuActions.empty() &&
-				   PendingTeleportResults.empty() && PendingTeleported.empty() &&
-				   PendingTeleportFailures.empty();
+				   PendingTeleportResults.empty();
 		}
 
 		// The world this runtime builds into.
@@ -1177,6 +1167,11 @@ namespace engine::script {
 		}
 
 	  protected:
+		// Calls every `OriginMoved` handler. The default has none.
+		virtual void FireOriginMoved(const core::Vector3 &shift) {
+			(void)shift;
+		}
+
 		// Binds a runtime to the world it builds into and the role it believes
 		// it is on.
 		//
@@ -1245,18 +1240,25 @@ namespace engine::script {
 		// Authority answers waiting for the next script barrier, in network order.
 		// The client admits only ids in its bounded outbox before adding one here.
 		std::vector<TeleportResult> PendingTeleportResults;
-		// Handed-over players waiting for `TeleportService.Teleported`, in order.
-		std::vector<std::pair<ecs::Entity, std::string>> PendingTeleported;
-		// A failed teleport waiting for `TeleportService.TeleportInitFailed`.
-		struct TeleportFailure {
-			// The player that stayed.
-			ecs::Entity Player;
-			// Destination place name.
-			std::string Place;
-			// Why it failed.
-			std::string Message;
-		};
-		std::vector<TeleportFailure> PendingTeleportFailures;
+		// The next `TeleportNoticeLog` sequence this runtime has not delivered.
+		// Starts at the log's end when the runtime is made.
+		uint64_t TeleportNoticeCursor = 1;
+		// Whether a script has been given any notice.
+		bool TeleportNoticesHeard = false;
+		// The notices to deliver this beat. On a client the first ones wait for a
+		// handler, because a client that a failed teleport brought back is told
+		// why before its scripts have started.
+		//
+		// @param connected Whether any teleport signal has a live handler.
+		std::vector<TeleportNotice> TakeTeleportSteps(bool connected);
+		// Whether `LocalPlayerArrivedFromTeleport` has fired.
+		bool TeleportArrivalTaken = false;
+		// The local player's join record, once, for
+		// `LocalPlayerArrivedFromTeleport`. Nothing until a handler is connected
+		// and the player and its record have both replicated.
+		//
+		// @param connected Whether the signal has a live handler.
+		std::optional<TeleportJoin> TakeTeleportArrival(bool connected);
 		// The next `scene::ParticleCollisionLog` sequence this runtime has not
 		// delivered. Zero until the first pump, which starts at the log's end
 		// so a runtime never replays collisions from before it existed.
@@ -1270,15 +1272,35 @@ namespace engine::script {
 		// The next `TextChatState::Log` sequence this runtime has not
 		// delivered. Starts at the log's end when the runtime is made.
 		uint64_t TextChatCursor = 1;
+		// The next `scene::ToolActivationState::Log` sequence this runtime has
+		// not delivered. Starts at the log's end when the runtime is made.
+		uint64_t ToolActivationCursor = 1;
+		// The next `physics::PhysicsWorld::Reports` sequence this runtime has
+		// not delivered. Starts at the stream's end when the runtime is made.
+		uint64_t ContactReportCursor = 0;
 		// The next `scene::AnimationEvents` sequence this runtime has not
 		// delivered. The log holds one tick, so a new runtime sees at most that.
 		uint64_t AnimationEventCursor = 0;
-		// The next `scene::CharacterStateEvents` sequence this runtime has not
-		// delivered. The log holds one tick, as the animation log does.
-		uint64_t CharacterStateCursor = 0;
-		// The next `scene::TagTable::Changes` sequence this runtime has not
+		// The next `scene::CharacterChanges` sequence this runtime has not
 		// delivered. Starts at the log's end when the runtime is made.
-		uint64_t TagChangeCursor = 1;
+		uint64_t CharacterCursor = 1;
+		// The next `gui::VideoEvents` sequence this runtime has not delivered.
+		// Starts at the log's end when the runtime is made.
+		uint64_t VideoEventCursor = 1;
+		// The same for `scene::SoundEvents`.
+		uint64_t SoundEventCursor = 1;
+		// What this runtime has heard of the character state changes. The log
+		// holds one tick, as the animation log does.
+		scene::CharacterStateCursor StateCursor;
+		// What this runtime has heard of the breaks.
+		BreakNewsCursor BreakCursor;
+		// What this runtime has heard of `scene::StreamingEvents`.
+		scene::StreamingEventCursor StreamingCursor;
+		// Where the world's zero was when scripts last heard of it.
+		world::WorldPoint HeardOrigin = world::WorldPointOf(Store, {});
+		// What this runtime has heard of the world's tags. Starts at now when
+		// the runtime is made.
+		scene::TagCursor TagChangeCursor;
 		// True until a world swap makes this runtime's state non-discardable.
 		bool WorldSwapDiscardable = true;
 

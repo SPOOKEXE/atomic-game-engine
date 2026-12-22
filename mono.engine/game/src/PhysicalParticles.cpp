@@ -1,3 +1,4 @@
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/core/types/Ray.hpp>
 #include <engine/ecs/Scheduler.hpp>
@@ -8,6 +9,7 @@
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
+#include <engine/scene/environment/WeatherVortex.hpp>
 #include <engine/weather/Runtime.hpp>
 
 #include <algorithm>
@@ -78,7 +80,7 @@ namespace engine::game {
 		};
 
 		Clock ClockOf(const ecs::Store &store, ecs::Entity source) {
-			if (const auto *clock = store.Get<scene::WeatherClock>(source);
+			if (const auto *clock = store.Get<scene::WeatherClock>(scene::WeatherLayerOf(store, source));
 				clock && scene::ValidWeatherClock(*clock)) {
 				return {
 					clock->Tick,
@@ -98,6 +100,16 @@ namespace engine::game {
 			return std::max<uint32_t>(1, static_cast<uint32_t>(std::lround(field.Lifetime * rate)));
 		}
 
+		// Centre of the spawn box at `tick`. A field sourced from a tornado moves with its foot.
+		core::Vector3 OriginAt(const ecs::Store &store, const PhysicalParticleRecord &record, uint64_t tick) {
+			const ecs::Entity layer = scene::WeatherLayerOf(store, record.Source);
+			if (layer == ecs::NULL_ENTITY || layer == record.Source) return record.Origin;
+			const auto *clock = store.Get<scene::WeatherClock>(layer);
+			const double seconds = clock ? scene::WeatherSecondsAt(*clock, tick) : 0.0;
+			const auto field = scene::PrepareVortex(*store.Get<scene::WeatherVortex>(record.Source), seconds);
+			return record.Origin + field.CentreMetres;
+		}
+
 		// Particles per second the field spawns at `tick`. A sourced field
 		// samples its weather once per clock second, at that second's first
 		// tick, so a replay reads the same samples the live run did.
@@ -105,8 +117,10 @@ namespace engine::game {
 			const auto *link = store.Get<scene::PhysicalParticleSource>(record.Field);
 			if (!link || record.Source == ecs::NULL_ENTITY) return record.Settings.Rate;
 			const uint64_t sampled = tick - tick % record.TickRate;
-			const float ground = record.Origin.Y - record.Settings.HalfExtent.Y;
-			const auto sample = weather::QueryWeatherAt(store, record.Source, record.Origin, ground, sampled);
+			const core::Vector3 origin = OriginAt(store, record, sampled);
+			const float ground = origin.Y - record.Settings.HalfExtent.Y;
+			const ecs::Entity layer = scene::WeatherLayerOf(store, record.Source);
+			const auto sample = weather::QueryWeatherAt(store, layer, origin, ground, sampled);
 			if (!sample) return 0.0;
 			const auto &rates = sample->Precipitation;
 			double value = 0.0;
@@ -123,6 +137,9 @@ namespace engine::game {
 			case scene::ParticleChannel::All:
 				value = rates.LiquidMillimetresPerHour + rates.SnowMillimetresPerHour +
 						rates.HailMillimetresPerHour;
+				break;
+			case scene::ParticleChannel::Debris:
+				value = sample->Debris;
 				break;
 			}
 			return std::max(0.0, static_cast<double>(record.Settings.Rate) * link->Scale * value);
@@ -145,7 +162,7 @@ namespace engine::game {
 			const uint64_t count =
 				std::min<uint64_t>({whole + (roll < fraction ? 1 : 0), cap, MAX_SPAWNS_PER_STEP});
 
-			const Q3 origin = ToQ(record.Origin);
+			const Q3 origin = ToQ(OriginAt(store, record, tick));
 			const Q3 half = ToQ(field.HalfExtent);
 			const Q3 velocity = ToQ(field.Velocity);
 			const int64_t jitter = ToQ(field.Jitter);
@@ -169,6 +186,28 @@ namespace engine::game {
 			}
 		}
 
+		// The wind round the field at `tick`, or nothing when its particles ignore the wind.
+		// `response` receives the share of it, in Q16, they take up each step.
+		std::optional<weather::WeatherWind>
+		WindAt(ecs::Store &store, const PhysicalParticleRecord &record, uint64_t tick, int64_t &response) {
+			const auto *link = store.Get<scene::PhysicalParticleSource>(record.Field);
+			response = link ? std::min(ToQ(std::max(link->WindResponse, 0.0f)) / record.TickRate, ONE) : 0;
+			const ecs::Entity layer = scene::WeatherLayerOf(store, record.Source);
+			if (response == 0 || layer == ecs::NULL_ENTITY) return std::nullopt;
+			const core::Vector3 origin = OriginAt(store, record, tick);
+			return weather::QueryWeatherWind(
+				store, layer, origin, origin.Y - record.Settings.HalfExtent.Y, tick
+			);
+		}
+
+		// Wind to 1/16 metre per second, coarse enough that the last bits of a machine's sine and
+		// exponential do not reach a particle.
+		Q3 Steadied(core::Vector3 wind) {
+			constexpr double STEPS = 16.0;
+			const auto steady = [](float value) { return std::llround(value * STEPS) * (ONE / 16); };
+			return {steady(wind.X), steady(wind.Y), steady(wind.Z)};
+		}
+
 		// The segment from `from` to `to` as one batched ray. A zero-length
 		// segment asks for nothing.
 		physics::RaycastRequest Segment(core::Vector3 from, core::Vector3 to) {
@@ -182,9 +221,9 @@ namespace engine::game {
 		// different place on another machine at the same tick, so every
 		// simulated body is passed through inside the query and the ray finds
 		// whatever still part is behind them.
-		physics::RaycastFilter StaticFilter() {
-			physics::RaycastFilter filter;
-			filter.IncludeTriggers = false;
+		physics::PhysicsQueryParams StaticFilter() {
+			physics::PhysicsQueryParams filter;
+			filter.Triggers = physics::QueryTriggers::Exclude;
 			filter.Accept = [](const ecs::Store &reader, ecs::Entity collider) {
 				return !reader.Has<scene::Simulated>(collider);
 			};
@@ -266,6 +305,8 @@ namespace engine::game {
 			const int64_t restitution = ToQ(field.Restitution);
 			const uint32_t lifetime = LifetimeTicks(field, record.TickRate);
 			uint32_t reported = 0;
+			int64_t response = 0;
+			const auto wind = record.Particles.empty() ? std::nullopt : WindAt(store, record, tick, response);
 
 			// Three passes so every particle's rays go to the index as one batch:
 			// move and gather the sweeps, then gather the surface probes of the
@@ -289,13 +330,19 @@ namespace engine::game {
 				particle.Previous = particle.Position;
 				++particle.Age;
 				if (particle.Resting) continue;
+				Q3 push{};
+				if (wind && !particle.Rolling) {
+					const Q3 air = Steadied(wind->At(FromQ(particle.Position)));
+					for (int axis = 0; axis < 3; ++axis)
+						push[axis] = (air[axis] - particle.Velocity[axis]) * response / ONE;
+				}
 				if (particle.Rolling && Pressing(acceleration, particle.Contact) <= 0)
 					particle.Rolling = false;
 				if (particle.Rolling) {
 					Roll(particle.Velocity, acceleration, particle.Contact, rate);
 				} else {
 					for (int axis = 0; axis < 3; ++axis)
-						particle.Velocity[axis] += acceleration[axis] / rate;
+						particle.Velocity[axis] += acceleration[axis] / rate + push[axis];
 				}
 				Q3 next;
 				for (int axis = 0; axis < 3; ++axis)
@@ -306,7 +353,7 @@ namespace engine::game {
 					Segment(FromQ(particle.Position), FromQ(Reach(particle, next, acceleration, radius)))
 				);
 			}
-			const physics::RaycastFilter filter = StaticFilter();
+			const physics::PhysicsQueryParams filter = StaticFilter();
 			sweepHits.assign(sweeps.size(), std::nullopt);
 			physics::RaycastBatch(store, sweeps, filter, sweepHits);
 
@@ -448,7 +495,7 @@ namespace engine::game {
 	void StepPhysicalParticles(ecs::Store &store) {
 		const bool anyField = store.CountMatching<scene::PhysicalParticleField>() > 0;
 		if (!anyField && !store.HasResource<scene::PhysicalParticleWorld>()) return;
-		ENGINE_PROFILE("physical particles");
+		ENGINE_PROFILE_CAT("physical particles", core::ProfileCategory::Particles);
 		if (!store.HasResource<scene::PhysicalParticleWorld>())
 			store.SetResource(scene::PhysicalParticleWorld{});
 
@@ -506,5 +553,6 @@ namespace engine::game {
 			StepPhysicalParticles,
 			ecs::SystemOrder{{}, {}, {}, {"weather.runtime", "weather.ground"}}
 		);
+		scheduler.SetCategory("particles.physical", core::ProfileCategory::Particles);
 	}
 }

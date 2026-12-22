@@ -1,45 +1,20 @@
 # scripthost - module invariants
 
-L11, `shared`. **Which VM to open.** One switch on `Language`, above the two
-adapters because it is the only thing in the engine allowed to name both.
+L11, shared. `MakeRuntime` picks a VM for a `Language`. It is above both adapters
+because it is the only code that may name both.
 
-## Two hundred lines of source and every scripting suite
+- **Nothing but the switch goes in `src/`.** What both languages share is a
+  description with no VM in it, and belongs in `script`.
+- **Every program links this module and not an adapter.** A program that linked
+  `scriptluau` directly would have chosen a language for the game it loads.
+- **`game` and `examples` sit above this** because they call `MakeRuntime`.
 
-That ratio is the module, not an accident of where things landed.
+## Which suite a test goes in
 
-`MakeRuntime` has to see both implementations, which is precisely why `script`
-was 33,000 lines until v0.19: the factory lived in the same library as the two
-VMs, so the VM boundary could only ever be a naming convention. Moving one
-function up a layer is what let `script` drop its vendor edges entirely and what
-deleted `mono_check_script_vm_naming`.
+This is the only place both VMs are in one process, so it holds the cases that
+run one script in each language and compare the answers
+(`engine.scripthost.*`). That is the default home for scripting behaviour.
 
-The suites are here because **this is the only place both VMs exist in one
-process.** "Two languages, two VMs, one binding surface" is a claim about both,
-and a case that could reach one of them could not check it - which is what most
-of these suites do: they run the same script in each language and compare the
-answers. `engine.scripthost.scriptcall` is the clearest example and
-`engine.scripthost.runtime` the largest.
-
-**A case that only needs one VM does not belong here.** It belongs in that
-adapter's own suite, where the *other* adapter is not linked and an accidental
-edge between the two is a link error. `engine.scriptluau.runtime` and
-`engine.scriptjs.runtime` are two cases each and are meant to stay that way.
-
-## `game` and `examples` are above this, and that is the one edge the split cost
-
-Both call `MakeRuntime` to start a world's scripts, so both moved from L10 to L12
-at v0.19. Nothing but the program band links either, so the move cost two `layer`
-fields in `expected_graph.json` and no edge at all. `docs/CODE_ARCH.md` §4.1
-carries it.
-
-**Every program links this rather than either adapter**, which is the shape to
-keep: a program that reached for `scriptluau` directly would be a program that
-had chosen a language for the game it loads.
-
-## Nothing but the switch goes here
-
-The temptation is to put "scripting things that need both" in this module. There
-is nothing of that kind: what both languages share is a *description*, and a
-description has no VM in it and belongs in `script` at L9. If something here
-grows past the factory, the question to ask is which of the three layers below it
-should have owned it.
+A case that needs one VM goes in `engine.scriptluau.runtime` or
+`engine.scriptjs.runtime`. The other adapter is not linked there, so an
+accidental edge between the two is a link error. Keep those suites thin.

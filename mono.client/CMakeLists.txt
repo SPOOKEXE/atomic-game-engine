@@ -118,6 +118,10 @@ mono_add_library(client
 		# dependency rather than a start-up requirement.
 		Engine::audio
 
+		# L8, `shared`. `client/Videos.hpp` opens the files a `VideoFrame` names
+		# and decodes their pictures. The server links none of it.
+		Engine::videocodec
+
 		# L11, `shared`. Fetching content from an origin - a local directory, a
 		# server serving its own disk, or a delivery service. `--cdn` points it
 		# somewhere and the default is this machine. A game whose content ships

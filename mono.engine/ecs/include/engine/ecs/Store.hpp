@@ -25,7 +25,7 @@
 // snapshots. One section of it, `--- instances ---` onward, is the Roblox
 // object model: classes, the tree, and properties reached by name. They are one
 // class because they are one set of rows read two ways, and `AGENTS.md` in this
-// directory carries the argument and the measurement. What matters at the top
+// directory carries the argument. What matters at the top
 // of the file is the rule that keeps them apart at compile time: **this header
 // does not include `Classes.hpp`**, so a consumer that iterates a column does
 // not compile the class tree.
@@ -37,6 +37,7 @@
 //
 // @tier L3 · shared
 
+#include <engine/core/Hooks.hpp>
 #include <engine/ecs/ChangeChannel.hpp>
 #include <engine/ecs/Column.hpp>
 #include <engine/ecs/Components.hpp>
@@ -163,6 +164,28 @@ namespace engine::ecs {
 		// Ordinary component writes preserve it. Never serialize it as a world name.
 		uint64_t Identity() const {
 			return Incarnation;
+		}
+
+		// Which hook families record in this world. A boundary asks
+		// `Hooks().Has(...)` and does nothing else when the answer is no.
+		//
+		// Host configuration, like the name: no snapshot carries it, no system
+		// may read it to decide what to simulate, and a world starts with every
+		// family off.
+		//
+		// @threadsafe
+		const core::HookSwitch &Hooks() const {
+			return HookFamilies;
+		}
+
+		// Replaces the families one consumer reads from this world. An empty mask
+		// is how that consumer leaves.
+		//
+		// @param consumer Who is asking.
+		// @param families Every family it wants, not only a new one.
+		void AskHooks(core::HookConsumer consumer, core::HookMask families) {
+			RequireOwningThread("AskHooks");
+			HookFamilies.Ask(consumer, families);
 		}
 
 		// --- affinity ------------------------------------------------------
@@ -387,12 +410,24 @@ namespace engine::ecs {
 		// that mints authoritative entities of its own *and* adopts them from
 		// somebody else will still eventually be told to adopt one it already
 		// has - the index ranges separate an authority from a replica, not two
-		// authorities from each other. A replica mints from the predicted range
-		// and adopts everything else, and that pair does not collide.
+		// authorities from each other, unless both were split with
+		// `SplitHandles`. A replica mints from the predicted range and adopts
+		// everything else, and that pair does not collide.
 		//
 		// @param entity The exact handle to bring into being.
 		// @return `false` when that handle is already live here.
 		bool CreateAt(Entity entity);
+
+		// Creates many entities at exact indices and generations, as calling
+		// `CreateAt` for each would.
+		//
+		// One at a time, an index inside the issued range rebuilds the free
+		// list over every index the directory issued. A replica of a world
+		// that destroys and creates every tick adopts a hundred such indices
+		// a tick, so this rebuilds once for all of them.
+		//
+		// @param entities The exact handles to bring into being, in any order.
+		void CreateAt(std::span<const Entity> entities);
 
 		// Brings a handle into being with no components, when nothing lives at
 		// its index.
@@ -406,6 +441,32 @@ namespace engine::ecs {
 		// @param entity The exact handle to reserve.
 		// @return `false` when anything lives at that index.
 		bool Reserve(Entity entity);
+
+		// Makes this store one of several that run one world, and picks the block
+		// of indices it mints handles from.
+		//
+		// What is here already keeps its handle. Everything minted later comes from
+		// `block`, so stores with different blocks never issue the same handle and
+		// a handle means the same thing in all of them. Every such store must hold
+		// the same handles when it is split, which loading one file gives.
+		//
+		// A snapshot carries the split and the block. Called again, it only changes
+		// the block. Block zero mints after what was loaded, so at most one store
+		// of a world may use it.
+		//
+		// @param block The block, below `SparseSet::BLOCKS`.
+		// @return `false` for a block that does not exist, or a store that already
+		//         issued more handles than one block holds.
+		bool SplitHandles(uint32_t block);
+
+		// Whether `SplitHandles` was called here, or came with a snapshot.
+		bool HandlesSplit() const;
+
+		// The block this store mints from. Zero when it is not split.
+		uint32_t HandleBlock() const;
+
+		// The block an authoritative handle was minted from, in a split world.
+		static uint32_t HandleBlockOf(Entity entity);
 
 		// What this store's directory has issued, for a store that replaces it.
 		//
@@ -1312,6 +1373,36 @@ namespace engine::ecs {
 		// @param instance The root of the subtree to destroy.
 		void DestroyInstance(Entity instance);
 
+		// Takes subtrees out of the world and writes them, so `Unshelve` can put
+		// them back under the same handles.
+		//
+		// The removal is announced as a destroy is. A shelved handle stays
+		// alive and has no row, so nothing else is created under it, and a
+		// snapshot keeps that. What is written holds every component that can
+		// be saved, the attributes, the tree and each root's place in it.
+		//
+		// Refused, with nothing taken out, while writes are deferred, for a
+		// root that is not an instance, or when a subtree holds a predicted,
+		// protected or named entity or a component that cannot be saved.
+		//
+		// @param roots  The subtrees. None may be inside another.
+		// @param writer Where they are written.
+		// @return `false` when refused.
+		bool Shelve(std::span<const Entity> roots, core::ByteWriter &writer);
+
+		// Puts back what `Shelve` took out, under the same handles.
+		//
+		// The whole of it is checked first, and a refusal changes nothing. A
+		// root whose parent has gone comes back without one.
+		//
+		// @param reader What `Shelve` wrote.
+		// @param roots  Receives the subtree roots, in the order they were given.
+		// @return `false` for damaged bytes, or a handle that is not shelved here.
+		bool Unshelve(core::ByteReader &reader, std::vector<Entity> &roots);
+
+		// Frees the handle of every shelved entity named. Others are left alone.
+		void DiscardShelved(std::span<const Entity> shelved);
+
 		// Destroys an instance on behalf of whoever is authoring the world.
 		//
 		// **The same call with the protection applied**, and the split is the
@@ -1519,6 +1610,16 @@ namespace engine::ecs {
 		// @return `false` when the move was refused.
 		bool SetParent(Entity instance, Entity parent);
 
+		// Moves an instance in front of one of its siblings.
+		//
+		// For putting back content that was cut out of an authored tree: the
+		// parent does not change, so nothing is announced as added or removed.
+		//
+		// @param instance The instance to move.
+		// @param sibling  The child of the same parent it goes in front of.
+		// @return `false`, changing nothing, when the two are not siblings.
+		bool PlaceBefore(Entity instance, Entity sibling);
+
 		// Reparents an instance on behalf of whoever is authoring the world.
 		//
 		// `DestroyAuthored`'s twin, for `DestroyAuthored`'s reason.
@@ -1670,10 +1771,21 @@ namespace engine::ecs {
 		// **Opt in, exactly as observing a component is.** A world nobody is
 		// watching stores nothing and pays one branch per `SetParent`; the
 		// alternative is a list that grows for the life of every world with no
-		// script draining it. Idempotent, and there is no way back off - the
-		// same shape `Observe` has, for the same reason: a second listener
-		// connecting must not be able to switch the first one off.
-		void ObserveTree();
+		// script draining it. Idempotent per reader.
+		//
+		// A world can hold several script runtimes: the game's, a Luau companion
+		// and Studio's plugins. Each names itself and is given its own list, so
+		// none of them takes what another has yet to hear.
+		//
+		// @param reader Who will take the changes, compared by address only.
+		//               Null for the store's own list, which fills only while no
+		//               reader is named.
+		void ObserveTree(const void *reader = nullptr);
+
+		// Drops one named reader and its list. Recording stops with the last.
+		//
+		// @param reader What `ObserveTree` was given.
+		void StopObservingTree(const void *reader);
 
 		// Whether reparents are being recorded.
 		//
@@ -1688,10 +1800,20 @@ namespace engine::ecs {
 		// leaves the store's list empty before the first listener runs, so a
 		// reparent made from inside a handler belongs to the next delivery.
 		//
-		// @param out Cleared, then swapped with what the store has recorded.
-		void TakeTreeChanges(std::vector<TreeChange> &out);
+		// @param out    Cleared, then swapped with what the store has recorded.
+		// @param reader What `ObserveTree` was given. One that never observed is
+		//               handed nothing while a named reader exists.
+		void TakeTreeChanges(std::vector<TreeChange> &out, const void *reader = nullptr);
 
-		// Installs the one listener told about a removal *before* it happens.
+		// Drops every recorded change of these instances that no reader has
+		// taken yet. For a caller that put them in the tree and took them out
+		// again before anyone may know they came, as a replica does with an
+		// arrival it holds back until the rest of its tick is here.
+		//
+		// @param instances Sorted by id.
+		void ForgetTreeChanges(std::span<const Entity> instances);
+
+		// Installs a listener told about a removal *before* it happens.
 		//
 		// **The only synchronous signal in the engine, and the only one that
 		// has to be.** Everything else is recorded and delivered at the next
@@ -1706,25 +1828,37 @@ namespace engine::ecs {
 		// Called as `body(ancestor, descendant)` once per losing ancestor per
 		// leaving instance, which is Roblox's fan-out for `DescendantRemoving`.
 		//
-		// **One listener, replaced rather than added to.** A world runs one
-		// script runtime, and a second subscriber would need a disconnect
-		// mechanism for a surface with one caller.
+		// **One listener per owner, replaced rather than added to.** Several
+		// script runtimes can share a world, and each hears every removal in the
+		// order the owners first installed one.
 		//
 		// The listener must be cleared before it outlives whatever it captured.
 		// See `ClearDescendantRemoving`.
 		//
-		// @param body What to call. An empty function is the same as clearing.
-		void OnDescendantRemoving(std::function<void(Entity, Entity)> body);
+		// @param body  What to call. An empty function is the same as clearing.
+		// @param owner Whose listener this is, compared by address only.
+		void OnDescendantRemoving(std::function<void(Entity, Entity)> body, const void *owner = nullptr);
 
-		// Takes the removal listener back.
+		// The parent a removal being announced moves its subtree to.
+		//
+		// For an `OnDescendantRemoving` listener that stands above the roots,
+		// which the fan-out cannot name.
+		//
+		// @return The parent, or NULL_ENTITY for a destroy, for a move to no
+		//         parent, and outside a listener.
+		Entity RemovalDestination() const;
+
+		// Takes one owner's removal listener back.
 		//
 		// **Called before the store outlives the VM**, exactly as
 		// `script::ChangeQueue::Detach` is: a store is often declared before
 		// the runtime that binds it and destroyed after, so a listener holding
 		// a `lua_State *` outlives the state unless something takes it back.
-		void ClearDescendantRemoving();
+		//
+		// @param owner What `OnDescendantRemoving` was given.
+		void ClearDescendantRemoving(const void *owner = nullptr);
 
-		// Reports whether a synchronous removal listener is installed.
+		// Reports whether any synchronous removal listener is installed.
 		// @return True while removals can invoke that listener.
 		bool HasDescendantRemoving() const;
 
@@ -1737,8 +1871,8 @@ namespace engine::ecs {
 		// its caller prepares its own record. Neither does `Destroy`, which
 		// removes a bare row rather than an instance.
 		//
-		// One observer, replaced rather than added to, as `OnDescendantRemoving`
-		// is. It must only read this store.
+		// One observer, replaced rather than added to. It must only read this
+		// store.
 		//
 		// @param body What to call. An empty function clears it.
 		void OnDestroyingInstance(std::function<void(Entity)> body);
@@ -2087,6 +2221,26 @@ namespace engine::ecs {
 		// @param component The component.
 		void MarkChangedRaw(Entity entity, ComponentId component);
 
+		// `MarkChanged<T>` that outlives the next `ClearChanges`.
+		//
+		// For a write made between two ticks, as a key typed into a text box, a
+		// scrolled frame or a value the other end of a connection sent is. The next tick starts by clearing,
+		// so without this nobody would be told of the write. It is marked again after each clear until
+		// `FlushSignals` has reported it.
+		//
+		// @param entity The row.
+		// @since v0.27
+		template <class T> void KeepChanged(Entity entity) {
+			KeepChangedRaw(entity, Components::Of<T>());
+		}
+
+		// `KeepChanged<T>`, for a component named at run time.
+		//
+		// @param entity    The row.
+		// @param component The component.
+		// @since v0.27
+		void KeepChangedRaw(Entity entity, ComponentId component);
+
 		// `MarkChanged<T>` for every row that carries `T` and `With`, lacks
 		// `Without`, and passes `keep(entity)`, in table order. The same marks,
 		// counters and changed-entity order as calling `MarkChanged<T>` on each
@@ -2324,6 +2478,12 @@ namespace engine::ecs {
 		// @return The listener count.
 		size_t Listeners() const;
 
+		// Whether a change signal is registered for one component.
+		//
+		// @param component The component.
+		// @since v0.27
+		bool Listened(ComponentId component) const;
+
 		// Fires every change signal for what has been written since the last
 		// clear.
 		//
@@ -2398,6 +2558,18 @@ namespace engine::ecs {
 		//         serialisation, which is refused rather than written as bytes
 		//         that cannot be read back.
 		bool Save(core::ByteWriter &writer) const;
+
+		// Writes this world for comparing with another, never for loading.
+		//
+		// What `Save` writes, except that the values of a component with no
+		// serialisation are left out and named. Which rows hold one is still
+		// written. `Load` refuses the result when anything was left out.
+		//
+		// @param writer  The writer to append to.
+		// @param leftOut Gains the name of each component left out that it does
+		//                not hold yet.
+		// @return `false` when a script's component has no writable definition.
+		bool SaveForComparison(core::ByteWriter &writer, std::vector<core::Name> &leftOut) const;
 
 		// Replaces this world's entire contents with a snapshot.
 		//
@@ -2480,8 +2652,9 @@ namespace engine::ecs {
 		//
 		// Version 9 preserves pending component and tree change feeds. Version
 		// 10 carries the definition of every described component tagged `saved`
-		// or `replicated`.
-		static constexpr uint32_t SNAPSHOT_VERSION = 10;
+		// or `replicated`. Version 12 carries the blocks of a store that was split
+		// with `SplitHandles`. Any other store is still written as version 11.
+		static constexpr uint32_t SNAPSHOT_VERSION = 12;
 
 		// The number of tables this world holds.
 		//
@@ -2874,5 +3047,6 @@ namespace engine::ecs {
 		std::string_view StoreName;
 		uint64_t Incarnation = 0;
 		std::atomic<uintptr_t> Owner;
+		core::HookSwitch HookFamilies;
 	};
 }

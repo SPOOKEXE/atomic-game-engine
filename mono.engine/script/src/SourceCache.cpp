@@ -7,11 +7,14 @@
 #include <engine/script/CharacterController.hpp>
 #include <engine/script/Clock.hpp>
 #include <engine/script/DataCaptureDriver.hpp>
+#include <engine/script/DataModel.hpp>
 #include <engine/script/DataSceneService.hpp>
 #include <engine/script/EventNarratives.hpp>
 #include <engine/script/Instances.hpp>
+#include <engine/script/LocalizationService.hpp>
 #include <engine/script/PortalTransfer.hpp>
 #include <engine/script/ProceduralJobs.hpp>
+#include <engine/script/RemoteEvent.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/script/TeleportRequest.hpp>
 #include <engine/script/TextChatService.hpp>
@@ -329,9 +332,17 @@ namespace engine::script {
 		 "Per-world singleton table of script text keyed by asset path, in the order programs were first "
 		 "set, with a write counter that makes noticing a change cheap.",
 		 true},
+		{"script.DataModelAttributes",
+		 "Per-world singleton attributes scripts set on `game`, which is no entity and so has no row in the "
+		 "attribute table. Each side's own: a client is not sent the server's.",
+		 true},
 		{"script.SourceRoot",
 		 "Per-world singleton folder that relative script source paths are read from on a cache miss, set "
 		 "from a Rojo project file's folder.",
+		 true},
+		{"script.RemoteTraffic",
+		 "Per-world singleton queues of `RemoteEvent` calls: a client's requests, the authority's pushes for "
+		 "each player, and arrivals no script listens to yet. A restored world starts with none.",
 		 true},
 		{"script.TextChatState",
 		 "Per-world singleton chat message state: the recent log, the client's queued sends, the authority's "
@@ -342,16 +353,34 @@ namespace engine::script {
 		 "the server processes a requested teleport. Transient, because a restored world must not revive a "
 		 "host callback.",
 		 true},
+		{"script.TeleportBaggage",
+		 "Per-client singleton of what a leaving client keeps: the chosen and arrived teleport guis and the "
+		 "SetTeleportSetting values. The host copies it into the world the client arrives in.",
+		 true},
+		{"script.TeleportFlights",
+		 "Per-world singleton list of players whose teleport is posted and not settled, with the router "
+		 "ticket each waits on. Transient, because a flight belongs to a live router.",
+		 true},
 		{"script.TeleportHandoffs",
 		 "Per-world singleton a listening server sets to hand teleported players between server processes: "
-		 "the places other servers hold, each player's client key, departures awaiting an answer, players "
-		 "with a teleport in flight, arrivals awaiting a claim, and answers collected from the handoff "
-		 "channel. Transient, because a handoff belongs to live connections.",
+		 "the places other servers hold, whether it can reserve one, each player's client key, departures "
+		 "awaiting an answer, arrivals awaiting a claim, and answers collected from the handoff channel. "
+		 "Transient, because a handoff belongs to live connections.",
 		 true},
+		{"script.TeleportNoticeLog",
+		 "Per-world singleton ring of recent teleport steps. Script runtimes and the host each read it past "
+		 "their own cursor. Transient, because a restored world must not replay them.",
+		 true},
+		{"script.TeleportOptions",
+		 "The state of a TeleportOptions instance: which server to join, whether to reserve one, and the "
+		 "encoded teleport data. Never replicated, because an access code admits whoever holds it."},
 		{"script.TeleportRequestOutbox",
 		 "Per-world singleton FIFO of local teleport requests waiting for the client to send, with the next "
 		 "monotonic request id. Transient, because an old request must not send after a world is restored.",
 		 true},
+		{"script.Translator",
+		 "The locale a `Translator` answers in. One row for each locale a script asked for. Transient and "
+		 "never replicated, because each run and each client makes its own."},
 		{"script.PortalObservationLog",
 		 "Resource: bounded rings of portal arrival, input and handoff records, stamped with each subject's "
 		 "trace id. Hooks and the server observation sink read them; the oldest rows are overwritten and "
@@ -406,7 +435,11 @@ namespace engine::script {
 		RegisterProceduralComponents();
 		ecs::Components::Register<SourceRoot>("script.SourceRoot");
 		RegisterTextChatComponents();
+		RegisterRemoteEventComponents();
 		RegisterCharacterControllerComponents();
+		RegisterTeleportComponents();
+		RegisterLocalizationServiceComponents();
+		RegisterDataModelComponents();
 	}
 
 	void MirrorSourcePrograms(ecs::Store &store, SourceMirror &mirror) {

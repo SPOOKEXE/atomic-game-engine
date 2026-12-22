@@ -30,6 +30,8 @@
 // places to say the same thing.
 
 #include "AssetPublication.hpp"
+#include "EditorState.hpp"
+#include "StreamedWorlds.hpp"
 
 #include <engine/assets/AssetKind.hpp>
 #include <engine/assets/LocalStore.hpp>
@@ -435,6 +437,7 @@ namespace studio {
 						   : state == PreviewState::Pending			  ? nullptr
 						   : kind == engine::assets::AssetKind::Mesh  ? "M"
 						   : kind == engine::assets::AssetKind::Audio ? "S"
+						   : kind == engine::assets::AssetKind::Video ? "V"
 																	  : "-";
 		if (mark != nullptr) {
 			const ImVec2 text = ImGui::CalcTextSize(mark);
@@ -576,10 +579,15 @@ namespace studio {
 		engine::core::ByteReader reader(bytes);
 		const engine::core::Name interned(name);
 
-		// **Only the two kinds this editor can show.** A sound or a script baked
-		// on demand is a real thing to have done and there is nothing here to
-		// hand it to - the publish is what delivers those, and pretending
-		// otherwise would be a status line that lied.
+		if (engine::assets::KindOfName(name) == engine::assets::AssetKind::Audio) {
+			(void)State->Sounds.Add(interned, bytes);
+			return;
+		}
+
+		// **And the two kinds this editor can show.** A script baked on demand is
+		// a real thing to have done and there is nothing here to hand it to - the
+		// publish is what delivers it, and pretending otherwise would be a status
+		// line that lied.
 		if (engine::assets::KindOfName(name) == engine::assets::AssetKind::Texture) {
 			engine::assets::TextureData image;
 			if (engine::assets::Texture::Read(reader, image)) {
@@ -1199,6 +1207,20 @@ namespace studio {
 		if (!signing) return false;
 
 		const engine::assets::LocalPaths paths = engine::assets::DefaultLocalPaths();
+		size_t cells = 0;
+		std::string refused;
+		// A bundle holds a cell's scripts as the world has them, so what is
+		// still only in an open tab goes in first.
+		if (!FlushExportBuffers()) {
+			AssetStatus = "nothing was published: a script could not be saved";
+			return false;
+		}
+		if (!BakeStreamedWorlds(*Universe, paths.Baked, cells, refused)) {
+			AssetStatus = "nothing was published: " + refused;
+			return false;
+		}
+		// The worlds now name their new bundles, which has to be saved with them.
+		if (cells != 0) MarkModified();
 		const auto report = cdn::PublishLocal(paths, *signing, NowSeconds());
 		if (!report.has_value()) {
 			AssetStatus = "the publish failed - see the output panel";

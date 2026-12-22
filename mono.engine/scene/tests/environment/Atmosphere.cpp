@@ -411,4 +411,13 @@ TEST_CASE(
 	environment = EnvironmentOf(store);
 	CHECK(environment.CloudProvider == weather);
 	CHECK(environment.CloudLayer.Cover != Approx(0.4f));
+
+	// With no weather to draw, the cloud keeps the settings of its shadow child.
+	store.Destroy(weather);
+	environment = EnvironmentOf(store);
+	CHECK(environment.HasClouds);
+	CHECK_FALSE(environment.HasWeatherCompute);
+	CHECK_FALSE(environment.Weather.Enabled);
+	CHECK(environment.Weather.ShadowStrength == Approx(0.9f));
+	CHECK_FALSE(environment.Weather.ShadowsEnabled);
 }

@@ -76,6 +76,14 @@ namespace cdn {
 		// zero must not be forced into one group by that alone.
 		uint32_t Affinity = 0;
 
+		// Whether its affinity shares a group with nothing else.
+		//
+		// A group is filled up to its target with whatever comes next, which is
+		// right for content a game needs in the end anyway. A streaming cell is
+		// asked for by somebody near it, who would be sent the rest of the world
+		// with it.
+		bool Alone = false;
+
 		// When the player needs it; lower is sooner. A group takes the lowest
 		// priority among its members, because a group is wanted as soon as its
 		// most urgent member is.

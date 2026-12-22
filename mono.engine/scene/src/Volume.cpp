@@ -16,10 +16,11 @@ namespace engine::scene {
 			return sample != nullptr ? std::max(sample->Factor, 0.0f) : 1.0f;
 		}
 
-		VolumeState Resolved(
+		// Nothing when the volume takes the shape of a vortex that is not there.
+		std::optional<VolumeState> Resolved(
 			const ecs::Store &store, ecs::Entity entity, const Volume &volume, const Transform &transform
 		) {
-			return {
+			VolumeState state{
 				.Frame = transform.Frame,
 				.Colour = volume.Colour,
 				.HalfExtent = volume.HalfExtent,
@@ -32,8 +33,18 @@ namespace engine::scene {
 				.ShadowSteps = std::clamp(volume.ShadowSteps, 1u, 32u),
 				.Seed = volume.Seed,
 				.Shape = volume.Shape,
+				.Vortex = std::nullopt,
 				.Enabled = true,
 			};
+			const VolumeSource *link = store.Get<VolumeSource>(entity);
+			if (link == nullptr || !store.Alive(link->Source) || !store.Has<WeatherVortex>(link->Source))
+				return state;
+			state.Vortex = VortexFieldOf(store, link->Source);
+			if (!state.Vortex) return std::nullopt;
+			state.VortexDebris = link->Channel == VolumeChannel::Debris;
+			state.Frame.Position = state.Frame.Position + state.Vortex->CentreMetres;
+			state.Density *= std::max(link->Scale, 0.0f);
+			return state;
 		}
 
 		bool Valid(const Volume &volume) {
@@ -50,7 +61,7 @@ namespace engine::scene {
 				if (count == out.size() || !Valid(volume)) {
 					return;
 				}
-				out[count++] = Resolved(store, entity, volume, transform);
+				if (auto state = Resolved(store, entity, volume, transform)) out[count++] = std::move(*state);
 			}
 		);
 		return count;
@@ -84,16 +95,18 @@ namespace engine::scene {
 				if (!Valid(volume)) return;
 				const float radius =
 					std::max({volume.HalfExtent.X, volume.HalfExtent.Y, volume.HalfExtent.Z});
+				auto state = Resolved(store, entity, volume, transform);
+				if (!state) return;
+				const core::Vector3 at = state->Frame.Position;
 				Candidate candidate;
-				candidate.State = Resolved(store, entity, volume, transform);
-				candidate.EyeDistance = std::max((transform.Frame.Position - eye).Magnitude() - radius, 0.0f);
+				candidate.State = std::move(*state);
+				candidate.EyeDistance = std::max((at - eye).Magnitude() - radius, 0.0f);
 				candidate.ReceiverDistance = candidate.EyeDistance;
 				candidate.ReceiverCentreDistance = candidate.EyeDistance;
 				if (!receivers.empty()) {
 					// Squared distances in the loop and one root after: the root is
 					// monotonic and correctly rounded, so the minimum is the same
 					// number the per-receiver roots gave.
-					const core::Vector3 at = transform.Frame.Position;
 					float nearestSquared = std::numeric_limits<float>::infinity();
 					float centreSquared = std::numeric_limits<float>::infinity();
 					for (const core::AABB &receiver : receivers) {

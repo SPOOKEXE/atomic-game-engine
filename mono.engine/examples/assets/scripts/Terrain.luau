@@ -804,9 +804,12 @@ local function BuildSampledChunk(cx: number, cz: number, block: Block)
 	part.Size = Vector3.new(CHUNK, height, CHUNK)
 	part.Position = Vector3.new(centreX, centreY, centreZ)
 	part.MeshId = mesh.ContentId
-	part.TextureID = image.ContentId
 	part.Color = Color3.new(1, 1, 1)
 	part.Parent = workspace
+
+	local material = Instance.new("Material")
+	material.ColorMap = image.ContentId
+	material.Parent = part
 
 	-- The chunk collides as its mesh (`Mesh`, not `Hull`: a hill's hull would
 	-- fill every valley). The shape is baked on the tick after the mesh is
@@ -986,8 +989,8 @@ local function Finite(value: unknown): boolean
 	return typeof(value) == "number" and value == value and math.abs(value) < math.huge
 end
 
-poseRemote.OnServerEvent:Connect(function(payload: string, sender: Player?)
-	if sender == nil or sender.Parent == nil or not sender.Parent:IsA("Players") or #payload > 512 then return end
+poseRemote.OnServerEvent:Connect(function(sender: Player?, payload: any)
+	if sender == nil or sender.Parent == nil or not sender.Parent:IsA("Players") or type(payload) ~= "string" or #payload > 512 then return end
 	local previous = viewPoses[sender]
 	if previous ~= nil and poseTick - previous.Tick < 3 then return end
 	local ok, decoded = pcall(function() return HttpService:JSONDecode(payload) end)

@@ -12,7 +12,7 @@
 // service once and teaching `PumpJsDeliveries` about `world::BusKind::Channel`.
 // Only the second is testable from a script, and without it the signal would have
 // been reachable, connectable and permanently silent - the failure
-// `script/AGENTS.md` names twice. v0.17 put a *name* on the channel and the same
+// `script/AGENTS.md` names. v0.17 put a *name* on the channel and the same
 // exposure came back one level down: a pump that ignored the filter would deliver
 // every channel to every listener, which looks like the feature working until a
 // world opens its second channel.

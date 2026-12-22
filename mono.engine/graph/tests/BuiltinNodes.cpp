@@ -176,14 +176,13 @@ TEST_CASE("async built-in work completes on a later run and stale work is droppe
 	REQUIRE(ang::Compile(document, registry, {.Runs = ang::Domain::Tick}, plan).Ok == false);
 	REQUIRE(ang::Compile(document, registry, {.Runs = ang::Domain::Tool}, plan).Ok);
 
-	ang::AsyncPool pool(1);
-	ang::Runner runner(std::move(plan), {.Pool = &pool});
+	ang::Runner runner(std::move(plan));
 	CHECK(runner.Run().Waiting == 1);
 	REQUIRE(document.Apply(ang::edit::SetParam{"async", "value", 11.0}).Ok);
 	REQUIRE(ang::Compile(document, registry, {.Runs = ang::Domain::Tool}, plan).Ok);
 	runner.SetPlan(std::move(plan));
 	CHECK(runner.Run().Waiting == 1);
-	pool.Drain();
+	runner.WaitForAsync();
 	const ang::RunReport landed = runner.Run();
 	CHECK(landed.Ran == 1);
 	CHECK(runner.Output("async", "value")->AsNumber() == 11.0);

@@ -117,7 +117,7 @@
 	url = https://github.com/facebook/zstd.git
 	branch = release
 	shallow = true
-; Luau is pinned to the commit nested by luau-lsp 1.70.0, currently 0.739.
+; Luau is pinned to the commit nested by luau-lsp, and `just luau-bump` moves both.
 ; `just luau-lsp` checks that the editor and `just typecheck` use this same VM.
 [submodule "mono.vendor/luau"]
 	path = mono.vendor/luau
@@ -305,4 +305,12 @@
 	path = mono.vendor/box2d
 	url = https://github.com/erincatto/box2d.git
 	branch = main
+	shallow = true
+; MPEG-1 video decoding, for `Engine::videocodec`. One header, MIT, no build
+; system. `master` because upstream cuts no release. The pinned SHA is what keeps
+; a clone reproducible.
+[submodule "mono.vendor/pl_mpeg"]
+	path = mono.vendor/pl_mpeg
+	url = https://github.com/phoboslab/pl_mpeg.git
+	branch = master
 	shallow = true

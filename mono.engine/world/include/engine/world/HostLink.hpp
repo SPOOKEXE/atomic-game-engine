@@ -17,6 +17,12 @@
 //                ◀──────── Ready ───────────    worlds built, first tick due
 //                ◀──────── Heartbeat ───────    still alive, tick N
 //                ◀──────── Traffic ─────────    what its worlds posted
+//                ◀──────── Retire ──────────    worlds finished, do not restart me
+//       Grant    ───────── hold this world ──▶   built, or restored from pieces
+//                ◀──────── Granted ─────────    it runs here now, on this port
+//                ◀──────── GrantRefused ────    it could not be built here
+//                ◀──────── Checkpoint ──────    a copy to bring it back from
+//       Checkpoint ─────── the same copy ────▶   ahead of the Grant it is for
 //
 // **Names, never ids.** A `WorldId` is an index into one process's registry and
 // means something else in the other. Everything addressed here is a
@@ -33,9 +39,11 @@
 #include <engine/core/Name.hpp>
 #include <engine/parallel/Channel.hpp>
 #include <engine/world/Bus.hpp>
+#include <engine/world/Checkpoint.hpp>
 #include <engine/world/PresentationBus.hpp>
 #include <engine/world/TickExchangeHost.hpp>
 
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -106,10 +114,9 @@ namespace engine::world {
 
 		// Host to driver: one of my worlds faulted and is held down.
 		//
-		// Soft faults are quarantined by the host and the driver never needs to
-		// know - except that a world held down by the crash-loop cutoff has
-		// stopped simulating, and something outside the host has to be able to
-		// say so.
+		// The host quarantines a soft fault and its other worlds go on, but the
+		// faulted one has stopped simulating and nothing outside the host can see
+		// that. A driver with a tick budget has to know that it will not arrive.
 		Faulted,
 
 		// Presentation-only owned bytes, pumped outside simulation mailboxes.
@@ -122,6 +129,34 @@ namespace engine::world {
 		TickExchangeCommand,
 		TickExchangeResult,
 		PresentationBindings,
+
+		// Host to driver: my worlds are finished, let me end for good.
+		//
+		// A request, honoured only for a host the driver started on demand, and
+		// answered with `Stop`. The host keeps running until that arrives. A
+		// teleport that crosses the request wins: the driver drops the request
+		// without a word, and the host asks again once it is empty again.
+		Retire,
+
+		// A piece of one world's saved state, in either direction.
+		//
+		// From a host it is a copy for the driver to keep. From the driver it is
+		// the copy the next `Grant` is to be restored from.
+		Checkpoint,
+
+		// Driver to host: hold `World` from now on.
+		//
+		// `Tick` is the tick of the checkpoint that came ahead of this frame, or
+		// zero when there was none and the host builds the world from the game.
+		Grant,
+
+		// Host to driver: `World` runs here. `Port` is where clients reach it and
+		// `Tick` the tick it resumed at.
+		Granted,
+
+		// Host to driver: `World` could not be built here. The host keeps the
+		// worlds it has.
+		GrantRefused,
 	};
 
 	// Returns a stable, human-readable name for a signal.
@@ -169,10 +204,12 @@ namespace engine::world {
 		// The host that sent it, or is meant to receive it.
 		core::Name Host;
 
-		// The world a `Faulted` frame is about. Unset otherwise.
+		// The world a `Faulted`, `Grant`, `Granted` or `GrantRefused` frame is
+		// about. Unset otherwise.
 		core::Name World;
 
-		// The sender's tick count, for `Heartbeat` and `Ready`.
+		// The sender's tick count, for `Heartbeat` and `Ready`. For `Retire`, how
+		// many teleport arrivals the sender had read off this link when it asked.
 		//
 		// A number that stops moving is a host that is stuck rather than dead,
 		// which a heartbeat alone cannot distinguish - the heartbeat says the
@@ -210,6 +247,8 @@ namespace engine::world {
 		TickExchangeCommand ExchangeCommand;
 		// Host phase result carried by TickExchangeResult.
 		TickExchangeResult ExchangeResult;
+		// What a `Checkpoint` frame carries.
+		CheckpointPiece Piece;
 	};
 
 	// Writes a frame.
@@ -249,6 +288,9 @@ namespace engine::world {
 		// @return `true` while the link can carry anything.
 		bool Connected() const;
 
+		// Waits until the other end may have said something. See `Channel::Wait`.
+		void Wait(std::chrono::milliseconds most) const;
+
 		// Sends a frame.
 		//
 		// Never blocks. A frame that does not fit is dropped and counted rather
@@ -267,6 +309,31 @@ namespace engine::world {
 		//                     its own poll interval.
 		// @return `false` when it could not be sent.
 		bool Heartbeat(uint64_t tick, float milliseconds = 0.0f);
+
+		// Asks the driver to let this on-demand host end. See `HostSignal::Retire`
+		// for what may happen instead of a `Stop`.
+		//
+		// Ask after a tick that left every world empty and no read delivery still
+		// waiting for its world, because the request vouches for everything read.
+		//
+		// @return `false` when it could not be sent.
+		bool Retire();
+
+		// Sends one piece of a world's saved state.
+		//
+		// @param piece The piece, as `CutCheckpoint` cut it.
+		// @return `false` when it could not be sent. The same piece may be tried
+		//         again later.
+		bool SendCheckpoint(CheckpointPiece piece);
+
+		// Answers a `Grant`.
+		//
+		// @param world The world that was granted.
+		// @param held  Whether it runs here now.
+		// @param tick  The tick it resumed at.
+		// @param port  Where clients reach it, or zero.
+		// @return `false` when it could not be sent.
+		bool AnswerGrant(core::Name world, bool held, uint64_t tick = 0, uint16_t port = 0);
 
 		// Sends whatever a set of worlds posted.
 		//
@@ -320,6 +387,14 @@ namespace engine::world {
 			return Dropped_;
 		}
 
+		// How many teleport arrivals this end has sent. Compared with the count a
+		// `Retire` carries, it tells whether one was still on its way.
+		//
+		// @return The arrival count.
+		uint64_t ArrivalsSent() const {
+			return ArrivalsSent_;
+		}
+
 		// How many frames arrived unreadable.
 		//
 		// @return The malformed frame count.
@@ -337,6 +412,8 @@ namespace engine::world {
 
 		uint64_t Dropped_ = 0;
 		uint64_t Malformed_ = 0;
+		uint64_t ArrivalsSent_ = 0;
+		uint64_t ArrivalsRead_ = 0;
 		uint64_t PublishedDirectorySession = 0;
 		uint64_t PublishedDirectoryRevision = 0;
 		uint64_t PublishedRoutesSession = 0;

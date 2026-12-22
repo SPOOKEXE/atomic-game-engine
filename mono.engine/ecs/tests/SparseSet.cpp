@@ -4,6 +4,7 @@
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -499,6 +500,11 @@ TEST_CASE(
 		restored.Restore(SparseSet::PREDICTED_BASE + index, 7, index < 2);
 	}
 	restored.FinishRestore(4, 4);
+	// Freed out of order, so the list itself is written and not only its length.
+	REQUIRE(restored.Allocate() == 2);
+	REQUIRE(restored.Allocate() == 3);
+	restored.Free(2);
+	restored.Free(3);
 	ByteWriter before;
 	restored.WriteAllocationState(before);
 	std::vector<std::byte> invalid(before.Bytes().begin(), before.Bytes().end());
@@ -529,7 +535,10 @@ TEST_CASE(
 		replace(12, 4);
 	}
 	SECTION("free list repeats a slot") {
-		replace(12, 2);
+		replace(12, 3);
+	}
+	SECTION("a list only counted has the wrong length") {
+		replace(8, 1 | (uint32_t{1} << 31));
 	}
 	SECTION("second region is truncated") {
 		invalid.pop_back();
@@ -542,8 +551,28 @@ TEST_CASE(
 		std::equal(before.Bytes().begin(), before.Bytes().end(), after.Bytes().begin(), after.Bytes().end())
 	);
 	CHECK(restored.LiveCount() == 4);
-	CHECK(restored.Allocate() == 2);
+	CHECK(restored.Allocate() == 3);
 	CHECK(restored.Allocate(EntityRange::Predicted) == SparseSet::PREDICTED_BASE + 2);
+}
+
+TEST_CASE("a free list in rebuilt order is only counted", "[ecs][snapshot][allocation]") {
+	using engine::core::ByteReader;
+	using engine::core::ByteWriter;
+	SparseSet saved;
+	for (uint32_t index = 0; index < 1000; ++index)
+		saved.Restore(index, 1, index % 100 == 0);
+	saved.FinishRestore(1000, 0);
+	ByteWriter bytes;
+	saved.WriteAllocationState(bytes);
+	CHECK(bytes.Size() < 100);
+
+	ByteReader refused(bytes.Bytes());
+	CHECK_FALSE(saved.ReadAllocationState(refused, false));
+	ByteReader reader(bytes.Bytes());
+	REQUIRE(saved.ReadAllocationState(reader));
+	CHECK(reader.Remaining() == 0);
+	CHECK(saved.Allocate() == 1);
+	CHECK(saved.Allocate() == 2);
 }
 
 TEST_CASE("adopting one index only moves its own region's high-water mark", "[ecs]") {
@@ -667,12 +696,18 @@ TEST_CASE("adopt preserves restore state and future allocation in both regions",
 			set.FinishRestore(0, 1000);
 			engine::core::ByteWriter bytes;
 			set.WriteAllocationState(bytes);
-			std::vector<std::byte> changed(bytes.Bytes().begin(), bytes.Bytes().end());
-			engine::core::ByteWriter index;
-			index.WriteUInt32(SparseSet::PREDICTED_BASE + 700);
-			// Two empty authority fields, then predicted epoch count, epoch and free count.
-			std::copy(index.Bytes().begin(), index.Bytes().end(), changed.begin() + 20);
-			engine::core::ByteReader reader(changed);
+			// Two empty authority fields, then predicted epoch count, epoch and free
+			// count, which is written without its list.
+			engine::core::ByteReader counted(bytes.Bytes());
+			engine::core::ByteWriter changed;
+			for (int field = 0; field < 4; field++)
+				changed.WriteUInt32(counted.ReadUInt32());
+			const uint32_t free = counted.ReadUInt32() & ~(uint32_t{1} << 31);
+			changed.WriteUInt32(free);
+			changed.WriteUInt32(SparseSet::PREDICTED_BASE + 700);
+			for (uint32_t slot = 1; slot < free; slot++)
+				changed.WriteUInt32(SparseSet::PREDICTED_BASE + free - 1 - slot);
+			engine::core::ByteReader reader(changed.Bytes());
 			REQUIRE(set.ReadAllocationState(reader));
 		});
 	}
@@ -705,6 +740,37 @@ TEST_CASE("adopt preserves restore state and future allocation in both regions",
 		}
 	}
 	CheckAdoptParity(actual, reference);
+}
+
+TEST_CASE("adopting a batch leaves what adopting each index leaves", "[ecs][allocation]") {
+	const bool split = GENERATE(false, true);
+	CAPTURE(split);
+	SparseSet actual;
+	SparseSet reference;
+	std::vector<SparseSet::Adoption> batch;
+	// Every third index is missing, in three regions once the directory is split.
+	const uint32_t block = SparseSet::BLOCK_INDICES;
+	for (const uint32_t base : {0u, split ? block : 4096u, SparseSet::PREDICTED_BASE}) {
+		for (uint32_t local = 0; local < SparseSet::FIRST_PAGE_SIZE + 40; ++local)
+			if (local % 3 != 1) batch.push_back({base + local, local % 5});
+	}
+	for (SparseSet *set : {&actual, &reference}) {
+		if (split) REQUIRE(set->Split(0));
+		// Live and freed slots the batch lands between.
+		for (int index = 0; index < 6; ++index)
+			set->Allocate();
+		set->Free(4);
+		set->Free(1);
+	}
+	for (const SparseSet::Adoption &each : batch)
+		reference.Adopt(each.Index, each.Generation);
+	actual.AdoptAll(batch);
+
+	CheckAdoptParity(actual, reference);
+	for (const SparseSet::Adoption &each : batch)
+		REQUIRE(actual.Generation(each.Index) == reference.Generation(each.Index));
+	for (uint32_t count = 0; count < SparseSet::FIRST_PAGE_SIZE; ++count)
+		REQUIRE(actual.Allocate() == reference.Allocate());
 }
 
 TEST_CASE("live indices are never handed out twice", "[ecs]") {

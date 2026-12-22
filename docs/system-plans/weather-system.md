@@ -18,10 +18,11 @@ back to the consumer's own behaviour, so nothing goes blank.
 |---|---|---|
 | `WeatherCompute` | Field source: seeded procedural field or stateful solver, canonical clock, events, checkpoints. `Domain` is `Bounded` or `Horizon` (`HorizonDistanceMetres`, default 16 km). Without a `CloudCompute` sourcing it, it draws itself with its own shadow settings | `mono.engine/scene/include/engine/scene/environment/WeatherCompute.hpp`, `mono.engine/scene/src/environment/WeatherCompute.cpp` |
 | `CloudCompute.Source` (`CloudSource`) | Draws a weather field volumetrically with its own look (shader preset, colour, cover, density). Without a source it shell-marches its own noise into the sky. `CloudCompute` is the only cloud class; `Clouds` and `CloudProcedural` documents load as it | `mono.engine/scene/include/engine/scene/environment/Atmosphere.hpp` |
-| `CloudShadows` | Child of the cloud that draws the weather (a `CloudCompute` with a `Source`, or the `WeatherCompute` itself). Sun transmittance from the parent's density; `Enabled = false` turns cloud shadows off. Clouds also light their own body with it | `Atmosphere.hpp`, `mono.engine/render/src/weather/WeatherShadows.cpp` |
-| `Volume.Source` (`VolumeSource`) | `SourceChannel` (Fog, Humidity, Condensate, Rain) and `SourceScale`. `weather.volumes` samples the source at the volume centre each tick into `VolumeFieldSample`; `ResolveVolumes` scales the authored density by it. Not saved or replicated | `mono.engine/scene/include/engine/scene/Volume.hpp` |
+| `CloudShadows` | Child of the drawn cloud. Sun transmittance from the parent's density; `Enabled = false` turns cloud shadows off. Weather clouds also light their own body with it. A `CloudCompute` without a source casts the opacity it paints over the sun, as a layer 2 km up that stays put while the viewer moves | `Atmosphere.hpp`, `mono.engine/render/src/weather/WeatherShadows.cpp`, `mono.engine/render/src/weather/DomeCloudShadows.cpp` |
+| `Volume.Source` (`VolumeSource`) | `SourceChannel` (Fog, Humidity, Condensate, Rain, Debris) and `SourceScale`. `weather.volumes` samples the source at the volume centre each tick into `VolumeFieldSample`; `ResolveVolumes` scales the authored density by it. With a `WeatherVortex` source the volume follows the tornado's foot and the shader evaluates its condensation or debris at every step. Not saved or replicated | `mono.engine/scene/include/engine/scene/Volume.hpp` |
 | `GpuParticleField.Source` (`GpuParticleSource`) | Cosmetic rain, snow and hail look: three styles, population cap, rate scale. Weather decides where and how fast it falls, with roof occlusion and wind. Also takes packed spawn samples (`SetSpawnSamples`) for non-weather effects | `mono.engine/scene/include/engine/scene/environment/GpuParticleField.hpp`, `mono.engine/resources/shaders/gpu-particle-field.*` |
 | `PhysicalParticleField` (`PhysicalParticleSource`) | Gameplay particles: Q16 fixed point on server and client, spawns a pure function of seed, tick and weather sampled once per clock second (`weather::QueryWeatherAt`). Segment raycasts against anchored parts only. Response Bounce, Stick or Die. `OnParticleCollision` in Luau and JavaScript, capped by `MaxEventsPerStep`. Nothing replicates; late joiners replay the last lifetime silently | `mono.engine/scene/include/engine/scene/environment/PhysicalParticleField.hpp`, `mono.engine/game/src/PhysicalParticles.cpp` (`particles.physical`) |
+| `WeatherVortex` | Child of a `WeatherCompute`: an analytic tornado with authored speeds, radii, pressure drop, humidity, debris, path and lifecycle. A pure function of its controls and the layer's clock, so nothing replicates per tick. Up to four per layer. A `Volume`, `GpuParticleField` or `PhysicalParticleField` may name it as `Source` | `mono.engine/scene/include/engine/scene/environment/WeatherVortex.hpp`, `mono.engine/resources/shaders/weather-vortex.glsl` |
 | `Atmosphere`, `SkyboxCompute`, `Sunlight` | Unchanged by weather. Scripts read weather samples and set sky, ambient and brightness | `Atmosphere.hpp`, `mono.engine/scene/src/environment/Sunlight.cpp` |
 
 Lightning and thunder are scripted from the deterministic samples and clock.
@@ -32,17 +33,24 @@ The shared module also emits authoritative lightning and hail events
 
 - CPU: `weather::QueryWeather(store, provider, position, ground)` returns every
   channel: condensate, temperature, vapour, pressure, wind, ice, and
-  precipitation split into liquid, snow and hail. Canonical and deterministic.
+  precipitation split into liquid, snow and hail, with the layer's tornadoes
+  applied. Canonical and deterministic. `weather::QueryWeatherWind` returns wind
+  alone, for many positions at one tick.
 - Script: `WeatherCompute:Sample(position[, groundHeight])` returns an owned
   record in Luau and JavaScript. `Tick` and `Epoch` are decimal strings. See
-  `mono.engine/weather/docs/Design.md`.
+  `mono.engine/weather/docs/Design.md`. `WeatherVortex:SampleVortex(position)`
+  returns one tornado's own air.
 - GPU: `mono.engine/resources/shaders/weather-field.glsl` holds the page lookup
   and channel decode (`WeatherChannelCode`, 0 to 7: density, temperature,
   vapour, pressure, wind X, Y, Z, ice). Consumers name their arrays with
   `WEATHER_FIELD_CELLS` and `WEATHER_FIELD_PAGES`.
   `RendererState::WeatherFieldOf(world, pipeline)` finds a world's resident field.
-- Precipitation exists only on the CPU. Particle consumers read it through
-  `QueryWeather`.
+- Precipitation is also on the GPU. `weather-precipitation.glsl` gives liquid,
+  snow and hail rates, hail diameter and wind for a column and height, from the
+  procedural field or the resident solver cells. `weather-precipitation.comp`
+  fills a camera-local map from it, which weather particles and splashes follow.
+  `QueryWeather` stays for the eye's air, fog and rain, for gameplay and for
+  `PhysicalParticleField`.
 
 ## Shared weather module
 
@@ -50,12 +58,12 @@ The shared module also emits authoritative lightning and hail events
 
 | File | Content |
 |---|---|
-| `Weather.cpp`, `WeatherBatch.cpp`, `WeatherSample.hpp` | Algorithm version 1: integer noise on per-purpose rotated horizontal lattices (`PurposeRotation`), eight-byte semantic cells, arbitrary-time seeking, four-lane SSE2/NEON batches |
+| `Weather.cpp`, `WeatherBatch.cpp`, `WeatherSample.hpp` | Algorithm version 1: integer noise on per-purpose rotated horizontal lattices (`PurposeRotation`), eight-byte semantic cells, arbitrary-time seeking, four-lane SSE2/NEON batches. Sounding levels, storm cells with cold pools and fronts, each off at its default |
 | `Clock.cpp` | Anchors, `ResolveTime`, `Reanchor` |
 | `Simulation.cpp`, `StatefulRuntime.cpp` | Stateful FP32 grid: pressure projection, condensation, source and boundary budgets, terrain solids, surface moisture, falling-water transport |
-| `Checkpoint.cpp` | Format 3 complete state, bounded replay, transactional refusal |
+| `Checkpoint.cpp` | Format 5 complete state, bounded replay, transactional refusal |
 | `Residency.cpp`, `Assemblies.cpp` | Sparse page planning; exact merged assemblies with hysteresis |
-| `Consumers.cpp`, `Events.cpp` | Precipitation split, melting, hail growth, fog; lightning and hail events |
+| `Consumers.cpp`, `Events.cpp` | Precipitation split, snow and size-aware hail melt, rain evaporation, hail growth, fog, tornado composition; lightning and hail events |
 
 ## Composition into target systems
 
@@ -76,22 +84,18 @@ The shared module also emits authoritative lightning and hail events
 The same pieces without a weather source make a hand-authored cloud bank, a
 smoke column or a snowfall.
 
-Tornado target (`mono.engine/examples/assets/worlds/TornadoSim.aworld`,
-behaviour reference: the standalone TornadoSim project): today a scripted world.
-`StormControls` holds presets, `StormField` the script-side analytical vortex.
-The server applies forces and damage through script components
-(`Tornado.Response`, `Tornado.Link`, `Tornado.Vegetation`) and replicates
-`Tornado.State`. Visuals use `GpuParticleField` spawn samples and a legacy
-`CloudCompute` deck. The intended mapping onto the field primitives:
+The tornado (`mono.engine/examples/assets/worlds/TornadoSim.aworld`, described in
+`mono.engine/examples/docs/TornadoSim.md`) names one `WeatherVortex` as the
+source of everything drawn. Its scripts keep drag, joint wear, tree bend, the
+panel, sound and lightning, and read the wind with `SampleVortex`.
 
 | Tornado part | Piece |
 |---|---|
-| Analytical vortex | A field source publishing wind, pressure and condensation |
-| Funnel and wall cloud | `CloudCompute` drawing that condensation at fine clipmap cells |
-| Dust skirt | `Volume` reading near-ground debris density |
-| Rain, cosmetic debris | `GpuParticleField` with the source's wind |
-| Physical debris, hail | `PhysicalParticleField` |
-| Damage | A query on the maximum-wind ring |
+| Wind, pressure, condensation, debris | `WeatherVortex` under the `WeatherCompute` |
+| Cloud deck | `CloudCompute` |
+| Funnel, dust skirt | Two `Volume`s, channels `Condensate` and `Debris` |
+| Fine cloud, specks, rain | `GpuParticleField`s |
+| Wreckage | `PhysicalParticleField`, channel `Debris` |
 
 ## Clock and residency
 
@@ -121,7 +125,7 @@ The server applies forces and damage through script components
 ## GPU path
 
 Shaders in `mono.engine/resources/shaders/weather-*`; host in
-`mono.engine/render/src/Weather*.cpp`.
+`mono.engine/render/src/weather/`.
 
 1. `weather-generate.comp` packs cells; `weather-evolve.comp` advances stateful
    cells.
@@ -136,18 +140,34 @@ Shaders in `mono.engine/resources/shaders/weather-*`; host in
    cubic B-spline reaches baked data at the layer's top and bottom. Levels 1
    and 2 are read with the B-spline; `ProfileDetail` keeps only the octaves a
    level's voxel can hold, and the coarse path keeps the broadest one.
+   Both run inside the `weather-integrate` node. `PrepareWeatherBake` keeps the
+   box and each level while their inputs (field contents, clock sample, box,
+   look) are unchanged, so at the default 20 Hz weather tick five of six
+   frames at 120 FPS march without baking. A LOD transition changes the bake
+   every frame for its half second.
 4. `weather-clouds.comp` marches the bake within a fixed 640x360 ray budget.
    `weather-profile.glsl` shapes Cumulus, Stratus, Storm and Voxel bodies and
    `ProfileErode` detail.
    Direct sun is scaled by `WeatherShadowFactor`, plus a multiple-scattering
-   term and a weak back lobe.
+   term and a weak back lobe. The view's local lights that reach the layer add
+   the same scattering over their range and cone, dimmed by the cloud between
+   and shadowed by the `local-shadows` atlas when the node reads it. The part a
+   lamp sits inside is left out of that lamp's shadow map, so a lamp with a
+   solid housing still lights the cloud around it.
 5. `weather-shadow.comp`: cloud shadow map. A stale ready map is kept one frame
-   and rebuilt on the next record of its world, never deferred twice.
+   and rebuilt on the next record of its world, never deferred twice. Field
+   motion rebuilds it every `ShadowUpdateSeconds`. Between those steps a sun
+   turned by under 0.1 degrees or a cover changed by under 1 percent keeps the
+   map (`HoldsCloudShadowLighting`), so a script easing the time of day or the
+   cover does not rebuild it every frame. The march skips the heights where the
+   preset's body is empty (`ProfileEmpty`): two thirds of a stratus layer.
+   `environment-cloud-shadow.comp` fills the same map for a `CloudCompute`
+   painted on the sky, from the noise `environment-clouds.glsl` shares with it.
 6. `weather-temporal.comp`, `weather-reconstruct.comp`: depth-aware temporal
    reconstruction. Camera cuts, travel over 32 m, preset and shadow toggles
    reset history. Exact-neutral samples preserve the scene bit for bit.
 7. `weather-fallback.frag`: bounded fragment clouds for Tier B, missing graph
-   products or refused compute.
+   products or refused compute. Local lights reach them unshadowed.
 
 Portal and mirror captures use stored depth, their own camera, bank-owned
 scratch, the generation's clock and no shared temporal history.
@@ -160,32 +180,61 @@ scratch, the generation's clock and no shared temporal history.
 | `just test-pr` | Adds GPU cases |
 | `.cache/build/dev/tests/test_render '[gpu][weather],[gpu][weather-stateful],[cloud-seams]'` | Device parity, seams, eviction, shadows, portal and mirror weather, precipitation, lightning, stateful evolution, presets |
 | `just weather-fuzz` | Checkpoint decoding under ASan and UBSan |
+| `just weather-neon` | `test_weather` on the NEON branch, cross-built and run under qemu |
+| `just weather-metal` (a Mac, or `.github/workflows/weather-metal.yml`) | MSL through Apple's compiler, the suite on native NEON, the GPU cases on Metal |
 | `just weather-bench` | Shared module: sampling, packing, clocks, assemblies, residency, solver |
 | `just weather-residency-bench`, `weather-temporal-bench`, `weather-shadow-bench`, `weather-effects-bench`, `weather-descriptor-bench` | Device-free render planning |
-| `just weather-gpu-bench 3 bench 1920 1080 256` | Real device generation, summary, integration, shadows; `MONO_WEATHER_GPU_BENCH_TICK` picks a phase |
+| `just weather-gpu-bench 3 bench 1920 1080 256` | Real device generation, summary, integration, shadows; `MONO_WEATHER_GPU_BENCH_TICK` picks a phase, the last argument the cloud preset |
 | `just gpu-particle-field-bench` | GPU particle presets |
 | `just ray-environment-tornado-bench` | TornadoSim cloud deck |
 
 Image fixtures must set `RendererState::WeatherPresentationSeconds`; live
 presentation reads `steady_clock` and is not repeatable. Measure on a quiet
-machine and compare paired runs; Vulkan is the only exercised backend.
+machine and compare paired runs.
+
+The renderer opens SDL's Vulkan backend on every platform; a Mac reaches Metal
+through MoltenVK. `just weather-metal` last passed the weather suite on arm64
+NEON and every GPU weather case on Metal at `9fc449875` (2026-12-15), on a
+virtual Apple device; see "Open work". It has not run on a physical Mac, and no
+Metal cost has been measured.
+
+Metal's compiler does not finish a kernel that inlines the canonical evaluator
+once per trilinear corner. Read corners in a loop through `TrilinearCorner` in
+`weather-field.glsl`, and keep the number of `WeatherDensityCode` calls small.
+
+## Cloud shadow map cost
+
+Measured 2026-12-18, release and bench presets, RTX 4090, Vulkan, 256 texels,
+2 cascades, 64 march steps.
+
+- The `Weather` demo eases `ClockTime`, `Cover` and `Density` towards its preset
+  every frame for about 17 s after start or a preset change. Each frame's tiny
+  change rebuilt the map: 55 to 58 rebuilds a second (the stagger's maximum)
+  against 5 in steady state. Holding small sun and cover changes keeps it at 5
+  to 6.
+- One rebuild in `just weather-gpu-bench 1 bench 1280 720 256 busy 512 <profile>`:
+  stratus 5.2 ms before the empty-height skip, 1.42 ms after; cumulus and storm
+  3.7 to 3.9 ms, unchanged. Images of every preset in the GPU profile fixture are
+  identical byte for byte.
+- Most of a cumulus rebuild is the canonical cross-check at coarse or merged
+  pages: eight `WeatherDensityCode` calls a sample. Without it the map cost
+  0.7 ms. Refused, no measurable change: reusing the sample's page for its
+  corners, and caching the eight canonical codes while a ray stays in one cell
+  (rays in a warp leave their cells on different steps).
+
+- `weather-integrate` holds the coarse bake and three clipmap levels as well
+  as the march. In the busy bench scene at 1280x720, a frame of the same tick
+  cost 0.355 ms with the bake and levels rebuilt every frame and 0.168 ms with
+  them kept; the march alone is about 0.16 ms. A tick that moves the field
+  still pays the full cost.
+- The round-1 sweep's higher `weather-integrate` and `clouds-compute` in
+  light demos (Weather, RainYard, Planet, SoftBodies, Cloth) came with the
+  same 2x to 4x growth on passes no change touched (overlay, output-image),
+  so it is the GPU's clock at low load, not weather work.
 
 ## Open work
 
-- Tornado field source: a native analytical vortex publishing wind, pressure
-  and condensation, so TornadoSim composes `CloudCompute`, `Volume`,
-  `GpuParticleField` and `PhysicalParticleField` instead of its scripted field.
-- Size-aware hail melt in `mono.engine/weather/src/Consumers.cpp`. Hail
-  currently melts out over a warm column, so the demo hail reads the whole
-  precipitation channel.
-- GPU precipitation channel in `weather-field.glsl`, so particle consumers can
-  read precipitation without the CPU sampler.
-- Storm dynamics from the proposal: atmospheric sounding, multi-layer wind
-  profile, cloud deformation by shear and updrafts, storm cells, cold pools and
-  fronts, falling-rain evaporative cooling, hail growth and transport, water
-  and energy accounting. None is implemented.
-- Automatic ambient dimming by cloud cover. Today only scripts do it.
-- High-FPS portal crossing: one all-black frame at 144 FPS and
-  `adoptedClearSamples` gate failures in `mono.client/tests/PortalWalk.cpp`.
-  Next step: producer and consumer image readbacks at the failing pose.
-- Metal execution and the NEON evaluation branch have never run.
+- The weather metal workflow has failed since `9fc449875`. `test_render` does not
+  compile there: Apple's standard library has no `std::jthread`, which
+  `render/tests/WormholeGpu.cpp` and `render/tests/e2e/WormholeTravel.cpp` use.
+  No GPU weather case has run on Metal since.

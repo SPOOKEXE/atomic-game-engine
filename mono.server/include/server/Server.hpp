@@ -2,6 +2,7 @@
 
 // Headless server-owned tick, world set and shutdown path.
 
+#include <engine/control/HookClient.hpp>
 #include <engine/control/Server.hpp>
 #include <engine/control/Surface.hpp>
 #include <engine/core/Clock.hpp>
@@ -17,9 +18,12 @@
 #include <engine/game/PortalSession.hpp>
 #include <engine/net/Transport.hpp>
 #include <engine/net/Wire.hpp>
+#include <engine/physics/OwnedState.hpp>
 #include <engine/replication/Listener.hpp>
 #include <engine/replication/Observation.hpp>
 #include <engine/script/Runtime.hpp>
+#include <engine/world/CellSpill.hpp>
+#include <engine/world/Checkpoint.hpp>
 #include <engine/world/DataFactory.hpp>
 #include <engine/world/DataStore.hpp>
 #include <engine/world/Driver.hpp>
@@ -36,6 +40,7 @@
 #include <discord/Link.hpp>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <network/Advert.hpp>
 #include <network/Presence.hpp>
@@ -61,13 +66,20 @@ namespace engine::scene {
 	struct ClientVisibilitySurvey;
 	struct CollisionShapes;
 	struct RootMotionClips;
+	struct SoundLengths;
 }
 
 namespace engine::game {
 	class OpenedProject;
 }
 
+namespace engine::orchestration {
+	class HostGate;
+}
+
 namespace server {
+	class CellInterest;
+	class ViewerRegion;
 	class ContentRelay;
 	class ObservationSink;
 	struct ContentRelayStatistics;
@@ -145,7 +157,7 @@ namespace server {
 		uint32_t Entities = 4096;
 
 		// -1 runs until stopped. A tick budget is what makes the server usable
-		// from a test or a CI job.
+		// from a test or a CI job. A world that faults ends the run early.
 		int64_t MaximumTicks = -1;
 
 		// Run for this long, then drain and exit. Zero means run until stopped.
@@ -169,10 +181,9 @@ namespace server {
 		// Whether to manage world lifetime at all.
 		//
 		// **Off by default, and that is the whole reason this is a setting.**
-		// `docs/DEFERRED.md` D00017 hoisted the idle policy into
-		// `world::DecideLifecycle` so an editor and a server could not disagree
-		// about when a world closes, and then deliberately left this program
-		// without a caller: suspension is a behaviour change to the one program
+		// `world::DecideLifecycle` holds the idle policy, so an editor and a
+		// server cannot disagree about when a world closes. But suspension is a
+		// behaviour change to the one program
 		// whose output `just determinism` and `just replay-check` compare byte
 		// for byte. Off by default makes those comparisons unaffected by
 		// construction rather than by the runs happening to be short.
@@ -338,17 +349,6 @@ namespace server {
 		// Optional Client executable. Each listening host launches one live image producer.
 		std::filesystem::path PresentationProgram;
 
-		// Test-only fault injection: terminate this world's image producer when it
-		// first receives a portal lease request. An empty name leaves it off.
-		std::string TestRestartPresentationWorld;
-
-		// Test-only fault injection: ignore the first LeaseAdopted after this authority
-		// reports a portal crossing, exercising the retry path.
-		bool TestDropNextPortalCrossedAcknowledgement = false;
-
-		// Test-only append-only report for deterministic fault evidence. Empty leaves it off.
-		std::filesystem::path TestPortalFaultReport;
-
 		// Directory for physics and portal observation records, one JSONL file per
 		// process. Hosts inherit it. Empty leaves observation files off.
 		std::filesystem::path ObserveDirectory;
@@ -359,9 +359,9 @@ namespace server {
 		// The worlds this host was granted, by name.
 		//
 		// Names rather than ids: an id is an index into one process's registry
-		// and means something else here. Empty with `HostName` set is a host
-		// that was given nothing, which is an error rather than an idle
-		// process - a supervisor that granted nothing has a bug in its plan.
+		// and means something else here. Empty with `HostName` set is an error
+		// unless `AwaitGrants` says the worlds come later: a supervisor that
+		// granted nothing has a bug in its plan.
 		std::vector<std::string> HostWorlds;
 
 		// Worlds to place into supervised host processes rather than hold here.
@@ -371,7 +371,71 @@ namespace server {
 		// multi-world placement fills this list before the driver starts.
 		std::vector<std::string> RemoteWorlds;
 
-		// How many `Shared` worlds may sit in one host.
+		// A world of the game to run as several, by cell, as `Town=x:0` or
+		// `Town=z:-4,12`. Empty splits none.
+		//
+		// The shards are the worlds `Town`, `Town~1` and so on. One that
+		// `RemoteWorlds` names runs on a host, and the others here on threads of
+		// their own. Experimental: the borders are closed and nobody can join. A
+		// host that joins has to be given the same value.
+		std::string SplitWorld;
+
+		// How many reserved servers may run at once. Each is a host process
+		// started by the first teleport to it, which ends once it has stood
+		// empty for `ReservedServerIdleSeconds`. Zero starts none, and
+		// `TeleportService:ReserveServerAsync` then refuses.
+		uint32_t ReservedServers = 0;
+		double ReservedServerIdleSeconds = 60.0;
+
+		// The TCP port hosts on other machines join on, zero for any free one, or
+		// -1 to accept none.
+		//
+		// With it set, `RemoteWorlds` are given to the hosts that join rather than
+		// to processes started here. A host that dies loses its worlds to another
+		// one. `HostKey` is required, because whoever joins runs the game.
+		int AcceptHostsPort = -1;
+
+		// What a driver and the hosts that join it both have to hold, as 64 hex
+		// characters of random bytes. Neither end says anything to a peer that
+		// does not prove it.
+		std::string HostKey;
+
+		// How many hosts to wait for before the first world is placed, so the
+		// first to join does not take them all. After half a minute the worlds
+		// go to whoever came.
+		uint32_t GatherHosts = 1;
+
+		// How long a world waits for a joined host before one is started on this
+		// machine. Negative never starts one.
+		double SpawnHostsAfterSeconds = -1.0;
+
+		// Seconds between the copies of each hosted world its driver keeps. Zero
+		// keeps none.
+		//
+		// A world that loses its host then starts again from its last copy rather
+		// than from the game. Its scripts start from their first line either way,
+		// so a script that builds part of the world has to look for what is
+		// already there.
+		double CheckpointSeconds = 0.0;
+
+		// Where the streaming cells nobody is near are put while this process
+		// runs, and how much of them. Nothing there outlives the run.
+		engine::world::CellSpillSettings CellSpill;
+
+		// The driver to join as a host, as `host:port`. The driver decides the
+		// rates and which worlds this process gets.
+		std::string JoinAddress;
+
+		// The numeric address clients reach this host at, when it is not the one
+		// the driver sees it under.
+		std::string HostAddress;
+
+		// Starts this host without worlds and waits to be given them. Set by a
+		// driver for the hosts it starts, and always on for one that joins.
+		bool AwaitGrants = false;
+
+		// How many `Shared` worlds may sit in one host. For a host that joins a
+		// driver, how many it offers to hold. A listening host holds one.
 		uint32_t WorldsPerHost = 8;
 
 		// The program a host runs. Empty means this executable.
@@ -397,10 +461,9 @@ namespace server {
 		// behaviour change in the determinism run, and a port bound by accident
 		// is a port somebody else cannot bind.
 		//
-		// **A host never listens.** A host holds worlds for a driver and the
-		// driver is the authority for all of them; two processes each streaming
-		// the same world to the same client is the split brain the federated
-		// universe exists to prevent.
+		// **A host that listens holds one world and is the only process that
+		// serves it.** Two processes each streaming the same world is the split
+		// brain the federated universe exists to prevent.
 		bool Listening = false;
 
 		// The UDP port to serve on. Only read when `Listening`.
@@ -425,6 +488,11 @@ namespace server {
 		//
 		// @since v0.16
 		uint32_t MaximumClients = 64;
+
+		// How many more clients may only look in, from a door in another world.
+		// They hold no player, and are told where this server is only while there
+		// is room, so onlookers never keep a player out.
+		uint32_t MaximumViewers = 64;
 
 		// Make every world this process builds talk on a bus.
 		//
@@ -597,8 +665,9 @@ namespace server {
 	// What the run produced. Returned rather than logged only, so a test can
 	// assert on it.
 	struct RunSummary {
-		// A required host service could not start, so this run did not enter its
-		// normal loop. The executable returns failure for this case.
+		// A required host service could not start, or a replay ended in another
+		// state than its recording, or a world faulted in a run with a tick
+		// budget. The executable returns failure for each.
 		bool Failed = false;
 
 		// Ticks simulated, read from the world's own clock rather than counted
@@ -688,6 +757,16 @@ namespace server {
 		//
 		// @param store The world about to be published.
 		void SurveyVisibility(engine::ecs::Store &store);
+
+		// Settles which streaming cells each player is near. Only the publish
+		// path may call it, as for `SurveyVisibility`.
+		void SurveyCells(engine::ecs::Store &store);
+
+		// Puts one project world's streaming cells in place, before its physics
+		// and scripts see it.
+		//
+		// @return False when a cell its document left out cannot be put back.
+		bool OpenCells(engine::world::WorldId world);
 
 		// Tells the authority where a client is looking from, for the priority
 		// score.
@@ -846,11 +925,19 @@ namespace server {
 		// @return The endpoint, or an invalid one when not listening.
 		engine::net::Endpoint ListeningOn() const;
 
+		// The TCP port hosts join on, or zero when none are accepted. Worth
+		// asking for the reason `ListeningOn` is.
+		uint16_t AcceptingHostsOn() const;
+
+		// How many reserved servers are running or starting. Always zero on a
+		// host, which starts none.
+		size_t RunningReservedServers() const;
+
 	  private:
 		// The VM that owns one world's script callbacks, or null when it has no scripts.
 		engine::script::Runtime *RuntimeOf(engine::world::WorldId world);
-		// Builds one world, from a scene file when `--game` names one and from
-		// the default Luau scene otherwise.
+		// Furnishes one world, from a scene file when `--game` names one and from
+		// the default Luau scene otherwise. `StartScripts` runs what it mounted.
 		//
 		// One place rather than two separate scene loaders: locally and remotely
 		// hosted worlds authoring different scenes is a divergence nothing reports,
@@ -858,23 +945,85 @@ namespace server {
 		//
 		// @param store     The world to build into.
 		// @param scheduler The systems to install.
-		// @param runtime   Receives candidate ownership instead of publishing it to the host.
-		// @return `false` when a named scene could not be loaded.
-		bool BuildWorld(
-			engine::world::WorldId id,
-			engine::ecs::Store &store,
-			engine::ecs::Scheduler &scheduler,
-			std::shared_ptr<engine::script::Runtime> *runtime = nullptr
-		);
+		// @return `false` when a named scene could not be mounted.
+		bool BuildWorld(engine::ecs::Store &store, engine::ecs::Scheduler &scheduler);
+
+		// Starts the scripts of every local world, live or replayed.
+		//
+		// One path for a scene, a project and a replay, because a replay that
+		// starts its scripts another way is not the run that was recorded.
+		//
+		// @return `false` when a world has no runtime, or a scene script failed.
+		bool StartScripts();
+
+		// Starts one world's scripts. `StartScripts` is this for every local one.
+		bool StartScriptsOf(engine::world::WorldId world);
+
+		// Registers every component type a world could need, by building one
+		// without source and destroying it. For a process that makes worlds after
+		// the component table is sealed.
+		bool PrepareLateWorlds();
 
 		// Expands `Worlds` into one balanced local partition and supervised
 		// remote partitions before the job pool or any world exists.
 		bool ConfigureWorldPlacement();
 
-		// Opens a game, universe folder, or Project ZIP and starts its worlds.
+		// Opens a game, universe folder, or Project ZIP and furnishes its worlds.
 		//
 		// @return `false` when the file would not load or holds no worlds.
 		bool HostProject();
+
+		// Furnishes one world read from a project: its services, physics and
+		// collision shapes.
+		void PrepareProjectWorld(engine::world::WorldId world);
+
+		// Refuses host options that contradict each other or miss the key.
+		bool CheckHostOptions();
+
+		// Reads `Options::SplitWorld` into `Split` and refuses what it excludes.
+		bool CheckSplitOption();
+		// Whether a world is a shard of the one that is split.
+		bool IsShard(engine::core::Name world) const;
+		// The place of the game a world is a copy or a shard of.
+		std::string PlaceOf(engine::core::Name world) const;
+		// Builds the shards this process runs beside the worlds of the project.
+		bool MakeShardWorlds();
+		// On the driver: gives every group region a shard, finds out whether the
+		// world can be split at all, and hands the table to `Driver_`.
+		bool DistributeShards();
+		// Makes a prepared world the shard its name says it is.
+		//
+		// @return The digest of what it loaded, or nothing when it is refused.
+		std::optional<uint64_t>
+		OpenShard(engine::world::WorldId world, const engine::world::CellTable &table);
+		// What the tick exchange opens shards with. It starts their scripts too.
+		engine::world::ShardOpener ShardOpening();
+
+		// Dials the driver at `Settings.JoinAddress` and takes over the rates it
+		// answers with. Waits up to half a minute for a driver that is not up.
+		//
+		// @return `false` when no driver accepted this host.
+		bool JoinAsHost();
+
+		// Opens the port hosts join on, once the worlds they will run are read.
+		bool OpenHostGate();
+
+		// Answers the hosts that arrived, and hands the good ones to the driver.
+		void PumpHostGate(double nowSeconds);
+
+		// Builds a world the driver gave this host and answers for it.
+		//
+		// @param world The world.
+		// @param tick  The checkpoint that was sent ahead, or zero to build it
+		//              from the game.
+		// @return `false` when this host can serve nothing and should end.
+		bool TakeGrant(engine::core::Name world, uint64_t tick);
+		bool BuildGrantedWorld(engine::core::Name world);
+		bool RestoreGrantedWorld(const engine::world::Checkpoint &saved);
+
+		// Sends the driver a copy of each world every `CheckpointSeconds`, a
+		// piece a call, so a large one never holds up the traffic behind it.
+		void SendCheckpoints(double nowSeconds);
 
 		// Loads the configured driver-owned DataStore before any world ticks.
 		bool LoadDataStore();
@@ -918,6 +1067,8 @@ namespace server {
 		//
 		// @return `false` when a host could not be started.
 		bool StartHosts();
+		// The settings a hosted world is planned with.
+		engine::world::WorldSettings HostedWorldSettings(engine::core::Name name) const;
 
 		// Exchanges one barrier's worth of frames with the driver.
 		//
@@ -929,7 +1080,7 @@ namespace server {
 		//         away.
 		bool ServiceLink();
 
-		// Starts the recorder when `RecordPath` is set.
+		// Starts the recorder when `RecordPath` is set, before any script runs.
 		//
 		// Shared by the fresh-world and the replay path, because a replay that
 		// accepted `--record` and wrote nothing is how the recipe that checks
@@ -994,11 +1145,10 @@ namespace server {
 		void PumpPortalApproaches(double nowSeconds);
 
 		// Moves teleported players between servers. Sends a leaving player's
-		// client to the destination once it answers and fires
-		// `TeleportService.Teleported`. A refusal or no answer clears the
-		// in-flight mark and fires `TeleportService.TeleportInitFailed`. Also
-		// answers arrivals from other servers, refusing what this world cannot
-		// take, and drops arrivals nobody claimed in time.
+		// client to the destination once it answers, fails the teleport when it
+		// refuses or stays silent, and tells each client every step of its own.
+		// Also answers arrivals from other servers, refusing what this world
+		// cannot take, and drops arrivals nobody claimed in time.
 		void PumpTeleportHandoffs(double nowSeconds);
 
 		// Hands a reserved arrival to the client that presented its token, or
@@ -1024,8 +1174,8 @@ namespace server {
 		//
 		// **The decision is `world::DecideLifecycle` and none of it is repeated
 		// here.** This gathers what only a server can know and applies what came
-		// back - D00017's whole argument is that a host growing its own idle
-		// policy makes a world that closes in the editor and not on the server,
+		// back: a host growing its own idle policy makes a world that closes in
+		// the editor and not on the server,
 		// with nothing reporting the difference.
 		//
 		// What a server supplies that an editor does not: occupancy is a player
@@ -1040,8 +1190,7 @@ namespace server {
 
 		// When each active world was last occupied.
 		//
-		// **Only active worlds have an entry, and that is the ordering bug
-		// D00017 records from the studio's own move.** Looking the clock up for a
+		// **Only active worlds have an entry.** Looking the clock up for a
 		// suspended world creates an entry it has no use for and delays waking it
 		// by a frame - so the lookup happens inside the `Active` branch.
 		struct WorldLife {
@@ -1079,9 +1228,14 @@ namespace server {
 		// Activates this run's ordered core and data-factory control hooks.
 		void ConfigureControlHooks();
 
+		// Turns a departed client's hook families off and points the authority's
+		// exchange records at whoever still reads them.
+		void FollowHookConsumers();
+
 		// The control surface. Started only when asked; a server that was never
 		// started costs a thread that was never spawned.
 		engine::control::Server ControlServer;
+		engine::control::HookClient ControlHookClient;
 		engine::control::Surface ControlSurface{
 			"atomic-server",
 			"A dedicated server of the atomic game engine, hosting worlds headlessly. `world_list` "
@@ -1226,6 +1380,16 @@ namespace server {
 		// and merged into each world's resource.
 		std::unique_ptr<engine::scene::RootMotionClips> ContentRootMotion;
 
+		// The engine package's clips from the first use, and the mounted content's
+		// once it is read.
+		engine::scene::SoundLengths &HeldSoundLengths();
+
+		// How long each clip this host holds is, published to each world by
+		// `InstallCollisionShapes`. Read through `HeldSoundLengths`.
+		// arch-waiver ecs-copy: read once for the host like `ContentShapes` and
+		// published into each world's resource.
+		std::unique_ptr<engine::scene::SoundLengths> ContentSoundLengths;
+
 		// One VM per world, while a game file is being hosted.
 		//
 		// **Held here as well as by each world's scheduler**, because the
@@ -1243,9 +1407,9 @@ namespace server {
 		// `--listen` was given, which is what keeps a headless determinism run
 		// from binding a port it has no use for.
 		std::unique_ptr<engine::net::Transport> Socket;
-		bool TestPortalCrossedAcknowledgementDropped = false;
-		bool TestPresentationRestarted = false;
 		std::unique_ptr<engine::replication::Listener> Replication;
+		// Judges what clients say about the bodies they own in the primary world.
+		engine::physics::OwnedStateGuard OwnedState;
 		std::unique_ptr<engine::replication::ReplicationObservations> ReplicationObservationRecords;
 		std::unique_ptr<ObservationSink> Observations;
 
@@ -1324,6 +1488,14 @@ namespace server {
 			uint64_t MotionSentTick = 0;
 		};
 
+		// When each connection's join stops waiting for its first message, which is
+		// the request for a player. Zero once it has come.
+		struct PlayerWait {
+			uint32_t Generation = 0;
+			double Until = 0.0;
+		};
+		std::unordered_map<uint32_t, PlayerWait> AwaitingPlayer;
+
 		// Who is in this game, keyed by client slot.
 		//
 		// **The map ownership is decided through.** A client's delta is checked
@@ -1359,26 +1531,114 @@ namespace server {
 			engine::world::PresentationAddress Destination;
 			double RetryAt = 0;
 			bool Advertised = false;
+			// The route for the client, kept until its link takes it: one still
+			// carrying a join can refuse, and a player can cross before the next ask.
+			std::vector<std::byte> Answer;
 		};
-		// One route per client bounds route discovery and destination prewarm work.
-		std::unordered_map<uint32_t, PortalApproach> PortalApproaches;
+		void SendApproachAnswer(PortalApproach &approach, double nowSeconds);
+		// The worlds each client may look into, `game::MAX_PORTAL_APPROACHES` at most.
+		std::unordered_map<uint32_t, std::vector<PortalApproach>> PortalApproaches;
 
-		// A client whose player left for another server, keyed by claim token.
+		// A player on the way to another server, keyed by claim token.
 		struct TeleportDepartureWait {
-			engine::replication::ClientId Client;
 			engine::ecs::Entity Player;
 			std::string Place;
+			// Where its client should go, until the client has been told.
+			std::optional<engine::game::TeleportHandoff> Answer;
+			// The client that was told.
+			std::optional<engine::replication::ClientId> Client = std::nullopt;
+			// When to say the destination is slow. Zero once said.
+			double WaitingAt = 0;
+			// When to give up on the destination, then on the client.
 			double Deadline = 0;
 		};
 		std::unordered_map<std::string, TeleportDepartureWait> TeleportDepartures;
+		// What this world still has to tell the sources of its arrivals: where
+		// to send a client, and later that the client came.
+		struct TeleportAnswer {
+			engine::core::Name To;
+			std::vector<std::byte> Payload;
+			double Deadline = 0;
+		};
+		std::deque<TeleportAnswer> TeleportAnswers;
+		// The names of every world in the hosted project, which are the places a
+		// reserved server can be started of.
+		std::vector<std::string> ProjectPlaces;
+		// Asks the driver to end this host once its reserved world has stood
+		// empty long enough.
+		void RetireWhenEmpty(double nowSeconds);
+		// When the reserved world was first seen empty, or when the driver was
+		// last asked to end it. Nothing while it holds somebody.
+		std::optional<double> EmptySince;
+		// How far into the world's teleport log the clients have been told.
+		uint64_t TeleportNoticeCursor = 1;
 
 		// A player who arrived from another server, keyed by claim token.
 		struct TeleportReservation {
 			engine::ecs::Entity Player;
 			std::string Client;
+			engine::core::Name From;
 			double Deadline = 0;
 		};
 		std::unordered_map<std::string, TeleportReservation> TeleportReservations;
+
+		// Admits hosts on other machines. Null unless `AcceptHostsPort` is set.
+		std::unique_ptr<engine::orchestration::HostGate> Gate;
+		uint16_t GatePort = 0;
+
+		// Identifies the worlds this process would build, so a driver and a host
+		// that loaded different games refuse each other.
+		std::string ContentIdentity;
+
+		// Who owns which cell of the world that is split, as it starts, and the
+		// document every shard of it is read from. A host has the names and the cuts
+		// from it, and its table from the driver.
+		std::optional<engine::world::CellTable> Split;
+		std::string SplitDocument;
+
+		// The channel to the driver this process joined, until `Link` takes it.
+		std::unique_ptr<engine::parallel::Channel> JoinedChannel;
+
+		// The project's worlds by name, for a host that is given them later.
+		std::map<std::string, std::string> GrantDocuments;
+
+		// Saved state arriving ahead of a grant.
+		engine::world::CheckpointAssembly Arriving;
+
+		// The copy being sent to the driver, and how much of it has gone.
+		engine::world::Checkpoint Departing;
+		uint64_t DepartingOffset = 0;
+
+		// When a hosted world was last copied.
+		struct CheckpointClock {
+			engine::world::WorldId World;
+			double TakenAt = 0.0;
+			uint64_t Tick = 0;
+		};
+		std::vector<CheckpointClock> CheckpointClocks;
+
+		// When a host without worlds last said it was alive.
+		double IdleBeatAt = 0.0;
+
+		// This process's own address as clients should dial it. Empty on the
+		// driver's machine. Stamped on every route this process answers with.
+		std::string PublicAddress;
+
+		// The driver machine's address as seen from here. Empty on the driver's
+		// machine.
+		std::string DriverAddress;
+
+		// Fills both for the route suites, which join no driver.
+		friend struct RouteAddresses;
+
+		// The address to forward to a client for a route stamped with `address`.
+		//
+		// An empty stamp means "on the driver's machine". A client reads empty as
+		// "the host I am connected to", so a source elsewhere spells it out.
+		const std::string &ForwardedAddress(const std::string &address) const {
+			return address.empty() ? DriverAddress : address;
+		}
+
 		uint64_t NextPortalAttempt = 1;
 		engine::world::PresentationAddress PortalSessionEndpoint;
 		engine::parallel::Process ImageProcess;
@@ -1447,6 +1707,26 @@ namespace server {
 		// Held by pointer so this header does not include `scene/Services.hpp`.
 		std::unique_ptr<engine::scene::ClientVisibilitySurvey> Visibility;
 
+		// Which streaming cells each player is near, as `SurveyCells` last left
+		// it. Read by the publishing lanes beside `Visibility`.
+		std::unique_ptr<CellInterest> Cells;
+
+		// What the clients that only look in are sent of a world that does not
+		// stream, looked at again a few times a second while there are any.
+		void SurveyViewers(engine::ecs::Store &store, double nowSeconds);
+		// Tells each viewer how much of this world it is sent, when that is news.
+		void AnswerViewers(double nowSeconds);
+		struct Viewer {
+			uint32_t Generation = 0;
+			// What it asked with, and answers are made from.
+			engine::game::PortalSessionMessage Asked;
+			// The reach it was last told, or less than zero before the first time.
+			float Told = -1.0f;
+		};
+		std::unordered_map<uint32_t, Viewer> Viewers;
+		std::unique_ptr<ViewerRegion> Region;
+		double NextViewerSurvey = 0.0;
+
 		// The store `Listener::Publish` is walking, for as long as it is walking
 		// it. Null at every other moment.
 		//
@@ -1464,6 +1744,16 @@ namespace server {
 		// A capture of that arrangement put 61% of the whole tick in the scorer;
 		// `.cache/stress/RESULTS.md` carries the numbers either side.
 		engine::ecs::Store *Publishing = nullptr;
+
+		// The `ReplicatedFirst` service of the world being published, and whether
+		// it holds anything. Read beside `Publishing` and valid for the same span,
+		// so the scorer walks a candidate's ancestors only when one can match.
+		struct FirstSent {
+			engine::ecs::ClassId Class;
+			engine::ecs::Entity Service = engine::ecs::NULL_ENTITY;
+			bool Holds = false;
+		};
+		FirstSent PublishFirst;
 
 		// Present only in host mode. A driver holds one of these per host; a
 		// host holds exactly one, to whoever started it.

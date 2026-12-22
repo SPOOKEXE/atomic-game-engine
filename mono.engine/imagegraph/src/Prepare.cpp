@@ -22,7 +22,7 @@ namespace engine::imagegraph {
 		ExecutionPlan &out,
 		Diagnostic &diagnostic
 	) {
-		ENGINE_PROFILE("imagegraph execution admission");
+		ENGINE_PROFILE_CAT("imagegraph execution admission", core::ProfileCategory::Images);
 		if (sources.size() > Limits::MaximumNodes)
 			return AdmissionFailure(diagnostic, {}, "source extent count exceeds limits");
 		try {

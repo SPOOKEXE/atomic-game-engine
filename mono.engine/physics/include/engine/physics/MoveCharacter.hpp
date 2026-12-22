@@ -63,6 +63,16 @@ namespace engine::physics {
 		// Not applied while the capsule rises, so a jump leaves the ground.
 		float GroundSnapDistance = 0.5f;
 
+		// How far above the ground the capsule is held, in metres
+		// (`scene::HoverOf`). The gap is as solid to the move as the capsule: the
+		// body walks, climbs and lands as one standing on its feet there. Less
+		// than zero lets the capsule's lower end sink in.
+		float Hover = 0.0f;
+
+		// The `Hover` the last step stood at. One that stood higher is let down
+		// onto the same ground.
+		float StoodHover = 0.0f;
+
 		// The support the capsule stood on at the start of the move, or null
 		// while airborne. Its velocity at the contact (linear plus angular about
 		// its centre) carries the capsule, so a moving platform is ridden, and

@@ -21,7 +21,7 @@ namespace engine::render {
 
 	// The view projection for one face of light `row`.
 	//
-	// @param nearPlane Where the map starts, past the light's own housing.
+	// @param nearPlane Where the map starts, in metres.
 	inline glm::mat4
 	LocalShadowFace(const LightUniforms &lights, uint32_t row, uint32_t face, float nearPlane) {
 		static constexpr std::array<glm::vec3, 6> DIRECTIONS{{

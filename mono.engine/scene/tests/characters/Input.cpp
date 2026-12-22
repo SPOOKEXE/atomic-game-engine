@@ -193,8 +193,7 @@ TEST_CASE("every key, button and source name is distinct and round-trips", "[sce
 	}
 }
 
-TEST_CASE("controller buttons have key names without growing InputState", "[scene][input][gamepad]") {
-	CHECK(sizeof(InputState) == 96);
+TEST_CASE("controller buttons have key names", "[scene][input][gamepad]") {
 	CHECK(engine::scene::KeyOf(engine::scene::ControllerButton::A) == KeyCode::ButtonA);
 	CHECK(engine::scene::KeyOf(engine::scene::ControllerButton::RightTrigger) == KeyCode::ButtonR2);
 

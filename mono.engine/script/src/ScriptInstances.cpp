@@ -10,8 +10,10 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/Instances.hpp>
+#include <engine/script/LocalizationService.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/SourceCache.hpp>
+#include <engine/script/Teleport.hpp>
 #include <engine/world/Postbox.hpp>
 
 #include <algorithm>
@@ -266,13 +268,16 @@ namespace engine::script {
 			// the opposite of what a module is for.
 			ecs::Classes::Register("ModuleScript", container, {});
 
-			// These endpoints carry no state until their delivery models exist.
-			// Registering the classes still preserves imported UI hierarchy and lets
-			// a port identify the unsupported event call at its source, rather than
-			// replacing the instance with a Folder. A networking or callback method
-			// here would be a misleading no-op, so neither is exposed yet.
+			// Endpoints hold nothing of their own: the waiting calls are
+			// `RemoteEvent.hpp`'s and a connection or callback is its VM's.
 			ecs::Classes::Register("RemoteEvent", instance, {});
+			ecs::Classes::Register("RemoteFunction", instance, {});
 			ecs::Classes::Register("BindableEvent", instance, {});
+			ecs::Classes::Register("BindableFunction", instance, {});
+
+			RegisterTeleportClasses();
+
+			RegisterTranslatorClass();
 
 			// --- Studio plugins ----------------------------------------------
 			//

@@ -3,12 +3,12 @@
 #include <algorithm>
 #include <array>
 #include <cryptopp/crc.h>
-#include <cryptopp/filters.h>
-#include <cryptopp/zlib.h>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <memory>
+#include <miniz.h>
 #include <vector>
 
 namespace engine::imagecodec {
@@ -81,6 +81,7 @@ namespace engine::imagecodec {
 			std::string &failure
 		) {
 			const size_t stride = rowBytes + 1;
+			const std::vector<uint8_t> zeroes(rowBytes);
 
 			for (uint32_t row = 0; row < height; row++) {
 				const size_t start = row * stride;
@@ -92,49 +93,77 @@ namespace engine::imagecodec {
 				// algorithm.
 				const uint8_t *above = row == 0 ? nullptr : raw.data() + (row - 1) * stride + 1;
 
-				for (size_t index = 0; index < rowBytes; index++) {
-					const int left = index >= bytesPerPixel ? current[index - bytesPerPixel] : 0;
-					const int upper = above != nullptr ? above[index] : 0;
-					const int upperLeft =
-						(above != nullptr && index >= bytesPerPixel) ? above[index - bytesPerPixel] : 0;
-
-					switch (filter) {
-					case 0:
-						break;
-					case 1:
-						current[index] = static_cast<uint8_t>(current[index] + left);
-						break;
-					case 2:
-						current[index] = static_cast<uint8_t>(current[index] + upper);
-						break;
-					case 3:
-						current[index] = static_cast<uint8_t>(current[index] + (left + upper) / 2);
-						break;
-					case 4:
-						current[index] = static_cast<uint8_t>(current[index] + Paeth(left, upper, upperLeft));
-						break;
-					default:
-						failure = "png: unknown scanline filter";
-						return false;
-					}
+				// The filter is chosen once per row and not once per byte, and the
+				// first pixel, which has nothing to its left, is done apart.
+				const size_t first = std::min(bytesPerPixel, rowBytes);
+				switch (filter) {
+				case 0:
+					break;
+				case 1:
+					for (size_t index = first; index < rowBytes; index++)
+						current[index] =
+							static_cast<uint8_t>(current[index] + current[index - bytesPerPixel]);
+					break;
+				case 2:
+					for (size_t index = 0; above != nullptr && index < rowBytes; index++)
+						current[index] = static_cast<uint8_t>(current[index] + above[index]);
+					break;
+				case 3:
+					if (above == nullptr) above = zeroes.data();
+					for (size_t index = 0; index < first; index++)
+						current[index] = static_cast<uint8_t>(current[index] + above[index] / 2);
+					for (size_t index = first; index < rowBytes; index++)
+						current[index] = static_cast<uint8_t>(
+							current[index] + (current[index - bytesPerPixel] + above[index]) / 2
+						);
+					break;
+				case 4:
+					if (above == nullptr) above = zeroes.data();
+					for (size_t index = 0; index < first; index++)
+						current[index] = static_cast<uint8_t>(current[index] + above[index]);
+					for (size_t index = first; index < rowBytes; index++)
+						current[index] = static_cast<uint8_t>(
+							current[index] +
+							Paeth(current[index - bytesPerPixel], above[index], above[index - bytesPerPixel])
+						);
+					break;
+				default:
+					failure = "png: unknown scanline filter";
+					return false;
 				}
 			}
 			return true;
 		}
 
-		// ArraySink alone discards excess. Stop inflation as soon as output exceeds
-		// the header, before a malformed stream can grow storage or finish its work.
-		class BoundedInflateSink final : public CryptoPP::ArraySink {
-		  public:
-			using CryptoPP::ArraySink::ArraySink;
-
-			size_t Put2(const CryptoPP::byte *bytes, size_t length, int messageEnd, bool blocking) override {
-				if (length > AvailableSize()) {
-					throw CryptoPP::InvalidDataFormat("inflated data exceeds the header size");
+		// Expands a row of 8-bit samples that needs no lookup and no colour key,
+		// which is nearly every file. False leaves the row to the general path.
+		bool ExpandPlainRow(
+			const uint8_t *source, uint32_t width, uint8_t depth, uint8_t colourType, std::byte *destination
+		) {
+			if (depth != 8) return false;
+			auto *out = reinterpret_cast<uint8_t *>(destination);
+			switch (colourType) {
+			case RGBA:
+				std::memcpy(out, source, static_cast<size_t>(width) * 4);
+				return true;
+			case RGB:
+				for (uint32_t column = 0; column < width; column++, source += 3, out += 4) {
+					out[0] = source[0];
+					out[1] = source[1];
+					out[2] = source[2];
+					out[3] = 255;
 				}
-				return CryptoPP::ArraySink::Put2(bytes, length, messageEnd, blocking);
+				return true;
+			case GREY:
+				for (uint32_t column = 0; column < width; column++, source++, out += 4) {
+					out[0] = out[1] = out[2] = source[0];
+					out[3] = 255;
+				}
+				return true;
+			default:
+				return false;
 			}
-		};
+		}
 
 		// Inflates into header-sized storage and refuses either size disagreement.
 		bool Inflate(
@@ -143,21 +172,30 @@ namespace engine::imagecodec {
 			std::vector<uint8_t> &out,
 			std::string &failure
 		) {
-			size_t inflatedBytes = 0;
-			try {
-				out.resize(expected);
+			out.resize(expected);
+			size_t consumed = compressed.size();
+			size_t inflatedBytes = expected;
 
-				auto *sink = new BoundedInflateSink(out.data(), out.size());
-				CryptoPP::ZlibDecompressor decompressor(sink);
-				decompressor.Put(compressed.data(), compressed.size());
-				decompressor.MessageEnd();
-				inflatedBytes = static_cast<size_t>(sink->TotalPutLength());
-			} catch (const CryptoPP::Exception &error) {
-				// Caught rather than allowed to escape because a malformed
-				// deflate stream is an ordinary property of an input file, and
-				// the caller is a bake tool that has to name the file and move
-				// on to the next one.
-				failure = std::string("png: ") + error.what();
+			// The output is one buffer of exactly the header's size, so a stream
+			// that would grow past it stops there with "more output".
+			const auto state = std::make_unique<tinfl_decompressor>();
+			tinfl_init(state.get());
+			const tinfl_status status = tinfl_decompress(
+				state.get(),
+				compressed.data(),
+				&consumed,
+				out.data(),
+				out.data(),
+				&inflatedBytes,
+				TINFL_FLAG_PARSE_ZLIB_HEADER | TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF |
+					TINFL_FLAG_COMPUTE_ADLER32
+			);
+			if (status == TINFL_STATUS_HAS_MORE_OUTPUT) {
+				failure = "png: inflated data exceeds the header size";
+				return false;
+			}
+			if (status != TINFL_STATUS_DONE || consumed != compressed.size()) {
+				failure = "png: the compressed stream is damaged";
 				return false;
 			}
 
@@ -408,6 +446,15 @@ namespace engine::imagecodec {
 		for (uint32_t row = 0; row < height; row++) {
 			const uint8_t *source = raw.data() + row * (rowBytes + 1) + 1;
 			std::byte *destination = decoded.Pixels.data() + static_cast<size_t>(row) * width * 4;
+			if (ExpandPlainRow(
+					source,
+					width,
+					depth,
+					haveTransparency ? static_cast<uint8_t>(PALETTE) : colourType,
+					destination
+				)) {
+				continue;
+			}
 
 			for (uint32_t column = 0; column < width; column++) {
 				const uint8_t *pixel = source + (subByte ? 0 : static_cast<size_t>(column) * bytesPerPixel);
@@ -499,6 +546,27 @@ namespace engine::imagecodec {
 				out.push_back(static_cast<std::byte>((value >> shift) & 0xFFu));
 		}
 
+		// Writes one row less its prediction, and returns the sum of the signed
+		// residuals. `predict` gets the bytes to the left, above, and above left;
+		// `above` is a row of zeroes for the first row.
+		template <class Predict>
+		uint32_t FilterRow(
+			const uint8_t *row, const uint8_t *above, size_t bytes, uint8_t *out, const Predict &predict
+		) {
+			constexpr size_t PIXEL = 4;
+			uint32_t score = 0;
+			const auto put = [&](size_t index, int predicted) {
+				const auto residual = static_cast<uint8_t>(row[index] - predicted);
+				out[index] = residual;
+				score += static_cast<uint32_t>(std::abs(static_cast<int>(static_cast<int8_t>(residual))));
+			};
+			for (size_t index = 0; index < PIXEL; index++)
+				put(index, predict(0, above[index], 0));
+			for (size_t index = PIXEL; index < bytes; index++)
+				put(index, predict(row[index - PIXEL], above[index], above[index - PIXEL]));
+			return score;
+		}
+
 		// grug length, type, payload, then CRC over type and payload.
 		void
 		PutChunk(std::vector<std::byte> &out, const char (&type)[5], std::span<const std::byte> payload) {
@@ -541,42 +609,40 @@ namespace engine::imagecodec {
 		// the usual cheap guess for what deflate likes best.
 		std::vector<std::byte> filtered((stride + 1) * height);
 		std::vector<uint8_t> candidate(stride);
+		const std::vector<uint8_t> zeroes(stride);
 		const auto *bytes = reinterpret_cast<const uint8_t *>(pixels.data());
 		for (uint32_t y = 0; y < height; ++y) {
 			const uint8_t *row = bytes + y * stride;
-			const uint8_t *above = y > 0 ? row - stride : nullptr;
-			uint64_t bestScore = std::numeric_limits<uint64_t>::max();
+			const uint8_t *above = y > 0 ? row - stride : zeroes.data();
 			std::byte *target = filtered.data() + y * (stride + 1);
-			for (uint8_t filter = 0; filter < 5; ++filter) {
-				uint64_t score = 0;
-				for (size_t i = 0; i < stride; ++i) {
-					const int a = i >= 4 ? row[i - 4] : 0, b = above ? above[i] : 0;
-					const int c = (i >= 4 && above) ? above[i - 4] : 0;
-					const int predicted = filter == 0	? 0
-										  : filter == 1 ? a
-										  : filter == 2 ? b
-										  : filter == 3 ? (a + b) / 2
-														: Paeth(a, b, c);
-					candidate[i] = uint8_t(row[i] - predicted);
-					score += uint64_t(std::abs(int(int8_t(candidate[i]))));
-				}
-				if (score < bestScore) {
-					bestScore = score;
-					target[0] = std::byte(filter);
-					std::memcpy(target + 1, candidate.data(), stride);
-				}
-			}
+			uint32_t bestScore = std::numeric_limits<uint32_t>::max();
+			const auto consider = [&](uint8_t filter, const auto &predict) {
+				const uint32_t score = FilterRow(row, above, stride, candidate.data(), predict);
+				if (score >= bestScore) return;
+				bestScore = score;
+				target[0] = std::byte(filter);
+				std::memcpy(target + 1, candidate.data(), stride);
+			};
+			consider(0, [](int, int, int) { return 0; });
+			consider(1, [](int left, int, int) { return left; });
+			consider(2, [](int, int upper, int) { return upper; });
+			consider(3, [](int left, int upper, int) { return (left + upper) / 2; });
+			consider(4, [](int left, int upper, int corner) { return int(Paeth(left, upper, corner)); });
 		}
 
-		std::string compressed;
-		try {
-			CryptoPP::ZlibCompressor compressor(new CryptoPP::StringSink(compressed), unsigned(level));
-			compressor.Put(reinterpret_cast<const CryptoPP::byte *>(filtered.data()), filtered.size());
-			compressor.MessageEnd();
-		} catch (const CryptoPP::Exception &error) {
-			failure = std::string("png: deflate failed: ") + error.what();
+		mz_ulong compressedBytes = mz_compressBound(static_cast<mz_ulong>(filtered.size()));
+		std::vector<std::byte> compressed(compressedBytes);
+		if (mz_compress2(
+				reinterpret_cast<unsigned char *>(compressed.data()),
+				&compressedBytes,
+				reinterpret_cast<const unsigned char *>(filtered.data()),
+				static_cast<mz_ulong>(filtered.size()),
+				level
+			) != MZ_OK) {
+			failure = "png: deflate failed";
 			return false;
 		}
+		compressed.resize(compressedBytes);
 
 		std::vector<std::byte> encoded;
 		encoded.reserve(compressed.size() + 64);
@@ -589,7 +655,7 @@ namespace engine::imagecodec {
 		for (uint8_t value : {uint8_t(8), uint8_t(RGBA), uint8_t(0), uint8_t(0), uint8_t(0)})
 			header.push_back(std::byte(value));
 		PutChunk(encoded, "IHDR", header);
-		PutChunk(encoded, "IDAT", std::as_bytes(std::span(compressed.data(), compressed.size())));
+		PutChunk(encoded, "IDAT", compressed);
 		PutChunk(encoded, "IEND", {});
 		out = std::move(encoded);
 		failure.clear();

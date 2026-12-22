@@ -1,847 +1,227 @@
 # physics - module invariants
 
-L8, `shared` tier. Shapes, integration, the two indexes that answer "which
-colliders might be touching", the six exact pairs that decide whether they
-really are, the solver that pushes them apart, and the queries game code asks.
-`v02v03v04.md` §3.5 and its v0.4 allocation table are the design; this file is
-what a reviewer should refuse.
-
-**The whole pipeline is here.** Integrate, sync, broad phase, narrow phase,
-solve, publish - the six rows of the §3.5 table - plus `Raycast`, `OverlapBox`,
-`OverlapSphere` and `ShapeCast` against real colliders. The last section of this
-file lists what is still absent and why each absence is deliberate rather than
-unfinished.
-
-## L8 is shared with `assets`, and that was confirmed
-
-`v02v03v04.md` §3.1 puts this module at L8 and says in the same paragraph that
-the height was free when the table was written and `assets` has since taken it.
-It asks for the sharing to be confirmed rather than inherited. It is confirmed,
-on these grounds:
-
-- Sharing a height is already the norm rather than an exception -
-  `replication`, `input` and `render` all sit at L12.
-- The two are **disjoint**. Nothing here depends on `assets` and nothing in
-  `assets` depends on this, so there is no edge between them to be ambiguous
-  about.
-- Every dependency this module declares is strictly below L8: `scene` at L7,
-  `spatial` at L6, `ecs` at L3, `parallel` at L2, `core` at L0/L1. The stack is
-  still a stack.
-
-A reviewer should refuse a change that gives this module an edge to `assets`, in
-either direction, without moving one of them first. A same-height edge is the
-one the layer rule cannot adjudicate, which is exactly why two modules at one
-height have to stay disjoint.
-
-## The direction of every edge, and the one the build cannot check
-
-`core`, `parallel`, `ecs`, `collision`, `spatial`, `scene` and `wormhole`. All
-seven are `shared`, so
-`mono_check_all_tiers` catches none of them - by rule 6 of the root `AGENTS.md`
-that makes the heights a convention, and this is where it is written down.
-
-Refuse:
-
-- **An edge from `scene` to this module**, in any form. `scene/AGENTS.md`
-  already refuses it from the other side and names the exact shape it would
-  take: a `Collider` that acquired a contact list "just for now".
-- **An edge from `spatial` to this module or to `scene`.** `spatial` does not
-  know what an entity is and must not learn.
-- **An edge to `world`.** L4 is below this and the edge would therefore be
-  legal, and it would still be wrong for the reason `scene/AGENTS.md` gives:
-  physics takes an `ecs::Store &` and nothing larger, so a physics test does not
-  have to stand a universe up. A world's tick calls these systems; they do not
-  call it.
-- **A vendor library.** Decision 3 is an exact analytic narrow phase written
-  here. There is no physics engine behind this module and there is not going to
-  be one.
-
-## Nothing here reads a clock, a thread id or a pointer address
-
-`v02v03v04.md` §2.4 and §3.5: same binary, same platform, same result. Four
-concrete refusals, and each of them is a change that would compile and pass
-every existing test:
-
-- **No unordered container iterated anywhere in a system.** A lookup is fine; a
-  walk is not, because the bucket order is a function of the allocator.
-- **No wall clock.** The delta is `PhysicsStepSeconds(store)` - the world's
-  fixed tick, or the fixed step of the world's own physics rate. A system takes
-  no float argument precisely so nobody can hand it a frame time, and the clock
-  in `Clock.hpp` is fed simulated seconds rather than wall ones for the same
-  reason.
-- **No pointer address in a sort key, an id or a hash.** Addresses differ
-  between runs under ASLR.
-- **No thread id anywhere.** `EachParallel` partitions rows and each range
-  writes only its own; a body that behaved differently depending on which
-  worker got it would make the answer depend on the schedule.
-
-**The pair sort is load-bearing and is not a tidiness measure.** Sequential
-impulse is order-dependent, so a solver visiting contacts in grid-walk order
-gives a different trajectory for the same scene built two ways. `just
-determinism` and `just replay-check` are the checks; they fail a long way from
-here, which is why the sort is a documented property of `PhysicsWorld::Pairs`
-rather than an implementation detail of `BroadPhase`.
-
-## `Collider::Extent` means one thing, and `Shapes.hpp` is where it is written
-
-Box half-extent per axis; sphere radius in X; cylinder radius in X and
-half-height in Y. **Half, never full.** Reading it as a full extent produces a
-world exactly twice the size and reads as a physics tuning problem rather than
-as a units mistake.
-
-Two rules follow, and both have a case in `tests/Shapes.cpp`:
-
-- **A second reading of `Extent` anywhere is the change to refuse.** The AABB
-  derivation and the shape's own definition must agree, and the test that pins
-  it compares the two against each other rather than against a literal - so a
-  literal that was updated on one side and not the other cannot pass.
-- **The components a shape does not use are not read.** A sphere's `Extent.Y`
-  is whatever the author left there. Deriving anything from it makes an
-  ellipsoid out of a typo, and adding an ellipsoid is a change to
-  `scene::ShapeKind` - which costs a narrow-phase pair against every other
-  shape, which is what `Enums.hpp` means by calling the set closed.
-
-**The world bound is exact per shape and not one oriented box for all three.**
-A sphere does not grow when it turns and a tilted cylinder is narrower than the
-box around it. The loose version is *correct* - a bound too large costs
-candidates and never drops a contact - so it will pass every test that is not
-looking for it, and it hands the broad phase a sphere 73 per cent too wide. The
-direction that matters is the other one: a bound smaller than the shape drops
-contacts and reports nothing at all.
-
-## The index is built from `Collider`, and the design note says `Bounds`
-
-`v02v03v04.md` §3.5 says the world AABB comes from `Transform` + `Bounds`. It
-does not, here, and this is the departure recorded rather than left for somebody
-to find.
-
-`Bounds` is the extent a thing is **drawn** at and `Collider::Extent` is the
-shape it **collides** as. They are the same number for a `MakePart` box and
-nothing keeps them so. An index built from the first can be smaller than the
-shape in the second, and a broad phase whose bound is too small drops contacts
-silently - the exact failure `core::OrientedBoxBounds` was written to avoid.
-
-Querying `<Transform, Collider>` also excludes anything that does not collide,
-where every part has a `Bounds`.
-
-Refuse a change back to `Bounds` that does not also explain what happens when
-the two disagree.
-
-## The grids size themselves unless the caller named a size
-
-`spatial::HashGrid::DEFAULT_CELL_SIZE` is four metres because that is twice the
-median extent of *this repository's* demo colliders. A world of bullets or a
-world of buildings gets a grid tuned for something else, and the swing is large:
-`engine.physics.bench.broadphase` puts four thousand colliders at 499 us with
-two-metre cells and 179 us with eight-metre ones, for the same scene and the
-same pair list.
-
-Since v0.12 `SyncBroadphase` calls `spatial::SuggestCellSize` on the proxies it
-is about to hand `Rebuild`, and the measured rows land on the hand-picked
-optimum at every density - 22% off the default at four thousand colliders, 17%
-at a thousand.
-
-Four properties a reviewer should hold to:
-
-- **It is speed and never behaviour.** The grid walk is exhaustive at any
-  spacing, so the pair set is identical; only the number of cells examined
-  changes. A change that made the answer depend on the spacing would be a bug in
-  the index rather than a tuning decision, and `engine.spatial.hashgrid` pins
-  the query answering the same set across a size change.
-- **`PreparePhysicsWorld(store, 4.0f)` still means four metres.** A size at or
-  below zero means "measure it" and a positive one means the author decided;
-  `PhysicsWorld::CellSizeMeasured` is the flag and it is snapshotted, because
-  the number alone no longer says which of the two a restored world holds. A
-  parameter that is silently ignored is worse than one that is not there.
-- **The two indexes are sized separately.** A scene's static geometry is walls
-  and floors and its dynamic set is crates and characters; one spacing chosen
-  for the union of them is chosen for neither.
-- **The quantisation is the hysteresis and is not a rounding convenience.** A
-  size computed exactly would differ every time a body was added and each
-  difference costs a full rebuild; a power of two only moves when the scene's
-  scale genuinely does, and `HashGrid::SetCellSize` returns without touching
-  anything when the answer did not change. Refuse a change that drops either.
-
-## Two indexes, because the grid is rebuild-only
-
-`spatial::HashGrid` has no `Insert`, no `Move` and no `Remove`, and
-`spatial/AGENTS.md` is explicit that adding one is a different data structure
-rather than an extension. So the allocation table's "only re-insert what moved"
-is **not a call this module can make** - it is a decision about what to hand to
-`Rebuild`, and the answer `spatial/AGENTS.md` names is a second grid holding the
-static proxies.
-
-- **The dynamic index is everything with a `scene::Motion`**, rebuilt every
-  tick. `MakePart` gives an anchored part neither `RigidBody` nor `Motion`, so
-  static geometry is already a separate archetype and the split costs no branch.
-- **The static index is everything else**, rebuilt when the static set changes.
-  Measured at four thousand colliders, not rebuilding it saves 135 microseconds
-  a tick, which is five times what the rest of the sync costs.
-- **A sleeping body is in the static set**, because `Publish` takes its
-  `scene::Motion` away. That is the archetype move sleeping is built on, and it
-  means a scene settling costs one static rebuild per body that drops out -
-  paid once each, while the count of dynamic rows falls.
-
-Staleness is decided by two gates, and a reviewer should refuse a change that
-removes either:
-
-- `Store::ChangeVersion()`, which only moves for a write through `Set` to an
-  observed component. An unchanged counter means nothing authored has happened
-  and the changed-row walk is skipped. **This is what makes the property hold in
-  a store whose dirty bits nobody clears** - a bare `Scheduler` never calls
-  `ClearChanges`, so `EachChanged` alone would report the same rows forever and
-  rebuild every tick.
-- the changed-row walk itself, over `Transform` and `Collider`, skipping rows
-  that have a `Motion`.
-
-**A consumer calling `Store::MarkAllChanged<Transform>()` every tick defeats the
-first gate**, because that claim covers the anchored rows too. The result is
-correct and rebuilds every tick. That is why `IntegrateMotion` does not make the
-claim, and it is the thing to check first when the static rebuild count starts
-climbing with the tick count.
-
-## `IntegrateMotion` loads no mass, and marks nothing changed
-
-Two refusals that look like omissions:
-
-- **No `RigidBody` in the query.** A platform, a projectile and a demo cube all
-  move and none of them has a mass. Adding the term narrows the query to bodies
-  that have one and loads three floats the arithmetic never reads - and it
-  silently stops moving all three. The split between `scene::Motion` and
-  `scene::RigidBody` exists for this one query.
-- **No `MarkAllChanged<Transform>`.** See the section above: it would rebuild
-  the static index every tick, forever. A consumer needing a replication delta
-  out of an integrated world makes the claim in its own publish step.
-  `mono.server`'s `Integrate` does it today and would have to carry it across if
-  it ever defers to this system.
-
-**Angular integration is real and the normalise is not optional.** A first-order
-quaternion step leaves the rotation off the unit sphere and the error compounds;
-a `CFrame` whose quaternion is not unit length *scales* what it transforms, so
-the symptom is parts that slowly grow and nobody looks at the integrator.
-Refuse a change that renormalises only past a threshold to save a reciprocal
-square root - that is a data-dependent branch in the hottest loop of the tick.
-
-## The steps are composed, not registered separately
-
-`ecs::Scheduler` states that two systems in one phase have no ordering
-guarantee. `SyncBroadphase` reading what `IntegrateMotion` just wrote is a hard
-dependency, so `RegisterPhysicsSystems` adds **one system per phase** and calls
-the steps in order inside it.
-
-`v02v03v04.md` §3.5 lists them as separate rows in the same phase. That table
-describes the steps, not their registration; relying on registration order
-inside a phase is precisely what the scheduler's contract refuses. Each step
-opens its own profiler span, so the overlay still separates them.
-
-Refuse a change that splits them back into two registered systems in one phase
-"because the table says so".
-
-## How often the six run is the clock's business, not the tick's
-
-`PhysicsClock` turns simulated seconds into whole steps of a fixed length, so a
-world can solve at a rate of its own while its scripts and its characters stay
-on the world's tick. `Rate` at zero follows the tick, which is what every world
-in this repository is and what the module did before the clock existed.
-
-Three things about the arrangement are deliberate:
-
-- **It is fed simulated seconds, never wall ones.** `core::FixedTimestep` turns
-  wall time into ticks and is the wrong tool here for §2.4's reason: the number
-  of steps a recording produces must be a property of the recording.
-- **A world stepping faster than it ticks integrates once in `Phase::Simulation`
-  and finishes the rest inside `physics.contacts`.** Everything else in the
-  simulation phase therefore still sees exactly one integration, as it did
-  before rates existed. Splitting the extra steps across the two phases instead
-  would run a bare integration with no solver behind it, which is a body through
-  a wall on every other step.
-- **`PhysicsStepSeconds` falls back to `Store::Time().Delta` when no step is
-  running.** Every suite and benchmark here calls a step directly against a
-  store nobody prepared, and the delta they mean is the world's tick. Refuse a
-  change that makes the fallback an error: it would not find a bug, it would
-  break sixty cases that are calling the function correctly.
-
-The manifolds belong to a step and the **contact events belong to the tick**:
-`NarrowPhase` clears the event list only on `FirstPhysicsStepOfTick`. Clearing
-it per step would drop every contact that began and ended inside one tick, and
-the faster the world was configured the more it would drop. The list therefore
-accumulates across a tick's steps, so a pair that stayed in contact for three of
-them contributes three `Persisted` rows. That is the honest reading - each step
-did have that contact - and a consumer that wants one row per pair per tick has
-to say so. There is no consumer outside this module's suites yet.
-
-`character.step` (in `script`, running the Luau `StarterPlayer.CharacterController`)
-and `character.pose` stay on the world's tick and are not stepped by this clock.
-A character is input-driven kinematic movement rather than a solved body, and
-the input arrives once per tick. Its root carries `scene::CharacterRoot`, which
-`IntegrateMotion` and the continuous sweep skip; `MoveCharacter` is the only
-thing here that moves it, and it writes nothing itself.
-
-## The grain is measured and the default is wrong for this body
-
-`INTEGRATE_GRAIN` is 384, from `benchmarks/Integrate.cpp` in the `bench`
-preset, which puts the inline floor at 3072 rows. `Jobs::DEFAULT_GRAIN` is 4096
-and, through `Jobs::MINIMUM_GRAINS`, would refuse to dispatch anything below
-32768 rows - measured at twenty thousand entities that is about 97 microseconds
-against 20 for the same body.
-
-**A grain is a ratio between the cost of a row and the cost of a handover**,
-and either side can move without the build noticing. At 1024 the floor sat at
-8192 rows and at 512 it sat at 4096; against the lock-free `Jobs` handover the
-4000 entity row ran inline at about three times its dispatched cost, so the
-grain is 384. `docs/DEFERRED.md` D00012 is the
-entry about that failure mode.
-
-Changing it is a measurement, not an opinion, and the numbers in
-`Integrate.hpp` are re-taken from that suite rather than adjusted to match a
-new value.
-
-## Every buffer is cleared and never freed
-
-The pair, manifold and event lists and the candidate scratch all live on the
-`PhysicsWorld` resource and keep their capacity across ticks - the allocation
-table in `v02v03v04.md` names exactly these. A steady scene stops allocating
-after its first tick.
-
-Every one of them now has a producer. `BroadPhase` clears the pair list, **the
-narrow phase clears the manifold and event lists in its own step** - the event
-list there rather than in `Publish`, so a world whose narrow phase ran and whose
-solver did not cannot hand a reader last tick's events as this tick's - and
-`Solve` clears the body and row lists. A reviewer should refuse one that
-reallocates per tick; `tests/Broadphase.cpp`, `tests/NarrowPhase.cpp` and
-`tests/Solver.cpp` each pin their own.
-
-**Two of them are not rebuilt from scratch, and both are deliberate.** The
-impulse cache is double-buffered and swapped, because a tick both reads last
-tick's answer and records this one. The resting list is *merged* rather than
-rebuilt: a body that fell asleep on static geometry produces no candidate pair
-at all, so it is not gathered, and an entry rebuilt from this tick's bodies
-would lose it and wake it for nothing.
-
-**They live in the store and not in a module-scope vector.** Rule 2 of the root
-`AGENTS.md`: a module does not keep private state another module reads, and
-every one of these is read outside the function that filled it.
-
-## `Proxy::Id` in these grids is an index, not an entity
-
-Both indexes carry the index into `PhysicsWorld`'s own proxy and record arrays.
-That is what makes resolving a candidate's masks an array subscript instead of a
-store lookup - the cost an index exists to remove, and the reason
-`ColliderRecord` exists at all.
-
-The grids are therefore **not reachable from outside this module**, and a change
-that publishes one is a change that hands a caller a `RayHit::Id` that is
-plausible and wrong. If a caller needs the entity, the answer is a function here
-that resolves it, not a widened header.
-
-## The contact normal has one convention and one place that flips it
-
-**The normal points from `A` toward `B`, `A` is the smaller entity id, and a
-contact point lies on `B`'s surface.** `ContactManifold` says so, and every one
-of the six pair functions obeys the same rule expressed in shape order rather
-than entity order: from the first shape toward the second, points on the second.
-
-`ContactBetween` is the only function in the module that reorders a pair and the
-only one that reverses a normal. That is not tidiness. The pipeline names its
-two bodies by entity id and the pair functions name theirs by `ShapeKind`, and
-the two orders disagree for half of all pairs - so a flip written into each pair
-function is six chances to get it wrong, and getting it wrong in two of six
-reads as objects occasionally flying apart rather than as a sign error.
-
-Refuse a second flip site. Refuse a pair function that reports its points on the
-first shape "because it was easier there": the relation
-`pointOnA = pointOnB + normal * penetration` is what the one flip relies on, and
-a pair that breaks it makes the flip wrong for that pair only.
-`tests/NarrowPhase.cpp` pins both halves.
-
-## The cylinder axis sets are finite, and a cylinder is not a polytope
-
-A box is a polytope, so its fifteen face and edge-cross axes are provably the
-whole set and box-box is exact. A sphere is analytic against everything, and so
-is sphere-cylinder - a closest point on a cylinder is a clamp along the barrel
-and a clamp across it. **The two remaining pairs are the ones with a stated
-limit.**
-
-A cylinder is smooth, so its minimum-penetration direction can point anywhere
-and no finite list of axes is complete for it. The lists in `ContactPairs.cpp`
-cover every contact the design names - cap on face, barrel on face, cap on cap,
-barrel on barrel crossed and parallel, box edge on barrel, box corner on barrel,
-box corner on rim, rim on rim, rim on wall - and stop short of a box *edge*
-meeting a cap's rim obliquely.
-
-The direction that failure runs in is worth knowing: `ProjectionRadius` is exact
-for whatever axis it is handed, so a missing axis never invents depth. It can
-only miss a separating axis, which reports a shallow contact between two shapes
-that are in fact a fraction of a millimetre apart. **Widening the set is a
-change with a case attached**, and narrowing it needs an argument about which
-resting configuration stops working.
-
-## The solver is serial inside a group, and the groups are the colouring
-
-Sequential impulse works by letting each contact see the velocities the previous
-ones left behind - that is the method, not an implementation detail. Two threads
-visiting one contact list in whatever order they reached it give a different
-answer every run, and the run that differs is the one somebody recorded.
-`v02v03v04.md` §3.5 and decision 8 both say serial in as many words.
-
-This was mutation-tested rather than assumed: replacing the sweep loop with two
-threads over halves of the row list turns "two runs of one scene agree byte for
-byte" red. **The same mutation written with `parallel::Jobs::For` does not**,
-because a test binary has no worker pool running and `For` degrades to inline -
-so a reviewer must not read a green suite as evidence that a bare `Jobs::For` in
-there is safe.
-
-Until v0.17 this file said that if contact solving ever had to be parallel, the
-change would be graph colouring into independent batches with a fixed batch
-order, and that it needed its own measurement. **That is what v0.17 did**, and
-the rest of this section is what a reviewer should hold the result to.
-
-**The colours are read off a spatial partition rather than searched for.**
-`spatial::ChunkMap` bins every solver body into one chunk by the centre of its
-bounds. A contact whose two *movable* bodies land in one chunk goes in that
-chunk's `SolverGroup`; one whose two movable bodies land in two goes in the
-border run. No two groups therefore name a body the solver may write, which is
-the whole of the correctness argument - and `tests/SolverGroups.cpp` asserts it
-directly rather than leaving it implied by a suite that happens to pass.
-
-**Movable, not all bodies, and that distinction is what makes the scheme work at
-all.** Every contact in a scene with a floor names that floor, so a rule about
-all bodies would put every contact in one group. An immovable body's inverse
-mass and inverse inertia are zero, so every impulse applied to it was already
-adding zero - `ApplyImpulse` now skips the write outright, which changes no
-number and turns two workers sharing a floor into two readers. Refuse a change
-that removes that branch: it looks like a redundant test and it is the only
-thing keeping the sweeps race-free.
-
-Four more properties a reviewer should hold to:
-
-- **The path is chosen by row count, never by worker count.**
-  `PARALLEL_SOLVE_ROWS` is a property of the scene. Choosing it from
-  `Jobs::WorkerCount()` would make a trajectory a function of the machine, so a
-  recording taken with a pool and replayed without one would diverge and nothing
-  would say so. `SOLVE_GROUP_TARGET` is a constant for the same reason.
-- **Below the threshold nothing changed.** One group, filled in manifold order,
-  no border rows - which is bit-for-bit the pre-v0.17 solve and is why every
-  other suite in this module still passes unaltered.
-- **`SOLVE_SWEEPS_PER_BATCH` is a quality decision with a table beside it.** A
-  handover costs about as much as a sweep, so the sweeps are done several per
-  dispatch; the groups are independent, so a worker has nothing to hear between
-  them. What it costs is how fast news crosses a chunk face, and the constant's
-  comment carries the drift and sink measurements that chose four.
-- **The groups are ordered longest-first and that is scheduling, not ordering.**
-  `Jobs::For` hands out ranges in index order, so the largest group has to start
-  first or it is the whole critical path. Reordering groups changes no
-  arithmetic *because* they are disjoint; reordering rows inside one would.
-- **The colour sweeps are one dispatch, and its participant count is free.**
-  A connected island takes the graph-colouring path, up to
-  `SOLVER_COLOR_MAX_WAVES` colours; a dense pile settles near thirty. Every
-  wave of every sweep runs inside one `Jobs::For`, where participants claim
-  blocks of the current wave from a counter and wait for that wave's claimed
-  blocks before the next. Within a wave each movable body is in at most one
-  manifold, so which participant ran which block changes no number, and the
-  count may follow `Jobs::WorkerCount()` without making the trajectory a
-  function of the machine.
-
-## `Store::Get` does not scale, and the narrow phase is what proved it
-
-**Dispatching a loop of component lookups makes it slower, and it is not
-marginal.** Both large read passes in this module were tried both ways on a
-twenty-four thread machine, against ten thousand boxes:
-
-| Pass | Serial | Dispatched |
-|---|---|---|
-| `Solve`'s body gather, seven lookups per body | 1375 us | 2977 us |
-| `NarrowPhase`, two lookups per pair | 4.19 ms | 4.07 ms wall, **89.5 ms busy** |
-
-The narrow-phase row is the one that says what is happening: twenty-four workers
-each did twenty-one times the per-pair work a single thread does. Hoisting the
-two lookups out of the dispatched body - changing nothing else - dropped worker
-time to 3.67 ms and wall time to 349 us. Threads chasing the entity directory
-into columns that are not the one before them contend rather than share.
-
-**So the narrow phase stopped looking things up**, and that is the change rather
-than the dispatch. It resolved a collider once per *pair* it appeared in - about
-twenty-five thousand times for ten thousand colliders - where `SyncBroadphase`
-had already read the same `Transform` and `Collider` for every one of them a few
-lines earlier. `SyncBroadphase` keeps the placed shape beside each proxy now and
-`BroadPhase` carries the proxy indices alongside the entities it emits, so a pair
-is two array subscripts and the step touches no store at all.
-
-The result, on the same scene: **4.19 ms to 0.34 ms**, with `SyncBroadphase`
-going from 272 us to 350 us to carry the shapes. Most of that is the lookups
-rather than the threads; the dispatch only started paying once they were gone.
-
-**A reviewer should refuse a `Jobs::For` over a loop of `Store::Get` here**
-without a measurement attached, however obviously parallel the loop looks. The
-passes that are dispatched - the narrow phase, the manifold set-up, the body
-location search, the impulse write-back - touch arrays this module owns and
-nothing else.
-
-**And refuse a change that resolves an entity in the narrow phase again.** It
-would build, it would pass, and it would put the 89.5 ms back.
-
-## The position correction is a second velocity that only moves positions
-
-An overlap is unwound by a separate solve against `SolverBody::CorrectionLinear`
-rather than by adding a Baumgarte term to the real velocity. Two reasons, and
-the second is the one that bites:
-
-- Folded into the real velocity, the correction is energy - the bodies leave the
-  contact faster than they arrived, so a stack bounces.
-- A box at rest then carries a permanent upward velocity of exactly one tick of
-  gravity, because that is what the correction has to cancel. No sleeping
-  threshold can tell that apart from a box that is genuinely creeping, and the
-  threshold that could would be a function of the tick rate.
-
-**It is translation only, and that is also deliberate.** A correction that turns
-bodies has nothing damping it: the real solve never sees the rotation, so
-nothing resists it, and a stack acquires a lean that grows every tick until it
-slides apart. Measured on a six-box tower over four seconds, the angular half
-costs 326 millimetres of drift against 40 without it. The price is that a
-rotational overlap is pushed straight out rather than tipped out.
-
-## Nothing here writes a `Transform` through `Store::Set`
-
-`Publish` applies the position correction through the reference an `Each` hands
-out, which `Store::Each` documents as a direct memory write. A write through
-`Set` stamps the row, and `SyncBroadphase` reads those stamps to decide whether
-*static* geometry moved - so a stamp left on a body that later falls asleep, and
-therefore no longer has a `Motion` to exclude it from the static walk, rebuilds
-the static index every tick forever.
-
-That failure is silent, it only appears once something sleeps, and the counter
-that reveals it is `PhysicsWorld::StaticRebuilds`. Refuse a `Set<Transform>`
-anywhere in this module.
-
-## Nothing here reaches `PhysicsWorld` through `Store::Resource` directly
-
-`Store::Resource<T>()` **registers `T` as a side effect of looking for it**,
-under the compiler's spelling, because the resource table is keyed by
-`ComponentId` and getting one means calling `Components::Of<T>()`. So asking an
-unprepared world whether it has a `PhysicsWorld` is what gives the type the
-wrong name, and the next `RegisterPhysicsComponents` aborts the process because
-a type may not have two names.
-
-The abort is the lucky outcome. `mono.server/include/server/Simulation.hpp`
-names the other one: a component registered under the compiler's spelling
-produces a snapshot a differently-spelling process cannot read, and nothing says
-so at the time.
-
-Every read goes through `PreparedWorld` or `PreparedWorldMutable` in
-`src/WorldResource.hpp`, which answers "is this world prepared" with
-`Components::Find` - a name lookup that registers nothing - before it makes the
-typed call. **`PHYSICS_WORLD_COMPONENT` is the one spelling of the name**, used
-by the registration and by that lookup.
-
-It is worth knowing how this hid. It needs a read to happen *before* any
-registration, so in a shuffled suite it fires on some seeds and not others: it
-was first reported as an unreproducible flake, at three failures in sixty runs,
-and each failure aborted a different case. The deterministic reproduction
-against a build with the bug is
-
-    test_physics --order decl "a query against a world with no physics
-    resource finds nothing,an overlap tests the shape and not the bound"
-
-and `tests/Pipeline.cpp` and `tests/Query.cpp` both assert the invariant
-directly rather than leaving it implied by a suite that happens to pass.
-
-**A query is the entry point that makes this reachable outside a test**, because
-it is the only one a program can call before `PreparePhysicsWorld`. The systems
-are guarded the same way anyway, and a reviewer should refuse a
-`store.Resource<PhysicsWorld>()` anywhere in this module.
-
-**One typed access in this module is still not behind that guard, and it is
-`scene`'s to own rather than this module's.** `IntegrateMotion` names
-`scene::Transform` and `scene::Motion` in its query, so calling it on a store
-where nobody registered the `scene` types registers them under the compiler's
-spelling. The audit is short enough to state in full: every other typed access
-here - every `Get`, `Each`, `Has`, `CountMatching` and the `SurfaceTable`
-lookup - sits after a `PreparedWorld` guard, and the two `Observe` calls sit
-inside `PreparePhysicsWorld`, whose first line is the registration.
-
-Three things make `IntegrateMotion` a different case from the one above.
-`Store::Set<scene::Transform>` registers the type too, so any store that has a
-transform to integrate has already resolved the name one way or the other;
-`scene/Registration.hpp` already owns the rule and says to register before
-anything uses it; and `RegisterPhysicsComponents` registers the `scene` types
-before its own precisely so a caller preparing physics cannot mint them wrongly.
-
-Closing it properly needs a primitive the ECS does not have: a
-`Components::Registered<T>()` that reads the per-type slot and adopts nothing,
-so a module can ask about a type it does not own the name of.
-`Components::Find` cannot serve - it takes a name, and physics has no business
-spelling `scene`'s. That is a change to `ecs`'s public surface and is not one
-this module should make on its own.
-
-## `scene::RigidBody::Sleeping` is gone, and sleeping is an archetype move
-
-The table in `v02v03v04.md` says a `Sleeping` **tag moves the row to another
-archetype**, so the query never visits it. `scene::RigidBody` used to carry a
-`bool Sleeping` beside it, described in its own comment as what the tag was
-"derived from" - two answers to one question, the same state twice, and
-readable only by making the visit the tag existed to avoid.
-
-**The field is removed and the solver owns sleeping.** Three parts to the
-decision:
-
-- **A tag would not have worked.** `ecs::Store` has no "without this component"
-  query term - `SyncBroadphase` already records that fact - so a query for
-  `<Transform, Motion>` matches the archetype that also holds a `Sleeping` tag.
-  The row would still be visited, and the tag would deliver none of the benefit
-  that made it better than a branch.
-- **Losing `scene::Motion` is the archetype move that does work.** A sleeping
-  body drops out of `IntegrateMotion`'s query and out of the dynamic half of the
-  broad phase, with the components that already exist. It is genuinely static
-  for as long as it sleeps, which is also true physically.
-- **How long a body has been still lives in `PhysicsWorld::RestingList`**, keyed
-  by entity and sorted by it. That is per-world state in the store, not a
-  module-scope vector, so rule 2 holds; `PhysicsWorld::Sleeping` is the one
-  reader outside the solver and exists for a debug view.
-
-Two consequences a reviewer should hold to. A body that fell asleep on static
-geometry produces no candidate pair at all, so `Publish` reports that contact as
-`Persisted` rather than `Ended` - the box did not leave the floor. And waking is
-one pass over the manifolds in pair order, so a stack wakes one layer per tick:
-bounded, deterministic, and visibly a settling stack rather than a scene
-jumping at once.
-
-Refuse a change that puts a sleeping flag back on a component, and refuse one
-that wakes bodies by walking a set rather than the sorted manifold list.
-
-## The general convex pair is GJK and EPA, and it does not replace the six
-
-`src/ConvexQuery.hpp` is the distance function this file listed as absent until
-v0.17, and it is what `SweepFastBodies` and any shape without an analytic pair
-are built on. Four things a reviewer should hold to.
-
-**It is not a replacement for box-box.** The six exact pairs are closed form,
-cheap, and give a four-point manifold out of their own face clip. A change that
-routes them through the general search "for consistency" is slower and less
-accurate at once.
-
-**`ProjectionRadius` is exact only because all three analytic shapes are
-centrally symmetric**, which `ShapeSupport.hpp` states from the other side. A
-convex hull is not, so feeding one to the separating-axis expression is a wrong
-answer rather than a conservative one - and that is why a general shape has to
-go through GJK instead of widening the axis search.
-
-**Three of its four decisions are there because a plausible version was wrong,
-and each is named in the code**: the search direction is normalised before it
-reaches `SupportPoint`, because a sphere's support scales with the direction's
-length; the distance search terminates against its own closest point rather than
-against zero, because the zero test is the *intersection* form and returns the
-furthest pair of features; and `MakeFace` refuses to reorder its vertices,
-because the horizon walk depends on adjacent faces naming their shared edge in
-opposite directions. `tests/ConvexQuery.cpp` checks the general answer against
-the exact box-box pair over a sweep of placements, which is what found all
-three.
-
-**A minimum translation is not unique and the tests say so.** Two shapes
-overlapping equally on two axes have two answers, and a pair overlapping
-completely on one axis separates by pushing either way along it. A case that
-demands one sign, or one axis where two are tied, is a case that will fail for
-the wrong reason.
-
-## The queries are reads, and that is what lets a system raycast per entity
-
-`physics::Raycast`, `OverlapBox`, `OverlapSphere` and `ShapeCast` take a
-`const ecs::Store &`, write into a span the caller owns, and keep the grid
-walk's scratch on the stack. All three of those are the same decision: the
-design expects a system that casts a ray per entity, which means several workers
-holding one world's index at once.
-
-Refuse a change that gives one of them a mutable store or moves the candidate
-scratch onto `PhysicsWorld`. It would compile, it would be marginally faster,
-and it would end parallel querying without anything failing to build. The
-scratch overflowing is reported through `QueryResult::Overflowed`, which is why
-it can be a fixed stack array at all.
-
-`RAYCAST_GRAIN` is 32 and is chosen rather than measured - `parallel/AGENTS.md`
-says a query body wants a grain in the tens, and the default 4096 is a guess
-about a body that does almost nothing. What a benchmark would refine is which
-side of a hundred it sits.
-
-**`ShapeCast` is conservative and says so.** It sweeps the moving shape's own
-world bound and intersects candidates against that box exactly, so it never
-misses and it can over-report for a shape whose bound is much larger than
-itself. A first-time-of-impact sweep needs a distance function between two
-convex shapes, which is in the list below.
-
-## Wormhole riders move on the surface light takes
-
-`Wormholes.hpp` installs three systems: `PlaceWormholeFrames`
-(PreSimulation), `StepWormholeRiders` (PostSimulation, after the solver, as
-`wormhole.ride`) and `TraverseWormholeCameras` (PreRender). A body steps on the
-`wormhole` library's surface, so it goes where the lens showed it. Keep these:
-
-- **A moving mouth's velocity comes from its `PreviousTransform`.** Every mouth
-  is given one, so the next tick can tell how it moved. A body's velocity is
-  taken relative to the entry mouth and given the exit mouth's on release, and
-  a segment is captured against where the mouth was at the tick's start, so a
-  moving mouth sweeps up what it passes.
-- **Adoption covers every body a replica predicts.** The authority publishes
-  each rider as `scene::WormholeRiding`. A replica adopts one as its own rider
-  for a body it simulates, owns through `NetworkOwner`, or drives as its local
-  character's root, so prediction continues through the throat instead of
-  starting over.
-- **Doorway frame boxes start 1 cm outside the opening edge**
-  (`wormhole::FrameClearance`, or a tenth of the opening's inradius for a
-  smaller one). A body resting on a floor flush with the opening sits a
-  millimetre or so into it, and a frame face flush with the floor would stop
-  it at the doorway.
-- **A cross-world rider is not released here.** At the stand-in's flat sheet
-  it is held at the throat's edge, and `script`'s `wormhole.transfer` seals it.
+L8, `shared` tier. Integration, indexes, narrow phase, solver, continuous
+collision, wormhole riders and the queries game code asks. `assets` is also L8,
+so neither may link the other. `scene` and `spatial` may not link this module,
+and this module may not link `world`: a step takes an `ecs::Store &`, so a test
+needs no universe. There is no physics library behind this and none is wanted.
+
+The tests and benchmarks are in `mono.complexsims/suites/physics` and may include
+this module's `src/`. `just sims-test physics` builds and runs them without the
+rest of the engine.
+
+## Determinism
+
+Same binary, same platform, same result. Nothing more is promised.
+
+- Never walk an unordered container where order can reach a result. Lookups are
+  fine.
+- No wall clock, thread id, worker count or pointer address may reach an answer,
+  a sort key or an id. The step is `PhysicsStepSeconds(store)`. `StageRecord`
+  times a stage and no stage reads a record back.
+- `PhysicsWorld::Pairs` is sorted, and the solver adds contacts in that order.
+  An unsorted list gives another trajectory for the same scene.
+- `just determinism` and `just replay-check` are the checks, and they fail a long
+  way from the cause.
+
+## Shapes and bounds
+
+- `Collider::Extent` is half sizes: a sphere's radius is X, a cylinder's radius
+  is X and its half height Y. Read it through `Shapes.hpp` only, and do not read
+  an axis the shape does not use.
+- A world bound may be too large, which costs candidates. Too small drops
+  contacts and reports nothing.
+- Indexes are built from `Collider`, not `Bounds`: one is what it collides as,
+  the other what it is drawn at, and nothing keeps them equal.
+
+## The two sets
+
+- The dynamic set is every body with a `scene::Motion`. The static set is the
+  rest, sleepers included, and it is edited, not gathered again: a grid for the
+  bulk, a `spatial::ProxyTree` for what moved since. A static query asks both.
+- Edits come from `ecs::TakeMembership` and from changed `Transform` and
+  `Collider` rows, walked only when `Store::ChangeVersion()` moved. Keep both.
+- **Never stamp a `Transform` every tick where a body may be still.** Integrate,
+  the sweep and `Publish` write through the reference a query gives.
+  `Store::Set` is for a real jump (a seat, a wormhole, a teleport).
+- `StepPlatformBody` writes the root's rows, steps, and puts them back. Call it only
+  for the local predicted character, between systems.
+  `MarkAllChanged<Transform>` covers still rows as well. Either one edits the
+  static set every tick, with no wrong answer to show for it.
+  `PhysicsWorld::StaticPatches()` climbing with the tick count is the symptom.
+- `Publish` marks the bodies that moved, for replication: every row with a
+  `Motion`, not the solver's list, or a body in the air stops replicating.
+- Cell size changes speed and never the answer. A caller's positive size is kept;
+  zero or less means measure. `SuggestCellSize` rounds to a power of two, and
+  that rounding is the hysteresis.
+- `Proxy::Id` here is an index into `PhysicsWorld`'s arrays, not an entity. Do
+  not publish the grids: a caller would read a plausible wrong id.
+
+## Steps and phases
+
+- `ecs::Scheduler` orders nothing inside a phase, so steps that depend on each
+  other are called in order inside one system. Do not split them.
+- The clock is fed simulated seconds. A world that steps faster than it ticks
+  integrates once in `Simulation` and does the rest in `physics.contacts`, each
+  with its own solve.
+- Manifolds belong to a step, contact events to the tick. `NarrowPhase` clears
+  events only on `FirstPhysicsStepOfTick`, or a touch inside one tick is lost. A
+  pair can give several `Persisted` rows a tick.
+- `PhysicsStepSeconds` falls back to the world's tick, so a direct call to a
+  stage works.
+- `IntegrateMotion` takes no `RigidBody` (a platform has no mass) and skips
+  `scene::CharacterRoot`, which its controller moves. The quaternion is
+  normalised every step, with no threshold.
+- Buffers keep their capacity and live in the store. `ReleaseSpare` cuts them
+  back once a crowd sleeps.
+- Do no `Store::Get` inside a dispatched loop without a measurement: the workers
+  contend on the directory. The narrow phase reads arrays that `SyncBroadphase`
+  filled and resolves no entity.
+- A world that only answers queries is indexed with `SyncQueryIndex`.
+  `SyncBroadphase` may build the dynamic tree, which finds every pair first.
+- `INTEGRATE_GRAIN` and the other grains are measured. Measure again to change
+  one.
+
+## Contacts
+
+- The normal points from `A` to `B`, `A` has the smaller id and the point lies on
+  `B`. `ContactBetween` is the only place that swaps a pair or flips a normal.
+- The exact pairs stay. GJK and EPA (`src/ConvexQuery.hpp`) are for shapes with
+  no exact pair. `ProjectionRadius` needs a centrally symmetric shape, so a hull
+  must not reach it.
+- The cylinder's axis list is finite. A missing axis reports a shallow touch
+  between shapes a hair apart. Add a case with every axis you add or remove.
+- A minimum translation is not unique. Do not write a test that demands one sign
+  where two are tied.
+- A speculative row stops a body at the surface and does nothing else: no
+  friction, no bounce, no event.
+- A mesh contact stops at `MAXIMUM_MESH_TRIANGLES` and logs it. Sweeps do not.
+
+A `ShapeKind::Compound` is a set of hulls, and only `src/CompoundContact.hpp`
+knows that:
+
+- One pair may have up to `MAXIMUM_PAIR_MANIFOLDS` manifolds and is one touch.
+  Do not read a manifold as a pair.
+- The hull index is part of the contact feature, or warm starts mix hulls.
+- A sweep ranks hulls by where they stop the body, not by first touch.
+- `ClosestPoints` with `beyond` may return a lower bound. Pass it only when you
+  throw such a pair away.
+- Charge a pair for the hulls that can meet, not for all of them.
+- A compound's mass is off its frame. Pass the shape table to `scene::MassOf`.
+
+## The solver
+
+- Order comes from the scene alone: islands by lowest body, colours in body
+  order, then entity. No two bodies of one wave share a constraint
+  (`mono.complexsims/suites/physics/tests/SolverIslands.cpp`). A fixed body joins no island.
+- `SOLVER_WIDE_ISLAND` picks one worker or many and changes no number.
+- The solve sets the velocity, and the pose follows through
+  `CorrectionLinear` and `CorrectionAngular`, which last one step. What takes up
+  an overlap must never become speed, or stacks bounce.
+- `SOLVER_LOAD_LIMIT` caps a body squeezed between two fixed things.
+- Welded parts are one body (`src/Assemblies.hpp`). Place a member only from its
+  root's frame. Welds that contradict each other are switched off as a set.
+- Jointed bodies are solved as one system and stop together. Only locked rows are
+  stiffened. A contact there never pushes harder than its own mass asks while it
+  recovers depth.
+- A cluster keeps its factor while `Stands` agrees. Anything that stiffens during
+  a solve must count in `HoldOf`.
+- A joint found open holds its gap, and the settling sweeps close it. A bent
+  joint's angular row acts along `TwistDirection`, not the frame's axis. Either
+  mistake adds energy and throws the chain.
+- The wake test reads the speed left after cached impulses, not raw gravity.
+  `just physics-rigid-quality` and `mono.complexsims/suites/physics/tests/SolverQuality.cpp` guard settled
+  stacks.
+
+## Sleep
+
+- A sleeping body loses its `scene::Motion`, so it leaves every dynamic query.
+  Refuse a sleeping flag or tag: a flag must be visited to be read.
+- No step walks the sleepers or their contacts. Keep what a stage needs of the
+  still world in a list fed by `ecs::TakeMembership`. `just million-parts-bench`
+  shows a stage that breaks this.
+- Wake only through `SleepGroups::Disturb`. Bodies that slept together wake
+  together, or half a set rests on bodies the solver cannot move.
+- An island sleeps whole. Letting a still part of a moving island sleep was
+  built and measured slower on Cube (`docs/system-plans/physics-performance.md`).
+  Any later attempt must wake such a part through a watch of its own, not a
+  manifold: the broad phase pairs a moving body with a still one only when
+  their boxes overlap.
+- A body asleep on static ground makes no pair, and its contact has not ended.
+  A new way to end a resting contact must name a body in
+  `RestingTouches::Released`.
+
+## Continuous collision
+
+- A fast body is swept against static and moving bodies, both motions at once.
+  Sweeping one against the other's start pose misses what the sweep is for.
+- A pair already touching is stopped `CONTINUOUS_TOUCHING_DEPTH` deeper, or a
+  ball goes through the ball it rests on. Two moving bodies are reported once.
+- The plain distance search calls a millimetre a touch, which is all of
+  `CONTINUOUS_BITE`. Past its start the sweep measures with `SweptGap`, or a
+  grazing pair stops short of its contact and goes through a step later.
+- A `Continuous` body solves at most `CONTINUOUS_SEGMENTS` impacts with
+  `ResponseOf`, the solver's own rule. A pair it cannot search falls back to the
+  sweep and is counted in `ImpactFallbacks`. `PlacedBody::Carried` stops the same
+  push being applied twice.
+
+## Queries
+
+- Every query takes a `const ecs::Store &`, fills the caller's span and keeps
+  scratch on its own thread, so systems may query in parallel.
+- `PhysicsQueryParams` is the only filter and `Admits` its only reader.
+- A result says when it is short: `Overflowed`, or an incomplete answer past
+  `QUERY_CANDIDATE_LIMIT` for the probes.
+- A cast stops at the surface with no skin. `ColliderHit::Approximate` marks the
+  one inexact case.
+- A batch gives the same bytes as its single queries for any worker count
+  (`mono.complexsims/suites/physics/tests/ShapeQuery.cpp`).
+
+## Reaching `PhysicsWorld`
+
+`Store::Resource<T>()` and `HasResource<T>()` register `T` under the compiler's
+spelling when nobody has. A later `RegisterPhysicsComponents` then aborts, or a
+snapshot cannot be read elsewhere. Use `HasPhysicsWorld`, or `PreparedWorld`
+and `PreparedWorldMutable` in `src/WorldResource.hpp`. They look the name up first.
 
 ## One physics world per physics root
 
-A world has one physics scene per physics root (`scene::PhysicsRoot`):
-`Workspace`, and each `ViewportFrame` whose `PhysicsEnabled` property is true.
-`scene::SyncWorldMembership` keeps the markers. It puts `PhysicsRoot` on the
-roots and `PhysicsRootMember{Root}` on every instance below a physics-enabled
-frame (the nearest one wins). Workspace's bodies carry no member row, so a world
-without such a frame has the same archetypes it had before roots existed. A row
-that is `OutsideWorld` and has no member row is inert (`scene::PhysicsInert`).
+`Workspace` and each `ViewportFrame` with `PhysicsEnabled` is a root with its own
+indexes, solver state, budget and joint anchors (`src/RootScope.hpp`).
 
-**Each root owns all of its state.** Workspace's state is the resources it
-always was: `PhysicsWorld`, `PhysicsWorkBudget`, `JointState`. A frame root's
-state is one `PhysicsRootState` in `PhysicsRootWorlds` (`src/RootScope.hpp`):
-its own `PhysicsWorld` (indexes, pairs, manifolds, islands, solver arrays,
-resting list, weld poses), its own budget, and its own joint anchors.
-`SyncPhysicsRoots` adds a fresh entry when a frame becomes a root and drops the
-entry when it stops being one, logging both. A snapshot carries none of it.
-Sleep is a body's `Motion` taken away plus a record in its root's world, so a
-body whose root changes (moved between roots, or its frame toggled off and on)
-gets its `Motion` back from `SyncWorldMembership` and arrives awake. Without
-that it would sit in the new world as static geometry.
+- A stage uses `scope.World` and `scope.Budget`. A store lookup always gives
+  Workspace's.
+- Narrow each walk with `Scoped`, and with `InScopeRow` for a frame root.
+  `Without<OutsideWorld>` alone lets a frame's bodies into Workspace.
+- A joint or weld between two roots is refused and reported once.
+- A body that changes root arrives awake, or it would be static there.
+- Roots step in order, Workspace first, then by entity id. Stages share the store,
+  so structural writes in `Publish` must be deferred before roots can run on
+  threads.
+- `PhysicsQueryParams::Root` picks the world a query asks; null is Workspace.
 
-**Every stage takes a `PhysicsScope`.** The scope names the root and points at
-that root's state. A stage narrows each walk with `Scoped` (per archetype) and,
-for a frame root, `InScopeRow` (per row, because all frame roots share the
-member tag). A stage reads and writes only its own root's state and rows. The
-overloads without a scope run Workspace's root, so a direct call, a test or a
-benchmark works as before.
+## Wormhole riders
 
-Refuse:
+- A mouth's velocity comes from its `PreviousTransform`, and a body's is taken
+  relative to it, so a moving mouth sweeps up what it passes.
+- A replica adopts `scene::WormholeRiding` for every body it predicts.
+- Doorway frames start `wormhole::FrameClearance` outside the opening, or a floor
+  flush with it stops the body at the door.
+- A cross-world rider waits at the throat's edge. `script` transfers it.
+- `wormhole.camera.owner` gives a following camera its own pose back before the camera scripts run, and
+  `wormhole.camera` folds the new one through the mouth after them. Whatever writes a camera goes between the two.
 
-- **A stage that reaches `PreparedWorldMutable` or the budget resource
-  directly.** It must use `scope.World` and `scope.Budget`. The store lookup
-  always gives Workspace's state, and a frame root would then write
-  Workspace's arrays.
-- **A walk that keeps `Without<OutsideWorld>` alone.** Workspace's filter is
-  `Without<OutsideWorld, PhysicsRootMember>`, so that a physics-enabled frame
-  inside Workspace keeps its bodies out of Workspace's world.
-- **A joint or weld that joins two roots.** `SolveRigidJoints` and
-  `SolveConstraintJoints` refuse it and report it once per joint
-  (`ReportCrossRootJoint`). A row joining a simulated part to an inert one is
-  refused without a report, as a part in storage always was.
+## Parked bodies
 
-**Stepping.** `physics.simulation` and `physics.contacts` run Workspace's root
-first, then each frame root in entity id order, for every physics step the
-world's clock owes. The clock and gravity are shared, read-only configuration.
-A frame root's budget takes Workspace's limits each tick and counts its own
-work. The moving-body window and the joint cap apply only to Workspace. A frame
-root that runs out of budget stops stepping and logs why; Workspace goes on.
-Observation records are Workspace's only.
+A region over its quota moves some of its bodies and parks the rest for the tick
+(`PhysicsWorkBudget::WindowTurn`). Being parked costs a body time and nothing
+else: it takes no weight and no load (`scene::ParkedMotion` tells gravity), and a
+contact or a speculative pair reads it as standing still, whatever velocity it
+waits with. A parked body that goes on gaining speed, or pushes with the speed it
+waits at, pumps energy into the heap until blocks leave at thousands of metres a
+second.
 
-**Queries.** `RaycastFilter::Root` and the `root` argument of `OverlapBox`,
-`OverlapOrientedBox`, `OverlapSphere` and `ShapeCast` pick the world to ask.
-Null or Workspace asks Workspace's world, so every existing caller (scripts,
-characters, cameras) still asks Workspace. `PhysicsWorldOfRoot` reads one
-root's world. `BodyMotion.hpp` wakes a body in the world of its own root.
+## Not here
 
-**Cost of one root.** With no physics-enabled frame, the only additions are one
-more `Without` term per walk (decided per archetype, so free per row), one
-`PhysicsRoot` count per tick in `SyncPhysicsRoots`, and a scope made per stage.
-The budget pointer is now resolved once per stage instead of once per charge.
-Measured in the `bench` preset (`engine.physics.bench.stepping`, best of four
-interleaved runs, before and after the change): a tick of 1000 stacked bodies
-took 53.3 µs both times, and 4000 stacked bodies 222 µs before and 229 µs
-after, inside the run-to-run spread on a loaded machine. Queries and the
-stage-only cases moved by less than 5 percent either way.
-
-**What stays shared, and what separate processes or threads would need.** The
-stages share the `ecs::Store`: each root reads its own rows, but the rows live
-in one store, and `Publish` writes `Motion` and change marks to it. Gravity, the
-clock and the work limits are shared read-only configuration. `scene::
-CollisionShapes` (baked hulls and meshes) is shared and read-only during a step.
-To step roots on threads, the structural writes in `Publish` (taking `Motion`
-away from a sleeper, giving it back on wake) and `MarkChangedWhere` must be
-deferred and applied on the owner thread after the roots join. The parallel
-jobs inside each stage would also need their own pools or a pool that nests. To
-step a root in another process, that process needs a copy of the root's rows
-(transforms, colliders, bodies, joints, attachments) and the baked shapes it
-names, and it must send back transforms, motions and contact events. The
-per-root state already has no pointer into another root's state, so it can
-move as it is.
-
-## Not here yet, so do not add half of one
-
-**An empty manifold list now means nothing touched.** It did not always: while
-there was no narrow phase it meant nobody had looked, and both this file and
-`PhysicsWorld` carried a warning saying so. The warning is gone because the gap
-is, and `tests/PhysicsWorld.cpp` no longer holds the case that pinned it.
-
-What is still absent:
-
-- **Gravity.** This module applies none, and `scene::RigidBody` has no gravity
-  scale: a world with no down should not have to switch one off. A host
-  registers `scene::RegisterGravitySystem`, which turns the `scene::Gravity`
-  row into acceleration in `PreSimulation`. Adding a gravity term here is a
-  change to the design note first.
-- **Speculative contacts.** Pairs separated by up to `SPECULATIVE_DISTANCE`
-  (two millimetres, `NarrowPhase.hpp`) get a single-point solver *row* with a
-  bias that stops them at the surface, and nothing else: no friction, no
-  restitution, no warm start, no contact event. Confirmation is counted where
-  the impulse cache is written (`SolverRememberConfirmed`, one total per
-  dispatched cache-emission range), not in a second pass over the rows. Refuse
-  a change that lets a speculative row carry friction or report a touch: a
-  private row that pushes sideways is a contact wearing a hat. Flush box pairs
-  (face to face, zero gap) also get a speculative row, so a stack placed flush
-  is held from its first tick instead of landing one layer per tick.
-- **Support pass, mass ratio cap and waking.** After the velocity sweeps, one
-  pass from the ground up holds each body still on the contacts under it,
-  skipping bodies at rest and supports moving faster than 1 m/s; each depth
-  level writes only its own bodies, so the pass is deterministic. A body
-  resting on one more than 4 times lighter is treated as 4 times heavier in that
-  contact (lower bodies feel less weight and friction than real). The wake test
-  reads the speed left after cached impulses, not raw gravity, so one tick of
-  gravity on a resting body does not wake its sleeping support.
-  `tests/SolverQuality.cpp` and `just physics-rigid-quality` guard all three.
-- **Joints inside the contact solver.** Its row is a contact: a normal, two
-  friction directions and a correction. Motors, welds and constraint classes
-  are solved by their own passes in `src/Joints.cpp` (`SolveRigidJoints`,
-  `SolveConstraintJoints`), with their own row type.
-- **Continuous collision between two *moving* bodies.** `SweepFastBodies`
-  pairs each moving body against the full dynamic index through
-  `spatial::ShapeCast`, in canonical index order. A still body never queries:
-  every pair it forms names a moving partner, and that partner's query reports
-  it - which keeps a still lower id covered against a fast higher one without
-  walking every settled body in the scene. A pair naming two moving bodies is
-  reported once, from the lower id. Candidates are filtered by relative reach
-  including the cached angular term, both motions go through
-  `SweepConvexMotion`, and events run through a deterministic time heap: a
-  fraction transition schedules a fresh event against frozen neighbours and
-  the stale initial event is dropped (`Reswept`), never reswept. Refuse a
-  change that sweeps one body against the other's start pose and calls it
-  conservative: relative motion is not a straight line in either frame, so
-  that sweep misses exactly the cases it was added for. A dynamic pair is
-  swept once it closes by more than `CONTINUOUS_PAIR_REACH` (1 cm) in a step,
-  not only past half its thinnest extent as a body against a wall is, so a ball
-  driven into a resting ball never ends more than a centimetre inside it.
-  A pair that already touches at the start of the step is stopped
-  `CONTINUOUS_TOUCHING_DEPTH` (2 cm) further in along its contact normal
-  (the exact pair's, since GJK and EPA find none for a pair that only just
-  touches), measured by linear closing speed only; a touching pair that is separating
-  or closing slower, a resting body under gravity, is left to the solver.
-  Before this a touching start had no closing speed, its bite was the whole
-  step, and a ball pushed into the ball it rested against went through it.
-  `tests/Behaviour.cpp` drives a fast ball into resting balls at 30, 60, 144
-  and 240 Hz.
-- **Island-based sleeping.** Waking propagates one contact layer per tick
-  rather than flooding an island at once. That is bounded and deterministic;
-  what it is not is instant, and a tall stack takes as many ticks to wake as it
-  is high.
-- **Lag-compensation rewind.** `replication::Rewind` keeps a history of
-  positions. No query here runs against a past tick.
-- **Cross-platform determinism.** Not promised, and §3.5 says to document it as
-  not promised. Same binary and same platform is the guarantee.
+Gravity is `scene::RegisterGravitySystem`, which a host registers. No query runs
+against a past tick; `replication::Rewind` holds positions only.

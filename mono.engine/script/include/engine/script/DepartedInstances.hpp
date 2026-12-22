@@ -1,4 +1,4 @@
-// The names and classes of instances that left the tree, kept readable for one tree barrier.
+// The names and classes of instances that left the tree, kept readable for two tree barriers.
 //
 // Roblox keeps a destroyed instance readable while a script holds it, so a
 // `ChildRemoved` handler can still read the child's `Name`. This engine frees
@@ -7,8 +7,8 @@
 // parent (from the `Store::OnDescendantRemoving` hook, before the row moves or
 // is freed) and its tree pump keeps the record readable while it delivers.
 //
-// What was recorded before a delivery starts stays until it ends. What a
-// handler removes during a delivery waits for the next one, since its signals
+// What was recorded before a delivery starts stays until the next one ends. What
+// a handler removes during a delivery waits for the next one, since its signals
 // do too.
 
 #pragma once
@@ -29,8 +29,9 @@ namespace engine::script {
 		ecs::ClassId Class;
 	};
 
-	// Records of instances that left the tree, held until the delivery that
-	// reports them ends.
+	// Records of instances that left the tree, held until the delivery after the
+	// one that reports them ends. Physics tells that a contact is over one step
+	// after a handler destroyed one of its parts.
 	class DepartedInstances {
 	  public:
 		// Notes an instance that is leaving its parent.
@@ -45,8 +46,9 @@ namespace engine::script {
 			Pending.clear();
 		}
 
-		// Ends a delivery, dropping what it delivered.
+		// Ends a delivery, dropping what the one before it delivered.
 		void Finish() {
+			Delivered.swap(Delivering);
 			Delivering.clear();
 		}
 
@@ -56,12 +58,15 @@ namespace engine::script {
 				return &pending->second;
 			if (const auto delivering = Delivering.find(instance.Id); delivering != Delivering.end())
 				return &delivering->second;
+			if (const auto delivered = Delivered.find(instance.Id); delivered != Delivered.end())
+				return &delivered->second;
 			return nullptr;
 		}
 
 	  private:
 		std::unordered_map<uint64_t, DepartedInstance> Pending;
 		std::unordered_map<uint64_t, DepartedInstance> Delivering;
+		std::unordered_map<uint64_t, DepartedInstance> Delivered;
 	};
 
 }

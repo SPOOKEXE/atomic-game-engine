@@ -12,8 +12,8 @@
 #include <engine/core/types/CFrame.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/DrawInstance.hpp>
-#include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -124,7 +124,7 @@ namespace engine::scene {
 			instance.Effect = appearance->Effect;
 		}
 
-		instance.TagMask = tags != nullptr ? tags->Mask : 0u;
+		instance.TagMask = tags != nullptr ? tags->Mask : 0;
 
 		// Copied rather than resolved. Which pass an instance lands in is the
 		// renderer's decision, because it depends on where the camera is - and a

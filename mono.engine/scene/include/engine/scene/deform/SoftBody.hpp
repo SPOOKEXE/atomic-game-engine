@@ -49,6 +49,7 @@ namespace engine::scene {
 		// length); 0 never tears. A torn edge stops being pulled back to the
 		// Mesh, and the triangles on it are no longer drawn.
 		float TearStretch = 0.0f;
+		// Substeps each 1/60 s, 1 to 64: a 30 Hz tick takes twice as many.
 		int32_t Substeps = 4;
 		int32_t Iterations = 2;
 		SoftBodyPreview PreviewMode = SoftBodyPreview::Deformed;
@@ -99,6 +100,7 @@ namespace engine::scene {
 		float Friction = 0.4f;
 		// Stretch past which a surface edge tears; 0 never tears.
 		float TearStretch = 0.0f;
+		// Substeps each 1/60 s, 1 to 64: a 30 Hz tick takes twice as many.
 		int32_t Substeps = 4;
 		int32_t Iterations = 2;
 		// Times each triangle is split in four for a copied mesh, 0 to 4, so a
@@ -140,6 +142,7 @@ namespace engine::scene {
 		float Friction = 0.3f;
 		// Stretch past which an edge tears; 0 never tears.
 		float TearStretch = 0.0f;
+		// Substeps each 1/60 s, 1 to 64: a 30 Hz tick takes twice as many.
 		int32_t Substeps = 4;
 		int32_t Iterations = 2;
 		// Times each triangle is split in four for a copied mesh, 0 to 4.
@@ -188,6 +191,7 @@ namespace engine::scene {
 		float Mass = 1.0f;
 		float Thickness = 0.02f;
 		float Friction = 0.4f;
+		// Substeps each 1/60 s, 1 to 64: a 30 Hz tick takes twice as many.
 		int32_t Substeps = 4;
 		int32_t Iterations = 2;
 		bool Enabled = true;

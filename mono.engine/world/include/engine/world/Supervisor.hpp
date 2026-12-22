@@ -14,12 +14,17 @@
 // answers is *who shares an address space with whom*, and a world that cannot
 // tolerate a neighbour's hard fault declares `Isolation::Dedicated`.
 //
-// **What restarting means.** A host that dies is respawned and its worlds are
-// restored from their last snapshot. That is exact rather than approximate
-// because a world is deterministic given its state and its inbox - the same
-// property that makes a recording a faithful log. A host that keeps dying is
-// held down rather than restarted forever, because a crash loop that looks
-// alive on every dashboard is worse than one that stops.
+// **What restarting means.** A host that dies is respawned, and each of its
+// worlds is restored from the last checkpoint the host sent. A world that never
+// sent one is built from the game again, and loses what it had not put in a
+// DataStore. A host that keeps dying is held down rather than restarted forever,
+// because a crash loop that looks alive on every dashboard is worse than one
+// that stops.
+//
+// **Not every host is a child.** `Join` takes in a host that started itself,
+// usually on another machine, and gives it worlds with `Grant`. Nothing here can
+// start that host again, so when it dies it is failed at once and its worlds are
+// the driver's to place (`Driver`, `Placement.hpp`).
 //
 // **How the driver talks to one.** Each host gets a `HostLink` over a channel
 // created when it is spawned, and `Pump` drains every link once a barrier. A
@@ -38,9 +43,12 @@
 #include <engine/world/HostLink.hpp>
 #include <engine/world/World.hpp>
 
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <limits>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -105,6 +113,10 @@ namespace engine::world {
 		// burning the machine while looking alive.
 		uint32_t RestartLimit = 3;
 
+		// How long a host may take to build a world it was granted. It answers
+		// nothing while it builds, so this stands in for the heartbeat deadline.
+		double GrantSeconds = 60.0;
+
 		// Shared grace period for every host to flush and exit during shutdown.
 		// Stragglers are killed after this monotonic deadline.
 		double ShutdownSeconds = 2.0;
@@ -128,6 +140,9 @@ namespace engine::world {
 
 		// Stopped too many times. Held down deliberately.
 		Failed,
+
+		// Let go for good. Told to stop, and off the list once it has.
+		Retiring,
 	};
 
 	// Returns a stable, human-readable name for a host state.
@@ -178,8 +193,34 @@ namespace engine::world {
 		// Whether it has said its worlds are built.
 		bool Ready = false;
 
+		// Whether it was started on demand rather than by `Start`.
+		bool OnDemand = false;
+
+		// Whether it asked to retire and has not been answered yet.
+		bool RetireRequested = false;
+
+		// Whether a teleport arrival was sent to it that it had not read when it
+		// asked to retire.
+		bool ArrivalsUnread = false;
+
 		// The worlds it was given.
 		std::vector<core::Name> Worlds;
+
+		// How many of them it has. The rest are grants it has not answered.
+		uint32_t Held = 0;
+
+		// Whether it is building a granted world, and so answers nothing.
+		bool Building = false;
+
+		// Whether it started itself and joined, rather than being spawned here.
+		bool Joined = false;
+
+		// How many worlds it offered to hold when it joined. Zero for a spawned
+		// host, which offers nothing.
+		uint32_t Capacity = 0;
+
+		// Where clients reach it, without a port. Empty for this machine.
+		std::string Address;
 
 		// The operating-system process holding the worlds, or zero for an
 		// injected launcher that did not spawn one.
@@ -189,7 +230,7 @@ namespace engine::world {
 		// are not pinned.
 		uint32_t PhysicalCore = UINT32_MAX;
 
-		// Stable one-based process selector assigned by the driver.
+		// One-based process selector assigned by the driver, never used twice.
 		uint32_t ProcessIndex = 0;
 	};
 
@@ -231,6 +272,30 @@ namespace engine::world {
 		PresentationMessage Message;
 	};
 
+	// A world a host could not build.
+	struct HostGrantRefusal {
+		// The host that refused.
+		core::Name Host;
+
+		// Which run of it, so the same name joining again is not held to it.
+		uint32_t ProcessIndex = 0;
+
+		// The world it refused.
+		core::Name World;
+	};
+
+	// A host that started itself and wants worlds.
+	struct HostJoin {
+		// What it calls itself. Unique among the hosts that are up.
+		core::Name Name;
+
+		// How many worlds it will hold.
+		uint32_t Capacity = 1;
+
+		// Where clients reach it, without a port. Empty for this machine.
+		std::string Address{};
+	};
+
 	// Spawns hosts, watches them, and restarts the ones that die.
 	//
 	// @since v0.2
@@ -270,6 +335,93 @@ namespace engine::world {
 		// @param plans The plans to run.
 		// @return The number of hosts that started.
 		size_t Start(const std::vector<HostPlan> &plans);
+
+		// Starts one more host, which may later ask to retire.
+		//
+		// Not pinned to a physical core: the slots `Start` hands out are counted
+		// against the machine once, and a host that comes and goes is not in that
+		// count.
+		//
+		// @param plan The plan to run. Its name must not be in use.
+		// @return `false` when it could not be started. Nothing is kept of it.
+		bool StartOnDemand(const HostPlan &plan);
+
+		// Lets an on-demand host go for good.
+		//
+		// Asks it to stop and returns at once. `Poll` takes it off the list when
+		// it has ended, killing it after `ShutdownSeconds`, and nothing it still
+		// sends is listened to.
+		//
+		// @param host The host to let go.
+		// @param now  The current time, in seconds.
+		// @return `false` when no on-demand host has that name.
+		bool Dismiss(core::Name host, double now);
+
+		// Turns down a request to retire. The host runs on and may ask again.
+		//
+		// @param host The host that asked.
+		void KeepRunning(core::Name host);
+
+		// Takes in a host that started itself.
+		//
+		// It holds no worlds until `Grant` gives it some. It must keep sending
+		// heartbeats from here on, worlds or not.
+		//
+		// @param host    What it offers.
+		// @param channel This end of its link, already known to be who it says.
+		// @param now     The current time, in seconds.
+		// @return `false` when a host of that name is still up.
+		bool Join(const HostJoin &host, std::unique_ptr<parallel::Channel> channel, double now);
+
+		// Starts a host here that holds no worlds yet.
+		//
+		// @param host What to call it. The name must not be in use.
+		// @return `false` when it could not be started. Nothing is kept of it.
+		bool StartEmpty(core::Name host);
+
+		// Gives a world to a host that is already running.
+		//
+		// The host restores it from the last checkpoint the world sent, from
+		// whichever host that was, or builds it when there is none. Sent by
+		// `SendGrants`, one world at a time.
+		//
+		// **A checkpoint is restored once.** A world that dies again before it
+		// has sent another is built from the game instead, because the state
+		// itself may be what kills it.
+		//
+		// @param host  The host to give it to.
+		// @param world The world.
+		// @return `false` for a host that is not running.
+		bool Grant(core::Name host, core::Name world);
+
+		// Forgets that a host held a world, because the host is gone or refused.
+		//
+		// A joined host that has died is dropped with the last of its worlds.
+		//
+		// @param host  The host.
+		// @param world The world.
+		void Withdraw(core::Name host, core::Name world);
+
+		// Sends what the hosts are owed of their grants, about a megabyte a host.
+		//
+		// @param now The current time, in seconds.
+		void SendGrants(double now);
+
+		// Takes the grants hosts have refused. Each is withdrawn already.
+		std::vector<HostGrantRefusal> TakeRefusals();
+
+		// Whether a host has a world, or is building it.
+		//
+		// @param host  The host.
+		// @param world The world.
+		// @return `false` for a world the host has not been told about.
+		bool Holds(core::Name host, core::Name world) const;
+
+		// The tick of the newest checkpoint kept for a world.
+		//
+		// @param world The world.
+		// @return The tick, or zero when none is kept.
+		uint64_t CheckpointTick(core::Name world) const;
 
 		// Gives a host a link, in place of the one a spawn would have made.
 		//
@@ -335,6 +487,8 @@ namespace engine::world {
 		bool SendTickExchange(core::Name host, const TickExchangeCommand &command);
 		// Transfers the completed exchange result for one host, when available.
 		std::optional<TickExchangeResult> TakeTickExchange(core::Name host);
+		// Waits until that host may have answered. `Pump` then reads the answer.
+		void WaitFor(core::Name host, std::chrono::milliseconds most) const;
 		// Retires an unresponsive phase participant. Poll owns restart policy.
 		void CloseLink(core::Name host);
 		// Returns exchange commands or results refused by link admission.
@@ -394,7 +548,9 @@ namespace engine::world {
 		//             caller is using consistently.
 		void Heartbeat(core::Name host, double now);
 
-		// Checks every host, restarting the ones that have died or gone silent.
+		// Checks every host, restarting the ones that have died or gone silent and
+		// dropping dismissed ones that have ended. A host that asked to retire is
+		// left alone until it is answered.
 		//
 		// @param now The current time, in seconds.
 		// @return The number of hosts restarted by this call.
@@ -405,7 +561,8 @@ namespace engine::world {
 
 		// What every host is doing.
 		//
-		// @return One record per host, in start order.
+		// @return One record per host, in start order. A host that has retired is
+		//         not listed.
 		std::vector<HostStatus> Hosts() const;
 
 		// One host's record.
@@ -429,6 +586,30 @@ namespace engine::world {
 		}
 
 	  private:
+		// A world that was given to a host and has not been answered for.
+		struct PendingGrant {
+			core::Name World;
+
+			// What it is restored from. Null when it is built instead.
+			std::shared_ptr<const Checkpoint> State;
+			uint64_t Offset = 0;
+
+			// Whether the host has been told, and by when it must answer.
+			bool Sent = false;
+			double Deadline = 0.0;
+		};
+
+		// The newest copy of one world.
+		struct SavedWorld {
+			std::shared_ptr<const Checkpoint> State;
+
+			// Whether a host was given it and the world has not settled since.
+			bool Restored = false;
+
+			// When the world began running from it. Infinite while it does not.
+			double RunningSince = std::numeric_limits<double>::infinity();
+		};
+
 		struct Entry {
 			HostPlan Plan;
 			HostState State = HostState::Idle;
@@ -441,7 +622,25 @@ namespace engine::world {
 			uint16_t Port = 0;
 			bool EverBeat = false;
 			bool Ready = false;
+			bool OnDemand = false;
 			bool PresentationSubscriber = false;
+
+			// How many arrivals it had read when it asked to retire. Empty while
+			// no request is waiting.
+			std::optional<uint64_t> RetireArrivals;
+
+			// Whether it started itself. Such a host has no child to restart.
+			bool Joined = false;
+			uint32_t Capacity = 0;
+			std::string Address;
+
+			// Whether it is launched without worlds and given them by grant.
+			bool AwaitsGrants = false;
+			std::vector<PendingGrant> Grants;
+			std::map<core::Name, CheckpointAssembly> Assembling;
+
+			// When a dismissed host is killed rather than waited for.
+			double StopDeadline = 0.0;
 			std::optional<TickExchangeCommand> ExchangePending;
 			std::optional<TickExchangeResult> ExchangeReceived;
 			uint32_t PhysicalCore = UINT32_MAX;
@@ -449,6 +648,14 @@ namespace engine::world {
 		};
 
 		bool Launch(Entry &entry);
+		static bool Ended(Entry &entry, double now);
+		void QueueGrant(Entry &entry, core::Name world);
+		void QueueRestart(Entry &entry);
+		void KeepCheckpoint(Entry &entry, CheckpointPiece piece);
+		void AnswerGrant(Entry &entry, const HostFrame &frame, double now);
+		void TrustSettledCheckpoints(double now);
+		void GiveUp(Entry &entry);
+		static HostStatus StatusFrom(const Entry &entry);
 		Entry *Find(core::Name host);
 		void RetireLink(core::Name host);
 		const Entry *Find(core::Name host) const;
@@ -456,6 +663,14 @@ namespace engine::world {
 		SupervisorSettings Settings_;
 		Launcher Launch_;
 		std::vector<Entry> Entries;
+
+		// The newest copy of every world that sends them. Kept here rather than
+		// with the host, because it is for when the host is gone.
+		std::map<core::Name, SavedWorld> Saved;
+		std::vector<HostGrantRefusal> Refusals;
+
+		// How many hosts were ever given a process index.
+		uint32_t ProcessIndices = 0;
 
 		// What hosts have handed over, awaiting the driver's barrier.
 		std::vector<HostTraffic> Inbound;

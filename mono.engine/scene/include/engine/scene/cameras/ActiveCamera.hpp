@@ -34,6 +34,7 @@
 // @tier L7 · shared
 
 #include <engine/core/types/CFrame.hpp>
+#include <engine/core/types/Vector2.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
@@ -41,6 +42,7 @@
 #include <glm/mat4x4.hpp>
 
 #include <cstdint>
+#include <optional>
 
 namespace engine::ecs {
 	class Store;
@@ -190,25 +192,6 @@ namespace engine::scene {
 	// @since v0.14
 	glm::mat4 SurfaceProjection(const SurfaceLens &lens, const core::CFrame &frame);
 
-	// What moved the pane into the space that projection was fitted to.
-	//
-	// **`SurfaceLens` holds the map in three pieces and a shader wants one
-	// matrix**, and composing them is arithmetic with an order that can be got
-	// wrong: the scale is taken about `MappingOrigin` and *then* the rigid part
-	// is applied, so the product is `T(pos) · R · T(origin) · S · T(-origin)`.
-	// Written once here rather than at each consumer, for the reason
-	// `SurfaceProjection` is: a second composition is a second chance to swap
-	// two of the four.
-	//
-	// The identity for a mirror, and for any pair of panes the same size, so a
-	// caller that has never heard of a scaled portal gets what it always got.
-	//
-	// @param lens The lens `AimSurfaceCameras` fitted.
-	// @return The matrix to pre-multiply a pane's world position by, which is
-	//         what `render::SurfaceView::Mapping` carries.
-	// @since v0.15
-	glm::mat4 SurfaceMapping(const SurfaceLens &lens);
-
 	// Builds the matrices for a camera whose projection is already decided.
 	//
 	// **The surface path's `ResolveCamera`.** A surface camera's frustum is not
@@ -255,8 +238,13 @@ namespace engine::scene {
 	// @param store  The world being drawn.
 	// @param width  How many pixels across.
 	// @param height How many pixels down.
+	// @param points The same image in the logical pixels the interface and the
+	//               pointer use, which `Camera.ViewportSize` answers. Unset
+	//               where a logical pixel is a physical one.
 	// @return Whether it was recorded. False when the world has no `ActiveCamera`
 	//         to tell, and false for a degenerate size.
 	// @since v0.15
-	bool SetViewportSize(ecs::Store &store, uint32_t width, uint32_t height);
+	bool SetViewportSize(
+		ecs::Store &store, uint32_t width, uint32_t height, std::optional<core::Vector2> points = std::nullopt
+	);
 }

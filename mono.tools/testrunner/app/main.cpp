@@ -22,7 +22,20 @@
 namespace fs = std::filesystem;
 using namespace testrunner;
 
+// Suites to run at once when nobody says: half the hardware threads, which is
+// one a physical core where cores carry two, and never fewer than eight.
+//
+// Suites wait on devices and timers for part of their time, and some use several
+// threads. Measured with the GPU cases on 12 cores and 24 threads, everything but
+// the one longest suite ended after 134 s with 8 workers, 98 s with 12 and 85 s
+// with 16, with the GPU far from busy. So there is no separate limit for GPU
+// suites, and 12 leaves half the threads to the desktop.
+static size_t DefaultJobs() {
+	return std::max<size_t>(8, std::thread::hardware_concurrency() / 2);
+}
+
 int main(int argc, char **argv) {
+	const auto started = std::chrono::steady_clock::now();
 	engine::core::Arguments arguments("testrunner", "Runs the test suites a change could have affected.");
 
 	arguments.Value("build", "DIR", "A configured build directory");
@@ -33,7 +46,9 @@ int main(int argc, char **argv) {
 	arguments.Flag("gpu-tests", "Run every suite, including headless GPU cases");
 	arguments.Value("tier", "NAME", "Only suites declaring TEST_TIER(NAME), such as fast");
 	arguments.Value("slow", "MODE", "[slow] cases: include (default), skip or only");
-	arguments.Value("jobs", "N", "Discovery and suite workers (default: 8; 1 is one after another)");
+	arguments.Value(
+		"jobs", "N", "Discovery and suite workers (default: half the hardware threads, at least 8)"
+	);
 	arguments.Flag("list", "List suites and signatures, run nothing");
 	arguments.Flag("verbose", "Name every skipped suite");
 
@@ -81,10 +96,15 @@ int main(int argc, char **argv) {
 	// A run that skips or isolates [slow] cases proves only part of each suite,
 	// so it keeps its own cache. Sharing one would let `just test` treat a suite
 	// whose slow cases never ran as already passed.
-	const fs::path cachePath = arguments.Get("cache")	 ? fs::path(std::string(*arguments.Get("cache")))
-							   : slow == SlowCases::Skip ? fs::path(".cache/smart-tests-skip-slow.txt")
-							   : slow == SlowCases::Only ? fs::path(".cache/smart-tests-slow-only.txt")
-														 : fs::path(".cache/smart-tests.txt");
+	//
+	// So does a run with GPU cases. Its signatures never match a run without them,
+	// and its durations would put the long GPU suites last the next time.
+	std::string cacheName = "smart-tests";
+	if (arguments.Has("gpu-tests")) cacheName += "-gpu";
+	if (slow == SlowCases::Skip) cacheName += "-skip-slow";
+	if (slow == SlowCases::Only) cacheName += "-slow-only";
+	const fs::path cachePath = arguments.Get("cache") ? fs::path(std::string(*arguments.Get("cache")))
+													  : fs::path(".cache") / (cacheName + ".txt");
 
 	// Beside the cache rather than inside the build tree, and for the same
 	// reason: it is one document about the repository, not one per preset
@@ -92,7 +112,7 @@ int main(int argc, char **argv) {
 	const fs::path reportDirectory =
 		arguments.Get("report") ? fs::path(std::string(*arguments.Get("report"))) : fs::path(".cache");
 
-	const int requested = static_cast<int>(arguments.GetNumber("jobs", 8.0));
+	const int requested = static_cast<int>(arguments.GetNumber("jobs", static_cast<double>(DefaultJobs())));
 	const auto jobs = static_cast<size_t>(std::max(requested, 1));
 	std::vector<Suite> suites;
 	try {
@@ -114,7 +134,7 @@ int main(int argc, char **argv) {
 
 	std::vector<std::string> warnings;
 	// Release dependency storage after hashing so it does not compete with child tests.
-	auto signatures = ComputeSignatures(suites, ReadDependencyClosures(buildDirectory), warnings);
+	auto signatures = ComputeSignatures(suites, ReadDependencyClosures(buildDirectory, jobs), warnings);
 #if defined(__GLIBC__)
 	// Ask glibc to release free pages once before child tests share the memory budget.
 	(void)malloc_trim(0);
@@ -208,16 +228,6 @@ int main(int argc, char **argv) {
 	std::map<std::string, SuiteReport> reports;
 	unsigned long long totalMicroseconds = 0;
 
-	// Cached durations put known long suites first, reducing the final idle tail.
-	// Unknown and equal-cost suites retain their discovery order.
-	std::stable_sort(stale.begin(), stale.end(), [&](const Suite *left, const Suite *right) {
-		const auto duration = [&](const Suite *suite) {
-			const auto previous = cache.find(suite->Id);
-			return previous == cache.end() ? 0ULL : previous->second.Microseconds;
-		};
-		return duration(left) > duration(right);
-	});
-
 	// Each worker reuses its slot only within this invocation's directory.
 	const auto scratchFor = [&scratch](size_t slot) {
 		return scratch.Path() / ("worker-" + std::to_string(slot) + ".tsv");
@@ -229,7 +239,8 @@ int main(int argc, char **argv) {
 		bool Ok = false;
 	};
 
-	const auto groups = PlanSuiteGroups(stale);
+	auto groups = PlanSuiteGroups(stale);
+	OrderLongestFirst(groups, cache);
 	std::map<const Suite *, size_t> suiteIndices;
 	for (size_t index = 0; index < stale.size(); index++)
 		suiteIndices[stale[index]] = index;
@@ -334,6 +345,13 @@ int main(int argc, char **argv) {
 		}
 	}
 
+	RunReport run;
+	run.Workers = width;
+	run.WallMicroseconds = static_cast<unsigned long long>(
+		std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - started)
+			.count()
+	);
+
 	// Failure details, cache entries and documents stay in suite order. Live
 	// progress above already named each passing suite when it completed.
 	std::vector<std::string> failed;
@@ -412,7 +430,7 @@ int main(int argc, char **argv) {
 			everything.push_back(std::move(report));
 		}
 
-		if (WriteReports(reportDirectory, everything)) {
+		if (WriteReports(reportDirectory, everything, run)) {
 			std::cout << "report  " << (reportDirectory / "test-output.md").string() << '\n';
 			std::cout << "report  " << (reportDirectory / "test-output.html").string() << '\n';
 		} else {
@@ -432,7 +450,8 @@ int main(int argc, char **argv) {
 	// No duration when nothing ran. "0 µs" is true and reads as a broken clock.
 	std::cout << '\n' << stale.size() << " run, " << skipped.size() << " skipped, 0 failed";
 	if (!stale.empty()) {
-		std::cout << " in " << FormatDuration(totalMicroseconds);
+		std::cout << " in " << FormatDuration(run.WallMicroseconds) << " wall with " << run.Workers
+				  << " worker(s), " << FormatDuration(totalMicroseconds) << " summed over suites";
 	}
 	std::cout << '\n';
 	return 0;

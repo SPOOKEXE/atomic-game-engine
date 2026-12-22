@@ -45,6 +45,8 @@ namespace engine::world {
 			return "restarting";
 		case HostState::Failed:
 			return "failed";
+		case HostState::Retiring:
+			return "retiring";
 		}
 		// No default label, so adding a state is a compiler warning here.
 		return "?";
@@ -169,9 +171,13 @@ namespace engine::world {
 		arguments.emplace_back("--process-index");
 		arguments.emplace_back(std::to_string(entry.ProcessIndex));
 
-		for (const core::Name world : entry.Plan.Worlds) {
-			arguments.emplace_back("--world");
-			arguments.emplace_back(std::string(world.Text()));
+		if (entry.AwaitsGrants) {
+			arguments.emplace_back("--await-grants");
+		} else {
+			for (const core::Name world : entry.Plan.Worlds) {
+				arguments.emplace_back("--world");
+				arguments.emplace_back(std::string(world.Text()));
+			}
 		}
 
 		if (entry.PhysicalCore != UINT32_MAX) {
@@ -246,6 +252,11 @@ namespace engine::world {
 
 			Frames.clear();
 			entry.Link->Receive(Frames);
+			if (entry.State == HostState::Retiring) {
+				// Read so its last sends do not fill the link, and not listened to:
+				// the worlds it would speak for are gone.
+				continue;
+			}
 
 			for (HostFrame &frame : Frames) {
 				handled++;
@@ -340,6 +351,32 @@ namespace engine::world {
 					);
 					break;
 
+				case HostSignal::Retire:
+					if (!entry.OnDemand) {
+						ENGINE_WARN(
+							"host '{}' asked to retire, which only an on-demand host may.",
+							entry.Plan.Name.Text()
+						);
+						break;
+					}
+					entry.RetireArrivals = frame.Tick;
+					break;
+
+				case HostSignal::Checkpoint:
+					KeepCheckpoint(entry, std::move(frame.Piece));
+					Heartbeat(entry.Plan.Name, now);
+					break;
+
+				case HostSignal::Granted:
+				case HostSignal::GrantRefused:
+					AnswerGrant(entry, frame, now);
+					Heartbeat(entry.Plan.Name, now);
+					break;
+
+				case HostSignal::Grant:
+					ENGINE_WARN("host '{}' sent a grant, which only a driver gives.", entry.Plan.Name.Text());
+					break;
+
 				case HostSignal::Stop:
 					// A host asking its driver to stop is not part of the
 					// protocol. Counted as handled and ignored, rather than
@@ -390,6 +427,10 @@ namespace engine::world {
 		entry->ExchangeReceived.reset();
 		entry->ExchangePending.reset();
 		return result;
+	}
+	void Supervisor::WaitFor(core::Name host, std::chrono::milliseconds most) const {
+		const auto *entry = Find(host);
+		if (entry != nullptr && entry->Link != nullptr) entry->Link->Wait(most);
 	}
 	void Supervisor::CloseLink(core::Name host) {
 		auto *entry = Find(host);
@@ -463,7 +504,7 @@ namespace engine::world {
 		for (const HostPlan &plan : plans) {
 			Entry entry;
 			entry.Plan = plan;
-			entry.ProcessIndex = static_cast<uint32_t>(Entries.size()) + 1u;
+			entry.ProcessIndex = ++ProcessIndices;
 			if (Settings_.PinToPhysicalCores) {
 				entry.PhysicalCore = Settings_.FirstPhysicalCore + static_cast<uint32_t>(Entries.size());
 			}
@@ -480,6 +521,73 @@ namespace engine::world {
 		}
 
 		return started;
+	}
+
+	bool Supervisor::StartOnDemand(const HostPlan &plan) {
+		// Listed before it is launched, so a launcher can `Attach` a link to it.
+		Entry &entry = Entries.emplace_back();
+		entry.Plan = plan;
+		entry.OnDemand = true;
+		entry.ProcessIndex = ++ProcessIndices;
+		if (!Launch(entry)) {
+			ENGINE_ERROR("could not start on-demand host '{}'", plan.Name.Text());
+			Entries.pop_back();
+			return false;
+		}
+		entry.State = HostState::Running;
+		return true;
+	}
+
+	bool Supervisor::Dismiss(core::Name host, double now) {
+		Entry *entry = Find(host);
+		if (entry == nullptr || !entry->OnDemand) {
+			return false;
+		}
+
+		(void)AskToStop(host);
+		if (entry->Child.Started()) {
+			entry->Child.RequestStop();
+		}
+		entry->State = HostState::Retiring;
+		entry->Ready = false;
+		entry->Port = 0;
+		entry->PresentationSubscriber = false;
+		entry->RetireArrivals.reset();
+		entry->StopDeadline = now + std::max(Settings_.ShutdownSeconds, 0.0);
+
+		// Its name never comes back, so nobody has to be told it was replaced.
+		RetireLink(host);
+		std::erase(ReplacedPresentationHosts, host);
+		std::erase_if(Inbound, [host](const HostTraffic &traffic) { return traffic.Host == host; });
+		std::erase_if(Downed, [entry](core::Name world) { return HoldsWorld(entry->Plan, world.Text()); });
+
+		// The next teleport to the name starts a new session, not this one again.
+		for (const core::Name world : entry->Plan.Worlds) {
+			Saved.erase(world);
+		}
+		return true;
+	}
+
+	void Supervisor::KeepRunning(core::Name host) {
+		if (Entry *entry = Find(host); entry != nullptr) {
+			entry->RetireArrivals.reset();
+		}
+	}
+
+	bool Supervisor::Ended(Entry &entry, double now) {
+		const bool late = now >= entry.StopDeadline;
+		if (entry.Child.Started()) {
+			if (!entry.Child.Poll().Alive()) {
+				return true;
+			}
+			if (late) {
+				// Not waited for. The next poll finds it dead.
+				entry.Child.Kill();
+			}
+			return false;
+		}
+		// A host with no process of its own has ended when its link has.
+		return late || entry.Link == nullptr || !entry.Link->Connected();
 	}
 
 	Supervisor::Entry *Supervisor::Find(core::Name host) {
@@ -516,8 +624,13 @@ namespace engine::world {
 	size_t Supervisor::Poll(double now) {
 		size_t restarted = 0;
 
+		std::erase_if(Entries, [now](Entry &entry) {
+			return entry.State == HostState::Retiring && Ended(entry, now);
+		});
+
 		for (Entry &entry : Entries) {
-			if (entry.State == HostState::Failed || entry.State == HostState::Idle) {
+			if (entry.State == HostState::Failed || entry.State == HostState::Idle ||
+				entry.State == HostState::Retiring || entry.RetireArrivals) {
 				continue;
 			}
 
@@ -536,7 +649,12 @@ namespace engine::world {
 				dead = true;
 			}
 
-			if (!dead && entry.EverBeat && Settings_.HeartbeatSeconds > 0.0) {
+			// A host answers nothing while it builds a world, so it has the grant
+			// deadline instead of the heartbeat one.
+			const bool building = !entry.Grants.empty() && entry.Grants.front().Sent;
+			if (building) {
+				dead = dead || now > entry.Grants.front().Deadline;
+			} else if (!dead && entry.EverBeat && Settings_.HeartbeatSeconds > 0.0) {
 				const double silent = now - entry.LastHeartbeat;
 				if (silent > Settings_.HeartbeatSeconds) {
 					// Overdue rather than confirmed dead. A host that has
@@ -551,15 +669,18 @@ namespace engine::world {
 				continue;
 			}
 
+			if (entry.Joined) {
+				ENGINE_WARN("joined host '{}' is gone.", entry.Plan.Name.Text());
+				GiveUp(entry);
+				continue;
+			}
 			if (entry.Restarts >= Settings_.RestartLimit) {
-				if (entry.State != HostState::Failed) {
-					ENGINE_WARN(
-						"host '{}' has been restarted {} times and is being held down.",
-						entry.Plan.Name.Text(),
-						entry.Restarts
-					);
-				}
-				entry.State = HostState::Failed;
+				ENGINE_WARN(
+					"host '{}' has been restarted {} times and is being held down.",
+					entry.Plan.Name.Text(),
+					entry.Restarts
+				);
+				GiveUp(entry);
 				continue;
 			}
 
@@ -581,6 +702,7 @@ namespace engine::world {
 				entry.Child.Wait();
 			}
 
+			QueueRestart(entry);
 			if (Launch(entry)) {
 				entry.State = HostState::Running;
 				entry.LastHeartbeat = now;
@@ -657,21 +779,7 @@ namespace engine::world {
 		found.reserve(Entries.size());
 
 		for (const Entry &entry : Entries) {
-			HostStatus status;
-			status.Name = entry.Plan.Name;
-			status.State = entry.State;
-			status.Restarts = entry.Restarts;
-			status.SinceHeartbeat = entry.EverBeat ? entry.LastHeartbeat : 0.0;
-			status.Tick = entry.Tick;
-			status.Milliseconds = entry.Milliseconds;
-			status.Port = entry.Port;
-			status.Linked = entry.Link != nullptr && entry.Link->Connected();
-			status.Ready = entry.Ready;
-			status.Worlds = entry.Plan.Worlds;
-			status.ProcessId = entry.Child.Id();
-			status.PhysicalCore = entry.PhysicalCore;
-			status.ProcessIndex = entry.ProcessIndex;
-			found.push_back(std::move(status));
+			found.push_back(StatusFrom(entry));
 		}
 
 		return found;
@@ -679,24 +787,33 @@ namespace engine::world {
 
 	HostStatus Supervisor::StatusOf(core::Name host) const {
 		const Entry *entry = Find(host);
-		if (entry == nullptr) {
-			return {};
-		}
+		return entry == nullptr ? HostStatus{} : StatusFrom(*entry);
+	}
 
+	HostStatus Supervisor::StatusFrom(const Entry &entry) {
 		HostStatus status;
-		status.Name = entry->Plan.Name;
-		status.State = entry->State;
-		status.Restarts = entry->Restarts;
-		status.SinceHeartbeat = entry->EverBeat ? entry->LastHeartbeat : 0.0;
-		status.Tick = entry->Tick;
-		status.Milliseconds = entry->Milliseconds;
-		status.Port = entry->Port;
-		status.Linked = entry->Link != nullptr && entry->Link->Connected();
-		status.Ready = entry->Ready;
-		status.Worlds = entry->Plan.Worlds;
-		status.ProcessId = entry->Child.Id();
-		status.PhysicalCore = entry->PhysicalCore;
-		status.ProcessIndex = entry->ProcessIndex;
+		status.Name = entry.Plan.Name;
+		status.State = entry.State;
+		status.Restarts = entry.Restarts;
+		status.SinceHeartbeat = entry.EverBeat ? entry.LastHeartbeat : 0.0;
+		status.Tick = entry.Tick;
+		status.Milliseconds = entry.Milliseconds;
+		status.Port = entry.Port;
+		status.Linked = entry.Link != nullptr && entry.Link->Connected();
+		status.Ready = entry.Ready;
+		status.OnDemand = entry.OnDemand;
+		status.RetireRequested = entry.RetireArrivals.has_value();
+		status.ArrivalsUnread = entry.RetireArrivals && entry.Link != nullptr &&
+								*entry.RetireArrivals != entry.Link->ArrivalsSent();
+		status.Worlds = entry.Plan.Worlds;
+		status.Held = static_cast<uint32_t>(entry.Plan.Worlds.size() - entry.Grants.size());
+		status.Building = !entry.Grants.empty() && entry.Grants.front().Sent;
+		status.Joined = entry.Joined;
+		status.Capacity = entry.Capacity;
+		status.Address = entry.Address;
+		status.ProcessId = entry.Child.Id();
+		status.PhysicalCore = entry.PhysicalCore;
+		status.ProcessIndex = entry.ProcessIndex;
 		return status;
 	}
 }

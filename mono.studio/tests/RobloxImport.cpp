@@ -1,20 +1,24 @@
 // Roblox place analysis without an ImGui window.
 
+#include <engine/assets/Animation.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/Registration.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/gui/Components.hpp>
+#include <engine/gui/Registration.hpp>
 #include <engine/imagecodec/Image.hpp>
+#include <engine/scene/CollisionGroups.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/Tagging.hpp>
+#include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/meshes/Skinning.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/SourceCache.hpp>
-#include <engine/spatial/CollisionGroups.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/Universe.hpp>
 
@@ -27,6 +31,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <span>
 #include <sstream>
 #include <string>
@@ -40,6 +45,14 @@ TEST_DEPENDS("engine.bake.robloxmodel")
 TEST_DEPENDS("engine.scene.part")
 
 namespace {
+	// The Material a part wears through `MaterialInstance`.
+	engine::ecs::Entity WornMaterial(const engine::ecs::Store &store, engine::ecs::Entity part) {
+		engine::ecs::Entity material;
+		REQUIRE(store.GetProperty(part, engine::core::Name("MaterialInstance"), &material, sizeof(material)));
+		REQUIRE(material != engine::ecs::NULL_ENTITY);
+		return material;
+	}
+
 	struct ScratchConfig {
 		std::filesystem::path Root = std::filesystem::temp_directory_path() / "atomic-roblox-import-test";
 
@@ -51,16 +64,6 @@ namespace {
 		~ScratchConfig() {
 			studio::SetConfigRoot({});
 			std::filesystem::remove_all(Root);
-		}
-	};
-
-	struct CollisionGroupScope {
-		CollisionGroupScope() {
-			engine::spatial::CollisionGroups::Reset();
-		}
-
-		~CollisionGroupScope() {
-			engine::spatial::CollisionGroups::Reset();
 		}
 	};
 
@@ -344,7 +347,6 @@ TEST_CASE("a roblox place merges service roots and stages mapped script source",
 
 TEST_CASE("a roblox place port writes and reloads its world", "[studio][robloximport]") {
 	ScratchConfig scratch;
-	CollisionGroupScope collisionGroups;
 	std::filesystem::create_directories(scratch.Root);
 	const std::filesystem::path source = scratch.Root / "source.rbxlx";
 	const std::filesystem::path destination = scratch.Root / "Ported.aworld";
@@ -381,6 +383,15 @@ TEST_CASE("a roblox place port writes and reloads its world", "[studio][robloxim
 			<Item class="ChangeHistoryService" referent="RBX5">
 				<Properties><string name="Name">ChangeHistoryService</string></Properties>
 			</Item>
+			<Item class="SoundService" referent="RBX7">
+				<Properties><string name="Name">SoundService</string></Properties>
+				<Item class="Folder" referent="RBX8">
+					<Properties><string name="Name">Music</string></Properties>
+					<Item class="Sound" referent="RBX9">
+						<Properties><string name="Name">Theme</string></Properties>
+					</Item>
+				</Item>
+			</Item>
 		</roblox>
 	)xml";
 
@@ -392,14 +403,11 @@ TEST_CASE("a roblox place port writes and reloads its world", "[studio][robloxim
 		)
 	);
 	CHECK(error.empty());
-	CHECK(report.Analysis.Instances == 7);
-	CHECK(report.Import.Instances == 7);
+	CHECK(report.Analysis.Instances == 10);
+	CHECK(report.Import.Instances == 10);
 	CHECK(std::filesystem::file_size(destination) > 0);
 
-	// PortRobloxPlace has already registered Ground while building the source
-	// world. A fresh Studio process has not, which is the load path the emitted
-	// .aworld must support on its own.
-	engine::spatial::CollisionGroups::Reset();
+	// The emitted .aworld carries the Ground group a fresh world has never heard of.
 	engine::world::Universe loaded;
 	const engine::world::WorldId world =
 		engine::game::ImportWorld(loaded, destination, engine::core::Name{}, error);
@@ -418,10 +426,11 @@ TEST_CASE("a roblox place port writes and reloads its world", "[studio][robloxim
 		REQUIRE(visual != nullptr);
 		CHECK(visual->Tint == engine::core::Color3{1.0f, 0.0f, 0.0f});
 		CHECK(visual->Transparency == 0.375f);
-		const uint32_t group = engine::spatial::CollisionGroups::IndexOf(engine::core::Name("Ground"));
+		const auto &groups = engine::scene::CollisionGroupsOf(store);
+		const uint32_t group = groups.IndexOf(engine::core::Name("Ground"));
 		REQUIRE(group != engine::spatial::NO_GROUP);
 		CHECK(collider->Layer.Bits == engine::spatial::LayerMask::Only(group).Bits);
-		CHECK(collider->Mask.Bits == engine::spatial::CollisionGroups::MaskFor(group).Bits);
+		CHECK(collider->Mask.Bits == groups.MaskFor(group).Bits);
 
 		const engine::ecs::Entity tinted = store.FindFirstRoot("TintedBlock");
 		REQUIRE(tinted != engine::ecs::NULL_ENTITY);
@@ -453,6 +462,11 @@ TEST_CASE("a roblox place port writes and reloads its world", "[studio][robloxim
 			store.ClassOf(store.FindFirstRoot("InterfaceAudio")) ==
 			engine::ecs::Classes::Find(engine::core::Name("SoundGroup"))
 		);
+		const engine::ecs::Entity service = engine::scene::SoundServiceOf(store);
+		REQUIRE(service != engine::ecs::NULL_ENTITY);
+		const engine::ecs::Entity music = store.FindFirstChild(service, "Music");
+		REQUIRE(music != engine::ecs::NULL_ENTITY);
+		CHECK(store.FindFirstChild(music, "Theme") != engine::ecs::NULL_ENTITY);
 	});
 }
 
@@ -546,6 +560,27 @@ TEST_CASE("roblox smooth terrain decodes and becomes one mesh part", "[studio][r
 		CHECK(mesh.Solid.Maximum == engine::core::Vector3{4.0f, 4.0f, 4.0f});
 	}
 
+	SECTION("roblox smooth terrain stores its voxels x fastest, then z, then y") {
+		// Two voxels along x, three rows along z, then one voxel a layer up.
+		std::string grid{"\x01\x05", 2};
+		ChunkPosition(grid, 0, 0, 0);
+		for (int row = 0; row < 3; ++row) {
+			grid.push_back(static_cast<char>(0x82)); // grass, full, run follows
+			grid.push_back(1);						 // two voxels
+			AirRuns(grid, 30);
+		}
+		AirRuns(grid, 1024 - 3 * 32);
+		grid.push_back(static_cast<char>(0x02));
+		AirRuns(grid, 32768 - 1025);
+
+		studio::RobloxTerrainMesh mesh;
+		std::string error;
+		REQUIRE(studio::BuildRobloxTerrainMesh(grid, mesh, error));
+		CHECK(mesh.SolidVoxels == 7);
+		CHECK(mesh.Solid.Minimum == engine::core::Vector3{0.0f, 0.0f, 0.0f});
+		CHECK(mesh.Solid.Maximum == engine::core::Vector3{8.0f, 8.0f, 12.0f});
+	}
+
 	SECTION("roblox terrain hides faces between neighbours, across chunks too") {
 		// Voxel x = 31 of chunk 0 and x = 0 of chunk 1 touch across the chunk edge;
 		// the face between them must not be drawn. A water voxel beside the second
@@ -634,7 +669,8 @@ TEST_CASE("roblox smooth terrain decodes and becomes one mesh part", "[studio][r
 		const engine::ecs::Entity palette = store.FindFirstChild(meshes, "TerrainPalette");
 		REQUIRE(palette != engine::ecs::NULL_ENTITY);
 		engine::core::Name texture;
-		REQUIRE(store.GetProperty(water, engine::core::Name("TextureID"), &texture, sizeof(texture)));
+		const engine::ecs::Entity ground = WornMaterial(store, water);
+		REQUIRE(store.GetProperty(ground, engine::core::Name("ColorMap"), &texture, sizeof(texture)));
 		CHECK(texture == engine::scene::EditableImageContentName(store, palette));
 		const auto *image = store.Get<engine::scene::EditableImage>(palette);
 		REQUIRE(image != nullptr);
@@ -708,6 +744,26 @@ TEST_CASE("roblox properties map to supported values or report why not", "[studi
 			REQUIRE(store.GetProperty(instance, engine::core::Name("CFrame"), &frame, sizeof(frame)));
 			CHECK(frame.Position == engine::core::Vector3{4.0f, -2.0f, 0.5f});
 		}
+	}
+
+	SECTION("a line handle's width in pixels becomes metres") {
+		engine::scene::EnsureClassTree();
+		engine::gui::RegisterGuiClasses();
+		engine::bake::RobloxInstance line;
+		line.ClassName = "LineHandleAdornment";
+		line.Name = "Line";
+		engine::bake::RobloxValue thickness;
+		thickness.Set(10.0);
+		line.Properties.push_back({"Thickness", std::move(thickness)});
+		engine::bake::RobloxModel model;
+		model.Roots.push_back(std::move(line));
+		engine::ecs::Store store("roblox-line-handle");
+		studio::RobloxImportResult report;
+		std::string error;
+		REQUIRE(studio::ImportRobloxPlace(store, model, {}, {}, report, error));
+		const auto *shape = store.Get<engine::gui::LineHandleShape>(store.FindFirstRoot("Line"));
+		REQUIRE(shape != nullptr);
+		CHECK(shape->Thickness == Catch::Approx(0.2f));
 	}
 
 	SECTION("roblox sky faces and surface appearances map to supported parent properties") {
@@ -795,12 +851,12 @@ TEST_CASE("roblox properties map to supported values or report why not", "[studi
 		CHECK(collider->Extent == bounds->HalfExtent);
 		const auto readName = [&](std::string_view name) {
 			engine::core::Name value;
-			REQUIRE(
-				store.GetProperty(meshPart, engine::core::Name(std::string(name)), &value, sizeof(value))
-			);
+			REQUIRE(store.GetProperty(
+				WornMaterial(store, meshPart), engine::core::Name(std::string(name)), &value, sizeof(value)
+			));
 			return value;
 		};
-		CHECK(readName("TextureID") == engine::core::Name("colour.atex"));
+		CHECK(readName("ColorMap") == engine::core::Name("colour.atex"));
 		CHECK(readName("NormalMap") == engine::core::Name("normal.atex"));
 		CHECK(readName("RoughnessMap") == engine::core::Name("rough.atex"));
 		CHECK(readName("MetalnessMap") == engine::core::Name("metal.atex"));
@@ -813,6 +869,11 @@ TEST_CASE("roblox properties map to supported values or report why not", "[studi
 		CHECK(report.SkippedProperties[0].PropertyName == "Unsupported");
 		REQUIRE(report.Substitutions.size() == 2);
 		CHECK(report.Substitutions[1].SourceClass == "SurfaceAppearance");
+		CHECK(report.Substitutions[1].TargetClass == "Material");
+		// The analysis looks for the maps on the Material, not on the part.
+		const studio::RobloxImportAnalysis analysis = studio::AnalyzeRobloxImport(model);
+		REQUIRE(analysis.MissingProperties.size() == 1);
+		CHECK(analysis.MissingProperties[0].PropertyName == "Unsupported");
 	}
 
 	SECTION("roblox UI endpoints import without a folder fallback") {
@@ -840,6 +901,28 @@ TEST_CASE("roblox properties map to supported values or report why not", "[studi
 		CHECK(error.empty());
 		CHECK(report.FolderFallbackClasses.empty());
 		CHECK(report.ReusedRoots == 2);
+	}
+
+	SECTION("scaled roblox text keeps its room to grow") {
+		engine::game::RegisterGameClasses();
+		engine::bake::RobloxModel model;
+		for (const bool scaled : {true, false}) {
+			engine::bake::RobloxInstance label;
+			label.ClassName = "TextLabel";
+			label.Name = scaled ? "Scaled" : "Plain";
+			engine::bake::RobloxValue value;
+			value.Set(scaled);
+			label.Properties.push_back({"TextScaled", value});
+			value.Set(14.0);
+			label.Properties.push_back({"TextSize", value});
+			model.Roots.push_back(std::move(label));
+		}
+		engine::ecs::Store store("roblox-scaled-text");
+		studio::RobloxImportResult report;
+		std::string error;
+		REQUIRE(studio::ImportRobloxPlace(store, model, {}, {}, report, error));
+		CHECK(store.Get<engine::gui::Label>(store.FindFirstRoot("Scaled"))->Size == 100);
+		CHECK(store.Get<engine::gui::Label>(store.FindFirstRoot("Plain"))->Size == 14);
 	}
 
 	SECTION("roblox import groups fallback classes and skipped properties") {
@@ -900,7 +983,6 @@ TEST_CASE("roblox properties map to supported values or report why not", "[studi
 	}
 
 	SECTION("a roblox collision group is registered before the part uses it") {
-		CollisionGroupScope collisionGroups;
 		engine::scene::EnsureClassTree();
 
 		engine::bake::RobloxModel model;
@@ -921,14 +1003,15 @@ TEST_CASE("roblox properties map to supported values or report why not", "[studi
 			)
 		);
 
-		const uint32_t index = engine::spatial::CollisionGroups::IndexOf(engine::core::Name("Enemies"));
+		const auto &groups = engine::scene::CollisionGroupsOf(store);
+		const uint32_t index = groups.IndexOf(engine::core::Name("Enemies"));
 		REQUIRE(index != engine::spatial::NO_GROUP);
 		const engine::ecs::Entity enemy = store.FindFirstRoot("Enemy");
 		REQUIRE(enemy != engine::ecs::NULL_ENTITY);
 		const engine::scene::Collider *collider = store.Get<engine::scene::Collider>(enemy);
 		REQUIRE(collider != nullptr);
 		CHECK(collider->Layer.Bits == engine::spatial::LayerMask::Only(index).Bits);
-		CHECK(collider->Mask.Bits == engine::spatial::CollisionGroups::MaskFor(index).Bits);
+		CHECK(collider->Mask.Bits == groups.MaskFor(index).Bits);
 		CHECK(report.Properties == 1);
 	}
 
@@ -1086,6 +1169,45 @@ TEST_CASE("roblox properties map to supported values or report why not", "[studi
 		engine::ecs::AttributeValue value;
 		REQUIRE(engine::ecs::GetAttribute(store, guard, engine::core::Name("Speed"), value));
 		CHECK(value.Double == 2.5);
+	}
+
+	SECTION("a roblox model stands at its primary part, its stored pivot or its middle") {
+		// Preorder: Primary 0, its part 1, Stored 2, Plain 3, its parts 4 and 5.
+		engine::bake::RobloxModel model;
+		const auto part = [](engine::core::Vector3 position) {
+			engine::bake::RobloxInstance made = PartNode("Part", "Part");
+			AddValue(made, "Size", engine::core::Vector3{2.0f, 2.0f, 2.0f});
+			AddValue(made, "CFrame", engine::core::CFrame(position));
+			return made;
+		};
+		engine::bake::RobloxInstance primary = PartNode("Model", "Primary");
+		AddValue(primary, "PrimaryPart", engine::bake::RobloxReference{1});
+		AddValue(primary, "WorldPivotData", engine::core::CFrame(engine::core::Vector3{9.0f, 9.0f, 9.0f}));
+		primary.Children.push_back(part({5.0f, 0.0f, 0.0f}));
+		AddValue(
+			primary.Children.front(),
+			"PivotOffset",
+			engine::core::CFrame(engine::core::Vector3{0.0f, 1.0f, 0.0f})
+		);
+		model.Roots.push_back(std::move(primary));
+		engine::bake::RobloxInstance stored = PartNode("Model", "Stored");
+		AddValue(stored, "WorldPivotData", engine::core::CFrame(engine::core::Vector3{1.0f, 2.0f, 3.0f}));
+		model.Roots.push_back(std::move(stored));
+		engine::bake::RobloxInstance plain = PartNode("Model", "Plain");
+		plain.Children.push_back(part({0.0f, 0.0f, 0.0f}));
+		plain.Children.push_back(part({4.0f, 0.0f, 0.0f}));
+		model.Roots.push_back(std::move(plain));
+
+		engine::ecs::Store store("roblox-pivots");
+		studio::RobloxImportResult report;
+		std::string error;
+		REQUIRE(studio::ImportRobloxPlace(store, model, {}, {}, report, error));
+		const auto pivot = [&](const char *name) {
+			return engine::scene::PivotOf(store, store.FindFirstRoot(name)).Position;
+		};
+		CHECK(pivot("Primary") == engine::core::Vector3{5.0f, 1.0f, 0.0f});
+		CHECK(pivot("Stored") == engine::core::Vector3{1.0f, 2.0f, 3.0f});
+		CHECK(pivot("Plain") == engine::core::Vector3{2.0f, 0.0f, 0.0f});
 	}
 
 	SECTION("roblox references resolve to the instances they name") {
@@ -1431,8 +1553,9 @@ namespace {
 namespace {
 	// A version 2.00 Roblox mesh: one triangle over the first three of
 	// `vertices` vertices, 40-byte vertices.
-	std::string PartMeshFile(uint32_t vertices = 3) {
-		std::string out = "version 2.00\n";
+	// With a `bone`, the version 4 form skinned wholly to it.
+	std::string PartMeshFile(uint32_t vertices = 3, const std::string &bone = {}) {
+		std::string out = bone.empty() ? "version 2.00\n" : "version 4.00\n";
 		const auto u8 = [&](uint8_t v) { out.push_back(static_cast<char>(v)); };
 		const auto u16 = [&](uint16_t v) {
 			u8(v & 0xFF);
@@ -1447,11 +1570,22 @@ namespace {
 			std::memcpy(&bits, &v, 4);
 			u32(bits);
 		};
-		u16(12);
-		u8(40);
-		u8(12);
+		if (bone.empty()) {
+			u16(12);
+			u8(40);
+			u8(12);
+		} else {
+			u16(24);
+			u16(0);
+		}
 		u32(vertices);
 		u32(1);
+		if (!bone.empty()) {
+			u16(0);
+			u16(1);
+			u32(static_cast<uint32_t>(bone.size() + 1));
+			u32(0);
+		}
 		const float corners[3][3] = {{0, 0, 0}, {2, 0, 0}, {0, 4, 0}};
 		for (uint32_t v = 0; v < vertices; ++v) {
 			const auto &c = corners[std::min<uint32_t>(v, 2)];
@@ -1469,9 +1603,20 @@ namespace {
 			u8(255);
 			u8(255);
 		}
+		for (uint32_t v = 0; !bone.empty() && v < vertices; ++v) {
+			u32(0);
+			u32(255);
+		}
 		u32(0);
 		u32(1);
 		u32(2);
+		if (!bone.empty()) {
+			u32(0);
+			u32(0xFFFFFFFF);
+			for (int i = 0; i < 13; ++i)
+				u32(0);
+			out.append(bone.c_str(), bone.size() + 1);
+		}
 		return out;
 	}
 
@@ -1483,6 +1628,94 @@ namespace {
 		return folder == engine::ecs::NULL_ENTITY ? engine::ecs::NULL_ENTITY
 												  : store.FindFirstChild(folder, std::string(name));
 	}
+}
+
+TEST_CASE("a roblox rig keeps its joints, skin and keyframes", "[studio][robloximport][rig]") {
+	ScratchConfig config;
+	const std::filesystem::path folder = config.Root / "assets";
+	std::filesystem::create_directories(folder);
+	std::ofstream(folder / "77.mesh", std::ios::binary) << PartMeshFile(3, "Tail");
+	using engine::core::CFrame;
+	using engine::core::Vector3;
+
+	// Boar { HumanoidRootPart { Hip, Motor6D }, Body, Humanoid, Walk }: the bone
+	// the mesh names is in the root part, as a skinned Roblox character has it.
+	engine::bake::RobloxInstance boar = PartNode("Model", "Boar");
+	engine::bake::RobloxInstance root = PartNode("Part", "HumanoidRootPart");
+	engine::bake::RobloxInstance tail = PartNode("Bone", "Tail");
+	AddValue(tail, "CFrame", CFrame(Vector3{0, 2, 0}));
+	root.Children.push_back(std::move(tail));
+	engine::bake::RobloxInstance motor = PartNode("Motor6D", "Body");
+	AddValue(motor, "C0", CFrame(Vector3{0, 1, 0}));
+	AddValue(motor, "Part0", engine::bake::RobloxReference{1});
+	AddValue(motor, "Part1", engine::bake::RobloxReference{4});
+	root.Children.push_back(std::move(motor));
+	boar.Children.push_back(std::move(root));
+	engine::bake::RobloxInstance body = PartNode("MeshPart", "Body");
+	AddValue(body, "MeshId", std::string("rbxassetid://77"));
+	AddValue(body, "Size", Vector3{4, 8, 2});
+	boar.Children.push_back(std::move(body));
+	boar.Children.push_back(PartNode("Humanoid", "Humanoid"));
+	engine::bake::RobloxInstance walk = PartNode("KeyframeSequence", "Walk");
+	for (const double time : {1.0, 0.0}) {
+		engine::bake::RobloxInstance key = PartNode("Keyframe", "Keyframe");
+		AddValue(key, "Time", time);
+		engine::bake::RobloxInstance still = PartNode("Pose", "HumanoidRootPart");
+		AddValue(still, "Weight", 0.0);
+		engine::bake::RobloxInstance pose = PartNode("Pose", "Tail");
+		AddValue(pose, "CFrame", CFrame(Vector3{static_cast<float>(time), 0, 0}));
+		AddValue(pose, "EasingStyle", int64_t{1});
+		still.Children.push_back(std::move(pose));
+		key.Children.push_back(std::move(still));
+		walk.Children.push_back(std::move(key));
+	}
+	boar.Children.push_back(std::move(walk));
+	engine::bake::RobloxModel model;
+	model.Roots.push_back(std::move(boar));
+
+	engine::ecs::Store store("roblox-rig");
+	studio::RobloxImportResult report;
+	std::string error;
+	studio::RobloxImportOptions options;
+	options.RobloxAssets = folder;
+	REQUIRE(studio::ImportRobloxPlace(store, model, {}, {}, report, error, options));
+	CHECK(report.RigJoints == 1);
+	CHECK(report.SkinnedParts == 1);
+	CHECK(report.Clips == 1);
+
+	const engine::ecs::Entity made = store.FindFirstRoot("Boar");
+	const engine::ecs::Entity rig = store.FindFirstChild(made, "HumanoidRootPart");
+	const auto *skeleton = store.Get<engine::scene::Skeleton>(rig);
+	REQUIRE(skeleton != nullptr);
+	CHECK(skeleton->JointCount == 2);
+	const auto *bone = store.Get<engine::scene::Bone>(store.FindFirstChild(rig, "Tail"));
+	CHECK(bone->Rest.Position.Y == 2.0f);
+
+	const auto *skin = store.Get<engine::scene::Skeleton>(store.FindFirstChild(made, "Body"));
+	REQUIRE(skin != nullptr);
+	CHECK(skin->JointCount == 0);
+	CHECK(skin->PoseScale == 2.0f);
+	const auto *mesh = store.Get<engine::scene::EditableMesh>(
+		ImportedMesh(store, "Mesh 77 " + std::string(skeleton->Rig.Text()) + " 0")
+	);
+	REQUIRE(mesh != nullptr);
+	REQUIRE(mesh->Joints.size() == 3);
+	CHECK(mesh->Joints[0][0] == bone->Joint);
+	CHECK(mesh->Weights[0][0] == 1.0f);
+
+	const auto *clip = store.Get<engine::scene::AnimationClip>(store.FindFirstChild(made, "Walk"));
+	REQUIRE(clip != nullptr);
+	CHECK(clip->Rig == skeleton->Rig);
+	engine::core::ByteReader bytes(store.Get<engine::scene::AnimationBuffer>(clip->Buffer)->Data);
+	engine::assets::AnimationData data;
+	REQUIRE(engine::assets::Animation::Read(bytes, data));
+	CHECK(data.Duration == 1.0f);
+	REQUIRE(data.Channels.size() == 1);
+	CHECK(data.Channels[0].Joint == bone->Joint);
+	// A `Constant` pose holds until the key after it.
+	REQUIRE(data.Channels[0].Keys.size() == 3);
+	CHECK(data.Channels[0].Keys[1].Transform.Position.X == 0.0f);
+	CHECK(data.Channels[0].Keys[2].Transform.Position.X == 1.0f);
 }
 
 TEST_CASE("roblox mesh parts draw their meshes from a roblox assets folder", "[studio][robloximport][mesh]") {
@@ -1642,10 +1875,27 @@ TEST_CASE("roblox surface textures import as shared editable images", "[studio][
 	REQUIRE(engine::imagecodec::EncodePng(2, 2, pixels, png, failure));
 	std::ofstream(folder / "10.png", std::ios::binary)
 		.write(reinterpret_cast<const char *>(png.data()), static_cast<std::streamsize>(png.size()));
+	std::filesystem::create_directories(folder / "textures");
+	std::filesystem::copy_file(folder / "10.png", folder / "12.png");
+	std::filesystem::copy_file(folder / "10.png", folder / "textures" / "smoke.png");
 
 	engine::bake::RobloxModel model;
+	// A script's image is brought along; its sound and a path out of the folder are not.
+	engine::bake::RobloxInstance script = PartNode("Script", "Icons");
+	AddValue(
+		script,
+		"Source",
+		std::string(
+			"local a, b, c = 'rbxassetid://12', 'rbxassetid://99', 'rbxasset://../textures/smoke.dds'"
+		)
+	);
+	model.Roots.push_back(std::move(script));
 	engine::bake::RobloxInstance part = PartNode("MeshPart", "Leaves");
 	AddValue(part, "TextureID", std::string("rbxassetid://10"));
+	AddValue(part, "Color", engine::core::Color3{0.2f, 0.2f, 0.2f});
+	engine::bake::RobloxInstance holed = part;
+	holed.Name = "Holed";
+	model.Roots.push_back(std::move(holed));
 	engine::bake::RobloxInstance surface = PartNode("SurfaceAppearance", "SurfaceAppearance");
 	AddValue(surface, "NormalMapContent", std::string("rbxassetid://10"));
 	AddValue(surface, "RoughnessMapContent", std::string("rbxassetid://11"));
@@ -1655,6 +1905,9 @@ TEST_CASE("roblox surface textures import as shared editable images", "[studio][
 	engine::bake::RobloxInstance sparks = PartNode("ParticleEmitter", "Sparks");
 	AddValue(sparks, "TextureContent", std::string("rbxassetid://10"));
 	part.Children.push_back(std::move(sparks));
+	engine::bake::RobloxInstance smoke = PartNode("ParticleEmitter", "Smoke");
+	AddValue(smoke, "Texture", std::string("rbxasset://textures/smoke.dds"));
+	part.Children.push_back(std::move(smoke));
 	engine::bake::RobloxInstance decal = PartNode("Decal", "Sign");
 	AddValue(decal, "Texture", std::string("rbxassetid://10"));
 	part.Children.push_back(std::move(decal));
@@ -1667,14 +1920,17 @@ TEST_CASE("roblox surface textures import as shared editable images", "[studio][
 	options.RobloxAssets = folder;
 	REQUIRE(studio::ImportRobloxPlace(store, model, {}, {}, report, error, options));
 	// One sRGB image for the colour map and the decal, one linear for the normal map.
-	CHECK(report.Textures == 2);
-	CHECK(report.TextureSlots == 4);
+	CHECK(report.Textures == 4);
+	CHECK(report.TextureSlots == 6);
 	CHECK(report.TextureSlotsMissing == 1);
+	CHECK(report.ScriptImages == 1);
 
 	const engine::ecs::Entity storage = store.FindFirstRoot("ReplicatedStorage");
 	REQUIRE(storage != engine::ecs::NULL_ENTITY);
 	const engine::ecs::Entity images = store.FindFirstChild(storage, "ImportedTextures");
 	REQUIRE(images != engine::ecs::NULL_ENTITY);
+	CHECK(store.FindFirstChild(images, "Image 12") != engine::ecs::NULL_ENTITY);
+	CHECK(store.FindFirstChild(images, "Image textures/smoke") != engine::ecs::NULL_ENTITY);
 	const engine::ecs::Entity colour = store.FindFirstChild(images, "Image 10");
 	const engine::ecs::Entity linear = store.FindFirstChild(images, "Image 10 linear");
 	REQUIRE(colour != engine::ecs::NULL_ENTITY);
@@ -1682,15 +1938,25 @@ TEST_CASE("roblox surface textures import as shared editable images", "[studio][
 
 	const engine::ecs::Entity leaves = store.FindFirstRoot("Leaves");
 	engine::core::Name name;
-	REQUIRE(store.GetProperty(leaves, engine::core::Name("TextureID"), &name, sizeof(name)));
+	const engine::ecs::Entity material = WornMaterial(store, leaves);
+	REQUIRE(store.GetProperty(material, engine::core::Name("ColorMap"), &name, sizeof(name)));
 	CHECK(name == engine::scene::EditableImageContentName(store, colour));
-	REQUIRE(store.GetProperty(leaves, engine::core::Name("NormalMap"), &name, sizeof(name)));
+	REQUIRE(store.GetProperty(material, engine::core::Name("NormalMap"), &name, sizeof(name)));
 	CHECK(name == engine::scene::EditableImageContentName(store, linear));
+	// Roblox never multiplies a texture by the part's colour, and shows that
+	// colour only through an overlay's holes.
+	engine::core::Color3 tint;
+	REQUIRE(store.GetProperty(leaves, engine::core::Name("Color"), &tint, sizeof(tint)));
+	CHECK(tint == engine::core::Color3{1.0f, 1.0f, 1.0f});
+	REQUIRE(
+		store.GetProperty(store.FindFirstRoot("Holed"), engine::core::Name("Color"), &tint, sizeof(tint))
+	);
+	CHECK(tint != engine::core::Color3{1.0f, 1.0f, 1.0f});
 	// Without Roblox's emissive mask, a strength of 1 would light the whole surface.
 	float emission = -1.0f;
 	REQUIRE(store.GetProperty(leaves, engine::core::Name("EmissiveStrength"), &emission, sizeof(emission)));
 	CHECK(emission == 0.0f);
-	REQUIRE(store.GetProperty(leaves, engine::core::Name("RoughnessMap"), &name, sizeof(name)));
+	REQUIRE(store.GetProperty(material, engine::core::Name("RoughnessMap"), &name, sizeof(name)));
 	CHECK(name.Text() == "rbxassetid://11");
 	REQUIRE(store.GetProperty(
 		store.FindFirstChild(leaves, "Sign"), engine::core::Name("Texture"), &name, sizeof(name)
@@ -1700,4 +1966,51 @@ TEST_CASE("roblox surface textures import as shared editable images", "[studio][
 		store.FindFirstChild(leaves, "Sparks"), engine::core::Name("Texture"), &name, sizeof(name)
 	));
 	CHECK(name == engine::scene::EditableImageContentName(store, colour));
+}
+
+TEST_CASE("roblox parts with the same maps share one Material", "[studio][robloximport][material]") {
+	engine::bake::RobloxModel model;
+	engine::bake::RobloxInstance house = PartNode("Model", "House");
+	const auto add = [&](std::string_view className, const char *colour, const char *normal) {
+		engine::bake::RobloxInstance part = PartNode(std::string(className), "Wall");
+		if (className == "MeshPart") AddValue(part, "TextureID", std::string(colour));
+		engine::bake::RobloxInstance surface = PartNode("SurfaceAppearance", "SurfaceAppearance");
+		if (className != "MeshPart") AddValue(surface, "ColorMap", std::string(colour));
+		AddValue(surface, "NormalMap", std::string(normal));
+		part.Children.push_back(std::move(surface));
+		house.Children.push_back(std::move(part));
+	};
+	add("MeshPart", "brick.atex", "brick_n.atex");
+	add("MeshPart", "brick.atex", "brick_n.atex");
+	// A plain Part has no maps of its own and wears the same Material.
+	add("Part", "brick.atex", "brick_n.atex");
+	add("MeshPart", "brick.atex", "other_n.atex");
+	house.Children.push_back(PartNode("MeshPart", "Plain"));
+	model.Roots.push_back(std::move(house));
+
+	engine::ecs::Store store("roblox-materials");
+	studio::RobloxImportResult report;
+	std::string error;
+	REQUIRE(studio::ImportRobloxPlace(store, model, {}, {}, report, error));
+	CHECK(report.Materials == 2);
+	CHECK(report.MaterialParts == 4);
+
+	const engine::ecs::Entity folder =
+		store.FindFirstChild(store.FindFirstRoot("ReplicatedStorage"), "PartMaterials");
+	REQUIRE(folder != engine::ecs::NULL_ENTITY);
+	std::map<std::string, size_t> wearers;
+	const engine::ecs::Entity built = store.FindFirstRoot("House");
+	store.EachChild(built, [&](engine::ecs::Entity part) {
+		if (store.InstanceNameOf(part).Text() != "Wall") return;
+		const engine::ecs::Entity material = WornMaterial(store, part);
+		CHECK(store.ParentOf(material) == folder);
+		wearers[std::string(store.InstanceNameOf(material).Text())]++;
+	});
+	// Two sets of maps from parts of one name still get names of their own.
+	CHECK(wearers == std::map<std::string, size_t>{{"Wall", 3}, {"Wall 2", 1}});
+	engine::ecs::Entity none;
+	REQUIRE(store.GetProperty(
+		store.FindFirstChild(built, "Plain"), engine::core::Name("MaterialInstance"), &none, sizeof(none)
+	));
+	CHECK(none == engine::ecs::NULL_ENTITY);
 }

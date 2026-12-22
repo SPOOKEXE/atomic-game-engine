@@ -1,0 +1,157 @@
+#pragma once
+
+// One pipeline recipe, drawn into whatever formats a graph's targets have.
+//
+// SDL_GPU bakes the attachment formats into a pipeline, and a document may ask
+// for any precision its ports allow. So a pass names a pipeline built for the
+// formats the engine's own documents use, and `TargetPipelines::For` answers the
+// twin for the formats of the pass that is open. The twin is the same recipe with
+// other formats, built the first time it is asked for and kept until the recipe
+// is released.
+//
+// Used only by the thread that owns the renderer. `Keep` takes a pipeline another
+// thread built.
+
+#include <SDL3/SDL_gpu.h>
+
+#include <cstdint>
+#include <memory>
+#include <span>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+namespace engine::render {
+
+	// The format of every attachment a pass writes, seven bits each: up to eight
+	// colours in order, then depth. Two passes a pipeline can serve alike have
+	// equal values, so checking costs one compare.
+	using TargetFormats = uint64_t;
+
+	inline constexpr uint32_t TARGET_FORMAT_BITS = 7;
+	inline constexpr uint32_t MAXIMUM_TARGET_COLOURS = 8;
+	static_assert(SDL_GPU_TEXTUREFORMAT_ASTC_12x12_FLOAT < 1 << TARGET_FORMAT_BITS);
+
+	// @param colours Each colour attachment, in order. At most eight.
+	// @param depth   The depth attachment, or invalid for none.
+	constexpr TargetFormats PackTargetFormats(
+		std::span<const SDL_GPUTextureFormat> colours,
+		SDL_GPUTextureFormat depth = SDL_GPU_TEXTUREFORMAT_INVALID
+	) {
+		TargetFormats packed = static_cast<TargetFormats>(depth)
+							   << (MAXIMUM_TARGET_COLOURS * TARGET_FORMAT_BITS);
+		for (size_t index = 0; index < colours.size(); ++index)
+			packed |= static_cast<TargetFormats>(colours[index]) << (index * TARGET_FORMAT_BITS);
+		return packed;
+	}
+
+	constexpr TargetFormats PackTargetFormats(
+		SDL_GPUTextureFormat colour, SDL_GPUTextureFormat depth = SDL_GPU_TEXTUREFORMAT_INVALID
+	) {
+		return PackTargetFormats(std::span(&colour, 1), depth);
+	}
+
+	// The formats of a pass that writes depth alone.
+	constexpr TargetFormats PackDepthFormat(SDL_GPUTextureFormat depth) {
+		return PackTargetFormats(std::span<const SDL_GPUTextureFormat>{}, depth);
+	}
+
+	// The formats a pipeline description was written for.
+	TargetFormats TargetFormatsOf(const SDL_GPUGraphicsPipelineCreateInfo &info);
+
+	// A device pipeline and the formats it was built for. Null when it was never
+	// built, and usable wherever SDL takes a pipeline.
+	struct TargetPipeline {
+		SDL_GPUGraphicsPipeline *Handle = nullptr;
+		TargetFormats Formats = 0;
+
+		operator SDL_GPUGraphicsPipeline *() const {
+			return Handle;
+		}
+	};
+
+	class TargetPipelines {
+	  public:
+		TargetPipelines() = default;
+		TargetPipelines(const TargetPipelines &) = delete;
+		TargetPipelines &operator=(const TargetPipelines &) = delete;
+
+		// Names the device pipelines are built on. Before any other call.
+		void Open(SDL_GPUDevice *device) {
+			Device = device;
+		}
+
+		// Builds a pipeline and keeps its recipe. The arrays `info` points at may
+		// go after this returns, and its shaders may be handed to `ReleaseShader`.
+		//
+		// @return A null pipeline when the device refuses, with `SDL_GetError` set.
+		TargetPipeline Create(const SDL_GPUGraphicsPipelineCreateInfo &info) {
+			return Create(info, TargetFormatsOf(info));
+		}
+
+		// As above, for the formats of the pass that needs it first instead of the
+		// ones `info` states, so a pipeline made on demand is built once.
+		TargetPipeline Create(const SDL_GPUGraphicsPipelineCreateInfo &info, TargetFormats formats);
+
+		// Keeps the recipe of a pipeline that was built from `info` elsewhere.
+		TargetPipeline Keep(SDL_GPUGraphicsPipeline *built, const SDL_GPUGraphicsPipelineCreateInfo &info);
+
+		// Releases a pipeline, its recipe and every twin, and leaves it null.
+		void Release(TargetPipeline &pipeline);
+
+		// Releases a shader once no kept recipe needs it.
+		void ReleaseShader(SDL_GPUShader *shader);
+
+		// The pipeline to bind in a pass with these formats.
+		//
+		// @return `pipeline` itself when it was built for them, else its twin. A
+		//         twin the device refuses is logged once and answered by `pipeline`:
+		//         installing a document builds the twins it needs and refuses it
+		//         when one fails, so only a lost device ends here.
+		SDL_GPUGraphicsPipeline *For(const TargetPipeline &pipeline, TargetFormats formats) {
+			return pipeline.Formats == formats || pipeline.Handle == nullptr ? pipeline.Handle
+																			 : Twin(pipeline.Handle, formats);
+		}
+
+		// Binds the pipeline `For` answers.
+		void Bind(SDL_GPURenderPass *pass, const TargetPipeline &pipeline, TargetFormats formats) {
+			SDL_BindGPUGraphicsPipeline(pass, For(pipeline, formats));
+		}
+
+		// Builds a pipeline's twin ahead of the first pass that needs it.
+		//
+		// @return `false` when the device refuses it. A null pipeline needs none.
+		bool Warm(const TargetPipeline &pipeline, TargetFormats formats) {
+			return pipeline.Formats == formats || pipeline.Handle == nullptr ||
+				   Twin(pipeline.Handle, formats) != pipeline.Handle;
+		}
+
+		// `Warm` for every pipeline whose recipe was written for `formats`.
+		bool WarmAll(TargetFormats formats, TargetFormats wanted);
+
+		// Releases every pipeline, and every shader only a recipe still held.
+		void Close();
+
+	  private:
+		struct Recipe {
+			SDL_GPUGraphicsPipelineCreateInfo Info{};
+			std::vector<SDL_GPUVertexBufferDescription> Buffers;
+			std::vector<SDL_GPUVertexAttribute> Attributes;
+			std::vector<SDL_GPUColorTargetDescription> Targets;
+			std::vector<std::pair<TargetFormats, SDL_GPUGraphicsPipeline *>> Twins;
+		};
+		struct Shader {
+			uint32_t Recipes = 0;
+			// Its owner is done with it and the last recipe releases it.
+			bool Released = false;
+		};
+
+		SDL_GPUGraphicsPipeline *Twin(SDL_GPUGraphicsPipeline *pipeline, TargetFormats formats);
+		void Drop(SDL_GPUGraphicsPipeline *pipeline, const Recipe &recipe);
+		void DropShader(SDL_GPUShader *shader);
+
+		SDL_GPUDevice *Device = nullptr;
+		std::unordered_map<SDL_GPUGraphicsPipeline *, Recipe> Recipes;
+		std::unordered_map<SDL_GPUShader *, Shader> Shaders;
+	};
+}

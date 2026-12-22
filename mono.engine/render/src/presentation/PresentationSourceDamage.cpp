@@ -7,7 +7,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/cameras/Visibility.hpp>
 #include <engine/scene/characters/Animation.hpp>
-#include <engine/scene/characters/Skinning.hpp>
+#include <engine/scene/meshes/Skinning.hpp>
 
 #include <algorithm>
 #include <span>

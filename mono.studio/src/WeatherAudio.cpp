@@ -10,15 +10,19 @@ namespace studio {
 		Device.reset();
 	}
 
-	void WeatherAudio::Sync(engine::ecs::Store &store, engine::core::Vector3 listener) {
-		const bool demanded = client::WeatherThunderDueSoon(store, listener);
-		if (!Device && demanded) {
+	bool WeatherAudio::Open() {
+		if (!Device) {
 			const auto now = std::chrono::steady_clock::now();
 			if (now >= RetryAfter) {
 				Device = engine::audio::OpenDevice({});
 				RetryAfter = now + std::chrono::seconds(1);
 			}
 		}
+		return Device != nullptr;
+	}
+
+	void WeatherAudio::Sync(engine::ecs::Store &store, engine::core::Vector3 listener) {
+		if (client::WeatherThunderDueSoon(store, listener)) (void)Open();
 		if (!Device) return;
 		std::erase_if(Stages, [&](auto &entry) {
 			return entry.first != store.Identity() && entry.second.Clear(Device->Mixer());

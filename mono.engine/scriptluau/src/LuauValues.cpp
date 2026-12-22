@@ -3,15 +3,22 @@
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Color3.hpp>
 #include <engine/core/types/Vector3.hpp>
+#include <engine/ecs/Classes.hpp>
 #include <engine/script/Datatypes.hpp>
+#include <engine/script/EcsInstanceMethods.hpp>
+#include <engine/script/ScriptCall.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <initializer_list>
 #include <lualib.h>
 #include <numbers>
 #include <string_view>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace engine::script {
 
@@ -20,6 +27,32 @@ namespace engine::script {
 		using core::Color3;
 		using core::Vector3;
 
+		// --- methods of a value type -----------------------------------------
+		//
+		// **Held in one table in the registry rather than pushed as a fresh
+		// closure per lookup.** `v:Dot(other)` or `frame:Inverse()` in a loop
+		// would otherwise allocate a C closure on every call, and vector maths is
+		// exactly the thing scripts do in loops. `OpenValues` builds each table
+		// once, under a registry key of its type.
+
+		void OpenMethods(lua_State *state, const char *table, const luaL_Reg *methods) {
+			lua_newtable(state);
+			RegisterProfiledFunctions(state, methods);
+			lua_setfield(state, LUA_REGISTRYINDEX, table);
+		}
+
+		// Pushes the method `name`, or nothing when the type has none. The caller
+		// raises then, so `frame:Inverze()` is an error with a line number instead
+		// of "attempt to call a nil value".
+		bool PushMethod(lua_State *state, const char *table, const char *name) {
+			lua_getfield(state, LUA_REGISTRYINDEX, table);
+			lua_getfield(state, -1, name);
+			lua_remove(state, -2);
+			if (!lua_isnil(state, -1)) return true;
+			lua_pop(state, 1);
+			return false;
+		}
+
 		// --- Vector3 ---------------------------------------------------------
 
 		int Vector3New(lua_State *state) {
@@ -27,7 +60,7 @@ namespace engine::script {
 			const auto y = static_cast<float>(luaL_optnumber(state, 2, 0.0));
 			const auto z = static_cast<float>(luaL_optnumber(state, 3, 0.0));
 
-			*PushVector3(state) = Vector3{x, y, z};
+			PushVector3(state, Vector3{x, y, z});
 			return 1;
 		}
 
@@ -50,7 +83,7 @@ namespace engine::script {
 				luaL_errorL(state, "FromNormalId needs an Enum.NormalId");
 			}
 
-			*PushVector3(state) = direction;
+			PushVector3(state, direction);
 			return 1;
 		}
 
@@ -63,7 +96,7 @@ namespace engine::script {
 				luaL_errorL(state, "FromAxis needs an Enum.Axis");
 			}
 
-			*PushVector3(state) = direction;
+			PushVector3(state, direction);
 			return 1;
 		}
 
@@ -75,27 +108,27 @@ namespace engine::script {
 		// the two languages cannot answer differently about the same vector.
 
 		int Vector3Abs(lua_State *state) {
-			*PushVector3(state) = CheckVector3(state, 1).Abs();
+			PushVector3(state, CheckVector3(state, 1).Abs());
 			return 1;
 		}
 
 		int Vector3Ceil(lua_State *state) {
-			*PushVector3(state) = CheckVector3(state, 1).Ceil();
+			PushVector3(state, CheckVector3(state, 1).Ceil());
 			return 1;
 		}
 
 		int Vector3Floor(lua_State *state) {
-			*PushVector3(state) = CheckVector3(state, 1).Floor();
+			PushVector3(state, CheckVector3(state, 1).Floor());
 			return 1;
 		}
 
 		int Vector3Sign(lua_State *state) {
-			*PushVector3(state) = CheckVector3(state, 1).Sign();
+			PushVector3(state, CheckVector3(state, 1).Sign());
 			return 1;
 		}
 
 		int Vector3Cross(lua_State *state) {
-			*PushVector3(state) = CheckVector3(state, 1).Cross(CheckVector3(state, 2));
+			PushVector3(state, CheckVector3(state, 1).Cross(CheckVector3(state, 2)));
 			return 1;
 		}
 
@@ -112,7 +145,7 @@ namespace engine::script {
 			const Vector3 self = CheckVector3(state, 1);
 			const Vector3 other = CheckVector3(state, 2);
 
-			if (lua_touserdatatagged(state, 3, TAG_VECTOR3) != nullptr) {
+			if (lua_isvector(state, 3)) {
 				lua_pushnumber(state, self.Angle(other, CheckVector3(state, 3)));
 				return 1;
 			}
@@ -142,19 +175,35 @@ namespace engine::script {
 			const Vector3 goal = CheckVector3(state, 2);
 			const auto alpha = static_cast<float>(luaL_checknumber(state, 3));
 
-			*PushVector3(state) = self.Lerp(goal, alpha);
+			PushVector3(state, self.Lerp(goal, alpha));
 			return 1;
 		}
 
 		int Vector3Max(lua_State *state) {
-			*PushVector3(state) = CheckVector3(state, 1).Max(CheckVector3(state, 2));
+			PushVector3(state, CheckVector3(state, 1).Max(CheckVector3(state, 2)));
 			return 1;
 		}
 
 		int Vector3Min(lua_State *state) {
-			*PushVector3(state) = CheckVector3(state, 1).Min(CheckVector3(state, 2));
+			PushVector3(state, CheckVector3(state, 1).Min(CheckVector3(state, 2)));
 			return 1;
 		}
+
+		const luaL_Reg VECTOR3_METHODS[] = {
+			{"Abs", Vector3Abs},
+			{"Ceil", Vector3Ceil},
+			{"Floor", Vector3Floor},
+			{"Sign", Vector3Sign},
+			{"Cross", Vector3Cross},
+			{"Dot", Vector3Dot},
+			{"Angle", Vector3Angle},
+			{"FuzzyEq", Vector3FuzzyEq},
+			{"Lerp", Vector3Lerp},
+			{"Max", Vector3Max},
+			{"Min", Vector3Min},
+			{nullptr, nullptr},
+		};
+		constexpr const char *VECTOR3_METHOD_TABLE = "engine.vector3.methods";
 
 		int Vector3Index(lua_State *state) {
 			const Vector3 &value = CheckVector3(state, 1);
@@ -200,36 +249,11 @@ namespace engine::script {
 				if (value.Magnitude() <= 0.0f) {
 					luaL_errorL(state, "the zero vector has no Unit");
 				}
-				*PushVector3(state) = value.Unit();
+				PushVector3(state, value.Unit());
 				return 1;
 			}
 
-			// **`__index` is a function, so a method has to be handed back as a
-			// closure** - there is no table behind it for Luau to find one in.
-			// `RayIndex` does the same for `PointAt`. A fresh closure per access
-			// is what Luau's `lua_pushcfunction` costs, and a table cached in the
-			// registry would trade that for a second place the member list
-			// lives; this list is short and read once per call site in practice.
-			static const luaL_Reg METHODS[] = {
-				{"Abs", Vector3Abs},
-				{"Ceil", Vector3Ceil},
-				{"Floor", Vector3Floor},
-				{"Sign", Vector3Sign},
-				{"Cross", Vector3Cross},
-				{"Dot", Vector3Dot},
-				{"Angle", Vector3Angle},
-				{"FuzzyEq", Vector3FuzzyEq},
-				{"Lerp", Vector3Lerp},
-				{"Max", Vector3Max},
-				{"Min", Vector3Min},
-			};
-
-			for (const luaL_Reg &method : METHODS) {
-				if (std::strcmp(field, method.name) == 0) {
-					lua_pushcfunction(state, method.func, method.name);
-					return 1;
-				}
-			}
+			if (PushMethod(state, VECTOR3_METHOD_TABLE, field)) return 1;
 
 			luaL_errorL(state, "Vector3 has no member '%s'", field);
 		}
@@ -305,6 +329,14 @@ namespace engine::script {
 			return 1;
 		}
 
+		const luaL_Reg COLOR3_METHODS[] = {
+			{"ToHSV", Color3ToHsv},
+			{"ToHex", Color3ToHex},
+			{"Lerp", Color3Lerp},
+			{nullptr, nullptr},
+		};
+		constexpr const char *COLOR3_METHOD_TABLE = "engine.color3.methods";
+
 		int Color3Index(lua_State *state) {
 			const Color3 &value = CheckColor3(state, 1);
 			const char *field = luaL_checkstring(state, 2);
@@ -327,17 +359,7 @@ namespace engine::script {
 				break;
 			}
 
-			static const luaL_Reg METHODS[] = {
-				{"ToHSV", Color3ToHsv},
-				{"ToHex", Color3ToHex},
-				{"Lerp", Color3Lerp},
-			};
-			for (const luaL_Reg &method : METHODS) {
-				if (std::strcmp(field, method.name) == 0) {
-					lua_pushcfunction(state, method.func, method.name);
-					return 1;
-				}
-			}
+			if (PushMethod(state, COLOR3_METHOD_TABLE, field)) return 1;
 
 			luaL_errorL(state, "Color3 has no member '%s'", field);
 		}
@@ -349,7 +371,7 @@ namespace engine::script {
 			// author holding a position writes `CFrame.new(position)` far more
 			// often than they unpack it, and a binding that only took numbers
 			// made every such line a type error naming the wrong argument.
-			if (lua_touserdatatagged(state, 1, TAG_VECTOR3) != nullptr) {
+			if (lua_isvector(state, 1)) {
 				const Vector3 position = CheckVector3(state, 1);
 				*PushCFrame(state) = CFrame{position};
 				return 1;
@@ -483,8 +505,7 @@ namespace engine::script {
 		int CFrameLookAlong(lua_State *state) {
 			const Vector3 at = CheckVector3(state, 1);
 			const Vector3 direction = CheckVector3(state, 2);
-			const Vector3 up = lua_touserdatatagged(state, 3, TAG_VECTOR3) != nullptr ? CheckVector3(state, 3)
-																					  : Vector3::YAxis;
+			const Vector3 up = lua_isvector(state, 3) ? CheckVector3(state, 3) : Vector3::YAxis;
 
 			*PushCFrame(state) = CFrame::LookAt(at, at + direction, up);
 			return 1;
@@ -503,8 +524,7 @@ namespace engine::script {
 			const Vector3 from = CheckVector3(state, 1);
 			const Vector3 to = CheckVector3(state, 2);
 
-			const Vector3 up = lua_touserdatatagged(state, 3, TAG_VECTOR3) != nullptr ? CheckVector3(state, 3)
-																					  : Vector3::YAxis;
+			const Vector3 up = lua_isvector(state, 3) ? CheckVector3(state, 3) : Vector3::YAxis;
 
 			*PushCFrame(state) = CFrame::LookAt(from, to, up);
 			return 1;
@@ -519,8 +539,8 @@ namespace engine::script {
 
 			// `CFrame * Vector3` transforms a point into the frame's space,
 			// which is the other half of the same idiom.
-			if (lua_touserdatatagged(state, 2, TAG_VECTOR3) != nullptr) {
-				*PushVector3(state) = left.PointToWorldSpace(CheckVector3(state, 2));
+			if (lua_isvector(state, 2)) {
+				PushVector3(state, left.PointToWorldSpace(CheckVector3(state, 2)));
 				return 1;
 			}
 
@@ -555,12 +575,6 @@ namespace engine::script {
 		}
 
 		// --- CFrame methods ---------------------------------------------------
-		//
-		// **Held in one table in the registry rather than pushed as a fresh
-		// closure per lookup.** `frame:Inverse()` in a per-frame loop would
-		// otherwise allocate a C closure on every call, and CFrame maths is
-		// exactly the thing scripts do in loops. `CFrameIndex` reads the table;
-		// `OpenValues` builds it once.
 
 		int CFrameInverse(lua_State *state) {
 			*PushCFrame(state) = CheckCFrame(state, 1).Inverse();
@@ -595,22 +609,22 @@ namespace engine::script {
 		}
 
 		int CFramePointToWorld(lua_State *state) {
-			*PushVector3(state) = CheckCFrame(state, 1).PointToWorldSpace(CheckVector3(state, 2));
+			PushVector3(state, CheckCFrame(state, 1).PointToWorldSpace(CheckVector3(state, 2)));
 			return 1;
 		}
 
 		int CFramePointToObject(lua_State *state) {
-			*PushVector3(state) = CheckCFrame(state, 1).PointToObjectSpace(CheckVector3(state, 2));
+			PushVector3(state, CheckCFrame(state, 1).PointToObjectSpace(CheckVector3(state, 2)));
 			return 1;
 		}
 
 		int CFrameVectorToWorld(lua_State *state) {
-			*PushVector3(state) = CheckCFrame(state, 1).VectorToWorldSpace(CheckVector3(state, 2));
+			PushVector3(state, CheckCFrame(state, 1).VectorToWorldSpace(CheckVector3(state, 2)));
 			return 1;
 		}
 
 		int CFrameVectorToObject(lua_State *state) {
-			*PushVector3(state) = CheckCFrame(state, 1).VectorToObjectSpace(CheckVector3(state, 2));
+			PushVector3(state, CheckCFrame(state, 1).VectorToObjectSpace(CheckVector3(state, 2)));
 			return 1;
 		}
 
@@ -648,7 +662,7 @@ namespace engine::script {
 			float angle = 0.0f;
 			CheckCFrame(state, 1).ToAxisAngle(axis, angle);
 
-			*PushVector3(state) = axis;
+			PushVector3(state, axis);
 			lua_pushnumber(state, angle);
 			return 2;
 		}
@@ -693,7 +707,6 @@ namespace engine::script {
 			{nullptr, nullptr},
 		};
 
-		// The registry key the table above is parked under.
 		constexpr const char *CFRAME_METHOD_TABLE = "engine.cframe.methods";
 
 		// The fields `CFrameIndex` answers before it looks for a method.
@@ -740,7 +753,7 @@ namespace engine::script {
 		void PushCFrameField(lua_State *state, const CFrame &value, CFrameField field) {
 			switch (field) {
 			case CFrameField::Position:
-				*PushVector3(state) = value.Position;
+				PushVector3(state, value.Position);
 				return;
 			case CFrameField::Rotation:
 				*PushCFrame(state) = value.RotationOnly();
@@ -755,16 +768,16 @@ namespace engine::script {
 				lua_pushnumber(state, value.Position.Z);
 				return;
 			case CFrameField::RightVector:
-				*PushVector3(state) = value.RightVector();
+				PushVector3(state, value.RightVector());
 				return;
 			case CFrameField::UpVector:
-				*PushVector3(state) = value.UpVector();
+				PushVector3(state, value.UpVector());
 				return;
 			case CFrameField::LookVector:
-				*PushVector3(state) = value.LookVector();
+				PushVector3(state, value.LookVector());
 				return;
 			case CFrameField::ZVector:
-				*PushVector3(state) = value.ZVector();
+				PushVector3(state, value.ZVector());
 				return;
 			}
 		}
@@ -780,30 +793,9 @@ namespace engine::script {
 				return 1;
 			}
 
-			// A method, from the one table built at open time. Missing keys fall
-			// through to the error below rather than returning nil, which is
-			// what turns `frame:Inverze()` into a line number instead of
-			// "attempt to call a nil value".
-			lua_getfield(state, LUA_REGISTRYINDEX, CFRAME_METHOD_TABLE);
-			lua_getfield(state, -1, field);
-			if (!lua_isnil(state, -1)) {
-				lua_remove(state, -2);
-				return 1;
-			}
-			lua_pop(state, 2);
+			if (PushMethod(state, CFRAME_METHOD_TABLE, field)) return 1;
 
 			luaL_errorL(state, "CFrame has no member '%s'", field);
-		}
-
-		// **Value equality, not identity.** `Vector3.new(1, 2, 3) ==
-		// Vector3.new(1, 2, 3)` is true in Roblox and was false here, because
-		// two userdata are two objects - so every comparison an author wrote
-		// against a constructed value silently failed. Roblox's semantics are
-		// what a script expects, and a value type whose equality is identity is
-		// not a value type.
-		int Vector3Equal(lua_State *state) {
-			lua_pushboolean(state, CheckVector3(state, 1) == CheckVector3(state, 2));
-			return 1;
 		}
 
 		int Color3Equal(lua_State *state) {
@@ -829,65 +821,145 @@ namespace engine::script {
 			return 1;
 		}
 
-		int Vector3Add(lua_State *state) {
-			*PushVector3(state) = CheckVector3(state, 1) + CheckVector3(state, 2);
-			return 1;
-		}
-
-		int Vector3Sub(lua_State *state) {
-			*PushVector3(state) = CheckVector3(state, 1) - CheckVector3(state, 2);
-			return 1;
-		}
-
-		int Vector3Mul(lua_State *state) {
-			if (lua_isnumber(state, 2)) {
-				*PushVector3(state) = CheckVector3(state, 1) * static_cast<float>(lua_tonumber(state, 2));
-				return 1;
-			}
-			if (lua_isnumber(state, 1)) {
-				*PushVector3(state) = CheckVector3(state, 2) * static_cast<float>(lua_tonumber(state, 1));
-				return 1;
-			}
-			*PushVector3(state) = CheckVector3(state, 1) * CheckVector3(state, 2);
-			return 1;
-		}
-
-		int Vector3Unm(lua_State *state) {
-			*PushVector3(state) = -CheckVector3(state, 1);
-			return 1;
-		}
-
-		// **The vector has to be on the left, and that is not an oversight.**
-		// Luau calls `__div` whichever operand carried the metatable, so `2 / v`
-		// arrives here too - and Roblox's operator table has no `number /
-		// Vector3` row. Answering one would be inventing arithmetic rather than
-		// matching it, so `CheckVector3` refuses the first argument and names the
-		// type. `2 * v` is different: Roblox does define it, and `Vector3Mul`
-		// handles it.
-		int Vector3Div(lua_State *state) {
-			const Vector3 left = CheckVector3(state, 1);
-
-			if (lua_isnumber(state, 2)) {
-				*PushVector3(state) = left / static_cast<float>(lua_tonumber(state, 2));
-				return 1;
-			}
-
-			*PushVector3(state) = left / CheckVector3(state, 2);
-			return 1;
-		}
-
-		// `//`, which floors each quotient - the same thing Luau's `//` does to
-		// two numbers, applied per component.
+		// `v // w`, which floors each quotient. The VM floors `v // n` itself
+		// and hands a vector divisor here; the other operators on two vectors
+		// or a vector and a number never reach a metamethod.
 		int Vector3Idiv(lua_State *state) {
-			const Vector3 left = CheckVector3(state, 1);
-
-			if (lua_isnumber(state, 2)) {
-				*PushVector3(state) = (left / static_cast<float>(lua_tonumber(state, 2))).Floor();
-				return 1;
-			}
-
-			*PushVector3(state) = (left / CheckVector3(state, 2)).Floor();
+			PushVector3(state, (CheckVector3(state, 1) / CheckVector3(state, 2)).Floor());
 			return 1;
+		}
+
+		// --- what the VM reaches without `__index` ---------------------------
+		//
+		// `v:Dot(w)` through `__index` was two C calls and two string hashes:
+		// `__index` found the method in a registry table and handed back a
+		// closure the VM then called. The VM numbers a string with an atom the
+		// runtime chooses, and calls a tag's `__namecall` handler with it
+		// directly, so a method is one array read. Only method and property
+		// names get an atom (see `MethodAtom`); every other string keeps the
+		// plain path.
+
+		// Every method and property name, numbered, and each value type's
+		// function per number.
+		struct MethodAtomTable {
+			std::unordered_map<std::string_view, int16_t> Atoms;
+			std::vector<std::string_view> Names;
+			std::vector<lua_CFunction> Vector3, Color3, CFrame;
+		};
+
+		const MethodAtomTable &MethodAtoms() {
+			static const MethodAtomTable table = [] {
+				MethodAtomTable made;
+				const auto number = [&made](std::string_view name) {
+					const auto [found, added] =
+						made.Atoms.try_emplace(name, static_cast<int16_t>(made.Names.size()));
+					if (added) made.Names.push_back(name);
+					return static_cast<size_t>(found->second);
+				};
+				const auto values = [&number](const luaL_Reg *methods, std::vector<lua_CFunction> &into) {
+					for (const luaL_Reg *entry = methods; entry->name != nullptr; entry++) {
+						const size_t slot = number(entry->name);
+						if (into.size() <= slot) into.resize(slot + 1, nullptr);
+						into[slot] = entry->func;
+					}
+				};
+				values(VECTOR3_METHODS, made.Vector3);
+				values(COLOR3_METHODS, made.Color3);
+				values(CFRAME_METHODS, made.CFrame);
+				for (const InstanceMethod &method : NeutralInstanceMethods())
+					number(method.Name);
+				for (const EcsInstanceMethodDescriptor &method : EcsInstanceMethods())
+					number(method.Name);
+				// The classes registered by the first chunk load. A class added
+				// later keeps the full lookup for a name only it declares.
+				// `Spelling` is interned text that lives as long as the process.
+				for (uint32_t index = 0; index < ecs::Classes::Count(); index++) {
+					for (const ecs::PropertyDescriptor &property :
+						 ecs::Classes::Describe(ecs::ClassId(index)).Properties) {
+						if (!property.Scriptable) continue;
+						if (made.Names.size() >= INT16_MAX) break;
+						number(property.Spelling);
+					}
+				}
+				return made;
+			}();
+			return table;
+		}
+
+		// Calls the method a namecall names on the value at index one. A name
+		// that is no method of this type goes through `__index` and is called,
+		// which is what the VM does when a metatable has no `__namecall`, so
+		// `v:Magnitude()` still fails as calling a number.
+		int CallValueMethod(lua_State *state, const std::vector<lua_CFunction> &methods) {
+			int atom = -1;
+			const char *name = lua_namecallatom(state, &atom);
+			if (name == nullptr) luaL_errorL(state, "a method call needs a name");
+			if (atom >= 0 && static_cast<size_t>(atom) < methods.size() && methods[static_cast<size_t>(atom)])
+				return methods[static_cast<size_t>(atom)](state);
+			const int count = lua_gettop(state);
+			lua_getfield(state, 1, name);
+			lua_insert(state, 1);
+			lua_call(state, count, LUA_MULTRET);
+			return lua_gettop(state);
+		}
+
+		int Vector3Namecall(lua_State *state) {
+			return CallValueMethod(state, MethodAtoms().Vector3);
+		}
+		int Color3Namecall(lua_State *state) {
+			return CallValueMethod(state, MethodAtoms().Color3);
+		}
+		int CFrameNamecall(lua_State *state) {
+			return CallValueMethod(state, MethodAtoms().CFrame);
+		}
+
+		// The VM's direct entry for a namecall whose name has an atom. It has
+		// already put the receiver and arguments where `__namecall` finds them.
+		template <lua_CFunction NAMECALL> int DirectNamecall(lua_State *state, void *, int, uint16_t *, int) {
+			return NAMECALL(state);
+		}
+
+		// Number fields the VM reads with no call at all: `p.X` in a loop over
+		// thousands of points was a C call per read.
+		template <class T, float T::*MEMBER> void DirectField(void *data, void *result) {
+			lua_userdatadirectfield_setnumber(result, static_cast<const T *>(data)->*MEMBER);
+		}
+
+		void CFrameDirectX(void *data, void *result) {
+			lua_userdatadirectfield_setnumber(result, static_cast<const CFrame *>(data)->Position.X);
+		}
+		void CFrameDirectY(void *data, void *result) {
+			lua_userdatadirectfield_setnumber(result, static_cast<const CFrame *>(data)->Position.Y);
+		}
+		void CFrameDirectZ(void *data, void *result) {
+			lua_userdatadirectfield_setnumber(result, static_cast<const CFrame *>(data)->Position.Z);
+		}
+
+		// Gives a type's metatable to its tag, its `__namecall`, and the direct
+		// entries above. The fields must answer exactly what `__index` answers
+		// for the same names, since the VM asks them first.
+		void InstallDirectAccess(
+			lua_State *state,
+			const char *name,
+			int tag,
+			lua_CFunction namecall,
+			lua_UserdataDirectNamecall direct,
+			std::initializer_list<std::pair<const char *, lua_UserdataDirectFieldGet>> fields
+		) {
+			luaL_getmetatable(state, name);
+			PushUnprofiledFunction(state, namecall, "__namecall");
+			lua_setfield(state, -2, "__namecall");
+			lua_getuserdatametatable(state, tag);
+			const bool known = lua_istable(state, -1);
+			lua_pop(state, 1);
+			if (known) {
+				lua_pop(state, 1);
+			} else {
+				lua_setuserdatametatable(state, tag);
+			}
+			lua_registeruserdatadirectaccess(state, tag, nullptr, nullptr, direct);
+			for (const auto &[field, get] : fields)
+				lua_registeruserdatadirectfieldget(state, tag, field, get);
 		}
 
 		// Registers one value type: a metatable carrying `__index` and a global
@@ -908,7 +980,7 @@ namespace engine::script {
 		) {
 			luaL_newmetatable(state, name);
 
-			lua_pushcfunction(state, index, "__index");
+			PushUnprofiledFunction(state, index, "__index");
 			lua_setfield(state, -2, "__index");
 
 			// **What `typeof` actually reads.** Luau's `typeof` is a fastcall
@@ -933,18 +1005,18 @@ namespace engine::script {
 
 			for (const auto &entry : METAMETHODS) {
 				if (entry.Function != nullptr) {
-					lua_pushcfunction(state, entry.Function, entry.Field);
+					PushUnprofiledFunction(state, entry.Function, entry.Field);
 					lua_setfield(state, -2, entry.Field);
 				}
 			}
 
 			if (multiply != nullptr) {
-				lua_pushcfunction(state, multiply, "__mul");
+				PushUnprofiledFunction(state, multiply, "__mul");
 				lua_setfield(state, -2, "__mul");
 			}
 
 			if (toString != nullptr) {
-				lua_pushcfunction(state, toString, "__tostring");
+				PushUnprofiledFunction(state, toString, "__tostring");
 				lua_setfield(state, -2, "__tostring");
 			}
 
@@ -960,6 +1032,22 @@ namespace engine::script {
 			RegisterProfiledFunctions(state, constructors);
 			lua_setglobal(state, name);
 		}
+	}
+
+	int16_t MethodAtom(lua_State *, const char *text, size_t length) {
+		const auto &atoms = MethodAtoms().Atoms;
+		const auto found = atoms.find(std::string_view(text, length));
+		return found != atoms.end() ? found->second : -1;
+	}
+
+	std::string_view MethodAtomName(int atom) {
+		const auto &names = MethodAtoms().Names;
+		return atom >= 0 && static_cast<size_t>(atom) < names.size() ? names[static_cast<size_t>(atom)]
+																	 : std::string_view();
+	}
+
+	size_t MethodAtomCount() {
+		return MethodAtoms().Names.size();
 	}
 
 	void *NewTypedUserdata(lua_State *state, size_t bytes, int tag, const char *metatable) {
@@ -979,10 +1067,8 @@ namespace engine::script {
 		return lua_newuserdatataggedwithmetatable(state, bytes, tag);
 	}
 
-	core::Vector3 *PushVector3(lua_State *state) {
-		void *memory = NewTypedUserdata(state, sizeof(core::Vector3), TAG_VECTOR3, "Vector3");
-		auto *value = new (memory) core::Vector3();
-		return value;
+	void PushVector3(lua_State *state, const core::Vector3 &value) {
+		lua_pushvector(state, value.X, value.Y, value.Z);
 	}
 
 	core::Color3 *PushColor3(lua_State *state) {
@@ -997,12 +1083,12 @@ namespace engine::script {
 		return value;
 	}
 
-	core::Vector3 &CheckVector3(lua_State *state, int index) {
-		void *value = lua_touserdatatagged(state, index, TAG_VECTOR3);
+	core::Vector3 CheckVector3(lua_State *state, int index) {
+		const float *value = lua_tovector(state, index);
 		if (value == nullptr) {
 			luaL_typeerrorL(state, index, "Vector3");
 		}
-		return *static_cast<core::Vector3 *>(value);
+		return core::Vector3{value[0], value[1], value[2]};
 	}
 
 	core::Color3 &CheckColor3(lua_State *state, int index) {
@@ -1189,7 +1275,7 @@ namespace engine::script {
 			lua_State *state, const char *global, const char *field, const core::Vector3 &value
 		) {
 			lua_getglobal(state, global);
-			*PushVector3(state) = value;
+			PushVector3(state, value);
 			lua_setfield(state, -2, field);
 			lua_pop(state, 1);
 		}
@@ -1237,24 +1323,19 @@ namespace engine::script {
 			Vector3Index,
 			Vector3ToString,
 			vectorConstructors,
-			Vector3Mul,
-			Vector3Equal,
-			Vector3Add,
-			Vector3Sub,
-			Vector3Unm,
-			Vector3Div,
+			nullptr,
+			nullptr,
+			nullptr,
+			nullptr,
+			nullptr,
+			nullptr,
 			Vector3Idiv
 		);
 		InstallValueType(state, "Color3", Color3Index, nullptr, colorConstructors, nullptr, Color3Equal);
-		// The method table, parked in the registry before anything can index a
-		// CFrame. `CFrameIndex` reads it; building it once is what keeps
-		// `frame:Inverse()` in a loop from allocating a closure per call.
-		lua_newtable(state);
-		for (const luaL_Reg *entry = CFRAME_METHODS; entry->name != nullptr; entry++) {
-			lua_pushcfunction(state, entry->func, entry->name);
-			lua_setfield(state, -2, entry->name);
-		}
-		lua_setfield(state, LUA_REGISTRYINDEX, CFRAME_METHOD_TABLE);
+		// Before anything can index a value of these types.
+		OpenMethods(state, VECTOR3_METHOD_TABLE, VECTOR3_METHODS);
+		OpenMethods(state, COLOR3_METHOD_TABLE, COLOR3_METHODS);
+		OpenMethods(state, CFRAME_METHOD_TABLE, CFRAME_METHODS);
 
 		InstallValueType(
 			state,
@@ -1291,6 +1372,51 @@ namespace engine::script {
 		SetVectorConstant(state, "Vector3", "xAxis", core::Vector3::XAxis);
 		SetVectorConstant(state, "Vector3", "yAxis", core::Vector3::YAxis);
 		SetVectorConstant(state, "Vector3", "zAxis", core::Vector3::ZAxis);
+
+		// Before any script loads: the VM numbers a chunk's names as it loads it.
+		lua_callbacks(state)->useratom = MethodAtom;
+		// **A `Vector3` is Luau's native vector**, so arithmetic, `==` and
+		// `X`, `Y`, `Z` (either case) run in the VM and a result costs no
+		// allocation. Every vector shares one metatable, set through a value:
+		// it carries `__type`, which is what `typeof` answers for a vector, and
+		// `__index` and `__namecall` for everything past the components.
+		luaL_getmetatable(state, "Vector3");
+		PushUnprofiledFunction(state, Vector3Namecall, "__namecall");
+		lua_setfield(state, -2, "__namecall");
+		lua_pushvector(state, 0.0f, 0.0f, 0.0f);
+		lua_insert(state, -2);
+		lua_setmetatable(state, -2);
+		lua_pop(state, 1);
+		InstallDirectAccess(
+			state,
+			"Color3",
+			TAG_COLOR3,
+			Color3Namecall,
+			DirectNamecall<Color3Namecall>,
+			{
+				{"R", DirectField<Color3, &Color3::R>},
+				{"r", DirectField<Color3, &Color3::R>},
+				{"G", DirectField<Color3, &Color3::G>},
+				{"g", DirectField<Color3, &Color3::G>},
+				{"B", DirectField<Color3, &Color3::B>},
+				{"b", DirectField<Color3, &Color3::B>},
+			}
+		);
+		InstallDirectAccess(
+			state,
+			"CFrame",
+			TAG_CFRAME,
+			CFrameNamecall,
+			DirectNamecall<CFrameNamecall>,
+			{
+				{"X", CFrameDirectX},
+				{"x", CFrameDirectX},
+				{"Y", CFrameDirectY},
+				{"y", CFrameDirectY},
+				{"Z", CFrameDirectZ},
+				{"z", CFrameDirectZ},
+			}
+		);
 	}
 
 }

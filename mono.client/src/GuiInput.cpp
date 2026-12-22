@@ -140,13 +140,15 @@ namespace client {
 		float projectionAspect,
 		const engine::core::CFrame *geometryFrame
 	) {
-		// Every press and release edge, then the level. The router is level
+		// Every press and release edge of the mouse and each finger, then the
+		// mouse's level. The router is level
 		// based, so without the samples a click that went down and up between
 		// two frames would never reach it.
 		const auto routePointer = [&](engine::gui::Pointer pointer) {
 			pointer = engine::render::RouteGuiPointer(
 				store, list, screen, router, pointer, camera, cameraFrame, projectionAspect, geometryFrame
 			);
+			engine::render::RouteHeldTool(store, list, router, pointer);
 			const auto events = router.Update(store, list, pointer);
 			out.Pointer.insert(out.Pointer.end(), events.begin(), events.end());
 		};
@@ -155,6 +157,9 @@ namespace client {
 			edge.Position = sample.Position;
 			edge.Down = sample.Down;
 			edge.Cancelled = sample.Cancelled;
+			edge.Tapped = sample.Tapped;
+			edge.Finger = sample.Finger;
+			edge.Inside = edge.Inside || sample.Finger != 0;
 			edge.Wheel = 0.0f;
 			routePointer(edge);
 		}

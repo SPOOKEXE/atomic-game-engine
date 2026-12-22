@@ -17,8 +17,8 @@
 // re-exports the GIF with a frame added. The numbers are in the baked texture
 // already; this is how they reach the thing that plays it.
 //
-// **Nothing here reads a texture.** `scene` depends on `core`, `ecs` and
-// `spatial` and that list is not growing - AGENTS.md - so this takes three
+// **Nothing here reads a texture.** `scene` may not link `assets` -
+// AGENTS.md - so this takes three
 // numbers from whoever *did* read the texture rather than taking
 // `assets::TextureData` and pulling them out. The client's content pump is that
 // caller today, the same one that calls `RecordMesh` two lines above.

@@ -25,6 +25,7 @@
 #include <engine/core/types/Rect.hpp>
 #include <engine/core/types/Vector2.hpp>
 #include <engine/gui/DrawList.hpp>
+#include <engine/gui/ShapeGeometry.hpp>
 #include <engine/render/interface/GlyphAtlas.hpp>
 #include <engine/render/interface/ShapedGlyphAtlas.hpp>
 #include <engine/render/resources/Flipbook.hpp>
@@ -68,14 +69,32 @@ namespace engine::render {
 		uint8_t B = 255;
 		uint8_t A = 255;
 		//@}
+
+		// How far inside a softened edge this is, in canvas pixels, negative
+		// outside. The shader divides it by how much of the canvas a fragment
+		// spans, so an edge fades over one device pixel at any density or
+		// distance. The default is well inside.
+		float Inside = 1.0f;
+
+		// The command's clip in canvas pixels, which `interface.frag` tests per
+		// fragment. Carried per vertex so engine-shaded commands with different
+		// clips share one draw; the default clips nothing.
+		//@{
+		float ClipMinX = -UNCLIPPED;
+		float ClipMinY = -UNCLIPPED;
+		float ClipMaxX = UNCLIPPED;
+		float ClipMaxY = UNCLIPPED;
+		//@}
+
+		static constexpr float UNCLIPPED = 1.0e30f;
 	};
 
-	// A run of indices sharing one texture and one scissor.
+	// A run of indices sharing one texture, shader and mask state.
 	//
-	// **Split by scissor as well as by texture**, because a clip is a pipeline
-	// state rather than a vertex attribute: two elements clipped differently
-	// cannot be one draw however alike their pixels are. That is the whole
-	// reason this type exists instead of one index buffer.
+	// **Not split by clip for the engine's own shader**, because each vertex
+	// carries its command's clip and `interface.frag` tests it. A node canvas
+	// whose elements each clip to themselves was a draw per element. An authored
+	// shader reads only the batch's clip, so its runs still split on clip.
 	//
 	// @since v0.8
 	// A batch's clip rectangle, in the target attachment's device pixels.
@@ -158,7 +177,9 @@ namespace engine::render {
 		size_t FirstCommand = 0;
 		//@}
 
-		// The scissor, in canvas pixels.
+		// The clip in canvas pixels: the command's own for an authored shader,
+		// and the union of its commands' clips otherwise. The scissor is drawn
+		// from it, so it is only an early-out for the per-vertex test.
 		core::Rect Clip;
 
 		// Which content name to sample, or an invalid name for the atlas.
@@ -253,6 +274,9 @@ namespace engine::render {
 		// @param shapedAtlas Optional atlas used to resolve shaped glyphs.
 		// @param fonts       Font package used to rasterise shaped glyphs.
 		// @param shapedUse   Use marker passed to the shaped atlas for cache aging.
+		// @param density     Target pixels per canvas pixel. Text is rasterised at
+		//        the target's own pixels. At one, rounded shapes go onto whole
+		//        pixels as the square ones beside them do.
 		void Build(
 			const gui::DrawList &list,
 			const GlyphAtlas &atlas,
@@ -260,7 +284,8 @@ namespace engine::render {
 			const std::function<InterfaceImageInfo(ecs::Entity)> &viewports = {},
 			ShapedGlyphAtlas *shapedAtlas = nullptr,
 			const gui::FontPackage *fonts = nullptr,
-			uint64_t shapedUse = 0
+			uint64_t shapedUse = 0,
+			float density = 1.0f
 		);
 
 		// The vertices, valid until the next `Build`.
@@ -304,21 +329,23 @@ namespace engine::render {
 		static Rotation TurnOf(const gui::DrawCommand &command);
 
 		void Push(const core::Rect &bounds, const core::Rect &uv, uint32_t colour, const Rotation &turn);
-		void PushRounded(
+
+		// Draws a rounded fill or an outline from `gui::ResolveShapeEdges`.
+		//
+		// @param shape  The shape, in canvas pixels.
+		// @param bounds What the UVs are measured against.
+		// @param uv     The rectangle to map across `bounds`.
+		// @param colour The flat colour.
+		// @param turn   The command's rotation.
+		// @param fades  Whether the fragment shader fades a softened edge. An
+		//        authored one does not, so its shape stops at the edge instead.
+		void PushShape(
+			const gui::ShapeRequest &shape,
 			const core::Rect &bounds,
 			const core::Rect &uv,
-			float radius,
 			uint32_t colour,
-			const Rotation &turn
-		);
-		void PushRoundedOutline(
-			const core::Rect &bounds,
-			float radius,
-			float thickness,
-			gui::LineJoin join,
-			const core::Vector2 &uv,
-			uint32_t colour,
-			const Rotation &turn
+			const Rotation &turn,
+			bool fades
 		);
 
 		// --- the gradient -----------------------------------------------------
@@ -333,6 +360,9 @@ namespace engine::render {
 
 		// The ramp for the command being built, or null.
 		const gui::DrawGradient *Ramp = nullptr;
+
+		// The clip of the command being built, written into each of its vertices.
+		core::Rect VertexClip;
 
 		// The colour a point takes, with the active ramp applied.
 		//
@@ -360,7 +390,7 @@ namespace engine::render {
 		// @param colour  The flat colour to ramp.
 		// @param turn    The command's rotation.
 		void PushShaded(
-			std::span<const core::Vector2> polygon,
+			std::span<const gui::ShapeVertex> polygon,
 			const core::Rect &bounds,
 			const core::Rect &uv,
 			uint32_t colour,
@@ -369,7 +399,7 @@ namespace engine::render {
 
 		// One vertex, with the ramp and the rotation applied.
 		void PushVertex(
-			const core::Vector2 &point,
+			const gui::ShapeVertex &point,
 			const core::Rect &bounds,
 			const core::Rect &uv,
 			uint32_t colour,
@@ -380,10 +410,9 @@ namespace engine::render {
 		std::vector<uint32_t> IndexData;
 		std::vector<InterfaceBatch> BatchData;
 
-		// Scratch for `PushShaded`'s clipping, kept so a frame of gradients does
-		// not allocate once per band.
-		std::vector<core::Vector2> ClipFront;
-		std::vector<core::Vector2> ClipBack;
-		std::vector<float> RampStops;
+		// Scratch for one shape and for its pieces along a ramp, kept so a frame
+		// of either allocates once.
+		gui::ShapeTriangles Shape;
+		gui::ShapeTriangles Pieces;
 	};
 }

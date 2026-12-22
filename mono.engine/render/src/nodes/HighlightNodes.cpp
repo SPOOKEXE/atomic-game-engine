@@ -1,4 +1,4 @@
-// Roblox `Highlight`s, drawn by the transparent node after its last draw.
+// The `highlights` node: Roblox `Highlight`s over the finished scene image.
 //
 // Two steps. The mask pass draws every camera row a highlight covers into an
 // R8 mask, one `DrawSlots` per highlight with `SecondarySlotMask` picking its
@@ -12,10 +12,10 @@
 #include "RenderTypes.hpp"
 #include "RendererAccess.hpp"
 #include "capture/ViewRecording.hpp"
+#include "pipeline/RenderCounters.hpp"
 #include "resources/GpuHeap.hpp"
 
 #include <engine/core/Log.hpp>
-#include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/gui/Highlights.hpp>
 
@@ -67,11 +67,10 @@ namespace engine::render {
 		uint32_t Width = 0;
 		uint32_t Height = 0;
 		// By `gui::HighlightDepthMode`: Occluded tests depth, AlwaysOnTop does not.
-		std::array<SDL_GPUGraphicsPipeline *, 2> Masks{};
-		std::array<SDL_GPUGraphicsPipeline *, 2> PackedMasks{};
-		bool MasksTried = false;
-		// One composite per target format the transparent node has written.
-		std::vector<std::pair<SDL_GPUTextureFormat, SDL_GPUGraphicsPipeline *>> Composites;
+		std::array<TargetPipeline, 2> Masks{};
+		std::array<TargetPipeline, 2> PackedMasks{};
+		TargetPipeline Composite;
+		bool PipelinesTried = false;
 		// Per slot, whether the highlight being drawn covers it.
 		std::vector<uint8_t> Selected;
 
@@ -81,21 +80,20 @@ namespace engine::render {
 		~HighlightResources() {
 			if (Device == nullptr) return;
 			if (Mask != nullptr) gpu::ReleaseTexture(Device, Mask);
-			for (SDL_GPUGraphicsPipeline *pipeline : Masks)
-				if (pipeline != nullptr) SDL_ReleaseGPUGraphicsPipeline(Device, pipeline);
-			for (SDL_GPUGraphicsPipeline *pipeline : PackedMasks)
-				if (pipeline != nullptr) SDL_ReleaseGPUGraphicsPipeline(Device, pipeline);
-			for (auto &[format, pipeline] : Composites)
-				if (pipeline != nullptr) SDL_ReleaseGPUGraphicsPipeline(Device, pipeline);
 		}
 
 		// The mask pipelines, from the opaque pipeline's vertex layout and depth
 		// format with the shadow vertex stages and an R8 target. Both faces are
 		// drawn and the depth is pulled toward the eye a touch, so a surface
 		// passes the test against the depth the opaque pass wrote for it.
-		bool EnsureMasks(RendererAccess::Impl &state) {
-			if (MasksTried) return Masks[0] && Masks[1] && PackedMasks[0] && PackedMasks[1];
-			MasksTried = true;
+		//
+		// @param image The format of the image the highlights go over.
+		bool EnsurePipelines(RendererAccess::Impl &state, SDL_GPUTextureFormat image) {
+			const auto ready = [&] {
+				return Masks[0] && Masks[1] && PackedMasks[0] && PackedMasks[1] && Composite;
+			};
+			if (PipelinesTried) return ready();
+			PipelinesTried = true;
 			SDL_GPUShader *vertex = state.LoadShader("shadow.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 6);
 			SDL_GPUShader *packedVertex =
 				state.LoadShader("packed-shadow.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 2, 5);
@@ -121,54 +119,41 @@ namespace engine::render {
 						mode == static_cast<size_t>(gui::HighlightDepthMode::Occluded);
 					info.vertex_shader = vertex;
 					info.vertex_input_state = state.VariantOpaqueInfo.vertex_input_state;
-					Masks[mode] = SDL_CreateGPUGraphicsPipeline(state.Device, &info);
+					Masks[mode] = state.Graphics.Create(info);
 					info.vertex_shader = packedVertex;
 					info.vertex_input_state = SDL_GPUVertexInputState{};
-					PackedMasks[mode] = SDL_CreateGPUGraphicsPipeline(state.Device, &info);
+					PackedMasks[mode] = state.Graphics.Create(info);
 					if (Masks[mode] == nullptr || PackedMasks[mode] == nullptr)
 						ENGINE_ERROR("highlight mask pipeline: {}", SDL_GetError());
 				}
 			}
-			if (vertex != nullptr) SDL_ReleaseGPUShader(state.Device, vertex);
-			if (packedVertex != nullptr) SDL_ReleaseGPUShader(state.Device, packedVertex);
-			if (fragment != nullptr) SDL_ReleaseGPUShader(state.Device, fragment);
+			state.Graphics.ReleaseShader(vertex);
+			state.Graphics.ReleaseShader(packedVertex);
+			state.Graphics.ReleaseShader(fragment);
 			state.HighlightMaskPipelines = Masks;
 			state.PackedHighlightMaskPipelines = PackedMasks;
-			return Masks[0] && Masks[1] && PackedMasks[0] && PackedMasks[1];
-		}
-
-		// The composite for one target format, built the first time it is asked for.
-		SDL_GPUGraphicsPipeline *CompositeFor(RendererAccess::Impl &state, SDL_GPUTextureFormat format) {
-			for (const auto &[known, pipeline] : Composites)
-				if (known == format) return pipeline;
-			SDL_GPUGraphicsPipeline *pipeline = nullptr;
-			SDL_GPUShader *vertex = state.LoadShader("overlay.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
-			SDL_GPUShader *fragment = state.LoadShader("highlight.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
-			if (vertex != nullptr && fragment != nullptr) {
-				SDL_GPUColorTargetDescription target{};
-				target.format = format;
-				target.blend_state.enable_blend = true;
-				target.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
-				target.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
-				target.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
-				target.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
-				target.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
-				target.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-				SDL_GPUGraphicsPipelineCreateInfo info{};
-				info.vertex_shader = vertex;
-				info.fragment_shader = fragment;
-				info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-				info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-				info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-				info.target_info.color_target_descriptions = &target;
-				info.target_info.num_color_targets = 1;
-				pipeline = SDL_CreateGPUGraphicsPipeline(state.Device, &info);
-				if (pipeline == nullptr) ENGINE_ERROR("highlight composite pipeline: {}", SDL_GetError());
-			}
-			if (vertex != nullptr) SDL_ReleaseGPUShader(state.Device, vertex);
-			if (fragment != nullptr) SDL_ReleaseGPUShader(state.Device, fragment);
-			Composites.emplace_back(format, pipeline);
-			return pipeline;
+			// The styles blend over the image and leave its alpha.
+			state.EnsureFullscreen(
+				Composite,
+				"highlight.frag",
+				1,
+				1,
+				std::array{image},
+				{
+					.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA,
+					.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA,
+					.color_blend_op = SDL_GPU_BLENDOP_ADD,
+					.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO,
+					.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE,
+					.alpha_blend_op = SDL_GPU_BLENDOP_ADD,
+					.color_write_mask = 0,
+					.enable_blend = true,
+					.enable_color_write_mask = false,
+					.padding1 = 0,
+					.padding2 = 0,
+				}
+			);
+			return ready();
 		}
 
 		bool EnsureMask(uint32_t width, uint32_t height) {
@@ -189,12 +174,15 @@ namespace engine::render {
 		}
 	};
 
-	bool ViewRecording::RecordHighlights(const Impl::NamedTexture &target, SDL_GPUTexture *depth) {
-		const View &view = *Request.Source;
+	bool ViewRecording::RecordNodeHighlights(const graph::RunContext &context) {
+		if (!Live.Activity.Highlights) return true;
+		const auto target = ReadPort(context, core::Name("colour"));
+		const auto depth = ReadPort(context, core::Name("depth"));
+		const View &view = *Input.Source;
 		const size_t styleCount = std::min(view.Highlights.size(), gui::MAX_HIGHLIGHTS);
-		const uint32_t cameraCount = static_cast<uint32_t>(OpaqueCount) + TransparentCount;
-		if (styleCount == 0 || view.HighlightSources.empty() || !HaveInstances || cameraCount == 0 ||
-			!target.IsValid() || depth == nullptr)
+		const uint32_t cameraCount = static_cast<uint32_t>(Prepared.OpaqueCount) + Prepared.TransparentCount;
+		if (styleCount == 0 || view.HighlightSources.empty() || !Prepared.HaveInstances || cameraCount == 0 ||
+			!target.IsValid() || !HoldsDepth(depth.Format) || !depth.IsValid())
 			return true;
 		ENGINE_PROFILE_CAT("highlights", core::ProfileCategory::Render);
 		if (!State->Highlights) {
@@ -202,8 +190,7 @@ namespace engine::render {
 			State->Highlights->Device = State->Device;
 		}
 		HighlightResources &resources = *State->Highlights;
-		SDL_GPUGraphicsPipeline *const composite = resources.CompositeFor(*State, target.Format);
-		if (!resources.EnsureMasks(*State) || composite == nullptr) return true;
+		if (!resources.EnsurePipelines(*State, target.Format)) return true;
 		if (!resources.EnsureMask(target.Width, target.Height)) {
 			ENGINE_ERROR("highlights: could not allocate a {}x{} mask", target.Width, target.Height);
 			return true;
@@ -229,7 +216,7 @@ namespace engine::render {
 		std::vector<uint8_t> &styleOfSlot = resources.Selected;
 		styleOfSlot.assign(State->SlotMesh.size(), 0);
 		for (uint32_t index = 0; index < cameraCount; ++index) {
-			const uint32_t slot = SceneCount + index;
+			const uint32_t slot = Prepared.SceneCount + index;
 			if (slot >= styleOfSlot.size() || index >= State->DrawOrder.size()) break;
 			const uint32_t row = State->DrawOrder[index];
 			if (row >= State->SceneInstances.size()) continue;
@@ -244,30 +231,43 @@ namespace engine::render {
 		if (std::all_of(rowsPerStyle.begin(), rowsPerStyle.end(), [](uint32_t rows) { return rows == 0; }))
 			return true;
 
+		InvalidateBackgroundTexture(target.Texture, context.Kind);
+		EnterNamedPass(context.Name);
 		SDL_GPUColorTargetInfo mask{};
 		mask.texture = resources.Mask;
 		mask.load_op = SDL_GPU_LOADOP_CLEAR;
 		mask.store_op = SDL_GPU_STOREOP_STORE;
 		mask.clear_color = SDL_FColor{0.0f, 0.0f, 0.0f, 0.0f};
 		SDL_GPUDepthStencilTargetInfo sceneDepth{};
-		sceneDepth.texture = depth;
+		sceneDepth.texture = depth.Texture;
 		sceneDepth.load_op = SDL_GPU_LOADOP_LOAD;
 		sceneDepth.store_op = SDL_GPU_STOREOP_STORE;
 		sceneDepth.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
 		sceneDepth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
-		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Command, &mask, 1, &sceneDepth);
+		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Live.Command, &mask, 1, &sceneDepth);
 		if (pass == nullptr) return false;
 		const SDL_GPUViewport viewport{
-			0.0f, 0.0f, static_cast<float>(SceneWidth), static_cast<float>(SceneHeight), 0.0f, 1.0f
+			0.0f,
+			0.0f,
+			static_cast<float>(Prepared.SceneWidth),
+			static_cast<float>(Prepared.SceneHeight),
+			0.0f,
+			1.0f
 		};
-		const SDL_Rect scissor{0, 0, static_cast<int>(SceneWidth), static_cast<int>(SceneHeight)};
+		const SDL_Rect scissor{
+			0, 0, static_cast<int>(Prepared.SceneWidth), static_cast<int>(Prepared.SceneHeight)
+		};
 		SDL_SetGPUViewport(pass, &viewport);
 		SDL_SetGPUScissor(pass, &scissor);
-		SDL_PushGPUVertexUniformData(Command, 0, &Matrices.ViewProjection, sizeof(Matrices.ViewProjection));
+		const ShadowCasterUniforms casters{Prepared.Matrices.ViewProjection};
+		SDL_PushGPUVertexUniformData(Live.Command, 0, &casters, sizeof(casters));
 		std::vector<uint8_t> selected(styleOfSlot.size(), 0);
 		const auto drawStyles = [&](gui::HighlightDepthMode mode) {
 			State->BindPipeline(
-				pass, resources.Masks[static_cast<size_t>(mode)], Impl::PipelineFamily::Other
+				pass,
+				resources.Masks[static_cast<size_t>(mode)],
+				Impl::PipelineFamily::Other,
+				PackTargetFormats(SDL_GPU_TEXTUREFORMAT_R8_UNORM, depth.Format)
 			);
 			State->BindInstanceBuffers(pass);
 			const SDL_GPUBufferBinding indexBinding{State->Meshes.Indices(), 0};
@@ -277,12 +277,12 @@ namespace engine::render {
 				for (size_t slot = 0; slot < selected.size(); ++slot)
 					selected[slot] = styleOfSlot[slot] == style + 1 ? 1 : 0;
 				const MaskUniforms uniforms{{static_cast<float>(style + 1) / 255.0f, 0.0f, 0.0f, 0.0f}};
-				SDL_PushGPUFragmentUniformData(Command, 1, &uniforms, sizeof(uniforms));
+				SDL_PushGPUFragmentUniformData(Live.Command, 1, &uniforms, sizeof(uniforms));
 				State->SecondarySlotMask = selected;
 				Result.DrawCalls += State->DrawSlots(
-					Command,
+					Live.Command,
 					pass,
-					SceneCount,
+					Prepared.SceneCount,
 					cameraCount,
 					nullptr,
 					nullptr,
@@ -294,7 +294,7 @@ namespace engine::render {
 					nullptr,
 					Impl::SlotSelection::All,
 					Impl::VisibilityPass::Secondary,
-					Pipeline->Name
+					Prepared.Pipeline->Name
 				);
 				State->SecondarySlotMask = {};
 			}
@@ -303,7 +303,7 @@ namespace engine::render {
 		drawStyles(gui::HighlightDepthMode::AlwaysOnTop);
 		SDL_EndGPURenderPass(pass);
 
-		const bool linear = target.Format == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+		const bool linear = WritesLight(context.Writes, target);
 		HighlightUniforms uniforms;
 		for (size_t style = 0; style < styleCount; ++style) {
 			const gui::HighlightStyle &row = view.Highlights[style];
@@ -311,26 +311,29 @@ namespace engine::render {
 			uniforms.Outline[style] = StyleColour(row.OutlineColor, row.OutlineOpacity, linear);
 		}
 		uniforms.Params = {
-			OutlineRadius(SceneHeight), static_cast<float>(SceneWidth), static_cast<float>(SceneHeight), 0.0f
+			OutlineRadius(Prepared.SceneHeight),
+			static_cast<float>(Prepared.SceneWidth),
+			static_cast<float>(Prepared.SceneHeight),
+			0.0f
 		};
 		SDL_GPUColorTargetInfo colour{};
 		colour.texture = target.Texture;
 		colour.load_op = SDL_GPU_LOADOP_LOAD;
 		colour.store_op = SDL_GPU_STOREOP_STORE;
-		pass = SDL_BeginGPURenderPass(Command, &colour, 1, nullptr);
+		pass = SDL_BeginGPURenderPass(Live.Command, &colour, 1, nullptr);
 		if (pass == nullptr) return false;
 		SDL_SetGPUViewport(pass, &viewport);
 		SDL_SetGPUScissor(pass, &scissor);
-		SDL_BindGPUGraphicsPipeline(pass, composite);
+		State->Graphics.Bind(pass, resources.Composite, PackTargetFormats(target.Format));
 		const SDL_GPUTextureSamplerBinding binding{
-			resources.Mask, State->OverlaySampler != nullptr ? State->OverlaySampler : Sampler
+			resources.Mask, State->OverlaySampler != nullptr ? State->OverlaySampler : Live.Sampler
 		};
 		SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
-		SDL_PushGPUFragmentUniformData(Command, 0, &uniforms, sizeof(uniforms));
+		SDL_PushGPUFragmentUniformData(Live.Command, 0, &uniforms, sizeof(uniforms));
 		SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
 		SDL_EndGPURenderPass(pass);
 		Result.DrawCalls += 1;
-		core::Metrics::Count("render.highlights.styles", styleCount);
+		Count(RenderCounter::HighlightsStyles, styleCount);
 		return true;
 	}
 }

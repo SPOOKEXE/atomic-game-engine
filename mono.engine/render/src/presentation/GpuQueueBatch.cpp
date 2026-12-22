@@ -1,5 +1,6 @@
 #include "presentation/GpuQueueBatch.hpp"
 
+#include "RendererTestHooks.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
@@ -71,6 +72,8 @@ namespace engine::render {
 			Request Action = Request::None;
 			uint32_t Index = 0;
 			bool Finished = true;
+			// Its own thread, because an SDL command buffer may only be recorded
+			// and submitted on the thread that acquired it.
 			std::thread Thread;
 		};
 		SDL_GPUDevice *Device = nullptr;
@@ -95,10 +98,6 @@ namespace engine::render {
 		uint32_t MainDependency = INVALID;
 		uint32_t FinalTask = INVALID;
 		uint32_t NextWorker = 0;
-		uint32_t RefuseAfter = INVALID;
-		bool RefuseDrain = false;
-		bool RefuseFirstHandoffResult = false;
-		bool RefuseCancellationResult = false;
 		bool PresentationHandedOff = false;
 		bool SubmitEarlierAttempted = false;
 		bool SubmitEarlierSucceeded = false;
@@ -216,16 +215,14 @@ namespace engine::render {
 			auto *command = task.Command;
 			task.Command = nullptr;
 			++Last.HandoffAttempts;
-			const bool refuseObservedResult = std::exchange(RefuseFirstHandoffResult, false);
 			if (task.Completion) {
 				task.Fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
 				task.Submitted = task.Fence != nullptr;
 			} else
 				task.Submitted = SDL_SubmitGPUCommandBuffer(command);
-			// This seam keeps the successful native submit alive while testing a lost controller result.
-			if (refuseObservedResult && !task.Completion && task.Submitted) {
+			// The native submit stays alive: only its result is lost.
+			if (!task.Completion && task.Submitted && test_support::QueueHandoffResultLoss.Consume())
 				task.Submitted = false;
-			}
 		}
 
 		void Run(size_t worker) {
@@ -507,31 +504,6 @@ namespace engine::render {
 		}
 		return Held->Active && !Held->Failed && extra < MAX_TASKS && Held->Tasks.size() + extra < MAX_TASKS;
 	}
-	void GpuQueueBatch::RefuseSubmissionAfterForTests(uint32_t successfulSubmits) {
-#if ENGINE_ASSERTS_ENABLED
-		Held->RequireOwner();
-		Held->RefuseAfter = successfulSubmits;
-#else
-		(void)successfulSubmits;
-#endif
-	}
-	void GpuQueueBatch::RefuseFirstHandoffResultForTests() {
-#if ENGINE_ASSERTS_ENABLED
-		Held->RequireOwner();
-		Held->RefuseFirstHandoffResult = true;
-#endif
-	}
-	void GpuQueueBatch::RefuseCancellationResultForTests() {
-#if ENGINE_ASSERTS_ENABLED
-		Held->RequireOwner();
-		Held->RefuseCancellationResult = true;
-#endif
-	}
-	void GpuQueueBatch::RefuseDrainForTests() {
-#if ENGINE_ASSERTS_ENABLED
-		Held->RefuseDrain = true;
-#endif
-	}
 	bool GpuQueueBatch::RetireFailed() {
 		Held->RequireOwner();
 		if (!Held->FailedRetirement) return true;
@@ -760,8 +732,8 @@ namespace engine::render {
 		if (Held->Failed) return false;
 		for (uint32_t index = 0; index < Held->FinalTask; ++index) {
 			auto &task = Held->Tasks[index];
-			if (Held->Last.Submitted == Held->RefuseAfter) {
-				Held->RefuseAfter = INVALID;
+			if (test_support::QueueSubmissionFailure.ArmedWith(Held->Last.Submitted) &&
+				test_support::QueueSubmissionFailure.Consume()) {
 				Held->Failed = true;
 				break;
 			}
@@ -871,11 +843,13 @@ namespace engine::render {
 				cancellationFailed = !canceled || cancellationFailed;
 				*Held->Main = nullptr;
 			}
-			if (Held->RefuseCancellationResult && cancellationSucceeded) cancellationFailed = true;
+			if (cancellationSucceeded && test_support::QueueCancellationResultLoss.Consume())
+				cancellationFailed = true;
 			// A failed submission or cancellation can leave GPU work pending even when SDL reported failure.
 			if (Held->Last.HandoffAttempts != 0 || finalHandedOff || cancellationFailed) {
 				ENGINE_PROFILE_CAT("GPU partial submission drain", core::ProfileCategory::Idle);
-				if (Held->RefuseDrain || !gpu::WaitForIdle(Held->Device, "queue batch partial drain")) {
+				if (test_support::QueueDrainFailure.Consume() ||
+					!gpu::WaitForIdle(Held->Device, "queue batch partial drain")) {
 					retirementKnown = false;
 					Held->FailedRetirement = Held->Retirement;
 					Held->Poisoned = true;
@@ -887,7 +861,6 @@ namespace engine::render {
 				}
 			}
 		}
-		Held->RefuseDrain = false;
 		Held->Retirement->Complete = retirementKnown;
 		for (auto &task : Held->Tasks)
 			if (task.Completion) task.Completion({task.Fence, Held->Retirement});
@@ -906,9 +879,6 @@ namespace engine::render {
 		for (auto semaphore : Held->Semaphores)
 			Held->DestroySemaphore(Held->Api->Device, semaphore, nullptr);
 		Held->Semaphores.clear();
-		Held->RefuseAfter = INVALID;
-		Held->RefuseFirstHandoffResult = false;
-		Held->RefuseCancellationResult = false;
 		Held->Last.Complete = submitted;
 		Held->Main = nullptr;
 		Held->View = nullptr;

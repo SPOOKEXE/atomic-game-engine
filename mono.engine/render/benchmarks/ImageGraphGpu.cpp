@@ -2,7 +2,7 @@
 // CPU time, completed GPU timestamps and fence-completed latency.
 
 #include "BenchGpuPacing.hpp"
-#include "resources/GpuHeap.hpp"
+#include "resources/TextureDraw.hpp"
 
 #include <engine/assets/Texture.hpp>
 #include <engine/core/HeapProfile.hpp>
@@ -291,21 +291,42 @@ namespace {
 		info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
 		info.size = pitch * height;
 		const auto release = [device](SDL_GPUTransferBuffer *buffer) {
-			render::gpu::ReleaseTransferBuffer(device, buffer);
+			SDL_ReleaseGPUTransferBuffer(device, buffer);
 		};
 		std::unique_ptr<SDL_GPUTransferBuffer, decltype(release)> buffer(
-			render::gpu::CreateTransferBuffer(device, &info), release
+			SDL_CreateGPUTransferBuffer(device, &info), release
 		);
 		Check(buffer != nullptr, "oracle transfer allocation");
+		// The output may store fewer channels than it samples as, so the sampled image is drawn.
+		SDL_GPUTextureCreateInfo drawnInfo{};
+		drawnInfo.type = SDL_GPU_TEXTURETYPE_2D;
+		drawnInfo.format = fixture.Renderer.TextureSamplesSRGB(fixture.Output, fixture.Owner)
+							   ? SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB
+							   : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+		drawnInfo.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+		drawnInfo.width = width;
+		drawnInfo.height = height;
+		drawnInfo.layer_count_or_depth = drawnInfo.num_levels = 1;
+		const auto releaseTexture = [device](SDL_GPUTexture *drawn) { SDL_ReleaseGPUTexture(device, drawn); };
+		std::unique_ptr<SDL_GPUTexture, decltype(releaseTexture)> drawn(
+			SDL_CreateGPUTexture(device, &drawnInfo), releaseTexture
+		);
+		Check(drawn != nullptr, "oracle image allocation");
 		auto *command = SDL_AcquireGPUCommandBuffer(device);
 		Check(command != nullptr, "oracle copy acquisition");
+		Check(
+			DrawTexture(
+				fixture.Renderer, command, texture, {drawn.get(), drawnInfo.format, 0, width, height}
+			),
+			"oracle image draw"
+		);
 		auto *copy = SDL_BeginGPUCopyPass(command);
 		if (!copy) {
 			SDL_CancelGPUCommandBuffer(command);
 			throw std::runtime_error("oracle copy pass: " + std::string(SDL_GetError()));
 		}
 		SDL_GPUTextureRegion source{};
-		source.texture = texture;
+		source.texture = drawn.get();
 		source.w = width;
 		source.h = height;
 		source.d = 1;
@@ -741,5 +762,5 @@ BENCH("GPU ImageGraph | 2048x2048 | 20-node anatomy cook", 1) {
 			  << " gpu_ms=" << profile.GpuMicroseconds / 1000.0
 			  << " cpu_recording_ms=" << profile.CpuRecordingMicroseconds / 1000.0
 			  << " wall_ms=" << std::chrono::duration<double, std::milli>(completed - started).count()
-			  << '\n';
+			  << " graph_resident_bytes=" << profile.ResidentBytes << '\n';
 }

@@ -1,5 +1,6 @@
 #include "EnvironmentModes.hpp"
 #include "RendererState.hpp"
+#include "pipeline/RenderCounters.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
 #include "resources/GpuHeap.hpp"
 #include "weather/WeatherLook.hpp"
@@ -159,10 +160,10 @@ namespace engine::render {
 			if (pass == nullptr) return false;
 			SDL_EndGPURenderPass(pass);
 			cache->Sky.Stage(signature, command);
-			core::Metrics::Count("render.empty_environment.clears", 1);
-			core::Metrics::Count("render.colour_clear.commands", 1);
-			core::Metrics::Count(
-				"render.colour_clear.bytes",
+			Count(RenderCounter::EmptyEnvironmentClears, 1);
+			Count(RenderCounter::ColourClearCommands, 1);
+			Count(
+				RenderCounter::ColourClearBytes,
 				SDL_CalculateGPUTextureFormatSize(SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, width, height, 1)
 			);
 			return true;
@@ -253,7 +254,7 @@ namespace engine::render {
 		const std::function<void()> &beginWork,
 		bool weatherIntegrationEnabled
 	) {
-		ENGINE_PROFILE_CAT("cloud environment compute", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("cloud environment compute", core::ProfileCategory::Weather);
 		if (EnvironmentCloudCompute == nullptr || command == nullptr || source == nullptr ||
 			destinationTexture == nullptr || width == 0 || height == 0) {
 			ENGINE_ERROR(
@@ -295,6 +296,10 @@ namespace engine::render {
 			cloudCompute.Seed =
 				environment.Weather.Seed ^ WeatherLookOf(environment, environment.Weather).SeedKey;
 		}
+		// Cloud is lit by the sky above it, not by what it lets through to the ground.
+		const glm::vec4 cloudSky = environment.SkyAmbientAboveCloud
+									   ? Colour(*environment.SkyAmbientAboveCloud, OutdoorAmbient.w)
+									   : OutdoorAmbient;
 		auto shaders = EnvironmentShadersOf(environment);
 		if (environment.HasWeatherCompute && modes.Clouds != 0)
 			shaders.Clouds = static_cast<uint32_t>(cloudCompute.Shader);
@@ -336,7 +341,7 @@ namespace engine::render {
 				signature = Fold(signature, environment.Clock.ElapsedFractionQ32);
 				signature = Fold(signature, Sun);
 				signature = Fold(signature, Ambient);
-				signature = Fold(signature, OutdoorAmbient);
+				signature = Fold(signature, cloudSky);
 				signature = Fold(signature, Direct);
 			}
 			if (environment.CloudLayer.WindSpeed > 0.0f) {
@@ -355,9 +360,9 @@ namespace engine::render {
 			SDL_CopyGPUTextureToTexture(copy, &from, &to, width, height, 1, true);
 			SDL_EndGPUCopyPass(copy);
 			cache->Cloud.Stage(signature, command);
-			core::Metrics::Count("render.identity_environment_copy.commands", 1);
-			core::Metrics::Count(
-				"render.identity_environment_copy.bytes",
+			Count(RenderCounter::IdentityEnvironmentCopyCommands, 1);
+			Count(
+				RenderCounter::IdentityEnvironmentCopyBytes,
 				SDL_CalculateGPUTextureFormatSize(SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, width, height, 1)
 			);
 			return true;
@@ -369,7 +374,7 @@ namespace engine::render {
 			const float sunLength = std::sqrt(Sun.x * Sun.x + Sun.y * Sun.y + Sun.z * Sun.z);
 			const float sunlight =
 				sunLength > 0 && std::isfinite(sunLength) ? std::max(0.0f, -Sun.y / sunLength) : 1;
-			cloudColour *= Ambient + OutdoorAmbient * .5f + Direct * sunlight * .35f;
+			cloudColour *= Ambient + cloudSky * .5f + Direct * sunlight * .35f;
 			// The weather's wind carries the field; the cloud's own wind adds
 			// to it, as it drifts the volume's texture.
 			glm::vec2 wind{
@@ -545,9 +550,11 @@ namespace engine::render {
 			  &WeatherBakeCompute,
 			  &WeatherDetailCompute,
 			  &WeatherEvolutionCompute,
+			  &WeatherPrecipitationCompute,
 			  &WeatherTemporalCompute,
 			  &WeatherReconstructCompute,
-			  &WeatherShadowCompute}) {
+			  &WeatherShadowCompute,
+			  &DomeCloudShadowCompute}) {
 			if (*pipeline) SDL_ReleaseGPUComputePipeline(Device, *pipeline);
 			*pipeline = nullptr;
 		}
@@ -568,6 +575,7 @@ namespace engine::render {
 		for (WeatherGpuGeneration &generation : WeatherGenerations) {
 			CommitWeatherGpuClock(generation.Clock, command);
 			generation.Shadows.Commit(command);
+			generation.Bake.Commit(command);
 			generation.Residency.Commit(command);
 			if (generation.Field.Pending && generation.Field.PendingCommand == GpuCommandIdentity(command) &&
 				generation.PendingRenderInputs) {
@@ -616,6 +624,7 @@ namespace engine::render {
 		for (WeatherGpuGeneration &generation : WeatherGenerations) {
 			DiscardWeatherGpuClock(generation.Clock, command);
 			generation.Shadows.Discard(command);
+			generation.Bake.Discard(command);
 			for (auto *content : {&generation.Residency, &generation.Field, &generation.Summary}) {
 				if (content->Pending &&
 					(!command || content->PendingCommand == GpuCommandIdentity(command))) {

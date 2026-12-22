@@ -13,12 +13,13 @@
 #include <engine/examples/Scene.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Services.hpp>
-#include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
-#include <engine/scene/content/Materials.hpp>
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/materials/MaterialRef.hpp>
+#include <engine/scene/materials/Materials.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -108,9 +109,8 @@ TEST_CASE("SkyGrid PBR is a deterministic eight-variant terrain course", "[examp
 		CHECK(editable->Revision > 0);
 	}
 
-	// Shader-only materials intentionally retain the direct live PBR maps. The
-	// resolve pass both verifies that rule and makes the selected shader visible
-	// on the same draw input the renderer consumes.
+	// The resolve pass puts each ball's maps and shader on the same draw input
+	// the renderer consumes.
 	CHECK(engine::scene::ResolveMaterials(store) == 8);
 
 	const std::array shaderNames{

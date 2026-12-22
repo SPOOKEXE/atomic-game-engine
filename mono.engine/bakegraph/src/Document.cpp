@@ -272,6 +272,7 @@ namespace engine::bake {
 			}
 			document.Clear();
 		};
+		std::string_view refused;
 		const bool read = ReadSections(
 			text,
 			[&](std::string_view name) {
@@ -286,9 +287,10 @@ namespace engine::bake {
 				document.Record(std::move(operation));
 				return true;
 			},
-			offender
+			refused
 		);
 		if (!read) {
+			offender = std::string(refused);
 			return DocumentStatus::Malformed;
 		}
 		flush();

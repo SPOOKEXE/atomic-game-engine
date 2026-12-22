@@ -134,17 +134,24 @@ TEST_CASE("weather presentation domain is a named property that persists", "[sce
 	CHECK(*restored.Get<scene::WeatherCompute>(provider) == controls);
 }
 
-TEST_CASE("weather controls written before the presentation domain read as bounded", "[scene][weather]") {
+TEST_CASE(
+	"weather controls written by older versions read the later fields as defaults", "[scene][weather]"
+) {
 	scene::RegisterSceneClasses();
 	const auto &descriptor = ecs::Components::Describe(ecs::Components::Of<scene::WeatherCompute>());
 	scene::WeatherCompute controls;
 	controls.Seed = 91;
+	controls.AmbientDimming = 0.25f;
 	core::ByteWriter writer;
 	descriptor.Write(writer, &controls, 1);
-	// Version 3 appends the domain name and horizon distance; version 2 ends before them.
+	// Version 3 appends the domain name and horizon distance, version 4 the ambient dimming and
+	// version 5 the sounding count, four levels of six floats and the twelve storm controls.
 	core::ByteWriter tail;
 	tail.WriteName(core::Name("Bounded"));
 	tail.WriteFloat(controls.HorizonDistanceMetres);
+	tail.WriteFloat(controls.AmbientDimming);
+	for (uint32_t index = 0; index < 1 + 4 * 6 + 12; ++index)
+		tail.WriteUInt32(0);
 	std::vector<std::byte> bytes(writer.Bytes().begin(), writer.Bytes().end() - tail.Bytes().size());
 	bytes[0] = std::byte{2};
 	scene::WeatherCompute destination;
@@ -154,4 +161,10 @@ TEST_CASE("weather controls written before the presentation domain read as bound
 	REQUIRE_FALSE(reader.Failed());
 	CHECK(destination.Seed == 91);
 	CHECK(destination.Domain == scene::WeatherDomain::Bounded);
+	CHECK(destination.AmbientDimming == scene::WeatherCompute{}.AmbientDimming);
+
+	core::ByteReader current(writer.Bytes());
+	descriptor.Read(current, &destination, 1);
+	REQUIRE_FALSE(current.Failed());
+	CHECK(destination == controls);
 }

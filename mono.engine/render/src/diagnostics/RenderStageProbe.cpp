@@ -8,6 +8,7 @@
 #include <engine/core/Profiling.hpp>
 
 #include <SDL3/SDL.h>
+#include <glm/gtc/packing.hpp>
 #include <glm/packing.hpp>
 
 #include <algorithm>
@@ -26,8 +27,10 @@ namespace engine::render {
 			case SDL_GPU_TEXTUREFORMAT_R8_UNORM:
 				return 1;
 			case SDL_GPU_TEXTUREFORMAT_R16_FLOAT:
+			case SDL_GPU_TEXTUREFORMAT_R16_UNORM:
 				return 2;
 			case SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM:
+			case SDL_GPU_TEXTUREFORMAT_R11G11B10_UFLOAT:
 			case SDL_GPU_TEXTUREFORMAT_R32_FLOAT:
 			case SDL_GPU_TEXTUREFORMAT_D32_FLOAT:
 			case SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM:
@@ -36,6 +39,7 @@ namespace engine::render {
 			case SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB:
 				return 4;
 			case SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT:
+			case SDL_GPU_TEXTUREFORMAT_R16G16B16A16_UNORM:
 				return 8;
 			case SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT:
 				return 16;
@@ -48,6 +52,17 @@ namespace engine::render {
 				uint32_t packed = 0;
 				std::memcpy(&packed, pixel, 4);
 				return float((packed >> (channel * 10)) & 1023) / 1023.f;
+			}
+			if (format == SDL_GPU_TEXTUREFORMAT_R11G11B10_UFLOAT) {
+				uint32_t packed = 0;
+				std::memcpy(&packed, pixel, 4);
+				return glm::unpackF2x11_1x10(packed)[static_cast<int>(channel)];
+			}
+			if (format == SDL_GPU_TEXTUREFORMAT_R16_UNORM ||
+				format == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_UNORM) {
+				uint16_t value = 0;
+				std::memcpy(&value, pixel + (format == SDL_GPU_TEXTUREFORMAT_R16_UNORM ? 0 : channel * 2), 2);
+				return float(value) / 65535.f;
 			}
 
 			if (format == SDL_GPU_TEXTUREFORMAT_R16_FLOAT ||

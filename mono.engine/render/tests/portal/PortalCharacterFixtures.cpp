@@ -2,6 +2,7 @@
 // body exclusion keeping its shadow.
 #include "../RenderFixture.hpp"
 #include "RenderTypes.hpp"
+#include "resources/ResourceImageQueue.hpp"
 
 #include <engine/assets/Builtin.hpp>
 #include <engine/assets/ContentHash.hpp>
@@ -19,7 +20,6 @@
 #include <engine/render/portal/PortalImageQueue.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/render/resources/ResourceImage.hpp>
-#include <engine/render/resources/ResourceImageQueue.hpp>
 #include <engine/scene/Interpolation.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>

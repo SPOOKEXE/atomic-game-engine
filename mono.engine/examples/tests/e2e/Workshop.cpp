@@ -9,14 +9,15 @@
 #include <engine/examples/Scene.hpp>
 #include <engine/gui/Components.hpp>
 #include <engine/scene/Components.hpp>
-#include <engine/scene/LevelOfDetail.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
-#include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/lod/LevelOfDetail.hpp>
+#include <engine/scene/materials/Materials.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -77,6 +78,7 @@ namespace {
 			INFO(error);
 			REQUIRE(loaded);
 			REQUIRE(Runtime != nullptr);
+			engine::scene::ResolveMaterials(World);
 		}
 
 		void Tick(int ticks) {

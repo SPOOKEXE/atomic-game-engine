@@ -5,26 +5,20 @@
 #include <engine/core/types/CFrame.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
-#include <engine/scene/environment/Sunlight.hpp>
 
 #include <glm/mat4x4.hpp>
 
 #include <cstdint>
-#include <vector>
 
 namespace engine::render {
-	struct SceneLight;
-
 	// Planner outcome of a cross-world capture demand.
 	enum class PortalDemandStatus { Ready, Hidden, Invalid, Unsupported };
 
-	// A second view, rendered into a texture instead of the swapchain.
+	// A mirror: a pane that shows a capture of the world, and how to take it.
 	//
-	// Surface textures are double-buffered, so what a pane shows the screen is
-	// the frame before. **What a pane shows *another pane* is not**, and stopped
-	// being so in v0.15: the levels below the first are rendered inside the frame
-	// by a recursion, from cameras derived level by level. See `PaneNormal` for
-	// what that needs and why iterating could not supply it.
+	// The renderer plans every view's captures from its own eye and these
+	// rectangles (`SurfaceCapturePlan`), one capture for the pane itself and one
+	// for each pane seen inside another's picture.
 	//
 	// @since v0.6
 	struct SurfaceView {
@@ -41,29 +35,17 @@ namespace engine::render {
 		// the log, rather than silently rendering nothing.
 		int16_t Index = 0;
 
-		// Where the surface camera is, in world space.
+		// Where the pane's camera is for the eye this view was collected for, in
+		// world space.
 		core::CFrame Frame;
 
-		// The pane this camera projects off, when it is a mirror parented to one.
+		// The pane the camera reflects through.
 		//
-		// **What lets the surface pass descend, and the whole of what it was
-		// missing.** `Frame` and `Projection` are a camera *already placed from
-		// the eye*, so a pane appearing inside another pane's picture was drawn
-		// and sampled from a viewpoint nobody was looking from - the coordinate
-		// leaves the texture's rectangle and `opaque.frag` falls back to the flat
-		// lit pane, which is what "a mirror in a mirror shows a blank slab" was.
-		//
-		// A mirror's camera is a function of the pane and the viewer -
-		// `scene::ReflectCamera` - so a pass holding the *rectangle* can place
-		// that camera for a viewer that is not the eye, which is exactly what the
-		// level below a mirror needs. It is not read off a component, because
+		// A mirror's camera is a function of the pane and the viewer
+		// (`scene::ReflectCamera`), so holding the rectangle is what lets a
+		// capture place that camera for a viewer that is not the eye: a pane seen
+		// inside another pane's picture. It is not read off a component, because
 		// measuring a face is `scene::GatherSurfacePanes`' job.
-		//
-		// **A zero `PaneNormal` means "not a pane this pass may descend into"**,
-		// and it is the ordinary case rather than an error: a camera parented to
-		// the world has no face to reflect through, and one showing another
-		// world's instances has no local geometry behind it. Both keep the single
-		// eye-derived image they have always had.
 		//
 		// `Centre ± First ± Second` is the four corners, as everywhere else.
 		//
@@ -78,11 +60,8 @@ namespace engine::render {
 		// The lens the pane's author gave the camera, which is what a camera
 		// placed for a deeper viewer has to be fitted at.
 		//
-		// **Carried rather than read back out of `Projection`.** The near plane is
-		// recoverable from a projection matrix and the far plane is recoverable
-		// badly, and both are already known where the pane was measured - so a
-		// recursion that recovered them would be deriving, once per level, two
-		// numbers that were handed over for free.
+		// Carried rather than read back out of `Projection`, which recovers the
+		// far plane badly.
 		//
 		// @since v0.15
 		//@{
@@ -90,38 +69,14 @@ namespace engine::render {
 		float PaneFar = 500.0f;
 		//@}
 
-		// What it renders through, already built.
+		// What `Frame`'s camera renders through, already built.
 		//
-		// **A projection handed in rather than a field of view derived here**,
-		// and the change is what a portal rests on. A surface frustum is fitted
-		// to a pane's four corners and is therefore **off-axis** - the four
-		// edges lean independently, so a viewer standing to one side gets
-		// exactly the pane instead of twice its width; and for a portal it is
-		// also **obliquely clipped**, with the near plane skewed onto the
-		// destination's plane so the wall the hole leads through cannot draw
-		// across it. Neither is expressible as an angle and two distances,
-		// which is what this field used to be.
-		//
-		// Built by `scene::SurfaceProjection` from the `scene::SurfaceLens` that
-		// `scene::AimSurfaceCameras` fits, so the renderer neither measures a
-		// pane nor knows what a portal is.
+		// The frustum is fitted to the pane's four corners, so it is off-axis and
+		// obliquely clipped at the glass, which a field of view cannot say. Built
+		// by `scene::SurfaceProjection` from a `scene::SurfaceLens`.
 		//
 		// @since v0.14
 		glm::mat4 Projection{1.0f};
-
-		// What moved the pane into the space this view was fitted to.
-		//
-		// **A pane samples its image by projecting its own world position, so a
-		// camera that was fitted somewhere else needs the pane taken there
-		// too.** The surface is rendered with the view's own matrix and read
-		// back with that matrix times this one; `scene::SurfaceLens::Mapping` is
-		// where the two are argued out.
-		//
-		// Identity is a mirror, and is what a host that has never heard of a
-		// portal leaves it as - including one filling this struct by hand.
-		//
-		// @since v0.14
-		glm::mat4 Mapping{1.0f};
 
 		// How wide the texture is. Square is not required; a wide mirror wants a
 		// wide target, and giving it a square one wastes half the texels.
@@ -164,7 +119,7 @@ namespace engine::render {
 		// order is shared by every view and a filter is per view: partitioning
 		// it for one surface would be partitioning it for all of them, and the
 		// screen pass would then draw the group instead of the world.
-		uint32_t TagFilter = 0;
+		uint64_t TagFilter = 0;
 
 		// From `scene::SurfaceCamera::DoubleSided`. False skips the capture for
 		// any viewer behind the pane, at every level of the recursion.
@@ -187,49 +142,6 @@ namespace engine::render {
 		//
 		// @since v0.15
 		float FPS = 0.0f;
-
-		// Which instances this surface draws, when they are not this world's.
-		//
-		// **What makes a portal able to show another world**, and it is a range
-		// rather than a second draw list because the renderer uploads one
-		// instance buffer per frame. A host that wants world B seen through
-		// world A's pane puts B's instances in `Render`'s `foreign` argument and
-		// names that range here; the surface pass then draws exactly it.
-		//
-		// **An offset into `foreign`, not into the world's own list**, and the
-		// two are separate arguments for the reason that split exists: joined,
-		// the far world would be culled, ordered and drawn as part of this one.
-		// The renderer moves the range into buffer space itself, after the
-		// ordering that would otherwise have invalidated it.
-		//
-		// **`Count == 0` means "this world", which is every mirror and every
-		// same-world portal.** Those draw the `scene::ScenePlan`'s own runs -
-		// the world minus the pane being rendered, plus every other pane - which
-		// is the arrangement that makes a mirror of a mirror work and is not
-		// something a foreign range can participate in: the plan describes this
-		// world's partitioning and knows nothing about the appended tail.
-		//
-		// So a foreign surface is drawn **plainly and in one run**. A pane in
-		// the far world shows as a flat pane rather than as a recursive image,
-		// which is the same fallback a surface with no frame yet already gets
-		// and is right for the same reason - a hole through a hole into a third
-		// world is a feature nobody has asked for and would need a plan per
-		// world per frame to serve.
-		//
-		// @since v0.14
-		//@{
-		uint32_t InstanceFirst = 0;
-		uint32_t InstanceCount = 0;
-		//@}
-
-		// Cross-world captures use the destination world's lighting and local
-		// lights. Mirrors and same-world captures leave this disabled and inherit
-		// the view's current lighting.
-		//@{
-		scene::WorldLighting Lighting;
-		std::vector<SceneLight> Lights;
-		bool OverrideLighting = false;
-		//@}
 	};
 
 	// The deepest shared capture tree and cross-world capture recursion a
@@ -239,27 +151,13 @@ namespace engine::render {
 	// @since v0.15
 	inline constexpr uint32_t MAX_PORTAL_DEPTH = 4;
 
-	// How many levels of mirror-in-mirror a renderer will resolve.
+	// The most levels of mirror-in-mirror `Renderer::SetSurfaceBounces` accepts.
 	//
-	// **A ceiling.** While the surface pass resolved a chain by running
-	// itself again, depth cost one extra pass per visible pane per level and an
-	// ambitious number merely wasted time. It is a recursion now - each level
-	// descends into every *other* pane it can see - so the passes go as
+	// A capture descends into every other pane it can see, so the captures go as
 	// `panes × (panes - 1) ^ (depth - 1)` before the per-level visibility test
 	// takes them back down, and a scene that asked for eight would ask the device
-	// for something it cannot finish inside a frame.
-	//
-	// Three, because what you see at the third bounce is a few pixels of a few
-	// pixels and the fourth is not distinguishable from the ambient it fades
-	// into.
-	//
-	// Anything above this is clamped, with the frame drawn rather than refused.
-	//
-	// **It is also what the automatic depth is bounded by**, and that is the
-	// half worth stating: `SetSurfaceBounces(0)` lets each viewport measure its
-	// own depth from the frame it just drew, and a corridor of facing panes says
-	// "one deeper" at every level for ever. This is what stops it, and it is why
-	// `scene::NextSurfaceBounces` takes a ceiling rather than knowing one.
+	// for something it cannot finish inside a frame. Three, because what you see
+	// at the third bounce is a few pixels of a few pixels.
 	//
 	// @since v0.15
 	inline constexpr uint32_t MAX_SURFACE_DEPTH = 3;
@@ -267,7 +165,7 @@ namespace engine::render {
 	// How many surface slots a renderer builds or resizes in one frame.
 	//
 	// SDL's Vulkan backend submits a command buffer for every texture it
-	// creates, and a slot is three textures. Those buffers queue behind the
+	// creates, and a slot is two textures. Those buffers queue behind the
 	// frames already on the GPU, so sizing every slot of a mirror-heavy view
 	// at once (a docked panel shrinking the viewport) puts hundreds of them in
 	// flight and exhausts the driver's host memory. The slots past this count

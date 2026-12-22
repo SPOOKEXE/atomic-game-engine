@@ -1,6 +1,8 @@
+#include "DefaultChat.hpp"
 #include "EffectsPresentation.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
@@ -15,42 +17,49 @@
 #include <engine/game/RootMotion.hpp>
 #include <engine/game/WeatherGround.hpp>
 #include <engine/gui/PlayerGui.hpp>
-#include <engine/gui/Registration.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/physics/Broadphase.hpp>
 #include <engine/physics/Integrate.hpp>
+#include <engine/physics/OwnedStep.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/physics/Wormholes.hpp>
 #include <engine/render/presentation/Animation.hpp>
 #include <engine/scene/Attachments.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/LocalWelds.hpp>
 #include <engine/scene/MakeDrawInstance.hpp>
+#include <engine/scene/Ownership.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
-#include <engine/scene/SurfaceAppearance.hpp>
+#include <engine/scene/Sounds.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/CameraContinuation.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/scene/characters/Animation.hpp>
+#include <engine/scene/characters/CharacterHold.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/scene/characters/LocalIntent.hpp>
-#include <engine/scene/content/Materials.hpp>
+#include <engine/scene/characters/MotorRigs.hpp>
 #include <engine/scene/deform/BoneControllers.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
+#include <engine/scene/materials/Materials.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
+#include <engine/scene/streaming/StreamingRegions.hpp>
+#include <engine/scene/vehicles/Seats.hpp>
 #include <engine/script/CharacterController.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/weather/Clock.hpp>
 #include <engine/world/Postbox.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <algorithm>
-#include <client/DefaultChat.hpp>
 #include <client/Replicated.hpp>
 #include <client/Scene.hpp>
 #include <cstdlib>
@@ -120,6 +129,16 @@ namespace client {
 				histories[index] = {};
 		}
 
+		void HoldPredictionAtRegions(
+			const Store &store, LocalPlayerPrediction &prediction, const engine::core::Vector3 &from
+		) {
+			const engine::scene::StreamingRegions regions = engine::scene::StreamingRegionsOf(store);
+			if (regions.Space.Groups().empty()) return;
+			(void)engine::scene::HoldAtRegions(
+				store, regions, prediction.Player, from, prediction.Frame.Position, prediction.Linear
+			);
+		}
+
 		// Advances the local prediction by one move.
 		//
 		// **With a store, through the bound controller's `Step`** - the same Luau
@@ -138,6 +157,9 @@ namespace client {
 		// stepped (`physics::StepPredictedThroat`), held at a stand-in's edge
 		// for the authority's handoff. Without a store a riding pose holds.
 		//
+		// **Not into a group region this machine does not have all of**, as
+		// `scene::StepPlayersAtRegions` holds the body on the authority.
+		//
 		// @return Whether the bound `Step`, or the throat, advanced it.
 		bool AdvanceLocalPlayerPrediction(
 			LocalPlayerPrediction &prediction,
@@ -148,6 +170,8 @@ namespace client {
 			// The move as the authority's intent row will hold it.
 			const engine::scene::IntentCommand command{move.Direction, move.FacingDirection, move.Jump};
 			prediction.Humanoid.MoveDirection = move.Direction;
+			if (move.EditsHipHeight) prediction.Humanoid.HipHeight = move.HipHeight;
+			if (move.EditsPlatformStand) prediction.Humanoid.PlatformStand = move.PlatformStand;
 			const auto crossed = [&prediction](const std::optional<CFrame> &map) {
 				if (!map) return;
 				prediction.PendingTransit = (*map * prediction.PendingTransit).Orthonormalize();
@@ -162,7 +186,7 @@ namespace client {
 						prediction.Throat,
 						prediction.Frame,
 						prediction.Linear,
-						move.Direction,
+						prediction.Humanoid.PlatformStand ? engine::core::Vector3{} : move.Direction,
 						prediction.Humanoid.WalkSpeed,
 						delta
 					)
@@ -177,6 +201,8 @@ namespace client {
 							*store, prediction.Throat, before, prediction.Frame, prediction.Linear, delta
 						)
 					);
+				if (store != nullptr && !prediction.Throat.Riding)
+					HoldPredictionAtRegions(*store, prediction, before.Position);
 				return stepped;
 			};
 			if (store != nullptr) {
@@ -185,7 +211,8 @@ namespace client {
 					prediction.Linear,
 					prediction.Angular,
 					prediction.Humanoid,
-					prediction.State
+					prediction.State,
+					prediction.Resting
 				};
 				if (engine::script::PredictCharacter(*store, prediction.Root, character, command, delta)) {
 					prediction.Frame = character.Frame;
@@ -193,12 +220,32 @@ namespace client {
 					prediction.Angular = character.Angular;
 					prediction.Humanoid = character.Humanoid;
 					prediction.State = character.State;
+					prediction.Resting = character.Resting;
 					return enter(true);
 				}
 			}
 			prediction.Frame =
 				engine::physics::Advanced(prediction.Frame, prediction.Linear, prediction.Angular, delta);
 			return enter(false);
+		}
+
+		// Whether a seat or a ragdoll carries the character, so it goes where the
+		// authority says. A platform standing one is predicted while it lives and
+		// nothing else that moves is joined to it.
+		bool Carried(Store &store, const engine::scene::Character &rig) {
+			const auto *hold = store.Get<engine::scene::CharacterHold>(rig.Root);
+			if (hold == nullptr) return false;
+			const auto *humanoid = store.Get<engine::scene::Humanoid>(rig.Humanoid);
+			return hold->Kind != engine::scene::HoldKind::Platform || humanoid == nullptr ||
+				   engine::scene::IsDead(*humanoid) ||
+				   engine::scene::ConstrainedAssembly(store, rig.Root).size() != 1;
+		}
+
+		// Whether the authority has let a platform standing body go to sleep, which
+		// takes its `Motion` away.
+		bool RestingThere(const Store &store, const engine::scene::Character &rig) {
+			return store.Has<engine::scene::CharacterHold>(rig.Root) &&
+				   !store.Has<engine::scene::Motion>(rig.Root);
 		}
 
 		// Takes the authority's riding of the predicted root, if it publishes
@@ -403,6 +450,43 @@ namespace client {
 			return std::nullopt;
 		}
 
+		// Whether `entity` is a body this client stepped for its player in the
+		// last tick (`Client::SubmitOwned`), whose row is then this machine's
+		// latest. A host that steps nothing, as Studio's Play does, has none.
+		bool SteppedHere(const Store &store, Entity entity) {
+			const auto *stepped = store.Resource<engine::physics::OwnedStep>();
+			return stepped != nullptr &&
+				   std::binary_search(
+					   stepped->Bodies.begin(), stepped->Bodies.end(), entity, [](Entity a, Entity b) {
+						   return a.Id < b.Id;
+					   }
+				   );
+		}
+
+		// `OwnedStep` is this session's run-ahead: a world saved with it would
+		// step bodies from a tick that never happened, so nothing is kept.
+		void WriteOwnedSteps(engine::core::ByteWriter &, const void *, size_t) {}
+		void ReadOwnedSteps(engine::core::ByteReader &, void *destination, size_t count) {
+			auto *steps = static_cast<engine::physics::OwnedStep *>(destination);
+			for (size_t index = 0; index < count; index++)
+				steps[index] = engine::physics::OwnedStep{};
+		}
+
+		// The local character's root and where its seat holds it, when it sits on
+		// a body this client steps. It is drawn there rather than where the
+		// authority last had it, or it would trail its own car.
+		std::optional<std::pair<Entity, CFrame>> SeatedHere(const Store &store) {
+			const auto *local = store.Resource<engine::scene::LocalPlayer>();
+			if (local == nullptr) return std::nullopt;
+			const auto *rig =
+				store.Get<engine::scene::Character>(engine::scene::CharacterOf(store, local->Instance));
+			if (rig == nullptr || !store.Has<engine::scene::CharacterHold>(rig->Root)) return std::nullopt;
+			const Entity seat = engine::scene::SeatOf(store, rig->Humanoid);
+			if (seat == engine::ecs::NULL_ENTITY || !SteppedHere(store, store.ParentOf(seat)))
+				return std::nullopt;
+			return std::pair{rig->Root, engine::scene::SeatedFrame(store, seat)};
+		}
+
 		// Publishes where the replica's own character is drawn this frame, which
 		// is the prediction rather than the authority's row, so the camera script
 		// (through `BasePart:GetRenderCFrame`) keeps the eye on the body it sees
@@ -424,6 +508,11 @@ namespace client {
 			const auto *prediction = store.Resource<LocalPlayerPrediction>();
 			const bool riding = prediction != nullptr && prediction->Active && prediction->Throat.Riding &&
 								store.Alive(prediction->Root);
+			const auto seated = SeatedHere(store);
+			if (seated && (prediction == nullptr || !prediction->Active)) {
+				drawn.Root = seated->first;
+				drawn.Frame = seated->second;
+			}
 			if (prediction != nullptr && prediction->Active) {
 				drawn.Root = prediction->Root;
 				drawn.Frame = PredictionPresentationFrame(store, *prediction);
@@ -591,6 +680,7 @@ namespace client {
 			const auto *prediction = store.Resource<LocalPlayerPrediction>();
 			const CFrame presented =
 				prediction && prediction->Active ? PredictionPresentationFrame(store, *prediction) : CFrame{};
+			const auto seated = SeatedHere(store);
 
 			// Which optional components the current row's table carries. Rows of
 			// one table arrive together and their component list is the same
@@ -599,7 +689,7 @@ namespace client {
 			struct OptionalColumns {
 				const engine::ecs::ComponentId *Table = nullptr;
 				bool Limb = false, Appearance = false, Tagged = false, Local = false, LodAuto = false,
-					 LodCustom = false, LodSettings = false, Effects = false;
+					 LodCustom = false, LodSettings = false, Effects = false, Owned = false;
 			} optional;
 			const auto columnsFor = [&store, &optional](Entity entity) {
 				const std::span<const engine::ecs::ComponentId> carried = store.ComponentsOf(entity);
@@ -618,11 +708,12 @@ namespace client {
 				optional.LodCustom = has(std::type_identity<engine::scene::LODCustom>{});
 				optional.LodSettings = has(std::type_identity<engine::scene::LODSettings>{});
 				optional.Effects = has(std::type_identity<engine::scene::RenderEffects>{});
+				optional.Owned = has(std::type_identity<engine::scene::NetworkOwner>{});
 			};
 			store.Query<const Transform, const Bounds, const Visual>()
 				.Without<engine::scene::OutsideWorld>()
 				.Each(
-					[drawList, buffer, &store, reckonSeconds, &presented, &optional, &columnsFor](
+					[drawList, buffer, &store, reckonSeconds, &presented, &seated, &optional, &columnsFor](
 						Entity entity, const Transform &transform, const Bounds &bounds, const Visual &visual
 					) {
 						if (!visual.Visible) {
@@ -642,7 +733,12 @@ namespace client {
 						} else {
 							interpolated = buffer->Sample(entity);
 						}
-						const std::optional<CFrame> predicted = PredictedFrame(store, entity, presented);
+						std::optional<CFrame> predicted = PredictedFrame(store, entity, presented);
+						// What this client steps is drawn as its last step left it.
+						if (optional.Owned && SteppedHere(store, entity)) predicted = transform.Frame;
+						if (seated && entity == seated->first) predicted = seated->second;
+						if (seated && limb != nullptr && limb->Root == seated->first)
+							predicted = seated->second * engine::scene::CharacterLimbFrame(store, *limb);
 						if (predicted.has_value()) {
 							interpolated = predicted;
 						}
@@ -721,7 +817,22 @@ namespace client {
 		}
 	}
 
+	namespace {
+		// Moves the predicted character with a world's origin. A prediction
+		// across a portal needs nothing here: a world with a mouth to another
+		// world holds its origin.
+		void ShiftPrediction(Store &store, const engine::core::Vector3 &delta) {
+			auto *prediction = store.ResourceMutable<LocalPlayerPrediction>();
+			if (prediction == nullptr) return;
+			prediction->Frame.Position = prediction->Frame.Position + delta;
+			prediction->PendingTransit = engine::world::ShiftedMap(prediction->PendingTransit, 1.0f, delta);
+			engine::core::CFrame &entry = prediction->Throat.Rider.Entry;
+			entry.Position = entry.Position + delta;
+		}
+	}
+
 	void RegisterClientPredictionComponents() {
+		(void)engine::world::RegisterOriginShift("client.prediction", ShiftPrediction);
 		engine::ecs::Components::Register<LocalPlayerPrediction>(
 			"client.LocalPlayerPrediction", WriteLocalPlayerPredictions, ReadLocalPlayerPredictions
 		);
@@ -731,6 +842,19 @@ namespace client {
 		engine::ecs::Components::Register<NativePlayerPrediction>(
 			"client.NativePlayerPrediction", WriteNativePredictions, ReadNativePredictions
 		);
+		engine::ecs::Components::Register<engine::physics::OwnedStep>(
+			"client.OwnedStep", WriteOwnedSteps, ReadOwnedSteps
+		);
+	}
+
+	namespace {
+		// A replica's scripts are a client's whatever the caller asked, and keep
+		// its word on whether Studio hosts them.
+		engine::script::HostRole ClientRole(const engine::script::RuntimeLimits &limits) {
+			engine::script::HostRole role = engine::script::HostRole::OfClient();
+			role.Studio = limits.Role.Studio;
+			return role;
+		}
 	}
 
 	std::shared_ptr<engine::script::Runtime> BuildReplicatedWorld(
@@ -774,8 +898,10 @@ namespace client {
 		// exactly why the editor never showed it.
 		engine::scene::RegisterSceneClasses();
 
-		(void)engine::gui::RegisterGuiClasses();
-		(void)engine::script::ScriptClass();
+		// The interface, the scripts and what an instance document names: a
+		// teleport writes the leaving gui as one and the next replica reads it,
+		// long after the component table has sealed.
+		engine::game::RegisterGameClasses();
 
 		// Register client resources before their component ids are minted.
 		RegisterClientComponents();
@@ -793,9 +919,9 @@ namespace client {
 		// Per-world state belongs in the store.
 		store.SetResource(SnapshotBuffer{interpolation});
 
-		// A replica advances no physics, but its local camera still has to query
-		// the walls the authority sent. The broadphase is derived presentation
-		// state here: it indexes received colliders and never moves a body.
+		// A replica steps only the bodies its player owns (`Client::SubmitOwned`),
+		// and its local camera has to query the walls the authority sent. The
+		// broadphase indexes received colliders and moves no other body.
 		engine::physics::PreparePhysicsWorld(store);
 		// The fall the local prediction applies until the authority's
 		// replicated `scene::Gravity` arrives.
@@ -815,6 +941,8 @@ namespace client {
 		// markers here, while the authority's tracks keep what was sent.
 		engine::game::RegisterRootMotionSystem(scheduler);
 		engine::scene::RegisterAnimationClockSystem(scheduler);
+		// And its own sounds, and where the server's are.
+		engine::scene::RegisterSoundClockSystem(scheduler);
 
 		// **The two resources that make a replica somewhere a player stands
 		// rather than somewhere they watch.** Both are on
@@ -852,6 +980,11 @@ namespace client {
 			[](Store &store) { (void)engine::scene::PoseCharacters(store); },
 			SystemOrder{{}, {}, {}, {"evaluate-animations", "scene.ik"}}
 		);
+		scheduler.SetCategory("pose-characters", engine::core::ProfileCategory::Bones);
+
+		// A sword a client script welds to a hand rides the hand drawn this frame.
+		engine::scene::RegisterLocalWeldSystems(scheduler);
+		engine::scene::RegisterMotorRigSystems(scheduler, engine::ecs::Phase::Animation);
 
 		// **The camera is this machine's own, so it crosses throats here.** A
 		// scripted or following eye that flies into a mouth is carried along the
@@ -865,10 +998,11 @@ namespace client {
 			AimReplicatedSurfaces,
 			SystemOrder{{}, {"replica-camera"}}
 		);
+		scheduler.SetCategory("aim-surface-cameras", engine::core::ProfileCategory::Portals);
 		// Material children arrive as authored references. Resolve their maps and
 		// shader names before collecting the replica's presentation rows.
 		scheduler.Add("resolve-materials", Phase::PreRender, [](Store &world) {
-			(void)engine::scene::ResolveMaterials(world);
+			(void)engine::scene::SyncMaterials(world);
 		});
 		engine::render::RegisterAnimationPresentationSystems(scheduler);
 		engine::scene::RegisterBoneControllerSystem(scheduler);
@@ -884,6 +1018,7 @@ namespace client {
 				{},
 				{"resolve-attachments",
 				 "pose-characters",
+				 "follow-local-welds",
 				 "aim-surface-cameras",
 				 "resolve-materials",
 				 "resolve-bones"}
@@ -908,12 +1043,13 @@ namespace client {
 					world, local->Instance, engine::scene::CharacterOf(world, local->Instance)
 				);
 		});
+		scheduler.SetCategory("replica-gui-services", engine::core::ProfileCategory::Interface);
 
 		// **A client's VM, over a world it does not own.** The role is what
 		// decides which scripts it may run at all - a `Script` is the server's -
 		// and `ClientScriptsIn` adds the container half below.
 		engine::script::RuntimeLimits limits = runtimeLimits;
-		limits.Role = engine::script::HostRole::OfClient();
+		limits.Role = ClientRole(runtimeLimits);
 		// Every replica owns a camera before scripts or a viewport need it. The
 		// Workspace may arrive later, when ParentReplicaCamera attaches it.
 		if (AimReplicaViewer(store, {}, {}) == engine::ecs::NULL_ENTITY) {
@@ -995,7 +1131,7 @@ namespace client {
 		RemoveDefaultChat(store, language);
 
 		engine::script::RuntimeLimits limits = runtimeLimits;
-		limits.Role = engine::script::HostRole::OfClient();
+		limits.Role = ClientRole(runtimeLimits);
 		limits.EmptyLanguage = language;
 		// The fresh runtime's heartbeat is taken from `WorldScriptHeartbeat`;
 		// this scheduler only receives the duplicate registration.
@@ -1098,24 +1234,30 @@ namespace client {
 		}
 		buffer->RecordTick(tick, publication);
 
-		store.Each<const Transform>([buffer, tick, &store](Entity entity, const Transform &transform) {
-			const auto *transit = store.Get<engine::scene::PortalTransit>(entity);
-			if (transit == nullptr) {
+		using engine::scene::PortalTransit;
+		store.Query<const Transform>().Without<PortalTransit>().Each(
+			[buffer, tick](Entity entity, const Transform &transform) {
 				buffer->Record(tick, entity, transform.Frame);
-				return;
 			}
-			buffer->Record(
-				tick,
-				entity,
-				transform.Frame,
-				SnapshotBuffer::Chart{transit->Frame, transit->Scale, transit->Serial}
-			);
-		});
+		);
+		store.Each<const Transform, const PortalTransit>(
+			[buffer, tick](Entity entity, const Transform &transform, const PortalTransit &transit) {
+				buffer->Record(
+					tick,
+					entity,
+					transform.Frame,
+					SnapshotBuffer::Chart{transit.Frame, transit.Scale, transit.Serial}
+				);
+			}
+		);
 
 		// The rows now hold one complete received tick. Index them once here,
 		// rather than rebuilding moving colliders at the presentation frame rate,
-		// so the local poppercam queries the same geometry the replica draws.
-		engine::physics::SyncBroadphase(store);
+		// so the local poppercam and the predicted character meet the same
+		// geometry the replica draws. Meshes made at run time, terrain among
+		// them, have their shapes built first.
+		engine::physics::SyncMeshCollision(store);
+		engine::physics::SyncQueryIndex(store);
 	}
 
 	void ForgetReplicatedRows(Store &store, std::span<const Entity> forgotten) {
@@ -1142,6 +1284,7 @@ namespace client {
 	void ReconcileLocalPlayerPrediction(
 		Store &store, uint64_t tick, std::span<const engine::replication::Input> unconfirmed
 	) {
+		engine::scene::SettleLocalEdits(store, unconfirmed.empty() ? 0 : unconfirmed.front().Tick);
 		if (tick == 0) {
 			return;
 		}
@@ -1171,6 +1314,13 @@ namespace client {
 			prediction = {};
 			return;
 		}
+		if (Carried(store, *rig)) {
+			if (prediction.Active)
+				if (auto *buffer = store.ResourceMutable<SnapshotBuffer>())
+					buffer->Predict(engine::ecs::NULL_ENTITY);
+			prediction = {};
+			return;
+		}
 
 		if (prediction.Active && prediction.AuthorityTick >= tick && prediction.Player == local->Instance &&
 			prediction.Root == rig->Root) {
@@ -1196,6 +1346,7 @@ namespace client {
 			prediction.Linear = motion->Linear;
 			prediction.Angular = motion->Angular;
 		}
+		prediction.Resting = RestingThere(store, *rig);
 		SeedPredictedThroat(store, prediction);
 
 		if (auto *buffer = store.ResourceMutable<SnapshotBuffer>(); buffer != nullptr) {
@@ -1259,9 +1410,28 @@ namespace client {
 		return PredictionPresentationFrame(store, *prediction);
 	}
 
+	namespace {
+		// Keeps this client's own tracks on its character moving while a seat or a
+		// ragdoll carries it: they are drawn in place of the authority's.
+		void AnimateHeldLocalPlayer(Store &store, float delta) {
+			const auto *local = store.Resource<engine::scene::LocalPlayer>();
+			if (local == nullptr) return;
+			const auto *rig =
+				store.Get<engine::scene::Character>(engine::scene::CharacterOf(store, local->Instance));
+			if (rig == nullptr || !Carried(store, *rig)) return;
+			const auto *frame = store.Get<Transform>(rig->Root);
+			const auto *humanoid = store.Get<engine::scene::Humanoid>(rig->Humanoid);
+			const auto *state = store.Get<engine::scene::CharacterState>(rig->Humanoid);
+			if (frame == nullptr || humanoid == nullptr || state == nullptr) return;
+			const engine::script::PredictedCharacter carried{frame->Frame, {}, {}, *humanoid, *state};
+			(void)engine::script::AnimatePredictedCharacter(store, rig->Humanoid, carried, delta);
+		}
+	}
+
 	void PredictLocalPlayerMove(Store &store, const engine::game::MoveInput &move, float delta) {
 		auto *prediction = store.ResourceMutable<LocalPlayerPrediction>();
 		if (prediction == nullptr || !prediction->Active) {
+			AnimateHeldLocalPlayer(store, delta);
 			return;
 		}
 		if (!AdvanceLocalPlayerPrediction(*prediction, move, delta, &store)) return;
@@ -1296,7 +1466,7 @@ namespace client {
 			return false;
 		if (const auto *history = store.Resource<PortalInputHistory>(); history && history->Claim == claim)
 			return true;
-		ENGINE_PROFILE("portal input history begin");
+		ENGINE_PROFILE_CAT("portal input history begin", engine::core::ProfileCategory::Portals);
 		PortalInputHistory history;
 		history.Claim = claim;
 		history.Through = through;
@@ -1371,7 +1541,7 @@ namespace client {
 			return false;
 		const auto *humanoid = store.Get<engine::scene::Humanoid>(rig->Humanoid);
 		if (!humanoid) return false;
-		ENGINE_PROFILE("portal prediction adopt");
+		ENGINE_PROFILE_CAT("portal prediction adopt", engine::core::ProfileCategory::Portals);
 		LocalPlayerPrediction prediction;
 		prediction.Player = player;
 		prediction.Root = rig->Root;
@@ -1455,6 +1625,7 @@ namespace client {
 	std::optional<uint64_t> ReconcileNativePlayerPrediction(
 		Store &store, std::span<const engine::replication::Input> inputs, uint64_t coveredThrough
 	) {
+		engine::scene::SettleLocalEdits(store, inputs.empty() ? 0 : inputs.front().Tick);
 		auto *native = store.ResourceMutable<NativePlayerPrediction>();
 		const auto refused = [](std::string_view reason) {
 			engine::core::Metrics::Count(
@@ -1509,6 +1680,7 @@ namespace client {
 		if (const auto *state = store.Get<engine::scene::CharacterState>(rig->Humanoid))
 			prediction.State = *state;
 		prediction.AuthorityTick = sample.Motion.DestinationTick;
+		prediction.Resting = RestingThere(store, *rig);
 		prediction.Active = true;
 		SeedPredictedThroat(store, prediction);
 		double acknowledgedSeconds = 0;
@@ -1545,8 +1717,11 @@ namespace client {
 			KeepAgreeingThroat(store, *previous, prediction);
 			RetainPositionCorrection(*previous, prediction);
 		}
+		// A carried character's input is acknowledged and its pose is not predicted.
+		if (Carried(store, *rig)) prediction.Active = false;
 		store.SetResource(prediction);
-		if (auto *buffer = store.ResourceMutable<SnapshotBuffer>()) buffer->Predict(prediction.Root);
+		if (auto *buffer = store.ResourceMutable<SnapshotBuffer>())
+			buffer->Predict(prediction.Active ? prediction.Root : engine::ecs::NULL_ENTITY);
 		native->AppliedPoseTick = sample.Motion.DestinationTick;
 		native->AppliedInputTick = sample.Motion.InputTick;
 		native->Clock = *clock;
@@ -1592,7 +1767,7 @@ namespace client {
 			motion.DestinationTick <= history->AppliedDestinationTick ||
 			motion.InputTick < history->CoveredThrough || motion.InputTick > history->LastRecordedTick)
 			return false;
-		ENGINE_PROFILE("portal input replay");
+		ENGINE_PROFILE_CAT("portal input replay", engine::core::ProfileCategory::Portals);
 		auto replayed = *prediction;
 		replayed.Frame = motion.Frame;
 		replayed.AuthorityTick = motion.DestinationTick;

@@ -8,10 +8,10 @@
 #include <engine/render/Renderer.hpp>
 #include <engine/render/resources/EditableMeshes.hpp>
 #include <engine/scene/DrawInstance.hpp>
-#include <engine/scene/LevelOfDetail.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/lod/LevelOfDetail.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>

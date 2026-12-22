@@ -57,6 +57,7 @@ namespace engine::core {
 	struct ColorSequence;
 	struct NumberRange;
 	struct NumberSequence;
+	struct Ray;
 	struct Rect;
 	struct UDim;
 	struct UDim2;
@@ -296,6 +297,21 @@ namespace engine::ecs {
 		// declarations and schema consumers use this without changing storage.
 		bool Nullable = false;
 
+		// Whether the property does anything on this instance as it is now, as a
+		// cell size does nothing while children are stacked in a list. Null means
+		// always. An inspector hides a property that does nothing; reading,
+		// writing and saving it work as usual.
+		//
+		// @since v0.27
+		bool (*Applies)(const Store &store, Entity instance) = nullptr;
+
+		// A cheaper reading for whoever asks every tick whether the value moved:
+		// what the last pass over the world settled on. Null when `Get` is as
+		// cheap. It may trail `Get` until the next pass.
+		//
+		// @since v0.27
+		bool (*Settled)(const Store &store, Entity instance, void *out) = nullptr;
+
 		// The components the getter reads and the setter touches.
 		//
 		// Not decoration. The manifest reports them, a future editor needs to
@@ -336,17 +352,17 @@ namespace engine::ecs {
 		// Resolves a prerequisite named by a value arriving from a document.
 		//
 		// Most properties are self-contained, so this remains null. A property
-		// whose value names process-wide state can provide it to make a document
+		// whose value names world state can provide it to make a document
 		// portable: the document reader calls it after parsing and before the
 		// ordinary setter. The callback receives exactly `Size` bytes and must
 		// leave an existing prerequisite unchanged when it is already present.
 		//
 		// This is deliberately not part of `Store::SetProperty`: a script's
 		// misspelled group should still be refused instead of silently changing
-		// global configuration. It is only for authored-document dependencies.
+		// the world's configuration. It is only for authored-document dependencies.
 		//
 		// @return `false` when the prerequisite cannot be prepared.
-		bool (*PrepareDocument)(const void *value) = nullptr;
+		bool (*PrepareDocument)(Store &store, const void *value) = nullptr;
 	};
 
 	// The role a class has in the object model. Abstract classes contribute
@@ -627,6 +643,16 @@ namespace engine::ecs {
 		// @return Whether that exact class declares the property.
 		static bool SetPropertiesTag(ClassId owner, std::string_view propertyName, core::Name tag);
 
+		// Says when a property declared by one exact class does anything.
+		//
+		// @param owner        The class that declares the property.
+		// @param propertyName The declared property name.
+		// @param applies      See `PropertyDescriptor::Applies`.
+		// @return Whether that exact class declares the property.
+		// @since v0.27
+		static bool
+		SetApplies(ClassId owner, std::string_view propertyName, bool (*applies)(const Store &, Entity));
+
 		// Sets descriptions on properties declared by one exact class.
 		//
 		// Descendants receive them through the merged descriptor. A name the
@@ -721,6 +747,8 @@ namespace engine::ecs {
 				return PropertyType::NumberSequence;
 			} else if constexpr (std::is_same_v<Bare, core::ColorSequence>) {
 				return PropertyType::ColorSequence;
+			} else if constexpr (std::is_same_v<Bare, core::Ray>) {
+				return PropertyType::Ray;
 			} else if constexpr (std::is_same_v<Bare, bool>) {
 				return PropertyType::Bool;
 			} else if constexpr (std::is_same_v<Bare, int32_t> || std::is_same_v<Bare, uint32_t>) {

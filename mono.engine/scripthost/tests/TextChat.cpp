@@ -131,7 +131,8 @@ chat.MessageReceived:Connect(function(message)
 end)
 assert(general:SendAsync('  hi  ') == 'Sending')
 assert(general:SendAsync('\t') == 'Empty')
-assert(not pcall(function() general:DisplaySystemMessage('nope') end))
+-- A client's system message is shown to this client and sent to nobody.
+assert(general:DisplaySystemMessage('only me') == 'Success')
 )"
 											   : R"(
 const chat = game.GetService('ChatService');
@@ -142,9 +143,7 @@ chat.SendingMessage.Connect((message) => { sending = `${message.Text} ${message.
 chat.MessageReceived.Connect((message) => { general.SendAsync(`${sending} / ${message.Text} ${message.Status}`); });
 if (general.SendAsync('  hi  ') !== 'Sending') throw new Error('send');
 if (general.SendAsync('\t') !== 'Empty') throw new Error('empty');
-let refused = false;
-try { general.DisplaySystemMessage('nope'); } catch (error) { refused = true; }
-if (!refused) throw new Error('client DisplaySystemMessage');
+if (general.DisplaySystemMessage('only me') !== 'Success') throw new Error('client DisplaySystemMessage');
 )",
 			"textchat"
 		);
@@ -165,7 +164,8 @@ if (!refused) throw new Error('client DisplaySystemMessage');
 		INFO(runtime->LastError());
 		REQUIRE(beat);
 		const auto report = script::TakeTextChatOutbox(store);
-		REQUIRE(report.size() == 1);
-		CHECK(report[0].Text == "hi Sending me / hi Throttled");
+		REQUIRE(report.size() == 2);
+		CHECK(report[0].Text == "hi Sending me / only me Success");
+		CHECK(report[1].Text == "hi Sending me / hi Throttled");
 	}
 }

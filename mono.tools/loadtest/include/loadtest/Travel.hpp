@@ -1,0 +1,244 @@
+#pragma once
+
+// arch-waiver public-header: the travelling half of the load test, driven by
+// `app/main.cpp` and measured by `tests/Travel.cpp`.
+
+// Virtual clients that walk through the wormhole doorways between worlds.
+//
+// Each world is its own server process, so a crossing is a handover: the source
+// offers a transfer, the client dials the far server it names, tells the source
+// to go ahead, and claims its player on the far side. These are the same
+// messages `client::Client` sends, over the same connector.
+//
+// Everything a traveller knows about the doors it reads from its own replica,
+// so any set of worlds joined by cross-world wormholes will do.
+//
+// @tier shared
+
+#include <engine/assets/Signature.hpp>
+#include <engine/core/types/Vector3.hpp>
+#include <engine/ecs/Entity.hpp>
+#include <engine/game/PortalSession.hpp>
+#include <engine/net/Endpoint.hpp>
+#include <engine/scene/portals/WormholeRider.hpp>
+
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace loadtest {
+
+	// How a cohort of travellers is shaped.
+	struct TravelOptions {
+		uint32_t Clients = 64;
+		std::string Address = "127.0.0.1";
+
+		// One server per world. Clients start in them in turn.
+		std::vector<uint16_t> Ports;
+
+		// How many doors each client goes through at least. All of them walk on
+		// until the last has been through this many.
+		uint32_t Crossings = 6;
+
+		double TickRate = 30.0;
+
+		// A client that finishes no crossing in this long has failed. Well past
+		// the half minute and more that somebody waits for a turn at a busy door.
+		double StallSeconds = 120.0;
+
+		// The whole run ends here whatever is still going on.
+		double Seconds = 300.0;
+	};
+
+	// The door to take next: the world least often been in, so a few crossings
+	// see every world. Ties are split by `ordinal`, so a cohort spreads over the
+	// doors rather than queueing at one.
+	//
+	// @param doors    The worlds the doors here lead to.
+	// @param visits   How often this client has been in each world.
+	// @param ordinal  This client's number.
+	// @return An index into `doors`, or nothing when there are none.
+	std::optional<size_t> NextDoor(
+		std::span<const std::string> doors, const std::map<std::string, uint32_t> &visits, uint32_t ordinal
+	);
+
+	// Where to walk to go through a door: to a point square in front of its
+	// right-hand half first, then straight on and out of the other side.
+	//
+	// @param at     Where the body is.
+	// @param mouth  The middle of the door.
+	// @param normal The way the door looks. Either sign.
+	// @return A point as high as `at`.
+	engine::core::Vector3 DoorPoint(
+		const engine::core::Vector3 &at,
+		const engine::core::Vector3 &mouth,
+		const engine::core::Vector3 &normal
+	);
+
+	// An upright round thing nobody can walk through, wide enough that a body's
+	// centre on its edge just clears it.
+	struct Obstacle {
+		engine::core::Vector3 Centre;
+		float Radius = 0.0f;
+	};
+
+	// Which way to walk to reach a point, round the first obstacle on the way.
+	//
+	// @return A level unit direction.
+	engine::core::Vector3 RoundObstacles(
+		const engine::core::Vector3 &at, const engine::core::Vector3 &to, std::span<const Obstacle> obstacles
+	);
+
+	// One finished crossing.
+	struct Crossing {
+		std::string From;
+		std::string To;
+		// The mouth it left by.
+		std::string Door;
+
+		// From the source's offer to the body having crossed, and to this client
+		// holding its player on the far server.
+		//@{
+		double CrossedSeconds = 0.0;
+		double HeldSeconds = 0.0;
+		//@}
+
+		// How far from the far door the body was when first seen there.
+		float ArrivalDistance = 0.0f;
+	};
+
+	// What one traveller did.
+	struct TravelReport {
+		std::vector<Crossing> Crossings;
+
+		// Offers the source or the destination took back, by what they said.
+		std::map<std::string, uint32_t> Refusals;
+
+		// Times the source still showed the body seconds after it had left.
+		uint32_t Ghosts = 0;
+
+		// Crossings after which the player had another name, another health or no
+		// body, or stood nowhere near the door it came out of.
+		std::vector<std::string> Faults;
+
+		// Where it ended, and how many players and bodies it saw there.
+		//@{
+		std::string World;
+		size_t PlayersSeen = 0;
+		size_t BodiesSeen = 0;
+		//@}
+
+		// Whether every crossing asked for was made and the body walked clear of
+		// the last door.
+		bool Finished = false;
+
+		// What it was doing, for one that did not finish.
+		std::string State;
+	};
+
+	// One virtual client, wherever it is.
+	class Traveller {
+	  public:
+		Traveller(const TravelOptions &options, uint32_t ordinal, double nowSeconds);
+		~Traveller();
+
+		Traveller(const Traveller &) = delete;
+		Traveller &operator=(const Traveller &) = delete;
+
+		void Tick(double nowSeconds);
+
+		// Whether there is nothing left for it to do, one way or the other.
+		bool Done() const;
+
+		// Whether it has made every crossing asked of it, or never will.
+		bool Enough() const;
+
+		// Takes no more doors: it comes out of the one it is in and stops.
+		void Halt();
+
+		// Whether it is still waiting to hear that a body it left is gone.
+		bool Trailing() const;
+
+		TravelReport Report() const;
+
+	  private:
+		struct Leg;
+
+		std::unique_ptr<Leg> Dial(
+			const engine::net::Endpoint &to,
+			const std::optional<engine::assets::PublicKey> &pinned,
+			double nowSeconds
+		);
+		void Walk(double nowSeconds);
+		void Offered(double nowSeconds);
+		void HandOver(double nowSeconds);
+		void Arrive(double nowSeconds);
+		void PumpTrailing(double nowSeconds);
+		void Take(const engine::scene::WormholeRoute &route, const engine::core::Vector3 &from);
+		void Fail(std::string why);
+
+		TravelOptions Options;
+		uint32_t Ordinal = 0;
+		std::optional<engine::assets::SigningKey> Identity;
+
+		std::unique_ptr<Leg> Here;
+		std::unique_ptr<Leg> Next;
+		std::vector<std::unique_ptr<Leg>> Behind;
+
+		// The handover in hand.
+		//@{
+		std::optional<engine::game::PortalSessionMessage> Offer;
+		// The offer after it, made before this one was known to be off.
+		std::optional<engine::game::PortalSessionMessage> Following;
+		double OfferedAt = 0.0;
+		double CrossedAt = 0.0;
+		double RetryAt = 0.0;
+		bool Proceeded = false;
+		bool Resumed = false;
+		bool Committing = false;
+		//@}
+
+		// Walking: the way it goes now, straight through its door on this side
+		// and out of it on the far one, and the detour round what is in the way.
+		//@{
+		engine::core::Vector3 Heading;
+		engine::core::Vector3 Through;
+		engine::core::Vector3 Beyond;
+		// The way out of the door it last came by.
+		engine::core::Vector3 Leaving;
+		engine::core::Vector3 ProgressFrom;
+		double ProgressAt = 0.0;
+		double DetourUntil = 0.0;
+		uint32_t Detours = 0;
+		// Of those, since it was last told to stop and came out of a door.
+		uint32_t HaltedDetours = 0;
+		// The world its chosen door leads to.
+		std::string Toward;
+		std::optional<engine::core::Vector3> ArrivedAt;
+		engine::core::Vector3 EntryMouth;
+		std::optional<engine::core::Vector3> ExitMouth;
+		std::string Door;
+		// Where the body last stood outside a door.
+		std::optional<engine::core::Vector3> Free;
+		// Whether the door it is in is one it entered from this world.
+		bool Aimed = false;
+		//@}
+
+		std::map<std::string, uint32_t> Visits;
+		TravelReport Result;
+		double LastProgress = 0.0;
+		bool Failed = false;
+		bool Halted = false;
+	};
+
+	// Runs a cohort to the end and prints what happened.
+	//
+	// @return Whether every client made every crossing, nothing was left behind
+	//         in a world, and every client sees the players that are with it.
+	bool RunTravel(const TravelOptions &options);
+}

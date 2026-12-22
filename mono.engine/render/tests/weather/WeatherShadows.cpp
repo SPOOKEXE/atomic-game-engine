@@ -2,11 +2,12 @@
 
 #include "../RenderFixture.hpp"
 #include "resources/ShaderBinary.hpp"
+#include "weather/DomeCloudShadows.hpp"
 #include "weather/WeatherGpu.hpp"
 
 #include <engine/assets/Mesh.hpp>
-#include <engine/core/Metrics.hpp>
 #include <engine/graph/PipelineDocument.hpp>
+#include <engine/render/pipeline/PipelineReaders.hpp>
 #include <engine/resources/Shaders.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -63,10 +64,12 @@ namespace {
 		return SDL_CreateGPUComputePipeline(device, &description);
 	}
 
-	std::array<float, 4> ReadCentre(Renderer &renderer, uint32_t extent) {
+	// The middle texel of the light before local shadows, or of the finished `lit`.
+	std::array<float, 4> ReadCentre(Renderer &renderer, uint32_t extent, bool lit = false) {
 		auto *device = static_cast<SDL_GPUDevice *>(renderer.Backend().Device);
-		auto *texture =
-			static_cast<SDL_GPUTexture *>(renderer.ResourceTexture(core::Name("lighting-baseline"), 0));
+		auto *texture = static_cast<SDL_GPUTexture *>(
+			renderer.ResourceTexture(core::Name(lit ? "lit" : "lighting-baseline"), 0)
+		);
 		REQUIRE(texture);
 		SDL_GPUTransferBufferCreateInfo description{};
 		description.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
@@ -102,7 +105,15 @@ namespace {
 		const void *mapped = SDL_MapGPUTransferBuffer(device, transfer.get(), false);
 		REQUIRE(mapped);
 		std::array<float, 4> result;
-		std::memcpy(result.data(), mapped, sizeof(result));
+		if (lit) {
+			std::array<uint32_t, 2> halves;
+			std::memcpy(halves.data(), mapped, sizeof(halves));
+			const glm::vec2 low = glm::unpackHalf2x16(halves[0]);
+			const glm::vec2 high = glm::unpackHalf2x16(halves[1]);
+			result = {low.x, low.y, high.x, high.y};
+		} else {
+			std::memcpy(result.data(), mapped, sizeof(result));
+		}
 		SDL_UnmapGPUTransferBuffer(device, transfer.get());
 		return result;
 	}
@@ -209,6 +220,60 @@ TEST_CASE(
 	REQUIRE(low.Enabled);
 	CHECK(low.Lighting.Receiver.w > 0);
 	CHECK(low.Lighting.Receiver.w < 1);
+}
+
+TEST_CASE("a retained cloud shadow map holds small sun and cover changes", "[render][weather][shadows]") {
+	const core::Vector3 sun{-.3f, -.9f, .1f};
+	const auto turned = [&](float degrees) {
+		const float radians = degrees * 3.14159265f / 180.0f;
+		return core::Vector3{
+			sun.X * std::cos(radians) - sun.Y * std::sin(radians),
+			sun.X * std::sin(radians) + sun.Y * std::cos(radians),
+			sun.Z
+		};
+	};
+	CHECK(HoldsCloudShadowLighting(sun, .5f, sun, .5f));
+	CHECK(HoldsCloudShadowLighting(sun, .5f, turned(.05f), .5f));
+	CHECK(HoldsCloudShadowLighting(sun, .5f, sun * 2.0f, .5f));
+	CHECK_FALSE(HoldsCloudShadowLighting(sun, .5f, turned(.2f), .5f));
+	CHECK(HoldsCloudShadowLighting(sun, .5f, sun, .504f));
+	CHECK_FALSE(HoldsCloudShadowLighting(sun, .5f, sun, .51f));
+	CHECK_FALSE(HoldsCloudShadowLighting(sun, 0, sun, .001f));
+	CHECK_FALSE(HoldsCloudShadowLighting({}, .5f, sun, .5f));
+	CHECK_FALSE(HoldsCloudShadowLighting(sun, .5f, {std::nanf(""), 0, 0}, .5f));
+}
+
+TEST_CASE(
+	"a cloud painted on the sky plans a map that resolves and follows it", "[render][weather][shadows]"
+) {
+	scene::Environment environment;
+	environment.HasClouds = true;
+	environment.CloudVolume.CellSize = 1.5f;
+	environment.CloudLayer.WindSpeed = 10;
+	const std::array views{ViewAt({0, 5, 0})};
+	const core::Vector3 sun{-.3f, -.9f, 0};
+	const auto planned = [&] { return BuildDomeCloudShadowPlan(environment, sun, views); };
+	const auto first = planned();
+	REQUIRE(first.Map.Enabled);
+	// The finest texel is at most half a noise cell.
+	const float texel = first.Map.Lighting.Regions[0].z * 2 / float(first.Map.Resolution);
+	CHECK(texel <= first.Uniforms.Scale.x * .5f);
+	CHECK(first.Map.Lighting.Controls.y < DOME_CLOUD_ALTITUDE_METRES);
+	CHECK(first.Map.Lighting.Controls.z > DOME_CLOUD_ALTITUDE_METRES);
+	// The wind moves the shadow only once the move would show.
+	environment.CloudTime = 1;
+	CHECK(planned().Map.Signature == first.Map.Signature);
+	environment.CloudTime = 600;
+	CHECK(planned().Map.Signature != first.Map.Signature);
+	environment.CloudTime = 0;
+	environment.CloudLayer.Cover = .9f;
+	CHECK(planned().Map.Signature != first.Map.Signature);
+
+	environment.CloudLayer.Enabled = false;
+	CHECK_FALSE(planned().Map.Enabled);
+	environment.CloudLayer.Enabled = true;
+	environment.Weather.ShadowsEnabled = false;
+	CHECK_FALSE(planned().Map.Enabled);
 }
 
 TEST_CASE("weather shadows only publish maps from accepted commands", "[render][weather][shadows]") {
@@ -546,7 +611,7 @@ static void CheckShadowsAttenuateSunlight(test::FixtureDevice &fixture) {
 		 .Format = graph::ResourceFormat::RGBA32F}
 	);
 	bool deferredReached = false;
-	const auto nativeDocument = graph::DefaultPbrDocument();
+	const auto nativeDocument = graph::FlatDocument(graph::DefaultPbrDocument());
 	for (const auto &edit : nativeDocument.Edits()) {
 		if (edit.Kind == graph::EditKind::AddNode) {
 			if (deferredReached) break;
@@ -619,6 +684,62 @@ static void CheckShadowsAttenuateSunlight(test::FixtureDevice &fixture) {
 	OverlayImage overlay;
 	REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
 	const auto direct = ReadCentre(fixture.Render, EXTENT);
+
+	// The part a lamp sits inside does not shut its light in, and any other does.
+	{
+		const auto sunlight = view.Lighting.Direct;
+		view.Lighting.Direct = {};
+		SceneLight lamp;
+		lamp.Position = {0, 0, -1};
+		lamp.Range = 20;
+		lamp.Colour = {9, 9, 9};
+		lamp.Shadows = true;
+		std::array parts{receiver, receiver};
+		// Turned from the camera, so only the shadow map sees it.
+		parts[1].Source = 2;
+		parts[1].CastShadow = true;
+		parts[1].Frame = core::CFrame::Angles(0, 3.14159265f, 0);
+		parts[1].Frame.Position = {0, 0, -1.1f};
+		view.Instances = parts;
+		view.Lights = std::span(&lamp, 1);
+		const auto lit = [&] {
+			REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
+			return ReadCentre(fixture.Render, EXTENT, true)[0];
+		};
+		const float shut = lit();
+		lamp.Housing = parts[1].Frame.Position;
+		lamp.HousingReach = .5f;
+		const float housed = lit();
+		lamp.Shadows = false;
+		const float open = lit();
+		CHECK(open > .01f);
+		CHECK(shut < open * .1f);
+		CHECK(housed == Catch::Approx(open).epsilon(.01));
+		view.Instances = std::span(&receiver, 1);
+		view.Lights = {};
+		view.Lighting.Direct = sunlight;
+	}
+
+	// A cloud painted over the whole sky passes what it leaves of the sun. The
+	// weather drawn next replaces its map.
+	const auto weatherEnvironment = environment;
+	environment.HasWeatherCompute = false;
+	environment.CloudLayer.Density = .6f;
+	controls.ShadowDistanceMetres = 8192;
+	controls.ShadowsEnabled = true;
+	for (int frame = 0; frame < 2; ++frame) {
+		REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
+		const auto painted = ReadCentre(fixture.Render, EXTENT);
+		for (uint32_t channel = 0; channel < 3; ++channel)
+			CHECK(painted[channel] == Catch::Approx(direct[channel] * .4f).epsilon(.01));
+	}
+	controls.ShadowsEnabled = false;
+	REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
+	CHECK(ReadCentre(fixture.Render, EXTENT)[0] == Catch::Approx(direct[0]).margin(.00001));
+	controls.ShadowsEnabled = true;
+	REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
+	environment = weatherEnvironment;
+
 	controls.ShadowsEnabled = true;
 	REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
 	const auto shadowed = ReadCentre(fixture.Render, EXTENT);
@@ -631,14 +752,10 @@ static void CheckShadowsAttenuateSunlight(test::FixtureDevice &fixture) {
 	for (uint32_t channel = 0; channel < 4; ++channel)
 		CHECK(shadowsOnly[channel] == Catch::Approx(shadowed[channel]).margin(.00001));
 	environment.CloudLayer.Cover = 0;
-	const auto dispatchesBeforeNoCover = core::Metrics::Get("render.weather.shadow_dispatches");
+	RenderCounterReader work(fixture.Render);
 	REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
 	const auto noCover = ReadCentre(fixture.Render, EXTENT);
-	const auto dispatchesAfterNoCover = core::Metrics::Get("render.weather.shadow_dispatches");
-	CHECK(
-		(dispatchesAfterNoCover ? dispatchesAfterNoCover->Value : 0) ==
-		(dispatchesBeforeNoCover ? dispatchesBeforeNoCover->Value : 0)
-	);
+	CHECK(work[RenderCounter::WeatherShadowDispatches] == 0);
 	for (uint32_t channel = 0; channel < 4; ++channel)
 		CHECK(noCover[channel] == Catch::Approx(direct[channel]).margin(.00001));
 	environment.CloudLayer.Cover = 1;
@@ -655,13 +772,9 @@ static void CheckShadowsAttenuateSunlight(test::FixtureDevice &fixture) {
 		CHECK(ambientShadowed[channel] == Catch::Approx(ambientClear[channel]).margin(.00001));
 	controls.ShadowsEnabled = true;
 	controls.Coverage = 0;
-	const auto dispatchesBeforeEmpty = core::Metrics::Get("render.weather.shadow_dispatches");
+	const uint64_t dispatchesBeforeEmpty = work[RenderCounter::WeatherShadowDispatches];
 	REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
-	const auto dispatchesAfterEmpty = core::Metrics::Get("render.weather.shadow_dispatches");
-	CHECK(
-		(dispatchesAfterEmpty ? dispatchesAfterEmpty->Value : 0) ==
-		(dispatchesBeforeEmpty ? dispatchesBeforeEmpty->Value : 0)
-	);
+	CHECK(work[RenderCounter::WeatherShadowDispatches] == dispatchesBeforeEmpty);
 	// A graph extension may decline to produce field data while the scene stays renderable.
 	const core::Name missingFieldKind("weather.shadow.fixture-missing-field");
 	const auto *fieldSpec = graph::NodeCatalogue::Find(core::Name("weather-field"));

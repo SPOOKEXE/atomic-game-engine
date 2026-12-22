@@ -15,8 +15,11 @@
 // built by Luau - which is why `ContentService`, `CollectionService`,
 // `HttpService`, `CrossWorldService` and `ContextActionService` stayed
 // Luau-only after the catalogue had already named the gap. `UserInputService`
-// and `SoundService` outlasted those five by one mechanism, a live *property*,
-// and crossed when `ServiceProperty` gave one a neutral shape.
+// outlasted those five by one mechanism, a live *property*, and crossed when
+// `ServiceProperty` gave one a neutral shape.
+//
+// A service that holds children is not here. `Players`, `SoundService` and the
+// rest are instances `scene::InstallServices` makes.
 //
 // **Every surface service is now in both languages, and the one row that is not
 // is not a binding gap.** `BreakpointService` arms `lua_callbacks`' `debugstep`
@@ -231,11 +234,9 @@ namespace engine::script {
 	//
 	// **All six methods are neutral**, and the last two to get there are the ones
 	// worth naming: `GetBoundActionInfo` and `GetAllBoundActionInfo` answer a
-	// record holding a list of `Enum.KeyCode` members, and an `EnumItem` has no
-	// neutral return - `ScriptValue` has no tag for one, and inventing a record
-	// return for one service's shape is what `ScriptCall.hpp` says the interface
-	// is not for. `ScriptCall::ReturnBoundAction` over a `BoundActionReport` is
-	// what closed it, which is the split `ReturnInputObjects` was already on.
+	// record holding a list of `Enum.KeyCode` members, through
+	// `ScriptCall::ReturnBoundAction` over a `BoundActionReport`, the split
+	// `ReturnInputObjects` is on.
 	//
 	// **The stack is a walk and not a lookup**, because a handler answers
 	// `Enum.ContextActionResult` - see `ActionStack::ClaimingFrom`.
@@ -285,18 +286,6 @@ namespace engine::script {
 	// @since v0.15
 	const ServiceSurface &HttpServiceSurface();
 
-	// `GltfService`, binary glTF bytes to and from a scene table
-	// (`GltfCodec.hpp`). Pure data in and out: no world state.
-	const ServiceSurface &GltfServiceSurface();
-
-	// `KinematicsService`, forward and inverse kinematics over bone chains
-	// (`Kinematics.hpp`). Pure math: no world state.
-	const ServiceSurface &KinematicsServiceSurface();
-
-	// `GeometryService`, geometry nodes over mesh tables (`core/MeshOps.hpp`).
-	// Pure data, except `ApplyTo`, which writes an EditableMesh.
-	const ServiceSurface &GeometryServiceSurface();
-
 	// `CrossWorldService`, the addressed route out of a world.
 	//
 	// **`MessagingService` is a fan-out and this is a channel**, which is the
@@ -313,9 +302,8 @@ namespace engine::script {
 	// @since v0.15
 	const ServiceSurface &CrossWorldServiceSurface();
 
-	// `PhysicsService`, read-only collision groups. Each group is a record of
-	// its properties (`Name`, `CollidesWith`) and `CollisionGroupCount` is live.
-	// @since v0.26
+	// `PhysicsService`: this world's collision groups, read by anyone and
+	// written on the server.
 	const ServiceSurface &PhysicsServiceSurface();
 
 	// `VRService`: whether a headset is present and where its tracked head and
@@ -345,18 +333,6 @@ namespace engine::script {
 	//
 	// @since v0.16
 	const ServiceSurface &UserInputServiceSurface();
-
-	// `SoundService` - **the part of it that is not the mixer**.
-	//
-	// A `Volume` and a listener, over `scene::AudioState`. `engine::audio` is L12
-	// `client` and this module is L9 `shared`, so nothing here can name a mixer:
-	// the seam is a resource on the world that `client::SoundStage` reads, which
-	// is the arrangement `scene::InputState` established. `SoundService.cpp`
-	// lists the eleven Roblox members that are absent and what each would need
-	// first.
-	//
-	// @since v0.16
-	const ServiceSurface &SoundServiceSurface();
 
 	// `Debris`, whose one method destroys an instance later.
 	//

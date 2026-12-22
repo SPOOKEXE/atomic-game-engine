@@ -27,8 +27,8 @@ with any mask.
 
 ## Contract
 
-These hold for every family. `docs/render-hooks.toml` states the render ones;
-they are the same rules.
+These hold for every family. `docs/hooks.toml` states them, and
+`docs/engine/HOOKS.md` is generated from it.
 
 - **Stable string names.** `<family>.<boundary>` is the identity in manifests,
   logs, MCP and benchmark output. Enum values and slots stay process-local.
@@ -50,57 +50,94 @@ they are the same rules.
 
 | Area | What exists | Where |
 |---|---|---|
-| Data factory | 22 `data_capture.<channel>` hooks and `view.camera`, generation handles, budgets, teardown, registry and check | `render/capture/DataFactoryHookBind.hpp`, `docs/render-hooks.toml`, `just render-hooks-check` (in `check-pr`) |
-| Render pipeline | Per-node CPU timing for one observed pipeline, Studio only | `render/pipeline/PipelineObserver.hpp` |
-| Render GPU timing | Per-pass timestamp queries into the GPU FrameGraph | `core::FrameGraph`, `Gpu` category |
-| Physics pipeline | Three boundaries (`physics.post-integration`, `physics.pre-solve`, `physics.completed-solver`), counts only, Workspace root only, 96-record ring | `physics/Observation.hpp`, read by `control/features/PhysicsObservation.hpp`, `mono.server/src/ObservationSink.cpp` |
+| Registry | Every hook of every family with its `family`, checked against each registration site in `check-pr`, the pre-commit hook and the release packaging | `docs/hooks.toml`, `scripts/hooks-doc.py`, `just hooks-check`, `just hooks-release-check` |
+| Family switch | One mask per world, the union of what the host, the control client and a panel asked for. A disconnected MCP client gives its families back | `core/Hooks.hpp`, `Store::AskHooks`, `control/HookClient.hpp` |
+| Record ring | Fixed capacity, storage on first append, overwrites counted | `core/HookRing.hpp` |
+| Data factory | 22 `data_capture.<channel>` hooks and `view.camera`, generation handles, budgets, teardown | `render/capture/DataFactoryHookBind.hpp` |
+| Render pipeline | 16 boundaries: frame, view, node, pass and pass-gpu, the stages (scene plan, shadow, surface capture, wormholes, weather, weather shadow, weather simulation, particles, composite, capture) and image releases. 129 named counters on the stage that did the work. A ring per drawn world; the switch is the renderer's, because one frame draws several worlds | `render/pipeline/PipelineRecords.hpp`, readers in `PipelineReaders.hpp`, read by `control/features/RenderObservation.hpp` (client and Studio) and Studio's pipeline panels |
+| Render GPU timing | Timestamps of completed frames only, as late `render.pass-gpu` records and in the GPU FrameGraph. Nothing waits for them | `ProfilingTier::Full`, every fourth frame |
+| Physics pipeline | 12 boundaries: assemblies, integration, continuous, broad phase index, broad phase, narrow phase, solver, joints, publish, contact events, memory and queries. One record per stage, physics root and step, with 77 named fields, an availability mask and the stage's time. The 384-record ring holds several steps of every root | `physics/Observation.hpp`, filled by `physics/src/ObservationInternal.hpp`, read by `control/features/PhysicsObservation.hpp`, `mono.server/src/ObservationSink.cpp` |
 | Replication pipeline | Eight `ReplicationHook` boundaries, value records | `replication/Observation.hpp`, `control/features/ReplicationObservation.hpp` |
-| Test | Global setters for fault injection and output override, no registry | `render/src/RendererTestHooks.hpp`, `*ForTests` in `render/src/presentation/FrameBatch.hpp` and `portal/` |
-| Metrics | About 200 ad hoc `physics.*` and render counter names, no catalogue | `Metrics::Count`/`SetGauge` in `physics/src`, `render/src` |
+| Test hook type | `ENGINE_TEST_HOOK` declares a named hook. `MONO_TEST_HOOKS` is off in `release`, where the type is empty and no name is in the program | `core/TestHook.hpp` |
+| Test | 20 named hooks and no global setter: frame and queue submission failures, pipeline and particle field refusals, wormhole and weather output overrides, portal faults, cloth step capture, cloth islands and cloth energy. The server's `--test-*` flags exist only where the hooks do | `render/src/RendererTestHooks.hpp`, `server/TestHooks.hpp` |
+| Metrics | A report of the same numbers. Every `physics.*` name a stage reports is a row of `PhysicsFields()` and exists only while the physics family is on; other modules still name counters ad hoc | `Metrics::Count`/`SetGauge`, `physics/src/Observation.cpp` |
 | MCP providers | Transactional provider registration (not engine data hooks) | `control/HookRegistry.hpp` |
 
-How benchmarks and tests read pipelines today, which is the gap:
+## Render pipeline numbers
 
-- Physics benchmarks and tests include the private `physics/src/PipelineInternals.hpp`
-  (8 benchmark files, 9 test files) to read stage state.
-- Render benchmarks include `render/src` headers (`resources/GpuHeap.hpp`,
-  `weather/WeatherGpu.hpp`).
-- Tests and benchmarks call `Metrics::Clear` about 99 times and `Metrics::Get`
-  about 89 times on the process-global sink, keyed by names nothing lists.
-- `docs/render-hooks.toml` still carries the rule "No physics or replication
-  hooks until a second real render consumer". Both families now exist, so the
-  rule is stale.
+Measured with `just render-hook-bench` in the `bench` preset, offscreen at 60 fps,
+three runs on a busy machine. The scene is 2,000 boxes in two 1280 by 720 views.
+Nobody recording: below the 1 ns the runner resolves per boundary. Recording: 85
+records and 70 to 170 microseconds more on a 2.5 to 2.8 millisecond `Render` call
+at p50, so 1 to 2 microseconds per record. The p95 values differ by more between
+runs than between off and on.
 
-## To build
+## Physics pipeline numbers
 
-1. **One registry.** Fold `docs/render-hooks.toml` into `docs/hooks.toml` with a
-   `family` field on every `[[hook]]`. Generalise `scripts/render-hooks-doc.py`
-   into a `just hooks-check` that scans each family's registration site
-   (`PhysicsObservationHooks()`, `replication::Describe`, the data factory
-   binder, the render pipeline list, the test hook list) and fails on any
-   name missing from either side. Replace `render-hooks-check` in `check-pr`
-   and run it from the pre-commit hook when a registration file is staged.
-2. **Family switch.** `core::HookFamily` enum plus a per-world enable mask set
-   by the host. A `MONO_TEST_HOOKS` CMake option (off in `release`) compiles the
-   test family out. Studio, the server and the MCP host turn on only the
-   families a connected consumer asked for.
-3. **Physics pipeline coverage.** Add boundaries for broad phase (pairs, cells,
-   rebuild vs refit), continuous (swept bodies, resweeps, fallbacks), publish
-   (bodies written, woken, slept), joints, contact events and queries (count,
-   hits, nodes visited). Record every frame root, not only Workspace. Move the
-   gauges and counters now in `physics/src` onto these records, and keep
-   `Metrics` as the report mirror.
-4. **Render pipeline coverage.** Promote `PipelineObserver` from Studio-only to
-   the `render` family: frame, view, node and pass records with CPU time, GPU
-   time (completed queries only, late is fine), draw and dispatch counts,
-   visible instances, culled instances, and the byte counters from the tracked
-   GPU wrappers. Add boundaries for scene plan, shadow, surface capture
-   (mirrors, portals), weather and particles.
-5. **Test family.** Move `RendererTestHooks.hpp` and the `*ForTests` setters
-   behind named `test.*` hooks with the same registry and compile gate. Delete
-   the global setters as each moves.
-6. **Consumers.** Port the physics and render benchmarks off
-   `PipelineInternals.hpp` and `src/` headers onto hook records, one benchmark
-   per commit, and port test reads of `Metrics::Get` to the matching record.
-   A benchmark prints the hook names it read beside its numbers.
-7. **Delete the stale rule** in `docs/render-hooks.toml` as part of step 1.
+Measured with `engine.physics.bench.observation` in the `bench` preset, on a busy
+machine, so read them as sizes rather than limits. Nobody recording: below the
+1 ns the runner resolves per boundary. Recording: 0.16 to 0.19 microseconds per
+record, and 2 to 5 microseconds more on a 64-body tick of 3.4 microseconds. A
+ray costs the same either way within the noise. `mono.complexsims/suites/physics/tests/Observation.cpp`
+runs two scenes under all 32 masks and compares state, change versions and ray
+answers.
+
+The query record has `tested_colliders`, the candidates the indexes handed to the
+exact shape test, and not nodes visited: the ray walks in `engine.spatial` count
+nothing, and counting there would put a branch in their inner loop for everyone.
+For the same reason the broad phase record has the pairs it kept and not the ones
+a mask, weld or exclusion refused. `DiagnosePair` answers that for one pair.
+
+## What still links physics `src/`
+
+A test or benchmark of one private algorithm or its storage may include that
+header. None of these uses it to learn what a stage did; records say that.
+
+| Suite | Why it stays |
+|---|---|
+| Tests `NarrowPhase`, `Solver`, `SolverSetupParity`, `SolverIslands` | Check the keys, order, capacity and contents of the contact and impulse caches, or feed the solver a constraint graph the pipeline would not make |
+| Tests `Broadphase`, `CellSizes`, `PhysicsWorld` | Check pair batches and their sources, buffers kept between ticks and the cells of one grid |
+| Tests `WorkBudget`, `Continuous`, `Welds` | Set the private work limits, and compare stored state before and after a refused step |
+| Tests `ConvexQuery`, `PairSort`, `BakedShapes`, `QueryRaycast` | Call the shape cast, the sort and the exact ray test directly, against a brute-force answer |
+| Tests `Pipeline`, `Query` | Check the private lookup that refuses an unprepared world |
+| Benchmarks `Solver`, `NarrowPhase`, `PileCells` | Empty a private cache or resting list between runs, which is the case they measure |
+| Benchmarks `CellSizeCounterbalance`, `Integrate`, `Continuous`, `Observation` | Time one private unit: a grid's own counters, the integrator, the shape cast, one record |
+
+These keep reading `core::Metrics`, because no hook family covers the number:
+`spatial.grid.*` (the grid's own report), `weather.ground.*` and
+`character.step.*` in `engine.game`, the phase histograms of
+`replication.publish.*` in two replication benchmarks, presentation queue counts
+in `engine.world`, process restarts in the server, the chunk pool in `engine.ecs`
+and the job counters in `engine.parallel`. Other suites clear the sink because
+the sink is what they test.
+
+In the other modules a test includes the private header it is named after, or the
+private value type it feeds. None of them reads a pipeline that way.
+
+## Steps
+
+Steps 1 (one registry), 2 (family switch), 3 (physics pipeline coverage), 4
+(render pipeline coverage), 5 (test family), 6 (consumers) and 7 (the stale rule)
+are built; see Progress. Their numbers are kept, because other documents name
+them.
+
+## What still links a renderer's `src/`
+
+A test or benchmark of one private algorithm may include that algorithm's
+header. None of these reads what a frame did; that comes from records.
+
+| Private unit | Tests and benchmarks | Why it stays |
+|---|---|---|
+| Planning and admission: `Compositor`, `HardRender`, `EnvironmentModes`, `PipelineCompiler`, `PipelineNodeLookup`, `GraphBufferRoles`, `GraphHistory`, `ContextNodeTable`, `RenderNodeExecutor`, `ViewRecording`, `FramePreparation`, `PresentationSource*`, `IdentityForwarding`, `MaterialSamplerAdmission`, `TextureFormatSupport`, `StartupCompilation` | The suite named after each; benchmarks `PipelineNodeLookup`, `GraphRunner` | Pure functions from plain inputs to a plan, checked without a device |
+| Portals and mirrors: `SurfaceCapturePlan`, `SurfaceCaptureCache`, `CaptureAtlas`, `PortalCaptureTreeImport`, `PortalImageBudget`, `PortalImageSamples`, `PortalResidentImages`, `WormholeLens` | The suite named after each, the portal fixtures; benchmark `SurfaceCapturePlan` | Admission limits and the lens table's error bound are properties of the function |
+| Weather: `WeatherAssembly`, `WeatherFallback`, `WeatherGpu`, `WeatherGpuClock`, `WeatherResidency`, `WeatherShadows`, `WeatherSimulationGpu`, `WeatherTemporal`, `WeatherVortexGpu`, `PrecipitationGpu` | The weather suites; benchmarks `WeatherGpu`, `WeatherResidency`, `WeatherShadows`, `WeatherTemporal` | Compares each shader and plan with the library on chosen cells. `WeatherGpu` also needs the page size its report divides by |
+| Compute: `ComputeGraph`, `ScriptComputeBridge`, `GpuQueueBatch`, `GpuHeap` | `ComputeGraphGpu`, `ScriptComputeBridgeGpu`, `GpuQueueBatchGpu`, the texture cancellation and defragmentation suites; benchmarks `ComputeGraph`, `ScriptComputeBridge`, `RecordingBatch` | Runs the unit alone on a device, with no renderer whose hooks could record |
+| Capture packing: `DataCaptureCompact`, `DataCapturePacking`, `CaptureRecordValidation`, `SecondSurfaceDepth`, `SurfaceOcclusion`, `AmbientOcclusionCapture`, `DisplayColour` | `DataCapture`, `OpticalFlow`, `SurfaceOcclusion`, the resource image fixture | Packs and unpacks values the test made |
+| Interface and geometry: `AdornmentBatch`, `PanelShares`, `ViewportFrameScene`, `Primitives`, `Tessellation` | The suite named after each | Geometry from plain inputs |
+| Measuring tools: `FramePlanDiagnostics`, `RenderStageProbe`, `TextureAtlasProbe`, `VulkanTimestamps` | The suite named after each; benchmarks `FramePlanDiagnostics`, `GpuTextureAtlas` | The tool is the subject. `GpuTextureAtlas` reads the counters of its own probe |
+| `PipelineRecorder`, `RenderCounters` | `PipelineRecords`, `WeatherGpuClockGpu` | What fills the records, and the count scope a unit without a frame reports to |
+| `RendererState` through `RendererAccess` | `FrameBatch`, `WindowedGpuQueuesGpu`, `PipelineReaders` | History images, command ownership and the batch flag are device ownership. A record holds no handle, so a failure test looks at the owner |
+
+`parallel::SetForceSerialCompute` is a product setting behind
+`--force-serial-compute`, not a test hook. The client's and Studio's statistics
+panels read `core::Metrics`, which is what the sink is for.

@@ -88,7 +88,7 @@ local function compareDeep(actual: any, expected: any, path: string, seen: { [an
 end
 
 local function traceError(message: any): string
-	return debug.traceback(tostring(message), 2)
+	return tostring(debug.traceback(tostring(message), 2))
 end
 
 function Harness.new(label: string): Harness

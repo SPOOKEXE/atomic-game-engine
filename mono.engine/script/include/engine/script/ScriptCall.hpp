@@ -53,6 +53,9 @@ namespace engine::script {
 	class NodeGraphLibrary;
 	class ProceduralEndpoint;
 	class DataLifecycleBridge;
+	struct RaycastParams;
+	struct ScriptHit;
+
 	// Two parallel placement arrays owned by one runtime's marshalling scratch.
 	//
 	// @since v0.22
@@ -80,6 +83,22 @@ namespace engine::script {
 	// error and a thrown `TypeError` - so a method body reads its arguments
 	// straight through and never checks. See `Raise`.
 	class ScriptCall {
+	  protected:
+		// What the last `ReadValue`, `ReadBoundedValue` or `ReadRemoteValue`
+		// refused. The adapters set it.
+		ValueRefusal Refusal;
+
+		// An empty refusal for a walk that starts.
+		ValueRefusal &Begin() {
+			return Refusal = {};
+		}
+
+		// Passes a walk's answer on, with the status of one that failed.
+		bool Answer(bool read, CodecStatus &why) const {
+			if (!read) why = Refusal.Status;
+			return read;
+		}
+
 	  public:
 		ScriptCall() = default;
 		virtual ~ScriptCall() = default;
@@ -133,6 +152,11 @@ namespace engine::script {
 		// runtime was built. Handing the runtime over would put every other thing
 		// on it - `Run`, `Debug`, the limits - one dot away from a service method.
 		virtual const HostRole &Role() const = 0;
+
+		// Whether this runtime was granted every capability in `required`. An
+		// instance method checks here what a service in the catalogue states on
+		// its row.
+		virtual bool Can(ScriptCapabilities required) const = 0;
 
 		// The host-owned capture queue for this runtime. The bridge accepts copied
 		// requests only, so a script call cannot touch renderer-owned state.
@@ -361,19 +385,30 @@ namespace engine::script {
 		// @param why   Set when the answer is `false`.
 		// @return `false` when the value has no representation.
 		virtual bool ReadValue(size_t index, ScriptValue &out, CodecStatus &why) = 0;
+		// Why the last of the three readers here said no, naming the value's type
+		// and where it sits, for a message a script author can act on.
+		//
+		// @param why    What the reader answered.
+		// @param cannot What could not be done with a type that has no form.
+		std::string Refused(CodecStatus why, std::string_view cannot = "cannot be sent") const {
+			return Refusal.Status == why ? Describe(Refusal, cannot) : std::string(Describe(why));
+		}
+
 		// Bounds the owned tree before allocation. Unsupported adapters refuse explicitly.
 		virtual bool ReadBoundedValue(size_t, ScriptValue &, CodecStatus &why, size_t) {
 			why = CodecStatus::Unsupported;
 			return false;
 		}
 
+		// Reads one RemoteEvent argument: what `ReadValue` reads, and instances.
+		virtual bool ReadRemoteValue(size_t index, ScriptValue &out, CodecStatus &why) = 0;
+
 		// The field names of a record argument. Raises when it is not one.
 		//
 		// **The pair below is what `ScriptValue` cannot do**, and
 		// `TweenService:Create`'s goal map is the caller that asked: a goal's
-		// value is a `UDim2`, a `Rect` or a `ColorSequence`, and `ValueTag` has
-		// no tag for any of them and must not gain one - it is what crosses a
-		// world. So the record is read by *name and declared type* instead: the
+		// value may be an instance, or text a property reads as an enum, and only
+		// the property decides which. So the record is read by *name and declared type* instead: the
 		// names come out first, and each value is then read as the property it
 		// is named after.
 		//
@@ -465,6 +500,19 @@ namespace engine::script {
 		// @param geometry Cleared and filled.
 		virtual void ReadEditableMeshGeometry(size_t index, scene::EditableMeshGeometry &geometry) = 0;
 
+		// The `RaycastParams` at an argument, or null for one left out or nil.
+		// Raises for anything else. The VM owns it, so the pointer lasts as long
+		// as the call.
+		virtual RaycastParams *AsQueryParams(size_t index) = 0;
+
+		// How many entries an array argument has, so a batch is refused before
+		// anything is read or allocated for it. Raises when it is not one.
+		virtual size_t ListLength(size_t index) = 0;
+
+		// An array argument holding only `Vector3` values. Raises when it is not
+		// one.
+		virtual void ReadVectors(size_t index, std::vector<core::Vector3> &out) = 0;
+
 		// An array argument holding only instances, in order. Raises when it is
 		// not one. `SkinnedMeshPart:SetBones` is the caller.
 		virtual void ReadInstances(size_t, std::vector<ecs::Entity> &) {
@@ -541,6 +589,11 @@ namespace engine::script {
 		// authored event route for scripted tutorials and tests.
 		virtual std::string DispatchPointerSignal(SignalKind kind, ecs::Entity subject, float x, float y) = 0;
 
+		// Delivers a signal that hands its handler one `InputObject`, which is
+		// what `InputBegan`, `InputEnded` and `InputChanged` of a `GuiObject` do.
+		virtual std::string
+		DispatchInputSignal(SignalKind kind, ecs::Entity subject, const InputReport &report) = 0;
+
 		// Delivers a drag signal with its canvas position and total displacement.
 		// Virtual drag methods use this route so handlers receive the same four
 		// values as a detector driven by the pointer router.
@@ -584,6 +637,10 @@ namespace engine::script {
 		// in Roblox. The pair that wanted it is `UserInputService`'s.
 		virtual void ReturnVector2(const core::Vector2 &value) = 0;
 
+		// Several `Vector2`s as separate results: a tuple in Luau, an array in
+		// JavaScript, as `ReturnTuple` is for strings.
+		virtual void ReturnVector2s(std::span<const core::Vector2> values) = 0;
+
 		// One `Ray`, which is what `Camera:ViewportPointToRay` answers with.
 		virtual void ReturnRay(const core::Ray &value) = 0;
 
@@ -594,13 +651,7 @@ namespace engine::script {
 		// `UserInputService.MouseBehavior` is written with an `Enum.MouseBehavior`
 		// and has to read back as one.
 		//
-		// **Not a `ScriptValue`, and that distinction is the whole reason this is
-		// a separate return.** `ValueTag` has no tag for an `EnumItem` and must
-		// not gain one, because a `ScriptValue` crosses a world; an `EnumItem`
-		// handed back from a method crosses nothing, so each VM simply builds its
-		// own. That is why this exists and `GetBoundActionInfo` is still written
-		// twice: a *record* holding enum members has no neutral form, and one
-		// member does.
+		// Each VM builds its own item, so nothing is encoded on the way.
 		virtual void ReturnEnum(core::Name enumName, core::Name member) = 0;
 
 		// A list of members of one enum, as the array each language means by one.
@@ -621,11 +672,9 @@ namespace engine::script {
 		//
 		// **`ReturnInputObjects`' split exactly, and it is what closed the last
 		// per-method gap in a service both languages bind.** The record holds
-		// `Enum.KeyCode` members, so it cannot be a `ScriptValue` - that tree
-		// crosses a world and has no tag for an `EnumItem`. What it can be is a
-		// `BoundActionReport` per language: the fact is one struct and each
-		// adapter builds the table or object, exactly as each builds its own
-		// `InputObject` over one `InputReport`.
+		// `Enum.KeyCode` members and a handler, so it is a `BoundActionReport`
+		// per language: the fact is one struct and each adapter builds the table or object, exactly as each
+		// builds its own `InputObject` over one `InputReport`.
 		//
 		// `ContextActionService:GetBoundActionInfo` and `GetAllBoundActionInfo`
 		// are the two callers, and they are the whole reason this is a pair -
@@ -643,6 +692,10 @@ namespace engine::script {
 		// encoding, so a length-carrying view is the only form that does not
 		// truncate at the first one.
 		virtual void ReturnString(std::string_view value) = 0;
+
+		// Several strings returned side by side: Luau's multiple returns, and one
+		// array to destructure in JavaScript, which has no such thing.
+		virtual void ReturnTuple(std::span<const std::string_view> values) = 0;
 
 		// A fresh VM-owned byte buffer, copied from neutral storage.
 		virtual void ReturnBytes(std::span<const std::byte> value) = 0;
@@ -673,6 +726,16 @@ namespace engine::script {
 		// A list of instances, as the one-based array each language means by
 		// one. `CollectionService:GetTagged` is what wanted it.
 		virtual void ReturnInstances(std::span<const ecs::Entity> values) = 0;
+
+		// A list of such lists, one for each overlap of a batch.
+		virtual void ReturnInstanceLists(std::span<const std::span<const ecs::Entity>> lists) = 0;
+
+		// What a cast hit, or nil for a miss.
+		virtual void ReturnHit(const ScriptHit &hit) = 0;
+
+		// A list of hits. A miss is `false`, because neither language's array can
+		// hold its own nil in the middle and keep its length.
+		virtual void ReturnHits(std::span<const ScriptHit> hits) = 0;
 
 		// One instance, or nil for a null entity.
 		//
@@ -741,8 +804,7 @@ namespace engine::script {
 		// Drops every connection whose subject is this entity, and releases the
 		// VM's own refs for them.
 		//
-		// **The `Forget` shape `script/AGENTS.md` predicted, arriving with the
-		// caller that needed it.** `SignalTable::DropSubject` hands back a list of
+		// `SignalTable::DropSubject` hands back a list of
 		// `CallbackRef`, and only a VM knows what one means - so the shared half
 		// is a request and the per-language half is `lua_unref` against an index
 		// into `JsContext::Callables`. `TweenService:Create` is the caller: a
@@ -756,9 +818,8 @@ namespace engine::script {
 		// The same for an entity **and everything under it**, before it is
 		// destroyed.
 		//
-		// **The `Forget(subtree)` shape `script/AGENTS.md` predicted, and it is
-		// what made `Destroy` and `ClearAllChildren` neutral.** Those two were
-		// named as not a straight lift because the interesting half of each is
+		// **This is what makes `Destroy` and `ClearAllChildren` neutral.** The
+		// interesting half of each is
 		// per-language by construction: `ForgetSubtree` takes a callback that is
 		// `lua_unref` on one side and an index into `JsContext::Callables` on the
 		// other. What actually crosses is an entity and a request to forget it,
@@ -818,7 +879,22 @@ namespace engine::script {
 		// the next script barrier has prepared and owner-thread committed it. This
 		// is a deterministic resume source, separate from bus and tree ids because
 		// each queue's counter has an independent meaning.
+		// A data-script package has no later barrier, so there the commit is
+		// immediate and the call returns its result without suspending.
 		virtual void AwaitEditableMesh(scene::EditableMeshGeometry geometry) = 0;
+
+		// Suspends until a RemoteFunction's answer to this question arrives, then
+		// answers with its values or raises its reason.
+		virtual void AwaitAnswer(uint64_t question) = 0;
+
+		// `BindableEvent:Fire(...)` and `BindableFunction:Invoke(...)` on the
+		// subject. Whole in each adapter, because what they carry never leaves
+		// the VM: a table is copied without its metatable, and a function or any
+		// other value passes as itself.
+		//@{
+		virtual void FireBindable() = 0;
+		virtual void InvokeBindable() = 0;
+		//@}
 
 		// Suspends until the compute queue publishes this ticket at a heartbeat.
 		// Compute tickets stay separate from every other resume source so their
@@ -847,6 +923,11 @@ namespace engine::script {
 		// The body. Reads its instance through `ScriptCall::Subject`, which is
 		// what a service method may not do and why the two rows are two types.
 		ScriptMethod Function;
+
+		// The class the method belongs to, or null when every instance has it.
+		// On another class a host member of the same name is used instead, so
+		// `Tool:Activate` and Studio's `Plugin:Activate` are both reachable.
+		const char *Class = nullptr;
 	};
 
 	// One method on a service, written once.
@@ -873,6 +954,10 @@ namespace engine::script {
 		// Equals name is allowed there.
 		bool ReadsOnly = false;
 	};
+
+	// The functions of the `Gltf` global (`GltfCodec.hpp`), for a runtime to
+	// install on one frozen table: `.glb` bytes to and from a scene table.
+	[[nodiscard]] std::span<const ServiceMethod> GltfMethods();
 
 	// One live property on a service, written once.
 	//
@@ -917,6 +1002,13 @@ namespace engine::script {
 	// @return The table, valid for the life of the program.
 	std::span<const InstanceMethod> NeutralInstanceMethods();
 
+	// True when `name` is a row of `NeutralInstanceMethods` that belongs to a
+	// class `instance` is not. The Luau member lookup then asks the host first;
+	// JavaScript needs no check, because host members sit on the class
+	// prototype, in front of the shared methods.
+	[[nodiscard]] bool
+	IsOtherClassMethod(const ecs::Store &store, ecs::Entity instance, std::string_view name);
+
 	// The rows `GuiMethods.cpp` contributes to that table.
 	//
 	// **Declared rather than folded into one array**, because the split is by
@@ -928,4 +1020,8 @@ namespace engine::script {
 	// @return The gui-facing rows.
 	// @since v0.18
 	std::span<const InstanceMethod> GuiInstanceMethods();
+
+	// The rows `TeleportService.cpp` contributes: `Player:GetJoinData` and the
+	// `TeleportOptions` pair.
+	std::span<const InstanceMethod> TeleportInstanceMethods();
 }

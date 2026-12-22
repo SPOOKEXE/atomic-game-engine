@@ -7,8 +7,10 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
 #include <optional>
+#include <string>
 #include <string_view>
 
 TEST_SUITE_ID("engine.render.pipelineparity")
@@ -192,6 +194,59 @@ TEST_CASE(
 			CHECK(admission.Failure.Reason == row.Reason);
 		}
 	}
+}
+
+TEST_CASE(
+	"a precision the device cannot serve names the node, the output and the words that work",
+	"[render][graph][capabilities][precision]"
+) {
+	RegisterRenderNodeKinds();
+	engine::render::DeviceCaps caps;
+	caps.HasCompute = caps.HasStorageTextures = caps.HasIndirectDraws = true;
+	caps.MaxColourTargets = 8;
+	for (uint32_t format = 0; format <= static_cast<uint32_t>(LAST_RESOURCE_FORMAT); ++format)
+		caps.Formats.push_back(static_cast<ResourceFormat>(format));
+	caps.Unblendable = {ResourceFormat::RGBA32F};
+	caps.Unstorable = {ResourceFormat::RGBA32F};
+
+	// The lines go in ahead of the output passes, where a view pass still can.
+	const auto admit = [&](const std::string &lines) {
+		std::string text = Write(DefaultPbrDocument());
+		text.insert(text.find("node \"output\""), lines);
+		PipelineDocument document;
+		PipelineDocumentError error;
+		REQUIRE(Read(text, document, error) == PipelineDocumentStatus::Ok);
+		RenderGraph graph;
+		Name offender;
+		REQUIRE(Build(document, graph, offender) == PipelineDocumentStatus::Ok);
+		return engine::render::CompilePipeline(Name("precision"), graph, &caps, {});
+	};
+
+	// Only drawn over, so a format that cannot blend still serves.
+	CHECK(admit("set \"precision\" \"float32\" \"dof\"\n"));
+
+	const auto blended = admit("set \"precision\" \"float32\" \"transparent\"\n");
+	REQUIRE_FALSE(blended);
+	CHECK(blended.Failure.Stage == PipelineAdmissionStage::Capability);
+	CHECK(blended.Failure.Offender == Name("transparent"));
+	CHECK(
+		blended.Failure.Reason == "the device cannot blend into RGBA32F, the format of output \"colour\"; "
+								  "set its precision to float11 or float16"
+	);
+
+	const std::string stored = "node \"half\" \"dispatch\" view\nwrites \"half\" \"result\"\n";
+	CHECK(admit(stored + "set \"precision\" \"float16\"\n"));
+	const auto refused = admit(stored + "set \"precision\" \"float32\"\n");
+	REQUIRE_FALSE(refused);
+	CHECK(refused.Failure.Offender == Name("half"));
+	CHECK(refused.Failure.Reason.starts_with("the device cannot store into RGBA32F"));
+
+	std::erase(caps.Formats, ResourceFormat::R16);
+	const auto drawn = admit("set \"precision\" \"unorm16\" \"ssao\"\n");
+	REQUIRE_FALSE(drawn);
+	CHECK(drawn.Failure.Offender == Name("ssao"));
+	CHECK(drawn.Failure.Reason.starts_with("the device cannot draw into R16"));
+	CHECK(drawn.Failure.Reason.find("unorm8") != std::string::npos);
 }
 
 TEST_CASE(

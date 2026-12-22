@@ -1,13 +1,14 @@
 #include <engine/core/Clock.hpp>
 #include <engine/core/Log.hpp>
+#include <engine/game/Game.hpp>
 #include <engine/game/Play.hpp>
 #include <engine/game/PortalSession.hpp>
-#include <engine/gui/Registration.hpp>
+#include <engine/replication/SnapshotBuffer.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Characters.hpp>
-#include <engine/script/Instances.hpp>
+#include <engine/world/WallClock.hpp>
 
 #include <cmath>
 #include <loadtest/Session.hpp>
@@ -95,12 +96,11 @@ namespace loadtest {
 		// walk for ever. This harness is what measured that: 91,507 B/s at rest
 		// before, 16,964 after.
 		engine::scene::RegisterSceneClasses();
-
-		// Both are idempotent and both register their components before their
-		// classes, which is why the return values are discarded here as they are
-		// in `client::BuildReplicatedWorld`.
-		(void)engine::gui::RegisterGuiClasses();
-		(void)engine::script::ScriptClass();
+		engine::game::RegisterGameClasses();
+		engine::replication::RegisterReplicationComponents();
+		// The server's clock is in every join, and a snapshot with one unknown
+		// name is refused whole.
+		engine::world::RegisterWallClockTypes();
 	}
 
 	Session::Session(const SessionSettings &settings, double nowSeconds)

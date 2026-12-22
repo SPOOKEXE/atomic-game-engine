@@ -113,8 +113,9 @@ namespace engine::delivery {
 					if (entry == nullptr || entry->State != net::http::FetchState::Pending) {
 						continue;
 					}
-					entry->State =
-						answer.Served ? net::http::FetchState::Ready : net::http::FetchState::Failed;
+					// A refusal is an answer. Failed is for a far end that gave none.
+					entry->State = net::http::FetchState::Ready;
+					entry->Code = answer.Served ? net::http::Status::Ok : net::http::Status::NotFound;
 					entry->Body = answer.Bytes;
 					Received += answer.Bytes.size();
 					++finished;
@@ -149,7 +150,7 @@ namespace engine::delivery {
 						return std::nullopt;
 					}
 					net::http::Response answer;
-					answer.Code = net::http::Status::Ok;
+					answer.Code = entry->Code;
 					answer.Body = std::move(entry->Body);
 					Live.erase(entry);
 					return answer;
@@ -192,6 +193,7 @@ namespace engine::delivery {
 				bool Asked = false;
 				uint32_t Waited = 0;
 				net::http::FetchState State = net::http::FetchState::Pending;
+				net::http::Status Code = net::http::Status::Ok;
 				std::vector<std::byte> Body;
 			};
 

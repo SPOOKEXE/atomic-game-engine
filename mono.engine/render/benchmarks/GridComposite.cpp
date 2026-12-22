@@ -2,11 +2,10 @@
 // stay outside CPU recording; GPU results are accepted once per resolved sequence.
 
 #include "BenchGpuPacing.hpp"
-#include "resources/GpuHeap.hpp"
+#include "RenderHookNames.hpp"
 
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/HeapProfile.hpp>
-#include <engine/core/Metrics.hpp>
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/render/Renderer.hpp>
@@ -123,11 +122,6 @@ namespace {
 		return frames;
 	}
 
-	uint64_t Counter(std::string_view name) {
-		const auto value = core::Metrics::Get(name);
-		return value ? static_cast<uint64_t>(value->Value) : 0;
-	}
-
 	struct Traffic {
 		uint64_t CopyBytes = 0;
 		uint64_t CopyCommands = 0;
@@ -135,12 +129,12 @@ namespace {
 		uint64_t RasterPasses = 0;
 	};
 
-	Traffic ReadTraffic() {
+	Traffic ReadTraffic(render::RenderCounterReader &work) {
 		return {
-			Counter("render.identity_copy.bytes"),
-			Counter("render.identity_copy.commands"),
-			Counter("render.grid_composite.commands"),
-			Counter("render.transparent.raster_passes"),
+			work[render::RenderCounter::IdentityCopyBytes],
+			work[render::RenderCounter::IdentityCopyCommands],
+			work[render::RenderCounter::GridCompositeCommands],
+			work[render::RenderCounter::TransparentRasterPasses],
 		};
 	}
 
@@ -249,7 +243,13 @@ namespace {
 					  << report.FinalHeap.AllocatedBytes - report.WarmHeap.AllocatedBytes
 					  << " gpu_released_bytes="
 					  << report.FinalHeap.ReleasedBytes - report.WarmHeap.ReleasedBytes
-					  << " memory=logical_payload_not_driver_commitment" << '\n';
+					  << " memory=logical_payload_not_driver_commitment"
+					  << render::bench::HookNames(
+							 {render::RenderBoundary::Pass,
+							  render::RenderBoundary::PassGpu,
+							  render::RenderBoundary::Composite}
+						 )
+					  << '\n';
 			if (report.HeapCaptured) {
 				std::cout << "b0-grid-heap path=" << report.Path << " extent=" << report.Width << 'x'
 						  << report.Height << " frames=" << report.Frames
@@ -352,9 +352,9 @@ namespace {
 			report.TransparentGpu.reserve(report.Frames);
 		}
 		report.WarmHeap = renderer.MemoryStatistics();
-		const Traffic before = ReadTraffic();
+		render::RenderCounterReader work(renderer);
+		render::RenderPassTimes times(renderer);
 		const core::Name transparent("transparent");
-		uint64_t seenSequence = renderer.PassTimingSequence();
 		report.HeapCaptured = memory;
 		if (report.HeapCaptured) report.HeapBefore = core::HeapProfile::Totals();
 		for (uint32_t frame = 0; frame <= report.Frames; ++frame) {
@@ -366,11 +366,7 @@ namespace {
 					report.MemoryStages[5] = SnapshotMemory(renderer);
 					report.HeapAfter = report.MemoryStages[5].Heap;
 				}
-				const Traffic after = ReadTraffic();
-				report.Work.CopyBytes = after.CopyBytes - before.CopyBytes;
-				report.Work.CopyCommands = after.CopyCommands - before.CopyCommands;
-				report.Work.CompositeCommands = after.CompositeCommands - before.CompositeCommands;
-				report.Work.RasterPasses = after.RasterPasses - before.RasterPasses;
+				report.Work = ReadTraffic(work);
 				report.FinalHeap = renderer.MemoryStatistics();
 			}
 			settle();
@@ -381,40 +377,33 @@ namespace {
 			if (latency) Wait(device);
 			const double completed =
 				latency ? std::chrono::duration<double, std::micro>(Clock::now() - began).count() : 0;
+			work.Update();
+			const bool timed = times.Update();
 			if (frame < report.Frames) {
 				report.CpuRecordingMicroseconds += recording;
-				const auto &wallTimes = renderer.PassWallTimes();
-				const auto found = wallTimes.find(transparent.Id());
-				if (found != wallTimes.end()) report.CpuTransparentMicroseconds += found->second;
+				const double transparentCpu = times.Cpu(transparent) * 1000.0;
+				report.CpuTransparentMicroseconds += transparentCpu;
 				if (latency) {
-					if (found == wallTimes.end() || !std::isfinite(found->second) || found->second <= 0 ||
-						!std::isfinite(recording) || recording <= 0 || !std::isfinite(completed) ||
-						completed <= 0)
+					if (!std::isfinite(transparentCpu) || transparentCpu <= 0 || !std::isfinite(recording) ||
+						recording <= 0 || !std::isfinite(completed) || completed <= 0)
 						throw std::runtime_error("grid benchmark missing individual CPU span");
 					report.Recording.push_back(recording);
-					report.TransparentCpu.push_back(found->second);
+					report.TransparentCpu.push_back(transparentCpu);
 					report.Completed.push_back(completed);
 				}
 			}
-			const uint64_t sequence = renderer.PassTimingSequence();
 			// The first collection still belongs to warm-up. The extra final
 			// render collects the last measured query and is excluded from work/CPU.
-			if (latency && frame != 0 && sequence != seenSequence && sequence != seenSequence + 1)
-				throw std::runtime_error("grid benchmark skipped or regressed a device observation");
-			if (frame != 0 && sequence != seenSequence) {
-				const auto &timings = renderer.PassTimings();
-				const auto found = timings.find(transparent.Id());
-				if (found != timings.end()) {
-					report.GpuTotalMicroseconds += found->second;
-					++report.GpuSamples;
-					if (latency) {
-						if (!std::isfinite(found->second) || found->second <= 0)
-							throw std::runtime_error("grid benchmark invalid device span");
-						report.TransparentGpu.push_back(found->second);
-					}
+			if (frame != 0 && timed && times.Gpu().contains(transparent.Id())) {
+				const double microseconds = times.Gpu(transparent) * 1000.0;
+				report.GpuTotalMicroseconds += microseconds;
+				++report.GpuSamples;
+				if (latency) {
+					if (!std::isfinite(microseconds) || microseconds <= 0)
+						throw std::runtime_error("grid benchmark invalid device span");
+					report.TransparentGpu.push_back(microseconds);
 				}
 			}
-			seenSequence = sequence;
 		}
 		if (memory || budget.Percent) {
 			// The excluded collection render can still be in flight on return.
@@ -462,10 +451,10 @@ namespace {
 		info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
 		info.size = pitch * height;
 		const auto release = [device](SDL_GPUTransferBuffer *buffer) {
-			render::gpu::ReleaseTransferBuffer(device, buffer);
+			SDL_ReleaseGPUTransferBuffer(device, buffer);
 		};
 		std::unique_ptr<SDL_GPUTransferBuffer, decltype(release)> buffer(
-			render::gpu::CreateTransferBuffer(device, &info), release
+			SDL_CreateGPUTransferBuffer(device, &info), release
 		);
 		if (!buffer) throw std::runtime_error(SDL_GetError());
 		auto *command = SDL_AcquireGPUCommandBuffer(device);

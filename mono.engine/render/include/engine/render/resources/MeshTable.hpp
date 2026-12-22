@@ -4,7 +4,7 @@
 // complete mesh residency contract.
 
 // Renderer meshes share one vertex buffer and one index buffer.
-// Growth rebuilds both buffers; mesh eviction is not supported.
+// Growth rebuilds both buffers. `Drop` and `DropOwner` release meshes.
 //
 // `Add` accumulates on the host and `Flush` sends what is new, so the cost of
 // admitting a batch of meshes is one transfer of the batch rather than one
@@ -238,10 +238,13 @@ namespace engine::render {
 		// reasoning `assets::Mesh::MAXIMUM_VERTICES` carries one level down:
 		// this one bounds the *sum*, because a game fetching a thousand valid
 		// meshes is a thousand valid allocations.
-		static constexpr size_t MAXIMUM_VERTICES = 8u * 1024u * 1024u;
+		//
+		// Four of the largest mesh `assets::Mesh` reads, because Studio Play
+		// holds a world three times: as edited, as served and as joined.
+		static constexpr size_t MAXIMUM_VERTICES = 16u * 1024u * 1024u;
 
 		// The same, for indices.
-		static constexpr size_t MAXIMUM_INDICES = 32u * 1024u * 1024u;
+		static constexpr size_t MAXIMUM_INDICES = 64u * 1024u * 1024u;
 
 		// How many flushes a freed run waits before it may be handed out again.
 		//
@@ -383,6 +386,15 @@ namespace engine::render {
 				return {};
 			}
 			return std::span(HostVertices).subspan(size_t(mesh.Whole.VertexOffset), mesh.VertexCount);
+		}
+		// The CPU copy of a range's indices, relative to its first vertex.
+		std::span<const uint32_t> HostIndicesOf(const MeshRange &range) const {
+			if (size_t(range.FirstIndex) + range.IndexCount > HostIndices.size()) return {};
+			return std::span(HostIndices).subspan(range.FirstIndex, range.IndexCount);
+		}
+		// The CPU copy of every packed mesh's bytes, which its streams point into.
+		std::span<const std::byte> HostPackedBytes() const {
+			return HostPackedVertices;
 		}
 		size_t HostIndexCount() const {
 			return HostIndices.size();

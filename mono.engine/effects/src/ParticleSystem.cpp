@@ -1,3 +1,4 @@
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
@@ -412,6 +413,7 @@ namespace engine::effects {
 				block.NoiseStrength = emitter.NoiseStrength;
 				block.NoiseFrequency = emitter.NoiseFrequency;
 				block.NoiseScrollSpeed = emitter.NoiseScrollSpeed;
+				block.NoisePhase = NoisePhaseAt(world::WorldPointOf(store, {}), emitter.NoiseFrequency);
 				block.RadialAcceleration = emitter.RadialAcceleration;
 				block.TangentialAcceleration = emitter.TangentialAcceleration;
 				block.Locked = emitter.LockedToPart;
@@ -906,7 +908,7 @@ namespace engine::effects {
 
 	size_t
 	RefreshEmitters(ecs::Store &store, EmitterActivationPredicate activation, uint64_t activationRevision) {
-		ENGINE_PROFILE_CAT("refresh emitters", core::ProfileCategory::Simulation);
+		ENGINE_PROFILE_CAT("refresh emitters", core::ProfileCategory::Particles);
 
 		auto *system = store.ResourceMutable<ParticleSystem>();
 		if (system == nullptr) {
@@ -916,12 +918,32 @@ namespace engine::effects {
 		// Membership epochs read zero for a component nobody observes.
 		store.Observe<scene::OutsideWorld>();
 
+		// A script that clones a stored emitter, parents it into the world and
+		// calls `Emit` does all three in one resume. The copy still carries the
+		// template's `OutsideWorld` until the next sync, and its burst would be
+		// dropped as storage, so a queued request brings the markers up to date.
+		if (store.ComponentChangeVersion<EmitterSlot>() != system->EmitterSlotChangeVersion) {
+			scene::SyncWorldMembership(store);
+			system = store.ResourceMutable<ParticleSystem>();
+		}
+
 		const scene::TextureCatalogue *catalogue = store.Resource<scene::TextureCatalogue>();
 		const uint64_t textureRevision = catalogue == nullptr ? 0 : catalogue->Revision;
 		const bool catalogueChanged = system->TextureRevision != textureRevision;
 		system->TextureRevision = textureRevision;
 		const bool activationChanged = system->ActivationPolicyRevision != activationRevision;
 		system->ActivationPolicyRevision = activationRevision;
+
+		// An emitter that arrived from an authority has no slot of its own yet.
+		{
+			static thread_local std::vector<ecs::Entity> slotless;
+			slotless.clear();
+			store.Query<const ParticleEmitter>().Without<EmitterSlot>().Each(
+				[](ecs::Entity entity, const ParticleEmitter &) { slotless.push_back(entity); }
+			);
+			for (const ecs::Entity entity : slotless)
+				store.Set(entity, EmitterSlot{});
+		}
 
 		// **No emitter and nothing left to reclaim: nothing below can matter.**
 		// The parent gather would otherwise collect and sort every moved
@@ -956,7 +978,7 @@ namespace engine::effects {
 		changedFields.clear();
 		bool fieldComponentsChanged = false;
 		{
-			ENGINE_PROFILE_CAT("emitters.changed-parents", core::ProfileCategory::Simulation);
+			ENGINE_PROFILE_CAT("emitters.changed-parents", core::ProfileCategory::Particles);
 			VisitWrittenSince<const scene::Transform>(
 				store, system->TransformChangeVersion, [](ecs::Entity entity, const scene::Transform &) {
 					movedParents.push_back(entity.Id);
@@ -1003,7 +1025,7 @@ namespace engine::effects {
 
 		bool emitterHierarchyChanged = false;
 		{
-			ENGINE_PROFILE_CAT("emitters.changed-hierarchy", core::ProfileCategory::Simulation);
+			ENGINE_PROFILE_CAT("emitters.changed-hierarchy", core::ProfileCategory::Particles);
 			{
 				VisitWrittenSince<const ecs::Hierarchy>(
 					store, system->HierarchyChangeVersion, [&](ecs::Entity entity, const ecs::Hierarchy &) {
@@ -1085,7 +1107,7 @@ namespace engine::effects {
 		// roughly 1.5 KiB authored component.
 		size_t changedEmitters = 0;
 		{
-			ENGINE_PROFILE_CAT("emitters.changed-authored", core::ProfileCategory::Simulation);
+			ENGINE_PROFILE_CAT("emitters.changed-authored", core::ProfileCategory::Particles);
 			{
 				VisitWrittenSince<ParticleEmitter>(
 					store, system->EmitterChangeVersion, [&](ecs::Entity entity, ParticleEmitter &emitter) {
@@ -1169,7 +1191,7 @@ namespace engine::effects {
 
 		size_t emitterRows = 0;
 		{
-			ENGINE_PROFILE_CAT("emitters.count", core::ProfileCategory::Simulation);
+			ENGINE_PROFILE_CAT("emitters.count", core::ProfileCategory::Particles);
 			emitterRows = store.CountMatching<EmitterSlot>();
 		}
 		const bool explicitlyRequested = std::exchange(system->RefreshRequested, false);
@@ -1208,7 +1230,7 @@ namespace engine::effects {
 		// and the compaction below is what stops the second from growing
 		// forever. A single `refresh emitters` bar could say none of that.
 		{
-			ENGINE_PROFILE_CAT("emitters.claim", core::ProfileCategory::Simulation);
+			ENGINE_PROFILE_CAT("emitters.claim", core::ProfileCategory::Particles);
 
 			// An emitter that has left Workspace gives its block back at once,
 			// particles in the air included, as Roblox stops drawing it. Its
@@ -1548,7 +1570,7 @@ namespace engine::effects {
 		// Reclaim the blocks nobody claimed. Their particles go with them: an
 		// emitter that has been destroyed takes its effect with it, which is what
 		// deleting one is for.
-		ENGINE_PROFILE_CAT("emitters.reclaim", core::ProfileCategory::Simulation);
+		ENGINE_PROFILE_CAT("emitters.reclaim", core::ProfileCategory::Particles);
 
 		size_t live = 0;
 		for (size_t index = 0; index < system->Blocks.size(); index++) {
@@ -1586,6 +1608,20 @@ namespace engine::effects {
 			system->ResidentRevision++;
 		}
 		return live;
+	}
+
+	core::Vector3 NoisePhaseAt(const world::WorldPoint &origin, float frequency) {
+		// The factors are those of the noise in `ProceduralForce` and
+		// `particle-step.comp`.
+		const auto angle = [&](double metres) {
+			const double turns = std::fmod(metres * double{frequency}, 2.0 * std::numbers::pi);
+			return std::isfinite(turns) ? static_cast<float>(turns) : 0.0f;
+		};
+		return {
+			angle(origin.Y * 1.7 + origin.Z * 2.3),
+			angle(origin.Z * 1.3 + origin.X * 2.1),
+			angle(origin.X * 1.9 + origin.Y * 1.5),
+		};
 	}
 
 	// --- the step ------------------------------------------------------------
@@ -1645,11 +1681,13 @@ namespace engine::effects {
 			if (block.NoiseStrength != 0.0f) {
 				const Vector3 point = state.Position * block.NoiseFrequency;
 				const float phase = state.Age * block.NoiseScrollSpeed;
-				force = force + Vector3{
-									std::sin(point.Y * 1.7f + point.Z * 2.3f + phase),
-									std::sin(point.Z * 1.3f + point.X * 2.1f + phase * 1.11f),
-									std::sin(point.X * 1.9f + point.Y * 1.5f + phase * 1.23f),
-								} * block.NoiseStrength;
+				const Vector3 angles{
+					point.Y * 1.7f + point.Z * 2.3f + phase,
+					point.Z * 1.3f + point.X * 2.1f + phase * 1.11f,
+					point.X * 1.9f + point.Y * 1.5f + phase * 1.23f,
+				};
+				const Vector3 at = angles + block.NoisePhase;
+				force = force + Vector3{std::sin(at.X), std::sin(at.Y), std::sin(at.Z)} * block.NoiseStrength;
 			}
 			return force;
 		}
@@ -1664,7 +1702,7 @@ namespace engine::effects {
 	}
 
 	ParticleStatistics StepParticles(ecs::Store &store, float delta) {
-		ENGINE_PROFILE_CAT("step particles", core::ProfileCategory::Simulation);
+		ENGINE_PROFILE_CAT("step particles", core::ProfileCategory::Particles);
 
 		auto *system = store.ResourceMutable<ParticleSystem>();
 		if (system == nullptr) {
@@ -1685,7 +1723,7 @@ namespace engine::effects {
 		}
 
 		if (system->DeviceStepped) {
-			ENGINE_PROFILE_CAT("particles.device-handoff", core::ProfileCategory::Simulation);
+			ENGINE_PROFILE_CAT("particles.device-handoff", core::ProfileCategory::Particles);
 
 			// Simulation and emission are both resident. The host only maintains
 			// deadlines for emitters that were disabled, so the steady path is
@@ -1725,6 +1763,9 @@ namespace engine::effects {
 			core::Metrics::SetGauge(
 				"effects.emitters.blocks", static_cast<double>(system->Statistics.Blocks)
 			);
+			core::FrameGraph::Count(
+				"emitters", core::ProfileCategory::Particles, static_cast<double>(system->Statistics.Blocks)
+			);
 			return system->Statistics;
 		}
 
@@ -1749,7 +1790,7 @@ namespace engine::effects {
 		// This complete host path does not run when the device owns the pool, which
 		// is what `ParticleSystem::DeviceStepped` is for.
 		if (!system->DeviceStepped) {
-			ENGINE_PROFILE_CAT("particles.age", core::ProfileCategory::Simulation);
+			ENGINE_PROFILE_CAT("particles.age", core::ProfileCategory::Particles);
 
 			parallel::Jobs::For(
 				blocks.size(),
@@ -1900,7 +1941,7 @@ namespace engine::effects {
 		plans.clear();
 
 		{
-			ENGINE_PROFILE_CAT("particles.plan", core::ProfileCategory::Simulation);
+			ENGINE_PROFILE_CAT("particles.plan", core::ProfileCategory::Particles);
 
 			const size_t spawnRows = std::min({blocks.size(), runtimes.size(), system->SpawnStates.size()});
 			for (size_t index = 0; index < spawnRows; index++) {
@@ -1973,7 +2014,7 @@ namespace engine::effects {
 		}
 
 		{
-			ENGINE_PROFILE_CAT("particles.spawn", core::ProfileCategory::Simulation);
+			ENGINE_PROFILE_CAT("particles.spawn", core::ProfileCategory::Particles);
 
 			// **The buffer is taken by pointer, and naming it inside the body
 			// would have been a bug.** `plans` is `thread_local`, so a worker
@@ -2099,6 +2140,15 @@ namespace engine::effects {
 		core::Metrics::SetGauge("effects.particles.live", static_cast<double>(counted.Live));
 		core::Metrics::SetGauge("effects.emitters.blocks", static_cast<double>(counted.Blocks));
 		core::Metrics::Count("effects.particles.emitted", static_cast<double>(counted.Emitted));
+		core::FrameGraph::Count(
+			"emitters", core::ProfileCategory::Particles, static_cast<double>(counted.Blocks)
+		);
+		core::FrameGraph::Count(
+			"particles live", core::ProfileCategory::Particles, static_cast<double>(counted.Live)
+		);
+		core::FrameGraph::Count(
+			"particles born", core::ProfileCategory::Particles, static_cast<double>(counted.Emitted)
+		);
 		if (counted.SpawnsDropped != 0) {
 			core::Metrics::Count("effects.particles.dropped", static_cast<double>(counted.SpawnsDropped));
 			ENGINE_DEBUG_EVERY(

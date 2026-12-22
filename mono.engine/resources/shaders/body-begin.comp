@@ -1,0 +1,21 @@
+#version 450
+
+// Clears the counters one step fills.
+#extension GL_GOOGLE_include_directive : require
+#include "body-common.glsl"
+layout(local_size_x = 1) in;
+layout(set = 1, binding = 0, std430) buffer Counters { uint words[]; } counters;
+
+void main() {
+	uint manifolds = min(counters.words[COUNT_MANIFOLDS], body.Limits.z);
+	for (uint at = 0u; at < TOTAL_LOST_PAIRS; at++)
+		counters.words[at] = 0u;
+	counters.words[COUNT_OLD_MANIFOLDS] = manifolds;
+	counters.words[TOTAL_WAITING] = 0u;
+	if ((body.Step.w & BODY_EVENTS_TAKEN) != 0u) counters.words[TOTAL_EVENTS] = 0u;
+	for (uint axis = 0u; axis < 3u; axis++) {
+		counters.words[BOUNDS_LOW + axis] = 0xFFFFu;
+		counters.words[BOUNDS_HIGH + axis] = 0u;
+	}
+	counters.words[TOTAL_UNCOLOURED] = 0u;
+}

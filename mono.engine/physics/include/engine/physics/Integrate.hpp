@@ -26,7 +26,7 @@ namespace engine::physics {
 
 	// The smallest run of rows worth handing to another worker.
 	//
-	// **Measured, in the `bench` preset**, by `benchmarks/Integrate.cpp`, which
+	// **Measured, in the `bench` preset**, by `bench_physics`, which
 	// is also where to re-take it. The body carries a whole `core::CFrame` - a
 	// position add, a quaternion product and a normalise, about forty flops and
 	// a reciprocal square root - so it is nowhere near the cheap body

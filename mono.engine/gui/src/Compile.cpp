@@ -1,3 +1,5 @@
+#include "ElementModifiers.hpp"
+#include "LabelShaping.hpp"
 #include "NodeCanvasChrome.hpp"
 #include "NodeCanvasPaint.hpp"
 #include "TextShapeCache.hpp"
@@ -19,17 +21,22 @@
 #include <engine/gui/RichText.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/gui/TextResolution.hpp>
+#include <engine/gui/Video.hpp>
 #include <engine/gui/VirtualCollection.hpp>
 
 #include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <numbers>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace engine::gui {
@@ -122,6 +129,22 @@ namespace engine::gui {
 			value *= 0x94D049BB133111EBull;
 			value ^= value >> 31;
 			return value;
+		}
+
+		// A fill whose side rounds up to one pixel is drawn one pixel wide, as on
+		// Roblox: a hairline under a `UIScale` below one would otherwise fall
+		// between pixel centres and vanish.
+		core::Rect AtLeastAPixel(core::Rect bounds, bool turned) {
+			const auto widen = [turned](float &low, float &high) {
+				const float side = high - low;
+				if (side < 0.5f || side >= 1.0f) return;
+				const float middle = (low + high) * 0.5f;
+				low = turned ? middle - 0.5f : std::floor(middle);
+				high = low + 1.0f;
+			};
+			widen(bounds.Min.X, bounds.Max.X);
+			widen(bounds.Min.Y, bounds.Max.Y);
+			return bounds;
 		}
 
 		// Folds one term in, order included.
@@ -341,6 +364,14 @@ namespace engine::gui {
 			return Fold(running, value.LocalizationKey);
 		}
 
+		uint64_t Fold(uint64_t running, const LabelShaping &value) {
+			return Fold(Fold(running, value.Direction), value.OpenTypeFeatures);
+		}
+
+		uint64_t Fold(uint64_t running, const LocalizationScope &value) {
+			return Fold(Fold(running, value.RootLocalizationTable), value.AutoLocalize);
+		}
+
 		uint64_t Fold(uint64_t running, const LabelLocalizationArguments &value) {
 			running = Fold(running, value.Count);
 			const size_t count = std::min<size_t>(value.Count, value.Values.size());
@@ -408,14 +439,15 @@ namespace engine::gui {
 
 			Rect painted = command.Bounds;
 			// Text strokes are emitted one pixel in each direction by both current
-			// painters. Outlines may be handed to a backend as centred strokes, so
-			// include their half-width even though the built-in compiler already
-			// expands its own outline bounds.
+			// painters. A softened edge reaches into the pixel past its bounds, and
+			// a fill under an outline runs on by its underlap.
 			float outset = 0.0f;
 			if (command.Kind == DrawKind::Text && command.StrokeTransparency < 1.0f) {
 				outset = 1.0f;
 			} else if (command.Kind == DrawKind::Outline) {
-				outset = std::max(command.Thickness, 1.0f) * 0.5f;
+				outset = 1.0f;
+			} else if (command.CornerRadius > 0.0f || command.Underlap > 0.0f) {
+				outset = 1.0f + command.Underlap;
 			}
 			painted.Min.X -= outset;
 			painted.Min.Y -= outset;
@@ -437,13 +469,13 @@ namespace engine::gui {
 			return true;
 		}
 
-		template <typename Baseline, typename SignatureFor>
+		template <typename Baseline, typename SignaturesFor>
 		bool BuildDamage(
 			const DrawList &list,
 			const std::vector<Baseline> &previous,
 			std::vector<Baseline> &next,
 			std::vector<Compiled::DamageRegion> &damage,
-			SignatureFor signatureFor
+			SignaturesFor signaturesFor
 		) {
 			next.clear();
 			damage.clear();
@@ -475,9 +507,7 @@ namespace engine::gui {
 			// A global compile stamp can change for one collector. Check each
 			// painted collector only on a compile miss so retained targets for
 			// unchanged siblings keep their pixels.
-			for (Baseline &region : next) {
-				region.Signature = signatureFor(region.Collector);
-			}
+			signaturesFor(next);
 			for (const Baseline &region : previous) {
 				const auto match = std::find_if(next.begin(), next.end(), [&](const Baseline &candidate) {
 					return candidate.Collector == region.Collector && candidate.Spatial == region.Spatial;
@@ -510,6 +540,12 @@ namespace engine::gui {
 			running = Fold(running, value.HoverImage);
 			running = Fold(running, value.PressedImage);
 			return Fold(running, value.Resample);
+		}
+
+		// Which video and nothing about playing it: the picture arrives as a
+		// texture update under a name that does not change.
+		uint64_t Fold(uint64_t running, const VideoSource &value) {
+			return Fold(running, value.Video);
 		}
 
 		uint64_t Fold(uint64_t running, const Button &value) {
@@ -663,7 +699,9 @@ namespace engine::gui {
 			running = Fold(running, value.ReferenceResolution);
 			running = Fold(running, value.Behavior);
 			running = Fold(running, value.ResetOnSpawn);
-			running = Fold(running, value.IgnoreGuiInset);
+			running = Fold(running, static_cast<int>(value.SafeInsets));
+			running = Fold(running, value.ClipToDeviceSafeArea);
+			running = Fold(running, static_cast<int>(value.Compatibility));
 			return Fold(running, value.ScaleMode);
 		}
 
@@ -679,6 +717,7 @@ namespace engine::gui {
 			running = Fold(running, value.ZOffset);
 			running = Fold(running, value.MaxDistance);
 			running = Fold(running, value.ClipsDescendants);
+			running = Fold(running, value.ToolPunchThroughDistance);
 			return Fold(running, value.Active);
 		}
 
@@ -832,11 +871,30 @@ namespace engine::gui {
 			running = Fold(running, value.Enabled);
 			running = Fold(running, value.Apply);
 			running = Fold(running, value.Join);
-			return Fold(running, value.Sizing);
+			running = Fold(running, value.Sizing);
+			return Fold(running, value.ZIndex);
 		}
 
 		uint64_t Fold(uint64_t running, const Scale &value) {
 			return Fold(running, value.Factor);
+		}
+
+		uint64_t Fold(uint64_t running, const ElementModifiers &value) {
+			running = Fold(running, value.Inset);
+			running = Fold(running, value.List);
+			running = Fold(running, value.Grid);
+			running = Fold(running, value.Aspect);
+			running = Fold(running, value.Size);
+			running = Fold(running, value.Text);
+			running = Fold(running, value.Round);
+			running = Fold(running, value.Outline);
+			running = Fold(running, value.Zoom);
+			running = Fold(running, value.Padded);
+			running = Fold(running, value.Arrange);
+			running = Fold(running, value.Shape);
+			running = Fold(running, value.Limits);
+			running = Fold(running, value.Corners);
+			return Fold(running, value.Outlined);
 		}
 
 		uint64_t Fold(uint64_t running, const PresentationValue &value) {
@@ -1028,23 +1086,167 @@ namespace engine::gui {
 		// restricted to exactly the right set of rows - and a pass that covered
 		// *every* instance would rebuild the UI whenever a part moved.
 		template <class T>
-		uint64_t FoldRows(Store &store, uint64_t running, Entity collector = ecs::NULL_ENTITY) {
+		uint64_t FoldRow(uint64_t running, Entity entity, const T &component, const Hierarchy &node) {
+			running = Fold(running, entity);
+			running = Fold(running, node.Parent);
+			running = Fold(running, node.FirstChild);
+			running = Fold(running, node.NextSibling);
+			return Fold(running, component);
+		}
+
+		template <class T> uint64_t FoldRows(Store &store, uint64_t running) {
 			store.Each<const T, const Hierarchy>(
 				[&](Entity entity, const T &component, const Hierarchy &node) {
 					if (SourceRow(store, entity)) return;
-					if (collector != ecs::NULL_ENTITY && entity != collector &&
-						!store.IsDescendantOf(entity, collector)) {
-						return;
-					}
-					running = Fold(running, entity);
-					running = Fold(running, node.Parent);
-					running = Fold(running, node.FirstChild);
-					running = Fold(running, node.NextSibling);
-					running = Fold(running, component);
+					running = FoldRow(running, entity, component, node);
 				}
 			);
 			return running;
 		}
+
+		// Which collector each instance was found under. Open addressing in one
+		// block: it is filled with every instance of the interface and dropped
+		// again, and a node for each would cost more than the folding it is for.
+		class CollectorIndex {
+		  public:
+			static constexpr int32_t UNKNOWN = -2;
+
+			// What `Set` was told about `entity`, or `UNKNOWN`.
+			int32_t Find(Entity entity) const {
+				if (Slots.empty()) return UNKNOWN;
+				const Slot &slot = Slots[At(entity)];
+				return slot.Key == entity ? slot.Value : UNKNOWN;
+			}
+
+			// `entity` is not null and has not been set before.
+			void Set(Entity entity, int32_t value) {
+				if ((Count + 1) * 2 > Slots.size()) Grow();
+				Slots[At(entity)] = {entity, value};
+				Count++;
+			}
+
+		  private:
+			struct Slot {
+				Entity Key;
+				int32_t Value = UNKNOWN;
+			};
+
+			// Where `entity` is, or the empty slot it would take.
+			size_t At(Entity entity) const {
+				const size_t mask = Slots.size() - 1;
+				size_t at = static_cast<size_t>((entity.Id * 0x9E3779B97F4A7C15ull) >> 32) & mask;
+				while (Slots[at].Key != ecs::NULL_ENTITY && Slots[at].Key != entity)
+					at = (at + 1) & mask;
+				return at;
+			}
+
+			void Grow() {
+				std::vector<Slot> old(std::max<size_t>(Slots.size() * 2, 1024));
+				old.swap(Slots);
+				for (const Slot &slot : old) {
+					if (slot.Key != ecs::NULL_ENTITY) Slots[At(slot.Key)] = slot;
+				}
+			}
+
+			std::vector<Slot> Slots;
+			size_t Count = 0;
+		};
+
+		// One running stamp per collector, filled by walking the rows once.
+		//
+		// A row belongs to every collector at or above it. The nearest one is
+		// remembered per instance, so the climb up the tree happens once rather
+		// than once for each component and each collector. A null collector
+		// stands for the whole world and has to be the only one.
+		//
+		// With `shared`, rows under none of the collectors are folded into every
+		// stamp: a theme, the focused element or a template may be read by any of
+		// them.
+		class CollectorStamps {
+		  public:
+			CollectorStamps(Store &store, std::span<const Entity> collectors, bool shared = false)
+				: Source(store), Collectors(collectors), Values(collectors.size() + (shared ? 1 : 0)),
+				  Moving(Values.size()), Outer(collectors.size(), NONE),
+				  Whole(collectors.size() == 1 && collectors[0] == ecs::NULL_ENTITY), Shared(shared) {
+				if (Whole) return;
+				for (size_t index = 0; index < collectors.size(); index++) {
+					Nearest.Set(collectors[index], static_cast<int32_t>(index));
+				}
+				for (size_t index = 0; index < collectors.size(); index++) {
+					Outer[index] = NearestTo(store.ParentOf(collectors[index]));
+				}
+			}
+
+			template <class Visit> void Owners(Entity entity, Visit visit) {
+				if (Whole) {
+					visit(size_t{0});
+					return;
+				}
+				int32_t at = NearestTo(entity);
+				if (at == NONE && Shared) visit(Collectors.size());
+				for (; at != NONE; at = Outer[static_cast<size_t>(at)]) {
+					visit(static_cast<size_t>(at));
+				}
+			}
+
+			// Folds what every collector shares into each of them.
+			void Share() {
+				if (!Shared) return;
+				for (size_t index = 0; index < Collectors.size(); index++) {
+					Values[index] = Fold(Values[index], Values.back());
+					Moving[index] |= Moving.back();
+				}
+			}
+
+			// The collector this one sits inside, or a negative number.
+			int32_t OuterOf(size_t index) const {
+				return Outer[index];
+			}
+
+			template <class T> void Rows() {
+				Source.Each<const T, const Hierarchy>(
+					[&](Entity entity, const T &component, const Hierarchy &node) {
+						Met = true;
+						if (SourceRow(Source, entity)) return;
+						Owners(entity, [&](size_t index) {
+							Values[index] = FoldRow(Values[index], entity, component, node);
+						});
+					}
+				);
+			}
+
+			Store &Source;
+			std::span<const Entity> Collectors;
+			std::vector<uint64_t> Values;
+			std::vector<uint8_t> Moving;
+			// Set by a pass that met any row, a hidden source row included.
+			bool Met = false;
+
+		  private:
+			static constexpr int32_t NONE = -1;
+
+			int32_t NearestTo(Entity entity) {
+				Climbed.clear();
+				int32_t found = NONE;
+				for (Entity at = entity; at != ecs::NULL_ENTITY; at = Source.ParentOf(at)) {
+					if (const int32_t known = Nearest.Find(at); known != CollectorIndex::UNKNOWN) {
+						found = known;
+						break;
+					}
+					Climbed.push_back(at);
+				}
+				for (const Entity at : Climbed) {
+					Nearest.Set(at, found);
+				}
+				return found;
+			}
+
+			std::vector<int32_t> Outer;
+			CollectorIndex Nearest;
+			std::vector<Entity> Climbed;
+			bool Whole;
+			bool Shared;
+		};
 
 		// --- the flatten -----------------------------------------------------
 
@@ -1127,11 +1329,6 @@ namespace engine::gui {
 			return luminance > 0.5f ? -1.0f : 1.0f;
 		}
 
-		// The border rectangle for a `BorderMode`.
-		//
-		// Three answers rather than one because the choice decides whether two
-		// elements sized to touch overlap by a pixel - which is the difference
-		// between a table with hairlines and a table with double rules.
 		// A stroke's thickness in pixels, whatever it was authored in.
 		//
 		// **`ScaledSize` measures against the smaller side rather than the
@@ -1142,31 +1339,67 @@ namespace engine::gui {
 		// @param stroke    What was authored.
 		// @param reference The length a fraction is of - the smaller of the
 		//        element's sides, or its text size when the glyphs took it.
+		// @param scale     `Resolved::Scale`, which an authored pixel grows by.
 		// @return Pixels, never negative.
-		float StrokeThickness(const Stroke &stroke, float reference) {
+		float StrokeThickness(const Stroke &stroke, float reference, float scale) {
 			if (stroke.Sizing != StrokeSizing::ScaledSize) {
-				return std::max(stroke.Thickness, 0.0f);
+				return std::max(stroke.Thickness * scale, 0.0f);
 			}
 			return std::max(stroke.Thickness, 0.0f) * std::max(reference, 0.0f);
 		}
 
-		Rect BorderRect(const Rect &bounds, BorderMode mode, float thickness) {
-			const float half = thickness * 0.5f;
+		// How much of a border's thickness lies outside the element, for a
+		// `BorderMode`.
+		//
+		// Three answers rather than one because the choice decides whether two
+		// elements sized to touch overlap by a pixel - which is the difference
+		// between a table with hairlines and a table with double rules.
+		float BorderOutset(BorderMode mode, float thickness) {
 			switch (mode) {
 			case BorderMode::Outline:
-				return Rect{
-					Vector2{bounds.Min.X - half, bounds.Min.Y - half},
-					Vector2{bounds.Max.X + half, bounds.Max.Y + half}
-				};
-			case BorderMode::Inset:
-				return Rect{
-					Vector2{bounds.Min.X + half, bounds.Min.Y + half},
-					Vector2{bounds.Max.X - half, bounds.Max.Y - half}
-				};
+				return thickness;
 			case BorderMode::Middle:
-				return bounds;
+				return thickness * 0.5f;
+			case BorderMode::Inset:
+				return 0.0f;
 			}
-			return bounds;
+			return thickness;
+		}
+
+		// Shapes an outline round an element. The outer edge is the element's
+		// moved out, its radius with it, so the band is as wide in a corner as on
+		// a side and its inner edge is the element's own.
+		//
+		// @param element   The element's fill: its bounds and held corner radius.
+		// @param thickness The whole band, in pixels.
+		// @param outset    How much of it lies outside the element.
+		// @param join      How a square corner turns. A rounded one has none.
+		// @param out       Takes the shape.
+		void ShapeOutline(
+			const DrawCommand &element, float thickness, float outset, LineJoin join, DrawCommand &out
+		) {
+			const bool rounded = element.CornerRadius > 0.0f;
+			out.Kind = DrawKind::Outline;
+			out.Thickness = thickness;
+			out.Underlap = 0.0f;
+			out.Bounds = Rect{
+				Vector2{element.Bounds.Min.X - outset, element.Bounds.Min.Y - outset},
+				Vector2{element.Bounds.Max.X + outset, element.Bounds.Max.Y + outset}
+			};
+			out.Join = rounded ? LineJoin::Round : join;
+			out.CornerRadius = rounded || join != LineJoin::Miter ? element.CornerRadius + outset : 0.0f;
+		}
+
+		// How far a fill may run on under an outline that starts at its edge.
+		//
+		// Both edges fade over the same pixels, and two half-covered layers leave
+		// a quarter of what is behind them showing. Only an outline that hides the
+		// run-on gets one, which is what the fourth power says: at half opacity it
+		// is next to nothing. It stays half a pixel short of the outline's far
+		// side, so a hairline has none of the fill beyond it.
+		float UnderlapFor(float thickness, float transparency) {
+			const float opacity = 1.0f - std::clamp(transparency, 0.0f, 1.0f);
+			return opacity * opacity * opacity * opacity * std::clamp(thickness - 0.5f, 0.0f, 1.0f);
 		}
 
 		// Turns an authored ramp into the two ends of the line it runs along.
@@ -1239,7 +1472,104 @@ namespace engine::gui {
 		};
 		thread_local const NodeCanvasScope *ActiveNodeCanvas = nullptr;
 
-		void Emit(
+		// The box a text is placed in. A rotated element turns about its own
+		// middle and a command about the middle of its bounds, so the box is moved
+		// to where the element's turn would put it.
+		Rect TextBoxOf(const Resolved &resolved, const Rect &bounds) {
+			const Rect box{bounds.Min + resolved.TextMin, bounds.Min + resolved.TextMax};
+			if (resolved.AbsoluteRotation == 0.0f) return box;
+			const float angle = resolved.AbsoluteRotation * std::numbers::pi_v<float> / 180.0f;
+			const Vector2 from = box.Center() - bounds.Center();
+			const Vector2 turned{
+				from.X * std::cos(angle) - from.Y * std::sin(angle),
+				from.X * std::sin(angle) + from.Y * std::cos(angle)
+			};
+			const Vector2 shift = turned - from;
+			return Rect{box.Min + shift, box.Max + shift};
+		}
+
+		// Drops the wrapped lines a box has no room for, always keeping the first.
+		// A label that truncates ends the last line it keeps with an ellipsis.
+		void DropLines(
+			const FontPackage &fonts,
+			const TextShapeRequest &shape,
+			float width,
+			float height,
+			const Label &label,
+			std::span<const TextStyleSpan> styles,
+			DrawCommand &run
+		) {
+			const auto room = [height](const ShapedText &text) {
+				size_t lines = 0;
+				while (lines < text.Lines.size()) {
+					const ShapedLine &line = text.Lines[lines];
+					if (lines > 0 &&
+						line.Baseline + line.Ascent + line.Descent > height + detail::TEXT_WIDTH_SLACK)
+						break;
+					lines++;
+				}
+				return lines;
+			};
+			const size_t kept = room(run.Shaping);
+			if (kept == run.Shaping.Lines.size()) return;
+
+			if (label.Truncate == TextTruncate::AtEnd) {
+				const std::vector<uint32_t> &stops = run.Shaping.GraphemeBoundaries;
+				size_t stop = static_cast<size_t>(
+					std::lower_bound(stops.begin(), stops.end(), run.Shaping.Lines[kept - 1].SourceEnd) -
+					stops.begin()
+				);
+				for (; stop > 0; stop--) {
+					std::string_view head = shape.Text.substr(0, stops[stop]);
+					while (head.ends_with(' ') || head.ends_with('\n'))
+						head.remove_suffix(1);
+					const std::string cut = std::string(head) + "...";
+					std::vector<TextStyleSpan> spans(styles.begin(), styles.end());
+					std::erase_if(spans, [&](const TextStyleSpan &span) {
+						return span.Begin >= head.size();
+					});
+					for (TextStyleSpan &span : spans)
+						span.End = std::min(span.End, static_cast<uint32_t>(head.size()));
+					TextShapeRequest shorter = shape;
+					shorter.Text = cut;
+					ShapedText laid =
+						LayoutText(fonts, shorter, width, true, TextTruncate::None, label.LineHeight, spans);
+					if (laid.Status != TextShapeStatus::Ok) return;
+					if (laid.Lines.size() > kept) continue;
+					run.Text = cut;
+					run.Shaping = std::move(laid);
+					return;
+				}
+			}
+
+			ShapedText &shaping = run.Shaping;
+			shaping.Lines.resize(kept);
+			const uint32_t glyphs = shaping.Lines.back().GlyphOffset + shaping.Lines.back().GlyphCount;
+			shaping.Glyphs.resize(glyphs);
+			std::erase_if(shaping.Runs, [&](const ShapedRun &piece) { return piece.GlyphOffset >= glyphs; });
+			std::erase_if(shaping.CaretStops, [&](const ShapedCaretStop &stop) { return stop.Line >= kept; });
+		}
+
+		// Whether one rectangle holds all of another, give or take a rounding.
+		bool Covers(const Rect &outer, const Rect &inner) {
+			constexpr float SLACK = 0.5f;
+			return outer.Min.X <= inner.Min.X + SLACK && outer.Min.Y <= inner.Min.Y + SLACK &&
+				   outer.Max.X >= inner.Max.X - SLACK && outer.Max.Y >= inner.Max.Y - SLACK;
+		}
+
+		// The smallest rectangle holding both.
+		Rect Around(const Rect &left, const Rect &right) {
+			return Rect{
+				Vector2{std::min(left.Min.X, right.Min.X), std::min(left.Min.Y, right.Min.Y)},
+				Vector2{std::max(left.Max.X, right.Max.X), std::max(left.Max.Y, right.Max.Y)},
+			};
+		}
+
+		// Everything one element draws for itself, back to front.
+		//
+		// @return How many of the last commands are `UIStroke` outlines, which lie
+		//         wholly outside the element.
+		size_t Emit(
 			const Store &store,
 			Entity instance,
 			Entity collector,
@@ -1254,7 +1584,7 @@ namespace engine::gui {
 		) {
 			const Element *element = store.Get<Element>(instance);
 			if (element == nullptr) {
-				return;
+				return 0;
 			}
 			const ResolvedStyle *style = store.Get<ResolvedStyle>(instance);
 
@@ -1270,7 +1600,7 @@ namespace engine::gui {
 			// commands a backend will scissor away, and it makes the command
 			// count mean "what is on screen".
 			if (resolved.Clip.Intersection(bounds).Empty()) {
-				return;
+				return 0;
 			}
 
 			// **And an element wholly off the canvas emits nothing either, even
@@ -1282,32 +1612,56 @@ namespace engine::gui {
 			// which is one lookup on a path that already makes several.
 			// NodeCanvas content is in the canvas's own space, where the
 			// collector's area is not where it looks; the canvas culls its nodes.
-			if (const Canvas *area = store.Get<Canvas>(collector);
-				area != nullptr && ActiveNodeCanvas == nullptr && area->Area.Intersection(bounds).Empty()) {
-				return;
+			// A `ScreenGui`'s clip is the screen, so it has already answered.
+			const Canvas *area = store.Get<Canvas>(collector);
+			if (area != nullptr && ActiveNodeCanvas == nullptr && area->Screen.Width() <= 0.0f &&
+				area->Area.Intersection(bounds).Empty()) {
+				return 0;
 			}
+
+			// An element over the whole safe area draws its background, image or
+			// video under the cutouts too. Nothing else about it moves.
+			const bool extended = area != nullptr && area->Covered.Width() > 0.0f &&
+								  resolved.AbsoluteRotation == 0.0f && Covers(bounds, area->Covered) &&
+								  Covers(resolved.Clip, area->Covered);
+			const auto extend = [&](DrawCommand &command) {
+				if (!extended) return;
+				command.Bounds = Around(command.Bounds, area->Screen);
+				command.Clip = Around(command.Clip, area->Screen);
+			};
 
 			out.Elements++;
 
 			float radius = 0.0f;
 			bool cornered = false;
-			const Stroke *stroke = nullptr;
-			Entity strokeInstance;
+			struct StrokeChild {
+				const Stroke *Value = nullptr;
+				Entity Instance;
+			};
+			std::vector<StrokeChild> strokes;
 			const Gradient *gradient = nullptr;
 			const PresentationState *presentation = nullptr;
+			const ElementModifiers *own = store.Get<ElementModifiers>(instance);
+			const bool ownCorners = own != nullptr && own->Corners != CornerMode::None;
+			if (ownCorners) {
+				radius = detail::OwnCornerRadius(*own, resolved.AbsoluteSize, resolved.Scale);
+				cornered = true;
+			}
+			if (own != nullptr && own->Outlined != OutlineMode::None && own->Outline.Transparency < 1.0f) {
+				strokes.push_back(StrokeChild{&own->Outline, ecs::NULL_ENTITY});
+			}
 			store.EachChild(instance, [&](Entity child) {
-				if (const Corner *corner = store.Get<Corner>(child)) {
+				if (const Corner *corner = store.Get<Corner>(child); corner != nullptr && !ownCorners) {
 					// Against the *smaller* axis, which is what stops a scale
 					// of 0.5 turning a wide element into an ellipse.
 					radius =
-						corner->Radius.Resolve(std::min(resolved.AbsoluteSize.X, resolved.AbsoluteSize.Y));
+						corner->Radius.Scale * std::min(resolved.AbsoluteSize.X, resolved.AbsoluteSize.Y) +
+						corner->Radius.Offset * resolved.Scale;
 					cornered = true;
 				}
-				if (stroke == nullptr) {
-					if (const Stroke *found = store.Get<Stroke>(child)) {
-						stroke = found;
-						strokeInstance = child;
-					}
+				if (const Stroke *found = store.Get<Stroke>(child);
+					found != nullptr && found->Enabled && found->Transparency < 1.0f) {
+					strokes.push_back(StrokeChild{found, child});
 				}
 				if (gradient == nullptr) {
 					gradient = store.Get<Gradient>(child);
@@ -1316,6 +1670,14 @@ namespace engine::gui {
 					presentation = store.Get<PresentationState>(child);
 				}
 			});
+
+			// Back to front. A stroke's `ZIndex` orders it among its siblings
+			// only; the element's own place in the list is the element's.
+			std::stable_sort(
+				strokes.begin(), strokes.end(), [](const StrokeChild &left, const StrokeChild &right) {
+					return left.Value->ZIndex < right.Value->ZIndex;
+				}
+			);
 
 			// A node canvas node and port round themselves unless a `UICorner`
 			// says otherwise: the node by its style, the port by its shape.
@@ -1369,12 +1731,54 @@ namespace engine::gui {
 				rotation != nullptr && rotation->Type == PresentationValueType::Number) {
 				base.Rotation += rotation->Number;
 			}
-			base.CornerRadius = radius;
 			if (turnedPort) {
 				const Vector2 middle = bounds.Center();
 				const Vector2 half = (bounds.Max - bounds.Min) * (0.5f * 0.78f);
 				base.Bounds = Rect{middle - half, middle + half};
 				base.Rotation += 45.0f;
+			}
+
+			// What every outline goes round, with the radius held to half the
+			// shorter side so that adding a thickness to it keeps a band even.
+			DrawCommand edge;
+			edge.Bounds = AtLeastAPixel(base.Bounds, base.Rotation != 0.0f);
+			edge.CornerRadius = std::clamp(
+				radius, 0.0f, std::max(std::min(edge.Bounds.Width(), edge.Bounds.Height()) * 0.5f, 0.0f)
+			);
+			base.CornerRadius = edge.CornerRadius;
+
+			const Label *content = store.Get<Label>(instance);
+			const bool hasText = content != nullptr && !content->Text.empty();
+
+			// The band a stroke draws round the element, or zero when it draws
+			// none. Held to a pixel, which is the thinnest a painter draws.
+			const auto ringThickness = [&](const Stroke &stroke) {
+				if (hasText && stroke.Apply == StrokeMode::Contextual) return 0.0f;
+				const float thickness =
+					StrokeThickness(stroke, std::min(bounds.Width(), bounds.Height()), resolved.Scale);
+				return thickness > 0.0f ? std::max(thickness, 1.0f) : 0.0f;
+			};
+			const auto strokeRamp = [&](const StrokeChild &child) {
+				const Gradient *found = nullptr;
+				if (child.Instance == ecs::NULL_ENTITY) return found;
+				store.EachChild(child.Instance, [&](Entity ramping) {
+					if (found == nullptr) found = store.Get<Gradient>(ramping);
+				});
+				return found;
+			};
+			// A square fill that is not turned has hard edges, which need none.
+			if (edge.CornerRadius > 0.0f || base.Rotation != 0.0f) {
+				for (const StrokeChild &child : strokes) {
+					const float thickness = ringThickness(*child.Value);
+					const Gradient *over = thickness > 0.0f ? strokeRamp(child) : nullptr;
+					// A ramp that clears the outline anywhere would show the run-on.
+					const bool clears = over != nullptr && over->Enabled &&
+										!(over->Transparency == core::NumberSequence{0.0f});
+					if (thickness > 0.0f && !clears) {
+						base.Underlap =
+							std::max(base.Underlap, UnderlapFor(thickness, child.Value->Transparency));
+					}
+				}
 			}
 
 			const auto tintByGroup = [&](const Color3 &colour) {
@@ -1446,17 +1850,23 @@ namespace engine::gui {
 				// all, which keeps visibility and transparency distinct.
 				DrawCommand rectangle = base;
 				rectangle.Kind = DrawKind::Rectangle;
+				rectangle.Bounds = edge.Bounds;
 				rectangle.Tint = tintByGroup(fill);
 				rectangle.Transparency = fadeByGroup(transparency);
+				extend(rectangle);
 				out.Commands.push_back(rectangle);
 
-				if (background->BorderSizePixel > 0 && transparency < 1.0f) {
+				// A `UICorner` takes the border away, as on Roblox: the outline of
+				// a rounded element is a `UIStroke`. A node keeps its border, which
+				// is how it is outlined whatever rounds it.
+				const bool bordered =
+					!cornered || edge.CornerRadius <= 0.0f || store.Get<NodeCanvasNode>(instance) != nullptr;
+				if (background->BorderSizePixel > 0 && transparency < 1.0f && bordered) {
+					const float thickness = static_cast<float>(background->BorderSizePixel);
 					DrawCommand border = base;
-					border.Kind = DrawKind::Outline;
-					border.Bounds = BorderRect(
-						bounds, background->Border, static_cast<float>(background->BorderSizePixel)
+					ShapeOutline(
+						edge, thickness, BorderOutset(background->Border, thickness), LineJoin::Miter, border
 					);
-					border.Thickness = static_cast<float>(background->BorderSizePixel);
 					border.Tint = tintByGroup(background->BorderColor);
 
 					// Roblox's border fades with the *background*'s
@@ -1556,8 +1966,20 @@ namespace engine::gui {
 					};
 					image.Tile = picture->TileSize.Resolve(resolved.AbsoluteSize);
 					image.Shader = picture->Shader;
+					extend(image);
 					out.Commands.push_back(image);
 				}
+			}
+
+			if (const VideoSource *video = store.Get<VideoSource>(instance);
+				video != nullptr && video->Video.IsValid()) {
+				DrawCommand picture = base;
+				picture.Kind = DrawKind::Image;
+				picture.Image = VideoTextureName(instance);
+				picture.Tint = tintByGroup(Color3{1.0f, 1.0f, 1.0f});
+				picture.Transparency = fadeByGroup(0.0f);
+				extend(picture);
+				out.Commands.push_back(picture);
 			}
 
 			if (const Viewport *viewport = store.Get<Viewport>(instance);
@@ -1615,7 +2037,8 @@ namespace engine::gui {
 					1.0f,
 					request.Fonts
 				};
-				std::string resolvedText = ResolveText(store, instance, *label, resolution);
+				bool rightToLeft = false;
+				std::string resolvedText = ResolveText(store, instance, *label, resolution, &rightToLeft);
 				if (const ecs::AttributeValue *value =
 						VirtualBindingValue(store, instance, virtualCollection, virtualKey, "Text");
 					value != nullptr && value->Type == ecs::PropertyType::String) {
@@ -1668,8 +2091,11 @@ namespace engine::gui {
 					static_cast<float>(resolved.TextSize) * ActiveNodeCanvas->Zoom >= SMALLEST_CANVAS_TEXT;
 				// A node widget's value sits in its own part of the row.
 				const NodeCanvasWidget *widgetValue = store.Get<NodeCanvasWidget>(instance);
-				const Rect textBounds =
-					widgetValue != nullptr ? detail::NodeCanvasWidgetValueRect(*widgetValue, bounds) : bounds;
+				const Rect textBounds = widgetValue != nullptr
+											? detail::NodeCanvasWidgetValueRect(*widgetValue, bounds)
+											: TextBoxOf(resolved, bounds);
+				const bool wraps = detail::WrapsText(*label);
+				const float textWidth = textBounds.Width() + detail::TEXT_WIDTH_SLACK;
 				if (!shown.empty() && transparency < 1.0f && legible && textBounds.Width() > 0.0f) {
 					DrawCommand run = base;
 					run.Bounds = textBounds;
@@ -1694,31 +2120,48 @@ namespace engine::gui {
 						);
 					}
 					if (request.Fonts != nullptr) {
+						const detail::ResolvedShaping shaping =
+							detail::ShapingOf(store, instance, rightToLeft);
 						const TextShapeRequest shape{
 							.Text = shown,
 							.Role = label->Font,
-							.Direction = TextDirection::Automatic,
+							.Direction = shaping.Direction,
 							.PixelSize = static_cast<float>(resolved.TextSize),
+							.Features = shaping.Features.View(),
 						};
 						// Unstyled runs come from the shaping cache, so a pan or a
 						// colour change does not reshape text whose words did not move.
 						run.Shaping = shapeStyles.empty() ? detail::LayoutTextCached(
 																*request.Fonts,
 																shape,
-																textBounds.Width(),
-																label->Wrapped,
+																textWidth,
+																wraps,
 																label->Truncate,
 																label->LineHeight
 															)
 														  : LayoutText(
 																*request.Fonts,
 																shape,
-																textBounds.Width(),
-																label->Wrapped,
+																textWidth,
+																wraps,
 																label->Truncate,
 																label->LineHeight,
 																shapeStyles
 															);
+						// Wrapped text shows only the lines its box has room for. A box
+						// somebody types in keeps them all and clips, so a caret can
+						// stand on any of them.
+						if (wraps && entry == nullptr) {
+							DropLines(
+								*request.Fonts,
+								shape,
+								textWidth,
+								textBounds.Height(),
+								*label,
+								shapeStyles,
+								run
+							);
+						}
 						ApplyTextStyles(
 							run.Shaping,
 							shapeStyles,
@@ -1733,7 +2176,7 @@ namespace engine::gui {
 					run.Font = label->Font;
 					run.XAlignment = label->XAlignment;
 					run.YAlignment = label->YAlignment;
-					run.Wrapped = label->Wrapped;
+					run.Wrapped = wraps;
 					run.Truncate = label->Truncate;
 					run.LineHeight = label->LineHeight;
 					run.StrokeTint = tintByGroup(label->StrokeColor);
@@ -1749,24 +2192,30 @@ namespace engine::gui {
 					// authored one.** `resolved.TextSize` is what `TextScaled`
 					// settled on, so a scaled stroke on a shrinking label stays
 					// in proportion to the glyphs it is actually outlining.
-					const float glyphStroke =
-						stroke != nullptr
-							? StrokeThickness(*stroke, static_cast<float>(std::max(resolved.TextSize, 0)))
-							: 0.0f;
-
-					if (stroke != nullptr && stroke->Enabled && glyphStroke > 0.0f &&
-						stroke->Transparency < 1.0f && stroke->Apply == StrokeMode::Contextual) {
-						run.StrokeTint = tintByGroup(stroke->Color);
-						run.StrokeTransparency = fadeByGroup(stroke->Transparency);
+					//
+					// A text run carries one outline of one width, so the front
+					// contextual stroke is the one that shows.
+					const auto front = std::find_if(
+						strokes.rbegin(), strokes.rend(), [&resolved](const StrokeChild &stroke) {
+							return stroke.Value->Apply == StrokeMode::Contextual &&
+								   StrokeThickness(
+									   *stroke.Value,
+									   static_cast<float>(std::max(resolved.TextSize, 0)),
+									   resolved.Scale
+								   ) > 0.0f;
+						}
+					);
+					if (front != strokes.rend()) {
+						run.StrokeTint = tintByGroup(front->Value->Color);
+						run.StrokeTransparency = fadeByGroup(front->Value->Transparency);
 					}
 
-					// **Text clips to the element as well as to its
-					// ancestors**, whatever `ClipsDescendants` says. Roblox does
-					// the same, and the reason is that a string is the one thing
-					// routinely bigger than the box it was put in - an
-					// unclipped overflow reads as a corrupt layout rather than
-					// as text that did not fit.
-					run.Clip = resolved.Clip.Intersection(bounds);
+					// Text longer than its box runs past the edge, as in Roblox,
+					// unless the element clips what is inside it. A text box
+					// always keeps its text in.
+					const bool contained =
+						element->ClipsDescendants || entry != nullptr || widgetValue != nullptr;
+					run.Clip = contained ? resolved.Clip.Intersection(bounds) : resolved.Clip;
 					out.Commands.push_back(run);
 				}
 			}
@@ -1779,36 +2228,27 @@ namespace engine::gui {
 			// word. An element with no `Label` has no content to be contextual
 			// about, so `Contextual` falls back to the rectangle there, which is
 			// Roblox's rule and the reason the default member is the one it is.
-			const bool tookByText = stroke != nullptr && stroke->Apply == StrokeMode::Contextual &&
-									store.Get<Label>(instance) != nullptr &&
-									!store.Get<Label>(instance)->Text.empty();
+			size_t outlines = 0;
+			for (const StrokeChild &child : strokes) {
+				const Stroke *stroke = child.Value;
+				const float thickness = ringThickness(*stroke);
+				if (thickness <= 0.0f) {
+					continue;
+				}
 
-			const float ringStroke = stroke != nullptr
-										 ? StrokeThickness(*stroke, std::min(bounds.Width(), bounds.Height()))
-										 : 0.0f;
-
-			if (stroke != nullptr && stroke->Enabled && !tookByText && stroke->Transparency < 1.0f &&
-				ringStroke > 0.0f) {
 				DrawCommand outline = base;
-				outline.Kind = DrawKind::Outline;
-				outline.Bounds = BorderRect(bounds, BorderMode::Outline, ringStroke);
-				outline.Thickness = ringStroke;
-				outline.Join = stroke->Join;
+				ShapeOutline(edge, thickness, thickness, stroke->Join, outline);
 				outline.Tint = tintByGroup(stroke->Color);
 				outline.Transparency = fadeByGroup(stroke->Transparency);
 
 				// The stroke's own ramp, and *only* its own: an outline is a
 				// separate thing an author gave a separate colour, so inheriting
 				// the fill's gradient would tint it with a ramp nobody asked for.
-				const Gradient *own = nullptr;
-				store.EachChild(strokeInstance, [&](Entity child) {
-					if (own == nullptr) {
-						own = store.Get<Gradient>(child);
-					}
-				});
-				outline.Gradient = ResolveGradient(own, outline.Bounds, out);
+				outline.Gradient = ResolveGradient(strokeRamp(child), outline.Bounds, out);
 				out.Commands.push_back(outline);
+				outlines++;
 			}
+			return outlines;
 		}
 
 		// The thumbs a scrolling frame draws.
@@ -2175,7 +2615,11 @@ namespace engine::gui {
 				const Mask *mask = store.Get<Mask>(child);
 				if (mask == nullptr || !mask->Enabled || masks) return;
 				const float extent = std::min(facetResolved.AbsoluteSize.X, facetResolved.AbsoluteSize.Y);
-				const float radius = std::clamp(mask->Radius.Resolve(extent), 0.0f, extent * 0.5f);
+				const float radius = std::clamp(
+					mask->Radius.Scale * extent + mask->Radius.Offset * facetResolved.Scale,
+					0.0f,
+					extent * 0.5f
+				);
 				if (maskDepth < 8) {
 					beginOperation(DrawOperationKind::BeginMask, radius, 0.0f);
 					masks = true;
@@ -2202,7 +2646,8 @@ namespace engine::gui {
 					out
 				);
 			}
-			Emit(
+			const size_t ownCommands = out.Commands.size();
+			const size_t outlines = Emit(
 				store,
 				instance,
 				collector,
@@ -2215,6 +2660,34 @@ namespace engine::gui {
 				virtualKey,
 				virtualIndex
 			);
+
+			// A mask cuts at the element's edge, where its outlines begin, so they
+			// are held back and drawn once it has ended. Inside an isolated group
+			// they stay, or the group's opacity would miss them.
+			std::vector<DrawCommand> heldOutlines;
+			if (masks && !isolatesGroup && outlines > 0) {
+				const auto first = out.Commands.end() - static_cast<std::ptrdiff_t>(outlines);
+				heldOutlines.assign(
+					std::make_move_iterator(first), std::make_move_iterator(out.Commands.end())
+				);
+				out.Commands.erase(first, out.Commands.end());
+			}
+			// The group's target is as large as what it draws, and its outlines
+			// reach past its bounds.
+			if (isolatesGroup) {
+				Rect &target = out.Operations.back().Bounds;
+				for (size_t index = ownCommands; index < out.Commands.size(); index++) {
+					Rect painted;
+					if (out.Commands[index].Kind != DrawKind::Outline ||
+						!VisualBounds(out.Commands[index], painted) || painted.Empty()) {
+						continue;
+					}
+					target.Min =
+						Vector2{std::min(target.Min.X, painted.Min.X), std::min(target.Min.Y, painted.Min.Y)};
+					target.Max =
+						Vector2{std::max(target.Max.X, painted.Max.X), std::max(target.Max.Y, painted.Max.Y)};
+				}
+			}
 			detail::NodeCanvasViewport nodeCanvasView;
 			const NodeCanvas *nodeCanvas = store.Get<NodeCanvas>(instance);
 			const bool transformsNodeCanvasContent =
@@ -2501,6 +2974,10 @@ namespace engine::gui {
 					command.Bounds = Rect{command.Bounds.Min + offset, command.Bounds.Max + offset};
 					command.Clip = Rect{command.Clip.Min + offset, command.Clip.Max + offset};
 				}
+				for (DrawCommand &command : heldOutlines) {
+					command.Bounds = Rect{command.Bounds.Min + offset, command.Bounds.Max + offset};
+					command.Clip = Rect{command.Clip.Min + offset, command.Clip.Max + offset};
+				}
 				for (size_t index = draggedGradients; index < out.Gradients.size(); index++) {
 					out.Gradients[index].Origin = out.Gradients[index].Origin + offset;
 				}
@@ -2536,9 +3013,10 @@ namespace engine::gui {
 			}
 			if (isolatesGroup) endOperation(DrawOperationKind::EndGroup);
 			if (masks) endOperation(DrawOperationKind::EndMask);
+			std::move(heldOutlines.begin(), heldOutlines.end(), std::back_inserter(out.Commands));
 		}
 
-		uint64_t ScanSignature(Store &store, const CompileRequest &request, Entity collector, bool &moving) {
+		uint64_t FoldRequest(Store &store, const CompileRequest &request, Entity collector) {
 			uint64_t stamp = Fold(0, static_cast<uint64_t>(reinterpret_cast<uintptr_t>(&store)));
 			stamp = Fold(stamp, collector);
 			stamp = Fold(stamp, request.Display.Width);
@@ -2563,19 +3041,6 @@ namespace engine::gui {
 				stamp, request.Catalogue != nullptr ? request.Catalogue->Revision() : static_cast<uint64_t>(0)
 			);
 			stamp = Fold(stamp, request.Fonts != nullptr ? request.Fonts->Signature() : uint64_t{0});
-			store.Each<const ThemeBinding>([&](Entity entity, const ThemeBinding &binding) {
-				if (SourceRow(store, entity)) return;
-				if (collector != ecs::NULL_ENTITY && entity != collector &&
-					!store.IsDescendantOf(entity, collector)) {
-					return;
-				}
-				stamp = Fold(stamp, binding.Theme);
-				if (store.Alive(binding.Theme)) {
-					if (const UITheme *theme = store.Get<UITheme>(binding.Theme); theme != nullptr) {
-						stamp = FoldStyleSet(stamp, theme->Tokens);
-					}
-				}
-			});
 			const auto localInteraction = [&](Entity target) {
 				if (SourceRow(store, target)) return ecs::NULL_ENTITY;
 				if (collector == ecs::NULL_ENTITY || target == collector ||
@@ -2617,96 +3082,191 @@ namespace engine::gui {
 			stamp = Fold(stamp, request.Viewer);
 			stamp = Fold(stamp, request.ScreenGuis);
 			stamp = Fold(stamp, request.PluginOverlays);
+			return stamp;
+		}
 
+		// One step of `ScanSignatures`: a query and what it folds. A step sets
+		// `CollectorStamps::Met` for every row it is handed.
+		using ScanPass = void (*)(CollectorStamps &);
+
+		void ScanThemes(CollectorStamps &stamps) {
+			Store &store = stamps.Source;
+			store.Each<const ThemeBinding>([&](Entity entity, const ThemeBinding &binding) {
+				stamps.Met = true;
+				if (SourceRow(store, entity)) return;
+				const UITheme *theme =
+					store.Alive(binding.Theme) ? store.Get<UITheme>(binding.Theme) : nullptr;
+				stamps.Owners(entity, [&](size_t index) {
+					uint64_t &stamp = stamps.Values[index];
+					stamp = Fold(stamp, binding.Theme);
+					if (theme != nullptr) stamp = FoldStyleSet(stamp, theme->Tokens);
+				});
+			});
+		}
+
+		void ScanNames(CollectorStamps &stamps) {
+			Store &store = stamps.Source;
 			store.Each<const Element, const InstanceName>(
 				[&](Entity entity, const Element &, const InstanceName &label) {
+					stamps.Met = true;
 					if (SourceRow(store, entity)) return;
-					if (collector != ecs::NULL_ENTITY && !store.IsDescendantOf(entity, collector)) {
-						return;
-					}
-					stamp = Fold(stamp, entity);
-					stamp = Fold(stamp, label.Value);
+					stamps.Owners(entity, [&](size_t index) {
+						stamps.Values[index] = Fold(Fold(stamps.Values[index], entity), label.Value);
+					});
 				}
 			);
+		}
 
-			stamp = FoldRows<Element>(store, stamp, collector);
-			stamp = FoldRows<Background>(store, stamp, collector);
-			stamp = FoldRows<Label>(store, stamp, collector);
-			stamp = FoldRows<LabelPresentation>(store, stamp, collector);
-			stamp = FoldRows<LabelLocalizationArguments>(store, stamp, collector);
-			stamp = FoldRows<StyleClass>(store, stamp, collector);
-			stamp = FoldRows<UIStyle>(store, stamp, collector);
-			stamp = FoldRows<ThemeBinding>(store, stamp, collector);
-			stamp = FoldRows<Picture>(store, stamp, collector);
-			stamp = FoldRows<Button>(store, stamp, collector);
-			stamp = FoldRows<Scrolling>(store, stamp, collector);
-			stamp = FoldRows<NodeCanvas>(store, stamp, collector);
-			stamp = FoldRows<NodeCanvasNode>(store, stamp, collector);
-			stamp = FoldRows<NodeCanvasNodeStatus>(store, stamp, collector);
-			stamp = FoldRows<NodeCanvasGroup>(store, stamp, collector);
-			stamp = FoldRows<NodeCanvasPort>(store, stamp, collector);
-			stamp = FoldRows<NodeCanvasLink>(store, stamp, collector);
-			stamp = FoldRows<NodeCanvasStyle>(store, stamp, collector);
-			stamp = FoldRows<NodeCanvasNodeStyle>(store, stamp, collector);
-			stamp = FoldRows<NodeCanvasPortStyle>(store, stamp, collector);
-			stamp = FoldRows<NodeCanvasLinkStyle>(store, stamp, collector);
-			stamp = FoldRows<NodeCanvasWaypoint>(store, stamp, collector);
-			stamp = FoldRows<NodeCanvasWidget>(store, stamp, collector);
-			stamp = FoldRows<Entry>(store, stamp, collector);
-			stamp = FoldRows<BindingOutput>(store, stamp, collector);
-			stamp = FoldRows<VirtualCollection>(store, stamp, collector);
-			stamp = FoldRows<Layer>(store, stamp, collector);
-			stamp = FoldRows<Surface>(store, stamp, collector);
-			stamp = FoldRows<Billboard>(store, stamp, collector);
-			stamp = FoldRows<Group>(store, stamp, collector);
-			stamp = FoldRows<Mask>(store, stamp, collector);
-			stamp = FoldRows<Viewport>(store, stamp, collector);
-			stamp = FoldRows<Padding>(store, stamp, collector);
-			stamp = FoldRows<ListLayout>(store, stamp, collector);
-			stamp = FoldRows<GridLayout>(store, stamp, collector);
-			stamp = FoldRows<TableLayout>(store, stamp, collector);
-			stamp = FoldRows<PageLayout>(store, stamp, collector);
-			stamp = FoldRows<PageMotion>(store, stamp, collector);
-			stamp = FoldRows<ScrollMotion>(store, stamp, collector);
-			stamp = FoldRows<AnimationPlayback>(store, stamp, collector);
-			stamp = FoldRows<PresentationState>(store, stamp, collector);
+		bool InFlight(const PageMotion &motion) {
+			return motion.From != motion.To;
+		}
+		bool InFlight(const ScrollMotion &motion) {
+			return motion.Held || motion.ReleasedAt >= 0.0;
+		}
+		bool InFlight(const PresentationState &state) {
+			return state.Moving;
+		}
 
-			moving = false;
-			store.Each<const PageMotion>([&](Entity entity, const PageMotion &motion) {
-				if (SourceRow(store, entity)) return;
-				moving =
-					moving || ((collector == ecs::NULL_ENTITY || store.IsDescendantOf(entity, collector)) &&
-							   motion.From != motion.To);
+		// Marks the collectors over a row that is still moving.
+		template <class T> void ScanMotion(CollectorStamps &stamps) {
+			Store &store = stamps.Source;
+			store.Each<const T>([&](Entity entity, const T &motion) {
+				stamps.Met = true;
+				if (!InFlight(motion) || SourceRow(store, entity)) return;
+				stamps.Owners(entity, [&](size_t index) { stamps.Moving[index] = 1; });
 			});
-			store.Each<const ScrollMotion>([&](Entity entity, const ScrollMotion &motion) {
-				if (SourceRow(store, entity)) return;
-				const bool included =
-					collector == ecs::NULL_ENTITY || store.IsDescendantOf(entity, collector);
-				moving = moving || (included && (motion.Held || motion.ReleasedAt >= 0.0));
-			});
-			store.Each<const PresentationState>([&](Entity entity, const PresentationState &state) {
-				if (SourceRow(store, entity)) return;
-				const bool included =
-					collector == ecs::NULL_ENTITY || store.IsDescendantOf(entity, collector);
-				moving = moving || (included && state.Moving);
-			});
-			if (moving) {
-				stamp = Fold(stamp, static_cast<float>(request.Seconds));
+		}
+
+		template <class T> void ScanRows(CollectorStamps &stamps) {
+			stamps.Rows<T>();
+		}
+
+		// Every pass, in fold order.
+		constexpr ScanPass SCAN_PASSES[] = {
+			ScanThemes,
+			ScanNames,
+			ScanRows<Element>,
+			ScanRows<Background>,
+			ScanRows<Label>,
+			ScanRows<LabelPresentation>,
+			ScanRows<LabelShaping>,
+			ScanRows<LabelLocalizationArguments>,
+			ScanRows<LocalizationScope>,
+			ScanRows<StyleClass>,
+			ScanRows<UIStyle>,
+			ScanRows<ThemeBinding>,
+			ScanRows<Picture>,
+			ScanRows<VideoSource>,
+			ScanRows<Button>,
+			ScanRows<Scrolling>,
+			ScanRows<NodeCanvas>,
+			ScanRows<NodeCanvasNode>,
+			ScanRows<NodeCanvasNodeStatus>,
+			ScanRows<NodeCanvasGroup>,
+			ScanRows<NodeCanvasPort>,
+			ScanRows<NodeCanvasLink>,
+			ScanRows<NodeCanvasStyle>,
+			ScanRows<NodeCanvasNodeStyle>,
+			ScanRows<NodeCanvasPortStyle>,
+			ScanRows<NodeCanvasLinkStyle>,
+			ScanRows<NodeCanvasWaypoint>,
+			ScanRows<NodeCanvasWidget>,
+			ScanRows<Entry>,
+			ScanRows<BindingOutput>,
+			ScanRows<VirtualCollection>,
+			ScanRows<Layer>,
+			ScanRows<Surface>,
+			ScanRows<Billboard>,
+			ScanRows<Group>,
+			ScanRows<Mask>,
+			ScanRows<Viewport>,
+			ScanRows<Padding>,
+			ScanRows<ListLayout>,
+			ScanRows<GridLayout>,
+			ScanRows<TableLayout>,
+			ScanRows<PageLayout>,
+			ScanRows<PageMotion>,
+			ScanRows<ScrollMotion>,
+			ScanRows<AnimationPlayback>,
+			ScanRows<PresentationState>,
+			ScanRows<DragDetector>,
+			ScanRows<AspectRatio>,
+			ScanRows<SizeLimits>,
+			ScanRows<TextSizeLimits>,
+			ScanRows<Corner>,
+			ScanRows<Stroke>,
+			ScanRows<Scale>,
+			ScanRows<ElementModifiers>,
+			ScanRows<FlexItem>,
+			ScanRows<Gradient>,
+			ScanRows<Selection>,
+			ScanRows<GuiServiceState>,
+			ScanRows<TextCompositionState>,
+			ScanMotion<PageMotion>,
+			ScanMotion<ScrollMotion>,
+			ScanMotion<PresentationState>,
+		};
+		static_assert(std::size(SCAN_PASSES) <= UINT8_MAX);
+
+		// What each collector would paint, folded to one number apiece. `moving`
+		// says whether anything under the collector is mid-animation, in which
+		// case the clock is part of the number.
+		//
+		// @param plan Which passes can meet a row, kept by the caller between
+		//             scans and refreshed here when the store's rows moved.
+		void ScanSignatures(
+			CollectorStamps &stamps,
+			const CompileRequest &request,
+			detail::SignaturePlan &plan,
+			Compiled::WorkCounters &work
+		) {
+			Store &store = stamps.Source;
+			for (size_t index = 0; index < stamps.Collectors.size(); index++) {
+				stamps.Values[index] = FoldRequest(store, request, stamps.Collectors[index]);
 			}
 
-			stamp = FoldRows<DragDetector>(store, stamp, collector);
-			stamp = FoldRows<AspectRatio>(store, stamp, collector);
-			stamp = FoldRows<SizeLimits>(store, stamp, collector);
-			stamp = FoldRows<TextSizeLimits>(store, stamp, collector);
-			stamp = FoldRows<Corner>(store, stamp, collector);
-			stamp = FoldRows<Stroke>(store, stamp, collector);
-			stamp = FoldRows<Scale>(store, stamp, collector);
-			stamp = FoldRows<FlexItem>(store, stamp, collector);
-			stamp = FoldRows<Gradient>(store, stamp, collector);
-			stamp = FoldRows<Selection>(store, stamp, collector);
-			stamp = FoldRows<GuiServiceState>(store, stamp, collector);
-			stamp = FoldRows<TextCompositionState>(store, stamp, collector);
-			return stamp;
+			// Most families have no row in most worlds, and asking the store about
+			// each is most of what an unchanged frame would spend here. A family
+			// gains its first row only by a row moving, which `LayoutRevision`
+			// counts.
+			if (plan.Known && plan.Store == store.Identity() && plan.Layout == store.LayoutRevision()) {
+				for (const uint8_t pass : plan.Passes) {
+					SCAN_PASSES[pass](stamps);
+				}
+			} else {
+				plan.Passes.clear();
+				for (size_t pass = 0; pass < std::size(SCAN_PASSES); pass++) {
+					stamps.Met = false;
+					SCAN_PASSES[pass](stamps);
+					if (stamps.Met) plan.Passes.push_back(static_cast<uint8_t>(pass));
+				}
+				plan.Store = store.Identity();
+				plan.Layout = store.LayoutRevision();
+				plan.Known = true;
+				work.SignaturePlans++;
+			}
+
+			stamps.Share();
+			for (size_t index = 0; index < stamps.Collectors.size(); index++) {
+				if (stamps.Moving[index] != 0) {
+					stamps.Values[index] = Fold(stamps.Values[index], static_cast<float>(request.Seconds));
+				}
+			}
+		}
+
+		// One collector, or the whole world for a null one.
+		uint64_t ScanSignature(
+			Store &store,
+			const CompileRequest &request,
+			Entity collector,
+			bool &moving,
+			detail::SignaturePlan &plan,
+			Compiled::WorkCounters &work
+		) {
+			CollectorStamps stamps(store, std::span<const Entity>(&collector, 1));
+			ScanSignatures(stamps, request, plan, work);
+			moving = stamps.Moving[0] != 0;
+			return stamps.Values[0];
 		}
 
 		uint64_t ScanLayoutSignature(Store &store, const CompileRequest &request) {
@@ -2739,31 +3299,34 @@ namespace engine::gui {
 					stamp = Fold(stamp, label.Value);
 				}
 			);
-			stamp = FoldRows<Element>(store, stamp, ecs::NULL_ENTITY);
+			stamp = FoldRows<Element>(store, stamp);
 			stamp = FoldLayoutRows(store, stamp);
-			stamp = FoldRows<LabelPresentation>(store, stamp, ecs::NULL_ENTITY);
-			stamp = FoldRows<LabelLocalizationArguments>(store, stamp, ecs::NULL_ENTITY);
-			stamp = FoldRows<BindingOutput>(store, stamp, ecs::NULL_ENTITY);
-			stamp = FoldRows<TextCompositionState>(store, stamp, ecs::NULL_ENTITY);
-			stamp = FoldRows<Scrolling>(store, stamp, ecs::NULL_ENTITY);
-			stamp = FoldRows<VirtualCollection>(store, stamp, ecs::NULL_ENTITY);
+			stamp = FoldRows<LabelPresentation>(store, stamp);
+			stamp = FoldRows<LabelShaping>(store, stamp);
+			stamp = FoldRows<LabelLocalizationArguments>(store, stamp);
+			stamp = FoldRows<LocalizationScope>(store, stamp);
+			stamp = FoldRows<BindingOutput>(store, stamp);
+			stamp = FoldRows<TextCompositionState>(store, stamp);
+			stamp = FoldRows<Scrolling>(store, stamp);
+			stamp = FoldRows<VirtualCollection>(store, stamp);
 			stamp = FoldLayoutVirtualAnchorRows(store, stamp);
-			stamp = FoldRows<Layer>(store, stamp, ecs::NULL_ENTITY);
-			stamp = FoldRows<Surface>(store, stamp, ecs::NULL_ENTITY);
-			stamp = FoldRows<Billboard>(store, stamp, ecs::NULL_ENTITY);
-			stamp = FoldRows<Padding>(store, stamp, ecs::NULL_ENTITY);
-			stamp = FoldRows<ListLayout>(store, stamp, ecs::NULL_ENTITY);
-			stamp = FoldRows<GridLayout>(store, stamp, ecs::NULL_ENTITY);
-			stamp = FoldRows<TableLayout>(store, stamp, ecs::NULL_ENTITY);
-			stamp = FoldRows<PageLayout>(store, stamp, ecs::NULL_ENTITY);
-			stamp = FoldRows<PageMotion>(store, stamp, ecs::NULL_ENTITY);
-			stamp = FoldRows<ScrollMotion>(store, stamp, ecs::NULL_ENTITY);
+			stamp = FoldRows<Layer>(store, stamp);
+			stamp = FoldRows<Surface>(store, stamp);
+			stamp = FoldRows<Billboard>(store, stamp);
+			stamp = FoldRows<Padding>(store, stamp);
+			stamp = FoldRows<ListLayout>(store, stamp);
+			stamp = FoldRows<GridLayout>(store, stamp);
+			stamp = FoldRows<TableLayout>(store, stamp);
+			stamp = FoldRows<PageLayout>(store, stamp);
+			stamp = FoldRows<PageMotion>(store, stamp);
+			stamp = FoldRows<ScrollMotion>(store, stamp);
 			stamp = FoldLayoutPresentationRows(store, stamp);
-			stamp = FoldRows<AspectRatio>(store, stamp, ecs::NULL_ENTITY);
-			stamp = FoldRows<SizeLimits>(store, stamp, ecs::NULL_ENTITY);
-			stamp = FoldRows<TextSizeLimits>(store, stamp, ecs::NULL_ENTITY);
-			stamp = FoldRows<Scale>(store, stamp, ecs::NULL_ENTITY);
-			stamp = FoldRows<FlexItem>(store, stamp, ecs::NULL_ENTITY);
+			stamp = FoldRows<AspectRatio>(store, stamp);
+			stamp = FoldRows<SizeLimits>(store, stamp);
+			stamp = FoldRows<TextSizeLimits>(store, stamp);
+			stamp = FoldRows<Scale>(store, stamp);
+			stamp = FoldRows<ElementModifiers>(store, stamp);
+			stamp = FoldRows<FlexItem>(store, stamp);
 			if (LayoutMoving(store)) {
 				stamp = Fold(stamp, request.Seconds);
 			}
@@ -2771,8 +3334,42 @@ namespace engine::gui {
 		}
 	}
 
+	// Moves one collector's commands out of the last list, rebasing the indices
+	// its operations and gradients are held by.
+	void Compiled::KeepCommands(const PaintedCollector &kept, DrawList &from, DrawList &to) {
+		const size_t firstCommand = to.Commands.size();
+		const size_t firstGradient = to.Gradients.size();
+		const auto move =
+			[]<class T>(std::vector<T> &source, size_t first, size_t count, std::vector<T> &out) {
+				const auto begin = source.begin() + static_cast<std::ptrdiff_t>(first);
+				out.insert(
+					out.end(),
+					std::make_move_iterator(begin),
+					std::make_move_iterator(begin + static_cast<std::ptrdiff_t>(count))
+				);
+			};
+		move(from.Commands, kept.FirstCommand, kept.Commands, to.Commands);
+		move(from.Gradients, kept.FirstGradient, kept.Gradients, to.Gradients);
+		move(from.Operations, kept.FirstOperation, kept.Operations, to.Operations);
+		to.Elements += kept.Elements;
+
+		if (firstGradient != kept.FirstGradient) {
+			for (size_t index = firstCommand; index < to.Commands.size(); index++) {
+				int32_t &gradient = to.Commands[index].Gradient;
+				if (gradient >= 0) {
+					gradient +=
+						static_cast<int32_t>(firstGradient) - static_cast<int32_t>(kept.FirstGradient);
+				}
+			}
+		}
+		for (size_t index = to.Operations.size() - kept.Operations; index < to.Operations.size(); index++) {
+			to.Operations[index].Command += firstCommand;
+			to.Operations[index].Command -= kept.FirstCommand;
+		}
+	}
+
 	bool Compiled::Rebuild(Store &store, const CompileRequest &request) {
-		ENGINE_PROFILE_CAT("gui compile", engine::core::ProfileCategory::ECS);
+		ENGINE_PROFILE_CAT("gui compile", engine::core::ProfileCategory::Interface);
 		const auto commitDamage = [&] {
 			std::vector<DamageBaseline> next;
 			std::vector<DamageRegion> regions;
@@ -2780,13 +3377,12 @@ namespace engine::gui {
 			// changed, so a rebuild does not scan every row a second time. A
 			// stamp folds more than the collector does, which can only damage
 			// more often - the safe direction.
-			const bool single = store.CountMatching<Layer>() == 1;
-			if (BuildDamage(List, DamagePrevious, next, regions, [&](Entity collector) {
-					if (single) {
-						return Stamp;
+			if (BuildDamage(List, DamagePrevious, next, regions, [&](std::vector<DamageBaseline> &painted) {
+					for (DamageBaseline &region : painted) {
+						const auto at =
+							std::ranges::find(Painted, region.Collector, &PaintedCollector::Collector);
+						region.Signature = at != Painted.end() ? at->Signature : Stamp;
 					}
-					bool moving = false;
-					return ScanSignature(store, request, collector, moving);
 				})) {
 				DamagePrevious = std::move(next);
 				DamageRegions = std::move(regions);
@@ -2810,6 +3406,7 @@ namespace engine::gui {
 			// next valid request rebuild from an invalid cache state.
 			Fresh = false;
 			NoCollectors = true;
+			Painted.clear();
 			List.Commands.clear();
 			List.Operations.clear();
 			List.Gradients.clear();
@@ -2858,6 +3455,7 @@ namespace engine::gui {
 			NoCollectors = true;
 			Stamp = 0;
 			Fresh = false;
+			Painted.clear();
 			Built++;
 			List.Commands.clear();
 			List.Operations.clear();
@@ -2886,11 +3484,12 @@ namespace engine::gui {
 		// the last one.
 
 		bool moving = false;
-		const uint64_t stamp = ScanSignature(store, request, ecs::NULL_ENTITY, moving);
+		const uint64_t stamp = ScanSignature(store, request, ecs::NULL_ENTITY, moving, Plan, WorkDone);
 
 		core::Metrics::Count("gui.compile.asked", 1.0);
 
 		if (Fresh && stamp == Stamp) {
+			detail::ConfirmLayout(store);
 			DamageRegions.clear();
 			DynamicEpoch = store.ChangeVersion();
 			DynamicFresh = true;
@@ -2908,6 +3507,44 @@ namespace engine::gui {
 		core::Metrics::Count(moving ? "gui.compile.built.moving" : "gui.compile.built.changed", 1.0);
 		ENGINE_TRACE("rebuilding: signature {} -> {}, {}", Stamp, stamp, moving ? "animating" : "changed");
 
+		// Which collectors have to be built again. A change usually sits in one
+		// `ScreenGui` while the others, often the larger part of the interface,
+		// read nothing that moved.
+		std::vector<PaintedCollector> painted;
+		std::vector<Entity> dirty;
+		{
+			std::vector<Entity> layers;
+			store.Each<const Layer>([&](Entity entity, const Layer &) {
+				if (!SourceRow(store, entity)) layers.push_back(entity);
+			});
+			if (layers.size() > 1) {
+				CollectorStamps stamps(store, layers, true);
+				ScanSignatures(stamps, request, Plan, WorkDone);
+				std::vector<uint8_t> changed(layers.size());
+				for (size_t index = 0; index < layers.size(); index++) {
+					// A host resolves the canvas of a collector in the world, and
+					// layout reads it.
+					uint64_t signature = stamps.Values[index];
+					if (const SpatialCanvas *canvas = store.Get<SpatialCanvas>(layers[index])) {
+						signature = Fold(Fold(signature, canvas->Size), canvas->Visible);
+					}
+					painted.push_back({.Collector = layers[index], .Signature = signature});
+					const auto before =
+						std::ranges::find(Painted, layers[index], &PaintedCollector::Collector);
+					changed[index] = !Fresh || before == Painted.end() || before->Signature != signature;
+				}
+				for (size_t index = 0; index < layers.size(); index++) {
+					// Laying out a collector lays out the ones inside it.
+					bool build = changed[index] != 0;
+					for (int32_t outer = stamps.OuterOf(index); outer >= 0 && !build;
+						 outer = stamps.OuterOf(static_cast<size_t>(outer))) {
+						build = changed[static_cast<size_t>(outer)] != 0;
+					}
+					if (build) dirty.push_back(layers[index]);
+				}
+			}
+		}
+
 		Stamp = stamp;
 		const bool layoutChanged = !Fresh || layoutStamp != LayoutStamp;
 		LayoutStamp = layoutStamp;
@@ -2919,9 +3556,25 @@ namespace engine::gui {
 		};
 		if (layoutChanged) {
 			WorkDone.Layouts++;
-			Layout(store, request.Display, request.Seconds, resolution, request.PluginOverlays);
+			// Another compiler may have laid this world out for another screen
+			// since, and then no row can be trusted to be this one's.
+			const LayoutMemory *memory = store.Resource<LayoutMemory>();
+			if (memory != nullptr && memory->Passes == LayoutPass && dirty.size() < painted.size()) {
+				detail::LayoutChanged(
+					store, request.Display, request.Seconds, resolution, request.PluginOverlays, dirty
+				);
+			} else {
+				Layout(store, request.Display, request.Seconds, resolution, request.PluginOverlays);
+			}
+			LayoutPass = store.Resource<LayoutMemory>()->Passes;
+		} else {
+			detail::ConfirmLayout(store);
 		}
 
+		// Taken out first, so a walk that throws leaves nothing that claims to
+		// describe the half-built list.
+		const std::vector<PaintedCollector> last = std::exchange(Painted, {});
+		std::swap(List, Previous);
 		List.Commands.clear();
 		List.Operations.clear();
 		List.Gradients.clear();
@@ -2972,6 +3625,28 @@ namespace engine::gui {
 
 			const size_t first = List.Commands.size();
 
+			const auto record = std::ranges::find(painted, collector, &PaintedCollector::Collector);
+			if (record != painted.end()) {
+				record->Painted = true;
+				record->FirstCommand = first;
+				record->FirstOperation = List.Operations.size();
+				record->FirstGradient = List.Gradients.size();
+				const auto before = std::ranges::find(last, collector, &PaintedCollector::Collector);
+				if (before != last.end() && before->Painted &&
+					std::ranges::find(dirty, collector) == dirty.end()) {
+					core::FrameGraph::Count("screens kept", core::ProfileCategory::Interface, 1.0);
+					record->Elements = before->Elements;
+					record->Commands = before->Commands;
+					record->Operations = before->Operations;
+					record->Gradients = before->Gradients;
+					KeepCommands(*before, Previous, List);
+					WorkDone.CollectorsKept++;
+					continue;
+				}
+			}
+			const size_t elements = List.Elements;
+			WorkDone.CollectorsWalked++;
+
 			std::vector<Entity> roots;
 			store.EachChild(collector, [&](Entity child) {
 				if (store.IsA(child, ids.Object)) {
@@ -3007,7 +3682,14 @@ namespace engine::gui {
 					}
 				);
 			}
+			if (record != painted.end()) {
+				record->Elements = List.Elements - elements;
+				record->Commands = List.Commands.size() - first;
+				record->Operations = List.Operations.size() - record->FirstOperation;
+				record->Gradients = List.Gradients.size() - record->FirstGradient;
+			}
 		}
+		Painted = std::move(painted);
 
 		RestoreVirtualFocus(store, List);
 
@@ -3098,8 +3780,12 @@ namespace engine::gui {
 		// The paint position, written back so a panel or a test can ask why one
 		// element covered another. Read by nothing on the drawing path.
 		for (size_t index = 0; index < List.Commands.size(); index++) {
-			if (Resolved *value = store.GetMutable<Resolved>(List.Commands[index].Source)) {
-				value->Order = static_cast<int32_t>(index);
+			const Entity source = List.Commands[index].Source;
+			// The last of an element's commands is the one that names its place.
+			if (index + 1 < List.Commands.size() && List.Commands[index + 1].Source == source) continue;
+			const Resolved *value = store.Get<Resolved>(source);
+			if (value != nullptr && value->Order != static_cast<int32_t>(index)) {
+				store.GetMutable<Resolved>(source)->Order = static_cast<int32_t>(index);
 			}
 		}
 
@@ -3108,6 +3794,12 @@ namespace engine::gui {
 		// rate on a scene that is not changing.
 		core::Metrics::Count("gui.compile.commands", static_cast<double>(List.Commands.size()));
 		core::Metrics::Count("gui.compile.elements", static_cast<double>(List.Elements));
+		core::FrameGraph::Count(
+			"gui elements compiled", core::ProfileCategory::Interface, static_cast<double>(List.Elements)
+		);
+		core::FrameGraph::Count(
+			"gui draw commands", core::ProfileCategory::Interface, static_cast<double>(List.Commands.size())
+		);
 		ENGINE_DEBUG_EVERY(
 			5.0,
 			"{} elements into {} draw commands ({} of {} calls rebuilt)",
@@ -3123,14 +3815,19 @@ namespace engine::gui {
 	}
 
 	bool Compiled::RebuildCollector(Store &store, Entity collector, const CompileRequest &request) {
-		ENGINE_PROFILE_CAT("gui collector compile", engine::core::ProfileCategory::ECS);
+		ENGINE_PROFILE_CAT("gui collector compile", engine::core::ProfileCategory::Interface);
+		// `List` is this collector's alone now, whatever `Rebuild` left in it.
+		Painted.clear();
 		detail::ArrangeNodeCanvases(store);
 		const auto commitDamage = [&] {
 			std::vector<DamageBaseline> next;
 			std::vector<DamageRegion> regions;
-			if (BuildDamage(List, DamagePrevious, next, regions, [&](Entity owner) {
-					bool moving = false;
-					return ScanSignature(store, request, owner, moving);
+			if (BuildDamage(List, DamagePrevious, next, regions, [&](std::vector<DamageBaseline> &painted) {
+					for (DamageBaseline &region : painted) {
+						bool moving = false;
+						region.Signature =
+							ScanSignature(store, request, region.Collector, moving, Plan, WorkDone);
+					}
 				})) {
 				DamagePrevious = std::move(next);
 				DamageRegions = std::move(regions);
@@ -3174,7 +3871,7 @@ namespace engine::gui {
 		const SourceRowsScope sourceRows(store);
 
 		bool moving = false;
-		const uint64_t stamp = ScanSignature(store, request, collector, moving);
+		const uint64_t stamp = ScanSignature(store, request, collector, moving, Plan, WorkDone);
 		core::Metrics::Count("gui.compile.asked", 1.0);
 		if (Fresh && stamp == Stamp) {
 			DamageRegions.clear();
@@ -3252,6 +3949,12 @@ namespace engine::gui {
 		}
 		core::Metrics::Count("gui.compile.commands", static_cast<double>(List.Commands.size()));
 		core::Metrics::Count("gui.compile.elements", static_cast<double>(List.Elements));
+		core::FrameGraph::Count(
+			"gui elements compiled", core::ProfileCategory::Interface, static_cast<double>(List.Elements)
+		);
+		core::FrameGraph::Count(
+			"gui draw commands", core::ProfileCategory::Interface, static_cast<double>(List.Commands.size())
+		);
 		return true;
 	}
 

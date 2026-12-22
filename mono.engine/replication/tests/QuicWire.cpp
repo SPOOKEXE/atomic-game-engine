@@ -11,6 +11,7 @@
 // user message crosses, an identity is proved. A case that only QUIC could pass
 // would be a case that says nothing about whether the swap is honest.
 
+#include "Noise.hpp"
 #include "Wire.hpp"
 
 #include <engine/assets/Signature.hpp>
@@ -102,7 +103,8 @@ namespace {
 			const LossSettings &serverLoss = {},
 			const LossSettings &clientLoss = {},
 			WireMode mode = WireMode::Quic,
-			uint32_t inputBudget = 64 * 1024
+			uint32_t inputBudget = 64 * 1024,
+			uint32_t serverBudget = 64 * 1024
 		) {
 			RegisterTypes();
 			Ends = MakeLoopbackTransport(2);
@@ -116,6 +118,7 @@ namespace {
 
 			ListenerSettings serving;
 			serving.Wire = mode;
+			serving.Quic.BytesPerTick = serverBudget;
 			serving.Quic.Connection.Tls.Seed = Seed();
 			serving.Quic.Connection.Tls.HasSeed = true;
 			Server = std::make_unique<Listener>(*ServerWire, serving);
@@ -370,6 +373,60 @@ TEST_CASE("a client proves an identity over QUIC", "[replication][quic]") {
 	pair.Settle(400, 16);
 
 	CHECK(pair.Replica.Get<Spot>(marker) != nullptr);
+}
+
+TEST_CASE("what a client says is read after the proof of who it is", "[replication][quic]") {
+	// The proof and the message are queued in one tick, and either may be lost
+	// and sent again.
+	const std::optional<engine::assets::SigningKey> key = engine::assets::SigningKey::FromSeed(Seed());
+	REQUIRE(key.has_value());
+	for (uint64_t seed = 1; seed <= 12; ++seed) {
+		CAPTURE(seed);
+		LossSettings bad;
+		bad.LossChance = 0.2f;
+		bad.ReorderChance = 0.2f;
+		bad.Seed = seed;
+		Pair pair(bad);
+		ConnectorSettings connecting;
+		connecting.ClientIdentity = &key.value();
+		pair.Client =
+			std::make_unique<Connector>(*pair.ClientWire, pair.ServerWire->Local(), pair.Now, connecting);
+		std::vector<bool> known;
+		pair.Server->OnUserMessage([&](ClientId client, std::span<const std::byte>) {
+			known.push_back(pair.Server->IdentityOf(client).has_value());
+		});
+		bool said = false;
+		for (uint64_t tick = 1; tick <= 1'200 && known.empty(); ++tick) {
+			pair.Tick(tick);
+			said = said || pair.Client->SendUser(Bytes("it is me"), pair.Now);
+		}
+		REQUIRE(known.size() == 1);
+		CHECK(known.front());
+	}
+}
+
+TEST_CASE("a join uses the room its link has", "[replication][quic]") {
+	// Loss shrinks the window, so there the same join is held back and whole.
+	const bool lossy = GENERATE(false, true);
+	CAPTURE(lossy);
+	LossSettings loss;
+	loss.LossChance = lossy ? 0.05f : 0.0f;
+	loss.Seed = 3;
+	// The server's ceiling on steady play is not the join's: at 8 KiB a tick
+	// this would take over 70.
+	Pair pair(loss, loss, WireMode::Quic, 64 * 1024, 8 * 1024);
+	const Entity bulk = pair.World.Create();
+	pair.World.Set(bulk, Bulk{replication_test::NoisyText(600'000, 'a')});
+	pair.Server->Authority().Replicate(Name("endtoend_test.Bulk"));
+	REQUIRE(pair.Admit(400));
+
+	uint64_t ticks = 0;
+	while (!pair.Client->Joined() && ticks < 4000)
+		pair.Tick(500 + ticks++);
+	REQUIRE(pair.Client->Joined());
+	if (!lossy) CHECK(ticks < 40);
+	REQUIRE(pair.Replica.Get<Bulk>(bulk) != nullptr);
+	CHECK(pair.Replica.Get<Bulk>(bulk)->Text == pair.World.Get<Bulk>(bulk)->Text);
 }
 
 // --- over a link that loses things ------------------------------------------

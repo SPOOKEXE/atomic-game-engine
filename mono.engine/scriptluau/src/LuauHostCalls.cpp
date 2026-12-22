@@ -138,16 +138,16 @@ namespace engine::script {
 				return true;
 			}
 
+			case LUA_TVECTOR:
+				out = HostValue(HostTag::Vector3);
+				out.Vector = CheckVector3(state, index);
+				return true;
+
 			case LUA_TUSERDATA: {
 				// The three value types a host is likely to be handed, plus the
 				// one that makes the seam worth having.
 				if (void *value = lua_touserdatatagged(state, index, TAG_INSTANCE); value != nullptr) {
 					out = HostValue::Of(*static_cast<Entity *>(value));
-					return true;
-				}
-				if (void *value = lua_touserdatatagged(state, index, TAG_VECTOR3); value != nullptr) {
-					out = HostValue(HostTag::Vector3);
-					out.Vector = *static_cast<core::Vector3 *>(value);
 					return true;
 				}
 				if (void *value = lua_touserdatatagged(state, index, TAG_COLOR3); value != nullptr) {
@@ -267,7 +267,7 @@ namespace engine::script {
 				PushInstanceValue(state, value.Instance);
 				return;
 			case HostTag::Vector3:
-				*PushVector3(state) = value.Vector;
+				PushVector3(state, value.Vector);
 				return;
 			case HostTag::Color3:
 				*PushColor3(state) = value.Colour;
@@ -280,6 +280,13 @@ namespace engine::script {
 				std::copy(value.Text.begin(), value.Text.end(), static_cast<char *>(bytes));
 				return;
 			}
+
+			case HostTag::Data:
+				if (value.Data != nullptr)
+					PushScriptValue(state, *value.Data);
+				else
+					lua_pushnil(state);
+				return;
 
 			case HostTag::Array: {
 				lua_newtable(state);
@@ -314,7 +321,7 @@ namespace engine::script {
 		int AnswerHostCall(
 			lua_State *state, LuauContext &context, const char *name, std::vector<HostValue> &arguments
 		) {
-			if (!ReadOnlyMethodName(name)) RequireWorldWritable(state, name);
+			if (context.ReadOnlyDepth > 0 && !ReadOnlyMethodName(name)) RequireWorldWritable(state, name);
 			HostValue result;
 			std::string failure;
 
@@ -815,7 +822,7 @@ return setmetatable({
 
 		const int results = 1;
 		if (CallLuauValue(state, static_cast<int>(arguments.size()), results, 0) != LUA_OK) {
-			const char *message = lua_tostring(state, -1);
+			const char *message = ErrorText(state, -1);
 			ENGINE_ERROR("host callback failed: {}", message != nullptr ? message : "unknown");
 			lua_pop(state, 1);
 			return false;

@@ -1,3 +1,4 @@
+#include <engine/core/FrameGraph.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Scheduler.hpp>
@@ -5,7 +6,9 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/characters/Animation.hpp>
-#include <engine/scene/characters/Skinning.hpp>
+#include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/meshes/Skinning.hpp>
+#include <engine/scene/streaming/CellSimulation.hpp>
 
 #include <algorithm>
 #include <array>
@@ -463,6 +466,11 @@ namespace engine::scene {
 			if (store.Get<Skeleton>(walk) != nullptr) {
 				return walk;
 			}
+			// An animator under a humanoid poses the body it steers.
+			if (const auto *humanoid = store.Get<Humanoid>(walk);
+				humanoid != nullptr && store.Get<Skeleton>(humanoid->RootPart) != nullptr) {
+				return humanoid->RootPart;
+			}
 		}
 		return ecs::NULL_ENTITY;
 	}
@@ -539,38 +547,39 @@ namespace engine::scene {
 		// A replica keeps the authority's received heads and moves only its own.
 		const bool localOnly = store.AdoptOnly();
 		// A track under a rig in storage holds still: Roblox plays tracks only
-		// on rigs it shows (Workspace and ViewportFrames).
-		store.Query<const AnimationTrack>().Without<Unpresented>().Each([&](ecs::Entity entity,
-																			const AnimationTrack &track) {
-			if (localOnly && !LocalAnimationTrack(store, entity)) return;
-			const ClipTimeline *timeline =
-				track.Clip != ecs::NULL_ENTITY ? ClipTimelineOf(store, track.Clip) : nullptr;
-			AnimationTrack next = track;
-			if (timeline == nullptr || !(timeline->Duration > 0.0f)) {
-				// Content unknown here: advance unwrapped and let the sampler wrap.
-				if (track.Playing && std::isfinite(track.Speed) && std::isfinite(track.TimePosition)) {
-					const float advanced = track.TimePosition + delta * track.Speed;
-					if (std::isfinite(advanced)) next.TimePosition = advanced;
+		// on rigs it shows (Workspace and ViewportFrames). So does one that rests.
+		store.Query<const AnimationTrack>().Without<Unpresented, Suspended>().Each(
+			[&](ecs::Entity entity, const AnimationTrack &track) {
+				if (localOnly && !LocalAnimationTrack(store, entity)) return;
+				const ClipTimeline *timeline =
+					track.Clip != ecs::NULL_ENTITY ? ClipTimelineOf(store, track.Clip) : nullptr;
+				AnimationTrack next = track;
+				if (timeline == nullptr || !(timeline->Duration > 0.0f)) {
+					// Content unknown here: advance unwrapped and let the sampler wrap.
+					if (track.Playing && std::isfinite(track.Speed) && std::isfinite(track.TimePosition)) {
+						const float advanced = track.TimePosition + delta * track.Speed;
+						if (std::isfinite(advanced)) next.TimePosition = advanced;
+					}
+					FadeTrack(next, entity, delta, &events);
+					commit(entity, track, next);
+					return;
+				}
+				if (const auto group = SyncGroupOf(store, entity, track)) {
+					const auto key = std::make_pair(group->first.Id, group->second.Id());
+					const auto [slot, added] = groupIndex.try_emplace(key, groups.size());
+					if (added) groups.emplace_back();
+					groups[slot->second].push_back(SyncGroupMember{entity, track, timeline});
+					return;
+				}
+				const float from = NormalisedTrackTime(track, timeline->Duration);
+				next.TimePosition = from;
+				if (track.Playing && std::isfinite(track.Speed)) {
+					TravelTrack(next, entity, *timeline, from, from + delta * track.Speed, events);
 				}
 				FadeTrack(next, entity, delta, &events);
 				commit(entity, track, next);
-				return;
 			}
-			if (const auto group = SyncGroupOf(store, entity, track)) {
-				const auto key = std::make_pair(group->first.Id, group->second.Id());
-				const auto [slot, added] = groupIndex.try_emplace(key, groups.size());
-				if (added) groups.emplace_back();
-				groups[slot->second].push_back(SyncGroupMember{entity, track, timeline});
-				return;
-			}
-			const float from = NormalisedTrackTime(track, timeline->Duration);
-			next.TimePosition = from;
-			if (track.Playing && std::isfinite(track.Speed)) {
-				TravelTrack(next, entity, *timeline, from, from + delta * track.Speed, events);
-			}
-			FadeTrack(next, entity, delta, &events);
-			commit(entity, track, next);
-		});
+		);
 
 		for (const std::vector<SyncGroupMember> &members : groups) {
 			const SyncGroupMember &leader = *std::ranges::min_element(members, LeadsGroup);
@@ -587,6 +596,9 @@ namespace engine::scene {
 				commit(member.Entity, member.Track, next);
 			}
 		}
+		core::FrameGraph::Count(
+			"tracks advanced", core::ProfileCategory::Animation, static_cast<double>(changed)
+		);
 		return changed;
 	}
 
@@ -645,6 +657,7 @@ namespace engine::scene {
 			[](ecs::Store &store) { (void)AdvanceAnimationTracks(store); },
 			ecs::SystemOrder{{}, {}, {}, {"script-heartbeat"}}
 		);
+		scheduler.SetCategory("advance-animation-tracks", core::ProfileCategory::Animation);
 	}
 
 	ecs::ClassId AnimatorClass() {

@@ -38,14 +38,15 @@
 #include <engine/core/types/Vector3.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Enums.hpp>
-#include <engine/scene/LevelOfDetail.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/content/RenderFeatures.hpp>
+#include <engine/scene/lod/LevelOfDetail.hpp>
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <unordered_map>
 #include <vector>
 
 namespace engine::scene {
@@ -87,7 +88,7 @@ namespace engine::scene {
 		// twenty submeshes each naming its own sheet, and no single field on an
 		// instance can say that. So the mesh carries a texture per run and this
 		// replaces it for the whole instance when it is set - which is exactly
-		// what Roblox's `MeshPart.TextureID` does to an imported mesh, and
+		// what a `Material`'s `ColorMap` does to an imported mesh, and
 		// exactly what a recoloured variant of one model needs.
 		//
 		// From `SurfaceAppearance::ColourMap`. Invalid means the submeshes
@@ -146,7 +147,7 @@ namespace engine::scene {
 		// `MatchesTags`. It is on the instance rather than looked up per view
 		// because a view is drawn several times a frame and the world is walked
 		// once.
-		uint32_t TagMask = 0;
+		uint64_t TagMask = 0;
 
 		// How much of what is behind shows through, 0 to 1.
 		//
@@ -476,6 +477,48 @@ namespace engine::scene {
 	// @param order     Indices into `instances`, reordered in place.
 	// @return How many at the front of `order` cast a shadow.
 	size_t PartitionCasters(std::span<const DrawInstance> instances, std::span<uint32_t> order);
+
+	// Orders opaque entries by their capture label, in place.
+	//
+	// The draw list follows the archetypes, whose order depends on everything the
+	// world held before. Two surfaces at one depth are decided by which is drawn
+	// first, so a labelled scene is drawn in the order of its authored ids and its
+	// captures do not depend on what came before it. Entries without a label keep
+	// their order and come first.
+	//
+	// Only for opaque instances: a blended order is back to front.
+	//
+	// @param instances The draw list the indices refer to.
+	// @param order     Indices into `instances`, reordered in place.
+	void OrderByLabel(std::span<const DrawInstance> instances, std::span<uint32_t> order);
+
+	// Storage `GroupByLook` reuses from one call to the next.
+	struct LookGrouping {
+		std::vector<uint64_t> Looks;
+		std::vector<uint32_t> Groups;
+		std::vector<uint32_t> Starts;
+		std::vector<uint32_t> Grouped;
+		std::unordered_map<uint64_t, uint32_t> Known;
+	};
+
+	// Gathers entries that share a mesh and a material, in place, so that a run
+	// of them is one instanced draw.
+	//
+	// A forest lists trunk, leaves, trunk, leaves, and every part is then a draw
+	// of its own. Entries of one look keep the order they had, and looks come in
+	// the order they first appear.
+	//
+	// An order with few runs, or one that grouping would not shorten much, is
+	// left as it is.
+	//
+	// Only for opaque instances: a blended order is back to front.
+	//
+	// @param instances The draw list the indices refer to.
+	// @param order     Indices into `instances`, reordered in place.
+	// @param storage   Reused scratch.
+	// @return Whether the order was regrouped.
+	bool
+	GroupByLook(std::span<const DrawInstance> instances, std::span<uint32_t> order, LookGrouping &storage);
 
 	// Moves the instances that show a surface to the back of an order, in place.
 	//
@@ -816,8 +859,13 @@ namespace engine::scene {
 	// @param instances The draw list.
 	// @param eye       Where the view is, for the blended sort.
 	// @param order     Filled with indices into `instances`. Resized first.
+	// @param grouping  Given, the plain opaque casters and the plain opaque
+	//                  rest are each put through `GroupByLook`.
 	// @return Where each pass starts and how long it is.
 	ScenePlan OrderScene(
-		std::span<const DrawInstance> instances, const core::Vector3 &eye, std::vector<uint32_t> &order
+		std::span<const DrawInstance> instances,
+		const core::Vector3 &eye,
+		std::vector<uint32_t> &order,
+		LookGrouping *grouping = nullptr
 	);
 }

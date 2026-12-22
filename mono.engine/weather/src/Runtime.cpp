@@ -1,4 +1,5 @@
 #include <engine/core/Bytes.hpp>
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Components.hpp>
@@ -400,7 +401,7 @@ namespace engine::weather {
 			cache.DefinitionWrites < store.ComponentClearedChangeVersion<scene::WeatherCompute>() ||
 			names != cache.NameWrites || hierarchy != cache.HierarchyWrites || acceptedChanges;
 		if (full) {
-			ENGINE_PROFILE("weather definition membership");
+			ENGINE_PROFILE_CAT("weather definition membership", core::ProfileCategory::Weather);
 			std::erase_if(cache.Layers, [&](const auto &layer) {
 				return !store.Has<scene::WeatherCompute>(layer.Provider);
 			});
@@ -433,7 +434,7 @@ namespace engine::weather {
 			}
 
 		} else if (writes != cache.DefinitionWrites) {
-			ENGINE_PROFILE("weather changed definitions");
+			ENGINE_PROFILE_CAT("weather changed definitions", core::ProfileCategory::Weather);
 			store.EachChangedBatch<scene::WeatherCompute>([&](const ecs::Entity *providers,
 															  const auto *controls,
 															  size_t count) {
@@ -474,6 +475,42 @@ namespace engine::weather {
 			store, provider, positionMetres, groundHeightMetres, clock ? clock->Tick : UINT64_MAX
 		);
 	}
+	namespace {
+		// The layer's own air, without its tornadoes.
+		std::optional<ConsumerSample> QueryBackground(
+			ecs::Store &store,
+			ecs::Entity provider,
+			core::Vector3 positionMetres,
+			float groundHeightMetres,
+			uint64_t tick
+		) {
+			PrepareWeatherRuntime(store);
+			const auto *controls = scene::WeatherControlsOf(store, provider);
+			const auto *cache = store.Resource<WeatherRuntimeCache>();
+			const auto layer =
+				std::find_if(cache->Layers.begin(), cache->Layers.end(), [&](const auto &prepared) {
+					return prepared.Provider == provider;
+				});
+			if (!controls || layer == cache->Layers.end() || !layer->Compiled) return std::nullopt;
+			if (controls->Mode == scene::WeatherMode::Stateful)
+				return QueryStatefulWeather(store, provider, positionMetres, groundHeightMetres);
+			const auto *clock = store.Get<scene::WeatherClock>(provider);
+			if (!clock) return std::nullopt;
+			const auto time = WeatherTimeAt(*clock, tick);
+			if (!time) return std::nullopt;
+			return SampleConsumers(*layer->Compiled, *time, *controls, positionMetres, groundHeightMetres);
+		}
+
+		// The layer's tornadoes at a tick of its clock.
+		size_t VorticesAt(
+			const ecs::Store &store, ecs::Entity provider, uint64_t tick, std::span<scene::VortexField> output
+		) {
+			const auto *clock = store.Get<scene::WeatherClock>(provider);
+			const double seconds = clock ? scene::WeatherSecondsAt(*clock, tick) : 0.0;
+			return scene::CollectVortices(store, provider, seconds, output);
+		}
+	}
+
 	std::optional<ConsumerSample> QueryWeatherAt(
 		ecs::Store &store,
 		ecs::Entity provider,
@@ -481,21 +518,25 @@ namespace engine::weather {
 		float groundHeightMetres,
 		uint64_t tick
 	) {
-		PrepareWeatherRuntime(store);
-		const auto *controls = scene::WeatherControlsOf(store, provider);
-		const auto *cache = store.Resource<WeatherRuntimeCache>();
-		const auto layer =
-			std::find_if(cache->Layers.begin(), cache->Layers.end(), [&](const auto &prepared) {
-				return prepared.Provider == provider;
-			});
-		if (!controls || layer == cache->Layers.end() || !layer->Compiled) return std::nullopt;
-		if (controls->Mode == scene::WeatherMode::Stateful)
-			return QueryStatefulWeather(store, provider, positionMetres, groundHeightMetres);
-		const auto *clock = store.Get<scene::WeatherClock>(provider);
-		if (!clock) return std::nullopt;
-		const auto time = WeatherTimeAt(*clock, tick);
-		if (!time) return std::nullopt;
-		return SampleConsumers(*layer->Compiled, *time, *controls, positionMetres, groundHeightMetres);
+		auto sample = QueryBackground(store, provider, positionMetres, groundHeightMetres, tick);
+		if (!sample) return sample;
+		std::array<scene::VortexField, scene::MAX_WEATHER_VORTICES> vortices;
+		const size_t count = VorticesAt(store, provider, tick, vortices);
+		ApplyVortices(*sample, std::span(vortices).first(count), positionMetres);
+		return sample;
+	}
+	std::optional<WeatherWind> QueryWeatherWind(
+		ecs::Store &store,
+		ecs::Entity provider,
+		core::Vector3 positionMetres,
+		float groundHeightMetres,
+		uint64_t tick
+	) {
+		const auto sample = QueryBackground(store, provider, positionMetres, groundHeightMetres, tick);
+		if (!sample) return std::nullopt;
+		WeatherWind wind{.Background = sample->Air.WindMetresPerSecond};
+		wind.VortexCount = VorticesAt(store, provider, tick, wind.Vortices);
+		return wind;
 	}
 	bool ApplyStormDamage(ecs::Store &store, WeatherEventCursor &cursor, const StormEvent &event) {
 		if (store.AdoptOnly() || !AcceptWeatherEvent(cursor, event)) return false;
@@ -511,9 +552,12 @@ namespace engine::weather {
 		return true;
 	}
 	void UpdateWeatherRuntime(ecs::Store &store) {
-		ENGINE_PROFILE("weather storm runtime");
+		ENGINE_PROFILE_CAT("weather storm runtime", core::ProfileCategory::Weather);
 		PrepareWeatherRuntime(store);
 		const auto *cache = store.Resource<WeatherRuntimeCache>();
+		core::FrameGraph::Count(
+			"weather layers", core::ProfileCategory::Weather, static_cast<double>(cache->Layers.size())
+		);
 		for (const auto &layer : cache->Layers) {
 			const auto *controlsPointer = scene::WeatherControlsOf(store, layer.Provider);
 			const auto *clockPointer = store.Get<scene::WeatherClock>(layer.Provider);
@@ -708,6 +752,9 @@ namespace engine::weather {
 								sample->Precipitation.SnowMillimetresPerHour +
 								sample->Precipitation.HailMillimetresPerHour;
 						break;
+					case scene::VolumeChannel::Debris:
+						value = sample->Debris;
+						break;
 					}
 				pending.push_back({entity, std::max(value * link.Scale, 0.0f), true});
 			}
@@ -728,8 +775,10 @@ namespace engine::weather {
 		scheduler.Add(
 			"weather.runtime", ecs::Phase::Animation, UpdateWeatherRuntime, {{}, {}, {}, {"weather.ground"}}
 		);
+		scheduler.SetCategory("weather.runtime", core::ProfileCategory::Weather);
 		scheduler.Add(
 			"weather.volumes", ecs::Phase::Animation, UpdateWeatherVolumes, {{}, {}, {}, {"weather.runtime"}}
 		);
+		scheduler.SetCategory("weather.volumes", core::ProfileCategory::Weather);
 	}
 }

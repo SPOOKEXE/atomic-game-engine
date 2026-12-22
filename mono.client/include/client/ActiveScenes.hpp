@@ -21,6 +21,8 @@
 #include <vector>
 
 namespace client {
+	class Compositor;
+
 	// Identifies a camera binding across renders while rejecting a replaced store
 	// or a new entity with the same authored path.
 	std::string CameraTemporalId(
@@ -44,6 +46,10 @@ namespace client {
 		std::unique_ptr<engine::render::WorldCameraFrame> CameraLayers;
 		// Render view that borrows the scene frames.
 		engine::render::View View;
+		// Whether the collect copied the rows straight into the compositor's
+		// channel and published them, so the caller must not publish again.
+		// `Frame->Rows` then borrows that channel slot.
+		bool Published = false;
 	};
 
 	// One product presentation request with the renderer key already selected
@@ -65,14 +71,36 @@ namespace client {
 		// @param universe The worlds and their presentation lanes.
 		// @param requests The product views to collect.
 		// @param extent Pixel extent used by camera-dependent spatial layers.
-		// @param frozen Copies current rows without PreRender. Only an immutable
+		// @param frozen Collects the current tick's rows without PreRender. Only an immutable
 		// data-factory capture uses this path after its snapshot barrier.
+		// @param views When given, a world it tracks has its rows copied once,
+		// straight into its channel, and published there (`ActiveScene::Published`).
 		// @return The number of active camera packets collected.
 		size_t Collect(
 			engine::world::Universe &universe,
 			std::span<const ActiveSceneDemand> requests,
 			const engine::core::Vector2 &extent,
-			bool frozen = false
+			bool frozen = false,
+			Compositor *views = nullptr
+		);
+
+		// Copies the active-camera packet of one world that was presented on its
+		// own, such as a joined replica. The caller has the store open, after its
+		// PreRender walk. The packet stays out of `Scenes` and `Views`, because
+		// its world is drawn by the displayed view and not as a batch entry.
+		//
+		// @param store The world's open store.
+		// @param world The world's process-local handle.
+		// @param name The world's stable name.
+		// @param pipeline The renderer key selected for the world.
+		// @param extent Pixel extent used by camera-dependent spatial layers.
+		// @return The packet, valid until the next call, or null with no camera.
+		const ActiveScene *CollectSeparate(
+			engine::ecs::Store &store,
+			engine::world::WorldId world,
+			const engine::core::Name &name,
+			const engine::core::Name &pipeline,
+			const engine::core::Vector2 &extent
 		);
 
 		// Builds one camera batch and invokes its sink exactly once. Offscreen
@@ -138,6 +166,7 @@ namespace client {
 	  private:
 		std::vector<ActiveSceneDemand> Demands;
 		std::vector<ActiveScene> Collected;
+		ActiveScene Separate;
 		std::vector<engine::render::View> Submitted;
 		std::vector<engine::render::SceneTarget> BatchTargets;
 		std::vector<engine::render::View> BatchViews;

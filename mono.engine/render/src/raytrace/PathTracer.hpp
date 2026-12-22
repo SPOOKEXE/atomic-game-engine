@@ -1,0 +1,104 @@
+#pragma once
+
+// Reference path tracing (R08): the picture a view would make if light were
+// followed properly, for checking the rasteriser and the screen-space effects
+// against.
+//
+// Paths run through the world's real geometry, on screen or not, and are lit by
+// the sun, the local lights, every emissive surface and the sky. The picture
+// builds up over frames while nothing changes and starts again when anything
+// does. The same seed gives the same picture after the same number of samples,
+// however they were spread over frames.
+//
+//     std::vector<float> rgba;
+//     render::TraceReference(renderer, view, 64, rgba);   // now, and wait
+//     const ReferenceState state = render::ReferenceStateOf(renderer, view.Slot);
+//
+// The `reference-trace` node draws it inside a render graph, a few samples a
+// frame, without waiting.
+//
+// What it does not follow: portals and wormholes, particles, fog and clouds in
+// front of surfaces, bending through glass, and what an authored shader draws.
+//
+// @tier L12 · client
+
+#include <engine/core/Name.hpp>
+
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+namespace engine::render {
+
+	class Renderer;
+	struct View;
+
+	// Limits on what a saved graph or a caller may ask for.
+	inline constexpr uint32_t MAXIMUM_REFERENCE_BOUNCES = 32;
+	inline constexpr uint32_t MAXIMUM_REFERENCE_SAMPLES_PER_FRAME = 64;
+	inline constexpr uint32_t MAXIMUM_REFERENCE_SAMPLES = 1u << 20;
+
+	// How the reference path tracer samples a view.
+	struct ReferenceSettings {
+		// Paths per pixel added each frame.
+		uint32_t SamplesPerFrame = 1;
+		// Surfaces a path may scatter at. Zero shows emission and the sky alone.
+		uint32_t Bounces = 8;
+		uint32_t Seed = 0;
+		// Noise at which the picture is done; zero goes by samples alone.
+		float NoiseTarget = 0.02f;
+		// Paths per pixel at which it is done whatever its noise.
+		uint32_t SampleTarget = 4096;
+
+		bool operator==(const ReferenceSettings &) const = default;
+	};
+
+	enum class ReferencePhase : uint8_t {
+		// Nothing has been traced here.
+		Idle = 0,
+		// The device cannot trace this scene.
+		Unavailable = 1,
+		// Part of the world is still on its way, so the picture will start again.
+		Building = 2,
+		Accumulating = 3,
+		// The noise or the sample target is met, and no more paths are traced.
+		Converged = 4,
+	};
+
+	// How far one reference picture has come.
+	struct ReferenceState {
+		ReferencePhase Phase = ReferencePhase::Idle;
+		// Paths per pixel in the picture.
+		uint32_t Samples = 0;
+		// Mean over the pixels of the standard error against the brightness, as last
+		// measured: after 16 samples and each doubling. One until then.
+		float Noise = 1.0f;
+		uint32_t NoiseSamples = 0;
+		// Times the picture has started again.
+		uint64_t Restarts = 0;
+	};
+
+	// Adds `samples` paths per pixel to the running picture of `view`'s slot,
+	// waits for it, and writes it to `rgba` as floats, rows top first. Builds
+	// whatever the world still lacks first. False when the renderer has no device
+	// or the view no target.
+	bool TraceReference(
+		Renderer &renderer, const View &view, uint32_t samples, std::vector<float> &rgba, uint32_t bounces = 3
+	);
+	// The same with a seed of the caller's. `SamplesPerFrame` and the targets do
+	// not apply.
+	bool TraceReference(
+		Renderer &renderer,
+		const View &view,
+		uint32_t samples,
+		std::vector<float> &rgba,
+		const ReferenceSettings &settings
+	);
+
+	// How far the picture of a view slot has come: `TraceReference`'s own, or that
+	// of the graph node named `node`.
+	ReferenceState ReferenceStateOf(const Renderer &renderer, size_t slot = 0, core::Name node = {});
+
+	// Paths per pixel in the picture `TraceReference` drew last.
+	uint32_t ReferenceSamples(const Renderer &renderer);
+}

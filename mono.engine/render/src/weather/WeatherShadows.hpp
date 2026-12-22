@@ -43,6 +43,9 @@ namespace engine::render {
 		// The drawing cloud's look the shadow march applies (profile, texture
 		// and seed), so a cloud casts the body the integrator draws.
 		WeatherLook Look;
+		// The sun direction and appearance density the plan was built from.
+		core::Vector3 Sun{};
+		float Density = 0;
 		bool Enabled = false;
 	};
 
@@ -55,6 +58,10 @@ namespace engine::render {
 		// See `RecordNodeWeatherShadowMap`.
 		bool Deferred = false;
 		uint64_t DeferredFrame = 0;
+		// The sun and density of the last staged plan. See `HoldsCloudShadowLighting`.
+		core::Vector3 HeldSun{};
+		float HeldDensity = 0;
+		bool Held = false;
 
 		const WeatherShadowLightingUniforms *LightingFor(const void *command) const {
 			if (Contents.Pending && Contents.PendingCommand == GpuCommandIdentity(command))
@@ -64,6 +71,9 @@ namespace engine::render {
 		void Stage(const WeatherShadowPlan &plan, SDL_GPUTexture *texture, const void *command) {
 			Texture = texture;
 			PendingLighting = plan.Lighting;
+			HeldSun = plan.Sun;
+			HeldDensity = plan.Density;
+			Held = true;
 			Contents.Stage(plan.Signature, command);
 		}
 		void Commit(const void *command) {
@@ -80,6 +90,19 @@ namespace engine::render {
 		}
 	};
 
+	// Places the map of any cloud layer: its cascades around the views, in the
+	// layer's base plane along the sunlight, and how the lighting reads them. Uses
+	// only the shadow settings, cell size and vertical band of `controls`, and
+	// leaves `Signature` to the caller. `look` is as `BuildWeatherShadowPlan` takes it.
+	[[nodiscard]] WeatherShadowPlan PlaceCloudShadow(
+		const scene::WeatherCompute &controls,
+		core::Vector3 sunDirection,
+		std::span<const WeatherResidencyView> views,
+		const WeatherLook &look = {}
+	);
+	// Folds where the map lies and how it is lit.
+	[[nodiscard]] uint64_t FoldCloudShadowPlacement(uint64_t signature, const WeatherShadowPlan &plan);
+
 	// appearanceDensity is the inherited density multiplied by clamped cosmetic cover.
 	// look is the drawing cloud's `WeatherLook`, so shadows follow the drawn body;
 	// one with an empty drawn band (the default) draws the weather's own band.
@@ -92,6 +115,13 @@ namespace engine::render {
 		std::span<const WeatherResidencyView> views,
 		const WeatherLook &look = {}
 	);
+	// Whether a map built from heldSun and heldDensity may stand in for sun and
+	// density. Small turns of the sun and small density changes then wait for the
+	// next motion step (`ShadowUpdateSeconds`), as the field's own motion does;
+	// larger ones rebuild at once. A script easing the time of day or the cover
+	// changes both a little on every frame.
+	[[nodiscard]] bool
+	HoldsCloudShadowLighting(core::Vector3 heldSun, float heldDensity, core::Vector3 sun, float density);
 	// Contributes offscreen casters to the same world page union used by visible rays.
 	[[nodiscard]] size_t AppendWeatherShadowDemand(
 		std::span<WeatherResidencyView> views, size_t count, const WeatherShadowPlan &plan, uint64_t layerKey

@@ -29,15 +29,24 @@ namespace engine::render {
 
 		bool BuildPipelineDocument(
 			const graph::PipelineDocument &document,
+			const graph::PipelineSet *library,
 			graph::RenderGraph &pipeline,
-			core::Name &offender,
 			PipelineAdmissionResult &failure
 		) {
-			const graph::PipelineDocumentStatus status = graph::ReplayDocument(document, pipeline, offender);
-			if (status == graph::PipelineDocumentStatus::Ok) {
+			if (graph::IsSubgraph(document)) {
+				failure = Refused(
+					PipelineAdmissionStage::Graph,
+					{},
+					graph::Describe(graph::PipelineDocumentStatus::Subgraph)
+				);
+				return false;
+			}
+			graph::PipelineDocumentError error;
+			if (graph::ReplayDocument(document, library, pipeline, error) ==
+				graph::PipelineDocumentStatus::Ok) {
 				return true;
 			}
-			failure = Refused(PipelineAdmissionStage::Graph, offender, graph::Describe(status));
+			failure = Refused(PipelineAdmissionStage::Graph, error.Offender, std::move(error.Reason));
 			return false;
 		}
 	}
@@ -69,6 +78,16 @@ namespace engine::render {
 			LogPipelineFailure(name, *result.Failure);
 			return result;
 		}
+		State->BuildRoles(*compilation.Package);
+		if (core::Name offender; !State->WarmPipeline(*compilation.Package, offender)) {
+			PipelineAdmissionResult result = Refused(
+				PipelineAdmissionStage::Capability,
+				offender,
+				"the device cannot build the pipelines of this node at the precision it asks for"
+			);
+			LogPipelineFailure(name, *result.Failure);
+			return result;
+		}
 
 		for (const InstalledPipeline &installed : State->InstalledPipelines) {
 			if (installed.Name != name) {
@@ -86,8 +105,9 @@ namespace engine::render {
 		return {};
 	}
 
-	PipelineAdmissionResult
-	Renderer::SetPipelineDocument(core::Name name, const graph::PipelineDocument &document) {
+	PipelineAdmissionResult Renderer::SetPipelineDocument(
+		core::Name name, const graph::PipelineDocument &document, const graph::PipelineSet *library
+	) {
 		RequireOwningThread("SetPipelineDocument");
 		if (!name.IsValid()) {
 			PipelineAdmissionResult result = Refused(
@@ -98,9 +118,8 @@ namespace engine::render {
 		}
 
 		graph::RenderGraph pipeline;
-		core::Name offender;
 		PipelineAdmissionResult failure;
-		if (!BuildPipelineDocument(document, pipeline, offender, failure)) {
+		if (!BuildPipelineDocument(document, library, pipeline, failure)) {
 			LogPipelineFailure(name, *failure.Failure);
 			return failure;
 		}
@@ -109,13 +128,13 @@ namespace engine::render {
 		return SetPipelineWithResult(name, pipeline);
 	}
 
-	PipelineAdmissionResult
-	Renderer::ValidatePipelineDocument(const graph::PipelineDocument &document) const {
+	PipelineAdmissionResult Renderer::ValidatePipelineDocument(
+		const graph::PipelineDocument &document, const graph::PipelineSet *library
+	) const {
 		RequireOwningThread("ValidatePipelineDocument");
 		graph::RenderGraph pipeline;
-		core::Name offender;
 		PipelineAdmissionResult failure;
-		if (!BuildPipelineDocument(document, pipeline, offender, failure)) return failure;
+		if (!BuildPipelineDocument(document, library, pipeline, failure)) return failure;
 
 		std::vector<core::Name> customKinds;
 		customKinds.reserve(CustomNodeHandlers.size());
@@ -223,9 +242,8 @@ namespace engine::render {
 
 	bool Renderer::InstallEngineDefault(const graph::PipelineDocument &document) {
 		graph::RenderGraph pipeline;
-		core::Name offender;
 		PipelineAdmissionResult failure;
-		if (!BuildPipelineDocument(document, pipeline, offender, failure)) {
+		if (!BuildPipelineDocument(document, nullptr, pipeline, failure)) {
 			ENGINE_ERROR("engine default render graph {}", FormatPipelineFailure(*failure.Failure));
 			return false;
 		}
@@ -236,7 +254,16 @@ namespace engine::render {
 			ENGINE_ERROR("engine default render graph {}", FormatPipelineFailure(compilation.Failure));
 			return false;
 		}
+		State->BuildRoles(*compilation.Package);
 		State->InstallDefault(std::move(*compilation.Package));
 		return true;
+	}
+
+	void Renderer::ReadmitPipelines() {
+		std::vector<std::pair<core::Name, graph::RenderGraph>> held;
+		for (const InstalledPipeline &installed : State->InstalledPipelines)
+			held.emplace_back(installed.Name, installed.Graph);
+		for (const auto &[name, pipeline] : held)
+			if (!SetPipelineWithResult(name, pipeline)) (void)State->RetireNamed(name);
 	}
 }

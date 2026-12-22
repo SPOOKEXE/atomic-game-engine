@@ -2,6 +2,7 @@
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Color3.hpp>
 #include <engine/core/types/NumberRange.hpp>
+#include <engine/core/types/Ray.hpp>
 #include <engine/core/types/Rect.hpp>
 #include <engine/core/types/Sequence.hpp>
 #include <engine/core/types/UDim.hpp>
@@ -116,6 +117,8 @@ namespace engine::ecs {
 				return {sizeof(core::NumberSequence), alignof(core::NumberSequence)};
 			case PropertyType::ColorSequence:
 				return {sizeof(core::ColorSequence), alignof(core::ColorSequence)};
+			case PropertyType::Ray:
+				return {sizeof(core::Ray), alignof(core::Ray)};
 			case PropertyType::Opaque:
 				break;
 			}
@@ -735,6 +738,7 @@ namespace engine::ecs {
 			{"NumberRange", PropertyType::NumberRange},
 			{"NumberSequence", PropertyType::NumberSequence},
 			{"ColorSequence", PropertyType::ColorSequence},
+			{"Ray", PropertyType::Ray},
 		};
 
 		for (const auto &named : NAMES) {

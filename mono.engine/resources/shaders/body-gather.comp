@@ -1,0 +1,77 @@
+#version 450
+
+// Unpacks the bodies being simulated into the work buffers and counts every
+// body into its cell. `Flags` holds the running total of awake bodies.
+#extension GL_GOOGLE_include_directive : require
+#include "body-common.glsl"
+#define BODY_SHAPES_BINDING 0
+#include "body-shapes.glsl"
+#include "body-active.glsl"
+#include "body-cells.glsl"
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 1, std430) readonly buffer States { uint words[]; } states;
+layout(set = 0, binding = 2, std430) readonly buffer Flags { uint words[]; } flags;
+layout(set = 0, binding = 3, std430) readonly buffer SlotColours { uint words[]; } slotColours;
+layout(set = 1, binding = 0, std430) buffer ActiveOf { uint words[]; } activeOf;
+layout(set = 1, binding = 1, std430) buffer Bodies { ActiveBody rows[]; } bodies;
+layout(set = 1, binding = 2, std430) buffer Motions { BodyMotion rows[]; } motions;
+layout(set = 1, binding = 3, std430) buffer Cells { uint words[]; } cells;
+layout(set = 1, binding = 4, std430) buffer CellsOf { uint words[]; } cellsOf;
+layout(set = 1, binding = 5, std430) buffer Counters { uint words[]; } counters;
+layout(set = 1, binding = 6, std430) buffer SlotsOf { uint words[]; } slotsOf;
+#define BODY_STATE_WORDS states.words
+#include "body-state.glsl"
+
+void main() {
+	uint slot = gl_GlobalInvocationID.x;
+	if (slot >= body.Limits.x) return;
+	if (slot == 0u) {
+		uint awake = flags.words[body.Limits.x], taken = min(awake, body.Limits.y);
+		counters.words[COUNT_ACTIVE] = taken;
+		counters.words[TOTAL_AWAKE] = awake;
+		counters.words[TOTAL_WAITING] = awake - taken;
+	}
+	activeOf.words[slot] = BODY_NONE;
+	cellsOf.words[slot] = BODY_NONE;
+	if (!BodyAlive(slot)) return;
+	BodyState s = LoadBody(slot);
+	float radius = shapes.rows[s.Shape].Size.w * s.Scale;
+	uint level = CellLevelOf(radius);
+	uint key = CellKey(CellOf(s.Position, level), level);
+	cellsOf.words[slot] = key;
+	atomicAdd(cells.words[key], 1u);
+
+	uint index = flags.words[slot];
+	if (flags.words[slot + 1u] == index || index >= body.Limits.y) return;
+	activeOf.words[slot] = index;
+	slotsOf.words[index] = slot;
+	float dt = body.Half.w;
+	ActiveBody b;
+	float cube = s.Scale * s.Scale * s.Scale;
+	b.Position = vec4(s.Position, shapes.rows[s.Shape].Inertia.w * cube);
+	b.Rotation = s.Rotation;
+	b.Linear = vec4(s.Linear, 0.0);
+	b.Angular = vec4(s.Angular, 0.0);
+	vec3 linear = (s.Linear + body.Gravity.xyz * dt) / (1.0 + body.Tuning.y * dt);
+	vec3 angular = s.Angular / (1.0 + body.Tuning.z * dt);
+	// Half a turn a step is as fast as a pose can follow.
+	angular *= min(1.0, 3.0 / max(length(angular) * dt, 1e-6));
+	float reach = length(linear) * dt + min(length(angular) * dt, 1.0) * radius;
+	b.Target = vec4(linear, reach);
+	b.Spin = vec4(angular, radius);
+	vec3 principal = shapes.rows[s.Shape].Inertia.xyz * (b.Position.w * s.Scale * s.Scale);
+	vec3 x = Rotate(s.Rotation, vec3(1.0, 0.0, 0.0)), y = Rotate(s.Rotation, vec3(0.0, 1.0, 0.0)),
+		 z = Rotate(s.Rotation, vec3(0.0, 0.0, 1.0));
+	b.Inertia = vec4(principal.x * x * x + principal.y * y * y + principal.z * z * z, s.Scale);
+	b.Products = vec4(
+		principal.x * x.x * x.y + principal.y * y.x * y.y + principal.z * z.x * z.y,
+		principal.x * x.x * x.z + principal.y * y.x * y.z + principal.z * z.x * z.z,
+		principal.x * x.y * x.z + principal.y * y.y * y.z + principal.z * z.y * z.z,
+		0.0
+	);
+	uint traits = (s.Expiry != 0u && s.Expiry <= body.Step.x ? ACTIVE_DYING : 0u) |
+				 (s.Timer == TIMER_WOKEN ? ACTIVE_WOKEN : 0u);
+	b.Info = uvec4(slot, s.Shape, s.Timer == TIMER_WOKEN ? 0u : s.Timer, traits | slotColours.words[slot] << ACTIVE_COLOUR_SHIFT);
+	bodies.rows[index] = b;
+	motions.rows[index] = BodyMotion(vec4(linear, 0.0), vec4(angular, 0.0));
+}

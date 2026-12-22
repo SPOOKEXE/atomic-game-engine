@@ -102,6 +102,10 @@ namespace studio {
 			editor.DrawSettings();
 		}
 
+		static void DrawShortcuts(Editor &editor) {
+			editor.DrawShortcuts(false);
+		}
+
 		static void PrepareExplorerSearch(Editor &editor, size_t instances) {
 			engine::scene::RegisterSceneClasses();
 			editor.Universe = std::make_unique<engine::world::Universe>();
@@ -178,7 +182,6 @@ namespace studio {
 			editor.ShowFrameGraph = true;
 			editor.FrameGraphState.Interval = interval;
 			editor.FrameGraphState.Mode = mode;
-			editor.FrameGraphState.NextPublish = 0.0;
 		}
 
 		static void PauseFrameGraph(Editor &editor) {
@@ -287,6 +290,7 @@ namespace {
 
 	struct Metrics {
 		std::vector<PanelMetric> Toolbar;
+		std::vector<PanelMetric> Shortcuts;
 		std::vector<PanelMetric> PreferencesGeneral;
 		std::vector<PanelMetric> GeneralSettings;
 		std::vector<PanelMetric> DefaultWorlds;
@@ -305,6 +309,7 @@ namespace {
 
 		~Metrics() {
 			Print("toolbar", Toolbar);
+			Print("shortcuts_idle", Shortcuts);
 			Print("preferences_general", PreferencesGeneral);
 			Print("general_settings_contents", GeneralSettings);
 			Print("default_worlds", DefaultWorlds);
@@ -445,6 +450,30 @@ namespace {
 			const HeapTotals before = sampleAllocations ? HeapProfile::Totals() : HeapTotals{};
 			const auto started = Clock::now();
 			studio::ToolsProbe::DrawToolbar(Editor);
+			const auto ended = Clock::now();
+			if (scopeNanoseconds != nullptr) {
+				*scopeNanoseconds += static_cast<uint64_t>(
+					std::chrono::duration_cast<std::chrono::nanoseconds>(ended - started).count()
+				);
+			}
+			if (sampleAllocations) {
+				const HeapTotals after = HeapProfile::Totals();
+				allocations->FrameAllocations = after.TotalBlocks - before.TotalBlocks;
+				allocations->FrameAllocatedBytes = after.TotalBytes - before.TotalBytes;
+			}
+			EndFrame();
+		}
+
+		// No key is down, which is almost every frame.
+		void ShortcutsFrame(uint64_t *scopeNanoseconds = nullptr, PanelMetric *allocations = nullptr) {
+			BeginFrame();
+			const bool sampleAllocations = allocations != nullptr && HeapProfile::IsCompiledIn();
+			if (allocations != nullptr) {
+				allocations->HeapProfileEnabled = HeapProfile::IsCompiledIn();
+			}
+			const HeapTotals before = sampleAllocations ? HeapProfile::Totals() : HeapTotals{};
+			const auto started = Clock::now();
+			studio::ToolsProbe::DrawShortcuts(Editor);
 			const auto ended = Clock::now();
 			if (scopeNanoseconds != nullptr) {
 				*scopeNanoseconds += static_cast<uint64_t>(
@@ -845,6 +874,19 @@ BENCH("toolbar full ImGui frame", FRAMES_PER_SAMPLE) {
 	}
 	allocations.MeanScopeNanoseconds = scopeNanoseconds / FRAMES_PER_SAMPLE;
 	Observed().Toolbar.push_back(allocations);
+	Consume(allocations.MeanScopeNanoseconds);
+}
+
+BENCH("shortcuts with no key down full ImGui frame", FRAMES_PER_SAMPLE) {
+	Fixture &fixture = Live();
+	uint64_t scopeNanoseconds = 0;
+	PanelMetric allocations;
+	for (size_t frame = 0; frame < FRAMES_PER_SAMPLE; frame++) {
+		const bool sample = frame + 1 == FRAMES_PER_SAMPLE;
+		fixture.ShortcutsFrame(&scopeNanoseconds, sample ? &allocations : nullptr);
+	}
+	allocations.MeanScopeNanoseconds = scopeNanoseconds / FRAMES_PER_SAMPLE;
+	Observed().Shortcuts.push_back(allocations);
 	Consume(allocations.MeanScopeNanoseconds);
 }
 

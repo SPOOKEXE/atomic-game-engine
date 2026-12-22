@@ -1,5 +1,7 @@
 #include "ShapeSupport.hpp"
 
+#include "FaceManifold.hpp"
+
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Vector3.hpp>
 #include <engine/scene/Components.hpp>
@@ -152,12 +154,17 @@ namespace engine::physics {
 		const core::Vector3 &extent,
 		scene::ShapeKind shape,
 		const collision::ConvexHull *hull,
-		const collision::TriangleMesh *mesh
+		const collision::TriangleMesh *mesh,
+		const collision::CompoundHull *compound
 	)
 		: Frame(frame), Extent(extent),
 		  Axis{frame.RightVector(), frame.UpVector(), frame.VectorToWorldSpace(core::Vector3::ZAxis)},
 		  Shape(shape), Hull(shape == scene::ShapeKind::Hull ? hull : nullptr),
-		  Mesh(shape == scene::ShapeKind::Mesh ? mesh : nullptr) {
+		  Mesh(shape == scene::ShapeKind::Mesh ? mesh : nullptr),
+		  Compound(
+			  shape == scene::ShapeKind::Compound && compound != nullptr && compound->Solid() ? compound
+																							  : nullptr
+		  ) {
 		// **A baked kind with nothing baked collides as its extent.** The name
 		// did not resolve - content still streaming, a typo, a world saved
 		// against a mesh that has since gone - and the two answers available are
@@ -166,12 +173,37 @@ namespace engine::physics {
 		// visibly the wrong shape and stops things. `scene::Collider::Geometry`
 		// states this as the behaviour rather than as a fallback.
 		if ((Shape == scene::ShapeKind::Hull && Hull == nullptr) ||
-			(Shape == scene::ShapeKind::Mesh && Mesh == nullptr)) {
+			(Shape == scene::ShapeKind::Mesh && Mesh == nullptr) ||
+			(Shape == scene::ShapeKind::Compound && Compound == nullptr)) {
 			Shape = scene::ShapeKind::Box;
 		}
 	}
 
+	core::AABB LocalBox(const core::CFrame &frame, const core::AABB &world) {
+		const core::Vector3 middle = ToLocalPoint(frame, (world.Minimum + world.Maximum) * 0.5f);
+		const core::Vector3 half = (world.Maximum - world.Minimum) * 0.5f;
+		const core::Vector3 right = frame.RightVector();
+		const core::Vector3 up = frame.UpVector();
+		const core::Vector3 back = frame.VectorToWorldSpace(core::Vector3::ZAxis);
+		const auto reach = [&half](const core::Vector3 &axis) {
+			return std::abs(axis.X) * half.X + std::abs(axis.Y) * half.Y + std::abs(axis.Z) * half.Z +
+				   CONTACT_TOLERANCE;
+		};
+		return core::AABB::FromCentre(middle, core::Vector3{reach(right), reach(up), reach(back)});
+	}
+
 	core::AABB ShapeReach(const ShapeInstance &shape) {
+		if (shape.Compound != nullptr) {
+			const core::AABB &local = shape.Compound->Bounds;
+			return core::OrientedBoxBounds(
+				core::CFrame(
+					shape.Frame.Position +
+						shape.Frame.VectorToWorldSpace((local.Minimum + local.Maximum) * 0.5f),
+					shape.Frame.Rotation()
+				),
+				(local.Maximum - local.Minimum) * 0.5f
+			);
+		}
 		if (shape.Hull != nullptr) {
 			return core::OrientedBoxBounds(
 				shape.Frame,
@@ -190,7 +222,7 @@ namespace engine::physics {
 	}
 
 	void FillTriangleHull(const collision::TriangleMesh &mesh, size_t triangle, collision::ConvexHull &hull) {
-		const collision::Triangle corners = mesh.TriangleAt(triangle);
+		const core::math::Triangle corners = mesh.TriangleAt(triangle);
 
 		hull.Points.assign({corners.A, corners.B, corners.C});
 		hull.Faces.clear();
@@ -207,6 +239,21 @@ namespace engine::physics {
 	core::Vector3 ToLocalVector(const core::CFrame &frame, const core::Vector3 &vector) {
 		const glm::vec3 local = glm::conjugate(frame.Rotation()) * glm::vec3{vector.X, vector.Y, vector.Z};
 		return core::Vector3{local.x, local.y, local.z};
+	}
+
+	core::AABB ToLocalBounds(const core::CFrame &frame, const core::AABB &world) {
+		const core::Vector3 half = world.Size() * 0.5f;
+		const core::Vector3 x = ToLocalVector(frame, core::Vector3{half.X, 0.0f, 0.0f});
+		const core::Vector3 y = ToLocalVector(frame, core::Vector3{0.0f, half.Y, 0.0f});
+		const core::Vector3 z = ToLocalVector(frame, core::Vector3{0.0f, 0.0f, half.Z});
+		return core::AABB::FromCentre(
+			ToLocalPoint(frame, world.Centre()),
+			core::Vector3{
+				std::abs(x.X) + std::abs(y.X) + std::abs(z.X),
+				std::abs(x.Y) + std::abs(y.Y) + std::abs(z.Y),
+				std::abs(x.Z) + std::abs(y.Z) + std::abs(z.Z),
+			}
+		);
 	}
 
 	float ProjectionRadius(const ShapeInstance &shape, const core::Vector3 &axis) {
@@ -251,6 +298,7 @@ namespace engine::physics {
 
 		case scene::ShapeKind::Hull:
 		case scene::ShapeKind::Mesh:
+		case scene::ShapeKind::Compound:
 			// Unreachable; see the paragraph above this switch. Zero reach means
 			// a shape that separates from everything rather than one that
 			// produces a contact with a made-up depth, which is the direction a
@@ -281,6 +329,10 @@ namespace engine::physics {
 			return shape.Frame.Position + shape.Frame.VectorToWorldSpace(point);
 		}
 
+		case scene::ShapeKind::Compound:
+			// Asked of each hull instead; see `CompoundContact.hpp`.
+			return shape.Frame.Position;
+
 		case scene::ShapeKind::Mesh:
 			// **A triangle soup has no support point worth the name.** It is a
 			// surface rather than a solid, so the furthest point of it along a
@@ -306,7 +358,10 @@ namespace engine::physics {
 		case scene::ShapeKind::Cylinder: {
 			const core::Vector3 axis = BarrelAxis(shape);
 			const float along = direction.Dot(axis);
-			const core::Vector3 radial = direction - axis * along;
+			core::Vector3 radial = direction - axis * along;
+			// Beside the axis most of what is left is rounding, some of it along the
+			// axis, which would lift the point off the cap. Taken out again.
+			radial = radial - axis * radial.Dot(axis);
 			const float across = radial.Magnitude();
 			const core::Vector3 outward = across > RADIAL_EPSILON ? radial / across : core::Vector3::Zero;
 			const float sign = along >= 0.0f ? 1.0f : -1.0f;
@@ -376,8 +431,9 @@ namespace engine::physics {
 			return feature;
 		}
 
-		case scene::ShapeKind::Mesh: {
-			// A soup presents no face; see `SupportPoint`.
+		case scene::ShapeKind::Mesh:
+		case scene::ShapeKind::Compound: {
+			// Neither presents a face; see `SupportPoint`.
 			SupportFeature feature;
 			feature.Points[0] = shape.Frame.Position;
 			feature.Plane = direction;

@@ -26,7 +26,8 @@ namespace engine::render {
 		uint32_t width,
 		uint32_t height,
 		uint32_t x,
-		uint32_t y
+		uint32_t y,
+		SDL_GPUTextureFormat format
 	) {
 		if (Busy || !device || !depth || !frame.Renderer || !frame.World || !frame.Frame || x >= width ||
 			y >= height || !Next)
@@ -59,9 +60,11 @@ namespace engine::render {
 		region.w = region.h = region.d = 1;
 		SDL_GPUTextureTransferInfo target{};
 		target.transfer_buffer = slot.Transfer;
-		target.pixels_per_row = 64; // 256-byte row pitch for D32.
+		slot.Short = format == SDL_GPU_TEXTUREFORMAT_D16_UNORM;
+		const uint32_t pixel = slot.Short ? 2 : 4;
+		target.pixels_per_row = 256 / pixel; // A 256-byte row pitch.
 		target.rows_per_layer = 1;
-		gpu::DownloadTexture(pass, &region, &target, 4, "spatial depth readback");
+		gpu::DownloadTexture(pass, &region, &target, pixel, "spatial depth readback");
 		SDL_EndGPUCopyPass(pass);
 		slot.Fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
 		if (!slot.Fence) return 0;
@@ -92,7 +95,13 @@ namespace engine::render {
 		if (!slot.Cancelled) {
 			const auto *mapped = SDL_MapGPUTransferBuffer(device, slot.Transfer, false);
 			if (mapped) {
-				std::memcpy(&result.Depth, mapped, sizeof result.Depth);
+				if (slot.Short) {
+					uint16_t depth = 0;
+					std::memcpy(&depth, mapped, sizeof depth);
+					result.Depth = static_cast<float>(depth) / 65535.0f;
+				} else {
+					std::memcpy(&result.Depth, mapped, sizeof result.Depth);
+				}
 				SDL_UnmapGPUTransferBuffer(device, slot.Transfer);
 				if (std::isfinite(result.Depth) && result.Depth >= 0 && result.Depth <= 1)
 					result.Status = SpatialDepthReadbackStatus::Ready;

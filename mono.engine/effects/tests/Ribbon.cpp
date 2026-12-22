@@ -1,21 +1,6 @@
-// What a beam and a trail cost on the far side of a serialiser, measured.
-//
-// **The number that matters about `effects::Trail` is not `sizeof`.** The row is
-// 1152 bytes and 448 of them are the ring of recorded edge points, which reads
-// like a large saved row with a large hole in it - and `docs/retired/ARCH_REVIEW.md` §D3
-// recorded it that way, as "448 hot bytes inside a 1068-byte saved row", with a
-// proposal to split the history into a component of its own.
-//
-// The saved row is nothing like 1068 bytes. **It is 82**, measured by the case
-// below. `WriteTrails` walks the authored fields one at a time and never touches
-// the history at all, so what reaches an `.agame` is the two sequences, a
-// texture name, three floats and two flags - and `ReadTrails` puts the ring back
-// at empty on the way in, because a recording of where something has been is a
-// fact about a run and not about a world. These cases measure that rather than
-// describing it, so the split stays declined for a reason a reader can check.
-//
-// The same applies to the attachments: an `ecs::Entity` is a handle within one
-// world, so neither writer carries one and both readers clear them.
+// What a beam, a trail, a decal and a texture keep across a serialiser, which is
+// the same writer for a world snapshot and for the wire. The points a trail has
+// recorded are `TrailHistory` and belong to one run on one machine.
 
 #include <engine/core/Bytes.hpp>
 #include <engine/core/types/CFrame.hpp>
@@ -51,6 +36,7 @@ using engine::effects::RibbonBuffer;
 using engine::effects::Texture;
 using engine::effects::Trail;
 using engine::effects::TRAIL_POINTS;
+using engine::effects::TrailHistory;
 
 namespace {
 	// How many bytes one value of a registered component writes.
@@ -79,88 +65,56 @@ TEST_CASE("built-in effect properties have inspector groups", "[effects][registr
 TEST_CASE("a trail's history never reaches a file", "[effects][ribbon]") {
 	engine::effects::RegisterEffectComponents();
 
-	Trail full;
+	TrailHistory full;
 	full.Recorded = TRAIL_POINTS;
 	full.Head = 3;
-	for (uint32_t index = 0; index < TRAIL_POINTS; index++) {
-		full.Top[index] = engine::core::Vector3{static_cast<float>(index), 1.0f, 0.0f};
-		full.Bottom[index] = engine::core::Vector3{static_cast<float>(index), 0.0f, 0.0f};
-		full.Age[index] = 0.1f * static_cast<float>(index);
-	}
+	CHECK(Written("effects.TrailHistory", &full) == 0);
 
-	Trail empty;
-	empty.Colour = full.Colour;
-	empty.Transparency = full.Transparency;
-
-	// **The whole claim in one line: a full ring and an empty one write the
-	// same bytes.** So the history is not in the file, and moving it to a
-	// component of its own would remove nothing from one.
-	CHECK(Written("effects.Trail", &full) == Written("effects.Trail", &empty));
-
-	// And the size itself, so "much smaller than the row" is a number rather
-	// than an adjective. Two default sequences of two keypoints each is 64
-	// bytes, an empty texture name is 4, and the three floats and two flags are
-	// 14: **82 against a 1152-byte row.**
-	//
-	// Pinned rather than bounded, because the point of the case is the figure.
-	// A change here is a save-format change and should arrive as one.
-	const size_t saved = Written("effects.Trail", &empty);
-	INFO("effects.Trail: " << sizeof(Trail) << " bytes in the store, " << saved << " on the way to a file");
-	CHECK(saved == 82);
+	// Two default curves of two keypoints each are 64 bytes, an empty texture
+	// name 4, the floats and flags 14, and the two attachments with their
+	// marker 20. A change here is a save-format change.
+	Trail authored;
+	CHECK(Written("effects.Trail", &authored) == 102);
 }
 
 TEST_CASE(
-	"a restored trail or beam keeps its authored fields and drops history and handles", "[effects][ribbon]"
+	"a trail or beam keeps its attachments, and a row from before it did still reads", "[effects][ribbon]"
 ) {
 	engine::effects::RegisterEffectComponents();
+	const auto roundTrip = [](std::string_view name, const auto &from, size_t skip) {
+		const TypeDescriptor &type = Components::Describe(Components::Find(Name(name)));
+		ByteWriter bytes;
+		type.Write(bytes, &from, 1);
+		std::remove_cvref_t<decltype(from)> to;
+		to.Attachment0 = Entity{99};
+		ByteReader reader(bytes.Bytes().subspan(skip));
+		type.Read(reader, &to, 1);
+		CHECK_FALSE(reader.Failed());
+		CHECK(reader.Remaining() == 0);
+		return to;
+	};
 
-	Trail full;
-	full.Recorded = TRAIL_POINTS;
-	full.Head = 7;
-	full.Lifetime = 2.5f;
-	full.MinimumAngle = 30.0f;
-	full.Attachment0 = Entity{4};
-	full.Attachment1 = Entity{5};
-
-	const TypeDescriptor &trailType = Components::Describe(Components::Find(Name("effects.Trail")));
-	ByteWriter trailBytes;
-	trailType.Write(trailBytes, &full, 1);
-
-	Trail restored;
-	restored.Recorded = 9;
-	restored.Head = 2;
-	ByteReader trailReader(trailBytes.Bytes());
-	trailType.Read(trailReader, &restored, 1);
-
-	// The authored half survives.
-	CHECK(restored.Lifetime == 2.5f);
-	CHECK(restored.MinimumAngle == 30.0f);
-
-	// The recorded half does not, and neither do the handles: a ring of world
-	// positions describes a run, and an `ecs::Entity` is a directory index
-	// inside one world.
-	CHECK(restored.Recorded == 0u);
-	CHECK(restored.Head == 0u);
-	CHECK(restored.Attachment0 == engine::ecs::NULL_ENTITY);
-	CHECK(restored.Attachment1 == engine::ecs::NULL_ENTITY);
-
+	Trail trail;
+	trail.Lifetime = 2.5f;
+	trail.Attachment0 = Entity{4};
+	trail.Attachment1 = Entity{5};
 	Beam beam;
+	beam.Width0 = 3.0f;
 	beam.Attachment0 = Entity{11};
 	beam.Attachment1 = Entity{12};
-	beam.Width0 = 3.0f;
 
-	const TypeDescriptor &beamType = Components::Describe(Components::Find(Name("effects.Beam")));
-	ByteWriter beamBytes;
-	beamType.Write(beamBytes, &beam, 1);
+	CHECK(roundTrip("effects.Trail", trail, 0).Lifetime == 2.5f);
+	CHECK(roundTrip("effects.Trail", trail, 0).Attachment0 == Entity{4});
+	CHECK(roundTrip("effects.Trail", trail, 0).Attachment1 == Entity{5});
+	CHECK(roundTrip("effects.Beam", beam, 0).Width0 == 3.0f);
+	CHECK(roundTrip("effects.Beam", beam, 0).Attachment1 == Entity{12});
 
-	Beam restoredBeam;
-	restoredBeam.Attachment0 = Entity{99};
-	ByteReader beamReader(beamBytes.Bytes());
-	beamType.Read(beamReader, &restoredBeam, 1);
-
-	CHECK(restoredBeam.Width0 == 3.0f);
-	CHECK(restoredBeam.Attachment0 == engine::ecs::NULL_ENTITY);
-	CHECK(restoredBeam.Attachment1 == engine::ecs::NULL_ENTITY);
+	// An older row starts at the gradient.
+	constexpr size_t ends = 20;
+	CHECK(roundTrip("effects.Trail", trail, ends).Lifetime == 2.5f);
+	CHECK(roundTrip("effects.Trail", trail, ends).Attachment0 == engine::ecs::NULL_ENTITY);
+	CHECK(roundTrip("effects.Beam", beam, ends).Width0 == 3.0f);
+	CHECK(roundTrip("effects.Beam", beam, ends).Attachment0 == engine::ecs::NULL_ENTITY);
 }
 
 TEST_CASE("decals and textures keep every authored field across a file", "[effects][ribbon]") {

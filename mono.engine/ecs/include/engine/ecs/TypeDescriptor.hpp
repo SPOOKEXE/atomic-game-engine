@@ -25,11 +25,13 @@
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/ecs/ComponentId.hpp>
+#include <engine/ecs/Entity.hpp>
 #include <engine/ecs/Enums.hpp>
 
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <new>
 #include <string_view>
 #include <type_traits>
@@ -68,7 +70,7 @@ namespace engine::ecs {
 		// rather than only for the ones an encoder would have produced.
 		void (*Read)(core::ByteReader &reader, void *destination, size_t count) = nullptr;
 
-		// Bytes one value occupies in that form. Zero when there is none.
+		// Bytes one value takes; a rare value may take more when its first bytes say so. Zero: no form.
 		uint32_t Size = 0;
 
 		// Whether this format is usable.
@@ -174,6 +176,12 @@ namespace engine::ecs {
 		// keep a row's signature without encoding it again. Null means no such
 		// promise, and every signing encodes the value.
 		uint64_t (*ContentRevision)(const void *value) = nullptr;
+
+		// Optional: passes every entity the value holds through `replace`, set for
+		// a type that declares `Relink`. A clone uses it to point the copies at
+		// each other. An entity a writable property holds needs no entry, because
+		// a clone rewires those by property.
+		void (*Relink)(void *value, const std::function<Entity(Entity)> &replace) = nullptr;
 
 		// The compact form this type crosses a replication wire in, if it has
 		// one. Empty means the wire carries `Write`'s bytes unchanged.
@@ -340,6 +348,13 @@ namespace engine::ecs {
 		descriptor.Serialisable = std::is_trivially_copyable_v<T> && !std::is_empty_v<T>;
 		descriptor.RawSerialisation = descriptor.Serialisable;
 		descriptor.Padded = HasPadding<T>();
+		if constexpr (requires(T &value, const std::function<Entity(Entity)> &replace) {
+						  value.Relink(replace);
+					  }) {
+			descriptor.Relink = [](void *value, const std::function<Entity(Entity)> &replace) {
+				static_cast<T *>(value)->Relink(replace);
+			};
+		}
 
 		descriptor.DefaultConstruct = [](void *destination, size_t count) {
 			auto *values = static_cast<T *>(destination);

@@ -1,4 +1,4 @@
-# L10 [shared]. What a game file is, and nothing about what reads one.
+# L12 [shared]. What a game file is, and nothing about what reads one.
 #
 # **Shared rather than client**, which is the whole reason it is a module and
 # not part of `mono.studio`. The studio writes a game file, a dedicated server
@@ -98,6 +98,10 @@ mono_add_library(game
 		# serving, so the trust boundary stays where it was.
 		Engine::collision
 		Engine::assets
+
+		# L8, `shared`. The length of a clip, read from its header, for a host
+		# that says where sounds are and never plays one.
+		Engine::audiocodec
 
 	# MIT-licensed ZIP reader/writer. Private so no archive-library type enters
 	# the project-format API. `Project.cpp` supplies all limits and path policy;

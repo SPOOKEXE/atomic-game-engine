@@ -4,12 +4,16 @@
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/gui/PlayerGui.hpp>
+#include <engine/gui/Video.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/Sounds.hpp>
 #include <engine/scene/Tagging.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/ToolActivation.hpp>
 #include <engine/script/AffordanceService.hpp>
 #include <engine/script/CharacterController.hpp>
 #include <engine/script/ComputeBridge.hpp>
+#include <engine/script/ContactSignals.hpp>
 #include <engine/script/DataScriptExecutor.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Instances.hpp>
@@ -54,8 +58,12 @@ namespace engine::script {
 		  ScriptOriginValue(limits.Origin), ScriptCapabilitiesValue(limits.EffectiveCapabilities()),
 		  DataCapture(limits.DataCapture), DataLifecycle(limits.DataLifecycle),
 		  Compute(limits.Compute ? limits.Compute(IdentityValue, store.Identity()) : nullptr),
-		  PackageOnly(limits.PackageOnly), AffordanceInteractionCursor(FirstAffordanceInteraction(store)),
-		  TextChatCursor(FirstTextChatRecord(store)), TagChangeCursor(scene::FirstTagChange(store)) {}
+		  PackageOnly(limits.PackageOnly), TeleportNoticeCursor(NextTeleportNotice(store)),
+		  AffordanceInteractionCursor(FirstAffordanceInteraction(store)),
+		  TextChatCursor(FirstTextChatRecord(store)), ToolActivationCursor(scene::FirstToolActivation(store)),
+		  ContactReportCursor(NextContactReport(store)), CharacterCursor(scene::CharacterChangeCursor(store)),
+		  VideoEventCursor(gui::FirstVideoEvent(store)), SoundEventCursor(scene::FirstSoundEvent(store)),
+		  TagChangeCursor(scene::FirstTagChange(store)) {}
 
 	Runtime::~Runtime() {
 		if (Compute) Compute->Detach();
@@ -352,14 +360,20 @@ namespace engine::script {
 		}
 	}
 
-	void Runtime::DeliverTeleported(ecs::Entity player, std::string place) {
-		MarkWorldSwapUsed();
-		PendingTeleported.emplace_back(player, std::move(place));
+	std::vector<TeleportNotice> Runtime::TakeTeleportSteps(bool connected) {
+		if (HostRoleValue.Client && !TeleportNoticesHeard && !connected) return {};
+		std::vector<TeleportNotice> steps = TakeTeleportNotices(Store, TeleportNoticeCursor);
+		TeleportNoticesHeard = TeleportNoticesHeard || !steps.empty();
+		return steps;
 	}
 
-	void Runtime::DeliverTeleportInitFailed(ecs::Entity player, std::string place, std::string message) {
-		MarkWorldSwapUsed();
-		PendingTeleportFailures.push_back({player, std::move(place), std::move(message)});
+	std::optional<TeleportJoin> Runtime::TakeTeleportArrival(bool connected) {
+		if (TeleportArrivalTaken || !connected) return std::nullopt;
+		const auto *local = Store.Resource<scene::LocalPlayer>();
+		if (local == nullptr || !Store.Alive(local->Instance)) return std::nullopt;
+		std::optional<TeleportJoin> join = ReadTeleportJoin(Store, local->Instance);
+		TeleportArrivalTaken = join.has_value();
+		return join;
 	}
 
 	bool Runtime::RunFile(const std::string &path) {
@@ -479,7 +493,12 @@ namespace engine::script {
 		return wanted;
 	}
 
+	void Runtime::DeliverOriginMove() {
+		if (const auto shift = world::OriginMoveSince(Store, HeardOrigin)) FireOriginMoved(*shift);
+	}
+
 	size_t Runtime::UpdateScripts() {
+		DeliverOriginMove();
 		// Everything the selection reads: membership, the Disabled tag and
 		// creation move the layout; a snapshot apply writes parents, classes,
 		// names and projections as values, which move their mutation versions.

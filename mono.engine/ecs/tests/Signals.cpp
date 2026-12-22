@@ -68,6 +68,28 @@ TEST_CASE("a signal fires at the boundary, once, with the value it ended at", "[
 	REQUIRE(heard.size() == 2);
 }
 
+TEST_CASE("a write kept between two ticks is signalled once by the next", "[ecs]") {
+	Store store("signals");
+	size_t heard = 0;
+	store.OnChanged<Health>([&](Store &, Entity, const Health &) { heard++; });
+	const Entity kept = store.Create();
+	const Entity lost = store.Create();
+	store.Set<Health>(kept, Health{1});
+	store.Set<Health>(lost, Health{1});
+	store.FlushSignals();
+	heard = 0;
+
+	// Both written after the flush; only one asks to be remembered.
+	store.GetMutable<Health>(lost)->Value = 2;
+	store.GetMutable<Health>(kept)->Value = 2;
+	store.KeepChanged<Health>(kept);
+	store.ClearChanges();
+	CHECK(store.FlushSignals() == 1);
+	store.ClearChanges();
+	CHECK(store.FlushSignals() == 0);
+	CHECK(heard == 1);
+}
+
 TEST_CASE("every listener on a type hears it, and only its own type", "[ecs]") {
 	Store store("signals");
 

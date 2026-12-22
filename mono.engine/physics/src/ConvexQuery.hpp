@@ -2,8 +2,7 @@
 
 // How far apart two convex shapes are, and how deep they overlap.
 //
-// **The one thing `AGENTS.md` listed as absent that three features were waiting
-// on.** A distance function between two convex shapes is what a hull collider
+// A distance function between two convex shapes is what a hull collider
 // needs to be tested against anything, what a triangle of a mesh collider needs,
 // and what a time-of-impact sweep is built out of. Written once, here.
 //
@@ -29,6 +28,7 @@
 #include <engine/core/types/Vector3.hpp>
 
 #include <cstddef>
+#include <limits>
 
 namespace engine::physics {
 
@@ -65,7 +65,7 @@ namespace engine::physics {
 	// **It was 128 and that was measurably too few.** The polytope reached it
 	// after a dozen rounds and the early return handed back a *seed* face as the
 	// answer: a normal at right angles to the true one, at a depth of nothing,
-	// with no failure anywhere. `tests/ConvexQuery.cpp` checks the general
+	// with no failure anywhere. `test_physics` checks the general
 	// answer against the exact box-box pair over a sweep of placements, which is
 	// what caught it.
 	inline constexpr size_t EPA_FACES = 512;
@@ -117,8 +117,18 @@ namespace engine::physics {
 	//
 	// @param first  One shape, placed.
 	// @param second The other.
+	// @param beyond Stop once the shapes are known to be further apart than this.
+	//               `Distance` is then a lower bound and the two points are unset,
+	//               so compare `Distance` with `beyond` before reading them.
+	// @param touching The square of the distance below which the shapes count as
+	//               overlapping, and of the least progress worth another step.
 	// @return The separation, or `Overlapping`.
-	ConvexSeparation ClosestPoints(const ShapeInstance &first, const ShapeInstance &second);
+	ConvexSeparation ClosestPoints(
+		const ShapeInstance &first,
+		const ShapeInstance &second,
+		float beyond = std::numeric_limits<float>::max(),
+		float touching = CONVEX_EPSILON
+	);
 
 	// The shallowest translation that would separate two overlapping shapes.
 	//
@@ -144,6 +154,10 @@ namespace engine::physics {
 	// leaves behind when it finds the origin inside the Minkowski difference.
 	// The closest face of that polytope to the origin gives the direction and
 	// the depth directly.
+	//
+	// **A sphere or a capsule is measured from its core**, the point or segment
+	// its radius is around, as that radius less the gap to the other shape. Only
+	// a core that is itself inside the other shape needs the polytope.
 	//
 	// **Shapes that only touch are reported as overlapping at zero depth**,
 	// which is the honest answer and is what keeps a body resting exactly on a
@@ -209,6 +223,11 @@ namespace engine::physics {
 		bool StartedOverlapping = false;
 	};
 
+	// How much of the rest of the step a pair keeps after `hit`, from zero to
+	// one: the bite into a surface it reaches, or the depth allowed into one it
+	// already touches, as a part of the closing motion.
+	float SweepBite(const ConvexSweep &hit, float seconds);
+
 	// The first moment a translating convex shape touches another.
 	//
 	// Fixed-orientation box pairs intersect the overlap intervals of their fifteen
@@ -237,6 +256,12 @@ namespace engine::physics {
 	// @return When they first touch, or `Hit` false.
 	ConvexSweep
 	SweepConvex(const ShapeInstance &moving, const core::Vector3 &motion, const ShapeInstance &fixed);
+
+	// The same for two boxes, at the surfaces themselves and not a skin before them:
+	// boxes that pass a hair apart do not meet. For a query, which is told where
+	// things are, and not for motion, which has to stop short of them.
+	ConvexSweep
+	SweepBoxesExact(const ShapeInstance &moving, const core::Vector3 &motion, const ShapeInstance &fixed);
 
 	// The first moment two convex shapes meet while both translate and rotate.
 	//

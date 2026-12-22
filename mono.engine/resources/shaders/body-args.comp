@@ -1,0 +1,41 @@
+#version 450
+
+// Turns the counts so far into indirect dispatches of 64 at a time. The rows
+// match `BodyArguments` in `BodyField.cpp`.
+#extension GL_GOOGLE_include_directive : require
+#include "body-common.glsl"
+layout(local_size_x = 1) in;
+layout(set = 1, binding = 0, std430) buffer Counters { uint words[]; } counters;
+layout(set = 1, binding = 1, std430) buffer Arguments { uint words[]; } arguments;
+
+void Put(uint row, uint count) {
+	arguments.words[row * 3u] = (count + 63u) / 64u;
+	arguments.words[row * 3u + 1u] = 1u;
+	arguments.words[row * 3u + 2u] = 1u;
+}
+
+void main() {
+	// Half the pair buffer belongs to each kind.
+	uint pairs = body.Limits.w / 2u;
+	uint rounds = min(counters.words[COUNT_ROUND_PAIRS], pairs);
+	uint hulls = min(counters.words[COUNT_HULL_PAIRS], pairs);
+	uint manifolds = min(counters.words[COUNT_MANIFOLDS], body.Limits.z);
+	Put(0u, counters.words[COUNT_ACTIVE]);
+	Put(1u, rounds);
+	Put(2u, hulls);
+	Put(3u, manifolds);
+	// Four for each body simulated, as `body-world.glsl` keeps.
+	uint world = min(counters.words[COUNT_WORLD_PAIRS], body.Limits.y * 4u);
+	Put(4u, world);
+	Put(5u, counters.words[COUNT_OLD_MANIFOLDS]);
+	counters.words[TOTAL_WORLD_PAIRS] = world;
+	counters.words[TOTAL_PAIRS] = rounds + hulls;
+	counters.words[TOTAL_MANIFOLDS] = manifolds;
+	uint start = 0u;
+	for (uint colour = 0u; colour < BODY_COLOURS; colour++) {
+		uint count = counters.words[COUNT_COLOURS + colour];
+		counters.words[COLOUR_STARTS + colour] = start;
+		start += count;
+		Put(8u + colour, count);
+	}
+}

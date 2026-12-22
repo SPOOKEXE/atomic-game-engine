@@ -5,13 +5,20 @@
 //
 // `Editor` keeps a reference to each by its old name, so call sites read
 // `Renderer.X` and `FreeEyes[i]` as before. Include this from a file that
-// needs one of the nested types (`FreeEye`, `PreviewedTrack`, `AdornmentView`
-// and the others defined below); a file that
-// only calls the renderer includes `engine/render/Renderer.hpp` instead.
+// needs one of the nested types (`FreeEye`, `PreviewedTrack` and the others
+// defined below); a file that only calls the renderer includes
+// `engine/render/Renderer.hpp` instead.
 //
 // @tier L13 · client
 
+#include "LocalizationPanel.hpp"
+#include "PhysicsSettings.hpp"
+#include "PlayedSounds.hpp"
+#include "RenderPipelineDocumentAdapter.hpp"
+#include "RenderPipelineFrames.hpp"
+#include "RenderPipelineWorkspace.hpp"
 #include "ScriptEdits.hpp"
+#include "StreamingPanel.hpp"
 
 #include <engine/core/GpuTraffic.hpp>
 #include <engine/game/Game.hpp>
@@ -19,6 +26,7 @@
 #include <engine/gui/Highlights.hpp>
 #include <engine/gui/Input.hpp>
 #include <engine/imagegraph/Content.hpp>
+#include <engine/parallel/Tasks.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/SurfaceView.hpp>
 #include <engine/render/compute/ImageGraphMeshes.hpp>
@@ -26,6 +34,7 @@
 #include <engine/render/interface/AdornmentGeometry.hpp>
 #include <engine/render/interface/InterfacePass.hpp>
 #include <engine/render/interface/ViewportFrames.hpp>
+#include <engine/render/presentation/RenderCameras.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/render/resources/EditableImages.hpp>
 #include <engine/render/resources/EditableMeshes.hpp>
@@ -33,13 +42,15 @@
 #include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/DrawInstance.hpp>
-#include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/content/TextureCatalogue.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
 
+#include <atomic>
+#include <client/Videos.hpp>
 #include <studio/Editor.hpp>
 #include <unordered_map>
 #include <vector>
@@ -112,35 +123,6 @@ namespace studio {
 		engine::game::PropertyValue After;
 	};
 
-	// One viewport's adornments: its own geometry, whose shape reuse needs
-	// the same world every frame, and the panel-space primitives last drawn
-	// from it. Those are replayed while the geometry revision and every
-	// projection input repeat, so a still camera skips reprojection.
-	struct Editor::AdornmentView {
-		struct Line {
-			float FromX = 0.0f, FromY = 0.0f, ToX = 0.0f, ToY = 0.0f;
-			uint32_t Colour = 0;
-			float Width = 0.0f;
-		};
-		struct Face {
-			std::array<float, 8> Points{};
-			uint32_t Colour = 0;
-		};
-		engine::render::AdornmentGeometry Geometry;
-		std::vector<Line> Lines;
-		std::vector<Face> Faces;
-		// Geometry lines counted against the segment cap when this was projected.
-		size_t Attempted = 0;
-		bool Valid = false;
-		uint64_t GeometryRevision = 0;
-		// Every input projection reads, compared bit for bit.
-		std::array<float, 16> Matrix{};
-		std::array<float, 3> Eye{};
-		std::array<float, 5> Image{};
-		std::array<float, 4> Slot{};
-		float StyleAlpha = 0.0f;
-	};
-
 	// Input override edit queued for application to an instance.
 	struct Editor::PendingImageGraphInput {
 		// World containing the target instance.
@@ -153,10 +135,27 @@ namespace studio {
 		bool Reset = false;
 	};
 
+	// The videos of one world a viewport shows; see `Editor::PumpVideos`.
+	struct ViewportVideos {
+		client::VideoStage Stage;
+		// The residency namespace its textures are in.
+		engine::core::Name Owner;
+		// The pump that last found the world on screen.
+		uint64_t Pass = 0;
+	};
+
+	// What the name typed in the Render Pipeline panel's dialog is for.
+	enum class RenderPipelineNaming : uint8_t { None, NewProfile, SaveAs, MakeSubsystem };
+
 	struct EditorState {
 		engine::render::Renderer Renderer;
+		// Read by the pipeline panels; see `studio::RenderPipelineFrames`.
+		studio::RenderPipelineFrames RenderPipelineFrames{Renderer};
 		std::vector<engine::render::SurfaceView> Surfaces;
 		std::unordered_map<engine::core::Name, engine::render::ParticleFrame> ParticleFrames;
+		// Each drawn world's device bodies, kept so a quiet field is copied once.
+		std::unordered_map<engine::core::Name, std::vector<engine::render::GpuBodyFieldView>> BodyFields;
+		std::unordered_map<engine::core::Name, engine::render::GpuBodyObstacles> BodyObstacles;
 		std::unordered_map<engine::core::Name, std::unordered_map<Entity, Editor::PreviewedTrack>>
 			AnimationPreviews;
 		std::vector<Editor::FreeEye> FreeEyes;
@@ -166,9 +165,17 @@ namespace studio {
 		// merged in. Rebuilt per viewport; kept for their capacity.
 		engine::gui::HighlightFrame Highlights;
 		engine::gui::HighlightFrame ReplicaHighlights;
+		// One per panel, indexed like `Overlays`; see `Editor::ResolveAdornments`.
+		std::vector<engine::render::AdornmentGeometry> Adornments;
+		// The lines diagnostics add to the viewport being built. Kept for capacity.
+		std::vector<engine::render::AdornmentLine> DiagnosticLines;
 		engine::render::LightPathGeometry LightPathProbes;
 		std::unordered_map<std::string, Editor::PreviewBounds> PreviewMeshBounds;
 		std::unordered_map<uint32_t, engine::scene::FlipbookFacts> ContentTextureFacts;
+		// The shapes of the mounted content, merged into each world as it opens.
+		//
+		// arch-waiver ecs-copy: content belongs to the editor and every world gets its own
+		// copy.
 		engine::scene::CollisionShapes ContentShapes;
 		engine::imagegraph::Content ImageGraphContent;
 		std::unordered_map<uint64_t, Editor::AppliedImageGraph> AppliedImageGraphs;
@@ -178,15 +185,66 @@ namespace studio {
 		engine::render::EditableMeshUploader EditableMeshes;
 		engine::render::EditableImageUploader EditableImages;
 		engine::render::ImageGraphMeshUploader ImageGraphMeshes;
+		PlayedSounds Sounds;
+		client::VideoLibrary Videos;
+		// By `Store::Identity`. After the library, whose worker they hold.
+		std::unordered_map<uint64_t, ViewportVideos> VideoStages;
 		engine::render::InterfacePass GameInterface;
 		engine::render::ViewportFrames ViewportImages;
+		// By `Store::Identity`, so two panels on one world share its pictures.
+		std::unordered_map<uint64_t, engine::render::RenderCameras> RenderCameras;
 		engine::game::UniverseFileOptions UniverseFileSettings;
 		engine::game::PreparedWorldImport PreparedWorld;
+		struct WorldImportTask {
+			// Set to give up waiting for content. Before `Work`, which reads it
+			// until it ends.
+			std::atomic<bool> Cancelled{false};
+			engine::parallel::Arrival<bool> Prepared{"world import"};
+			engine::parallel::TaskScope Work{
+				"studio.world-import",
+				engine::parallel::TaskLane::Background,
+				engine::core::ProfileCategory::Assets
+			};
+		};
+		// Reset by Shutdown, which waits for a running import to end.
+		std::unique_ptr<WorldImportTask> WorldImport;
+		// Cell bundles a worker fetches for a game being opened or imported. The
+		// worker touches `Cells` and the atomics until it ends.
+		struct CellWaitTask {
+			const char *Title = "";
+			std::atomic<bool> Cancelled{false};
+			std::atomic<float> Fraction{0.0f};
+			FetchedCells Cells;
+			std::function<void(FetchedCells &)> Then;
+			engine::parallel::Arrival<bool> Fetched{"cell bundles"};
+			engine::parallel::TaskScope Work{
+				"studio.cell-bundles",
+				engine::parallel::TaskLane::Background,
+				engine::core::ProfileCategory::Assets
+			};
+		};
+		// Reset by Shutdown, like the import.
+		std::unique_ptr<CellWaitTask> CellWait;
 		engine::game::GameInfo PendingUniverseOpenInfo;
 		engine::render::ShaderCompiler MaterialPreviewCompiler;
 		// The GPU Traffic panel's copy of `core::GpuTraffic`, refreshed each
 		// frame it draws unless paused.
 		engine::core::GpuTrafficSample GpuTraffic;
 		ScriptEditCapture ScriptEdits;
+		LocalizationPanel Localization;
+		StreamingPanel Streaming;
+		PhysicsSettingsPanel PhysicsSettings;
+		// The document the Render Pipeline panel edits. Its canvas is drawn by
+		// `Editor::RenderPipelineCanvas`.
+		RenderPipelineWorkspace RenderPipelines;
+		// The generation of `RenderPipelines` the canvas was last told about, and the
+		// document it showed then.
+		uint64_t RenderPipelineGeneration = 0;
+		std::pair<engine::core::Name, size_t> RenderPipelineShown;
+		RenderPipelineNaming RenderPipelineNamed = RenderPipelineNaming::None;
+		// Whether the open name dialog has a refusal to show.
+		bool RenderPipelineNameRefused = false;
+		// What the Properties panel offers an effect component.
+		render_pipeline::EffectNodeCache RenderEffects;
 	};
 }

@@ -24,7 +24,14 @@ namespace engine::render {
 		SpatialDepthFrameStatus Status(SpatialDepthFrameKey frame) const;
 		bool SetInfo(SpatialDepthFrameKey frame, const SpatialDepthFrameInfo &info);
 		std::optional<SpatialDepthFrameInfo> Info(SpatialDepthFrameKey frame) const;
-		bool Reserve(SDL_GPUDevice *device, SpatialDepthFrameKey frame, uint32_t width, uint32_t height);
+		// @param format The format of the depth buffer `Record` will copy.
+		bool Reserve(
+			SDL_GPUDevice *device,
+			SpatialDepthFrameKey frame,
+			uint32_t width,
+			uint32_t height,
+			SDL_GPUTextureFormat format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT
+		);
 		bool Record(SDL_GPUCommandBuffer *command, SpatialDepthFrameKey frame, SDL_GPUTexture *source);
 		bool Publish(SpatialDepthFrameKey frame);
 		// Call only after the command is canceled or its submission fence signals.
@@ -49,6 +56,7 @@ namespace engine::render {
 			SpatialDepthFrameKey Key;
 			SpatialDepthFrameInfo FrameInfo;
 			uint32_t Width = 0, Height = 0, Pins = 0;
+			SDL_GPUTextureFormat Format = SDL_GPU_TEXTUREFORMAT_INVALID;
 			bool Reserved = false;
 			bool Recorded = false;
 			bool Ready = false;

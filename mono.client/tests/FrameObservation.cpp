@@ -3,6 +3,7 @@
 #include "ImageChecks.hpp"
 
 #include <engine/core/Paths.hpp>
+#include <engine/testing/JoiningThread.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <SDL3/SDL.h>
@@ -11,7 +12,6 @@
 #include <array>
 #include <client/Client.hpp>
 #include <fstream>
-#include <thread>
 
 TEST_SUITE_ID("client.frame-observation")
 TEST_DEPENDS("client.imagechecks")
@@ -39,11 +39,11 @@ TEST_CASE("frame subscriptions reject wrong thread and late registration", "[cli
 	auto lease = client::SubscribeClientFrames(owner, {}, [](auto) {});
 	REQUIRE(lease);
 	std::string wrongThreadFailure;
-	std::jthread worker([&] {
+	engine::testing::JoiningThread worker([&] {
 		auto wrongThread = client::SubscribeClientFrames(owner, {}, [](auto) {});
 		wrongThreadFailure = wrongThread.Failure();
 	});
-	worker.join();
+	worker.Join();
 	CHECK(wrongThreadFailure == "frame subscription belongs to another thread");
 	REQUIRE(client::BeginClientFrameObservation(owner));
 	auto late = client::SubscribeClientFrames(owner, {}, [](auto) {});

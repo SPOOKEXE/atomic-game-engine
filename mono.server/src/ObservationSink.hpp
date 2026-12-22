@@ -24,16 +24,18 @@ namespace server {
 		// local world's default portal trace id.
 		bool Open(const std::filesystem::path &directory, std::string process, uint64_t trace);
 
+		// Turns the physics and replication hook families on in every local world
+		// that does not record for this sink yet. Call before a tick, so a new
+		// world's first tick is in the file.
+		void Attach(engine::world::Universe &worlds);
+
 		// Writes records produced since the last call for every local world.
 		void Collect(engine::world::Universe &worlds);
 
 	  private:
 		struct Cursor {
 			uint64_t Portal = 0;
-			uint64_t PhysicsTick = 0;
-			uint64_t PhysicsStep = 0;
-			int PhysicsBoundary = -1;
-			bool Traced = false;
+			uint64_t Physics = 0;
 		};
 
 		std::ofstream Out;

@@ -1,4 +1,195 @@
-# Extreme physics streaming spatial
+# Extreme physics, spatial casts and raycasts
+
+## Build plan
+
+The notes under [Source notes](#source-notes) are ideas, not a design. This
+section is what gets built, and where a note was changed to fit this engine.
+
+### Two tiers, one rule
+
+| Tier | Where it runs | What it may decide |
+|---|---|---|
+| Gameplay bodies | CPU, `physics::PhysicsWorld`, fixed tick | Everything: scripts, replication, replays |
+| Device bodies | GPU, `GpuBodyField` | Nothing in a tick: debris, rubble, loose props |
+
+A GPU result arrives frames late and differs between vendors, so a fixed tick
+never reads one. That keeps replays byte-identical. Device bodies collide with
+the gameplay world; gameplay bodies do not feel device bodies.
+
+### Slices
+
+| Slice | What it is | Done when |
+|---|---|---|
+| X1 device bodies | `GpuBodyField`: spheres, boxes, capsules and hulls on the GPU. Cell hash with a counting sort in Morton order, indirect narrow phase and solve, sleeping, drawn from the simulated buffer with no readback | 100,000 colliding and 1,000,000 mostly asleep bodies run in `release` with the GPU time stated, and a pile rests without sinking or exploding |
+| X2 packed state | 16 to 32 bytes of hot state a body: position quantised to the field's bounds, smallest-three rotation, half-float velocities, flags | The packed and full-float runs rest within a stated tolerance, and bytes a body are reported |
+| X3 world proxies | Gameplay colliders near the field uploaded as primitives, hulls and mesh triangles through the R08 trees, changed rows only | Debris rests on terrain, meshes and moving platforms |
+| X4 device contact events | Layer and event mask, enter, stay, exit and impulse threshold, atomic append to a bounded ring, delayed readback with a visible overflow count | A burst reports the same events as a CPU check of the same poses |
+| X5 batched casts | Flat request buffers for rays and swept spheres against R08 trees and the device body cells, one dispatch, delayed results | GPU and CPU hits agree; rays a second stated for both |
+| X6 a million parts | Gameplay world with a million parts, nearly all still: static and sleeping bodies cost nothing a tick, queries stay logarithmic, only awake rows are visited | `release` tick, query and memory figures for 10,000 awake of 1,000,000 |
+| X7 compound collision | Convex decomposition of a dynamic mesh at bake, and an enclosing hull used as the early reject | A concave dynamic prop rests and interlocks correctly |
+| X8 hydration rings | Full simulation near an interest source, static and query-only further out, nothing beyond. Driven by the interest sources of [world streaming](world-streaming.md) | Bodies cross rings without popping, sinking or losing contact events |
+| X9 camera-relative space | Transforms leave the CPU relative to the eye, so far-out worlds do not shake | A scene 1,000 km from the origin renders and simulates like one at the origin |
+
+### Where the slices stand
+
+Timings are of one 1/60 s step on an RTX 4090, from `just gpu-body-field-bench`
+in the `bench` preset, sleep off unless stated.
+
+| Slice | State |
+|---|---|
+| X1 | Landed: spheres, boxes, capsules and hulls. 100,000 mixed bodies cost 1.3 ms falling, 2.9 ms landing and 6.4 ms piled, and 2.0 ms once asleep; 1,000,000 cost 2.7 ms with 31,000 awake and 2.2 ms with 5,000. A pile rests with its lowest centres 9 cm off the floor and 95 of 100 overlaps under 4 cm. Drawing 100,000 at rest adds 3.0 ms to a 1280 by 720 frame. `Rubble` is the demo |
+| X2 | Landed. 32 bytes of state a body packed, 64 as full floats; a ten-box column rests within 6 mm of its full-float twin. Step times match within noise, and work buffers dwarf the state: 246 MB against 249 MB for 100,000 |
+| X3 | Landed. Boxes, spheres, cylinders, capsules, baked hulls, compounds and meshes inside a field that collides with the world go to the device as one R08 instance each, rows sent only when they change. Each body finds its colliders through the R08 trees, then its contacts; a moved collider wakes what sleeps near it, and a moving one carries what rests on it. `render/tests/bodies/WorldBodies.cpp` rests 200 boxes on a floor, a ball, a ramp and a hull, 160 bodies in a rippled mesh bowl, and 9 boxes on a sliding platform, none deeper than 3 cm. 100,000 bodies on 18,432 triangles of hills and 64 pillars cost 1.8 ms falling, 3.2 ms landing, 7.2 ms piled and 2.4 ms asleep, and none fell through |
+| X4 | Landed. Shapes ask for enter, stay and exit by layer and least push; the device appends to a list of 4,096 that comes back with the report, and what does not fit is counted there, in the log and in `render.device_bodies.lost`. `render/tests/bodies/BodyEvents.cpp` bursts 160 bodies and checks every step's events against the poses that step started from: about 52,000 events and no disagreement, setting aside some 100 pairs within 0.1 mm of a limit. A box is checked against the walls, and against other bodies only to begin before it ends. With every shape of 100,000 bodies asking, a step cost 5.6 ms landing and 12.2 ms piled against 5.6 and 12.7 in silence, on a card a game was using too |
+| X5 | Landed. `QueueGpuCasts` takes up to 65,536 rays or swept balls and answers some frames later, through R08's trees for colliders and the bodies' own cells for bodies. `render/tests/bodies/BodyCasts.cpp` builds the same poses as physics colliders: rays agree within 1 mm, and each ball lies between what physics says for balls 2 mm narrower and 3 mm wider, within 1 cm. 65,536 casts from above into 100,000 settled bodies on the terrain, `bench`, beside a running game and builds: rays 30 million a second against 4.4 million from physics on 24 threads, balls of 0.1 m 18 million against 0.05 million, of 0.5 m 14 million against 0.04 million. Physics sweeps a ball by looking at everything in the box around its whole path |
+| X6 | Landed. `just million-parts-bench` builds a town of 4 m plots, half the parts anchored and half asleep, with 10,000 crates pushed about. On a Ryzen 9 9900X in the `bench` preset a tick costs 10.6 ms with 1,000,000 parts and 7.3 ms with 100,000, and 12.0 and 8.6 ms while 20 sleepers are knocked and 4 anchored parts swapped every tick. No stage walks what is still; the 3 ms between the two are the moving crates looking up neighbours in a bigger index. One query, 1,000,000 against 100,000 parts: a ray down 1.6 and 1.0 us, a level 200 m ray 16.0 and 3.5, a slanted one 7.9 and 3.6, a ball swept 50 m 24.1 and 11.9, a 6 m box 9.0 and 5.8. Memory is 1,330 bytes a part, 641 of them physics. The default limits take the whole town opening awake, and it is asleep after 261 ticks and 23 s |
+| X8 | Landed as the cell simulation of [world streaming](world-streaming.md): cells run near an interest source, rest but stay solid further out, and leave the world past that. `mono.complexsims/suites/physics/tests/e2e/SimulationRings.cpp` stops a pile three times, once in mid air, and ends within 1 cm of a twin that never stopped; a resting cell gives the same count of contacts begun and ended. A crate thrown into a resting cell waits at the edge with its velocity and lands when somebody comes. Device bodies do not rest: a field runs until its cell leaves the world |
+| X9 | Landed as a world origin that follows; see below. What holds an origin still, and what one world is for, is listed there |
+
+### Changed from the notes
+
+- **Continuous collision on the CPU keeps exact sweeps.** Speculative contacts
+  alone are used for device bodies, where a ghost contact is only cosmetic.
+- **One acceleration structure is shared by R08, X3 and X5.** Physics keeps its
+  own CPU indexes: a fixed tick cannot wait for a device.
+- **Hardware ray tracing sits behind a capability.** SDL GPU has to expose it
+  first. Compute traversal is the path that always exists.
+- **Foliage impostors, scattered vegetation and virtual shadow maps** are the
+  v0.28 R5 and v0.29 renderer residency items. They are rendering programs with
+  their own roadmap rows, and the notes stay here as their source.
+
+### X9 world origin
+
+The slice row says relative to the eye. What is built is relative to a world
+origin that follows the eye and the bodies, which gives the render the same
+small numbers and also gives them to physics, the wire and saves. Positions stay
+float; nothing switches to double.
+
+**One origin a world.** `world::WorldOrigin` is a resource: a whole number of
+steps on each axis and the step, a power of two in metres (1,024 by default). A
+place in the world is `Steps * Step + Transform`. Every `Transform` is relative
+to it, so everything near the origin has float's full precision: 0.25 mm at
+2 km.
+
+**A shift is exact where it matters.** `ShiftWorldOrigin` moves the origin by
+whole steps and every root-space position the other way. Taking a multiple of a
+power of two away from a float that ends up nearer zero loses no bit, so a body
+near the new origin is where it was to the last bit, and a body far away was
+already imprecise. The shift runs at the `PreSimulation` barrier, before
+physics, and each owner of world-space state moves its own:
+
+| Owner | What moves |
+|---|---|
+| scene | `Transform`, `PreviousTransform`, attachments pinned to nothing, streaming leases, wetness strokes, wormhole riders, physical particles, stored cells |
+| physics | Warm-start contact points, joints pinned to the world; the static index rebuilds; nothing wakes and no contact is lost |
+| effects | Particles on the CPU, the noise that pushes every particle, and the points of every trail |
+| deform | Cloth, soft bodies with their tissue, strands, and the body surfaces they press on |
+| script | Placement tweens, and where a character last saw its target. What a script keeps itself follows `OriginMoved` |
+| replication, client | Snapshot history, and the local player's prediction |
+| render | Particles on the device: one compute pass adds the move to every row before anything is born |
+| world | `CellGrid` adds the origin in double, so a cell keeps its coordinate and name across a shift |
+
+An owner registers its part once with `world::RegisterOriginShift`. State that
+is rebuilt from `Transform` each tick needs nothing. What nobody can move
+registers a hold with `world::RegisterOriginHold`: while a world has one, its
+origin stays, and the log says which feature holds it. The holds are weather, a
+device body field, a far model outside the world and a wormhole to another
+world. A row a shift leaves more than 4,096 m behind keeps its place in double
+(`world::FarPlace`), so a trip out and home gives it back to the bit. `scene::FollowWorldOrigin`
+runs as `scene.world-origin`, which every host that registers the cell
+simulation gets.
+
+**When it moves.** `WorldStreamingService.OriginDistance` is zero by default,
+which means never, so no world changes until its author asks; 2,048 m is a good
+value. Then, when the middle of everybody is farther than that from the origin,
+the origin moves to the step nearest that middle. Everybody is the players'
+characters, or the streaming leases in a world with none, or the active camera
+in a world with neither. When they lie as far from their middle as the middle is
+from the origin, the origin stays, because moving would take it away from
+somebody. `WorldOrigin::Spread` says how far apart they were. Only the authority
+decides; a replica follows.
+
+**One world, one origin.** Decided. Players far apart in one world share its
+origin, and a region too far off is a world of its own, joined by a portal. An
+origin for each island would have given `Transform` two meanings in one store.
+
+- One origin serves 8.2 km: 4,096 m to each side, where a position still holds
+  half a millimetre. Keep everybody who is in the world at one time inside that.
+- The world itself may be far larger when its players travel together, since the
+  origin goes with them. Cells reach 65,536 m of range and any distance in name.
+- Players who part for good, such as two planets or two ends of a continent, get
+  a world for each region. Build each around its own zero, inside those 4,096 m,
+  and put a `Wormhole` with `DestinationWorld` where they meet: a mouth to
+  another world keeps both origins where they are.
+- The host logs a warning once when players in one world are more than 8.2 km
+  apart, or are that far from an origin that cannot follow, and says what to do.
+  Validate in the World Streaming panel says the same of spawns and cells, and
+  when `OriginDistance` is set where something keeps the origin still.
+
+**Scripts.** Decided. A `Vector3` a script reads is relative to the origin, as
+every `Transform` is. `WorldStreamingService` has, in Luau and JavaScript:
+
+- `OriginMoved(shift)`: add `shift` to every position kept in a variable. It
+  fires at the head of the script step of the tick the origin moved on, before
+  any other signal, task or new script, and before a frame's `RenderStepped` and
+  a remote event's handlers. Several moves since the last step are one. A script
+  in a resting cell hears it as well. It comes from the difference between two
+  origins and nothing else, so a replay fires it on the same ticks.
+- `GetOrigin()`, `ToAbsolute(position)` and `FromAbsolute(point)`. An absolute
+  place is a table of the numbers `X`, `Y` and `Z`. They are doubles, so it stays
+  exact where a `Vector3` would be metres apart.
+
+```luau
+local streaming = game:GetService("WorldStreamingService")
+local home = streaming:ToAbsolute(workspace.SpawnLocation.Position) -- save or send this
+local target = Vector3.new(120, 4, 60)
+streaming.OriginMoved:Connect(function(shift)
+	target += shift
+end)
+local back = streaming:FromAbsolute(home) -- where home is now
+```
+
+A client's origin follows the server's a little later, so a position in a remote
+event or a data store goes as an absolute place.
+
+**Wire.** Every delta and every chunk of a snapshot, both ways, starts with the
+origin its positions are relative to, so the two cannot be applied apart. A
+replica moves to that origin before it writes a row. The server moves what a
+client claims from the client's origin to its own. A position crosses as 16 bits
+an axis over 2,048 m either side of the origin. One past that on any axis
+crosses as three floats, marked by the one code the grid never uses: 18 bytes a
+row for 10, exact, and outside the pose lane. So nothing is clamped, and only
+what is out there pays.
+
+**Render.** Draws `Transform` as it is. The camera stays within
+`RebaseDistance` of the origin, so no eye-relative pass is needed for this slice.
+
+**Saves and cells.** The origin is saved with the world, in a world document
+too. A stored cell and a baked bundle each say which
+origin they are relative to and come back moved by the difference. A file made
+at the world's zero has the bytes it had before: the origin is in version 2 of
+both formats, which is written only away from zero.
+
+**The test.** `mono.complexsims/suites/physics/tests/e2e/WorldOrigin.cpp`: a crate pushed at 18 m/s
+slides into a wall beside a sleeping stack, once at zero and once 1,000 km out
+with the origin following it in 4 m steps. It crossed 7 shifts. The paths agree
+to 0.05 mm, the stack sleeps through every shift, and the same contacts begin
+and end. The same scene in plain float drifts 0.46 m, so the test can tell.
+`replication/tests/WorldOrigin.cpp` moves a replica with its authority,
+`world/tests/WorldOrigin.cpp` checks the shift, the codec and cell names, and
+`mono.complexsims/suites/physics/tests/e2e/SimulationRings.cpp` brings a stored pile back after a shift.
+
+**Known limits.**
+
+- The origin of a replica is its host's. A replica that uses a held feature of
+  its own, such as weather only it shows, is warned in the log and moved anyway.
+- A model stored outside the world holds the origin once a move would leave it
+  more than 4,096 m away.
+- `replication::Rewind` has no users yet and is not moved. Whoever uses it has to
+  register its part.
+
+## Source notes
+
 To handle 100,000 3D collisions in real time:
 - combine a GPU-accelerated spatial hash grid with simplified bounding volumes (like spheres or AABBs) and Data-Oriented Design (SoA) to eliminate the O(n²) bottleneck.
 - Broad-Phase Culling (The Spatial Partition - divide world into grid, sweep and prune, bounding volume hierarchy) -> Narrow-Phase Simplification (no-square-roots for sphere-to-sphere, axis-aligned bound boxes, avoid mesh colliders since expensive) -> Hardware & Memory Optimization (compute shaders, structure of arrays, bitonic/counting sort, multi-core / multi-shader processing in one call).
@@ -155,5 +346,3 @@ markdown
       - Persistent GPU Texture Atlas for G-Buffer Impostors (Albedo, Normal+BakedShadow, Depth).
       - Parallax-error priority queue: schedules 2–4 offscreen impostor re-bakes per frame based on camera translation/sun delta.
       - Hierarchical Chunk Impostors for horizon tiles (bakes terrain + foliage + canopy shadows into single cards).
-Use code with caution.
-Would you like the HLSL/GLSL shader logic for parallax-triggered impostor baking and conservative depth blending, or should we look at how R08 path tracing handles these impostor proxy cards?

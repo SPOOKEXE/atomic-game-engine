@@ -1,182 +1,99 @@
 # world - module invariants
 
-L4. Universe and worlds, above storage and below everything that draws.
+L4, `shared` tier. Universe, worlds, the buses between them, hosts and streaming
+cells. Below everything that draws, and below `physics`.
 
-## The Universe hands out identifiers, never stores
+## Reaching a world
 
-`ecs/AGENTS.md` says this layer "hands out identifiers, never stores, and
-`Store` is the type it is refusing to hand out". That is the rule this module
-exists to enforce.
+- The `Universe` hands out ids and never a store. `Enter` runs a body against the
+  store on the driver thread while nothing ticks, and takes the reference back.
+  A `Store &` that is kept ends thread-per-world and process-per-world.
+- One world names another only through a bus, with a `core::Name`. Worlds share
+  nothing else. No type here pairs a world with an entity.
+- Creating, destroying and suspending worlds, bus traffic and deferred signals
+  all happen at the barrier, on the driver thread. Only ticks run in parallel.
+  `Reconfigure` applies at once because it moves no world in the list.
 
-There is no `Universe::Get(WorldId) -> Store &`. Reaching a world's storage is
-`Enter`, which runs a body against the store **on the driver thread, while
-nothing is ticking**, and takes the reference away again when it returns. A
-long-lived `Store &` is what makes thread-per-world and process-per-world
-different things; a scoped one does not.
+## Ticking
 
-The day a world lives in another process, `Enter` on it is a request rather
-than a call. Nothing above this line has to change for that, because nothing
-above this line ever held the store.
+- Worlds are one parallel batch. A tick must not block: it would stall every
+  other world. A bus call returns a `Ticket` and its reply comes next tick.
+- A world runs on a different thread most ticks, and `EachParallel` inside a tick
+  runs inline.
+- `TickRate`, `PhysicsTickRate` and `ReplicationTickRate` are separate. Zero on
+  the last two follows the tick. This module cannot name `physics`, so whoever
+  changes the physics rate also pushes it into the store, or nothing changes.
+- The replication rate is charged in simulated seconds, and `World::Tick` holds
+  the change bits until a tick is published. Cleared early, a write never reaches
+  a client.
+- `TakeReplicationTick` answers once for each published tick. Asking uses it up.
+- `Reconfigure` never renames (`Rename` does that, for the registry too) and does
+  not reset the timestep, which would skip time.
 
-## A world names another world only through the bus
+## Buses
 
-Everything crossing goes through a bus - MessagingService, MemoryStore,
-DataStore, Teleport, Channel - so routing is hub-and-spoke rather than a mesh,
-ordering is decided in one place, and there is no type in this module that pairs
-a world with an entity.
+- The barrier applies traffic by sender name text, then sequence. Never order by
+  `Name::Id()`: it depends on which name this process saw first, so a restored
+  universe would apply the same traffic in another order.
+- Delivery is at most once and nothing retries. Every failure is a `BusStatus`
+  and none is silent.
+- A world opens a channel before it receives on it. `ChannelQueueLimit` bounds
+  what one barrier may queue for a world and `ChannelsPerWorld` how many it may
+  hold. The router counts, so `OpenChannel` returns a ticket. Never close an idle
+  channel for a world; its holder did not ask for that.
 
-`v02v03.md` §2.7 has the reasoning. The short version: the cross-world entity
-reference is the type that would have broken "nothing crossing a world boundary
-is a pointer", and it does not exist. **A destination is a `core::Name`, and that
-is the whole of what a world may know about another one** - Teleport and Channel
-carry one, and neither can be turned into a handle by anybody holding it.
+## Failure
 
-## A channel is `(world, channel)`, and both halves are enforced
+- A system that throws faults one world, which stops as `Faulted`. A crash takes
+  the whole host. Do not catch `SIGSEGV`: the heap may be corrupt for the
+  neighbours too. A world that cannot bear that asks for `Isolation::Dedicated`.
 
-`Postbox::SendTo` addresses a **named channel on a named world**, and the
-receiving world opens the channel first. Three rules a reviewer should hold to:
+## Placement and hosts
 
-- **The channel is what keeps two subsystems apart.** v0.15's cut was one
-  unnamed pipe per pair of worlds, so a match controller and a chat relay talking
-  between the same two worlds each heard the other's traffic and had to tell it
-  apart by inspecting the payload. A channel nobody opened is `NoSuchChannel`
-  rather than a delivery, which is the same distinction the bus can enforce.
-- **Every failure is a `BusStatus` and none is a silent drop.** `SendTo` always
-  asks for a reply, so there is always a carrier: `NoSuchWorld`, `NoSuchChannel`,
-  `WorldNotReady`, `Overflow`, or no ticket at all when the world is over budget.
-  `Bus.hpp` carries the table. Delivery is at-most-once and nothing retries -
-  only the sender knows whether re-sending is correct.
-- **The queue is bounded and the bound is observable.**
-  `UniverseSettings::ChannelQueueLimit` caps how many channel deliveries one
-  world may have queued for it in one barrier, and the senders past it are told
-  `Overflow`. An unbounded queue between two worlds is a memory leak with extra
-  steps; a silently bounded one is a game that works until the day it is busy.
-- **The table is bounded too, and by an authority rather than by the world.**
-  `UniverseSettings::ChannelsPerWorld` caps how many channels one world may
-  *hold*, and an open past it is `TooManyChannels`. The queue bound is a rate and
-  this one is a total: a world opening a distinct channel every tick leaves an
-  entry behind each time, and every entry is live universe state a snapshot
-  carries. It is the router's count and not the world's, which is why
-  `Postbox::OpenChannel` hands back a ticket where `CloseChannel` and the two
-  `Messaging` equivalents hand back a boolean - a world cannot answer a total it
-  does not hold, so the barrier answers and the reply carries it. **Closing an
-  idle channel on the world's behalf is a different feature and is deliberately
-  not here:** a channel that goes away while somebody still holds its signal is
-  a failure the opener never asked for, and this refusal is one it did.
+- `DecidePlacement` is pure: rows in, a name out, ties by host name. No clock,
+  socket or process.
+- A world is placed once, and again only when the link to its host is lost. No
+  move evens out load, because a move rolls everybody back to a checkpoint.
+- `LossLimit` hosts lost in a row, none lasting `SETTLED_SECONDS`, holds the world
+  down. A loss before the host was told to run it does not count.
+- A checkpoint gets one try. If the host is lost again before it settles, the
+  world is built from the game.
+- The driver never waits for a host inside a tick. Traffic for a world between
+  hosts is dropped and counted in `DeliveriesDropped`: kept, it would replay into
+  a world that went back in time.
 
-## Barrier order is the sender's *name*, never its `Name::Id()`
+## Shards and cells
 
-The barrier applies traffic in `(From.Text(), Sequence)` order, and both halves
-are recorded in the envelope. Neither depends on scheduler timing, on which
-worker claimed a world, or on the order the registry happened to be walked in.
+- `Driver::Distribute` runs one world as shards `Town`, `Town~1` and so on. The
+  driver's `CellTable` is the only one that counts. `TickExchangeHost` refuses a
+  whole Begin whose grant or table revision is not the one it holds, or that
+  leaves out a shard it runs.
+- A shard opens at its first Begin, when it is known what it owns. One whose load
+  digest differs is closed, because one handle would name two things. The others
+  go on without a missing shard.
+- A `GroupCell` is off the grid, and its coordinate says nothing about where it
+  is. Ask `CellSpace` for the owner and bounds, never `CellGrid`.
+  `CellTable::PlaceGroups` places groups by their centre before the table goes
+  out.
 
-**`Name::Id()` is not a substitute and the router used it until v0.17.** An id is
-handed out in interning order, so it depends on which world was named first *in
-this process*: a universe restored from a snapshot interns in file order where
-the run that wrote it interned in creation order, and the same two envelopes then
-apply in the opposite order. `BusRouter::SortedKeys` had already been given this
-exact argument for the snapshot codec - the barrier's sort simply had not been.
+## Checkpoints and spills
 
-The cost is a string compare where there was an integer one, over a range that is
-already nearly sorted because each world's outbox is ordered by construction.
+- `CheckpointAssembly` gives a whole copy or nothing. The link carries one
+  `CHECKPOINT_PIECE_BYTES` piece a tick, so tick traffic is not held up.
+- A restored world has empty mailboxes: what it had posted has been applied.
+  Scripts start again, physics caches are gone, and so is anything on the old
+  host's disk. End what must not come back, as `script::AbandonPortalTransfers`
+  does.
+- A `CellSpill` belongs to one run and is not a save. `Put` never loses bytes; on
+  a disk fault the caller puts the cell back. A start deletes only a leftover it
+  can prove: name, lock file, free lock and known contents. Never give it a path
+  that came from a game or a script.
+- A checkpoint includes spilled cells, because another host cannot read this
+  disk.
 
-## Worlds are the batch
+## Determinism
 
-Ticking the local worlds is one `Jobs::For` over them, not a thread per world.
-So:
-
-- **A world tick must not block.** It occupies a pool worker; blocking one
-  stalls every other world in the host. Bus calls return a `Ticket` and the
-  reply lands next tick. There is no synchronous path from inside a tick.
-- **A world is bound to a different thread most ticks**, because whichever
-  worker claims it runs it. That is why `Store::Owner` is atomic.
-- **`EachParallel` inside a world tick runs inline**, because the pool is
-  already claimed. That changes timing and not results - see
-  `parallel/AGENTS.md`.
-
-## Three rates per world, and only one of them is a tick
-
-`WorldSettings` carries `TickRate`, `PhysicsTickRate` and `ReplicationTickRate`.
-They are three separate numbers because they are paid for separately: the tick
-is what scripts, signals and character input run at, the physics rate is what
-the solver costs, and the replication rate is what the wire costs. Zero on
-either of the last two means "follow the tick", which is what every world in
-this repository is.
-
-Only the first is this module's own machinery. `physics::PhysicsClock` owns the
-second - `physics` sits at L8 and cannot be named from here, so whatever built
-the world pushes the number down. Refuse a change that adds a `physics` edge to
-this module to shorten that path.
-
-The third is here, and two things about it are load-bearing:
-
-- **It is charged in simulated seconds, never wall ones.** A world suspended for
-  an hour owes no snapshots for it, and a world at its 2 Hz idle rate publishes
-  at most twice a second however loudly it was asked for twenty. A wall clock
-  would make what a client receives a function of how busy the host was.
-- **`World::Tick` holds the change bits across the ticks between two published
-  ones.** They are the delta source, so clearing them on a tick nobody published
-  is how a property written on that tick reaches no client. A world with no
-  replication rate clears every tick exactly as it always did, so the hold costs
-  it one branch.
-
-Asking is what consumes: `Universe::TakeReplicationTick` answers once per
-published tick and then answers `false`. A host that asks twice in a frame
-publishes once.
-
-## `Reconfigure` changes every setting except the one that identifies a world
-
-`Universe::SettingsOf` was read-only until v0.17 and `Universe::Reconfigure` is
-the setter that arrived with the studio's world panel. Three rules hold it
-together, and each of them is a bug that would compile:
-
-- **The name is ignored.** The registry is keyed on it, `Find` is what
-  everything crossing a boundary uses, and a world whose settings say one thing
-  while the registry says another is reachable under a name nobody can read off
-  it. Renaming is the registry's operation. Refuse a `Reconfigure` that writes
-  `Settings_.Name`.
-- **The timestep is not rebuilt.** `World::Owed` calls `SetRate` from the
-  settings on every frame already, so a new rate is in force next frame with the
-  accumulator intact. Re-seeding it throws away the simulated time the world has
-  been charged for, which is a world that skips forward whenever an author
-  touches a slider. `physics::SetPhysicsTickRate` keeps its accumulator for the
-  same reason.
-- **`PhysicsTickRate` is stored here and applied elsewhere.** The section above
-  says why this module may not name `physics`; the consequence is that a caller
-  changing the number must push it into the store itself. A change that reaches
-  the panel and not the clock reads as the setting doing nothing.
-
-It applies at once rather than queueing to the barrier, because it moves no
-world in the list - the same ground `SetRenderingProfile` stands on. Refuse a
-`Reconfigure` that grows into a structural change without moving to the queue
-`Create` and `Destroy` use.
-
-## Two kinds of failure, and they are not the same
-
-| | Caught | Blast radius |
-|---|---|---|
-| **Soft** - a system throws, a script errors, a budget overruns | at the world-tick boundary | one world, marked `Faulted` |
-| **Hard** - `abort()`, segfault, OOM | not caught | the whole host |
-
-Do not blur them. Catching `SIGSEGV` and continuing means continuing with a heap
-that may be corrupt, which makes the *neighbours* suspect too. A world that
-cannot tolerate a neighbour's hard fault declares `Isolation::Dedicated` and
-gets a host of its own.
-
-## The barrier is where everything happens
-
-Only the world ticks run in parallel. Creating a world, destroying one,
-suspending one, applying bus traffic, firing deferred signals - all of it
-happens on the driver thread with nothing else running. That is one place to
-reason about, and it is why the control queue exists rather than
-`CreateWorld` mutating the world list from wherever it was called.
-
-## Determinism is same-binary
-
-Two runs of the same executable on the same machine reach the same state.
-Cross-machine agreement is **not** promised and must not be claimed: floating
-point differs between compilers and chips.
-
-What that buys: exact crash recovery, a working parallel-equals-serial test, and
-reproducible bugs. What it costs: no simulation system may read wall-clock time,
-a thread id, a pointer address, or iterate an unordered container.
+Two runs of one binary on one machine agree. Never claim it across machines. No
+system reads the wall clock, a thread id or an address, or walks an unordered
+container into a result. Check with `just determinism` and `just replay-check`.
+The parsers of outside bytes have `just presentation-fuzz` and `just cell-fuzz`.

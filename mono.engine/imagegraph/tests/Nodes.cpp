@@ -1,8 +1,9 @@
+#include "Schema.hpp"
+
 #include <engine/core/Float16.hpp>
-#include <engine/core/Raster.hpp>
+#include <engine/core/math/Raster.hpp>
 #include <engine/imagegraph/Content.hpp>
 #include <engine/imagegraph/Document.hpp>
-#include <engine/imagegraph/Schema.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -337,7 +338,7 @@ TEST_CASE(
 				bytes.resize(at + sizeof(value));
 				std::memcpy(bytes.data() + at, &value, sizeof(value));
 			};
-			engine::core::raster::SurfaceStreams layout{0, 2, 24, 40, 72};
+			engine::core::math::raster::SurfaceStreams layout{0, 2, 24, 40, 72};
 			for (const uint32_t index : quad.Indices)
 				put(streams, index);
 			for (uint32_t vertex = 0; vertex < 4; ++vertex)
@@ -359,7 +360,7 @@ TEST_CASE(
 				for (size_t pixel = 0; pixel < 32 * 32; ++pixel)
 					pixels[pixel * 4] = pixels[pixel * 4 + 2] = std::byte{128};
 			REQUIRE(
-				engine::core::raster::Capsules(
+				engine::core::math::raster::Capsules(
 					pixels,
 					32,
 					32,

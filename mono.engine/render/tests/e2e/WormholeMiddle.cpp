@@ -57,7 +57,7 @@ TEST_CASE(
 		Steer(throat.World, body, {0.0f, 0.0f, 1.0f});
 		// Walk in, slow to a creep once riding, and stop on the first tick past
 		// w = 0. A 4 stud a second walk moves 0.13 along w in a 30 Hz tick, past
-		// the whole band (a quarter of the capped 0.1575 depth), so only a creep
+		// the whole band (a quarter of the 0.3 depth), so only a creep
 		// stops inside it at every rate.
 		for (int tick = 0; tick < throat.TicksIn(4.0); ++tick) {
 			throat.Tick();
@@ -71,10 +71,9 @@ TEST_CASE(
 
 		// Sitting: two seconds pass with the body on the surface at the middle,
 		// offered to side B but never committed, and not moving at all.
-		// The authored 0.3 is past this disc's depth cap, so the rider steps on
-		// the capped depth, and the band is a quarter of that.
+		// The rider steps on the authored depth, and the band is a quarter of it.
 		const double depth = throat.World.Get<scene::WormholeRider>(body)->Depth;
-		REQUIRE(depth < 0.3);
+		REQUIRE_THAT(depth, WithinAbs(0.3, 1e-6));
 		const double band = 0.25 * depth;
 		const double stopped = throat.World.Get<scene::WormholeRider>(body)->Position[3];
 		CHECK(std::abs(stopped) < band);

@@ -361,6 +361,12 @@ namespace engine::replication {
 		// @param entity The entity to drop.
 		void Forget(ecs::Entity entity);
 
+		// Moves every held pose by `delta`, with a world's origin, so what is
+		// drawn between two of them does not cross the distance it moved.
+		//
+		// @param delta How far every position went, in metres.
+		void Translate(const core::Vector3 &delta);
+
 		// Drops everything, including the render clock.
 		//
 		// For a rejoin, where the ticks held describe a world that no longer
@@ -470,18 +476,23 @@ namespace engine::replication {
 		}
 
 	  private:
-		// One entity's pose at one tick.
+		// One entity's pose, from the tick it was first recorded through the last
+		// tick that recorded the same one.
 		struct Pose {
 			uint64_t Tick = 0;
+			uint64_t Last = 0;
 			core::CFrame Frame;
 			std::optional<Chart> CoordinateChart;
 		};
 
 		// One entity's history, as a ring so that recording a tick is a write
-		// rather than a shuffle of everything older.
+		// rather than a shuffle of everything older. The ring grows to
+		// `HistoryTicks` as the entity moves, so one at rest holds one pose.
 		struct Track {
 			std::vector<Pose> Ring;
 			uint64_t Publication = 0;
+			// The tick recorded before the newest pose's `Last`, within that pose.
+			uint64_t Prior = 0;
 			size_t Head = 0;  ///< Where the next pose goes.
 			size_t Count = 0; ///< How many of the ring are filled.
 		};
@@ -490,8 +501,8 @@ namespace engine::replication {
 		static const Pose &Oldest(const Track &track, size_t index);
 
 		// Drops tracks nothing has recorded into for longer than the history
-		// kept. Called once per new tick rather than per frame, because it is
-		// the only thing here that walks every entity.
+		// kept. Called every half history of ticks, because it walks every
+		// entity; `Record` starts a track that went stale in between afresh.
 		void Prune();
 
 		InterpolationSettings Settings_;
@@ -529,6 +540,9 @@ namespace engine::replication {
 		// `ObservedSeconds`, which is what keeps the two in phase.
 		double Elapsed = 0.0;
 		double ElapsedAtTick = 0.0;
+
+		// The tick `Prune` last ran at.
+		uint64_t PrunedAt = 0;
 
 		Statistics Stats_;
 	};

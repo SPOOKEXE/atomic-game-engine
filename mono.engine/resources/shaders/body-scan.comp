@@ -1,0 +1,51 @@
+#version 450
+
+// Turns counts into running totals that leave out their own entry. `Step.y` is
+// how many, up to four million, and `Extra[0].x` which of three passes this is:
+// each block by itself, the blocks' totals, then those added to every entry.
+#extension GL_GOOGLE_include_directive : require
+#include "body-common.glsl"
+layout(local_size_x = 256) in;
+layout(set = 1, binding = 0, std430) buffer Values { uint words[]; } values;
+layout(set = 1, binding = 1, std430) buffer Blocks { uint words[]; } blocks;
+
+const uint EACH = 8u;
+const uint BLOCK = 2048u;
+shared uint sums[256];
+
+void main() {
+	uint mode = uint(body.Extra[0].x);
+	uint count = mode == 1u ? (body.Step.y + BLOCK - 1u) / BLOCK : body.Step.y;
+	uint lane = gl_LocalInvocationIndex;
+	uint first = gl_WorkGroupID.x * BLOCK + lane * EACH;
+	if (mode == 2u) {
+		uint offset = blocks.words[gl_WorkGroupID.x];
+		for (uint at = first; at < min(first + EACH, count); at++)
+			values.words[at] += offset;
+		return;
+	}
+	uint own[EACH];
+	uint total = 0u;
+	for (uint at = 0u; at < EACH; at++) {
+		uint value = first + at < count ? (mode == 1u ? blocks.words[first + at] : values.words[first + at]) : 0u;
+		own[at] = total;
+		total += value;
+	}
+	sums[lane] = total;
+	for (uint step = 1u; step < 256u; step <<= 1u) {
+		memoryBarrierShared();
+		barrier();
+		if ((lane & step) != 0u) sums[lane] += sums[(lane | (step - 1u)) - step];
+	}
+	memoryBarrierShared();
+	barrier();
+	uint before = lane == 0u ? 0u : sums[lane - 1u];
+	for (uint at = 0u; at < EACH; at++) {
+		if (first + at >= count) break;
+		if (mode == 1u)
+			blocks.words[first + at] = before + own[at];
+		else
+			values.words[first + at] = before + own[at];
+	}
+	if (mode == 0u && lane == 255u) blocks.words[gl_WorkGroupID.x] = sums[255];
+}

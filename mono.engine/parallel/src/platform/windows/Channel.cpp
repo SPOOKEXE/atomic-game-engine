@@ -50,23 +50,6 @@ namespace engine::parallel {
 			}
 		}
 
-		// Keeps a socket out of every spawned child.
-		//
-		// The Windows counterpart of close-on-exec, and needed for the same
-		// reason: `CreateProcessW` with handle inheritance on would otherwise
-		// give a child *every* inheritable handle this process holds, including
-		// the driver's own end of the very channel being handed over. While the
-		// child holds a copy of that end the socket still has a peer, so
-		// neither side would ever see the other go away - which is the one
-		// thing the channel is relied on to notice.
-		//
-		// Both ends, and permanently: even the end a child is meant to have
-		// does not reach it by inheritance, because an inherited socket handle
-		// is not a socket. It goes over the handover pipe instead.
-		void KeepFromChildren(SOCKET handle) {
-			SetHandleInformation(reinterpret_cast<HANDLE>(handle), HANDLE_FLAG_INHERIT, 0);
-		}
-
 		// Turns off Nagle, which would otherwise hold a small frame back
 		// waiting for a larger one to join it.
 		//
@@ -248,8 +231,11 @@ namespace engine::parallel {
 			return pair;
 		}
 
-		KeepFromChildren(handles[0]);
-		KeepFromChildren(handles[1]);
+		// Both ends, and permanently: even the end a child is meant to have
+		// does not reach it by inheritance, because an inherited socket handle
+		// is not a socket. It goes over the handover pipe instead.
+		platform::SocketKeepFromChildren(static_cast<int64_t>(handles[0]));
+		platform::SocketKeepFromChildren(static_cast<int64_t>(handles[1]));
 		SendImmediately(handles[0]);
 		SendImmediately(handles[1]);
 

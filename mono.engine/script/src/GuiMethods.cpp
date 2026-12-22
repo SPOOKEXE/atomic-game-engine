@@ -42,17 +42,22 @@
 //
 // @tier L9 · shared
 
+#include "SoundMethods.hpp"
+
 #include <engine/ecs/Classes.hpp>
+#include <engine/ecs/EnumTable.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/gui/Components.hpp>
 #include <engine/gui/Input.hpp>
 #include <engine/gui/NodeCanvas.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/gui/Typing.hpp>
+#include <engine/gui/Video.hpp>
 #include <engine/gui/VirtualCollection.hpp>
 #include <engine/scene/characters/Device.hpp>
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/ScriptCall.hpp>
+#include <engine/script/Signals.hpp>
 
 #include <algorithm>
 #include <array>
@@ -206,6 +211,36 @@ namespace engine::script {
 			call.ReturnBoolean(device != nullptr && device->TenFoot);
 		}
 
+		// The viewer's screen, for the `GuiService` methods below. Zeros where no
+		// interface has been laid out, as on a server.
+		gui::ScreenAreas ScreenOf(ScriptCall &call, const char *method) {
+			if (call.Subject() != gui::GuiServiceOf(call.World()))
+				call.Raise((std::string(method) + " needs the GuiService").c_str());
+			const auto *areas = call.World().Get<gui::ScreenAreas>(call.Subject());
+			return areas != nullptr ? *areas : gui::ScreenAreas{};
+		}
+
+		// `GuiService:GetInsetArea(Enum.ScreenInsets)`: that part of the screen as
+		// a `Rect`, in the pixels `AbsolutePosition` and a pointer are in.
+		void GetInsetArea(ScriptCall &call) {
+			const gui::ScreenAreas areas = ScreenOf(call, "GetInsetArea");
+			core::Name member;
+			if (!call.ReadEnum(0, core::Name("ScreenInsets"), member))
+				call.Raise("expected an Enum.ScreenInsets");
+			size_t ordinal = 0;
+			(void)ecs::EnumTable::OrdinalOf(core::Name("ScreenInsets"), member, ordinal);
+			call.ReturnValue(ScriptValue::Of(areas.Of(static_cast<gui::ScreenInsets>(ordinal))));
+		}
+
+		// `GuiService:GetGuiInset()`: how far the area an ordinary `ScreenGui`
+		// covers is from the screen's top left and bottom right corners.
+		void GetGuiInset(ScriptCall &call) {
+			const gui::ScreenAreas areas = ScreenOf(call, "GetGuiInset");
+			const core::Rect &whole = areas.Of(gui::ScreenInsets::None);
+			const core::Rect &kept = areas.Of(gui::ScreenInsets::CoreUISafeInsets);
+			call.ReturnVector2s(std::array<core::Vector2, 2>{kept.Min - whole.Min, whole.Max - kept.Max});
+		}
+
 		void EmulateClick(ScriptCall &call) {
 			const ecs::ClassId button = ecs::Classes::Find(Name("GuiButton"));
 			if (!button.IsValid() || !call.World().IsA(call.Subject(), button)) {
@@ -277,6 +312,25 @@ namespace engine::script {
 			};
 		}
 
+		// Fires one of the three input signals with the `InputObject` the pointer
+		// router would have built for `kind` at `point`.
+		void FireInput(
+			ScriptCall &call,
+			SignalKind signal,
+			gui::EventKind kind,
+			const core::Vector2 &point,
+			float wheel = 0.0f
+		) {
+			gui::GuiEvent event;
+			event.Kind = kind;
+			event.Instance = call.Subject();
+			event.Position = point;
+			event.Wheel = wheel;
+			RaiseIfHandlerFailed(
+				call, call.DispatchInputSignal(signal, call.Subject(), GuiReport(event, nullptr))
+			);
+		}
+
 		// `guiObject:VirtualHover()`
 		//
 		// A virtual event has no device position. The laid-out centre is the one
@@ -305,6 +359,7 @@ namespace engine::script {
 			RaiseIfHandlerFailed(
 				call, call.DispatchPointerSignal(SignalKind::GuiMouseMoved, call.Subject(), point.X, point.Y)
 			);
+			FireInput(call, SignalKind::GuiInputChanged, gui::EventKind::MouseMoved, point);
 		}
 
 		// `textBox:VirtualFocus()`
@@ -356,7 +411,15 @@ namespace engine::script {
 		// `scrollingFrame:VirtualScroll(notches)`
 		void VirtualScroll(ScriptCall &call) {
 			RequireScrollingFrame(call, "VirtualScroll");
-			(void)gui::Scroll(call.World(), call.Subject(), static_cast<float>(call.AsNumber(0)));
+			const float notches = static_cast<float>(call.AsNumber(0));
+			(void)gui::Scroll(call.World(), call.Subject(), notches);
+			FireInput(
+				call,
+				SignalKind::GuiInputChanged,
+				gui::EventKind::Scrolled,
+				VirtualPointerPosition(call.World(), call.Subject()),
+				notches
+			);
 		}
 
 		uint32_t Unsigned32(ScriptCall &call, size_t index, const char *name) {
@@ -382,6 +445,24 @@ namespace engine::script {
 			for (const auto &[key, value] : record.Entries)
 				if (key == name) return &value;
 			return nullptr;
+		}
+
+		// The datatypes an attribute and a script value both hold.
+		bool DatatypeAttribute(const DataValue &value, ecs::AttributeValue &out) {
+			const auto keep = [&](ecs::PropertyType type, auto ecs::AttributeValue::*field) {
+				const auto *held = std::get_if<std::remove_cvref_t<decltype(out.*field)>>(&value);
+				if (held == nullptr) return false;
+				out.Type = type;
+				out.*field = *held;
+				return true;
+			};
+			return keep(ecs::PropertyType::Vector2, &ecs::AttributeValue::Vector2) ||
+				   keep(ecs::PropertyType::UDim, &ecs::AttributeValue::UDim) ||
+				   keep(ecs::PropertyType::UDim2, &ecs::AttributeValue::UDim2) ||
+				   keep(ecs::PropertyType::Rect, &ecs::AttributeValue::Rect) ||
+				   keep(ecs::PropertyType::NumberRange, &ecs::AttributeValue::NumberRange) ||
+				   keep(ecs::PropertyType::NumberSequence, &ecs::AttributeValue::NumberSequence) ||
+				   keep(ecs::PropertyType::ColorSequence, &ecs::AttributeValue::ColorSequence);
 		}
 
 		bool Attribute(const ScriptValue &value, ecs::AttributeValue &out) {
@@ -411,12 +492,9 @@ namespace engine::script {
 				out.Type = ecs::PropertyType::CFrame;
 				out.CFrame = value.Frame;
 				return true;
-			case ValueTag::Nil:
-			case ValueTag::Array:
-			case ValueTag::Map:
-				return false;
+			default:
+				return value.Data != nullptr && DatatypeAttribute(*value.Data, out);
 			}
-			return false;
 		}
 
 		bool VirtualPage(const ScriptValue &source, gui::VirtualPage &out) {
@@ -520,13 +598,23 @@ namespace engine::script {
 
 		void VirtualLeftHold(ScriptCall &call) {
 			RequireGuiButton(call, "VirtualLeftHold");
-			RaiseIfHandlerFailed(call, call.DispatchSignal(SignalKind::GuiInputBegan, call.Subject()));
+			FireInput(
+				call,
+				SignalKind::GuiInputBegan,
+				gui::EventKind::InputBegan,
+				VirtualPointerPosition(call.World(), call.Subject())
+			);
 			RaiseIfHandlerFailed(call, call.DispatchSignal(SignalKind::GuiMouseButton1Down, call.Subject()));
 		}
 
 		void VirtualLeftRelease(ScriptCall &call) {
 			RequireGuiButton(call, "VirtualLeftRelease");
-			RaiseIfHandlerFailed(call, call.DispatchSignal(SignalKind::GuiInputEnded, call.Subject()));
+			FireInput(
+				call,
+				SignalKind::GuiInputEnded,
+				gui::EventKind::InputEnded,
+				VirtualPointerPosition(call.World(), call.Subject())
+			);
 			RaiseIfHandlerFailed(call, call.DispatchSignal(SignalKind::GuiMouseButton1Up, call.Subject()));
 		}
 
@@ -542,11 +630,23 @@ namespace engine::script {
 
 		void VirtualRightHold(ScriptCall &call) {
 			RequireGuiButton(call, "VirtualRightHold");
+			FireInput(
+				call,
+				SignalKind::GuiInputBegan,
+				gui::EventKind::MouseButton2Began,
+				VirtualPointerPosition(call.World(), call.Subject())
+			);
 			RaiseIfHandlerFailed(call, call.DispatchSignal(SignalKind::GuiMouseButton2Down, call.Subject()));
 		}
 
 		void VirtualRightRelease(ScriptCall &call) {
 			RequireGuiButton(call, "VirtualRightRelease");
+			FireInput(
+				call,
+				SignalKind::GuiInputEnded,
+				gui::EventKind::MouseButton2Ended,
+				VirtualPointerPosition(call.World(), call.Subject())
+			);
 			RaiseIfHandlerFailed(call, call.DispatchSignal(SignalKind::GuiMouseButton2Up, call.Subject()));
 		}
 
@@ -755,9 +855,19 @@ namespace engine::script {
 		// nothing. What closing it needs is a topbar: a non-zero `TopInset` that
 		// something paints, and then this pair is the transparency of that paint.
 
-		constexpr std::array<InstanceMethod, 33> GUI_METHODS{{
+		void PauseVideo(ScriptCall &call) {
+			if (PauseSoundMethod(call)) return;
+			if (!call.World().Has<gui::VideoSource>(call.Subject())) {
+				call.Raise("Pause needs a VideoFrame or a Sound");
+			}
+			call.World().Set(call.Subject(), gui::VideoPlaying{false});
+		}
+
+		constexpr std::array<InstanceMethod, 36> GUI_METHODS{{
 			{"GetGuiObjectsAtPosition", GetGuiObjectsAtPosition},
 			{"IsTenFootInterface", IsTenFootInterface},
+			{"GetInsetArea", GetInsetArea},
+			{"GetGuiInset", GetGuiInset},
 			{"Connect", ConnectNodePorts},
 			{"Disconnect", DisconnectNodeInput},
 			{"RefreshGroups", RefreshNodeCanvasGroups},
@@ -792,7 +902,42 @@ namespace engine::script {
 			{"TweenPosition", TweenPosition},
 			{"TweenSize", TweenSize},
 			{"TweenSizeAndPosition", TweenSizeAndPosition},
+
+			{"Pause", PauseVideo},
 		}};
+	}
+
+	bool PlayVideo(ScriptCall &call) {
+		if (!call.World().Has<gui::VideoSource>(call.Subject())) {
+			return false;
+		}
+		call.World().Set(call.Subject(), gui::VideoPlaying{true});
+		return true;
+	}
+
+	std::optional<SignalKind> VideoSignalNamed(std::string_view name) {
+		if (name == "Loaded") return SignalKind::VideoLoaded;
+		if (name == "Played") return SignalKind::VideoPlayed;
+		if (name == "Paused") return SignalKind::VideoPaused;
+		if (name == "DidLoop") return SignalKind::VideoDidLoop;
+		if (name == "Ended") return SignalKind::VideoEnded;
+		return std::nullopt;
+	}
+
+	SignalKind VideoSignalOf(gui::VideoEventKind kind) {
+		switch (kind) {
+		case gui::VideoEventKind::Loaded:
+			return SignalKind::VideoLoaded;
+		case gui::VideoEventKind::Played:
+			return SignalKind::VideoPlayed;
+		case gui::VideoEventKind::Paused:
+			return SignalKind::VideoPaused;
+		case gui::VideoEventKind::DidLoop:
+			return SignalKind::VideoDidLoop;
+		case gui::VideoEventKind::Ended:
+			break;
+		}
+		return SignalKind::VideoEnded;
 	}
 
 	std::span<const InstanceMethod> GuiInstanceMethods() {

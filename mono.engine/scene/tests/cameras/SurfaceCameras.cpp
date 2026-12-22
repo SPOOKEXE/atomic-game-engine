@@ -721,8 +721,8 @@ TEST_CASE(
 	CHECK(marker.Surface == -1);
 	CHECK_FALSE(marker.CastShadow);
 
-	// A camera with no part parent is the script-authored arrangement: it is
-	// left where it was put, and has no face to mark.
+	// A camera with no part parent is left where it was put, and has no face to
+	// mark.
 	const CFrame placed(Vector3{3.0f, 4.0f, 5.0f});
 	mirror.World.SetParent(mirror.Reflection, engine::ecs::NULL_ENTITY);
 	mirror.World.Set<Transform>(mirror.Reflection, Transform{placed});

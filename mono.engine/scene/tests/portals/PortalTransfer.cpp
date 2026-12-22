@@ -1,17 +1,25 @@
+#include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/AuthoredAffordance.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/Localization.hpp>
 #include <engine/scene/Ownership.hpp>
+#include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/Tagging.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
-#include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/characters/Tools.hpp>
+#include <engine/scene/materials/MaterialRef.hpp>
+#include <engine/scene/materials/Materials.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
+#include <engine/scene/meshes/Skinning.hpp>
 #include <engine/scene/portals/BodyIdentity.hpp>
 #include <engine/scene/portals/PortalTransfer.hpp>
+#include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -19,6 +27,7 @@
 
 #include <array>
 #include <limits>
+#include <string>
 
 TEST_SUITE_ID("engine.scene.portaltransfer")
 
@@ -36,6 +45,7 @@ TEST_CASE(
 	InstallServices(source);
 	InstallServices(destination);
 	const auto player = AddPlayer(source, "same display name", false, 12345);
+	REQUIRE(SetPlayerLocale(source, player, "fr-CA"));
 	const auto character = LoadCharacter(source, player);
 	const Character rig = *source.Get<Character>(character);
 	source.SetInstanceName(rig.Root, "custom root");
@@ -78,9 +88,15 @@ TEST_CASE(
 	REQUIRE((destination.Get<Motion>(arrived.Root)->Linear - through.Carry({3, 4, 5})).Magnitude() < 1e-5f);
 	REQUIRE((destination.Get<Motion>(arrived.Root)->Angular - through.Rotate({1, 2, 3})).Magnitude() < 1e-5f);
 	REQUIRE(destination.Get<PlayerIdentity>(arrived.Player)->UserId == 12345);
+	REQUIRE(destination.Get<PlayerLocale>(arrived.Player)->LocaleId == "fr-CA");
 	REQUIRE(destination.Get<BodyIdentity>(arrived.Root)->Key == BodyKey{0x1234, 0x5678});
 	REQUIRE(destination.Get<BodyIdentity>(arrived.Root)->Generation == 9);
 	REQUIRE(source.Get<Humanoid>(rig.Humanoid)->Health == 37);
+
+	// A sender is untrusted: a locale that is not a canonical tag is no locale.
+	source.Set(player, PlayerLocale{"../etc"});
+	REQUIRE_FALSE(CapturePortalBody(source, player, body, failure));
+	REQUIRE(failure.find("scene.PlayerLocale") != std::string::npos);
 
 	for (size_t size = 0; size < writer.Size(); ++size) {
 		engine::core::ByteReader truncated(writer.Bytes().first(size));
@@ -491,4 +507,163 @@ TEST_CASE("a portal body arrives with health inside its ceiling", "[scene][porta
 	INFO(failure);
 	REQUIRE(admitted);
 	CHECK(destination.Get<Humanoid>(arrived.Humanoid)->Health == 100);
+}
+
+namespace {
+	// A game's own row, as a game would register it.
+	struct PortalCoins {
+		int32_t Coins = 0;
+		float Heat = 0.0f;
+	};
+	bool CoolEnough(const void *value) {
+		return static_cast<const PortalCoins *>(value)->Heat < 100.0f;
+	}
+}
+
+TEST_CASE(
+	"tags, attributes and a game's own rows cross with a body, and what may not is refused before it moves",
+	"[scene][portal-transfer]"
+) {
+	using engine::core::Name;
+	RegisterSceneClasses();
+	static const engine::ecs::ComponentId coins =
+		engine::ecs::Components::Register<PortalCoins>("test.PortalCoins");
+	engine::ecs::Store source("source"), destination("destination"), full("full");
+	for (engine::ecs::Store *store : {&source, &destination, &full})
+		InstallServices(*store);
+	const auto crate = source.CreateInstance(engine::ecs::Classes::Find(Name("Part")), "crate");
+	REQUIRE(source.SetParent(crate, WorkspaceOf(source)));
+	REQUIRE(AddTag(source, crate, Name("Loot")));
+	REQUIRE(AddTag(source, crate, Name("Heavy")));
+	// The destination numbers its tags its own way.
+	(void)RegisterTag(destination, Name("Other"));
+	engine::ecs::AttributeValue owner;
+	owner.Type = engine::ecs::PropertyType::String;
+	owner.String = "ana";
+	engine::ecs::AttributeValue count;
+	count.Type = engine::ecs::PropertyType::Int32;
+	count.Int32 = 3;
+	REQUIRE(engine::ecs::SetAttribute(source, crate, Name("Owner"), owner));
+	REQUIRE(engine::ecs::SetAttribute(source, crate, Name("Count"), count));
+	source.Set(crate, PortalCoins{7, 20.0f});
+
+	// A row nobody said may travel stops the copy.
+	PortalBodyCopy body;
+	std::string failure;
+	REQUIRE_FALSE(CapturePortalObject(source, crate, body, failure));
+	CHECK(failure.find("test.PortalCoins") != std::string::npos);
+	static const bool registered = RegisterPortalComponent(coins, {CoolEnough});
+	CHECK(registered);
+	CHECK_FALSE(RegisterPortalComponent(coins));
+	CHECK_FALSE(RegisterPortalComponent(engine::ecs::Components::Assigned<Transform>()));
+	CHECK_FALSE(RegisterPortalComponent(engine::ecs::Components::Assigned<CellMember>()));
+
+	const bool captured = CapturePortalObject(source, crate, body, failure);
+	INFO(failure);
+	REQUIRE(captured);
+	engine::core::ByteWriter writer;
+	REQUIRE(WritePortalBody(writer, body));
+	engine::core::ByteReader reader(writer.Bytes());
+	PortalBodyCopy decoded;
+	REQUIRE(ReadPortalBody(reader, decoded));
+	PortalBodyArrival arrival;
+	REQUIRE(AdmitPortalBody(destination, decoded, arrival, failure));
+	CHECK(HasTag(destination, arrival.Root, Name("Loot")));
+	CHECK(HasTag(destination, arrival.Root, Name("Heavy")));
+	CHECK_FALSE(HasTag(destination, arrival.Root, Name("Other")));
+	engine::ecs::AttributeValue read;
+	REQUIRE(engine::ecs::GetAttribute(destination, arrival.Root, Name("Owner"), read));
+	CHECK(read.String == "ana");
+	REQUIRE(engine::ecs::GetAttribute(destination, arrival.Root, Name("Count"), read));
+	CHECK(read.Int32 == 3);
+	REQUIRE(destination.Get<PortalCoins>(arrival.Root) != nullptr);
+	CHECK(destination.Get<PortalCoins>(arrival.Root)->Coins == 7);
+
+	// A value the game refuses stops the copy too.
+	source.Set(crate, PortalCoins{7, 500.0f});
+	REQUIRE_FALSE(CapturePortalObject(source, crate, body, failure));
+	CHECK(failure.find("test.PortalCoins") != std::string::npos);
+
+	// A world with no room for another tag refuses the body and keeps none of it.
+	const auto tagged = full.CreateInstance(engine::ecs::Classes::Find(Name("Part")), "tagged");
+	REQUIRE(full.SetParent(tagged, WorkspaceOf(full)));
+	for (size_t tag = 0; tag < engine::scene::TagTable::MAXIMUM; tag++)
+		REQUIRE(AddTag(full, tagged, Name("t" + std::to_string(tag))));
+	CHECK_FALSE(AdmitPortalBody(full, decoded, arrival, failure));
+	CHECK(full.FindFirstChild(WorkspaceOf(full), "crate") == engine::ecs::NULL_ENTITY);
+}
+
+TEST_CASE("a moved body keeps the look of a Material that stays behind", "[scene][portal-transfer]") {
+	RegisterSceneClasses();
+	engine::ecs::Store source("source"), destination("destination");
+	InstallServices(source);
+	InstallServices(destination);
+	const auto storageOf = [](engine::ecs::Store &store) {
+		return ServiceOf(store, engine::ecs::Classes::Find(engine::core::Name("ReplicatedStorage")));
+	};
+	const auto brick = source.CreateInstance(MaterialClass(), "Brick");
+	source.GetMutable<MaterialRef>(brick)->ColourMap = engine::core::Name("brick");
+	source.GetMutable<MaterialRef>(brick)->Thickness = 4.0f;
+	source.SetParent(brick, storageOf(source));
+	const auto crate = [&](const char *name) {
+		const auto part = source.CreateInstance(PartClass(), name);
+		source.SetParent(part, WorkspaceOf(source));
+		const auto lid = source.CreateInstance(PartClass(), "Lid");
+		source.SetParent(lid, part);
+		source.Remove<Motion>(lid);
+		source.Remove<Simulated>(lid);
+		source.Set(part, MaterialBinding{brick});
+		source.Set(lid, MaterialBinding{brick});
+		return part;
+	};
+	const auto move = [](engine::ecs::Store &from, engine::ecs::Entity part, engine::ecs::Store &to) {
+		PortalBodyCopy body, decoded;
+		PortalBodyArrival arrived;
+		std::string failure;
+		const bool captured = CapturePortalObject(from, part, body, failure);
+		INFO(failure);
+		REQUIRE(captured);
+		engine::core::ByteWriter writer;
+		REQUIRE(WritePortalBody(writer, body));
+		engine::core::ByteReader reader(writer.Bytes());
+		REQUIRE(ReadPortalBody(reader, decoded));
+		const bool admitted = AdmitPortalBody(to, decoded, arrived, failure);
+		INFO(failure);
+		REQUIRE(admitted);
+		return arrived.Root;
+	};
+	const auto first = move(source, crate("First"), destination);
+	const auto worn = MaterialOf(destination, first);
+	REQUIRE(worn != engine::ecs::NULL_ENTITY);
+	CHECK(destination.ParentOf(worn) == storageOf(destination));
+	CHECK(MaterialOf(destination, destination.FindFirstChild(first, "Lid")) == worn);
+	CHECK(ResolvedAppearance(destination, first).ColourMap == engine::core::Name("brick"));
+	CHECK(ResolvedAppearance(destination, first).Thickness == 4.0f);
+
+	// The next one wears the same, and going home finds the original.
+	const auto second = move(source, crate("Second"), destination);
+	CHECK(MaterialOf(destination, second) == worn);
+	CHECK(destination.CountMatching<MaterialRef>() == 1);
+	CHECK(MaterialOf(source, move(destination, second, source)) == brick);
+	CHECK(source.CountMatching<MaterialRef>() == 1);
+
+	// One that has since been changed here is another Material.
+	destination.GetMutable<MaterialRef>(worn)->ColourMap = engine::core::Name("tile");
+	const auto third = move(source, crate("Third"), destination);
+	CHECK(MaterialOf(destination, third) != worn);
+	CHECK(ResolvedAppearance(destination, third).ColourMap == engine::core::Name("brick"));
+	CHECK(destination.CountMatching<MaterialRef>() == 2);
+
+	// A binding to a Material that has gone crosses as none, and one held by the
+	// body itself moves with it.
+	const auto own = crate("Own");
+	const auto gone = source.CreateInstance(MaterialClass(), "Gone");
+	source.Set(source.FindFirstChild(own, "Lid"), MaterialBinding{gone});
+	source.DestroyInstance(gone);
+	const auto held = source.CreateInstance(MaterialClass(), "Held");
+	source.SetParent(held, own);
+	source.Set(own, MaterialBinding{held});
+	const auto fourth = move(source, own, destination);
+	CHECK(destination.ParentOf(MaterialOf(destination, fourth)) == fourth);
+	CHECK(MaterialOf(destination, destination.FindFirstChild(fourth, "Lid")) == engine::ecs::NULL_ENTITY);
 }

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <chrono>
 #include <exception>
+#include <thread>
 
 namespace engine::ang {
 
@@ -121,82 +122,9 @@ namespace engine::ang {
 		}
 	}
 
-	// --- AsyncPool ---------------------------------------------------------------------------
-
-	AsyncPool::AsyncPool(unsigned workers, size_t maximumQueued) : MaximumQueued(maximumQueued) {
-		if (workers == 0) {
-			const unsigned hardware = std::max(1u, std::thread::hardware_concurrency());
-			const unsigned pinned = parallel::Jobs::PinnedWorkerCount();
-			workers = hardware > pinned ? hardware - pinned : 1;
-		}
-		Workers.reserve(workers);
-		for (unsigned index = 0; index < workers; ++index) {
-			Workers.emplace_back([this] { Work(); });
-		}
-	}
-
-	AsyncPool::~AsyncPool() {
-		{
-			std::lock_guard guard(Lock);
-			Stopping = true;
-		}
-		Wake.notify_all();
-		for (auto &worker : Workers) {
-			worker.join();
-		}
-	}
-
-	bool AsyncPool::Submit(std::function<void()> work) {
-		if (parallel::ForceSerialCompute()) {
-			work();
-			return true;
-		}
-		{
-			std::lock_guard guard(Lock);
-			if (Stopping || Queue.size() >= MaximumQueued) {
-				return false;
-			}
-			Queue.push_back(std::move(work));
-		}
-		Wake.notify_one();
-		return true;
-	}
-
-	void AsyncPool::Drain() {
-		std::unique_lock guard(Lock);
-		Idle.wait(guard, [this] { return Queue.empty() && Running == 0; });
-	}
-
-	void AsyncPool::Work() {
-		for (;;) {
-			std::function<void()> work;
-			{
-				std::unique_lock guard(Lock);
-				Wake.wait(guard, [this] { return Stopping || !Queue.empty(); });
-				if (Queue.empty()) {
-					return;
-				}
-				work = std::move(Queue.front());
-				Queue.pop_front();
-				++Running;
-			}
-			work();
-			{
-				std::lock_guard guard(Lock);
-				--Running;
-			}
-			Idle.notify_all();
-		}
-	}
-
-	AsyncPool &AsyncPool::Shared() {
-		static AsyncPool pool;
-		return pool;
-	}
-
 	// --- Runner ------------------------------------------------------------------------------
 
-	// Shared between a Runner and the pool worker running one Async node.
+	// Shared between a Runner and the task running one Async node.
 	struct AsyncJob {
 		uint64_t RunHash = 0;
 		std::shared_ptr<std::atomic<bool>> Cancel = std::make_shared<std::atomic<bool>>(false);
@@ -275,7 +203,8 @@ namespace engine::ang {
 	};
 
 	Runner::Runner(Plan plan, RunnerOptions options)
-		: Compiled(std::move(plan)), Options(options), History(options.TimelineRuns) {
+		: Compiled(std::move(plan)), Options(options), History(options.TimelineRuns),
+		  Async("ang", parallel::TaskLane::Background, options.Category) {
 		Slots.resize(Compiled.Nodes.size());
 		RunHashes.resize(Compiled.Nodes.size());
 	}
@@ -325,6 +254,10 @@ namespace engine::ang {
 				slot.Job.reset();
 			}
 		}
+	}
+
+	void Runner::WaitForAsync() {
+		Async.Join();
 	}
 
 	size_t Runner::InFlight() const {
@@ -393,6 +326,7 @@ namespace engine::ang {
 	}
 
 	RunReport Runner::Run(const RunInputs &inputs) {
+		Async.Poll();
 		const uint64_t runNumber = ++RunCounter;
 		const int64_t runStart = NowNanoseconds();
 		const size_t nodeCount = Compiled.Nodes.size();
@@ -656,9 +590,6 @@ namespace engine::ang {
 						announce();
 						std::shared_ptr<AsyncJob> job = std::move(slot.Job);
 						const double milliseconds = Milliseconds(job->BeginNanoseconds, job->EndNanoseconds);
-						core::FrameGraph::ReportNamed(
-							"ang.node", planned.Id, Options.Category, static_cast<float>(milliseconds)
-						);
 						sample(
 							node, job->BeginNanoseconds, job->EndNanoseconds, job->Thread, job->Result.Status
 						);
@@ -669,13 +600,16 @@ namespace engine::ang {
 						}
 						continue;
 					}
+					if (Async.Outstanding() >= Options.MaximumAsync) {
+						finish(NodeStatus::Waiting, "async queue is full");
+						continue;
+					}
 					auto job = std::make_shared<AsyncJob>();
 					job->RunHash = runHash;
-					AsyncPool &pool = Options.Pool != nullptr ? *Options.Pool : AsyncPool::Shared();
 					EvalContext context =
 						RunnerAccess::Make(planned, Compiled.Runs, std::move(values), job->Cancel);
-					const bool queued =
-						pool.Submit([job, context = std::move(context), hooks = HookSet, info]() mutable {
+					(void)Async.Start(
+						"ang.async", [job, context = std::move(context), hooks = HookSet, info]() mutable {
 							job->Thread = ThreadTag();
 							job->BeginNanoseconds = NowNanoseconds();
 							if (!job->Cancel->load()) {
@@ -685,11 +619,10 @@ namespace engine::ang {
 							}
 							job->EndNanoseconds = NowNanoseconds();
 							job->Done.store(true, std::memory_order_release);
-						});
-					if (queued) {
-						slot.Job = std::move(job);
-					}
-					finish(NodeStatus::Waiting, queued ? "async work queued" : "async queue is full");
+						}
+					);
+					slot.Job = std::move(job);
+					finish(NodeStatus::Waiting, "async work queued");
 					continue;
 				}
 
@@ -719,6 +652,7 @@ namespace engine::ang {
 			}
 			// Workers only evaluate. Commit, budget and reporting stay on this thread
 			// in wave order, so the result is the same however the batch was split.
+			const parallel::Jobs::Itemised itemised;
 			parallel::Jobs::For(
 				parallelBatch.size(),
 				1,

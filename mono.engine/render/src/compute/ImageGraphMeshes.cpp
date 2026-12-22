@@ -1,11 +1,14 @@
+#include "resources/TextureBand.hpp"
+#include "resources/TextureFormatSupport.hpp"
+
 #include <engine/assets/Texture.hpp>
 #include <engine/core/Float16.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/imagegraph/Channels.hpp>
 #include <engine/imagegraph/Reference.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/compute/ImageGraphMeshes.hpp>
-#include <engine/render/resources/TextureBand.hpp>
 #include <engine/render/resources/TextureTable.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 
@@ -96,16 +99,20 @@ namespace engine::render {
 	}
 
 	namespace {
-		// Identifies a tile's pixels: node properties, mesh entity and revision.
+		// Identifies a tile across edits of its mesh: node properties and mesh entity.
+		uint64_t SlotKey(const imagegraph::Operation &node, core::Name owner, bool wide) {
+			const uint64_t key = FoldMeshWord(imagegraph::Fingerprint(node), owner.Id());
+			return FoldMeshWord(
+				FoldMeshWord(key, std::hash<std::string>{}(*imagegraph::MeshReference(node))), wide
+			);
+		}
+		// Identifies a tile's pixels: its slot and the mesh revision.
 		core::Name TileName(
 			const imagegraph::Operation &node, const scene::EditableMesh &mesh, core::Name owner, bool wide
 		) {
-			uint64_t key =
-				FoldMeshWord(FoldMeshWord(imagegraph::Fingerprint(node), mesh.Revision), owner.Id());
-			key = FoldMeshWord(
-				FoldMeshWord(key, std::hash<std::string>{}(*imagegraph::MeshReference(node))), wide
+			return core::Name(
+				"imagegraph-mesh-attribute/" + Hex(FoldMeshWord(SlotKey(node, owner, wide), mesh.Revision))
 			);
-			return core::Name("imagegraph-mesh-attribute/" + Hex(key));
 		}
 		uint64_t UploadKey(core::Name owner, core::Name tile) {
 			return (uint64_t(owner.Id()) << 32) | tile.Id();
@@ -119,10 +126,13 @@ namespace engine::render {
 		std::vector<ImageGraphSourceBinding> &bindings,
 		imagegraph::Diagnostic &diagnostic
 	) {
-		ENGINE_PROFILE("imagegraph mesh attribute lowering");
+		ENGINE_PROFILE_CAT("imagegraph mesh attribute lowering", core::ProfileCategory::Images);
 		const bool wide = resolved.Storage == imagegraph::Precision::Wide;
 		// Names are content keys, so forgetting old ones costs a re-lower at worst.
-		if (Named.size() > 4096) Named.clear();
+		if (Named.size() > 4096) {
+			Named.clear();
+			++Forgotten;
+		}
 		for (auto &node : resolved.Nodes) {
 			const auto *reference = imagegraph::MeshReference(node.Value);
 			if (reference == nullptr) continue;
@@ -143,6 +153,7 @@ namespace engine::render {
 			const core::Name tile = TileName(node.Value, *mesh, owner, wide);
 			Named.insert_or_assign(UploadKey(owner, tile), Tile{node.Value, wide});
 			const std::string path(tile.Text());
+			const core::ChannelLayout layout = imagegraph::MeshTileLayout(node.Value);
 			if (std::none_of(bindings.begin(), bindings.end(), [&](const auto &binding) {
 					return binding.Path == path;
 				}))
@@ -155,12 +166,25 @@ namespace engine::render {
 					 .Width = request.Width,
 					 .Height = request.Height,
 					 .Format =
-						 wide ? assets::TextureFormat::RGBA16_FLOAT : assets::TextureFormat::RGBA8_LINEAR}
+						 wide ? assets::TextureFormat::RGBA16_FLOAT : assets::TextureFormat::RGBA8_LINEAR,
+					 .Layout = layout}
 				);
 			node.Value = imagegraph::Source{path, imagegraph::SourceInterpretation::Data};
 		}
 		diagnostic = {};
 		return true;
+	}
+
+	uint64_t ImageGraphMeshUploader::LoweringSignature(
+		const ecs::Store &store, std::span<const std::string> meshes
+	) const {
+		uint64_t signature = FoldMeshWord(0xcbf29ce484222325ull, Forgotten);
+		for (const auto &reference : meshes) {
+			const auto *mesh = FindMesh(store, reference);
+			signature = FoldMeshWord(signature, std::hash<std::string>{}(reference));
+			signature = FoldMeshWord(signature, mesh == nullptr ? 0 : uint64_t(mesh->Revision) + 1);
+		}
+		return signature;
 	}
 
 	bool ImageGraphMeshUploader::Advance(Renderer &renderer, imagegraph::Diagnostic &diagnostic) {
@@ -175,7 +199,9 @@ namespace engine::render {
 		std::erase_if(Uploads, [&](const Upload &upload) {
 			return upload.Owner == job.Owner && upload.Texture == job.Texture;
 		});
-		const size_t bytes = job.Result.Texture.Pixels.size();
+		const auto &texture = job.Result.Texture;
+		const size_t bytes = size_t(texture.Width) * texture.Height *
+							 detail::TextureStorageFor(texture.Format, job.Result.Layout)->BytesPerPixel;
 		size_t resident = bytes;
 		for (const auto &upload : Uploads)
 			resident += upload.Bytes;
@@ -184,14 +210,21 @@ namespace engine::render {
 			renderer.DropTexture(Uploads.front().Texture, Uploads.front().Owner);
 			Uploads.erase(Uploads.begin());
 		}
-		const auto status = AddTextureBand(renderer, job.Texture, job.Result.Texture, BAND_BYTES, job.Owner);
+		const auto status =
+			AddTextureBand(renderer, job.Texture, texture, BAND_BYTES, job.Owner, job.Result.Layout);
 		if (status == TextureBandStatus::Partial) return true;
 		const bool added = status == TextureBandStatus::Added;
-		if (added)
-			Uploads.push_back({job.Owner, job.Texture, bytes});
-		else if (renderer.TextureHandle(job.Texture, job.Owner) == nullptr)
+		if (added) {
+			// A mesh never returns to an earlier revision, so the tiles of those are done.
+			std::erase_if(Uploads, [&](const Upload &upload) {
+				if (upload.Slot != job.Slot) return false;
+				renderer.DropTexture(upload.Texture, upload.Owner);
+				return true;
+			});
+			Uploads.push_back({job.Owner, job.Texture, bytes, job.Slot});
+		} else if (renderer.TextureHandle(job.Texture, job.Owner) == nullptr)
 			diagnostic = {std::string(job.Texture.Text()), "mesh attribute tile upload refused"};
-		Disposal = std::async(std::launch::async, [pixels = std::move(job.Result)] {});
+		(void)Work.Start("render.mesh-tile.free", [pixels = std::move(job.Result)] {});
 		Uploading.reset();
 		return diagnostic.Message.empty();
 	}
@@ -203,13 +236,17 @@ namespace engine::render {
 		core::Name tile,
 		imagegraph::Diagnostic &diagnostic
 	) {
+		ENGINE_PROFILE_CAT("imagegraph mesh tile", core::ProfileCategory::Images);
+		Work.Poll();
 		if (renderer.TextureHandle(tile, owner) != nullptr) return true;
 		diagnostic = {};
 		// Whoever asked for it, so graphs taking turns never discard each other's work.
 		if (Uploading) return Advance(renderer, diagnostic);
 		if (Running) {
-			if (Running->Result.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return true;
-			Uploading.emplace(Finished{Running->Owner, Running->Texture, Running->Result.get()});
+			if (!Running->Result.Ready()) return true;
+			Uploading.emplace(
+				Finished{Running->Owner, Running->Texture, Running->Slot, Running->Result.Take()}
+			);
 			Running.reset();
 			return Advance(renderer, diagnostic);
 		}
@@ -225,8 +262,10 @@ namespace engine::render {
 			diagnostic = {std::string(tile.Text()), "mesh attribute channel is out of range"};
 			return false;
 		}
+		const uint64_t slot = SlotKey(tileNode.Node, owner, tileNode.Wide);
 		auto rasterise = [tileNode, request, data = std::move(data)] {
 			RasterResult result;
+			result.Layout = imagegraph::MeshTileLayout(tileNode.Node);
 			try {
 				std::vector<float> rgba;
 				if (imagegraph::RasteriseMesh(tileNode.Node, data, rgba, result.Diagnostic))
@@ -237,10 +276,12 @@ namespace engine::render {
 			return result;
 		};
 		if (size_t(request.Width) * request.Height <= INLINE_PIXELS) {
-			Uploading.emplace(Finished{owner, tile, rasterise()});
+			Uploading.emplace(Finished{owner, tile, slot, rasterise()});
 			return Advance(renderer, diagnostic);
 		}
-		Running.emplace(Raster{owner, tile, std::async(std::launch::async, std::move(rasterise))});
+		Running.emplace(
+			Raster{owner, tile, slot, Work.Start("render.mesh-tile.raster", std::move(rasterise))}
+		);
 		diagnostic = {};
 		return true;
 	}

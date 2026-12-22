@@ -8,11 +8,11 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/ecs/TypeDescriptor.hpp>
 #include <engine/scene/Components.hpp>
-#include <engine/scene/LevelOfDetail.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
-#include <engine/scene/content/SurfaceTable.hpp>
 #include <engine/scene/environment/Atmosphere.hpp>
+#include <engine/scene/lod/LevelOfDetail.hpp>
+#include <engine/scene/materials/SurfaceTable.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -101,7 +101,9 @@ namespace registration_test {
 		"scene.CloudCompute",
 		"scene.AtmosphereProcedural",
 		"scene.Gravity",
+		"scene.FallHeight",
 		"scene.LODSettings",
+		"scene.GpuBodyField",
 		"scene.GpuParticleField",
 		"scene.BloomEffect",
 		"scene.DepthOfFieldEffect",
@@ -110,6 +112,16 @@ namespace registration_test {
 		"scene.StarsEffect",
 		"scene.LightEmitter",
 		"scene.LODHider",
+		"scene.VehicleController",
+		"scene.VehicleWheel",
+		"scene.WheelState",
+		"scene.VehicleIntent",
+		"scene.Seat",
+		"scene.CharacterHold",
+		"scene.RagdollController",
+		"scene.RagdollLimb",
+		"scene.RagdollBody",
+		"scene.RagdollPose",
 	};
 }
 
@@ -158,6 +170,7 @@ TEST_CASE("built-in scene properties have inspector groups", "[scene][registrati
 		"PVInstance",
 		"VectorField2D",
 		"VectorField3D",
+		"GpuBodyField",
 		"GpuParticleField",
 		"BasePart",
 		"Part",
@@ -209,6 +222,11 @@ TEST_CASE("built-in scene properties have inspector groups", "[scene][registrati
 		"JointInstance",
 		"Weld",
 		"WeldConstraint",
+		"WheelConstraint",
+		"VehicleController",
+		"Seat",
+		"RagdollController",
+		"RagdollLimb",
 		"Service",
 		"Workspace",
 		"Lighting",
@@ -259,8 +277,8 @@ TEST_CASE("built-in scene properties have inspector groups", "[scene][registrati
 	};
 	CHECK(tagOf("MeshPart", "CustomLod1MeshId") == Name("LOD"));
 	CHECK(tagOf("MeshPart", "AutoLodStrategy") == Name("LOD"));
-	CHECK(tagOf("MeshPart", "PackedRoughnessChannel") == Name("PBR"));
-	CHECK(tagOf("MeshPart", "TransmissionFactor") == Name("PBR"));
+	CHECK(tagOf("Material", "PackedRoughnessChannel") == Name("PBR"));
+	CHECK(tagOf("Material", "TransmissionFactor") == Name("PBR"));
 	CHECK(tagOf("BasePart", "CanCollide") == Name("Physics"));
 	CHECK(tagOf("BasePart", "Anchored") == Name("Physics"));
 	CHECK(tagOf("Lighting", "ClockTime") == Name("Lighting"));

@@ -87,6 +87,12 @@ namespace engine::deform {
 	// the links failed to hold.
 	float TetherSlack(float elasticity);
 
+	// How far past its rest any one link goes in a lattice that pushes parts
+	// back (Settings::StretchLimit): less than the sheet would stretch under
+	// its own weight when elastic, so a brick is stopped by the whole sheet
+	// instead of drawing out the few links it lands on.
+	float StretchLimit(float elasticity);
+
 	// What a lattice's links hold: the rest length between neighbouring
 	// columns and rows, and a compliance per kind of link.
 	struct LatticeMaterial {
@@ -125,6 +131,15 @@ namespace engine::deform {
 		float shear,
 		float bend
 	);
+
+	// A Spring link's elastic cap toward `maxStretch` x its rest
+	// (cloth-remake.md S20): from `CAP_KNEE` of the way there it stiffens by
+	// a second spring `1 / CAP_SHARE` times as stiff as itself, so a load is
+	// stopped short of `maxStretch` and given back what it put in. None (a
+	// knee of 0) at `maxStretch` 1 or less.
+	inline constexpr float CAP_KNEE = 0.5f;
+	inline constexpr float CAP_SHARE = 0.03f;
+	LinkCap ElasticCap(const Link &link, float maxStretch);
 
 	// Sets every link of `lattice` to `material`'s rest lengths and
 	// compliances, and lays its particles' rest positions out at that cell

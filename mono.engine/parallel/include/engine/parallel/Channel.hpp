@@ -28,6 +28,7 @@
 //
 // @tier L2 · shared
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -66,6 +67,8 @@ namespace engine::parallel {
 	// @param status The status to name.
 	// @return A view valid for the lifetime of the process.
 	const char *Describe(ChannelStatus status);
+
+	struct ChannelSettings;
 
 	// One end of a framed byte queue.
 	//
@@ -131,6 +134,16 @@ namespace engine::parallel {
 		// @threadsafe
 		virtual bool Open() const = 0;
 
+		// Waits until there may be something to receive, the peer is gone, or the
+		// time is up. May return early, so a caller looks again in a loop.
+		//
+		// For the thread that receives, when it has nothing else to do. Nobody may
+		// close this endpoint meanwhile. An endpoint that cannot tell just sleeps
+		// for a millisecond at most.
+		//
+		// @param most How long to wait.
+		virtual void Wait(std::chrono::milliseconds most) const;
+
 		// Closes this endpoint.
 		//
 		// The other end may still drain what was already queued - a host that
@@ -139,6 +152,23 @@ namespace engine::parallel {
 		//
 		// @threadsafe
 		virtual void Close() = 0;
+
+		// Changes what this endpoint will hold from its peer.
+		//
+		// For an endpoint whose peer has not proved who it is yet. A socket
+		// would otherwise buffer a full `Capacity` for any stranger that
+		// connects, so an admission starts small and widens once the peer is
+		// known. A waiting frame is judged by the limits in force when it is
+		// received, so widening between two frames loses nothing.
+		//
+		// Does nothing on an in-process channel, whose other end is this same
+		// program and shares one set of limits with it.
+		//
+		// @param settings The largest frame to accept, and the most to buffer.
+		// @threadsafe
+		virtual void LimitInbound(const ChannelSettings &settings) {
+			(void)settings;
+		}
 	};
 
 	// How a channel is sized.

@@ -1,40 +1,60 @@
 #pragma once
 
-#include <optional>
+// The renderer's `test.*` hooks. `docs/hooks.toml` lists every one declared with
+// `ENGINE_TEST_HOOK` here, and `just hooks-check` fails when the two disagree.
+
+#include <engine/core/TestHook.hpp>
 
 namespace engine::render::test_support {
-	// Test-only fault injection for the native eight-target G-buffer probe.
-	// It must be set before Initialise and reset after the fixture finishes.
-	void SetForceGBufferPipelineFailure(bool enabled);
-	// Refuses first-use built-in variants so their cached failure and native
-	// wireframe fallback can be exercised on a device that supports them.
-	void SetForceDeferredPipelineFailure(bool enabled);
+	// Stops a batch before the view group `Value` names records. The frame still
+	// owns a real command buffer, so cleanup follows the partial-submit path.
+	ENGINE_TEST_HOOK(FrameBatchGroupFailure, "test.frame-batch-group-failure");
 
-	// Forces only the next device-field buffer reservation path to refuse.
-	// It proves a larger requested preset retains the last working device field.
-	void SetForceGpuParticleFieldAllocationFailure(bool enabled);
-
-	// Stops a batch before the selected view group records. The frame still owns
-	// a real command buffer, so cleanup follows the same partial-submit path.
-	// Passing no group disables the hook; release builds always leave it disabled.
-	void SetFrameBatchFailureBeforeGroupForTests(std::optional<size_t> group);
-
-	// Simulates a failed acquisition before the backend is called.
-	void SetFrameBatchAcquisitionFailureForTests(bool enabled);
+	// Fails the next batch's swapchain acquisition before the backend is called.
+	ENGINE_TEST_HOOK(FrameBatchAcquisitionFailure, "test.frame-batch-acquisition-failure");
 
 	// Cancels the next batch command at the submission boundary.
-	void SetFrameBatchSubmissionFailureForTests(bool enabled);
+	ENGINE_TEST_HOOK(FrameBatchSubmitFailure, "test.frame-batch-submit-failure");
+
+	// Refuses the rest of a queue batch once `Value` packets were submitted.
+	ENGINE_TEST_HOOK(QueueSubmissionFailure, "test.queue-submission-failure");
+
+	// Reports the next packet handoff as failed after SDL submitted it.
+	ENGINE_TEST_HOOK(QueueHandoffResultLoss, "test.queue-handoff-result-loss");
+
+	// Reports the next successful owner cancellation as failed.
+	ENGINE_TEST_HOOK(QueueCancellationResultLoss, "test.queue-cancellation-result-loss");
+
+	// Refuses the device wait a partly submitted batch retires with.
+	ENGINE_TEST_HOOK(QueueDrainFailure, "test.queue-drain-failure");
+
+	// Refuses the eight-target G-buffer probe. Arm it before `Initialise`.
+	ENGINE_TEST_HOOK(GBufferPipelineFailure, "test.gbuffer-pipeline-failure");
+
+	// Refuses pipeline variants built on first use, so their cached failure and
+	// the solid fallback run on a device that supports them.
+	ENGINE_TEST_HOOK(DeferredPipelineFailure, "test.deferred-pipeline-failure");
+
+	// Refuses the next device particle field reservation, so the field that was
+	// already resident has to survive.
+	ENGINE_TEST_HOOK(ParticleFieldAllocationFailure, "test.particle-field-allocation-failure");
 
 	// The wormhole pass writes each pixel's encoded exit (side and direction)
 	// instead of colour, for the shader-against-library parity check.
-	void SetWormholeExitOutputForTests(bool enabled);
-	// Sphere lens tables bake on the recording thread instead of a worker, so
-	// the first frame already uses the table.
-	void SetWormholeSynchronousBakeForTests(bool enabled);
+	ENGINE_TEST_HOOK(WormholeExitOutput, "test.wormhole-exit-output");
+
 	// The wormhole pass writes each lensed pixel's march step count instead of
 	// colour, and -1 elsewhere, for the cost benchmark.
-	void SetWormholeStepOutputForTests(bool enabled);
+	ENGINE_TEST_HOOK(WormholeStepOutput, "test.wormhole-step-output");
+
+	// Lens tables bake on the recording thread instead of a worker, so the first
+	// frame already uses the table.
+	ENGINE_TEST_HOOK(WormholeSynchronousBake, "test.wormhole-synchronous-bake");
+
 	// Turns the wormhole cubes' parallax correction off, to measure what it buys.
-	void SetWormholeParallaxDisabledForTests(bool disabled);
-	bool ConsumeFrameBatchSubmissionFailureForTests();
+	ENGINE_TEST_HOOK(WormholeParallaxOff, "test.wormhole-parallax-off");
+
+	// Presents weather at `Value` nanoseconds instead of the live clock, so a
+	// transition settles in a counted number of frames.
+	ENGINE_TEST_HOOK(WeatherPresentationClock, "test.weather-presentation-clock");
 }

@@ -250,7 +250,11 @@ namespace engine::ecs {
 
 		// One entry per matching table.
 		struct Match {
-			uint32_t Table = 0;
+			// Held by address: `StoreState::Tables` only grows at its end, which
+			// moves none of them, and clearing it clears the plans too. A plan
+			// walks its empty tables on every visit, so finding one has to cost
+			// nothing.
+			Archetype *Table = nullptr;
 
 			// Where each term's column sits in that table, in the *caller's*
 			// term order rather than sorted order - so the iteration code can
@@ -283,7 +287,7 @@ namespace engine::ecs {
 		std::deque<std::string> DiagnosticNames;
 
 		// The tables. A deque so that a reference to one survives another being
-		// created - a query plan holds indices, but the flush path holds
+		// created: query plans keep their addresses, and the flush path holds
 		// references across an append.
 		std::deque<Archetype> Tables;
 
@@ -306,8 +310,28 @@ namespace engine::ecs {
 		// list that grows for the whole life of every world nobody is draining.
 		// The same argument `.Changed` makes for observing a component on the
 		// first connection rather than on creation.
+		//
+		// `TreeChanges` fills only while `TreeReaders` is empty: the store's own
+		// reader, and what a restored world recorded before its script runtime
+		// connected, which the first reader then takes over.
 		bool WatchTree = false;
 		std::vector<TreeChange> TreeChanges;
+
+		// One list per reader named to `Store::ObserveTree`, so one reader's
+		// take leaves another's changes where they are.
+		struct TreeReader {
+			const void *Owner = nullptr;
+			std::vector<TreeChange> Pending;
+		};
+		std::vector<TreeReader> TreeReaders;
+
+		// Calls `body` with every list a reparent is recorded into.
+		template <typename Function> void EachTreeList(Function &&body) {
+			if (!WatchTree) return;
+			if (TreeReaders.empty()) body(TreeChanges);
+			for (TreeReader &reader : TreeReaders)
+				body(reader.Pending);
+		}
 
 		// Called *before* a subtree leaves its ancestors. See
 		// `Store::OnDescendantRemoving`.
@@ -316,7 +340,15 @@ namespace engine::ecs {
 		// that cannot be.** Its whole contract is that the handler is called
 		// while the thing is still there - which a queue drained at the next
 		// barrier cannot offer, because by then it has gone.
-		std::shared_ptr<const std::function<void(Entity, Entity)>> BeforeRemoving;
+		//
+		// One per owner, called in the order they were installed. A cleared
+		// entry keeps its place with no body, because a listener may clear
+		// itself while the list is being walked; the next owner reuses it.
+		struct RemovalListener {
+			const void *Owner = nullptr;
+			std::shared_ptr<const std::function<void(Entity, Entity)>> Body;
+		};
+		std::vector<RemovalListener> BeforeRemoving;
 
 		// Called before a public `DestroyInstance` takes a subtree. See
 		// `Store::OnDestroyingInstance`.
@@ -328,6 +360,10 @@ namespace engine::ecs {
 		// announced in turn. The depth is capped so a handler that keeps moving
 		// what it was told about still stops.
 		uint32_t Announcing = 0;
+
+		// The parent the subtree being announced moves to. See
+		// `Store::RemovalDestination`.
+		Entity AnnouncingTo;
 
 		// Set while an announced destroy unparents its own rows, which the
 		// announcement already covered.
@@ -457,6 +493,10 @@ namespace engine::ecs {
 		// set bit, so removing and re-adding a component does not list them twice.
 		// Empty unless that happened since the last clear.
 		std::vector<std::unordered_set<uint64_t>> ListedWithoutBit;
+		// Writes `KeepChanged` holds until the next signal flush.
+		std::vector<std::pair<Entity, ComponentId>> KeptChanges;
+		// Per component, the entity ids `KeptChanges` already holds.
+		std::vector<std::unordered_set<uint64_t>> KeptEntities;
 		uint64_t WatchEpoch = 0;
 		uint64_t Changes = 0;
 
@@ -540,6 +580,12 @@ namespace engine::ecs {
 	// @param from  The row to drop. A location with no archetype does nothing.
 	void Vacate(StoreState &state, EntityLocation from);
 
+	// Tells the membership journal that a row answers to another handle.
+	void NoteRenamed(StoreState &state, Entity from, Entity to);
+
+	// Hands the journal's readers the writes that are about to be cleared.
+	void NoteCleared(StoreState &state);
+
 	// Takes a directory slot from one half of the index space.
 	//
 	// @param state The world to allocate in.
@@ -576,6 +622,10 @@ namespace engine::ecs {
 	// @param state  The world to remove it from.
 	// @param entity The generation to destroy. A stale handle does nothing.
 	void DestroyEntity(StoreState &state, Entity entity);
+
+	// Takes an entity's row, attributes and name away and keeps its handle, so
+	// nothing else is ever created under it. The other half of `DestroyEntity`.
+	void ShelveEntity(StoreState &state, Entity entity);
 
 	// Reports whether a handle names a live entity at the generation it was
 	// issued with.

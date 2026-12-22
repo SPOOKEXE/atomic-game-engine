@@ -2,39 +2,27 @@
 
 // Names for the thirty-two layers, and which of them meet.
 //
-// **`LayerMask` is thirty-two anonymous bits, and anonymous is the problem.**
-// A game says "players do not collide with player projectiles"; the storage
-// says bit 3 is absent from mask 7. Something has to join the two, and where
-// that something lives was a real decision rather than a filing question:
+// `LayerMask` is thirty-two anonymous bits. This is the table that gives a bit
+// a name and says which pairs of bits are considered by the broad phase. It
+// lives beside `LayerMask` because a name for a bit is a fact about the bit.
 //
-// - **Not in `scene`.** `Collider` holds the bits, but a naming scheme is a
-//   physics policy, and `scene` deciding one would be a component module
-//   choosing how collision is configured for every game that ever uses it.
-//   `scene/src/Part.cpp` says so in as many words about `CollisionGroup`.
-// - **Not in `script`.** Then C++ and Luau would each have a set of names and
-//   only one of them would be in a save file.
-// - **Here**, beside `LayerMask`, because this module owns the bits and a name
-//   for one is a fact about the bit.
+// **A value, one per world.** `scene::CollisionGroupsOf` is the world's copy,
+// and it is saved beside the collider bits it explains: a snapshot or a client
+// that receives the bits receives the names for them in the same message. Two
+// worlds may hold the same name at different indexes.
 //
-// Roblox calls the surface `PhysicsService`, and that is what the script
-// binding is called. This is the table underneath it.
-//
-// **Names cross, indices do not.** Rule 4 exactly: a group is identified by its
-// string in a save file and on a wire, and the index it happens to hold depends
-// on registration order - which is the order a game's files linked in. A
-// `CollisionGroup` property therefore reads and writes a name.
-//
-// **Registration is process-wide**, like `Components` and `Classes`, because a
-// group has to mean the same thing in every world: a snapshot taken in one is
-// restored into another, and two worlds disagreeing about which bit is
-// "Players" is a collision matrix that changes when a world migrates.
+// **Names cross, indexes do not.** A world document and a script name a group;
+// the index depends on the order the groups were registered in.
 //
 // @tier L6 · shared
 
 #include <engine/core/Name.hpp>
 #include <engine/spatial/LayerMask.hpp>
 
+#include <array>
 #include <cstdint>
+#include <optional>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -46,95 +34,91 @@ namespace engine::spatial {
 	// Named collision layers, and the matrix saying which pairs meet.
 	//
 	// @since v0.6
-	// @threadsafe
+	// @threadsafe for concurrent reads. Writes need the world's owning thread.
 	class CollisionGroups {
 	  public:
-		// The group every collider starts in.
-		//
-		// Index zero and always registered, so a game that never calls anything
-		// here still has a name for what its parts are in. `Collider::Layer`
-		// defaults to `Only(0)`, which is this.
+		// The group every collider starts in, always at index zero because
+		// `Collider::Layer` defaults to `Only(0)`. It cannot be removed.
 		static constexpr std::string_view DEFAULT = "Default";
+
+		// Holds `Default` alone, meeting everything.
+		CollisionGroups();
+
+		// Rebuilds a table from its slots, for a snapshot or the wire.
+		//
+		// @param groups One name per index, invalid for a free one.
+		// @param matrix One mask per index.
+		// @return The table, or nothing when `Default` is not at zero, a name
+		//         repeats, the matrix is not symmetric, or a free index does not
+		//         meet everything.
+		static std::optional<CollisionGroups> Restore(
+			std::span<const core::Name, LayerMask::LAYER_COUNT> groups,
+			std::span<const LayerMask, LayerMask::LAYER_COUNT> matrix
+		);
 
 		// Registers a group, or returns the index it already has.
 		//
-		// **Refused rather than wrapped past thirty-two.** A thirty-third group
-		// silently folded onto an existing bit would make two unrelated groups
-		// collide as one, which presents as a physics bug in a scene neither
-		// group's author was looking at.
-		//
-		// A new group starts colliding with **every** existing group, matching
-		// Roblox: a group nobody has configured behaves like ordinary geometry,
-		// and the alternative - a group that collides with nothing until told
-		// otherwise - makes a new group look broken.
+		// A new group takes the lowest free index and meets every group, so a
+		// group nobody has configured behaves like ordinary geometry. Refused
+		// rather than wrapped past thirty-two: two groups sharing one bit would
+		// collide as one.
 		//
 		// @param name The group's name.
-		// @return Its layer index, or `NO_GROUP` when all thirty-two are taken.
-		static uint32_t Register(std::string_view name);
+		// @return Its index, or `NO_GROUP` when the table is full or the name is
+		//         invalid.
+		uint32_t Register(core::Name name);
 
-		// The index a name holds.
-		//
-		// @param name The group's name.
-		// @return Its layer index, or `NO_GROUP` when nothing registered it.
-		static uint32_t IndexOf(core::Name name);
+		// The index a name holds, or `NO_GROUP`.
+		uint32_t IndexOf(core::Name name) const;
 
-		// The name an index holds.
-		//
-		// @param index The layer index.
-		// @return The name, or an invalid name for an unregistered index.
-		static core::Name NameOf(uint32_t index);
+		// The name an index holds, or an invalid name for a free index.
+		core::Name NameOf(uint32_t index) const;
 
-		// Sets whether two groups collide.
+		// Frees a group's index and resets its row of the matrix.
 		//
-		// **Symmetric, and that is not a convenience.** `LayerMask::Overlaps`
-		// asks whether two sets share a bit, and a pair is considered only when
-		// each side's layer is in the other's mask - so a one-sided setting
-		// would produce a pair that one collider believes in and the other does
-		// not, which the broad phase resolves differently depending on which it
-		// visited first.
+		// The caller moves the colliders that carry the bit first;
+		// `scene::RemoveCollisionGroup` does both.
 		//
-		// @param first     One group.
-		// @param second    The other. May be the same, for self-collision.
+		// @return `false` for `Default` and for a name nothing registered.
+		bool Remove(core::Name name);
+
+		// Gives a group another name at the same index.
+		//
+		// @return `false` for `Default`, for an unknown group, and for a name
+		//         that is invalid or taken.
+		bool Rename(core::Name from, core::Name to);
+
+		// Sets whether two groups collide. Symmetric: a pair is considered only
+		// when each side's layer is in the other's mask.
+		//
+		// @param first      One group.
+		// @param second     The other. May be the same, for self-collision.
 		// @param collidable Whether the pair is considered.
 		// @return `false` when either name is not registered.
-		static bool SetCollidable(core::Name first, core::Name second, bool collidable);
+		bool SetCollidable(core::Name first, core::Name second, bool collidable);
 
-		// Reports whether two groups collide.
-		//
-		// @param first  One group.
-		// @param second The other.
-		// @return `true` when the pair is considered.
-		static bool Collidable(core::Name first, core::Name second);
+		// Whether two registered groups collide.
+		bool Collidable(core::Name first, core::Name second) const;
 
-		// The mask a collider in one group should be tested against.
-		//
-		// What `Collider::Mask` is set to when a part joins a group: every group
-		// this one collides with.
-		//
-		// @param index The group's layer index.
-		// @return The mask, or `All()` for an unregistered index.
-		static LayerMask MaskFor(uint32_t index);
+		// The mask a collider in one group is tested against: every group that
+		// one meets. `All()` for a free index, which is what an unconfigured
+		// collider holds.
+		LayerMask MaskFor(uint32_t index) const;
 
-		// Every registered group, in registration order.
-		//
-		// By value for the reason `ecs::EnumTable::MembersOf` gives: the backing
-		// vector grows, so a span handed out before a late registration would
-		// dangle.
-		//
-		// @return The group names.
-		static std::vector<core::Name> Names();
+		// Every registered group in index order. `Default` is first.
+		std::vector<core::Name> Names() const;
 
-		// How many groups are registered.
-		//
-		// @return The count, at least one - `Default` always exists.
-		static uint32_t Count();
+		// How many groups are registered. At least one.
+		uint32_t Count() const;
 
-		// Forgets every group but `Default` and restores the full matrix.
-		//
-		// **For tests, and it is the only reason this exists.** A process-wide
-		// registry with thirty-two slots and no reset would make the order test
-		// suites happened to run in decide whether the thirty-third
-		// registration in the process failed.
-		static void Reset();
+		bool operator==(const CollisionGroups &) const = default;
+
+	  private:
+		// Index to name. An invalid name is a free index.
+		std::array<core::Name, LayerMask::LAYER_COUNT> Groups;
+
+		// One mask per index, held from both sides. A free index keeps its bit
+		// set in every row, so registering a group changes no other mask.
+		std::array<LayerMask, LayerMask::LAYER_COUNT> Matrix;
 	};
 }

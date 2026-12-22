@@ -1,0 +1,42 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Post-skin stage, for a ClothLattice the device solves: its vertices are the
+// sheet's particles twice over, front and back, in place of what skinning gave;
+// then, with `ShowParticles`, twelve a particle: an octahedron round it (`Slots.z`
+// its radius) and six more on its centre, as `deform::detail::AppendParticleSpheres`
+// lays them out. `Slots.x` is the lattice's first particle and `Slots.y` how many
+// it has.
+
+layout(local_size_x = 64) in;
+
+#include "deform-common.glsl"
+
+layout(set = 0, binding = 2, std430) readonly buffer Positions {
+	vec4 rows[];
+} positions;
+
+layout(set = 1, binding = 0, std430) buffer Deformed {
+	vec4 rows[];
+} deformed;
+
+const vec3 CORNERS[6] = vec3[6](
+	vec3(1.0, 0.0, 0.0), vec3(-1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), vec3(0.0, -1.0, 0.0), vec3(0.0, 0.0, 1.0),
+	vec3(0.0, 0.0, -1.0)
+);
+
+void main() {
+	uint vertex = gl_GlobalInvocationID.x;
+	uint count = deform.Slots.y;
+	if (vertex >= deform.Counts.x || count == 0u) return;
+	vec3 at;
+	if (vertex < 2u * count) {
+		at = positions.rows[deform.Slots.x + vertex % count].xyz;
+	} else {
+		uint corner = (vertex - 2u * count) % 12u, particle = (vertex - 2u * count) / 12u;
+		if (particle >= count) return;
+		at = positions.rows[deform.Slots.x + particle].xyz;
+		if (corner < 6u) at += CORNERS[corner] * uintBitsToFloat(deform.Slots.z);
+	}
+	deformed.rows[vertex * 3u] = vec4(at, 1.0);
+}

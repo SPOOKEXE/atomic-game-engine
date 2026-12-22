@@ -81,6 +81,24 @@ namespace engine::render {
 	// @since v0.10
 	bool CaptureSceneTexture(Renderer &renderer, size_t slot, const core::Name &name);
 
+	// Publishes what a scene slot currently holds as an ordinary sRGB colour
+	// texture, so a material, a decal and an interface image all read it as they
+	// would an uploaded picture.
+	//
+	// A second publication under one name and size writes the texture in place,
+	// so a handle a draw list already resolved stays good. One of another size
+	// replaces it and releases the old texture at the top of the next frame.
+	//
+	// @param slot   The slot to copy. Must have been drawn into.
+	// @param name   The texture name.
+	// @param owner  The residency namespace, the world's for a world-owned name.
+	// @param opaque Writes full alpha over the whole picture.
+	// @return `false` for a slot never drawn into, an invalid name, a full
+	//         texture table, or a device with no publication pipeline.
+	bool PublishSceneTexture(
+		Renderer &renderer, size_t slot, const core::Name &name, core::Name owner, bool opaque
+	);
+
 	// Which corner of that slot's texture the world is in.
 	//
 	// **It describes the texture `SceneTexture` returns right now**, which

@@ -17,6 +17,15 @@ namespace engine::imagegraph {
 	) {
 		Plan plan;
 		if (!Compile(document, plan, diagnostic)) return false;
+		return RuntimeSources(document, plan, out, diagnostic, outputs);
+	}
+	bool RuntimeSources(
+		const Document &document,
+		const Plan &plan,
+		std::vector<std::string> &out,
+		Diagnostic &diagnostic,
+		std::span<const std::string_view> outputs
+	) {
 		std::vector<bool> needed(document.Nodes.size(), outputs.empty());
 		std::vector<size_t> pending;
 		for (const auto name : outputs) {

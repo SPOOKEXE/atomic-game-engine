@@ -16,9 +16,9 @@
 //   size of 36 or 40 bytes (position, normal, UV, tangent, and an RGBA colour
 //   in the 40-byte form), `uint32` triangles, and from 3.00 a list of level of
 //   detail boundaries.
-// - **4.00, 4.01 and 5.00** add bones, skin weights, subsets and (5.00) facial
-//   animation after the triangles. Those are skipped: the mesh is drawn in its
-//   rest pose.
+// - **4.00, 4.01 and 5.00** add skin weights after the vertices, and named
+//   bones and subsets after the triangles. A vertex names a bone through the
+//   subset it is in. Facial animation (5.00) is skipped.
 //
 // Only the first level of detail, the full mesh, is returned. Versions 6 and 7
 // split the file into named, optionally compressed chunks and are refused by
@@ -35,6 +35,7 @@
 #include <engine/core/types/Vector2.hpp>
 #include <engine/core/types/Vector3.hpp>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -42,6 +43,14 @@
 #include <vector>
 
 namespace engine::bake {
+
+	// One bone of a skinned mesh. Its rest place is the rig's to say.
+	struct RobloxMeshBone {
+		static constexpr uint16_t NO_PARENT = 0xFFFF;
+
+		std::string Name;
+		uint16_t Parent = NO_PARENT;
+	};
 
 	// One mesh, one entry per vertex in each array, and three indices per
 	// triangle. Positions are in studs in the mesh's own frame; a part draws
@@ -58,6 +67,12 @@ namespace engine::bake {
 		std::vector<float> Alphas;
 		std::vector<core::Vector2> UVs;
 		std::vector<uint32_t> Indices;
+
+		// The bones of a skinned mesh, and per vertex four of them with their
+		// weights out of 255. All empty for a mesh without bones.
+		std::vector<RobloxMeshBone> Bones;
+		std::vector<std::array<uint16_t, 4>> Joints;
+		std::vector<std::array<uint8_t, 4>> Weights;
 	};
 
 	// Reads a Roblox `.mesh` file. Fails, leaving `out` untouched, on anything

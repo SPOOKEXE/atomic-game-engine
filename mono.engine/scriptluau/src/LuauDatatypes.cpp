@@ -11,6 +11,7 @@
 #include <lualib.h>
 #include <new>
 #include <string_view>
+#include <type_traits>
 
 namespace engine::script {
 
@@ -68,6 +69,17 @@ namespace engine::script {
 			return 1;
 		}
 
+		int Vector2Dot(lua_State *state) {
+			lua_pushnumber(state, CheckVector2(state, 1).Dot(CheckVector2(state, 2)));
+			return 1;
+		}
+
+		int Vector2Lerp(lua_State *state) {
+			*Push<Vector2, TAG_VECTOR2>(state, "Vector2") =
+				CheckVector2(state, 1).Lerp(CheckVector2(state, 2), Number(state, 3));
+			return 1;
+		}
+
 		int Vector2Index(lua_State *state) {
 			const Vector2 &value = CheckVector2(state, 1);
 			const std::string_view field = luaL_checkstring(state, 2);
@@ -86,6 +98,14 @@ namespace engine::script {
 			}
 			if (field == "Unit") {
 				*Push<Vector2, TAG_VECTOR2>(state, "Vector2") = value.Unit();
+				return 1;
+			}
+			if (field == "Dot") {
+				lua_pushcfunction(state, Vector2Dot, "Dot");
+				return 1;
+			}
+			if (field == "Lerp") {
+				lua_pushcfunction(state, Vector2Lerp, "Lerp");
 				return 1;
 			}
 
@@ -118,6 +138,17 @@ namespace engine::script {
 			}
 
 			*Push<Vector2, TAG_VECTOR2>(state, "Vector2") = CheckVector2(state, 1) * CheckVector2(state, 2);
+			return 1;
+		}
+
+		int Vector2Div(lua_State *state) {
+			*Push<Vector2, TAG_VECTOR2>(state, "Vector2") =
+				CheckVector2(state, 1) / static_cast<float>(luaL_checknumber(state, 2));
+			return 1;
+		}
+
+		int Vector2Negate(lua_State *state) {
+			*Push<Vector2, TAG_VECTOR2>(state, "Vector2") = -CheckVector2(state, 1);
 			return 1;
 		}
 
@@ -156,6 +187,13 @@ namespace engine::script {
 		}
 
 		int UDim2New(lua_State *state) {
+			// Two `UDim`s or four numbers, both of which Roblox accepts.
+			if (lua_touserdatatagged(state, 1, TAG_UDIM) != nullptr) {
+				const UDim x = Check<UDim, TAG_UDIM>(state, 1, "UDim");
+				const UDim y = Check<UDim, TAG_UDIM>(state, 2, "UDim");
+				*Push<UDim2, TAG_UDIM2>(state, "UDim2") = UDim2{x, y};
+				return 1;
+			}
 			*Push<UDim2, TAG_UDIM2>(state, "UDim2") =
 				UDim2{Number(state, 1), Number(state, 2), Number(state, 3), Number(state, 4)};
 			return 1;
@@ -174,6 +212,13 @@ namespace engine::script {
 			return 1;
 		}
 
+		int UDim2Lerp(lua_State *state) {
+			*Push<UDim2, TAG_UDIM2>(state, "UDim2") =
+				Check<UDim2, TAG_UDIM2>(state, 1, "UDim2")
+					.Lerp(Check<UDim2, TAG_UDIM2>(state, 2, "UDim2"), Number(state, 3));
+			return 1;
+		}
+
 		int UDim2Index(lua_State *state) {
 			const UDim2 &value = Check<UDim2, TAG_UDIM2>(state, 1, "UDim2");
 			const std::string_view field = luaL_checkstring(state, 2);
@@ -184,6 +229,10 @@ namespace engine::script {
 			}
 			if (field == "Y" || field == "Height") {
 				*Push<UDim, TAG_UDIM>(state, "UDim") = value.Y;
+				return 1;
+			}
+			if (field == "Lerp") {
+				lua_pushcfunction(state, UDim2Lerp, "Lerp");
 				return 1;
 			}
 
@@ -287,7 +336,7 @@ namespace engine::script {
 				return 1;
 			}
 			if (field == "Size") {
-				*PushVector3(state) = value.Size();
+				PushVector3(state, value.Size());
 				return 1;
 			}
 
@@ -713,7 +762,7 @@ namespace engine::script {
 
 		int RayPointAt(lua_State *state) {
 			const Ray &ray = Check<Ray, TAG_RAY>(state, 1, "Ray");
-			*PushVector3(state) = ray.PointAt(static_cast<float>(luaL_checknumber(state, 2)));
+			PushVector3(state, ray.PointAt(static_cast<float>(luaL_checknumber(state, 2))));
 			return 1;
 		}
 
@@ -722,11 +771,11 @@ namespace engine::script {
 			const std::string_view field = luaL_checkstring(state, 2);
 
 			if (field == "Origin") {
-				*PushVector3(state) = value.Origin;
+				PushVector3(state, value.Origin);
 				return 1;
 			}
 			if (field == "Direction") {
-				*PushVector3(state) = value.Direction;
+				PushVector3(state, value.Direction);
 				return 1;
 			}
 			if (field == "Unit") {
@@ -822,8 +871,7 @@ namespace engine::script {
 			const float angle = core::Random::Float(stream.Drawn++, stream.Seed) * TAU;
 			const float radius = std::sqrt(1.0f - z * z);
 
-			*Push<core::Vector3, TAG_VECTOR3>(state, "Vector3") =
-				core::Vector3{radius * std::cos(angle), radius * std::sin(angle), z};
+			PushVector3(state, core::Vector3{radius * std::cos(angle), radius * std::sin(angle), z});
 			return 1;
 		}
 
@@ -848,6 +896,12 @@ namespace engine::script {
 			}
 
 			luaL_errorL(state, "Random has no member '%s'", std::string(field).c_str());
+		}
+
+		// `==` by value. Luau only calls it for two values sharing a metamethod.
+		template <class T, int TAG> int SameValue(lua_State *state) {
+			lua_pushboolean(state, Check<T, TAG>(state, 1, "value") == Check<T, TAG>(state, 2, "value"));
+			return 1;
 		}
 
 		// One datatype: a metatable and a global constructor table.
@@ -937,12 +991,26 @@ namespace engine::script {
 			{"UDim", UDimIndex, nullptr, UDimEqual, nullptr, nullptr, nullptr, udim},
 			{"UDim2", UDim2Index, nullptr, UDim2Equal, UDim2Add, UDim2Sub, nullptr, udim2},
 			{"Rect", RectIndex, nullptr, RectEqual, nullptr, nullptr, nullptr, rect},
-			{"Region3", Region3Index, nullptr, nullptr, nullptr, nullptr, nullptr, region3},
-			{"NumberRange", NumberRangeIndex, nullptr, nullptr, nullptr, nullptr, nullptr, numberRange},
+			{"Region3",
+			 Region3Index,
+			 nullptr,
+			 SameValue<AABB, TAG_REGION3>,
+			 nullptr,
+			 nullptr,
+			 nullptr,
+			 region3},
+			{"NumberRange",
+			 NumberRangeIndex,
+			 nullptr,
+			 SameValue<NumberRange, TAG_NUMBER_RANGE>,
+			 nullptr,
+			 nullptr,
+			 nullptr,
+			 numberRange},
 			{"NumberSequence",
 			 NumberSequenceIndexDispatch,
 			 nullptr,
-			 nullptr,
+			 SameValue<NumberSequence, TAG_NUMBER_SEQUENCE>,
 			 nullptr,
 			 nullptr,
 			 nullptr,
@@ -950,7 +1018,7 @@ namespace engine::script {
 			{"ColorSequence",
 			 SequenceIndexDispatch,
 			 nullptr,
-			 nullptr,
+			 SameValue<ColorSequence, TAG_COLOR_SEQUENCE>,
 			 nullptr,
 			 nullptr,
 			 nullptr,
@@ -976,13 +1044,97 @@ namespace engine::script {
 			 nullptr,
 			 nullptr,
 			 colorKeypoint},
-			{"TweenInfo", TweenInfoIndex, nullptr, nullptr, nullptr, nullptr, nullptr, tweenInfo},
-			{"Ray", RayIndex, nullptr, nullptr, nullptr, nullptr, nullptr, ray},
+			{"TweenInfo",
+			 TweenInfoIndex,
+			 nullptr,
+			 SameValue<core::TweenInfo, TAG_TWEEN_INFO>,
+			 nullptr,
+			 nullptr,
+			 nullptr,
+			 tweenInfo},
+			{"Ray", RayIndex, nullptr, SameValue<Ray, TAG_RAY>, nullptr, nullptr, nullptr, ray},
 			{"Random", RandomIndex, nullptr, nullptr, nullptr, nullptr, nullptr, random},
 		};
 
 		for (const Datatype &type : TYPES) {
 			Install(state, type);
 		}
+
+		luaL_getmetatable(state, "Vector2");
+		lua_pushcfunction(state, Vector2Div, "__div");
+		lua_setfield(state, -2, "__div");
+		lua_pushcfunction(state, Vector2Negate, "__unm");
+		lua_setfield(state, -2, "__unm");
+		lua_pop(state, 1);
+
+		// The constants keep Roblox's lower-case names, as `Vector3`'s do.
+		lua_getglobal(state, "Vector2");
+		for (const auto &[name, value] :
+			 {std::pair{"zero", Vector2::Zero},
+			  {"one", Vector2::One},
+			  {"xAxis", Vector2::XAxis},
+			  {"yAxis", Vector2::YAxis}}) {
+			*Push<Vector2, TAG_VECTOR2>(state, "Vector2") = value;
+			lua_setfield(state, -2, name);
+		}
+		lua_pop(state, 1);
+	}
+
+	bool ReadDataValue(lua_State *state, int index, ScriptValue &out) {
+		const auto read = [&]<class T>(std::type_identity<T>, int tag) {
+			const void *held = lua_touserdatatagged(state, index, tag);
+			if (held != nullptr) out = ScriptValue::Of(*static_cast<const T *>(held));
+			return held != nullptr;
+		};
+		if (EnumMember item; ReadAnyEnumValue(state, index, item.Enum, item.Member)) {
+			out = ScriptValue::Of(item);
+			return true;
+		}
+		return read(std::type_identity<Vector2>(), TAG_VECTOR2) ||
+			   read(std::type_identity<UDim>(), TAG_UDIM) || read(std::type_identity<UDim2>(), TAG_UDIM2) ||
+			   read(std::type_identity<Rect>(), TAG_RECT) || read(std::type_identity<AABB>(), TAG_REGION3) ||
+			   read(std::type_identity<Ray>(), TAG_RAY) ||
+			   read(std::type_identity<NumberRange>(), TAG_NUMBER_RANGE) ||
+			   read(std::type_identity<NumberKeypoint>(), TAG_NUMBER_KEYPOINT) ||
+			   read(std::type_identity<ColorKeypoint>(), TAG_COLOR_KEYPOINT) ||
+			   read(std::type_identity<NumberSequence>(), TAG_NUMBER_SEQUENCE) ||
+			   read(std::type_identity<ColorSequence>(), TAG_COLOR_SEQUENCE) ||
+			   read(std::type_identity<core::TweenInfo>(), TAG_TWEEN_INFO);
+	}
+
+	void PushDataValue(lua_State *state, const DataValue &value) {
+		std::visit(
+			[&]<class T>(const T &held) {
+				if constexpr (std::is_same_v<T, EnumMember>)
+					PushEnumItem(state, held.Enum, held.Member);
+				else if constexpr (std::is_same_v<T, Vector2>)
+					*Push<T, TAG_VECTOR2>(state, "Vector2") = held;
+				else if constexpr (std::is_same_v<T, UDim>)
+					*Push<T, TAG_UDIM>(state, "UDim") = held;
+				else if constexpr (std::is_same_v<T, UDim2>)
+					*Push<T, TAG_UDIM2>(state, "UDim2") = held;
+				else if constexpr (std::is_same_v<T, Rect>)
+					*Push<T, TAG_RECT>(state, "Rect") = held;
+				else if constexpr (std::is_same_v<T, AABB>)
+					*Push<T, TAG_REGION3>(state, "Region3") = held;
+				else if constexpr (std::is_same_v<T, Ray>)
+					*Push<T, TAG_RAY>(state, "Ray") = held;
+				else if constexpr (std::is_same_v<T, NumberRange>)
+					*Push<T, TAG_NUMBER_RANGE>(state, "NumberRange") = held;
+				else if constexpr (std::is_same_v<T, NumberKeypoint>)
+					*Push<T, TAG_NUMBER_KEYPOINT>(state, "NumberSequenceKeypoint") = held;
+				else if constexpr (std::is_same_v<T, ColorKeypoint>)
+					*Push<T, TAG_COLOR_KEYPOINT>(state, "ColorSequenceKeypoint") = held;
+				else if constexpr (std::is_same_v<T, NumberSequence>)
+					*Push<T, TAG_NUMBER_SEQUENCE>(state, "NumberSequence") = held;
+				else if constexpr (std::is_same_v<T, ColorSequence>)
+					*Push<T, TAG_COLOR_SEQUENCE>(state, "ColorSequence") = held;
+				else {
+					static_assert(std::is_same_v<T, core::TweenInfo>);
+					*Push<T, TAG_TWEEN_INFO>(state, "TweenInfo") = held;
+				}
+			},
+			value
+		);
 	}
 }

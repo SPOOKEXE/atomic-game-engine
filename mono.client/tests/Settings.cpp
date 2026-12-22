@@ -68,3 +68,22 @@ TEST_CASE(
 	CHECK(conflict.ExitCode == 2);
 	CHECK(conflict.Output.find("--uncapped and --vsync cannot be combined") != std::string::npos);
 }
+
+TEST_CASE(
+	"the locale setting is read canonical, and a bad one follows the system", "[client][localization]"
+) {
+	using engine::core::Flags;
+	const FlagScope flags;
+	REQUIRE(client::DeclareFlags());
+	CHECK(client::OptionsFromFlags().Locale.empty());
+	REQUIRE(
+		Flags::Set("client.locale", "PT_br", engine::core::FlagSource::ConfigFile) ==
+		engine::core::FlagStatus::Applied
+	);
+	CHECK(client::OptionsFromFlags().Locale == "pt-BR");
+	REQUIRE(
+		Flags::Set("client.locale", "../fr", engine::core::FlagSource::CommandLine) ==
+		engine::core::FlagStatus::Applied
+	);
+	CHECK(client::OptionsFromFlags().Locale.empty());
+}

@@ -390,7 +390,7 @@ local function MeasureSleeve(bent: boolean)
 	-- The base surface (the skin alone) as a tree, for heights above it.
 	local basePoints = base:GetDeformedPositionsAsync()
 	local positionBuffer, triangleBuffer = TriangleBuffers(basePoints, sleeveShape.Indices)
-	local tree = Triangle.BuildTree(positionBuffer, triangleBuffer, #sleeveShape.Indices // 3)
+	local tree = math.mesh.buildTree({ Positions = positionBuffer, Indices = triangleBuffer })
 	if tree == nil then
 		return
 	end
@@ -399,14 +399,14 @@ local function MeasureSleeve(bent: boolean)
 	local compression = sleeve:GetDeformedAttributesAsync(0)
 	local squashedLow, squashedHigh = math.huge, -math.huge
 	for i, p in positions do
-		local hit = Triangle.NearestInTree(tree, p, 0.3)
+		local hit = math.mesh.closestTo(tree, p, 0.3)
 		local height = nil
 		if hit then
 			local t = hit.Triangle * 3
 			local a = basePoints[sleeveShape.Indices[t + 1] + 1]
 			local b = basePoints[sleeveShape.Indices[t + 2] + 1]
 			local c = basePoints[sleeveShape.Indices[t + 3] + 1]
-			local normal = Triangle.Normal(a, b, c)
+			local normal = math.triangles.normal(a, b, c)
 			height = (p - hit.Position):Dot(normal)
 			-- Under the nearest base triangle, when that triangle is one this
 			-- vertex rests on (at the inner elbow the other half of the skin

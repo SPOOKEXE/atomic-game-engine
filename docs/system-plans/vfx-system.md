@@ -1125,23 +1125,20 @@ policy.
 
 ### TornadoSim demo boundary and proof
 
-`mono.engine/examples/assets/scripts/TornadoSim.luau` is a bounded script demo,
-not a tornado-specific engine system. One analytical Luau wind-field function
-drives kinematic debris, tree bend, hazard readout, and the parameters of
-existing GPU particle emitters. The script owns its storm state and caps moving
-debris. GPU emitters own visual particle state.
+`mono.engine/examples/assets/worlds/TornadoSim.aworld` composes ordinary effect
+instances around one `WeatherVortex`. Its funnel and dust are `Volume`s, its
+fine cloud, rain and specks are a `GpuParticleField`, its wreckage is a
+`PhysicalParticleField`, and its deck is a `CloudCompute`. Each names the storm
+as its `Source`. The scripts keep only gameplay: drag, joint wear, tree bend,
+the panel, sound and lightning.
 
-The initial demo does not prove rigid-body debris, fluid behaviour, volumetric
-clouds, dense custom compute particles, or destruction simulation. It earns a
-generic engine extension only when a measured scene reaches a clear boundary:
-physics-body velocity and impulse for debris, field-sampled particle force for
-emitter shape, volume resources for cloud self-shadowing, or script-facing break
-groups for reusable destruction.
+The demo does not prove fluid behaviour or a general destruction system. Those
+need a measured scene that reaches a clear boundary first, such as script-facing
+break groups for reusable destruction.
 
-Proof requires Luau typechecking, a headless load with world advancement, a
-visual run showing funnel, rain, debris, bending, and lightning, plus a release
-profile reporting scripted-debris and particle counts before any performance
-claim.
+Proof requires the world's tests, a visual run showing the funnel on the ground
+under its deck with dust at the foot, and a release profile with particle counts
+before any performance claim.
 
 ### Asynchronous work
 

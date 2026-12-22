@@ -1,9 +1,13 @@
 #include "ShapeRay.hpp"
 
+#include "CompoundContact.hpp"
 #include "ShapeSupport.hpp"
 
+#include <engine/collision/CompoundHull.hpp>
 #include <engine/collision/ConvexHull.hpp>
 #include <engine/collision/TriangleMesh.hpp>
+#include <engine/core/math/Raycast.hpp>
+#include <engine/core/math/Triangles.hpp>
 #include <engine/core/types/AABB.hpp>
 #include <engine/core/types/Ray.hpp>
 #include <engine/core/types/Vector3.hpp>
@@ -21,12 +25,7 @@
 namespace engine::physics {
 
 	namespace {
-		// Below this a direction component counts as parallel to the pair of
-		// planes it would otherwise cross. The same number and the same reason
-		// as `spatial/src/RayBox.hpp`: far below anything a unit direction can
-		// hold on three axes at once, and well clear of where a reciprocal
-		// becomes an infinity that later multiplies a zero into a NaN.
-		constexpr float PARALLEL_EPSILON = 1.0e-20f;
+		using core::math::raycast::PARALLEL_EPSILON;
 
 		// A one-dimensional interval along the ray.
 		struct Interval {
@@ -34,98 +33,6 @@ namespace engine::physics {
 			float Exit = std::numeric_limits<float>::infinity();
 			bool Empty = false;
 		};
-
-		ShapeHit BoxRay(const ShapeInstance &shape, const core::Ray &ray, float maxDistance) {
-			// **In the box's own axes.** This inverse transform is the whole of
-			// the rotated-box case: every axis-aligned test passes whether or
-			// not it is here, which is why the rotated-box raycast deserves
-			// its own test.
-			const core::Vector3 origin = ToLocalPoint(shape.Frame, ray.Origin);
-			const core::Vector3 direction = ToLocalVector(shape.Frame, ray.Direction);
-
-			const float start[3] = {origin.X, origin.Y, origin.Z};
-			const float step[3] = {direction.X, direction.Y, direction.Z};
-			const float extent[3] = {shape.Extent.X, shape.Extent.Y, shape.Extent.Z};
-
-			float entry = -std::numeric_limits<float>::infinity();
-			float exit = std::numeric_limits<float>::infinity();
-			int entryAxis = -1;
-
-			for (int axis = 0; axis < 3; axis++) {
-				if (std::abs(step[axis]) < PARALLEL_EPSILON) {
-					// Answered without arithmetic, because the numerator can be
-					// zero too and zero times infinity is a NaN that compares
-					// false in both directions - the miss goes undetected and
-					// so does the hit.
-					if (start[axis] < -extent[axis] || start[axis] > extent[axis]) {
-						return ShapeHit{};
-					}
-					continue;
-				}
-
-				const float inverse = 1.0f / step[axis];
-				float near = (-extent[axis] - start[axis]) * inverse;
-				float far = (extent[axis] - start[axis]) * inverse;
-				if (near > far) {
-					const float swapped = near;
-					near = far;
-					far = swapped;
-				}
-				if (near > entry) {
-					entry = near;
-					entryAxis = axis;
-				}
-				if (far < exit) {
-					exit = far;
-				}
-			}
-
-			if (entryAxis < 0 || entry > exit || exit < 0.0f || entry > maxDistance) {
-				return ShapeHit{};
-			}
-
-			const float sign = step[entryAxis] > 0.0f ? -1.0f : 1.0f;
-			const core::Vector3 local{
-				entryAxis == 0 ? sign : 0.0f,
-				entryAxis == 1 ? sign : 0.0f,
-				entryAxis == 2 ? sign : 0.0f,
-			};
-			return ShapeHit{true, entry > 0.0f ? entry : 0.0f, shape.Frame.VectorToWorldSpace(local)};
-		}
-
-		ShapeHit SphereRay(const ShapeInstance &shape, const core::Ray &ray, float maxDistance) {
-			const float radius = shape.Extent.X;
-			const core::Vector3 offset = ray.Origin - shape.Frame.Position;
-			const float along = offset.Dot(ray.Direction);
-			const float gap = offset.MagnitudeSquared() - radius * radius;
-
-			// Inside, so the entry is here. `RayBox.hpp`'s convention: a query
-			// asking what it is touching wants "here", not the far wall.
-			if (gap <= 0.0f) {
-				const core::Vector3 outward =
-					offset.MagnitudeSquared() > 0.0f ? offset.Unit() : -ray.Direction;
-				return ShapeHit{true, 0.0f, outward};
-			}
-
-			// Pointing away and already outside, so nothing ahead can be
-			// nearer than the origin already is.
-			if (along > 0.0f) {
-				return ShapeHit{};
-			}
-
-			const float discriminant = along * along - gap;
-			if (discriminant < 0.0f) {
-				return ShapeHit{};
-			}
-
-			const float distance = -along - std::sqrt(discriminant);
-			if (distance > maxDistance) {
-				return ShapeHit{};
-			}
-
-			const core::Vector3 point = ray.PointAt(distance);
-			return ShapeHit{true, distance, (point - shape.Frame.Position).Unit()};
-		}
 
 		ShapeHit CylinderRay(const ShapeInstance &shape, const core::Ray &ray, float maxDistance) {
 			const float radius = shape.Extent.X;
@@ -279,7 +186,7 @@ namespace engine::physics {
 		// **Clipped against every face plane, which is the whole test.** A convex
 		// polyhedron is the intersection of its half-spaces, so the segment
 		// inside it is the interval that survives clipping against all of them -
-		// the same slab method `RayBox` uses for a box, with the hull's own
+		// the slab method of `core::math::raycast::Box`, with the hull's own
 		// planes instead of three axis pairs. Exact, and linear in the face count
 		// rather than in the point count.
 		//
@@ -294,7 +201,7 @@ namespace engine::physics {
 			const core::Vector3 direction = ToLocalVector(shape.Frame, ray.Direction);
 
 			if (!shape.Hull->Solid()) {
-				ShapeInstance bound{
+				const core::math::OrientedBox bound{
 					shape.Frame,
 					core::Vector3{
 						std::max(
@@ -307,9 +214,8 @@ namespace engine::physics {
 							std::abs(shape.Hull->Bounds.Minimum.Z), std::abs(shape.Hull->Bounds.Maximum.Z)
 						),
 					},
-					scene::ShapeKind::Box,
 				};
-				return BoxRay(bound, ray, maxDistance);
+				return core::math::raycast::Box(ray, bound, maxDistance);
 			}
 
 			float entry = 0.0f;
@@ -411,11 +317,13 @@ namespace engine::physics {
 		// raycasting terrain wants the surface it hit rather than a normal
 		// pointing away from it because the level was modelled the other way up.
 		ShapeHit MeshRay(const ShapeInstance &shape, const core::Ray &ray, float maxDistance) {
-			const core::Vector3 origin = ToLocalPoint(shape.Frame, ray.Origin);
-			const core::Vector3 direction = ToLocalVector(shape.Frame, ray.Direction);
-			const core::Vector3 finish = origin + direction * maxDistance;
+			const core::Ray local{
+				ToLocalPoint(shape.Frame, ray.Origin), ToLocalVector(shape.Frame, ray.Direction)
+			};
+			const core::Vector3 finish = local.PointAt(maxDistance);
 
-			const core::AABB segment = core::AABB{origin, origin}.Union(core::AABB{finish, finish});
+			const core::AABB segment =
+				core::AABB{local.Origin, local.Origin}.Union(core::AABB{finish, finish});
 			const auto intersect = [&](std::optional<std::span<const uint32_t>> triangles) {
 				ShapeHit nearest;
 				nearest.Distance = maxDistance;
@@ -427,43 +335,21 @@ namespace engine::physics {
 						continue;
 					}
 
-					const collision::Triangle corners = shape.Mesh->TriangleAt(triangle);
-					const core::Vector3 edgeA = corners.B - corners.A;
-					const core::Vector3 edgeB = corners.C - corners.A;
-					const core::Vector3 across = direction.Cross(edgeB);
-					const float determinant = edgeA.Dot(across);
-
-					// Parallel to the triangle's plane. Not a hit either way: a ray
-					// travelling along a surface has no entry point.
-					if (std::abs(determinant) < 1e-9f) {
+					// A determinant this small is a ray along the surface, which
+					// has no entry point.
+					const core::math::Triangle corners = shape.Mesh->TriangleAt(triangle);
+					const auto hit = core::math::raycast::TriangleLine(local, corners, 1e-9f, true);
+					if (!hit || hit->Distance < 0.0f || hit->Distance >= nearest.Distance) {
 						continue;
 					}
 
-					const float inverse = 1.0f / determinant;
-					const core::Vector3 toCorner = origin - corners.A;
-					const float u = toCorner.Dot(across) * inverse;
-					if (u < 0.0f || u > 1.0f) {
-						continue;
-					}
-
-					const core::Vector3 sideways = toCorner.Cross(edgeA);
-					const float v = direction.Dot(sideways) * inverse;
-					if (v < 0.0f || u + v > 1.0f) {
-						continue;
-					}
-
-					const float distance = edgeB.Dot(sideways) * inverse;
-					if (distance < 0.0f || distance >= nearest.Distance) {
-						continue;
-					}
-
-					core::Vector3 normal = edgeA.Cross(edgeB).Unit();
-					if (normal.Dot(direction) > 0.0f) {
+					core::Vector3 normal = core::math::triangles::Normal(corners);
+					if (normal.Dot(local.Direction) > 0.0f) {
 						normal = normal * -1.0f;
 					}
 
 					nearest.Touched = true;
-					nearest.Distance = distance;
+					nearest.Distance = hit->Distance;
 					nearest.Normal = shape.Frame.VectorToWorldSpace(normal);
 				}
 
@@ -483,10 +369,25 @@ namespace engine::physics {
 
 	ShapeHit IntersectRayShape(const ShapeInstance &shape, const core::Ray &ray, float maxDistance) {
 		switch (shape.Shape) {
+		case scene::ShapeKind::Compound: {
+			// The nearest hull. The lower index wins a tie.
+			const core::AABB reach = ShapeReach(shape);
+			const float far = (reach.Centre() - ray.Origin).Magnitude() + reach.Size().Magnitude();
+			const core::Vector3 end = ray.Origin + ray.Direction * std::min(maxDistance, far);
+			std::array<uint32_t, collision::MAXIMUM_COMPOUND_HULLS> pieces;
+			const size_t count =
+				PiecesNear(shape, core::AABB{ray.Origin, ray.Origin}.Union(core::AABB{end, end}), pieces);
+			ShapeHit nearest;
+			for (size_t at = 0; at < count; at++) {
+				const ShapeHit hit = HullRay(PieceOf(shape, pieces[at]), ray, maxDistance);
+				if (hit.Touched && (!nearest.Touched || hit.Distance < nearest.Distance)) nearest = hit;
+			}
+			return nearest;
+		}
 		case scene::ShapeKind::Box:
-			return BoxRay(shape, ray, maxDistance);
+			return core::math::raycast::Box(ray, {shape.Frame, shape.Extent}, maxDistance);
 		case scene::ShapeKind::Sphere:
-			return SphereRay(shape, ray, maxDistance);
+			return core::math::raycast::Sphere(ray, {shape.Frame.Position, shape.Extent.X}, maxDistance);
 		case scene::ShapeKind::Cylinder:
 			return CylinderRay(shape, ray, maxDistance);
 		case scene::ShapeKind::Capsule:

@@ -83,6 +83,16 @@ namespace engine::gui {
 		// canvas would do that by accident rather than on purpose.
 		bool Inside = true;
 
+		// Which finger this is, or zero for the mouse. Each finger holds its own
+		// press in the router, so two thumbs work two controls at once. A finger
+		// exists from its first `Down` to its lift and takes no hover after it.
+		//
+		// @since v0.27
+		uint32_t Finger = 0;
+
+		// Whether this lift ends a tap: a finger down briefly that did not travel.
+		bool Tapped = false;
+
 		// Restricts the hit test to one collector after a world-space pointer
 		// has been projected onto its canvas. Null leaves the list unrestricted.
 		ecs::Entity Collector;
@@ -355,11 +365,13 @@ namespace engine::gui {
 
 	// Whether a screen point lands on a `ScreenGui` element that takes input.
 	//
-	// What a touch reports as `gameProcessedEvent`. The mouse learns the same
-	// thing from the router's events, but only one pointer drives the router
-	// and every finger needs its own answer. Takes input the way `Pick`
-	// decides it: a `GuiButton`, a `TextBox`, or an `Active` element, including
-	// one switched off with `Interactable`. Spatial collectors are left out,
+	// What a touch and a wheel report as `gameProcessedEvent`. A pressed mouse
+	// learns the same thing from the router's events, but only one pointer
+	// drives the router, every finger needs its own answer, and a wheel over a
+	// still pointer makes no event. Takes input the way `Pick` decides it: a
+	// `GuiButton`, a `TextBox`, or an `Active` element, including one switched
+	// off with `Interactable`. So does a `ScrollingFrame` with scrolling on,
+	// also at the end of its canvas. Spatial collectors are left out,
 	// because a screen point is not on a surface in the world.
 	//
 	// @param store The world, after this frame's layout.
@@ -367,6 +379,61 @@ namespace engine::gui {
 	// @return `true` when an input-taking element is under the point.
 	// @since v0.26
 	bool ScreenTakesInputAt(const ecs::Store &store, const core::Vector2 &point);
+
+	// Where one pointer is part-way through a gesture: what it is over, what it
+	// pressed, and the scroll bar, canvas or detector it is dragging.
+	//
+	// **None of it belongs in the store**, because nobody replicates where a mouse
+	// is. What a drag produces, `Scrolling::CanvasPosition` or `Element::Position`,
+	// is the world's.
+	//
+	// @since v0.27
+	struct PointerGesture {
+		ecs::Entity Over;
+		// Everything else under the pointer that hears it come, go and move: the
+		// elements above and behind `Over`, front first.
+		std::vector<ecs::Entity> Trail;
+		// The element the press began on, and the virtual row it stood for.
+		//@{
+		ecs::Entity Holding;
+		ecs::Entity HoldingCollection;
+		std::string HoldingKey;
+		uint32_t HoldingIndex = UINT32_MAX;
+		//@}
+
+		// The scroll bar being dragged. `DragGrab` is where inside the thumb the
+		// pointer took hold, so a bar does not jump under the cursor.
+		//@{
+		ecs::Entity Dragging;
+		bool DragVertical = false;
+		float DragGrab = 0.0f;
+		//@}
+
+		// The `UIDragDetector` being dragged through, and what it moves.
+		//@{
+		ecs::Entity Detector;
+		ecs::Entity Dragged;
+		core::Vector2 DragFrom;
+		core::UDim2 DragStart;
+		float DragAngle = 0.0f;
+		//@}
+
+		// The frame whose content a hand holds. Where it has been pulled to is
+		// `gui::ScrollMotion`, which the layout reads.
+		ecs::Entity Canvas;
+
+		// The secondary button, and the element it went down on.
+		//@{
+		bool SecondaryWasDown = false;
+		ecs::Entity SecondaryHolding;
+		//@}
+
+		// Where the press landed, which a finger's scroll is measured from.
+		core::Vector2 PressedAt;
+		core::Vector2 Last;
+		bool WasDown = false;
+		bool Started = false;
+	};
 
 	// Turns a polled pointer into events, and remembers enough to do it.
 	//
@@ -384,7 +451,7 @@ namespace engine::gui {
 	// reader and stays here.
 	//
 	// @since v0.8
-	class Router {
+	class Router : private PointerGesture {
 	  public:
 		// Keep Router and Store alive and prevent reentrant mutation during capture.
 		// The nonzero host token must change whenever the owning Router is replaced.
@@ -466,9 +533,10 @@ namespace engine::gui {
 		// Works out what changed since the last call.
 		//
 		// **Mutable, because a press moves the keyboard focus** and that fact is
-		// the world's rather than this object's - see the note above. Nothing
-		// else here writes to the store, and a world with no `GuiService` is
-		// routed exactly as it was before focus existed.
+		// the world's rather than this object's - see the note above. The hover
+		// and the press are copied onto the `GuiService` when they change, for
+		// `GuiObject.GuiState`. A world with no `GuiService` is routed the same
+		// way and keeps neither.
 		//
 		// @param store   The world.
 		// @param list    The compiled list for this frame.
@@ -518,20 +586,19 @@ namespace engine::gui {
 
 		// The element the pointer is over, or null.
 		//
+		// `GuiObject.GuiState` reads the same answer from the world, through
+		// `PointerInteraction`.
+		//
 		// Feed this back into `CompileRequest::Hovered` so an
 		// `AutoButtonColor` button lights up. That is a deliberate one-frame
 		// loop: the hover is computed from the list the *previous* compile
 		// produced, so a button that appears under a stationary pointer lights
 		// up on the frame after it appears. One frame, and the alternative is a
 		// compile that depends on its own output.
-		ecs::Entity Hovered() const {
-			return Over;
-		}
+		ecs::Entity Hovered() const;
 
-		// The element the button went down on, or null.
-		ecs::Entity Pressed() const {
-			return Holding;
-		}
+		// The element the button or a finger went down on, or null.
+		ecs::Entity Pressed() const;
 
 		// Forgets the hover and the press without emitting anything.
 		//
@@ -545,6 +612,7 @@ namespace engine::gui {
 		// caller that means to release it calls `gui::Focus` with a null entity.
 		void Forget() {
 			Over = ecs::NULL_ENTITY;
+			Trail.clear();
 			Holding = ecs::NULL_ENTITY;
 			HoldingCollection = ecs::NULL_ENTITY;
 			HoldingKey.clear();
@@ -559,6 +627,17 @@ namespace engine::gui {
 			Canvas = ecs::NULL_ENTITY;
 			DropNodeCanvasGesture();
 			SecondaryWasDown = false;
+			SecondaryHolding = ecs::NULL_ENTITY;
+			Fingers.clear();
+		}
+
+		// The fingers this router is following, as `Pointer::Finger`. What a caller
+		// that takes the interface away cancels, one by one.
+		std::vector<uint32_t> HeldFingers() const {
+			std::vector<uint32_t> held;
+			for (const FingerGesture &finger : Fingers)
+				held.push_back(finger.Finger);
+			return held;
 		}
 
 		// The `ScrollingFrame` whose bar is being dragged, or null.
@@ -623,9 +702,45 @@ namespace engine::gui {
 
 		// The collector owning the current pointer capture, or null when none is held.
 		// Modal changes are applied by the next Update.
-		ecs::Entity CapturedCollector(const ecs::Store &store) const;
+		// @param finger `Pointer::Finger` of the pointer asked about.
+		ecs::Entity CapturedCollector(const ecs::Store &store, uint32_t finger = 0) const;
+
+		// Whether the primary button was down in the last pointer this router was
+		// given, whatever it landed on. A pointer that is down while this is
+		// false begins a press.
+		bool PrimaryHeld(uint32_t finger = 0) const {
+			return GestureOf(finger).WasDown;
+		}
 
 	  private:
+		// One finger on the glass.
+		struct FingerGesture {
+			uint32_t Finger = 0;
+			PointerGesture Gesture;
+		};
+		std::vector<FingerGesture> Fingers;
+
+		// The mouse's gesture, a finger's, or an empty one for a finger that has
+		// not landed.
+		const PointerGesture &GestureOf(uint32_t finger) const;
+
+		// Moves the keyboard focus to what a press or a finger's tap landed on.
+		void FocusPressed(ecs::Store &store, const DrawList &list, const Pointer &pointer, ecs::Entity found);
+
+		// Gives a finger that has travelled from a press to the scrolling frame
+		// around it. Returns whether one took it.
+		bool ScrollInstead(ecs::Store &store, const DrawList &list, const Pointer &pointer);
+
+		// Takes hold of one scrolling frame's content at a canvas point.
+		void HoldCanvas(ecs::Store &store, ecs::Entity frame, const core::Vector2 &point);
+
+		// Turns one pointer sample into events; `Update` without its last step.
+		void Route(ecs::Store &store, const DrawList &list, const Pointer &pointer);
+		// Copies the hover and the press onto the world's `PointerInteraction`.
+		//
+		// Only when they changed here, so two routers on one world do not undo each
+		// other.
+		void PublishInteraction(ecs::Store &store);
 		void DropNodeCanvasGesture();
 		detail::NodeCanvasEditor &Editor();
 		// Follows the secondary button on a NodeCanvas: a drag pans, a click
@@ -709,53 +824,6 @@ namespace engine::gui {
 		std::vector<GuiEvent> Events;
 		std::vector<ModalContext> ModalContexts;
 		bool ModalOverflow = false;
-		ecs::Entity Over;
-		ecs::Entity Holding;
-		ecs::Entity HoldingCollection;
-		std::string HoldingKey;
-		uint32_t HoldingIndex = UINT32_MAX;
-
-		// --- the scroll bar drag ---------------------------------------------
-		//
-		// **Held here for the reason the hover and the press are**: where a
-		// pointer is part-way through a gesture is this object's state and
-		// nobody replicates it. What the drag *produces* is
-		// `Scrolling::CanvasPosition`, which is authored and does cross.
-		ecs::Entity Dragging;
-		bool DragVertical = false;
-
-		// Where inside the thumb the pointer took hold, along the dragged axis.
-		// Without it a bar jumps so its top-left corner is under the cursor the
-		// moment it is grabbed.
-		float DragGrab = 0.0f;
-
-		// --- the element drag ------------------------------------------------
-		//
-		// **Held here rather than on the component**, which is the same rule the
-		// scroll bar above follows: where a gesture is part-way through is this
-		// object's, and what it *produces* - `Element::Position` - is the world's.
-		// A `UIDragDetector` carrying its own "being dragged" flag would be one
-		// two clients writing one replicated row.
-		//@{
-		ecs::Entity Detector;
-		ecs::Entity Dragged;
-		core::Vector2 DragFrom;
-		core::UDim2 DragStart;
-		float DragAngle = 0.0f;
-		//@}
-
-		// --- the canvas drag -------------------------------------------------
-		//
-		// **The gesture `ElasticBehavior` was always about, and until v0.17 it
-		// did not exist.** The only thing that ever moved a canvas was the
-		// wheel, and a wheel does not overscroll - so the property was authored,
-		// replicated and unobservable. This is the frame a hand is holding;
-		// where it has been pulled to lives in `gui::ScrollMotion`, because
-		// that is a rectangle the layout has to read.
-		//
-		// @since v0.17
-		ecs::Entity Canvas;
-
 		// --- the node canvas editor --------------------------------------------
 		//
 		// Selection, undo history, clipboard and the press in flight on each
@@ -767,10 +835,14 @@ namespace engine::gui {
 		//
 		// @since v0.26
 		std::shared_ptr<detail::NodeCanvasEditor> Graph;
-		bool SecondaryWasDown = false;
 
-		core::Vector2 Last;
-		bool WasDown = false;
-		bool Started = false;
+		// The pointer whose press the editor is following. The others leave it be.
+		uint32_t GraphFinger = 0;
+
+		// What `PublishInteraction` last wrote.
+		//@{
+		ecs::Entity PublishedHover;
+		ecs::Entity PublishedPress;
+		//@}
 	};
 }

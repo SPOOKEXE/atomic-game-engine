@@ -1,5 +1,9 @@
+#include "CompoundContact.hpp"
 #include "ContactPairs.hpp"
+#include "ContactResponseInternal.hpp"
 #include "FaceManifold.hpp"
+#include "ObservationInternal.hpp"
+#include "OnWorkers.hpp"
 #include "PipelineInternals.hpp"
 #include "RootScope.hpp"
 #include "ShapeSupport.hpp"
@@ -8,7 +12,6 @@
 
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
-#include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/ecs/Store.hpp>
@@ -94,6 +97,7 @@ namespace engine::physics {
 					return true;
 				case scene::ShapeKind::Hull:
 				case scene::ShapeKind::Mesh:
+				case scene::ShapeKind::Compound:
 					return false;
 				}
 				return false;
@@ -190,52 +194,6 @@ namespace engine::physics {
 			}
 			return true;
 		}
-
-		void ReportPersistentStats(
-			size_t reused,
-			size_t rebuilt,
-			size_t rejected,
-			size_t cached,
-			size_t pending,
-			size_t retainedBytes
-		) {
-			core::Metrics::SetGauge("physics.narrowphase.pcm.reused", static_cast<double>(reused));
-			core::Metrics::SetGauge("physics.narrowphase.pcm.rebuilt", static_cast<double>(rebuilt));
-			core::Metrics::SetGauge("physics.narrowphase.pcm.rejected", static_cast<double>(rejected));
-			core::Metrics::SetGauge("physics.narrowphase.pcm.cached", static_cast<double>(cached));
-			core::Metrics::SetGauge("physics.narrowphase.pcm.pending", static_cast<double>(pending));
-			core::Metrics::SetGauge(
-				"physics.narrowphase.pcm.reuse-ratio",
-				reused + rebuilt == 0 ? 0.0
-									  : static_cast<double>(reused) / static_cast<double>(reused + rebuilt)
-			);
-			core::Metrics::SetGauge(
-				"physics.narrowphase.pcm.retained-bytes", static_cast<double>(retainedBytes)
-			);
-		}
-
-		size_t PersistentRetainedBytes(PhysicsWorld &world) {
-			size_t bytes =
-				PipelineInternals::PersistentManifolds(world).capacity() * sizeof(PersistentContactManifold) +
-				PipelineInternals::PersistentNext(world).capacity() * sizeof(PersistentContactManifold);
-			const auto &batches = PipelineInternals::PersistentManifoldBatches(world);
-			bytes += batches.capacity() * sizeof(std::vector<PersistentContactManifold>);
-			for (const auto &batch : batches) {
-				bytes += batch.capacity() * sizeof(PersistentContactManifold);
-			}
-			bytes += PipelineInternals::PersistentCandidates(world).capacity() *
-						 sizeof(PersistentContactCandidate) +
-					 PipelineInternals::PersistentCandidateNext(world).capacity() *
-						 sizeof(PersistentContactCandidate);
-			const auto &candidateBatches = PipelineInternals::PersistentCandidateBatches(world);
-			bytes += candidateBatches.capacity() * sizeof(std::vector<PersistentContactCandidate>);
-			for (const auto &batch : candidateBatches) {
-				bytes += batch.capacity() * sizeof(PersistentContactCandidate);
-			}
-			bytes += PipelineInternals::PersistentManifoldBatchStatsOf(world).capacity() *
-					 sizeof(PersistentContactBatchStats);
-			return bytes;
-		}
 	}
 
 	void NarrowPhase(ecs::Store &store) {
@@ -245,6 +203,7 @@ namespace engine::physics {
 	void NarrowPhase(ecs::Store &store, const PhysicsScope &scope) {
 		ChargePhysicsWork(scope, PhysicsWorkStage::Narrowphase, 0);
 		ENGINE_PROFILE_CAT("physics.narrowphase", core::ProfileCategory::Physics);
+		StageRecord observed(store, scope, PhysicsObservationBoundary::PreSolve);
 
 		PhysicsWorld *world = scope.World;
 		if (world == nullptr) {
@@ -299,7 +258,6 @@ namespace engine::physics {
 		// The cause was isolated rather than guessed: hoisting the two
 		// `Store::Get` calls out of the dispatched body, and changing nothing
 		// else, dropped worker time to 3.67 ms and wall time to 349 us.
-		// `physics/AGENTS.md` carries the whole finding.
 		//
 		// **So this step no longer looks anything up.** `SyncBroadphase` reads
 		// every collider's `Transform` and `Collider` to build the proxies, and
@@ -317,10 +275,6 @@ namespace engine::physics {
 			PipelineInternals::PersistentCandidateNext(*world).clear();
 			PipelineInternals::SpeculativeManifolds(*world).clear();
 			PipelineInternals::SolverManifoldOrder(*world).clear();
-			ReportPersistentStats(0, 0, 0, 0, 0, PersistentRetainedBytes(*world));
-			core::Metrics::SetGauge("physics.narrowphase.speculative.generated", 0.0);
-			core::Metrics::SetGauge("physics.narrowphase.speculative.tested", 0.0);
-			core::Metrics::SetGauge("physics.narrowphase.speculative.within-skin", 0.0);
 			return;
 		}
 		const float deltaSeconds = PhysicsStepSeconds(store);
@@ -330,17 +284,19 @@ namespace engine::physics {
 
 		// Geometry traversal can visit a full hierarchy even when few triangles
 		// survive. Reserve that work before any pair is sent to a worker.
-		for (const auto &source : sources) {
-			const auto &firstTable = source.FirstIsStatic() ? staticShapes : dynamicShapes;
-			const auto &secondTable = source.SecondIsStatic() ? staticShapes : dynamicShapes;
-			if (source.FirstIndex() >= firstTable.size() || source.SecondIndex() >= secondTable.size())
-				continue;
-			ChargePhysicsPairWork(
-				scope,
-				PhysicsWorkStage::Narrowphase,
-				firstTable[source.FirstIndex()].Shape,
-				secondTable[source.SecondIndex()].Shape
-			);
+		if (PhysicsWorkActive(scope)) {
+			ENGINE_PROFILE_CAT("physics.contact-charge", core::ProfileCategory::Physics);
+			const uint64_t work = SumOnWorkers(sources.size(), NARROW_GRAIN, [&](size_t at) -> uint64_t {
+				const CandidateSource &source = sources[at];
+				const auto &firstTable = source.FirstIsStatic() ? staticShapes : dynamicShapes;
+				const auto &secondTable = source.SecondIsStatic() ? staticShapes : dynamicShapes;
+				if (source.FirstIndex() >= firstTable.size() || source.SecondIndex() >= secondTable.size())
+					return 0;
+				return PhysicsPairWork(
+					firstTable[source.FirstIndex()].Shape, secondTable[source.SecondIndex()].Shape
+				);
+			});
+			ChargePhysicsWork(scope, PhysicsWorkStage::Narrowphase, work);
 		}
 
 		std::vector<std::vector<ContactManifold>> &batches = PipelineInternals::ManifoldBatches(*world);
@@ -484,8 +440,17 @@ namespace engine::physics {
 							stats.Rejected++;
 						}
 
-						const ContactSolution solution = ContactBetween(first.Shape, second.Shape);
-						if (!solution.Touching) {
+						// One direction for a pair of convex shapes, several for a
+						// pair that names a compound. Each becomes a manifold, and
+						// the manifolds of one pair stay next to each other.
+						PairContacts contacts;
+						if (NamesCompound(first.Shape, second.Shape)) {
+							contacts = CompoundContacts(first.Shape, second.Shape);
+						} else {
+							contacts.Solutions[0] = ContactBetween(first.Shape, second.Shape);
+							contacts.Count = contacts.Solutions[0].Touching ? 1 : 0;
+						}
+						if (contacts.Count == 0) {
 							if (first.Trigger || second.Trigger || !(deltaSeconds > 0.0f)) {
 								continue;
 							}
@@ -527,8 +492,6 @@ namespace engine::physics {
 						ContactManifold manifold;
 						manifold.A = pair.A;
 						manifold.B = pair.B;
-						manifold.Normal = solution.Normal;
-						manifold.PointCount = solution.PointCount;
 
 						// Either side being a trigger makes the whole manifold one.
 						// There is no half-solved contact: a trigger reports and
@@ -537,22 +500,26 @@ namespace engine::physics {
 						// two.
 						manifold.Trigger = first.Trigger || second.Trigger;
 
-						for (size_t index = 0; index < solution.PointCount; index++) {
-							manifold.Points[index] = ContactPoint{
-								solution.Positions[index],
-								solution.Penetrations[index],
-								solution.Features[index],
-							};
+						for (size_t direction = 0; direction < contacts.Count; direction++) {
+							const ContactSolution &solution = contacts.Solutions[direction];
+							manifold.Normal = solution.Normal;
+							manifold.PointCount = solution.PointCount;
+							for (size_t index = 0; index < solution.PointCount; index++) {
+								manifold.Points[index] = ContactPoint{
+									solution.Positions[index],
+									solution.Penetrations[index],
+									solution.Features[index],
+								};
+							}
+							output.push_back(manifold);
 						}
-
-						output.push_back(manifold);
 						if (cacheable) {
 							const uint64_t signature = GeometrySignature(first, second);
 							const bool candidateFound = candidateAt < candidates.size() &&
 														SamePair(candidates[candidateAt], pair) &&
 														candidates[candidateAt].Signature == signature;
 							if (!found && candidateFound) {
-								cacheOutput.push_back(Retain(pair, first, second, solution));
+								cacheOutput.push_back(Retain(pair, first, second, contacts.Solutions[0]));
 								stats.Rebuilt++;
 							} else {
 								candidateOutput.push_back(
@@ -629,40 +596,37 @@ namespace engine::physics {
 				1
 			);
 
+			const size_t touching = manifolds.size() + speculative.size();
+			ResolveContactResponses(store, *world, deltaSeconds);
+			observed.Set(PhysicsField::PassedManifolds, touching - manifolds.size() - speculative.size());
+
 			std::vector<SolverManifoldIndex> &order = PipelineInternals::SolverManifoldOrder(*world);
-			order.clear();
-			order.reserve(manifolds.size() + speculative.size());
+			order.resize(manifolds.size() + speculative.size());
+			// Predictions are few, so each looks for its place among the rest.
 			size_t realAt = 0;
-			size_t speculativeAt = 0;
-			while (realAt < manifolds.size() || speculativeAt < speculative.size()) {
-				const bool takeSpeculative =
-					realAt == manifolds.size() || (speculativeAt < speculative.size() &&
-												   Before(speculative[speculativeAt], manifolds[realAt]));
-				if (takeSpeculative) {
-					order.push_back(SolverManifoldIndex{speculativeAt++, true});
-				} else {
-					order.push_back(SolverManifoldIndex{realAt++, false});
-				}
+			for (size_t speculativeAt = 0; speculativeAt <= speculative.size(); speculativeAt++) {
+				const auto until = speculativeAt == speculative.size()
+									   ? manifolds.end()
+									   : std::upper_bound(
+											 manifolds.begin() + static_cast<std::ptrdiff_t>(realAt),
+											 manifolds.end(),
+											 speculative[speculativeAt],
+											 [](const ContactManifold &left, const ContactManifold &right) {
+												 return Before(left, right);
+											 }
+										 );
+				for (; realAt < static_cast<size_t>(until - manifolds.begin()); realAt++)
+					order[realAt + speculativeAt] = SolverManifoldIndex{realAt, false};
+				if (speculativeAt < speculative.size())
+					order[realAt + speculativeAt] = SolverManifoldIndex{speculativeAt, true};
 			}
 			PipelineInternals::PersistentManifolds(*world).swap(next);
 			PipelineInternals::PersistentCandidates(*world).swap(candidateNext);
-			ReportPersistentStats(
-				reused,
-				rebuilt,
-				rejected,
-				PipelineInternals::PersistentManifolds(*world).size(),
-				PipelineInternals::PersistentCandidates(*world).size(),
-				PersistentRetainedBytes(*world)
-			);
-			core::Metrics::SetGauge(
-				"physics.narrowphase.speculative.generated", static_cast<double>(speculative.size())
-			);
-			core::Metrics::SetGauge(
-				"physics.narrowphase.speculative.tested", static_cast<double>(speculativeTested)
-			);
-			core::Metrics::SetGauge(
-				"physics.narrowphase.speculative.within-skin", static_cast<double>(speculativeWithinSkin)
-			);
+			observed.Set(PhysicsField::ReusedManifolds, reused);
+			observed.Set(PhysicsField::RebuiltManifolds, rebuilt);
+			observed.Set(PhysicsField::RejectedManifolds, rejected);
+			observed.Set(PhysicsField::SpeculativeTested, speculativeTested);
+			observed.Set(PhysicsField::SpeculativeWithinSkin, speculativeWithinSkin);
 		}
 	}
 }

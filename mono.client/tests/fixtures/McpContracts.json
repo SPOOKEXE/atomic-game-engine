@@ -98,6 +98,24 @@
           "tools": []
         },
         {
+          "id": "client.screenshot",
+          "limits": {},
+          "revision": "v1",
+          "state": "active",
+          "tools": [
+            "screenshot"
+          ]
+        },
+        {
+          "id": "client.device",
+          "limits": {},
+          "revision": "v1",
+          "state": "active",
+          "tools": [
+            "device_emulation"
+          ]
+        },
+        {
           "id": "builtin.discovery",
           "limits": {},
           "revision": "v1",
@@ -162,7 +180,7 @@
         {
           "id": "client.data-factory.physics-observation",
           "limits": {
-            "records": 96
+            "records": 384
           },
           "revision": "v1",
           "state": "active",
@@ -258,6 +276,18 @@
           "state": "active",
           "tools": [
             "get_rig_export"
+          ]
+        },
+        {
+          "id": "client.render-observation",
+          "limits": {
+            "records": 2048
+          },
+          "revision": "v1",
+          "state": "active",
+          "tools": [
+            "render_observation_hooks",
+            "render_observation_records"
           ]
         },
         {
@@ -388,11 +418,24 @@
               "world": {
                 "description": "Which scene, by name.",
                 "type": "string"
+              },
+              "ids": {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                },
+                "minItems": 1,
+                "maxItems": 256,
+                "description": "Entity ids, in place of `id`."
+              },
+              "properties": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Names of the properties to read. One a class lacks is left out."
               }
             },
-            "required": [
-              "id"
-            ],
             "type": "object"
           },
           "name": "instance_get"
@@ -735,6 +778,28 @@
             "type": "object"
           },
           "name": "metrics_read"
+        },
+        {
+          "input_schema": {
+            "type": "object"
+          },
+          "name": "screenshot"
+        },
+        {
+          "input_schema": {
+            "additionalProperties": false,
+            "properties": {
+              "device": {
+                "description": "A preset id; `panel` is this machine itself.",
+                "type": "string"
+              },
+              "landscape": {
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
+          "name": "device_emulation"
         },
         {
           "input_schema": {
@@ -1987,6 +2052,9 @@
                 "maxLength": 128,
                 "minLength": 1,
                 "type": "string"
+              },
+              "subscribe": {
+                "type": "boolean"
               }
             },
             "required": [
@@ -3608,6 +3676,40 @@
         },
         {
           "input_schema": {
+            "additionalProperties": false,
+            "type": "object"
+          },
+          "name": "render_observation_hooks"
+        },
+        {
+          "input_schema": {
+            "additionalProperties": false,
+            "properties": {
+              "after": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "hook": {
+                "type": "string"
+              },
+              "limit": {
+                "maximum": 2048,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "subscribe": {
+                "type": "boolean"
+              },
+              "world": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "name": "render_observation_records"
+        },
+        {
+          "input_schema": {
             "properties": {
               "entity": {
                 "type": "integer"
@@ -3701,6 +3803,12 @@
         "mimeType": "text/markdown",
         "name": "AGENTS.md (client)",
         "uri": "atomic://agents/client"
+      },
+      "atomic://agents/complexsims": {
+        "description": "The invariants specific to complexsims. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (complexsims)",
+        "uri": "atomic://agents/complexsims"
       },
       "atomic://agents/discord": {
         "description": "The invariants specific to discord. AGENTS.md rule: read this before changing anything in it.",
@@ -3846,6 +3954,12 @@
         "name": "AGENTS.md (engine/net)",
         "uri": "atomic://agents/engine/net"
       },
+      "atomic://agents/engine/orchestration": {
+        "description": "The invariants specific to engine/orchestration. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/orchestration)",
+        "uri": "atomic://agents/engine/orchestration"
+      },
       "atomic://agents/engine/parallel": {
         "description": "The invariants specific to engine/parallel. AGENTS.md rule: read this before changing anything in it.",
         "mimeType": "text/markdown",
@@ -3929,6 +4043,12 @@
         "mimeType": "text/markdown",
         "name": "AGENTS.md (engine/ui)",
         "uri": "atomic://agents/engine/ui"
+      },
+      "atomic://agents/engine/videocodec": {
+        "description": "The invariants specific to engine/videocodec. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/videocodec)",
+        "uri": "atomic://agents/engine/videocodec"
       },
       "atomic://agents/engine/weather": {
         "description": "The invariants specific to engine/weather. AGENTS.md rule: read this before changing anything in it.",
@@ -4053,7 +4173,7 @@
     },
     "tools": {
       "emulate_touch": {
-        "description": "Puts one finger down, moves it, lifts it, or taps it at client coordinates through this program's input boundary. Omit phase for one complete tap.",
+        "description": "Puts one finger down, moves it, lifts it, or taps it through this program's input boundary. Coordinates are the game screen's: the client window, or the played viewport's emulated device in Studio. Omit phase for one complete tap.",
         "inputSchema": {
           "properties": {
             "finger": {
@@ -4132,7 +4252,7 @@
         "name": "world_tree"
       },
       "instance_get": {
-        "description": "Every property of one instance, by the id world_tree reported.",
+        "description": "Every property of one instance, by the id world_tree reported. Give `properties` to read only those. Give `ids` instead of `id` to read up to 256 instances at once: `instances` then has one answer for each, in order, with null for an id that is gone.",
         "inputSchema": {
           "properties": {
             "id": {
@@ -4146,11 +4266,24 @@
             "world": {
               "description": "Which scene, by name.",
               "type": "string"
+            },
+            "ids": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              },
+              "minItems": 1,
+              "maxItems": 256,
+              "description": "Entity ids, in place of `id`."
+            },
+            "properties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Names of the properties to read. One a class lacks is left out."
             }
           },
-          "required": [
-            "id"
-          ],
           "type": "object"
         },
         "name": "instance_get"
@@ -4442,7 +4575,7 @@
         "name": "class_get"
       },
       "script_check": {
-        "description": "Type-checks Luau against the engine's generated declarations, without running any of it. Give `source` for a draft or `path` for a file in the repository. Every diagnostic the editor's language server would show comes back here, because both go through the same declaration file. Nothing is evaluated: this surface will not run a script, because a tool runs inside the program's frame and there is nothing here that could interrupt a loop.",
+        "description": "Type-checks Luau against the engine's generated declarations, without running any of it. Give `source` for a draft or `path` for a file in the repository. Every diagnostic the editor's language server would show comes back here, because both go through the same declaration file. Nothing is evaluated: this tool will not run the script, because a tool runs inside the program's frame and there is nothing here that could interrupt a loop.",
         "inputSchema": {
           "properties": {
             "path": {
@@ -5732,7 +5865,7 @@
         "name": "get_collider_occupancy"
       },
       "physics_observation_hooks": {
-        "description": "Lists the stable fixed-step physics observation hook names and the completed-record capacity.",
+        "description": "Lists the stable physics stage hook names, the fields each one's records carry, and how many completed records a world keeps.",
         "inputSchema": {
           "additionalProperties": false,
           "type": "object"
@@ -5740,7 +5873,7 @@
         "name": "physics_observation_hooks"
       },
       "physics_observation_records": {
-        "description": "Returns up to 96 completed fixed-step physics records for one factory-owned world. The hook name declares post-integration, pre-solve, or completed-solver state. Values retain exact tick, physics step, step seconds and availability; unavailable fields are null. The read cannot change physics state.",
+        "description": "Returns the newest completed physics stage records for one factory-owned world, for Workspace (root 0) and every ViewportFrame with physics. A world records only while somebody reads it: the first call turns recording on and returns `was_recording: false`, and later calls return what steps since then produced. Pass `subscribe: false` to turn it off; disconnecting does the same. Unavailable fields are null. The read cannot change physics state.",
         "inputSchema": {
           "additionalProperties": false,
           "properties": {
@@ -5760,6 +5893,9 @@
               "maxLength": 128,
               "minLength": 1,
               "type": "string"
+            },
+            "subscribe": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -7426,6 +7562,66 @@
           "type": "object"
         },
         "name": "save_resource"
+      },
+      "render_observation_hooks": {
+        "description": "Lists the stable render pipeline hook names and the counters each one's records carry.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "type": "object"
+        },
+        "name": "render_observation_hooks"
+      },
+      "render_observation_records": {
+        "description": "Returns completed frame, view, node, pass and stage records of this program's renderer, oldest first. The renderer records only while somebody reads it: the first call turns recording on and returns `was_recording: false`, and later calls return what frames since then produced. Pass `next_after` back as `after` to continue, and `subscribe: false` to turn recording off; disconnecting does the same. Unavailable fields are null. Device times arrive later than the frame they time, as `render.pass-gpu` records, and only while full profiling is on.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "after": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "hook": {
+              "type": "string"
+            },
+            "limit": {
+              "maximum": 2048,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "subscribe": {
+              "type": "boolean"
+            },
+            "world": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "name": "render_observation_records"
+      },
+      "screenshot": {
+        "description": "Queues one PNG of the shown world and its interface, as F2 does, without pressing a key the game would see: 1920x1080, or an emulated device's own pixels. Answers the folder it is written to; the newest file there is the picture once the log says it was saved.",
+        "inputSchema": {
+          "type": "object"
+        },
+        "name": "screenshot"
+      },
+      "device_emulation": {
+        "description": "Read or set the device this client plays as: its size, safe area and the input kinds scripts are told of. Turning it lays the interface out again. Answers the canvas and every preset id.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "device": {
+              "description": "A preset id; `panel` is this machine itself.",
+              "type": "string"
+            },
+            "landscape": {
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
+        "name": "device_emulation"
       }
     }
   },
@@ -7528,6 +7724,24 @@
           "tools": []
         },
         {
+          "id": "client.screenshot",
+          "limits": {},
+          "revision": "v1",
+          "state": "active",
+          "tools": [
+            "screenshot"
+          ]
+        },
+        {
+          "id": "client.device",
+          "limits": {},
+          "revision": "v1",
+          "state": "active",
+          "tools": [
+            "device_emulation"
+          ]
+        },
+        {
           "id": "builtin.discovery",
           "limits": {},
           "revision": "v1",
@@ -7558,6 +7772,18 @@
           "revision": "v1",
           "state": "active",
           "tools": []
+        },
+        {
+          "id": "client.render-observation",
+          "limits": {
+            "records": 2048
+          },
+          "revision": "v1",
+          "state": "active",
+          "tools": [
+            "render_observation_hooks",
+            "render_observation_records"
+          ]
         },
         {
           "id": "client.visibility-observation",
@@ -7688,11 +7914,24 @@
               "world": {
                 "description": "Which scene, by name.",
                 "type": "string"
+              },
+              "ids": {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                },
+                "minItems": 1,
+                "maxItems": 256,
+                "description": "Entity ids, in place of `id`."
+              },
+              "properties": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Names of the properties to read. One a class lacks is left out."
               }
             },
-            "required": [
-              "id"
-            ],
             "type": "object"
           },
           "name": "instance_get"
@@ -8038,6 +8277,28 @@
         },
         {
           "input_schema": {
+            "type": "object"
+          },
+          "name": "screenshot"
+        },
+        {
+          "input_schema": {
+            "additionalProperties": false,
+            "properties": {
+              "device": {
+                "description": "A preset id; `panel` is this machine itself.",
+                "type": "string"
+              },
+              "landscape": {
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
+          "name": "device_emulation"
+        },
+        {
+          "input_schema": {
             "properties": {
               "contract_version": {
                 "type": "string"
@@ -8199,6 +8460,40 @@
         },
         {
           "input_schema": {
+            "additionalProperties": false,
+            "type": "object"
+          },
+          "name": "render_observation_hooks"
+        },
+        {
+          "input_schema": {
+            "additionalProperties": false,
+            "properties": {
+              "after": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "hook": {
+                "type": "string"
+              },
+              "limit": {
+                "maximum": 2048,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "subscribe": {
+                "type": "boolean"
+              },
+              "world": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "name": "render_observation_records"
+        },
+        {
+          "input_schema": {
             "properties": {
               "entity": {
                 "type": "integer"
@@ -8344,6 +8639,12 @@
         "name": "AGENTS.md (client)",
         "uri": "atomic://agents/client"
       },
+      "atomic://agents/complexsims": {
+        "description": "The invariants specific to complexsims. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (complexsims)",
+        "uri": "atomic://agents/complexsims"
+      },
       "atomic://agents/discord": {
         "description": "The invariants specific to discord. AGENTS.md rule: read this before changing anything in it.",
         "mimeType": "text/markdown",
@@ -8488,6 +8789,12 @@
         "name": "AGENTS.md (engine/net)",
         "uri": "atomic://agents/engine/net"
       },
+      "atomic://agents/engine/orchestration": {
+        "description": "The invariants specific to engine/orchestration. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/orchestration)",
+        "uri": "atomic://agents/engine/orchestration"
+      },
       "atomic://agents/engine/parallel": {
         "description": "The invariants specific to engine/parallel. AGENTS.md rule: read this before changing anything in it.",
         "mimeType": "text/markdown",
@@ -8571,6 +8878,12 @@
         "mimeType": "text/markdown",
         "name": "AGENTS.md (engine/ui)",
         "uri": "atomic://agents/engine/ui"
+      },
+      "atomic://agents/engine/videocodec": {
+        "description": "The invariants specific to engine/videocodec. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/videocodec)",
+        "uri": "atomic://agents/engine/videocodec"
       },
       "atomic://agents/engine/weather": {
         "description": "The invariants specific to engine/weather. AGENTS.md rule: read this before changing anything in it.",
@@ -8689,7 +9002,7 @@
     },
     "tools": {
       "emulate_touch": {
-        "description": "Puts one finger down, moves it, lifts it, or taps it at client coordinates through this program's input boundary. Omit phase for one complete tap.",
+        "description": "Puts one finger down, moves it, lifts it, or taps it through this program's input boundary. Coordinates are the game screen's: the client window, or the played viewport's emulated device in Studio. Omit phase for one complete tap.",
         "inputSchema": {
           "properties": {
             "finger": {
@@ -8768,7 +9081,7 @@
         "name": "world_tree"
       },
       "instance_get": {
-        "description": "Every property of one instance, by the id world_tree reported.",
+        "description": "Every property of one instance, by the id world_tree reported. Give `properties` to read only those. Give `ids` instead of `id` to read up to 256 instances at once: `instances` then has one answer for each, in order, with null for an id that is gone.",
         "inputSchema": {
           "properties": {
             "id": {
@@ -8782,11 +9095,24 @@
             "world": {
               "description": "Which scene, by name.",
               "type": "string"
+            },
+            "ids": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              },
+              "minItems": 1,
+              "maxItems": 256,
+              "description": "Entity ids, in place of `id`."
+            },
+            "properties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Names of the properties to read. One a class lacks is left out."
             }
           },
-          "required": [
-            "id"
-          ],
           "type": "object"
         },
         "name": "instance_get"
@@ -9078,7 +9404,7 @@
         "name": "class_get"
       },
       "script_check": {
-        "description": "Type-checks Luau against the engine's generated declarations, without running any of it. Give `source` for a draft or `path` for a file in the repository. Every diagnostic the editor's language server would show comes back here, because both go through the same declaration file. Nothing is evaluated: this surface will not run a script, because a tool runs inside the program's frame and there is nothing here that could interrupt a loop.",
+        "description": "Type-checks Luau against the engine's generated declarations, without running any of it. Give `source` for a draft or `path` for a file in the repository. Every diagnostic the editor's language server would show comes back here, because both go through the same declaration file. Nothing is evaluated: this tool will not run the script, because a tool runs inside the program's frame and there is nothing here that could interrupt a loop.",
         "inputSchema": {
           "properties": {
             "path": {
@@ -9297,6 +9623,66 @@
           "type": "object"
         },
         "name": "visibility_observations"
+      },
+      "render_observation_hooks": {
+        "description": "Lists the stable render pipeline hook names and the counters each one's records carry.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "type": "object"
+        },
+        "name": "render_observation_hooks"
+      },
+      "render_observation_records": {
+        "description": "Returns completed frame, view, node, pass and stage records of this program's renderer, oldest first. The renderer records only while somebody reads it: the first call turns recording on and returns `was_recording: false`, and later calls return what frames since then produced. Pass `next_after` back as `after` to continue, and `subscribe: false` to turn recording off; disconnecting does the same. Unavailable fields are null. Device times arrive later than the frame they time, as `render.pass-gpu` records, and only while full profiling is on.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "after": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "hook": {
+              "type": "string"
+            },
+            "limit": {
+              "maximum": 2048,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "subscribe": {
+              "type": "boolean"
+            },
+            "world": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "name": "render_observation_records"
+      },
+      "screenshot": {
+        "description": "Queues one PNG of the shown world and its interface, as F2 does, without pressing a key the game would see: 1920x1080, or an emulated device's own pixels. Answers the folder it is written to; the newest file there is the picture once the log says it was saved.",
+        "inputSchema": {
+          "type": "object"
+        },
+        "name": "screenshot"
+      },
+      "device_emulation": {
+        "description": "Read or set the device this client plays as: its size, safe area and the input kinds scripts are told of. Turning it lays the interface out again. Answers the canvas and every preset id.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "device": {
+              "description": "A preset id; `panel` is this machine itself.",
+              "type": "string"
+            },
+            "landscape": {
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
+        "name": "device_emulation"
       }
     }
   }

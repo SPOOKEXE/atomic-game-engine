@@ -7,6 +7,9 @@
 //   `$HOME/Documents/atomic-game-engine/studio`, and a fixture that resets the
 //   root with `SetConfigRoot({})` lands back on that default. Without this a
 //   suite run wrote keybinds and preferences into the developer's real config.
+//   The cache directory stays the real one: the graphics driver finds its
+//   compiled shaders through `HOME`, and without them each editor spends about
+//   eight seconds compiling every pipeline again.
 // - **No current imgui context.** `ImGui::CreateContext` only makes the new
 //   context current when none is, so a fixture that relies on that drew into
 //   whatever context an earlier case left current.
@@ -43,6 +46,12 @@ namespace {
 		return home;
 	}
 
+	// Names the real cache directory outright, so it does not move with `HOME`.
+	void KeepDriverShaderCache() {
+		if (std::getenv("XDG_CACHE_HOME") != nullptr || !RealHome().has_value()) return;
+		::setenv("XDG_CACHE_HOME", (std::filesystem::path(*RealHome()) / ".cache").c_str(), 1);
+	}
+
 	// Points `HOME` at a fresh directory for each case, removes it after, and
 	// clears the current imgui context on both sides of the case.
 	class TestIsolation : public Catch::EventListenerBase {
@@ -54,7 +63,7 @@ namespace {
 		}
 
 		void testCaseStarting(const Catch::TestCaseInfo &) override {
-			(void)RealHome();
+			KeepDriverShaderCache();
 			std::error_code error;
 			const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
 			Home = std::filesystem::temp_directory_path(error) /

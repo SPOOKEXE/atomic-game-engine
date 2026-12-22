@@ -1,13 +1,17 @@
 #include "portal/SurfaceCapturePlan.hpp"
 
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/graph/Cull.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <limits>
+#include <optional>
+#include <utility>
 
 namespace engine::render {
 	namespace {
@@ -21,10 +25,117 @@ namespace engine::render {
 			}
 			return true;
 		}
-		struct Source {
-			uint16_t Index = NO_SURFACE_CAPTURE;
-			SurfaceCaptureKind Kind = SurfaceCaptureKind::Mirror;
+
+		// Which mirror of the request stands in each slot, or NO_SURFACE_CAPTURE.
+		using MirrorSlots = std::array<uint16_t, scene::MAX_SURFACES>;
+
+		// One camera on the path from the view to the capture being planned.
+		struct PathLevel {
+			core::CFrame Frame;
+			glm::mat4 ViewProjection{1};
+			uint32_t Width = 0;
+			uint32_t Height = 0;
+			// Captures and mirror captures this camera may still nest.
+			uint32_t Depth = 0;
+			uint32_t MirrorDepth = 0;
+			// The slot the walk looks at next.
+			uint32_t NextSlot = 0;
+			// The mirror this camera reflects, which its own picture leaves out.
+			int16_t Arrival = -1;
+			// The capture this camera belongs to, or NO_SURFACE_CAPTURE for the view.
+			uint16_t Capture = NO_SURFACE_CAPTURE;
 		};
+
+		// The camera `mirror` reflects `level` into, when it is in view and has a picture.
+		std::optional<scene::MirrorEye> VisibleReflection(const PathLevel &level, const SurfaceView &mirror) {
+			if (!graph::VisiblePane(
+					level.ViewProjection, mirror.PaneCentre, mirror.PaneFirst, mirror.PaneSecond
+				)) {
+				return std::nullopt;
+			}
+			scene::SurfacePane pane;
+			pane.Centre = mirror.PaneCentre;
+			pane.Normal = mirror.PaneNormal;
+			pane.First = mirror.PaneFirst;
+			pane.Second = mirror.PaneSecond;
+			pane.NearPlane = mirror.PaneNear;
+			pane.FarPlane = mirror.PaneFar;
+			pane.DoubleSided = mirror.DoubleSided;
+			const auto reflected = scene::ReflectCamera(pane, level.Frame, {});
+			if (!reflected.Renders) {
+				return std::nullopt;
+			}
+			return reflected;
+		}
+
+		uint32_t ExtentOn(const PathLevel &level, const SurfaceView &mirror) {
+			return PaneScreenExtent(
+				level.ViewProjection,
+				mirror.PaneCentre,
+				mirror.PaneFirst,
+				mirror.PaneSecond,
+				level.Width,
+				level.Height
+			);
+		}
+
+		// Sized to the pane's footprint on the image it appears in, with the
+		// authored size as the ceiling and the parent's image as the bound.
+		void SizeCapture(
+			const PathLevel &level,
+			const SurfaceView &mirror,
+			uint32_t held,
+			uint32_t &width,
+			uint32_t &height
+		) {
+			const uint32_t authored = std::max(mirror.Width, mirror.Height);
+			const uint32_t extent = MirrorCaptureExtent(authored, ExtentOn(level, mirror), held);
+			width = mirror.Width;
+			height = mirror.Height;
+			if (extent < authored) {
+				width = std::max(1u, uint32_t(uint64_t(mirror.Width) * extent / authored));
+				height = std::max(1u, uint32_t(uint64_t(mirror.Height) * extent / authored));
+			}
+			if (width > level.Width || height > level.Height) {
+				if (uint64_t(width) * level.Height > uint64_t(height) * level.Width) {
+					height = std::max(1u, uint32_t(uint64_t(height) * level.Width / width));
+					width = level.Width;
+				} else {
+					width = std::max(1u, uint32_t(uint64_t(width) * level.Height / height));
+					height = level.Height;
+				}
+			}
+		}
+
+		// Empties the slots of `mirrors` whose root capture does not fit `limit`.
+		void LimitRoots(
+			const SurfaceCaptureRequest &request, const PathLevel &view, uint32_t limit, MirrorSlots &mirrors
+		) {
+			static thread_local std::vector<std::pair<uint32_t, uint16_t>> ranked;
+			ranked.clear();
+			for (size_t slot = 0; slot < mirrors.size(); ++slot) {
+				if (mirrors[slot] != NO_SURFACE_CAPTURE) {
+					const SurfaceView &mirror = request.Mirrors[mirrors[slot]];
+					if (VisibleReflection(view, mirror)) {
+						ranked.emplace_back(ExtentOn(view, mirror), uint16_t(slot));
+					}
+				}
+			}
+			if (ranked.size() <= limit) {
+				return;
+			}
+			std::nth_element(
+				ranked.begin(),
+				ranked.begin() + limit,
+				ranked.end(),
+				[](const auto &left, const auto &right) {
+					return left.first != right.first ? left.first > right.first : left.second < right.second;
+				}
+			);
+			for (size_t index = limit; index < ranked.size(); ++index) {
+				mirrors[ranked[index].second] = NO_SURFACE_CAPTURE;
+			}
+		}
 
 		uint64_t MixCaptureFloat(uint64_t signature, float value) {
 			return scene::MixSignature(signature, std::bit_cast<uint32_t>(value));
@@ -97,10 +208,98 @@ namespace engine::render {
 		return uint32_t(extent);
 	}
 
+	bool BoxReachesPixelCentre(
+		const glm::mat4 &viewProjection,
+		const core::CFrame &frame,
+		const core::Vector3 &halfExtent,
+		uint32_t width,
+		uint32_t height
+	) {
+		// Rasterisers snap to a 1/256 pixel grid; the margin covers that and
+		// the rounding between this product and the vertex shader's.
+		constexpr float MARGIN = 1.0f / 16.0f;
+		// Past this many centres inside the box's bounds it is taken as covering one.
+		constexpr float MAX_TESTED_CENTRES = 64.0f;
+		std::array<glm::vec2, 8> corners;
+		size_t count = 0;
+		glm::vec2 least{std::numeric_limits<float>::max()};
+		glm::vec2 most{-std::numeric_limits<float>::max()};
+		const glm::vec2 size{float(width), float(height)};
+		for (const float x : {-1.0f, 1.0f}) {
+			for (const float y : {-1.0f, 1.0f}) {
+				for (const float z : {-1.0f, 1.0f}) {
+					const core::Vector3 corner =
+						frame.PointToWorldSpace({halfExtent.X * x, halfExtent.Y * y, halfExtent.Z * z});
+					const glm::vec4 clip = viewProjection * glm::vec4(corner.X, corner.Y, corner.Z, 1.0f);
+					if (!(clip.w > 1.0e-6f)) {
+						return true;
+					}
+					// Pixels from the image's edge. Flipping an axis maps the
+					// centres onto themselves, so its direction does not matter.
+					const glm::vec2 pixel = (glm::vec2(clip) / clip.w * 0.5f + 0.5f) * size;
+					if (!std::isfinite(pixel.x) || !std::isfinite(pixel.y)) {
+						return true;
+					}
+					corners[count++] = pixel;
+					least = glm::min(least, pixel);
+					most = glm::max(most, pixel);
+				}
+			}
+		}
+		// The centres are at k + 0.5 for k in [0, size).
+		const glm::vec2 first = glm::max(glm::ceil(least - MARGIN - 0.5f), glm::vec2(0.0f));
+		const glm::vec2 last = glm::min(glm::floor(most + MARGIN - 0.5f), size - 1.0f);
+		if (first.x > last.x || first.y > last.y) {
+			return false;
+		}
+		if ((last.x - first.x + 1.0f) * (last.y - first.y + 1.0f) > MAX_TESTED_CENTRES) {
+			return true;
+		}
+		// The outline of the projected box, counter-clockwise (monotone chain).
+		std::sort(corners.begin(), corners.end(), [](const glm::vec2 &left, const glm::vec2 &right) {
+			return left.x != right.x ? left.x < right.x : left.y < right.y;
+		});
+		const auto turn = [](const glm::vec2 &origin, const glm::vec2 &a, const glm::vec2 &b) {
+			return (a.x - origin.x) * (b.y - origin.y) - (a.y - origin.y) * (b.x - origin.x);
+		};
+		std::array<glm::vec2, 16> hull;
+		size_t points = 0;
+		for (size_t pass = 0; pass < 2; ++pass) {
+			const size_t floor = points;
+			for (size_t at = 0; at < corners.size(); ++at) {
+				const glm::vec2 &corner = corners[pass == 0 ? at : corners.size() - 1 - at];
+				while (points >= floor + 2 && turn(hull[points - 2], hull[points - 1], corner) <= 0.0f) {
+					--points;
+				}
+				hull[points++] = corner;
+			}
+			--points;
+		}
+		if (points < 3) {
+			// A box seen as a line or a point; too thin to decide here.
+			return true;
+		}
+		for (float y = first.y; y <= last.y; ++y) {
+			for (float x = first.x; x <= last.x; ++x) {
+				const glm::vec2 centre{x + 0.5f, y + 0.5f};
+				bool inside = true;
+				for (size_t edge = 0; edge < points && inside; ++edge) {
+					const glm::vec2 &a = hull[edge];
+					const glm::vec2 &b = hull[(edge + 1) % points];
+					inside = turn(a, b, centre) >= -MARGIN * glm::length(b - a);
+				}
+				if (inside) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
 	bool CaptureSlotBounds::Build(
 		std::span<const scene::DrawInstance> instances, std::span<const uint32_t> packed, uint32_t count
 	) {
-		ENGINE_PROFILE_CAT("bound capture slots", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("bound capture slots", core::ProfileCategory::Portals);
 		Clear();
 		if (count > packed.size()) {
 			return false;
@@ -153,7 +352,7 @@ namespace engine::render {
 	}
 
 	uint64_t SurfaceCaptureSignature(const SurfaceCaptureRequest &request) {
-		ENGINE_PROFILE_CAT("surface capture signature", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("surface capture signature", core::ProfileCategory::Portals);
 		uint64_t signature = 0;
 		signature = MixCaptureFrame(signature, request.Frame);
 		signature = MixCaptureMatrix(signature, request.Projection);
@@ -162,6 +361,7 @@ namespace engine::render {
 		signature = scene::MixSignature(signature, request.Height);
 		signature = scene::MixSignature(signature, request.Depth);
 		signature = scene::MixSignature(signature, request.MirrorDepth);
+		signature = scene::MixSignature(signature, request.RootLimit);
 		signature = scene::MixSignature(signature, request.Held.size());
 		for (const uint32_t held : request.Held) {
 			signature = scene::MixSignature(signature, held);
@@ -192,7 +392,7 @@ namespace engine::render {
 		const core::Vector3 &eye,
 		std::vector<CaptureBlendSlot> &output
 	) {
-		ENGINE_PROFILE("order capture transparency");
+		ENGINE_PROFILE_CAT("order capture transparency", core::ProfileCategory::Portals);
 		output.clear();
 		if (uint64_t(first) + count > packed.size()) {
 			return false;
@@ -224,167 +424,134 @@ namespace engine::render {
 	}
 
 	SurfaceCaptureStatus PlanSurfaceCaptures(const SurfaceCaptureRequest &request, SurfaceCapturePlan &plan) {
-		ENGINE_PROFILE("plan surface captures");
-		plan.Entries.clear();
-		plan.Postorder.clear();
-		plan.Roots.fill(NO_SURFACE_CAPTURE);
-		plan.Pixels = 0;
-		if (request.Width == 0 || request.Height == 0 || request.Depth > 32 || request.MirrorDepth > 32 ||
-			!Finite(request.Projection) || !Finite(request.Frame.ToMatrix())) {
-			return SurfaceCaptureStatus::Invalid;
-		}
-		std::array<Source, scene::MAX_SURFACES> sources;
-		const auto put = [&](int16_t slot, size_t index, SurfaceCaptureKind kind) {
-			if (slot < 0 || size_t(slot) >= sources.size() || index >= NO_SURFACE_CAPTURE ||
-				sources[slot].Index != NO_SURFACE_CAPTURE) {
-				return false;
-			}
-			sources[slot] = {uint16_t(index), kind};
-			return true;
-		};
-		for (size_t index = 0; index < request.Mirrors.size(); ++index) {
-			if (!put(request.Mirrors[index].Index, index, SurfaceCaptureKind::Mirror)) {
-				return SurfaceCaptureStatus::Invalid;
-			}
-		}
-		SurfaceCaptureStatus status = SurfaceCaptureStatus::Ok;
-		const auto visit = [&](auto &&self,
-							   const core::CFrame &frame,
-							   const glm::mat4 &projection,
-							   uint32_t width,
-							   uint32_t height,
-							   uint32_t depth,
-							   uint32_t mirrorDepth,
-							   int16_t arrival,
-							   uint16_t parent) -> void {
-			// A terminal capture has no children. Keep scanning only for a root
-			// request with zero depth, which must still refuse visible captures.
-			if (depth == 0 && parent != NO_SURFACE_CAPTURE) {
-				return;
-			}
-			const glm::mat4 viewProjection = projection * glm::inverse(frame.ToMatrix());
-			for (size_t slot = 0; slot < sources.size() && status == SurfaceCaptureStatus::Ok; ++slot) {
-				const Source source = sources[slot];
-				if (source.Index == NO_SURFACE_CAPTURE || int16_t(slot) == arrival) {
-					continue;
-				}
-				if (source.Kind == SurfaceCaptureKind::Mirror && mirrorDepth == 0) {
-					continue;
-				}
-				SurfaceCaptureEntry entry;
-				entry.Children.fill(NO_SURFACE_CAPTURE);
-				entry.Kind = source.Kind;
-				entry.Source = source.Index;
-				entry.Slot = int16_t(slot);
-				entry.RootSlot = parent == NO_SURFACE_CAPTURE ? int16_t(slot) : plan.Entries[parent].RootSlot;
-				entry.Depth = request.Depth - depth + 1;
-				entry.Width = width;
-				entry.Height = height;
-				const auto &mirror = request.Mirrors[source.Index];
-				if (!graph::VisiblePane(
-						viewProjection, mirror.PaneCentre, mirror.PaneFirst, mirror.PaneSecond
-					)) {
-					continue;
-				}
-				scene::SurfacePane pane;
-				pane.Centre = mirror.PaneCentre;
-				pane.Normal = mirror.PaneNormal;
-				pane.First = mirror.PaneFirst;
-				pane.Second = mirror.PaneSecond;
-				pane.NearPlane = mirror.PaneNear;
-				pane.FarPlane = mirror.PaneFar;
-				pane.DoubleSided = mirror.DoubleSided;
-				const auto reflected = scene::ReflectCamera(pane, frame, {});
-				if (!reflected.Renders) {
-					continue;
-				}
-				entry.Frame = reflected.Frame;
-				entry.Matrices = scene::ResolveSurfaceCamera(
-					entry.Frame, scene::SurfaceProjection(reflected.Lens, entry.Frame)
-				);
-				// Sized to the pane's footprint on the image it appears in,
-				// with the authored size as the ceiling.
-				const uint32_t authored = std::max(mirror.Width, mirror.Height);
-				const uint32_t held =
-					parent == NO_SURFACE_CAPTURE && slot < request.Held.size() ? request.Held[slot] : 0;
-				const uint32_t extent = MirrorCaptureExtent(
-					authored,
-					PaneScreenExtent(
-						viewProjection, mirror.PaneCentre, mirror.PaneFirst, mirror.PaneSecond, width, height
-					),
-					held
-				);
-				entry.Width = mirror.Width;
-				entry.Height = mirror.Height;
-				if (extent < authored) {
-					entry.Width = std::max(1u, uint32_t(uint64_t(mirror.Width) * extent / authored));
-					entry.Height = std::max(1u, uint32_t(uint64_t(mirror.Height) * extent / authored));
-				}
-				if (entry.Width > width || entry.Height > height) {
-					if (uint64_t(entry.Width) * height > uint64_t(entry.Height) * width) {
-						entry.Height = std::max(1u, uint32_t(uint64_t(entry.Height) * width / entry.Width));
-						entry.Width = width;
-					} else {
-						entry.Width = std::max(1u, uint32_t(uint64_t(entry.Width) * height / entry.Height));
-						entry.Height = height;
-					}
-				}
-				entry.Arrival = int16_t(slot);
-				if (depth == 0) {
-					if (parent == NO_SURFACE_CAPTURE) {
-						status = SurfaceCaptureStatus::BudgetExceeded;
-					}
-					continue;
-				}
-				if (!Finite(entry.Matrices.ViewProjection) || entry.Width == 0 || entry.Height == 0) {
-					status = SurfaceCaptureStatus::Invalid;
-					break;
-				}
-				const uint64_t pixels = uint64_t(entry.Width) * entry.Height;
-				if (plan.Entries.size() == MAX_SURFACE_CAPTURES ||
-					pixels > request.PixelBudget - plan.Pixels) {
-					status = SurfaceCaptureStatus::BudgetExceeded;
-					break;
-				}
-				plan.Pixels += pixels;
-				const uint16_t index = uint16_t(plan.Entries.size());
-				plan.Entries.push_back(entry);
-				if (parent == NO_SURFACE_CAPTURE) {
-					plan.Roots[slot] = index;
-				} else {
-					plan.Entries[parent].Children[slot] = index;
-				}
-				self(
-					self,
-					entry.Frame,
-					entry.Matrices.Projection,
-					entry.Width,
-					entry.Height,
-					depth - 1,
-					mirrorDepth - uint32_t(source.Kind == SurfaceCaptureKind::Mirror),
-					entry.Arrival,
-					index
-				);
-				plan.Postorder.push_back(index);
-			}
-		};
-		visit(
-			visit,
-			request.Frame,
-			request.Projection,
-			request.Width,
-			request.Height,
-			request.Depth,
-			request.MirrorDepth,
-			-1,
-			NO_SURFACE_CAPTURE
-		);
-		if (status != SurfaceCaptureStatus::Ok) {
+		ENGINE_PROFILE_CAT("plan surface captures", core::ProfileCategory::Portals);
+		const auto refuse = [&plan](SurfaceCaptureStatus status) {
 			plan.Entries.clear();
 			plan.Postorder.clear();
 			plan.Roots.fill(NO_SURFACE_CAPTURE);
 			plan.Pixels = 0;
+			return status;
+		};
+		refuse(SurfaceCaptureStatus::Ok);
+		if (request.Width == 0 || request.Height == 0 || request.Depth > MAX_CAPTURE_DEPTH ||
+			request.MirrorDepth > MAX_CAPTURE_DEPTH || !Finite(request.Projection) ||
+			!Finite(request.Frame.ToMatrix())) {
+			return SurfaceCaptureStatus::Invalid;
 		}
-		return status;
+		MirrorSlots mirrors;
+		mirrors.fill(NO_SURFACE_CAPTURE);
+		for (size_t index = 0; index < request.Mirrors.size(); ++index) {
+			const int16_t slot = request.Mirrors[index].Index;
+			if (slot < 0 || size_t(slot) >= mirrors.size() || index >= NO_SURFACE_CAPTURE ||
+				mirrors[slot] != NO_SURFACE_CAPTURE) {
+				return SurfaceCaptureStatus::Invalid;
+			}
+			mirrors[slot] = uint16_t(index);
+		}
+
+		std::array<PathLevel, MAX_CAPTURE_DEPTH> path;
+		size_t levels = 0;
+		path[levels++] = {
+			.Frame = request.Frame,
+			.ViewProjection = request.Projection * glm::inverse(request.Frame.ToMatrix()),
+			.Width = request.Width,
+			.Height = request.Height,
+			.Depth = request.Depth,
+			.MirrorDepth = request.MirrorDepth,
+		};
+		// The slots the view's own walk may capture; nested captures see every mirror.
+		MirrorSlots roots = mirrors;
+		if (request.RootLimit < request.Mirrors.size()) {
+			LimitRoots(request, path[0], request.RootLimit, roots);
+		}
+
+		while (levels > 0) {
+			PathLevel &level = path[levels - 1];
+			const bool root = level.Capture == NO_SURFACE_CAPTURE;
+			if (level.NextSlot == mirrors.size() || level.MirrorDepth == 0) {
+				// Every child is recorded, so the capture itself can be.
+				if (!root) {
+					plan.Postorder.push_back(level.Capture);
+				}
+				--levels;
+				continue;
+			}
+			const auto slot = int16_t(level.NextSlot++);
+			const uint16_t source = root ? roots[slot] : mirrors[slot];
+			if (source == NO_SURFACE_CAPTURE || slot == level.Arrival) {
+				continue;
+			}
+			const SurfaceView &mirror = request.Mirrors[source];
+			const auto reflected = VisibleReflection(level, mirror);
+			if (!reflected) {
+				continue;
+			}
+			// Only the view itself can be out of depth here: a capture with none
+			// left is recorded without entering the path.
+			if (level.Depth == 0) {
+				return refuse(SurfaceCaptureStatus::BudgetExceeded);
+			}
+
+			const auto matrices = scene::ResolveSurfaceCamera(
+				reflected->Frame, scene::SurfaceProjection(reflected->Lens, reflected->Frame)
+			);
+			uint32_t width = 0;
+			uint32_t height = 0;
+			SizeCapture(
+				level,
+				mirror,
+				root && size_t(slot) < request.Held.size() ? request.Held[slot] : 0,
+				width,
+				height
+			);
+			if (!Finite(matrices.ViewProjection) || width == 0 || height == 0) {
+				return refuse(SurfaceCaptureStatus::Invalid);
+			}
+			const uint64_t pixels = uint64_t(width) * height;
+			if (plan.Entries.size() == MAX_SURFACE_CAPTURES || pixels > request.PixelBudget - plan.Pixels) {
+				return refuse(SurfaceCaptureStatus::BudgetExceeded);
+			}
+			plan.Pixels += pixels;
+			const auto index = uint16_t(plan.Entries.size());
+			const int16_t rootSlot = root ? slot : plan.Entries[level.Capture].RootSlot;
+			SurfaceCaptureEntry &entry = plan.Entries.emplace_back();
+			entry.Children.fill(NO_SURFACE_CAPTURE);
+			entry.Frame = reflected->Frame;
+			entry.Matrices = matrices;
+			entry.Width = width;
+			entry.Height = height;
+			entry.Depth = request.Depth - level.Depth + 1;
+			entry.Source = source;
+			entry.Slot = slot;
+			entry.Arrival = slot;
+			entry.RootSlot = rootSlot;
+			entry.Parent = level.Capture;
+			if (root) {
+				plan.Roots[slot] = index;
+			} else {
+				plan.Entries[level.Capture].Children[slot] = index;
+			}
+			if (level.Depth == 1) {
+				plan.Postorder.push_back(index);
+				continue;
+			}
+			path[levels++] = {
+				.Frame = entry.Frame,
+				.ViewProjection = entry.Matrices.Projection * glm::inverse(entry.Frame.ToMatrix()),
+				.Width = width,
+				.Height = height,
+				.Depth = level.Depth - 1,
+				.MirrorDepth = level.MirrorDepth - 1,
+				.Arrival = slot,
+				.Capture = index,
+			};
+		}
+		core::FrameGraph::Count(
+			"surface captures", core::ProfileCategory::Portals, static_cast<double>(plan.Entries.size())
+		);
+		core::FrameGraph::Count(
+			"surface capture pixels", core::ProfileCategory::Portals, static_cast<double>(plan.Pixels)
+		);
+		return SurfaceCaptureStatus::Ok;
 	}
 }

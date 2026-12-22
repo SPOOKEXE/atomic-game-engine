@@ -11,7 +11,7 @@
 // modules agree with each other about what happened.**
 //
 // `Harness` is this class with `Arrangement{}`, and is still the right tool for
-// the first question. See `unified/Harness.hpp`.
+// the first question. See `src/Harness.hpp`.
 //
 // **Why this is not in any module's own suite.** Every piece below has a suite
 // where it belongs, and none of those suites can hold this: `mono.server` may

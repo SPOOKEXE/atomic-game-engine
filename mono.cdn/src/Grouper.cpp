@@ -18,6 +18,8 @@ namespace cdn {
 			std::vector<ContentHash> Assets;
 			uint64_t Bytes = 0;
 			uint32_t Priority = 0;
+			// Packed with no other cluster.
+			bool Alone = false;
 		};
 
 		// Groups candidates into clusters by affinity.
@@ -39,6 +41,7 @@ namespace cdn {
 					single.Assets.push_back(candidate.Root);
 					single.Bytes = candidate.Bytes;
 					single.Priority = candidate.Priority;
+					single.Alone = candidate.Alone;
 				}
 				return clusters;
 			}
@@ -52,6 +55,7 @@ namespace cdn {
 					single.Assets.push_back(candidate.Root);
 					single.Bytes = candidate.Bytes;
 					single.Priority = candidate.Priority;
+					single.Alone = candidate.Alone;
 					loose.push_back(std::move(single));
 					continue;
 				}
@@ -65,6 +69,7 @@ namespace cdn {
 				}
 				cluster.Assets.push_back(candidate.Root);
 				cluster.Bytes += candidate.Bytes;
+				cluster.Alone |= candidate.Alone;
 			}
 
 			std::vector<Cluster> clusters;
@@ -111,12 +116,18 @@ namespace cdn {
 		// their own - every group then pathological in one direction or the
 		// other.
 		//
+		// What goes alone comes after what is packed, so that it does not end
+		// a group somebody could still have been put in.
+		//
 		// The root is the last tiebreak so the order is total: two clusters of
 		// equal priority and equal weight must not be ordered by whichever the
 		// caller happened to list first.
 		std::sort(clusters.begin(), clusters.end(), [](const Cluster &left, const Cluster &right) {
 			if (left.Priority != right.Priority) {
 				return left.Priority < right.Priority;
+			}
+			if (left.Alone != right.Alone) {
+				return right.Alone;
 			}
 			if (left.Bytes != right.Bytes) {
 				return left.Bytes > right.Bytes;
@@ -145,14 +156,15 @@ namespace cdn {
 			// produce two groups neither of which makes anything appear, which
 			// is the one outcome this whole class exists to avoid. It is
 			// counted rather than hidden.
-			if (cluster.Bytes > Envelope.MaximumBytes) {
+			const bool oversized = cluster.Bytes > Envelope.MaximumBytes;
+			if (oversized || cluster.Alone) {
 				flush();
 				Group alone;
 				alone.Assets = std::move(cluster.Assets);
 				alone.TotalBytes = cluster.Bytes;
 				alone.Priority = cluster.Priority;
 				std::sort(alone.Assets.begin(), alone.Assets.end());
-				++assembly.Oversized;
+				assembly.Oversized += oversized ? 1 : 0;
 				assembly.Groups.push_back(std::move(alone));
 				continue;
 			}

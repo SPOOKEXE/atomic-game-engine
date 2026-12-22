@@ -15,12 +15,16 @@
 #include <engine/physics/Pipeline.hpp>
 #include <engine/scene/Attachments.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/Interpolation.hpp>
 #include <engine/scene/Ownership.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/Sounds.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
+#include <engine/scene/environment/FallHeight.hpp>
 #include <engine/scene/environment/Gravity.hpp>
+#include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/script/Nameplates.hpp>
 #include <engine/script/PlayerGui.hpp>
 #include <engine/script/Runtime.hpp>
@@ -29,6 +33,7 @@
 #include <engine/world/Postbox.hpp>
 
 #include <cstring>
+#include <memory>
 #include <server/Simulation.hpp>
 #include <string>
 #include <vector>
@@ -51,7 +56,12 @@ namespace server {
 		}
 	}
 
-	void PrepareSimulation(Store &store, Scheduler &scheduler, double physicsTickRate) {
+	void PrepareSimulation(
+		Store &store,
+		Scheduler &scheduler,
+		double physicsTickRate,
+		const engine::world::CellSpillSettings &spill
+	) {
 		const bool restoredClock = store.Resource<engine::physics::PhysicsClock>() != nullptr;
 		if (store.Resource<engine::physics::PhysicsWorld>() == nullptr) {
 			// A fresh world measures its cell size from the colliders it gains.
@@ -77,6 +87,7 @@ namespace server {
 		// Earth's.
 		engine::scene::PrepareGravity(store);
 		engine::scene::RegisterGravitySystem(scheduler);
+		engine::scene::RegisterFallHeightSystem(scheduler);
 		// Not presenting: cloth is simulated for server queries and never
 		// written into replicated rows.
 		engine::deform::RegisterClothSystem(scheduler, false);
@@ -89,6 +100,9 @@ namespace server {
 		// reads ownership yet, because the day something does is the day this
 		// being absent is a bug rather than a gap.
 		engine::scene::RegisterOwnershipSystem(scheduler);
+		engine::scene::RegisterCellSimulationSystem(
+			scheduler, {.Viewed = false, .Spill = std::make_shared<engine::world::CellSpill>(spill)}
+		);
 		engine::scene::RegisterTerrainSystem(scheduler);
 		engine::weather::RegisterWeatherClockSystem(scheduler);
 		engine::game::RegisterWeatherGroundSystem(scheduler);
@@ -110,6 +124,7 @@ namespace server {
 		// move input.
 		engine::physics::RegisterCharacterSystems(scheduler);
 		engine::scene::RegisterAnimationClockSystem(scheduler);
+		engine::scene::RegisterSoundClockSystem(scheduler);
 		// Root motion moves bodies here, so clients receive it as movement.
 		engine::game::RegisterRootMotionSystem(scheduler);
 
@@ -190,6 +205,10 @@ namespace server {
 		scheduler.Add("resolve-attachments", Phase::PostSimulation, [](Store &store) {
 			(void)engine::scene::ResolveAttachments(store);
 		});
+
+		// Where each body started the tick. Wormhole travel reads it for a
+		// mouth's motion and for the segment a body crossed.
+		scheduler.Add("capture-previous", Phase::PreSimulation, engine::scene::CapturePreviousTransforms);
 	}
 
 	// What each component is for, shown on hover in Studio. Hidden rows are

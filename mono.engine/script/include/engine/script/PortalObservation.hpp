@@ -6,7 +6,8 @@
 // Records rather than callbacks, for the reason `physics/Observation.hpp` gives:
 // the transfer service copies a small value into a bounded world resource at a
 // declared point, and a host copies completed records after the tick. Nothing
-// here runs host code inside the tick or exposes world state.
+// here runs host code inside the tick or exposes world state. A world records
+// while `Store::Hooks` has `core::HookFamily::Replication`.
 //
 // Each record carries an optional trace id. It comes from the subject's
 // `scene::ObservationTrace` when present, which travels with the body through
@@ -15,6 +16,7 @@
 //
 // @tier L9 · shared
 
+#include <engine/core/HookRing.hpp>
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Entity.hpp>
 
@@ -157,41 +159,8 @@ namespace engine::script {
 	// Returns stable text for a transfer handoff stage.
 	std::string_view Describe(PortalHandoffEvent event);
 
-	// Per-world, overwrite-on-full storage with one ring per hook. A fixed capacity
-	// keeps observation from becoming a backlog when no consumer is reading.
-	template <class Record, size_t Capacity> class PortalObservationRing {
-	  public:
-		// Adds a record, overwriting the oldest when the ring is full.
-		void Append(const Record &record) {
-			if (Count == Capacity) {
-				First = (First + 1) % Capacity;
-				--Count;
-				++OverwrittenRecords;
-			}
-			Records[(First + Count) % Capacity] = record;
-			++Count;
-		}
-		// Copies retained records in production order.
-		std::vector<Record> Copy() const {
-			std::vector<Record> copied;
-			copied.reserve(Count);
-			for (size_t index = 0; index < Count; ++index)
-				copied.push_back(Records[(First + index) % Capacity]);
-			return copied;
-		}
-		// Number of records overwritten since this ring was created.
-		uint64_t Overwritten() const {
-			return OverwrittenRecords;
-		}
-
-	  private:
-		std::array<Record, Capacity> Records{};
-		size_t First = 0;
-		size_t Count = 0;
-		uint64_t OverwrittenRecords = 0;
-	};
-
-	// The world resource holding every portal ring, about 64 KiB per world.
+	// The world resource holding one ring per portal hook. A ring has no storage
+	// until the replication hook family records in this world.
 	struct PortalObservationLog {
 		// Arrivals and handoffs are a few rows per transfer.
 		static constexpr size_t EVENT_CAPACITY = 64;
@@ -203,11 +172,11 @@ namespace engine::script {
 		// Sequence assigned to the next record.
 		uint64_t NextSequence = 1;
 		// Retained destination arrivals.
-		PortalObservationRing<PortalArrivalRecord, EVENT_CAPACITY> Arrivals;
+		core::HookRing<PortalArrivalRecord, EVENT_CAPACITY> Arrivals;
 		// Retained player input routes.
-		PortalObservationRing<PortalInputRecord, INPUT_CAPACITY> Inputs;
+		core::HookRing<PortalInputRecord, INPUT_CAPACITY> Inputs;
 		// Retained transfer handoff changes.
-		PortalObservationRing<PortalHandoffRecord, EVENT_CAPACITY> Handoffs;
+		core::HookRing<PortalHandoffRecord, EVENT_CAPACITY> Handoffs;
 	};
 
 	// Value copies of every retained record, each list in production order.

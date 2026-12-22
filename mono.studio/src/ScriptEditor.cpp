@@ -492,9 +492,7 @@ namespace studio {
 					// **The monospace face, which is what makes this a code
 					// editor rather than a text box.** Columns line up, an
 					// `l` is not an `I`, and indentation is a width rather
-					// than a guess. `mono.studio/AGENTS.md` listed the
-					// absence of one as a deferred gap with the reason being
-					// a font this repository did not have; it has four now.
+					// than a guess.
 					//
 					// **Zoom is the size this is pushed at, rather than a
 					// window scale laid over it.** `Options::Scale` rebuilds

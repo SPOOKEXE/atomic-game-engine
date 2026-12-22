@@ -220,7 +220,9 @@ if Shown("yard") then
 
 	Block("YardBase", YARD + Vector3.new(0, -0.51, 0), Vector3.new(24, 1, 16), CONCRETE)
 	local floor = Sheet("YardFloor", YARD, Vector2.new(24, 16), CONCRETE)
-	floor.HeightMap = heights.ContentId
+	local relief = Instance.new("Material")
+	relief.HeightMap = heights.ContentId
+	relief.Parent = floor
 	Wetten(floor, { Resolution = 512, Porosity = 0.5, Absorb = 0.1, DryTime = 40, SoakTime = 150, Drops = false, Puddles = true })
 
 	-- The roof over the floor's west half, on four posts.

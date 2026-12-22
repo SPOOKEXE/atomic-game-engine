@@ -3,31 +3,45 @@
 // cloth; SoftBodies.luau's creature lab dents, jiggles, tears and spins its
 // soft bodies, swings and skins its spring chains, reaches with its IK arm,
 // tracks its torus and plays its skeletal clip. Each scene is stepped by the
-// deform runtime (and the bone controllers) as the client would.
+// deform runtime (and the bone controllers) as the client would. ClothBench
+// judges its own stations and is run as a server runs it, physics and all.
 
+#include <engine/core/Log.hpp>
 #include <engine/core/Paths.hpp>
 #include <engine/deform/ClothSystem.hpp>
 #include <engine/deform/SoftBodySystem.hpp>
 #include <engine/deform/StrandSystem.hpp>
+#include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/examples/Scene.hpp>
+#include <engine/parallel/Jobs.hpp>
+#include <engine/physics/Clock.hpp>
+#include <engine/physics/Pipeline.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Animation.hpp>
-#include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/deform/BoneControllers.hpp>
 #include <engine/scene/deform/Cloth.hpp>
 #include <engine/scene/deform/MeshTracker.hpp>
 #include <engine/scene/deform/SoftBody.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/environment/Gravity.hpp>
+#include <engine/scene/meshes/Skinning.hpp>
+#include <engine/script/Runtime.hpp>
+#include <engine/testing/JoiningThread.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <spdlog/logger.h>
+#include <spdlog/sinks/callback_sink.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -391,4 +405,227 @@ TEST_CASE("the creature lab's swing rigs share one procedural clip", "[examples]
 		CHECK(clip.Buffer == clipBuffer);
 		CHECK_FALSE(clip.Asset.IsValid());
 	});
+}
+
+namespace {
+	// Collects what scripts print while attached, which the Luau runtime logs
+	// at Info in the `scriptluau` category as `[scriptluau] [script] <text>`.
+	struct ScriptPrints {
+		std::mutex Lock;
+		std::vector<std::string> Lines;
+		spdlog::sink_ptr Sink;
+		core::LogLevel Was = core::Log::LevelOf("scriptluau");
+
+		ScriptPrints() {
+			core::Log::SetLevel("scriptluau", core::LogLevel::Info);
+			Sink = std::make_shared<spdlog::sinks::callback_sink_mt>(
+				[this](const spdlog::details::log_msg &entry) {
+					const std::string_view text(entry.payload.data(), entry.payload.size());
+					constexpr std::string_view PREFIX = "[script] ";
+					const size_t at = text.find(PREFIX);
+					if (at == std::string_view::npos) return;
+					const std::lock_guard guard(Lock);
+					Lines.emplace_back(text.substr(at + PREFIX.size()));
+				}
+			);
+			core::Log::Logger().sinks().push_back(Sink);
+		}
+
+		~ScriptPrints() {
+			std::erase(core::Log::Logger().sinks(), Sink);
+			core::Log::SetLevel("scriptluau", Was);
+		}
+	};
+
+	// Three pool workers for the length of a case, as a client has, unless a
+	// pool is already running.
+	struct ScopedJobs {
+		bool Started = parallel::Jobs::WorkerCount() == 0;
+		ScopedJobs() {
+			if (Started) parallel::Jobs::Start(3);
+		}
+		~ScopedJobs() {
+			if (Started) parallel::Jobs::Stop();
+		}
+	};
+
+	// The names in "<prefix>a, b, c".
+	std::vector<std::string> Listed(std::string_view line, std::string_view prefix) {
+		std::vector<std::string> names;
+		line.remove_prefix(prefix.size());
+		while (!line.empty()) {
+			const size_t comma = line.find(", ");
+			names.emplace_back(line.substr(0, comma));
+			line.remove_prefix(comma == std::string_view::npos ? line.size() : comma + 2);
+		}
+		return names;
+	}
+}
+
+TEST_CASE("ClothBench stations pass", "[examples][deform][slow]") {
+	// Each station prints `PASS <station>: <numbers>` or `FAIL ...` for the
+	// promise it checks, and the script names its stations as it loads. Run
+	// with physics and gravity at the client's 60 ticks a second, the rate
+	// the deform cases its thresholds come from were measured at, and cloth
+	// not presented, so nothing is on a device. Each station steps in a world
+	// of its own (the script's ClothBenchStations attribute), the worlds side
+	// by side, and a world stops at its station's first verdict, which must
+	// come within 30 seconds: none may fail, and each must pass. The
+	// tablecloth has two worlds, one stopping at its slow pull (8 s) and one
+	// started at the cycle's put-back (ClothBenchTableclothYank) stopping at
+	// its yank (2 s), so neither waits 10 s for the other's verdict.
+	const StagedAssets assets;
+	const ScopedJobs jobs;
+	ScriptPrints printed;
+	const std::vector<std::string> STATIONS{
+		"lengths",
+		"glide",
+		"rubbing",
+		"catch net",
+		"tear wall",
+		"shared ball",
+		"metal",
+		"soft ball",
+		"trampoline",
+		"tablecloth",
+		"layers",
+		"pinch",
+		"spinner",
+		"wring",
+		"flag storm",
+		"turntable",
+		"fringe",
+		"stretchy",
+		"flag field"
+	};
+	struct World {
+		std::string Station;
+		// The start of the verdict line that stops it: "<station>:" but for
+		// the tablecloth's two. Every world's lines are read, which holds as
+		// the yank world stops before any slow pull and the other before any
+		// yank.
+		std::string Awaits;
+		bool YankFirst = false;
+		ecs::Store Store{"clothbench.demo"};
+		ecs::Scheduler Systems;
+		std::shared_ptr<script::Runtime> Runtime;
+		std::string Error;
+		bool Loaded = false;
+		int Ticks = 0;
+		// Wall seconds its ticks took: the slowest world is the case's time.
+		double Seconds = 0.0;
+	};
+	// Whether `world` has printed the verdict it waits for yet.
+	auto heard = [&](const World &world) {
+		const std::lock_guard guard(printed.Lock);
+		return std::ranges::any_of(printed.Lines, [&](const std::string &line) {
+			return (line.starts_with("PASS ") || line.starts_with("FAIL ")) &&
+				   line.compare(5, world.Awaits.size(), world.Awaits) == 0;
+		});
+	};
+	// Builds the bench in `world` with only its station's cloth stepping;
+	// the world has physics before the script runs, which sets the cups'
+	// speeds as it builds them.
+	auto load = [&](World &world) {
+		physics::PreparePhysicsWorld(world.Store);
+		physics::SetPhysicsTickRate(world.Store, 60.0);
+		scene::PrepareGravity(world.Store);
+		ecs::AttributeValue only;
+		only.Type = ecs::PropertyType::String;
+		only.String = world.Station;
+		if (!ecs::SetAttribute(
+				world.Store, scene::InstallServices(world.Store), core::Name("ClothBenchStations"), only
+			)) {
+			world.Error = "Workspace refused the ClothBenchStations attribute";
+			return;
+		}
+		ecs::AttributeValue yank;
+		yank.Type = ecs::PropertyType::Bool;
+		yank.Bool = world.YankFirst;
+		if (!ecs::SetAttribute(
+				world.Store, scene::InstallServices(world.Store), core::Name("ClothBenchTableclothYank"), yank
+			)) {
+			world.Error = "Workspace refused the ClothBenchTableclothYank attribute";
+			return;
+		}
+		world.Loaded = examples::LoadScene(
+			world.Store, world.Systems, examples::ExamplePath("ClothBench.luau"), world.Error, &world.Runtime
+		);
+		if (!world.Loaded) return;
+		physics::RegisterPhysicsSystems(world.Systems);
+		scene::RegisterGravitySystem(world.Systems);
+		deform::RegisterClothSystem(world.Systems, false);
+		deform::RegisterSoftBodySystem(world.Systems, false);
+		deform::RegisterStrandSystem(world.Systems, false);
+	};
+	// No assertions inside a world's thread: Catch2 takes results from one.
+	auto run = [&](World &world) {
+		const auto started = std::chrono::steady_clock::now();
+		for (; world.Ticks < 30 * 60 && !heard(world); ++world.Ticks) {
+			world.Systems.Tick(world.Store, 1.0f / 60.0f);
+			world.Store.FlushSignals();
+			if (!world.Runtime->LastError().empty()) {
+				world.Error = "tick " + std::to_string(world.Ticks) + ": " + world.Runtime->LastError();
+				break;
+			}
+		}
+		world.Seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+	};
+	std::vector<std::unique_ptr<World>> worlds;
+	for (const std::string &station : STATIONS) {
+		worlds.push_back(std::make_unique<World>());
+		worlds.back()->Station = station;
+		worlds.back()->Awaits = station == "tablecloth" ? "tablecloth: slow" : station + ":";
+	}
+	worlds.push_back(std::make_unique<World>());
+	worlds.back()->Station = "tablecloth";
+	worlds.back()->Awaits = "tablecloth: yank";
+	worlds.back()->YankFirst = true;
+	// The first loads alone, so the class trees and services every world
+	// shares are registered before the others load side by side.
+	load(*worlds.front());
+	{
+		std::vector<engine::testing::JoiningThread> threads;
+		for (size_t k = 0; k < worlds.size(); ++k)
+			threads.emplace_back([&, k] {
+				World &world = *worlds[k];
+				world.Store.BindToCallingThread();
+				if (k > 0) load(world);
+				if (world.Loaded && world.Error.empty()) run(world);
+			});
+	}
+
+	std::vector<std::string> listed;
+	std::vector<std::string> passes;
+	{
+		constexpr std::string_view LISTED = "ClothBench stations: ";
+		const std::lock_guard guard(printed.Lock);
+		for (const std::string &line : printed.Lines) {
+			if (line.starts_with(LISTED))
+				for (std::string &name : Listed(line, LISTED))
+					listed.push_back(std::move(name));
+			if (line.starts_with("FAIL ")) FAIL_CHECK(line);
+			if (line.starts_with("PASS ")) passes.push_back(line.substr(5));
+		}
+	}
+	for (const auto &world : worlds) {
+		world->Store.BindToCallingThread();
+		INFO(
+			world->Awaits << " stopped at " << world->Ticks / 60.0f << " seconds (" << world->Seconds
+						  << " s of wall time): " << world->Error
+		);
+		CHECK(world->Loaded);
+		CHECK(world->Error.empty());
+		CHECK(std::ranges::any_of(passes, [&](const std::string &line) {
+			return line.starts_with(world->Awaits);
+		}));
+	}
+	// Each world names only its own station, and every one is named: the
+	// catch net, tear wall, shared ball and flag field, and the fifteen
+	// stations the bench kept, the tablecloth by both its worlds.
+	std::ranges::sort(listed);
+	std::vector<std::string> expected = STATIONS;
+	expected.emplace_back("tablecloth");
+	std::ranges::sort(expected);
+	CHECK(listed == expected);
 }

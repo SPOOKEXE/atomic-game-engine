@@ -8,6 +8,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/gui/Compile.hpp>
 #include <engine/parallel/Jobs.hpp>
+#include <engine/parallel/Tasks.hpp>
 #include <engine/render/resources/ShaderAssembly.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/render/resources/ShaderLibrary.hpp>
@@ -22,7 +23,6 @@
 #include <mutex>
 #include <span>
 #include <string>
-#include <thread>
 #include <utility>
 
 namespace engine::render {
@@ -211,22 +211,20 @@ namespace engine::render {
 
 		// glslang builds its built-in fragment symbol table on the first
 		// fragment compile in the process, about 100 ms. The first library
-		// pays that on a thread of its own while the client is still starting,
-		// so the first frame that compiles a script does not.
-		std::thread Warmup;
+		// pays that on a worker while the client is still starting, so the first
+		// frame that compiles a script does not.
+		parallel::TaskScope Warmup{
+			"render.shader-warmup", parallel::TaskLane::Background, core::ProfileCategory::Assets
+		};
 
 		Impl() {
 			Compiler.SetOptimise(true);
 			static std::once_flag warmed;
 			std::call_once(warmed, [this] {
-				Warmup = std::thread([this] {
+				(void)Warmup.Start("render.shader-warmup", [this] {
 					(void)Compiler.Compile("#version 450\nvoid main() {}\n", ShaderStage::Fragment, "warmup");
 				});
 			});
-		}
-
-		~Impl() {
-			if (Warmup.joinable()) Warmup.join();
 		}
 	};
 
@@ -332,7 +330,8 @@ namespace engine::render {
 			const auto found = State->Modules.find(ModuleKey(name, owner));
 			const bool held = found != State->Modules.end();
 
-			if (text.Found) {
+			const auto cooked = State->Cooked.find(ModuleKey(name, owner));
+			if (text.Found && !(text.Stock && cooked != State->Cooked.end())) {
 				// Failed overrides also record the attempt, so a retained built-in
 				// does not trigger another compile until the selected source changes.
 				if (held && found->second.Authored && found->second.StoreIdentity == text.StoreIdentity &&
@@ -369,7 +368,6 @@ namespace engine::render {
 				continue;
 			}
 
-			const auto cooked = State->Cooked.find(ModuleKey(name, owner));
 			if (cooked != State->Cooked.end()) {
 				if (!held || found->second.Authored || found->second.CodeHash != cooked->second.CodeHash) {
 					State->Modules[ModuleKey(name, owner)] = cooked->second;

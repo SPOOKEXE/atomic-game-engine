@@ -65,9 +65,9 @@ namespace engine::scene {
 		// read with a 1 mm floor.
 		core::Vector3 Size{1.0f, 1.0f, 1.0f};
 
-		// Half-length of the throat along w. Read as [1 mm, a quarter of the
-		// shape's bounding size]: a longer throat needs more march steps than
-		// the lens pass has.
+		// Half-length of the throat along w, in studs. Read as [1 mm, 10]
+		// whatever the shape's size. A throat long against its cross-section
+		// takes more march steps in the lens pass.
 		float Depth = 0.5f;
 
 		// Throat cross-section scale at its middle, [0.25, 3]. Below 1 pinches,
@@ -75,7 +75,8 @@ namespace engine::scene {
 		float Squash = 1.0f;
 
 		// Smooth-union radius at both rims. Read as [a fifth of the throat's
-		// feature length, Depth]: zero is the hardest edge allowed, never a crease.
+		// feature length, the smaller of Depth and a quarter of the shape's
+		// bounding size]: zero is the hardest edge allowed, never a crease.
 		float Softness = 0.1f;
 
 		// Radius of the lens sphere. Zero or below is automatic, 1.5 times the

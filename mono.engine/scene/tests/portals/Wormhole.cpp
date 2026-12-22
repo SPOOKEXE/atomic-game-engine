@@ -127,9 +127,9 @@ TEST_CASE("resolved wormholes carry the effective values, never the broken ones"
 	std::array<WormholeState, engine::scene::MAX_SCENE_WORMHOLES> resolved;
 	REQUIRE(engine::scene::ResolveWormholes(store, resolved) == 1);
 	const WormholeState &pair = resolved[0];
-	// Disc bound 2, so depth caps at 0.5, softness at the depth, and the lens
-	// at least 1.1 bounding radii (bound 2 + 0.5 = 2.5).
-	CHECK(pair.Depth == 0.5f);
+	// Depth stands whatever the size. Disc bound 2, so softness caps at a quarter
+	// of it, and the lens at least 1.1 bounding radii (bound 2 + 0.5 = 2.5).
+	CHECK(pair.Depth == 1.03f);
 	CHECK(pair.Softness == 0.5f);
 	CHECK(pair.LensRadius >= 1.1f * 2.5f - 1e-4f);
 
@@ -241,6 +241,13 @@ TEST_CASE(
 	CHECK(routes[0].Mouth == real);
 	CHECK(routes[0].StandIn == standIn);
 	CHECK(routes[0].Reach == resolved[0].LensRadius);
+
+	// An eye away beyond the stand-in hears this world from the real mouth.
+	const Vector3 eye{52, 1, 2};
+	CHECK((engine::scene::EarOf(store, eye) - eye).Magnitude() == 0.0f);
+	store.SetResource(engine::scene::EyeWorld{standIn, Name("far")});
+	CHECK(engine::scene::EarOf(store, eye).Magnitude() == 0.0f);
+	store.RemoveResource<engine::scene::EyeWorld>();
 
 	// Two real mouths naming worlds is not a pair.
 	store.GetMutable<Wormhole>(standIn)->DestinationWorld = Name("other");

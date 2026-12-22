@@ -70,7 +70,7 @@ symmetry the table needs, so it uses the march below.
 Three authored numbers set how big the inside is, independent of the mouth
 shape and size:
 
-- `Depth` (`h`): length of the throat along `w`. Large gives the long tunnel
+- `Depth` (`h`): half-length of the throat along `w`, read up to 10 studs. Large gives the long tunnel
   with repeating worlds. Tiny gives a gap you only see at grazing angles.
 - `Squash`: scale of the throat cross-section against the mouth. Below 1 the
   throat pinches in the middle (hourglass), above 1 it bulges.
@@ -98,7 +98,8 @@ when the ray is back on a flat plane outside the lens bounds; `w` sign picks
 cube A or cube B, the 4D velocity maps back to a 3D direction.
 
 - Step size from the SDF distance to the rim, so flat stretches take big steps.
-- Step cap (about 96) per pixel. A ray that runs out returns black.
+- Step cap per pixel: 96, rising to 512 for a throat long against its mouth. A
+  ray that runs out shows the world it was heading into.
 - Same integrator in a CPU library (doubles) for tests and for riders.
 - Cost scales with mouth screen area. Budget the step cap with the mouth count.
 - Rays march at half resolution. A pixel blends its four exits where they
@@ -147,9 +148,20 @@ cube A or cube B, the 4D velocity maps back to a 3D direction.
    mouth's screen extent; update rate by distance; a cap on live mouths. Past
    the texel budget the largest faces halve first, so mouths at one distance
    share it evenly.
+6. Flat doorways: a thin mouth whose size, depth and softness along its normal
+   are within 5% of the opening's inner radius, at squash 1 and with both
+   mouths in one world, bends nothing the eye can see (`IsFlatDoorway`). It is
+   drawn as a hole and skips steps 2 and 4: the world past the partner is
+   drawn from the eye carried through the doorway, with the near plane on the
+   partner's plane (`ViewThroughDoorway`), and shown inside the opening. A cube
+   lacks every side the mouth's centre cannot see, which put streaks beside a
+   pillar behind a door and moved them with the eye. The cubes of a flat
+   doorway stay at the smallest face and only give its ambient light.
 
 Shadows and lights do not cross. A mouth can emit an ambient term sampled from
-the far cube's low mip, which replaces the seam light and beam shadow work.
+the far cube's low mip, which replaces the seam light and beam shadow work. All
+of it is added to the scene before any mouth is drawn, so the light of mouths
+side by side on one wall adds up.
 Cubes take that term too, so the ground around a mouth seen through another
 mouth is lit as the view lights it; a cross-world mouth's cube faces arrive
 with their linear depth, so the near world's light lights the far floor
@@ -164,6 +176,10 @@ around the far mouth (`WormholeLightWorlds.luau`).
   contact is not supported.
 - Thin-shape mouths: the solid frame around the opening is a normal collider in
   each world. Only the opening makes riders.
+- A part halfway through a doorway (thin shapes, both mouths in one world) that
+  is no rider, such as an anchored part, is drawn at both mouths: a twin row
+  (`AppendDoorwayTwins`) stands at the partner, and the lens takes both from the
+  doorway layer. It is drawing only; the twin has no collider.
 - Nothing is split. Observers see a rider through the lens: draw it at its
   lens-mapped apparent position with the table's magnification, so it shrinks
   toward the throat like the video's flyby. The rider is drawn once, with one
@@ -298,6 +314,48 @@ its own light shader, and skipping pixels a nearer mouth's lens covers.
 Steps per pixel count each 2x2 block's half-resolution ray once, plus every
 pixel that marched its own ray.
 
+Kept exits (2026-12-18). The half-resolution exits read only the pass
+uniforms (camera, mouth, shape), plus the scene depth where a sphere mouth
+drawn later covers the lens. Each marched mouth now has its own exit texture
+per viewport, sized to the texels its lens covers. A frame whose exit pass
+would get the same uniforms over the same texels, with no cover, keeps the
+last exits. It does not march them again or break the output pass around
+them (`render.wormhole.exits_kept`). Release build, 1280x720, RTX 4090, demo
+camera scripts, 5 s each, one binary with keeping switched off and on in turn:
+
+| Demo | `wormholes` GPU ms, marched again | kept |
+|---|---|---|
+| WormholeBalls (four marched mouths, inset view) | 1.67 | 0.26 |
+| WormholeHub (three box mouths) | 0.93 | 0.17 |
+
+More is saved than the exit pass costs alone (0.68 ms in WormholeBalls,
+from extra pass marks), because each re-marched mouth also closed and
+reopened the output pass, and the full-resolution draw waited on it. A moving
+camera or mouth marches each frame as before (WormholeFlythrough, about
+1.0 ms). Captures (`capture-wormholes.sh`) are bit-identical with keeping on
+and off. `render` test "a still camera on a still marched mouth keeps its
+exits" checks that the kept exits match freshly marched ones, and that a
+camera or mouth move marches again.
+
+The CPU `wormholes` span has child spans: `wormhole.cube` (one per cube
+capture), `wormhole.cube-light`, `wormhole.doorway-bodies`,
+`wormhole.body-layer`, `wormhole.lens` and, inside it, `wormhole.far-world`.
+In WormholeDoors (release, 1280x720, loaded machine) the span is 0.43 ms. Of
+that, the cube captures take 0.10 ms (3.5 a frame, most of it recording each
+face's world draws), the lens 0.10 ms (0.04 of it the far worlds behind the
+flat doorways), the cube light 0.06 ms and the doorway bodies 0.016 ms. The
+doorway bodies are now marked only for a cube captured that frame and a drawn
+mouth's partner. Before, every live mouth was marked every frame, measured at
+0.07 ms with timers in the same demo. Captures are unchanged.
+
+Refused: skipping the cube light for cubes whose level 0 no lens shows (flat
+doorways, pairs kept for their light). The mouth light reads level 0, not the
+low mips its comments name. `SurfaceSampler` has `max_lod` 0, so every
+`textureLod` level clamps to 0, and the mipmaps generated after each capture
+are never read. Making the light read the mips it was built for changes the
+light, so the change is not made here. Until then, `SDL_GenerateMipmapsForGPUTexture`
+on each cube is work that changes no pixel.
+
 ## Demos
 
 Each demo is a Luau scene with a client camera script, and doubles as a capture
@@ -326,7 +384,7 @@ scene for the render tests.
 Every doorway a player can walk leaves room for a character (four wide at its
 arms, five tall); a circle door sinks below the floor so its frame does not
 narrow to a point at the feet.
-`physics/tests/Wormholes.cpp` walks a character through each demo's doorway.
+`mono.complexsims/suites/physics/tests/Wormholes.cpp` walks a character through each demo's doorway.
 
 `scripts/demos/capture-wormholes.sh` captures fixed views from these scenes and
 compares them with the PNG goldens in `scripts/demos/goldens/wormholes`
@@ -356,7 +414,7 @@ its durations in seconds. Results on 2026-12-04 (dev build, RTX 4090):
 | Cross-world, 0 to 300 ms RTT, loss and reorder | `script` matrix | Pass | Pass | Pass | Pass |
 | No seam, 512 by 512 (seam, gap, duplicate, opening matching) | `render` gate after a half-second walk | 1339, 0, 0, 97.6% | same | same | same |
 | No seam, 1920 by 1080 | same | 5983, 0, 0, 98.1% | same | same | same |
-| No streaks behind a near object (GPU, pixels not matching the room) | `render` pillar in front of a far wall through a doorway | 1502 of 33536 (3196 before the depth edge test) | same | same | same |
+| No streaks behind a near object (GPU, pixels not matching the room) | `render` pillar in front of a far wall through a doorway | 0 of 33536 | same | same | same |
 
 No frame rate: the Geometry table (CPU library, no time step), and Shader vs
 CPU, Golden views and Occlusion, which render fixed poses. The no-seam numbers
@@ -383,11 +441,13 @@ to 3.01 ms; contact, pile and stack ticks are unchanged within noise.
 
 Known limits:
 
-- Behind a near object in the far world the cube saw nothing, so the depth edge
+- Behind a near object in the far world a cube saw nothing, so the depth edge
   test shows the background beside the silhouette there instead of the edge
-  smeared across it. That band is still not what the eye would see: 4.5% of the
-  pillar check's pixels, and thin slivers beside the pillar in the
-  WormholeDoors square door.
+  smeared across it. That band is not what the eye would see. It is left in
+  mouths that bend light and in doorways between two worlds; a flat doorway in
+  one world uses no cube.
+- The world seen through a doorway has the shadow cascades of the near camera,
+  so far from it the sun shadows appear once the eye is through.
 - The 4K lens pass measures 3.2 to 3.7 ms run to run with the sphere fade and
   the depth edge reads (3.26 ms before them in the same session).
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <engine/core/ChannelLayout.hpp>
 #include <engine/render/FrameResult.hpp>
 
 #include <SDL3/SDL_gpu.h>
@@ -15,6 +16,11 @@ namespace engine::render::gpu {
 	void ReleaseTransferBuffer(SDL_GPUDevice *device, SDL_GPUTransferBuffer *buffer);
 
 	SDL_GPUTexture *CreateTexture(SDL_GPUDevice *device, const SDL_GPUTextureCreateInfo *info);
+	// A texture whose sampled view spreads its stored components by `layout`. Copies, render
+	// targets and storage writes still see the stored components.
+	SDL_GPUTexture *CreateTexture(
+		SDL_GPUDevice *device, const SDL_GPUTextureCreateInfo *info, const core::ChannelLayout &layout
+	);
 	void ReleaseTexture(SDL_GPUDevice *device, SDL_GPUTexture *texture);
 
 	GpuMemoryStatistics MemoryStatistics(SDL_GPUDevice *device);

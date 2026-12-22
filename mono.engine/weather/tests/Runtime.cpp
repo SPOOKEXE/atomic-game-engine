@@ -776,3 +776,51 @@ TEST_CASE("a volume sourced from weather scales its density by the sampled chann
 	REQUIRE(scene::ResolveVolumes(store, resolved) == 1);
 	CHECK(resolved[0].Density == 0.5f);
 }
+
+TEST_CASE("a tornado takes over the wind, pressure and condensate of its layer", "[weather]") {
+	ecs::Store store("weather.vortex");
+	const auto provider = Storm(store);
+	const auto tick = store.Get<scene::WeatherClock>(provider)->Tick;
+	const core::Vector3 eye{0, 60, 0}, wall{40, 60, 0}, outside{30000, 60, 0};
+	const auto query = [&](core::Vector3 position) {
+		const auto sample = weather::QueryWeather(store, provider, position);
+		REQUIRE(sample);
+		return *sample;
+	};
+	const auto calm = query(eye), calmWall = query(wall), calmOutside = query(outside);
+	CHECK(calm.Debris == 0);
+	CHECK(calm.DamagePotential == 0);
+
+	const auto tornado = store.CreateInstance(ecs::Classes::Find(core::Name("WeatherVortex")), "Tornado");
+	store.SetParent(tornado, provider);
+	scene::WeatherVortex vortex;
+	vortex.TranslationMetresPerSecond = {};
+	store.Set(tornado, vortex);
+	const auto field = scene::PrepareVortex(
+		vortex, scene::WeatherSecondsAt(*store.Get<scene::WeatherClock>(provider), tick)
+	);
+	const auto centre = query(eye), inside = query(wall);
+	const auto air = scene::SampleVortex(field, wall);
+	CHECK(
+		(inside.Air.WindMetresPerSecond -
+		 (calmWall.Air.WindMetresPerSecond * (1 - air.Influence) + air.WindMetresPerSecond * air.Influence))
+			.Magnitude() < 0.001f
+	);
+	CHECK(inside.DamagePotential == air.DamagePotential);
+	CHECK(inside.Air.CondensateKilogramsPerCubicMetre >= calmWall.Air.CondensateKilogramsPerCubicMetre);
+	CHECK(inside.Air.CondensateKilogramsPerCubicMetre > 0.0005f);
+	const float deficit = calm.Air.PressureHectopascals - centre.Air.PressureHectopascals;
+	CHECK(deficit == Catch::Approx(field.PressureDeficit).epsilon(0.01));
+	// Air that expands into 52 hPa less cools by some four degrees.
+	CHECK(calm.Air.TemperatureCelsius - centre.Air.TemperatureCelsius > 3);
+	CHECK(calm.Air.TemperatureCelsius - centre.Air.TemperatureCelsius < 6);
+	const auto away = query(outside);
+	CHECK((away.Air.WindMetresPerSecond - calmOutside.Air.WindMetresPerSecond).Magnitude() < 0.01f);
+	CHECK(away.Air.PressureHectopascals == calmOutside.Air.PressureHectopascals);
+	CHECK(away.Precipitation.LiquidMillimetresPerHour == calmOutside.Precipitation.LiquidMillimetresPerHour);
+
+	const auto wind = weather::QueryWeatherWind(store, provider, wall, 0, tick);
+	REQUIRE(wind);
+	CHECK((wind->At(wall) - inside.Air.WindMetresPerSecond).Magnitude() < 0.001f);
+	CHECK((wind->Background - calmWall.Air.WindMetresPerSecond).Magnitude() < 0.001f);
+}

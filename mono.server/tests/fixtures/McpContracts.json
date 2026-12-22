@@ -201,7 +201,7 @@
         {
           "id": "server.data-factory.physics-observation",
           "limits": {
-            "records": 96
+            "records": 384
           },
           "revision": "v1",
           "state": "active",
@@ -324,11 +324,24 @@
               "world": {
                 "description": "Which scene, by name.",
                 "type": "string"
+              },
+              "ids": {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                },
+                "minItems": 1,
+                "maxItems": 256,
+                "description": "Entity ids, in place of `id`."
+              },
+              "properties": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Names of the properties to read. One a class lacks is left out."
               }
             },
-            "required": [
-              "id"
-            ],
             "type": "object"
           },
           "name": "instance_get"
@@ -2571,6 +2584,9 @@
                 "maxLength": 128,
                 "minLength": 1,
                 "type": "string"
+              },
+              "subscribe": {
+                "type": "boolean"
               }
             },
             "required": [
@@ -2680,6 +2696,12 @@
         "mimeType": "text/markdown",
         "name": "AGENTS.md (client)",
         "uri": "atomic://agents/client"
+      },
+      "atomic://agents/complexsims": {
+        "description": "The invariants specific to complexsims. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (complexsims)",
+        "uri": "atomic://agents/complexsims"
       },
       "atomic://agents/discord": {
         "description": "The invariants specific to discord. AGENTS.md rule: read this before changing anything in it.",
@@ -2837,6 +2859,12 @@
         "name": "AGENTS.md (engine/net)",
         "uri": "atomic://agents/engine/net"
       },
+      "atomic://agents/engine/orchestration": {
+        "description": "The invariants specific to engine/orchestration. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/orchestration)",
+        "uri": "atomic://agents/engine/orchestration"
+      },
       "atomic://agents/engine/parallel": {
         "description": "The invariants specific to engine/parallel. AGENTS.md rule: read this before changing anything in it.",
         "mimeType": "text/markdown",
@@ -2920,6 +2948,12 @@
         "mimeType": "text/markdown",
         "name": "AGENTS.md (engine/ui)",
         "uri": "atomic://agents/engine/ui"
+      },
+      "atomic://agents/engine/videocodec": {
+        "description": "The invariants specific to engine/videocodec. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/videocodec)",
+        "uri": "atomic://agents/engine/videocodec"
       },
       "atomic://agents/engine/weather": {
         "description": "The invariants specific to engine/weather. AGENTS.md rule: read this before changing anything in it.",
@@ -3301,7 +3335,7 @@
         "name": "engine_components"
       },
       "engine_info": {
-        "description": "This server's own state: how many scenes it holds, whether the game socket is bound and where, how many clients are on it, and what it is set to do. Call it first. Use host_link for the admission counters and host_players for who is here.",
+        "description": "This server's own state: how many scenes it holds, whether the game socket is bound and where, how many clients are on it, which hosts hold its worlds, and what it is set to do. Call it first. Use host_link for the admission counters and host_players for who is here.",
         "inputSchema": {
           "type": "object"
         },
@@ -4354,7 +4388,7 @@
         "name": "host_players"
       },
       "instance_get": {
-        "description": "Every property of one instance, by the id world_tree reported.",
+        "description": "Every property of one instance, by the id world_tree reported. Give `properties` to read only those. Give `ids` instead of `id` to read up to 256 instances at once: `instances` then has one answer for each, in order, with null for an id that is gone.",
         "inputSchema": {
           "properties": {
             "id": {
@@ -4368,11 +4402,24 @@
             "world": {
               "description": "Which scene, by name.",
               "type": "string"
+            },
+            "ids": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              },
+              "minItems": 1,
+              "maxItems": 256,
+              "description": "Entity ids, in place of `id`."
+            },
+            "properties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Names of the properties to read. One a class lacks is left out."
             }
           },
-          "required": [
-            "id"
-          ],
           "type": "object"
         },
         "name": "instance_get"
@@ -4716,7 +4763,7 @@
         "name": "pause"
       },
       "physics_observation_hooks": {
-        "description": "Lists the stable fixed-step physics observation hook names and the completed-record capacity.",
+        "description": "Lists the stable physics stage hook names, the fields each one's records carry, and how many completed records a world keeps.",
         "inputSchema": {
           "additionalProperties": false,
           "type": "object"
@@ -4724,7 +4771,7 @@
         "name": "physics_observation_hooks"
       },
       "physics_observation_records": {
-        "description": "Returns up to 96 completed fixed-step physics records for one factory-owned world. The hook name declares post-integration, pre-solve, or completed-solver state. Values retain exact tick, physics step, step seconds and availability; unavailable fields are null. The read cannot change physics state.",
+        "description": "Returns the newest completed physics stage records for one factory-owned world, for Workspace (root 0) and every ViewportFrame with physics. A world records only while somebody reads it: the first call turns recording on and returns `was_recording: false`, and later calls return what steps since then produced. Pass `subscribe: false` to turn it off; disconnecting does the same. Unavailable fields are null. The read cannot change physics state.",
         "inputSchema": {
           "additionalProperties": false,
           "properties": {
@@ -4744,6 +4791,9 @@
               "maxLength": 128,
               "minLength": 1,
               "type": "string"
+            },
+            "subscribe": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -5052,7 +5102,7 @@
         "name": "run_script_package"
       },
       "script_check": {
-        "description": "Type-checks Luau against the engine's generated declarations, without running any of it. Give `source` for a draft or `path` for a file in the repository. Every diagnostic the editor's language server would show comes back here, because both go through the same declaration file. Nothing is evaluated: this surface will not run a script, because a tool runs inside the program's frame and there is nothing here that could interrupt a loop.",
+        "description": "Type-checks Luau against the engine's generated declarations, without running any of it. Give `source` for a draft or `path` for a file in the repository. Every diagnostic the editor's language server would show comes back here, because both go through the same declaration file. Nothing is evaluated: this tool will not run the script, because a tool runs inside the program's frame and there is nothing here that could interrupt a loop.",
         "inputSchema": {
           "properties": {
             "path": {
@@ -5651,11 +5701,24 @@
               "world": {
                 "description": "Which scene, by name.",
                 "type": "string"
+              },
+              "ids": {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                },
+                "minItems": 1,
+                "maxItems": 256,
+                "description": "Entity ids, in place of `id`."
+              },
+              "properties": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Names of the properties to read. One a class lacks is left out."
               }
             },
-            "required": [
-              "id"
-            ],
             "type": "object"
           },
           "name": "instance_get"
@@ -6243,6 +6306,12 @@
         "name": "AGENTS.md (client)",
         "uri": "atomic://agents/client"
       },
+      "atomic://agents/complexsims": {
+        "description": "The invariants specific to complexsims. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (complexsims)",
+        "uri": "atomic://agents/complexsims"
+      },
       "atomic://agents/discord": {
         "description": "The invariants specific to discord. AGENTS.md rule: read this before changing anything in it.",
         "mimeType": "text/markdown",
@@ -6399,6 +6468,12 @@
         "name": "AGENTS.md (engine/net)",
         "uri": "atomic://agents/engine/net"
       },
+      "atomic://agents/engine/orchestration": {
+        "description": "The invariants specific to engine/orchestration. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/orchestration)",
+        "uri": "atomic://agents/engine/orchestration"
+      },
       "atomic://agents/engine/parallel": {
         "description": "The invariants specific to engine/parallel. AGENTS.md rule: read this before changing anything in it.",
         "mimeType": "text/markdown",
@@ -6482,6 +6557,12 @@
         "mimeType": "text/markdown",
         "name": "AGENTS.md (engine/ui)",
         "uri": "atomic://agents/engine/ui"
+      },
+      "atomic://agents/engine/videocodec": {
+        "description": "The invariants specific to engine/videocodec. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/videocodec)",
+        "uri": "atomic://agents/engine/videocodec"
       },
       "atomic://agents/engine/weather": {
         "description": "The invariants specific to engine/weather. AGENTS.md rule: read this before changing anything in it.",
@@ -6770,7 +6851,7 @@
         "name": "engine_components"
       },
       "engine_info": {
-        "description": "This server's own state: how many scenes it holds, whether the game socket is bound and where, how many clients are on it, and what it is set to do. Call it first. Use host_link for the admission counters and host_players for who is here.",
+        "description": "This server's own state: how many scenes it holds, whether the game socket is bound and where, how many clients are on it, which hosts hold its worlds, and what it is set to do. Call it first. Use host_link for the admission counters and host_players for who is here.",
         "inputSchema": {
           "type": "object"
         },
@@ -6871,7 +6952,7 @@
         "name": "host_players"
       },
       "instance_get": {
-        "description": "Every property of one instance, by the id world_tree reported.",
+        "description": "Every property of one instance, by the id world_tree reported. Give `properties` to read only those. Give `ids` instead of `id` to read up to 256 instances at once: `instances` then has one answer for each, in order, with null for an id that is gone.",
         "inputSchema": {
           "properties": {
             "id": {
@@ -6885,11 +6966,24 @@
             "world": {
               "description": "Which scene, by name.",
               "type": "string"
+            },
+            "ids": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              },
+              "minItems": 1,
+              "maxItems": 256,
+              "description": "Entity ids, in place of `id`."
+            },
+            "properties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Names of the properties to read. One a class lacks is left out."
             }
           },
-          "required": [
-            "id"
-          ],
           "type": "object"
         },
         "name": "instance_get"
@@ -7050,7 +7144,7 @@
         "name": "profile_frame"
       },
       "script_check": {
-        "description": "Type-checks Luau against the engine's generated declarations, without running any of it. Give `source` for a draft or `path` for a file in the repository. Every diagnostic the editor's language server would show comes back here, because both go through the same declaration file. Nothing is evaluated: this surface will not run a script, because a tool runs inside the program's frame and there is nothing here that could interrupt a loop.",
+        "description": "Type-checks Luau against the engine's generated declarations, without running any of it. Give `source` for a draft or `path` for a file in the repository. Every diagnostic the editor's language server would show comes back here, because both go through the same declaration file. Nothing is evaluated: this tool will not run the script, because a tool runs inside the program's frame and there is nothing here that could interrupt a loop.",
         "inputSchema": {
           "properties": {
             "path": {

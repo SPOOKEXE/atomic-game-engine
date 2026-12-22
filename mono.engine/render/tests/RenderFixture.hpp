@@ -5,6 +5,7 @@
 
 #include "RenderImageComparison.hpp"
 #include "resources/GpuHeap.hpp"
+#include "resources/TextureDraw.hpp"
 
 #include <engine/assets/ContentHash.hpp>
 #include <engine/core/Version.hpp>
@@ -57,13 +58,48 @@ namespace engine::render::test {
 		}
 	};
 
+	struct TextureRelease {
+		SDL_GPUDevice *Device = nullptr;
+		void operator()(SDL_GPUTexture *texture) const {
+			gpu::ReleaseTexture(Device, texture);
+		}
+	};
+
+	// Draws what a sampler reads from `texture` into a texture of `format`. The bytes of a
+	// content texture are not its pixels: one that repeats a channel stores it once.
+	inline std::unique_ptr<SDL_GPUTexture, TextureRelease> SampledCopy(
+		Renderer &renderer,
+		SDL_GPUTexture *texture,
+		uint32_t width,
+		uint32_t height,
+		SDL_GPUTextureFormat format
+	) {
+		auto *device = static_cast<SDL_GPUDevice *>(renderer.Backend().Device);
+		REQUIRE(device != nullptr);
+		REQUIRE(texture != nullptr);
+		SDL_GPUTextureCreateInfo info{};
+		info.type = SDL_GPU_TEXTURETYPE_2D;
+		info.format = format;
+		info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+		info.width = width;
+		info.height = height;
+		info.layer_count_or_depth = info.num_levels = 1;
+		std::unique_ptr<SDL_GPUTexture, TextureRelease> copy(gpu::CreateTexture(device, &info), {device});
+		REQUIRE(copy != nullptr);
+		SDL_GPUCommandBuffer *command = SDL_AcquireGPUCommandBuffer(device);
+		REQUIRE(command != nullptr);
+		REQUIRE(DrawTexture(renderer, command, texture, {copy.get(), format, 0, width, height}));
+		REQUIRE(SDL_SubmitGPUCommandBuffer(command));
+		return copy;
+	}
+
 	// Copies one declared four-byte graph image after its producer submission.
 	// The padded rows deliberately exercise transfer pitch at odd image widths.
-	// The fixture must keep this resource live through the final graph write to prevent alias overwrite.
-	inline CapturedImage CaptureResource(
+	// The named image and format are only for messages and the returned description.
+	inline CapturedImage CaptureTexture(
 		Renderer &renderer,
+		SDL_GPUTexture *texture,
 		core::Name resource,
-		size_t slot,
 		uint32_t width,
 		uint32_t height,
 		ImageFormat format
@@ -74,7 +110,6 @@ namespace engine::render::test {
 		REQUIRE(height <= 2048);
 		REQUIRE(format != ImageFormat::Rgba32Float);
 		auto *device = static_cast<SDL_GPUDevice *>(renderer.Backend().Device);
-		auto *texture = static_cast<SDL_GPUTexture *>(renderer.ResourceTexture(resource, slot));
 		REQUIRE(device != nullptr);
 		REQUIRE(texture != nullptr);
 
@@ -135,6 +170,19 @@ namespace engine::render::test {
 		return image;
 	}
 
+	// The fixture must keep this resource live through the final graph write to prevent alias overwrite.
+	inline CapturedImage CaptureResource(
+		Renderer &renderer,
+		core::Name resource,
+		size_t slot,
+		uint32_t width,
+		uint32_t height,
+		ImageFormat format
+	) {
+		auto *texture = static_cast<SDL_GPUTexture *>(renderer.ResourceTexture(resource, slot));
+		return CaptureTexture(renderer, texture, resource, width, height, format);
+	}
+
 	inline bool PresentationIsSrgb(Renderer &renderer) {
 		const auto format = static_cast<SDL_GPUTextureFormat>(renderer.Backend().ColourFormat);
 		return format == SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB ||
@@ -152,8 +200,8 @@ namespace engine::render::test {
 
 	// Only presentation attachments use Backend().ColourFormat. Return canonical RGBA
 	// bytes without changing their encoding, so raw channel assertions remain exact.
-	inline CapturedImage CapturePresentationResource(
-		Renderer &renderer, core::Name resource, size_t slot, uint32_t width, uint32_t height
+	inline CapturedImage CapturePresentationTexture(
+		Renderer &renderer, void *texture, core::Name resource, uint32_t width, uint32_t height
 	) {
 		const auto format = static_cast<SDL_GPUTextureFormat>(renderer.Backend().ColourFormat);
 		const bool bgra = format == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM ||
@@ -162,8 +210,13 @@ namespace engine::render::test {
 			(bgra || format == SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM ||
 			 format == SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB)
 		);
-		auto image = CaptureResource(
-			renderer, resource, slot, width, height, bgra ? ImageFormat::Bgra8Unorm : ImageFormat::Rgba8Unorm
+		auto image = CaptureTexture(
+			renderer,
+			static_cast<SDL_GPUTexture *>(texture),
+			resource,
+			width,
+			height,
+			bgra ? ImageFormat::Bgra8Unorm : ImageFormat::Rgba8Unorm
 		);
 		if (bgra) {
 			for (uint32_t y = 0; y < height; ++y) {
@@ -175,6 +228,21 @@ namespace engine::render::test {
 		}
 		image.Format = ImageFormat::Rgba8Unorm;
 		return image;
+	}
+
+	inline CapturedImage CapturePresentationResource(
+		Renderer &renderer, core::Name resource, size_t slot, uint32_t width, uint32_t height
+	) {
+		return CapturePresentationTexture(
+			renderer, renderer.ResourceTexture(resource, slot), resource, width, height
+		);
+	}
+
+	// The image a slot published, which is what an interface shows.
+	inline CapturedImage CaptureSlot(Renderer &renderer, size_t slot, uint32_t width, uint32_t height) {
+		return CapturePresentationTexture(
+			renderer, renderer.SceneTexture(slot), core::Name("scene-slot"), width, height
+		);
 	}
 
 	inline void WriteImageBytes(const std::filesystem::path &path, std::span<const std::byte> bytes) {

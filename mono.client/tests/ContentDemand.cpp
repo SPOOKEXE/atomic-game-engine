@@ -23,15 +23,16 @@
 #include <engine/gui/Components.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/scene/Components.hpp>
-#include <engine/scene/LevelOfDetail.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
-#include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/characters/Animation.hpp>
-#include <engine/scene/content/Materials.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
 #include <engine/scene/environment/Atmosphere.hpp>
+#include <engine/scene/lod/LevelOfDetail.hpp>
+#include <engine/scene/materials/MaterialRef.hpp>
+#include <engine/scene/materials/Materials.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -375,6 +376,33 @@ TEST_CASE("a material's texture is collected once it has resolved", "[client][co
 	std::vector<Name> after;
 	client::CollectWantedContent(store, after);
 	CHECK(Holds(after, "oak_Color.atex"));
+}
+
+TEST_CASE("a material asks for the textures set on it", "[client][contentdemand]") {
+	Store store = Fresh("contentdemand.material.own");
+	const Entity material = store.Create();
+	engine::scene::MaterialRef ref{.Asset = Name("oak.amat")};
+	ref.ColourMap = Name("colour.atex");
+	ref.NormalMap = Name("normal.atex");
+	ref.RoughnessMap = Name("roughness.atex");
+	ref.OcclusionMap = Name("occlusion.atex");
+	ref.HeightMap = Name("height.atex");
+	ref.MetalnessMap = Name("metalness.atex");
+	ref.EmissiveMap = Name("emissive.atex");
+	ref.PackedPbrMap = Name("packed.atex");
+	ref.MaterialTexture0 = Name("first.atex");
+	ref.MaterialTexture1 = Name("second.atex");
+	store.Set(material, ref);
+	std::vector<Name> wanted;
+	client::CollectWantedContent(store, wanted);
+	CHECK(wanted.size() == 11);
+
+	const uint64_t revision = client::WantedContentRevision(store);
+	store.GetMutable<engine::scene::MaterialRef>(material)->ColourMap = Name("repainted.atex");
+	CHECK(client::WantedContentRevision(store) != revision);
+	wanted.clear();
+	client::CollectWantedContent(store, wanted);
+	CHECK(Holds(wanted, "repainted.atex"));
 }
 
 TEST_CASE("a selected skybox asks only for faces it names", "[client][contentdemand][skybox]") {

@@ -5,6 +5,7 @@
 #include <engine/scene/Enums.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/cameras/Visibility.hpp>
+#include <engine/scene/materials/MaterialRef.hpp>
 #include <engine/scene/portals/BodyIdentity.hpp>
 #include <engine/spatial/LayerMask.hpp>
 #include <engine/testing/Suite.hpp>
@@ -33,6 +34,7 @@ using engine::scene::Bounds;
 using engine::scene::Camera;
 using engine::scene::CFrameValue;
 using engine::scene::Collider;
+using engine::scene::CollisionDetection;
 using engine::scene::Color3Value;
 using engine::scene::IntValue;
 using engine::scene::MaterialRef;
@@ -105,12 +107,12 @@ TEST_CASE("no component carries unnamed padding", "[scene][components]") {
 	// bytes after `Surface` - the struct grew - while `Face` is a byte-wide enum
 	// and took one of them for nothing. Two are left.
 	//
-	// **`TagFilter` widened it again, by four**, and it could not have been
-	// paid for out of those two: a `uint32_t` needs four-byte alignment and the
+	// **`TagFilter` widened it again, by eight**, and it could not have been
+	// paid for out of those two: a `TagBits` needs eight-byte alignment and the
 	// remaining padding is a tail after a pair of bytes. That is a real cost on
 	// a component every mirror in a world carries, and it is worth it because
 	// the alternative - a name resolved per instance per pass - is a lookup in
-	// the draw loop rather than four bytes in a row that is already sixteen.
+	// the draw loop rather than eight bytes in a row.
 	//
 	// **`Effect` widened nothing**, and that is the point of a named reserve: a
 	// byte-wide addition to a component every mirror carries came out of the two
@@ -124,24 +126,18 @@ TEST_CASE("no component carries unnamed padding", "[scene][components]") {
 	// `tests/Registration.cpp` is what proves that rather than this line, and it
 	// is what fails if a byte-wide field is appended without paying for it.
 	//
-	// `DoubleSided` paid for its byte with a named three-byte reserve, so the
-	// row is a whole word longer and still has no hole.
+	// `DoubleSided` paid for its byte with a named seven-byte reserve, so the
+	// row is a multiple of eight and still has no hole.
 	CHECK(
-		sizeof(SurfaceCamera) == 2 * sizeof(uint16_t) + 2 * sizeof(float) + sizeof(uint32_t) +
+		sizeof(SurfaceCamera) == 2 * sizeof(uint16_t) + 2 * sizeof(float) + sizeof(engine::scene::TagBits) +
 									 sizeof(int16_t) + sizeof(NormalId) + sizeof(SurfaceEffect) +
-									 sizeof(bool) + 3 * sizeof(uint8_t)
+									 sizeof(bool) + 7 * sizeof(uint8_t)
 	);
 
-	// **Fourteen floats and a `CFrame`, and not one byte more.** A fitted
-	// frustum is four extents, two distances and a plane, and the map the pane
-	// was taken through rides with it. That map is a similarity
-	// rather than a rigid motion, so it is a `CFrame`, the centre its scale is
-	// taken about, and the scale: four floats past the ten the frustum needs.
-	// All of them are four-byte aligned and so is a `CFrame`, so nothing here
-	// opens a hole. A member of another width added here would, and a hole in a
-	// component is uninitialised bytes in a snapshot.
-	CHECK(sizeof(SurfaceLens) == 14 * sizeof(float) + sizeof(engine::core::CFrame));
-	CHECK(offsetof(SurfaceLens, MappingScale) + sizeof(float) == sizeof(SurfaceLens));
+	// **Ten floats, and not one byte more.** A fitted frustum is four extents,
+	// two distances and a plane. A member of another width would open a hole,
+	// and a hole in a component is uninitialised bytes in a snapshot.
+	CHECK(sizeof(SurfaceLens) == 10 * sizeof(float));
 
 	// A face is one byte, so a component can hold one without the row noticing.
 	CHECK(sizeof(NormalId) == sizeof(uint8_t));
@@ -220,7 +216,10 @@ TEST_CASE("component defaults are what Instance.new hands back", "[scene][compon
 	const RigidBody body;
 	CHECK(body.Kind == BodyKind::Dynamic);
 	CHECK(body.Mass == 1.0f);
+	// The mode took a byte that a save from before it holds as zero.
 	STATIC_REQUIRE(sizeof(RigidBody) == 40);
+	CHECK(body.Detection == CollisionDetection::Swept);
+	CHECK(static_cast<uint8_t>(CollisionDetection::Swept) == 0);
 	CHECK(body.LinearDamping == 0.0f);
 	CHECK(body.AngularDamping == 0.0f);
 	CHECK(body.AppliedForce == Vector3::Zero);

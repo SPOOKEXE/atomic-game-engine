@@ -1,11 +1,14 @@
 #include <engine/core/Random.hpp>
+#include <engine/ecs/EnumTable.hpp>
 #include <engine/script/Codec.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <limits>
 #include <string>
+#include <string_view>
 #include <vector>
 
 TEST_SUITE_ID("engine.script.codec")
@@ -19,6 +22,7 @@ using engine::script::CODEC_MAX_DEPTH;
 using engine::script::CodecStatus;
 using engine::script::Decode;
 using engine::script::Encode;
+using engine::script::EnumMember;
 using engine::script::ScriptValue;
 using engine::script::ValueTag;
 
@@ -39,6 +43,36 @@ namespace {
 		std::vector<std::byte> out;
 		REQUIRE(Encode(value, out) == CodecStatus::Ok);
 		return out;
+	}
+
+	// One value of every datatype the format holds outside `ScriptValue` itself.
+	std::vector<ScriptValue> Datatypes() {
+		using namespace engine::core;
+		engine::ecs::EnumTable::Register("CodecTest", "Held");
+		NumberSequence curve;
+		for (uint32_t index = 0; index < SEQUENCE_CAPACITY; index++)
+			curve.Add({static_cast<float>(index), static_cast<float>(index) * 0.5f, 0.25f});
+		ScriptValue date{ValueTag::DateTime};
+		date.Number = 1'700'000'000'123.0;
+		ScriptValue buffer{ValueTag::Buffer};
+		buffer.Text = std::string("\0\xFF raw", 6);
+		return {
+			ScriptValue::Of(Vector2{1.5f, -2.0f}),
+			ScriptValue::Of(UDim{0.5f, 4.0f}),
+			ScriptValue::Of(UDim2{0.1f, 2.0f, 0.3f, 4.0f}),
+			ScriptValue::Of(Rect{1.0f, 2.0f, 3.0f, 4.0f}),
+			ScriptValue::Of(AABB{{-1.0f, -2.0f, -3.0f}, {1.0f, 2.0f, 3.0f}}),
+			ScriptValue::Of(Ray{{1.0f, 2.0f, 3.0f}, {0.0f, 1.0f, 0.0f}}),
+			ScriptValue::Of(NumberRange{2.0f, 5.0f}),
+			ScriptValue::Of(NumberKeypoint{0.5f, 2.0f, 0.125f}),
+			ScriptValue::Of(ColorKeypoint{0.5f, Color3{0.1f, 0.2f, 0.3f}}),
+			ScriptValue::Of(curve),
+			ScriptValue::Of(ColorSequence{Color3{1.0f, 0.0f, 0.0f}, Color3{0.0f, 0.0f, 1.0f}}),
+			ScriptValue::Of(TweenInfo{3.0f, EasingStyle::Elastic, EasingDirection::InOut, -1, true, 0.5f}),
+			ScriptValue::Of(EnumMember{Name("CodecTest"), Name("Held")}),
+			date,
+			buffer,
+		};
 	}
 
 	void AppendU32(std::vector<std::byte> &bytes, uint32_t value) {
@@ -381,6 +415,59 @@ TEST_CASE("Decode refuses malformed payloads rather than returning part of a val
 	{
 		ScriptValue back;
 		CHECK(Decode({}, back) == CodecStatus::Malformed);
+	}
+}
+
+TEST_CASE("every datatype round-trips and any damage to one is refused or still a value", "[codec]") {
+	for (const ScriptValue &value : Datatypes()) {
+		CAPTURE(engine::script::Describe(value.Tag));
+		const std::vector<std::byte> bytes = Bytes(value);
+		ScriptValue back;
+		REQUIRE(Decode(bytes, back) == CodecStatus::Ok);
+		CHECK(back == value);
+
+		for (size_t size = 0; size < bytes.size(); size++)
+			CHECK(Decode(std::span(bytes).first(size), back) == CodecStatus::Malformed);
+		for (size_t index = 0; index < bytes.size(); index++)
+			for (const uint8_t written : {0x00, 0x01, 0x7F, 0xFF}) {
+				auto damaged = bytes;
+				damaged[index] = static_cast<std::byte>(written);
+				if (Decode(damaged, back) == CodecStatus::Ok)
+					CHECK(Encode(back, damaged) == CodecStatus::Ok);
+				else
+					CHECK(back.Tag == ValueTag::Nil);
+			}
+	}
+}
+
+TEST_CASE("Decode refuses names and numbers this build has no meaning for", "[codec]") {
+	using namespace engine::core;
+	ScriptValue back;
+	const auto text = [](std::vector<std::byte> &bytes, std::string_view value) {
+		AppendU32(bytes, static_cast<uint32_t>(value.size()));
+		for (const char letter : value)
+			bytes.push_back(static_cast<std::byte>(letter));
+	};
+
+	// A sender's text never becomes a name.
+	engine::ecs::EnumTable::Register("CodecTest", "Held");
+	for (const std::string_view member : {"NeverRegisteredByAnyone", "CodecTest"}) {
+		std::vector<std::byte> bytes{static_cast<std::byte>(ValueTag::EnumItem)};
+		text(bytes, "CodecTest");
+		text(bytes, member);
+		CHECK(Decode(bytes, back) == CodecStatus::Malformed);
+	}
+	CHECK_FALSE(Name::Exists("NeverRegisteredByAnyone"));
+
+	std::vector<std::byte> sequence{static_cast<std::byte>(ValueTag::ColorSequence)};
+	AppendU32(sequence, SEQUENCE_CAPACITY + 1);
+	sequence.resize(sequence.size() + (SEQUENCE_CAPACITY + 1) * 16);
+	CHECK(Decode(sequence, back) == CodecStatus::Malformed);
+
+	for (const double millis : {1e300, 0.5, -1e15, std::numeric_limits<double>::quiet_NaN()}) {
+		ScriptValue date{ValueTag::DateTime};
+		date.Number = millis;
+		CHECK(Decode(Bytes(date), back) == CodecStatus::Malformed);
 	}
 }
 

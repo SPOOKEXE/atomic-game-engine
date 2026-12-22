@@ -9,6 +9,7 @@
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Entity.hpp>
 
+#include <array>
 #include <cstdint>
 #include <string>
 
@@ -43,6 +44,19 @@ namespace engine::scene {
 	// evolved cells exist only inside the simulated extent. Presentation only: the
 	// canonical field, CPU samples and checkpoints are the same in both.
 	enum class WeatherDomain : uint8_t { Bounded, Horizon };
+
+	// Number of authored atmosphere levels a weather layer carries.
+	inline constexpr uint32_t MAX_WEATHER_LEVELS = 4;
+
+	// One authored level of the atmosphere. Altitudes are world heights in metres.
+	struct WeatherLevel {
+		float AltitudeMetres = 0.0f;
+		float TemperatureCelsius = 15.0f;
+		float VapourMixingRatio = 0.01f;
+		core::Vector3 WindMetresPerSecond{};
+		// Compares semantic values without depending on object padding.
+		bool operator==(const WeatherLevel &) const = default;
+	};
 
 	// World-unit weather controls carried alongside the inherited `CloudCompute` look.
 	struct WeatherCompute {
@@ -109,6 +123,8 @@ namespace engine::scene {
 		float AtmosphereHazeStrength = 0.0f;
 		float AtmosphereGlareSuppression = 0.0f;
 		//@}
+		// How much the cloud overhead dims ambient light, 0..1. Zero keeps the authored ambient.
+		float AmbientDimming = 1.0f;
 		// Normalized coupling from canonical weather to the fog consumer.
 		float FogStrength = 0.0f;
 		// Water-equivalent precipitation in millimetres/hour, bounded to 0..1000.
@@ -136,6 +152,46 @@ namespace engine::scene {
 		float GroundVapourFluxKilogramsPerSquareMetreSecond = 0;
 		float RainFallSpeedMetresPerSecond = 10;
 		//@}
+		// Measured-style atmosphere profile. `SoundingLevels` of zero keeps the linear lapse
+		// rate, the single vapour ratio and the uniform wind; otherwise the first that many
+		// levels, in any order, replace them and interpolate linearly by altitude. Wind above
+		// is then the storm motion that cloud, cells and fronts drift with.
+		//@{
+		uint32_t SoundingLevels = 0;
+		std::array<WeatherLevel, MAX_WEATHER_LEVELS> Levels{{
+			{0.0f, 26.0f, 0.014f, {-4.0f, 0.0f, 2.0f}},
+			{1500.0f, 15.0f, 0.01f, {6.0f, 0.0f, 4.0f}},
+			{6000.0f, -15.0f, 0.0015f, {16.0f, 0.0f, 2.0f}},
+			{12000.0f, -56.0f, 0.0001f, {28.0f, 0.0f, 0.0f}},
+		}};
+		//@}
+		// Convective storm cells: how strongly they form, how far apart, how long each lives
+		// and the speed of a mature updraft. Zero strength has no cells.
+		//@{
+		float CellStrength = 0.0f;
+		float CellSpacingMetres = 16000.0f;
+		float CellLifetimeSeconds = 2400.0f;
+		float CellUpdraftMetresPerSecond = 14.0f;
+		//@}
+		// Temperature deficit and depth of the outflow a procedural cell's rain spreads over
+		// the ground. A stateful layer grows its own cold pools from `RainEvaporation`.
+		//@{
+		float ColdPoolCelsius = 0.0f;
+		float ColdPoolDepthMetres = 1000.0f;
+		//@}
+		// A straight moving boundary between two air masses. The drop is how much colder the
+		// air behind it is, negative for a warm front and zero for none. The heading is the
+		// direction it moves, 0 toward +X and 90 toward +Z; the offset is how far along that
+		// heading from the world origin it stands at weather phase zero.
+		//@{
+		float FrontDropCelsius = 0.0f;
+		float FrontHeadingDegrees = 0.0f;
+		float FrontOffsetMetres = 0.0f;
+		float FrontSpeedMetresPerSecond = 10.0f;
+		float FrontWidthMetres = 2000.0f;
+		//@}
+		// How freely falling rain evaporates into dry air and cools it, 0..1. Zero has none.
+		float RainEvaporation = 0.0f;
 		// Presentation domain and, for Horizon, how far from the viewer clouds are drawn.
 		//@{
 		WeatherDomain Domain = WeatherDomain::Bounded;
@@ -160,6 +216,16 @@ namespace engine::scene {
 	// Accepted controls when present, otherwise authored controls, or null without a provider.
 	// The borrowed pointer follows Store component lifetime and must not survive a mutation.
 	[[nodiscard]] const WeatherCompute *WeatherControlsOf(const ecs::Store &store, ecs::Entity provider);
+
+	// The authored levels in use, sorted by altitude and at least one metre apart.
+	struct WeatherSounding {
+		std::array<WeatherLevel, MAX_WEATHER_LEVELS> Levels{};
+		uint32_t Count = 0;
+	};
+	[[nodiscard]] WeatherSounding SoundingOf(const WeatherCompute &weather);
+	// The sounding interpolated linearly at an altitude; the end levels extend beyond it.
+	// Requires a nonempty sounding.
+	[[nodiscard]] WeatherLevel SampleSounding(const WeatherSounding &sounding, float altitudeMetres);
 
 	// Stable mode name used in authored files and reflection.
 	const char *Describe(WeatherMode mode);

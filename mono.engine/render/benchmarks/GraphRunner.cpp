@@ -71,8 +71,10 @@ BENCH("NodeDispatch · bind current recording", 1'000) {
 		std::unique_ptr<ViewRecording::Impl> State = std::make_unique<ViewRecording::Impl>();
 		FrameResult FirstResult;
 		FrameResult SecondResult;
-		ViewRecording First{Owner, *State, FirstResult};
-		ViewRecording Second{Owner, *State, SecondResult};
+		ViewInput Input;
+		PreparedView Prepared;
+		ViewRecording First{Owner, *State, FirstResult, Input, Prepared};
+		ViewRecording Second{Owner, *State, SecondResult, Input, Prepared};
 	};
 	static Recordings recordings;
 	for (size_t iteration = 0; iteration < 1'000; iteration++) {
@@ -94,6 +96,9 @@ namespace {
 			std::make_unique<engine::render::ViewRecording::Impl>();
 		engine::render::InstalledPipeline Pipeline;
 		std::array<engine::render::FrameResult, DISPATCH_VIEWS> Results;
+		engine::render::ViewInput Input;
+		std::unique_ptr<engine::render::PreparedView> Prepared =
+			std::make_unique<engine::render::PreparedView>();
 		std::array<std::unique_ptr<engine::render::ViewRecording>, DISPATCH_VIEWS> Recordings;
 		std::array<NodeTable, DISPATCH_VIEWS> Tables;
 		std::array<engine::render::NodeDispatch, DISPATCH_VIEWS> Dispatches;
@@ -143,12 +148,13 @@ namespace {
 						);
 				}
 			}
+			Prepared->Pipeline = &Pipeline;
+			Prepared->Damage.Scene = cpu;
 			for (size_t view = 0; view < DISPATCH_VIEWS; ++view) {
 				Results[view].Nodes.reserve(CPU_KINDS.size());
-				Recordings[view] =
-					std::make_unique<engine::render::ViewRecording>(Owner, *State, Results[view]);
-				Recordings[view]->Pipeline = &Pipeline;
-				Recordings[view]->Request.Damage.Scene = cpu;
+				Recordings[view] = std::make_unique<engine::render::ViewRecording>(
+					Owner, *State, Results[view], Input, *Prepared
+				);
 				Tables[view] = BuildTable(view);
 				Dispatches[view] = Recordings[view]->Dispatch();
 			}

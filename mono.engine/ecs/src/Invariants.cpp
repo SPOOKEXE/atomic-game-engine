@@ -601,6 +601,35 @@ namespace engine::ecs {
 					continue;
 				}
 
+				// A name's id is this process's own, so a component that stores
+				// one may not be saved as its object representation. Asked of an
+				// instance of its own, because some names cannot be unset again.
+				if (property.Type == PropertyType::Name) {
+					static const core::Name probe("ecs.invariants.name-probe");
+					const uint32_t id = probe.Id();
+					const Entity named = scratch.CreateInstance(owner, "name-probe");
+					if (named != NULL_ENTITY && property.Set(scratch, named, &probe)) {
+						for (const ComponentId component : property.Writes->Ids()) {
+							const TypeDescriptor &type = Components::Describe(component);
+							const auto *bytes =
+								static_cast<const std::byte *>(scratch.GetComponent(named, component));
+							if (!type.RawSerialisation || bytes == nullptr) continue;
+							for (size_t at = 0; at + sizeof(id) <= type.Size; at += alignof(core::Name)) {
+								if (std::memcmp(bytes + at, &id, sizeof(id)) != 0) continue;
+								fault(
+									"stores a `core::Name` in '" + std::string(type.Name.Text()) +
+									"', which is serialised as its object representation, so a save, a "
+									"replay "
+									"and a delta carry an id only this process knows. Register the component "
+									"with a writer that uses `WriteName`"
+								);
+								break;
+							}
+						}
+					}
+					if (named != NULL_ENTITY) scratch.DestroyInstance(named);
+				}
+
 				for (const ComponentId component : property.Writes->Ids()) {
 					scratch.ObserveComponent(component);
 				}

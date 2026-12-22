@@ -180,6 +180,12 @@ TEST_CASE("the client chooses its own eye, and lenses still cross", "[replicatio
 	// answer to which eye the world is seen through, and the two would fight
 	// every frame.
 	CHECK(LocalToTheClient("scene.ActiveCamera"));
+	CHECK(LocalToTheClient("scene.VehicleIntent"));
+	CHECK(LocalToTheClient("scene.WheelState"));
+	CHECK_FALSE(LocalToTheClient("scene.VehicleController"));
+	CHECK_FALSE(LocalToTheClient("scene.VehicleWheel"));
+	CHECK(LocalToTheClient("scene.RagdollPose"));
+	CHECK_FALSE(LocalToTheClient("scene.RagdollBody"));
 	CHECK(LocalToTheClient("scene.LocalMoveIntent"));
 	CHECK(LocalToTheClient("scene.RenderPose"));
 
@@ -190,6 +196,8 @@ TEST_CASE("the client chooses its own eye, and lenses still cross", "[replicatio
 	// the client whole", which is the case that exists to catch this.
 	CHECK_FALSE(LocalToTheClient("scene.Camera"));
 	CHECK_FALSE(LocalToTheClient("scene.SurfaceCamera"));
+	// What a `RenderCamera` draws is made on each client from what the server authored.
+	CHECK_FALSE(LocalToTheClient("scene.RenderCamera"));
 
 	// **And the same line drawn one step further on.** A `SurfaceCamera` is
 	// authored scene content and crosses; the frustum *fitted to its pane* is
@@ -348,6 +356,7 @@ TEST_CASE("a serialiser is not enough to cross, and the two that say so", "[repl
 	CHECK(engine::replication::CannotBeSigned("scene.ShaderSource"));
 	CHECK(engine::replication::CannotBeSigned("scene.ImageGraph"));
 	CHECK(engine::replication::CannotBeSigned("scene.GpuParticleField"));
+	CHECK(engine::replication::CannotBeSigned("scene.GpuBodyField"));
 	CHECK(engine::replication::CannotBeSigned("gui.NodeCanvasNode"));
 	CHECK(engine::replication::CannotBeSigned("gui.NodeCanvasNodeStatus"));
 	CHECK(engine::replication::CannotBeSigned("gui.NodeCanvasGroup"));
@@ -436,7 +445,10 @@ TEST_CASE("the set is derived, and never contradicts the exclusions", "[replicat
 		const bool worldResource =
 			component.Name == "scene.SurfaceBounces" || component.Name == "scene.SurfaceLimit" ||
 			component.Name == "scene.Gravity" || component.Name == "world.ServerClock" ||
-			component.Name == "scene.CharacterFidelitySettings";
+			component.Name == "scene.CharacterFidelitySettings" ||
+			component.Name == "scene.CollisionGroups" || component.Name == "scene.SurfaceTable" ||
+			component.Name == "scene.TagTable" || component.Name == "world.WorldOrigin" ||
+			component.Name == "scene.FallHeight";
 		CHECK((prefixed || instance || scripted || attributes || worldResource));
 		CHECK(component.Resource == (attributes || worldResource));
 	}
@@ -529,6 +541,8 @@ TEST_CASE("every ecs component is classified rather than left to a prefix", "[re
 			"ecs.InstanceProjection",
 			"ecs.Replicate",
 			"ecs.WithholdDescendants",
+			// What this store's own caches have yet to read.
+			"ecs.MembershipJournal",
 		};
 
 		bool excluded = false;
@@ -560,7 +574,23 @@ TEST_CASE("an interface crosses and the machine looking at it does not", "[repli
 	// one row of it per world - so two clients typing into two boxes would be
 	// two clients writing one row.
 	CHECK(LocalToTheClient("gui.GuiServiceState"));
+	CHECK(LocalToTheClient("gui.PointerInteraction"));
+
+	// What a video is and whether it starts cross. Where this viewer is in it
+	// does not.
+	CHECK_FALSE(LocalToTheClient("gui.VideoSource"));
+	CHECK_FALSE(LocalToTheClient("gui.VideoPlaying"));
+	CHECK(LocalToTheClient("gui.VideoPlayback"));
+	CHECK(LocalToTheClient("gui.VideoEvents"));
 	CHECK(LocalToTheClient("gui.SettingsMenuExtensions"));
+	CHECK(LocalToTheClient("gui.LocalizationCache"));
+	CHECK_FALSE(LocalToTheClient("gui.LocalizationScope"));
+
+	// The tables cross. Who reads them in which language does not.
+	CHECK_FALSE(LocalToTheClient("scene.LocalizationSource"));
+	CHECK(engine::replication::CannotBeSigned("scene.LocalizationSource"));
+	CHECK(LocalToTheClient("scene.LocalizationViewer"));
+	CHECK(LocalToTheClient("scene.PlayerLocale"));
 
 	// Everything else about an interface is authored, and authored state is what
 	// replication is for.
@@ -616,14 +646,19 @@ TEST_CASE("only what a system writes or a hash cannot cover is observed", "[repl
 		CHECK(
 			(component.Name == "scene.Transform" || component.Name == "scene.Motion" ||
 			 component.Name == "scene.TextContent" || component.Name == "scene.ShaderSource" ||
+			 component.Name == "scene.AnimationBuffer" || component.Name == "scene.AnimationTrackLayer" ||
 			 component.Name == "scene.EditableMesh" || component.Name == "scene.EditableImage" ||
 			 component.Name == "scene.ImageGraph" || component.Name == "scene.GpuParticleField" ||
-			 component.Name == "scene.WeatherClock" || component.Name == "scene.WeatherAcceptedDefinition" ||
-			 component.Name == "weather.Events" || component.Name == "weather.RuntimeState" ||
-			 component.Name == "weather.StatefulCheckpoint" || component.Name == "scene.SurfaceBounces" ||
-			 component.Name == "scene.SurfaceLimit" || component.Name == "scene.Gravity" ||
-			 component.Name == "scene.CharacterFidelitySettings" || component.Name == "world.ServerClock" ||
+			 component.Name == "scene.GpuBodyField" || component.Name == "scene.WeatherClock" ||
+			 component.Name == "scene.WeatherAcceptedDefinition" || component.Name == "weather.Events" ||
+			 component.Name == "weather.RuntimeState" || component.Name == "weather.StatefulCheckpoint" ||
+			 component.Name == "scene.SurfaceBounces" || component.Name == "scene.SurfaceLimit" ||
+			 component.Name == "scene.Gravity" || component.Name == "scene.CharacterFidelitySettings" ||
+			 component.Name == "world.ServerClock" || component.Name == "scene.CollisionGroups" ||
+			 component.Name == "scene.SurfaceTable" || component.Name == "world.WorldOrigin" ||
+			 component.Name == "scene.TagTable" || component.Name == "scene.FallHeight" ||
 			 component.Name == "gui.Label" || component.Name == "gui.Entry" ||
+			 component.Name == "scene.LocalizationSource" || component.Name == "gui.LabelShaping" ||
 			 component.Name == "gui.NodeCanvasNode" || component.Name == "gui.NodeCanvasNodeStatus" ||
 			 component.Name == "gui.NodeCanvasGroup" || component.Name == "gui.NodeCanvasNodeStyle" ||
 			 component.Name == "gui.NodeCanvasPortStyle" || component.Name == "gui.NodeCanvasLinkStyle" ||

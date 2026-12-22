@@ -23,6 +23,10 @@ const int ROOT_ITERATIONS = 16;
 const int SETTLE_ITERATIONS = 16;
 // A failed step is retried at half length this many times, as in the library.
 const int STEP_HALVINGS = 8;
+// Crossing a crease and reaching over a sharp edge, as in March.cpp.
+const float CREASE_COSINE = 0.5;
+const float EDGE_REVERSE = 0.5235987755982988;
+const int EDGE_HALVINGS = 6;
 
 struct WormholeSurface {
 	int Kind;
@@ -259,13 +263,37 @@ bool Settle(WormholeSurface surface, vec4 position, vec4 direction, out SurfaceS
 	return size > 1e-6;
 }
 
+// `OpeningDistance` in Shape.cpp for the shapes with a flat face: the signed
+// distance in the XY plane to the opening, negative inside. Zero for a shape
+// without one.
+float OpeningDistance(WormholeSurface surface, vec2 at) {
+	switch (surface.Kind) {
+	case SHAPE_DISC:
+	case SHAPE_CYLINDER:
+		return length(at) - surface.Size.x;
+	case SHAPE_BOX:
+		return max(abs(at.x) - surface.Size.x, abs(at.y) - surface.Size.y);
+	case SHAPE_PRISM:
+		return TriangleDistance(at.x, at.y, surface.Size.x);
+	default:
+		return 0.0;
+	}
+}
+
+// How far a point on a flat mouth face is from the face's rim.
+float FlatFaceReach(WormholeSurface surface, vec4 point) {
+	float scale = SquashScale(surface, point.w);
+	return -scale * min(OpeningDistance(surface, point.xy / scale), 0.0);
+}
+
 float StepLength(WormholeSurface surface, SurfaceState state, float minimum, float maximum, float scale) {
 	float toShape = ThroatDistance(surface, state.Position);
 	if (toShape > surface.Softness) {
 		return clamp(toShape - surface.Softness + minimum, minimum, maximum);
 	}
 	float toRim = max(surface.Depth - abs(state.Position.w), 0.0);
-	float feature = max(max(toShape, 0.0) + min(toRim, surface.Feature), surface.Softness);
+	float wall = max(surface.Feature, FlatFaceReach(surface, state.Position));
+	float feature = max(max(toShape, 0.0) + min(toRim, wall), surface.Softness);
 	return clamp(scale * feature, minimum, maximum);
 }
 
@@ -288,6 +316,12 @@ bool Step(WormholeSurface surface, SurfaceState state, float stepLength, out Sur
 		for (int halving = 0; halving < BRACKET_HALVINGS && !(lowValue < 0.0); ++halving) {
 			low *= 0.5;
 			lowValue = SurfaceDistance(surface, start + (velocity * cos(low) + normal * sin(low)) * stepLength);
+		}
+		float reverse = EDGE_REVERSE;
+		for (int halving = 0; halving < EDGE_HALVINGS && !(lowValue < 0.0); ++halving) {
+			low = reverse - PI;
+			lowValue = SurfaceDistance(surface, start + (velocity * cos(low) + normal * sin(low)) * stepLength);
+			reverse *= 0.5;
 		}
 		float highValue = SurfaceDistance(surface, start + (velocity * cos(high) + normal * sin(high)) * stepLength);
 		for (int halving = 0; halving < BRACKET_HALVINGS && !(highValue > 0.0); ++halving) {
@@ -326,7 +360,13 @@ bool Step(WormholeSurface surface, SurfaceState state, float stepLength, out Sur
 	vec4 end = start + chord;
 	float gradientSize = length(gradient);
 	vec4 endNormal = gradientSize > 0.0 ? gradient / gradientSize : vec4(0.0);
-	vec4 direction = chord - endNormal * dot(chord, endNormal);
+	// Across a crease the velocity is carried over as if the two faces were
+	// unfolded flat; the projected chord would lose the part along the crease.
+	float bend = dot(normal, endNormal);
+	vec4 carried = bend < CREASE_COSINE && bend > -0.99
+		? velocity - (normal + endNormal) * (dot(velocity, endNormal) / (1.0 + bend))
+		: chord;
+	vec4 direction = carried - endNormal * dot(carried, endNormal);
 	float size = length(direction);
 	if (!(size > 0.0) || any(isnan(end)) || any(isinf(end))) {
 		return false;

@@ -89,6 +89,16 @@ if [ -n "$missing" ]; then
 	exit 1
 fi
 
+# A test hook forces a fault or overrides an output, so no archive may hold one.
+python_command=$(command -v python3 || command -v python)
+for program in $programs; do
+	binary="$build/$program/$program"
+	# Asked by its full name: git-bash finds `client.exe` under `client`, and
+	# the Python that opens the file does not.
+	[ ! -f "$binary.exe" ] || binary="$binary.exe"
+	"$python_command" "$root/scripts/hooks-doc.py" --absent-from "$binary"
+done
+
 # The demo tree, including `scripts/` and `worlds/`, into each program that can
 # run one.
 #
@@ -208,6 +218,9 @@ case $platform in
 			strip $strip_flags "$directory/$program"
 			for library in "$directory"/*.so* "$directory"/*.dylib; do
 				[ -f "$library" ] || continue
+				# MoltenVK arrives stripped and signed, and an arm64 Mac refuses
+				# a library whose signature an edit broke.
+				[ "${library##*/}" = libMoltenVK.dylib ] && continue
 				strip $strip_flags "$library"
 			done
 		done

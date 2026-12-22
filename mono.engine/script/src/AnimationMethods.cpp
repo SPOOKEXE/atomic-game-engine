@@ -2,13 +2,15 @@
 
 #include "AnimationMethods.hpp"
 
+#include "SoundMethods.hpp"
+
 #include <engine/assets/Animation.hpp>
 #include <engine/core/Bytes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/characters/Animation.hpp>
-#include <engine/scene/characters/Skinning.hpp>
+#include <engine/scene/meshes/Skinning.hpp>
 #include <engine/script/Codec.hpp>
 #include <engine/script/ScriptCall.hpp>
 #include <engine/script/Signals.hpp>
@@ -119,6 +121,11 @@ namespace engine::script {
 			call.Raise("LoadAnimation could not create an AnimationTrack in this world");
 		}
 		if (local) store.Set(track, ecs::ClientLocal{});
+		// The script that loaded it holds the only handle, so a character that
+		// walks into another world leaves it behind and the scripts there load
+		// their own. Carried, each world would add a set until the body was too
+		// large to leave the last one.
+		store.Set(track, ecs::NotArchivable{});
 		scene::AnimationTrack initial;
 		initial.Clip = animation;
 		store.Set(track, initial);
@@ -129,6 +136,9 @@ namespace engine::script {
 	}
 
 	void AnimationTrackPlay(ScriptCall &call) {
+		// One method table serves every class, and a `VideoFrame` and a `Sound`
+		// have a `Play`.
+		if (PlayVideo(call) || PlaySoundMethod(call)) return;
 		RequireAnimationTrack(call, "Play");
 		RequireAnimationOwnership(call, call.Subject());
 		const double fade = OptionalAnimationNumber(call, 0, DEFAULT_FADE_SECONDS, "Play");
@@ -144,6 +154,7 @@ namespace engine::script {
 	}
 
 	void AnimationTrackStop(ScriptCall &call) {
+		if (StopSoundMethod(call)) return;
 		RequireAnimationTrack(call, "Stop");
 		RequireAnimationOwnership(call, call.Subject());
 		const double fade = OptionalAnimationNumber(call, 0, DEFAULT_FADE_SECONDS, "Stop");

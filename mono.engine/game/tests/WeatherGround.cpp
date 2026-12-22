@@ -1,9 +1,11 @@
 #include <engine/core/Bytes.hpp>
+#include <engine/core/Hooks.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/WeatherGround.hpp>
 #include <engine/physics/Broadphase.hpp>
+#include <engine/physics/Observation.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Registration.hpp>
@@ -246,6 +248,15 @@ TEST_CASE("detached stateful cloud receives no invented ground moisture source",
 TEST_CASE("quiet and refused terrain snapshots perform no repeated host queries", "[game][weather]") {
 	Register();
 	ecs::Store store("weather.ground.lazy");
+	store.AskHooks(core::HookConsumer::Host, core::HookFamily::Physics);
+	// Broad phase syncs since the last call, one record each.
+	const auto syncs = [&store] {
+		size_t count = 0;
+		for (const auto &record : physics::CopyPhysicsObservationRecords(store))
+			count += record.Boundary == physics::PhysicsObservationBoundary::BroadPhaseIndex;
+		physics::ClearPhysicsObservations(store);
+		return count;
+	};
 	physics::PreparePhysicsWorld(store);
 	Ground(store, core::CFrame({0, -1, 0}), {512, 1, 512});
 	const auto provider = store.Create("Weather");
@@ -263,13 +274,12 @@ TEST_CASE("quiet and refused terrain snapshots perform no repeated host queries"
 	game::RegisterWeatherGroundSystem(scheduler);
 	scheduler.Tick(store, 0);
 	REQUIRE(store.Has<weather::StatefulWeatherInitializationFailure>(provider));
-	REQUIRE(core::Metrics::Get("weather.terrain.broadphase_syncs"));
+	REQUIRE(syncs() > 0);
 	REQUIRE(core::Metrics::Get("weather.ground.height_queries"));
-	const double failedSyncs = core::Metrics::Get("weather.terrain.broadphase_syncs")->Value;
 	const double failedQueries = core::Metrics::Get("weather.ground.height_queries")->Value;
 	for (uint32_t tick = 0; tick < 8; ++tick)
 		scheduler.Tick(store, 0.05f);
-	CHECK(core::Metrics::Get("weather.terrain.broadphase_syncs")->Value == failedSyncs);
+	CHECK(syncs() == 0);
 	CHECK(core::Metrics::Get("weather.ground.height_queries")->Value == failedQueries);
 	// Accepted semantic edits retry even when a raw author keeps the same revision number.
 	controls.BaseHeightMetres = 0;
@@ -281,10 +291,10 @@ TEST_CASE("quiet and refused terrain snapshots perform no repeated host queries"
 	REQUIRE(store.Has<weather::StatefulWeatherState>(provider));
 	CHECK_FALSE(store.Has<weather::StatefulWeatherInitializationFailure>(provider));
 	scheduler.Tick(store, 0);
-	const double warmSyncs = core::Metrics::Get("weather.terrain.broadphase_syncs")->Value;
+	CHECK(syncs() > 0);
 	const double warmQueries = core::Metrics::Get("weather.ground.height_queries")->Value;
 	for (uint32_t tick = 0; tick < 8; ++tick)
 		scheduler.Tick(store, 0.05f);
-	CHECK(core::Metrics::Get("weather.terrain.broadphase_syncs")->Value == warmSyncs);
+	CHECK(syncs() == 0);
 	CHECK(core::Metrics::Get("weather.ground.height_queries")->Value == warmQueries);
 }

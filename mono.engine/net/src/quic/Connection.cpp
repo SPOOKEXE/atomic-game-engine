@@ -1569,6 +1569,14 @@ namespace engine::net::quic {
 		return stats;
 	}
 
+	uint64_t Connection::QueuedBytes(uint8_t channel) const {
+		if (channel >= MAXIMUM_CHANNELS) return 0;
+		uint64_t queued = 0;
+		for (const std::vector<std::byte> &chunk : Inside->Channels[channel].Chunks)
+			queued += chunk.size();
+		return queued;
+	}
+
 	// --- what a listener needs before it has a connection --------------------
 
 	bool Accepts(std::span<const std::byte> datagram) {

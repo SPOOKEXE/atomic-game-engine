@@ -11,7 +11,7 @@
 #include <engine/render/interface/ViewportFrames.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
-#include <engine/scene/SurfaceAppearance.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -115,6 +115,8 @@ TEST_CASE("a ViewportFrame collects only its own WorldModel's drawable parts", "
 		ViewportWorld world;
 		const Entity folder = world.Data.CreateInstance(Classes::Find(Name("Instance")), "Group");
 		REQUIRE(world.Data.SetParent(folder, world.World));
+		const Entity hidden = world.Part("Hidden", world.World);
+		world.Data.GetMutable<scene::Visual>(hidden)->Visible = false;
 		std::vector<DrawInstance> instances;
 		CollectViewportInstances(world.Data, world.Viewport, instances);
 		CHECK(instances.empty());
@@ -271,13 +273,15 @@ TEST_CASE(
 		const auto centre = [&]() {
 			const auto image = capture(frames, store, commands, viewport, {});
 			const size_t at = 32 * image.RowStrideBytes + 32 * 4;
-			return std::array<int, 3>{
+			return std::array<int, 4>{
 				std::to_integer<int>(image.Bytes[at]),
 				std::to_integer<int>(image.Bytes[at + 1]),
-				std::to_integer<int>(image.Bytes[at + 2])
+				std::to_integer<int>(image.Bytes[at + 2]),
+				std::to_integer<int>(image.Bytes[at + 3])
 			};
 		};
-		CHECK(centre()[0] < 200);
+		// Nothing covers the pixel, so what is behind the frame shows through.
+		CHECK(centre() == std::array<int, 4>{0, 0, 0, 0});
 
 		scene::PartDesc desc;
 		desc.Size = {3, 3, 0.1f};
@@ -289,8 +293,87 @@ TEST_CASE(
 		CAPTURE(drawn[0], drawn[1], drawn[2]);
 		CHECK(drawn[0] > 150);
 		CHECK(drawn[1] < 80);
+		CHECK(drawn[3] == 255);
 
 		store.Set(card, scene::Transform{core::CFrame{core::Vector3{20, 0, 0}}});
 		CHECK(centre()[0] < 200);
+	}
+
+	{
+		// Several frames on one screen: each shows its own model, as a shop's shelf does.
+		ecs::Store store("viewport.shelf");
+		gui::DrawList commands;
+		constexpr std::array<core::Vector2, 3> SIZES{{{111, 73}, {111, 73}, {160, 90}}};
+		for (const core::Vector2 &size : SIZES) {
+			const auto viewport = store.CreateInstance(gui::GuiClass("ViewportFrame"), "Preview");
+			const auto camera = store.CreateInstance(Classes::Find(Name("Camera")), "Camera");
+			REQUIRE(store.SetParent(camera, viewport));
+			store.Set(camera, scene::Transform{core::CFrame::LookAt({0, 0, 6}, {0, 0, 0})});
+			gui::Viewport settings;
+			settings.CurrentCamera = camera;
+			store.Set(viewport, settings);
+			scene::PartDesc desc;
+			desc.Size = {3, 3, 0.1f};
+			desc.Simulated = false;
+			const auto card = scene::MakePart(store, desc);
+			store.GetMutable<scene::Visual>(card)->Tint = {1.0f, 0.0f, 0.0f};
+			REQUIRE(store.SetParent(card, viewport));
+			gui::DrawCommand command = commandsFor(viewport).Commands.front();
+			command.Bounds = core::Rect{{0, 0}, size};
+			commands.Commands.push_back(command);
+		}
+		render::ViewportFrames frames;
+		// A published picture is one its own submission has finished.
+		for (int frame = 0; frame < 2; frame++) {
+			(void)frames.Render(fixture.Render, store, commands, 1);
+			REQUIRE(SDL_WaitForGPUIdle(static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device)));
+		}
+		for (size_t index = 0; index < SIZES.size(); index++) {
+			INFO("frame " << index);
+			const auto width = static_cast<uint32_t>(SIZES[index].X);
+			const auto height = static_cast<uint32_t>(SIZES[index].Y);
+			const auto image = render::test::CaptureSlot(fixture.Render, 1 + index, width, height);
+			const size_t centre = height / 2 * image.RowStrideBytes + width / 2 * 4;
+			CHECK(std::to_integer<int>(image.Bytes[centre]) > 150);
+			CHECK(std::to_integer<int>(image.Bytes[centre + 3]) == 255);
+			CHECK(std::to_integer<int>(image.Bytes[3]) == 0);
+		}
+	}
+
+	{
+		// A full bag fills over a few frames, and scrolling it draws nothing again.
+		ecs::Store store("viewport.bag");
+		gui::DrawList commands;
+		for (int tile = 0; tile < 40; tile++) {
+			const auto viewport = store.CreateInstance(gui::GuiClass("ViewportFrame"), "Tile");
+			const auto camera = store.CreateInstance(Classes::Find(Name("Camera")), "Camera");
+			REQUIRE(store.SetParent(camera, viewport));
+			gui::Viewport settings;
+			settings.CurrentCamera = camera;
+			store.Set(viewport, settings);
+			commands.Commands.push_back(commandsFor(viewport).Commands.front());
+		}
+		render::ViewportFrames frames;
+		const auto render = [&] {
+			CHECK(frames.Render(fixture.Render, store, commands, 1) == 40);
+			REQUIRE(SDL_WaitForGPUIdle(static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device)));
+		};
+		const auto pictures = [&] {
+			std::vector<void *> textures;
+			for (const gui::DrawCommand &command : commands.Commands) {
+				textures.push_back(frames.Resolve(command.Source).Texture);
+				CHECK(textures.back() != nullptr);
+			}
+			return textures;
+		};
+		for (int frame = 0; frame < 5; frame++)
+			render();
+		std::vector<void *> settled = pictures();
+		for (int scroll = 0; scroll < 2; scroll++) {
+			commands.Commands.erase(commands.Commands.begin());
+			settled.erase(settled.begin());
+			render();
+			CHECK(pictures() == settled);
+		}
 	}
 }

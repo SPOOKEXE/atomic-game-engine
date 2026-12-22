@@ -11,6 +11,7 @@
 //
 // @tier L3 · shared
 
+#include <engine/core/Bytes.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Entity.hpp>
@@ -64,7 +65,23 @@ namespace ecs_test {
 
 			const ComponentId transform = Components::Register<Transform>("test.Transform");
 			const ComponentId bounds = Components::Register<Bounds>("test.Bounds");
-			const ComponentId visual = Components::Register<Visual>("test.Visual");
+			const ComponentId visual = Components::Register<Visual>(
+				"test.Visual",
+				[](engine::core::ByteWriter &writer, const void *source, size_t count) {
+					const auto *rows = static_cast<const Visual *>(source);
+					for (size_t index = 0; index < count; index++) {
+						writer.WriteName(rows[index].Mesh);
+						writer.WriteBool(rows[index].Visible);
+					}
+				},
+				[](engine::core::ByteReader &reader, void *destination, size_t count) {
+					auto *rows = static_cast<Visual *>(destination);
+					for (size_t index = 0; index < count; index++) {
+						rows[index].Mesh = reader.ReadName();
+						rows[index].Visible = reader.ReadBool();
+					}
+				}
+			);
 			const ComponentId motion = Components::Register<Motion>("test.Motion");
 			const ComponentId link = Components::Register<Link>("test.Link");
 

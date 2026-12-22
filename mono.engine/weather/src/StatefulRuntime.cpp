@@ -1,4 +1,7 @@
+#include "StormSimulation.hpp"
+
 #include <engine/core/Bytes.hpp>
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Scheduler.hpp>
@@ -19,8 +22,29 @@ namespace engine::weather {
 		constexpr uint32_t CHECKPOINT_INTERVAL_SECONDS = 5;
 		constexpr uint32_t COLUMN_TEMPERATURE_SAMPLES = 16;
 		constexpr float MELTING_DEGREE_METRES = 1000;
+		// Saved state layout, including each tick sample's fields.
+		constexpr uint32_t STATE_FORMAT = 3;
 		constexpr float FOG_HEIGHT_METRES = 64;
 		constexpr float SURFACE_COOLING_CELSIUS = 3;
+		// A storm makes its own winds, so its atmosphere is only nudged towards the sounding over half an
+		// hour. Without storm dynamics the wind target is followed within a second.
+		constexpr float WIND_RELAXATION_PER_SECOND = 1;
+		constexpr float STORM_WIND_RELAXATION_PER_SECOND = 1.0f / 1800;
+		// Share of the authored temperature variation left as noise over a storm's reference air. The full
+		// variation paints a procedural sky; as real heat it would overturn the whole column at once.
+		constexpr float STORM_TEMPERATURE_NOISE = 0.125f;
+		// Hail in the sampled air that counts as full hail growth.
+		constexpr float FULL_HAIL_KILOGRAMS_PER_CUBIC_METRE = 0.0005f;
+
+		// Simulated hail in one cell: ice and stones per cubic metre.
+		struct HailCell {
+			float Kilograms = 0;
+			float Stones = 0;
+		};
+
+		float WindRelaxation(const SimulationDefinition &definition) {
+			return definition.Storm.Enabled ? STORM_WIND_RELAXATION_PER_SECOND : WIND_RELAXATION_PER_SECOND;
+		}
 
 		std::optional<scene::WeatherClock> NextPhysicsEpoch(const scene::WeatherClock &clock) {
 			const auto time = WeatherTimeOf(clock);
@@ -70,18 +94,18 @@ namespace engine::weather {
 
 		void IndexCheckpoint(const StatefulWeatherCheckpoint &checkpoint, const SimulationState &validated) {
 			core::ByteReader digestReader(std::span<const std::byte>(checkpoint.Bytes).last(8));
+			const size_t cells = checkpoint.Bytes.size() - 8 - validated.Cells.size() * sizeof(SolverCell);
+			const size_t hail =
+				cells - sizeof(uint32_t) - 2 * validated.HailKilogramsPerCubicMetre.size() * sizeof(float);
+			const size_t rain = hail - sizeof(uint32_t) - validated.Cells.size() * sizeof(float);
 			checkpoint.Queries = StatefulWeatherCheckpoint::QueryIndex{
 				validated.Definition,
 				digestReader.ReadUInt64(),
 				validated.Tick,
 				0,
-				static_cast<uint32_t>(
-					checkpoint.Bytes.size() - 8 - validated.Cells.size() * sizeof(SolverCell)
-				),
-				static_cast<uint32_t>(
-					checkpoint.Bytes.size() - 8 -
-					validated.Cells.size() * (sizeof(SolverCell) + sizeof(float)) - 4
-				),
+				static_cast<uint32_t>(cells),
+				static_cast<uint32_t>(rain),
+				static_cast<uint32_t>(hail),
 				validated.SolidMask,
 				validated.GroundHeightMetres
 			};
@@ -124,6 +148,14 @@ namespace engine::weather {
 			return cell;
 		}
 
+		float IndexedFloat(const StatefulWeatherCheckpoint &checkpoint, size_t offset, size_t index) {
+			core::ByteReader reader(
+				std::span<const std::byte>(checkpoint.Bytes)
+					.subspan(offset + index * sizeof(float), sizeof(float))
+			);
+			return reader.ReadFloat();
+		}
+
 		void WritePhysical(core::ByteWriter &writer, const PhysicalSample &sample) {
 			writer.WriteFloat(sample.CondensateKilogramsPerCubicMetre);
 			writer.WriteFloat(sample.VapourKilogramsPerKilogram);
@@ -154,6 +186,8 @@ namespace engine::weather {
 			writer.WriteFloat(sample.Sample.Precipitation.SnowMillimetresPerHour);
 			writer.WriteFloat(sample.Sample.Precipitation.HailMillimetresPerHour);
 			writer.WriteFloat(sample.Sample.Precipitation.MeltingFraction);
+			writer.WriteFloat(sample.Sample.Precipitation.HailDiameterMetres);
+			writer.WriteFloat(sample.Sample.Precipitation.EvaporatedFraction);
 			writer.WriteUInt32(sample.Sample.Precipitation.SpawnSeed);
 			writer.WriteFloat(sample.Sample.FogExtinctionPerMetre);
 			writer.WriteFloat(sample.Sample.ChargeSeparation);
@@ -168,6 +202,8 @@ namespace engine::weather {
 			sample.Sample.Precipitation.SnowMillimetresPerHour = reader.ReadFloat();
 			sample.Sample.Precipitation.HailMillimetresPerHour = reader.ReadFloat();
 			sample.Sample.Precipitation.MeltingFraction = reader.ReadFloat();
+			sample.Sample.Precipitation.HailDiameterMetres = reader.ReadFloat();
+			sample.Sample.Precipitation.EvaporatedFraction = reader.ReadFloat();
 			sample.Sample.Precipitation.SpawnSeed = reader.ReadUInt32();
 			sample.Sample.FogExtinctionPerMetre = reader.ReadFloat();
 			sample.Sample.ChargeSeparation = reader.ReadFloat();
@@ -188,6 +224,8 @@ namespace engine::weather {
 				sample.Sample.Precipitation.SnowMillimetresPerHour,
 				sample.Sample.Precipitation.HailMillimetresPerHour,
 				sample.Sample.Precipitation.MeltingFraction,
+				sample.Sample.Precipitation.HailDiameterMetres,
+				sample.Sample.Precipitation.EvaporatedFraction,
 				sample.Sample.FogExtinctionPerMetre,
 				sample.Sample.ChargeSeparation,
 				sample.Sample.HailGrowth
@@ -246,7 +284,7 @@ namespace engine::weather {
 			const auto *states = static_cast<const StatefulWeatherState *>(source);
 			for (size_t index = 0; index < count; ++index) {
 				const auto &state = states[index];
-				writer.WriteUInt32(2);
+				writer.WriteUInt32(STATE_FORMAT);
 				const bool uninitialized = state.AcceptedRevision == 0 && state.Seed == 1 &&
 										   state.LayerKey == 0 && state.TickSamples.empty() &&
 										   state.Simulation == SimulationState{};
@@ -279,7 +317,7 @@ namespace engine::weather {
 			}
 			std::vector<StatefulWeatherState> decoded(count);
 			for (auto &state : decoded) {
-				if (reader.ReadUInt32() != 2) {
+				if (reader.ReadUInt32() != STATE_FORMAT) {
 					reader.Fail();
 					return;
 				}
@@ -370,7 +408,7 @@ namespace engine::weather {
 			);
 		}
 
-		template <class CellReader, class RainReader>
+		template <class CellReader, class RainReader, class HailReader>
 		std::optional<ConsumerSample> SamplePhysicalField(
 			const SimulationDefinition &definition,
 			uint64_t tick,
@@ -378,6 +416,7 @@ namespace engine::weather {
 			uint32_t layerKey,
 			const CellReader &cellAt,
 			const RainReader &rainAt,
+			const HailReader &hailAt,
 			std::span<const uint8_t> solidMask,
 			std::span<const float> groundHeights,
 			const scene::WeatherCompute &controls,
@@ -430,12 +469,17 @@ namespace engine::weather {
 			sample.Air.VapourKilogramsPerKilogram = cell.VapourKilogramsPerKilogram;
 			const float sampledHeight =
 				(grid.Origin[1] + static_cast<float>(local[1]) + 0.5f) * grid.CellSizeMetres;
-			// Outside the simulated layer, consumers use an explicit lapse continuation, not invented cell
-			// history.
+			const scene::WeatherSounding sounding = scene::SoundingOf(controls);
+			// Outside the simulated layer, consumers continue the authored sounding or lapse from the nearest
+			// cell, not invented cell history.
+			const auto cooling = [&](float fromHeight, float toHeight) {
+				return sounding.Count == 0
+						   ? controls.TemperatureLapseCelsiusPerKilometre * (toHeight - fromHeight) / 1000
+						   : scene::SampleSounding(sounding, fromHeight).TemperatureCelsius -
+								 scene::SampleSounding(sounding, toHeight).TemperatureCelsius;
+			};
 			sample.Air.TemperatureCelsius =
-				cell.TemperatureCelsius - (insideVertical ? 0
-														  : controls.TemperatureLapseCelsiusPerKilometre *
-																(position.Y - sampledHeight) / 1000);
+				cell.TemperatureCelsius - (insideVertical ? 0 : cooling(sampledHeight, position.Y));
 			sample.Air.PressureHectopascals = cell.AtmosphericPressurePascals / 100;
 			sample.Air.WindMetresPerSecond = {
 				cell.VelocityMetresPerSecond[0],
@@ -456,13 +500,9 @@ namespace engine::weather {
 			// Completed falling-water concentration determines precipitation flux; cloud conversion is not
 			// a ground sink. The closed ground face has no air velocity.
 			const bool surface = local[1] == 0 || solid(index - grid.Cells[0]);
-			precipitation = rainAt(index) *
-							std::max(
-								0.0f,
-								definition.RainFallSpeedMetresPerSecond -
-									(surface ? 0 : cellAt(index - grid.Cells[0]).VelocityMetresPerSecond[1])
-							) *
-							3600;
+			const float lift = surface ? 0 : cellAt(index - grid.Cells[0]).VelocityMetresPerSecond[1];
+			precipitation =
+				rainAt(index) * std::max(0.0f, definition.RainFallSpeedMetresPerSecond - lift) * 3600;
 			frozen = precipitation * sample.Air.IceFraction;
 			const float topHeight =
 				(grid.Origin[1] + static_cast<float>(grid.Cells[1])) * grid.CellSizeMetres;
@@ -480,19 +520,36 @@ namespace engine::weather {
 					(grid.Origin[1] + static_cast<float>(height) + 0.5f) * grid.CellSizeMetres;
 				const float temperature =
 					column.TemperatureCelsius -
-					(lattice < 0 || lattice >= grid.Cells[1]
-						 ? controls.TemperatureLapseCelsiusPerKilometre * (altitude - cellHeight) / 1000
-						 : 0);
+					(lattice < 0 || lattice >= grid.Cells[1] ? cooling(cellHeight, altitude) : 0);
 				warmDegreeMetres += std::max(0.0f, temperature) * columnLength / COLUMN_TEMPERATURE_SAMPLES;
 			}
 			sample.Precipitation.MeltingFraction = 1 - std::exp(-warmDegreeMetres / MELTING_DEGREE_METRES);
-			hail *= 1 - sample.Precipitation.MeltingFraction;
-			const float frozenAtQuery = frozen * (1 - sample.Precipitation.MeltingFraction);
-			const float hailRate = std::min(frozenAtQuery, precipitation * hail);
-			const float snow = std::max(0.0f, frozenAtQuery - hailRate);
-			sample.Precipitation.SnowMillimetresPerHour = snow;
-			sample.Precipitation.HailMillimetresPerHour = hailRate;
-			sample.Precipitation.LiquidMillimetresPerHour = precipitation - snow - hailRate;
+			if (definition.Storm.HailIntensity > 0) {
+				// Simulated hail falls beside the rain with its own mass, stones and speed, and has already
+				// melted on its way here.
+				const HailCell ice = hailAt(index);
+				const float diameter = detail::HailMeanDiameter(ice.Kilograms, ice.Stones);
+				const float snow = frozen * (1 - sample.Precipitation.MeltingFraction);
+				sample.Precipitation.SnowMillimetresPerHour = snow;
+				sample.Precipitation.LiquidMillimetresPerHour = precipitation - snow;
+				sample.Precipitation.HailMillimetresPerHour =
+					ice.Kilograms * std::max(0.0f, HailFallSpeed(diameter) - lift) * 3600;
+				sample.Precipitation.HailDiameterMetres =
+					sample.Precipitation.HailMillimetresPerHour > 0 ? diameter : 0;
+				hail = ice.Kilograms / FULL_HAIL_KILOGRAMS_PER_CUBIC_METRE;
+			} else {
+				const HailMelt melt = MeltHail(hail, warmDegreeMetres);
+				// Hail keeps its ice through warm air; only snow depends on the ice fraction here.
+				const float hailAloft = precipitation * std::min(hail, 1.0f);
+				const float hailRate = hailAloft * melt.MassFraction;
+				const float snow =
+					std::max(0.0f, frozen - hailAloft) * (1 - sample.Precipitation.MeltingFraction);
+				hail *= melt.MassFraction;
+				sample.Precipitation.SnowMillimetresPerHour = snow;
+				sample.Precipitation.HailMillimetresPerHour = hailRate;
+				sample.Precipitation.HailDiameterMetres = hailRate > 0 ? melt.DiameterMetres : 0;
+				sample.Precipitation.LiquidMillimetresPerHour = precipitation - snow - hailRate;
+			}
 			sample.Precipitation.SpawnSeed = Hash(
 				seed ^ layerKey ^ Hash(static_cast<uint32_t>(tick)) ^ Hash(static_cast<uint32_t>(tick >> 32))
 			);
@@ -529,6 +586,12 @@ namespace engine::weather {
 				state.LayerKey,
 				[&](size_t index) -> const SolverCell & { return state.Simulation.Cells[index]; },
 				[&](size_t index) { return state.Simulation.FallingCondensateKilogramsPerCubicMetre[index]; },
+				[&](size_t index) {
+					return HailCell{
+						state.Simulation.HailKilogramsPerCubicMetre[index],
+						state.Simulation.HailStonesPerCubicMetre[index]
+					};
+				},
 				state.Simulation.SolidMask,
 				state.Simulation.GroundHeightMetres,
 				controls,
@@ -553,6 +616,16 @@ namespace engine::weather {
 				definition->WorldEpoch = clock->Epoch;
 			if (initialClock) definition->WorldEpoch = initialClock->Epoch;
 			accepted.Mode = scene::WeatherMode::Procedural;
+			const bool storm = definition->Storm.Enabled;
+			if (storm) {
+				// The solver owns the sounding, cells and front; the procedural field adds only its noise.
+				accepted.SoundingLevels = 0;
+				accepted.CellStrength = 0;
+				accepted.ColdPoolCelsius = 0;
+				accepted.FrontDropCelsius = 0;
+				accepted.RainEvaporation = 0;
+				if (definition->Storm.WindFromLevels) accepted.ShearMetresPerSecond = 0;
+			}
 			const auto compiled = Compile(accepted, WeatherLayerKey(controls.LayerName.Text()));
 			if (!compiled) return std::nullopt;
 			SolverCell uniform;
@@ -564,7 +637,7 @@ namespace engine::weather {
 			forcing.WindTargetMetresPerSecond = {
 				controls.WindMetresPerSecond.X, controls.WindMetresPerSecond.Y, controls.WindMetresPerSecond.Z
 			};
-			forcing.WindRelaxationPerSecond = 1;
+			forcing.WindRelaxationPerSecond = WindRelaxation(*definition);
 			for (size_t axis = 0; axis < 3; ++axis)
 				if (definition->Grid.Boundaries[axis] == SolverBoundary::Open ||
 					definition->Grid.Boundaries[axis] == SolverBoundary::GroundOpen)
@@ -625,6 +698,32 @@ namespace engine::weather {
 				);
 				if (!physical) return std::nullopt;
 				auto &cell = simulation->Cells[index];
+				if (storm) {
+					const float altitude = (coordinate.Y + 0.5f) * definition->Grid.CellSizeMetres;
+					cell.TemperatureCelsius +=
+						STORM_TEMPERATURE_NOISE *
+						(physical->TemperatureCelsius - controls.BaseTemperatureCelsius +
+						 controls.TemperatureLapseCelsiusPerKilometre * altitude / 1000);
+					if (controls.VapourMixingRatio > 0)
+						cell.VapourKilogramsPerKilogram *=
+							physical->VapourKilogramsPerKilogram / controls.VapourMixingRatio;
+					const auto saturation =
+						SaturationMixingRatio(cell.TemperatureCelsius, cell.AtmosphericPressurePascals / 100);
+					if (!saturation) return std::nullopt;
+					// Authored cloud starts in saturated air, so it does not evaporate at once.
+					cell.VapourKilogramsPerKilogram =
+						physical->CondensateKilogramsPerCubicMetre > 0
+							? *saturation
+							: std::min(cell.VapourKilogramsPerKilogram, *saturation);
+					cell.CondensateKilogramsPerCubicMetre = physical->CondensateKilogramsPerCubicMetre;
+					cell.VelocityMetresPerSecond[0] +=
+						physical->WindMetresPerSecond.X - controls.WindMetresPerSecond.X;
+					cell.VelocityMetresPerSecond[1] +=
+						physical->WindMetresPerSecond.Y - controls.WindMetresPerSecond.Y;
+					cell.VelocityMetresPerSecond[2] +=
+						physical->WindMetresPerSecond.Z - controls.WindMetresPerSecond.Z;
+					continue;
+				}
 				cell.VapourKilogramsPerKilogram = physical->VapourKilogramsPerKilogram;
 				cell.CondensateKilogramsPerCubicMetre = physical->CondensateKilogramsPerCubicMetre;
 				cell.TemperatureCelsius = physical->TemperatureCelsius;
@@ -745,6 +844,54 @@ namespace engine::weather {
 		return true;
 	}
 
+	namespace {
+		// The physical cells a provider can be queried against now: the host's state, or the
+		// newest compatible checkpoint on a store that only adopts. Exactly one is set.
+		struct PhysicalSource {
+			const scene::WeatherCompute *Controls = nullptr;
+			const StatefulWeatherState *State = nullptr;
+			const StatefulWeatherCheckpoint *Checkpoint = nullptr;
+		};
+
+		std::optional<PhysicalSource> PhysicalSourceOf(ecs::Store &store, ecs::Entity provider) {
+			const auto *state = store.Get<StatefulWeatherState>(provider);
+			const auto *controls = scene::WeatherControlsOf(store, provider);
+			if (!controls || !scene::ValidWeatherCompute(*controls) || !controls->Enabled ||
+				controls->Mode != scene::WeatherMode::Stateful)
+				return std::nullopt;
+			if (!state) {
+				if (!store.Has<StatefulWeatherCheckpoint>(provider)) return std::nullopt;
+				store.Observe<StatefulWeatherCheckpoint>();
+				// First observation may move rows, so reacquire their component pointers.
+				controls = scene::WeatherControlsOf(store, provider);
+				const auto *checkpoint = store.Get<StatefulWeatherCheckpoint>(provider);
+				if (!EnsureCheckpointIndex(
+						*checkpoint, store.ComponentChangeVersion<StatefulWeatherCheckpoint>()
+					) ||
+					checkpoint->Queries->Definition.Seed != controls->Seed ||
+					checkpoint->Revision != controls->DefinitionRevision ||
+					!CompatibleDefinition(
+						checkpoint->Queries->Definition,
+						*controls,
+						WeatherLayerName(store, provider),
+						store.Get<scene::WeatherClock>(provider)
+					))
+					return std::nullopt;
+				return PhysicalSource{controls, nullptr, checkpoint};
+			}
+			if (state->AcceptedRevision != controls->DefinitionRevision ||
+				state->LayerKey != WeatherLayerKey(controls->LayerName.Text()) ||
+				!CompatibleDefinition(
+					state->Simulation.Definition,
+					*controls,
+					WeatherLayerName(store, provider),
+					store.Get<scene::WeatherClock>(provider)
+				))
+				return std::nullopt;
+			return PhysicalSource{controls, state, nullptr};
+		}
+	}
+
 	std::optional<ConsumerSample> QueryStatefulWeather(
 		ecs::Store &store,
 		ecs::Entity provider,
@@ -752,30 +899,11 @@ namespace engine::weather {
 		float groundHeightMetres,
 		uint64_t tick
 	) {
-		const auto *state = store.Get<StatefulWeatherState>(provider);
-		const auto *controls = scene::WeatherControlsOf(store, provider);
-		if (!controls || !scene::ValidWeatherCompute(*controls) || !controls->Enabled ||
-			controls->Mode != scene::WeatherMode::Stateful)
-			return std::nullopt;
-		if (!state) {
-			if (!store.Has<StatefulWeatherCheckpoint>(provider)) return std::nullopt;
-			store.Observe<StatefulWeatherCheckpoint>();
-			// First observation may move rows, so reacquire their component pointers.
-			controls = scene::WeatherControlsOf(store, provider);
-			const auto *checkpoint = store.Get<StatefulWeatherCheckpoint>(provider);
-			if (!EnsureCheckpointIndex(
-					*checkpoint, store.ComponentChangeVersion<StatefulWeatherCheckpoint>()
-				) ||
-				(tick != UINT64_MAX && tick != checkpoint->Tick) ||
-				checkpoint->Queries->Definition.Seed != controls->Seed ||
-				checkpoint->Revision != controls->DefinitionRevision ||
-				!CompatibleDefinition(
-					checkpoint->Queries->Definition,
-					*controls,
-					WeatherLayerName(store, provider),
-					store.Get<scene::WeatherClock>(provider)
-				))
-				return std::nullopt;
+		const auto source = PhysicalSourceOf(store, provider);
+		if (!source) return std::nullopt;
+		const auto *controls = source->Controls;
+		if (const auto *checkpoint = source->Checkpoint) {
+			if (tick != UINT64_MAX && tick != checkpoint->Tick) return std::nullopt;
 			return SamplePhysicalField(
 				checkpoint->Queries->Definition,
 				checkpoint->Tick,
@@ -783,11 +911,15 @@ namespace engine::weather {
 				WeatherLayerKey(controls->LayerName.Text()),
 				[&](size_t index) { return IndexedCell(*checkpoint, index); },
 				[&](size_t index) {
-					core::ByteReader reader(
-						std::span<const std::byte>(checkpoint->Bytes)
-							.subspan(checkpoint->Queries->RainOffset + index * sizeof(float), sizeof(float))
-					);
-					return reader.ReadFloat();
+					return IndexedFloat(*checkpoint, checkpoint->Queries->RainOffset, index);
+				},
+				[&](size_t index) {
+					const auto &grid = checkpoint->Queries->Definition.Grid;
+					const size_t cells = static_cast<size_t>(grid.Cells[0]) * grid.Cells[1] * grid.Cells[2];
+					return HailCell{
+						IndexedFloat(*checkpoint, checkpoint->Queries->HailOffset, index),
+						IndexedFloat(*checkpoint, checkpoint->Queries->HailOffset, cells + index)
+					};
 				},
 				checkpoint->Queries->SolidMask,
 				checkpoint->Queries->GroundHeightMetres,
@@ -796,15 +928,7 @@ namespace engine::weather {
 				groundHeightMetres
 			);
 		}
-		if (state->AcceptedRevision != controls->DefinitionRevision ||
-			state->LayerKey != WeatherLayerKey(controls->LayerName.Text()) ||
-			!CompatibleDefinition(
-				state->Simulation.Definition,
-				*controls,
-				WeatherLayerName(store, provider),
-				store.Get<scene::WeatherClock>(provider)
-			))
-			return std::nullopt;
+		const auto *state = source->State;
 		if (tick != UINT64_MAX && tick != state->Simulation.Tick) {
 			if (groundHeightMetres != 0) return std::nullopt;
 			const auto found =
@@ -814,6 +938,39 @@ namespace engine::weather {
 			return found == state->TickSamples.end() ? std::nullopt : std::optional(found->Sample);
 		}
 		return SampleState(*state, *controls, positionMetres, groundHeightMetres);
+	}
+
+	bool QueryStatefulCondensate(
+		ecs::Store &store,
+		ecs::Entity provider,
+		std::span<const CellCoordinate> coordinates,
+		std::span<float> output
+	) {
+		if (coordinates.size() != output.size()) return false;
+		const auto source = PhysicalSourceOf(store, provider);
+		if (!source) return false;
+		const auto &grid = source->State ? source->State->Simulation.Definition.Grid
+										 : source->Checkpoint->Queries->Definition.Grid;
+		const auto &solid =
+			source->State ? source->State->Simulation.SolidMask : source->Checkpoint->Queries->SolidMask;
+		for (size_t at = 0; at < coordinates.size(); ++at) {
+			output[at] = 0;
+			const std::array<int64_t, 3> local{
+				int64_t{coordinates[at].X} - grid.Origin[0],
+				int64_t{coordinates[at].Y} - grid.Origin[1],
+				int64_t{coordinates[at].Z} - grid.Origin[2]
+			};
+			if (local[0] < 0 || local[0] >= grid.Cells[0] || local[1] < 0 || local[1] >= grid.Cells[1] ||
+				local[2] < 0 || local[2] >= grid.Cells[2])
+				continue;
+			const auto index =
+				static_cast<size_t>(local[0] + grid.Cells[0] * (local[1] + grid.Cells[1] * local[2]));
+			if ((solid[index / 8] & (1u << (index & 7))) != 0) continue;
+			output[at] = source->State
+							 ? source->State->Simulation.Cells[index].CondensateKilogramsPerCubicMetre
+							 : IndexedCell(*source->Checkpoint, index).CondensateKilogramsPerCubicMetre;
+		}
+		return true;
 	}
 
 	bool PublishStatefulCheckpoint(ecs::Store &store, ecs::Entity provider) {
@@ -868,7 +1025,7 @@ namespace engine::weather {
 	}
 
 	void UpdateStatefulWeather(ecs::Store &store) {
-		ENGINE_PROFILE("weather authoritative stateful runtime");
+		ENGINE_PROFILE_CAT("weather authoritative stateful runtime", core::ProfileCategory::Weather);
 		if (store.AdoptOnly()) return;
 		store.Observe<StatefulWeatherCheckpoint>();
 		const uint64_t acceptedWrites = store.ComponentChangeVersion<scene::WeatherAcceptedDefinition>();
@@ -1014,7 +1171,7 @@ namespace engine::weather {
 						controls.WindMetresPerSecond.Y,
 						controls.WindMetresPerSecond.Z
 					};
-					forcing.WindRelaxationPerSecond = 1;
+					forcing.WindRelaxationPerSecond = WindRelaxation(state.Simulation.Definition);
 					for (size_t axis = 0; axis < 3; ++axis)
 						if (state.Simulation.Definition.Grid.Boundaries[axis] == SolverBoundary::Open ||
 							state.Simulation.Definition.Grid.Boundaries[axis] == SolverBoundary::GroundOpen)
@@ -1083,5 +1240,6 @@ namespace engine::weather {
 
 	void RegisterStatefulWeatherSystem(ecs::Scheduler &scheduler) {
 		scheduler.Add("weather.stateful", ecs::Phase::PreSimulation, UpdateStatefulWeather);
+		scheduler.SetCategory("weather.stateful", core::ProfileCategory::Weather);
 	}
 }

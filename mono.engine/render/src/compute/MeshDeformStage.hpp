@@ -13,9 +13,11 @@
 // shadows and every authored `Vertex()` hook see the same shape. A part with no
 // deformer is never looked at, and a draw with no record skins as before.
 //
-// What this is not: a simulation. Nothing here feeds back into a world; the
-// stage is cosmetic and client-only, and `scene::meshdeform` is the CPU twin
-// of its arithmetic for hosts that have no GPU.
+// A ClothLattice the device solves (`ClothStage`) takes its vertices from there
+// in place of skinning.
+//
+// Nothing here decides anything in a world; the stage is cosmetic and client-only, and `scene::meshdeform` is
+// the CPU twin of its arithmetic for hosts that have no GPU.
 //
 // @tier L12 · client
 
@@ -46,6 +48,10 @@ namespace engine::render {
 		uint32_t Dispatches = 0;
 		// Device milliseconds of the latest timed stage, from timestamps.
 		double DeviceMilliseconds = -1.0;
+		// Particles of the cloth the device solves, and the device
+		// milliseconds of its latest timed solve.
+		uint32_t ClothParticles = 0;
+		double ClothDeviceMilliseconds = -1.0;
 	};
 
 	class MeshDeformStage {

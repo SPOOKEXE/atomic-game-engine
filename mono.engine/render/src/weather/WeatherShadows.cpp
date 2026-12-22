@@ -1,8 +1,8 @@
 #include "weather/WeatherShadows.hpp"
 
+#include "pipeline/RenderCounters.hpp"
 #include "weather/WeatherGpu.hpp"
 
-#include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/weather/Consumers.hpp>
@@ -16,6 +16,13 @@ namespace engine::render {
 		constexpr float MINIMUM_SUN_HEIGHT = .025f;
 		constexpr float FULL_SUN_HEIGHT = .12f;
 		constexpr float MAXIMUM_FOOTPRINT_RATIO = 4.0f;
+		// A held map lags a turning sun by at most this angle and a changing cover
+		// by this fraction of its optical depth. At 0.1 degrees the shadow of a
+		// 1.2 km cloud top under a 50 degree sun moves about 3.5 m, under half a
+		// texel of the 256 texel, 2 km map; a 1 percent optical depth change moves
+		// transmittance by under 0.004.
+		constexpr float HELD_SUN_COSINE = 0.99999848f;
+		constexpr float HELD_DENSITY_FRACTION = 0.01f;
 
 		// The look's drawn band, or the weather's own when the look has none.
 		glm::vec4 DrawnVertical(const WeatherLook &look, const scene::WeatherCompute &controls) {
@@ -41,23 +48,20 @@ namespace engine::render {
 			// `WeatherLook::Vertical`: the drawn band and its map to canonical height.
 			glm::vec4 Vertical;
 		};
-		static_assert(sizeof(WeatherShadowMapUniforms) == 384);
+		static_assert(sizeof(WeatherShadowMapUniforms) == 512);
 	}
 
-	WeatherShadowPlan BuildWeatherShadowPlan(
+	WeatherShadowPlan PlaceCloudShadow(
 		const scene::WeatherCompute &controls,
-		const WeatherGpuInputs &inputs,
 		core::Vector3 sunDirection,
-		float appearanceDensity,
-		uint64_t timelineRevision,
 		std::span<const WeatherResidencyView> views,
 		const WeatherLook &look
 	) {
 		WeatherShadowPlan plan;
 		plan.Look = look;
 		plan.Look.Vertical = DrawnVertical(look, controls);
-		if (!controls.Enabled || !controls.ShadowsEnabled || !(controls.ShadowStrength > 0) ||
-			!(controls.ShadowDistanceMetres > 0) || !(appearanceDensity > 0) || views.empty())
+		if (!controls.ShadowsEnabled || !(controls.ShadowStrength > 0) ||
+			!(controls.ShadowDistanceMetres > 0) || views.empty())
 			return plan;
 		const float length = sunDirection.Magnitude();
 		if (!(length > 0) || !std::isfinite(length)) return plan;
@@ -135,6 +139,35 @@ namespace engine::render {
 			 controls.BaseHeightMetres + controls.ThicknessMetres + padding,
 			 outer.y + outer.z + std::max(0.0f, toSun.Z * heightTravel) + padding}
 		};
+		plan.Enabled = true;
+		return plan;
+	}
+
+	uint64_t FoldCloudShadowPlacement(uint64_t signature, const WeatherShadowPlan &plan) {
+		signature = scene::MixSignature(signature, plan.Resolution);
+		for (const auto &region : plan.Lighting.Regions)
+			for (uint32_t lane = 0; lane < 4; ++lane)
+				signature = Mix(signature, region[lane]);
+		for (const auto vector : {plan.Lighting.Controls, plan.Lighting.ToSun, plan.Lighting.Receiver})
+			for (uint32_t lane = 0; lane < 4; ++lane)
+				signature = Mix(signature, vector[lane]);
+		return signature;
+	}
+
+	WeatherShadowPlan BuildWeatherShadowPlan(
+		const scene::WeatherCompute &controls,
+		const WeatherGpuInputs &inputs,
+		core::Vector3 sunDirection,
+		float appearanceDensity,
+		uint64_t timelineRevision,
+		std::span<const WeatherResidencyView> views,
+		const WeatherLook &look
+	) {
+		WeatherShadowPlan plan = PlaceCloudShadow(controls, sunDirection, views, look);
+		plan.Sun = sunDirection;
+		plan.Density = appearanceDensity;
+		plan.Enabled = plan.Enabled && controls.Enabled && appearanceDensity > 0;
+		if (!plan.Enabled) return plan;
 		const uint64_t interval = std::max<uint64_t>(
 			1, uint64_t(std::ceil(std::max(controls.ShadowUpdateSeconds, 0.0f) * controls.TickRate))
 		);
@@ -147,7 +180,6 @@ namespace engine::render {
 		signature = scene::MixSignature(signature, inputs.Compiled.Definition.LayerKey);
 		signature = scene::MixSignature(signature, inputs.Time.Revision);
 		signature = scene::MixSignature(signature, inputs.Time.PhaseTick / interval);
-		signature = scene::MixSignature(signature, plan.Resolution);
 		signature = Mix(signature, appearanceDensity);
 		// The look's drift is motion, refreshed with the field's own.
 		signature = scene::MixSignature(signature, look.Profile);
@@ -158,15 +190,17 @@ namespace engine::render {
 			signature = Mix(signature, plan.Look.Vertical[lane]);
 		signature = Mix(signature, controls.CondensateScale);
 		signature = Mix(signature, controls.LodError);
-		for (const auto &region : plan.Lighting.Regions)
-			for (uint32_t lane = 0; lane < 4; ++lane)
-				signature = Mix(signature, region[lane]);
-		for (const auto vector : {plan.Lighting.Controls, plan.Lighting.ToSun, plan.Lighting.Receiver})
-			for (uint32_t lane = 0; lane < 4; ++lane)
-				signature = Mix(signature, vector[lane]);
-		plan.Signature = signature;
-		plan.Enabled = true;
+		plan.Signature = FoldCloudShadowPlacement(signature, plan);
 		return plan;
+	}
+
+	bool
+	HoldsCloudShadowLighting(core::Vector3 heldSun, float heldDensity, core::Vector3 sun, float density) {
+		if (heldSun == sun && heldDensity == density) return true;
+		if (!(heldDensity > 0) || !(density > 0)) return false;
+		if (!(std::abs(density - heldDensity) <= HELD_DENSITY_FRACTION * heldDensity)) return false;
+		const float lengths = heldSun.Magnitude() * sun.Magnitude();
+		return lengths > 0 && std::isfinite(lengths) && heldSun.Dot(sun) >= HELD_SUN_COSINE * lengths;
 	}
 
 	size_t AppendWeatherShadowDemand(
@@ -183,7 +217,7 @@ namespace engine::render {
 			views[count] = demand;
 			return count + 1;
 		} else {
-			core::Metrics::Count("render.weather.shadow_refused_demands", 1);
+			Count(RenderCounter::WeatherShadowRefusedDemands, 1);
 			return count;
 		}
 	}
@@ -200,7 +234,7 @@ namespace engine::render {
 		float appearanceDensity,
 		SDL_GPUBuffer *clock
 	) {
-		ENGINE_PROFILE_CAT("weather cloud shadows", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("weather cloud shadows", core::ProfileCategory::Weather);
 		if (!command || !pipeline || !cells || !pages || !destination || !plan.Enabled) return false;
 		// A horizon layer casts around the receivers rather than around the extent.
 		const core::Vector3 casters = plan.Casters.Centre();
@@ -240,9 +274,9 @@ namespace engine::render {
 		SDL_PushGPUComputeUniformData(command, 0, &uniforms, sizeof(uniforms));
 		SDL_DispatchGPUCompute(pass, (plan.Resolution + 7) / 8, (plan.Resolution * plan.Cascades + 7) / 8, 1);
 		SDL_EndGPUComputePass(pass);
-		core::Metrics::Count("render.weather.shadow_dispatches", 1);
-		core::Metrics::Count(
-			"render.weather.shadow_texels", uint64_t(plan.Resolution) * plan.Resolution * plan.Cascades
+		Count(RenderCounter::WeatherShadowDispatches, 1);
+		Count(
+			RenderCounter::WeatherShadowTexels, uint64_t(plan.Resolution) * plan.Resolution * plan.Cascades
 		);
 		return true;
 	}

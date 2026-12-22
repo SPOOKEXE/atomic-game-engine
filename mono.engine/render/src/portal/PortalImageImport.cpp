@@ -1,19 +1,19 @@
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
 #include "diagnostics/GpuTransfers.hpp"
+#include "pipeline/RenderCounters.hpp"
+#include "portal/PortalCaptureTreeQueue.hpp"
 #include "portal/PortalImageSamples.hpp"
-#include "portal/PortalRendererTerminalObserver.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
+#include "resources/ResourceImageQueue.hpp"
 
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/graph/PipelineDocument.hpp>
-#include <engine/render/portal/PortalCaptureTreeQueue.hpp>
 #include <engine/render/portal/PortalGeometry.hpp>
 #include <engine/render/portal/PortalImageQueue.hpp>
 #include <engine/render/portal/PortalImageRuntime.hpp>
-#include <engine/render/resources/ResourceImageQueue.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -220,7 +220,7 @@ namespace engine::render {
 	) {
 		auto &State = RendererAccess::State(renderer);
 		RendererAccess::RequireOwningThread(renderer, "QueuePortalImageLayerSet");
-		ENGINE_PROFILE("portal layer import prepare");
+		ENGINE_PROFILE_CAT("portal layer import prepare", core::ProfileCategory::Portals);
 		const size_t pairedCount = layers.Transparent.size() + 1;
 		const size_t count = pairedCount + layers.SpatialOverlay.has_value();
 		if (!State->Device || binding.Layer != 0 || handles.size() != count ||
@@ -469,20 +469,12 @@ namespace engine::render {
 			auto &slot = *adoption.Capture;
 			auto &image = *adoption.Destination;
 			State->CacheResidentImage(image);
-#if ENGINE_ASSERTS_ENABLED
 			const uint64_t replaced = image.Handle;
-#endif
 			State->ReleasePortalImport(image, true);
-#if ENGINE_ASSERTS_ENABLED
 			if (replaced != 0) {
-				test_support::ObservePortalRendererTerminal(
-					{this, test_support::PortalRendererTerminalKind::ReleasePortalImport, replaced, true}
-				);
-				test_support::ObservePortalRendererTerminal(
-					{this, test_support::PortalRendererTerminalKind::ReplacePortalImage, replaced, true}
-				);
+				State->Recorder.AddRelease(RenderRelease::ReleasePortalImport, replaced, true);
+				State->Recorder.AddRelease(RenderRelease::ReplacePortalImage, replaced, true);
 			}
-#endif
 			image.Handle = NextPortalImageHandle.fetch_add(1, std::memory_order_relaxed);
 			image.Binding = std::move(adoption.Binding);
 			// A local GPU frame has no authenticated producer simulation tick.
@@ -522,14 +514,7 @@ namespace engine::render {
 					for (const auto &node : tree.Nodes)
 						if (std::find(node.Images.begin(), node.Images.end(), handle) != node.Images.end()) {
 							DropPortalCaptureTree(renderer, tree.Token);
-#if ENGINE_ASSERTS_ENABLED
-							test_support::ObservePortalRendererTerminal(
-								{&renderer,
-								 test_support::PortalRendererTerminalKind::DropPortalImage,
-								 handle,
-								 false}
-							);
-#endif
+							State->Recorder.AddRelease(RenderRelease::DropPortalImage, handle, false);
 							return true;
 						}
 		for (auto &image : State->ImportedPortals) {
@@ -537,45 +522,23 @@ namespace engine::render {
 				const auto group = image.LayerSet;
 				if (group == 0) {
 					State->ReleasePortalImport(image);
-#if ENGINE_ASSERTS_ENABLED
-					test_support::ObservePortalRendererTerminal(
-						{&renderer,
-						 test_support::PortalRendererTerminalKind::ReleasePortalImport,
-						 handle,
-						 true}
-					);
-#endif
+					State->Recorder.AddRelease(RenderRelease::ReleasePortalImport, handle, true);
 				} else
 					for (auto &member : State->ImportedPortals)
 						if (member.LayerSet == group) {
-#if ENGINE_ASSERTS_ENABLED
 							const uint64_t released = member.Handle;
-#endif
 							State->CacheResidentImage(member);
 							State->ReleasePortalImport(member);
-#if ENGINE_ASSERTS_ENABLED
 							if (released != 0)
-								test_support::ObservePortalRendererTerminal(
-									{&renderer,
-									 test_support::PortalRendererTerminalKind::ReleasePortalImport,
-									 released,
-									 true}
+								State->Recorder.AddRelease(
+									RenderRelease::ReleasePortalImport, released, true
 								);
-#endif
 						}
-#if ENGINE_ASSERTS_ENABLED
-				test_support::ObservePortalRendererTerminal(
-					{&renderer, test_support::PortalRendererTerminalKind::DropPortalImage, handle, true}
-				);
-#endif
+				State->Recorder.AddRelease(RenderRelease::DropPortalImage, handle, true);
 				return true;
 			}
 		}
-#if ENGINE_ASSERTS_ENABLED
-		test_support::ObservePortalRendererTerminal(
-			{&renderer, test_support::PortalRendererTerminalKind::DropPortalImage, handle, false}
-		);
-#endif
+		State->Recorder.AddRelease(RenderRelease::DropPortalImage, handle, false);
 		return false;
 	}
 
@@ -661,7 +624,7 @@ namespace engine::render {
 
 	void
 	Renderer::Impl::RecordPortalImports(SDL_GPUCommandBuffer *command, const View &view, size_t viewSlot) {
-		ENGINE_PROFILE("portal image upload");
+		ENGINE_PROFILE_CAT("portal image upload", core::ProfileCategory::Portals);
 		for (auto &image : ImportedPortals) {
 			if (image.Pending.empty() || image.Recorded ||
 				(image.LayerSet == 0 &&
@@ -804,8 +767,8 @@ namespace engine::render {
 			image.Recorded = GpuCommandIdentity(command);
 			PortalImportUsage.Uploads += count;
 			PortalImportUsage.UploadedBytes += bytes;
-			core::Metrics::Count("render.portal_import.uploads", count);
-			core::Metrics::Count("render.portal_import.upload_bytes", double(bytes));
+			Count(RenderCounter::PortalImportUploads, count);
+			Count(RenderCounter::PortalImportUploadBytes, bytes);
 		}
 		ReportPortalImportUsage();
 	}

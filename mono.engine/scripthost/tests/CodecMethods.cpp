@@ -94,7 +94,7 @@ TEST_CASE("an EditableMesh's skin and its rig's bones round-trip through glTF", 
 		mesh:SetVertexSkin(b, { 0, 1 }, { 1, 3 })
 		mesh:SetVertexSkin(c, { 1 }, { 2 })
 		local glb = mesh:ToGltf()
-		local skeleton = GltfService:Decode(glb).Skeleton
+		local skeleton = Gltf.Decode(glb).Skeleton
 		local back = Instance.new("EditableMesh")
 		assert(back:FromGltf(glb))
 		local skin = back:GetVertexSkin(b)

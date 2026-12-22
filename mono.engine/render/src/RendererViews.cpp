@@ -5,11 +5,10 @@
 #include "RenderTypes.hpp"
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
-#include "SurfaceScale.hpp"
-#include "capture/ViewRecording.hpp"
+#include "capture/SpatialDepth.hpp"
+#include "capture/ViewPreparation.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
-#include "portal/PortalRendererTerminalObserver.hpp"
 #include "presentation/FrameBatch.hpp"
 #include "resources/MaterialSamplerAdmission.hpp"
 #include "resources/ResourcePreview.hpp"
@@ -30,7 +29,6 @@
 #include <engine/render/capture/DataFactoryHookBind.hpp>
 #include <engine/render/capture/FrameCapture.hpp>
 #include <engine/render/capture/SceneTextures.hpp>
-#include <engine/render/capture/SpatialDepth.hpp>
 #include <engine/render/pipeline/GraphRunner.hpp>
 #include <engine/render/portal/PortalExchange.hpp>
 #include <engine/render/resources/MeshTable.hpp>
@@ -264,6 +262,14 @@ namespace engine::render {
 		return scene.Retained[scene.PublishedFrame].Texture;
 	}
 
+	uint64_t Renderer::SceneTextureGeneration(size_t slot) const {
+		if (slot >= State->SceneSlots.size()) return 0;
+		const Impl::SceneSlot &scene = State->SceneSlots[slot];
+		return scene.PublishedFrame == Impl::SceneSlot::NO_RETAINED_FRAME
+				   ? 0
+				   : scene.Retained[scene.PublishedFrame].Generation;
+	}
+
 	FrameResult Renderer::SceneFrameResult(size_t slot) const {
 		if (slot >= State->SceneSlots.size()) {
 			return {};
@@ -364,69 +370,24 @@ namespace engine::render {
 			return SceneTexture(slot);
 		}
 		if (role == Impl::ResourceRole::Depth) {
-			return slot < State->SceneSlots.size() ? State->SceneSlots[slot].Depth : nullptr;
+			return slot < State->SceneSlots.size() ? State->SceneSlots[slot].Depth.Texture : nullptr;
 		}
 		if (role == Impl::ResourceRole::Shadow) {
 			return State->ShadowTexture;
 		}
+		if (role == Impl::ResourceRole::LocalShadows) {
+			return State->LocalShadowAtlas.Texture;
+		}
 		if (role == Impl::ResourceRole::Surface && slot < State->SurfaceBanks.size()) {
 			const Impl::SurfaceSlotState &surface = State->SurfaceBanks[slot].Surfaces[0];
-			return surface.Ready ? surface.Texture[surface.Slot] : nullptr;
+			return surface.Ready ? surface.Texture : nullptr;
 		}
 		if (slot >= State->PbrSlots.size()) {
 			return nullptr;
 		}
 
-		const Impl::PbrSlot &pbr = State->PbrSlots[slot];
-		if (role == Impl::ResourceRole::Albedo) {
-			return pbr.Albedo;
-		}
-		if (role == Impl::ResourceRole::Normal) {
-			return pbr.Normal;
-		}
-		if (role == Impl::ResourceRole::Material) {
-			return pbr.Material;
-		}
-		if (role == Impl::ResourceRole::Emissive) {
-			return pbr.Emissive;
-		}
-		if (role == Impl::ResourceRole::MeshUv) {
-			return pbr.MeshUv;
-		}
-		if (role == Impl::ResourceRole::ObjectIds) return pbr.ObjectIds;
-		if (role == Impl::ResourceRole::SemanticIds) return pbr.SemanticIds;
-		if (role == Impl::ResourceRole::PartIds) return pbr.PartIds;
-		if (role == Impl::ResourceRole::LinearDepth) {
-			return pbr.LinearDepth;
-		}
-		if (role == Impl::ResourceRole::FirstSurfaceValidity) {
-			return pbr.FirstSurfaceValidity;
-		}
-		if (role == Impl::ResourceRole::CameraMotionVectors) {
-			return pbr.CameraMotionVectors;
-		}
-		if (role == Impl::ResourceRole::SecondSurfaceZ) {
-			return pbr.SecondSurfaceZ;
-		}
-		if (role == Impl::ResourceRole::SecondSurfaceDepth) {
-			return pbr.SecondSurfaceDepth;
-		}
-		if (role == Impl::ResourceRole::SecondSurfaceValidity) {
-			return pbr.SecondSurfaceValidity;
-		}
-		if (role == Impl::ResourceRole::Occlusion) {
-			return pbr.Occlusion;
-		}
-		if (role == Impl::ResourceRole::Lit) {
-			return pbr.Lit;
-		}
-		if (role == Impl::ResourceRole::SkyLit) {
-			return pbr.SkyLit;
-		}
-		if (role == Impl::ResourceRole::VolumeLit) {
-			return pbr.Lit;
-		}
-		return nullptr;
+		const Impl::NamedTexture *const image = State->PbrSlots[slot].Image(role);
+		return image != nullptr ? image->Texture : nullptr;
 	}
 
 	void RefreshResourcePreview(
@@ -567,6 +528,81 @@ namespace engine::render {
 		return true;
 	}
 
+	bool PublishSceneTexture(
+		Renderer &renderer, size_t slot, const core::Name &name, core::Name owner, bool opaque
+	) {
+		auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "PublishSceneTexture");
+		if (State == nullptr || State->Device == nullptr || !name.IsValid() ||
+			slot >= State->SceneSlots.size() || !State->EnsureImageGraphPublication(0))
+			return false;
+		const RendererAccess::Impl::SceneSlot &source = State->SceneSlots[slot];
+		const uint32_t width = source.DrawnWidth;
+		const uint32_t height = source.DrawnHeight;
+		if (source.Texture == nullptr || width == 0 || height == 0) return false;
+
+		uint32_t heldWidth = 0;
+		uint32_t heldHeight = 0;
+		SDL_GPUTexture *target = nullptr;
+		if (State->Textures.SizeOf(name, heldWidth, heldHeight, owner) && heldWidth == width &&
+			heldHeight == height)
+			target = State->Textures.Find(name, owner);
+		const bool created = target == nullptr;
+		if (created) {
+			SDL_GPUTextureCreateInfo info{};
+			info.type = SDL_GPU_TEXTURETYPE_2D;
+			info.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB;
+			info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+			info.width = width;
+			info.height = height;
+			info.layer_count_or_depth = 1;
+			info.num_levels = 1;
+			target = gpu::CreateTexture(State->Device, &info);
+			if (target == nullptr) {
+				ENGINE_ERROR("SDL_CreateGPUTexture (scene publication): {}", SDL_GetError());
+				return false;
+			}
+		}
+
+		// The slot holds display-encoded values. An sRGB target decodes on
+		// sampling, so a source that does not is decoded before it is written.
+		const SDL_GPUTextureFormat format = State->ColourFormat();
+		const bool sampledSRGB = format == SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB ||
+								 format == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB;
+		SDL_GPUCommandBuffer *command = SDL_AcquireGPUCommandBuffer(State->Device);
+		const bool recorded = command != nullptr && RecordImageGraphPublication(
+														command,
+														State->ImageGraphs.Publish[0],
+														State->Textures.PixelSampler(),
+														source.Texture,
+														target,
+														!sampledSRGB,
+														{width, height, opaque},
+														!created
+													);
+		if (!recorded) {
+			ENGINE_ERROR("scene publication: {}", SDL_GetError());
+			if (command != nullptr) SDL_CancelGPUCommandBuffer(command);
+			if (created) gpu::ReleaseTexture(State->Device, target);
+			return false;
+		}
+		if (created) {
+			SDL_GPUTexture *retired = nullptr;
+			const size_t bytes = static_cast<size_t>(width) * height * 4;
+			if (!State->Textures.ReplaceAdopt(
+					name, target, width, height, bytes, owner, retired, assets::TextureFormat::RGBA8
+				)) {
+				SDL_CancelGPUCommandBuffer(command);
+				gpu::ReleaseTexture(State->Device, target);
+				return false;
+			}
+			if (retired != nullptr) State->GraphResources.RetiredTextures.push_back(retired);
+		}
+		SDL_SubmitGPUCommandBuffer(command);
+		++State->ResourceEpoch;
+		return true;
+	}
+
 	SceneExtent SceneTextureExtent(const Renderer &renderer, size_t slot) {
 		const auto &State = RendererAccess::State(renderer);
 		if (slot >= State->SceneSlots.size()) {
@@ -623,6 +659,7 @@ namespace engine::render {
 		const RendererAccess::Impl::ResourceRole role = State->RoleFor(resource);
 		if (role == RendererAccess::Impl::ResourceRole::PreviousFrame ||
 			role == RendererAccess::Impl::ResourceRole::Shadow ||
+			role == RendererAccess::Impl::ResourceRole::LocalShadows ||
 			role == RendererAccess::Impl::ResourceRole::Surface) {
 			return SceneExtent{1.0f, 1.0f};
 		}
@@ -677,15 +714,7 @@ namespace engine::render {
 				State.CompleteSceneCaptures(false);
 			}
 		} completeCaptures{*State};
-		State->RunSurfaceBakes(views);
-		if (State->MeshDeform) State->MeshDeform->Run(views);
-		for (const View &view : views)
-			State->RequestTextureDetail(view);
-		State->Textures.UpdateStreaming();
-		const FrameResult result =
-			FrameBatch(*this).Run(views, overlay, gameInterfaceHook, present, hostOverlayHook).Frame;
-		if (State->Headless() && result.Submitted) State->ThrottleHeadlessFrames();
-		return result;
+		return FrameBatch(*this).Run(views, overlay, gameInterfaceHook, present, hostOverlayHook).Frame;
 	}
 
 	void Renderer::Impl::ThrottleHeadlessFrames() {
@@ -723,7 +752,6 @@ namespace engine::render {
 		std::span<const effects::RibbonVertex> ribbonVertices,
 		std::span<const effects::RibbonRun> ribbonRuns,
 		std::span<const SceneLight> lights,
-		std::span<const scene::DrawInstance> foreign,
 		bool present,
 		core::Name pipeline,
 		uint64_t world
@@ -737,40 +765,21 @@ namespace engine::render {
 		RequireOwningThread("RenderView");
 
 		FrameResult result;
-
-		// **What this function used to be, in four steps.** Until v0.19 the
-		// whole of it was here - 5,485 lines, two fifths of the module, holding
-		// two dozen node handlers as lambdas over its own locals and opening
-		// eighteen render passes inline. A pass opened inline is invisible to
-		// the graph, and one translation unit that size cannot be split across
-		// cores, so `docs/retired/ARCH_REVIEW.md` C2 argued the two were one change.
-		// This is that change: `ViewRecording` holds what the handlers closed
-		// over, and each node family registers its own runners from its own
-		// file. `D00016`.
-		//
-		// **The recording is declared before the table and outlives it**, which
-		// the handlers depend on: each of them captures the recording and is
-		// called while the graph runs.
-		// On the heap: its per-surface tables run to hundreds of kilobytes,
-		// which would crowd a 1 MB main-thread stack.
-		const auto ownedRecording = std::make_unique<ViewRecording>(*this, *State, result);
-		ViewRecording &recording = *ownedRecording;
-		struct ReleaseViewBinding {
-			GpuQueueBatch &Queues;
-			SDL_GPUCommandBuffer **Command;
-			~ReleaseViewBinding() {
-				Queues.UnbindView(Command);
+		struct CloseViewRecord {
+			PipelineRecorder &Recorder;
+			~CloseViewRecord() {
+				Recorder.EndView();
 			}
-		} releaseViewBinding{State->GpuQueues, &recording.Command};
+		} closeViewRecord{State->Recorder};
+		const Impl::InstalledPipeline *const recorded = State->PipelineFor(pipeline);
+		State->Recorder.BeginView(source, recorded != nullptr ? recorded->Name : pipeline, result);
 
-		// **Named rather than positional**, because nineteen arguments in a row
-		// is nineteen chances to hand `foreign` to the parameter that wanted
-		// `instances` - two spans of the same type, and the compiler would have
-		// nothing to say about it.
+		// Named rather than positional, so two neighbouring arguments of one type
+		// cannot trade places unnoticed.
 		PresentationDamage damage = source.Damage;
 		damage.Scene = damage.Scene || (damage.GameInterface && gameInterfaceHook != nullptr &&
 										gameInterfaceHook->AffectsScene());
-		const ViewRequest request{
+		const ViewInput input{
 			.CameraFrame = cameraFrame,
 			.VisibilityCameraFrame = source.VisibilityCameraFrame(),
 			.Camera = camera,
@@ -787,24 +796,49 @@ namespace engine::render {
 			.RibbonVertices = ribbonVertices,
 			.RibbonRuns = ribbonRuns,
 			.Lights = lights,
-			.Foreign = foreign,
-			.ForeignJointFrames = source.ForeignJointFrames,
 			.Present = present,
 			.Pipeline = pipeline,
 			.World = world,
 			.Damage = damage,
 		};
-		if (recording.Begin(request) != ViewStart::Recording) {
+		// One view's prepared values and the recording that reads them. On the
+		// heap: the per-surface tables run to hundreds of kilobytes, which would
+		// crowd a 1 MB main-thread stack.
+		struct RecordedView {
+			PreparedView Prepared;
+			ViewRecording Recording;
+
+			RecordedView(Renderer &owner, Impl &state, FrameResult &result, const ViewInput &input)
+				: Recording(owner, state, result, input, Prepared) {}
+		};
+		const auto view = std::make_unique<RecordedView>(*this, *State, result, input);
+		ViewRecording &recording = view->Recording;
+		struct ReleaseViewBinding {
+			GpuQueueBatch &Queues;
+			SDL_GPUCommandBuffer **Command;
+			~ReleaseViewBinding() {
+				Queues.UnbindView(Command);
+			}
+		} releaseViewBinding{State->GpuQueues, &recording.Live.Command};
+		// The scene rows may borrow this view's input, which ends with the call.
+		struct ReleaseSceneRows {
+			std::span<const scene::DrawInstance> &Rows;
+			~ReleaseSceneRows() {
+				Rows = {};
+			}
+		} releaseSceneRows{State->SceneInstances};
+
+		if (ViewPreparation(recording, view->Prepared).Begin() != ViewStart::Recording) {
 			return result;
 		}
 		const ViewMutationIdentity captureIdentity{
 			.WorldName = std::string(source.WorldName.Text()),
 			.SnapshotId = source.SnapshotId,
 			.Pipeline = pipeline,
-			.PipelineRevision = recording.Pipeline->Revision,
+			.PipelineRevision = recording.Prepared.Pipeline->Revision,
 			.ViewSlot = targetSlot,
 		};
-		if (Hooks().ApplyLocalLightCapture(captureIdentity, recording)) recording.Request.Damage.Scene = true;
+		if (Hooks().ApplyLocalLightCapture(captureIdentity, recording)) view->Prepared.Damage.Scene = true;
 
 		recording.Finish();
 		Hooks().CompleteLocalLightCapture(captureIdentity, recording);

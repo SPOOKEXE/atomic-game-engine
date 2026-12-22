@@ -136,8 +136,7 @@ The manifest, content addressing, chunking and hash verification belong in
 `mono.engine/assets/` at `shared` tier, so the running game and the origin share
 one implementation. Writing the format twice is how a format acquires a dialect.
 
-HTTP range serving is `Engine::net`. The upload API, auth and the web dashboard
-are `control/`, in TypeScript, talking to this program's HTTP API rather than
-reimplementing any of it - **`--gui` is not that and does not grow into it.** It
-reads this process's own counters over a terminal it already has; a dashboard
-for a fleet is a different program with a different trust boundary.
+HTTP range serving is `Engine::net`. A web dashboard for a fleet would be a
+different program with a different trust boundary. **`--gui` is not that and does
+not grow into it**: it reads this process's own counters over a terminal it
+already has.

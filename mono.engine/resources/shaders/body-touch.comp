@@ -1,0 +1,97 @@
+#version 450
+
+// Says which contacts touch, after the solve, and reports the ones that began
+// to and the ones that still do. A contact touches by the poses the step started
+// from, so a check of those poses finds the same pairs.
+//
+// A mesh gives a body a contact for each triangle. They are one touch, which the
+// first of them speaks for.
+#extension GL_GOOGLE_include_directive : require
+#include "body-common.glsl"
+#define BODY_SHAPES_BINDING 0
+#include "body-shapes.glsl"
+#include "body-active.glsl"
+#include "body-contact.glsl"
+#include "body-event.glsl"
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 1, std430) readonly buffer Bodies { ActiveBody rows[]; } bodies;
+layout(set = 0, binding = 2, std430) readonly buffer Impulses { BodyImpulse rows[]; } impulses;
+layout(set = 0, binding = 3, std430) readonly buffer Adjacency { uint words[]; } adjacency;
+layout(set = 0, binding = 4, std430) readonly buffer OldActiveOf { uint words[]; } oldActiveOf;
+layout(set = 0, binding = 5, std430) readonly buffer OldAdjacency { uint words[]; } oldAdjacency;
+layout(set = 0, binding = 6, std430) readonly buffer OldContacts { BodyContact rows[]; } oldContacts;
+layout(set = 0, binding = 7, std430) readonly buffer OldImpulses { BodyImpulse rows[]; } oldImpulses;
+layout(set = 1, binding = 2, std430) buffer Contacts { BodyContact rows[]; } contacts;
+layout(set = 1, binding = 3, std430) buffer States { uint words[]; } states;
+#define BODY_STATE_WORDS states.words
+#include "body-state.glsl"
+
+void main() {
+	uint row = gl_GlobalInvocationID.x;
+	if (row >= min(counters.words[COUNT_MANIFOLDS], body.Limits.z)) return;
+	uvec4 info = contacts.rows[row].Info;
+	if ((info.w & CONTACT_HEARD) == 0u) return;
+	ActiveBody a = bodies.rows[info.x];
+	bool world = (info.w & CONTACT_WORLD) != 0u;
+
+	// The whole touch, and the row that speaks for it.
+	uint first = row, seen = info.w;
+	float push = dot(impulses.rows[row].Normal, vec4(1.0));
+	if (world) {
+		uint end = adjacency.words[info.x];
+		for (uint at = info.x == 0u ? 0u : adjacency.words[info.x - 1u]; at < end; at++) {
+			uint other = adjacency.words[body.Limits.y + 1u + at];
+			if (other == row || contacts.rows[other].Info.z != info.z) continue;
+			first = min(first, other);
+			seen |= contacts.rows[other].Info.w;
+			push += dot(impulses.rows[other].Normal, vec4(1.0));
+		}
+	}
+
+	// The same two a step ago.
+	uint mine = oldActiveOf.words[a.Info.x];
+	uint theirs = world ? BODY_NONE : oldActiveOf.words[info.z];
+	bool touched = false;
+	float before = 0.0;
+	uint from = mine != BODY_NONE ? mine : theirs;
+	if (from != BODY_NONE) {
+		uint end = oldAdjacency.words[from];
+		for (uint at = from == 0u ? 0u : oldAdjacency.words[from - 1u]; at < end; at++) {
+			uint old = oldAdjacency.words[body.Limits.y + 1u + at];
+			uvec4 was = oldContacts.rows[old].Info;
+			if (!(was.x == mine && was.z == info.z) &&
+				!(theirs != BODY_NONE && was.x == theirs && was.z == a.Info.x))
+				continue;
+			touched = touched || (was.w & CONTACT_TOUCHED) != 0u;
+			before += dot(oldImpulses.rows[old].Normal, vec4(1.0));
+		}
+	}
+
+	uint other = 0u;
+	if (info.y != BODY_NONE)
+		other = bodies.rows[info.y].Info.y;
+	else if (!world)
+		other = LoadBody(info.z).Shape;
+	float least;
+	uint wanted = Wanted(a.Info.y, other, world, least);
+	// Two that both slept have been touching all along.
+	bool resumed = (a.Info.w & ACTIVE_WOKEN) != 0u && mine == BODY_NONE && theirs == BODY_NONE &&
+				   (info.y == BODY_NONE || (bodies.rows[info.y].Info.w & ACTIVE_WOKEN) != 0u);
+	// A contact is found before the two meet, so what stopped them may have been
+	// given the step before.
+	float hit = max(push, before);
+	bool touches = touched ? (seen & CONTACT_NEAR) != 0u : (seen & CONTACT_MET) != 0u && (resumed || hit >= least);
+	if (!touches) return;
+	contacts.rows[row].Info.w = info.w | CONTACT_TOUCHED;
+	if (row != first || !touched && resumed) return;
+	uint kind = touched ? EVENT_STAY : EVENT_ENTER;
+	if ((wanted & kind) == 0u) return;
+	vec3 middle = vec3(0.0);
+	uint count = info.w & 7u;
+	for (uint p = 0u; p < count; p++)
+		middle += contacts.rows[row].Points[p].xyz / float(count);
+	Report(
+		kind, a.Info.x, info.z, a.Info.y, other, a.Position.xyz + middle, contacts.rows[row].Normal.xyz,
+		touched ? push : hit
+	);
+}

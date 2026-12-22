@@ -21,7 +21,8 @@ namespace engine::ecs {
 namespace engine::render {
 	class Renderer;
 
-	// Writes the completed readbacks of the world named `world` into its
+	// Offers the world's cloth a device to solve it (see
+	// `scene/deform/DeviceCloth.hpp`) and writes the completed readbacks of the world named `world` into its
 	// parts' `scene::DeformReadback` and SkinContacts' `scene::SkinContactState`.
 	void PublishMeshDeformReadbacks(Renderer &renderer, ecs::Store &store, core::Name world);
 
@@ -34,6 +35,10 @@ namespace engine::render {
 		uint32_t Vertices = 0;
 		uint32_t Dispatches = 0;
 		double DeviceMilliseconds = -1.0;
+		// Particles of the cloth the device solves, and the device milliseconds
+		// of its most recent solve timed as the stage is.
+		uint32_t ClothParticles = 0;
+		double ClothDeviceMilliseconds = -1.0;
 	};
 	MeshDeformFrame LastMeshDeformFrame(const Renderer &renderer);
 }

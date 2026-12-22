@@ -11,6 +11,7 @@
 #include <limits>
 #include <numeric>
 #include <type_traits>
+#include <utility>
 
 namespace engine::spatial {
 
@@ -22,10 +23,10 @@ namespace engine::spatial {
 		// turn every query into a scan of the whole index.
 		constexpr size_t MINIMUM_BUCKET_COUNT = 64;
 
-		// The most it ever has. Four megabytes of bucket offsets, which is
-		// where a wider table stops paying for itself against the cost of
-		// touching it.
-		constexpr size_t MAXIMUM_BUCKET_COUNT = size_t{1} << 20;
+		// The most it ever has: sixteen megabytes of bucket offsets, reached by a
+		// grid of two million entries. The radix path sorts twenty bits of bucket
+		// and its scratch cap keeps it well under that many.
+		constexpr size_t MAXIMUM_BUCKET_COUNT = size_t{1} << 22;
 
 		// A promoted level only pays when its cells separate candidates. The
 		// distributed promoted benchmark stays sparse at this limit, while the
@@ -38,10 +39,9 @@ namespace engine::spatial {
 		// dispatcher inline; workers only change how quickly the fixed shards end.
 		constexpr size_t PARALLEL_PROXY_GRAIN = 2048;
 
-		// The stable radix workspace holds one temporary entry stream, two key
-		// streams and 1024 counters per shard. Eight MiB bounds its retained
-		// capacity; a larger scene stays on the exact serial representation.
-		constexpr size_t MAXIMUM_PARALLEL_SCRATCH_BYTES = size_t{8} << 20;
+		// Runs of buckets that are sorted apart from each other. Enough to keep every
+		// worker busy, and few enough that a run of entries fits its cache.
+		constexpr size_t PARALLEL_PARTITIONS = MINIMUM_BUCKET_COUNT;
 
 		size_t ShardBegin(size_t shard, size_t shardCount, size_t proxyCount) {
 			return proxyCount * shard / shardCount;
@@ -122,15 +122,23 @@ namespace engine::spatial {
 		add(total, bytes(BucketStart, BucketStart.size()));
 		add(total, bytes(Entries, Entries.size()));
 		add(total, bytes(Oversized, Oversized.size()));
-		add(total, bytes(ParallelBucketScratch, ParallelBucketScratch.size()));
+		add(total, bytes(ParallelHistogram, ParallelHistogram.size()));
 		add(total, bytes(ParallelEntryScratch, ParallelEntryScratch.size()));
-		add(total, bytes(ParallelKeys, ParallelKeys.size()));
-		add(total, bytes(ParallelKeyScratch, ParallelKeyScratch.size()));
 		for (const LevelStorage &level : CoarseLevels) {
 			add(total, bytes(level.BucketStart, level.BucketStart.size()));
 			add(total, bytes(level.Entries, level.Entries.size()));
 		}
 		return total;
+	}
+
+	void HashGrid::ReleaseSpare() {
+		ParallelHistogram.clear();
+		ParallelEntryScratch.clear();
+		const auto cut = [](auto &...values) { (values.shrink_to_fit(), ...); };
+		cut(Proxies, Ranges, BucketStart, Entries, Oversized);
+		cut(ParallelHistogram, ParallelEntryScratch);
+		for (LevelStorage &level : CoarseLevels)
+			cut(level.BucketStart, level.Entries);
 	}
 
 	bool HashGrid::Refit(size_t index, const core::AABB &bounds) {
@@ -165,10 +173,8 @@ namespace engine::spatial {
 			level.Entries.clear();
 		}
 		Oversized.clear();
-		ParallelBucketScratch.clear();
+		ParallelHistogram.clear();
 		ParallelEntryScratch.clear();
-		ParallelKeys.clear();
-		ParallelKeyScratch.clear();
 		HasHierarchy = false;
 	}
 
@@ -179,327 +185,237 @@ namespace engine::spatial {
 
 	void HashGrid::RebuildParallel(std::span<const Proxy> proxies, const RangeDispatcher &dispatcher) {
 		Proxies.assign(proxies.begin(), proxies.end());
-		BuildIndexParallel(dispatcher);
+		BuildIndexParallel(dispatcher, nullptr, 0);
 	}
 
-	void HashGrid::BuildIndexParallel(const RangeDispatcher &dispatcher) {
-		const auto scratchLiveBytes = [this]() {
-			return ParallelBucketScratch.size() * sizeof(uint32_t) +
-				   ParallelEntryScratch.size() * sizeof(Entry) + ParallelKeys.size() * sizeof(uint32_t) +
-				   ParallelKeyScratch.size() * sizeof(uint32_t);
-		};
-		const auto scratchRetainedBytes = [this]() {
-			return ParallelBucketScratch.capacity() * sizeof(uint32_t) +
-				   ParallelEntryScratch.capacity() * sizeof(Entry) +
-				   ParallelKeys.capacity() * sizeof(uint32_t) +
-				   ParallelKeyScratch.capacity() * sizeof(uint32_t);
-		};
-		const auto publishSelection = [this,
-									   &scratchLiveBytes,
-									   &scratchRetainedBytes](size_t logicalShards, bool parallel) {
-			core::Metrics::Count("spatial.grid.parallel.rebuilds", 1.0);
+	// The passes of a parallel build, each run over shards of proxies or over
+	// partitions of the table.
+	struct HashGrid::ParallelBuild {
+		HashGrid *Grid;
+		size_t Shards;
+		size_t Buckets;
+
+		// The part of the table a bucket is in. Parts are runs of buckets, so
+		// each owns one run of `BucketStart` and one of `Entries`.
+		size_t PartitionOf(uint32_t bucket) const {
+			return bucket / (Buckets / PARALLEL_PARTITIONS);
+		}
+
+		uint32_t *HistogramOf(size_t shard) const {
+			return Grid->ParallelHistogram.data() + shard * PARALLEL_PARTITIONS;
+		}
+
+		template <class Visit> void EachEntry(size_t shard, Visit &&visit) const {
+			const size_t end = ShardBegin(shard + 1, Shards, Grid->Proxies.size());
+			for (size_t index = ShardBegin(shard, Shards, Grid->Proxies.size()); index < end; index++) {
+				const CellRange &range = Grid->Ranges[index];
+				ForEachCell(
+					range.MinimumX,
+					range.MinimumY,
+					range.MinimumZ,
+					range.MaximumX,
+					range.MaximumY,
+					range.MaximumZ,
+					[&](int32_t cellX, int32_t cellY, int32_t cellZ) {
+						visit(
+							HashCell(cellX, cellY, cellZ) & static_cast<uint32_t>(Buckets - 1),
+							Entry{cellX, cellY, cellZ, static_cast<uint32_t>(index)}
+						);
+					}
+				);
+			}
+		}
+
+		// Finds each proxy's cells. False where one needs a coarse level.
+		bool Classify(size_t shard, size_t &entries) const {
+			const float inverse = Grid->InverseSpacing;
+			const size_t end = ShardBegin(shard + 1, Shards, Grid->Proxies.size());
+			entries = 0;
+			for (size_t index = ShardBegin(shard, Shards, Grid->Proxies.size()); index < end; index++) {
+				const core::AABB &bounds = Grid->Proxies[index].Bounds;
+				CellRange &range = Grid->Ranges[index];
+				range.Level = 0;
+				range.MinimumX = CellCoordinateOf(bounds.Minimum.X, inverse);
+				range.MinimumY = CellCoordinateOf(bounds.Minimum.Y, inverse);
+				range.MinimumZ = CellCoordinateOf(bounds.Minimum.Z, inverse);
+				range.MaximumX = CellCoordinateOf(bounds.Maximum.X, inverse);
+				range.MaximumY = CellCoordinateOf(bounds.Maximum.Y, inverse);
+				range.MaximumZ = CellCoordinateOf(bounds.Maximum.Z, inverse);
+				const int64_t spanX = static_cast<int64_t>(range.MaximumX) - range.MinimumX + 1;
+				const int64_t spanY = static_cast<int64_t>(range.MaximumY) - range.MinimumY + 1;
+				const int64_t spanZ = static_cast<int64_t>(range.MaximumZ) - range.MinimumZ + 1;
+				if (spanX <= 0 || spanY <= 0 || spanZ <= 0) return false;
+				const int64_t cells = spanX * spanY * spanZ;
+				if (cells > static_cast<int64_t>(MAXIMUM_CELLS_PER_PROXY)) return false;
+				entries += static_cast<size_t>(cells);
+			}
+			return true;
+		}
+
+		void Count(size_t shard) const {
+			uint32_t *histogram = HistogramOf(shard);
+			std::fill_n(histogram, PARALLEL_PARTITIONS, 0u);
+			EachEntry(shard, [&](uint32_t bucket, const Entry &) { histogram[PartitionOf(bucket)]++; });
+		}
+
+		static void ClassifyAndCount(void *bodyContext, size_t begin, size_t end) {
+			const auto &context = *static_cast<const ParallelBuild *>(bodyContext);
+			for (size_t shard = begin; shard < end; shard++) {
+				const bool base = context.Classify(shard, context.Grid->ParallelShardEntries[shard]);
+				context.Grid->ParallelShardBaseOnly[shard] = base ? 1 : 0;
+				if (base) context.Count(shard);
+			}
+		}
+
+		static void CountAgain(void *bodyContext, size_t begin, size_t end) {
+			const auto &context = *static_cast<const ParallelBuild *>(bodyContext);
+			for (size_t shard = begin; shard < end; shard++)
+				context.Count(shard);
+		}
+
+		// Moves a shard's entries to their partitions. The histogram holds where
+		// each of them starts by now.
+		static void Scatter(void *bodyContext, size_t begin, size_t end) {
+			const auto &context = *static_cast<const ParallelBuild *>(bodyContext);
+			Entry *scratch = context.Grid->ParallelEntryScratch.data();
+			for (size_t shard = begin; shard < end; shard++) {
+				uint32_t *cursors = context.HistogramOf(shard);
+				context.EachEntry(shard, [&](uint32_t bucket, const Entry &entry) {
+					scratch[cursors[context.PartitionOf(bucket)]++] = entry;
+				});
+			}
+		}
+
+		// Counting sort of one partition by bucket, straight into the table. It
+		// keeps the order entries arrived in, which is proxy order.
+		static void Sort(void *bodyContext, size_t begin, size_t end) {
+			const auto &context = *static_cast<const ParallelBuild *>(bodyContext);
+			HashGrid &grid = *context.Grid;
+			const size_t width = context.Buckets / PARALLEL_PARTITIONS;
+			for (size_t partition = begin; partition < end; partition++) {
+				const uint32_t first = grid.ParallelPartitionStart[partition];
+				const uint32_t last = grid.ParallelPartitionStart[partition + 1];
+				uint32_t *starts = grid.BucketStart.data() + partition * width;
+				std::fill_n(starts, width, 0u);
+				const auto slot = [&](const Entry &entry) -> uint32_t & {
+					return starts[HashCell(entry.CellX, entry.CellY, entry.CellZ) & (width - 1)];
+				};
+				for (uint32_t at = first; at < last; at++)
+					slot(grid.ParallelEntryScratch[at])++;
+				uint32_t cursor = first;
+				for (size_t bucket = 0; bucket < width; bucket++)
+					cursor += std::exchange(starts[bucket], cursor);
+				for (uint32_t at = first; at < last; at++)
+					grid.Entries[slot(grid.ParallelEntryScratch[at])++] = grid.ParallelEntryScratch[at];
+				// Each slot is now where the next bucket starts.
+				std::copy_backward(starts, starts + width - 1, starts + width);
+				starts[0] = first;
+			}
+		}
+	};
+
+	bool HashGrid::BuildIndexParallel(
+		const RangeDispatcher &dispatcher, TraversalBudget *budget, size_t maximumEntries
+	) {
+		const auto publishSelection = [](size_t logicalShards) {
 			core::Metrics::SetGauge(
 				"spatial.grid.parallel.logical_shards", static_cast<double>(logicalShards)
 			);
-			core::Metrics::SetGauge("spatial.grid.parallel.used", parallel ? 1.0 : 0.0);
-			core::Metrics::SetGauge(
-				"spatial.grid.parallel.scratch_live_bytes", static_cast<double>(scratchLiveBytes())
-			);
-			core::Metrics::SetGauge(
-				"spatial.grid.parallel.scratch_retained_bytes", static_cast<double>(scratchRetainedBytes())
-			);
+			core::Metrics::SetGauge("spatial.grid.parallel.used", logicalShards > 1 ? 1.0 : 0.0);
 		};
 		const auto serial = [&]() {
-			ParallelBucketScratch.clear();
-			ParallelEntryScratch.clear();
-			ParallelKeys.clear();
-			ParallelKeyScratch.clear();
-			publishSelection(1, false);
+			publishSelection(1);
+			if (budget != nullptr) return BuildIndexBounded(*budget, maximumEntries);
 			BuildIndex();
-		};
-		const auto releaseScratch = [this]() {
-			std::vector<uint32_t>{}.swap(ParallelBucketScratch);
-			std::vector<Entry>{}.swap(ParallelEntryScratch);
-			std::vector<uint32_t>{}.swap(ParallelKeys);
-			std::vector<uint32_t>{}.swap(ParallelKeyScratch);
+			return true;
 		};
 
-		if (dispatcher.Run == nullptr || Proxies.size() < PARALLEL_MINIMUM_PROXIES) {
-			serial();
-			return;
-		}
-		if (HasHierarchy) {
-			// Repeated promoted scenes are the common hierarchy case. Their prior
-			// layout proves the radix workspace cannot be used, so skip a second
-			// classification pass before the exact serial hierarchy builder.
-			core::Metrics::Count("spatial.grid.parallel.hierarchy_cached_serial_fallbacks", 1.0);
-			serial();
-			return;
-		}
-
-		const size_t candidateShards = std::min(
+		const size_t shards = std::min(
 			MAXIMUM_PARALLEL_SHARDS, (Proxies.size() + PARALLEL_PROXY_GRAIN - 1) / PARALLEL_PROXY_GRAIN
 		);
-		if (candidateShards < 2) {
-			serial();
-			return;
+		if (dispatcher.Run == nullptr || Proxies.size() < PARALLEL_MINIMUM_PROXIES || shards < 2 ||
+			(budget != nullptr && budget->Lease != nullptr)) {
+			return serial();
+		}
+		if (HasHierarchy) {
+			// The last build needed a coarse level, so this one most likely does
+			// too: skip a classification pass only to find that out.
+			core::Metrics::Count("spatial.grid.parallel.hierarchy_cached_serial_fallbacks", 1.0);
+			return serial();
 		}
 
 		const core::ScopedObservation timed("spatial.grid.rebuild.parallel");
-		Ranges.clear();
-		BucketStart.clear();
-		Entries.clear();
+		// Sized and not cleared: every slot is written below, and zeroing these
+		// first is serial work of the same order as the whole build.
+		Ranges.resize(Proxies.size());
+		ParallelHistogram.resize(shards * PARALLEL_PARTITIONS);
+
+		// The partitions depend on the bucket count, and that on the entry count
+		// this pass finds. The last build's is nearly always right.
+		ParallelBuild context{
+			this, shards, BucketStart.empty() ? MINIMUM_BUCKET_COUNT : BucketStart.size() - 1
+		};
+		dispatcher.Run(dispatcher.Context, shards, &ParallelBuild::ClassifyAndCount, &context);
+		if (std::any_of(
+				ParallelShardBaseOnly.begin(), ParallelShardBaseOnly.begin() + shards, [](uint8_t value) {
+					return value == 0;
+				}
+			)) {
+			core::Metrics::Count("spatial.grid.parallel.hierarchy_serial_fallbacks", 1.0);
+			return serial();
+		}
+		const size_t entryCount =
+			std::accumulate(ParallelShardEntries.begin(), ParallelShardEntries.begin() + shards, size_t{0});
+		const size_t buckets = ChooseBucketCount(entryCount);
+		if (entryCount > MAXIMUM_PARALLEL_ENTRIES) return serial();
+		if (budget != nullptr) {
+			// What the serial build charges for the same proxies.
+			const size_t units = Proxies.size() * 4 + entryCount * 2 + buckets * 4;
+			if (entryCount > maximumEntries || budget->Remaining < units) return serial();
+			budget->Consume(units);
+			budget->GeneratedEntries += entryCount;
+		}
+		if (buckets != context.Buckets) {
+			context.Buckets = buckets;
+			dispatcher.Run(dispatcher.Context, shards, &ParallelBuild::CountAgain, &context);
+		}
+
+		uint32_t cursor = 0;
+		for (size_t partition = 0; partition < PARALLEL_PARTITIONS; partition++) {
+			ParallelPartitionStart[partition] = cursor;
+			for (size_t shard = 0; shard < shards; shard++)
+				cursor += std::exchange(context.HistogramOf(shard)[partition], cursor);
+		}
+		ParallelPartitionStart[PARALLEL_PARTITIONS] = cursor;
+
+		if (ParallelEntryScratch.size() < entryCount) {
+			// An eighth over, so a crowd that thickens does not grow it every tick.
+			ParallelEntryScratch.reserve(std::min(entryCount + entryCount / 8, MAXIMUM_PARALLEL_ENTRIES));
+			ParallelEntryScratch.resize(entryCount);
+		}
+		dispatcher.Run(dispatcher.Context, shards, &ParallelBuild::Scatter, &context);
+
 		for (LevelStorage &level : CoarseLevels) {
 			level.BucketStart.clear();
 			level.Entries.clear();
 		}
 		Oversized.clear();
-		HasHierarchy = false;
-		Ranges.resize(Proxies.size());
-
-		struct ClassifyContext {
-			HashGrid *Grid;
-			std::array<size_t, MAXIMUM_PARALLEL_SHARDS> *ShardEntries;
-			std::array<uint8_t, MAXIMUM_PARALLEL_SHARDS> *BaseOnly;
-			size_t Shards;
-
-			static void Run(void *bodyContext, size_t beginShard, size_t endShard) {
-				auto &context = *static_cast<ClassifyContext *>(bodyContext);
-				for (size_t shard = beginShard; shard < endShard; shard++) {
-					const size_t begin = ShardBegin(shard, context.Shards, context.Grid->Proxies.size());
-					const size_t end = ShardBegin(shard + 1, context.Shards, context.Grid->Proxies.size());
-					size_t entries = 0;
-					bool baseOnly = true;
-					for (size_t index = begin; index < end; index++) {
-						const core::AABB &bounds = context.Grid->Proxies[index].Bounds;
-						HashGrid::CellRange &range = context.Grid->Ranges[index];
-						range.Level = 0;
-						range.MinimumX = CellCoordinateOf(bounds.Minimum.X, context.Grid->InverseSpacing);
-						range.MinimumY = CellCoordinateOf(bounds.Minimum.Y, context.Grid->InverseSpacing);
-						range.MinimumZ = CellCoordinateOf(bounds.Minimum.Z, context.Grid->InverseSpacing);
-						range.MaximumX = CellCoordinateOf(bounds.Maximum.X, context.Grid->InverseSpacing);
-						range.MaximumY = CellCoordinateOf(bounds.Maximum.Y, context.Grid->InverseSpacing);
-						range.MaximumZ = CellCoordinateOf(bounds.Maximum.Z, context.Grid->InverseSpacing);
-						const int64_t spanX = static_cast<int64_t>(range.MaximumX) - range.MinimumX + 1;
-						const int64_t spanY = static_cast<int64_t>(range.MaximumY) - range.MinimumY + 1;
-						const int64_t spanZ = static_cast<int64_t>(range.MaximumZ) - range.MinimumZ + 1;
-						const bool inverted = spanX <= 0 || spanY <= 0 || spanZ <= 0;
-						const int64_t cells = inverted ? 0 : spanX * spanY * spanZ;
-						if (inverted || cells > static_cast<int64_t>(HashGrid::MAXIMUM_CELLS_PER_PROXY)) {
-							baseOnly = false;
-							continue;
-						}
-						entries += static_cast<size_t>(cells);
-					}
-					(*context.ShardEntries)[shard] = entries;
-					(*context.BaseOnly)[shard] = baseOnly ? 1 : 0;
-				}
-			}
-		} classify{this, &ParallelShardEntries, &ParallelShardBaseOnly, candidateShards};
-		{
-			const core::ScopedObservation rangeTimed("spatial.grid.ranges.parallel");
-			dispatcher.Run(dispatcher.Context, candidateShards, &ClassifyContext::Run, &classify);
-		}
-		core::Metrics::Count("spatial.grid.parallel.range_proxies", static_cast<double>(Proxies.size()));
-
-		if (std::any_of(
-				ParallelShardBaseOnly.begin(),
-				ParallelShardBaseOnly.begin() + candidateShards,
-				[](uint8_t value) { return value == 0; }
-			)) {
-			// The hierarchy is an exact extension of the serial builder. Falling
-			// through here preserves its promotion and residual order until its own
-			// multi-level count tables can share the same bounded scratch shape.
-			core::Metrics::Count("spatial.grid.parallel.hierarchy_serial_fallbacks", 1.0);
-			serial();
-			return;
-		}
-
-		const size_t entryCount = std::accumulate(
-			ParallelShardEntries.begin(), ParallelShardEntries.begin() + candidateShards, size_t{0}
-		);
-		const size_t buckets = ChooseBucketCount(entryCount);
-		const size_t histogramBytes = candidateShards * 1024 * sizeof(uint32_t);
-		const size_t entryScratchBytes = sizeof(Entry) + 2 * sizeof(uint32_t);
-		const size_t maximumEntries =
-			histogramBytes >= MAXIMUM_PARALLEL_SCRATCH_BYTES
-				? 0
-				: (MAXIMUM_PARALLEL_SCRATCH_BYTES - histogramBytes) / entryScratchBytes;
-		const size_t logicalShards = entryCount <= maximumEntries ? candidateShards : 0;
-		if (logicalShards < 2) {
-			serial();
-			return;
-		}
-
-		for (size_t shard = 0, offset = 0; shard < logicalShards; shard++) {
-			ParallelShardEntryStarts[shard] = offset;
-			offset += ParallelShardEntries[shard];
-		}
-		ParallelBucketScratch.assign(logicalShards * 1024, 0);
-		Entries.resize(entryCount);
-		ParallelEntryScratch.resize(entryCount);
-		ParallelKeys.resize(entryCount);
-		ParallelKeyScratch.resize(entryCount);
-		if (scratchRetainedBytes() > MAXIMUM_PARALLEL_SCRATCH_BYTES) {
-			releaseScratch();
-			serial();
-			return;
-		}
-
-		struct EnumerateContext {
-			HashGrid *Grid;
-			size_t Shards;
-			size_t Buckets;
-
-			static void Run(void *bodyContext, size_t beginShard, size_t endShard) {
-				auto &context = *static_cast<EnumerateContext *>(bodyContext);
-				for (size_t shard = beginShard; shard < endShard; shard++) {
-					uint32_t *histogram = context.Grid->ParallelBucketScratch.data() + shard * 1024;
-					const size_t begin = ShardBegin(shard, context.Shards, context.Grid->Proxies.size());
-					const size_t end = ShardBegin(shard + 1, context.Shards, context.Grid->Proxies.size());
-					size_t write = context.Grid->ParallelShardEntryStarts[shard];
-					for (size_t index = begin; index < end; index++) {
-						const HashGrid::CellRange &range = context.Grid->Ranges[index];
-						ForEachCell(
-							range.MinimumX,
-							range.MinimumY,
-							range.MinimumZ,
-							range.MaximumX,
-							range.MaximumY,
-							range.MaximumZ,
-							[&](int32_t cellX, int32_t cellY, int32_t cellZ) {
-								context.Grid->Entries[write] = {
-									cellX, cellY, cellZ, static_cast<uint32_t>(index)
-								};
-								const uint32_t key = HashCell(cellX, cellY, cellZ) & (context.Buckets - 1);
-								context.Grid->ParallelKeys[write] = key;
-								histogram[(key >> 10) & 1023]++;
-								write++;
-							}
-						);
-					}
-				}
-			}
-		} enumerate{this, logicalShards, buckets};
-		{
-			const core::ScopedObservation enumerateTimed("spatial.grid.enumerate.parallel");
-			dispatcher.Run(dispatcher.Context, logicalShards, &EnumerateContext::Run, &enumerate);
-		}
-
-		const auto prepareCursors = [this, logicalShards]() {
-			std::array<uint32_t, 1025> starts{};
-			for (size_t bin = 0; bin < 1024; bin++) {
-				for (size_t shard = 0; shard < logicalShards; shard++) {
-					starts[bin + 1] += this->ParallelBucketScratch[shard * 1024 + bin];
-				}
-				starts[bin + 1] += starts[bin];
-			}
-			for (size_t bin = 0; bin < 1024; bin++) {
-				uint32_t cursor = starts[bin];
-				for (size_t shard = 0; shard < logicalShards; shard++) {
-					uint32_t &shardCursor = this->ParallelBucketScratch[shard * 1024 + bin];
-					const uint32_t count = shardCursor;
-					shardCursor = cursor;
-					cursor += count;
-				}
-			}
-		};
-		prepareCursors();
-		std::array<uint32_t, 1025> highStarts{};
-		for (size_t bin = 1; bin < 1024; bin++) {
-			highStarts[bin] = ParallelBucketScratch[bin];
-		}
-		highStarts[1024] = static_cast<uint32_t>(entryCount);
-		struct HighScatterContext {
-			HashGrid *Grid;
-			size_t Shards;
-
-			static void Run(void *bodyContext, size_t beginShard, size_t endShard) {
-				auto &context = *static_cast<HighScatterContext *>(bodyContext);
-				for (size_t shard = beginShard; shard < endShard; shard++) {
-					uint32_t *cursors = context.Grid->ParallelBucketScratch.data() + shard * 1024;
-					const size_t begin = context.Grid->ParallelShardEntryStarts[shard];
-					const size_t end = begin + context.Grid->ParallelShardEntries[shard];
-					for (size_t index = begin; index < end; index++) {
-						const uint32_t key = context.Grid->ParallelKeys[index];
-						const size_t output = cursors[(key >> 10) & 1023]++;
-						context.Grid->ParallelEntryScratch[output] = context.Grid->Entries[index];
-						context.Grid->ParallelKeyScratch[output] = key;
-					}
-				}
-			}
-		} highScatter{this, logicalShards};
-		{
-			const core::ScopedObservation highScatterTimed("spatial.grid.radix.high.scatter.parallel");
-			dispatcher.Run(dispatcher.Context, logicalShards, &HighScatterContext::Run, &highScatter);
-		}
-		size_t highBinCount = 0;
-		for (size_t bin = 0; bin < 1024; bin++) {
-			if (highStarts[bin] != highStarts[bin + 1]) {
-				ParallelHighBins[highBinCount++] = static_cast<uint16_t>(bin);
-			}
-		}
-		BucketStart.assign(buckets + 1, 0);
-		for (size_t high = 0; high < 1024; high++) {
-			const size_t beginBucket = high * 1024;
-			const size_t endBucket = std::min(buckets, beginBucket + 1024);
-			for (size_t bucket = beginBucket; bucket < endBucket; bucket++) {
-				BucketStart[bucket] = highStarts[high];
-			}
-		}
-		BucketStart[buckets] = static_cast<uint32_t>(entryCount);
-		struct LowSortContext {
-			HashGrid *Grid;
-			std::array<uint16_t, 1024> *HighBins;
-			std::array<uint32_t, 1025> *HighStarts;
-			size_t BinCount;
-			size_t Buckets;
-
-			static void Run(void *bodyContext, size_t beginBin, size_t endBin) {
-				auto &context = *static_cast<LowSortContext *>(bodyContext);
-				for (size_t binIndex = beginBin; binIndex < endBin; binIndex++) {
-					const size_t high = (*context.HighBins)[binIndex];
-					const size_t begin = (*context.HighStarts)[high];
-					const size_t end = (*context.HighStarts)[high + 1];
-					std::array<uint32_t, 1024> cursors{};
-					for (size_t index = begin; index < end; index++) {
-						const uint32_t key = context.Grid->ParallelKeyScratch[index];
-						cursors[key & 1023]++;
-					}
-					uint32_t cursor = static_cast<uint32_t>(begin);
-					for (size_t low = 0; low < 1024; low++) {
-						const size_t bucket = high * 1024 + low;
-						if (bucket < context.Buckets) {
-							context.Grid->BucketStart[bucket] = cursor;
-						}
-						const uint32_t count = cursors[low];
-						cursors[low] = cursor;
-						cursor += count;
-					}
-					for (size_t index = begin; index < end; index++) {
-						const uint32_t key = context.Grid->ParallelKeyScratch[index];
-						const size_t output = cursors[key & 1023]++;
-						context.Grid->Entries[output] = context.Grid->ParallelEntryScratch[index];
-					}
-				}
-			}
-		} lowSort{this, &ParallelHighBins, &highStarts, highBinCount, buckets};
-		{
-			const core::ScopedObservation lowSortTimed("spatial.grid.radix.low.sort.parallel");
-			dispatcher.Run(dispatcher.Context, highBinCount, &LowSortContext::Run, &lowSort);
-		}
-
 		PublishedHierarchy = false;
+		BucketStart.resize(buckets + 1);
+		BucketStart[buckets] = static_cast<uint32_t>(entryCount);
+		Entries.resize(entryCount);
+		dispatcher.Run(dispatcher.Context, PARALLEL_PARTITIONS, &ParallelBuild::Sort, &context);
+
 		core::Metrics::Count("spatial.grid.proxies", static_cast<double>(Proxies.size()));
-		core::Metrics::Count("spatial.grid.parallel.fill_entries", static_cast<double>(entryCount));
-		publishSelection(logicalShards, true);
+		publishSelection(shards);
 		ENGINE_TRACE(
 			"rebuilt in parallel: {} proxies, {} cell entries, {} buckets, {} logical shards",
 			Proxies.size(),
 			entryCount,
 			buckets,
-			logicalShards
+			shards
 		);
+		return true;
 	}
 
 	bool HashGrid::Rebuild(std::span<const Proxy> proxies, TraversalBudget &budget, size_t maximumEntries) {
@@ -513,11 +429,16 @@ namespace engine::spatial {
 
 	bool HashGrid::RebuildParallel(
 		std::span<const Proxy> proxies,
-		const RangeDispatcher &,
+		const RangeDispatcher &dispatcher,
 		TraversalBudget &budget,
 		size_t maximumEntries
 	) {
-		return Rebuild(proxies, budget, maximumEntries);
+		if (!budget.Consume(proxies.size())) {
+			Clear();
+			return false;
+		}
+		Proxies.assign(proxies.begin(), proxies.end());
+		return BuildIndexParallel(dispatcher, &budget, maximumEntries);
 	}
 
 	float HashGrid::SuggestGeneratedCellSize() {
@@ -541,10 +462,8 @@ namespace engine::spatial {
 		// scene, and what a stutter needs is the worst rebuild rather than the
 		// mean of sixty of them.
 		const core::ScopedObservation timed("spatial.grid.rebuild");
-		ParallelBucketScratch.clear();
+		ParallelHistogram.clear();
 		ParallelEntryScratch.clear();
-		ParallelKeys.clear();
-		ParallelKeyScratch.clear();
 
 		Ranges.clear();
 		BucketStart.clear();

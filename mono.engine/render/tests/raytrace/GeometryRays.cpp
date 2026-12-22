@@ -1,0 +1,363 @@
+// Batched geometry rays on a real device: the same hits the CPU finds, and an
+// interface that never waits and never grows without end.
+
+#include "raytrace/GeometryRays.hpp"
+
+#include "../RenderFixture.hpp"
+
+#include <engine/assets/Mesh.hpp>
+#include <engine/render/resources/MeshTable.hpp>
+#include <engine/testing/Suite.hpp>
+
+#include <glm/geometric.hpp>
+#include <glm/gtc/quaternion.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+#include <random>
+
+TEST_SUITE_ID("engine.render.raytrace.rays")
+TEST_DEPENDS("engine.render.raytrace.scene")
+
+namespace {
+	using namespace engine;
+	using namespace engine::render;
+	constexpr GeometryRayOptions WHOLE{.Whole = true};
+
+	// A rippled sheet of `side` squares a side over a unit square, facing +z, its
+	// left and right halves two material runs. With joints its right edge follows
+	// the second.
+	assets::MeshData Sheet(uint32_t side, float ripple, bool skinned = false) {
+		assets::MeshData mesh;
+		mesh.JointCount = skinned ? 2 : 0;
+		for (uint32_t y = 0; y <= side; ++y)
+			for (uint32_t x = 0; x <= side; ++x) {
+				const float u = float(x) / float(side), v = float(y) / float(side);
+				assets::MeshVertex vertex{
+					{u - 0.5f, v - 0.5f, ripple * std::sin(u * 19.0f) * std::cos(v * 13.0f)},
+					{0, 0, 1},
+					{u, 1.0f - v}
+				};
+				if (skinned) {
+					vertex.Joints[1] = 1;
+					vertex.Weights[1] = uint16_t(std::lround(u * 65535.0f));
+					vertex.Weights[0] = uint16_t(65535 - vertex.Weights[1]);
+				}
+				mesh.Vertices.push_back(vertex);
+			}
+		for (const bool right : {false, true}) {
+			const uint32_t first = uint32_t(mesh.Indices.size());
+			for (uint32_t y = 0; y < side; ++y)
+				for (uint32_t x = 0; x < side; ++x) {
+					if ((x * 2 >= side) != right) continue;
+					const uint32_t at = y * (side + 1) + x;
+					for (const uint32_t index : {at, at + 1, at + side + 2, at, at + side + 2, at + side + 1})
+						mesh.Indices.push_back(index);
+				}
+			assets::Submesh run;
+			run.FirstIndex = first;
+			run.IndexCount = uint32_t(mesh.Indices.size()) - first;
+			mesh.Submeshes.push_back(run);
+		}
+		mesh.ComputeBounds();
+		return mesh;
+	}
+
+	struct World {
+		test::FixtureDevice Fixture;
+		render::SceneTarget Target{32, 32};
+		render::View View;
+		std::vector<scene::DrawInstance> Rows;
+		std::vector<core::CFrame> Joints;
+
+		World() {
+			REQUIRE(Fixture.VideoReady);
+			// Pixels kept on the host give CPU rays a cutout's holes.
+			REQUIRE(Fixture.Render.Initialise(nullptr, 1, true));
+			View.World = 71;
+			View.WorldName = core::Name("world:rays");
+			View.Target = &Target;
+		}
+		const render::View &Now() {
+			View.Instances = Rows;
+			View.JointFrames = Joints;
+			return View;
+		}
+		scene::DrawInstance &Add(const char *mesh, core::CFrame frame, core::Vector3 size) {
+			scene::DrawInstance row;
+			row.Source = Rows.size() + 1;
+			if (mesh != nullptr) row.Mesh = core::Name(mesh);
+			row.Frame = frame;
+			row.HalfExtent = size * 0.5f;
+			return Rows.emplace_back(row);
+		}
+		// Asks the device and waits for it, which only a test may do.
+		GeometryRayBatch Ask(std::span<const Ray> rays, const GeometryRayOptions &options = WHOLE) {
+			const GeometryRayTicket ticket = QueueGeometryRays(Fixture.Render, Now(), rays, options);
+			REQUIRE(ticket.IsValid());
+			return Wait(ticket);
+		}
+		GeometryRayBatch Wait(GeometryRayTicket ticket) {
+			GeometryRayBatch batch;
+			GeometryRayStatus status = GeometryRayStatus::Pending;
+			for (int tries = 0; tries < 10000 && status == GeometryRayStatus::Pending; ++tries) {
+				status = CollectGeometryRays(Fixture.Render, ticket, batch);
+				if (status == GeometryRayStatus::Pending) SDL_Delay(1);
+			}
+			REQUIRE(status == GeometryRayStatus::Ready);
+			return batch;
+		}
+		// One ray both ways, which must agree.
+		GeometryRayResult One(const Ray &ray, GeometryRayOptions options = WHOLE) {
+			const GeometryRayBatch device = Ask({&ray, 1}, options),
+								   host = TraceGeometryRays(Fixture.Render, Now(), {&ray, 1}, options);
+			REQUIRE(device.Results.size() == 1);
+			REQUIRE(host.Results.size() == 1);
+			CHECK(device.Complete);
+			CHECK(device.Results[0].Found == host.Results[0].Found);
+			CHECK(device.Results[0].Source == host.Results[0].Source);
+			CHECK(std::abs(device.Results[0].Distance - host.Results[0].Distance) < 1e-3f);
+			return device.Results[0];
+		}
+	};
+
+	Ray Towards(glm::vec3 from, glm::vec3 along) {
+		Ray ray;
+		ray.Origin = from;
+		ray.Direction = along;
+		return ray;
+	}
+
+	assets::TextureData Holes(uint32_t side) {
+		assets::TextureData image;
+		image.Width = image.Height = side;
+		image.Format = assets::TextureFormat::RGBA8;
+		for (uint32_t y = 0; y < side; ++y)
+			for (uint32_t x = 0; x < side; ++x) {
+				const float wave = std::sin(float(x) * 0.31f) * std::sin(float(y) * 0.23f);
+				for (const uint8_t value : {200, 180, 90, int(std::lround(127.5f + 127.5f * wave))})
+					image.Pixels.push_back(std::byte{value});
+			}
+		return image;
+	}
+}
+
+TEST_CASE("the device finds the hits the CPU finds", "[render][gpu][raytrace][.]") {
+	World world;
+	Renderer &renderer = world.Fixture.Render;
+	REQUIRE(renderer.AddMesh(core::Name("rays.rippled"), Sheet(24, 0.2f)));
+	REQUIRE(renderer.AddMesh(core::Name("rays.card"), Sheet(2, 0.0f)));
+	REQUIRE(renderer.AddMesh(core::Name("rays.skinned"), Sheet(12, 0.1f, true)));
+	REQUIRE(renderer.AddTexture(core::Name("rays.holes"), Holes(64)));
+	world.Joints = {{}, core::CFrame({0.1f, 0.2f, 0.4f}, glm::angleAxis(0.5f, glm::vec3(0, 1, 0)))};
+
+	std::mt19937 random(5);
+	std::uniform_real_distribution<float> where(-12.0f, 12.0f), angle(0.0f, 6.28f), size(1.0f, 6.0f);
+	const auto place = [&] {
+		const glm::vec3 at(where(random), where(random), where(random));
+		const glm::vec3 axis = glm::normalize(glm::vec3(where(random), where(random), where(random)));
+		return core::CFrame({at.x, at.y, at.z}, glm::angleAxis(angle(random), axis));
+	};
+	const char *const meshes[] = {"rays.rippled", "rays.card", "rays.skinned", nullptr};
+	for (uint32_t index = 0; index < 200; ++index) {
+		const char *const mesh = meshes[index % 4];
+		const core::CFrame frame = place();
+		const core::Vector3 extent{size(random), size(random), size(random)};
+		scene::DrawInstance &row = world.Add(mesh, frame, extent);
+		if (index % 4 == 1) {
+			row.Texture = core::Name("rays.holes");
+			row.Alpha = scene::AlphaMode::Transparency;
+			row.AlphaCutoff = 0.5f;
+		}
+		if (index % 4 == 2) row.SkinCount = 2;
+		if (index % 16 == 3) row.Transparency = 0.5f;
+		if (index % 16 == 5) row.Resample = scene::SurfaceResampleMode::Pixelated;
+		if (index % 16 == 4) row.CastShadow = false;
+	}
+
+	std::vector<Ray> rays(16384);
+	for (Ray &ray : rays) {
+		ray = Towards(
+			{where(random) * 1.5f, where(random) * 1.5f, where(random) * 1.5f},
+			{where(random), where(random), where(random)}
+		);
+		// Lengths vary, as distances are counted in them.
+		ray.Direction *= size(random) / glm::length(ray.Direction);
+	}
+	rays[0].Direction = {0, 0, -1};
+	rays[1].Direction = {1, 0, 0};
+	rays[2].Maximum = 0.25f;
+	rays[3].Minimum = 2.0f;
+
+	for (const GeometryRayOptions options :
+		 {WHOLE,
+		  GeometryRayOptions{.Blended = false, .Whole = true},
+		  GeometryRayOptions{.ShadowCasters = true, .Whole = true}}) {
+		const GeometryRayBatch device = world.Ask(rays, options);
+		const GeometryRayBatch host = TraceGeometryRays(renderer, world.Now(), rays, options);
+		REQUIRE(device.Results.size() == rays.size());
+		REQUIRE(host.Results.size() == rays.size());
+		CHECK(device.Complete);
+		uint32_t hits = 0, unlike = 0, backs = 0;
+		std::array<uint32_t, 4> kinds{};
+		for (size_t index = 0; index < rays.size(); ++index) {
+			const GeometryRayResult &a = device.Results[index], &b = host.Results[index];
+			const bool same = a.Found == b.Found && a.Source == b.Source && a.Triangle == b.Triangle &&
+							  a.MaterialRun == b.MaterialRun && a.Mesh == b.Mesh &&
+							  a.BackFace == b.BackFace &&
+							  std::abs(a.Distance - b.Distance) < 1e-4f * std::max(1.0f, b.Distance) &&
+							  std::abs(a.U - b.U) < 1e-2f && std::abs(a.V - b.V) < 1e-2f &&
+							  glm::distance(a.Normal, b.Normal) < 1e-3f;
+			unlike += same ? 0 : 1;
+			hits += b.Found ? 1 : 0;
+			backs += b.BackFace ? 1 : 0;
+			if (b.Found) ++kinds[(b.Source - 1) % 4];
+			if (b.Found && !options.Blended) CHECK((b.Source - 1) % 16 != 3);
+			if (b.Found && options.ShadowCasters) CHECK((b.Source - 1) % 16 != 4);
+		}
+		INFO(hits << " hits, " << unlike << " unlike");
+		CHECK(hits > rays.size() / 3);
+		CHECK(backs > 100);
+		CHECK(std::ranges::all_of(kinds, [](uint32_t count) { return count > 200; }));
+		// A ray along an edge may fall either side of it.
+		CHECK(unlike <= rays.size() / 4096);
+
+		// Any hit agrees on whether there is one.
+		GeometryRayOptions any = options;
+		any.AnyHit = true;
+		const GeometryRayBatch some = world.Ask(rays, any);
+		uint32_t disagree = 0;
+		for (size_t index = 0; index < rays.size(); ++index)
+			disagree += some.Results[index].Found != host.Results[index].Found ? 1 : 0;
+		CHECK(disagree <= rays.size() / 4096);
+	}
+}
+
+TEST_CASE("geometry rays follow moves, edits, poses and cutouts", "[render][gpu][raytrace][.]") {
+	World world;
+	Renderer &renderer = world.Fixture.Render;
+	const Ray ahead = Towards({0.2f, 0.1f, 0}, {0, 0, -1});
+
+	// An empty world, then the default part.
+	CHECK_FALSE(world.One(ahead).Found);
+	world.Add(nullptr, core::CFrame({0, 0, -5}), {2, 2, 2});
+	CHECK(std::abs(world.One(ahead).Distance - 4.0f) < 1e-3f);
+	world.Rows[0].Frame.Position.Z = -7;
+	const GeometryRayResult moved = world.One(ahead);
+	CHECK(std::abs(moved.Distance - 6.0f) < 1e-3f);
+	CHECK(moved.Normal.z > 0.999f);
+	CHECK_FALSE(moved.BackFace);
+
+	// A named mesh that is not here is absent; when it arrives it is hit, and an
+	// edit of its vertices moves the hit.
+	world.Rows.clear();
+	world.Add("rays.edited", core::CFrame({0, 0, -5}), {2, 2, 2});
+	GeometryRayBatch waiting = world.Ask({&ahead, 1});
+	CHECK_FALSE(waiting.Results[0].Found);
+	CHECK_FALSE(waiting.Complete);
+	assets::MeshData sheet = Sheet(4, 0.0f);
+	REQUIRE(renderer.AddMesh(core::Name("rays.edited"), sheet));
+	// The sheet's own plane, after a box a unit deep is fitted to it.
+	CHECK(std::abs(world.One(ahead).Distance - 5.0f) < 1e-3f);
+	std::vector<float> positions;
+	for (const assets::MeshVertex &vertex : sheet.Vertices)
+		for (const float value : {vertex.Position[0], vertex.Position[1], 0.25f})
+			positions.push_back(value);
+	MeshVertexPatch patch;
+	patch.Count = uint32_t(sheet.Vertices.size());
+	patch.Positions = positions;
+	patch.Fit = std::pair(core::Vector3{-0.5f, -0.5f, -0.5f}, core::Vector3{0.5f, 0.5f, 0.5f});
+	REQUIRE(renderer.PatchMesh(core::Name("rays.edited"), patch));
+	CHECK(std::abs(world.One(ahead).Distance - 4.5f) < 1e-3f);
+
+	// A pose swings the sheet's right edge away from the ray and back.
+	REQUIRE(renderer.AddMesh(core::Name("rays.posed"), Sheet(8, 0.0f, true)));
+	world.Rows.clear();
+	world.Add("rays.posed", core::CFrame({0, 0, -5}), {1, 1, 1}).SkinCount = 2;
+	world.Joints = {{}, {}};
+	const Ray edge = Towards({0.45f, 0.1f, 0}, {0, 0, -1});
+	CHECK(std::abs(world.One(edge).Distance - 5.0f) < 1e-3f);
+	world.Joints[1].Position.Z = 2;
+	// The sheet is flat, so its box is stretched to the row's depth by its width.
+	const float swung = world.One(edge).Distance;
+	CHECK(swung < 4.5f);
+	world.Joints[1].Position.Z = 0;
+	CHECK(std::abs(world.One(edge).Distance - 5.0f) < 1e-3f);
+
+	// A cutout lets a ray through its holes to what is behind.
+	assets::TextureData halves;
+	halves.Width = 2;
+	halves.Height = 1;
+	halves.Format = assets::TextureFormat::RGBA8;
+	for (const uint8_t value : {255, 255, 255, 0, 255, 255, 255, 255})
+		halves.Pixels.push_back(std::byte{value});
+	REQUIRE(renderer.AddTexture(core::Name("rays.halves"), halves));
+	world.Rows.clear();
+	scene::DrawInstance &card = world.Add("rays.edited", core::CFrame({0, 0, -5}), {2, 2, 2});
+	card.Texture = core::Name("rays.halves");
+	card.Alpha = scene::AlphaMode::Transparency;
+	card.AlphaCutoff = 0.5f;
+	world.Add(nullptr, core::CFrame({0, 0, -9}), {4, 4, 2});
+	CHECK(world.One(Towards({-0.5f, 0, 0}, {0, 0, -1})).Source == 2);
+	CHECK(world.One(Towards({0.5f, 0, 0}, {0, 0, -1})).Source == 1);
+	// A row gone from the list is gone from the answers.
+	world.Rows.erase(world.Rows.begin());
+	CHECK(world.One(Towards({0.5f, 0, 0}, {0, 0, -1})).Source == 2);
+}
+
+TEST_CASE("geometry ray batches are refused, bounded, late and spent", "[render][gpu][raytrace][.]") {
+	World world;
+	Renderer &renderer = world.Fixture.Render;
+	world.Add(nullptr, core::CFrame({0, 0, -5}), {2, 2, 2});
+	const Ray ray = Towards({0, 0, 0}, {0, 0, -1});
+
+	CHECK(RayCapabilityOf(renderer, RayBackend::Software).Available);
+	const RayCapability hardware = RayCapabilityOf(renderer, RayBackend::Hardware);
+	CHECK_FALSE(hardware.Available);
+	CHECK_FALSE(hardware.Reason.empty());
+
+	const auto refused = [&](std::span<const Ray> rays) {
+		CHECK_FALSE(QueueGeometryRays(renderer, world.Now(), rays).IsValid());
+		CHECK(TraceGeometryRays(renderer, world.Now(), rays).Results.empty());
+	};
+	refused({});
+	refused(std::vector<Ray>(MAXIMUM_GEOMETRY_RAYS + 1, ray));
+	Ray bad = ray;
+	bad.Origin.x = std::numeric_limits<float>::quiet_NaN();
+	refused({&bad, 1});
+	bad = ray;
+	bad.Direction = {};
+	refused({&bad, 1});
+	bad = ray;
+	bad.Maximum = -1.0f;
+	refused({&bad, 1});
+
+	// Without `Whole` a call does a frame's worth of work, which a small world is.
+	std::vector<GeometryRayTicket> tickets;
+	for (size_t index = 0; index < MAXIMUM_GEOMETRY_RAY_BATCHES; ++index) {
+		tickets.push_back(QueueGeometryRays(renderer, world.Now(), {&ray, 1}));
+		CHECK(tickets.back().IsValid());
+	}
+	CHECK_FALSE(QueueGeometryRays(renderer, world.Now(), {&ray, 1}).IsValid());
+	GeometryRayBatch batch;
+	CHECK(CollectGeometryRays(renderer, {}, batch) == GeometryRayStatus::Unknown);
+	DropGeometryRays(renderer, tickets.back());
+	CHECK(CollectGeometryRays(renderer, tickets.back(), batch) == GeometryRayStatus::Unknown);
+	tickets.pop_back();
+
+	// The world moves on; a late answer names the row it was asked about.
+	world.Rows[0].Source = 40;
+	const GeometryRayTicket later = QueueGeometryRays(renderer, world.Now(), {&ray, 1});
+	CHECK(later.IsValid());
+	for (const GeometryRayTicket ticket : tickets) {
+		batch = world.Wait(ticket);
+		REQUIRE(batch.Results.size() == 1);
+		CHECK(batch.Results[0].Source == 1);
+		CHECK(std::abs(batch.Results[0].Distance - 4.0f) < 1e-3f);
+		CHECK(CollectGeometryRays(renderer, ticket, batch) == GeometryRayStatus::Unknown);
+	}
+	CHECK(world.Wait(later).Results[0].Source == 40);
+	// A batch still waiting at shutdown is given back with the device.
+	CHECK(QueueGeometryRays(renderer, world.Now(), {&ray, 1}).IsValid());
+}

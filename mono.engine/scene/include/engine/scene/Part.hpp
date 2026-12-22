@@ -38,6 +38,7 @@ namespace engine::ecs {
 }
 
 namespace engine::scene {
+	struct CollisionShapes;
 
 	// Everything that decides what one part is.
 	//
@@ -55,10 +56,10 @@ namespace engine::scene {
 		core::Vector3 Size{1.0f, 1.0f, 1.0f};
 
 		// What it feels like, naming a row in the world's `SurfaceTable`.
-		core::Name Material;
+		core::Name Material{};
 
 		// What it looks like, naming a mesh a presentation module resolves.
-		core::Name Mesh;
+		core::Name Mesh{};
 
 		// Which `BasePart` class to mint, or an invalid id for a plain `Part`.
 		//
@@ -70,7 +71,7 @@ namespace engine::scene {
 		// `BasePart` is refused rather than half-built.
 		//
 		// @since v0.15
-		ecs::ClassId Class;
+		ecs::ClassId Class{};
 
 		// What it collides as.
 		ShapeKind Shape = ShapeKind::Box;
@@ -114,7 +115,12 @@ namespace engine::scene {
 	// @since v0.10
 	core::CFrame PivotOf(const ecs::Store &store, ecs::Entity instance);
 
-	// Moves an instance so its handle lands on `target`.
+	// Moves an instance so its handle lands on `target`, and everything inside
+	// it along with it.
+	//
+	// The placements of a model's parts stay as they were relative to the model,
+	// so pivoting a model moves the whole of it. Writing `CFrame` moves the one
+	// instance.
 	//
 	// **The inverse of `PivotOf`, and that is the whole of it**: the placement
 	// that puts the pivot at the target is `target * Offset⁻¹`. Doing it the
@@ -237,9 +243,12 @@ namespace engine::scene {
 	// two different amounts depending on who is asking.
 	//
 	// @param collider The shape and its half-extents.
+	// @param shapes   The world's baked shapes, or null. A compound found there
+	//                 has the volume of its hulls, and the box of its extent
+	//                 otherwise.
 	// @return The volume, or zero for a shape with no extent.
 	// @since v0.14
-	float VolumeOf(const Collider &collider);
+	float VolumeOf(const Collider &collider, const CollisionShapes *shapes = nullptr);
 
 	// What a part weighs, in kilograms.
 	//
@@ -255,9 +264,15 @@ namespace engine::scene {
 	// @param collider   The shape it collides as.
 	// @param body       Its rigid body.
 	// @param properties Its overrides, or null for a part that has none.
+	// @param shapes     The world's baked shapes, per `VolumeOf`.
 	// @return The mass the solver should use. Never negative.
 	// @since v0.14
-	float MassOf(const Collider &collider, const RigidBody &body, const PhysicsProperties *properties);
+	float MassOf(
+		const Collider &collider,
+		const RigidBody &body,
+		const PhysicsProperties *properties,
+		const CollisionShapes *shapes = nullptr
+	);
 
 	// Registers the whole scene class tree, once per process.
 	//

@@ -1,7 +1,9 @@
 #include "LuauBindings.hpp"
 
 #include <engine/core/Log.hpp>
+#include <engine/scene/streaming/CellSimulation.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <lualib.h>
@@ -17,9 +19,9 @@ namespace engine::script {
 
 	std::string ReportFailedThread(lua_State *thread, std::string_view fallback) {
 		LuauContext &context = ContextOf(thread);
-		const char *message = lua_tostring(thread, -1);
+		const char *message = ErrorText(thread, -1);
 		std::string failure = message != nullptr ? message : std::string(fallback);
-		if (const char *trace = lua_debugtrace(thread); trace != nullptr) {
+		if (const std::string trace = ThreadTrace(thread); !trace.empty()) {
 			failure += "\n";
 			failure += trace;
 		}
@@ -39,6 +41,7 @@ namespace engine::script {
 		if (parent == nullptr) {
 			context.ThreadSources.erase(thread);
 			context.InvocationSources.erase(thread);
+			context.Labels.Drop(thread);
 		} else {
 			context.ThreadSources.insert_or_assign(thread, ExecutionSource(parent));
 		}
@@ -50,7 +53,9 @@ namespace engine::script {
 			luaL_errorL(state, "too many retained script values");
 		const CallbackRef handle = ++context.NextRetainedValue;
 		const int registry = lua_ref(state, index);
-		context.RetainedValues.emplace(handle, LuauContext::RetainedValue{registry, ExecutionSource(state)});
+		const ecs::Entity source = ExecutionSource(state);
+		context.RetainedValues.emplace(handle, LuauContext::RetainedValue{registry, source});
+		context.RetainedSources[source]++;
 		return handle;
 	}
 
@@ -76,6 +81,8 @@ namespace engine::script {
 		const auto found = context.RetainedValues.find(reference);
 		if (found == context.RetainedValues.end()) return;
 		const int registry = found->second.Registry;
+		if (const auto source = context.RetainedSources.find(found->second.Source); --source->second == 0)
+			context.RetainedSources.erase(source);
 		context.RetainedValues.erase(found);
 		lua_unref(state, registry);
 	}
@@ -99,6 +106,43 @@ namespace engine::script {
 		return status;
 	}
 
+	std::string ResumeLuauValue(lua_State *state, int arguments, int results, std::string_view fallback) {
+		LuauContext &context = ContextOf(state);
+		const auto pending = context.InvocationSources.find(state);
+		const ecs::Entity source =
+			pending != context.InvocationSources.end() ? pending->second : ExecutionSource(state);
+		context.InvocationSources.erase(state);
+
+		std::string failure;
+		int returned = 0;
+		if ((source != ecs::NULL_ENTITY && !context.World->Alive(source)) ||
+			lua_isnil(state, -arguments - 1)) {
+			lua_pop(state, arguments + 1);
+		} else {
+			const LuauContext::HandlerThread handler = AcquireHandlerThread(state, source);
+			lua_xmove(state, handler.Thread, arguments + 1);
+			const int status = lua_resume(handler.Thread, state, arguments);
+			if (status == LUA_OK) {
+				returned = std::min(results, lua_gettop(handler.Thread));
+				for (int index = 1; index <= returned; index++)
+					lua_xpush(handler.Thread, state, index);
+			} else if (status != LUA_YIELD) {
+				failure = ReportFailedThread(handler.Thread, fallback);
+			} else if (!ThreadIsScheduled(context, handler.Thread)) {
+				failure = "a callback yielded without a deterministic resume source";
+			}
+			ReleaseHandlerThread(state, handler, status);
+		}
+		for (; returned < results; returned++)
+			lua_pushnil(state);
+		return failure;
+	}
+
+	void RequireSuspendable(lua_State *state) {
+		if (lua_isyieldable(state) == 0)
+			luaL_errorL(state, "this callback has to answer at once and cannot wait; use task.spawn");
+	}
+
 	void ReapLuauSources(lua_State *state, ecs::Entity stopped) {
 		LuauContext &context = ContextOf(state);
 		const uint64_t identity = context.World->Identity();
@@ -108,16 +152,22 @@ namespace engine::script {
 			return;
 		context.ReapedIdentity = identity;
 		context.ReapedLayout = layout;
+		const auto gone = [&](ecs::Entity source) {
+			return source != ecs::NULL_ENTITY && (source == stopped || !context.World->Alive(source));
+		};
+		if (std::ranges::none_of(context.RetainedSources, [&](const auto &entry) {
+				return gone(entry.first);
+			}))
+			return;
 		std::vector<CallbackRef> dead;
 		for (const auto &[reference, value] : context.RetainedValues)
-			if (value.Source != ecs::NULL_ENTITY &&
-				(value.Source == stopped || !context.World->Alive(value.Source)))
-				dead.push_back(reference);
+			if (gone(value.Source)) dead.push_back(reference);
 		for (const CallbackRef reference : dead) {
 			context.Signals.DropCallback(reference);
 			context.Actions.DropCallback(reference);
 			context.RenderSteps.DropCallback(reference);
 			context.Subscriptions.DropCallback(reference);
+			context.Callbacks.DropCallback(reference);
 			context.Scopes.DropCallback(reference, true);
 			context.Tasks.Cancel(reference);
 			std::erase_if(context.HostCallbacks, [reference](const auto &entry) {
@@ -131,6 +181,14 @@ namespace engine::script {
 				lua_State *thread = found->first;
 				context.WaitTicks.erase(thread);
 				context.PendingArguments.erase(thread);
+				context.ModuleWaits.erase(thread);
+				context.PendingErrors.erase(thread);
+				std::erase_if(context.AwaitedAnswers, [&](const auto &entry) {
+					if (entry.second != thread) return false;
+					ForgetRemoteQuestion(*context.World, entry.first);
+					return true;
+				});
+				DropLuauInvocation(context, thread);
 				std::erase_if(context.AwaitedTickets, [thread](const auto &entry) {
 					return entry.second == thread;
 				});
@@ -154,6 +212,29 @@ namespace engine::script {
 		}
 	}
 
+	CallbackRef RetainLuauThread(LuauContext &context, lua_State *thread) {
+		lua_pushthread(thread);
+		const CallbackRef reference = RetainLuauValue(thread, -1);
+		lua_pop(thread, 1);
+
+		// `insert_or_assign` for the reason `LuauBus.cpp` gives: a thread
+		// that suspends twice must not leave the first reference behind.
+		context.Threads.insert_or_assign(thread, reference);
+		return reference;
+	}
+
+	void ResumeLuauThreadLater(LuauContext &context, CallbackRef reference, int arguments) {
+		lua_State *const thread = [&] {
+			PushLuauValue(context.State, reference);
+			lua_State *held = lua_isthread(context.State, -1) ? lua_tothread(context.State, -1) : nullptr;
+			lua_pop(context.State, 1);
+			return held;
+		}();
+		if (thread == nullptr) return;
+		context.Tasks.Defer(reference);
+		context.PendingArguments.insert_or_assign(thread, arguments);
+	}
+
 	namespace {
 		// Takes a ref to a thread and remembers which ref it is.
 		//
@@ -162,14 +243,7 @@ namespace engine::script {
 		// join the two. Keyed on the `lua_State *`, which is a thread's identity
 		// for as long as the ref keeps it alive.
 		CallbackRef RetainThread(LuauContext &context, lua_State *thread) {
-			lua_pushthread(thread);
-			const CallbackRef reference = RetainLuauValue(thread, -1);
-			lua_pop(thread, 1);
-
-			// `insert_or_assign` for the reason `LuauBus.cpp` gives: a thread
-			// that suspends twice must not leave the first reference behind.
-			context.Threads.insert_or_assign(thread, reference);
-			return reference;
+			return RetainLuauThread(context, thread);
 		}
 
 		void ReleaseThread(LuauContext &context, lua_State *thread, CallbackRef reference) {
@@ -189,6 +263,7 @@ namespace engine::script {
 		int TaskWait(lua_State *state) {
 			LuauContext &context = UpvalueContext(state);
 			const double seconds = luaL_optnumber(state, 1, 0.0);
+			RequireSuspendable(state);
 
 			const uint64_t ticks = context.Clock.CountFor(*context.World, seconds);
 			const CallbackRef reference = RetainThread(context, state);
@@ -237,9 +312,11 @@ namespace engine::script {
 				if (found != context.Threads.end() && found->second != reference)
 					ReleaseThread(context, thread, reference);
 			} else {
-				const char *message = lua_tostring(thread, -1);
+				// A failure ends the spawned thread and not the one that spawned
+				// it, the same as it does for a deferred or delayed one.
+				std::string failure = ReportFailedThread(thread, "a spawned task failed");
+				if (context.SpawnFailure.empty()) context.SpawnFailure = std::move(failure);
 				ReleaseThread(context, thread, reference);
-				luaL_errorL(state, "task.spawn: %s", message != nullptr ? message : "the thread failed");
 			}
 
 			// The thread object, so a script can `task.cancel` it.
@@ -313,6 +390,8 @@ namespace engine::script {
 			if (cancelled) {
 				context.WaitTicks.erase(thread);
 				context.PendingArguments.erase(thread);
+				context.PendingErrors.erase(thread);
+				DropLuauInvocation(context, thread);
 				ReleaseThread(context, thread, reference);
 			}
 
@@ -407,7 +486,9 @@ namespace engine::script {
 				context.PendingArguments.erase(queued);
 			}
 
-			const int status = lua_resume(thread, nullptr, arguments);
+			const int status = context.PendingErrors.erase(thread) != 0
+								   ? lua_resumeerror(thread, nullptr)
+								   : lua_resume(thread, nullptr, arguments);
 			if (status == LUA_YIELD) {
 				// Yielded again, and `TaskWait` has already re-registered it
 				// under a fresh ref. The old one is released here rather than
@@ -429,6 +510,12 @@ namespace engine::script {
 		// beat - so the deferred pass sees everything the delayed one did. The
 		// other order would make `task.defer` mean "before some of this tick"
 		// depending on what else was scheduled.
+		if (context.Tasks.Holds() || scene::AnythingRests(*context.World))
+			context.Tasks.Hold(context.Clock.Now(*context.World), [&](CallbackRef reference) {
+				const auto found = context.RetainedValues.find(reference);
+				return found != context.RetainedValues.end() &&
+					   context.World->Has<scene::Suspended>(found->second.Source);
+			});
 		context.Tasks.Advance(context.Clock.Now(*context.World), resume);
 		context.Tasks.DrainDeferred(resume);
 		return firstError;

@@ -3,9 +3,12 @@
 
 #include "PartInternal.hpp"
 
-#include <engine/scene/SurfaceAppearance.hpp>
+#include <engine/scene/Sounds.hpp>
+#include <engine/scene/characters/MotorRigs.hpp>
 #include <engine/scene/deform/MeshDeformers.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
+#include <engine/scene/materials/MaterialRef.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 
 namespace engine::scene {
@@ -127,13 +130,16 @@ namespace engine::scene {
 			// would silently make every part a different shape than it says.
 			ecs::EnumTable::Register(
 				ShapeKindEnum().Text(),
-				std::array<std::string_view, 6>{"Box", "Sphere", "Cylinder", "Hull", "Mesh", "Capsule"}
+				std::array<std::string_view, 7>{
+					"Box", "Sphere", "Cylinder", "Hull", "Mesh", "Capsule", "PreciseConvexDecomposition"
+				}
 			);
 
-			// The default collision group, so `CollisionGroup` reads back
-			// something a script can compare rather than an invalid name on a
-			// part nobody configured.
-			spatial::CollisionGroups::Register(spatial::CollisionGroups::DEFAULT);
+			// In `CollisionDetection`'s order, for the same reason.
+			ecs::EnumTable::Register(
+				CollisionDetectionEnum().Text(),
+				std::array<std::string_view, 3>{"Swept", "Discrete", "Continuous"}
+			);
 
 			// **`ecs`'s, not this module's.** `Instance`, `Name` and `Parent`
 			// all project components `ecs` owns, and they were declared here
@@ -274,11 +280,11 @@ namespace engine::scene {
 			// under Workspace. `scene::MakeCharacter` is its first caller.
 			const ecs::ClassId modelClass = ecs::Classes::Register("Model", pvInstance, {});
 
-			// A semantic container for structural destruction. It intentionally adds
-			// no component: the hierarchy is the group membership, and a second list
-			// would become stale as soon as an author reparents one piece.
-			const ecs::ClassId breakGroupClass = ecs::Classes::Register("BreakGroup", modelClass, {});
-			(void)breakGroupClass;
+			// A structure that comes apart. The hierarchy is the group's membership,
+			// and its component holds only how it breaks.
+			const std::array breakPolicy{ecs::Components::Of<BreakGroup>()};
+			const ecs::ClassId breakGroupClass =
+				ecs::Classes::Register("BreakGroup", modelClass, breakPolicy);
 
 			// A WorldRoot is a Model whose descendants form a self-contained scene.
 			// Workspace and WorldModel share this ancestry, so `IsA("WorldRoot")`
@@ -310,14 +316,13 @@ namespace engine::scene {
 
 			// **A `MeshPart` is a `BasePart` whose mesh came from somewhere
 			// else**, and that is the whole of the difference. It adds no
-			// component: `Visual::Mesh` already names a mesh and
-			// `SurfaceAppearance::ColourMap` already names a texture, both on
-			// `BasePart`, because a plain `Part` may name a built-in and a
-			// texture just as legitimately.
+			// component: `Visual::Mesh` already names a mesh, on `BasePart`,
+			// because a plain `Part` may name a built-in just as legitimately.
+			// Its textures are a `Material`'s, as any part's are.
 			//
 			// So what the class is *for* is the vocabulary. A script written
 			// against Roblox says `Instance.new("MeshPart")` and reads
-			// `.MeshId` and `.TextureID`, and a class tree that made it say
+			// `.MeshId`, and a class tree that made it say
 			// `Part` and `.Mesh` would be a migration nobody asked for -
 			// `scene/AGENTS.md`'s argument for keeping the tree Roblox's,
 			// applied to the class v0.9 exists to add.
@@ -387,14 +392,16 @@ namespace engine::scene {
 			// server has no mixer; the client walks these rows and drives
 			// `engine::audio`, which is the same split `Visual::Mesh` has
 			// against the renderer.
-			const std::array emitter{ecs::Components::Of<Sound>()};
+			const std::array emitter{
+				ecs::Components::Of<Sound>(),
+				ecs::Components::Of<SoundPlayback>(),
+				ecs::Components::Of<SoundProgress>()
+			};
 			const ecs::ClassId soundClass = ecs::Classes::Register("Sound", instance, emitter);
 
-			// A group is a named parent for sounds. Its mixer controls deliberately
-			// do not exist until the client mixer can consume them: exposing Volume
-			// or playback controls first would accept authored state that changes no
-			// audio. Keeping the instance class now preserves imported UI trees.
-			ecs::Classes::Register("SoundGroup", instance, {});
+			// A level that sounds and other groups share.
+			const std::array soundGroup{ecs::Components::Of<SoundGroup>()};
+			ecs::Classes::Register("SoundGroup", instance, soundGroup);
 
 			// **An `Attachment` is an `Instance` and not a `PVInstance`**, which
 			// is `Sound`'s omission for a related reason. A `PVInstance` carries a
@@ -443,6 +450,10 @@ namespace engine::scene {
 			const std::array body{ecs::Components::Of<Humanoid>()};
 			const ecs::ClassId humanoidClass = ecs::Classes::Register("Humanoid", instance, body);
 
+			// Roblox's `HumanoidStateType`, accepted wherever a state name is. The
+			// state itself is a name, so a controller may have others.
+			ecs::EnumTable::Register("HumanoidStateType", HUMANOID_STATES);
+
 			// The key names, so a script can say `Enum.KeyCode.Space` and be told
 			// when it is wrong. **Generated from `Describe` rather than typed out
 			// beside the enum**, which is the rule `NormalId` already follows here
@@ -474,6 +485,17 @@ namespace engine::scene {
 			// file as an unknown type.
 			ecs::EnumTable::Register(
 				"UserInputState", std::array<std::string_view, 3>{"Begin", "Change", "End"}
+			);
+
+			// What `TouchSwipe` reports and what `UserInputService.PreferredInput`
+			// answers, beside the state for the same reason.
+			std::array<std::string_view, static_cast<size_t>(SwipeDirection::Count)> swipes{};
+			for (size_t index = 0; index < swipes.size(); index++) {
+				swipes[index] = Describe(static_cast<SwipeDirection>(index));
+			}
+			ecs::EnumTable::Register("SwipeDirection", swipes);
+			ecs::EnumTable::Register(
+				"PreferredInput", std::array<std::string_view, 3>{"KeyboardAndMouse", "Gamepad", "Touch"}
 			);
 
 			ecs::EnumTable::Register(
@@ -584,6 +606,9 @@ namespace engine::scene {
 			const std::array vectorValue{ecs::Components::Of<Vector3Value>()};
 			const ecs::ClassId vector3Value = ecs::Classes::Register("Vector3Value", valueBase, vectorValue);
 
+			const std::array rayValue{ecs::Components::Of<RayValue>()};
+			(void)ecs::Classes::Register("RayValue", valueBase, rayValue);
+
 			// --- the forward-declared classes --------------------------------
 			//
 			// Registered rather than left until something reads them, which is
@@ -661,14 +686,15 @@ namespace engine::scene {
 			);
 			ecs::EnumTable::Register(
 				VolumeChannelEnum().Text(),
-				std::array<std::string_view, 4>{"Fog", "Humidity", "Condensate", "Rain"}
+				std::array<std::string_view, 5>{"Fog", "Humidity", "Condensate", "Rain", "Debris"}
 			);
 			ecs::EnumTable::Register(LensShapeEnum().Text(), std::array<std::string_view, 1>{"Sphere"});
 			ecs::EnumTable::Register(
 				ParticleResponseEnum().Text(), std::array<std::string_view, 3>{"Bounce", "Stick", "Die"}
 			);
 			ecs::EnumTable::Register(
-				ParticleChannelEnum().Text(), std::array<std::string_view, 4>{"Rain", "Snow", "Hail", "All"}
+				ParticleChannelEnum().Text(),
+				std::array<std::string_view, 5>{"Rain", "Snow", "Hail", "All", "Debris"}
 			);
 
 			// **The sky, both halves of it under `Lighting`.** Neither is a
@@ -758,12 +784,19 @@ namespace engine::scene {
 			ecs::Classes::SetCreatable(jointInstanceClass, false);
 			const ecs::ClassId weldClass = ecs::Classes::Register("Weld", jointInstanceClass, {});
 
+			// Adds the bone it moves. The motor itself joins the same two parts.
+			const std::array motor{ecs::Components::Of<MotorJoint>()};
+			const ecs::ClassId motorClass = ecs::Classes::Register("Motor6D", jointInstanceClass, motor);
+
 			const std::array directWeld{ecs::Components::Of<WeldConstraint>()};
 			const ecs::ClassId weldConstraintClass =
 				ecs::Classes::Register("WeldConstraint", instance, directWeld);
 
 			ecs::EnumTable::Register(
 				"ConstraintMotion", std::array<std::string_view, 3>{"Locked", "Limited", "Free"}
+			);
+			ecs::EnumTable::Register(
+				ActuatorTypeEnum().Text(), std::array<std::string_view, 3>{"None", "Motor", "Servo"}
 			);
 
 			// The prototypes. **X is the joint's axis throughout**, matching
@@ -812,6 +845,7 @@ namespace engine::scene {
 				ecs::Classes::Default(springClass, spring);
 			}
 			(void)weldClass;
+			(void)motorClass;
 
 			const PartClasses classes{
 				instance,
@@ -875,6 +909,7 @@ namespace engine::scene {
 				springClass,
 				jointInstanceClass,
 				weldClass,
+				motorClass,
 				weldConstraintClass
 			};
 			RegisterClassProperties(classes);
@@ -989,6 +1024,13 @@ namespace engine::scene {
 			RegisterClothStrandClasses(instance);
 			// Post-skin deformers and `MeshPart.ContactField`. Appended to keep existing class ids.
 			RegisterMeshDeformerClasses(instance);
+			// Tornadoes inside a weather layer. Appended to keep existing class ids.
+			const ecs::ClassId weatherVortex = ecs::Classes::Register(
+				"WeatherVortex", instance, std::array{ecs::Components::Of<WeatherVortex>()}
+			);
+			RegisterWeatherVortexProperties(weatherVortex);
+			TagDeclaredProperties(weatherVortex, core::Name("Weather"));
+			TagProperty(weatherVortex, "Enabled", "Behavior");
 
 			return part;
 		}

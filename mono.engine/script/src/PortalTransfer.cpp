@@ -2,6 +2,7 @@
 
 #include <engine/assets/ContentHash.hpp>
 #include <engine/core/Bytes.hpp>
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
@@ -647,22 +648,26 @@ namespace engine::script {
 				record.Receipt.Stage != PortalTransferStage::Prepared &&
 				record.Receipt.Stage != PortalTransferStage::Cancelling)
 				return;
-			// A wormhole body this world never froze, or one still parked in the throat,
-			// carries on as it is. A journal replay froze a body that is not riding.
-			if (store.Alive(record.Root) && record.Wormhole &&
-				(!record.BaselineSealed || store.Has<scene::WormholeRider>(record.Root))) {
+			// Only the seal takes anything off the body. Until then it is live here,
+			// and what it did or suffered since the offer stands.
+			const bool frozen = record.Receipt.Fence.BaselineId != 0;
+			if (frozen && store.Alive(record.Root)) {
 				// A throat rider stays parked: unseal it and the rider step carries on.
-				if (auto *rider = store.GetMutable<scene::WormholeRider>(record.Root)) rider->Sealed = false;
-				if (record.HadOwner) store.Set(record.Root, record.OriginalOwner);
-			} else if (store.Alive(record.Root)) {
-				store.Set(record.Root, record.OriginalMotion);
-				if (record.WasSimulated) store.Set(record.Root, scene::Simulated{});
-				if (record.WasSleeping) (void)physics::SetSleeping(store, record.Root, true);
+				// A journal replay froze a body that is not riding.
+				if (auto *rider =
+						record.Wormhole ? store.GetMutable<scene::WormholeRider>(record.Root) : nullptr) {
+					rider->Sealed = false;
+				} else {
+					store.Set(record.Root, record.OriginalMotion);
+					if (record.WasSimulated) store.Set(record.Root, scene::Simulated{});
+					if (record.WasSleeping) (void)physics::SetSleeping(store, record.Root, true);
+				}
 				if (record.HadOwner) store.Set(record.Root, record.OriginalOwner);
 			}
 			record.HeldPrepared.reset();
 			if (store.Alive(record.Humanoid)) {
-				store.Set(record.Humanoid, record.OriginalHumanoid);
+				if (auto *humanoid = frozen ? store.GetMutable<scene::Humanoid>(record.Humanoid) : nullptr)
+					humanoid->Enabled = record.OriginalHumanoid.Enabled;
 				if (record.Move.Sequence != 0) {
 					WritePlayerMove(
 						store,
@@ -674,7 +679,7 @@ namespace engine::script {
 				}
 			}
 			for (const auto &held : record.Animation) {
-				if (!store.Alive(held.Owner)) continue;
+				if (!frozen || !store.Alive(held.Owner)) continue;
 				if (held.Animator) store.Set(held.Owner, *held.Animator);
 				if (held.Track) store.Set(held.Owner, *held.Track);
 			}
@@ -1406,8 +1411,10 @@ namespace engine::script {
 					store.Remove<scene::Motion>(record.Root);
 					store.Remove<scene::Simulated>(record.Root);
 					store.Remove<scene::NetworkOwner>(record.Root);
-					if (auto *steering = store.GetMutable<scene::Humanoid>(record.Humanoid))
+					if (auto *steering = store.GetMutable<scene::Humanoid>(record.Humanoid)) {
+						record.OriginalHumanoid = *steering;
 						steering->Enabled = false;
+					}
 					// The rider is H too: it stops where the baseline says it is.
 					if (auto *rider = store.GetMutable<scene::WormholeRider>(record.Root))
 						rider->Sealed = true;
@@ -2312,6 +2319,18 @@ namespace engine::script {
 		store.SetResource(state);
 		return true;
 	}
+	void AbandonPortalTransfers(ecs::Store &store) {
+		if (auto *state = State(store)) {
+			for (auto &record : state->Out) {
+				if (record.Receipt.Stage == PortalTransferStage::Committing)
+					RetireSource(store, record);
+				else
+					Restore(store, record, "the world was brought back on another host");
+			}
+			store.RemoveResource<TransferState>();
+		}
+		store.SetResource(scene::BodyIdentityAuthority{});
+	}
 	uint64_t PortalTransferIncarnation(const ecs::Store &store) {
 		const auto *state = State(store);
 		return state == nullptr ? 0 : state->Incarnation;
@@ -2588,6 +2607,18 @@ namespace engine::script {
 			}
 			return std::nullopt;
 		}
+
+		// Withdraws an offer whose rider came back out before the band. A sealed
+		// one is past turning back, and a journal replay has no rider to ask.
+		void TurnBack(const ecs::Store &store, Outgoing &record) {
+			if (!Active(record) || record.Receipt.Stage == PortalTransferStage::Cancelling ||
+				record.Receipt.Fence.BaselineId != 0)
+				return;
+			record.Receipt.Stage = PortalTransferStage::Cancelling;
+			record.Receipt.Diagnostic = WORMHOLE_TURNED_BACK;
+			record.HeldPrepared.reset();
+			record.RetryAt = store.Time().Tick;
+		}
 	}
 
 	bool BeginWormholeTransfer(ecs::Store &store, Entity rider, PortalTransferId &out, std::string &failure) {
@@ -2626,6 +2657,16 @@ namespace engine::script {
 				rider.Kind == scene::WormholeRiderKind::Character)
 				riders.push_back(entity);
 		});
+		// A body can be out of the throat, or into another one, within the tick
+		// that turned it. Left alone its offer would wait for a band it is not
+		// going to reach, and hold off every later crossing of that body.
+		for (auto &record : state->Out) {
+			if (!record.Wormhole || !Active(record)) continue;
+			const auto *rider = store.Get<scene::WormholeRider>(record.Root);
+			const auto destination = rider != nullptr ? WormholeDestination(store, *rider) : std::nullopt;
+			if (!destination || destination->first != record.Receipt.DestinationWorld)
+				TurnBack(store, record);
+		}
 		for (const Entity entity : riders) {
 			const scene::WormholeRider rider = *store.Get<scene::WormholeRider>(entity);
 			const auto destination = WormholeDestination(store, rider);
@@ -2656,14 +2697,8 @@ namespace engine::script {
 				continue;
 			}
 			if (!wanted) {
-				// Cancel: back across w = 0 before the band. Nothing was sealed.
-				if (record->Receipt.Stage == PortalTransferStage::Preparing ||
-					(record->Receipt.Stage == PortalTransferStage::Prepared && !record->BaselineSealed)) {
-					record->Receipt.Stage = PortalTransferStage::Cancelling;
-					record->Receipt.Diagnostic = WORMHOLE_TURNED_BACK;
-					record->HeldPrepared.reset();
-					record->RetryAt = store.Time().Tick;
-				}
+				// Back across w = 0 before the band.
+				TurnBack(store, *record);
 				continue;
 			}
 			if (committed && !record->WormholeCommitted) {
@@ -2877,6 +2912,7 @@ namespace engine::script {
 				PumpPortalTransfers(store);
 				PumpNativeMoves(store);
 			});
+		scheduler.SetCategory("portal.transfer.pump", core::ProfileCategory::Portals);
 		// After the rider step, so the rider's authority state is this tick's.
 		if (!scheduler.HasSystem("wormhole.transfer", ecs::Phase::PostSimulation))
 			scheduler.Add(
@@ -2885,6 +2921,7 @@ namespace engine::script {
 				[](ecs::Store &store) { PumpWormholeTransfers(store); },
 				ecs::SystemOrder{{}, {}, {}, {"wormhole.ride"}}
 			);
+		scheduler.SetCategory("wormhole.transfer", core::ProfileCategory::Portals);
 		if (!scheduler.HasSystem("portal.transfer.motion", ecs::Phase::Replication))
 			scheduler.Add("portal.transfer.motion", ecs::Phase::Replication, [](ecs::Store &store) {
 				auto *state = State(store);
@@ -2919,6 +2956,7 @@ namespace engine::script {
 					core::Metrics::Count("world.portal.motion.samples", 1);
 				}
 			});
+		scheduler.SetCategory("portal.transfer.motion", core::ProfileCategory::Portals);
 	}
 	std::vector<PortalTransferReceipt> PortalTransferReceipts(const ecs::Store &store) {
 		std::vector<PortalTransferReceipt> receipts;

@@ -24,6 +24,8 @@
 #include "diagnostics/RenderStageProbe.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "pipeline/PipelineCompiler.hpp"
+#include "pipeline/PipelineRecorder.hpp"
+#include "pipeline/TargetPipelines.hpp"
 #include "portal/CaptureAtlas.hpp"
 #include "portal/PortalCaptureTreeImport.hpp"
 #include "portal/SurfaceCaptureCache.hpp"
@@ -37,6 +39,8 @@
 #include "resources/ResourcePreview.hpp"
 #include "resources/ShaderBinary.hpp"
 #include "resources/Tessellation.hpp"
+#include "resources/TextureDraw.hpp"
+#include "weather/GpuParticleFieldUniforms.hpp"
 #include "weather/WeatherGpu.hpp"
 #include "weather/WeatherTemporal.hpp"
 
@@ -53,9 +57,7 @@
 #include <engine/render/Renderer.hpp>
 #include <engine/render/capture/DataFactoryHookBind.hpp>
 #include <engine/render/capture/VisibilityObservation.hpp>
-#include <engine/render/pipeline/PipelineObserver.hpp>
 #include <engine/render/portal/PortalImageImport.hpp>
-#include <engine/render/raytrace/Bvh.hpp>
 #include <engine/render/resources/MeshTable.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/render/resources/TextureTable.hpp>
@@ -87,12 +89,15 @@
 #include <vector>
 
 namespace engine::render {
+	struct BodyDevice;
+	struct RayTraceState;
 	class StartupCompilation;
 	struct WormholeResources;
 	struct RainResources;
 	struct RainWorld;
 	struct ReflectionResources;
 	struct HighlightResources;
+	struct AdornmentResources;
 	// Which half of the two-pass transparent-layer capture a draw records.
 	enum class TransparentLayerPhase : uint8_t { None, Nearest, Colour };
 
@@ -116,6 +121,8 @@ namespace engine::render {
 		DeviceCaps Caps;
 		ImageGraphGpuState ImageGraphs;
 		bool EnsureImageGraphPipelines();
+		// The compute pipeline that writes one intermediate format, created on first use.
+		SDL_GPUComputePipeline *ImageGraphPipeline(SDL_GPUTextureFormat);
 		// Creates the publication pipeline for one target slot on first use.
 		bool EnsureImageGraphPublication(size_t slot);
 		ImageGraphEvaluation AdvanceImageGraphJob(
@@ -123,7 +130,7 @@ namespace engine::render {
 			const imagegraph::ExecutionPlan &,
 			std::span<SDL_GPUTexture *const> sourceTextures,
 			std::span<const assets::TextureFormat> sourceFormats,
-			const imagegraph::ImageExtent &published,
+			const ImageGraphGpuImage &published,
 			imagegraph::Diagnostic &
 		);
 
@@ -161,22 +168,21 @@ namespace engine::render {
 			return nullptr;
 		}
 
+		// @param pipeline Compiled, and settled by `BuildRoles`.
 		void InstallNamed(InstalledPipeline pipeline) {
 			for (InstalledPipeline &installed : InstalledPipelines) {
 				if (installed.Name != pipeline.Name) continue;
 				installed = std::move(pipeline);
 				installed.Revision = ++PipelineRevision;
-				BuildRoles(installed);
 				return;
 			}
 			pipeline.Revision = ++PipelineRevision;
-			BuildRoles(pipeline);
 			InstalledPipelines.push_back(std::move(pipeline));
 		}
 
+		// @param pipeline As for `InstallNamed`.
 		void InstallDefault(InstalledPipeline pipeline) {
 			pipeline.Revision = ++PipelineRevision;
-			BuildRoles(pipeline);
 			EngineDefault = std::move(pipeline);
 		}
 
@@ -217,6 +223,7 @@ namespace engine::render {
 			PreviousFrame,
 			Depth,
 			Shadow,
+			LocalShadows,
 			Surface,
 			Albedo,
 			Normal,
@@ -232,6 +239,7 @@ namespace engine::render {
 			SecondSurfaceZ,
 			SecondSurfaceDepth,
 			SecondSurfaceValidity,
+			OcclusionTrace,
 			Occlusion,
 			Lit,
 			SkyLit,
@@ -244,14 +252,14 @@ namespace engine::render {
 			if (node->Kind == core::Name("shadow")) {
 				return ResourceRole::Shadow;
 			}
+			if (node->Kind == core::Name("local-shadows")) {
+				return ResourceRole::LocalShadows;
+			}
 			if (node->Kind == core::Name("last-frame")) {
 				return ResourceRole::PreviousFrame;
 			}
 			if (node->Kind == core::Name("surface-capture")) {
 				return output == 0 ? ResourceRole::Surface : ResourceRole::Unknown;
-			}
-			if (node->Kind == core::Name("mirror-capture")) {
-				return ResourceRole::Surface;
 			}
 			if (node->Kind == core::Name("gbuffer")) {
 				constexpr std::array roles{
@@ -292,6 +300,9 @@ namespace engine::render {
 				return output < roles.size() ? roles[output] : ResourceRole::Unknown;
 			}
 			if (node->Kind == core::Name("ssao")) {
+				return ResourceRole::OcclusionTrace;
+			}
+			if (node->Kind == core::Name("ssao-upsample")) {
 				return ResourceRole::Occlusion;
 			}
 			if (node->Kind == core::Name("deferred-lighting")) {
@@ -318,7 +329,7 @@ namespace engine::render {
 		// installed. An installed graph never changes, and `RoleFor` runs for
 		// every texture a node resolves, so the walk over every node and the
 		// interned kind names it compares must not happen per lookup.
-		static void BuildRoles(InstalledPipeline &pipeline) {
+		void BuildRoles(InstalledPipeline &pipeline) const {
 			pipeline.Roles.clear();
 			for (uint32_t value = 1; value <= pipeline.Graph.Count(); value++) {
 				const graph::Node *node = pipeline.Graph.Find(graph::NodeId{value});
@@ -344,6 +355,64 @@ namespace engine::render {
 					}
 				}
 			}
+			ReadImageFormats(pipeline);
+		}
+
+		// Takes the format of every image the renderer makes for a view from the
+		// graph resource that names it. Fog writes over the lit image only while
+		// both have one format, and into a graph target of its own otherwise.
+		//
+		// The scene depth and the shadow maps are held in the renderer's own depth
+		// format unless the document asks for sixteen bits.
+		void ReadImageFormats(InstalledPipeline &pipeline) const {
+			ViewImageFormats &formats = pipeline.Formats;
+			formats = {};
+			formats.Depth = formats.Shadow = formats.LocalShadows = DepthFormat;
+			const auto formatOf = [&](ResourceRole role) -> std::optional<SDL_GPUTextureFormat> {
+				for (const auto &[identifier, held] : pipeline.Roles) {
+					if (static_cast<ResourceRole>(held) != role) continue;
+					for (uint32_t value = 1; value <= pipeline.Graph.ResourceCount(); ++value) {
+						const graph::ResourceDesc &desc =
+							*pipeline.Graph.FindResourceDesc(graph::ResourceId{value});
+						if (desc.Name.Id() == identifier)
+							return DeviceFormat(desc.Format, SDL_GPU_TEXTUREFORMAT_INVALID);
+					}
+				}
+				return std::nullopt;
+			};
+			const auto take = [&](ResourceRole role, SDL_GPUTextureFormat &format) {
+				format = formatOf(role).value_or(format);
+			};
+			take(ResourceRole::Albedo, formats.Albedo);
+			take(ResourceRole::Normal, formats.Normal);
+			take(ResourceRole::Material, formats.Material);
+			take(ResourceRole::Emissive, formats.Emissive);
+			take(ResourceRole::MeshUv, formats.MeshUv);
+			take(ResourceRole::ObjectIds, formats.ObjectIds);
+			take(ResourceRole::SemanticIds, formats.SemanticIds);
+			take(ResourceRole::PartIds, formats.PartIds);
+			take(ResourceRole::LinearDepth, formats.LinearDepth);
+			take(ResourceRole::FirstSurfaceValidity, formats.FirstSurfaceValidity);
+			take(ResourceRole::CameraMotionVectors, formats.CameraMotion);
+			take(ResourceRole::SecondSurfaceDepth, formats.SecondSurfaceDepth);
+			take(ResourceRole::SecondSurfaceValidity, formats.SecondSurfaceValidity);
+			take(ResourceRole::OcclusionTrace, formats.OcclusionTrace);
+			formats.Occlusion = formats.OcclusionTrace;
+			take(ResourceRole::Occlusion, formats.Occlusion);
+			take(ResourceRole::SkyLit, formats.SkyLit);
+			take(ResourceRole::Surface, formats.Surface);
+			for (const auto &[role, depth] :
+				 {std::pair{ResourceRole::Depth, &formats.Depth},
+				  std::pair{ResourceRole::Shadow, &formats.Shadow},
+				  std::pair{ResourceRole::LocalShadows, &formats.LocalShadows}})
+				if (formatOf(role) == SDL_GPU_TEXTUREFORMAT_D16_UNORM)
+					*depth = SDL_GPU_TEXTUREFORMAT_D16_UNORM;
+			take(ResourceRole::VolumeLit, formats.Lit);
+			take(ResourceRole::Lit, formats.Lit);
+			if (formatOf(ResourceRole::VolumeLit).value_or(formats.Lit) != formats.Lit)
+				std::erase_if(pipeline.Roles, [](const auto &entry) {
+					return static_cast<ResourceRole>(entry.second) == ResourceRole::VolumeLit;
+				});
 		}
 
 		ResourceRole RoleFor(core::Name resource) const {
@@ -377,19 +446,6 @@ namespace engine::render {
 		PreviewReadback Preview;
 		core::Name Inspected;
 
-		// The pipeline ObservePipeline named, the frame being recorded and the
-		// last one published.
-		core::Name ObservedPipeline;
-		graph::EngineObserver Observer;
-		PipelineRun ObservedScratch;
-		PipelineRun ObservedRun;
-		uint64_t ObservedFrame = 0;
-		int64_t ObservedStart = 0;
-		int64_t ObservedNodeStart = 0;
-
-		// The observer for this pipeline's execution, or null. The first view of a
-		// frame publishes the frame before it.
-		graph::EngineObserver *ObserverFor(core::Name pipeline);
 		size_t InspectedSlot = Renderer::ANY_VIEWPORT;
 		uint64_t FrameCounter = 0;
 		bool PreviewSubmitted = false;
@@ -504,6 +560,8 @@ namespace engine::render {
 			core::Name Name;
 			uint32_t Opened = VulkanTimestamps::MARKS;
 			uint32_t Closed = VulkanTimestamps::MARKS;
+			// Where its `render.pass-gpu` record belongs, when its frame was recorded.
+			std::optional<RenderRecordSource> Source;
 		};
 		struct CaptureTimingMarks {
 			uint64_t Id = 0;
@@ -527,11 +585,10 @@ namespace engine::render {
 		std::array<std::vector<CaptureTimingMarks>, VulkanTimestamps::SLOTS> PendingCaptureTimings;
 		std::unordered_map<uint64_t, CaptureTiming> CaptureTimings;
 		uint64_t NextCaptureTimingId = 1;
-		std::array<uint64_t, VulkanTimestamps::SLOTS> TimingSequence{};
-		uint64_t NextTimingSequence = 1;
-		uint64_t ResolvedTimingSequence = 0;
-		std::unordered_map<uint32_t, double> GpuTimings;
-		std::unordered_map<uint32_t, double> WallTimings;
+
+		// The `render` hook family's switch, rings and open frame.
+		PipelineRecorder Recorder;
+
 		ProfilingTier ProfileTier = ProfilingTier::Full;
 		uint32_t ProfileSampleRate = 4;
 
@@ -592,18 +649,21 @@ namespace engine::render {
 		}
 
 		static constexpr uint32_t SURFACE_FRAGMENT_SAMPLERS = 16;
-		SDL_GPUGraphicsPipeline *OpaquePipeline = nullptr;
+		// Owns every pipeline drawn into a graph's targets, and the twins that
+		// other target formats need.
+		TargetPipelines Graphics;
+		TargetPipeline OpaquePipeline;
 		// Optional built-in states compile on first use. Arrays outlive startup's
 		// stack descriptors; their pointers are rebound after records have moved.
 		struct DeferredPipeline {
-			SDL_GPUGraphicsPipeline **Slot = nullptr;
+			TargetPipeline *Slot = nullptr;
 			SDL_GPUGraphicsPipelineCreateInfo Info{};
 			std::vector<SDL_GPUVertexBufferDescription> Buffers;
 			std::vector<SDL_GPUVertexAttribute> Attributes;
 			std::vector<SDL_GPUColorTargetDescription> Targets;
 			std::string Name;
 			// Direct slots own their handle; a two-sided record owns its twin.
-			SDL_GPUGraphicsPipeline *Pipeline = nullptr;
+			TargetPipeline Pipeline;
 			bool TwoSided = false;
 			bool Optional = false;
 			bool Attempted = false;
@@ -612,40 +672,43 @@ namespace engine::render {
 		// Shared by deferred states and authored material vertex stages.
 		std::vector<SDL_GPUShader *> PipelineShaders;
 		bool DeferPipeline(
-			SDL_GPUGraphicsPipeline *&slot,
+			TargetPipeline &slot,
 			const SDL_GPUGraphicsPipelineCreateInfo &info,
 			std::string_view name,
 			bool twoSided = false,
 			bool optional = false
 		);
-		bool DeferredPipelineReady(SDL_GPUGraphicsPipeline *const &slot) const;
-		SDL_GPUGraphicsPipeline *CreateDeferredPipeline(DeferredPipeline &pipeline);
-		SDL_GPUGraphicsPipeline *EnsureDeferredPipeline(SDL_GPUGraphicsPipeline *&slot);
-		SDL_GPUGraphicsPipeline *TwoSidedFor(SDL_GPUGraphicsPipeline *culled);
-		SDL_GPUGraphicsPipeline *HdrOpaquePipeline = nullptr;
-		SDL_GPUGraphicsPipeline *HdrTransparentPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *HdrWireframeOpaquePipeline = nullptr;
-		SDL_GPUGraphicsPipeline *HdrWireframeTransparentPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *ForwardPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *PackedOpaquePipeline = nullptr;
-		SDL_GPUGraphicsPipeline *PackedHdrOpaquePipeline = nullptr;
-		SDL_GPUGraphicsPipeline *PackedHdrTransparentPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *PackedTransparentPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *PackedForwardPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *PackedGBufferPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *PackedGBufferTransparentPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *PackedWireframeGBufferPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *PackedDepthPeelPipeline = nullptr;
+		bool DeferredPipelineReady(const TargetPipeline &slot) const;
+		// Each builds for the formats of the pass that asks first.
+		//@{
+		TargetPipeline CreateDeferredPipeline(DeferredPipeline &pipeline, TargetFormats formats);
+		TargetPipeline EnsureDeferredPipeline(TargetPipeline &slot, TargetFormats formats);
+		TargetPipeline TwoSidedFor(const TargetPipeline &culled, TargetFormats formats);
+		//@}
+		TargetPipeline HdrOpaquePipeline;
+		TargetPipeline HdrTransparentPipeline;
+		TargetPipeline HdrWireframeOpaquePipeline;
+		TargetPipeline HdrWireframeTransparentPipeline;
+		TargetPipeline ForwardPipeline;
+		TargetPipeline PackedOpaquePipeline;
+		TargetPipeline PackedHdrOpaquePipeline;
+		TargetPipeline PackedHdrTransparentPipeline;
+		TargetPipeline PackedTransparentPipeline;
+		TargetPipeline PackedForwardPipeline;
+		TargetPipeline PackedGBufferPipeline;
+		TargetPipeline PackedGBufferTransparentPipeline;
+		TargetPipeline PackedWireframeGBufferPipeline;
+		TargetPipeline PackedDepthPeelPipeline;
 
 		// The forward and deferred geometry families, redrawn as lines. See where
 		// they are created for why these are objects and not bindable state.
-		SDL_GPUGraphicsPipeline *WireframeOpaquePipeline = nullptr;
-		SDL_GPUGraphicsPipeline *WireframeTransparentPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *WireframeGBufferPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *PackedWireframeOpaquePipeline = nullptr;
-		SDL_GPUGraphicsPipeline *PackedWireframeTransparentPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *PackedHdrWireframeOpaquePipeline = nullptr;
-		SDL_GPUGraphicsPipeline *PackedHdrWireframeTransparentPipeline = nullptr;
+		TargetPipeline WireframeOpaquePipeline;
+		TargetPipeline WireframeTransparentPipeline;
+		TargetPipeline WireframeGBufferPipeline;
+		TargetPipeline PackedWireframeOpaquePipeline;
+		TargetPipeline PackedWireframeTransparentPipeline;
+		TargetPipeline PackedHdrWireframeOpaquePipeline;
+		TargetPipeline PackedHdrWireframeTransparentPipeline;
 
 		// Whether `BindPipeline` should hand out the pair above instead of the
 		// ordinary two. Off unless a caller has asked - `Renderer::
@@ -661,57 +724,69 @@ namespace engine::render {
 		// then screen-sized passes consume those textures. Portal panes and the
 		// blended tail stay on the forward family below because their projected
 		// images and ordering are not representable by one G-buffer pixel.
-		SDL_GPUGraphicsPipeline *GBufferPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *GBufferTransparentPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *DepthPeelPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *DepthLinearPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *DepthValidityPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *CameraMotionPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *DepthComposePipeline = nullptr;
-		bool EnsureDepthCompose();
-		SDL_GPUGraphicsPipeline *ColourComposePipeline = nullptr;
-		bool EnsureColourCompose();
-		SDL_GPUGraphicsPipeline *TransparentLayerPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *TransparentLayerColourPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *PackedTransparentLayerPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *PackedTransparentLayerColourPipeline = nullptr;
+		TargetPipeline GBufferPipeline;
+		TargetPipeline GBufferTransparentPipeline;
+		TargetPipeline DepthPeelPipeline;
+		TargetPipeline DepthLinearPipeline;
+		TargetPipeline DepthValidityPipeline;
+		TargetPipeline CameraMotionPipeline;
+		TargetPipeline DepthComposePipeline;
+		TargetPipeline ColourComposePipeline;
+		TargetPipeline TransparentLayerPipeline;
+		TargetPipeline TransparentLayerColourPipeline;
+		TargetPipeline PackedTransparentLayerPipeline;
+		TargetPipeline PackedTransparentLayerColourPipeline;
 		// Effect variants share the mesh peeler's D32 choice, then replay colour
 		// with each effect's ordinary alpha or additive blend rule.
-		SDL_GPUGraphicsPipeline *ParticleLayerPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *ParticleLayerColourPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *AdditiveParticleLayerColourPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *RibbonLayerPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *RibbonLayerColourPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *AdditiveRibbonLayerColourPipeline = nullptr;
-		bool EnsureTransparentLayer();
-		SDL_GPUGraphicsPipeline *InterfaceLayerPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *InterfaceLayerColourPipeline = nullptr;
-		bool EnsureInterfaceLayer();
-		SDL_GPUGraphicsPipeline *SsaoPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *SsaoUpsamplePipeline = nullptr;
-		SDL_GPUGraphicsPipeline *PackChannelsPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *DeferredLightingPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *SkyPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *WeatherFallbackPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *VolumePipeline = nullptr;
+		TargetPipeline ParticleLayerPipeline;
+		TargetPipeline ParticleLayerColourPipeline;
+		TargetPipeline AdditiveParticleLayerColourPipeline;
+		TargetPipeline RibbonLayerPipeline;
+		TargetPipeline RibbonLayerColourPipeline;
+		TargetPipeline AdditiveRibbonLayerColourPipeline;
+		bool EnsureTransparentLayer(SDL_GPUTextureFormat colour, SDL_GPUTextureFormat depth);
+		TargetPipeline InterfaceLayerPipeline;
+		TargetPipeline InterfaceLayerColourPipeline;
+		bool EnsureInterfaceLayer(SDL_GPUTextureFormat colour, SDL_GPUTextureFormat depth);
+		TargetPipeline SsaoPipeline;
+		TargetPipeline SsaoUpsamplePipeline;
+		TargetPipeline PackChannelsPipeline;
+		TargetPipeline DeferredLightingPipeline;
+		TargetPipeline SkyPipeline;
+		TargetPipeline WeatherFallbackPipeline;
+		// volume.frag into the half-size RGBA16F media image, and
+		// volume-composite.frag laying it over the lit image.
+		TargetPipeline VolumePipeline;
+		TargetPipeline VolumeCompositePipeline;
 		// wormhole.frag into RGBA16F: one copy draw, then scissored draws per
 		// mouth. Built with the PBR fullscreen set.
-		SDL_GPUGraphicsPipeline *WormholePipeline = nullptr;
+		TargetPipeline WormholePipeline;
 		// wormhole-ambient.frag: each mouth's light on the scene around it.
-		SDL_GPUGraphicsPipeline *WormholeAmbientPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *BloomPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *DepthOfFieldPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *GodRaysPipeline = nullptr;
-		// Disabled effects still publish their declared images without compiling shaders.
-		bool EnsureLightingEffectPipeline(
-			SDL_GPUGraphicsPipeline *&pipeline, std::string_view shader, uint32_t samplers
+		TargetPipeline WormholeAmbientPipeline;
+		// wormhole-doorway.frag: a doorway too flat to bend a ray.
+		TargetPipeline WormholeDoorwayPipeline;
+		TargetPipeline BloomPipeline;
+		TargetPipeline DepthOfFieldPipeline;
+		TargetPipeline GodRaysPipeline;
+		// Builds a full-screen pipeline the first time a pass draws with it, for the
+		// formats that pass draws into. Does nothing once it exists.
+		//
+		// @return Whether the pipeline can be bound. A failure is logged.
+		bool EnsureFullscreen(
+			TargetPipeline &pipeline,
+			std::string_view shader,
+			uint32_t samplers,
+			uint32_t uniforms,
+			std::span<const SDL_GPUTextureFormat> formats,
+			const SDL_GPUColorTargetBlendState &blend = {}
 		);
-		SDL_GPUGraphicsPipeline *TonemapPipeline = nullptr;
+		TargetPipeline TonemapPipeline;
 		SDL_GPUComputePipeline *EnvironmentSkyCompute = nullptr;
 		SDL_GPUComputePipeline *EnvironmentCloudCompute = nullptr;
 		SDL_GPUComputePipeline *WeatherClockCompute = nullptr;
 		SDL_GPUComputePipeline *WeatherFieldCompute = nullptr;
 		SDL_GPUComputePipeline *WeatherShadowCompute = nullptr;
+		SDL_GPUComputePipeline *DomeCloudShadowCompute = nullptr;
 		SDL_GPUComputePipeline *WeatherSummaryCompute = nullptr;
 		SDL_GPUComputePipeline *WeatherRaysCompute = nullptr;
 		// Bakes a world's field into `WeatherBake`; see weather-bake.comp.
@@ -739,10 +814,11 @@ namespace engine::render {
 		void CommitWeatherTemporalWrites(const void *command);
 		void DiscardWeatherTemporalWrites(const void *command = nullptr);
 		SDL_GPUComputePipeline *WeatherEvolutionCompute = nullptr;
-		// Private fixture clock; live weather presentation uses steady_clock when absent.
-		std::optional<double> WeatherPresentationSeconds;
+		// Fills a weather population's precipitation map; see `PrecipitationGpu.hpp`.
+		SDL_GPUComputePipeline *WeatherPrecipitationCompute = nullptr;
 		std::vector<WeatherGpuGeneration> WeatherGenerations;
 		// The resident weather field a pipeline keeps for one world, or null.
+		// A cloud painted on the sky keeps one with no pages, for its shadow map.
 		// Every pass that reads a world's field finds it here.
 		WeatherGpuGeneration *WeatherFieldOf(uint64_t world, core::Name pipeline) {
 			for (WeatherGpuGeneration &generation : WeatherGenerations)
@@ -776,14 +852,14 @@ namespace engine::render {
 		struct PostProcessVariant {
 			core::Name Shader;
 			assets::ContentHash CodeHash;
-			SDL_GPUGraphicsPipeline *Pipeline = nullptr;
+			TargetPipeline Pipeline;
 		};
 		// An authored pass: one pipeline that fills scratch and one that blends
 		// over the lit image by alpha.
 		struct PassVariant {
 			assets::ContentHash CodeHash;
-			SDL_GPUGraphicsPipeline *Scratch = nullptr;
-			SDL_GPUGraphicsPipeline *Composite = nullptr;
+			TargetPipeline Scratch{};
+			TargetPipeline Composite{};
 			// Set instead of the two above for a compute pass.
 			SDL_GPUComputePipeline *Compute = nullptr;
 			// The named images the pass reads, bound after the G-buffer.
@@ -796,6 +872,23 @@ namespace engine::render {
 		size_t PassCount = 0;
 		std::unordered_map<uint32_t, PostProcessVariant> PostProcessPipelines;
 
+		struct NamedTexture {
+			SDL_GPUTexture *Texture = nullptr;
+			uint32_t Width = 0;
+			uint32_t Height = 0;
+			SDL_GPUTextureFormat Format = SDL_GPU_TEXTUREFORMAT_INVALID;
+
+			bool IsValid() const {
+				return Texture != nullptr && Width > 0 && Height > 0;
+			}
+
+			// The size of its one level, or nothing without a texture.
+			uint64_t Bytes() const {
+				return IsValid() ? SDL_CalculateGPUTextureFormatSize(Format, Width, Height, 1) : 0;
+			}
+		};
+
+		// The size and format of every renderer-owned image. A change remakes them.
 		struct PbrDimensions {
 			uint32_t TargetWidth = 0;
 			uint32_t TargetHeight = 0;
@@ -812,19 +905,22 @@ namespace engine::render {
 			bool CameraMotion = false;
 			// Whether ambient occlusion traces into a half-resolution target first.
 			bool HalfOcclusion = false;
+			ViewImageFormats Formats;
 
 			bool operator==(const PbrDimensions &) const = default;
 		};
 
 		struct PbrSlot {
-			SDL_GPUTexture *Albedo = nullptr;
-			SDL_GPUTexture *Normal = nullptr;
-			SDL_GPUTexture *Material = nullptr;
-			SDL_GPUTexture *Emissive = nullptr;
-			SDL_GPUTexture *MeshUv = nullptr;
-			SDL_GPUTexture *ObjectIds = nullptr;
-			SDL_GPUTexture *SemanticIds = nullptr;
-			SDL_GPUTexture *PartIds = nullptr;
+			// The format of the depth buffer `SecondSurfaceDepth` was peeled from.
+			SDL_GPUTextureFormat PeeledDepth = SDL_GPU_TEXTUREFORMAT_INVALID;
+			NamedTexture Albedo;
+			NamedTexture Normal;
+			NamedTexture Material;
+			NamedTexture Emissive;
+			NamedTexture MeshUv;
+			NamedTexture ObjectIds;
+			NamedTexture SemanticIds;
+			NamedTexture PartIds;
 			// Authored passes: the lit image they read and what each leaves for the
 			// next, at Lit size, made on the first frame that runs one.
 			SDL_GPUTexture *PassColour = nullptr;
@@ -835,9 +931,9 @@ namespace engine::render {
 				glm::vec2 Scale{1.0f};
 			};
 			std::unordered_map<uint32_t, PassImage> PassImages;
-			SDL_GPUTexture *LinearDepth = nullptr;
-			SDL_GPUTexture *FirstSurfaceValidity = nullptr;
-			SDL_GPUTexture *CameraMotionVectors = nullptr;
+			NamedTexture LinearDepth;
+			NamedTexture FirstSurfaceValidity;
+			NamedTexture CameraMotionVectors;
 			glm::mat4 PreviousCameraMotionViewProjection{1.0f};
 			uint64_t PreviousCameraMotionFrame = 0;
 			uint64_t CameraMotionSourceFrame = 0;
@@ -847,22 +943,94 @@ namespace engine::render {
 			uint64_t PreviousCameraTemporalSequence = 0;
 			bool CameraMotionHistory = false;
 			bool CameraMotionProduced = false;
-			SDL_GPUTexture *SecondSurfaceZ = nullptr;
-			SDL_GPUTexture *SecondSurfaceDepth = nullptr;
-			SDL_GPUTexture *SecondSurfaceValidity = nullptr;
-			SDL_GPUTexture *Occlusion = nullptr;
+			NamedTexture SecondSurfaceZ;
+			NamedTexture SecondSurfaceDepth;
+			NamedTexture SecondSurfaceValidity;
+			NamedTexture Occlusion;
 			// Half-resolution trace target, present only for `HalfOcclusion`.
-			SDL_GPUTexture *HalfOcclusion = nullptr;
+			NamedTexture HalfOcclusion;
 			// Kept with the allocation so a graph cache hit retains the frame that
 			// actually produced this occlusion image.
 			AmbientOcclusionProvenance OcclusionProvenance;
-			SDL_GPUTexture *Lit = nullptr;
-			SDL_GPUTexture *SkyLit = nullptr;
+			NamedTexture Lit;
+			NamedTexture SkyLit;
 			SDL_GPUTexture *RefractionGuard = nullptr;
 			SDL_GPUTexture *RefractionGuardDepth = nullptr;
 			uint32_t RefractionGuardWidth = 0;
 			uint32_t RefractionGuardHeight = 0;
+			// Fog's half-size media image, made on the first frame fog draws.
+			NamedTexture FogMedium;
 			PbrDimensions Dimensions;
+
+			// Every image a graph resource may name, and the half-size occlusion.
+			std::array<NamedTexture *, 18> Images() {
+				return {
+					&Albedo,
+					&Normal,
+					&Material,
+					&Emissive,
+					&MeshUv,
+					&ObjectIds,
+					&SemanticIds,
+					&PartIds,
+					&LinearDepth,
+					&FirstSurfaceValidity,
+					&CameraMotionVectors,
+					&SecondSurfaceZ,
+					&SecondSurfaceDepth,
+					&SecondSurfaceValidity,
+					&Occlusion,
+					&HalfOcclusion,
+					&Lit,
+					&SkyLit
+				};
+			}
+
+			// The image a graph role names, or null for a role held elsewhere.
+			const NamedTexture *Image(ResourceRole role) const {
+				switch (role) {
+				case ResourceRole::Albedo:
+					return &Albedo;
+				case ResourceRole::Normal:
+					return &Normal;
+				case ResourceRole::Material:
+					return &Material;
+				case ResourceRole::Emissive:
+					return &Emissive;
+				case ResourceRole::MeshUv:
+					return &MeshUv;
+				case ResourceRole::ObjectIds:
+					return &ObjectIds;
+				case ResourceRole::SemanticIds:
+					return &SemanticIds;
+				case ResourceRole::PartIds:
+					return &PartIds;
+				case ResourceRole::LinearDepth:
+					return &LinearDepth;
+				case ResourceRole::FirstSurfaceValidity:
+					return &FirstSurfaceValidity;
+				case ResourceRole::CameraMotionVectors:
+					return &CameraMotionVectors;
+				case ResourceRole::SecondSurfaceZ:
+					return &SecondSurfaceZ;
+				case ResourceRole::SecondSurfaceDepth:
+					return &SecondSurfaceDepth;
+				case ResourceRole::SecondSurfaceValidity:
+					return &SecondSurfaceValidity;
+				// Traced at full resolution, the trace is the finished image.
+				case ResourceRole::OcclusionTrace:
+					return HalfOcclusion.IsValid() ? &HalfOcclusion : &Occlusion;
+				case ResourceRole::Occlusion:
+					return &Occlusion;
+				case ResourceRole::Lit:
+				case ResourceRole::VolumeLit:
+					return &Lit;
+				case ResourceRole::SkyLit:
+					return &SkyLit;
+				default:
+					return nullptr;
+				}
+			}
 		};
 
 		std::vector<PbrSlot> PbrSlots;
@@ -876,6 +1044,11 @@ namespace engine::render {
 
 		bool EnsurePbr(size_t slot, const PbrDimensions &dimensions);
 		bool EnsureRefractionGuard(PbrSlot &slot, uint32_t width, uint32_t height);
+		bool EnsureFogMedium(PbrSlot &slot, uint32_t width, uint32_t height);
+		// An image in the window's format for an interface hook that draws in no
+		// other, made when a graph first asks for another. One serves every view.
+		SDL_GPUTexture *EnsureInterfaceImage(uint32_t width, uint32_t height);
+		NamedTexture InterfaceImage;
 		void ReleasePbr(PbrSlot &slot);
 
 		// Graph-owned history images hold each world's sky and cloud layers. This
@@ -920,17 +1093,6 @@ namespace engine::render {
 		void ForgetEnvironmentTexture(SDL_GPUTexture *texture);
 		void CommitEnvironmentWrites(SDL_GPUCommandBuffer *command);
 		void DiscardEnvironmentWrites(SDL_GPUCommandBuffer *command = nullptr);
-
-		struct NamedTexture {
-			SDL_GPUTexture *Texture = nullptr;
-			uint32_t Width = 0;
-			uint32_t Height = 0;
-			SDL_GPUTextureFormat Format = SDL_GPU_TEXTUREFORMAT_INVALID;
-
-			bool IsValid() const {
-				return Texture != nullptr && Width > 0 && Height > 0;
-			}
-		};
 
 		// Owns every graph-declared resource and its deferred retirement state.
 		// A resource moves from allocation, through a submitted command, to either
@@ -1139,6 +1301,31 @@ namespace engine::render {
 		bool RetainFrameTargetExtent(
 			GraphTarget &current, SDL_GPUTextureFormat format, uint32_t width, uint32_t height
 		);
+		// The device format a graph image is held in.
+		SDL_GPUTextureFormat
+		StoredFormat(const InstalledPipeline &pipeline, graph::ResourceId resource) const;
+
+		// Attachment formats a node draws into, beside the ones its recipes were
+		// written for.
+		struct PipelineTwin {
+			core::Name Node;
+			TargetFormats Kept = 0;
+			TargetFormats Stored = 0;
+		};
+
+		// Every pair of formats a document's passes need that differ. Empty for a
+		// document that asks for no precision.
+		std::vector<PipelineTwin> TwinsOf(const InstalledPipeline &pipeline) const;
+
+		// Builds the pipelines a document needs at its own precisions.
+		//
+		// @param offender The node whose pipeline the device refused.
+		// @return `false` when it refused one.
+		bool WarmPipeline(const InstalledPipeline &pipeline, core::Name &offender);
+
+		// `WarmPipeline` for every installed document, after a shader was added.
+		void WarmInstalled();
+
 		NamedTexture EnsureGraphTarget(
 			const InstalledPipeline &pipeline,
 			graph::ResourceId resource,
@@ -1164,7 +1351,7 @@ namespace engine::render {
 			core::Name Node;
 			std::vector<SDL_GPUTextureFormat> Formats;
 			uint32_t Samplers = 0;
-			SDL_GPUGraphicsPipeline *Handle = nullptr;
+			TargetPipeline Handle;
 		};
 
 		struct GraphComputePipeline {
@@ -1231,7 +1418,7 @@ namespace engine::render {
 		// blending on and depth writes off. Two pipelines rather than one with
 		// a uniform, because blend state is baked into a pipeline on every
 		// modern API and cannot be changed by a draw call.
-		SDL_GPUGraphicsPipeline *TransparentPipeline = nullptr;
+		TargetPipeline TransparentPipeline;
 
 		// The transparent node copies its completed opaque input before drawing
 		// this tail. Transmission samples that immutable copy, never the target it
@@ -1244,10 +1431,10 @@ namespace engine::render {
 		// fullscreen triangle that finds the ground plane per pixel and draws
 		// over opaque parts with no depth test. Null when the shader failed to
 		// build, which disables the grid and nothing else.
-		SDL_GPUGraphicsPipeline *GridPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *HdrGridPipeline = nullptr;
+		TargetPipeline GridPipeline;
+		TargetPipeline HdrGridPipeline;
 		// Grid-only composition reads the immutable colour in one draw.
-		SDL_GPUGraphicsPipeline *HdrGridCompositePipeline = nullptr;
+		TargetPipeline HdrGridCompositePipeline;
 
 		// --- shader variants --------------------------------------------------
 		//
@@ -1272,24 +1459,24 @@ namespace engine::render {
 		struct ShaderVariant {
 			assets::ContentHash CodeHash;
 			SDL_GPUShader *Fragment = nullptr;
-			SDL_GPUGraphicsPipeline *Opaque = nullptr;
-			SDL_GPUGraphicsPipeline *Transparent = nullptr;
-			SDL_GPUGraphicsPipeline *HdrOpaque = nullptr;
-			SDL_GPUGraphicsPipeline *HdrTransparent = nullptr;
-			SDL_GPUGraphicsPipeline *PackedOpaque = nullptr;
-			SDL_GPUGraphicsPipeline *PackedTransparent = nullptr;
-			SDL_GPUGraphicsPipeline *PackedHdrOpaque = nullptr;
-			SDL_GPUGraphicsPipeline *PackedHdrTransparent = nullptr;
+			TargetPipeline Opaque;
+			TargetPipeline Transparent;
+			TargetPipeline HdrOpaque;
+			TargetPipeline HdrTransparent;
+			TargetPipeline PackedOpaque;
+			TargetPipeline PackedTransparent;
+			TargetPipeline PackedHdrOpaque;
+			TargetPipeline PackedHdrTransparent;
 			// A surface's own G-buffer draw; null for a whole program, which is
 			// drawn lit ahead of the pass.
 			SDL_GPUShader *GBufferFragment = nullptr;
-			SDL_GPUGraphicsPipeline *GBuffer = nullptr;
-			SDL_GPUGraphicsPipeline *PackedGBuffer = nullptr;
+			TargetPipeline GBuffer;
+			TargetPipeline PackedGBuffer;
 			// A surface with a `Vertex` hook: its own vertex stages, in
 			// `VertexStage` order, and shadow pipelines that move with it.
 			std::array<SDL_GPUShader *, 4> Vertex{};
-			SDL_GPUGraphicsPipeline *Shadow = nullptr;
-			SDL_GPUGraphicsPipeline *PackedShadow = nullptr;
+			TargetPipeline Shadow;
+			TargetPipeline PackedShadow;
 			bool Deformed() const {
 				return Vertex[0] != nullptr;
 			}
@@ -1298,6 +1485,23 @@ namespace engine::render {
 			// Drawn ahead of the G-buffer rather than in it.
 			bool DrawnAhead() const {
 				return HdrOpaque != nullptr && GBuffer == nullptr;
+			}
+			// Every pipeline the variant may hold, some of them null.
+			std::array<TargetPipeline *, 12> Pipelines() {
+				return {
+					&Opaque,
+					&Transparent,
+					&HdrOpaque,
+					&HdrTransparent,
+					&PackedOpaque,
+					&PackedTransparent,
+					&PackedHdrOpaque,
+					&PackedHdrTransparent,
+					&GBuffer,
+					&PackedGBuffer,
+					&Shadow,
+					&PackedShadow
+				};
 			}
 		};
 
@@ -1311,13 +1515,13 @@ namespace engine::render {
 		// fragment interface samples scene images rather than material textures.
 		struct LensVariant {
 			assets::ContentHash CodeHash;
-			SDL_GPUGraphicsPipeline *Pipeline = nullptr;
+			TargetPipeline Pipeline;
 		};
 		std::unordered_map<uint64_t, LensVariant> LensPipelines;
 		struct PortalLensProgramBinding {
 			core::Name Shader;
 			assets::ContentHash Hash;
-			SDL_GPUGraphicsPipeline *Pipeline = nullptr;
+			TargetPipeline Pipeline{};
 			bool operator==(const PortalLensProgramBinding &other) const {
 				return Shader == other.Shader && Hash == other.Hash;
 			}
@@ -1329,7 +1533,7 @@ namespace engine::render {
 		};
 		// Captured programs have independent residency from authored world namespaces.
 		std::array<PortalLensProgramGroup, 256> PortalLensPrograms;
-		SDL_GPUGraphicsPipeline *CreateLensPipeline(core::Name name, std::span<const uint32_t> spirv);
+		TargetPipeline CreateLensPipeline(core::Name name, std::span<const uint32_t> spirv);
 
 		// Failed material, lens and grade attempts are bounded by current owner demand.
 		std::array<std::unordered_map<uint64_t, assets::ContentHash>, 3> ShaderRefusals;
@@ -1366,16 +1570,16 @@ namespace engine::render {
 		// fields SDR then HDR.
 		struct ContentVariant {
 			assets::ContentHash CodeHash;
-			std::array<SDL_GPUGraphicsPipeline *, 4> Particle{};
-			std::array<SDL_GPUGraphicsPipeline *, 2> Field{};
+			std::array<TargetPipeline, 4> Particle{};
+			std::array<TargetPipeline, 2> Field{};
 			SDL_GPUComputePipeline *Clouds = nullptr;
 			SDL_GPUComputePipeline *WeatherClouds = nullptr;
 			// Transparent-layer particles: nearest, blended, additive. Built from
 			// `LayerSpirV` on first use.
-			std::array<SDL_GPUGraphicsPipeline *, 3> Layer{};
+			std::array<TargetPipeline, 3> Layer{};
 			std::vector<uint32_t> LayerSpirV{};
 			// The weather fallback's full-screen pass.
-			SDL_GPUGraphicsPipeline *WeatherFallback = nullptr;
+			TargetPipeline WeatherFallback{};
 		};
 		std::unordered_map<uint64_t, ContentVariant> ContentVariants;
 		// The hook variant for `shader` in `owner`'s namespace, or null.
@@ -1383,8 +1587,12 @@ namespace engine::render {
 		// The shader namespace of the view being recorded, for content hooks.
 		core::Name ActiveShaderOwner;
 		void ReleaseContentVariant(ContentVariant &variant);
-		std::array<SDL_GPUGraphicsPipeline *, 3>
-		ParticleLayerPipelines(SDL_GPUShader *vertex, SDL_GPUShader *fragment) const;
+		std::array<TargetPipeline, 3> ParticleLayerPipelines(
+			SDL_GPUShader *vertex,
+			SDL_GPUShader *fragment,
+			SDL_GPUTextureFormat colour,
+			SDL_GPUTextureFormat depth
+		);
 		// The transparent-layer particle pipelines of hook `shader`, built on
 		// first use since the layer itself is; null when it has none.
 		const ContentVariant *ContentLayerFor(core::Name shader);
@@ -1427,7 +1635,9 @@ namespace engine::render {
 		};
 
 		PipelineFamily ActiveFamily = PipelineFamily::Other;
-		SDL_GPUGraphicsPipeline *ActivePipeline = nullptr;
+		TargetPipeline ActivePipeline;
+		// The formats of the pass `ActivePipeline` was bound in.
+		TargetFormats ActiveFormats = 0;
 
 		// While `HoldDrawPipelines` is set, `DrawSlots` leaves the last
 		// pipeline it chose bound in `HeldDrawPipeline` rather than binding
@@ -1436,19 +1646,20 @@ namespace engine::render {
 		// that issues nothing but `DrawSlots`, uniform pushes and queries in
 		// between; `ReleaseDrawPipelines` puts the pass's own pipeline back.
 		bool HoldDrawPipelines = false;
-		SDL_GPUGraphicsPipeline *HeldDrawPipeline = nullptr;
+		TargetPipeline HeldDrawPipeline;
 		void ReleaseDrawPipelines(SDL_GPURenderPass *pass) {
 			if (HeldDrawPipeline != nullptr && HeldDrawPipeline != ActivePipeline &&
 				ActivePipeline != nullptr) {
-				SDL_BindGPUGraphicsPipeline(pass, ActivePipeline);
+				Graphics.Bind(pass, ActivePipeline, ActiveFormats);
 			}
 			HoldDrawPipelines = false;
-			HeldDrawPipeline = nullptr;
+			HeldDrawPipeline = {};
 		}
 
 		// The submission order, rebuilt each frame and kept so it is not
 		// reallocated per frame. See `scene::OrderForDrawing`.
 		std::vector<uint32_t> DrawOrder;
+		scene::LookGrouping Looks;
 
 		// Entity-list and viewpoint storage belongs to the renderer rather than one
 		// `RenderView` call. Filter chains clear their contents between views while
@@ -1465,7 +1676,13 @@ namespace engine::render {
 		// pass and the surface pass draw, because neither is the eye's: a caster
 		// off screen still shadows, and a mirror shows what is behind the
 		// viewer.
-		std::vector<scene::DrawInstance> SceneInstances;
+		//
+		// Borrows the view's rows during synchronous Begin/Finish, as
+		// `VisibleInstances` does. `SceneInstanceRows` holds a copy only when a
+		// row must change first (a skin range past the palette, or a throat
+		// rider moved to its apparent place): at 100,000 rows the copy cost 3 ms.
+		std::span<const scene::DrawInstance> SceneInstances;
+		std::vector<scene::DrawInstance> SceneInstanceRows;
 		std::vector<core::CFrame> SceneJointFrames;
 
 		// The instances whose geometry has arrived, which is what every pass
@@ -1480,12 +1697,10 @@ namespace engine::render {
 		// remapped into them. Filled only when a row carries a hide distance.
 		std::vector<scene::DrawInstance> DrawableNear;
 		std::vector<uint32_t> DrawableNearHidden;
-
-		// The same, for the rows belonging to *other* worlds - see `Render`'s
-		// `foreign` argument. A separate buffer rather than a tail on `Drawable`
-		// because every pass but the surface pass must not see these, and a
-		// shared buffer is one `.size()` away from them all seeing them.
-		std::vector<scene::DrawInstance> DrawableForeign;
+		// The twins of the parts standing in doorways (`AppendDoorwayTwins`), and
+		// the view's rows with them appended. Filled only when there are any.
+		std::vector<scene::DrawInstance> DoorwayTwins;
+		std::vector<scene::DrawInstance> DrawableTwinned;
 
 		std::vector<uint32_t> SceneOrder;
 
@@ -1494,13 +1709,13 @@ namespace engine::render {
 		// it can reuse their resident slots instead of resolving and packing each
 		// visible instance a second time.
 		std::vector<uint32_t> SceneSlotOfSource;
-		// Per copy range `ViewRecording::SceneRowFlags`, folded after the parallel copy.
+		// Per copy range `PreparedView::SceneRowFlags`, folded after the parallel copy.
 		std::vector<uint8_t> SceneRangeFlags;
 		// The target whose own-world metadata still occupies the shared slot
 		// arrays. A repeated single-target view can retain that dense prefix.
 		size_t PackedMetadataTarget = std::numeric_limits<size_t>::max();
-		SDL_GPUGraphicsPipeline *ImagePipeline = nullptr;
-		SDL_GPUGraphicsPipeline *OverlayPipeline = nullptr;
+		TargetPipeline ImagePipeline;
+		TargetPipeline OverlayPipeline;
 
 		// Every mesh and texture available to the renderer.
 		MeshTable Meshes;
@@ -1553,33 +1768,16 @@ namespace engine::render {
 		// drift, and a recorded run could not replay.
 		double AnimationSeconds = 0.0;
 
-		// How many levels of mirror-in-mirror to resolve, or zero to measure it.
-		//
-		// **Zero by default, which is `scene::AUTOMATIC_SURFACE_BOUNCES`.** This
-		// was welded at two for two versions and every scene resolved exactly
-		// two levels whatever it was built from - a room with one mirror paying
-		// for a level that could never show anything, and a corridor of facing
-		// panes cut off one level into the effect. No constant is right for
-		// both, and since the levels became a recursion the cost of guessing
-		// high multiplies rather than adds: `panes × (panes - 1) ^ (levels - 1)`
-		// where the old iteration went as `panes × levels`.
-		//
-		// So the ordinary case is that nobody states one and each viewport's
-		// bank measures what the frame it just drew actually reached - see
-		// `SurfaceBank::Bounces` and `scene::NextSurfaceBounces`. A world that
-		// does state one (`workspace.SurfaceBounces`) or a run that does
-		// (`--surface-bounces`) overrides the measurement outright, because an
-		// author who has typed a number is not asking for a negotiation.
+		// How many levels of mirror-in-mirror to capture, or zero for the
+		// renderer's own depth. See `Renderer::SetSurfaceBounces`.
 		uint32_t SurfaceBounces = 0;
 
-		// How many surface panes a viewport may draw in one frame.
+		// How many mirrors a view captures from its own eye.
 		//
 		// **Held rather than taken per frame, for `SurfaceBounces`' reason**: it
 		// is a property of the world being drawn rather than of this frame, and
 		// a host writes it from `scene::SurfaceLimitOf` before each world's
-		// render. See `Renderer::SetSurfaceLimit` for why the budget is spent on
-		// the panes covering the most screen rather than on the first ones in
-		// the list.
+		// render. See `Renderer::SetSurfaceLimit` for which mirrors keep it.
 		uint32_t SurfaceLimit = static_cast<uint32_t>(scene::DEFAULT_SURFACE_LIMIT);
 
 		// The world's directional light, as the shader wants it.
@@ -1646,8 +1844,11 @@ namespace engine::render {
 		// The highlight mask pipelines by `gui::HighlightDepthMode`, and their
 		// packed-mesh twins, which `DrawSlots` swaps a packed mesh onto. Owned
 		// by `Highlights`; null until the first highlight draws.
-		std::array<SDL_GPUGraphicsPipeline *, 2> HighlightMaskPipelines{};
-		std::array<SDL_GPUGraphicsPipeline *, 2> PackedHighlightMaskPipelines{};
+		std::array<TargetPipeline, 2> HighlightMaskPipelines{};
+		std::array<TargetPipeline, 2> PackedHighlightMaskPipelines{};
+		// The `adornments` node's pipelines and per-view rows, owned by
+		// `nodes/AdornmentNodes.cpp`.
+		std::shared_ptr<AdornmentResources> Adornments;
 		// The world feature layer and occlusion quality from the last
 		// `SetLighting`, kept so `CurrentLighting` hands every pass what the
 		// world authored rather than defaults.
@@ -1718,7 +1919,7 @@ namespace engine::render {
 		}
 
 		// Each slot's tag mask, for the surface passes that filter by one.
-		std::vector<uint32_t> SlotTags;
+		std::vector<uint64_t> SlotTags;
 
 		std::vector<InstanceKey> SlotInstanceKey;
 		std::vector<uint8_t> SlotInstanceCurrent;
@@ -1976,23 +2177,25 @@ namespace engine::render {
 		// **Additive is not a cosmetic variant.** Adding is commutative, so an
 		// additive emitter's particles need no back-to-front sort at all; at half a
 		// million particles that is the difference between sorting and not.
-		SDL_GPUGraphicsPipeline *ParticlePipeline = nullptr;
-		SDL_GPUGraphicsPipeline *HdrParticlePipeline = nullptr;
-		SDL_GPUGraphicsPipeline *AdditiveParticlePipeline = nullptr;
-		SDL_GPUGraphicsPipeline *HdrAdditiveParticlePipeline = nullptr;
+		TargetPipeline ParticlePipeline;
+		TargetPipeline HdrParticlePipeline;
+		TargetPipeline AdditiveParticlePipeline;
+		TargetPipeline HdrAdditiveParticlePipeline;
 
 		// Shared programs for every world's particle pool. The state and output
 		// buffers are world-owned below; the shaders carry no world state.
 		SDL_GPUComputePipeline *ParticleStep = nullptr;
 		SDL_GPUComputePipeline *ParticleEmit = nullptr;
 		SDL_GPUComputePipeline *ParticleScatter = nullptr;
+		// Moves a resident pool with its world's origin.
+		SDL_GPUComputePipeline *ParticleMove = nullptr;
 
 		// Authored initial conditions seed device-local state. Only a bounded draw
 		// cohort crosses the raster pipeline; the full requested population stays
 		// resident and is stepped on the device.
 		SDL_GPUComputePipeline *GpuParticleFieldStep = nullptr;
-		SDL_GPUGraphicsPipeline *GpuParticleFieldPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *HdrGpuParticleFieldPipeline = nullptr;
+		TargetPipeline GpuParticleFieldPipeline;
+		TargetPipeline HdrGpuParticleFieldPipeline;
 		struct GpuParticleFieldWorld {
 			uint64_t Id = 0;
 			core::Name Name;
@@ -2008,6 +2211,10 @@ namespace engine::render {
 			SDL_GPUBuffer *Samples = nullptr;
 			SDL_GPUTransferBuffer *SampleTransfer = nullptr;
 			uint32_t SampleCapacity = 0;
+			// What falls round a weather population, and the plan it was filled from; zero for none.
+			SDL_GPUBuffer *Precipitation = nullptr;
+			uint64_t PrecipitationSignature = 0;
+			LocalPrecipitation Fall;
 			bool SamplesDirty = true;
 			bool SampleUploadPending = false;
 			core::CFrame Frame;
@@ -2025,6 +2232,9 @@ namespace engine::render {
 			ecs::Entity DefinitionSource = ecs::NULL_ENTITY;
 			uint64_t DefinitionRevision = 0;
 			bool DefinitionValid = false;
+			// The origin the resident particles are relative to. A command that
+			// is not submitted starts the population over.
+			world::WorldOrigin Origin;
 		};
 		std::vector<GpuParticleFieldWorld> GpuParticleFieldWorlds;
 		GpuParticleFieldWorld *ActiveGpuParticleFieldWorld = nullptr;
@@ -2054,6 +2264,16 @@ namespace engine::render {
 		};
 		GpuParticleFieldPreparation
 		PrepareGpuParticleFields(const View &view, SDL_GPUCommandBuffer *command, uint32_t timingSlot);
+		// Refreshes a weather population's precipitation map and describes it. False while the
+		// weather's field is not on the device.
+		bool PrepareLocalPrecipitation(
+			const View &view,
+			const GpuParticleFieldView &source,
+			SDL_GPUCommandBuffer *command,
+			GpuParticleFieldWorld &state,
+			LocalPrecipitationUniforms &uniforms,
+			GpuParticleFieldPreparation &prepared
+		);
 		GpuParticleFieldPreparation PrepareGpuParticleField(
 			const View &view,
 			const GpuParticleFieldView &source,
@@ -2090,8 +2310,7 @@ namespace engine::render {
 			SDL_GPUCommandBuffer *command,
 			SDL_GPURenderPass *pass,
 			const glm::mat4 &viewProjection,
-			const core::CFrame &eye,
-			WorldColourTarget target
+			const core::CFrame &eye
 		);
 
 		// One run of particles that share every uniform and every binding.
@@ -2155,10 +2374,10 @@ namespace engine::render {
 		// index; a ribbon is a real vertex stream, because its geometry is a
 		// function of where its endpoints are and that is resolved on the CPU
 		// where a test can reach it - `ribbon.vert` carries the argument.
-		SDL_GPUGraphicsPipeline *RibbonPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *HdrRibbonPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *AdditiveRibbonPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *HdrAdditiveRibbonPipeline = nullptr;
+		TargetPipeline RibbonPipeline;
+		TargetPipeline HdrRibbonPipeline;
+		TargetPipeline AdditiveRibbonPipeline;
+		TargetPipeline HdrAdditiveRibbonPipeline;
 
 		SDL_GPUBuffer *RibbonBuffer = nullptr;
 		SDL_GPUTransferBuffer *RibbonTransfer = nullptr;
@@ -2352,6 +2571,15 @@ namespace engine::render {
 			bool StateInitialisationPending = false;
 			//@}
 
+			// The origin the resident particles are relative to, the one they
+			// will be when the recorded command is submitted, and the one the
+			// host's cull bounds are.
+			//@{
+			world::WorldOrigin Origin;
+			world::WorldOrigin PendingOrigin;
+			world::WorldOrigin BoundsOrigin;
+			//@}
+
 			// Written by this world's compute step and read as its vertex stream.
 			// There is no transfer buffer: these rows never live on the host.
 			SDL_GPUBuffer *Buffer = nullptr;
@@ -2400,6 +2628,20 @@ namespace engine::render {
 			uint32_t Count = 0;
 		};
 		ParticleDispatch DispatchParticles(SDL_GPUCommandBuffer *command, uint32_t timingSlot);
+
+		// Records the pass that moves the position in every row of a pool.
+		//
+		// @param layout Rows, words in a row, and the word a position starts at.
+		// @return False when the device refused it, with nothing recorded.
+		bool MoveResidentRows(
+			SDL_GPUCommandBuffer *command,
+			SDL_GPUBuffer *rows,
+			const std::array<uint32_t, 3> &layout,
+			const core::Vector3 &delta
+		);
+
+		// Moves the active world's host cull bounds to `origin`.
+		void MoveParticleBounds(const world::WorldOrigin &origin);
 
 		void ReleaseParticlePool();
 
@@ -2456,9 +2698,8 @@ namespace engine::render {
 		// including the graph's `D24S8` resources, use one supported format.
 		SDL_GPUTextureFormat DepthFormat = SDL_GPU_TEXTUREFORMAT_D16_UNORM;
 
-		SDL_GPUTexture *DepthTexture = nullptr;
-		uint32_t DepthWidth = 0;
-		uint32_t DepthHeight = 0;
+		// The window's scene depth.
+		NamedTexture WindowDepth;
 
 		// --- the offscreen scene target ---------------------------------------
 		//
@@ -2524,9 +2765,7 @@ namespace engine::render {
 			uint32_t SettlingFrames = 0;
 
 			// Per-slot depth matches the block-rounded colour target dimensions.
-			SDL_GPUTexture *Depth = nullptr;
-			uint32_t DepthWidth = 0;
-			uint32_t DepthHeight = 0;
+			NamedTexture Depth;
 
 			// The previous completed graph output. A swapchain image is neither
 			// owned by the renderer nor guaranteed to support sampling, so the
@@ -2581,11 +2820,17 @@ namespace engine::render {
 				uint32_t DrawnHeight = 0;
 				FrameResult Result;
 				uint64_t Sequence = 0;
+				uint64_t Generation = 0; // `RenderGeneration` that recorded it.
 				bool Pending = false;
 			};
 			std::array<RetainedFrame, RETAINED_FRAMES> Retained;
 			uint32_t PublishedFrame = NO_RETAINED_FRAME;
 			uint32_t NextRetainedFrame = 0;
+
+			// The `RetainedFrame::Sequence` that holds what `Texture` holds now, 0
+			// while no copy does: nothing drawn yet, every retained frame was busy,
+			// or the submission carrying the copy was dropped.
+			uint64_t RetainedTargetSequence = 0;
 		};
 
 		std::vector<SceneSlot> SceneSlots;
@@ -2713,7 +2958,9 @@ namespace engine::render {
 				}
 				if (submitted) {
 					world.CarriedDelta = 0.0f;
+					world.Origin = world.PendingOrigin;
 				} else {
+					world.PendingOrigin = world.Origin;
 					world.PreparedRevisionValid = false;
 					world.CarriedDelta = world.PendingDelta;
 					if (world.StateInitialisationPending) {
@@ -2741,8 +2988,10 @@ namespace engine::render {
 				// A command buffer that never submitted cannot have initialized the
 				// replacement buffer. Re-run the device-only reset next frame.
 				if (!submitted) world.ResetPending = true;
+				if (!submitted) world.PrecipitationSignature = 0;
 				world.SubmissionPending = false;
 			}
+			if (!submitted) LoseRays();
 		}
 
 		// Frees what the previous frame retired. Called once at the top of a
@@ -3044,18 +3293,46 @@ namespace engine::render {
 		// A depth texture and the pipeline that fills it. The **same instance
 		// buffer** the colour pass binds, which is what makes a shadow map one
 		// more draw over data that is already on the device.
-		SDL_GPUGraphicsPipeline *ShadowPipeline = nullptr;
+		TargetPipeline ShadowPipeline;
 		// The shadow pipeline with neither face culled, for the rain map.
-		SDL_GPUGraphicsPipeline *RainCasterPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *PackedMeshShadowPipeline = nullptr;
-		SDL_GPUTexture *ShadowTexture = nullptr;
+		TargetPipeline RainCasterPipeline;
+		TargetPipeline PackedMeshShadowPipeline;
+		// One shadow map in each depth format the installed documents ask for, so two
+		// views of different documents do not make it again every frame.
+		struct ShadowMaps {
+			struct Map {
+				NamedTexture Image;
+				uint64_t UsedFrame = 0;
+			};
+			std::array<Map, 2> Maps{};
 
-		// Depth tiles for every shadow-casting local light, kept for the frame
-		// so particle draws can sample them. Created on first use.
-		SDL_GPUTexture *LocalShadowAtlas = nullptr;
+			// The map of one format, made when there is none, and the other one let
+			// go after two seconds without a reader. Invalid when it cannot be made.
+			NamedTexture Ensure(
+				SDL_GPUDevice *device,
+				SDL_GPUTextureFormat format,
+				uint32_t width,
+				uint32_t height,
+				uint64_t frame
+			);
+			void Release(SDL_GPUDevice *device);
+		};
+		ShadowMaps SunShadows;
+		// The map the last `EnsureShadow` chose. `SunShadows` owns it.
+		SDL_GPUTexture *ShadowTexture = nullptr;
+		SDL_GPUTextureFormat ShadowFormat = SDL_GPU_TEXTUREFORMAT_INVALID;
+
+		// Depth tiles for every shadow-casting local light, filled by the
+		// `local-shadows` node and created on first use.
+		ShadowMaps LocalShadowAtlases;
+		// The atlas this view's graph names. `LocalShadowAtlases` owns it.
+		NamedTexture LocalShadowAtlas;
 		LocalShadowUniforms LocalShadows{};
-		bool EnsureLocalShadowAtlas();
-		// The atlas when this frame filled it, else the fallback texture.
+		// What the node being recorded samples: the atlas when its graph wires one
+		// to it and a light filled it, else all zero, which reads as no shadow.
+		LocalShadowUniforms LocalShadowReads{};
+		bool EnsureLocalShadowAtlas(SDL_GPUTextureFormat format);
+		// The atlas `LocalShadowReads` describes, else the fallback texture.
 		SDL_GPUTextureSamplerBinding LocalShadowAtlasBinding() const;
 		SDL_GPUSampler *ShadowSampler = nullptr;
 
@@ -3069,27 +3346,21 @@ namespace engine::render {
 
 		// --- the surface target ----------------------------------------------
 		//
-		// Surface targets use colour and depth, with ping-pong textures to prevent
-		// render-target self-sampling. The surface flag is per draw.
+		// One pane's root picture: the capture taken from the eye reflected in
+		// that pane, which the world passes and other captures sample.
 		struct SurfaceSlotState {
-			SDL_GPUTexture *Texture[2] = {nullptr, nullptr};
+			SDL_GPUTexture *Texture = nullptr;
 			SDL_GPUTexture *Depth = nullptr;
-			SDL_GPUTextureFormat Format = SDL_GPU_TEXTUREFORMAT_INVALID;
 			uint32_t Width = 0;
 			uint32_t Height = 0;
 
-			// The slot's cell in its bank's `RootPages`, when the shared capture
-			// path placed it in the atlas. Such a slot owns no texture
-			// (`Texture` and `Depth` are null): its picture is the cell's
-			// top-left `Width` x `Height` texels, written and then sampled in
-			// place within a frame, so it needs no pair. See `SurfaceImage`.
+			// The slot's cell in its bank's `RootPages`, when its capture shares
+			// an atlas page. Such a slot owns no texture (`Texture` and `Depth`
+			// are null): its picture is the cell's top-left `Width` x `Height`
+			// texels. See `SurfaceImage`.
 			std::optional<CaptureCells::Cell> Atlas;
 
-			// Which of the pair this frame wrote. The other is what a surface
-			// pass samples, and it holds the frame before.
-			uint32_t Slot = 0;
-
-			// Whether either texture holds a frame yet.
+			// Whether the slot holds a picture yet.
 			//
 			// The first frame has nothing to show, so a mirror draws as its own
 			// tint rather than sampling whatever the driver handed back.
@@ -3106,27 +3377,9 @@ namespace engine::render {
 			// reset the interval of every other mirror in the room.
 			double Drawn = -1.0;
 
-			// World to this surface camera's clip space, for the frame just
-			// written. What the surface pass renders with.
+			// World to the clip space of the camera that took the picture, which
+			// is what a pane projects its own world position through to read it.
 			glm::mat4 ViewProjection{1.0f};
-
-			// The same, with the pane's own map folded in. **What a pane
-			// projects with, which is not the matrix the texture was rendered
-			// with.** A mirror's map is the identity and the two are equal; a
-			// portal's takes the pane to where its camera was fitted, and
-			// without it every fragment projects outside the image. See
-			// `scene::SurfaceLens::Mapping`.
-			glm::mat4 Sampling{1.0f};
-
-			// The pair again, for the frame before - which is the one another
-			// surface pass samples, and it must be projected with the matrix
-			// that *rendered* it. Projecting last frame's texture with this
-			// frame's camera is a reflection that slides as the viewer moves,
-			// and it reads as a mis-aimed camera rather than as a stale matrix.
-			//@{
-			glm::mat4 PreviousViewProjection{1.0f};
-			glm::mat4 PreviousSampling{1.0f};
-			//@}
 
 			// How solid this surface's image is, from the view that wrote it.
 			float ImageOpacity = 1.0f;
@@ -3152,6 +3405,21 @@ namespace engine::render {
 			// why the two are always tested together.
 			uint64_t Signature = 0;
 		};
+
+		// The images doorways show, written by the capture node of the view whose
+		// `View::DoorwayImage` names one. An image's texture follows that view's size.
+		struct DoorwayImage {
+			uint64_t Handle = 0;
+			SDL_GPUTexture *Texture = nullptr;
+			uint32_t Width = 0;
+			uint32_t Height = 0;
+			SDL_GPUTextureFormat Format = SDL_GPU_TEXTUREFORMAT_INVALID;
+		};
+		std::vector<DoorwayImage> DoorwayImages;
+		uint64_t NextDoorwayImage = 1;
+		// The texture of a doorway image that has been written, or null.
+		SDL_GPUTexture *DoorwayTexture(uint64_t handle) const;
+		bool RecordDoorwayImage(SDL_GPUCommandBuffer *command, uint64_t handle, const NamedTexture &source);
 
 		// Owned foreign radiance, queued on the CPU and accepted after graph submission.
 		struct ImportedPortalImage {
@@ -3201,98 +3469,36 @@ namespace engine::render {
 		void RecordPortalImports(SDL_GPUCommandBuffer *command, const View &view, size_t viewSlot);
 		void FinishPortalImports(SDL_GPUCommandBuffer *command, bool submitted);
 
-		// One level of one *mirror's* recursion: the pane's picture as seen from
-		// the camera the level above stands at.
+		// Where one capture draws: a colour and a depth texture of one size.
 		//
-		// Fitted to its pane, so its target is the pane's authored size and the
-		// pane reads it by projecting its own world position through `Sampling`.
+		// A pane seen in another capture has one per level (`MirrorLevel`),
+		// written once and then read by the captures of the level above it, all
+		// inside one frame: the order of `SurfaceCapturePlan::Postorder` is the
+		// only ordering, and nothing is kept across frames.
 		//
-		// **`Sampling` is the whole point of the type.** It is the matrix that
-		// *rendered* this texture, and the level above binds it to project the
-		// pane with. Before the recursion existed the pass had only the matrix
-		// fitted to the eye available to it - so a pane inside another pane's
-		// picture was projected from a viewpoint nobody was looking from, the
-		// coordinate left 0..1, and `opaque.frag` fell back to the flat lit pane.
-		// That flat slab in a mirror's reflection is the defect this exists to
-		// remove.
-		//
-		// **No ping-pong pair and no signature**: a
-		// level is written by the recursion and read exactly once, by the level
-		// above it, after that write has finished. Depth-first order *is* the
-		// ordering, so there is nothing to alternate between and nothing worth
-		// keeping across a frame - the contents are only meaningful for the
-		// camera that produced them, which is this frame's.
-		struct MirrorTarget {
+		// `EnsureSurface` and `EnsureMirror` set a target aside as a spare when
+		// its slot is asked for another size, and take one back of the asked size
+		// instead of creating textures: one frame's plan can visit a slot at one
+		// level several times, each sized to that pane's footprint in a different
+		// parent, and the facets of a turning mirror ball trade the same few
+		// sizes every frame. `Parked` is the bank's `SpareFrame` when it was last
+		// set aside.
+		struct CaptureTarget {
 			SDL_GPUTexture *Colour = nullptr;
 			SDL_GPUTexture *Depth = nullptr;
-			SDL_GPUTextureFormat Format = SDL_GPU_TEXTUREFORMAT_INVALID;
 			uint32_t Width = 0;
 			uint32_t Height = 0;
-
-			// World to this level's camera clip space. What the pane above
-			// projects its own world position through.
-			//
-			// A mirror's map is the identity - a reflection fixes every point of
-			// the plane it reflects through - so this is the camera's
-			// `ViewProjection` and nothing else. `scene::SurfaceLens::Mapping`
-			// carries the general case for the pane path.
-			glm::mat4 Sampling{1.0f};
-
-			// Whether this frame's recursion reached this slot at this level.
-			//
-			// **Cleared at the top of every frame rather than trusted.** A pane
-			// that went off screen, or edge-on, or whose texture could not be
-			// made, leaves a target holding last frame's picture taken from a
-			// camera that no longer exists - and sampling it would slide a
-			// reflection across a pane nothing in the scene is moving, which is
-			// the hardest possible version of this bug to attribute.
-			bool Ready = false;
+			uint64_t Parked = 0;
 		};
 
 		struct MirrorLevel {
-			MirrorTarget Targets[scene::MAX_SURFACES];
-		};
-
-		// A mirror target's textures set aside by `EnsureMirror` when its slot
-		// was asked for another size. One frame's capture plan can visit a slot
-		// at one level several times, each sized to that pane's footprint in a
-		// different parent, so the slot's size alternates within the frame; a
-		// spare of the asked size is taken back instead of creating textures.
-		// `Parked` is the bank's `SpareFrame` when it was last set aside.
-		struct SpareMirror {
-			SDL_GPUTexture *Colour = nullptr;
-			SDL_GPUTexture *Depth = nullptr;
-			SDL_GPUTextureFormat Format = SDL_GPU_TEXTUREFORMAT_INVALID;
-			uint32_t Width = 0;
-			uint32_t Height = 0;
-			uint64_t Parked = 0;
-		};
-
-		// A surface slot's colour pair and depth set aside by `EnsureSurface`
-		// on a resize, for whichever slot next asks for that size: the facets
-		// of a turning mirror ball trade the same few footprint sizes every
-		// frame. `Parked` as for `SpareMirror`.
-		struct SpareSurface {
-			SDL_GPUTexture *Texture[2] = {nullptr, nullptr};
-			SDL_GPUTexture *Depth = nullptr;
-			SDL_GPUTextureFormat Format = SDL_GPU_TEXTUREFORMAT_INVALID;
-			uint32_t Width = 0;
-			uint32_t Height = 0;
-			uint64_t Parked = 0;
+			CaptureTarget Targets[scene::MAX_SURFACES];
 		};
 
 		// How many of a bank's frames a spare target waits unused before
 		// `ReleaseStaleSpares` frees it.
 		static constexpr uint64_t SPARE_TARGET_FRAMES = 120;
 
-		// One portal mouth-side's light-field capture, rendered against a lit void
-		// from a stand-in eye in that receiving half-space.
-		//
-		// **The seam's geometry travels with the texture**, because the capture
-		// and the projection are two passes reading one record - a projector fed
-		// a rectangle the capture was not taken at throws another room's light
-		// onto this one's floor, at an angle nothing authored.
-		//
 		// Every surface a viewport owns.
 		//
 		// **Indexed by surface number, and never released short of shutdown.**
@@ -3315,10 +3521,13 @@ namespace engine::render {
 			// recursive mirrors costs one empty vector per viewport.
 			std::vector<MirrorLevel> Mirrors;
 
-			// Textures not held by any slot now, any size; see `SpareMirror`
-			// and `SpareSurface`.
-			std::vector<SpareMirror> SpareMirrors;
-			std::vector<SpareSurface> SpareSurfaces;
+			// Targets no slot holds now, of any size; see `CaptureTarget`.
+			std::vector<CaptureTarget> SpareTargets;
+
+			// What every colour image here is stored as, whatever the window's format
+			// is: captures hold scene radiance, which the view's own tonemap maps.
+			// `SurfacesAt` empties the bank when the graph asks for another format.
+			SDL_GPUTextureFormat Format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
 
 			// Counts the frames this bank was drawn, for aging the spares.
 			uint64_t SpareFrame = 0;
@@ -3331,17 +3540,6 @@ namespace engine::render {
 
 			// The depth every atlas page pass clears and draws against.
 			SDL_GPUTexture *AtlasDepth = nullptr;
-
-			// What the last frame drawn into this bank reached, which is what an
-			// automatic depth reads.
-			//
-			// **Per viewport and not per renderer, for the reason the textures
-			// are.** The studio's four panels look at one world from four
-			// places, and how deep a corridor telescopes is a fact about where
-			// somebody is standing - one shared number would let the panel with
-			// the deepest view pay for every other panel's frame, and would
-			// oscillate as the panels took turns.
-			scene::SurfaceBounceProbe Bounces;
 		};
 
 		// **One bank per viewport, and that is what makes a mirror a mirror when
@@ -3364,7 +3562,7 @@ namespace engine::render {
 		// **Grown on demand rather than sized to a maximum.** A client has one
 		// viewport and a scene with no mirrors has no banks at all; the studio's
 		// four allocate as their panels first draw a surface, and each costs a
-		// texture pair per live surface index and nothing per unused one.
+		// texture per live surface index and nothing per unused one.
 		std::vector<SurfaceBank> SurfaceBanks;
 
 		SurfaceBank &SurfacesAt(size_t viewport) {
@@ -3374,23 +3572,33 @@ namespace engine::render {
 			return SurfaceBanks[viewport];
 		}
 
+		// One viewport's bank, holding images of `format`.
+		SurfaceBank &SurfacesAt(size_t viewport, SDL_GPUTextureFormat format) {
+			SurfaceBank &bank = SurfacesAt(viewport);
+			if (bank.Format != format) {
+				ReleaseSurfaces(bank);
+				bank.Format = format;
+			}
+			return bank;
+		}
+
+		// Frees every texture of a bank and forgets what its slots held.
+		void ReleaseSurfaces(SurfaceBank &bank);
+
 		SDL_GPUSampler *SurfaceSampler = nullptr;
 
-		bool EnsureShadow();
-		bool EnsureAmbientComposition();
-		bool EnsureDirectionalCorrection();
-		bool EnsureDeferredLightingBaseline();
-		bool EnsureDeferredLightingDirectional();
-		bool EnsureDeferredLocalLight();
-		bool EnsureDeferredLocalLightAccumulation();
-		SDL_GPUGraphicsPipeline *AmbientResponsePipeline = nullptr;
-		SDL_GPUGraphicsPipeline *DeferredLightingBaselinePipeline = nullptr;
-		SDL_GPUGraphicsPipeline *DeferredLightingDirectionalPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *DeferredLocalLightPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *DeferredLocalLightAccumulationPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *AmbientMergePipeline = nullptr;
-		SDL_GPUGraphicsPipeline *AmbientCorrectPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *DirectionalCorrectPipeline = nullptr;
+		// Makes `ShadowTexture` a map of this format, and drops the other once no
+		// view has used it for a second or two.
+		bool EnsureShadow(SDL_GPUTextureFormat format);
+		bool EnsureShadowSampler();
+		TargetPipeline AmbientResponsePipeline;
+		TargetPipeline DeferredLightingBaselinePipeline;
+		TargetPipeline DeferredLightingDirectionalPipeline;
+		TargetPipeline DeferredLocalLightPipeline;
+		TargetPipeline DeferredLocalLightAccumulationPipeline;
+		TargetPipeline AmbientMergePipeline;
+		TargetPipeline AmbientCorrectPipeline;
+		TargetPipeline DirectionalCorrectPipeline;
 
 		// The beam atlas, made on the frame a hole first transports a shadow.
 		//
@@ -3412,22 +3620,21 @@ namespace engine::render {
 		// of a pane wrapping to the far side of the picture.
 		bool EnsureSurfaceSampler();
 
-		// Sizes one surface slot's colour pair and depth. False when the slot
+		// Sizes one surface slot's colour and depth. False when the slot
 		// has nothing to draw into this frame: the device refused a first
 		// build, or this frame already spent `MAX_SURFACE_ALLOCATIONS_PER_FRAME`
-		// and the slot waits, keeping whatever pair and picture it had.
+		// and the slot waits, keeping whatever picture it had.
 		//
 		// With `atlas`, the slot takes a cell of its bank's root pages instead of
 		// textures of its own (see `SurfaceSlotState::Atlas`); a slot changing
 		// between the two counts as a resize.
-		bool EnsureSurface(
-			size_t viewport,
-			size_t index,
-			uint32_t width,
-			uint32_t height,
-			SDL_GPUTextureFormat format,
-			bool atlas = false
-		);
+		bool
+		EnsureSurface(size_t viewport, size_t index, uint32_t width, uint32_t height, bool atlas = false);
+
+		// A target of exactly this size for a capture of `bank`'s: a spare when
+		// one fits, newly made otherwise. Both textures are null when the device
+		// refused either.
+		CaptureTarget TakeCaptureTarget(SurfaceBank &bank, uint32_t width, uint32_t height);
 
 		// What a pane samples for `surface`: the texture its picture is in and
 		// the picture's rectangle there, in texture UV (x, y, width, height).
@@ -3437,25 +3644,17 @@ namespace engine::render {
 		};
 		SurfaceImageView SurfaceImage(const SurfaceBank &bank, const SurfaceSlotState &surface) const;
 
-		// Gives back every atlas cell `bank`'s slots hold, leaving those slots
-		// empty and not ready. For the capture path that draws slots one
-		// texture each, which cannot write a cell.
-		void ReleaseSurfaceAtlas(SurfaceBank &bank);
-
-		// Page `index` of `pages`, made on first use. Null when the device
-		// refused it.
-		SDL_GPUTexture *EnsureAtlasPage(std::vector<SDL_GPUTexture *> &pages, size_t index);
+		// Page `index` of the bank's root pages, made on first use. Null when the
+		// device refused it.
+		SDL_GPUTexture *EnsureAtlasPage(SurfaceBank &bank, size_t index);
 
 		// The bank's atlas depth, made on first use.
 		bool EnsureAtlasDepth(SurfaceBank &bank);
 
-		// The colour format of every atlas page: the shared capture path's HDR.
-		static constexpr SDL_GPUTextureFormat CAPTURE_ATLAS_FORMAT = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-
 		// Fills the viewport with one colour and leaves depth alone: how an
 		// atlas page pass clears a cell without clearing the page. Made on
-		// first use, for `CAPTURE_ATLAS_FORMAT` targets.
-		SDL_GPUGraphicsPipeline *CaptureClearPipeline = nullptr;
+		// first use.
+		TargetPipeline CaptureClearPipeline;
 		bool EnsureCaptureClearPipeline();
 
 		// Surface slots built or resized during frame `FrameCounter`.
@@ -3463,25 +3662,12 @@ namespace engine::render {
 		uint64_t SurfaceAllocationFrame = 0;
 		uint32_t SurfaceAllocations = 0;
 
-		// One mirror level's colour and depth, at the pane's own size.
+		// The target a capture below the root draws into, for pane `index` at
+		// mirror level `level`, resized to what the capture plan asked.
 		//
-		// **The pane's size and not the viewport's**: a mirror's picture is
-		// sampled by projecting the pane's world position through the matrix
-		// that drew it, so it can be any size and the authored one is used.
-		//
-		// A target of another size is parked in the bank's `SpareMirrors`, and a
-		// spare of the asked size is taken back before any texture is created.
-		//
-		// @return `null` when either texture could not be made, which drops that
-		//         level to a flat pane for the frame rather than the frame.
-		MirrorTarget *EnsureMirror(
-			size_t viewport,
-			uint32_t level,
-			size_t index,
-			uint32_t width,
-			uint32_t height,
-			SDL_GPUTextureFormat format
-		);
+		// @return `null` when the device refused either texture.
+		CaptureTarget *
+		EnsureMirror(size_t viewport, uint32_t level, size_t index, uint32_t width, uint32_t height);
 
 		// Starts a frame of `bank`'s spare targets: counts the frame and frees
 		// the spares no slot has taken for `SPARE_TARGET_FRAMES` frames.
@@ -3526,28 +3712,13 @@ namespace engine::render {
 		SDL_GPUShader *BakeVertexShader = nullptr;
 		// Builds or replaces a bake pipeline; false when it cannot be built.
 		bool AddBakeVariant(const core::Name &name, core::Name owner, std::span<const uint32_t> spirv);
-		// The reference path tracer's state: mesh trees by mesh and owner, the
-		// pipeline, and the running average.
-		struct ReferenceTrace {
-			struct MeshTree {
-				uint64_t Revision = 0;
-				std::unique_ptr<MeshBvh> Tree;
-				// Texture coordinates of each corner, in the tree's leaf order.
-				std::vector<glm::vec2> Uvs;
-			};
-			std::unordered_map<uint64_t, MeshTree> Meshes;
-			SDL_GPUComputePipeline *Pipeline = nullptr;
-			// Colour and material (roughness, metalness) textures, each blitted
-			// into a cell of an atlas the tracer samples.
-			SDL_GPUTexture *ColourAtlas = nullptr;
-			SDL_GPUTexture *MaterialAtlas = nullptr;
-			SDL_GPUTexture *Accumulation = nullptr;
-			uint32_t Width = 0, Height = 0;
-			uint64_t Signature = 0;
-			uint32_t Frame = 0;
-			uint32_t Samples = 0;
-		};
-		ReferenceTrace Reference;
+		// What geometry rays trace against and the pictures traced with them, made on
+		// first use; see raytrace/RayScene.hpp.
+		std::shared_ptr<RayTraceState> Rays;
+		// The device bodies of every world drawn; see bodies/BodyField.hpp.
+		std::shared_ptr<BodyDevice> Bodies;
+		// Starts them again after a command buffer they recorded into was dropped.
+		void LoseRays();
 
 		// Asks the texture table for the detail `view`'s drawn textures need.
 		void RequestTextureDetail(const View &view);
@@ -3560,6 +3731,14 @@ namespace engine::render {
 		);
 		// The white single-layer array, made on first use.
 		SDL_GPUTexture *EnsureFallbackArrayTexture();
+		// A pipeline that fills a viewport of one `format` target through a fragment shader.
+		SDL_GPUGraphicsPipeline *CreateImagePipeline(
+			const char *fragment, uint32_t samplers, uint32_t uniformBuffers, SDL_GPUTextureFormat format
+		);
+		// `render::DrawTexture`.
+		bool DrawTexture(SDL_GPUCommandBuffer *, SDL_GPUTexture *source, const TextureDrawTarget &);
+		// One for each format drawn into.
+		std::unordered_map<SDL_GPUTextureFormat, SDL_GPUGraphicsPipeline *> TextureDrawPipelines;
 
 		SDL_GPUTexture *OverlayTexture = nullptr;
 		SDL_GPUTransferBuffer *OverlayTransfer = nullptr;
@@ -3596,7 +3775,8 @@ namespace engine::render {
 			uint32_t writeStorageTextures,
 			uint32_t writeStorageBuffers,
 			uint32_t threadsX,
-			uint32_t threadsY
+			uint32_t threadsY,
+			uint32_t uniformBuffers = 1
 		) const;
 
 		// Non-owning, valid only within the joined startup compilation scope.
@@ -3613,7 +3793,14 @@ namespace engine::render {
 		// would leave the record saying something false, and the next run would
 		// restore the wrong pipeline - a draw with somebody else's blend state,
 		// which reads as a sorting bug.
-		void BindPipeline(SDL_GPURenderPass *pass, SDL_GPUGraphicsPipeline *pipeline, PipelineFamily family);
+		//
+		// @param formats The formats of the pass, which pick the twin to bind.
+		void BindPipeline(
+			SDL_GPURenderPass *pass,
+			const TargetPipeline &pipeline,
+			PipelineFamily family,
+			TargetFormats formats
+		);
 
 		// Builds the display and HDR pipelines a named fragment shader draws through.
 		//
@@ -3624,7 +3811,7 @@ namespace engine::render {
 		//              `opaque.frag` does - see `Renderer::AddShader`.
 		// @return `false` when the shader or either pipeline could not be built.
 		// Frees a variant's own vertex stages and shadow pipelines.
-		void ReleaseVariantVertex(ShaderVariant &variant);
+		void ReleaseVariant(ShaderVariant &variant);
 
 		bool AddShaderVariant(
 			const core::Name &name,
@@ -3644,8 +3831,8 @@ namespace engine::render {
 		//
 		// @return The pipeline, or null for no shader, an unknown one, or a
 		//         family with no variants.
-		SDL_GPUGraphicsPipeline *VariantFor(const core::Name &shader, core::Name owner) const;
-		SDL_GPUGraphicsPipeline *PackedVariantFor(const core::Name &shader, core::Name owner) const;
+		TargetPipeline VariantFor(const core::Name &shader, core::Name owner) const;
+		TargetPipeline PackedVariantFor(const core::Name &shader, core::Name owner) const;
 
 		enum class SlotSelection : uint8_t {
 			All,
@@ -3698,7 +3885,7 @@ namespace engine::render {
 			SDL_GPUSampler *shadowSampler,
 			SDL_GPUTexture *surface,
 			SDL_GPUSampler *surfaceSampler,
-			uint32_t tagFilter,
+			uint64_t tagFilter,
 			uint64_t &triangles,
 			const IndirectPhase *indirect = nullptr,
 			SlotSelection selection = SlotSelection::All,
@@ -3722,17 +3909,9 @@ namespace engine::render {
 		bool EnsureInstanceCapacity(
 			uint32_t rows, uint32_t indices, bool &rowsReallocated, bool &indicesReallocated
 		);
-		bool EnsureDepth(uint32_t width, uint32_t height);
-
-		// The same, into whichever depth texture the caller owns. See
-		// `SceneSlot::Depth` for why a viewport keeps its own.
-		bool EnsureDepthIn(
-			SDL_GPUTexture *&texture,
-			uint32_t &haveWidth,
-			uint32_t &haveHeight,
-			uint32_t width,
-			uint32_t height
-		);
+		// Makes a scene depth buffer of this size and format, keeping the one held
+		// when it already is. See `SceneSlot::Depth` for why a viewport keeps its own.
+		bool EnsureDepth(NamedTexture &image, uint32_t width, uint32_t height, SDL_GPUTextureFormat format);
 		bool EnsureScene(uint32_t width, uint32_t height);
 		bool EnsureWindowCapture(uint32_t width, uint32_t height);
 		bool RetainSceneFrame(SDL_GPUCommandBuffer *command, size_t slot, const FrameResult &result);

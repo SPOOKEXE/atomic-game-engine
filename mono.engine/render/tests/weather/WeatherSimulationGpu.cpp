@@ -41,8 +41,8 @@ namespace {
 			info.code_size = bytes.size();
 			info.entrypoint = binary.EntryPoint;
 			info.format = binary.Format;
-			info.num_readonly_storage_buffers = 5;
-			info.num_readwrite_storage_buffers = 5;
+			info.num_readonly_storage_buffers = 7;
+			info.num_readwrite_storage_buffers = 6;
 			info.num_uniform_buffers = 1;
 			info.threadcount_x = 64;
 			info.threadcount_y = 1;
@@ -146,6 +146,67 @@ namespace {
 		return *state;
 	}
 
+	// Every storm feature at once in the middle of a shower: sounding, cells, front, evaporation and hail
+	// over uneven ground, with rain, cloud and stones already falling.
+	weather::SimulationState StormSnapshot() {
+		weather::SimulationDefinition definition;
+		definition.Grid.Cells = {8, 12, 6};
+		definition.Grid.Origin = {-4, 0, -3};
+		definition.Grid.CellSizeMetres = 500;
+		definition.Grid.Boundaries = {
+			weather::SolverBoundary::Open,
+			weather::SolverBoundary::GroundOpen,
+			weather::SolverBoundary::Periodic
+		};
+		definition.TickRate = 2;
+		definition.MaximumVelocityMetresPerSecond = 64;
+		definition.PrecipitationPerSecond = .002f;
+		definition.ProjectionIterations = 256;
+		auto &storm = definition.Storm;
+		storm.Enabled = storm.WindFromLevels = true;
+		storm.SurfacePressurePascals = 100000;
+		storm.LevelCount = 3;
+		storm.Levels[0] = {0, 26, .015f, {-4, 2}};
+		storm.Levels[1] = {1500, 15, .01f, {3, 2}};
+		storm.Levels[2] = {7000, -21, .001f, {9, 1}};
+		storm.CellStrength = 1;
+		storm.CellSpacingMetres = 2000;
+		storm.CellLifetimeSeconds = 600;
+		storm.CellUpdraftMetresPerSecond = 16;
+		storm.FrontDropCelsius = 6;
+		storm.FrontHeadingDegrees = 20;
+		storm.FrontSpeedMetresPerSecond = 8;
+		storm.FrontWidthMetres = 1500;
+		storm.RainEvaporation = storm.HailIntensity = 1;
+		weather::SimulationForcing forcing;
+		forcing.WindTargetMetresPerSecond = {3, 0, 1};
+		forcing.WindRelaxationPerSecond = .001f;
+		std::vector<float> heights(48, weather::NO_TERRAIN_HEIGHT);
+		heights[18] = 0;
+		heights[19] = 700;
+		auto state = weather::CreateSimulation(definition, {}, forcing, heights);
+		REQUIRE(state);
+		for (size_t index = 0; index < state->Cells.size(); ++index) {
+			if (weather::SimulationCellFlags(*state, index) & 1) continue;
+			const size_t x = index % 8, y = (index / 8) % 12;
+			if (x < 3 || x > 5) continue;
+			state->FallingCondensateKilogramsPerCubicMetre[index] = y < 8 ? .001f : 0;
+			state->Cells[index].TemperatureCelsius += y > 2 ? 2.0f : 0.0f;
+			if (y < 3) continue;
+			state->Cells[index].CondensateKilogramsPerCubicMetre = .002f;
+			state->Cells[index].VelocityMetresPerSecond[1] = y == 11 ? 0 : 6;
+			state->HailKilogramsPerCubicMetre[index] = .0002f;
+			state->HailStonesPerCubicMetre[index] = y % 2 ? .05f : .4f;
+		}
+		state->Budget.InitialWaterKilograms = weather::SimulationWaterKilograms(*state);
+		state->Budget.InitialEnthalpyJoules = weather::SimulationEnthalpyJoules(*state);
+		// Settles the painted gusts on the host, so the comparison starts from a solved state.
+		while (weather::MakeStormFrame(definition, forcing, state->Tick, heights).Triggers.empty() ||
+			   state->Tick < 4)
+			REQUIRE(weather::StepSimulation(*state) == weather::SimulationStatus::Success);
+		return *state;
+	}
+
 	void ComparePhysical(SimulationDevice &gpu, const weather::SimulationState &expected) {
 		const auto cells =
 			gpu.Read(gpu.State.PublishedCells, uint32_t(expected.Cells.size() * sizeof(weather::SolverCell)));
@@ -153,6 +214,9 @@ namespace {
 		const auto masks =
 			gpu.Read(gpu.State.PublishedTerrain, uint32_t(expected.Cells.size() * sizeof(uint32_t)));
 		const auto packed = gpu.Read(gpu.State.PublishedPacked, uint32_t(expected.Cells.size() * 8));
+		std::vector<std::byte> hail;
+		if (!expected.HailKilogramsPerCubicMetre.empty())
+			hail = gpu.Read(gpu.State.PublishedHail, uint32_t(expected.Cells.size() * 2 * sizeof(float)));
 		weather::EncodingProfile profile;
 		profile.CellSizeMetres = expected.Definition.Grid.CellSizeMetres;
 		const auto referenceCodes = weather::PackSimulation(expected, profile);
@@ -191,6 +255,15 @@ namespace {
 					actual.ProjectionPressurePascals - expected.Cells[index].ProjectionPressurePascals
 				) <= .5f
 			);
+			if (!expected.HailKilogramsPerCubicMetre.empty()) {
+				std::array<float, 2> actualHail{};
+				std::memcpy(&actualHail, hail.data() + index * sizeof(actualHail), sizeof(actualHail));
+				const float mass = expected.HailKilogramsPerCubicMetre[index];
+				const float stones = expected.HailStonesPerCubicMetre[index];
+				CHECK(std::abs(actualHail[0] - mass) <= .000002f);
+				CHECK(std::abs(actualHail[1] - stones) <= .001f * stones + .0001f);
+				if (!(weather::SimulationCellFlags(expected, index) & 1)) water += actualHail[0];
+			}
 			float actualRain;
 			uint32_t actualMask;
 			std::memcpy(&actualRain, rain.data() + index * sizeof(float), sizeof(float));
@@ -264,6 +337,58 @@ static void CheckEvolutionMatchesCpu(test::FixtureDevice &fixture) {
 		CHECK_FALSE(gpu.State.Fence);
 		CHECK(gpu.State.LastSubmittedDispatches == 0);
 	}
+}
+
+// Stateful GPU storm dynamics, with every feature on, agree with CPU and change the outcome.
+static void CheckStormMatchesCpu(test::FixtureDevice &fixture) {
+	SimulationDevice gpu{fixture};
+	auto expected = StormSnapshot();
+	const auto checkpoint = weather::EncodeCheckpoint(expected);
+	REQUIRE(checkpoint);
+	weather::EncodingProfile profile;
+	profile.CellSizeMetres = expected.Definition.Grid.CellSizeMetres;
+	REQUIRE(StageWeatherSimulationGpu(
+		gpu.Device,
+		gpu.Pipeline,
+		gpu.State,
+		expected.Tick,
+		profile,
+		*checkpoint,
+		128,
+		{},
+		&expected.Definition
+	));
+	REQUIRE(gpu.Finish());
+	ComparePhysical(gpu, expected);
+	const auto start = expected;
+	// One tick at a time, then several in one transaction, whose later ticks read later storm frames.
+	for (uint32_t ticks : {1u, 1u, 6u}) {
+		for (uint32_t tick = 0; tick < ticks; ++tick)
+			REQUIRE(weather::StepSimulation(expected) == weather::SimulationStatus::Success);
+		REQUIRE(StageWeatherSimulationGpu(
+			gpu.Device, gpu.Pipeline, gpu.State, expected.Tick, profile, {}, 128, {}, &expected.Definition
+		));
+		REQUIRE(gpu.Finish());
+		ComparePhysical(gpu, expected);
+	}
+	CHECK(expected.Budget.TriggerEnthalpyJoules > start.Budget.TriggerEnthalpyJoules);
+	CHECK(expected.Budget.PrecipitationWaterKilograms > start.Budget.PrecipitationWaterKilograms);
+	CHECK(expected.HailKilogramsPerCubicMetre != start.HailKilogramsPerCubicMetre);
+
+	// A definition without hail or storms can follow on the same resident grid.
+	auto calm = expected.Definition;
+	calm.Storm = {};
+	++calm.WorldEpoch;
+	auto quiet = weather::CreateSimulation(calm, {}, {}, expected.GroundHeightMetres);
+	REQUIRE(quiet);
+	const auto replacement = weather::EncodeCheckpoint(*quiet);
+	REQUIRE(replacement);
+	REQUIRE(weather::StepSimulation(*quiet) == weather::SimulationStatus::Success);
+	REQUIRE(StageWeatherSimulationGpu(
+		gpu.Device, gpu.Pipeline, gpu.State, 1, profile, *replacement, 128, {}, &calm
+	));
+	REQUIRE(gpu.Finish());
+	ComparePhysical(gpu, *quiet);
 }
 
 // Stateful GPU Escape top transports upward moisture with a closed lower face.
@@ -363,6 +488,7 @@ TEST_CASE(
 	test::FixtureDevice fixture;
 	fixture.Initialise();
 	CheckEvolutionMatchesCpu(fixture);
+	CheckStormMatchesCpu(fixture);
 	CheckEscapeTopTransportsMoisture(fixture);
 	CheckRejectedTrialsRetainPublished(fixture);
 }

@@ -37,7 +37,7 @@ namespace engine::physics {
 		uint64_t RegionMetres = 64;
 		// All collider rows admitted before any physics work. Colliders are
 		// resident data; the broad phase they feed is bounded by `WorkPerTick`.
-		uint64_t Colliders = 262'144;
+		uint64_t Colliders = 2'097'152;
 		// Combined JointInstance, WeldConstraint and Constraint rows solved in
 		// one tick. Past it the lowest entity ids are solved and the rest sit
 		// out as if disabled, recounted every tick; see `scene::JointAdmission`.
@@ -52,8 +52,11 @@ namespace engine::physics {
 		// 22 million (editable source plus baked collision), so this leaves it
 		// some room; the bundled Terrain demo's 81 streamed chunks use 7 million.
 		uint64_t GeometryElements = 32'000'000;
-		// Generated grid entries admitted across every rebuild in one tick.
-		uint64_t GridEntries = 1'000'000;
+		// Generated grid entries admitted across every rebuild in one tick, at
+		// sixteen bytes each. This and `Colliders` are all that bounds the grid of
+		// what stands still, which is built whole when a world opens and seldom
+		// after, and is not `WorkPerTick`'s.
+		uint64_t GridEntries = 8'000'000;
 	};
 
 	// The owner-thread stage that refused further work.
@@ -100,6 +103,10 @@ namespace engine::physics {
 		// ticks use under half of `WorkPerTick` and shrinks above three quarters,
 		// so a world that would exceed the work cap slows down instead.
 		uint64_t RegionQuota = 0;
+		// When not empty, the sorted ids of the only moving bodies the next
+		// admission lets simulate. Every other moving body is parked, humanoid
+		// roots too. Set and cleared around one tick by `StepOnly`; never saved.
+		std::vector<uint64_t> Only;
 		// Derived at admission for the tick in progress: whether any body is
 		// parked, and the sorted ids of every active moving body.
 		//@{

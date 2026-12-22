@@ -12,7 +12,7 @@
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Characters.hpp>
-#include <engine/scene/characters/Skinning.hpp>
+#include <engine/scene/meshes/Skinning.hpp>
 #include <engine/scene/portals/PortalTransfer.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -90,6 +90,84 @@ TEST_CASE("animation evaluation keeps track lists separate between animators", "
 	REQUIRE(render::EvaluateAnimations(store) == 2);
 	CHECK(store.Get<scene::Bone>(first.Bone)->Transform.Position.X == 0);
 	CHECK(store.Get<scene::Bone>(second.Bone)->Transform.Position.X == 12);
+}
+
+// Who sits under an animator and its rig is kept between frames, and a
+// reparent is seen on the next frame.
+TEST_CASE("animation evaluation follows a track and a bone moved between animators", "[render][animation]") {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	render::RegisterPresentationComponents();
+	ecs::Store store("animation.moved-members");
+	const auto first = MakeCadencedRig(store);
+	const auto second = MakeCadencedRig(store);
+	store.GetMutable<scene::AnimationTrack>(first.Track)->TimePosition = 1;
+	store.GetMutable<scene::AnimationTrack>(second.Track)->TimePosition = 3;
+	REQUIRE(render::EvaluateAnimations(store) == 2);
+	const auto *catalogue = store.Resource<render::AnimationCatalogue>();
+	REQUIRE(catalogue != nullptr);
+	CHECK(catalogue->Members.size() == 2);
+	const uint64_t layout = catalogue->MembersLayout;
+	const uint64_t parents = catalogue->MembersParents;
+
+	// A frame that moves nothing keeps what the first one gathered.
+	store.GetMutable<scene::AnimationTrack>(first.Track)->TimePosition = 2;
+	REQUIRE(render::EvaluateAnimations(store) == 1);
+	CHECK(store.Get<scene::Bone>(first.Bone)->Transform.Position.X == 8);
+	CHECK(catalogue->MembersLayout == layout);
+	CHECK(catalogue->MembersParents == parents);
+
+	// The second track now plays on the first rig, and the second rig has
+	// nothing left playing.
+	store.GetMutable<scene::AnimationTrack>(first.Track)->Playing = false;
+	REQUIRE(store.SetParent(second.Track, first.Animator));
+	render::EvaluateAnimations(store);
+	CHECK(store.Get<scene::Bone>(first.Bone)->Transform.Position.X == 12);
+	CHECK(store.Get<scene::Bone>(second.Bone)->Transform.Position.X == 0);
+
+	// The second bone now hangs under the first rig and takes its pose.
+	REQUIRE(store.SetParent(second.Bone, first.Rig));
+	store.GetMutable<scene::AnimationTrack>(second.Track)->TimePosition = 4;
+	render::EvaluateAnimations(store);
+	CHECK(store.Get<scene::Bone>(first.Bone)->Transform.Position.X == 16);
+	CHECK(store.Get<scene::Bone>(second.Bone)->Transform.Position.X == 16);
+}
+
+// Roblox's order is animation, then scripts, then the picture.
+TEST_CASE("a script's bone pose covers the animation until the next tick", "[render][animation]") {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	render::RegisterPresentationComponents();
+	ecs::Store store("animation.scripted-pose");
+	const auto rig = MakeCadencedRig(store);
+	store.GetMutable<scene::AnimationTrack>(rig.Track)->TimePosition = 1;
+	render::EvaluateAnimations(store);
+
+	const auto read = [&] {
+		core::CFrame pose;
+		REQUIRE(store.GetProperty(rig.Bone, Name("Transform"), &pose, sizeof(pose)));
+		return pose.Position.X;
+	};
+	const auto drawn = [&] { return store.Get<scene::Bone>(rig.Bone)->Transform.Position.X; };
+
+	// A client poses a rig the authority owns.
+	store.SetAdoptOnly(true);
+	const core::CFrame pose(core::Vector3{50, 0, 0});
+	REQUIRE(store.SetProperty(rig.Bone, Name("Transform"), &pose, sizeof(pose)));
+	CHECK(read() == 50);
+
+	// Every frame before the next tick draws it, and a read gives the
+	// animation under it.
+	for (int frame = 0; frame < 2; frame++) {
+		render::EvaluateAnimations(store);
+		CHECK(drawn() == 50);
+		CHECK(read() == 4);
+	}
+
+	store.AdvanceTick(1.0f / 60.0f);
+	render::EvaluateAnimations(store);
+	CHECK(drawn() == 4);
+	CHECK(read() == 4);
 }
 
 // Roblox animates rigs in Workspace and in a ViewportFrame. A template rig

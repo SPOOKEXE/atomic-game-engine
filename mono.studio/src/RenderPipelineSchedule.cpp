@@ -1,3 +1,5 @@
+#include "EditorState.hpp"
+
 #include <engine/graph/ExecutionPlan.hpp>
 #include <engine/graph/Schedule.hpp>
 
@@ -9,18 +11,13 @@
 namespace studio {
 
 	void Editor::DrawRenderPipelineSchedule() {
-		engine::graph::PipelineDocument document;
-		std::string error;
-		if (!SaveRenderPipelineGraph(RenderPipelineGraph, RenderPipelineBasis, document, error)) {
-			ImGui::TextWrapped("%s", error.c_str());
+		const RenderPipelineTrace *trace = State->RenderPipelines.Trace();
+		if (trace == nullptr) {
+			ImGui::TextWrapped("%s", State->RenderPipelines.Status.c_str());
 			return;
 		}
-		engine::graph::RenderGraph graph;
+		const engine::graph::RenderGraph &graph = trace->Graph;
 		engine::core::Name offender;
-		if (engine::graph::Build(document, graph, offender) != engine::graph::PipelineDocumentStatus::Ok) {
-			ImGui::TextWrapped("cannot build %s", std::string(offender.Text()).c_str());
-			return;
-		}
 		engine::graph::ExecutionSchedule schedule;
 		if (const auto status = engine::graph::CompileSchedule(graph, schedule, offender);
 			status != engine::graph::ScheduleStatus::Ok) {

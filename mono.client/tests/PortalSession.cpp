@@ -21,8 +21,9 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
-#include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/materials/MaterialRef.hpp>
+#include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/testing/Suite.hpp>
@@ -64,7 +65,7 @@ namespace {
 
 static void RunPortalSuccessor(int outcome) {
 	using namespace engine;
-	const bool renderContent = outcome >= 10;
+	const bool renderContent = outcome >= 10 && outcome <= 16;
 	const bool meshContent = outcome == 11 || outcome == 13;
 	const bool refuseSourceContent = outcome == 12 || outcome == 13;
 	const bool lateLocalDemand = outcome == 14;
@@ -75,6 +76,9 @@ static void RunPortalSuccessor(int outcome) {
 	const bool readinessExpiry = outcome == 7;
 	const bool readinessDisconnect = outcome == 8;
 	const bool delayedDestination = outcome == 16;
+	// The destination dies after adoption, so the client must come home.
+	const bool loseDestination = outcome == 17;
+	bool destinationLost = false;
 	const bool returnSeam = renderContent && !delayedDestination;
 	const bool withheldSnapshot = readinessExpiry || readinessDisconnect;
 	const bool retryRefusal = outcome == 1 || lostCancellationAck || withheldSnapshot;
@@ -100,16 +104,19 @@ static void RunPortalSuccessor(int outcome) {
 	replication::Listener from(*sourceSocket, settings);
 	auto to = std::make_unique<replication::Listener>(*destinationSocket, settings);
 	from.SetIdentity(&*identity);
-	to->SetIdentity(&*identity);
+	// Its own key, so coming home also proves the home pin was kept.
+	seed.fill(std::byte{39});
+	const auto foreignIdentity = assets::SigningKey::FromSeed(seed);
+	REQUIRE(foreignIdentity);
+	const auto &destinationIdentity = loseDestination ? *foreignIdentity : *identity;
+	to->SetIdentity(&destinationIdentity);
 	const auto configure = [&](replication::Listener *listener) {
 		for (const auto &component : replication::DefaultReplicatedComponents()) {
 			listener->Authority().Replicate(
 				core::Name(component.Name), component.Detection, component.Resource
 			);
-			if (!component.Suppressor.empty())
-				listener->Authority().SuppressWhenTagged(
-					core::Name(component.Name), core::Name(component.Suppressor)
-				);
+			for (const std::string_view tag : component.Suppressors)
+				listener->Authority().SuppressWhenTagged(core::Name(component.Name), core::Name(tag));
 		}
 	};
 	configure(&from);
@@ -122,7 +129,7 @@ static void RunPortalSuccessor(int outcome) {
 	offer.Claim.DestinationIncarnation = 202;
 	offer.Claim.SourceSession = 123;
 	offer.Claim.Capability.fill(std::byte{42});
-	offer.Identity = identity->Public();
+	offer.Identity = destinationIdentity.Public();
 	if (retryRefusal && !withheldSnapshot) {
 		seed.fill(std::byte{38});
 		offer.Identity = assets::SigningKey::FromSeed(seed)->Public();
@@ -157,7 +164,7 @@ static void RunPortalSuccessor(int outcome) {
 	size_t sourceFresh = 0, destinationFresh = 0, sourceInputsAfterAdoption = 0,
 		   sourceInputsDuringContinuation = 0;
 	std::optional<double> destinationInputAt;
-	world::PresentationStream sourcePresentation;
+	auto sourcePresentation = std::make_unique<world::PresentationStream>();
 	auto destinationPresentation = std::make_unique<world::PresentationStream>();
 	std::optional<replication::ClientId> destinationPeer;
 	bool destinationRoutesPublished = false;
@@ -241,6 +248,12 @@ static void RunPortalSuccessor(int outcome) {
 	auto sourceContent = publication(renderContent ? sharedName : "portal-source-only.atex", std::byte{71});
 	auto destinationContent =
 		publication(renderContent ? sharedName : "portal-destination-only.atex", std::byte{142});
+	// A part's maps reach a client on its `Material`.
+	const auto wear = [](ecs::Store &store, ecs::Entity part, const ContentPublication &published) {
+		const auto material = store.CreateInstance(scene::MaterialClass(), "Material");
+		store.GetMutable<scene::MaterialRef>(material)->ColourMap = core::Name(published.Name);
+		REQUIRE(store.SetParent(material, part));
+	};
 	const auto contentWall = [&](ecs::Store &store, const ContentPublication &published) {
 		scene::PartDesc wall;
 		wall.Frame.Position = {0, 3, -100};
@@ -251,7 +264,7 @@ static void RunPortalSuccessor(int outcome) {
 		if (meshContent)
 			store.GetMutable<scene::Visual>(part)->Mesh = core::Name(published.Name);
 		else
-			store.GetMutable<scene::SurfaceAppearance>(part)->ColourMap = core::Name(published.Name);
+			wear(store, part, published);
 	};
 	if (renderContent) {
 		contentWall(destination, destinationContent);
@@ -400,7 +413,13 @@ static void RunPortalSuccessor(int outcome) {
 	double now = core::Clock::Seconds();
 	from.OnUserMessage([&](replication::ClientId peer, std::span<const std::byte> bytes) {
 		if (contentRequest(sourceContent, peer, bytes)) return;
-		if (receivePresentation(sourcePresentation, sourceConsumers, bytes)) return;
+		if (destinationLost && sourcePeer && *sourcePeer != peer) {
+			sourcePeer = peer;
+			sourcePresentation = std::make_unique<world::PresentationStream>();
+			sourceConsumers = {};
+			publishedRoutes = false;
+		}
+		if (receivePresentation(*sourcePresentation, sourceConsumers, bytes)) return;
 		game::PortalSessionMessage request;
 		if (!game::DecodePortalSession(bytes, request)) return;
 		if (request.Kind == game::PortalSessionKind::Fresh) {
@@ -544,7 +563,8 @@ static void RunPortalSuccessor(int outcome) {
 		"--frames",
 		"100000",
 		"--profile-seconds",
-		readinessExpiry		 ? "25"
+		loseDestination		 ? "32"
+		: readinessExpiry	 ? "25"
 		: delayedDestination ? "20"
 		: outcome >= 4		 ? "15"
 		: outcome == 0		 ? "8"
@@ -574,8 +594,14 @@ static void RunPortalSuccessor(int outcome) {
 	if (renderContent) {
 		observationRequest.Run = nextObservationRun.fetch_add(1);
 		const auto emptyScene = core::Paths::Base() / "portal-published-empty.luau";
-		std::ofstream(emptyScene)
-			<< (lateLocalDemand ? R"(
+		// These servers send no camera script, so the replica starts from the eye
+		// of the client's own scene. Held still, it faces the content wall however
+		// long the join takes.
+		std::ofstream(emptyScene) << R"(
+workspace.CurrentCamera.CameraType = Enum.CameraType.Scriptable
+workspace.CurrentCamera.CFrame = CFrame.new()
+)"
+								  << (lateLocalDemand ? R"(
 local elapsed = 0
 local requested = false
 game:GetService("RunService").Heartbeat:Connect(function(delta)
@@ -585,12 +611,14 @@ game:GetService("RunService").Heartbeat:Connect(function(delta)
     local part = Instance.new("MeshPart")
     part.Anchored = true
     part.MeshId = "engine.Cube"
-    part.TextureID = "portal-same-name.atex"
     part.Position = Vector3.new(5000, 0, 0)
     part.Parent = workspace
+    local material = Instance.new("Material")
+    material.ColorMap = "portal-same-name.atex"
+    material.Parent = part
 end)
 )"
-								: "return\n");
+													  : "return\n");
 		arguments.insert(
 			arguments.end(),
 			{"--uncapped",
@@ -655,7 +683,8 @@ end)
 	bool offered = false;
 	uint64_t tick = 0;
 	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(
-																 readinessExpiry	  ? 30
+																 loseDestination	  ? 45
+																 : readinessExpiry	  ? 30
 																 : delayedDestination ? 25
 																					  : 20
 															 );
@@ -683,7 +712,7 @@ end)
 			destinationInput |= !to->Inputs().empty();
 			if (destinationInput && !destinationInputAt) destinationInputAt = now;
 			// Allow already-sent source packets to drain across the two independent connections.
-			if (destinationInputAt && now > *destinationInputAt + .2)
+			if (destinationInputAt && now > *destinationInputAt + .2 && !destinationLost)
 				sourceInputsAfterAdoption += from.Inputs().size();
 		}
 		if (observeContent && destinationInputAt && !lateContentAuthored) {
@@ -691,10 +720,7 @@ end)
 			for (auto pair :
 				 {std::pair{&source, &sourceContent}, std::pair{&destination, &destinationContent}}) {
 				if (renderContent) continue;
-				const auto part = scene::MakePart(*pair.first, {});
-				scene::SurfaceAppearance appearance;
-				appearance.ColourMap = core::Name(pair.second->Name);
-				pair.first->Set(part, appearance);
+				wear(*pair.first, scene::MakePart(*pair.first, {}), *pair.second);
 			}
 			lateContentAuthored = true;
 		}
@@ -702,6 +728,10 @@ end)
 			now > *sourceContent.FirstBundleReplyAt + 1) {
 			sourceSocket->Close();
 			sourceClosed = true;
+		}
+		if (loseDestination && !destinationLost && destinationInputAt && now > *destinationInputAt + 1) {
+			destinationSocket->Close();
+			destinationLost = true;
 		}
 		serveContent(sourceContent, from, sourcePeer, now);
 		serveContent(destinationContent, *to, destinationPeer, now);
@@ -720,7 +750,7 @@ end)
 			world::PresentationStreamFrame routes;
 			routes.Kind = world::PresentationStreamKind::Routes;
 			routes.Directory = producerRoutes;
-			REQUIRE(sourcePresentation.Queue(routes) == world::PresentationStatus::Ok);
+			REQUIRE(sourcePresentation->Queue(routes) == world::PresentationStatus::Ok);
 			publishedRoutes = true;
 		}
 		if (destinationPeer && !destinationRoutesPublished && destinationConsumers.Revision != 0) {
@@ -731,7 +761,7 @@ end)
 			destinationRoutesPublished = true;
 		}
 		if (sourcePeer)
-			sourcePresentation.Flush([&](auto bytes) { return from.SendTo(*sourcePeer, bytes, now); });
+			sourcePresentation->Flush([&](auto bytes) { return from.SendTo(*sourcePeer, bytes, now); });
 		if (destinationPeer)
 			destinationPresentation->Flush([&](auto bytes) {
 				return to->SendTo(*destinationPeer, bytes, now);
@@ -868,7 +898,7 @@ end)
 	}
 
 	if (outcome >= 2) CHECK(sourceInputsDuringContinuation > 0);
-	CHECK(sourceFresh == 1);
+	CHECK(sourceFresh == (loseDestination ? 2 : 1));
 	CHECK(destinationFresh == 0);
 	const bool portalConsumersExpected = outcome == 0 || delayedDestination || returnSeam;
 	CHECK(sourceConsumers.Endpoints.empty() == !portalConsumersExpected);
@@ -957,4 +987,11 @@ TEST_CASE(
 	"[slow][client][portal-published-retirement][gpu][.]"
 ) {
 	RunPortalSuccessor(15);
+}
+
+TEST_CASE(
+	"a client adopted through a portal comes home when the destination dies",
+	"[slow][client][portal-successor][portal-home][gpu][.]"
+) {
+	RunPortalSuccessor(17);
 }

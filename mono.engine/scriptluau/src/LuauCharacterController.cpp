@@ -50,7 +50,7 @@ namespace engine::script {
 		}
 
 		void SetVector(lua_State *state, int table, const char *field, const core::Vector3 &value) {
-			*PushVector3(state) = value;
+			PushVector3(state, value);
 			lua_setfield(state, table, field);
 		}
 
@@ -168,7 +168,7 @@ namespace engine::script {
 				lua_createtable(state, 0, 3);
 				PushInstanceValue(state, hit.Entity);
 				lua_setfield(state, -2, "Instance");
-				*PushVector3(state) = hit.Normal;
+				PushVector3(state, hit.Normal);
 				lua_setfield(state, -2, "Normal");
 				lua_pushboolean(state, hit.Climbable);
 				lua_setfield(state, -2, "Climbable");
@@ -237,7 +237,7 @@ namespace engine::script {
 
 		// The message a failed protected call left on the stack, popped.
 		std::string PopError(lua_State *state) {
-			const char *message = lua_tostring(state, -1);
+			const char *message = ErrorText(state, -1);
 			std::string error = message != nullptr ? message : "the controller raised";
 			lua_pop(state, 1);
 			return error;

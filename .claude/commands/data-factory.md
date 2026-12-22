@@ -41,5 +41,5 @@ Report unsupported operations and channels exactly as the host returns them.
 Do not invent lifecycle support, capture backends, render labels, or checkpoint
 support. A tool is usable only when both `tools/list` and `negotiate` expose it.
 
-Read `datafactories-docs/MCP-ADDITIONS.md` for the evolving external-factory
+Read `datafactories-docs/old_code/docs/MCP-ADDITIONS.md` for the evolving external-factory
 contract and its explicit unsupported states.

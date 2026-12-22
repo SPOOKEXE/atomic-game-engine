@@ -5,8 +5,8 @@
 // A world has one physics scene per physics root (`scene::PhysicsRoot`):
 // Workspace, and each ViewportFrame whose `PhysicsEnabled` is true. Every
 // stage takes a `PhysicsScope` and touches only its root's rows and its root's
-// state, so two roots never read or write each other's data. See the "Physics
-// roots" section of this module's `AGENTS.md`.
+// state, so two roots never read or write each other's data. See "One
+// physics world per physics root" in this module's `AGENTS.md`.
 //
 // **The primary root keeps the resources it always had.** `PhysicsWorld`,
 // `PhysicsWorkBudget` and `JointState` stay store resources, so a world with no
@@ -25,6 +25,7 @@
 
 #include <cstdint>
 #include <map>
+#include <vector>
 
 namespace engine::physics {
 
@@ -53,6 +54,8 @@ namespace engine::physics {
 	// @since v0.26
 	struct PhysicsRootWorlds {
 		std::map<uint64_t, PhysicsRootState> Roots;
+		// What `TakeRootStatics` took for the step, for all of the roots.
+		std::vector<ecs::Entity> Changed;
 	};
 
 	inline constexpr const char *PHYSICS_ROOT_WORLDS_COMPONENT = "physics.PhysicsRootWorlds";
@@ -81,6 +84,10 @@ namespace engine::physics {
 		PhysicsWorkBudget *Budget = nullptr;
 		// Its joint anchors, or null when joints have nowhere to keep them.
 		JointState *Joints = nullptr;
+		// A ViewportFrame root's: the rows that may have become, stopped being or
+		// moved as a still collider of any world since the step before. Null
+		// sends the root to look at every row.
+		const std::vector<ecs::Entity> *Changed = nullptr;
 	};
 
 	// The primary root's scope: the store's own resources.
@@ -184,12 +191,10 @@ namespace engine::physics {
 	// a scope run the primary root.
 	void ApplyPersistentLoads(ecs::Store &store, const PhysicsScope &scope);
 	void IntegrateMotion(ecs::Store &store, const PhysicsScope &scope);
-	void SolveRigidJoints(ecs::Store &store, const PhysicsScope &scope);
 	void SweepFastBodies(ecs::Store &store, const PhysicsScope &scope);
 	void SyncBroadphase(ecs::Store &store, const PhysicsScope &scope);
 	void BroadPhase(ecs::Store &store, const PhysicsScope &scope);
 	void NarrowPhase(ecs::Store &store, const PhysicsScope &scope);
 	void Solve(ecs::Store &store, const PhysicsScope &scope);
 	void Publish(ecs::Store &store, const PhysicsScope &scope);
-	void SolveConstraintJoints(ecs::Store &store, const PhysicsScope &scope);
 }

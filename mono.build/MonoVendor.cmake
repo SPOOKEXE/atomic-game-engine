@@ -189,6 +189,7 @@ if(MONO_BUILD_CLIENT)
 		"${CMAKE_SOURCE_DIR}/mono.vendor/patches/sdl/vulkan-texture-cancellation.patch"
 		"${CMAKE_SOURCE_DIR}/mono.vendor/patches/sdl/vulkan-defrag-source-layout.patch"
 		"${CMAKE_SOURCE_DIR}/mono.vendor/patches/sdl/vulkan-defrag-off.patch"
+		"${CMAKE_SOURCE_DIR}/mono.vendor/patches/sdl/vulkan-sampled-swizzle.patch"
 		"${CMAKE_SOURCE_DIR}/mono.vendor/patches/sdl/vulkan-queues.patch"
 		"${CMAKE_SOURCE_DIR}/mono.build/private/AtomicGpuQueues.h")
 	mono_prepare_sdl_queues("${CMAKE_SOURCE_DIR}" mono_sdl_source mono_sdl_revision)
@@ -422,10 +423,11 @@ set(TRACY_ENABLE         ${MONO_TRACY} CACHE BOOL "" FORCE)
 set(TRACY_ON_DEMAND      ON  CACHE BOOL "" FORCE)
 set(TRACY_ONLY_LOCALHOST ON  CACHE BOOL "" FORCE)
 set(TRACY_NO_BROADCAST   ON  CACHE BOOL "" FORCE)
-# Tracy reads and parses `/proc/kallsyms` before an on-demand session is
-# attached. Linux builds use a patched tree so the scan waits until connection,
-# while user-space callstacks and crash backtraces stay enabled. The recipe is a
-# Bash script, so other platforms retain the pinned source directly.
+# Tracy reads and parses `/proc/kallsyms` and sleeps 200 ms to calibrate its
+# timer before an on-demand session is attached. Linux builds use a patched tree
+# so both wait until connection, while user-space callstacks and crash backtraces
+# stay enabled. The recipe is a Bash script, so other platforms retain the pinned
+# source directly.
 if(MONO_TRACY AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
 	# Every patch in the directory, so adding one reconfigures existing builds.
 	file(GLOB mono_tracy_patches CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/mono.vendor/patches/tracy/*.patch")
@@ -590,6 +592,18 @@ target_compile_definitions(vendor_tomlplusplus INTERFACE TOML_EXCEPTIONS=0)
 add_library(vendor_minimp3 INTERFACE)
 add_library(Vendor::minimp3 ALIAS vendor_minimp3)
 target_include_directories(vendor_minimp3 SYSTEM INTERFACE "${MONO_VENDOR}/minimp3")
+
+# --- pl_mpeg ------------------------------------------------------------------
+# MPEG-1 video decoding, for `Engine::videocodec`. One header, no build system,
+# MIT. Every patent on MPEG-1 video and layer II audio has expired.
+#
+# Only its picture decoder is used: `videocodec/AGENTS.md` says what is wrong
+# with the rest for untrusted bytes. `PL_MPEG_IMPLEMENTATION` is defined in one
+# translation unit, `videocodec/src/Decoder.cpp`, which also supplies the
+# allocator.
+add_library(vendor_pl_mpeg INTERFACE)
+add_library(Vendor::pl_mpeg ALIAS vendor_pl_mpeg)
+target_include_directories(vendor_pl_mpeg SYSTEM INTERFACE "${MONO_VENDOR}/pl_mpeg")
 
 # --- Dear ImGui -----------------------------------------------------------
 # Editor and tooling UI, not game UI. `ui` at L12 is a retained-mode tree that a
@@ -1210,6 +1224,18 @@ set(BUILD_SHARED_LIBS    OFF CACHE BOOL "" FORCE)
 
 add_subdirectory("${MONO_VENDOR}/quickjs" EXCLUDE_FROM_ALL)
 
+# `quickjs.c` and the frame accessors as one unit, because the accessors need the
+# types it keeps private. See `QuickJsFrames.c`.
+set(MONO_QUICKJS_FRAMES "${CMAKE_SOURCE_DIR}/mono.build/quickjs")
+get_target_property(qjs_sources qjs SOURCES)
+if(NOT "quickjs.c" IN_LIST qjs_sources)
+	message(FATAL_ERROR "mono.vendor/quickjs no longer builds quickjs.c. See mono.build/quickjs.")
+endif()
+list(REMOVE_ITEM qjs_sources quickjs.c)
+list(APPEND qjs_sources "${MONO_QUICKJS_FRAMES}/QuickJsFrames.c")
+set_property(TARGET qjs PROPERTY SOURCES "${qjs_sources}")
+target_include_directories(qjs PUBLIC "${MONO_QUICKJS_FRAMES}")
+
 # Same reason as Crypto++, BLAKE3, Zstd and Luau.
 mono_vendor_system(qjs)
 
@@ -1225,9 +1251,8 @@ add_library(Vendor::quickjs ALIAS qjs)
 # picoquic and quicly require picotls, lsquic requires BoringSSL which requires
 # Go, quiche is Rust, mvfst depends on folly, and msquic brings its own event
 # loop with Schannel on Windows and OpenSSL elsewhere. This one takes a callback
-# table, so the crypto is `engine::net::quic` over Crypto++ and the fresh-clone
-# rule in `mono.vendor/AGENTS.md` survives - CMake, Ninja and a C++ compiler and
-# nothing else.
+# table, so the crypto is `engine::net::quic` over Crypto++ and the transport
+# needs only CMake, Ninja and a C++ compiler.
 #
 # **Every entry point takes an explicit `ngtcp2_tstamp`.** That is not a
 # convenience, it is the only shape compatible with `net`'s rule that time is

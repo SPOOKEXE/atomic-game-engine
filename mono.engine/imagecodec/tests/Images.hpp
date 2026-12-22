@@ -28,12 +28,10 @@ namespace fixtures {
 		out.insert(out.end(), data.begin(), data.end());
 		Big32(out, Crc(std::span(out).subspan(begin)));
 	}
-	// grug build flat grey fixtures outside measured work. stored DEFLATE keeps
+	// grug wrap rows, filter byte and all, into 8-bit png. stored DEFLATE keeps
 	// fixture independent of decoder vendor, no test encoder hiding filter bugs.
-	inline std::vector<std::byte> GreyPng(uint32_t width, uint32_t height) {
-		std::vector<std::byte> raw(static_cast<size_t>(width + 1) * height, std::byte{128});
-		for (uint32_t y = 0; y < height; y++)
-			raw[static_cast<size_t>(y) * (width + 1)] = std::byte{0};
+	inline std::vector<std::byte>
+	StoredPng(uint32_t width, uint32_t height, uint8_t colourType, std::span<const std::byte> raw) {
 		std::vector<std::byte> compressed{std::byte{0x78}, std::byte{0x01}};
 		for (size_t offset = 0; offset < raw.size();) {
 			const size_t count = std::min<size_t>(65535, raw.size() - offset);
@@ -64,7 +62,9 @@ namespace fixtures {
 		std::vector<std::byte> header;
 		Big32(header, width);
 		Big32(header, height);
-		header.insert(header.end(), {std::byte{8}, std::byte{0}, std::byte{0}, std::byte{0}, std::byte{0}});
+		header.insert(
+			header.end(), {std::byte{8}, std::byte{colourType}, std::byte{0}, std::byte{0}, std::byte{0}}
+		);
 		const std::byte ihdr[]{std::byte{'I'}, std::byte{'H'}, std::byte{'D'}, std::byte{'R'}};
 		const std::byte idat[]{std::byte{'I'}, std::byte{'D'}, std::byte{'A'}, std::byte{'T'}};
 		const std::byte iend[]{std::byte{'I'}, std::byte{'E'}, std::byte{'N'}, std::byte{'D'}};
@@ -72,6 +72,13 @@ namespace fixtures {
 		Chunk(png, idat, compressed);
 		Chunk(png, iend, {});
 		return png;
+	}
+	// grug build flat grey fixtures outside measured work.
+	inline std::vector<std::byte> GreyPng(uint32_t width, uint32_t height) {
+		std::vector<std::byte> raw(static_cast<size_t>(width + 1) * height, std::byte{128});
+		for (uint32_t y = 0; y < height; y++)
+			raw[static_cast<size_t>(y) * (width + 1)] = std::byte{0};
+		return StoredPng(width, height, 0, raw);
 	}
 	inline void Segment(std::vector<std::byte> &out, uint8_t marker, std::span<const std::byte> data) {
 		out.push_back(std::byte{0xff});

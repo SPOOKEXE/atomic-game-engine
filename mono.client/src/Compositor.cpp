@@ -7,6 +7,7 @@
 #include <bit>
 #include <client/Compositor.hpp>
 #include <cstring>
+#include <utility>
 
 namespace client {
 
@@ -101,6 +102,40 @@ namespace client {
 		return found == Slots.end() ? nullptr : &*found;
 	}
 
+	// Raises a channel's ceiling when a list outgrows it, and returns the
+	// payload size the list needs.
+	size_t Compositor::Fit(Slot &slot, size_t instances, size_t joints) {
+		const size_t bytes = PayloadFor(instances, joints);
+		if (bytes > slot.Channel->MaximumPayload()) {
+			// **Grown rather than refused.** The size passed to `Track` is a
+			// starting guess - on the client it is `--entities`, which is the
+			// demo scene's cube count and says nothing about what a script
+			// builds. A world that outgrew it used to stop being drawn
+			// entirely, which reads as a rendering bug and is not one: the
+			// draw list was fine and there was nowhere to put it.
+			//
+			// Truncating was never the alternative. Half a draw list is a
+			// frame with holes in it, and a hole looks like a bug in whatever
+			// was supposed to fill it.
+			const size_t grown = GrownTo(instances);
+			const size_t grownBytes = std::max(bytes, PayloadFor(grown, joints));
+			slot.Channel->Reserve(grownBytes);
+
+			// Info rather than a warning, and once per growth rather than once
+			// per frame: a world finding its size is ordinary. A line that
+			// keeps appearing is a draw list growing without bound, which is
+			// the thing actually worth seeing.
+			ENGINE_INFO(
+				"view '{}': grown to {} instances ({} instance(s) published)",
+				slot.State.World.Text(),
+				grown,
+				instances
+			);
+		}
+
+		return bytes;
+	}
+
 	bool Compositor::Publish(
 		engine::world::WorldId id,
 		const engine::core::CFrame &frame,
@@ -117,34 +152,7 @@ namespace client {
 			return false;
 		}
 
-		const size_t bytes = PayloadFor(list.size(), joints.size());
-		if (bytes > slot->Channel->MaximumPayload()) {
-			// **Grown rather than refused.** The size passed to `Track` is a
-			// starting guess - on the client it is `--entities`, which is the
-			// demo scene's cube count and says nothing about what a script
-			// builds. A world that outgrew it used to stop being drawn
-			// entirely, which reads as a rendering bug and is not one: the
-			// draw list was fine and there was nowhere to put it.
-			//
-			// Truncating was never the alternative. Half a draw list is a
-			// frame with holes in it, and a hole looks like a bug in whatever
-			// was supposed to fill it.
-			const size_t grown = GrownTo(list.size());
-			const size_t grownBytes = std::max(bytes, PayloadFor(grown, joints.size()));
-			slot->Channel->Reserve(grownBytes);
-
-			// Info rather than a warning, and once per growth rather than once
-			// per frame: a world finding its size is ordinary. A line that
-			// keeps appearing is a draw list growing without bound, which is
-			// the thing actually worth seeing.
-			ENGINE_INFO(
-				"view '{}': grown to {} instances ({} instance(s) published)",
-				slot->State.World.Text(),
-				grown,
-				list.size()
-			);
-		}
-
+		const size_t bytes = Fit(*slot, list.size(), joints.size());
 		Prefix prefix;
 		prefix.Frame = frame;
 		prefix.Camera = camera;
@@ -191,6 +199,63 @@ namespace client {
 				);
 			}
 		});
+	}
+
+	std::span<engine::scene::DrawInstance>
+	Compositor::OpenRows(engine::world::WorldId id, size_t rows, size_t joints) {
+		Slot *slot = Find(id);
+		if (slot == nullptr) return {};
+		slot->Opened = slot->Channel->Open(Fit(*slot, rows, joints));
+		if (slot->Opened.empty()) return {};
+		slot->OpenedRows = rows;
+		slot->OpenedJoints = joints;
+		return {reinterpret_cast<engine::scene::DrawInstance *>(slot->Opened.data() + sizeof(Prefix)), rows};
+	}
+
+	bool Compositor::CloseRows(
+		engine::world::WorldId id,
+		const engine::core::CFrame &frame,
+		const engine::scene::Camera &camera,
+		uint64_t tick,
+		float alpha,
+		std::span<const engine::core::CFrame> joints,
+		uint64_t rows
+	) {
+		ENGINE_PROFILE_CAT("Compositor::CloseRows", engine::core::ProfileCategory::Render);
+		Slot *slot = Find(id);
+		if (slot == nullptr || slot->Opened.empty()) return false;
+		const std::span<std::byte> out = std::exchange(slot->Opened, {});
+		// The slot has room for the joints `OpenRows` was told of and no more.
+		joints = joints.first(std::min(joints.size(), slot->OpenedJoints));
+
+		Prefix prefix;
+		prefix.Frame = frame;
+		prefix.Camera = camera;
+		prefix.Instances = static_cast<uint32_t>(slot->OpenedRows);
+		prefix.Joints = static_cast<uint32_t>(joints.size());
+		prefix.Rows = rows;
+		std::memcpy(out.data(), &prefix, sizeof(Prefix));
+		if (!joints.empty()) {
+			std::memcpy(
+				out.data() + sizeof(Prefix) + slot->OpenedRows * sizeof(engine::scene::DrawInstance),
+				joints.data(),
+				joints.size_bytes()
+			);
+		}
+
+		engine::world::ViewHeader header;
+		header.World = slot->State.World;
+		header.SourceTick = tick;
+		header.Alpha = alpha;
+		header.Camera = frame;
+		return slot->Channel->Close(header);
+	}
+
+	engine::core::Name Compositor::WorldOf(engine::world::WorldId id) const {
+		const auto found = std::find_if(Slots.begin(), Slots.end(), [id](const Slot &slot) {
+			return slot.State.Id.Index == id.Index;
+		});
+		return found == Slots.end() ? engine::core::Name{} : found->State.World;
 	}
 
 	void Compositor::Compose(float spacing, engine::world::WorldId selected) {

@@ -28,7 +28,7 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Animation.hpp>
-#include <engine/scene/characters/Skinning.hpp>
+#include <engine/scene/meshes/Skinning.hpp>
 #include <engine/script/Clock.hpp>
 #include <engine/script/Host.hpp>
 #include <engine/script/Instances.hpp>
@@ -3116,6 +3116,7 @@ TEST_CASE("plugin is a Plugin instance with Roblox's members", "[studio][plugins
 		"plugin.Deactivation:Connect(function() deactivated = true end)\n"
 		"plugin:Activate(true)\n"
 		"assert(plugin:IsActivated() and plugin:IsActivatedWithExclusiveMouse())\n"
+		"plugin:Deactivate()\n"
 		"assert(plugin:GetMouse():IsA('PluginMouse'))\n"
 		"assert(type(plugin:GetSelectedRibbonTool()) == 'string')\n"
 	);
@@ -3207,8 +3208,8 @@ TEST_CASE(
 	studio::PluginPresentation defaults = DefaultPresentation();
 	studio::PluginPresentation panels = Present(studio::MakeExplorerPropertiesPlugin());
 	std::vector<studio::PluginPresentation *> presented = {&defaults, &panels, &plugin};
-	const studio::ToolbarTabView *view =
-		TabWithId(ComposeToolbar(presented, {}), studio::PluginTabKey("atomic.default-studio/view"));
+	const auto tabs = ComposeToolbar(presented, {});
+	const studio::ToolbarTabView *view = TabWithId(tabs, studio::PluginTabKey("atomic.default-studio/view"));
 	REQUIRE(view != nullptr);
 	const std::string tagsKey =
 		studio::PluginToolKey(plugin, plugin.Toolbars[0], 0, plugin.Toolbars[0].Buttons[0], 0);
@@ -3323,6 +3324,9 @@ TEST_CASE("a JavaScript plugin gets the Plugin object and relative require", "[s
 		"const toolbar = plugin.CreateToolbar('JS Tools');\n"
 		"const button = toolbar.CreateButton('js-make', 'Make one', '', 'Make');\n"
 		"plugin.CreateLabel(toolbar, 'Ready');\n"
+		"plugin.Activate(true);\n"
+		"if (!plugin.IsActivated()) throw new Error('Plugin.Activate');\n"
+		"plugin.Deactivate();\n"
 		"button.Click.Connect(() => plugin.SetSetting('clicks', 1));\n"
 		"plugin.Unloading.Connect(() => plugin.SetSetting('unloaded', true));\n"
 	);

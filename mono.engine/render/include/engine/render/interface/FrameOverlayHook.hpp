@@ -80,6 +80,9 @@ namespace engine::render {
 		// are set inside it.
 		uint32_t OriginX = 0;
 		uint32_t OriginY = 0;
+		// The attachments' formats as the renderer packs them, or zero when they are
+		// the ones `WorldColourTarget` states over D32F.
+		uint64_t Formats = 0;
 	};
 
 	// Whether an overlay can attest to a complete recorded layer.
@@ -209,6 +212,16 @@ namespace engine::render {
 		) {
 			draws = RecordWorld(capture, alwaysOnTop, target);
 			return OverlayRecordStatus::Unknown;
+		}
+
+		// Names the format of the image `Record` draws into from now on.
+		//
+		// @param format An `SDL_GPUTextureFormat`.
+		// @return `false` from a hook that draws only in the window's own format.
+		//         It is then given an image in that format, which is drawn into the
+		//         one named here.
+		virtual bool DrawScreenInto(uint32_t) {
+			return false;
 		}
 
 		// Records the screen layer and reports whether its output was complete.

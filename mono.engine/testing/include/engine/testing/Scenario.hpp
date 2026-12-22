@@ -17,7 +17,6 @@
 #include <memory>
 #include <span>
 #include <stdexcept>
-#include <stop_token>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -190,8 +189,10 @@ namespace engine::testing {
 		size_t MaximumFailureBytes = 8192;
 		// Absolute deadline is calculated once when the session begins.
 		std::chrono::milliseconds Timeout{30'000};
-		// Checked before/after native driver phases and each publication.
-		std::stop_token Cancellation;
+		// Asked before/after native driver phases and each publication; true ends
+		// the session. Unset never does. A function rather than `std::stop_token`,
+		// which Apple's standard library does not have.
+		std::function<bool()> Cancelled;
 	};
 
 	// Owned copied sample. Payload must not hide borrowed or mutable aliases.
@@ -307,7 +308,7 @@ namespace engine::testing {
 		// Cooperatively aborts at a native owner-side barrier.
 		void Checkpoint() const {
 			RequireOwner();
-			if (Options.Cancellation.stop_requested()) {
+			if (Options.Cancelled && Options.Cancelled()) {
 				throw std::runtime_error("scenario cancelled");
 			}
 			if (std::chrono::steady_clock::now() >= Deadline) {

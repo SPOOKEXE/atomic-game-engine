@@ -77,9 +77,7 @@ static void CheckTerminalTriggers(render::test::FixtureDevice &fixture, int trig
 	worlds.Universe.Tick(.01f);
 	world::PresentationBindings replacement;
 	PortalImageProducer producer(worlds.Universe, fixture.Render, worlds.Destination, worlds.Requests);
-#if ENGINE_ASSERTS_ENABLED
-	test_support::PortalRendererTerminalTrace terminals(fixture.Render);
-#endif
+	test_support::PortalReleaseTrace terminals(fixture.Render);
 	auto request = Request();
 	request.Key.RequestId = 42;
 	std::vector<std::byte> wire;
@@ -102,27 +100,17 @@ static void CheckTerminalTriggers(render::test::FixtureDevice &fixture, int trig
 		// after closing its request channel.
 		producer.Clear();
 	}
-#if ENGINE_ASSERTS_ENABLED
 	std::vector<uint64_t> retired;
-	for (const auto &call : terminals.Calls)
-		if (call.Kind == test_support::PortalRendererTerminalKind::CancelResourceImage && call.Token != 0 &&
-			call.Applied)
+	for (const auto &call : terminals.Calls())
+		if (call.Release == RenderRelease::CancelResourceImage && call.Token != 0 && call.Applied)
 			retired.push_back(call.Token);
 	REQUIRE(retired.size() == 1);
-	CHECK(
-		terminals.Count(test_support::PortalRendererTerminalKind::CancelResourceImage, retired.front()) == 1
-	);
-#endif
+	CHECK(terminals.Count(RenderRelease::CancelResourceImage, retired.front()) == 1);
 	producer.Clear();
 	CHECK(worlds.Universe.TakePresentation(worlds.Replies).empty());
-#if ENGINE_ASSERTS_ENABLED
-	CHECK(
-		terminals.Count(test_support::PortalRendererTerminalKind::CancelResourceImage, retired.front()) == 1
-	);
-#endif
+	CHECK(terminals.Count(RenderRelease::CancelResourceImage, retired.front()) == 1);
 }
 
-#if ENGINE_ASSERTS_ENABLED
 // Producer timeout cancels a queued capture left pending by acquisition refusal.
 static void CheckTimeoutCancels(render::test::FixtureDevice &fixture) {
 	RuntimeWorlds worlds;
@@ -137,9 +125,7 @@ static void CheckTimeoutCancels(render::test::FixtureDevice &fixture) {
 	});
 	worlds.Universe.Tick(.01f);
 	PortalImageProducer producer(worlds.Universe, fixture.Render, worlds.Destination, worlds.Requests);
-#if ENGINE_ASSERTS_ENABLED
-	test_support::PortalRendererTerminalTrace terminals(fixture.Render);
-#endif
+	test_support::PortalReleaseTrace terminals(fixture.Render);
 	auto request = Request();
 	request.Key.RequestId = 43;
 	std::vector<std::byte> wire;
@@ -151,10 +137,10 @@ static void CheckTimeoutCancels(render::test::FixtureDevice &fixture) {
 	);
 	struct ResetAcquisitionFailure {
 		~ResetAcquisitionFailure() {
-			render::test_support::SetFrameBatchAcquisitionFailureForTests(false);
+			render::test_support::FrameBatchAcquisitionFailure.Disarm();
 		}
 	} reset;
-	render::test_support::SetFrameBatchAcquisitionFailureForTests(true);
+	render::test_support::FrameBatchAcquisitionFailure.Arm();
 	REQUIRE(producer.Pump(0, 0, START).Rendered == 1);
 	CHECK(worlds.Universe.TakePresentation(worlds.Replies).empty());
 
@@ -168,29 +154,16 @@ static void CheckTimeoutCancels(render::test::FixtureDevice &fixture) {
 	CHECK(reply.Key == request.Key);
 	CHECK(reply.Status == PortalImageStatus::Failed);
 	CHECK(reply.Diagnostic == "destination capture expired");
-#if ENGINE_ASSERTS_ENABLED
 	std::vector<uint64_t> retired;
-	for (const auto &call : terminals.Calls)
-		if (call.Kind == test_support::PortalRendererTerminalKind::CancelResourceImage && call.Token != 0 &&
-			call.Applied)
+	for (const auto &call : terminals.Calls())
+		if (call.Release == RenderRelease::CancelResourceImage && call.Token != 0 && call.Applied)
 			retired.push_back(call.Token);
 	REQUIRE(retired.size() == 1);
-	CHECK(
-		terminals.Count(test_support::PortalRendererTerminalKind::CancelResourceImage, retired.front()) == 1
-	);
-#endif
+	CHECK(terminals.Count(RenderRelease::CancelResourceImage, retired.front()) == 1);
 	producer.Clear();
-#if ENGINE_ASSERTS_ENABLED
-	CHECK(
-		terminals.Count(test_support::PortalRendererTerminalKind::CancelResourceImage, retired.front()) == 1
-	);
-#endif
+	CHECK(terminals.Count(RenderRelease::CancelResourceImage, retired.front()) == 1);
 	CHECK(worlds.Universe.TakePresentation(worlds.Replies).empty());
 }
-#endif
-
-#if ENGINE_ASSERTS_ENABLED
-#endif
 
 // Seam captures exclude only the selected primary body.
 static void CheckPrimaryBodySelection(render::test::FixtureDevice &fixture, bool copied) {
@@ -670,9 +643,7 @@ static void CheckOrderedLayers(render::test::FixtureDevice &fixture, int layerMo
 static void CheckLayerSourcePublishes(render::test::FixtureDevice &fixture, bool overlayFirst) {
 	CAPTURE(overlayFirst);
 	RuntimeWorlds worlds;
-#if ENGINE_ASSERTS_ENABLED
-	test_support::PortalRendererTerminalTrace rendererTerminals(fixture.Render);
-#endif
+	test_support::PortalReleaseTrace rendererTerminals(fixture.Render);
 	std::ifstream programFile(
 		resources::Shader("gravitational-lens.frag", resources::ShaderForm::SpirV),
 		std::ios::binary | std::ios::ate
@@ -832,20 +803,10 @@ static void CheckLayerSourcePublishes(render::test::FixtureDevice &fixture, bool
 	};
 	CHECK(render::PortalImageUsage(fixture.Render).Images == size_t{3} + !overlayFirst);
 	CHECK_FALSE(render::DropPortalImage(fixture.Render, original->Image));
-#if ENGINE_ASSERTS_ENABLED
 	for (const uint64_t handle : originalHandles)
 		if (handle != 0)
-			CHECK(
-				rendererTerminals.AppliedCount(
-					test_support::PortalRendererTerminalKind::ReleasePortalImport, handle
-				) == 1
-			);
-	CHECK(
-		rendererTerminals.AppliedCount(
-			test_support::PortalRendererTerminalKind::DropPortalImage, original->Image
-		) == 1
-	);
-#endif
+			CHECK(rendererTerminals.AppliedCount(RenderRelease::ReleasePortalImport, handle) == 1);
+	CHECK(rendererTerminals.AppliedCount(RenderRelease::DropPortalImage, original->Image) == 1);
 	for (const bool submit : {false, true}) {
 		const auto cancelled = issue(5);
 		REQUIRE(cancelled.Status == PortalInboxStatus::Issued);
@@ -874,20 +835,10 @@ static void CheckLayerSourcePublishes(render::test::FixtureDevice &fixture, bool
 	CHECK(source.Capture("Door")->Lenses == PortalCaptureLenses{});
 	CHECK(render::PortalImageUsage(fixture.Render).Images == 1);
 	CHECK_FALSE(render::DropPortalImage(fixture.Render, current->Image));
-#if ENGINE_ASSERTS_ENABLED
 	for (const uint64_t handle : currentHandles)
 		if (handle != 0)
-			CHECK(
-				rendererTerminals.AppliedCount(
-					test_support::PortalRendererTerminalKind::ReleasePortalImport, handle
-				) == 1
-			);
-	CHECK(
-		rendererTerminals.AppliedCount(
-			test_support::PortalRendererTerminalKind::DropPortalImage, current->Image
-		) == 1
-	);
-#endif
+			CHECK(rendererTerminals.AppliedCount(RenderRelease::ReleasePortalImport, handle) == 1);
+	CHECK(rendererTerminals.AppliedCount(RenderRelease::DropPortalImage, current->Image) == 1);
 	const uint64_t flatImage = source.Capture("Door")->Image;
 	upload();
 	const auto withdrawn = issue(7);
@@ -902,18 +853,8 @@ static void CheckLayerSourcePublishes(render::test::FixtureDevice &fixture, bool
 	CHECK(render::PortalImageUsage(fixture.Render).Images == 0);
 	CHECK(render::PortalImageUsage(fixture.Render).PendingCpuBytes == 0);
 	CHECK(render::PortalImageUsage(fixture.Render).CachedTextureBytes == 0);
-#if ENGINE_ASSERTS_ENABLED
-	CHECK(
-		rendererTerminals.AppliedCount(
-			test_support::PortalRendererTerminalKind::ReleasePortalImport, flatImage
-		) == 1
-	);
-	CHECK(
-		rendererTerminals.AppliedCount(
-			test_support::PortalRendererTerminalKind::DropPortalImage, flatImage
-		) == 1
-	);
-#endif
+	CHECK(rendererTerminals.AppliedCount(RenderRelease::ReleasePortalImport, flatImage) == 1);
+	CHECK(rendererTerminals.AppliedCount(RenderRelease::DropPortalImage, flatImage) == 1);
 }
 
 TEST_CASE(

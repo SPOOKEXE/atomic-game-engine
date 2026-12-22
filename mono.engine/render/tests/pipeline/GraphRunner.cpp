@@ -91,13 +91,17 @@ namespace {
 		const engine::graph::Edit baselineWrite{
 			.Kind = EditKind::Writes, .Target = Name("lighting-baseline"), .Key = Name("lighting-baseline")
 		};
-		const engine::graph::PipelineDocument base = engine::graph::DefaultPbrDocument();
+		const engine::graph::PipelineDocument base =
+			engine::graph::FlatDocument(engine::graph::DefaultPbrDocument());
+		Name writer;
 		for (auto edit : base.Edits()) {
+			if (edit.Kind == EditKind::AddNode) writer = edit.Name;
 			if (edit.Kind == EditKind::AddResource && edit.Name == Name("lit")) {
 				edit.Width = 65;
 				edit.Height = 37;
 			}
-			const bool colourWrite = edit.Kind == EditKind::Writes && edit.Target == Name("lit");
+			const bool colourWrite = writer == Name("deferred-lighting") && edit.Kind == EditKind::Writes &&
+									 edit.Target == Name("lit");
 			if (colourWrite && baselineFirst) document.Record(baselineWrite);
 			document.Record(edit);
 			if (colourWrite && !baselineFirst) document.Record(baselineWrite);
@@ -140,11 +144,15 @@ TEST_CASE("the default graph is dispatched in authored order", "[render][graph]"
 				   "order-draw@0",
 				   "delta-upload@0",
 				   "select-lod@0",
+				   "local-shadows@0",
 				   "surface-capture@0",
 				   "gbuffer@0",
 				   "depth-linearise@0",
 				   "ssao@0",
+				   "ssao-upsample@0",
 				   "deferred-lighting@0",
+				   "screen-space-reflections@0",
+				   "lighting-passes@0",
 				   "sky@0",
 				   "weather-integrate@0",
 				   "weather-history@0",
@@ -152,19 +160,22 @@ TEST_CASE("the default graph is dispatched in authored order", "[render][graph]"
 				   "fog@0",
 				   "mirror-overlay@0",
 				   "transparent@0",
+				   "highlights@0",
+				   "transparent-passes@0",
 				   "wormholes@0",
 				   "shader-lenses@0",
 				   "dof@0",
 				   "god-rays@0",
 				   "bloom@0",
 				   "tonemap@0",
+				   "adornments@0",
 				   "present",
 				   "interface",
 				   "overlay",
 				   "output-image",
 			   }
 	);
-	CHECK(runner.Submitted() == 40);
+	CHECK(runner.Submitted() == 47);
 	CHECK_FALSE(runner.Unhandled().IsValid());
 }
 
@@ -565,7 +576,7 @@ TEST_CASE("GraphRunner owns profiling tiers and dropped mark accounting", "[rend
 	REQUIRE(engine::graph::ExecuteRenderStage(graph, execution, full, worlds));
 	// Bloom is a separate HDR graph pass and is profiled with the rest of the
 	// view chain, even when its authored intensity leaves it pass-through.
-	CHECK(opened == 39);
+	CHECK(opened == ran.size() - 1);
 	CHECK(closed == opened);
 	CHECK(full.DroppedProfileMarks() == 2);
 
@@ -693,12 +704,12 @@ TEST_CASE("immutable renderer dispatch borrows each current recording", "[render
 	ViewRecording::Impl::InstalledPipeline pipeline;
 	FrameResult firstResult;
 	FrameResult secondResult;
-	auto first = std::make_unique<ViewRecording>(owner, *state, firstResult);
-	auto second = std::make_unique<ViewRecording>(owner, *state, secondResult);
-	first->Pipeline = &pipeline;
-	second->Pipeline = &pipeline;
-	first->Request.Damage.Scene = true;
-	second->Request.Damage.Scene = true;
+	const ViewInput input;
+	const auto prepared = std::make_unique<PreparedView>();
+	prepared->Pipeline = &pipeline;
+	prepared->Damage.Scene = true;
+	auto first = std::make_unique<ViewRecording>(owner, *state, firstResult, input, *prepared);
+	auto second = std::make_unique<ViewRecording>(owner, *state, secondResult, input, *prepared);
 	RunContext context;
 	context.Kind = Name("world");
 	context.Name = Name("first-world");
@@ -718,7 +729,7 @@ TEST_CASE("immutable renderer dispatch borrows each current recording", "[render
 	CHECK(secondResult.Ran(Name("second-world")));
 	CHECK_FALSE(firstResult.Ran(Name("second-world")));
 
-	second->Request.Damage.Scene = false;
+	prepared->Damage.Scene = false;
 	context.Name = Name("idle-world");
 	REQUIRE(runner.Run(context));
 	CHECK_FALSE(secondResult.Ran(context.Name));
@@ -742,8 +753,10 @@ TEST_CASE("renderer dispatch copies custom handlers for each recording", "[rende
 	render::Renderer owner;
 	auto state = std::make_unique<render::ViewRecording::Impl>();
 	render::FrameResult result;
-	render::ViewRecording recording(owner, *state, result);
-	recording.Request.Damage.Scene = true;
+	const render::ViewInput input;
+	const auto prepared = std::make_unique<render::PreparedView>();
+	prepared->Damage.Scene = true;
+	render::ViewRecording recording(owner, *state, result, input, *prepared);
 	size_t firstCalls = 0;
 	size_t replacementCalls = 0;
 	REQUIRE(owner.InstallNodeHandler(spec.Kind, [&](const RunContext &) {
@@ -763,8 +776,7 @@ TEST_CASE("renderer dispatch copies custom handlers for each recording", "[rende
 	CHECK(firstCalls == 2);
 	CHECK(replacementCalls == 0);
 	render::FrameResult nextResult;
-	render::ViewRecording nextRecording(owner, *state, nextResult);
-	nextRecording.Request.Damage.Scene = true;
+	render::ViewRecording nextRecording(owner, *state, nextResult, input, *prepared);
 	GraphRunner nextRunner(nextRecording.Dispatch(), render::ProfilingTier::Off);
 	CHECK_FALSE(nextRunner.Run(context));
 	CHECK(firstCalls == 2);

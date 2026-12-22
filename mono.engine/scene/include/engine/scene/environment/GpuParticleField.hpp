@@ -86,21 +86,29 @@ namespace engine::scene {
 		std::vector<GpuParticleSpawnSample> SpawnSamples;
 	};
 
-	// Returns the next supported population, clamped to fifty million; zero selects one million.
 	// On a `GpuParticleField`: the `WeatherCompute` whose precipitation it
-	// draws. The weather supplies where and how fast rain, snow and hail fall;
+	// draws. The weather supplies what falls at each place and in what wind,
+	// so every particle shows as rain, snow, hail or nothing by the local rates;
 	// this field supplies the look (its three styles, in that order), caps the
 	// population at its `RequestedCount`, masks the three groups with `Layers`,
-	// and non-empty `SpawnSamples` replace the generated drops (the wind is
-	// added to their velocity). `Seed`, `HalfExtent` and `VelocityResponse`
+	// and non-empty `SpawnSamples` replace the generated drops (the local wind
+	// is added to their velocity). `Seed`, `HalfExtent` and `VelocityResponse`
 	// apply when they differ from their defaults; at the default the weather
 	// keeps its own seed, its bounds around the camera and no following.
 	// Disabling the field stops that weather's precipitation. Unset, a
 	// weather draws precipitation in its built-in look.
 	//
 	// `Scale` multiplies the liquid, snow and hail rates in millimetres per
-	// hour before they are turned into particles, so it changes both the
-	// population preset and the opacity; negative values act as zero.
+	// hour before they are turned into particles, so it changes the population
+	// preset, the opacity and the share of particles shown; negative values act
+	// as zero.
+	//
+	// A `WeatherVortex` source drives this field itself rather than the
+	// precipitation: its position becomes an offset from the vortex's moving
+	// foot, its particles follow the vortex's wind at `VelocityResponse`, and
+	// without `SpawnSamples` they start as cloud, rain and debris around the
+	// column, one group each. Sample velocities are relative to the air, and
+	// `Scale` multiplies the vortex's wind.
 	//
 	// @since v0.26
 	struct GpuParticleSource {
@@ -111,6 +119,7 @@ namespace engine::scene {
 		uint8_t Reserved[4] = {};
 	};
 
+	// Returns the next supported population, clamped to fifty million; zero selects one million.
 	[[nodiscard]] uint32_t NormalizeGpuParticleCount(uint32_t requested);
 	// Reports whether the complete field and its bounded initial conditions are valid.
 	[[nodiscard]] bool ValidGpuParticleField(const GpuParticleField &field);

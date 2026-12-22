@@ -21,6 +21,7 @@
 #include <engine/gui/Registration.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/interface/SpatialCanvas.hpp>
+#include <engine/scene/Attachments.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
@@ -338,6 +339,26 @@ TEST_CASE("a billboard's canvas is studs against the camera, resolved every fram
 		CHECK(placed->Origin.X == Approx(0.0f).margin(1e-4));
 		CHECK(placed->Origin.Y == Approx(3.0f));
 		CHECK(placed->Origin.Z == Approx(0.0f).margin(1e-4));
+	}
+	{
+		// On an attachment it hangs at the attachment's own point, through the part that holds it.
+		World world("render_canvas.attachment");
+		world.Camera(Vector3{0.0f, 0.0f, 20.0f}, 1.2f);
+		const Entity part = world.Part(Vector3{4.0f, 1.0f, -2.0f}, Vector3{1.0f, 1.0f, 1.0f});
+		const Entity point =
+			world.Data.CreateInstance(engine::ecs::Classes::Find(engine::core::Name("Attachment")), "Damage");
+		world.Data.GetMutable<engine::scene::Attachment>(point)->Frame.Position = Vector3{0.0f, 3.0f, 0.0f};
+		world.Data.SetParent(point, part);
+		const Entity billboard = world.Collector("BillboardGui", point);
+		engine::gui::Billboard state;
+		state.Size = UDim2{0.0f, 100.0f, 0.0f, 40.0f};
+		world.Data.Set(billboard, state);
+		CHECK(ResolveSpatialCanvases(world.Data, world.Display) == 1);
+		const engine::gui::SpatialCanvas *placed = world.Resolved(billboard);
+		REQUIRE(placed != nullptr);
+		CHECK(placed->Origin.X == Approx(4.0f));
+		CHECK(placed->Origin.Y == Approx(4.0f));
+		CHECK(placed->Origin.Z == Approx(-2.0f));
 	}
 	{
 		// DistanceStep quantises the distance the size is computed from, SizeOffset moves the

@@ -1,0 +1,97 @@
+#version 450
+
+// Finds what each simulated body could touch this step. A body asleep never
+// looks, so an awake one always reports it; of two awake ones the one that
+// reaches further reports the pair.
+#extension GL_GOOGLE_include_directive : require
+#include "body-common.glsl"
+#define BODY_SHAPES_BINDING 0
+#include "body-shapes.glsl"
+#include "body-active.glsl"
+#include "body-cells.glsl"
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 1, std430) readonly buffer Bodies { ActiveBody rows[]; } bodies;
+layout(set = 0, binding = 2, std430) readonly buffer Cells { uint words[]; } cells;
+layout(set = 0, binding = 3, std430) readonly buffer Sorted { SortedBody rows[]; } sorted;
+layout(set = 1, binding = 0, std430) buffer Pairs { uvec2 rows[]; } pairs;
+layout(set = 1, binding = 1, std430) buffer Counters { uint words[]; } counters;
+// Each sorted body's shape kind is looked up here, through its state.
+layout(set = 0, binding = 4, std430) readonly buffer States { uint words[]; } states;
+#define BODY_STATE_WORDS states.words
+#include "body-state.glsl"
+
+// The most cells along one axis. A body wider than that many of a level's cells
+// is beyond the eightfold range of sizes a field sorts.
+const int WIDEST = 12;
+
+uint ShapeAt(uint slot) {
+	return BODY_STATE_WORDS[slot * StateStride() + (StateStride() == 16u ? 13u : 3u)] >> 15u & 7u;
+}
+
+void Emit(uint index, uint partner, bool rounds) {
+	if (rounds) {
+		uint at = atomicAdd(counters.words[COUNT_ROUND_PAIRS], 1u);
+		if (at < body.Limits.w / 2u)
+			pairs.rows[at] = uvec2(index, partner);
+		else
+			atomicAdd(counters.words[TOTAL_LOST_PAIRS], 1u);
+	} else {
+		uint at = atomicAdd(counters.words[COUNT_HULL_PAIRS], 1u);
+		if (at < body.Limits.w / 2u)
+			pairs.rows[body.Limits.w / 2u + at] = uvec2(index, partner);
+		else
+			atomicAdd(counters.words[TOTAL_LOST_PAIRS], 1u);
+	}
+}
+
+void main() {
+	uint index = gl_GlobalInvocationID.x;
+	if (index >= counters.words[COUNT_ACTIVE]) return;
+	ActiveBody b = bodies.rows[index];
+	vec3 centre = b.Position.xyz;
+	float radius = b.Spin.w, reach = min(b.Target.w, 2.0 * radius);
+	bool round = IsRound(shapes.rows[b.Info.y].Kind);
+	const float NEAR = 0.01;
+	for (uint level = 0u; level < CELL_LEVELS; level++) {
+		if ((body.Levels.x & 1u << level) == 0u) continue;
+		float span = radius + 2.0 * reach + 0.5 * CellEdge(level) + NEAR;
+		ivec3 low = CellOf(centre - span, level), high = CellOf(centre + span, level);
+		low = max(low, ivec3(0));
+		high = max(min(high, CellOf(body.Half.xyz, level)), low);
+		if (any(greaterThanEqual(high - low, ivec3(WIDEST)))) {
+			ivec3 middle = CellOf(centre, level);
+			low = max(low, middle - WIDEST / 2);
+			high = min(high, middle + WIDEST / 2 - 1);
+			atomicAdd(counters.words[TOTAL_LOST_CELLS], 1u);
+		}
+		for (int z = low.z; z <= high.z; z++)
+		for (int y = low.y; y <= high.y; y++)
+		for (int x = low.x; x <= high.x; x++) {
+			ivec3 cell = ivec3(x, y, z);
+			uint key = CellKey(cell, level);
+			uint end = cells.words[key];
+			for (uint at = key == 0u ? 0u : cells.words[key - 1u]; at < end; at++) {
+				SortedBody other = sorted.rows[at];
+				if (other.Info.z != level || other.Info.x == b.Info.x) continue;
+				vec3 apart = other.Position.xyz - centre;
+				bool awake = other.Info.y != BODY_NONE;
+				float theirs = awake ? min(uintBitsToFloat(other.Info.w), 2.0 * other.Position.w) : 0.0;
+				float limit = radius + other.Position.w + reach + theirs + NEAR;
+				if (dot(apart, apart) > limit * limit) continue;
+				// Two balls cannot meet when the step leaves their centres
+				// further apart along the line between them than both radii,
+				// whichever of them is stopped on the way. Two that part still touch
+				// where they start from, as `MarginOf` has it.
+				vec3 way = apart / max(length(apart), 1e-6);
+				float ours = dot(b.Target.xyz, way);
+				float back = awake ? -dot(bodies.rows[other.Info.y].Target.xyz, way) : 0.0;
+				if (length(apart) - max(max(max(ours, back), ours + back), 0.0) * body.Half.w > radius + other.Position.w + NEAR)
+					continue;
+				if (awake && (theirs > reach || (theirs == reach && other.Info.x < b.Info.x))) continue;
+				if (CellOf(other.Position.xyz, level) != cell) continue;
+				Emit(index, awake ? other.Info.y : other.Info.x | 0x80000000u,
+					 round && IsRound(shapes.rows[ShapeAt(other.Info.x)].Kind));
+			}
+		}
+	}
+}

@@ -54,14 +54,14 @@ namespace engine::render::test {
 
 	// One case per shape, each thin or squashed somewhere so the rim bends.
 	inline constexpr std::array CASES{
-		ShapeCase{"sphere", scene::WormholeShape::Sphere, {1.0f, 1.0f, 1.0f}, 0.5f, 1.0f, 0.2f},
+		ShapeCase{"sphere", scene::WormholeShape::Sphere, {1.0f, 1.0f, 1.0f}, 0.25f, 1.0f, 0.2f},
 		ShapeCase{"disc", scene::WormholeShape::Disc, {1.0f, 1.0f, 0.08f}, 0.3f, 1.0f, 0.1f},
 		ShapeCase{"box", scene::WormholeShape::Box, {1.0f, 0.8f, 0.08f}, 0.3f, 1.0f, 0.1f},
 		ShapeCase{"prism", scene::WormholeShape::Prism, {1.2f, 1.0f, 0.08f}, 0.3f, 1.0f, 0.1f},
 		ShapeCase{"torus", scene::WormholeShape::Torus, {1.0f, 0.35f, 1.0f}, 0.4f, 1.0f, 0.1f},
 		ShapeCase{"cylinder", scene::WormholeShape::Cylinder, {0.8f, 1.0f, 0.6f}, 0.4f, 0.7f, 0.15f},
 		// The Studio numbers that showed a black sliver, a dotted lens outline
-		// and throat speckle; they resolve to depth 0.5, softness 0.5.
+		// and throat speckle; its softness resolves to 0.5.
 		ShapeCase{"studio-disc", scene::WormholeShape::Disc, {1.0f, 1.0f, 1.0f}, 1.03f, 0.63f, 0.905f},
 	};
 
@@ -351,7 +351,7 @@ namespace engine::render::test {
 
 		CarriedFlight(WormholeDevice &device, const ShapeCase &shape, uint64_t world)
 			: Device(device), Gpu(device.Fixture.Render) {
-			test_support::SetWormholeSynchronousBakeForTests(true);
+			test_support::WormholeSynchronousBake.Arm();
 			const core::Name card = device.Card;
 			// A closed room of cards 24 m across around each mouth, every face
 			// turned inward, so every ray (lensed or not) ends on a card and a
@@ -415,7 +415,7 @@ namespace engine::render::test {
 		}
 
 		~CarriedFlight() {
-			test_support::SetWormholeSynchronousBakeForTests(false);
+			test_support::WormholeSynchronousBake.Disarm();
 		}
 
 		ecs::Entity Mouth(core::Vector3 at, const ShapeCase &shape) {

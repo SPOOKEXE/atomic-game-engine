@@ -4,7 +4,9 @@
 #include <engine/world/Postbox.hpp>
 #include <engine/world/WallClock.hpp>
 
+#include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -32,10 +34,36 @@ namespace engine::script {
 		return anchor != nullptr ? anchor->TickClock : 0.0;
 	}
 
+	double ClockReads::Next(double sample) {
+		// A sample behind the last one is another timeline: a restored world.
+		if (sample < Sample)
+			Last = sample;
+		else
+			Last = std::max(sample, Last + CLOCK_READ_STEP_SECONDS);
+		Sample = sample;
+		return Last;
+	}
+
 	int32_t UtcOffsetNow(const ecs::Store &store, const TaskClock &clock) {
 		if (clock.FollowsBeats()) return clock.BeatUtcOffsetSeconds();
 		const world::WallClock *anchor = store.Resource<world::WallClock>();
 		return anchor != nullptr ? anchor->UtcOffsetSeconds : 0;
+	}
+
+	uint32_t RandomSeedOf(const ecs::Store &store) {
+		// FNV-1a, as `HttpService` hashes a world's name.
+		uint32_t hash = 2166136261u;
+		const auto fold = [&hash](uint8_t byte) {
+			hash ^= byte;
+			hash *= 16777619u;
+		};
+		for (const char character : store.Name())
+			fold(static_cast<uint8_t>(character));
+		const world::WallClock *anchor = store.Resource<world::WallClock>();
+		const auto epoch = std::bit_cast<uint64_t>(anchor != nullptr ? anchor->UnixEpoch : 0.0);
+		for (uint32_t shift = 0; shift < 64; shift += 8)
+			fold(static_cast<uint8_t>(epoch >> shift));
+		return hash;
 	}
 
 	namespace datetime {

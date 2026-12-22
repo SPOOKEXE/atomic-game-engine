@@ -250,6 +250,10 @@ TEST_CASE("script-authored graph documents replace the asset and survive saves",
 	);
 	CHECK_FALSE(SetImageGraphDocument(source, entity, std::string("a\0b", 3)));
 	CHECK(source.Get<ImageGraph>(entity)->Document == document);
+	// Hosts compare the hash instead of the text, so every writer keeps it.
+	CHECK(source.Get<ImageGraph>(entity)->DocumentHash == ImageGraphDocumentHash(document));
+	CHECK(ImageGraphDocumentHash(document) != 0);
+	CHECK(ImageGraphDocumentHash({}) == 0);
 
 	// Rows without a document keep the original encoding, so older saves still read.
 	const auto plain = Make(source, "plain");
@@ -270,12 +274,15 @@ TEST_CASE("script-authored graph documents replace the asset and survive saves",
 	REQUIRE(restored.Load(reader));
 	CHECK(restored.Get<ImageGraph>(entity)->Document == document);
 	CHECK(restored.Get<ImageGraph>(plain)->Document.empty());
+	CHECK(restored.Get<ImageGraph>(entity)->DocumentHash == ImageGraphDocumentHash(document));
+	CHECK(restored.Get<ImageGraph>(plain)->DocumentHash == 0);
 	std::string reflected;
 	REQUIRE(restored.GetProperty(entity, Name("GraphDocument"), &reflected, sizeof(reflected)));
 	CHECK(reflected == document);
 	const std::string cleared;
 	REQUIRE(restored.SetProperty(entity, Name("GraphDocument"), &cleared, sizeof(cleared)));
 	CHECK_FALSE(ImageGraphContentName(restored, entity).IsValid());
+	CHECK(restored.Get<ImageGraph>(entity)->DocumentHash == 0);
 }
 
 TEST_CASE("replica graph controls require predicted local ownership", "[scene][imagegraph]") {

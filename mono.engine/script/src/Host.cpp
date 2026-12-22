@@ -32,6 +32,8 @@ namespace engine::script {
 			return "a CFrame";
 		case HostTag::Buffer:
 			return "a buffer";
+		case HostTag::Data:
+			return "a datatype";
 		}
 		return "a value";
 	}

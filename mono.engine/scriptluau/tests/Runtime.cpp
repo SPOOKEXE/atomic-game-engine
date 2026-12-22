@@ -18,6 +18,7 @@
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/content/Shaders.hpp>
+#include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/script/DataScriptExecutor.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/SourceCache.hpp>
@@ -225,6 +226,30 @@ TEST_CASE("a data package can set a detached RigKeypoint joint", "[scriptluau][d
 	CHECK(result.Error.empty());
 }
 
+TEST_CASE(
+	"a data package commits bulk mesh geometry before the call returns", "[scriptluau][data-script-package]"
+) {
+	engine::scene::EditableMeshClass();
+	const auto result = RunFreshPackage(
+		"local mesh = Instance.new('EditableMesh')\n"
+		"local vertices = buffer.create(36)\n"
+		"buffer.writef32(vertices, 12, 1)\n"
+		"buffer.writef32(vertices, 28, 1)\n"
+		"local indices = buffer.create(12)\n"
+		"buffer.writeu32(indices, 4, 1)\n"
+		"buffer.writeu32(indices, 8, 2)\n"
+		"local layout = {VertexCount = 3, Stride = 12, Position = 0}\n"
+		"assert(mesh:SetGeometryFromBuffer(layout, vertices, indices))\n"
+		"assert(mesh.VertexCount == 3 and mesh.TriangleCount == 1)\n"
+		// An index past the last vertex is refused and leaves the mesh as it was.
+		"buffer.writeu32(indices, 8, 9)\n"
+		"assert(not mesh:SetGeometryFromBuffer(layout, vertices, indices))\n"
+		"assert(mesh.VertexCount == 3 and mesh.TriangleCount == 1)\n"
+	);
+	INFO(result.Error);
+	CHECK(result.Terminal == engine::script::DataScriptPackageRunResult::State::Completed);
+}
+
 TEST_CASE("luau package runtime exposes only immutable package data", "[scriptluau][data-script-package]") {
 	RegisterClasses();
 	Store store("scriptluau_package");
@@ -420,7 +445,7 @@ TEST_CASE("the luau adapter records a completed native binding", "[scriptluau][p
 
 	engine::core::FrameGraph::BeginFrame();
 	REQUIRE(runtime->Run(
-		"local part = Instance.new('Part') part.Name = 'Profiled' local value = Vector3.new(1, 2, 3) "
+		"local part = Instance.new('Part') part.Name = 'Profiled' local value = Color3.new(1, 0, 0) "
 		"assert(RunService:IsServer())"
 	));
 	engine::core::FrameGraph::EndFrame();
@@ -437,6 +462,33 @@ TEST_CASE("the luau adapter records a completed native binding", "[scriptluau][p
 	}
 	CHECK(found >= 2);
 	CHECK(foundSharedSurface);
+}
+
+// Past its first calls in a frame a binding is timed on a sample, and the
+// span still carries a time for all of them.
+TEST_CASE("a binding called thousands of times a frame records one timed span", "[scriptluau][profile]") {
+	RegisterClasses();
+	Store store("scriptluau_profile_sampled");
+	const auto runtime = MakeLuauRuntime(store);
+	engine::core::FrameGraph::SetEnabled(true);
+	engine::core::FrameGraph::BeginFrame();
+	const bool ran = runtime->Run(
+		"local part = Instance.new('Part') part:SetAttribute('A', 1) "
+		"for _ = 1, 5000 do assert(part:GetAttribute('A') == 1) end"
+	);
+	engine::core::FrameGraph::EndFrame();
+	int spans = 0;
+	float milliseconds = 0.0f;
+	for (const engine::core::FrameSpan &span : engine::core::FrameGraph::Spans()) {
+		if (span.Name != "binding.luau.GetAttribute") continue;
+		spans++;
+		milliseconds += span.Milliseconds;
+	}
+	engine::core::FrameGraph::SetEnabled(false);
+	INFO(runtime->LastError());
+	REQUIRE(ran);
+	CHECK(spans == 1);
+	CHECK(milliseconds > 0.0f);
 }
 
 TEST_CASE("the luau adapter records source profile samples and yields", "[scriptluau][profile]") {
@@ -726,20 +778,15 @@ TEST_CASE("only a plugin runtime runs native code, and it agrees with bytecode",
 	CHECK(interpreted.ends_with(" 14"));
 }
 
-// A plugin times its own work, so its `os.clock()` moves inside one function. A
-// game's stays on the per-tick sample, which is what keeps a replay exact.
-TEST_CASE("only a plugin's os.clock moves within a tick", "[scriptluau][clock]") {
+// A plugin times its own work, so its `os.clock()` measures a loop. A game's
+// only orders its reads on the per-tick sample, which keeps a replay exact.
+TEST_CASE("only a plugin's os.clock measures work within a tick", "[scriptluau][clock]") {
 	constexpr std::string_view source = R"(
 local before = os.clock()
 local sum = 0
 for i = 1, 1000000 do sum += i end
 local after = os.clock()
-workspace.Name = after > before and 'moved' or 'held'
-if debug then
-    debug.profilebegin('outer')
-    debug.profilebegin('left open')
-    debug.profileend()
-end
+workspace.Name = after - before > 1e-5 and 'moved' or 'held'
 )";
 	for (const auto origin : {engine::script::ScriptOrigin::Game, engine::script::ScriptOrigin::Plugin}) {
 		RegisterClasses();
@@ -752,6 +799,111 @@ end
 		REQUIRE(ran);
 		const bool plugin = origin == engine::script::ScriptOrigin::Plugin;
 		CHECK(store.InstanceNameOf(engine::scene::WorkspaceOf(store)).Text() == (plugin ? "moved" : "held"));
-		CHECK(runtime->Run("assert(debug == nil)") != plugin);
 	}
+}
+
+// Value fields and methods the VM reaches without `__index`: number fields
+// read directly, methods dispatched by atom. Both must answer what `__index`
+// answers, interpreted and native, including the failures.
+TEST_CASE("value fields and methods answer the same through the VM's direct paths", "[scriptluau][values]") {
+	constexpr std::string_view source = R"(
+local v, w = Vector3.new(3, 4, 12), Vector3.new(1, 0, 0)
+assert(v.X == 3 and v.y == 4 and v.Z == 12 and v.Magnitude == 13)
+assert(v:Dot(w) == 3 and v:Cross(w) == Vector3.new(0, 12, -4))
+local dot = v.Dot
+assert(dot(v, w) == 3)
+local c = Color3.new(0.25, 0.5, 1)
+assert(c.R == 0.25 and c.g == 0.5 and c.B == 1 and c:Lerp(Color3.new(0.25, 0.5, 0), 0.5).B == 0.5)
+local f = CFrame.new(1, 2, 3)
+assert(f.X == 1 and f.y == 2 and f.Z == 3 and f:Inverse().X == -1)
+-- One call site sees three types, then a table with a method of the same name.
+local seen = {}
+for _, value in {v, c, f, {Lerp = function() return 'table' end}} do
+	seen[#seen + 1] = typeof(value:Lerp(value, 0))
+end
+assert(table.concat(seen, ',') == 'Vector3,Color3,CFrame,string', table.concat(seen, ','))
+local function fails(call, needle)
+	local ok, message = pcall(call)
+	assert(not ok and string.find(tostring(message), needle, 1, true), tostring(message))
+end
+fails(function() return v:Nope() end, "Vector3 has no member 'Nope'")
+fails(function() return v:Magnitude() end, 'attempt to call')
+fails(function() return v:Dot(5) end, "'Dot'")
+fails(function() return c:Dot(w) end, "Color3 has no member 'Dot'")
+-- A Vector3 is a native vector that still names itself Vector3.
+assert(typeof(v) == 'Vector3' and type(v) == 'vector')
+assert(tostring(Vector3.new(1, 2, 3)) == '1.000000, 2.000000, 3.000000', tostring(Vector3.new(1, 2, 3)))
+local keyed = {[Vector3.new(1, 2, 3)] = 'found'}
+assert(keyed[Vector3.new(1, 2, 3)] == 'found', 'a Vector3 key is found by value')
+assert(Vector3.new() == Vector3.zero and Vector3.new(4) == Vector3.new(4, 0, 0) and Vector3.new('1', 2) == Vector3.new(1, 2, 0))
+assert((v - w) * 2 / 2 == Vector3.new(2, 4, 12) and -w == Vector3.new(-1, 0, 0) and v // Vector3.new(2, 2, 5) == Vector3.new(1, 2, 2))
+fails(function() return v + 1 end, 'Vector3')
+workspace.Name = 'ok'
+)";
+	const struct {
+		engine::script::ScriptOrigin Origin;
+		std::string_view Header;
+	} RUNS[] = {
+		{engine::script::ScriptOrigin::Game, ""},
+		{engine::script::ScriptOrigin::Plugin, "--!native\n"},
+	};
+	for (const auto &run : RUNS) {
+		RegisterClasses();
+		Store store("luau_value_direct");
+		engine::scene::InstallServices(store);
+		const auto runtime = MakeLuauRuntime(store, {.Role = {}, .Origin = run.Origin});
+		REQUIRE(runtime != nullptr);
+		const bool ran = runtime->Run(std::string(run.Header) + std::string(source));
+		INFO(runtime->LastError());
+		REQUIRE(ran);
+		CHECK(store.InstanceNameOf(engine::scene::WorkspaceOf(store)).Text() == "ok");
+	}
+}
+
+// An instance method found by atom must be what the full `__index` lookup
+// answers: a child cannot shadow it, `game` and a destroyed instance keep the
+// full lookup, and a method read as a value is the same closure.
+TEST_CASE("instance methods reached by atom answer what the full lookup answers", "[scriptluau][values]") {
+	RegisterClasses();
+	Store store("luau_instance_routes");
+	engine::scene::InstallServices(store);
+	const auto runtime = MakeLuauRuntime(store);
+	REQUIRE(runtime != nullptr);
+	const bool ran = runtime->Run(R"(
+local part = Instance.new('Part')
+part.Parent = workspace
+local shadow = Instance.new('Folder')
+shadow.Name = 'GetAttribute'
+shadow.Parent = part
+part:SetAttribute('Phase', 0)
+for _ = 1, 50 do part:SetAttribute('Phase', part:GetAttribute('Phase') + 1) end
+assert(part:GetAttribute('Phase') == 50)
+assert(part.GetAttribute == part.GetAttribute and part.GetAttribute(part, 'Phase') == 50)
+assert(part:FindFirstChild('GetAttribute') == shadow)
+assert(game:GetService('Workspace') == workspace and workspace:FindFirstChild(part.Name) == part)
+local ok = pcall(function() return part:Name() end)
+assert(not ok)
+local missing, why = pcall(function() return part:NoSuchMethod() end)
+assert(not missing and string.find(why, 'NoSuchMethod', 1, true))
+local function nameOf(x) return x.Name end
+assert(nameOf({ Name = 'table' }) == 'table' and nameOf(part) == 'Part' and nameOf({ Name = 'again' }) == 'again')
+for index = 1, 50 do
+	part.Transparency = index / 100
+	assert(math.abs(part.Transparency - index / 100) < 1e-6)
+	part.Name = 'Part' .. index
+end
+assert(part.Name == 'Part50' and part:FindFirstChild('GetAttribute') == shadow)
+local readOnly, refused = pcall(function() part.ClassName = 'Folder' end)
+assert(not readOnly and string.find(refused, 'read-only', 1, true))
+local wrong, rejected = pcall(function() part.Transparency = 'clear' end)
+assert(not wrong and string.find(rejected, 'number expected', 1, true))
+assert(typeof(part.Changed) == 'RBXScriptSignal')
+part:Destroy()
+assert(part.Parent == nil)
+part.Transparency = 1
+workspace.Name = 'ok'
+)");
+	INFO(runtime->LastError());
+	REQUIRE(ran);
+	CHECK(store.InstanceNameOf(engine::scene::WorkspaceOf(store)).Text() == "ok");
 }

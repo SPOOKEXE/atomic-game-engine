@@ -6,10 +6,14 @@
 #include <engine/gui/Animation.hpp>
 #include <engine/gui/Binding.hpp>
 #include <engine/gui/Components.hpp>
+#include <engine/gui/ImageLoads.hpp>
+#include <engine/gui/Layout.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/SettingsMenu.hpp>
 #include <engine/gui/Style.hpp>
+#include <engine/gui/Video.hpp>
 #include <engine/gui/VirtualCollection.hpp>
+#include <engine/gui/WorldLocalization.hpp>
 
 #include <algorithm>
 #include <array>
@@ -115,6 +119,22 @@ namespace engine::gui {
 			auto *presentations = static_cast<LabelPresentation *>(destination);
 			for (size_t index = 0; index < count; index++) {
 				presentations[index].LocalizationKey = reader.ReadName();
+			}
+		}
+
+		void WriteLabelShapings(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *shapings = static_cast<const LabelShaping *>(source);
+			for (size_t index = 0; index < count; index++) {
+				writer.WriteInt8(static_cast<int8_t>(shapings[index].Direction));
+				writer.WriteString(shapings[index].OpenTypeFeatures);
+			}
+		}
+
+		void ReadLabelShapings(core::ByteReader &reader, void *destination, size_t count) {
+			auto *shapings = static_cast<LabelShaping *>(destination);
+			for (size_t index = 0; index < count; index++) {
+				shapings[index].Direction = static_cast<TextDirection>(reader.ReadInt8());
+				shapings[index].OpenTypeFeatures = std::string(reader.ReadString());
 			}
 		}
 
@@ -526,6 +546,25 @@ namespace engine::gui {
 			}
 		}
 
+		// `Video` is a name, so it is written as text. See the note on names above.
+		void WriteVideoSources(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *videos = static_cast<const VideoSource *>(source);
+			for (size_t index = 0; index < count; index++) {
+				writer.WriteName(videos[index].Video);
+				writer.WriteFloat(videos[index].Volume);
+				writer.WriteBool(videos[index].Looped);
+			}
+		}
+
+		void ReadVideoSources(core::ByteReader &reader, void *destination, size_t count) {
+			auto *videos = static_cast<VideoSource *>(destination);
+			for (size_t index = 0; index < count; index++) {
+				videos[index].Video = reader.ReadName();
+				videos[index].Volume = reader.ReadFloat();
+				videos[index].Looped = reader.ReadBool();
+			}
+		}
+
 		void WritePictures(core::ByteWriter &writer, const void *source, size_t count) {
 			const auto *pictures = static_cast<const Picture *>(source);
 			for (size_t index = 0; index < count; index++) {
@@ -630,6 +669,50 @@ namespace engine::gui {
 				entry.Password = reader.ReadBool();
 				entry.CursorPosition = reader.ReadInt32();
 				entry.SelectionStart = reader.ReadInt32();
+			}
+		}
+
+		void WriteScrollings(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *rows = static_cast<const Scrolling *>(source);
+			for (size_t index = 0; index < count; index++) {
+				const Scrolling &row = rows[index];
+				writer.WriteRaw(&row.CanvasSize, sizeof(row.CanvasSize));
+				writer.WriteRaw(&row.CanvasPosition, sizeof(row.CanvasPosition));
+				writer.WriteRaw(&row.BarColor, sizeof(row.BarColor));
+				writer.WriteName(row.TopImage);
+				writer.WriteName(row.MidImage);
+				writer.WriteName(row.BottomImage);
+				writer.WriteInt32(row.BarThickness);
+				writer.WriteFloat(row.BarTransparency);
+				writer.WriteBool(row.Enabled);
+				writer.WriteUInt8(static_cast<uint8_t>(row.Direction));
+				writer.WriteUInt8(static_cast<uint8_t>(row.AutomaticCanvas));
+				writer.WriteUInt8(static_cast<uint8_t>(row.Elastic));
+				writer.WriteUInt8(static_cast<uint8_t>(row.HorizontalInset));
+				writer.WriteUInt8(static_cast<uint8_t>(row.VerticalInset));
+				writer.WriteUInt8(static_cast<uint8_t>(row.VerticalBar));
+			}
+		}
+
+		void ReadScrollings(core::ByteReader &reader, void *destination, size_t count) {
+			auto *rows = static_cast<Scrolling *>(destination);
+			for (size_t index = 0; index < count; index++) {
+				Scrolling &row = rows[index];
+				reader.ReadRaw(&row.CanvasSize, sizeof(row.CanvasSize));
+				reader.ReadRaw(&row.CanvasPosition, sizeof(row.CanvasPosition));
+				reader.ReadRaw(&row.BarColor, sizeof(row.BarColor));
+				row.TopImage = reader.ReadName();
+				row.MidImage = reader.ReadName();
+				row.BottomImage = reader.ReadName();
+				row.BarThickness = reader.ReadInt32();
+				row.BarTransparency = reader.ReadFloat();
+				row.Enabled = reader.ReadBool();
+				row.Direction = static_cast<ScrollingDirection>(reader.ReadUInt8());
+				row.AutomaticCanvas = static_cast<AutomaticSize>(reader.ReadUInt8());
+				row.Elastic = static_cast<ElasticBehavior>(reader.ReadUInt8());
+				row.HorizontalInset = static_cast<ScrollBarInset>(reader.ReadUInt8());
+				row.VerticalInset = static_cast<ScrollBarInset>(reader.ReadUInt8());
+				row.VerticalBar = static_cast<BarPosition>(reader.ReadUInt8());
 			}
 		}
 
@@ -995,9 +1078,21 @@ namespace engine::gui {
 		{"gui.LabelPresentation",
 		 "Optional text presentation metadata: a stable localization key and style class, plus the explicit "
 		 "choice to use the style text colour."},
+		{"gui.LabelShaping", "The paragraph direction and OpenType feature list a text is shaped with."},
 		{"gui.Layer",
 		 "What every `LayerCollector` shares: display order, whether it is enabled, `ZIndex` behaviour, "
-		 "whether it resets on spawn, and the top-bar inset."},
+		 "whether it resets on spawn, and which part of the screen a `ScreenGui` covers."},
+		{"gui.LayoutMemory",
+		 "Resource: the display, fonts and language the last layout used, so a script can read a size "
+		 "between two layouts.",
+		 true},
+		{"gui.LocalizationCache",
+		 "Resource: the message catalogue built from the world's `LocalizationTable`s, and the versions it "
+		 "was built from.",
+		 true},
+		{"gui.LocalizationScope",
+		 "`AutoLocalize` and `RootLocalizationTable`, present only where one of them was changed from its "
+		 "default."},
 		{"gui.Mask",
 		 "`UIMask`: enables a rounded rectangle clip around a `GuiObject` and its subtree, with a radius "
 		 "resolved from the element's extent."},
@@ -1041,9 +1136,13 @@ namespace engine::gui {
 		{"gui.NodeCanvasWidget",
 		 "One editable control on a graph node (slider, number, toggle, dropdown, text or colour) with its "
 		 "key, caption, range and value."},
+		{"gui.LoadedImages", "Which images named by this world's interface this machine can draw."},
 		{"gui.Padding",
 		 "`UIPadding`: space held back inside the parent element on each of its four edges before its "
 		 "children are placed."},
+		{"gui.ElementModifiers",
+		 "The padding, arrangement, shape, size limits, corners, outline and scale an element carries "
+		 "itself, each behind a mode, present only where one of them was changed."},
 		{"gui.PageLayout",
 		 "`UIPageLayout`: shows one of the parent's children at a time and slides the rest aside, with a "
 		 "tween time, easing curve and circular wrap."},
@@ -1058,6 +1157,11 @@ namespace engine::gui {
 		 "Stable path from a StarterGui template, used to reconnect a retained local collector when the "
 		 "server replaces its source rows.",
 		 true},
+		{"gui.PointerInteraction",
+		 "The element the local viewer's pointer is over and the one it holds, read by `GuiState`."},
+		{"gui.ScreenAreas",
+		 "The viewer's screen as the interface was last laid out on it, one rectangle per "
+		 "`Enum.ScreenInsets`, read by `GuiService:GetInsetArea`, `GetGuiInset` and `TopbarInset`."},
 		{"gui.PresentationState",
 		 "The local, derived override sample of an `AnimationPlayback`, rebuilt from the caller's explicit "
 		 "UI timeline and never saved or replicated.",
@@ -1071,8 +1175,8 @@ namespace engine::gui {
 		 "properties.",
 		 true},
 		{"gui.Scale",
-		 "`UIScale`: a factor multiplied into the parent's resolved size and text size after layout, so "
-		 "scaling a container does not re-flow its contents."},
+		 "`UIScale`: a factor that grows the parent and everything inside it, offsets, padding, corners, "
+		 "strokes and text sizes alike."},
 		{"gui.ScrollMotion",
 		 "Local overscroll state for a `ScrollingFrame`: how far a drag has pulled the canvas past its end, "
 		 "and the spring returning it after release.",
@@ -1103,14 +1207,14 @@ namespace engine::gui {
 		 true},
 		{"gui.Stroke",
 		 "`UIStroke`: an outline drawn around the parent outside its own border, with its own colour, "
-		 "thickness, transparency, join and sizing."},
+		 "thickness, transparency, join, sizing and order among its sibling strokes."},
 		{"gui.StyleClass", "Stable style class names attached to one GUI element for bounded rule matching."},
 		{"gui.StyleDirect",
 		 "Authored mask recording which visual properties were explicitly assigned on an element.",
 		 true},
 		{"gui.Surface",
 		 "What a `SurfaceGui` adds: the adornee part and which face, how the pixel canvas is sized, its "
-		 "lighting, z-offset and draw distance."},
+		 "lighting, z-offset and draw distance, and how near a click beats a held tool."},
 		{"gui.TableLayout",
 		 "`UITableLayout`: lays the parent's children out as rows and their children as cells, so one column "
 		 "is the same width in every row."},
@@ -1125,6 +1229,17 @@ namespace engine::gui {
 		 "An authored bounded style rule with optional class, interaction state and typed declarations."},
 		{"gui.UITheme",
 		 "Authored typed tokens shared by GUI style rules through a collector's theme binding."},
+		{"gui.VideoEvents",
+		 "The latest reports of this viewer's video player, read by scripts for `Loaded`, `Played`, "
+		 "`Paused`, "
+		 "`DidLoop` and `Ended`."},
+		{"gui.VideoPlayback",
+		 "Where this viewer is in a `VideoFrame`'s video, with the length and size the video turned out to "
+		 "have. Written by the local player, never saved or replicated."},
+		{"gui.VideoPlaying",
+		 "Whether a `VideoFrame` is playing. Its own row, so a server write to the source does not undo a "
+		 "viewer's own pause."},
+		{"gui.VideoSource", "`VideoFrame`: the video it shows, its volume and whether it loops."},
 		{"gui.Viewport",
 		 "What a `ViewportFrame` renders into itself: the camera to render from, the frame's own ambient and "
 		 "directional light, and a tint over the result."},
@@ -1168,7 +1283,7 @@ namespace engine::gui {
 		);
 		ecs::Components::Register<Picture>("gui.Picture", WritePictures, ReadPictures);
 		ecs::Components::Register<Button>("gui.Button");
-		ecs::Components::Register<Scrolling>("gui.Scrolling");
+		ecs::Components::Register<Scrolling>("gui.Scrolling", WriteScrollings, ReadScrollings);
 		ecs::Components::Register<Entry>("gui.Entry", WriteEntries, ReadEntries);
 		ecs::Components::Register<Layer>("gui.Layer");
 		ecs::Components::Register<Canvas>(
@@ -1192,6 +1307,7 @@ namespace engine::gui {
 		ecs::Components::Register<Corner>("gui.Corner");
 		ecs::Components::Register<Stroke>("gui.Stroke");
 		ecs::Components::Register<Scale>("gui.Scale");
+		ecs::Components::Register<ElementModifiers>("gui.ElementModifiers");
 
 		// **Derived, and it still has a stable registered name.** It is written
 		// every frame by the layout pass and nothing replicates it - the
@@ -1384,5 +1500,38 @@ namespace engine::gui {
 		// Appended for the same reason. Authored and trivially copied: the
 		// adornee is an entity, which `ecs::Store::Load` remaps.
 		ecs::Components::Register<Highlight>("gui.Highlight");
+
+		// Appended for the same reason. The feature list is written as text.
+		ecs::Components::Register<LabelShaping>("gui.LabelShaping", WriteLabelShapings, ReadLabelShapings);
+		ecs::Components::Register<PointerInteraction>(
+			"gui.PointerInteraction",
+			WriteTransientStates<PointerInteraction>,
+			ReadTransientStates<PointerInteraction>
+		);
+		ecs::Components::Register<LocalizationScope>("gui.LocalizationScope");
+		ecs::Components::Register<LocalizationCache>(
+			"gui.LocalizationCache",
+			WriteTransientStates<LocalizationCache>,
+			ReadTransientStates<LocalizationCache>
+		);
+		ecs::Components::Register<LoadedImages>(
+			"gui.LoadedImages", WriteTransientStates<LoadedImages>, ReadTransientStates<LoadedImages>
+		);
+
+		// Appended for the same reason. The position in a video is this viewer's.
+		ecs::Components::Register<VideoSource>("gui.VideoSource", WriteVideoSources, ReadVideoSources);
+		ecs::Components::Register<VideoPlaying>("gui.VideoPlaying");
+		ecs::Components::Register<VideoPlayback>(
+			"gui.VideoPlayback", WriteTransientStates<VideoPlayback>, ReadTransientStates<VideoPlayback>
+		);
+		ecs::Components::Register<VideoEvents>(
+			"gui.VideoEvents", WriteTransientStates<VideoEvents>, ReadTransientStates<VideoEvents>
+		);
+		ecs::Components::Register<LayoutMemory>(
+			"gui.LayoutMemory", WriteTransientStates<LayoutMemory>, ReadTransientStates<LayoutMemory>
+		);
+		ecs::Components::Register<ScreenAreas>(
+			"gui.ScreenAreas", WriteTransientStates<ScreenAreas>, ReadTransientStates<ScreenAreas>
+		);
 	}
 }

@@ -507,7 +507,7 @@ TEST_CASE("parallel rebuild preserves exact serial cells under permuted dispatch
 	}
 }
 
-TEST_CASE("parallel radix preserves uneven shard boundaries", "[hashgrid][parallel]") {
+TEST_CASE("parallel rebuild preserves uneven shard boundaries", "[hashgrid][parallel]") {
 	std::vector<Proxy> proxies;
 	proxies.reserve(HashGrid::PARALLEL_MINIMUM_PROXIES);
 	for (uint64_t index = 0; index < HashGrid::PARALLEL_MINIMUM_PROXIES; index++) {
@@ -529,6 +529,19 @@ TEST_CASE("parallel radix preserves uneven shard boundaries", "[hashgrid][parall
 	const auto parallelUsed = Metrics::GetGauge("spatial.grid.parallel.used");
 	REQUIRE(parallelUsed.has_value());
 	REQUIRE(parallelUsed->Value == 1.0);
+
+	// Bounded, it charges and refuses what the serial one does.
+	engine::spatial::TraversalBudget serialBudget{10'000'000}, parallelBudget{10'000'000};
+	REQUIRE(serial.Rebuild(proxies, serialBudget, 1'000'000));
+	REQUIRE(parallel.RebuildParallel(proxies, Dispatcher(reverse), parallelBudget, 1'000'000));
+	CheckExactLayout(serial, parallel);
+	REQUIRE(parallelBudget.Remaining == serialBudget.Remaining);
+	REQUIRE(parallelBudget.GeneratedEntries == serialBudget.GeneratedEntries);
+	REQUIRE_FALSE(parallel.RebuildParallel(
+		proxies, Dispatcher(reverse), parallelBudget, serialBudget.GeneratedEntries - 1
+	));
+	REQUIRE(parallelBudget.Exhausted);
+	REQUIRE(parallel.ProxyCount() == 0);
 }
 
 TEST_CASE(

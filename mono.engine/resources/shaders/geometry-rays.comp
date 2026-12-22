@@ -1,0 +1,40 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Traces a batch of rays through the scene's geometry (R08); see
+// GeometryRays.hpp. One thread a ray, one answer row each.
+
+layout(local_size_x = 64) in;
+
+#define RAY_SCENE_COLOUR 0
+#define RAY_SCENE_BUFFER 1
+#include "ray-scene.glsl"
+
+struct Request {
+	vec4 Origin;	// w least distance
+	vec4 Direction; // w greatest distance
+};
+struct Answer {
+	uvec4 Where;   // found, instance, triangle, material
+	vec4 At;	   // distance, the second and third corners' weights
+	vec4 Normal;   // the surface's own, in the world, towards its winding
+};
+layout(set = 0, binding = 7, std430) readonly buffer Requests { Request Data[]; } requests;
+layout(set = 1, binding = 0, std430) writeonly buffer Answers { Answer Data[]; } answers;
+layout(set = 2, binding = 0) uniform RayValues {
+	uvec4 Values; // ray count, mask, 1 to stop at any hit
+} rays;
+
+void main() {
+	uint index = gl_GlobalInvocationID.x;
+	if (index >= rays.Values.x) return;
+	Request request = requests.Data[index];
+	SceneHit hit;
+	bool found = TraceScene(request.Origin.xyz, request.Direction.xyz, request.Origin.w, request.Direction.w, rays.Values.y, rays.Values.z != 0u, hit);
+	vec3 normal = vec3(0.0);
+	if (found) {
+		RayTriangle triangle = rayTriangles.Data[hit.Row];
+		normal = RayWorldNormal(hit.Instance, cross(triangle.B.xyz - triangle.A.xyz, triangle.C.xyz - triangle.A.xyz));
+	}
+	answers.Data[index] = Answer(uvec4(found ? 1u : 0u, hit.Instance, hit.Triangle, hit.Material), vec4(hit.Distance, hit.Weights, 0.0), vec4(normal, 0.0));
+}

@@ -2,22 +2,27 @@
 
 #include "DeformColliders.hpp"
 #include "Inertia.hpp"
+#include "OriginShift.hpp"
 #include "PartColliders.hpp"
 #include "ParticleView.hpp"
 #include "WorldLease.hpp"
 
+#include <engine/core/FrameGraph.hpp>
+#include <engine/core/Profiling.hpp>
 #include <engine/deform/Lattice.hpp>
 #include <engine/deform/ParticleSystem.hpp>
+#include <engine/deform/Presentation.hpp>
 #include <engine/deform/StrandSystem.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
-#include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/deform/BoneControllers.hpp>
 #include <engine/scene/deform/Cloth.hpp>
 #include <engine/scene/deform/DeformCollider.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/meshes/Skinning.hpp>
+#include <engine/scene/streaming/WorldOrigin.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -29,7 +34,7 @@
 namespace engine::deform {
 
 	namespace {
-		// 480 substeps a second at a 60 Hz tick: a thread's segments are short.
+		// Each 1/60 s, 480 substeps a second: a thread's segments are short.
 		constexpr int STRAND_SUBSTEPS = 8;
 		constexpr int STRAND_ITERATIONS = 2;
 		// How far past its rest length a segment is left after each substep.
@@ -81,8 +86,10 @@ namespace engine::deform {
 			return lock;
 		}
 
+		// Never destroyed, since a world in a static outlives statics made after
+		// it and forgets itself here as it goes.
 		std::map<uint64_t, StrandWorld> &StrandWorlds() {
-			static std::map<uint64_t, StrandWorld> worlds;
+			static auto &worlds = *new std::map<uint64_t, StrandWorld>;
 			return worlds;
 		}
 
@@ -98,6 +105,11 @@ namespace engine::deform {
 		void ForgetStrandWorld(uint64_t identity) {
 			std::lock_guard guard(StrandWorldsLock());
 			StrandWorlds().erase(identity);
+		}
+
+		void MoveStrandWorld(uint64_t from, uint64_t to) {
+			std::lock_guard guard(StrandWorldsLock());
+			detail::Rekey(StrandWorlds(), from, to);
 		}
 
 		uint64_t StrandMix(uint64_t hash, const void *data, size_t size) {
@@ -460,7 +472,7 @@ namespace engine::deform {
 			settings.Wind = row.Wind;
 			settings.WindDrag = row.WindDrag;
 			settings.Damping = row.Damping;
-			settings.Substeps = STRAND_SUBSTEPS;
+			settings.Substeps = SubstepsForStep(STRAND_SUBSTEPS, dt);
 			settings.Iterations = STRAND_ITERATIONS;
 			settings.Friction = STRAND_FRICTION;
 			settings.EdgeCollision = true;
@@ -492,9 +504,21 @@ namespace engine::deform {
 			const bool jumped = outcome != detail::InertiaOutcome::Felt;
 
 			std::vector<Collider> colliders;
+			std::vector<ecs::Entity> colliderParts;
 			if (row.CollideWithParts)
 				detail::CollectPartColliders(
-					store, system.Positions, 2.0f + thickness, parent, set.LastFrames, colliders, dt
+					store,
+					system.Positions,
+					{.Margin = 2.0f + thickness,
+					 .Skip = parent,
+					 .Push = false,
+					 .Turns = false,
+					 .Friction = std::nullopt,
+					 .Ties = 0.0f},
+					set.LastFrames,
+					colliders,
+					colliderParts,
+					dt
 				);
 			else
 				set.LastFrames.clear();
@@ -523,6 +547,22 @@ namespace engine::deform {
 		}
 	}
 
+	namespace {
+		// Moves this world's strands with its origin.
+		void ShiftStrands(ecs::Store &store, const Vector3 &delta) {
+			StrandWorld *world = StrandWorldOf(store, false);
+			if (world == nullptr) return;
+			for (auto &[parent, set] : world->Sets) {
+				if (scene::HasOwnSpace(store, ecs::Entity{parent})) continue;
+				set.System.Translate(delta);
+				detail::MoveFrame(set.LastParent, delta);
+				detail::MoveFrame(set.LastReference, delta);
+				detail::MoveFrames(set.LastFrames, delta);
+				detail::MoveFrames(set.LastColliderFrames, delta);
+			}
+		}
+	}
+
 	size_t StepStrands(ecs::Store &store, float dt, bool present) {
 		StrandWorld &world = *StrandWorldOf(store, true);
 		std::map<uint64_t, std::pair<ecs::Entity, std::vector<ecs::Entity>>> byParent;
@@ -538,7 +578,7 @@ namespace engine::deform {
 		if (!(dt > 0.0f)) return 0;
 
 		const std::optional<Vector3> eye = present ? EyeOf(store) : std::nullopt;
-		size_t stepped = 0;
+		size_t stepped = 0, strandCount = 0, particles = 0;
 		for (auto &[id, entry] : byParent) {
 			auto &[parent, strands] = entry;
 			std::sort(strands.begin(), strands.end(), [](ecs::Entity a, ecs::Entity b) {
@@ -549,28 +589,45 @@ namespace engine::deform {
 			StrandSet &set = world.Sets[id];
 			const uint64_t signature = StrandSignature(store, parent, strands);
 			if (signature != set.Signature) {
+				ENGINE_PROFILE_CAT("strand build", core::ProfileCategory::Cloth);
 				BuildStrands(store, set, strands, *parentFrame);
 				set.Signature = signature;
 			}
-			StepSet(store, set, parent, strands, *parentFrame, dt);
+			{
+				ENGINE_PROFILE_CAT("strand solve", core::ProfileCategory::Cloth);
+				StepSet(store, set, parent, strands, *parentFrame, dt);
+			}
 			++stepped;
-			if (present) PublishStrands(store, set, eye);
+			strandCount += strands.size();
+			particles += set.System.Count();
+			if (present) {
+				ENGINE_PROFILE_CAT("strand publish", core::ProfileCategory::Cloth);
+				PublishStrands(store, set, eye);
+			}
 		}
+		core::FrameGraph::Count("strands", core::ProfileCategory::Cloth, static_cast<double>(strandCount));
+		core::FrameGraph::Count(
+			"strand particles", core::ProfileCategory::Cloth, static_cast<double>(particles)
+		);
 		return stepped;
 	}
 
 	void RegisterStrandSystem(ecs::Scheduler &scheduler, bool present) {
 		if (scheduler.HasSystem("deform.strands", ecs::Phase::Simulation)) return;
+		(void)world::RegisterOriginShift("deform.strands", ShiftStrands);
 		// After physics and scripts have moved what strands hang from and meet.
 		scheduler.Add(
 			"deform.strands",
 			ecs::Phase::Simulation,
-			[present, lease = std::make_shared<detail::WorldLease>(&ForgetStrandWorld)](ecs::Store &store) {
-				lease->Note(store.Identity());
-				(void)StepStrands(store, store.Time().Delta, present);
+			[present, lease = std::make_shared<detail::WorldLease>(&ForgetStrandWorld, &MoveStrandWorld)](
+				ecs::Store &store
+			) {
+				lease->Note(store.Identity(), store.Time().Tick);
+				(void)StepStrands(store, store.Time().Delta, Presents(store, present));
 			},
 			ecs::SystemOrder{{}, {}, {}, {"physics.simulation", "script-heartbeat"}}
 		);
+		scheduler.SetCategory("deform.strands", core::ProfileCategory::Cloth);
 	}
 
 	std::optional<std::span<const core::Vector3>>

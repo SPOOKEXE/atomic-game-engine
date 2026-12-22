@@ -18,6 +18,30 @@ TEST_SUITE_ID("engine.weather.weather")
 
 using namespace engine::weather;
 
+namespace {
+	// Optimised SSE2 and NEON builds evaluate four cells at a time. The rest stay scalar.
+#if defined(__OPTIMIZE__) && (defined(__SSE2__) || defined(__ARM_NEON))
+	constexpr bool PACKED_LANES_EXPECTED = true;
+#else
+	constexpr bool PACKED_LANES_EXPECTED = false;
+#endif
+
+	// A sounding, storm cells, cold pools and a front all at once, over a deep layer.
+	engine::scene::WeatherCompute StormControls() {
+		engine::scene::WeatherCompute controls;
+		controls.CellSizeMetres = 128;
+		controls.BaseHeightMetres = 1024;
+		controls.ThicknessMetres = 10240;
+		controls.CondensateScale = 0.005f;
+		controls.SoundingLevels = 4;
+		controls.CellStrength = 1;
+		controls.ColdPoolCelsius = 8;
+		controls.FrontDropCelsius = 7;
+		controls.FrontHeadingDegrees = 30;
+		return controls;
+	}
+}
+
 TEST_CASE("weather codec round trips every legal byte without platform word order", "[weather]") {
 	for (uint32_t code = 0; code < 256; code++) {
 		CellValues values;
@@ -324,9 +348,12 @@ TEST_CASE("weather batches retain scalar values under generation order changes",
 }
 
 TEST_CASE("weather packed lanes and scalar tails agree at spatial and phase boundaries", "[weather]") {
-	for (uint32_t featureShift : {0u, 2u, 5u, 10u}) {
+	const auto storm = Compile(StormControls());
+	REQUIRE(storm);
+	for (uint32_t featureShift : {0u, 2u, 5u, 10u, 32u + 5u}) {
 		WeatherDefinition definition;
-		definition.FeatureShift = featureShift;
+		if (featureShift >= 32u) definition = storm->Definition;
+		definition.FeatureShift = featureShift & 31u;
 		definition.BaseCell = -8;
 		definition.ThicknessCells = 32;
 		definition.Seed = Hash(featureShift + 23);
@@ -350,6 +377,11 @@ TEST_CASE("weather packed lanes and scalar tails agree at spatial and phase boun
 				for (size_t index = 0; index < count; index++) {
 					CHECK(packed[index] == Evaluate(definition, time, coordinates[index]));
 				}
+				// Scalar agreement alone would also pass if the lanes were compiled out.
+				CHECK(
+					engine::weather::detail::EvaluatePackedCells(definition, time, coordinates, packed) ==
+					(PACKED_LANES_EXPECTED ? count - count % 4 : 0)
+				);
 			}
 		}
 	}
@@ -571,6 +603,25 @@ TEST_CASE(
 			}
 			if (region % 8 == 3) definition.SaturationLapseQ8 = -65536;
 			if (region % 8 == 4) definition.SaturationLapseQ8 = 65536;
+			if (region % 3 == 0) {
+				// The bound must also hold for lifted storm cloud and a sounding's own extremes.
+				definition.CellStrength = next() % 256;
+				definition.CellShift = 4 + next() % 8;
+				definition.CellLifetimeShift = 8 + next() % 12;
+				definition.CellUpdraft = next() % 128;
+				definition.ColdPool = next() % 128;
+				definition.ColdPoolCells = 1 + next() % 64;
+				definition.FrontDrop = static_cast<int32_t>(next() % 255) - 127;
+				definition.FrontStepQ8 = 1 + next() % 4096;
+				definition.LevelCount = next() % 5;
+				int32_t cell = definition.BaseCell - static_cast<int32_t>(next() % 32);
+				for (auto &level : definition.Levels) {
+					level = {cell, {}, {}, next() % 256, next() % 256};
+					for (auto &drift : level.DriftQ16)
+						drift = static_cast<int32_t>(next() % 131071) - 65535;
+					cell += static_cast<int32_t>(next() % 128);
+				}
+			}
 			if (region % 8 == 5) definition.BaseCell = INT32_MIN;
 			if (region % 8 == 6) definition.BaseCell = INT32_MAX - 256;
 			const int32_t minimumY = static_cast<int32_t>(
@@ -590,8 +641,11 @@ TEST_CASE(
 				static_cast<int64_t>(maximumY)
 			));
 			for (int32_t y : {minimumY, middleY, maximumY}) {
+				namespace detail = engine::weather::detail;
+				auto background = detail::SampleBackground(definition, {}, {0, y, 0});
+				if (definition.CellStrength != 0) background.Storm.Cloud = 255;
 				const auto model =
-					engine::weather::detail::FinishWeatherSample(definition, {0, y, 0}, worstNoise);
+					detail::FinishWeatherSample(definition, {}, {0, y, 0}, worstNoise, background);
 				CAPTURE(seed, region, y, model.Codes[0], *bound);
 				CHECK(model.Codes[0] <= *bound);
 			}
@@ -635,6 +689,174 @@ TEST_CASE(
 		}
 	}
 	CHECK(sampleCount == 1000000);
+}
+
+TEST_CASE("storm cells tower, rain, spread a cold pool and lean with the sounding", "[weather]") {
+	auto controls = StormControls();
+	controls.FrontDropCelsius = 0;
+	controls.TurbulenceMetresPerSecond = 0;
+	controls.TemperatureVariationCelsius = 0;
+	controls.PressureVariationHectopascals = 0;
+	const auto compiled = Compile(controls);
+	REQUIRE(compiled);
+	const auto &definition = compiled->Definition;
+	auto calm = controls;
+	calm.CellStrength = 0;
+	const auto quiet = Compile(calm);
+	REQUIRE(quiet);
+	// Spacing and lifetime round to powers of two: 128 cells and 2^16 ticks at 20 Hz.
+	CHECK(definition.CellShift == 7);
+	CHECK(definition.CellLifetimeShift == 16);
+
+	const int32_t span = 256;
+	const auto at = [](const CompiledWeather &weather, uint64_t tick, CellCoordinate coordinate) {
+		const auto time = ResolveTime(InitialAnchor(weather.Definition), tick);
+		const auto cell = Decode(Evaluate(weather.Definition, *time, coordinate));
+		REQUIRE(cell);
+		return *cell;
+	};
+	int32_t strongest = 0;
+	CellCoordinate tower;
+	uint64_t towerTick = 0;
+	uint32_t rainColumns = 0, columns = 0;
+	int32_t coldest = 0;
+	uint32_t stormCondensate = 0, calmCondensate = 0;
+	for (uint64_t tick = 0; tick < 65536; tick += 8192) {
+		const auto time = ResolveTime(InitialAnchor(definition), tick);
+		for (int32_t z = 0; z < span; z += 8) {
+			for (int32_t x = 0; x < span; x += 8) {
+				const auto middle = at(*compiled, tick, {x, definition.BaseCell + 30, z});
+				if (middle.Wind[1] > strongest) {
+					strongest = middle.Wind[1];
+					tower = {x, definition.BaseCell + 30, z};
+					towerTick = tick;
+				}
+				coldest = std::min(
+					coldest, static_cast<int32_t>(at(*compiled, tick, {x, 0, z}).TemperatureAnomaly)
+				);
+				stormCondensate += middle.Condensate;
+				calmCondensate += at(*quiet, tick, {x, definition.BaseCell + 30, z}).Condensate;
+				++columns;
+				rainColumns += PrecipitationCode(definition, *time, x, z) > 0;
+			}
+		}
+	}
+	// 14 m/s of 16 is code 111; the outflow reaches most of its 8 degrees, at four codes each.
+	CHECK(strongest > 80);
+	CHECK(strongest <= 127);
+	CHECK(coldest < -20);
+	CHECK(stormCondensate > 2 * calmCondensate);
+	// At full strength rain belongs to cells alone, and they leave most of the land dry.
+	CHECK(rainColumns > columns / 100);
+	CHECK(rainColumns < columns / 4);
+	CHECK(
+		PrecipitationCode(quiet->Definition, *ResolveTime(InitialAnchor(quiet->Definition), 0), 3, 4) == 255
+	);
+
+	// The tower is dense through the column and freezes at its top, as the sounding says.
+	const auto core = at(*compiled, towerTick, tower);
+	CHECK(core.Condensate > 60);
+	CHECK(at(*compiled, towerTick, {tower.X, definition.BaseCell + 70, tower.Z}).Ice == 255);
+	CHECK(at(*compiled, towerTick, {tower.X, 2, tower.Z}).Ice == 0);
+
+	// A cell changes smoothly with time, including across its own rebirth.
+	for (uint64_t tick = 0; tick < 140000; tick += 997) {
+		const auto first = at(*compiled, tick, tower);
+		const auto second = at(*compiled, tick + 1, tower);
+		CHECK(std::abs(first.Condensate - second.Condensate) <= 12);
+		CHECK(std::abs(first.TemperatureAnomaly - second.TemperatureAnomaly) <= 2);
+		CHECK(std::abs(first.Wind[1] - second.Wind[1]) <= 4);
+	}
+}
+
+TEST_CASE("sounding wind carries each altitude its own way and bounds the shear", "[weather]") {
+	auto controls = StormControls();
+	controls.CellStrength = 0;
+	controls.FrontDropCelsius = 0;
+	controls.TurbulenceMetresPerSecond = 0;
+	controls.WindMetresPerSecond = {};
+	for (auto &level : controls.Levels) {
+		level.WindMetresPerSecond = {level.AltitudeMetres / 600.0f, 0, 0};
+		// Moist at every altitude, so cloud marks the motion everywhere.
+		level.VapourMixingRatio = 0.02f;
+	}
+	const auto compiled = Compile(controls);
+	REQUIRE(compiled);
+	const auto &definition = compiled->Definition;
+	const auto anchor = InitialAnchor(definition);
+	// Within one lattice life, cloud at y moves with the wind there: 12.8 m/s at 7680 m crosses
+	// one 128 m cell in ten seconds.
+	const int32_t y = 60;
+	const auto early = *ResolveTime(anchor, 1000), late = *ResolveTime(anchor, 1200);
+	uint32_t matched = 0, stationary = 0;
+	for (int32_t x = 0; x < 256; ++x) {
+		const int before = Decode(Evaluate(definition, early, {x, y, 9}))->Vapour;
+		matched += std::abs(Decode(Evaluate(definition, late, {x + 1, y, 9}))->Vapour - before);
+		stationary += std::abs(Decode(Evaluate(definition, late, {x, y, 9}))->Vapour - before);
+	}
+	CHECK(matched < stationary);
+	const auto high = Decode(Evaluate(definition, early, {0, y, 0}));
+	const auto low = Decode(Evaluate(definition, early, {0, 0, 0}));
+	CHECK(high->Wind[0] == 25);
+	CHECK(low->Wind[0] == 0);
+	// Old weather is no more sheared than young: neighbouring altitudes stay correlated.
+	const auto roughness = [&](uint64_t tick) {
+		const auto time = *ResolveTime(anchor, tick);
+		uint32_t total = 0;
+		for (int32_t x = 0; x < 512; ++x)
+			total += std::abs(
+				Decode(Evaluate(definition, time, {x, y, 9}))->Vapour -
+				Decode(Evaluate(definition, time, {x, y + 1, 9}))->Vapour
+			);
+		return total;
+	};
+	CHECK(roughness(uint64_t{1} << 40u) < 2 * roughness(2048) + 512);
+	// Physical temperature follows the authored levels rather than the lapse rate.
+	const auto ground = ToPhysical(Evaluate(definition, early, {0, 0, 0}), compiled->Profile, 0);
+	const auto top = ToPhysical(Evaluate(definition, early, {0, 93, 0}), compiled->Profile, 12000);
+	CHECK(std::abs(ground->TemperatureCelsius - 26) <= 8.01f);
+	CHECK(std::abs(top->TemperatureCelsius + 56) <= 8.01f);
+}
+
+TEST_CASE("a front moves along its heading with cold air, wind and cloud behind it", "[weather]") {
+	auto controls = StormControls();
+	controls.CellStrength = 0;
+	controls.SoundingLevels = 0;
+	controls.FrontHeadingDegrees = 90;
+	controls.FrontWidthMetres = 1024;
+	controls.FrontOffsetMetres = 0;
+	controls.FrontSpeedMetresPerSecond = 12.8f;
+	controls.TurbulenceMetresPerSecond = 0;
+	controls.TemperatureVariationCelsius = 0;
+	const auto compiled = Compile(controls);
+	REQUIRE(compiled);
+	const auto sample = [&](uint64_t tick, int32_t y, int32_t z) {
+		return *Decode(Evaluate(
+			compiled->Definition, *ResolveTime(InitialAnchor(compiled->Definition), tick), {40, y, z}
+		));
+	};
+	// Seven degrees is 28 codes. Ahead is untouched, behind is cold and blows along +Z.
+	CHECK(sample(0, 0, 200).TemperatureAnomaly == 0);
+	CHECK(sample(0, 0, -200).TemperatureAnomaly == -28);
+	CHECK(sample(0, 0, -200).Wind[2] > sample(0, 0, 200).Wind[2] + 10);
+	// One cell every ten seconds: 200 cells later the same air is behind the front.
+	CHECK(sample(200 * 300, 0, 200).TemperatureAnomaly == -28);
+	// Cold air wedges under: far enough behind it is cold at the ground and not yet aloft.
+	CHECK(sample(0, 0, -60).TemperatureAnomaly == -28);
+	CHECK(sample(0, 80, -60).TemperatureAnomaly == 0);
+	// Warm air lifts at the boundary.
+	int32_t lift = 0;
+	for (int32_t z = -30; z < 30; ++z)
+		lift = std::max(lift, static_cast<int32_t>(sample(0, 0, z).Wind[1]));
+	CHECK(lift > 10);
+	CHECK(sample(0, 0, 200).Wind[1] == 0);
+	controls.FrontDropCelsius = -7;
+	const auto warm = Compile(controls);
+	REQUIRE(warm);
+	CHECK(
+		Decode(Evaluate(warm->Definition, *ResolveTime(InitialAnchor(warm->Definition), 0), {40, 0, -200}))
+			->TemperatureAnomaly == 28
+	);
 }
 
 // Evaluates a layer-spanning block of cells for authored controls at tick zero.

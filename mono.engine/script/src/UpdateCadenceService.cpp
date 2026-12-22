@@ -8,6 +8,7 @@
 #include <engine/scene/characters/Intent.hpp>
 #include <engine/script/ServiceSurface.hpp>
 #include <engine/script/UpdateCadenceService.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <array>
 #include <atomic>
@@ -167,6 +168,11 @@ namespace engine::script {
 	}
 
 	void RegisterUpdateCadenceServiceComponents() {
+		(void)world::RegisterOriginShift("script.npc", [](ecs::Store &store, const core::Vector3 &delta) {
+			store.Each<NpcPerception>([&](ecs::Entity, NpcPerception &perception) {
+				perception.TargetPosition = perception.TargetPosition + delta;
+			});
+		});
 		ecs::Components::Register<NpcPerception>(
 			"script.NpcPerception", WriteNpcPerceptions, ReadNpcPerceptions, 13
 		);

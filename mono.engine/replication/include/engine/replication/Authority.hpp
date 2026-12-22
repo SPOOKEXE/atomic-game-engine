@@ -42,7 +42,15 @@ namespace engine::replication {
 
 		// How many of those go out per tick, which is what spreads a join across
 		// ticks instead of stalling one.
+		//
+		// The least a join is offered each tick. A link that says how much it can
+		// carry (`SetAllowance`) is offered more, up to `JoinBytesPerTick`.
 		size_t ChunksPerTick = 8;
+
+		// The most snapshot bytes one tick offers a link with room for them,
+		// which bounds the tick's encoding; the link's own measure of its path
+		// is what paces a join.
+		size_t JoinBytesPerTick = 1024 * 1024;
 
 		// How far behind a client may fall before it is re-snapshotted instead
 		// of repaired.
@@ -292,9 +300,13 @@ namespace engine::replication {
 		// is never audited, and it moves every tick, so the audit would have
 		// passed over it anyway.
 		//
+		// **Each call adds a tag, and any one of them suppresses the row.** A
+		// `scene.Transform` is derived on the far side for a character limb and
+		// for each of the deform drawables, and those are different tags.
+		//
 		// @param component The replicated component whose rows to filter.
-		// @param tag       The component whose presence suppresses them. An
-		//                  invalid name clears the filter.
+		// @param tag       A component whose presence suppresses them. An
+		//                  invalid name clears every tag of the component.
 		// @since v0.15
 		void SuppressWhenTagged(core::Name component, core::Name tag);
 
@@ -435,6 +447,15 @@ namespace engine::replication {
 			std::function<float(ClientId, ecs::Entity, const ecs::Store &)> nearness, size_t count
 		);
 
+		// Holds a client's join until the host has made what the join must carry,
+		// such as the client's own player. Asked once per tick for a client that
+		// has been sent nothing yet, and a client answered `false` is asked again
+		// on the next, so the host bounds the wait.
+		//
+		// @param ready Called as `ready(ClientId, const ecs::Store &)`. Empty
+		//        starts every join at once.
+		void SetJoinReady(std::function<bool(ClientId, const ecs::Store &)> ready);
+
 		// Decides what to do with a client's identity claim.
 		//
 		// @param check Called as `check(ClientId, const Identify &)`.
@@ -477,6 +498,14 @@ namespace engine::replication {
 		// @param predicate Called as `predicate(ClientId, ecs::Entity, store)`.
 		// @since v0.13
 		void SetOwnership(std::function<bool(ClientId, ecs::Entity, const ecs::Store &)> predicate);
+
+		// Narrows what an owner may write to these components. Owning a body
+		// means saying where it is and how it moves, not how heavy it is. A value
+		// for any other component is dropped and counted in
+		// `Statistics::Unowned`. Never called means every replicated component.
+		//
+		// @since v0.27
+		void SetSubmittable(std::vector<core::Name> components);
 
 		// State a client sent for entities it owns, awaiting application.
 		//
@@ -565,8 +594,13 @@ namespace engine::replication {
 		//
 		// @param client The client whose link this describes.
 		// @param bytes  `ConnectionStats::SendAllowanceBytes` for that link.
+		// @param joinBytes `SessionPort::JoinAllowanceBytes`, which paces a join
+		//               snapshot alone.
 		// @since v0.15
-		void SetAllowance(ClientId client, size_t bytes);
+		void SetAllowance(ClientId client, size_t bytes, size_t joinBytes);
+		void SetAllowance(ClientId client, size_t bytes) {
+			SetAllowance(client, bytes, bytes);
+		}
 
 		// Names this authority's copied observation identity and optional record
 		// sink. The sink receives metadata only and cannot affect replication.
@@ -655,6 +689,12 @@ namespace engine::replication {
 			// difference against - which is why losing sight of an entity is a
 			// forget rather than a destroy.
 			size_t Known = 0;
+
+			// Values the last publish owed this client and its link did not take.
+			//
+			// Zero for a client that is keeping up, and while a snapshot is still
+			// going out. What a host shortens a client's range by.
+			size_t Behind = 0;
 		};
 
 		// One client's stream.
@@ -662,6 +702,16 @@ namespace engine::replication {
 		// @param client The client to ask about.
 		// @return Its status, or an empty record for an unknown handle.
 		ClientStatus StatusOf(ClientId client) const;
+
+		// Whether a client has some entities, by what it has acknowledged: each one
+		// made there, and the first value of each of the components confirmed.
+		//
+		// @param components Those that matter to the caller. One that does not
+		//                   cross counts as there.
+		bool Delivered(
+			ClientId client, std::span<const ecs::Entity> entities, std::span<const core::Name> components
+		) const;
+
 		// Whether any admitted client needs an initial or continuing snapshot stream.
 		bool HasPendingSnapshots() const;
 		// Applies the same configured interest selector used by component publication.
@@ -690,6 +740,21 @@ namespace engine::replication {
 			// Their total size.
 			size_t Bytes = 0;
 
+			// How much of `Bytes` was a joining client's world, and how much was
+			// creates, destroys and forgets. The rest is steady rows and audits.
+			//@{
+			size_t SnapshotBytes = 0;
+			size_t StructureBytes = 0;
+			//@}
+
+			// Entities that came into a client's view after its join, and those it
+			// was told to forget, summed over clients. A forget is an entity that
+			// is still alive here, so it is never counted as a destroy.
+			//@{
+			size_t Entered = 0;
+			size_t Forgotten = 0;
+			//@}
+
 			// How many entities passed interest, summed over the clients this
 			// publish actually asked about.
 			//
@@ -713,6 +778,26 @@ namespace engine::replication {
 
 			// Values this module held back because the budget was already spent.
 			size_t Deferred = 0;
+
+			// Rows built for a client because they changed, are new to it or are
+			// still unacknowledged, summed over clients. A settled world offers
+			// none, whatever its size.
+			//
+			// @since v0.27
+			size_t Offered = 0;
+
+			// Rows given a place in a priority order, summed over clients. Zero
+			// on a tick that fits, and otherwise every offered row of the clients
+			// it did not fit for.
+			//
+			// @since v0.27
+			size_t Ranked = 0;
+
+			// Questions put to `SetPriorityRefinement`'s hook, summed over
+			// clients.
+			//
+			// @since v0.27
+			size_t Refined = 0;
 
 			// Entities a client tried to write and did not own.
 			//
@@ -801,11 +886,21 @@ namespace engine::replication {
 	  private:
 		static constexpr size_t NOWHERE = static_cast<size_t>(-1);
 		static constexpr uint32_t NO_POSE = UINT32_MAX;
+		static constexpr uint32_t NO_SEAT = UINT32_MAX;
 
-		// One changed pose and its wire code.
-		struct PoseRow {
+		// One row that changed this tick. Built once in the survey and read by
+		// every client, so what moved is located in the store and in `Bearing`
+		// once however many clients are told about it.
+		struct ChangedRow {
 			uint64_t Entity = 0;
-			PoseCode Code{};
+
+			// The component's value in the store's own column, good for the
+			// publish that gathered it. Null for an attribute row.
+			const std::byte *Value = nullptr;
+
+			// The entity's position in `Bearing`, which is also its position in
+			// `Lane::Accepted`.
+			uint32_t BearingSlot = NO_SEAT;
 		};
 
 		// One entity's value for one component, from the sender's side.
@@ -817,8 +912,19 @@ namespace engine::replication {
 			// Recovery sends a tombstone only after an actual removal was observed.
 			bool Removal = false;
 
-			uint64_t SentAt = 0;
+			// The newest publication that carried the value as it stands, or zero
+			// while none has, and the 64 before that one: bit `k` is
+			// `SentRevision - 1 - k`.
+			//
+			// **Every one of them, because an acknowledgement is always late.** A
+			// row is sent again each tick until it is confirmed, so by the time a
+			// publication is acknowledged several newer ones have carried the same
+			// value. Knowing only the newest would leave a quiet row unconfirmed
+			// for as long as it kept being sent.
+			//@{
 			uint64_t SentRevision = 0;
+			uint64_t SentBefore = 0;
+			//@}
 
 			uint64_t WaitingSince = 0;
 
@@ -828,6 +934,27 @@ namespace engine::replication {
 			// receiver up to. Acknowledging the publication that carried it moves
 			// `Client::AttributeAcked` there.
 			uint64_t Through = 0;
+
+			// Whether `revision` carried this value.
+			bool CarriedBy(uint64_t revision) const {
+				if (revision == 0 || revision >= SentRevision)
+					return revision != 0 && revision == SentRevision;
+				const uint64_t back = SentRevision - revision - 1;
+				return back < 64 && ((SentBefore >> back) & 1) != 0;
+			}
+
+			// Notes that `revision`, newer than any before it, carries this value.
+			void Carry(uint64_t revision);
+
+			// Takes back the newest `Carry`, for a message the transport refused.
+			void Uncarry();
+
+			// Forgets every send, which an acknowledgement of one no longer
+			// covers: the value changed, or the receiver dropped the entity.
+			void Forget() {
+				SentRevision = 0;
+				SentBefore = 0;
+			}
 		};
 
 		// What one client still owes an acknowledgement for, in one component.
@@ -846,10 +973,11 @@ namespace engine::replication {
 		// tail - and insertion is the rare operation here: an entity enters a
 		// client's set once and is looked up every tick until it leaves.
 		//
-		// **Bulk insertion is a separate call for that reason.** Adding a
-		// joining client's whole world one entity at a time is quadratic, so
-		// `EmplaceAll` appends and re-sorts once. See its comment for why the
-		// existing row survives a collision.
+		// **Bulk insertion is a separate call for that reason.** Adding a tick's
+		// changed rows one entity at a time moves the tail once each, so
+		// `EmplaceSorted` places them all in one merge and hands back where each
+		// one landed, which is what lets the rest of the publish reach a row
+		// without searching for it.
 		class OutstandingSet {
 		  public:
 			// One entity's outstanding state, as the flat sorted array holds it.
@@ -870,14 +998,24 @@ namespace engine::replication {
 			// flight, which is what an assigning insert would do.
 			void Emplace(uint64_t entity);
 
-			// The same for a whole span, in one sort rather than one per entity.
-			void EmplaceAll(std::span<const uint64_t> entities);
-
 			// Adds every entity of an ascending list that is not already here,
 			// in one merge. An existing row is left as it is, as `Emplace` does.
-			void EmplaceSorted(std::span<const uint64_t> entities);
+			//
+			// @param entities Ascending, without repeats.
+			// @param seats    Filled with each entity's position, good until the
+			//                 next insertion or erasure.
+			void EmplaceSorted(std::span<const uint64_t> entities, std::vector<uint32_t> &seats);
 
-			void Erase(uint64_t entity);
+			// The row at a position one of the calls here handed out.
+			Row &At(uint32_t seat) {
+				return Rows[seat];
+			}
+
+			// The row for `entity`, tried at `seat` first and searched for only
+			// when an erasure has moved it since.
+			Outstanding &Reseat(uint32_t seat, uint64_t entity) {
+				return seat < Rows.size() && Rows[seat].Entity == entity ? Rows[seat].Value : (*this)[entity];
+			}
 
 			// Erases every entity in an **ascending** span, in one pass.
 			//
@@ -887,6 +1025,10 @@ namespace engine::replication {
 			void EraseSorted(std::span<const uint64_t> entities);
 
 			bool Contains(uint64_t entity) const;
+
+			// Whether no value of `entity` has been acknowledged since it came into
+			// the client's view.
+			bool AwaitsFirst(uint64_t entity) const;
 
 			void Clear() {
 				Rows.clear();
@@ -905,8 +1047,8 @@ namespace engine::replication {
 				return Rows.end();
 			}
 
-			// Fills `into` with up to `limit` entities not considered on `tick`,
-			// resuming where the last call stopped and wrapping once.
+			// Fills `into` with the positions of up to `limit` rows not considered
+			// on `tick`, resuming where the last call stopped and wrapping once.
 			//
 			// **A bound with a rotation, because the alternative is a bound
 			// with a starvation.** A client far enough behind has every entity
@@ -921,13 +1063,11 @@ namespace engine::replication {
 			// not thought about this gets and is the behaviour from before there
 			// was a cursor.
 			//
-			// Ids rather than rows, because offering one inserts into this set.
-			//
 			// @param tick  The tick being built.
 			// @param limit How many to take, or zero for all of them.
 			// @param into  Cleared and filled. Not sorted: the wrap is what
 			//              makes it a rotation.
-			void SelectRecovering(uint64_t tick, size_t limit, std::vector<uint64_t> &into);
+			void SelectRecovering(uint64_t tick, size_t limit, std::vector<uint32_t> &into);
 
 			// Drops every row a predicate answers true for, in one pass.
 			template <class Match> void EraseIf(Match &&match) {
@@ -936,9 +1076,6 @@ namespace engine::replication {
 
 		  private:
 			std::vector<Row> Rows;
-
-			// `EmplaceSorted`'s output, kept for its capacity.
-			std::vector<Row> Merged;
 
 			// Where `SelectRecovering` resumes, as an entity handle rather than
 			// a position - `Client::AuditCursor`'s rule, and for its reason:
@@ -992,6 +1129,7 @@ namespace engine::replication {
 			size_t Sent = 0;
 			uint64_t Tick = 0;
 			uint64_t Revision = 0;
+			MessageOrigin Origin{};
 			bool Overlay = false;
 		};
 
@@ -1062,6 +1200,11 @@ namespace engine::replication {
 
 			uint64_t StreamedBefore = 0;
 
+			// The tick of the first values sent since this client had confirmed
+			// every one before them. How far behind it is counts from here, so a
+			// change after a long quiet spell has its round trip to be confirmed.
+			uint64_t BehindSince = 0;
+
 			std::vector<Input> Pending;
 			uint64_t ConsumedInput = 0;
 			uint64_t AcknowledgedInput = 0;
@@ -1087,6 +1230,8 @@ namespace engine::replication {
 			std::vector<Edit> Edits;
 			std::vector<ValueEdit> ValueEdits;
 			bool TransportRefusedValues = false;
+			// See `ClientStatus::Behind`.
+			size_t Behind = 0;
 
 			// The audit this client owes an answer to, and the tick the last
 			// one went out on.
@@ -1112,6 +1257,7 @@ namespace engine::replication {
 			// What the link last said the path will carry in a tick, or
 			// `SIZE_MAX` for a caller that has never said. See `SetAllowance`.
 			size_t AllowanceBytes = SIZE_MAX;
+			size_t JoinAllowanceBytes = SIZE_MAX;
 
 			// The pose lane for this client: whether it decodes poses, its slots
 			// and the codes carried by publications it has not acknowledged.
@@ -1137,7 +1283,8 @@ namespace engine::replication {
 			};
 			bool PosesAccepted = false;
 			std::vector<PoseSlot> PoseSlots;
-			std::unordered_map<uint64_t, uint32_t> PoseSlotOf;
+			// The pose slot of each entity, by entity index, or `NO_POSE`.
+			std::vector<uint32_t> PoseSlotOf;
 			std::vector<uint32_t> FreePoseSlots;
 			std::deque<PoseSent> PosesSent;
 
@@ -1187,21 +1334,49 @@ namespace engine::replication {
 			uint32_t Offset = 0;
 			uint32_t Bytes = 0;
 
+			// The entity's position in this tick's `Bearing`, or `NO_SEAT` for a
+			// resource, which is where scores and refinements are remembered.
+			uint32_t BearingSlot = NO_SEAT;
+
 			ecs::Entity Entity;
 
 			uint64_t WaitingSince = 0;
 
-			// The entity's position in this tick's `Bearing`, when scoring found
-			// one. Refinement reuses it instead of searching the same sorted set.
-			size_t BearingSlot = NOWHERE;
-
-			float Hint = 0.0f;
-			bool Initial = false;
-			bool Removed = false;
+			// Where the row sat in its slot's `OutstandingSet` when it was
+			// offered. See `OutstandingSet::Reseat`.
+			uint32_t Seat = NO_SEAT;
 
 			// Index into `Lane::Poses` for a pose-lane row, whose bytes are a
 			// whole entry and carry no entity handle.
 			uint32_t Pose = NO_POSE;
+
+			bool Initial = false;
+			bool Removed = false;
+
+			// Whether the last packing pass found it room.
+			bool Placed = false;
+
+			// What the row costs a message before its entry's overhead: its value
+			// and, for anything but a pose, the entity handle beside it.
+			size_t WireBytes() const {
+				return (Pose == NO_POSE ? sizeof(uint64_t) : 0) + Bytes;
+			}
+		};
+
+		// One candidate's place in the send order, as integers.
+		//
+		// **The whole ordering rule is packed here once so a comparison never
+		// goes back to the candidate.** `Key` holds, from the top: whether the
+		// row has waited its deadline; then for a row that has, how long it has
+		// waited and whether it is a first value; and for one that has not,
+		// whether it is a first value, its score and how long it has waited.
+		// Larger goes first. Equal keys go by entity and then by entry, and by
+		// entry first for a first value, whose columns share packet headers.
+		struct Rank {
+			uint64_t Key = 0;
+			uint64_t Entity = 0;
+			uint32_t Entry = 0;
+			uint32_t Candidate = 0;
 		};
 
 		// How much of a delta a packing pass got onto the wire.
@@ -1287,27 +1462,25 @@ namespace engine::replication {
 			// resource value. See `Client::AttributeAcked`.
 			bool Attributes = false;
 
-			// For the attribute slot: the instances whose attribute rows changed
-			// since the last survey, ascending, alive, and neither predicted nor
-			// client-local. Read from the table's change journal, so it costs
-			// the changes and not the table.
-			std::vector<uint64_t> AttributeChanged;
-
 			// Whether this slot is `AuthoritySettings::PoseComponent` with a
 			// wire form the pose lane can carry.
 			bool Pose = false;
 
-			// The pose slot's changed rows this tick, ascending by entity, with
-			// rows the slot's suppressor covers left out and every code encoded
-			// once for all clients. The store and change version they were
-			// built at let another authority over the same store copy them.
-			std::vector<PoseRow> Poses;
-			uint64_t PosesIdentity = 0;
-			uint64_t PosesVersion = 0;
+			// This tick's changed rows, ascending by entity, with rows the slot's
+			// suppressor covers left out. The attribute slot's are read from the
+			// table's change journal, so they cost the changes and not the table.
+			std::vector<ChangedRow> Rows;
 
-			// This tick's changed rows, for a slot whose detection reads the
-			// store's dirty bits. Empty for a signed slot, which carries its
-			// changed ids in `Signature::Changed` instead.
+			// The pose slot's wire codes, one per row of `Rows`, encoded once for
+			// all clients. The store and change version they were built at let
+			// another authority over the same store copy both lists.
+			std::vector<PoseCode> Codes;
+			uint64_t CodesIdentity = 0;
+			uint64_t CodesVersion = 0;
+
+			// The column runs the dirty bits named this tick, which `Rows` is
+			// built from. Empty for a signed slot, which carries its changed ids
+			// in `Signature::Changed` instead.
 			std::vector<ColumnRun> Changed;
 		};
 
@@ -1320,6 +1493,7 @@ namespace engine::replication {
 
 			// Entity, last hash - ascending by entity id, because `SignSlot`
 			// compares it against sorted `Hashed` before swapping the two buffers.
+			// For a type with a `ContentRevision` the hash is that revision.
 			//
 			// **A sorted vector rather than a hash map, as of v0.18.** A tick with
 			// twenty thousand signed entities did twenty thousand
@@ -1361,18 +1535,6 @@ namespace engine::replication {
 			// After signing it holds the preceding hashes for optional row tracing.
 			std::vector<std::pair<uint64_t, uint64_t>> Hashed;
 
-			// Entity, content revision and hash from the last signing, ascending
-			// by entity, for a non-trivial type whose descriptor has a
-			// `ContentRevision`. A row whose revision repeats keeps its hash and
-			// is not encoded again. Cleared with the store identity.
-			struct RevisedHash {
-				uint64_t Entity = 0;
-				uint64_t Revision = 0;
-				uint64_t Hash = 0;
-			};
-			std::vector<RevisedHash> Revised;
-			std::vector<RevisedHash> RevisedNext;
-
 			// What this slot cost, so the panel keeps its row per component.
 			//
 			// **Timed by whichever worker signed it and reported by the owner.**
@@ -1398,19 +1560,35 @@ namespace engine::replication {
 		// client lands in changes nothing it produces: every field here is
 		// cleared before it is used and no client reads another's.
 		struct Lane {
+			// The tick being published.
+			uint64_t Tick = 0;
+
 			// The entities this client may be sent, ascending by handle.
 			std::vector<ecs::Entity> Visible;
 
-			// Batch interest acceptance bytes, one per `BearingEntities` row. This
-			// belongs to the lane because batch selectors run concurrently for
-			// different clients.
+			// Whether interest let this client see each `Bearing` row. Once the
+			// structure pass has run this is exactly `Client::Known`, so a row
+			// with a `BearingSlot` is tested here instead of in that set.
 			std::vector<uint8_t> Accepted;
 
-			// The rows this tick built, and a permutation of them the priority
-			// pass puts in order.
+			// The rows this tick built, their encoded values, and what they come
+			// to in a message before any entry overhead.
 			//@{
 			std::vector<Candidate> Candidates;
+			core::ByteWriter Values;
+			size_t RowBytes = 0;
+			//@}
+
+			// The candidates to pack, first to send first. Every candidate in the
+			// order it was built when the tick may fit, and otherwise only as many
+			// of the best as the budget can hold.
 			std::vector<uint32_t> Order;
+
+			// The candidates' ranks, sorted from the front only as far as `Order`
+			// was drawn from, and the heap of rows a refinement moved back.
+			//@{
+			std::vector<Rank> Ranks;
+			std::vector<Rank> Demoted;
 			//@}
 
 			// What each pose-lane candidate sends, recorded once it is placed.
@@ -1423,8 +1601,9 @@ namespace engine::replication {
 			// name and a class is four candidates that a host's scorer is asked
 			// about four times for one answer - and the answer costs whatever
 			// that host's lookup costs, which for `mono.server` includes an
-			// occlusion raycast. Refilled per client, so nothing survives a
-			// publish to disagree with a world that has moved.
+			// occlusion raycast. A quiet NaN is "not asked", and each client's
+			// answers are put back to it through the candidates that asked, so
+			// nothing walks the world to clear them.
 			std::vector<float> Scores;
 
 			// The same, for the refined half, and a second array rather than a
@@ -1437,39 +1616,36 @@ namespace engine::replication {
 			// unrefined the moment the window moved.
 			std::vector<float> Refined;
 
-			// Which declared slot each delta entry came from, and which message
+			// Which declared slot each entry's rows came from, and which message
 			// each entry is currently open in.
 			//@{
 			std::vector<size_t> SourceSlot;
 			std::vector<size_t> OpenEntry;
 			//@}
 
-			// Recovery entries in `OutstandingSet` order, which is ascending.
-			// Held as ids rather than walked in place because offering one
-			// inserts into the set it came from.
-			std::vector<uint64_t> Recovering;
+			// The message being filled, and cleared entries kept for the next one
+			// to open, so packing allocates nothing but what it sends.
+			//@{
+			Delta Piece;
+			std::vector<ComponentDelta> SpareEntries;
+			//@}
 
-			// The rows the recovery walk found nothing behind, dropped in one
-			// pass once the walk has finished. Ascending, because `Recovering`
-			// is.
+			// The entities being merged into one slot's `OutstandingSet`, and
+			// where that set's rows about to be offered sit in it.
+			//@{
+			std::vector<uint64_t> Joining;
+			std::vector<uint32_t> Seats;
+			//@}
+
+			// The rows one slot is finished with: nothing stands behind them, or
+			// the oversize path carries them. Erased once the slot is built, so
+			// `Seats` stays good while it is.
 			std::vector<uint64_t> Dropping;
 
 			// The entities this client has just been told about, seeded into
 			// every component's unconfirmed set so the recovery walk carries
 			// them.
 			std::vector<uint64_t> Appearing;
-
-			// The attribute rows one client is offered this tick before the
-			// recovery walk, ascending. Scratch, refilled per client.
-			std::vector<uint64_t> AttributeRows;
-
-			// One client's known set in handle order, for the audit.
-			//
-			// Sorted rather than walked in place, for `Recovering`'s reason: the
-			// known set is an `unordered_set` and two servers that inserted into
-			// it in different orders would hash the same world into different
-			// digests.
-			std::vector<ecs::Entity> Auditing;
 
 			// The subset of `Resolved` one audit's batch actually carries, which
 			// is what its leaf ordinals count in.
@@ -1496,7 +1672,7 @@ namespace engine::replication {
 				PrepareOutstanding, ///< Seeding the unconfirmed sets.
 				DetectRows,			///< Turning what moved into candidate rows.
 				RecoverRows,		///< Re-offering what the client has not confirmed.
-				CommitRows,			///< Moving a component's rows into the delta.
+				CommitRows,			///< Dropping the rows a component is finished with.
 				Score,				///< The host's cheap priority hook.
 				Sort,				///< Ordering the candidates.
 				Refine,				///< The host's expensive priority hook.
@@ -1540,7 +1716,7 @@ namespace engine::replication {
 			//
 			// **Only the counters a per-client publish touches**, rather than a
 			// whole `Statistics`: the rest are cumulative across `Receive` and
-			// merging them by addition would count them twice. Six sums and one
+			// merging them by addition would count them twice. Sums and one
 			// maximum, so the merge order does not change the answer - it is
 			// done in lane order anyway, because a number that depended on which
 			// worker finished first would be a number nobody could reproduce.
@@ -1550,6 +1726,14 @@ namespace engine::replication {
 				//@{
 				size_t Messages = 0;
 				size_t Bytes = 0;
+				//@}
+
+				// Creates, destroys and forgets. See `Statistics::StructureBytes`
+				// and `Statistics::Entered`.
+				//@{
+				size_t StructureBytes = 0;
+				size_t Entered = 0;
+				size_t Forgotten = 0;
 				//@}
 
 				// Entities that passed interest, over this lane's clients only.
@@ -1567,9 +1751,17 @@ namespace engine::replication {
 				// message. See `Statistics::Oversized`.
 				size_t Oversized = 0;
 
+				// Rows built, rows ranked and questions asked of the refinement
+				// hook. See the `Statistics` fields of the same names.
+				//@{
+				size_t Offered = 0;
+				size_t Ranked = 0;
+				size_t Refined = 0;
+				//@}
+
 				// The longest deferred wait this lane saw, in ticks.
 				//
-				// **Merged by maximum where the six above merge by sum**, and
+				// **Merged by maximum where the counts above merge by sum**, and
 				// that asymmetry is what keeps the figure independent of how
 				// many lanes ran: the stalest value in the world is the stalest
 				// one some lane saw, and adding two lanes' worst cases would
@@ -1668,8 +1860,8 @@ namespace engine::replication {
 		void SettleAttributes(const ecs::Store &store, Client &client, std::span<const ecs::Entity> carried);
 
 		// Reads the attribute table's journal into the attribute slot's
-		// `Crossing::AttributeChanged`, or every row when the table is new to
-		// this authority.
+		// `Crossing::Rows`, or every row when the table is new to this
+		// authority.
 		void SurveyAttributes(ecs::Store &store, Crossing &crossing);
 
 		// Offers one client the attribute rows owed to it: rows of instances
@@ -1683,7 +1875,6 @@ namespace engine::replication {
 			const Crossing &crossing,
 			Client &client,
 			OutstandingSet &unconfirmed,
-			uint64_t tick,
 			Offer &&offer
 		);
 
@@ -1731,10 +1922,29 @@ namespace engine::replication {
 		// sink, on the thread that owns both.
 		void ReportPhases(size_t lanes);
 
-		void BuildComponents(Lane &lane, ecs::Store &store, Client &client, Delta &delta, uint64_t tick);
-		void Prioritise(Lane &lane, ClientId client, uint64_t tick);
+		// Counts the last publish's bytes by what they were for.
+		void ReportBytes() const;
+
+		// Where `id` sits in `Bearing`, resuming from `cursor`, or `NO_SEAT`.
+		uint32_t BearingSlotOf(uint64_t id, size_t &cursor) const;
+
+		void BuildComponents(Lane &lane, ecs::Store &store, Client &client);
+
+		// Fills `Lane::Order` with the best candidates, best first, stopping once
+		// their bytes reach `spend`.
+		//
+		// Nothing past that point is put in order: the packing pass stops there,
+		// and on a server over its budget the tail is most of the world.
+		void Prioritise(Lane &lane, ClientId client, size_t spend);
+
+		// Asks the host's cheap hook about each candidate's entity once and
+		// builds `Lane::Ranks` from the answers.
+		void Score(Lane &lane, ClientId client);
+
+		// Cuts the rows `Lane::Order` names into messages. `delta` supplies the
+		// header every message repeats.
 		Placement Pack(Lane &lane, Client &client, const Delta &delta, size_t messageLimit);
-		void Record(Lane &lane, Client &client, const Placement &placed, uint64_t tick);
+		void Record(Lane &lane, Client &client, const Placement &placed);
 
 		// Writes one pose-lane entry for `entity` into `into`, binding a slot
 		// when the entity has none. Called from a worker; touches only the
@@ -1746,14 +1956,14 @@ namespace engine::replication {
 			Lane &lane, Client &client, ecs::Entity entity, const PoseCode &code, core::ByteWriter &into
 		) const;
 
-		// One value's pose code through its wire form.
-		//
-		// @return `false` when the wire form is not `POSE_CODE_BYTES` long.
-		static bool EncodePose(const ecs::TypeDescriptor &descriptor, const void *value, PoseCode &code);
+		// One value's pose code through its wire form, or `NO_POSE_CODE` when
+		// this value's is longer than `POSE_CODE_BYTES`.
+		static void EncodePose(const ecs::TypeDescriptor &descriptor, const void *value, PoseCode &code);
 
-		// Builds `Crossing::Poses` for the pose slot from this tick's changed
-		// runs, or copies it from a `shared` authority that already did.
-		void GatherPoses(ecs::Store &store, std::span<Authority *const> shared);
+		// Builds every slot's `Crossing::Rows` from what its detector named, and
+		// the pose slot's codes beside them, or copies that slot from a `shared`
+		// authority that already encoded it.
+		void GatherRows(ecs::Store &store, std::span<Authority *const> shared);
 
 		// Frees the slots of entities the client no longer holds.
 		static void ReleasePoses(Client &client, std::span<const ecs::Entity> entities);
@@ -1764,22 +1974,12 @@ namespace engine::replication {
 
 		// Forgets every slot, so each pose binds again.
 		static void ResetPoses(Client &client);
-		void EmitStructure(Client &client, const Structure &structure);
 
-		// Asks `Refinement` about the rows near enough to the front to contend,
-		// and puts that window back in order.
-		//
-		// A template on the comparator rather than a `std::function` of it: this
-		// runs per client per tick and the comparator is the hot part of the
-		// sort beside it. It is instantiated only in `Authority.cpp`, where
-		// `Prioritise` is its one caller.
-		//
-		// @param reachable How far into `Order` the sort put rows in order.
-		// @param spend     The tick's byte budget. The window comes from adding
-		//        up what the ordered rows really encode to, because the sort's
-		//        own bound assumes rows that are all as short as the shortest.
-		template <class Before>
-		void Refine(Lane &lane, ClientId client, size_t reachable, size_t spend, const Before &before);
+		// Fills `Structure::Owed` from what the survey found each created
+		// entity to carry.
+		void CountOwed(const ecs::Store &store, Structure &structure) const;
+
+		void EmitStructure(Client &client, const Structure &structure);
 
 		// Builds this tick's audit for one client, if one is due.
 		//
@@ -1803,11 +2003,14 @@ namespace engine::replication {
 		std::function<bool(ecs::Entity, const ecs::Store &)> Preface;
 		std::function<float(ClientId, ecs::Entity, const ecs::Store &)> JoinNearness;
 		size_t JoinNearbyCount = 0;
+		std::function<bool(ClientId, const ecs::Store &)> JoinReady;
 		std::function<bool(ClientId, const Identify &)> IdentityCheck;
 
 		// Empty refuses everything, which is the safe half of the default. See
 		// `SetOwnership`.
 		std::function<bool(ClientId, ecs::Entity, const ecs::Store &)> Ownership;
+		// Absent allows every replicated component. See `SetSubmittable`.
+		std::optional<std::vector<core::Name>> Submittable;
 		std::vector<core::Name> Components;
 		core::Name ObservationWorld;
 		core::Name ObservationAuthority;
@@ -1821,20 +2024,21 @@ namespace engine::replication {
 		uint64_t ObservedSchemaRevision = 0;
 		uint64_t SchemaRevision = 1;
 
-		// Per slot, the tag whose presence suppresses that component's deltas for
-		// one entity, or an invalid name for none. See `SuppressWhenTagged`.
+		// Per slot, the tags whose presence suppresses that component's deltas
+		// for one entity, empty for none. See `SuppressWhenTagged`.
 		//
 		// Parallel to `Components` for the same reason `Detection` is: these are
 		// three facts about one slot, and a map keyed by name would be a second
 		// place the slot list could be wrong.
-		std::vector<core::Name> Suppressors;
+		std::vector<std::vector<core::Name>> Suppressors;
 
-		// The same list resolved to ids, refilled by `Survey` beside `Resolved`.
+		// The same lists resolved to ids, refilled by `Survey` beside `Resolved`.
+		// A tag no component is registered under is left out.
 		//
 		// Held rather than looked up in the delta loop because that loop runs per
 		// component per client per tick, and `Components::Find` is a hash of a
 		// string each time.
-		std::vector<ecs::ComponentId> ResolvedSuppressors;
+		std::vector<std::vector<ecs::ComponentId>> ResolvedSuppressors;
 
 		// Retain allocation capacity only. Every publication rebuilds all survey values.
 		WorldSurvey BearingScratch;

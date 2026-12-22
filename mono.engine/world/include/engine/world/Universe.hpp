@@ -3,9 +3,8 @@
 // The overarching simulation: every world, and when each one ticks.
 //
 // A universe owns worlds. It does not own game state - a world's storage is the
-// world's - and it never hands a world's store to anybody. `ecs/AGENTS.md` says
-// this layer "hands out identifiers, never stores"; that sentence is what this
-// class is.
+// world's - and it never hands a world's store to anybody: it hands out
+// identifiers, never stores.
 //
 // **The driver tick is a barrier and one parallel step:**
 //
@@ -50,14 +49,11 @@
 
 namespace engine::world {
 
-	// The catch-up ceiling for a host that must keep presenting frames.
+	// `UniverseSettings::CatchUpShare` for a host that must keep presenting.
 	//
-	// One slow simulation tick already consumed more than its interval. Running
-	// several more before presentation multiplies the stall and feeds the next
-	// frame an even larger elapsed time. Interactive hosts therefore advance at
-	// most one owed tick per driver iteration and count the rest as dropped. A
-	// headless host keeps `UniverseSettings`' wider default for transient stalls.
-	inline constexpr int INTERACTIVE_CATCH_UP_TICKS = 1;
+	// A world whose tick is cheap keeps real time below 60 frames a second, and
+	// one whose tick is dear cannot stretch a slow frame into a slower one.
+	inline constexpr float INTERACTIVE_CATCH_UP_SHARE = 1.0f / 3.0f;
 
 	// How a universe spends its host's workers.
 	//
@@ -72,6 +68,13 @@ namespace engine::world {
 		// that fell far behind will not recover by trying to run a hundred
 		// ticks in one frame - it will only fall further behind.
 		int MaximumCatchUpTicks = 8;
+
+		// The part of a driver tick's elapsed time that catching up may spend,
+		// judged by what the last tick of every world on the same worker cost.
+		// An overdue world always gets one tick; the rest are dropped when they
+		// would cost more than this. Zero spends whatever the ticks take, which
+		// suits a host with no frame to present. Host policy, so never saved.
+		float CatchUpShare = 0.0f;
 
 		// Estimated handover cost of one lane. Active worlds take ownership of
 		// the worker pool only when overlapping them saves at least this much
@@ -316,6 +319,17 @@ namespace engine::world {
 		// @param id The world to ask about.
 		// @return `true` when it is held by a host.
 		bool IsRemote(WorldId id) const;
+
+		// Records that another host holds a remote world now.
+		//
+		// The world keeps its handle, its subscriptions and its name, so nothing
+		// that addresses it has to learn it moved. Refused while ticking, because
+		// the barrier in progress has already decided which host to send to.
+		//
+		// @param id   A remote world.
+		// @param host The host that holds it from now on.
+		// @return `Busy` while ticking, `NoSuchWorld` for a world held here.
+		WorldStatus MoveRemote(WorldId id, core::Name host);
 
 		// Destroys a world and everything in it.
 		//
@@ -769,6 +783,15 @@ namespace engine::world {
 		// @return `false` when a world holds a component with no serialisation.
 		bool Save(core::ByteWriter &writer) const;
 
+		// Writes the same for comparing two runs, never for loading.
+		//
+		// @param writer  The writer to append to.
+		// @param leftOut Gains the name of each component some world holds that
+		//                has no serialisation, whose values are left out.
+		// @return `false` when the universe cannot be read now.
+		// @sa ecs::Store::SaveForComparison
+		bool SaveForComparison(core::ByteWriter &writer, std::vector<core::Name> &leftOut) const;
+
 		// Replaces everything with a saved universe.
 		//
 		// On any failure the universe is left **empty** rather than half
@@ -778,6 +801,27 @@ namespace engine::world {
 		// @param reader The reader to consume.
 		// @return `false` on a corrupt, truncated or wrong-version snapshot.
 		bool Load(core::ByteReader &reader);
+
+		// Writes one world this process holds, with its settings and its clock.
+		//
+		// What a host sends its driver so the world can be brought back somewhere
+		// else. The buses are not in it: the driver owns them, and they outlive
+		// the host.
+		//
+		// @param id     The world to write.
+		// @param writer The writer to append to.
+		// @return `false` while ticking, for a world held elsewhere, or when it
+		//         holds a component with no serialisation.
+		bool SaveWorld(WorldId id, core::ByteWriter &writer) const;
+
+		// Brings back a world `SaveWorld` wrote, beside the ones already here.
+		//
+		// The world comes back without systems, as `Load` leaves one.
+		//
+		// @param reader   The reader to consume.
+		// @param expected The name it must carry. Free in this universe.
+		// @return The world's handle, or an invalid handle with nothing added.
+		WorldId LoadWorld(core::ByteReader &reader, core::Name expected);
 
 		// Saves and loads a replacement while witnessing source mutations.
 		// The source must outlive the candidate until transfer or discard.
@@ -831,6 +875,17 @@ namespace engine::world {
 		//
 		// Both universes must be idle and owned by the calling driver thread.
 		void ReplaceWith(Universe &candidate);
+
+		// Installs what is told about a teleport no world answers to.
+		//
+		// Called at the barrier before any of its traffic is applied, once for
+		// each distinct destination name, in name order. The registry may grow
+		// here: a world created under that name receives the teleport at this same
+		// barrier, and otherwise the sender is told `NoSuchWorld`. Never called in
+		// a federated universe, which applies no traffic of its own.
+		//
+		// @param handler What to call, or an empty function to stop.
+		void SetAbsentDestinationHandler(std::function<void(core::Name)> handler);
 
 		// The bus traffic applied at the most recent barrier.
 		//
@@ -924,6 +979,8 @@ namespace engine::world {
 		PresentationStatus AcceptPresentationRoutesFromDriver(const PresentationDirectory &directory);
 		// Withdraws a retired remote host and its queued presentation traffic.
 		void RetirePresentationHost(core::Name host);
+		// Withdraws a remote host whose name is never used again.
+		void ForgetPresentationHost(core::Name host);
 		// Applies a newer complete presentation directory from a remote host.
 		PresentationStatus
 		ApplyPresentationDirectory(core::Name host, const PresentationDirectory &directory);
@@ -1009,13 +1066,10 @@ namespace engine::world {
 			Count
 		};
 		bool ExchangeUsesWorkers(ExchangeWork work) const;
-		// Returns whether the body ran on workers. The caller owns any worker
-		// timing report, after the join has made its measurements safe to read.
-		bool DispatchExchangeWorlds(
-			ExchangeWork work,
-			const std::function<void(size_t)> &body,
-			std::span<float> worldMilliseconds = {}
-		);
+		void DispatchExchangeWorlds(ExchangeWork work, const std::function<void(size_t)> &body);
+		// Puts what each active world recorded on its worker into this frame's graph,
+		// under one bar named `batch`. Call after the join.
+		void SpliceWorkerTraces(std::string_view batch, std::span<const float> milliseconds);
 		// A costly simulation stage must not send cheap exchange bookkeeping to
 		// the pool. Retain joined body cost separately for each dispatch stage.
 		std::array<float, static_cast<size_t>(ExchangeWork::Count)> ExchangeWorkMilliseconds{};
@@ -1053,7 +1107,15 @@ namespace engine::world {
 		void Apply(const Control &control);
 		void ApplyState(WorldId id, WorldState state);
 		void DrainControls();
+
+		// Offers absent teleport destinations, then routes one barrier's traffic.
+		void RouteBarrier();
 		void RefreshLanes(unsigned laneCount);
+
+		// How many ticks each lane's worlds may run this driver tick, into
+		// `CatchUpByLane`. Read after `RefreshLanes`.
+		void BudgetCatchUp(float frameSeconds);
+		int CatchUpLimit(size_t index) const;
 
 		// Whether spreading `total` milliseconds of world work over `lanes`
 		// saves more than the per-lane floor costs. Lanes finish no sooner than
@@ -1061,8 +1123,22 @@ namespace engine::world {
 		bool LanesPay(std::span<const unsigned> lanes, float total, float heaviest) const;
 		WorldId Adopt(const WorldSettings &settings, core::Name host = {});
 		WorldId AdoptAt(const WorldSettings &settings, core::Name host, size_t index);
+		// One world as a snapshot carries it.
+		struct SavedWorld;
+		static bool WriteWorld(
+			core::ByteWriter &writer,
+			const World &world,
+			core::Name host,
+			std::vector<std::byte> *storeCopy,
+			std::vector<core::Name> *leftOut
+		);
+		static bool ReadWorld(core::ByteReader &reader, uint32_t version, SavedWorld &saved);
+		bool RestoreWorld(WorldId id, const SavedWorld &saved);
 		bool SaveInternal(
-			core::ByteWriter &writer, core::Name affected, std::vector<std::byte> *affectedStore
+			core::ByteWriter &writer,
+			core::Name affected,
+			std::vector<std::byte> *affectedStore,
+			std::vector<core::Name> *leftOut = nullptr
 		) const;
 		bool LoadInternal(core::ByteReader &reader, const Universe *layout, core::Name affected);
 		bool LoadReplacement(
@@ -1111,6 +1187,8 @@ namespace engine::world {
 		std::vector<unsigned> LaneByWorld;
 		// Driver-only scratch, rebuilt from current local worlds on every refresh.
 		std::vector<size_t> LaneLoads;
+		// The tick ceiling of each lane, then of worlds on no lane.
+		std::vector<int> CatchUpByLane;
 		unsigned LaneCount = 0;
 
 		std::vector<Control> Pending;
@@ -1120,6 +1198,8 @@ namespace engine::world {
 		// list is walked every frame and most frames it is nearly the same.
 		std::vector<World *> ActiveList;
 		std::vector<int> OwedList;
+		// Each active world's last tick, for its worker bar.
+		std::vector<float> WorkerMilliseconds;
 		std::vector<unsigned> ActiveLanes;
 		std::vector<unsigned> DispatchLanes;
 
@@ -1135,6 +1215,10 @@ namespace engine::world {
 		// DataStore's table is nobody else's business, and neither is the order
 		// the driver puts a tick's envelopes in.
 		std::unique_ptr<class BusRouter> Router;
+
+		// Told about teleports to worlds nobody holds. Belongs to whoever drives
+		// this universe, so replacing the state leaves it in place.
+		std::function<void(core::Name)> AbsentDestination;
 
 		std::thread::id Driver;
 		size_t EntryDepth = 0;

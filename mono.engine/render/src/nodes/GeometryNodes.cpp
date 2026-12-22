@@ -11,11 +11,11 @@
 #include "TransparentLayerWork.hpp"
 #include "capture/ViewRecording.hpp"
 #include "diagnostics/GpuTransfers.hpp"
+#include "pipeline/RenderCounters.hpp"
 #include "presentation/GpuDrawPackets.hpp"
 #include "resources/Tessellation.hpp"
 
 #include <engine/core/Log.hpp>
-#include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/content/TileSets.hpp>
@@ -34,6 +34,25 @@
 
 namespace engine::render {
 
+	namespace {
+		// The formats of a pass over the whole G-buffer, in attachment order.
+		TargetFormats GBufferFormats(const RendererAccess::Impl::PbrSlot &pbr, SDL_GPUTextureFormat depth) {
+			return PackTargetFormats(
+				std::array{
+					pbr.Albedo.Format,
+					pbr.Normal.Format,
+					pbr.Material.Format,
+					pbr.Emissive.Format,
+					pbr.ObjectIds.Format,
+					pbr.SemanticIds.Format,
+					pbr.PartIds.Format,
+					pbr.MeshUv.Format
+				},
+				depth
+			);
+		}
+	}
+
 	void ViewRecording::RegisterGeometryNodes(ContextNodeTable<ViewRecording> &frameNodes) {
 		frameNodes.Set(core::Name("tessellate"), &ViewRecording::RecordNodeTessellate);
 
@@ -48,28 +67,34 @@ namespace engine::render {
 		frameNodes.Set(core::Name("transparent-layer"), &ViewRecording::RecordNodeTransparentLayer);
 
 		frameNodes.Set(core::Name("transparent"), &ViewRecording::RecordNodeTransparent);
+		frameNodes.Set(core::Name("highlights"), &ViewRecording::RecordNodeHighlights);
 	}
 
 	bool ViewRecording::RecordNodeTessellate(const graph::RunContext &context) {
-		if (context.Writes.size() != 3 || Command == nullptr || State->Meshes.Vertices() == nullptr ||
+		if (context.Writes.size() != 3 || Live.Command == nullptr || State->Meshes.Vertices() == nullptr ||
 			State->Meshes.Indices() == nullptr || State->InstanceIndexBuffer == nullptr)
 			return false;
 		SDL_GPUBuffer *vertices = GraphBuffer(context.Writes[0], context, true);
 		SDL_GPUBuffer *indices = GraphBuffer(context.Writes[1], context, true);
 		SDL_GPUBuffer *commands = GraphBuffer(context.Writes[2], context, true);
 		if (vertices == nullptr || indices == nullptr || commands == nullptr) return false;
-		const auto *vertexDesc = Pipeline->Graph.FindResourceDesc(context.Writes[0]);
-		const auto *indexDesc = Pipeline->Graph.FindResourceDesc(context.Writes[1]);
-		const auto *commandDesc = Pipeline->Graph.FindResourceDesc(context.Writes[2]);
+		const auto *vertexDesc = Prepared.Pipeline->Graph.FindResourceDesc(context.Writes[0]);
+		const auto *indexDesc = Prepared.Pipeline->Graph.FindResourceDesc(context.Writes[1]);
+		const auto *commandDesc = Prepared.Pipeline->Graph.FindResourceDesc(context.Writes[2]);
 		if (vertexDesc == nullptr || indexDesc == nullptr || commandDesc == nullptr) return false;
 		const TessellationCapacity capacity{
-			static_cast<uint32_t>(vertexDesc->Bytes(SceneWidth, SceneHeight) / sizeof(GpuTessellationVertex)),
-			static_cast<uint32_t>(indexDesc->Bytes(SceneWidth, SceneHeight) / sizeof(uint32_t)),
 			static_cast<uint32_t>(
-				commandDesc->Bytes(SceneWidth, SceneHeight) / (TESSELLATION_COMMAND_WORDS * sizeof(uint32_t))
+				vertexDesc->Bytes(Prepared.SceneWidth, Prepared.SceneHeight) / sizeof(GpuTessellationVertex)
+			),
+			static_cast<uint32_t>(
+				indexDesc->Bytes(Prepared.SceneWidth, Prepared.SceneHeight) / sizeof(uint32_t)
+			),
+			static_cast<uint32_t>(
+				commandDesc->Bytes(Prepared.SceneWidth, Prepared.SceneHeight) /
+				(TESSELLATION_COMMAND_WORDS * sizeof(uint32_t))
 			)
 		};
-		const graph::Node *node = Pipeline->Graph.Find(context.Node);
+		const graph::Node *node = Prepared.Pipeline->Graph.Find(context.Node);
 		const uint32_t maximum =
 			node == nullptr ? 1u : std::clamp(node->Integer(core::Name("max-subdivisions"), 1), 1u, 8u);
 		const float targetPixels =
@@ -80,7 +105,7 @@ namespace engine::render {
 			};
 			const float radius =
 				std::max({instance.HalfExtent.X, instance.HalfExtent.Y, instance.HalfExtent.Z});
-			const glm::vec4 clipCentre = Matrices.ViewProjection * glm::vec4{centre, 1.0f};
+			const glm::vec4 clipCentre = Prepared.Matrices.ViewProjection * glm::vec4{centre, 1.0f};
 			if (!std::isfinite(clipCentre.w) || std::abs(clipCentre.w) < 1e-5f) return 0.0f;
 			const glm::vec2 centreNdc = glm::vec2(clipCentre) / clipCentre.w;
 			float pixels = 0.0f;
@@ -88,19 +113,20 @@ namespace engine::render {
 				 {glm::vec3{radius, 0.0f, 0.0f},
 				  glm::vec3{0.0f, radius, 0.0f},
 				  glm::vec3{0.0f, 0.0f, radius}}) {
-				const glm::vec4 clip = Matrices.ViewProjection * glm::vec4{centre + axis, 1.0f};
+				const glm::vec4 clip = Prepared.Matrices.ViewProjection * glm::vec4{centre + axis, 1.0f};
 				if (std::isfinite(clip.w) && std::abs(clip.w) >= 1e-5f)
 					pixels = std::max(
 						pixels,
 						glm::length(glm::vec2(clip) / clip.w - centreNdc) * 0.5f *
-							std::max(SceneWidth, SceneHeight)
+							std::max(Prepared.SceneWidth, Prepared.SceneHeight)
 					);
 			}
 			return pixels * 2.0f;
 		};
 		std::vector<TessellationRequest> requests;
 		bool fallback = false;
-		for (uint32_t slot = SceneCount; slot < SceneCount + PlainOpaque && slot < State->SlotMesh.size();
+		for (uint32_t slot = Prepared.SceneCount;
+			 slot < Prepared.SceneCount + Prepared.PlainOpaque && slot < State->SlotMesh.size();
 			 ++slot) {
 			const MeshEntry *mesh = State->SlotMesh[slot];
 			if (mesh == nullptr) continue;
@@ -110,7 +136,7 @@ namespace engine::render {
 				fallback = true;
 				break;
 			}
-			const uint32_t source = slot - SceneCount;
+			const uint32_t source = slot - Prepared.SceneCount;
 			if (source >= State->DrawOrder.size() ||
 				State->DrawOrder[source] >= State->SceneInstances.size()) {
 				fallback = true;
@@ -164,7 +190,7 @@ namespace engine::render {
 			plan.Entries.size() * sizeof(GpuTessellationPlan)
 		);
 		SDL_UnmapGPUTransferBuffer(State->Device, State->Tessellation.Transfer);
-		SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(Command);
+		SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(Live.Command);
 		SDL_GPUTransferBufferLocation source{State->Tessellation.Transfer, 0};
 		SDL_GPUBufferRegion destination{
 			State->Tessellation.Plans,
@@ -181,7 +207,7 @@ namespace engine::render {
 		writes[0].buffer = vertices;
 		writes[1].buffer = indices;
 		writes[2].buffer = commands;
-		SDL_GPUComputePass *pass = SDL_BeginGPUComputePass(Command, nullptr, 0, writes, 3);
+		SDL_GPUComputePass *pass = SDL_BeginGPUComputePass(Live.Command, nullptr, 0, writes, 3);
 		if (pass == nullptr) return false;
 		SDL_BindGPUComputePipeline(pass, State->Tessellation.Compute);
 		SDL_GPUBuffer *reads[]{State->Meshes.Vertices(), State->Meshes.Indices(), State->Tessellation.Plans};
@@ -189,7 +215,7 @@ namespace engine::render {
 		const uint32_t counts[]{
 			State->Tessellation.Count, capacity.Vertices, capacity.Indices, capacity.Commands
 		};
-		SDL_PushGPUComputeUniformData(Command, 0, counts, sizeof(counts));
+		SDL_PushGPUComputeUniformData(Live.Command, 0, counts, sizeof(counts));
 		uint32_t maximumTriangles = 0;
 		for (const GpuTessellationPlan &entry : plan.Entries)
 			maximumTriangles = std::max(maximumTriangles, entry.SourceIndexCount / 3u);
@@ -225,26 +251,31 @@ namespace engine::render {
 		depthTarget.clear_depth = 1.0f;
 		depthTarget.load_op = SDL_GPU_LOADOP_CLEAR;
 		depthTarget.store_op = SDL_GPU_STOREOP_STORE;
-		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Command, &target, 1, &depthTarget);
+		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Live.Command, &target, 1, &depthTarget);
 		if (pass == nullptr) return false;
 		if (State->HdrOpaquePipeline == nullptr) {
 			SDL_EndGPURenderPass(pass);
 			return false;
 		}
-		State->BindPipeline(pass, State->HdrOpaquePipeline, Impl::PipelineFamily::HdrOpaque);
+		State->BindPipeline(
+			pass,
+			State->HdrOpaquePipeline,
+			Impl::PipelineFamily::HdrOpaque,
+			PackTargetFormats(colour.Format, depth.Format)
+		);
 		State->BindInstanceBuffers(pass, State->InstanceIndexBuffer);
 		if (State->Tessellation.Fallback) {
 			const SDL_GPUBufferBinding coarse{State->Meshes.Indices(), 0};
 			SDL_BindGPUIndexBuffer(pass, &coarse, SDL_GPU_INDEXELEMENTSIZE_32BIT);
-			SDL_SetGPUViewport(pass, &SceneViewport);
-			SDL_SetGPUScissor(pass, &SceneScissor);
-			SDL_PushGPUVertexUniformData(Command, 0, &Frame, sizeof(Frame));
+			SDL_SetGPUViewport(pass, &Prepared.SceneViewport);
+			SDL_SetGPUScissor(pass, &Prepared.SceneScissor);
+			SDL_PushGPUVertexUniformData(Live.Command, 0, &Prepared.Frame, sizeof(Prepared.Frame));
 			Result.DrawCalls += State->DrawSlots(
-				Command,
+				Live.Command,
 				pass,
-				SceneCount,
-				PlainOpaque,
-				&Lighting,
+				Prepared.SceneCount,
+				Prepared.PlainOpaque,
+				&Prepared.Lighting,
 				State->ShadowTexture,
 				State->ShadowSampler,
 				nullptr,
@@ -254,7 +285,7 @@ namespace engine::render {
 				nullptr,
 				Impl::SlotSelection::All,
 				Impl::VisibilityPass::MainCamera,
-				Pipeline->Name
+				Prepared.Pipeline->Name
 			);
 			SDL_EndGPURenderPass(pass);
 			return true;
@@ -263,14 +294,17 @@ namespace engine::render {
 		SDL_BindGPUVertexBuffers(pass, 0, &vertex, 1);
 		const SDL_GPUBufferBinding index{indices, 0};
 		SDL_BindGPUIndexBuffer(pass, &index, SDL_GPU_INDEXELEMENTSIZE_32BIT);
-		SDL_SetGPUViewport(pass, &SceneViewport);
-		SDL_SetGPUScissor(pass, &SceneScissor);
-		SDL_PushGPUVertexUniformData(Command, 0, &Frame, sizeof(Frame));
+		SDL_SetGPUViewport(pass, &Prepared.SceneViewport);
+		SDL_SetGPUScissor(pass, &Prepared.SceneScissor);
+		SDL_PushGPUVertexUniformData(Live.Command, 0, &Prepared.Frame, sizeof(Prepared.Frame));
 		for (uint32_t command = 0; command < State->Tessellation.Count; ++command) {
 			const GpuTessellationPlan &entry = State->Tessellation.Entries[command];
-			if (entry.Instance >= SceneCount && entry.Instance - SceneCount < State->DrawOrder.size()) {
+			if (entry.Instance >= Prepared.SceneCount &&
+				entry.Instance - Prepared.SceneCount < State->DrawOrder.size()) {
 				State->RecordVisibilityCandidates(
-					std::span(&State->SceneInstances[State->DrawOrder[entry.Instance - SceneCount]], 1)
+					std::span(
+						&State->SceneInstances[State->DrawOrder[entry.Instance - Prepared.SceneCount]], 1
+					)
 				);
 			}
 			if (entry.Instance >= State->SlotMesh.size() || entry.Instance >= State->SlotTexture.size() ||
@@ -397,11 +431,12 @@ namespace engine::render {
 					 State->RefractionSampler != nullptr ? State->RefractionSampler : fallbackSampler}
 				};
 				SDL_BindGPUFragmentSamplers(pass, 0, bindings, 13);
-				const auto cloudGeneration = State->WeatherFieldOf(Request.World, Pipeline->Name);
+				const auto cloudGeneration = State->WeatherFieldOf(Input.World, Prepared.Pipeline->Name);
 				const auto *cloudLighting =
-					cloudGeneration != nullptr ? cloudGeneration->Shadows.LightingFor(Command) : nullptr;
+					cloudGeneration != nullptr ? cloudGeneration->Shadows.LightingFor(Live.Command) : nullptr;
 				const SDL_GPUTextureSamplerBinding cloudMap{
-					cloudLighting && Lighting.CloudShadow.Receiver.w != 0 && cloudGeneration->Shadows.Texture
+					cloudLighting && Prepared.Lighting.CloudShadow.Receiver.w != 0 &&
+							cloudGeneration->Shadows.Texture
 						? cloudGeneration->Shadows.Texture
 						: State->FallbackTexture,
 					State->WeatherSampler
@@ -411,7 +446,7 @@ namespace engine::render {
 					{State->FallbackTexture, fallbackSampler}, {State->FallbackTexture, fallbackSampler}
 				};
 				SDL_BindGPUFragmentSamplers(pass, 13, reserved, 2);
-				LightingUniforms material = Lighting;
+				LightingUniforms material = Prepared.Lighting;
 				if (material.CloudShadow.Receiver.w != 0)
 					material.CloudShadow = cloudLighting ? *cloudLighting : WeatherShadowLightingUniforms{};
 				const std::array<float, 4> tint = absent ? std::array<float, 4>{1, 1, 1, 1} : source.Colour;
@@ -447,7 +482,7 @@ namespace engine::render {
 				const FlipbookCell cell = State->Textures.CellOf(texture, State->AnimationSeconds, owner);
 				material.Flipbook =
 					glm::vec4{cell.Scale, cell.OffsetU, cell.OffsetV, static_cast<float>(tile)};
-				SDL_PushGPUFragmentUniformData(Command, 0, &material, sizeof(material));
+				SDL_PushGPUFragmentUniformData(Live.Command, 0, &material, sizeof(material));
 				SDL_DrawGPUIndexedPrimitivesIndirect(
 					pass, commands, command * TESSELLATION_COMMAND_WORDS * sizeof(uint32_t), 1
 				);
@@ -484,25 +519,30 @@ namespace engine::render {
 		depthTarget.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
 		depthTarget.cycle = true;
 
-		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Command, &colourTarget, 1, &depthTarget);
+		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Live.Command, &colourTarget, 1, &depthTarget);
 		if (pass == nullptr) {
 			ENGINE_ERROR("forward: SDL_BeginGPURenderPass: {}", SDL_GetError());
 			return false;
 		}
-		State->BindPipeline(pass, State->ForwardPipeline, Impl::PipelineFamily::Opaque);
-		SDL_SetGPUViewport(pass, &SceneViewport);
-		SDL_SetGPUScissor(pass, &SceneScissor);
-		SDL_PushGPUVertexUniformData(Command, 0, &Frame, sizeof(Frame));
-		if (HaveInstances && PlainOpaque > 0) {
+		State->BindPipeline(
+			pass,
+			State->ForwardPipeline,
+			Impl::PipelineFamily::Opaque,
+			PackTargetFormats(colour.Format, depth.Format)
+		);
+		SDL_SetGPUViewport(pass, &Prepared.SceneViewport);
+		SDL_SetGPUScissor(pass, &Prepared.SceneScissor);
+		SDL_PushGPUVertexUniformData(Live.Command, 0, &Prepared.Frame, sizeof(Prepared.Frame));
+		if (Prepared.HaveInstances && Prepared.PlainOpaque > 0) {
 			State->BindInstanceBuffers(pass, State->InstanceIndexBuffer);
 			const SDL_GPUBufferBinding indexBinding{State->Meshes.Indices(), 0};
 			SDL_BindGPUIndexBuffer(pass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_32BIT);
 			Result.DrawCalls += State->DrawSlots(
-				Command,
+				Live.Command,
 				pass,
-				SceneCount,
-				PlainOpaque,
-				&Lighting,
+				Prepared.SceneCount,
+				Prepared.PlainOpaque,
+				&Prepared.Lighting,
 				State->ShadowTexture,
 				State->ShadowSampler,
 				nullptr,
@@ -512,7 +552,7 @@ namespace engine::render {
 				nullptr,
 				Impl::SlotSelection::All,
 				Impl::VisibilityPass::MainCamera,
-				Pipeline->Name
+				Prepared.Pipeline->Name
 			);
 		}
 		SDL_EndGPURenderPass(pass);
@@ -520,35 +560,19 @@ namespace engine::render {
 	}
 
 	bool ViewRecording::RecordNodeGbuffer(const graph::RunContext &context) {
-		ViewRecording &recording = *this;
-		recording.EmptyGBufferNormals = false;
-		recording.EmptyHardwareDepth = nullptr;
-		Impl *const State = recording.State;
-		FrameResult &result = recording.Result;
-		SDL_GPUCommandBuffer *const command = recording.Command;
-		const uint32_t sceneWidth = recording.SceneWidth;
-		const uint32_t sceneHeight = recording.SceneHeight;
-		const bool haveInstances = recording.HaveInstances;
-		const uint32_t plainOpaque = recording.PlainOpaque;
-		const uint32_t sceneCount = recording.SceneCount;
-		SDL_GPUDepthStencilTargetInfo &depthTarget = recording.DepthTarget;
-		Impl::PbrSlot &pbr = *recording.Pbr;
-		const FrameUniforms &frameUniforms = recording.Frame;
-		const LightingUniforms &lighting = recording.Lighting;
-		const SDL_GPUViewport &sceneViewport = recording.SceneViewport;
-		const SDL_Rect &sceneScissor = recording.SceneScissor;
-		const auto enterNamedPass = [&recording](
-										core::Name name, SDL_GPUCommandBuffer *recordedCommand = nullptr
-									) { recording.EnterNamedPass(name, recordedCommand); };
+		Live.EmptyGBufferNormals = false;
+		Live.EmptyHardwareDepth = nullptr;
+		Impl::PbrSlot &pbr = *Prepared.Pbr;
 
-		enterNamedPass(context.Name);
+		EnterNamedPass(context.Name);
 
 		// Ordinary geometry uses one pass, or two around the occlusion cull. The second
 		// begins where the first ended - every target loads - so the two
 		// together paint exactly the frame one pass would have, minus the
 		// pixels the cull proved covered.
-		const bool occluded = State->OcclusionFrame.Active && haveInstances && plainOpaque > 0 &&
-							  State->EnsurePyramid(sceneWidth, sceneHeight);
+		const bool occluded = State->OcclusionFrame.Active && Prepared.HaveInstances &&
+							  Prepared.PlainOpaque > 0 &&
+							  State->EnsurePyramid(Prepared.SceneWidth, Prepared.SceneHeight);
 
 		const auto beginGBuffer = [&](bool clear) {
 			SDL_GPUColorTargetInfo gbufferTargets[8]{};
@@ -560,36 +584,44 @@ namespace engine::render {
 				// must draw over the early pass's pixels, not fresh memory.
 				gbufferTargets[target].cycle = clear;
 			}
-			gbufferTargets[0].texture = pbr.Albedo;
-			gbufferTargets[1].texture = pbr.Normal;
-			gbufferTargets[2].texture = pbr.Material;
-			gbufferTargets[3].texture = pbr.Emissive;
-			gbufferTargets[4].texture = pbr.ObjectIds;
-			gbufferTargets[5].texture = pbr.SemanticIds;
-			gbufferTargets[6].texture = pbr.PartIds;
-			gbufferTargets[7].texture = pbr.MeshUv;
+			gbufferTargets[0].texture = pbr.Albedo.Texture;
+			gbufferTargets[1].texture = pbr.Normal.Texture;
+			gbufferTargets[2].texture = pbr.Material.Texture;
+			gbufferTargets[3].texture = pbr.Emissive.Texture;
+			gbufferTargets[4].texture = pbr.ObjectIds.Texture;
+			gbufferTargets[5].texture = pbr.SemanticIds.Texture;
+			gbufferTargets[6].texture = pbr.PartIds.Texture;
+			gbufferTargets[7].texture = pbr.MeshUv.Texture;
 			// Custom opaque shaders do not write this attachment. NaN preserves
 			// that absence instead of mislabeling those pixels as authored (0, 0).
 			gbufferTargets[7].clear_color = SDL_FColor{
 				std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f
 			};
 
-			depthTarget.load_op = clear ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD;
-			depthTarget.store_op = SDL_GPU_STOREOP_STORE;
-			depthTarget.cycle = clear;
+			Live.DepthTarget.load_op = clear ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD;
+			Live.DepthTarget.store_op = SDL_GPU_STOREOP_STORE;
+			Live.DepthTarget.cycle = clear;
 
-			SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(command, gbufferTargets, 8, &depthTarget);
+			SDL_GPURenderPass *pass =
+				SDL_BeginGPURenderPass(Live.Command, gbufferTargets, 8, &Live.DepthTarget);
 			if (pass == nullptr) {
 				return pass;
 			}
-			if (!haveInstances || plainOpaque == 0) return pass;
-			State->BindPipeline(pass, State->GBufferPipeline, Impl::PipelineFamily::GBuffer);
-			SDL_SetGPUViewport(pass, &sceneViewport);
-			SDL_SetGPUScissor(pass, &sceneScissor);
-			SDL_PushGPUVertexUniformData(command, 0, &frameUniforms, sizeof(frameUniforms));
+			if (!Prepared.HaveInstances || Prepared.PlainOpaque == 0) return pass;
+			State->BindPipeline(
+				pass,
+				State->GBufferPipeline,
+				Impl::PipelineFamily::GBuffer,
+				GBufferFormats(pbr, Live.DepthFormat)
+			);
+			SDL_SetGPUViewport(pass, &Prepared.SceneViewport);
+			SDL_SetGPUScissor(pass, &Prepared.SceneScissor);
+			SDL_PushGPUVertexUniformData(Live.Command, 0, &Prepared.Frame, sizeof(Prepared.Frame));
 			// Authored surfaces light themselves in this pass.
-			SDL_PushGPUFragmentUniformData(command, 1, &recording.SceneLights, sizeof(recording.SceneLights));
-			SDL_PushGPUFragmentUniformData(command, 2, &State->Beams, sizeof(State->Beams));
+			SDL_PushGPUFragmentUniformData(
+				Live.Command, 1, &Prepared.SceneLights, sizeof(Prepared.SceneLights)
+			);
+			SDL_PushGPUFragmentUniformData(Live.Command, 2, &State->Beams, sizeof(State->Beams));
 			return pass;
 		};
 		const auto drawOpaque =
@@ -599,22 +631,22 @@ namespace engine::render {
 					const SDL_GPUBufferBinding indexBinding{State->Meshes.Indices(), 0};
 					SDL_BindGPUIndexBuffer(pass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_32BIT);
 				}
-				result.DrawCalls += State->DrawSlots(
-					command,
+				Result.DrawCalls += State->DrawSlots(
+					Live.Command,
 					pass,
-					sceneCount,
-					plainOpaque,
-					&lighting,
+					Prepared.SceneCount,
+					Prepared.PlainOpaque,
+					&Prepared.Lighting,
 					State->ShadowTexture,
 					State->ShadowSampler,
 					nullptr,
 					State->SurfaceSampler,
 					0,
-					result.Triangles,
+					Result.Triangles,
 					phase,
 					Impl::SlotSelection::All,
 					Impl::VisibilityPass::MainCamera,
-					Pipeline->Name
+					Prepared.Pipeline->Name
 				);
 			};
 
@@ -625,8 +657,9 @@ namespace engine::render {
 			return found != State->ShaderVariants.end() && found->second.DrawnAhead();
 		};
 		bool customOpaque = false;
-		if (haveInstances && !State->ShaderVariants.empty()) {
-			for (uint32_t slot = sceneCount; slot < sceneCount + plainOpaque; ++slot)
+		if (Prepared.HaveInstances && !State->ShaderVariants.empty()) {
+			for (uint32_t slot = Prepared.SceneCount; slot < Prepared.SceneCount + Prepared.PlainOpaque;
+				 ++slot)
 				customOpaque = authored(slot) || customOpaque;
 		}
 		// A queued packet carries no fragment uniforms for a surface to light with.
@@ -637,11 +670,13 @@ namespace engine::render {
 			return found != State->ShaderVariants.end() && found->second.GBuffer != nullptr;
 		};
 		bool surfaces = false;
-		if (haveInstances && !State->ShaderVariants.empty()) {
-			for (uint32_t slot = sceneCount; slot < sceneCount + plainOpaque && !surfaces; ++slot)
+		if (Prepared.HaveInstances && !State->ShaderVariants.empty()) {
+			for (uint32_t slot = Prepared.SceneCount;
+				 slot < Prepared.SceneCount + Prepared.PlainOpaque && !surfaces;
+				 ++slot)
 				surfaces = litSurface(slot);
 		}
-		if (!occluded && !customOpaque && !surfaces && haveInstances && plainOpaque > 0 &&
+		if (!occluded && !customOpaque && !surfaces && Prepared.HaveInstances && Prepared.PlainOpaque > 0 &&
 			State->GpuQueues.HasCapacity(2)) {
 			try {
 				// Select and clear owner-owned generations before freezing their bindings.
@@ -650,14 +685,14 @@ namespace engine::render {
 				SDL_EndGPURenderPass(prepare);
 				auto packet = std::make_shared<GpuDrawPacket>(State->Device, *State->GpuQueues.Api());
 				const std::array textures{
-					pbr.Albedo,
-					pbr.Normal,
-					pbr.Material,
-					pbr.Emissive,
-					pbr.ObjectIds,
-					pbr.SemanticIds,
-					pbr.PartIds,
-					pbr.MeshUv
+					pbr.Albedo.Texture,
+					pbr.Normal.Texture,
+					pbr.Material.Texture,
+					pbr.Emissive.Texture,
+					pbr.ObjectIds.Texture,
+					pbr.SemanticIds.Texture,
+					pbr.PartIds.Texture,
+					pbr.MeshUv.Texture
 				};
 				for (size_t target = 0; target < textures.size(); ++target) {
 					auto &binding = packet->Targets[target];
@@ -667,17 +702,17 @@ namespace engine::render {
 					binding.load_op = SDL_GPU_LOADOP_LOAD;
 					binding.store_op = SDL_GPU_STOREOP_STORE;
 				}
-				packet->Depth = depthTarget;
+				packet->Depth = Live.DepthTarget;
 				packet->Depth.texture = static_cast<SDL_GPUTexture *>(
-					packet->Resources.Freeze(ATOMIC_GPU_RESOURCE_TEXTURE, depthTarget.texture)
+					packet->Resources.Freeze(ATOMIC_GPU_RESOURCE_TEXTURE, Live.DepthTarget.texture)
 				);
 				packet->Depth.load_op = SDL_GPU_LOADOP_LOAD;
 				packet->Depth.cycle = false;
-				DrawEncoder encoder(command, nullptr, packet.get());
-				encoder.Pipeline(State->ActivePipeline);
-				encoder.Viewport(sceneViewport);
-				encoder.Scissor(sceneScissor);
-				encoder.VertexUniform(0, &frameUniforms, sizeof(frameUniforms));
+				DrawEncoder encoder(Live.Command, nullptr, packet.get());
+				encoder.Pipeline(State->Graphics.For(State->ActivePipeline, State->ActiveFormats));
+				encoder.Viewport(Prepared.SceneViewport);
+				encoder.Scissor(Prepared.SceneScissor);
+				encoder.VertexUniform(0, &Prepared.Frame, sizeof(Prepared.Frame));
 				const SDL_GPUBufferBinding vertices{State->Meshes.Vertices(), 0};
 				encoder.VertexBuffers(0, &vertices, 1);
 				const SDL_GPUBufferBinding indices{State->Meshes.Indices(), 0};
@@ -704,10 +739,10 @@ namespace engine::render {
 					drawOpaque(nullptr, State->InstanceIndexBuffer, nullptr);
 				}
 				if (State->GpuQueues.Raster(packet)) {
-					recording.TimedCommand = recording.Command;
+					Live.TimedCommand = Live.Command;
 					return true;
 				}
-				return packet->Record(recording.Command);
+				return packet->Record(Live.Command);
 			} catch (const std::exception &error) {
 				State->GpuQueues.Refuse();
 				ENGINE_ERROR("GPU raster packet admission failed: {}", error.what());
@@ -722,46 +757,53 @@ namespace engine::render {
 			if (clear == nullptr) return false;
 			SDL_EndGPURenderPass(clear);
 			SDL_GPUColorTargetInfo colour{};
-			colour.texture = pbr.Emissive;
+			colour.texture = pbr.Emissive.Texture;
 			colour.load_op = SDL_GPU_LOADOP_LOAD;
 			colour.store_op = SDL_GPU_STOREOP_STORE;
-			depthTarget.load_op = SDL_GPU_LOADOP_LOAD;
-			depthTarget.cycle = false;
-			auto *pass = SDL_BeginGPURenderPass(command, &colour, 1, &depthTarget);
+			Live.DepthTarget.load_op = SDL_GPU_LOADOP_LOAD;
+			Live.DepthTarget.cycle = false;
+			auto *pass = SDL_BeginGPURenderPass(Live.Command, &colour, 1, &Live.DepthTarget);
 			if (pass == nullptr) return false;
-			State->BindPipeline(pass, State->HdrOpaquePipeline, Impl::PipelineFamily::HdrOpaque);
+			State->BindPipeline(
+				pass,
+				State->HdrOpaquePipeline,
+				Impl::PipelineFamily::HdrOpaque,
+				PackTargetFormats(pbr.Emissive.Format, Live.DepthFormat)
+			);
 			State->BindInstanceBuffers(pass, State->InstanceIndexBuffer);
 			const SDL_GPUBufferBinding indices{State->Meshes.Indices(), 0};
 			SDL_BindGPUIndexBuffer(pass, &indices, SDL_GPU_INDEXELEMENTSIZE_32BIT);
-			SDL_SetGPUViewport(pass, &sceneViewport);
-			SDL_SetGPUScissor(pass, &sceneScissor);
-			SDL_PushGPUVertexUniformData(command, 0, &frameUniforms, sizeof(frameUniforms));
-			SDL_PushGPUFragmentUniformData(command, 1, &recording.SceneLights, sizeof(recording.SceneLights));
-			SDL_PushGPUFragmentUniformData(command, 2, &State->Beams, sizeof(State->Beams));
-			for (uint32_t slot = sceneCount; slot < sceneCount + plainOpaque;) {
+			SDL_SetGPUViewport(pass, &Prepared.SceneViewport);
+			SDL_SetGPUScissor(pass, &Prepared.SceneScissor);
+			SDL_PushGPUVertexUniformData(Live.Command, 0, &Prepared.Frame, sizeof(Prepared.Frame));
+			SDL_PushGPUFragmentUniformData(
+				Live.Command, 1, &Prepared.SceneLights, sizeof(Prepared.SceneLights)
+			);
+			SDL_PushGPUFragmentUniformData(Live.Command, 2, &State->Beams, sizeof(State->Beams));
+			for (uint32_t slot = Prepared.SceneCount; slot < Prepared.SceneCount + Prepared.PlainOpaque;) {
 				if (!authored(slot)) {
 					++slot;
 					continue;
 				}
 				const auto first = slot++;
-				while (slot < sceneCount + plainOpaque && authored(slot))
+				while (slot < Prepared.SceneCount + Prepared.PlainOpaque && authored(slot))
 					++slot;
-				result.DrawCalls += State->DrawSlots(
-					command,
+				Result.DrawCalls += State->DrawSlots(
+					Live.Command,
 					pass,
 					first,
 					slot - first,
-					&lighting,
+					&Prepared.Lighting,
 					State->ShadowTexture,
 					State->ShadowSampler,
 					nullptr,
 					State->SurfaceSampler,
 					0,
-					result.Triangles,
+					Result.Triangles,
 					nullptr,
 					Impl::SlotSelection::All,
 					Impl::VisibilityPass::MainCamera,
-					Pipeline->Name
+					Prepared.Pipeline->Name
 				);
 			}
 			SDL_EndGPURenderPass(pass);
@@ -773,13 +815,13 @@ namespace engine::render {
 				ENGINE_ERROR("gbuffer: SDL_BeginGPURenderPass: {}", SDL_GetError());
 				return false;
 			}
-			if (haveInstances && plainOpaque > 0) {
+			if (Prepared.HaveInstances && Prepared.PlainOpaque > 0) {
 				drawOpaque(gbuffer, State->InstanceIndexBuffer, nullptr);
 			}
 			SDL_EndGPURenderPass(gbuffer);
-			recording.EmptyGBufferNormals = !haveInstances || plainOpaque == 0;
-			if (recording.EmptyGBufferNormals && depthTarget.clear_depth == 1.0f)
-				recording.EmptyHardwareDepth = depthTarget.texture;
+			Live.EmptyGBufferNormals = !Prepared.HaveInstances || Prepared.PlainOpaque == 0;
+			if (Live.EmptyGBufferNormals && Live.DepthTarget.clear_depth == 1.0f)
+				Live.EmptyHardwareDepth = Live.DepthTarget.texture;
 			return true;
 		}
 
@@ -807,8 +849,8 @@ namespace engine::render {
 
 		// The pyramid over what the occluders wrote, then the cull that
 		// compacts the survivors and fills the late arguments.
-		State->BuildPyramid(command, depthTarget.texture);
-		State->DispatchOcclusionCull(command, frameUniforms.ViewProjection);
+		State->BuildPyramid(Live.Command, Live.DepthTarget.texture);
+		State->DispatchOcclusionCull(Live.Command, Prepared.Frame.ViewProjection);
 
 		// Late phase: the survivors, loading everything the early phase
 		// stored.
@@ -823,37 +865,37 @@ namespace engine::render {
 		}
 		drawOpaque(latePass, State->Occlusion.LateIndices, &late);
 		State->BindInstanceBuffers(latePass, State->InstanceIndexBuffer);
-		result.DrawCalls += State->DrawSlots(
-			command,
+		Result.DrawCalls += State->DrawSlots(
+			Live.Command,
 			latePass,
-			sceneCount,
-			plainOpaque,
-			&lighting,
+			Prepared.SceneCount,
+			Prepared.PlainOpaque,
+			&Prepared.Lighting,
 			State->ShadowTexture,
 			State->ShadowSampler,
 			nullptr,
 			State->SurfaceSampler,
 			0,
-			result.Triangles,
+			Result.Triangles,
 			nullptr,
 			Impl::SlotSelection::LodOnly,
 			Impl::VisibilityPass::MainCamera,
-			Pipeline->Name
+			Prepared.Pipeline->Name
 		);
 		SDL_EndGPURenderPass(latePass);
 		return true;
 	}
 
 	bool ViewRecording::RecordNodeDepthPeel(const graph::RunContext &context) {
-		const graph::Node *node = Pipeline->Graph.Find(context.Node);
-		if (node == nullptr || context.Reads.size() != 3 || context.Writes.size() != 3 || Pbr == nullptr ||
-			State->DepthPeelPipeline == nullptr) {
+		const graph::Node *node = Prepared.Pipeline->Graph.Find(context.Node);
+		if (node == nullptr || context.Reads.size() != 3 || context.Writes.size() != 3 ||
+			Prepared.Pbr == nullptr || State->DepthPeelPipeline == nullptr) {
 			ENGINE_ERROR(
 				"depth-peel setup invalid: node={} reads={} writes={} pbr={} pipeline={}",
 				node != nullptr,
 				context.Reads.size(),
 				context.Writes.size(),
-				Pbr != nullptr,
+				Prepared.Pbr != nullptr,
 				State->DepthPeelPipeline != nullptr
 			);
 			return false;
@@ -872,13 +914,12 @@ namespace engine::render {
 		const auto depth = texture(true, "depth");
 		const auto validity = texture(true, "validity");
 		if (!first.IsValid() || !z.IsValid() || !depth.IsValid() || !validity.IsValid() ||
-			first.Format != State->DepthFormat || z.Format != State->DepthFormat ||
-			depth.Format != SDL_GPU_TEXTUREFORMAT_R32_FLOAT ||
-			validity.Format != SDL_GPU_TEXTUREFORMAT_R8_UNORM || first.Width < depth.Width ||
-			first.Height < depth.Height || z.Width != depth.Width || z.Height != depth.Height ||
-			validity.Width != depth.Width || validity.Height != depth.Height) {
+			!HoldsDepth(first.Format) || !HoldsDepth(z.Format) || !HoldsDistance(depth.Format) ||
+			!HoldsMask(validity.Format) || first.Width < depth.Width || first.Height < depth.Height ||
+			z.Width != depth.Width || z.Height != depth.Height || validity.Width != depth.Width ||
+			validity.Height != depth.Height) {
 			ENGINE_ERROR(
-				"depth-peel resources invalid: valid={}/{}/{}/{} formats={}/{}/{}/{} expected-depth={} "
+				"depth-peel resources invalid: valid={}/{}/{}/{} formats={}/{}/{}/{} "
 				"sizes={}x{}/{}x{}/{}x{}/{}x{}",
 				first.IsValid(),
 				z.IsValid(),
@@ -888,7 +929,6 @@ namespace engine::render {
 				int(z.Format),
 				int(depth.Format),
 				int(validity.Format),
-				int(State->DepthFormat),
 				first.Width,
 				first.Height,
 				z.Width,
@@ -901,7 +941,7 @@ namespace engine::render {
 			return false;
 		}
 
-		const auto depthRule = SecondSurfaceRule(State->DepthFormat);
+		const auto depthRule = SecondSurfaceRule(first.Format);
 		if (!depthRule) return false;
 
 		EnterNamedPass(context.Name);
@@ -922,32 +962,37 @@ namespace engine::render {
 		secondZ.stencil_load_op = SDL_GPU_LOADOP_CLEAR;
 		secondZ.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
 		secondZ.cycle = true;
-		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Command, targets, 2, &secondZ);
+		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Live.Command, targets, 2, &secondZ);
 		if (pass == nullptr) {
 			ENGINE_ERROR("depth-peel: SDL_BeginGPURenderPass: {}", SDL_GetError());
 			return false;
 		}
-		State->BindPipeline(pass, State->DepthPeelPipeline, Impl::PipelineFamily::DepthPeel);
-		SDL_SetGPUViewport(pass, &SceneViewport);
-		SDL_SetGPUScissor(pass, &SceneScissor);
-		SDL_PushGPUVertexUniformData(Command, 0, &Frame, sizeof(Frame));
-		const core::Vector3 eye = Request.VisibilityCameraFrame.Position;
-		const core::Vector3 forward = Request.VisibilityCameraFrame.LookVector();
+		State->BindPipeline(
+			pass,
+			State->DepthPeelPipeline,
+			Impl::PipelineFamily::DepthPeel,
+			PackTargetFormats(std::array{depth.Format, validity.Format}, z.Format)
+		);
+		SDL_SetGPUViewport(pass, &Prepared.SceneViewport);
+		SDL_SetGPUScissor(pass, &Prepared.SceneScissor);
+		SDL_PushGPUVertexUniformData(Live.Command, 0, &Prepared.Frame, sizeof(Prepared.Frame));
+		const core::Vector3 eye = Input.VisibilityCameraFrame.Position;
+		const core::Vector3 forward = Input.VisibilityCameraFrame.LookVector();
 		const std::array<glm::vec4, 2> peelUniforms{
 			glm::vec4{forward.X, forward.Y, forward.Z, -forward.Dot(eye)},
 			glm::vec4{depthRule->SourceQuantum, depthRule->NextRepresentable ? 1.0f : 0.0f, 0, 0},
 		};
-		SDL_PushGPUFragmentUniformData(Command, 1, peelUniforms.data(), sizeof(peelUniforms));
-		if (HaveInstances && PlainOpaque > 0) {
+		SDL_PushGPUFragmentUniformData(Live.Command, 1, peelUniforms.data(), sizeof(peelUniforms));
+		if (Prepared.HaveInstances && Prepared.PlainOpaque > 0) {
 			State->BindInstanceBuffers(pass, State->InstanceIndexBuffer);
 			const SDL_GPUBufferBinding indexBinding{State->Meshes.Indices(), 0};
 			SDL_BindGPUIndexBuffer(pass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_32BIT);
 			Result.DrawCalls += State->DrawSlots(
-				Command,
+				Live.Command,
 				pass,
-				SceneCount,
-				PlainOpaque,
-				&Lighting,
+				Prepared.SceneCount,
+				Prepared.PlainOpaque,
+				&Prepared.Lighting,
 				first.Texture,
 				State->OverlaySampler,
 				nullptr,
@@ -957,27 +1002,28 @@ namespace engine::render {
 				nullptr,
 				Impl::SlotSelection::All,
 				Impl::VisibilityPass::Secondary,
-				Pipeline->Name
+				Prepared.Pipeline->Name
 			);
 		}
 		SDL_EndGPURenderPass(pass);
-		core::Metrics::Count("render.depth_peel.pixels", uint64_t(depth.Width) * depth.Height);
+		if (Prepared.Pbr != nullptr) Prepared.Pbr->PeeledDepth = first.Format;
+		Count(RenderCounter::DepthPeelPixels, uint64_t(depth.Width) * depth.Height);
 		return true;
 	}
 
 	bool ViewRecording::RecordNodeTransparentLayer(const graph::RunContext &context) {
-		EnsureLocalShadowAtlas();
-		const auto *node = Pipeline->Graph.Find(context.Node);
-		if (!node || PlainTransparent != TransparentCount) return false;
+		ReadLocalShadows(context);
+		const auto *node = Prepared.Pipeline->Graph.Find(context.Node);
+		if (!node || Prepared.PlainTransparent != Prepared.TransparentCount) return false;
 		TransparentLayerWork work{
-			.Meshes = PlainTransparent,
-			.Particles = ParticleCount,
-			.Ribbons = RibbonCount,
+			.Meshes = Prepared.PlainTransparent,
+			.Particles = Prepared.ParticleCount,
+			.Ribbons = Prepared.RibbonCount,
 		};
 		const bool particleLayers = work.Particles != 0;
 		const bool ribbonLayers = work.Ribbons != 0;
-		const uint32_t first = SceneCount + static_cast<uint32_t>(OpaqueCount);
-		for (uint32_t slot = first; slot < first + PlainTransparent; ++slot)
+		const uint32_t first = Prepared.SceneCount + static_cast<uint32_t>(Prepared.OpaqueCount);
+		for (uint32_t slot = first; slot < first + Prepared.PlainTransparent; ++slot)
 			if (slot >= State->SlotShader.size() || State->SlotShader[slot].IsValid()) return false;
 		const auto texture = [&](bool output, const char *port) {
 			const auto &ports = output ? node->WritePorts : node->ReadPorts;
@@ -996,30 +1042,29 @@ namespace engine::render {
 		const auto shadow = texture(false, "shadow");
 		const auto colour = texture(true, "colour"), depth = texture(true, "depth"), z = texture(true, "z");
 		if (!opaque.IsValid() || !colour.IsValid() || !depth.IsValid() || !z.IsValid() ||
-			opaque.Format != SDL_GPU_TEXTUREFORMAT_D32_FLOAT ||
-			colour.Format != SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT ||
-			depth.Format != SDL_GPU_TEXTUREFORMAT_R32_FLOAT || z.Format != SDL_GPU_TEXTUREFORMAT_D32_FLOAT)
+			!HoldsDepth(opaque.Format) || !HoldsLightAndAlpha(colour.Format) ||
+			!HoldsDistance(depth.Format) || !HoldsDepth(z.Format))
 			return false;
 		// The scene depth attachment can retain block-rounded capacity while
 		// this view uses a smaller viewport starting at the same origin.
 		if (opaque.Width < colour.Width || opaque.Height < colour.Height) return false;
 		for (const auto &input : {depth, z, previous.IsValid() ? previous : z})
 			if (input.Width != colour.Width || input.Height != colour.Height) return false;
-		if ((previous.IsValid() && previous.Format != SDL_GPU_TEXTUREFORMAT_D32_FLOAT) ||
-			!State->DepthLinearPipeline || !State->EnsureTransparentLayer())
+		if ((previous.IsValid() && !HoldsDepth(previous.Format)) || !State->DepthLinearPipeline ||
+			!State->EnsureTransparentLayer(colour.Format, z.Format))
 			return false;
-		auto *interface = DrawInterface ? Request.GameInterfaceHook : nullptr;
+		auto *interface = Prepared.DrawInterface ? Input.GameInterfaceHook : nullptr;
 		const size_t interfaceBatches = interface ? interface->WorldBatchCount() : 0;
 		work.InterfaceBatches = static_cast<uint32_t>(interfaceBatches);
 		const auto scratchColour = texture(true, "interface-colour"), scratchZ = texture(true, "interface-z");
 		if (interfaceBatches &&
 			(!interface->SupportsWorldLayers() ||
 			 (interface->HasWorldOverlay() && !GraphEnabled(core::Name("spatial-overlay"))) ||
-			 !scratchColour.IsValid() || !scratchZ.IsValid() ||
-			 scratchColour.Format != SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT ||
-			 scratchZ.Format != SDL_GPU_TEXTUREFORMAT_D32_FLOAT || scratchColour.Width != colour.Width ||
+			 !scratchColour.IsValid() || !scratchZ.IsValid() || !HoldsLightAndAlpha(scratchColour.Format) ||
+			 !HoldsDepth(scratchZ.Format) || scratchColour.Width != colour.Width ||
 			 scratchColour.Height != colour.Height || scratchZ.Width != colour.Width ||
-			 scratchZ.Height != colour.Height || !State->EnsureInterfaceLayer()))
+			 scratchZ.Height != colour.Height ||
+			 !State->EnsureInterfaceLayer(scratchColour.Format, scratchZ.Format)))
 			return false;
 		EnterNamedPass(context.Name);
 		uint32_t recordedPasses = 0;
@@ -1038,11 +1083,14 @@ namespace engine::render {
 		depthTarget.cycle = true;
 		for (uint32_t phase = 0; phase < work.PhaseCount(); ++phase) {
 			targets[0].cycle = phase == 0;
-			auto *pass = SDL_BeginGPURenderPass(Command, targets, 1, phase == 0 ? &depthTarget : nullptr);
+			const TargetFormats layerFormats =
+				PackTargetFormats(colour.Format, phase == 0 ? z.Format : SDL_GPU_TEXTUREFORMAT_INVALID);
+			auto *pass =
+				SDL_BeginGPURenderPass(Live.Command, targets, 1, phase == 0 ? &depthTarget : nullptr);
 			if (!pass) return false;
 			++recordedPasses;
-			const auto eye = Request.VisibilityCameraFrame.Position;
-			const auto forward = Request.VisibilityCameraFrame.LookVector();
+			const auto eye = Input.VisibilityCameraFrame.Position;
+			const auto forward = Input.VisibilityCameraFrame.LookVector();
 			const std::array<glm::vec4, 3> capture{
 				glm::vec4{eye.X, eye.Y, eye.Z, 0},
 				glm::vec4{forward.X, forward.Y, forward.Z, 0},
@@ -1059,28 +1107,33 @@ namespace engine::render {
 			const SDL_Rect scissor{0, 0, int(colour.Width), int(colour.Height)};
 			SDL_SetGPUViewport(pass, &viewport);
 			SDL_SetGPUScissor(pass, &scissor);
-			if (PlainTransparent) {
+			if (Prepared.PlainTransparent) {
 				State->BindPipeline(
 					pass,
 					phase == 0 ? State->TransparentLayerPipeline : State->TransparentLayerColourPipeline,
-					Impl::PipelineFamily::Other
+					Impl::PipelineFamily::Other,
+					layerFormats
 				);
 				SDL_BindGPUFragmentSamplers(pass, 13, bounds, 2);
 				State->BindInstanceBuffers(pass);
 				const SDL_GPUBufferBinding indexBinding{State->Meshes.Indices(), 0};
 				SDL_BindGPUIndexBuffer(pass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_32BIT);
-				const FrameUniforms frame{Matrices.ViewProjection, LightViewProjection, glm::mat4{1}};
-				SDL_PushGPUVertexUniformData(Command, 0, &frame, sizeof(frame));
-				SDL_PushGPUFragmentUniformData(Command, 1, &SceneLights, sizeof(SceneLights));
-				SDL_PushGPUFragmentUniformData(Command, 2, &State->Beams, sizeof(State->Beams));
-				SDL_PushGPUFragmentUniformData(Command, 3, capture.data(), sizeof(capture));
+				const FrameUniforms frame{
+					Prepared.Matrices.ViewProjection, Prepared.LightViewProjection, glm::mat4{1}
+				};
+				SDL_PushGPUVertexUniformData(Live.Command, 0, &frame, sizeof(frame));
+				SDL_PushGPUFragmentUniformData(
+					Live.Command, 1, &Prepared.SceneLights, sizeof(Prepared.SceneLights)
+				);
+				SDL_PushGPUFragmentUniformData(Live.Command, 2, &State->Beams, sizeof(State->Beams));
+				SDL_PushGPUFragmentUniformData(Live.Command, 3, capture.data(), sizeof(capture));
 				auto lighting = LightingAt(eye, 0, 0);
 				if (!shadow.IsValid()) lighting.Flags.x = 0;
 				Result.DrawCalls += State->DrawSlots(
-					Command,
+					Live.Command,
 					pass,
 					first,
-					PlainTransparent,
+					Prepared.PlainTransparent,
 					&lighting,
 					shadow.IsValid() ? shadow.Texture : State->FallbackTexture,
 					State->ShadowSampler ? State->ShadowSampler : State->OverlaySampler,
@@ -1091,39 +1144,39 @@ namespace engine::render {
 					nullptr,
 					Impl::SlotSelection::All,
 					Impl::VisibilityPass::Secondary,
-					Pipeline->Name
+					Prepared.Pipeline->Name
 				);
 			}
 			if (particleLayers || ribbonLayers) {
-				auto *layerPipeline =
+				const TargetPipeline &layerPipeline =
 					particleLayers
 						? (phase == 0 ? State->ParticleLayerPipeline : State->ParticleLayerColourPipeline)
 						: (phase == 0 ? State->RibbonLayerPipeline : State->RibbonLayerColourPipeline);
-				State->BindPipeline(pass, layerPipeline, Impl::PipelineFamily::Other);
+				State->BindPipeline(pass, layerPipeline, Impl::PipelineFamily::Other, layerFormats);
 				SDL_BindGPUFragmentSamplers(pass, 1, bounds, 2);
-				SDL_PushGPUFragmentUniformData(Command, 1, capture.data(), sizeof(capture));
+				SDL_PushGPUFragmentUniformData(Live.Command, 1, capture.data(), sizeof(capture));
 				const auto layer =
 					phase == 0 ? TransparentLayerPhase::Nearest : TransparentLayerPhase::Colour;
 				if (particleLayers)
 					Result.DrawCalls += State->DrawParticles(
-						Command,
+						Live.Command,
 						pass,
-						Matrices.ViewProjection,
-						Request.VisibilityCameraFrame,
+						Prepared.Matrices.ViewProjection,
+						Input.VisibilityCameraFrame,
 						Result.Triangles,
 						Result.ParticlesDrawn,
 						Result.Culled,
-						SceneLights,
+						Prepared.SceneLights,
 						WorldColourTarget::Hdr,
 						layer
 					);
 				if (ribbonLayers)
 					Result.DrawCalls += State->DrawRibbons(
-						Command,
+						Live.Command,
 						pass,
-						Matrices.ViewProjection,
-						Request.VisibilityCameraFrame,
-						Request.RibbonRuns,
+						Prepared.Matrices.ViewProjection,
+						Input.VisibilityCameraFrame,
+						Input.RibbonRuns,
 						Result.Triangles,
 						WorldColourTarget::Hdr,
 						layer
@@ -1144,21 +1197,22 @@ namespace engine::render {
 				scratchDepth.load_op = SDL_GPU_LOADOP_CLEAR;
 				scratchDepth.store_op = SDL_GPU_STOREOP_STORE;
 				scratchDepth.cycle = scratch.cycle;
-				auto *batchPass = SDL_BeginGPURenderPass(Command, &scratch, 1, &scratchDepth);
+				auto *batchPass = SDL_BeginGPURenderPass(Live.Command, &scratch, 1, &scratchDepth);
 				if (!batchPass) return false;
 				++recordedPasses;
 				const SDL_GPUViewport viewport{0, 0, float(colour.Width), float(colour.Height), 0, 1};
 				SDL_SetGPUViewport(batchPass, &viewport);
-				const auto lighting = LightingAt(Request.VisibilityCameraFrame.Position, 0, 0);
+				const auto lighting = LightingAt(Input.VisibilityCameraFrame.Position, 0, 0);
 				WorldInterfaceCapture capture;
-				capture.Command = Command;
+				capture.Command = Live.Command;
 				capture.Pass = batchPass;
-				capture.ViewProjection = Matrices.ViewProjection;
-				capture.Camera = Request.VisibilityCameraFrame;
+				capture.ViewProjection = Prepared.Matrices.ViewProjection;
+				capture.Camera = Input.VisibilityCameraFrame;
 				capture.Ambient = {lighting.Ambient.x, lighting.Ambient.y, lighting.Ambient.z};
 				capture.Sun = {lighting.Direction.x, lighting.Direction.y, lighting.Direction.z};
 				capture.Width = colour.Width;
 				capture.Height = colour.Height;
+				capture.Formats = PackTargetFormats(scratchColour.Format, scratchZ.Format);
 				const auto draws = interface->RecordWorldBatch(capture, batch);
 				Result.DrawCalls += draws;
 				SDL_EndGPURenderPass(batchPass);
@@ -1172,13 +1226,14 @@ namespace engine::render {
 				mergeDepth.load_op = SDL_GPU_LOADOP_LOAD;
 				mergeDepth.cycle = false;
 				auto *merge =
-					SDL_BeginGPURenderPass(Command, mergeTargets, 1, phase == 0 ? &mergeDepth : nullptr);
+					SDL_BeginGPURenderPass(Live.Command, mergeTargets, 1, phase == 0 ? &mergeDepth : nullptr);
 				if (!merge) return false;
 				++recordedPasses;
 				State->BindPipeline(
 					merge,
 					phase == 0 ? State->InterfaceLayerPipeline : State->InterfaceLayerColourPipeline,
-					Impl::PipelineFamily::Other
+					Impl::PipelineFamily::Other,
+					layerFormats
 				);
 				SDL_SetGPUViewport(merge, &viewport);
 				const SDL_Rect scissor{0, 0, int(colour.Width), int(colour.Height)};
@@ -1193,129 +1248,75 @@ namespace engine::render {
 					 State->OverlaySampler}
 				};
 				SDL_BindGPUFragmentSamplers(merge, 0, samplers, 4);
-				const auto eye = Request.VisibilityCameraFrame.Position;
-				const auto forward = Request.VisibilityCameraFrame.LookVector();
-				struct Uniforms {
+				const auto eye = Input.VisibilityCameraFrame.Position;
+				const auto forward = Input.VisibilityCameraFrame.LookVector();
+				struct MergeUniforms {
 					glm::mat4 Inverse;
 					glm::vec4 CameraDepth, Flags;
 				} uniforms{
-					glm::inverse(Matrices.ViewProjection),
+					glm::inverse(Prepared.Matrices.ViewProjection),
 					{forward.X, forward.Y, forward.Z, -forward.Dot(eye)},
 					{phase == 0 && previous.IsValid() ? 1.f : 0.f, phase == 1 ? 1.f : 0.f, 0, 0}
 				};
-				SDL_PushGPUFragmentUniformData(Command, 0, &uniforms, sizeof(uniforms));
+				SDL_PushGPUFragmentUniformData(Live.Command, 0, &uniforms, sizeof(uniforms));
 				SDL_DrawGPUPrimitives(merge, 3, 1, 0, 0);
 				++Result.DrawCalls;
 				SDL_EndGPURenderPass(merge);
-				core::Metrics::Count("render.transparent_layer.interface_batches", 1);
+				Count(RenderCounter::TransparentLayerInterfaceBatches, 1);
 			}
 		}
 
 		// Body depth uses this same D32 reconstruction. Interpolated world depth
 		// can put coincident glass in front of an opaque body after import.
-		auto linearUniforms = Uniforms;
+		auto linearUniforms = Prepared.Uniforms;
 		linearUniforms.Target.x = static_cast<float>(depth.Width);
 		linearUniforms.Target.y = static_cast<float>(depth.Height);
 		linearUniforms.Target.z = linearUniforms.Target.w = 1;
 		linearUniforms.Direction.w = 1;
-		const std::array linearBindings{SDL_GPUTextureSamplerBinding{z.Texture, DepthBindings[0].sampler}};
+		const std::array linearBindings{
+			SDL_GPUTextureSamplerBinding{z.Texture, Prepared.DepthBindings[0].sampler}
+		};
 		Fullscreen(
 			context.Name,
 			State->DepthLinearPipeline,
-			depth.Texture,
-			depth.Width,
-			depth.Height,
+			depth,
 			linearBindings,
 			&linearUniforms,
 			nullptr,
 			SDL_FColor{}
 		);
 		++recordedPasses;
-		core::Metrics::Count(
-			"render.transparent_layer.depth_bytes", uint64_t(depth.Width) * depth.Height * 4
-		);
-		core::Metrics::Count("render.transparent_layer.passes", recordedPasses);
-		core::Metrics::Count("render.transparent_layer.pixels", uint64_t(colour.Width) * colour.Height);
+		Count(RenderCounter::TransparentLayerDepthBytes, depth.Bytes());
+		Count(RenderCounter::TransparentLayerPasses, recordedPasses);
+		Count(RenderCounter::TransparentLayerPixels, uint64_t(colour.Width) * colour.Height);
 		return true;
 	}
 
 	bool ViewRecording::RecordNodeTransparent(const graph::RunContext &context) {
-		EnsureLocalShadowAtlas();
-		if (!RecordTransparentDraws(context)) return false;
-		// Passes staged after transparent draws go over what this node wrote.
-		for (const graph::ResourceId resource : context.Writes) {
-			const auto written = GraphTexture(resource, context, false);
-			if (!written.IsValid()) continue;
-			return RunAuthoredPasses(
-				scene::PassStage::Transparent, written.Texture, written.Width, written.Height, context.Name
-			);
-		}
-		return true;
-	}
-
-	bool ViewRecording::RecordTransparentDraws(const graph::RunContext &context) {
-		ViewRecording &recording = *this;
-		Impl *const State = recording.State;
-		FrameResult &result = recording.Result;
-		SDL_GPUCommandBuffer *const command = recording.Command;
-		const core::CFrame &visibilityCameraFrame = recording.Request.VisibilityCameraFrame;
-		FrameOverlayHook *const gameInterfaceHook = recording.Request.GameInterfaceHook;
-		const std::span<const effects::RibbonRun> ribbonRuns = recording.Request.RibbonRuns;
-		const uint32_t sceneWidth = recording.SceneWidth;
-		const uint32_t sceneHeight = recording.SceneHeight;
-		const bool haveInstances = recording.HaveInstances;
-		const size_t opaqueCount = recording.OpaqueCount;
-		const glm::mat4 &lightViewProjection = recording.LightViewProjection;
-		const uint32_t transparentCount = recording.TransparentCount;
-		const uint32_t plainTransparent = recording.PlainTransparent;
-		const uint32_t sceneCount = recording.SceneCount;
-		const uint32_t instanceCount = recording.InstanceCount;
-		const LightUniforms &lightUniforms = recording.SceneLights;
-		const uint32_t particleCount = recording.ParticleCount;
-		const uint32_t ribbonCount = recording.RibbonCount;
-		const scene::CameraMatrices &matrices = recording.Matrices;
-		SDL_GPUColorTargetInfo &colourTarget = recording.ColourTarget;
-		SDL_GPUDepthStencilTargetInfo &depthTarget = recording.DepthTarget;
-		const bool drawInterface =
-			recording.DrawInterface && gameInterfaceHook != nullptr && gameInterfaceHook->AffectsScene();
-		const bool captureDepth = recording.Request.Source->SpatialSnapshotSequence != 0 &&
-								  recording.Request.Source->SnapshotLayersKnown &&
-								  recording.Request.Source->CaptureSpatialDepth;
-		const auto enterNamedPass = [&recording](
-										core::Name name, SDL_GPUCommandBuffer *recordedCommand = nullptr
-									) { recording.EnterNamedPass(name, recordedCommand); };
-		const auto lightingAt = [&recording](
-									const core::Vector3 &eye, float surfaceMode, float imageOpacity
-								) { return recording.LightingAt(eye, surfaceMode, imageOpacity); };
-		const auto graphTexture =
-			[&recording](graph::ResourceId resource, const graph::RunContext &runContext, bool make) {
-				return recording.GraphTexture(resource, runContext, make);
-			};
-		const auto drawImage = [&recording](
-								   const Impl::NamedTexture &source,
-								   const Impl::NamedTexture &target,
-								   SDL_GPULoadOp load,
-								   bool reverseSpectrum = false
-							   ) { return recording.DrawImage(source, target, load, reverseSpectrum); };
+		ReadLocalShadows(context);
+		const bool drawInterface = Prepared.DrawInterface && Input.GameInterfaceHook != nullptr &&
+								   Input.GameInterfaceHook->AffectsScene();
+		const bool captureDepth = Input.Source->SpatialSnapshotSequence != 0 &&
+								  Input.Source->SnapshotLayersKnown && Input.Source->CaptureSpatialDepth;
 
 		ENGINE_PROFILE_CAT("transparent pass", core::ProfileCategory::Render);
 		// Publish the incoming scene even when no transparent hosts draw.
 
-		if (!recording.Activity.Transparent) {
+		if (!Live.Activity.Transparent) {
 			if (context.Reads.empty() || context.Writes.empty()) return false;
 			State->RefractionTexture = nullptr;
 			State->RefractionSampler = nullptr;
 			State->RefractionGuardTexture = nullptr;
-			return recording.PublishIdentity(context, context.Reads.front(), context.Writes.front());
+			return PublishIdentity(context, context.Reads.front(), context.Writes.front());
 		}
 
 		Impl::NamedTexture source;
 		Impl::NamedTexture target;
 		if (!context.Reads.empty()) {
-			source = graphTexture(context.Reads.front(), context, false);
+			source = GraphTexture(context.Reads.front(), context, false);
 		}
 		for (const graph::ResourceId resource : context.Writes) {
-			target = graphTexture(resource, context, true);
+			target = GraphTexture(resource, context, true);
 			if (target.IsValid()) {
 				break;
 			}
@@ -1323,27 +1324,28 @@ namespace engine::render {
 		State->RefractionGuardTexture = nullptr;
 		// A grid-only view publishes colour and grid together, preserving the
 		// incoming image for branches and captures without an extra scene copy.
-		const bool drawHighlights = recording.Activity.Highlights;
-		const bool gridOnly = recording.Activity.Grid && plainTransparent == 0 && !drawInterface &&
-							  particleCount == 0 && ribbonCount == 0 && !drawHighlights;
-		if (gridOnly && !captureDepth && recording.ComposeGroundGrid(context.Name, source, target)) {
+		const bool gridOnly = Live.Activity.Grid && Prepared.PlainTransparent == 0 && !drawInterface &&
+							  Prepared.ParticleCount == 0 && Prepared.RibbonCount == 0 &&
+							  !Live.Activity.Highlights;
+		if (gridOnly && !captureDepth && WritesLight(context.Writes, target) &&
+			ComposeGroundGrid(context.Name, source, target)) {
 			State->RefractionTexture = nullptr;
 			State->RefractionSampler = nullptr;
-			recording.StageHistoryWrites(context, command);
+			StageHistoryWrites(context, Live.Command);
 			return true;
 		}
 		const bool exactCopy = source.IsValid() && target.IsValid() && source.Format == target.Format &&
 							   source.Width == target.Width && source.Height == target.Height;
-		if (!exactCopy || source.Texture == target.Texture) enterNamedPass(context.Name);
-		const bool published = exactCopy ? recording.CopyImage(context.Name, source, target)
-										 : drawImage(source, target, SDL_GPU_LOADOP_CLEAR);
+		if (!exactCopy || source.Texture == target.Texture) EnterNamedPass(context.Name);
+		const bool published = exactCopy ? CopyImage(context.Name, source, target)
+										 : DrawImage(source, target, SDL_GPU_LOADOP_CLEAR);
 		if (!published) {
 			ENGINE_WARN("'{}' needs a scene image and an output image", context.Name.Text());
 			return false;
 		}
 		bool hasTransmission = false;
-		for (uint32_t index = 0; index < plainTransparent; ++index) {
-			const uint32_t slot = sceneCount + static_cast<uint32_t>(opaqueCount) + index;
+		for (uint32_t index = 0; index < Prepared.PlainTransparent; ++index) {
+			const uint32_t slot = Prepared.SceneCount + static_cast<uint32_t>(Prepared.OpaqueCount) + index;
 			if (slot < State->SlotTransmissionFactor.size() &&
 				State->SlotTransmissionFactor[slot] > 0.00001f) {
 				hasTransmission = true;
@@ -1352,94 +1354,97 @@ namespace engine::render {
 		}
 		// Source slots contain every opaque row before camera culling, so this
 		// wider raster can see geometry the presentation frustum rejected.
-		const uint32_t guardWidth = sceneWidth + sceneWidth / 2;
-		const uint32_t guardHeight = sceneHeight + sceneHeight / 2;
-		if (hasTransmission && recording.Pbr != nullptr && recording.SceneOpaque > 0 && guardWidth <= 4096 &&
+		const uint32_t guardWidth = Prepared.SceneWidth + Prepared.SceneWidth / 2;
+		const uint32_t guardHeight = Prepared.SceneHeight + Prepared.SceneHeight / 2;
+		if (hasTransmission && Prepared.Pbr != nullptr && Prepared.SceneOpaque > 0 && guardWidth <= 4096 &&
 			guardHeight <= 4096 && State->HdrOpaquePipeline != nullptr &&
-			State->EnsureRefractionGuard(*recording.Pbr, guardWidth, guardHeight)) {
+			State->EnsureRefractionGuard(*Prepared.Pbr, guardWidth, guardHeight)) {
 			const SDL_GPUViewport guardViewport{
 				0.0f, 0.0f, static_cast<float>(guardWidth), static_cast<float>(guardHeight), 0.0f, 1.0f
 			};
-			SDL_GPURenderPass *guard = recording.OpenScenePass(
-				recording.Pbr->RefractionGuard,
-				recording.Pbr->RefractionGuardDepth,
+			SDL_GPURenderPass *guard = OpenScenePass(
+				Prepared.Pbr->RefractionGuard,
+				Prepared.Pbr->RefractionGuardDepth,
+				PackTargetFormats(SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, State->DepthFormat),
 				false,
 				&guardViewport,
-				lightUniforms,
+				Prepared.SceneLights,
 				nullptr,
 				WorldColourTarget::Hdr
 			);
 			if (guard != nullptr) {
-				glm::mat4 guardProjection = matrices.Projection;
-				guardProjection[0][0] *= static_cast<float>(sceneWidth) / guardWidth;
-				guardProjection[1][1] *= static_cast<float>(sceneHeight) / guardHeight;
+				glm::mat4 guardProjection = Prepared.Matrices.Projection;
+				guardProjection[0][0] *= static_cast<float>(Prepared.SceneWidth) / guardWidth;
+				guardProjection[1][1] *= static_cast<float>(Prepared.SceneHeight) / guardHeight;
 				const FrameUniforms guardFrame{
-					guardProjection * matrices.View, lightViewProjection, glm::mat4{1.0f}
+					guardProjection * Prepared.Matrices.View, Prepared.LightViewProjection, glm::mat4{1.0f}
 				};
-				SDL_PushGPUVertexUniformData(command, 0, &guardFrame, sizeof(guardFrame));
-				const LightingUniforms guardLighting = lightingAt(visibilityCameraFrame.Position, 0.0f, 0.0f);
-				result.DrawCalls += State->DrawSlots(
-					command,
+				SDL_PushGPUVertexUniformData(Live.Command, 0, &guardFrame, sizeof(guardFrame));
+				const LightingUniforms guardLighting =
+					LightingAt(Input.VisibilityCameraFrame.Position, 0.0f, 0.0f);
+				Result.DrawCalls += State->DrawSlots(
+					Live.Command,
 					guard,
 					0,
-					static_cast<uint32_t>(recording.SceneOpaque),
+					static_cast<uint32_t>(Prepared.SceneOpaque),
 					&guardLighting,
 					State->ShadowTexture,
 					State->ShadowSampler,
 					nullptr,
 					State->SurfaceSampler,
 					0,
-					result.Triangles,
+					Result.Triangles,
 					nullptr,
 					Impl::SlotSelection::All,
 					Impl::VisibilityPass::Secondary,
-					Pipeline->Name
+					Prepared.Pipeline->Name
 				);
 				SDL_EndGPURenderPass(guard);
-				State->RefractionGuardTexture = recording.Pbr->RefractionGuard;
-				core::Metrics::Count("render.refraction_guard.pixels", uint64_t(guardWidth) * guardHeight);
+				State->RefractionGuardTexture = Prepared.Pbr->RefractionGuard;
+				Count(RenderCounter::RefractionGuardPixels, uint64_t(guardWidth) * guardHeight);
 			}
 		}
 
-		const auto &grid = recording.Request.Source->Grid;
+		const auto &grid = Input.Source->Grid;
 		const bool drawGrid = grid.Enabled && grid.Strength != 0.0f;
-		if (!drawGrid && plainTransparent == 0 && !drawInterface && particleCount == 0 && ribbonCount == 0 &&
-			!captureDepth && !drawHighlights) {
+		if (!drawGrid && Prepared.PlainTransparent == 0 && !drawInterface && Prepared.ParticleCount == 0 &&
+			Prepared.RibbonCount == 0 && !captureDepth) {
 			State->RefractionTexture = nullptr;
 			State->RefractionSampler = nullptr;
 			State->RefractionGuardTexture = nullptr;
 			return true;
 		}
-		const bool hdr = target.Format == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+		const bool hdr = WritesLight(context.Writes, target);
 		const auto worldTarget = hdr ? WorldColourTarget::Hdr : WorldColourTarget::Display;
 		State->RefractionTexture = source.Texture;
-		State->RefractionSampler = recording.Sampler;
-		colourTarget.texture = target.Texture;
-		colourTarget.load_op = SDL_GPU_LOADOP_LOAD;
-		colourTarget.store_op = SDL_GPU_STOREOP_STORE;
-		colourTarget.cycle = false;
+		State->RefractionSampler = Live.Sampler;
+		Live.ColourTarget.texture = target.Texture;
+		Live.ColourTarget.load_op = SDL_GPU_LOADOP_LOAD;
+		Live.ColourTarget.store_op = SDL_GPU_STOREOP_STORE;
+		Live.ColourTarget.cycle = false;
 		// Empty mirror and portal overlays may skip their passes entirely.
 		// Load opaque depth here instead of inheriting their attachment state.
-		depthTarget.load_op = SDL_GPU_LOADOP_LOAD;
-		depthTarget.store_op = SDL_GPU_STOREOP_STORE;
-		depthTarget.cycle = false;
+		Live.DepthTarget.load_op = SDL_GPU_LOADOP_LOAD;
+		Live.DepthTarget.store_op = SDL_GPU_STOREOP_STORE;
+		Live.DepthTarget.cycle = false;
 
-		recording.InvalidateBackgroundTexture(depthTarget.texture);
-		if (captureDepth) (void)recording.ReserveSpatialDepth();
-		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(command, &colourTarget, 1, &depthTarget);
+		InvalidateBackgroundTexture(Live.DepthTarget.texture);
+		if (captureDepth) (void)ReserveSpatialDepth();
+		SDL_GPURenderPass *pass =
+			SDL_BeginGPURenderPass(Live.Command, &Live.ColourTarget, 1, &Live.DepthTarget);
 		if (pass == nullptr) {
 			State->RefractionTexture = nullptr;
 			State->RefractionSampler = nullptr;
 			State->RefractionGuardTexture = nullptr;
 			return false;
 		}
-		core::Metrics::Count("render.transparent.raster_passes", 1);
+		Count(RenderCounter::TransparentRasterPasses, 1);
 		// **The light set, pushed once for the whole pass.** Uniform state
 		// on a command buffer persists until it is replaced, so one push
 		// before the draws serves every one of them - which is the whole
 		// reason this is a second buffer rather than fields on the
 		// per-draw `LightingUniforms`.
-		SDL_PushGPUFragmentUniformData(command, 1, &lightUniforms, sizeof(lightUniforms));
+		SDL_PushGPUFragmentUniformData(Live.Command, 1, &Prepared.SceneLights, sizeof(Prepared.SceneLights));
 
 		// **The beams, beside the lights and for the same reason.**
 		// Which holes carry a shadow is a fact about the frame, so it
@@ -1447,7 +1452,7 @@ namespace engine::render {
 		// pushed even when there are none, because a stale block from
 		// a previous frame would shadow through a hole that is no
 		// longer there.
-		SDL_PushGPUFragmentUniformData(command, 2, &State->Beams, sizeof(State->Beams));
+		SDL_PushGPUFragmentUniformData(Live.Command, 2, &State->Beams, sizeof(State->Beams));
 
 		// **The world's rectangle inside an attachment that is larger than
 		// it.** Without this the pass inherits a viewport covering the whole
@@ -1459,48 +1464,45 @@ namespace engine::render {
 		// Correct on the window path too, where the two sizes are equal and
 		// this restates the default rather than changing it.
 		const SDL_GPUViewport view{
-			0.0f, 0.0f, static_cast<float>(sceneWidth), static_cast<float>(sceneHeight), 0.0f, 1.0f
+			0.0f,
+			0.0f,
+			static_cast<float>(Prepared.SceneWidth),
+			static_cast<float>(Prepared.SceneHeight),
+			0.0f,
+			1.0f
 		};
 		SDL_SetGPUViewport(pass, &view);
 
 		// The scissor goes with it. A viewport shrinks what is drawn but
 		// does not clip what a pipeline with no depth test could still
 		// scribble outside it, and the border is memory nothing owns.
-		const SDL_Rect scissor{0, 0, static_cast<int>(sceneWidth), static_cast<int>(sceneHeight)};
+		const SDL_Rect scissor{
+			0, 0, static_cast<int>(Prepared.SceneWidth), static_cast<int>(Prepared.SceneHeight)
+		};
 		SDL_SetGPUScissor(pass, &scissor);
 
 		// The grid overlays opaque parts and precedes every transparent draw.
-		recording.DrawGroundGrid(pass, matrices.ViewProjection, visibilityCameraFrame, worldTarget);
+		const TargetFormats formats = PackTargetFormats(target.Format, Live.DepthFormat);
+		DrawGroundGrid(
+			pass, Prepared.Matrices.ViewProjection, Input.VisibilityCameraFrame, worldTarget, formats
+		);
 
-		if (plainTransparent > 0 || drawInterface || particleCount > 0 || ribbonCount > 0) {
-			State->BindPipeline(
-				pass,
-				hdr ? State->HdrOpaquePipeline : State->OpaquePipeline,
-				hdr ? Impl::PipelineFamily::HdrOpaque : Impl::PipelineFamily::Opaque
-			);
-
-			if (haveInstances) {
-				State->BindInstanceBuffers(pass);
-				const SDL_GPUBufferBinding indexBinding{State->Meshes.Indices(), 0};
-				SDL_BindGPUIndexBuffer(pass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_32BIT);
-			}
-
-			const glm::mat4 &viewProjection = matrices.ViewProjection;
+		if (Prepared.PlainTransparent > 0 || drawInterface || Prepared.ParticleCount > 0 ||
+			Prepared.RibbonCount > 0) {
+			const glm::mat4 &viewProjection = Prepared.Matrices.ViewProjection;
 
 			const FrameUniforms frameUniforms{
 				viewProjection,
-				lightViewProjection,
+				Prepared.LightViewProjection,
 				glm::mat4{1.0f},
 			};
-			SDL_PushGPUVertexUniformData(command, 0, &frameUniforms, sizeof(frameUniforms));
 
 			// **The surface flag is off for the opaque range and on for a
 			// second draw over the instances that carry one.** Whether an
 			// instance samples the surface is per instance and the uniform
 			// is per draw, so the split is a third draw rather than a
 			// per-fragment branch on data the shader does not have.
-			const LightingUniforms lighting = lightingAt(visibilityCameraFrame.Position, 0.0f, 0.0f);
-			SDL_PushGPUFragmentUniformData(command, 0, &lighting, sizeof(lighting));
+			const LightingUniforms lighting = LightingAt(Input.VisibilityCameraFrame.Position, 0.0f, 0.0f);
 
 			// Both samplers, every draw. A shadow map that was not rendered
 			// binds another texture in its place rather than nothing: the
@@ -1524,26 +1526,46 @@ namespace engine::render {
 			OverlayRecordStatus worldStatus = OverlayRecordStatus::Complete;
 			const auto recordWorld = [&](bool alwaysOnTop) {
 				const WorldInterfaceCapture capture{
-					command,
+					Live.Command,
 					pass,
 					viewProjection,
-					visibilityCameraFrame,
+					Input.VisibilityCameraFrame,
 					core::Color3{State->Ambient.x, State->Ambient.y, State->Ambient.z},
 					core::Vector3{State->Sun.x, State->Sun.y, State->Sun.z},
-					sceneWidth,
-					sceneHeight
+					Prepared.SceneWidth,
+					Prepared.SceneHeight,
+					0,
+					0,
+					formats
 				};
 				uint32_t draws = 0;
 				const auto status =
-					gameInterfaceHook->RecordWorldChecked(capture, alwaysOnTop, worldTarget, draws);
+					Input.GameInterfaceHook->RecordWorldChecked(capture, alwaysOnTop, worldTarget, draws);
 				if (status == OverlayRecordStatus::Failed ||
 					(status == OverlayRecordStatus::Unknown && worldStatus == OverlayRecordStatus::Complete))
 					worldStatus = status;
-				result.DrawCalls += draws;
+				Result.DrawCalls += draws;
 			};
 			if (drawInterface) recordWorld(false);
 
-			if (transparentCount > 0) {
+			// Bound after the world interface, which leaves its own pipeline,
+			// vertex and index buffers and vertex uniforms on the pass.
+			State->BindPipeline(
+				pass,
+				hdr ? State->HdrOpaquePipeline : State->OpaquePipeline,
+				hdr ? Impl::PipelineFamily::HdrOpaque : Impl::PipelineFamily::Opaque,
+				formats
+			);
+
+			if (Prepared.HaveInstances) {
+				State->BindInstanceBuffers(pass);
+				const SDL_GPUBufferBinding indexBinding{State->Meshes.Indices(), 0};
+				SDL_BindGPUIndexBuffer(pass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+			}
+			SDL_PushGPUVertexUniformData(Live.Command, 0, &frameUniforms, sizeof(frameUniforms));
+			SDL_PushGPUFragmentUniformData(Live.Command, 0, &lighting, sizeof(lighting));
+
+			if (Prepared.TransparentCount > 0) {
 				// Same pass, same depth attachment, different pipeline -
 				// blending on and depth writes off. A separate render pass
 				// would have to reload the depth buffer, and the whole point
@@ -1556,26 +1578,27 @@ namespace engine::render {
 				State->BindPipeline(
 					pass,
 					hdr ? State->HdrTransparentPipeline : State->TransparentPipeline,
-					hdr ? Impl::PipelineFamily::HdrTransparent : Impl::PipelineFamily::Transparent
+					hdr ? Impl::PipelineFamily::HdrTransparent : Impl::PipelineFamily::Transparent,
+					formats
 				);
 
-				if (plainTransparent > 0) {
-					result.DrawCalls += State->DrawSlots(
-						command,
+				if (Prepared.PlainTransparent > 0) {
+					Result.DrawCalls += State->DrawSlots(
+						Live.Command,
 						pass,
-						sceneCount + static_cast<uint32_t>(opaqueCount),
-						plainTransparent,
+						Prepared.SceneCount + static_cast<uint32_t>(Prepared.OpaqueCount),
+						Prepared.PlainTransparent,
 						&lighting,
 						shadow,
 						shadowSampler,
 						nullptr,
 						surfaceSampler,
 						0,
-						result.Triangles,
+						Result.Triangles,
 						nullptr,
 						Impl::SlotSelection::All,
 						Impl::VisibilityPass::MainCamera,
-						Pipeline->Name
+						Prepared.Pipeline->Name
 					);
 				}
 			}
@@ -1593,79 +1616,63 @@ namespace engine::render {
 			// node owns them along with blended geometry. Splitting that node
 			// would require a resource edge and an independently executable
 			// backend operation, not another fixed pass label in this body.
-			if (particleCount > 0) {
-				result.DrawCalls += State->DrawParticles(
-					command,
+			if (Prepared.ParticleCount > 0) {
+				Result.DrawCalls += State->DrawParticles(
+					Live.Command,
 					pass,
 					frameUniforms.ViewProjection,
-					visibilityCameraFrame,
-					result.Triangles,
-					result.ParticlesDrawn,
-					result.Culled,
-					recording.SceneLights,
+					Input.VisibilityCameraFrame,
+					Result.Triangles,
+					Result.ParticlesDrawn,
+					Result.Culled,
+					Prepared.SceneLights,
 					worldTarget
 				);
 			}
 
 			// The beams and trails, after the particles. See the header for
 			// why the order is fixed rather than sorted.
-			if (ribbonCount > 0) {
-				result.DrawCalls += State->DrawRibbons(
-					command,
+			if (Prepared.RibbonCount > 0) {
+				Result.DrawCalls += State->DrawRibbons(
+					Live.Command,
 					pass,
 					frameUniforms.ViewProjection,
-					visibilityCameraFrame,
-					ribbonRuns,
-					result.Triangles,
+					Input.VisibilityCameraFrame,
+					Input.RibbonRuns,
+					Result.Triangles,
 					worldTarget
 				);
 			}
 
 			if (drawInterface) recordWorld(true);
 
-			recording.SpatialWorldStatus = drawInterface ? worldStatus
-														 : (recording.Request.Source->SnapshotSpatialCommands
-																? OverlayRecordStatus::Failed
-																: OverlayRecordStatus::Complete);
-
-			// **Counted as it is drawn rather than derived from the instance
-			// count.** While everything was a cube, triangles were thirty-six
-			// indices times however many instances; with a mesh per instance
-			// there is no such multiplier, and the honest number is the one
-			// `DrawSlots` accumulated. `instanceCount` is still what the
-			// instance counter reports.
-			(void)instanceCount;
+			Live.SpatialWorldStatus =
+				drawInterface ? worldStatus
+							  : (Input.Source->SnapshotSpatialCommands ? OverlayRecordStatus::Failed
+																	   : OverlayRecordStatus::Complete);
 		}
 
 		SDL_EndGPURenderPass(pass);
-		// Highlights go over everything the pass drew, and before the spatial
-		// capture so it records what the view shows.
-		if (drawHighlights && !recording.RecordHighlights(target, depthTarget.texture)) {
-			State->RefractionTexture = nullptr;
-			State->RefractionGuardTexture = nullptr;
-			State->RefractionSampler = nullptr;
-			return false;
-		}
-		if (captureDepth && recording.RecordSpatialDepth(depthTarget.texture))
-			recording.SnapshotNodeOutput = target.Texture;
+		if (captureDepth && RecordSpatialDepth(Live.DepthTarget.texture))
+			Live.SnapshotNodeOutput = target.Texture;
 		// The deferred resolve has consumed the opaque G-buffer by this point.
 		// Overlay the sorted transmissive tail into those metadata attachments
 		// only now, so data capture sees its authored labels and factors without
 		// making the deferred lighting source contain the glass itself.
-		if (plainTransparent > 0 && recording.Pbr != nullptr &&
+		if (Prepared.PlainTransparent > 0 && Prepared.Pbr != nullptr &&
 			State->GBufferTransparentPipeline != nullptr) {
-			recording.EmptyGBufferNormals = false;
-			Impl::PbrSlot &pbr = *recording.Pbr;
+			Live.EmptyGBufferNormals = false;
+			Impl::PbrSlot &pbr = *Prepared.Pbr;
 			SDL_GPUColorTargetInfo metadata[8]{};
 			SDL_GPUTexture *const textures[] = {
-				pbr.Albedo,
-				pbr.Normal,
-				pbr.Material,
-				pbr.Emissive,
-				pbr.ObjectIds,
-				pbr.SemanticIds,
-				pbr.PartIds,
-				pbr.MeshUv,
+				pbr.Albedo.Texture,
+				pbr.Normal.Texture,
+				pbr.Material.Texture,
+				pbr.Emissive.Texture,
+				pbr.ObjectIds.Texture,
+				pbr.SemanticIds.Texture,
+				pbr.PartIds.Texture,
+				pbr.MeshUv.Texture,
 			};
 			bool valid = true;
 			for (size_t index = 0; index < std::size(metadata); ++index) {
@@ -1676,37 +1683,43 @@ namespace engine::render {
 				valid = valid && textures[index] != nullptr;
 			}
 			if (valid) {
-				auto metadataDepth = depthTarget;
+				auto metadataDepth = Live.DepthTarget;
 				metadataDepth.load_op = SDL_GPU_LOADOP_LOAD;
 				metadataDepth.store_op = SDL_GPU_STOREOP_STORE;
 				metadataDepth.cycle = false;
-				auto *metadataPass = SDL_BeginGPURenderPass(command, metadata, 8, &metadataDepth);
+				auto *metadataPass = SDL_BeginGPURenderPass(Live.Command, metadata, 8, &metadataDepth);
 				if (metadataPass != nullptr) {
 					State->BindPipeline(
-						metadataPass, State->GBufferTransparentPipeline, Impl::PipelineFamily::Other
+						metadataPass,
+						State->GBufferTransparentPipeline,
+						Impl::PipelineFamily::Other,
+						GBufferFormats(pbr, Live.DepthFormat)
 					);
 					State->BindInstanceBuffers(metadataPass);
 					const SDL_GPUBufferBinding indexBinding{State->Meshes.Indices(), 0};
 					SDL_BindGPUIndexBuffer(metadataPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_32BIT);
-					const FrameUniforms frame{matrices.ViewProjection, lightViewProjection, glm::mat4{1.0f}};
-					SDL_PushGPUVertexUniformData(command, 0, &frame, sizeof(frame));
-					const auto metadataLighting = lightingAt(visibilityCameraFrame.Position, 0.0f, 0.0f);
-					result.DrawCalls += State->DrawSlots(
-						command,
+					const FrameUniforms frame{
+						Prepared.Matrices.ViewProjection, Prepared.LightViewProjection, glm::mat4{1.0f}
+					};
+					SDL_PushGPUVertexUniformData(Live.Command, 0, &frame, sizeof(frame));
+					const auto metadataLighting =
+						LightingAt(Input.VisibilityCameraFrame.Position, 0.0f, 0.0f);
+					Result.DrawCalls += State->DrawSlots(
+						Live.Command,
 						metadataPass,
-						static_cast<uint32_t>(sceneCount + opaqueCount),
-						plainTransparent,
+						static_cast<uint32_t>(Prepared.SceneCount + Prepared.OpaqueCount),
+						Prepared.PlainTransparent,
 						&metadataLighting,
 						State->ShadowTexture,
 						State->ShadowSampler,
 						nullptr,
 						State->SurfaceSampler,
 						0,
-						result.Triangles,
+						Result.Triangles,
 						nullptr,
 						Impl::SlotSelection::All,
 						Impl::VisibilityPass::Secondary,
-						Pipeline->Name
+						Prepared.Pipeline->Name
 					);
 					SDL_EndGPURenderPass(metadataPass);
 				}

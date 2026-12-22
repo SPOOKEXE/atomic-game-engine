@@ -1,9 +1,9 @@
 #include "weather/WeatherTemporal.hpp"
 
+#include "pipeline/RenderCounters.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
 #include "resources/GpuHeap.hpp"
 
-#include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 
 #include <glm/geometric.hpp>
@@ -131,7 +131,7 @@ namespace engine::render {
 		const WeatherReconstructionUniforms &uniforms,
 		bool retainHistory
 	) {
-		ENGINE_PROFILE_CAT("weather temporal reconstruction", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("weather temporal reconstruction", core::ProfileCategory::Weather);
 		if (!command || !temporalPipeline || !reconstructPipeline || !source || !depth || !clouds ||
 			!cloudDepth || !resolved || !destination ||
 			(retainHistory && (!history.Clouds || !history.Depth)) || !sampler || !uniforms.Extents.x ||
@@ -186,13 +186,13 @@ namespace engine::render {
 				copy.cycle = true;
 				SDL_BlitGPUTexture(command, &copy);
 			}
-		core::Metrics::Count("render.weather.temporal_dispatches", 1);
-		core::Metrics::Count("render.weather.reconstruct_dispatches", 1);
-		core::Metrics::Count(
-			"render.weather.history_copy_bytes",
+		Count(RenderCounter::WeatherTemporalDispatches, 1);
+		Count(RenderCounter::WeatherReconstructDispatches, 1);
+		Count(
+			RenderCounter::WeatherHistoryCopyBytes,
 			retainHistory ? uint64_t(history.Width) * history.Height * 16 : 0
 		);
-		core::Metrics::Count("render.weather.history_samples", historyReadable ? 1 : 0);
+		Count(RenderCounter::WeatherHistorySamples, historyReadable ? 1 : 0);
 		return true;
 	}
 }

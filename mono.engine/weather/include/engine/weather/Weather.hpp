@@ -64,6 +64,19 @@ namespace engine::weather {
 		bool operator==(const CellValues &) const = default;
 	};
 
+	// One quantized level of the authored sounding, in ascending cell order.
+	struct WeatherDefinitionLevel {
+		// Canonical Y cell the level stands at.
+		int32_t Cell = 0;
+		// Horizontal drift relative to the layer's steering wind, in Q16 cells per phase tick.
+		std::array<int32_t, 2> DriftQ16{};
+		// Wind in signed X/Y/Z profile codes.
+		std::array<int32_t, 3> Wind{};
+		// Vapour mixing-ratio code and the code that saturates at the level's temperature.
+		uint32_t Vapour = 0;
+		uint32_t Saturation = 0;
+	};
+
 	// Canonical quantization prepared once at the semantic adapter boundary.
 	struct WeatherDefinition {
 		// Version of integer evaluation and rounding rules.
@@ -116,6 +129,41 @@ namespace engine::weather {
 		uint32_t TickRate = 20;
 		// Retains cumulative phase and displacement while accepting new clock ticks.
 		bool Paused = false;
+		// Sounding levels in use; zero keeps the linear saturation lapse and uniform wind.
+		uint32_t LevelCount = 0;
+		std::array<WeatherDefinitionLevel, scene::MAX_WEATHER_LEVELS> Levels{};
+		// With a sounding, the cell where cloud begins to freeze and the cells until it is all ice.
+		//@{
+		int32_t IceCell = 0;
+		uint32_t IceSpanCells = 1;
+		//@}
+		// Storm cells: strength code, spacing and lifetime as powers of two in cells and phase
+		// ticks, updraft in vertical wind codes and inflow in horizontal ones. Zero strength has none.
+		//@{
+		uint32_t CellStrength = 0;
+		uint32_t CellShift = 8;
+		uint32_t CellLifetimeShift = 15;
+		uint32_t CellUpdraft = 0;
+		uint32_t CellInflow = 0;
+		//@}
+		// Cold outflow under a cell: temperature deficit and gust speed codes, and its depth in cells.
+		//@{
+		uint32_t ColdPool = 0;
+		uint32_t ColdPoolGust = 0;
+		uint32_t ColdPoolCells = 1;
+		//@}
+		// Moving front: signed temperature drop code behind it (zero for none), gust speed code,
+		// heading as Q8 cosine and sine, Q8 cell offset, Q20 cells per phase tick, and the Q8
+		// cell length of 1/256 of its half width.
+		//@{
+		int32_t FrontDrop = 0;
+		uint32_t FrontGust = 0;
+		int32_t FrontCosQ8 = 256;
+		int32_t FrontSinQ8 = 0;
+		int32_t FrontOffsetQ8 = 0;
+		uint32_t FrontSpeedQ20 = 0;
+		uint32_t FrontStepQ8 = 1;
+		//@}
 	};
 
 	// Physical scales accompany the reference definition; they never enter integer field hashing.
@@ -138,6 +186,8 @@ namespace engine::weather {
 		float BasePressureHectopascals = 1013.25f;
 		// Temperature decrease per kilometre of altitude.
 		float TemperatureLapseCelsiusPerKilometre = 6.5f;
+		// Authored levels that replace the linear profile when the count is nonzero.
+		scene::WeatherSounding Sounding{};
 	};
 
 	// Both products of validated semantic compilation belong to one revision.
@@ -226,6 +276,11 @@ namespace engine::weather {
 	// Inputs must satisfy the canonical bounds established by Compile for this version.
 	[[nodiscard]] EncodedCell
 	Evaluate(const WeatherDefinition &definition, const WeatherTime &time, CellCoordinate coordinate);
+	// Share of the authored precipitation rate that falls in one column, as a code from 0 to 255.
+	// Without storm cells it is 255 everywhere; at full cell strength rain falls only under cells.
+	[[nodiscard]] uint32_t PrecipitationCode(
+		const WeatherDefinition &definition, const WeatherTime &time, int32_t cellX, int32_t cellZ
+	);
 	// All-time condensate byte-code upper bound over an inclusive canonical Y interval and every X/Z.
 	// Callers include the complete sampling halo. Invalid definitions or reversed intervals are refused.
 	// This certifies procedural density only; it does not certify zero vapour, wind or stateful evolution.

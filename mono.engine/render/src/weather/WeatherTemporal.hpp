@@ -54,7 +54,7 @@ namespace engine::render {
 
 	// Both compute stages consume this exact private std140 layout.
 	struct WeatherReconstructionUniforms {
-		glm::mat4 InverseViewProjection{1.0f};
+		glm::mat4 ClipToEye{1.0f};
 		glm::mat4 PreviousViewProjection{1.0f};
 		glm::vec4 Eye{};
 		glm::vec4 PreviousEye{};

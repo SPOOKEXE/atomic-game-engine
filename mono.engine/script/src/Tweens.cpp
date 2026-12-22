@@ -18,6 +18,8 @@
 #include <engine/core/types/Vector2.hpp>
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/scene/Components.hpp>
+#include <engine/scene/streaming/WorldOrigin.hpp>
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/Tweens.hpp>
 
@@ -240,19 +242,20 @@ namespace engine::script {
 		if (!store.Alive(target)) {
 			return ecs::NULL_ENTITY;
 		}
-		if (Records.size() >= MAXIMUM) {
-			// At the cap, the oldest *finished* record is reclaimed - see
-			// `MAXIMUM` for why a finished one, and why refusing is the right
-			// answer when every record is still live.
+		// The goals are in today's coordinates, so the records have to be too.
+		FollowOrigin(store);
+		if (Records.size() >= KEPT) {
+			// The oldest *finished* record is reclaimed - see `KEPT` for why a
+			// finished one, and why a table of live ones grows to `MAXIMUM`.
 			const auto stale = std::find_if(Records.begin(), Records.end(), [](const Record &record) {
 				return record.State == TweenState::Completed || record.State == TweenState::Cancelled;
 			});
-			if (stale == Records.end()) {
+			if (stale != Records.end()) {
+				dropped.push_back(stale->Tween);
+				Records.erase(stale);
+			} else if (Records.size() >= MAXIMUM) {
 				return ecs::NULL_ENTITY;
 			}
-
-			dropped.push_back(stale->Tween);
-			Records.erase(stale);
 		}
 
 		// Unnamed: a name is for a thing a person or a save file has to be able
@@ -285,6 +288,7 @@ namespace engine::script {
 	}
 
 	bool TweenTable::Play(ecs::Store &store, ecs::Entity tween) {
+		FollowOrigin(store);
 		Record *record = Find(tween);
 		if (record == nullptr || !store.Alive(record->Target)) {
 			return false;
@@ -369,9 +373,45 @@ namespace engine::script {
 		return record != nullptr ? record->State : TweenState::Cancelled;
 	}
 
+	void TweenTable::FollowOrigin(const ecs::Store &store) {
+		const world::WorldPoint now = world::WorldPointOf(store, {});
+		const core::Vector3 delta{
+			static_cast<float>(Origin.X - now.X),
+			static_cast<float>(Origin.Y - now.Y),
+			static_cast<float>(Origin.Z - now.Z)
+		};
+		Origin = now;
+		if (delta == core::Vector3{}) return;
+		static const core::Name POSITION("Position");
+		static const core::Name CFRAME("CFrame");
+		for (Record &record : Records) {
+			// An instance with no placement has no position in the world, and
+			// one in a `ViewportFrame` has its own.
+			if (!store.Alive(record.Target) || !store.Has<scene::Transform>(record.Target) ||
+				scene::HasOwnSpace(store, record.Target))
+				continue;
+			for (TweenGoal &goal : record.Goals)
+				for (std::byte *end : {goal.Start, goal.Goal}) {
+					if (goal.Property == POSITION && goal.Type == ecs::PropertyType::Vector3) {
+						core::Vector3 position;
+						std::memcpy(&position, end, sizeof(position));
+						position = position + delta;
+						std::memcpy(end, &position, sizeof(position));
+					} else if (goal.Property == CFRAME && goal.Type == ecs::PropertyType::CFrame) {
+						core::CFrame frame;
+						std::memcpy(&frame, end, sizeof(frame));
+						frame.Position = frame.Position + delta;
+						std::memcpy(end, &frame, sizeof(frame));
+					}
+				}
+		}
+	}
+
 	void TweenTable::Advance(
 		ecs::Store &store, float delta, std::vector<ecs::Entity> &completed, std::vector<ecs::Entity> &dropped
 	) {
+		FollowOrigin(store);
+
 		// **One pass in creation order**, and both out-lists are appended in
 		// that order too - which is what makes two tweens finishing on one tick
 		// fire in the order the scripts made them.
@@ -396,7 +436,7 @@ namespace engine::script {
 
 				if (phase.Finished) {
 					// Kept rather than dropped, so the handle can play it again
-					// - which is what `MAXIMUM` reclaims when it has to.
+					// - which is what `KEPT` reclaims when it has to.
 					record.State = TweenState::Completed;
 					completed.push_back(record.Tween);
 				}
@@ -414,15 +454,12 @@ namespace engine::script {
 	}
 
 	TweenTable::Record *TweenTable::Find(ecs::Entity tween) {
-		// A linear walk, and it stays one while the cap is a thousand: this is
-		// reached once per `Play`, `Pause` or `Cancel`, which are script calls
-		// rather than per-tick work.
-		for (Record &record : Records) {
-			if (record.Tween == tween) {
-				return &record;
-			}
-		}
-		return nullptr;
+		// A linear walk from the newest, because a script plays the tween it has
+		// just made: a burst of thousands finds each one at once.
+		const auto found = std::find_if(Records.rbegin(), Records.rend(), [&](const Record &record) {
+			return record.Tween == tween;
+		});
+		return found != Records.rend() ? &*found : nullptr;
 	}
 
 	const TweenTable::Record *TweenTable::Find(ecs::Entity tween) const {

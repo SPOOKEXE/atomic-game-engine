@@ -6,6 +6,8 @@
 // microseconds and what makes a lost or reordered message something a test
 // *states* rather than something it waits for.
 
+#include "Noise.hpp"
+
 #include <engine/core/Random.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
@@ -52,7 +54,7 @@ namespace replication_test {
 	};
 	struct Tag {};
 	struct SnapshotPayload {
-		std::string Bytes = std::string(8192, 'a');
+		std::string Bytes = replication_test::NoisyText(8192, 'a');
 	};
 	void WriteSnapshotPayload(engine::core::ByteWriter &writer, const void *source, size_t count) {
 		const auto *rows = static_cast<const SnapshotPayload *>(source);
@@ -224,6 +226,24 @@ namespace replication_test {
 
 using namespace replication_test;
 
+// What the host makes for a client while its join is held is in the first blob,
+// not a delta behind it.
+TEST_CASE("a join waits until its host is ready", "[replication]") {
+	Pair pair;
+	bool ready = false;
+	pair.Authority_.SetJoinReady([&](ClientId, const Store &) { return ready; });
+	pair.Server.Set(pair.Server.Create(), Spot{});
+	CHECK_FALSE(pair.Join(8));
+	const Entity own = pair.Server.Create();
+	pair.Server.Set(own, Spot{3.0f, 4.0f});
+	ready = true;
+	for (int tick = 0; tick < 64 && !pair.Replica_.Joined(); tick++)
+		pair.Tick();
+	REQUIRE(pair.Replica_.Joined());
+	CHECK(pair.Replica_.Stats().Deltas == 0);
+	CHECK(pair.Client.Has<Spot>(own));
+}
+
 TEST_CASE("replica snapshots preserve the local simulation clock", "[replication][replica-clock]") {
 	Pair pair;
 	const Entity entity = pair.Server.Create();
@@ -248,8 +268,8 @@ TEST_CASE("replica snapshots preserve the local simulation clock", "[replication
 		engine::replication::SnapshotChunk chunk;
 		chunk.Tick = ++pair.Now;
 		chunk.Stage = stage;
-		chunk.TotalBytes = static_cast<uint32_t>(snapshot.Bytes().size());
-		chunk.Bytes.assign(snapshot.Bytes().begin(), snapshot.Bytes().end());
+		chunk.Bytes = engine::replication::PackSnapshot(snapshot.Bytes());
+		chunk.TotalBytes = static_cast<uint32_t>(chunk.Bytes.size());
 		engine::core::ByteWriter message;
 		WriteMessage(message, chunk);
 		REQUIRE(pair.Replica_.Receive(pair.Client, message.Bytes()) == ApplyStatus::Ok);
@@ -837,6 +857,47 @@ TEST_CASE("a tagged entity stops paying for a row the receiver derives", "[repli
 	CHECK(pair.Client.Get<Spot>(limb)->X == 2.0f);
 }
 
+TEST_CASE("any of a component's tags stops its deltas, observed or signed", "[replication]") {
+	// `scene.Transform` is derived on the far side for a limb and for each
+	// deform drawable, which are different tags. `Marked` and `Tag` stand in
+	// for two of them; the untagged row is the control.
+	const auto detection = GENERATE(ChangeDetection::Observed, ChangeDetection::Signature);
+	Pair pair;
+	pair.Authority_.Replicate(Name("replication_test.Spot"), detection);
+	pair.Authority_.Replicate(Name("replication_test.Marked"));
+	pair.Authority_.Replicate(Name("replication_test.Tag"));
+	pair.Authority_.SuppressWhenTagged(Name("replication_test.Spot"), Name("replication_test.Marked"));
+	pair.Authority_.SuppressWhenTagged(Name("replication_test.Spot"), Name("replication_test.Tag"));
+
+	const Entity plain = pair.Server.Create();
+	pair.Server.Set(plain, Spot{1, 0});
+	const Entity limb = pair.Server.Create();
+	pair.Server.Set(limb, Spot{2, 0});
+	pair.Server.Set(limb, Marked{1});
+	const Entity drawn = pair.Server.Create();
+	pair.Server.Set(drawn, Spot{3, 0});
+	pair.Server.Set(drawn, Tag{});
+	REQUIRE(pair.Join());
+
+	pair.Server.GetMutable<Spot>(plain)->X = 11;
+	pair.Server.GetMutable<Spot>(limb)->X = 22;
+	pair.Server.GetMutable<Spot>(drawn)->X = 33;
+	for (int beat = 0; beat < 4; beat++)
+		pair.Tick();
+	CHECK(pair.Client.Get<Spot>(plain)->X == 11);
+	CHECK(pair.Client.Get<Spot>(limb)->X == 2);
+	CHECK(pair.Client.Get<Spot>(drawn)->X == 3);
+
+	// An invalid name clears every tag, and the rows cross again.
+	pair.Authority_.SuppressWhenTagged(Name("replication_test.Spot"), Name());
+	pair.Server.GetMutable<Spot>(limb)->X = 23;
+	pair.Server.GetMutable<Spot>(drawn)->X = 34;
+	for (int beat = 0; beat < 4; beat++)
+		pair.Tick();
+	CHECK(pair.Client.Get<Spot>(limb)->X == 23);
+	CHECK(pair.Client.Get<Spot>(drawn)->X == 34);
+}
+
 TEST_CASE("an entity with no replicated component is not in the snapshot", "[replication]") {
 	// **A row with nothing in it still says how many entities the world holds.**
 	// Interest filters entities and `Replicate` filters components, and the
@@ -938,6 +999,30 @@ TEST_CASE("only what changed is sent after the join", "[replication]") {
 
 	// And nothing else moved with it.
 	REQUIRE(pair.Client.Get<Spot>(entities[8])->X == 8.0f);
+}
+
+TEST_CASE("a replica's listener hears a value the server changed", "[replication]") {
+	Pair pair;
+	const Entity still = pair.Server.Create();
+	const Entity moved = pair.Server.Create();
+	pair.Server.Set<Spot>(still, Spot{1.0f, 0.0f});
+	pair.Server.Set<Spot>(moved, Spot{2.0f, 0.0f});
+	REQUIRE(pair.Join());
+
+	std::vector<Entity> heard;
+	(void)pair.Client.OnChanged<Spot>([&](Store &, Entity entity, const Spot &) { heard.push_back(entity); });
+	pair.Server.GetMutable<Spot>(moved)->X = 9.0f;
+	pair.Tick();
+
+	// The delta landed between two ticks, and a tick clears before it runs.
+	pair.Client.ClearChanges();
+	pair.Client.FlushSignals();
+	REQUIRE(heard == std::vector<Entity>{moved});
+
+	// Told once, not on every tick after.
+	pair.Client.ClearChanges();
+	pair.Client.FlushSignals();
+	REQUIRE(heard.size() == 1);
 }
 
 TEST_CASE("an entity created after the join reaches the client", "[replication]") {
@@ -2188,6 +2273,58 @@ TEST_CASE("a spawned entity is not put in the tree until its tick is whole", "[r
 	CHECK(pair.Client.ParentOf(child) == room);
 }
 
+// The budget may leave some of an entity's rows for later ticks, and each of those
+// ticks is whole. What is in the tree has every row the server has for it, because
+// a script acts on an instance the moment it sees one.
+TEST_CASE("a spawned entity is not put in the tree before all of its rows", "[replication]") {
+	AuthoritySettings settings;
+	settings.BytesPerTick = 400;
+	settings.ChunkBytes = 200;
+	Pair pair;
+	pair.Authority_ = Authority(settings);
+	pair.Handle = pair.Authority_.Admit();
+	for (const char *name : {"ecs.Hierarchy", "replication_test.Spot", "replication_test.Marked"})
+		pair.Authority_.Replicate(Name(name), ChangeDetection::Signature);
+	const Entity room = pair.Server.Create();
+	pair.Server.Set(room, engine::ecs::Hierarchy{});
+	pair.Server.Set(room, Spot{});
+	REQUIRE(pair.Join());
+
+	std::vector<Entity> made;
+	for (int index = 0; index < 60; index++) {
+		const Entity child = pair.Server.Create();
+		pair.Server.Set(child, engine::ecs::Hierarchy{});
+		REQUIRE(pair.Server.SetParent(child, room));
+		pair.Server.Set(child, Spot{1.0f, 2.0f});
+		pair.Server.Set(child, Marked{7});
+		made.push_back(child);
+	}
+
+	const bool lossy = GENERATE(false, true);
+	CAPTURE(lossy);
+	uint32_t sent = 0;
+	size_t shown = 0;
+	int ticks = 0;
+	for (; ticks < 600 && shown < made.size(); ticks++) {
+		// Only values can be lost. What was created goes on the reliable channel.
+		pair.Tick([&](size_t index) {
+			const auto kind =
+				engine::replication::PeekMessageKind(pair.Authority_.Outgoing(pair.Handle)[index]);
+			return lossy && kind == engine::replication::MessageKind::Delta &&
+				   Random::Float(sent++, 7) < 0.3f;
+		});
+		shown = 0;
+		for (const Entity child : made) {
+			if (!pair.Client.Alive(child) || pair.Client.ParentOf(child) == Entity{}) continue;
+			shown++;
+			CHECK(pair.Client.Has<Spot>(child));
+			CHECK(pair.Client.Has<Marked>(child));
+		}
+	}
+	CHECK(shown == made.size());
+	CHECK(ticks > 3);
+}
+
 // **A bound, because content that never appears is worse than content that
 // appears in two steps.** The release is meant to come from a tick completing;
 // if partial deltas keep arriving and none ever does, holding for ever would
@@ -2211,13 +2348,112 @@ TEST_CASE("an entity held too long is shown anyway", "[replication]") {
 
 	// Nothing ever completes. Every one of these is a part of a later tick that
 	// says nothing about the child.
-	for (uint16_t part = 1; part <= 12; part++) {
+	for (uint16_t part = 1; part <= 130; part++) {
 		(void)pair.Replica_.Receive(
 			pair.Client, replication_test::ParentPart(tick + part, 0, false, Entity{}, Entity{})
 		);
 	}
 
 	CHECK(pair.Client.ParentOf(child) == room);
+}
+
+// The bandwidth budget orders rows by what they are worth and not by the tree, so
+// a child's parent can arrive a whole tick before the parent's own row does. That
+// tick is acknowledged, so nobody sends the child's again.
+TEST_CASE("a child waits for a parent whose own row comes in a later tick", "[replication]") {
+	Pair pair;
+	const Entity room = pair.Server.Create();
+	pair.Server.Set<Spot>(room, Spot{1.0f, 0.0f});
+	REQUIRE(pair.Join());
+	pair.Client.Set<engine::ecs::Hierarchy>(room, engine::ecs::Hierarchy{});
+
+	const Entity model = pair.Server.Create();
+	const Entity child = pair.Server.Create();
+	uint64_t tick = pair.Now + 1;
+	const auto receive = [&](const std::vector<std::byte> &message) {
+		REQUIRE(pair.Replica_.Receive(pair.Client, message) == ApplyStatus::Ok);
+	};
+	const auto parent = [&](Entity entity, Entity under) {
+		receive(replication_test::ParentPart(tick++, 0, true, entity, under));
+	};
+	receive(replication_test::Spawn(tick, model));
+	receive(replication_test::Spawn(tick, child));
+
+	// One part, and more parts than an arrival is held for.
+	const uint16_t parts = GENERATE(as<uint16_t>{}, 1, 32);
+	for (uint16_t part = 0; part < parts; part++) {
+		const bool names = part == parts / 8;
+		receive(
+			replication_test::ParentPart(
+				tick, part, part + 1 == parts, names ? child : Entity{}, names ? model : Entity{}
+			)
+		);
+	}
+	tick++;
+	CHECK(pair.Replica_.Applied() == tick - 1);
+	CHECK(pair.Client.ParentOf(child) == Entity{});
+	CHECK(pair.Replica_.Stats().Waiting == 1);
+
+	SECTION("and goes under it then") {
+		parent(Entity{}, Entity{});
+		CHECK(pair.Client.ParentOf(child) == Entity{});
+		parent(model, room);
+		CHECK(pair.Client.ParentOf(model) == room);
+		CHECK(pair.Client.ParentOf(child) == model);
+	}
+	SECTION("unless it has been sent somewhere else since") {
+		parent(child, room);
+		CHECK(pair.Client.ParentOf(child) == room);
+		parent(model, room);
+		CHECK(pair.Client.ParentOf(child) == room);
+	}
+	SECTION("or one of the two is gone") {
+		engine::replication::Structure structure;
+		structure.Tick = tick;
+		structure.Destroyed.push_back(GENERATE(true, false) ? model : child);
+		engine::core::ByteWriter message;
+		WriteMessage(message, structure);
+		receive({message.Bytes().begin(), message.Bytes().end()});
+	}
+	CHECK(pair.Replica_.Stats().Waiting == 0);
+	CHECK(pair.Replica_.Stats().Orphaned == 0);
+}
+
+TEST_CASE("an arrival moved before its tick is whole goes where it was moved", "[replication]") {
+	Pair pair;
+	const Entity first = pair.Server.Create();
+	const Entity second = pair.Server.Create();
+	for (const Entity entity : {first, second})
+		pair.Server.Set<Spot>(entity, Spot{});
+	REQUIRE(pair.Join());
+	for (const Entity entity : {first, second})
+		pair.Client.Set<engine::ecs::Hierarchy>(entity, engine::ecs::Hierarchy{});
+	pair.Client.ObserveTree();
+
+	const Entity child = pair.Server.Create();
+	const uint64_t tick = pair.Now + 1;
+	const Entity moved = GENERATE(true, false) ? second : Entity{};
+	for (const std::vector<std::byte> &message :
+		 {replication_test::Spawn(tick, child),
+		  replication_test::ParentPart(tick, 0, false, child, first),
+		  replication_test::ParentPart(tick + 1, 0, false, child, moved)})
+		REQUIRE(pair.Replica_.Receive(pair.Client, message) == ApplyStatus::Ok);
+	CHECK(pair.Client.ParentOf(child) == Entity{});
+	REQUIRE(
+		pair.Replica_.Receive(
+			pair.Client, replication_test::ParentPart(tick + 1, 1, true, Entity{}, Entity{})
+		) == ApplyStatus::Ok
+	);
+	CHECK(pair.Client.ParentOf(child) == moved);
+
+	// Whoever watches the tree hears where it went, and nothing of the holding.
+	std::vector<engine::ecs::TreeChange> heard;
+	pair.Client.TakeTreeChanges(heard);
+	REQUIRE(heard.size() == (moved == Entity{} ? 0 : 1));
+	if (!heard.empty()) {
+		CHECK(heard.front().From == Entity{});
+		CHECK(heard.front().To == moved);
+	}
 }
 
 TEST_CASE(
@@ -2240,8 +2476,8 @@ TEST_CASE(
 	REQUIRE(pair.Server.Save(snapshot));
 	engine::replication::SnapshotChunk chunk;
 	chunk.Tick = ++pair.Now;
-	chunk.TotalBytes = static_cast<uint32_t>(snapshot.Size());
-	chunk.Bytes.assign(snapshot.Bytes().begin(), snapshot.Bytes().end());
+	chunk.Bytes = engine::replication::PackSnapshot(snapshot.Bytes());
+	chunk.TotalBytes = static_cast<uint32_t>(chunk.Bytes.size());
 	engine::core::ByteWriter replacement;
 	WriteMessage(replacement, chunk);
 	REQUIRE(pair.Replica_.Receive(pair.Client, replacement.Bytes()) == ApplyStatus::Ok);
@@ -2494,8 +2730,8 @@ TEST_CASE(
 	preface.Stage = engine::replication::SnapshotStage::Preface;
 	preface.Tick = tick;
 	preface.Revision = oldRevision;
-	preface.TotalBytes = static_cast<uint32_t>(snapshot.Bytes().size());
-	preface.Bytes.assign(snapshot.Bytes().begin(), snapshot.Bytes().end());
+	preface.Bytes = engine::replication::PackSnapshot(snapshot.Bytes());
+	preface.TotalBytes = static_cast<uint32_t>(preface.Bytes.size());
 
 	pair.Server.RemoveResource<Secret>();
 	pair.Authority_.Publish(pair.Server, tick);
@@ -2873,7 +3109,7 @@ TEST_CASE(
 }
 
 TEST_CASE(
-	"a content revision skips encoding unchanged rows and still sends edits",
+	"a content revision signs rows without encoding them and still sends edits",
 	"[replication][observed][same-tick]"
 ) {
 	Pair pair;
@@ -2887,7 +3123,9 @@ TEST_CASE(
 		retained->Bytes = value;
 		retained->Revision++;
 		pair.Authority_.Publish(pair.Server, pair.Now);
-		CHECK(pair.Authority_.Stats().SignedBytes > 0);
+		// The moved revision alone says the row changed; it is encoded only
+		// to be sent.
+		CHECK(pair.Authority_.Stats().SignedBytes == 0);
 		REQUIRE_FALSE(pair.Authority_.Outgoing(pair.Handle).empty());
 		for (const auto &bytes : pair.Authority_.Outgoing(pair.Handle))
 			REQUIRE(pair.Replica_.Receive(pair.Client, bytes) == ApplyStatus::Ok);

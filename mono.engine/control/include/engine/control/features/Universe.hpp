@@ -187,6 +187,13 @@ namespace engine::control {
 					{"Max", json{{"X", value.Max.X}, {"Y", value.Max.Y}}},
 				};
 			}
+			case PropertyType::Ray: {
+				const auto &value = *reinterpret_cast<const core::Ray *>(bytes);
+				const auto point = [](const core::Vector3 &at) {
+					return json{{"X", at.X}, {"Y", at.Y}, {"Z", at.Z}};
+				};
+				return json{{"Origin", point(value.Origin)}, {"Direction", point(value.Direction)}};
+			}
 			// A curve is an array of named stops, by the same rule again: an array
 			// of bare triples would need a schema to read and this does not.
 			//
@@ -254,8 +261,12 @@ namespace engine::control {
 			return ValueToJson(property.Type, bytes);
 		}
 
-		// Every property a class declares, its own and its bases'.
-		json ReadProperties(Store &store, ecs::Entity instance) {
+		// The most instances one `instance_get` reads, as a tool runs inside a frame.
+		constexpr size_t MAXIMUM_INSTANCES = 256;
+
+		// Every property a class declares, its own and its bases', or those that
+		// `wanted` names when it is given.
+		json ReadProperties(Store &store, ecs::Entity instance, const json *wanted = nullptr) {
 			json out = json::object();
 			const ClassId klass = store.ClassOf(instance);
 			if (!klass.IsValid()) {
@@ -263,9 +274,15 @@ namespace engine::control {
 			}
 
 			for (const PropertyDescriptor &property : Classes::Describe(klass).Properties) {
+				const std::string_view name = property.Name.Text();
+				if (wanted != nullptr && std::ranges::none_of(*wanted, [&](const json &one) {
+						return one.get_ref<const std::string &>() == name;
+					})) {
+					continue;
+				}
 				json value = ReadProperty(store, instance, property);
 				if (!value.is_null()) {
-					out[std::string(property.Name.Text())] = std::move(value);
+					out[std::string(name)] = std::move(value);
 				}
 			}
 			return out;
@@ -663,6 +680,21 @@ namespace engine::control {
 				};
 				break;
 			}
+			case PropertyType::Ray: {
+				if (!fields(value, {}, {"Origin", "Direction"})) return false;
+				const json origin = value.value("Origin", json::object());
+				const json direction = value.value("Direction", json::object());
+				if (!fields(origin, {"X", "Y", "Z"}) || !fields(direction, {"X", "Y", "Z"})) return false;
+				const auto point = [&](const json &at) {
+					return core::Vector3{
+						number(at.value("X", json(0.0)), 0.0f),
+						number(at.value("Y", json(0.0)), 0.0f),
+						number(at.value("Z", json(0.0)), 0.0f),
+					};
+				};
+				*reinterpret_cast<core::Ray *>(bytes) = core::Ray{point(origin), point(direction)};
+				break;
+			}
 			case PropertyType::NumberRange:
 				if (!fields(value, {"Min", "Max"})) {
 					return false;
@@ -989,11 +1021,25 @@ namespace engine::control {
 
 		Add(Tool{
 			"instance_get",
-			"Every property of one instance, by the id world_tree reported.",
+			"Every property of one instance, by the id world_tree reported. Give `properties` to read "
+			"only those. Give `ids` instead of `id` to read up to 256 instances at once: `instances` "
+			"then has one answer for each, in order, with null for an id that is gone.",
 			[] {
 				json schema = WorldSchema();
-				schema["properties"]["id"] = json{{"type", "integer"}, {"description", "The entity id."}};
-				schema["required"] = json::array({"id"});
+				json &properties = schema["properties"];
+				properties["id"] = json{{"type", "integer"}, {"description", "The entity id."}};
+				properties["ids"] = json{
+					{"type", "array"},
+					{"items", json{{"type", "integer"}}},
+					{"minItems", 1},
+					{"maxItems", MAXIMUM_INSTANCES},
+					{"description", "Entity ids, in place of `id`."}
+				};
+				properties["properties"] = json{
+					{"type", "array"},
+					{"items", json{{"type", "string"}}},
+					{"description", "Names of the properties to read. One a class lacks is left out."}
+				};
 				return schema;
 			},
 			[worlds](const json &arguments, std::string &failure) -> json {
@@ -1001,36 +1047,57 @@ namespace engine::control {
 				if (!failure.empty()) {
 					return nullptr;
 				}
-				if (!arguments.contains("id") || !arguments["id"].is_number_unsigned()) {
-					failure = "instance_get needs an `id` - take one from world_tree";
+				const bool many = arguments.contains("ids");
+				const json ids =
+					many ? arguments["ids"] : json::array({arguments.value("id", json(nullptr))});
+				if (many && arguments.contains("id")) {
+					failure = "instance_get takes `id` or `ids`, not both";
+					return nullptr;
+				}
+				if (!ids.is_array() || ids.empty() || ids.size() > MAXIMUM_INSTANCES ||
+					!std::ranges::all_of(ids, [](const json &id) { return id.is_number_unsigned(); })) {
+					failure = many ? "`ids` needs 1 to " + std::to_string(MAXIMUM_INSTANCES) +
+										 " entity ids - take them from world_tree"
+								   : "instance_get needs an `id` - take one from world_tree";
+					return nullptr;
+				}
+				const json *wanted = arguments.contains("properties") ? &arguments["properties"] : nullptr;
+				if (wanted != nullptr &&
+					(!wanted->is_array() ||
+					 !std::ranges::all_of(*wanted, [](const json &one) { return one.is_string(); }))) {
+					failure = "`properties` must be a list of property names";
 					return nullptr;
 				}
 
-				const ecs::Entity instance(arguments["id"].get<uint64_t>());
-				json out;
-				bool found = false;
-
+				json found = json::array();
 				worlds->Enter(world, [&](Store &store) {
-					if (!store.Alive(instance)) {
-						return;
-					}
-					found = true;
-					out = json{
-						{"id", instance.Id},
-						{"store", store.Identity()},
-						{"name", std::string(store.InstanceNameOf(instance).Text())},
-						{"properties", ReadProperties(store, instance)},
-					};
-					if (const ClassId klass = store.ClassOf(instance); klass.IsValid()) {
-						out["class"] = std::string(Classes::Describe(klass).Name.Text());
+					for (const json &id : ids) {
+						const ecs::Entity instance(id.get<uint64_t>());
+						if (!store.Alive(instance)) {
+							found.push_back(nullptr);
+							continue;
+						}
+						json out{
+							{"id", instance.Id},
+							{"store", store.Identity()},
+							{"name", std::string(store.InstanceNameOf(instance).Text())},
+							{"properties", ReadProperties(store, instance, wanted)},
+						};
+						if (const ClassId klass = store.ClassOf(instance); klass.IsValid()) {
+							out["class"] = std::string(Classes::Describe(klass).Name.Text());
+						}
+						found.push_back(std::move(out));
 					}
 				});
 
-				if (!found) {
-					failure = "no instance " + std::to_string(instance.Id) + " in that world";
+				if (many) {
+					return json{{"instances", std::move(found)}};
+				}
+				if (found[0].is_null()) {
+					failure = "no instance " + std::to_string(ids[0].get<uint64_t>()) + " in that world";
 					return nullptr;
 				}
-				return out;
+				return std::move(found[0]);
 			},
 		});
 

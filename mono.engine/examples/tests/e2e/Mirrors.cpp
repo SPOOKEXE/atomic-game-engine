@@ -643,8 +643,7 @@ TEST_CASE("the four-world mirrors scene varies by world", "[examples][scene][wor
 // ball's inside, which looks exactly like a pane that reflects nothing.
 //
 // The bounce depth is pinned at one. Every pane of a ball can see most of the
-// others, so the automatic depth would climb every level and the passes would
-// multiply.
+// others, so each further level would multiply the passes.
 TEST_CASE("the mirror ball is a closed sphere of outward triangle mirrors", "[examples][scene][mirrors]") {
 	const StagedAssets assets;
 

@@ -341,10 +341,8 @@ TEST_CASE(
 			authority->Authority().Replicate(
 				core::Name(component.Name), component.Detection, component.Resource
 			);
-			if (!component.Suppressor.empty())
-				authority->Authority().SuppressWhenTagged(
-					core::Name(component.Name), core::Name(component.Suppressor)
-				);
+			for (const std::string_view tag : component.Suppressors)
+				authority->Authority().SuppressWhenTagged(core::Name(component.Name), core::Name(tag));
 		}
 		authority->OnUserMessage([&](replication::ClientId, std::span<const std::byte> bytes) {
 			game::PortalSessionMessage message;

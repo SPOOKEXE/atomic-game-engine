@@ -12,6 +12,9 @@
 #include <client/Options.hpp>
 #include <cstddef>
 #include <span>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace engine::render {
 	class OverlayImage;
@@ -40,11 +43,21 @@ namespace client {
 	// Keyboard navigation state for the shipped client's ESC settings menu.
 	class SettingsMenu {
 	  public:
-		// The number of built-in presentation capability toggles.
-		static constexpr size_t BUILTIN_TOGGLES = 4;
+		// The number of built-in rows before the script-authored ones: the
+		// presentation toggles and the language.
+		static constexpr size_t BUILTIN_ROWS = 5;
 
 		// The number of fixed rows, including close and quit.
-		static constexpr size_t FIXED_ROWS = 6;
+		static constexpr size_t FIXED_ROWS = 7;
+
+		// Gives the language row what it cycles through.
+		//
+		// @param locales The locales the shown world has text in.
+		// @param system  The locale an empty `Options::Locale` follows.
+		void SetLocales(std::vector<std::string> locales, std::string_view system);
+
+		// What the language row reads.
+		std::string LanguageRow(const Options &settings) const;
 
 		// Opens a closed menu or closes an open one.
 		void Toggle();
@@ -69,6 +82,8 @@ namespace client {
 	  private:
 		bool Open = false;
 		size_t Selection = 0;
+		std::vector<std::string> Locales;
+		std::string System;
 	};
 
 	// Draws the menu into the renderer-independent host overlay.

@@ -13,8 +13,10 @@
 #include <engine/core/types/Color3.hpp>
 #include <engine/gui/Enums.hpp>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -34,12 +36,50 @@ namespace engine::gui {
 	// Largest accepted text em size in logical pixels.
 	constexpr float MAXIMUM_SHAPED_PIXEL_SIZE = 4096.0f;
 
-	// The paragraph direction supplied to Unicode bidirectional resolution.
-	enum class TextDirection : uint8_t {
-		Automatic,
-		LeftToRight,
-		RightToLeft,
+	// Largest number of OpenType features one text may select.
+	constexpr size_t MAXIMUM_TEXT_FEATURES = 16;
+
+	// One OpenType feature setting applied to a whole text.
+	struct TextFeature {
+		// The four-byte OpenType tag, first character in the high byte.
+		uint32_t Tag = 0;
+		// Zero turns the feature off, one turns it on, and a larger number picks
+		// an alternate from a feature that has several.
+		uint32_t Value = 0;
 	};
+
+	// Why an OpenType feature list was refused.
+	enum class TextFeatureStatus : uint8_t {
+		Ok,
+		// Not a comma-separated list of features, or too long a one.
+		Malformed,
+		// A bracketed character range, such as `zero[1:3]`.
+		Partial,
+	};
+
+	// The bounded result of reading an OpenType feature list.
+	struct TextFeatures {
+		// Accepted settings. Only the first Count entries are meaningful.
+		std::array<TextFeature, MAXIMUM_TEXT_FEATURES> Values{};
+		// Number of accepted settings. Zero whenever Status is not Ok.
+		size_t Count = 0;
+		// Outcome of the read.
+		TextFeatureStatus Status = TextFeatureStatus::Ok;
+
+		// The accepted settings.
+		std::span<const TextFeature> View() const {
+			return std::span(Values).first(Count);
+		}
+	};
+
+	// Reads a comma-separated feature list such as `zero, ss03, -kern, salt=2`.
+	//
+	// One bad entry refuses the whole list, so a text is never drawn with half of
+	// what its author asked for.
+	//
+	// @param list The authored list. Empty selects nothing and is accepted.
+	// @return The settings, or the reason there are none.
+	TextFeatures ParseTextFeatures(std::string_view list);
 
 	// Why a shape request produced no reusable result.
 	enum class TextShapeStatus : uint8_t {
@@ -75,9 +115,32 @@ namespace engine::gui {
 		uint64_t Signature() const;
 
 	  private:
-		std::vector<FontPackageFace> Entries;
+		// Shared, so a copy of a package costs no font bytes. `Add` writes in
+		// place only while no copy shares it.
+		std::shared_ptr<std::vector<FontPackageFace>> Entries;
 		uint64_t Fingerprint = 1469598103934665603ull;
 	};
+
+	// The em size, in 26.6 fixed point, that makes a face's ascent and descent
+	// together fill `linePixels`.
+	//
+	// Every place that opens a face to shape or rasterise it sizes it with this,
+	// or the glyphs would not match their advances.
+	//
+	// @param unitsPerEm The face's units per em, and `ascender` and `descender` in
+	//        those units, the descender negative.
+	constexpr int32_t EmForLine(uint16_t unitsPerEm, int16_t ascender, int16_t descender, float linePixels) {
+		const int line = int{ascender} - int{descender};
+		const float share = line > 0 ? static_cast<float>(unitsPerEm) / static_cast<float>(line) : 1.0f;
+		return static_cast<int32_t>(linePixels * share * 64.0f + 0.5f);
+	}
+
+	// The faces staged beside the program, one per `FontFace` role, then the
+	// symbol faces every role falls back to.
+	//
+	// Reads the files on each call. A missing file leaves its face out, and a
+	// package with no face at all means text is drawn unshaped.
+	FontPackage BundledFontPackage();
 
 	// One glyph placed in logical pixels. `SourceByte` identifies its UTF-8
 	// cluster in the original string; the index is local to `Face`.
@@ -216,8 +279,11 @@ namespace engine::gui {
 		FontFace Role = FontFace::Regular;
 		// Paragraph direction policy.
 		TextDirection Direction = TextDirection::Automatic;
-		// Requested em size in logical pixels.
+		// Requested line height in logical pixels. `EmForLine` gives the em.
 		float PixelSize = 16.0f;
+		// OpenType settings applied to every glyph. Entries past
+		// MAXIMUM_TEXT_FEATURES are ignored.
+		std::span<const TextFeature> Features = {};
 	};
 
 	// Shapes UTF-8 with only package faces. It refuses malformed or over-limit

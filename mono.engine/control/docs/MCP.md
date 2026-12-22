@@ -2,7 +2,7 @@
 
 Atomic exposes a Model Context Protocol surface for inspecting and controlling a
 running engine. An MCP client and the typed Python client in the sibling
-`datafactories-docs/api.py` use the same tool table, schemas, and engine
+`datafactories-docs/old_code/code/api.py` use the same tool table, schemas, and engine
 validation. There is no private Python execution path around the engine.
 
 This document describes rows and lifecycle behavior shipped by the running
@@ -135,7 +135,7 @@ Every row is described by the running program and is callable only when listed.
 | Discovery | `negotiate` | Read the exact advertised operation, capability, and limit contract before using an optional feature. |
 | Engine and worlds | `engine_info`, `world_list`, `world_tree` | Identify this engine and inspect the available worlds and bounded instance tree. |
 | Instances and components | `instance_get`, `instance_set`, `entity_create`, `entity_destroy`, `engine_components`, `component_list`, `entity_query`, `component_get`, `component_set` | Inspect and edit authoritative entities, class properties, and engine or world component schemas. |
-| Input automation | `emulate_mouse_move`, `emulate_click`, `emulate_mouse_wheel`, `emulate_key`, `emulate_text` | Queue semantic pointer, keyboard, and UTF-8 text input through an interactive host's normal event boundary. |
+| Input automation | `emulate_mouse_move`, `emulate_click`, `emulate_mouse_wheel`, `emulate_key`, `emulate_text`, `emulate_touch` | Queue semantic pointer, keyboard, UTF-8 text and finger input through an interactive host's normal event boundary. |
 | Profiling | `profile_frame` | Read bounded frame-profile data. |
 | Architecture | `layer_table`, `module_get`, `module_may_link` | Inspect the compiled module graph and whether a proposed edge is allowed. |
 | Script surface | `class_list`, `class_get`, `script_check` | Discover class properties and type-check bounded Luau input without evaluating it. |
@@ -146,7 +146,8 @@ Every row is described by the running program and is callable only when listed.
 `engine_components`, `component_list`, and `instance_get` answer different
 questions. `engine_components` is the sealed process-wide storage catalogue.
 `component_list` is what one world declares and how many entities use each
-component. `instance_get` is the class and property projection for one entity.
+component. `instance_get` is the class and property projection for one entity, or
+for up to 256 with `ids`; `properties` names the ones to read.
 
 `entity_create`, `entity_destroy`, `instance_set`, and `component_set` change
 only an authoritative world. A replicated world refuses those writes. Use
@@ -192,7 +193,9 @@ scene operations reject stale input with `version_conflict`. A reset or restore
 can create a fresh epoch, so an earlier revision is invalid after it. A snapshot
 is immutable, but does not replace the revision fence on later calls.
 
-Factory lifecycle mutations use a bounded replay ledger. Assign one stable
+Factory lifecycle mutations use a replay ledger bounded to 16384 operations and
+256 MiB of requests for each host. A full ledger refuses every new operation
+with `operation_id_capacity`; start another host then. Assign one stable
 `operation_id` to each intended mutation. On a timeout after a request may have
 reached the host, retry the same tool with the exact same wire arguments and
 operation ID. The host returns the recorded outcome. The same ID with different
@@ -210,7 +213,7 @@ from the client process.
 ## Scene, export, and capture reference
 
 These rows are added only when the host has the backing scene or renderer
-service. The typed methods in `datafactories-docs/api.py` call the chunk and
+service. The typed methods in `datafactories-docs/old_code/code/api.py` call the chunk and
 release rows automatically where appropriate.
 
 | Group | Tools | Purpose |

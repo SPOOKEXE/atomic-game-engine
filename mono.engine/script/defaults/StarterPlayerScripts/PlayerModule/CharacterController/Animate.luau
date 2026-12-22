@@ -22,9 +22,10 @@
 -- Default graph: a StateMachine over ctx.State with states Idle, Move
 -- (BlendSpace2D over the velocity in the character's frame: Walk and Run
 -- forward, and WalkBackward, StrafeLeft and StrafeRight at both walk and run
--- radius; speed-matched, sync group "Locomotion"), Jump, Fall, Land, Climb
--- and Dead (no clip, every track fades out); an "UpperBody" layer at Action
--- priority holding the "Action" slot, masked to `Animate.UpperBody`; and a
+-- radius; speed-matched, sync group "Locomotion"), Jump, Fall, Land, Climb,
+-- Sit and Dead (no clip, every track fades out; a ragdoll and a platform stand use it too); an
+-- "UpperBody" layer at Action priority holding the "Action" slot, masked to
+-- `Animate.UpperBody`; and a
 -- "FullBody" layer at Override priority holding the "FullBody" slot. Facing
 -- comes from ctx, so a character facing one way and moving another (shift
 -- lock, first person) strafes or backpedals.
@@ -108,10 +109,14 @@ function Animate.DefaultGraph(): AnimationGraph.Node
 				Fall = G.Clip("Fall", { Looped = true }),
 				Land = G.Clip("Land"),
 				Climb = G.Clip("Climb", { Looped = true, SpeedParameter = "ClimbSpeed", ReferenceSpeed = 8 }),
+				Sit = G.Clip("Sit", { Looped = true }),
 				Dead = G.Empty(),
 			},
 			Transitions = {
 				{ From = "*", To = "Dead", When = onState("Dead"), Duration = 0.2 },
+				{ From = "*", To = "Sit", When = onState("Seated"), Duration = 0.2 },
+				{ From = "*", To = "Dead", When = onState("Ragdoll"), Duration = 0.1 },
+				{ From = "*", To = "Dead", When = onState("PlatformStanding"), Duration = 0.1 },
 				{ From = "*", To = "Jump", When = onState("Jumping"), Duration = 0.1 },
 				{ From = "*", To = "Fall", When = onState("Freefall"), Duration = 0.2 },
 				{ From = "*", To = "Climb", When = onState("Climbing"), Duration = 0.2 },
@@ -165,7 +170,12 @@ local planRevision = 0
 local compiledAt = -1
 
 -- What Animate keeps per character: the graph runtime and its parameters.
-type Holder = { Runtime: AnimationGraph.Runtime?, Parameters: AnimationGraph.Parameters? }
+type Holder = {
+	Runtime: AnimationGraph.Runtime?,
+	Parameters: AnimationGraph.Parameters?,
+	-- The plan whose clips are for another rig than this body's.
+	Refused: AnimationGraph.Plan?,
+}
 
 -- Per-character holders when the engine hands no `ctx.Graph`.
 local holders: { [Instance]: Holder } = setmetatable({}, { __mode = "k" }) :: any
@@ -441,7 +451,20 @@ function Animate.Step(ctx: any)
 		if runtime ~= nil then
 			AnimationGraph.Destroy(runtime)
 		end
-		runtime = AnimationGraph.New(current, animator)
+		-- A body on another rig keeps the poses its own scripts give it.
+		if holder.Refused == current then
+			return
+		end
+		local fits, made = pcall(AnimationGraph.New, current, animator)
+		if not fits then
+			if string.find(tostring(made), "RigId", 1, true) == nil then
+				error(made, 0)
+			end
+			holder.Refused = current
+			holder.Runtime = nil
+			return
+		end
+		runtime = made :: AnimationGraph.Runtime
 		holder.Runtime = runtime
 	end
 	assert(runtime ~= nil)

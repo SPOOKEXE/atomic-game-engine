@@ -89,8 +89,6 @@ TEST_CASE("renderer inspection state is usable before a device exists", "[render
 	renderer.Inspect(colour);
 	CHECK(renderer.Inspecting() == colour);
 	CHECK_FALSE(renderer.Readback().IsValid());
-	CHECK(renderer.PassTimings().empty());
-	CHECK(renderer.PassWallTimes().empty());
 	CHECK_FALSE(renderer.Timed());
 	renderer.Inspect({});
 	CHECK_FALSE(renderer.Inspecting().IsValid());

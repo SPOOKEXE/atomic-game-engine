@@ -57,6 +57,7 @@
 #include <engine/replication/Replica.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/CameraContinuation.hpp>
+#include <engine/scene/characters/ToolActivation.hpp>
 #include <engine/script/ComputeBridgeFwd.hpp>
 #include <engine/script/PortalTransfer.hpp>
 #include <engine/script/TextChatService.hpp>
@@ -366,19 +367,31 @@ namespace studio {
 		uint64_t WeatherPublication_ = 0;
 		std::weak_ptr<engine::script::Runtime> ReplicaRuntime_;
 
-		// Copied client envelopes, drained at the next authority script barrier.
-		struct PendingRemoteEvent {
-			engine::replication::ClientId Sender;
-			std::vector<std::byte> Bytes;
-		};
-		std::vector<PendingRemoteEvent> RemoteEvents_;
-		size_t RemoteEventBytes_ = 0;
+		// RemoteEvent envelopes crossing this link, copied out of one world and
+		// accepted into the other within the same step.
+		std::vector<std::vector<std::byte>> RemoteRequests_;
+		std::vector<std::vector<std::byte>> RemotePushes_;
 
 		// Chat crossing this link: the replica's queued sends, submitted at the
 		// authority as `Player_`, and the messages addressed to `Player_`,
 		// accepted into the replica. Copies, never handles.
 		std::vector<engine::script::TextChatSendRequest> ChatSends_;
 		std::vector<engine::script::TextChatMessage> ChatInbox_;
+
+		// The locale the replica shows, told to the authority as `Player_`'s.
+		std::string Locale_;
+
+		// The replica's queued uses of the held tool, offered to the authority
+		// as `Player_`.
+		std::vector<engine::scene::ToolActivationRequest> ToolUses_;
+
+		// The replica's teleport requests, and the answers and progress reports
+		// coming back, framed by `game/TeleportFollow.hpp` as a socket would
+		// carry them.
+		std::vector<std::vector<std::byte>> TeleportRequests_;
+		std::vector<std::vector<std::byte>> TeleportInbox_;
+		// How far into the authority's teleport log this client has been told.
+		uint64_t TeleportCursor_ = 1;
 
 		// The player this client was given, in the authority's world.
 		engine::ecs::Entity Player_;

@@ -2,18 +2,13 @@
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/EnumTable.hpp>
 #include <engine/ecs/Store.hpp>
-#include <engine/scene/Components.hpp>
-#include <engine/scene/Services.hpp>
-#include <engine/scene/characters/Characters.hpp>
 #include <engine/script/Codec.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/TeleportRequest.hpp>
-#include <engine/world/Postbox.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
-#include <random>
 #include <string>
 #include <utility>
 #include <vector>
@@ -21,9 +16,6 @@
 namespace engine::script {
 
 	namespace {
-		namespace scene = engine::scene;
-		using world::Postbox;
-		using world::Ticket;
 		constexpr size_t MAXIMUM_PENDING_TELEPORT_REQUESTS = 16;
 		constexpr size_t MAXIMUM_TELEPORT_REQUEST_DATA_BYTES = 64u * 1024u;
 		constexpr uint64_t MAXIMUM_SCRIPT_TELEPORT_REQUEST_ID = (uint64_t{1} << 53) - 1;
@@ -47,31 +39,10 @@ namespace engine::script {
 			}
 		}
 
-		// Handoffs belong to live connections, so a restored world starts with none.
-		void ReadTeleportHandoffs(core::ByteReader &, void *destination, size_t count) {
-			auto *handoffs = static_cast<TeleportHandoffs *>(destination);
-			for (size_t index = 0; index < count; index++) {
-				handoffs[index] = {};
-			}
-		}
-
-		// 32 bytes from the operating system's generator, as hex.
-		std::string DrawHandoffToken() {
-			std::random_device device;
-			std::string token;
-			token.reserve(64);
-			constexpr char DIGITS[] = "0123456789abcdef";
-			for (int word = 0; word < 8; word++) {
-				const uint32_t value = device();
-				for (int shift = 28; shift >= 0; shift -= 4)
-					token.push_back(DIGITS[(value >> shift) & 0xF]);
-			}
-			return token;
-		}
-
 		HostValue HostValueOf(const ScriptValue &value) {
 			switch (value.Tag) {
 			case ValueTag::Nil:
+			case ValueTag::Instance:
 				return {};
 			case ValueTag::False:
 				return HostValue::Of(false);
@@ -112,8 +83,12 @@ namespace engine::script {
 				}
 				return result;
 			}
+			default: {
+				HostValue result(HostTag::Data);
+				result.Data = std::make_shared<const ScriptValue>(value);
+				return result;
 			}
-			return {};
+			}
 		}
 
 		TeleportRequestResult Invalid(std::string message) {
@@ -142,19 +117,20 @@ namespace engine::script {
 		ecs::Components::Register<TeleportRequestOutbox>(
 			"script.TeleportRequestOutbox", WriteTransientTeleportState, ReadTeleportRequestOutboxes
 		);
-		ecs::Components::Register<TeleportHandoffs>(
-			"script.TeleportHandoffs", WriteTransientTeleportState, ReadTeleportHandoffs
-		);
 		ecs::EnumTable::Register(
 			"TeleportRequestDecision", std::array<std::string_view, 3>{"NotProcessed", "Denied", "Processed"}
 		);
 	}
 
 	bool QueueTeleportRequest(
-		ecs::Store &store, std::string_view place, const ScriptValue &data, std::string &failure
+		ecs::Store &store, const TeleportTarget &target, const ScriptValue &data, std::string &failure
 	) {
-		if (place.empty() || place.size() > 256) {
-			failure = "Teleport: destination must contain at most 256 bytes";
+		const auto tooLong = [](const std::string &name) {
+			return name.size() > MAXIMUM_TELEPORT_NAME_BYTES;
+		};
+		if (target.Place.empty() || tooLong(target.Place) || tooLong(target.Spawn) ||
+			tooLong(target.Instance)) {
+			failure = "Teleport: the place, spawn and server instance must each contain at most 256 bytes";
 			return false;
 		}
 
@@ -180,7 +156,7 @@ namespace engine::script {
 
 		const uint64_t id = outbox.NextId;
 		outbox.NextId = outbox.NextId == MAXIMUM_SCRIPT_TELEPORT_REQUEST_ID ? 1 : outbox.NextId + 1;
-		outbox.Pending.push_back({id, std::string(place), std::move(bytes)});
+		outbox.Pending.push_back({id, target.Place, std::move(bytes), target.Spawn, target.Instance});
 		return true;
 	}
 
@@ -213,80 +189,6 @@ namespace engine::script {
 		return true;
 	}
 
-	bool TeleportPlayer(
-		ecs::Store &store,
-		std::string_view place,
-		ecs::Entity player,
-		const ScriptValue *data,
-		std::string &failure
-	) {
-		if (!store.Alive(player) || !store.IsA(player, scene::PlayerClass())) {
-			failure = "Teleport: the player must be a Player";
-			return false;
-		}
-
-		Postbox box(store);
-		if (box.IsReplica() || store.AdoptOnly()) {
-			failure = "Teleport: this world is a replica and does not decide who is in it";
-			return false;
-		}
-
-		ScriptValue label{ValueTag::String};
-		const core::Name name = store.InstanceNameOf(player);
-		label.Text = name.IsValid() ? std::string(name.Text()) : std::string("Player");
-
-		ScriptValue envelope{ValueTag::Map};
-		envelope.Entries.emplace_back("Player", std::move(label));
-		if (data != nullptr) {
-			envelope.Entries.emplace_back("Data", *data);
-		}
-
-		// A place on another server: carry what the client will claim with.
-		std::string token;
-		const auto *handoffs = store.Resource<TeleportHandoffs>();
-		if (handoffs != nullptr &&
-			std::find(handoffs->Places.begin(), handoffs->Places.end(), place) != handoffs->Places.end()) {
-			if (std::find(handoffs->Leaving.begin(), handoffs->Leaving.end(), player.Id) !=
-				handoffs->Leaving.end()) {
-				failure = "Teleport: this player is already being teleported";
-				return false;
-			}
-			token = DrawHandoffToken();
-			ScriptValue handoff{ValueTag::Map};
-			ScriptValue tokenValue{ValueTag::String};
-			tokenValue.Text = token;
-			handoff.Entries.emplace_back("Token", std::move(tokenValue));
-			if (const auto client = handoffs->Clients.find(player.Id); client != handoffs->Clients.end()) {
-				ScriptValue clientValue{ValueTag::String};
-				clientValue.Text = client->second;
-				handoff.Entries.emplace_back("Client", std::move(clientValue));
-			}
-			envelope.Entries.emplace_back(TELEPORT_HANDOFF, std::move(handoff));
-		}
-
-		std::vector<std::byte> payload;
-		if (const CodecStatus status = Encode(envelope, payload); status != CodecStatus::Ok) {
-			failure = std::string("Teleport: the data cannot cross a world boundary: ") + Describe(status);
-			return false;
-		}
-		const std::string destination(place);
-		if (box.Teleport(destination.c_str(), payload).Value == Ticket::NONE) {
-			failure = std::string("Teleport: over this world's budget for '") + std::string(place) + "'";
-			return false;
-		}
-
-		if (!token.empty()) {
-			auto *departing = store.ResourceMutable<TeleportHandoffs>();
-			departing->Departures.push_back({player, std::string(place), std::move(token)});
-			departing->Leaving.push_back(player.Id);
-			return true;
-		}
-
-		(void)scene::RemoveCharacter(store, player);
-		store.DestroyInstance(player);
-		return true;
-	}
-
 	TeleportRequestResult
 	DispatchTeleportRequest(Runtime &runtime, ecs::Store &store, const TeleportRequest &request) {
 		const auto *handler = store.Resource<TeleportRequestHandler>();
@@ -298,6 +200,8 @@ namespace engine::script {
 		argument.Entries.emplace_back("Player", HostValue::Of(request.Player));
 		argument.Entries.emplace_back("Place", HostValue::Of(request.Place));
 		argument.Entries.emplace_back("Data", HostValueOf(request.Data));
+		argument.Entries.emplace_back("SpawnName", HostValue::Of(request.Spawn));
+		argument.Entries.emplace_back("ServerInstanceId", HostValue::Of(request.Instance));
 		const HostValue arguments[] = {std::move(argument)};
 
 		HostValue returned;

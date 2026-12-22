@@ -105,7 +105,10 @@ graph.Name = "Skin"
 graph.InstanceKey = "skin"
 graph.Parent = workspace
 graph:SetGraphDocument(json) -- a v1, v2 or v3 document as text
-part.TextureID = graph:GetImage("albedo")
+
+local material = Instance.new("Material")
+material.ColorMap = graph:GetImage("albedo")
+material.Parent = part
 ```
 
 `SetGraphDocument` refuses the document at the call with the reader, input, source and output checks that signed content passes through, and raises the diagnostic. Unlike signed content, a script document may name world-local `editable-image://` sources and `editable-mesh://` meshes. `nil` clears it, and `Graph` names the asset again. `GetGraphDocument` returns the stored text. The document is saved and replicated with the instance as its `GraphDocument` property, up to 1 MiB. Studio edit evaluates it without a content origin, and so does a client without one.
@@ -122,7 +125,7 @@ Hosts copy the mesh, rasterize on the CPU and upload the tile as a data source b
 
 ## mesh capsules
 
-`image.mesh_capsules` paints capsules (a segment and a radius) placed on an `EditableMesh` surface into one UDIM tile, such as veins or wrinkles for a skin bake. It gives the same bytes as the `RasterKernels.Capsules` script kernel. `capsules` is an array of up to 8192 rows `[ax, ay, az, bx, by, bz, radius, strength, kind]` in mesh object space, read as f32. A triangle belongs to the tile when its first corner's u lies in `[tile, tile + 1)`. Each covered texel (with a half-texel tolerance) takes the surface point under it and every capsule within reach, found through a hash of `cell`-sized cubes, and the reach falls off with smoothstep from the axis out to the radius, times strength.
+`image.mesh_capsules` paints capsules (a segment and a radius) placed on an `EditableMesh` surface into one UDIM tile, such as veins or wrinkles for a skin bake. It gives the same bytes as the script function `math.raster.capsules`. `capsules` is an array of up to 8192 rows `[ax, ay, az, bx, by, bz, radius, strength, kind]` in mesh object space, read as f32. A triangle belongs to the tile when its first corner's u lies in `[tile, tile + 1)`. Each covered texel (with a half-texel tolerance) takes the surface point under it and every capsule within reach, found through a hash of `cell`-sized cubes, and the reach falls off with smoothstep from the axis out to the radius, times strength.
 
 Without `channels` the tile starts from `(128, 0, 128, 0)` and `kinds` holds one `[height, pigment, tint]` row per kind id from 0; every capsule kind needs a row. A covered texel near a capsule or with a nonzero value writes red 128 + 127 * height (the deepest signed reach), green 255 * pigment (the most), blue 128 + 127 * tint (the largest by size) and alpha 255 * the x component of attribute channel `value_attribute` (zero when it is -1). With `channels` the tile starts from zero and each capsule raises the channel its kind names, 0 to 3, to 255 * reach. In a binding, `capsules` and `kinds` spell rows as numbers separated by spaces and rows by `;`.
 
@@ -162,7 +165,7 @@ Assign `image` to an ordinary image slot. The stable reference is `imagegraph-in
 
 The graph instance reference can be used anywhere the engine accepts a texture
 content name. Common slots include `ImageLabel.Image`, `ImageButton.Image`,
-`MeshPart.TextureID`, `Texture.Texture` and `ParticleEmitter.Texture`. In Studio,
+`Material.ColorMap`, `Texture.Texture` and `ParticleEmitter.Texture`. In Studio,
 the **Image slot** list contains writable texture properties shared by the
 current selection. **Publish live graph** cooks and publishes the graph and its
 normalized source textures through signed content. **Apply to selection** then

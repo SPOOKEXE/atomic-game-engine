@@ -10,6 +10,7 @@
 #include "DisplayColour.hpp"
 #include "RenderTypes.hpp"
 #include "RendererState.hpp"
+#include "bodies/BodyField.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "presentation/GpuDrawPackets.hpp"
@@ -102,7 +103,7 @@ namespace engine::render {
 		SDL_GPUSampler *shadowSampler,
 		SDL_GPUTexture *surface,
 		SDL_GPUSampler *surfaceSampler,
-		uint32_t tagFilter,
+		uint64_t tagFilter,
 		uint64_t &triangles,
 		const IndirectPhase *indirect,
 		SlotSelection selection,
@@ -136,9 +137,9 @@ namespace engine::render {
 		// `DrawSlots` in one pass and every one of them assumes the pass's own
 		// pipeline is bound. A run that ended on a variant would hand the next
 		// call somebody else's fragment shader.
-		SDL_GPUGraphicsPipeline *const base = ActivePipeline;
+		const TargetPipeline base = ActivePipeline;
 		const bool hold = HoldDrawPipelines && DrawPacketCapture == nullptr;
-		SDL_GPUGraphicsPipeline *bound = hold && HeldDrawPipeline != nullptr ? HeldDrawPipeline : base;
+		TargetPipeline bound = hold && HeldDrawPipeline != nullptr ? HeldDrawPipeline : base;
 		const WeatherGpuGeneration *cloudGeneration =
 			ActiveInstanceWorld ? WeatherFieldOf(ActiveInstanceWorld->Id, weatherPipeline) : nullptr;
 		const auto *cloudLighting =
@@ -167,34 +168,40 @@ namespace engine::render {
 		SDL_GPUTexture *const rainMap =
 			rain != nullptr && rain->Valid && rain->Depth != nullptr ? rain->Depth : FallbackTexture;
 		SDL_GPUSampler *const rainSampler = ShadowSampler != nullptr ? ShadowSampler : OverlaySampler;
-		const auto packedPipeline = [&](SDL_GPUGraphicsPipeline *native) {
-			if (native == OpaquePipeline) return EnsureDeferredPipeline(PackedOpaquePipeline);
-			if (native == ForwardPipeline) return EnsureDeferredPipeline(PackedForwardPipeline);
-			if (native == TransparentPipeline) return EnsureDeferredPipeline(PackedTransparentPipeline);
+		const auto packedPipeline = [&](const TargetPipeline &native) {
+			if (native == OpaquePipeline) return EnsureDeferredPipeline(PackedOpaquePipeline, ActiveFormats);
+			if (native == ForwardPipeline)
+				return EnsureDeferredPipeline(PackedForwardPipeline, ActiveFormats);
+			if (native == TransparentPipeline)
+				return EnsureDeferredPipeline(PackedTransparentPipeline, ActiveFormats);
 			if (native == WireframeOpaquePipeline)
-				return EnsureDeferredPipeline(PackedWireframeOpaquePipeline);
+				return EnsureDeferredPipeline(PackedWireframeOpaquePipeline, ActiveFormats);
 			if (native == WireframeTransparentPipeline)
-				return EnsureDeferredPipeline(PackedWireframeTransparentPipeline);
-			if (native == HdrOpaquePipeline) return EnsureDeferredPipeline(PackedHdrOpaquePipeline);
-			if (native == HdrTransparentPipeline) return EnsureDeferredPipeline(PackedHdrTransparentPipeline);
+				return EnsureDeferredPipeline(PackedWireframeTransparentPipeline, ActiveFormats);
+			if (native == HdrOpaquePipeline)
+				return EnsureDeferredPipeline(PackedHdrOpaquePipeline, ActiveFormats);
+			if (native == HdrTransparentPipeline)
+				return EnsureDeferredPipeline(PackedHdrTransparentPipeline, ActiveFormats);
 			if (native == HdrWireframeOpaquePipeline)
-				return EnsureDeferredPipeline(PackedHdrWireframeOpaquePipeline);
+				return EnsureDeferredPipeline(PackedHdrWireframeOpaquePipeline, ActiveFormats);
 			if (native == HdrWireframeTransparentPipeline)
-				return EnsureDeferredPipeline(PackedHdrWireframeTransparentPipeline);
-			if (native == GBufferPipeline) return EnsureDeferredPipeline(PackedGBufferPipeline);
+				return EnsureDeferredPipeline(PackedHdrWireframeTransparentPipeline, ActiveFormats);
+			if (native == GBufferPipeline)
+				return EnsureDeferredPipeline(PackedGBufferPipeline, ActiveFormats);
 			if (native == GBufferTransparentPipeline)
-				return EnsureDeferredPipeline(PackedGBufferTransparentPipeline);
+				return EnsureDeferredPipeline(PackedGBufferTransparentPipeline, ActiveFormats);
 			if (native == WireframeGBufferPipeline)
-				return EnsureDeferredPipeline(PackedWireframeGBufferPipeline);
-			if (native == DepthPeelPipeline) return EnsureDeferredPipeline(PackedDepthPeelPipeline);
+				return EnsureDeferredPipeline(PackedWireframeGBufferPipeline, ActiveFormats);
+			if (native == DepthPeelPipeline)
+				return EnsureDeferredPipeline(PackedDepthPeelPipeline, ActiveFormats);
 			if (native == ShadowPipeline || native == RainCasterPipeline)
-				return EnsureDeferredPipeline(PackedMeshShadowPipeline);
+				return EnsureDeferredPipeline(PackedMeshShadowPipeline, ActiveFormats);
 			if (native == TransparentLayerPipeline) return PackedTransparentLayerPipeline;
 			if (native == TransparentLayerColourPipeline) return PackedTransparentLayerColourPipeline;
 			for (size_t mode = 0; mode < HighlightMaskPipelines.size(); ++mode)
 				if (native != nullptr && native == HighlightMaskPipelines[mode])
 					return PackedHighlightMaskPipelines[mode];
-			return static_cast<SDL_GPUGraphicsPipeline *>(nullptr);
+			return TargetPipeline{};
 		};
 		struct PackedDescriptor {
 			std::array<uint32_t, 4> Position;
@@ -212,21 +219,22 @@ namespace engine::render {
 		// Which authored texture slots the bound shader reads as arrays.
 		uint8_t arraySlots = 0;
 		const auto bindMesh = [&](const MeshEntry &mesh,
-								  SDL_GPUGraphicsPipeline *native,
+								  const TargetPipeline &native,
 								  const core::Name &shader,
 								  core::Name owner,
 								  uint32_t &materialSamplerCount,
 								  bool twoSided) {
-			SDL_GPUGraphicsPipeline *want = native;
+			TargetPipeline want = native;
 			bool authoredMaterial = native != base;
 			if (mesh.Packed) {
-				SDL_GPUGraphicsPipeline *variant = WireframeMode ? nullptr : PackedVariantFor(shader, owner);
+				const TargetPipeline variant =
+					WireframeMode ? TargetPipeline{} : PackedVariantFor(shader, owner);
 				want = variant != nullptr ? variant : packedPipeline(base);
 				authoredMaterial = variant != nullptr;
 			}
 			if (want == nullptr) return false;
 			if (twoSided)
-				if (auto *twin = TwoSidedFor(want)) want = twin;
+				if (const TargetPipeline twin = TwoSidedFor(want, ActiveFormats)) want = twin;
 			// The binding count comes from the pipeline that was actually selected.
 			// A valid authored name can still fall back for packed meshes, LODs, or
 			// a pass family without a matching variant. Those pipelines are engine
@@ -250,7 +258,7 @@ namespace engine::render {
 				if (found != ShaderVariants.end()) arraySlots = found->second.ArraySlots;
 			}
 			if (want != bound) {
-				encoder.Pipeline(want);
+				encoder.Pipeline(Graphics.For(want, ActiveFormats));
 				bound = want;
 			}
 			// Slot 4 is the shader channel table for the full vertex format and the
@@ -819,6 +827,42 @@ namespace engine::render {
 			const uint32_t lodIndex = slot < SlotLod.size() ? SlotLod[slot] : NO_LOD_DRAW;
 			const bool lod =
 				Lod.Ready && lodIndex < LodFrame.Draws.size() && LodFrame.Draws[lodIndex].Slot == slot;
+			if (const BodyDevice::Carrier *const bodies = Bodies ? Bodies->CarrierAt(slot) : nullptr) {
+				// Counts come from the device, so like a level of detail these wait
+				// until both occlusion phases are done.
+				if (indirect != nullptr) {
+					argument += DrawArgumentCount(*SlotMesh[slot]);
+					slotRun++;
+					slot++;
+					continue;
+				}
+				BindInstanceBuffers(
+					pass, bodies->Field->DrawIndices(), bodies->Field->DrawRows(), bodies->Field->DrawSkins()
+				);
+				// Scene slots serve shadows, mirrors and captures, whose eyes are not
+				// the camera's.
+				const bool camera = slot >= SceneInstances.size();
+				for (uint32_t level = 0; level < BODY_DRAW_LEVELS; ++level) {
+					const MeshEntry &mesh = bodies->Field->DrawMesh(*this, bodies->Shape, level);
+					uint32_t materialSamplerCount = 11;
+					if (!bindMesh(mesh, base, {}, {}, materialSamplerCount, false)) continue;
+					emit(
+						mesh.Whole,
+						SlotTexture[slot],
+						{1.0f, 1.0f, 1.0f, 1.0f},
+						slot,
+						1,
+						lighting == nullptr,
+						materialSamplerCount,
+						bodies->Field->DrawArguments(),
+						BodyField::DrawList(camera, bodies->Shape, level),
+						false
+					);
+				}
+				BindInstanceBuffers(pass);
+				slot++;
+				continue;
+			}
 			if (selection == SlotSelection::LodOnly && !lod) {
 				slot++;
 				continue;
@@ -851,9 +895,9 @@ namespace engine::render {
 					continue;
 				}
 
-				SDL_GPUGraphicsPipeline *const wanted =
-					WireframeMode ? nullptr : VariantFor(shader, SlotShaderOwner[slot]);
-				SDL_GPUGraphicsPipeline *const native = wanted != nullptr ? wanted : base;
+				const TargetPipeline wanted =
+					WireframeMode ? TargetPipeline{} : VariantFor(shader, SlotShaderOwner[slot]);
+				const TargetPipeline native = wanted != nullptr ? wanted : base;
 
 				BindInstanceBuffers(pass, Lod.Indices, Lod.Instances, Lod.SkinOffsets);
 				const LodDraw &draw = LodFrame.Draws[lodIndex];
@@ -971,9 +1015,9 @@ namespace engine::render {
 			// **Bound per run and only where it changes.** A scene with no
 			// custom shaders never enters this branch, and one where every part
 			// wears the same one binds twice: once here and once on the way out.
-			SDL_GPUGraphicsPipeline *const wanted =
-				WireframeMode ? nullptr : VariantFor(shader, SlotShaderOwner[slot]);
-			SDL_GPUGraphicsPipeline *const native = wanted != nullptr ? wanted : base;
+			const TargetPipeline wanted =
+				WireframeMode ? TargetPipeline{} : VariantFor(shader, SlotShaderOwner[slot]);
+			const TargetPipeline native = wanted != nullptr ? wanted : base;
 			uint32_t materialSamplerCount = 11;
 			if (!bindMesh(
 					*mesh, native, shader, SlotShaderOwner[slot], materialSamplerCount, SlotTwoSided[slot]
@@ -1000,7 +1044,7 @@ namespace engine::render {
 			} else {
 				for (size_t index = 0; index < mesh->Runs.size(); index++) {
 					// **The instance's texture wins when it has one.** That is
-					// what `MeshPart.TextureID` means: an imported mesh's own
+					// what a `Material`'s `ColorMap` means: an imported mesh's own
 					// per-material sheets are the default, and a part may
 					// replace all of them at once.
 					emit(
@@ -1027,7 +1071,7 @@ namespace engine::render {
 		if (hold) {
 			HeldDrawPipeline = bound;
 		} else if (bound != base && base != nullptr) {
-			encoder.Pipeline(base);
+			encoder.Pipeline(Graphics.For(base, ActiveFormats));
 		}
 
 		return calls;
@@ -1285,21 +1329,16 @@ namespace engine::render {
 			gpu::ReleaseTexture(Device, texture);
 			return nullptr;
 		}
-		for (size_t index = 0; index < sources.size(); ++index) {
-			uint32_t sourceWidth = 0, sourceHeight = 0;
-			Textures.SizeOf(layers[index], sourceWidth, sourceHeight, ownerOf(layers[index]));
-			SDL_GPUBlitInfo blit{};
-			blit.source.texture = sources[index];
-			blit.source.w = sourceWidth;
-			blit.source.h = sourceHeight;
-			blit.destination.texture = texture;
-			blit.destination.layer_or_depth_plane = static_cast<Uint32>(index);
-			blit.destination.w = width;
-			blit.destination.h = height;
-			blit.load_op = SDL_GPU_LOADOP_DONT_CARE;
-			blit.filter = SDL_GPU_FILTER_LINEAR;
-			SDL_BlitGPUTexture(command, &blit);
-		}
+		for (size_t index = 0; index < sources.size(); ++index)
+			if (!DrawTexture(
+					command,
+					sources[index],
+					{texture, info.format, static_cast<uint32_t>(index), width, height}
+				)) {
+				SDL_CancelGPUCommandBuffer(command);
+				gpu::ReleaseTexture(Device, texture);
+				return nullptr;
+			}
 		if (info.num_levels > 1) SDL_GenerateMipmapsForGPUTexture(command, texture);
 		SDL_SubmitGPUCommandBuffer(command);
 		if (entry.Texture != nullptr) gpu::ReleaseTexture(Device, entry.Texture);

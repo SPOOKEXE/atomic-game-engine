@@ -16,7 +16,9 @@
 
 #include <array>
 #include <cstddef>
+#include <functional>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace engine::render {
@@ -67,6 +69,8 @@ namespace engine::render {
 		void Record(void *commandBuffer, void *pass) override;
 		// Records screen-space GUI and reports its completion.
 		OverlayRecordStatus RecordChecked(void *commandBuffer, void *pass) override;
+		// Passes the format on to the screen layer.
+		bool DrawScreenInto(uint32_t format) override;
 
 	  private:
 		FrameOverlayHook *Spatial = nullptr;
@@ -126,8 +130,13 @@ namespace engine::render {
 		uint64_t WeatherCheckpointChangeVersion = 0;
 		//@}
 
-		// Renderable instances in presentation order.
+		// Renderable instances in presentation order, when no sink took them.
 		std::vector<scene::DrawInstance> Instances;
+		// The rows this packet draws: `Instances`, or the storage a
+		// `DrawRowSink` handed the collect. Read this, not `Instances`; a frame
+		// filled by hand may leave it unset, and `BindWorldView` then reads
+		// `Instances`.
+		std::span<scene::DrawInstance> Rows;
 		// The source list's `DrawList::RowsRevision` folded with the surface
 		// slot assignment applied to this copy, for `View::InstanceRevision`.
 		uint64_t InstanceRevision = 0;
@@ -161,6 +170,16 @@ namespace engine::render {
 		// Device-local generic particles. This is a copied request and field,
 		// never a borrowed ECS row.
 		std::optional<GpuParticleFieldView> GpuParticles;
+		// The world's fields of device bodies, copied the same way.
+		std::vector<GpuBodyFieldView> Bodies;
+		// The colliders those fields meet.
+		GpuBodyObstacles BodyObstacles;
+		// Bytes this packet has copied out of the store since it was made. A quiet
+		// collection adds none.
+		//@{
+		uint64_t CopiedCheckpointBytes = 0;
+		uint64_t CopiedParticleSampleBytes = 0;
+		//@}
 	};
 
 	// One camera's light selection, surface demand, facing ribbons and spatial
@@ -218,15 +237,43 @@ namespace engine::render {
 	// empty geometry layer. All particle pointers are detached before returning.
 	void CollectWorldView(ecs::Store &store, core::Name owner, WorldViewFrame &frame);
 
+	// Storage a collect copies its rows into instead of the packet's own
+	// `Instances`, such as a compositor's channel slot, so a large list is
+	// copied once rather than into the packet and then again into the slot.
+	// The rows stay the sink's; the packet only points at them.
+	struct DrawRowSink {
+		// Room for exactly `rows` rows beside `joints` joint frames, or an
+		// empty span to keep the packet's own copy.
+		std::function<std::span<scene::DrawInstance>(size_t rows, size_t joints)> Open;
+		// Copied rows that name no source world take this one, and a skin range
+		// past the joints is dropped, as `client::Compositor::Publish` does. Must
+		// be the collect's `owner`, or the sink is not used.
+		core::Name SourceWorld;
+	};
+
+	// `CollectWorldView` copying the rows into `sink` when it has room.
+	void
+	CollectWorldView(ecs::Store &store, core::Name owner, WorldViewFrame &frame, const DrawRowSink &sink);
+
 	// Marks the drawn rows of deformed parts: no lower level of detail stands
 	// in for them, and a part with a subdividing `WrinkleMesh` draws its split
 	// mesh (`WrinkleMeshName`), which the post-skin stage registers. Returns a
 	// signature of what it changed, for the rows' revision.
-	uint64_t
-	ApplyMeshDeformers(std::vector<scene::DrawInstance> &instances, const scene::MeshDeformRows &rows);
+	uint64_t ApplyMeshDeformers(std::span<scene::DrawInstance> instances, const scene::MeshDeformRows &rows);
 
 	// The name a part's mesh split `subdivision` times is drawn under.
 	core::Name WrinkleMeshName(core::Name source, int32_t subdivision);
+
+	// The part of `CollectWorldCamera` a scene needs: lights, volumes, surface
+	// views, facing ribbons and weather for this camera. Leaves the interface
+	// alone, so no layout in the store moves.
+	void CollectWorldCameraScene(
+		ecs::Store &store, const View &view, const core::Vector2 &extent, WorldCameraFrame &frame
+	);
+
+	// Points a view's camera-local layers at `frame`, which must outlive the
+	// render. `seconds` is the world's clock, read while rain falls.
+	void BindWorldCameraScene(const WorldCameraFrame &frame, double seconds, View &view);
 
 	// Uses the supplied camera and target size without replacing ActiveCamera.
 	// Only spatial collectors enter the packet; the player's screen UI has its

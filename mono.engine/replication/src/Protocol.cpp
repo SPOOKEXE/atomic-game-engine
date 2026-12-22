@@ -1,6 +1,7 @@
 #include <engine/ecs/Schema.hpp>
 #include <engine/replication/Protocol.hpp>
 
+#include <array>
 #include <bit>
 #include <cstddef>
 #include <type_traits>
@@ -69,6 +70,31 @@ namespace engine::replication {
 			}
 			return !reader.Failed();
 		}
+
+		void WriteOrigin(core::ByteWriter &writer, const MessageOrigin &origin) {
+			const bool away = origin.Steps != std::array<int64_t, 3>{};
+			writer.WriteBool(away);
+			if (!away) return;
+			for (const int64_t axis : origin.Steps)
+				writer.WriteInt64(axis);
+			writer.WriteFloat(origin.Step);
+		}
+
+		bool ReadOrigin(core::ByteReader &reader, MessageOrigin &into) {
+			if (!reader.ReadBool()) return !reader.Failed();
+			for (int64_t &axis : into.Steps)
+				axis = reader.ReadInt64();
+			into.Step = reader.ReadFloat();
+			world::WorldOrigin origin;
+			origin.Steps = into.Steps;
+			origin.Step = into.Step;
+			return !reader.Failed() && world::IsValid(origin);
+		}
+	}
+
+	MessageOrigin OriginOf(const ecs::Store &store) {
+		const world::WorldOrigin origin = world::WorldOriginOf(store);
+		return {origin.Steps, origin.Step};
 	}
 
 	const char *Describe(MessageKind kind) {
@@ -118,7 +144,16 @@ namespace engine::replication {
 		writer.WriteUInt64(chunk.Revision);
 		writer.WriteUInt32(chunk.TotalBytes);
 		writer.WriteUInt32(chunk.Offset);
+		WriteOrigin(writer, chunk.Origin);
 		WriteBytes(writer, chunk.Bytes);
+	}
+
+	void MarkFinal(std::span<std::byte> message) {
+		// The front, four ticks and revisions, and the part number.
+		constexpr size_t FINAL_AT =
+			sizeof(uint16_t) + sizeof(uint8_t) + 4 * sizeof(uint64_t) + sizeof(uint16_t);
+		if (PeekMessageKind(message) == MessageKind::Delta && message.size() > FINAL_AT)
+			message[FINAL_AT] = std::byte{1};
 	}
 
 	void WriteMessage(core::ByteWriter &writer, const Delta &delta) {
@@ -131,6 +166,7 @@ namespace engine::replication {
 		writer.WriteUInt16(delta.Part);
 		writer.WriteBool(delta.Final);
 		writer.WriteUInt64(delta.ConsumedInput);
+		WriteOrigin(writer, delta.Origin);
 
 		writer.WriteUInt32(static_cast<uint32_t>(delta.Components.size()));
 		for (const ComponentDelta &component : delta.Components) {
@@ -149,6 +185,7 @@ namespace engine::replication {
 		WriteEntities(writer, structure.Created);
 		WriteEntities(writer, structure.Destroyed);
 		WriteEntities(writer, structure.Forgotten);
+		WriteBytes(writer, structure.Owed);
 	}
 
 	void WriteMessage(core::ByteWriter &writer, const Input &input) {
@@ -272,7 +309,7 @@ namespace engine::replication {
 			read.Chunk.Revision = reader.ReadUInt64();
 			read.Chunk.TotalBytes = reader.ReadUInt32();
 			read.Chunk.Offset = reader.ReadUInt32();
-			if (reader.Failed() || !ReadBytes(reader, read.Chunk.Bytes)) {
+			if (!ReadOrigin(reader, read.Chunk.Origin) || !ReadBytes(reader, read.Chunk.Bytes)) {
 				return false;
 			}
 
@@ -292,7 +329,7 @@ namespace engine::replication {
 			read.Delta.Final = reader.ReadBool();
 			read.Delta.ConsumedInput = reader.ReadUInt64();
 
-			if (reader.Failed() || read.Delta.Part >= MAXIMUM_PARTS) {
+			if (!ReadOrigin(reader, read.Delta.Origin) || read.Delta.Part >= MAXIMUM_PARTS) {
 				return false;
 			}
 
@@ -328,7 +365,9 @@ namespace engine::replication {
 			read.Structure.Tick = reader.ReadUInt64();
 			if (reader.Failed() || !ReadEntities(reader, read.Structure.Created) ||
 				!ReadEntities(reader, read.Structure.Destroyed) ||
-				!ReadEntities(reader, read.Structure.Forgotten)) {
+				!ReadEntities(reader, read.Structure.Forgotten) || !ReadBytes(reader, read.Structure.Owed) ||
+				(!read.Structure.Owed.empty() &&
+				 read.Structure.Owed.size() != read.Structure.Created.size())) {
 				return false;
 			}
 			break;

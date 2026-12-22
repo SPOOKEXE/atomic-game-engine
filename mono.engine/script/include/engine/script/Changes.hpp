@@ -52,6 +52,8 @@
 #include <engine/ecs/Entity.hpp>
 #include <engine/ecs/Store.hpp>
 
+#include <array>
+#include <cstddef>
 #include <functional>
 #include <unordered_map>
 #include <unordered_set>
@@ -87,9 +89,15 @@ namespace engine::script {
 		// connect time deliberately: a script setting up its listeners is a
 		// better moment for that than the middle of a tick.
 		//
+		// A read-only property is compared by value at each poll as well. The
+		// engine works those out, and some of them - a laid out size, a camera's
+		// viewport - after the barrier and before the next tick clears what it
+		// marked, so no component write would ever be heard.
+		//
 		// @param store    The world.
 		// @param instance The instance to watch.
-		void Watch(ecs::Store &store, ecs::Entity instance);
+		// @param property The one property listened to, or the null name for all.
+		void Watch(ecs::Store &store, ecs::Entity instance, core::Name property = {});
 
 		// Stops reporting changes for one instance.
 		//
@@ -131,7 +139,7 @@ namespace engine::script {
 		// Starts reporting changes to one attribute that arrive without a script
 		// write: a replicated value lands in the attribute table directly, so
 		// nothing on this VM calls `Record` for it. `GetAttributeChangedSignal`
-		// registers here; `PollAttributes` notices the revision move.
+		// registers here; `Poll` notices the revision move.
 		//
 		// @param store    The world.
 		// @param instance The instance listeners connected on; notifications name it.
@@ -141,12 +149,13 @@ namespace engine::script {
 		void
 		WatchAttribute(const ecs::Store &store, ecs::Entity instance, ecs::Entity source, core::Name name);
 
-		// Queues every watched attribute whose revision moved since the last
-		// poll. Each pump calls it before draining; a value this VM wrote itself
-		// was already recorded and the queue's dedup keeps it to one call.
+		// Queues every watched attribute whose revision moved, and every watched
+		// read-only property whose value did, since the last poll. Each pump
+		// calls it before draining; a value this VM wrote itself was already
+		// recorded and the queue's dedup keeps it to one call.
 		//
 		// @param store The world.
-		void PollAttributes(const ecs::Store &store);
+		void Poll(const ecs::Store &store);
 
 		// Hands over everything the last barrier recorded and empties the queue.
 		//
@@ -217,13 +226,36 @@ namespace engine::script {
 		std::vector<ecs::Store::Connection> Subscriptions;
 		std::unordered_set<uint32_t> Subscribed;
 
-		// Attributes a script listens to, with the revision last seen.
+		// Attributes a script listens to, with the revision last seen. By
+		// instance, because a destroy forgets one instance among thousands.
 		struct WatchedAttribute {
 			ecs::Entity Instance;
 			ecs::Entity Source;
 			core::Name Name;
 			uint64_t Revision = 0;
 		};
-		std::unordered_map<uint64_t, WatchedAttribute> Attributes;
+		std::unordered_map<uint64_t, std::vector<WatchedAttribute>> Attributes;
+		// `AttributeTable::NextRevision` at the last poll. The same number now
+		// means that no attribute in the world was written since.
+		uint64_t AttributesPolled = 0;
+
+		// Read-only properties a script listens to, with the value last seen.
+		// By instance.
+		struct WatchedValue {
+			// Wide enough for a `CFrame`; a wider type is left to its components.
+			static constexpr size_t BYTES = 64;
+
+			ecs::Entity Instance;
+			core::Name Property;
+			bool (*Get)(const ecs::Store &, ecs::Entity, void *) = nullptr;
+			std::array<std::byte, BYTES> Last{};
+
+			// The value now, all zero when the instance cannot answer.
+			std::array<std::byte, BYTES> Read(const ecs::Store &store) const;
+		};
+		std::unordered_map<uint64_t, std::vector<WatchedValue>> Values;
+
+		// Whether `property` of `instance` is one `Poll` compares.
+		bool Compared(ecs::Entity instance, core::Name property) const;
 	};
 }

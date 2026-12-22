@@ -1,9 +1,14 @@
 #include "weather/WeatherTemporal.hpp"
 
+#include "RenderTypes.hpp"
+
+#include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <glm/geometric.hpp>
 
+#include <algorithm>
 #include <limits>
 
 TEST_SUITE_ID("engine.render.weathertemporal")
@@ -139,4 +144,23 @@ TEST_CASE(
 	CHECK(WeatherCloudComposite(scene, {0, 0, 0, 1}) == scene);
 	CHECK(WeatherCloudComposite(scene, {.1f, .2f, .3f, 0}) == glm::vec4(.1f, .2f, .3f, 1));
 	CHECK(WeatherCloudComposite(scene, {.1f, .2f, .3f, .5f}) == glm::vec4(.5f, .4f, .4f, 1));
+}
+
+TEST_CASE("sky rays hold still while the eye moves far from the origin", "[weather][sky]") {
+	engine::scene::Camera camera;
+	camera.NearPlane = .1f;
+	camera.FarPlane = 5112;
+	camera.FieldOfViewRadians = 1.2f;
+	const glm::vec4 clip{.2f, .6f, 1, 1};
+	const auto rayAt = [&](engine::core::Vector3 eye) {
+		const auto matrices = engine::scene::ResolveCamera(engine::core::CFrame(eye), camera, 16.0f / 9);
+		return glm::normalize(glm::vec3(ClipToEye(matrices.ViewProjection, {eye.X, eye.Y, eye.Z}) * clip));
+	};
+	const glm::vec3 still = rayAt({});
+	float widest = 0;
+	for (int step = 0; step < 64; ++step)
+		widest =
+			std::max(widest, glm::length(rayAt({1703.2f - step * .11f, 5.2f, 51.1f + step * 3.4f}) - still));
+	// A pixel of a 720 line picture spans about .002.
+	CHECK(widest < .00001f);
 }
