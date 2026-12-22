@@ -145,6 +145,11 @@ The build cannot refuse most of these, so they are conventions.
 - `Bone::ParentJoint` is lower than `Bone::Joint`, so `ResolveBones` is one
   forward pass. Nothing checks an importer for it. A `Bone` takes no `Transform`
   and no `Attachment`.
+- `scene.ik` runs before `character.pose`, so it places each rig a character wears
+  itself, then feet, controllers and springs in that order. Solved a frame late,
+  a held foot skids whenever the body changes speed.
+- An inertial transition carries `AnimatorCurve::Value`. Read `Now` for a fact,
+  such as a planted foot.
 
 ## Tags, drawing and mirrors
 

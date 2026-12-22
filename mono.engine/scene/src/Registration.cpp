@@ -34,6 +34,10 @@
 #include <engine/scene/cameras/Visibility.hpp>
 #include <engine/scene/characters/Accessories.hpp>
 #include <engine/scene/characters/Animation.hpp>
+#include <engine/scene/characters/Faces.hpp>
+#include <engine/scene/characters/MotionMatching.hpp>
+#include <engine/scene/characters/Retargeting.hpp>
+#include <engine/scene/meshes/MorphTargets.hpp>
 #include <engine/scene/characters/CharacterHold.hpp>
 #include <engine/scene/characters/CharacterOutfits.hpp>
 #include <engine/scene/characters/CharacterState.hpp>
@@ -62,6 +66,7 @@
 #include <engine/scene/deform/BoneControllers.hpp>
 #include <engine/scene/deform/Cloth.hpp>
 #include <engine/scene/deform/DeformCollider.hpp>
+#include <engine/scene/deform/FootLock.hpp>
 #include <engine/scene/deform/MeshDeformers.hpp>
 #include <engine/scene/deform/MeshTracker.hpp>
 #include <engine/scene/deform/SoftBody.hpp>
@@ -2459,6 +2464,37 @@ namespace engine::scene {
 		 "One clip playing on one animator: its play head, speed, current and target weight, fade time "
 		 "and time left in the fade, loop count, priority, loop flag, blend mode, and whether it is "
 		 "running or stopping."},
+		{"scene.AnimatorSamples",
+		 "What each Animator read out of its clips this frame besides bones: named curves and how fast the "
+		 "clips travel. Never saved or sent.",
+		 true},
+		{"scene.MotionDatabase",
+		 "On a `MotionDatabase` instance: the baked pose library a `MotionMatcher` searches. Stays with the "
+		 "authority."},
+		{"scene.MotionMatcher",
+		 "The searching half of a `MotionMatcher` track: which library, what movement to follow and how often "
+		 "to look."},
+		{"scene.MotionMatcherState",
+		 "What a `MotionMatcher` is doing on the machine that searches: its planned movement, its last cost "
+		 "and how often it has changed clip.",
+		 true},
+		{"scene.RetargetProfile",
+		 "On a `RetargetProfile` instance: two rigs and the bones that follow each other, for baking one "
+		 "rig's clips for the other."},
+		{"scene.MorphTargets",
+		 "Beside an `EditableMesh`: the shapes it can move toward, each the vertices it moves and by how much."},
+		{"scene.MorphWeights",
+		 "The morph target weights authored on a part; a target not listed keeps the mesh's own default."},
+		{"scene.FaceController",
+		 "On a `FaceController` under a part: its expression, mouth shape and blinking."},
+		{"scene.FacePoses", "The face shapes one `FaceController` adds to or puts in place of the built-in ones."},
+		{"scene.FaceSpeech", "The line a `FaceController` is saying: timed mouth shapes from a tick."},
+		{"scene.FaceBlends", "How far each shape of each face has come in, between frames; never saved.", true},
+		{"scene.MorphPoses", "The morph target weights each part shows this frame; never saved or sent.", true},
+		{"scene.FootLockController",
+		 "On a `FootLockController`: keeps planted feet where they landed and fits the stride to the body's "
+		 "speed."},
+		{"scene.FootLocks", "Where each `FootLockController` is holding each foot; never saved or sent.", true},
 		{"scene.AnimationTrackLayer",
 		 "A track's optional bone mask (saved bone names and their revision) and sync group, on tracks "
 		 "that use either."},
@@ -4293,6 +4329,12 @@ namespace engine::scene {
 		RegisterUnsaved<ParkedMotion>("scene.ParkedMotion");
 		// Appended for the same reason: water bodies and what floats on them.
 		RegisterWaterComponents();
+		// Appended for the same reason: motion matching, retargeting, faces and feet.
+		RegisterMotionMatchingComponents();
+		RegisterRetargetingComponents();
+		RegisterFaceComponents();
+		RegisterFootLockComponents();
+		RegisterMorphTargetComponents();
 	}
 
 	void RegisterSceneClasses() {

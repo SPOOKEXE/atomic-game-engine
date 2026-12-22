@@ -266,7 +266,10 @@ namespace engine::replication {
 			   component == "gui.NodeCanvasPortStyle" || component == "gui.NodeCanvasLinkStyle" ||
 			   component == "gui.NodeCanvasWidget" || component == "gui.VirtualCollection" ||
 			   component == "script.Program" || component == "scene.AnimationBuffer" ||
-			   component == "scene.AnimationTrackLayer" || component == "scene.EditableMesh" ||
+			   component == "scene.AnimationTrackLayer" || component == "scene.MorphWeights" ||
+			   component == "scene.MorphTargets" || component == "scene.FaceController" ||
+			   component == "scene.FacePoses" || component == "scene.FaceSpeech" ||
+			   component == "scene.FootLockController" || component == "scene.EditableMesh" ||
 			   component == "scene.EditableImage" || component == "scene.TextContent" ||
 			   component == "scene.ShaderSource" || component == "scene.ImageGraph" ||
 			   component == "scene.LocalizationSource" || component == "scene.GpuParticleField" ||
@@ -306,6 +309,14 @@ namespace engine::replication {
 		if (component == "scene.EditableMeshFit") return true;
 		// What a machine's own scripts posed and welded on the rigs it draws.
 		if (component == "scene.ScriptedPoses" || component == "scene.LocalWeldOffsets") return true;
+		// A pose library and a retarget profile are searched and baked with where
+		// they are, and what a track plays is what crosses. The rest is worked
+		// out again by each machine that draws.
+		if (component == "scene.MotionDatabase" || component == "scene.RetargetProfile" ||
+			component == "scene.MotionMatcherState" || component == "scene.AnimatorSamples" ||
+			component == "scene.MorphPoses" || component == "scene.FaceBlends" ||
+			component == "scene.FootLocks" || component == "game.MotionLibraries")
+			return true;
 		// Each machine keeps its own lists of its own colliders.
 		if (component == "scene.ShapedColliders") return true;
 		// **The client makes its own main camera, and the component that says

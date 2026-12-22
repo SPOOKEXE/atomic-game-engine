@@ -46,6 +46,7 @@
 #include <engine/ecs/ClassId.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/ecs/StoreFwd.hpp>
+#include <engine/scene/characters/Faces.hpp>
 #include <engine/scene/deform/DeviceCloth.hpp>
 
 #include <cstdint>
@@ -230,6 +231,9 @@ namespace engine::scene {
 		// For a ClothLattice the device solves, where its vertices come from in
 		// place of skinning; `Steps` then act on that.
 		std::optional<DeviceClothPart> Cloth;
+		// The morph weights it shows this frame. They move the mesh before it is
+		// skinned, and so before every step.
+		std::vector<MorphWeight> Morphs;
 		// A script asked for `GetDeformedPositionsAsync` recently.
 		bool WantPositions = false;
 	};
@@ -253,7 +257,9 @@ namespace engine::scene {
 	// Copies every enabled deformer row of the world, with each SkinContact's
 	// contactors gathered and every contact field baked (once per mesh and
 	// Size). Parts with no enabled deformer are left out,
-	// but for a ClothLattice the device solves.
+	// but for a ClothLattice the device solves and a part with morph weights. The
+	// latter stays while its weights are all zero: a deformed mesh's normals come
+	// from its shape, and going back and forth would flicker.
 	void CollectMeshDeformers(ecs::Store &store, MeshDeformRows &out);
 
 	// Every contactor of `contact` (a SkinContact entity) this frame, sorted by

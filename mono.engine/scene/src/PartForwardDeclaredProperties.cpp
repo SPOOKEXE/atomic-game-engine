@@ -205,6 +205,10 @@ namespace engine::scene::part_detail {
 		{"FadeTime", "How long the current fade takes, in seconds, from whatever weight it starts; 0 snaps."},
 		{"Looped", "Wraps the play head at the end of the clip."},
 		{"IsPlaying", "Whether the play head is advancing."},
+		{"InPlace", "Leaves the clip's travel over the ground out of the pose without moving the body."},
+		{"Inertial",
+		 "Fades land at once and the old pose's motion is carried out over the fade time, instead of mixing "
+		 "two clips."},
 		{"Priority", "Which layer the track's channels land on; higher layers win."},
 		{"BlendMode", "Override blends with the layer; Additive adds the clip's change on top."},
 		{"SyncGroup", "Tracks under one animator with the same group share a normalised phase."},
@@ -524,6 +528,8 @@ namespace engine::scene::part_detail {
 		ecs::Classes::Property<&AnimationTrack::FadeTime>(trackClass, "FadeTime");
 		ecs::Classes::Property<&AnimationTrack::Looped>(trackClass, "Looped");
 		ecs::Classes::Property<&AnimationTrack::Playing>(trackClass, "IsPlaying");
+		ecs::Classes::Property<&AnimationTrack::InPlace>(trackClass, "InPlace");
+		ecs::Classes::Property<&AnimationTrack::Inertial>(trackClass, "Inertial");
 		ecs::Classes::Computed(trackClass, TrackPriorityProperty());
 		ecs::Classes::Computed(trackClass, TrackBlendModeProperty());
 		ecs::Classes::Computed(trackClass, TrackSyncGroupProperty());

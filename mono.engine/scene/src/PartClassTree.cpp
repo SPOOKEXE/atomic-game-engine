@@ -4,7 +4,11 @@
 #include "PartInternal.hpp"
 
 #include <engine/scene/Sounds.hpp>
+#include <engine/scene/characters/Faces.hpp>
+#include <engine/scene/characters/MotionMatching.hpp>
 #include <engine/scene/characters/MotorRigs.hpp>
+#include <engine/scene/characters/Retargeting.hpp>
+#include <engine/scene/deform/FootLock.hpp>
 #include <engine/scene/deform/MeshDeformers.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
 #include <engine/scene/environment/WaterBody.hpp>
@@ -1034,6 +1038,11 @@ namespace engine::scene {
 			TagProperty(weatherVortex, "Enabled", "Behavior");
 			// Water bodies. Appended to keep existing class ids.
 			RegisterWaterClasses(pvInstance, instance);
+			// Motion matching, retargeting, faces and feet. Appended likewise.
+			RegisterMotionMatchingClasses(instance, trackClass);
+			RegisterRetargetingClasses(instance);
+			RegisterFaceClasses(instance);
+			RegisterFootLockClasses(instance);
 
 			return part;
 		}
