@@ -71,8 +71,9 @@ The remaining macOS work requires a Mac. The renderer opens SDL's Vulkan backend
 through MoltenVK there, so a client consumes SPIR-V and SDL's Metal backend is
 not used. `just weather-metal` and the weather metal workflow compile the
 generated MSL with Apple's compiler and run the GPU weather cases on the Metal
-device, and they pass on GitHub's virtual Apple device. Nobody has yet run a
-client, checked depth behaviour, or run a runtime `ShaderScript` end to end.
+device. They last passed on GitHub's virtual Apple device at `9fc449875`; the
+weather plan's "Open work" says what fails since. Nobody has yet run a client,
+checked depth behaviour, or run a runtime `ShaderScript` end to end.
 
 Reopen this when somebody configures a client preset on Darwin.
 Completed runtime, ECS, and shader-translation work is archived as D00136.

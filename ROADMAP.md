@@ -195,7 +195,7 @@ AI/NAV:
 
 DEMOS:
 - [_] project demos:
-* space engineers asteroids + planets full demo (`docs/FULL-PLANET-DEMO.md`)
+* space engineers asteroids + planets full demo (`docs/system-plans/FULL-PLANET-DEMO.md`)
 * huge medieval battle full ai war, ai magic battle with tons of particles and explosions and whatnot
 * ai village with daily tasks, occupations, relationships, and things like that (dwarf fortress style - personality, occupation, etc).
 * floating islands with village houses on them with bridges connecting them together, floating above clouds, minecraft-like

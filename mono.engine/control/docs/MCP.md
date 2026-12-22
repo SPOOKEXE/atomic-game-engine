@@ -2,7 +2,7 @@
 
 Atomic exposes a Model Context Protocol surface for inspecting and controlling a
 running engine. An MCP client and the typed Python client in the sibling
-`datafactories-docs/api.py` use the same tool table, schemas, and engine
+`datafactories-docs/old_code/code/api.py` use the same tool table, schemas, and engine
 validation. There is no private Python execution path around the engine.
 
 This document describes rows and lifecycle behavior shipped by the running
@@ -213,7 +213,7 @@ from the client process.
 ## Scene, export, and capture reference
 
 These rows are added only when the host has the backing scene or renderer
-service. The typed methods in `datafactories-docs/api.py` call the chunk and
+service. The typed methods in `datafactories-docs/old_code/code/api.py` call the chunk and
 release rows automatically where appropriate.
 
 | Group | Tools | Purpose |

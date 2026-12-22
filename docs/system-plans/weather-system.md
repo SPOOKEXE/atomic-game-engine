@@ -125,7 +125,7 @@ panel, sound and lightning, and read the wind with `SampleVortex`.
 ## GPU path
 
 Shaders in `mono.engine/resources/shaders/weather-*`; host in
-`mono.engine/render/src/Weather*.cpp`.
+`mono.engine/render/src/weather/`.
 
 1. `weather-generate.comp` packs cells; `weather-evolve.comp` advances stateful
    cells.
@@ -193,9 +193,10 @@ presentation reads `steady_clock` and is not repeatable. Measure on a quiet
 machine and compare paired runs.
 
 The renderer opens SDL's Vulkan backend on every platform; a Mac reaches Metal
-through MoltenVK. `just weather-metal` passes the weather suite on arm64 NEON
-and every GPU weather case on Metal, on a virtual Apple device. It has not run
-on a physical Mac, and no Metal cost has been measured.
+through MoltenVK. `just weather-metal` last passed the weather suite on arm64
+NEON and every GPU weather case on Metal at `9fc449875` (2026-12-15), on a
+virtual Apple device; see "Open work". It has not run on a physical Mac, and no
+Metal cost has been measured.
 
 Metal's compiler does not finish a kernel that inlines the canonical evaluator
 once per trilinear corner. Read corners in a loop through `TrilinearCorner` in
@@ -233,6 +234,7 @@ Measured 2026-12-18, release and bench presets, RTX 4090, Vulkan, 256 texels,
 
 ## Open work
 
-- High-FPS portal crossing: one all-black frame at 144 FPS and
-  `adoptedClearSamples` gate failures in `mono.client/tests/PortalWalk.cpp`.
-  Next step: producer and consumer image readbacks at the failing pose.
+- The weather metal workflow has failed since `9fc449875`. `test_render` does not
+  compile there: Apple's standard library has no `std::jthread`, which
+  `render/tests/WormholeGpu.cpp` and `render/tests/e2e/WormholeTravel.cpp` use.
+  No GPU weather case has run on Metal since.
