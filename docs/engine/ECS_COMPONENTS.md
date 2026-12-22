@@ -222,7 +222,7 @@ state until v0.19.
 | `scene.Attachment` | 56 | 4 | yes | yes | . | . | . | A named point on a part: the authored local `Frame` plus the `WorldFrame` every host recomposes each tick. The cache puts an emitter and a lamp where their part is, and its reported write is what signals a change. |
 | `scene.AudioState` | 16 | 8 | yes | yes | . | . | yes | Resource: the world's one ear and master gain - listener mode, listener instance and volume, set through `SoundService` and consumed by the client mixer. |
 | `scene.AuthoredAffordance` | 8 | 4 | yes | . | . | . | . | Opt-in bounded gameplay semantics on a BasePart, read by data-scene affordance queries without inferring meaning from geometry; ordinary parts do not allocate the row. |
-| `scene.AutomationState` | 192 | 8 | yes | . | . | . | yes | Resource: the emulated input a world's scripts asked for and have not been fed yet, and what it holds down. The host feeds it to its input adapter. Never saved or sent. |
+| `scene.AutomationState` | 200 | 8 | yes | . | . | . | yes | Resource: the emulated input a world's scripts asked for and have not been fed yet, and what it holds down. The host feeds it to its input adapter. Never saved or sent. |
 | `scene.AwakeWorld` | 4 | 4 | yes | . | . | . | yes | Held by an entity that wants the world to keep ticking, with a required `Reason` naming why. `world::DecideLifecycle` walks these rows. |
 | `scene.BloomEffect` | 16 | 4 | yes | yes | . | . | . | On a child of `Lighting`: whether bloom contributes and its intensity, brightness threshold and spread radius. |
 | `scene.BodyIdentity` | 24 | 8 | yes | . | . | . | yes | Globally unique persistent body key and lifetime generation, preserved by rename and reparent and refused when a live key collides. |

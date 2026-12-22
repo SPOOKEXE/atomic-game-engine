@@ -15,8 +15,8 @@ properties = 4982
 enums = 137
 functions = 296
 
-services = 25
-service_methods = 259
+services = 26
+service_methods = 274
 service_properties = 14
 service_signals = 36
 
@@ -1415,7 +1415,7 @@ described = false
 ["components"."inputactions.WorldActions"]
 name = "inputactions.WorldActions"
 kind = "Data"
-size = 39464
+size = 39600
 alignment = 8
 trivial = false
 serialisable = true
@@ -1775,7 +1775,7 @@ described = false
 ["components"."scene.AutomationState"]
 name = "scene.AutomationState"
 kind = "Data"
-size = 192
+size = 200
 alignment = 8
 trivial = false
 serialisable = true
@@ -70451,6 +70451,91 @@ languages = ["Luau", "JavaScript"]
 
 ["services"."HttpService"."methods"."UrlEncode"]
 name = "UrlEncode"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."MaskService"]
+name = "MaskService"
+availability = "Always"
+languages = ["Luau", "JavaScript"]
+required_capabilities = ["world"]
+surface = true
+method_count = 15
+property_count = 0
+signal_count = 0
+
+["services"."MaskService"."methods"."Paint"]
+name = "Paint"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."MaskService"."methods"."Erase"]
+name = "Erase"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."MaskService"."methods"."PaintStroke"]
+name = "PaintStroke"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."MaskService"."methods"."Fill"]
+name = "Fill"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."MaskService"."methods"."Clear"]
+name = "Clear"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."MaskService"."methods"."Sample"]
+name = "Sample"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."MaskService"."methods"."SamplePoints"]
+name = "SamplePoints"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."MaskService"."methods"."GetMasks"]
+name = "GetMasks"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."MaskService"."methods"."GetPainted"]
+name = "GetPainted"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."MaskService"."methods"."GetArea"]
+name = "GetArea"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."MaskService"."methods"."Scatter"]
+name = "Scatter"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."MaskService"."methods"."ScatterBuffer"]
+name = "ScatterBuffer"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."MaskService"."methods"."SetMaskColor"]
+name = "SetMaskColor"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."MaskService"."methods"."GetMaskColor"]
+name = "GetMaskColor"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."MaskService"."methods"."GetMaskChangedSignal"]
+name = "GetMaskChangedSignal"
 kind = "Method"
 languages = ["Luau", "JavaScript"]
 
