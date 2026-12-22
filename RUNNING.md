@@ -389,7 +389,6 @@ the backend submission call separately from engine submission bookkeeping.
 | `portal-directional-bench [samples]` | Measure portal directional codec work. Default: `5`. |
 | `portal-ambient-profile [samples]` | Capture portal ambient profiling. Default: `5`. |
 | `script-binding-bench [samples]` | Measure Luau script bindings. Default: `5`. |
-| `particle-emit-bench [samples]` | Measure particle emission. Default: `5`. |
 | `spatial-hashgrid-bench [samples]` | Measure spatial hash-grid work. Default: `5`. |
 | `parallel-grid-bench [samples]` | Measure parallel grid work. Default: `5`. |
 | `kinematic-broadphase-bench [samples]` | Measure kinematic broad-phase work. Default: `5`. |
@@ -416,7 +415,6 @@ the backend submission call separately from engine submission bookkeeping.
 | `demo-bench [label]` | Capture the fixed demo set in three separate fifteen-second processes each, on the `profile` preset. Default: `current`. |
 | `version-impact [baseline]` | Build this version and a baseline, run every demo on both, and write the comparison to `docs/version-impacts/<timestamp>-<version>-version-impact.md`, which git ignores. A demo that costs more is reported and does not fail the run. Default: the newest release tag before `VERSION`. |
 | `engine-stress-bench [samples] [gpu]` | Run every module's stress target and print one table. Set `gpu` to `1` to add the GPU suites. Defaults: `5`, `0`. |
-| `audio-window-panel-bench [samples]` | Measure the Audio window observer and its cache paths. Default: `5`. |
 | `datastore-sqlite-bench [samples]` | Measure saving a complete DataStore snapshot to a disposable SQLite file. Default: `5`. |
 | `ecs-removal-bench [build_tree]` | Compare synchronous descendant-removal fan-out at several hierarchy depths. Default: `bench`. |
 | `examples-motion-bench [samples]` | Measure the example orbit and spin systems. Default: `5`. |

@@ -2580,15 +2580,6 @@ client-frame-bench samples="5" build_preset="bench":
     cmake --build --preset {{build_preset}} --target bench_client
     ./.cache/build/{{build_preset}}/bench/bench_client --suite client.bench.frame --samples {{samples}}
 
-# Repeated public ParticleEmitter:Emit calls plus one enabled-emitter tick. This
-# is the Luau boundary row for the ECS burst queue, measured in the bench preset.
-[group('bench-render')]
-[doc("Measure particle emission.")]
-particle-emit-bench samples="5":
-    cmake --preset bench > /dev/null
-    cmake --build --preset bench --target benchrunner bench_scriptluau
-    ./.cache/build/bench/tools/benchrunner --build .cache/build/bench --filter engine.scriptluau.bench.bindings --all --samples {{samples}}
-
 # Actual ordinary-emitter CPU recording/self cost, GPU timestamps and residency.
 # Device waits are outside CPU recording spans, so these numbers are not FPS.
 [group('bench-render')]
@@ -3545,18 +3536,6 @@ metrics-lookup-bench:
     cmake --preset bench > /dev/null
     cmake --build --preset bench --target bench_core
     ATOMIC_METRICS_LOOKUP_PROFILE=1 timeout --foreground --kill-after=10s 180s ./.cache/build/bench/bench/bench_core --suite engine.core.bench.instrumentation --samples 5
-
-# Actual Audio Window observer/cache paths. Optional in-memory stdout capture by root driver.
-[group('bench-engine')]
-[doc("Actual Audio Window observer/cache paths.")]
-audio-window-panel-bench samples="5":
-    test "{{samples}}" -ge 1 -a "{{samples}}" -le 5
-    cmake --preset release-tests > /dev/null
-    cmake --build --preset release-tests --target test_studio
-    ./.cache/build/release-tests/tests/test_studio '[studio][audio_window_presentation]'
-    cmake --preset bench > /dev/null
-    cmake --build --preset bench --target bench_studio
-    ./.cache/build/bench/bench/bench_studio --suite studio.bench.audio-window --samples {{samples}}
 
 # grug measure whole CPU image evaluation and prepared audio blocks. timings invalid with heap probes.
 # tracked C++ payload only; fixtures and full-output references stay outside each measured call.

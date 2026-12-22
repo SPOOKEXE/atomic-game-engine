@@ -1,4 +1,3 @@
-#include "SelectedCases.hpp"
 #include "SuiteDiscovery.hpp"
 
 #include <engine/testing/Suite.hpp>
@@ -10,7 +9,6 @@
 #include <catch2/interfaces/catch_interfaces_testcase.hpp>
 #include <catch2/internal/catch_sharding.hpp>
 #include <catch2/internal/catch_test_case_registry_impl.hpp>
-#include <catch2/reporters/catch_reporter_event_listener.hpp>
 #include <catch2/reporters/catch_reporter_registrars.hpp>
 #include <catch2/reporters/catch_reporter_streaming_base.hpp>
 
@@ -45,22 +43,6 @@ namespace {
 		}
 		return Catch::createShard(selected, config.shardCount(), config.shardIndex());
 	}
-
-	class SelectionListener : public Catch::EventListenerBase {
-	  public:
-		using Catch::EventListenerBase::EventListenerBase;
-		static std::string getDescription() {
-			return "Freeze exact selected cases for shared scenarios";
-		}
-		void testRunStarting(const Catch::TestRunInfo &) override {
-			std::vector<engine::testing::SelectedCase> selected;
-			for (const auto *test : SelectCases(*m_config)) {
-				const auto &info = test->getTestCaseInfo();
-				selected.push_back({info.lineInfo.file, info.name});
-			}
-			engine::testing::detail::FreezeSelectedCases(std::move(selected));
-		}
-	};
 
 	// The `mono` reporter: one tab-separated line per test case, then a totals
 	// line. Selected with `--reporter mono::out=PATH`, which is what
@@ -218,7 +200,6 @@ namespace {
 	};
 }
 
-CATCH_REGISTER_LISTENER(SelectionListener)
 CATCH_REGISTER_REPORTER("mono", MonoReporter)
 
 int main(int argc, char **argv) {
