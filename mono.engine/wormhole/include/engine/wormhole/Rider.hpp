@@ -41,7 +41,8 @@ namespace engine::wormhole {
 		// Seconds of the step not used, because the rider left early.
 		double RemainingSeconds = 0.0;
 		int Substeps = 0;
-		// The substep cap ran out or a step failed; the rider has not moved past it.
+		// A step failed; the rider has not moved past it. One whose substep cap ran
+		// out is not lost: it got less far, and the next call goes on from there.
 		bool Lost = false;
 	};
 

@@ -988,6 +988,38 @@ TEST_CASE("A character that strafes inside a doorway is not caught on its jamb",
 	CHECK(throat.Count(WormholeCrossingKind::Commit) == 1);
 }
 
+TEST_CASE(
+	"A character that strafes while it waits in a thin doorway to another world stays in it",
+	"[physics][wormhole]"
+) {
+	const int rate = FrameRate();
+	CAPTURE(rate);
+	Throat throat({"doorway", WormholeShape::Box, {2.5f, 3.5f, 0.05f}}, rate, 0.001f, 0.001f, true);
+	const Vector3 at = throat.At(throat.A) + Vector3{0.0f, 3.51f, 0.0f};
+	throat.World.Set(throat.A, engine::scene::Transform{CFrame{at}});
+	throat.World.GetMutable<engine::scene::Wormhole>(throat.A)->DestinationWorld = Name("far");
+	Floor(throat, {at.X, -1.0f, 0.0f}, {30.0f, 2.0f, 30.0f});
+	const Walker walker = PlaceWalker(throat, {0.0f, 0.0f, -3.0f});
+	const auto rider = [&] { return throat.World.Get<WormholeRider>(walker.Root); };
+	for (int tick = 0; tick < throat.TicksIn(2.0) && (rider() == nullptr || rider()->Position[3] < 0.0);
+		 ++tick) {
+		Steer(throat.World, walker.Humanoid, {0.0f, 0.0f, 1.0f});
+		throat.Tick();
+	}
+	REQUIRE(rider() != nullptr);
+	// To and fro at walking speed, all of it along the opening.
+	const double pace = 16.0 / rate;
+	for (int tick = 0; tick < throat.TicksIn(3.0); ++tick) {
+		const double before = rider()->Position[0];
+		const float way = tick % throat.TicksIn(0.2) < throat.TicksIn(0.1) ? 1.0f : -1.0f;
+		Steer(throat.World, walker.Humanoid, {way, 0.0f, 0.0f});
+		throat.Tick();
+		REQUIRE(rider() != nullptr);
+		if (std::abs(before) < 1.0)
+			CHECK(std::abs(std::abs(rider()->Position[0] - before) - pace) < 0.01 * pace);
+	}
+}
+
 TEST_CASE("A seated character goes through with its seat and never by itself", "[physics][wormhole]") {
 	const int rate = FrameRate();
 	CAPTURE(rate);

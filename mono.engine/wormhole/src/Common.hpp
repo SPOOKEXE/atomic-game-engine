@@ -44,6 +44,10 @@ namespace engine::wormhole::detail {
 	double SurfaceDistance(const ResolvedShape &shape, Double4 point);
 	Double4 SurfaceNormal(const ResolvedShape &shape, Double4 point);
 	double StepLength(const ResolvedShape &shape, const SurfaceState &state, const MarchSettings &settings);
+	// `StepLength` for a rider, which may walk along an opening instead of through
+	// it: longer where the way ahead is straight. Rays keep the shader's steps.
+	double
+	RiderStepLength(const ResolvedShape &shape, const SurfaceState &state, const MarchSettings &settings);
 	bool HasLeftLens(const ResolvedShape &shape, double lensRadius, const SurfaceState &state);
 
 	// A state with the surface normal there, which one step computes for its end

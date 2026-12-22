@@ -72,3 +72,36 @@ TEST_CASE("A fast rider through a 1 mm throat arrives on side B with its velocit
 	CHECK(std::abs(step.Velocity.Length() - velocity.Length()) < 1e-9);
 	CHECK(step.RemainingSeconds > 0.0);
 }
+
+TEST_CASE("A rider that walks along a 1 mm doorway goes as far as it walks") {
+	const WormholeShape shape{
+		.Kind = ShapeKind::Box, .Size = {2.5, 3.5, 0.05}, .Depth = 0.001, .Softness = 0.001
+	};
+	// Before the middle, on the far wall and at the rim blend.
+	const double w = GENERATE(-0.0004, 0.0003, 0.00099);
+	CAPTURE(w);
+	const std::optional<SurfaceState> state = Settle(shape, {1.0, -0.8, 0.0508, w}, {-1.0, 0.1, 0.0, 0.0});
+	REQUIRE(state);
+	const auto apart = [&](const WormholeRider &rider) {
+		const Double4 from = state->Position, to = rider.State.Position;
+		return std::hypot(to.X - from.X, to.Y - from.Y);
+	};
+	WormholeRider rider{*state, 16.0};
+	const RiderStep step =
+		AdvanceRider(shape, DefaultLensRadius(shape), rider, 1.0 / 30.0, RiderSettings(shape));
+	CAPTURE(step.Substeps);
+	CHECK_FALSE(step.Lost);
+	CHECK_FALSE(step.Left);
+	CHECK(std::abs(apart(rider) - 16.0 / 30.0) < 1e-6);
+	CHECK(std::abs(rider.State.Position.W - state->Position.W) < 1e-6);
+	CHECK(std::abs(SurfaceDistance(shape, rider.State.Position)) < 1e-9);
+	CHECK(step.Substeps < 32);
+
+	// With too few substeps to get there it gets less far and goes on from there.
+	MarchSettings few = FixedStepSettings(0.01, 5);
+	WormholeRider slow{*state, 16.0};
+	for (int call = 1; call <= 3; ++call) {
+		CHECK_FALSE(AdvanceRider(shape, DefaultLensRadius(shape), slow, 1.0 / 30.0, few).Lost);
+		CHECK(std::abs(apart(slow) - 0.05 * call) < 1e-6);
+	}
+}

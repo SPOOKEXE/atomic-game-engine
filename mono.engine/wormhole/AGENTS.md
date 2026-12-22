@@ -37,6 +37,9 @@ not.
   metres in the march is a bug: a 1 mm throat must be as exact as a 1 m one.
 - Riders substep by that length, never by frame time, so a fast body cannot skip
   a thin throat.
+- A rider that walks along an opening takes long steps (`RiderStepLength`), and one
+  that runs out of substeps is not lost. A character waiting in a 1 mm doorway
+  strafes thousands of throat lengths a tick.
 - Lengths are at least `MINIMUM_LENGTH`. `Softness` is capped at `Depth`, or the
   throat creases at w = 0.
 

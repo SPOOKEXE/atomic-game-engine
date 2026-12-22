@@ -193,6 +193,18 @@ namespace engine::wormhole {
 			return Bounded(settings.StepScale * feature, settings);
 		}
 
+		double RiderStepLength(
+			const ResolvedShape &shape, const SurfaceState &state, const MarchSettings &settings
+		) {
+			const double length = StepLength(shape, state, settings);
+			if (settings.FixedStep > 0.0) return length;
+			// Behind an opening the surface bends only in z and w, so only that part
+			// of the way counts, up to near the opening's rim.
+			const double across = std::hypot(state.Direction.Z, state.Direction.W);
+			const double straight = 0.5 * FlatFaceReach(shape, state.Position);
+			return across * straight > length ? length / across : std::max(length, straight);
+		}
+
 		std::optional<PlacedState> Step(const ResolvedShape &shape, const PlacedState &from, double length) {
 			const Double4 start = from.State.Position;
 			const Double4 normal = from.Normal;

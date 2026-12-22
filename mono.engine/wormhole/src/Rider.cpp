@@ -42,12 +42,9 @@ namespace engine::wormhole {
 		double travelled = 0.0;
 		// Stop a rounding hair short rather than take a step of 1e-18.
 		const double finish = total - 1e-12 * shape.Feature;
-		while (travelled < finish) {
-			if (result.Substeps >= settings.MaximumSteps) {
-				result.Lost = true;
-				break;
-			}
-			double length = std::min(detail::StepLength(shape, rider.State, settings), total - travelled);
+		while (travelled < finish && result.Substeps < settings.MaximumSteps) {
+			double length =
+				std::min(detail::RiderStepLength(shape, rider.State, settings), total - travelled);
 			const std::optional<PlacedState> next = detail::StepHalving(shape, placed, length);
 			if (!next) {
 				result.Lost = true;

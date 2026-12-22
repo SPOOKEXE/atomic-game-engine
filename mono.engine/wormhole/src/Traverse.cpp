@@ -211,12 +211,9 @@ namespace engine::wormhole {
 			return OnFlatSheet(shape, rider.State) &&
 				   CaptureDistance(authored, rider.State.Position.Spatial()) > 1e-9 * shape.Feature;
 		};
-		while (travelled < finish) {
-			if (result.Substeps >= settings.MaximumSteps) {
-				result.Lost = true;
-				break;
-			}
-			double length = std::min(detail::StepLength(shape, rider.State, settings), total - travelled);
+		while (travelled < finish && result.Substeps < settings.MaximumSteps) {
+			double length =
+				std::min(detail::RiderStepLength(shape, rider.State, settings), total - travelled);
 			const std::optional<PlacedState> next = detail::StepHalving(shape, placed, length);
 			if (!next) {
 				result.Lost = true;
