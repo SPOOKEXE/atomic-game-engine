@@ -3847,6 +3847,7 @@ declare task: {
 				out << "\tfunction IsAncestorOf(self, descendant: Instance): boolean\n";
 				out << "\tfunction ClearAllChildren(self): ()\n";
 				out << "\tfunction Emit(self, count: number): ()\n";
+				out << "\tfunction Stamp(self, place: CFrame, part: Instance?): boolean\n";
 
 				// **The pivot pair, declared on `Instance` rather than on
 				// `PVInstance`.** Roblox puts them on the latter and the binding
@@ -7629,6 +7630,7 @@ declare const task: {
 				out << "\tIsAncestorOf(descendant: Instance): boolean;\n";
 				out << "\tClearAllChildren(): void;\n";
 				out << "\tEmit(count: number): void;\n";
+				out << "\tStamp(place: CFrame, part?: Instance | null): boolean;\n";
 
 				// The pivot pair, matching the Luau half and declared in the
 				// same place for the same reason.

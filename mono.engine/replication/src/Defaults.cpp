@@ -61,9 +61,15 @@ namespace engine::replication {
 		}
 
 		// The authored half of an effect. The particle pool, the slots into it, the
-		// ribbon vertices and the points a trail recorded are each machine's own.
+		// ribbon vertices, the points a trail recorded and a decal's fade and stamps
+		// are each machine's own.
 		constexpr std::string_view EFFECT_COMPONENTS[] = {
-			"effects.Beam", "effects.Decal", "effects.ParticleEmitter", "effects.Texture", "effects.Trail"
+			"effects.Beam",
+			"effects.Decal",
+			"effects.ParticleEmitter",
+			"effects.ProjectedDecal",
+			"effects.Texture",
+			"effects.Trail"
 		};
 		bool PartOfAnEffect(std::string_view component) {
 			for (const std::string_view named : EFFECT_COMPONENTS)

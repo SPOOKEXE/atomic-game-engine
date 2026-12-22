@@ -76,6 +76,7 @@
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/ParticleSystem.hpp>
+#include <engine/effects/ProjectedDecals.hpp>
 #include <engine/gui/PlayerGui.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/imagecodec/Image.hpp>
@@ -2411,11 +2412,15 @@ namespace engine::script {
 			call.ReturnNil();
 		}
 
-		// `editableMesh:Clear()` or `particleEmitter:Clear()`
+		// `editableMesh:Clear()`, `particleEmitter:Clear()` or `projectedDecal:Clear()`
 		void EditableMeshClear(ScriptCall &call) {
 			RequireOwnedMutation(call, call.Subject());
 			if (call.World().Get<effects::ParticleEmitter>(call.Subject()) != nullptr) {
 				call.ReturnBoolean(effects::ClearParticles(call.World(), call.Subject()));
+				return;
+			}
+			if (call.World().Get<effects::ProjectedDecal>(call.Subject()) != nullptr) {
+				call.ReturnBoolean(effects::ClearDecalStamps(call.World(), call.Subject()) > 0);
 				return;
 			}
 			call.ReturnBoolean(scene::ClearEditableMesh(call.World(), call.Subject()));
@@ -2533,6 +2538,17 @@ namespace engine::script {
 			if (!effects::EmitParticles(call.World(), call.Subject(), static_cast<uint32_t>(requested))) {
 				call.Raise("Emit needs a ParticleEmitter");
 			}
+		}
+
+		// `projectedDecal:Stamp(place, part?)`. False when the decal allows no stamps
+		// or the part has no place.
+		void ProjectedDecalStamp(ScriptCall &call) {
+			RequireOwnedMutation(call, call.Subject());
+			if (call.World().Get<effects::ProjectedDecal>(call.Subject()) == nullptr)
+				call.Raise("Stamp needs a ProjectedDecal");
+			const core::CFrame place = call.AsCFrame(0);
+			const Entity part = call.IsNil(1) ? ecs::NULL_ENTITY : call.AsInstance(1);
+			call.ReturnBoolean(effects::StampDecal(call.World(), call.Subject(), place, part));
 		}
 
 		// Raises unless the subject is an `EditableImage`. These methods share
@@ -2949,7 +2965,7 @@ namespace engine::script {
 		// catalogue: a method table is a map from a name to a callable and no
 		// entry can be reached before another. Grouped by what they do, so a
 		// reader can see that the four attribute calls arrived together.
-		constexpr std::array<InstanceMethod, 204> SCRIPT_METHODS{{
+		constexpr std::array<InstanceMethod, 205> SCRIPT_METHODS{{
 			{"TrackSurface", TrackerTrackSurface},
 			{"Splash", WetnessSplash},
 			{"Wipe", WetnessWipe},
@@ -3058,6 +3074,7 @@ namespace engine::script {
 			{"SetBones", SkinnedMeshPartSetBones},
 			{"Clear", EditableMeshClear},
 			{"Emit", ParticleEmitterEmit},
+			{"Stamp", ProjectedDecalStamp},
 
 			{"BakeAnimation", BakeAnimation},
 			{"SetAnimationData", SetAnimationData},

@@ -997,6 +997,12 @@ end
 declare extern type Enum_CornerMode extends EnumItem with
 end
 
+declare extern type Enum_DecalReceivers extends EnumItem with
+end
+
+declare extern type Enum_DecalShape extends EnumItem with
+end
+
 declare extern type Enum_DeformColliderShape extends EnumItem with
 end
 
@@ -1473,6 +1479,16 @@ declare Enum: {
 		None: Enum_CornerMode,
 		Rounded: Enum_CornerMode,
 		Pill: Enum_CornerMode,
+	},
+	DecalReceivers: {
+		Scenery: Enum_DecalReceivers,
+		Everything: Enum_DecalReceivers,
+		Characters: Enum_DecalReceivers,
+		ParentOnly: Enum_DecalReceivers,
+	},
+	DecalShape: {
+		Box: Enum_DecalShape,
+		Ellipse: Enum_DecalShape,
 	},
 	DeformColliderShape: {
 		Sphere: Enum_DeformColliderShape,
@@ -2818,6 +2834,7 @@ declare extern type Instance with
 	function IsAncestorOf(self, descendant: Instance): boolean
 	function ClearAllChildren(self): ()
 	function Emit(self, count: number): ()
+	function Stamp(self, place: CFrame, part: Instance?): boolean
 	function GetPivot(self): CFrame
 	function PivotTo(self, target: CFrame): ()
 	function BulkMoveTo(self, parts: { Instance }, placements: { CFrame }): ()
@@ -4697,6 +4714,49 @@ declare extern type Texture extends FaceInstance with
 	write Texture: string?
 	Transparency: number
 	ZIndex: number
+end
+
+declare extern type ProjectedDecal extends Attachment with
+	AngleFadeEnd: number
+	AngleFadeStart: number
+	Color: Color3
+	read ColorMap: string
+	write ColorMap: string?
+	ColorWeight: number
+	DepthFade: number
+	EdgeFade: number
+	read EmissiveMap: string
+	write EmissiveMap: string?
+	EmissiveStrength: number
+	EmissiveTint: Color3
+	Enabled: boolean
+	FadeDistance: number
+	FadeInTime: number
+	FadeOutTime: number
+	Flatness: number
+	read IgnoreTag: string
+	write IgnoreTag: string?
+	Lifetime: number
+	MaxStamps: number
+	Metalness: number
+	read MetalnessMap: string
+	write MetalnessMap: string?
+	read NormalMap: string
+	write NormalMap: string?
+	NormalWeight: number
+	RandomSpin: boolean
+	read ReceiverTag: string
+	write ReceiverTag: string?
+	Receivers: Enum_DecalReceivers
+	Roughness: number
+	read RoughnessMap: string
+	write RoughnessMap: string?
+	Shape: Enum_DecalShape
+	Size: Vector3
+	SizeVariation: number
+	SortOrder: number
+	SurfaceWeight: number
+	Transparency: number
 end
 
 declare extern type GuiBase extends Instance with
@@ -7647,6 +7707,7 @@ type CreatableInstances = {
 	FaceInstance: FaceInstance,
 	Decal: Decal,
 	Texture: Texture,
+	ProjectedDecal: ProjectedDecal,
 	SelectionBox: SelectionBox,
 	SelectionSphere: SelectionSphere,
 	BoxHandleAdornment: BoxHandleAdornment,

@@ -51,7 +51,8 @@ namespace {
 
 TEST_CASE("built-in effect properties have inspector groups", "[effects][registration]") {
 	engine::effects::RegisterEffectClasses();
-	for (const std::string_view name : {"ParticleEmitter", "Beam", "Trail", "Decal", "Texture"}) {
+	for (const std::string_view name :
+		 {"ParticleEmitter", "Beam", "Trail", "Decal", "Texture", "ProjectedDecal"}) {
 		const auto owner = Classes::Find(Name(name));
 		INFO("class: " << name);
 		REQUIRE(owner.IsValid());

@@ -946,6 +946,8 @@ declare namespace Enum {
 	interface ConstraintMotion extends EnumItem { readonly __enum: "ConstraintMotion"; }
 	interface ContextActionResult extends EnumItem { readonly __enum: "ContextActionResult"; }
 	interface CornerMode extends EnumItem { readonly __enum: "CornerMode"; }
+	interface DecalReceivers extends EnumItem { readonly __enum: "DecalReceivers"; }
+	interface DecalShape extends EnumItem { readonly __enum: "DecalShape"; }
 	interface DeformColliderShape extends EnumItem { readonly __enum: "DeformColliderShape"; }
 	interface DeformTeleportMode extends EnumItem { readonly __enum: "DeformTeleportMode"; }
 	interface DevComputerMovementMode extends EnumItem { readonly __enum: "DevComputerMovementMode"; }
@@ -1210,6 +1212,16 @@ declare namespace Enum {
 		readonly None: CornerMode;
 		readonly Rounded: CornerMode;
 		readonly Pill: CornerMode;
+	};
+	const DecalReceivers: {
+		readonly Scenery: DecalReceivers;
+		readonly Everything: DecalReceivers;
+		readonly Characters: DecalReceivers;
+		readonly ParentOnly: DecalReceivers;
+	};
+	const DecalShape: {
+		readonly Box: DecalShape;
+		readonly Ellipse: DecalShape;
 	};
 	const DeformColliderShape: {
 		readonly Sphere: DeformColliderShape;
@@ -2589,6 +2601,7 @@ declare interface Instance {
 	IsAncestorOf(descendant: Instance): boolean;
 	ClearAllChildren(): void;
 	Emit(count: number): void;
+	Stamp(place: CFrame, part?: Instance | null): boolean;
 	GetPivot(): CFrame;
 	PivotTo(target: CFrame): void;
 	BulkMoveTo(parts: Instance[], placements: CFrame[]): void;
@@ -4376,6 +4389,42 @@ declare interface Texture extends FaceInstance {
 	Texture: string;
 	Transparency: number;
 	ZIndex: number;
+}
+
+declare interface ProjectedDecal extends Attachment {
+	AngleFadeEnd: number;
+	AngleFadeStart: number;
+	Color: Color3;
+	ColorMap: string;
+	ColorWeight: number;
+	DepthFade: number;
+	EdgeFade: number;
+	EmissiveMap: string;
+	EmissiveStrength: number;
+	EmissiveTint: Color3;
+	Enabled: boolean;
+	FadeDistance: number;
+	FadeInTime: number;
+	FadeOutTime: number;
+	Flatness: number;
+	IgnoreTag: string;
+	Lifetime: number;
+	MaxStamps: number;
+	Metalness: number;
+	MetalnessMap: string;
+	NormalMap: string;
+	NormalWeight: number;
+	RandomSpin: boolean;
+	ReceiverTag: string;
+	Receivers: Enum.DecalReceivers;
+	Roughness: number;
+	RoughnessMap: string;
+	Shape: Enum.DecalShape;
+	Size: Vector3;
+	SizeVariation: number;
+	SortOrder: number;
+	SurfaceWeight: number;
+	Transparency: number;
 }
 
 declare interface GuiBase extends Instance {
@@ -6951,6 +7000,7 @@ declare const Instance: {
 		(className: "FaceInstance", parent?: Instance): FaceInstance;
 		(className: "Decal", parent?: Instance): Decal;
 		(className: "Texture", parent?: Instance): Texture;
+		(className: "ProjectedDecal", parent?: Instance): ProjectedDecal;
 		(className: "SelectionBox", parent?: Instance): SelectionBox;
 		(className: "SelectionSphere", parent?: Instance): SelectionSphere;
 		(className: "BoxHandleAdornment", parent?: Instance): BoxHandleAdornment;
