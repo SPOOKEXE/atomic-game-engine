@@ -22,6 +22,7 @@
 #include <engine/scene/environment/LightingEffects.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
 #include <engine/scene/lod/LevelOfDetail.hpp>
+#include <engine/scene/materials/MaterialGraphs.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
 #include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
@@ -194,8 +195,23 @@ TEST_CASE(
 		// The renderer owns material resolution, so the generic scene loader leaves
 		// it unscheduled. Resolve once here to inspect the same derived draw inputs
 		// the client's pre-render phase consumes. The four orbs share one
-		// Material; the triangle, the tablet and two shader exhibits have their own.
-		REQUIRE(engine::scene::ResolveMaterials(store) == 8);
+		// Material; the triangle, the tablet, two shader exhibits and two crates have their own.
+		REQUIRE(engine::scene::ResolveMaterials(store) == 10);
+
+		// One graph, two materials: each keeps its own values, and only the two keyword
+		// sets in use are shaders to build.
+		const Entity dissolve = InScene(store, "Dissolve");
+		const auto permutations = engine::scene::GraphPermutationsOf(store, dissolve);
+		REQUIRE(permutations.Materials.size() == 2);
+		CHECK(permutations.Declared == 2);
+		CHECK(permutations.Used.size() == 2);
+		const auto *ember = store.Get<engine::scene::MaterialRef>(permutations.Materials[0]);
+		const auto *frost = store.Get<engine::scene::MaterialRef>(permutations.Materials[1]);
+		REQUIRE(ember != nullptr);
+		REQUIRE(frost != nullptr);
+		CHECK(ember->Shader == frost->Shader);
+		CHECK(ember->Keywords == Name("GLOW"));
+		CHECK_FALSE(std::ranges::equal(ember->Parameters, frost->Parameters));
 
 		const Entity sharedAssets =
 			engine::scene::ServiceOf(store, engine::ecs::Classes::Find(Name("ReplicatedStorage")));

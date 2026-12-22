@@ -84,8 +84,9 @@ written in GLSL is called the same way.
 ## Bake and publish
 
 A client compiles a shader the first time it needs one. **Bake** compiles the shaders in use on your
-machine and stores them as one asset, and `BakedShader` on the graph names it. **Bake and publish** also
-puts the asset on your content origin.
+machine into one asset, and `BakedShader` on the graph names it. **Bake and publish** writes the asset
+to your local content store and publishes the store. While content is memory-only, which is the
+default, **Bake** alone keeps the asset in the editor and writes no file.
 
 A client that has the bake does not compile. The bake is matched to the exact text of each shader, so
 an old bake never draws the wrong picture: changed shaders are compiled as before until you bake again.
