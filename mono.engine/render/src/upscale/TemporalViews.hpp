@@ -190,8 +190,9 @@ namespace engine::render {
 		// Whether `DeformedVertices` holds the frame before.
 		bool DeformedReady = false;
 
-		// The built-in upscaler: colour with its weight in alpha, distance from the
-		// eye beside each surface's own motion, and the colours each pixel took lately.
+		// The built-in upscaler: colour with its weight in alpha; distance from the
+		// eye, each surface's own motion and the nearest depth around it; and the
+		// colours each pixel took lately.
 		// Which of each pair holds the frame before is `Phase & 1`.
 		std::array<TemporalImage, 2> Colour, Surface, Range;
 		TemporalImage Hints;

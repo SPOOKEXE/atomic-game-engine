@@ -204,7 +204,9 @@ namespace engine::render {
 						SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
 					))
 					return false;
-			if (!temporal.Ensure(view.Surface[index], width, height, SDL_GPU_TEXTUREFORMAT_R32G32_FLOAT))
+			if (!temporal.Ensure(
+					view.Surface[index], width, height, SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT
+				))
 				return false;
 		}
 		if (!temporal.Ensure(view.Hints, width, height, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT))

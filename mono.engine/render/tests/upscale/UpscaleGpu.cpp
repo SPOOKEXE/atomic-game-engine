@@ -206,6 +206,48 @@ TEST_CASE("what a moving thing uncovers is not smeared", "[render][gpu][upscale]
 	}
 }
 
+TEST_CASE("a wire the camera passes leaves no trail behind it", "[render][gpu][upscale][.]") {
+	constexpr int WIRES = 5;
+	constexpr float STEP = 0.1f, DEEP = 3.0f, APART = 1.5f;
+	for (const char *method : {"temporal", "fsr2"}) {
+		Stage stage(WIDTH, HEIGHT);
+		stage.View.Lighting.Ambient = stage.View.Lighting.OutdoorAmbient = {0.6f, 0.6f, 0.6f};
+		stage.Add({0, 0, -30}, glm::quat(1, 0, 0, 0), {90, 60}, {0.55f, 0.7f, 0.85f});
+		for (int wire = 0; wire < WIRES; ++wire)
+			stage.Add(
+				{APART * float(wire - WIRES / 2), 0, -DEEP},
+				glm::quat(1, 0, 0, 0),
+				{0.08f, 9},
+				{0.02f, 0.02f, 0.02f}
+			);
+		stage.Use(Frame(method, 0.5f));
+		core::Vector3 &eye = stage.View.CameraFrame.Position;
+		eye.X = -1.2f;
+		for (int frame = 0; frame < 24; ++frame) {
+			eye.X += STEP;
+			stage.Draw();
+		}
+		eye.X += STEP;
+		const HdrImage image = stage.Capture("image-export");
+		const HdrImage truth = Truth(stage);
+		image.Save(std::string("upscale-wires-") + method);
+		truth.Save(std::string("upscale-wires-truth-") + method);
+		// The columns each wire crossed in the last ten frames. It goes left as the
+		// camera goes right.
+		const float scale = 0.5f * float(HEIGHT) / DEEP;
+		const auto trailed = [&](uint32_t x, uint32_t) {
+			for (int wire = 0; wire < WIRES; ++wire) {
+				const float at = float(WIDTH) * 0.5f + (APART * float(wire - WIRES / 2) - eye.X) * scale;
+				if (float(x) > at + 4.0f && float(x) < at + 10.0f * STEP * scale) return true;
+			}
+			return false;
+		};
+		const float trail = DisplayError(image, truth, trailed);
+		INFO(method << ": trail " << trail);
+		CHECK(trail < 0.01f);
+	}
+}
+
 TEST_CASE("each view keeps its own history and a cut starts it over", "[render][gpu][upscale][.]") {
 	Stage stage(WIDTH, HEIGHT);
 	Dress(stage);
