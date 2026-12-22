@@ -261,7 +261,6 @@ namespace engine::world {
 			uint64_t Sequence = 0;
 		};
 		Endpoint *Find(const PresentationAddress &address);
-		const Endpoint *Find(const PresentationAddress &address) const;
 		PresentationStatus Route(
 			const PresentationMessage &message,
 			std::span<const std::byte> payload,

@@ -818,14 +818,6 @@ namespace server {
 		// Runs the fixed-tick loop until the budget is spent or Stop is called.
 		RunSummary Run();
 
-		// Where the attached origin is listening, or nothing.
-		//
-		// Worth asking for even when the port was chosen: zero binds an
-		// ephemeral one, and this is how a test and a launcher learn which.
-		//
-		// @return The port, or nothing when no content is being served.
-		std::optional<uint16_t> ContentPort() const;
-
 		// What the content relay has done, or nothing when there is none.
 		//
 		// @return The counters. A caller reads them to tell a client asking too

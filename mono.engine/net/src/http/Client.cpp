@@ -346,22 +346,6 @@ namespace engine::net::http {
 		};
 	}
 
-	const char *Describe(FetchState state) {
-		switch (state) {
-		case FetchState::Unknown:
-			return "unknown";
-		case FetchState::Pending:
-			return "pending";
-		case FetchState::Ready:
-			return "ready";
-		case FetchState::Cancelled:
-			return "cancelled";
-		case FetchState::Failed:
-			return "failed";
-		}
-		return "unknown";
-	}
-
 	std::unique_ptr<Client> MakeClient(const ClientSettings &settings) {
 		return std::make_unique<TcpClient>(settings);
 	}

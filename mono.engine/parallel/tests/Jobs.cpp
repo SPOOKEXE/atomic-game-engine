@@ -18,7 +18,6 @@
 #include <numeric>
 #include <set>
 #include <stdexcept>
-#include <string>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -145,7 +144,6 @@ TEST_CASE(
 
 	{
 		CHECK_THROWS_AS(Jobs::For(JobContext::Processed, 1, 1, [](size_t, size_t) {}), std::invalid_argument);
-		CHECK(std::string(engine::parallel::Describe(JobContext::Processed)) == "Processed");
 	}
 }
 

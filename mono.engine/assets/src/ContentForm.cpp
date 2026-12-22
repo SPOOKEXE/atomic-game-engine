@@ -155,15 +155,6 @@ namespace engine::assets {
 		return "unknown";
 	}
 
-	ContentForm FormFromName(std::string_view text) {
-		for (const Row &row : ROWS) {
-			if (row.Name == text) {
-				return row.Form;
-			}
-		}
-		return ContentForm::Unknown;
-	}
-
 	ContentForm FormOfName(std::string_view name) {
 		const std::string extension = ExtensionOf(name);
 		if (extension.empty()) {

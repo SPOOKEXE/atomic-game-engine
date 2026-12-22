@@ -1196,20 +1196,6 @@ namespace engine::ecs {
 		return ids;
 	}
 
-	void Schemas::Clear() {
-		auto &registry = SchemaRegistryOf();
-		std::lock_guard lock(registry.Guard);
-
-		for (size_t index = 0; index < registry.Entries.size(); index++) {
-			Live()[index].store(nullptr, std::memory_order_release);
-		}
-
-		registry.Entries.clear();
-		registry.ByName.clear();
-		registry.ByComponent.clear();
-		registry.Revision.fetch_add(1, std::memory_order_release);
-	}
-
 	uint64_t Schemas::Revision() {
 		return SchemaRegistryOf().Revision.load(std::memory_order_acquire);
 	}

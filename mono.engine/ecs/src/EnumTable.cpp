@@ -139,11 +139,4 @@ namespace engine::ecs {
 
 		return table.Order;
 	}
-
-	size_t EnumTable::Count() {
-		EnumMemberTable &table = Enums();
-		const std::lock_guard lock(table.Guard);
-
-		return table.Entries.size();
-	}
 }

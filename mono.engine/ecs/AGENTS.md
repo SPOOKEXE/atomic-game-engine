@@ -113,8 +113,6 @@ and registrations. Use `CountMatching<Ts...>()`, which caches its query.
   and a snapshot would not load. Do not add a "keep my order" option.
 - **Serialise field by field, never raw**, because a `Name` field holds a
   process-local id.
-- **Never run `Schemas::Clear` while a world holds rows.** A column reaches its
-  schema to destroy its values.
 - **Keep the hook bodies out of line** (`SCHEMA_OUT_OF_LINE`). Inlined, each of the
   thousands of slots gets a copy of every `PropertyType` switch. No test fails; the
   binary and the build grow enormously. `Schema.cpp` explains the slot cap.

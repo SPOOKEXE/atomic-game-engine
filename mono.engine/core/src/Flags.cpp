@@ -477,14 +477,6 @@ namespace engine::core {
 		return Resolve() >= 0;
 	}
 
-	std::string_view Flag::Name() const {
-		const int32_t index = Resolve();
-		if (index < 0) {
-			return {};
-		}
-		return Contents().Rows[static_cast<size_t>(index)].Description.Name;
-	}
-
 	bool Flag::Boolean() const {
 		const int32_t index = Resolve();
 		return index < 0 ? false : Contents().Rows[static_cast<size_t>(index)].Boolean;

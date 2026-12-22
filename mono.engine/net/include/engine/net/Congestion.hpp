@@ -317,12 +317,6 @@ namespace engine::net {
 			return Queue;
 		}
 
-		// The round trip with no queue on it, in seconds, or zero before the
-		// first sample.
-		double BaseRoundTripSeconds() const {
-			return Base.Value();
-		}
-
 		// Whether the connection is still searching for the path's capacity.
 		//
 		// **A new connection has no idea what the path will carry and cannot

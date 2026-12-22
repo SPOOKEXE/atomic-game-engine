@@ -14,7 +14,6 @@ using engine::assets::AllForms;
 using engine::assets::AssetKind;
 using engine::assets::ContentForm;
 using engine::assets::Describe;
-using engine::assets::FormFromName;
 using engine::assets::FormOfName;
 using engine::assets::IsRuntimeReadable;
 using engine::assets::IsSourceForm;
@@ -123,10 +122,10 @@ TEST_CASE("every extension names one form, one kind and one side of the bake", "
 	}
 }
 
-TEST_CASE("a form's name round-trips and is its canonical extension", "[content][form]") {
+TEST_CASE("a form's name is its canonical extension", "[content][form]") {
 	for (const ContentForm form : AllForms()) {
 		INFO(Describe(form));
-		CHECK(FormFromName(Describe(form)) == form);
+		CHECK(FormOfName(std::string("thing.") + Describe(form)) == form);
 	}
 
 	// Where two extensions name one form, the canonical one is what a setting
@@ -134,7 +133,6 @@ TEST_CASE("a form's name round-trips and is its canonical extension", "[content]
 	CHECK(std::string(Describe(ContentForm::Jpeg)) == "jpeg");
 	CHECK(FormOfName("photo.jpg") == ContentForm::Jpeg);
 
-	CHECK(FormFromName("nonesuch") == ContentForm::Unknown);
 	CHECK(std::string(Describe(ContentForm::Unknown)) == "unknown");
 }
 

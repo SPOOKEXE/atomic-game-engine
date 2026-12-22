@@ -138,10 +138,5 @@ namespace engine::ecs {
 		//
 		// @return The enum names.
 		static std::vector<core::Name> Names();
-
-		// The number of registered enums.
-		//
-		// @return The current registration count.
-		static size_t Count();
 	};
 }

@@ -220,7 +220,6 @@ namespace engine::core {
 			std::vector<HistoryReading> Readings;
 			size_t ReadingsHead = 0;
 			size_t ReadingsUsed = 0;
-			size_t HistoryReadingsDropped = 0;
 
 			// --- folded stacks ------------------------------------------------
 			bool Folding = false;
@@ -340,7 +339,6 @@ namespace engine::core {
 			// back.
 			state.ReadingsHead = 0;
 			state.ReadingsUsed = 0;
-			state.HistoryReadingsDropped = 0;
 
 			state.HistoryNames.clear();
 			state.HistoryNameIds.clear();
@@ -475,11 +473,10 @@ namespace engine::core {
 			for (uint32_t id : state.FrameTouched) {
 				if (frame.ReadingCount >= wanted) {
 					// One frame with more distinct spans than the whole ring
-					// holds. Counted rather than allowed to wrap over its own
-					// slice, which would make a frame's readings the *last* few
-					// it recorded and say nothing about it.
-					state.HistoryReadingsDropped++;
-					continue;
+					// holds. The rest are dropped rather than allowed to wrap
+					// over its own slice, which would make a frame's readings
+					// the *last* few it recorded and say nothing about it.
+					break;
 				}
 				state.Readings[state.ReadingsHead] = HistoryReading{id, state.FrameMaximums[id]};
 				state.ReadingsHead = (state.ReadingsHead + 1) % state.Readings.size();

@@ -74,12 +74,6 @@
 
 namespace network {
 
-	// The default port a rendezvous point listens on.
-	//
-	// One past `DISCOVERY_PORT`, so an operator reading a firewall rule can see
-	// the pair belongs together. Picked rather than derived, like the other.
-	constexpr uint16_t RENDEZVOUS_PORT = 47601;
-
 	// How many bytes of nonce a meeting is stamped with.
 	constexpr size_t MEETING_NONCE_BYTES = 8;
 
@@ -109,12 +103,6 @@ namespace network {
 		// `GiveUpAfterSeconds`.
 		Failed = 4,
 	};
-
-	// Returns a stable, human-readable name for a reach state.
-	//
-	// @param state The state to name.
-	// @return A view valid for the lifetime of the process.
-	const char *Describe(ReachState state);
 
 	// Whether a datagram is one of this module's rendezvous messages.
 	//

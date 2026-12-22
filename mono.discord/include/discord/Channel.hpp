@@ -48,17 +48,7 @@ namespace discord {
 
 		// The pipe is gone. Every call after this answers the same.
 		Closed = 3,
-
-		// The frame is larger than the protocol allows and was not sent.
-		TooLarge = 4,
 	};
-
-	// A stable, human-readable name for a status.
-	//
-	// @param status Which one.
-	// @return A view valid for the lifetime of the process.
-	// @since v0.17
-	const char *Describe(ChannelStatus status);
 
 	// One end of a byte pipe.
 	//

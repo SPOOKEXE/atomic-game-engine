@@ -63,7 +63,6 @@ namespace engine::ecs {
 			std::shared_mutex Guard;
 			std::deque<Entry> Entries;
 			std::unordered_map<uint32_t, ClassId> ByName;
-			bool Closed = false;
 
 			// Bumped whenever any class declares a property, so a merged list
 			// built before that knows it is stale. One counter for the whole
@@ -155,15 +154,6 @@ namespace engine::ecs {
 		const auto found = table.ByName.find(key.Id());
 		if (found != table.ByName.end()) {
 			return found->second;
-		}
-
-		if (table.Closed) {
-			ENGINE_ERROR(
-				"class '{}' was registered after the table was sealed. Classes are "
-				"declared during startup, because their ids decide archetype order.",
-				key.Text()
-			);
-			std::abort();
 		}
 
 		if (parent.IsValid() && parent.Index >= table.Entries.size()) {
@@ -509,27 +499,6 @@ namespace engine::ecs {
 		return std::find(ancestry.begin(), ancestry.end(), base) != ancestry.end();
 	}
 
-	const void *Classes::DefaultOf(ClassId id, ComponentId component) {
-		auto &table = Get();
-		std::shared_lock lock(table.Guard);
-
-		if (!id.IsValid() || id.Index >= table.Entries.size()) {
-			return nullptr;
-		}
-
-		// Walked up the ancestry rather than copied down at registration, so a
-		// default declared on a base after a derived class was registered still
-		// reaches it. Nearest wins, which is what lets a subclass override one.
-		for (const ClassId step : table.Entries[id.Index].Ancestry) {
-			const Entry &level = table.Entries[step.Index];
-			const auto found = level.Defaults.find(component.Index);
-			if (found != level.Defaults.end()) {
-				return found->second.At(0);
-			}
-		}
-		return nullptr;
-	}
-
 	void Classes::ResolveDefaults(ClassId id, std::vector<std::pair<ComponentId, const void *>> &out) {
 		out.clear();
 		auto &table = Get();
@@ -539,6 +508,10 @@ namespace engine::ecs {
 		}
 		const Entry &entry = table.Entries[id.Index];
 		for (const ComponentId component : entry.Info.Set->Ids()) {
+			// Walked up the ancestry rather than copied down at registration, so
+			// a default declared on a base after a derived class was registered
+			// still reaches it. Nearest wins, which is what lets a subclass
+			// override one.
 			for (const ClassId step : entry.Ancestry) {
 				const Entry &level = table.Entries[step.Index];
 				const auto found = level.Defaults.find(component.Index);
@@ -558,24 +531,6 @@ namespace engine::ecs {
 		auto &table = Get();
 		std::shared_lock lock(table.Guard);
 		return table.Entries.size();
-	}
-
-	void Classes::Seal() {
-		auto &table = Get();
-		std::lock_guard lock(table.Guard);
-		table.Closed = true;
-	}
-
-	void Classes::Unseal() {
-		auto &table = Get();
-		std::lock_guard lock(table.Guard);
-		table.Closed = false;
-	}
-
-	bool Classes::Sealed() {
-		auto &table = Get();
-		std::shared_lock lock(table.Guard);
-		return table.Closed;
 	}
 
 	const char *Describe(PropertyType type) {

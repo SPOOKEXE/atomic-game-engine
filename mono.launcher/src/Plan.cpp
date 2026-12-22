@@ -72,7 +72,6 @@ namespace launcher {
 
 	Form NewForm(const Mode &mode, const Description &description) {
 		Form form;
-		form.ModeId = mode.Id;
 
 		for (const DescribedOption &option : description.Options) {
 			if (IsLauncherOwnedOption(option.Name)) {

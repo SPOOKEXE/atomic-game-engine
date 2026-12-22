@@ -10,10 +10,6 @@
 #include <engine/assets/Signature.hpp>
 #include <engine/control/DataScriptPackage.hpp>
 #include <engine/control/Surface.hpp>
-#include <engine/control/features/DataScene.hpp>
-#include <engine/control/features/PhysicsObservation.hpp>
-#include <engine/control/features/Script.hpp>
-#include <engine/control/features/Universe.hpp>
 #include <engine/core/BenchmarkReport.hpp>
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Flags.hpp>
@@ -605,13 +601,6 @@ namespace server {
 			ContentService->Local().Port
 		);
 		return true;
-	}
-
-	std::optional<uint16_t> Server::ContentPort() const {
-		if (!ContentService) {
-			return std::nullopt;
-		}
-		return ContentService->Local().Port;
 	}
 
 	std::optional<std::vector<std::byte>>

@@ -62,9 +62,6 @@ namespace launcher {
 
 	// A mode's form, as it currently stands.
 	struct Form {
-		// The mode this belongs to.
-		std::string ModeId;
-
 		// One row per declared option, in the order `Ordering` puts them, plus
 		// any extra rows added for a repeated option.
 		std::vector<FieldState> Options;
