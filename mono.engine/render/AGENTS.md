@@ -194,6 +194,9 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
   level has to widen that range too.
 - `FoliageDevice` holds one view's draws at a time: it is prepared and drawn
   before the next view is prepared.
+- A pass that draws the world for another eye (`DrawWorldInto`) also has to show its
+  plants: `PrepareFoliagePictures` before the pass opens, `DrawFoliagePicture` after
+  `DrawWorldInto`. One set of pictures is held at a time.
 
 ## Presentation cache
 

@@ -1,5 +1,3 @@
-#include "foliage-fade.glsl"
-
 // The planes `gbuffer.frag` writes, as every foliage pass fills them.
 layout(location = 0) out vec4 outAlbedo;
 layout(location = 1) out vec4 outNormal;

@@ -10,9 +10,11 @@
 //   arguments  gives each draw the count of its bucket
 //   draw       one indirect draw a material run, in the foliage and shadow nodes
 //
-// The eyes are the camera and the sun's two maps. An eye's buckets are sized on
-// the CPU from the levels a batch's box can reach, so the device never runs out
-// and never reads a count back.
+// A view's own eyes are the camera and the sun's two maps. The pictures inside it,
+// mirrors and doorways, are eyes too: their node asks for them just before it
+// draws them, in tables of their own. An eye's buckets are sized on the CPU from
+// the levels a batch's box can reach, so the device never runs out and never
+// reads a count back.
 
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
@@ -60,7 +62,7 @@ namespace engine::render {
 	static_assert(sizeof(FoliageSpeciesRow) == 80);
 	//@}
 
-	// Who looks at the plants. An index of `FoliageDevice`'s eyes.
+	// Who looks at the plants for the view itself. An index of its eyes.
 	enum class FoliageEye : uint8_t {
 		Camera,
 		SunNear,
@@ -72,6 +74,12 @@ namespace engine::render {
 	struct FoliageLook {
 		bool Used = false;
 		glm::mat4 ViewProjection{1.0f};
+		// Levels are chosen by the distance from here, times the lens: one for a
+		// vertical field of view of 70 degrees at the view's own height.
+		core::Vector3 Eye;
+		float Lens = 1.0f;
+		// Whether it draws a shadow, which plants may opt out of.
+		bool Casts = false;
 		// Whether the near and far planes cut. A sun map clamps depth instead.
 		bool Ends = true;
 		// Levels coarser than the camera would draw.
@@ -83,13 +91,17 @@ namespace engine::render {
 	// Everything a frame's foliage is prepared from.
 	struct FoliageFrame {
 		std::array<FoliageLook, size_t(FoliageEye::Count)> Looks;
-		// Levels are chosen from here for every eye.
-		core::Vector3 Eye;
-		// Multiplies distances: one for a vertical field of view of 70 degrees.
-		float Lens = 1.0f;
 		// Metres a second.
 		core::Vector3 Wind;
 		double Seconds = 0.0;
+	};
+
+	// What one plant pass in a picture is lit by.
+	struct FoliagePictureLight {
+		glm::mat4 SunViewProjection{1.0f};
+		const LightingUniforms *Lighting = nullptr;
+		// All sixteen of `surface-shading.glsl`. The plants bring the third.
+		std::array<SDL_GPUTextureSamplerBinding, 16> Samplers{};
 	};
 
 	// What the last prepared view asked of the device, for panels and tests.
@@ -100,6 +112,10 @@ namespace engine::render {
 		// Plants the device culled, for each eye.
 		std::array<uint32_t, size_t(FoliageEye::Count)> Candidates{};
 		std::array<uint32_t, size_t(FoliageEye::Count)> Draws{};
+		// The same for all of its pictures together, and how many saw a plant.
+		uint32_t Pictures = 0;
+		uint32_t PictureCandidates = 0;
+		uint32_t PictureDraws = 0;
 	};
 
 	// The wind of one frame, as `Wind` and `Clock` of `foliage-plant.glsl`.
@@ -131,9 +147,24 @@ namespace engine::render {
 			const FoliageFrame &frame
 		);
 
+		// Culls the plants `Prepare` brought for some pictures inside the view,
+		// outside any pass. Replaces the pictures asked for before, whose draws must
+		// be recorded by then.
+		void PreparePictures(
+			RendererAccess::Impl &state,
+			SDL_GPUCommandBuffer *command,
+			const View &view,
+			std::span<const FoliageLook> looks
+		);
+
 		// Whether an eye has anything to draw.
 		bool Draws(FoliageEye eye) const {
-			return !Eyes[size_t(eye)].Draws.empty();
+			return !Own.Eyes.empty() && !Own.Eyes[size_t(eye)].Draws.empty();
+		}
+
+		// Whether a picture has.
+		bool DrawsPicture(size_t picture) const {
+			return picture < Inner.Eyes.size() && !Inner.Eyes[picture].Draws.empty();
 		}
 
 		// Draws an eye's plants in the open pass.
@@ -164,6 +195,25 @@ namespace engine::render {
 		// The wind the last prepared view's plants stand in.
 		FoliageBreeze Breeze() const {
 			return {Wind, Clock};
+		}
+
+		// Draws the plants of one picture, lit, in the open pass. Leaves the pass's
+		// pipeline, buffers and uniforms to be set again.
+		//
+		// @param picture An index of the looks last given to `PreparePictures`.
+		// @return How many draw calls that took.
+		uint32_t DrawPicture(
+			RendererAccess::Impl &state,
+			SDL_GPUCommandBuffer *command,
+			SDL_GPURenderPass *pass,
+			size_t picture,
+			const FoliagePictureLight &light,
+			TargetFormats formats
+		);
+
+		// Batches whose plants are still on their way to the device.
+		size_t Waiting() const {
+			return Arriving.size();
 		}
 
 		// Whether the wind moved a plant in the frame last recorded.
@@ -237,6 +287,23 @@ namespace engine::render {
 			std::vector<std::array<uint32_t, 4>> TableRows;
 			std::vector<DrawCall> Draws;
 			uint32_t Capacity = 0;
+			// Plants the device culls for it.
+			uint32_t Candidates = 0;
+			glm::mat4 ViewProjection{1.0f};
+		};
+
+		// What some eyes that are drawn together share.
+		struct Tables {
+			Buffer Batches, Species;
+			std::vector<FoliageBatchRow> BatchRows;
+			std::vector<FoliageSpeciesRow> SpeciesRows;
+			std::vector<Ladder> Ladders;
+			std::unordered_map<uint64_t, uint32_t> LadderRows;
+			// Never fewer than were asked for, so their buffers are kept.
+			std::vector<Eye> Eyes;
+			uint32_t BucketCount = 0;
+
+			void Clear(size_t eyes);
 		};
 
 		struct Upload {
@@ -259,16 +326,22 @@ namespace engine::render {
 		void Free(uint32_t first, uint32_t count);
 		glm::vec2 SwayOf(const MeshTable &meshes, const MeshEntry &mesh);
 		uint32_t LadderOf(
-			RendererAccess::Impl &state, const View &view, const scene::FoliageSpecies &species, uint64_t key
+			RendererAccess::Impl &state,
+			const View &view,
+			const scene::FoliageSpecies &species,
+			uint64_t key,
+			Tables &tables
 		);
 		void Gather(
-			RendererAccess::Impl &state,
 			const FoliageFieldView &field,
 			const Held &held,
-			const FoliageFrame &frame
+			std::span<const FoliageLook> looks,
+			Tables &tables
 		);
-		void ListDraws(RendererAccess::Impl &state, const View &view, float lens);
-		// Binds what every draw of an eye reads and draws the calls `counts` picks.
+		void ListDraws(
+			RendererAccess::Impl &state, const View &view, std::span<const FoliageLook> looks, Tables &tables
+		);
+		// Draws the calls `counts` picks of an eye whose buffers are bound.
 		uint32_t DrawCalls(
 			RendererAccess::Impl &state,
 			SDL_GPUCommandBuffer *command,
@@ -277,15 +350,32 @@ namespace engine::render {
 			const std::function<bool(const DrawCall &)> &counts
 		);
 		bool Send(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command);
-		bool Cull(SDL_GPUCommandBuffer *command, const FoliageFrame &frame);
+		bool Cull(SDL_GPUCommandBuffer *command, std::span<const FoliageLook> looks, Tables &tables);
+		// Everything after `Gather`: the draws, the tables' upload and the cull.
+		bool Finish(
+			RendererAccess::Impl &state,
+			SDL_GPUCommandBuffer *command,
+			const View &view,
+			std::span<const FoliageLook> looks,
+			Tables &tables
+		);
+		// Binds what the vertex stage of every plant pass reads.
+		void BindPlants(
+			RendererAccess::Impl &state,
+			SDL_GPUCommandBuffer *command,
+			SDL_GPURenderPass *pass,
+			const Tables &tables,
+			const Eye &eye,
+			const glm::mat4 &viewProjection
+		);
 
 		bool Tried = false, MotionTried = false;
 		bool Ready = false;
 		SDL_GPUComputePipeline *CullPipeline = nullptr;
 		SDL_GPUComputePipeline *ArgumentsPipeline = nullptr;
 		SDL_GPUShader *Vertex = nullptr, *Fragment = nullptr, *ShadowVertex = nullptr,
-					  *ShadowFragment = nullptr;
-		TargetPipeline Surface, Shadow, Motion;
+					  *ShadowFragment = nullptr, *PictureVertex = nullptr, *PictureFragment = nullptr;
+		TargetPipeline Surface, Shadow, Motion, Picture;
 
 		Buffer Arena;
 		uint32_t ArenaPlants = 0;
@@ -298,17 +388,12 @@ namespace engine::render {
 		std::unordered_map<uint64_t, glm::vec2> Sways;
 		bool Full = false;
 
-		// This frame's.
-		//@{
-		Buffer BatchTable, SpeciesTable;
-		std::vector<FoliageBatchRow> BatchRows;
-		std::vector<FoliageSpeciesRow> SpeciesRows;
-		std::vector<Ladder> Ladders;
-		std::unordered_map<uint64_t, uint32_t> LadderRows;
-		std::array<Eye, size_t(FoliageEye::Count)> Eyes;
+		// The view's own eyes, and its pictures'.
+		Tables Own, Inner;
 		std::vector<Upload> Uploads;
-		uint32_t BucketCount = 0;
-		//@}
+		// `Gather`'s, by eye: the planes and the eye in the field's own frame.
+		std::vector<std::array<glm::vec4, 6>> Planes;
+		std::vector<glm::vec3> Froms;
 		SDL_GPUTransferBuffer *Staging = nullptr;
 		uint32_t StagingBytes = 0;
 		glm::vec4 Wind{0.0f};

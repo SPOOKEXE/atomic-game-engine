@@ -1,5 +1,6 @@
 #include "capture/ViewRecording.hpp"
 #include "diagnostics/GpuTransfers.hpp"
+#include "foliage/FoliageDevice.hpp"
 #include "pipeline/RenderCounters.hpp"
 
 #include <engine/core/Profiling.hpp>
@@ -99,6 +100,24 @@ namespace engine::render {
 						unseen[entry.Parent] != 0u || !reaches(captures.Entries[entry.Parent], entry.Slot);
 				}
 			}
+		}
+		// Plants have no tags, so a surface that shows only some shows none of them.
+		if (!Input.Source->Foliage.empty()) {
+			static thread_local std::vector<FoliageLook> looks;
+			looks.assign(captures.Entries.size(), {});
+			for (size_t index = 0; index < looks.size(); ++index) {
+				const SurfaceCaptureEntry &entry = captures.Entries[index];
+				if (!refresh[entry.RootSlot] || unseen[index] != 0u ||
+					Input.Surfaces[entry.Source].TagFilter != 0)
+					continue;
+				looks[index] = FoliagePictureLook(
+					entry.Matrices.ViewProjection,
+					entry.Frame.Position,
+					entry.Matrices.Projection[1][1],
+					entry.Height
+				);
+			}
+			PrepareFoliagePictures(looks);
 		}
 		bool captureUploadedRibbons = false;
 		const auto uploadRibbons = [&](std::span<const effects::RibbonVertex> vertices) {
@@ -292,6 +311,7 @@ namespace engine::render {
 			}
 			DrawWorldInto(pass, lighting, filter);
 			State->SecondarySlotMask = {};
+			DrawFoliagePicture(pass, size_t(&entry - captures.Entries.data()), lighting, frame);
 			const auto shadow = ShadowBindings();
 			// Terminal mirror panes share every uniform but their effect, and plain
 			// geometry in pane slots shares the capture's own, so the opaque

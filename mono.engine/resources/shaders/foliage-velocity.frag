@@ -10,7 +10,6 @@ layout(location = 2) in vec2 inTexCoord;
 layout(location = 3) flat in uint inFade;
 
 #include "foliage-cutout.glsl"
-#include "foliage-fade.glsl"
 #include "screen-motion.glsl"
 
 layout(location = 0) out vec2 outVelocity;
