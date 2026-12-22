@@ -112,6 +112,13 @@ namespace engine::bake {
 				vertex.Position[axis] = (vertex.Position[axis] - centre[axis]) * scale;
 			}
 		}
+		for (assets::MorphTarget &target : mesh.Morphs) {
+			for (assets::MorphDelta &delta : target.Deltas) {
+				for (float &component : delta.Position) {
+					component *= scale;
+				}
+			}
+		}
 
 		// **The normals are left alone, and that is correct rather than lazy.**
 		// A uniform scale about a point does not rotate anything, so every
@@ -121,22 +128,54 @@ namespace engine::bake {
 		return true;
 	}
 
+	namespace {
+		std::vector<core::Vector3>
+		SmoothedNormals(const std::vector<core::Vector3> &positions, const std::vector<uint32_t> &indices) {
+			std::vector<core::Vector3> normals = core::math::mesh::NormalSums(positions, indices);
+			for (core::Vector3 &normal : normals) {
+				const float length = std::sqrt(normal.MagnitudeSquared());
+				// A vertex no triangle uses, or one where opposite faces cancelled
+				// exactly, is given an axis: a zero normal shades black and reads
+				// as a hole.
+				normal = length > 1e-12f ? normal / length : core::Vector3::YAxis;
+			}
+			return normals;
+		}
+	}
+
 	void SmoothNormals(assets::MeshData &mesh) {
 		std::vector<core::Vector3> positions;
 		positions.reserve(mesh.Vertices.size());
 		for (const assets::MeshVertex &vertex : mesh.Vertices)
 			positions.push_back({vertex.Position[0], vertex.Position[1], vertex.Position[2]});
 
-		const std::vector<core::Vector3> sums = core::math::mesh::NormalSums(positions, mesh.Indices);
+		const std::vector<core::Vector3> base = SmoothedNormals(positions, mesh.Indices);
 		for (size_t at = 0; at < mesh.Vertices.size(); at++) {
-			const float length = std::sqrt(sums[at].MagnitudeSquared());
-			// A vertex no triangle uses, or one where opposite faces cancelled
-			// exactly, is given an axis: a zero normal shades black and reads
-			// as a hole.
-			const core::Vector3 normal = length > 1e-12f ? sums[at] / length : core::Vector3::YAxis;
-			mesh.Vertices[at].Normal[0] = normal.X;
-			mesh.Vertices[at].Normal[1] = normal.Y;
-			mesh.Vertices[at].Normal[2] = normal.Z;
+			mesh.Vertices[at].Normal[0] = base[at].X;
+			mesh.Vertices[at].Normal[1] = base[at].Y;
+			mesh.Vertices[at].Normal[2] = base[at].Z;
+		}
+
+		// A target's normal deltas follow the new base, and reach the vertices
+		// beside the ones it moves, whose faces turn too.
+		for (assets::MorphTarget &target : mesh.Morphs) {
+			std::vector<core::Vector3> shift(positions.size());
+			for (const assets::MorphDelta &delta : target.Deltas)
+				shift[delta.Vertex] = {delta.Position[0], delta.Position[1], delta.Position[2]};
+			std::vector<core::Vector3> moved(positions.size());
+			for (size_t at = 0; at < positions.size(); at++)
+				moved[at] = positions[at] + shift[at];
+			const std::vector<core::Vector3> normals = SmoothedNormals(moved, mesh.Indices);
+			target.Deltas.clear();
+			for (size_t at = 0; at < positions.size(); at++) {
+				const core::Vector3 turn = normals[at] - base[at];
+				if (shift[at] == core::Vector3() && turn.MagnitudeSquared() < 1e-12f) continue;
+				target.Deltas.push_back(
+					{static_cast<uint32_t>(at),
+					 {shift[at].X, shift[at].Y, shift[at].Z},
+					 {turn.X, turn.Y, turn.Z}}
+				);
+			}
 		}
 	}
 }

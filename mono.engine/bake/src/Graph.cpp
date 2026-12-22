@@ -313,6 +313,13 @@ namespace engine::bake {
 					vertex.Position[axis] *= amount[axis];
 				}
 			}
+			for (assets::MorphTarget &target : result.Mesh.Morphs) {
+				for (assets::MorphDelta &delta : target.Deltas) {
+					for (int axis = 0; axis < 3; axis++) {
+						delta.Position[axis] *= amount[axis];
+					}
+				}
+			}
 
 			// **A non-uniform scale invalidates the normals**, so they are
 			// rebuilt rather than left pointing where the unscaled surface

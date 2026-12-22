@@ -36,7 +36,8 @@ Check a stated length against the bytes present before you allocate. Check every
 
 A half-read file that looks almost right is worse than a refusal, so these fail with a message:
 
-- Interlaced PNG, progressive or arithmetic JPEG, RLE BMP, sparse glTF accessors.
+- Interlaced PNG, progressive or arithmetic JPEG, RLE BMP, sparse glTF accessors (but a
+  morph target may be sparse: a missing displacement is zero).
 - SVG text, images, `use`, gradients, filters, masks, CSS, `rotate` and `matrix`, arcs and quadratics, and any unit but
   `px`. `<title>`, `<desc>` and `<metadata>` carry no marks and are skipped.
 - Roblox property types outside the list in `RobloxModel.hpp`. A refused type costs its property, not the file.
@@ -70,6 +71,8 @@ that misses them imports scripts with no text.
 - JPEG chroma upsampling, in `imagecodec`, uses libjpeg's triangle filter. Nearest sampling shows on saturated edges.
 - A skinned glTF node contributes the identity, because its vertices are already in skin space. Two distinct skins in
   one mesh are refused: the format names one palette.
+- glTF morph targets of the same name in several primitives become one `MorphTarget`. A step that moves or scales
+  vertices does the same to `MeshData::Morphs`, or the face opens the wrong way.
 - OBJ polygons are fan-triangulated, which is wrong for a concave face. The file does not say which it is.
 
 ## Graph
@@ -84,5 +87,5 @@ that misses them imports scripts with no text.
 
 ## Not read
 
-Animation, morph targets and rigid bodies in any model, PMX bones, and material assets. `Submesh::Material` is the
+Animation and rigid bodies in any model, PMX bones and morphs, and material assets. `Submesh::Material` is the
 source's name for a run. `MONO_FUZZ_BAKE` builds the SVG fuzzer.

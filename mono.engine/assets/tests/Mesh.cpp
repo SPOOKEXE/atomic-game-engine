@@ -15,6 +15,7 @@
 
 #include <cmath>
 #include <limits>
+#include <string>
 #include <vector>
 
 TEST_SUITE_ID("engine.assets.mesh")
@@ -168,6 +169,78 @@ TEST_CASE("a mesh round-trips with derived bounds, legacy vertices reading as un
 		REQUIRE(Mesh::Read(reader, read));
 		CHECK(read.Submeshes.empty());
 	}
+}
+
+TEST_CASE("morph targets round-trip, and a malformed one is refused", "[assets][mesh]") {
+	MeshData source = Triangle();
+	source.Morphs.push_back({"jawOpen", 0.25f, {{0, {0, -1, 0}, {0, 0, 0.5f}}, {2, {0, -2, 0}, {}}}});
+	source.Morphs.push_back({"blink", 0.0f, {}});
+	const std::vector<std::byte> bytes = Written(source);
+
+	MeshData read;
+	ByteReader reader(bytes);
+	REQUIRE(Mesh::Read(reader, read));
+	CHECK(reader.AtEnd());
+	REQUIRE(read.Morphs.size() == 2);
+	CHECK(read.Morphs[0].Name == "jawOpen");
+	CHECK(read.Morphs[0].DefaultWeight == 0.25f);
+	REQUIRE(read.Morphs[0].Deltas.size() == 2);
+	CHECK(read.Morphs[0].Deltas[1].Vertex == 2);
+	CHECK(read.Morphs[0].Deltas[1].Position[1] == -2.0f);
+	CHECK(read.Morphs[0].Deltas[0].Normal[2] == 0.5f);
+	CHECK(read.Morphs[1].Deltas.empty());
+	CHECK(Written(read) == bytes);
+
+	// Every truncation is refused.
+	for (size_t length = 1; length < bytes.size(); length++) {
+		MeshData partial;
+		ByteReader truncated(std::span<const std::byte>(bytes.data(), length));
+		CHECK_FALSE(Mesh::Read(truncated, partial));
+	}
+
+	// A version 3 file is a version 4 one that stops before the targets.
+	{
+		std::vector<std::byte> older = Written(Triangle());
+		older.resize(older.size() - sizeof(uint16_t));
+		older[4] = std::byte{Mesh::SKELETON_VERSION};
+		MeshData unmorphed;
+		ByteReader olderReader(older);
+		REQUIRE(Mesh::Read(olderReader, unmorphed));
+		CHECK(unmorphed.Morphs.empty());
+	}
+
+	// A delta count past the bytes present allocates nothing.
+	{
+		std::vector<std::byte> bomb = Written(Triangle());
+		bomb.resize(bomb.size() - sizeof(uint16_t));
+		ByteWriter tail;
+		tail.WriteUInt16(1);
+		tail.WriteString("jawOpen");
+		tail.WriteFloat(0.0f);
+		tail.WriteUInt32(0xFFFFFFFFu);
+		bomb.insert(bomb.end(), tail.Bytes().begin(), tail.Bytes().end());
+		MeshData refused;
+		ByteReader bombReader(bomb);
+		CHECK_FALSE(Mesh::Read(bombReader, refused));
+		CHECK(refused.Morphs.empty());
+	}
+
+	const auto refused = [&](auto change) {
+		MeshData data = source;
+		change(data.Morphs);
+		return !data.IsValid();
+	};
+	CHECK(refused([](auto &morphs) { morphs[0].Deltas[1].Vertex = 3; }));
+	CHECK(refused([](auto &morphs) { morphs[0].Deltas[1].Vertex = 0; }));
+	CHECK(refused([](auto &morphs) { morphs[1].Name = "jawOpen"; }));
+	CHECK(refused([](auto &morphs) { morphs[1].Name.clear(); }));
+	CHECK(refused([](auto &morphs) { morphs[1].Name.assign(Mesh::MAXIMUM_MORPH_NAME_BYTES + 1, 'x'); }));
+	CHECK(refused([](auto &morphs) { morphs[1].DefaultWeight = std::nanf(""); }));
+	CHECK(refused([](auto &morphs) { morphs[0].Deltas[0].Position[0] = std::nanf(""); }));
+	CHECK(refused([](auto &morphs) {
+		for (size_t index = morphs.size(); index <= Mesh::MAXIMUM_MORPH_TARGETS; index++)
+			morphs.push_back({"m" + std::to_string(index), 0.0f, {}});
+	}));
 }
 
 TEST_CASE("a mesh that does not describe valid triangles is refused", "[assets][mesh]") {

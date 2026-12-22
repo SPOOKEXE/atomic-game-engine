@@ -17,6 +17,9 @@ namespace engine::assets {
 		constexpr uint64_t LEGACY_VERTEX_BYTES = 8 * sizeof(float);
 		constexpr uint64_t VERTEX_BYTES = LEGACY_VERTEX_BYTES + 8 * sizeof(uint16_t);
 
+		// One morph delta on disk: the vertex, then six floats.
+		constexpr uint64_t MORPH_DELTA_BYTES = sizeof(uint32_t) + 6 * sizeof(float);
+
 		// Whether every coordinate of a vertex is a real number.
 		//
 		// A NaN in a position poisons the bounds fold - every comparison
@@ -40,6 +43,41 @@ namespace engine::assets {
 				   std::isfinite(frame.QuaternionW);
 		}
 
+		// Names non-empty, bounded and unique; deltas ascending, in range and
+		// finite.
+		bool ValidMorphs(const std::vector<MorphTarget> &targets, size_t vertexCount) {
+			if (targets.size() > Mesh::MAXIMUM_MORPH_TARGETS) {
+				return false;
+			}
+			uint64_t total = 0;
+			for (size_t index = 0; index < targets.size(); index++) {
+				const MorphTarget &target = targets[index];
+				total += target.Deltas.size();
+				if (target.Name.empty() || target.Name.size() > Mesh::MAXIMUM_MORPH_NAME_BYTES ||
+					!std::isfinite(target.DefaultWeight) || total > Mesh::MAXIMUM_MORPH_DELTAS) {
+					return false;
+				}
+				for (size_t other = 0; other < index; other++) {
+					if (targets[other].Name == target.Name) {
+						return false;
+					}
+				}
+				uint64_t next = 0;
+				for (const MorphDelta &delta : target.Deltas) {
+					if (delta.Vertex < next || delta.Vertex >= vertexCount) {
+						return false;
+					}
+					next = static_cast<uint64_t>(delta.Vertex) + 1;
+					for (int axis = 0; axis < 3; axis++) {
+						if (!std::isfinite(delta.Position[axis]) || !std::isfinite(delta.Normal[axis])) {
+							return false;
+						}
+					}
+				}
+			}
+			return true;
+		}
+
 		// Seven floats: position, then the quaternion's x, y, z and w.
 		void WriteFrame(core::ByteWriter &writer, const core::CFrame &frame) {
 			writer.WriteFloat(frame.Position.X);
@@ -61,6 +99,40 @@ namespace engine::assets {
 			frame.QuaternionZ = reader.ReadFloat();
 			frame.QuaternionW = reader.ReadFloat();
 			return frame;
+		}
+
+		// Reads version 4's morph targets. Each delta count is checked against
+		// the bytes left before it allocates.
+		bool ReadMorphs(core::ByteReader &reader, std::vector<MorphTarget> &out) {
+			const uint16_t targetCount = reader.ReadUInt16();
+			if (reader.Failed() || targetCount > Mesh::MAXIMUM_MORPH_TARGETS) {
+				return false;
+			}
+			out.resize(targetCount);
+			for (MorphTarget &target : out) {
+				const std::string_view name = reader.ReadString();
+				if (name.size() > Mesh::MAXIMUM_MORPH_NAME_BYTES) {
+					return false;
+				}
+				target.Name.assign(name);
+				target.DefaultWeight = reader.ReadFloat();
+				const uint32_t deltaCount = reader.ReadUInt32();
+				if (reader.Failed() || static_cast<uint64_t>(deltaCount) * MORPH_DELTA_BYTES >
+										   static_cast<uint64_t>(reader.Remaining())) {
+					return false;
+				}
+				target.Deltas.resize(deltaCount);
+				for (MorphDelta &delta : target.Deltas) {
+					delta.Vertex = reader.ReadUInt32();
+					for (float &component : delta.Position) {
+						component = reader.ReadFloat();
+					}
+					for (float &component : delta.Normal) {
+						component = reader.ReadFloat();
+					}
+				}
+			}
+			return true;
 		}
 	}
 
@@ -126,6 +198,10 @@ namespace engine::assets {
 					return false;
 				}
 			}
+		}
+
+		if (!ValidMorphs(Morphs, Vertices.size())) {
+			return false;
 		}
 
 		for (const auto &channel : Attributes) {
@@ -246,6 +322,22 @@ namespace engine::assets {
 			WriteFrame(writer, joint.InverseBind);
 		}
 
+		writer.WriteUInt16(static_cast<uint16_t>(data.Morphs.size()));
+		for (const MorphTarget &target : data.Morphs) {
+			writer.WriteString(target.Name);
+			writer.WriteFloat(target.DefaultWeight);
+			writer.WriteUInt32(static_cast<uint32_t>(target.Deltas.size()));
+			for (const MorphDelta &delta : target.Deltas) {
+				writer.WriteUInt32(delta.Vertex);
+				for (const float component : delta.Position) {
+					writer.WriteFloat(component);
+				}
+				for (const float component : delta.Normal) {
+					writer.WriteFloat(component);
+				}
+			}
+		}
+
 		// No bounds are written. See `MeshData::Minimum`: a stored bound is the
 		// one field of this format an attacker would get to choose, and the
 		// vertices already say what it is.
@@ -346,7 +438,7 @@ namespace engine::assets {
 			}
 		}
 
-		if (version == VERSION) {
+		if (version >= SKELETON_VERSION) {
 			// Refused before reserving when it cannot match the palette, which
 			// `IsValid` would refuse anyway.
 			const uint16_t skeletonCount = reader.ReadUInt16();
@@ -367,6 +459,10 @@ namespace engine::assets {
 					return false;
 				}
 			}
+		}
+
+		if (version >= VERSION && !ReadMorphs(reader, parsed.Morphs)) {
+			return false;
 		}
 
 		if (reader.Failed()) {

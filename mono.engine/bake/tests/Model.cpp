@@ -513,6 +513,93 @@ TEST_CASE("a glb skeleton imports parent first and survives the mesh format", "[
 	CHECK(read.Skeleton[1].InverseBind.Position.Y == Approx(-1.5f));
 }
 
+namespace {
+	// A triangle under a node scaled by two, with a dense target and a sparse
+	// one that has no buffer view behind it. `sparseIndex` is the vertex the
+	// sparse target moves.
+	std::vector<uint8_t> MorphedGlb(uint8_t sparseIndex, std::string_view sparseCount = "1") {
+		std::vector<uint8_t> binary;
+		AppendTriangle(binary);
+		for (size_t vertex = 0; vertex < 3; vertex++) {
+			for (const float value : {0.0f, 0.0f, 1.0f})
+				AppendFloat(binary, value);
+		}
+		for (const float value : std::array<float, 9>{0, 0, 0, 0, 0, 0.5f, 0, 0, 0})
+			AppendFloat(binary, value);
+		for (const float value : std::array<float, 9>{0, 0, 0, 0, 1, 0, 0, 0, 0})
+			AppendFloat(binary, value);
+		binary.insert(binary.end(), {sparseIndex, 0, 0, 0});
+		for (const float value : {0.0f, -1.0f, 0.0f})
+			AppendFloat(binary, value);
+		const std::string document =
+			R"({"asset":{"version":"2.0"},"nodes":[{"mesh":0,"scale":[2,2,2]}],)"
+			R"("meshes":[{"extras":{"targetNames":["smile",""]},"weights":[0.5,0],)"
+			R"("primitives":[{"attributes":{"POSITION":0,"NORMAL":1},)"
+			R"("targets":[{"POSITION":2,"NORMAL":3},{"POSITION":4}]}]}],)"
+			R"("accessors":[)"
+			R"({"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},)"
+			R"({"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},)"
+			R"({"bufferView":2,"componentType":5126,"count":3,"type":"VEC3"},)"
+			R"({"bufferView":3,"componentType":5126,"count":3,"type":"VEC3"},)"
+			R"({"componentType":5126,"count":3,"type":"VEC3","sparse":{"count":)" +
+			std::string(sparseCount) +
+			R"(,"indices":{"bufferView":4,"componentType":5121},"values":{"bufferView":5}}}],)"
+			R"("bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},)"
+			R"({"buffer":0,"byteOffset":36,"byteLength":36},)"
+			R"({"buffer":0,"byteOffset":72,"byteLength":36},)"
+			R"({"buffer":0,"byteOffset":108,"byteLength":36},)"
+			R"({"buffer":0,"byteOffset":144,"byteLength":4},)"
+			R"({"buffer":0,"byteOffset":148,"byteLength":12}],)"
+			R"("buffers":[{"byteLength":160}]})";
+		return Glb(document, binary);
+	}
+}
+
+TEST_CASE("glb morph targets import dense and sparse, and follow the bake", "[bake][model]") {
+	const std::vector<uint8_t> glb = MorphedGlb(2);
+	ImportedModel model = Imported(ModelFormat::Gltf, Bytes(std::span(glb)));
+	REQUIRE(model.Mesh.Morphs.size() == 2);
+
+	const auto &smile = model.Mesh.Morphs[0];
+	CHECK(smile.Name == "smile");
+	CHECK(smile.DefaultWeight == 0.5f);
+	REQUIRE(smile.Deltas.size() == 1);
+	CHECK(smile.Deltas[0].Vertex == 1);
+	// The node's scale reaches the displacement but not its direction.
+	CHECK(smile.Deltas[0].Position[2] == Approx(1.0f));
+	// (0, 1, 1) normalised, less the base (0, 0, 1).
+	CHECK(smile.Deltas[0].Normal[1] == Approx(std::sqrt(0.5f)));
+	CHECK(smile.Deltas[0].Normal[2] == Approx(std::sqrt(0.5f) - 1.0f));
+
+	// The file rests half smiling: vertex 1 at z 0, moved by half of 1.
+	CHECK(model.Mesh.Vertices[1].Position[2] == Approx(0.5f));
+
+	const auto &unnamed = model.Mesh.Morphs[1];
+	CHECK(unnamed.Name == "morph1");
+	REQUIRE(unnamed.Deltas.size() == 1);
+	CHECK(unnamed.Deltas[0].Vertex == 2);
+	CHECK(unnamed.Deltas[0].Position[1] == Approx(-2.0f));
+
+	// Fitting halves the longest side, 2, so the displacement halves with it.
+	REQUIRE(FitMesh(model.Mesh, 1.0f));
+	CHECK(model.Mesh.Morphs[1].Deltas[0].Position[1] == Approx(-1.0f));
+
+	// Smoothing turns the faces beside a moved vertex too.
+	SmoothNormals(model.Mesh);
+	CHECK(model.Mesh.IsValid());
+	CHECK(model.Mesh.Morphs[0].Deltas.size() == 3);
+
+	const auto refusal = [](const std::vector<uint8_t> &bytes) {
+		ImportedModel out;
+		std::string failure;
+		CHECK_FALSE(ReadModel(ModelFormat::Gltf, Bytes(std::span(bytes)), out, failure));
+		return failure;
+	};
+	CHECK(refusal(MorphedGlb(3)).find("past its accessor") != std::string::npos);
+	CHECK(refusal(MorphedGlb(2, "4")).find("past its accessor") != std::string::npos);
+	CHECK(refusal(MorphedGlb(2, "3")).find("past the end") != std::string::npos);
+}
+
 TEST_CASE("malformed glb skin influences are refused", "[bake][model]") {
 	SECTION("the weight attribute is missing") {
 		const std::vector<uint8_t> glb = SkinnedGlb(false);

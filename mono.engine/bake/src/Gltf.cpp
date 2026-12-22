@@ -210,20 +210,14 @@ namespace engine::bake {
 		// **Sparse accessors are refused rather than half-honoured**: an
 		// accessor with a sparse override whose base is read alone produces the
 		// mesh before the override, which is geometry that is subtly and
-		// invisibly wrong.
-		bool Resolve(
+		// invisibly wrong. Morph targets go through `ReadDisplacements`.
+		bool ResolveAccessor(
 			const json &document,
-			size_t index,
+			const json &accessor,
 			std::span<const std::byte> buffer,
 			Accessor &out,
 			std::string &failure
 		) {
-			if (!document.contains("accessors") || index >= document["accessors"].size()) {
-				failure = "gltf: accessor index out of range";
-				return false;
-			}
-			const json &accessor = document["accessors"][index];
-
 			if (accessor.contains("sparse")) {
 				failure = "gltf: sparse accessors are not supported";
 				return false;
@@ -270,8 +264,14 @@ namespace engine::bake {
 				failure = "gltf: buffer view stride is smaller than one element";
 				return false;
 			}
-			if (viewOffset + viewLength > buffer.size()) {
+			// Compared by subtraction and with each term bounded first: a file can
+			// state offsets near 2^64 whose sum wraps back inside.
+			if (viewLength > buffer.size() || viewOffset > buffer.size() - viewLength) {
 				failure = "gltf: buffer view runs past the end of the buffer";
+				return false;
+			}
+			if (accessorOffset > viewLength || stride > viewLength) {
+				failure = "gltf: accessor runs past the end of its buffer view";
 				return false;
 			}
 
@@ -288,6 +288,21 @@ namespace engine::bake {
 			out.Data = buffer.data() + viewOffset + accessorOffset;
 			out.Stride = static_cast<size_t>(stride);
 			return true;
+		}
+
+		// `ResolveAccessor` of the document's accessor `index`.
+		bool Resolve(
+			const json &document,
+			size_t index,
+			std::span<const std::byte> buffer,
+			Accessor &out,
+			std::string &failure
+		) {
+			if (!document.contains("accessors") || index >= document["accessors"].size()) {
+				failure = "gltf: accessor index out of range";
+				return false;
+			}
+			return ResolveAccessor(document, document["accessors"][index], buffer, out, failure);
 		}
 
 		// Reads one component of one element as a float, applying the
@@ -332,6 +347,45 @@ namespace engine::bake {
 			}
 		}
 
+		// Points `out` at `count` tightly packed elements in a buffer view, which is
+		// how a sparse accessor's indices and values are stored.
+		bool ResolvePacked(
+			const json &document,
+			const json &source,
+			std::span<const std::byte> buffer,
+			uint32_t componentType,
+			uint32_t components,
+			uint32_t count,
+			Accessor &out,
+			std::string &failure
+		) {
+			const size_t viewIndex = source.at("bufferView").get<size_t>();
+			if (!document.contains("bufferViews") || viewIndex >= document["bufferViews"].size()) {
+				failure = "gltf: buffer view index out of range";
+				return false;
+			}
+			const json &view = document["bufferViews"][viewIndex];
+			const uint64_t viewOffset = view.value("byteOffset", 0ull);
+			const uint64_t viewLength = view.value("byteLength", 0ull);
+			const uint64_t offset = source.value("byteOffset", 0ull);
+			const uint64_t elementBytes = static_cast<uint64_t>(SizeOfComponent(componentType)) * components;
+			if (elementBytes == 0) {
+				failure = "gltf: unknown accessor component type";
+				return false;
+			}
+			if (viewLength > buffer.size() || viewOffset > buffer.size() - viewLength ||
+				offset > viewLength || elementBytes * count > viewLength - offset) {
+				failure = "gltf: sparse accessor runs past the end of its buffer view";
+				return false;
+			}
+			out.Data = buffer.data() + viewOffset + offset;
+			out.Stride = static_cast<size_t>(elementBytes);
+			out.Count = count;
+			out.Components = components;
+			out.ComponentType = componentType;
+			return true;
+		}
+
 		uint32_t ReadIndexComponent(const Accessor &accessor, uint32_t element) {
 			const std::byte *base = accessor.Data + static_cast<size_t>(element) * accessor.Stride;
 			switch (accessor.ComponentType) {
@@ -350,6 +404,85 @@ namespace engine::bake {
 			default:
 				return 0;
 			}
+		}
+
+		// Reads a morph target's VEC3 attribute whole, one element per vertex.
+		//
+		// **The one place a sparse accessor is honoured.** A face target moves a few
+		// vertices of many, so exporters store targets sparse, with no buffer view
+		// behind them; the specification reads the missing elements as zero, which
+		// for a displacement is "does not move".
+		bool ReadDisplacements(
+			const json &document,
+			size_t index,
+			std::span<const std::byte> buffer,
+			uint32_t vertexCount,
+			std::vector<std::array<float, 3>> &out,
+			std::string &failure
+		) {
+			if (!document.contains("accessors") || index >= document["accessors"].size()) {
+				failure = "gltf: accessor index out of range";
+				return false;
+			}
+			const json &accessor = document["accessors"][index];
+			const uint32_t componentType = accessor.value("componentType", 0u);
+			const bool normalised = accessor.value("normalized", false);
+			// Compared before anything is allocated: `vertexCount` elements are known
+			// to be in the file, and a sparse accessor alone could claim any number.
+			if (accessor.value("type", std::string()) != "VEC3" ||
+				accessor.value("count", 0u) != vertexCount) {
+				failure = "gltf: a morph target attribute is not one VEC3 per vertex";
+				return false;
+			}
+			out.assign(vertexCount, {0.0f, 0.0f, 0.0f});
+			const auto readRow = [](const Accessor &from, uint32_t element, std::array<float, 3> &row) {
+				for (uint32_t axis = 0; axis < 3; axis++) {
+					row[axis] = ReadFloatComponent(from, element, axis);
+				}
+			};
+			if (accessor.contains("bufferView")) {
+				json dense = accessor;
+				dense.erase("sparse");
+				Accessor base;
+				if (!ResolveAccessor(document, dense, buffer, base, failure)) {
+					return false;
+				}
+				for (uint32_t element = 0; element < vertexCount; element++) {
+					readRow(base, element, out[element]);
+				}
+			}
+			if (!accessor.contains("sparse")) {
+				return true;
+			}
+			const json &sparse = accessor["sparse"];
+			const uint32_t count = sparse.value("count", 0u);
+			if (count == 0 || count > vertexCount) {
+				failure = "gltf: sparse accessor count is zero or past its accessor";
+				return false;
+			}
+			const uint32_t indexType = sparse.at("indices").value("componentType", 0u);
+			if (indexType != UNSIGNED_BYTE && indexType != UNSIGNED_SHORT && indexType != UNSIGNED_INT) {
+				failure = "gltf: sparse accessor indices are not an unsigned integer type";
+				return false;
+			}
+			Accessor indices;
+			Accessor values;
+			if (!ResolvePacked(document, sparse["indices"], buffer, indexType, 1, count, indices, failure) ||
+				!ResolvePacked(
+					document, sparse.at("values"), buffer, componentType, 3, count, values, failure
+				)) {
+				return false;
+			}
+			values.Normalised = normalised;
+			for (uint32_t element = 0; element < count; element++) {
+				const uint32_t target = ReadIndexComponent(indices, element);
+				if (target >= vertexCount) {
+					failure = "gltf: sparse accessor index is past its accessor";
+					return false;
+				}
+				readRow(values, element, out[target]);
+			}
+			return true;
 		}
 
 		uint16_t ReadJointComponent(const Accessor &accessor, uint32_t element, uint32_t component) {
@@ -641,13 +774,181 @@ namespace engine::bake {
 			return true;
 		}
 
+		// Moves the vertices to where the targets' default weights put them, which
+		// is what `MorphTarget::DefaultWeight` promises a reader.
+		void RestAtDefaultWeights(assets::MeshData &mesh) {
+			for (const assets::MorphTarget &target : mesh.Morphs) {
+				if (target.DefaultWeight == 0.0f) {
+					continue;
+				}
+				for (const assets::MorphDelta &delta : target.Deltas) {
+					assets::MeshVertex &vertex = mesh.Vertices[delta.Vertex];
+					for (int axis = 0; axis < 3; axis++) {
+						vertex.Position[axis] += delta.Position[axis] * target.DefaultWeight;
+						vertex.Normal[axis] += delta.Normal[axis] * target.DefaultWeight;
+					}
+				}
+			}
+		}
+
 		// One primitive of one node, flattened.
 		struct Piece {
 			size_t MeshIndex = 0;
 			size_t PrimitiveIndex = 0;
 			Matrix Transform;
 			size_t SkinIndex = std::numeric_limits<size_t>::max();
+			size_t NodeIndex = 0;
 		};
+
+		// What a mesh calls its morph targets, in target order: the `targetNames`
+		// every exporter writes into the mesh's `extras`, else `morph0` and on.
+		// Unnamed, over-long and repeated names are made usable, so each stays one
+		// target something can drive.
+		std::vector<std::string> MorphNamesOf(const json &mesh, size_t targetCount) {
+			std::vector<std::string> names;
+			names.reserve(targetCount);
+			const json *stated = nullptr;
+			if (mesh.contains("extras") && mesh["extras"].is_object() &&
+				mesh["extras"].contains("targetNames") && mesh["extras"]["targetNames"].is_array()) {
+				stated = &mesh["extras"]["targetNames"];
+			}
+			for (size_t target = 0; target < targetCount; target++) {
+				std::string name;
+				if (stated != nullptr && target < stated->size() && (*stated)[target].is_string()) {
+					name = (*stated)[target].get<std::string>();
+				}
+				if (name.size() > assets::Mesh::MAXIMUM_MORPH_NAME_BYTES) {
+					name.resize(assets::Mesh::MAXIMUM_MORPH_NAME_BYTES);
+				}
+				if (name.empty() || std::find(names.begin(), names.end(), name) != names.end()) {
+					name = "morph" + std::to_string(target);
+					while (std::find(names.begin(), names.end(), name) != names.end())
+						name += '_';
+				}
+				names.push_back(std::move(name));
+			}
+			return names;
+		}
+
+		// Appends one primitive's morph targets to the imported mesh. Targets of the
+		// same name in several primitives or meshes are one target, so a jaw opens
+		// the face and the teeth together.
+		//
+		// `firstVertex` is where the primitive's vertices start in the imported
+		// mesh, where their normals are already transformed and normalised, and
+		// `normalLengths` is what each was divided by.
+		bool AppendMorphs(
+			const json &document,
+			const Piece &piece,
+			const json &primitive,
+			std::span<const std::byte> binary,
+			uint32_t firstVertex,
+			std::span<const float> normalLengths,
+			const Matrix &normalMatrix,
+			assets::MeshData &out,
+			std::string &failure
+		) {
+			if (!primitive.contains("targets")) {
+				return true;
+			}
+			const uint32_t vertexCount = static_cast<uint32_t>(normalLengths.size());
+			const json &targets = primitive["targets"];
+			if (!targets.is_array() || targets.size() > assets::Mesh::MAXIMUM_MORPH_TARGETS) {
+				failure = "gltf: morph targets are not a list the mesh format can hold";
+				return false;
+			}
+			const json &mesh = document["meshes"][piece.MeshIndex];
+			const json &node = document["nodes"][piece.NodeIndex];
+			const json none = json::array();
+			const json &weights = node.contains("weights")	 ? node["weights"]
+								  : mesh.contains("weights") ? mesh["weights"]
+															 : none;
+			const std::vector<std::string> names = MorphNamesOf(mesh, targets.size());
+
+			uint64_t deltaCount = 0;
+			for (const assets::MorphTarget &target : out.Morphs) {
+				deltaCount += target.Deltas.size();
+			}
+			std::vector<std::array<float, 3>> positions;
+			std::vector<std::array<float, 3>> normals;
+			for (size_t index = 0; index < targets.size(); index++) {
+				const json &attributes = targets[index];
+				positions.assign(vertexCount, {0.0f, 0.0f, 0.0f});
+				normals.assign(vertexCount, {0.0f, 0.0f, 0.0f});
+				if (attributes.contains("POSITION") && !ReadDisplacements(
+														   document,
+														   attributes["POSITION"].get<size_t>(),
+														   binary,
+														   vertexCount,
+														   positions,
+														   failure
+													   )) {
+					return false;
+				}
+				if (attributes.contains("NORMAL") &&
+					!ReadDisplacements(
+						document, attributes["NORMAL"].get<size_t>(), binary, vertexCount, normals, failure
+					)) {
+					return false;
+				}
+
+				auto found = std::find_if(
+					out.Morphs.begin(), out.Morphs.end(), [&](const assets::MorphTarget &target) {
+						return target.Name == names[index];
+					}
+				);
+				if (found == out.Morphs.end()) {
+					if (out.Morphs.size() >= assets::Mesh::MAXIMUM_MORPH_TARGETS) {
+						failure = "gltf: model has more morph targets than the format can hold";
+						return false;
+					}
+					found = out.Morphs.emplace(out.Morphs.end());
+					found->Name = names[index];
+					if (index < weights.size()) {
+						found->DefaultWeight = weights[index].get<float>();
+					}
+				}
+
+				for (uint32_t vertex = 0; vertex < vertexCount; vertex++) {
+					assets::MorphDelta delta;
+					delta.Vertex = firstVertex + vertex;
+					std::copy(positions[vertex].begin(), positions[vertex].end(), delta.Position);
+					TransformDirection(piece.Transform, delta.Position);
+
+					// The transformed and normalised displaced normal, less the base
+					// one, so weight one gives the normal the file describes.
+					float turned[3] = {normals[vertex][0], normals[vertex][1], normals[vertex][2]};
+					if (turned[0] != 0.0f || turned[1] != 0.0f || turned[2] != 0.0f) {
+						TransformDirection(normalMatrix, turned);
+						const float (&base)[3] = out.Vertices[delta.Vertex].Normal;
+						const float scale =
+							normalLengths[vertex] > 1e-8f ? 1.0f / normalLengths[vertex] : 1.0f;
+						float length = 0.0f;
+						for (int axis = 0; axis < 3; axis++) {
+							turned[axis] = base[axis] + turned[axis] * scale;
+							length += turned[axis] * turned[axis];
+						}
+						length = std::sqrt(length);
+						for (int axis = 0; axis < 3 && length > 1e-8f; axis++) {
+							delta.Normal[axis] = turned[axis] / length - base[axis];
+						}
+					}
+
+					const bool still = delta.Position[0] == 0.0f && delta.Position[1] == 0.0f &&
+									   delta.Position[2] == 0.0f && delta.Normal[0] == 0.0f &&
+									   delta.Normal[1] == 0.0f && delta.Normal[2] == 0.0f;
+					if (still) {
+						continue;
+					}
+					if (++deltaCount > assets::Mesh::MAXIMUM_MORPH_DELTAS) {
+						failure = "gltf: model has more morph deltas than the format can hold";
+						return false;
+					}
+					found->Deltas.push_back(delta);
+				}
+			}
+			return true;
+		}
 
 		// Walks the scene, recording every mesh primitive with the transform it
 		// ends up under.
@@ -685,6 +986,7 @@ namespace engine::bake {
 							Piece piece;
 							piece.MeshIndex = meshIndex;
 							piece.PrimitiveIndex = primitive;
+							piece.NodeIndex = nodeIndex;
 							if (node.contains("skin")) {
 								piece.SkinIndex = node["skin"].get<size_t>();
 							}
@@ -936,6 +1238,7 @@ namespace engine::bake {
 			}
 
 			const Matrix normalMatrix = NormalMatrixOf(piece.Transform);
+			std::vector<float> normalLengths(positions.Count, 0.0f);
 
 			for (uint32_t index = 0; index < positions.Count; index++) {
 				assets::MeshVertex vertex{};
@@ -954,6 +1257,7 @@ namespace engine::bake {
 						vertex.Normal[0] * vertex.Normal[0] + vertex.Normal[1] * vertex.Normal[1] +
 						vertex.Normal[2] * vertex.Normal[2]
 					);
+					normalLengths[index] = length;
 					if (length > 1e-8f) {
 						for (float &component : vertex.Normal) {
 							component /= length;
@@ -976,6 +1280,20 @@ namespace engine::bake {
 				}
 
 				imported.Mesh.Vertices.push_back(vertex);
+			}
+
+			if (!AppendMorphs(
+					document,
+					piece,
+					primitive,
+					binary,
+					firstVertex,
+					normalLengths,
+					normalMatrix,
+					imported.Mesh,
+					failure
+				)) {
+				return false;
 			}
 
 			const uint32_t firstIndex = static_cast<uint32_t>(imported.Mesh.Indices.size());
@@ -1138,6 +1456,7 @@ namespace engine::bake {
 			}
 		}
 
+		RestAtDefaultWeights(imported.Mesh);
 		imported.Textures = std::move(textureNames);
 		imported.Mesh.ComputeBounds();
 
