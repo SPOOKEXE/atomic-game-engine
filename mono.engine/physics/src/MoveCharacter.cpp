@@ -69,6 +69,9 @@ namespace engine::physics {
 		// Travel shorter than this is no travel, in metres.
 		constexpr float MOVE_EPSILON = 1e-5f;
 
+		// How near two upright capsules' axes are to count as one axis, in metres.
+		constexpr float SHARED_AXIS = 0.01f;
+
 		// The radius of the core segment a touching contact is measured from.
 		// Not zero, so the support function keeps a direction to answer with.
 		constexpr float CORE_RADIUS = 1e-3f;
@@ -139,7 +142,8 @@ namespace engine::physics {
 
 		class Mover {
 		  public:
-			Mover(const Gathered &world, const Capsule &capsule) : World(world), Shape(capsule) {}
+			Mover(const Gathered &world, const Capsule &capsule, ecs::Entity self)
+				: World(world), Shape(capsule), Self(self) {}
 
 			// The capsule placed at `position`, upright whatever the body's yaw.
 			ShapeInstance At(const Vector3 &position) const {
@@ -348,6 +352,30 @@ namespace engine::physics {
 				return apart.Overlapping ? fallback : hit.Distance + apart.Distance;
 			}
 
+			// The push out of an upright capsule that shares this one's axis, as
+			// two people put down on one spawn do. There is no nearest side to
+			// leave by, and an answer that is the same for both would keep them
+			// together, so the pair's ids choose a level direction and each of
+			// the two goes its own way along it. Nothing when the axes are apart
+			// or one stands on the other.
+			std::optional<Vector3> OutOfAxis(const Vector3 &position, const SolidShape &solid) const {
+				if (solid.Shape.Shape != scene::ShapeKind::Capsule) return std::nullopt;
+				if (!(std::abs(solid.Shape.Axis[1].Y) >= UPRIGHT_NORMAL_Y)) return std::nullopt;
+				const Vector3 gap = position - solid.Shape.Frame.Position;
+				if (Horizontal(gap).Magnitude() > SHARED_AXIS ||
+					std::abs(gap.Y) >= Shape.HalfSegment + solid.Shape.Extent.Y)
+					return std::nullopt;
+				const uint64_t low = std::min(Self.Id, solid.Owner.Id);
+				const uint64_t high = std::max(Self.Id, solid.Owner.Id);
+				// The golden angle keeps the directions of neighbouring pairs apart.
+				const float turn = float((low * 7 + high) % 1024) * 2.39996323f;
+				const float side = Self.Id < solid.Owner.Id ? 1.0f : -1.0f;
+				// Half each, because the other leaves too.
+				const float reach =
+					side * ((Shape.Radius + solid.Shape.Extent.X) * 0.5f + GROUND_CONTACT_OFFSET);
+				return Vector3{std::cos(turn) * reach, 0.0f, std::sin(turn) * reach};
+			}
+
 			// Pushes the capsule out of anything it starts inside, which a
 			// support or a neighbour moving into it can cause. Meshes have no
 			// depth to measure and are left to the sweeps.
@@ -358,6 +386,11 @@ namespace engine::physics {
 						const SolidShape &solid = World.Shapes[index];
 						if (solid.Shape.Shape == scene::ShapeKind::Mesh) continue;
 						if (!ShapeReach(At(position)).Overlaps(World.Bounds[index])) continue;
+						if (const std::optional<Vector3> apart = OutOfAxis(position, solid)) {
+							position = position + *apart;
+							moved = true;
+							continue;
+						}
 						// Measured from the core segment, a radius inside the
 						// surface: a clean distance whenever the capsule is only
 						// shallowly in, which is the case this is for.
@@ -388,6 +421,7 @@ namespace engine::physics {
 
 			const Gathered &World;
 			Capsule Shape;
+			ecs::Entity Self;
 		};
 
 		// The support's velocity at `point`: its linear velocity plus its spin
@@ -484,11 +518,11 @@ namespace engine::physics {
 		// what is over it lets it; the gap is then what there is room for.
 		Vector3 start = frame.Position;
 		if (hover > 0.0f) {
-			const Mover body(world, capsule);
-			const SweepHit under = body.Sweep(start, Vector3{0.0f, -hover, 0.0f}, true);
+			const Mover lifting(world, capsule, body);
+			const SweepHit under = lifting.Sweep(start, Vector3{0.0f, -hover, 0.0f}, true);
 			if (under.Hit && hover - under.Distance > 2.0f * GROUND_CONTACT_OFFSET) {
 				const float wanted = hover - under.Distance + GROUND_CONTACT_OFFSET;
-				const SweepHit over = body.Sweep(start, Vector3{0.0f, wanted, 0.0f});
+				const SweepHit over = lifting.Sweep(start, Vector3{0.0f, wanted, 0.0f});
 				const float lift = over.Hit ? std::clamp(over.Distance - skin, 0.0f, wanted) : wanted;
 				start.Y += lift;
 				hover = std::clamp(under.Distance + lift - GROUND_CONTACT_OFFSET, 0.0f, hover);
@@ -499,7 +533,7 @@ namespace engine::physics {
 		// with its middle half the gap lower.
 		const Vector3 sunk{0.0f, hover * 0.5f, 0.0f};
 		const Capsule standing{capsule.Radius, std::max(capsule.HalfSegment + hover * 0.5f, 0.0f)};
-		const Mover mover(world, standing);
+		const Mover mover(world, standing, body);
 		const Vector3 begun = start - sunk;
 		Vector3 position = mover.Depenetrate(begun);
 		Vector3 resolved = velocity;

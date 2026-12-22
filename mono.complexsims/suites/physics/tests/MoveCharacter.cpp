@@ -21,6 +21,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include <array>
+#include <cmath>
 #include <cstring>
 #include <tuple>
 
@@ -402,4 +404,61 @@ TEST_CASE("a level floor answers the same as one searched by GJK", "[physics][ch
 	CHECK(levelWalked.GroundEntity == levelFloor);
 	CHECK(levelFrame.Position.X > 25.0f);
 	CHECK((levelFrame.Position - tiltFrame.Position).Magnitude() < 0.01f);
+}
+
+TEST_CASE("bodies put down in one place walk apart and stay on the floor", "[physics][characters]") {
+	// How far each is from the last, upward and along: exactly on top of each
+	// other, as people who join together are, and a little off it.
+	const Vector3 offset = GENERATE(
+		Vector3{}, Vector3{0.0f, 0.2f, 0.0f}, Vector3{0.0f, 0.36f, 0.0f}, Vector3{0.05f, 0.1f, -0.02f}
+	);
+	// Every one the same way, or every one its own.
+	const bool together = GENERATE(true, false);
+	constexpr size_t BODIES = 6;
+	World world;
+	world.Floor();
+	std::array<Entity, BODIES> bodies;
+	std::array<CharacterMoveResult, BODIES> last;
+	for (size_t index = 0; index < BODIES; ++index) {
+		PartDesc desc;
+		desc.Shape = ShapeKind::Capsule;
+		desc.Size = Vector3{2.0f * RADIUS, 2.0f * FEET, 2.0f * RADIUS};
+		desc.Simulated = true;
+		desc.Frame = World::Standing(offset * float(index));
+		bodies[index] = engine::scene::MakePart(world.Rows, desc);
+		world.Rows.SetParent(bodies[index], engine::scene::WorkspaceOf(world.Rows));
+		world.Rows.Set(bodies[index], world.Capsule);
+		world.Rows.GetMutable<engine::scene::RigidBody>(bodies[index])->Kind =
+			engine::scene::BodyKind::Kinematic;
+		last[index].Frame = desc.Frame;
+	}
+	for (int tick = 0; tick < 240; ++tick) {
+		world.Index();
+		// Everybody moves from where everybody stood, and then they are placed.
+		for (size_t index = 0; index < BODIES; ++index) {
+			const float turn = together ? 0.0f : float(index) * 1.0472f;
+			CharacterMoveParams params;
+			params.GroundEntity = last[index].GroundEntity;
+			const float falling = last[index].Grounded ? 0.0f : last[index].Velocity.Y;
+			last[index] = MoveCharacter(
+				world.Rows,
+				bodies[index],
+				world.Capsule,
+				last[index].Frame,
+				Vector3{8.0f * std::cos(turn), falling - GRAVITY * TICK, 8.0f * std::sin(turn)},
+				TICK,
+				params
+			);
+		}
+		for (size_t index = 0; index < BODIES; ++index)
+			world.Rows.Set(bodies[index], engine::scene::Transform{last[index].Frame});
+	}
+	for (size_t index = 0; index < BODIES; ++index) {
+		INFO("offset " << offset.X << " " << offset.Y << " together " << together << " body " << index);
+		const Vector3 at = last[index].Frame.Position;
+		INFO("at " << at.X << " " << at.Y << " " << at.Z);
+		CHECK(last[index].Grounded);
+		CHECK(FeetOf(last[index].Frame) == Approx(0.0f).margin(0.05f));
+		CHECK(Vector3{at.X, 0.0f, at.Z}.Magnitude() > 15.0f);
+	}
 }
