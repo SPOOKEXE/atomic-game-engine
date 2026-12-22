@@ -24,6 +24,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/game/TeleportFollow.hpp>
 #include <engine/gui/Services.hpp>
+#include <engine/inputactions/World.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Services.hpp>
@@ -32,6 +33,8 @@
 #include <engine/scene/characters/Input.hpp>
 #include <engine/script/PlayerGui.hpp>
 #include <engine/world/Universe.hpp>
+
+#include <SDL3/SDL_timer.h>
 
 #include <algorithm>
 #include <client/Scene.hpp>
@@ -241,8 +244,11 @@ namespace studio {
 			input->Down = translated.Down;
 			// A key pressed and released within this frame is held for it, so
 			// a quick tap still reaches the world once.
-			for (const KeyCode key : PlayedInput->Translator.PendingPresentation().KeyPresses)
+			engine::inputactions::HardwareInput hardware;
+			for (const KeyCode key : PlayedInput->Translator.PendingPresentation().KeyPresses) {
+				hardware.Tapped.Set(key, !translated.Down.Has(key));
 				input->Down.Set(key, true);
+			}
 			// While a TextBox has the keyboard, keys are typing: nobody moves,
 			// and `InputBegan` reports them as taken, as in the client.
 			if (engine::gui::FocusedTextBox(store) != engine::ecs::NULL_ENTITY)
@@ -336,6 +342,12 @@ namespace studio {
 				}
 				controllers->LatchPresses();
 			}
+			hardware.Sources[0].Devices = &PlayedInput->Translator.Devices().Devices();
+			hardware.Sources[0].Events = PlayedInput->Translator.Devices().Events();
+			hardware.Keyboard = keyboard;
+			hardware.Pointer = mouse && ownsPointer;
+			hardware.Nanoseconds = SDL_GetTicksNS();
+			engine::inputactions::FeedInputActions(store, hardware);
 			drove = true;
 		});
 

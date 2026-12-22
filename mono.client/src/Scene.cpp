@@ -27,6 +27,7 @@
 #include <engine/graph/PipelineGraph.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/Services.hpp>
+#include <engine/inputactions/World.hpp>
 #include <engine/physics/Characters.hpp>
 #include <engine/physics/Clock.hpp>
 #include <engine/physics/Pipeline.hpp>
@@ -804,6 +805,7 @@ namespace client {
 		// `Instance.new("ParticleEmitter")`, and a class table that gains the name
 		// afterwards is a scene whose emitters all failed to resolve.
 		engine::effects::RegisterEffectClasses();
+		engine::inputactions::RegisterInputActionClasses();
 
 		// Register built-in metadata before the script can query it.
 		RecordBuiltinMeshes(store);

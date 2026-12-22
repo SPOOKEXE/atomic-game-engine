@@ -48,6 +48,7 @@
 #include <engine/gui/Typing.hpp>
 #include <engine/gui/WorldLocalization.hpp>
 #include <engine/input/Translate.hpp>
+#include <engine/inputactions/World.hpp>
 #include <engine/net/LossyTransport.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/parallel/Process.hpp>
@@ -2558,6 +2559,7 @@ namespace client {
 		if (auto *touches = store.ResourceMutable<engine::scene::TouchState>(); touches != nullptr) {
 			*touches = Input.Touches();
 		}
+		bool movable = true;
 		if (WaitingForPortalViews() && store.Resource<engine::world::Replica>()) {
 			// Both prediction and network input read this state. Camera look and zoom remain live.
 			using engine::scene::KeyCode;
@@ -2581,7 +2583,17 @@ namespace client {
 					slot.PressedButtons &= ~(1u << static_cast<uint8_t>(engine::scene::ControllerButton::A));
 				}
 			}
+			// The rows above are what may be held, so nothing else may say otherwise.
+			movable = false;
 		}
+
+		engine::inputactions::HardwareInput hardware;
+		hardware.Sources[0].Devices = &Input.Devices().Devices();
+		hardware.Sources[0].Events = Input.Devices().Events();
+		hardware.Keyboard = movable;
+		hardware.Gamepads = movable;
+		hardware.Nanoseconds = SDL_GetTicksNS();
+		engine::inputactions::FeedInputActions(store, hardware);
 	}
 
 	std::optional<uint64_t> Client::InputTickAt(uint64_t localTick) const {

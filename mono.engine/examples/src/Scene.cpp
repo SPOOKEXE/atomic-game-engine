@@ -10,6 +10,7 @@
 #include <engine/gui/PlayerGui.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/Services.hpp>
+#include <engine/inputactions/World.hpp>
 #include <engine/physics/Broadphase.hpp>
 #include <engine/physics/Clock.hpp>
 #include <engine/scene/Components.hpp>
@@ -232,6 +233,7 @@ namespace engine::examples {
 		// only place a class tree can be registered once and be true for all of
 		// them.
 		effects::RegisterEffectClasses();
+		inputactions::RegisterInputActionClasses();
 
 		scene::RegisterSceneComponents();
 

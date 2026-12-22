@@ -45,6 +45,7 @@
 #include <engine/game/ViewerLocale.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/Services.hpp>
+#include <engine/inputactions/World.hpp>
 #include <engine/net/Endpoint.hpp>
 #include <engine/orchestration/Join.hpp>
 #include <engine/parallel/Jobs.hpp>
@@ -466,6 +467,7 @@ namespace server {
 		// bootstrap runs no source and releases its VM before its store.
 		engine::scene::RegisterSceneClasses();
 		engine::effects::RegisterEffectClasses();
+		engine::inputactions::RegisterInputActionClasses();
 		(void)engine::script::ScriptClass();
 		engine::world::WorldSettings bootstrap;
 		bootstrap.Name = engine::core::Name("server.bootstrap");
@@ -1287,6 +1289,7 @@ namespace server {
 			engine::scene::RegisterSceneClasses();
 			engine::gui::RegisterGuiClasses();
 			engine::effects::RegisterEffectClasses();
+			engine::inputactions::RegisterInputActionClasses();
 			(void)engine::script::ScriptClass();
 			std::vector<std::byte> bytes;
 			if (!ReadFile(Settings.ReplayPath, bytes)) {
