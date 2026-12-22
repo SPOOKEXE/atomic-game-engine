@@ -8,6 +8,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <random>
+#include <span>
 #include <string>
 
 TEST_SUITE_ID("engine.script.remoteevent")
@@ -98,6 +100,67 @@ TEST_CASE("a RemoteEvent argument names only instances both ends hold", "[script
 	REQUIRE(script::Encode(arguments, bytes, true) == script::CodecStatus::Ok);
 	script::ScriptValue decoded;
 	CHECK(script::Decode(bytes, decoded) == script::CodecStatus::Malformed);
+}
+
+TEST_CASE("a client names only what it was sent", "[script][remote-event][security]") {
+	World world;
+	const auto other = scene::AddPlayer(world.Store, "other");
+	const auto guiOf = [&](ecs::Entity player) {
+		const auto gui = world.Store.FindFirstChild(player, scene::PLAYER_GUI_NAME);
+		return gui != ecs::NULL_ENTITY ? gui : world.Make("Folder", player);
+	};
+	const auto own = guiOf(world.Player), theirs = guiOf(other);
+	(void)world.Store.SetInstanceName(own, scene::PLAYER_GUI_NAME);
+	(void)world.Store.SetInstanceName(theirs, scene::PLAYER_GUI_NAME);
+	const auto workspace = scene::WorkspaceOf(world.Store);
+	const auto withheld = world.Make("RemoteEvent", workspace);
+	world.Store.Set(withheld, ecs::Replicate{.Replicates = false});
+	const auto script = world.Make("Script", workspace);
+
+	auto small = Text("x");
+	std::vector<std::byte> message;
+	const auto accepts = [&](ecs::Entity event) {
+		REQUIRE(script::EncodeRemoteEvent(event, true, small, message));
+		return script::AcceptRemoteEvent(world.Store, message, world.Player);
+	};
+	CHECK(accepts(world.Make("RemoteEvent", own)));
+	CHECK_FALSE(accepts(world.Make("RemoteEvent", theirs)));
+	CHECK_FALSE(accepts(withheld));
+	CHECK_FALSE(accepts(world.Make("RemoteEvent", withheld)));
+	CHECK_FALSE(accepts(world.Make("RemoteEvent", script)));
+
+	// Neither does an argument hand a handler what its caller cannot see.
+	script::ScriptValue arguments(script::ValueTag::Array);
+	for (const auto instance : {own, theirs, withheld, world.Player, other})
+		arguments.Items.emplace_back(script::ValueTag::Instance).Instance = instance;
+	REQUIRE(script::EncodeRemoteEvent(world.Remote, true, arguments, message));
+	REQUIRE(script::AcceptRemoteEvent(world.Store, message, world.Player));
+	const auto calls = world.Take();
+	REQUIRE(calls.size() == 2);
+	const auto &named = calls[1].Arguments.Items;
+	REQUIRE(named.size() == 5);
+	CHECK(named[0].Instance == own);
+	CHECK(named[1].Tag == script::ValueTag::Nil);
+	CHECK(named[2].Tag == script::ValueTag::Nil);
+	CHECK(named[3].Instance == world.Player);
+	CHECK(named[4].Instance == other);
+
+	// Damaged at every length and in every byte, it is refused or harmless.
+	const std::vector<std::byte> whole = message;
+	for (size_t length = 0; length < whole.size(); length++)
+		(void)script::AcceptRemoteEvent(world.Store, std::span(whole).first(length), world.Player);
+	std::minstd_rand random(7);
+	for (size_t round = 0; round < 4000; round++) {
+		auto damaged = whole;
+		for (size_t flips = 1 + random() % 4; flips != 0; flips--)
+			damaged[random() % damaged.size()] ^= static_cast<std::byte>(1 + random() % 255);
+		(void)script::AcceptRemoteEvent(
+			world.Store, damaged, round % 2 == 0 ? world.Player : ecs::Entity(ecs::NULL_ENTITY)
+		);
+		if (round % 64 == 0) (void)world.Take();
+	}
+	(void)world.Take();
+	CHECK(world.Store.Alive(world.Player));
 }
 
 TEST_CASE("one caller cannot crowd out another's waiting RemoteEvents", "[script][remote-event]") {
