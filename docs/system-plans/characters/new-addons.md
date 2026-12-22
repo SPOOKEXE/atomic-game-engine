@@ -1,20 +1,88 @@
 # Character addons plan
 
-Motion matching and advanced animation
+Goal: a character picks its own motion from a library, blends into it without a pop, keeps its feet where they land,
+talks, and has cloth and hair that swing, all beside the tracks, masks, sync groups and IK that
+[animation.md](animation.md) already describes.
 
-Your character animation architecture already covers tracks, blending, masks, sync groups and IK.
+**The rule that settles new cases:** what is playing is decided once, on the authority's fixed tick, and is an ordinary
+row. What it looks like is worked out by whoever draws it, and never read back by the simulation.
 
-I wouldn't duplicate those systems.
+So a motion matcher chooses a clip and a time and writes them to an `AnimationTrack`. The pose, the inertial blend, the
+locked foot and the morphed face are presentation.
 
-Instead, consider adding:
-- Motion matching.
-- Pose-search databases.
-- Animation inertialisation.
-- Foot locking and stride warping.
-- Animation retargeting profiles.
-- Procedural secondary motion.
-- Facial animation and blend shapes.
-- Runtime animation compression.
-Motion matching would be particularly interesting: instead of manually selecting every locomotion animation state, the engine searches a prepared animation database for the pose and movement that best match the character's current state.
+## What exists
 
-This could significantly improve realistic character movement.
+| id | part | where | what changes |
+|---|---|---|---|
+| K1 | tracks, fades, markers, masks, sync groups | `scene/characters/Animation.hpp` | two spare bytes of `AnimationTrack` say how it starts and whether its root travel is taken out |
+| K2 | pose sampling | `render/src/presentation/Animation.cpp` | reads compressed clips, retargets, blends curves, applies the inertial offset |
+| K3 | clip format with named curves | `assets/Animation.hpp` | a compressed form that `Animation::Read` also accepts; nothing else about it moves |
+| K4 | IK bone controllers, spring bones with limits, colliders and a 60 Hz substep | `scene/src/deform/BoneControllers.cpp` | one more controller. Secondary motion is already here, so that slice is proof, demo and guide |
+| K5 | compute deform stage with a processor twin | `render/src/compute/MeshDeformStage.cpp`, `scene/deform` | morph deltas are added before skinning |
+| K6 | intent and movement | `scene/characters/Intent.hpp` | read only |
+| K7 | mesh asset | `assets/Mesh.hpp` | version 4 carries sparse morph targets |
+| K8 | clips in the repository | `PlayerModule/Animations.luau` | R6 only: one-bone legs, no turns, starts or stops. Not enough for a useful search, and there is no captured motion to import |
+
+## Decisions
+
+- **Clips are authored in code.** `assets::LocomotionSet` builds an 18-joint humanoid and its walk, run, strafe, turn,
+  start, stop and idle clips from foot paths and analytic IK. A planted foot is planted by construction. It looks like a
+  mannequin, not like captured motion, and the guide says so.
+- **Pose database** (`assets/PoseDatabase.hpp`): every clip sampled at a fixed rate. A row is trajectory position and
+  facing at three future times, foot positions and velocities, hip velocity and foot contacts. Each group is divided by
+  its spread and multiplied by its weight when baked, so a search is one squared distance.
+- **Search** keeps a box round every 16 and every 64 frames. The box bound is summed in the same order as the distance,
+  and rounding never turns a smaller sum into a larger one, so it returns the same frame as reading every row.
+  Equal costs go to the lower frame.
+- **Query pose comes from the database's own current frame**, not from sampled bones, so a server with no renderer gets
+  the same answer. Trajectory comes from intent through a critically damped spring.
+- **Inertialisation** keeps the last two drawn poses, records the offset and its speed when a transition starts, and
+  decays it with a quintic. One serial number on the `Animator` starts it. A matcher bumps it on a jump and a track can
+  ask for it in place of a crossfade.
+- **Retargeting** makes a clip for the new rig: rotation changes are carried in model space through a named bone map with
+  a rest correction, and translation is scaled by leg length. World clips can be baked ahead, delivered clips convert the
+  first time they are drawn.
+- **Compression** samples uniformly, reduces the range of each track, and gives each track the fewest bits that keep
+  every joint inside an object-space error bound. Any time is read from two frames without touching the rest.
+- **Faces.** Weights are named values on the drawn part. Clip curves of the same name drive them, and `FaceController`
+  adds named expressions and visemes with timed cues. The cues replicate, the weights do not.
+
+## Slices
+
+| id | what | done when |
+|---|---|---|
+| P1 | morph targets in the mesh asset, glTF reader and LOD reducer | round trip, refusals and a sparse glTF fixture in `engine.assets.mesh`, `engine.bake.model` |
+| P2 | locomotion set, database, search | equal to brute force on 10,000 random queries; two bakes give equal bytes; a planted foot moves under 1 mm; search microseconds printed by `just bench-motion` |
+| P3 | compression | worst joint error over every clip, measured at frames and between them, is under the asked bound; random access equals sequential; every truncation refused |
+| P4 | retargeting | a clip moved to a renamed, longer, differently rested rig and back returns within a stated error; feet reach scales by leg length |
+| P5 | inertialisation | no step in position or speed at a transition larger than the pose's own; the offset is zero at the end time |
+| P6 | motion matcher | a headless world walks, turns and stops from intent alone; two runs give the same clips and times |
+| P7 | foot lock and stride warp | metres of planted-foot travel over a run with speed changes, before and after |
+| P8 | morph drawing and faces | processor twin and `[gpu]` picture agree; a talking face moves its mouth in a capture |
+| P9 | secondary motion | existing 30 against 144 frames a second case, plus a chain on a matched character |
+| P10 | Luau and TypeScript surface, Studio inspection, guide, demo | the demo test drives all of it headless and saves pictures |
+
+## Joins
+
+| where | owner | rule |
+|---|---|---|
+| matcher to track | matcher | it owns one track and is the only writer of its clip and time |
+| track to body | `CharacterController` | the body follows the controller; the matched clip's root travel is taken out of the pose and used only to choose |
+| evaluator to foot lock | evaluator | writes blended curves and root speed for each animator before `scene.ik` reads them |
+| mesh version | this work first, then the asset cooker | the cooker's next version carries morphs unchanged |
+| script pose over animation | script | a bone a script wrote this tick is left alone, as today |
+
+## Costs to measure
+
+Search time per character for the built-in set and for a set 20 times larger, decode time per joint, bytes of a
+compressed clip against its source, and evaluator time per animator: `just bench-motion`.
+
+## Limits
+
+A database holds at most 1,048,576 frames, 4,096 clips and 64 values a frame. A mesh has 256 targets and 8,388,608
+deltas. A client that predicts its own character moves the body at once and sees the matched clip a round trip late,
+because the choice is the authority's. Retargeting maps joint to joint: it does not add twist bones.
+
+## Not here
+
+Imported motion capture, learned matching, a lip-sync analyser for recorded speech, muscle simulation.
