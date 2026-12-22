@@ -234,14 +234,15 @@ local function gate(to: number)
 	local function piece(name: string, size: Vector3, offset: Vector3, colour: Color3): Part
 		return block(name, size, facing * CFrame.new(offset), colour, folder)
 	end
-	-- Pillars clear the opening by 0.2 so the mouth's own frame band is free.
+	-- The pillars and lintel start 0.02 past the opening, so a camera has no gap
+	-- beside the doorway to stand in.
 	for _, side in { -1, 1 } do
-		piece(`Pillar{side}`, Vector3.new(1, 8.2, 1.2), Vector3.new(side * (DOOR.X + 0.7), 4.1, 0), PALETTE.Trim)
+		piece(`Pillar{side}`, Vector3.new(1, 8.2, 1.2), Vector3.new(side * (DOOR.X + 0.52), 4.1, 0), PALETTE.Trim)
 		local strip = piece(`Strip{side}`, Vector3.new(0.3, 7.2, 1.3), Vector3.new(side * (DOOR.X + 0.34), 3.6, 0), destination.Tone)
 		glow(strip, destination.Tone, 2.5)
 		strip.CanCollide = false
 	end
-	piece("Lintel", Vector3.new(DOOR.X * 2 + 2.4, 1, 1.2), Vector3.new(0, 7.7, 0), PALETTE.Trim)
+	piece("Lintel", Vector3.new(DOOR.X * 2 + 2.4, 1, 1.2), Vector3.new(0, 7.54, 0), PALETTE.Trim)
 	local sign = piece("Sign", Vector3.new(6, 1.4, 0.3), Vector3.new(0, 9, 0), Color3.fromRGB(20, 20, 24))
 	label(sign, Enum.NormalId.Front, string.upper(destination.Title), destination.Tone)
 	label(sign, Enum.NormalId.Back, string.upper(destination.Title), destination.Tone)

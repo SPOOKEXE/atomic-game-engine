@@ -71,9 +71,9 @@ local function door(name: string, arrival: boolean)
 	local z = if arrival then END else -END
 	local tone = WORLDS[THERE].Tone
 	for _, side in { -1, 1 } do
-		block(`Pillar{side}`, Vector3.new(1, 8.2, 1.2), Vector3.new(side * (DOOR.X + 0.7), 4.1, z), tone, folder)
+		block(`Pillar{side}`, Vector3.new(1, 8.2, 1.2), Vector3.new(side * (DOOR.X + 0.52), 4.1, z), tone, folder)
 	end
-	block("Lintel", Vector3.new(DOOR.X * 2 + 2.4, 1, 1.2), Vector3.new(0, 7.7, z), tone, folder)
+	block("Lintel", Vector3.new(DOOR.X * 2 + 2.4, 1, 1.2), Vector3.new(0, 7.54, z), tone, folder)
 
 	local standIn = Instance.new("Wormhole")
 	standIn.Name = `StandIn{name}`
