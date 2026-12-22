@@ -251,7 +251,8 @@ namespace engine::render {
 				view,
 				{.Lighting = view.Lighting,
 				 .Animation = renderer.DrawnAnimationSignature(bound.Seconds),
-				 .Resources = bound.Signature ^ renderer.ResourceRevision()}
+				 .Resources = bound.Signature ^ renderer.ResourceRevision(),
+				 .PostProcess = {}}
 			);
 			// Bodies and particles on the device move without a word to the host.
 			const bool moves = !view.Particles.empty() || view.GpuParticles || !view.Bodies.empty() ||
