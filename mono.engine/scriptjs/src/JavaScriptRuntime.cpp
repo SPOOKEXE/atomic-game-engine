@@ -7,6 +7,7 @@
 #include <engine/core/Paths.hpp>
 #include <engine/scene/AuthoredAffordance.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/SurfaceMasks.hpp>
 #include <engine/scene/Tagging.hpp>
 #include <engine/scene/characters/ToolActivation.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
@@ -1139,6 +1140,16 @@ namespace engine::script {
 
 		// Streaming cells that came and went, where the Luau side delivers them.
 		note(PumpJsStreamingEvents(Context, StreamingCursor));
+
+		// Painted masks, where the Luau side delivers them.
+		for (const scene::MaskChange &change : scene::TakeMaskChanges(Store, MaskChangeCursor)) {
+			const bool there = change.Surface != ecs::NULL_ENTITY && Store.Alive(change.Surface);
+			JSValue argument = there ? MakeJsInstance(Context, change.Surface) : JS_NULL;
+			note(FireJsSignal(
+				Context, SignalKind::SurfaceMaskChanged, ecs::NULL_ENTITY, 1, &argument, change.Mask
+			));
+			JS_FreeValue(Context, argument);
+		}
 
 		// `CollectionService`'s tag edges, where the Luau side delivers them.
 		for (const scene::TagChange &change : scene::TakeTagChanges(Store, TagChangeCursor)) {

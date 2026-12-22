@@ -519,6 +519,12 @@ namespace engine::script {
 		// @since v0.27
 		PlayerTeleport,
 
+		// `MaskService:GetMaskChangedSignal(mask)` - paint of that mask changed on
+		// an instance. No subject; the connection carries the mask's name. The
+		// handler gets the instance, or nil when it was destroyed or left
+		// Workspace. Fired at the barrier, once however many strokes there were.
+		SurfaceMaskChanged,
+
 		// `TeleportService.LocalPlayerArrivedFromTeleport` - this client's player
 		// got here by teleport. Called once with the arriving gui and the data,
 		// at the first barrier that has both a handler and the arrived player, so

@@ -38,6 +38,7 @@
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/StoreFwd.hpp>
 #include <engine/gui/Event.hpp>
+#include <engine/scene/SurfaceMasks.hpp>
 #include <engine/scene/Tagging.hpp>
 #include <engine/scene/characters/CharacterState.hpp>
 #include <engine/scene/streaming/StreamingEventCursor.hpp>
@@ -1301,6 +1302,8 @@ namespace engine::script {
 		// What this runtime has heard of the world's tags. Starts at now when
 		// the runtime is made.
 		scene::TagCursor TagChangeCursor;
+		// What this runtime has heard of painted surface masks.
+		scene::MaskCursor MaskChangeCursor;
 		// True until a world swap makes this runtime's state non-discardable.
 		bool WorldSwapDiscardable = true;
 

@@ -63,7 +63,7 @@ namespace engine::script {
 		  TextChatCursor(FirstTextChatRecord(store)), ToolActivationCursor(scene::FirstToolActivation(store)),
 		  ContactReportCursor(NextContactReport(store)), CharacterCursor(scene::CharacterChangeCursor(store)),
 		  VideoEventCursor(gui::FirstVideoEvent(store)), SoundEventCursor(scene::FirstSoundEvent(store)),
-		  TagChangeCursor(scene::FirstTagChange(store)) {}
+		  TagChangeCursor(scene::FirstTagChange(store)), MaskChangeCursor(scene::FirstMaskChange(store)) {}
 
 	Runtime::~Runtime() {
 		if (Compute) Compute->Detach();

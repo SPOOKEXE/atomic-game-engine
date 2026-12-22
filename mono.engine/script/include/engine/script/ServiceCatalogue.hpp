@@ -273,6 +273,10 @@ namespace engine::script {
 	// @since v0.15
 	const ServiceSurface &CollectionServiceSurface();
 
+	// `MaskService`, which paints named areas on surfaces and generates points
+	// on them.
+	const ServiceSurface &MaskServiceSurface();
+
 	// `HttpService` - **the half of it that observes nothing**.
 	//
 	// `JSONEncode`, `JSONDecode`, `GenerateGUID` and `UrlEncode`, and no

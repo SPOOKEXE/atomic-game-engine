@@ -8,6 +8,7 @@
 #include <engine/core/Profiling.hpp>
 #include <engine/scene/AuthoredAffordance.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/SurfaceMasks.hpp>
 #include <engine/scene/Tagging.hpp>
 #include <engine/scene/characters/ToolActivation.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
@@ -2067,6 +2068,20 @@ namespace engine::script {
 			// finds the whole cell.
 			ENGINE_PROFILE_CAT("script streaming", core::ProfileCategory::Script);
 			note(PumpStreamingEvents(State, StreamingCursor));
+		}
+		{
+			// Painted masks, after the tree so a handler finds the instance where
+			// its tree signals already put it.
+			ENGINE_PROFILE_CAT("script surface masks", core::ProfileCategory::Script);
+			for (const scene::MaskChange &change : scene::TakeMaskChanges(Store, MaskChangeCursor)) {
+				// A handler earlier in this loop may have destroyed it.
+				if (change.Surface != ecs::NULL_ENTITY && Store.Alive(change.Surface)) {
+					PushInstanceValue(State, change.Surface);
+				} else {
+					lua_pushnil(State);
+				}
+				note(FireSignal(State, SignalKind::SurfaceMaskChanged, ecs::NULL_ENTITY, 1, change.Mask));
+			}
 		}
 		{
 			// `CollectionService`'s tag edges, after the tree so a handler

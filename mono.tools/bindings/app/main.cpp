@@ -2715,6 +2715,104 @@ declare extern type CollectionService with
 	TagRemoved: TagSignal
 end
 
+-- How a brush of `MaskService` presses. `Hardness` is the share of the radius at
+-- full strength, 0.5 unless given. `Normal` is the way the painted side faces;
+-- without it each position takes the nearest side. `AllSides` paints every side
+-- in reach. `Erase` takes paint away instead.
+export type MaskBrushOptions = {
+	Hardness: number?,
+	Normal: Vector3?,
+	AllSides: boolean?,
+	Erase: boolean?,
+}
+
+-- Which points `MaskService:Scatter` generates. `Spacing` is the least distance
+-- between two, 1 metre unless given. Slopes are degrees from level: 0 is a floor
+-- and 90 a wall. `Min` and `Max` are the box to fill, in world space or in the
+-- space of `Frame`; boxes side by side give together what one around them gives.
+export type MaskScatterOptions = {
+	Spacing: number?,
+	Seed: number?,
+	MinSlope: number?,
+	MaxSlope: number?,
+	MaxPoints: number?,
+	Min: Vector3?,
+	Max: Vector3?,
+	Frame: CFrame?,
+}
+
+-- One generated point. `Key` names the place: the same place has the same key in
+-- every call, whatever else is painted.
+export type MaskPoint = {
+	Position: Vector3,
+	Normal: Vector3,
+	Weight: number,
+	Key: string,
+	Instance: Instance,
+}
+
+-- Named areas painted on parts and on the terrain, and points generated on them.
+--
+-- Only a server paints. A client can ask and generate, and gets the same points.
+-- An `instance` of nil paints every part in Workspace the brush reaches.
+declare extern type MaskService with
+	-- Each answers how many instances changed.
+	function Paint(
+		self, instance: Instance?, position: Vector3, radius: number, strength: number, mask: string,
+		options: MaskBrushOptions?
+	): number
+	function Erase(
+		self, instance: Instance?, position: Vector3, radius: number, strength: number, mask: string,
+		options: MaskBrushOptions?
+	): number
+	-- One edit however many positions, up to 65536, and far cheaper than as many
+	-- calls of `Paint`.
+	function PaintStroke(
+		self, instance: Instance?, positions: { Vector3 }, radius: number, strength: number, mask: string,
+		options: MaskBrushOptions?
+	): number
+
+	-- Gives a whole part one weight, or only the side facing `normal`.
+	function Fill(self, instance: Instance, mask: string, weight: number?, normal: Vector3?): boolean
+	-- Takes one mask off a part, or every mask when none is named.
+	function Clear(self, instance: Instance, mask: string?): boolean
+
+	-- The weight at a place on a surface, 0 to 1. Give the surface's normal when
+	-- it is known, which is faster and never asks another side.
+	function Sample(self, instance: Instance, mask: string, position: Vector3, normal: Vector3?): number
+	-- One 32-bit float for each position.
+	function SamplePoints(
+		self, instance: Instance, mask: string, positions: { Vector3 }, normal: Vector3?
+	): buffer
+
+	-- The masks painted on an instance, or every mask this world names, sorted.
+	function GetMasks(self, instance: Instance?): { string }
+	function GetPainted(self, mask: string): { Instance }
+	-- Square metres, a half-painted one counting half.
+	function GetArea(self, instance: Instance, mask: string): number
+
+	-- Evenly spread points on everything painted with a mask, or on one
+	-- instance. The same options give the same points on every machine.
+	function Scatter(self, mask: string, options: MaskScatterOptions?, instance: Instance?): { MaskPoint }
+	-- The same points as seven 32-bit floats each: position, normal and weight.
+	function ScatterBuffer(
+		self, mask: string, options: MaskScatterOptions?, instance: Instance?
+	): { Count: number, Points: buffer }
+
+	-- The colour Studio shows a mask in.
+	function SetMaskColor(self, mask: string, color: Color3): boolean
+	function GetMaskColor(self, mask: string): Color3
+
+	-- Fires with each instance whose paint of this mask changed, and with nil for
+	-- one that was destroyed or left Workspace.
+	function GetMaskChangedSignal(self, mask: string): MaskChangedSignal
+end
+
+declare extern type MaskChangedSignal with
+	function Connect(self, handler: (instance: Instance?) -> ()): RBXScriptConnection
+	function Once(self, handler: (instance: Instance?) -> ()): RBXScriptConnection
+end
+
 -- `CollectionService.TagAdded` and `TagRemoved`, called with the tag's name.
 declare extern type TagSignal with
 	function Connect(self, handler: (tag: string) -> ()): RBXScriptConnection
@@ -3380,6 +3478,7 @@ end
 declare DataSceneService: DataSceneService
 declare ContentService: ContentService
 declare CollectionService: CollectionService
+declare MaskService: MaskService
 declare HttpService: HttpService
 -- The world's `SoundService` instance, which `GetService` also answers.
 declare SoundService: SoundService
@@ -4983,6 +5082,7 @@ declare task: {
 		out << "\tProceduralService: ProceduralService,\n";
 		out << "\tDataSceneService: DataSceneService,\n";
 		out << "\tCollectionService: CollectionService,\n";
+		out << "\tMaskService: MaskService,\n";
 		out << "\tHttpService: HttpService,\n";
 		out << "\tCrossWorldService: CrossWorldService,\n";
 		out << "\tContextActionService: ContextActionServiceType,\n";
@@ -7120,6 +7220,85 @@ declare interface CollectionService {
 	readonly TagRemoved: TagSignal;
 }
 
+// How a brush of `MaskService` presses. `Hardness` is the share of the radius at
+// full strength, 0.5 unless given. `Normal` is the way the painted side faces;
+// without it each position takes the nearest side.
+declare interface MaskBrushOptions {
+	Hardness?: number;
+	Normal?: Vector3;
+	AllSides?: boolean;
+	Erase?: boolean;
+}
+
+// Which points `MaskService.Scatter` generates. `Spacing` is the least distance
+// between two, 1 metre unless given. Slopes are degrees from level. Boxes from
+// `Min` to `Max` side by side give together what one around them gives.
+declare interface MaskScatterOptions {
+	Spacing?: number;
+	Seed?: number;
+	MinSlope?: number;
+	MaxSlope?: number;
+	MaxPoints?: number;
+	Min?: Vector3;
+	Max?: Vector3;
+	Frame?: CFrame;
+}
+
+// One generated point. The same place has the same `Key` in every call.
+declare interface MaskPoint {
+	Position: Vector3;
+	Normal: Vector3;
+	Weight: number;
+	Key: string;
+	Instance: Instance;
+}
+
+// Named areas painted on parts and on the terrain, and points generated on them.
+//
+// Only a server paints. An `instance` of null paints every part in Workspace the
+// brush reaches.
+declare interface MaskService {
+	// Each answers how many instances changed.
+	Paint(instance: Instance | null, position: Vector3, radius: number, strength: number, mask: string, options?: MaskBrushOptions): number;
+	Erase(instance: Instance | null, position: Vector3, radius: number, strength: number, mask: string, options?: MaskBrushOptions): number;
+	// One edit however many positions, up to 65536.
+	PaintStroke(instance: Instance | null, positions: Vector3[], radius: number, strength: number, mask: string, options?: MaskBrushOptions): number;
+
+	// Gives a whole part one weight, or only the side facing `normal`.
+	Fill(instance: Instance, mask: string, weight?: number, normal?: Vector3): boolean;
+	// Takes one mask off a part, or every mask when none is named.
+	Clear(instance: Instance, mask?: string): boolean;
+
+	// The weight at a place on a surface, 0 to 1.
+	Sample(instance: Instance, mask: string, position: Vector3, normal?: Vector3): number;
+	// One 32-bit float for each position.
+	SamplePoints(instance: Instance, mask: string, positions: Vector3[], normal?: Vector3): ArrayBuffer;
+
+	// The masks painted on an instance, or every mask this world names, sorted.
+	GetMasks(instance?: Instance): string[];
+	GetPainted(mask: string): Instance[];
+	// Square metres, a half-painted one counting half.
+	GetArea(instance: Instance, mask: string): number;
+
+	// Evenly spread points on everything painted with a mask, or on one instance.
+	Scatter(mask: string, options?: MaskScatterOptions, instance?: Instance): MaskPoint[];
+	// The same points as seven 32-bit floats each: position, normal and weight.
+	ScatterBuffer(mask: string, options?: MaskScatterOptions, instance?: Instance): { Count: number; Points: ArrayBuffer };
+
+	// The colour Studio shows a mask in.
+	SetMaskColor(mask: string, color: Color3): boolean;
+	GetMaskColor(mask: string): Color3;
+
+	// Fires with each instance whose paint of this mask changed, and with null
+	// for one that was destroyed or left Workspace.
+	GetMaskChangedSignal(mask: string): MaskChangedSignal;
+}
+
+declare interface MaskChangedSignal {
+	Connect(handler: (instance: Instance | null) => void): RBXScriptConnection;
+	Once(handler: (instance: Instance | null) => void): RBXScriptConnection;
+}
+
 // `CollectionService.TagAdded` and `TagRemoved`, called with the tag's name.
 declare interface TagSignal {
 	Connect(handler: (tag: string) => void): RBXScriptConnection;
@@ -7612,6 +7791,7 @@ declare const Debris: Debris;
 declare const CrossWorldService: CrossWorldService;
 declare const ContentService: ContentService;
 declare const CollectionService: CollectionService;
+declare const MaskService: MaskService;
 declare const HttpService: HttpService;
 declare const ContextActionService: ContextActionService;
 declare const SettingsService: SettingsService;
@@ -8813,6 +8993,7 @@ declare const task: {
 		out << "\t\t(service: \"CrossWorldService\"): CrossWorldService;\n";
 		out << "\t\t(service: \"ContentService\"): ContentService;\n";
 		out << "\t\t(service: \"CollectionService\"): CollectionService;\n";
+		out << "\t\t(service: \"MaskService\"): MaskService;\n";
 		out << "\t\t(service: \"HttpService\"): HttpService;\n";
 		out << "\t\t(service: \"ContextActionService\"): ContextActionService;\n";
 		out << "\t\t(service: \"UserInputService\"): UserInputService;\n";

@@ -3797,7 +3797,7 @@
 			"superclass": "Instance",
 			"tags": ["NotCreatable","DeclarationOnly"],
 			"members": [
-				{"kind":"method","name":"GetService","parameters":[{"name":"service","type":"(\"AffordanceService\" | \"ChangeHistoryService\" | \"CharacterService\" | \"ChatService\" | \"CollectionService\" | \"ComputeService\" | \"ContentService\" | \"ContextActionService\" | \"CrossWorldService\" | \"DataSceneService\" | \"DataStoreService\" | \"Debris\" | \"HttpService\" | \"Lighting\" | \"LocalizationService\" | \"MemoryStoreService\" | \"MessagingService\" | \"NodeGraphService\" | \"PhysicsService\" | \"Players\" | \"ProceduralService\" | \"RenderPipelineService\" | \"ReplicatedFirst\" | \"ReplicatedStorage\" | \"RunService\" | \"Selection\" | \"ServerScriptService\" | \"ServerStorage\" | \"SettingsService\" | \"SoundService\" | \"StarterCharacterScripts\" | \"StarterGui\" | \"StarterPack\" | \"StarterPlayer\" | \"StarterPlayerScripts\" | \"Teams\" | \"TeleportService\" | \"TweenService\" | \"UpdateCadenceService\" | \"UserInputService\" | \"VRService\" | \"VirtualDeviceService\" | \"Workspace\" | \"WorldStreamingService\") & T"}],"returns":"index<Services, T>"},
+				{"kind":"method","name":"GetService","parameters":[{"name":"service","type":"(\"AffordanceService\" | \"ChangeHistoryService\" | \"CharacterService\" | \"ChatService\" | \"CollectionService\" | \"ComputeService\" | \"ContentService\" | \"ContextActionService\" | \"CrossWorldService\" | \"DataSceneService\" | \"DataStoreService\" | \"Debris\" | \"HttpService\" | \"Lighting\" | \"LocalizationService\" | \"MaskService\" | \"MemoryStoreService\" | \"MessagingService\" | \"NodeGraphService\" | \"PhysicsService\" | \"Players\" | \"ProceduralService\" | \"RenderPipelineService\" | \"ReplicatedFirst\" | \"ReplicatedStorage\" | \"RunService\" | \"Selection\" | \"ServerScriptService\" | \"ServerStorage\" | \"SettingsService\" | \"SoundService\" | \"StarterCharacterScripts\" | \"StarterGui\" | \"StarterPack\" | \"StarterPlayer\" | \"StarterPlayerScripts\" | \"Teams\" | \"TeleportService\" | \"TweenService\" | \"UpdateCadenceService\" | \"UserInputService\" | \"VRService\" | \"VirtualDeviceService\" | \"Workspace\" | \"WorldStreamingService\") & T"}],"returns":"index<Services, T>"},
 				{"kind":"property","name":"JobId","type":"string","writable":false},
 				{"kind":"property","name":"PlaceId","type":"string","writable":false},
 				{"kind":"property","name":"PrivateServerId","type":"string","writable":false},
@@ -4295,6 +4295,35 @@
 				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(name: string) -> ()"}],"returns":"RBXScriptConnection"},
 				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(name: string) -> ()"}],"returns":"RBXScriptConnection"}
 			]
+		},
+		{
+			"name": "MaskChangedSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(instance: Instance?) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(instance: Instance?) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
+			"name": "MaskService",
+			"members": [
+				{"kind":"method","name":"Clear","parameters":[{"name":"instance","type":"Instance"},{"name":"mask","type":"string?"}],"returns":"boolean"},
+				{"kind":"method","name":"Erase","parameters":[{"name":"instance","type":"Instance?"},{"name":"position","type":"Vector3"},{"name":"radius","type":"number"},{"name":"strength","type":"number"},{"name":"mask","type":"string"},{"name":"options","type":"MaskBrushOptions?"}],"returns":"number"},
+				{"kind":"method","name":"Fill","parameters":[{"name":"instance","type":"Instance"},{"name":"mask","type":"string"},{"name":"weight","type":"number?"},{"name":"normal","type":"Vector3?"}],"returns":"boolean"},
+				{"kind":"method","name":"GetArea","parameters":[{"name":"instance","type":"Instance"},{"name":"mask","type":"string"}],"returns":"number"},
+				{"kind":"method","name":"GetMaskChangedSignal","parameters":[{"name":"mask","type":"string"}],"returns":"MaskChangedSignal"},
+				{"kind":"method","name":"GetMaskColor","parameters":[{"name":"mask","type":"string"}],"returns":"Color3"},
+				{"kind":"method","name":"GetMasks","parameters":[{"name":"instance","type":"Instance?"}],"returns":"{string}"},
+				{"kind":"method","name":"GetPainted","parameters":[{"name":"mask","type":"string"}],"returns":"{Instance}"},
+				{"kind":"method","name":"Paint","parameters":[{"name":"instance","type":"Instance?"},{"name":"position","type":"Vector3"},{"name":"radius","type":"number"},{"name":"strength","type":"number"},{"name":"mask","type":"string"},{"name":"options","type":"MaskBrushOptions?"}],"returns":"number"},
+				{"kind":"method","name":"PaintStroke","parameters":[{"name":"instance","type":"Instance?"},{"name":"positions","type":"{Vector3}"},{"name":"radius","type":"number"},{"name":"strength","type":"number"},{"name":"mask","type":"string"},{"name":"options","type":"MaskBrushOptions?"}],"returns":"number"},
+				{"kind":"method","name":"Sample","parameters":[{"name":"instance","type":"Instance"},{"name":"mask","type":"string"},{"name":"position","type":"Vector3"},{"name":"normal","type":"Vector3?"}],"returns":"number"},
+				{"kind":"method","name":"SamplePoints","parameters":[{"name":"instance","type":"Instance"},{"name":"mask","type":"string"},{"name":"positions","type":"{Vector3}"},{"name":"normal","type":"Vector3?"}],"returns":"buffer"},
+				{"kind":"method","name":"Scatter","parameters":[{"name":"mask","type":"string"},{"name":"options","type":"MaskScatterOptions?"},{"name":"instance","type":"Instance?"}],"returns":"{MaskPoint}"},
+				{"kind":"method","name":"ScatterBuffer","parameters":[{"name":"mask","type":"string"},{"name":"options","type":"MaskScatterOptions?"},{"name":"instance","type":"Instance?"}],"returns":"{ Count: number, Points: buffer }"},
+				{"kind":"method","name":"SetMaskColor","parameters":[{"name":"mask","type":"string"},{"name":"color","type":"Color3"}],"returns":"boolean"}
+			],
+			"tags": ["Service"]
 		},
 		{
 			"name": "MemoryStoreService",
@@ -6767,6 +6796,13 @@
 			"languages": ["luau","javascript"]
 		},
 		{
+			"name": "MaskService",
+			"type": "MaskService",
+			"capabilities": ["world"],
+			"availability": "always",
+			"languages": ["luau","javascript"]
+		},
+		{
 			"name": "MemoryStoreService",
 			"type": "MemoryStoreService",
 			"capabilities": ["persistence"],
@@ -7096,6 +7132,11 @@
 				{"name":"new","parameters":[{"name":"className","type":"(\"Accessory\" | \"Animation\" | \"AnimationBuffer\" | \"AnimationTrack\" | \"Animator\" | \"ArcHandles\" | \"Atmosphere\" | \"AtmosphereComponent\" | \"AtmosphereProcedural\" | \"Attachment\" | \"BallSocketConstraint\" | \"Beam\" | \"BillboardGui\" | \"BindableEvent\" | \"BindableFunction\" | \"BloomEffect\" | \"Bone\" | \"BoolValue\" | \"BoxHandleAdornment\" | \"BreakGroup\" | \"CFrameValue\" | \"Camera\" | \"CanvasGroup\" | \"ChatChannel\" | \"ChatMember\" | \"ClothAnchor\" | \"ClothGroup\" | \"ClothLattice\" | \"ClothPin\" | \"ClothSeam\" | \"ClothStrand\" | \"CloudCompute\" | \"CloudShadows\" | \"Color3Value\" | \"ConeHandleAdornment\" | \"Configuration\" | \"CylinderHandleAdornment\" | \"CylindricalConstraint\" | \"Decal\" | \"DeformCollider\" | \"DepthOfFieldEffect\" | \"DockWidgetPluginGui\" | \"EditableImage\" | \"EditableMesh\" | \"FaceInstance\" | \"FogEffect\" | \"Folder\" | \"FoliageField\" | \"FoliageSpecies\" | \"Frame\" | \"GodRaysEffect\" | \"GpuBodyField\" | \"GpuParticleField\" | \"GravitationalLens\" | \"Handles\" | \"Highlight\" | \"HingeConstraint\" | \"Humanoid\" | \"IKCustomBoneController\" | \"IKHierarchyBoneController\" | \"ImageButton\" | \"ImageGraph\" | \"ImageLabel\" | \"InputActionMap\" | \"IntValue\" | \"LensShader\" | \"Light\" | \"LightEmitter\" | \"LineHandleAdornment\" | \"LocalScript\" | \"LocalizationTable\" | \"Material\" | \"MaterialGraph\" | \"MaterialLayer\" | \"MeshCloth\" | \"MeshDeformer\" | \"MeshPart\" | \"MeshSoftBody\" | \"MeshTracker\" | \"Model\" | \"ModuleScript\" | \"Motor6D\" | \"NodeCanvas\" | \"NodeCanvasGroup\" | \"NodeCanvasLink\" | \"NodeCanvasNode\" | \"NodeCanvasPort\" | \"NodeCanvasWaypoint\" | \"NodeCanvasWidget\" | \"NumberValue\" | \"ObjectValue\" | \"Part\" | \"ParticleEmitter\" | \"PhysicalParticleField\" | \"Player\" | \"PointLight\" | \"PrismaticConstraint\" | \"RagdollController\" | \"RagdollLimb\" | \"RayValue\" | \"RemoteEvent\" | \"RemoteFunction\" | \"RenderCamera\" | \"RenderPass\" | \"RigKeypoint\" | \"RopeConstraint\" | \"ScreenGui\" | \"Script\" | \"ScrollingFrame\" | \"Seat\" | \"SelectionBox\" | \"SelectionSphere\" | \"ShaderLens\" | \"ShaderModule\" | \"ShaderScript\" | \"SkinContact\" | \"SkinnedMeshPart\" | \"SkyboxCompute\" | \"SkyboxTextures\" | \"SoftBody\" | \"SoftBodyLayer\" | \"SoftTissue\" | \"SoftTissueRegion\" | \"Sound\" | \"SoundGroup\" | \"SpawnLocation\" | \"SphereHandleAdornment\" | \"SpotLight\" | \"SpringBoneController\" | \"SpringConstraint\" | \"StarsEffect\" | \"StreamingCell\" | \"StreamingRegion\" | \"StringValue\" | \"SurfaceCamera\" | \"SurfaceGui\" | \"SurfaceLight\" | \"SurfaceWetness\" | \"Team\" | \"TeleportOptions\" | \"Tension\" | \"TextBox\" | \"TextButton\" | \"TextLabel\" | \"Texture\" | \"Tool\" | \"TrackedTriangle\" | \"TrackedVertex\" | \"Trail\" | \"UIAnimation\" | \"UIAspectRatioConstraint\" | \"UIBinding\" | \"UICorner\" | \"UIDragDetector\" | \"UIFlexItem\" | \"UIGradient\" | \"UIGridLayout\" | \"UIListLayout\" | \"UIMask\" | \"UIModalScope\" | \"UIPadding\" | \"UIPageLayout\" | \"UIScale\" | \"UISizeConstraint\" | \"UIStroke\" | \"UIStyle\" | \"UITableLayout\" | \"UITextSizeConstraint\" | \"UITheme\" | \"UIVirtualCollection\" | \"Vector3Value\" | \"VectorField2D\" | \"VectorField3D\" | \"VehicleController\" | \"VideoFrame\" | \"ViewportFrame\" | \"Volume\" | \"WeatherCompute\" | \"WeatherVortex\" | \"Weld\" | \"WeldConstraint\" | \"WheelConstraint\" | \"WorldModel\" | \"Wormhole\" | \"WrinkleMesh\") & T"},{"name":"parent","type":"Instance?"}],"returns":"index<CreatableInstances, T>"}
 			],
 			"values": []
+		},
+		{
+			"name": "MaskService",
+			"kind": "value",
+			"type": "MaskService"
 		},
 		{
 			"name": "MemoryStoreService",
@@ -7941,7 +7982,7 @@
 		},
 		{
 			"name": "GetServiceMethod",
-			"type": "<T>(self: DataModel, service: (\"AffordanceService\" | \"ChangeHistoryService\" | \"CharacterService\" | \"ChatService\" | \"CollectionService\" | \"ComputeService\" | \"ContentService\" | \"ContextActionService\" | \"CrossWorldService\" | \"DataSceneService\" | \"DataStoreService\" | \"Debris\" | \"HttpService\" | \"Lighting\" | \"LocalizationService\" | \"MemoryStoreService\" | \"MessagingService\" | \"NodeGraphService\" | \"PhysicsService\" | \"Players\" | \"ProceduralService\" | \"RenderPipelineService\" | \"ReplicatedFirst\" | \"ReplicatedStorage\" | \"RunService\" | \"Selection\" | \"ServerScriptService\" | \"ServerStorage\" | \"SettingsService\" | \"SoundService\" | \"StarterCharacterScripts\" | \"StarterGui\" | \"StarterPack\" | \"StarterPlayer\" | \"StarterPlayerScripts\" | \"Teams\" | \"TeleportService\" | \"TweenService\" | \"UpdateCadenceService\" | \"UserInputService\" | \"VRService\" | \"VirtualDeviceService\" | \"Workspace\" | \"WorldStreamingService\") & T) -> index<Services, T>"
+			"type": "<T>(self: DataModel, service: (\"AffordanceService\" | \"ChangeHistoryService\" | \"CharacterService\" | \"ChatService\" | \"CollectionService\" | \"ComputeService\" | \"ContentService\" | \"ContextActionService\" | \"CrossWorldService\" | \"DataSceneService\" | \"DataStoreService\" | \"Debris\" | \"HttpService\" | \"Lighting\" | \"LocalizationService\" | \"MaskService\" | \"MemoryStoreService\" | \"MessagingService\" | \"NodeGraphService\" | \"PhysicsService\" | \"Players\" | \"ProceduralService\" | \"RenderPipelineService\" | \"ReplicatedFirst\" | \"ReplicatedStorage\" | \"RunService\" | \"Selection\" | \"ServerScriptService\" | \"ServerStorage\" | \"SettingsService\" | \"SoundService\" | \"StarterCharacterScripts\" | \"StarterGui\" | \"StarterPack\" | \"StarterPlayer\" | \"StarterPlayerScripts\" | \"Teams\" | \"TeleportService\" | \"TweenService\" | \"UpdateCadenceService\" | \"UserInputService\" | \"VRService\" | \"VirtualDeviceService\" | \"Workspace\" | \"WorldStreamingService\") & T) -> index<Services, T>"
 		},
 		{
 			"name": "LocalizationEntry",
@@ -7951,6 +7992,38 @@
 				{"name":"Key","type":"string?"},
 				{"name":"Source","type":"string?"},
 				{"name":"Values","type":"{ [string]: string }?"}
+			]
+		},
+		{
+			"name": "MaskBrushOptions",
+			"fields": [
+				{"name":"AllSides","type":"boolean?"},
+				{"name":"Erase","type":"boolean?"},
+				{"name":"Hardness","type":"number?"},
+				{"name":"Normal","type":"Vector3?"}
+			]
+		},
+		{
+			"name": "MaskPoint",
+			"fields": [
+				{"name":"Instance","type":"Instance"},
+				{"name":"Key","type":"string"},
+				{"name":"Normal","type":"Vector3"},
+				{"name":"Position","type":"Vector3"},
+				{"name":"Weight","type":"number"}
+			]
+		},
+		{
+			"name": "MaskScatterOptions",
+			"fields": [
+				{"name":"Frame","type":"CFrame?"},
+				{"name":"Max","type":"Vector3?"},
+				{"name":"MaxPoints","type":"number?"},
+				{"name":"MaxSlope","type":"number?"},
+				{"name":"Min","type":"Vector3?"},
+				{"name":"MinSlope","type":"number?"},
+				{"name":"Seed","type":"number?"},
+				{"name":"Spacing","type":"number?"}
 			]
 		},
 		{
@@ -8472,6 +8545,7 @@
 				{"name":"HttpService","type":"HttpService"},
 				{"name":"Lighting","type":"Lighting"},
 				{"name":"LocalizationService","type":"LocalizationService"},
+				{"name":"MaskService","type":"MaskService"},
 				{"name":"MemoryStoreService","type":"MemoryStoreService"},
 				{"name":"MessagingService","type":"MessagingService"},
 				{"name":"NodeGraphService","type":"NodeGraphService"},
