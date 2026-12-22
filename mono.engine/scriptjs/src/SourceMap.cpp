@@ -47,7 +47,7 @@ namespace engine::script {
 					return false;
 				}
 				const int8_t digit = Base64Digit(mappings[at]);
-				if (digit < 0) {
+				if (digit < 0 || shift > 25) {
 					return false;
 				}
 				at++;
@@ -207,7 +207,9 @@ namespace engine::script {
 		return map;
 	}
 
-	std::string MapStackFrames(std::string_view text) {
+	std::string MapStackFrames(
+		std::string_view text, const std::function<std::filesystem::path(std::string_view)> &fileOf
+	) {
 		std::string out;
 		out.reserve(text.size());
 
@@ -260,8 +262,9 @@ namespace engine::script {
 			const std::string_view file = text.substr(start, suffix + 3 - start);
 			out.append(text.substr(at, start - at));
 
+			std::filesystem::path generated = line == 0 ? std::filesystem::path{} : fileOf(file);
 			const std::optional<SourceMap> map =
-				line == 0 ? std::nullopt : LoadSourceMap(std::filesystem::path(std::string(file) + ".map"));
+				generated.empty() ? std::nullopt : LoadSourceMap(generated += ".map");
 			const uint32_t mapped = map.has_value() ? map->LineFor(line) : 0;
 
 			if (mapped != 0 && !map->Source.empty()) {

@@ -159,6 +159,9 @@ not.
   `Script`, and does nothing in a replica.
 - `ReadProgram` reads the cache, then the row, then the disk. Keep that order, or a
   client can run its own file in place of the program it was sent.
+- **An instance's path is content, so it opens only what `ProgramFile` allows**: a
+  program under `SourceRoot` or the assets. A host that runs a file of its own from
+  elsewhere calls `HoldSourceFile` first. `ReadSource` is for paths a host chose.
 - No property exposes `Program`, so no script reads another's source.
 - `Script` is `SetAuthorityOnly`, so its whole subtree stays on the server. Put a
   `ModuleScript` a client needs in `ReplicatedStorage`, never under a `Script`. A

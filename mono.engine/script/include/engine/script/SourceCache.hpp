@@ -32,6 +32,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <span>
 #include <string>
 #include <string_view>
@@ -227,7 +228,9 @@ namespace engine::script {
 	// with a cache the snapshot writer refuses.
 	void RegisterScriptComponents();
 
-	// Reads a script's program, cache first and filesystem second.
+	// Reads a program at a path the host chose, cache first and filesystem
+	// second. For the path an instance names, use `ReadProgram`: that one never
+	// leaves the source folder and the assets.
 	//
 	// **One function, so there is one answer.** A second place that resolved a
 	// path would be a second place to forget the cache, and the symptom would
@@ -243,6 +246,20 @@ namespace engine::script {
 	//         read.
 	bool ReadSource(const ecs::Store &store, core::Name path, std::string &out, std::string &error);
 
+	// The file an instance that names `named` may be read from, or an empty path.
+	//
+	// **Only a program under the world's `SourceRoot` or `Paths::Assets()`.** The
+	// path came out of a place file or from a server, and what is read is sent to
+	// players, or comes back to a script inside a compile error. Compared as text,
+	// so naming another machine's share never reaches the network.
+	std::filesystem::path ProgramFile(const ecs::Store &store, const std::filesystem::path &named);
+
+	// Lets instances run `file`, which the host chose, when it lies where an
+	// instance's own path may not reach: its text goes into the `SourceCache`.
+	//
+	// @return `false` when the file could not be read.
+	bool HoldSourceFile(ecs::Store &store, const std::filesystem::path &file);
+
 	// Reads what one instance runs: cache first, then what arrived on it, then
 	// the filesystem.
 	//
@@ -256,6 +273,9 @@ namespace engine::script {
 	// runs; the row is what a replica has instead of a cache; the filesystem is
 	// last, so a client cannot quietly run a file of its own in place of the
 	// program it was sent.
+	//
+	// **The file has to be one `ProgramFile` allows, and a replica reads none.**
+	// `MirrorSourcePrograms` holds to the same rule.
 	//
 	// @param store    The world.
 	// @param instance The script instance.

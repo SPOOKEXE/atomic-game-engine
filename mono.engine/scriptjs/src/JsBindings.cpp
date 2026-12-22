@@ -1932,7 +1932,18 @@ namespace engine::script {
 		// was.** A `.ts` scene is transpiled before it ever reaches this VM, so
 		// every line number QuickJS knows is a line in generated JavaScript.
 		// `MapStackFrames` rewrites the ones it can and leaves the rest alone.
-		return MapStackFrames(text);
+		//
+		// Only a file this VM is running is looked for: one the host ran by name,
+		// or one an instance may be read from.
+		return MapStackFrames(text, [context](std::string_view file) -> std::filesystem::path {
+			const JsContext &bound = JsOf(context);
+			for (const auto &[atom, origin] : bound.SourceOrigins) {
+				if (origin.OriginalName != file) continue;
+				if (origin.Source == ecs::NULL_ENTITY) return file;
+				return bound.World != nullptr ? ProgramFile(*bound.World, file) : std::filesystem::path{};
+			}
+			return {};
+		});
 	}
 
 	namespace {

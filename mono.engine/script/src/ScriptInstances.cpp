@@ -559,6 +559,14 @@ namespace engine::script {
 	}
 
 	namespace {
+		// A module of a tree the host mounts, from anywhere on its disk.
+		ecs::Entity
+		MountModule(ecs::Store &store, const std::filesystem::path &file, std::string_view name) {
+			const std::filesystem::path absolute = std::filesystem::absolute(file);
+			(void)HoldSourceFile(store, absolute);
+			return MakeModule(store, absolute.string(), name);
+		}
+
 		// The class a directory becomes.
 		//
 		// **A bare `Instance`, because this engine has no `Folder`.** Roblox's
@@ -623,7 +631,7 @@ namespace engine::script {
 
 		ecs::Entity root;
 		if (!init.empty()) {
-			root = MakeModule(store, std::filesystem::absolute(init).string(), name);
+			root = MountModule(store, init, name);
 		} else {
 			root = store.CreateInstance(ContainerClass(), name);
 		}
@@ -645,8 +653,7 @@ namespace engine::script {
 				continue;
 			}
 
-			const ecs::Entity module =
-				MakeModule(store, std::filesystem::absolute(entry).string(), entry.stem().string());
+			const ecs::Entity module = MountModule(store, entry, entry.stem().string());
 			if (module != ecs::NULL_ENTITY && store.SetParent(module, root)) {
 				mounted++;
 			}

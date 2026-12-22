@@ -302,6 +302,7 @@ namespace engine::examples {
 		// Comparing components asks what the paragraph above says we are asking.
 		const bool underAssets = !relative.empty() && *relative.begin() != "..";
 
+		if (!underAssets) (void)script::HoldSourceFile(store, absolute);
 		const ecs::Entity program = script::MakeScript(
 			store, underAssets ? relative.string() : absolute.string(), absolute.stem().string()
 		);
