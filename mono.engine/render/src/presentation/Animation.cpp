@@ -230,7 +230,9 @@ namespace engine::render {
 				if (joint == 0 && rootMotion > 0.0f) {
 					sample = scene::RemoveRootMotion(sample, Sample(*channel, 0.0f), rootMotion);
 				}
-				Accumulate(layers[static_cast<size_t>(playing.State->Priority)], sample, weight);
+				// A replicated row is the server's bytes, so the number may name no layer.
+				const size_t priority = static_cast<size_t>(playing.State->Priority);
+				Accumulate(layers[std::min(priority, PRIORITIES - 1)], sample, weight);
 			}
 
 			core::CFrame pose;

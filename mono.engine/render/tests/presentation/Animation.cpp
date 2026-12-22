@@ -90,6 +90,12 @@ TEST_CASE("animation evaluation keeps track lists separate between animators", "
 	REQUIRE(render::EvaluateAnimations(store) == 2);
 	CHECK(store.Get<scene::Bone>(first.Bone)->Transform.Position.X == 0);
 	CHECK(store.Get<scene::Bone>(second.Bone)->Transform.Position.X == 12);
+	// A priority no enum names, which a server can put in a row, is the top layer.
+	store.GetMutable<scene::AnimationTrack>(second.Track)->Priority =
+		static_cast<scene::AnimationPriority>(255);
+	store.GetMutable<scene::AnimationTrack>(second.Track)->TimePosition = 4;
+	REQUIRE(render::EvaluateAnimations(store) == 1);
+	CHECK(store.Get<scene::Bone>(second.Bone)->Transform.Position.X == 16);
 }
 
 // Who sits under an animator and its rig is kept between frames, and a
