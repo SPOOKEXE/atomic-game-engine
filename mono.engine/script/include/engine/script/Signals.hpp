@@ -599,6 +599,12 @@ namespace engine::script {
 		// `device.OnError(info)`.
 		VirtualDeviceError,
 		//@}
+
+		// `AutomationService.OnStopped(reason)` - the host let go of everything scripts
+		// held and forgot what waited. Fired by `PumpAutomation`.
+		//
+		// @since v0.28
+		AutomationStopped,
 	};
 
 	// The signal a `VideoFrame` member name means, or nothing.

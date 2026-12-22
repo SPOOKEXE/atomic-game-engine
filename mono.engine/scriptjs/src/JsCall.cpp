@@ -25,6 +25,8 @@
 
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Instance.hpp>
+#include <engine/scene/characters/InputAutomation.hpp>
+#include <engine/script/AutomationService.hpp>
 #include <engine/script/Datatypes.hpp>
 #include <engine/script/EcsInstanceMethods.hpp>
 #include <engine/script/InstanceShim.hpp>
@@ -1645,7 +1647,10 @@ namespace engine::script {
 	}
 
 	void OpenJsVirtualDeviceHandles(JSContext *context) {
-		JsOf(context).Devices.Start(*JsOf(context).World);
+		JsContext &bound = JsOf(context);
+		bound.Devices.Start(*bound.World);
+		if (const auto *automation = bound.World->Resource<scene::AutomationState>())
+			bound.AutomationStops = automation->Cancels();
 		// Static, because the runtime keeps the pointers for as long as it lives.
 		static JSClassDef definitions[] = {
 			{},
@@ -1699,12 +1704,15 @@ namespace engine::script {
 
 	std::string PumpJsDevices(JSContext *context) {
 		JsCall call(context, JsCall::OnService{}, 0, nullptr);
-		return PumpVirtualDevices(call);
+		std::string error = PumpVirtualDevices(call);
+		std::string stopped = PumpAutomation(call, JsOf(context).AutomationStops);
+		return error.empty() ? stopped : error;
 	}
 
 	void StopJsDevices(JSContext *context, ecs::Entity script) {
 		JsCall call(context, JsCall::OnService{}, 0, nullptr);
 		StopVirtualDevices(call, script);
+		StopAutomation(call, script);
 	}
 
 	void InstallJsNeutralMethods(JSContext *context, JSValueConst methods) {

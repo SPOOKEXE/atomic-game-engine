@@ -250,6 +250,9 @@ namespace engine::script {
 		// device transitions. See `VirtualDeviceService.hpp`.
 		VirtualDeviceHost Devices;
 
+		// How many times this VM has been told that the host stopped automation.
+		uint64_t AutomationStops = 0;
+
 		// The context itself, so a callback holding only this can reach the VM.
 		JSContext *Js = nullptr;
 

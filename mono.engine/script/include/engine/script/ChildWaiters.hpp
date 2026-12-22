@@ -43,6 +43,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -80,7 +82,14 @@ namespace engine::script {
 			// The child that arrived, or `NULL_ENTITY` for a deadline that
 			// passed. A waiter is answered exactly once either way.
 			ecs::Entity Child;
+
+			// The answer of a wait for a condition that is a yes or a no, in place
+			// of `Child`.
+			std::optional<bool> Met;
 		};
+
+		// Whether a wait is over, filling in what it is answered with.
+		using Condition = std::function<bool(const ecs::Store &, Resumption &)>;
 
 		// Registers a wait.
 		//
@@ -97,6 +106,16 @@ namespace engine::script {
 		// @param clientExecution Whether the originating script sees the local GUI projection.
 		// @return The waiter's id, or zero when the queue is full.
 		uint64_t Add(ecs::Entity parent, std::string name, uint64_t dueTick, bool clientExecution = false);
+
+		// Registers a wait for something other than a named child.
+		//
+		// @param condition Asked once a beat. Answering `true` ends the wait.
+		// @param dueTick   The tick the wait gives up on.
+		// @param yesOrNo   Whether the script is answered with a boolean, `false` when
+		//                  time ran out, and not with an instance or nil.
+		// @return The waiter's id, or zero when the queue is full.
+		// @since v0.28
+		uint64_t AddCondition(Condition condition, uint64_t dueTick, bool yesOrNo = false);
 
 		// Answers every waiter that can be answered at this tick, oldest first.
 		//
@@ -152,6 +171,10 @@ namespace engine::script {
 
 			// A shared host may have server and local waits in the same VM.
 			bool ClientExecution = false;
+
+			// What is waited for in place of a child, or empty.
+			Condition Until;
+			bool YesOrNo = false;
 		};
 
 		// In insertion order, which is answer order. A vector rather than a map

@@ -7201,6 +7201,116 @@ declare extern type VirtualDeviceService with
 	function GetDevice(self, definition: string, name: string?, localPlayer: number?): VirtualDevice?
 end
 
+-- What `AutomationService` looks for. Everything given has to match, and only an
+-- element that can be seen is found.
+export type GuiQuery = {
+	Name: string?,
+	Text: string?,
+	TextContains: string?,
+	-- A class name, such as "TextButton". A class that derives from it matches too.
+	Class: string?,
+	-- Whether a press on it does something.
+	Interactive: boolean?,
+}
+
+export type AutomationStatus = {
+	-- Whether a request is taken now.
+	Available: boolean,
+	-- Why not: "NoHost", "StoppedByUser" or "NotFocused".
+	Reason: string?,
+	-- This script's inputs that have not been fed.
+	Waiting: number,
+	-- The controls this script holds down.
+	Held: number,
+	-- Inputs fed and requests refused in this world, by every script.
+	Fed: number,
+	Refused: number,
+}
+
+export type HeldInput = {
+	Keys: { string },
+	MouseButtons: { string },
+	MousePosition: Vector2,
+	Thumbstick1: Vector2,
+	Thumbstick2: Vector2,
+}
+
+export type CharacterReport = {
+	Position: Vector3,
+	LookVector: Vector3,
+	Velocity: Vector3,
+	MoveDirection: Vector3,
+	State: string,
+	Grounded: boolean,
+	Health: number,
+	MaxHealth: number,
+	WalkSpeed: number,
+	JumpSpeed: number,
+}
+
+declare extern type AutomationStoppedSignal with
+	function Connect(self, handler: (reason: string) -> ()): RBXScriptConnection
+	function Once(self, handler: (reason: string) -> ()): RBXScriptConnection
+end
+
+-- Plays the game as the player at this screen would. Client scripts only.
+--
+-- A request answers true, or false and why: "NoHost", "StoppedByUser", "NotFocused",
+-- "QueueFull", "RateLimited", "OutsideViewport" or "NotVisible". Points are pixels from
+-- the top left of the screen, as `UserInputService:GetMouseLocation` counts them.
+declare extern type AutomationService with
+	-- The player or the host stopped automation. Everything held was let go.
+	OnStopped: AutomationStoppedSignal
+	function MoveMouse(self, point: Vector2): (boolean, string?)
+	function MoveMouseBy(self, delta: Vector2): (boolean, string?)
+	-- A press and a release one tick later. Without a target, where the pointer is.
+	function Click(self, target: (Vector2 | GuiObject)?, button: Enum_UserInputType?): (boolean, string?)
+	function MouseDown(self, button: Enum_UserInputType?): (boolean, string?)
+	function MouseUp(self, button: Enum_UserInputType?): (boolean, string?)
+	function Scroll(self, notches: number): (boolean, string?)
+	-- A key of the keyboard, or a gamepad button from `ButtonA` on.
+	function KeyDown(self, key: Enum_KeyCode): (boolean, string?)
+	function KeyUp(self, key: Enum_KeyCode): (boolean, string?)
+	function TapKey(self, key: Enum_KeyCode): (boolean, string?)
+	function HoldKey(self, key: Enum_KeyCode, seconds: number): (boolean, string?)
+	-- Into the text box that has the keyboard.
+	function TypeText(self, text: string): (boolean, string?)
+	-- `Thumbstick1` or `Thumbstick2`. Held until it is set again.
+	function SetThumbstick(self, stick: Enum_KeyCode, value: Vector2): (boolean, string?)
+	function TouchTap(self, point: Vector2, finger: number?): (boolean, string?)
+	function TouchDrag(self, from: Vector2, to: Vector2, seconds: number, finger: number?): (boolean, string?)
+	-- Forgets what this script asked for and lets go of what it holds.
+	function ReleaseAll(self): ()
+
+	function GetViewportSize(self): Vector2
+	-- The middle of what can be seen of an element, or nil.
+	function GetGuiPoint(self, gui: GuiObject): Vector2?
+	-- The element a press at a point goes to.
+	function GetGuiAtPoint(self, point: Vector2): GuiObject?
+	-- A name, or a table of what has to match. The front one is found first.
+	function FindGui(self, query: string | GuiQuery, root: Instance?): GuiObject?
+	function FindAllGui(self, query: string | GuiQuery, root: Instance?): { GuiObject }
+	function GetInteractiveGui(self, root: Instance?): { GuiObject }
+	-- The pixel, whether it is on the screen, and how far in front of the camera it is.
+	function WorldToScreen(self, position: Vector3): (Vector2, boolean, number)
+	-- What is behind a pixel, looking through the player's own character.
+	function GetWorldAtPoint(self, point: Vector2, distance: number?): RaycastResult?
+	-- The parts in view and how far each is, nearest first.
+	function GetVisibleParts(
+		self,
+		options: { MaxDistance: number?, MaxParts: number?, Unobstructed: boolean? }?,
+		root: Instance?
+	): ({ BasePart }, { number })
+	function GetCharacterState(self): CharacterReport?
+	function GetHeldInput(self): HeldInput
+	function GetStatus(self): AutomationStatus
+
+	function WaitForGui(self, query: string | GuiQuery, seconds: number, root: Instance?): GuiObject?
+	-- Until everything this script asked for was fed and the game had a tick to react.
+	-- False when time ran out or automation was stopped. 60 seconds when not given.
+	function WaitUntilIdle(self, seconds: number?): boolean
+end
+
 -- --- the globals -----------------------------------------------------------
 
 declare MessagingService: MessagingService
@@ -7213,6 +7323,7 @@ declare ComputeService: ComputeService
 declare UpdateCadenceService: UpdateCadenceService
 declare AffordanceService: AffordanceService
 declare VirtualDeviceService: VirtualDeviceService
+declare AutomationService: AutomationService
 declare NodeGraphService: NodeGraphService
 declare ProceduralService: ProceduralService
 -- One collision group's properties, as `PhysicsService` hands them back. A
@@ -7815,6 +7926,7 @@ type Services = {
 	UpdateCadenceService: UpdateCadenceService,
 	AffordanceService: AffordanceService,
 	VirtualDeviceService: VirtualDeviceService,
+	AutomationService: AutomationService,
 	NodeGraphService: NodeGraphService,
 	ProceduralService: ProceduralService,
 	DataSceneService: DataSceneService,

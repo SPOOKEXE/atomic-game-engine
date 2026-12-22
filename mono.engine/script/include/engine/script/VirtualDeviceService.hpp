@@ -228,7 +228,11 @@ namespace engine::script {
 	// A runtime may end on a thread that does not own the world, or after the world
 	// has, so it cannot do this itself. Every pump does it, and so does a runtime as
 	// it opens. A host that reads devices with no script running calls it first.
-	void ReapVirtualDevices(ecs::Store &store);
+	void ReapEndedRuntimes(ecs::Store &store);
+
+	// Makes `ReapEndedRuntimes` look after the calling runtime from now on. Everything a
+	// runtime owns in the world's queues is claimed after this.
+	void RememberRuntime(ScriptCall &call);
 
 	// Turns the metadata a producer gave into what the registry understands.
 	//

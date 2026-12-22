@@ -146,6 +146,8 @@ namespace engine::script {
 		Audio = 1u << 5,
 		StudioDebug = 1u << 6,
 		PluginHost = 1u << 7,
+		// Playing the game through the player's own input. See `AutomationService.hpp`.
+		Automation = 1u << 8,
 
 		// Ask `RuntimeLimits` to derive the profile. This bit is never present in
 		// the effective set exposed by a runtime.
@@ -188,6 +190,8 @@ namespace engine::script {
 			return "studio-debug";
 		case ScriptCapabilities::PluginHost:
 			return "plugin-host";
+		case ScriptCapabilities::Automation:
+			return "automation";
 		case ScriptCapabilities::None:
 			return "none";
 		case ScriptCapabilities::Automatic:
@@ -205,6 +209,11 @@ namespace engine::script {
 			ScriptCapabilities::World | ScriptCapabilities::Input | ScriptCapabilities::Audio;
 		if (role.Server || role.Client) {
 			granted |= ScriptCapabilities::Teleport;
+		}
+		// A game's own client scripts. A plugin works beside the editor's input, and a
+		// server has no player to be.
+		if (role.Client && origin == ScriptOrigin::Game) {
+			granted |= ScriptCapabilities::Automation;
 		}
 		if (role.Server) {
 			granted |= ScriptCapabilities::Messaging;

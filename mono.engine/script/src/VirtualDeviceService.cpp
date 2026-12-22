@@ -1,8 +1,11 @@
+#include "Declaration.hpp"
+
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/EnumTable.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/characters/Input.hpp>
+#include <engine/scene/characters/InputAutomation.hpp>
 #include <engine/script/ScriptCall.hpp>
 #include <engine/script/ServiceSurface.hpp>
 #include <engine/script/VirtualDeviceService.hpp>
@@ -27,8 +30,6 @@ namespace engine::script {
 
 		// The largest whole number a script number holds exactly.
 		constexpr double LARGEST_WHOLE = 9007199254740991.0;
-		// Room for reading a schema or a set of options. Far above any that is allowed.
-		constexpr size_t DECLARATION_BYTES = 512u * 1024u;
 
 		// --- building values -----------------------------------------------------
 
@@ -89,29 +90,6 @@ namespace engine::script {
 
 		// --- reading values ------------------------------------------------------
 
-		const ScriptValue *EntryOf(const ScriptValue &record, std::string_view name) {
-			for (const auto &[key, value] : record.Entries) {
-				if (key == name) return value.Tag == ValueTag::Nil ? nullptr : &value;
-			}
-			return nullptr;
-		}
-
-		// An empty table reads as an empty array, and is an empty record as well.
-		bool IsRecord(const ScriptValue &value) {
-			return value.Tag == ValueTag::Map || (value.Tag == ValueTag::Array && value.Items.empty());
-		}
-
-		bool IsFlag(const ScriptValue &value) {
-			return value.Tag == ValueTag::True || value.Tag == ValueTag::False;
-		}
-
-		std::string Named(std::string_view name) {
-			std::string text = "'";
-			text += name;
-			text += '\'';
-			return text;
-		}
-
 		// Raises a refusal as "Reason: words", which a script can match on.
 		void Require(ScriptCall &call, const VirtualDeviceResult &result) {
 			if (result) return;
@@ -119,94 +97,6 @@ namespace engine::script {
 			if (!result.Detail.empty()) text += ": " + result.Detail;
 			call.Raise(text.c_str());
 		}
-
-		void RaiseText(ScriptCall &call, const std::string &text) {
-			call.Raise(text.c_str());
-		}
-
-		// Reads a table a script declares something with, refusing names it does not have.
-		class Declaration {
-		  public:
-			Declaration(ScriptCall &call, const ScriptValue *record, std::string what)
-				: Call(call), Record(record), What(std::move(what)) {
-				if (Record != nullptr && !IsRecord(*Record)) RaiseText(Call, What + " is a table");
-			}
-
-			const ScriptValue *Take(std::string_view name) {
-				Known.push_back(name);
-				return Record == nullptr ? nullptr : EntryOf(*Record, name);
-			}
-
-			std::string Text(std::string_view name) {
-				const ScriptValue *value = Take(name);
-				if (value == nullptr) return {};
-				if (value->Tag != ValueTag::String) Refuse(name, "is a string");
-				return value->Text;
-			}
-
-			std::optional<double> Number(std::string_view name) {
-				const ScriptValue *value = Take(name);
-				if (value == nullptr) return std::nullopt;
-				if (value->Tag != ValueTag::Number || !std::isfinite(value->Number)) {
-					Refuse(name, "is a finite number");
-				}
-				return value->Number;
-			}
-
-			std::optional<uint32_t> Whole(std::string_view name) {
-				const std::optional<double> number = Number(name);
-				if (!number) return std::nullopt;
-				if (*number < 0.0 || *number > 4294967295.0 || std::floor(*number) != *number) {
-					Refuse(name, "is a whole number");
-				}
-				return static_cast<uint32_t>(*number);
-			}
-
-			bool Flag(std::string_view name) {
-				const ScriptValue *value = Take(name);
-				if (value == nullptr) return false;
-				if (!IsFlag(*value)) Refuse(name, "is a boolean");
-				return value->Tag == ValueTag::True;
-			}
-
-			// The ordinal of an enum item, or of its name as text.
-			std::optional<size_t> Choice(std::string_view name, const char *enumName) {
-				const ScriptValue *value = Take(name);
-				if (value == nullptr) return std::nullopt;
-				core::Name member;
-				if (value->Tag == ValueTag::String) {
-					member = core::Name(value->Text);
-				} else if (const auto *item = value->As<EnumMember>();
-						   item && item->Enum == core::Name(enumName)) {
-					member = item->Member;
-				}
-				size_t ordinal = 0;
-				if (!ecs::EnumTable::OrdinalOf(core::Name(enumName), member, ordinal)) {
-					Refuse(name, (std::string("is an Enum.") + enumName).c_str());
-				}
-				return ordinal;
-			}
-
-			// Raises for a name nothing asked about, which is a spelling mistake.
-			void Finish() {
-				if (Record == nullptr) return;
-				for (const auto &[key, value] : Record->Entries) {
-					if (std::find(Known.begin(), Known.end(), key) == Known.end()) {
-						RaiseText(Call, What + " has no " + Named(key));
-					}
-				}
-			}
-
-			void Refuse(std::string_view name, const char *why) {
-				RaiseText(Call, What + ": " + std::string(name) + " " + why);
-			}
-
-		  private:
-			ScriptCall &Call;
-			const ScriptValue *Record;
-			std::string What;
-			std::vector<std::string_view> Known;
-		};
 
 		// The typed value a script value stands for, or false.
 		bool ReadTyped(const ScriptValue &value, scene::VirtualDeviceValue &out) {
@@ -225,14 +115,14 @@ namespace engine::script {
 				out = scene::VirtualPose{value.Frame, true, true};
 				return true;
 			case ValueTag::Map: {
-				const ScriptValue *frame = EntryOf(value, "CFrame");
-				const ScriptValue *position = EntryOf(value, "PositionValid");
-				const ScriptValue *orientation = EntryOf(value, "OrientationValid");
+				const ScriptValue *frame = DeclaredEntry(value, "CFrame");
+				const ScriptValue *position = DeclaredEntry(value, "PositionValid");
+				const ScriptValue *orientation = DeclaredEntry(value, "OrientationValid");
 				const size_t known =
 					size_t(frame != nullptr) + size_t(position != nullptr) + size_t(orientation != nullptr);
 				if (frame == nullptr || frame->Tag != ValueTag::CFrame || known != value.Entries.size() ||
-					(position != nullptr && !IsFlag(*position)) ||
-					(orientation != nullptr && !IsFlag(*orientation))) {
+					(position != nullptr && !IsTruthValue(*position)) ||
+					(orientation != nullptr && !IsTruthValue(*orientation))) {
 					return false;
 				}
 				out = scene::VirtualPose{
@@ -251,21 +141,12 @@ namespace engine::script {
 			}
 		}
 
-		ScriptValue ReadDeclaration(ScriptCall &call, size_t index, const char *what) {
-			ScriptValue value;
-			CodecStatus why = CodecStatus::Ok;
-			if (!call.ReadBoundedValue(index, value, why, DECLARATION_BYTES)) {
-				RaiseText(call, std::string(what) + ": " + call.Refused(why, "cannot be used here"));
-			}
-			return value;
-		}
-
 		scene::VirtualDeviceSchema ReadSchema(ScriptCall &call, size_t index) {
 			const ScriptValue value = ReadDeclaration(call, index, "schema");
-			if (!IsRecord(value)) call.Raise("a schema is a table of fields by name");
+			if (!IsDeclaredRecord(value)) call.Raise("a schema is a table of fields by name");
 			scene::VirtualDeviceSchema schema;
 			for (const auto &[name, entry] : value.Entries) {
-				Declaration field(call, &entry, "field " + Named(name));
+				Declaration field(call, &entry, "field " + QuotedName(name));
 				VirtualDeviceField declared;
 				declared.Name = name;
 				const std::optional<size_t> type = field.Choice("Type", "VirtualDeviceValueType");
@@ -311,9 +192,9 @@ namespace engine::script {
 			options.Finish();
 			if (profile.Name.empty()) options.Refuse("Name", "is missing");
 			if (fields == nullptr) return profile;
-			if (!IsRecord(*fields)) options.Refuse("Fields", "is a table of fields by name");
+			if (!IsDeclaredRecord(*fields)) options.Refuse("Fields", "is a table of fields by name");
 			for (const auto &[name, entry] : fields->Entries) {
-				Declaration field(call, &entry, "the profile of " + Named(name));
+				Declaration field(call, &entry, "the profile of " + QuotedName(name));
 				scene::VirtualDeviceFieldProfile correction;
 				correction.Field = name;
 				correction.Scale = ReadScale(field, "Scale", 1.0f);
@@ -389,8 +270,8 @@ namespace engine::script {
 				options.Finish();
 			}
 			// A definition a runtime left behind must not refuse this one.
-			ReapVirtualDevices(call.World());
-			EnsureIngress(call.World()).Remember(call.RuntimeIdentity(), call.Devices().Life());
+			ReapEndedRuntimes(call.World());
+			RememberRuntime(call);
 			uint64_t serial = 0;
 			Require(
 				call,
@@ -472,8 +353,9 @@ namespace engine::script {
 					if (name.empty()) {
 						const auto *of = registry->FindDefinition(device.Definition);
 						if (of->Multiplicity != scene::VirtualDeviceMultiplicity::Singleton) {
-							RaiseText(
-								call, Named(definition) + " takes several devices, so GetDevice needs a name"
+							RaiseWith(
+								call,
+								QuotedName(definition) + " takes several devices, so GetDevice needs a name"
 							);
 						}
 					} else if (device.Options.Name != name) {
@@ -609,7 +491,7 @@ namespace engine::script {
 
 		void RequireProducer(ScriptCall &call, const char *what) {
 			if (call.Device().Producer) return;
-			RaiseText(call, std::string("NotOwner: only the script that created the device may ") + what);
+			RaiseWith(call, std::string("NotOwner: only the script that created the device may ") + what);
 		}
 
 		// `device:PushData(raw, source?): (boolean, string?)`
@@ -653,7 +535,7 @@ namespace engine::script {
 				}
 				// A wrong source is a mistake in the script and not in the data.
 				std::string reason;
-				if (!ReadDeviceSource(metadata, source, reason)) RaiseText(call, "InvalidOptions: " + reason);
+				if (!ReadDeviceSource(metadata, source, reason)) RaiseWith(call, "InvalidOptions: " + reason);
 			}
 			answer(QueueDeviceSample(
 				call.World(), device->Handle, std::move(raw), std::move(metadata), std::move(source)
@@ -676,8 +558,10 @@ namespace engine::script {
 			const VirtualDevice &device = RequireDevice(call);
 			const size_t index = device.Schema->IndexOf(field);
 			if (index == device.Schema->Fields.size()) {
-				RaiseText(
-					call, "UnknownField: " + Named(device.DefinitionName) + " has no field " + Named(field)
+				RaiseWith(
+					call,
+					"UnknownField: " + QuotedName(device.DefinitionName) + " has no field " +
+						QuotedName(field)
 				);
 			}
 			call.ReturnFrozen(TypedValue(device.Current->Values[index]));
@@ -1229,11 +1113,11 @@ namespace engine::script {
 	}
 
 	bool ReadDeviceSource(const ScriptValue &metadata, scene::VirtualDeviceSource &out, std::string &reason) {
-		if (!IsRecord(metadata)) {
+		if (!IsDeclaredRecord(metadata)) {
 			reason = "the source of a sample is a table";
 			return false;
 		}
-		if (const ScriptValue *sequence = EntryOf(metadata, "SourceSequence")) {
+		if (const ScriptValue *sequence = DeclaredEntry(metadata, "SourceSequence")) {
 			if (sequence->Tag != ValueTag::Number || !(sequence->Number >= 0.0) ||
 				sequence->Number > LARGEST_WHOLE || std::floor(sequence->Number) != sequence->Number) {
 				reason = "SourceSequence is a whole number from 0";
@@ -1241,14 +1125,14 @@ namespace engine::script {
 			}
 			out.Sequence = static_cast<uint64_t>(sequence->Number);
 		}
-		if (const ScriptValue *timestamp = EntryOf(metadata, "SourceTimestamp")) {
+		if (const ScriptValue *timestamp = DeclaredEntry(metadata, "SourceTimestamp")) {
 			if (timestamp->Tag != ValueTag::Number || !std::isfinite(timestamp->Number)) {
 				reason = "SourceTimestamp is a number of seconds";
 				return false;
 			}
 			out.Timestamp = timestamp->Number;
 		}
-		if (const ScriptValue *session = EntryOf(metadata, "SourceSession")) {
+		if (const ScriptValue *session = DeclaredEntry(metadata, "SourceSession")) {
 			if (session->Tag != ValueTag::String || !scene::ValidVirtualDeviceName(session->Text)) {
 				reason = "SourceSession is a name of 1 to 64 bytes";
 				return false;
@@ -1260,7 +1144,7 @@ namespace engine::script {
 
 	VirtualDeviceResult
 	ReadDeviceRecord(const ScriptValue &record, std::vector<scene::VirtualDeviceInput> &out) {
-		if (!IsRecord(record)) {
+		if (!IsDeclaredRecord(record)) {
 			return {VirtualDeviceRefusal::WrongType, "a sample is a table of values by field name"};
 		}
 		out.clear();
@@ -1272,7 +1156,7 @@ namespace engine::script {
 			if (!ReadTyped(value, input.Value)) {
 				return {
 					VirtualDeviceRefusal::WrongType,
-					Named(name) + " is not a boolean, a number, a vector or a pose"
+					QuotedName(name) + " is not a boolean, a number, a vector or a pose"
 				};
 			}
 			out.push_back(std::move(input));
@@ -1302,7 +1186,7 @@ namespace engine::script {
 	}
 
 	void VirtualDeviceHost::Start(ecs::Store &store) {
-		ReapVirtualDevices(store);
+		ReapEndedRuntimes(store);
 		const auto *registry = store.Resource<VirtualDeviceRegistry>();
 		Cursor = registry == nullptr ? 0 : registry->LastEvent();
 	}
@@ -1314,7 +1198,7 @@ namespace engine::script {
 		if (registry == nullptr) return {};
 
 		ENGINE_PROFILE_CAT("virtual devices", core::ProfileCategory::Script);
-		ReapVirtualDevices(store);
+		ReapEndedRuntimes(store);
 		const uint64_t runtime = call.RuntimeIdentity();
 		const uint64_t tick = TickOf(call);
 
@@ -1407,13 +1291,19 @@ namespace engine::script {
 		ReleaseReplaced(call);
 	}
 
-	void ReapVirtualDevices(ecs::Store &store) {
+	void ReapEndedRuntimes(ecs::Store &store) {
 		auto *ingress = store.ResourceMutable<VirtualDeviceIngress>();
 		if (ingress == nullptr) return;
 		for (const uint64_t runtime : ingress->TakeGone()) {
 			(void)ingress->Take(runtime);
 			scene::EnsureVirtualDevices(store).ReleaseRuntime(store, runtime, store.Time().Tick);
+			if (auto *automation = store.ResourceMutable<scene::AutomationState>())
+				automation->ReleaseRuntime(runtime, store.Time().Tick);
 		}
+	}
+
+	void RememberRuntime(ScriptCall &call) {
+		EnsureIngress(call.World()).Remember(call.RuntimeIdentity(), call.Devices().Life());
 	}
 
 	std::span<const ServiceMethod> VirtualDeviceHandleMethods(VirtualDeviceHandle::Kind kind) {

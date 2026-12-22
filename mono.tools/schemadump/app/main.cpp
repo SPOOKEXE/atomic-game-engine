@@ -292,6 +292,7 @@ namespace {
 			engine::script::ScriptCapabilities::Audio,
 			engine::script::ScriptCapabilities::StudioDebug,
 			engine::script::ScriptCapabilities::PluginHost,
+			engine::script::ScriptCapabilities::Automation,
 		};
 		std::vector<std::string> result;
 		for (const engine::script::ScriptCapabilities capability : CAPABILITIES) {

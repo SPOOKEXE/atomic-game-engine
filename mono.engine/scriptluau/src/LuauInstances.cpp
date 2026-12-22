@@ -1293,7 +1293,9 @@ namespace engine::script {
 
 			// One value, and nil for a wait that ran out - which is what Roblox's
 			// timeout form answers and what `if child then` reads.
-			if (resumption.Child == ecs::NULL_ENTITY) {
+			if (resumption.Met) {
+				lua_pushboolean(thread, *resumption.Met ? 1 : 0);
+			} else if (resumption.Child == ecs::NULL_ENTITY) {
 				lua_pushnil(thread);
 			} else {
 				PushInstanceValue(thread, resumption.Child);

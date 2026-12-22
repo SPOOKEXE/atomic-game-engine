@@ -30,6 +30,8 @@
 #include "LuauBindings.hpp"
 
 #include <engine/ecs/Attributes.hpp>
+#include <engine/scene/characters/InputAutomation.hpp>
+#include <engine/script/AutomationService.hpp>
 #include <engine/script/Datatypes.hpp>
 #include <engine/script/EcsInstanceMethods.hpp>
 #include <engine/script/InstanceShim.hpp>
@@ -1537,6 +1539,8 @@ namespace engine::script {
 	void OpenVirtualDeviceHandles(lua_State *state) {
 		LuauContext &context = ContextOf(state);
 		context.Devices.Start(*context.World);
+		if (const auto *automation = context.World->Resource<scene::AutomationState>())
+			context.AutomationStops = automation->Cancels();
 		for (const auto kind : {VirtualDeviceHandle::Kind::Definition, VirtualDeviceHandle::Kind::Device}) {
 			const auto which = static_cast<size_t>(kind);
 			lua_newtable(state);
@@ -1568,12 +1572,15 @@ namespace engine::script {
 
 	std::string PumpLuauDevices(lua_State *state) {
 		LuauCall call(state, LuauCall::InPump{});
-		return PumpVirtualDevices(call);
+		std::string error = PumpVirtualDevices(call);
+		std::string stopped = PumpAutomation(call, ContextOf(state).AutomationStops);
+		return error.empty() ? stopped : error;
 	}
 
 	void StopLuauDevices(lua_State *state, ecs::Entity script) {
 		LuauCall call(state, LuauCall::InPump{});
 		StopVirtualDevices(call, script);
+		StopAutomation(call, script);
 	}
 
 	int LuauServiceIndex(lua_State *state) {

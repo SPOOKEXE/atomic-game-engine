@@ -6819,6 +6819,122 @@ declare interface VirtualDeviceService {
 	GetDevice(definition: string, name?: string | null, localPlayer?: number): VirtualDevice | null;
 }
 
+// What `AutomationService` looks for. Everything given has to match, and only an
+// element that can be seen is found.
+interface GuiQuery {
+	Name?: string;
+	Text?: string;
+	TextContains?: string;
+	// A class name, such as "TextButton". A class that derives from it matches too.
+	Class?: string;
+	// Whether a press on it does something.
+	Interactive?: boolean;
+}
+
+interface AutomationStatus {
+	// Whether a request is taken now.
+	readonly Available: boolean;
+	// Why not: "NoHost", "StoppedByUser" or "NotFocused".
+	readonly Reason?: string;
+	// This script's inputs that have not been fed.
+	readonly Waiting: number;
+	// The controls this script holds down.
+	readonly Held: number;
+	// Inputs fed and requests refused in this world, by every script.
+	readonly Fed: number;
+	readonly Refused: number;
+}
+
+interface HeldInput {
+	readonly Keys: readonly string[];
+	readonly MouseButtons: readonly string[];
+	readonly MousePosition: Vector2;
+	readonly Thumbstick1: Vector2;
+	readonly Thumbstick2: Vector2;
+}
+
+interface CharacterReport {
+	readonly Position: Vector3;
+	readonly LookVector: Vector3;
+	readonly Velocity: Vector3;
+	readonly MoveDirection: Vector3;
+	readonly State: string;
+	readonly Grounded: boolean;
+	readonly Health: number;
+	readonly MaxHealth: number;
+	readonly WalkSpeed: number;
+	readonly JumpSpeed: number;
+}
+
+declare interface AutomationStoppedSignal {
+	Connect(handler: (reason: string) => void): RBXScriptConnection;
+	Once(handler: (reason: string) => void): RBXScriptConnection;
+}
+
+// Whether a request was taken, and why not: "NoHost", "StoppedByUser", "NotFocused",
+// "QueueFull", "RateLimited", "OutsideViewport" or "NotVisible".
+type AutomationAnswer = [boolean, string | null];
+
+// Plays the game as the player at this screen would. Client scripts only.
+//
+// Points are pixels from the top left of the screen, as
+// `UserInputService.GetMouseLocation` counts them.
+declare interface AutomationService {
+	// The player or the host stopped automation. Everything held was let go.
+	readonly OnStopped: AutomationStoppedSignal;
+	MoveMouse(point: Vector2): AutomationAnswer;
+	MoveMouseBy(delta: Vector2): AutomationAnswer;
+	// A press and a release one tick later. Without a target, where the pointer is.
+	Click(target?: Vector2 | GuiObject | null, button?: Enum.UserInputType): AutomationAnswer;
+	MouseDown(button?: Enum.UserInputType): AutomationAnswer;
+	MouseUp(button?: Enum.UserInputType): AutomationAnswer;
+	Scroll(notches: number): AutomationAnswer;
+	// A key of the keyboard, or a gamepad button from `ButtonA` on.
+	KeyDown(key: Enum.KeyCode): AutomationAnswer;
+	KeyUp(key: Enum.KeyCode): AutomationAnswer;
+	TapKey(key: Enum.KeyCode): AutomationAnswer;
+	HoldKey(key: Enum.KeyCode, seconds: number): AutomationAnswer;
+	// Into the text box that has the keyboard.
+	TypeText(text: string): AutomationAnswer;
+	// `Thumbstick1` or `Thumbstick2`. Held until it is set again.
+	SetThumbstick(stick: Enum.KeyCode, value: Vector2): AutomationAnswer;
+	TouchTap(point: Vector2, finger?: number): AutomationAnswer;
+	TouchDrag(from: Vector2, to: Vector2, seconds: number, finger?: number): AutomationAnswer;
+	// Forgets what this script asked for and lets go of what it holds.
+	ReleaseAll(): void;
+
+	GetViewportSize(): Vector2;
+	// The middle of what can be seen of an element, or null.
+	GetGuiPoint(gui: GuiObject): Vector2 | null;
+	// The element a press at a point goes to.
+	GetGuiAtPoint(point: Vector2): GuiObject | null;
+	// A name, or an object of what has to match. The front one is found first.
+	FindGui(query: string | GuiQuery, root?: Instance): GuiObject | null;
+	FindAllGui(query: string | GuiQuery, root?: Instance): GuiObject[];
+	GetInteractiveGui(root?: Instance): GuiObject[];
+	// The pixel, whether it is on the screen, and how far in front of the camera it is.
+	WorldToScreen(position: Vector3): [Vector2, boolean, number];
+	// What is behind a pixel, looking through the player's own character.
+	GetWorldAtPoint(point: Vector2, distance?: number): RaycastResult | null;
+	// The parts in view and how far each is, nearest first.
+	GetVisibleParts(
+		options?: { MaxDistance?: number; MaxParts?: number; Unobstructed?: boolean } | null,
+		root?: Instance,
+	): [BasePart[], number[]];
+	GetCharacterState(): CharacterReport | null;
+	GetHeldInput(): HeldInput;
+	GetStatus(): AutomationStatus;
+
+	WaitForGui(
+		query: string | GuiQuery,
+		seconds: number,
+		root?: Instance,
+	): GuiObject | Promise<GuiObject | null>;
+	// Until everything this script asked for was fed and the game had a tick to react.
+	// False when time ran out or automation was stopped. 60 seconds when not given.
+	WaitUntilIdle(seconds?: number): Promise<boolean>;
+}
+
 // --- the globals -----------------------------------------------------------
 
 declare const MessagingService: MessagingService;
@@ -6830,6 +6946,7 @@ declare const ComputeService: ComputeService;
 declare const UpdateCadenceService: UpdateCadenceService;
 declare const AffordanceService: AffordanceService;
 declare const VirtualDeviceService: VirtualDeviceService;
+declare const AutomationService: AutomationService;
 declare const NodeGraphService: NodeGraphService;
 declare const ProceduralService: ProceduralService;
 declare const DataSceneService: DataSceneService;
@@ -7100,6 +7217,7 @@ declare const game: Instance & {
 		(service: "UpdateCadenceService"): UpdateCadenceService;
 		(service: "AffordanceService"): AffordanceService;
 		(service: "VirtualDeviceService"): VirtualDeviceService;
+		(service: "AutomationService"): AutomationService;
 		(service: "ProceduralService"): ProceduralService;
 		(service: "DataSceneService"): DataSceneService;
 		(service: "MessagingService"): MessagingService;

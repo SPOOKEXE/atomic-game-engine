@@ -520,6 +520,9 @@ namespace engine::script {
 		// device transitions. See `VirtualDeviceService.hpp`.
 		VirtualDeviceHost Devices;
 
+		// How many times this VM has been told that the host stopped automation.
+		uint64_t AutomationStops = 0;
+
 		// The handler thread that may not wait, while one of its kind runs. See
 		// `AnswersAtOnce`.
 		const lua_State *AnswersNow = nullptr;
@@ -1166,13 +1169,14 @@ namespace engine::script {
 	// @since v0.28
 	void OpenVirtualDeviceHandles(lua_State *state);
 
-	// Runs this VM's share of the tick's device work. See `PumpVirtualDevices`.
+	// Runs this VM's share of the tick's device work, and of its emulated input. See
+	// `PumpVirtualDevices` and `PumpAutomation`.
 	//
 	// @param state The VM.
 	// @return An error message when a handler raised, or empty.
 	std::string PumpLuauDevices(lua_State *state);
 
-	// Ends the devices of a script that stopped.
+	// Ends the devices of a script that stopped, and lets go of the input it holds.
 	void StopLuauDevices(lua_State *state, ecs::Entity script);
 
 	// Installs the `Tween` metatable and the three methods on a tween handle.

@@ -319,7 +319,7 @@ TEST_CASE("a second runtime sees one registry and may only read", "[scripting][v
 		CHECK(bench.Registry().Devices().empty());
 		CHECK(bench.Registry().Definitions().size() == 1);
 		second.Scripts.reset();
-		engine::script::ReapVirtualDevices(bench.World);
+		engine::script::ReapEndedRuntimes(bench.World);
 		CHECK(bench.Registry().Definitions().empty());
 	}
 }

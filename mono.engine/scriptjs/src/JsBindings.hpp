@@ -568,12 +568,13 @@ namespace engine::script {
 	// @since v0.28
 	void OpenJsVirtualDeviceHandles(JSContext *context);
 
-	// Runs this VM's share of the tick's device work. See `PumpVirtualDevices`.
+	// Runs this VM's share of the tick's device work, and of its emulated input. See
+	// `PumpVirtualDevices` and `PumpAutomation`.
 	//
 	// @return An error message when a handler threw, or empty.
 	std::string PumpJsDevices(JSContext *context);
 
-	// Ends the devices of a script that stopped.
+	// Ends the devices of a script that stopped, and lets go of the input it holds.
 	void StopJsDevices(JSContext *context, ecs::Entity script);
 
 	// One `Tween` object for a tween's entity.
