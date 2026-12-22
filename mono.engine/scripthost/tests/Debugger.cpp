@@ -10,6 +10,7 @@
 
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Part.hpp>
+#include <engine/script/BreakHistory.hpp>
 #include <engine/script/Debugger.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/Runtime.hpp>
@@ -241,6 +242,41 @@ TEST_CASE("a capture names the upvalues a function closed over", "[debugger]") {
 	// capture that listed every enclosing local would be listing the wrong
 	// thing and would look right.
 	CHECK(find(frame.Upvalues, "label") == nullptr);
+}
+
+TEST_CASE("a table with entries left out does not read as one without", "[debugger]") {
+	using engine::script::DebugLocal;
+	Store store("debug_test");
+	const auto runtime = MakeRuntime(store, Language::Luau);
+
+	// Their first 16 entries are the same, and so is all the text that fits.
+	runtime->Debug().Add("tables.luau", 7);
+	REQUIRE(runtime->Run(
+		"for _, count in { 16, 17 } do\n"
+		"\tlocal found = {}\n"
+		"\tfor index = 1, count do\n"
+		"\t\tfound[index] = { id = index, seen = true }\n"
+		"\tend\n"
+		"\tlocal size = #found\n"
+		"\tprint(size)\n"
+		"end\n",
+		"tables.luau"
+	));
+	std::vector<const DebugLocal *> tables;
+	for (const engine::script::DebugHit *hit : runtime->Debug().Latest()) {
+		REQUIRE_FALSE(hit->Frames.empty());
+		for (const DebugLocal &value : hit->Frames.front().Locals)
+			if (value.Name == "found") tables.push_back(&value);
+	}
+	REQUIRE(tables.size() == 2);
+	for (const DebugLocal *table : tables) {
+		CHECK(table->Entries.size() == DebugLocal::MAXIMUM_ENTRIES);
+		CHECK(table->Value.size() == DebugLocal::MAXIMUM_TEXT);
+		CHECK(table->Truncated);
+	}
+	CHECK_FALSE(tables[0]->Value.ends_with("...}"));
+	CHECK(tables[1]->Value.ends_with("...}"));
+	CHECK_FALSE(engine::script::SameValue(*tables[0], *tables[1]));
 }
 
 TEST_CASE("a chunk's own frame has locals and no upvalues", "[debugger]") {

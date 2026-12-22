@@ -309,9 +309,15 @@ namespace engine::script {
 				if (!entry.Name.starts_with('[')) text += entry.Name + " = ";
 				text += entry.Value;
 			}
-			if (value.Truncated) text += text.size() > 1 ? ", ..." : "...";
-			text += "}";
-			Bound(value, text);
+			if (!value.Truncated) {
+				Bound(value, text + "}");
+				return;
+			}
+			// The mark stays when the text is cut, so that a table with entries left
+			// out does not read as one that only has long ones.
+			const std::string_view mark = text.size() > 1 ? ", ...}" : "...}";
+			value.Value = text.substr(0, DebugLocal::MAXIMUM_TEXT - mark.size());
+			value.Value += mark;
 		}
 
 		// @param index Absolute or from the top; the stack is left as it was.
