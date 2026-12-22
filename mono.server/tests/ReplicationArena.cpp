@@ -368,22 +368,20 @@ TEST_CASE(
 ) {
 	using namespace engine;
 	if (!ServerAvailable()) SKIP("the server program is not built into this preset");
-	const auto directory = std::filesystem::temp_directory_path();
-	const auto bootstrap = directory / "server_playergui_bootstrap.luau";
-	const auto scenePath = directory / "server_playergui_lifecycle.aworld";
-	struct RemoveFiles {
-		std::array<std::filesystem::path, 2> Paths;
-		~RemoveFiles() {
-			for (const auto &path : Paths) {
-				std::error_code ignored;
-				std::filesystem::remove(path, ignored);
-			}
+	const auto scenePath = std::filesystem::temp_directory_path() / "server_playergui_lifecycle.aworld";
+	struct RemoveFile {
+		std::filesystem::path Path;
+		~RemoveFile() {
+			std::error_code ignored;
+			std::filesystem::remove(Path, ignored);
 		}
-	} cleanup{{bootstrap, scenePath}};
+	} cleanup{scenePath};
 	{
-		std::ofstream file(bootstrap);
+		std::ofstream file(scenePath);
 		REQUIRE(file);
-		file << R"(
+		// Both programs travel in the world: a client opens no file a server names.
+		file << R"(<World format="3" name="GuiLifecycle">
+<Sources><Source path="gui-bootstrap.luau"><![CDATA[
 local root = script.Parent
 root.Status.Text = game:GetService('Players').LocalPlayer.Name
 root.Counter.Text = '0'
@@ -392,13 +390,7 @@ root.Status:GetPropertyChangedSignal('Text'):Connect(function()
     calls += 1
     root.Counter.Text = tostring(calls)
 end)
-)";
-	}
-	{
-		std::ofstream file(scenePath);
-		REQUIRE(file);
-		file << R"(<World format="3" name="GuiLifecycle">
-<Sources><Source path="gui-command.luau"><![CDATA[
+]]></Source><Source path="gui-command.luau"><![CDATA[
 local command = game:GetService('ReplicatedStorage'):WaitForChild('GuiCommand')
 command.OnServerEvent:Connect(function(sender, payload)
     command:FireClient(sender, payload, sender)
@@ -422,8 +414,8 @@ end)
 				file << "<Item class=\"TextLabel\" name=\"" << name << "\" id=\"" << item++
 					 << "\"><Property name=\"Text\" type=\"string\">template</Property></Item>\n";
 			file << "<Item class=\"LocalScript\" name=\"Bootstrap\" id=\"" << item++
-				 << "\"><Property name=\"Source\" type=\"string\">" << bootstrap.string()
-				 << "</Property></Item></Item>\n";
+				 << "\"><Property name=\"Source\" "
+					"type=\"string\">gui-bootstrap.luau</Property></Item></Item>\n";
 		}
 		file << R"(</Item>
 <Item class="ReplicatedStorage" name="ReplicatedStorage" id="20"><Item class="RemoteEvent" name="GuiCommand" id="21" /></Item>
