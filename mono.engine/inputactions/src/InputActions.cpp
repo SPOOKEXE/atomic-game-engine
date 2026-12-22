@@ -303,10 +303,10 @@ namespace engine::inputactions {
 																		  : DeviceCapability::Axes;
 			capabilities = static_cast<uint16_t>(capabilities | static_cast<uint16_t>(can));
 		}
-		// One path has one source, or which of them a binding hears would depend on
-		// the order they opened in.
+		// One path has one source for a player, or which of them a binding hears would
+		// depend on the order they opened in. Two players may have one each.
 		for (uint8_t index = FIRST_FREE_DEVICE; index < MAXIMUM_DEVICES; index++) {
-			if (!Registry.At(index).Connected) continue;
+			if (!Registry.At(index).Connected || Registry.At(index).Slot != source.Slot) continue;
 			for (const ControlId control : Sources[index].Controls) {
 				if (std::ranges::count(opened.Controls, control) > 0) return {};
 			}

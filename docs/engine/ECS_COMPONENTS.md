@@ -535,6 +535,7 @@ state until v0.19.
 | `script.TeleportRequestOutbox` | 56 | 8 | yes | . | . | . | yes | Per-world singleton FIFO of local teleport requests waiting for the client to send, with the next monotonic request id. Transient, because an old request must not send after a world is restored. |
 | `script.TextChatState` | 168 | 8 | yes | . | . | . | yes | Per-world singleton chat message state: the recent log, the client's queued sends, the authority's fan-out queue and its rate-limit record. A restored world starts with none. |
 | `script.Translator` | 32 | 8 | yes | . | . | . | . | The locale a `Translator` answers in. One row for each locale a script asked for. Transient and never replicated, because each run and each client makes its own. |
+| `script.VirtualDeviceActions` | 40 | 8 | yes | . | . | . | yes | Resource: which source of the named input actions each virtual device is, and what the actions were last told. Local to the client, and never saved or sent. |
 | `script.VirtualDeviceIngress` | 56 | 8 | yes | . | . | . | yes | Resource: raw samples scripts and host bridges pushed to virtual devices, waiting for the next tick of the script runtime that owns the device. Bounded, and never saved or sent. |
 
 ## `weather`

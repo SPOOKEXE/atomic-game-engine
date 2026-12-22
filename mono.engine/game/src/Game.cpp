@@ -35,6 +35,7 @@
 #include <engine/script/CharacterController.hpp>
 #include <engine/script/Clock.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
+#include <engine/script/DeviceActions.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/ProceduralJobs.hpp>
 #include <engine/script/Runtime.hpp>
@@ -2096,7 +2097,10 @@ namespace engine::game {
 
 		// The top level of a client's script may already ask for an action, and
 		// its heartbeat reads what the tick's sample left.
-		if (limits.Role.Client) inputactions::InstallInputActions(store, scheduler);
+		if (limits.Role.Client) {
+			inputactions::InstallInputActions(store, scheduler);
+			script::InstallDeviceActions(scheduler);
+		}
 
 		std::shared_ptr<script::Runtime> runtime = script::MakeRuntime(store, language, limits);
 
