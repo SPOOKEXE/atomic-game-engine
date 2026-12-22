@@ -157,6 +157,9 @@ PHYSICS:
 - [_] improve physics to real-time (look at arxiv papers?)
 - [_] Split one large cloth sheet with colliders over workers: the ClothBench trampoline takes about 7 ms on one thread (docs/system-plans/cloth-performance.md).
 
+STUDIO:
+- [_] Make actual dock widget tooling to help with managing different mesh systems like LOD / Imposters / etc
+
 ### v0.30
 
 ENGINE:
