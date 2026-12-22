@@ -2311,7 +2311,9 @@ namespace server {
 					// and a different question - so a silent return here is a
 					// connected client watching a world it can never enter,
 					// with nothing anywhere saying why.
-					ENGINE_WARN("server: '{}' got no player - the world is full or has no Players", name);
+					ENGINE_WARN_EVERY(
+						1.0, "server: '{}' got no player - the world is full or has no Players", name
+					);
 					return;
 				}
 
@@ -3825,7 +3827,7 @@ namespace server {
 			const char *why = reserved == TeleportReservations.end() ? "no arrival holds its token"
 							  : !keyMatches							 ? "the arrival is for another key"
 																	 : "it already has a player";
-			ENGINE_WARN("server: refused a teleport claim from client {}: {}", client.Index, why);
+			ENGINE_WARN_EVERY(1.0, "server: refused a teleport claim from client {}: {}", client.Index, why);
 			ReplyToAdmission(client, game::EncodePortalSession(response));
 			return;
 		}
