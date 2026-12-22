@@ -33,13 +33,12 @@ namespace {
 BENCH_PER_ITEM("async accept and handshake, 10k peers", CONNECTIONS) {
 	std::atomic<size_t> opened = 0;
 	engine::net::websocket::Callbacks callbacks;
-	callbacks.Open = [&](engine::net::websocket::ConnectionId) { opened.fetch_add(1); };
-	const engine::net::websocket::ServerSettings settings{
-		.MaximumConnections = CONNECTIONS,
-		.MaximumFrameBytes = 1024u * 1024u,
-		.WorkerThreads = 4,
-	};
-	const auto server = engine::net::websocket::Listen(0, std::move(callbacks), settings);
+	callbacks.Open = [&](auto, const auto &) { opened.fetch_add(1); };
+	engine::net::websocket::ServerSettings settings;
+	settings.MaximumConnections = CONNECTIONS;
+	const auto server = engine::net::websocket::Listen(
+		engine::net::Endpoint::LoopbackIPv4(0), std::move(callbacks), settings
+	);
 	if (server == nullptr) {
 		throw std::runtime_error("WebSocket benchmark could not bind a loopback port");
 	}
