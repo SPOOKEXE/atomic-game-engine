@@ -92,6 +92,11 @@ call `Enter` from a tree node.
 - A flag beats a preference and is never written back. One `--headless` run must not make the editor headless forever.
 - A missing file is not an error. Every `Load` then leaves the defaults alone.
 
+- A document kept as an instance's `Value` (a localization table, an input action map) is written with
+  `WriteTextValue`, which records it whole. Do not write the property beside it.
+- An input action map is edited as a decoded copy (`EditInputActionMap`), so what is saved is always a map the engine
+  accepts. The live tabs of the Input Actions panel only read, but for the trace switch, a profile reset and test input.
+
 ## Scripts, Rojo and models
 
 - `X.server.luau` is a `Script`, `X.client.luau` a `LocalScript`, and `X.luau` or `init.luau` a `ModuleScript`. A

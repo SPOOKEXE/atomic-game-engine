@@ -302,6 +302,7 @@ namespace studio {
 		toggle("Windows", "Engine", "DataStore Config", &ShowDataStores);
 		toggle("Windows", "Engine", "DataStore Editor", &ShowDatasets);
 		toggle("Windows", "Engine", "Localization", &ShowLocalization);
+		toggle("Windows", "Engine", "Input Actions", &ShowInputActions);
 		toggle("Windows", "Engine", "World Streaming", &ShowWorldStreaming);
 		toggle("Windows", "Engine", "Virtual Devices", &ShowVirtualDevices);
 		toggle("Windows", "Engine", "Physics Settings", &ShowPhysicsSettings);

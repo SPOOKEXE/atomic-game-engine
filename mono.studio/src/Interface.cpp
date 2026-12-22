@@ -616,6 +616,7 @@ namespace studio {
 			Skinned("Physics Profiler", [&] { DrawPhysicsSolver(); });
 			Skinned("DataStores", [&] { DrawDataStores(); });
 			Skinned("Localization", [&] { DrawLocalizationTables(); });
+			Skinned("Input Actions", [&] { DrawInputActions(); });
 			Skinned("World Streaming", [&] { DrawWorldStreaming(); });
 			Skinned("Virtual Devices", [&] { DrawVirtualDevices(); });
 			Skinned("Physics Settings", [&] { DrawPhysicsSettings(); });
@@ -1685,6 +1686,7 @@ namespace studio {
 			{"datasets", "DataStore Editor", &ShowDatasets},
 			{"dataStores", "DataStore Config", &ShowDataStores},
 			{"localization", "Localization", &ShowLocalization},
+			{"inputActions", "Input Actions", &ShowInputActions},
 			{"worldStreaming", "World Streaming", &ShowWorldStreaming},
 			{"virtualDevices", "Virtual Devices", &ShowVirtualDevices},
 			{"physicsSettings", "Physics Settings", &ShowPhysicsSettings},

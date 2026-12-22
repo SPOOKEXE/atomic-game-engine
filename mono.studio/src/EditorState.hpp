@@ -12,6 +12,7 @@
 // @tier L13 · client
 
 #include "DeviceMonitor.hpp"
+#include "InputActionsPanel.hpp"
 #include "LocalizationPanel.hpp"
 #include "MaterialGraphPanel.hpp"
 #include "PhysicsSettings.hpp"
@@ -30,6 +31,7 @@
 #include <engine/gui/Highlights.hpp>
 #include <engine/gui/Input.hpp>
 #include <engine/imagegraph/Content.hpp>
+#include <engine/inputactions/ProfileKeeper.hpp>
 #include <engine/parallel/Tasks.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/SurfaceView.hpp>
@@ -57,6 +59,7 @@
 
 #include <atomic>
 #include <client/Videos.hpp>
+#include <memory>
 #include <studio/BreakpointView.hpp>
 #include <studio/Editor.hpp>
 #include <unordered_map>
@@ -293,6 +296,9 @@ namespace studio {
 		ScriptEditCapture ScriptEdits;
 		LocalizationPanel Localization;
 		MaterialGraphPanel MaterialGraph;
+		InputActionsPanel InputActionMaps;
+		// The controls of the person who plays here. Null until a window opens.
+		std::unique_ptr<engine::inputactions::ProfileKeeper> InputProfiles;
 		StreamingPanel Streaming;
 		DeviceMonitor Devices;
 		PhysicsSettingsPanel PhysicsSettings;

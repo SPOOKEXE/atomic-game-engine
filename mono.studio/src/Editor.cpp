@@ -905,6 +905,8 @@ namespace studio {
 		// are the whole interface until somebody says otherwise. See
 		// `Keybinds::Load`.
 		LoadConfiguration();
+		State->InputProfiles =
+			std::make_unique<engine::inputactions::ProfileKeeper>(studio::InputProfileFolder());
 
 		// **After the configuration, because the scale lives in it.** The
 		// preferences page writes an interface scale and this is the only place

@@ -18,8 +18,10 @@
 // `BeginRun` calls `SpawnPlayer` for the clients Play asks for, so there is one
 // path that admits somebody and one place that can be wrong about it.
 
+#include "EditorState.hpp"
 #include "PlayedInput.hpp"
 
+#include <engine/core/Clock.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/TeleportFollow.hpp>
@@ -391,6 +393,9 @@ namespace studio {
 			}
 			hardware.Nanoseconds = SDL_GetTicksNS();
 			engine::inputactions::FeedInputActions(store, hardware);
+			if (auto *actions = engine::inputactions::ActionsOf(store);
+				actions != nullptr && State->InputProfiles != nullptr)
+				State->InputProfiles->Follow(store.Identity(), *actions, engine::core::Clock::Seconds());
 			drove = true;
 		});
 

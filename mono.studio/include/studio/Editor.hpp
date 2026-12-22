@@ -1541,6 +1541,11 @@ namespace studio {
 		// The surface masks of the focused viewport's world, and what the brush
 		// that paints them does.
 		void DrawSurfaceMasks();
+
+		// The input action maps of the active world, and the actions of the world that is
+		// being played.
+		void DrawInputActions();
+
 		// The active world's streaming cells: their table, counters, checks, the
 		// edits to declarations and a budget from a recorded path.
 		void DrawWorldStreaming();
@@ -6806,6 +6811,7 @@ namespace studio {
 		bool ShowDatasets = false;
 		bool ShowDataStores = false;
 		bool ShowLocalization = false;
+		bool ShowInputActions = false;
 		bool ShowWorldStreaming = false;
 		bool ShowVirtualDevices = false;
 		bool ShowStreamingCells = false;

@@ -1,0 +1,63 @@
+#pragma once
+
+// What the Input Actions panel remembers between frames. The maps are always read
+// from the world, and the monitor's rows from the world that is being played.
+
+#include "InputActionMaps.hpp"
+
+#include <engine/ecs/Entity.hpp>
+#include <engine/inputactions/Profile.hpp>
+#include <engine/world/World.hpp>
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace studio {
+	struct InputActionsPanel {
+		// The map shown, or a null entity for the first one.
+		engine::ecs::Entity Map;
+
+		// `Map` read, kept while nothing it is made of changed.
+		engine::inputactions::MapDefinition Rows;
+		std::vector<engine::inputactions::MapIssue> Issues;
+		uint64_t Store = 0;
+		engine::ecs::Entity Read;
+		uint64_t Version = 0;
+		bool Readable = false;
+
+		// The pairs of bindings one control drives in `Rows` over the engine's own map.
+		std::vector<engine::inputactions::BindingConflict> Conflicts;
+		std::string Signature;
+
+		// What the detail pane shows: an action or a context.
+		std::string Action;
+		std::string Context;
+
+		// The field being typed in, and its text.
+		std::string DraftField;
+		std::string Draft;
+
+		std::string Filter;
+		std::string ControlFilter;
+		std::string FilePath;
+		std::string Status;
+
+		// The player the monitor, the trace and the profile show.
+		uint8_t Slot = 0;
+		// The monitor's rows, and what they were made from.
+		uint64_t Seen = 0;
+		engine::world::WorldId SeenWorld;
+		std::vector<ActionMonitorRow> Actions;
+		std::vector<std::string> Contexts;
+		std::vector<std::string> Devices;
+		std::vector<TraceRow> Trace;
+		std::string Counters;
+		engine::inputactions::InputProfile Profile;
+		std::vector<engine::inputactions::OrphanedOverride> Orphans;
+
+		// The world that records its events for this panel, so that closing it stops.
+		std::optional<engine::world::WorldId> Tracing;
+	};
+}
