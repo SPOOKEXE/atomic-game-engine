@@ -5,6 +5,7 @@
 //
 // @tier L11 · shared
 
+#include <engine/assets/DeliveryProfile.hpp>
 #include <engine/assets/Signature.hpp>
 
 #include <cstdint>
@@ -179,6 +180,13 @@ namespace engine::delivery {
 
 		// Allowed HTTP hosts. Empty allows all hosts.
 		std::vector<std::string> AllowedHosts;
+
+		// Which copies of an asset this machine prefers. A request names the plain
+		// asset and is answered under that name, with the variant's bytes when the
+		// manifest has one. `Base` always takes the plain asset.
+		//
+		// @since v0.28
+		assets::DeliveryProfile Profile = assets::DeliveryProfile::Base;
 
 		// Polls without progress before the client tries the next source.
 		uint32_t IdlePolls = 6000;
