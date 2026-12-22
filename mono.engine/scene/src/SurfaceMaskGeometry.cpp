@@ -93,20 +93,12 @@ namespace engine::scene {
 
 		void PlacedSurface::TrianglesIn(const core::AABB &local, std::vector<uint32_t> &out) const {
 			out.clear();
-			const size_t count = TriangleCount();
 			if (Shape != nullptr) {
 				const core::AABB box{local.Minimum / Stretch + Centre, local.Maximum / Stretch + Centre};
-				// Room for a brush's worth first. A full buffer can have been too small.
-				for (size_t room = std::min<size_t>(count, 256);; room = std::min(count, room * 8)) {
-					out.resize(room);
-					const size_t found = collision::OverlapTriangles(*Shape, box, out);
-					if (found < room || room == count) {
-						out.resize(found);
-						return;
-					}
-				}
+				collision::CollectOverlaps(*Shape, box, out);
+				return;
 			}
-			for (size_t triangle = 0; triangle < count; triangle++)
+			for (size_t triangle = 0; triangle < TriangleCount(); triangle++)
 				if (BoxAround(TriangleAt(triangle)).Overlaps(local))
 					out.push_back(static_cast<uint32_t>(triangle));
 		}

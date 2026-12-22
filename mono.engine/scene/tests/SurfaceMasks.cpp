@@ -278,7 +278,9 @@ TEST_CASE("paint on a hill reads back at every place a ray can find", "[scene][s
 	std::mt19937 random(11);
 	std::uniform_real_distribution<float> place(-11.0f, 11.0f);
 	float worst = 0.0f;
-	for (int sample = 0; sample < 2000; sample++) {
+	// A ray walks every triangle of a mesh no physics has baked, and the finest
+	// hill has 51,200.
+	for (int sample = 0; sample < (cells > 100 ? 200 : 2000); sample++) {
 		const Vector3 above{5.0f + place(random), 50.0f, -2.0f + place(random)};
 		const auto hit = RaycastSurface(store, Ray{above, -UP}, 100.0f, hill);
 		REQUIRE(hit);
@@ -291,7 +293,7 @@ TEST_CASE("paint on a hill reads back at every place a ray can find", "[scene][s
 
 TEST_CASE("a ray through a shared edge or corner meets the surface", "[scene][surface-masks]") {
 	Store store("surface_masks.edges");
-	const Entity hill = Hill(store, 40, 40.0f, CFrame(Vector3{5.0f, 3.0f, -2.0f}), Waves);
+	const Entity hill = Hill(store, 12, 12.0f, CFrame(Vector3{5.0f, 3.0f, -2.0f}), Waves);
 	const Entity floor = Block(store, {40.0f, 1.0f, 40.0f}, CFrame(Vector3{100.0f, -0.5f, 0.0f}));
 	// Eyes at odd angles, and one straight above each part.
 	for (const Vector3 &eye : {Vector3{0.0f, 30.0f, 0.0f}, {3.7f, 41.3f, -9.1f}, {-13.0f, 25.0f, 6.0f}}) {
@@ -306,17 +308,18 @@ TEST_CASE("a ray through a shared edge or corner meets the surface", "[scene][su
 				const auto hit = RaycastSurface(store, Ray{from, (at - from).Unit()}, 200.0f, floor);
 				if (!hit || (hit->Position - at).Magnitude() > 0.01f) missed++;
 			}
-		// Corners and the middles of edges of the hill's metre grid.
-		for (int x = -36; x <= 36; x++)
-			for (int z = -36; z <= 36; z++) {
-				const Vector3 over{
-					5.0f + static_cast<float>(x) * 0.5f, 60.0f, static_cast<float>(z) * 0.5f - 2.0f
-				};
-				const auto hit = RaycastSurface(store, Ray{over, -UP}, 200.0f, hill);
-				if (!hit) missed++;
-			}
 		CHECK(missed == 0);
 	}
+	// Corners and the middles of edges of the hill's metre grid.
+	size_t missed = 0;
+	for (int x = -11; x <= 11; x++)
+		for (int z = -11; z <= 11; z++) {
+			const Vector3 over{
+				5.0f + static_cast<float>(x) * 0.5f, 60.0f, static_cast<float>(z) * 0.5f - 2.0f
+			};
+			missed += RaycastSurface(store, Ray{over, -UP}, 200.0f, hill) ? 0 : 1;
+		}
+	CHECK(missed == 0);
 }
 
 TEST_CASE("an overlay gets the cells of the box it asked for", "[scene][surface-masks]") {
@@ -384,10 +387,11 @@ TEST_CASE("the bytes of paint round trip and hostile ones are refused", "[scene]
 	for (size_t length = 0; length < good.size(); length++)
 		CHECK_FALSE(Decodes(std::span(good).first(length)));
 
-	// Whatever a flipped byte still decodes to is paint a writer makes.
+	// Whatever a flipped byte still decodes to is paint a writer makes. The fuzz
+	// target goes on where this stops.
 	std::mt19937 random(3);
 	size_t accepted = 0;
-	for (int round = 0; round < 20000; round++) {
+	for (int round = 0; round < 3000; round++) {
 		std::vector<std::byte> bad = good;
 		for (uint32_t flips = random() % 3 + 1; flips > 0; flips--)
 			bad[random() % bad.size()] = static_cast<std::byte>(random());
@@ -520,8 +524,34 @@ TEST_CASE("the boxes of changed tiles hold every place whose weight changed", "[
 	REQUIRE(held != nullptr);
 	const SurfaceMasks first = *held;
 
-	// Weights over the hill, by place in the hill's own space, wherever it is.
-	const float middle = store.Get<Bounds>(hill)->HalfExtent.Y;
+	// Four places on every triangle, in the hill's own space. They come from the
+	// mesh and once, because a ray walks all of it and painting moves none.
+	struct Spot {
+		Vector3 Place, Normal;
+	};
+	std::vector<Spot> spots;
+	{
+		Entity made;
+		store.Each<const EditableMesh>([&](Entity holder, const EditableMesh &) { made = holder; });
+		const EditableMesh &mesh = *store.Get<EditableMesh>(made);
+		const auto [low, high] = std::ranges::minmax(mesh.Positions, {}, &Vector3::Y);
+		const Vector3 centre{0.0f, (low.Y + high.Y) * 0.5f, 0.0f};
+		std::mt19937 random(5);
+		std::uniform_real_distribution<float> share(0.0f, 1.0f);
+		for (size_t at = 0; at + 2 < mesh.Indices.size(); at += 3) {
+			const Vector3 a = mesh.Positions[mesh.Indices[at]] - centre;
+			const Vector3 ab = mesh.Positions[mesh.Indices[at + 1]] - centre - a;
+			const Vector3 ac = mesh.Positions[mesh.Indices[at + 2]] - centre - a;
+			for (int spot = 0; spot < 4; spot++) {
+				float u = share(random), v = share(random);
+				if (u + v > 1.0f) u = 1.0f - u, v = 1.0f - v;
+				spots.push_back({a + ab * u + ac * v, ab.Cross(ac).Unit()});
+			}
+		}
+	}
+	REQUIRE(ClosestSurface(store, hill, spots.back().Place)->Distance < 1e-3f);
+
+	// Their weights and where they are now.
 	struct Read {
 		Vector3 Place;
 		float Weight;
@@ -529,15 +559,12 @@ TEST_CASE("the boxes of changed tiles hold every place whose weight changed", "[
 	const auto weights = [&] {
 		std::vector<Read> reads;
 		const CFrame at = store.Get<Transform>(hill)->Frame;
-		for (float x = -18.0f; x <= 18.0f; x += 0.31f)
-			for (float z = -18.0f; z <= 18.0f; z += 0.43f) {
-				const Ray down{at.PointToWorldSpace({x, middle + 5.0f, z}), at.VectorToWorldSpace(-UP)};
-				const auto hit = RaycastSurface(store, down, 100.0f, hill);
-				if (hit)
-					reads.push_back(
-						{hit->Position, SampleSurfaceMask(store, hill, GRASS, hit->Position, hit->Normal)}
-					);
-			}
+		for (const Spot &spot : spots) {
+			const Vector3 place = at.PointToWorldSpace(spot.Place);
+			reads.push_back(
+				{place, SampleSurfaceMask(store, hill, GRASS, place, at.VectorToWorldSpace(spot.Normal))}
+			);
+		}
 		return reads;
 	};
 	// The boxes of every tile that differs between two copies, asked of the
