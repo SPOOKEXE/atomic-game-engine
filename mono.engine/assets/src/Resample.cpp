@@ -34,6 +34,8 @@ namespace engine::assets {
 		}
 
 		const uint32_t channels = BytesPerPixel(source.Format);
+		// A block format has no pixels to average.
+		if (channels == 0) return false;
 
 		TextureData resized;
 		resized.Width = width;

@@ -39,6 +39,20 @@ namespace engine::render::detail {
 			return ChannelStorage{SDL_GPU_TEXTUREFORMAT_R16_FLOAT, 2, {}};
 		case assets::TextureFormat::R32_FLOAT:
 			return ChannelStorage{SDL_GPU_TEXTUREFORMAT_R32_FLOAT, 4, {}};
+		case assets::TextureFormat::BC1_SRGB:
+			return ChannelStorage{SDL_GPU_TEXTUREFORMAT_BC1_RGBA_UNORM_SRGB, 0, {}, 8};
+		case assets::TextureFormat::BC1_UNORM:
+			return ChannelStorage{SDL_GPU_TEXTUREFORMAT_BC1_RGBA_UNORM, 0, {}, 8};
+		case assets::TextureFormat::BC4_UNORM:
+			return ChannelStorage{SDL_GPU_TEXTUREFORMAT_BC4_R_UNORM, 0, core::ChannelLayout::Grey(), 8};
+		case assets::TextureFormat::BC7_SRGB:
+			return ChannelStorage{SDL_GPU_TEXTUREFORMAT_BC7_RGBA_UNORM_SRGB, 0, {}, 16};
+		case assets::TextureFormat::BC7_UNORM:
+			return ChannelStorage{SDL_GPU_TEXTUREFORMAT_BC7_RGBA_UNORM, 0, {}, 16};
+		case assets::TextureFormat::ASTC4X4_SRGB:
+			return ChannelStorage{SDL_GPU_TEXTUREFORMAT_ASTC_4x4_UNORM_SRGB, 0, {}, 16};
+		case assets::TextureFormat::ASTC4X4_UNORM:
+			return ChannelStorage{SDL_GPU_TEXTUREFORMAT_ASTC_4x4_UNORM, 0, {}, 16};
 		}
 		return std::nullopt;
 	}
@@ -88,6 +102,14 @@ namespace engine::render::detail {
 		std::span<const std::byte> source,
 		std::span<std::byte> destination
 	) {
+		// Blocks go to the device as they are.
+		if (storage.BytesPerBlock != 0) {
+			if (assets::BytesPerBlock(format) != storage.BytesPerBlock || source.size() != destination.size() ||
+				source.size() % storage.BytesPerBlock != 0)
+				return false;
+			if (!source.empty()) std::memcpy(destination.data(), source.data(), source.size());
+			return true;
+		}
 		const uint32_t sourceBytes = assets::BytesPerPixel(format);
 		const uint32_t storedBytes = storage.BytesPerPixel;
 		const size_t pixels = sourceBytes == 0 ? 0 : source.size() / sourceBytes;
