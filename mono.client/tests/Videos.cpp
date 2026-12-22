@@ -483,10 +483,11 @@ TEST_CASE("open videos stay inside one memory budget", "[videos]") {
 		Name("disk.mpg"),
 		engine::video::VideoFile{
 			.Bytes = file.size(),
-			.Read = [file](uint64_t offset, std::span<std::byte> into) {
-				std::ranges::copy(file.subspan(offset, into.size()), into.begin());
-				return true;
-			},
+			.Read =
+				[file](uint64_t offset, std::span<std::byte> into) {
+					std::ranges::copy(file.subspan(offset, into.size()), into.begin());
+					return true;
+				},
 		},
 		{}
 	);
@@ -533,8 +534,7 @@ TEST_CASE("a wall of videos decodes only so many pictures at once", "[videos]") 
 		screen.World.Set(frame, resolved);
 	}
 	screen.Stage.Advance(screen.World, screen.Catalogue, 0.0, VideoAuthority::Run);
-	const size_t shown = screen.Stage.TakePictures(
-		[](Name, uint32_t, uint32_t, std::span<const std::byte>) {}, [](Name) {}
-	);
+	const size_t shown =
+		screen.Stage.TakePictures([](Name, uint32_t, uint32_t, std::span<const std::byte>) {}, [](Name) {});
 	CHECK(shown == fits);
 }

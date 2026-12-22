@@ -1022,9 +1022,7 @@ namespace engine::script {
 			void ReturnInstanceLists(std::span<const std::span<const Entity>> lists) override {
 				JSValue array = JS_NewArray(Context);
 				for (size_t index = 0; index < lists.size(); index++)
-					DefineJsItem(
-						Context, array, static_cast<uint32_t>(index), MakeInstances(lists[index])
-					);
+					DefineJsItem(Context, array, static_cast<uint32_t>(index), MakeInstances(lists[index]));
 				Set(array);
 			}
 
@@ -1114,9 +1112,7 @@ namespace engine::script {
 				// afterwards.
 				JSValue object = JS_NewObject(Context);
 				for (const BoundActionReport &report : reports) {
-					DefineJsField(
-						Context, object, std::string(report.Name).c_str(), MakeBoundAction(report)
-					);
+					DefineJsField(Context, object, std::string(report.Name).c_str(), MakeBoundAction(report));
 				}
 				Set(object);
 			}

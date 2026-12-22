@@ -553,8 +553,7 @@ int main(int argc, char **argv) {
 		// Somebody else's content is played out of the cache rather than out of
 		// memory, so a client that joins servers has one unless it was told
 		// `--content-cache ""`. Beside the screenshots, and size-capped.
-		options.ContentCache =
-			engine::assets::DefaultLocalPaths().Root.parent_path() / "content-cache";
+		options.ContentCache = engine::assets::DefaultLocalPaths().Root.parent_path() / "content-cache";
 	}
 	if (auto element = arguments.Get("click")) {
 		options.ClickElement = std::string(*element);

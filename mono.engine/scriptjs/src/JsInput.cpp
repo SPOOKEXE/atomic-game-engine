@@ -308,8 +308,7 @@ namespace engine::script {
 			const auto positions = [&] {
 				JSValue list = JS_NewArray(context);
 				DefineJsItem(context, list, 0, MakeVector2(context, event.Position));
-				if (event.Fingers > 1)
-					DefineJsItem(context, list, 1, MakeVector2(context, event.Other));
+				if (event.Fingers > 1) DefineJsItem(context, list, 1, MakeVector2(context, event.Other));
 				return list;
 			};
 			const auto phase = [&] {

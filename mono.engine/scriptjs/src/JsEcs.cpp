@@ -795,9 +795,7 @@ namespace engine::script {
 
 			JSValue array = JS_NewArray(context);
 			for (size_t at = 0; at < found.size(); at++) {
-				DefineJsItem(
-					context, array, static_cast<uint32_t>(at), MakeJsInstance(context, found[at])
-				);
+				DefineJsItem(context, array, static_cast<uint32_t>(at), MakeJsInstance(context, found[at]));
 			}
 			return array;
 		}
@@ -828,9 +826,7 @@ namespace engine::script {
 
 			JSValue array = JS_NewArray(context);
 			for (size_t at = 0; at < found.size(); at++) {
-				DefineJsItem(
-					context, array, static_cast<uint32_t>(at), MakeJsInstance(context, found[at])
-				);
+				DefineJsItem(context, array, static_cast<uint32_t>(at), MakeJsInstance(context, found[at]));
 			}
 			return array;
 		}

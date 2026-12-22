@@ -282,9 +282,8 @@ namespace client {
 		return opened;
 	}
 
-	std::optional<LoadedVideo> OpenVideo(
-		engine::video::VideoFile file, const engine::audio::AudioFormat &format, std::string &failure
-	) {
+	std::optional<LoadedVideo>
+	OpenVideo(engine::video::VideoFile file, const engine::audio::AudioFormat &format, std::string &failure) {
 		LoadedVideo video;
 		video.Clip = engine::video::VideoClip::Open(std::move(file), failure);
 		if (video.Clip == nullptr) {
@@ -397,22 +396,21 @@ namespace client {
 		if (Packaged.empty()) {
 			return;
 		}
-		store.Each<const engine::gui::VideoSource>(
-			[&](engine::ecs::Entity, const engine::gui::VideoSource &source) {
-				const auto pending = Packaged.find(source.Video.Id());
-				if (pending == Packaged.end() || pending->second.Opened) {
-					return;
-				}
-				pending->second.Opened = true;
-
-				engine::video::VideoFile file = DiskFile(pending->second.Path);
-				if (file.Bytes == 0) {
-					ENGINE_WARN("video: cannot read packaged video {}", pending->second.Path.string());
-					return;
-				}
-				Open(source.Video, std::move(file), format);
+		store.Each<const engine::gui::VideoSource>([&](engine::ecs::Entity,
+													   const engine::gui::VideoSource &source) {
+			const auto pending = Packaged.find(source.Video.Id());
+			if (pending == Packaged.end() || pending->second.Opened) {
+				return;
 			}
-		);
+			pending->second.Opened = true;
+
+			engine::video::VideoFile file = DiskFile(pending->second.Path);
+			if (file.Bytes == 0) {
+				ENGINE_WARN("video: cannot read packaged video {}", pending->second.Path.string());
+				return;
+			}
+			Open(source.Video, std::move(file), format);
+		});
 	}
 
 	std::vector<engine::core::Name> VideoLibrary::TakeReleased() {

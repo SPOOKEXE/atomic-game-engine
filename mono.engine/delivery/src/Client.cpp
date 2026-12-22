@@ -735,7 +735,8 @@ namespace engine::delivery {
 
 					const bool streams = Streams(*asset);
 					if (Cached && !streams) {
-						const bool spent = read != 0 && read + asset->TotalBytes > MAXIMUM_CACHE_BYTES_PER_PUMP;
+						const bool spent =
+							read != 0 && read + asset->TotalBytes > MAXIMUM_CACHE_BYTES_PER_PUMP;
 						if (spent || HeldBytes >= MAXIMUM_HELD_BYTES) {
 							// Asked again on the next pump, still unlocated.
 							continue;
@@ -781,7 +782,9 @@ namespace engine::delivery {
 					}
 					if (bundle->TotalBytes > GroupCodec::MAXIMUM_PAYLOAD_BYTES) {
 						// Refused before a byte of it is asked for.
-						ENGINE_WARN("delivery: the bundle carrying '{}' is larger than any asset", asset->Name);
+						ENGINE_WARN(
+							"delivery: the bundle carrying '{}' is larger than any asset", asset->Name
+						);
 						pending.State = RequestState::Failed;
 						++finished;
 						continue;
@@ -1126,7 +1129,8 @@ namespace engine::delivery {
 				uint64_t total = 0;
 				const auto [end, failure] =
 					std::from_chars(header.data(), header.data() + header.size(), total);
-				if (failure != std::errc{} || end != header.data() + header.size() || total < offset + count) {
+				if (failure != std::errc{} || end != header.data() + header.size() ||
+					total < offset + count) {
 					return std::nullopt;
 				}
 				return total;
@@ -1156,7 +1160,9 @@ namespace engine::delivery {
 					return false;
 				}
 				for (Spill::Part &part : spill.Parts) {
-					Arrival arrival{.Root = part.Asset->Root, .Bytes = std::move(part.Bytes), .Stream = nullptr};
+					Arrival arrival{
+						.Root = part.Asset->Root, .Bytes = std::move(part.Bytes), .Stream = nullptr
+					};
 					if (part.Writer) {
 						if (!Cached->Commit(std::move(part.Writer)) ||
 							!(arrival.Stream = Cached->OpenAsset(*part.Asset))) {
@@ -1220,26 +1226,25 @@ namespace engine::delivery {
 			bool
 			Split(const assets::BundleEntry &bundle, const std::vector<std::byte> &payload, bool verified) {
 				ENGINE_PROFILE_CAT("delivery.split", core::ProfileCategory::Assets);
-				const auto publish = [this](
-										 const assets::AssetEntry &asset, std::span<const std::byte> bytes
-									 ) {
-					bool stored = false;
-					if (Cached) {
-						ENGINE_PROFILE_CAT("delivery.cache", core::ProfileCategory::Assets);
-						stored = Cached->Store(asset, bytes);
-					}
-					if (!AnyoneWants(asset.Root)) {
-						return;
-					}
-					Arrival arrival{.Root = asset.Root, .Bytes = {}, .Stream = nullptr};
-					if (stored && Streams(asset)) {
-						arrival.Stream = Cached->OpenAsset(asset);
-					}
-					if (!arrival.Stream) {
-						arrival.Bytes.assign(bytes.begin(), bytes.end());
-					}
-					Delivered.push_back(std::move(arrival));
-				};
+				const auto publish =
+					[this](const assets::AssetEntry &asset, std::span<const std::byte> bytes) {
+						bool stored = false;
+						if (Cached) {
+							ENGINE_PROFILE_CAT("delivery.cache", core::ProfileCategory::Assets);
+							stored = Cached->Store(asset, bytes);
+						}
+						if (!AnyoneWants(asset.Root)) {
+							return;
+						}
+						Arrival arrival{.Root = asset.Root, .Bytes = {}, .Stream = nullptr};
+						if (stored && Streams(asset)) {
+							arrival.Stream = Cached->OpenAsset(asset);
+						}
+						if (!arrival.Stream) {
+							arrival.Bytes.assign(bytes.begin(), bytes.end());
+						}
+						Delivered.push_back(std::move(arrival));
+					};
 				if (!verified) {
 					std::vector<std::pair<const assets::AssetEntry *, std::span<const std::byte>>> staged;
 					staged.reserve(bundle.Assets.size());

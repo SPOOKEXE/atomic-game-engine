@@ -461,8 +461,7 @@ namespace engine::script {
 
 	std::filesystem::path ProgramFile(const ecs::Store &store, const std::filesystem::path &named) {
 		const auto suffix = named.extension();
-		if (suffix != ".luau" && suffix != ".lua" && suffix != ".js" && suffix != ".mjs" &&
-			suffix != ".ts")
+		if (suffix != ".luau" && suffix != ".lua" && suffix != ".js" && suffix != ".mjs" && suffix != ".ts")
 			return {};
 		// A drive or a root with nothing before it would replace the folder.
 		if (named.has_root_path() && !named.is_absolute()) return {};
@@ -480,8 +479,7 @@ namespace engine::script {
 
 	namespace {
 		// `ReadSource` for a path an instance names rather than one the host does.
-		bool
-		ReadNamedSource(const ecs::Store &store, core::Name path, std::string &out, std::string &error) {
+		bool ReadNamedSource(const ecs::Store &store, core::Name path, std::string &out, std::string &error) {
 			if (ReadCached(store, path, out)) return true;
 			// A replica's paths came from its server, and its programs arrive as
 			// `Program` rows and nowhere else.

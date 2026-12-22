@@ -1049,7 +1049,8 @@ namespace engine::script {
 			int64_t characters = 0;
 			const auto status = JS_ToInt64(context, &characters, size);
 			JS_FreeValue(context, size);
-			return status >= 0 && characters >= 0 && static_cast<uint64_t>(characters) <= budget->LongestString &&
+			return status >= 0 && characters >= 0 &&
+				   static_cast<uint64_t>(characters) <= budget->LongestString &&
 				   static_cast<uint64_t>(characters) < budget->Remaining / 2;
 		}
 		// An `ArrayBuffer`, or the bytes a typed array covers.

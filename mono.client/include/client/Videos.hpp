@@ -101,9 +101,8 @@ namespace client {
 	// @param file Where the pictures are read from, for as long as the video
 	//             lives.
 	// @since v0.28
-	std::optional<LoadedVideo> OpenVideo(
-		engine::video::VideoFile file, const engine::audio::AudioFormat &format, std::string &failure
-	);
+	std::optional<LoadedVideo>
+	OpenVideo(engine::video::VideoFile file, const engine::audio::AudioFormat &format, std::string &failure);
 
 	// The videos this client has, by the name the manifest published them under.
 	//

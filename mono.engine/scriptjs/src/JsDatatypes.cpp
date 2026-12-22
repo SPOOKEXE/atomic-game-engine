@@ -471,9 +471,7 @@ namespace engine::script {
 			if (sequence == nullptr) return JS_ThrowTypeError(context, "not a sequence");
 			JSValue list = JS_NewArray(context);
 			for (uint32_t index = 0; index < sequence->Count; index++)
-				DefineJsItem(
-					context, list, index, Wrap(context, keypoint, sequence->Keypoints[index])
-				);
+				DefineJsItem(context, list, index, Wrap(context, keypoint, sequence->Keypoints[index]));
 			return list;
 		}
 

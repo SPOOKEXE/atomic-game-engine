@@ -560,8 +560,7 @@ namespace engine::script {
 
 	namespace {
 		// A module of a tree the host mounts, from anywhere on its disk.
-		ecs::Entity
-		MountModule(ecs::Store &store, const std::filesystem::path &file, std::string_view name) {
+		ecs::Entity MountModule(ecs::Store &store, const std::filesystem::path &file, std::string_view name) {
 			const std::filesystem::path absolute = std::filesystem::absolute(file);
 			(void)HoldSourceFile(store, absolute);
 			return MakeModule(store, absolute.string(), name);

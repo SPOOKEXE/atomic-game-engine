@@ -388,7 +388,8 @@ namespace engine::video {
 	}
 
 	std::shared_ptr<const VideoClip> VideoClip::Open(std::span<const std::byte> bytes, std::string &failure) {
-		if (bytes.size() > MAXIMUM_VIDEO_BYTES) return Open(VideoFile{.Bytes = bytes.size(), .Read = {}}, failure);
+		if (bytes.size() > MAXIMUM_VIDEO_BYTES)
+			return Open(VideoFile{.Bytes = bytes.size(), .Read = {}}, failure);
 		auto held = std::make_shared<const std::vector<std::byte>>(bytes.begin(), bytes.end());
 		VideoFile file{.Bytes = held->size(), .Read = {}};
 		file.Read = [held = std::move(held)](uint64_t offset, std::span<std::byte> into) {
