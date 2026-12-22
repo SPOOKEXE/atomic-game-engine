@@ -245,15 +245,21 @@ namespace client {
 		// One route being reassembled.
 		struct Arriving {
 			uint64_t Ticket = 0;
-			std::vector<std::byte> Bytes;
 
-			// How much is held, which is also where the next piece must start.
+			// What has arrived. Its size is where the next piece must start.
+			//
+			// **Grown by what arrives rather than sized from the total**, or a
+			// server sends one small piece per route and holds this process at
+			// `MAXIMUM_RELAYED_ROUTE_BYTES` for each of them.
 			//
 			// **Contiguous rather than a set of ranges**, because the user
 			// channel is reliable and ordered - `replication::User` says so -
 			// so a piece that does not start here is a bug or an attack and
 			// there is nothing to gain by assembling it.
-			uint32_t Filled = 0;
+			std::vector<std::byte> Bytes;
+
+			// What the server said the route weighs, once `Sized`.
+			uint32_t TotalBytes = 0;
 
 			bool Sized = false;
 		};

@@ -219,25 +219,24 @@ namespace client {
 				++Tally.Discarded;
 				return true;
 			}
-			route->Bytes.resize(piece.TotalBytes);
+			route->TotalBytes = piece.TotalBytes;
 			route->Sized = true;
-		} else if (route->Bytes.size() != piece.TotalBytes) {
-			// The total changed mid-route, which no honest sender does and which
-			// would resize a buffer under bytes already held.
+		} else if (route->TotalBytes != piece.TotalBytes) {
+			// The total changed mid-route, which no honest sender does.
 			++Tally.Discarded;
 			return true;
 		}
 
-		if (piece.Offset != route->Filled) {
+		if (piece.Offset != route->Bytes.size() ||
+			piece.Bytes.size() > route->TotalBytes - route->Bytes.size()) {
 			++Tally.Discarded;
 			return true;
 		}
 
-		std::copy(piece.Bytes.begin(), piece.Bytes.end(), route->Bytes.begin() + route->Filled);
-		route->Filled += static_cast<uint32_t>(piece.Bytes.size());
+		route->Bytes.insert(route->Bytes.end(), piece.Bytes.begin(), piece.Bytes.end());
 		++Tally.Chunks;
 
-		if (route->Filled >= route->Bytes.size()) {
+		if (route->Bytes.size() >= route->TotalBytes) {
 			engine::delivery::RelayAnswer answer;
 			answer.Ticket = route->Ticket;
 			answer.Served = true;
