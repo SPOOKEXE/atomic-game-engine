@@ -2697,6 +2697,12 @@
         "name": "AGENTS.md (client)",
         "uri": "atomic://agents/client"
       },
+      "atomic://agents/complexsims": {
+        "description": "The invariants specific to complexsims. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (complexsims)",
+        "uri": "atomic://agents/complexsims"
+      },
       "atomic://agents/discord": {
         "description": "The invariants specific to discord. AGENTS.md rule: read this before changing anything in it.",
         "mimeType": "text/markdown",
@@ -6299,6 +6305,12 @@
         "mimeType": "text/markdown",
         "name": "AGENTS.md (client)",
         "uri": "atomic://agents/client"
+      },
+      "atomic://agents/complexsims": {
+        "description": "The invariants specific to complexsims. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (complexsims)",
+        "uri": "atomic://agents/complexsims"
       },
       "atomic://agents/discord": {
         "description": "The invariants specific to discord. AGENTS.md rule: read this before changing anything in it.",
