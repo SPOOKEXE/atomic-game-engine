@@ -75,7 +75,7 @@ vec3 FresnelSchlick(float cosine, vec3 base) {
 }
 
 vec3 WorldAt(vec2 uv, float distance) {
-	return WorldAtLinearDepth(pass.InverseViewProjection, pass.CameraDepth, uv, distance);
+	return WorldAtLinearDepth(pass.InverseViewProjection, pass.CameraDepth, pass.Fog.zw, uv, distance);
 }
 
 #include "directional-shadow.glsl"

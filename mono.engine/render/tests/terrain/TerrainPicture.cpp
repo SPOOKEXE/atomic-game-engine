@@ -517,3 +517,43 @@ TEST_CASE("a projected decal follows the curve of the ground", "[render][terrain
 	world.Settle();
 	disc("terrain-decal-dug.bmp");
 }
+
+TEST_CASE("ground sixty kilometres off is ground, not sky", "[render][terrain][gpu]") {
+	GroundWorld world(640, 360);
+	world.Recipe().Generator = core::Name("Flat");
+	world.Recipe().Enabled = true;
+	world.Settings().Horizon = 100'000.0f;
+	world.AddLayer("Ground", {.Colour = {0.6f, 0.3f, 0.1f}, .Index = 0});
+	world.Seen.Camera.NearPlane = 0.1f;
+	world.Seen.Camera.FarPlane = 100'000.0f;
+	world.Seen.Camera.FieldOfViewRadians = 0.02f;
+	// The middle of a picture that shows nothing but ground this far off, all looked at the same way.
+	const auto seen = [&](double away, const char *name) {
+		world.Seen.CameraFrame =
+			core::CFrame::LookAt({0.0f, float(away * 0.2), 0.0f}, {0.0f, 0.0f, float(-away)});
+		world.Settle();
+		const std::vector<uint8_t> picture = world.Take(name);
+		std::array<double, 3> sum{};
+		for (size_t at = 0; at < picture.size(); at += 4)
+			for (size_t channel = 0; channel < 3; ++channel)
+				sum[channel] += double(picture[at + channel]) / double(picture.size() / 4);
+		return sum;
+	};
+	const auto near = seen(3000.0, "terrain-far-3.bmp");
+	const auto far = seen(60'000.0, "terrain-far-60.bmp");
+	INFO("near " << near[0] << " " << near[1] << " " << near[2]);
+	INFO("far " << far[0] << " " << far[1] << " " << far[2]);
+	CHECK(near[0] > near[2] * 1.5);
+	for (size_t channel = 0; channel < 3; ++channel)
+		CHECK(std::abs(near[channel] - far[channel]) < 6.0);
+
+	// Half way into a fog it is half of each, and not the fog alone.
+	world.Seen.Lighting.FogStart = 20'000.0f;
+	world.Seen.Lighting.FogEnd = 100'000.0f;
+	world.Seen.Lighting.FogColor = {0.1f, 0.2f, 0.9f};
+	const auto fogged = seen(60'000.0, "terrain-far-fog.bmp");
+	INFO("fogged " << fogged[0] << " " << fogged[1] << " " << fogged[2]);
+	CHECK(fogged[2] > far[2] + 20.0);
+	CHECK(fogged[0] > far[0] * 0.4);
+	CHECK(fogged[0] < far[0] - 10.0);
+}

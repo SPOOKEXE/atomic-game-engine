@@ -1261,7 +1261,7 @@ namespace engine::render {
 					glm::mat4 Inverse;
 					glm::vec4 CameraDepth, Flags;
 				} uniforms{
-					glm::inverse(Prepared.Matrices.ViewProjection),
+					Prepared.Uniforms.InverseViewProjection,
 					{forward.X, forward.Y, forward.Z, -forward.Dot(eye)},
 					{phase == 0 && previous.IsValid() ? 1.f : 0.f, phase == 1 ? 1.f : 0.f, 0, 0}
 				};
@@ -1280,6 +1280,7 @@ namespace engine::render {
 		linearUniforms.Target.y = static_cast<float>(depth.Height);
 		linearUniforms.Target.z = linearUniforms.Target.w = 1;
 		linearUniforms.Direction.w = 1;
+		linearUniforms.Planes.w = FarthestDepth(Prepared.Matrices.ViewProjection);
 		const std::array linearBindings{
 			SDL_GPUTextureSamplerBinding{z.Texture, Prepared.DepthBindings[0].sampler}
 		};
