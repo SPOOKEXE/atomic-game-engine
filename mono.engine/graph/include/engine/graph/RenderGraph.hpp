@@ -847,12 +847,15 @@ namespace engine::graph {
 		static constexpr size_t MAXIMUM_RESOURCES = 512;
 		// Limit for each Reads, Writes, ReadPorts and WritePorts list, counting duplicates.
 		static constexpr size_t MAXIMUM_RESOURCE_USES = 512;
+		// The longest side an image may have, declared or scaled from its view.
+		static constexpr uint32_t MAXIMUM_IMAGE_EXTENT = 16384;
 
 		// Declares a resource.
 		//
 		// @param desc What it is.
 		// @return The handle, or an invalid one for an unnamed resource or a
-		//         duplicate name, exhausted capacity or allocation failure.
+		//         duplicate name, an image over MAXIMUM_IMAGE_EXTENT, exhausted
+		//         capacity or allocation failure.
 		ResourceId AddResource(const ResourceDesc &desc);
 
 		// Adds a node.

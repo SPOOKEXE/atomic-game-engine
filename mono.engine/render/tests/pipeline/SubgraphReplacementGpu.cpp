@@ -214,3 +214,67 @@ TEST_CASE("an edit keeps the history it does not feed and drops the rest", "[ren
 	REQUIRE(renderer.RemovePipeline(profile));
 	CHECK(held("environment-sky").empty());
 }
+
+TEST_CASE("graph images are held to a size and to a total", "[render][hostile]") {
+	using State = render::RendererAccess::Impl;
+	constexpr uint64_t ONE = State::MAX_GRAPH_IMAGE_BYTES, ALL = State::MAX_GRAPH_IMAGE_TOTAL_BYTES;
+	constexpr auto HALF = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+	const auto admits = [](SDL_GPUTextureFormat format, uint32_t width, uint32_t height, uint64_t held) {
+		return State::AdmitsGraphImage(Name("sized"), format, width, height, held);
+	};
+	// An 8K view at the widest format, and every image at the limit itself.
+	CHECK(admits(SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT, 7680, 4320, 0));
+	CHECK(admits(HALF, 16384, 8192, 0));
+	CHECK(admits(HALF, 16384, 8192, ALL - ONE));
+	CHECK_FALSE(admits(HALF, 16384, 8192, ALL - ONE + 1));
+	CHECK_FALSE(admits(HALF, 16384, 8193, 0));
+	CHECK_FALSE(admits(SDL_GPU_TEXTUREFORMAT_R8_UNORM, 16385, 1, 0));
+	// More bytes than 32 bits count.
+	CHECK_FALSE(admits(SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT, 16384, 16384, 0));
+	CHECK_FALSE(admits(SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT, UINT32_MAX, UINT32_MAX, 0));
+}
+
+TEST_CASE("a frame goes on without an image too large to hold", "[render][hostile][gpu][.]") {
+	FixtureDevice fixture;
+	fixture.Initialise();
+	render::Renderer &renderer = fixture.Render;
+	const Name profile("graph-image-limit");
+	const graph::PipelineSet none;
+	// 4 GiB for `huge`, from one line of text.
+	const auto installed = renderer.SetPipelineDocument(
+		profile,
+		Parse(R"(resource "lit" colour RGBA8
+resource "huge" colour RGBA32F size=16384x16384
+resource "small" colour RGBA8
+node "fill" "raster" view
+writes "lit" "colour"
+set "source" "#version 450\nlayout(location = 0) in vec2 inUv;\nlayout(location = 0) out vec4 outColour;\nvoid main() { outColour = vec4(0.5, 0.25, 0.125, 1.0); }\n"
+node "grow" "hsv" view
+reads "lit" "source"
+writes "huge" "colour"
+node "keep" "hsv" view
+reads "lit" "source"
+writes "small" "colour"
+)"),
+		&none
+	);
+	INFO((installed ? std::string() : render::FormatPipelineFailure(*installed.Failure)));
+	REQUIRE(installed);
+
+	render::SceneTarget target{SIZE, SIZE};
+	render::View view;
+	view.World = 2803;
+	view.WorldName = Name("graph-image-limit-world");
+	view.Pipeline = profile;
+	view.Target = &target;
+	for (int frame = 0; frame < 3; ++frame) {
+		render::OverlayImage overlay;
+		view.Damage.Scene = true;
+		(void)renderer.Render(std::span(&view, 1), overlay, nullptr, false);
+	}
+	for (const auto &one : render::RendererAccess::State(renderer)->GraphResources.Targets)
+		if (one.Resource == Name("huge")) CHECK(one.Texture == nullptr);
+	const CapturedImage small =
+		CaptureResource(renderer, Name("small"), view.Slot, SIZE, SIZE, ImageFormat::Rgba8Unorm);
+	CHECK(std::abs(static_cast<int>(small.Bytes[1]) - 64) <= 2);
+}
