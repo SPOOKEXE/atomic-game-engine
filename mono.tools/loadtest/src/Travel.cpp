@@ -54,8 +54,7 @@ namespace loadtest {
 		// A body is first seen on the far side some ticks after it came through,
 		// at 16 studs a second. Further than this and it came out elsewhere.
 		constexpr float NEAR_THE_DOOR = 16.0f;
-		// The second more a simulated network may take to show it.
-		constexpr float LATE_TO_THE_DOOR = 16.0f;
+		constexpr float WALK_SPEED = 16.0f;
 
 		bool Simulated(const std::vector<net::NetworkProfile> &networks) {
 			return std::ranges::any_of(networks, [](const auto &network) { return network.Active(); });
@@ -74,6 +73,10 @@ namespace loadtest {
 			const float length = of.Magnitude();
 			return length > 1e-4f ? of * (1.0f / length) : core::Vector3{};
 		}
+	}
+
+	float FurthestFromDoor(double secondsSince, bool simulated) {
+		return NEAR_THE_DOOR + (simulated ? WALK_SPEED * static_cast<float>(secondsSince) : 0.0f);
 	}
 
 	std::optional<size_t> NextDoor(
@@ -484,10 +487,12 @@ namespace loadtest {
 			if (Next->World.Has<scene::WormholeRiding>(Next->Rig()->Root))
 				crossing.ArrivalDistance =
 					std::min(crossing.ArrivalDistance, (position - EntryMouth).Magnitude());
+			crossing.ArrivalSeconds = nowSeconds - CrossedAt;
 			if (crossing.ArrivalDistance >
-				NEAR_THE_DOOR + (Simulated(Options.Networks) ? LATE_TO_THE_DOOR : 0.0f))
+				FurthestFromDoor(crossing.ArrivalSeconds, Simulated(Options.Networks)))
 				Result.Faults.push_back(
-					between + "came out " + std::to_string(crossing.ArrivalDistance) + " studs from the door"
+					between + "was " + std::to_string(crossing.ArrivalDistance) + " studs from the door " +
+					std::to_string(crossing.ArrivalSeconds) + " s after it went through"
 				);
 			ExitMouth.reset();
 		}
@@ -718,7 +723,8 @@ namespace loadtest {
 		const std::vector<size_t> miscounted = Miscounted(reports);
 
 		size_t finished = 0, crossings = 0, ghosts = 0, faults = 0;
-		std::vector<double> crossed, held, arrivals;
+		std::vector<double> crossed, held;
+		std::pair<float, double> furthest{};
 		std::map<std::string, size_t> doors;
 		std::map<std::string, uint32_t> refusals;
 		for (size_t index = 0; index < reports.size(); index++) {
@@ -730,7 +736,7 @@ namespace loadtest {
 				doors[crossing.From + " " + crossing.Door + " -> " + crossing.To]++;
 				crossed.push_back(crossing.CrossedSeconds);
 				held.push_back(crossing.HeldSeconds);
-				arrivals.push_back(crossing.ArrivalDistance);
+				furthest = std::max(furthest, {crossing.ArrivalDistance, crossing.ArrivalSeconds});
 			}
 			for (const auto &[why, count] : report.Refusals)
 				refusals[why] += count;
@@ -777,7 +783,9 @@ namespace loadtest {
 			Percentile(held, 0.95),
 			Percentile(held, 1.0)
 		);
-		std::printf("  furthest first seen from a door  %.1f studs\n", Percentile(arrivals, 1.0));
+		std::printf(
+			"  furthest first seen from a door  %.1f studs, %.2f s after\n", furthest.first, furthest.second
+		);
 		std::printf("  harness tick  %.2f ms of %.2f\n", 1000.0 * busy / double(ticks), 1000.0 * step);
 		for (const auto &[world, count] : population)
 			std::printf("  ended in '%s'  %zu\n", world.c_str(), count);

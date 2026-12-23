@@ -15,6 +15,7 @@ TEST_SUITE_ID("tools.loadtest.travel")
 
 using engine::core::Vector3;
 using loadtest::DoorPoint;
+using loadtest::FurthestFromDoor;
 using loadtest::NextDoor;
 using loadtest::Obstacle;
 using loadtest::RoundObstacles;
@@ -39,6 +40,14 @@ TEST_CASE("three crossings see every one of four worlds, and a cohort spreads ov
 	}
 	CHECK(first.size() == 12);
 	CHECK_FALSE(NextDoor({}, {}, 3).has_value());
+}
+
+TEST_CASE("a body may be as far from its door as it can have walked since", "[loadtest]") {
+	// A satellite link that lost one message: two and a quarter seconds of walking.
+	CHECK(FurthestFromDoor(2.25, true) > 36.2f);
+	CHECK(FurthestFromDoor(0.5, true) < 36.2f);
+	// With no network in the way it is there within a second, however long that took.
+	CHECK(FurthestFromDoor(2.25, false) == 16.0f);
 }
 
 TEST_CASE("a body walks round what is in the way, lines up with a door and goes through", "[loadtest]") {
