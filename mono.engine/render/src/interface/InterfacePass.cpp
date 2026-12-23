@@ -2,6 +2,7 @@
 #include "pipeline/TargetPipelines.hpp"
 #include "resources/GpuHeap.hpp"
 #include "resources/Primitives.hpp"
+#include "resources/ShaderAdmission.hpp"
 #include "resources/ShaderBinary.hpp"
 
 #include <engine/core/Log.hpp>
@@ -550,6 +551,14 @@ namespace engine::render {
 		auto *gpu = static_cast<SDL_GPUDevice *>(Device);
 		const ShaderBinary binary = ShaderBinaryFor(gpu);
 
+		// The fragment samples one image and reads the collector-space clip block.
+		// SDL's pushed uniform data still needs a declared shader buffer slot.
+		constexpr ShaderSlots SLOTS{.Samplers = 1, .Uniforms = 1};
+		if (const auto refused = AdmitShaderSlots(spirv, ShaderStage::Fragment, SLOTS)) {
+			ENGINE_ERROR("interface shader '{}': {}", name.Text(), *refused);
+			return false;
+		}
+
 		// **The runtime translation `Renderer::Impl::AddShaderVariant` does,
 		// for its own reason**: a `ShaderScript` does not exist when the
 		// build stages MSL, so a Metal device gets nothing at all unless this
@@ -575,10 +584,8 @@ namespace engine::render {
 		fragmentInfo.format = binary.Format;
 		fragmentInfo.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
 
-		// The fragment samples one image and reads the collector-space clip block.
-		// SDL's pushed uniform data still needs a declared shader buffer slot.
-		fragmentInfo.num_samplers = 1;
-		fragmentInfo.num_uniform_buffers = 1;
+		fragmentInfo.num_samplers = SLOTS.Samplers;
+		fragmentInfo.num_uniform_buffers = SLOTS.Uniforms;
 
 		SDL_GPUShader *fragment = SDL_CreateGPUShader(gpu, &fragmentInfo);
 		if (fragment == nullptr) {
