@@ -4,9 +4,12 @@
 #include "../StageFixture.hpp"
 #include "../foliage/FoliageShapes.hpp"
 #include "RendererAccess.hpp"
+#include "RendererState.hpp"
 #include "WideLand.hpp"
 #include "raytrace/PathTracer.hpp"
+#include "raytrace/RayLighting.hpp"
 #include "raytrace/RayScene.hpp"
+#include "upscale/TemporalViews.hpp"
 
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
@@ -785,4 +788,32 @@ TEST_CASE("a crowd leaves the still part of a traced world its triangles", "[ren
 	for (int frame = 0; frame < 60; ++frame)
 		stage.Draw();
 	CHECK(scene.Geometry.TriangleCount() <= still + 7200);
+}
+
+// The images behind each profile, and that a change of profile gives them back.
+TEST_CASE("a traced view keeps no more images than its frame needs", "[render][gpu][raytrace][.]") {
+	Stage stage(256, 256);
+	Furnish(stage);
+	const auto kept = [&](const char *name) {
+		stage.Use(name[0] == 'D' ? Raster() : FullSize(name));
+		for (int frame = 0; frame < 3; ++frame)
+			stage.Draw();
+		uint64_t bytes = 0;
+		const auto &temporal = RendererAccess::State(stage.Fixture.Render)->Temporal;
+		if (temporal == nullptr || !temporal->Holds(stage.View.Slot)) return bytes;
+		CHECK(temporal->At(stage.View.Slot).Rays.size() <= 1);
+		for (const auto &[node, images] : temporal->At(stage.View.Slot).Rays)
+			bytes += RayLightingBytes(*images);
+		return bytes;
+	};
+	// Bytes a pixel of the scene, as RENDERING_PRESETS.md has them.
+	const auto each = [&](const char *name) { return double(kept(name)) / (256.0 * 256.0); };
+	const double quality = each("Ray Traced Quality"), performance = each("Ray Traced Performance"),
+				 paths = each("Path Traced");
+	INFO("bytes a pixel: quality " << quality << ", performance " << performance << ", paths " << paths);
+	CHECK(std::abs(quality - 100.0) < 0.5);
+	CHECK(std::abs(performance - 64.0) < 0.5);
+	CHECK(std::abs(paths - 124.0) < 0.5);
+	CHECK(kept("Raster Upscaled") == 0);
+	CHECK(kept("Default PBR") == 0);
 }
