@@ -100,10 +100,12 @@ DATA-GEN (atomic-data-generation repository):
 ### v0.28
 
 ENGINE:
-- [_] Input actions, normalized devices, and a bounded `VirtualDeviceService`
-  for custom controllers and external ingress. See the [input system
-  plan](docs/system-plans/input-system.md) and [virtual device service
-  plan](docs/system-plans/virtual-device-service.md).
+- [x] Input actions, normalized devices, and a bounded `VirtualDeviceService`
+  for custom controllers and external ingress, first scope: maps, contexts,
+  rebinding, player profiles, accessibility, a controls page and a Studio panel
+  ([input actions](docs/engine/INPUT_ACTIONS.md), [virtual
+  devices](docs/engine/VIRTUAL_DEVICES.md)). The [input system
+  plan](docs/system-plans/input-system.md) lists what is not built.
 - [x] AutomationService lets a client script play the game with mouse, keyboard, gamepad and touch, with an on-screen notice and F11 to stop it ([guide](docs/engine/AUTOMATION.md))
 - [x] breakpoint history list per-script: every breakpoint keeps its iterations, with changed values marked, number plots, a two-iteration diff and text or CSV export ([guide](docs/engine/BREAKPOINTS.md))
 - [x] breakpoints and line spans profile each iteration: total compute, memory allocated and memory released, with time and allocation flame graphs ([guide](docs/engine/BREAKPOINTS.md))
