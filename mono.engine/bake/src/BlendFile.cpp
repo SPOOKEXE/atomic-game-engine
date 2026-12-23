@@ -92,6 +92,10 @@ namespace engine::bake::detail {
 					failure = "inflates past 1 GiB";
 					break;
 				}
+				// Deflate reaches about 1030 to 1. A stream past that spends no
+				// input: the decoder takes a block with no codes in it, which
+				// goes on for ever.
+				if (held / 1040 > bytes.size()) break;
 				out.resize(held + INFLATE_STEP);
 				stream.next_out = reinterpret_cast<unsigned char *>(out.data() + held);
 				stream.avail_out = INFLATE_STEP;
@@ -111,6 +115,7 @@ namespace engine::bake::detail {
 	}
 
 	bool BlendFile::Open(std::span<const std::byte> bytes, std::string &failure) {
+		failure.clear();
 		Bytes = bytes;
 		if (Starts(bytes, {0x28, 0xB5, 0x2F, 0xFD})) {
 			if (!InflateZstd(bytes, Owned, failure)) return false;
@@ -244,6 +249,10 @@ namespace engine::bake::detail {
 	}
 
 	bool BlendFile::ReadTable(const BlendBlock &block, std::string &failure) {
+		if (block.Length > MAXIMUM_TABLE_BYTES) {
+			failure = "the structure table is larger than any Blender writes";
+			return false;
+		}
 		const size_t begin = block.Offset;
 		const size_t end = block.Offset + block.Length;
 		size_t at = begin;
@@ -277,7 +286,7 @@ namespace engine::bake::detail {
 				const size_t start = at;
 				while (at < end && Bytes[at] != std::byte{0})
 					at++;
-				if (at >= end) {
+				if (at >= end || at - start > MAXIMUM_NAME_BYTES) {
 					good = false;
 					return;
 				}
@@ -461,6 +470,11 @@ namespace engine::bake::detail {
 		return {*this, block.Owner, *structure, block.Offset + inside, block.Address + inside};
 	}
 
+	uint64_t BlendFile::Elements(const BlendBlock &block, const std::string &type) const {
+		const BlendStruct *structure = Structure(type);
+		return structure == nullptr || structure->Size == 0 ? 0 : block.Length / structure->Size;
+	}
+
 	float BlendFile::Real(const BlendBlock &block, uint64_t index) const {
 		const uint32_t bits = static_cast<uint32_t>(Word(block, index));
 		float value = 0.0f;
@@ -545,7 +559,9 @@ namespace engine::bake::detail {
 		const BlendField *found = Field(field, 0);
 		if (found == nullptr || found->Pointers != 0) return {};
 		const BlendStruct *type = File->Structure(File->Types[found->Type]);
-		if (type == nullptr) return {};
+		// Two types may share a name. The one found has to be the one this
+		// structure made room for, or the view runs past it.
+		if (type == nullptr || type->Size != File->TypeSizes[found->Type]) return {};
 		return {*File, Owner, *type, Offset + found->Offset, At + found->Offset};
 	}
 

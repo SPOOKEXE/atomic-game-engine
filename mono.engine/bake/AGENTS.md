@@ -113,4 +113,5 @@ those, so a new mode needs both.
 
 Animation and rigid bodies in any model, PMX bones and morphs, and vertex colours. `Submesh::Material` names an entry of
 `ImportedModel::Materials`, or is only the source's name for a run where the reader fills none (OBJ, PMX).
-`MONO_FUZZ_BAKE` builds the SVG fuzzer.
+`MONO_FUZZ_BAKE` builds the SVG fuzzer and the one for FBX, Blender and Photoshop files, whose seeds come from
+`tests/*Bytes.hpp`. A layout or branch a reader gains goes into those builders, so the suite and the fuzzer both meet it.

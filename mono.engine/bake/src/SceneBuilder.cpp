@@ -335,6 +335,28 @@ namespace engine::bake::detail {
 		return Runs.back();
 	}
 
+	void NoteExtraMorphs(ImportedModel &model, const std::string &node, size_t extra) {
+		if (extra == 0) return;
+		model.Notes.push_back(
+			{ImportSeverity::Warning,
+			 node,
+			 "has " + std::to_string(extra) + " shape keys past the " +
+				 std::to_string(assets::Mesh::MAXIMUM_MORPH_TARGETS) + " a mesh holds; they are left out"}
+		);
+	}
+
+	bool SceneBuilder::AddMorph(ScenePiece &piece, SceneMorph morph, ImportNote &failure) {
+		MorphPoints += morph.Points.size();
+		if (MorphPoints > assets::Mesh::MAXIMUM_MORPH_DELTAS) {
+			failure = {
+				ImportSeverity::Error, piece.Node, "its shape keys move more points than a mesh holds"
+			};
+			return false;
+		}
+		piece.Morphs.push_back(std::move(morph));
+		return true;
+	}
+
 	bool SceneBuilder::Add(const ScenePiece &piece, ImportNote &failure) {
 		const auto refuse = [&](std::string reason) {
 			failure = {ImportSeverity::Error, piece.Node, std::move(reason)};
@@ -434,8 +456,7 @@ namespace engine::bake::detail {
 					if (!(influence.Weight > 0.0f) || !std::isfinite(influence.Weight)) continue;
 					Held.push_back(influence);
 				}
-				if (Held.size() > size_t{MAXIMUM_IMPORTED_VERTICES} * 8)
-					return refuse("too many skin weights");
+				if (Held.size() > MAXIMUM_SKIN_WEIGHTS) return refuse(TOO_MANY_SKIN_WEIGHTS);
 				held[point] = {begin, static_cast<uint32_t>(Held.size())};
 			}
 		}
@@ -635,13 +656,17 @@ namespace engine::bake::detail {
 
 			std::vector<uint16_t> slots(Joints.size(), assets::MeshJoint::NO_PARENT);
 			std::vector<core::CFrame> rests(Joints.size());
-			for (size_t joint = 0; joint < Joints.size(); joint++)
+			// Found once: a chain may be far longer than the palette.
+			std::vector<int32_t> above(Joints.size(), -1);
+			for (size_t joint = 0; joint < Joints.size(); joint++) {
 				rests[joint] = FrameOf(Joints[joint].Rest);
+				if (keep[joint]) above[joint] = ancestorOf(joint, true);
+			}
 			while (mesh.Skeleton.size() < kept) {
 				const size_t before = mesh.Skeleton.size();
 				for (size_t joint = 0; joint < Joints.size(); joint++) {
 					if (!keep[joint] || slots[joint] != assets::MeshJoint::NO_PARENT) continue;
-					const int32_t parent = ancestorOf(joint, true);
+					const int32_t parent = above[joint];
 					if (parent >= 0 && slots[static_cast<size_t>(parent)] == assets::MeshJoint::NO_PARENT)
 						continue;
 					slots[joint] = static_cast<uint16_t>(mesh.Skeleton.size());

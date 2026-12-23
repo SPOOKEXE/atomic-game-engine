@@ -102,9 +102,10 @@ namespace engine::bake {
 			bool ReadObject(const Placed &placed, ImportNote &failure);
 			bool ReadGeometry(const BlendView &mesh, ScenePiece &piece, ImportNote &failure);
 			void ReadSmoothing(const BlendView &mesh, ScenePiece &piece);
-			void ReadRig(const BlendView &object, const BlendView &mesh, ScenePiece &piece);
-			void ReadShapes(const BlendView &mesh, ScenePiece &piece);
-			std::map<std::string, uint32_t> JointsOf(const BlendView &armature);
+			bool
+			ReadRig(const BlendView &object, const BlendView &mesh, ScenePiece &piece, ImportNote &failure);
+			bool ReadShapes(const BlendView &mesh, ScenePiece &piece, ImportNote &failure);
+			const std::map<std::string, uint32_t> &JointsOf(const BlendView &armature);
 			uint32_t MaterialOf(const BlendView &material);
 			void ReadNodes(const BlendView &material, ImportedMaterial &out);
 			std::string ImageOf(const BlendView &image);
@@ -135,6 +136,8 @@ namespace engine::bake {
 			std::map<uint64_t, std::string> Images;
 			std::map<uint64_t, std::map<std::string, uint32_t>> Rigs;
 			std::set<std::string> EmbeddedNames;
+			// Skin weights the objects read so far say they hold.
+			uint64_t SkinWeights = 0;
 			// Where each corner of the piece being read stood in the file, or empty
 			// when the order is the file's.
 			std::vector<uint32_t> CornerSource;
@@ -563,7 +566,7 @@ namespace engine::bake {
 				);
 		}
 
-		std::map<std::string, uint32_t> BlendReader::JointsOf(const BlendView &armature) {
+		const std::map<std::string, uint32_t> &BlendReader::JointsOf(const BlendView &armature) {
 			const auto known = Rigs.find(armature.Address());
 			if (known != Rigs.end()) return known->second;
 			std::map<std::string, uint32_t> slots;
@@ -589,11 +592,12 @@ namespace engine::bake {
 				slots.emplace(name, slot);
 				push(next.Bone.List("childbase"), static_cast<int32_t>(slot));
 			}
-			Rigs.emplace(armature.Address(), slots);
-			return slots;
+			return Rigs.emplace(armature.Address(), std::move(slots)).first->second;
 		}
 
-		void BlendReader::ReadRig(const BlendView &object, const BlendView &mesh, ScenePiece &piece) {
+		bool BlendReader::ReadRig(
+			const BlendView &object, const BlendView &mesh, ScenePiece &piece, ImportNote &failure
+		) {
 			BlendView armature;
 			for (const BlendView &modifier : object.List("modifiers", "modifier")) {
 				if (modifier.TypeName() == "ArmatureModifierData") {
@@ -610,44 +614,61 @@ namespace engine::bake {
 			}
 			if (!armature && (object.Integer("partype") & PARENT_TYPE_MASK) == PARENT_ARMATURE)
 				armature = object.Follow("parent");
-			if (!armature || armature.Integer("type") != OBJECT_ARMATURE) return;
+			if (!armature || armature.Integer("type") != OBJECT_ARMATURE) return true;
 
 			const BlendBlock *weights = Typed(mesh, "vdata", LAYER_WEIGHTS);
 			if (weights == nullptr) weights = mesh.Block("dvert");
-			if (weights == nullptr) return;
+			if (weights == nullptr) return true;
 			std::vector<BlendView> groups = mesh.List("vertex_group_names");
 			if (groups.empty()) groups = object.List("defbase");
-			const std::map<std::string, uint32_t> slots = JointsOf(armature);
+			const std::map<std::string, uint32_t> &slots = JointsOf(armature);
 			std::vector<std::optional<uint32_t>> joints;
 			for (const BlendView &group : groups) {
 				const auto found = slots.find(group.Text("name"));
 				joints.push_back(found == slots.end() ? std::nullopt : std::optional(found->second));
 			}
+			// Counted before any is read: vertices may share one block, so what they
+			// say they hold can be any multiple of the file.
+			struct Hold {
+				uint32_t Point = 0;
+				const BlendBlock *Weights = nullptr;
+				uint64_t Count = 0;
+			};
+			std::vector<Hold> holds;
 			for (uint32_t point = 0; point < piece.Points.size(); point++) {
 				const BlendView vertex = File.Element(*weights, "MDeformVert", point);
 				if (!vertex) break;
 				const BlendBlock *held = vertex.Block("dw");
-				if (held == nullptr) continue;
 				const int64_t total = vertex.Integer("totweight");
-				for (int64_t at = 0; at < total; at++) {
-					const BlendView weight = File.Element(*held, "MDeformWeight", static_cast<uint64_t>(at));
-					// One vertex in every group is far past any rig.
-					if (!weight || piece.Influences.size() > MAXIMUM_IMPORTED_INDICES) break;
+				if (held == nullptr || total <= 0) continue;
+				const uint64_t count =
+					std::min(static_cast<uint64_t>(total), File.Elements(*held, "MDeformWeight"));
+				SkinWeights += count;
+				if (SkinWeights > MAXIMUM_SKIN_WEIGHTS) {
+					failure = {ImportSeverity::Error, piece.Node, TOO_MANY_SKIN_WEIGHTS};
+					return false;
+				}
+				holds.push_back({point, held, count});
+			}
+			for (const Hold &hold : holds)
+				for (uint64_t at = 0; at < hold.Count; at++) {
+					const BlendView weight = File.Element(*hold.Weights, "MDeformWeight", at);
 					const int64_t group = weight.Integer("def_nr", -1);
 					if (group < 0 || static_cast<size_t>(group) >= joints.size() || !joints[size_t(group)])
 						continue;
 					piece.Influences.push_back(
-						{point, *joints[size_t(group)], static_cast<float>(weight.Number("weight"))}
+						{hold.Point, *joints[size_t(group)], static_cast<float>(weight.Number("weight"))}
 					);
 				}
-			}
+			return true;
 		}
 
-		void BlendReader::ReadShapes(const BlendView &mesh, ScenePiece &piece) {
+		bool BlendReader::ReadShapes(const BlendView &mesh, ScenePiece &piece, ImportNote &failure) {
 			const BlendView key = mesh.Follow("key");
-			if (!key) return;
+			if (!key) return true;
 			const std::vector<BlendView> blocks = key.List("block");
 			const uint64_t reference = key.Pointer("refkey");
+			size_t extra = 0;
 			for (const BlendView &block : blocks) {
 				if (block.Address() == reference) continue;
 				const int64_t relative = block.Integer("relative");
@@ -663,6 +684,10 @@ namespace engine::bake {
 					);
 					continue;
 				}
+				if (piece.Morphs.size() >= assets::Mesh::MAXIMUM_MORPH_TARGETS) {
+					extra++;
+					continue;
+				}
 				SceneMorph morph;
 				morph.Name = block.Text("name");
 				morph.DefaultWeight = static_cast<float>(std::clamp(block.Number("curval"), 0.0, 1.0));
@@ -675,9 +700,10 @@ namespace engine::bake {
 					morph.Points.push_back(point);
 					morph.Offsets.push_back(offset);
 				}
-				if (piece.Morphs.size() < assets::Mesh::MAXIMUM_MORPH_TARGETS)
-					piece.Morphs.push_back(std::move(morph));
+				if (!Builder.AddMorph(piece, std::move(morph), failure)) return false;
 			}
+			NoteExtraMorphs(Out, piece.Node, extra);
+			return true;
 		}
 
 		std::string BlendReader::ImageOf(const BlendView &image) {
@@ -919,9 +945,8 @@ namespace engine::bake {
 					held == nullptr ? BlendView{} : File.Resolve(held->Owner, File.Address(*held, at));
 				piece.Materials.push_back(material ? MaterialOf(material) : DefaultMaterial());
 			}
-			ReadRig(object, mesh, piece);
-			ReadShapes(mesh, piece);
-			return Builder.Add(piece, failure);
+			return ReadRig(object, mesh, piece, failure) && ReadShapes(mesh, piece, failure) &&
+				   Builder.Add(piece, failure);
 		}
 
 		bool BlendReader::Run(ImportNote &failure) {

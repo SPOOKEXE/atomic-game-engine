@@ -1,8 +1,9 @@
 // Reading FBX, as Blender's exporter writes it and as a person would type it.
 //
-// `fixtures/strip-5.3.fbx` comes from `fixtures/make_scenes.py`. The text files are
-// written here, so the two encodings are compared through one scene.
+// `fixtures/strip-5.3.fbx` comes from `fixtures/make_scenes.py`. `FbxBytes.hpp` writes
+// the text files, so the two encodings are compared through one scene.
 
+#include "FbxBytes.hpp"
 #include "FbxFile.hpp"
 #include "Importers.hpp"
 #include "Sweep.hpp"
@@ -13,7 +14,6 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <cstring>
-#include <miniz.h>
 #include <string>
 #include <vector>
 
@@ -27,281 +27,14 @@ using engine::bake::ImportSeverity;
 using engine::bake::ReadBlend;
 using engine::bake::ReadFbx;
 using engine::bake::detail::FbxNode;
-
-namespace {
-	// A quad and a triangle in centimetres with Z up, turned and moved by its
-	// object, with a texture on its colour.
-	constexpr std::string_view HOUSE = R"(; FBX 7.4.0 project file
-FBXHeaderExtension:  {
-	FBXVersion: 7400
-}
-GlobalSettings:  {
-	Version: 1000
-	Properties70:  {
-		P: "UpAxis", "int", "Integer", "",2
-		P: "UpAxisSign", "int", "Integer", "",1
-		P: "FrontAxis", "int", "Integer", "",1
-		P: "FrontAxisSign", "int", "Integer", "",-1
-		P: "CoordAxis", "int", "Integer", "",0
-		P: "CoordAxisSign", "int", "Integer", "",1
-		P: "UnitScaleFactor", "double", "Number", "",1
-	}
-}
-Objects:  {
-	Geometry: 100, "Geometry::House", "Mesh" {
-		Vertices: *15 {
-			a: 0,0,0,200,0,0,200,0,200,0,0,200,100,0,300
-		}
-		PolygonVertexIndex: *7 {
-			a: 0,1,2,-4,3,2,-5
-		}
-		LayerElementUV: 0 {
-			MappingInformationType: "ByPolygonVertex"
-			ReferenceInformationType: "IndexToDirect"
-			UV: *10 {
-				a: 0,0,0.5,0,0.5,0.5,0,0.5,0.25,0.75
-			}
-			UVIndex: *7 {
-				a: 0,1,2,3,3,2,4
-			}
-		}
-		LayerElementMaterial: 0 {
-			MappingInformationType: "AllSame"
-			ReferenceInformationType: "IndexToDirect"
-			Materials: *1 {
-				a: 0
-			}
-		}
-	}
-	Model: 200, "Model::House", "Mesh" {
-		Properties70:  {
-			P: "Lcl Translation", "Lcl Translation", "", "A",200,0,0
-		}
-	}
-	Material: 300, "Material::Brick", "" {
-		ShadingModel: "phong"
-		Properties70:  {
-			P: "DiffuseColor", "Color", "", "A",0.5,0.25,0.125
-		}
-	}
-	Texture: 400, "Texture::Wall", "" {
-		FileName: "C:\art\brick.png"
-		RelativeFilename: "maps\brick.png"
-	}
-}
-Connections:  {
-	C: "OO",200,0
-	C: "OO",100,200
-	C: "OO",300,200
-	C: "OP",400,300, "DiffuseColor"
-}
-)";
-
-	// Writes a parsed tree as a binary file, so both encodings hold one scene.
-	class BinaryWriter {
-	  public:
-		explicit BinaryWriter(uint32_t version) : Wide(version >= 7500) {
-			Text("Kaydara FBX Binary  ");
-			Raw(0, 1);
-			Raw(0x1A, 1);
-			Raw(0, 1);
-			Raw(version, 4);
-		}
-		void Raw(uint64_t value, size_t width) {
-			for (size_t byte = 0; byte < width; byte++)
-				Out.push_back(static_cast<std::byte>(value >> (byte * 8)));
-		}
-		void Text(std::string_view text) {
-			for (const char letter : text)
-				Out.push_back(static_cast<std::byte>(letter));
-		}
-		template <typename Body> void Node(std::string_view name, uint64_t properties, Body &&body) {
-			const size_t width = Wide ? 8 : 4;
-			const size_t head = Out.size();
-			Raw(0, width);
-			Raw(properties, width);
-			Raw(0, width);
-			Raw(name.size(), 1);
-			Text(name);
-			const size_t begin = Out.size();
-			body([&] { Patch(head + 2 * width, Out.size() - begin, width); });
-			Patch(head, Out.size(), width);
-		}
-		void Null() {
-			Out.resize(Out.size() + (Wide ? 25 : 13));
-		}
-		void Patch(size_t at, uint64_t value, size_t width) {
-			for (size_t byte = 0; byte < width; byte++)
-				Out[at + byte] = static_cast<std::byte>(value >> (byte * 8));
-		}
-		std::vector<std::byte> Out;
-
-	  private:
-		bool Wide;
-	};
-
-	// Two properties and a deflated array, enough to hold every branch of a
-	// record: nested nodes, an end marker, each number type and compression.
-	std::vector<std::byte> BinaryHouse(uint32_t version) {
-		BinaryWriter out(version);
-		const auto text = [&](std::string_view value) {
-			out.Text("S");
-			out.Raw(value.size(), 4);
-			out.Text(value);
-		};
-		const auto id = [&](int64_t value) {
-			out.Text("L");
-			out.Raw(static_cast<uint64_t>(value), 8);
-		};
-		const auto number = [&](double value) {
-			out.Text("D");
-			out.Raw(std::bit_cast<uint64_t>(value), 8);
-		};
-		const auto whole = [&](int32_t value) {
-			out.Text("I");
-			out.Raw(static_cast<uint32_t>(value), 4);
-		};
-		const auto array =
-			[&](std::string_view name, char type, const std::vector<std::byte> &plain, size_t count) {
-				out.Node(name, 1, [&](auto &&close) {
-					mz_ulong size = mz_compressBound(static_cast<mz_ulong>(plain.size()));
-					std::vector<std::byte> packed(size);
-					REQUIRE(
-						mz_compress(
-							reinterpret_cast<unsigned char *>(packed.data()),
-							&size,
-							reinterpret_cast<const unsigned char *>(plain.data()),
-							static_cast<mz_ulong>(plain.size())
-						) == MZ_OK
-					);
-					packed.resize(size);
-					out.Text(std::string(1, type));
-					out.Raw(count, 4);
-					out.Raw(1, 4);
-					out.Raw(packed.size(), 4);
-					out.Out.insert(out.Out.end(), packed.begin(), packed.end());
-					close();
-				});
-			};
-		const auto reals = [&](std::string_view name, const std::vector<double> &values) {
-			std::vector<std::byte> plain(values.size() * 8);
-			std::memcpy(plain.data(), values.data(), plain.size());
-			array(name, 'd', plain, values.size());
-		};
-		const auto words = [&](std::string_view name, const std::vector<int32_t> &values) {
-			std::vector<std::byte> plain(values.size() * 4);
-			std::memcpy(plain.data(), values.data(), plain.size());
-			array(name, 'i', plain, values.size());
-		};
-		const auto property = [&](std::string_view name, const std::vector<double> &values, bool integer) {
-			out.Node("P", 4 + values.size(), [&](auto &&close) {
-				text(name);
-				text(integer ? "int" : "double");
-				text("");
-				text("");
-				for (const double value : values) {
-					if (integer)
-						whole(static_cast<int32_t>(value));
-					else
-						number(value);
-				}
-				close();
-			});
-		};
-		const auto setting = [&](std::string_view name, std::string_view value) {
-			out.Node(name, 1, [&](auto &&close) {
-				text(value);
-				close();
-			});
-		};
-		const auto object = [&](std::string_view kind,
-								int64_t number,
-								std::string_view name,
-								std::string_view type,
-								auto &&body) {
-			out.Node(kind, 3, [&](auto &&close) {
-				id(number);
-				text(name);
-				text(type);
-				close();
-				body();
-				out.Null();
-			});
-		};
-		const auto group = [&](std::string_view name, auto &&body) {
-			out.Node(name, 0, [&](auto &&close) {
-				close();
-				body();
-				out.Null();
-			});
-		};
-		using namespace std::string_view_literals;
-		group("GlobalSettings", [&] {
-			group("Properties70", [&] {
-				property("UpAxis", {2}, true);
-				property("UpAxisSign", {1}, true);
-				property("FrontAxis", {1}, true);
-				property("FrontAxisSign", {-1}, true);
-				property("CoordAxis", {0}, true);
-				property("CoordAxisSign", {1}, true);
-				property("UnitScaleFactor", {1}, false);
-			});
-		});
-		group("Objects", [&] {
-			object("Geometry", 100, "House\0\1Geometry"sv, "Mesh", [&] {
-				reals("Vertices", {0, 0, 0, 200, 0, 0, 200, 0, 200, 0, 0, 200, 100, 0, 300});
-				words("PolygonVertexIndex", {0, 1, 2, -4, 3, 2, -5});
-				out.Node("LayerElementUV", 1, [&](auto &&close) {
-					whole(0);
-					close();
-					setting("MappingInformationType", "ByPolygonVertex");
-					setting("ReferenceInformationType", "IndexToDirect");
-					reals("UV", {0, 0, 0.5, 0, 0.5, 0.5, 0, 0.5, 0.25, 0.75});
-					words("UVIndex", {0, 1, 2, 3, 3, 2, 4});
-					out.Null();
-				});
-			});
-			object("Model", 200, "House\0\1Model"sv, "Mesh", [&] {
-				group("Properties70", [&] { property("Lcl Translation", {200, 0, 0}, false); });
-			});
-			object("Material", 300, "Brick\0\1Material"sv, "", [&] {
-				group("Properties70", [&] { property("DiffuseColor", {0.5, 0.25, 0.125}, false); });
-			});
-			object("Texture", 400, "Wall\0\1Texture"sv, "", [&] {
-				setting("FileName", "C:\\art\\brick.png");
-				setting("RelativeFilename", "maps\\brick.png");
-			});
-		});
-		group("Connections", [&] {
-			const auto join = [&](int64_t child, int64_t parent, std::string_view slot) {
-				out.Node("C", slot.empty() ? 3 : 4, [&](auto &&close) {
-					text(slot.empty() ? "OO" : "OP");
-					id(child);
-					id(parent);
-					if (!slot.empty()) text(slot);
-					close();
-				});
-			};
-			join(200, 0, "");
-			join(100, 200, "");
-			join(300, 200, "");
-			join(400, 300, "DiffuseColor");
-		});
-		out.Null();
-		return out.Out;
-	}
-
-	std::span<const std::byte> BytesOf(std::string_view text) {
-		return std::as_bytes(std::span(text.data(), text.size()));
-	}
-}
+using namespace engine::bake::testing;
 
 TEST_CASE("FBX text and both binary record sizes give one mesh", "[bake][fbx]") {
 	const std::vector<std::byte> narrow = BinaryHouse(7400);
 	const std::vector<std::byte> wide = BinaryHouse(7700);
 	std::vector<ImportedModel> models;
 	for (const std::span<const std::byte> bytes :
-		 {BytesOf(HOUSE), std::span<const std::byte>(narrow), std::span<const std::byte>(wide)}) {
+		 {BytesOf(FBX_HOUSE), std::span<const std::byte>(narrow), std::span<const std::byte>(wide)}) {
 		INFO("file " << models.size());
 		ImportedModel model;
 		ImportNote failure;
@@ -343,8 +76,8 @@ TEST_CASE("one scene exported as FBX and saved as .blend agrees", "[bake][fbx][b
 	ImportedModel fbx;
 	ImportedModel blend;
 	ImportNote failure;
-	REQUIRE(ReadFbx(engine::bake::testing::Fixture("strip-5.3.fbx"), fbx, failure));
-	REQUIRE(ReadBlend(engine::bake::testing::Fixture("rig-5.3.blend"), blend, failure));
+	REQUIRE(ReadFbx(Fixture("strip-5.3.fbx"), fbx, failure));
+	REQUIRE(ReadBlend(Fixture("rig-5.3.blend"), blend, failure));
 	REQUIRE(fbx.Mesh.Skeleton.size() == 2);
 	for (size_t joint = 0; joint < 2; joint++) {
 		CHECK(fbx.Mesh.Skeleton[joint].Name == blend.Mesh.Skeleton[joint].Name);
@@ -385,16 +118,101 @@ TEST_CASE("damaged FBX files are refused with a reason and never read past their
 	const std::vector<std::byte> binary = BinaryHouse(7400);
 	for (size_t size = 0; size < binary.size() - 1; size++)
 		(void)read(std::span(binary).first(size));
-	for (size_t size = 0; size < HOUSE.size(); size++)
-		(void)read(BytesOf(HOUSE).first(size));
-	engine::bake::testing::Corrupt(binary, 20'000, read);
-	engine::bake::testing::Corrupt(BytesOf(HOUSE), 5'000, read);
-	engine::bake::testing::Corrupt(engine::bake::testing::Fixture("strip-5.3.fbx"), 1'000, read);
+	for (size_t size = 0; size < FBX_HOUSE.size(); size++)
+		(void)read(BytesOf(FBX_HOUSE).first(size));
+	Corrupt(binary, 20'000, read);
+	Corrupt(BytesOf(FBX_HOUSE), 5'000, read);
+	Corrupt(Fixture("strip-5.3.fbx"), 1'000, read);
 
 	ImportedModel model;
 	ImportNote failure;
-	std::string old(HOUSE);
+	std::string old(FBX_HOUSE);
 	old.replace(old.find("7400"), 4, "6100");
 	CHECK_FALSE(ReadFbx(BytesOf(old), model, failure));
 	CHECK(failure.Reason.find("6100") != std::string::npos);
+}
+
+TEST_CASE("an FBX file cannot make its reader run out of stack or time", "[bake][fbx]") {
+	const auto read = [](const std::string &text, ImportedModel &model, ImportNote &failure) {
+		return ReadFbx(BytesOf(text), model, failure);
+	};
+	ImportedModel model;
+	ImportNote failure;
+	REQUIRE(read(RiggedFbx(3, 2), model, failure));
+	CHECK(model.Mesh.Skeleton.size() == 3);
+	CHECK(model.Mesh.Skeleton.back().Name == "Joint0");
+	REQUIRE(model.Mesh.Morphs.size() == 2);
+	CHECK(model.Mesh.Morphs[0].Name == "Lift0");
+	CHECK(model.Mesh.Morphs[0].DefaultWeight == 0.5f);
+	CHECK(model.Notes.empty());
+
+	// One stack frame a joint ended the process near twenty thousand of them.
+	ImportedModel deep;
+	REQUIRE(read(RiggedFbx(40'000, 0), deep, failure));
+	REQUIRE(deep.Mesh.Skeleton.size() == 1);
+	CHECK(deep.Mesh.Skeleton[0].Name == "Joint0");
+
+	// Shapes past what a mesh holds are said to be left out.
+	ImportedModel face;
+	REQUIRE(read(RiggedFbx(1, engine::assets::Mesh::MAXIMUM_MORPH_TARGETS + 3), face, failure));
+	CHECK(face.Mesh.Morphs.size() == engine::assets::Mesh::MAXIMUM_MORPH_TARGETS);
+	REQUIRE(face.Notes.size() == 1);
+	CHECK(face.Notes[0].Severity == ImportSeverity::Warning);
+	CHECK(face.Notes[0].Node == "Flag");
+	CHECK(face.Notes[0].Reason.starts_with("has 3 shape keys past the 256"));
+
+	// A connection said many times counts once: copies of the four from a joint
+	// up to its model multiplied into minutes of work.
+	std::string repeated = RiggedFbx(1, 0);
+	for (const std::string link :
+		 {"C: \"OO\",1,2\n", "C: \"OO\",3,1\n", "C: \"OO\",4,3\n", "C: \"OO\",1000000,4\n"}) {
+		const size_t at = repeated.find(link);
+		REQUIRE(at != std::string::npos);
+		repeated.insert(at, link + link);
+	}
+	ImportedModel once, thrice;
+	REQUIRE(read(RiggedFbx(1, 0), once, failure));
+	REQUIRE(read(repeated, thrice, failure));
+	CHECK(thrice.Mesh.Vertices.size() == once.Mesh.Vertices.size());
+
+	// One cluster under many skins, each time with all of its weights.
+	std::string shared = RiggedFbx(1, 0);
+	std::string points = "0", weights = "1";
+	constexpr size_t HELD = 40'000;
+	for (size_t at = 1; at < HELD; at++) {
+		points += ",0";
+		weights += ",1";
+	}
+	const auto replace = [&shared](std::string_view what, const std::string &with) {
+		const size_t at = shared.find(what);
+		REQUIRE(at != std::string::npos);
+		shared.replace(at, what.size(), with);
+	};
+	replace("Indexes: *3 {\na: 0,1,2\n", "Indexes: *40000 {\na: " + points + "\n");
+	replace("Weights: *3 {\na: 1,0.5,1\n", "Weights: *40000 {\na: " + weights + "\n");
+	std::string skins, joins;
+	for (size_t at = 0; at < 900; at++) {
+		const std::string id = std::to_string(5'000 + at);
+		skins += "Deformer: " + id + ", \"Deformer::Skin\", \"Skin\" {\n}\n";
+		joins += "C: \"OO\"," + id + ",1\nC: \"OO\",4," + id + "\n";
+	}
+	replace("Deformer: 3,", skins + "Deformer: 3,");
+	replace("C: \"OO\",4,3\n", joins);
+	CHECK_FALSE(read(shared, model, failure));
+	CHECK(failure.Node == "Flag");
+	CHECK(failure.Reason.find("skin weights") != std::string::npos);
+
+	// Numbers a whole one cannot hold, in the form before arrays and in the
+	// properties that choose by number.
+	std::string flat = RiggedFbx(1, 0);
+	const std::string corners = "PolygonVertexIndex: *3 {\na: 0,1,-3\n}\n";
+	flat.replace(flat.find(corners), corners.size(), "PolygonVertexIndex: 0,1,1e300\n");
+	CHECK_FALSE(read(flat, model, failure));
+	CHECK(failure.Reason.find("PolygonVertexIndex") != std::string::npos);
+	std::string turned(FBX_HOUSE);
+	const std::string up = "\"UpAxis\", \"int\", \"Integer\", \"\",2";
+	const size_t axis = turned.find(up);
+	REQUIRE(axis != std::string::npos);
+	turned.replace(axis, up.size(), "\"UpAxis\", \"int\", \"Integer\", \"\",1e300");
+	CHECK(read(turned, model, failure));
 }

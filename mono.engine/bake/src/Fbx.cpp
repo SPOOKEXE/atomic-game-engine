@@ -8,6 +8,8 @@
 #include <cmath>
 #include <map>
 #include <optional>
+#include <set>
+#include <tuple>
 #include <unordered_map>
 
 namespace engine::bake {
@@ -61,6 +63,9 @@ namespace engine::bake {
 
 			double
 			Number(const FbxObject &object, std::string_view name, double fallback, size_t at = 0) const;
+			// The same for a property that chooses by number, -1 for one out of the
+			// few such a property has.
+			int Choice(const FbxObject &object, std::string_view name, int fallback) const;
 			SceneMatrix LocalOf(const FbxObject &model) const;
 			SceneMatrix WorldOf(int64_t model, int depth = 0);
 			const FbxObject *Find(int64_t id) const;
@@ -81,8 +86,8 @@ namespace engine::bake {
 				std::vector<double> &numbers,
 				std::vector<int64_t> &perCorner
 			);
-			void ReadSkin(int64_t geometry, ScenePiece &piece);
-			void ReadShapes(int64_t geometry, ScenePiece &piece);
+			bool ReadSkin(int64_t geometry, ScenePiece &piece, ImportNote &failure);
+			bool ReadShapes(int64_t geometry, ScenePiece &piece, ImportNote &failure);
 			uint32_t JointOf(int64_t model);
 			uint32_t MaterialOf(int64_t material);
 			std::string ImageOf(int64_t texture);
@@ -105,6 +110,8 @@ namespace engine::bake {
 			std::unordered_map<int64_t, uint32_t> Joints;
 			std::unordered_map<int64_t, uint32_t> Materials;
 			std::unordered_map<int64_t, std::string> Images;
+			// Skin weights the clusters read so far hold.
+			uint64_t SkinWeights = 0;
 		};
 
 		const FbxObject *FbxReader::Find(int64_t id) const {
@@ -144,6 +151,11 @@ namespace engine::bake {
 			return std::isfinite(number) ? number : fallback;
 		}
 
+		int FbxReader::Choice(const FbxObject &object, std::string_view name, int fallback) const {
+			const double number = Number(object, name, fallback);
+			return number >= 0.0 && number < 16.0 ? static_cast<int>(number) : -1;
+		}
+
 		bool FbxReader::Index(ImportNote &failure) {
 			std::unordered_map<std::string_view, const FbxNode *> templates;
 			if (const FbxNode *definitions = File.Root().Child("Definitions"))
@@ -167,6 +179,9 @@ namespace engine::bake {
 				if (shared != templates.end()) object.Template = shared->second;
 				if (Objects.emplace(id, std::move(object)).second) Order.push_back(id);
 			}
+			// A connection said twice is one. Kept, each copy would multiply the
+			// work of the links under it.
+			std::set<std::tuple<int64_t, int64_t, std::string_view>> known;
 			if (const FbxNode *connections = File.Root().Child("Connections"))
 				for (const FbxNode &link : connections->Children) {
 					if (link.Values.size() < 3) continue;
@@ -174,6 +189,7 @@ namespace engine::bake {
 					const int64_t parent = link.Integer(2);
 					const std::string_view property =
 						link.Text(0) == "OP" ? link.Text(3) : std::string_view{};
+					if (!known.emplace(child, parent, property).second) continue;
 					Children[parent].push_back({child, property});
 					Parents[child].push_back({parent, property});
 				}
@@ -188,9 +204,9 @@ namespace engine::bake {
 			SceneMatrix out;
 			const double unit = std::clamp(Number(settings, "UnitScaleFactor", 1.0), 1e-6, 1e9) * 0.01;
 			const int axes[3] = {
-				static_cast<int>(Number(settings, "CoordAxis", 0)),
-				static_cast<int>(Number(settings, "UpAxis", 1)),
-				static_cast<int>(Number(settings, "FrontAxis", 2)),
+				Choice(settings, "CoordAxis", 0),
+				Choice(settings, "UpAxis", 1),
+				Choice(settings, "FrontAxis", 2),
 			};
 			const double signs[3] = {
 				Number(settings, "CoordAxisSign", 1) < 0 ? -1.0 : 1.0,
@@ -233,7 +249,7 @@ namespace engine::bake {
 			const auto rotationPivot = three("RotationPivot", 0.0);
 			const auto scalingPivot = three("ScalingPivot", 0.0);
 			const auto scale = three("Lcl Scaling", 1.0);
-			const int order = static_cast<int>(Number(model, "RotationOrder", 0.0));
+			const int order = Choice(model, "RotationOrder", 0);
 			return place(three("Lcl Translation", 0.0)) * place(three("RotationOffset", 0.0)) *
 				   place(rotationPivot) * TurnBy(three("PreRotation", 0.0), 0) *
 				   TurnBy(three("Lcl Rotation", 0.0), order) *
@@ -306,28 +322,34 @@ namespace engine::bake {
 		}
 
 		uint32_t FbxReader::JointOf(int64_t model) {
-			const auto known = Joints.find(model);
-			if (known != Joints.end()) return known->second;
-			// Registered before the parent is asked for, so a loop in the file
-			// ends here.
-			const uint32_t slot = static_cast<uint32_t>(Builder.Joints.size());
-			Joints.emplace(model, slot);
-			const FbxObject *object = Find(model);
-			SceneJoint joint;
-			joint.Name = object == nullptr ? std::string() : object->Name;
-			const auto bind = Binds.find(model);
-			joint.Rest = Engine * (bind != Binds.end() ? bind->second : WorldOf(model));
-			Builder.Joints.push_back(std::move(joint));
-			const std::vector<int64_t> parents = Above(model, "Model");
-			if (!parents.empty() && Builder.Joints.size() < 65536) {
-				const FbxObject *parent = Find(parents.front());
-				if (parent != nullptr && (parent->Class == "LimbNode" || Binds.contains(parents.front())))
-					Builder.Joints[slot].Parent = static_cast<int32_t>(JointOf(parents.front()));
+			// Up the parents in a loop, not by recursion: a chain is as long as the
+			// file says.
+			std::optional<uint32_t> first;
+			std::optional<uint32_t> below;
+			while (true) {
+				const auto [entry, added] =
+					Joints.try_emplace(model, static_cast<uint32_t>(Builder.Joints.size()));
+				const uint32_t slot = entry->second;
+				if (!first) first = slot;
+				if (below) Builder.Joints[*below].Parent = static_cast<int32_t>(slot);
+				// One met before has its parents, and a loop in the file ends here.
+				if (!added) return *first;
+				const FbxObject *object = Find(model);
+				SceneJoint joint;
+				joint.Name = object == nullptr ? std::string() : object->Name;
+				const auto bind = Binds.find(model);
+				joint.Rest = Engine * (bind != Binds.end() ? bind->second : WorldOf(model));
+				Builder.Joints.push_back(std::move(joint));
+				const std::vector<int64_t> parents = Above(model, "Model");
+				if (parents.empty() || Builder.Joints.size() >= 65536) return *first;
+				if (Find(parents.front())->Class != "LimbNode" && !Binds.contains(parents.front()))
+					return *first;
+				below = slot;
+				model = parents.front();
 			}
-			return slot;
 		}
 
-		void FbxReader::ReadSkin(int64_t geometry, ScenePiece &piece) {
+		bool FbxReader::ReadSkin(int64_t geometry, ScenePiece &piece, ImportNote &failure) {
 			for (const int64_t deformer : Below(geometry, "Deformer")) {
 				const FbxObject *skin = Find(deformer);
 				if (skin->Class != "Skin") continue;
@@ -363,6 +385,12 @@ namespace engine::bake {
 						);
 						continue;
 					}
+					// A cluster may be joined on many times.
+					SkinWeights += points.size();
+					if (SkinWeights > MAXIMUM_SKIN_WEIGHTS) {
+						failure = {ImportSeverity::Error, piece.Node, TOO_MANY_SKIN_WEIGHTS};
+						return false;
+					}
 					const uint32_t joint = JointOf(bones.front());
 					for (size_t at = 0; at < points.size(); at++)
 						if (points[at] >= 0 && static_cast<uint64_t>(points[at]) < piece.Points.size())
@@ -371,16 +399,21 @@ namespace engine::bake {
 							);
 				}
 			}
+			return true;
 		}
 
-		void FbxReader::ReadShapes(int64_t geometry, ScenePiece &piece) {
+		bool FbxReader::ReadShapes(int64_t geometry, ScenePiece &piece, ImportNote &failure) {
+			size_t extra = 0;
 			for (const int64_t deformer : Below(geometry, "Deformer")) {
 				if (Find(deformer)->Class != "BlendShape") continue;
 				for (const int64_t id : Below(deformer, "Deformer")) {
 					const FbxObject *channel = Find(id);
 					const std::vector<int64_t> shapes = Below(id, "Geometry");
-					if (shapes.empty() || piece.Morphs.size() >= assets::Mesh::MAXIMUM_MORPH_TARGETS)
+					if (shapes.empty()) continue;
+					if (piece.Morphs.size() >= assets::Mesh::MAXIMUM_MORPH_TARGETS) {
+						extra++;
 						continue;
+					}
 					if (shapes.size() > 1)
 						Note(
 							ImportSeverity::Warning,
@@ -415,9 +448,11 @@ namespace engine::bake {
 							 static_cast<float>(offsets[at * 3 + 2])}
 						);
 					}
-					piece.Morphs.push_back(std::move(morph));
+					if (!Builder.AddMorph(piece, std::move(morph), failure)) return false;
 				}
 			}
+			NoteExtraMorphs(Out, piece.Node, extra);
+			return true;
 		}
 
 		std::string FbxReader::ImageOf(int64_t texture) {
@@ -701,9 +736,8 @@ namespace engine::bake {
 							  SceneMatrix::Translation(moved[0], moved[1], moved[2]) *
 							  TurnBy(three("GeometricRotation", 0.0), 0) *
 							  SceneMatrix::Scale(scaled[0], scaled[1], scaled[2]);
-			ReadSkin(geometryId, piece);
-			ReadShapes(geometryId, piece);
-			return Builder.Add(piece, failure);
+			return ReadSkin(geometryId, piece, failure) && ReadShapes(geometryId, piece, failure) &&
+				   Builder.Add(piece, failure);
 		}
 
 		bool FbxReader::Run(ImportNote &failure) {

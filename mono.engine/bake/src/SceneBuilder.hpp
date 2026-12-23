@@ -7,6 +7,8 @@
 // shared vertices, normals the file left out, material runs, the joint palette
 // and morph targets are the same work for both and happen here once.
 
+#include "Importers.hpp"
+
 #include <engine/bake/Model.hpp>
 
 #include <array>
@@ -111,10 +113,23 @@ namespace engine::bake::detail {
 		std::vector<SceneMorph> Morphs;
 	};
 
+	// What the objects of one file may state together, whatever a mesh keeps of
+	// it: files point at one array from many places.
+	inline constexpr uint64_t MAXIMUM_SKIN_WEIGHTS = MAXIMUM_IMPORTED_VERTICES * 8;
+	inline constexpr const char *TOO_MANY_SKIN_WEIGHTS = "more skin weights than a mesh can use";
+
+	// Says which object had `extra` shape keys past what a mesh holds. Nothing
+	// for none.
+	void NoteExtraMorphs(ImportedModel &model, const std::string &node, size_t extra);
+
 	class SceneBuilder {
 	  public:
 		// Every joint, parents in any order. Call before `Add`.
 		std::vector<SceneJoint> Joints;
+
+		// Gives a piece one more shape key. Refuses the file when all of its keys
+		// move more points than a mesh holds.
+		bool AddMorph(ScenePiece &piece, SceneMorph morph, ImportNote &failure);
 
 		// Adds one object. Refuses a corner past the points, a face past the
 		// corners and a count past what a mesh holds, naming the object.
@@ -144,6 +159,7 @@ namespace engine::bake::detail {
 		std::vector<std::array<uint32_t, 2>> VertexWeights;
 		std::vector<SceneInfluence> Held;
 		size_t IndexCount = 0;
+		uint64_t MorphPoints = 0;
 	};
 
 	// One joint's hold on a vertex, in palette slots.

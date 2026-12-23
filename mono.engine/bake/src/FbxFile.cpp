@@ -20,6 +20,11 @@ namespace engine::bake::detail {
 			return value;
 		}
 
+		// Whole numbers here are indices and ids, far inside what a double holds.
+		bool Whole(double value) {
+			return value > -9.0e15 && value < 9.0e15;
+		}
+
 		size_t WidthOf(char element) {
 			switch (element) {
 			case 'b':
@@ -187,8 +192,7 @@ namespace engine::bake::detail {
 		if (index >= Values.size()) return fallback;
 		const FbxValue &value = Values[index];
 		if (value.Type == FbxValue::Kind::Integer) return value.Integer;
-		if (value.Type == FbxValue::Kind::Real && value.Real > -9.0e15 && value.Real < 9.0e15)
-			return static_cast<int64_t>(value.Real);
+		if (value.Type == FbxValue::Kind::Real && Whole(value.Real)) return static_cast<int64_t>(value.Real);
 		return fallback;
 	}
 
@@ -368,8 +372,11 @@ namespace engine::bake::detail {
 			// Before arrays had a form of their own, and in files written by
 			// hand, the numbers are the values.
 			out.reserve(node->Values.size());
-			for (const FbxValue &value : node->Values)
+			for (const FbxValue &value : node->Values) {
+				if constexpr (std::numeric_limits<Value>::is_integer)
+					if (value.Type == FbxValue::Kind::Real && !Whole(value.Real)) return false;
 				out.push_back(static_cast<Value>(value.Number()));
+			}
 			return true;
 		}
 		if (array.Element == 't') {
@@ -386,9 +393,8 @@ namespace engine::bake::detail {
 				double value = 0.0;
 				const auto read = core::FromChars(at, end, value);
 				if (read.ec != std::errc{} || out.size() >= array.Count) return false;
-				// Whole numbers here are indices, far inside what a double holds.
 				if constexpr (std::numeric_limits<Value>::is_integer)
-					if (!(value > -9.0e15 && value < 9.0e15)) return false;
+					if (!Whole(value)) return false;
 				out.push_back(static_cast<Value>(value));
 				at = read.ptr;
 			}
@@ -442,7 +448,7 @@ namespace engine::bake::detail {
 			}
 			const bool isReal = array.Element == 'f' || array.Element == 'd';
 			if constexpr (std::numeric_limits<Value>::is_integer) {
-				if (isReal && !(real > -9.0e15 && real < 9.0e15)) return false;
+				if (isReal && !Whole(real)) return false;
 				out[index] = isReal ? static_cast<Value>(real) : static_cast<Value>(whole);
 			} else {
 				out[index] = isReal ? real : static_cast<double>(whole);

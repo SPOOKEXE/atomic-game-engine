@@ -140,6 +140,12 @@ namespace engine::bake::detail {
 		// packed media, which belongs beside the file.
 		static constexpr size_t MAXIMUM_INFLATED_BYTES = size_t{1} << 30;
 
+		// The most the structure table and one name in it may take. Reading the
+		// table costs many times its bytes. Blender 5.3 writes 132 KB and names
+		// of up to 45 bytes.
+		static constexpr size_t MAXIMUM_TABLE_BYTES = size_t{1} << 20;
+		static constexpr size_t MAXIMUM_NAME_BYTES = 255;
+
 		// Inflates, indexes the blocks and parses the structure table.
 		//
 		// @return `false` with a reason for anything that is not a whole file.
@@ -160,6 +166,9 @@ namespace engine::bake::detail {
 		// One element of a block read as `type`, whatever type the block claims.
 		// Arrays of plain numbers are written with no structure at all.
 		BlendView Element(const BlendBlock &block, const std::string &type, uint64_t index) const;
+
+		// How many of them the block holds.
+		uint64_t Elements(const BlendBlock &block, const std::string &type) const;
 
 		// Raw numbers out of a block. Zero past its end.
 		float Real(const BlendBlock &block, uint64_t index) const;
