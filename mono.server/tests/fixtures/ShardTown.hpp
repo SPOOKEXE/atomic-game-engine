@@ -279,6 +279,8 @@ namespace shard_town {
 		int Crossings = 0;
 		int Unclaimed = 0;
 		uint64_t Inputs = 0;
+		// Seconds each crossing left it between two servers.
+		std::vector<double> Gaps;
 		Entity Self;
 		std::unique_ptr<engine::replication::Connector> Link;
 		std::unique_ptr<Store> Replica;
@@ -287,6 +289,9 @@ namespace shard_town {
 		std::function<void(std::span<const std::byte>)> OnMessage;
 
 	  private:
+		// When the server it was on said that the player has gone.
+		double Left = 0.0;
+
 		struct Beside {
 			engine::game::ShardFollowMessage Route;
 			std::unique_ptr<engine::replication::Standby> Connection;
@@ -345,6 +350,7 @@ namespace shard_town {
 						 )}
 					);
 				}
+			if (!Follower.Crossed().empty() && Left == 0.0) Left = now;
 			for (Beside &beside : Besides) {
 				const std::string world = beside.Route.World;
 				const bool there = Follower.Crossed() == world;
@@ -376,6 +382,7 @@ namespace shard_town {
 		}
 
 		void Change(Beside &beside, const engine::game::ShardFollowMessage &answer, double now) {
+			Gaps.push_back(now - std::exchange(Left, 0.0));
 			auto opened = beside.Connection->Release();
 			std::vector<engine::replication::Input> carried;
 			for (const auto &input : Link->Unconfirmed())

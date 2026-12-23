@@ -6,6 +6,7 @@
 
 #include "../fixtures/ShardTown.hpp"
 
+#include <engine/core/Log.hpp>
 #include <engine/scene/streaming/ShardPassenger.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -13,6 +14,7 @@
 #include <cmath>
 #include <deque>
 #include <map>
+#include <utility>
 
 TEST_SUITE_ID("server.e2e.shardwalk")
 TEST_TIER("e2e")
@@ -24,6 +26,9 @@ namespace {
 	using namespace shard_town;
 
 	constexpr int CROSSINGS = 8;
+	// Turns of the loop a walker may take over one crossing. It needs about 150, and a busy
+	// machine makes a turn longer but not more of them.
+	constexpr int PATIENCE = 900;
 	// The tops of the floors are at 1.5, and a crate that rests on one is at 2.5.
 	constexpr double CRATE_RESTS = 2.5;
 
@@ -120,6 +125,10 @@ end)
 		// The furthest it was along the border, which says how late it steers.
 		float Widest = 0.0f;
 		bool Done = false;
+		// Turns since it last came over, and whether they were too many.
+		int Since = 0;
+		int Over = 0;
+		bool Stuck = false;
 
 		std::optional<Vector3> At() const {
 			const Entity body = scene::CharacterOf(*Client.Replica, Client.Self);
@@ -137,8 +146,11 @@ end)
 		void Step() {
 			// It is never without its body, whichever server it hears.
 			if (!Client.Stands()) Lonely = true;
+			if (Done) return;
+			Since = std::exchange(Over, Client.Crossings) == Client.Crossings ? Since + 1 : 0;
+			Stuck = Stuck || Since > PATIENCE;
 			const auto at = At();
-			if (!at || Done) return;
+			if (!at) return;
 			// Once there, it is there for good, whichever shard the client hears.
 			Saw = Saw || SeesBothSides();
 			if (Saw && !SeesBothSides()) Blind = true;
@@ -210,6 +222,7 @@ TEST_CASE("players walk over the border of a split town and back", "[server][hos
 	walkers.emplace_back(port, uint8_t{62}, Late(0.05, 0.0f), 10.0f);
 	walkers.emplace_back(port, uint8_t{63}, Late(0.15, 0.01f), 16.0f);
 
+	std::vector<double> ticks;
 	// At the pace of a real client, or everything on its way is minutes of walking.
 	const auto run = [&](const std::function<bool()> &so, const std::function<void()> &each, int seconds) {
 		using Clock = std::chrono::steady_clock;
@@ -220,7 +233,9 @@ TEST_CASE("players walk over the border of a split town and back", "[server][hos
 			for (Walker &walker : walkers)
 				walker.Client.Poll();
 			each();
+			const double began = core::Clock::Seconds();
 			(void)driver.Run();
+			ticks.push_back((core::Clock::Seconds() - began) * 1000.0);
 			next += std::chrono::microseconds(16'667);
 			std::this_thread::sleep_until(next);
 			next = std::max(next, Clock::now() - std::chrono::milliseconds(100));
@@ -245,13 +260,36 @@ TEST_CASE("players walk over the border of a split town and back", "[server][hos
 		30
 	));
 
+	ticks.clear();
+	const auto isOver = [](const Walker &walker) { return walker.Done || walker.Stuck; };
 	const bool walked =
-		run([&] { return std::ranges::all_of(walkers, [](const Walker &walker) { return walker.Done; }); },
+		run([&] { return std::ranges::all_of(walkers, isOver); },
 			[&] {
 				for (Walker &walker : walkers)
 					walker.Step();
 			},
-			90);
+			400);
+	std::vector<double> gaps;
+	for (const Walker &walker : walkers)
+		for (const double gap : walker.Client.Gaps)
+			gaps.push_back(gap * 1000.0);
+	std::ranges::sort(ticks);
+	std::ranges::sort(gaps);
+	const auto at = [](const std::vector<double> &sorted, double part) {
+		return sorted.empty() ? 0.0
+							  : sorted[static_cast<size_t>(part * static_cast<double>(sorted.size() - 1))];
+	};
+	ENGINE_INFO(
+		"walk: {} ticks, middle {:.2f} ms, 95 in 100 under {:.2f} ms. {} crossings, middle {:.0f} ms, "
+		"longest "
+		"{:.0f} ms between two servers",
+		ticks.size(),
+		at(ticks, 0.5),
+		at(ticks, 0.95),
+		gaps.size(),
+		at(gaps, 0.5),
+		at(gaps, 1.0)
+	);
 	for (const Walker &walker : walkers) {
 		const auto at = walker.At().value_or(Vector3{});
 		CAPTURE(
@@ -265,6 +303,7 @@ TEST_CASE("players walk over the border of a split town and back", "[server][hos
 			walker.Widest
 		);
 		CAPTURE(walker.Lowest);
+		CHECK_FALSE(walker.Stuck);
 		CHECK(walker.Client.Crossings >= CROSSINGS);
 		CHECK(walker.Client.Lost == 0);
 		CHECK(walker.Client.Unclaimed == 0);
