@@ -12,7 +12,7 @@ layout(location = 1) in vec3 inNormal;
 layout(location = 2) in vec2 inTexCoord;
 
 // The places `surface-shading.glsl` reads. Its pane position carries the share
-// that is leaf here and the share of the sun its own plant leaves for it, and its
+// that is leaf here and the share of the sun its own plant takes, and its
 // appearance the fade.
 layout(location = 0) out vec3 outNormal;
 layout(location = 1) out vec4 outColour;
@@ -31,7 +31,7 @@ void main() {
 	outNormal = vertex.Normal;
 	outColour = vertex.Colour;
 	outLightPosition = sun.LightViewProjection * vec4(vertex.World, 1.0);
-	outLeaf = vec4(vertex.Leaf, vertex.Sunlit, 0.0, 0.0);
+	outLeaf = vec4(vertex.Leaf, vertex.Shaded, 0.0, 0.0);
 	outTexCoord = inTexCoord;
 	outWorldPosition = vertex.World;
 	outFade = vertex.Fade;

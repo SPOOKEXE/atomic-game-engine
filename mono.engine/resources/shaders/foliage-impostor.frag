@@ -33,7 +33,7 @@ void main() {
 		hit.Normal,
 		material.Surface.x,
 		min(hit.Traits.z, light.y),
-		light.x,
+		1.0 - light.x,
 		material.Surface.z * hit.Traits.y,
 		vec2(0.0)
 	);
