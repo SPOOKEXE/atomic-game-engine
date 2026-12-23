@@ -199,6 +199,8 @@ timing.
 
 `ShardRemotes` carries remotes between shards through the home shard, a tick for each step. A call is dropped only over a
 limit, and counted. A signal that says a player came or went asks `scene::WasPlaying` and `IsHandingOver` first.
+Text chat goes the same way. Only the home shard filters, numbers and logs a message (`AcceptShardChat`); the others
+show what it tells them.
 
 ## Checking a change
 

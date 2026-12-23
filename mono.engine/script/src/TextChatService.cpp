@@ -1,8 +1,11 @@
+#include "ShardCalls.hpp"
+
 #include <engine/core/Bytes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Chat.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/streaming/ShardGhosts.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/ScriptCall.hpp>
 #include <engine/script/TextChatService.hpp>
@@ -88,7 +91,7 @@ namespace engine::script {
 		// Forgets fan-out entries nobody collected in time.
 		void ExpireOutgoing(TextChatState &state, double now) {
 			std::erase_if(state.Outgoing, [&](const TextChatDelivery &delivery) {
-				return now - delivery.Message.Timestamp > TEXT_CHAT_DELIVERY_SECONDS;
+				return now - delivery.QueuedAt > TEXT_CHAT_DELIVERY_SECONDS;
 			});
 		}
 
@@ -100,7 +103,10 @@ namespace engine::script {
 			message.Status = TextChatStatus::Success;
 			if (state.Fanout) {
 				ExpireOutgoing(state, message.Timestamp);
-				state.Outgoing.push_back({message, RecipientsOf(store, channel)});
+				JoinFarPlayers(store);
+				std::vector<ecs::Entity> recipients = RecipientsOf(store, channel);
+				ShareTextChat(store, message, recipients, true);
+				state.Outgoing.push_back({message, std::move(recipients), message.Timestamp});
 			}
 			Log(state, std::move(message));
 			return TextChatStatus::Success;
@@ -126,7 +132,12 @@ namespace engine::script {
 			}
 			if (state.Fanout) {
 				ExpireOutgoing(state, message.Timestamp);
-				if (IsPlayer(store, player)) state.Outgoing.push_back({std::move(message), {player}});
+				if (!IsPlayer(store, player)) return status;
+				std::vector<ecs::Entity> recipients{player};
+				ShareTextChat(store, message, recipients, false);
+				const double now = message.Timestamp;
+				if (!recipients.empty())
+					state.Outgoing.push_back({std::move(message), std::move(recipients), now});
 			} else {
 				Log(state, std::move(message));
 			}
@@ -344,6 +355,9 @@ namespace engine::script {
 		TextChatState &state = ReachTextChat(store);
 		if (!IsPlayer(store, player))
 			return Refuse(store, state, player, channel, text, TextChatStatus::NoSender);
+		if (text.size() <= MAXIMUM_TEXT_CHAT_BYTES * 2 && channel.size() <= MAXIMUM_TEXT_CHAT_CHANNEL_BYTES &&
+			AskHomeToChat(store, player, channel, text))
+			return TextChatStatus::Sending;
 
 		std::string normalized;
 		if (const TextChatStatus status = NormalizeTextChat(text, normalized);
@@ -384,6 +398,7 @@ namespace engine::script {
 		}
 		const ecs::Entity found = scene::FindChatChannel(store, channel);
 		if (found == ecs::NULL_ENTITY) return TextChatStatus::UnknownChannel;
+		if (AskHomeToChat(store, ecs::NULL_ENTITY, channel, normalized)) return TextChatStatus::Success;
 
 		TextChatMessage message;
 		message.Channel = std::string(channel);
@@ -443,6 +458,41 @@ namespace engine::script {
 		std::erase_if(state->Outgoing, [](const TextChatDelivery &delivery) {
 			return delivery.Recipients.empty();
 		});
+	}
+
+	void AcceptShardChat(
+		ecs::Store &store, TextChatMessage message, std::vector<ecs::Entity> recipients, bool logged
+	) {
+		TextChatState &state = ReachTextChat(store);
+		const double now = store.Time().Elapsed;
+		ExpireOutgoing(state, now);
+		if (logged) Log(state, message);
+		if (recipients.empty()) return;
+		// One that followed its player here may come after a newer one.
+		auto at = state.Outgoing.end();
+		if (message.Id != 0)
+			at = std::ranges::find_if(state.Outgoing, [&](const TextChatDelivery &waiting) {
+				return waiting.Message.Id > message.Id;
+			});
+		state.Outgoing.insert(at, {std::move(message), std::move(recipients), now});
+	}
+
+	void
+	TakeFarChat(ecs::Store &store, const std::function<void(const TextChatMessage &, ecs::Entity)> &body) {
+		const auto isFar = [&](ecs::Entity player) { return scene::IsGhost(store, player); };
+		const auto *held = store.Resource<TextChatState>();
+		if (held == nullptr || std::ranges::none_of(held->Outgoing, [&](const TextChatDelivery &delivery) {
+				return std::ranges::any_of(delivery.Recipients, isFar);
+			}))
+			return;
+		auto &outgoing = store.ResourceMutable<TextChatState>()->Outgoing;
+		for (TextChatDelivery &delivery : outgoing)
+			std::erase_if(delivery.Recipients, [&](ecs::Entity player) {
+				if (!isFar(player)) return false;
+				body(delivery.Message, player);
+				return true;
+			});
+		std::erase_if(outgoing, [](const TextChatDelivery &delivery) { return delivery.Recipients.empty(); });
 	}
 
 	void AcceptTextChatMessage(ecs::Store &store, TextChatMessage message) {

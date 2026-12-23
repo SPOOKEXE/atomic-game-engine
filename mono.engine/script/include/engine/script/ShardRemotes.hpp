@@ -1,12 +1,15 @@
 #pragma once
 
-// RemoteEvents and RemoteFunctions in a world that is split into shards.
+// RemoteEvents, RemoteFunctions and text chat in a world that is split into shards.
 //
 // A client talks to the shard its player is in, and the handler may be in another. So
 // what a client sends goes to every shard, and a shard that has no handler for it drops
 // it. What a server script sends to a player elsewhere goes to the shard that has the
 // player. All of it passes through the home shard, a tick for each step, and stays in
 // order for each player.
+//
+// Text chat goes the same way, but only the home shard decides about a message. See
+// `TextChatService.hpp`.
 //
 // A call is kept until the next shard says it has it, so a tick that was cancelled loses
 // none. A shard that dies loses those it had not passed on.

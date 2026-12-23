@@ -507,6 +507,10 @@ until then. So a floor may be cut exactly at the border, which 2b could not do.
   the call. What a server script sends goes to the shard that has the player. Both pass
   the home shard, a tick for each step, in order for each player. At most 4,096 calls wait
   for one shard, 256 of them from one player. More are dropped and counted.
+- **Text chat** goes the same way, but the home shard decides. It checks the text, the
+  channel and the rate once, gives the message its number and tells each shard who hears
+  it. All players read one order, and every shard has the same log. What a player was not
+  sent before they crossed follows them.
 - **A call is kept until the next shard says it has it**, so a cancelled tick loses none.
   A shard that dies loses the calls it had not passed on.
 
@@ -524,7 +528,6 @@ What a script author meets:
 - A shard knows the enabled spawns the world was loaded with, of all shards. What a script
   changes of one, or makes, is known only where that spawn is.
 - A `BindableEvent` stays in its shard.
-- Text chat is not passed on between shards.
 
 ## Phases
 

@@ -37,7 +37,7 @@ namespace engine::script {
 		}
 		if (!scene::IsGhost(store, instance)) return {};
 		// Beside `Get`, `Find` and the like. `Clone` makes something of this shard's own.
-		constexpr std::array<std::string_view, 14> READS{
+		constexpr std::array<std::string_view, 15> READS{
 			"WaitForChild",
 			"Clone",
 			"To",
@@ -51,7 +51,8 @@ namespace engine::script {
 			"Query",
 			"Sample",
 			"Fire",
-			"Invoke"
+			"Invoke",
+			"Display"
 		};
 		if (ReadOnlyMethodName(method) || std::ranges::any_of(READS, [&](std::string_view prefix) {
 				return method.starts_with(prefix);

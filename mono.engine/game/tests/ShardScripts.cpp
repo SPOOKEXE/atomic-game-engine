@@ -4,6 +4,7 @@
 #include "ShardHalves.hpp"
 
 #include <engine/ecs/Attributes.hpp>
+#include <engine/scene/Chat.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/streaming/ShardCommons.hpp>
 #include <engine/scene/streaming/ShardPassenger.hpp>
@@ -12,6 +13,7 @@
 #include <engine/script/RemoteEvent.hpp>
 #include <engine/script/ShardCopies.hpp>
 #include <engine/script/SourceCache.hpp>
+#include <engine/script/TextChatService.hpp>
 #include <engine/scripthost/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -252,6 +254,164 @@ Players.PlayerAdded:Connect(watch)
 		value.Text = text;
 		return value;
 	}
+}
+
+TEST_CASE("players in two shards hear each other once and in one order", "[game][shards][textchat]") {
+	const uint32_t shards = GENERATE(1u, 2u);
+	INFO(shards << " shards");
+	Game game(shards);
+	const size_t east = shards - 1;
+	(void)game.Town.In(0, [](Store &store) {
+		script::ReachTextChat(store).Fanout = true;
+		script::ReachTextChat(store).MessagesPerWindow = 40;
+		return true;
+	});
+	game.Tick(5);
+	game.Join(0, "ann", -25.0f);
+	game.Join(east, "bob", 60.0f);
+	game.Tick(40);
+
+	std::map<std::string, std::vector<std::string>> heard;
+	const auto say =
+		[&](const std::string &name, std::string_view text, std::string_view channel = "General") {
+			(void)game.Town.In(game.Of(name), [&](Store &store) {
+				(void)script::SubmitTextChat(store, game.Players[name], channel, text);
+				return true;
+			});
+		};
+	// @param who Whose connection has room.
+	const auto tick = [&](int ticks, const std::vector<std::string> &who) {
+		for (int at = 0; at < ticks; at++) {
+			game.Tick();
+			for (const std::string &name : who)
+				(void)game.Town.In(game.Of(name), [&](Store &store) {
+					script::DeliverTextChat(
+						store, game.Players[name], [&](const script::TextChatMessage &message) {
+							heard[name].push_back(
+								message.SenderName + ": " + message.Text + " " +
+								std::string(script::TextChatStatusName(message.Status))
+							);
+							return true;
+						}
+					);
+					return true;
+				});
+		}
+	};
+	const std::vector<std::string> both{"ann", "bob"};
+	for (int line = 0; line < 10; line++) {
+		say("ann", "a" + std::to_string(line));
+		say("bob", "b" + std::to_string(line));
+		if (line == 4)
+			(void)game.Town.In(east, [](Store &store) {
+				CHECK(
+					script::PostSystemMessage(store, "System", "the bridge is up") ==
+					script::TextChatStatus::Success
+				);
+				return true;
+			});
+		tick(1, both);
+	}
+	tick(10, both);
+	REQUIRE(heard["ann"].size() == 21);
+	CHECK(heard["ann"] == heard["bob"]);
+	std::vector<std::string> sorted = heard["ann"];
+	std::ranges::sort(sorted);
+	CHECK(std::ranges::adjacent_find(sorted) == sorted.end());
+	CHECK(std::ranges::count(sorted, "System: the bridge is up Success") == 1);
+	for (const char letter : {'a', 'b'}) {
+		std::vector<std::string> said;
+		for (const std::string &line : heard["bob"])
+			if (line.starts_with(letter == 'a' ? "ann" : "bob")) said.push_back(line);
+		std::vector<std::string> wanted;
+		for (int line = 0; line < 10; line++)
+			wanted.push_back(
+				std::string(letter == 'a' ? "ann: a" : "bob: b") + std::to_string(line) + " Success"
+			);
+		CHECK(said == wanted);
+	}
+
+	// A refusal is for who it is about, whichever shard they are in, and a channel nobody
+	// has is not kept as a name.
+	heard.clear();
+	say("bob", "hello", "a channel nobody has");
+	say("bob", " ");
+	say("bob", "spoof", "System");
+	tick(10, both);
+	CHECK(
+		heard["bob"] ==
+		std::vector<std::string>{"bob: hello UnknownChannel", "bob:   Empty", "bob: spoof NotMember"}
+	);
+	CHECK(heard["ann"].empty());
+	CHECK_FALSE(Name::Exists("a channel nobody has"));
+	(void)game.Town.In(0, [&](Store &store) {
+		script::ReachTextChat(store).MessagesPerWindow = 11;
+		scene::ChatMember *member = store.GetMutable<scene::ChatMember>(
+			scene::FindChatMember(store, scene::FindChatChannel(store, "General"), game.Players["ann"])
+		);
+		REQUIRE(member != nullptr);
+		member->Muted = true;
+		return true;
+	});
+	heard.clear();
+	say("ann", "muted");
+	say("bob", "the last");
+	say("bob", "too much");
+	tick(10, both);
+	CHECK(heard["ann"] == std::vector<std::string>{"ann: muted Muted", "bob: the last Success"});
+	CHECK(heard["bob"] == std::vector<std::string>{"bob: the last Success", "bob: too much Throttled"});
+
+	// What ann has not been sent yet follows her over the border.
+	heard.clear();
+	(void)game.Town.In(0, [&](Store &store) {
+		script::ReachTextChat(store).MessagesPerWindow = 100;
+		return true;
+	});
+	for (int line = 0; line < 3; line++)
+		say("bob", "wait " + std::to_string(line));
+	tick(6, {"bob"});
+	(void)game.Town.In(0, [&](Store &store) {
+		scene::ShardPassenger ready;
+		ready.ReadyFor = 2;
+		store.Set(game.Players["ann"], ready);
+		const Entity root = store.Get<scene::Character>(scene::CharacterOf(store, game.Players["ann"]))->Root;
+		store.Set(root, scene::Transform{CFrame(Vector3{25.0f, 5.0f, 10.0f})});
+		return true;
+	});
+	for (int line = 3; line < 15; line++) {
+		say("bob", "wait " + std::to_string(line));
+		tick(1, {"bob"});
+	}
+	tick(10, {"bob"});
+	REQUIRE(game.Of("ann") == east);
+	CHECK(heard["ann"].empty());
+	tick(10, both);
+	REQUIRE(heard["bob"].size() == 15);
+	CHECK(heard["ann"] == heard["bob"]);
+
+	// Everybody who asks for the last messages reads the same.
+	std::vector<std::vector<std::string>> logs(shards);
+	for (size_t shard = 0; shard < shards; shard++)
+		(void)game.Town.In(shard, [&](Store &store) {
+			for (const script::TextChatMessage &message : script::TextChatLogOf(store))
+				logs[shard].push_back(std::to_string(message.Id) + message.Text);
+			return true;
+		});
+	CHECK(logs.front().size() == 37);
+	CHECK(logs.front() == logs.back());
+
+	if (shards == 1) return;
+	// Bytes that are no text message of the home shard change nothing.
+	(void)game.Town.In(1, [&](Store &store) {
+		CHECK(
+			script::ShardCopyRefusal(store, scene::FindChatChannel(store, "General"), "DisplaySystemMessage")
+				.empty()
+		);
+		CHECK_FALSE(
+			script::ShardCopyRefusal(store, scene::FindChatChannel(store, "General"), "SetAttribute").empty()
+		);
+		return true;
+	});
 }
 
 TEST_CASE("one game script does the same in a whole town and in a split one", "[game][shards][scripting]") {
