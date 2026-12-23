@@ -527,7 +527,9 @@ until then. So a floor may be cut exactly at the border, which 2b could not do.
   gravity, fall height, mirror limits, destruction limits and character fidelity. A shard
   says which ones it has and is told when they are not the same, so one that went back in
   time is put right. What crosses names its collision group too, because it may be there
-  before the table.
+  before the table. A group whose bit has another name there waits on the last free bit. A
+  group that is removed in the same tick as another is made on its bit looks like a rename
+  to the other shards.
 - **Checked and right as they are:** `effects.EmitterSlot` is written empty, change marks
   stay behind, region and body numbers come from a range of each shard, weather layer keys
   are hashes of a name, `ParameterMask`, `GpuParticleField.Layers`, `RagdollBody.Index` and

@@ -8,6 +8,7 @@
 #include <engine/physics/Query.hpp>
 #include <engine/scene/CollisionGroups.hpp>
 #include <engine/scene/Tagging.hpp>
+#include <engine/scene/characters/CharacterHold.hpp>
 #include <engine/scene/materials/SurfaceTable.hpp>
 #include <engine/scene/streaming/ShardGhosts.hpp>
 #include <engine/script/Instances.hpp>
@@ -17,6 +18,8 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <bit>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -167,6 +170,68 @@ TEST_CASE("a tag and a collision group keep their names over a border", "[game][
 		CHECK(GroupHere(town, shard, west) == "Walls");
 		CHECK(GroupHere(town, shard, east) == "Default");
 	}
+}
+
+TEST_CASE("a new collision group on the bit of an old one is not lost over a border", "[game][shards]") {
+	Halves town([](Store &store) {
+		(void)Block(store, "floor west", {-100.0f, 3.5f, 10.0f}, {200.0f, 1.0f, 40.0f}, true);
+		(void)Block(store, "floor east", {100.0f, 3.5f, 10.0f}, {200.0f, 1.0f, 40.0f}, true);
+		(void)Block(store, "crate", {-100.0f, 4.5f, 10.0f}, {1.0f, 1.0f, 1.0f}, false);
+	});
+	const auto edit = [&](const std::function<void(Store &)> &body) {
+		(void)town.In(0, [&](Store &store) {
+			body(store);
+			return true;
+		});
+	};
+	edit([](Store &store) {
+		for (const char *group : {"Doors", "Old"})
+			REQUIRE(scene::RegisterCollisionGroup(store, group) == scene::CollisionGroupStatus::Ok);
+	});
+	town.Tick(6);
+	const Entity crate = town.Find(0, "crate");
+	const auto held = [&](size_t shard) {
+		return town.In(shard, [&](Store &store) {
+			const auto *hold = store.Get<scene::CharacterHold>(crate);
+			const auto &groups = scene::CollisionGroupsOf(store);
+			if (hold == nullptr) return std::string("no hold");
+			const Name group = groups.NameOf(static_cast<uint32_t>(std::countr_zero(hold->Layer.Bits)));
+			if (hold->Mask != groups.MaskFor(groups.IndexOf(group))) return std::string("a wrong mask");
+			return std::string(group.Text());
+		});
+	};
+
+	// The other shard still knows the bit by its old name when the crate comes. What the
+	// crate is to get back has the same bits.
+	edit([&](Store &store) {
+		REQUIRE(scene::RemoveCollisionGroup(store, "Old") == scene::CollisionGroupStatus::Ok);
+		REQUIRE(scene::RegisterCollisionGroup(store, "New") == scene::CollisionGroupStatus::Ok);
+		for (const char *other : {"New", "Doors"})
+			REQUIRE(
+				scene::SetCollisionGroupsCollidable(store, "New", other, false) ==
+				scene::CollisionGroupStatus::Ok
+			);
+		Set(store, crate, "CollisionGroup", Name("New"));
+		const auto *collider = store.Get<scene::Collider>(crate);
+		scene::CharacterHold hold;
+		hold.By = hold.Humanoid = crate;
+		hold.Layer = collider->Layer;
+		hold.Mask = collider->Mask;
+		store.Set(crate, hold);
+	});
+	Put(town, 0, crate, 5.0f);
+	for (int tick = 0; tick < 30 && !Owns(town, 1, crate); tick++)
+		town.Tick();
+	REQUIRE(Owns(town, 1, crate));
+	CHECK(GroupHere(town, 1, crate) == "New");
+	town.Tick(4);
+	CHECK(GroupHere(town, 1, crate) == "New");
+	CHECK(held(1) == "New");
+	// It is on the bit the home shard gave it, and nothing is left of where it waited.
+	const auto table = [&](size_t shard) {
+		return town.In(shard, [](Store &store) { return scene::CollisionGroupsOf(store); });
+	};
+	CHECK(table(0) == table(1));
 }
 
 TEST_CASE("the world's tables are those of the home shard", "[game][shards][scripting]") {
