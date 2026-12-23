@@ -57,7 +57,7 @@ namespace studio {
 		std::array<WaitRow, 2> Waits;
 		std::string Counters;
 		engine::inputactions::InputProfile Profile;
-		std::vector<engine::inputactions::OrphanedOverride> Orphans;
+		std::vector<ChangedBinding> Changed;
 
 		// The world that records its events for this panel, so that closing it stops.
 		std::optional<engine::world::WorldId> Tracing;

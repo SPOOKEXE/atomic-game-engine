@@ -743,37 +743,30 @@ namespace studio {
 		// profile when somebody put a row back.
 		std::optional<InputProfile> DrawProfile(const InputActionsPanel &panel) {
 			std::optional<InputProfile> changed;
-			if (panel.Profile.Overrides.empty())
-				ImGui::TextDisabled("This player's bindings are the game's own.");
+			if (panel.Changed.empty()) ImGui::TextDisabled("This player's bindings are the game's own.");
 			if (ImGui::SmallButton("Reset everything")) changed = InputProfile{};
-			if (!ImGui::BeginTable("##profile", 4, TABLE)) return changed;
+			if (!ImGui::BeginTable("##profile", 5, TABLE)) return changed;
 			ImGui::TableSetupScrollFreeze(0, 1);
-			for (const char *title : {"Action", "Binding", "Controls", ""})
+			for (const char *title : {"Action", "Binding", "Controls", "Only on", ""})
 				ImGui::TableSetupColumn(title);
 			ImGui::TableHeadersRow();
-			for (size_t index = 0; index < panel.Profile.Overrides.size(); index++) {
-				const BindingOverride &row = panel.Profile.Overrides[index];
-				const auto orphan = std::ranges::find(panel.Orphans, index, &OrphanedOverride::Index);
-				BindingDefinition shown;
-				shown.Controls = row.Controls;
-				shown.Modifiers = row.Modifiers;
+			for (size_t index = 0; index < panel.Changed.size(); index++) {
+				const ChangedBinding &row = panel.Changed[index];
 				ImGui::PushID(static_cast<int>(index));
 				ImGui::TableNextRow();
-				ImGui::TableNextColumn();
-				ImGui::TextUnformatted(row.Action.c_str());
-				ImGui::TableNextColumn();
-				ImGui::TextUnformatted(row.Binding.c_str());
-				ImGui::TableNextColumn();
-				const std::string controls = DisplayOf(shown);
-				ImGui::TextUnformatted(controls.empty() ? "unbound" : controls.c_str());
+				for (const std::string *text : {&row.Action, &row.Binding, &row.Controls, &row.Pad}) {
+					ImGui::TableNextColumn();
+					ImGui::TextUnformatted(text->c_str());
+				}
 				ImGui::TableNextColumn();
 				if (ImGui::SmallButton("reset")) {
 					changed = panel.Profile;
-					(void)changed->Reset(row.Action, row.Binding);
+					(void)changed->Reset(row.Action, row.Binding, row.Model);
+					changed->Tidy();
 				}
-				if (orphan != panel.Orphans.end()) {
+				if (!row.Problem.empty()) {
 					ImGui::SameLine();
-					ImGui::TextColored(WRONG, "%s", orphan->Reason.c_str());
+					ImGui::TextColored(WRONG, "%s", row.Problem.c_str());
 				}
 				ImGui::PopID();
 			}
@@ -917,7 +910,7 @@ namespace studio {
 				panel.Trace = actions->Tracing() ? TraceRows(*actions, TRACE_ROWS) : std::vector<TraceRow>();
 				panel.Waits = WaitRows(*actions);
 				panel.Profile = actions->Slot(panel.Slot)->Profile;
-				panel.Orphans = actions->Slot(panel.Slot)->Orphans;
+				panel.Changed = ChangedBindings(*actions, panel.Slot);
 			});
 		};
 		const auto live = [&]() {

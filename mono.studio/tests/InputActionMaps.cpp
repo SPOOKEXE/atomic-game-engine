@@ -259,6 +259,23 @@ TEST_CASE("the monitor and the trace say what the players of a world do", "[stud
 		return device.starts_with("Keyboard") && device.find("player 1") != std::string::npos;
 	}));
 	CHECK(studio::CounterText(actions.Counters()).find("events") != std::string::npos);
+
+	// What the player changed, for every device and for a pad that is not here.
+	InputProfile profile;
+	profile.Set({"Jump", "Key", {"keyboard/j"}, {}});
+	profile.Set({"Gone", "Key", {}, {}});
+	REQUIRE(profile.EditPad("045e:0b13", "Pad One") != nullptr);
+	profile.Set({"Jump", "Pad", {"gamepad/button/east"}, {}}, "045e:0b13");
+	REQUIRE(actions.SetProfile(0, profile));
+	frame();
+	const auto changed = studio::ChangedBindings(actions, 0);
+	REQUIRE(changed.size() == 3);
+	CHECK(changed[0].Controls == "J");
+	CHECK(changed[0].Problem.empty());
+	CHECK(changed[1].Controls == "unbound");
+	CHECK(changed[1].Problem.find("Gone") != std::string::npos);
+	CHECK(changed[2].Pad == "Pad One");
+	CHECK(changed[2].Problem.empty());
 	CHECK(studio::CounterText({}).empty());
 	CHECK(studio::ShowValue(ActionValue::Neutral(ValueKind::Pose)) == "lost");
 }

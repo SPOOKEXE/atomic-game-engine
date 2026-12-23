@@ -123,6 +123,21 @@ namespace studio {
 		bool Live = false;
 	};
 
+	// One binding a player changed.
+	struct ChangedBinding {
+		// The model of pad it is kept for, and its name. Empty for every device.
+		//@{
+		std::string Model;
+		std::string Pad;
+		//@}
+		std::string Action;
+		std::string Binding;
+		// What a person reads for its controls.
+		std::string Controls;
+		// Why it plays nothing now, or empty.
+		std::string Problem;
+	};
+
 	// One line of the event trace.
 	struct TraceRow {
 		uint64_t Tick = 0;
@@ -156,6 +171,8 @@ namespace studio {
 	std::vector<std::string>
 	ActiveContextRows(const engine::inputactions::InputActions &actions, uint8_t slot);
 	std::vector<std::string> DeviceRows(const engine::inputactions::InputActions &actions);
+	std::vector<ChangedBinding>
+	ChangedBindings(const engine::inputactions::InputActions &actions, uint8_t slot);
 	// The newest first.
 	std::vector<TraceRow> TraceRows(const engine::inputactions::InputActions &actions, size_t most);
 	// How long the traced events waited: until a tick could take them, and until the end

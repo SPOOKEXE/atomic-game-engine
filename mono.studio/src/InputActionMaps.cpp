@@ -285,6 +285,7 @@ namespace studio {
 			  actions.Notices().Written,
 			  actions.TraceWritten(),
 			  uint64_t{actions.MapRevision()},
+			  uint64_t{actions.CalibrationRevision()},
 			  uint64_t{slot},
 			  state == nullptr ? uint64_t{0} : uint64_t{state->ProfileRevision} + 1,
 			  state == nullptr ? uint64_t{0} : uint64_t{state->Rebind.Revision},
@@ -330,12 +331,46 @@ namespace studio {
 		return rows;
 	}
 
+	std::vector<ChangedBinding> ChangedBindings(const InputActions &actions, uint8_t slot) {
+		std::vector<ChangedBinding> rows;
+		const SlotState *state = actions.Slot(slot);
+		if (state == nullptr) return rows;
+		// The orphans are of the profile as it counts on the pad in use, so a row that is
+		// kept for another model, or that one kept for this model hides, has none.
+		const InputProfile counts = state->Profile.For(state->Model);
+		const auto add = [&](const std::vector<BindingOverride> &overrides, const PadProfile *pad) {
+			for (const BindingOverride &changed : overrides) {
+				BindingDefinition shown;
+				shown.Controls = changed.Controls;
+				shown.Modifiers = changed.Modifiers;
+				ChangedBinding row{{}, {}, changed.Action, changed.Binding, DisplayOf(shown), {}};
+				if (row.Controls.empty()) row.Controls = "unbound";
+				if (pad != nullptr) {
+					row.Model = pad->Model;
+					row.Pad = pad->Name.empty() ? pad->Model : pad->Name;
+				}
+				const auto orphan = std::ranges::find_if(state->Orphans, [&](const OrphanedOverride &one) {
+					return one.Index < counts.Overrides.size() && counts.Overrides[one.Index] == changed;
+				});
+				if (orphan != state->Orphans.end()) row.Problem = orphan->Reason;
+				rows.push_back(std::move(row));
+			}
+		};
+		add(state->Profile.Overrides, nullptr);
+		for (const PadProfile &pad : state->Profile.Pads)
+			add(pad.Overrides, &pad);
+		return rows;
+	}
 	std::vector<std::string> DeviceRows(const InputActions &actions) {
 		std::vector<std::string> rows;
 		for (const DeviceRecord &device : actions.Devices().All()) {
 			if (!device.Connected) continue;
 			std::string row = std::string(Describe(device.Kind)) + "  " + device.DisplayName + "  player " +
 							  Player(device.Slot);
+			const std::string model = ModelOf(device);
+			if (!model.empty()) row += "  model " + model;
+			if (std::ranges::count(actions.Calibrations(), model, &PadCalibration::Model) != 0)
+				row += "  calibrated";
 			if (device.BatteryPercent >= 0) row += "  " + std::to_string(device.BatteryPercent) + "%";
 			rows.push_back(std::move(row));
 		}
