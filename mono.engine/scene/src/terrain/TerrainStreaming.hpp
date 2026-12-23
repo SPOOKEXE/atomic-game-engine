@@ -104,6 +104,9 @@ namespace engine::scene::detail {
 	// Of the ground as it is now, in order of X, then Z.
 	std::shared_ptr<const std::vector<TerrainEditedColumn>> TerrainEditedColumnsOf(ecs::Store &store);
 
+	// Registers the kept heights of the squares `StreamSmoothTerrain` built last.
+	void RegisterTerrainHeights();
+
 	// `StreamTerrain` for smooth ground: its full detail round each viewer, as
 	// parts that collide and are not drawn.
 	size_t StreamSmoothTerrain(ecs::Store &store, ecs::Entity terrain, size_t maxBuilds);

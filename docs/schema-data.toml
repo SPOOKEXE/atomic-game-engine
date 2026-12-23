@@ -9,7 +9,7 @@ generated_by = "schemadump"
 source = "runtime registries"
 
 ["reference"."counts"]
-components = 533
+components = 534
 classes = 263
 properties = 5524
 enums = 147
@@ -5040,6 +5040,18 @@ described = false
 name = "scene.TerrainGathered"
 kind = "Data"
 size = 64
+alignment = 8
+trivial = false
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.TerrainHeights"]
+name = "scene.TerrainHeights"
+kind = "Data"
+size = 16
 alignment = 8
 trivial = false
 serialisable = true

@@ -55,6 +55,7 @@ namespace engine::scene::detail {
 				Columns.push_back(std::move(column));
 			}
 		};
+		// The world's own, and empty in one that was just loaded.
 		struct TerrainHeightsHeld {
 			std::shared_ptr<TerrainHeights> Heights;
 		};
@@ -279,10 +280,23 @@ namespace engine::scene::detail {
 		}
 	}
 
+	void RegisterTerrainHeights() {
+		// Worked out again where it is needed, so a snapshot holds none of it.
+		ecs::Components::Register<TerrainHeightsHeld>(
+			"scene.TerrainHeights",
+			[](core::ByteWriter &, const void *, size_t) {},
+			[](core::ByteReader &, void *destination, size_t count) {
+				auto *rows = static_cast<TerrainHeightsHeld *>(destination);
+				for (size_t index = 0; index < count; ++index)
+					rows[index] = {};
+			}
+		);
+	}
+
 	size_t StreamSmoothTerrain(ecs::Store &store, ecs::Entity terrain, size_t maxBuilds) {
 		const TerrainSnapshot ground = TerrainSnapshotOf(store);
 		const auto columns = TerrainEditedColumnsOf(store);
-		if (store.Resource<TerrainHeightsHeld>() == nullptr)
+		if (const auto *held = store.Resource<TerrainHeightsHeld>(); held == nullptr || !held->Heights)
 			store.SetResource(TerrainHeightsHeld{std::make_shared<TerrainHeights>()});
 		TerrainHeights &heights = *store.Resource<TerrainHeightsHeld>()->Heights;
 		if (std::exchange(heights.Recipe, ground.Recipe) != ground.Recipe) heights.Columns.clear();
