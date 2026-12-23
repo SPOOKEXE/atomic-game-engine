@@ -1881,6 +1881,7 @@
 				{"kind":"property","name":"AlphaCutoff","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"CastShadow","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"ColourVariation","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"CrownShade","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"CullDistance","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"ImpostorDistance","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Lod1Distance","type":"number","writable":true,"valueType":"float","storage":"field"},

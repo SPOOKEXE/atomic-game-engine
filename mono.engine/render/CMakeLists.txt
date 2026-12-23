@@ -135,6 +135,8 @@ if(TARGET test_render)
 	# selected ShaderScript through ShaderLibrary. This is test-only: the renderer
 	# does not need example content to ship.
 	target_link_libraries(test_render PRIVATE Engine::examples)
+	# Crowns are measured on plants the engine grows.
+	target_link_libraries(test_render PRIVATE Engine::vegetation)
 	# Typed compute bridge cases run both installed script VMs on the real device.
 	target_link_libraries(test_render PRIVATE Engine::scripthost)
 endif()

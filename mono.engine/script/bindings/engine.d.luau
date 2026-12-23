@@ -4485,6 +4485,7 @@ declare extern type FoliageSpecies extends Instance with
 	AlphaCutoff: number
 	CastShadow: boolean
 	ColourVariation: number
+	CrownShade: number
 	CullDistance: number
 	ImpostorDistance: number
 	Lod1Distance: number

@@ -262,7 +262,7 @@ namespace {
 TEST_CASE("foliage that arrives is held to what a script could set", "[scene][foliage][hostile]") {
 	scene::RegisterSceneClasses();
 	using Species = scene::FoliageSpecies;
-	constexpr std::array<std::pair<float Species::*, const char *>, 14> NUMBERS{{
+	constexpr std::array<std::pair<float Species::*, const char *>, 15> NUMBERS{{
 		{&Species::ImpostorDistance, "ImpostorDistance"},
 		{&Species::CullDistance, "CullDistance"},
 		{&Species::WindStrength, "WindStrength"},
@@ -277,6 +277,7 @@ TEST_CASE("foliage that arrives is held to what a script could set", "[scene][fo
 		{&Species::AlignToGround, "AlignToGround"},
 		{&Species::Sink, "Sink"},
 		{&Species::ColourVariation, "ColourVariation"},
+		{&Species::CrownShade, "CrownShade"},
 	}};
 	for (const float value : {1.0e30f, -1.0e30f}) {
 		INFO("given " << value);
@@ -304,6 +305,20 @@ TEST_CASE("foliage that arrives is held to what a script could set", "[scene][fo
 			ThroughBytes("scene.FoliageField", dense).Density ==
 			store.Get<scene::FoliageField>(field)->Density
 		);
+	}
+
+	// What is no number shades nothing, whichever way it comes, and that is also what a
+	// document without the property loads as.
+	CHECK(Species{}.CrownShade == 0.0f);
+	for (const float value :
+		 {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()}) {
+		Species hostile;
+		hostile.CrownShade = value;
+		CHECK(ThroughBytes("scene.FoliageSpecies", hostile).CrownShade == 0.0f);
+		ecs::Store store("foliage-shade");
+		const ecs::Entity instance = store.CreateInstance(scene::FoliageSpeciesClass(), "Pine");
+		REQUIRE(store.SetProperty(instance, core::Name("CrownShade"), &value, sizeof(value)));
+		CHECK(store.Get<Species>(instance)->CrownShade == 0.0f);
 	}
 
 	// A plant turned no way at all stands upright; its turn has no length to divide by.

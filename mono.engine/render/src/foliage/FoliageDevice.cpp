@@ -1,14 +1,17 @@
 #include "FoliageDevice.hpp"
 
 #include "diagnostics/GpuTransfers.hpp"
+#include "raytrace/RayMesh.hpp"
 #include "resources/GpuHeap.hpp"
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/render/View.hpp>
+#include <engine/scene/foliage/FoliageShade.hpp>
 #include <engine/scene/lod/LevelOfDetail.hpp>
 
 #include <glm/geometric.hpp>
+#include <glm/gtc/constants.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <glm/matrix.hpp>
 
@@ -18,6 +21,8 @@
 #include <cstddef>
 #include <cstring>
 #include <iterator>
+#include <optional>
+#include <unordered_set>
 #include <utility>
 
 namespace engine::render {
@@ -33,6 +38,7 @@ namespace engine::render {
 			glm::mat4 ViewProjection{1.0f};
 			glm::vec4 Wind{0.0f};
 			glm::vec4 Clock{0.0f};
+			glm::vec4 Sun{0.0f};
 		};
 		// `Motion` of `foliage-velocity.vert`.
 		struct FoliageMotionUniforms {
@@ -64,6 +70,10 @@ namespace engine::render {
 		constexpr float FOLIAGE_FOCAL = 1028.0f;
 		constexpr float FOLIAGE_QUAD_AREA = 4.0f;
 		constexpr float FOLIAGE_NEVER = 1e12f;
+		// What a square metre of leaf takes out of light that passes a cubic metre: half,
+		// as leaves lie every way. Leaves in clumps take less, which is for a species'
+		// `CrownShade` to say.
+		constexpr float FOLIAGE_LEAF_SHADE = 0.5f;
 		// A distance no plant is nearer than.
 		constexpr float FOLIAGE_AT_ONCE = 1e-3f;
 		// The least a plant moves between two frames to have it drawn, in pixels, and
@@ -401,6 +411,81 @@ namespace engine::render {
 		return found->second;
 	}
 
+	FoliageCrown FoliageCrownOf(const GeometryMesh &mesh, std::span<const float> solid) {
+		FoliageCrown crown;
+		// A leaf with a front and a back is one leaf.
+		std::unordered_set<uint64_t> seen;
+		const auto stands = [&](uint32_t vertex) {
+			// Nought and minus nought are one place.
+			const glm::vec3 at = mesh.Positions[vertex] + 0.0f;
+			return scene::MixSignature(
+				scene::MixSignature(std::bit_cast<uint32_t>(at.x), std::bit_cast<uint32_t>(at.y)),
+				std::bit_cast<uint32_t>(at.z)
+			);
+		};
+		double area = 0.0;
+		glm::dvec3 sum(0.0), squares(0.0);
+		for (size_t triangle = 0; triangle < mesh.Indices.size() / 3; ++triangle) {
+			const uint32_t *const corners = &mesh.Indices[triangle * 3];
+			if (!seen.insert(stands(corners[0]) + stands(corners[1]) + stands(corners[2])).second) continue;
+			const glm::vec3 a = mesh.Positions[corners[0]], b = mesh.Positions[corners[1]],
+							c = mesh.Positions[corners[2]];
+			const size_t run = mesh.Runs.empty() ? 0 : mesh.Runs[triangle];
+			const double piece = 0.5 * double(glm::length(glm::cross(b - a, c - a))) *
+								 (run < solid.size() ? double(solid[run]) : 1.0);
+			if (!std::isfinite(piece)) continue;
+			const glm::dvec3 middle = glm::dvec3(a + b + c) / 3.0;
+			area += piece, sum += middle * piece, squares += middle * middle * piece;
+		}
+		if (area <= 0.0) return crown;
+		sum /= area;
+		crown.Centre = glm::vec3(sum);
+		// An even ball spreads by a fifth of its half axis squared.
+		const glm::dvec3 spread = glm::max(squares / area - sum * sum, glm::dvec3(0.0));
+		crown.Half = glm::max(glm::vec3(glm::sqrt(5.0 * spread)), glm::vec3(0.02f));
+		const float room = 4.0f / 3.0f * glm::pi<float>() * crown.Half.x * crown.Half.y * crown.Half.z;
+		crown.Density = float(area) * FOLIAGE_LEAF_SHADE / room;
+		return crown;
+	}
+
+	// Read once for each version of the mesh and its textures.
+	const FoliageCrown &
+	FoliageDevice::CrownOf(RendererAccess::Impl &state, const View &view, const Ladder &ladder) {
+		const MeshEntry &mesh = *ladder.Meshes[0];
+		const float cutoff = ladder.Look.AlphaCutoff;
+		// Holes are where a texture says so, and a run without one has none.
+		const auto textured = [&](const auto &each) {
+			for (size_t run = 0; cutoff > 0.0f && run < std::min(mesh.Runs.size(), mesh.Textures.size());
+				 ++run)
+				if (const core::Name &name = mesh.Textures[run]; name.IsValid())
+					each(
+						run,
+						name,
+						state.TextureContentOwnerWithFallback(name, ladder.ContentOwner, view.WorldName, {})
+					);
+		};
+		uint64_t key = scene::MixSignature(mesh.Revision, cutoff > 0.0f ? 1 : 2);
+		textured([&](size_t, const core::Name &name, core::Name owner) {
+			key = scene::MixSignature(key, state.Textures.RevisionOf(name, owner));
+		});
+		// Meshes that stream leave their versions behind.
+		if (Crowns.size() >= 4096) Crowns.clear();
+		const auto [found, made] = Crowns.try_emplace(key);
+		FoliageCrown &crown = found->second;
+		if (!made) return crown;
+		GeometryMesh read;
+		if (!ReadMesh(state.Meshes, mesh, read)) return crown;
+		std::vector<float> solid(std::max<size_t>(mesh.Runs.size(), 1), 1.0f);
+		textured([&](size_t run, const core::Name &name, core::Name owner) {
+			// Half, where the host has not kept the pixels.
+			const std::optional<glm::vec4> mean = state.Textures.MeanOf(name, owner);
+			solid[run] = std::clamp(mean ? mean->a : 0.5f, 0.0f, 1.0f);
+		});
+
+		crown = FoliageCrownOf(read, solid);
+		return crown;
+	}
+
 	// The levels a species has on the device now. A level still on its way leaves
 	// its distance to the finer one.
 	uint32_t FoliageDevice::LadderOf(
@@ -495,6 +580,11 @@ namespace engine::render {
 				: glm::vec4(
 					  std::max(species.WindStrength, 0.0f), std::max(species.WindFlutter, 0.0f), 0.0f, 0.0f
 				  );
+		if (const float shade = scene::FoliageShadeOf(species.CrownShade); shade > 0.0f) {
+			const FoliageCrown &crown = CrownOf(state, view, ladder);
+			row.Crown = glm::vec4(crown.Centre, crown.Density * shade);
+			row.Shrink = glm::vec4(1.0f / crown.Half, 0.0f);
+		}
 		row.Levels = {ladder.Count, tables.BucketCount, ladder.MeshCount, 0};
 		tables.BucketCount += ladder.Count;
 		return found->second;
@@ -950,6 +1040,7 @@ namespace engine::render {
 		}
 		const float speed = glm::length(FoliageVector(frame.Wind));
 		Wind = speed > 0.01f ? glm::vec4(FoliageVector(frame.Wind) / speed, speed / 10.0f) : glm::vec4(0.0f);
+		Sun = glm::vec4(FoliageVector(frame.ToSun), 0.0f);
 		// The clock wraps after some hours, at a moment no wave can hide. The gusts
 		// start from the world's zero, so they stay where they are when it moves.
 		const world::WorldOrigin &origin = view.ParticleOrigin;
@@ -1087,7 +1178,7 @@ namespace engine::render {
 			state.Meshes.Attributes()
 		};
 		SDL_BindGPUVertexStorageBuffers(pass, 0, storage, uint32_t(std::size(storage)));
-		const FoliageDrawUniforms uniforms{viewProjection, Wind, Clock};
+		const FoliageDrawUniforms uniforms{viewProjection, Wind, Clock, Sun};
 		SDL_PushGPUVertexUniformData(command, 0, &uniforms, sizeof(uniforms));
 	}
 

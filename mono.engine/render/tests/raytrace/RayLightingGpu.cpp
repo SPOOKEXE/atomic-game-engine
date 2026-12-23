@@ -5,6 +5,7 @@
 #include "../foliage/FoliageShapes.hpp"
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
+#include "Truth.hpp"
 #include "WideLand.hpp"
 #include "raytrace/PathTracer.hpp"
 #include "raytrace/RayLighting.hpp"
@@ -38,7 +39,6 @@ namespace {
 	using namespace engine::render::test;
 
 	constexpr uint32_t WIDTH = 240, HEIGHT = 160;
-	const core::Name REFERENCE("reference");
 	const glm::quat AHEAD(1, 0, 0, 0);
 
 	// Nothing drawn small, so what is left is the lighting's own error.
@@ -91,33 +91,7 @@ namespace {
 
 	// The settled picture of the scene as it stands, over the bounces that still show.
 	HdrImage Settled(Stage &stage) {
-		const core::Name pipeline = stage.View.Pipeline;
-		const size_t slot = stage.View.Slot;
-		stage.View.Pipeline = core::Name("truth");
-		stage.View.Slot = 20;
-		stage.Use(
-			BeforeOutput(
-				graph::Write(graph::DefaultPbrDocument()),
-				"resource \"radiance\" storage RGBA16F\nnode \"reference\" \"reference-trace\" view\n"
-				"reads \"view-camera\" \"camera\"\nwrites \"radiance\" \"radiance\"\n"
-				"set \"samples-per-frame\" \"64\"\nset \"noise-target\" \"0\"\n"
-				"set \"sample-target\" \"2048\"\nset \"max-bounces\" \"6\"\n"
-			) +
-			ExportNode("image-export", "radiance")
-		);
-		// The trees arrive over the first few frames, and only then does it count.
-		const auto settled = [&stage] {
-			return ReferenceStateOf(stage.Fixture.Render, stage.View.Slot, REFERENCE).Phase ==
-				   ReferencePhase::Converged;
-		};
-		// The first draw is also what tells it that the last picture is over.
-		for (int frame = 0; frame < 200 && (frame < 2 || !settled()); ++frame)
-			stage.Draw();
-		REQUIRE(settled());
-		HdrImage image = stage.Capture("image-export");
-		stage.View.Pipeline = pipeline;
-		stage.View.Slot = slot;
-		return image;
+		return TracedTruth(stage, 2048, 6);
 	}
 
 	// The part of the picture whose displayed value is off by more than `limit`.
