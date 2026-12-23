@@ -94,6 +94,19 @@ TEST_CASE("every species grows sound geometry inside its budgets", "[vegetation]
 		}
 }
 
+TEST_CASE("a grass and its seed heads face the sky from every side", "[vegetation][growth]") {
+	const Plant plant = GrowPlant(*FindBuiltInSpecies("Feather Grass"), {.Seed = 5});
+	size_t heads = 0;
+	float lowest = 1.0f;
+	for (const PlantVertex &vertex : plant.Levels[0].Vertices) {
+		heads += vertex.Tissue == PlantTissue::Petal ? 1 : 0;
+		lowest = std::min(lowest, vertex.Normal.Y);
+	}
+	REQUIRE(heads > 0);
+	// A blade's own facing would leave half of them unlit, black against the rest.
+	CHECK(lowest > 0.4f);
+}
+
 TEST_CASE("one request grows the same plant on every thread", "[vegetation][growth]") {
 	const SpeciesRecipe &oak = *FindBuiltInSpecies("Oak");
 	const GrowthRequest request{.Seed = 42, .Age = 0.8f, .Leaves = 0.7f, .Wind = {0.3f, 0.1f}};

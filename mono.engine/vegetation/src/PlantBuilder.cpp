@@ -201,7 +201,8 @@ namespace engine::vegetation {
 		const Vector3 up = side.Cross(along).Unit();
 		for (const Vector3 &across : {side, up}) {
 			PlantVertex vertex;
-			vertex.Normal = across == side ? up : side;
+			// Shaded like the blades around it, or its far side would be black.
+			vertex.Normal = (traits.Outward + (across == side ? up : side) * 0.5f).Unit();
 			vertex.Occlusion = traits.Occlusion;
 			vertex.Sway = traits.Sway;
 			vertex.Phase = traits.Phase;
