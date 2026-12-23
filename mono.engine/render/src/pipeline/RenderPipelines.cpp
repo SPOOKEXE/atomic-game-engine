@@ -1740,6 +1740,9 @@ namespace engine::render {
 		constexpr std::array<uint32_t, 4> UNIFORMS{2, 3, 2, 3};
 		// The full-format stages also read the post-skin stage's rows.
 		constexpr std::array<uint32_t, 4> STORAGE{6, 5, 6, 5};
+		constexpr std::array<const char *, 4> PROGRAMS{
+			" vertex stage", " packed vertex stage", " shadow vertex stage", " packed shadow vertex stage"
+		};
 		const bool hookFits = vertexWords.empty() || (vertexWords.size() == variant.Vertex.size() && !toMsl);
 
 		// **Every program before any is created, side by side.** A check is about
@@ -1750,19 +1753,21 @@ namespace engine::render {
 			std::span<const uint32_t> Words;
 			ShaderStage Stage = ShaderStage::Fragment;
 			ShaderSlots Slots;
+			const char *Program = "";
 			std::optional<std::string> Refused;
 		};
 		std::vector<SlotCheck> checks;
-		checks.push_back({spirv, ShaderStage::Fragment, SURFACE_FRAGMENT_SLOTS, {}});
+		checks.push_back({spirv, ShaderStage::Fragment, SURFACE_FRAGMENT_SLOTS, "", {}});
 		for (size_t stage = 0; hookFits && stage < vertexWords.size(); ++stage)
 			checks.push_back(
 				{vertexWords[stage],
 				 ShaderStage::Vertex,
 				 {.StorageBuffers = STORAGE[stage], .Uniforms = UNIFORMS[stage]},
+				 PROGRAMS[stage],
 				 {}}
 			);
 		if (hookFits && !gbufferWords.empty() && GBufferPipeline != nullptr)
-			checks.push_back({gbufferWords, ShaderStage::Fragment, SURFACE_FRAGMENT_SLOTS, {}});
+			checks.push_back({gbufferWords, ShaderStage::Fragment, SURFACE_FRAGMENT_SLOTS, "", {}});
 		parallel::Jobs::For(
 			checks.size(),
 			1,
@@ -1775,8 +1780,7 @@ namespace engine::render {
 		);
 		for (const SlotCheck &check : checks) {
 			if (!check.Refused) continue;
-			const char *const where = check.Stage == ShaderStage::Vertex ? " vertex stage" : "";
-			ENGINE_ERROR("shader '{}'{}: {}", name.Text(), where, *check.Refused);
+			ENGINE_ERROR("shader '{}'{}: {}", name.Text(), check.Program, *check.Refused);
 			return false;
 		}
 		if (!hookFits) {
@@ -1799,7 +1803,7 @@ namespace engine::render {
 				info.num_uniform_buffers = UNIFORMS[stage];
 				variant.Vertex[stage] = SDL_CreateGPUShader(Device, &info);
 				if (variant.Vertex[stage] == nullptr) {
-					ENGINE_ERROR("shader '{}' vertex stage: {}", name.Text(), SDL_GetError());
+					ENGINE_ERROR("shader '{}'{}: {}", name.Text(), PROGRAMS[stage], SDL_GetError());
 					ReleaseVariant(variant);
 					return false;
 				}

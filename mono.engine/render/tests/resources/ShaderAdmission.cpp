@@ -257,8 +257,9 @@ TEST_CASE(
 	bent[2] = farVertex;
 	const std::string fragmentRefused =
 		"shader 'beyond': reads 'Far' at set 3 binding 9, which is not one of the 3 bound for it";
-	const std::string vertexRefused = "shader 'beyond' vertex stage: reads 'Bent' at set 1 binding 8, which "
-									  "is not one of the 2 bound for it";
+	const std::string vertexRefused =
+		"shader 'beyond' shadow vertex stage: reads 'Bent' at set 1 binding 8, which "
+		"is not one of the 2 bound for it";
 	struct Refusal {
 		const char *What;
 		const Words &Fragment;
