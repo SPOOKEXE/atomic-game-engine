@@ -1,6 +1,7 @@
 // Layers as instances: properties, saved bytes, stored species and clearings.
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/Log.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Instance.hpp>
@@ -11,9 +12,12 @@
 #include <engine/vegetation/Layer.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <spdlog/logger.h>
+#include <spdlog/sinks/ringbuffer_sink.h>
 
 #include <chrono>
 #include <cmath>
+#include <memory>
 #include <string>
 #include <string_view>
 
@@ -98,7 +102,14 @@ TEST_CASE("a layer from elsewhere is held to what its properties take", "[vegeta
 	sent.ClimateScale = -INFINITY;
 	sent.MossColour.G = std::nanf("");
 	sent.Species = std::string(MAXIMUM_RECIPE_BYTES + 1, 'x');
+	const auto sink = std::make_shared<spdlog::sinks::ringbuffer_sink_mt>(64);
+	engine::core::Log::Logger().sinks().push_back(sink);
 	const VegetationLayer held = ThroughBytes(sent);
+	std::erase(engine::core::Log::Logger().sinks(), sink);
+	size_t warned = 0;
+	for (const std::string &line : sink->last_formatted())
+		warned += line.find("grows nothing: its species are 65537 bytes") != std::string::npos ? 1 : 0;
+	CHECK(warned == 1);
 	CHECK(held == held);
 	CHECK(held.ViewDistance == 1000.0f);
 	CHECK(held.GroundDistance == 250.0f);

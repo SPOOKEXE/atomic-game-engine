@@ -6,6 +6,7 @@
 #include "SurfaceMaskGrid.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/Log.hpp>
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
@@ -23,13 +24,17 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <spdlog/logger.h>
+#include <spdlog/sinks/ringbuffer_sink.h>
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <memory>
 #include <numbers>
 #include <random>
 #include <string>
+#include <string_view>
 
 TEST_SUITE_ID("engine.scene.surface-masks")
 
@@ -50,6 +55,24 @@ namespace {
 	const Vector3 UP{0.0f, 1.0f, 0.0f};
 	const Name GRASS("surface_masks_test.Grass");
 	const Name ROCK("surface_masks_test.Rock");
+
+	// What the log said since this was made, while it lives.
+	struct Heard {
+		std::shared_ptr<spdlog::sinks::ringbuffer_sink_mt> Sink =
+			std::make_shared<spdlog::sinks::ringbuffer_sink_mt>(64);
+		Heard() {
+			engine::core::Log::Logger().sinks().push_back(Sink);
+		}
+		~Heard() {
+			std::erase(engine::core::Log::Logger().sinks(), Sink);
+		}
+		size_t Count(std::string_view words) const {
+			size_t count = 0;
+			for (const std::string &line : Sink->last_formatted())
+				count += line.find(words) != std::string::npos ? 1 : 0;
+			return count;
+		}
+	};
 
 	Entity Block(Store &store, const Vector3 &size, const CFrame &frame = {}, Name mesh = {}) {
 		RegisterSceneClasses();
@@ -509,6 +532,27 @@ TEST_CASE("paint that lies about its part's size costs what its tiles do", "[sce
 	}
 	CHECK(SampleSurfaceMask(store, part, GRASS, {0.0f, 0.5f, 0.0f}) == 1.0f);
 	CHECK(Clock::now() - began < std::chrono::seconds(20));
+}
+
+TEST_CASE("paint that cannot be laid anew stays, and the log names its part", "[scene][surface-masks]") {
+	Store store("surface_masks.kept");
+	const Entity block = Block(store, {4.0f, 1.0f, 4.0f});
+	store.SetInstanceName(block, "Lawn");
+	REQUIRE(FillSurface(store, block, GRASS, 1.0f, UP).Surfaces == 1);
+	const Heard heard;
+	REQUIRE(SetMaskCellSize(store, block, 0.5f));
+	CHECK(heard.Count("stays as it was") == 0);
+
+	// Painted at the least size there is, so each cell would now cover thousands.
+	SurfaceMasks masks = *store.Get<SurfaceMasks>(block);
+	masks.PaintedSize = {};
+	store.Set(block, masks);
+	CHECK_FALSE(SetMaskCellSize(store, block, 0.25f));
+	CHECK(heard.Count("Lawn' stays as it was: it cannot be laid out for the new cell size") == 1);
+	CHECK(FillSurface(store, block, GRASS, 1.0f, UP).Refused == 1);
+	CHECK(heard.Count("Lawn' stays as it was: it cannot be laid out for the part's new size") == 1);
+	CHECK(heard.Count("stays as it was") == 2);
+	CHECK(BytesOf(*store.Get<SurfaceMasks>(block)) == BytesOf(masks));
 }
 
 TEST_CASE("a side of no thickness is painted, resized and measured", "[scene][surface-masks]") {

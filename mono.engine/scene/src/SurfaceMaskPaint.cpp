@@ -5,6 +5,7 @@
 
 #include "SurfaceMaskGrid.hpp"
 
+#include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/core/math/Triangles.hpp>
 #include <engine/ecs/Store.hpp>
@@ -15,6 +16,7 @@
 #include <array>
 #include <numbers>
 #include <span>
+#include <string_view>
 #include <vector>
 
 namespace engine::scene {
@@ -304,15 +306,28 @@ namespace engine::scene {
 			return next;
 		}
 
+		// Says that an instance keeps the paint it has, because it could not be laid
+		// over new cells. Its author sees no other reason.
+		void WarnKept(const ecs::Store &store, ecs::Entity holder, std::string_view change) {
+			ENGINE_WARN(
+				"the paint of '{}' stays as it was: it cannot be laid out for {} within what one instance "
+				"holds",
+				store.GetFullName(holder),
+				change
+			);
+		}
+
 		// The paint an edit starts from, laid anew when the part changed size.
-		// Nothing when it would not fit. Writes nothing, because its callers hold a
+		// Nothing, with a warning, when it would not fit. Writes nothing, because its callers hold a
 		// placed surface.
 		std::optional<SurfaceMasks> MasksToEdit(const ecs::Store &store, ecs::Entity holder) {
 			const SurfaceMasks *held = store.Get<SurfaceMasks>(holder);
 			if (held == nullptr) return Unpainted(store, holder);
 			if (!Resized(store, holder, *held)) return *held;
 			const core::Vector3 size = detail::PaintedSizeFor(store.Get<Bounds>(holder)->HalfExtent * 2.0f);
-			return LaidAnew(*held, held->CellSize, size);
+			std::optional<SurfaceMasks> next = LaidAnew(*held, held->CellSize, size);
+			if (!next) WarnKept(store, holder, "the part's new size");
+			return next;
 		}
 
 		// Merges what was gathered for one instance and writes it.
@@ -694,7 +709,10 @@ namespace engine::scene {
 		if (held->CellSize == cellSize) return true;
 		const core::Vector3 size = Unpainted(store, holder).PaintedSize;
 		std::optional<SurfaceMasks> next = LaidAnew(*held, cellSize, size);
-		if (!next) return false;
+		if (!next) {
+			WarnKept(store, holder, "the new cell size");
+			return false;
+		}
 		StampUnstored(*next, detail::TakeMaskRevision(store));
 		detail::StoreMasks(store, holder, std::move(*next));
 		return true;

@@ -1,6 +1,7 @@
 #include "StreamState.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/Log.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Property.hpp>
@@ -109,7 +110,16 @@ namespace engine::vegetation {
 				layer.Enabled = reader.ReadBool();
 				ClampLayer(layer);
 				// More than its property takes.
-				if (layer.Species.size() > MAXIMUM_RECIPE_BYTES) layer.Species.clear();
+				if (layer.Species.size() > MAXIMUM_RECIPE_BYTES) {
+					ENGINE_WARN(
+						"the vegetation layer over '{}' grows nothing: its species are {} bytes of text and "
+						"{} is the most",
+						layer.Mask.Text(),
+						layer.Species.size(),
+						MAXIMUM_RECIPE_BYTES
+					);
+					layer.Species.clear();
+				}
 			}
 		}
 
