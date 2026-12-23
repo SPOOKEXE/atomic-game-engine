@@ -99,6 +99,38 @@ TEST_CASE("an attachment on nothing keeps its local frame", "[scene][attachments
 	CHECK(store.Get<Attachment>(point)->WorldFrame.Position.Y == Approx(2.0f));
 }
 
+TEST_CASE("an attachment under others is placed by the part above them all", "[scene][attachments]") {
+	Store store = Fresh("attachments.nested");
+	Entity part = NULL_ENTITY;
+	const Entity point = Rig(store, Vector3{10.0f, 0.0f, -4.0f}, Vector3{0.0f, 6.0f, 0.0f}, part);
+	// A quarter turn about Y, so the order of the frames shows.
+	store.GetMutable<Attachment>(point)->Frame =
+		CFrame(Vector3{0.0f, 6.0f, 0.0f}) * CFrame::FromAxisAngle(Vector3{0.0f, 1.0f, 0.0f}, 1.57079633f);
+	const Entity tip = store.CreateInstance(engine::scene::AttachmentClass(), "Tip");
+	REQUIRE(store.SetParent(tip, point));
+	store.GetMutable<Attachment>(tip)->Frame = CFrame(Vector3{2.0f, 1.0f, 0.0f});
+	const auto placed = [&](const Vector3 &expected) {
+		ResolveAttachments(store);
+		const Vector3 at = store.Get<Attachment>(tip)->WorldFrame.Position;
+		CHECK((at - expected).Magnitude() < 1.0e-4f);
+		CHECK((ResolveAttachment(store, tip).Position - expected).Magnitude() < 1.0e-4f);
+	};
+	placed({10.0f, 7.0f, -6.0f});
+
+	// One pass is enough, whichever row it meets first.
+	store.GetMutable<Transform>(part)->Frame = CFrame(Vector3{});
+	placed({0.0f, 7.0f, -2.0f});
+	store.GetMutable<Attachment>(point)->Frame = CFrame(Vector3{1.0f, 0.0f, 0.0f});
+	placed({3.0f, 1.0f, 0.0f});
+
+	CFrame local;
+	CHECK(engine::scene::AttachmentPart(store, tip, local) == part);
+	CHECK(local.Position.X == Approx(3.0f));
+	REQUIRE(store.SetParent(point, NULL_ENTITY));
+	CHECK(engine::scene::AttachmentPart(store, tip, local) == NULL_ENTITY);
+	placed({3.0f, 1.0f, 0.0f});
+}
+
 // --- the signal ---------------------------------------------------------------
 
 TEST_CASE("resolving reports the attachments that moved", "[scene][attachments]") {

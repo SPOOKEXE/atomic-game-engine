@@ -47,6 +47,20 @@ number rules out.
   on equal revisions meaning equal rows.
 - `DecalInstance` has no padding, because its bytes are compared.
 
+## Effects made of parts
+
+- `VisualEffects.hpp` states the rules: what an event does follows from its target's
+  class, the authored parts are never written, and playing is a replicated row anchored
+  to a tick. Everything else is `EffectRuns`, which belongs to one machine.
+- `StepEffects` runs before `RefreshEmitters` on each machine that draws. A server does
+  not run it.
+- Births and deaths are of particles the host follows itself, by `FollowBirth` and
+  `FollowStep`, which call what the pool's own step calls. Nothing is read back from the
+  device. Change how a particle is born or moves and the followed ones follow.
+- A burst with a place of its own is a `ParticleBirths` row, read by the host step and by
+  `particle-emission.comp`. A particle finds its row by its number among those asked for,
+  so both count births in one order: the rate's first, then those asked for.
+
 ## Absent on purpose
 
 Particle collision and `WindAffectsDrag` are not declared. A property nothing reads
@@ -60,8 +74,8 @@ Not `render`, `assets` or `physics`. The host turns the stream into a
 
 ## What replicates
 
-`ParticleEmitter`, `ParticleMesh`, `Beam`, `Trail`, `Decal`, `Texture` and `ProjectedDecal` cross to
-clients, and only the authored half:
+`ParticleEmitter`, `ParticleMesh`, `Beam`, `Trail`, `Decal`, `Texture`, `ProjectedDecal`,
+`VisualEffect`, `EffectEvent` and `EffectPlayback` cross to clients, and only what is authored:
 
 - They are observed, never signed: they are the widest rows in the engine and are written about once.
 - The particle pool, `EmitterSlot`, `TrailHistory`, `RibbonBuffer`, `DecalPool` and

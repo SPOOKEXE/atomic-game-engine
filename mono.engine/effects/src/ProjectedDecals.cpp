@@ -2,6 +2,7 @@
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/ProjectedDecals.hpp>
+#include <engine/scene/Attachments.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/Tagging.hpp>
@@ -220,7 +221,7 @@ namespace engine::effects {
 		const auto *tags = store.Resource<scene::TagTable>();
 
 		store.Query<const ProjectedDecal, const scene::Attachment>().Without<scene::OutsideWorld>().Each(
-			[&](Entity entity, const ProjectedDecal &decal, const scene::Attachment &point) {
+			[&](Entity entity, const ProjectedDecal &decal, const scene::Attachment &) {
 				const auto *fade = store.Get<DecalFade>(entity);
 				const float shown =
 					fade == nullptr || fade->Shown < 0.0f ? (decal.Enabled ? 1.0f : 0.0f) : fade->Shown;
@@ -228,11 +229,11 @@ namespace engine::effects {
 				DecalInstance instance = LookOf(decal, tags);
 				instance.Opacity *= shown;
 				if (!Paints(decal, instance)) return;
-				const Entity parent = store.ParentOf(entity);
-				CFrame part;
+				CFrame local, part;
+				const Entity parent = scene::AttachmentPart(store, entity, local);
 				const bool attached = parent != ecs::NULL_ENTITY && scene::RenderFrameOf(store, parent, part);
 				if (!attached && decal.Receivers == DecalReceivers::ParentOnly) return;
-				instance.Frame = attached ? part * point.Frame : point.Frame;
+				instance.Frame = attached ? part * local : local;
 				instance.Owner = attached ? parent.Id : 0;
 				output.push_back(instance);
 			}

@@ -23,6 +23,7 @@
 #include <engine/effects/Particles.hpp>
 #include <engine/effects/Registration.hpp>
 #include <engine/effects/Ribbon.hpp>
+#include <engine/effects/VisualEffects.hpp>
 #include <engine/gui/Animation.hpp>
 #include <engine/gui/Compile.hpp>
 #include <engine/gui/Components.hpp>
@@ -480,7 +481,8 @@ TEST_CASE("every interface, script and effect component is classified", "[client
 			// What each machine that draws makes for itself.
 			name == "effects.EmitterSlot" || name == "effects.ParticleSystem" ||
 			name == "effects.RibbonBuffer" || name == "effects.BeamCadenceCache" ||
-			name == "effects.TrailHistory" || name == "effects.DecalFade" || name == "effects.DecalPool";
+			name == "effects.TrailHistory" || name == "effects.DecalFade" || name == "effects.DecalPool" ||
+			name == "effects.EffectRuns";
 
 		CHECK((excluded == (Row(name) == nullptr)));
 	}
@@ -644,6 +646,12 @@ TEST_CASE("an effect authored on the authority arrives with its settings", "[cli
 	link.World.GetMutable<engine::effects::ParticleEmitter>(emitter)->Rate = 7.0f;
 	const auto shard = Name("shard.amesh");
 	REQUIRE(link.World.SetProperty(emitter, Name("Mesh"), &shard, sizeof(shard)));
+	const Entity effect = make("VisualEffect", "Blast");
+	link.World.GetMutable<engine::effects::VisualEffect>(effect)->Duration = 3.0f;
+	const Entity event = make("EffectEvent", "Smoke");
+	REQUIRE(link.World.SetParent(event, effect));
+	link.World.GetMutable<engine::effects::EffectEvent>(event)->Target = emitter;
+	link.World.GetMutable<engine::effects::EffectEvent>(event)->Count = 12;
 
 	REQUIRE(link.Join());
 	link.Settle();
@@ -658,6 +666,22 @@ TEST_CASE("an effect authored on the authority arrives with its settings", "[cli
 	REQUIRE(link.Replica.Get<engine::effects::ParticleEmitter>(emitter) != nullptr);
 	REQUIRE(link.Replica.Get<engine::effects::ParticleMesh>(emitter) != nullptr);
 	CHECK(link.Replica.Get<engine::effects::ParticleMesh>(emitter)->Mesh == shard);
+	REQUIRE(link.Replica.Get<engine::effects::VisualEffect>(effect) != nullptr);
+	CHECK(link.Replica.Get<engine::effects::VisualEffect>(effect)->Duration == 3.0f);
+	REQUIRE(link.Replica.Get<engine::effects::EffectEvent>(event) != nullptr);
+	CHECK(link.Replica.Get<engine::effects::EffectEvent>(event)->Target == emitter);
+	CHECK(link.Replica.Get<engine::effects::EffectEvent>(event)->Count == 12);
+
+	// Playing is a row like any other, so a watching client is told of it.
+	REQUIRE(engine::effects::PlayEffect(link.World, effect));
+	link.Settle();
+	const auto *play = link.Replica.Get<engine::effects::EffectPlayback>(effect);
+	REQUIRE(play != nullptr);
+	CHECK(play->Playing);
+	CHECK(play->Revision == link.World.Get<engine::effects::EffectPlayback>(effect)->Revision);
+	REQUIRE(engine::effects::StopEffect(link.World, effect));
+	link.Settle();
+	CHECK_FALSE(link.Replica.Get<engine::effects::EffectPlayback>(effect)->Playing);
 
 	// One switched while a client watches, and one made then.
 	link.World.GetMutable<engine::effects::ParticleEmitter>(emitter)->Rate = 30.0f;

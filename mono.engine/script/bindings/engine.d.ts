@@ -986,6 +986,7 @@ declare namespace Enum {
 	interface DominantAxis extends EnumItem { readonly __enum: "DominantAxis"; }
 	interface EasingDirection extends EnumItem { readonly __enum: "EasingDirection"; }
 	interface EasingStyle extends EnumItem { readonly __enum: "EasingStyle"; }
+	interface EffectTrigger extends EnumItem { readonly __enum: "EffectTrigger"; }
 	interface ElasticBehavior extends EnumItem { readonly __enum: "ElasticBehavior"; }
 	interface FillDirection extends EnumItem { readonly __enum: "FillDirection"; }
 	interface FinishRecordingOperation extends EnumItem { readonly __enum: "FinishRecordingOperation"; }
@@ -1305,6 +1306,11 @@ declare namespace Enum {
 		readonly Back: EasingStyle;
 		readonly Elastic: EasingStyle;
 		readonly Bounce: EasingStyle;
+	};
+	const EffectTrigger: {
+		readonly Time: EffectTrigger;
+		readonly ParticleBorn: EffectTrigger;
+		readonly ParticleDied: EffectTrigger;
 	};
 	const ElasticBehavior: {
 		readonly WhenScrollable: ElasticBehavior;
@@ -4508,6 +4514,33 @@ declare interface ProjectedDecal extends Attachment {
 	Transparency: number;
 }
 
+declare interface VisualEffect extends Attachment {
+	AutoPlay: boolean;
+	Duration: number;
+	Looped: boolean;
+	readonly Playing: boolean;
+	readonly TimeLength: number;
+	readonly TimePosition: number;
+	TimeScale: number;
+	Play(): void;
+	Stop(clear?: boolean): void;
+}
+
+declare interface EffectEvent extends Instance {
+	Chance: number;
+	Count: number;
+	Duration: number;
+	Enabled: boolean;
+	FadeTime: number;
+	Interval: number;
+	Repeat: number;
+	Source: Instance;
+	Target: Instance;
+	Time: number;
+	Trigger: Enum.EffectTrigger;
+	VelocityInheritance: number;
+}
+
 declare interface GuiBase extends Instance {
 }
 
@@ -7128,6 +7161,8 @@ declare const Instance: {
 		(className: "Decal", parent?: Instance): Decal;
 		(className: "Texture", parent?: Instance): Texture;
 		(className: "ProjectedDecal", parent?: Instance): ProjectedDecal;
+		(className: "VisualEffect", parent?: Instance): VisualEffect;
+		(className: "EffectEvent", parent?: Instance): EffectEvent;
 		(className: "SelectionBox", parent?: Instance): SelectionBox;
 		(className: "SelectionSphere", parent?: Instance): SelectionSphere;
 		(className: "BoxHandleAdornment", parent?: Instance): BoxHandleAdornment;

@@ -66,11 +66,14 @@ namespace engine::replication {
 		constexpr std::string_view EFFECT_COMPONENTS[] = {
 			"effects.Beam",
 			"effects.Decal",
+			"effects.EffectEvent",
+			"effects.EffectPlayback",
 			"effects.ParticleEmitter",
 			"effects.ParticleMesh",
 			"effects.ProjectedDecal",
 			"effects.Texture",
-			"effects.Trail"
+			"effects.Trail",
+			"effects.VisualEffect"
 		};
 		bool PartOfAnEffect(std::string_view component) {
 			for (const std::string_view named : EFFECT_COMPONENTS)

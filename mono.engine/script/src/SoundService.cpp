@@ -190,7 +190,7 @@ namespace engine::script {
 			PlayLocalSound(call);
 		}
 
-		constexpr std::array<InstanceMethod, 3> METHODS{{
+		constexpr std::array<InstanceMethod, 3> SOUND_SERVICE_METHODS{{
 			{"GetListener", GetListener, "SoundService"},
 			{"PlayLocalSound", PlayLocal, "SoundService"},
 			{"SetListener", SetListener, "SoundService"},
@@ -198,6 +198,6 @@ namespace engine::script {
 	}
 
 	std::span<const InstanceMethod> SoundServiceInstanceMethods() {
-		return METHODS;
+		return SOUND_SERVICE_METHODS;
 	}
 }

@@ -21,6 +21,10 @@
 
 #include <cstdint>
 
+namespace engine::ecs {
+	class Store;
+}
+
 namespace engine::world {
 
 	// One world's anchor to real time. Not replicated: each process keeps its
@@ -72,6 +76,13 @@ namespace engine::world {
 	// `world.AuthorityTick`. Idempotent. Called
 	// with the mailbox types, so everything that touches a world has them.
 	void RegisterWallClockTypes();
+
+	// Seconds since something was anchored to a tick, never below zero.
+	//
+	// @param step    Seconds a tick of the machine that wrote the anchor takes.
+	// @param ownTick Whether that is this machine. If not the tick is the authority's,
+	//                and this machine's clock carries the time on between messages.
+	double SecondsSinceTick(const ecs::Store &store, uint64_t tick, double step, bool ownTick);
 
 	// The machine's Unix time now, in seconds with millisecond resolution.
 	double SampleUnixSeconds();

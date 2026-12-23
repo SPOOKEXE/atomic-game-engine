@@ -2505,6 +2505,11 @@ namespace engine::render {
 			SDL_GPUTransferBuffer *EmitWorkStaging = nullptr;
 			uint32_t EmitWorkCapacity = 0;
 
+			// Bursts that start somewhere else than their emitter, made for the first.
+			SDL_GPUBuffer *Births = nullptr;
+			SDL_GPUTransferBuffer *BirthStaging = nullptr;
+			uint32_t BirthCapacity = 0;
+
 			// The two tables the step reads by block index, and the one staging
 			// staging records that feed them.
 			//
@@ -2569,6 +2574,7 @@ namespace engine::render {
 			uint32_t WorkUpdates = 0;
 			uint32_t EmitWorkItems = 0;
 			uint32_t EmitWorkUpdates = 0;
+			uint32_t BirthRows = 0;
 			uint32_t ParamUpdates = 0;
 			uint32_t CurveUpdates = 0;
 			float Delta = 0.0f;
@@ -2661,7 +2667,11 @@ namespace engine::render {
 		bool ReserveParticlePool(uint32_t slots, SDL_GPUCommandBuffer *command);
 		bool PrepareParticleTimeline(const View &view, SDL_GPUCommandBuffer *command);
 		bool ReserveParticleTables(uint32_t blocks, SDL_GPUCommandBuffer *command);
-		bool ReserveParticleStaging(uint32_t workItems, uint32_t emitters);
+		bool ReserveParticleStaging(uint32_t workItems, uint32_t emitters, uint32_t births);
+		// Writes the bursts that start somewhere else for `particle-emission.comp`.
+		//
+		// @return How many rows it wrote.
+		uint32_t StageParticleBirths(std::span<const effects::ParticleBirths> births);
 		//@}
 
 		// Runs changed-state uploads, emission and integration in the frame's

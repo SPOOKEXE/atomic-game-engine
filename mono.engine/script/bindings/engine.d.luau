@@ -1057,6 +1057,9 @@ end
 declare extern type Enum_EasingStyle extends EnumItem with
 end
 
+declare extern type Enum_EffectTrigger extends EnumItem with
+end
+
 declare extern type Enum_ElasticBehavior extends EnumItem with
 end
 
@@ -1576,6 +1579,11 @@ declare Enum: {
 		Back: Enum_EasingStyle,
 		Elastic: Enum_EasingStyle,
 		Bounce: Enum_EasingStyle,
+	},
+	EffectTrigger: {
+		Time: Enum_EffectTrigger,
+		ParticleBorn: Enum_EffectTrigger,
+		ParticleDied: Enum_EffectTrigger,
 	},
 	ElasticBehavior: {
 		WhenScrollable: Enum_ElasticBehavior,
@@ -4848,6 +4856,33 @@ declare extern type ProjectedDecal extends Attachment with
 	Transparency: number
 end
 
+declare extern type VisualEffect extends Attachment with
+	AutoPlay: boolean
+	Duration: number
+	Looped: boolean
+	read Playing: boolean
+	read TimeLength: number
+	read TimePosition: number
+	TimeScale: number
+	function Play(self): ()
+	function Stop(self, clear: boolean?): ()
+end
+
+declare extern type EffectEvent extends Instance with
+	Chance: number
+	Count: number
+	Duration: number
+	Enabled: boolean
+	FadeTime: number
+	Interval: number
+	Repeat: number
+	Source: Instance
+	Target: Instance
+	Time: number
+	Trigger: Enum_EffectTrigger
+	VelocityInheritance: number
+end
+
 declare extern type GuiBase extends Instance with
 end
 
@@ -7850,6 +7885,8 @@ type CreatableInstances = {
 	Decal: Decal,
 	Texture: Texture,
 	ProjectedDecal: ProjectedDecal,
+	VisualEffect: VisualEffect,
+	EffectEvent: EffectEvent,
 	SelectionBox: SelectionBox,
 	SelectionSphere: SelectionSphere,
 	BoxHandleAdornment: BoxHandleAdornment,

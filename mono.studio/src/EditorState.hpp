@@ -11,6 +11,7 @@
 //
 // @tier L13 · client
 
+#include "EffectTimeline.hpp"
 #include "LocalizationPanel.hpp"
 #include "MaterialGraphPanel.hpp"
 #include "PhysicsSettings.hpp"
@@ -252,6 +253,7 @@ namespace studio {
 		ScriptEditCapture ScriptEdits;
 		LocalizationPanel Localization;
 		MaterialGraphPanel MaterialGraph;
+		EffectTimelinePanel EffectTimeline;
 		StreamingPanel Streaming;
 		PhysicsSettingsPanel PhysicsSettings;
 		// The document the Render Pipeline panel edits. Its canvas is drawn by

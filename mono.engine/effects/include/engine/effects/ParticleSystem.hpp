@@ -70,6 +70,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <unordered_map>
 #include <vector>
 
 namespace engine::ecs {
@@ -573,6 +574,54 @@ namespace engine::effects {
 		uint32_t SpawnsDropped = 0;
 	};
 
+	// Where a burst starts instead of at its emitter.
+	//
+	// @since v0.28
+	struct ParticleStart {
+		// The point in the world the emitter's shape is laid around, when `Placed`.
+		core::Vector3 Position;
+		// Added to what each particle starts with, in the world.
+		core::Vector3 Velocity;
+		// The `VisualEffect` that wants to know of each birth and death.
+		ecs::Entity Follower = ecs::NULL_ENTITY;
+		bool Placed = false;
+	};
+
+	// A burst with a `ParticleStart`, from the ask until every machine that steps the
+	// pool has had time to see it.
+	//
+	// The particles are told from the block's others by their place among those asked
+	// for, which both the host and the device count.
+	//
+	// @since v0.28
+	struct ParticleBirths {
+		ecs::Entity Emitter = ecs::NULL_ENTITY;
+		ParticleStart Start;
+		uint32_t Count = 0;
+		// Asked for before these: on the emitter's row, and once `Resolved` of the
+		// block's whole tenancy.
+		uint32_t First = 0;
+		// Whose block they went to. Meaningless until `Resolved`.
+		//@{
+		uint32_t Block = 0;
+		uint32_t Generation = 0;
+		//@}
+		// The number of the first one, as `ParticleState::Seed` has it. A device pool
+		// knows it only for an emitter with no rate of its own.
+		uint32_t Index = 0;
+		// Seconds since the block took them.
+		float Age = 0.0f;
+		bool Resolved = false;
+		// Whether `Index` is known, which on a host pool is once they are born.
+		bool Numbered = false;
+	};
+
+	// The most bursts with a start in flight in one world.
+	inline constexpr size_t MAX_PARTICLE_BIRTHS = 1024;
+	// How long one is kept, in seconds: longer than a renderer goes without looking at
+	// a world it draws.
+	inline constexpr float PARTICLE_BIRTH_SECONDS = 0.5f;
+
 	// The pool, the blocks, and the two passes' scratch.
 	//
 	// @since v0.10
@@ -602,6 +651,13 @@ namespace engine::effects {
 		// particle to expire. This keeps retirement proportional to emitters that
 		// are actually stopping instead of restoring an all-emitter CPU step.
 		std::vector<uint32_t> RetiringBlocks;
+
+		// Bursts that start somewhere else than their emitter. See `EmitParticlesAt`.
+		std::vector<ParticleBirths> Births;
+
+		// The particles each emitter is about to be asked for, by its id. See
+		// `ReserveParticles`.
+		std::unordered_map<uint64_t, uint32_t> Reserved;
 
 		// The immediate parent used to resolve each block's cached frame.
 		//
@@ -779,6 +835,31 @@ namespace engine::effects {
 	// @param count   How many particles to request.
 	// @return False when the entity is not a ParticleEmitter.
 	bool EmitParticles(ecs::Store &store, ecs::Entity emitter, uint32_t count);
+
+	// Asks for a burst that starts somewhere else, or whose particles an effect
+	// follows. They are `EmitParticles`' in every other way: one block, one pool.
+	//
+	// @return `false` for anything but an emitter, and when `MAX_PARTICLE_BIRTHS` are
+	//         already in flight.
+	bool EmitParticlesAt(ecs::Store &store, ecs::Entity emitter, uint32_t count, const ParticleStart &start);
+
+	// Says how many particles an emitter will be asked for before the first of them
+	// dies, so that the block it is given holds them all. Zero forgets it.
+	void ReserveParticles(ecs::Store &store, ecs::Entity emitter, uint32_t count);
+
+	// Makes on the host the state one of a burst's particles was born with, exactly as
+	// the pool does. For whoever wants to know where it goes without asking a device.
+	//
+	// @param at Which of the burst's.
+	// @return `false` when its block has gone to another emitter.
+	bool
+	FollowBirth(const ParticleSystem &system, const ParticleBirths &births, uint32_t at, ParticleState &out);
+
+	// Moves such a particle on.
+	//
+	// @return `false` when it has died, or when its block was cleared, in which case its
+	//         `Lifetime` is zero. A block given back unasked has outlived its particles.
+	bool FollowStep(const ParticleSystem &system, uint32_t block, float delta, ParticleState &state);
 
 	// Clears every live particle owned by an emitter on the next refresh.
 	//

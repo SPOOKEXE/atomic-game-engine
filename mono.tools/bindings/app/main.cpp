@@ -4448,6 +4448,10 @@ declare task: {
 				out << "\tfunction GetInsetArea(self, screenInsets: Enum_ScreenInsets): Rect\n";
 				out << "\tfunction IsTenFootInterface(self): boolean\n";
 			}
+			if (name == "VisualEffect") {
+				out << "\tfunction Play(self): ()\n";
+				out << "\tfunction Stop(self, clear: boolean?): ()\n";
+			}
 			if (name == "Sound") {
 				for (const char *method : {"Play", "Pause", "Resume", "Stop"})
 					out << "\tfunction " << method << "(self): ()\n";
@@ -8160,6 +8164,10 @@ declare const task: {
 				out << "\tGetGuiInset(): [Vector2, Vector2];\n";
 				out << "\tGetInsetArea(screenInsets: Enum.ScreenInsets): Rect;\n";
 				out << "\tIsTenFootInterface(): boolean;\n";
+			}
+			if (name == "VisualEffect") {
+				out << "\tPlay(): void;\n";
+				out << "\tStop(clear?: boolean): void;\n";
 			}
 			if (name == "Sound") {
 				for (const char *method : {"Play", "Pause", "Resume", "Stop"})

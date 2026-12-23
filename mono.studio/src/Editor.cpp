@@ -3693,6 +3693,7 @@ namespace studio {
 				view.ParticlePool = DrawnParticles->Pool;
 				view.ParticleBlocks = DrawnParticles->BlockCount;
 				view.ParticleOrigin = DrawnParticles->Origin;
+				view.ParticleBirths = DrawnParticles->Births;
 			}
 			// Every surface and nested camera in this render reads the same prepared
 			// displayed pool. `Renderer::PrepareParticles` consumes the delta on the

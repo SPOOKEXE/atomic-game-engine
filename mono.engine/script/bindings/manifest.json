@@ -3642,6 +3642,55 @@
 			]
 		},
 		{
+			"name": "VisualEffect",
+			"parent": "Attachment",
+			"constructible": true,
+			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "effects.EffectPlayback", "effects.VisualEffect", "scene.Attachment"],
+			"properties": [
+				{"name": "AutoPlay", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["effects.VisualEffect"], "writes": ["effects.VisualEffect"]},
+				{"name": "CFrame", "type": "CFrame", "kind": "field", "bytes": 28, "writable": true, "nullable": false, "reads": ["scene.Attachment"], "writes": ["scene.Attachment"]},
+				{"name": "ClassName", "type": "Name", "kind": "computed", "bytes": 4, "writable": false, "nullable": false, "reads": ["ecs.InstanceClass"], "writes": []},
+				{"name": "Duration", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["effects.VisualEffect"], "writes": ["effects.VisualEffect"]},
+				{"name": "Looped", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["effects.VisualEffect"], "writes": ["effects.VisualEffect"]},
+				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
+				{"name": "Parent", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["ecs.Hierarchy"], "writes": ["ecs.Hierarchy"]},
+				{"name": "Playing", "type": "bool", "kind": "computed", "bytes": 1, "writable": false, "nullable": false, "reads": ["effects.EffectPlayback", "effects.VisualEffect"], "writes": []},
+				{"name": "Position", "type": "Vector3", "kind": "computed", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.Attachment"], "writes": ["scene.Attachment"]},
+				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
+				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
+				{"name": "TimeLength", "type": "double", "kind": "computed", "bytes": 8, "writable": false, "nullable": false, "reads": ["effects.EffectPlayback", "effects.VisualEffect"], "writes": []},
+				{"name": "TimePosition", "type": "double", "kind": "computed", "bytes": 8, "writable": false, "nullable": false, "reads": ["effects.EffectPlayback", "effects.VisualEffect"], "writes": []},
+				{"name": "TimeScale", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["effects.VisualEffect"], "writes": ["effects.VisualEffect"]},
+				{"name": "WorldCFrame", "type": "CFrame", "kind": "computed", "bytes": 28, "writable": false, "nullable": false, "reads": ["scene.Attachment"], "writes": []},
+				{"name": "WorldPosition", "type": "Vector3", "kind": "computed", "bytes": 12, "writable": false, "nullable": false, "reads": ["scene.Attachment"], "writes": []}
+			]
+		},
+		{
+			"name": "EffectEvent",
+			"parent": "Instance",
+			"constructible": true,
+			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "effects.EffectEvent"],
+			"properties": [
+				{"name": "Chance", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["effects.EffectEvent"], "writes": ["effects.EffectEvent"]},
+				{"name": "ClassName", "type": "Name", "kind": "computed", "bytes": 4, "writable": false, "nullable": false, "reads": ["ecs.InstanceClass"], "writes": []},
+				{"name": "Count", "type": "int32", "kind": "computed", "bytes": 4, "writable": true, "nullable": false, "reads": ["effects.EffectEvent"], "writes": ["effects.EffectEvent"]},
+				{"name": "Duration", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["effects.EffectEvent"], "writes": ["effects.EffectEvent"]},
+				{"name": "Enabled", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["effects.EffectEvent"], "writes": ["effects.EffectEvent"]},
+				{"name": "FadeTime", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["effects.EffectEvent"], "writes": ["effects.EffectEvent"]},
+				{"name": "Interval", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["effects.EffectEvent"], "writes": ["effects.EffectEvent"]},
+				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
+				{"name": "Parent", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["ecs.Hierarchy"], "writes": ["ecs.Hierarchy"]},
+				{"name": "Repeat", "type": "int32", "kind": "computed", "bytes": 4, "writable": true, "nullable": false, "reads": ["effects.EffectEvent"], "writes": ["effects.EffectEvent"]},
+				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
+				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
+				{"name": "Source", "type": "Instance", "kind": "field", "bytes": 8, "writable": true, "nullable": false, "reads": ["effects.EffectEvent"], "writes": ["effects.EffectEvent"]},
+				{"name": "Target", "type": "Instance", "kind": "field", "bytes": 8, "writable": true, "nullable": false, "reads": ["effects.EffectEvent"], "writes": ["effects.EffectEvent"]},
+				{"name": "Time", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["effects.EffectEvent"], "writes": ["effects.EffectEvent"]},
+				{"name": "Trigger", "type": "enum", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "enum": "EffectTrigger", "reads": ["effects.EffectEvent"], "writes": ["effects.EffectEvent"]},
+				{"name": "VelocityInheritance", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["effects.EffectEvent"], "writes": ["effects.EffectEvent"]}
+			]
+		},
+		{
 			"name": "GuiBase",
 			"parent": "Instance",
 			"constructible": false,
@@ -7033,6 +7082,7 @@
 		{"name": "DominantAxis", "members": ["Width", "Height"]},
 		{"name": "EasingDirection", "members": ["In", "Out", "InOut"]},
 		{"name": "EasingStyle", "members": ["Linear", "Quad", "Cubic", "Quart", "Quint", "Sine", "Exponential", "Circular", "Back", "Elastic", "Bounce"]},
+		{"name": "EffectTrigger", "members": ["Time", "ParticleBorn", "ParticleDied"]},
 		{"name": "ElasticBehavior", "members": ["WhenScrollable", "Always", "Never"]},
 		{"name": "FillDirection", "members": ["Horizontal", "Vertical"]},
 		{"name": "FinishRecordingOperation", "members": ["Commit", "Cancel", "Append"]},

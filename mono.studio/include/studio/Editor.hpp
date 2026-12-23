@@ -1506,6 +1506,9 @@ namespace studio {
 
 		// The localization table of the active world, as messages by locales.
 		void DrawLocalizationTables();
+
+		// The events of the selected `VisualEffect` against time.
+		void DrawEffectTimelinePanel();
 		// The active world's streaming cells: their table, counters, checks, the
 		// edits to declarations and a budget from a recorded path.
 		void DrawWorldStreaming();
@@ -6726,6 +6729,7 @@ namespace studio {
 		bool ShowDatasets = false;
 		bool ShowDataStores = false;
 		bool ShowLocalization = false;
+		bool ShowEffectTimeline = false;
 		bool ShowWorldStreaming = false;
 		bool ShowStreamingCells = false;
 		bool ShowPhysicsSettings = false;

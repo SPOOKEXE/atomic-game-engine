@@ -54,13 +54,20 @@ const uint EMITTER_PENDING = 2u;
 const uint EMITTER_REQUESTED = 3u;
 const uint EMITTER_PHASE_PENDING = 4u;
 
+const uint BIRTH_WORDS = 10u;
+const uint BIRTH_PLACED = 1u << 31u;
+
 layout(set = 0, binding = 0) readonly buffer Work { uint words[]; } work_;
 layout(set = 0, binding = 1) readonly buffer Params { uint words[]; } params;
+// A burst that starts somewhere else than its emitter: block, generation, the first
+// of its requests, how many with `BIRTH_PLACED` when the point counts, the point, and
+// the velocity it adds.
+layout(set = 0, binding = 2) readonly buffer Births { uint words[]; } births;
 layout(set = 1, binding = 0) buffer States { uint words[]; } states;
 layout(set = 1, binding = 1) buffer Emitters { uint words[]; } emitters;
 
 layout(set = 2, binding = 0) uniform Step {
-	// x: elapsed simulation seconds. y: flat work item count.
+	// x: elapsed simulation seconds. y: flat work item count. z: births with a start.
 	vec4 Delta;
 } step_;
 
@@ -261,6 +268,34 @@ void Spawn(uint base, uint row, uint emitter, uint particle, uint generation) {
 	states.words[stateAt + STATE_ROTATION] = rotation;
 }
 
+// Moves a newborn to where its burst starts. `PlaceBirth` is the host's copy.
+void Place(uint base, uint row, uint burst) {
+	uint stateAt = row * STATE_WORDS;
+	vec3 velocity = vec3(
+		uintBitsToFloat(births.words[burst + 7u]),
+		uintBitsToFloat(births.words[burst + 8u]),
+		uintBitsToFloat(births.words[burst + 9u])
+	);
+	vec3 moved = vec3(0.0);
+	if ((births.words[burst + 3u] & BIRTH_PLACED) != 0u) {
+		moved = vec3(
+			uintBitsToFloat(births.words[burst + 4u]),
+			uintBitsToFloat(births.words[burst + 5u]),
+			uintBitsToFloat(births.words[burst + 6u])
+		) - ParamVector(base, PARAM_POSITION);
+	}
+	vec4 turn = ParamTurn(base);
+	vec3 offset = TurnedBy(vec4(-turn.xyz, turn.w), moved);
+	for (uint axis = 0u; axis < 3u; axis++) {
+		uint at = stateAt + STATE_VELOCITY + axis;
+		states.words[at] = floatBitsToUint(uintBitsToFloat(states.words[at]) + velocity[axis]);
+		at = stateAt + STATE_POSITION + axis;
+		states.words[at] = floatBitsToUint(uintBitsToFloat(states.words[at]) + moved[axis]);
+		at = stateAt + STATE_OFFSET + axis;
+		states.words[at] = floatBitsToUint(uintBitsToFloat(states.words[at]) + offset[axis]);
+	}
+}
+
 void main() {
 	uint item = gl_GlobalInvocationID.x;
 	if (item >= uint(step_.Delta.y)) {
@@ -313,6 +348,21 @@ void main() {
 	for (uint birth = 0u; birth < owed; birth++) {
 		uint particle = spawned++;
 		Spawn(base, first + particle % capacity, owner, particle, generation);
+	}
+
+	// The requested ones are the last born, in the order they were asked for. A burst is
+	// listed for a while and its requests are new only once.
+	uint bursts = uint(step_.Delta.z);
+	for (uint at = 0u; at < bursts; at++) {
+		uint burst = at * BIRTH_WORDS;
+		if (births.words[burst] != block || births.words[burst + 1u] != generation) continue;
+		uint from = max(births.words[burst + 2u], handledRequests);
+		uint count = births.words[burst + 3u] & ~BIRTH_PLACED;
+		uint to = min(births.words[burst + 2u] + count, requestedTotal);
+		for (uint request = from; request < to; request++) {
+			uint back = requestedTotal - request;
+			if (back <= capacity) Place(base, first + (spawned - back) % capacity, burst);
+		}
 	}
 
 	emitters.words[runtimeAt + EMITTER_GENERATION] = generation;
