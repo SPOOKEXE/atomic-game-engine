@@ -31,6 +31,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <functional>
 #include <map>
 #include <optional>
 #include <set>
@@ -51,6 +52,8 @@ namespace engine::scene {
 		// Ticks between two looks at what is within the margin, and before a subtree that
 		// was sent is compared with what it has become.
 		constexpr uint64_t LOOK_TICKS = 4;
+		// Subtrees that are made ready to be copied together.
+		constexpr size_t COPIED_AT_ONCE = 256;
 		constexpr uint64_t COMPARE_TICKS = 15;
 		// The same for a character that is past the margin, and between two of its poses.
 		constexpr uint64_t FAR_COMPARE_TICKS = 60;
@@ -218,11 +221,35 @@ namespace engine::scene {
 			return print;
 		}
 
+		bool MayBeCopied(const std::vector<Entity> &rows) {
+			return std::none_of(rows.begin(), rows.end(), [](Entity row) {
+				return row == NULL_ENTITY || ecs::Store::IsPredicted(row);
+			});
+		}
+
+		// A world copies are written from or read into, with the handles of all of them. They are
+		// made in one go, because `CreateAt` walks over every handle below the ones it makes.
+		class CopyScratch {
+		  public:
+			explicit CopyScratch(const std::vector<Entity> &rows) {
+				(void)World.SplitHandles(0);
+				Expect(rows);
+			}
+			void Expect(const std::vector<Entity> &rows) {
+				World.CreateAt(rows);
+			}
+			ecs::Store World{"shard-ghost"};
+		};
+
 		// A subtree as `Store::Shelve` writes one, with the real one left where it is.
-		bool CopyTree(const ecs::Store &store, const std::vector<Entity> &rows, core::ByteWriter &writer) {
-			ecs::Store scratch("shard-ghost");
-			(void)scratch.SplitHandles(0);
-			scratch.CreateAt(rows);
+		//
+		// @param scratch Expects these rows, and forgets them again.
+		bool CopyTree(
+			const ecs::Store &store,
+			const std::vector<Entity> &rows,
+			ecs::Store &scratch,
+			core::ByteWriter &writer
+		) {
 			static const ecs::Hierarchy BLANK{};
 			for (const Entity row : rows) {
 				for (const ecs::ComponentId id : store.ComponentsOf(row))
@@ -241,32 +268,28 @@ namespace engine::scene {
 			return true;
 		}
 
-		// Reads a copy into a world of its own, so what is wrong with it shows there.
+		// Reads a copy into another world, so what is wrong with it shows there.
 		//
-		// @param store Who numbers the bits.
+		// @param store   Who numbers the bits.
+		// @param scratch Expects these rows, and may have other copies in it.
 		bool ReadTree(
 			ecs::Store &store,
 			std::span<const std::byte> bytes,
 			ecs::Store &scratch,
 			const std::vector<Entity> &rows
 		) {
-			if (std::any_of(rows.begin(), rows.end(), [](Entity row) {
-					return row == NULL_ENTITY || ecs::Store::IsPredicted(row);
-				}))
-				return false;
-			(void)scratch.SplitHandles(0);
-			scratch.CreateAt(rows);
+			if (!MayBeCopied(rows)) return false;
 			core::ByteReader reader(bytes);
 			std::vector<Entity> roots;
 			if (!scratch.Unshelve(reader, roots) || roots.size() != 1 || roots.front() != rows.front())
 				return false;
 			const auto names = ReadBitNames(reader);
 			if (!names || !names->Known || !reader.AtEnd()) return false;
-			if (!std::all_of(
-					rows.begin(), rows.end(), [&](Entity row) { return scratch.ClassOf(row).IsValid(); }
-				) ||
-				!HasSoundBodies(scratch))
-				return false;
+			// Nothing but these, or a row of the next copy would come in with this one.
+			std::vector<Entity> named = rows, came = TreeOf(scratch, rows.front());
+			std::ranges::sort(named, {}, &Entity::Id);
+			std::ranges::sort(came, {}, &Entity::Id);
+			if (named != came || !HasSoundBodies(scratch, rows)) return false;
 			NumberBits(scratch, rows, *names, store);
 			return true;
 		}
@@ -605,15 +628,14 @@ namespace engine::scene {
 			core::ByteWriter copies;
 			uint32_t copied = 0;
 			bool all = true;
-			const auto copy = [&](uint64_t id) {
+			CopyScratch scratch({});
+			const auto copy = [&](uint64_t id, const std::vector<Entity> &rows) {
 				const Entity root{id};
-				if (!store.Alive(root) || !store.ClassOf(root).IsValid() || store.Has<ShardGhost>(root))
-					return;
-				const std::vector<Entity> rows = TreeOf(store, root);
 				SentTree tree;
 				tree.ComparedAt = tick;
 				core::ByteWriter bytes;
-				const bool fits = rows.size() <= limits::INSTANCES && CopyTree(store, rows, bytes) &&
+				const bool fits = rows.size() <= limits::INSTANCES &&
+								  CopyTree(store, rows, scratch.World, bytes) &&
 								  bytes.Size() <= limits::BYTES;
 				if (!fits) {
 					core::Metrics::Count("shard.ghosts.refused", 1.0);
@@ -644,13 +666,27 @@ namespace engine::scene {
 				copied++;
 				reader.Sent.insert_or_assign(id, std::move(tree));
 			};
-			for (const auto &entry : reader.Near) {
-				if (!all) break;
-				if (!reader.Sent.contains(entry.second)) copy(entry.second);
-			}
-			for (const uint64_t root : again) {
-				if (!all) break;
-				if (reader.Sent.contains(root)) copy(root);
+			std::vector<uint64_t> next;
+			for (const auto &entry : reader.Near)
+				if (!reader.Sent.contains(entry.second)) next.push_back(entry.second);
+			next.insert(next.end(), again.begin(), again.end());
+			for (size_t at = 0; all && at < next.size(); at += COPIED_AT_ONCE) {
+				std::vector<std::pair<uint64_t, std::vector<Entity>>> trees;
+				std::vector<Entity> expected;
+				for (size_t index = at; index < std::min(at + COPIED_AT_ONCE, next.size()); index++) {
+					const Entity root{next[index]};
+					if (!store.Alive(root) || !store.ClassOf(root).IsValid() || store.Has<ShardGhost>(root))
+						continue;
+					trees.emplace_back(root.Id, TreeOf(store, root));
+					const std::vector<Entity> &rows = trees.back().second;
+					if (rows.size() <= limits::INSTANCES)
+						expected.insert(expected.end(), rows.begin(), rows.end());
+				}
+				scratch.Expect(expected);
+				for (const auto &[root, rows] : trees) {
+					if (!all) break;
+					copy(root, rows);
+				}
 			}
 			// It has everything there was to have since it began.
 			const bool settles = all && !reader.Settled;
@@ -851,19 +887,24 @@ namespace engine::scene {
 			return ghost != nullptr && ghost->Owner == owner && ghost->Common == 0;
 		}
 
+		// Whether a copy names something this shard has itself.
+		bool NamesOwn(const ecs::Store &store, const std::vector<Entity> &rows) {
+			return std::ranges::any_of(rows, [&](Entity row) {
+				if (!store.Alive(row)) return IsSlotOfOwn(store, row);
+				if (!store.ClassOf(row).IsValid()) return false;
+				const auto *ghost = store.Get<ShardGhost>(row);
+				return ghost == nullptr || ghost->Common != 0;
+			});
+		}
+
 		// Writes a copy over what is here.
 		//
-		// @return Its root, or null for one that is damaged or names something this shard
-		//         has itself.
-		Entity Place(ecs::Store &store, const GhostCopy &copy, uint32_t owner) {
-			ecs::Store scratch("shard-ghost");
+		// @param scratch What `ReadTree` read it into.
+		// @return Its root, or null for one that names something this shard has itself.
+		Entity Place(ecs::Store &store, const GhostCopy &copy, uint32_t owner, const ecs::Store &scratch) {
 			const std::vector<Entity> &rows = copy.Rows;
-			if (!ReadTree(store, copy.Bytes, scratch, rows)) return NULL_ENTITY;
+			if (NamesOwn(store, rows)) return NULL_ENTITY;
 			const auto here = [&](Entity row) { return store.Alive(row) && store.ClassOf(row).IsValid(); };
-			for (const Entity row : rows)
-				if (const auto *ghost = store.Get<ShardGhost>(row);
-					here(row) && (ghost == nullptr || ghost->Common != 0))
-					return NULL_ENTITY;
 
 			const KeptStates states = StatesOf(store, rows);
 			const Entity root = rows.front();
@@ -909,6 +950,40 @@ namespace engine::scene {
 			if (store.ParentOf(root) != parent) (void)store.SetParent(root, parent);
 			NoteStates(store, states);
 			return root;
+		}
+
+		// Writes all copies of one answer over what is here.
+		//
+		// @param placed Called with the root of each, or null for one that is damaged or names
+		//               something this shard has itself.
+		void PlaceAll(
+			ecs::Store &store,
+			const std::vector<GhostCopy> &copies,
+			uint32_t owner,
+			const std::function<void(Entity)> &placed
+		) {
+			if (copies.empty()) return;
+			std::vector<Entity> expected;
+			for (const GhostCopy &copy : copies)
+				if (MayBeCopied(copy.Rows))
+					expected.insert(expected.end(), copy.Rows.begin(), copy.Rows.end());
+			CopyScratch scratch(expected);
+			std::vector<bool> sound;
+			// The handles that are new here are made in one go too.
+			std::vector<Entity> made;
+			for (const GhostCopy &copy : copies) {
+				sound.push_back(ReadTree(store, copy.Bytes, scratch.World, copy.Rows));
+				if (!sound.back() || NamesOwn(store, copy.Rows)) continue;
+				for (const Entity row : copy.Rows)
+					if (!store.Alive(row)) made.push_back(row);
+			}
+			store.CreateAt(made);
+			for (size_t index = 0; index < copies.size(); index++)
+				placed(sound[index] ? Place(store, copies[index], owner, scratch.World) : NULL_ENTITY);
+			std::erase_if(made, [&](Entity row) {
+				return !store.Alive(row) || !store.ComponentsOf(row).empty();
+			});
+			ForgetInstances(store, made);
 		}
 
 		// The copy dies as its shard said, without waiting for the rest of what changed.
@@ -1037,17 +1112,16 @@ namespace engine::scene {
 						store.Set(pose.Row, moving);
 					}
 				}
-				for (const GhostCopy &copy : answer->Copies) {
-					const Entity root = Place(store, copy, *owner);
+				PlaceAll(store, answer->Copies, *owner, [&](Entity root) {
 					if (root == NULL_ENTITY) {
 						core::Metrics::Count("shard.ghosts.invalid", 1.0);
 						ENGINE_WARN_EVERY(10.0, "shard: a copy from '{}' was refused", name);
 						source.Refused = true;
-						continue;
+						return;
 					}
 					source.Stale.erase(root.Id);
 					source.Left.erase(root.Id);
-				}
+				});
 				std::erase_if(source.Left, [&](auto &left) {
 					if (--left.second > 0) return false;
 					if (IsGhostOf(store, Entity{left.first}, *owner)) DropCopy(store, Entity{left.first});
@@ -1110,13 +1184,16 @@ namespace engine::scene {
 		core::ByteWriter bytes;
 		out.Parent = store.ParentOf(root);
 		out.Rows = TreeOf(store, root);
-		if (out.Rows.size() > limits::INSTANCES || !CopyTree(store, out.Rows, bytes)) return false;
+		if (out.Rows.size() > limits::INSTANCES) return false;
+		CopyScratch scratch(out.Rows);
+		if (!CopyTree(store, out.Rows, scratch.World, bytes)) return false;
 		out.Bytes = bytes.TakeBytes();
 		return out.Bytes.size() <= limits::BYTES;
 	}
 
 	void LeaveGhost(ecs::Store &store, const KeptCopy &copy, uint32_t owner) {
-		const Entity root = Place(store, {copy.Parent, copy.Rows, copy.Bytes}, owner);
+		Entity root = NULL_ENTITY;
+		PlaceAll(store, {{copy.Parent, copy.Rows, copy.Bytes}}, owner, [&](Entity placed) { root = placed; });
 		if (root == NULL_ENTITY) return;
 		if (!store.HasResource<ShardNeighbours>()) store.SetResource(ShardNeighbours{});
 		store.ResourceMutable<ShardNeighbours>()->Sources[owner].Left[root.Id] = LEFT_ANSWERS;

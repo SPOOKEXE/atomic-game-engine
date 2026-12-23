@@ -47,6 +47,11 @@ namespace engine::scene {
 	// Whether everything in a store that was read from a neighbour stands and moves so
 	// that physics can work with it. In ShardCrossing.cpp.
 	bool HasSoundBodies(ecs::Store &store);
+	// The same for some of what is in it.
+	bool HasSoundBodies(const ecs::Store &store, std::span<const ecs::Entity> rows);
+	// Whether the slot of a handle has an instance of this shard in it under another generation.
+	// Making the handle here would destroy that one, so what a neighbour sends may not.
+	bool IsSlotOfOwn(const ecs::Store &store, ecs::Entity handle);
 
 	// Subtrees that joints connect and that are past the border of this shard.
 	struct LeavingSet {

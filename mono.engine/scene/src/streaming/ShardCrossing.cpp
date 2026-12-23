@@ -226,15 +226,36 @@ namespace engine::scene {
 		return true;
 	}
 
+	namespace {
+		bool IsSoundMotion(const Motion &motion) {
+			return IsFiniteVector(motion.Linear) && IsFiniteVector(motion.Angular);
+		}
+	}
+
+	bool IsSlotOfOwn(const ecs::Store &store, Entity handle) {
+		const Entity live = store.LiveAt(static_cast<uint32_t>(handle.Id));
+		return live != NULL_ENTITY && live != handle && store.ClassOf(live).IsValid() &&
+			   !store.Has<ShardGhost>(live);
+	}
+
 	bool HasSoundBodies(ecs::Store &store) {
 		bool sound = true;
 		store.Each<const Transform>([&](Entity, const Transform &placed) {
 			sound = sound && IsSoundFrame(placed.Frame);
 		});
 		store.Each<const Motion>([&](Entity, const Motion &motion) {
-			sound = sound && IsFiniteVector(motion.Linear) && IsFiniteVector(motion.Angular);
+			sound = sound && IsSoundMotion(motion);
 		});
 		return sound;
+	}
+
+	bool HasSoundBodies(const ecs::Store &store, std::span<const Entity> rows) {
+		return std::ranges::all_of(rows, [&](Entity row) {
+			const auto *placed = store.Get<Transform>(row);
+			const auto *motion = store.Get<Motion>(row);
+			return (placed == nullptr || IsSoundFrame(placed->Frame)) &&
+				   (motion == nullptr || IsSoundMotion(*motion));
+		});
 	}
 
 	bool CheckShardOffer(const world::ShardOffer &offer) {

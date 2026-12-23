@@ -85,9 +85,7 @@ namespace shardghosts_bench {
 				Serve();
 				Apply();
 			}
-			size_t ghosts = 0;
-			Home.Each<const scene::ShardGhost>([&](Entity, const scene::ShardGhost &) { ghosts++; });
-			if (ghosts != BODIES) Refuse(std::to_string(ghosts) + " bodies are shown");
+			if (Ghosts() != BODIES) Refuse(std::to_string(Ghosts()) + " bodies are shown");
 			Move();
 			Serve();
 			std::cerr << "shard ghosts bench: " << Reply.Payload.size() << " bytes for " << BODIES
@@ -95,6 +93,25 @@ namespace shardghosts_bench {
 			Apply();
 		}
 
+		int Ghosts() {
+			int ghosts = 0;
+			Home.Each<const scene::ShardGhost>([&](Entity, const scene::ShardGhost &) { ghosts++; });
+			return ghosts;
+		}
+		// Carries all bodies out of range or back, and ticks until the other shard shows that.
+		void Carry(float by) {
+			for (const Entity body : Bodies) {
+				scene::Transform placed = *Other.Get<scene::Transform>(body);
+				placed.Frame.Position.X += by;
+				Other.Set(body, placed);
+			}
+			const int goal = by > 0.0f ? 0 : BODIES;
+			for (int tick = 0; Ghosts() != goal; tick++) {
+				if (tick == 64) Refuse(std::to_string(Ghosts()) + " bodies are shown after 64 ticks");
+				Serve();
+				Apply();
+			}
+		}
 		// Every body goes on a bit.
 		void Move() {
 			Tick++;
@@ -138,4 +155,9 @@ BENCH("ghosts - 1,000 bodies that stand still", 20) {
 		town.Serve();
 		town.Apply();
 	}
+}
+BENCH("ghosts - 1,000 bodies that go out of sight and are shown anew", 1) {
+	auto &town = shardghosts_bench::Town();
+	town.Carry(10'000.0f);
+	town.Carry(-10'000.0f);
 }

@@ -15,6 +15,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <cmath>
+#include <cstring>
 #include <string>
 
 TEST_SUITE_ID("engine.game.shardghosts")
@@ -248,6 +249,20 @@ TEST_CASE("copies that are damaged change nothing, and are asked for again", "[g
 		REQUIRE_FALSE(town.Of(0, "mine").Ghost);
 	}
 	CHECK(town.Find(0, "mine") == mine);
+
+	// A copy under a later generation of a handle of this shard's own would push that one out.
+	TickExchangeReply later = whole;
+	const uint64_t shown = town.Find(1, PostAt(0)).Id, own = mine.Id + (uint64_t{1} << 32);
+	size_t renamed = 0;
+	for (size_t at = 0; at + sizeof(shown) <= later.Payload.size(); at++) {
+		if (std::memcmp(later.Payload.data() + at, &shown, sizeof(shown)) != 0) continue;
+		std::memcpy(later.Payload.data() + at, &own, sizeof(own));
+		renamed++;
+	}
+	CHECK(renamed >= 2);
+	(void)apply(later);
+	CHECK(town.Find(0, "mine") == mine);
+	CHECK(town.In(0, [&](Store &store) { return store.Alive(mine) && !store.Alive(Entity{own}); }));
 
 	// The ticks after ask from the start and end with what is there.
 	town.Tick(4);
