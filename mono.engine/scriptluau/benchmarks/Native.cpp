@@ -45,8 +45,9 @@ for pass = 1, 8 do skin(m, input, out) end
 		engine::scene::RegisterSceneComponents();
 		engine::ecs::Store store("bench.luau.native");
 		engine::scene::InstallServices(store);
-		const auto runtime =
-			engine::script::MakeLuauRuntime(store, {.Origin = engine::script::ScriptOrigin::Plugin});
+		const auto runtime = engine::script::MakeLuauRuntime(
+			store, {.Role = {}, .Origin = engine::script::ScriptOrigin::Plugin}
+		);
 		const std::string source = std::string(native ? "--!native\n" : "") + std::string(SKIN);
 		return runtime != nullptr && runtime->Run(source);
 	}
