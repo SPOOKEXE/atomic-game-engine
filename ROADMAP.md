@@ -109,7 +109,7 @@ ENGINE:
 - [_] expand breakpoint system to also include profilers like the heap allocation and timed flamegraph, you can see bottlenecks per iteration then (e.g. we can setup a "total compute", "total memory alloc", "total memory release", etc)
 - [_] Ability to "paint" locations with a "mask" which are tagged like collection service tags that allow us to generate off that surface. e.g. we paint an area red, mark as "Vegetation", then we can generate grass and flowers from it using noise maps for temperature to decide the type of vegetation and color mixing of grass/moss.
 - [_] Full procedural vegetation generator.
-- [_] Security audit of script WebSockets: the RFC 6455 parser and handshake that untrusted peers reach (`mono.engine/net/src/websocket`), and the allow list and limits that hold scripts to what the host named (`game/WebSockets.hpp`). See the [guide](docs/engine/SCRIPT_WEBSOCKETS.md).
+- [_] Security audit of what scripts reach outside: the parsers that untrusted peers reach (RFC 6455 in `mono.engine/net/src/websocket`, HTTP answers in `net/src/fetch`), the TLS and certificate checks on Mbed TLS (`net/src/tls`, `net/src/Stream.cpp`), the check on resolved addresses (`net/src/Dial.cpp`), and the allow lists and limits that hold scripts to what the host named (`game/ScriptNetwork.hpp`). See the guides for [WebSockets](docs/engine/SCRIPT_WEBSOCKETS.md) and [requests](docs/engine/SCRIPT_HTTP.md).
 
 RENDERING:
 - [_] 2D Particle Emitters (no physics ones)

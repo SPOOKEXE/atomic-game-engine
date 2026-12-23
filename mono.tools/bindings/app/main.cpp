@@ -2752,16 +2752,39 @@ declare extern type TagSignal with
 	function Once(self, handler: (tag: string) -> ()): RBXScriptConnection
 end
 
--- JSON, a GUID and a URL escape - and **no `RequestAsync`, `GetAsync` or
--- `PostAsync`**, which are absent on purpose rather than missing.
+export type HttpRequestOptions = {
+	-- `http://` or `https://`, whose certificate is always checked.
+	Url: string,
+	-- `GET` by default. Also `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`.
+	Method: string?,
+	Headers: { [string]: string }?,
+	-- `GET` and `HEAD` take none.
+	Body: (string | buffer)?,
+	-- Whether the response's body is a buffer and not a string.
+	Binary: boolean?,
+	-- Seconds. The host's limit, 60 by default, is the most it can be.
+	Timeout: number?,
+}
+
+export type HttpResponse = {
+	-- Whether the status is from 200 to 299.
+	Success: boolean,
+	StatusCode: number,
+	StatusMessage: string,
+	-- Names in lower case. Repeated ones are joined with a comma, and `set-cookie`
+	-- with a line break.
+	Headers: { [string]: string },
+	-- A string, or a buffer when `Binary` was asked for.
+	Body: any,
+}
+
+-- JSON, a GUID, a URL escape, and requests to other servers.
+-- `docs/engine/SCRIPT_HTTP.md` has the requests.
 --
--- Arbitrary outbound HTTP from a game script is a security decision nobody has
--- taken. This engine's one route to the network is a signed manifest a client
--- verifies against a publisher key, which is a different thing and not a
--- smaller one. Declaring the three here would promise a surface that does not
--- exist; `script/src/HttpService.cpp` says what taking the decision would need.
+-- **Requests are for server scripts only, and refused unless the person running it
+-- allows it** with `--http-request HOST:PORT`.
 --
--- The four that are here observe nothing, which is what lets them exist in a VM
+-- The other four observe nothing, which is what lets them exist in a VM
 -- whose runs have to replay. `GenerateGUID` is *deterministic* for that reason -
 -- read its note before using one as a name anything outside this world has to
 -- agree is unique.
@@ -2816,6 +2839,16 @@ declare extern type HttpService with
 	-- RFC 3986: the unreserved set through unchanged, every other byte as
 	-- `%XX`. A space is `%20` and never `+`.
 	function UrlEncode(self, text: string): string
+
+	-- Sends one request and waits for the response. Raises when the host does not
+	-- allow it, the options are wrong, or no response came. A status such as 404 is
+	-- a response, with `Success` false. A redirect is one too, and not followed.
+	function RequestAsync(self, options: HttpRequestOptions): HttpResponse
+
+	-- The body of a GET, or of a POST. Raises for a status outside 200 to 299.
+	-- `contentType` is `application/json` when it is left out.
+	function GetAsync(self, url: string): string
+	function PostAsync(self, url: string, data: string | buffer, contentType: string?): string
 end
 
 )LUAU"
@@ -2823,7 +2856,8 @@ end
 		R"LUAU(-- WebSockets to and from outside the engine. `docs/engine/SCRIPT_WEBSOCKETS.md`.
 --
 -- **Server scripts only, and refused unless the person running it allows it** with
--- `--websocket-connect HOST:PORT` and `--websocket-listen PORT`. `ws://` only.
+-- `--websocket-connect HOST:PORT` and `--websocket-listen PORT`. `wss://` always
+-- checks the certificate.
 declare extern type WebSocketService with
 	-- Starts a connection. Raises when the host does not allow it, or the URL is
 	-- not one. How it went is `Opened` or `Error` and `Closed`.
@@ -2840,7 +2874,8 @@ declare extern type WebSocketService with
 	}?): WebSocketServer
 end
 
--- Interpolating a property from wherever it is to wherever it should end up.
+)LUAU"
+		R"LUAU(-- Interpolating a property from wherever it is to wherever it should end up.
 --
 -- **A tween is not an instance and is not parented.** `TweenService:Create`
 -- hands back the only handle there is, and dropping it does not stop a tween
@@ -7087,9 +7122,6 @@ declare interface TagSignal {
 	Once(handler: (tag: string) => void): RBXScriptConnection;
 }
 
-// JSON, a GUID and a URL escape - and **no `RequestAsync`, `GetAsync` or
-// `PostAsync`**, which are absent on purpose rather than missing. See the Luau
-// half, which carries the whole argument.
 // Binary glTF 2.0 (`.glb`) to and from a scene object, in the shape the Luau
 // declaration gives. `script/GltfCodec.hpp` has every rule. Malformed input
 // throws.
@@ -7102,6 +7134,36 @@ declare const Gltf: {
 	ReadAccessor(glb: ArrayBuffer | ArrayBufferView, accessor: number): number[];
 };
 
+declare interface HttpRequestOptions {
+	// `http://` or `https://`, whose certificate is always checked.
+	Url: string;
+	// `GET` by default. Also `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`.
+	Method?: string;
+	Headers?: Record<string, string>;
+	// `GET` and `HEAD` take none.
+	Body?: string | ArrayBuffer | ArrayBufferView;
+	// Whether the response's body is an `ArrayBuffer` and not a string.
+	Binary?: boolean;
+	// Seconds. The host's limit, 60 by default, is the most it can be.
+	Timeout?: number;
+}
+
+declare interface HttpResponse<Body> {
+	// Whether the status is from 200 to 299.
+	readonly Success: boolean;
+	readonly StatusCode: number;
+	readonly StatusMessage: string;
+	// Names in lower case. Repeated ones are joined with a comma, and `set-cookie`
+	// with a line break.
+	readonly Headers: Record<string, string>;
+	readonly Body: Body;
+}
+
+// JSON, a GUID, a URL escape, and requests to other servers.
+// `docs/engine/SCRIPT_HTTP.md` has the requests.
+//
+// **Requests are for server scripts only, and refused unless the person running it
+// allows it** with `--http-request HOST:PORT`.
 declare interface HttpService {
 	// The same rules `MessagingService` encodes by, because it is the same table
 	// walk. Keys are written in sorted order. Throws for a cycle, for nesting
@@ -7126,12 +7188,24 @@ declare interface HttpService {
 	// RFC 3986: the unreserved set through unchanged, every other byte as `%XX`.
 	// A space is `%20` and never `+`.
 	UrlEncode(text: string): string;
+
+	// Sends one request. Rejects when the host does not allow it, the options are
+	// wrong, or no response came. A status such as 404 is a response, with
+	// `Success` false. A redirect is one too, and not followed.
+	RequestAsync(options: HttpRequestOptions & { Binary: true }): Promise<HttpResponse<ArrayBuffer>>;
+	RequestAsync(options: HttpRequestOptions): Promise<HttpResponse<string>>;
+
+	// The body of a GET, or of a POST. Rejects for a status outside 200 to 299.
+	// `contentType` is `application/json` when it is left out.
+	GetAsync(url: string): Promise<string>;
+	PostAsync(url: string, data: string | ArrayBuffer | ArrayBufferView, contentType?: string): Promise<string>;
 }
 
 // WebSockets to and from outside the engine. `docs/engine/SCRIPT_WEBSOCKETS.md`.
 //
 // **Server scripts only, and refused unless the person running it allows it** with
-// `--websocket-connect HOST:PORT` and `--websocket-listen PORT`. `ws://` only.
+// `--websocket-connect HOST:PORT` and `--websocket-listen PORT`. `wss://` always
+// checks the certificate.
 declare interface WebSocketService {
 	// Starts a connection. Throws when the host does not allow it, or the URL is
 	// not one. How it went is `Opened` or `Error` and `Closed`. `ConnectTimeout`
@@ -8168,6 +8242,9 @@ declare const task: {
 			if (name == "VisualEffect") {
 				out << "\tPlay(): void;\n";
 				out << "\tStop(clear?: boolean): void;\n";
+				// Every instance type also has an animation track's form, and TypeScript
+				// wants an interface to keep what it extends.
+				out << "\tStop(fadeTime?: number): void;\n";
 			}
 			if (name == "Sound") {
 				for (const char *method : {"Play", "Pause", "Resume", "Stop"})

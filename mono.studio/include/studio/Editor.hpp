@@ -49,7 +49,7 @@
 #include <engine/ecs/StoreFwd.hpp>
 #include <engine/effects/Particles.hpp>
 #include <engine/effects/Ribbon.hpp>
-#include <engine/game/WebSockets.hpp>
+#include <engine/game/ScriptNetwork.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/gui/SettingsMenu.hpp>
 #include <engine/render/FrameResult.hpp>
@@ -587,10 +587,10 @@ namespace studio {
 		// Normal Studio launches leave this false and retain their normal worlds.
 		bool DataFactory = false;
 
-		// The WebSockets a game's server scripts may open while it runs or plays
-		// here. None by default. Play's clients, plugins and the command bar have
-		// none.
-		engine::game::WebSocketAccess WebSockets;
+		// What a game's server scripts may reach while it runs or plays here.
+		// Nothing by default. Play's clients, plugins and the command bar reach
+		// nothing.
+		engine::game::ScriptNetwork Network;
 
 		// How many viewport panels are open at start-up, counting the main one.
 		//

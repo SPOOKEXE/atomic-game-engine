@@ -24,10 +24,7 @@
 // agree. Seven of the eight were already right. The number grammar was
 // `strtod`'s, and eight documents that are not JSON decoded happily.
 //
-// **And the three that are not here.** `RequestAsync`, `GetAsync` and
-// `PostAsync` are absent on purpose - see `script/src/HttpService.cpp` - so a
-// test asserts they are nil. That is the one assertion in this file whose job is
-// to fail if somebody adds them without taking the decision first.
+// Requests are `HttpRequests.cpp`'s.
 
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Part.hpp>
@@ -619,24 +616,9 @@ TEST_CASE("a URL escape is RFC 3986's and not a form body's", "[scripting][http]
 	)");
 }
 
-TEST_CASE("the request methods are absent", "[scripting][http]") {
-	// **The assertion whose job is to fail.** If somebody adds `RequestAsync` by
-	// reflex, this is what says so - and `script/src/HttpService.cpp` is what
-	// says why the decision has to come first. An absent method refuses at the
-	// call site in the script that asked, which is how every other unprovided
-	// service member behaves.
-	Store store = Fresh("http_absent");
+TEST_CASE("the service is one object however a script reaches it", "[scripting][http]") {
+	Store store = Fresh("http_service");
 	const auto runtime = MakeRuntime(store, Language::Luau);
 	REQUIRE(runtime != nullptr);
-
-	MustRun(*runtime, R"(
-		assert(HttpService.RequestAsync == nil, "RequestAsync is a decision nobody has taken")
-		assert(HttpService.GetAsync == nil, "GetAsync is a decision nobody has taken")
-		assert(HttpService.PostAsync == nil, "PostAsync is a decision nobody has taken")
-
-		-- And the service itself is one object, whichever way a script reaches
-		-- it - `GetService` resolves a global rather than building a second
-		-- table that behaves alike.
-		assert(game:GetService("HttpService") == HttpService)
-	)");
+	MustRun(*runtime, R"(assert(game:GetService("HttpService") == HttpService))");
 }

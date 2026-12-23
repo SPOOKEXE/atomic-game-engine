@@ -4,7 +4,7 @@
 //
 // `script` is below `net` and cannot name one, and a script must not be able to
 // decide what it may reach. So the program that hosts the world implements this
-// with its own policy behind it (`game::WebSocketAccess`) and hands a factory to
+// with its own policy behind it (`game::ScriptNetwork`) and hands a factory to
 // the runtime in `RuntimeLimits`. No factory means no sockets.
 //
 // **The implementation runs its sockets on other threads, and nothing here
@@ -34,6 +34,9 @@ namespace engine::script {
 		// A name or a literal address, IPv6 without brackets.
 		std::string Host{};
 		uint16_t Port = 80;
+
+		// `wss`. The host checks the server's certificate against `Host`.
+		bool Secure = false;
 
 		// The path and query, starting with `/`.
 		std::string Target = "/";

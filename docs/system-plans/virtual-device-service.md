@@ -19,11 +19,11 @@ Python tracker -> transport bridge -> Luau receiver -> device:PushData(...)
     -> atomic sample commit -> device/action state -> OnDataReceived
 ```
 
-Transport ingestion and inference are separate from device ownership. Current
-`HttpService` provides JSON helpers, GUID generation, and URL encoding only;
-`GetAsync`, `PostAsync`, and `RequestAsync` are absent. An HTTP example therefore
-also needs an asynchronous ingress bridge. Do not document it as runnable today.
-See `mono.engine/script/src/HttpService.cpp`.
+Transport ingestion and inference are separate from device ownership. The bridge
+can be a [WebSocket](../engine/SCRIPT_WEBSOCKETS.md) or an
+[HTTP request](../engine/SCRIPT_HTTP.md). Both are for server scripts only, and
+refused until the person running the server allows the address. A script asks for
+its data over HTTP, because it has no HTTP server.
 
 ## Definitions and device instances
 

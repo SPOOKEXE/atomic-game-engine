@@ -4346,8 +4346,11 @@
 			"name": "HttpService",
 			"members": [
 				{"kind":"method","name":"GenerateGUID","parameters":[{"name":"wrapInCurlyBraces","type":"boolean?"}],"returns":"string"},
+				{"kind":"method","name":"GetAsync","parameters":[{"name":"url","type":"string"}],"returns":"string"},
 				{"kind":"method","name":"JSONDecode","parameters":[{"name":"text","type":"string"}],"returns":"any"},
 				{"kind":"method","name":"JSONEncode","parameters":[{"name":"value","type":"any"}],"returns":"string"},
+				{"kind":"method","name":"PostAsync","parameters":[{"name":"url","type":"string"},{"name":"data","type":"buffer | string"},{"name":"contentType","type":"string?"}],"returns":"string"},
+				{"kind":"method","name":"RequestAsync","parameters":[{"name":"options","type":"HttpRequestOptions"}],"returns":"HttpResponse"},
 				{"kind":"method","name":"UrlEncode","parameters":[{"name":"text","type":"string"}],"returns":"string"}
 			],
 			"tags": ["Service"]
@@ -8027,6 +8030,27 @@
 		{
 			"name": "GetServiceMethod",
 			"type": "<T>(self: DataModel, service: (\"AffordanceService\" | \"ChangeHistoryService\" | \"CharacterService\" | \"ChatService\" | \"CollectionService\" | \"ComputeService\" | \"ContentService\" | \"ContextActionService\" | \"CrossWorldService\" | \"DataSceneService\" | \"DataStoreService\" | \"Debris\" | \"HttpService\" | \"Lighting\" | \"LocalizationService\" | \"MemoryStoreService\" | \"MessagingService\" | \"NodeGraphService\" | \"PhysicsService\" | \"Players\" | \"ProceduralService\" | \"RenderPipelineService\" | \"ReplicatedFirst\" | \"ReplicatedStorage\" | \"RunService\" | \"Selection\" | \"ServerScriptService\" | \"ServerStorage\" | \"SettingsService\" | \"SoundService\" | \"StarterCharacterScripts\" | \"StarterGui\" | \"StarterPack\" | \"StarterPlayer\" | \"StarterPlayerScripts\" | \"Teams\" | \"TeleportService\" | \"TweenService\" | \"UpdateCadenceService\" | \"UserInputService\" | \"VRService\" | \"WebSocketService\" | \"Workspace\" | \"WorldStreamingService\") & T) -> index<Services, T>"
+		},
+		{
+			"name": "HttpRequestOptions",
+			"fields": [
+				{"name":"Binary","type":"boolean?"},
+				{"name":"Body","type":"(buffer | string)?"},
+				{"name":"Headers","type":"{ [string]: string }?"},
+				{"name":"Method","type":"string?"},
+				{"name":"Timeout","type":"number?"},
+				{"name":"Url","type":"string"}
+			]
+		},
+		{
+			"name": "HttpResponse",
+			"fields": [
+				{"name":"Body","type":"any"},
+				{"name":"Headers","type":"{ [string]: string }"},
+				{"name":"StatusCode","type":"number"},
+				{"name":"StatusMessage","type":"string"},
+				{"name":"Success","type":"boolean"}
+			]
 		},
 		{
 			"name": "LocalizationEntry",

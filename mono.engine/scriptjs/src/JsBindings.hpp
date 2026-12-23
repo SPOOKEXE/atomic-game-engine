@@ -177,6 +177,9 @@ namespace engine::script {
 	// Settles the promise of whoever asked.
 	void ResumeJsAnswer(JSContext *context, const RemoteEventArrival &answer);
 
+	// Settles the promise of whoever waits for a request.
+	void ResumeJsRequest(JSContext *context, const HttpDelivery &delivery);
+
 	// Ends every waiting callback of a script that is gone.
 	void DropJsInvocations(JSContext *context, ecs::Entity source);
 
