@@ -184,6 +184,7 @@ namespace engine::render {
 		// texels of metres, and leaves out what is smaller than one. If the rows cannot be
 		// picked, both draw every mesh.
 		const SunCasters *casters = nullptr;
+		const AtlasQuadrant farRegion = SunCascadeQuadrant(SUN_CASCADE_RESOLUTION);
 		if (Prepared.SunCascade) {
 			if (State->SunPicks == nullptr) State->SunPicks = std::make_shared<SunCasters>();
 			if (State->SunPicks->Record(
@@ -192,7 +193,7 @@ namespace engine::render {
 					Live.Command,
 					{Prepared.ReflectedCasters, Prepared.SceneReflected, Prepared.SurfaceCasters},
 					{Prepared.LightViewProjection, SHADOW_RESOLUTION, 0.0f},
-					{Prepared.FarLightViewProjection, SUN_CASCADE_RESOLUTION, State->SunPicks->FarTexels}
+					{Prepared.FarLightViewProjection, uint32_t(farRegion.Width), State->SunPicks->FarTexels}
 				))
 				casters = State->SunPicks.get();
 		}
@@ -319,13 +320,12 @@ namespace engine::render {
 			ENGINE_PROFILE_CAT("sun far cascade", core::ProfileCategory::Render);
 			// Timed by itself, since it covers the whole world and the map above does not.
 			EnterNamedPass(core::Name(std::string(context.Name.Text()) + ".far"));
-			const AtlasQuadrant region = SunCascadeQuadrant(SUN_CASCADE_RESOLUTION);
 			if (casters != nullptr) State->SecondarySlotPicks = &casters->Far();
 			const bool recorded = RecordCasterDepth(
 				State->BeamTexture,
 				State->DepthFormat,
 				Prepared.FarLightViewProjection,
-				&region,
+				&farRegion,
 				true,
 				{},
 				{},
@@ -333,9 +333,9 @@ namespace engine::render {
 			);
 			State->SecondarySlotPicks = nullptr;
 			if (!recorded) return false;
-			if (!RecordFarFoliageShadow(region, casters != nullptr && !Prepared.SunTraced)) return false;
+			if (!RecordFarFoliageShadow(farRegion, casters != nullptr && !Prepared.SunTraced)) return false;
 			State->Beams.SunFar = Prepared.FarLightViewProjection;
-			State->Beams.SunFarRegion = region.Window;
+			State->Beams.SunFarRegion = farRegion.Window;
 			State->Beams.SunCascade = glm::vec4{
 				1.0f, 1.0f / static_cast<float>(SUN_CASCADE_TILES * SUN_CASCADE_RESOLUTION), 0.0f, 0.0f
 			};

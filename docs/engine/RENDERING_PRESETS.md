@@ -168,7 +168,7 @@ goes takes 30 ms there.
 
 ## Known limits
 
-- A world too large for one map of the sun has a second one over all of it, 1,024 texels
+- A world too large for one map of the sun has a second one over all of it, 2,048 texels
   wide. A thing narrower than one of those texels casts a shadow near the eye only.
 - Rays run as compute shaders on any device. SDL_GPU has no hardware tracing.
 - A part with a shader or a ground material is one plain colour to a ray: the average of

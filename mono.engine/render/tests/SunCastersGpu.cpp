@@ -1,6 +1,7 @@
 // The sun's shadow over a world too large for one map: which things each map draws,
 // and that leaving out what its texels cannot show does not show.
 
+#include "RenderTypes.hpp"
 #include "RendererAccess.hpp"
 #include "StageFixture.hpp"
 #include "nodes/SunCasters.hpp"
@@ -8,6 +9,9 @@
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <cmath>
 
 using namespace engine;
 using namespace engine::render;
@@ -34,7 +38,7 @@ namespace {
 		for (float z = -FIELD + 60.0f; z < FIELD - 40.0f; z += 60.0f)
 			for (float x = -FIELD + 60.0f; x < FIELD - 40.0f; x += 60.0f) {
 				add({x, 9.0f, z}, {7.0f, 9.0f, 7.0f}, {0.8f, 0.5f, 0.4f});
-				add({x + 30.0f, 0.6f, z + 11.0f}, {0.6f, 0.6f, 0.6f}, {0.3f, 0.4f, 0.8f});
+				add({x + 30.0f, 0.25f, z + 11.0f}, {0.25f, 0.25f, 0.25f}, {0.3f, 0.4f, 0.8f});
 				++houses, ++posts;
 			}
 	}
@@ -89,4 +93,45 @@ TEST_CASE("the sun's far map draws only what it can show", "[render][shadow][gpu
 	INFO("left out " << apart << ", all shadows " << shadows);
 	CHECK(shadows > 0.02f);
 	CHECK(apart < shadows * 0.1f);
+}
+
+// The width comes from the map the frame drew and the texture it drew into, so a pick
+// made for a map of another width fails here.
+TEST_CASE("the sun's far map keeps what is just over one of its texels", "[render][shadow][gpu]") {
+	test::Stage stage(320, 180);
+	stage.Use(test::Raster());
+	stage.View.CameraFrame = core::CFrame::LookAt({0.0f, 130.0f, 500.0f}, {0.0f, 0.0f, 60.0f});
+	stage.View.Lighting.Direct = {1.6f, 1.5f, 1.3f};
+	stage.View.Lighting.Direction = core::Vector3{0.62f, -0.55f, -0.35f}.Unit();
+	uint32_t houses = 0, posts = 0;
+	BuildField(stage, houses, posts);
+	stage.Draw();
+	const auto &state = RendererAccess::State(stage.Fixture.Render);
+	REQUIRE(state->SunPicks != nullptr);
+	REQUIRE(state->Beams.SunCascade.x == 1.0f);
+	const uint32_t before = RowsOf(state->SunPicks->Far());
+
+	const glm::mat4 light = state->Beams.SunFar;
+	// How much of the map, which is two wide, a cube with a half extent of one metre spans
+	// on its wider axis.
+	const auto span = [&](int row) {
+		return 2.0f * (std::abs(light[0][row]) + std::abs(light[1][row]) + std::abs(light[2][row]));
+	};
+	const float texel = 2.0f / float(SUN_CASCADE_TILES * SUN_CASCADE_RESOLUTION);
+	const float half = texel / std::max(span(0), span(1));
+	const auto rowsWith = [&](float texels) {
+		scene::DrawInstance row = stage.Rows.back();
+		row.Source = stage.Rows.size() + 1;
+		row.Frame.Position = {15.0f, 10.0f, 15.0f};
+		row.HalfExtent = core::Vector3{1.0f, 1.0f, 1.0f} * (half * texels);
+		stage.Rows.push_back(row);
+		stage.Draw();
+		stage.Rows.pop_back();
+		// The world is as wide as before, and so is its map.
+		REQUIRE(state->Beams.SunFar == light);
+		return RowsOf(state->SunPicks->Far());
+	};
+	INFO("one texel is " << half * 2.0f << " m of a cube");
+	CHECK(rowsWith(1.05f) == before + 1);
+	CHECK(rowsWith(0.95f) == before);
 }
