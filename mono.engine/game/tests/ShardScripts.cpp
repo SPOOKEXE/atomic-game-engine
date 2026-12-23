@@ -73,6 +73,21 @@ Shared.Board:GetAttributeChangedSignal("joined"):Connect(function()
 end)
 )";
 
+	// In a cell of each side.
+	constexpr std::string_view BIRTHS = R"(
+local Players = game:GetService("Players")
+local births = 0
+local function watch(player)
+	player.CharacterAdded:Connect(function(character)
+		if not character:FindFirstChild("Humanoid") then script.Parent:SetAttribute("fault", true) end
+		births += 1
+		script.Parent:SetAttribute("births", births)
+	end)
+end
+for _, player in Players:GetPlayers() do watch(player) end
+Players.PlayerAdded:Connect(watch)
+)";
+
 	Entity Service(Store &store, std::string_view name) {
 		return store.FindFirstRoot(name);
 	}
@@ -115,6 +130,22 @@ end)
 					  const Entity bell = Block(store, "bell", {50.0f, 5.0f, 5.0f}, {1.0f, 1.0f, 1.0f}, true);
 					  const Entity rings = script::MakeScript(store, "bell.luau", "Rings", false);
 					  REQUIRE(store.SetParent(rings, bell));
+					  // Each side of the town is where one team spawns.
+					  sources.Set(Name("births.luau"), BIRTHS);
+					  for (const bool east : {false, true}) {
+						  const std::string side = east ? "east" : "west";
+						  const core::Color3 colour{east ? 0.0f : 1.0f, 0.0f, east ? 1.0f : 0.0f};
+						  const Entity team = Child(store, Service(store, "Teams"), "Team", side);
+						  Set(store, team, "TeamColor", colour);
+						  const Entity pad = Make(store, "SpawnLocation", side + " pad");
+						  Set(store, pad, "Size", Vector3{4.0f, 1.0f, 4.0f});
+						  Set(store, pad, "Position", Vector3{east ? 100.0f : -100.0f, 1.0f, 10.0f});
+						  Set(store, pad, "Anchored", true);
+						  Set(store, pad, "Neutral", false);
+						  Set(store, pad, "TeamColor", colour);
+						  const Entity births = script::MakeScript(store, "births.luau", "Births", false);
+						  REQUIRE(store.SetParent(births, pad));
+					  }
 				  },
 				  shards
 			  ),
@@ -137,6 +168,8 @@ end)
 							REQUIRE(ran);
 						}
 						systems.Add("test.scripts", ecs::Phase::Simulation, [runtime](Store &live) {
+							std::vector<Entity> spawned;
+							(void)scene::UpdateRespawns(live, spawned);
 							if (!runtime->Heartbeat(live.Time().Delta))
 								WARN(live.Name() << ": " << runtime->LastError());
 						});
@@ -398,4 +431,89 @@ TEST_CASE("one game script does the same in a whole town and in a split one", "[
 		CHECK(scene::GhostOwnerOf(store, game.Players["ann"]) == "Town~1");
 		return true;
 	});
+}
+
+TEST_CASE("who dies in one shard and spawns in another is the same player", "[game][shards][scripting]") {
+	const uint32_t shards = GENERATE(1u, 2u);
+	INFO(shards << " shards");
+	Game game(shards);
+	game.Tick(5);
+	game.Join(0, "ann", -25.0f);
+	const Entity ann = game.Players["ann"];
+	Entity stats, coins;
+	(void)game.Town.In(0, [&](Store &store) {
+		stats = Child(store, ann, "Folder", "leaderstats");
+		coins = Child(store, stats, "IntValue", "Coins");
+		Set(store, ann, "RespawnTime", 0.05f);
+		return true;
+	});
+	game.Tick(10);
+
+	constexpr int LIVES = 20;
+	for (int life = 1; life <= LIVES; life++) {
+		INFO("life " << life);
+		const bool east = life % 2 == 1;
+		const size_t to = east ? shards - 1 : 0;
+		const size_t from = game.Of("ann");
+		REQUIRE(from < shards);
+		const Entity body = game.Town.In(from, [&](Store &store) {
+			const Entity team = store.FindFirstChild(Service(store, "Teams"), east ? "east" : "west");
+			Set(store, ann, "Team", team);
+			int64_t value = -1;
+			REQUIRE(store.GetProperty(coins, Name("Value"), &value, sizeof(value)));
+			CHECK(value == life - 1);
+			value = life;
+			Set(store, coins, "Value", value);
+			ecs::AttributeValue mark;
+			mark.Type = ecs::PropertyType::Double;
+			mark.Double = life;
+			REQUIRE(ecs::SetAttribute(store, ann, Name("life"), mark));
+			scene::ShardPassenger ready;
+			ready.ReadyFor = static_cast<uint32_t>(to) + 1;
+			store.Set(ann, ready);
+			const Entity old = scene::CharacterOf(store, ann);
+			REQUIRE(scene::TakeDamage(store, store.Get<scene::Character>(old)->Humanoid, 1000.0f));
+			return old;
+		});
+		bool stands = false;
+		for (int tick = 0; tick < 60 && !stands; tick++) {
+			game.Tick();
+			if (game.Of("ann") != to) continue;
+			stands = game.Town.In(to, [&](Store &store) {
+				const Entity now = scene::CharacterOf(store, ann);
+				return now != NULL_ENTITY && now != body && !store.Has<scene::Suspended>(now);
+			});
+		}
+		REQUIRE(stands);
+		(void)game.Town.In(to, [&](Store &store) {
+			const auto *rig = store.Get<scene::Character>(scene::CharacterOf(store, ann));
+			const float x = store.Get<scene::Transform>(rig->Root)->Frame.Position.X;
+			CHECK(std::abs(x - (east ? 100.0f : -100.0f)) < 3.0f);
+			CHECK(store.ParentOf(stats) == ann);
+			CHECK(store.ParentOf(coins) == stats);
+			CHECK(Number(store, ann, "life") == life);
+			return true;
+		});
+	}
+	game.Tick(20);
+	double births = 0.0;
+	for (size_t shard = 0; shard < shards; shard++) {
+		(void)game.Town.In(shard, [&](Store &store) {
+			const Entity board = store.FindFirstChild(Service(store, "ReplicatedStorage"), "Board");
+			CHECK(Number(store, board, "joined") == 1.0);
+			CHECK(Number(store, board, "left") == -1.0);
+			CHECK(store.FindFirstChild(scene::PlayersOf(store), "ann") == ann);
+			for (const char *side : {"west pad", "east pad"}) {
+				const Entity pad = store.FindFirstChild(scene::WorkspaceOf(store), side);
+				if (pad == NULL_ENTITY || scene::IsGhost(store, pad)) continue;
+				ecs::AttributeValue fault;
+				CHECK_FALSE(ecs::GetAttribute(store, pad, Name("fault"), fault));
+				if (shards == 1) CHECK(Number(store, pad, "births") == LIVES + 1.0);
+				births += std::max(Number(store, pad, "births"), 0.0);
+			}
+			return true;
+		});
+	}
+	// Both scripts hear all of them in a whole town, and one of the two in a split one.
+	CHECK(births == (LIVES + 1.0) * (shards == 1 ? 2.0 : 1.0));
 }

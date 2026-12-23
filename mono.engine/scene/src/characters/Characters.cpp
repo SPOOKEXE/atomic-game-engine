@@ -21,7 +21,10 @@
 #include <engine/scene/characters/Tools.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
 #include <engine/scene/portals/BodyIdentity.hpp>
+#include <engine/scene/streaming/CellSimulation.hpp>
+#include <engine/scene/streaming/ShardCommons.hpp>
 #include <engine/scene/streaming/ShardGhosts.hpp>
+#include <engine/scene/streaming/StreamingRegions.hpp>
 #include <engine/scene/streaming/WorldShard.hpp>
 
 #include <algorithm>
@@ -605,7 +608,7 @@ namespace engine::scene {
 		// **The player is passed, which is what makes a team decide where you
 		// appear.** Without it a side is a coloured label - the exact objection
 		// `docs/DEFERRED.md` D00119 held `Player.Team` back for.
-		if (SpawnShardOf(store, player).IsValid()) return ecs::NULL_ENTITY;
+		if (IsHeldForSpawn(store, player) && SpawnShardOf(store, player).IsValid()) return ecs::NULL_ENTITY;
 		return LoadCharacter(store, player, FindSpawn(store, player));
 	}
 
@@ -904,9 +907,8 @@ namespace engine::scene {
 			// on the very next pass and try again a respawn later, which is the
 			// behaviour a game would want anyway.
 			//
-			// One whose spawn is another shard's keeps it. A deadline that has
-			// passed is what the host sends them there by.
-			if (SpawnShardOf(store, player).IsValid()) continue;
+			// One who is held keeps it, as the host sends them to their spawn.
+			if (IsHeldForSpawn(store, player) && SpawnShardOf(store, player).IsValid()) continue;
 			store.Remove<PlayerRespawn>(player);
 
 			if (LoadCharacter(store, player) == ecs::NULL_ENTITY) {
@@ -1103,6 +1105,61 @@ namespace engine::scene {
 			const float lift = bounds == nullptr ? 0.0f : bounds->HalfExtent.Y;
 			return placement->Frame * CFrame(Vector3{0.0f, lift, 0.0f});
 		}
+
+		// Which rule lets somebody stand on a pad, the strongest last.
+		enum class SpawnRule : uint8_t { None, Neutral, Team, Forced };
+
+		// **A forced pad comes before team matching**: it is the scene saying
+		// "here", see `SpawnLocation::Forced`. **A pad the player's own side owns
+		// beats one anybody may use, and a neutral pad takes anybody, including
+		// somebody on a side**, which is Roblox's rule: `Neutral` is what a lobby is.
+		SpawnRule RuleOf(bool forced, bool neutral, const Color3 &colour, const Team *side) {
+			if (forced) return SpawnRule::Forced;
+			if (side != nullptr && SameTeamColour(colour, side->Colour)) return SpawnRule::Team;
+			return neutral ? SpawnRule::Neutral : SpawnRule::None;
+		}
+
+		SpawnRule RuleOf(const ecs::Store &store, ecs::Entity spawn, const Team *side) {
+			const SpawnLocation *pad = store.Get<SpawnLocation>(spawn);
+			// **A plain `Part` still named `SpawnLocation` has no row here, and it is
+			// read as an enabled, neutral spawn.** That is the whole of the bridge:
+			// `FindSpawn` was a name lookup until v0.15 and every scene in
+			// `mono.engine/examples` builds its pad with `block("SpawnLocation", ...)`,
+			// so a null row means "the defaults this class would have had" rather than
+			// "not a spawn".
+			if (pad == nullptr) return SpawnRule::Neutral;
+			// Checked first, so turning a forced one off gives the ordinary rules back.
+			if (!pad->Enabled) return SpawnRule::None;
+			return RuleOf(pad->Forced, pad->Neutral, pad->TeamColour, side);
+		}
+
+		// The pad of another shard, or of a cell that is stored, that the whole world
+		// would choose before `here`, or null.
+		const ShardSpawn *SpawnElsewhere(
+			const ecs::Store &store, const WorldShard &shard, ecs::Entity player, ecs::Entity here
+		) {
+			const Team *side = store.Get<Team>(TeamOf(store, player));
+			SpawnRule best = here == ecs::NULL_ENTITY ? SpawnRule::None : RuleOf(store, here, side);
+			// One a script made comes after all that were loaded.
+			const auto known = std::ranges::find(shard.Pads, here, &ShardSpawn::Pad);
+			auto before = here == ecs::NULL_ENTITY ? shard.Pads.end() : known;
+			const ShardSpawn *chosen = nullptr;
+			for (auto pad = shard.Pads.begin(); pad != shard.Pads.end(); ++pad) {
+				if (store.Alive(pad->Pad)) continue;
+				const SpawnRule rule = RuleOf(pad->Forced, pad->Neutral, pad->TeamColour, side);
+				if (rule < best || rule == SpawnRule::None || (rule == best && pad >= before)) continue;
+				// One of a cell that runs here is not alive because somebody destroyed it.
+				if (pad->Cell && shard.Table.OwnerOf(*pad->Cell).Shard == shard.Shard) {
+					const auto *cells = store.Resource<CellActivities>();
+					const CellActivity *cell = cells == nullptr ? nullptr : cells->Find(*pad->Cell);
+					if (cell == nullptr || cell->Ring != CellRing::Stored) continue;
+				}
+				best = rule;
+				before = pad;
+				chosen = &*pad;
+			}
+			return chosen;
+		}
 	}
 
 	ecs::Entity SpawnFor(const ecs::Store &store, ecs::Entity player) {
@@ -1113,73 +1170,29 @@ namespace engine::scene {
 
 		const Team *side = store.Get<Team>(TeamOf(store, player));
 
-		// **Two candidates, because a pad the player's own side owns beats one
-		// anybody may use.** Roblox picks at random among everything a player is
-		// allowed on; this picks the first of the best kind, in tree order,
-		// because a spawn point chosen by a random draw is a respawn that does
-		// not replay - the same rule `UpdateRespawns` keeps about its deadline.
-		ecs::Entity own = ecs::NULL_ENTITY;
-		ecs::Entity neutral = ecs::NULL_ENTITY;
-		ecs::Entity forced = ecs::NULL_ENTITY;
-
+		// Roblox picks at random among everything a player is allowed on; this
+		// picks the first of the best kind, in tree order, because a spawn point
+		// chosen by a random draw is a respawn that does not replay - the same
+		// rule `UpdateRespawns` keeps about its deadline.
+		ecs::Entity spawn = ecs::NULL_ENTITY;
+		SpawnRule best = SpawnRule::None;
 		store.EachDescendant(workspace, [&](ecs::Entity candidate) {
-			if (forced != ecs::NULL_ENTITY || !IsSpawn(store, candidate)) {
-				return;
-			}
-
-			// **A plain `Part` still named `SpawnLocation` has no row here, and
-			// it is read as an enabled, neutral spawn.** That is the whole of
-			// the bridge: `FindSpawn` was a name lookup until v0.15 and every
-			// scene in `mono.engine/examples` builds its pad with
-			// `block("SpawnLocation", ...)`, so a null row means "the defaults
-			// this class would have had" rather than "not a spawn".
-			const SpawnLocation *pad = store.Get<SpawnLocation>(candidate);
-			if (pad != nullptr && !pad->Enabled) {
-				return;
-			}
-
-			// **Before team matching and before tree order.** A forced pad is
-			// the scene saying "here", and the rules below are the ones it is
-			// overriding - see `SpawnLocation::Forced`. Still after `Enabled`,
-			// which is checked above, so turning one off gives the ordinary
-			// rules back.
-			if (pad != nullptr && pad->Forced) {
-				forced = candidate;
-				return;
-			}
-
-			if (own != ecs::NULL_ENTITY) {
-				// A team pad is already settled; the walk continues only because
-				// a forced pad later in the tree still outranks it.
-				return;
-			}
-
-			if (side != nullptr && pad != nullptr && SameTeamColour(pad->TeamColour, side->Colour)) {
-				own = candidate;
-				return;
-			}
-
-			// **A neutral pad takes anybody, including somebody on a side**,
-			// which is Roblox's rule: `Neutral` is what a lobby is. A player on
-			// a side whose own pad exists never reaches this, because the branch
-			// above stops the walk.
-			if ((pad == nullptr || pad->Neutral) && neutral == ecs::NULL_ENTITY) {
-				neutral = candidate;
-			}
+			if (best == SpawnRule::Forced || !IsSpawn(store, candidate)) return;
+			const SpawnRule rule = RuleOf(store, candidate, side);
+			if (rule <= best) return;
+			best = rule;
+			spawn = candidate;
 		});
 
-		const ecs::Entity spawn = forced != ecs::NULL_ENTITY ? forced
-								  : own != ecs::NULL_ENTITY	 ? own
-															 : neutral;
 		if (spawn != ecs::NULL_ENTITY) {
 			// Which of the three rules won is what answers "why did I spawn over
 			// there", and it is decided over the whole tree with nothing recorded.
 			ENGINE_DEBUG(
 				"spawn {} chosen by the {} rule",
 				spawn.Id,
-				forced != ecs::NULL_ENTITY ? "forced"
-				: own != ecs::NULL_ENTITY  ? "own-team"
-										   : "neutral"
+				best == SpawnRule::Forced ? "forced"
+				: best == SpawnRule::Team ? "own-team"
+										  : "neutral"
 			);
 		}
 		return spawn;
@@ -1192,15 +1205,9 @@ namespace engine::scene {
 		}
 
 		const ecs::Entity spawn = SpawnFor(store, player);
-		// The pad the whole world would choose may be another shard's. One here that
-		// a team owns, or that is forced, still comes first.
-		if (const auto *shard = store.Resource<WorldShard>();
-			shard != nullptr && !store.Alive(shard->SpawnPad)) {
-			const auto *pad = store.Get<SpawnLocation>(spawn);
-			const bool chosen = pad != nullptr && (pad->Forced || !pad->Neutral);
-			// A world that had no pad at all takes one a script made since.
-			const bool made = spawn != ecs::NULL_ENTITY && shard->SpawnPad == ecs::NULL_ENTITY;
-			if (!chosen && !made) return shard->Spawn;
+		if (const auto *shard = store.Resource<WorldShard>()) {
+			if (const ShardSpawn *there = SpawnElsewhere(store, *shard, player, spawn)) return there->Top;
+			if (spawn == ecs::NULL_ENTITY) return shard->Spawn;
 		}
 		if (spawn == ecs::NULL_ENTITY) {
 			// **On top of whatever stands over the origin, not inside it.** A
@@ -1222,6 +1229,22 @@ namespace engine::scene {
 			return AboveOrigin(store, workspace);
 		}
 		return *top;
+	}
+
+	std::vector<ShardSpawn> ShardSpawnsOf(const ecs::Store &store) {
+		std::vector<ShardSpawn> pads;
+		store.EachDescendant(WorkspaceOf(store), [&](ecs::Entity candidate) {
+			if (pads.size() == MAXIMUM_SHARD_SPAWNS || !IsSpawn(store, candidate)) return;
+			const SpawnLocation *row = store.Get<SpawnLocation>(candidate);
+			const std::optional<CFrame> top = TopOfSpawn(store, candidate);
+			if (!top || (row != nullptr && !row->Enabled)) return;
+			const SpawnLocation settings = row == nullptr ? SpawnLocation{} : *row;
+			ShardSpawn pad{candidate, *top, settings.TeamColour, settings.Neutral, settings.Forced};
+			if (const auto *member = store.Get<CellMember>(CellRootOf(store, candidate)))
+				pad.Cell = member->Home;
+			pads.push_back(pad);
+		});
+		return pads;
 	}
 
 	std::optional<CFrame> FindSpawnNamed(const ecs::Store &store, std::string_view name) {

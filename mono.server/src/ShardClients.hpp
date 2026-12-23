@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -36,6 +37,11 @@ namespace server {
 			bool Passing = false;
 			// When its player had gone, or zero.
 			double LeftAt = 0.0;
+			// The shard its next body will stand in, asked from time to time while it
+			// waits for one, and until when that is good.
+			std::optional<uint32_t> SpawnsIn;
+			double SpawnAskAt = 0.0;
+			double SpawnUntil = 0.0;
 			// When it was last told of each shard near it.
 			std::map<uint32_t, double> ToldAt;
 		};

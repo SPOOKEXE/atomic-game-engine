@@ -11,6 +11,7 @@
 #include <engine/game/ShardFollow.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/streaming/ShardCommons.hpp>
 #include <engine/scene/streaming/ShardPassenger.hpp>
 #include <engine/scene/streaming/WorldShard.hpp>
 
@@ -29,6 +30,10 @@ namespace server {
 		// An address nobody confirmed for this long is not given out.
 		constexpr double ROUTE_SECONDS = 8.0;
 		constexpr size_t MAXIMUM_CLAIMS = 256;
+		// How often it is asked where somebody without a body will spawn, which looks at
+		// every pad, and how long that is good for once they have one.
+		constexpr double SPAWN_ASK_SECONDS = 1.0;
+		constexpr double SPAWN_KEEP_SECONDS = 2.0;
 	}
 
 	bool Server::OpenShardClients() {
@@ -139,6 +144,20 @@ namespace server {
 				core::Vector3 at;
 				std::vector<uint32_t> near;
 				if (ViewpointOf(client, at)) near = scene::ShardsNear(store, at, game::SHARD_APPROACH_DISTANCE);
+				// The next body is made here and goes over with its player. The client
+				// has the time it waits for one to get ready.
+				if (store.Has<scene::PlayerRespawn>(occupant.Instance) &&
+					!scene::IsHeldForSpawn(store, occupant.Instance)) {
+					traveller.SpawnUntil = nowSeconds + SPAWN_KEEP_SECONDS;
+					if (nowSeconds >= traveller.SpawnAskAt) {
+						traveller.SpawnAskAt = nowSeconds + SPAWN_ASK_SECONDS;
+						traveller.SpawnsIn =
+							shard->Table.ShardOf(scene::SpawnShardOf(store, occupant.Instance));
+					}
+				}
+				if (traveller.SpawnsIn && nowSeconds < traveller.SpawnUntil &&
+					std::ranges::find(near, *traveller.SpawnsIn) == near.end())
+					near.push_back(*traveller.SpawnsIn);
 				if (passenger.ReadyFor != 0 && std::ranges::find(near, passenger.ReadyFor - 1) == near.end())
 					passenger.ReadyFor = 0;
 				std::erase_if(traveller.ToldAt, [&](const auto &told) {

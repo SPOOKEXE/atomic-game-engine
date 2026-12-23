@@ -514,8 +514,15 @@ What a script author meets:
 
 - A script cannot put an instance in a player who is in another shard. It raises. Keep what
   a game stores for each player in a folder of its own, outside cells.
-- A player who dies and has their spawn in another shard goes there by the way of 1b. That
-  is a new `Player`, so scripts hear them leave and join.
+- A player who dies and spawns in another shard stays the same `Player`, with all they
+  have. The shard that has them makes the next character on the pad, where it stands still
+  until it goes over with its player as from any walk. The client gets ready during
+  `RespawnTime`. Only the first join goes by the way of 1b.
+- `CharacterAdded` is heard in the shard that makes the character, and in no other. A
+  script outside cells runs in the home shard, so it misses those made elsewhere. What has
+  to run for each character belongs in a `Script` in `StarterCharacterScripts`.
+- A shard knows the enabled spawns the world was loaded with, of all shards. What a script
+  changes of one, or makes, is known only where that spawn is.
 - A `BindableEvent` stays in its shard.
 - Text chat is not passed on between shards.
 

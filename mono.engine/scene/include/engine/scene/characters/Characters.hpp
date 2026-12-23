@@ -488,8 +488,10 @@ namespace engine::scene {
 
 	// The same, standing them wherever `FindSpawn` says for *them*.
 	//
-	// Null in a shard of a split world when that place is another shard's, and the
-	// host then sends the player there. See `SpawnShardOf`.
+	// In a split world that place may be another shard's. The character is made here
+	// all the same and goes over with its player, as from any walk over the border.
+	// Null for one who has not come in yet, whom the host sends there. See
+	// `HoldForSpawn`.
 	//
 	// **The player is handed to `FindSpawn`, so a side decides where they
 	// appear** - see the two-argument overload of that function.
@@ -695,7 +697,8 @@ namespace engine::scene {
 	// The spawn `FindSpawn` would stand somebody on, by the same rules.
 	//
 	// For a caller asking whether the world has a spawn at all, which a frame
-	// cannot answer: with no pad, `FindSpawn` still returns somewhere to stand.
+	// cannot answer: with no pad, `FindSpawn` still returns somewhere to stand. In
+	// a shard it knows the pads that are here, and `FindSpawn` those of all.
 	//
 	// @param store  The world.
 	// @param player The `Player` about to be spawned, or a null entity.

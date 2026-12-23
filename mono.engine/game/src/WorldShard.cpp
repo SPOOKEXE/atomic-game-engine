@@ -155,7 +155,7 @@ namespace engine::game {
 
 		// While all of the world is here to choose from.
 		const core::CFrame spawn = scene::FindSpawn(store);
-		const Entity pad = scene::SpawnFor(store, NULL_ENTITY);
+		std::vector<scene::ShardSpawn> pads = scene::ShardSpawnsOf(store);
 		const uint64_t authored = DigestOf(store);
 		// The first block holds what all loaded, and every other one is one run's.
 		if (!StartRun(store, block)) {
@@ -182,7 +182,9 @@ namespace engine::game {
 			for (const Entity row : elsewhere)
 				store.Set(row, script::Disabled{});
 		}
-		store.SetResource(scene::WorldShard{table, shard, authored, spawn, pad, 0, {}, table.Revision()});
+		store.SetResource(
+			scene::WorldShard{table, shard, authored, spawn, std::move(pads), 0, {}, table.Revision()}
+		);
 		if (shard != 0) scene::MarkCommons(store);
 		if (!scene::OpenShardGhosts(store) || !script::OpenShardRemotes(store)) {
 			error = "the world cannot look past its border";

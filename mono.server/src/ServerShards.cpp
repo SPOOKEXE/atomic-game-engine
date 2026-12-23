@@ -156,19 +156,16 @@ namespace server {
 				return;
 			for (const auto &[index, occupant] : Players) {
 				const ecs::Entity player = occupant.Instance;
-				if (!scene::IsHere(store, player) || script::IsTeleporting(store, player)) continue;
+				// Only who has just joined. The next body of somebody who plays is made
+				// where they are, and goes over with them.
+				if (!scene::IsHeldForSpawn(store, player) || script::IsTeleporting(store, player)) continue;
 				// The spawn is here since they came.
-				if (scene::IsHeldForSpawn(store, player) && !scene::SpawnShardOf(store, player).IsValid())
+				if (!scene::SpawnShardOf(store, player).IsValid()) {
 					scene::ReleaseHeld(store, player);
-				// Nobody has loaded one yet, or the time to wait for the next is over.
-				const auto *waiting = store.Get<scene::PlayerRespawn>(player);
-				if (scene::CharacterOf(store, player) != ecs::NULL_ENTITY &&
-					(waiting == nullptr || store.Time().Tick < waiting->DueTick))
 					continue;
+				}
 				script::TeleportRefusal refusal;
-				if (!scene::SpawnShardOf(store, player).IsValid() ||
-					script::SendToSpawnShard(store, player, refusal))
-					continue;
+				if (script::SendToSpawnShard(store, player, refusal)) continue;
 				// Its host may be starting. Asking every tick would only fill the log.
 				SpawnRetryAt = nowSeconds + 1.0;
 				ENGINE_WARN("server: a player waits for the shard their spawn is in: {}", refusal.Message);

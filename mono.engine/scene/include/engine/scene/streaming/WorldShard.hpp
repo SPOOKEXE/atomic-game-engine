@@ -11,6 +11,7 @@
 // @tier L7 · server
 
 #include <engine/core/types/CFrame.hpp>
+#include <engine/core/types/Color3.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/world/CellTable.hpp>
 
@@ -39,6 +40,25 @@ namespace engine::scene {
 		std::string_view Held;
 	};
 
+	// A pad the whole world was loaded with, which may be in a cell only another shard
+	// has. What a script changes of it over there is not heard here.
+	struct ShardSpawn {
+		ecs::Entity Pad;
+		// Where somebody stands on it.
+		core::CFrame Top;
+		core::Color3 TeamColour;
+		bool Neutral = true;
+		bool Forced = false;
+		// The cell it was loaded in. Nothing for one that is in no cell.
+		std::optional<world::CellUnit> Cell{};
+	};
+
+	// More than these are not known past their own shard.
+	inline constexpr size_t MAXIMUM_SHARD_SPAWNS = 4096;
+
+	// The enabled pads of a world that has all of its cells, in the order of its tree.
+	std::vector<ShardSpawn> ShardSpawnsOf(const ecs::Store &store);
+
 	// Resource: which shard this world is, and who owns every cell. Saved, so a
 	// shard brought back from a checkpoint is not opened a second time. Never
 	// replicated.
@@ -48,11 +68,9 @@ namespace engine::scene {
 		// A digest of every handle the world had loaded, before it dropped the
 		// cells it does not own.
 		uint64_t Authored = 0;
-		// Where the whole world put a player who is on no team, and the pad that
-		// was. The pad may be in a cell that only another shard has, so
-		// `FindSpawn` cannot find it here.
+		// Where the whole world put a player for whom it has no pad.
 		core::CFrame Spawn;
-		ecs::Entity SpawnPad;
+		std::vector<ShardSpawn> Pads;
 		// The last entry of the driver's transfer log this world has taken in.
 		uint64_t Applied = 0;
 		std::vector<SealedSet> Sealed;

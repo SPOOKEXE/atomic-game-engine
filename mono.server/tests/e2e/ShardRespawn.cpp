@@ -1,0 +1,147 @@
+// A player whose next body belongs in the other half of a split town goes there as the
+// same player, with everything they have, and their client keeps its world.
+//
+// Each half is where one team spawns, over a hundred metres from the border. A script in
+// a cell of each one sends whoever stands there back to the other team, dead.
+
+#include "../fixtures/ShardTown.hpp"
+
+#include <engine/core/types/Color3.hpp>
+#include <engine/scene/streaming/ShardPassenger.hpp>
+#include <engine/testing/Suite.hpp>
+
+TEST_SUITE_ID("server.e2e.shardrespawn")
+TEST_TIER("e2e")
+TEST_DEPENDS("server.e2e.shardplayers")
+TEST_DEPENDS("engine.game.shardscripts")
+
+namespace {
+	using namespace engine;
+	using namespace shard_town;
+
+	constexpr const char *GATE = R"(
+local Players = game:GetService("Players")
+local Teams = game:GetService("Teams")
+local pad = script.Parent
+local other = if pad.Name == "west" then "east" else "west"
+local since = {}
+local births = 0
+local function watch(player)
+	player.CharacterAdded:Connect(function()
+		births += 1
+		pad:SetAttribute("Births", births)
+	end)
+end
+for _, player in Players:GetPlayers() do watch(player) end
+Players.PlayerAdded:Connect(watch)
+game:GetService("RunService").Heartbeat:Connect(function(delta)
+	for _, player in Players:GetPlayers() do
+		local body = player.Character
+		local root = body and body:FindFirstChild("HumanoidRootPart")
+		local human = body and body:FindFirstChild("Humanoid")
+		if root and human and human.Health > 0 and (root.Position - pad.Position).Magnitude < 10 then
+			since[player] = (since[player] or 0) + delta
+			if since[player] > 0.5 then
+				since[player] = nil
+				player.leaderstats.Lives.Value += 1
+				player:SetAttribute("Lives", player.leaderstats.Lives.Value)
+				player.Team = Teams[other]
+				human.Health = 0
+			end
+		end
+	end
+end)
+)";
+	// On the home shard.
+	constexpr const char *CENSUS = R"(
+local Players = game:GetService("Players")
+local joined, left = 0, 0
+Players.RespawnTime = 1
+Players.PlayerAdded:Connect(function(player)
+	joined += 1
+	script:SetAttribute("Joined", joined)
+	local stats = Instance.new("Folder")
+	stats.Name = "leaderstats"
+	local lives = Instance.new("IntValue")
+	lives.Name = "Lives"
+	lives.Parent = stats
+	stats.Parent = player
+end)
+Players.PlayerRemoving:Connect(function()
+	left += 1
+	script:SetAttribute("Left", left)
+end)
+)";
+}
+
+TEST_CASE("a player who spawns in the other shard stays the same player", "[server][hosts][shards]") {
+	if (!std::filesystem::exists(ServerProgram())) SKIP("the server program was not built into this preset");
+	const auto game = SaveTown("server-e2e-shard-respawn.agame", [](Store &store, Entity workspace) {
+		const Entity teams = store.FindFirstRoot("Teams");
+		for (const bool east : {false, true}) {
+			const char *side = east ? "east" : "west";
+			const float x = east ? 130.0f : -130.0f;
+			const core::Color3 colour{east ? 0.0f : 1.0f, 0.0f, east ? 1.0f : 0.0f};
+			Put(store, Make(store, "Team", side, teams), "TeamColor", colour);
+			(void)Block(
+				store, std::string(side) + " floor", workspace, {x, 1.0f, 10.0f}, {18.0f, 1.0f, 18.0f}
+			);
+			const Entity pad = Make(store, "SpawnLocation", side, workspace);
+			Put(store, pad, "Size", Vector3{4.0f, 1.0f, 4.0f});
+			Put(store, pad, "Position", Vector3{x, 2.0f, 10.0f});
+			Put(store, pad, "Anchored", true);
+			// Whoever has no team yet starts in the west.
+			Put(store, pad, "Neutral", !east);
+			Put(store, pad, "TeamColor", colour);
+			Script(store, pad, east ? "east.luau" : "west.luau", GATE);
+		}
+		Script(store, store.FindFirstRoot("ServerScriptService"), "census.luau", CENSUS);
+	});
+
+	server::Options options = TownOptions(game);
+	options.Listening = true;
+	options.RemoteWorlds = {"Town~1"};
+	server::Server driver;
+	REQUIRE(driver.Initialise(options));
+	parallel::Process host;
+	Join(host, driver, "one", game, true);
+	REQUIRE(Until(driver, {}, [&] { return driver.Hosts()->Hosts().StatusOf(Name("one")).Linked; }));
+
+	Player player(driver.ListeningOn().Port);
+	REQUIRE(Until(driver, {&player}, [&] { return player.Stands(); }));
+	const Entity self = player.Self;
+	const Store *replica = player.Replica.get();
+	const auto lives = [&] {
+		ecs::AttributeValue value;
+		(void)ecs::GetAttribute(*player.Replica, player.Self, Name("Lives"), value);
+		return value.Double;
+	};
+	CHECK(Until(
+		driver, {&player}, [&] { return player.Lost > 0 || (lives() >= 6 && player.Crossings >= 6); }, 55
+	));
+	CHECK(player.Lost == 0);
+	CHECK(player.Unclaimed == 0);
+	CHECK(player.Crossings >= 6);
+	CHECK(player.Self == self);
+	CHECK(player.Replica.get() == replica);
+	const Entity stats = player.Replica->FindFirstChild(player.Self, "leaderstats");
+	const Entity coins = player.Replica->FindFirstChild(stats, "Lives");
+	int64_t value = 0;
+	REQUIRE(player.Replica->GetProperty(coins, Name("Value"), &value, sizeof(value)));
+	CHECK(value == static_cast<int64_t>(lives()));
+
+	driver.Enter([&](Store &store) {
+		store.EachChild(store.FindFirstRoot("ServerScriptService"), [&](Entity child) {
+			ecs::AttributeValue joined, left;
+			(void)ecs::GetAttribute(store, child, Name("Joined"), joined);
+			CHECK(joined.Double == 1);
+			CHECK_FALSE(ecs::GetAttribute(store, child, Name("Left"), left));
+		});
+	});
+
+	driver.Shutdown();
+	host.Kill();
+	host.Wait();
+	std::error_code ignored;
+	std::filesystem::remove(game, ignored);
+}
