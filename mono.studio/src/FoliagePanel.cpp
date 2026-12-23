@@ -221,18 +221,9 @@ namespace studio {
 				panel.Held.Before = field->Batches;
 			}
 			if (!panel.Held.Active || panel.Held.World != world) return;
-			// Dabs overlap well, and a plant that is placed is placed once.
-			const bool moved = !panel.Held.Last ||
-							   (settings.Mode != FoliageBrushMode::Place &&
-								(*panel.Held.Last - under->Position).Magnitude() > settings.Radius * 0.25f);
-			if (!moved) return;
-			panel.Held.Last = under->Position;
-			const FoliageDab dab = DabFoliage(store, panel.Held.Field, panel.Species, *under, settings);
-			panel.Held.Added += dab.Added;
-			panel.Held.Erased += dab.Erased;
-			panel.Held.Refused |= dab.Refused;
 			// At once, because a stroke into a full field shows nothing else.
-			if (dab.Refused) panel.Status = panel.Held.Describe();
+			if (panel.Held.Dab(store, panel.Species, *under, settings) && panel.Held.Refused)
+				panel.Status = panel.Held.Describe();
 		});
 		if (!under || viewport >= Overlays.size() || Overlays[viewport].List == nullptr) return;
 

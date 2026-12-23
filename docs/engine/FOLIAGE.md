@@ -87,6 +87,10 @@ the open, ground up to half a radius above the point belongs to the dab too, so 
 wide brush beside a low roof also plants the roof. Under a roof that slopes with the
 ground, one dab covers less on the uphill side. Another dab further up fills it.
 
+One dab looks at 65,536 places at most. With the widest radius, 128 m, plants of a
+`Spacing` under 1.7 m come out thinner than asked. Dab again with another `Seed` or use a
+smaller brush. A `Spacing` under 0.05 m counts as 0.05.
+
 A field holds up to 1,048,576 plants in 2,048 batches. The panel says so when a
 stroke did not fit.
 
@@ -116,6 +120,32 @@ tint, and only they let light through. A mesh without it is all leaf.
 
 `Tint` is linear light, 0 to 1. `Translucency` is how much of the sun passes
 through a leaf from behind.
+
+## Crowns that shade themselves
+
+A shadow map is too coarse to show the leaves of a crown shading each other, so by
+default a crown is lit almost as if it were hollow. `CrownShade`, from 0 to 1, darkens it
+as its leaves would. 1 is the measured shade of leaves that lie every way, and 0, the
+default, is none. A crown whose leaves are packed in clumps may want less, about 0.5.
+A `VegetationLayer` has the same property for every plant it grows.
+
+The renderer takes the plant as an even haze in a ball, which it measures once for each
+version of the mesh: where its surface is, how far it spreads and how much area it has.
+Texture that is a hole does not count, and a leaf with a front and a back counts once.
+Sun and sky light fade with the way they go through that ball to a point. The mesh works
+that out for each vertex and the impostor for each pixel, by the same formula. Where one
+turns into the other a crown's brightness changes by 14% at most on the plants measured.
+
+The haze darkens leaves only. Wood and petals keep the light they have. To mark wood,
+give its vertices a `w` below 0.95 in channel 1, such as 0.5, and leaves a `w` of 1. The
+same channel then has to bring the plant's sway. A mesh without channel 1, such as an
+imported tree, counts as all leaf, so its trunk darkens with its crown.
+
+Where a shadow map does show the shade, the darker of the two counts and not both. That
+holds for ray traced and path traced frames too. A plant placed as a part has no species
+and does not shade itself. A frame of your own that has traced occlusion but no traced
+bounce multiplies that occlusion by the crown's own sky shade, so its sky light is
+darkened twice. None of the engine's frames is built that way.
 
 ## Growing plants from a seed
 

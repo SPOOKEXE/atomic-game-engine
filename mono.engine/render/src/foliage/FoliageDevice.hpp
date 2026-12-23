@@ -63,9 +63,27 @@ namespace engine::render {
 		glm::vec4 Shape{0.0f};
 		glm::vec4 Wind{0.0f};
 		std::array<uint32_t, 4> Levels{};
+		glm::vec4 Crown{0.0f};
+		glm::vec4 Shrink{1.0f};
 	};
-	static_assert(sizeof(FoliageSpeciesRow) == 80);
+	static_assert(sizeof(FoliageSpeciesRow) == 112);
 	//@}
+
+	// The ball a plant's leaves fill.
+	struct FoliageCrown {
+		glm::vec3 Centre{0.0f};
+		glm::vec3 Half{1.0f};
+		// How fast light fades in it, for a metre at scale one.
+		float Density = 0.0f;
+	};
+
+	struct GeometryMesh;
+	// The ball that has the middle and the spread of a mesh's triangles, wood and leaves,
+	// and how fast light fades in it.
+	//
+	// @param solid The share of each material run that is no hole, or all of it for a
+	//              run past the end.
+	FoliageCrown FoliageCrownOf(const GeometryMesh &mesh, std::span<const float> solid);
 
 	// Who looks at the plants for the view itself. An index of its eyes.
 	enum class FoliageEye : uint8_t {
@@ -103,6 +121,8 @@ namespace engine::render {
 		std::array<FoliageLook, size_t(FoliageEye::Count)> Looks;
 		// Metres a second.
 		core::Vector3 Wind;
+		// A unit vector to the sun.
+		core::Vector3 ToSun{0.0f, 1.0f, 0.0f};
 		double Seconds = 0.0;
 		// Whether far plants may be impostors, which takes the `impostors` node.
 		bool Impostors = false;
@@ -357,6 +377,7 @@ namespace engine::render {
 		bool Allocate(uint32_t count, uint32_t &first);
 		void Free(uint32_t first, uint32_t count);
 		glm::vec2 SwayOf(const MeshTable &meshes, const MeshEntry &mesh);
+		const FoliageCrown &CrownOf(RendererAccess::Impl &state, const View &view, const Ladder &ladder);
 		uint32_t LadderOf(
 			RendererAccess::Impl &state,
 			const View &view,
@@ -436,6 +457,8 @@ namespace engine::render {
 		std::unordered_map<uint64_t, Held> Fields;
 		// By mesh revision.
 		std::unordered_map<uint64_t, glm::vec2> Sways;
+		// By mesh and texture revisions.
+		std::unordered_map<uint64_t, FoliageCrown> Crowns;
 		bool Full = false;
 
 		// The view's own eyes, and its pictures'.
@@ -448,6 +471,7 @@ namespace engine::render {
 		uint32_t StagingBytes = 0;
 		glm::vec4 Wind{0.0f};
 		glm::vec4 Clock{0.0f};
+		glm::vec4 Sun{0.0f, 1.0f, 0.0f, 0.0f};
 		bool Impostors = false;
 		uint64_t Serial = 0;
 		uint64_t MovedFrame = 0;

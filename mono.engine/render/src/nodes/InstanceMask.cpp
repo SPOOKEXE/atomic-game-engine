@@ -165,7 +165,7 @@ namespace engine::render {
 		State->BindInstanceBuffers(pass);
 		const SDL_GPUBufferBinding indexBinding{State->Meshes.Indices(), 0};
 		SDL_BindGPUIndexBuffer(pass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_32BIT);
-		const glm::vec4 value{static_cast<float>(mark) / 255.0f, 0.0f, 0.0f, 0.0f};
+		const glm::vec4 value{static_cast<float>(mark) / 255.0f, picture.Whole ? 1.0f : 0.0f, 0.0f, 0.0f};
 		SDL_PushGPUFragmentUniformData(Live.Command, 1, &value, sizeof(value));
 		State->SecondarySlotMask = mask.Selected;
 		Result.DrawCalls += State->DrawSlots(

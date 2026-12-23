@@ -105,6 +105,7 @@ namespace registration_test {
 		"scene.LODSettings",
 		"scene.SmoothTerrain",
 		"scene.TerrainGathered",
+		"scene.TerrainHeights",
 		"scene.TerrainLayer",
 		"scene.TerrainRegion",
 		"scene.FoliageField",

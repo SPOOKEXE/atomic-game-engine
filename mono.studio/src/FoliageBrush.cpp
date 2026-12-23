@@ -108,9 +108,11 @@ namespace studio {
 		const FoliageSpecies &species, const CFrame &field, const FoliageGround &ground, uint32_t seed
 	) {
 		Dice dice{seed};
-		const Vector3 up = Vector3{0.0f, 1.0f, 0.0f}
-							   .Lerp(ground.Normal, std::clamp(species.AlignToGround, 0.0f, 1.0f))
-							   .Unit();
+		// Half way between up and a ceiling is no direction at all: such a plant
+		// stands upright, turned by chance like any other.
+		const Vector3 lean =
+			Vector3{0.0f, 1.0f, 0.0f}.Lerp(ground.Normal, std::clamp(species.AlignToGround, 0.0f, 1.0f));
+		const Vector3 up = lean.MagnitudeSquared() > 1e-6f ? lean.Unit() : Vector3{0.0f, 1.0f, 0.0f};
 		const float turn = dice() * 2.0f * std::numbers::pi_v<float>;
 		const Vector3 ahead{std::cos(turn), 0.0f, std::sin(turn)};
 		const Vector3 right = ahead.Cross(up).Unit();
@@ -141,7 +143,9 @@ namespace studio {
 
 		Neighbours neighbours(apart);
 		const Vector3 middle = field.PointToObjectSpace(centre);
-		const float reach = radius * 1.5f + apart;
+		// New plants stand up to a radius away along the ground and two radii up or
+		// down, and one that stands is measured where it was sunk to.
+		const float reach = radius * std::sqrt(5.0f) + apart + std::abs(species.Sink);
 		for (const FoliageBatch &batch : standing) {
 			if (batch.Species != name || batch.Instances == nullptr) continue;
 			const Vector3 nearest{
@@ -227,6 +231,21 @@ namespace studio {
 			);
 		}
 		return out;
+	}
+
+	bool FoliageBrushPanel::Stroke::Dab(
+		Store &store, Entity species, const FoliageGround &at, const FoliageBrushSettings &settings
+	) {
+		// Dabs overlap well, and a plant that is placed is placed once.
+		if (Last && (settings.Mode == FoliageBrushMode::Place ||
+					 (*Last - at.Position).Magnitude() <= settings.Radius * 0.25f))
+			return false;
+		Last = at.Position;
+		const FoliageDab did = DabFoliage(store, Field, species, at, settings);
+		Added += did.Added;
+		Erased += did.Erased;
+		Refused |= did.Refused;
+		return true;
 	}
 
 	FoliageDab DabFoliage(

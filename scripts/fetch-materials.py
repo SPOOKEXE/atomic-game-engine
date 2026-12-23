@@ -11,7 +11,10 @@ mistake `AGENTS.md` names. Two steps:
     scripts/fetch-materials.py --out ~/Documents/atomic-game-engine/cdn/raw
     contentimport --publish
 
-`just materials` is both, with the paths filled in.
+`just materials` is both, with the paths filled in. A scene that wants certain
+materials names them:
+
+    scripts/fetch-materials.py --sources polyhaven --names leafy_grass,snow_02
 
 ## The three sources
 
@@ -332,15 +335,20 @@ SOURCES = {
 }
 
 
-def run_source(source: str, count: int, resolution: str, root: Path, workers: int) -> tuple[int, int, int]:
+def run_source(
+    source: str, count: int, resolution: str, root: Path, workers: int, names: list[str]
+) -> tuple[int, int, int]:
+    """Fetches the named materials, or the `count` most used ones when none are named."""
     lister, fetcher = SOURCES[source]
 
-    log(f"[{source}] listing…")
-    try:
-        ids = lister(count)
-    except Exception as failure:  # noqa: BLE001 - one dead source must not stop the others
-        log(f"[{source}] could not list: {failure}")
-        return 0, 0, 0
+    ids = names
+    if not ids:
+        log(f"[{source}] listing…")
+        try:
+            ids = lister(count)
+        except Exception as failure:  # noqa: BLE001 - one dead source must not stop the others
+            log(f"[{source}] could not list: {failure}")
+            return 0, 0, 0
 
     log(f"[{source}] {len(ids)} material(s)")
 
@@ -386,6 +394,11 @@ def main() -> int:
         help="Where the source art goes. The content store's raw/ is the useful answer.",
     )
     parser.add_argument("--count", type=int, default=100, help="How many materials per source")
+    parser.add_argument(
+        "--names",
+        default="",
+        help="Comma-separated ids to fetch instead of the most used ones. Takes one source.",
+    )
     parser.add_argument("--resolution", default="1K", choices=["1K", "2K", "4K"])
     parser.add_argument(
         "--sources",
@@ -410,9 +423,16 @@ def main() -> int:
         log(f"unknown source(s): {', '.join(unknown)}")
         return 2
 
+    names = [name.strip() for name in options.names.split(",") if name.strip()]
+    if names and len(chosen) != 1:
+        log("--names needs one source, such as --sources polyhaven")
+        return 2
+
     total_done = total_skipped = total_bytes = 0
     for source in chosen:
-        done, skipped, written = run_source(source, options.count, options.resolution, root, options.workers)
+        done, skipped, written = run_source(
+            source, options.count, options.resolution, root, options.workers, names
+        )
         total_done += done
         total_skipped += skipped
         total_bytes += written

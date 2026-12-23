@@ -13,16 +13,23 @@ layout(set = 3, binding = TERRAIN_COLOURS) uniform TerrainColours {
 	// xyz: the eye in repeats of the layer's maps, as `GroundRow` wants it. w: metres
 	// one copy covers.
 	vec4 Places[16];
+	// xyz: the wraps the eye lies further, as `GroundWrapsOf` gives them.
+	vec4 Wraps[16];
 	// x: whether any layer has maps. Without them the arrays hold nothing.
 	vec4 Kind;
 } terrainColours;
 
 #define GROUND_COLOURS terrainColourMaps
 #define GROUND_RELIEFS terrainReliefMaps
+#define GROUND_WIDE
 #include "engine-ground.glsl"
 
 GroundRow GroundRowOf(uint id) {
 	return GroundRow(terrainColours.Rows[id].rgb, terrainColours.Places[id].w, terrainColours.Places[id].xyz);
+}
+
+vec3 GroundWrapsOf(uint id) {
+	return terrainColours.Wraps[id].xyz;
 }
 
 struct TerrainSurface {

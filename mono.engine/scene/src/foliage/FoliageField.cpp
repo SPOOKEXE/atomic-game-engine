@@ -14,6 +14,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/foliage/FoliageField.hpp>
+#include <engine/scene/foliage/FoliageShade.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -221,7 +222,8 @@ namespace engine::scene {
 					  species.MaximumSlope,
 					  species.AlignToGround,
 					  species.Sink,
-					  species.ColourVariation})
+					  species.ColourVariation,
+					  species.CrownShade})
 					writer.WriteFloat(value);
 			}
 		}
@@ -253,6 +255,7 @@ namespace engine::scene {
 				read(species.AlignToGround, 0.0f, 1.0f);
 				read(species.Sink, -10.0f, 10.0f);
 				read(species.ColourVariation, 0.0f, 1.0f);
+				species.CrownShade = FoliageShadeOf(reader.ReadFloat());
 			}
 		}
 
@@ -741,6 +744,9 @@ namespace engine::scene {
 		ecs::Classes::ClampedProperty<&FoliageSpecies::AlphaCutoff, 0.0f, 1.0f>(species, "AlphaCutoff");
 		ecs::Classes::ClampedProperty<&FoliageSpecies::Translucency, 0.0f, 1.0f>(species, "Translucency");
 		ecs::Classes::ClampedProperty<&FoliageSpecies::Roughness, 0.0f, 1.0f>(species, "Roughness");
+		ecs::Classes::Computed(
+			species, FoliageShadeProperty<FoliageSpecies, &FoliageSpecies::CrownShade>("CrownShade")
+		);
 		ecs::Classes::Property<&FoliageSpecies::CastShadow>(species, "CastShadow");
 		TagDeclaredProperties(species, core::Name("Rendering"));
 		for (const std::string_view property :
@@ -790,6 +796,8 @@ namespace engine::scene {
 			{"AlphaCutoff", "Texture alpha below this is a hole."},
 			{"Translucency", "How much light passes through a leaf from behind, 0 to 1."},
 			{"Roughness", "Surface roughness, 0 to 1."},
+			{"CrownShade",
+			 "How much the plant's leaves shade each other: 1 as leaves that lie every way, 0 not at all."},
 			{"CastShadow", "Whether the plant casts sun shadows."},
 			{"Spacing", "Least distance between two plants the scatter brush places, in metres."},
 			{"MinimumScale", "Smallest random scale the scatter brush gives."},
