@@ -1270,6 +1270,15 @@ namespace engine::render {
 		// Bound unchecked width, height and stride before resource allocation.
 		static constexpr uint64_t MAX_GRAPH_BUFFER_BYTES = 64u * 1024u * 1024u;
 		static constexpr uint64_t MAX_GRAPH_BUFFER_TOTAL_BYTES = 256u * 1024u * 1024u;
+		// The images whose size a render graph decides, over every view.
+		uint64_t GraphImageBytes() const;
+		// Whether a graph may have an image of this size beside `held` bytes of others.
+		// Says why not in the log.
+		static bool AdmitsGraphImage(
+			core::Name name, SDL_GPUTextureFormat format, uint32_t width, uint32_t height, uint64_t held
+		);
+		static constexpr uint64_t MAX_GRAPH_IMAGE_BYTES = 1024u * 1024u * 1024u;
+		static constexpr uint64_t MAX_GRAPH_IMAGE_TOTAL_BYTES = 4 * MAX_GRAPH_IMAGE_BYTES;
 		struct TessellationState {
 			SDL_GPUBuffer *Plans = nullptr;
 			SDL_GPUTransferBuffer *Transfer = nullptr;

@@ -10,6 +10,7 @@
 
 #include <engine/core/Base64.hpp>
 #include <engine/core/Bytes.hpp>
+#include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
@@ -628,6 +629,39 @@ TEST_CASE("saved geometry keeps alpha as transparency, opaque by default", "[sce
 	const Entity hiddenCopy = MakeEditableMesh(store);
 	REQUIRE(store.SetProperty(hiddenCopy, Name("Geometry"), &saved, sizeof(saved)));
 	CHECK(store.Get<EditableMesh>(hiddenCopy)->Alphas == std::vector<float>(3, 1.0f));
+}
+
+TEST_CASE("a mesh row makes no room for more than it holds", "[scene][editablemesh][hostile]") {
+	Store store("editablemesh.hostile-row");
+	const Entity mesh = MakeEditableMesh(store);
+	REQUIRE(ReplaceEditableMesh(store, mesh, BatchTriangle(2.0f)) == EditableMeshCommit::Applied);
+	const auto &type = engine::ecs::Components::Describe(engine::ecs::Components::Of<EditableMesh>());
+	engine::core::ByteWriter writer;
+	type.Write(writer, store.Get<EditableMesh>(mesh), 1);
+
+	const auto read = [&](std::vector<std::byte> row, EditableMesh &out) {
+		engine::core::ByteReader reader(row);
+		type.Read(reader, &out, 1);
+		return !reader.Failed();
+	};
+	const std::vector<std::byte> sent = writer.TakeBytes();
+	EditableMesh whole;
+	REQUIRE(read(sent, whole));
+	CHECK(whole.Positions == store.Get<EditableMesh>(mesh)->Positions);
+	CHECK(whole.Indices == store.Get<EditableMesh>(mesh)->Indices);
+
+	// Three vertices of twelve numbers stand between the two counts.
+	constexpr size_t INDEX_COUNT_AT = 4 + 3 * 48;
+	for (const size_t at : {size_t{0}, INDEX_COUNT_AT}) {
+		std::vector<std::byte> row = sent;
+		engine::core::ByteWriter count;
+		count.WriteUInt32(1u << 20);
+		std::ranges::copy(count.Bytes(), row.begin() + static_cast<std::ptrdiff_t>(at));
+		EditableMesh out;
+		CHECK_FALSE(read(row, out));
+		CHECK(out.Positions.capacity() <= 3);
+		CHECK(out.Indices.capacity() <= 3);
+	}
 }
 
 namespace {

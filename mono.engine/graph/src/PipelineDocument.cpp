@@ -628,7 +628,8 @@ namespace engine::graph {
 					resource.Name,
 					"the graph refused resource " + Quoted(resource.Name) + ": it holds at most " +
 						std::to_string(RenderGraph::MAXIMUM_RESOURCES) +
-						", and samples, depth, layers and mips start at one"
+						", samples, depth, layers and mips start at one, and an image is at most " +
+						std::to_string(RenderGraph::MAXIMUM_IMAGE_EXTENT) + " on a side"
 				);
 		for (Node &node : replayed.Nodes) {
 			const core::Name name = node.Name;
