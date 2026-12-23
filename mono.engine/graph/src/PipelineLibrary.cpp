@@ -658,10 +658,12 @@ parameter "doorway-graph" "wormholes" "recursion.doorway.graph"
 resource "colour" colour RGBA16F
 resource "opaque" colour RGBA16F
 resource "depth" depth D24S8
+resource "mark" colour R8
 resource "ordered-entities" entities R8
 resource "lod-instances" buffer R8
 input "colour"
 input "opaque" optional
+input "mark" optional
 input "depth"
 input "ordered-entities"
 input "lod-instances"
@@ -676,6 +678,7 @@ reads "colour" "source"
 reads "depth" "depth"
 reads "velocity" "velocity"
 reads "opaque" "opaque"
+reads "mark" "mark"
 writes "result" "colour"
 )"},
 

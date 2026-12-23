@@ -12,7 +12,8 @@
 #define FSR2_DILATED_VELOCITY 5
 #define FSR2_PREVIOUS_VELOCITY 6
 #define FSR2_DILATED_DEPTH 7
-#define FSR2_READ_PREVIOUS_DEPTH 8
+#define FSR2_MARKS 8
+#define FSR2_READ_PREVIOUS_DEPTH 9
 #include "fsr2-callbacks.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
