@@ -66,8 +66,8 @@ Gaps found while reading:
   2a does not use it between shards.
 - Driver and hosts polled with 1 ms sleeps at every phase, so a tick paid that
   several times before any work. Slice 1a closed this.
-- A `RecordedBarrier` holds bus envelopes and a clock sample. It does not hold
-  what tick exchange delivered.
+- A `RecordedBarrier` held bus envelopes and a clock sample, and not what tick
+  exchange delivered. Recording version 4 closed this.
 
 ## Ownership
 
@@ -598,6 +598,10 @@ them hands over.
   any body in another shard's cell is, and crosses.
 - **A player in a pile** goes along only when the client is ready for that shard.
 - **A cell is stored without its guests.** They belong to the shard that simulates them.
+- **A pile that sleeps stays as it is.** It asks nothing. The shard in which something moves
+  asks, and wakes what has to go.
+- **A copy says whether its owner may move the real one**, because a script and the solver
+  here read every copy as anchored.
 
 Until a pile is in one solver, which takes a tick or two after the first touch, each side
 takes the other for a wall, as in slice 3.
@@ -617,7 +621,7 @@ nothing is measured and nothing moves. `world/CellBalance.hpp` holds the rules.
   over a border moves nothing back.
 - **A cell in use** is moved with its players: they are handed over ahead of it as guests,
   the cell then stands still, and is sealed as in slice 4. `shard_move_cell` does the same
-  with `busy`.
+  with `busy`. A cell in which all bodies sleep goes the same way.
 - `shard_status` says what each shard and cell cost.
 
 The budget is wall time, so the same run need not move the same cells. A recording holds
@@ -672,6 +676,27 @@ Stop and rethink when a limit is passed. The limits are proposals.
 | Crossing: server time, and client time to first full view | Runs on each step over a border | No lost frame |
 | Cell move: closed time against size | What players feel | Under 1 s for 1 MB |
 | Two shards against one host on the same busy town | If this does not win, the rest is not worth building | 1.5 times the bodies |
+
+### What was measured
+
+| Cost | Result | How |
+|---|---|---|
+| Empty coordinated tick, handle ranges | In "What slice 1a does", within the limit but for a bare lookup | `bench`, busy machine |
+| Crossing | 24 crossings over two hosts at 0, 50 and 150 ms: middle 321 ms and longest 617 ms from one server to the next. Ticks took 40.9 ms in the middle | `dev`, load 66 |
+| Cell move, ticks nobody has the cell | 55 KB: 2. 0.8 MB: 5. 2 MB: 9. 3.2 MB: 14. 4.9 MB: 20. 8 MB: 32. At 60 ticks a second 1 MB is about 0.1 s | `dev`, counts of ticks |
+| Ghost bytes | 61 KB a tick for 1,000 moving bodies | Counted |
+| Showing 1,000 bodies past a border for the first time, spread over a few ticks | 62 ms in all, and 94 ms in a world of 100,000 instances. It was 1.8 s there before all handles of an answer were made in one go | Debug build with the ECS and the shard code at `-O2`, load 45 |
+| Sealing a cell, all in one tick | 2,000 instances about 75 ms, 8,000 about 300 ms and once 1.4 s | `dev`, load 64 |
+
+`dev` times on a machine busy with other builds say little about a release server. **Not
+measured yet:** the time 1,000 moving bodies at a border take (`just shard-ghosts-bench`), one
+busy town on one host against two (`just shard-town-bench`), and crossings in `bench`. So
+nothing here shows yet that two shards win. Two machines on a network were not at hand for
+any row.
+
+A cell so large that it cannot be sealed within the time limit of an exchange, 1 second,
+costs every shard that tick. The seal is kept and used in the next one. The largest cell that
+was moved had 20,000 instances and 8 MB. The limits allow 65,536 and 64 MB.
 
 ## Non-goals
 
