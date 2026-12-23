@@ -96,6 +96,7 @@
 #include "DataFactoryHost.hpp"
 #include "EditorState.hpp"
 #include "ExternalEditor.hpp"
+#include "InterfacePreview.hpp"
 #include "PlayedInput.hpp"
 #include "SourceEditor.hpp"
 #include "WeatherAudio.hpp"
@@ -3557,26 +3558,19 @@ namespace studio {
 						GuiLists[viewport].DamageValid(),
 						GuiLists[viewport].Damage()
 					);
-					// An edited world previews them, and a paused one holds them still.
 					engine::effects::InterfaceParticleFrame &particles = GuiParticles[viewport];
-					const bool held =
-						(IsRunning(shown) || IsReplicaWorld(shown)) && !IsActivelyRunning(shown);
-					if (!particlesEnabled) {
-						interfaceParticlesMoved = !particles.Runs.empty();
-						particles = {};
-					} else if (held) {
-						engine::effects::CollectInterfaceParticles(
-							store, GuiLists[viewport].Commands(), GuiLists[viewport].Signature(), particles
-						);
-					} else {
-						interfaceParticlesMoved = engine::effects::AdvanceInterfaceParticles(
-							store,
-							GuiLists[viewport].Commands(),
-							GuiLists[viewport].Signature(),
-							engine::core::Clock::Seconds(),
-							particles
-						);
-					}
+					interfaceParticlesMoved = PreviewInterfaceParticles(
+						store,
+						GuiLists[viewport].Commands(),
+						GuiLists[viewport].Signature(),
+						engine::core::Clock::Seconds(),
+						InterfacePreviewOf(
+							particlesEnabled,
+							IsRunning(shown) || IsReplicaWorld(shown),
+							IsActivelyRunning(shown)
+						),
+						particles
+					);
 					GameInterface.SubmitParticles(particles);
 				}
 
