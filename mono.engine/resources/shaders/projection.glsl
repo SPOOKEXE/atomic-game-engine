@@ -86,6 +86,22 @@ float CameraDepthAt(
 		along * dot(cameraDepth.xyz, LensRay(inverseViewProjection, middle, uv));
 }
 
+// How many metres a camera depth may be off that was read back from the depth image: two of the
+// image's own steps where that depth is stored, one lost when it is worked out for a pixel and
+// one when it is stored. Zero for parallel rays, whose steps are the same small ones everywhere.
+//
+// `quantum` is the step of an image of whole numbers, and zero for one of floats, whose step is
+// the way to the next float. So this follows the near plane, the format and which end is fine.
+float DepthSlack(mat4 inverseViewProjection, float quantum, vec2 uv, float distance) {
+	if (ParallelRays(inverseViewProjection)) return 0.0;
+	vec2 clip = ClipCoordinates(uv);
+	float raw = (1.0 / max(distance, 1e-6) - inverseViewProjection[3].w - clip.x * inverseViewProjection[0].w -
+		clip.y * inverseViewProjection[1].w) / inverseViewProjection[2].w;
+	raw = clamp(raw, 1e-30, 1.0);
+	float step = quantum > 0.0 ? quantum : raw - uintBitsToFloat(floatBitsToUint(raw) - 1u);
+	return 2.0 * step * distance * distance * abs(inverseViewProjection[2].w);
+}
+
 // Which way a pixel looks, one metre long.
 vec3 PixelDirection(mat4 inverseViewProjection, vec4 cameraDepth, vec2 middle, vec2 uv) {
 	if (!ParallelRays(inverseViewProjection)) return normalize(LensRay(inverseViewProjection, middle, uv));

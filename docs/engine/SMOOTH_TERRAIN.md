@@ -147,6 +147,9 @@ the GPU for drawing the ground, the middle of four runs:
 The `terrain` node of a render pipeline draws it into the planes of the G-buffer
 pass. Shadows, mirrors, doorways and wormholes draw the same chunks.
 
+Ground casts the sun's shadow on ground up to 8 km from the camera, or up to `Horizon`
+where that is less.
+
 ## Collision
 
 Each viewer and character has colliding chunks round it at full detail, out to the
@@ -178,14 +181,10 @@ to 70 ms for one tick in twenty. Use a smaller brush while others play.
 
 ## What it leaves out
 
-- Exact light far from the world's zero. Steep ground a few hundred metres off gets
-  speckled shadows when the camera is about 8 km from zero with the usual near plane of
-  0.1 metres, and about 16 km with 0.5. In a world with a far horizon set
-  `OriginDistance` of the WorldStreamingService, 1024 for example, which moves the zero
-  after the players.
-- Exact light on ground kilometres from the camera. The light is placed from the stored
-  depth, which gets coarser with the distance, and `OriginDistance` does not change that.
-  A `NearPlane` of 0.5 instead of 0.1 makes it five times finer.
+- Sharp shadows of small things kilometres off. The sun's light is placed from the
+  stored depth, which gets coarser with the distance. In a test with a thin roof and a
+  thin wall 2 km off and a `NearPlane` of 0.1, 11% of their shadow was missing. With 0.5
+  it was 2.4%, and at 500 m under 1% with either.
 - Water. A Terrain is ground only.
 - Colliders for ground no viewer is near. Use `FindGround`.
 - The shader or graph of a layer's material. Only its maps are read.
