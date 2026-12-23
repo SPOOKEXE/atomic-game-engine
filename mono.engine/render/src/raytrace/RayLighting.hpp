@@ -108,6 +108,9 @@ namespace engine::render {
 			// Once this frame has gone on from the older half of `Light`, the blur's result
 			// goes there.
 			std::array<TemporalImage, 2> Light, Moments;
+			// The averages that tell when the light itself changes, of light off the
+			// surroundings alone.
+			std::array<TemporalImage, 2> Trends;
 			// Which of those the last pass wrote.
 			SDL_GPUTexture *Result = nullptr;
 		};

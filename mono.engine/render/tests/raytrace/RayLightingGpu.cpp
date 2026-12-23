@@ -811,9 +811,53 @@ TEST_CASE("a traced view keeps no more images than its frame needs", "[render][g
 	const double quality = each("Ray Traced Quality"), performance = each("Ray Traced Performance"),
 				 paths = each("Path Traced");
 	INFO("bytes a pixel: quality " << quality << ", performance " << performance << ", paths " << paths);
-	CHECK(std::abs(quality - 100.0) < 0.5);
-	CHECK(std::abs(performance - 64.0) < 0.5);
-	CHECK(std::abs(paths - 124.0) < 0.5);
+	CHECK(std::abs(quality - 104.0) < 0.5);
+	CHECK(std::abs(performance - 65.0) < 0.5);
+	CHECK(std::abs(paths - 140.0) < 0.5);
 	CHECK(kept("Raster Upscaled") == 0);
 	CHECK(kept("Default PBR") == 0);
+}
+
+// Light that fades by less than its own noise a frame, so that no one pixel can tell,
+// and a history of four times as many frames to fade out of.
+TEST_CASE("a still view follows light that changes", "[render][gpu][raytrace][.]") {
+	Stage stage(WIDTH, HEIGHT);
+	Furnish(stage);
+	// The panel is the sixth thing in the room.
+	scene::DrawInstance &panel = stage.Rows[5];
+	REQUIRE(panel.EmissiveStrength > 0.0f);
+	const float lit = panel.EmissiveStrength;
+	const core::Color3 sun = stage.View.Lighting.Direct;
+	for (const bool lamp : {true, false}) {
+		const auto change = [&](bool made) {
+			const float left = made ? 0.5f : 1.0f;
+			if (lamp)
+				panel.EmissiveStrength = made ? 0.0f : lit;
+			else
+				stage.View.Lighting.Direct = {sun.R * left, sun.G * left, sun.B * left};
+		};
+		change(true);
+		const HdrImage truth = Settled(stage);
+		for (const char *name : {"Ray Traced Performance", "Ray Traced Quality", "Path Traced"}) {
+			stage.Use(Preset(name));
+			change(false);
+			for (int frame = 0; frame < 160; ++frame)
+				stage.Draw();
+			change(true);
+			for (int frame = 0; frame < 32; ++frame)
+				stage.Draw();
+			const HdrImage soon = stage.Capture("image-export");
+			soon.Save(std::string(lamp ? "lamp-off-" : "sun-half-") + name);
+			for (int frame = 0; frame < 224; ++frame)
+				stage.Draw();
+			const float early = DisplayError(soon, truth),
+						late = DisplayError(stage.Capture("image-export"), truth);
+			UNSCOPED_INFO(
+				(lamp ? "lamp off, " : "sun half, ")
+				<< name << ": after 32 frames " << early << ", after 256 " << late
+			);
+			CHECK(early < late + 0.008f);
+		}
+		change(false);
+	}
 }
