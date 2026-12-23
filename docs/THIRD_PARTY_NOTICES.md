@@ -45,6 +45,7 @@ or the short commit where upstream has no tag at that commit.
 | [minimp3](https://github.com/lieff/minimp3) | `ea99364` | CC0-1.0 | MP3 decoding in `Engine::audiocodec` | client, Studio and server, through `Engine::audio` and `Engine::game` |
 | [pl_mpeg](https://github.com/phoboslab/pl_mpeg) | `c871f2b` | MIT | MPEG-1 picture decoding in `Engine::videocodec` | client and Studio |
 | [ngtcp2](https://github.com/ngtcp2/ngtcp2) | `v1.25.0-102-g4822893` | MIT | QUIC transport under `engine::net::quic` | yes, where `net` is linked |
+| [Mbed TLS](https://github.com/Mbed-TLS/mbedtls) | `v4.1.2` | **Apache-2.0** (dual-licensed; we do not take GPL-2.0-or-later) | TLS 1.2 and 1.3 client and certificate checks for scripts' `https://` and `wss://` in `net`; nested TF-PSA-Crypto `v1.1.2` | yes, where `net` is linked and dead-stripping keeps it |
 | [SQLiteCpp](https://github.com/SRombauts/SQLiteCpp) | `3.4.0` | MIT; bundled SQLite is public domain | durable DataStore files; only the bundled SQLite amalgamation is compiled | server and Studio |
 | [FreeType](https://github.com/freetype/freetype) | `VER-2-13-3` | FreeType License | TrueType and OpenType table access for GUI shaping | yes, where `Engine::gui` is linked |
 | [HarfBuzz](https://github.com/harfbuzz/harfbuzz) | `11.5.1` | MIT ("Old MIT") | OpenType shaping for GUI text | as above |
@@ -133,9 +134,14 @@ Build-configuration choices that are not source patches (options forced in
   Rust crate is not compiled. It ships wherever `assets` is linked, which is
   every program.
 - **ngtcp2 is transport only.** Its crypto is a callback table filled in from
-  `net/quic/Crypto.hpp` over Crypto++, so no TLS library is linked.
+  `net/quic/Crypto.hpp` over Crypto++, so QUIC links no TLS library.
   `ENABLE_LIB_ONLY` is forced on: upstream's OpenSSL, GnuTLS, wolfSSL,
   picotls and BoringSSL helpers and its examples are never configured.
+- **Mbed TLS is taken under Apache-2.0**, with its nested TF-PSA-Crypto. Only
+  the library sources are built, listed in `MonoVendor.cmake`, with the
+  configuration in `mono.build/mbedtls/`: no programs, no tests, and neither
+  `everest` nor `p256-m`, which carry other notices. The patch in
+  `mono.vendor/patches/mbedtls/` adds two files upstream generates.
 - **Zstandard is taken under BSD-3-Clause.** Upstream ships `LICENSE`
   (BSD-3-Clause) and `COPYING` (GPLv2); the GPLv2 option would be
   incompatible with shipping inside a game binary. Only the library is built
