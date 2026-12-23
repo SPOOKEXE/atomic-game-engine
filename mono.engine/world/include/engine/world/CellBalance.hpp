@@ -36,6 +36,7 @@ namespace engine::world {
 		inline constexpr uint64_t REPORT_TICKS = 60;
 	}
 
+	// When a shard costs too much, and when one of its cells may go.
 	struct CellBalanceSettings {
 		// What the ticks of a shard may cost on average, in milliseconds. Zero moves
 		// nothing.
@@ -84,6 +85,7 @@ namespace engine::world {
 		std::vector<std::pair<CellUnit, uint64_t>> Moved;
 	};
 
+	// One cell to move, from the shard that has it to a neighbour with room.
 	struct CellBalanceMove {
 		CellUnit Unit;
 		uint32_t From = 0;
