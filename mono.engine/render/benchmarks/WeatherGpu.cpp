@@ -308,6 +308,8 @@ BENCH("opt-in weather device scenario CPU harness", 1) {
 	uint32_t shadowResolution = 256;
 	uint64_t initialTick = 0;
 	uint32_t phaseFrames = DEFAULT_PHASE_FRAMES;
+	// A second view halves the strength of its cloud shadows, so it needs its own map.
+	uint32_t viewCount = 1;
 	bool diagnostics = false;
 	const auto scenario =
 		ray_consumer_bench::Setting("MONO_WEATHER_GPU_BENCH_SCENE", std::string_view("simple"));
@@ -332,6 +334,7 @@ BENCH("opt-in weather device scenario CPU harness", 1) {
 		shadowResolution =
 			BenchmarkExtent("MONO_WEATHER_GPU_BENCH_SHADOW_RESOLUTION", shadowResolution, 2048);
 		phaseFrames = BenchmarkExtent("MONO_WEATHER_GPU_BENCH_FRAMES", phaseFrames, 4096);
+		viewCount = BenchmarkExtent("MONO_WEATHER_GPU_BENCH_VIEWS", viewCount, 2);
 		initialTick = BenchmarkTick("MONO_WEATHER_GPU_BENCH_TICK", initialTick, phaseFrames);
 		if (shadowResolution < 32 || !std::has_single_bit(shadowResolution))
 			throw std::runtime_error(
@@ -470,6 +473,8 @@ BENCH("opt-in weather device scenario CPU harness", 1) {
 			previousSubmission->Timings[index].Nanoseconds.push_back(uint64_t(found->second * 1.0e6));
 		}
 	};
+	render::SceneTarget otherTarget{width, height};
+	std::array<render::View, 2> views;
 	uint64_t presentationOrdinal = 0;
 	struct RestoreLiveClock {
 		~RestoreLiveClock() {
@@ -485,9 +490,13 @@ BENCH("opt-in weather device scenario CPU harness", 1) {
 		std::array<double, DISPATCH_COUNTERS.size()> counterBefore{};
 		const auto observerBefore = std::chrono::steady_clock::now();
 		if (phase) counterBefore = ReadCounters(work, DISPATCH_COUNTERS);
+		views.fill(view);
+		views[1].Target = &otherTarget;
+		views[1].Slot = 1;
+		views[1].Lighting.EnvironmentState.Weather.ShadowStrength *= .5f;
 		const auto start = std::chrono::steady_clock::now();
 		if (phase) phase->LastStarted = start;
-		const auto result = renderer.Render(std::span(&view, 1), overlay, nullptr, false);
+		const auto result = renderer.Render(std::span(views).first(viewCount), overlay, nullptr, false);
 		const auto recordingEnd = std::chrono::steady_clock::now();
 		const auto nanoseconds =
 			std::chrono::duration_cast<std::chrono::nanoseconds>(recordingEnd - start).count();
@@ -594,7 +603,8 @@ BENCH("opt-in weather device scenario CPU harness", 1) {
 		   << " resolution=" << width << 'x' << height << " scenario=" << scenario
 		   << " fixture_epoch=weather_presentation_ordinal_v1 presentation_ordinal_hz=60"
 		   << " final_maintenance_settle_seconds=1 fixture_clock_update_outside_timing=1"
-		   << " phase_frames=" << phaseFrames << " views=1 layers=1 opaque_receivers=" << receivers.size()
+		   << " phase_frames=" << phaseFrames << " views=" << viewCount
+		   << " layers=1 opaque_receivers=" << receivers.size()
 		   << " page_budget=" << environment.Weather.MaximumResidentBricks
 		   << " lod=" << environment.Weather.MaximumLod
 		   << " cell_size_metres=" << environment.Weather.CellSizeMetres

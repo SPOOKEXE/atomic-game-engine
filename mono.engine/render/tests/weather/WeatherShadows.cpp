@@ -1,6 +1,8 @@
 #include "weather/WeatherShadows.hpp"
 
 #include "../RenderFixture.hpp"
+#include "RendererAccess.hpp"
+#include "RendererState.hpp"
 #include "resources/ShaderBinary.hpp"
 #include "weather/DomeCloudShadows.hpp"
 #include "weather/WeatherGpu.hpp"
@@ -14,9 +16,13 @@
 #include <catch2/catch_approx.hpp>
 #include <glm/packing.hpp>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <fstream>
 #include <limits>
+#include <tuple>
+#include <vector>
 
 TEST_SUITE_ID("engine.render.weathershadows")
 TEST_DEPENDS("engine.render.weathergpu")
@@ -250,6 +256,202 @@ TEST_CASE("only time passing lets a stale cloud shadow map stand in", "[render][
 		CHECK_FALSE(MayShareStaleShadow(first, CloudShadowRequestOf(other, noon, 0)));
 		CHECK_FALSE(MayShareStaleShadow(CloudShadowRequestOf(other, noon, 0), first));
 	}
+}
+
+TEST_CASE(
+	"views that are lit alike share a cloud shadow map, others keep their own", "[render][weather][shadows]"
+) {
+	// Maps are told apart by their storage, which only stands for itself here.
+	std::array<char, 16> storage{};
+	size_t made = 0;
+	WeatherShadowCache shown;
+	std::vector<WeatherShadowCache> others;
+	std::vector<SDL_GPUTexture *> dropped;
+	uint64_t frame = 1;
+	bool stale = false;
+	const auto use = [&](size_t slot, uint64_t settings, core::Vector3 sun = {0, -1, 0}) {
+		const ShownCloudShadow result = ShowCloudShadowMap(shown, others, {slot, settings, sun, 1}, frame);
+		stale = result.MayBeStale;
+		CHECK_FALSE(result.Borrowed);
+		dropped.insert(dropped.end(), result.Dropped.begin(), result.Dropped.end());
+		if (shown.Texture == nullptr) shown.Texture = reinterpret_cast<SDL_GPUTexture *>(&storage.at(made++));
+		return shown.Texture;
+	};
+	const core::Vector3 evening{.7f, -.7f, 0}, late{.9f, -.3f, 0};
+
+	// Two views lit alike, and two lit apart, have what they had on every later frame.
+	const auto one = use(0, 1);
+	CHECK_FALSE(stale);
+	CHECK(use(1, 1) == one);
+	CHECK(stale);
+	const auto two = use(2, 7);
+	CHECK(two != one);
+	const auto three = use(3, 1, evening);
+	CHECK(three != one);
+	for (frame = 2; frame < 5; ++frame) {
+		for (const auto &[slot, settings, sun, map] : {
+				 std::tuple{size_t(3), uint64_t(1), evening, three},
+				 std::tuple{size_t(0), uint64_t(1), core::Vector3{0, -1, 0}, one},
+				 std::tuple{size_t(2), uint64_t(7), core::Vector3{0, -1, 0}, two},
+				 std::tuple{size_t(1), uint64_t(1), core::Vector3{0, -1, 0}, one},
+			 }) {
+			CHECK(use(slot, settings, sun) == map);
+			CHECK(stale);
+		}
+	}
+	CHECK(made == 3);
+
+	// The sun of the first two leaps: its owner takes the map along, and the other follows.
+	CHECK(use(0, 1, late) == one);
+	CHECK(stale);
+	CHECK(use(1, 1, late) == one);
+	// A setting that changes fills the view's own map again, and may not wait.
+	CHECK(use(2, 8) == two);
+	CHECK_FALSE(stale);
+	// One view of a frame does not take what another was lit with on that frame.
+	CHECK(use(2, 9) != two);
+	CHECK(made == 4);
+	CHECK(dropped.empty());
+
+	// A fifth map takes the place of the one that has waited longest.
+	frame += UNUSED_CLOUD_SHADOW_FRAMES + 1;
+	CHECK(use(4, 20) != three);
+	CHECK(dropped == std::vector{three});
+	CHECK(others.size() + 1 == MAXIMUM_CLOUD_SHADOW_MAPS);
+	// Maps nobody uses go by themselves.
+	for (uint64_t last = frame + IDLE_CLOUD_SHADOW_FRAMES + 8; frame < last; ++frame)
+		use(4, 20);
+	CHECK(others.empty());
+	CHECK(dropped.size() == made - 1);
+
+	// A view that had its shadows off does not start again with what it left behind.
+	LeaveCloudShadowMaps(shown, others, 4);
+	use(4, 20, evening);
+	CHECK_FALSE(stale);
+}
+
+TEST_CASE("a world's cloud shadow maps stay under one size", "[render][weather][shadows]") {
+	scene::Environment environment;
+	environment.HasClouds = environment.HasWeatherCompute = true;
+	environment.Weather.ShadowsEnabled = true;
+	const core::Vector3 noon{0, -1, 0}, morning{-.3f, -.95f, 0}, late{.9f, -.3f, 0};
+	const auto small = CloudShadowRequestOf(environment, noon, 0);
+	CHECK(small.Bytes == 512 * 1024);
+	environment.Weather.ShadowResolution = 1u << 20;
+	environment.Weather.ShadowCascades = 100;
+	// One map at the highest settings always fits, and no value asks for more.
+	const auto large = CloudShadowRequestOf(environment, noon, 0);
+	CHECK(large.Bytes == MAXIMUM_CLOUD_SHADOW_BYTES);
+
+	std::array<char, 32> storage{};
+	size_t made = 0;
+	WeatherShadowCache shown;
+	std::vector<WeatherShadowCache> others;
+	uint64_t frame = 1;
+	ShownCloudShadow last;
+	const auto use = [&](CloudShadowRequest request, size_t slot, core::Vector3 sun) {
+		request.Slot = slot;
+		request.Sun = sun;
+		last = ShowCloudShadowMap(shown, others, request, frame);
+		if (shown.Texture == nullptr) {
+			CHECK_FALSE(last.Borrowed);
+			shown.Texture = reinterpret_cast<SDL_GPUTexture *>(&storage.at(made++));
+		}
+		uint64_t bytes = shown.Asked.Bytes;
+		for (const WeatherShadowCache &map : others)
+			bytes += map.Asked.Bytes;
+		CHECK(bytes <= MAXIMUM_CLOUD_SHADOW_BYTES);
+		CHECK(others.size() < MAXIMUM_CLOUD_SHADOW_MAPS);
+		return shown.Texture;
+	};
+	auto half = large;
+	half.Bytes /= 2;
+	half.Settings++;
+
+	// Two halves fill the limit. A third view reads the one lit most like it, on every
+	// frame and in any order, and the other two keep theirs.
+	const auto one = use(half, 0, noon);
+	const auto two = use(half, 1, late);
+	CHECK(one != two);
+	for (int turn = 0; turn < 3; ++turn, ++frame) {
+		CHECK(use(small, 2, morning) == one);
+		CHECK(last.Borrowed);
+		CHECK(use(small, 3, {.88f, -.35f, 0}) == two);
+		CHECK(last.Borrowed);
+		CHECK(use(half, 1, late) == two);
+		CHECK_FALSE(last.Borrowed);
+		CHECK(use(half, 0, noon) == one);
+		CHECK_FALSE(last.Borrowed);
+		CHECK(last.Dropped.empty());
+	}
+	CHECK(made == 2);
+
+	// A map that grows past the limit is dropped, and its view borrows as well.
+	CHECK(use(large, 1, late) == one);
+	CHECK(last.Borrowed);
+	CHECK(last.Dropped == std::vector{two});
+	// That leaves room for a small one of the third view's own.
+	const auto three = use(small, 2, morning);
+	CHECK(three != one);
+	CHECK_FALSE(last.Borrowed);
+
+	// Borrowing does not keep a map: once its owners are gone, the large one has the room.
+	for (uint64_t end = frame + UNUSED_CLOUD_SHADOW_FRAMES; frame < end; ++frame) {
+		use(large, 1, late);
+		CHECK(last.Borrowed);
+	}
+	++frame;
+	use(large, 1, late);
+	CHECK_FALSE(last.Borrowed);
+	CHECK(last.Dropped.size() == 2);
+	CHECK(others.empty());
+
+	// A view that turns its shadows off gives its room back at once.
+	++frame;
+	use(half, 0, noon);
+	CHECK(last.Borrowed);
+	LeaveCloudShadowMaps(shown, others, 1);
+	use(half, 0, noon);
+	CHECK_FALSE(last.Borrowed);
+	CHECK(last.Dropped.size() == 1);
+
+	// Two views take turns with their shadows off, and one goes on with the map the other
+	// had. Once the other has a new one that is its own: when both grow, one has to borrow.
+	shown = {};
+	others.clear();
+	auto faint = small, faintLarge = large;
+	++faint.Settings;
+	faintLarge.Settings += 2;
+	for (int turn = 0; turn < 6; ++turn, ++frame)
+		use(small, turn < 3 ? 1 : 0, noon);
+	for (int turn = 0; turn < 3; ++turn, ++frame) {
+		use(small, 0, noon);
+		use(faint, 1, noon);
+		CHECK_FALSE(last.Borrowed);
+	}
+	for (int turn = 0; turn < 3; ++turn, ++frame) {
+		use(large, 0, noon);
+		CHECK(last.Borrowed);
+		use(faintLarge, 1, noon);
+		CHECK_FALSE(last.Borrowed);
+	}
+	use(small, 0, noon);
+	CHECK(last.Borrowed);
+	use(faint, 1, noon);
+	++frame;
+	use(small, 0, noon);
+	CHECK_FALSE(last.Borrowed);
+
+	// Small maps are held to their number, and the view past it borrows too.
+	frame += UNUSED_CLOUD_SHADOW_FRAMES + 1;
+	for (size_t slot = 0; slot < MAXIMUM_CLOUD_SHADOW_MAPS; ++slot) {
+		auto apart = small;
+		apart.Settings += slot;
+		use(apart, 10 + slot, noon);
+		CHECK_FALSE(last.Borrowed);
+	}
+	use(small, 20, morning);
+	CHECK(last.Borrowed);
 }
 
 TEST_CASE("a retained cloud shadow map holds small sun and cover changes", "[render][weather][shadows]") {
@@ -796,17 +998,63 @@ static void CheckShadowsAttenuateSunlight(test::FixtureDevice &fixture) {
 		}
 		shadowsOf(0).ShadowsEnabled = shadowsOf(1).ShadowsEnabled = true;
 		shadowsOf(1).ShadowStrength = .5f;
+		RenderCounterReader maps(fixture.Render);
+		uint64_t settled = 0;
 		for (int frame = 0; frame < 4; ++frame) {
 			INFO("both in frame " << frame);
 			draw(0, 2);
 			expect(0, .4f);
 			expect(1, .7f);
+			// Each has its own map, so nothing is filled again once both are there.
+			if (frame == 1) settled = maps[RenderCounter::WeatherShadowRebuilds];
+			if (frame > 1) CHECK(maps[RenderCounter::WeatherShadowRebuilds] == settled);
 		}
 		for (int frame = 0; frame < 4; ++frame) {
 			INFO("one in frame " << frame);
 			draw(size_t(frame % 2), 1);
 			expect(size_t(frame % 2), frame % 2 == 0 ? .4f : .7f);
+			CHECK(maps[RenderCounter::WeatherShadowRebuilds] == settled);
 		}
+		CHECK(maps[RenderCounter::WeatherShadowBorrowed] == 0);
+		// Two maps at the highest settings do not fit. One view then has the shadows of
+		// the other until there is room again.
+		const auto small = controls;
+		for (const size_t index : {size_t(0), size_t(1)}) {
+			shadowsOf(index).ShadowResolution = 2048;
+			shadowsOf(index).ShadowCascades = 4;
+		}
+		for (uint64_t frame = 1; frame < 4; ++frame) {
+			INFO("large in frame " << frame);
+			draw(0, 2);
+			expect(0, .7f);
+			expect(1, .7f);
+			CHECK(maps[RenderCounter::WeatherShadowBorrowed] == frame);
+		}
+		for (const size_t index : {size_t(0), size_t(1)}) {
+			shadowsOf(index).ShadowResolution = small.ShadowResolution;
+			shadowsOf(index).ShadowCascades = small.ShadowCascades;
+		}
+		// The first view is drawn before the second gives its room back.
+		draw(0, 2);
+		for (int frame = 0; frame < 2; ++frame) {
+			draw(0, 2);
+			expect(0, .4f);
+			expect(1, .7f);
+			CHECK(maps[RenderCounter::WeatherShadowBorrowed] == 4);
+		}
+		// Weather that takes the place of a painted cloud frees all the maps that one had.
+		const auto kept = [&] {
+			return std::ranges::count_if(
+				RendererAccess::State(fixture.Render)->GraphResources.Targets, [](const auto &target) {
+					return target.Resource == core::Name("weather-shadow") && target.Texture != nullptr;
+				}
+			);
+		};
+		CHECK(kept() == 2);
+		pair[0].Lighting.EnvironmentState = weatherEnvironment;
+		shadowsOf(0).ShadowsEnabled = true;
+		draw(0, 1);
+		CHECK(kept() == 1);
 	}
 	controls.ShadowsEnabled = false;
 	REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
