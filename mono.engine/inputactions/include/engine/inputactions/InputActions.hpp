@@ -74,7 +74,7 @@ namespace engine::inputactions {
 	// One producer of physical events, such as a translator.
 	//
 	// The first is the hardware, and its gamepads are the world's. A later one shares
-	// the keyboard, the mouse and the touch screen.
+	// the keyboard, the mouse and the touch screen, and has no pen.
 	//
 	// **A control is let go of when nobody holds it.** While another source still does,
 	// neither a release nor a `Cancel` of this one says anything. After that a release
@@ -121,7 +121,8 @@ namespace engine::inputactions {
 		const scene::TouchState *Touches = nullptr;
 		// Who produced this write's input. See `InputSource`.
 		std::array<InputSource, MAXIMUM_INPUT_SOURCES> Sources{};
-		// Which devices this world hears. Events of the others are dropped.
+		// Which devices this world hears. Events of the others are dropped. The pen is
+		// heard with the pointer.
 		//@{
 		bool Keyboard = true;
 		bool Pointer = true;
@@ -633,6 +634,12 @@ namespace engine::inputactions {
 		void ReconcileKeys(const HostInput &host);
 		void ReconcilePointer(const HostInput &host);
 		void ReconcilePads(const HostInput &host);
+		// Where the pen is, and that it holds nothing in a world without the pointer.
+		void ReconcilePen(const HostInput &host);
+		// Whether a live action reads the pen control this mouse control is made of.
+		bool PenSaid(ControlId control) const;
+		// Whether a live action of a player reads a control.
+		bool IsRead(const SlotState &slot, ControlId control) const;
 		void ReconcileTouches(const HostInput &host);
 		void Derive(
 			uint8_t device,

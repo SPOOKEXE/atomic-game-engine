@@ -123,7 +123,7 @@ export type InputActiveContext = { Name: string, Priority: number, Owner: string
 export type InputDevice = {
 	-- This connection of the device. A pad plugged in again has another.
 	Id: number,
-	Kind: "Keyboard" | "Mouse" | "Touch" | "Gamepad" | "Joystick" | "Virtual",
+	Kind: "Keyboard" | "Mouse" | "Touch" | "Gamepad" | "Joystick" | "Pen" | "Virtual",
 	Name: string,
 	-- The same for every pad of one model, such as "045e:0b13", and empty for what is
 	-- no pad. Bindings and settings can be kept for it.
@@ -479,7 +479,7 @@ declare interface InputActiveContext {
 declare interface InputDevice {
 	// This connection of the device. A pad plugged in again has another.
 	Id: number;
-	Kind: "Keyboard" | "Mouse" | "Touch" | "Gamepad" | "Joystick" | "Virtual";
+	Kind: "Keyboard" | "Mouse" | "Touch" | "Gamepad" | "Joystick" | "Pen" | "Virtual";
 	Name: string;
 	// The same for every pad of one model, such as "045e:0b13", and empty for what is
 	// no pad. Bindings and settings can be kept for it.

@@ -148,7 +148,8 @@ namespace client {
 		bool GoesBothWays(const std::string &path) {
 			const auto *row = engine::inputactions::DescriptionOf(engine::inputactions::FindControl(path));
 			return row != nullptr && row->Kind == engine::inputactions::ValueKind::Scalar &&
-				   row->Device != DeviceKind::Touch && !row->Path.starts_with("gamepad/trigger/");
+				   row->Device != DeviceKind::Touch && row->Device != DeviceKind::Pen &&
+				   !row->Path.starts_with("gamepad/trigger/");
 		}
 
 		// The part that alone drives this part and the one it is opposed to, or none.

@@ -264,6 +264,7 @@ namespace engine::inputactions {
 			};
 			if (is("gamepad") || is("joystick")) return "Gamepad";
 			if (is("touch")) return "Touch";
+			if (is("pen")) return "Pen";
 			if (is("virtual")) return "Virtual";
 			return "KeyboardMouse";
 		}

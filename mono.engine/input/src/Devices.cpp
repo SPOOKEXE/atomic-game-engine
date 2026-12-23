@@ -7,10 +7,12 @@
 #include <SDL3/SDL_gamepad.h>
 #include <SDL3/SDL_joystick.h>
 #include <SDL3/SDL_mouse.h>
+#include <SDL3/SDL_pen.h>
 #include <SDL3/SDL_properties.h>
 #include <SDL3/SDL_touch.h>
 
 #include <algorithm>
+#include <cmath>
 #include <random>
 #include <string_view>
 #include <utility>
@@ -26,6 +28,10 @@ namespace engine::input {
 		// Motion and levels closer together than this are one event, at the time of
 		// the first, so a fast mouse costs a bounded amount.
 		constexpr uint64_t MERGE_NANOSECONDS = 1'000'000;
+
+		// How far back an event looks for one to join. A pen sends motion and up to seven
+		// levels at once, with the mouse's copy between them.
+		constexpr size_t MERGE_REACH = 12;
 
 		constexpr uint8_t PadDevice(size_t pad) {
 			return static_cast<uint8_t>(FIRST_PAD_DEVICE + pad);
@@ -173,7 +179,12 @@ namespace engine::input {
 	}
 
 	void DeviceAdapter::Push(
-		uint8_t device, ControlId control, PhysicalEventKind kind, const ActionValue &value, bool synthetic
+		uint8_t device,
+		ControlId control,
+		PhysicalEventKind kind,
+		const ActionValue &value,
+		bool synthetic,
+		bool fromPen
 	) {
 		PhysicalEvent event;
 		event.Nanoseconds = Now;
@@ -182,21 +193,29 @@ namespace engine::input {
 		event.Kind = kind;
 		event.Origin = synthetic ? EventOrigin::Automation : EventOrigin::Hardware;
 		event.Value = value;
+		event.FromPen = fromPen;
 		const bool level = kind == PhysicalEventKind::Value;
 		const bool motion = kind == PhysicalEventKind::Motion;
-		if ((level || motion) && !Pending.empty()) {
-			PhysicalEvent &last = Pending.back();
-			const bool same = last.Device == event.Device && last.Control == control && last.Kind == kind &&
-							  last.Origin == event.Origin;
-			const bool near =
-				Now - last.Nanoseconds < MERGE_NANOSECONDS || Pending.size() > MAXIMUM_EVENTS / 2;
-			if (same && near) {
+		if (level || motion) {
+			const size_t reach = std::min(Pending.size(), MERGE_REACH);
+			for (size_t back = 0; back < reach; back++) {
+				PhysicalEvent &earlier = Pending[Pending.size() - 1 - back];
+				// Nothing moves past a press, a release or an arrival.
+				if (earlier.Kind != PhysicalEventKind::Value && earlier.Kind != PhysicalEventKind::Motion)
+					break;
+				const bool same = earlier.Device == event.Device && earlier.Control == control &&
+								  earlier.Kind == kind && earlier.Origin == event.Origin &&
+								  earlier.FromPen == fromPen;
+				if (!same) continue;
+				if (Now - earlier.Nanoseconds >= MERGE_NANOSECONDS && Pending.size() <= MAXIMUM_EVENTS / 2)
+					break;
 				// The first one's time is kept, so a run of them still ends.
 				if (motion)
-					last.Value.Frame.Position = last.Value.Frame.Position + value.Frame.Position;
+					earlier.Value.Frame.Position = earlier.Value.Frame.Position + value.Frame.Position;
 				else
-					last.Value = value;
-				last.Sequence = ++Sequence;
+					earlier.Value = value;
+				// Only the last may take a new number: they go up along the list.
+				if (back == 0) earlier.Sequence = ++Sequence;
 				return;
 			}
 		}
@@ -213,9 +232,10 @@ namespace engine::input {
 		Pending.push_back(event);
 	}
 
-	void DeviceAdapter::PushDigital(uint8_t device, ControlId control, bool down, bool synthetic) {
+	void
+	DeviceAdapter::PushDigital(uint8_t device, ControlId control, bool down, bool synthetic, bool fromPen) {
 		const PhysicalEventKind kind = down ? PhysicalEventKind::Press : PhysicalEventKind::Release;
-		if (control.IsValid()) Push(device, control, kind, ActionValue::Of(down), synthetic);
+		if (control.IsValid()) Push(device, control, kind, ActionValue::Of(down), synthetic, fromPen);
 	}
 
 	void DeviceAdapter::ObserveKey(const SDL_KeyboardEvent &key, bool down, bool synthetic) {
@@ -341,6 +361,131 @@ namespace engine::input {
 		}
 	}
 
+	void DeviceAdapter::SetPenButton(PenButton button, bool down, bool synthetic) {
+		const auto bit = static_cast<uint8_t>(1u << static_cast<uint8_t>(button));
+		if (((Stylus.Buttons & bit) != 0) == down) return;
+		Stylus.Buttons ^= bit;
+		PushDigital(PEN_DEVICE, PenControl(button), down, synthetic);
+	}
+
+	void DeviceAdapter::SetPenAxis(size_t index, float value, bool synthetic) {
+		static const ControlId PRESSURE = FindControl("pen/pressure");
+		static const ControlId TILT = FindControl("pen/tilt");
+		static const size_t ROTATION = FindControl("pen/rotation").Value - 1;
+		constexpr size_t PRESSURE_AT = 2;
+		constexpr size_t TILT_AT = 3;
+		constexpr size_t ROTATION_AT = 5;
+		if (Stylus.Axes[index] == value) return;
+		Stylus.Axes[index] = value;
+		const bool tilt = index == TILT_AT || index == TILT_AT + 1;
+		const ControlId control = index == PRESSURE_AT ? PRESSURE
+								  : tilt			   ? TILT
+													   : ControlAt(ROTATION + index - ROTATION_AT);
+		const ActionValue level =
+			tilt ? ActionValue::Of(core::Vector2{Stylus.Axes[TILT_AT], Stylus.Axes[TILT_AT + 1]})
+				 : ActionValue::Of(value);
+		Push(PEN_DEVICE, control, PhysicalEventKind::Value, level, synthetic);
+	}
+
+	void DeviceAdapter::LiftPen(bool synthetic) {
+		for (uint8_t button = 0; button < static_cast<uint8_t>(PenButton::Near); button++) {
+			if ((Stylus.Buttons & (1u << button)) == 0) continue;
+			const ControlId control = PenControl(static_cast<PenButton>(button));
+			Push(PEN_DEVICE, control, PhysicalEventKind::Cancel, ActionValue::Of(false), synthetic);
+		}
+		Stylus.Buttons &= static_cast<uint8_t>(1u << static_cast<uint8_t>(PenButton::Near));
+		for (size_t axis = 0; axis < Stylus.Axes.size(); axis++)
+			SetPenAxis(axis, 0.0f, synthetic);
+		SetPenButton(PenButton::Near, false, synthetic);
+		Stylus = {};
+	}
+
+	void DeviceAdapter::ObservePenAxis(const SDL_PenAxisEvent &event, bool synthetic) {
+		if (!std::isfinite(event.value)) return;
+		// A right angle, and half a turn, are one.
+		constexpr float RIGHT_ANGLE = 90.0f;
+		constexpr float HALF_TURN = 180.0f;
+		const auto level = [&](float whole, float least) {
+			const float value = event.value / whole;
+			return value >= least ? std::min(value, 1.0f) : least;
+		};
+		switch (event.axis) {
+		case SDL_PEN_AXIS_PRESSURE:
+			return SetPenAxis(2, level(1.0f, 0.0f), synthetic);
+		case SDL_PEN_AXIS_XTILT:
+			return SetPenAxis(3, level(RIGHT_ANGLE, -1.0f), synthetic);
+		case SDL_PEN_AXIS_YTILT:
+			return SetPenAxis(4, level(RIGHT_ANGLE, -1.0f), synthetic);
+		case SDL_PEN_AXIS_ROTATION:
+			return SetPenAxis(5, level(HALF_TURN, -1.0f), synthetic);
+		case SDL_PEN_AXIS_DISTANCE:
+			return SetPenAxis(6, level(1.0f, 0.0f), synthetic);
+		case SDL_PEN_AXIS_SLIDER:
+			return SetPenAxis(7, level(1.0f, 0.0f), synthetic);
+		case SDL_PEN_AXIS_TANGENTIAL_PRESSURE:
+			return SetPenAxis(8, level(1.0f, -1.0f), synthetic);
+		default:
+			return;
+		}
+	}
+
+	void DeviceAdapter::ObservePen(const SDL_Event &event, bool synthetic) {
+		static const ControlId MOTION = FindControl("pen/delta");
+		// Every pen event begins with the same fields.
+		const SDL_PenID id = event.pproximity.which;
+		const bool gone = event.type == SDL_EVENT_PEN_PROXIMITY_OUT;
+		if (Stylus.Id != id) {
+			if (gone) return;
+			LiftPen(synthetic);
+			Stylus.Id = id;
+		}
+		if (gone) return LiftPen(synthetic);
+		if (!Registry.At(PEN_DEVICE).Connected) {
+			DeviceRecord record;
+			record.Kind = DeviceKind::Pen;
+			record.Capabilities = static_cast<uint16_t>(
+				static_cast<uint16_t>(DeviceCapability::Buttons) |
+				static_cast<uint16_t>(DeviceCapability::Axes) |
+				static_cast<uint16_t>(DeviceCapability::RelativeMotion)
+			);
+			record.DisplayName = "Pen";
+			(void)Registry.ConnectAt(PEN_DEVICE, std::move(record));
+			Push(PEN_DEVICE, {}, PhysicalEventKind::Connected, {}, false);
+		}
+		SetPenButton(PenButton::Near, true, synthetic);
+		switch (event.type) {
+		case SDL_EVENT_PEN_DOWN:
+			// One end is down at a time.
+			SetPenButton(event.ptouch.eraser ? PenButton::Tip : PenButton::Eraser, false, synthetic);
+			return SetPenButton(event.ptouch.eraser ? PenButton::Eraser : PenButton::Tip, true, synthetic);
+		case SDL_EVENT_PEN_UP:
+			SetPenButton(PenButton::Tip, false, synthetic);
+			SetPenButton(PenButton::Eraser, false, synthetic);
+			return SetPenAxis(2, 0.0f, synthetic);
+		case SDL_EVENT_PEN_BUTTON_DOWN:
+		case SDL_EVENT_PEN_BUTTON_UP: {
+			const uint8_t button = event.pbutton.button;
+			if (button < 1 || button > 5) return;
+			return SetPenButton(
+				static_cast<PenButton>(static_cast<uint8_t>(PenButton::Barrel) + button - 1),
+				event.type == SDL_EVENT_PEN_BUTTON_DOWN,
+				synthetic
+			);
+		}
+		case SDL_EVENT_PEN_MOTION: {
+			const core::Vector2 at{event.pmotion.x, event.pmotion.y};
+			const core::Vector2 from = std::exchange(Stylus.At, at).value_or(at);
+			const core::Vector2 moved{at.X - from.X, at.Y - from.Y};
+			if (moved.X == 0.0f && moved.Y == 0.0f) return;
+			return Push(PEN_DEVICE, MOTION, PhysicalEventKind::Motion, ActionValue::Of(moved), synthetic);
+		}
+		case SDL_EVENT_PEN_AXIS:
+			return ObservePenAxis(event.paxis, synthetic);
+		default:
+			return;
+		}
+	}
+
 	void DeviceAdapter::Observe(
 		const SDL_Event &event, bool synthetic, size_t pad, const scene::ControllerState &controllers
 	) {
@@ -363,19 +508,36 @@ namespace engine::input {
 				event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? buttons | bit : buttons & ~bit
 			);
 			const bool now = all() != 0;
-			if (now != was) PushDigital(MOUSE_DEVICE, PointerControl(button), now, synthetic);
+			const bool pen = event.button.which == SDL_PEN_MOUSEID;
+			if (now != was) PushDigital(MOUSE_DEVICE, PointerControl(button), now, synthetic, pen);
 			return;
 		}
 		case SDL_EVENT_MOUSE_MOTION: {
 			const core::Vector2 moved{event.motion.xrel, event.motion.yrel};
 			if (event.motion.which == SDL_TOUCH_MOUSEID || (moved.X == 0.0f && moved.Y == 0.0f)) return;
-			return Push(MOUSE_DEVICE, MOTION, PhysicalEventKind::Motion, ActionValue::Of(moved), synthetic);
+			return Push(
+				MOUSE_DEVICE,
+				MOTION,
+				PhysicalEventKind::Motion,
+				ActionValue::Of(moved),
+				synthetic,
+				event.motion.which == SDL_PEN_MOUSEID
+			);
 		}
 		case SDL_EVENT_MOUSE_WHEEL: {
 			const core::Vector2 turned{event.wheel.x, event.wheel.y};
 			if (event.wheel.which == SDL_TOUCH_MOUSEID || (turned.X == 0.0f && turned.Y == 0.0f)) return;
 			return Push(MOUSE_DEVICE, WHEEL, PhysicalEventKind::Motion, ActionValue::Of(turned), synthetic);
 		}
+		case SDL_EVENT_PEN_PROXIMITY_IN:
+		case SDL_EVENT_PEN_PROXIMITY_OUT:
+		case SDL_EVENT_PEN_DOWN:
+		case SDL_EVENT_PEN_UP:
+		case SDL_EVENT_PEN_BUTTON_DOWN:
+		case SDL_EVENT_PEN_BUTTON_UP:
+		case SDL_EVENT_PEN_MOTION:
+		case SDL_EVENT_PEN_AXIS:
+			return ObservePen(event, synthetic);
 		default:
 			break;
 		}
@@ -435,5 +597,8 @@ namespace engine::input {
 			if (Registry.At(PadDevice(pad)).Connected)
 				Push(PadDevice(pad), {}, PhysicalEventKind::Cancel, {}, false);
 		}
+		// Its next event says that it is near again.
+		Stylus = {};
+		if (Registry.At(PEN_DEVICE).Connected) Push(PEN_DEVICE, {}, PhysicalEventKind::Cancel, {}, false);
 	}
 }

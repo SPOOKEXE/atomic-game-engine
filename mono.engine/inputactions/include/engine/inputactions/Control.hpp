@@ -8,6 +8,7 @@
 //     gamepad/button/south        gamepad/stick/left   gamepad/trigger/right
 //     joystick/button/3           a raw joystick's own number, never a guess
 //     touch/primary/position
+//     pen/tip        pen/pressure     pen/tilt/x
 //     virtual/<definition>/<instance>/<field>
 //
 // A path is what files, profiles and scripts carry. Inside the process it is a
@@ -15,7 +16,7 @@
 //
 // **Up is positive** on every stick and on a two-axis composite, which is the
 // other way round from the raw `ControllerState`. Pointer motion and positions
-// stay in window pixels with Y down.
+// stay in window pixels with Y down, and so does the way a pen leans.
 //
 // @tier L8 · shared
 
@@ -41,6 +42,8 @@ namespace engine::inputactions {
 		Gamepad,
 		// A stick, wheel or unmapped pad, whose controls are only numbered.
 		Joystick,
+		// A pressure-sensitive pen on a tablet or a screen.
+		Pen,
 		// A source a script, a test or a bridge publishes.
 		Virtual,
 		// Not a kind. The count.
@@ -166,6 +169,26 @@ namespace engine::inputactions {
 	// What a person reads for a control: "Space", "Left Stick", or a virtual
 	// control's instance and field.
 	std::string DisplayOf(ControlId control);
+
+	// The digital controls of a pen, in the catalogue's order.
+	//
+	// @since v0.28
+	enum class PenButton : uint8_t {
+		// The end that draws, and the other one.
+		//@{
+		Tip,
+		Eraser,
+		//@}
+		// The buttons on the barrel, of which this is the first.
+		Barrel,
+		// Whether the pen is over the surface, touching or not.
+		Near = Barrel + 5,
+		// Not a button. The count.
+		Count,
+	};
+
+	// The control of a pen's button, or none.
+	ControlId PenControl(PenButton button);
 
 	// Shorthands for the controls engine code names itself.
 	//@{

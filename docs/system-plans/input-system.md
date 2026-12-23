@@ -23,7 +23,7 @@ Not built, by the section that asks for it:
 | Section | What is missing | Why |
 |---|---|---|
 | Touch | an authored `TouchLayout` with its editor and previews, `ContextActionService` touch buttons, gestures as controls of an action | The engine's thumbstick and jump button are controls that actions bind, and gestures stay `UserInputService` signals. A layout needs a screen editor of its own |
-| Pen, XR and tracked sources | every adapter | Out of the first scope. `Pose` actions and their validity work from a virtual source |
+| XR and tracked sources | every adapter | Out of the first scope. `Pose` actions and their validity work from a virtual source |
 | Action declaration | `SimulationUse`, `DefaultValue` and `NetworkPolicy` | Every action has both views and rests at zero, and only `CharacterIntent` is sent, so nothing would read them |
 | Processors | screen-density normalization and smoothing | No action in the engine needs either yet |
 | Interactions | slow press | `Hold` and `Release` cover what the engine binds |
@@ -33,7 +33,7 @@ Not built, by the section that asks for it:
 | Studio tools | conflicts as a matrix by scheme, a source diff, playing a saved physical fixture | Conflicts are a list with both sides, the source is one JSON text, and **test** presses a binding |
 | Recording levels | files of an action trace or a physical trace | A recording holds the accepted character intent, and Studio's trace is a ring in memory |
 | End-to-end latency | anything after the tick sample | Not measured: when the result reaches the display, the server or a correction. The trace and `just input-bench` give p50, p95, p99 and worst from an event to its tick and to that tick's end |
-| Controller coverage | any check on hardware | No physical controller and no Windows or macOS run was checked. The tests use synthetic SDL events on Linux, and only a person with the devices can check the rest |
+| Controller coverage | any check on hardware | No physical controller, no pen and no Windows or macOS run was checked. The tests use synthetic SDL events on Linux, and only a person with the devices can check the rest |
 
 ## Product goal
 
@@ -478,8 +478,8 @@ barrel buttons, hover, and device capability flags. Pressure and tilt are
 scalar or vector controls suitable for actions and Studio tools.
 
 Pen events do not synthesize mouse input inside the engine. If a platform also
-sends a compatibility mouse event, the adapter marks the related sequence so a
-consumer can deduplicate it. Studio drawing tools may prefer pen data while a
+sends a compatibility mouse event, the adapter marks it (`PhysicalEvent::FromPen`),
+and it counts as processed while a live action reads the pen. Studio drawing tools may prefer pen data while a
 game continues to use primary pointer actions.
 
 ### XR and tracked-source seam

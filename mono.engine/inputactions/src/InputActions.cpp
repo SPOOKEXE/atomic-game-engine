@@ -258,7 +258,7 @@ namespace engine::inputactions {
 	}
 
 	float InputActions::Corrected(uint8_t device, size_t index, float reported) const {
-		if (device < FIRST_PAD_DEVICE || device >= FIRST_FREE_DEVICE) return reported;
+		if (device < FIRST_PAD_DEVICE || device >= END_PAD_DEVICE) return reported;
 		const PadTuning &tuning = Tunings[device - FIRST_PAD_DEVICE];
 		return tuning.Corrected.test(index) ? tuning.Axes[index].Correct(reported) : reported;
 	}
@@ -276,6 +276,8 @@ namespace engine::inputactions {
 	}
 
 	bool InputActions::IsUse(const PhysicalEvent &event) const {
+		// A pen that only lies on the tablet is not being used.
+		if (event.Control == PenControl(PenButton::Near)) return false;
 		return event.Kind == PhysicalEventKind::Press ||
 			   (event.Kind == PhysicalEventKind::Value && LevelIn(event) >= USED_LEVEL);
 	}
@@ -693,6 +695,8 @@ namespace engine::inputactions {
 	}
 
 	uint8_t InputActions::SlotForNew(const DeviceRecord &record) {
+		// It moves the pointer, so it is whoever's the mouse is.
+		if (record.Kind == DeviceKind::Pen) return Registry.At(MOUSE_DEVICE).Slot;
 		for (auto kept = Reserved.begin(); kept != Reserved.end(); ++kept) {
 			const bool same = record.Fingerprint != 0 && kept->Fingerprint != 0
 								  ? record.Fingerprint == kept->Fingerprint
@@ -722,7 +726,7 @@ namespace engine::inputactions {
 		const uint8_t slot = record.Slot;
 		if (slot != NO_SLOT) {
 			Noticed.Push({record.Handle, DeviceChange::Unassigned, slot});
-			if (record.Kind != DeviceKind::Virtual) {
+			if (record.Kind != DeviceKind::Virtual && record.Kind != DeviceKind::Pen) {
 				if (Reserved.size() >= MAXIMUM_DEVICES) Reserved.erase(Reserved.begin());
 				Reserved.push_back(
 					{record.Fingerprint, record.MappingGuid, record.Vendor, record.Product, slot}
@@ -879,6 +883,76 @@ namespace engine::inputactions {
 				ActionValue::Of(input.WheelDelta),
 				PointerTaken(host)
 			);
+	}
+
+	void InputActions::ReconcilePen(const HostInput &host) {
+		if (!Registry.At(PEN_DEVICE).Connected) return;
+		static const ControlId POSITION = FindControl("pen/position");
+		const DeviceLevels &levels = FrameLevels[PEN_DEVICE];
+		const bool held = std::ranges::any_of(levels.Digital, [](uint64_t word) { return word != 0; });
+		if (!held) return;
+		if (!host.Pointer) {
+			PhysicalEvent event;
+			event.Device = Registry.At(PEN_DEVICE).Handle;
+			event.Kind = PhysicalEventKind::Cancel;
+			event.Origin = EventOrigin::Derived;
+			return Enqueue(event, 0.0, false);
+		}
+		// The platform moves the pointer with the pen, and the row has that in this
+		// world's own view.
+		const core::Vector2 &at = host.Input->MousePosition;
+		if (levels.Analog[0] != at.X || levels.Analog[1] != at.Y)
+			Derive(PEN_DEVICE, POSITION, PhysicalEventKind::Value, ActionValue::Of(at), false);
+	}
+
+	bool InputActions::PenSaid(ControlId control) const {
+		const uint8_t index = Registry.At(MOUSE_DEVICE).Slot;
+		if (Slot(index) == nullptr || Registry.At(PEN_DEVICE).Slot != index) return false;
+		static const ControlId MOTION = FindControl("mouse/delta");
+		static const ControlId PEN_MOTION = FindControl("pen/delta");
+		static const ControlId PRESSURE = FindControl("pen/pressure");
+		if (control == MOTION) return IsRead(Slots[index], PEN_MOTION);
+		if (control == PointerControl(PointerButton::Primary))
+			return IsRead(Slots[index], PRESSURE) ||
+				   IsRead(
+					   Slots[index],
+					   PenControl(
+						   FrameLevels[PEN_DEVICE].Has(static_cast<uint8_t>(PenButton::Eraser))
+							   ? PenButton::Eraser
+							   : PenButton::Tip
+					   )
+				   );
+		// The platform's first four barrel buttons are the mouse's other ones, in order.
+		for (uint8_t button = 1; button < static_cast<uint8_t>(PointerButton::Count); button++) {
+			if (control != PointerControl(static_cast<PointerButton>(button))) continue;
+			return IsRead(
+				Slots[index],
+				PenControl(static_cast<PenButton>(static_cast<uint8_t>(PenButton::Barrel) + button - 1))
+			);
+		}
+		return false;
+	}
+
+	bool InputActions::IsRead(const SlotState &slot, ControlId control) const {
+		const Plan &plan = *slot.Compiled;
+		const ControlDescription &row = *DescriptionOf(control);
+		bool read = false;
+		plan.EachControlAt(row.Device, row.Storage, row.Index, [&](uint16_t dense) {
+			read = read || std::ranges::any_of(slot.Order, [&](uint16_t action) {
+					   const PlanAction &one = plan.Actions[action];
+					   return std::ranges::any_of(
+						   std::span(plan.Bindings).subspan(one.FirstBinding, one.BindingCount),
+						   [&](const PlanBinding &binding) {
+							   return binding.Source == NO_INDEX &&
+									  std::ranges::count(
+										  std::span(plan.Parts).subspan(binding.FirstPart, binding.PartCount),
+										  dense
+									  ) != 0;
+						   }
+					   );
+				   });
+		});
+		return read;
 	}
 
 	void InputActions::ReconcilePads(const HostInput &host) {
@@ -1085,7 +1159,7 @@ namespace engine::inputactions {
 				continue;
 			}
 			if (source != 0) {
-				// Its pads are the controller row's to say.
+				// Its pads are the controller row's to say, and it has no pen.
 				if (index >= FIRST_PAD_DEVICE || event.Kind == PhysicalEventKind::Connected ||
 					event.Kind == PhysicalEventKind::Disconnected)
 					continue;
@@ -1126,7 +1200,9 @@ namespace engine::inputactions {
 			if (shared && up) heard.Held[index].reset(row->Index);
 			if (index == KEYBOARD_DEVICE && !host.Keyboard) continue;
 			if (index == MOUSE_DEVICE && !host.Pointer) continue;
-			if (index >= FIRST_PAD_DEVICE && !host.Gamepads) continue;
+			// What is held behind the mask is let go of by `ReconcilePen`.
+			if (index == PEN_DEVICE && !host.Pointer) continue;
+			if (index >= FIRST_PAD_DEVICE && index < END_PAD_DEVICE && !host.Gamepads) continue;
 			if (shared) {
 				if (up) {
 					if (std::ranges::any_of(Heard, [&](const SourceProgress &other) {
@@ -1151,7 +1227,23 @@ namespace engine::inputactions {
 				if (row->Storage == ControlStorage::Analog || row->Storage == ControlStorage::AnalogPair)
 					continue;
 				const bool wheel = row->IsRelative() && row->Index >= 2;
-				processed = (wheel || event.Kind == PhysicalEventKind::Press) && PointerTaken(host);
+				const bool press = event.Kind == PhysicalEventKind::Press;
+				processed = (wheel || press) && PointerTaken(host);
+				if (event.FromPen && !processed && (press || row->IsRelative()))
+					processed = PenSaid(event.Control);
+			}
+			if (index == PEN_DEVICE) {
+				// It came over the surface before this world heard the pointer.
+				constexpr auto NEAR = static_cast<uint8_t>(PenButton::Near);
+				if (!up && row->Index != NEAR && !FrameLevels[PEN_DEVICE].Has(NEAR)) {
+					PhysicalEvent near = event;
+					near.Control = PenControl(PenButton::Near);
+					near.Kind = PhysicalEventKind::Press;
+					near.Value = ActionValue::Of(true);
+					Enqueue(near, due, false);
+				}
+				processed =
+					event.Kind == PhysicalEventKind::Press && row->Index != NEAR && PointerTaken(host);
 			}
 			Enqueue(event, due, processed);
 		}
@@ -1175,6 +1267,7 @@ namespace engine::inputactions {
 		if (host.Input != nullptr) {
 			ReconcileKeys(host);
 			ReconcilePointer(host);
+			ReconcilePen(host);
 		}
 		if (host.Controllers != nullptr) ReconcilePads(host);
 		if (host.Touches != nullptr) ReconcileTouches(host);
@@ -1922,6 +2015,7 @@ namespace engine::inputactions {
 		} else if (devices == 0) {
 			devices =
 				found->Scheme == "Gamepad" ? PADS
+				: found->Scheme == "Pen"   ? DeviceBit(DeviceKind::Pen)
 				: found->Scheme == "KeyboardMouse"
 					? static_cast<uint8_t>(DeviceBit(DeviceKind::Keyboard) | DeviceBit(DeviceKind::Mouse))
 					: uint8_t{0xff};
@@ -1972,6 +2066,8 @@ namespace engine::inputactions {
 		}
 		if ((session.Devices & DeviceBit(kind)) == 0) return true;
 		if (!session.Model.empty() && ModelOf(Registry.At(event.Device.Index)) != session.Model) return true;
+		// Every press of a pen begins with this one.
+		if (event.Control == PenControl(PenButton::Near)) return true;
 		// A key is captured by its letter. Its place on the board is the same press.
 		if (kind == DeviceKind::Keyboard && row->Index >= KEYBOARD_KEYS) return true;
 
@@ -1986,7 +2082,7 @@ namespace engine::inputactions {
 			// A modifier let go with nothing pressed meanwhile is the answer itself.
 			if (!modifier || std::erase(session.Modifiers, path) == 0) return true;
 		} else if (event.Kind != PhysicalEventKind::Value || LevelIn(event) < CAPTURE_LEVEL ||
-				   kind == DeviceKind::Mouse || kind == DeviceKind::Touch) {
+				   kind == DeviceKind::Mouse || kind == DeviceKind::Touch || kind == DeviceKind::Pen) {
 			return true;
 		}
 		const ActionDefinition *action = Merged.FindAction(session.Action);

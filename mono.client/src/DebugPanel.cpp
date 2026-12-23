@@ -157,7 +157,8 @@ namespace client {
 		Ui->ProcessEvent(event);
 		const bool mouse = event.type == SDL_EVENT_MOUSE_MOTION ||
 						   event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
-						   event.type == SDL_EVENT_MOUSE_BUTTON_UP || event.type == SDL_EVENT_MOUSE_WHEEL;
+						   event.type == SDL_EVENT_MOUSE_BUTTON_UP || event.type == SDL_EVENT_MOUSE_WHEEL ||
+						   event.type == SDL_EVENT_PEN_DOWN || event.type == SDL_EVENT_PEN_BUTTON_DOWN;
 		const bool keyboard = event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP ||
 							  event.type == SDL_EVENT_TEXT_INPUT;
 		return (mouse && Ui->WantsMouse()) || (keyboard && Ui->WantsKeyboard());

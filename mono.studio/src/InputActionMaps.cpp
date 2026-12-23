@@ -214,7 +214,7 @@ namespace studio {
 	void SetBindingControl(BindingDefinition &binding, size_t part, std::string_view path) {
 		if (part >= binding.Controls.size()) return;
 		binding.Controls[part] = path;
-		constexpr std::array<std::string_view, 4> OWN{"KeyboardMouse", "Gamepad", "Touch", "Virtual"};
+		constexpr std::array<std::string_view, 5> OWN{"KeyboardMouse", "Gamepad", "Touch", "Pen", "Virtual"};
 		if (std::ranges::count(OWN, binding.Scheme) != 0) binding.Scheme.clear();
 	}
 

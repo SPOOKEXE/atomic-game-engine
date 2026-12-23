@@ -90,9 +90,41 @@ names in `aliases`.
 | `gamepad/button/south`, `gamepad/dpad/up`, `gamepad/stick/left`, `gamepad/trigger/right` | sticks are up positive |
 | `joystick/button/0`, `joystick/axis/0`, `joystick/hat/0` | a controller without a known layout |
 | `touch/primary/contact`, `touch/primary/position`, `touch/primary/delta`, `touch/count` | |
+| `pen/tip`, `pen/eraser`, `pen/button/1` to `pen/button/5`, `pen/near` | see [A pen](#a-pen) |
+| `pen/position`, `pen/delta`, `pen/pressure`, `pen/tilt`, `pen/rotation`, `pen/distance`, `pen/slider`, `pen/squeeze` | |
 | `virtual/<definition>/<instance>/<field>` | published by software, such as a [virtual device](VIRTUAL_DEVICES.md) |
 
-A stick, a pointer and a hat also have `/x` and `/y`.
+A stick, a pointer, a hat and the tilt of a pen also have `/x` and `/y`.
+
+### A pen
+
+A pen on a tablet or a screen is a device of its own, from the first time it comes
+near. It belongs to the player who has the mouse.
+
+| Control | Value |
+|---|---|
+| `pen/tip`, `pen/eraser` | the end that touches |
+| `pen/button/1` to `pen/button/5` | the buttons on the barrel |
+| `pen/near` | whether the pen is over the surface, touching or not |
+| `pen/position`, `pen/delta` | as the mouse has them |
+| `pen/pressure`, `pen/distance`, `pen/slider` | 0 to 1 |
+| `pen/squeeze` | -1 to 1, on pens that sense the grip |
+| `pen/tilt` | how far it leans to the right and toward the bottom of the view, 1 for flat |
+| `pen/rotation` | how far it is turned about itself, 1 for half a turn clockwise |
+
+```json
+{"name": "Paint", "contexts": ["Canvas"], "bindings": ["pen/tip", "mouse/button/primary"]},
+{"name": "Weight", "type": "Scalar", "contexts": ["Canvas"], "bindings": ["pen/pressure"]}
+```
+
+A pen is also the mouse: it moves the pointer, its tip is the primary button, and the
+first four barrel buttons are the others. So it works in a game and an interface that
+never heard of one. While a live action reads the control of the pen, the mouse press
+or motion made from it counts as used, as if the interface had taken it, and one
+stroke is one press. `whileProcessed` on a binding hears it all the same.
+
+A tablet that cannot tell a value never sends it, and the control rests at zero. A pen
+taken away in the middle of a stroke ends it as `Cancelled`.
 
 ## Contexts
 

@@ -792,6 +792,9 @@ namespace engine::input {
 		case SDL_EVENT_FINGER_MOTION:
 		case SDL_EVENT_FINGER_UP:
 		case SDL_EVENT_FINGER_CANCELED:
+			// A pen is the pointer and a device of its own. As a finger too it would
+			// press everything twice.
+			if (event.tfinger.touchID == SDL_PEN_TOUCHID) return false;
 			return HandleFinger(event.tfinger, event.type, synthetic);
 
 		case SDL_EVENT_WINDOW_FOCUS_GAINED:

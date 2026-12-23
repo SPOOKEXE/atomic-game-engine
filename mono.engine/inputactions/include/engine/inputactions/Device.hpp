@@ -31,14 +31,16 @@ namespace engine::inputactions {
 
 	// Fixed places in the device table. The keyboard, the mouse and the touch
 	// screen are always there, and a pad sits at the slot `ControllerState` shows
-	// it in, so the compatibility rows and the device table name one pad alike.
+	// it in, so the compatibility rows and the device table name one pad alike. The
+	// pen has the place after the pads, once one has been near.
 	//@{
 	inline constexpr uint8_t KEYBOARD_DEVICE = 0;
 	inline constexpr uint8_t MOUSE_DEVICE = 1;
 	inline constexpr uint8_t TOUCH_DEVICE = 2;
 	inline constexpr uint8_t FIRST_PAD_DEVICE = 3;
-	inline constexpr uint8_t FIRST_FREE_DEVICE =
-		FIRST_PAD_DEVICE + static_cast<uint8_t>(scene::MAX_CONTROLLERS);
+	inline constexpr uint8_t END_PAD_DEVICE = FIRST_PAD_DEVICE + static_cast<uint8_t>(scene::MAX_CONTROLLERS);
+	inline constexpr uint8_t PEN_DEVICE = END_PAD_DEVICE;
+	inline constexpr uint8_t FIRST_FREE_DEVICE = PEN_DEVICE + 1;
 	//@}
 
 	// A device inside one input runtime. Never saved, sent or shown.
@@ -194,6 +196,10 @@ namespace engine::inputactions {
 		EventOrigin Origin = EventOrigin::Hardware;
 		// The new level, or the motion.
 		ActionValue Value;
+		// Whether this is the mouse event a platform makes out of what a pen just did.
+		// It says the same thing a second time, so an action that read the pen keeps
+		// the mouse's actions from it.
+		bool FromPen = false;
 	};
 
 	// The devices of one input runtime, with the rules for reusing a place.

@@ -17,7 +17,7 @@ namespace engine::inputactions {
 		constexpr size_t KEY_COUNT = static_cast<size_t>(KeyCode::KeyboardCount);
 
 		constexpr std::array<std::string_view, static_cast<size_t>(DeviceKind::Count)> DEVICE_NAMES{
-			"Keyboard", "Mouse", "Touch", "Gamepad", "Joystick", "Virtual"
+			"Keyboard", "Mouse", "Touch", "Gamepad", "Joystick", "Pen", "Virtual"
 		};
 
 		std::string Lowered(std::string_view text) {
@@ -53,6 +53,7 @@ namespace engine::inputactions {
 			size_t FirstScancode = 0;
 			size_t FirstPointer = 0;
 			size_t FirstPad = 0;
+			size_t FirstPen = 0;
 
 			void
 			Add(DeviceKind device,
@@ -192,6 +193,27 @@ namespace engine::inputactions {
 						ValueKind::Vector2,
 						ControlStorage::AnalogPair,
 						MAXIMUM_JOYSTICK_AXES + hat * 2);
+
+				// In `PenButton` order.
+				FirstPen = Rows.size();
+				Add(Pen, "pen/tip", "Pen Tip", ValueKind::Boolean, ControlStorage::Digital, 0);
+				Add(Pen, "pen/eraser", "Pen Eraser", ValueKind::Boolean, ControlStorage::Digital, 1);
+				for (size_t button = 1; button <= 5; button++)
+					Add(Pen,
+						"pen/button/" + std::to_string(button),
+						"Pen Button " + std::to_string(button),
+						ValueKind::Boolean,
+						ControlStorage::Digital,
+						button + 1);
+				Add(Pen, "pen/near", "Pen Near", ValueKind::Boolean, ControlStorage::Digital, 7);
+				AddPair(Pen, "pen/position", "Pen Position", false, 0);
+				AddPair(Pen, "pen/delta", "Pen", true, 0);
+				Add(Pen, "pen/pressure", "Pen Pressure", ValueKind::Scalar, ControlStorage::Analog, 2);
+				AddPair(Pen, "pen/tilt", "Pen Tilt", false, 3);
+				Add(Pen, "pen/rotation", "Pen Rotation", ValueKind::Scalar, ControlStorage::Analog, 5);
+				Add(Pen, "pen/distance", "Pen Distance", ValueKind::Scalar, ControlStorage::Analog, 6);
+				Add(Pen, "pen/slider", "Pen Slider", ValueKind::Scalar, ControlStorage::Analog, 7);
+				Add(Pen, "pen/squeeze", "Pen Squeeze", ValueKind::Scalar, ControlStorage::Analog, 8);
 			}
 		};
 
@@ -298,5 +320,10 @@ namespace engine::inputactions {
 		return button >= scene::ControllerButton::Count
 				   ? ControlId{}
 				   : RowId(TheCatalogue().FirstPad + static_cast<size_t>(button));
+	}
+
+	ControlId PenControl(PenButton button) {
+		return button >= PenButton::Count ? ControlId{}
+										  : RowId(TheCatalogue().FirstPen + static_cast<size_t>(button));
 	}
 }

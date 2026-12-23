@@ -98,7 +98,7 @@ namespace engine::inputactions {
 	}
 
 	void InputActions::TakeSeatsOf(uint8_t slot) {
-		for (uint8_t index = FIRST_PAD_DEVICE; index < FIRST_FREE_DEVICE; index++) {
+		for (uint8_t index = FIRST_PAD_DEVICE; index < END_PAD_DEVICE; index++) {
 			const DeviceRecord &pad = Registry.At(index);
 			if (!IsPad(pad) || (Settled.test(index) && pad.Slot != NO_SLOT)) continue;
 			const bool theirs = std::ranges::any_of(Remembered, [&](const PadSeat &seat) {
@@ -116,7 +116,7 @@ namespace engine::inputactions {
 		Recalled.reset(device.Index);
 		// A pad this player was only remembered by, and that nobody has touched, is somebody
 		// else's who has yet to join.
-		for (uint8_t index = FIRST_PAD_DEVICE; slot != NO_SLOT && index < FIRST_FREE_DEVICE; index++) {
+		for (uint8_t index = FIRST_PAD_DEVICE; slot != NO_SLOT && index < END_PAD_DEVICE; index++) {
 			if (!Recalled.test(index) || Registry.At(index).Slot != slot) continue;
 			Recalled.reset(index);
 			(void)MoveDevice(Registry.At(index).Handle, NO_SLOT);
@@ -129,7 +129,7 @@ namespace engine::inputactions {
 		uint8_t first = NO_SLOT;
 		int best = -1;
 		bool served = false;
-		for (uint8_t index = FIRST_PAD_DEVICE; index < FIRST_FREE_DEVICE; index++) {
+		for (uint8_t index = FIRST_PAD_DEVICE; index < END_PAD_DEVICE; index++) {
 			const DeviceRecord &pad = Registry.At(index);
 			if (!IsPad(pad)) continue;
 			if (!Settled.test(index)) {
@@ -154,7 +154,7 @@ namespace engine::inputactions {
 		if (!Merged.Join && !ruleEnded) return;
 		if (served || (Merged.Join && Merged.Join->FirstPadWaits)) first = NO_SLOT;
 		const bool alone = std::ranges::count_if(Slots, &SlotState::Active) == 1;
-		for (uint8_t index = FIRST_PAD_DEVICE; index < FIRST_FREE_DEVICE; index++) {
+		for (uint8_t index = FIRST_PAD_DEVICE; index < END_PAD_DEVICE; index++) {
 			const DeviceRecord &pad = Registry.At(index);
 			if (!IsPad(pad) || Settled.test(index)) continue;
 			const bool plays = Merged.Join ? index == first : alone;

@@ -8,9 +8,9 @@
 // the world's rows.
 //
 // **What a device identifies itself by stays here.** A serial number becomes a
-// hash salted with a number made at start, so it matches a pad that comes back
-// during this run and says nothing to anybody else. SDL's device paths are not
-// read at all.
+// hash salted with a number of this machine's, or of this run's until a host gives
+// one with `SetSalt`. It matches a pad that comes back and says nothing to anybody
+// else. SDL's device paths are not read at all.
 //
 // @tier L12 · client
 
@@ -22,6 +22,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -99,25 +100,47 @@ namespace engine::input {
 			SDL_JoystickID Id = 0;
 		};
 
+		// What has been told of the pen. SDL numbers each end and each pen apart, and one
+		// at a time is followed.
+		struct Pen {
+			SDL_PenID Id = 0;
+			// By `inputactions::PenButton`.
+			uint8_t Buttons = 0;
+			// By `ControlDescription::Index`, past the position.
+			std::array<float, 9> Axes{};
+			// Where it last was, once it has said so.
+			std::optional<core::Vector2> At;
+		};
+
 		void Push(
 			uint8_t device,
 			inputactions::ControlId control,
 			inputactions::PhysicalEventKind kind,
 			const inputactions::ActionValue &value,
-			bool synthetic
+			bool synthetic,
+			bool fromPen = false
 		);
-		void PushDigital(uint8_t device, inputactions::ControlId control, bool down, bool synthetic);
+		void PushDigital(
+			uint8_t device, inputactions::ControlId control, bool down, bool synthetic, bool fromPen = false
+		);
 		void ObserveKey(const SDL_KeyboardEvent &key, bool down, bool synthetic);
 		void Arrive(size_t pad, SDL_JoystickID id, bool mapped);
 		void Leave(size_t pad);
 		void ObserveGamepad(size_t pad, const scene::ControllerSlot &row, bool synthetic);
 		void ObserveJoystick(const SDL_Event &event, size_t pad, bool synthetic);
+		void ObservePen(const SDL_Event &event, bool synthetic);
+		void ObservePenAxis(const SDL_PenAxisEvent &event, bool synthetic);
+		void SetPenButton(inputactions::PenButton button, bool down, bool synthetic);
+		void SetPenAxis(size_t index, float value, bool synthetic);
+		// The pen is out of reach, or another took its place: whatever it held is lost.
+		void LiftPen(bool synthetic);
 
 		inputactions::DeviceRegistry Registry;
 		std::vector<inputactions::PhysicalEvent> Pending;
 		// By origin: a person's, then automation's.
 		std::array<Held, 2> HeldBy;
 		std::array<Pad, scene::MAX_CONTROLLERS> Pads;
+		Pen Stylus;
 		uint64_t Now = 0;
 		uint64_t Sequence = 0;
 		uint64_t Salt = 0;

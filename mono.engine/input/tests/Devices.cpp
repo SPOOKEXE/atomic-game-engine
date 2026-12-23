@@ -5,10 +5,14 @@
 #include <engine/testing/Suite.hpp>
 
 #include <SDL3/SDL_events.h>
+#include <SDL3/SDL_pen.h>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <initializer_list>
+#include <limits>
 #include <string>
+#include <vector>
 
 TEST_SUITE_ID("engine.input.devices")
 TEST_DEPENDS("engine.input.translate")
@@ -77,6 +81,69 @@ namespace {
 		return event;
 	}
 
+	SDL_Event PenEvent(uint32_t type, SDL_PenID id = 7, uint64_t at = 0) {
+		SDL_Event event{};
+		event.type = type;
+		event.common.timestamp = at;
+		event.pproximity.which = id;
+		return event;
+	}
+
+	SDL_Event PenTouch(bool down, bool eraser = false) {
+		SDL_Event event = PenEvent(down ? SDL_EVENT_PEN_DOWN : SDL_EVENT_PEN_UP);
+		event.ptouch.eraser = eraser;
+		event.ptouch.down = down;
+		return event;
+	}
+
+	SDL_Event PenButtonEvent(uint8_t button, bool down) {
+		SDL_Event event = PenEvent(down ? SDL_EVENT_PEN_BUTTON_DOWN : SDL_EVENT_PEN_BUTTON_UP);
+		event.pbutton.button = button;
+		event.pbutton.down = down;
+		return event;
+	}
+
+	SDL_Event PenMotion(float x, float y, uint64_t at = 0) {
+		SDL_Event event = PenEvent(SDL_EVENT_PEN_MOTION, 7, at);
+		event.pmotion.x = x;
+		event.pmotion.y = y;
+		return event;
+	}
+
+	SDL_Event PenAxis(SDL_PenAxis axis, float value, uint64_t at = 0) {
+		SDL_Event event = PenEvent(SDL_EVENT_PEN_AXIS, 7, at);
+		event.paxis.axis = axis;
+		event.paxis.value = value;
+		return event;
+	}
+
+	// What SDL makes of a pen for programs that know only a mouse, or only fingers.
+	//@{
+	SDL_Event PenMouse(uint8_t button, bool down) {
+		SDL_Event event = Button(button, down);
+		event.button.which = SDL_PEN_MOUSEID;
+		return event;
+	}
+
+	SDL_Event PenMouseMotion(float x, float y, float byX, float byY, uint64_t at = 0) {
+		SDL_Event event = Motion(byX, byY, at);
+		event.motion.which = SDL_PEN_MOUSEID;
+		event.motion.x = x;
+		event.motion.y = y;
+		return event;
+	}
+
+	SDL_Event PenFinger(uint32_t type) {
+		SDL_Event event{};
+		event.type = type;
+		event.tfinger.touchID = SDL_PEN_TOUCHID;
+		event.tfinger.fingerID = SDL_BUTTON_LEFT;
+		event.tfinger.x = 0.5f;
+		event.tfinger.y = 0.5f;
+		return event;
+	}
+	//@}
+
 	// "keyboard/a+ keyboard/a- mouse/delta=(3,1)", which is what a reader sees.
 	std::string Told(const Translator &translator) {
 		std::string told;
@@ -116,6 +183,7 @@ namespace {
 		InputActions Actions;
 		double Elapsed = 0.0;
 		uint64_t Clock = 0;
+		bool Pointer = true;
 
 		void Feed() {
 			HostInput host;
@@ -125,6 +193,7 @@ namespace {
 			host.Sources[0].Devices = &Input.Devices().Devices();
 			host.Sources[0].Events = Input.Devices().Events();
 			host.Nanoseconds = Clock;
+			host.Pointer = Pointer;
 			host.PresentSeconds = Elapsed;
 			Actions.Feed(host);
 		}
@@ -334,4 +403,187 @@ TEST_CASE("a flood of input lets go instead of growing", "[input][devices]") {
 	for (const PhysicalEvent &event : quick.Devices().Events())
 		moved += event.Value.Frame.Position.X;
 	CHECK(moved == 8000.0f);
+}
+
+TEST_CASE("a pen says where it is, how hard it presses and how it leans", "[input][devices]") {
+	Translator input;
+	const auto told = [&](std::initializer_list<SDL_Event> events) {
+		input.BeginFrame();
+		for (const SDL_Event &event : events)
+			(void)input.HandleEvent(event);
+		return Told(input);
+	};
+	CHECK_FALSE(input.Devices().Devices().At(PEN_DEVICE).Connected);
+	// One that leaves without having come is nobody.
+	CHECK(told({PenEvent(SDL_EVENT_PEN_PROXIMITY_OUT)}).empty());
+
+	// Coming near is not a touch, and the first place it is seen at is no motion.
+	const std::string connected = "connected:" + std::to_string(PEN_DEVICE);
+	CHECK(
+		told({PenEvent(SDL_EVENT_PEN_PROXIMITY_IN), PenMotion(100, 50), PenMotion(103, 48)}) ==
+		connected + " pen/near+ pen/delta=300,-200"
+	);
+	CHECK(input.Devices().Devices().At(PEN_DEVICE).Kind == DeviceKind::Pen);
+
+	CHECK(
+		told(
+			{PenTouch(true),
+			 PenAxis(SDL_PEN_AXIS_PRESSURE, 0.5f),
+			 PenAxis(SDL_PEN_AXIS_XTILT, 45.0f),
+			 PenAxis(SDL_PEN_AXIS_ROTATION, -90.0f),
+			 PenAxis(SDL_PEN_AXIS_DISTANCE, 0.25f),
+			 PenAxis(SDL_PEN_AXIS_SLIDER, 0.75f),
+			 PenButtonEvent(1, true),
+			 PenAxis(SDL_PEN_AXIS_YTILT, -90.0f),
+			 PenAxis(SDL_PEN_AXIS_TANGENTIAL_PRESSURE, 1.0f)}
+		) == "pen/tip+ pen/pressure=50,0 pen/tilt=50,0 pen/rotation=-50,0 pen/distance=25,0 pen/slider=75,0 "
+			 "pen/button/1+ pen/tilt=50,-100 pen/squeeze=100,0"
+	);
+	// Said again, out of range, not a number, and an axis and a button of later pens.
+	CHECK(
+		told(
+			{PenTouch(true),
+			 PenAxis(SDL_PEN_AXIS_PRESSURE, 9.0f),
+			 PenAxis(SDL_PEN_AXIS_PRESSURE, std::numeric_limits<float>::quiet_NaN()),
+			 PenAxis(SDL_PEN_AXIS_COUNT, 1.0f),
+			 PenButtonEvent(6, true),
+			 PenButtonEvent(0, true)}
+		) == "pen/pressure=100,0"
+	);
+	// Lifting ends the pressure, whether or not the tablet says so.
+	CHECK(told({PenButtonEvent(1, false), PenTouch(false)}) == "pen/button/1- pen/tip- pen/pressure=0,0");
+	CHECK(told({PenTouch(true, true), PenTouch(false, true)}) == "pen/eraser+ pen/eraser-");
+
+	// Taken away in the middle of a stroke, the stroke is cancelled, not finished.
+	CHECK(
+		told({PenTouch(true), PenEvent(SDL_EVENT_PEN_PROXIMITY_OUT)}) ==
+		"pen/tip+ pen/tip! pen/tilt=0,-100 pen/tilt=0,0 pen/rotation=0,0 pen/distance=0,0 pen/slider=0,0 "
+		"pen/squeeze=0,0 pen/near-"
+	);
+	// Another pen, or the other end of this one, starts afresh.
+	(void)told({PenMotion(10, 10), PenTouch(true)});
+	CHECK(told({PenEvent(SDL_EVENT_PEN_PROXIMITY_IN, 8)}) == "pen/tip! pen/near- pen/near+");
+	const std::string all = "cancel:" + std::to_string(PEN_DEVICE);
+	SDL_Event focus{};
+	focus.type = SDL_EVENT_WINDOW_FOCUS_LOST;
+	CHECK(told({focus}).ends_with(all));
+
+	// The finger SDL makes of a pen would be a second press.
+	CHECK(told({PenFinger(SDL_EVENT_FINGER_DOWN)}).empty());
+	CHECK(input.Touches().Active == 0);
+
+	// Two seconds of a fast tablet in one frame, each report with the mouse's copy.
+	Translator quick;
+	for (uint64_t report = 1; report <= 600; report++) {
+		const uint64_t at = report * 3'333'333;
+		const auto place = static_cast<float>(report);
+		(void)quick.HandleEvent(PenMotion(place, 0, at));
+		(void)quick.HandleEvent(PenMouseMotion(place, 0, 1, 0, at));
+		(void)quick.HandleEvent(PenAxis(SDL_PEN_AXIS_PRESSURE, place / 1000.0f, at));
+		(void)quick.HandleEvent(PenAxis(SDL_PEN_AXIS_XTILT, place / 10.0f, at));
+	}
+	CHECK(quick.Devices().Overflows() == 0);
+	float moved = 0.0f;
+	float copied = 0.0f;
+	uint64_t last = 0;
+	bool rising = true;
+	for (const PhysicalEvent &event : quick.Devices().Events()) {
+		if (event.Kind == PhysicalEventKind::Motion)
+			(event.FromPen ? copied : moved) += event.Value.Frame.Position.X;
+		rising = rising && event.Sequence > last;
+		last = event.Sequence;
+	}
+	CHECK(moved == 599.0f);
+	CHECK(copied == 600.0f);
+	CHECK(rising);
+}
+
+TEST_CASE("one stroke of a pen is not also a click", "[input][devices]") {
+	Played played;
+	std::vector<MapIssue> issues;
+	const auto map = ParseMap(
+		R"({"version": 1, "name": "Paint",
+			"contexts": [{"name": "Canvas"}, {"name": "World", "active": true}],
+			"actions": [
+				{"name": "Draw", "contexts": ["Canvas"], "bindings": ["pen/tip"]},
+				{"name": "Erase", "contexts": ["Canvas"], "bindings": ["pen/eraser"]},
+				{"name": "Weight", "type": "Scalar", "contexts": ["Canvas"], "bindings": ["pen/pressure"]},
+				{"name": "Brush", "type": "Vector2", "contexts": ["Canvas"], "bindings": ["pen/position"]},
+				{"name": "Shoot", "contexts": ["World"], "bindings": ["mouse/button/primary"]},
+				{"name": "Aim", "contexts": ["World"], "bindings": ["mouse/button/secondary"]}]})",
+		issues
+	);
+	REQUIRE(map.has_value());
+	REQUIRE(played.Actions.SetLayer("test", 0, *map, issues));
+	const auto on = [&](std::string_view action) {
+		return played.Actions.ReadTick(0, core::Name(action)).Value.AsBoolean();
+	};
+	const auto frame = [&](std::initializer_list<SDL_Event> events) {
+		played.Input.BeginFrame();
+		for (const SDL_Event &event : events)
+			(void)played.Input.HandleEvent(event);
+		played.Feed();
+		played.Tick();
+	};
+
+	// Nothing live reads the pen, so it is a mouse, as in every game that never heard
+	// of one.
+	frame({PenEvent(SDL_EVENT_PEN_PROXIMITY_IN), PenMotion(5, 5), PenMouseMotion(5, 5, 5, 5)});
+	frame({PenTouch(true), PenMouse(SDL_BUTTON_LEFT, true)});
+	CHECK(on("Shoot"));
+	CHECK_FALSE(on("Draw"));
+	frame({PenTouch(false), PenMouse(SDL_BUTTON_LEFT, false)});
+	CHECK_FALSE(on("Shoot"));
+
+	// Over a canvas the stroke draws, with its weight and place, and shoots nothing.
+	REQUIRE(played.Actions.EnableContext(0, "Canvas", true));
+	played.Tick();
+	frame(
+		{PenTouch(true),
+		 PenMouse(SDL_BUTTON_LEFT, true),
+		 PenAxis(SDL_PEN_AXIS_PRESSURE, 0.4f),
+		 PenMotion(20, 30),
+		 PenMouseMotion(20, 30, 15, 25)}
+	);
+	CHECK(on("Draw"));
+	CHECK_FALSE(on("Shoot"));
+	CHECK(played.Actions.ReadTick(0, core::Name("Weight")).Value.AsScalar() == Approx(0.4f));
+	CHECK(played.Actions.ReadTick(0, core::Name("Brush")).Value.AsVector2().Y == 30.0f);
+	// A barrel button nothing reads is still the mouse's other button.
+	frame({PenButtonEvent(1, true), PenMouse(SDL_BUTTON_RIGHT, true)});
+	CHECK(on("Aim"));
+	frame(
+		{PenButtonEvent(1, false),
+		 PenMouse(SDL_BUTTON_RIGHT, false),
+		 PenTouch(false),
+		 PenMouse(SDL_BUTTON_LEFT, false)}
+	);
+	CHECK_FALSE(on("Draw"));
+	CHECK(played.Actions.ReadTick(0, core::Name("Weight")).Value.AsScalar() == 0.0f);
+	// The mouse on the desk is nobody's copy.
+	frame({Button(SDL_BUTTON_LEFT, true)});
+	CHECK(on("Shoot"));
+	frame({Button(SDL_BUTTON_LEFT, false)});
+	// The other end.
+	frame({PenTouch(true, true), PenMouse(SDL_BUTTON_LEFT, true)});
+	CHECK(on("Erase"));
+	CHECK_FALSE(on("Shoot"));
+
+	// A world that stops hearing the pointer lets go of the pen as well.
+	played.Input.BeginFrame();
+	played.Pointer = false;
+	played.Feed();
+	played.Tick();
+	CHECK_FALSE(on("Erase"));
+	played.Pointer = true;
+	frame({PenTouch(false, true), PenMouse(SDL_BUTTON_LEFT, false)});
+
+	// A player binds the pen by touching it down, not by bringing it near.
+	std::string reason;
+	REQUIRE(played.Actions.BeginRebind(0, "Erase", "", {}, reason));
+	frame({PenEvent(SDL_EVENT_PEN_PROXIMITY_OUT)});
+	frame({PenEvent(SDL_EVENT_PEN_PROXIMITY_IN), PenAxis(SDL_PEN_AXIS_DISTANCE, 0.9f)});
+	CHECK(played.Actions.Slot(0)->Rebind.Phase == RebindPhase::Capturing);
+	frame({PenButtonEvent(2, true), PenMouse(SDL_BUTTON_MIDDLE, true)});
+	CHECK(played.Actions.Slot(0)->Rebind.Captured == "pen/button/2");
 }
