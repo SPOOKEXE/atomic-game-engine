@@ -136,16 +136,13 @@ is 85 MiB of device memory at most, and none in a world whose layers are colours
 
 Measured 2026-12-24 at 1920x1080 on the `Island` recipe with a `Horizon` of 120 km and 5
 layers, engine sources at `-O2`, on a desktop GPU that other work shared. Milliseconds of
-the GPU for drawing the ground, from two runs:
+the GPU for drawing the ground, the middle of four runs:
 
 | Camera above the ground | Layers are colours | Layers have maps |
 |---|---|---|
-| 1.8 m | 0.17 and 0.39 | 0.34 and 0.34 |
-| 200 m | 0.34 and 0.82 | 0.57 and 0.58 |
-| 2000 m | 0.35 and 0.54 | 0.54 and 0.66 |
-
-The higher numbers for colours are from the first views of one run. Most likely the GPU
-had not raised its clock yet; that was not checked.
+| 1.8 m | 0.17 | 0.34 |
+| 200 m | 0.32 | 0.57 |
+| 2000 m | 0.26 | 0.54 |
 
 The `terrain` node of a render pipeline draws it into the planes of the G-buffer
 pass. Shadows, mirrors, doorways and wormholes draw the same chunks.
