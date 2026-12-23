@@ -125,6 +125,10 @@ Fixed, each with a regression test:
   hub. A pose and that component now go in one datagram, also when one is sent again and when the body comes out. A body
   in no doorway costs the same bytes as before. v0.27.0 has this fault too, by reading its code. In the hub with 16
   clients on four profiles it happened 56 to 94 times in each of 6 runs before, and in none of 8 runs now.
+- A host that started again refused its own journal when a handoff in it was of a body that another session or world had
+  named, failed the same way three times, and its world was held down for good. Any player who goes through a doorway in
+  the moment its host stops could leave such a handoff behind. No player can stop the host with it. It needs a data
+  store and worlds on hosts. v0.27.0 has the same line. The key of a travelling body is now left as it is.
 - The lab's crowd stopped at fifty players, which is what a world admits unless told otherwise, and it checked that
   everybody sees everybody before a full link had brought every row. It now waits for that and says how long it took.
 - Jitter used to shuffle datagrams. It now keeps their order, as a queue does, and `reorder-percent` is what reorders.
