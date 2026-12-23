@@ -107,7 +107,8 @@ When a host dies, its worlds return elsewhere from the last checkpoint
 
 ## Split worlds
 
-`--split-world` runs one world as several shards ([plan](../docs/system-plans/distributed-world-sim.md)).
+`--split-world` runs one world as several shards ([guide](../docs/engine/SPLIT_WORLDS.md),
+[plan](../docs/system-plans/distributed-world-sim.md)).
 
 - A server that listens serves one shard, so with `--listen` every shard but the home shard is a `--remote-world`.
 - The home shard makes every character (`scene/streaming/ShardBirths.hpp`). While a player is there for one, the shard that
