@@ -46,6 +46,9 @@ mono_add_library(script
 		Engine::water
 		Engine::weather
 
+		# L8. VegetationService registers species and asks and clears layers.
+		Engine::vegetation
+
 		# L9, lateral. `ClothLattice` methods read and nudge the particles
 		# `deform` simulates; nothing in `deform` knows a script exists.
 		Engine::deform
@@ -66,6 +69,10 @@ mono_add_library(script
 		# What crosses is `gui::GuiEvent`: a kind, an entity and two points.
 		# Nothing here draws, resolves a texture or knows what a canvas is.
 		Engine::gui
+
+		# L8, `shared`. `InputActionService` reads and changes the world's named
+		# actions. It holds no platform type, which is why a server may link it.
+		Engine::inputactions
 
 		# L4, `shared`. **The Universe's services sit on these buses.** A script
 		# reaches another world through `MessagingService` and through nothing
@@ -145,5 +152,24 @@ if(MONO_FUZZ_PROCEDURAL_STATE)
 		-fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer -O1 -g)
 	target_link_options(fuzz_procedural_state PRIVATE -fsanitize=fuzzer,address,undefined)
 	set_target_properties(fuzz_procedural_state PROPERTIES
+		UNITY_BUILD OFF RUNTIME_OUTPUT_DIRECTORY "${MONO_STAGE_ROOT}/fuzz")
+endif()
+
+option(MONO_FUZZ_DEVICE_FEED "Build the device bridge's message reader with libFuzzer and sanitizers" OFF)
+if(MONO_FUZZ_DEVICE_FEED)
+	if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+		message(FATAL_ERROR "MONO_FUZZ_DEVICE_FEED requires Clang with libFuzzer")
+	endif()
+	# As above: the readers are compiled here so that coverage reaches them.
+	set_target_properties(engine_script engine_scene PROPERTIES UNITY_BUILD OFF)
+	add_executable(fuzz_device_feed
+		fuzz/DeviceFeed.cpp src/DeviceFeed.cpp src/HttpService.cpp
+		../scene/src/devices/VirtualDevices.cpp ../scene/src/devices/VirtualDeviceTrace.cpp)
+	target_include_directories(fuzz_device_feed PRIVATE include src)
+	target_link_libraries(fuzz_device_feed PRIVATE Engine::script)
+	target_compile_options(fuzz_device_feed PRIVATE
+		-fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer -O1 -g)
+	target_link_options(fuzz_device_feed PRIVATE -fsanitize=fuzzer,address,undefined)
+	set_target_properties(fuzz_device_feed PROPERTIES
 		UNITY_BUILD OFF RUNTIME_OUTPUT_DIRECTORY "${MONO_STAGE_ROOT}/fuzz")
 endif()

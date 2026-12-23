@@ -14,6 +14,7 @@
 #include <engine/scene/environment/FallHeight.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
+#include <engine/vegetation/Streaming.hpp>
 #include <engine/water/WaterStep.hpp>
 #include <engine/weather/Clock.hpp>
 
@@ -45,6 +46,7 @@ namespace client {
 			systems, {.Viewed = true, .Spill = std::make_shared<engine::world::CellSpill>()}
 		);
 		engine::scene::RegisterTerrainSystem(systems);
+		engine::vegetation::RegisterVegetationSystem(systems, engine::vegetation::VegetationRole::Presented);
 		engine::weather::RegisterWeatherClockSystem(systems);
 		engine::game::RegisterWeatherGroundSystem(systems);
 		engine::game::RegisterPhysicalParticleSystem(systems);

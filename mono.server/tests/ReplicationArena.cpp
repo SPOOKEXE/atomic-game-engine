@@ -17,10 +17,10 @@ TEST_CASE("Arena Luau validates shots and replicates hits", "[server][replicatio
 	if (!ServerAvailable()) SKIP("the server program is not built into this preset");
 	Remote shooter;
 	REQUIRE(shooter.Start(0, engine::examples::ExamplePath("Arena.luau")));
-	REQUIRE(shooter.Join(400));
+	REQUIRE(shooter.Join());
 	Remote victim;
 	REQUIRE(victim.Connect(shooter.Port));
-	REQUIRE(victim.Join(400));
+	REQUIRE(victim.Join());
 	// Waited for rather than assumed after a fixed number of ticks: the far
 	// side is a process sharing the machine's cores.
 	REQUIRE(shooter.Wait(
@@ -190,7 +190,7 @@ TEST_CASE(
 	if (!ServerAvailable()) SKIP("the server program is not built into this preset");
 	Remote viewer;
 	REQUIRE(viewer.Start(0, engine::examples::ExamplePath("Arena.luau")));
-	REQUIRE(viewer.Join(400));
+	REQUIRE(viewer.Join());
 	REQUIRE(viewer.Wait(
 		[&] {
 			return viewer.Mine != engine::ecs::NULL_ENTITY &&
@@ -327,7 +327,7 @@ TEST_CASE(
 	Remote remote;
 	remote.AutomaticFreshAdmission = false;
 	REQUIRE(remote.Start(0, path.string()));
-	REQUIRE(remote.Join(1000));
+	REQUIRE(remote.Join());
 	Settle(remote);
 	const auto players = [&] {
 		size_t count = 0;
@@ -432,10 +432,10 @@ end)
 	}
 	Remote first;
 	REQUIRE(first.Start(0, scenePath.string()));
-	REQUIRE(first.Join(400));
+	REQUIRE(first.Join());
 	Remote second;
 	REQUIRE(second.Connect(first.Port));
-	REQUIRE(second.Join(400));
+	REQUIRE(second.Join());
 	for (Remote *client : {&first, &second}) {
 		Remote &other = client == &first ? second : first;
 		REQUIRE(client->Wait(

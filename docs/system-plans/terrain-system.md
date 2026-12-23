@@ -5,6 +5,9 @@
 This document defines future terrain work. It does not describe a complete
 runtime that exists today.
 
+Named masks are the exception. They are painted on generated chunks and kept on
+`Workspace.Terrain`: see [SURFACE_MASKS.md](../engine/SURFACE_MASKS.md).
+
 The first production path is heightfield terrain. Sparse signed-distance
 volumes extend it for caves, overhangs, arches, and destructive edits that a
 heightfield cannot represent. The two domains share graph authoring, chunk
@@ -616,7 +619,8 @@ Runtime edits are bounded, server-authoritative commands over stable shapes:
 
 - add or subtract sphere, capsule, box, and cylinder;
 - raise, lower, flatten, smooth, terrace, and noise brush;
-- paint material and named masks;
+- paint material and named masks (named masks exist:
+  [SURFACE_MASKS.md](../engine/SURFACE_MASKS.md); a material weight does not read them yet);
 - spline road, river, and tunnel stamps;
 - place a versioned mesh or SDF stamp;
 - restore a bounded region to its generated base.

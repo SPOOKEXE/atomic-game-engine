@@ -710,7 +710,7 @@ namespace client {
 			struct OptionalColumns {
 				const engine::ecs::ComponentId *Table = nullptr;
 				bool Limb = false, Appearance = false, Tagged = false, Local = false, LodAuto = false,
-					 LodCustom = false, LodSettings = false, Effects = false, Owned = false;
+					 LodCustom = false, LodSettings = false, Effects = false, Owned = false, Reveal = false;
 			} optional;
 			const auto columnsFor = [&store, &optional](Entity entity) {
 				const std::span<const engine::ecs::ComponentId> carried = store.ComponentsOf(entity);
@@ -730,6 +730,7 @@ namespace client {
 				optional.LodSettings = has(std::type_identity<engine::scene::LODSettings>{});
 				optional.Effects = has(std::type_identity<engine::scene::RenderEffects>{});
 				optional.Owned = has(std::type_identity<engine::scene::NetworkOwner>{});
+				optional.Reveal = has(std::type_identity<engine::scene::LocalReveal>{});
 			};
 			store.Query<const Transform, const Bounds, const Visual>()
 				.Without<engine::scene::OutsideWorld>()
@@ -737,10 +738,12 @@ namespace client {
 					[drawList, buffer, &store, reckonSeconds, &presented, &seated, &optional, &columnsFor](
 						Entity entity, const Transform &transform, const Bounds &bounds, const Visual &visual
 					) {
-						if (!visual.Visible) {
+						columnsFor(entity);
+						const auto *reveal =
+							optional.Reveal ? store.Get<engine::scene::LocalReveal>(entity) : nullptr;
+						if (!visual.Visible && (reveal == nullptr || reveal->Share == 0.0f)) {
 							return;
 						}
-						columnsFor(entity);
 
 						const auto *limb =
 							optional.Limb ? store.Get<engine::scene::CharacterLimb>(entity) : nullptr;
@@ -792,7 +795,7 @@ namespace client {
 						// collectors share. Fully transparent rows stop here, before
 						// residency, sorting, shadows or portal cloning can charge for
 						// geometry that contributes no pixel.
-						const engine::scene::DrawInstance instance = engine::scene::MakeDrawInstance(
+						engine::scene::DrawInstance instance = engine::scene::MakeDrawInstance(
 							interpolated.value_or(transform.Frame),
 							bounds,
 							visual,
@@ -810,6 +813,7 @@ namespace client {
 							optional.LodSettings ? store.Get<engine::scene::LODSettings>(entity) : nullptr,
 							optional.Effects ? store.Get<engine::scene::RenderEffects>(entity) : nullptr
 						);
+						if (reveal != nullptr) instance.Reveal = reveal->Share;
 						if (!(instance.Transparency >= 1.0f)) {
 							drawList->Instances.push_back(instance);
 						}
@@ -1236,13 +1240,7 @@ namespace client {
 
 		if (updateFallbackLens) {
 			if (const auto *current = store.Get<engine::scene::Camera>(camera);
-				current == nullptr || current->FieldOfViewRadians != lens.FieldOfViewRadians ||
-				current->NearPlane != lens.NearPlane || current->FarPlane != lens.FarPlane ||
-				current->MaxImageWidth != lens.MaxImageWidth ||
-				current->MaxImageHeight != lens.MaxImageHeight || current->ImageWidth != lens.ImageWidth ||
-				current->ImageHeight != lens.ImageHeight ||
-				current->RenderFeatures.Enable != lens.RenderFeatures.Enable ||
-				current->RenderFeatures.Disable != lens.RenderFeatures.Disable) {
+				current == nullptr || !engine::scene::SameLens(*current, lens)) {
 				store.Set(camera, lens);
 			}
 		}

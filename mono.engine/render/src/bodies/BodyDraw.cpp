@@ -269,7 +269,7 @@ namespace engine::render {
 		std::span<SDL_GPUComputePipeline *const> kernels,
 		SDL_GPUCommandBuffer *command,
 		const glm::mat4 &viewProjection,
-		const core::Vector3 &eye
+		const scene::Viewer &viewer
 	) {
 		if (Buffers[InstanceRows] == nullptr || MeshesDirty) return;
 		BodyDrawUniforms uniforms;
@@ -284,7 +284,12 @@ namespace engine::render {
 		};
 		for (glm::vec4 &plane : uniforms.Planes)
 			plane /= std::max(glm::length(glm::vec3(plane)), 1e-12f);
-		uniforms.Eye = {eye.X, eye.Y, eye.Z, BODY_DETAIL_RADII};
+		uniforms.Eye = {
+			viewer.Position.X,
+			viewer.Position.Y,
+			viewer.Position.Z,
+			BODY_DETAIL_RADII / viewer.DistanceScale()
+		};
 		uniforms.Counts = {Capacity, 0, 0, 0};
 		for (uint32_t shape = 0; shape < Rows.size(); ++shape) {
 			if (Rows[shape].Kind == 0) continue;
@@ -376,14 +381,14 @@ namespace engine::render {
 		RendererAccess::Impl &state,
 		SDL_GPUCommandBuffer *command,
 		const glm::mat4 &viewProjection,
-		const core::Vector3 &eye
+		const scene::Viewer &viewer
 	) {
 		if (state.Bodies == nullptr) return;
 		const BodyField *last = nullptr;
 		for (const BodyDevice::Carrier &carrier : state.Bodies->Carriers) {
 			if (carrier.Field == last) continue;
 			last = carrier.Field;
-			carrier.Field->Cull(state, state.Bodies->Kernels, command, viewProjection, eye);
+			carrier.Field->Cull(state, state.Bodies->Kernels, command, viewProjection, viewer);
 		}
 	}
 

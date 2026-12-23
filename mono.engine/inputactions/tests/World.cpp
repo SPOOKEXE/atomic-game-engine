@@ -1,0 +1,158 @@
+// Named actions in a world: the systems, the project's map instances and the
+// interface that takes a press first.
+
+#include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Scheduler.hpp>
+#include <engine/ecs/Store.hpp>
+#include <engine/gui/Compile.hpp>
+#include <engine/gui/Components.hpp>
+#include <engine/gui/Registration.hpp>
+#include <engine/gui/Services.hpp>
+#include <engine/inputactions/World.hpp>
+#include <engine/scene/Services.hpp>
+#include <engine/scene/characters/Input.hpp>
+#include <engine/testing/Suite.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <string>
+
+TEST_SUITE_ID("engine.inputactions.world")
+TEST_DEPENDS("engine.inputactions.evaluate")
+TEST_DEPENDS("engine.gui.input")
+
+using namespace engine;
+using namespace engine::inputactions;
+using scene::KeyCode;
+
+namespace {
+	struct World {
+		ecs::Store Store{"input-actions"};
+		ecs::Scheduler Systems;
+
+		World() {
+			gui::RegisterGuiClasses();
+			RegisterInputActionClasses();
+			(void)scene::InstallServices(Store);
+			Store.SetResource(scene::InputState{});
+			Store.SetResource(scene::ControllerState{});
+			Store.SetResource(scene::TouchState{});
+			InstallInputActions(Store, Systems);
+			// Installing twice is one install.
+			InstallInputActions(Store, Systems);
+		}
+		scene::InputState &Rows() {
+			return *Store.ResourceMutable<scene::InputState>();
+		}
+		void Tick() {
+			Systems.Tick(Store, 1.0f / 60.0f);
+		}
+		ActionReading Read(std::string_view action) {
+			return ActionsOf(Store)->Read(0, core::Name(action));
+		}
+		ecs::Entity Make(ecs::ClassId type, std::string_view name, ecs::Entity parent) {
+			const ecs::Entity made = Store.CreateInstance(type, name);
+			Store.SetParent(made, parent);
+			return made;
+		}
+		ecs::Entity Map(ecs::Entity parent, std::string_view name, std::string source) {
+			const ecs::Entity map = Make(ecs::Classes::Find(core::Name(MAP_CLASS)), name, parent);
+			REQUIRE(Store.SetProperty(map, core::Name("Value"), &source, sizeof(source)));
+			return map;
+		}
+	};
+}
+
+TEST_CASE("rows alone drive a world's actions, and maps lie over them by name", "[inputactions]") {
+	World world;
+	world.Rows().Down.Set(KeyCode::W, true);
+	world.Tick();
+	CHECK(world.Read("Move").Value.AsVector2() == core::Vector2{0.0f, 1.0f});
+	CHECK_FALSE(world.Read("Dash").Known);
+
+	const ecs::Entity storage = world.Store.FindFirstRoot("ReplicatedStorage");
+	REQUIRE(storage != ecs::NULL_ENTITY);
+	const ecs::Entity second = world.Map(
+		storage,
+		"B",
+		R"({"version": 1, "actions": [{"name": "Dash", "bindings": [{"control": "keyboard/f"}]}]})"
+	);
+	const ecs::Entity first = world.Map(
+		storage,
+		"A",
+		R"({"version": 1, "actions": [{"name": "Dash", "bindings": [{"control": "keyboard/g"}]}]})"
+	);
+	// Not a map, which costs nobody else theirs.
+	(void)world.Map(storage, "C", "{");
+	world.Tick();
+	REQUIRE(InputActionMaps(world.Store).size() == 3);
+	CHECK(InputActionMaps(world.Store).front() == first);
+	world.Rows().Down.Set(KeyCode::F, true);
+	world.Tick();
+	CHECK(world.Read("Dash").Value.AsBoolean());
+	// What was held through the change is still held.
+	CHECK(world.Read("Move").Value.AsVector2() == core::Vector2{0.0f, 1.0f});
+
+	const uint32_t revision = ActionsOf(world.Store)->MapRevision();
+	world.Tick();
+	CHECK(ActionsOf(world.Store)->MapRevision() == revision);
+	world.Store.DestroyInstance(second);
+	world.Rows().Down.Set(KeyCode::F, false);
+	world.Tick();
+	world.Rows().Down.Set(KeyCode::F, true);
+	world.Tick();
+	CHECK_FALSE(world.Read("Dash").Value.AsBoolean());
+	world.Rows().Down.Set(KeyCode::G, true);
+	world.Tick();
+	CHECK(world.Read("Dash").Value.AsBoolean());
+}
+
+TEST_CASE("a press the interface takes performs no action", "[inputactions]") {
+	World world;
+	(void)gui::InstallGuiServices(world.Store);
+	const ecs::Entity screen =
+		world.Make(gui::GuiClass("ScreenGui"), "Screen", world.Store.FindFirstRoot("StarterGui"));
+	const ecs::Entity button = world.Make(gui::GuiClass("TextButton"), "Button", screen);
+	gui::Element element;
+	element.Size = core::UDim2{0.0f, 100.0f, 0.0f, 40.0f};
+	world.Store.Set(button, element);
+	gui::CompileRequest request;
+	request.Display.Width = 800.0f;
+	request.Display.Height = 600.0f;
+	gui::Compiled list;
+	(void)list.Rebuild(world.Store, request);
+	const auto click = [&](core::Vector2 at) {
+		world.Rows().MousePosition = at;
+		world.Rows().Buttons = 1;
+		FeedInputActions(world.Store, {});
+		world.Tick();
+		const bool fired = world.Read("Fire").Value.AsBoolean();
+		world.Rows().Buttons = 0;
+		FeedInputActions(world.Store, {});
+		world.Tick();
+		return fired;
+	};
+	CHECK_FALSE(click({20.0f, 20.0f}));
+	CHECK(click({400.0f, 300.0f}));
+
+	// Typing: the keys belong to the box, a key held before it had them included.
+	world.Rows().Down.Set(KeyCode::W, true);
+	world.Tick();
+	CHECK(world.Read("Move").Value.Magnitude() > 0.0f);
+	const ecs::Entity box = world.Make(gui::GuiClass("TextBox"), "Box", screen);
+	REQUIRE(gui::Focus(world.Store, box));
+	world.Rows().Down = {};
+	world.Rows().Typing.Set(KeyCode::Space, true);
+	FeedInputActions(world.Store, {});
+	world.Tick();
+	CHECK_FALSE(world.Read("Jump").Value.AsBoolean());
+	CHECK(world.Read("Move").Value.Magnitude() == 0.0f);
+}
+
+TEST_CASE("a world nobody plays has no actions", "[inputactions]") {
+	RegisterInputActionClasses();
+	ecs::Store store("empty");
+	CHECK(ActionsOf(store) == nullptr);
+	FeedInputActions(store, {});
+	CHECK(InputActionMaps(store).empty());
+}

@@ -616,13 +616,23 @@ namespace engine::replication {
 		//@}
 	};
 
+	// Whose names a message may bring.
+	enum class MessageNames : uint8_t {
+		// Any. An authority says what exists, a replica learns it.
+		Any,
+		// Only those this process already has. A name is kept as long as the
+		// process, so a client that could add one could add them for ever.
+		Known,
+	};
+
 	// Reads a message, refusing anything that is not one.
 	//
 	// @param reader  The bytes to parse.
 	// @param message Filled in on success; untouched otherwise.
+	// @param names   Whose names it may bring. One it may not is malformed.
 	// @return `false` on anything malformed. Drop it and count it.
 	// @since v0.3
-	bool ReadMessage(core::ByteReader &reader, Message &message);
+	bool ReadMessage(core::ByteReader &reader, Message &message, MessageNames names = MessageNames::Any);
 
 	// What kind a message is, without parsing the rest of it.
 	//

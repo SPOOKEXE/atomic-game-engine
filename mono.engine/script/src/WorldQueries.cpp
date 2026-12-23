@@ -114,21 +114,9 @@ namespace engine::script {
 			return surface == nullptr ? std::string_view{} : surface->Material.Text();
 		}
 
-		ScriptHit Reported(const ecs::Store &store, const std::optional<ColliderHit> &hit) {
-			if (!hit) return ScriptHit{};
-			return ScriptHit{
-				hit->Owner,
-				hit->Position,
-				hit->Normal,
-				hit->Distance,
-				MaterialOf(store, hit->Owner),
-				hit->StartsInside
-			};
-		}
-
 		void AnswerOne(ScriptCall &call, const Asked &asked, const std::optional<ColliderHit> &hit) {
 			asked.Truncate(false);
-			call.ReturnHit(Reported(call.World(), hit));
+			call.ReturnHit(ReportedHit(call.World(), hit));
 		}
 
 		void AnswerAll(
@@ -140,7 +128,7 @@ namespace engine::script {
 			std::vector<ScriptHit> reported;
 			reported.reserve(result.Written);
 			for (const ColliderHit &hit : hits.first(result.Written))
-				reported.push_back(Reported(call.World(), hit));
+				reported.push_back(ReportedHit(call.World(), hit));
 			asked.Truncate(result.Overflowed);
 			call.ReturnHits(reported);
 		}
@@ -382,7 +370,7 @@ namespace engine::script {
 			std::vector<ScriptHit> reported;
 			reported.reserve(hits.size());
 			for (const std::optional<ColliderHit> &hit : hits)
-				reported.push_back(Reported(call.World(), hit));
+				reported.push_back(ReportedHit(call.World(), hit));
 			asked.Truncate(false);
 			call.ReturnHits(reported);
 		}
@@ -503,6 +491,18 @@ namespace engine::script {
 		if (field == "Purpose") return Choose(field, PURPOSE_NAMES, value, params.Purpose);
 		if (field == "Truncated") return "Truncated is read-only";
 		return "RaycastParams has no member '" + std::string(field) + "'";
+	}
+
+	ScriptHit ReportedHit(const ecs::Store &store, const std::optional<physics::ColliderHit> &hit) {
+		if (!hit) return ScriptHit{};
+		return ScriptHit{
+			hit->Owner,
+			hit->Position,
+			hit->Normal,
+			hit->Distance,
+			MaterialOf(store, hit->Owner),
+			hit->StartsInside
+		};
 	}
 
 	std::span<const ServiceMethod> WorkspaceQueryMethods() {

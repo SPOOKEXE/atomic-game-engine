@@ -21,7 +21,8 @@ namespace engine::scene {
 		// Every cell on the way out, or a few samples of it where cells are small.
 		constexpr int MOST_STEPS = 8;
 		const auto along = [&](float cell) {
-			const int steps = std::clamp(static_cast<int>(std::ceil(distance / std::max(cell, 1.0f))), 1, MOST_STEPS);
+			const int steps =
+				std::clamp(static_cast<int>(std::ceil(distance / std::max(cell, 1.0f))), 1, MOST_STEPS);
 			return std::pair(steps, distance / static_cast<float>(steps));
 		};
 		const auto [wide, stepX] = along(size.X);
@@ -63,8 +64,8 @@ namespace engine::scene {
 	bool IsSealed(const ecs::Store &store, ecs::Entity instance) {
 		const auto *shard = store.Resource<WorldShard>();
 		return shard != nullptr && std::ranges::any_of(shard->Sealed, [&](const SealedSet &set) {
-			return std::ranges::find(set.Handles, instance.Id) != set.Handles.end();
-		});
+				   return std::ranges::find(set.Handles, instance.Id) != set.Handles.end();
+			   });
 	}
 
 	ecs::Entity PassengerOf(

@@ -1,6 +1,7 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 
+#include "reveal.glsl"
 #include "udim.glsl"
 #include "surface-effect.glsl"
 
@@ -76,6 +77,7 @@ void main() {
 	// `fract` before the cell transform, so a tiled coordinate stays inside its
 	// cell - `opaque.frag` records what happens without it.
 	if (OutsideUdimTile(inTexCoord, lighting.Flipbook.w)) discard;
+	if (RevealHides(inAppearance)) discard;
 	const vec2 cellUv = fract(inTexCoord) * lighting.Flipbook.x + lighting.Flipbook.yz;
 
 	vec4 sampled = lighting.Surface.x > 0.5 ? texture(colourMap, cellUv) : vec4(1.0);

@@ -94,9 +94,12 @@ end)
 				(void)Block(
 					store,
 					floor,
-					middle + Vector3{static_cast<float>(crate % 12) * 2.0f - 11.0f,
-									 1.5f + static_cast<float>(crate / 144) * 1.5f,
-									 static_cast<float>(crate / 12 % 12) * 2.0f - 11.0f},
+					middle +
+						Vector3{
+							static_cast<float>(crate % 12) * 2.0f - 11.0f,
+							1.5f + static_cast<float>(crate / 144) * 1.5f,
+							static_cast<float>(crate / 12 % 12) * 2.0f - 11.0f
+						},
 					{1.0f, 1.0f, 1.0f},
 					false
 				);
@@ -112,7 +115,9 @@ end)
 			const auto game = std::filesystem::temp_directory_path() /
 							  ("bench-shard-town-" + std::to_string(parallel::CurrentProcessId()) + ".agame");
 			world::Universe authored;
-			authored.Enter(authored.Create({.Name = Name("Town")}), [&](ecs::Store &store) { Build(store, crates); });
+			authored.Enter(authored.Create({.Name = Name("Town")}), [&](ecs::Store &store) {
+				Build(store, crates);
+			});
 			std::string error;
 			if (!game::SaveGame(authored, Name("town"), game, error)) throw std::runtime_error(error);
 			server::Options options;

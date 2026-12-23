@@ -170,14 +170,16 @@ namespace engine::render {
 					const graph::ResourceDesc *desc = pipeline.FindResourceDesc(resource);
 					if (desc == nullptr) continue;
 					ImageUse &use = images[resource.Value - 1];
+					const graph::PortSpec *port =
+						spec != nullptr ? WrittenPort(node, *spec, output) : nullptr;
 					use.Drawn |= node.Kind == core::Name("skybox-compute") ||
-								 node.Kind == core::Name("weather-reconstruct");
+								 node.Kind == core::Name("weather-reconstruct") ||
+								 (desc->Kind == graph::ResourceKind::Storage && port != nullptr &&
+								  port->Kind == graph::ResourceKind::Colour);
 					if (std::exchange(written[resource.Value - 1], 1) != 0) continue;
 
 					graph::Precision width{};
 					const bool measured = graph::PrecisionOf(desc->Format, width);
-					const graph::PortSpec *port =
-						spec != nullptr ? WrittenPort(node, *spec, output) : nullptr;
 					use.Asked = measured && AsksForPrecision(pipeline, resource);
 					use.Presented = KindIn(node.Kind, pictures);
 					if (use.Presented) {
@@ -240,6 +242,13 @@ namespace engine::render {
 			for (uint32_t value = 1; value <= pipeline.Count(); ++value) {
 				const graph::Node &node = *pipeline.Find(graph::NodeId{value});
 				if (node.Enabled && node.Kind == core::Name("upscale")) plan.Node = graph::NodeId{value};
+				if (node.Enabled &&
+					(node.Kind == core::Name("ray-trace") || node.Kind == core::Name("path-trace")))
+					plan.Settle =
+						std::max(plan.Settle, 2 * uint32_t(node.Integer(core::Name("history"), 32)));
+				if (node.Enabled && node.Kind == core::Name("deferred-lighting") &&
+					std::ranges::find(node.ReadPorts, core::Name("ray-visibility")) == node.ReadPorts.end())
+					plan.SunTraced = false;
 			}
 			const std::string *method =
 				plan.Node.IsValid() ? pipeline.Find(plan.Node)->Parameter(core::Name("method")) : nullptr;
@@ -551,6 +560,17 @@ namespace engine::render {
 								   ) != node->WritePorts.end();
 						};
 						const bool baseline = hasOutput("lighting-baseline");
+						size_t rays = 0;
+						for (const char *port : {"ray-visibility", "ray-bounce", "ray-reflections"})
+							rays +=
+								std::find(node->ReadPorts.begin(), node->ReadPorts.end(), core::Name(port)) !=
+								node->ReadPorts.end();
+						if (rays != 0 && (rays != 3 || baseline)) {
+							offender = node->Name;
+							reason = baseline ? "ray traced lighting has no capture outputs"
+											  : "ray traced lighting needs all three images of a ray-trace";
+							return false;
+						}
 						if (hasOutput("directional-response") && !baseline) {
 							offender = node->Name;
 							reason = "directional-response requires lighting-baseline";
@@ -787,6 +807,8 @@ namespace engine::render {
 				std::string_view("camera-motion"),
 				std::string_view("velocity"),
 				std::string_view("upscale"),
+				std::string_view("ray-trace"),
+				std::string_view("path-trace"),
 				std::string_view("hzb"),
 				std::string_view("ssao"),
 				std::string_view("ssao-upsample"),
@@ -917,6 +939,12 @@ namespace engine::render {
 
 		RetainedNodePlan retained = RetainedNodesOf(pipeline, customKinds);
 		std::vector<graph::NodeId> entityNodes = EntityNodesOf(pipeline, compiled);
+		const bool snaps = std::ranges::any_of(entityNodes, [&](graph::NodeId id) {
+			const graph::Node *node = pipeline.Find(id);
+			const std::string *snap =
+				node->Kind == core::Name("camera") ? node->Parameter(core::Name("snap")) : nullptr;
+			return snap != nullptr && *snap == "yes";
+		});
 		const std::vector<graph::NodeId> ordered = [&] {
 			std::vector<graph::NodeId> nodes = compiled.Shared;
 			nodes.insert(nodes.end(), compiled.PerView.begin(), compiled.PerView.end());
@@ -938,6 +966,7 @@ namespace engine::render {
 			.Compiled = std::move(compiled),
 			.Projection = std::move(projection),
 			.EntityNodes = std::move(entityNodes),
+			.SnapsToPixels = snaps,
 			.RetainedNodes = std::move(retained.Nodes),
 			.RetainedFamilies = retained.Families,
 			.Schedule = std::move(schedule),

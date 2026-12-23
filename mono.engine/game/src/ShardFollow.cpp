@@ -41,9 +41,8 @@ namespace engine::game {
 				message.World.find('\0') != std::string::npos)
 				return false;
 			// An answer between hosts has no secret in it. The host adds one.
-			const bool named = std::ranges::any_of(message.Token, [](std::byte byte) {
-				return byte != std::byte{};
-			});
+			const bool named =
+				std::ranges::any_of(message.Token, [](std::byte byte) { return byte != std::byte{}; });
 			if (parts.Token && !named && message.Kind != ShardFollowKind::Route) return false;
 			if (parts.Route && (message.Port == 0 || message.Identity.IsZero() ||
 								message.Address.size() > MAXIMUM_HOST_ADDRESS ||
@@ -98,7 +97,8 @@ namespace engine::game {
 	}
 
 	ShardFollower::Near *ShardFollower::Find(std::string_view world) {
-		const auto found = std::ranges::find_if(Known, [&](const Near &near) { return near.Route.World == world; });
+		const auto found =
+			std::ranges::find_if(Known, [&](const Near &near) { return near.Route.World == world; });
 		return found == Known.end() ? nullptr : &*found;
 	}
 
@@ -140,12 +140,15 @@ namespace engine::game {
 	const std::vector<ShardFollower::Near> &ShardFollower::Shards(double nowSeconds) {
 		// What was told while crossing stays, since nobody repeats it any more.
 		if (CrossedTo.empty())
-			std::erase_if(Known, [&](const Near &near) { return nowSeconds - near.HeardAt >= SHARD_STANDBY_SECONDS; });
+			std::erase_if(Known, [&](const Near &near) {
+				return nowSeconds - near.HeardAt >= SHARD_STANDBY_SECONDS;
+			});
 		return Known;
 	}
 
 	std::vector<std::byte> ShardFollower::ReadyFor(std::string_view world) const {
-		const auto near = std::ranges::find_if(Known, [&](const Near &each) { return each.Route.World == world; });
+		const auto near =
+			std::ranges::find_if(Known, [&](const Near &each) { return each.Route.World == world; });
 		if (near == Known.end() || !near->Owed) return {};
 		ShardFollowMessage message = near->Route;
 		message.Kind = ShardFollowKind::Ready;
@@ -171,7 +174,8 @@ namespace engine::game {
 	std::optional<ShardFollowMessage> ShardFollower::Answer(std::span<const std::byte> bytes) const {
 		ShardFollowMessage message;
 		if (!DecodeShardFollow(bytes, message)) return std::nullopt;
-		const bool answers = message.Kind == ShardFollowKind::Claimed || message.Kind == ShardFollowKind::Refused;
+		const bool answers =
+			message.Kind == ShardFollowKind::Claimed || message.Kind == ShardFollowKind::Refused;
 		if (!answers || message.World != CrossedTo) return std::nullopt;
 		return message;
 	}

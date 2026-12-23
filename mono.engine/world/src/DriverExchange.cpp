@@ -133,7 +133,14 @@ namespace engine::world {
 						);
 						return false;
 					}
-					shard = {.World = shard.World, .Host = name, .ProcessIndex = process, .Restarts = restarts, .Run = ++ShardRuns, .Repair = {}};
+					shard = {
+						.World = shard.World,
+						.Host = name,
+						.ProcessIndex = process,
+						.Restarts = restarts,
+						.Run = ++ShardRuns,
+						.Repair = {}
+					};
 					shard.Block = ++world.Blocks;
 					world.Log.GrantBlock(shard.Block, *world.Table.ShardOf(shard.World));
 				}
@@ -259,9 +266,8 @@ namespace engine::world {
 			for (const GrantedShard &shard : world.Shards) {
 				// A shard in this process is lost only with the driver.
 				kept.push_back(
-					shard.Host.IsValid()
-						? std::min(shard.Applied, Supervisor_.CheckpointApplied(shard.World))
-						: shard.Applied
+					shard.Host.IsValid() ? std::min(shard.Applied, Supervisor_.CheckpointApplied(shard.World))
+										 : shard.Applied
 				);
 			}
 			world.Log.Prune(kept);
@@ -514,8 +520,7 @@ namespace engine::world {
 			std::vector<uint64_t> runs(world.Shards.size(), 0);
 			for (const auto &participant : participants)
 				for (const ShardStamp &stamp : participant.Command.Shards)
-					if (const auto number = world.Table.ShardNamed(stamp.World))
-						runs[*number] = stamp.Run;
+					if (const auto number = world.Table.ShardNamed(stamp.World)) runs[*number] = stamp.Run;
 			// What was loaded is measured by those that run. With none of them left, the
 			// next to answer is the measure.
 			bool measured = false;

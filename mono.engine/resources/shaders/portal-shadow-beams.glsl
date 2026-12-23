@@ -9,11 +9,18 @@
 	#error "PORTAL_BEAM_SAMPLER_BINDING must name the portal beam sampler slot"
 #endif
 
+// A compute shader names its own sets.
+#ifndef PORTAL_BEAM_SAMPLER_SET
+	#define PORTAL_BEAM_SAMPLER_SET 2
+	#define PORTAL_BEAM_UNIFORM_SET 3
+	#define PORTAL_BEAM_UNIFORM_BINDING 2
+#endif
+
 #define MAX_BEAMS 6
 
-layout(set = 2, binding = PORTAL_BEAM_SAMPLER_BINDING) uniform sampler2D beamMap;
+layout(set = PORTAL_BEAM_SAMPLER_SET, binding = PORTAL_BEAM_SAMPLER_BINDING) uniform sampler2D beamMap;
 
-layout(set = 3, binding = 2) uniform Beams {
+layout(set = PORTAL_BEAM_UNIFORM_SET, binding = PORTAL_BEAM_UNIFORM_BINDING) uniform Beams {
 	mat4 Light[MAX_BEAMS];
 	mat4 Back[MAX_BEAMS];
 	// xyz the near pane normal, w its offset along that normal.

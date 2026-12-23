@@ -5,6 +5,7 @@
 #include "../StageFixture.hpp"
 #include "raytrace/PathTracer.hpp"
 
+#include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <glm/geometric.hpp>
@@ -188,28 +189,45 @@ TEST_CASE(
 		"set \"samples-per-frame\" \"64\"\nset \"max-bounces\" \"1\"\nset \"noise-target\" \"0\"\n"
 		"set \"sample-target\" \"256\"\n"
 	);
-	for (int frame = 0; frame < 8; ++frame)
-		stage.Draw();
-	const HdrImage reference = stage.Capture("reference-export"), raster = stage.Capture("raster-export");
-	REQUIRE(raster.Width == EXTENT);
-	uint32_t compared = 0, apart = 0;
-	float total = 0;
-	for (uint32_t y = 2; y < EXTENT - 2; ++y)
-		for (uint32_t x = 2; x < EXTENT - 2; ++x) {
-			// Away from edges, which the two filter differently.
-			const glm::vec3 here = reference.At(x, y);
-			if (here.g < 0.02f) continue;
-			bool flat = true;
-			for (const auto &[dx, dy] : {std::pair(-2, 0), {2, 0}, {0, -2}, {0, 2}})
-				flat = flat && glm::distance(reference.At(x + dx, y + dy), here) < 0.15f * glm::length(here);
-			if (!flat) continue;
-			++compared;
-			const float off = glm::distance(raster.At(x, y), here) / glm::length(here);
-			apart += off > 0.05f ? 1 : 0;
-			total += off;
-		}
-	INFO(compared << " compared, " << apart << " apart, off by " << total / float(compared) << " on average");
-	CHECK(compared > 500);
-	CHECK(apart < compared / 50);
-	CHECK(total / float(compared) < 0.01f);
+	stage.View.Camera.OrthographicSize = 5;
+	stage.View.Camera.ObliqueDepth = 0.4f;
+	stage.View.Camera.ObliqueDistance = 5;
+	for (const auto projection :
+		 {scene::CameraProjection::Perspective,
+		  scene::CameraProjection::Orthographic,
+		  scene::CameraProjection::Oblique}) {
+		INFO(scene::Describe(projection));
+		stage.View.Camera.Projection = projection;
+		// Parallel rays from straight ahead would see the floor edge on.
+		if (projection != scene::CameraProjection::Perspective)
+			stage.View.CameraFrame = core::CFrame::LookAt({0, 3, 1}, {0, -0.5f, -4.5f});
+		for (int frame = 0; frame < 8; ++frame)
+			stage.Draw();
+		const HdrImage reference = stage.Capture("reference-export"), raster = stage.Capture("raster-export");
+		REQUIRE(raster.Width == EXTENT);
+		uint32_t compared = 0, apart = 0;
+		float total = 0;
+		for (uint32_t y = 2; y < EXTENT - 2; ++y)
+			for (uint32_t x = 2; x < EXTENT - 2; ++x) {
+				// Away from edges, which the two filter differently.
+				const glm::vec3 here = reference.At(x, y);
+				if (here.g < 0.02f) continue;
+				bool flat = true;
+				for (const auto &[dx, dy] : {std::pair(-2, 0), {2, 0}, {0, -2}, {0, 2}})
+					flat =
+						flat && glm::distance(reference.At(x + dx, y + dy), here) < 0.15f * glm::length(here);
+				if (!flat) continue;
+				++compared;
+				const float off = glm::distance(raster.At(x, y), here) / glm::length(here);
+				apart += off > 0.05f ? 1 : 0;
+				total += off;
+			}
+		INFO(
+			compared << " compared, " << apart << " apart, off by " << total / float(compared)
+					 << " on average"
+		);
+		CHECK(compared > 500);
+		CHECK(apart < compared / 50);
+		CHECK(total / float(compared) < 0.01f);
+	}
 }

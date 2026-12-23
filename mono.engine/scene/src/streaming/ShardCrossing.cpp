@@ -36,7 +36,8 @@ namespace engine::scene {
 			return entities;
 		}
 
-		void Admitted(ecs::Store &store, const std::vector<Entity> &handles, const std::vector<Entity> &roots) {
+		void
+		Admitted(ecs::Store &store, const std::vector<Entity> &handles, const std::vector<Entity> &roots) {
 			const world::CellSpace space = StreamingSpaceOf(store);
 			for (const Entity handle : handles)
 				if (store.Has<Suspended>(handle)) store.Remove<Suspended>(handle);
@@ -103,16 +104,16 @@ namespace engine::scene {
 	}
 
 	void SealLeavingSets(ecs::Store &store, size_t bytes, std::vector<world::ShardOffer> &out) {
-		namespace limits = world::shard_transfer_limits;
+		namespace crossing_limits = world::shard_transfer_limits;
 		if (!store.HasResource<WorldShard>()) return;
 		std::vector<LeavingSet> sets;
-		TakeLeavingSets(store, limits::OFFERS, sets);
+		TakeLeavingSets(store, crossing_limits::OFFERS, sets);
 		if (sets.empty()) return;
 		ENGINE_PROFILE_CAT("scene.SealLeavingSets", core::ProfileCategory::ECS);
 		size_t used = 0;
 		for (const LeavingSet &set : sets) {
 			// One that does not fit is found again some ticks later.
-			if (used + limits::BYTES > bytes) return;
+			if (used + crossing_limits::BYTES > bytes) return;
 			world::ShardOffer offer;
 			offer.To = set.To;
 			for (const Entity root : set.Roots) {
@@ -130,8 +131,8 @@ namespace engine::scene {
 			}
 			core::ByteWriter writer;
 			const bool sealed =
-				offer.Handles.size() <= limits::HANDLES && ShelveNamed(store, set.Roots, writer);
-			if (sealed && writer.Size() <= limits::BYTES) {
+				offer.Handles.size() <= crossing_limits::HANDLES && ShelveNamed(store, set.Roots, writer);
+			if (sealed && writer.Size() <= crossing_limits::BYTES) {
 				offer.Payload = writer.TakeBytes();
 				used += offer.Payload.size() + offer.Handles.size() * sizeof(uint64_t);
 				store.ResourceMutable<WorldShard>()->Sealed.push_back({offer.Handles, offer.Payload});
@@ -217,7 +218,8 @@ namespace engine::scene {
 	}
 
 	bool CheckShardOffer(const world::ShardOffer &offer) {
-		if (offer.Handles.empty() || offer.Handles.size() > world::shard_transfer_limits::HANDLES) return false;
+		if (offer.Handles.empty() || offer.Handles.size() > world::shard_transfer_limits::HANDLES)
+			return false;
 		// Read into a world of its own, so what is wrong with it shows here.
 		ecs::Store scratch("shard-offer");
 		(void)scratch.SplitHandles(1);

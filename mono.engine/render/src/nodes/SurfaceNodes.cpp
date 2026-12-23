@@ -339,7 +339,10 @@ namespace engine::render {
 				entry.Matrices.ViewProjection, Prepared.LightViewProjection, glm::mat4{1}
 			};
 			SDL_PushGPUVertexUniformData(Live.Command, 0, &frame, sizeof(frame));
-			auto lighting = LightingAt(entry.Frame.Position, 0, 1);
+			// The reflection of a far viewer is as far behind its picture.
+			scene::Viewer seen = Input.VisibilityViewer;
+			seen.Position = entry.Frame.Position;
+			auto lighting = LightingAt(seen, 0, 1);
 			lighting.Mirror.w = float(cornerX + cornerY * 4096);
 			const graph::Frustum frustum = graph::Frustum::FromViewProjection(entry.Matrices.ViewProjection);
 			if (cullWorld) {
@@ -536,7 +539,7 @@ namespace engine::render {
 					 .ViewProjection = entry.Matrices.ViewProjection,
 					 .TagFilter = filter},
 				.Colour = target.Colour,
-				.Eye = entry.Frame.Position
+				.Viewer = seen
 			};
 			DrawPictureMeshParticles(picture, lighting, pass);
 			if (decals && !PaintCaptureDecals(picture, lighting, pass)) {
@@ -629,6 +632,7 @@ namespace engine::render {
 					pass,
 					entry.Matrices.ViewProjection,
 					entry.Frame,
+					seen,
 					Result.Triangles,
 					Result.ParticlesDrawn,
 					Result.Culled,
@@ -644,6 +648,7 @@ namespace engine::render {
 					pass,
 					entry.Matrices.ViewProjection,
 					entry.Frame,
+					seen,
 					Input.RibbonRuns,
 					Result.Triangles,
 					WorldColourTarget::Hdr,

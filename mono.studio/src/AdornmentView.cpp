@@ -1,5 +1,6 @@
 // What a viewport's `adornments` pass draws: every adornment instance of the
-// world on show, and the diagnostic lines the editor adds to it.
+// world on show, the diagnostic lines the editor adds to it, and the paint of
+// surface masks.
 //
 // Resolving is all that happens here. `render::AdornmentGeometry` keeps its rows
 // while nothing moved, and the pass uploads them only when they change.
@@ -11,6 +12,7 @@
 #include <engine/render/View.hpp>
 #include <engine/render/diagnostics/RuntimeDiagnostics.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
 
 #include <studio/Editor.hpp>
 #include <studio/Viewports.hpp>
@@ -31,9 +33,7 @@ namespace studio {
 		if (diagnostics.FrustumLocked) {
 			// The captured camera, pose and lens, so the marker stays fixed in the
 			// world while the inspection camera moves around it.
-			engine::scene::Camera marker = view.Camera;
-			if (diagnostics.FrozenFieldOfView > 0.0f)
-				marker.FieldOfViewRadians = diagnostics.FrozenFieldOfView;
+			const engine::scene::Camera marker = diagnostics.FrozenLens.value_or(view.Camera);
 			float aspect = diagnostics.FrozenAspectRatio;
 			if (!(aspect > 0.0f))
 				aspect =
@@ -48,15 +48,21 @@ namespace studio {
 			const auto *drawList =
 				diagnostics.ShowLightInfluence ? store.Resource<engine::render::DrawList>() : nullptr;
 			if (drawList != nullptr) {
-				const engine::core::Vector3 eye = diagnostics.FrustumLocked
-													  ? diagnostics.FrozenFrustum.Position
-													  : view.CameraFrame.Position;
+				const engine::core::Vector3 eye =
+					diagnostics.FrustumLocked
+						? engine::scene::ViewerOf(
+							  diagnostics.FrozenFrustum, diagnostics.FrozenLens.value_or(view.Camera)
+						  )
+							  .Position
+						: view.SeenFrom().Position;
 				(void)engine::render::CollectLights(store, eye, DiagnosticLights);
 				LightPathProbes.Build(DiagnosticLights, drawList->Instances);
 				for (const engine::render::LightProbeSegment &segment : LightPathProbes.Segments())
 					lines.push_back(segment.Line);
 			}
-			geometry.Build(store, lines);
+			std::span<const engine::render::AdornmentFace> faces;
+			ShowMaskPaint(viewport, store, view.CameraFrame.Position, lines, faces);
+			geometry.Build(store, lines, faces);
 		});
 		view.Adornments = &geometry;
 	}

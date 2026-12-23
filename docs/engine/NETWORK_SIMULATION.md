@@ -61,7 +61,7 @@ interrupt-every-seconds = 60
 ```
 
 `base` starts from a known profile and comes first. A file is refused whole, with
-its line, on the first mistake. [network-profiles.txt](network-profiles.txt) has
+its line, on the first mistake. `docs/engine/network-profiles.txt` has
 three to start from.
 
 ## What a seed repeats

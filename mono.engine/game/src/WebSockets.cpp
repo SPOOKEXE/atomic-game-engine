@@ -1,5 +1,3 @@
-#include <engine/core/Arguments.hpp>
-#include <engine/core/Flags.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/game/WebSockets.hpp>
 #include <engine/net/websocket/Client.hpp>
@@ -21,71 +19,11 @@ namespace engine::game {
 		using script::WebSocketHandle;
 		using script::WebSocketSendResult;
 
-		constexpr std::string_view CONNECT_FLAG = "script.websocket-connect";
-		constexpr std::string_view LISTEN_FLAG = "script.websocket-listen";
-		constexpr std::string_view ORIGIN_FLAG = "script.websocket-origins";
-
-		constexpr std::array<core::FlagDescription, 3> SOCKET_FLAGS{{
-			{CONNECT_FLAG,
-			 core::FlagKind::List,
-			 "",
-			 "A HOST:PORT game scripts may open a WebSocket to, or HOST:* for any port. Repeat the key for "
-			 "more. None by default"},
-			{LISTEN_FLAG,
-			 core::FlagKind::List,
-			 "",
-			 "A PORT game scripts may listen on for WebSockets, on 127.0.0.1 unless written ADDRESS:PORT. "
-			 "Zero is any free port. Repeat the key for more. None by default"},
-			{ORIGIN_FLAG,
-			 core::FlagKind::List,
-			 "",
-			 "A browser origin whose pages may connect to a script's WebSocket server, or * for any. Repeat "
-			 "the key for more. None by default"},
-		}};
-
-		// One command-line option and the setting it is a shorter spelling of.
-		struct SocketOption {
-			std::string_view Name;
-			std::string_view Value;
-			std::string_view Description;
-			std::string_view Flag;
-		};
-		constexpr std::array<SocketOption, 3> SOCKET_OPTIONS{{
-			{"websocket-connect",
-			 "HOST:PORT",
-			 "Let game scripts open a WebSocket to this host. Repeatable (default: none)",
-			 CONNECT_FLAG},
-			{"websocket-listen",
-			 "PORT",
-			 "Let game scripts listen for WebSockets on this port of 127.0.0.1, or on ADDRESS:PORT. "
-			 "Repeatable (default: none)",
-			 LISTEN_FLAG},
-			{"websocket-origin",
-			 "ORIGIN",
-			 "Let web pages of this origin connect to a script's WebSocket server. Repeatable (default: "
-			 "none)",
-			 ORIGIN_FLAG},
-		}};
-
-		std::string LowerHost(std::string_view host) {
-			std::string lowered(host);
-			std::ranges::transform(lowered, lowered.begin(), [](char c) {
-				return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
-			});
-			return lowered;
-		}
-
 		std::optional<uint16_t> ReadPort(std::string_view text) {
 			uint16_t port = 0;
 			const auto read = std::from_chars(text.data(), text.data() + text.size(), port);
 			if (read.ec != std::errc() || read.ptr != text.data() + text.size()) return std::nullopt;
 			return port;
-		}
-
-		std::string DestinationText(std::string_view host, uint16_t port) {
-			const bool bracketed = host.find(':') != std::string_view::npos;
-			return (bracketed ? "[" + std::string(host) + "]" : std::string(host)) + ":" +
-				   (port == 0 ? "*" : std::to_string(port));
 		}
 
 		// A handle holds which of the bridge's owners has the connection, and
@@ -242,28 +180,29 @@ namespace engine::game {
 
 		class SocketBridge final : public script::WebSocketBridge {
 		  public:
-			SocketBridge(WebSocketAccess access, const WebSocketLimits &limits)
-				: Access(std::move(access)), Limits(limits), Arrivals(limits) {}
+			SocketBridge(
+				WebSocketAccess access,
+				const WebSocketLimits &limits,
+				std::shared_ptr<const net::tls::Trust> trust
+			)
+				: Access(std::move(access)), Limits(limits), Trust(std::move(trust)), Arrivals(limits) {}
 
 			size_t MaximumMessageBytes() const override {
 				return Limits.MaximumMessageBytes;
 			}
 
 			WebSocketHandle Connect(const script::WebSocketConnect &request, std::string &error) override {
-				const std::string host = LowerHost(request.Host);
-				const bool allowed = std::ranges::any_of(Access.Destinations, [&](const auto &one) {
-					return one.Host == host && (one.Port == 0 || one.Port == request.Port);
-				});
-				if (!allowed) {
-					const std::string wanted = DestinationText(host, request.Port);
-					error = "this host does not allow a WebSocket to " + wanted +
-							". The person running it allows it with --websocket-connect " + wanted;
+				const Destination wanted{request.Host, request.Port};
+				if (!Allows(Access.Destinations, wanted)) {
+					error = "this host does not allow a WebSocket to " + wanted.Text() +
+							". The person running it allows it with --websocket-connect " + wanted.Text();
 					return 0;
 				}
 
 				websocket::ConnectRequest dialled{
 					.Host = request.Host,
 					.Port = request.Port,
+					.Secure = request.Secure,
 					.Target = request.Target,
 					.Timeout = Limits.ConnectTimeout,
 					.MaximumMessageBytes = Smaller(request.MaximumMessageBytes, Limits.MaximumMessageBytes),
@@ -280,6 +219,7 @@ namespace engine::game {
 					settings.MaximumConnections = Limits.MaximumConnections;
 					settings.Limits.HandshakeTimeout = Limits.ConnectTimeout;
 					settings.Limits.MaximumMessageBytes = Limits.MaximumMessageBytes;
+					settings.Trust = Trust;
 					Outbound = websocket::MakeClient(Arrivals.For(0), settings);
 				}
 				return Arrivals.AddOutbound(error, [&] { return Outbound->Connect(dialled, &error); });
@@ -367,6 +307,7 @@ namespace engine::game {
 
 			const WebSocketAccess Access;
 			const WebSocketLimits Limits;
+			const std::shared_ptr<const net::tls::Trust> Trust;
 			// Before the owners, whose threads write to it until they are joined.
 			Mailbox Arrivals;
 			std::unique_ptr<websocket::Client> Outbound;
@@ -376,25 +317,7 @@ namespace engine::game {
 	}
 
 	bool WebSocketAccess::AddDestination(std::string_view text, std::string &error) {
-		const size_t colon = text.rfind(':');
-		std::string_view host = text.substr(0, std::min(colon, text.size()));
-		const std::string_view port = colon == std::string_view::npos ? "" : text.substr(colon + 1);
-		const bool bracketed = host.size() > 2 && host.front() == '[' && host.back() == ']';
-		if (bracketed) host = host.substr(1, host.size() - 2);
-
-		const std::optional<uint16_t> number = port == "*" ? 0 : ReadPort(port);
-		// A `*` host is refused with the rest: any host is every machine on this
-		// network, which nobody means by it.
-		if (host.empty() || host.find_first_of("/*@[] \t") != std::string_view::npos ||
-			(host.find(':') != std::string_view::npos) != bracketed || !number ||
-			(*number == 0 && port != "*")) {
-			error = "'" + std::string(text) +
-					"' is not a place scripts may connect to: write HOST:PORT, or HOST:* for any port, "
-					"without ws:// and with an IPv6 address in [ ]";
-			return false;
-		}
-		Destinations.push_back({LowerHost(host), *number});
-		return true;
+		return game::AddDestination(Destinations, text, error);
 	}
 
 	bool WebSocketAccess::AddListener(std::string_view text, std::string &error) {
@@ -431,62 +354,14 @@ namespace engine::game {
 		return true;
 	}
 
-	std::vector<std::string> WebSocketAccess::CommandLine() const {
-		// An empty list is said too, so that the other program's own environment
-		// cannot add what this one does not allow.
-		std::vector<std::string> line;
-		if (Destinations.empty()) line.emplace_back("--websocket-connect=");
-		for (const Destination &one : Destinations)
-			line.push_back("--websocket-connect=" + DestinationText(one.Host, one.Port));
-		if (Listeners.empty()) line.emplace_back("--websocket-listen=");
-		for (const net::Endpoint &one : Listeners)
-			line.push_back("--websocket-listen=" + one.Text());
-		if (Origins.empty()) line.emplace_back("--websocket-origin=");
-		for (const std::string &one : Origins)
-			line.push_back("--websocket-origin=" + one);
-		return line;
-	}
-
-	std::optional<WebSocketAccess> WebSocketAccess::FromFlags(std::string &error) {
-		WebSocketAccess access;
-		// A program that declared none of them allows nothing.
-		if (!core::Flags::Has(CONNECT_FLAG)) return access;
-		using Add = bool (WebSocketAccess::*)(std::string_view, std::string &);
-		for (const auto &[flag, add] : std::array<std::pair<std::string_view, Add>, 3>{{
-				 {CONNECT_FLAG, &WebSocketAccess::AddDestination},
-				 {LISTEN_FLAG, &WebSocketAccess::AddListener},
-				 {ORIGIN_FLAG, &WebSocketAccess::AddOrigin},
-			 }}) {
-			const core::Flag given(flag);
-			for (const std::string &item : given.Items()) {
-				if (!(access.*add)(item, error)) {
-					error = std::string(flag) + ": " + error;
-					return std::nullopt;
-				}
-			}
-		}
-		for (const Destination &one : access.Destinations)
-			ENGINE_INFO("scripts may open WebSockets to {}", DestinationText(one.Host, one.Port));
-		for (const net::Endpoint &one : access.Listeners)
-			ENGINE_INFO("scripts may listen for WebSockets on {}", one.Text());
-		return access;
-	}
-
-	bool DeclareWebSocketOptions(core::Arguments &arguments) {
-		for (const SocketOption &option : SOCKET_OPTIONS)
-			arguments.Value(option.Name, option.Value, option.Description);
-		return core::Flags::Declare(SOCKET_FLAGS);
-	}
-
-	void ApplyWebSocketOptions(const core::Arguments &arguments) {
-		for (const SocketOption &option : SOCKET_OPTIONS)
-			for (const std::string_view given : arguments.GetAll(option.Name))
-				(void)core::Flags::Set(option.Flag, given, core::FlagSource::CommandLine);
-	}
-
-	script::WebSocketBridgeFactory
-	MakeWebSocketFactory(const WebSocketAccess &access, const WebSocketLimits &limits) {
+	script::WebSocketBridgeFactory MakeWebSocketFactory(
+		const WebSocketAccess &access,
+		const WebSocketLimits &limits,
+		std::shared_ptr<const net::tls::Trust> trust
+	) {
 		if (access.IsEmpty()) return {};
-		return [access, limits] { return std::make_unique<SocketBridge>(access, limits); };
+		return [access, limits, trust = std::move(trust)] {
+			return std::make_unique<SocketBridge>(access, limits, trust);
+		};
 	}
 }

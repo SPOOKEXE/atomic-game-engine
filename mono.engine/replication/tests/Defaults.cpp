@@ -228,6 +228,7 @@ TEST_CASE("what a machine works out for itself is not sent", "[replication][defa
 	CHECK(LocalToTheClient("scene.Rendered"));
 	CHECK(LocalToTheClient("scene.Transient"));
 	CHECK(LocalToTheClient("scene.OutsideWorld"));
+	CHECK(LocalToTheClient("scene.HostDerived"));
 	CHECK(LocalToTheClient("scene.InsideWorld"));
 
 	// A client's own input and its own identity. Sending the server's copy would
@@ -239,6 +240,11 @@ TEST_CASE("what a machine works out for itself is not sent", "[replication][defa
 	CHECK(LocalToTheClient("scene.DeviceProfile"));
 	CHECK(LocalToTheClient("scene.HeadsetState"));
 
+	// Input a script or a bridge makes belongs to the machine that runs it.
+	CHECK(LocalToTheClient("scene.AutomationState"));
+	CHECK(LocalToTheClient("scene.VirtualDeviceRegistry"));
+	CHECK(LocalToTheClient("scene.VirtualDevicePlayback"));
+
 	// A viewer's own occlusion fade. Sending it would put one client's
 	// poppercam on every other client's screen.
 	CHECK(LocalToTheClient("scene.LocalTransparency"));
@@ -249,6 +255,12 @@ TEST_CASE("what a machine works out for itself is not sent", "[replication][defa
 	CHECK(LocalToTheClient("scene.SurfaceWetnessDrops"));
 	CHECK(LocalToTheClient("scene.SurfaceWetnessReading"));
 	CHECK_FALSE(LocalToTheClient("scene.SurfaceWetness"));
+
+	// A layer of plants crosses as its recipe and each machine grows its own.
+	for (const char *authored :
+		 {"vegetation.VegetationLayer", "vegetation.VegetationClearings", "vegetation.VegetationSpecies"})
+		CHECK_FALSE(LocalToTheClient(authored));
+	CHECK(LocalToTheClient("vegetation.VegetationRow"));
 
 	// **The interface half of the same rule, and `gui.Canvas` is the row that
 	// was missing from it.** `gui::Layout` writes the canvas rectangle and
@@ -456,7 +468,7 @@ TEST_CASE("the set is derived, and never contradicts the exclusions", "[replicat
 			component.Name == "scene.CharacterFidelitySettings" ||
 			component.Name == "scene.CollisionGroups" || component.Name == "scene.SurfaceTable" ||
 			component.Name == "scene.TagTable" || component.Name == "world.WorldOrigin" ||
-			component.Name == "scene.FallHeight";
+			component.Name == "scene.FallHeight" || component.Name == "scene.SurfaceMaskTable";
 		CHECK((prefixed || instance || scripted || attributes || worldResource));
 		CHECK(component.Resource == (attributes || worldResource));
 	}
@@ -668,7 +680,8 @@ TEST_CASE("only what a system writes or a hash cannot cover is observed", "[repl
 			 component.Name == "scene.CharacterFidelitySettings" || component.Name == "world.ServerClock" ||
 			 component.Name == "scene.CollisionGroups" || component.Name == "scene.SurfaceTable" ||
 			 component.Name == "world.WorldOrigin" || component.Name == "scene.TagTable" ||
-			 component.Name == "scene.FallHeight" || component.Name == "gui.Label" ||
+			 component.Name == "scene.FallHeight" || component.Name == "scene.SurfaceMasks" ||
+			 component.Name == "scene.SurfaceMaskTable" || component.Name == "gui.Label" ||
 			 component.Name == "gui.Entry" || component.Name == "scene.LocalizationSource" ||
 			 component.Name == "gui.LabelShaping" || component.Name == "gui.NodeCanvasNode" ||
 			 component.Name == "gui.NodeCanvasNodeStatus" || component.Name == "gui.NodeCanvasGroup" ||

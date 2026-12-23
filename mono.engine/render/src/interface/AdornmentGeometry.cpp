@@ -334,7 +334,9 @@ namespace engine::render {
 		Record(call);
 	}
 
-	void AdornmentGeometry::Build(Store &store, std::span<const AdornmentLine> extra) {
+	void AdornmentGeometry::Build(
+		Store &store, std::span<const AdornmentLine> extra, std::span<const AdornmentFace> faces
+	) {
 		// Last Build's output becomes the reuse source; the new one fills the old buffers.
 		std::swap(Segments, PreviousSegments);
 		std::swap(Fills, PreviousFills);
@@ -475,6 +477,7 @@ namespace engine::render {
 		});
 
 		Segments.insert(Segments.end(), extra.begin(), extra.end());
+		Fills.insert(Fills.end(), faces.begin(), faces.end());
 
 		const bool same = Segments.size() == PreviousSegments.size() &&
 						  Fills.size() == PreviousFills.size() &&

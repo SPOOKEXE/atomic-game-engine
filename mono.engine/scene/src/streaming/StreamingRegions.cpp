@@ -431,7 +431,8 @@ namespace engine::scene {
 		if (shard != nullptr) {
 			// Each shard numbers what is made in it from a span of its own, past what the
 			// file has. A number the table has an owner for stays with that one.
-			constexpr uint32_t SPAN = world::cell_limits::REGION_NUMBER / (world::cell_table_limits::SHARDS + 1);
+			constexpr uint32_t SPAN =
+				world::cell_limits::REGION_NUMBER / (world::cell_table_limits::SHARDS + 1);
 			next = (shard->Shard + 1) * SPAN + 1;
 			last = next + SPAN - 1;
 		}

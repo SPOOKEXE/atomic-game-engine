@@ -1,6 +1,8 @@
 // Particles that are solid meshes: how a direction fits in sixteen bits, what the
 // pool says about each one, and what an emitter keeps across a file.
 
+#include "HostileRows.hpp"
+
 #include <engine/core/Bytes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
@@ -18,6 +20,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <set>
 #include <string_view>
 
@@ -201,4 +204,19 @@ TEST_CASE("mesh settings are properties of the emitter and cross a file", "[effe
 	CHECK_FALSE(restored.CastShadow);
 	type.Write(again, &restored, 1);
 	CHECK(std::ranges::equal(bytes.Bytes(), again.Bytes()));
+}
+
+TEST_CASE("a particle mesh's row is held to what a script may set", "[effects][particle-mesh][hostile]") {
+	engine::effects::testing::CheckHeldToSetters<ParticleMesh>(
+		"ParticleEmitter",
+		"effects.ParticleMesh",
+		{{&ParticleMesh::FarDistance, "MeshFarDistance"},
+		 {&ParticleMesh::MaxDistance, "MeshMaxDistance"},
+		 {&ParticleMesh::Roughness, "MeshRoughness"},
+		 {&ParticleMesh::Metalness, "MeshMetalness"}}
+	);
+	ParticleMesh hostile;
+	hostile.SpinAxis = Vector3{std::nanf(""), 1.0f, std::numeric_limits<float>::infinity()};
+	const Vector3 axis = engine::effects::testing::ThroughBytes("effects.ParticleMesh", hostile).SpinAxis;
+	CHECK(axis == Vector3{0.0f, 1.0f, 0.0f});
 }

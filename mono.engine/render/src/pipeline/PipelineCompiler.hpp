@@ -65,6 +65,11 @@ namespace engine::render {
 		// Whether anything reads the motion a `velocity` node finds. The node does
 		// nothing otherwise.
 		bool Velocity = false;
+		// Frames drawn after the last change, for nodes whose picture gets better
+		// while nothing happens.
+		uint32_t Settle = 1;
+		// Every pass that lights the picture can take the sun's shadow from rays.
+		bool SunTraced = true;
 		// Whether a node needs to know where things were last frame, which makes
 		// every view of the pipeline keep a `TemporalView`.
 		bool History = false;
@@ -77,6 +82,8 @@ namespace engine::render {
 		graph::CompiledGraph Compiled;
 		graph::RenderStageProjection Projection;
 		std::vector<graph::NodeId> EntityNodes;
+		// Whether a camera with parallel rays is moved onto whole pixels.
+		bool SnapsToPixels = false;
 		// Nodes that must still execute while scene inputs are retained. This
 		// includes output/custom nodes and the forward closure from history.
 		std::vector<uint8_t> RetainedNodes;

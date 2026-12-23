@@ -173,6 +173,14 @@ namespace engine::render {
 		std::vector<std::array<float, 4>> Colours;
 		//@}
 
+		// How much of a texture, in texture coordinates, one mesh unit covers: over
+		// the whole mesh, and over each run. Zero when that is not known, as for a
+		// packed mesh or one whose coordinates were patched. Mip residency reads it.
+		//@{
+		float UvDensity = 0.0f;
+		std::vector<float> RunUvDensity;
+		//@}
+
 		// Immutable cluster pages built with this residency entry.
 		std::vector<MeshCluster> Clusters;
 

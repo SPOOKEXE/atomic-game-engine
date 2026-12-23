@@ -505,7 +505,7 @@ namespace engine::render {
 					State->SlotImageGraphFallbackWorld[slot]
 				);
 				const bool billboardResident =
-					billboard.IsValid() && State->Textures.Find(billboard, billboardOwner) != nullptr;
+					billboard.IsValid() && State->Textures.FindWorn(billboard, billboardOwner) != nullptr;
 				const MeshEntry *billboardMesh = nullptr;
 				scene::DrawInstance billboardInstance;
 				const uint32_t meshLimit = billboardResident ? wanted - 1 : wanted;
@@ -577,7 +577,9 @@ namespace engine::render {
 			constexpr float OCCLUDER_SCORE = 0.1f;
 
 			const glm::vec3 eye{
-				behaviourFrame.Position.X, behaviourFrame.Position.Y, behaviourFrame.Position.Z
+				Input.VisibilityViewer.Position.X,
+				Input.VisibilityViewer.Position.Y,
+				Input.VisibilityViewer.Position.Z
 			};
 			const auto base = static_cast<uint32_t>(cameraBase);
 			const uint32_t opaqueEnd = base + plainOpaque;

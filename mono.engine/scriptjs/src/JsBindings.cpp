@@ -2064,9 +2064,11 @@ namespace engine::script {
 			return;
 		bound.ReapedIdentity = identity;
 		bound.ReapedLayout = layout;
-		bound.Sockets.CloseOwned(*bound.World, [&](ecs::Entity source) {
+		const auto gone = [&](ecs::Entity source) {
 			return source != ecs::NULL_ENTITY && (source == stopped || !bound.World->Alive(source));
-		});
+		};
+		bound.Sockets.CloseOwned(*bound.World, gone);
+		bound.Requests.CancelOwned(gone);
 		for (size_t slot = 0; slot < bound.Callables.size(); ++slot) {
 			const auto callable = bound.Callables[slot];
 			if (JS_IsUndefined(callable.Value) || callable.Source == ecs::NULL_ENTITY ||
@@ -2080,9 +2082,13 @@ namespace engine::script {
 				ForgetRemoteQuestion(*bound.World, entry.first);
 				return true;
 			});
+			std::erase_if(bound.AwaitedRequests, [reference](const auto &entry) {
+				return entry.second.Resolve == reference || entry.second.Reject == reference;
+			});
 			bound.Signals.DropCallback(reference);
 			bound.Tasks.Cancel(reference);
 			bound.Actions.DropCallback(reference);
+			bound.Devices.DropCallback(reference);
 			bound.Subscriptions.DropCallback(reference);
 			bound.Scopes.DropCallback(static_cast<uint64_t>(reference));
 			bound.WaitTicks.erase(reference);

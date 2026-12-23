@@ -34,9 +34,8 @@ namespace client {
 		ENGINE_PROFILE_CAT("client shards", core::ProfileCategory::Network);
 
 		std::erase_if(ShardsBeside, [&](const ShardBeside &beside) {
-			return beside.Connection->Failed() || std::ranges::none_of(near, [&](const auto &each) {
-				return each.Route == beside.Route;
-			});
+			return beside.Connection->Failed() ||
+				   std::ranges::none_of(near, [&](const auto &each) { return each.Route == beside.Route; });
 		});
 		for (const auto &each : near) {
 			const bool open = std::ranges::any_of(ShardsBeside, [&](const ShardBeside &beside) {
@@ -47,7 +46,9 @@ namespace client {
 		for (ShardBeside &beside : ShardsBeside) {
 			const std::string &world = beside.Route.World;
 			if (beside.Claimed)
-				Universe_->Enter(Replicated, [&](ecs::Store &store) { beside.Connection->Pump(nowSeconds, &store); });
+				Universe_->Enter(Replicated, [&](ecs::Store &store) {
+					beside.Connection->Pump(nowSeconds, &store);
+				});
 			else
 				beside.Connection->Pump(nowSeconds);
 			for (auto &message : beside.Connection->Take()) {
@@ -121,13 +122,16 @@ namespace client {
 		Socket = std::move(opened.Wire);
 		Connection->OnTiming(scene::SynchronizeWeatherClocks);
 		Connection->OnUserState(scene::AcceptWeatherClockUpdate);
-		Connection->OnUserMessage([this](std::span<const std::byte> message) { ReceiveServerMessage(message); });
+		Connection->OnUserMessage([this](std::span<const std::byte> message) {
+			ReceiveServerMessage(message);
+		});
 		ConnectedServer = beside.Endpoint;
 		Settings.ConnectAddress = beside.Endpoint.Text();
 		Settings.ServerKey = beside.Route.Identity.ToHex();
 		ContentState->RelayName = Settings.ConnectAddress;
 		ContentState->Relay =
-			std::make_unique<ContentLink>([connection = Connection.get()](std::span<const std::byte> payload) {
+			std::make_unique<ContentLink>([connection =
+											   Connection.get()](std::span<const std::byte> payload) {
 				return connection->SendUser(payload, core::Clock::Seconds());
 			});
 		ResetPlayPresentation();
@@ -142,7 +146,8 @@ namespace client {
 				store.SetResource(identity);
 			}
 			// The next shard counts its own ticks.
-			if (auto *prediction = store.ResourceMutable<LocalPlayerPrediction>()) prediction->AuthorityTick = 0;
+			if (auto *prediction = store.ResourceMutable<LocalPlayerPrediction>())
+				prediction->AuthorityTick = 0;
 			if (store.HasResource<NativePlayerPrediction>()) store.SetResource(NativePlayerPrediction{});
 		});
 

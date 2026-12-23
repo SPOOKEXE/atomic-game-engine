@@ -26,6 +26,7 @@ mono_add_library(studio
 		Engine::scene
 		Engine::water
 		Engine::weather
+		Engine::vegetation
 		# The focused Play viewport consumes listener-local weather thunder.
 		Engine::audio
 		Engine::effects

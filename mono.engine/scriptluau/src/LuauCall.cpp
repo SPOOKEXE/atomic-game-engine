@@ -30,6 +30,8 @@
 #include "LuauBindings.hpp"
 
 #include <engine/ecs/Attributes.hpp>
+#include <engine/scene/characters/InputAutomation.hpp>
+#include <engine/script/AutomationService.hpp>
 #include <engine/script/Datatypes.hpp>
 #include <engine/script/EcsInstanceMethods.hpp>
 #include <engine/script/InstanceShim.hpp>
@@ -255,6 +257,38 @@ namespace engine::script {
 			return interned;
 		}
 
+		// --- device handles --------------------------------------------------
+
+		constexpr const char *DEVICE_TYPES[] = {"", "VirtualDeviceDefinition", "VirtualDevice"};
+		constexpr const char *DEVICE_METHOD_KEYS[] = {
+			"", "engine.devicedefinition.methods", "engine.device.methods"
+		};
+
+		const VirtualDeviceHandle &CheckDeviceHandle(lua_State *state, int index) {
+			void *value = lua_touserdatatagged(state, index, TAG_VIRTUAL_DEVICE);
+			if (value == nullptr) luaL_typeerrorL(state, index, "VirtualDevice");
+			return *static_cast<const VirtualDeviceHandle *>(value);
+		}
+
+		void PushDeviceHandle(lua_State *state, const VirtualDeviceHandle &handle) {
+			void *memory = lua_newuserdatatagged(state, sizeof(VirtualDeviceHandle), TAG_VIRTUAL_DEVICE);
+			new (memory) VirtualDeviceHandle(handle);
+			luaL_getmetatable(state, DEVICE_TYPES[static_cast<size_t>(handle.What)]);
+			lua_setmetatable(state, -2);
+		}
+
+		// Makes a table and every table inside it read only. Anything else is left alone.
+		void FreezeTables(lua_State *state, int index) {
+			if (!lua_istable(state, index)) return;
+			lua_rawcheckstack(state, 4);
+			lua_pushnil(state);
+			while (lua_next(state, index) != 0) {
+				FreezeTables(state, lua_gettop(state));
+				lua_pop(state, 1);
+			}
+			lua_setreadonly(state, index, 1);
+		}
+
 		// One call, on the Luau stack.
 		//
 		// **`self` is slot one and the first argument is slot two**, which is what
@@ -286,6 +320,22 @@ namespace engine::script {
 
 			LuauCall(lua_State *state, OnService)
 				: State(state), Context(UpvalueContext(state)), Self(ecs::NULL_ENTITY),
+				  Execution(ExecutionRole(state)) {}
+
+			// The same call on a device handle, which slot one has to be.
+			struct OnDevice {};
+
+			LuauCall(lua_State *state, OnDevice)
+				: State(state), Context(UpvalueContext(state)), Self(ecs::NULL_ENTITY),
+				  Execution(ExecutionRole(state)), DeviceHandle(CheckDeviceHandle(state, RECEIVER)) {
+				if (DeviceHandle.What == VirtualDeviceHandle::Kind::Device) Self = Entity{DeviceHandle.Id};
+			}
+
+			// A call nobody made, for a pump that works through this interface.
+			struct InPump {};
+
+			LuauCall(lua_State *state, InPump)
+				: State(state), Context(ContextOf(state)), Self(ecs::NULL_ENTITY),
 				  Execution(ExecutionRole(state)) {}
 
 			// How many values the method left on the stack.
@@ -344,6 +394,13 @@ namespace engine::script {
 			WebSockets &Sockets() override {
 				if (Context.Package != nullptr) Raise("data-script packages may not open sockets");
 				return Context.Sockets;
+			}
+
+			HttpRequests &Requests() override {
+				if (Context.Package != nullptr) Raise("data-script packages may not make requests");
+				if (Context.ReadOnlyDepth > 0) Raise("a read-only callback may not make requests");
+				RequireSuspendable(State);
+				return Context.Requests;
 			}
 
 			ecs::Entity Source() const override {
@@ -408,7 +465,7 @@ namespace engine::script {
 				if (readOnly) {
 					Context.ReadOnlyDepth++;
 				}
-				const int status = lua_pcall(State, static_cast<int>(arguments.size()), 1, 0);
+				const int status = CallLuauValue(State, static_cast<int>(arguments.size()), 1, 0);
 				if (readOnly) {
 					Context.ReadOnlyDepth--;
 				}
@@ -759,6 +816,36 @@ namespace engine::script {
 				return true;
 			}
 
+			bool ReadField(
+				size_t index, const char *field, ScriptValue &out, CodecStatus &why, size_t maximum
+			) override {
+				luaL_checktype(State, Slot(index), LUA_TTABLE);
+				lua_rawgetfield(State, Slot(index), field);
+				ValueReadBudget budget{maximum};
+				const bool read =
+					Answer(ReadScriptValue(State, lua_gettop(State), out, 0, Begin(), &budget), why);
+				lua_pop(State, 1);
+				return read;
+			}
+
+			std::vector<std::byte> ReadFieldBytes(size_t index, const char *field, size_t maximum) override {
+				luaL_checktype(State, Slot(index), LUA_TTABLE);
+				lua_rawgetfield(State, Slot(index), field);
+				size_t length = 0;
+				const void *data = nullptr;
+				if (lua_type(State, -1) == LUA_TSTRING)
+					data = lua_tolstring(State, -1, &length);
+				else if (lua_isbuffer(State, -1))
+					data = lua_tobuffer(State, -1, &length);
+				else if (!lua_isnil(State, -1))
+					Raise("expected a string or a buffer");
+				if (length > maximum) Raise("string or buffer is too large");
+				const auto *first = static_cast<const std::byte *>(data);
+				std::vector<std::byte> bytes(first, first + length);
+				lua_pop(State, 1);
+				return bytes;
+			}
+
 			bool ReadRemoteValue(size_t index, ScriptValue &out, CodecStatus &why) override {
 				ValueReadBudget budget{REMOTE_VALUE_READ_BYTES, true};
 				return Answer(ReadScriptValue(State, Slot(index), out, 0, Begin(), &budget), why);
@@ -1087,6 +1174,70 @@ namespace engine::script {
 				Pushed++;
 			}
 
+			VirtualDeviceHandle Device() const override {
+				return DeviceHandle;
+			}
+
+			VirtualDeviceHost &Devices() override {
+				return Context.Devices;
+			}
+
+			void ReturnDevice(const VirtualDeviceHandle &handle) override {
+				PushDeviceHandle(State, handle);
+				Pushed++;
+			}
+
+			void ReturnDevices(std::span<const VirtualDeviceHandle> handles) override {
+				lua_createtable(State, static_cast<int>(handles.size()), 0);
+				for (size_t index = 0; index < handles.size(); index++) {
+					PushDeviceHandle(State, handles[index]);
+					lua_rawseti(State, -2, static_cast<int>(index) + 1);
+				}
+				Pushed++;
+			}
+
+			void ReturnFrozen(const ScriptValue &value) override {
+				PushScriptValue(State, value);
+				FreezeTables(State, lua_gettop(State));
+				Pushed++;
+			}
+
+			void ReturnCallback(CallbackRef callback) override {
+				PushLuauValue(State, callback);
+				// `PushLuauValue` expects a call to follow, and none does.
+				Context.InvocationSources.erase(State);
+				Pushed++;
+			}
+
+			bool Listening(SignalKind kind, ecs::Entity subject) const override {
+				return Context.Signals.Connected(kind, subject);
+			}
+
+			std::string DispatchDevice(
+				SignalKind kind,
+				ecs::Entity subject,
+				std::span<const VirtualDeviceArgument> arguments,
+				ecs::Entity alive
+			) override {
+				lua_rawcheckstack(State, static_cast<int>(arguments.size()) + 4);
+				for (const VirtualDeviceArgument &argument : arguments) {
+					if (const auto *handle = std::get_if<VirtualDeviceHandle>(&argument)) {
+						PushDeviceHandle(State, *handle);
+						continue;
+					}
+					PushScriptValue(State, std::get<ScriptValue>(argument));
+					FreezeTables(State, lua_gettop(State));
+				}
+				return FireSignal(State, kind, subject, static_cast<int>(arguments.size()), {}, alive);
+			}
+
+			void ForgetDevice(ecs::Entity device) override {
+				std::vector<CallbackRef> released;
+				Context.Signals.DropSubject(device, VirtualDeviceSignals(), released);
+				for (const CallbackRef reference : released)
+					ReleaseLuauValue(State, reference);
+			}
+
 			void ForgetSubject(ecs::Entity subject) override {
 				std::vector<CallbackRef> released;
 				Context.Signals.DropSubject(subject, released);
@@ -1116,6 +1267,10 @@ namespace engine::script {
 			void AwaitAnswer(uint64_t question) override {
 				if (Context.Package != nullptr) Raise("data-script packages may not suspend");
 				Suspend(Context.AwaitedAnswers, question);
+			}
+
+			void AwaitRequest(uint64_t request) override {
+				Suspend(Context.AwaitedRequests, request);
 			}
 
 			void FireBindable() override {
@@ -1269,6 +1424,7 @@ namespace engine::script {
 			LuauContext &Context;
 			Entity Self;
 			HostRole Execution;
+			VirtualDeviceHandle DeviceHandle;
 			int Pushed = 0;
 			bool Yielded = false;
 		};
@@ -1285,7 +1441,8 @@ namespace engine::script {
 				RequireWorldWritable(state, name);
 
 			LuauCall call(state);
-			if (const std::string refusal = ShardCopyRefusal(call.World(), call.Subject(), name); !refusal.empty())
+			if (const std::string refusal = ShardCopyRefusal(call.World(), call.Subject(), name);
+				!refusal.empty())
 				call.Raise(refusal.c_str());
 			NeutralInstanceMethods()[static_cast<size_t>(row)].Function(call);
 
@@ -1374,6 +1531,114 @@ namespace engine::script {
 		void DropPropertyKey(lua_State *state) {
 			lua_remove(state, 2);
 		}
+	}
+
+	namespace {
+		int DeviceMethod(lua_State *state) {
+			const auto *row =
+				static_cast<const ServiceMethod *>(lua_tolightuserdata(state, lua_upvalueindex(3)));
+			if (ContextOf(state).ReadOnlyDepth > 0 && !row->ReadsOnly) RequireWorldWritable(state, row->Name);
+			LuauCall call(state, LuauCall::OnDevice{});
+			row->Function(call);
+			return call.Results();
+		}
+
+		const ServiceProperty *DeviceProperty(const VirtualDeviceHandle &handle, const char *field) {
+			for (const ServiceProperty &property : VirtualDeviceHandleProperties(handle.What)) {
+				if (std::strcmp(property.Name, field) == 0) return &property;
+			}
+			return nullptr;
+		}
+
+		int DeviceIndex(lua_State *state) {
+			const VirtualDeviceHandle handle = CheckDeviceHandle(state, 1);
+			const char *field = luaL_checkstring(state, 2);
+			if (const ServiceProperty *property = DeviceProperty(handle, field)) {
+				DropPropertyKey(state);
+				LuauCall call(state, LuauCall::OnDevice{});
+				property->Get(call);
+				return call.Results();
+			}
+			const auto kind = static_cast<size_t>(handle.What);
+			lua_getfield(state, LUA_REGISTRYINDEX, DEVICE_METHOD_KEYS[kind]);
+			lua_pushvalue(state, 2);
+			lua_rawget(state, -2);
+			if (lua_isnil(state, -1)) luaL_errorL(state, "%s has no member '%s'", DEVICE_TYPES[kind], field);
+			return 1;
+		}
+
+		int DeviceNewIndex(lua_State *state) {
+			const VirtualDeviceHandle handle = CheckDeviceHandle(state, 1);
+			const char *field = luaL_checkstring(state, 2);
+			const ServiceProperty *property = DeviceProperty(handle, field);
+			if (property == nullptr || property->Set == nullptr) {
+				luaL_errorL(
+					state, "%s.%s cannot be assigned", DEVICE_TYPES[static_cast<size_t>(handle.What)], field
+				);
+			}
+			DropPropertyKey(state);
+			LuauCall call(state, LuauCall::OnDevice{});
+			property->Set(call);
+			return 0;
+		}
+
+		int DeviceToString(lua_State *state) {
+			lua_pushstring(state, DEVICE_TYPES[static_cast<size_t>(CheckDeviceHandle(state, 1).What)]);
+			return 1;
+		}
+
+		// Two handles to one device are equal, whether or not either may write.
+		int DeviceEqual(lua_State *state) {
+			lua_pushboolean(state, CheckDeviceHandle(state, 1) == CheckDeviceHandle(state, 2) ? 1 : 0);
+			return 1;
+		}
+	}
+
+	void OpenVirtualDeviceHandles(lua_State *state) {
+		LuauContext &context = ContextOf(state);
+		context.Devices.Start(*context.World);
+		if (const auto *automation = context.World->Resource<scene::AutomationState>())
+			context.AutomationStops = automation->Cancels();
+		for (const auto kind : {VirtualDeviceHandle::Kind::Definition, VirtualDeviceHandle::Kind::Device}) {
+			const auto which = static_cast<size_t>(kind);
+			lua_newtable(state);
+			for (const ServiceMethod &method : VirtualDeviceHandleMethods(kind)) {
+				lua_pushlightuserdata(state, &context);
+				lua_pushlightuserdata(state, const_cast<ServiceMethod *>(&method));
+				lua_pushcclosure(state, DeviceMethod, method.Name, 2);
+				lua_setfield(state, -2, method.Name);
+			}
+			lua_setfield(state, LUA_REGISTRYINDEX, DEVICE_METHOD_KEYS[which]);
+
+			luaL_newmetatable(state, DEVICE_TYPES[which]);
+			const auto install = [&](lua_CFunction function, const char *name) {
+				lua_pushlightuserdata(state, &context);
+				lua_pushcclosure(state, function, name, 1);
+				lua_setfield(state, -2, name);
+			};
+			install(DeviceIndex, "__index");
+			install(DeviceNewIndex, "__newindex");
+			install(DeviceToString, "__tostring");
+			install(DeviceEqual, "__eq");
+			lua_pushstring(state, DEVICE_TYPES[which]);
+			lua_setfield(state, -2, "__metatable");
+			lua_pushstring(state, DEVICE_TYPES[which]);
+			lua_setfield(state, -2, "__type");
+			lua_pop(state, 1);
+		}
+	}
+
+	std::string PumpLuauDevices(lua_State *state) {
+		LuauCall call(state, LuauCall::InPump{});
+		std::string error = PumpVirtualDevices(call);
+		std::string stopped = PumpAutomation(call, ContextOf(state).AutomationStops);
+		return error.empty() ? stopped : error;
+	}
+
+	void StopLuauDevices(lua_State *state, ecs::Entity script) {
+		LuauCall call(state, LuauCall::InPump{});
+		StopVirtualDevices(call, script);
+		StopAutomation(call, script);
 	}
 
 	int LuauServiceIndex(lua_State *state) {

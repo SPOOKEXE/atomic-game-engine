@@ -38,9 +38,9 @@ namespace studio {
 		constexpr std::string_view PLACED_INPUTS = "#@ inputs ";
 
 		constexpr const char *VALUE = "value";
-		constexpr const char *NAME = "name";
-		constexpr const char *COMMENT = "comment";
-		constexpr const char *REMARK = "remark";
+		constexpr const char *NAME = MaterialGraphCanvas::NAME;
+		constexpr const char *COMMENT = MaterialGraphCanvas::COMMENT;
+		constexpr const char *REMARK = MaterialGraphCanvas::REMARK;
 		constexpr const char *PICK = ".pick";
 
 		// Unnamed nodes written inside one another before one gets a line of its
@@ -828,6 +828,7 @@ namespace studio {
 			}
 		};
 	}
+
 	engine::angview::Theme MaterialGraphTheme() {
 		engine::angview::Theme theme = engine::angview::Theme::Dark();
 		theme.NodeWidth = 150.0f;
@@ -1114,7 +1115,7 @@ namespace studio {
 				node.Def = now;
 				std::map<std::string, ang::Value> params;
 				for (auto &[key, value] : node.Params) {
-					// `name`, `comment` and the rest are nobody's argument.
+					// The node's own name and comment pass through as they are.
 					const size_t dot =
 						key.ends_with(PICK) ? key.size() - std::string_view(PICK).size() : key.size();
 					const std::string port = renamed(key.substr(0, dot));

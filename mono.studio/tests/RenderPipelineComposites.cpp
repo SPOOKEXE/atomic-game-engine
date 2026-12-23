@@ -121,6 +121,8 @@ TEST_CASE("a canvas nobody touched gives its document back", "[studio][pipeline]
 		same(DefaultPortalBodyDocument(true, true, true, true, 2, true, true));
 		same(DefaultPbrTierBDocument());
 		same(DefaultForwardTierCDocument());
+		for (const Name name : BuiltinFrames())
+			same(*BuiltinFrame(name));
 		same(FlatDocument(DefaultPbrDocument()));
 	}
 	SECTION("the subgraphs the engine ships") {

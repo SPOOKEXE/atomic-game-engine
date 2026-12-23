@@ -29,6 +29,7 @@
 #include <engine/graph/PipelineGraph.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/Services.hpp>
+#include <engine/inputactions/World.hpp>
 #include <engine/physics/Characters.hpp>
 #include <engine/physics/Clock.hpp>
 #include <engine/physics/Pipeline.hpp>
@@ -73,6 +74,8 @@
 #include <engine/script/NodeGraphService.hpp>
 #include <engine/script/PlayerGui.hpp>
 #include <engine/script/Runtime.hpp>
+#include <engine/vegetation/Layer.hpp>
+#include <engine/vegetation/Streaming.hpp>
 #include <engine/water/WaterStep.hpp>
 #include <engine/weather/Clock.hpp>
 #include <engine/weather/Runtime.hpp>
@@ -827,6 +830,7 @@ namespace client {
 		// `Instance.new("ParticleEmitter")`, and a class table that gains the name
 		// afterwards is a scene whose emitters all failed to resolve.
 		engine::effects::RegisterEffectClasses();
+		engine::inputactions::RegisterInputActionClasses();
 
 		// Register built-in metadata before the script can query it.
 		RecordBuiltinMeshes(store);
@@ -932,6 +936,9 @@ namespace client {
 		engine::game::RegisterWeatherGroundSystem(scheduler);
 		engine::game::RegisterPhysicalParticleSystem(scheduler);
 		engine::scene::RegisterTerrainSystem(scheduler);
+		engine::vegetation::RegisterVegetationSystem(
+			scheduler, engine::vegetation::VegetationRole::Presented
+		);
 
 		// The script has now finished authoring `StarterGui`. Clone that completed
 		// template rather than the empty service that existed before it ran. An
@@ -1097,6 +1104,14 @@ namespace client {
 	) {
 		std::ifstream input(path, std::ios::binary);
 		if (!input) {
+			// A built-in frame by name, whatever the set already calls by it.
+			for (const engine::core::Name frame : engine::graph::BuiltinFrames()) {
+				if (path != std::filesystem::path(frame.Text())) continue;
+				const engine::core::Name name(COMMAND_LINE_RENDER_PIPELINE);
+				profiles.Set(name, *engine::graph::BuiltinFrame(frame));
+				selected = name;
+				return true;
+			}
 			error = "could not open";
 			return false;
 		}
@@ -1181,6 +1196,7 @@ namespace client {
 		engine::ecs::Components::Document(CLIENT_COMPONENT_DOCS);
 
 		engine::weather::RegisterWeatherRuntimeComponents();
+		engine::vegetation::RegisterVegetationClasses();
 		// **The simulation's components, registered here because this program
 		// was the only one not doing it.** `mono.server` calls this from
 		// `Simulation.cpp` and `mono.studio` from `Editor.cpp`; the client

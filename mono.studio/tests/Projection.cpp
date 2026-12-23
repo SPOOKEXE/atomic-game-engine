@@ -62,7 +62,7 @@ namespace {
 		projection.Eye = eye;
 		projection.ImageMin = origin;
 		projection.ImageSize = size;
-		projection.Near = camera.NearPlane;
+		projection.Lens = camera;
 		return projection;
 	}
 }
@@ -233,7 +233,7 @@ TEST_CASE("a world point projects into the image rect the renderer drew", "[stud
 		panel.ImageMin = {100.0f, 60.0f};
 		panel.ImageSize = {720.0f, 540.0f};
 		panel.RenderSize = {1920.0f, 1080.0f};
-		panel.Near = camera.NearPlane;
+		panel.Lens = camera;
 
 		const Vector3 object{5.0f, 1.5f, -12.0f};
 		glm::vec2 screen{};

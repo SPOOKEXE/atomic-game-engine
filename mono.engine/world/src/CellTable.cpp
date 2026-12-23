@@ -152,7 +152,8 @@ namespace engine::world {
 		if (shard > 0) nearest = std::max(nearest, plane(shard - 1) - at);
 		if (shard < Split_.Cuts.size()) nearest = std::max(nearest, at - plane(shard));
 		for (const Entry &entry : Moved_)
-			if (entry.Owner.Shard == shard) nearest = std::min(nearest, space.DistanceTo(entry.Unit, position));
+			if (entry.Owner.Shard == shard)
+				nearest = std::min(nearest, space.DistanceTo(entry.Unit, position));
 		for (const CellGroup &group : space.Groups())
 			if (OwnerOf(GroupCell(group.Number), space).Shard == shard)
 				nearest = std::min(nearest, space.DistanceTo(GroupCell(group.Number), position));
@@ -176,7 +177,9 @@ namespace engine::world {
 			const float half = (bounds->Maximum - bounds->Minimum).Magnitude() * 0.5f;
 			return DistanceTo(middle, space, owner == left ? right : left) <= metres + half;
 		};
-		return std::ranges::any_of(Moved_, [&](const Entry &entry) { return near(entry.Unit, entry.Owner.Shard); }) ||
+		return std::ranges::any_of(
+				   Moved_, [&](const Entry &entry) { return near(entry.Unit, entry.Owner.Shard); }
+			   ) ||
 			   std::ranges::any_of(space.Groups(), [&](const CellGroup &group) {
 				   const CellUnit unit = GroupCell(group.Number);
 				   return near(unit, OwnerOf(unit, space).Shard);

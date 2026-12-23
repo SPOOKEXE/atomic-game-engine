@@ -69,7 +69,7 @@ namespace studio {
 			selected = Universe->SettingsOf(world).RenderingProfile;
 		}
 		if (RenderingProfiles.Find(selected) == nullptr &&
-			engine::graph::BuiltinSubgraph(selected) == nullptr) {
+			engine::graph::BuiltinDocument(selected) == nullptr) {
 			const std::vector<engine::core::Name> frames = engine::graph::FrameNames(RenderingProfiles);
 			selected = RenderingProfiles.Find(engine::core::Name("Default PBR")) != nullptr || frames.empty()
 						   ? engine::core::Name("Default PBR")
@@ -122,8 +122,8 @@ namespace studio {
 	bool Editor::RevertRenderPipeline(engine::core::Name graph) {
 		std::string &status = State->RenderPipelines.Status;
 		const std::string name(graph.Text());
-		if (RenderingProfiles.Find(graph) == nullptr || engine::graph::BuiltinSubgraph(graph) == nullptr) {
-			status = "\"" + name + "\" is not a copy of a built-in subsystem";
+		if (RenderingProfiles.Find(graph) == nullptr || engine::graph::BuiltinDocument(graph) == nullptr) {
+			status = "\"" + name + "\" is not a copy of a built-in pipeline";
 			return false;
 		}
 		// A frame may use a port only the copy has.

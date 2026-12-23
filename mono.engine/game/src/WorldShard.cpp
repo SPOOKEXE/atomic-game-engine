@@ -107,8 +107,7 @@ namespace engine::game {
 		return loaded;
 	}
 
-	std::optional<uint64_t>
-	OpenWorldShard(
+	std::optional<uint64_t> OpenWorldShard(
 		ecs::Store &store, const world::CellTable &table, uint32_t shard, uint32_t block, std::string &error
 	) {
 		error.clear();

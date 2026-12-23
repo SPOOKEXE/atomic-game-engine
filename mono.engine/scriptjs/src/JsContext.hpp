@@ -29,6 +29,7 @@
 #include <engine/script/Debris.hpp>
 #include <engine/script/DepartedInstances.hpp>
 #include <engine/script/EditableMeshJobs.hpp>
+#include <engine/script/HttpRequests.hpp>
 #include <engine/script/InputEdges.hpp>
 #include <engine/script/InvokeCallbacks.hpp>
 #include <engine/script/NodeGraphService.hpp>
@@ -120,6 +121,9 @@ namespace engine::script {
 
 		// The sockets this VM's scripts opened. They close with it.
 		WebSockets Sockets;
+
+		// The requests this VM's scripts wait for. They are cancelled with it.
+		HttpRequests Requests;
 
 		// The program surface installed for plugin runtimes.
 		HostSurface *Host = nullptr;
@@ -250,6 +254,13 @@ namespace engine::script {
 		// `ChildWaiters.hpp`.
 		ChildWaiters Waiters;
 
+		// The device callbacks of this VM and how far it has read the world's
+		// device transitions. See `VirtualDeviceService.hpp`.
+		VirtualDeviceHost Devices;
+
+		// How many times this VM has been told that the host stopped automation.
+		uint64_t AutomationStops = 0;
+
 		// The context itself, so a callback holding only this can reach the VM.
 		JSContext *Js = nullptr;
 
@@ -314,6 +325,10 @@ namespace engine::script {
 		// the shared instance methods are installed on every instance, and
 		// `Play` is not a name a tween may take from every part in the world.
 		JSClassID TweenClass = 0;
+
+		// The two device handles, whose payload is a `VirtualDeviceHandle`. Indexed
+		// by its kind, and the first is not used.
+		JSClassID DeviceClasses[3] = {};
 
 		// What a bound action's handler is handed as its third argument.
 		//
@@ -400,6 +415,9 @@ namespace engine::script {
 
 		// The promise each open `RemoteFunction` question settles.
 		std::unordered_map<uint64_t, HostAwait> AwaitedAnswers;
+
+		// The promise each of `Requests` settles.
+		std::unordered_map<uint64_t, HostAwait> AwaitedRequests;
 
 		// The `OnInvoke`, `OnServerInvoke` and `OnClientInvoke` in force.
 		InvokeCallbacks InvokeHandlers;

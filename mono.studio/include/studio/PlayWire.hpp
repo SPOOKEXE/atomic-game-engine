@@ -23,6 +23,7 @@
 #include <vector>
 
 namespace studio {
+	// Both ends of one simulated connection in this process.
 	class PlayWire {
 	  public:
 		using Message = std::vector<std::byte>;

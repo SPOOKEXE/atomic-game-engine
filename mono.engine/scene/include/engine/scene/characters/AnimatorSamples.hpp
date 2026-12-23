@@ -32,6 +32,7 @@ namespace engine::scene {
 		float Now = 0.0f;
 	};
 
+	// What one animator's clips said at its last evaluation, past the pose.
 	struct AnimatorSample {
 		// In the order their names were first met.
 		std::vector<AnimatorCurve> Curves;

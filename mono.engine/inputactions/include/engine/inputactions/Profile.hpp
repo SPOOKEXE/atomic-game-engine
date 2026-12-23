@@ -1,0 +1,177 @@
+#pragma once
+
+// One person's changes to a map: other controls for an action, and the
+// accessibility settings every map honours.
+//
+// **A profile is laid over the definition and compiled with it**, so the
+// evaluator knows nothing of profiles and a rebound action is evaluated exactly
+// as an authored one. It holds only what differs, by stable names, and belongs
+// to the person: it is never saved with a game, replicated or recorded.
+//
+// @tier L8 · shared
+
+#include <engine/inputactions/Map.hpp>
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace engine::inputactions {
+
+	// The most overrides and toggles one profile holds.
+	inline constexpr size_t MAXIMUM_OVERRIDES = 4096;
+
+	// Other controls for one binding of one action.
+	//
+	// The binding's shape, processors and interaction stay the author's: a person
+	// chooses what to press, not what pressing means.
+	//
+	// @since v0.28
+	struct BindingOverride {
+		// The action's name, as the map had it when this was saved.
+		std::string Action;
+		// The binding's id inside the action.
+		std::string Binding;
+		// Control paths in the shape's order. All empty unbinds it.
+		std::vector<std::string> Controls;
+		// Controls that must be held with it.
+		std::vector<std::string> Modifiers;
+
+		// Whether two overrides are the same.
+		bool operator==(const BindingOverride &) const = default;
+	};
+
+	// What a person needs changed about every map.
+	//
+	// @since v0.28
+	struct Accessibility {
+		// Actions that turn on with one press and off with the next. Honoured only
+		// where the author marked the action toggleable.
+		std::vector<std::string> Toggles;
+		// Uses the right stick wherever a map says left, and the other way round.
+		bool SwapSticks = false;
+		// Below this a stick reads as centred. Negative keeps the author's.
+		float StickDeadzone = -1.0f;
+		// Multiplies stick and pointer motion.
+		//@{
+		float StickSensitivity = 1.0f;
+		float MouseSensitivity = 1.0f;
+		//@}
+		// Turns up into down for a look with the stick or the mouse.
+		//@{
+		bool InvertStickY = false;
+		bool InvertMouseY = false;
+		//@}
+		// Stretches every hold, tap and multi-tap window.
+		float HoldScale = 1.0f;
+		// Stretches the delay and the interval of every repeat.
+		float RepeatScale = 1.0f;
+		// A modifier that is tapped alone counts as held until the chord it is for has
+		// been pressed and let go, or until it is tapped again.
+		bool StickyModifiers = false;
+		// How long after it is let go a modifier still counts for a chord, in simulation
+		// time, for a person who cannot hold two controls at once. Zero wants them
+		// together.
+		float ChordSeconds = 0.0f;
+
+		// Whether two settings are the same.
+		bool operator==(const Accessibility &) const = default;
+	};
+
+	// Turns a path on one stick into the same one on the other, and leaves the rest.
+	void SwapStick(std::string &path);
+
+	// Puts every setting inside its range, and the toggles in order.
+	Accessibility ClampAccessibility(Accessibility access);
+
+	// Everything one person changed about one map.
+	//
+	// @since v0.28
+	struct InputProfile {
+		// The file schema this build reads.
+		static constexpr uint32_t VERSION = 1;
+
+		// The map it was saved against.
+		//@{
+		std::string MapName;
+		std::string Signature;
+		//@}
+		// Changed bindings.
+		std::vector<BindingOverride> Overrides;
+		// Settings for every action.
+		Accessibility Access;
+
+		// The override of a binding, or null.
+		const BindingOverride *Find(std::string_view action, std::string_view binding) const;
+		// Replaces or adds an override.
+		void Set(BindingOverride changed);
+		// Puts a binding back to the author's.
+		//
+		// @return Whether there was an override.
+		bool Reset(std::string_view action, std::string_view binding);
+
+		// Whether two profiles are the same.
+		bool operator==(const InputProfile &) const = default;
+	};
+
+	// An override no binding takes, and why. It stays in the profile.
+	//
+	// @since v0.28
+	struct OrphanedOverride {
+		// Which override, by its place in the profile.
+		size_t Index = 0;
+		// What a person reads about it.
+		std::string Reason;
+	};
+
+	// Reads a profile. A row that does not make sense is skipped and named; only
+	// text that is not a profile at all is refused.
+	std::optional<InputProfile> ParseProfile(std::string_view source, std::vector<MapIssue> &issues);
+
+	// The profile's text.
+	std::string WriteProfile(const InputProfile &profile);
+
+	// Lays a profile over a normalized map, giving one `Plan` compiles. An action's
+	// aliases are followed. A binding a person cleared has empty controls.
+	//
+	// @param orphans What found no home, in profile order.
+	MapDefinition ApplyProfile(
+		const MapDefinition &map, const InputProfile &profile, std::vector<OrphanedOverride> &orphans
+	);
+
+	// Two bindings one control would drive.
+	//
+	// @since v0.28
+	struct BindingConflict {
+		// The control they share.
+		std::string Control;
+		// The binding of the action asked about, or the first by map order.
+		//@{
+		std::string Action;
+		std::string Binding;
+		//@}
+		// The other one.
+		//@{
+		std::string OtherAction;
+		std::string OtherBinding;
+		//@}
+		// Whether both would answer one press at once. Otherwise something tells
+		// them apart: contexts that are not live together, a modifier, a different
+		// interaction, or both leaving the control alone.
+		bool Hard = false;
+
+		// Whether two conflicts are the same.
+		bool operator==(const BindingConflict &) const = default;
+	};
+
+	// The most conflicts one search reports.
+	inline constexpr size_t MAXIMUM_CONFLICTS = 1024;
+
+	// Every pair of bindings of different actions that share a control, hard ones
+	// first.
+	//
+	// @param action Only pairs with this action, or empty for all.
+	std::vector<BindingConflict> FindConflicts(const MapDefinition &map, std::string_view action = {});
+}

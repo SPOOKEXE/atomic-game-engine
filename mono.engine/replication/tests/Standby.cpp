@@ -70,7 +70,9 @@ namespace {
 	};
 }
 
-TEST_CASE("a client goes on at another host with the replica and the inputs it has", "[replication][shards]") {
+TEST_CASE(
+	"a client goes on at another host with the replica and the inputs it has", "[replication][shards]"
+) {
 	RegisterTypes();
 	auto ends = engine::net::MakeLoopbackTransport(4);
 	Host first(std::move(ends[0]));
@@ -93,7 +95,12 @@ TEST_CASE("a client goes on at another host with the replica and the inputs it h
 	Store replica{"replica"};
 	auto link = std::make_unique<Connector>(*wire, first.Wire->Local(), now);
 	auto standby = std::make_unique<Standby>(
-		std::move(ends[3]), second.Wire->Local(), now, engine::replication::ConnectorSettings{}, Bytes("waits"), 0.5
+		std::move(ends[3]),
+		second.Wire->Local(),
+		now,
+		engine::replication::ConnectorSettings{},
+		Bytes("waits"),
+		0.5
 	);
 	const auto run = [&](int ticks, bool claimed) {
 		for (int step = 0; step < ticks; step++) {

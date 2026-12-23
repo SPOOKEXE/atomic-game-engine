@@ -377,6 +377,40 @@ namespace engine::gui {
 	// @since v0.26
 	bool ScreenTakesInputAt(const ecs::Store &store, const core::Vector2 &point);
 
+	// The element a press at a screen point goes to, or none. An element that is
+	// switched off with `Interactable` takes the press and does nothing with it, so it
+	// is the answer too.
+	//
+	// @param store The world, after this frame's layout.
+	// @param point The point, in window pixels.
+	// @since v0.28
+	ecs::Entity ScreenTargetAt(const ecs::Store &store, const core::Vector2 &point);
+
+	// One element of the screen's interface that a person can see.
+	//
+	// @since v0.28
+	struct ScreenElement {
+		ecs::Entity Instance;
+		// What is left of it inside its clip and the screen, in window pixels.
+		core::Rect Visible;
+		// Where it is in paint order. The higher is in front.
+		int32_t Order = 0;
+		// Whether a press on it does something.
+		bool Interactive = false;
+	};
+
+	// Every visible element of every enabled `ScreenGui`, front to back.
+	//
+	// @param root Only elements under this one, or none for all.
+	// @since v0.28
+	void ScreenElements(const ecs::Store &store, ecs::Entity root, std::vector<ScreenElement> &out);
+
+	// The same for one element, wherever it is in the tree.
+	//
+	// @return False when nothing of it is on the screen.
+	// @since v0.28
+	bool ScreenElementOf(const ecs::Store &store, ecs::Entity element, ScreenElement &out);
+
 	// Where one pointer is part-way through a gesture: what it is over, what it
 	// pressed, and the scroll bar, canvas or detector it is dragging.
 	//

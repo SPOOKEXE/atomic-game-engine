@@ -125,10 +125,7 @@ namespace engine::render {
 		}
 		bool ValidCamera(const scene::Camera &camera) {
 			constexpr uint32_t MAX_EDGE = 16384;
-			if (!std::isfinite(camera.FieldOfViewRadians) || !std::isfinite(camera.NearPlane) ||
-				!std::isfinite(camera.FarPlane) || camera.FieldOfViewRadians <= 0.0f ||
-				camera.FieldOfViewRadians >= std::numbers::pi_v<float> || camera.NearPlane <= 0.0f ||
-				camera.FarPlane <= camera.NearPlane || camera.MaxImageWidth > MAX_EDGE ||
+			if (!scene::ValidLens(camera) || camera.MaxImageWidth > MAX_EDGE ||
 				camera.MaxImageHeight > MAX_EDGE)
 				return false;
 			const uint32_t maxWidth = camera.MaxImageWidth == 0 ? MAX_EDGE : camera.MaxImageWidth;

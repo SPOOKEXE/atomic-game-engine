@@ -13,6 +13,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <numbers>
 #include <type_traits>
 
@@ -294,7 +295,8 @@ namespace engine::effects {
 	// --- the file and wire form ------------------------------------------------
 
 	namespace {
-		// Visits every authored field once, so writing and reading cannot disagree.
+		// Visits every authored field once, so writing and reading cannot disagree. A
+		// range is the one the field's property clamps to.
 		template <class Row, class Visitor> void VisitDecal(Row &decal, Visitor &&visit) {
 			visit(decal.Size.X);
 			visit(decal.Size.Y);
@@ -310,27 +312,27 @@ namespace engine::effects {
 			visit(decal.RoughnessMap);
 			visit(decal.MetalnessMap);
 			visit(decal.EmissiveMap);
-			visit(decal.Transparency);
-			visit(decal.ColourWeight);
-			visit(decal.NormalWeight);
-			visit(decal.SurfaceWeight);
-			visit(decal.Flatness);
-			visit(decal.Roughness);
-			visit(decal.Metalness);
-			visit(decal.EmissiveStrength);
-			visit(decal.DepthFade);
-			visit(decal.EdgeFade);
-			visit(decal.AngleFadeStart);
-			visit(decal.AngleFadeEnd);
-			visit(decal.FadeDistance);
-			visit(decal.Lifetime);
-			visit(decal.FadeInTime);
-			visit(decal.FadeOutTime);
-			visit(decal.SizeVariation);
+			visit(decal.Transparency, 0.0f, 1.0f);
+			visit(decal.ColourWeight, 0.0f, 1.0f);
+			visit(decal.NormalWeight, 0.0f, 1.0f);
+			visit(decal.SurfaceWeight, 0.0f, 1.0f);
+			visit(decal.Flatness, 0.0f, 1.0f);
+			visit(decal.Roughness, 0.0f, 1.0f);
+			visit(decal.Metalness, 0.0f, 1.0f);
+			visit(decal.EmissiveStrength, 0.0f, 100.0f);
+			visit(decal.DepthFade, 0.0f, 1.0f);
+			visit(decal.EdgeFade, 0.0f, 1.0f);
+			visit(decal.AngleFadeStart, 0.0f, 180.0f);
+			visit(decal.AngleFadeEnd, 0.0f, 180.0f);
+			visit(decal.FadeDistance, 0.0f, 100000.0f);
+			visit(decal.Lifetime, 0.0f, 100000.0f);
+			visit(decal.FadeInTime, 0.0f, 1000.0f);
+			visit(decal.FadeOutTime, 0.0f, 1000.0f);
+			visit(decal.SizeVariation, 0.0f, 1.0f);
 			visit(decal.ReceiverTag);
 			visit(decal.IgnoreTag);
-			visit(decal.SortOrder);
-			visit(decal.MaxStamps);
+			visit(decal.SortOrder, -1000000, 1000000);
+			visit(decal.MaxStamps, 0, MAX_DECAL_STAMPS);
 			visit(decal.Receivers);
 			visit(decal.Shape);
 			visit(decal.Enabled);
@@ -339,13 +341,13 @@ namespace engine::effects {
 
 		struct FieldWriter {
 			core::ByteWriter &Bytes;
-			void operator()(float value) const {
+			void operator()(float value, float = 0.0f, float = 0.0f) const {
 				Bytes.WriteFloat(value);
 			}
 			void operator()(const core::Name &value) const {
 				Bytes.WriteName(value);
 			}
-			void operator()(int32_t value) const {
+			void operator()(int32_t value, int32_t, int32_t) const {
 				Bytes.WriteInt32(value);
 			}
 			void operator()(bool value) const {
@@ -360,17 +362,19 @@ namespace engine::effects {
 		};
 
 		// An ordinal from a newer build reads as the default, not as a value no
-		// branch handles.
+		// branch handles. So does what is not a number, which would spread through
+		// every image the decal is drawn into.
 		struct FieldReader {
 			core::ByteReader &Bytes;
-			void operator()(float &value) const {
-				value = Bytes.ReadFloat();
+			static constexpr float ANY = std::numeric_limits<float>::max();
+			void operator()(float &value, float low = -ANY, float high = ANY) const {
+				value = Bytes.ReadFloatWithin(low, high, value);
 			}
 			void operator()(core::Name &value) const {
 				value = Bytes.ReadName();
 			}
-			void operator()(int32_t &value) const {
-				value = Bytes.ReadInt32();
+			void operator()(int32_t &value, int32_t low, int32_t high) const {
+				value = std::clamp(Bytes.ReadInt32(), low, high);
 			}
 			void operator()(bool &value) const {
 				value = Bytes.ReadBool();
@@ -405,6 +409,7 @@ namespace engine::effects {
 				reader.Fail();
 				return;
 			}
+			decals[index] = {};
 			VisitDecal(decals[index], FieldReader{reader});
 		}
 	}

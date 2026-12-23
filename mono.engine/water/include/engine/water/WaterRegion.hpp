@@ -60,6 +60,7 @@ namespace engine::water {
 	// metre deep a tick, so a big one takes a while.
 	inline constexpr size_t MAX_WATER_POURS = 64;
 
+	// The simulated grid of one body of water, and what stands in it or runs into it.
 	struct WaterRegion {
 		ecs::Entity Body;
 		// The box's low corner over X and Z, and over Y the body's position, which

@@ -42,6 +42,7 @@
 #include <engine/game/ViewerLocale.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/Services.hpp>
+#include <engine/inputactions/World.hpp>
 #include <engine/net/ConditionOptions.hpp>
 #include <engine/net/Endpoint.hpp>
 #include <engine/orchestration/Join.hpp>
@@ -86,6 +87,7 @@
 #include <engine/script/TeleportRequest.hpp>
 #include <engine/script/TextChatService.hpp>
 #include <engine/scripthost/Runtime.hpp>
+#include <engine/vegetation/Layer.hpp>
 #include <engine/weather/Clock.hpp>
 #include <engine/world/DataStore.hpp>
 #include <engine/world/Lifecycle.hpp>
@@ -469,6 +471,8 @@ namespace server {
 		// bootstrap runs no source and releases its VM before its store.
 		engine::scene::RegisterSceneClasses();
 		engine::effects::RegisterEffectClasses();
+		engine::inputactions::RegisterInputActionClasses();
+		engine::vegetation::RegisterVegetationClasses();
 		(void)engine::script::ScriptClass();
 		engine::world::WorldSettings bootstrap;
 		bootstrap.Name = engine::core::Name("server.bootstrap");
@@ -710,6 +714,17 @@ namespace server {
 
 		if (Settings.ContentDelivery != ContentMode::Relay) {
 			ENGINE_INFO("server: content mode {}", Describe(Settings.ContentDelivery));
+			// A grant covers the bundles of a publication this server has read, so
+			// the key alone issues none and an origin refuses every bundle.
+			const std::vector<engine::delivery::Source> named = ConfiguredContentSources();
+			const bool namesOrigin = std::any_of(named.begin(), named.end(), [](const auto &source) {
+				return source.Kind == engine::delivery::SourceKind::Http;
+			});
+			if (namesOrigin && !IssueContentGrant(RELAY_SESSION, WallSeconds()))
+				ENGINE_WARN(
+					"server: sending clients to an origin needs --content-store and --content-grant-key so "
+					"this server can issue them a grant - bundles will be refused without one"
+				);
 			return true;
 		}
 
@@ -1051,7 +1066,7 @@ namespace server {
 			);
 		}
 		// A script reaches the same places whichever process its world is in.
-		for (std::string &word : Settings.WebSockets.CommandLine())
+		for (std::string &word : Settings.ScriptAccess.CommandLine())
 			driver.Hosts.Arguments.push_back(std::move(word));
 		if (driver.CoordinateHostTicks) driver.Hosts.Arguments.emplace_back("--host-tick-exchange");
 		if (Split) {
@@ -1291,6 +1306,8 @@ namespace server {
 			engine::scene::RegisterSceneClasses();
 			engine::gui::RegisterGuiClasses();
 			engine::effects::RegisterEffectClasses();
+			engine::inputactions::RegisterInputActionClasses();
+			engine::vegetation::RegisterVegetationClasses();
 			(void)engine::script::ScriptClass();
 			std::vector<std::byte> bytes;
 			if (!ReadFile(Settings.ReplayPath, bytes)) {
@@ -1335,8 +1352,11 @@ namespace server {
 			ENGINE_INFO(
 				"replaying {} barrier(s) from {}", Replayer_->Barriers(), Settings.ReplayPath.string()
 			);
-			if (!Settings.WebSockets.IsEmpty())
-				ENGINE_WARN("a replay opens no WebSockets, so the ones allowed to scripts are ignored");
+			if (!Settings.ScriptAccess.IsEmpty())
+				ENGINE_WARN(
+					"a replay makes no requests and opens no WebSockets, so the ones allowed to scripts are "
+					"ignored"
+				);
 			return true;
 		}
 
@@ -1903,9 +1923,9 @@ namespace server {
 		const bool scene = HostedProject == nullptr && Replayer_ == nullptr;
 		engine::script::RuntimeLimits limits;
 		limits.Role = engine::script::HostRole::OfServer();
-		// What sockets brought is not in a recording, so a replay has none and
-		// its scripts are told the host allows none.
-		if (Replayer_ == nullptr) limits.WebSockets = engine::game::MakeWebSocketFactory(Settings.WebSockets);
+		// What came from outside is not in a recording, so a replay's scripts are
+		// told the host allows nothing.
+		if (Replayer_ == nullptr) Settings.ScriptAccess.Allow(limits);
 
 		const double scriptTickRate = Worlds().SettingsOf(id).ScriptTickRate;
 		std::string failure;
@@ -4709,10 +4729,10 @@ namespace server {
 		}
 
 		ENGINE_INFO("recording to {}", Settings.RecordPath.string());
-		if (Replayer_ == nullptr && !Settings.WebSockets.IsEmpty())
+		if (Replayer_ == nullptr && !Settings.ScriptAccess.IsEmpty())
 			ENGINE_WARN(
-				"scripts may open WebSockets and what arrives on them is not recorded, so a replay of this "
-				"run opens none and is not checked against how it ended"
+				"scripts may reach other machines and what those answer is not recorded, so a replay of this "
+				"run reaches none and is not checked against how it ended"
 			);
 		return true;
 	}
@@ -4726,11 +4746,11 @@ namespace server {
 		}
 
 		if (Recorder_ && Recorder_->Recording_() && !Settings.RecordPath.empty()) {
-			// No end state for a server that listens, or whose scripts have
-			// sockets: what arrived is not recorded, and serving it leaves rows a
+			// No end state for a server that listens, or whose scripts reach
+			// other machines: what arrived is not recorded, and serving it leaves rows a
 			// replay never has.
 			const bool heardOutside =
-				Settings.Listening || (Replayer_ == nullptr && !Settings.WebSockets.IsEmpty());
+				Settings.Listening || (Replayer_ == nullptr && !Settings.ScriptAccess.IsEmpty());
 			if (!heardOutside && (!Replayer_ || Replayer_->RecordedEnd())) {
 				Recorder_->End(Worlds());
 			}

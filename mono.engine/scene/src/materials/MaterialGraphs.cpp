@@ -4,6 +4,7 @@
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/materials/MaterialGraphs.hpp>
 #include <engine/scene/materials/MaterialLayers.hpp>
+#include <engine/scene/materials/MaterialLayout.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
 #include <engine/scene/materials/Materials.hpp>
 
@@ -34,7 +35,7 @@ namespace engine::scene {
 			{"mix", "mix", {"a", "b", "t"}},
 			{"mod", "mod", {"x", "by"}},
 			{"mul", "*", {"a", "b"}},
-			{"noise", "", {"uv", "scale"}, GraphRule::Noise},
+			{"noise", "", {"at", "scale"}, GraphRule::Noise},
 			{"normalize", "normalize", {"x"}},
 			{"normalmap", "", {"map"}, GraphRule::NormalMap},
 			{"oneminus", "", {"x"}},
@@ -563,6 +564,16 @@ namespace engine::scene {
 				return false;
 			}
 
+			// Adds a `#pragma` line, or says why the material's layout refuses it.
+			void Declare(const std::string &line) {
+				const std::string error = ParseMaterialLayout(Declarations + line).Error;
+				// It leads with a line of the declarations, not of the document.
+				if (!error.empty())
+					Fail(error.substr(error.find(' ') + 1));
+				else
+					Declarations += line;
+			}
+
 			void OpenFunction(const GraphStatement &statement) {
 				if (Signatures.size() >= MAX_GRAPH_FUNCTIONS) {
 					Fail("a graph holds at most " + std::to_string(MAX_GRAPH_FUNCTIONS) + " functions");
@@ -626,12 +637,15 @@ namespace engine::scene {
 					return;
 				case Parameter:
 					if (!Free(statement.Name)) return;
-					Declarations += "#pragma parameter " + statement.Type + " " + statement.Name +
-									(statement.Default.empty() ? "" : " = " + statement.Default) + "\n";
+					// Declared all the same, so what reads it is not blamed.
+					Declare(
+						"#pragma parameter " + statement.Type + " " + statement.Name +
+						(statement.Default.empty() ? "" : " = " + statement.Default) + "\n"
+					);
 					Symbols[statement.Name] = {statement.Name, *TypeOf(statement.Type)};
 					return;
 				case Texture:
-					Declarations += "#pragma texture " + statement.Name + "\n";
+					Declare("#pragma texture " + statement.Name + "\n");
 					Textures.push_back(statement.Name);
 					return;
 				case Keyword:

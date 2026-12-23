@@ -1,0 +1,157 @@
+renderpipeline 4
+node "scene" "composite" world
+set "graph" "engine.scene"
+writes "world-entities"
+writes "resident-meshes"
+node "shadows" "composite" world
+set "graph" "engine.shadows"
+reads "world-entities"
+reads "resident-meshes"
+writes "shadow"
+node "environment" "composite" world
+set "graph" "engine.environment"
+writes "environment-clouds"
+node "visibility" "composite" view
+set "graph" "engine.visibility"
+reads "resident-meshes"
+writes "ordered-entities"
+writes "view-instances"
+writes "lod-instances"
+resource "local-shadows" depth D32F external=yes
+node "local-shadows" view
+reads "world-entities" "entities"
+reads "view-instances" "instances"
+writes "local-shadows" "atlas"
+node "reflections" "composite" view
+set "graph" "engine.reflections"
+reads "world-entities"
+reads "shadow"
+reads "ordered-entities"
+reads "lod-instances"
+reads "local-shadows"
+writes "mirror-views"
+node "geometry" "composite" view
+set "graph" "engine.geometry"
+reads "shadow"
+reads "ordered-entities"
+reads "lod-instances"
+writes "albedo"
+writes "normal"
+writes "material"
+writes "emissive"
+writes "depth"
+writes "linear-depth"
+node "lighting" "composite" view
+set "graph" "engine.lighting"
+reads "albedo"
+reads "normal"
+reads "material"
+reads "emissive"
+reads "linear-depth"
+reads "shadow"
+reads "environment-clouds"
+writes "lit"
+node "sky" view
+reads "lit" "colour"
+reads "depth" "depth"
+reads "environment-clouds" "environment"
+writes "sky-lit" "colour"
+node "fog" view
+reads "sky-lit" "colour"
+reads "depth" "depth"
+reads "local-shadows" "local-shadows"
+writes "volume-lit" "colour"
+node "mirror-overlay" view
+reads "volume-lit" "colour"
+reads "depth" "depth"
+reads "mirror-views" "surface"
+reads "ordered-entities" "entities"
+reads "lod-instances" "instances"
+writes "mirrored" "colour"
+node "transparent" view
+reads "mirrored" "colour"
+reads "depth" "depth"
+reads "ordered-entities" "entities"
+reads "lod-instances" "instances"
+reads "local-shadows" "local-shadows"
+writes "display" "colour"
+node "highlights" view
+reads "display" "colour"
+reads "depth" "depth"
+reads "ordered-entities" "entities"
+reads "lod-instances" "instances"
+writes "display" "colour"
+node "transparent-passes" "authored-passes" view
+reads "display" "colour"
+reads "linear-depth" "depth"
+reads "normal" "normal"
+reads "albedo" "albedo"
+reads "emissive" "emissive"
+writes "display" "colour"
+set "stage" "transparent"
+node "post" "composite" view
+set "graph" "engine.post"
+reads "display" "colour"
+reads "linear-depth"
+writes "tonemapped" "result"
+enable "tonemap" no
+enable "adornments" no
+node "output" "composite" frame
+set "graph" "engine.output"
+reads "tonemapped" "colour"
+enable "output" no
+resource "valley-display" colour RGBA8_SRGB
+resource "valley-scene" colour RGBA8_SRGB
+resource "valley-interface" colour RGBA8_SRGB external=yes
+resource "valley-output" colour RGBA8_SRGB
+node "glow-x" "blur" view
+reads "lens-b" "source"
+writes "glow-horizontal" "colour"
+set "radius" "24"
+set "sigma" "10"
+set "angle" "0"
+node "glow-y" "blur" view
+reads "glow-horizontal" "source"
+writes "glow" "colour"
+set "radius" "24"
+set "sigma" "10"
+set "angle" "90"
+node "glow-mix" "mix" view
+reads "lens-b" "a"
+reads "glow" "b"
+writes "glowing" "colour"
+set "operation" "add"
+set "factor" "0.12"
+set "clamp" "zero"
+node "contrast" "exposure-grade" view
+reads "glowing" "source"
+writes "graded" "colour"
+set "exposure" "-0.15"
+set "contrast" "1.12"
+set "pivot" "0.18"
+set "gamma" "1"
+node "colour" "hsv" view
+reads "graded" "source"
+writes "display-ready" "colour"
+set "hue" "0"
+set "saturation" "1.18"
+set "value" "1"
+set "factor" "1"
+node "valley-tonemap" "tonemap" view
+reads "display-ready" "colour"
+writes "valley-display" "colour"
+node "valley-adornments" "adornments" view
+reads "valley-display" "colour"
+reads "depth" "depth"
+writes "valley-display" "colour"
+node "valley-present" "present" frame
+reads "valley-display" "image"
+writes "valley-scene" "image"
+node "valley-interface-pass" "interface" frame
+writes "valley-interface" "image"
+node "valley-overlay" "overlay" frame
+reads "valley-scene" "scene"
+reads "valley-interface" "interface"
+writes "valley-output" "image"
+node "valley-output-image" "output-image" frame
+reads "valley-output" "image"

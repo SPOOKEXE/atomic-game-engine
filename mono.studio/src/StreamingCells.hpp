@@ -52,6 +52,8 @@ namespace studio {
 		engine::scene::CellResidency Residency;
 		// `Running`, `Resting` or `Stored`, or empty when it always runs.
 		std::string Ring;
+		// What stands in for it: `cell`, `cell, block`, `by hand` or `-`.
+		std::string Proxy;
 	};
 
 	// One `StreamingRegion`, as the panel lists it.
@@ -106,8 +108,12 @@ namespace studio {
 	//
 	// @param worldExists Whether a wormhole may name that world. Empty asks
 	//                    nobody.
+	// @param contentExists Whether the content store has a file a baked proxy
+	//                      needs. Empty asks nobody.
 	std::vector<std::string> ValidateStreaming(
-		const engine::ecs::Store &store, const std::function<bool(engine::core::Name)> &worldExists = {}
+		engine::ecs::Store &store,
+		const std::function<bool(engine::core::Name)> &worldExists = {},
+		const std::function<bool(std::string_view)> &contentExists = {}
 	);
 
 	// Assigns every subtree its cell, declares a `StreamingCell` for each
@@ -127,8 +133,10 @@ namespace studio {
 		// Cells declared before and after. Both zero when nothing changed.
 		size_t Before = 0;
 		size_t After = 0;
-		// Whether a cell had a bundle. None has one after, so bake again.
+		// Whether a cell had a bundle, and whether one had a baked proxy. None has
+		// either after, so bake again.
 		bool WasBaked = false;
+		bool HadProxies = false;
 		// Why it was refused, or empty. The world is then as it was.
 		std::string Refused;
 	};
@@ -136,12 +144,37 @@ namespace studio {
 	// Splits every cell in eight by halving `CellSize`, or merges them eight to
 	// one by doubling it: the grid is even, so cells are not cut one at a time.
 	//
-	// A cell's policy, simulation, priority and placeholder go to all eight it
+	// Baked proxies are of the old cells, so they go. Otherwise
+	// a cell's policy, simulation, priority and placeholder go to all eight it
 	// becomes, so a split and a merge give back what was there. A merge of cells
 	// that were set differently is refused. Every change is recorded.
 	ResizedCells ResizeStreamingCells(
 		engine::ecs::Store &store, engine::world::WorldId world, bool split, CommandLog &commands
 	);
+
+	// Points a reference property at `target` as an author would, and records it.
+	//
+	// @return False when it does already or will not.
+	bool PointRecorded(
+		engine::ecs::Store &store,
+		engine::world::WorldId world,
+		engine::ecs::Entity instance,
+		std::string_view property,
+		engine::ecs::Entity target,
+		const char *description,
+		CommandLog &commands
+	);
+
+	// What of a streamed world an edit viewport draws. Nothing of it is saved.
+	enum class StandInPreview : uint8_t {
+		// What is in the cells.
+		Cells,
+		// What stands in for each cell, and nothing that is in it.
+		Near,
+		// What stands in for each block of cells, or for a cell in none.
+		Far,
+	};
+	void ShowStandIns(engine::ecs::Store &store, StandInPreview preview);
 
 	// What a bake found in a cell, against the bundle its row names.
 	enum class CellBakeState : uint8_t {

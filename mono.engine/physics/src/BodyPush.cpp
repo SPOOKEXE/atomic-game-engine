@@ -20,7 +20,7 @@ namespace engine::physics {
 	namespace {
 		using core::Vector3;
 
-		bool Finite(const Vector3 &value) {
+		bool FinitePush(const Vector3 &value) {
 			return std::isfinite(value.X) && std::isfinite(value.Y) && std::isfinite(value.Z);
 		}
 
@@ -119,7 +119,7 @@ namespace engine::physics {
 	}
 
 	bool PushBody(ecs::Store &store, const MovingBody &body, const Vector3 &linear, const Vector3 &angular) {
-		if (!Finite(linear) || !Finite(angular)) return false;
+		if (!FinitePush(linear) || !FinitePush(angular)) return false;
 		const auto push = [&](ecs::Entity part) {
 			scene::Motion *motion = store.GetMutable<scene::Motion>(part);
 			const scene::Transform *place = store.Get<scene::Transform>(part);

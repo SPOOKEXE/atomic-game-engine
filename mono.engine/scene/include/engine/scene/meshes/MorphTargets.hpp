@@ -31,6 +31,7 @@ namespace engine::scene {
 		bool operator==(const MorphVertex &) const = default;
 	};
 
+	// One target: the vertices it moves and how far.
 	struct MorphShape {
 		core::Name Name;
 		// The weight the mesh's own vertices already hold it at.

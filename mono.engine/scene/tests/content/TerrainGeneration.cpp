@@ -1,11 +1,13 @@
 // The generated ground: the same seed builds the same chunks, chunks follow
 // the viewer within `ViewDistance`, and a switched-off recipe builds nothing.
 
+#include <engine/core/Bytes.hpp>
 #include <engine/core/types/CFrame.hpp>
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
@@ -18,6 +20,7 @@
 #include <cstddef>
 #include <set>
 #include <utility>
+#include <vector>
 
 TEST_SUITE_ID("engine.scene.terrain-generation")
 
@@ -57,6 +60,15 @@ namespace {
 			keys.emplace(chunk.X, chunk.Z);
 		});
 		return keys;
+	}
+
+	// Chunks an authority's physics would leave out as somebody's local part.
+	std::vector<Entity> Unmarked(Store &store) {
+		std::vector<Entity> chunks;
+		store.Each<const TerrainChunk>([&](Entity chunk, const TerrainChunk &) {
+			if (!store.Has<HostDerived>(chunk)) chunks.push_back(chunk);
+		});
+		return chunks;
 	}
 }
 
@@ -156,4 +168,44 @@ TEST_CASE("a disabled recipe builds nothing and removes what was built", "[scene
 	recipe.Generator = Name("terrain_generation.Missing");
 	StreamTerrain(store, ALL);
 	CHECK(Chunks(store).empty());
+}
+
+TEST_CASE("every chunk is marked as derived by its host, however its row came to be", "[scene][terrain]") {
+	RegisterSceneClasses();
+	Store store("terrain_generation.derived");
+	(void)Hills(store, 5);
+	const Entity eye = Eye(store, {});
+	StreamTerrain(store, ALL);
+	const auto keys = Chunks(store);
+	REQUIRE_FALSE(keys.empty());
+	CHECK(Unmarked(store).empty());
+
+	const auto restore = [&](Store &into) {
+		engine::core::ByteWriter writer;
+		REQUIRE(store.Save(writer));
+		engine::core::ByteReader reader(writer.Bytes());
+		REQUIRE(into.Load(reader));
+		into.SetResource(ActiveCamera{eye});
+	};
+	// A snapshot carries the rows, so they stand marked before anything streams.
+	Store restored("terrain_generation.derived.restored");
+	restore(restored);
+	CHECK(restored.Query<const TerrainChunk>().Count() == keys.size());
+	CHECK(Unmarked(restored).empty());
+	StreamTerrain(restored, ALL);
+	CHECK(Chunks(restored) == keys);
+	CHECK(Unmarked(restored).empty());
+
+	// One written before the mark existed is rebuilt by the first call, which
+	// the scheduler makes before physics reads the ground.
+	std::vector<Entity> chunks;
+	store.Each<const TerrainChunk>([&](Entity chunk, const TerrainChunk &) { chunks.push_back(chunk); });
+	for (const Entity chunk : chunks)
+		store.Remove<HostDerived>(chunk);
+	Store older("terrain_generation.derived.older");
+	restore(older);
+	CHECK(Unmarked(older).size() == keys.size());
+	StreamTerrain(older, ALL);
+	CHECK(Chunks(older) == keys);
+	CHECK(Unmarked(older).empty());
 }

@@ -68,8 +68,9 @@ namespace shard_town {
 		return made;
 	}
 
-	inline Entity
-	Block(Store &store, std::string_view name, Entity parent, Vector3 at, Vector3 size, bool anchored = true) {
+	inline Entity Block(
+		Store &store, std::string_view name, Entity parent, Vector3 at, Vector3 size, bool anchored = true
+	) {
 		const Entity part = Make(store, "Part", name, parent);
 		Put(store, part, "Size", size);
 		Put(store, part, "Position", at);
@@ -238,7 +239,9 @@ namespace shard_town {
 			move.Direction = direction;
 			move.StepSeconds = 1.0 / 60.0;
 			move.PossessionRevision = engine::scene::PossessionRevisionOf(*Replica, Self);
-			if (!Link->Submit(Inputs + 1, engine::game::EncodeMoveInput(move), engine::core::Clock::Seconds()))
+			if (!Link->Submit(
+					Inputs + 1, engine::game::EncodeMoveInput(move), engine::core::Clock::Seconds()
+				))
 				return false;
 			Inputs++;
 			return true;
@@ -300,7 +303,8 @@ namespace shard_town {
 			);
 		}
 
-		engine::replication::ConnectorSettings SettingsFor(std::optional<engine::assets::PublicKey> pinned) const {
+		engine::replication::ConnectorSettings
+		SettingsFor(std::optional<engine::assets::PublicKey> pinned) const {
 			engine::replication::ConnectorSettings settings;
 			settings.ClientIdentity = &*Identity;
 			settings.ServerIdentity = pinned;
@@ -320,11 +324,13 @@ namespace shard_town {
 			const auto &shards = Follower.Shards(now);
 			std::erase_if(Besides, [&](const Beside &beside) {
 				return beside.Connection->Failed() || std::ranges::none_of(shards, [&](const auto &near) {
-					return near.Route == beside.Route;
-				});
+						   return near.Route == beside.Route;
+					   });
 			});
 			for (const auto &near : shards)
-				if (std::ranges::none_of(Besides, [&](const Beside &beside) { return beside.Route == near.Route; })) {
+				if (std::ranges::none_of(Besides, [&](const Beside &beside) {
+						return beside.Route == near.Route;
+					})) {
 					engine::game::ShardFollowMessage greeting = near.Route;
 					greeting.Kind = engine::game::ShardFollowKind::Standby;
 					Besides.push_back(
@@ -409,7 +415,10 @@ namespace shard_town {
 			Refused = false;
 			Sent.reset();
 			Link = std::make_unique<engine::replication::Connector>(
-				*Socket, engine::net::Endpoint::LoopbackIPv4(port), engine::core::Clock::Seconds(), SettingsFor(pinned)
+				*Socket,
+				engine::net::Endpoint::LoopbackIPv4(port),
+				engine::core::Clock::Seconds(),
+				SettingsFor(pinned)
 			);
 			Hear();
 		}

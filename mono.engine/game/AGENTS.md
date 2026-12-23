@@ -51,21 +51,23 @@ read and not by a sweep, because a `&` in a CDATA script is an operator.
   content id; those bytes arrive from `delivery` or a store. Its only sockets are
   the ones below.
 
-## Script WebSockets
+## What scripts reach
 
-`WebSockets.cpp` is what stands behind `WebSocketService`: the host's list, the
-limits and the sockets.
+`ScriptNetwork` is everything a host allows its scripts: the lists, the trusted
+certificates and the options. `HttpRequests.cpp` stands behind `HttpService` and
+`WebSockets.cpp` behind `WebSocketService`.
 
 - The list comes from the command line or the settings file, and from nothing a
-  game, a script or a server wrote. It is checked where the socket is opened. The
+  game, a script or a server wrote. It is checked where the connection is opened. The
   checks in `script` are for messages, not for safety.
 - `net` calls back on its own threads. `Mailbox` is the only thing both sides
   touch, and a script hears of nothing before its runtime's next heartbeat.
 - Peers are untrusted. Whatever they can make grow is charged to a limit in
-  `WebSocketLimits`.
-- A program sets `RuntimeLimits::WebSockets` for a game's server scripts only. The
-  client, Studio's Play clients, plugins and command bar, and data-factory hosts
-  have no sockets.
+  `WebSocketLimits` or `net::fetch::ClientSettings`.
+- A program calls `ScriptNetwork::Allow` for a game's server scripts only. The
+  client, Studio's Play clients, plugins and command bar, data-factory hosts and
+  replays reach nothing.
+- Log a place and a status, never a path, a header or a body. They hold keys.
 
 ## Player motion
 

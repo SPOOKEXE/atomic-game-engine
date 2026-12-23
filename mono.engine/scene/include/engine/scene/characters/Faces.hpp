@@ -123,6 +123,7 @@ namespace engine::scene {
 
 	// How far each pose of each face has come in, between frames.
 	struct FaceBlends {
+		// One pose on its way in or out of a face.
 		struct Blend {
 			core::Name Pose;
 			float Weight = 0.0f;

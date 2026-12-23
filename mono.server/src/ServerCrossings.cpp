@@ -143,7 +143,8 @@ namespace server {
 
 				core::Vector3 at;
 				std::vector<uint32_t> near;
-				if (ViewpointOf(client, at)) near = scene::ShardsNear(store, at, game::SHARD_APPROACH_DISTANCE);
+				if (ViewpointOf(client, at))
+					near = scene::ShardsNear(store, at, game::SHARD_APPROACH_DISTANCE);
 				// The next body is made here and goes over with its player. The client
 				// has the time it waits for one to get ready.
 				if (store.Has<scene::PlayerRespawn>(occupant.Instance) &&
@@ -169,11 +170,13 @@ namespace server {
 						if (passenger.ReadyFor == other + 1) passenger.ReadyFor = 0;
 						continue;
 					}
-					double &told = traveller.ToldAt.try_emplace(other, -game::SHARD_REPEAT_SECONDS).first->second;
+					double &told =
+						traveller.ToldAt.try_emplace(other, -game::SHARD_REPEAT_SECONDS).first->second;
 					if (nowSeconds - told < game::SHARD_REPEAT_SECONDS) continue;
 					game::ShardFollowMessage route = Following->Routes[name].Message;
 					route.Token = passenger.Token;
-					if (Replication->SendTo(client, game::EncodeShardFollow(route), nowSeconds)) told = nowSeconds;
+					if (Replication->SendTo(client, game::EncodeShardFollow(route), nowSeconds))
+						told = nowSeconds;
 				}
 				traveller.ReadyFor = passenger.ReadyFor;
 				if (held == nullptr || !(*held == passenger)) store.Set(occupant.Instance, passenger);
@@ -196,7 +199,10 @@ namespace server {
 				if (nowSeconds - since->second >= game::SHARD_CLAIM_SECONDS) abandoned.push_back(player);
 			});
 			for (const ecs::Entity player : abandoned) {
-				ENGINE_WARN("server: nobody claimed '{}', who came over the border", store.InstanceNameOf(player).Text());
+				ENGINE_WARN(
+					"server: nobody claimed '{}', who came over the border",
+					store.InstanceNameOf(player).Text()
+				);
 				(void)scene::RemoveCharacter(store, player);
 				store.DestroyInstance(player);
 				Following->Arrivals.erase(player.Id);
@@ -210,7 +216,8 @@ namespace server {
 			crossed.World = Split->NameOf(traveller.ReadyFor == 0 ? 0 : traveller.ReadyFor - 1).Text();
 			crossed.Token = traveller.Token;
 			// The player is over there with all it had, so nothing is destroyed here.
-			if (!Replication->SendTo(traveller.Client, game::EncodeShardFollow(crossed), nowSeconds)) continue;
+			if (!Replication->SendTo(traveller.Client, game::EncodeShardFollow(crossed), nowSeconds))
+				continue;
 			Players.erase(index);
 			ForgetClientViewpoint(traveller.Client);
 			traveller.Passing = false;
@@ -224,7 +231,9 @@ namespace server {
 			game::ShardFollowMessage refusal = claim.Request;
 			refusal.Kind = game::ShardFollowKind::Refused;
 			(void)Replication->SendTo(claim.Client, game::EncodeShardFollow(refusal), nowSeconds);
-			ENGINE_WARN("server: client {} claimed a player who did not come over the border", claim.Client.Index);
+			ENGINE_WARN(
+				"server: client {} claimed a player who did not come over the border", claim.Client.Index
+			);
 			return true;
 		});
 
@@ -266,12 +275,15 @@ namespace server {
 			return true;
 		}
 		if (message.Kind != game::ShardFollowKind::Claim) return true;
-		AwaitingPlayer.insert_or_assign(client.Index, PlayerWait{client.Generation, PollNow + game::SHARD_CLAIM_SECONDS});
+		AwaitingPlayer.insert_or_assign(
+			client.Index, PlayerWait{client.Generation, PollNow + game::SHARD_CLAIM_SECONDS}
+		);
 		ShardClients::Claim claim{client, std::move(message), PollNow + game::SHARD_CLAIM_SECONDS};
 		const bool waits = std::ranges::any_of(Following->Claims, [&](const ShardClients::Claim &other) {
 			return other.Client == client;
 		});
-		if (!waits && !GivePassenger(claim.Client, claim.Request) && Following->Claims.size() < MAXIMUM_CLAIMS)
+		if (!waits && !GivePassenger(claim.Client, claim.Request) &&
+			Following->Claims.size() < MAXIMUM_CLAIMS)
 			Following->Claims.push_back(std::move(claim));
 		return true;
 	}

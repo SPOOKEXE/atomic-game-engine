@@ -6,13 +6,14 @@
 // worth of globbed sources cannot be driven by one.
 
 #include <engine/assets/ContentPolicy.hpp>
+#include <engine/control/DeviceBridge.hpp>
 #include <engine/control/Server.hpp>
 #include <engine/core/Arguments.hpp>
 #include <engine/core/Config.hpp>
 #include <engine/core/Flags.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
-#include <engine/game/WebSockets.hpp>
+#include <engine/game/ScriptNetwork.hpp>
 #include <engine/net/ConditionOptions.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/parallel/Process.hpp>
@@ -49,7 +50,7 @@ int main(int argc, char **argv) {
 	engine::core::Arguments arguments("studio", "atomic studio - builds a game.");
 	engine::core::Config::DeclareOptions(arguments);
 
-	engine::game::DeclareWebSocketOptions(arguments);
+	engine::game::DeclareScriptNetworkOptions(arguments);
 
 	arguments.Flag("verbose", "Log at trace level");
 	arguments.Flag(
@@ -140,6 +141,15 @@ int main(int argc, char **argv) {
 		"Listen for Model Context Protocol on 127.0.0.1:PORT (conventionally " +
 			std::to_string(engine::control::DEFAULT_PORT) + ")"
 	);
+	arguments.Value(
+		"device-bridge",
+		"PORT",
+		"Let programs on this machine feed virtual devices through 127.0.0.1:PORT (conventionally " +
+			std::to_string(engine::control::DEFAULT_DEVICE_BRIDGE_PORT) + ")"
+	);
+	arguments.Value(
+		"device-bridge-token", "FILE", "Where the device bridge's token is (default: a private one)"
+	);
 	arguments.Value("override-assets-directory", "DIR", "Read shaders and data from here");
 
 	const auto parsed = arguments.Parse(argc, argv);
@@ -185,7 +195,7 @@ int main(int argc, char **argv) {
 		engine::core::Log::SetLevel(engine::core::LogLevel::Trace);
 	}
 
-	engine::game::ApplyWebSocketOptions(arguments);
+	engine::game::ApplyScriptNetworkOptions(arguments);
 
 	const engine::core::ConfigReport settings = engine::core::Config::Apply(arguments);
 	if (!settings.Ok) {
@@ -269,8 +279,8 @@ int main(int argc, char **argv) {
 		return 2;
 	}
 	std::string refused;
-	if (auto sockets = engine::game::WebSocketAccess::FromFlags(refused)) {
-		options.WebSockets = std::move(*sockets);
+	if (auto network = engine::game::ScriptNetwork::FromFlags(refused)) {
+		options.ScriptAccess = std::move(*network);
 	} else {
 		std::fprintf(stderr, "%s\n", refused.c_str());
 		return 2;
@@ -288,6 +298,14 @@ int main(int argc, char **argv) {
 	options.ControlPort = arguments.Has("mcp-port")
 							  ? static_cast<int>(arguments.GetInteger("mcp-port", preferences.ControlPort))
 							  : -1;
+	if (arguments.Has("device-bridge")) {
+		options.DeviceBridgePort = static_cast<int>(arguments.GetInteger("device-bridge", -1));
+		if (options.DeviceBridgePort < 0 || options.DeviceBridgePort > 65535) {
+			std::fprintf(stderr, "--device-bridge must be a port from 0 to 65535.\n");
+			return 2;
+		}
+	}
+	if (auto token = arguments.Get("device-bridge-token")) options.DeviceBridgeToken = *token;
 	options.SurfaceBounces = static_cast<int>(arguments.GetInteger("surface-bounces", 0));
 	options.Headless = arguments.Has("headless");
 	options.DataFactory = arguments.Has("data-factory");

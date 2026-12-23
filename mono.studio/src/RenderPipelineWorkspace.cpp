@@ -100,7 +100,7 @@ namespace studio {
 
 		PipelineSet drafts = Opened;
 		const PipelineDocument *held = Opened.Find(Shown());
-		if (held == nullptr) held = BuiltinSubgraph(Shown());
+		if (held == nullptr) held = BuiltinDocument(Shown());
 		if (held == nullptr || Write(*held) != Write(Current)) {
 			drafts.Set(Shown(), Current);
 			render_pipeline::RebindCallers(drafts, Opened, Shown(), Names.Boundary);
@@ -233,18 +233,18 @@ namespace studio {
 		for (const Name name : Differences(parked->Drafts, Drafts))
 			for (std::vector<Snapshot> *steps : {&Past, &Future})
 				for (Snapshot &step : *steps)
-					if (step.Opened.Find(name) != nullptr || BuiltinSubgraph(name) != nullptr)
+					if (step.Opened.Find(name) != nullptr || BuiltinDocument(name) != nullptr)
 						Put(step.Opened, name, Drafts.Find(name));
 		Types.ShowBoundary(Graph);
 		ReadCanvas();
 	}
 
 	bool RenderPipelineWorkspace::ShowsBuiltin() const {
-		return Drafts.Find(Shown()) == nullptr && BuiltinSubgraph(Shown()) != nullptr;
+		return Drafts.Find(Shown()) == nullptr && BuiltinDocument(Shown()) != nullptr;
 	}
 
 	bool RenderPipelineWorkspace::ShowsCopy() const {
-		return Drafts.Find(Shown()) != nullptr && BuiltinSubgraph(Shown()) != nullptr;
+		return Drafts.Find(Shown()) != nullptr && BuiltinDocument(Shown()) != nullptr;
 	}
 
 	// The ports of every composite the canvas can hold, which is what a canvas drawn

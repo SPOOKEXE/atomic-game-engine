@@ -16,7 +16,7 @@
 #include <engine/ecs/StoreFwd.hpp>
 #include <engine/game/Play.hpp>
 #include <engine/game/PortalSession.hpp>
-#include <engine/game/WebSockets.hpp>
+#include <engine/game/ScriptNetwork.hpp>
 #include <engine/net/Conditions.hpp>
 #include <engine/net/Transport.hpp>
 #include <engine/net/Wire.hpp>
@@ -634,11 +634,11 @@ namespace server {
 		// The corresponding seeds stay with the platform and clients.
 		std::vector<std::string> AdmittedKeys;
 
-		// The WebSockets this host's game scripts may open. None by default. A
-		// replay opens none whatever this says.
+		// What this host's game scripts may reach. Nothing by default. A replay
+		// reaches nothing whatever this says.
 		//
 		// @since v0.28
-		engine::game::WebSocketAccess WebSockets;
+		engine::game::ScriptNetwork ScriptAccess;
 
 		// The process this server must not outlive, or zero. Set by a program
 		// that launched it, such as the studio for a team test, so a launcher
@@ -1023,7 +1023,8 @@ namespace server {
 		// Gives a client the player it claims, once that is here.
 		//
 		// @return Whether the claim is settled.
-		bool GivePassenger(engine::replication::ClientId client, const engine::game::ShardFollowMessage &request);
+		bool
+		GivePassenger(engine::replication::ClientId client, const engine::game::ShardFollowMessage &request);
 		// Counts an input of a player, unless the shard before this one had it.
 		bool TakesInput(engine::ecs::Store &store, engine::ecs::Entity player, uint64_t tick);
 		// On a host that runs a shard: lets its clients go once the driver has begun no

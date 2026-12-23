@@ -11,6 +11,7 @@
 #include <engine/effects/Registration.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/gui/Registration.hpp>
+#include <engine/inputactions/World.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/replication/SnapshotBuffer.hpp>
 #include <engine/scene/Registration.hpp>
@@ -20,6 +21,7 @@
 #include <engine/script/ServiceCatalogue.hpp>
 #include <engine/script/ServiceSurface.hpp>
 #include <engine/script/SourceCache.hpp>
+#include <engine/vegetation/Layer.hpp>
 #include <engine/water/WaterStep.hpp>
 #include <engine/world/Postbox.hpp>
 
@@ -191,6 +193,7 @@ namespace {
 		engine::physics::RegisterPhysicsComponents();
 		engine::water::RegisterWaterTypes();
 		engine::effects::RegisterEffectComponents();
+		engine::vegetation::RegisterVegetationComponents();
 		engine::graph::RegisterPipelineComponents();
 		engine::script::RegisterScriptComponents();
 		engine::replication::RegisterReplicationComponents();
@@ -202,6 +205,8 @@ namespace {
 		engine::gui::RegisterGuiClasses();
 		(void)engine::script::ScriptClass();
 		engine::effects::RegisterEffectClasses();
+		engine::inputactions::RegisterInputActionClasses();
+		engine::vegetation::RegisterVegetationClasses();
 	}
 
 	std::map<uint32_t, std::string> ComponentNames() {
@@ -292,6 +297,7 @@ namespace {
 			engine::script::ScriptCapabilities::Audio,
 			engine::script::ScriptCapabilities::StudioDebug,
 			engine::script::ScriptCapabilities::PluginHost,
+			engine::script::ScriptCapabilities::Automation,
 		};
 		std::vector<std::string> result;
 		for (const engine::script::ScriptCapabilities capability : CAPABILITIES) {

@@ -94,6 +94,8 @@ namespace engine::render {
 		frameNodes.Set(core::Name("velocity"), &ViewRecording::RecordNodeVelocity);
 
 		frameNodes.Set(core::Name("upscale"), &ViewRecording::RecordNodeUpscale);
+		frameNodes.Set(core::Name("ray-trace"), &ViewRecording::RecordNodeRayTrace);
+		frameNodes.Set(core::Name("path-trace"), &ViewRecording::RecordNodePathTrace);
 
 		// The authored depth hierarchy: the same pyramid the occlusion cull
 		// seeds mid-gbuffer, rebuilt here over the *finished* depth so
@@ -1344,6 +1346,39 @@ namespace engine::render {
 			return true;
 		}
 
+		// The compiler wires the ray images all together or not at all.
+		const Impl::NamedTexture traced[]{
+			ReadPort(context, core::Name("ray-visibility")),
+			ReadPort(context, core::Name("ray-bounce")),
+			ReadPort(context, core::Name("ray-reflections")),
+		};
+		if (std::ranges::all_of(traced, &Impl::NamedTexture::IsValid)) {
+			std::array<SDL_GPUTextureSamplerBinding, SPILL_BINDINGS + std::size(traced)> bindings{};
+			const auto rays = std::ranges::copy(spillBindings, bindings.begin()).out;
+			std::ranges::transform(traced, rays, [sampler](const Impl::NamedTexture &image) {
+				return SDL_GPUTextureSamplerBinding{image.Texture, sampler};
+			});
+			if (!State->EnsureFullscreen(
+					State->DeferredLightingRaysPipeline,
+					"deferred-lighting-rays.frag",
+					static_cast<uint32_t>(bindings.size()),
+					4,
+					std::array{pbr.Lit.Format}
+				))
+				return false;
+			fullscreen(
+				context.Name,
+				State->DeferredLightingRaysPipeline,
+				pbr.Lit,
+				bindings,
+				&Prepared.Uniforms,
+				&Prepared.SceneLights,
+				SDL_FColor{State->FogColour.r, State->FogColour.g, State->FogColour.b, 1.0f},
+				&State->Beams
+			);
+			return applyLocalShadowCorrections();
+		}
+
 		fullscreen(
 			context.Name,
 			State->DeferredLightingPipeline,
@@ -1807,7 +1842,7 @@ namespace engine::render {
 		const auto &controls = environment.Weather;
 		const auto &appearance = environment.CloudLayer;
 		WeatherRayUniforms uniforms;
-		uniforms.ClipToEye = ClipToEye(Prepared.Matrices.ViewProjection, glm::vec3(Prepared.Uniforms.Eye));
+		uniforms.ClipToEye = ClipToEye(Prepared.SkyViewProjection, glm::vec3(Prepared.CameraEye));
 		// z selects the preset's presentation profile in weather-clouds.comp.
 		// w packs the budgeted ray extent the integrator marches, x | y << 16.
 		const glm::uvec2 rays = WeatherRayExtent(target.Width, target.Height);
@@ -1817,7 +1852,7 @@ namespace engine::render {
 			static_cast<uint32_t>(environment.CloudVolume.Shader),
 			rays.x | (rays.y << 16)
 		};
-		uniforms.Eye = Prepared.Uniforms.Eye;
+		uniforms.Eye = Prepared.CameraEye;
 		const glm::vec4 span = WeatherHorizontalSpan(controls, glm::vec3(uniforms.Eye));
 		uniforms.Minimum = {span.x, controls.BaseHeightMetres, span.y, controls.CellSizeMetres};
 		uniforms.Maximum = {span.z, controls.BaseHeightMetres + controls.ThicknessMetres, span.w, 0};
@@ -2008,12 +2043,12 @@ namespace engine::render {
 		current.Key.CellSizeMetres = environment.Weather.CellSizeMetres;
 		current.Key.DisplacementQ8 = inputs->Time.DisplacementQ8;
 		current.Key.CameraCut = Input.Source && Input.Source->CameraCut;
-		current.ViewProjection = Prepared.Matrices.ViewProjection;
-		current.Eye = glm::vec3(Prepared.Uniforms.Eye);
+		current.ViewProjection = Prepared.SkyViewProjection;
+		current.Eye = glm::vec3(Prepared.CameraEye);
 		WeatherReconstructionUniforms uniforms;
-		uniforms.ClipToEye = ClipToEye(Prepared.Matrices.ViewProjection, glm::vec3(Prepared.Uniforms.Eye));
+		uniforms.ClipToEye = ClipToEye(Prepared.SkyViewProjection, glm::vec3(Prepared.CameraEye));
 		uniforms.PreviousViewProjection = history.Accepted.ViewProjection;
-		uniforms.Eye = Prepared.Uniforms.Eye;
+		uniforms.Eye = Prepared.CameraEye;
 		uniforms.PreviousEye = glm::vec4(history.Accepted.Eye, 0);
 		uniforms.Extents = {target.Width, target.Height, rays.x, rays.y};
 		uniforms.CloudDisplacement.w =
@@ -2145,7 +2180,7 @@ namespace engine::render {
 	) {
 		SkyUniforms sky{
 			.ClipToEye = clipToEye,
-			.LightViewProjection = pass.LightViewProjection,
+			.ClipToScene = clipToEye,
 			.Planes = pass.Planes,
 			.Target = pass.Target,
 			.Direction = pass.Direction,
@@ -2219,12 +2254,13 @@ namespace engine::render {
 		};
 		SkyUniforms sky = SkyUniformsOf(
 			Prepared.Uniforms,
-			ClipToEye(Prepared.Matrices.ViewProjection, glm::vec3(Prepared.Uniforms.Eye)),
+			ClipToEye(Prepared.SkyViewProjection, glm::vec3(Prepared.CameraEye)),
 			State->Stars,
 			State->AnimationSeconds
 		);
 		// The shader has no use for the fog's own range. X and Y are the edge fade,
 		// and W is one to draw the sky behind everything, two to leave it empty.
+		sky.ClipToScene = ClipToEye(Prepared.Matrices.ViewProjection, glm::vec3(Prepared.CameraEye));
 		const glm::vec2 fade = Input.Source != nullptr ? Input.Source->EdgeFade : glm::vec2(0.0f);
 		sky.Fog = {fade, 0.0f, empty ? 2.0f : 1.0f};
 		Fullscreen(

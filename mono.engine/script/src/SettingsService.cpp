@@ -41,7 +41,7 @@ namespace engine::script {
 			gui::ReachSettingsMenuExtensions(call.World()).Clear();
 		}
 
-		constexpr std::array<ServiceMethod, 3> METHODS{{
+		constexpr std::array<ServiceMethod, 3> SETTINGS_METHODS{{
 			{"SetMenuAction", SetMenuAction},
 			{"RemoveMenuAction", RemoveMenuAction},
 			{"ClearMenuActions", ClearMenuActions},
@@ -52,7 +52,7 @@ namespace engine::script {
 		static const ServiceSurface SURFACE = [] {
 			ServiceSurface surface;
 			surface.Name = "SettingsService";
-			surface.Methods = METHODS;
+			surface.Methods = SETTINGS_METHODS;
 			return surface;
 		}();
 		return SURFACE;

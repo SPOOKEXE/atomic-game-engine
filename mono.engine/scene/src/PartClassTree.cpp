@@ -10,6 +10,7 @@
 #include <engine/scene/characters/Retargeting.hpp>
 #include <engine/scene/deform/FootLock.hpp>
 #include <engine/scene/deform/MeshDeformers.hpp>
+#include <engine/scene/devices/VirtualDevices.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
 #include <engine/scene/environment/WaterBody.hpp>
 #include <engine/scene/foliage/FoliageField.hpp>
@@ -500,6 +501,19 @@ namespace engine::scene {
 				swipes[index] = Describe(static_cast<SwipeDirection>(index));
 			}
 			ecs::EnumTable::Register("SwipeDirection", swipes);
+
+			// The names `VirtualDeviceService` takes and answers with.
+			const auto describe = []<class Enum>(Enum) {
+				std::array<std::string_view, static_cast<size_t>(Enum::Count)> names{};
+				for (size_t index = 0; index < names.size(); index++) {
+					names[index] = Describe(static_cast<Enum>(index));
+				}
+				return names;
+			};
+			ecs::EnumTable::Register("VirtualDeviceDefinitions", describe(VirtualDeviceMultiplicity{}));
+			ecs::EnumTable::Register("VirtualDeviceValueType", describe(VirtualDeviceValueType{}));
+			ecs::EnumTable::Register("VirtualDeviceStatus", describe(VirtualDeviceStatus{}));
+
 			ecs::EnumTable::Register(
 				"PreferredInput", std::array<std::string_view, 3>{"KeyboardAndMouse", "Gamepad", "Touch"}
 			);
@@ -732,14 +746,13 @@ namespace engine::scene {
 			const ecs::ClassId cloudComputeClass = ecs::Classes::Register("CloudCompute", instance, cloud);
 			ecs::Classes::Alias("Clouds", cloudComputeClass);
 			ecs::Classes::Alias("CloudProcedural", cloudComputeClass);
-			// Shadows are their own piece, authored as a child of the cloud that
-			// draws a weather field (a `CloudCompute` linked through `Source`, or
-			// the `WeatherCompute` itself), so they can be switched off or removed
-			// without touching the cloud. They replace that weather's own shadow
-			// settings.
+			// Retired: a cloud's shadows are properties of the cloud. Worlds and
+			// scripts that make this child still load, and `FoldCloudShadows` moves
+			// its settings to the cloud. Studio offers it no more.
 			const std::array cloudShadows{ecs::Components::Of<CloudShadows>()};
 			const ecs::ClassId cloudShadowsClass =
 				ecs::Classes::Register("CloudShadows", instance, cloudShadows);
+			ecs::Classes::SetStudioVisible(cloudShadowsClass, false);
 
 			const std::array volume{ecs::Components::Of<Volume>(), ecs::Components::Of<VolumeSource>()};
 			const ecs::ClassId volumeClass = ecs::Classes::Register("Volume", pvInstance, volume);

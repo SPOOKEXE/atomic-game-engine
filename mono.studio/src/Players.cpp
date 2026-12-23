@@ -18,12 +18,15 @@
 // `BeginRun` calls `SpawnPlayer` for the clients Play asks for, so there is one
 // path that admits somebody and one place that can be wrong about it.
 
+#include "EditorState.hpp"
 #include "PlayedInput.hpp"
 
+#include <engine/core/Clock.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/TeleportFollow.hpp>
 #include <engine/gui/Services.hpp>
+#include <engine/inputactions/World.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Services.hpp>
@@ -32,6 +35,8 @@
 #include <engine/scene/characters/Input.hpp>
 #include <engine/script/PlayerGui.hpp>
 #include <engine/world/Universe.hpp>
+
+#include <SDL3/SDL_timer.h>
 
 #include <algorithm>
 #include <client/Scene.hpp>
@@ -239,10 +244,23 @@ namespace studio {
 			// character controller reads.
 			const engine::scene::InputState &translated = PlayedInput->Translator.State();
 			input->Down = translated.Down;
+			// A script's keys are pressed beside the person's.
+			const engine::scene::InputState &scripted = PlayedInput->Scripted.State();
+			const bool automated = world == PlayedInput->AutomatedWorld;
+			for (size_t word = 0; automated && word < std::size(input->Down.Words); word++)
+				input->Down.Words[word] |= scripted.Down.Words[word];
 			// A key pressed and released within this frame is held for it, so
 			// a quick tap still reaches the world once.
-			for (const KeyCode key : PlayedInput->Translator.PendingPresentation().KeyPresses)
-				input->Down.Set(key, true);
+			engine::inputactions::HardwareInput hardware;
+			const auto press = [&](const engine::input::Translator &from) {
+				for (const KeyCode key : from.PendingPresentation().KeyPresses) {
+					if (input->Down.Has(key)) continue;
+					hardware.Tapped.Set(key, true);
+					input->Down.Set(key, true);
+				}
+			};
+			press(PlayedInput->Translator);
+			if (automated) press(PlayedInput->Scripted);
 			// While a TextBox has the keyboard, keys are typing: nobody moves,
 			// and `InputBegan` reports them as taken, as in the client.
 			if (engine::gui::FocusedTextBox(store) != engine::ecs::NULL_ENTITY)
@@ -282,6 +300,14 @@ namespace studio {
 			forward(ImGuiMouseButton_Left, MouseButton::Left, engine::scene::InputSource::MouseButton1);
 
 			input->WheelDelta = mouse && ownsPointer ? io.MouseWheel : 0.0f;
+			if (automated && mouse) {
+				input->Buttons |= scripted.Buttons;
+				input->MouseDelta = input->MouseDelta + scripted.MouseDelta;
+				input->WheelDelta += scripted.WheelDelta;
+				if (scripted.LastSource != engine::scene::InputSource::Keyboard &&
+					(scripted.Buttons != 0 || scripted.MouseDelta != engine::core::Vector2{}))
+					input->LastSource = scripted.LastSource;
+			}
 			if (input->WheelDelta != 0.0f) {
 				input->LastSource = engine::scene::InputSource::MouseWheel;
 			}
@@ -310,12 +336,27 @@ namespace studio {
 					input->LastSource = PlayedInput->Translator.State().LastSource;
 				}
 
+				const auto firstFree = [&] {
+					size_t free = 0;
+					while (free < engine::scene::MAX_CONTROLLERS && controllers->Slots[free].Connected)
+						free++;
+					return free;
+				};
+				const engine::scene::ControllerState &scriptedPads = PlayedInput->Scripted.Controllers();
+				if (automated && scriptedPads.Slots[0].Connected) {
+					if (const size_t at = firstFree(); at < engine::scene::MAX_CONTROLLERS) {
+						controllers->Slots[at] = scriptedPads.Slots[0];
+						if (scriptedPads.HasFrameEvents())
+							input->LastSource = static_cast<engine::scene::InputSource>(
+								static_cast<uint8_t>(engine::scene::InputSource::Gamepad1) + at
+							);
+					}
+				}
+
 				// A device with a pad gets the keyboard's in the first slot no
 				// real pad holds, so a pad that is plugged in but idle does not
 				// take the keyboard away, and plugging one in mid-play just works.
-				size_t free = 0;
-				while (free < engine::scene::MAX_CONTROLLERS && controllers->Slots[free].Connected)
-					free++;
+				const size_t free = firstFree();
 				if (pad && free < engine::scene::MAX_CONTROLLERS) {
 					EmulateGamepad(typed, look, device->Pad);
 					controllers->Slots[free] = device->Pad;
@@ -336,6 +377,25 @@ namespace studio {
 				}
 				controllers->LatchPresses();
 			}
+			hardware.Sources[0].Devices = &PlayedInput->Translator.Devices().Devices();
+			hardware.Sources[0].Events = PlayedInput->Translator.Devices().Events();
+			hardware.Keyboard = keyboard;
+			hardware.Pointer = mouse && ownsPointer;
+			if (automated) {
+				hardware.Sources[1].Devices = &PlayedInput->Scripted.Devices().Devices();
+				hardware.Sources[1].Events = PlayedInput->Scripted.Devices().Events();
+				// The script's pointer is this panel's wherever the person's is, and then
+				// the person's clicks on another panel are not for this world.
+				if (mouse && !ownsPointer) {
+					hardware.Pointer = true;
+					hardware.Sources[0].Events = PlayedInput->EventsWithoutPointer();
+				}
+			}
+			hardware.Nanoseconds = SDL_GetTicksNS();
+			engine::inputactions::FeedInputActions(store, hardware);
+			if (auto *actions = engine::inputactions::ActionsOf(store);
+				actions != nullptr && State->InputProfiles != nullptr)
+				State->InputProfiles->Follow(store.Identity(), *actions, engine::core::Clock::Seconds());
 			drove = true;
 		});
 
@@ -383,6 +443,7 @@ namespace studio {
 		}
 
 		auto link = std::make_unique<PlayLink>();
+		link->SetBreakpoints(&Breakpoints);
 		link->SetComputeHost([this](std::string worldName) {
 			return Renderer.ComputeForWorld(std::move(worldName));
 		});
@@ -722,6 +783,7 @@ namespace studio {
 						(void)engine::script::ResetPlayerGui(store, landed);
 					});
 					moved = std::make_unique<PlayLink>();
+					moved->SetBreakpoints(&Breakpoints);
 					moved->SetNetwork(Settings.Network);
 					if (!moved->Start(*Universe, destination, Settings.TickRate, error, name, landed)) {
 						moved.reset();

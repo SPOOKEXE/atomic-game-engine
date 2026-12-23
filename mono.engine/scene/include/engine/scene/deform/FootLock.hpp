@@ -30,6 +30,7 @@
 
 namespace engine::scene {
 
+	// Holds the planted feet of the rig it sits under. An authored component.
 	struct FootLockController {
 		// The foot bones, or null for the rig's `LeftFoot` and `RightFoot`.
 		ecs::Entity LeftFoot = ecs::NULL_ENTITY;
@@ -72,6 +73,7 @@ namespace engine::scene {
 		bool Spent = false;
 	};
 
+	// One controller's two feet and the speed it has measured, between frames.
 	struct FootLockState {
 		std::array<FootLockFoot, 2> Feet;
 		// The foot bones found by name for a controller that names none.

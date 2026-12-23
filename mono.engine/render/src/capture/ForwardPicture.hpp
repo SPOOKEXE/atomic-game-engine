@@ -6,7 +6,7 @@
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
 
-#include <engine/core/types/Vector3.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
 
 #include <SDL3/SDL_gpu.h>
 #include <glm/mat4x4.hpp>
@@ -31,6 +31,7 @@ namespace engine::render {
 	struct ForwardPicture {
 		MaskedPicture Rows;
 		RendererAccess::Impl::NamedTexture Colour;
-		core::Vector3 Eye;
+		// What a distance or an angle to a surface is measured from.
+		scene::Viewer Viewer;
 	};
 }

@@ -250,7 +250,13 @@ namespace studio {
 					// image without changing its storage descriptor or attachment role.
 					const bool computeColourRead =
 						output->Kind == ResourceKind::Storage && input->Kind == ResourceKind::Colour;
-					if (!PortsCompatible(output->Kind, input->Kind) && !computeColourRead) {
+					// A pass that draws in place over a compute-written image hands that
+					// image out, and the boundary knows it by how it was made.
+					const ang::NodeInstance *held = Canvas.FindNode(link.ToNode);
+					const bool drawnInPlace = held != nullptr && IsRenderBoundary(held->Def) &&
+											  output->Kind == ResourceKind::Colour &&
+											  input->Kind == ResourceKind::Storage;
+					if (!PortsCompatible(output->Kind, input->Kind) && !computeColourRead && !drawnInPlace) {
 						Error = std::string(WhyIncompatible(output->Kind, input->Kind));
 						return false;
 					}

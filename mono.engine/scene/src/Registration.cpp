@@ -19,6 +19,7 @@
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/Sounds.hpp>
+#include <engine/scene/SurfaceMasks.hpp>
 #include <engine/scene/Tagging.hpp>
 #include <engine/scene/Teams.hpp>
 #include <engine/scene/UpdateCadence.hpp>
@@ -34,22 +35,22 @@
 #include <engine/scene/cameras/Visibility.hpp>
 #include <engine/scene/characters/Accessories.hpp>
 #include <engine/scene/characters/Animation.hpp>
-#include <engine/scene/characters/Faces.hpp>
-#include <engine/scene/characters/MotionMatching.hpp>
-#include <engine/scene/characters/Retargeting.hpp>
-#include <engine/scene/meshes/MorphTargets.hpp>
 #include <engine/scene/characters/CharacterHold.hpp>
 #include <engine/scene/characters/CharacterOutfits.hpp>
 #include <engine/scene/characters/CharacterState.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Device.hpp>
+#include <engine/scene/characters/Faces.hpp>
 #include <engine/scene/characters/Fidelity.hpp>
 #include <engine/scene/characters/Input.hpp>
+#include <engine/scene/characters/InputAutomation.hpp>
 #include <engine/scene/characters/Intent.hpp>
 #include <engine/scene/characters/LocalIntent.hpp>
+#include <engine/scene/characters/MotionMatching.hpp>
 #include <engine/scene/characters/MotorRigs.hpp>
 #include <engine/scene/characters/Ragdoll.hpp>
+#include <engine/scene/characters/Retargeting.hpp>
 #include <engine/scene/characters/RootMotion.hpp>
 #include <engine/scene/characters/ToolActivation.hpp>
 #include <engine/scene/characters/Tools.hpp>
@@ -70,6 +71,8 @@
 #include <engine/scene/deform/MeshDeformers.hpp>
 #include <engine/scene/deform/MeshTracker.hpp>
 #include <engine/scene/deform/SoftBody.hpp>
+#include <engine/scene/devices/VirtualDeviceTrace.hpp>
+#include <engine/scene/devices/VirtualDevices.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
@@ -83,8 +86,8 @@
 #include <engine/scene/environment/PhysicalParticleField.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
-#include <engine/scene/environment/WaterBody.hpp>
 #include <engine/scene/environment/VectorField.hpp>
+#include <engine/scene/environment/WaterBody.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
 #include <engine/scene/environment/WeatherCompute.hpp>
 #include <engine/scene/environment/WeatherVortex.hpp>
@@ -96,6 +99,7 @@
 #include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/scene/materials/SurfaceTable.hpp>
+#include <engine/scene/meshes/MorphTargets.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
 #include <engine/scene/portals/BodyIdentity.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
@@ -1151,13 +1155,14 @@ namespace engine::scene {
 		void ReadCloudShadows(core::ByteReader &reader, void *destination, size_t count) {
 			auto *shadows = static_cast<CloudShadows *>(destination);
 			for (size_t index = 0; index < count; index++) {
-				CloudShadows &shadow = shadows[index];
+				CloudShadows shadow;
 				shadow.Strength = reader.ReadFloat();
 				shadow.DistanceMetres = reader.ReadFloat();
 				shadow.Resolution = reader.ReadUInt32();
 				shadow.Cascades = reader.ReadUInt32();
 				shadow.UpdateSeconds = reader.ReadFloat();
 				shadow.Enabled = reader.ReadBool();
+				shadows[index] = Clamped(shadow);
 			}
 		}
 
@@ -1444,6 +1449,13 @@ namespace engine::scene {
 			for (size_t index = 0; index < count; index++) {
 				values[index] = LocalTransparency{};
 			}
+		}
+
+		void WriteLocalReveals(core::ByteWriter &, const void *, size_t) {}
+
+		// A restored world has no viewer yet, so nothing is revealed: a share of 0.
+		void ReadLocalReveals(core::ByteReader &, void *destination, size_t count) {
+			std::fill_n(static_cast<LocalReveal *>(destination), count, LocalReveal{0.0f});
 		}
 
 		// **A `RenderedSignature` is derived state, and its serialisation says
@@ -2478,15 +2490,15 @@ namespace engine::scene {
 		 "Process-local, so its saved form is empty.",
 		 true},
 		{"scene.ViewEye",
-		 "Temporary per-view camera frame used during presentation without changing the camera's "
-		 "authored transform.",
+		 "Temporary per-view camera frame, and lens when the host brings one, used during presentation "
+		 "without changing what the camera was authored with.",
 		 true},
 		{"scene.ViewportPoints",
 		 "Resource: the live camera's image in the logical pixels the interface and the pointer use, on "
 		 "a display where those are not physical ones. Answers `Camera.ViewportSize`. Never saved.",
 		 true},
 		{"scene.PresentedView",
-		 "The eye, field of view and image size a host last presented one camera through, kept "
+		 "The eye, lens and image size a host last presented one camera through, kept "
 		 "between frames so `Camera:ViewportPointToRay` maps the pointer through the drawn view. "
 		 "Never saved.",
 		 true},
@@ -2522,7 +2534,8 @@ namespace engine::scene {
 		 "On a `MotionDatabase` instance: the baked pose library a `MotionMatcher` searches. Stays with the "
 		 "authority."},
 		{"scene.MotionMatcher",
-		 "The searching half of a `MotionMatcher` track: which library, what movement to follow and how often "
+		 "The searching half of a `MotionMatcher` track: which library, what movement to follow and how "
+		 "often "
 		 "to look."},
 		{"scene.MotionMatcherState",
 		 "What a `MotionMatcher` is doing on the machine that searches: its planned movement, its last cost "
@@ -2532,19 +2545,27 @@ namespace engine::scene {
 		 "On a `RetargetProfile` instance: two rigs and the bones that follow each other, for baking one "
 		 "rig's clips for the other."},
 		{"scene.MorphTargets",
-		 "Beside an `EditableMesh`: the shapes it can move toward, each the vertices it moves and by how much."},
+		 "Beside an `EditableMesh`: the shapes it can move toward, each the vertices it moves and by how "
+		 "much."},
 		{"scene.MorphWeights",
 		 "The morph target weights authored on a part; a target not listed keeps the mesh's own default."},
 		{"scene.FaceController",
 		 "On a `FaceController` under a part: its expression, mouth shape and blinking."},
-		{"scene.FacePoses", "The face shapes one `FaceController` adds to or puts in place of the built-in ones."},
+		{"scene.FacePoses",
+		 "The face shapes one `FaceController` adds to or puts in place of the built-in ones."},
 		{"scene.FaceSpeech", "The line a `FaceController` is saying: timed mouth shapes from a tick."},
-		{"scene.FaceBlends", "How far each shape of each face has come in, between frames; never saved.", true},
-		{"scene.MorphPoses", "The morph target weights each part shows this frame; never saved or sent.", true},
+		{"scene.FaceBlends",
+		 "How far each shape of each face has come in, between frames; never saved.",
+		 true},
+		{"scene.MorphPoses",
+		 "The morph target weights each part shows this frame; never saved or sent.",
+		 true},
 		{"scene.FootLockController",
 		 "On a `FootLockController`: keeps planted feet where they landed and fits the stride to the body's "
 		 "speed."},
-		{"scene.FootLocks", "Where each `FootLockController` is holding each foot; never saved or sent.", true},
+		{"scene.FootLocks",
+		 "Where each `FootLockController` is holding each foot; never saved or sent.",
+		 true},
 		{"scene.AnimationTrackLayer",
 		 "A track's optional bone mask (saved bone names and their revision) and sync group, on tracks "
 		 "that use either."},
@@ -2612,9 +2633,10 @@ namespace engine::scene {
 		 "detail, deterministic seed, generator shader and bounded ray-march quality for the resident "
 		 "environment texture."},
 		{"scene.CloudShadows",
-		 "Sun shadow settings on a `CloudShadows` child of the drawn cloud: strength, distance, "
-		 "resolution, cascades and update rate. Present, it replaces the drawn weather's own shadow "
-		 "settings, or the defaults of a cloud without weather; disabled, clouds cast no shadow."},
+		 "A cloud's own sun shadow settings: strength, distance, resolution, cascades and update rate. "
+		 "Added when a shadow property of a `CloudCompute` is written. Present, it replaces the drawn "
+		 "weather's own shadow settings, or the defaults of a cloud without weather; disabled, clouds cast "
+		 "no shadow."},
 		{"scene.CloudSource",
 		 "On a `CloudCompute`: the `WeatherCompute` whose field it draws with its own look, every "
 		 "`Clouds` and `CloudCompute` property laid over the field as presentation relative to the "
@@ -2941,6 +2963,23 @@ namespace engine::scene {
 		 "Resource: which shard of a distributed world this is and who owns every cell. Saved and never "
 		 "sent.",
 		 true},
+		{"scene.LocalReveal",
+		 "On a part whose `Visible` is off: how much of it this machine draws all the same. The streamer "
+		 "puts it on what stands in for a cell that is not loaded.",
+		 true},
+		{"scene.AutomationState",
+		 "Resource: the emulated input a world's scripts asked for and have not been fed yet, and what "
+		 "it holds down. The host feeds it to its input adapter. Never saved or sent.",
+		 true},
+		{"scene.VirtualDevicePlayback",
+		 "Resource: the recorded device samples and cancellations a world plays instead of live ones, and "
+		 "how far it has come. Never saved or sent.",
+		 true},
+		{"scene.VirtualDeviceRegistry",
+		 "Resource: the virtual devices scripts and host bridges feed, with their definitions, committed "
+		 "values, status and recent changes, which each script runtime reads with a cursor. Never saved "
+		 "or sent.",
+		 true},
 		{"scene.ShardPassenger",
 		 "On a `Player` in a shard: the secret its client claims it with in the next shard, whether the "
 		 "client can go there yet, and the last input it had. Saved and never sent.",
@@ -3227,6 +3266,14 @@ namespace engine::scene {
 		 "Resource: how many surface panes may be drawn at once, from zero upward. Set through the "
 		 "`workspace.MaxSurfaces` property.",
 		 true},
+		{"scene.SurfaceMasks",
+		 "The surface masks painted on a part or on the terrain: per mask, the painted tiles by facing, "
+		 "depth and place, and the size and cell they were laid out at.",
+		 false},
+		{"scene.SurfaceMaskTable",
+		 "Resource: the surface masks this world names and the colour each is shown in, with the count "
+		 "their revisions are drawn from.",
+		 true},
 		{"scene.SurfaceTable",
 		 "Resource: the world's material table, mapping a `Surface::Material` name to its friction, "
 		 "restitution, rolling resistance, combine modes and conveyor velocity, plus the contact rules "
@@ -3373,6 +3420,10 @@ namespace engine::scene {
 		 "Tag on an instance that is `Workspace` or below it. Derived by `SyncWorldMembership` on each "
 		 "host; never authored, saved or replicated.",
 		 true},
+		{"scene.HostDerived",
+		 "Tag on a part every host makes for itself from a replicated recipe, such as a chunk of "
+		 "generated ground or a plant's trunk. An authority's physics takes it in although it is local.",
+		 true},
 		{"scene.Unpresented",
 		 "Tag on an instance that is neither in `Workspace` nor a `ViewportFrame` or inside one: never "
 		 "shown, so nothing animates or skins it. Derived by `SyncWorldMembership` on each host; never "
@@ -3443,6 +3494,13 @@ namespace engine::scene {
 		{"scene.ScreenSpaceReflectionSettings",
 		 "`Lighting.ScreenSpaceReflections`: whether screen-space reflections trace off, at half or at "
 		 "full resolution; a service without one traces none."},
+		{"scene.RenderingProfileSettings",
+		 "`Lighting.RenderingProfile`: the frame a host draws this world with, by name; a service "
+		 "without one leaves the world its own setting. Presentation only."},
+		{"scene.LocalRenderingProfile",
+		 "Resource: the frame a script on a joined machine picked for that machine alone, before the one the "
+		 "server sends. Never saved or replicated.",
+		 true},
 	};
 
 	void RegisterSceneComponents() {
@@ -3559,6 +3617,7 @@ namespace engine::scene {
 		ecs::Components::Register<LocalTransparency>(
 			"scene.LocalTransparency", WriteLocalTransparencies, ReadLocalTransparencies
 		);
+		ecs::Components::Register<LocalReveal>("scene.LocalReveal", WriteLocalReveals, ReadLocalReveals);
 		ecs::Components::Register<SurfaceCamera>("scene.SurfaceCamera");
 		ecs::Components::Register<RenderCamera>("scene.RenderCamera");
 
@@ -4407,10 +4466,32 @@ namespace engine::scene {
 		// Appended for the same reason: the bodies gravity passes over. Written
 		// at admission and cleared as the tick ends, so nothing is saved.
 		RegisterUnsaved<ParkedMotion>("scene.ParkedMotion");
+		RegisterUnsaved<VirtualDeviceRegistry>("scene.VirtualDeviceRegistry");
+		// Appended for the same reason: painted surface masks.
+		RegisterSurfaceMaskComponents();
+		ecs::Components::Register<HostDerived>("scene.HostDerived");
 		// Appended for the same reason: plants held as batches.
 		RegisterFoliageComponents();
+		RegisterUnsaved<AutomationState>("scene.AutomationState");
+		RegisterUnsaved<VirtualDevicePlayback>("scene.VirtualDevicePlayback");
 		// Appended for the same reason: what a material graph was baked into.
 		ecs::Components::Register<BakedShader>("scene.BakedShader", WriteBakedShaders, ReadBakedShaders);
+		// Appended for the same reason.
+		ecs::Components::Register<RenderingProfileSettings>(
+			"scene.RenderingProfileSettings",
+			[](core::ByteWriter &writer, const void *source, size_t count) {
+				const auto *settings = static_cast<const RenderingProfileSettings *>(source);
+				for (size_t index = 0; index < count; index++)
+					writer.WriteName(settings[index].Profile);
+			},
+			[](core::ByteReader &reader, void *destination, size_t count) {
+				auto *settings = static_cast<RenderingProfileSettings *>(destination);
+				for (size_t index = 0; index < count; index++)
+					settings[index].Profile = reader.ReadName();
+			}
+		);
+		// Appended for the same reason.
+		RegisterUnsaved<LocalRenderingProfile>("scene.LocalRenderingProfile");
 		// Appended for the same reason: water bodies and what floats on them.
 		RegisterWaterComponents();
 		// Appended for the same reason: motion matching, retargeting, faces and feet.

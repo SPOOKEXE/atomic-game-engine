@@ -74,6 +74,7 @@ namespace engine::bake {
 		std::function<bool(std::span<const std::byte> bytes, RobloxModel &out, ImportNote &failure)> Scene;
 	};
 
+	// The importers a caller can use, in the order they are asked.
 	class ImporterRegistry {
 	  public:
 		// The formats this module reads itself.

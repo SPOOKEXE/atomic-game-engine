@@ -115,6 +115,7 @@ namespace engine::water {
 	// Cross-sections one river may have.
 	inline constexpr size_t MAX_CHANNEL_SECTIONS = 1024;
 
+	// Every body of water in a world, ready to be asked about places at one moment.
 	struct WaterField {
 		// In entity order.
 		std::vector<CompiledWater> Bodies;

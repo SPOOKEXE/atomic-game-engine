@@ -549,7 +549,7 @@ namespace engine::replication {
 				if (UserMessages) {
 					core::ByteReader reader(message);
 					Message read;
-					if (ReadMessage(reader, read)) {
+					if (ReadMessage(reader, read, MessageNames::Known)) {
 						UserMessages(peer.Client, read.User.Bytes);
 					}
 				}

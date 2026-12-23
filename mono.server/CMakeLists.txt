@@ -21,8 +21,10 @@ mono_add_library(server
 		# Factory scripts probe effect components after the component table is sealed.
 		# Register their stable names during server startup, before any world runs.
 		Engine::effects
+		Engine::inputactions
 		Engine::water
 		Engine::weather
+		Engine::vegetation
 
 		# L13, `shared`. The Model Context Protocol surface, opened only when
 		# `--mcp-port` asks for it.
@@ -140,5 +142,5 @@ mono_add_program(server
 
 # The product MCP contract suite speaks the loopback wire directly.
 if(TARGET test_server)
-	target_link_libraries(test_server PRIVATE Vendor::asio Vendor::json)
+	target_link_libraries(test_server PRIVATE Vendor::asio Vendor::json Vendor::mbedtls)
 endif()

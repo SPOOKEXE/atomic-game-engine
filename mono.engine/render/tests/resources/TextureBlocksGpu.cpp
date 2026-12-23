@@ -4,12 +4,16 @@
 // that a cooked texture draws and that the reader agrees with real hardware.
 
 #include "../RenderFixture.hpp"
+#include "RendererAccess.hpp"
+#include "RendererState.hpp"
 
 #include <engine/assets/TextureBlocks.hpp>
 #include <engine/core/Random.hpp>
+#include <engine/render/resources/TextureStreaming.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <array>
 
@@ -59,6 +63,10 @@ TEST_CASE("block compressed textures sample as their decoded pixels", "[render][
 	fixture.Initialise();
 	const core::Name owner("texture-blocks");
 	uint32_t salt = 1;
+	// Whole at once, and then a row or two of blocks a frame from the smallest levels up.
+	const bool streamed = GENERATE(false, true);
+	INFO("streamed " << streamed);
+	if (streamed) render::SetTextureStreaming(fixture.Render, 64 * 1024 * 1024, 100, 4);
 	for (const TextureFormat format :
 		 {TextureFormat::BC1_SRGB,
 		  TextureFormat::BC1_UNORM,
@@ -88,6 +96,13 @@ TEST_CASE("block compressed textures sample as their decoded pixels", "[render][
 		}
 		const core::Name name("blocks-" + std::to_string(static_cast<int>(format)) + ".atex");
 		REQUIRE(fixture.Render.AddTexture(name, image, owner));
+		if (streamed) {
+			CHECK(render::TextureStreaming(fixture.Render, name, owner).Resident > 0);
+			render::PrewarmTexture(fixture.Render, name, 0, 100, owner);
+			for (int frame = 0; frame < 60; ++frame)
+				render::RendererAccess::State(fixture.Render)->Textures.UpdateStreaming();
+			REQUIRE(render::TextureStreaming(fixture.Render, name, owner).Resident == 0);
+		}
 		const auto copy = render::test::SampledCopy(
 			fixture.Render,
 			static_cast<SDL_GPUTexture *>(fixture.Render.TextureHandle(name, owner)),

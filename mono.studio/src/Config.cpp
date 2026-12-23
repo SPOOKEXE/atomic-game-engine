@@ -139,6 +139,10 @@ namespace studio {
 		return Root() / leaf;
 	}
 
+	std::filesystem::path InputProfileFolder() {
+		return (RootOverridden() ? Root() : Root().parent_path()) / "input";
+	}
+
 	bool EnsureConfigRoot() {
 		std::error_code failed;
 

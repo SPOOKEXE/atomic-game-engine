@@ -61,7 +61,7 @@ server.ClientConnected:Connect(function(client)
 end)
 report.Opened:Connect(function()
 	local ok, why = pcall(function()
-		sockets:Connect("ws://127.0.0.1:$PORT/")
+		sockets:Connect("ws://127.0.0.2:$PORT/")
 	end)
 	report:Send("port " .. server.Port)
 	report:Send(`{ok} {why}`)
@@ -86,7 +86,7 @@ server.ClientConnected.Connect((client) => {
 report.Opened.Connect(() => {
 	let why = "true";
 	try {
-		sockets.Connect("ws://127.0.0.1:$PORT/");
+		sockets.Connect("ws://127.0.0.2:$PORT/");
 	} catch (error) {
 		why = "false " + error;
 	}
@@ -115,6 +115,12 @@ local ok, why = pcall(function()
 	return game:GetService("WebSocketService"):Listen(0).Port > 0
 end)
 workspace:SetAttribute("Answer", tostring(ok) .. " " .. tostring(why))
+task.spawn(function()
+	local _, refusal = pcall(function()
+		return game:GetService("HttpService"):GetAsync("http://localhost:1/")
+	end)
+	workspace:SetAttribute("Request", tostring(refusal))
+end)
 )";
 
 	std::filesystem::path ServerProgram() {
@@ -181,11 +187,11 @@ workspace:SetAttribute("Answer", tostring(ok) .. " " .. tostring(why))
 		return path;
 	}
 
-	std::string AnswerOf(server::Server &host) {
+	std::string AnswerOf(server::Server &host, const char *name = "Answer") {
 		std::string answer;
 		host.Worlds().Enter(host.Primary(), [&](ecs::Store &store) {
 			ecs::AttributeValue value;
-			if (ecs::GetAttribute(store, scene::WorkspaceOf(store), core::Name("Answer"), value))
+			if (ecs::GetAttribute(store, scene::WorkspaceOf(store), core::Name(name), value))
 				answer = value.String;
 		});
 		return answer;
@@ -239,7 +245,7 @@ TEST_CASE("a server process lets its game talk over websockets when told to", "[
 			REQUIRE(desk.Said[game][0].starts_with("words port "));
 			CHECK(desk.Said[game][1].starts_with("words false"));
 			CHECK(
-				desk.Said[game][1].find("--websocket-connect 127.0.0.1:" + std::to_string(port)) !=
+				desk.Said[game][1].find("--websocket-connect 127.0.0.2:" + std::to_string(port)) !=
 				std::string::npos
 			);
 
@@ -302,7 +308,9 @@ TEST_CASE("a server process lets its game talk over websockets when told to", "[
 	std::filesystem::remove_all(directory, ignored);
 }
 
-TEST_CASE("a replay opens no websockets and claims no end state for them", "[server][websocket][replay]") {
+TEST_CASE(
+	"a replay reaches nothing outside and claims no end state for it", "[server][websocket][http][replay]"
+) {
 	const auto directory = std::filesystem::temp_directory_path() / "server-e2e-websocket-replay";
 	std::filesystem::create_directories(directory);
 	server::Options options;
@@ -312,12 +320,13 @@ TEST_CASE("a replay opens no websockets and claims no end state for them", "[ser
 	options.Unpaced = true;
 
 	std::string error;
-	engine::game::WebSocketAccess access;
-	REQUIRE(access.AddListener("0", error));
+	engine::game::ScriptNetwork access;
+	REQUIRE(access.WebSockets.AddListener("0", error));
+	REQUIRE(engine::game::AddDestination(access.Requests, "localhost:1", error));
 	for (const bool allowed : {true, false}) {
 		CAPTURE(allowed);
 		options.RecordPath = directory / (allowed ? "allowed.rec" : "refused.rec");
-		options.WebSockets = allowed ? access : engine::game::WebSocketAccess{};
+		options.ScriptAccess = allowed ? access : engine::game::ScriptNetwork{};
 		{
 			server::Server host;
 			REQUIRE(host.Initialise(options));
@@ -326,10 +335,13 @@ TEST_CASE("a replay opens no websockets and claims no end state for them", "[ser
 			INFO(answer);
 			CHECK((answer == "true true") == allowed);
 			CHECK((answer.find("this host allows no WebSockets") != std::string::npos) == !allowed);
+			const std::string request = AnswerOf(host, "Request");
+			INFO(request);
+			CHECK((request.find("this host allows no requests") != std::string::npos) == !allowed);
 			host.Shutdown();
 		}
 
-		// What a socket brings is not recorded, so there is no end to compare.
+		// What comes from outside is not recorded, so there is no end to compare.
 		std::ifstream file(options.RecordPath, std::ios::binary);
 		const std::vector<char> bytes{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
 		core::ByteReader reader(std::as_bytes(std::span(bytes)));
@@ -340,13 +352,14 @@ TEST_CASE("a replay opens no websockets and claims no end state for them", "[ser
 		// The person replaying may allow what they like.
 		server::Options again;
 		again.ReplayPath = options.RecordPath;
-		again.WebSockets = access;
+		again.ScriptAccess = access;
 		server::Server host;
 		REQUIRE(host.Initialise(again));
 		const server::RunSummary summary = host.Run();
 		CHECK(summary.Ticks == 20);
 		CHECK_FALSE(summary.Failed);
 		CHECK(AnswerOf(host).find("this host allows no WebSockets") != std::string::npos);
+		CHECK(AnswerOf(host, "Request").find("this host allows no requests") != std::string::npos);
 		host.Shutdown();
 	}
 	std::error_code ignored;

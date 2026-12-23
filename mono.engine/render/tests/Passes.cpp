@@ -1131,6 +1131,9 @@ TEST_CASE("built-in capability fallbacks compile into the graph backend", "[rend
 			 std::pair{Name("Eye#1"), engine::graph::DefaultEyeDocument()},
 			 std::pair{Name("Tier B#1"), engine::graph::DefaultPbrTierBDocument()},
 			 std::pair{Name("Tier C#1"), engine::graph::DefaultForwardTierCDocument()},
+			 std::pair{Name("2D#1"), *engine::graph::BuiltinFrame(Name("Default 2D"))},
+			 std::pair{Name("Orthographic#1"), *engine::graph::BuiltinFrame(Name("Default Orthographic"))},
+			 std::pair{Name("Pseudo 3D#1"), *engine::graph::BuiltinFrame(Name("Default Pseudo 3D"))},
 		 }) {
 		RenderGraph graph;
 		Name offender;

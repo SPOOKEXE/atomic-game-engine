@@ -327,7 +327,7 @@ namespace studio {
 
 	const PipelineDocument *RenderPipelineCatalogue::Document(Name name) const {
 		const PipelineDocument *held = Set.Find(name);
-		return held != nullptr ? held : BuiltinSubgraph(name);
+		return held != nullptr ? held : BuiltinDocument(name);
 	}
 
 	bool RenderPipelineCatalogue::ShowBoundary(const ang::Graph &graph) {

@@ -88,7 +88,7 @@ namespace studio {
 			slot.Presented = true;
 			slot.PresentedWorld = editor.Active;
 			slot.PresentedFrame = camera;
-			slot.PresentedFieldOfView = 1.5707963267948966f;
+			slot.PresentedLens.FieldOfViewRadians = 1.5707963267948966f;
 		}
 		static std::optional<engine::core::RayHit>
 		Cast(Editor &editor, const engine::core::Ray &ray, std::span<const Entity> ignore) {
@@ -262,6 +262,7 @@ namespace {
 		studio::PanelProjection result;
 		result.Matrix = scene::ResolveCamera(frame, lens, 2).ViewProjection;
 		result.Eye = frame.Position;
+		result.Lens = lens;
 		result.ImageMin = {60, 25};
 		result.ImageSize = {800, 400};
 		result.RenderSize = {800, 400};

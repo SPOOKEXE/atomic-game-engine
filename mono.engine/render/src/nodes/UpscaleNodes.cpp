@@ -154,7 +154,7 @@ namespace engine::render {
 					 .Current = view.ViewProjection,
 					 .Previous = view.PreviousViewProjection,
 					 .Before = {view.Wind, view.WindClock},
-					 .Focal = 0.5f * height * std::abs(Prepared.Matrices.Projection[1][1])},
+					 .Focal = 0.5f * height * Input.VisibilityViewer.Zoom},
 					PackTargetFormats(target.Format, depth.Format)
 				);
 			if (rows) {

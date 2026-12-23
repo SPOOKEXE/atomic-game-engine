@@ -55,6 +55,21 @@ namespace engine::render {
 			return 0.5f * std::sqrt(x * x + y * y + z * z);
 		}
 
+		// The side of a texture that one unit of these triangles covers, by area.
+		float UvDensityOf(const assets::MeshData &mesh, uint32_t first, uint32_t count) {
+			double surface = 0, covered = 0;
+			for (uint32_t index = first; index + 2 < first + count; index += 3) {
+				const auto &a = mesh.Vertices[mesh.Indices[index]].TexCoord;
+				const auto &b = mesh.Vertices[mesh.Indices[index + 1]].TexCoord;
+				const auto &c = mesh.Vertices[mesh.Indices[index + 2]].TexCoord;
+				const float twice = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+				if (!std::isfinite(twice)) continue;
+				covered += 0.5 * std::abs(twice);
+				surface += TriangleArea(mesh, index);
+			}
+			return surface > 0 ? static_cast<float>(std::sqrt(covered / surface)) : 0.0f;
+		}
+
 		void AddClusters(MeshEntry &entry, const assets::MeshData &mesh) {
 			const auto addRange = [&](uint32_t first, uint32_t count, uint32_t material) {
 				for (uint32_t offset = 0; offset < count; offset += CLUSTER_TRIANGLES * 3u) {
@@ -457,6 +472,7 @@ namespace engine::render {
 			run.IndexCount = submesh.IndexCount;
 			run.VertexOffset = entry.Whole.VertexOffset;
 			entry.Runs.push_back(run);
+			entry.RunUvDensity.push_back(UvDensityOf(mesh, submesh.FirstIndex, submesh.IndexCount));
 
 			// Intern asset names at the renderer boundary.
 			entry.Textures.push_back(submesh.Texture.empty() ? core::Name() : core::Name(submesh.Texture));
@@ -467,6 +483,7 @@ namespace engine::render {
 				submesh.BaseColour[3],
 			});
 		}
+		entry.UvDensity = UvDensityOf(mesh, 0, static_cast<uint32_t>(mesh.Indices.size()));
 		AddClusters(entry, mesh);
 
 		std::copy(
@@ -551,6 +568,7 @@ namespace engine::render {
 				submesh.IndexCount,
 				0,
 			});
+			entry.RunUvDensity.push_back(0.0f);
 			entry.Textures.push_back(submesh.Texture.empty() ? core::Name() : core::Name(submesh.Texture));
 			entry.Colours.push_back({
 				submesh.BaseColour[0],
@@ -613,6 +631,11 @@ namespace engine::render {
 						static_cast<ptrdiff_t>((firstRecord + record) * 16 + channel * 4)
 				);
 			MarkDirty(DirtyAttributes, firstRecord, patch.Count);
+		}
+
+		if (!patch.TexCoords.empty()) {
+			entry.UvDensity = 0.0f;
+			std::fill(entry.RunUvDensity.begin(), entry.RunUvDensity.end(), 0.0f);
 		}
 
 		if (!patch.Positions.empty()) {

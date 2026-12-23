@@ -65,8 +65,8 @@
 #include "StreamingMethods.hpp"
 #include "ToolMethods.hpp"
 #include "VehicleMethods.hpp"
-#include "WeatherMethods.hpp"
 #include "WaterMethods.hpp"
+#include "WeatherMethods.hpp"
 #include "WetnessMethods.hpp"
 
 #include <engine/assets/Animation.hpp>

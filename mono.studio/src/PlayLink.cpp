@@ -223,7 +223,9 @@ namespace studio {
 				// Replicas present received state and run the client's own scripts;
 				// they do not simulate. The runtime is held by the scheduler, which
 				// drops it with the world.
-				ReplicaRuntime_ = client::BuildReplicatedWorld(store, systems, interpolation, limits);
+				const auto runtime = client::BuildReplicatedWorld(store, systems, interpolation, limits);
+				if (runtime != nullptr && Breakpoints != nullptr) runtime->Debug().Adopt(*Breakpoints);
+				ReplicaRuntime_ = runtime;
 			}
 		);
 
@@ -479,6 +481,7 @@ namespace studio {
 				return {};
 			}
 			auto next = std::make_unique<PlayLink>();
+			next->SetBreakpoints(Breakpoints);
 			if (!next->StartAfterPortal(universe, *this, tickRate, error)) {
 				return {};
 			}

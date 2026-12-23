@@ -21,11 +21,14 @@
 // @tier L9 · shared
 
 #include <engine/script/AffordanceService.hpp>
+#include <engine/script/AutomationService.hpp>
 #include <engine/script/DataSceneService.hpp>
 #include <engine/script/NodeGraphService.hpp>
 #include <engine/script/ProceduralService.hpp>
 #include <engine/script/ServiceCatalogue.hpp>
 #include <engine/script/UpdateCadenceService.hpp>
+#include <engine/script/VegetationService.hpp>
+#include <engine/script/VirtualDeviceService.hpp>
 
 #include <array>
 #include <cstring>
@@ -43,7 +46,7 @@ namespace engine::script {
 		// studio row installs after the debugger pointer is set and before
 		// `luaL_sandbox` freezes the globals - which is why it is walked in a
 		// second pass rather than moved up the list.
-		constexpr std::array<Row, 23> ROWS{{
+		constexpr std::array<Row, 28> ROWS{{
 			// --- the bus, which is the only route out of a world ---------------
 			//
 			// **All four described once since v0.16, and the last of them is what
@@ -160,6 +163,8 @@ namespace engine::script {
 			{{"CollectionService", ServiceAvailability::Always, ServiceLanguages::Both},
 			 CollectionServiceSurface},
 
+			{{"MaskService", ServiceAvailability::Always, ServiceLanguages::Both}, MaskServiceSurface},
+
 			{{"HttpService", ServiceAvailability::Always, ServiceLanguages::Both}, HttpServiceSurface},
 
 			// --- the two that step on the tick ---------------------------------
@@ -192,10 +197,30 @@ namespace engine::script {
 			  ServiceLanguages::Both,
 			  ScriptCapabilities::World},
 			 AffordanceServiceSurface},
+			{{"VegetationService",
+			  ServiceAvailability::Always,
+			  ServiceLanguages::Both,
+			  ScriptCapabilities::World},
+			 VegetationServiceSurface},
 			{{"ProceduralService", ServiceAvailability::Always, ServiceLanguages::Both},
 			 ProceduralServiceSurface},
 			{{"NodeGraphService", ServiceAvailability::Always, ServiceLanguages::Both},
 			 NodeGraphServiceSurface},
+			{{"VirtualDeviceService",
+			  ServiceAvailability::Always,
+			  ServiceLanguages::Both,
+			  ScriptCapabilities::Input},
+			 VirtualDeviceServiceSurface},
+			{{"AutomationService",
+			  ServiceAvailability::Always,
+			  ServiceLanguages::Both,
+			  ScriptCapabilities::Automation},
+			 AutomationServiceSurface},
+			{{"InputActionService",
+			  ServiceAvailability::Always,
+			  ServiceLanguages::Both,
+			  ScriptCapabilities::Input},
+			 InputActionServiceSurface},
 
 			// No capability of its own. What a script may reach is the host's list
 			// of addresses, and an empty list refuses with a reason.

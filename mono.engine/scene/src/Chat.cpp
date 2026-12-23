@@ -25,7 +25,8 @@ namespace engine::scene {
 
 	ecs::Entity FindChatChannel(const ecs::Store &store, std::string_view name) {
 		const ecs::Entity service = ChatServiceOf(store);
-		// A client says which channel it means, and a name is kept for ever.
+		// A name is kept as long as the process and this one may be a client's text,
+		// so one that names nothing yet is not made.
 		if (service == ecs::NULL_ENTITY || name.empty() || !core::Name::Exists(name)) return ecs::NULL_ENTITY;
 		const core::Name wanted(name);
 		ecs::Entity found = ecs::NULL_ENTITY;

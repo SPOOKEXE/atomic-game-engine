@@ -1566,8 +1566,10 @@ namespace engine::script {
 			// what every other lookup on this surface answers with - see
 			// `ReturnInstance`. A promise resolving to `undefined` would read as
 			// one nobody gave a value to.
-			JSValue child =
-				resumption.Child == ecs::NULL_ENTITY ? JS_NULL : MakeJsInstance(context, resumption.Child);
+			JSValue child = resumption.Met ? JS_NewBool(context, *resumption.Met)
+							: resumption.Child == ecs::NULL_ENTITY
+								? JS_NULL
+								: MakeJsInstance(context, resumption.Child);
 
 			// **Taken off the context whether or not it is reported**, which is
 			// what `ExceptionOf` does: a pending exception left there would
@@ -2313,6 +2315,7 @@ namespace engine::script {
 		// `Tween`, and a class registered after the service that answers with one
 		// would be a class id of zero at the first call.
 		OpenJsTweenHandle(context);
+		OpenJsVirtualDeviceHandles(context);
 
 		// **The services, from the catalogue.** `ServiceCatalogue.hpp` carries
 		// the argument: which services exist is one fact and it was two lists,

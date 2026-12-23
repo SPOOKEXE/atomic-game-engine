@@ -65,9 +65,8 @@ namespace engine::script {
 			"Invoke",
 			"Display"
 		};
-		if (ReadOnlyMethodName(method) || std::ranges::any_of(READS, [&](std::string_view prefix) {
-				return method.starts_with(prefix);
-			}))
+		if (ReadOnlyMethodName(method) ||
+			std::ranges::any_of(READS, [&](std::string_view prefix) { return method.starts_with(prefix); }))
 			return {};
 		return ShardCopyRefusal(store, instance);
 	}

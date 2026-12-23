@@ -160,7 +160,12 @@ TEST_CASE("a copy follows what its shard does to the real one", "[game][shards]"
 	// Nothing here can hold on to a copy.
 	const Entity weld = town.In(0, [&](Store &store) {
 		const Entity made = Make(store, "WeldConstraint", "grip");
-		store.Set(made, scene::WeldConstraint{.Part0 = store.FindFirstChild(scene::WorkspaceOf(store), "mine"), .Part1 = sign});
+		store.Set(
+			made,
+			scene::WeldConstraint{
+				.Part0 = store.FindFirstChild(scene::WorkspaceOf(store), "mine"), .Part1 = sign
+			}
+		);
 		return made;
 	});
 	town.Tick(2);
@@ -179,7 +184,9 @@ TEST_CASE("a copy follows what its shard does to the real one", "[game][shards]"
 TEST_CASE("copies that are damaged change nothing, and are asked for again", "[game][shards]") {
 	Halves town([](Store &store) {
 		for (int at = 0; at < 6; at++)
-			(void)Block(store, PostAt(at), {3.0f + static_cast<float>(at), 10.0f, 5.0f}, {1.0f, 1.0f, 1.0f}, true);
+			(void)Block(
+				store, PostAt(at), {3.0f + static_cast<float>(at), 10.0f, 5.0f}, {1.0f, 1.0f, 1.0f}, true
+			);
 		(void)Block(store, "mine", {-5.0f, 10.0f, 5.0f}, {1.0f, 1.0f, 1.0f}, true);
 	});
 	// Asked and answered by hand, before the first tick does it. No question is asked at

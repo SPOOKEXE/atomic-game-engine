@@ -137,7 +137,7 @@ namespace studio::render_pipeline {
 			error = "a subsystem needs a name";
 			return false;
 		}
-		if (set.Find(name) != nullptr || BuiltinSubgraph(name) != nullptr) {
+		if (set.Find(name) != nullptr || BuiltinDocument(name) != nullptr) {
 			error = "a pipeline called " + Tick(name.Text()) + " already exists";
 			return false;
 		}

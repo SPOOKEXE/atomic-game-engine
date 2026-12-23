@@ -144,6 +144,12 @@ namespace studio {
 	// @since v0.12
 	std::filesystem::path ConfigPath(std::string_view leaf);
 
+	// Where this person's own controls are kept: beside the config folder, where the
+	// client keeps them too, or inside a folder given with `SetConfigRoot`.
+	//
+	// @since v0.28
+	std::filesystem::path InputProfileFolder();
+
 	// Creates the config folder if it is not there.
 	//
 	// @return `false` when it could not be created, which is reported once by

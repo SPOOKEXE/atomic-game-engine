@@ -24,18 +24,6 @@ namespace engine::net::websocket {
 	// The `Sec-WebSocket-Accept` that answers a key.
 	std::string AcceptKey(std::string_view key);
 
-	// Whether a host is a DNS name or a literal address, and so safe to write
-	// into a request.
-	bool IsHost(std::string_view host);
-
-	// Whether a request target is one: `/` first, then visible ASCII, no `#`.
-	bool IsTarget(std::string_view target);
-
-	// Whether a name's DNS answer may be used. False for loopback, unspecified,
-	// link-local, multicast and broadcast addresses, IPv4 ones mapped into IPv6
-	// included.
-	bool IsOrdinaryAddress(const Endpoint &address);
-
 	// How a handshake message was judged.
 	struct HandshakeResult {
 		enum class Kind : uint8_t { NeedMore, Accepted, Refused };
@@ -65,8 +53,10 @@ namespace engine::net::websocket {
 	);
 
 	// Writes a client's upgrade request.
+	//
+	// @param authority The `Host` field, from `WriteAuthority`.
 	std::string
-	WriteUpgradeRequest(std::string_view host, uint16_t port, std::string_view target, std::string_view key);
+	WriteUpgradeRequest(std::string_view authority, std::string_view target, std::string_view key);
 
 	// Judges a server's answer to the request that carried `key`.
 	HandshakeResult

@@ -1,14 +1,17 @@
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/core/types/CFrame.hpp>
+#include <engine/core/types/Ray.hpp>
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Entity.hpp>
+#include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Pipeline.hpp>
+#include <engine/physics/Query.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
@@ -486,6 +489,36 @@ TEST_CASE("a block lands on generated terrain and rests there", "[physics][pipel
 
 	CHECK(store.Query<const engine::scene::TerrainChunk>().Count() == 4);
 	CHECK(store.Get<Transform>(block)->Frame.Position.Y == Approx(1.0f).margin(0.1));
+
+	// The ground still holds the block up in a world restored from a snapshot,
+	// and in one whose snapshot is older than the mark that says so.
+	for (const bool marked : {true, false}) {
+		CAPTURE(marked);
+		if (!marked) {
+			std::vector<Entity> chunks;
+			store.Each<const engine::scene::TerrainChunk>(
+				[&](Entity chunk, const engine::scene::TerrainChunk &) { chunks.push_back(chunk); }
+			);
+			for (const Entity chunk : chunks)
+				store.Remove<engine::scene::HostDerived>(chunk);
+		}
+		ByteWriter writer;
+		REQUIRE(store.Save(writer));
+		Store restored("pipeline.terrain.restored");
+		engine::core::ByteReader reader(writer.Bytes());
+		REQUIRE(restored.Load(reader));
+		PreparePhysicsWorld(restored);
+		restored.SetResource(engine::scene::ActiveCamera{eye});
+		REQUIRE(restored.Alive(block));
+		for (int tick = 0; tick < 60; tick++)
+			scheduler.Tick(restored, TICK);
+		CHECK(restored.Query<const engine::scene::TerrainChunk>().Count() == 4);
+		CHECK(restored.Get<Transform>(block)->Frame.Position.Y == Approx(1.0f).margin(0.1));
+		const engine::core::Ray down{Vector3{-6.0f, 5.0f, -6.0f}, -Vector3::YAxis};
+		const auto ground = engine::physics::Raycast(restored, down, 20.0f);
+		REQUIRE(ground.has_value());
+		CHECK(restored.Has<engine::scene::TerrainChunk>(ground->Owner));
+	}
 }
 
 TEST_CASE("parts stored outside Workspace are neither indexed nor moved", "[physics][pipeline]") {
@@ -538,4 +571,65 @@ TEST_CASE("parts stored outside Workspace are neither indexed nor moved", "[phys
 	CHECK_FALSE(store.Has<engine::scene::OutsideWorld>(stored));
 	CHECK(world.DynamicColliders() == 1);
 	CHECK(store.Get<Transform>(stored)->Frame.Position.Y < 5.0f);
+}
+
+TEST_CASE(
+	"an authority collides with the local parts every host derives, and no others", "[physics][pipeline]"
+) {
+	// A trunk grown from a replicated recipe is a local part, as a chunk of
+	// generated ground is. The clients stand the same one, so an authority that
+	// left it out would let a body through what its clients see it stopped by.
+	engine::scene::RegisterSceneClasses();
+	Store store("pipeline.derived");
+	engine::scene::InstallServices(store);
+	PreparePhysicsWorld(store);
+	const Entity workspace = engine::scene::WorkspaceOf(store);
+
+	const auto place = [&](const Vector3 &position) {
+		const Entity entity = store.CreateInstance(engine::scene::PartClass(), "Part");
+		store.Set<Transform>(entity, Transform{CFrame{position}});
+		Collider collider;
+		collider.Extent = Vector3{0.5f, 0.5f, 0.5f};
+		store.Set<Collider>(entity, collider);
+		return entity;
+	};
+	const auto body = [&](const Vector3 &position) {
+		const Entity entity = place(position);
+		store.Set<Motion>(entity, Motion{});
+		store.Set(entity, Simulated{});
+		REQUIRE(store.SetParent(entity, workspace));
+		return entity;
+	};
+	const Entity derived = place(Vector3{0.0f, 0.0f, 0.0f});
+	store.Set(derived, engine::ecs::ClientLocal{});
+	store.Set(derived, engine::scene::HostDerived{});
+	REQUIRE(store.SetParent(derived, workspace));
+	const Entity local = place(Vector3{10.0f, 0.0f, 0.0f});
+	store.Set(local, engine::ecs::ClientLocal{});
+	REQUIRE(store.SetParent(local, workspace));
+	const Entity held = body(Vector3{0.0f, 2.0f, 0.0f});
+	const Entity falls = body(Vector3{10.0f, 2.0f, 0.0f});
+
+	Scheduler scheduler;
+	RegisterPhysicsSystems(scheduler);
+	engine::scene::PrepareGravity(store);
+	engine::scene::RegisterGravitySystem(scheduler);
+	scheduler.Tick(store, TICK);
+	// Now, because a body that has come to rest is indexed with the still ones.
+	CHECK(store.Resource<PhysicsWorld>()->StaticColliders() == 1);
+	for (int tick = 0; tick < 120; tick++)
+		scheduler.Tick(store, TICK);
+
+	CHECK(store.Get<Transform>(held)->Frame.Position.Y == Approx(1.0f).margin(0.05));
+	CHECK(store.Get<Transform>(falls)->Frame.Position.Y < -2.0f);
+
+	// A ray agrees with the bodies about both.
+	const auto across = [&store](float x) {
+		const engine::core::Ray ray{Vector3{x, 0.0f, -5.0f}, Vector3::ZAxis};
+		return engine::physics::Raycast(store, ray, 10.0f);
+	};
+	const auto hit = across(0.0f);
+	REQUIRE(hit.has_value());
+	CHECK(hit->Owner == derived);
+	CHECK_FALSE(across(10.0f).has_value());
 }

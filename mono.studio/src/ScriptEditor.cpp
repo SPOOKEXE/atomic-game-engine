@@ -20,6 +20,7 @@
 #include <nlohmann/json.hpp>
 #include <string>
 #include <string_view>
+#include <studio/BreakpointView.hpp>
 #include <studio/CodeMetrics.hpp>
 #include <studio/Config.hpp>
 #include <studio/Editor.hpp>
@@ -1507,8 +1508,10 @@ namespace studio {
 			lines += character == '\n' ? 1 : 0;
 		}
 
+		// The bar of a measured span has its own strip left of the marks.
+		const float strip = 2.0f * Settings.Scale;
 		const std::string widest = std::to_string(lines);
-		const float width = ImGui::CalcTextSize(widest.c_str()).x + rowHeight + 8.0f;
+		const float width = ImGui::CalcTextSize(widest.c_str()).x + rowHeight + strip + 8.0f;
 
 		ImGui::BeginChild("##gutter", ImVec2(width, area.y), false, ImGuiWindowFlags_NoScrollbar);
 
@@ -1530,7 +1533,10 @@ namespace studio {
 			scroll = code->Scroll.y;
 		}
 
-		const ImVec2 origin = ImGui::GetCursorScreenPos();
+		// The code starts below its field's padding, and so do these rows.
+		ImVec2 origin = ImGui::GetCursorScreenPos();
+		origin.y += ImGui::GetStyle().FramePadding.y;
+		const float markX = origin.x + strip + (rowHeight * 0.5f);
 		ImDrawList *draw = ImGui::GetWindowDrawList();
 
 		// Whether this script could carry one at all. Read once rather than per
@@ -1554,6 +1560,10 @@ namespace studio {
 
 			const bool pressed = ImGui::InvisibleButton("##row", ImVec2(width, rowHeight));
 			const bool hovered = ImGui::IsItemHovered();
+			if (breakable && ImGui::BeginPopupContextItem("##breakpoint-menu")) {
+				DrawGutterMenu(std::string(tab.Path.Text()), line);
+				ImGui::EndPopup();
+			}
 
 			ImGui::PopID();
 
@@ -1566,23 +1576,36 @@ namespace studio {
 				// Filled when it is armed and hollow when it is not, which is
 				// what every editor draws and what makes "switched off" visible
 				// rather than absent.
-				const ImVec2 centre(origin.x + (rowHeight * 0.5f), y + (rowHeight * 0.5f));
-				const ImU32 colour = point->Action == engine::script::BreakAction::Stop
-										 ? IM_COL32(220, 90, 90, 255)
-										 : IM_COL32(220, 160, 60, 255);
+				const ImVec2 centre(markX, y + (rowHeight * 0.5f));
+				const ImU32 colour =
+					Has(point->Action, engine::script::BreakAction::Stop)	? IM_COL32(220, 90, 90, 255)
+					: point->Action == engine::script::BreakAction::Profile ? IM_COL32(90, 170, 220, 255)
+																			: IM_COL32(220, 160, 60, 255);
 
 				if (point->Enabled) {
 					draw->AddCircleFilled(centre, rowHeight * 0.32f, colour);
 				} else {
-					draw->AddCircle(centre, rowHeight * 0.32f, colour, 0, 1.5f);
+					draw->AddCircle(centre, rowHeight * 0.3f, colour, 0, 2.0f);
 				}
 			} else if (hovered && breakable) {
 				// A hollow mark under the cursor, so the column reads as
 				// clickable before anything has been clicked - and not offered
 				// at all on a script no breakpoint could fire in, because an
 				// affordance that refuses when used is worse than none.
-				const ImVec2 centre(origin.x + (rowHeight * 0.5f), y + (rowHeight * 0.5f));
+				const ImVec2 centre(markX, y + (rowHeight * 0.5f));
 				draw->AddCircle(centre, rowHeight * 0.32f, engine::ui::MutedColour(), 0, 1.0f);
+			}
+
+			// A measured span is a bar beside its lines.
+			for (const engine::script::Breakpoint &span : Breakpoints.Breakpoints()) {
+				if (!span.IsSpan() || span.Source != tab.Path.Text()) continue;
+				if (line < std::min(span.Line, span.EndLine) || line > std::max(span.Line, span.EndLine))
+					continue;
+				draw->AddRectFilled(
+					ImVec2(origin.x, y),
+					ImVec2(origin.x + strip, y + rowHeight),
+					span.Enabled ? IM_COL32(90, 170, 220, 255) : engine::ui::MutedColour()
+				);
 			}
 
 			const std::string label = std::to_string(line);
@@ -1826,50 +1849,23 @@ namespace studio {
 	}
 
 	const engine::script::Breakpoint *Editor::BreakpointAt(engine::core::Name path, int line) const {
-		for (const engine::script::Breakpoint &point : Breakpoints.Breakpoints()) {
-			if (point.Line == line && point.Source == path.Text()) {
-				return &point;
-			}
-		}
-		return nullptr;
+		return Breakpoints.Find(path.Text(), line);
 	}
 
 	void Editor::ToggleBreakpoint(engine::core::Name path, int line) {
 		const std::string source(path.Text());
 
-		// **The editor's list is the one that survives a Stop**, and a runtime's
-		// is a copy it was handed at `BeginRun` - so both are written, in that
-		// order. Writing only the live ones would make a breakpoint disappear
-		// the next time somebody pressed Stop.
-		if (BreakpointAt(path, line) != nullptr) {
-			Breakpoints.Remove(source, line);
-
-			for (WorldRun &run : Runs) {
-				if (run.Runtime != nullptr) {
-					run.Runtime->Debug().Remove(source, line);
-				}
-			}
-			return;
-		}
-
 		// **Said once, where they clicked.** A gutter dot that appeared and never
 		// fired would read as the debugger being broken rather than as the
 		// language not being supported, and those are not the same thing to go
 		// and fix.
-		if (const std::string_view refused = engine::script::BreakpointsRefused(source); !refused.empty()) {
+		const std::string_view refused = studio::ToggleBreakpoint(
+			BreakpointsHost(),
+			source,
+			line,
+			BreakStops ? engine::script::BreakAction::Stop : engine::script::BreakAction::Capture
+		);
+		if (!refused.empty())
 			Say("cannot break in " + source + ": " + std::string(refused), engine::core::LogLevel::Warning);
-			return;
-		}
-
-		const engine::script::BreakAction action =
-			BreakStops ? engine::script::BreakAction::Stop : engine::script::BreakAction::Capture;
-
-		Breakpoints.Add(source, line, action);
-
-		for (WorldRun &run : Runs) {
-			if (run.Runtime != nullptr) {
-				run.Runtime->Debug().Add(source, line, action);
-			}
-		}
 	}
 }

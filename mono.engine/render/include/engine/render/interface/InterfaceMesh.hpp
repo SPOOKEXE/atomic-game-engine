@@ -22,8 +22,10 @@
 //
 // @tier L12 · client
 
+#include <engine/core/types/Color3.hpp>
 #include <engine/core/types/Rect.hpp>
 #include <engine/core/types/Vector2.hpp>
+#include <engine/effects/InterfaceParticles.hpp>
 #include <engine/gui/DrawList.hpp>
 #include <engine/gui/ShapeGeometry.hpp>
 #include <engine/render/interface/GlyphAtlas.hpp>
@@ -34,6 +36,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -194,6 +197,23 @@ namespace engine::render {
 		// The element providing a dynamic viewport texture, or null for every
 		// other batch.
 		ecs::Entity Viewport;
+
+		// The emitter whose particles go here, or null for every other batch.
+		//
+		// Such a batch has no indices of its own. The particles move every frame
+		// and this mesh does not, so whoever draws it brings theirs.
+		//
+		// @since v0.28
+		ecs::Entity Particles;
+
+		// What the particles' colours are multiplied by. White and opaque for
+		// every other batch, whose vertices hold theirs already.
+		//
+		// @since v0.28
+		//@{
+		core::Color3 Tint{1.0f, 1.0f, 1.0f};
+		float Opacity = 1.0f;
+		//@}
 
 		// The canvas this batch belongs to. A backend uses this to keep screen
 		// pixels out of a world-space collector and vice versa.
@@ -407,4 +427,25 @@ namespace engine::render {
 		gui::ShapeTriangles Shape;
 		gui::ShapeTriangles Pieces;
 	};
+
+	// Adds two triangles' worth of corners, four to a quad, for each particle of an
+	// emitter's batch. A backend draws them with the indices 0 1 2 0 2 3 of each quad.
+	//
+	// @param side  Cells across and down the texture. At 1 the texture's own cell is
+	//              used, so that an animated picture plays as it does anywhere else.
+	// @param cell  The texture's own cell, see `InterfaceImage::Cell`.
+	// @param uvMax See `InterfaceImage::UVMax`.
+	// @param square Whether these are plain squares. Each is made a pixel larger on every
+	//               side, past 0 and 1 of its uv, for its edge to fade in.
+	// @param batch The clip, the tint and the opacity.
+	// @since v0.28
+	void AppendParticleQuads(
+		std::span<const effects::InterfaceParticle> particles,
+		uint32_t side,
+		const FlipbookCell &cell,
+		const core::Vector2 &uvMax,
+		bool square,
+		const InterfaceBatch &batch,
+		std::vector<InterfaceVertex> &out
+	);
 }

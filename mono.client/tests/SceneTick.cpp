@@ -1375,10 +1375,11 @@ TEST_CASE("the panels render a real tick's data", "[demo]") {
 	// bones before the characters step. Who is in which streaming region is settled after physics. The
 	// physics hooks close each tick's query record last. What fell below the world is removed before
 	// simulation. Sounds are moved along their clips after the scripts. Bodies of water and motion matching
-	// step before simulation, and faces take their pose just before collection. Projected
-	// decals age with simulation, and playing effects fire their events between
-	// the scripts and the emitters.
-	REQUIRE(timings.size() == 71);
+	// step before simulation, and faces take their pose just before collection. Projected decals age with
+	// simulation, and playing effects fire their events between the scripts and the emitters. Named
+	// input actions are sampled before all of it, and once more before the frame's scripts. Vegetation
+	// takes up finished chunks and asks for the ones that came near.
+	REQUIRE(timings.size() == 75);
 	const auto hasTiming = [&timings](const std::string_view name) {
 		return std::ranges::any_of(timings, [name](const auto &timing) { return timing.Name == name; });
 	};
@@ -1393,10 +1394,13 @@ TEST_CASE("the panels render a real tick's data", "[demo]") {
 	CHECK(hasTiming("scene.world-membership.late"));
 	CHECK(hasTiming("scene.world-membership.present"));
 	CHECK(hasTiming("script-render-stepped"));
+	CHECK(hasTiming("input-actions"));
+	CHECK(hasTiming("input-actions.frame"));
 	CHECK(hasTiming("animation.clip-timelines"));
 	CHECK(hasTiming("animation.root-motion"));
 	CHECK(hasTiming("scene.terrain"));
 	CHECK(hasTiming("step-decals"));
+	CHECK(hasTiming("vegetation.stream"));
 	for (const auto name :
 		 {"wormhole.frames",
 		  "wormhole.ride",

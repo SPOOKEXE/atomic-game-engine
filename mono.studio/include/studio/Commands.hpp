@@ -66,6 +66,7 @@
 #include <engine/ecs/Entity.hpp>
 #include <engine/game/Values.hpp>
 #include <engine/gui/Document.hpp>
+#include <engine/scene/foliage/FoliageField.hpp>
 #include <engine/scene/materials/SurfaceTable.hpp>
 #include <engine/spatial/CollisionGroups.hpp>
 #include <engine/spatial/LayerMask.hpp>
@@ -156,6 +157,10 @@ namespace studio {
 		// The world's collision groups, surfaces or contact rules changed. Local
 		// to this editor and not part of the peer protocol.
 		WorldPhysics,
+
+		// The plants of one `FoliageField` changed. Local to this editor and not
+		// part of the peer protocol.
+		Foliage,
 	};
 
 	// A world's collision groups, surfaces and contact rules, as one value.
@@ -366,6 +371,15 @@ namespace studio {
 		};
 		// Set for `WorldPhysics` only.
 		std::shared_ptr<const PhysicsEdit> Physics;
+
+		// `Foliage`: the field's batches on each side. Batches share their plants,
+		// so a stroke over a forest keeps the tiles it changed and no others.
+		struct FoliageEdit {
+			std::vector<engine::scene::FoliageBatch> Before;
+			std::vector<engine::scene::FoliageBatch> After;
+		};
+		// Set for `Foliage` only.
+		std::shared_ptr<const FoliageEdit> Plants;
 
 		// The world name before the rename.
 		engine::core::Name WorldNameBefore;
@@ -675,6 +689,18 @@ namespace studio {
 			engine::world::WorldId world,
 			std::string description,
 			const std::function<void(engine::ecs::Store &)> &edit
+		);
+
+		// Records that the plants of a `FoliageField` changed. The caller has made
+		// the change; this reads what is there now.
+		//
+		// @return False, recording nothing, when they are the same.
+		bool RecordFoliage(
+			const engine::ecs::Store &store,
+			engine::world::WorldId world,
+			engine::ecs::Entity field,
+			std::vector<engine::scene::FoliageBatch> before,
+			std::string description
 		);
 
 		// Records one canonical procedural authority replacement. Empty before

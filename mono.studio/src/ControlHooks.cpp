@@ -330,6 +330,10 @@ namespace studio {
 							}
 							return json{{"queued", true}, {"bytes", event.Text.size()}};
 						}
+						case engine::control::InputAutomationKind::GamepadButton:
+						case engine::control::InputAutomationKind::GamepadAxis:
+							failure = "the editor takes no gamepad input";
+							return json(nullptr);
 						}
 						failure = "input event is unknown";
 						return json(nullptr);

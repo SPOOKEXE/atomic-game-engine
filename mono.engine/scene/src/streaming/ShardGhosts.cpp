@@ -202,7 +202,8 @@ namespace engine::scene {
 			}
 			writer.Clear();
 			const ecs::AttributeTable attributes = ecs::SelectAttributes(store, rows);
-			ecs::Components::Describe(ecs::Components::Of<ecs::AttributeTable>()).Write(writer, &attributes, 1);
+			ecs::Components::Describe(ecs::Components::Of<ecs::AttributeTable>())
+				.Write(writer, &attributes, 1);
 			add(writer.Bytes());
 			return print;
 		}
@@ -299,7 +300,9 @@ namespace engine::scene {
 				const size_t dropped = reader.Near.size() - limits::SUBTREES;
 				core::Metrics::Count("shard.ghosts.dropped", static_cast<double>(dropped));
 				ENGINE_WARN_EVERY(
-					30.0, "shard: {} subtrees near a border are not shown past it, because there are too many", dropped
+					30.0,
+					"shard: {} subtrees near a border are not shown past it, because there are too many",
+					dropped
 				);
 				reader.Near.resize(limits::SUBTREES);
 			}
@@ -326,10 +329,11 @@ namespace engine::scene {
 			source.HorizonSeconds = reader.ReadFloat();
 			source.EnterRange = reader.ReadFloat();
 			source.LeaveRange = reader.ReadFloat();
-			const bool good = !reader.Failed() && IsFiniteVector(source.Position) && IsFiniteVector(source.HalfExtent) &&
-							  IsFiniteVector(source.Velocity) && source.HorizonSeconds >= 0.0f &&
-							  source.HorizonSeconds <= 60.0f && source.EnterRange >= 0.0f &&
-							  source.LeaveRange >= 0.0f && source.EnterRange <= world::cell_limits::RANGE &&
+			const bool good = !reader.Failed() && IsFiniteVector(source.Position) &&
+							  IsFiniteVector(source.HalfExtent) && IsFiniteVector(source.Velocity) &&
+							  source.HorizonSeconds >= 0.0f && source.HorizonSeconds <= 60.0f &&
+							  source.EnterRange >= 0.0f && source.LeaveRange >= 0.0f &&
+							  source.EnterRange <= world::cell_limits::RANGE &&
 							  source.LeaveRange <= world::cell_limits::RANGE;
 			return good ? std::optional(source) : std::nullopt;
 		}
@@ -399,9 +403,10 @@ namespace engine::scene {
 			const auto *placed = store.Get<Transform>(sent.Row);
 			if (placed == nullptr) return false;
 			const auto *motion = store.Get<Motion>(sent.Row);
-			const bool same = SameFrame(placed->Frame, sent.Placed.Frame) && (motion != nullptr) == sent.Moves &&
-							  (motion == nullptr || (motion->Linear == sent.Moving.Linear &&
-													 motion->Angular == sent.Moving.Angular));
+			const bool same =
+				SameFrame(placed->Frame, sent.Placed.Frame) && (motion != nullptr) == sent.Moves &&
+				(motion == nullptr ||
+				 (motion->Linear == sent.Moving.Linear && motion->Angular == sent.Moving.Angular));
 			if (same) return false;
 			sent.Placed = *placed;
 			sent.Moves = motion != nullptr;
@@ -455,7 +460,8 @@ namespace engine::scene {
 			}
 			const Mark before = reader.At;
 			reader.At = {store.HandleBlock(), before.Sequence + 1};
-			if (reader.LookedAt == 0 || tick - reader.LookedAt >= LOOK_TICKS || reader.Taken != shard->Applied) {
+			if (reader.LookedAt == 0 || tick - reader.LookedAt >= LOOK_TICKS ||
+				reader.Taken != shard->Applied) {
 				reader.Near.clear();
 				if (shard->Table.AreNear(
 						shard->Shard, *other, StreamingSpaceOf(store), MarginOf(StreamingSettingsOf(store))
@@ -545,7 +551,8 @@ namespace engine::scene {
 			bool all = true;
 			const auto copy = [&](uint64_t id) {
 				const Entity root{id};
-				if (!store.Alive(root) || !store.ClassOf(root).IsValid() || store.Has<ShardGhost>(root)) return;
+				if (!store.Alive(root) || !store.ClassOf(root).IsValid() || store.Has<ShardGhost>(root))
+					return;
 				const std::vector<Entity> rows = TreeOf(store, root);
 				SentTree tree;
 				tree.ComparedAt = tick;
@@ -689,7 +696,8 @@ namespace engine::scene {
 				for (uint32_t at = 0; at < rows; at++)
 					copy.Rows.push_back(Entity{reader.ReadUInt64()});
 				const uint32_t bytes = reader.ReadUInt32();
-				if (reader.Failed() || bytes > limits::BYTES || bytes > reader.Remaining()) return std::nullopt;
+				if (reader.Failed() || bytes > limits::BYTES || bytes > reader.Remaining())
+					return std::nullopt;
 				copy.Bytes = payload.subspan(reader.Position(), bytes);
 				(void)reader.Skip(bytes);
 				answer.Copies.push_back(std::move(copy));
@@ -851,7 +859,8 @@ namespace engine::scene {
 			});
 			for (const Entity joint : joints) {
 				ENGINE_WARN(
-					"'{}' joins a part to one in another shard, so it is turned off. Bring both to one side first",
+					"'{}' joins a part to one in another shard, so it is turned off. Bring both to one side "
+					"first",
 					store.InstanceNameOf(joint).Text()
 				);
 				core::Metrics::Count("shard.ghosts.joints_refused", 1.0);

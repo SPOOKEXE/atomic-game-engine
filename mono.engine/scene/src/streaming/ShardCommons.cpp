@@ -31,7 +31,7 @@ namespace engine::scene {
 	namespace {
 		using ecs::Entity;
 		using ecs::NULL_ENTITY;
-		namespace limits = shard_common_limits;
+		namespace common_limits = shard_common_limits;
 
 		// Removals kept for a shard that has not heard of them. One that is further behind
 		// starts from nothing.
@@ -252,7 +252,7 @@ namespace engine::scene {
 		}
 
 		void ReadColumns(const ecs::Store &store, ShardCommons &commons) {
-			size_t budget = limits::COMPARES;
+			size_t budget = common_limits::COMPARES;
 			for (auto &[component, column] : commons.Columns) {
 				const uint64_t now = store.ComponentMutationVersion(ecs::ComponentId{component});
 				if (column.At == 0 && column.Seen == now) continue;
@@ -469,7 +469,7 @@ namespace engine::scene {
 		};
 		Visit(store, root, [&](Entity row) {
 			rows.push_back(row);
-			if (rows.size() == limits::ROWS) write();
+			if (rows.size() == common_limits::ROWS) write();
 		});
 		if (!rows.empty()) write();
 		return !out.Rows.empty();
@@ -478,7 +478,7 @@ namespace engine::scene {
 	void LeavePlayer(ecs::Store &store, const KeptPlayer &copy) {
 		std::span<const CommonRow> left = copy.Rows;
 		for (const std::vector<std::byte> &bytes : copy.Batches) {
-			const auto some = left.first(std::min(left.size(), limits::ROWS));
+			const auto some = left.first(std::min(left.size(), common_limits::ROWS));
 			left = left.subspan(some.size());
 			std::vector<Entity> rows;
 			for (const CommonRow &row : some)
@@ -555,7 +555,7 @@ namespace engine::scene {
 		const bool lost = reader.Through < commons.Pruned;
 		if (lost) BeginCommons(store, reader);
 
-		constexpr size_t MOST = limits::ROWS * limits::BATCHES;
+		constexpr size_t MOST = common_limits::ROWS * common_limits::BATCHES;
 		// Each with the stamp to go on from when it does not fit.
 		struct Next {
 			Entity Row;
@@ -580,7 +580,7 @@ namespace engine::scene {
 		if (sent == reader.Backlog.size()) {
 			auto change = commons.Changed.upper_bound(through);
 			auto removal = commons.Removed.upper_bound(through);
-			while (rows.size() < MOST && removed.size() < limits::REMOVED) {
+			while (rows.size() < MOST && removed.size() < common_limits::REMOVED) {
 				const bool more = change != commons.Changed.end();
 				const bool less = removal != commons.Removed.end();
 				if (!more && !less) break;
@@ -604,8 +604,8 @@ namespace engine::scene {
 		size_t at = 0;
 		const size_t whole = room - std::min<size_t>(room, removed.size() * sizeof(uint64_t));
 		size_t left = whole;
-		size_t size = limits::ROWS;
-		while (at < rows.size() && written < limits::BATCHES) {
+		size_t size = common_limits::ROWS;
+		while (at < rows.size() && written < common_limits::BATCHES) {
 			const size_t count = std::min(size, rows.size() - at);
 			std::vector<Entity> some;
 			for (size_t index = 0; index < count; index++)
@@ -614,13 +614,13 @@ namespace engine::scene {
 			constexpr size_t ROW_BYTES = 2 * sizeof(uint64_t) + sizeof(uint32_t);
 			const bool good = WriteRows(store, some, bytes);
 			const size_t used = bytes.Size() + 8 + count * ROW_BYTES;
-			if (!good || bytes.Size() > limits::BYTES || used > left) {
+			if (!good || bytes.Size() > common_limits::BYTES || used > left) {
 				if (count > 1) {
 					size = count / 2;
 					continue;
 				}
 				// It fits in no answer.
-				if (!good || bytes.Size() > limits::BYTES || (written == 0 && removed.empty())) {
+				if (!good || bytes.Size() > common_limits::BYTES || (written == 0 && removed.empty())) {
 					core::Metrics::Count("shard.commons.refused", 1.0);
 					ENGINE_WARN_EVERY(
 						30.0,
@@ -675,17 +675,17 @@ namespace engine::scene {
 		answer.Settles = (flags & 1) != 0;
 		answer.Begins = (flags & 2) != 0;
 		const uint32_t removed = reader.ReadUInt32();
-		if (reader.Failed() || flags > 3 || removed > limits::REMOVED ||
+		if (reader.Failed() || flags > 3 || removed > common_limits::REMOVED ||
 			removed > reader.Remaining() / sizeof(uint64_t))
 			return std::nullopt;
 		for (uint32_t index = 0; index < removed; index++)
 			answer.Removed.push_back(Entity{reader.ReadUInt64()});
 		const uint32_t batches = reader.ReadUInt32();
-		if (reader.Failed() || batches > limits::BATCHES) return std::nullopt;
+		if (reader.Failed() || batches > common_limits::BATCHES) return std::nullopt;
 		for (uint32_t index = 0; index < batches; index++) {
 			CommonBatch batch;
 			const uint32_t rows = reader.ReadUInt32();
-			if (reader.Failed() || rows == 0 || rows > limits::ROWS) return std::nullopt;
+			if (reader.Failed() || rows == 0 || rows > common_limits::ROWS) return std::nullopt;
 			std::unordered_set<uint32_t> once;
 			for (uint32_t at = 0; at < rows; at++) {
 				CommonRow row;
@@ -698,7 +698,8 @@ namespace engine::scene {
 				batch.Rows.push_back(row);
 			}
 			const uint32_t bytes = reader.ReadUInt32();
-			if (reader.Failed() || bytes > limits::BYTES || bytes > reader.Remaining()) return std::nullopt;
+			if (reader.Failed() || bytes > common_limits::BYTES || bytes > reader.Remaining())
+				return std::nullopt;
 			batch.Bytes = payload.subspan(reader.Position(), bytes);
 			(void)reader.Skip(bytes);
 			answer.Batches.push_back(std::move(batch));

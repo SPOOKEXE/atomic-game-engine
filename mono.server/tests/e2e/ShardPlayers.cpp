@@ -42,7 +42,10 @@ end)
 )";
 }
 
-TEST_CASE("players of a split town go to the shard of their spawn and back when its host dies", "[server][hosts][shards]") {
+TEST_CASE(
+	"players of a split town go to the shard of their spawn and back when its host dies",
+	"[server][hosts][shards]"
+) {
 	if (!std::filesystem::exists(ServerProgram())) SKIP("the server program was not built into this preset");
 	const auto game = SaveTown("server-e2e-shard-players.agame", [](Store &store, Entity workspace) {
 		for (int cell = -2; cell < 2; cell++)

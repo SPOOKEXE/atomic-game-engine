@@ -1,6 +1,7 @@
 #include "Execution.hpp"
 #include "Patterns.hpp"
 #include "Pixels.hpp"
+#include "Reduce.hpp"
 #include "Surface.hpp"
 
 #include <engine/ang/Runner.hpp>
@@ -254,6 +255,10 @@ namespace engine::imagegraph {
 					using T = std::decay_t<decltype(value)>;
 					if constexpr (std::is_same_v<T, Blur>) {
 						BlurInto(*input, value.Radius, value.Seamless, output);
+						return;
+					}
+					if constexpr (std::is_same_v<T, Reduce>) {
+						detail::ReduceImage(*input, inputs[1], value, output);
 						return;
 					}
 					Projector projector;

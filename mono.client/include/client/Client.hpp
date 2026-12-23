@@ -6,6 +6,7 @@
 #include <engine/assets/Signature.hpp>
 #include <engine/assets/Texture.hpp>
 #include <engine/audio/Device.hpp>
+#include <engine/control/DeviceBridge.hpp>
 #include <engine/control/HookClient.hpp>
 #include <engine/control/HookRegistry.hpp>
 #include <engine/control/Server.hpp>
@@ -17,6 +18,7 @@
 #include <engine/delivery/IntakeBudget.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/StoreFwd.hpp>
+#include <engine/effects/InterfaceParticles.hpp>
 #include <engine/game/Content.hpp>
 #include <engine/game/Play.hpp>
 #include <engine/game/PortalSession.hpp>
@@ -27,6 +29,7 @@
 #include <engine/gui/Highlights.hpp>
 #include <engine/gui/Input.hpp>
 #include <engine/imagegraph/Content.hpp>
+#include <engine/input/Automation.hpp>
 #include <engine/input/Translate.hpp>
 #include <engine/net/Transport.hpp>
 #include <engine/net/Wire.hpp>
@@ -72,6 +75,7 @@
 #include <client/ClientLocale.hpp>
 #include <client/Compositor.hpp>
 #include <client/ContentLink.hpp>
+#include <client/ControlsMenu.hpp>
 #include <client/DataAudioObservation.hpp>
 #include <client/DataFactoryRehydrator.hpp>
 #include <client/DataFactoryRenderOnly.hpp>
@@ -80,6 +84,7 @@
 #include <client/Options.hpp>
 #include <client/ProceduralContent.hpp>
 #include <client/Scene.hpp>
+#include <client/ScriptInput.hpp>
 #include <client/SettingsMenu.hpp>
 #include <client/Sounds.hpp>
 #include <client/Videos.hpp>
@@ -101,6 +106,10 @@ struct SDL_Window;
 struct SDL_Gamepad;
 struct SDL_Joystick;
 
+namespace engine::inputactions {
+	class ProfileKeeper;
+}
+
 namespace client {
 	class PortalReadinessController;
 	struct PortalReadinessEvidence;
@@ -113,7 +122,7 @@ namespace client {
 	// meaning for a second object holding the same two.
 	class Client {
 	  public:
-		Client() = default;
+		Client();
 		~Client();
 
 		Client(const Client &) = delete;
@@ -247,6 +256,12 @@ namespace client {
 		// Shows the interface world in the player's locale, takes a change a script
 		// made, and tells the server when either moved it.
 		void SyncLocale(double nowSeconds);
+
+		// Keeps the shown world's controls as this person has them, and runs the
+		// controls page.
+		//
+		// @param navigates Whether this frame's keys are for the page.
+		void SyncControls(engine::world::WorldId world, bool navigates);
 		// Sends the replica's queued uses of its player's held tool to the server.
 		void SubmitToolActivations(double nowSeconds);
 		// Exit code for a run whose heap kept climbing, and for one that was
@@ -497,7 +512,8 @@ namespace client {
 		// @return Whether the connection was changed or is about to be.
 		bool PumpShards(double nowSeconds);
 		bool OpenShard(const engine::game::ShardFollowMessage &route, double nowSeconds);
-		void AdoptShard(ShardBeside &beside, const engine::game::ShardFollowMessage &answer, double nowSeconds);
+		void
+		AdoptShard(ShardBeside &beside, const engine::game::ShardFollowMessage &answer, double nowSeconds);
 		// Starts the picture again when the first of the new shard has come.
 		void LandInShard(engine::ecs::Store &store);
 		bool ReceivePortalSession(const engine::game::PortalSessionMessage &message);
@@ -567,6 +583,13 @@ namespace client {
 		// @param store The world to write into. Does nothing when it has no
 		//        `InputState` resource.
 		void WriteInput(engine::ecs::Store &store);
+
+		// Feeds what the world in front's scripts asked for through `AutomationService`
+		// into `Input`, or cancels it.
+		void DriveScriptInput();
+
+		// Where emulated events land: the window, or the headless size.
+		engine::input::AutomationSurface AutomationSurface() const;
 
 		// Sends what the player is asking their character to do.
 		//
@@ -742,6 +765,8 @@ namespace client {
 		engine::gui::Compiled InterfaceList;
 		engine::world::WorldId InterfaceViewportWorld;
 		bool InterfaceHasViewport = false;
+		// Particles of the emitters in `InterfaceList`, as last given to `Interface`.
+		engine::effects::InterfaceParticleFrame InterfaceParticles;
 
 		// Where the pointer is, for the world's own interface. Long-lived: it
 		// holds the hover and the press across frames.
@@ -763,7 +788,10 @@ namespace client {
 		// The shipped client's own settings overlay. It is presentation state,
 		// not a row in any simulated or replicated world.
 		client::SettingsMenu Menu;
+		client::ControlsMenu Controls;
 		std::vector<engine::gui::SettingsMenuAction> MenuActions;
+		// Null when this run keeps none.
+		std::unique_ptr<engine::inputactions::ProfileKeeper> InputProfiles;
 		bool SettingsMenuDrawn = false;
 		// The interface world and value last written to `GuiService.MenuIsOpen`.
 		engine::world::WorldId MenuOpenWorld;
@@ -776,6 +804,17 @@ namespace client {
 		// for the frame graph", and this is "is W held". `input/Translate.hpp`
 		// carries the split.
 		engine::input::Translator Input;
+
+		// The input scripts make, and what the player is told about it.
+		//@{
+		engine::input::AutomationDriver Automation;
+		engine::world::WorldId AutomatedWorld;
+		ScriptInputNotice ScriptInput;
+		// The line on the overlay now. A copy, since the notice rewrites its own.
+		std::string ScriptInputDrawn;
+		// Programs outside the engine that feed the played world's virtual devices.
+		engine::control::DeviceBridge Devices;
+		//@}
 		std::vector<SDL_Gamepad *> Gamepads;
 		std::vector<SDL_Joystick *> Joysticks;
 

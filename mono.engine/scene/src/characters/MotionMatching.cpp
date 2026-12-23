@@ -16,7 +16,7 @@ namespace engine::scene {
 		constexpr std::string_view RAW_POSES = "atomic-poses-1:", PACKED_POSES = "atomic-poses-2:";
 		// What a `MotionMatcher` holds: seconds, a half life that is never none,
 		// and a share.
-		constexpr detail::FloatRange WAIT{0.0f, 2.0f}, HALF_LIFE{0.01f, 2.0f}, SHARE{0.0f, 1.0f};
+		constexpr detail::FloatRange WAIT{0.0f, 2.0f}, HALF_LIFE{0.01f, 2.0f}, THRESHOLD{0.0f, 1.0f};
 
 		void WriteMatchers(core::ByteWriter &writer, const void *source, size_t count) {
 			for (const MotionMatcher &row : std::span(static_cast<const MotionMatcher *>(source), count)) {
@@ -43,7 +43,7 @@ namespace engine::scene {
 				if (!detail::ReadClamped(reader, row.SearchInterval, WAIT) ||
 					!detail::ReadClamped(reader, row.TransitionTime, WAIT) ||
 					!detail::ReadClamped(reader, row.Responsiveness, HALF_LIFE) ||
-					!detail::ReadClamped(reader, row.ChangeThreshold, SHARE)) {
+					!detail::ReadClamped(reader, row.ChangeThreshold, THRESHOLD)) {
 					reader.Fail();
 					return;
 				}
@@ -91,7 +91,7 @@ namespace engine::scene {
 		Classes::ClampedProperty<&MotionMatcher::Responsiveness, HALF_LIFE.Low, HALF_LIFE.High>(
 			matcher, "Responsiveness"
 		);
-		Classes::ClampedProperty<&MotionMatcher::ChangeThreshold, SHARE.Low, SHARE.High>(
+		Classes::ClampedProperty<&MotionMatcher::ChangeThreshold, THRESHOLD.Low, THRESHOLD.High>(
 			matcher, "ChangeThreshold"
 		);
 		Classes::Property<&MotionMatcher::FollowCharacter>(matcher, "FollowCharacter");

@@ -260,6 +260,12 @@ namespace engine::collision {
 		return cost;
 	}
 
+	void CollectOverlaps(const TriangleMesh &mesh, const core::AABB &box, std::vector<uint32_t> &out) {
+		out.clear();
+		WalkOverlaps(mesh, box, [&](uint32_t triangle) { out.push_back(triangle); });
+		std::sort(out.begin(), out.end());
+	}
+
 	size_t OverlapTriangles(const TriangleMesh &mesh, const core::AABB &box, std::span<uint32_t> out) {
 		size_t written = 0;
 		bool overflowed = false;

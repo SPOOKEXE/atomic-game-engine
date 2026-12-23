@@ -31,6 +31,19 @@
 TEST_SUITE_ID("server.wormholewalk")
 TEST_DEPENDS("server.host")
 
+namespace {
+	// How long to pump for something another server process has to do. Counted in real
+	// time, because on a busy machine a number of loops says nothing about how far the
+	// other process got.
+	struct Patience {
+		double Until = engine::core::Clock::Seconds() + 15.0;
+
+		bool Left() const {
+			return engine::core::Clock::Seconds() < Until;
+		}
+	};
+}
+
 TEST_CASE(
 	"player walks through a cross-world doorway between product servers and back with its transferred rig",
 	"[server][wormhole-product-walk]"
@@ -139,12 +152,14 @@ mouth.Parent = workspace
 			peer->Link->Advance(now);
 		}
 		(void)host.Run();
+		// Starting the far server holds the host for seconds.
+		now = core::Clock::Seconds();
 		for (auto &peer : peers)
 			peer->Link->Poll(peer->Replica, now);
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));
 	};
 	const auto admitted = [&](Peer &peer) {
-		for (int tick = 0; tick < 300 && !peer.Link->Admitted(); ++tick)
+		for (const Patience wait; wait.Left() && !peer.Link->Admitted();)
 			pump();
 		REQUIRE(peer.Link->Admitted());
 	};
@@ -152,12 +167,12 @@ mouth.Parent = workspace
 		[&](Peer &peer, game::PortalSessionMessage request, game::PortalSessionKind expected) {
 			const auto bytes = game::EncodePortalSession(request);
 			bool sent = false;
-			for (int tick = 0; tick < 300 && !sent; ++tick) {
+			for (const Patience wait; wait.Left() && !sent;) {
 				sent = peer.Link->SendUser(bytes, now);
 				pump();
 			}
 			REQUIRE(sent);
-			for (int tick = 0; tick < 300; ++tick) {
+			for (const Patience wait; wait.Left();) {
 				for (const auto &reply : peer.Replies) {
 					if (reply.Attempt != request.Attempt) continue;
 					if (reply.Kind == game::PortalSessionKind::Refused) {
@@ -233,7 +248,7 @@ mouth.Parent = workspace
 	// A client speaks as soon as it is admitted; a silent one has its join held
 	// for the player it may be about to ask for.
 	REQUIRE(destination.Link->SendUser(game::EncodeViewerLocale("en"), now));
-	for (int tick = 0; tick < 300 && !destination.Link->Joined(); ++tick)
+	for (const Patience wait; wait.Left() && !destination.Link->Joined();)
 		pump();
 	REQUIRE(destination.Link->Joined());
 	(void)exchange(source, proceed, game::PortalSessionKind::Crossed);
@@ -241,7 +256,7 @@ mouth.Parent = workspace
 	constexpr uint64_t retainedInputTick = 900000;
 	REQUIRE(source.Link->Submit(retainedInputTick, game::EncodeMoveInput({{}, false}), now));
 	bool stampAcknowledged = false;
-	for (int tick = 0; tick < 300 && !stampAcknowledged; ++tick) {
+	for (const Patience wait; wait.Left() && !stampAcknowledged;) {
 		pump();
 		host.Enter([&](ecs::Store &store) {
 			const auto receipt = script::PortalTransferOfPlayer(store, joined.Player);
@@ -260,7 +275,7 @@ mouth.Parent = workspace
 				   message.Motion->InputTick == retainedInputTick;
 		});
 	};
-	for (int tick = 0; tick < 300 && !receivedMotion(); ++tick)
+	for (const Patience wait; wait.Left() && !receivedMotion();)
 		pump();
 	REQUIRE(receivedMotion());
 
@@ -268,10 +283,9 @@ mouth.Parent = workspace
 	resume.Kind = game::PortalSessionKind::Resume;
 	const auto ready = exchange(destination, resume, game::PortalSessionKind::Ready);
 	CHECK(ready.World == "walk.destination");
-	for (int tick = 0;
-		 tick < 300 &&
-		 !destination.Replica.Has<scene::Character>(scene::CharacterOf(destination.Replica, ready.Player));
-		 ++tick)
+	for (const Patience wait;
+		 wait.Left() &&
+		 !destination.Replica.Has<scene::Character>(scene::CharacterOf(destination.Replica, ready.Player));)
 		pump();
 	const auto *rig =
 		destination.Replica.Get<scene::Character>(scene::CharacterOf(destination.Replica, ready.Player));
@@ -311,7 +325,7 @@ mouth.Parent = workspace
 	auto &returned = connect(returnOffer.Port, returnOffer.Identity);
 	admitted(returned);
 	REQUIRE(returned.Link->SendUser(game::EncodeViewerLocale("en"), now));
-	for (int tick = 0; tick < 300 && !returned.Link->Joined(); ++tick)
+	for (const Patience wait; wait.Left() && !returned.Link->Joined();)
 		pump();
 	REQUIRE(returned.Link->Joined());
 	(void)exchange(destination, proceed, game::PortalSessionKind::Crossed);
@@ -335,10 +349,9 @@ mouth.Parent = workspace
 	resume.Kind = game::PortalSessionKind::Resume;
 	const auto returnedReady = exchange(returned, resume, game::PortalSessionKind::Ready);
 	CHECK(returnedReady.World == "server.world");
-	for (int tick = 0;
-		 tick < 300 &&
-		 !returned.Replica.Has<scene::Character>(scene::CharacterOf(returned.Replica, returnedReady.Player));
-		 ++tick)
+	for (const Patience wait;
+		 wait.Left() &&
+		 !returned.Replica.Has<scene::Character>(scene::CharacterOf(returned.Replica, returnedReady.Player));)
 		pump();
 	ecs::Entity authorityCharacter{};
 	host.Enter([&](ecs::Store &store) {
@@ -374,7 +387,7 @@ mouth.Parent = workspace
 	stay.Diagnostic = "staying";
 	REQUIRE(returned.Link->SendUser(game::EncodePortalSession(stay), now));
 	bool held = true;
-	for (int tick = 0; tick < 300 && held; ++tick) {
+	for (const Patience wait; wait.Left() && held;) {
 		pump();
 		host.Enter([&](ecs::Store &store) {
 			const auto *rig = store.Get<scene::Character>(scene::CharacterOf(store, returnedReady.Player));
@@ -384,7 +397,7 @@ mouth.Parent = workspace
 		});
 	}
 	CHECK_FALSE(held);
-	for (int tick = 0; tick < 300 && destination.Replica.Alive(ready.Player); ++tick)
+	for (const Patience wait; wait.Left() && destination.Replica.Alive(ready.Player);)
 		pump();
 	CHECK_FALSE(destination.Replica.Alive(ready.Player));
 	CHECK(scene::PlayerCount(destination.Replica) == 0);

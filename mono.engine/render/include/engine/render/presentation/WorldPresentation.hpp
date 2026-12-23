@@ -87,6 +87,8 @@ namespace engine::render {
 			SourceRevision Tags{};
 			// Source revision for local transparency modifiers.
 			SourceRevision LocalTransparency{};
+			// Source revision for parts only this machine shows.
+			SourceRevision LocalReveal{};
 			// Source revision for character limb membership.
 			SourceRevision CharacterLimb{};
 			// Source revision for skeleton data.
@@ -381,7 +383,8 @@ namespace engine::render {
 
 	// Installs one universe rendering profile under a world-qualified key.
 	//
-	// The selected profile is tried first, followed by Default PBR and the
+	// The selected profile is tried first, from the universe's documents or the
+	// engine's `graph::BuiltinFrames`, followed by Default PBR and the
 	// remaining authored profiles. Invalid documents are reported and skipped,
 	// except that a refused update to a profile this world already draws with leaves
 	// the installed one in place. Nothing is removed before its replacement is in.

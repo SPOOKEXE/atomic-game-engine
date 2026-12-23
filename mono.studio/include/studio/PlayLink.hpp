@@ -84,6 +84,7 @@ namespace engine::world {
 
 namespace engine::script {
 	struct NodeGraphHost;
+	class Debugger;
 	class Runtime;
 }
 
@@ -189,6 +190,22 @@ namespace studio {
 		// Engine graphs the replica's scripts can open.
 		void SetNodeGraphHost(std::shared_ptr<const engine::script::NodeGraphHost> host) {
 			NodeGraphs = std::move(host);
+		}
+
+		// Sets the breakpoints the client's runtime starts with. Its scripts
+		// arrive after `Start`, so none runs before they are in place.
+		//
+		// @param list Borrowed for the life of this link, or null.
+		// @since v0.28
+		void SetBreakpoints(const engine::script::Debugger *list) {
+			Breakpoints = list;
+		}
+
+		// The runtime of the client's own scripts, or null when none runs.
+		//
+		// @since v0.28
+		std::shared_ptr<engine::script::Runtime> ReplicaRuntime() const {
+			return ReplicaRuntime_.lock();
 		}
 
 		// Creates the replica world beside `authority` and admits a client.
@@ -393,6 +410,7 @@ namespace studio {
 	  private:
 		engine::script::ComputeWorldBridgeFactory ComputeHost{};
 		std::shared_ptr<const engine::script::NodeGraphHost> NodeGraphs{};
+		const engine::script::Debugger *Breakpoints = nullptr;
 		engine::world::WorldId Authority_;
 		engine::world::WorldId Replica_;
 		uint64_t ReplicaIdentity_ = 0;

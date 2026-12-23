@@ -89,6 +89,7 @@ namespace engine::water {
 		friend bool operator==(const ShallowBody &, const ShallowBody &) = default;
 	};
 
+	// What one step of a grid reads besides the grid itself.
 	struct ShallowInput {
 		float Seconds = 1.0f / 60.0f;
 		float Gravity = 9.81f;
@@ -130,6 +131,7 @@ namespace engine::water {
 		float Fastest = 0.0f;
 	};
 
+	// What one step did, for the water that is accounted for outside the grid.
 	struct ShallowReport {
 		// Cubic metres that came in as rain and from sources, and that the ground
 		// and the drains took.
@@ -145,15 +147,15 @@ namespace engine::water {
 		int32_t Steps = 0;
 	};
 
-	// Cuts a step so that a wave on water `deepest` metres deep crosses no more than
-	// an eighth of a cell in a piece, in at most 8. The front of a dam break runs at
-	// twice that, which is the most a side may carry. Past eight the wave is slowed
-	// instead, by less gravity.
 	// Share of the water a body pushes aside that its mound holds. A mound lifts
 	// the bodies on it, which then push less aside, a tick later. With all of it, a
 	// raft of crates lifts itself by as much as it sank and never comes to rest.
 	inline constexpr float SHALLOW_MOUND_SHARE = 0.3f;
 
+	// Cuts a step so that a wave on water `deepest` metres deep crosses no more than
+	// an eighth of a cell in a piece, in at most 8. The front of a dam break runs at
+	// twice that, which is the most a side may carry. Past eight the wave is slowed
+	// instead, by less gravity.
 	[[nodiscard]] ShallowPiece PieceOf(const ShallowInput &input, float cellMetres, float deepest);
 
 	// The mound a body raises the surface by: a paraboloid, `Metres` high in the
