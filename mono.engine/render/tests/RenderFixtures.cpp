@@ -2642,6 +2642,118 @@ TEST_CASE(
 	);
 }
 
+TEST_CASE(
+	"detail follows an interface image, fast flight and a view that stands still",
+	"[render][gpu][streaming][.]"
+) {
+	PlaneScene plane(core::Name("seen.wall"));
+	auto &renderer = plane.Fixture.Render;
+	const core::Name wall("seen.wall");
+	plane.Target = render::SceneTarget{256, 256};
+	plane.View.Camera.FarPlane = 1000;
+	render::SetTextureStreaming(renderer, 64 * 1024 * 1024, 64 * 1024 * 1024, 32);
+	REQUIRE(renderer.AddTexture(wall, Chained(1024, 180)));
+	const auto state = [&] { return render::TextureStreaming(renderer, wall); };
+	// The camera at `back` units behind the origin; the wall is 4 ahead of that.
+	const auto at = [&](float back) {
+		plane.View.CameraFrame.Position = {0, 0, -back};
+		(void)plane.Capture();
+	};
+	const auto rowsRead = [] {
+		for (const core::Gauge &gauge : core::Metrics::Snapshot().Gauges)
+			if (gauge.Name == core::Name("textures.streaming.rows_read")) return gauge.Value;
+		return -1.0;
+	};
+
+	SECTION("a picture shown far away and in the interface is whole, and coarse again after") {
+		for (int frame = 0; frame < 4; ++frame)
+			at(200);
+		CHECK(state().Requested >= state().Base);
+		CHECK(state().Resident == state().Base);
+		for (int frame = 0; frame < 20; ++frame) {
+			// What an interface does with each image it draws, each frame.
+			REQUIRE(renderer.TextureHandle(wall) != nullptr);
+			at(200);
+		}
+		CHECK(state().Requested == 0);
+		CHECK(state().Resident == 0);
+		for (int frame = 0; frame < 3; ++frame)
+			at(200);
+		CHECK(state().Requested >= state().Base);
+	}
+
+	SECTION("steady flight of twelve units a frame loads what it comes to") {
+		for (int step = 0; step <= 25; ++step)
+			at(500 - 12.0f * float(step));
+		INFO("requested " << state().Requested << " resident " << state().Resident);
+		// Still too far for the picture itself to need it.
+		CHECK(state().Requested >= state().Base);
+		CHECK(state().Resident < state().Base);
+	}
+
+	SECTION("a teleport is no flight") {
+		for (int frame = 0; frame < 4; ++frame)
+			at(500);
+		for (int frame = 0; frame < 10; ++frame)
+			at(200);
+		CHECK(state().Resident == state().Base);
+	}
+
+	SECTION("a view that stands still over the same rows reads none of them") {
+		plane.View.InstanceRevision = 7;
+		at(20);
+		const uint32_t asked = state().Requested;
+		CHECK(rowsRead() == 1);
+		for (int frame = 0; frame < 80; ++frame)
+			at(20);
+		CHECK(rowsRead() == 0);
+		// It goes on asking, or the texture would have fallen back by now.
+		CHECK(state().Requested == asked);
+		CHECK(state().Resident == asked);
+		at(10);
+		CHECK(rowsRead() == 1);
+		CHECK(state().Requested < asked);
+		at(10);
+		CHECK(rowsRead() == 0);
+		// Another lens, other rows and another picture under the name are each noticed.
+		plane.View.Camera.FieldOfViewRadians = 0.4f;
+		at(10);
+		CHECK(rowsRead() == 1);
+		at(10);
+		plane.Surface.Frame.Position.Z = 100;
+		plane.View.InstanceRevision = 8;
+		const uint32_t near = state().Requested;
+		at(10);
+		CHECK(rowsRead() == 1);
+		CHECK(state().Requested > near);
+		at(10);
+		CHECK(rowsRead() == 0);
+		REQUIRE(renderer.DropTexture(wall));
+		REQUIRE(renderer.AddTexture(wall, Chained(1024, 90)));
+		at(10);
+		CHECK(rowsRead() == 1);
+		CHECK(state().Requested > near);
+		// The same rows from a ring of buffers, as the client hands them over: each is read once.
+		std::array<std::vector<scene::DrawInstance>, 3> ring;
+		ring.fill({plane.Surface});
+		plane.View.InstanceRevision = 9;
+		const auto turn = [&](size_t frame) {
+			plane.View.Instances = ring[frame % ring.size()];
+			(void)renderer.Render(std::span(&plane.View, 1), plane.Overlay, nullptr, false);
+			return rowsRead();
+		};
+		for (size_t frame = 0; frame < 9; ++frame) {
+			INFO("frame " << frame);
+			CHECK(turn(frame) == (frame < ring.size() ? 1 : 0));
+		}
+		// Nobody vouches for the rows.
+		plane.View.InstanceRevision = 0;
+		at(10);
+		at(10);
+		CHECK(rowsRead() == 1);
+	}
+}
+
 namespace {
 	// A fixture plane: `size` across, at `position`, facing `facing` (from +z).
 	scene::DrawInstance
@@ -2768,7 +2880,7 @@ namespace {
 // next by more than the ride itself changes it, which on a still camera is any change at all.
 TEST_CASE(
 	"a fast ride and a teleport through a textured town stay in budget and never pop",
-	"[render][gpu][streaming][.]"
+	"[render][gpu][streaming][town-ride][.]"
 ) {
 	constexpr size_t BUDGET = 12 * 1024 * 1024, UPLOAD = 2 * 1024 * 1024;
 	std::vector<assets::TextureData> sheets;

@@ -179,7 +179,7 @@ namespace engine::render {
 					const core::Name name(std::string(bake.Output.Text()) + "/" + std::to_string(index));
 					SDL_GPUTexture *retired = nullptr;
 					const size_t bytes = size_t(size) * size * 8;
-					const bool placed = Textures.Find(name, bake.Owner) != nullptr
+					const bool placed = Textures.Peek(name, bake.Owner) != nullptr
 											? Textures.ReplaceAdopt(
 												  name,
 												  outputs[index],

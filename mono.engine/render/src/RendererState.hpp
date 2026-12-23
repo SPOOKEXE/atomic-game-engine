@@ -1779,7 +1779,7 @@ namespace engine::render {
 			core::Name name, core::Name owner, core::Name world, core::Name authoredWorld
 		) const {
 			const core::Name local = TextureContentOwner(name, owner, world);
-			if (!authoredWorld.IsValid() || authoredWorld == world || Textures.Find(name, local) != nullptr)
+			if (!authoredWorld.IsValid() || authoredWorld == world || Textures.Peek(name, local) != nullptr)
 				return local;
 			return TextureContentOwner(name, owner, authoredWorld);
 		}
@@ -2157,7 +2157,7 @@ namespace engine::render {
 		// Whether a set's tile draws. An explicit set's tiles always do, with the slot's
 		// default until their texture arrives; a prefix set only probes for its tiles.
 		bool TileDraws(core::Name set, const core::Name &texture, core::Name owner) const {
-			return !set.Text().starts_with("udim://") || Textures.Find(texture, owner) != nullptr ||
+			return !set.Text().starts_with("udim://") || Textures.Peek(texture, owner) != nullptr ||
 				   AwaitingTexture(texture, owner);
 		}
 		const std::vector<scene::UdimTile> &TileSetOf(core::Name name) {
@@ -3827,11 +3827,28 @@ namespace engine::render {
 		// Asks the texture table for the detail these views' drawn textures need, and
 		// will need where their cameras are heading.
 		void RequestTextureDetail(std::span<const View> views);
+		// What one draw asks of one texture, as `TextureTable::RequestDetail` takes it.
+		struct DetailAsk {
+			TextureTable::StreamHandle Texture;
+			float Texels, Worth, Soon;
+		};
 		// Where each camera was when it was last drawn, and how far it had come.
 		struct EyeTrack {
 			core::Vector3 Position;
 			float Speed = 0;
 			uint64_t Frame = 0;
+			// The world it looked at, whose end is the end of this too.
+			uint64_t World = 0;
+			core::Name WorldName;
+			// What a view that stands still asked, one for each texture, and all that it was
+			// worked out from. A host may hand the same rows over from a ring of buffers, so a
+			// few are kept, the oldest replaced first.
+			struct Answer {
+				std::vector<uint64_t> Basis;
+				std::vector<DetailAsk> Asks;
+			};
+			std::array<Answer, 4> Answers;
+			size_t Oldest = 0;
 		};
 		std::unordered_map<uint64_t, EyeTrack> EyeTracks;
 		uint64_t DemandFrame = 0;

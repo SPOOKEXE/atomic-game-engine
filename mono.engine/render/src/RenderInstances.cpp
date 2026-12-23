@@ -380,7 +380,7 @@ namespace engine::render {
 				// coming*. `ChooseTexture` is the rule and carries the argument;
 				// it is a free function so a suite can state it without a
 				// device.
-				SDL_GPUTexture *const found = Textures.Find(texture, textureOwner);
+				SDL_GPUTexture *const found = Textures.FindWorn(texture, textureOwner);
 				const TextureChoice choice = ChooseTexture(
 					found != nullptr, texture.IsValid(), AwaitingTexture(texture, textureOwner)
 				);
@@ -411,7 +411,7 @@ namespace engine::render {
 						SlotImageGraphWorld[slot],
 						SlotImageGraphFallbackWorld[slot]
 					);
-					SDL_GPUTexture *foundMap = Textures.Find(name, mapOwner);
+					SDL_GPUTexture *foundMap = Textures.FindWorn(name, mapOwner);
 					if (foundMap != nullptr) {
 						return foundMap;
 					}
@@ -449,7 +449,7 @@ namespace engine::render {
 				// A missing packed map must leave each semantic on its legacy map or
 				// scalar. Treating the missing marker as data would overwrite all of
 				// them with magenta-channel values.
-				SDL_GPUTexture *const packedPbr = Textures.Find(
+				SDL_GPUTexture *const packedPbr = Textures.FindWorn(
 					names.PackedPbr,
 					TextureContentOwnerWithFallback(
 						names.PackedPbr,
@@ -623,7 +623,7 @@ namespace engine::render {
 				// Depth only, with the colour map bound so a clipped surface casts
 				// its authored silhouette. Needs only the compact shadow block
 				// rather than all lighting.
-				SDL_GPUTexture *const found = Textures.Find(texture, textureOwner);
+				SDL_GPUTexture *const found = Textures.FindWorn(texture, textureOwner);
 				const TextureChoice choice = ChooseTexture(
 					found != nullptr, texture.IsValid(), AwaitingTexture(texture, textureOwner)
 				);

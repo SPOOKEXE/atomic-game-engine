@@ -510,7 +510,7 @@ namespace engine::render {
 						if (name.IsValid()) {
 							const core::Name owner =
 								state.TextureContentOwnerWithFallback(name, contentOwner, view.WorldName, {});
-							SDL_GPUTexture *const found = state.Textures.Find(name, owner);
+							SDL_GPUTexture *const found = state.Textures.FindWorn(name, owner);
 							// Leaves without their holes are worse than no leaves for a moment.
 							if (found == nullptr && state.AwaitingTexture(name, owner)) return;
 							call.Texture = found != nullptr ? found : state.Textures.Missing();

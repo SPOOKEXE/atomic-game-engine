@@ -41,10 +41,13 @@ A part outside the picture asks for detail two levels coarser than it would insi
 
 A moving camera also asks, for later, for what it passes in the next 30 frames. This detail loads after
 everything the picture lacks now, and only while the budget has room. A jump of the camera is not taken
-as speed.
+as speed. Flight at a steady speed is not a jump, however fast it is.
 
 A texture that a user interface, a particle or a projected decal draws is loaded whole, because nothing
-says how large it appears.
+says how large it appears. This is also so when a distant part wears the same texture.
+
+A view whose camera, mirrors and parts are the same as in the frame before asks for the same again, and
+reads no part to do it. The host says that the parts are the same with `View::InstanceRevision`.
 
 When the budget is full, detail goes in this order:
 
@@ -73,7 +76,8 @@ the budget was set, the bytes uploaded in the last frame, and how many textures 
 ask. `engine::render::TextureStreaming` gives the requested and the resident level of one texture.
 
 The same values are metrics: `textures.streaming.budget_bytes`, `textures.streaming.held_bytes`,
-`textures.streaming.waiting` and `textures.streamed_bytes`. To read them from a running client, start it
+`textures.streaming.waiting`, `textures.streaming.rows_read` (parts read in the last frame) and
+`textures.streamed_bytes`. To read them from a running client, start it
 with `--mcp-port 8799` and call the MCP tool `metrics_read` with the prefix `textures.`. Held bytes are
 also reported with a budget of 0, so you can see what a scene takes whole before you choose a budget.
 
@@ -94,7 +98,7 @@ the CPU, and `texture streaming` 0.04 to 0.07 ms.
 
 This scene needs less than either budget, so both hold the same. The renderer test "a fast ride and a
 teleport through a textured town stay in budget and never pop" covers a budget that is too small: 12 MiB
-for textures of 128 MiB.
+for textures of 128 MiB. Run it with `test_render "[town-ride]"`.
 
 ## Make smaller levels that stay correct
 
