@@ -7,7 +7,7 @@
 #include "foliage/FoliageShapes.hpp"
 #include "impostor/ImpostorLibrary.hpp"
 #include "nodes/SunCasters.hpp"
-#include "raytrace/PathTracer.hpp"
+#include "raytrace/Truth.hpp"
 #include "raytrace/WideLand.hpp"
 
 #include <engine/testing/Suite.hpp>
@@ -120,29 +120,7 @@ namespace {
 
 		// The same view with a ray for every shadow.
 		HdrImage Truth() {
-			const core::Name pipeline = View.Pipeline;
-			const size_t slot = View.Slot;
-			View.Pipeline = core::Name("truth");
-			View.Slot = 20;
-			Use(BeforeOutput(
-					graph::Write(graph::DefaultPbrDocument()),
-					"resource \"radiance\" storage RGBA16F\nnode \"reference\" \"reference-trace\" view\n"
-					"reads \"view-camera\" \"camera\"\nwrites \"radiance\" \"radiance\"\n"
-					"set \"samples-per-frame\" \"16\"\nset \"noise-target\" \"0\"\n"
-					"set \"sample-target\" \"128\"\nset \"max-bounces\" \"2\"\n"
-				) +
-				ExportNode("image-export", "radiance"));
-			const auto settled = [this] {
-				return ReferenceStateOf(Fixture.Render, View.Slot, core::Name("reference")).Phase ==
-					   ReferencePhase::Converged;
-			};
-			for (int frame = 0; frame < 400 && (frame < 2 || !settled()); ++frame)
-				Draw();
-			CHECK(settled());
-			HdrImage image = Capture("image-export");
-			View.Pipeline = pipeline;
-			View.Slot = slot;
-			return image;
+			return TracedTruth(*this, 128, 2, 16);
 		}
 
 		float &FarTexels() {

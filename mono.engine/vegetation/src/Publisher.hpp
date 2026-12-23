@@ -65,10 +65,12 @@ namespace engine::vegetation {
 	void ReleaseIndividual(ecs::Store &store, FieldPool &pool, IndividualMesh &individual);
 
 	// Metres at which levels one to three take over and where a plant ends, for
-	// one of scale one.
+	// one of scale one, and what else of its layer a standing plant is told.
 	struct DrawDistances {
 		std::array<float, PLANT_LEVELS - 1> Levels{};
 		float End = 0.0f;
+		// The layer's own.
+		float CrownShade = 0.0f;
 	};
 	// @param largest The scale of the largest plant there can be of it.
 	DrawDistances

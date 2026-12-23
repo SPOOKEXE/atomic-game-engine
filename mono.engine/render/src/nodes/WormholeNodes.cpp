@@ -571,7 +571,8 @@ namespace engine::render {
 			const Keeps &keeps
 		) {
 			WormholeUniforms uniforms;
-			uniforms.InverseViewProjection = glm::inverse(picture.ViewProjection);
+			uniforms.InverseViewProjection = ClipToWorld(picture.ViewProjection);
+			uniforms.Lens = glm::vec4(LensMiddle(picture.ViewProjection), 0.0f, 0.0f);
 			uniforms.Eye = glm::vec4(picture.Eye, 1.0f);
 			uniforms.CameraDepth = glm::vec4(picture.Forward, -glm::dot(picture.Forward, picture.Eye));
 			const PixelRect &whole = picture.Viewport;
@@ -1357,6 +1358,7 @@ namespace engine::render {
 		uniforms.InverseViewProjection = Prepared.LensPassData.InverseViewProjection;
 		uniforms.Eye = Prepared.LensPassData.Eye;
 		uniforms.CameraDepth = Prepared.LensPassData.CameraDepth;
+		uniforms.Lens = glm::vec4(LensMiddle(Prepared.LensPassData.ViewProjection), 0.0f, 0.0f);
 		uniforms.Mode = glm::vec4(0.0f, 0.0f, 0.0f, exitOutput ? 1.0f : (stepOutput ? 2.0f : 0.0f));
 		uniforms.Texel = glm::vec4(1.0f / float(output.Width), 1.0f / float(output.Height), 0.0f, 0.0f);
 		static_assert(std::tuple_size_v<decltype(State->WormholeRiderSpheres)> == MAX_WORMHOLE_RIDER_SPHERES);

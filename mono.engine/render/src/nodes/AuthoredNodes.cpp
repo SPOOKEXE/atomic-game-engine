@@ -76,7 +76,7 @@ namespace engine::render {
 		) {
 			GraphPassUniforms uniforms;
 			uniforms.ViewProjection = matrices.ViewProjection;
-			uniforms.InverseViewProjection = glm::inverse(matrices.ViewProjection);
+			uniforms.InverseViewProjection = ClipToWorld(matrices.ViewProjection);
 			uniforms.Target = glm::vec4{
 				static_cast<float>(width),
 				static_cast<float>(height),

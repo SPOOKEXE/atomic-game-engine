@@ -16,7 +16,7 @@ layout(location = 2) in vec4 inPainted[4];
 void main() {
 	TerrainSurface surface = TerrainAt(inPlace, normalize(inNormal), inPainted);
 	WriteFoliage(
-		surface.Colour, surface.Normal, surface.Roughness, surface.Openness, 0.0,
+		surface.Colour, surface.Normal, surface.Roughness, surface.Openness, 0.0, 0.0,
 		fract(inPlace.xz + terrainRules.Anchor.xz)
 	);
 }

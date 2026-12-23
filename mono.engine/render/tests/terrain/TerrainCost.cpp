@@ -6,7 +6,9 @@
 #include "RendererState.hpp"
 #include "terrain/TerrainDevice.hpp"
 
+#include <engine/assets/Texture.hpp>
 #include <engine/core/FrameGraph.hpp>
+#include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/parallel/Jobs.hpp>
@@ -16,6 +18,7 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
+#include <engine/scene/materials/Materials.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <algorithm>
@@ -255,5 +258,79 @@ TEST_CASE("what smooth ground costs to look at, walk on and dig", "[.][render][t
 		);
 		std::printf("one dab is shown after %.1f ms\n", ground.Settle(false));
 		CHECK(ground.Counts().Triangles > 0);
+	}
+}
+
+TEST_CASE("what the maps of its layers cost a view of smooth ground", "[.][render][terrainmapcost][gpu]") {
+	struct Workers {
+		Workers() {
+			parallel::Jobs::Start();
+		}
+		~Workers() {
+			parallel::Jobs::Stop();
+		}
+	} workers;
+	std::array<double, 3> load{};
+	(void)getloadavg(load.data(), int(load.size()));
+	std::printf("load average %.0f\n", load[0]);
+	for (const bool mapped : {false, true}) {
+		GroundCost ground;
+		const ecs::Entity terrain = scene::TerrainInstanceOf(ground.Store);
+		auto &recipe = *ground.Store.GetMutable<scene::Terrain>(terrain);
+		recipe.Generator = core::Name("Island");
+		recipe.Seed = 7;
+		recipe.VerticalExtent = 2400.0f;
+		recipe.Enabled = true;
+		auto &smooth = *ground.Store.GetMutable<scene::SmoothTerrain>(terrain);
+		smooth.Smooth = true;
+		smooth.Horizon = 120'000.0f;
+		ground.Eye.Camera.FarPlane = 160'000.0f;
+		// Any picture costs the same to read.
+		const auto upload = [&](const std::string &name, assets::TextureFormat format) {
+			assets::TextureData image;
+			image.Width = image.Height = 1024;
+			image.Format = format;
+			uint32_t mixed = 1;
+			for (size_t at = 0; at < size_t(1024) * 1024 * 4; ++at) {
+				mixed = mixed * 1664525u + 1013904223u;
+				image.Pixels.push_back(std::byte(96 + (mixed >> 26)));
+			}
+			REQUIRE(ground.Device.Render.AddTexture(core::Name(name), image));
+			return core::Name(name);
+		};
+		const auto layer = [&](const char *name, scene::TerrainLayer settings) {
+			const std::string material = std::string("terrain_cost.") + name;
+			if (mapped) {
+				scene::RecordMaterial(
+					ground.Store,
+					core::Name(material),
+					{.Colour = upload(material + ".colour", assets::TextureFormat::RGBA8),
+					 .Normal = upload(material + ".normal", assets::TextureFormat::RGBA8_LINEAR),
+					 .Roughness = upload(material + ".rough", assets::TextureFormat::RGBA8_LINEAR)}
+				);
+				settings.Material = core::Name(material);
+			}
+			const ecs::Entity made =
+				ground.Store.CreateInstance(ecs::Classes::Find(core::Name("TerrainLayer")), name);
+			REQUIRE(ground.Store.SetParent(made, terrain));
+			ground.Store.Set(made, settings);
+		};
+		layer("Grass", {.TileSize = 2.0f, .Index = 0});
+		layer("Wood", {.TileSize = 3.0f, .MinimumSlope = 24.0f, .SlopeBlend = 8.0f, .Index = 1});
+		layer("Sand", {.TileSize = 15.0f, .MaximumHeight = 3.0f, .HeightBlend = 2.0f, .Index = 2});
+		layer("Rock", {.TileSize = 30.0f, .MinimumSlope = 36.0f, .SlopeBlend = 8.0f, .Index = 3});
+		layer("Snow", {.TileSize = 2.0f, .MinimumHeight = 1500.0f, .HeightBlend = 120.0f, .Index = 4});
+		for (const double up : {1.8, 200.0, 2000.0}) {
+			const core::Vector3 at{3600.0f, float(ground.Under(3600.0, -17600.0) + up), -17600.0f};
+			const float down = up < 10.0 ? 0.0f : 0.4f;
+			ground.Eye.CameraFrame =
+				core::CFrame::LookAt(at, at + core::Vector3{std::sqrt(0.5f), -down, std::sqrt(0.5f)});
+			ground.Settle(false);
+			for (int frame = 0; frame < 60; ++frame)
+				ground.Frame(true);
+			ground.Print(
+				(std::string(mapped ? "maps, " : "colours, ") + std::to_string(int(up)) + " m").c_str()
+			);
+		}
 	}
 }

@@ -113,6 +113,16 @@ namespace studio {
 
 			// What the panel says of it, or nothing when it did nothing.
 			std::string Describe() const;
+
+			// Takes the brush to `at` and dabs there, unless the last dab was too
+			// near for another.
+			//
+			// @return Whether it dabbed.
+			bool
+			Dab(engine::ecs::Store &store,
+				engine::ecs::Entity species,
+				const FoliageGround &at,
+				const FoliageBrushSettings &settings);
 		} Held;
 	};
 

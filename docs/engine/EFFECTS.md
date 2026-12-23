@@ -91,6 +91,7 @@ An effect is for the eye. Nothing in a game's rules may wait for one.
 | Limit | Value |
 |---|---|
 | Particles from one event at once | 1,000 |
+| Enabled events with a `Target` in one effect. One with more does not play, and the log names it. | 1,024 |
 | Particles followed for births and deaths in a world | 1,024 |
 | Lights standing where particles were | 32 |
 | Effects inside effects | 8 deep |
@@ -158,6 +159,12 @@ trusted.
 Each particle draws every triangle of its mesh. A thousand stones of twenty triangles
 is cheap and a thousand of two thousand is not, so give `Mesh` something light and
 `FarMesh` something lighter.
+
+**Planned, not built:** a limit on those triangles for one view. Nothing bounds them
+today but the number of particles. Past the budget an emitter takes its `FarMesh` where
+it has one, then draws fewer particles, and the log says so once. 8 million is the first
+proposal: the `Effects` demo draws 146,952 with its shadows. The number waits for the
+device's time at the limit.
 
 An emitter without a mesh costs what it did before.
 

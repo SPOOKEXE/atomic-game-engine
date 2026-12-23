@@ -240,6 +240,7 @@ namespace engine::render {
 		frame.Wind = source.Wind.value_or(core::Vector3{breeze.x, 0.0f, breeze.y});
 		// Plants lean along the ground; an updraft does not lift them.
 		frame.Wind.Y = 0.0f;
+		frame.ToSun = Owner.CurrentLighting().Direction.Unit() * -1.0f;
 		frame.Seconds = State->AnimationSeconds;
 		frame.Impostors = Recording.GraphEnabled(core::Name("impostors"));
 		State->Foliage->Prepare(*State, Live.Command, source, frame);

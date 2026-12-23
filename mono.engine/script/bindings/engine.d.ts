@@ -4222,6 +4222,7 @@ declare interface FoliageSpecies extends Instance {
 	AlphaCutoff: number;
 	CastShadow: boolean;
 	ColourVariation: number;
+	CrownShade: number;
 	CullDistance: number;
 	ImpostorDistance: number;
 	Lod1Distance: number;
@@ -5522,6 +5523,7 @@ declare interface VegetationLayer extends Instance {
 	ClimateScale: number;
 	ColdColor: Color3;
 	Collide: boolean;
+	CrownShade: number;
 	Density: number;
 	DetailScale: number;
 	DryColor: Color3;
@@ -5838,7 +5840,7 @@ declare interface Terrain extends Instance {
 	SmoothBall(centre: Vector3, radius: number, strength?: number): boolean;
 	FlattenBall(centre: Vector3, radius: number, strength?: number): boolean;
 	PaintBall(centre: Vector3, radius: number, layer?: number): boolean;
-	Clear(): void;
+	Clear(): boolean;
 	// Metres to the ground, negative inside it.
 	GetDistance(position: Vector3): number;
 	// Where a line as long as `direction` meets the ground, with no chunk needed.
