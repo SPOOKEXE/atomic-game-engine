@@ -30,7 +30,7 @@ means nothing until the scanner has been shown to bite.
 | `name-id-read` | `Name::FromId(reader.ReadUInt32())`, the same rule on the way back in |
 | `name-id-clean` | `WriteName` and `Text()`. **Must pass** |
 | `public-header` | a header under `include/` that only its own module includes |
-| `suite-id` | a test case in a module's `tests/` with no `TEST_SUITE_ID` |
+| `suite-id` | a test case in a module's `tests/` with no `TEST_SUITE_ID`; the shared name is in `tests/Rules.cpp` |
 | `clean` | one of each done right. `expect` is empty, so it must pass - without it a tool that failed on everything would go green here |
 
 `unity-name` has no fixture here. It reads only `.cpp` files under a `src/`,
