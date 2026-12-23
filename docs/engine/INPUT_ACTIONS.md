@@ -201,6 +201,33 @@ dead zone, sensitivities, longer holds and taps, and holding an action turned in
 pressing it on and off. `"toggleable": true` offers the last for an action. With the
 sticks swapped, prompts and bindings name the stick the player really uses.
 
+Two settings are for a player who cannot hold two controls at once. They work on the
+`modifiers` of a binding, for keys and for a pad.
+
+| Setting | `SetAccessibility` | What it does |
+|---|---|---|
+| Tap a modifier to hold it | `StickyModifiers` | A modifier tapped alone counts as held until the chord it is for has been pressed and let go, or until it is tapped again |
+| Modifier counts after release | `ChordSeconds`, up to 2 | A modifier that was just let go still counts for a chord that begins within this time, and for as long as that chord is held |
+
+An `exact` binding hears such a modifier as held too, so one press never does both.
+Losing focus, unplugging the device and rebinding let go of it.
+
+A one-handed scheme is part of the map and needs no setting: put the other keys in an
+action of their own, in a context that is not live from the start and has a higher
+priority, and let the usual action read it.
+
+```json
+{"name": "OneHandWalk", "type": "Vector2", "contexts": ["OneHanded"], "bindings": [
+  {"scheme": "OneHanded", "up": "keyboard/i", "down": "keyboard/k", "left": "keyboard/j", "right": "keyboard/l"}]},
+{"name": "Move", "type": "Vector2", "contexts": ["Gameplay"], "bindings": [
+  {"up": "keyboard/w", "down": "keyboard/s", "left": "keyboard/a", "right": "keyboard/d"},
+  {"action": "OneHandWalk"}]}
+```
+
+`EnableContext("OneHanded", true)` from the game's own settings page turns it on for one
+local player, and takes those keys from everything else. The keys can be rebound like any
+other.
+
 While the page waits for a control, no named action happens. `UserInputService` still
 reports the press, and `GuiService.MenuIsOpen` is true.
 
@@ -212,12 +239,24 @@ reports the press, and `GuiService.MenuIsOpen` is true.
 |---|---|
 | Map | actions, contexts and bindings as tables, with every check of the map; undo works |
 | Conflicts | the pairs of bindings one press drives, and whether both can be live at once |
-| Monitor | the played world's values, contexts, devices and drop counters |
-| Trace | each event, the tick that took it, how long it waited for that tick, and whether a binding or the interface took it |
+| Monitor | the played world's values, contexts, devices and drop counters, and a button that presses a binding |
+| Trace | each event, the tick that took it, how long it waited, and whether a binding or the interface took it. Above them the p50, p95, p99 and worst wait of the last 512 events |
 | Profile | what the player changed, and what in it no longer has a binding |
 
 Renaming an action there adds the old name to `aliases`. Import and Export use the same
 JSON as `Value`. The live tabs show the world of the viewport in focus while it plays.
+Exporting a project stops at a map the game would ignore, and names each mistake in it.
+
+The trace has two waits. "To its tick" is by the clock, from the event to the frame that
+ran its tick, so a slow frame shows. "To the tick's end" is in simulation time, and is at
+most one tick. Neither says when the result was on the display, which the engine does not
+measure.
+
+**test** in the Monitor gives the played view the focus and presses the binding you pick
+for as long as its interaction needs, through the same path as
+[automation](AUTOMATION.md). It presses keys, the three mouse buttons, motion, the wheel
+and a pad. A finger, a mouse's side button, an unmapped joystick and a virtual device it
+does not.
 
 ## Virtual controls
 
