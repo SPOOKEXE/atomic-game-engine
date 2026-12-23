@@ -39,6 +39,9 @@ How the engine fits together, what its components hold and how its behavior is c
 - @subpage md_docs_2engine_2TEXTURE__LOD
 
   Which mip levels are on the GPU, who asks for them and what the budget does.
+- @subpage md_docs_2engine_2TEXTURE__PACKS
+
+  Block-game resource packs with LabPBR maps, read into engine materials.
 
 @htmlonly
 </div>

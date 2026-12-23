@@ -7,6 +7,7 @@
 //
 //     contentimport ~/Music/album ~/art/fox.png
 //     contentimport --root /tmp/store --publish --key HEX ~/art
+//     contentimport --resource-pack ~/packs/mosque.zip --publish
 //
 // **Directories are walked and files are taken as they are.** A person dragging
 // content in thinks in folders, and requiring them to expand one is asking them
@@ -24,6 +25,7 @@
 
 #include <array>
 #include <assetc/Bake.hpp>
+#include <assetc/ResourcePack.hpp>
 #include <cdn/LocalPublish.hpp>
 #include <chrono>
 #include <cstdio>
@@ -227,6 +229,9 @@ int main(int argc, char **argv) {
 	engine::core::Config::DeclareOptions(arguments);
 
 	arguments.Value("root", "PATH", "The store. Defaults to ~/Documents/atomic-game-engine/cdn");
+	arguments.Value(
+		"resource-pack", "PATH", "Read a block resource pack, folder or zip, into raw/packs/<name>/"
+	);
 	arguments.Flag("publish", "Publish raw/ into processed/ once the imports are done");
 	arguments.Value("key", "HEX", "64 hex characters of Ed25519 seed. Defaults to the development key");
 
@@ -297,6 +302,31 @@ int main(int argc, char **argv) {
 		failures,
 		bytes
 	);
+
+	if (const auto pack = arguments.Get("resource-pack")) {
+		const std::filesystem::path source{std::string(*pack)};
+		const std::string name =
+			source.filename().empty() ? source.parent_path().filename().string() : source.stem().string();
+		assetc::PackReport blocks;
+		std::string failure;
+		const bool read = assetc::ImportResourcePack(source, paths.Raw / "packs" / name, blocks, failure);
+		for (const std::string &skipped : blocks.Skipped)
+			ENGINE_WARN("resource pack: {}", skipped);
+		if (!read) {
+			ENGINE_ERROR("resource pack: {}", failure);
+			return 1;
+		}
+		size_t animated = 0;
+		for (const assetc::PackBlock &block : blocks.Blocks)
+			animated += block.Frames > 1 ? 1 : 0;
+		ENGINE_INFO(
+			"resource pack: {} block(s) as packs/{}/<block>.amat, {} skipped, {} animated kept as one frame",
+			blocks.Blocks.size(),
+			name,
+			blocks.Skipped.size(),
+			animated
+		);
+	}
 
 	if (!arguments.Has("publish")) {
 		return failures == 0 ? 0 : 1;
@@ -421,5 +451,7 @@ int main(int argc, char **argv) {
 		published->Bundles,
 		published->Root.ToHex()
 	);
+	// What a server and its clients must be told to trust.
+	ENGINE_INFO("publisher key {}", signing->Public().ToHex());
 	return 0;
 }

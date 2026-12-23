@@ -85,6 +85,7 @@ namespace {
 		{"RaytraceDemo.pipeline", 59, 0x3058f04bce4853f4ull, 44, 0x90a8e5d92b9d1d59ull},
 		{"PathtraceDemo.pipeline", 68, 0x784c35e8ec4a444bull, 50, 0x5d4309735188f0ddull},
 		{"PathTracedRoom.pipeline", 25, 0x5b5aa3fe3b758663ull, 42, 0x146b580fef3c1c45ull},
+		{"BlockValley.pipeline", 156, 0x64c8df92773bafb2ull, 238, 0xf504342737a2711dull},
 	};
 }
 

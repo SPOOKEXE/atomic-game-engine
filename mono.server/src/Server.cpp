@@ -703,6 +703,17 @@ namespace server {
 
 		if (Settings.ContentDelivery != ContentMode::Relay) {
 			ENGINE_INFO("server: content mode {}", Describe(Settings.ContentDelivery));
+			// A grant covers the bundles of a publication this server has read, so
+			// the key alone issues none and an origin refuses every bundle.
+			const std::vector<engine::delivery::Source> named = ConfiguredContentSources();
+			const bool namesOrigin = std::any_of(named.begin(), named.end(), [](const auto &source) {
+				return source.Kind == engine::delivery::SourceKind::Http;
+			});
+			if (namesOrigin && !IssueContentGrant(RELAY_SESSION, WallSeconds()))
+				ENGINE_WARN(
+					"server: sending clients to an origin needs --content-store and --content-grant-key so "
+					"this server can issue them a grant - bundles will be refused without one"
+				);
 			return true;
 		}
 
