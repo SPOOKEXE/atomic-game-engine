@@ -4,7 +4,7 @@
 //
 // `MotionDatabase`
 //   BuildLocomotion(rig?, maximumError?)  the built-in walking, moved onto a rig
-//   Build(rig, options?)                  from its own Animation children
+//   BuildFromClips(rig, options?)         from its own Animation children
 //   GetClips()                            what was baked
 //   GetLocomotionRig()                    the built-in walking's own joints
 // `Animator`
@@ -15,15 +15,15 @@
 //   MatchRigs(source, target)             pairs bones by name
 //   SetBone(source, target?, adjust?)     pairs one by hand, or unpairs it
 //   GetBones()
-//   Retarget(animation, parent?)          a new Animation for the target rig
+//   RetargetClip(animation, parent?)      a new Animation for the target rig
 // `AnimationBuffer`
-//   Compress(rig, maximumError?)          in place; returns the error measured
+//   CompressClip(rig, maximumError?)      in place; returns the error measured
 // A part
 //   SetMorphWeight(target, weight?), GetMorphWeight(target), GetMorphTargets()
 // `EditableMesh`
 //   SetMorphTarget(name, vertices, positions, normals?)
 // `FaceController`
-//   Say(cues, duration?), IsSpeaking(), SetPose(name, weights?), GetPose(name),
+//   SayLine(cues, duration?), IsSpeaking(), SetPose(name, weights?), GetPose(name),
 //   GetPoses()
 //
 // Building raises with the reason, naming the clip or bone at fault: content

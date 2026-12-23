@@ -160,7 +160,7 @@ namespace engine::script {
 	}
 
 	void MotionDatabaseBuild(ScriptCall &call) {
-		constexpr const char *METHOD = "Build";
+		constexpr const char *METHOD = "BuildFromClips";
 		(void)RequireRow<scene::MotionDatabase>(call, METHOD, "a MotionDatabase");
 		RequireAnimationOwnership(call, call.Subject());
 		const std::vector<assets::MeshJoint> joints = JointsArgument(call, 0, METHOD);
@@ -380,7 +380,7 @@ namespace engine::script {
 	}
 
 	void RetargetProfileRetarget(ScriptCall &call) {
-		constexpr const char *METHOD = "Retarget";
+		constexpr const char *METHOD = "RetargetClip";
 		const assets::RetargetProfileData profile = ProfileOf(call, METHOD);
 		ecs::Store &store = call.World();
 		const ecs::Entity animation = call.AsInstance(0);
@@ -408,7 +408,7 @@ namespace engine::script {
 	}
 
 	void AnimationBufferCompress(ScriptCall &call) {
-		constexpr const char *METHOD = "Compress";
+		constexpr const char *METHOD = "CompressClip";
 		const auto &buffer = RequireRow<scene::AnimationBuffer>(call, METHOD, "an AnimationBuffer");
 		RequireAnimationOwnership(call, call.Subject());
 		const std::vector<assets::MeshJoint> joints = JointsArgument(call, 0, METHOD);
@@ -493,7 +493,7 @@ namespace engine::script {
 	}
 
 	void FaceSay(ScriptCall &call) {
-		constexpr const char *METHOD = "Say";
+		constexpr const char *METHOD = "SayLine";
 		(void)RequireRow<scene::FaceController>(call, METHOD, "a FaceController");
 		RequireAnimationOwnership(call, call.Subject());
 		std::vector<scene::FaceCue> cues;

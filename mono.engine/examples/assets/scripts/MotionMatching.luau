@@ -765,7 +765,7 @@ RunService.Heartbeat:Connect(function(delta: number)
 	if turn ~= spoken then
 		spoken = turn
 		face.Expression = FEELINGS[turn % #FEELINGS + 1]
-		face:Say(LINE_SAID, 2.6)
+		face:SayLine(LINE_SAID, 2.6)
 	end
 	local info = matcher:GetMatchInfo()
 	label.Text = `{info.Clip}  {string.format("%.2f", info.Time)} s  cost {string.format("%.2f", info.Cost)}  changes {info.Changes}`

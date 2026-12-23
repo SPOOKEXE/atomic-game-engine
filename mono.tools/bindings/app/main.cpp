@@ -2166,7 +2166,7 @@ export type EditableMeshBufferLayout = {
 	Attribute2: EditableMeshBufferField?,
 	Attribute3: EditableMeshBufferField?,
 }
--- `MotionDatabase:Build` options. `Looped` names the clips that repeat.
+-- `MotionDatabase:BuildFromClips` options. `Looped` names the clips that repeat.
 export type MotionBuildOptions = {
 	Looped: { string }?,
 	SampleRate: number?,
@@ -4106,7 +4106,7 @@ declare task: {
 				out << "\t-- MotionDatabase only. With no rig, the built-in walking's own.\n";
 				out << "\tfunction BuildLocomotion(self, rig: Instance?, maximumError: number?): ()\n";
 				out << "\t-- MotionDatabase only. Bakes its own Animation children.\n";
-				out << "\tfunction Build(self, rig: Instance?, options: MotionBuildOptions?): ()\n";
+				out << "\tfunction BuildFromClips(self, rig: Instance?, options: MotionBuildOptions?): ()\n";
 				out << "\tfunction GetClips(self): { { Name: string, Duration: number, Looped: boolean, "
 					   "Frames: number } }\n";
 				out << "\tfunction GetLocomotionRig(self): { { Name: string, Parent: number, Rest: CFrame } "
@@ -4118,9 +4118,9 @@ declare task: {
 				out << "\tfunction MatchRigs(self, source: Instance?, target: Instance?): number\n";
 				out << "\tfunction SetBone(self, source: string, target: string?, adjust: CFrame?): ()\n";
 				out << "\tfunction GetBones(self): { { Source: string, Target: string, Adjust: CFrame } }\n";
-				out << "\tfunction Retarget(self, animation: Instance, parent: Instance?): Instance\n";
+				out << "\tfunction RetargetClip(self, animation: Instance, parent: Instance?): Instance\n";
 				out << "\t-- AnimationBuffer only. Answers the greatest error measured, in metres.\n";
-				out << "\tfunction Compress(self, rig: Instance?, maximumError: number?): number\n";
+				out << "\tfunction CompressClip(self, rig: Instance?, maximumError: number?): number\n";
 				out << "\t-- Any part with a mesh. A nil weight clears it.\n";
 				out << "\tfunction SetMorphWeight(self, target: string, weight: number?): ()\n";
 				out << "\tfunction GetMorphWeight(self, target: string): number\n";
@@ -4129,7 +4129,7 @@ declare task: {
 				out << "\tfunction SetMorphTarget(self, name: string, vertices: { number }?, positions: { "
 					   "Vector3 }?, normals: { Vector3 }?): ()\n";
 				out << "\t-- FaceController only. Nil stops talking.\n";
-				out << "\tfunction Say(self, cues: { { Time: number, Viseme: string, Weight: number? } }?, "
+				out << "\tfunction SayLine(self, cues: { { Time: number, Viseme: string, Weight: number? } }?, "
 					   "duration: number?): ()\n";
 				out << "\tfunction IsSpeaking(self): boolean\n";
 				out << "\tfunction SetPose(self, name: string, weights: { [string]: number }?): ()\n";
@@ -6369,7 +6369,7 @@ declare interface WeatherSample {
 	DamagePotential: number;
 }
 
-/** `MotionDatabase.Build` options. `Looped` names the clips that repeat. */
+/** `MotionDatabase.BuildFromClips` options. `Looped` names the clips that repeat. */
 declare interface MotionBuildOptions {
 	Looped?: string[];
 	SampleRate?: number;
@@ -7832,7 +7832,7 @@ declare const task: {
 				out << "\t/** MotionDatabase only. With no rig, the built-in walking's own. */\n";
 				out << "\tBuildLocomotion(rig?: Instance | null, maximumError?: number): void;\n";
 				out << "\t/** MotionDatabase only. Bakes its own Animation children. */\n";
-				out << "\tBuild(rig?: Instance | null, options?: MotionBuildOptions): void;\n";
+				out << "\tBuildFromClips(rig?: Instance | null, options?: MotionBuildOptions): void;\n";
 				out << "\tGetClips(): { Name: string; Duration: number; Looped: boolean; Frames: number "
 					   "}[];\n";
 				out << "\tGetLocomotionRig(): { Name: string; Parent: number; Rest: CFrame }[];\n";
@@ -7843,9 +7843,9 @@ declare const task: {
 				out << "\tMatchRigs(source?: Instance | null, target?: Instance | null): number;\n";
 				out << "\tSetBone(source: string, target?: string | null, adjust?: CFrame): void;\n";
 				out << "\tGetBones(): { Source: string; Target: string; Adjust: CFrame }[];\n";
-				out << "\tRetarget(animation: Instance, parent?: Instance): Instance;\n";
+				out << "\tRetargetClip(animation: Instance, parent?: Instance): Instance;\n";
 				out << "\t/** AnimationBuffer only. Answers the greatest error measured, in metres. */\n";
-				out << "\tCompress(rig?: Instance | null, maximumError?: number): number;\n";
+				out << "\tCompressClip(rig?: Instance | null, maximumError?: number): number;\n";
 				out << "\t/** Any part with a mesh. No weight clears it. */\n";
 				out << "\tSetMorphWeight(target: string, weight?: number): void;\n";
 				out << "\tGetMorphWeight(target: string): number;\n";
@@ -7854,7 +7854,7 @@ declare const task: {
 				out << "\tSetMorphTarget(name: string, vertices?: number[], positions?: Vector3[], normals?: "
 					   "Vector3[]): void;\n";
 				out << "\t/** FaceController only. No cues stops talking. */\n";
-				out << "\tSay(cues?: { Time: number; Viseme: string; Weight?: number }[], duration?: "
+				out << "\tSayLine(cues?: { Time: number; Viseme: string; Weight?: number }[], duration?: "
 					   "number): void;\n";
 				out << "\tIsSpeaking(): boolean;\n";
 				out << "\tSetPose(name: string, weights?: { [target: string]: number }): void;\n";

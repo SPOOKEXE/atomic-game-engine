@@ -492,7 +492,7 @@ namespace engine::scene {
 			{"ExpressionTime", "Seconds for an expression to cover half of its way in or out."},
 			{"Viseme",
 			 "A mouth shape held under a script's own timing: sil, PP, FF, TH, DD, kk, CH, SS, nn, RR, "
-			 "aa, E, ih, oh or ou. A line from Say covers it."},
+			 "aa, E, ih, oh or ou. A line from SayLine covers it."},
 			{"VisemeWeight", "How much of Viseme shows, 0 to 1."},
 			{"VisemeTime", "Seconds for a mouth shape to cover half of its way in or out."},
 			{"BlinkRate", "Blinks a minute, at times BlinkSeed decides; 0 never blinks."},

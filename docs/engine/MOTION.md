@@ -67,7 +67,7 @@ load a matcher of its own on any animator, and nobody else sees it.
 ### A library of your own
 
 Parent `Animation` instances to a `MotionDatabase` and call
-`Build(rig, options)`. `options.Looped` names the clips whose end meets their
+`BuildFromClips(rig, options)`. `options.Looped` names the clips whose end meets their
 start. Joint 0 must carry the clip's travel over the ground, since the path ahead
 is read from it. Two curves, `LeftFootContact` and `RightFootContact`, say when
 each foot is planted. The feet and hips are found by the names in `LeftFoot`,
@@ -109,19 +109,19 @@ leaves 13.4: the matcher already picks clips near the body's speed.
 local profile = Instance.new("RetargetProfile")
 print(profile:MatchRigs(from, to), "bones matched")
 profile:SetBone("Neck", "neck_01")
-local walk = profile:Retarget(animation, parent)
+local walk = profile:RetargetClip(animation, parent)
 ```
 
 `MatchRigs` pairs bones by the names common rigs use: Roblox R15 and R6, Mixamo,
 Unreal's mannequin and Blender's `.L` and `.R`. `SetBone` pairs
 one by hand, with an optional `CFrame` correction, or unpairs it with `nil`.
-`Retarget` makes a new `Animation` for the second rig: turns are carried over with
+`RetargetClip` makes a new `Animation` for the second rig: turns are carried over with
 the difference between the two rest poses taken out, and travel is scaled by leg
 length. One bone goes to one bone. It adds no twist bones.
 
 ## Smaller clips
 
-`AnimationBuffer:Compress(rig?, error?)` packs a clip so that no joint, in the
+`AnimationBuffer:CompressClip(rig?, error?)` packs a clip so that no joint, in the
 rig's own space, is more than `error` metres from where it was. It returns the
 worst distance it measured. A bound no packing can keep is refused. Any moment
 is read without unpacking the rest. The default is 0.01 metres, and
@@ -141,7 +141,7 @@ local face = Instance.new("FaceController")
 face.Expression = "Smile"
 face.BlinkRate = 14
 face.Parent = head
-face:Say({
+face:SayLine({
 	{ Time = 0, Viseme = "aa" },
 	{ Time = 0.2, Viseme = "ou", Weight = 0.6 },
 }, 0.5)

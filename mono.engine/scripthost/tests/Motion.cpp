@@ -45,7 +45,7 @@ TEST_CASE("both languages bake, squeeze and retarget the built-in walking", "[sc
 		local clips = database:GetClips()
 		local plain = database:FindFirstChild("Run").AnimationBuffer
 		local before = plain.DataSize
-		local worst = plain:Compress(nil, 0.01)
+		local worst = plain:CompressClip(nil, 0.01)
 
 		-- A rig with other names and longer limbs, facing the same way.
 		local body = Instance.new("SkinnedMeshPart")
@@ -71,10 +71,10 @@ TEST_CASE("both languages bake, squeeze and retarget the built-in walking", "[sc
 		local tall = Instance.new("MotionDatabase")
 		tall.Name = "Tall"
 		tall.Parent = workspace
-		local made = profile:Retarget(database:FindFirstChild("Run"), tall)
-		tall:Build(body, { Looped = { "Run" }, LeftFoot = "mixamorig:LeftFoot", RightFoot = "mixamorig:RightFoot",
+		local made = profile:RetargetClip(database:FindFirstChild("Run"), tall)
+		tall:BuildFromClips(body, { Looped = { "Run" }, LeftFoot = "mixamorig:LeftFoot", RightFoot = "mixamorig:RightFoot",
 			Hips = "mixamorig:Hips", EndingWeight = 0 })
-		local bad, why = pcall(function() tall:Build(body, { SampleRat = 1 }) end)
+		local bad, why = pcall(function() tall:BuildFromClips(body, { SampleRat = 1 }) end)
 		local wrong = pcall(function() profile:SetBone("Tail", "mixamorig:Neck") end)
 		workspace.Name = `{#clips} {clips[1].Name} {plain.DataSize < before / 4} {worst > 0 and worst <= 0.01} `
 			.. `{early} {matched} {left} {#profile:GetBones()} {made.Name} {made.Parent.Name} `
@@ -87,7 +87,7 @@ TEST_CASE("both languages bake, squeeze and retarget the built-in walking", "[sc
 		const clips = database.GetClips();
 		const plain = database.FindFirstChild("Run").AnimationBuffer;
 		const before = plain.DataSize;
-		const worst = plain.Compress(undefined, 0.01);
+		const worst = plain.CompressClip(undefined, 0.01);
 		const body = Instance.new("SkinnedMeshPart");
 		body.RigId = "Tall";
 		body.Parent = workspace;
@@ -113,10 +113,10 @@ TEST_CASE("both languages bake, squeeze and retarget the built-in walking", "[sc
 		const tall = Instance.new("MotionDatabase");
 		tall.Name = "Tall";
 		tall.Parent = workspace;
-		const made = profile.Retarget(database.FindFirstChild("Run"), tall);
-		tall.Build(body, { Looped: ["Run"], LeftFoot: "mixamorig:LeftFoot", RightFoot: "mixamorig:RightFoot",
+		const made = profile.RetargetClip(database.FindFirstChild("Run"), tall);
+		tall.BuildFromClips(body, { Looped: ["Run"], LeftFoot: "mixamorig:LeftFoot", RightFoot: "mixamorig:RightFoot",
 			Hips: "mixamorig:Hips", EndingWeight: 0 });
-		const [bad, why] = attempt(() => tall.Build(body, { SampleRat: 1 }));
+		const [bad, why] = attempt(() => tall.BuildFromClips(body, { SampleRat: 1 }));
 		const wrong = attempt(() => profile.SetBone("Tail", "mixamorig:Neck"))[0];
 		workspace.Name = `${clips.length} ${clips[0].Name} ${plain.DataSize < before / 4} ${worst > 0 && worst <= 0.01} `
 			+ `${early} ${matched} ${left} ${profile.GetBones().length} ${made.Name} ${made.Parent.Name} `
@@ -153,10 +153,10 @@ TEST_CASE("both languages shape a mesh and make a face talk", "[scripting][anima
 		local before = #face:GetPoses()
 		face:SetPose("Smirk", { mouthSmileLeft = 0.75 })
 		local quiet = face:IsSpeaking()
-		face:Say({ { Time = 0, Viseme = "aa" }, { Time = 0.2, Viseme = "ou", Weight = 0.5 } }, 1)
+		face:SayLine({ { Time = 0, Viseme = "aa" }, { Time = 0.2, Viseme = "ou", Weight = 0.5 } }, 1)
 		local speaking = face:IsSpeaking()
-		face:Say()
-		local cue = pcall(function() face:Say({ { Time = -1, Viseme = "aa" } }) end)
+		face:SayLine()
+		local cue = pcall(function() face:SayLine({ { Time = -1, Viseme = "aa" } }) end)
 		workspace.Name = `{#mesh:GetMorphTargets()} {mesh:GetMorphTargets()[1]} {short} {missing} {set} {cleared} {wild} `
 			.. `{#face:GetPoses() - before} {face:GetPose("Smirk").mouthSmileLeft} {quiet} {speaking} {face:IsSpeaking()} {cue}`
 	)");
@@ -185,10 +185,10 @@ TEST_CASE("both languages shape a mesh and make a face talk", "[scripting][anima
 		const before = face.GetPoses().length;
 		face.SetPose("Smirk", { mouthSmileLeft: 0.75 });
 		const quiet = face.IsSpeaking();
-		face.Say([{ Time: 0, Viseme: "aa" }, { Time: 0.2, Viseme: "ou", Weight: 0.5 }], 1);
+		face.SayLine([{ Time: 0, Viseme: "aa" }, { Time: 0.2, Viseme: "ou", Weight: 0.5 }], 1);
 		const speaking = face.IsSpeaking();
-		face.Say();
-		const cue = attempt(() => face.Say([{ Time: -1, Viseme: "aa" }]));
+		face.SayLine();
+		const cue = attempt(() => face.SayLine([{ Time: -1, Viseme: "aa" }]));
 		workspace.Name = `${mesh.GetMorphTargets().length} ${mesh.GetMorphTargets()[0]} ${short} ${missing} ${set} ${cleared} ${wild} `
 			+ `${face.GetPoses().length - before} ${face.GetPose("Smirk").mouthSmileLeft} ${quiet} ${speaking} ${face.IsSpeaking()} ${cue}`;
 	)");
