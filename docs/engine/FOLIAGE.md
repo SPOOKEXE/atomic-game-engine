@@ -131,7 +131,9 @@ imported tree, counts as all leaf, so its trunk darkens with its crown.
 
 Where a shadow map does show the shade, the darker of the two counts and not both. That
 holds for ray traced and path traced frames too. A plant placed as a part has no species
-and does not shade itself.
+and does not shade itself. A frame of your own that has traced occlusion but no traced
+bounce multiplies that occlusion by the crown's own sky shade, so its sky light is
+darkened twice. None of the engine's frames is built that way.
 
 ## Growing plants from a seed
 
