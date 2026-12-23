@@ -549,13 +549,14 @@ namespace engine::render {
 			// Hide distances are per view: each view measures from its own eye.
 			if (scene::AnyLodHider(Prepared.Instances)) {
 				ENGINE_PROFILE_CAT("hide by distance", core::ProfileCategory::Render);
+				const scene::Viewer afar = Input.VisibilityViewer.Afar();
 				scene::HideByDistance(
 					Prepared.Instances,
-					Input.VisibilityViewer.Position,
+					afar.Position,
 					State->DrawableNear,
 					State->DrawableHidden,
 					&State->DrawableNearHidden,
-					Input.VisibilityViewer.DistanceScale()
+					afar.DistanceScale()
 				);
 				State->DrawableHidden.swap(State->DrawableNearHidden);
 				Prepared.Instances = State->DrawableNear;

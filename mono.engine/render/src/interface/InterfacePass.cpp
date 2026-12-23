@@ -1995,6 +1995,7 @@ namespace engine::render {
 		const glm::mat4 &viewProjection = capture.ViewProjection;
 		const core::CFrame &camera = capture.Camera;
 		const scene::Viewer viewer = scene::ViewerOf(camera, viewProjection * camera.ToMatrix());
+		const scene::Viewer afar = viewer.Afar();
 		const core::Color3 &ambient = capture.Ambient;
 		const core::Vector3 &sun = capture.Sun;
 		const uint32_t height = capture.Height;
@@ -2068,7 +2069,7 @@ namespace engine::render {
 			core::Vector3 axisY = spatial.AxisY;
 			core::Vector3 normal = spatial.Normal;
 			const core::Vector3 toCamera = viewer.Position - spatial.Origin;
-			const float distance = toCamera.Magnitude() * viewer.DistanceScale();
+			const float distance = (afar.Position - spatial.Origin).Magnitude() * afar.DistanceScale();
 
 			if (spatial.MaxDistance > 0.0f && distance > spatial.MaxDistance) {
 				continue;

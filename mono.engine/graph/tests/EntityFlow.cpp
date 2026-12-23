@@ -491,6 +491,40 @@ TEST_CASE(
 	);
 }
 
+TEST_CASE("a flat camera keeps by distance the same rows wherever it stands", "[graph][entity-flow]") {
+	using engine::scene::CameraProjection;
+	RenderGraph graph;
+	const auto all = graph.AddResource({.Name = Name("all"), .Kind = ResourceKind::Entities});
+	const auto near = graph.AddResource({.Name = Name("near"), .Kind = ResourceKind::Entities});
+	Node keep{.Name = Name("keep"), .Kind = Name("cull-distance"), .Reads = {all}, .Writes = {near}};
+	const auto kept = [&](const char *radius, const Viewpoint &from) {
+		keep.Parameters = {NodeParameter{Name("radius"), radius}};
+		EntityFlow entities;
+		Viewpoints viewpoints;
+		std::vector<uint32_t> &source = entities.Open(Name("all"), true);
+		source = {0, 1};
+		const std::vector<DrawInstance> instances{At(0.0f), At(9.0f)};
+		CHECK(RunEntityNode(graph, keep, instances, from, 1.0f, entities, viewpoints).Handled);
+		return entities.Get(Name("near")).size();
+	};
+	// 24 metres of picture are what a lens of 70 degrees sees from 17.1.
+	Viewpoint viewpoint;
+	viewpoint.Lens.OrthographicSize = 24.0f;
+	for (const auto projection : {CameraProjection::Orthographic, CameraProjection::Oblique}) {
+		viewpoint.Lens.Projection = projection;
+		for (const float stand : {50.0f, 2000.0f}) {
+			INFO("camera " << stand << " metres away");
+			viewpoint.Frame.Position = {0.0f, 0.0f, stand};
+			CHECK(kept("18.5", viewpoint) == 2);
+			CHECK(kept("16", viewpoint) == 0);
+		}
+	}
+	// Through one eye it is the way to each.
+	viewpoint.Lens.Projection = CameraProjection::Perspective;
+	viewpoint.Frame.Position = {0.0f, 0.0f, 18.0f};
+	CHECK(kept("18.5", viewpoint) == 1);
+}
+
 TEST_CASE("a GPU-only node is outside the entity flow", "[graph][entity-flow]") {
 	RenderGraph graph;
 	const auto previous = graph.AddResource({.Name = Name("last-frame"), .Kind = ResourceKind::Colour});

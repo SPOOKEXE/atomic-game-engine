@@ -415,7 +415,7 @@ namespace engine::render {
 			if (!store.Alive(collector) || ((camera == nullptr) != (geometryFrame == nullptr))) return {};
 			const core::CFrame eyeFrame = camera != nullptr ? *geometryFrame : core::CFrame{};
 			std::optional<scene::Viewer> viewer;
-			if (camera != nullptr) viewer = scene::ViewerOf(eyeFrame, *camera);
+			if (camera != nullptr) viewer = scene::ViewerOf(eyeFrame, *camera).Afar();
 			const scene::Viewer *const seen = viewer ? &*viewer : nullptr;
 			if (const auto *billboard = store.Get<gui::Billboard>(collector))
 				return ResolveBillboardCanvas(store, collector, *billboard, screen, seen, eyeFrame);
@@ -461,7 +461,7 @@ namespace engine::render {
 
 		if (requestedCamera != nullptr && requestedFrame != nullptr) {
 			eyeFrame = *requestedFrame;
-			viewer = scene::ViewerOf(eyeFrame, *requestedCamera);
+			viewer = scene::ViewerOf(eyeFrame, *requestedCamera).Afar();
 		} else if (const scene::ActiveCamera *active = store.Resource<scene::ActiveCamera>();
 				   active != nullptr && active->Entity != ecs::NULL_ENTITY) {
 			const scene::Camera *camera = store.Get<scene::Camera>(active->Entity);
@@ -469,7 +469,7 @@ namespace engine::render {
 
 			if (camera != nullptr && frame != nullptr) {
 				eyeFrame = frame->Frame;
-				viewer = scene::ViewerOf(eyeFrame, *camera);
+				viewer = scene::ViewerOf(eyeFrame, *camera).Afar();
 			}
 		}
 		const scene::Viewer *const seen = viewer ? &*viewer : nullptr;
@@ -675,7 +675,11 @@ namespace engine::render {
 		if (!spatial.Interactive || !spatial.Visible || !(spatial.Size.X > 0.0f) || !(spatial.Size.Y > 0.0f))
 			return false;
 		const core::CFrame &eye = frame.GeometryFrame;
-		if (spatial.MaxDistance > 0.0f && (eye.Position - spatial.Origin).Magnitude() > spatial.MaxDistance)
+		// The same range the draw keeps to, so what is seen can be clicked.
+		const scene::Viewer afar =
+			scene::ViewerOf(eye, frame.ViewProjection * frame.CameraFrame.ToMatrix()).Afar();
+		if (spatial.MaxDistance > 0.0f &&
+			(afar.Position - spatial.Origin).Magnitude() * afar.DistanceScale() > spatial.MaxDistance)
 			return false;
 		Vector3 origin = spatial.Origin;
 		Vector3 axisX = spatial.AxisX;

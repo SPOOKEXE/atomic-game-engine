@@ -180,6 +180,16 @@ namespace engine::scene {
 		float DistanceScale() const {
 			return Back > 0.0f ? DetailScale() : 1.0f;
 		}
+
+		// Whom to measure an authored distance from: `(point - Position).Magnitude()`
+		// times `DistanceScale()`, both of what this returns. The viewer itself where it
+		// is the camera. With parallel rays, one so far away that every point of the
+		// world is as far from it, so neither where the camera stands nor where a thing
+		// stands counts, only how much the picture shows.
+		//
+		// It says nothing about where the viewer is: what sorts, faces, fogs or pulls
+		// along a ray takes `Position` of the viewer.
+		Viewer Afar() const;
 	};
 	//@{
 	Viewer ViewerOf(const core::CFrame &frame, const Camera &camera);
