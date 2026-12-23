@@ -37,6 +37,7 @@
 #include "resources/InstanceResidency.hpp"
 #include "resources/LodSelection.hpp"
 #include "resources/ResourcePreview.hpp"
+#include "resources/ShaderAdmission.hpp"
 #include "resources/ShaderBinary.hpp"
 #include "resources/Tessellation.hpp"
 #include "resources/TextureDraw.hpp"
@@ -657,6 +658,11 @@ namespace engine::render {
 		}
 
 		static constexpr uint32_t SURFACE_FRAGMENT_SAMPLERS = 16;
+		// What a surface fragment is given: its images, then the lighting, the lights
+		// and the beams.
+		static constexpr ShaderSlots SURFACE_FRAGMENT_SLOTS{
+			.Samplers = SURFACE_FRAGMENT_SAMPLERS, .Uniforms = 3
+		};
 		// Owns every pipeline drawn into a graph's targets, and the twins that
 		// other target formats need.
 		TargetPipelines Graphics;
@@ -1402,8 +1408,14 @@ namespace engine::render {
 		// rebuild against changed graph shaders. Targets and buffers stay.
 		void ReleaseGraphPipelines();
 
+		// The words or text a node's stage runs. False, with a warning, when there is
+		// none or it reads past `slots`.
 		bool GraphShaderCode(
-			const graph::Node &node, ShaderStage stage, std::vector<uint8_t> &bytes, std::string &entryPoint
+			const graph::Node &node,
+			ShaderStage stage,
+			const ShaderSlots &slots,
+			std::vector<uint8_t> &bytes,
+			std::string &entryPoint
 		) const;
 		SDL_GPUGraphicsPipeline *GraphRasterFor(
 			const InstalledPipeline &pipeline,
