@@ -113,9 +113,9 @@ ENGINE:
 
 RENDERING:
 - [_] 2D Particle Emitters (no physics ones)
-- [_] R3 (material graphs, instances and permutation control)
+- [x] R3 (material graphs, instances and permutation control)
 - [_] R4 (projected decals and mesh-particle effect authoring)
-- [_] C03 (Reusable graph assets, versioning, and live replacement)
+- [x] C03 (Reusable graph assets, versioning, and live replacement)
 - [_] more imagegraph implementation work (2D images, 3D mesh projection - textures/editable-image)
 - [_] idea: for the LOD system, could we make support for the imagegraph with rescaled and resampled images (like normal, roughness, color, etc) maps as part of the LOD? this way far away we simplify textures used and reduce memory pressure (stream lower quality from cpu to gpu in update polls with prediction).
 - [_] `New Terrain improvements are now in Early Access. Signed Distance Fields for smoother terrain, Virtual Texturing for sharper materials at far distances, and Projected Decals that follow terrain's every curve.` This Roblox update could be a really nice feature which can be used in more complex demos.
