@@ -154,6 +154,9 @@ namespace engine::render {
 		View view = *Input.Source;
 		view.Slot = Input.TargetSlot;
 		view.Lighting = Prepared.CurrentLighting;
+		// The rasteriser's own, as the scene's whole pixels seldom have the view's exact
+		// shape, and a history found a little to one side smears.
+		view.Projection = Prepared.OutputMatrices.Projection;
 		const std::string own(context.Name.Text());
 		const std::array parts{context.Name, core::Name(own + ".denoise"), core::Name(own + ".resolve")};
 		frame.Enter = [&](RayPart part) { EnterNamedPass(parts[size_t(part)]); };

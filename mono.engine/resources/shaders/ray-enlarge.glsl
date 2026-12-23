@@ -11,8 +11,13 @@ vec4 Enlarged(
 	vec2 position = TracedPosition(vec2(pixel) + 0.5, float(scale)), low = floor(position), part = position - low;
 	vec4 sum = vec4(0.0), nearest = vec4(0.0);
 	float weights = 0.0, best = -1.0;
-	for (int index = 0; index < 4; ++index) {
-		ivec2 step = ivec2(index & 1, index >> 1);
+	// Where none of the four lies on this surface, one of the ring around them may.
+	for (int index = 0; index < 16 && (index < 4 || weights <= 1e-4); ++index) {
+		const ivec2 ring[12] = ivec2[12](
+			ivec2(-1, 0), ivec2(-1, 1), ivec2(2, 0), ivec2(2, 1), ivec2(0, -1), ivec2(1, -1), ivec2(0, 2), ivec2(1, 2),
+			ivec2(-1, -1), ivec2(2, -1), ivec2(-1, 2), ivec2(2, 2)
+		);
+		ivec2 step = index < 4 ? ivec2(index & 1, index >> 1) : ring[index - 4];
 		ivec2 at = clamp(ivec2(low) + step, ivec2(0), traced - 1);
 		vec4 guide = texelFetch(guideImage, at, 0);
 		if (guide.w <= 0.0) continue;
@@ -24,7 +29,8 @@ vec4 Enlarged(
 			best = same;
 			nearest = light;
 		}
-		float weight = (sides.x * sides.y + 0.01) * same;
+		float weight = (max(sides.x * sides.y, 0.0) + 0.01) * same;
+		if (index >= 4 && same < 0.1) continue;
 		sum += light * weight;
 		weights += weight;
 	}

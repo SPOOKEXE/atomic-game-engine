@@ -1262,7 +1262,8 @@ writes "composed-image"
 			finishing.replace(finishing.find(RASTER_LIT), RASTER_LIT.size(), "reads \"path-lit\" \"colour\"");
 			return ScaledFrame(
 				std::string(WORLD_PARTS) + GEOMETRY_PARTS +
-					"node \"lighting\" \"composite\" view\nset \"graph\" \"engine.lighting.paths\"\n" +
+					"node \"lighting\" \"composite\" view\nset \"graph\" \"engine.lighting.paths\"\n"
+					"set \"bounces\" \"5\" \"path-trace\"\n" +
 					TRACED_LIGHTING_READS + PATH_LIGHTING_PART + finishing + TRACED_UPSCALE_PART +
 					UPSCALED_POST_AND_OUTPUT,
 				"path-lit"
@@ -1289,7 +1290,7 @@ writes "composed-image"
 				 RayTracedFrame(
 					 "set \"shadows\" \"full\" \"ray-trace\"\n"
 					 "set \"indirect\" \"quarter\" \"ray-trace\"\n"
-					 "set \"bounces\" \"2\" \"ray-trace\"\n"
+					 "set \"bounces\" \"4\" \"ray-trace\"\n"
 					 "set \"reflections\" \"half\" \"ray-trace\"\n",
 					 "set \"scale\" \"0.5\"\n"
 				 ),
@@ -1297,7 +1298,7 @@ writes "composed-image"
 					 "set \"shadows\" \"full\" \"ray-trace\"\n"
 					 "set \"indirect\" \"half\" \"ray-trace\"\n"
 					 "set \"reflections\" \"full\" \"ray-trace\"\n"
-					 "set \"bounces\" \"2\" \"ray-trace\"\n",
+					 "set \"bounces\" \"4\" \"ray-trace\"\n",
 					 "set \"scale\" \"0.75\"\n"
 				 )},
 			};

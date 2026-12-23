@@ -91,6 +91,9 @@ void main() {
 		return;
 	}
 	material.g = SurfaceMetalness(packed_.a, material.g);
+	// Metal has no use for its bounced light, but a thin thing beside it that no traced
+	// pixel met borrows it.
+	if (job.Job.x == JOB_BOUNCE) material.g = 0.0;
 	vec3 albedo = texelFetch(albedoImage, at, 0).rgb;
 	vec2 screen = (vec2(at) + 0.5 - job.Jitter.xy) / vec2(scene) * 2.0 - 1.0;
 	vec3 along = trace.Forward.xyz + trace.Right.xyz * screen.x - trace.Up.xyz * screen.y;
