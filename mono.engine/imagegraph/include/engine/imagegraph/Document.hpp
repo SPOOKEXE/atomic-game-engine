@@ -50,6 +50,8 @@ namespace engine::imagegraph {
 		static constexpr uint64_t MaximumRasterWork = uint64_t(1024) * 1024 * 1024;
 		// Largest node input count (channel merge takes four).
 		static constexpr size_t MaximumInputs = 4;
+		// Most halvings one image.reduce node makes: 4096 reads for each output pixel.
+		static constexpr uint32_t MaximumReduceLevels = 6;
 		// Largest number of curve points.
 		static constexpr size_t MaximumCurvePoints = 16;
 		// Largest number of rays one occlusion or visibility map casts.
@@ -636,6 +638,32 @@ namespace engine::imagegraph {
 		// Slope multiplier of the detail; zero leaves the base.
 		double Strength = 1;
 	};
+	// What an image holds, which decides how image.reduce averages it.
+	enum class ReduceMap : uint8_t {
+		// sRGB colour, averaged as light and weighted by alpha.
+		Colour,
+		// Numbers, averaged as they are.
+		Data,
+		// A tangent-space normal map, averaged and brought back to unit length.
+		Normal,
+		// Roughness in Channels, averaged as squared GGX alpha and raised by the normals the
+		// Normal input loses on the same pixels. Other channels average as Data.
+		Roughness,
+		// Colour whose alpha is a cutout: the share of pixels at or above Threshold stays the
+		// same in every tile of 8 by 8 output pixels.
+		Cutout
+	};
+	// Halves an image Levels times in one step, as a mip level of a map of this kind should be.
+	struct Reduce {
+		// Halvings, from 1 to MaximumReduceLevels. No side goes below one pixel.
+		uint32_t Levels = 1;
+		// What the image holds.
+		ReduceMap Map = ReduceMap::Colour;
+		// Channels that hold roughness.
+		ChannelSet Channels = 7;
+		// Alpha at or above which a cutout draws.
+		double Threshold = 0.5;
+	};
 	// Every operation understood by the document compiler and evaluator, in kind order.
 	using Operation = std::variant<
 		Source,
@@ -663,7 +691,8 @@ namespace engine::imagegraph {
 		MeshMap,
 		Project,
 		Curves,
-		NormalBlend>;
+		NormalBlend,
+		Reduce>;
 
 	// One authored operation and its links to upstream nodes.
 	struct Node {

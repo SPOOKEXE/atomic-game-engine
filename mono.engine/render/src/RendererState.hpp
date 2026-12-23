@@ -3824,8 +3824,17 @@ namespace engine::render {
 		// Starts them again after a command buffer they recorded into was dropped.
 		void LoseRays();
 
-		// Asks the texture table for the detail `view`'s drawn textures need.
-		void RequestTextureDetail(const View &view);
+		// Asks the texture table for the detail these views' drawn textures need, and
+		// will need where their cameras are heading.
+		void RequestTextureDetail(std::span<const View> views);
+		// Where each camera was when it was last drawn, and how far it had come.
+		struct EyeTrack {
+			core::Vector3 Position;
+			float Speed = 0;
+			uint64_t Frame = 0;
+		};
+		std::unordered_map<uint64_t, EyeTrack> EyeTracks;
+		uint64_t DemandFrame = 0;
 		// Draws the bakes `views` ask for that have not run at their revision.
 		void RunSurfaceBakes(std::span<const View> views);
 		// The array a `layers:` set names, each layer resolved within its own

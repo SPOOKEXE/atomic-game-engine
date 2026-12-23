@@ -9,6 +9,7 @@
 
 #include <engine/assets/Builtin.hpp>
 #include <engine/assets/Mesh.hpp>
+#include <engine/assets/Resample.hpp>
 #include <engine/assets/Texture.hpp>
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/PipelineDocument.hpp>
@@ -2590,6 +2591,20 @@ TEST_CASE(
 	for (int frame = 0; frame < 10; ++frame)
 		travel(-42, 1);
 	CHECK(render::TextureStreaming(plane.Fixture.Render, core::Name("street.0")).Resident == 0);
+	// A mirror's eye asks as the camera does: the camera has left the street, and the pane sees its end.
+	travel(-60, 70);
+	CHECK(render::TextureStreaming(plane.Fixture.Render, core::Name("street.7")).Requested > 1);
+	render::SurfaceView pane;
+	pane.Frame = core::CFrame(core::Vector3{2, 0, -44.0f});
+	pane.Projection = glm::perspective(1.0f, 1.0f, 0.1f, 100.0f);
+	pane.Width = pane.Height = 512;
+	plane.View.Surfaces = std::span(&pane, 1);
+	travel(-60, 12);
+	CHECK(render::TextureStreaming(plane.Fixture.Render, core::Name("street.7")).Resident <= 1);
+	const auto totals = render::TextureStreamingTotals(plane.Fixture.Render);
+	CHECK(totals.Textures == 8);
+	CHECK(totals.Budget == budget);
+	CHECK(totals.Peak <= budget);
 	CHECK(peak <= budget);
 }
 
@@ -2605,6 +2620,216 @@ namespace {
 		return instance;
 	}
 
+	// One wall sheet: courses of brick in their own colour, with grain down to a texel so a
+	// level that is missing shows.
+	assets::TextureData Bricks(uint32_t side, uint32_t seed) {
+		assets::TextureData image;
+		image.Width = image.Height = side;
+		image.Format = assets::TextureFormat::RGBA8;
+		image.Pixels.resize(size_t(side) * side * 4);
+		const auto noise = [](uint32_t value) {
+			value = (value ^ 61u) ^ (value >> 16);
+			value *= 9u;
+			value ^= value >> 4;
+			value *= 0x27d4eb2du;
+			return (value ^ (value >> 15)) & 255u;
+		};
+		const uint32_t course = side / 32, brick = side / 16;
+		for (uint32_t y = 0; y < side; ++y)
+			for (uint32_t x = 0; x < side; ++x) {
+				const uint32_t row = y / course, shifted = x + (row % 2) * brick / 2;
+				const bool mortar = y % course < course / 8 || shifted % brick < course / 8;
+				const uint32_t own = noise(seed * 7919u + row * 131u + shifted / brick % 16);
+				const uint32_t grain = noise(y * side + x + seed) / 5;
+				for (uint32_t channel = 0; channel < 3; ++channel) {
+					const uint32_t base = 60 + noise(seed * 31u + channel) / 2;
+					image.Pixels[(size_t(y) * side + x) * 4 + channel] =
+						std::byte(std::min(mortar ? 190 + grain : base + own / 6 + grain, 255u));
+				}
+				image.Pixels[(size_t(y) * side + x) * 4 + 3] = std::byte{255};
+			}
+		REQUIRE(assets::BuildMipChain(image));
+		return image;
+	}
+
+	// Twelve houses a side, each with its own sheet, and a second camera that watches the far end.
+	struct Town {
+		static constexpr int HOUSES = 24;
+		PlaneScene Plane{core::Name("fixture.white")};
+		render::View Second;
+		render::SceneTarget SecondTarget{160, 90};
+
+		Town(size_t budget, size_t upload, const std::vector<assets::TextureData> &sheets) {
+			auto &renderer = Plane.Fixture.Render;
+			Plane.Target = render::SceneTarget{640, 360};
+			Plane.View.Camera.FarPlane = 200;
+			Plane.View.Lighting.Ambient = Plane.View.Lighting.OutdoorAmbient = {1, 1, 1};
+			Plane.View.Lighting.Direct = {0, 0, 0};
+			Plane.View.OverrideLighting = true;
+			render::SetTextureStreaming(renderer, budget, upload, 64);
+			for (int house = 0; house < HOUSES; ++house) {
+				const core::Name name("town." + std::to_string(house));
+				REQUIRE(renderer.AddTexture(name, sheets[house]));
+				const float side = house % 2 == 0 ? -1.0f : 1.0f;
+				auto wall = Panel(
+					{side * 5, 0, -8.0f * float(house / 2) - 6},
+					{7, 6},
+					glm::angleAxis(-side * 1.5707963f, glm::vec3(0, 1, 0)),
+					{1, 1, 1},
+					uint64_t(200 + house)
+				);
+				wall.Texture = name;
+				Plane.Others.push_back(wall);
+			}
+			Plane.Surface.Texture = core::Name("town.0");
+			Plane.Surface.Frame = core::CFrame(core::Vector3{0, -50, 0});
+		}
+
+		std::vector<float> Draw(float z, bool cut = false) {
+			Plane.View.CameraFrame = core::CFrame(core::Vector3{0, 0, z});
+			Plane.View.CameraCut = cut;
+			Plane.Drawn = Plane.Others;
+			Plane.Drawn.push_back(Plane.Surface);
+			Plane.View.Instances = Plane.Drawn;
+			Second = Plane.View;
+			Second.Slot = 1;
+			Second.CameraCut = false;
+			Second.Target = &SecondTarget;
+			Second.CameraFrame =
+				core::CFrame(core::Vector3{0, 0, -96}, glm::angleAxis(3.1415927f, glm::vec3(0, 1, 0)));
+			// The picture read back is the last view's.
+			const std::array views{Second, Plane.View};
+			const auto frame = Plane.Fixture.Render.Render(views, Plane.Overlay, nullptr, false);
+			REQUIRE(frame.Ran(core::Name("deferred-lighting")));
+			const auto image = CapturePresentationResource(
+				Plane.Fixture.Render, core::Name("composed-image"), 0, Plane.Target.Width, Plane.Target.Height
+			);
+			std::vector<float> pixels;
+			pixels.reserve(size_t(Plane.Target.Width) * Plane.Target.Height * 3);
+			for (uint32_t y = 0; y < Plane.Target.Height; ++y)
+				for (uint32_t x = 0; x < Plane.Target.Width; ++x)
+					for (const int channel : Plane.At(image, x, y))
+						pixels.push_back(float(channel));
+			return pixels;
+		}
+
+		// The mean difference of each 40 by 40 block, in byte steps.
+		std::vector<float> Blocks(const std::vector<float> &a, const std::vector<float> &b) const {
+			const uint32_t across = Plane.Target.Width / 40, down = Plane.Target.Height / 40;
+			std::vector<float> blocks(size_t(across) * down, 0.0f);
+			for (uint32_t y = 0; y < Plane.Target.Height; ++y)
+				for (uint32_t x = 0; x < Plane.Target.Width; ++x)
+					for (uint32_t channel = 0; channel < 3; ++channel) {
+						const size_t at = (size_t(y) * Plane.Target.Width + x) * 3 + channel;
+						blocks[y / 40 * across + x / 40] += std::abs(a[at] - b[at]) / (40 * 40 * 3);
+					}
+			return blocks;
+		}
+	};
+}
+
+// The same ride through a town drawn twice, once with every sheet whole and once under a
+// budget a tenth of that, which is about two sheets at full size. Two things can show. Blur is
+// how far a frame is from the whole one. A pop is a block that changes from one frame to the
+// next by more than the ride itself changes it, which on a still camera is any change at all.
+TEST_CASE(
+	"a fast ride and a teleport through a textured town stay in budget and never pop",
+	"[render][gpu][streaming][.]"
+) {
+	constexpr size_t BUDGET = 12 * 1024 * 1024, UPLOAD = 2 * 1024 * 1024;
+	std::vector<assets::TextureData> sheets;
+	for (int house = 0; house < Town::HOUSES; ++house)
+		sheets.push_back(Bricks(1024, uint32_t(house) + 1));
+	struct Frame {
+		float Z;
+		bool Cut;
+	};
+	std::vector<Frame> ride;
+	for (int frame = 0; frame < 20; ++frame)
+		ride.push_back({6, false});
+	for (int frame = 0; frame < 60; ++frame)
+		ride.push_back({6 - 1.2f * float(frame), false});
+	ride.push_back({4, true});
+	for (int frame = 0; frame < 40; ++frame)
+		ride.push_back({4, false});
+
+	std::vector<std::vector<float>> whole;
+	size_t before = 0;
+	{
+		Town town(0, 0, sheets);
+		for (const Frame &frame : ride)
+			whole.push_back(town.Draw(frame.Z, frame.Cut));
+		before = render::TextureBytes(town.Plane.Fixture.Render);
+	}
+
+	Town town(BUDGET, UPLOAD, sheets);
+	const char *output = std::getenv("MONO_RENDER_PREVIEW_DIR");
+	std::vector<float> last;
+	float worstPop = 0, worstBlur = 0, worstArrival = 0, settled = 0;
+	size_t peak = 0, uploaded = 0, waiting = 0;
+	std::ostringstream log;
+	for (size_t index = 0; index < ride.size(); ++index) {
+		const auto pixels = town.Draw(ride[index].Z, ride[index].Cut);
+		const auto totals = render::TextureStreamingTotals(town.Plane.Fixture.Render);
+		peak = std::max(peak, totals.Held);
+		uploaded = std::max(uploaded, totals.UploadedLastFrame);
+		const auto blocks = town.Blocks(pixels, whole[index]);
+		const float worst = *std::max_element(blocks.begin(), blocks.end());
+		float pop = 0;
+		// The first frames load from nothing and the teleport is a cut: neither has a frame before it.
+		if (index >= 20 && !ride[index].Cut) {
+			const auto shown = town.Blocks(pixels, last), moved = town.Blocks(whole[index], whole[index - 1]);
+			for (size_t block = 0; block < shown.size(); ++block)
+				pop = std::max(pop, shown[block] - moved[block]);
+			worstBlur = std::max(worstBlur, worst);
+		}
+		worstPop = std::max(worstPop, pop);
+		if (ride[index].Cut) {
+			worstArrival = worst;
+			waiting = totals.Waiting;
+		}
+		settled = worst;
+		last = pixels;
+		const auto blockOf = std::max_element(blocks.begin(), blocks.end()) - blocks.begin();
+		log << "frame " << index << " z " << ride[index].Z << " held " << totals.Held / 1024 << " KiB sent "
+			<< totals.UploadedLastFrame / 1024 << " KiB waiting " << totals.Waiting << " worst block "
+			<< blockOf << ' ' << worst << " pop " << pop << '\n';
+		if (output != nullptr && (index % 5 == 0 || index >= 78)) {
+			std::filesystem::create_directories(output);
+			std::vector<uint8_t> bytes;
+			for (size_t at = 0; at < pixels.size(); at += 3)
+				bytes.insert(
+					bytes.end(),
+					{uint8_t(pixels[at]), uint8_t(pixels[at + 1]), uint8_t(pixels[at + 2]), uint8_t(255)}
+				);
+			render::test::WriteImagePreview(
+				std::filesystem::path(output) / ("town-" + std::to_string(1000 + index) + ".ppm"),
+				{town.Plane.Target.Width,
+				 town.Plane.Target.Height,
+				 render::test::ImageFormat::Rgba8Unorm,
+				 std::as_bytes(std::span(bytes)),
+				 0}
+			);
+		}
+	}
+	const auto totals = render::TextureStreamingTotals(town.Plane.Fixture.Render);
+	WARN(
+		"whole " << before / 1024 << " KiB, peak held " << peak / 1024 << " of " << BUDGET / 1024
+				 << " KiB, most sent in a frame " << uploaded / 1024 << " KiB, worst pop " << worstPop
+				 << ", worst blur " << worstBlur << ", at the teleport " << worstArrival << " with "
+				 << waiting << " waiting, settled " << settled
+	);
+	INFO(log.str());
+	CHECK(before > 10 * BUDGET);
+	CHECK(peak <= BUDGET);
+	CHECK(totals.Peak <= BUDGET);
+	CHECK(uploaded <= UPLOAD);
+	CHECK(worstPop < 1.0f);
+	CHECK(worstBlur < 5.0f);
+	CHECK(settled < 1.5f);
+}
+
+namespace {
 	struct Traced {
 		std::vector<float> Pixels;
 		uint32_t Width = 0;

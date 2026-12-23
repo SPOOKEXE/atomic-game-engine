@@ -146,8 +146,7 @@ namespace engine::render {
 		// every call, also one without views.
 		Render.State->RunSurfaceBakes(views);
 		if (Render.State->MeshDeform) Render.State->MeshDeform->Run(views);
-		for (const View &view : views)
-			Render.State->RequestTextureDetail(view);
+		Render.State->RequestTextureDetail(views);
 		Render.State->Textures.UpdateStreaming();
 		if (views.empty()) return skip();
 		const auto finish = [&](FrameBatchOutcome outcome) -> FrameBatchResult {

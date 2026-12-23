@@ -401,10 +401,14 @@ namespace engine::render {
 						State->SlotImageGraphFallbackWorld[entry.Instance]
 					)
 				);
-				SDL_GPUSampler *sampler =
-					State->SlotResample[entry.Instance] == scene::SurfaceResampleMode::Pixelated
-						? State->Textures.PixelSampler()
-						: State->Textures.Sampler();
+				const bool pixelated =
+					State->SlotResample[entry.Instance] == scene::SurfaceResampleMode::Pixelated;
+				const auto worn = [&](SDL_GPUTexture *map) -> SDL_GPUTextureSamplerBinding {
+					return {
+						map != nullptr ? map : State->FallbackTexture,
+						pixelated ? State->Textures.PixelSampler() : State->Textures.SamplerFor(map),
+					};
+				};
 				SDL_GPUSampler *fallbackSampler =
 					State->SurfaceSampler != nullptr ? State->SurfaceSampler : State->Textures.Sampler();
 				SDL_GPUSampler *shadowSampler =
@@ -415,16 +419,16 @@ namespace engine::render {
 					{State->ShadowTexture != nullptr ? State->ShadowTexture : State->FallbackTexture,
 					 shadowSampler},
 					{State->FallbackTexture, fallbackSampler},
-					{sampled != nullptr ? sampled : State->FallbackTexture, sampler},
+					worn(sampled),
 					{State->BeamTexture != nullptr ? State->BeamTexture : State->FallbackTexture,
 					 beamSampler},
-					{normal != nullptr ? normal : State->FallbackTexture, sampler},
-					{roughness != nullptr ? roughness : State->FallbackTexture, sampler},
-					{occlusion != nullptr ? occlusion : State->FallbackTexture, sampler},
-					{emissive != nullptr ? emissive : State->FallbackTexture, sampler},
-					{height != nullptr ? height : State->FallbackTexture, sampler},
-					{metalness != nullptr ? metalness : State->FallbackTexture, sampler},
-					{packedPbr != nullptr ? packedPbr : State->FallbackTexture, sampler},
+					worn(normal),
+					worn(roughness),
+					worn(occlusion),
+					worn(emissive),
+					worn(height),
+					worn(metalness),
+					worn(packedPbr),
 					{State->RefractionTexture != nullptr ? State->RefractionTexture : State->FallbackTexture,
 					 State->RefractionSampler != nullptr ? State->RefractionSampler : fallbackSampler},
 					{State->RefractionGuardTexture != nullptr ? State->RefractionGuardTexture
