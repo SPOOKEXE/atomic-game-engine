@@ -75,6 +75,17 @@ namespace loadtest {
 		std::span<const std::string> doors, const std::map<std::string, uint32_t> &visits, uint32_t ordinal
 	);
 
+	// How far from its door a body may be when its client first holds it there.
+	//
+	// It walks on while the client asks the far server for it, which takes two round
+	// trips and one more for each message lost. So on a simulated network it may be
+	// as far as it can have walked in that time. Further, and it came out elsewhere.
+	//
+	// @param secondsSince Since the client heard that it went through.
+	// @param simulated    Whether any client is on a simulated network.
+	// @return The distance in studs.
+	float FurthestFromDoor(double secondsSince, bool simulated);
+
 	// Where to walk to go through a door: to a point square in front of its
 	// right-hand half first, then straight on and out of the other side.
 	//
@@ -116,8 +127,12 @@ namespace loadtest {
 		double HeldSeconds = 0.0;
 		//@}
 
-		// How far from the far door the body was when first seen there.
+		// How far from the far door the body was when first seen there, and how long
+		// after this client heard that it had gone through.
+		//@{
 		float ArrivalDistance = 0.0f;
+		double ArrivalSeconds = 0.0;
+		//@}
 	};
 
 	// What one traveller did.

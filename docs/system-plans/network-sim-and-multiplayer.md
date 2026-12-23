@@ -120,6 +120,11 @@ Fixed, each with a regression test:
 - A client of another protocol version finished the QUIC handshake, and then each end dropped all the other one said. The
   handshake now names the version, and a refusal in it is sent to the peer: the client hears it in one round trip.
   Before, a server that refused a handshake said nothing. The version is 30, because repeats change what is sent.
+- A body inside a doorway has the coordinates of the door it entered, and a second component says that it is inside. The
+  two could go in different datagrams, so a client that lost one drew the body at the other door, 100 studs away in the
+  hub. A pose and that component now go in one datagram, also when one is sent again and when the body comes out. A body
+  in no doorway costs the same bytes as before. v0.27.0 has this fault too, by reading its code. In the hub with 16
+  clients on four profiles it happened 56 to 94 times in each of 6 runs before, and in none of 8 runs now.
 - The lab's crowd stopped at fifty players, which is what a world admits unless told otherwise, and it checked that
   everybody sees everybody before a full link had brought every row. It now waits for that and says how long it took.
 - Jitter used to shuffle datagrams. It now keeps their order, as a queue does, and `reorder-percent` is what reorders.
@@ -161,6 +166,11 @@ Open:
   seconds: 3 of 12 seeds, mostly while joining. The slowest of ten clients took 33.6 s to join and about 20 s more to
   be current. QUIC's own retry and rate rules are behind it by the datagram counts. That is deduced and not proved,
   and nothing in the engine shortens it yet.
+- The teleport row with a profile on every client is not green each time. In 8 runs of the hub with 16 clients, 3
+  passed. What failed the others: the load test's walker on `satellite` steers by a place 0.7 s old and turns back in
+  front of a door; a connection on `wifi` got nearly nothing for 8 seconds, once in 730 crossings, and the body walked
+  on with its last move until it fell off the island; and a host that is a second late in a tick exchange is started
+  again, which a busy machine does to a whole server. With no profile it passed 3 of 3.
 - A QUIC flush puts each message in a packet of its own, so a client's tick is about three packets. ngtcp2 can put them
   in one. That would leave more of a small window free, and is not done.
 

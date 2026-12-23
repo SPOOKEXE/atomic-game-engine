@@ -665,6 +665,8 @@ namespace engine::replication {
 				crossing.Resource = false;
 				crossing.Attributes = false;
 				crossing.Pose = false;
+				crossing.Leads = false;
+				crossing.Companion = false;
 				crossing.Streamed = false;
 				crossing.Changed.clear();
 				crossing.ObservedFull = false;
@@ -718,6 +720,10 @@ namespace engine::replication {
 					crossing.Sendable = true;
 					crossing.Streamed = std::ranges::find(Settings_.StreamedComponents, name) !=
 										Settings_.StreamedComponents.end();
+					crossing.Leads = !crossing.Resource && name == Settings_.PoseComponent;
+					crossing.Companion =
+						!crossing.Resource &&
+						std::ranges::find(Settings_.PoseCompanions, name) != Settings_.PoseCompanions.end();
 					crossing.Pose = !crossing.Resource && name == Settings_.PoseComponent &&
 									descriptor.Wire.Present() && descriptor.Wire.Size == POSE_CODE_BYTES;
 				}
@@ -2251,7 +2257,16 @@ namespace engine::replication {
 			size_t entry = lane.OpenEntry[candidate.Entry];
 			size_t needs = perEntity + (entry == NOWHERE ? ENTRY_OVERHEAD : 0);
 
-			if (used + needs > budget) {
+			// The rows that go in the message of this one, at their dearest.
+			size_t behind = 0;
+			if (candidate.Paired && !candidate.Follows)
+				for (size_t next = position + 1; next < lane.Order.size(); next++) {
+					const Candidate &follower = lane.Candidates[lane.Order[next]];
+					if (!follower.Follows) break;
+					behind += follower.WireBytes() + ENTRY_OVERHEAD;
+				}
+
+			if (used + needs + behind > budget) {
 				if (!(room = flush())) {
 					break;
 				}
@@ -2756,6 +2771,9 @@ namespace engine::replication {
 		lane.RowBytes = 0;
 		lane.Poses.clear();
 		lane.SourceSlot.clear();
+		lane.Companions.clear();
+		lane.PoseSlot = SIZE_MAX;
+		lane.FirstPose = lane.EndPose = 0;
 		lane.LeftOut = UINT64_MAX;
 		lane.Awaited = client.Stamps.empty() ? 0 : client.Stamps.front().Revision;
 
@@ -3021,8 +3039,9 @@ namespace engine::replication {
 					const std::string_view recoverRowsName = "Authority::RecoverRows";
 					ENGINE_PROFILE_PRODUCER_DYNAMIC_STABLE("Authority::RecoverRows", recoverRowsName);
 					const Lane::Timed timed(lane, Lane::Phase::RecoverRows);
+					// Every companion, or a pose could go without one that is owed.
 					limited = unconfirmed.SelectRecovering(
-						ObservationRound, Settings_.RecoveryRowsPerTick, lane.Seats
+						ObservationRound, crossing.Companion ? 0 : Settings_.RecoveryRowsPerTick, lane.Seats
 					);
 
 					size_t cursor = 0;
@@ -3070,8 +3089,66 @@ namespace engine::replication {
 			}
 
 			if (lane.Candidates.size() != before) lane.SourceSlot.push_back(slot);
+			if (crossing.Leads) {
+				lane.PoseSlot = slot;
+				lane.FirstPose = static_cast<uint32_t>(before);
+				lane.EndPose = static_cast<uint32_t>(lane.Candidates.size());
+			} else if (crossing.Companion) {
+				for (size_t at = before; at < lane.Candidates.size(); at++)
+					lane.Companions.push_back(
+						{.Entity = lane.Candidates[at].Entity.Id, .Candidate = static_cast<uint32_t>(at)}
+					);
+			}
 		}
 		lane.Stats.Offered += lane.Candidates.size();
+		if (!lane.Companions.empty()) FindPosesOfCompanions(lane, client);
+	}
+
+	void Authority::FindPosesOfCompanions(Lane &lane, const Client &client) const {
+		std::ranges::sort(lane.Companions, {}, [](const Lane::Companion &row) {
+			return std::pair{row.Entity, row.Candidate};
+		});
+		for (uint32_t at = lane.FirstPose; at < lane.EndPose; at++) {
+			Candidate &pose = lane.Candidates[at];
+			for (Lane::Companion &row :
+				 std::ranges::equal_range(lane.Companions, pose.Entity.Id, {}, &Lane::Companion::Entity)) {
+				row.Pose = at;
+				pose.Paired = true;
+			}
+		}
+		for (Lane::Companion &row : lane.Companions) {
+			lane.Candidates[row.Candidate].Paired = true;
+			row.Waits = row.Pose == UINT32_MAX && lane.PoseSlot != SIZE_MAX &&
+						client.Unconfirmed[lane.PoseSlot].Contains(row.Entity);
+		}
+	}
+
+	void Authority::KeepCompanions(Lane &lane) {
+		if (lane.Companions.empty()) return;
+		for (const Lane::Companion &row : lane.Companions)
+			lane.Candidates[row.Candidate].Follows = false;
+		lane.PairedOrder.clear();
+		for (const uint32_t at : lane.Order) {
+			Candidate &candidate = lane.Candidates[at];
+			if (!candidate.Paired) {
+				lane.PairedOrder.push_back(at);
+				continue;
+			}
+			// The first of a body's rows brings all of them.
+			auto rows =
+				std::ranges::equal_range(lane.Companions, candidate.Entity.Id, {}, &Lane::Companion::Entity);
+			if (rows.empty() || rows.front().Waits || rows.front().Taken) continue;
+			rows.front().Taken = true;
+			if (rows.front().Pose != UINT32_MAX) lane.PairedOrder.push_back(rows.front().Pose);
+			for (const Lane::Companion &row : rows) {
+				lane.Candidates[row.Candidate].Follows =
+					row.Pose != UINT32_MAX || row.Candidate != rows.front().Candidate;
+				lane.PairedOrder.push_back(row.Candidate);
+			}
+		}
+		for (Lane::Companion &row : lane.Companions)
+			row.Taken = false;
+		lane.Order.swap(lane.PairedOrder);
 	}
 
 	void Authority::EncodePose(const ecs::TypeDescriptor &descriptor, const void *value, PoseCode &code) {
@@ -3426,6 +3503,7 @@ namespace engine::replication {
 
 			const auto pack = [&] {
 				const Lane::Timed timed(lane, Lane::Phase::Pack);
+				KeepCompanions(lane);
 				return Pack(lane, client, delta, messages);
 			};
 			Placement placed = pack();
