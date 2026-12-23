@@ -829,7 +829,8 @@ writes "composed-image"
 	namespace {
 		// The opaque world of a flat picture: one level of light, with no shadow maps,
 		// ambient occlusion, reflections, fog or weather to pay for. A mirror is a plain
-		// pane there, which `mirror-overlay` draws.
+		// pane there, which `mirror-overlay` draws. From the sky on, every pass draws into
+		// one image, because nothing here needs the picture from before it.
 		constexpr const char *FLAT_FRAME = R"(renderpipeline 4
 layer "prepare"
 node "scene" "composite" world
@@ -868,20 +869,20 @@ reads "albedo" "albedo"
 reads "emissive" "emissive"
 writes "lit" "colour"
 set "stage" "lighting"
-layer "background" "lit" "backed"
+layer "background" "lit" "display"
 node "sky" view
 reads "lit" "colour"
 reads "depth" "depth"
-writes "backed" "colour"
-layer "world-transparent" "backed" "display"
+writes "display" "colour"
+layer "world-transparent" "display" "display"
 node "mirror-overlay" view
-reads "backed" "colour"
+reads "display" "colour"
 reads "depth" "depth"
 reads "ordered-entities" "entities"
 reads "lod-instances" "instances"
-writes "mirrored" "colour"
+writes "display" "colour"
 node "transparent" view
-reads "mirrored" "colour"
+reads "display" "colour"
 reads "depth" "depth"
 reads "ordered-entities" "entities"
 reads "lod-instances" "instances"

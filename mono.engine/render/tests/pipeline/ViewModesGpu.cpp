@@ -7,6 +7,7 @@
 
 #include <engine/assets/Builtin.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/graph/FrameLayers.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/render/interface/AdornmentGeometry.hpp>
 #include <engine/render/pipeline/PipelineReaders.hpp>
@@ -375,6 +376,16 @@ TEST_CASE(
 	CHECK(Apart(still, from(flat, 1.0f), 20) > 100);
 	CHECK(Apart(from(smooth, 0.0f), from(smooth, 0.4f), 0) > 20);
 	world.View.CameraFrame.Position = home;
+
+	// Its layers draw into one image. Without the see-through one, a world with nothing
+	// to see through is the same picture.
+	{
+		graph::PipelineDocument document = *graph::BuiltinFrame(flat);
+		std::string error;
+		REQUIRE(graph::HideLayer(document, Name("world-transparent"), true, error));
+		REQUIRE(renderer.SetPipelineDocument(Name("view-modes.solid"), document));
+		CHECK(Apart(still, Draw(renderer, world, Name("view-modes.solid")), 0) == 0);
+	}
 
 	// Two panes that overlap: the red one nearer and higher, the blue one farther and
 	// lower. The floor and the blocks are out of the way.
