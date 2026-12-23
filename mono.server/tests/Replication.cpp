@@ -387,3 +387,60 @@ TEST_CASE("what ReplicatedFirst holds arrives before the world it covers", "[ser
 	std::error_code ignored;
 	std::filesystem::remove(scene, ignored);
 }
+
+TEST_CASE(
+	"a client's small hostile delta does not hold the server's tick", "[server][replication][hostile]"
+) {
+	if (!ServerAvailable()) {
+		SKIP("the server program is not built into this preset");
+	}
+
+	// Each names a curve of four billion keypoints in a few bytes. The server
+	// refuses the row whatever it holds, and must not read it to find out.
+	engine::core::ByteWriter values;
+	std::string component;
+	SECTION("in a component no client may write") {
+		component = "effects.Beam";
+		values.WriteUInt32(0xFFFFFFFFu);
+	}
+	SECTION("in an attribute") {
+		component = "ecs.AttributeTable";
+		values.WriteUInt16(1 << 1);
+		values.WriteName(Name("Curve"));
+		values.WriteUInt8(static_cast<uint8_t>(engine::ecs::PropertyType::NumberSequence));
+		values.WriteUInt32(0xFFFFFFFFu);
+	}
+
+	Remote remote;
+	REQUIRE(remote.Start(4));
+	REQUIRE(remote.Join(6000));
+	const Entity workspace = remote.World.FindFirstRoot("Workspace");
+	REQUIRE(workspace != engine::ecs::NULL_ENTITY);
+
+	// How long the stream takes to move on by half a second of ticks.
+	const auto advance = [&remote] {
+		constexpr uint64_t TICKS = 30;
+		constexpr double LIMIT = 15.0;
+		const uint64_t from = remote.Link->Applied();
+		const auto since = std::chrono::steady_clock::now();
+		double seconds = 0.0;
+		while (seconds < LIMIT && remote.Link->Applied() < from + TICKS) {
+			remote.Tick();
+			std::this_thread::sleep_for(std::chrono::milliseconds(2));
+			seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - since).count();
+		}
+		return seconds;
+	};
+	CHECK(advance() < 5.0);
+
+	engine::replication::Delta delta;
+	delta.Tick = remote.Link->Applied() + 1;
+	delta.Final = true;
+	engine::replication::ComponentDelta &hostile = delta.Components.emplace_back();
+	hostile.Component = Name(component);
+	hostile.Entities = {workspace};
+	hostile.Values = values.TakeBytes();
+	REQUIRE(remote.Link->SubmitState(delta, remote.Now));
+	CHECK(advance() < 5.0);
+	CHECK(remote.Child.Poll().Alive());
+}

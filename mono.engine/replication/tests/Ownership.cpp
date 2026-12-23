@@ -45,10 +45,28 @@ namespace ownership_test {
 		int Value = 0;
 	};
 
+	// Counts how often its reader runs.
+	struct Counted {
+		int Value = 0;
+		static inline int Reads = 0;
+	};
+
 	void RegisterTypes() {
 		static bool once = [] {
 			engine::ecs::Components::Register<Spot>("ownership_test.Spot");
 			engine::ecs::Components::Register<Hidden>("ownership_test.Hidden");
+			engine::ecs::Components::Register<Counted>(
+				"ownership_test.Counted",
+				[](engine::core::ByteWriter &writer, const void *, size_t count) {
+					for (size_t index = 0; index < count; index++)
+						writer.WriteInt32(1);
+				},
+				[](engine::core::ByteReader &reader, void *, size_t count) {
+					Counted::Reads += static_cast<int>(count);
+					for (size_t index = 0; index < count; index++)
+						(void)reader.ReadInt32();
+				}
+			);
 			return true;
 		}();
 		(void)once;
@@ -206,6 +224,38 @@ TEST_CASE("owning an entity does not grant a component", "[replication][ownershi
 	REQUIRE(server.Receive(SpotsFor(entities, values, 3)));
 	REQUIRE(server.Apply() == ApplyStatus::Ok);
 	CHECK(server.World.Get<Spot>(mine)->X == 5.0f);
+}
+
+TEST_CASE("a component no client may write is refused unread", "[replication][ownership][hostile]") {
+	// A reader takes bytes as they come, and what it costs is up to them. A client
+	// chooses which one runs by naming its component, so only those it may write run.
+	Server server;
+	const Entity mine = server.World.Create();
+	server.World.Set<Spot>(mine, Spot{1.0f});
+	server.Owns(mine);
+
+	Store scratch("ownership_client");
+	scratch.CreateAt(mine);
+	scratch.Set<Counted>(mine, Counted{});
+	scratch.Set<Spot>(mine, Spot{5.0f});
+	const std::array<Entity, 1> entities{mine};
+	const std::array<Name, 2> components{Name("ownership_test.Counted"), Name("ownership_test.Spot")};
+
+	Counted::Reads = 0;
+	REQUIRE(server.Receive(BuildSubmission(scratch, 1, entities, components)));
+	REQUIRE(server.Apply() == ApplyStatus::Ok);
+	CHECK(Counted::Reads == 0);
+	CHECK_FALSE(server.World.Has<Counted>(mine));
+	CHECK(server.World.Get<Spot>(mine)->X == 5.0f);
+	CHECK(server.Authority_.Stats().Unowned == 1);
+
+	// Nor one that is sent to clients and may not come back.
+	server.Authority_.Replicate(Name("ownership_test.Counted"));
+	server.Authority_.SetSubmittable({Name("ownership_test.Spot")});
+	REQUIRE(server.Receive(BuildSubmission(scratch, 2, entities, components)));
+	REQUIRE(server.Apply() == ApplyStatus::Ok);
+	CHECK(Counted::Reads == 0);
+	CHECK(server.Authority_.Stats().Unowned == 2);
 }
 
 TEST_CASE("a submission older than the last one is refused", "[replication][ownership]") {

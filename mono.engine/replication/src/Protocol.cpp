@@ -333,8 +333,11 @@ namespace engine::replication {
 				return false;
 			}
 
+			// A name of one letter, and a count for each of the other five fields.
+			constexpr size_t LEAST_COMPONENT_BYTES = 6 * sizeof(uint32_t) + 1;
 			const uint32_t components = reader.ReadUInt32();
-			if (reader.Failed() || components > MAXIMUM_ENTRIES) {
+			if (reader.Failed() || components > MAXIMUM_ENTRIES ||
+				components > reader.Remaining() / LEAST_COMPONENT_BYTES) {
 				return false;
 			}
 

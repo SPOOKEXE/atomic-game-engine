@@ -160,6 +160,35 @@ TEST_CASE("entity lists refuse excessive counts before reading rows", "[replicat
 	CheckSentinel(message);
 }
 
+TEST_CASE("a delta names no more components than its bytes hold", "[replication][protocol][hostile]") {
+	const auto front = [](uint32_t components) {
+		ByteWriter writer;
+		WriteMessage(writer, engine::replication::Delta{.Tick = 1});
+		std::vector<std::byte> bytes = writer.TakeBytes();
+		// An empty delta ends with its component count.
+		bytes.resize(bytes.size() - sizeof(uint32_t));
+		ByteWriter count;
+		count.WriteUInt32(components);
+		bytes.insert(bytes.end(), count.Bytes().begin(), count.Bytes().end());
+		return bytes;
+	};
+	const auto reads = [](std::span<const std::byte> bytes) {
+		ByteReader reader(bytes);
+		Message message;
+		return ReadMessage(reader, message);
+	};
+	CHECK(reads(front(0)));
+	CHECK_FALSE(reads(front(engine::replication::MAXIMUM_ENTRIES)));
+
+	// The least a component can be still reads.
+	engine::replication::Delta least{.Tick = 1};
+	for (int index = 0; index < 3; ++index)
+		least.Components.emplace_back().Component = engine::core::Name("a");
+	ByteWriter writer;
+	WriteMessage(writer, least);
+	CHECK(reads(writer.Bytes()));
+}
+
 TEST_CASE("a schema chunk refuses an oversized payload before reading it", "[replication][protocol]") {
 	const std::vector<std::byte> payload(engine::ecs::Schemas::MAXIMUM_DEFINITION_BYTES + 1);
 	ByteWriter writer;
