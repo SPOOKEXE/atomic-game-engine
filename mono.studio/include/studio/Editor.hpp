@@ -2813,32 +2813,20 @@ namespace studio {
 		// A raw entry's path relative to `raw/`, which is what a baker takes.
 		static std::string RawRelativePath(const engine::assets::RawEntry &entry);
 
-		// Bakes one source out of `raw/` into `baked/`, now.
+		// Cooks sources out of the store's `raw/`, in the background.
 		//
 		// @return The import's ticket, for `AssetImports::Find`.
 		uint64_t CookRawAssets(std::vector<std::string> sources);
 
 		// Cooks files of a raw folder where they are, in the background.
 		//
-		// @param relative The source's path under `raw/`.
-		// @param baked    Set to the baked name, which is what a scene writes.
-		// @return `false` when it could not be baked. `AssetStatus` says why.
-		bool BakeRawAsset(const std::string &relative, std::string &baked);
-
-		// Bakes one file out of a raw folder and registers it here, now.
-		//
-		// **The unprocessed half of the same idea, for a folder this editor does
-		// not own.** `BakeRawAsset` bakes out of the content store's `raw/`,
-		// which is a place files were *imported* to; this bakes out of somebody's
-		// art directory in place. `ContentSources::MemoryOnly` decides whether
-		// the result also lands in the store's `baked/` - on, which is the
-		// default, nothing is written anywhere.
+		// **For a folder this editor does not own.** `ContentSources::MemoryOnly`
+		// decides whether the results also land in the store's `baked/`. On,
+		// which is the default, nothing is written anywhere.
 		//
 		// **A model's textures are separate files and are not dragged in with
-		// it.** The bake rewrites its references to the names those files would
-		// have, so loading them afterwards - or with `Bake and load` - is what
-		// makes the model textured. Baking a model's whole dependency tree from
-		// one click would be a walk of the folder per asset.
+		// it.** The cook rewrites its references to the names those files would
+		// have, so loading them too is what makes the model textured.
 		//
 		// @param folder  The raw folder, as configured.
 		// @param sources The files inside it, as `RawFolderAssets` reported them.
@@ -2856,7 +2844,6 @@ namespace studio {
 		// which is the whole point of baking on demand. Textures and meshes
 		// only; everything else reaches a runtime through a publish.
 		//@{
-		void RegisterBakedAsset(const std::filesystem::path &path, const std::string &name);
 		void RegisterBakedAsset(std::span<const std::byte> bytes, const std::string &name);
 		void RegisterReadyAsset(ReadyAsset &asset);
 		//@}
