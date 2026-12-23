@@ -108,7 +108,8 @@ namespace engine::render {
 		core::Vector3 eye,
 		std::array<float, 3> minimumDistances,
 		uint32_t width,
-		uint32_t height
+		uint32_t height,
+		float distanceScale = 1.0f
 	) {
 		const uint32_t levelCount = std::clamp(
 			static_cast<uint32_t>(selection.ExtentLevels.w), 1u, static_cast<uint32_t>(scene::LOD_LEVELS)
@@ -145,7 +146,7 @@ namespace engine::render {
 			return static_cast<uint8_t>(chosen);
 		}
 		const float distance =
-			glm::length(glm::vec3(selection.CentreTarget) - glm::vec3(eye.X, eye.Y, eye.Z));
+			glm::length(glm::vec3(selection.CentreTarget) - glm::vec3(eye.X, eye.Y, eye.Z)) * distanceScale;
 		uint32_t floor = 0;
 		if (distance >= minimumDistances[0]) floor = 1;
 		if (distance >= minimumDistances[1]) floor = 2;

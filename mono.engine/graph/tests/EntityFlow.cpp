@@ -434,6 +434,63 @@ TEST_CASE("authored entity nodes execute as one composable flow", "[graph][entit
 	CHECK(Vec(entities.Get(Name("ordered"))) == std::vector<uint32_t>{0, 3});
 }
 
+TEST_CASE(
+	"blended rows sort by depth for every projection, or by height when asked", "[graph][entity-flow]"
+) {
+	using engine::scene::CameraProjection;
+	RenderGraph graph;
+	const auto all = graph.AddResource({.Name = Name("all"), .Kind = ResourceKind::Entities});
+	const auto ordered = graph.AddResource({.Name = Name("ordered"), .Kind = ResourceKind::Entities});
+	Node order{.Name = Name("order"), .Kind = Name("order-draw"), .Reads = {all}, .Writes = {ordered}};
+	const auto drawn = [&](const std::vector<DrawInstance> &instances, const Viewpoint &from) {
+		EntityFlow entities;
+		Viewpoints viewpoints;
+		std::vector<uint32_t> &source = entities.Open(Name("all"), true);
+		for (uint32_t index = 0; index < instances.size(); ++index)
+			source.push_back(index);
+		CHECK(RunEntityNode(graph, order, instances, from, 1.0f, entities, viewpoints).Ordered);
+		return Vec(entities.Get(Name("ordered")));
+	};
+	const auto pane = [](Vector3 at) {
+		DrawInstance instance = At(0.0f, 0, 0.5f);
+		instance.Frame.Position = at;
+		return instance;
+	};
+
+	// Layers a hundredth apart, the front one far off to the side: only the depth
+	// along the parallel rays may count, however far away their viewer stands.
+	const std::vector<DrawInstance> layers{
+		pane({40.0f, 3.0f, 0.02f}), pane({0.0f, 5.0f, 0.0f}), pane({-30.0f, -4.0f, 0.01f})
+	};
+	Viewpoint viewpoint;
+	viewpoint.Frame.Position = {0.0f, 0.0f, 10.0f};
+	viewpoint.Lens.OrthographicSize = 60.0f;
+	for (const auto projection : {CameraProjection::Orthographic, CameraProjection::Oblique}) {
+		viewpoint.Lens.Projection = projection;
+		CHECK(drawn(layers, viewpoint) == std::vector<uint32_t>{1, 2, 0});
+	}
+	// Through one eye the one off to the side is farther.
+	viewpoint.Lens.Projection = CameraProjection::Perspective;
+	CHECK(drawn(layers, viewpoint) == std::vector<uint32_t>{0, 2, 1});
+
+	// Higher on the screen first. Rows at one height keep their order, and what is
+	// opaque stays ahead of every blended row.
+	order.Parameters = {NodeParameter{Name("sort"), "y"}};
+	std::vector<DrawInstance> yard = layers;
+	yard.push_back(pane({9.0f, 5.0f, 3.0f}));
+	yard.push_back(At(0.0f));
+	for (const auto projection : {CameraProjection::Orthographic, CameraProjection::Perspective}) {
+		viewpoint.Lens.Projection = projection;
+		CHECK(drawn(yard, viewpoint) == std::vector<uint32_t>{4, 1, 3, 0, 2});
+	}
+	// Seen from above, up the screen is away along the ground.
+	viewpoint.Frame = engine::core::CFrame::LookAt({0, 50, 0}, {0, 0, 0}, {0, 0, -1});
+	CHECK(
+		drawn({pane({0, 9, 2}), pane({0, 0, -5}), pane({0, 4, 0})}, viewpoint) ==
+		std::vector<uint32_t>{1, 2, 0}
+	);
+}
+
 TEST_CASE("a GPU-only node is outside the entity flow", "[graph][entity-flow]") {
 	RenderGraph graph;
 	const auto previous = graph.AddResource({.Name = Name("last-frame"), .Kind = ResourceKind::Colour});

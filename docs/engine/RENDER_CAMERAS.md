@@ -64,8 +64,8 @@ Both sets together are at most eight.
   `MaxImageHeight`.
 - `TransparentBackground` leaves pixels nothing covers empty instead of drawing
   the sky.
-- `FieldOfView`, `NearPlaneZ`, `FarPlaneZ`, the projection, `ShowTags`, `HideTags` and
-  the render features are those of any `Camera`.
+- `FieldOfView`, `NearPlaneZ`, `FarPlaneZ`, the [projection](VIEW_MODES.md),
+  `ShowTags`, `HideTags` and the render features are those of any `Camera`.
 
 ## Drawing only some things
 

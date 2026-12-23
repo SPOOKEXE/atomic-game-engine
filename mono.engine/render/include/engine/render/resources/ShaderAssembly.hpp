@@ -22,6 +22,8 @@
 //                    surface draws through, shadows included
 //   engine/look      noise, tiles, shells and sprites in the part's own space, for
 //                    a script whose Vertex calls `PassObjectSpace`
+//   engine/ground    GroundMaterial: ground of up to four materials at a point, read from two
+//                    texture arrays, three sided and without visible repeats
 //   engine/rain      RainExposure, RainRate, RainDirection and Lagarde's ripples
 //   engine/wet       ApplyWetness, standing water and the part's `SurfaceWetness`
 //                    state (brings engine/rain)

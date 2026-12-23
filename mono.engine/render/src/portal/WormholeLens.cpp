@@ -213,10 +213,12 @@ namespace engine::render {
 		std::array<size_t, scene::MAX_SCENE_WORMHOLES> order{};
 		for (size_t index = 0; index < count; ++index)
 			order[index] = index;
-		std::sort(order.begin(), order.begin() + count, [&](size_t left, size_t right) {
-			return nearest[left] != nearest[right] ? nearest[left] < nearest[right]
-												   : candidates[left].Pair < candidates[right].Pair;
-		});
+		std::ranges::sort(
+			std::span(order).first(std::min(count, order.size())), [&](size_t left, size_t right) {
+				return nearest[left] != nearest[right] ? nearest[left] < nearest[right]
+													   : candidates[left].Pair < candidates[right].Pair;
+			}
+		);
 		size_t live = std::min({count, out.size(), MAX_LIVE_WORMHOLE_PAIRS});
 		for (size_t index = 0; index < live; ++index)
 			out[index] = candidates[order[index]];

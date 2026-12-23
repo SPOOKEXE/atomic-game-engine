@@ -28,8 +28,10 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <numbers>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -469,6 +471,16 @@ namespace engine::gui {
 			return true;
 		}
 
+		// The element `same` accepts, trying the one at `guess` before the rest. Collectors
+		// keep their order from one compile to the next, so a list that is matched against
+		// another by position is walked once instead of once for every element.
+		template <class List, class Same> auto FindNear(List &list, size_t guess, Same same) {
+			if (guess < list.size() && same(list[guess])) {
+				return list.begin() + static_cast<std::ptrdiff_t>(guess);
+			}
+			return std::find_if(list.begin(), list.end(), same);
+		}
+
 		template <typename Baseline, typename SignaturesFor>
 		bool BuildDamage(
 			const DrawList &list,
@@ -483,7 +495,8 @@ namespace engine::gui {
 				if (bounds.Empty()) {
 					return;
 				}
-				for (auto &region : regions) {
+				// From the back, because a collector's commands stand together.
+				for (auto &region : regions | std::views::reverse) {
 					if (region.Collector == collector && region.Spatial == spatial) {
 						region.Bounds.Min.X = std::min(region.Bounds.Min.X, bounds.Min.X);
 						region.Bounds.Min.Y = std::min(region.Bounds.Min.Y, bounds.Min.Y);
@@ -508,18 +521,21 @@ namespace engine::gui {
 			// painted collector only on a compile miss so retained targets for
 			// unchanged siblings keep their pixels.
 			signaturesFor(next);
-			for (const Baseline &region : previous) {
-				const auto match = std::find_if(next.begin(), next.end(), [&](const Baseline &candidate) {
-					return candidate.Collector == region.Collector && candidate.Spatial == region.Spatial;
-				});
+			const auto matching =
+				[](const std::vector<Baseline> &regions, size_t guess, const Baseline &region) {
+					return FindNear(regions, guess, [&](const Baseline &candidate) {
+						return candidate.Collector == region.Collector && candidate.Spatial == region.Spatial;
+					});
+				};
+			for (size_t index = 0; index < previous.size(); index++) {
+				const Baseline &region = previous[index];
+				const auto match = matching(next, index, region);
 				if (match == next.end() || match->Signature != region.Signature)
 					append(damage, region.Collector, region.Spatial, region.Bounds);
 			}
-			for (const Baseline &region : next) {
-				const auto match =
-					std::find_if(previous.begin(), previous.end(), [&](const Baseline &candidate) {
-						return candidate.Collector == region.Collector && candidate.Spatial == region.Spatial;
-					});
+			for (size_t index = 0; index < next.size(); index++) {
+				const Baseline &region = next[index];
+				const auto match = matching(previous, index, region);
 				if (match == previous.end() || match->Signature != region.Signature)
 					append(damage, region.Collector, region.Spatial, region.Bounds);
 			}
@@ -872,6 +888,10 @@ namespace engine::gui {
 			running = Fold(running, value.Apply);
 			running = Fold(running, value.Join);
 			running = Fold(running, value.Sizing);
+			return Fold(running, value.ZIndex);
+		}
+
+		uint64_t Fold(uint64_t running, const ParticleLayer &value) {
 			return Fold(running, value.ZIndex);
 		}
 
@@ -1565,6 +1585,12 @@ namespace engine::gui {
 			};
 		}
 
+		// The radius of a `UICorner` on an element.
+		float RadiusOf(const Corner &corner, const Resolved &element) {
+			return corner.Radius.Scale * std::min(element.AbsoluteSize.X, element.AbsoluteSize.Y) +
+				   corner.Radius.Offset * element.Scale;
+		}
+
 		// Everything one element draws for itself, back to front.
 		//
 		// @return How many of the last commands are `UIStroke` outlines, which lie
@@ -1654,9 +1680,7 @@ namespace engine::gui {
 				if (const Corner *corner = store.Get<Corner>(child); corner != nullptr && !ownCorners) {
 					// Against the *smaller* axis, which is what stops a scale
 					// of 0.5 turning a wide element into an ellipse.
-					radius =
-						corner->Radius.Scale * std::min(resolved.AbsoluteSize.X, resolved.AbsoluteSize.Y) +
-						corner->Radius.Offset * resolved.Scale;
+					radius = RadiusOf(*corner, resolved);
 					cornered = true;
 				}
 				if (const Stroke *found = store.Get<Stroke>(child);
@@ -2521,6 +2545,48 @@ namespace engine::gui {
 			return result;
 		}
 
+		// Where a child paints among what it is compared with.
+		int32_t PaintOrder(const Store &store, Entity entity) {
+			if (const Element *element = store.Get<Element>(entity)) return element->ZIndex;
+			const ParticleLayer *particles = store.Get<ParticleLayer>(entity);
+			return particles != nullptr ? particles->ZIndex : 0;
+		}
+
+		// Leaves the place of an emitter's particles over its parent, an element or a
+		// collector.
+		void EmitParticleLayer(
+			const Store &store,
+			Entity emitter,
+			Entity instance,
+			Entity collector,
+			const Resolved &parent,
+			const Rect &clip,
+			const Color3 &tint,
+			float opacity,
+			DrawList &out
+		) {
+			DrawCommand command;
+			command.Kind = DrawKind::Particles;
+			command.Source = emitter;
+			command.Collector = collector;
+			command.Spatial = store.Get<SpatialCanvas>(collector) != nullptr;
+			command.Bounds = Rect{parent.AbsolutePosition, parent.AbsolutePosition + parent.AbsoluteSize};
+			command.Clip = clip;
+			command.Rotation = parent.AbsoluteRotation;
+			if (const ElementModifiers *own = store.Get<ElementModifiers>(instance);
+				own != nullptr && own->Corners != CornerMode::None) {
+				command.CornerRadius = detail::OwnCornerRadius(*own, parent.AbsoluteSize, parent.Scale);
+			} else {
+				store.EachChild(instance, [&](Entity child) {
+					if (const Corner *corner = store.Get<Corner>(child))
+						command.CornerRadius = RadiusOf(*corner, parent);
+				});
+			}
+			command.Tint = tint;
+			command.Transparency = 1.0f - opacity;
+			out.Commands.push_back(std::move(command));
+		}
+
 		void Walk(
 			Store &store,
 			Entity instance,
@@ -2783,6 +2849,12 @@ namespace engine::gui {
 				if (!detailed) {
 					return;
 				}
+				// Particles live in canvas pixels of their own, so neither a facet
+				// drawn once a record nor a zoomed canvas has a place for them.
+				if (store.Get<ParticleLayer>(child) != nullptr) {
+					if (virtualClip == nullptr && ActiveNodeCanvas == nullptr) children.push_back(child);
+					return;
+				}
 				const Resolved *below = store.Get<Resolved>(child);
 				if (below == nullptr || !below->Rendered) {
 					return;
@@ -2817,10 +2889,8 @@ namespace engine::gui {
 				ActiveNodeCanvas != nullptr && !ActiveNodeCanvas->Selected.empty() ? ActiveNodeCanvas
 																				   : nullptr;
 			std::stable_sort(children.begin(), children.end(), [&](Entity left, Entity right) {
-				const Element *a = store.Get<Element>(left);
-				const Element *b = store.Get<Element>(right);
-				const int32_t za = a != nullptr ? a->ZIndex : 0;
-				const int32_t zb = b != nullptr ? b->ZIndex : 0;
+				const int32_t za = PaintOrder(store, left);
+				const int32_t zb = PaintOrder(store, right);
 				if (za != zb || siblingScope == nullptr) {
 					return za < zb;
 				}
@@ -2828,6 +2898,25 @@ namespace engine::gui {
 			});
 
 			for (const Entity child : children) {
+				if (store.Get<ParticleLayer>(child) != nullptr) {
+					const Rect inside{
+						facetResolved.AbsolutePosition,
+						facetResolved.AbsolutePosition + facetResolved.AbsoluteSize
+					};
+					const bool clips = store.Get<Element>(instance)->ClipsDescendants;
+					EmitParticleLayer(
+						store,
+						child,
+						instance,
+						collector,
+						facetResolved,
+						clips ? facetResolved.Clip.Intersection(inside) : facetResolved.Clip,
+						tint,
+						opacity,
+						out
+					);
+					continue;
+				}
 				Rect childVirtualClip;
 				const Rect *childClip = virtualClip;
 				if (virtualClip != nullptr && store.Get<Element>(instance)->ClipsDescendants) {
@@ -3016,6 +3105,39 @@ namespace engine::gui {
 			std::move(heldOutlines.begin(), heldOutlines.end(), std::back_inserter(out.Commands));
 		}
 
+		// Everything under a collector, in paint order.
+		void WalkCollector(Store &store, Entity collector, const CompileRequest &request, DrawList &out) {
+			const ClassId object = Classes().Object;
+			std::vector<Entity> roots;
+			store.EachChild(collector, [&](Entity child) {
+				if (store.IsA(child, object) || store.Get<ParticleLayer>(child) != nullptr) {
+					roots.push_back(child);
+				}
+			});
+			std::stable_sort(roots.begin(), roots.end(), [&](Entity left, Entity right) {
+				return PaintOrder(store, left) < PaintOrder(store, right);
+			});
+
+			for (const Entity root : roots) {
+				if (store.Get<ParticleLayer>(root) != nullptr) {
+					const Resolved canvas = *store.Get<Resolved>(collector);
+					EmitParticleLayer(
+						store,
+						root,
+						collector,
+						collector,
+						canvas,
+						canvas.Clip,
+						Color3{1.0f, 1.0f, 1.0f},
+						1.0f,
+						out
+					);
+					continue;
+				}
+				Walk(store, root, collector, request, 1, Color3{1.0f, 1.0f, 1.0f}, 1.0f, out);
+			}
+		}
+
 		uint64_t FoldRequest(Store &store, const CompileRequest &request, Entity collector) {
 			uint64_t stamp = Fold(0, static_cast<uint64_t>(reinterpret_cast<uintptr_t>(&store)));
 			stamp = Fold(stamp, collector);
@@ -3195,6 +3317,7 @@ namespace engine::gui {
 			ScanRows<TextSizeLimits>,
 			ScanRows<Corner>,
 			ScanRows<Stroke>,
+			ScanRows<ParticleLayer>,
 			ScanRows<Scale>,
 			ScanRows<ElementModifiers>,
 			ScanRows<FlexItem>,
@@ -3378,9 +3501,11 @@ namespace engine::gui {
 			// stamp folds more than the collector does, which can only damage
 			// more often - the safe direction.
 			if (BuildDamage(List, DamagePrevious, next, regions, [&](std::vector<DamageBaseline> &painted) {
-					for (DamageBaseline &region : painted) {
-						const auto at =
-							std::ranges::find(Painted, region.Collector, &PaintedCollector::Collector);
+					for (size_t index = 0; index < painted.size(); index++) {
+						DamageBaseline &region = painted[index];
+						const auto at = FindNear(Painted, index, [&](const PaintedCollector &record) {
+							return record.Collector == region.Collector;
+						});
 						region.Signature = at != Painted.end() ? at->Signature : Stamp;
 					}
 				})) {
@@ -3529,8 +3654,9 @@ namespace engine::gui {
 						signature = Fold(Fold(signature, canvas->Size), canvas->Visible);
 					}
 					painted.push_back({.Collector = layers[index], .Signature = signature});
-					const auto before =
-						std::ranges::find(Painted, layers[index], &PaintedCollector::Collector);
+					const auto before = FindNear(Painted, index, [&](const PaintedCollector &record) {
+						return record.Collector == layers[index];
+					});
 					changed[index] = !Fresh || before == Painted.end() || before->Signature != signature;
 				}
 				for (size_t index = 0; index < layers.size(); index++) {
@@ -3540,6 +3666,7 @@ namespace engine::gui {
 						 outer = stamps.OuterOf(static_cast<size_t>(outer))) {
 						build = changed[static_cast<size_t>(outer)] != 0;
 					}
+					painted[index].Build = build;
 					if (build) dirty.push_back(layers[index]);
 				}
 			}
@@ -3585,18 +3712,21 @@ namespace engine::gui {
 
 		const Ids &ids = Classes();
 
-		std::vector<Entity> collectors;
-		store.Each<const Layer>([&](Entity entity, const Layer &) {
-			if (!SourceRow(store, entity)) collectors.push_back(entity);
+		// `Place` is where the store's own order has it, which is the order of `painted`.
+		struct Ordered {
+			Entity Collector;
+			int32_t DisplayOrder;
+			size_t Place;
+		};
+		std::vector<Ordered> collectors;
+		store.Each<const Layer>([&](Entity entity, const Layer &layer) {
+			if (!SourceRow(store, entity)) {
+				collectors.push_back({entity, layer.DisplayOrder, collectors.size()});
+			}
 		});
+		std::ranges::stable_sort(collectors, std::less{}, &Ordered::DisplayOrder);
 
-		std::stable_sort(collectors.begin(), collectors.end(), [&](Entity left, Entity right) {
-			const Layer *a = store.Get<Layer>(left);
-			const Layer *b = store.Get<Layer>(right);
-			return (a != nullptr ? a->DisplayOrder : 0) < (b != nullptr ? b->DisplayOrder : 0);
-		});
-
-		for (const Entity collector : collectors) {
+		for (const auto &[collector, displayOrder, place] : collectors) {
 			const Resolved *resolved = store.Get<Resolved>(collector);
 			if (resolved == nullptr || !resolved->Rendered) {
 				continue;
@@ -3625,15 +3755,17 @@ namespace engine::gui {
 
 			const size_t first = List.Commands.size();
 
-			const auto record = std::ranges::find(painted, collector, &PaintedCollector::Collector);
+			const auto same = [wanted = collector](const PaintedCollector &candidate) {
+				return candidate.Collector == wanted;
+			};
+			const auto record = FindNear(painted, place, same);
 			if (record != painted.end()) {
 				record->Painted = true;
 				record->FirstCommand = first;
 				record->FirstOperation = List.Operations.size();
 				record->FirstGradient = List.Gradients.size();
-				const auto before = std::ranges::find(last, collector, &PaintedCollector::Collector);
-				if (before != last.end() && before->Painted &&
-					std::ranges::find(dirty, collector) == dirty.end()) {
+				const auto before = FindNear(last, place, same);
+				if (before != last.end() && before->Painted && !record->Build) {
 					core::FrameGraph::Count("screens kept", core::ProfileCategory::Interface, 1.0);
 					record->Elements = before->Elements;
 					record->Commands = before->Commands;
@@ -3647,22 +3779,7 @@ namespace engine::gui {
 			const size_t elements = List.Elements;
 			WorkDone.CollectorsWalked++;
 
-			std::vector<Entity> roots;
-			store.EachChild(collector, [&](Entity child) {
-				if (store.IsA(child, ids.Object)) {
-					roots.push_back(child);
-				}
-			});
-
-			std::stable_sort(roots.begin(), roots.end(), [&](Entity left, Entity right) {
-				const Element *a = store.Get<Element>(left);
-				const Element *b = store.Get<Element>(right);
-				return (a != nullptr ? a->ZIndex : 0) < (b != nullptr ? b->ZIndex : 0);
-			});
-
-			for (const Entity root : roots) {
-				Walk(store, root, collector, request, 1, Color3{1.0f, 1.0f, 1.0f}, 1.0f, List);
-			}
+			WalkCollector(store, collector, request, List);
 
 			// **`Global` is a re-sort of what `Sibling` produced**, rather than
 			// a second walk. The two behaviours differ only in whether depth
@@ -3676,9 +3793,7 @@ namespace engine::gui {
 					List.Commands.begin() + static_cast<std::ptrdiff_t>(first),
 					List.Commands.end(),
 					[&](const DrawCommand &left, const DrawCommand &right) {
-						const Element *a = store.Get<Element>(left.Source);
-						const Element *b = store.Get<Element>(right.Source);
-						return (a != nullptr ? a->ZIndex : 0) < (b != nullptr ? b->ZIndex : 0);
+						return PaintOrder(store, left.Source) < PaintOrder(store, right.Source);
 					}
 				);
 			}
@@ -3909,22 +4024,7 @@ namespace engine::gui {
 			List.Transforms.push_back({collector, transform->Origin, transform->Scale});
 		}
 
-		const Ids &ids = Classes();
-		std::vector<Entity> roots;
-		store.EachChild(collector, [&](Entity child) {
-			if (store.IsA(child, ids.Object)) {
-				roots.push_back(child);
-			}
-		});
-		std::stable_sort(roots.begin(), roots.end(), [&](Entity left, Entity right) {
-			const Element *a = store.Get<Element>(left);
-			const Element *b = store.Get<Element>(right);
-			return (a != nullptr ? a->ZIndex : 0) < (b != nullptr ? b->ZIndex : 0);
-		});
-
-		for (const Entity root : roots) {
-			Walk(store, root, collector, request, 1, Color3{1.0f, 1.0f, 1.0f}, 1.0f, List);
-		}
+		WalkCollector(store, collector, request, List);
 
 		if (const Layer *layer = store.Get<Layer>(collector);
 			layer != nullptr && layer->Behavior == ZIndexBehavior::Global) {
@@ -3932,9 +4032,7 @@ namespace engine::gui {
 				List.Commands.begin(),
 				List.Commands.end(),
 				[&](const DrawCommand &left, const DrawCommand &right) {
-					const Element *a = store.Get<Element>(left.Source);
-					const Element *b = store.Get<Element>(right.Source);
-					return (a != nullptr ? a->ZIndex : 0) < (b != nullptr ? b->ZIndex : 0);
+					return PaintOrder(store, left.Source) < PaintOrder(store, right.Source);
 				}
 			);
 		}

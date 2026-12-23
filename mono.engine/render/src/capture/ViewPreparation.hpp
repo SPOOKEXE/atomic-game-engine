@@ -31,9 +31,10 @@ namespace engine::render {
 
 		// @param recording The view to prepare.
 		// @param prepared  The storage `recording.Prepared` refers to.
-		ViewPreparation(ViewRecording &recording, PreparedView &prepared)
+		// @param input     The storage `recording.Input` refers to.
+		ViewPreparation(ViewRecording &recording, PreparedView &prepared, ViewInput &input)
 			: Recording(recording), Owner(recording.Owner), State(recording.State), Result(recording.Result),
-			  Input(recording.Input), Prepared(prepared), Live(recording.Live) {}
+			  Input(recording.Input), Prepared(prepared), Live(recording.Live), Given(input) {}
 
 		// Runs every phase below, in order.
 		//
@@ -49,6 +50,10 @@ namespace engine::render {
 		// Takes the graph, the command buffer, and the colour and depth targets.
 		// False has already ended the view.
 		bool OpenTarget();
+
+		// Moves the camera onto whole pixels where the frame asks for it. The size of the
+		// picture decides the step, so this waits for the target.
+		void SnapCamera();
 
 		// Opens the view's history when its pipeline keeps one, starting it over
 		// after a cut, and damages a still scene while its picture is still being
@@ -75,6 +80,10 @@ namespace engine::render {
 		// Takes the parts an impostor stands for out of the camera's order.
 		void ChoosePartImpostors();
 		void FitSunShadow(const core::AABB &worldBounds);
+		// Sets `Prepared.Focus`.
+		//
+		// @return How far around it the view sees when its rays are parallel, else zero.
+		float AimFocus();
 		// Widens the sun's domain by the plants near the eye.
 		void FitFoliageShadow();
 		// And by the smooth ground near it.
@@ -121,6 +130,8 @@ namespace engine::render {
 		const ViewInput &Input;
 		PreparedView &Prepared;
 		RecordingState &Live;
+		// What `Input` reads, for `SnapCamera`.
+		ViewInput &Given;
 
 		// Whether the graph records mirror pictures, and how many mirrors one path
 		// may cross; `AcceptSurfaces` decides both.

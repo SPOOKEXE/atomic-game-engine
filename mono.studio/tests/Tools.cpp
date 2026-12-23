@@ -29,6 +29,7 @@
 #include <engine/gui/Registration.hpp>
 #include <engine/physics/Clock.hpp>
 #include <engine/render/interface/AdornmentGeometry.hpp>
+#include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
@@ -175,6 +176,9 @@ namespace studio {
 		static bool BreakpointEnabled(const Editor &editor) {
 			return editor.Breakpoints.Breakpoints().front().Enabled;
 		}
+		static uint64_t BreakpointId(const Editor &editor) {
+			return editor.Breakpoints.Breakpoints().front().Id;
+		}
 		static void DrawDebugger(Editor &editor) {
 			editor.ShowDebugger = true;
 			editor.DrawDebugger();
@@ -186,12 +190,45 @@ namespace studio {
 			engine::script::DebugHit hit;
 			hit.Source = "probe.luau";
 			hit.Line = line;
-			run->Runtime->Debug().Record(std::move(hit));
+			RecordHit(run->Runtime->Debug(), std::move(hit));
 		}
-		static uint64_t DebuggerHitId(Editor &editor, WorldId world, size_t index) {
+		// Every hit of these tests belongs to one breakpoint, so one ring holds them.
+		static void RecordHit(engine::script::Debugger &debug, engine::script::DebugHit hit) {
+			if (debug.Find("probe.luau", 1) == nullptr) REQUIRE(debug.Add("probe.luau", 1));
+			debug.Record(debug.Find("probe.luau", 1)->Id, std::move(hit));
+		}
+		static std::vector<const engine::script::DebugHit *> DebuggerHits(Editor &editor, WorldId world) {
 			auto *run = editor.RunOf(world);
 			REQUIRE(run != nullptr);
-			return run->Runtime->Debug().Hits()[index].CaptureId;
+			return run->Runtime->Debug().Latest(engine::script::Debugger::MAXIMUM_CAPTURES);
+		}
+		static uint64_t DebuggerHitId(Editor &editor, WorldId world, size_t index) {
+			return DebuggerHits(editor, world)[index]->CaptureId;
+		}
+		static uint64_t RuntimeId(Editor &editor, WorldId world) {
+			auto *run = editor.RunOf(world);
+			REQUIRE(run != nullptr);
+			return run->Runtime->Identity();
+		}
+		// Runs a chunk in a started world, with breakpoints set as a person does.
+		static void
+		RunProbe(Editor &editor, WorldId world, const engine::script::Breakpoint &point, const char *source) {
+			REQUIRE(editor.BreakpointsHost().Add(point));
+			auto *run = editor.RunOf(world);
+			REQUIRE(run != nullptr);
+			REQUIRE(run->Runtime->Run(source, point.Source));
+		}
+		static void DrawHistory(Editor &editor) {
+			editor.DrawBreakpointHistory();
+		}
+		static void ShowHistory(Editor &editor, const std::string &source, int line) {
+			editor.ShowHistoryOf(source, line);
+		}
+		static BreakpointHistoryView &HistoryView(Editor &editor) {
+			return editor.State->BreakHistory;
+		}
+		static std::vector<engine::script::DebugRun> DebugRuns(Editor &editor) {
+			return editor.BreakpointsHost().Runs();
 		}
 		static void DrawCallStack(Editor &editor) {
 			editor.ShowCallStack = true;
@@ -209,9 +246,9 @@ namespace studio {
 				frame.Line = line;
 				hit.Frames.push_back(std::move(frame));
 			}
-			run->Runtime->Debug().Record(std::move(hit));
+			RecordHit(run->Runtime->Debug(), std::move(hit));
 			editor.SelectedRuntime = run->Runtime->Identity();
-			editor.SelectedHit = run->Runtime->Debug().Hits().back().CaptureId;
+			editor.SelectedHit = DebuggerHits(editor, world).back()->CaptureId;
 			editor.SelectedFrame = 1;
 		}
 		static size_t SelectedDebuggerFrame(const Editor &editor) {
@@ -223,16 +260,14 @@ namespace studio {
 			run->Runtime->Debug().ClearHits();
 		}
 		static size_t DebuggerHitCount(Editor &editor, WorldId world) {
-			auto *run = editor.RunOf(world);
-			REQUIRE(run != nullptr);
-			return run->Runtime->Debug().Hits().size();
+			return DebuggerHits(editor, world).size();
 		}
 		static int SelectedDebuggerLine(Editor &editor, WorldId world) {
 			auto *run = editor.RunOf(world);
 			REQUIRE(run != nullptr);
 			if (editor.SelectedRuntime != run->Runtime->Identity()) return -1;
-			for (const auto &hit : run->Runtime->Debug().Hits()) {
-				if (hit.CaptureId == editor.SelectedHit) return hit.Line;
+			for (const auto *hit : DebuggerHits(editor, world)) {
+				if (hit->CaptureId == editor.SelectedHit) return hit->Line;
 			}
 			return -1;
 		}
@@ -8921,13 +8956,13 @@ TEST_CASE(
 		frame();
 		const ImGuiWindow *window = ImGui::FindWindowByName("Debugger");
 		REQUIRE(window != nullptr);
-		const int line = 12;
-		const ImGuiID lineId = ImHashData(&line, sizeof(line), window->ID);
-		const ImGuiID sourceId = ImHashStr("probe.luau", 0, lineId);
-		ImGui::ActivateItemByID(ImHashStr("##on", 0, sourceId));
+		const auto *point =
+			reinterpret_cast<const void *>(static_cast<uintptr_t>(studio::ToolsProbe::BreakpointId(editor)));
+		const ImGuiID pointId = ImHashData(&point, sizeof(point), window->ID);
+		ImGui::ActivateItemByID(ImHashStr("##on", 0, pointId));
 		frame();
 		CHECK_FALSE(studio::ToolsProbe::BreakpointEnabled(editor));
-		ImGui::ActivateItemByID(ImHashStr("x", 0, sourceId));
+		ImGui::ActivateItemByID(ImHashStr("x", 0, pointId));
 		frame();
 		CHECK(studio::ToolsProbe::BreakpointCount(editor) == 0);
 	}
@@ -8969,7 +9004,8 @@ TEST_CASE(
 			CHECK(studio::ToolsProbe::SelectedDebuggerLine(editor, world) == 62);
 		}
 		SECTION("an evicted capture clears its selection") {
-			for (int line = 64; line <= 126; ++line)
+			const int last = 62 + static_cast<int>(engine::script::Debugger::MAXIMUM_CAPTURES);
+			for (int line = 64; line <= last; ++line)
 				studio::ToolsProbe::RecordDebuggerHit(editor, world, line);
 			frame();
 			CHECK(studio::ToolsProbe::SelectedDebuggerLine(editor, world) == -1);
@@ -8993,13 +9029,95 @@ TEST_CASE(
 			REQUIRE(studio::ToolsProbe::StartServer(editor, other));
 			studio::ToolsProbe::RecordDebuggerHit(editor, other, 20);
 			frame();
-			const int otherIndex = static_cast<int>(other.Index);
-			const ImGuiID otherId = ImHashData(&otherIndex, sizeof(otherIndex), window->ID);
+			const auto *identity = reinterpret_cast<const void *>(
+				static_cast<uintptr_t>(studio::ToolsProbe::RuntimeId(editor, other))
+			);
+			const ImGuiID otherId = ImHashData(&identity, sizeof(identity), window->ID);
 			ImGui::ActivateItemByID(ImHashStr("Clear caught", 0, otherId));
 			frame();
 			CHECK(studio::ToolsProbe::DebuggerHitCount(editor, other) == 0);
 			CHECK(studio::ToolsProbe::SelectedDebuggerLine(editor, world) == 62);
 		}
+	}
+
+	SECTION("the breakpoint history panel shows a run, compares two hits and outlives Stop") {
+		using engine::script::BreakAction;
+		Context context;
+		engine::scene::RegisterSceneClasses();
+		studio::Editor editor;
+		studio::ToolsProbe::PrepareUnsavedGame(editor);
+		const auto world = editor.Universe->Worlds().front();
+		editor.Universe->Enter(world, [&](Store &store) { engine::scene::InstallServices(store); });
+		const auto frame = [&] {
+			ImGui::NewFrame();
+			ImGui::SetNextWindowSize(ImVec2(1000, 800), ImGuiCond_Always);
+			studio::ToolsProbe::DrawHistory(editor);
+			ImGui::Render();
+		};
+		// A closed panel makes no window, and an open one with no run says so.
+		frame();
+		CHECK(ImGui::FindWindowByName("Breakpoint History") == nullptr);
+		studio::ToolsProbe::ShowHistory(editor, "probe.luau", 4);
+		frame();
+		REQUIRE(ImGui::FindWindowByName("Breakpoint History") != nullptr);
+
+		REQUIRE(studio::ToolsProbe::BeginServer(editor));
+		engine::script::Breakpoint point;
+		point.Source = "probe.luau";
+		point.Line = 4;
+		point.Action = BreakAction::Capture | BreakAction::Profile;
+		studio::ToolsProbe::RunProbe(
+			editor,
+			world,
+			point,
+			"local total = 0\nlocal kept = {}\nfor i = 1, 8 do\n\ttotal += i\n\tkept[i] = { total }\nend\n"
+		);
+		studio::BreakpointHistoryView &view = studio::ToolsProbe::HistoryView(editor);
+		frame();
+		frame();
+		REQUIRE(view.Table.Rows.size() == 8);
+		CHECK(std::ranges::any_of(view.Table.Columns, [](const auto &column) {
+			return column.Name == "total" && column.Numeric;
+		}));
+
+		// Two rows picked, and then the other tab.
+		view.Picked = view.Table.Rows[1]->CaptureId;
+		frame();
+		view.Compared = view.Table.Rows[5]->CaptureId;
+		frame();
+		ImGuiWindow *detail = nullptr;
+		for (ImGuiWindow *candidate : GImGui->Windows) {
+			// The table inside it is a window too, and has this one's name in its own.
+			const std::string_view name(candidate->Name);
+			if (name.find("##detail") == std::string_view::npos) continue;
+			if (detail == nullptr || name.size() < std::string_view(detail->Name).size()) detail = candidate;
+		}
+		REQUIRE(detail != nullptr);
+		const ImGuiID tabs = detail->GetID("##views");
+		const ImGuiTabBar *bar = GImGui->TabBars.GetByKey(tabs);
+		REQUIRE(bar != nullptr);
+		const ImGuiID profile = ImHashStr("Profile", 0, tabs);
+		ImGui::ActivateItemByID(profile);
+		frame();
+		frame();
+		CHECK(bar->SelectedTabId == profile);
+		view.Iteration = 3;
+		view.Value = studio::FlameValue::Allocated;
+		frame();
+
+		// The runtime is gone after Stop, and what it saw is not.
+		studio::ToolsProbe::StopWorld(editor, world);
+		const auto runs = studio::ToolsProbe::DebugRuns(editor);
+		REQUIRE(runs.size() == 1);
+		CHECK(runs.front().Ended);
+		CHECK(runs.front().Debug->Latest().size() == 8);
+		frame();
+		CHECK(view.Run == runs.front().Identity);
+		ImGui::ActivateItemByID(ImHashStr("History", 0, tabs));
+		frame();
+		frame();
+		CHECK(view.Table.Rows.size() == 8);
+		CHECK(view.Table.Rows.front()->HitIndex == 1);
 	}
 
 	SECTION("call stack keyboard activation distinguishes recursive frames") {
@@ -9383,6 +9501,36 @@ TEST_CASE("plugins read and edit rendering profiles as undoable steps", "[studio
 				return item.AsText() == "Moved";
 			});
 			CHECK(listed);
+			// The engine's own frames are in the list, and each name draws what it says.
+			size_t traced = 0;
+			for (const auto &item : result.Items) {
+				const engine::core::Name name(item.AsText());
+				INFO(name.Text());
+				// `Default PBR` is what nobody picked: the game's first frame, if it has any.
+				const bool unpicked = name == engine::core::Name("Default PBR");
+				CHECK(
+					engine::render::InstallWorldPipeline(
+						editor.RenderingProfiles, editor.Renderer, 41, name
+					) == engine::render::WorldPipelineKey(unpicked ? engine::core::Name("Frame") : name, 41)
+				);
+				if (engine::graph::BuiltinFrame(name) == nullptr) continue;
+				engine::script::HostValue nodes;
+				const auto asked = engine::script::HostValue::Of(item.AsText());
+				REQUIRE(
+					surface->Call("RenderPipelineService.GetNodes", std::span(&asked, 1), nodes, failure)
+				);
+				const auto has = [&](std::string_view kind) {
+					return std::ranges::any_of(nodes.Items, [&](const engine::script::HostValue &node) {
+						return std::ranges::any_of(node.Entries, [&](const auto &entry) {
+							return entry.first == "Kind" && entry.second.AsText() == kind;
+						});
+					});
+				};
+				CHECK(has("path-trace") == (item.AsText() == "Path Traced"));
+				CHECK(has("ray-trace") == item.AsText().starts_with("Ray Traced"));
+				traced += has("path-trace") || has("ray-trace") ? 1 : 0;
+			}
+			CHECK(traced == 3);
 			// A subgraph is a part of a frame, so no world can select it.
 			CHECK(std::none_of(result.Items.begin(), result.Items.end(), [](const auto &item) {
 				return item.AsText() == "engine.post";

@@ -41,9 +41,8 @@ namespace engine::scene {
 		// Where the presented image was drawn from.
 		core::CFrame Frame;
 
-		// Vertical field of view of the presented image, in radians. Zero takes the
-		// camera's own lens.
-		float FieldOfViewRadians = 0.0f;
+		// The lens it was drawn through.
+		scene::Camera Lens;
 
 		// The presented image's size, in the pixels `GetMouseLocation` reports.
 		core::Vector2 Size;
@@ -86,4 +85,15 @@ namespace engine::scene {
 	// @param depth    How far from the eye the ray starts, in metres.
 	// @return The ray.
 	core::Ray ViewportPointToRay(const CameraViewport &viewport, core::Vector2 point, float depth = 0.0f);
+
+	// The pixel a world position is drawn at, the reverse of `ViewportPointToRay`.
+	//
+	// @param position   A world position.
+	// @param[out] point The pixel. Outside the image for a position beside the view.
+	// @return How far in front of the eye the position is, along the view. Zero or
+	//         less is behind it, and `point` is then the image's middle. An image of
+	//         no size answers zero.
+	// @since v0.28
+	float
+	WorldToViewportPoint(const CameraViewport &viewport, const core::Vector3 &position, core::Vector2 &point);
 }

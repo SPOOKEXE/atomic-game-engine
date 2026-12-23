@@ -1,6 +1,9 @@
+#include <engine/core/Bytes.hpp>
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Vector3.hpp>
+#include <engine/ecs/Components.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/Registration.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -9,6 +12,7 @@
 #include <glm/vec4.hpp>
 
 #include <cmath>
+#include <limits>
 
 TEST_SUITE_ID("engine.scene.activecamera")
 
@@ -265,6 +269,33 @@ TEST_CASE("a camera without a vanishing point keeps sizes and slants depth", "[s
 	// A picture ten metres high shows a thing as large as that lens does 7.1 metres away.
 	CHECK(far.Back * far.DetailScale() == Approx(5.0f / 0.7002075f).epsilon(1e-3));
 
+	// Snapped, a point of the world lies as far from the pixels as every other does,
+	// the picture moves by half a pixel at most, and never towards what it looks at.
+	constexpr uint32_t HEIGHT = 90;
+	const float pixel = lens.OrthographicSize / HEIGHT;
+	const auto pixels = [&](const CFrame &at) {
+		const glm::vec3 seen = Seen(ResolveCamera(at, lens, aspect), {});
+		return glm::vec2(seen.x * aspect, seen.y) * (HEIGHT * 0.5f);
+	};
+	for (const auto projection : {CameraProjection::Orthographic, CameraProjection::Oblique}) {
+		lens.Projection = projection;
+		const glm::vec2 whole = pixels(engine::scene::SnapToPixels(pose, lens, HEIGHT));
+		for (const Vector3 step : {Vector3{0.0137f, 0.0f, 0.0f}, Vector3{0.31f, -0.077f, 1.9f}}) {
+			CFrame moved = pose;
+			moved.Position = moved.Position + step;
+			const CFrame snapped = engine::scene::SnapToPixels(moved, lens, HEIGHT);
+			const Vector3 by = snapped.Position - moved.Position;
+			CHECK(by.Magnitude() <= pixel * 0.7072f);
+			CHECK(by.Dot(pose.LookVector()) == Approx(0.0f).margin(1e-5));
+			const glm::vec2 off = pixels(snapped) - whole;
+			CHECK(off.x == Approx(std::round(off.x)).margin(2e-3));
+			CHECK(off.y == Approx(std::round(off.y)).margin(2e-3));
+		}
+	}
+	CHECK(engine::scene::SnapToPixels(pose, usual, HEIGHT).Position == pose.Position);
+	CHECK(engine::scene::SnapToPixels(pose, lens, 0).Position == pose.Position);
+	lens.Projection = CameraProjection::Orthographic;
+
 	// What draws the same view: every field but the way the pose is driven.
 	Camera other = lens;
 	other.Type = engine::scene::CameraType::Scriptable;
@@ -283,4 +314,48 @@ TEST_CASE("a camera without a vanishing point keeps sizes and slants depth", "[s
 		change(other);
 		CHECK_FALSE(engine::scene::SameLens(lens, other));
 	}
+}
+
+TEST_CASE("a lens or pose that is not a number shows nothing", "[scene][activecamera][hostile]") {
+	using engine::scene::CameraProjection;
+	engine::scene::RegisterSceneClasses();
+	const auto &type =
+		engine::ecs::Components::Describe(engine::ecs::Components::Find(engine::core::Name("scene.Camera")));
+	constexpr float INFINITE = std::numeric_limits<float>::infinity();
+	const auto finite = [](const glm::mat4 &matrix) {
+		for (int column = 0; column < 4; ++column)
+			for (int row = 0; row < 4; ++row)
+				if (!std::isfinite(matrix[column][row])) return false;
+		return true;
+	};
+	for (const float value : {std::numeric_limits<float>::quiet_NaN(), INFINITE, -INFINITE, 1.0e38f, 0.0f})
+		for (const auto projection :
+			 {CameraProjection::Perspective, CameraProjection::Orthographic, CameraProjection::Oblique})
+			for (float Camera::*member :
+				 {&Camera::FieldOfViewRadians,
+				  &Camera::NearPlane,
+				  &Camera::FarPlane,
+				  &Camera::OrthographicSize,
+				  &Camera::ObliqueAngleRadians,
+				  &Camera::ObliqueDepth,
+				  &Camera::ObliqueDistance}) {
+				INFO("given " << value << " in projection " << static_cast<int>(projection));
+				Camera lens;
+				lens.Projection = projection;
+				lens.*member = value;
+				// A script may set these, so the matrices are guarded as well as the bytes.
+				const CameraMatrices seen = ResolveCamera(CFrame(), lens, 1.5f);
+				CHECK((finite(seen.ViewProjection) && finite(seen.Projection) && finite(seen.View)));
+
+				engine::core::ByteWriter bytes;
+				type.Write(bytes, &lens, 1);
+				engine::core::ByteReader reader(bytes.Bytes());
+				Camera back;
+				type.Read(reader, &back, 1);
+				REQUIRE_FALSE(reader.Failed());
+				CHECK(std::isfinite(back.*member));
+				if (std::isfinite(value) && member == &Camera::NearPlane) CHECK(back.NearPlane == value);
+			}
+	const CFrame lost(Vector3(std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f));
+	CHECK(ResolveCamera(lost, Camera{}, 1.5f).View == glm::mat4(1.0f));
 }

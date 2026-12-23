@@ -9,7 +9,9 @@
 
 #include <engine/assets/Builtin.hpp>
 #include <engine/assets/Mesh.hpp>
+#include <engine/assets/Resample.hpp>
 #include <engine/assets/Texture.hpp>
+#include <engine/core/Metrics.hpp>
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/render/capture/SceneTextures.hpp>
@@ -34,6 +36,7 @@
 #include <cstring>
 #include <limits>
 #include <map>
+#include <numeric>
 #include <sstream>
 
 TEST_SUITE_ID("engine.render.fixtures")
@@ -2590,7 +2593,166 @@ TEST_CASE(
 	for (int frame = 0; frame < 10; ++frame)
 		travel(-42, 1);
 	CHECK(render::TextureStreaming(plane.Fixture.Render, core::Name("street.0")).Resident == 0);
+	// A mirror's eye asks as the camera does: the camera has left the street, and the pane sees its end.
+	travel(-60, 70);
+	CHECK(render::TextureStreaming(plane.Fixture.Render, core::Name("street.7")).Requested > 1);
+	render::SurfaceView pane;
+	pane.Frame = core::CFrame(core::Vector3{2, 0, -44.0f});
+	pane.Projection = glm::perspective(1.0f, 1.0f, 0.1f, 100.0f);
+	pane.Width = pane.Height = 512;
+	plane.View.Surfaces = std::span(&pane, 1);
+	travel(-60, 12);
+	CHECK(render::TextureStreaming(plane.Fixture.Render, core::Name("street.7")).Resident <= 1);
+	const auto totals = render::TextureStreamingTotals(plane.Fixture.Render);
+	CHECK(totals.Textures == 8);
+	CHECK(totals.Budget == budget);
+	CHECK(totals.Peak <= budget);
 	CHECK(peak <= budget);
+}
+
+TEST_CASE(
+	"a camera without a vanishing point asks for detail by its zoom, not its distance",
+	"[render][gpu][streaming][.]"
+) {
+	PlaneScene plane(core::Name("flat.wall"));
+	plane.Target = render::SceneTarget{256, 256};
+	plane.View.Camera.FarPlane = 128;
+	render::SetTextureStreaming(plane.Fixture.Render, 64 * 1024 * 1024, 64 * 1024 * 1024, 32);
+	REQUIRE(plane.Fixture.Render.AddTexture(core::Name("flat.wall"), Chained(1024, 180)));
+	// The wall is 5 units across and 4 ahead of the origin.
+	const auto asked = [&](float back, scene::CameraProjection projection, float size) {
+		plane.View.Camera.Projection = projection;
+		plane.View.Camera.OrthographicSize = size;
+		plane.View.CameraFrame.Position = {0, 0, -back};
+		for (int frame = 0; frame < 3; ++frame)
+			(void)plane.Capture();
+		return render::TextureStreaming(plane.Fixture.Render, core::Name("flat.wall")).Requested;
+	};
+	for (const auto projection : {scene::CameraProjection::Orthographic, scene::CameraProjection::Oblique}) {
+		// 1024 texels over 5 units and 256 pixels over `size`: 2.4, 9.6 and 38.4 texels a pixel.
+		for (const auto &[size, level] : {std::pair{3.0f, 1u}, std::pair{12.0f, 3u}, std::pair{48.0f, 5u}}) {
+			INFO("projection " << int(projection) << " size " << size);
+			CHECK(asked(0, projection, size) == level);
+			CHECK(asked(60, projection, size) == level);
+		}
+	}
+	// With one, distance counts.
+	CHECK(
+		asked(0, scene::CameraProjection::Perspective, 10) <
+		asked(60, scene::CameraProjection::Perspective, 10)
+	);
+}
+
+TEST_CASE(
+	"detail follows an interface image, fast flight and a view that stands still",
+	"[render][gpu][streaming][.]"
+) {
+	PlaneScene plane(core::Name("seen.wall"));
+	auto &renderer = plane.Fixture.Render;
+	const core::Name wall("seen.wall");
+	plane.Target = render::SceneTarget{256, 256};
+	plane.View.Camera.FarPlane = 1000;
+	render::SetTextureStreaming(renderer, 64 * 1024 * 1024, 64 * 1024 * 1024, 32);
+	REQUIRE(renderer.AddTexture(wall, Chained(1024, 180)));
+	const auto state = [&] { return render::TextureStreaming(renderer, wall); };
+	// The camera at `back` units behind the origin; the wall is 4 ahead of that.
+	const auto at = [&](float back) {
+		plane.View.CameraFrame.Position = {0, 0, -back};
+		(void)plane.Capture();
+	};
+	const auto rowsRead = [] {
+		for (const core::Gauge &gauge : core::Metrics::Snapshot().Gauges)
+			if (gauge.Name == core::Name("textures.streaming.rows_read")) return gauge.Value;
+		return -1.0;
+	};
+
+	SECTION("a picture shown far away and in the interface is whole, and coarse again after") {
+		for (int frame = 0; frame < 4; ++frame)
+			at(200);
+		CHECK(state().Requested >= state().Base);
+		CHECK(state().Resident == state().Base);
+		for (int frame = 0; frame < 20; ++frame) {
+			// What an interface does with each image it draws, each frame.
+			REQUIRE(renderer.TextureHandle(wall) != nullptr);
+			at(200);
+		}
+		CHECK(state().Requested == 0);
+		CHECK(state().Resident == 0);
+		for (int frame = 0; frame < 3; ++frame)
+			at(200);
+		CHECK(state().Requested >= state().Base);
+	}
+
+	SECTION("steady flight of twelve units a frame loads what it comes to") {
+		for (int step = 0; step <= 25; ++step)
+			at(500 - 12.0f * float(step));
+		INFO("requested " << state().Requested << " resident " << state().Resident);
+		// Still too far for the picture itself to need it.
+		CHECK(state().Requested >= state().Base);
+		CHECK(state().Resident < state().Base);
+	}
+
+	SECTION("a teleport is no flight") {
+		for (int frame = 0; frame < 4; ++frame)
+			at(500);
+		for (int frame = 0; frame < 10; ++frame)
+			at(200);
+		CHECK(state().Resident == state().Base);
+	}
+
+	SECTION("a view that stands still over the same rows reads none of them") {
+		plane.View.InstanceRevision = 7;
+		at(20);
+		const uint32_t asked = state().Requested;
+		CHECK(rowsRead() == 1);
+		for (int frame = 0; frame < 80; ++frame)
+			at(20);
+		CHECK(rowsRead() == 0);
+		// It goes on asking, or the texture would have fallen back by now.
+		CHECK(state().Requested == asked);
+		CHECK(state().Resident == asked);
+		at(10);
+		CHECK(rowsRead() == 1);
+		CHECK(state().Requested < asked);
+		at(10);
+		CHECK(rowsRead() == 0);
+		// Another lens, other rows and another picture under the name are each noticed.
+		plane.View.Camera.FieldOfViewRadians = 0.4f;
+		at(10);
+		CHECK(rowsRead() == 1);
+		at(10);
+		plane.Surface.Frame.Position.Z = 100;
+		plane.View.InstanceRevision = 8;
+		const uint32_t near = state().Requested;
+		at(10);
+		CHECK(rowsRead() == 1);
+		CHECK(state().Requested > near);
+		at(10);
+		CHECK(rowsRead() == 0);
+		REQUIRE(renderer.DropTexture(wall));
+		REQUIRE(renderer.AddTexture(wall, Chained(1024, 90)));
+		at(10);
+		CHECK(rowsRead() == 1);
+		CHECK(state().Requested > near);
+		// The same rows from a ring of buffers, as the client hands them over: each is read once.
+		std::array<std::vector<scene::DrawInstance>, 3> ring;
+		ring.fill({plane.Surface});
+		plane.View.InstanceRevision = 9;
+		const auto turn = [&](size_t frame) {
+			plane.View.Instances = ring[frame % ring.size()];
+			(void)renderer.Render(std::span(&plane.View, 1), plane.Overlay, nullptr, false);
+			return rowsRead();
+		};
+		for (size_t frame = 0; frame < 9; ++frame) {
+			INFO("frame " << frame);
+			CHECK(turn(frame) == (frame < ring.size() ? 1 : 0));
+		}
+		// Nobody vouches for the rows.
+		plane.View.InstanceRevision = 0;
+		at(10);
+		at(10);
+		CHECK(rowsRead() == 1);
+	}
 }
 
 namespace {
@@ -2605,6 +2767,535 @@ namespace {
 		return instance;
 	}
 
+	// One wall sheet: courses of brick in their own colour, with grain down to a texel so a
+	// level that is missing shows.
+	assets::TextureData Bricks(uint32_t side, uint32_t seed) {
+		assets::TextureData image;
+		image.Width = image.Height = side;
+		image.Format = assets::TextureFormat::RGBA8;
+		image.Pixels.resize(size_t(side) * side * 4);
+		const auto noise = [](uint32_t value) {
+			value = (value ^ 61u) ^ (value >> 16);
+			value *= 9u;
+			value ^= value >> 4;
+			value *= 0x27d4eb2du;
+			return (value ^ (value >> 15)) & 255u;
+		};
+		const uint32_t course = side / 32, brick = side / 16;
+		for (uint32_t y = 0; y < side; ++y)
+			for (uint32_t x = 0; x < side; ++x) {
+				const uint32_t row = y / course, shifted = x + (row % 2) * brick / 2;
+				const bool mortar = y % course < course / 8 || shifted % brick < course / 8;
+				const uint32_t own = noise(seed * 7919u + row * 131u + shifted / brick % 16);
+				const uint32_t grain = noise(y * side + x + seed) / 5;
+				for (uint32_t channel = 0; channel < 3; ++channel) {
+					const uint32_t base = 60 + noise(seed * 31u + channel) / 2;
+					image.Pixels[(size_t(y) * side + x) * 4 + channel] =
+						std::byte(std::min(mortar ? 190 + grain : base + own / 6 + grain, 255u));
+				}
+				image.Pixels[(size_t(y) * side + x) * 4 + 3] = std::byte{255};
+			}
+		REQUIRE(assets::BuildMipChain(image));
+		return image;
+	}
+
+	// Twelve houses a side, each with its own sheet, and a second camera that watches the far end.
+	struct Town {
+		static constexpr int HOUSES = 24;
+		PlaneScene Plane{core::Name("fixture.white")};
+		render::View Second;
+		render::SceneTarget SecondTarget{160, 90};
+
+		Town(size_t budget, size_t upload, const std::vector<assets::TextureData> &sheets) {
+			auto &renderer = Plane.Fixture.Render;
+			Plane.Target = render::SceneTarget{640, 360};
+			Plane.View.Camera.FarPlane = 200;
+			Plane.View.Lighting.Ambient = Plane.View.Lighting.OutdoorAmbient = {1, 1, 1};
+			Plane.View.Lighting.Direct = {0, 0, 0};
+			Plane.View.OverrideLighting = true;
+			render::SetTextureStreaming(renderer, budget, upload, 64);
+			for (int house = 0; house < HOUSES; ++house) {
+				const core::Name name("town." + std::to_string(house));
+				REQUIRE(renderer.AddTexture(name, sheets[house]));
+				const float side = house % 2 == 0 ? -1.0f : 1.0f;
+				auto wall = Panel(
+					{side * 5, 0, -8.0f * float(house / 2) - 6},
+					{7, 6},
+					glm::angleAxis(-side * 1.5707963f, glm::vec3(0, 1, 0)),
+					{1, 1, 1},
+					uint64_t(200 + house)
+				);
+				wall.Texture = name;
+				Plane.Others.push_back(wall);
+			}
+			Plane.Surface.Texture = core::Name("town.0");
+			Plane.Surface.Frame = core::CFrame(core::Vector3{0, -50, 0});
+		}
+
+		std::vector<float> Draw(float z, bool cut = false) {
+			Plane.View.CameraFrame = core::CFrame(core::Vector3{0, 0, z});
+			Plane.View.CameraCut = cut;
+			Plane.Drawn = Plane.Others;
+			Plane.Drawn.push_back(Plane.Surface);
+			Plane.View.Instances = Plane.Drawn;
+			Second = Plane.View;
+			Second.Slot = 1;
+			Second.CameraCut = false;
+			Second.Target = &SecondTarget;
+			Second.CameraFrame =
+				core::CFrame(core::Vector3{0, 0, -96}, glm::angleAxis(3.1415927f, glm::vec3(0, 1, 0)));
+			// The picture read back is the last view's.
+			const std::array views{Second, Plane.View};
+			const auto frame = Plane.Fixture.Render.Render(views, Plane.Overlay, nullptr, false);
+			REQUIRE(frame.Ran(core::Name("deferred-lighting")));
+			const auto image = CapturePresentationResource(
+				Plane.Fixture.Render, core::Name("composed-image"), 0, Plane.Target.Width, Plane.Target.Height
+			);
+			std::vector<float> pixels;
+			pixels.reserve(size_t(Plane.Target.Width) * Plane.Target.Height * 3);
+			for (uint32_t y = 0; y < Plane.Target.Height; ++y)
+				for (uint32_t x = 0; x < Plane.Target.Width; ++x)
+					for (const int channel : Plane.At(image, x, y))
+						pixels.push_back(float(channel));
+			return pixels;
+		}
+
+		// The mean difference of each 40 by 40 block, in byte steps.
+		std::vector<float> Blocks(const std::vector<float> &a, const std::vector<float> &b) const {
+			const uint32_t across = Plane.Target.Width / 40, down = Plane.Target.Height / 40;
+			std::vector<float> blocks(size_t(across) * down, 0.0f);
+			for (uint32_t y = 0; y < Plane.Target.Height; ++y)
+				for (uint32_t x = 0; x < Plane.Target.Width; ++x)
+					for (uint32_t channel = 0; channel < 3; ++channel) {
+						const size_t at = (size_t(y) * Plane.Target.Width + x) * 3 + channel;
+						blocks[y / 40 * across + x / 40] += std::abs(a[at] - b[at]) / (40 * 40 * 3);
+					}
+			return blocks;
+		}
+	};
+}
+
+// A striped floor seen at a low angle. A pixel far out covers many texels along the floor and few
+// across it, so plain filtering mixes the stripes into one colour long before they are too fine.
+TEST_CASE("a floor keeps its stripes at a low angle, streamed or not", "[render][gpu][streaming][.]") {
+	assets::TextureData stripes = Chained(1024, 0);
+	for (size_t texel = 0; texel < stripes.Pixels.size() / 4; ++texel)
+		for (size_t channel = 0; channel < 3; ++channel)
+			stripes.Pixels[texel * 4 + channel] = std::byte(texel % 64 < 32 ? 230 : 20);
+	stripes.Mips.clear();
+	REQUIRE(assets::BuildMipChain(stripes));
+
+	struct Seen {
+		std::vector<int> Row, Whole;
+		uint32_t Level = 0;
+	};
+	// `places` of zero leaves the renderer as it comes.
+	const auto draw = [&](uint32_t places, bool streamed, bool pixelated = false) {
+		PlaneScene plane{core::Name("floor")};
+		auto &renderer = plane.Fixture.Render;
+		plane.Target = render::SceneTarget{640, 360};
+		plane.View.Camera.FarPlane = 100;
+		plane.View.CameraFrame = core::CFrame(core::Vector3{0, 0, 0});
+		plane.View.Lighting.Ambient = plane.View.Lighting.OutdoorAmbient = {1, 1, 1};
+		plane.View.Lighting.Direct = {0, 0, 0};
+		plane.View.OverrideLighting = true;
+		if (places != 0) render::SetTextureAnisotropy(renderer, places);
+		if (streamed) render::SetTextureStreaming(renderer, 64 << 20, 64 << 20, 64);
+		REQUIRE(renderer.AddTexture(core::Name("floor"), stripes));
+		plane.Surface = Panel(
+			{0, -1, -14}, {8, 16}, glm::angleAxis(-1.5707963f, glm::vec3(1, 0, 0)), {1, 1, 1}, uint64_t(300)
+		);
+		plane.Surface.Texture = core::Name("floor");
+		if (pixelated) plane.Surface.Resample = scene::SurfaceResampleMode::Pixelated;
+		for (int frame = 0; frame < (streamed ? 40 : 2); ++frame)
+			(void)plane.Capture();
+		const auto image = plane.Capture();
+		Seen seen;
+		// The row where the floor is 12 units away.
+		for (uint32_t x = 280; x < 360; ++x)
+			seen.Row.push_back(plane.At(image, x, 195)[1]);
+		for (uint32_t y = 180; y < 360; ++y)
+			for (uint32_t x = 0; x < 640; ++x)
+				seen.Whole.push_back(plane.At(image, x, y)[1]);
+		seen.Level = render::TextureStreaming(renderer, core::Name("floor")).Resident;
+		return seen;
+	};
+	const auto contrast = [](const Seen &seen) {
+		const auto [low, high] = std::ranges::minmax(seen.Row);
+		return high - low;
+	};
+
+	const Seen plain = draw(1, false), usual = draw(0, false), four = draw(4, false);
+	INFO("contrast " << contrast(plain) << " plain, " << contrast(usual) << " as it comes");
+	CHECK(contrast(usual) > 3 * contrast(plain) + 20);
+	CHECK(usual.Whole == four.Whole);
+	// More than a device can do is as much as it can.
+	CHECK(draw(16, false).Whole == draw(1000, false).Whole);
+	// Nearest filtering is asked for by the art and stays as it is.
+	CHECK(draw(1, false, true).Whole == draw(16, false, true).Whole);
+
+	// The levels that a low angle reads are on the device, and no finer ones than the near edge needs.
+	const Seen streamed = draw(0, true);
+	int most = 0, places = 0;
+	for (size_t at = 0; at < usual.Whole.size(); ++at) {
+		const int apart = std::abs(streamed.Whole[at] - usual.Whole[at]);
+		most = std::max(most, apart);
+		places += apart != 0;
+	}
+	INFO("level " << streamed.Level << ", " << places << " pixels differ, by " << most << " at most");
+	CHECK(streamed.Level > 0);
+	// Near the edges of the picture a read could use a level a little finer than depth asks for.
+	CHECK(most <= 2);
+}
+
+namespace {
+	// Flat ground seen from straight above, drawn by a Surface that calls engine/ground with two
+	// materials, the first of them bumps whose colour is their height. `show` 0 is the colour and 1 the
+	// normal; 3 and 2 are the same from the maps alone, read as any normal map is.
+	struct GroundScene {
+		static constexpr uint32_t SIDE = 240;
+		// Metres that one copy of the maps covers. The picture is 8 metres wide and high.
+		static constexpr float REPEAT = 2;
+		PlaneScene Plane{core::Name("fixture.white")};
+		render::ShaderCompiler Compiler;
+
+		GroundScene() {
+			auto &renderer = Plane.Fixture.Render;
+			Plane.Target = render::SceneTarget{SIDE, SIDE};
+			Plane.View.CameraFrame =
+				core::CFrame(core::Vector3{0, 0, 0}, glm::angleAxis(-1.5707963f, glm::vec3(1, 0, 0)));
+			Plane.View.Lighting.Ambient = Plane.View.Lighting.OutdoorAmbient = {1, 1, 1};
+			Plane.View.Lighting.Direct = {0, 0, 0};
+			Plane.View.OverrideLighting = true;
+			Plane.Surface = Panel(
+				{0, -4, 0},
+				{16, 16},
+				glm::angleAxis(-1.5707963f, glm::vec3(1, 0, 0)),
+				{1, 1, 1},
+				uint64_t(300)
+			);
+			assets::TextureData bumps = Map(), other = Map(), relief = Map();
+			relief.Format = assets::TextureFormat::RGBA8_LINEAR;
+			for (uint32_t texel = 0; texel < 256 * 256; ++texel) {
+				const float turn = 6.2831853f / 256, u = float(texel % 256) * turn,
+							v = float(texel / 256) * turn;
+				const auto byte = [](float value) { return uint8_t(std::lround(value)); };
+				const uint8_t height = byte(127 + 63 * std::sin(2 * u + v) + 63 * std::sin(3 * v - u + 1));
+				Set(bumps, texel, {height, 0, 0, height});
+				Set(other, texel, {0, 0, 255, 128});
+				// The normal leans away from the side that rises.
+				const float alongU = 2 * std::cos(2 * u + v) - std::cos(3 * v - u + 1);
+				const float alongV = std::cos(2 * u + v) + 3 * std::cos(3 * v - u + 1);
+				Set(relief, texel, {byte(127.5f - 20 * alongU), byte(127.5f - 20 * alongV), 128, 255});
+			}
+			for (const auto &[name, map] :
+				 {std::pair{"ground.bumps", &bumps}, {"ground.blue", &other}, {"ground.lean", &relief}}) {
+				REQUIRE(assets::BuildMipChain(*map));
+				REQUIRE(renderer.AddTexture(core::Name(name), *map));
+			}
+			Draw("ground", "");
+			const std::array colours{core::Name("ground.bumps"), core::Name("ground.blue")};
+			const std::array reliefs{core::Name("ground.lean"), core::Name("ground.lean")};
+			Plane.Surface.MaterialTexture0 = core::Name(scene::ComposeLayerSet(colours));
+			Plane.Surface.MaterialTexture1 = core::Name(scene::ComposeLayerSet(reliefs));
+			Plane.Surface.MaterialParameterMask = 0xFFFF;
+		}
+		static assets::TextureData Map() {
+			assets::TextureData map;
+			map.Width = map.Height = 256;
+			map.Format = assets::TextureFormat::RGBA8;
+			map.Pixels.resize(256 * 256 * 4);
+			return map;
+		}
+		static void Set(assets::TextureData &map, uint32_t texel, std::array<uint8_t, 4> value) {
+			for (size_t channel = 0; channel < 4; ++channel)
+				map.Pixels[texel * 4 + channel] = std::byte{value[channel]};
+		}
+		void Draw(const char *name, const std::string &extra) {
+			const auto assembled = render::AssembleShader(
+				name,
+				"#pragma texture colours[2]\n#pragma texture reliefs[2]\n#pragma parameter float show = 0\n"
+				"#pragma parameter float anchor = 0\n#pragma parameter float share = 0\n"
+				"#define GROUND_COLOURS colours\n#define GROUND_RELIEFS reliefs\n" +
+					extra +
+					"#include \"engine/ground\"\n"
+					"GroundRow GroundRowOf(uint id) {\n"
+					"	return GroundRow(vec3(1), 2.0, vec3(mod(anchor / 2.0, 65.0), 0, 0));\n}\n"
+					"void Surface(SurfaceInput i, inout SurfaceOutput o) {\n"
+					"	vec3 at = i.WorldPosition - vec3(anchor, 0, 0);\n"
+					"	float blue = share < 0.0 ? clamp(i.WorldPosition.x / 8.0 + 0.5, 0.0, 1.0) : share;\n"
+					"	GroundSample ground = GroundMaterial(at, dFdx(at), dFdy(at), normalize(i.Normal), "
+					"uvec4(0, 1, 0, 0), "
+					"vec4(1.0 - blue, blue, 0, 0));\n"
+					"	vec2 uv = i.WorldPosition.xz * 0.5;\n"
+					"	vec3 plain = ApplyNormalMap(normalize(i.Normal), uv, texture(reliefs, vec3(uv, "
+					"0)).xyz);\n"
+					"	o.Albedo = show < 0.5 ? ground.Albedo : show < 1.5 ? ground.Normal * 0.5 + 0.5 : "
+					"show < 2.5 ? plain * 0.5 + 0.5 : texture(colours, vec3(uv, 0)).rgb;\n"
+					"	o.Normal = vec3(0, 1, 0);\n}\n",
+				{}
+			);
+			INFO(assembled.Error);
+			REQUIRE(assembled.Error.empty());
+			const auto forward = Compiler.Compile(assembled.Forward, render::ShaderStage::Fragment, name);
+			const auto gbuffer = Compiler.Compile(assembled.GBuffer, render::ShaderStage::Fragment, name);
+			INFO(forward.Error << gbuffer.Error);
+			REQUIRE(
+				Plane.Fixture.Render.AddMaterialShader(core::Name(name), forward.SpirV, {}, gbuffer.SpirV)
+			);
+			Plane.Surface.Shader = core::Name(name);
+		}
+		std::vector<std::array<int, 3>> Picture(float show, float anchor, float share) {
+			Plane.Surface.MaterialParameters[0] = show;
+			Plane.Surface.MaterialParameters[1] = anchor;
+			Plane.Surface.MaterialParameters[2] = share;
+			(void)Plane.Capture();
+			const auto image = Plane.Capture();
+			if (const char *output = std::getenv("MONO_RENDER_PREVIEW_DIR"); output != nullptr) {
+				std::filesystem::create_directories(output);
+				const std::string name = "ground-" + std::to_string(int(show)) + "-" +
+										 std::to_string(int(anchor)) + "-" +
+										 std::to_string(int(share * 100)) + ".ppm";
+				render::test::WriteImagePreview(std::filesystem::path(output) / name, image.View());
+			}
+			std::vector<std::array<int, 3>> out;
+			for (uint32_t y = 0; y < SIDE; ++y)
+				for (uint32_t x = 0; x < SIDE; ++x)
+					out.push_back(Plane.At(image, x, y));
+			return out;
+		}
+	};
+
+	// How alike a picture is to itself a number of pixels to the side: 1 the same, 0 unrelated.
+	float Alike(const std::vector<std::array<int, 3>> &picture, uint32_t side, uint32_t step) {
+		double mean = 0, own = 0, both = 0;
+		for (const auto &pixel : picture)
+			mean += pixel[0];
+		mean /= double(picture.size());
+		for (uint32_t y = 0; y < side; ++y)
+			for (uint32_t x = 0; x + step < side; ++x) {
+				const double a = picture[y * side + x][0] - mean, b = picture[y * side + x + step][0] - mean;
+				own += a * a;
+				both += a * b;
+			}
+		return float(both / std::max(own, 1.0));
+	}
+
+	// How well normals lean away from where a picture of heights rises, over both directions: 1 all of
+	// them, 0 no relation, -1 the wrong way.
+	float Follows(
+		const std::vector<std::array<int, 3>> &heights,
+		const std::vector<std::array<int, 3>> &normals,
+		uint32_t side
+	) {
+		double both = 0, falls = 0, leans = 0;
+		for (const auto &[step, channel] : {std::pair{size_t(1), size_t(0)}, {size_t(side), size_t(2)}}) {
+			double middle = 0;
+			for (const auto &pixel : normals)
+				middle += pixel[channel];
+			middle /= double(normals.size());
+			for (uint32_t y = 1; y + 1 < side; ++y)
+				for (uint32_t x = 1; x + 1 < side; ++x) {
+					const size_t at = size_t(y) * side + x;
+					const double fall = heights[at - step][0] - heights[at + step][0];
+					const double lean = normals[at][channel] - middle;
+					both += fall * lean;
+					falls += fall * fall;
+					leans += lean * lean;
+				}
+		}
+		return float(both / std::sqrt(std::max(falls * leans, 1.0)));
+	}
+}
+
+TEST_CASE(
+	"ground shows no repeat, stays with a moving anchor and joins its materials",
+	"[render][gpu][material][ground][.]"
+) {
+	GroundScene scene;
+	const auto largest = [](const auto &a, const auto &b) {
+		int most = 0;
+		for (size_t at = 0; at < a.size(); ++at)
+			for (size_t channel = 0; channel < 3; ++channel)
+				most = std::max(most, std::abs(a[at][channel] - b[at][channel]));
+		return most;
+	};
+	const auto still = scene.Picture(0, 0, 0);
+	// One copy is 60 pixels. The maps alone would be the same again there.
+	INFO(
+		"alike one copy on " << Alike(still, scene.SIDE, 60) << ", at 2 pixels "
+							 << Alike(still, scene.SIDE, 2)
+	);
+	CHECK(Alike(still, scene.SIDE, 2) > 0.7f);
+	CHECK(std::abs(Alike(still, scene.SIDE, 60)) < 0.4f);
+
+	// The patches start again in the middle of this picture, and nothing shows there: the pixels on
+	// either side are no further apart than anywhere else.
+	std::vector<double> steps(scene.SIDE, 0.0);
+	for (uint32_t y = 0; y < scene.SIDE; ++y)
+		for (uint32_t x = 1; x < scene.SIDE; ++x)
+			steps[x] += std::abs(still[y * scene.SIDE + x][0] - still[y * scene.SIDE + x - 1][0]);
+	const double middle = steps[scene.SIDE / 2],
+				 usual = std::accumulate(steps.begin(), steps.end(), 0.0) / (scene.SIDE - 1);
+	INFO("a pixel's step in the middle " << middle / scene.SIDE << ", anywhere " << usual / scene.SIDE);
+	CHECK(middle < 2 * usual);
+
+	// The same ground from another anchor, two of them where the patches start again. A joint that
+	// moves by the rounding of a metre is a few steps of colour; other patches are over two hundred.
+	for (const float anchor : {77.0f, 130.0f, -130.0f}) {
+		INFO("anchor " << anchor);
+		CHECK(largest(still, scene.Picture(0, anchor, 0)) <= 6);
+	}
+
+	// Every patch leans away from where its own bumps rise, as the engine's normal maps do, however far
+	// the patch is turned.
+	const auto normals = scene.Picture(1, 0, 0), plainNormals = scene.Picture(2, 0, 0);
+	const auto plain = scene.Picture(3, 0, 0);
+	INFO("the maps alone are alike " << Alike(plain, scene.SIDE, 60) << " one copy on");
+	CHECK(Alike(plain, scene.SIDE, 60) > 0.95f);
+	INFO(
+		"leans with the bumps " << Follows(still, normals, scene.SIDE) << ", with a plain normal map "
+								<< Follows(plain, plainNormals, scene.SIDE)
+	);
+	// The picture's curve keeps even a plain normal map from a full score.
+	CHECK(Follows(plain, plainNormals, scene.SIDE) > 0.6f);
+	CHECK(Follows(still, normals, scene.SIDE) > 0.9f * Follows(plain, plainNormals, scene.SIDE));
+
+	// Nothing of a material whose share is nothing, all of it at one, and it never comes in with a step.
+	const auto blueOf = [&](float share) {
+		double sum = 0;
+		for (const auto &pixel : scene.Picture(0, 0, share))
+			sum += pixel[2];
+		return sum / (scene.SIDE * scene.SIDE);
+	};
+	double before = blueOf(0), step = 0;
+	const double first = before;
+	for (int part = 1; part <= 25; ++part) {
+		const double now = blueOf(float(part) / 25);
+		step = std::max(step, now - before);
+		CHECK(now >= before - 0.5);
+		before = now;
+	}
+	INFO("blue from " << first << " to " << before << ", largest step " << step);
+	CHECK(first < 2);
+	CHECK(before > 200);
+	// The two change places over a fifth of the shares or more, and the picture's curve steepens that.
+	CHECK(step < 80);
+	CHECK(blueOf(0.02f) == first);
+	CHECK(blueOf(0.04f) - first < 4);
+}
+
+// The same ride through a town drawn twice, once with every sheet whole and once under a
+// budget a tenth of that, which is about two sheets at full size. Two things can show. Blur is
+// how far a frame is from the whole one. A pop is a block that changes from one frame to the
+// next by more than the ride itself changes it, which on a still camera is any change at all.
+TEST_CASE(
+	"a fast ride and a teleport through a textured town stay in budget and never pop",
+	"[render][gpu][streaming][town-ride][.]"
+) {
+	constexpr size_t BUDGET = 12 * 1024 * 1024, UPLOAD = 2 * 1024 * 1024;
+	std::vector<assets::TextureData> sheets;
+	for (int house = 0; house < Town::HOUSES; ++house)
+		sheets.push_back(Bricks(1024, uint32_t(house) + 1));
+	struct Frame {
+		float Z;
+		bool Cut;
+	};
+	std::vector<Frame> ride;
+	for (int frame = 0; frame < 20; ++frame)
+		ride.push_back({6, false});
+	for (int frame = 0; frame < 60; ++frame)
+		ride.push_back({6 - 1.2f * float(frame), false});
+	ride.push_back({4, true});
+	for (int frame = 0; frame < 40; ++frame)
+		ride.push_back({4, false});
+
+	const auto reported = [] {
+		for (const core::Gauge &gauge : core::Metrics::Snapshot().Gauges)
+			if (gauge.Name == core::Name("textures.streaming.held_bytes")) return size_t(gauge.Value);
+		return size_t(0);
+	};
+	std::vector<std::vector<float>> whole;
+	size_t before = 0;
+	{
+		Town town(0, 0, sheets);
+		for (const Frame &frame : ride)
+			whole.push_back(town.Draw(frame.Z, frame.Cut));
+		before = render::TextureBytes(town.Plane.Fixture.Render);
+		CHECK(reported() == before);
+	}
+
+	Town town(BUDGET, UPLOAD, sheets);
+	const char *output = std::getenv("MONO_RENDER_PREVIEW_DIR");
+	std::vector<float> last;
+	float worstPop = 0, worstBlur = 0, worstArrival = 0, settled = 0;
+	size_t peak = 0, uploaded = 0, waiting = 0;
+	std::ostringstream log;
+	for (size_t index = 0; index < ride.size(); ++index) {
+		const auto pixels = town.Draw(ride[index].Z, ride[index].Cut);
+		const auto totals = render::TextureStreamingTotals(town.Plane.Fixture.Render);
+		peak = std::max(peak, totals.Held);
+		uploaded = std::max(uploaded, totals.UploadedLastFrame);
+		const auto blocks = town.Blocks(pixels, whole[index]);
+		const float worst = *std::max_element(blocks.begin(), blocks.end());
+		float pop = 0;
+		// The first frames load from nothing and the teleport is a cut: neither has a frame before it.
+		if (index >= 20 && !ride[index].Cut) {
+			const auto shown = town.Blocks(pixels, last), moved = town.Blocks(whole[index], whole[index - 1]);
+			for (size_t block = 0; block < shown.size(); ++block)
+				pop = std::max(pop, shown[block] - moved[block]);
+			worstBlur = std::max(worstBlur, worst);
+		}
+		worstPop = std::max(worstPop, pop);
+		if (ride[index].Cut) {
+			worstArrival = worst;
+			waiting = totals.Waiting;
+		}
+		settled = worst;
+		last = pixels;
+		const auto blockOf = std::max_element(blocks.begin(), blocks.end()) - blocks.begin();
+		log << "frame " << index << " z " << ride[index].Z << " held " << totals.Held / 1024 << " KiB sent "
+			<< totals.UploadedLastFrame / 1024 << " KiB waiting " << totals.Waiting << " worst block "
+			<< blockOf << ' ' << worst << " pop " << pop << '\n';
+		if (output != nullptr && (index % 5 == 0 || index >= 78)) {
+			std::filesystem::create_directories(output);
+			std::vector<uint8_t> bytes;
+			for (size_t at = 0; at < pixels.size(); at += 3)
+				bytes.insert(
+					bytes.end(),
+					{uint8_t(pixels[at]), uint8_t(pixels[at + 1]), uint8_t(pixels[at + 2]), uint8_t(255)}
+				);
+			render::test::WriteImagePreview(
+				std::filesystem::path(output) / ("town-" + std::to_string(1000 + index) + ".ppm"),
+				{town.Plane.Target.Width,
+				 town.Plane.Target.Height,
+				 render::test::ImageFormat::Rgba8Unorm,
+				 std::as_bytes(std::span(bytes)),
+				 0}
+			);
+		}
+	}
+	const auto totals = render::TextureStreamingTotals(town.Plane.Fixture.Render);
+	WARN(
+		"whole " << before / 1024 << " KiB, peak held " << peak / 1024 << " of " << BUDGET / 1024
+				 << " KiB, most sent in a frame " << uploaded / 1024 << " KiB, worst pop " << worstPop
+				 << ", worst blur " << worstBlur << ", at the teleport " << worstArrival << " with "
+				 << waiting << " waiting, settled " << settled
+	);
+	INFO(log.str());
+	CHECK(before > 10 * BUDGET);
+	CHECK(peak <= BUDGET);
+	CHECK(totals.Peak <= BUDGET);
+	CHECK(reported() == totals.Held);
+	CHECK(uploaded <= UPLOAD);
+	// Materials read at several places along the walls, so the whole town is sharper and a missing level
+	// counts for more. The levels held are the same as without: 0.6 and 3.8 against a plain whole one.
+	CHECK(worstPop < 1.25f);
+	CHECK(worstBlur < 6.0f);
+	CHECK(settled < 1.5f);
+}
+
+namespace {
 	struct Traced {
 		std::vector<float> Pixels;
 		uint32_t Width = 0;

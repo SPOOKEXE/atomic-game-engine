@@ -91,6 +91,15 @@ namespace engine::scene {
 		}
 	}
 
+	namespace {
+		bool FiniteMatrix(const glm::mat4 &matrix) {
+			for (int column = 0; column < 4; ++column)
+				for (int row = 0; row < 4; ++row)
+					if (!std::isfinite(matrix[column][row])) return false;
+			return true;
+		}
+	}
+
 	bool SameLens(const Camera &left, const Camera &right) {
 		return left.FieldOfViewRadians == right.FieldOfViewRadians && left.NearPlane == right.NearPlane &&
 			   left.FarPlane == right.FarPlane && left.MaxImageWidth == right.MaxImageWidth &&
@@ -105,6 +114,18 @@ namespace engine::scene {
 			   left.Projection == right.Projection;
 	}
 
+	std::string_view Describe(CameraProjection projection) {
+		switch (projection) {
+		case CameraProjection::Orthographic:
+			return "orthographic";
+		case CameraProjection::Oblique:
+			return "oblique";
+		case CameraProjection::Perspective:
+			break;
+		}
+		return "perspective";
+	}
+
 	bool ValidLens(const Camera &camera) {
 		return std::isfinite(camera.FieldOfViewRadians) && camera.FieldOfViewRadians > 0.0f &&
 			   camera.FieldOfViewRadians < std::numbers::pi_v<float> && std::isfinite(camera.NearPlane) &&
@@ -113,6 +134,27 @@ namespace engine::scene {
 			   camera.OrthographicSize > 0.0f && std::isfinite(camera.ObliqueAngleRadians) &&
 			   std::isfinite(camera.ObliqueDepth) && std::isfinite(camera.ObliqueDistance) &&
 			   camera.Projection <= CameraProjection::Oblique;
+	}
+
+	core::CFrame SnapToPixels(const core::CFrame &frame, const Camera &camera, uint32_t height) {
+		if (HasVanishingPoint(camera) || height == 0 || !(camera.OrthographicSize > 0.0f)) return frame;
+		// In doubles: far from the origin a float cannot hold a position in pixels.
+		const double pixel = double(camera.OrthographicSize) / height;
+		const glm::vec2 slant = Slant(camera);
+		const core::Vector3 look = frame.LookVector();
+		core::CFrame snapped = frame;
+		const auto snap = [&](const core::Vector3 &axis, float lean) {
+			// What a step of the camera moves the picture by, with a slant also a step
+			// towards what it shows.
+			const core::Vector3 across = axis + look * lean;
+			const double at = double(frame.Position.X) * across.X + double(frame.Position.Y) * across.Y +
+							  double(frame.Position.Z) * across.Z;
+			snapped.Position =
+				snapped.Position + axis * static_cast<float>(std::round(at / pixel) * pixel - at);
+		};
+		snap(frame.RightVector(), slant.x);
+		snap(frame.UpVector(), slant.y);
+		return snapped;
 	}
 
 	Viewer ViewerOf(const core::CFrame &frame, const glm::mat4 &projection) {
@@ -168,6 +210,11 @@ namespace engine::scene {
 		matrices.View = glm::inverse(frame.ToMatrix());
 		matrices.Projection = ProjectionOf(camera, aspectRatio);
 		matrices.ViewProjection = matrices.Projection * matrices.View;
+		// A script or a server may give a lens no image can be made with. Every bound
+		// culled by it would turn out not to be a number.
+		if (!FiniteMatrix(matrices.Projection) || !FiniteMatrix(matrices.View) ||
+			!FiniteMatrix(matrices.ViewProjection))
+			return {};
 		return matrices;
 	}
 

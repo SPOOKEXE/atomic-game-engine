@@ -39,7 +39,8 @@ namespace {
 			projection * glm::lookAtRH(from, from + glm::vec3{0.3f, -0.2f, -1.0f}, {0.0f, 1.0f, 0.0f}),
 			eye,
 			320,
-			160
+			160,
+			{.Position = eye}
 		};
 	}
 
@@ -53,7 +54,7 @@ namespace {
 
 TEST_CASE("a view picks the decals it can see and the pixels they lie in", "[render][decal]") {
 	render::DecalView view{
-		glm::perspectiveRH_ZO(1.5707963f, 1.0f, 0.1f, 500.0f), {0.0f, 0.0f, 0.0f}, 200, 200
+		glm::perspectiveRH_ZO(1.5707963f, 1.0f, 0.1f, 500.0f), {0.0f, 0.0f, 0.0f}, 200, 200, {}
 	};
 	effects::DecalFrame frame;
 	frame.Instances = {
@@ -97,6 +98,16 @@ TEST_CASE("a view picks the decals it can see and the pixels they lie in", "[ren
 	CHECK(opacityAt(79.0f, 100.0f) == Approx(1.0f));
 	CHECK(opacityAt(90.0f, 100.0f) == Approx(0.5f));
 	CHECK(opacityAt(101.0f, 100.0f) == 0.0f);
+	// With parallel rays the fade goes by how much the picture shows, wherever the
+	// camera stands: ten metres high is what a lens of 70 degrees sees from 7.1 metres.
+	const render::DecalView solid = view;
+	view.ViewProjection = glm::orthoRH_ZO(-5.0f, 5.0f, -5.0f, 5.0f, 0.1f, 500.0f);
+	view.Viewer = scene::ViewerOf(core::CFrame{}, view.ViewProjection);
+	for (const float away : {5.0f, 200.0f}) {
+		CHECK(opacityAt(away, 10.0f) == Approx(1.0f));
+		CHECK(opacityAt(away, 7.0f) == 0.0f);
+	}
+	view = solid;
 	// Without one it stays until it is a speck, and goes by fading.
 	CHECK(opacityAt(150.0f, 0.0f) == Approx(1.0f));
 	const auto small = [&](float distance) {

@@ -310,6 +310,11 @@ namespace engine::render {
 						out.Region = {0, node.Inputs.size() == 2, 0, 0};
 						out.Values[0][0] = static_cast<float>(value.Strength);
 					}
+					if constexpr (std::is_same_v<T, imagegraph::Reduce>) {
+						out.Control[3] = static_cast<uint32_t>(value.Map) | uint32_t(value.Channels) << 4;
+						out.Region = {0, node.Inputs.size() == 2, 0, 0};
+						out.Values[0][0] = static_cast<float>(value.Threshold);
+					}
 					if constexpr (std::is_same_v<T, imagegraph::MeshAttribute> ||
 								  std::is_same_v<T, imagegraph::MeshCapsules> ||
 								  std::is_same_v<T, imagegraph::MeshMap>)

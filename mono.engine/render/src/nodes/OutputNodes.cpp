@@ -71,7 +71,7 @@ namespace engine::render {
 		const SDL_GPUViewport viewport{0, 0, float(colour.Width), float(colour.Height), 0, 1};
 		SDL_SetGPUViewport(pass, &viewport);
 		if (Prepared.DrawInterface && Input.GameInterfaceHook) {
-			const auto lighting = LightingAt(Input.VisibilityCameraFrame.Position, 0, 0);
+			const auto lighting = LightingAt(Input.VisibilityViewer, 0, 0);
 			Result.DrawCalls += Input.GameInterfaceHook->RecordWorld(
 				WorldInterfaceCapture{
 					Live.Command,

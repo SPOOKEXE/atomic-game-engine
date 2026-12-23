@@ -1,4 +1,186 @@
-# Drawing small and building back up
+# Rendering profiles, traced light and upscaling
+
+## Choosing a frame
+
+Four of the frames the engine ships draw their world small and build it back up, three
+of them with traced light. A world names the one it is drawn with, and a universe's own
+document of the same name takes its place. The frames for flat and orthographic games are
+in [View modes](VIEW_MODES.md).
+
+| Profile | Drawn part of each side | Sun shadows | Light off the surroundings | Reflections | Bounces |
+|---|---|---|---|---|---|
+| `Default PBR` | 1 | maps | even ambient | screen space, if asked | |
+| `Raster Upscaled` | 0.667 | maps | even ambient | screen space, if asked | |
+| `Ray Traced Performance` | 0.5 | rays, every pixel | rays, one in sixteen | rays, one in four | 4 |
+| `Ray Traced Quality` | 0.75 | rays, every pixel | rays, one in four | rays, every pixel | 4 |
+| `Path Traced` | 0.667 | rays, every pixel | one path a pixel | the same paths | 5 |
+
+All four build the picture back up with `fsr2`. Ways to choose:
+
+```lua
+game:GetService("Lighting").RenderingProfile = "Ray Traced Quality"
+```
+
+- `Lighting.RenderingProfile` is saved with the world and replicated. An empty name
+  leaves the world its own setting. A name nothing answers to is warned about in the log.
+  The world is then drawn with the game's own `Default PBR`, or without one the first of
+  the game's frames by name, or without any the engine's `Default PBR`.
+- A `LocalScript` sets it for its own player alone, as a graphics menu does. The choice
+  stands whatever the server says later, until the script sets an empty name.
+- `client --rendering-profile "Path Traced"` draws every world that way on one machine.
+- Studio lists the shipped frames beside the universe's own in the viewport's pipeline
+  picker and in the render pipeline panel, where one can be opened and copied.
+
+They have the layers of the default frame, and `upscale` between `world-transparent` and
+`post`. Each is a short main graph over subgraphs. `engine.lighting.rays` and
+`engine.lighting.paths` take the place of `engine.lighting`, so a frame of your own can
+hold either. A setting for a node inside a subgraph names the node last:
+
+```
+set "indirect" "off" "ray-trace"
+```
+
+A part that shows a camera's picture is a view of its own, so in `Ray Traced Quality`
+and `Path Traced` those are drawn with `Ray Traced Performance`. `camera-graph` on the
+`geometry` node names another frame for them. Portals, doorways and mirrors that are
+drawn as views of their own use the raster frame.
+
+`RayTracedCourtyard` is a yard to compare them in: E steps to the next.
+
+What they cost on an RTX 4090, all passes at 1280 by 720, measured on the device:
+
+| Profile | 4,001 parts, a quarter moving: median, 95th percentile | 131,072 things: fastest frame, medians |
+|---|---|---|
+| `Raster Upscaled` | 0.26 ms, 0.27 ms | 56 ms, 61 ms |
+| `Ray Traced Performance` | 0.84 ms, 0.89 ms | 15 ms, 18 ms |
+| `Ray Traced Quality` | 1.49 ms, 1.83 ms | 18 ms, 19 to 34 ms |
+| `Path Traced` | 2.42 ms, 2.95 ms | 22 ms, 23 to 36 ms |
+
+These are from a machine that was also building and drawing for other programs. That
+moved the medians of the second scene by up to a factor of two from one run to the next,
+so a range is what several runs gave, and the fastest frame is the better guide to what
+the card needs. `just ray-lighting-bench` has every pass.
+
+How far each picture is from `reference-trace` at 1280 by 720, with the camera at rest
+and sliding (root mean square of the displayed value, one is white):
+
+| Profile | `PathTracedRoom` | `RayTracedCourtyard` |
+|---|---|---|
+| `Raster Upscaled` | 0.427, 0.428 | 0.075, 0.077 |
+| `Ray Traced Performance` | 0.042, 0.041 | 0.019, 0.020 |
+| `Ray Traced Quality` | 0.039, 0.037 | 0.016, 0.017 |
+| `Path Traced` | 0.044, 0.041 | 0.018, 0.017 |
+
+Light off the surroundings is all that lights most of the room, so raster leaves it
+nearly black. Most of what is left in the room is brightness: the traced pictures are 2 to 4
+percent darker than the reference, which follows light over more bounces.
+
+The images kept for traced light, for each view that uses it:
+
+| Profile | A pixel of the scene | Shown at 1920 by 1080 | Shown at 3840 by 2160 |
+|---|---|---|---|
+| `Ray Traced Performance` | 64 bytes | 33 MB | 133 MB |
+| `Ray Traced Quality` | 100 bytes | 117 MB | 467 MB |
+| `Path Traced` | 124 bytes | 114 MB | 457 MB |
+
+A view that changes to another profile gives them back.
+
+## The `ray-trace` node
+
+The rasteriser still draws every surface. From there, rays answer three questions for
+the lighting: what of the sun is seen, what light comes off the surroundings, and what
+a reflection shows. Lamps and local lights keep their raster shadows on the surface the
+camera sees; bounced light counts them all.
+
+| Setting | What it does | Default |
+|---|---|---|
+| `shadows`, `indirect`, `reflections` | `off`, or the size traced at: `full`, `half`, `quarter` | `full`, `half`, `half` |
+| `shadow-rays`, `indirect-rays`, `reflection-rays` | rays a traced pixel | 1 |
+| `indirect-kind` | `bounce` finds the light, `occlusion` only what blocks the ambient | `bounce` |
+| `occlusion-distance` | how far away something still occludes, in metres | 3 |
+| `bounces` | surfaces after the one seen that light may come off | 1 |
+| `reflection-roughness` | rougher surfaces reflect their bounced light and send no ray | 0.6 |
+
+## The `path-trace` node
+
+It finds all of a surface's light by following paths, with the same shaders as
+[`reference-trace`](../future-work/MISSING_ENGINE_FTRES.md): one path tracer, two
+uses. The sun has a shadow ray of its own at full size, so its edge stays sharp.
+
+| Setting | What it does | Default |
+|---|---|---|
+| `scale` | `full`, `half` or `quarter` of the scene's size | `full` |
+| `rays` | paths a pixel | 1 |
+| `bounces` | surfaces light may come off, counting the one seen | 3 |
+
+## Settings both have
+
+| Setting | What it does | Default |
+|---|---|---|
+| `sun-size` | degrees across the sun, which sets how soft shadows get | 0.53 |
+| `distance` | metres past which the raster light stands, 0 for never | 0 |
+| `rest-distance` | metres past which a rough pixel sends its rays every other frame, 0 for never | 100 |
+| `far-detail` | 2 keeps things twice as detailed as they need to be far off, 0.5 half | 1 |
+| `most-triangles` | triangles rays may meet at a time | 1,048,576 |
+| `brightest-ray` | the most light one ray may bring; lower has fewer specks and less light | 32 |
+| `history` | frames averaged while things move, four times as many at rest | 32 |
+| `blur` | passes of the blur, each twice as wide | 5 |
+
+A ray or two a pixel is mostly noise. Each answer is averaged with the frames before
+and blurred along surfaces, the more the less is known of a pixel. This is
+[SVGF](https://cg.ivd.kit.edu/publications/2017/svgf/svgf_preprint.pdf), with two
+changes: a shadow is never blurred wider than its own soft edge, and where a dozen
+frames are known the history of a shadow or a mirror stays unblurred. The averages are
+kept in few bits and rounded up or down by chance, so that a slow change is not lost.
+[ReBLUR](https://developer.download.nvidia.com/video/gputechconf/gtc/2020/presentations/s22699-fast-denoising-with-self-stabilizing-recurrent-blurs.pdf)
+and [ReSTIR GI](https://research.nvidia.com/publication/2021-06_restir-gi-path-resampling-real-time-path-tracing)
+were read and not built.
+
+## Large views
+
+What rays meet is thinned by how large it looks from the camera:
+
+- a mesh is swapped for a coarser copy whose surface is off by less than a pixel
+- a thing less than 24 pixels across wears the average colour of its textures, but for
+  cutouts, tile sets and images drawn on the device
+- a thing less than a pixel across is left out, unless it glows
+- past `most-triangles`, everything gets coarser by steps until it fits. Skinned things
+  cannot, so a crowd takes at most half of the budget from the rest
+- each batch of foliage is a box of haze, as thick as its plants on average. Within
+  512 metres their shadows come from the sun's maps, leaf by leaf
+- a camera with parallel rays sees everything at one size, so there all of this goes by
+  how much its picture holds
+- where rays see the sun, the sun's far map holds plants alone. Glass, particles and
+  mirrors past the near map, about 96 metres, get no shadow from parts there
+
+The wide scene above is 131,072 things on sixteen kilometres of ground. About a third of
+them are left out, and rays meet 715,559 triangles for the rest. From `Ray Traced
+Performance` to `Path Traced` the tracing pass takes 2.2, 4.3 and 8.2 ms in its fastest
+frame, and its blur 0.15 to 0.4 ms. Drawing the things takes 10 ms or more in every
+profile. `Raster Upscaled` is the slowest there because its shadow maps draw them again,
+which takes 47 ms. At 640 by 360 the picture of `Ray Traced Quality` is about 0.08 from
+the reference, still or moving: more than in the yard, as most things are a few pixels.
+
+`just ray-arrival-bench` measures a world that streams in, 1,024 things a frame. Bringing
+the traced scene up to date then took 19 ms in the middle frame, 60 ms in one of fifty
+and 177 ms at worst, in a development build on a busy machine. One thing that comes or
+goes takes 30 ms there.
+
+## Known limits
+
+- Rays run as compute shaders on any device. SDL_GPU has no hardware tracing.
+- A plain window, smoke or a particle is drawn over the traced picture as in the raster
+  frame, and is not lit by rays.
+- Clouds shadow the ground in the `ray-trace` frames, not in `Path Traced`.
+- Fast camera motion leaves mirrors a little grainy: they keep eight frames then. In
+  `Ray Traced Performance` the edges in a curved mirror are also jagged, as reflections
+  are traced at half size.
+- An orthographic or oblique camera works in every profile. Its mirrors show one direction,
+  as a real one seen from very far away would.
+- `ray-trace` cannot feed the capture outputs of `deferred-lighting`; the frame is
+  refused with that reason.
+
+## Drawing small and building back up
 
 A view can draw its scene smaller than it shows it. The interface, adornments and
 everything after the `upscale` node are still drawn at the size of the view.
@@ -42,6 +224,10 @@ set "scale" "0.5" "upscale"
 in smoke and particles, old frames count for less, because a particle has no
 motion of its own to follow.
 
+`mark` is an optional image that says the same outright, for `temporal` and `fsr2`:
+0 where old frames count as always, 1 where they count least. A pass that draws
+something whose surface moves without motion vectors can write it.
+
 ## The `velocity` node
 
 `velocity` writes how far each pixel moved since the last frame, as a part of the
@@ -56,14 +242,15 @@ after any of these:
 
 - the camera jumps more than 10 metres or turns more than 45 degrees in one frame
 - a script reports a camera cut
-- the world, the pipeline or the size changes
+- the world, the pipeline, the size or the camera's projection changes
 - the view was not drawn for 240 frames, which also frees its images
 
 Inside a view, a pixel starts over when something else stood there last frame, or
 when the thing it was following has gone by.
 
 A still scene keeps drawing until its picture has settled, two rounds of the
-camera's jitter, and then rests: 64 frames at a scale of 0.5.
+camera's jitter, and then rests: 64 frames at a scale of 0.5. A traced frame draws
+twice its `history` after the last change.
 
 ## What each costs
 

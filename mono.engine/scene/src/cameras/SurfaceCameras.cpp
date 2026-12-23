@@ -851,12 +851,23 @@ namespace engine::scene {
 		// A world whose active camera carries no `Camera` - which a bare
 		// `Transform` used as an eye is - leaves the count at zero and every fit
 		// unclamped, which is what this did before.
+		//
+		// A lens without a vanishing point is watched from its `Viewer`, far behind the
+		// camera, and keeps the whole pane: its rays all lean the same way, so there is
+		// no corner a pane grows towards.
 		Vector3 eyeCorners[4];
 		size_t eyeCornerCount = 0;
+		float back = 0.0f;
 
-		if (const Camera *eyeLens = store.Get<Camera>(active->Entity)) {
-			eyeCornerCount =
-				FrustumCorners(eyeFrame, eyeLens->FieldOfViewRadians, active->AspectRatio, eyeCorners);
+		if (const Camera *eyeLens = ResolveViewLens(store, active->Entity)) {
+			if (HasVanishingPoint(*eyeLens)) {
+				eyeCornerCount =
+					FrustumCorners(eyeFrame, eyeLens->FieldOfViewRadians, active->AspectRatio, eyeCorners);
+			} else {
+				const Viewer viewer = ViewerOf(eyeFrame, *eyeLens);
+				eyeFrame.Position = viewer.Position;
+				back = viewer.Back;
+			}
 		}
 
 		store.Query<const SurfaceCamera, const Camera, const Transform>().Without<OutsideWorld>().Each(
@@ -897,8 +908,8 @@ namespace engine::scene {
 				pane.Surface = target.Surface;
 				pane.TagFilter = target.TagFilter;
 				pane.DoubleSided = target.DoubleSided;
-				pane.NearPlane = lens.NearPlane;
-				pane.FarPlane = lens.FarPlane;
+				pane.NearPlane = lens.NearPlane + back;
+				pane.FarPlane = lens.FarPlane + back;
 
 				const MirrorEye reflected =
 					ReflectCamera(pane, eyeFrame, std::span<const Vector3>(eyeCorners, eyeCornerCount));

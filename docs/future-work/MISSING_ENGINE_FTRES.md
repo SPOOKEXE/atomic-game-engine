@@ -443,7 +443,8 @@ for transparent receivers, mirrors, portals, moving parts and characters in the
 
 Mesh particles and coordinated events are built: `ParticleEmitter.Mesh`, and
 `VisualEffect` with its `EffectEvent` rows and Studio's Effect Timeline. See
-[Effects](../engine/EFFECTS.md).
+[Effects](../engine/EFFECTS.md). `ParticleEmitter2D` does the same for the
+[interface](../engine/INTERFACE_PARTICLES.md).
 
 What remains is authoring by graph, which the plan describes. Unity's
 [VFX Graph](https://docs.unity3d.com/Packages/com.unity.visualeffectgraph@17.0/manual/index.html)
@@ -496,7 +497,9 @@ the motion of the camera and of parts that moved, posed or deformed. Each view
 keeps its own history, which starts over after a cut, a teleport or a resize.
 Translucent effects count as reactive, and the interface stays at display size.
 [RENDERING_PRESETS.md](../engine/RENDERING_PRESETS.md) has the settings, costs and
-errors, and why NVIDIA DLSS and Intel XeSS cannot run on SDL_GPU.
+errors, and why NVIDIA DLSS and Intel XeSS cannot run on SDL_GPU. The shipped
+frames `Raster Upscaled`, `Ray Traced Performance`, `Ray Traced Quality` and `Path
+Traced` all use it.
 
 Still missing: a controller that picks the scale from measured device time, with a
 smallest allowed quality. It needs a time that does not follow the card's power
@@ -528,6 +531,14 @@ same arrays and find the same hit.
   these, a white furnace, the trees against brute force, and the picture against
   the rasteriser where light arrives straight.
 
+- The `ray-trace` and `path-trace` nodes (`raytrace/RayLighting.hpp`) use the same
+  trees and paths in real time. Four frames ship with the engine and are picked with
+  `Lighting.RenderingProfile`, `--rendering-profile` or Studio. What they trace is
+  thinned by distance and held to a budget of triangles, and foliage enters as boxes of
+  haze, which holds over 131,072 things on sixteen kilometres.
+  [RENDERING_PRESETS.md](../engine/RENDERING_PRESETS.md) has the settings, costs and
+  errors against the reference.
+
 `just ray-trace-bench 25`, Ryzen 9 9900X and RTX 4090, the fastest of 25 samples in
 each of two runs on a machine busy with other builds:
 
@@ -544,7 +555,9 @@ What it leaves out: portals, particles, fog, bending through glass, authored
 surface shaders, device-only deformers and parallax are not traced. It samples at
 most 64 local lights and 65,536 emissive triangles. Smooth normals lose a little
 energy at grazing angles. The rasteriser's highlights are not energy conserving,
-so only its diffuse light is comparable. A Nanite-like geometry system stays a
+so only its diffuse light is comparable. The real-time nodes light opaque surfaces
+alone, reuse no paths between pixels (ReSTIR), and do not see the shadows of clouds in
+`path-trace`. A Nanite-like geometry system stays a
 separate program: Unreal's
 [Nanite description](https://dev.epicgames.com/documentation/en-us/unreal-engine/nanite-virtualized-geometry-in-unreal-engine)
 includes hierarchical clusters, fine-grained streaming, and a specialised draw

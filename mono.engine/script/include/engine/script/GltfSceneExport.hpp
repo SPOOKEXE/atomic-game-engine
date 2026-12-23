@@ -156,7 +156,8 @@ namespace engine::script {
 		bool Visible = true;
 	};
 
-	// Captured authored camera with glTF-compatible projection values.
+	// Captured authored camera with glTF-compatible projection values. glTF has no
+	// oblique camera, so one of those is reported as unavailable instead.
 	struct GltfExportCamera {
 		// Stable authored identity.
 		std::string StableId;
@@ -166,6 +167,15 @@ namespace engine::script {
 		core::CFrame Frame;
 		// Vertical camera field of view in radians.
 		float FieldOfViewRadians = 1.22f;
+		// Whether the rays are parallel, which is a glTF orthographic camera.
+		bool Orthographic = false;
+		// Half the height and width an orthographic image covers, which glTF calls
+		// `ymag` and `xmag`. The width follows the camera's own image size, or is the
+		// height when it has none.
+		//@{
+		float HalfHeightMetres = 0.0f;
+		float HalfWidthMetres = 0.0f;
+		//@}
 		// Near plane metres.
 		float NearPlaneMetres = 0.1f;
 		// Far plane metres.

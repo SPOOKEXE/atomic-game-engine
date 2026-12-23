@@ -3,15 +3,15 @@
 
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/core/math/Noise.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/WorldMembership.hpp>
-#include <engine/scene/cameras/ActiveCamera.hpp>
-#include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
+#include <engine/scene/streaming/Viewers.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/world/WorldOrigin.hpp>
 
@@ -39,59 +39,10 @@ namespace engine::scene {
 		// would only enumerate chunks the cap then drops.
 		constexpr int64_t MAXIMUM_CHUNK_RADIUS = 20;
 
-		uint64_t Mix(uint64_t value) {
-			value += 0x9e3779b97f4a7c15ull;
-			value = (value ^ (value >> 30)) * 0xbf58476d1ce4e5b9ull;
-			value = (value ^ (value >> 27)) * 0x94d049bb133111ebull;
-			return value ^ (value >> 31);
-		}
-
-		// A lattice value in `[-1, 1]`, from integer arithmetic only so every
-		// machine produces the same bits.
-		double Lattice(uint64_t seed, int64_t x, int64_t z, int octave) {
-			const uint64_t hashed =
-				Mix(seed ^ Mix(static_cast<uint64_t>(x) ^ Mix(static_cast<uint64_t>(z) ^ Mix(octave + 1))));
-			return static_cast<double>(hashed >> 11) * (2.0 / 9007199254740992.0) - 1.0;
-		}
-
-		double Smooth(double t) {
-			return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
-		}
-
-		// Smoothly interpolated value noise in `[-1, 1]`, one lattice unit wide.
-		double ValueNoise(uint64_t seed, double x, double z, int octave) {
-			const double fx = std::floor(x);
-			const double fz = std::floor(z);
-			const auto ix = static_cast<int64_t>(fx);
-			const auto iz = static_cast<int64_t>(fz);
-			const double tx = Smooth(x - fx);
-			const double tz = Smooth(z - fz);
-			const double a = Lattice(seed, ix, iz, octave);
-			const double b = Lattice(seed, ix + 1, iz, octave);
-			const double c = Lattice(seed, ix, iz + 1, octave);
-			const double d = Lattice(seed, ix + 1, iz + 1, octave);
-			const double top = a + (b - a) * tx;
-			const double bottom = c + (d - c) * tx;
-			return top + (bottom - top) * tz;
-		}
-
-		// Octaves of value noise, halving amplitude and wavelength each time,
-		// normalised back into `[-1, 1]`. `ridged` folds each octave into sharp
-		// crests instead of rounded hills.
-		float Fractal(uint64_t seed, double x, double z, bool ridged) {
-			double sum = 0.0;
-			double amplitude = 1.0;
-			double total = 0.0;
-			double frequency = 1.0 / BASE_WAVELENGTH;
-			for (int octave = 0; octave < OCTAVES; ++octave) {
-				double value = ValueNoise(seed, x * frequency, z * frequency, octave);
-				if (ridged) value = 1.0 - 2.0 * std::abs(value);
-				sum += value * amplitude;
-				total += amplitude;
-				amplitude *= 0.5;
-				frequency *= 2.0;
-			}
-			return static_cast<float>(std::clamp(sum / total, -1.0, 1.0));
+		float Rolling(uint64_t seed, double x, double z, bool ridged) {
+			return core::math::noise::Fractal(
+				seed, x / BASE_WAVELENGTH, z / BASE_WAVELENGTH, OCTAVES, ridged
+			);
 		}
 
 		float FlatHeight(uint64_t, double, double) {
@@ -99,11 +50,11 @@ namespace engine::scene {
 		}
 
 		float HillsHeight(uint64_t seed, double x, double z) {
-			return Fractal(seed, x, z, false);
+			return Rolling(seed, x, z, false);
 		}
 
 		float RidgesHeight(uint64_t seed, double x, double z) {
-			return Fractal(seed, x, z, true);
+			return Rolling(seed, x, z, true);
 		}
 
 		struct GeneratorTable {
@@ -144,19 +95,10 @@ namespace engine::scene {
 		std::vector<std::pair<double, double>> Viewers(ecs::Store &store) {
 			std::vector<std::pair<double, double>> viewers;
 			const world::WorldOrigin origin = world::WorldOriginOf(store);
-			const auto place = [&](ecs::Entity entity) {
-				if (entity == ecs::NULL_ENTITY || !store.Alive(entity)) return;
-				if (const Transform *transform = store.Get<Transform>(entity)) {
-					const world::WorldPoint at = world::WorldPointOf(origin, transform->Frame.Position);
-					viewers.emplace_back(at.X, at.Z);
-				}
-			};
-			if (const ActiveCamera *camera = store.Resource<ActiveCamera>()) place(camera->Entity);
-			// A character in storage is nowhere, so it streams no terrain.
-			store.Query<const Character>().Without<OutsideWorld>().Each([&](ecs::Entity model,
-																			const Character &character) {
-				if (store.Has<RosterMember>(model)) place(character.Root);
-			});
+			for (const core::Vector3 &viewer : ViewerPositions(store)) {
+				const world::WorldPoint at = world::WorldPointOf(origin, viewer);
+				viewers.emplace_back(at.X, at.Z);
+			}
 			return viewers;
 		}
 
@@ -230,6 +172,7 @@ namespace engine::scene {
 	}
 
 	uint64_t TerrainRecipeSignature(const Terrain &terrain) {
+		using core::math::noise::Mix;
 		uint64_t signature = Mix(terrain.Seed);
 		signature = Mix(signature ^ terrain.Generator.Id());
 		signature = Mix(signature ^ std::bit_cast<uint32_t>(terrain.ChunkExtent));

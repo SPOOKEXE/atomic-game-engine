@@ -1,5 +1,7 @@
 #include "StreamingCells.hpp"
 
+#include "RecordedWrite.hpp"
+
 #include <engine/ecs/Store.hpp>
 #include <engine/game/CellBake.hpp>
 #include <engine/game/CellProxies.hpp>

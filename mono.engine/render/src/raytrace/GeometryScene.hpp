@@ -210,6 +210,20 @@ namespace engine::render {
 		}
 	};
 
+	// Hands out runs of a growing array and takes them back.
+	class RowRanges {
+	  public:
+		uint32_t Claim(uint32_t count);
+		void Release(uint32_t first, uint32_t count);
+		uint32_t End() const {
+			return High;
+		}
+
+	  private:
+		std::map<uint32_t, uint32_t> Free;
+		uint32_t High = 0;
+	};
+
 	// The two-level scene. Not thread-safe.
 	class GeometryScene {
 	  public:
@@ -292,21 +306,23 @@ namespace engine::render {
 			return HeldTriangles;
 		}
 
+		size_t InstanceCount() const {
+			return Parts.size() - FreeParts.size();
+		}
+
+		// Moves asked for and moves made so far. They are made in the order asked, so
+		// a row says what it was last given once the second has caught up with what
+		// the first was then.
+		//@{
+		uint64_t AskedMoves() const {
+			return MovesAsked;
+		}
+		uint64_t MadeMoves() const {
+			return MovesMade;
+		}
+		//@}
+
 	  private:
-		// Hands out runs of a growing array and takes them back.
-		class Ranges {
-		  public:
-			uint32_t Claim(uint32_t count);
-			void Release(uint32_t first, uint32_t count);
-			uint32_t End() const {
-				return High;
-			}
-
-		  private:
-			std::map<uint32_t, uint32_t> Free;
-			uint32_t High = 0;
-		};
-
 		struct Mesh {
 			bool Used = false;
 			// The geometry its tree should show.
@@ -360,6 +376,9 @@ namespace engine::render {
 		void Detach(uint32_t slot);
 		// Writes a slot's row and box from its source.
 		void Place(uint32_t slot);
+		// What a slot's leaf covers: nothing while no ray sees it, so a ray never
+		// comes near one that is switched off, and switching it on needs no new tree.
+		BvhBox ShownBox(uint32_t slot) const;
 		void RefitAbove(uint32_t leaf);
 		// Refits every box of the instance tree from its leaves.
 		void SweepInstances();
@@ -385,6 +404,7 @@ namespace engine::render {
 		std::vector<Placed> Parts;
 		std::vector<uint32_t> FreeParts;
 		std::deque<uint32_t> MoveQueue;
+		uint64_t MovesAsked = 0, MovesMade = 0;
 		// Slots with a box and no leaf, and leaves moved since the tree's cost was
 		// last measured.
 		size_t Unleafed = 0, Moves = 0;
@@ -397,7 +417,7 @@ namespace engine::render {
 		std::vector<TracedInstance> Rows;
 		std::vector<TracedTriangle> TriangleRows;
 		std::vector<TracedCorner> CornerRows;
-		Ranges NodeRanges, TriangleRanges;
+		RowRanges NodeRanges, TriangleRanges;
 		GeometryChanges Changes;
 		std::unordered_map<uint32_t, GeometryCutout> Cutouts;
 		size_t HeldTriangles = 0;

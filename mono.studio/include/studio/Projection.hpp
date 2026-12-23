@@ -52,6 +52,7 @@
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Ray.hpp>
 #include <engine/core/types/Vector3.hpp>
+#include <engine/scene/Components.hpp>
 
 #include <glm/gtc/quaternion.hpp>
 #include <glm/mat4x4.hpp>
@@ -151,8 +152,14 @@ namespace studio {
 		// view, including when this panel still shows an older frame.
 		//@{
 		engine::core::CFrame CameraFrame;
-		float FieldOfViewRadians = 0.0f;
-		float Far = 500.0f;
+		// Its near plane is the clip plane for `ProjectSegment`, **and an epsilon will
+		// not do.** For a perspective matrix clip-space `w` *is* the distance in front
+		// of the camera, so clipping at a tiny `w` puts the cut point at the eye itself,
+		// where the divide sends it to coordinates in the millions, and imgui rasterises
+		// that as a stripe across the whole viewport. Clipping at the near plane puts it
+		// where the geometry genuinely stops being visible.
+		// arch-waiver ecs-copy: made for one call, for a picture that may be an older one.
+		engine::scene::Camera Lens;
 		//@}
 
 		// The panel-space rectangle the world was drawn into. See the header:
@@ -168,18 +175,6 @@ namespace studio {
 		// is fitted into the same panel rectangle. LOD area uses these pixels;
 		// screen-space overlays use `ImageSize`.
 		glm::vec2 RenderSize{0.0f, 0.0f};
-
-		// The camera's near clipping distance, matching `scene::Camera`.
-		//
-		// **Used as the clip plane for `ProjectSegment`, and an epsilon will not
-		// do.** For a standard perspective matrix clip-space `w` *is* the
-		// distance in front of the camera, so clipping at a tiny `w` puts the
-		// cut point at the eye itself - where the perspective divide sends it to
-		// coordinates in the millions, and imgui rasterises that as a stripe
-		// across the whole viewport. Clipping at the near plane puts it where
-		// the geometry genuinely stops being visible, which is finite and
-		// inside the frustum.
-		float Near = 0.1f;
 
 		// Reports whether this describes a rectangle anything could be drawn in.
 		//
@@ -242,7 +237,8 @@ namespace studio {
 		// Builds the world-space ray under a panel point.
 		//
 		// The ray a click means: it starts at the eye and passes through the
-		// point on the near plane the pointer is over. What `spatial::Raycast`
+		// point on the near plane the pointer is over. Without a vanishing point it
+		// starts on that plane instead, because every pixel has an eye of its own. What `spatial::Raycast`
 		// takes, and therefore what viewport picking is made of.
 		//
 		// A point outside the image rect still yields a ray - the arithmetic is
@@ -252,6 +248,15 @@ namespace studio {
 		// @param panel The panel-space point.
 		// @return The ray, with a unit direction.
 		engine::core::Ray PanelToRay(glm::vec2 panel) const;
+
+		// How far away a world point looks: the metres to the eye, or for parallel rays
+		// the metres at which a lens of 70 degrees would draw it this large. Sizes that
+		// stay the same on screen are a multiple of it.
+		float DistanceTo(const engine::core::Vector3 &point) const;
+
+		// The point that overlays with a limited reach gather around. The eye, or for
+		// parallel rays the middle of what they cross, since their eye is only a plane.
+		engine::core::Vector3 Around() const;
 
 		// Whether a panel point is over the drawn world rather than beside it.
 		//

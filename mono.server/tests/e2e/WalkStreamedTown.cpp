@@ -508,6 +508,9 @@ TEST_CASE(
 		(town.Root / "town.auniverse").string(),
 		{"--seconds", "60", "--content-grant-key", std::string(64, '1')}
 	));
+	// Nothing answered the first link while this server started, and a busy machine
+	// takes longer over that than a connector waits.
+	REQUIRE(dungeon.Person.Link.Connect(dungeon.Person.Link.Port));
 	const auto until = [&](Walker *other, auto &&done, int seconds) {
 		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
 		while (!done() && std::chrono::steady_clock::now() < deadline) {

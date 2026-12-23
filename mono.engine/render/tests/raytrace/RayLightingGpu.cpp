@@ -1,0 +1,819 @@
+// The `ray-trace` and `path-trace` nodes inside the frames the engine ships, held
+// against the picture `reference-trace` settles on from the same camera.
+
+#include "../StageFixture.hpp"
+#include "../foliage/FoliageShapes.hpp"
+#include "RendererAccess.hpp"
+#include "RendererState.hpp"
+#include "WideLand.hpp"
+#include "raytrace/PathTracer.hpp"
+#include "raytrace/RayLighting.hpp"
+#include "raytrace/RayScene.hpp"
+#include "upscale/TemporalViews.hpp"
+
+#include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Store.hpp>
+#include <engine/render/foliage/FoliageView.hpp>
+#include <engine/render/resources/ShaderAssembly.hpp>
+#include <engine/render/resources/ShaderCompiler.hpp>
+#include <engine/scene/Registration.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/testing/Suite.hpp>
+
+#include <catch2/generators/catch_generators.hpp>
+
+#include <array>
+#include <cmath>
+#include <numbers>
+#include <string>
+#include <utility>
+
+TEST_SUITE_ID("engine.render.raytrace.realtime")
+TEST_DEPENDS("engine.render.raytrace.node")
+TEST_DEPENDS("engine.render.upscalegpu")
+
+namespace {
+	using namespace engine;
+	using namespace engine::render;
+	using namespace engine::render::test;
+
+	constexpr uint32_t WIDTH = 240, HEIGHT = 160;
+	const core::Name REFERENCE("reference");
+	const glm::quat AHEAD(1, 0, 0, 0);
+
+	std::string Preset(const char *name, std::string_view settings = {}) {
+		const graph::PipelineDocument *document = graph::BuiltinFrame(core::Name(name));
+		REQUIRE(document != nullptr);
+		return graph::Write(*document) + std::string(settings) + ExportNode("image-export", "upscaled");
+	}
+
+	// Nothing drawn small, so what is left is the lighting's own error.
+	std::string FullSize(const char *name, std::string_view settings = {}) {
+		return Preset(name, "set \"scale\" \"1\" \"upscale\"\n" + std::string(settings));
+	}
+
+	std::string Raster() {
+		return graph::Write(graph::DefaultPbrDocument()) + ExportNode("image-export", "wormholed");
+	}
+
+	// A room lit through its open side and by a panel in the ceiling, with a red
+	// wall, a green wall, a block, and a mirror that shows what is behind the camera.
+	void Furnish(Stage &stage) {
+		stage.View.Lighting.Direct = {2.4f, 2.2f, 2.0f};
+		stage.View.Lighting.Direction = {0.35f, -0.62f, -0.7f};
+		const core::Color3 white{0.8f, 0.8f, 0.8f};
+		const float quarter = std::numbers::pi_v<float> / 2;
+		const glm::quat rightwards = glm::angleAxis(quarter, glm::vec3(0, 1, 0));
+		const glm::quat leftwards = glm::angleAxis(-quarter, glm::vec3(0, 1, 0));
+		stage.Add({0, -2, -5}, UPWARDS, {8, 10}, white);
+		stage.Add({0, 2.4f, -6}, glm::angleAxis(quarter, glm::vec3(1, 0, 0)), {8, 6}, white);
+		stage.Add({0, 0, -9}, AHEAD, {8, 6}, white);
+		stage.Add({-4, 0, -5}, rightwards, {10, 6}, {0.75f, 0.1f, 0.08f});
+		stage.Add({4, 0, -5}, leftwards, {10, 6}, {0.12f, 0.6f, 0.16f});
+		scene::DrawInstance &panel =
+			stage.Add({-1, 2.35f, -6}, glm::angleAxis(quarter, glm::vec3(1, 0, 0)), {2, 2}, white);
+		panel.EmissiveTint = {1.0f, 0.9f, 0.7f};
+		panel.EmissiveStrength = 5.0f;
+		// A block of four sides and a top.
+		const glm::vec3 at{1.2f, -1.2f, -6};
+		for (int side = 0; side < 4; ++side) {
+			const glm::quat turn = glm::angleAxis(0.4f + quarter * float(side), glm::vec3(0, 1, 0));
+			stage.Add(at + turn * glm::vec3(0, 0, 0.8f), turn, {1.6f, 1.6f}, white);
+		}
+		stage.Add(
+			at + glm::vec3(0, 0.8f, 0),
+			glm::angleAxis(0.4f, glm::vec3(0, 1, 0)) * UPWARDS,
+			{1.6f, 1.6f},
+			white
+		);
+		scene::DrawInstance &mirror =
+			stage.Add({-1.6f, 0, -8.95f}, AHEAD, {2.6f, 2.6f}, {0.95f, 0.95f, 0.95f});
+		mirror.RoughnessMap = core::Name("stage.black");
+		mirror.MetalnessMap = core::Name("stage.white");
+		mirror.SpecularFactor = 1.0f;
+		// Behind the camera, seen only in the mirror.
+		scene::DrawInstance &sign = stage.Add(
+			{-3.5f, 0, 6}, glm::angleAxis(2 * quarter, glm::vec3(0, 1, 0)), {4, 4}, {0.1f, 0.2f, 0.9f}
+		);
+		sign.EmissiveTint = {0.1f, 0.25f, 1.0f};
+		sign.EmissiveStrength = 1.0f;
+	}
+
+	// The settled picture of the scene as it stands, over the bounces that still show.
+	HdrImage Settled(Stage &stage) {
+		const core::Name pipeline = stage.View.Pipeline;
+		const size_t slot = stage.View.Slot;
+		stage.View.Pipeline = core::Name("truth");
+		stage.View.Slot = 20;
+		stage.Use(
+			BeforeOutput(
+				graph::Write(graph::DefaultPbrDocument()),
+				"resource \"radiance\" storage RGBA16F\nnode \"reference\" \"reference-trace\" view\n"
+				"reads \"view-camera\" \"camera\"\nwrites \"radiance\" \"radiance\"\n"
+				"set \"samples-per-frame\" \"64\"\nset \"noise-target\" \"0\"\n"
+				"set \"sample-target\" \"2048\"\nset \"max-bounces\" \"6\"\n"
+			) +
+			ExportNode("image-export", "radiance")
+		);
+		// The trees arrive over the first few frames, and only then does it count.
+		const auto settled = [&stage] {
+			return ReferenceStateOf(stage.Fixture.Render, stage.View.Slot, REFERENCE).Phase ==
+				   ReferencePhase::Converged;
+		};
+		// The first draw is also what tells it that the last picture is over.
+		for (int frame = 0; frame < 200 && (frame < 2 || !settled()); ++frame)
+			stage.Draw();
+		REQUIRE(settled());
+		HdrImage image = stage.Capture("image-export");
+		stage.View.Pipeline = pipeline;
+		stage.View.Slot = slot;
+		return image;
+	}
+
+	// The part of the picture whose displayed value is off by more than `limit`.
+	float Outliers(const HdrImage &image, const HdrImage &truth, float limit) {
+		size_t count = 0;
+		for (size_t index = 0; index < image.Pixels.size(); ++index) {
+			const glm::vec3 apart = glm::min(glm::vec3(image.Pixels[index]), glm::vec3(1.0f)) -
+									glm::min(glm::vec3(truth.Pixels[index]), glm::vec3(1.0f));
+			count += std::max({apart.r, apart.g, apart.b}) > limit ? 1 : 0;
+		}
+		return float(count) / float(image.Pixels.size());
+	}
+
+	// The land of `WideLand` under a low sun, seen from sixty metres up.
+	void OverLand(Stage &stage, const WideLand &land) {
+		stage.Rows = land.Rows;
+		stage.View.InstanceRevision = 7;
+		stage.View.Camera.FieldOfViewRadians = 1.1f;
+		stage.View.Camera.FarPlane = 12'000.0f;
+		stage.View.Lighting.Direct = {2.2f, 2.0f, 1.8f};
+		stage.View.Lighting.Direction = {0.5f, -0.55f, -0.65f};
+		stage.View.Lighting.OutdoorAmbient = {0.45f, 0.55f, 0.75f};
+		stage.View.CameraFrame = core::CFrame::Angles(-0.12f, 0.0f, 0.0f);
+		stage.View.CameraFrame.Position = {0.0f, 60.0f, 0.0f};
+	}
+
+	// Draws until rays meet the whole of what they are meant to.
+	RayScene &Arrived(Stage &stage) {
+		stage.Draw();
+		RayScene &scene = RaySceneFor(*RendererAccess::State(stage.Fixture.Render), stage.View, true);
+		for (int frame = 0; frame < 400 && (frame < 16 || !scene.Complete()); ++frame)
+			stage.Draw();
+		return scene;
+	}
+
+	// How far a picture is from the reference where it shows a surface. The sky is
+	// none, and only the reference draws one in a world without.
+	float LandError(const HdrImage &image, const HdrImage &truth) {
+		return DisplayError(image, truth, [&image](uint32_t x, uint32_t y) {
+			return glm::dot(image.At(x, y), glm::vec3(1.0f)) > 0.0f;
+		});
+	}
+}
+
+TEST_CASE("the traced frames come close to the reference and stay still", "[render][gpu][raytrace][.]") {
+	Stage stage(WIDTH, HEIGHT);
+	Furnish(stage);
+	const HdrImage truth = Settled(stage);
+	truth.Save("room-reference");
+	stage.Use(Raster());
+	const HdrImage plain = stage.Capture("image-export");
+	plain.Save("room-raster");
+	const float raster = DisplayError(plain, truth);
+	const std::array names{"Ray Traced Performance", "Ray Traced Quality", "Path Traced"};
+	std::array<float, 3> errors{};
+	for (size_t index = 0; index < names.size(); ++index) {
+		stage.Use(Preset(names[index]));
+		stage.View.Slot = 1 + index;
+		const FrameResult first = stage.Draw();
+		CHECK(first.Ran(core::Name(index == 2 ? "path-trace" : "ray-trace")));
+		const float cold = DisplayError(stage.Capture("image-export"), truth);
+		for (int frame = 0; frame < 80; ++frame)
+			stage.Draw();
+		const HdrImage settled = stage.Capture("image-export");
+		settled.Save("room-" + std::string(names[index]));
+		const HdrImage next = stage.Capture("image-export");
+		errors[index] = DisplayError(settled, truth);
+		const float boil = DisplayError(next, settled);
+		UNSCOPED_INFO(
+			names[index] << ": first " << cold << ", settled " << errors[index] << ", boil " << boil
+						 << ", brighter by a quarter " << Outliers(settled, truth, 0.25f)
+		);
+		CHECK(boil < 0.01f);
+		CHECK(Outliers(settled, truth, 0.25f) < 0.01f);
+		// Averages stored again every frame neither darken nor smear with time.
+		for (int frame = 0; frame < 320; ++frame)
+			stage.Draw();
+		const float later = DisplayError(stage.Capture("image-export"), truth);
+		UNSCOPED_INFO("four hundred frames in " << later);
+		CHECK(later < errors[index] + 0.002f);
+	}
+	INFO("raster " << raster);
+	CHECK(errors[0] < 0.6f * raster);
+	CHECK(errors[1] < errors[0]);
+	CHECK(errors[2] < errors[0]);
+	CHECK(errors[2] < 0.032f);
+}
+
+TEST_CASE("the traced light follows a moving camera and a moving block", "[render][gpu][raytrace][.]") {
+	Stage stage(WIDTH, HEIGHT);
+	Furnish(stage);
+	for (const char *name : {"Ray Traced Quality", "Path Traced"}) {
+		stage.View.CameraFrame.Position.X = -0.8f;
+		stage.Use(Preset(name));
+		for (int frame = 0; frame < 40; ++frame)
+			stage.Draw();
+		for (int frame = 0; frame < 20; ++frame) {
+			stage.View.CameraFrame.Position.X += 0.04f;
+			for (size_t row = 6; row < 11; ++row)
+				stage.Rows[row].Frame.Position.X -= 0.03f;
+			stage.Draw();
+		}
+		stage.View.CameraFrame.Position.X += 0.04f;
+		const HdrImage image = stage.Capture("image-export");
+		const HdrImage truth = Settled(stage);
+		image.Save(std::string("moving-") + name);
+		truth.Save(std::string("moving-reference-") + name);
+		for (size_t row = 6; row < 11; ++row)
+			stage.Rows[row].Frame.Position.X += 0.6f;
+		const float error = DisplayError(image, truth), spots = Outliers(image, truth, 0.25f);
+		INFO(name << ": " << error << ", brighter by a quarter " << spots);
+		CHECK(error < 0.11f);
+		CHECK(spots < 0.02f);
+	}
+}
+
+TEST_CASE("the traced frames are right for a camera with parallel rays", "[render][gpu][raytrace][.]") {
+	Stage stage(WIDTH, HEIGHT);
+	Furnish(stage);
+	// The camera stands outside, above and to the right, where the rasteriser leaves out
+	// the back of the ceiling and of the right wall and a ray does not: so they go, and
+	// the panel hangs on the left wall.
+	for (const size_t row : {1, 4})
+		stage.Rows[row].Frame.Position.Y = -1000.0f;
+	stage.Rows[5].Frame = stage.Rows[3].Frame;
+	stage.Rows[5].Frame.Position = {-3.95f, 0.6f, -7.0f};
+	// Dim enough that nothing is lost past white.
+	stage.View.Lighting.Direct = {0.8f, 0.74f, 0.66f};
+	stage.View.Camera.OrthographicSize = 5.0f;
+	stage.View.Camera.ObliqueAngleRadians = 0.8f;
+	stage.View.Camera.ObliqueDepth = 0.35f;
+	stage.View.Camera.FarPlane = 400.0f;
+	// Seen a little from above and from one side, since straight ahead the floor is a line.
+	const core::CFrame oblique = core::CFrame::Angles(-0.12f, 0.0f, 0.0f);
+	const core::CFrame turned = core::CFrame::Angles(-0.3f, 0.22f, 0.0f);
+	for (const auto projection : {scene::CameraProjection::Orthographic, scene::CameraProjection::Oblique}) {
+		const std::string lens(scene::Describe(projection));
+		stage.View.Camera.Projection = projection;
+		// Where a camera with parallel rays stands says nothing of what it shows, only
+		// what is behind it: far off, everything is as far apart as before.
+		for (const float back : {9.0f, 160.0f}) {
+			core::CFrame from = projection == scene::CameraProjection::Oblique ? oblique : turned;
+			const core::Vector3 middle{0.0f, -0.1f, -6.0f};
+			from.Position = middle - from.LookVector() * back;
+			stage.View.Camera.ObliqueDistance = back;
+			stage.View.CameraFrame = from;
+			const HdrImage truth = Settled(stage);
+			stage.Use(Raster());
+			const HdrImage plain = stage.Capture("image-export");
+			const float raster = LandError(plain, truth);
+			if (back < 10.0f) {
+				truth.Save("parallel-" + lens + "-reference");
+				plain.Save("parallel-" + lens + "-raster");
+			}
+			for (const char *name : {"Ray Traced Performance", "Ray Traced Quality", "Path Traced"}) {
+				INFO(lens << " from " << back << " with " << name);
+				stage.Use(Preset(name));
+				for (int frame = 0; frame < 80; ++frame)
+					stage.Draw();
+				const HdrImage settled = stage.Capture("image-export"), next = stage.Capture("image-export");
+				if (back < 10.0f) settled.Save("parallel-" + lens + "-" + name);
+				const float error = LandError(settled, truth), boil = DisplayError(next, settled);
+				CHECK(error < 0.6f * raster);
+				CHECK(error < (std::string_view(name).ends_with("Performance") ? 0.09f : 0.07f));
+				CHECK(boil < 0.01f);
+				CHECK(Outliers(settled, truth, 0.25f) < 0.05f);
+
+				// Its history has to follow the surfaces, and what is in the mirror. That
+				// moves with its glass while the camera only slides, so it also turns.
+				const std::vector<scene::DrawInstance> rows = stage.Rows;
+				core::CFrame at = from;
+				for (int frame = 0; frame < 21; ++frame) {
+					const float turn = 0.006f * float(frame + 1);
+					at = core::CFrame::Angles(0.0f, turn, 0.0f) * from;
+					at.Position =
+						middle + from.RightVector() * (0.04f * float(frame + 1)) - at.LookVector() * back;
+					stage.View.CameraFrame = at;
+					for (size_t row = 6; row < 11; ++row)
+						stage.Rows[row].Frame.Position.X -= 0.03f;
+					if (frame < 20) stage.Draw();
+				}
+				const HdrImage moved = stage.Capture("image-export"), moving = Settled(stage);
+				if (back < 10.0f) moved.Save("parallel-" + lens + "-moving-" + name);
+				if (back < 10.0f) moving.Save("parallel-" + lens + "-moving-reference");
+				const float trails = LandError(moved, moving);
+				UNSCOPED_INFO(
+					lens << " from " << back << ", " << name << ": " << error << ", moving " << trails
+						 << ", raster " << raster << ", boil " << boil
+				);
+				// A mirror whose history stays on the glass is off by 0.06 and more here.
+				CHECK(trails < (std::string_view(name).ends_with("Performance") ? 0.079f : 0.057f));
+				stage.Rows = rows;
+				stage.View.CameraFrame = from;
+			}
+		}
+	}
+}
+
+TEST_CASE("each traced effect can be switched off by itself", "[render][gpu][raytrace][.]") {
+	Stage stage(WIDTH, HEIGHT);
+	Furnish(stage);
+	const auto settled = [&](const std::string &document) {
+		stage.Use(document);
+		++stage.View.Slot;
+		for (int frame = 0; frame < 48; ++frame)
+			stage.Draw();
+		return stage.Capture("image-export");
+	};
+	const HdrImage raster = settled(FullSize(
+		"Ray Traced Quality",
+		"set \"shadows\" \"off\" \"ray-trace\"\nset \"indirect\" \"off\" \"ray-trace\"\n"
+		"set \"reflections\" \"off\" \"ray-trace\"\n"
+	));
+	// The mirror's middle shows the blue sign only once reflections are traced.
+	const uint32_t x = uint32_t((0.5f - 1.6f / 8.95f / (2 * 1.5f)) * WIDTH), y = HEIGHT / 2;
+	CHECK(raster.At(x, y).b < 0.3f);
+	const HdrImage reflected = settled(FullSize(
+		"Ray Traced Quality",
+		"set \"shadows\" \"off\" \"ray-trace\"\nset \"indirect\" \"off\" \"ray-trace\"\n"
+	));
+	reflected.Save("reflections-only");
+	CHECK(reflected.At(x, y).b > 0.7f);
+	CHECK(reflected.At(x, y).b > 2.0f * reflected.At(x, y).r);
+
+	// The ceiling panel lights the room only through a bounce.
+	const HdrImage bounced = settled(FullSize(
+		"Ray Traced Quality",
+		"set \"shadows\" \"off\" \"ray-trace\"\nset \"reflections\" \"off\" \"ray-trace\"\n"
+	));
+	bounced.Save("bounce-only");
+	const HdrImage shut = settled(FullSize(
+		"Ray Traced Quality",
+		"set \"shadows\" \"off\" \"ray-trace\"\nset \"reflections\" \"off\" \"ray-trace\"\n"
+		"set \"indirect-kind\" \"occlusion\" \"ray-trace\"\n"
+	));
+	const glm::vec3 wall = bounced.At(WIDTH / 8, HEIGHT / 3);
+	CHECK(wall.r > raster.At(WIDTH / 8, HEIGHT / 3).r + 0.05f);
+	CHECK(wall.r > shut.At(WIDTH / 8, HEIGHT / 3).r + 0.05f);
+}
+
+TEST_CASE("a world's own effect draws over traced light", "[render][gpu][raytrace][.]") {
+	Stage stage(WIDTH, HEIGHT);
+	Furnish(stage);
+	ShaderCompiler compiler;
+	compiler.SetOptimise(true);
+	const auto assembled = AssembleShader(
+		"traced.stripe", "vec4 Pass(PassInput i) { return vec4(0, 0, 3, step(i.UV.x, .25)); }", {}
+	);
+	REQUIRE(assembled.Error.empty());
+	const auto compiled = compiler.Compile(assembled.Forward, ShaderStage::Fragment, "traced.stripe");
+	INFO(compiled.Error);
+	REQUIRE_FALSE(compiled.Failed);
+	REQUIRE(stage.Fixture.Render.AddPassShader(core::Name("traced.stripe"), compiled.SpirV, {}, {}));
+	for (const char *name : {"Ray Traced Quality", "Path Traced"}) {
+		INFO(name);
+		stage.Use(FullSize(name));
+		++stage.View.Slot;
+		const auto settled = [&](size_t passes) {
+			stage.View.Lighting.Passes[0] = {.Shader = core::Name("traced.stripe")};
+			stage.View.Lighting.PassCount = passes;
+			for (int frame = 0; frame < 48; ++frame)
+				stage.Draw();
+			return stage.Capture("image-export");
+		};
+		const HdrImage plain = settled(0);
+		const HdrImage striped = settled(1);
+		striped.Save(std::string("effect-over-") + name);
+		// The middle of the stripe, and of the rest of the picture.
+		const auto mean = [](const HdrImage &image, uint32_t from) {
+			glm::vec3 sum(0.0f);
+			for (uint32_t y = 40; y < 120; ++y)
+				for (uint32_t x = from; x < from + 40; ++x)
+					sum += glm::vec3(image.At(x, y));
+			return sum / 3200.0f;
+		};
+		const uint32_t left = 8, right = 140;
+		CHECK(mean(striped, left).b > 0.7f);
+		CHECK(mean(striped, left).b > 5.0f * mean(striped, left).r);
+		// The rest of the picture keeps its light, and the stripe is not averaged in.
+		CHECK(glm::distance(mean(striped, right), mean(plain, right)) < 0.01f);
+		const HdrImage after = settled(0);
+		CHECK(std::abs(mean(after, left).b - mean(plain, left).b) < 0.003f);
+	}
+}
+
+TEST_CASE("traced histories belong to one view each and do not outlive a cut", "[render][gpu][raytrace][.]") {
+	Stage stage(WIDTH, HEIGHT);
+	Furnish(stage);
+	stage.Use(Preset("Path Traced"));
+	const auto look = [&](size_t slot, float x) {
+		stage.View.Slot = slot;
+		stage.View.CameraFrame.Position.X = x;
+		stage.Draw();
+	};
+	for (int frame = 0; frame < 48; ++frame) {
+		look(3, -0.5f);
+		look(4, 0.5f);
+	}
+	look(3, -0.5f);
+	const HdrImage together = stage.Capture("image-export");
+	for (int frame = 0; frame < 49; ++frame)
+		look(5, -0.5f);
+	const HdrImage alone = stage.Capture("image-export");
+	CHECK(DisplayError(together, alone) < 0.03f);
+
+	// Far off and back: the first frame back knows no more than a new view's.
+	look(3, 80.0f);
+	stage.View.CameraFrame.Position.X = -0.5f;
+	const HdrImage back = stage.Capture("image-export");
+	stage.View.Slot = 6;
+	const HdrImage fresh = stage.Capture("image-export");
+	const float kept = DisplayError(back, alone), started = DisplayError(fresh, alone);
+	INFO("after a cut " << kept << ", from nothing " << started);
+	CHECK(kept > 0.6f * started);
+	CHECK(kept < 1.5f * started);
+}
+
+// Plants are boxes of haze to a ray, so what they do to the light around them is
+// checked against the same plants traced leaf by leaf.
+TEST_CASE("a grove shades the ground as its plants do", "[render][gpu][raytrace][.]") {
+	Stage stage(WIDTH, HEIGHT);
+	stage.View.Lighting.OutdoorAmbient = {0.35f, 0.45f, 0.6f};
+	stage.View.Lighting.Direct = {1.6f, 1.5f, 1.3f};
+	stage.View.Lighting.Direction = {0.25f, -0.55f, 0.8f};
+	// The grove from close by, where the sun's maps show the plants, and through a long
+	// lens from past where they do.
+	const bool far = GENERATE(false, true);
+	const float away = far ? 900.0f : 47.0f;
+	stage.View.CameraFrame = core::CFrame::Angles(-0.5f, 0.0f, 0.0f);
+	stage.View.CameraFrame.Position = {0.0f, away * std::sin(0.5f), -30.0f + away * std::cos(0.5f)};
+	stage.View.Camera.FieldOfViewRadians = far ? 0.082f : 1.4f;
+	stage.View.Camera.FarPlane = 2000.0f;
+	const std::string shot = far ? "grove-far-" : "grove-near-";
+	stage.Add({0, 0, -20}, UPWARDS, {300, 300}, {0.6f, 0.6f, 0.6f});
+
+	scene::RegisterSceneClasses();
+	ecs::Store store("ray-grove");
+	const ecs::Entity field = store.CreateInstance(scene::FoliageFieldClass(), "Field");
+	store.Set(field, scene::Transform{});
+	const ecs::Entity species = store.CreateInstance(scene::FoliageSpeciesClass(), "Tree");
+	store.SetParent(species, field);
+	const core::Name mesh("ray-grove.tree");
+	auto &look = *store.GetMutable<scene::FoliageSpecies>(species);
+	look.Meshes[0] = mesh;
+	look.AlphaCutoff = 0.0f;
+	const FoliageShape tree = FoliageTreeShape(60);
+	REQUIRE(stage.Fixture.Render.AddMesh(mesh, tree.Mesh));
+
+	const size_t bare = stage.Rows.size();
+	FoliageChance chance{11};
+	std::vector<scene::FoliageInstance> plants;
+	const core::Vector3 centre = (tree.Mesh.Minimum + tree.Mesh.Maximum) * 0.5f;
+	const core::Vector3 half = (tree.Mesh.Maximum - tree.Mesh.Minimum) * 0.5f;
+	for (int plant = 0; plant < 60; ++plant) {
+		core::CFrame frame = core::CFrame::Angles(0.0f, chance(0.0f, 6.28f), 0.0f);
+		frame.Position = {chance(-24.0f, 24.0f), 0.0f, chance(-46.0f, -18.0f)};
+		const float size = chance(0.9f, 1.3f);
+		plants.push_back(scene::MakeFoliageInstance(frame, size));
+		scene::DrawInstance row;
+		row.Source = 100 + uint64_t(plant);
+		row.Mesh = mesh;
+		row.Texture = core::Name("stage.white");
+		row.Tint = {0.2f, 0.35f, 0.1f};
+		row.Frame = frame;
+		row.Frame.Position = row.Frame.Position + centre * size;
+		row.HalfExtent = half * size;
+		row.SpecularFactor = 0.0f;
+		stage.Rows.push_back(row);
+	}
+	const HdrImage truth = Settled(stage);
+	truth.Save(shot + "reference");
+	stage.Rows.resize(bare);
+	const HdrImage empty = Settled(stage);
+	empty.Save(shot + "empty");
+
+	REQUIRE(scene::AddFoliage(store, field, core::Name("Tree"), plants));
+	std::vector<FoliageFieldView> fields;
+	CollectFoliage(store, fields);
+	stage.View.Foliage = fields;
+	stage.View.Slot = 3;
+	stage.Use(FullSize("Path Traced"));
+	for (int frame = 0; frame < 60; ++frame)
+		stage.Draw();
+	const HdrImage image = stage.Capture("image-export");
+	image.Save(shot + "haze");
+
+	// The open ground this side of the grove, where its shadows fall.
+	const auto brightness = [&](const HdrImage &of) {
+		double sum = 0.0;
+		for (uint32_t y = HEIGHT * 6 / 10; y < HEIGHT * 8 / 10; ++y)
+			for (uint32_t x = WIDTH / 4; x < WIDTH * 3 / 4; ++x)
+				sum += glm::dot(of.At(x, y), glm::vec3(1.0f / 3.0f));
+		return float(sum / (HEIGHT / 5 * (WIDTH / 2)));
+	};
+	const float real = brightness(truth), hazed = brightness(image), open = brightness(empty);
+	INFO("traced leaf by leaf " << real << ", as haze " << hazed << ", without " << open);
+	CHECK(real < 0.95f * open);
+	CHECK(std::abs(hazed - real) < (far ? 0.75f : 0.25f) * (open - real));
+
+	// A felled grove takes its shade with it.
+	stage.View.Foliage = {};
+	for (int frame = 0; frame < 60; ++frame)
+		stage.Draw();
+	const HdrImage felled = stage.Capture("image-export");
+	felled.Save(shot + "felled");
+	CHECK(std::abs(brightness(felled) - open) < 0.04f * open);
+}
+
+// Sixteen kilometres with 131,072 things on them, which hold hundreds of millions of
+// triangles: far more than a tree of boxes can.
+TEST_CASE(
+	"rays light a view over kilometres from a small part of its triangles", "[render][gpu][raytrace][.]"
+) {
+	Stage stage(640, 360);
+	const WideLand land(stage.Fixture.Render);
+	OverLand(stage, land);
+	const HdrImage truth = Settled(stage);
+	truth.Save("wide-reference");
+
+	stage.View.Slot = 3;
+	stage.Use(FullSize("Ray Traced Quality"));
+	const RayScene &scene = Arrived(stage);
+	CHECK(scene.Complete());
+	CHECK(scene.Geometry.TriangleCount() > 200'000);
+	CHECK(scene.Geometry.TriangleCount() <= RayThinning{}.MostTriangles);
+	CHECK(scene.LeftOut > land.Rows.size() / 5);
+	// On the way, and at rest where the reference stands.
+	for (int frame = 24; frame > 0; --frame) {
+		stage.View.CameraFrame.Position.Z = 0.8f * float(frame);
+		stage.Draw();
+	}
+	stage.View.CameraFrame.Position.Z = 0.0f;
+	const HdrImage moving = stage.Capture("image-export");
+	moving.Save("wide-moving");
+	for (int frame = 0; frame < 32; ++frame)
+		stage.Draw();
+	const HdrImage still = stage.Capture("image-export");
+	still.Save("wide-still");
+	const float passing = LandError(moving, truth), resting = LandError(still, truth);
+	INFO("error on the move " << passing << ", at rest " << resting);
+	CHECK(passing < 0.1f);
+	CHECK(resting < 0.09f);
+}
+
+// Coarser meshes keep the budget, not holes, a step every thirty frames.
+TEST_CASE("a traced scene stays within its budget of triangles", "[render][gpu][raytrace][.]") {
+	Stage stage(640, 360);
+	const WideLand land(stage.Fixture.Render, 8192, 2000.0f);
+	OverLand(stage, land);
+	const HdrImage truth = Settled(stage);
+	truth.Save("budget-reference");
+
+	stage.View.Slot = 3;
+	stage.Use(FullSize("Ray Traced Quality"));
+	const RayScene &scene = Arrived(stage);
+	const size_t whole = scene.Geometry.TriangleCount();
+	const HdrImage free = stage.Capture("image-export");
+	free.Save("budget-none");
+
+	const size_t most = whole / 2;
+	stage.Use(FullSize(
+		"Ray Traced Quality", "set \"most-triangles\" \"" + std::to_string(most) + "\" \"ray-trace\"\n"
+	));
+	for (int frame = 0; frame < 900 && scene.Geometry.TriangleCount() > most; ++frame)
+		stage.Draw();
+	INFO(whole << " triangles, " << scene.Geometry.TriangleCount() << " in a budget of " << most);
+	CHECK(scene.Geometry.TriangleCount() <= most);
+	for (int frame = 0; frame < 32; ++frame)
+		stage.Draw();
+	const HdrImage tight = stage.Capture("image-export");
+	tight.Save("budget-half");
+	const float before = LandError(free, truth), after = LandError(tight, truth);
+	INFO("error " << before << ", in the budget " << after);
+	CHECK(after < 1.2f * before);
+
+	// And stays as it is, rather than trying the finer meshes over and over.
+	uint32_t changes = 0;
+	float last = scene.Coarseness;
+	for (int frame = 0; frame < 600; ++frame) {
+		stage.Draw();
+		changes += scene.Coarseness != last ? 1 : 0;
+		last = scene.Coarseness;
+	}
+	INFO(changes << " changes of coarseness in 600 frames");
+	CHECK(changes <= 8);
+}
+
+// What a change has nothing to do with is not worked out again for it.
+TEST_CASE("a change to a traced scene costs what it touched", "[render][gpu][raytrace][.]") {
+	// Large enough that the lamp has its own maps before it grows, and not an average.
+	Stage stage(192, 128);
+	Furnish(stage);
+	// Boxes so far off that they wear their texture's average, a named one.
+	assets::TextureData paint;
+	paint.Width = paint.Height = 8;
+	paint.Format = assets::TextureFormat::RGBA8;
+	paint.Pixels.assign(8 * 8 * 4, std::byte{200});
+	const core::Name coat("stage.coat");
+	REQUIRE(stage.Fixture.Render.AddTexture(coat, paint));
+	for (int far = 0; far < 8; ++far)
+		stage.Add({float(far) * 50.0f - 175.0f, 0, -400}, AHEAD, {40, 40}, {1, 1, 1}).Texture = coat;
+	const size_t panel = 5, block = 6;
+	REQUIRE(stage.Rows[panel].EmissiveStrength > 0.0f);
+	stage.Use(FullSize("Ray Traced Performance"));
+	const RayScene &scene = Arrived(stage);
+	REQUIRE(scene.Complete());
+	for (int frame = 0; frame < 8; ++frame)
+		stage.Draw();
+	const auto done = [&](auto &&change, int frames = 6) {
+		const RayScene::Tally before = scene.Done;
+		for (int frame = 0; frame < frames; ++frame) {
+			change();
+			stage.Draw();
+		}
+		return RayScene::Tally{
+			.Rows = scene.Done.Rows - before.Rows,
+			.Means = scene.Done.Means - before.Means,
+			.Plants = scene.Done.Plants - before.Plants,
+			.Emitters = scene.Done.Emitters - before.Emitters,
+			.Materials = scene.Done.Materials - before.Materials,
+		};
+	};
+	const float power = scene.EmitterPower;
+	REQUIRE(power > 0.0f);
+	REQUIRE(scene.EmitterCount > 0);
+
+	// Things move while something glows, and so does what glows.
+	const RayScene::Tally moved = done([&] {
+		stage.Rows[block].Frame.Position.X += 0.01f;
+		stage.Rows[panel].Frame.Position.X -= 0.02f;
+	});
+	CHECK(moved.Rows == 6);
+	CHECK(moved.Emitters == 0);
+	CHECK(moved.Materials == 0);
+
+	// A lamp put out takes its light with it, and one twice as long gives off twice as much.
+	const float strength = stage.Rows[panel].EmissiveStrength;
+	done([&] { stage.Rows[panel].EmissiveStrength = 0.0f; });
+	const float without = scene.EmitterPower;
+	CHECK(without < power);
+	done([&] { stage.Rows[panel].EmissiveStrength = strength; });
+	CHECK(std::abs(scene.EmitterPower / power - 1.0f) < 1e-3f);
+	const RayScene::Tally grown = done([&] { stage.Rows[panel].HalfExtent.X = 2.0f; });
+	CHECK(grown.Emitters == 1);
+	CHECK(grown.Materials == 0);
+	CHECK(std::abs((scene.EmitterPower - without) / (power - without) - 2.0f) < 1e-3f);
+
+	// Content that is on nothing here, as a world streaming in brings every frame.
+	int arrived = 0;
+	const RayScene::Tally unrelated = done([&] {
+		REQUIRE(
+			stage.Fixture.Render.AddTexture(core::Name("stage.other" + std::to_string(arrived++)), paint)
+		);
+	});
+	CHECK(unrelated.Means == 0);
+	CHECK(unrelated.Emitters == 0);
+	CHECK(unrelated.Materials == 0);
+	// And the coat of the far boxes, whose averages are then taken again.
+	paint.Pixels.assign(paint.Pixels.size(), std::byte{90});
+	const RayScene::Tally repainted = done([&, first = true]() mutable {
+		if (std::exchange(first, false)) REQUIRE(stage.Fixture.Render.AddTexture(coat, paint));
+	});
+	CHECK(repainted.Means > 0);
+	CHECK(repainted.Means <= 2);
+	CHECK(repainted.Materials > 0);
+
+	// A row that can never be placed holds nothing else up: rows that say they are as
+	// they were are not looked at again. Its mesh puts it right when it comes.
+	stage.Add({0, 0, -7}, AHEAD, {1, 1}, {1, 1, 1}).Mesh = core::Name("stage.late");
+	stage.View.InstanceRevision = 9;
+	done([] {});
+	CHECK(scene.MissingRows == 1);
+	CHECK_FALSE(scene.Working());
+	CHECK(done([] {}).Rows == 0);
+	assets::MeshData late;
+	late.Vertices = {
+		{{-0.5f, -0.5f, 0}, {0, 0, 1}, {0, 1}},
+		{{0.5f, -0.5f, 0}, {0, 0, 1}, {1, 1}},
+		{{0.5f, 0.5f, 0}, {0, 0, 1}, {1, 0}}
+	};
+	late.Indices = {0, 1, 2};
+	late.ComputeBounds();
+	done([&, first = true]() mutable {
+		if (std::exchange(first, false))
+			REQUIRE(stage.Fixture.Render.AddMesh(core::Name("stage.late"), late));
+	});
+	CHECK(scene.MissingRows == 0);
+	CHECK(scene.Complete());
+}
+
+// Skinned things have a mesh of their own each and are never made coarser, so many
+// of them must not cost the rest of the world its shape.
+TEST_CASE("a crowd leaves the still part of a traced world its triangles", "[render][gpu][raytrace][.]") {
+	Stage stage(96, 64);
+	stage.View.Lighting.Direct = {2.4f, 2.2f, 2.0f};
+	stage.View.Lighting.Direction = {0.35f, -0.62f, -0.7f};
+	stage.Add({0, -2, -20}, UPWARDS, {80, 80}, {0.8f, 0.8f, 0.8f});
+	const auto ball = [&](const char *name, uint32_t side, bool skinned) {
+		assets::MeshData mesh;
+		mesh.JointCount = skinned ? 1 : 0;
+		for (uint32_t y = 0; y <= side; ++y)
+			for (uint32_t x = 0; x <= side; ++x) {
+				const float turn = float(x) / float(side) * 2.0f * std::numbers::pi_v<float>;
+				const float fall = float(y) / float(side) * std::numbers::pi_v<float>;
+				const glm::vec3 way(
+					std::sin(fall) * std::cos(turn), std::cos(fall), std::sin(fall) * std::sin(turn)
+				);
+				assets::MeshVertex vertex{
+					{way.x * 0.5f, way.y * 0.5f, way.z * 0.5f}, {way.x, way.y, way.z}, {0, 0}
+				};
+				if (skinned) vertex.Weights[0] = 65535;
+				mesh.Vertices.push_back(vertex);
+			}
+		for (uint32_t y = 0; y < side; ++y)
+			for (uint32_t x = 0; x < side; ++x) {
+				const uint32_t at = y * (side + 1) + x;
+				for (const uint32_t index : {at, at + 1, at + side + 2, at, at + side + 2, at + side + 1})
+					mesh.Indices.push_back(index);
+			}
+		mesh.ComputeBounds();
+		REQUIRE(stage.Fixture.Render.AddMesh(core::Name(name), mesh));
+	};
+	// 7,200 triangles a body, and a statue of 20,000.
+	ball("crowd.body", 60, true);
+	ball("crowd.statue", 100, false);
+	const auto place = [&](const char *mesh, glm::vec3 at, float size) -> scene::DrawInstance & {
+		scene::DrawInstance &row = stage.Add(at, AHEAD, {size, size}, {0.7f, 0.6f, 0.5f});
+		row.Mesh = core::Name(mesh);
+		row.HalfExtent = {size * 0.5f, size * 0.5f, size * 0.5f};
+		return row;
+	};
+	place("crowd.statue", {0, 0, -6}, 3.0f);
+	const std::vector<core::CFrame> joints(1);
+	stage.View.JointFrames = joints;
+	const size_t budget = 60'000;
+	stage.Use(FullSize(
+		"Ray Traced Performance", "set \"most-triangles\" \"" + std::to_string(budget) + "\" \"ray-trace\"\n"
+	));
+	const RayScene &scene = Arrived(stage);
+	const size_t still = scene.Geometry.TriangleCount();
+	CHECK(still > 20'000);
+	CHECK(scene.Coarseness == 1.0f);
+
+	// Sixteen close by, and sixty so far off that they are left out.
+	for (int body = 0; body < 16; ++body)
+		place("crowd.body", {float(body % 8) * 1.2f - 4.2f, -1.4f, -9.0f - float(body / 8)}, 1.0f).SkinCount =
+			1;
+	for (int body = 0; body < 60; ++body)
+		place("crowd.body", {float(body) * 2.0f - 60.0f, -1.4f, -900.0f}, 0.2f).SkinCount = 1;
+	for (int frame = 0; frame < 400; ++frame)
+		stage.Draw();
+	INFO(scene.Geometry.TriangleCount() << " triangles, coarseness " << scene.Coarseness);
+	CHECK(scene.LeftOut == 60);
+	CHECK(scene.Coarseness == 1.0f);
+	// The bodies' own mesh, one copy each near by, and none far off.
+	CHECK(scene.Geometry.TriangleCount() == still + 17 * 7200);
+	stage.Rows.resize(2);
+	for (int frame = 0; frame < 60; ++frame)
+		stage.Draw();
+	CHECK(scene.Geometry.TriangleCount() <= still + 7200);
+}
+
+// The images behind each profile, and that a change of profile gives them back.
+TEST_CASE("a traced view keeps no more images than its frame needs", "[render][gpu][raytrace][.]") {
+	Stage stage(256, 256);
+	Furnish(stage);
+	const auto kept = [&](const char *name) {
+		stage.Use(name[0] == 'D' ? Raster() : FullSize(name));
+		for (int frame = 0; frame < 3; ++frame)
+			stage.Draw();
+		uint64_t bytes = 0;
+		const auto &temporal = RendererAccess::State(stage.Fixture.Render)->Temporal;
+		if (temporal == nullptr || !temporal->Holds(stage.View.Slot)) return bytes;
+		CHECK(temporal->At(stage.View.Slot).Rays.size() <= 1);
+		for (const auto &[node, images] : temporal->At(stage.View.Slot).Rays)
+			bytes += RayLightingBytes(*images);
+		return bytes;
+	};
+	// Bytes a pixel of the scene, as RENDERING_PRESETS.md has them.
+	const auto each = [&](const char *name) { return double(kept(name)) / (256.0 * 256.0); };
+	const double quality = each("Ray Traced Quality"), performance = each("Ray Traced Performance"),
+				 paths = each("Path Traced");
+	INFO("bytes a pixel: quality " << quality << ", performance " << performance << ", paths " << paths);
+	CHECK(std::abs(quality - 100.0) < 0.5);
+	CHECK(std::abs(performance - 64.0) < 0.5);
+	CHECK(std::abs(paths - 124.0) < 0.5);
+	CHECK(kept("Raster Upscaled") == 0);
+	CHECK(kept("Default PBR") == 0);
+}

@@ -154,6 +154,7 @@ namespace engine::gui::detail {
 				}
 				if (!Charge<char>(command.Key.size(), bytes)) return false;
 				PointerFrameCommand copy;
+				copy.Kind = command.Kind;
 				copy.Spatial = command.Spatial;
 				copy.Source = command.Source;
 				copy.Collector = command.Collector;

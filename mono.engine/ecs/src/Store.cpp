@@ -3,6 +3,7 @@
 #include "Snapshot.hpp"
 #include "StoreState.hpp"
 
+#include <engine/core/FindName.hpp>
 #include <engine/core/HeapProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Attributes.hpp>
@@ -1251,7 +1252,10 @@ namespace engine::ecs {
 
 	Entity Store::FindFirstRoot(std::string_view name) const {
 		ENGINE_HEAP_SCOPE("ecs root lookup");
-		const core::Name wanted(name);
+		const core::Name wanted = core::FindName(name);
+		// An empty text asks for a root without a name. Any other text nothing is
+		// called has no root.
+		if (!wanted.IsValid() && !name.empty()) return NULL_ENTITY;
 
 		// Roots, handles and names all come from the layout and the name
 		// column, so a remembered answer holds while both epochs repeat. Only

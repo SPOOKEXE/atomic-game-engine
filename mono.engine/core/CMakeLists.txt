@@ -71,6 +71,7 @@ mono_add_library(core
 		src/math/Mesh.cpp
 		src/math/MeshBuffers.cpp
 		src/math/MeshView.cpp
+		src/math/Noise.cpp
 		src/math/Raster.cpp
 		src/math/Streams.cpp
 		src/math/TriangleTree.cpp
@@ -93,7 +94,7 @@ set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/src/Version.cpp"
 # `math/` promises the same bytes on every platform, and where a script keeps a
 # Luau fallback the same bytes as its loops. GCC fuses `a * x + y` into an FMA by
 # default on targets that have one, so contraction is off for the whole folder.
-set(math_sources Deform Kinematics Mesh MeshBuffers MeshView Raster Streams TriangleTree)
+set(math_sources Deform Kinematics Mesh MeshBuffers MeshView Noise Raster Streams TriangleTree)
 list(TRANSFORM math_sources REPLACE "(.+)" "${CMAKE_CURRENT_SOURCE_DIR}/src/math/\\1.cpp")
 if(MSVC)
 	set_source_files_properties(${math_sources} PROPERTIES COMPILE_OPTIONS "/fp:precise")

@@ -3987,7 +3987,7 @@ namespace engine::replication {
 
 		core::ByteReader reader(message);
 		Message read;
-		if (!ReadMessage(reader, read)) {
+		if (!ReadMessage(reader, read, MessageNames::Known)) {
 			Stats_.Refused++;
 			if (Observations != nullptr)
 				Observations->Record({
@@ -4213,27 +4213,42 @@ namespace engine::replication {
 		// Refuses everything when nothing has been told who owns what. `Submit`
 		// gates on this too; this is the half that holds if a host clears the
 		// predicate between receiving and applying.
-		const auto allow = [this, client, &store](core::Name component, ecs::Entity entity) {
-			// **The component check is not the ownership check.** A client may
-			// only write something the server was already sending it: a
-			// component this authority does not replicate is one the client has
-			// no business knowing about, let alone setting, and owning an entity
-			// does not grant a name.
-			if (!Replicated(component)) {
-				return false;
-			}
-			if (Submittable &&
-				std::find(Submittable->begin(), Submittable->end(), component) == Submittable->end()) {
-				return false;
-			}
+		const auto allow = [this, client, &store](core::Name, ecs::Entity entity) {
 			return Ownership && Ownership(client, entity, store);
 		};
 
+		// **The component check is not the ownership check.** A client may only
+		// write something the server was already sending it: a component this
+		// authority does not replicate is one the client has no business knowing
+		// about, let alone setting, and owning an entity does not grant a name.
+		//
+		// Refused before its reader runs, which is the client's choice of reader
+		// over the client's bytes. Each component has a stream of its own, so
+		// leaving one unread shifts no other.
+		const auto refuseComponent = [this](const ComponentDelta &component) {
+			// An attribute row is an authority's to send, whoever owns the instance.
+			static const core::Name ATTRIBUTES("ecs.AttributeTable");
+			const core::Name name = component.Component;
+			const bool writable =
+				name != ATTRIBUTES && Replicated(name) &&
+				(!Submittable ||
+				 std::find(Submittable->begin(), Submittable->end(), name) != Submittable->end());
+			return !writable;
+		};
+
 		ApplyStatus worst = ApplyStatus::Ok;
-		for (const Delta &delta : found->Submitted) {
+		for (Delta &delta : found->Submitted) {
 			uint32_t values = 0;
-			for (const ComponentDelta &component : delta.Components)
+			size_t refused = 0;
+			for (ComponentDelta &component : delta.Components) {
 				values += static_cast<uint32_t>(component.Entities.size());
+				if (refuseComponent(component)) refused += component.Entities.size();
+				// An owner says how its body is and never that it has no place.
+				// `BuildSubmission` names nothing here.
+				refused += component.Removed.size();
+				component.Removed.clear();
+			}
+			std::erase_if(delta.Components, refuseComponent);
 			// A claim made before the client heard of a move is relative to
 			// where the origin was.
 			world::WorldOrigin claimed;
@@ -4245,7 +4260,8 @@ namespace engine::replication {
 				continue;
 			}
 			const WriteOutcome outcome = WriteComponents(store, delta, allow, {}, *moved);
-			Stats_.Unowned += outcome.Refused;
+			refused += outcome.Refused;
+			Stats_.Unowned += refused;
 			if (Observations != nullptr) {
 				const ExchangeIdentity identity{
 					.World = ObservationWorld,
@@ -4266,7 +4282,7 @@ namespace engine::replication {
 							outcome.Status,
 							0,
 							values,
-							static_cast<uint32_t>(outcome.Refused),
+							static_cast<uint32_t>(refused),
 						},
 					});
 				else

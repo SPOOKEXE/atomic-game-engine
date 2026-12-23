@@ -777,6 +777,27 @@ TEST_CASE("a volume sourced from weather scales its density by the sampled chann
 	CHECK(resolved[0].Density == 0.5f);
 }
 
+TEST_CASE("the shadow settings of a script's CloudShadows child reach its cloud each tick", "[weather]") {
+	scene::RegisterSceneClasses();
+	weather::RegisterWeatherRuntimeComponents();
+	scene::RegisterWeatherClockComponents();
+	ecs::Store store("weather.cloud_shadows");
+	const auto cloud = store.CreateInstance(ecs::Classes::Find(core::Name("CloudCompute")), "Layer");
+	scene::InstallServices(store);
+	REQUIRE(store.SetParent(cloud, store.FindFirstRoot("Lighting")));
+	const auto child = store.CreateInstance(ecs::Classes::Find(core::Name("CloudShadows")), "Shadows");
+	REQUIRE(store.SetParent(child, cloud));
+	ecs::Scheduler scheduler;
+	weather::RegisterWeatherRuntimeSystem(scheduler);
+	for (const float strength : {0.25f, 0.5f}) {
+		REQUIRE(store.SetProperty(child, core::Name("Strength"), &strength, sizeof(strength)));
+		scheduler.Tick(store, 1.0f / 60.0f);
+		REQUIRE(store.Has<scene::CloudShadows>(cloud));
+		CHECK(store.Get<scene::CloudShadows>(cloud)->Strength == strength);
+		CHECK(scene::EnvironmentOf(store).Weather.ShadowStrength == strength);
+	}
+}
+
 TEST_CASE("a tornado takes over the wind, pressure and condensate of its layer", "[weather]") {
 	ecs::Store store("weather.vortex");
 	const auto provider = Storm(store);

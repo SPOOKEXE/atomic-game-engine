@@ -42,6 +42,7 @@
 #include <vector>
 
 namespace engine::scene {
+	struct Viewer;
 	struct MeshDeformRow;
 	struct ContactBrickRow;
 }
@@ -379,6 +380,10 @@ namespace engine::render {
 		const core::CFrame &VisibilityCameraFrame() const {
 			return VisibilityFrame.has_value() ? *VisibilityFrame : CameraFrame;
 		}
+
+		// Where the picture is seen from: the frame above, or far behind it for a
+		// projection without a vanishing point.
+		scene::Viewer SeenFrom() const;
 
 		// Explicit clip-space projection for a fitted or portal capture. Uses
 		// right-handed, Y-up, 0..1 depth coordinates for both culling and drawing.

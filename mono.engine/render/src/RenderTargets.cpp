@@ -30,6 +30,7 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace engine::render {
@@ -573,6 +574,41 @@ namespace engine::render {
 		return InterfaceImage.Texture;
 	}
 
+	uint64_t Renderer::Impl::GraphImageBytes() const {
+		uint64_t total = 0;
+		for (const GraphTarget &target : GraphResources.Targets)
+			total += NamedTexture{target.Texture, target.Width, target.Height, target.Format}.Bytes();
+		for (const PbrSlot &slot : PbrSlots)
+			for (const NamedTexture *image :
+				 {&slot.LinearDepth, &slot.Occlusion, &slot.HalfOcclusion, &slot.Lit, &slot.SkyLit})
+				total += image->Bytes();
+		return total;
+	}
+
+	bool Renderer::Impl::AdmitsGraphImage(
+		core::Name name, SDL_GPUTextureFormat format, uint32_t width, uint32_t height, uint64_t held
+	) {
+		constexpr uint32_t LONGEST = graph::RenderGraph::MAXIMUM_IMAGE_EXTENT;
+		const uint64_t bytes =
+			static_cast<uint64_t>(width) * height * SDL_GPUTextureFormatTexelBlockSize(format);
+		if (std::max(width, height) <= LONGEST && bytes <= MAX_GRAPH_IMAGE_BYTES &&
+			held + bytes <= MAX_GRAPH_IMAGE_TOTAL_BYTES)
+			return true;
+		ENGINE_WARN_EVERY(
+			5.0,
+			"graph image '{}' of {}x{} is refused: a side is at most {}, one image {} MiB and all of them "
+			"{} MiB, {} of which are in use",
+			name.Text(),
+			width,
+			height,
+			LONGEST,
+			MAX_GRAPH_IMAGE_BYTES >> 20,
+			MAX_GRAPH_IMAGE_TOTAL_BYTES >> 20,
+			held >> 20
+		);
+		return false;
+	}
+
 	bool Renderer::Impl::EnsurePbr(size_t index, const PbrDimensions &dimensions) {
 		PbrSlot &slot = PbrAt(index);
 		if (slot.Albedo.IsValid() && slot.Dimensions == dimensions) {
@@ -612,6 +648,18 @@ namespace engine::render {
 		const uint32_t viewWidth = dimensions.ViewWidth, viewHeight = dimensions.ViewHeight;
 		const uint32_t occlusionWidth = dimensions.OcclusionWidth;
 		const uint32_t occlusionHeight = dimensions.OcclusionHeight;
+		// A graph decides the size of these three. The others follow the view.
+		uint64_t held = GraphImageBytes();
+		for (const auto &[name, format, width, height] :
+			 {std::tuple{
+				  "linear-depth", formats.LinearDepth, dimensions.LinearWidth, dimensions.LinearHeight
+			  },
+			  std::tuple{"ssao", formats.Occlusion, occlusionWidth, occlusionHeight},
+			  std::tuple{"lit", formats.Lit, dimensions.LitWidth, dimensions.LitHeight}}) {
+			if (!AdmitsGraphImage(core::Name(name), format, width, height, held))
+				return slot.Albedo.IsValid();
+			held += static_cast<uint64_t>(width) * height * SDL_GPUTextureFormatTexelBlockSize(format);
+		}
 		make(made.Albedo, formats.Albedo, targetWidth, targetHeight);
 		make(made.Normal, formats.Normal, targetWidth, targetHeight);
 		make(made.Material, formats.Material, targetWidth, targetHeight);
@@ -900,6 +948,44 @@ namespace engine::render {
 		return false;
 	}
 
+	void Renderer::Impl::ShowGraphTarget(
+		const InstalledPipeline &pipeline,
+		core::Name resource,
+		graph::NodeScope scope,
+		uint64_t owner,
+		SDL_GPUTexture *texture
+	) {
+		resource = GraphTargetName(pipeline, resource);
+		auto &targets = GraphResources.Targets;
+		const auto keyed = [&](const GraphTarget &target) {
+			return target.Pipeline == pipeline.Name && target.Resource == resource && target.Scope == scope &&
+				   target.Owner == owner;
+		};
+		const auto front = std::ranges::find_if(targets, keyed);
+		if (front == targets.end() || front->Texture == texture) return;
+		const auto wanted = std::find_if(front, targets.end(), [&](const GraphTarget &target) {
+			return keyed(target) && target.Texture == texture;
+		});
+		if (wanted != targets.end()) {
+			std::swap(*front, *wanted);
+			return;
+		}
+		const GraphTarget aside = *front;
+		front->Texture = nullptr;
+		front->HistorySignature = 0;
+		front->HistoryReady = false;
+		targets.push_back(aside);
+	}
+
+	void Renderer::Impl::ReleaseGraphTarget(SDL_GPUTexture *texture) {
+		auto &targets = GraphResources.Targets;
+		const auto found = std::ranges::find(targets, texture, &GraphTarget::Texture);
+		if (texture == nullptr || found == targets.end()) return;
+		ForgetEnvironmentTexture(texture);
+		gpu::ReleaseTexture(Device, texture);
+		targets.erase(found);
+	}
+
 	Renderer::Impl::NamedTexture Renderer::Impl::EnsureGraphTarget(
 		const InstalledPipeline &pipeline,
 		graph::ResourceId resource,
@@ -966,6 +1052,8 @@ namespace engine::render {
 				gpu::ReleaseTexture(Device, target.Texture);
 				target.Texture = nullptr;
 			}
+
+			if (!AdmitsGraphImage(desc->Name, format, width, height, GraphImageBytes())) return {};
 
 			SDL_GPUTextureCreateInfo info{};
 			info.type = SDL_GPU_TEXTURETYPE_2D;

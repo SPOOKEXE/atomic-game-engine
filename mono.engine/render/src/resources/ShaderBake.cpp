@@ -1,9 +1,11 @@
 #include "resources/MaterialSamplerAdmission.hpp"
+#include "resources/ShaderAdmission.hpp"
 #include "resources/ShaderPlan.hpp"
 
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/render/resources/ShaderBake.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/scene/content/Shaders.hpp>
@@ -67,6 +69,13 @@ namespace engine::render {
 				break;
 			}
 			return "fragment";
+		}
+
+		// Of a name `ShaderData::IsValid` has accepted.
+		ShaderStage BakedStageOf(std::string_view name) {
+			return name == "vertex"	   ? ShaderStage::Vertex
+				   : name == "compute" ? ShaderStage::Compute
+									   : ShaderStage::Fragment;
 		}
 	}
 
@@ -155,23 +164,41 @@ namespace engine::render {
 	std::optional<std::string> ReadBakedPrograms(const assets::ShaderData &data, BakedPrograms &out) {
 		if (data.ShaderAbi != BAKED_SURFACE_ABI || !data.IsValid())
 			return "baked shaders require a valid " + std::string(BAKED_SURFACE_ABI) + " container";
-		for (const assets::ShaderVariant &variant : data.Variants) {
+		std::vector<BakedProgram> programs(data.Variants.size());
+		for (size_t index = 0; index < programs.size(); ++index) {
+			const assets::ShaderVariant &variant = data.Variants[index];
 			const auto payload = std::ranges::find(
 				variant.Payloads, std::string_view("spirv"), &assets::ShaderPayload::Backend
 			);
 			if (payload == variant.Payloads.end() || payload->EntryPoint != "main" ||
 				payload->Bytes.size() % sizeof(uint32_t) != 0)
 				return "baked program " + variant.Name + " requires a main SPIR-V payload";
-			std::vector<uint32_t> words;
+			programs[index].Stage = BakedStageOf(variant.Stage);
+			std::vector<uint32_t> &words = programs[index].SpirV;
 			words.reserve(payload->Bytes.size() / sizeof(uint32_t));
 			core::ByteReader reader(payload->Bytes);
 			while (reader.Remaining() != 0)
 				words.push_back(reader.ReadUInt32());
-			if (variant.Stage == "fragment")
-				if (auto error = AdmitMaterialSamplers(std::span<const uint32_t>(words)))
-					return "baked program " + variant.Name + ": " + *error;
-			out.emplace(variant.Name, std::move(words));
 		}
+		// A few milliseconds each and a bake holds dozens, so they are shared out.
+		std::vector<std::optional<std::string>> refused(programs.size());
+		parallel::Jobs::For(
+			programs.size(),
+			1,
+			[&](size_t first, size_t last) {
+				for (size_t index = first; index < last; ++index) {
+					const BakedProgram &program = programs[index];
+					refused[index] = AdmitShaderModule(program.SpirV, program.Stage);
+					if (!refused[index] && program.Stage == ShaderStage::Fragment)
+						refused[index] = AdmitMaterialSamplers(std::span<const uint32_t>(program.SpirV));
+				}
+			},
+			2
+		);
+		for (size_t index = 0; index < programs.size(); ++index)
+			if (refused[index]) return "baked program " + data.Variants[index].Name + ": " + *refused[index];
+		for (size_t index = 0; index < programs.size(); ++index)
+			out.emplace(data.Variants[index].Name, std::move(programs[index]));
 		return std::nullopt;
 	}
 }

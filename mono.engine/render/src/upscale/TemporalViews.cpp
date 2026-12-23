@@ -2,6 +2,7 @@
 
 #include "RendererState.hpp"
 #include "compute/MeshDeformStage.hpp"
+#include "raytrace/RayLighting.hpp"
 #include "resources/GpuHeap.hpp"
 
 #include <engine/core/Log.hpp>
@@ -181,6 +182,8 @@ namespace engine::render {
 				 {&fsr.Luminance, &fsr.Depth, &fsr.LockLuma, &fsr.Locks, &fsr.Reactive, &fsr.Prepared})
 				ReleaseImage(device, *image);
 			if (fsr.PreviousDepth != nullptr) gpu::ReleaseBuffer(device, fsr.PreviousDepth);
+			for (const auto &[node, images] : view.Rays)
+				ReleaseRayLighting(device, *images);
 			if (view.MotionRows != nullptr) gpu::ReleaseBuffer(device, view.MotionRows);
 			if (view.DeformedVertices != nullptr) gpu::ReleaseBuffer(device, view.DeformedVertices);
 		}
@@ -355,7 +358,7 @@ namespace engine::render {
 	bool TemporalResources::EnsureUpscale() {
 		if (!UpscaleTried) {
 			UpscaleTried = true;
-			Hints = State.LoadComputePipeline("temporal-hints.comp", 5, 0, 2, 0, 8, 8);
+			Hints = State.LoadComputePipeline("temporal-hints.comp", 6, 0, 2, 0, 8, 8);
 			Accumulate = State.LoadComputePipeline("temporal-upscale.comp", 4, 0, 2, 0, 8, 8);
 		}
 		return Hints != nullptr && Accumulate != nullptr;

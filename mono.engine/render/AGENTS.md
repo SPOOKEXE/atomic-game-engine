@@ -79,6 +79,9 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
   stays culled.
 - View and projection come from `scene::ResolveCamera`. A second derivation
   disagrees about handedness or depth and shows up as z-fighting.
+- Parallel rays have no eye. Shade, fade and pick detail from `ViewInput::Viewer`, a
+  point far behind the picture. A ray or a march in a shader starts at `RayOrigin`
+  (`projection.glsl`), and the sky is looked up through `Prepared.SkyViewProjection`.
 - Instance scale may be uneven. Normals are rotated against the reciprocal scale.
   An axis-aligned normal hides a mistake, so check a scaled sphere.
 
@@ -230,6 +233,15 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
   a hit.
 - A new retained layer adds a row to Studio's `Cascaded Cache Hits` view and a test
   of its upward cascade.
+
+## Particles of the interface
+
+- `InterfacePass` turns `SubmitParticles` into quads in buffers of their own at each
+  `Prepare`. They have no part in the list's signature, so a new frame of them leaves the
+  mesh, its buffers and the retained pictures of other collectors alone. A collector with
+  an emitter in it is drawn directly and not retained.
+- Their batch has no indices. `ParticlesOf` finds its quads, and a batch without any is
+  skipped.
 
 ## Debug panels
 

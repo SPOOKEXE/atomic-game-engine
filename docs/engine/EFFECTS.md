@@ -51,7 +51,7 @@ It follows from the class of its `Target`:
 
 | Target | What happens |
 |---|---|
-| `ParticleEmitter` | `Count` particles at once. With a `Duration`, its own `Rate` for that long. |
+| `ParticleEmitter`, `ParticleEmitter2D` | `Count` particles at once. With a `Duration`, its own `Rate` for that long. |
 | `Beam`, `Trail`, a light | On for `Duration`, then out over `FadeTime`. |
 | `ProjectedDecal` | One stamp where the decal is. |
 | `Sound` | Played from its start. |

@@ -43,13 +43,16 @@ TEST_CASE("a server admits only clients proving an allowed play identity", "[ser
 	SECTION("the admitted identity joins") {
 		Remote remote;
 		REQUIRE(remote.Start(4, {}, restriction, &allowed));
-		REQUIRE(remote.Join(400));
+		REQUIRE(remote.Join());
 	}
 
 	SECTION("a different valid identity is rejected") {
 		Remote remote;
 		REQUIRE(remote.Start(4, {}, restriction, &other));
-		CHECK_FALSE(remote.Join(100));
+		// Let in, and then given nothing. Without the first half this passes on a
+		// server that is not listening yet.
+		REQUIRE(remote.Admit());
+		CHECK_FALSE(remote.Join(0.5));
 		CHECK_FALSE(remote.Link->Joined());
 		CHECK(remote.Entities() == 0);
 	}
@@ -57,10 +60,44 @@ TEST_CASE("a server admits only clients proving an allowed play identity", "[ser
 	SECTION("an anonymous client is rejected") {
 		Remote remote;
 		REQUIRE(remote.Start(4, {}, restriction));
-		CHECK_FALSE(remote.Join(100));
+		REQUIRE(remote.Admit());
+		CHECK_FALSE(remote.Join(0.5));
 		CHECK_FALSE(remote.Link->Joined());
 		CHECK(remote.Entities() == 0);
 	}
+}
+
+TEST_CASE(
+	"a link opened before the server listens is opened again, and a refusal is not", "[server][replication]"
+) {
+	if (!ServerAvailable()) {
+		SKIP("the server program is not built into this preset");
+	}
+
+	// Nobody listens until the client has given up on its first link.
+	Remote early;
+	REQUIRE(early.Connect(FreePort()));
+	const auto since = std::chrono::steady_clock::now();
+	while (early.Opened < 2 && std::chrono::steady_clock::now() - since < std::chrono::seconds(10)) {
+		early.Tick();
+		std::this_thread::sleep_for(std::chrono::milliseconds(2));
+	}
+	REQUIRE(early.Opened == 2);
+	REQUIRE(early.Child.Start(
+		ServerProgram(),
+		{"--listen", std::to_string(early.Port), "--entities", "4", "--tick-rate", "60", "--seconds", "60"}
+	));
+	REQUIRE(early.Join());
+
+	// A server that is not the one this client pinned. It is there and it answers,
+	// so the first link is the last one and nothing waits for the limit.
+	Remote pinned;
+	pinned.Connecting.ServerIdentity = Identity(0x73).Public();
+	REQUIRE(pinned.Connect(early.Port));
+	CHECK_FALSE(pinned.Join());
+	CHECK(pinned.Link->Rejected());
+	CHECK(pinned.Opened == 1);
+	CHECK(engine::core::Clock::Seconds() - pinned.FirstOpenedAt < Remote::JOIN_SECONDS / 2);
 }
 
 TEST_CASE("a client joins a separate server and receives its live Part stream", "[server][replication]") {
@@ -71,7 +108,7 @@ TEST_CASE("a client joins a separate server and receives its live Part stream", 
 	Remote remote;
 	REQUIRE(remote.Start(64));
 	// Polling admits the client without submitting movement input.
-	REQUIRE(remote.Join(400));
+	REQUIRE(remote.Join());
 
 	// Check the Parts within the authored field: Workspace also owns a
 	// Transform, and Velocity lives in each Part's attribute table.
@@ -187,7 +224,7 @@ TEST_CASE("a replication rate thins the stream without slowing the world", "[ser
 	// waits for a published tick, so a client joining through a throttled
 	// stream is exactly the case the `Flush`-instead-of-`Publish` split could
 	// have broken - it would hang here rather than fail an assertion below.
-	REQUIRE(remote.Join(600));
+	REQUIRE(remote.Join());
 
 	uint64_t previous = remote.Link->Applied();
 	uint64_t advanced = 0;
@@ -236,10 +273,10 @@ TEST_CASE("a world too big for one datagram still streams", "[server][replicatio
 	Remote remote;
 	REQUIRE(remote.Start(2000));
 	// The full scene includes Part geometry and per-Part Velocity attributes.
-	// Concurrent dev checks can spend over ten seconds joining this scene.
-	// Allow 24 seconds for the full blob, within the child server's 30-second life.
+	// Concurrent dev checks can spend over ten seconds joining this scene, which
+	// is what `Remote::JOIN_SECONDS` leaves room for.
 	const auto joiningSince = std::chrono::steady_clock::now();
-	const bool joined = remote.Join(6000);
+	const bool joined = remote.Join();
 	const auto joiningMilliseconds =
 		std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - joiningSince)
 			.count();
@@ -333,8 +370,6 @@ TEST_CASE("what ReplicatedFirst holds arrives before the world it covers", "[ser
 	};
 
 	Remote remote;
-	REQUIRE(remote.Start(0, scene.string()));
-
 	int prefaces = 0;
 	bool joinedThen = true;
 	bool screenThen = false;
@@ -351,16 +386,19 @@ TEST_CASE("what ReplicatedFirst holds arrives before the world it covers", "[ser
 	//
 	// `Replica::OnPreface` runs before anything of the world has been applied,
 	// so what the closure sees is the preface and nothing else by construction.
-	remote.Link->OnPreface([&](Store &world) {
-		prefaces++;
-		joinedThen = remote.Link->Joined();
-		screenThen = holdsScreen(world);
+	remote.Prepare = [&](Connector &link) {
+		link.OnPreface([&](Store &world) {
+			prefaces++;
+			joinedThen = remote.Link->Joined();
+			screenThen = holdsScreen(world);
 
-		entitiesThen = 0;
-		world.EachEntity([&](Entity) { entitiesThen++; });
-	});
+			entitiesThen = 0;
+			world.EachEntity([&](Entity) { entitiesThen++; });
+		});
+	};
+	REQUIRE(remote.Start(0, scene.string()));
 
-	REQUIRE(remote.Join(1200));
+	REQUIRE(remote.Join());
 
 	// Once. A second would mean the server re-declared a preface mid-join,
 	// which would put a loading screen back over a world already being drawn.
@@ -386,4 +424,61 @@ TEST_CASE("what ReplicatedFirst holds arrives before the world it covers", "[ser
 
 	std::error_code ignored;
 	std::filesystem::remove(scene, ignored);
+}
+
+TEST_CASE(
+	"a client's small hostile delta does not hold the server's tick", "[server][replication][hostile]"
+) {
+	if (!ServerAvailable()) {
+		SKIP("the server program is not built into this preset");
+	}
+
+	// Each names a curve of four billion keypoints in a few bytes. The server
+	// refuses the row whatever it holds, and must not read it to find out.
+	engine::core::ByteWriter values;
+	std::string component;
+	SECTION("in a component no client may write") {
+		component = "effects.Beam";
+		values.WriteUInt32(0xFFFFFFFFu);
+	}
+	SECTION("in an attribute") {
+		component = "ecs.AttributeTable";
+		values.WriteUInt16(1 << 1);
+		values.WriteName(Name("Curve"));
+		values.WriteUInt8(static_cast<uint8_t>(engine::ecs::PropertyType::NumberSequence));
+		values.WriteUInt32(0xFFFFFFFFu);
+	}
+
+	Remote remote;
+	REQUIRE(remote.Start(4));
+	REQUIRE(remote.Join());
+	const Entity workspace = remote.World.FindFirstRoot("Workspace");
+	REQUIRE(workspace != engine::ecs::NULL_ENTITY);
+
+	// How long the stream takes to move on by half a second of ticks.
+	const auto advance = [&remote] {
+		constexpr uint64_t TICKS = 30;
+		constexpr double LIMIT = 15.0;
+		const uint64_t from = remote.Link->Applied();
+		const auto since = std::chrono::steady_clock::now();
+		double seconds = 0.0;
+		while (seconds < LIMIT && remote.Link->Applied() < from + TICKS) {
+			remote.Tick();
+			std::this_thread::sleep_for(std::chrono::milliseconds(2));
+			seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - since).count();
+		}
+		return seconds;
+	};
+	CHECK(advance() < 5.0);
+
+	engine::replication::Delta delta;
+	delta.Tick = remote.Link->Applied() + 1;
+	delta.Final = true;
+	engine::replication::ComponentDelta &hostile = delta.Components.emplace_back();
+	hostile.Component = Name(component);
+	hostile.Entities = {workspace};
+	hostile.Values = values.TakeBytes();
+	REQUIRE(remote.Link->SubmitState(delta, remote.Now));
+	CHECK(advance() < 5.0);
+	CHECK(remote.Child.Poll().Alive());
 }

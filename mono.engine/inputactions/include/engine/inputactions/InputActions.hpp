@@ -1,0 +1,624 @@
+#pragma once
+
+// The input of one world's local players, from devices to named actions.
+//
+// A resource on a client's world. The host feeds it physical events once a
+// frame, `input-actions` samples it at the start of every tick and
+// `input-actions.frame` before the frame's scripts, and scripts, the character
+// controls and Studio read it.
+//
+// **Changes wait for a barrier.** A map, profile or context changed from a script
+// takes effect at the start of the next tick, never halfway through an
+// evaluation.
+//
+// **Steady evaluation allocates nothing.** A map or profile commit, a hotplug
+// and a rebinding do.
+//
+// It is local to the client: it is not saved, replicated or part of a
+// simulation's state. What crosses to an authority is the intent made of it.
+//
+// @tier L8 · shared
+
+#include <engine/inputactions/Device.hpp>
+#include <engine/inputactions/Map.hpp>
+#include <engine/inputactions/Profile.hpp>
+#include <engine/inputactions/State.hpp>
+
+#include <array>
+#include <bitset>
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace engine::inputactions {
+
+	// One field of a source of virtual controls.
+	//
+	// @since v0.28
+	struct SourceField {
+		// The last part of the control's path.
+		std::string Name;
+		// What it holds.
+		ValueKind Kind = ValueKind::Boolean;
+	};
+
+	// A source of virtual controls: an on-screen stick, a script's device, a
+	// bridge or a test. Each field is `virtual/<Definition>/<Instance>/<Name>`.
+	//
+	// @since v0.28
+	struct SourceDescription {
+		// The first two parts of every field's path.
+		//@{
+		std::string Definition;
+		std::string Instance;
+		//@}
+		// One to `MAXIMUM_SOURCE_FIELDS` fields.
+		std::vector<SourceField> Fields;
+		// The local player it drives, or `NO_SLOT` to wait for an assignment.
+		uint8_t Slot = 0;
+		// Who produces it, for traces.
+		EventOrigin Origin = EventOrigin::Script;
+	};
+
+	// The most producers one write carries: the hardware and one automation.
+	inline constexpr size_t MAXIMUM_INPUT_SOURCES = 2;
+
+	// One producer of physical events, such as a translator.
+	//
+	// The first is the hardware, and its gamepads are the world's. A later one shares
+	// the keyboard, the mouse and the touch screen.
+	//
+	// **A control is let go of when nobody holds it.** While another source still does,
+	// neither a release nor a `Cancel` of this one says anything. After that a release
+	// completes an action and a `Cancel` cancels it, whichever source it came from. A
+	// later source that is missing from a write has been taken away, which cancels what
+	// it held.
+	//
+	// The gamepads of a later source are heard from the controller row, because the host
+	// chooses which place they take there. A press of one that begins and ends between
+	// two writes of that row is therefore not heard.
+	//
+	// The host merges what a source holds into the world's rows, which stay the
+	// authority, and keeps each source at one place in the list: the event numbers of
+	// each are counted apart. Within a write the first source's events come first.
+	//
+	// @since v0.28
+	struct InputSource {
+		// Its devices, or null for none.
+		const DeviceRegistry *Devices = nullptr;
+		// What they did since the last write, in order.
+		std::span<const PhysicalEvent> Events;
+	};
+
+	// What a host knows at one input write.
+	//
+	// The three world rows are always the authority on what is held: whatever the
+	// events say, a level that disagrees with them is corrected. So a host masks a
+	// key by clearing its row, and a test that writes only rows drives actions.
+	//
+	// @since v0.28
+	struct HostInput {
+		// The keyboard and mouse row, or null.
+		//
+		// arch-waiver ecs-copy: borrowed for one `Feed` from the store that owns
+		// it, because this class knows no store. Nothing keeps it.
+		const scene::InputState *Input = nullptr;
+		// The gamepad row, or null.
+		//
+		// arch-waiver ecs-copy: borrowed for one `Feed`, as `Input` is.
+		const scene::ControllerState *Controllers = nullptr;
+		// The touch row, or null.
+		//
+		// arch-waiver ecs-copy: borrowed for one `Feed`, as `Input` is.
+		const scene::TouchState *Touches = nullptr;
+		// Who produced this write's input. See `InputSource`.
+		std::array<InputSource, MAXIMUM_INPUT_SOURCES> Sources{};
+		// Which devices this world hears. Events of the others are dropped.
+		//@{
+		bool Keyboard = true;
+		bool Pointer = true;
+		bool Gamepads = true;
+		//@}
+		// Keys the rows show held for this write alone, so that a script sees a tap
+		// `Events` already has both ends of.
+		scene::KeyBits Tapped;
+		// Whether the pointer row's motion and wheel are new and nothing in `Events`
+		// says them.
+		bool RowMotion = false;
+		// The adapter's clock at this write, or zero without one.
+		uint64_t Nanoseconds = 0;
+		// The simulation time the previous write's clock stands for: the last tick's
+		// end plus the frame's remainder.
+		double PresentSeconds = 0.0;
+		// Whether a typed key goes to a text box.
+		bool Typing = false;
+		// Whether the interface takes a press or a wheel at a point.
+		std::function<bool(const core::Vector2 &)> InterfaceTakes;
+	};
+
+	// What one action reads as.
+	//
+	// @since v0.28
+	struct ActionReading {
+		// Whether the map has the action.
+		bool Known = false;
+		// The typed value: neutral while its context is not live. Within a tick, a
+		// Boolean that was pressed and released since the last one reads true.
+		ActionValue Value;
+		// Where it stands.
+		ActionPhase Phase = ActionPhase::Waiting;
+		// How often it performed and completed this tick.
+		//@{
+		uint8_t Performed = 0;
+		uint8_t Completed = 0;
+		//@}
+		// The control behind the value, or none.
+		ControlId Control;
+		// The binding's id, empty without one.
+		std::string_view Binding;
+	};
+
+	// What went wrong or was dropped, for a monitor.
+	//
+	// @since v0.28
+	struct InputCounters {
+		// Events applied to the tick view.
+		uint64_t Events = 0;
+		// Events of a device that had gone, and values that were not numbers.
+		//@{
+		uint64_t Stale = 0;
+		uint64_t Refused = 0;
+		//@}
+		// Times the queue was full, each of which released every control.
+		uint64_t Overflows = 0;
+		// Context pushes and sources over a limit.
+		uint64_t OverLimit = 0;
+		// The most events that ever waited for a tick.
+		uint32_t HighWater = 0;
+		// Contexts and sources taken back from an owner that ended.
+		uint32_t Released = 0;
+		// Full evaluations run.
+		uint64_t Passes = 0;
+	};
+
+	// One event as the trace shows it.
+	//
+	// @since v0.28
+	struct TracedEvent {
+		// The event.
+		PhysicalEvent Event;
+		// The tick that consumed it.
+		uint64_t Tick = 0;
+		// The player it went to, or `NO_SLOT`.
+		uint8_t Slot = NO_SLOT;
+		// Whether some binding of that player reads the control.
+		bool Bound = false;
+		// Whether the interface had taken it.
+		bool Processed = false;
+		// From the event to the end of the tick that took it, in simulation time. That
+		// is the part of an input's delay this class adds. Negative for an event that
+		// came without a time.
+		double WaitedSeconds = -1.0;
+		// From the event to the host's last write before that tick ran, by the host's
+		// clock. A slow frame is in this one. Negative as above.
+		double ReachedSeconds = -1.0;
+	};
+
+	// How long a number of events waited, in seconds. Nearest rank, so each number is a
+	// wait that happened.
+	//
+	// @since v0.28
+	struct WaitSpread {
+		// Events that carried a time.
+		size_t Events = 0;
+		// What so many of a hundred events waited at most, and the longest.
+		//@{
+		double P50 = 0.0;
+		double P95 = 0.0;
+		double P99 = 0.0;
+		double Worst = 0.0;
+		//@}
+	};
+
+	// Both waits of the events a trace holds, the last `TRACE_CAPACITY` of them.
+	//
+	// @since v0.28
+	struct TracedWaits {
+		// `TracedEvent::ReachedSeconds`: until the tick could begin.
+		WaitSpread ToTick;
+		// `TracedEvent::WaitedSeconds`: until the end of the time the tick stands for.
+		WaitSpread ToTickEnd;
+	};
+
+	// The named actions of one client's players.
+	//
+	// @since v0.28
+	class InputActions {
+	  public:
+		// One player, with the engine's default map.
+		InputActions();
+
+		// --- the map -----------------------------------------------------------
+
+		// Puts a layer over the engine's default map, replacing the one of the same
+		// owner. Layers apply by rising order, then owner.
+		//
+		// @return False, with the reasons, when the layers together are not a map.
+		//         The old layers then stay.
+		bool
+		SetLayer(std::string_view owner, int32_t order, MapDefinition map, std::vector<MapIssue> &issues);
+
+		// Takes a layer away.
+		//
+		// @return Whether there was one.
+		bool RemoveLayer(std::string_view owner);
+
+		// A layer's definition, or null.
+		const MapDefinition *Layer(std::string_view owner) const;
+
+		// All layers as one map, before any profile. Committed at the next tick.
+		const MapDefinition &Map() const {
+			return Merged;
+		}
+
+		// The map with a player's own controls laid over it, for prompts and settings.
+		// The same as `Map` when nobody is there. Valid until the map or a profile
+		// changes.
+		const MapDefinition &MapOf(uint8_t slot);
+
+		// Moves on every change of the map.
+		uint32_t MapRevision() const {
+			return Revision;
+		}
+
+		// --- players -----------------------------------------------------------
+
+		// Adds or removes a local player. The first is always here. Removing one
+		// cancels its actions and leaves its devices without a player.
+		//
+		// @return Whether anything changed.
+		//@{
+		bool ActivateSlot(uint8_t slot);
+		bool DeactivateSlot(uint8_t slot);
+		//@}
+
+		// One player's state, or null when nobody is there.
+		const SlotState *Slot(uint8_t slot) const;
+
+		// Gives a device to a player, or to nobody with `NO_SLOT`. What it holds
+		// down must be let go before it does anything for its new player.
+		//
+		// @return False for a stale device or a player who is not here.
+		bool AssignDevice(DeviceHandle device, uint8_t slot);
+
+		// Every device this world has heard of.
+		const DeviceRegistry &Devices() const {
+			return Registry;
+		}
+
+		// Replaces a player's profile.
+		//
+		// @return False when nobody is there.
+		bool SetProfile(uint8_t slot, InputProfile profile);
+
+		// --- contexts ----------------------------------------------------------
+
+		// Makes a context live until its token is popped.
+		//
+		// @param priority Instead of the map's, when given.
+		// @param owner    Whatever `ReleaseOwner` will be called with, or zero.
+		// @return The token, or zero for an unknown context or a full stack.
+		uint64_t PushContext(
+			uint8_t slot,
+			std::string_view name,
+			std::optional<int32_t> priority = {},
+			uint64_t owner = 0,
+			std::string_view ownerName = {}
+		);
+
+		// Ends one push.
+		//
+		// @return Whether the token was live.
+		bool PopContext(uint64_t token);
+
+		// Turns a context on or off without a token, instead of the map's default.
+		//
+		// @return False for an unknown context or player.
+		bool EnableContext(uint8_t slot, std::string_view name, bool enabled);
+
+		// Ends every push and source of an owner.
+		void ReleaseOwner(uint64_t owner);
+
+		// --- virtual controls --------------------------------------------------
+
+		// Adds a source of virtual controls.
+		//
+		// @param owner Whatever `ReleaseOwner` will be called with, or zero.
+		// @return An invalid handle for a bad description, a path that is taken, or
+		//         a full device table.
+		DeviceHandle OpenSource(const SourceDescription &source, uint64_t owner = 0);
+
+		// Publishes one field. The next tick sees every value published before it,
+		// in order.
+		//
+		// @param nanoseconds The adapter's clock, or zero for now.
+		// @return False for a stale handle, an unknown field, a value of another
+		//         kind, or one that is not a number.
+		bool Publish(DeviceHandle source, uint8_t field, const ActionValue &value, uint64_t nanoseconds = 0);
+
+		// The index of a field by name, or nothing.
+		std::optional<uint8_t> FieldOf(DeviceHandle source, std::string_view name) const;
+
+		// Lets go of everything a source holds and cancels what it was doing.
+		bool CancelSource(DeviceHandle source);
+
+		// Removes a source.
+		bool CloseSource(DeviceHandle source);
+
+		// --- evaluation --------------------------------------------------------
+
+		// Takes one input write.
+		void Feed(const HostInput &host);
+
+		// Samples one tick: commits what changed, applies the events due by
+		// `elapsedSeconds`, and evaluates.
+		void AdvanceTick(double elapsedSeconds);
+
+		// Evaluates the frame view from the newest levels and the motion since the
+		// last call.
+		//
+		// @param pointerMotion The motion scripts see this frame, or nothing for
+		//                      what was fed.
+		void AdvanceFrame(std::optional<core::Vector2> pointerMotion = {});
+
+		// Ticks sampled so far.
+		uint64_t Tick() const {
+			return TickNumber;
+		}
+
+		// --- reading -----------------------------------------------------------
+
+		// One action. Between `AdvanceFrame` and the next tick this is the frame
+		// view, and otherwise the tick's sample.
+		ActionReading Read(uint8_t slot, core::Name action) const;
+
+		// The same from the tick view, whenever it is asked.
+		ActionReading ReadTick(uint8_t slot, core::Name action) const;
+
+		// Transitions of the tick view, all players in one order.
+		const Ring<ActionTransition, TRANSITION_CAPACITY> &Transitions() const {
+			return Happened;
+		}
+
+		// Device changes, in order.
+		const Ring<DeviceNotice, 64> &Notices() const {
+			return Noticed;
+		}
+
+		// What was dropped or refused.
+		const InputCounters &Counters() const {
+			return Counts;
+		}
+
+		// Records consumed events while on. Off, nothing is kept.
+		//@{
+		void SetTracing(bool on);
+		bool Tracing() const {
+			return TraceOn;
+		}
+		const std::vector<TracedEvent> &Trace() const {
+			return Traced;
+		}
+		uint64_t TraceWritten() const {
+			return TracedCount;
+		}
+		// How long the events it holds waited. Sorts them, so ask when somebody looks.
+		TracedWaits TraceWaits() const;
+		//@}
+
+		// --- rebinding ---------------------------------------------------------
+
+		// What a rebinding waits for.
+		struct RebindOptions {
+			// Which control of a composite, in `PartNamesOf` order.
+			uint8_t Part = 0;
+			// Ticks before it gives up.
+			uint32_t TimeoutTicks = 600;
+			// Device kinds that may answer, as bits, or zero for the binding's
+			// scheme.
+			uint8_t Devices = 0;
+			// Whether Escape ends it rather than being captured.
+			bool EscapeCancels = true;
+		};
+
+		// Starts capturing a control for one binding. The player's actions are
+		// quiet until it ends, and the captured press performs nothing.
+		//
+		// @param binding The binding's id, or empty for the first.
+		// @param reason  Why not, when it fails.
+		bool BeginRebind(
+			uint8_t slot,
+			std::string_view action,
+			std::string_view binding,
+			const RebindOptions &options,
+			std::string &reason
+		);
+
+		// Decides a conflict.
+		//
+		// @return False when none is waiting.
+		bool ResolveRebind(uint8_t slot, ConflictPolicy policy);
+
+		// Ends a rebinding with nothing changed.
+		//
+		// @return Whether one was running.
+		bool CancelRebind(uint8_t slot);
+
+		// Binds without a capture, for a settings screen that already knows the
+		// control, as `MapOf` names it. Conflicts are the caller's to look up.
+		//
+		// @return False, with the reason, when the control does not fit.
+		bool SetBinding(uint8_t slot, BindingOverride changed, std::string &reason);
+
+	  private:
+		struct Queued {
+			PhysicalEvent Event;
+			double Due = 0.0;
+			bool Processed = false;
+		};
+		struct NamedLayer {
+			std::string Owner;
+			int32_t Order = 0;
+			MapDefinition Map;
+		};
+		struct Source {
+			std::vector<ControlId> Controls;
+			std::vector<ValueKind> Kinds;
+			std::vector<std::string> Names;
+			uint64_t Owner = 0;
+			EventOrigin Origin = EventOrigin::Script;
+		};
+		// A place kept for a pad that left, so it comes back to its player.
+		struct Reservation {
+			uint64_t Fingerprint = 0;
+			std::string Guid;
+			uint16_t Vendor = 0;
+			uint16_t Product = 0;
+			uint8_t Slot = 0;
+		};
+		struct Edge {
+			uint16_t Control = NO_INDEX;
+			bool Cancelling = false;
+		};
+		using Levels = std::array<DeviceLevels, MAXIMUM_DEVICES>;
+		struct Evaluation;
+
+		// Feeding.
+		void TakeEvents(const HostInput &host, size_t source);
+		void CancelHeld(size_t source, uint8_t device, double due);
+		void MirrorDevices(const HostInput &host);
+		void RowSays(uint8_t device, size_t bit, bool down);
+		void ReconcileKeys(const HostInput &host);
+		void ReconcilePointer(const HostInput &host);
+		void ReconcilePads(const HostInput &host);
+		void ReconcileTouches(const HostInput &host);
+		void Derive(
+			uint8_t device,
+			ControlId control,
+			PhysicalEventKind kind,
+			const ActionValue &value,
+			bool processed
+		);
+		void Enqueue(const PhysicalEvent &event, double due, bool processed);
+		void ReleaseEverything();
+		double DueOf(uint64_t nanoseconds) const;
+		bool PointerTaken(const HostInput &host) const;
+		void Arrive(uint8_t index, DeviceRecord record, EventOrigin origin);
+		void Depart(uint8_t index, EventOrigin origin, double due);
+		uint8_t SlotForNew(const DeviceRecord &record);
+		void Retire(uint8_t index);
+
+		// Applying one event to one view.
+		void Apply(const Queued &queued, bool frame);
+		void ApplyToSlot(uint8_t index, const Queued &queued, bool frame);
+		void Record(const Queued &queued);
+		bool Capture(uint8_t index, const Queued &queued);
+		void Refresh(uint8_t index, bool frame);
+		ActionValue LevelOf(uint8_t slot, const PlanControl &control, const Levels &levels) const;
+
+		// Committing.
+		// Notes what a modifier going up or down means for the chords it is for, before
+		// its new level is stored.
+		void FollowModifier(
+			ActionView &view, const Plan &plan, uint16_t control, const ActionValue &level, bool cancelled
+		) const;
+		// Ends what kept a chord's modifiers held after they were let go.
+		static void SpendModifiers(ActionView &view, const Plan &plan, const PlanBinding &binding);
+
+		void Commit();
+		void InstallPlan(uint8_t index);
+		void RebuildOrder(uint8_t index);
+		void Gate(SlotState &slot);
+		void Silence(uint8_t index);
+
+		// Evaluating.
+		void Pass(uint8_t index, bool frame, const Edge &edge);
+		void Emit(uint8_t index, const PlanAction &action, const ActionState &state, TransitionKind kind);
+		ActionReading
+		ReadView(const SlotState &slot, const ActionView &view, core::Name action, bool sampled) const;
+
+		// Rebinding.
+		void EndRebind(SlotState &slot, RebindPhase phase);
+		bool CommitCapture(uint8_t index);
+
+		std::vector<NamedLayer> Layers;
+		MapDefinition Merged;
+		uint32_t Revision = 1;
+
+		DeviceRegistry Registry;
+		std::array<Source, MAXIMUM_DEVICES> Sources;
+		std::vector<Reservation> Reserved;
+		std::array<SlotState, MAXIMUM_SLOTS> Slots;
+		// `MapOf`'s answers, and the revisions they were made from.
+		struct BoundMap {
+			uint32_t Map = 0;
+			uint32_t Profile = 0;
+			MapDefinition Definition;
+		};
+		std::array<BoundMap, MAXIMUM_SLOTS> Bound;
+
+		std::vector<Queued> Queue;
+		size_t QueueFirst = 0;
+		size_t QueueCount = 0;
+		double LastDue = 0.0;
+		uint64_t PreviousNanoseconds = 0;
+		// What each source of the host was heard to do.
+		struct SourceProgress {
+			// The last event read.
+			uint64_t Sequence = 0;
+			// The keys and mouse buttons it holds, by `ControlDescription::Index`.
+			std::array<std::bitset<256>, 2> Held;
+		};
+		std::array<SourceProgress, MAXIMUM_INPUT_SOURCES> Heard;
+		double PresentSeconds = 0.0;
+		// The end of the tick being sampled.
+		double TickEnd = 0.0;
+		uint64_t TouchesRead = 0;
+		uint32_t PrimaryContact = 0;
+		bool TouchesPrimed = false;
+		// Where each logical key was last seen on the board, by key ordinal, or zero.
+		std::array<uint8_t, static_cast<size_t>(scene::KeyCode::KeyboardCount)> PlaceOfKey{};
+
+		Levels TickLevels;
+		Levels FrameLevels;
+
+		uint64_t TickNumber = 0;
+		uint64_t NextToken = 1;
+		uint32_t NextOrder = 1;
+		bool InFrame = false;
+		bool Focused = true;
+
+		Ring<ActionTransition, TRANSITION_CAPACITY> Happened;
+		Ring<DeviceNotice, 64> Noticed;
+		InputCounters Counts;
+		bool TraceOn = false;
+		std::vector<TracedEvent> Traced;
+		uint64_t TracedCount = 0;
+	};
+
+	// The map every client starts from: `Move`, `Jump`, `Look`, `PointerLook`,
+	// `Zoom`, `ZoomStep`, `ShiftLock` and `Fire`, bound as the engine's own
+	// controls always were. A project's map lies over it.
+	const MapDefinition &DefaultMap();
+
+	// The controls the default map gives a touch screen, published by the default
+	// touch interface.
+	//@{
+	inline constexpr std::string_view TOUCH_DEFINITION = "TouchControls";
+	inline constexpr std::string_view TOUCH_INSTANCE = "Main";
+	//@}
+}

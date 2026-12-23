@@ -14,6 +14,7 @@
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "pipeline/RenderCounters.hpp"
 #include "resources/MaterialSamplerAdmission.hpp"
+#include "resources/ShaderAdmission.hpp"
 #include "resources/ShaderBinary.hpp"
 #include "resources/StartupCompilation.hpp"
 
@@ -1727,28 +1728,70 @@ namespace engine::render {
 			info.entrypoint = Binary.EntryPoint;
 			info.format = Binary.Format;
 			info.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
-			info.num_samplers = SURFACE_FRAGMENT_SAMPLERS;
-			info.num_uniform_buffers = 3;
+			info.num_samplers = SURFACE_FRAGMENT_SLOTS.Samplers;
+			info.num_uniform_buffers = SURFACE_FRAGMENT_SLOTS.Uniforms;
 			SDL_GPUShader *shader = SDL_CreateGPUShader(Device, &info);
 			if (shader == nullptr) ENGINE_ERROR("shader '{}': {}", name.Text(), SDL_GetError());
 			return shader;
 		};
-		SDL_GPUShader *fragment = create(spirv);
-		if (fragment == nullptr) return false;
-
 		// A `Vertex` hook replaces the engine's vertex stages. Each keeps the
 		// storage it reads and adds the material's values after its own uniforms.
 		ShaderVariant variant;
+		constexpr std::array<uint32_t, 4> UNIFORMS{2, 3, 2, 3};
+		// The full-format stages also read the post-skin stage's rows.
+		constexpr std::array<uint32_t, 4> STORAGE{6, 5, 6, 5};
+		constexpr std::array<const char *, 4> PROGRAMS{
+			" vertex stage", " packed vertex stage", " shadow vertex stage", " packed shadow vertex stage"
+		};
+		const bool hookFits = vertexWords.empty() || (vertexWords.size() == variant.Vertex.size() && !toMsl);
+
+		// **Every program before any is created, side by side.** A check is about
+		// a millisecond, a deforming shader has six programs, and this is the
+		// render thread. A check touches nothing but its own row, so the join waits
+		// on no other job and on nothing this thread still has to do.
+		struct SlotCheck {
+			std::span<const uint32_t> Words;
+			ShaderStage Stage = ShaderStage::Fragment;
+			ShaderSlots Slots;
+			const char *Program = "";
+			std::optional<std::string> Refused;
+		};
+		std::vector<SlotCheck> checks;
+		checks.push_back({spirv, ShaderStage::Fragment, SURFACE_FRAGMENT_SLOTS, "", {}});
+		for (size_t stage = 0; hookFits && stage < vertexWords.size(); ++stage)
+			checks.push_back(
+				{vertexWords[stage],
+				 ShaderStage::Vertex,
+				 {.StorageBuffers = STORAGE[stage], .Uniforms = UNIFORMS[stage]},
+				 PROGRAMS[stage],
+				 {}}
+			);
+		if (hookFits && !gbufferWords.empty() && GBufferPipeline != nullptr)
+			checks.push_back({gbufferWords, ShaderStage::Fragment, SURFACE_FRAGMENT_SLOTS, "", {}});
+		parallel::Jobs::For(
+			checks.size(),
+			1,
+			[&](size_t first, size_t last) {
+				for (size_t index = first; index < last; ++index)
+					checks[index].Refused =
+						AdmitShaderSlots(checks[index].Words, checks[index].Stage, checks[index].Slots);
+			},
+			2
+		);
+		for (const SlotCheck &check : checks) {
+			if (!check.Refused) continue;
+			ENGINE_ERROR("shader '{}'{}: {}", name.Text(), check.Program, *check.Refused);
+			return false;
+		}
+		if (!hookFits) {
+			ENGINE_ERROR("shader '{}': a Vertex hook needs all four SPIR-V stages", name.Text());
+			return false;
+		}
+
+		SDL_GPUShader *fragment = create(spirv);
+		if (fragment == nullptr) return false;
 		variant.Fragment = fragment;
 		if (!vertexWords.empty()) {
-			if (vertexWords.size() != variant.Vertex.size() || toMsl) {
-				ENGINE_ERROR("shader '{}': a Vertex hook needs all four SPIR-V stages", name.Text());
-				ReleaseVariant(variant);
-				return false;
-			}
-			constexpr std::array<uint32_t, 4> UNIFORMS{2, 3, 2, 3};
-			// The full-format stages also read the post-skin stage's rows.
-			constexpr std::array<uint32_t, 4> STORAGE{6, 5, 6, 5};
 			for (size_t stage = 0; stage < variant.Vertex.size(); ++stage) {
 				SDL_GPUShaderCreateInfo info{};
 				info.code = reinterpret_cast<const Uint8 *>(vertexWords[stage].data());
@@ -1760,7 +1803,7 @@ namespace engine::render {
 				info.num_uniform_buffers = UNIFORMS[stage];
 				variant.Vertex[stage] = SDL_CreateGPUShader(Device, &info);
 				if (variant.Vertex[stage] == nullptr) {
-					ENGINE_ERROR("shader '{}' vertex stage: {}", name.Text(), SDL_GetError());
+					ENGINE_ERROR("shader '{}'{}: {}", name.Text(), PROGRAMS[stage], SDL_GetError());
 					ReleaseVariant(variant);
 					return false;
 				}
@@ -1992,7 +2035,11 @@ namespace engine::render {
 	}
 
 	bool Renderer::Impl::GraphShaderCode(
-		const graph::Node &node, ShaderStage stage, std::vector<uint8_t> &bytes, std::string &entryPoint
+		const graph::Node &node,
+		ShaderStage stage,
+		const ShaderSlots &slots,
+		std::vector<uint8_t> &bytes,
+		std::string &entryPoint
 	) const {
 		bytes.clear();
 		entryPoint = Binary.EntryPoint;
@@ -2015,12 +2062,16 @@ namespace engine::render {
 			if (const auto held = GraphShaders.find(std::string(shaderName)); held != GraphShaders.end()) {
 				for (const GraphShaderModule &module : held->second) {
 					if (module.Stage != stage) continue;
+					std::vector<uint32_t> words(module.SpirV.size() / sizeof(uint32_t));
+					std::memcpy(words.data(), module.SpirV.data(), words.size() * sizeof(uint32_t));
+					if (const auto refused = AdmitShaderSlots(words, stage, slots)) {
+						ENGINE_WARN("graph shader '{}' for '{}': {}", shaderName, node.Name.Text(), *refused);
+						return false;
+					}
 					if (Binary.Form == resources::ShaderForm::Msl) {
 						if (!module.Msl.empty()) {
 							bytes = module.Msl;
 						} else {
-							std::vector<uint32_t> words(module.SpirV.size() / sizeof(uint32_t));
-							std::memcpy(words.data(), module.SpirV.data(), words.size() * sizeof(uint32_t));
 							msl::Translation translated = msl::Translate(words);
 							if (translated.Failed) {
 								ENGINE_WARN(
@@ -2059,6 +2110,10 @@ namespace engine::render {
 		const ShaderCompilation compiled = compiler.Compile(*source, stage, node.Name.Text());
 		if (compiled.Failed) {
 			ENGINE_WARN("shader for '{}': {}", node.Name.Text(), compiled.Error);
+			return false;
+		}
+		if (const auto refused = AdmitShaderSlots(compiled.SpirV, stage, slots)) {
+			ENGINE_WARN("shader for '{}': {}", node.Name.Text(), *refused);
 			return false;
 		}
 
@@ -2105,15 +2160,16 @@ namespace engine::render {
 		std::vector<uint8_t> bytes;
 		std::string entryPoint;
 		SDL_GPUShader *fragment = nullptr;
-		if (GraphShaderCode(node, ShaderStage::Fragment, bytes, entryPoint)) {
+		const ShaderSlots slots{.Samplers = samplers, .Uniforms = 1};
+		if (GraphShaderCode(node, ShaderStage::Fragment, slots, bytes, entryPoint)) {
 			SDL_GPUShaderCreateInfo shader{};
 			shader.code = bytes.data();
 			shader.code_size = bytes.size();
 			shader.entrypoint = entryPoint.c_str();
 			shader.format = Binary.Format;
 			shader.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
-			shader.num_samplers = samplers;
-			shader.num_uniform_buffers = 1;
+			shader.num_samplers = slots.Samplers;
+			shader.num_uniform_buffers = slots.Uniforms;
 			fragment = SDL_CreateGPUShader(Device, &shader);
 			if (fragment == nullptr) {
 				ENGINE_WARN("fragment shader for '{}': {}", node.Name.Text(), SDL_GetError());
@@ -2176,7 +2232,13 @@ namespace engine::render {
 		std::vector<uint8_t> bytes;
 		std::string entryPoint;
 		SDL_GPUComputePipeline *built = nullptr;
-		if (GraphShaderCode(node, ShaderStage::Compute, bytes, entryPoint)) {
+		const ShaderSlots slots{
+			.Samplers = samplers,
+			.StorageBuffers = readStorage,
+			.Uniforms = uniforms,
+			.WrittenImages = storage
+		};
+		if (GraphShaderCode(node, ShaderStage::Compute, slots, bytes, entryPoint)) {
 			SDL_GPUComputePipelineCreateInfo info{};
 			info.code = bytes.data();
 			info.code_size = bytes.size();
@@ -2348,6 +2410,12 @@ namespace engine::render {
 				}
 			}
 			if (module.SpirV.empty() || module.SpirV.size() % sizeof(uint32_t) != 0) continue;
+			std::vector<uint32_t> words(module.SpirV.size() / sizeof(uint32_t));
+			std::memcpy(words.data(), module.SpirV.data(), module.SpirV.size());
+			if (const auto refused = AdmitShaderModule(words, module.Stage, module.EntryPoint)) {
+				failure = variant.Stage + " variant '" + variant.Name + "' " + *refused;
+				return false;
+			}
 			modules.push_back(std::move(module));
 		}
 		if (modules.empty()) {

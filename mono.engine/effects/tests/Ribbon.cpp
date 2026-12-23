@@ -2,6 +2,8 @@
 // the same writer for a world snapshot and for the wire. The points a trail has
 // recorded are `TrailHistory` and belong to one run on one machine.
 
+#include "HostileRows.hpp"
+
 #include <engine/core/Bytes.hpp>
 #include <engine/core/types/CFrame.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -17,9 +19,11 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 
 TEST_SUITE_ID("engine.effects.ribbon")
 
@@ -306,4 +310,77 @@ TEST_CASE(
 	original.Runs.front().Count = UINT32_MAX;
 	CHECK_FALSE(effects::FaceRibbonVertices(original.Vertices, original.Runs, {}, child));
 	CHECK(child.front().Position == beforeRefusal);
+}
+
+TEST_CASE("ribbons and face images arrive as a script could set them", "[effects][hostile]") {
+	using namespace engine::effects::testing;
+	CheckHeldToSetters<Trail>(
+		"Trail", "effects.Trail", {{&Trail::Lifetime, "Lifetime"}, {&Trail::MinimumAngle, "MinLength"}}
+	);
+	CheckHeldToSetters<Decal>(
+		"Decal", "effects.Decal", {{&Decal::Transparency, "Transparency"}}, {{&Decal::ZIndex, "ZIndex"}}
+	);
+	CheckHeldToSetters<Texture>(
+		"Texture",
+		"effects.Texture",
+		{{&Texture::Transparency, "Transparency"},
+		 {&Texture::StudsPerTileU, "StudsPerTileU"},
+		 {&Texture::StudsPerTileV, "StudsPerTileV"}},
+		{{&Texture::ZIndex, "ZIndex"}}
+	);
+
+	// These have no range of their own, and must be numbers all the same.
+	constexpr float INFINITE = std::numeric_limits<float>::infinity();
+	for (const float value : {std::numeric_limits<float>::quiet_NaN(), INFINITE, -INFINITE}) {
+		INFO(value);
+		Beam beam;
+		beam.CurveSize0 = beam.CurveSize1 = beam.Width0 = beam.Width1 = value;
+		beam.TextureSpeed = beam.TextureLength = beam.ZOffset = value;
+		beam.Colour = engine::core::ColorSequence({value, value, value});
+		beam.Transparency = engine::core::NumberSequence(value);
+		const Beam held = ThroughBytes("effects.Beam", beam);
+		CHECK(held.CurveSize0 == Beam{}.CurveSize0);
+		CHECK(held.CurveSize1 == Beam{}.CurveSize1);
+		CHECK(held.Width0 == Beam{}.Width0);
+		CHECK(held.Width1 == Beam{}.Width1);
+		CHECK(held.TextureSpeed == Beam{}.TextureSpeed);
+		CHECK(held.TextureLength == Beam{}.TextureLength);
+		CHECK(held.ZOffset == Beam{}.ZOffset);
+		CHECK(std::isfinite(held.Colour.Evaluate(0.5f).G));
+		CHECK(std::isfinite(held.Transparency.Evaluate(0.5f)));
+		Trail trail;
+		trail.TextureLength = value;
+		CHECK(ThroughBytes("effects.Trail", trail).TextureLength == Trail{}.TextureLength);
+		Texture texture;
+		texture.OffsetStudsU = texture.OffsetStudsV = value;
+		texture.Colour = {value, value, value};
+		const Texture tiled = ThroughBytes("effects.Texture", texture);
+		CHECK(tiled.OffsetStudsU == Texture{}.OffsetStudsU);
+		CHECK(tiled.OffsetStudsV == Texture{}.OffsetStudsV);
+		CHECK(tiled.Colour.R == Texture{}.Colour.R);
+	}
+
+	Decal faceless;
+	faceless.Face = static_cast<engine::scene::NormalId>(6);
+	CHECK(ThroughBytes("effects.Decal", faceless).Face == Decal{}.Face);
+}
+
+TEST_CASE("a ribbon's curves hold no more keypoints than were sent", "[effects][hostile]") {
+	engine::effects::RegisterEffectComponents();
+	for (const char *component : {"effects.Beam", "effects.Trail"}) {
+		const TypeDescriptor &type = Components::Describe(Components::Find(Name(component)));
+		// The gradient comes first and the transparency after it.
+		for (const int huge : {0, 1}) {
+			INFO(component << " curve " << huge);
+			ByteWriter bytes;
+			if (huge == 1) bytes.WriteUInt32(0);
+			bytes.WriteUInt32(0xFFFFFFFFu);
+			alignas(Beam) alignas(Trail) std::byte row[std::max(sizeof(Beam), sizeof(Trail))];
+			type.DefaultConstruct(row, 1);
+			ByteReader reader(bytes.Bytes());
+			type.Read(reader, row, 1);
+			CHECK(reader.Failed());
+			type.Destruct(row, 1);
+		}
+	}
 }

@@ -1,3 +1,5 @@
+#include "RowReading.hpp"
+
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -5,6 +7,7 @@
 #include <engine/ecs/EnumTable.hpp>
 #include <engine/ecs/Property.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/effects/InterfaceParticles.hpp>
 #include <engine/effects/ParticleSystem.hpp>
 #include <engine/effects/ProjectedDecals.hpp>
 #include <engine/effects/Registration.hpp>
@@ -16,6 +19,8 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
+#include <limits>
 #include <string_view>
 
 namespace engine::effects {
@@ -45,33 +50,6 @@ namespace engine::effects {
 			}
 		}
 
-		void ReadSequence(core::ByteReader &reader, core::NumberSequence &sequence) {
-			sequence = core::NumberSequence{};
-			const uint32_t count = reader.ReadUInt32();
-			for (uint32_t index = 0; index < count; index++) {
-				const float time = reader.ReadFloat();
-				const float value = reader.ReadFloat();
-				const float envelope = reader.ReadFloat();
-
-				// **Dropped past capacity rather than refused**, which is the
-				// opposite of what the script constructor does and is right for
-				// the opposite reason: a script writing twenty-one keypoints has
-				// made a mistake worth reporting, and a file holding twenty-one
-				// was written by a build whose cap was higher. Refusing would make
-				// the whole world unloadable over one gradient.
-				if (!sequence.Add(core::NumberKeypoint{time, value, envelope})) {
-					// The curve loads shorter than it was saved and the effect
-					// looks subtly wrong, with nothing to tie it to the load.
-					ENGINE_WARN(
-						"a saved curve of {} keypoints is past this build's capacity; {} were dropped",
-						count,
-						count - sequence.Count
-					);
-					break;
-				}
-			}
-		}
-
 		void WriteGradient(core::ByteWriter &writer, const core::ColorSequence &sequence) {
 			writer.WriteUInt32(sequence.Count);
 			for (uint32_t index = 0; index < sequence.Count; index++) {
@@ -82,26 +60,15 @@ namespace engine::effects {
 			}
 		}
 
-		void ReadGradient(core::ByteReader &reader, core::ColorSequence &sequence) {
-			sequence = core::ColorSequence{};
-			const uint32_t count = reader.ReadUInt32();
-			for (uint32_t index = 0; index < count; index++) {
-				const float time = reader.ReadFloat();
-				const float red = reader.ReadFloat();
-				const float green = reader.ReadFloat();
-				const float blue = reader.ReadFloat();
-				(void)sequence.Add(core::ColorKeypoint{time, core::Color3{red, green, blue}});
-			}
-		}
-
 		void WriteRange(core::ByteWriter &writer, const core::NumberRange &range) {
 			writer.WriteFloat(range.Minimum);
 			writer.WriteFloat(range.Maximum);
 		}
 
-		core::NumberRange ReadRange(core::ByteReader &reader) {
-			const float minimum = reader.ReadFloat();
-			return core::NumberRange{minimum, reader.ReadFloat()};
+		// Reads over a default, which is what each end reads as when it is not a number.
+		void ReadRange(core::ByteReader &reader, core::NumberRange &range) {
+			range.Minimum = reader.ReadFloatWithin(-ANY_NUMBER, ANY_NUMBER, range.Minimum);
+			range.Maximum = reader.ReadFloatWithin(-ANY_NUMBER, ANY_NUMBER, range.Maximum);
 		}
 
 		void WriteEmitters(core::ByteWriter &writer, const void *source, size_t count) {
@@ -166,52 +133,54 @@ namespace engine::effects {
 			auto *emitters = static_cast<ParticleEmitter *>(destination);
 			for (size_t index = 0; index < count; index++) {
 				ParticleEmitter &emitter = emitters[index];
+				emitter = {};
+				const NumberReader number{reader};
 
 				ReadSequence(reader, emitter.Size);
 				ReadSequence(reader, emitter.Transparency);
 				ReadSequence(reader, emitter.Squash);
 				ReadGradient(reader, emitter.Colour);
 
-				emitter.Lifetime = ReadRange(reader);
-				emitter.Speed = ReadRange(reader);
-				emitter.Rotation = ReadRange(reader);
-				emitter.RotationSpeed = ReadRange(reader);
-				emitter.FlipbookFramerate = ReadRange(reader);
+				ReadRange(reader, emitter.Lifetime);
+				ReadRange(reader, emitter.Speed);
+				ReadRange(reader, emitter.Rotation);
+				ReadRange(reader, emitter.RotationSpeed);
+				ReadRange(reader, emitter.FlipbookFramerate);
 
-				emitter.Acceleration.X = reader.ReadFloat();
-				emitter.Acceleration.Y = reader.ReadFloat();
-				emitter.Acceleration.Z = reader.ReadFloat();
-				emitter.SpreadAngle.X = reader.ReadFloat();
-				emitter.SpreadAngle.Y = reader.ReadFloat();
+				number(emitter.Acceleration.X);
+				number(emitter.Acceleration.Y);
+				number(emitter.Acceleration.Z);
+				number(emitter.SpreadAngle.X);
+				number(emitter.SpreadAngle.Y);
 
 				emitter.Texture = reader.ReadName();
-				emitter.MaxParticles = reader.ReadInt32();
+				emitter.MaxParticles = std::clamp(reader.ReadInt32(), 0, 1000000);
 
-				emitter.Rate = reader.ReadFloat();
-				emitter.RateOverDistance = reader.ReadFloat();
-				emitter.Drag = reader.ReadFloat();
-				emitter.MaxSpeed = reader.ReadFloat();
-				emitter.NoiseStrength = reader.ReadFloat();
-				emitter.NoiseFrequency = reader.ReadFloat();
-				emitter.NoiseScrollSpeed = reader.ReadFloat();
-				emitter.RadialAcceleration = reader.ReadFloat();
-				emitter.TangentialAcceleration = reader.ReadFloat();
-				emitter.VelocityInheritance = reader.ReadFloat();
-				emitter.LightEmission = reader.ReadFloat();
-				emitter.LightInfluence = reader.ReadFloat();
-				emitter.Brightness = reader.ReadFloat();
-				emitter.ShapePartial = reader.ReadFloat();
-				emitter.ZOffset = reader.ReadFloat();
-				emitter.TimeScale = reader.ReadFloat();
+				number(emitter.Rate, 0.0f, 500.0f);
+				number(emitter.RateOverDistance, 0.0f, 500.0f);
+				number(emitter.Drag, -100.0f, 100.0f);
+				number(emitter.MaxSpeed, 0.0f, 100000.0f);
+				number(emitter.NoiseStrength, 0.0f, 100000.0f);
+				number(emitter.NoiseFrequency, 0.0f, 1000.0f);
+				number(emitter.NoiseScrollSpeed);
+				number(emitter.RadialAcceleration);
+				number(emitter.TangentialAcceleration);
+				number(emitter.VelocityInheritance, -100.0f, 100.0f);
+				number(emitter.LightEmission, 0.0f, 1.0f);
+				number(emitter.LightInfluence, 0.0f, 1.0f);
+				number(emitter.Brightness, 0.0f, 10000.0f);
+				number(emitter.ShapePartial, 0.0f, 1.0f);
+				number(emitter.ZOffset);
+				number(emitter.TimeScale, 0.0f, 10.0f);
 
-				emitter.EmissionDirection = static_cast<scene::NormalId>(reader.ReadUInt8());
-				emitter.Orientation = static_cast<ParticleOrientation>(reader.ReadUInt8());
-				emitter.Shape = static_cast<ParticleShape>(reader.ReadUInt8());
-				emitter.ShapeStyle = static_cast<ParticleShapeStyle>(reader.ReadUInt8());
-				emitter.ShapeDirection = static_cast<ParticleShapeDirection>(reader.ReadUInt8());
-				emitter.Flipbook = static_cast<FlipbookLayout>(reader.ReadUInt8());
-				emitter.FlipbookPlayback = static_cast<FlipbookMode>(reader.ReadUInt8());
-				emitter.FlipbookFrames = reader.ReadUInt16();
+				ReadOrdinal(reader, emitter.EmissionDirection, scene::NormalId::Front);
+				ReadOrdinal(reader, emitter.Orientation, ParticleOrientation::VelocityPerpendicular);
+				ReadOrdinal(reader, emitter.Shape, ParticleShape::Disc);
+				ReadOrdinal(reader, emitter.ShapeStyle, ParticleShapeStyle::Surface);
+				ReadOrdinal(reader, emitter.ShapeDirection, ParticleShapeDirection::InAndOut);
+				ReadOrdinal(reader, emitter.Flipbook, FlipbookLayout::Grid64x64);
+				ReadOrdinal(reader, emitter.FlipbookPlayback, FlipbookMode::Random);
+				emitter.FlipbookFrames = std::min<uint16_t>(reader.ReadUInt16(), 4096);
 				emitter.FlipbookStartRandom = reader.ReadBool();
 				emitter.LockedToPart = reader.ReadBool();
 				emitter.Enabled = reader.ReadBool();
@@ -270,17 +239,63 @@ namespace engine::effects {
 				ParticleMesh mesh;
 				mesh.Mesh = reader.ReadName();
 				mesh.FarMesh = reader.ReadName();
-				for (float *value :
-					 {&mesh.SpinAxis.X,
-					  &mesh.SpinAxis.Y,
-					  &mesh.SpinAxis.Z,
-					  &mesh.FarDistance,
-					  &mesh.MaxDistance,
-					  &mesh.Roughness,
-					  &mesh.Metalness})
-					*value = reader.ReadFloat();
+				constexpr float ANY = std::numeric_limits<float>::max();
+				for (float *axis : {&mesh.SpinAxis.X, &mesh.SpinAxis.Y, &mesh.SpinAxis.Z})
+					*axis = reader.ReadFloatWithin(-ANY, ANY, 0.0f);
+				// Held to what the properties allow.
+				for (float *distance : {&mesh.FarDistance, &mesh.MaxDistance})
+					*distance = reader.ReadFloatWithin(0.0f, 100000.0f, *distance);
+				for (float *share : {&mesh.Roughness, &mesh.Metalness})
+					*share = reader.ReadFloatWithin(0.0f, 1.0f, *share);
 				mesh.CastShadow = reader.ReadBool();
 				meshes[index] = mesh;
+			}
+		}
+
+		void WriteInterfaceEmitters(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *emitters = static_cast<const InterfaceEmitter *>(source);
+			for (size_t index = 0; index < count; index++) {
+				const InterfaceEmitter &emitter = emitters[index];
+				for (const core::UDim2 *box : {&emitter.Position, &emitter.EmitterSize})
+					for (const float value : {box->X.Scale, box->X.Offset, box->Y.Scale, box->Y.Offset})
+						writer.WriteFloat(value);
+				for (const float value :
+					 {emitter.Acceleration.X, emitter.Acceleration.Y, emitter.EmissionAngle, emitter.Spread})
+					writer.WriteFloat(value);
+				writer.WriteUInt8(static_cast<uint8_t>(emitter.Shape));
+				writer.WriteUInt8(static_cast<uint8_t>(emitter.Aim));
+				writer.WriteUInt8(static_cast<uint8_t>(emitter.Blend));
+				writer.WriteBool(emitter.AlignToVelocity);
+			}
+		}
+
+		// What a file or a peer says is not trusted: `Blend` picks a pipeline out of an
+		// array. A value that means nothing here becomes the one a new emitter has.
+		void ReadInterfaceEmitters(core::ByteReader &reader, void *destination, size_t count) {
+			auto *emitters = static_cast<InterfaceEmitter *>(destination);
+			const auto number = [&](float &value) {
+				if (const float read = reader.ReadFloat(); std::isfinite(read)) value = read;
+			};
+			const auto choice = [&]<class Enum>(Enum &value, Enum last) {
+				if (const uint8_t read = reader.ReadUInt8(); read <= static_cast<uint8_t>(last))
+					value = static_cast<Enum>(read);
+			};
+			for (size_t index = 0; index < count; index++) {
+				InterfaceEmitter emitter;
+				for (core::UDim2 *box : {&emitter.Position, &emitter.EmitterSize})
+					for (float *value : {&box->X.Scale, &box->X.Offset, &box->Y.Scale, &box->Y.Offset})
+						number(*value);
+				for (float *value :
+					 {&emitter.Acceleration.X,
+					  &emitter.Acceleration.Y,
+					  &emitter.EmissionAngle,
+					  &emitter.Spread})
+					number(*value);
+				choice(emitter.Shape, InterfaceEmitterShape::Border);
+				choice(emitter.Aim, InterfaceEmitterAim::Inward);
+				choice(emitter.Blend, ParticleBlend::Multiply);
+				emitter.AlignToVelocity = reader.ReadBool();
+				emitters[index] = emitter;
 			}
 		}
 
@@ -352,6 +367,27 @@ namespace engine::effects {
 			);
 			ecs::Components::Register<ParticleMesh>("effects.ParticleMesh", WriteMeshes, ReadMeshes);
 			ecs::Components::Register<EmitterSlot>("effects.EmitterSlot", WriteSlots, ReadSlots);
+			ecs::Components::Register<InterfaceEmitter>(
+				"effects.InterfaceEmitter", WriteInterfaceEmitters, ReadInterfaceEmitters
+			);
+			ecs::Components::Register<InterfaceEmitterSlot>(
+				"effects.InterfaceEmitterSlot",
+				[](core::ByteWriter &, const void *, size_t) {},
+				[](core::ByteReader &, void *destination, size_t count) {
+					std::fill_n(
+						static_cast<InterfaceEmitterSlot *>(destination), count, InterfaceEmitterSlot{}
+					);
+				}
+			);
+			ecs::Components::Register<InterfaceParticles>(
+				"effects.InterfaceParticles",
+				[](core::ByteWriter &, const void *, size_t) {},
+				[](core::ByteReader &, void *destination, size_t count) {
+					auto *pools = static_cast<InterfaceParticles *>(destination);
+					for (size_t index = 0; index < count; index++)
+						pools[index] = {};
+				}
+			);
 			ecs::Components::Register<Beam>("effects.Beam", WriteBeams, ReadBeams);
 			ecs::Components::Register<Trail>("effects.Trail", WriteTrails, ReadTrails);
 			// Points a run recorded, so nothing is written and a load starts over.
@@ -394,7 +430,9 @@ namespace engine::effects {
 			ecs::Components::Register<EffectEvent>(
 				"effects.EffectEvent", WriteEffectEvents, ReadEffectEvents
 			);
-			ecs::Components::Register<EffectPlayback>("effects.EffectPlayback");
+			ecs::Components::Register<EffectPlayback>(
+				"effects.EffectPlayback", WriteEffectPlaybacks, ReadEffectPlaybacks, sizeof(EffectPlayback)
+			);
 			// What one machine has going, so a load plays its effects again from their rows.
 			ecs::Components::Register<EffectRuns>(
 				"effects.EffectRuns",
@@ -473,6 +511,15 @@ namespace engine::effects {
 		{"effects.EmitterSlot",
 		 "Which row of the particle pool's block table an emitter owns, kept on the emitter's own row so the "
 		 "per-frame passes read a column instead of a hash map.",
+		 true},
+		{"effects.InterfaceEmitter",
+		 "Makes an emitter one of the interface's: its box in the parent element, the shape and direction "
+		 "particles leave it in, their acceleration in pixels and how they blend."},
+		{"effects.InterfaceEmitterSlot",
+		 "What one machine has going for a 2D emitter: its block in the pool and the burst it was asked for.",
+		 true},
+		{"effects.InterfaceParticles",
+		 "Per-world singleton pool of the interface's particles, stepped where the interface is compiled.",
 		 true},
 		{"effects.ParticleEmitter",
 		 "The authored settings of one particle emitter: size, colour, transparency and squash over a "

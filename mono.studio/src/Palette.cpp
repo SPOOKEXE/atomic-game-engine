@@ -7,6 +7,9 @@
 // it would be a registry nobody could read in one go - and the reason for having
 // it at all is that there is one place to look.
 
+#include "PlayedInput.hpp"
+
+#include <engine/core/Clock.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/ui/Theme.hpp>
@@ -230,6 +233,17 @@ namespace studio {
 		tool(Action::ToolMove, "Move Tool", "Drag an axis to move the selection", ToolMode::Move);
 		tool(Action::ToolRotate, "Rotate Tool", "Drag a ring to turn the selection", ToolMode::Rotate);
 		tool(Action::ToolScale, "Scale Tool", "Drag an axis to resize the selection", ToolMode::Scale);
+		// The brush is nothing without its panel, which says what it paints.
+		Operators.Add(
+			{Action::ToolPaintMask,
+			 "Paint Mask Tool",
+			 "Drag over a surface to paint a named mask",
+			 always,
+			 [this] {
+				 CurrentTool = ToolMode::PaintMask;
+				 ShowSurfaceMasks = true;
+			 }}
+		);
 
 		// --- the panels -----------------------------------------------------
 
@@ -288,6 +302,14 @@ namespace studio {
 				 return open ? Availability::Yes() : Availability::No("no viewport is open");
 			 },
 			 [this] { ScreenshotViewport = FocusedViewport; }}
+		);
+
+		Operators.Add(
+			{Action::ToggleScriptInput,
+			 "Script Input",
+			 "Stop scripts from controlling the played world's input, or allow them again",
+			 always,
+			 [this] { PlayedInput->ScriptNotice.Toggle(engine::core::Clock::Seconds()); }}
 		);
 
 		Operators.Add(

@@ -41,6 +41,7 @@
 #include <engine/core/types/Color3.hpp>
 #include <engine/core/types/NumberRange.hpp>
 #include <engine/core/types/Sequence.hpp>
+#include <engine/core/types/UDim.hpp>
 #include <engine/core/types/Vector2.hpp>
 #include <engine/core/types/Vector3.hpp>
 #include <engine/scene/Enums.hpp>
@@ -356,7 +357,8 @@ namespace engine::effects {
 		// happen.
 		float ZOffset = 0.0f;
 
-		// How fast the emitter's own clock runs, with 1 being real time.
+		// A factor on `Rate`. Particles that are alive keep their own time, and so
+		// does `RateOverDistance`.
 		float TimeScale = 1.0f;
 
 		// Which face of the parent part particles leave from.
@@ -438,6 +440,75 @@ namespace engine::effects {
 		// dust and fog a resource-free soft sprite without changing the visible
 		// square fallback used to diagnose a missing texture.
 		bool SoftParticles = false;
+	};
+
+	// Where in its box a `ParticleEmitter2D` makes its particles.
+	//
+	// @since v0.28
+	enum class InterfaceEmitterShape : uint8_t {
+		Point = 0,	   // At the centre.
+		Line = 1,	   // Across the middle, from side to side.
+		Rectangle = 2, // Anywhere inside.
+		Circle = 3,	   // Anywhere inside the ellipse the box holds.
+		Ring = 4,	   // Along that ellipse.
+		Border = 5,	   // Along the box's outline, as round at the corners as the parent is.
+	};
+
+	// Which way it sends them.
+	//
+	// @since v0.28
+	enum class InterfaceEmitterAim : uint8_t {
+		Angle = 0,	 // Along `EmissionAngle`.
+		Outward = 1, // Out of the shape: any way from a point, to either side of a line.
+		Inward = 2,	 // Into it.
+	};
+
+	// How a 2D particle is mixed with what is drawn below it.
+	//
+	// @since v0.28
+	enum class ParticleBlend : uint8_t {
+		Normal = 0,	  // Covers it.
+		Additive = 1, // Adds its light to it.
+		Multiply = 2, // Tints it, so white changes nothing.
+	};
+
+	// Makes an emitter one of the interface's, a `ParticleEmitter2D`.
+	//
+	// A second component beside the `ParticleEmitter` on its entity, because most of
+	// what an emitter is told means the same on a canvas: the curves, the rate, the
+	// lifetime, the flipbook, the forces. Lengths there are in pixels, scaled as a
+	// `UIScale` above scales the element, and turns are clockwise. `EmissionDirection`,
+	// `SpreadAngle`, the 3D `Shape` and `Acceleration`, and all that is about light and
+	// depth, are replaced by what is here or have no meaning on a canvas.
+	//
+	// Its particles are not in the resident pool: `StepInterfaceParticles` has one of
+	// its own, on the host. The order they paint in is the `gui::ParticleLayer` on the
+	// same entity.
+	//
+	// @since v0.28
+	struct InterfaceEmitter {
+		// The middle of the box they come from, and its size, both in the parent.
+		//@{
+		core::UDim2 Position{0.5f, 0.0f, 0.5f, 0.0f};
+		core::UDim2 EmitterSize{1.0f, 0.0f, 1.0f, 0.0f};
+		//@}
+
+		// Pixels per second per second. Y is down.
+		core::Vector2 Acceleration;
+
+		// Degrees clockwise from straight up, before the parent's own rotation, and
+		// how far to either side of it a particle may go.
+		//@{
+		float EmissionAngle = 0.0f;
+		float Spread = 0.0f;
+		//@}
+
+		InterfaceEmitterShape Shape = InterfaceEmitterShape::Point;
+		InterfaceEmitterAim Aim = InterfaceEmitterAim::Angle;
+		ParticleBlend Blend = ParticleBlend::Normal;
+
+		// Whether a particle points the way it moves. `Rotation` is added.
+		bool AlignToVelocity = false;
 	};
 
 	// What makes an emitter's particles solid meshes instead of pictures.

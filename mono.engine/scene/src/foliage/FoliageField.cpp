@@ -19,6 +19,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <map>
 #include <mutex>
 #include <string>
@@ -169,15 +170,14 @@ namespace engine::scene {
 				field.Generator = reader.ReadName();
 				field.Seed = reader.ReadUInt64();
 				field.Size = {reader.ReadFloat(), reader.ReadFloat(), reader.ReadFloat()};
-				field.Density = reader.ReadFloat();
+				field.Density = reader.ReadFloatWithin(0.0f, 100.0f, 1.0f);
 				if (reader.Failed() || !ReadFoliageBatches(reader, field.Batches)) {
 					reader.Fail();
 					return;
 				}
-				// A script may have set these to anything. That is a field that places
+				// A script may have set this to anything. That is a field that places
 				// nothing sensible, not a file that does not load.
 				if (!FoliageVectorValid(field.Size)) field.Size = FoliageField{}.Size;
-				if (!std::isfinite(field.Density)) field.Density = 1.0f;
 				fields[index] = std::move(field);
 			}
 		}
@@ -226,37 +226,33 @@ namespace engine::scene {
 			}
 		}
 
+		// Holds each number to the range of its property, which is what a script is held to.
 		void ReadFoliageSpecies(core::ByteReader &reader, void *destination, size_t count) {
 			auto *rows = static_cast<FoliageSpecies *>(destination);
-			const auto read = [&](float &value) {
-				const float stored = reader.ReadFloat();
-				if (std::isfinite(stored)) value = stored;
+			const auto read = [&](float &value, float low, float high) {
+				value = reader.ReadFloatWithin(low, high, value);
 			};
 			for (size_t index = 0; index < count; ++index) {
 				FoliageSpecies &species = rows[index] = FoliageSpecies{};
 				for (core::Name &mesh : species.Meshes)
 					mesh = reader.ReadName();
 				for (float &distance : species.LodDistances)
-					read(distance);
-				for (float *value :
-					 {&species.ImpostorDistance,
-					  &species.CullDistance,
-					  &species.WindStrength,
-					  &species.WindFlutter,
-					  &species.AlphaCutoff,
-					  &species.Translucency,
-					  &species.Roughness})
-					read(*value);
+					read(distance, 0.0f, std::numeric_limits<float>::max());
+				read(species.ImpostorDistance, -1.0f, 1000000.0f);
+				read(species.CullDistance, 0.0f, 1000000.0f);
+				read(species.WindStrength, 0.0f, 10.0f);
+				read(species.WindFlutter, 0.0f, 1.0f);
+				read(species.AlphaCutoff, 0.0f, 1.0f);
+				read(species.Translucency, 0.0f, 1.0f);
+				read(species.Roughness, 0.0f, 1.0f);
 				species.CastShadow = reader.ReadBool();
-				for (float *value :
-					 {&species.Spacing,
-					  &species.MinimumScale,
-					  &species.MaximumScale,
-					  &species.MaximumSlope,
-					  &species.AlignToGround,
-					  &species.Sink,
-					  &species.ColourVariation})
-					read(*value);
+				read(species.Spacing, 0.01f, 10000.0f);
+				read(species.MinimumScale, 0.01f, 100.0f);
+				read(species.MaximumScale, 0.01f, 100.0f);
+				read(species.MaximumSlope, 0.0f, 90.0f);
+				read(species.AlignToGround, 0.0f, 1.0f);
+				read(species.Sink, -10.0f, 10.0f);
+				read(species.ColourVariation, 0.0f, 1.0f);
 			}
 		}
 
@@ -397,6 +393,9 @@ namespace engine::scene {
 		if (!species.IsValid() || instances.empty() || instances.size() > MAX_FOLIAGE_BATCH_INSTANCES ||
 			!std::ranges::all_of(instances, FoliagePlantValid))
 			return batch;
+		// A turn of no length has no direction, and drawing would divide by it.
+		for (FoliageInstance &plant : instances)
+			if (plant.Rotation == std::array<int16_t, 4>{}) plant.Rotation[3] = 32767;
 		batch.Species = species;
 		batch.Minimum = batch.Maximum = instances.front().Position;
 		batch.SmallestScale = instances.front().Scale;

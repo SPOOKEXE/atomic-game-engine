@@ -1,18 +1,14 @@
 #include "Handshake.hpp"
 
 #include <algorithm>
-#include <asio/ip/address.hpp>
 #include <cryptopp/base64.h>
 #include <cryptopp/filters.h>
 #include <cryptopp/sha.h>
-#include <cstring>
 #include <optional>
 #include <utility>
 
 namespace engine::net::websocket {
 	namespace {
-		constexpr size_t MAXIMUM_HOST_BYTES = 253;
-
 		char LowerCase(char value) {
 			return value >= 'A' && value <= 'Z' ? static_cast<char>(value - 'A' + 'a') : value;
 		}
@@ -128,55 +124,6 @@ namespace engine::net::websocket {
 		return Base64(digest);
 	}
 
-	bool IsHost(std::string_view host) {
-		if (host.empty() || host.size() > MAXIMUM_HOST_BYTES) {
-			return false;
-		}
-		if (host.find(':') != std::string_view::npos) {
-			// Checked here because the parser takes any text after a `%` as a
-			// scope, a line break included.
-			if (host.find_first_not_of("0123456789abcdefABCDEF:.") != std::string_view::npos) {
-				return false;
-			}
-			std::error_code failure;
-			const asio::ip::address address = asio::ip::make_address(std::string(host), failure);
-			return !failure && address.is_v6();
-		}
-		return std::ranges::all_of(host, [](char c) {
-			return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' ||
-				   c == '.' || c == '_';
-		});
-	}
-
-	bool IsTarget(std::string_view target) {
-		return target.starts_with('/') &&
-			   std::ranges::all_of(target, [](char c) { return c > ' ' && c < 0x7F && c != '#'; });
-	}
-
-	bool IsOrdinaryAddress(const Endpoint &address) {
-		if (address.Family == AddressFamily::IPv6) {
-			asio::ip::address_v6::bytes_type bytes{};
-			std::memcpy(bytes.data(), address.Address.data(), bytes.size());
-			const asio::ip::address_v6 value(bytes);
-			if (value.is_v4_mapped()) {
-				return IsOrdinaryAddress(
-					Endpoint::FromIPv4({bytes[12], bytes[13], bytes[14], bytes[15]}, address.Port)
-				);
-			}
-			// `::a.b.c.d` is the retired way to write the same thing, and no
-			// real peer has one. `::1` and `::` begin with those zeros too.
-			const bool compatible =
-				std::all_of(bytes.begin(), bytes.begin() + 12, [](uint8_t byte) { return byte == 0; });
-			return !compatible && !value.is_link_local() && !value.is_multicast();
-		}
-		// 0/8 reaches this machine on Linux, and 224/3 is multicast, reserved
-		// and broadcast together.
-		const auto first = static_cast<uint8_t>(address.Address[0]);
-		const auto second = static_cast<uint8_t>(address.Address[1]);
-		return address.IsValid() && first != 0 && first != 127 && first < 224 &&
-			   !(first == 169 && second == 254);
-	}
-
 	HandshakeResult ReadUpgradeRequest(
 		std::span<const std::byte> input, size_t maximumBytes, std::span<const std::string> origins
 	) {
@@ -235,17 +182,11 @@ namespace engine::net::websocket {
 	}
 
 	std::string
-	WriteUpgradeRequest(std::string_view host, uint16_t port, std::string_view target, std::string_view key) {
+	WriteUpgradeRequest(std::string_view authority, std::string_view target, std::string_view key) {
 		std::string request = "GET ";
 		request += target;
 		request += " HTTP/1.1\r\nHost: ";
-		const bool bracketed = host.find(':') != std::string_view::npos;
-		request += bracketed ? "[" : "";
-		request += host;
-		request += bracketed ? "]" : "";
-		if (port != 80) {
-			request += ":" + std::to_string(port);
-		}
+		request += authority;
 		request += "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n"
 				   "Sec-WebSocket-Key: ";
 		request += key;

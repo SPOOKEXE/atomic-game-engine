@@ -120,7 +120,8 @@ TEST_CASE(
 			 engine::imagegraph::MeshMap{},
 			 engine::imagegraph::Project{},
 			 engine::imagegraph::Curves{},
-			 engine::imagegraph::NormalBlend{}
+			 engine::imagegraph::NormalBlend{},
+			 engine::imagegraph::Reduce{}
 		 }) {
 		CHECK_FALSE(kinds.contains(elsewhere.index()));
 		kinds.insert(elsewhere.index());

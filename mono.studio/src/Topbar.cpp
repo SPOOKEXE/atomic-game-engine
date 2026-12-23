@@ -172,6 +172,36 @@ namespace studio {
 		toggle("View", "Debug & Visual", "Lock Camera Direction", &DirectionLocked);
 		toggle("View", "Debug & Visual", "Particle Emitters", &ShowParticleEmitters);
 
+		// How the focused viewport looks at the world, for its own camera.
+		if (wanted("View")) {
+			run(
+				{.Menu = "View",
+				 .Label = "Orthographic View",
+				 .Section = "Viewport Camera",
+				 .Hint = "Draws the focused viewport without perspective, so things keep their size at any "
+						 "distance. The wheel zooms. The world camera's own lens is not changed.",
+				 .Run = [this] { SetViewportFlat(FocusedViewport, !FlatnessOf(FocusedViewport).Flat); },
+				 .Checked = FlatnessOf(FocusedViewport).Flat}
+			);
+			constexpr std::array<std::pair<const char *, ViewportSide>, 7> SIDES{
+				{{"Top View", ViewportSide::Top},
+				 {"Bottom View", ViewportSide::Bottom},
+				 {"Front View", ViewportSide::Front},
+				 {"Back View", ViewportSide::Back},
+				 {"Left View", ViewportSide::Left},
+				 {"Right View", ViewportSide::Right},
+				 {"Isometric View", ViewportSide::Isometric}}
+			};
+			for (const auto &[label, side] : SIDES) {
+				run(
+					{.Menu = "View",
+					 .Label = label,
+					 .Section = "Viewport Camera",
+					 .Run = [this, side = side] { FaceViewport(FocusedViewport, side); }}
+				);
+			}
+		}
+
 		// The focused viewport's diagnostics, read when the row runs rather than
 		// held, because the viewport can close between listing and running.
 		if (wanted("View")) {
@@ -291,6 +321,7 @@ namespace studio {
 		toggle("Windows", "Script", "Scripting", &ShowScripting);
 		toggle("Windows", "Script", "Call Stack", &ShowCallStack);
 		toggle("Windows", "Script", "Breakpoints", &ShowBreakpointsWatch);
+		toggle("Windows", "Script", "Breakpoint History", &ShowBreakpointHistory);
 		toggle("Windows", "Script", "Debugger", &ShowDebugger);
 
 		toggle("Windows", "Render", "Render Pipeline", &ShowRenderPipeline);
@@ -304,10 +335,14 @@ namespace studio {
 		toggle("Windows", "Engine", "DataStore Config", &ShowDataStores);
 		toggle("Windows", "Engine", "DataStore Editor", &ShowDatasets);
 		toggle("Windows", "Engine", "Localization", &ShowLocalization);
+		toggle("Windows", "Engine", "Input Actions", &ShowInputActions);
 		toggle("Windows", "Engine", "World Streaming", &ShowWorldStreaming);
 		toggle("Windows", "Engine", "Foliage", &ShowFoliage);
 		toggle("Windows", "Engine", "Terrain", &ShowTerrain);
+		toggle("Windows", "Engine", "Virtual Devices", &ShowVirtualDevices);
+		toggle("Windows", "Engine", "Vegetation", &ShowVegetation);
 		toggle("Windows", "Engine", "Physics Settings", &ShowPhysicsSettings);
+		toggle("Windows", "Engine", "Surface Masks", &ShowSurfaceMasks);
 		toggle("Windows", "Engine", "Network", &ShowNetwork);
 		toggle("Windows", "Engine", "Team Create", &ShowTeamCreate);
 		toggle("Windows", "Engine", "Team Chat", &ShowTeamChat);
@@ -623,18 +658,60 @@ namespace studio {
 		// moved since.
 		ViewportState *viewport = ExtraAt(FocusedViewport);
 		engine::core::CFrame frame = viewport != nullptr ? viewport->Frame : CameraFrame;
-		float fieldOfView = 0.0f;
+		std::optional<engine::scene::Camera> lens;
 		float aspect = 0.0f;
 		if (FocusedViewport < Overlays.size() && Overlays[FocusedViewport].Presented &&
 			Overlays[FocusedViewport].PresentedWorld == ViewportWorld(FocusedViewport)) {
 			const OverlaySlot &presented = Overlays[FocusedViewport];
 			frame = presented.PresentedFrame;
-			fieldOfView = presented.PresentedFieldOfView;
+			lens = presented.PresentedLens;
 			if (presented.RenderHeight > 0) {
 				aspect = float(presented.RenderWidth) / float(presented.RenderHeight);
 			}
 		}
-		FocusedDiagnostics().LockFrustum(frame, fieldOfView, aspect);
+		FocusedDiagnostics().LockFrustum(frame, lens, aspect);
+	}
+
+	ViewportFlatness &Editor::FlatnessOf(size_t viewport) {
+		ViewportState *panel = ExtraAt(viewport);
+		return panel != nullptr ? panel->Flatness : MainViewportFlatness;
+	}
+
+	void Editor::SetViewportFlat(size_t viewport, bool flat) {
+		ViewportFlatness &flatness = FlatnessOf(viewport);
+		if (flatness.Flat == flat) return;
+		ViewportState *panel = ExtraAt(viewport);
+		engine::core::CFrame &frame = panel != nullptr ? panel->Frame : CameraFrame;
+		// The lens on the other side of the change, which a flat one still carries.
+		const float fieldOfView = viewport < Overlays.size()
+									  ? Overlays[viewport].PresentedLens.FieldOfViewRadians
+									  : engine::scene::Camera{}.FieldOfViewRadians;
+		if (!flat) {
+			flatness.Leave(frame, fieldOfView);
+			return;
+		}
+		// What the panel is aimed at: the selection when it is ahead, else the ground,
+		// else a point a room's length away.
+		const engine::core::Vector3 look = frame.LookVector();
+		float distance = 0.0f;
+		engine::core::Vector3 centre;
+		const engine::world::WorldId shown = ViewportWorld(viewport);
+		if (shown == SelectionWorld && SelectionCentre(shown, centre))
+			distance = (centre - frame.Position).Dot(look);
+		if (!(distance > 1.0f) && std::abs(look.Y) > 0.05f) distance = -frame.Position.Y / look.Y;
+		if (!(distance > 1.0f) || distance > Prefs.ViewDistance) distance = 20.0f;
+		flatness.Enter(frame, distance, fieldOfView);
+	}
+
+	void Editor::FaceViewport(size_t viewport, ViewportSide side) {
+		SetViewportFlat(viewport, true);
+		ViewportState *panel = ExtraAt(viewport);
+		(panel != nullptr ? panel->Follow : FollowCamera) = engine::ecs::NULL_ENTITY;
+		engine::core::CFrame &frame = panel != nullptr ? panel->Frame : CameraFrame;
+		const ViewportCameraPose pose = FaceSide(frame.Position, side);
+		frame = pose.Frame;
+		(panel != nullptr ? panel->Yaw : CameraYaw) = pose.Yaw;
+		(panel != nullptr ? panel->Pitch : CameraPitch) = pose.Pitch;
 	}
 
 	void Editor::DrawColliderShapeMenu() {

@@ -3,6 +3,7 @@
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/environment/LocalLight.hpp>
@@ -359,19 +360,26 @@ namespace engine::script {
 				const auto *transform = store.Get<scene::Transform>(entity);
 				core::CFrame frame;
 				if (transform == nullptr || !NormalisedFrame(transform->Frame, frame) ||
-					!std::isfinite(camera->NearPlane) || !std::isfinite(camera->FarPlane) ||
-					!std::isfinite(camera->FieldOfViewRadians) || !(camera->NearPlane > 0.0f) ||
-					!(camera->FarPlane > camera->NearPlane) || !(camera->FieldOfViewRadians > 0.0f) ||
-					!(camera->FieldOfViewRadians < std::numbers::pi_v<float>)) {
+					!scene::ValidLens(*camera)) {
 					captured.Unavailable.push_back({id, "camera", "camera_transform_or_projection_invalid"});
+				} else if (camera->Projection == scene::CameraProjection::Oblique) {
+					captured.Unavailable.push_back({id, "camera", "camera_oblique_projection"});
 				} else {
+					const float half = camera->OrthographicSize * 0.5f;
+					const float aspect =
+						camera->ImageWidth > 0 && camera->ImageHeight > 0
+							? static_cast<float>(camera->ImageWidth) / static_cast<float>(camera->ImageHeight)
+							: 1.0f;
 					captured.Cameras.push_back(
-						{id,
-						 std::string(store.InstanceNameOf(entity).Text()),
-						 frame,
-						 camera->FieldOfViewRadians,
-						 camera->NearPlane,
-						 camera->FarPlane}
+						{.StableId = id,
+						 .Name = std::string(store.InstanceNameOf(entity).Text()),
+						 .Frame = frame,
+						 .FieldOfViewRadians = camera->FieldOfViewRadians,
+						 .Orthographic = !scene::HasVanishingPoint(*camera),
+						 .HalfHeightMetres = half,
+						 .HalfWidthMetres = half * aspect,
+						 .NearPlaneMetres = camera->NearPlane,
+						 .FarPlaneMetres = camera->FarPlane}
 					);
 				}
 			}

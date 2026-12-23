@@ -593,7 +593,7 @@ namespace engine::render {
 
 	LightingUniforms ViewRecording::LightingFrom(
 		const scene::WorldLighting &worldLighting,
-		const core::Vector3 &eye,
+		const scene::Viewer &viewer,
 		float surfaceMode,
 		float imageOpacity
 	) const {
@@ -637,8 +637,9 @@ namespace engine::render {
 			WorkingFromDisplay(worldLighting.FogColor.B),
 			1.0f,
 		};
-		lighting.Fog = glm::vec4{worldLighting.FogStart, worldLighting.FogEnd, 0.0f, 0.0f};
-		lighting.Eye = glm::vec4{eye.X, eye.Y, eye.Z, 0.0f};
+		lighting.Fog =
+			glm::vec4{worldLighting.FogStart + viewer.Back, worldLighting.FogEnd + viewer.Back, 0.0f, 0.0f};
+		lighting.Eye = glm::vec4{viewer.Position.X, viewer.Position.Y, viewer.Position.Z, 0.0f};
 		lighting.RenderFeatures = glm::uvec4{
 			SupportedRenderFeatures(State->Caps),
 			scene::ApplyRenderFeaturePolicy(scene::ALL_RENDER_FEATURES, worldLighting.RenderFeatures),
@@ -658,8 +659,8 @@ namespace engine::render {
 	}
 
 	LightingUniforms
-	ViewRecording::LightingAt(const core::Vector3 &eye, float surfaceMode, float imageOpacity) const {
-		return LightingFrom(Prepared.CurrentLighting, eye, surfaceMode, imageOpacity);
+	ViewRecording::LightingAt(const scene::Viewer &viewer, float surfaceMode, float imageOpacity) const {
+		return LightingFrom(Prepared.CurrentLighting, viewer, surfaceMode, imageOpacity);
 	}
 
 	ShadowBinding ViewRecording::ShadowBindings() const {
@@ -758,6 +759,28 @@ namespace engine::render {
 		SDL_BindGPUIndexBuffer(pass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_32BIT);
 	}
 
+	namespace {
+		// Where the ground grid fades from, and how far it must reach. A picture with
+		// parallel rays has no near and far on the ground, so the grid fades from the
+		// middle of the picture and reaches past its corners.
+		std::pair<core::Vector3, float>
+		GridFade(const glm::mat4 &viewProjection, const glm::mat4 &inverse, const core::CFrame &camera) {
+			if (viewProjection[0][3] != 0.0f || viewProjection[1][3] != 0.0f || viewProjection[2][3] != 0.0f)
+				return {camera.Position, 0.0f};
+			const auto ground = [&](float x, float y) {
+				const glm::vec4 from = inverse * glm::vec4(x, y, 0.0f, 1.0f);
+				const glm::vec4 along = inverse[2];
+				const float step = std::abs(along.y) > 1e-6f ? -from.y / along.y : 0.0f;
+				return core::Vector3{from.x + along.x * step, 0.0f, from.z + along.z * step};
+			};
+			const core::Vector3 centre = ground(0.0f, 0.0f);
+			const float corner = std::max(
+				(ground(1.0f, 1.0f) - centre).Magnitude(), (ground(1.0f, -1.0f) - centre).Magnitude()
+			);
+			return {centre, corner * 2.0f};
+		}
+	}
+
 	bool ViewRecording::ComposeGroundGrid(
 		core::Name name, const Impl::NamedTexture &source, const Impl::NamedTexture &target
 	) {
@@ -775,9 +798,11 @@ namespace engine::render {
 		GridUniforms uniforms;
 		uniforms.ViewProjection = Prepared.Matrices.ViewProjection;
 		uniforms.InverseViewProjection = glm::inverse(Prepared.Matrices.ViewProjection);
-		const auto &eye = Input.VisibilityCameraFrame.Position;
-		uniforms.Eye = {eye.X, eye.Y, eye.Z, 0};
-		uniforms.Params = {grid.Step, grid.Major, grid.Reach, grid.Strength};
+		const auto [centre, reach] = GridFade(
+			Prepared.Matrices.ViewProjection, uniforms.InverseViewProjection, Input.VisibilityCameraFrame
+		);
+		uniforms.Eye = {centre.X, centre.Y, centre.Z, 0};
+		uniforms.Params = {grid.Step, grid.Major, std::max(grid.Reach, reach), grid.Strength};
 		uniforms.Offset = {grid.Offset.X, grid.Offset.Z, 0, 0};
 		uniforms.Colour = {grid.Colour.R, grid.Colour.G, grid.Colour.B, grid.Alpha};
 		uniforms.AxisX = {grid.AxisX.R, grid.AxisX.G, grid.AxisX.B, grid.AxisAlpha};
@@ -833,8 +858,9 @@ namespace engine::render {
 		GridUniforms uniforms;
 		uniforms.ViewProjection = viewProjection;
 		uniforms.InverseViewProjection = glm::inverse(viewProjection);
-		uniforms.Eye = {cameraFrame.Position.X, cameraFrame.Position.Y, cameraFrame.Position.Z, 0};
-		uniforms.Params = {grid.Step, grid.Major, grid.Reach, grid.Strength};
+		const auto [centre, reach] = GridFade(viewProjection, uniforms.InverseViewProjection, cameraFrame);
+		uniforms.Eye = {centre.X, centre.Y, centre.Z, 0};
+		uniforms.Params = {grid.Step, grid.Major, std::max(grid.Reach, reach), grid.Strength};
 		uniforms.Offset = {grid.Offset.X, grid.Offset.Z, 0, 0};
 		uniforms.Colour = {grid.Colour.R, grid.Colour.G, grid.Colour.B, grid.Alpha};
 		uniforms.AxisX = {grid.AxisX.R, grid.AxisX.G, grid.AxisX.B, grid.AxisAlpha};

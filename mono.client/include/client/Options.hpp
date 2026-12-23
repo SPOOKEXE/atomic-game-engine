@@ -52,6 +52,17 @@ namespace client {
 		// The loopback MCP port, or -1 when the control surface is disabled.
 		int ControlPort = -1;
 
+		// The loopback port programs outside the engine feed virtual devices through, or -1
+		// for closed. Zero lets the system choose.
+		int DeviceBridgePort = -1;
+
+		// Where the bridge's token is. Empty takes a private folder of this user.
+		std::string DeviceBridgeToken;
+
+		// Whether scripts may play through `AutomationService`. F11 changes it while
+		// the client runs.
+		bool AllowScriptInput = true;
+
 		// Runs one local world as a data-factory host. It installs the lifecycle
 		// and capture bridges but does not permit replicas or multi-world runs.
 		bool DataFactory = false;
@@ -78,6 +89,10 @@ namespace client {
 		// The locale the interface is shown in, as a canonical tag, or empty to
 		// follow the operating system.
 		std::string Locale;
+
+		// The folder this person's own controls are kept in, one file for each
+		// map, or empty to keep none.
+		std::filesystem::path InputProfiles;
 
 		// How many cubes the demo scene builds, per world.
 		uint32_t Entities = 2048;
@@ -203,6 +218,11 @@ namespace client {
 		size_t TextureStreamingBytes = DEFAULT_TEXTURE_STREAMING_BYTES;
 		size_t TextureStreamingUploadBytes = 8u * 1024u * 1024u;
 
+		// How many places a material's textures are read at along a surface seen at a
+		// low angle, 1 to 16 (`render::SetTextureAnisotropy`). Zero keeps the
+		// renderer's own default.
+		uint32_t TextureAnisotropy = 0;
+
 		// Bounded local allowance for a staged portal destination. Integrators may
 		// lower either value for constrained devices; exhaustion keeps the mouth
 		// image-only until capacity becomes available.
@@ -314,9 +334,14 @@ namespace client {
 		// precedence over `--script`.
 		std::filesystem::path GameFile;
 
-		// A render pipeline document for demo worlds. Empty keeps their Default
+		// A render pipeline document for demo worlds, or a built-in frame's name. Empty keeps their Default
 		// PBR selection. Game files own their embedded profile library instead.
 		std::filesystem::path RenderPipelineFile;
+
+		// The rendering profile every world draws with, over what it selects:
+		// one of the game's own or of `graph::BuiltinFrames`. Empty leaves each
+		// world its own.
+		std::string RenderingProfile;
 
 		// Supervised rendering of one game world over an inherited control channel.
 		std::string PresentationWorld;

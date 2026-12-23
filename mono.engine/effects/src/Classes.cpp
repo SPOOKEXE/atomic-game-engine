@@ -4,11 +4,14 @@
 #include <engine/ecs/EnumTable.hpp>
 #include <engine/ecs/Property.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/effects/InterfaceParticles.hpp>
 #include <engine/effects/ParticleSystem.hpp>
 #include <engine/effects/ProjectedDecals.hpp>
 #include <engine/effects/Registration.hpp>
 #include <engine/effects/Ribbon.hpp>
 #include <engine/effects/VisualEffects.hpp>
+#include <engine/gui/Components.hpp>
+#include <engine/gui/Registration.hpp>
 #include <engine/scene/Attachments.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/content/ContentEffect.hpp>
@@ -66,6 +69,19 @@ namespace engine::effects {
 
 		const core::Name &ShapeDirectionEnum() {
 			static const core::Name name("ParticleEmitterShapeInOut");
+			return name;
+		}
+
+		const core::Name &InterfaceShapeEnum() {
+			static const core::Name name("ParticleEmitter2DShape");
+			return name;
+		}
+		const core::Name &InterfaceAimEnum() {
+			static const core::Name name("ParticleEmitter2DMode");
+			return name;
+		}
+		const core::Name &ParticleBlendEnum() {
+			static const core::Name name("ParticleBlendMode");
 			return name;
 		}
 
@@ -315,7 +331,7 @@ namespace engine::effects {
 			{"LightInfluence", "How much world lighting tints particles, 0 to 1."},
 			{"Brightness", "Multiplier on the emitted colour."},
 			{"ShapePartial", "Share of the shape that does not emit, 0 uses all of it."},
-			{"TimeScale", "Speed of the emitter's own clock; 1 is real time."},
+			{"TimeScale", "Multiplies Rate; 0 emits nothing. Live particles keep their own speed."},
 			{"ZOffset", "Moves particles towards the camera at draw time, in metres, to fix sorting."},
 			{"FlipbookFrames",
 			 "How many grid cells hold frames; 0 asks the texture, then uses the whole grid."},
@@ -517,6 +533,52 @@ namespace engine::effects {
 			ecs::Classes::Document(decal, PROJECTED_DECAL_PROPERTY_DOCS);
 		}
 
+		constexpr ecs::PropertyDoc INTERFACE_EMITTER_PROPERTY_DOCS[] = {
+			{"Size", "Particle size over its life, in pixels."},
+			{"Transparency", "How see-through a particle is over its life, 0 solid to 1 invisible."},
+			{"Squash", "Stretch over its life: positive is taller, negative is wider, 0 is square."},
+			{"Color", "Particle colour over its life, multiplied by the texture."},
+			{"Lifetime", "How long each particle lives, in seconds, picked from the range."},
+			{"Speed", "Launch speed, in pixels per second, picked from the range."},
+			{"Rotation", "Starting angle, in degrees clockwise, picked from the range."},
+			{"RotSpeed", "Spin rate, in degrees per second clockwise, picked from the range."},
+			{"FlipbookFramerate",
+			 "Flipbook cells per second; 0 uses the texture's rate. Ignored by OneShot."},
+			{"Texture", "The texture each particle is drawn with; none draws a dot or a square."},
+			{"MaxParticles", "Most particles alive at once; 0 derives it from the rates and lifetime."},
+			{"Rate", "Particles emitted per second while enabled."},
+			{"RateOverDistance", "Particles emitted per pixel the emitter moves; 0 turns this off."},
+			{"Drag", "Fraction of speed lost per second."},
+			{"MaxSpeed", "Speed limit, in pixels per second; 0 means no limit."},
+			{"NoiseStrength", "Strength of the procedural noise force; 0 turns it off."},
+			{"NoiseFrequency", "Waves of the noise in every 100 pixels; higher gives smaller swirls."},
+			{"NoiseScrollSpeed", "How fast the noise pattern moves through time."},
+			{"RadialAcceleration",
+			 "Acceleration away from the emitter, in pixels per second squared; negative pulls in."},
+			{"TangentialAcceleration",
+			 "Acceleration around the emitter, clockwise; negative goes the other way."},
+			{"VelocityInheritance", "Share of the emitter's own movement a new particle keeps, 0 to 1."},
+			{"TimeScale", "Multiplies Rate; 0 emits nothing. Live particles keep their own speed."},
+			{"FlipbookFrames",
+			 "How many grid cells hold frames; 0 asks the texture, then uses the whole grid."},
+			{"FlipbookStartRandom", "Start each particle on a random flipbook cell."},
+			{"Enabled", "Emits new particles; turning it off keeps live ones."},
+			{"SoftParticles", "Untextured particles draw as soft dots instead of squares."},
+			{"FlipbookLayout", "How the texture is split into flipbook cells."},
+			{"FlipbookMode", "What the flipbook does after its last cell: loop, stop, bounce or random."},
+			{"LockedToParent", "Particles move with the element after they are born."},
+			{"Position", "Middle of the box particles come from, in the parent element."},
+			{"EmitterSize", "Size of that box, in the parent element."},
+			{"Acceleration", "Constant acceleration, in pixels per second squared; Y is down."},
+			{"EmissionAngle", "Direction particles leave in, in degrees clockwise from straight up."},
+			{"Spread", "How far to either side of that direction one may go, in degrees."},
+			{"Shape", "Where in the box they are born: a point, line, area, ellipse, ring or border."},
+			{"EmissionMode", "Whether they leave along EmissionAngle, out of the shape or into it."},
+			{"BlendMode", "Whether particles cover, brighten or tint what is under them."},
+			{"AlignToVelocity", "Points each particle the way it moves, with Rotation added."},
+			{"ZIndex", "Paint order among the elements that share the parent."},
+		};
+
 		constexpr ecs::PropertyDoc VISUAL_EFFECT_PROPERTY_DOCS[] = {
 			{"Duration", "Seconds one play lasts; 0 lasts as long as its timed events."},
 			{"TimeScale", "How fast its events run; its particles keep their own time."},
@@ -618,6 +680,129 @@ namespace engine::effects {
 			ecs::Classes::Document(event, EFFECT_EVENT_PROPERTY_DOCS);
 		}
 
+		// What a `ParticleEmitter` and a `ParticleEmitter2D` both have, in the same words.
+		void RegisterSharedEmitterProperties(ecs::ClassId emitter) {
+			ecs::Classes::Property<&ParticleEmitter::Size>(emitter, "Size");
+			ecs::Classes::Property<&ParticleEmitter::Transparency>(emitter, "Transparency");
+			ecs::Classes::Property<&ParticleEmitter::Squash>(emitter, "Squash");
+			ecs::Classes::Property<&ParticleEmitter::Colour>(emitter, "Color");
+
+			ecs::Classes::Property<&ParticleEmitter::Lifetime>(emitter, "Lifetime");
+			ecs::Classes::Property<&ParticleEmitter::Speed>(emitter, "Speed");
+			ecs::Classes::Property<&ParticleEmitter::Rotation>(emitter, "Rotation");
+			ecs::Classes::Property<&ParticleEmitter::RotationSpeed>(emitter, "RotSpeed");
+			ecs::Classes::Property<&ParticleEmitter::FlipbookFramerate>(emitter, "FlipbookFramerate");
+			ecs::Classes::Property<&ParticleEmitter::Texture>(emitter, "Texture");
+			ecs::Classes::Computed(
+				emitter,
+				ClampedIntegerProperty<ParticleEmitter, &ParticleEmitter::MaxParticles, 0, 1000000>(
+					"MaxParticles"
+				)
+			);
+
+			// **Rate is clamped and Roblox's ceiling is 500.** Kept here because
+			// the ceiling is what stops one emitter taking the whole pool: a block
+			// is `Rate * Lifetime` slots, so an unclamped rate with a long life is
+			// an emitter that refuses every other emitter in the world.
+			ecs::Classes::ClampedProperty<&ParticleEmitter::Rate, 0.0f, 500.0f>(emitter, "Rate");
+			ecs::Classes::ClampedProperty<&ParticleEmitter::RateOverDistance, 0.0f, 500.0f>(
+				emitter, "RateOverDistance"
+			);
+			ecs::Classes::ClampedProperty<&ParticleEmitter::Drag, -100.0f, 100.0f>(emitter, "Drag");
+			ecs::Classes::ClampedProperty<&ParticleEmitter::MaxSpeed, 0.0f, 100000.0f>(emitter, "MaxSpeed");
+			ecs::Classes::ClampedProperty<&ParticleEmitter::NoiseStrength, 0.0f, 100000.0f>(
+				emitter, "NoiseStrength"
+			);
+			ecs::Classes::ClampedProperty<&ParticleEmitter::NoiseFrequency, 0.0f, 1000.0f>(
+				emitter, "NoiseFrequency"
+			);
+			ecs::Classes::Property<&ParticleEmitter::NoiseScrollSpeed>(emitter, "NoiseScrollSpeed");
+			ecs::Classes::Property<&ParticleEmitter::RadialAcceleration>(emitter, "RadialAcceleration");
+			ecs::Classes::Property<&ParticleEmitter::TangentialAcceleration>(
+				emitter, "TangentialAcceleration"
+			);
+			ecs::Classes::ClampedProperty<&ParticleEmitter::VelocityInheritance, -100.0f, 100.0f>(
+				emitter, "VelocityInheritance"
+			);
+			ecs::Classes::ClampedProperty<&ParticleEmitter::TimeScale, 0.0f, 10.0f>(emitter, "TimeScale");
+
+			ecs::Classes::Computed(emitter, FlipbookFramesProperty());
+			ecs::Classes::Property<&ParticleEmitter::FlipbookStartRandom>(emitter, "FlipbookStartRandom");
+			ecs::Classes::Property<&ParticleEmitter::Enabled>(emitter, "Enabled");
+			ecs::Classes::Property<&ParticleEmitter::SoftParticles>(emitter, "SoftParticles");
+			ecs::Classes::Computed(
+				emitter,
+				EnumProperty<ParticleEmitter, &ParticleEmitter::Flipbook, FlipbookLayoutEnum>(
+					"FlipbookLayout"
+				)
+			);
+			ecs::Classes::Computed(
+				emitter,
+				EnumProperty<ParticleEmitter, &ParticleEmitter::FlipbookPlayback, FlipbookModeEnum>(
+					"FlipbookMode"
+				)
+			);
+		}
+
+		// The emitter of an interface: the settings of a `ParticleEmitter` that mean
+		// something on a canvas, and the canvas's own.
+		void RegisterInterfaceEmitters() {
+			gui::RegisterGuiClasses();
+			ecs::EnumTable::Register(
+				InterfaceShapeEnum().Text(),
+				std::array<std::string_view, 6>{"Point", "Line", "Rectangle", "Circle", "Ring", "Border"}
+			);
+			ecs::EnumTable::Register(
+				InterfaceAimEnum().Text(), std::array<std::string_view, 3>{"Angle", "Outward", "Inward"}
+			);
+			ecs::EnumTable::Register(
+				ParticleBlendEnum().Text(), std::array<std::string_view, 3>{"Normal", "Additive", "Multiply"}
+			);
+
+			using Row = InterfaceEmitter;
+			const ecs::ClassId emitter = ecs::Classes::Register(
+				"ParticleEmitter2D",
+				gui::GuiClass("UIComponent"),
+				std::array{
+					ecs::Components::Of<ParticleEmitter>(),
+					ecs::Components::Of<Row>(),
+					ecs::Components::Of<InterfaceEmitterSlot>(),
+					ecs::Components::Of<gui::ParticleLayer>()
+				}
+			);
+			// Metres become pixels, so what a new one does has to be said again.
+			ParticleEmitter defaults;
+			defaults.Size = core::NumberSequence{12.0f};
+			defaults.Lifetime = {1.0f, 2.0f};
+			defaults.Speed = {80.0f, 80.0f};
+			defaults.SoftParticles = true;
+			ecs::Classes::Default(emitter, defaults);
+
+			RegisterSharedEmitterProperties(emitter);
+			ecs::Classes::Property<&ParticleEmitter::LockedToPart>(emitter, "LockedToParent");
+			ecs::Classes::Property<&Row::Position>(emitter, "Position");
+			ecs::Classes::Property<&Row::EmitterSize>(emitter, "EmitterSize");
+			ecs::Classes::Property<&Row::Acceleration>(emitter, "Acceleration");
+			ecs::Classes::Property<&Row::EmissionAngle>(emitter, "EmissionAngle");
+			ecs::Classes::ClampedProperty<&Row::Spread, 0.0f, 180.0f>(emitter, "Spread");
+			ecs::Classes::Computed(emitter, EnumProperty<Row, &Row::Shape, InterfaceShapeEnum>("Shape"));
+			ecs::Classes::Computed(emitter, EnumProperty<Row, &Row::Aim, InterfaceAimEnum>("EmissionMode"));
+			ecs::Classes::Computed(emitter, EnumProperty<Row, &Row::Blend, ParticleBlendEnum>("BlendMode"));
+			ecs::Classes::Property<&Row::AlignToVelocity>(emitter, "AlignToVelocity");
+			ecs::Classes::Property<&gui::ParticleLayer::ZIndex>(emitter, "ZIndex");
+
+			TagDeclaredProperties(emitter, core::Name("Particles"));
+			for (const std::string_view property :
+				 {"Color", "Transparency", "Texture", "BlendMode", "ZIndex"})
+				TagProperty(emitter, property, "Appearance");
+			for (const std::string_view property :
+				 {"Position", "EmitterSize", "Shape", "EmissionMode", "EmissionAngle", "Spread"})
+				TagProperty(emitter, property, "Geometry");
+			TagProperty(emitter, "Enabled", "Behavior");
+			TagProperty(emitter, "LockedToParent", "Behavior");
+			ecs::Classes::Document(emitter, INTERFACE_EMITTER_PROPERTY_DOCS);
+		}
+
 		ecs::ClassId RegisterTree() {
 			RegisterEffectComponents();
 
@@ -687,51 +872,10 @@ namespace engine::effects {
 			// unusual enough here to be worth saying, and it is why this list
 			// reads as declarations rather than as code.
 
-			ecs::Classes::Property<&ParticleEmitter::Size>(emitter, "Size");
-			ecs::Classes::Property<&ParticleEmitter::Transparency>(emitter, "Transparency");
-			ecs::Classes::Property<&ParticleEmitter::Squash>(emitter, "Squash");
-			ecs::Classes::Property<&ParticleEmitter::Colour>(emitter, "Color");
-
-			ecs::Classes::Property<&ParticleEmitter::Lifetime>(emitter, "Lifetime");
-			ecs::Classes::Property<&ParticleEmitter::Speed>(emitter, "Speed");
-			ecs::Classes::Property<&ParticleEmitter::Rotation>(emitter, "Rotation");
-			ecs::Classes::Property<&ParticleEmitter::RotationSpeed>(emitter, "RotSpeed");
-			ecs::Classes::Property<&ParticleEmitter::FlipbookFramerate>(emitter, "FlipbookFramerate");
-
+			RegisterSharedEmitterProperties(emitter);
 			ecs::Classes::Property<&ParticleEmitter::Acceleration>(emitter, "Acceleration");
 			ecs::Classes::Property<&ParticleEmitter::SpreadAngle>(emitter, "SpreadAngle");
-			ecs::Classes::Property<&ParticleEmitter::Texture>(emitter, "Texture");
-			ecs::Classes::Computed(
-				emitter,
-				ClampedIntegerProperty<ParticleEmitter, &ParticleEmitter::MaxParticles, 0, 1000000>(
-					"MaxParticles"
-				)
-			);
 
-			// **Rate is clamped and Roblox's ceiling is 500.** Kept here because
-			// the ceiling is what stops one emitter taking the whole pool: a block
-			// is `Rate * Lifetime` slots, so an unclamped rate with a long life is
-			// an emitter that refuses every other emitter in the world.
-			ecs::Classes::ClampedProperty<&ParticleEmitter::Rate, 0.0f, 500.0f>(emitter, "Rate");
-			ecs::Classes::ClampedProperty<&ParticleEmitter::RateOverDistance, 0.0f, 500.0f>(
-				emitter, "RateOverDistance"
-			);
-			ecs::Classes::ClampedProperty<&ParticleEmitter::Drag, -100.0f, 100.0f>(emitter, "Drag");
-			ecs::Classes::ClampedProperty<&ParticleEmitter::MaxSpeed, 0.0f, 100000.0f>(emitter, "MaxSpeed");
-			ecs::Classes::ClampedProperty<&ParticleEmitter::NoiseStrength, 0.0f, 100000.0f>(
-				emitter, "NoiseStrength"
-			);
-			ecs::Classes::ClampedProperty<&ParticleEmitter::NoiseFrequency, 0.0f, 1000.0f>(
-				emitter, "NoiseFrequency"
-			);
-			ecs::Classes::Property<&ParticleEmitter::NoiseScrollSpeed>(emitter, "NoiseScrollSpeed");
-			ecs::Classes::Property<&ParticleEmitter::RadialAcceleration>(emitter, "RadialAcceleration");
-			ecs::Classes::Property<&ParticleEmitter::TangentialAcceleration>(
-				emitter, "TangentialAcceleration"
-			);
-			ecs::Classes::ClampedProperty<&ParticleEmitter::VelocityInheritance, -100.0f, 100.0f>(
-				emitter, "VelocityInheritance"
-			);
 			ecs::Classes::ClampedProperty<&ParticleEmitter::LightEmission, 0.0f, 1.0f>(
 				emitter, "LightEmission"
 			);
@@ -744,15 +888,10 @@ namespace engine::effects {
 			ecs::Classes::ClampedProperty<&ParticleEmitter::ShapePartial, 0.0f, 1.0f>(
 				emitter, "ShapePartial"
 			);
-			ecs::Classes::ClampedProperty<&ParticleEmitter::TimeScale, 0.0f, 10.0f>(emitter, "TimeScale");
 			ecs::Classes::Property<&ParticleEmitter::ZOffset>(emitter, "ZOffset");
 
-			ecs::Classes::Computed(emitter, FlipbookFramesProperty());
-			ecs::Classes::Property<&ParticleEmitter::FlipbookStartRandom>(emitter, "FlipbookStartRandom");
 			ecs::Classes::Property<&ParticleEmitter::LockedToPart>(emitter, "LockedToPart");
-			ecs::Classes::Property<&ParticleEmitter::Enabled>(emitter, "Enabled");
 			ecs::Classes::Property<&ParticleEmitter::Additive>(emitter, "Additive");
-			ecs::Classes::Property<&ParticleEmitter::SoftParticles>(emitter, "SoftParticles");
 
 			ecs::Classes::Computed(
 				emitter,
@@ -775,18 +914,6 @@ namespace engine::effects {
 				emitter,
 				EnumProperty<ParticleEmitter, &ParticleEmitter::ShapeDirection, ShapeDirectionEnum>(
 					"ShapeInOut"
-				)
-			);
-			ecs::Classes::Computed(
-				emitter,
-				EnumProperty<ParticleEmitter, &ParticleEmitter::Flipbook, FlipbookLayoutEnum>(
-					"FlipbookLayout"
-				)
-			);
-			ecs::Classes::Computed(
-				emitter,
-				EnumProperty<ParticleEmitter, &ParticleEmitter::FlipbookPlayback, FlipbookModeEnum>(
-					"FlipbookMode"
 				)
 			);
 
@@ -909,7 +1036,11 @@ namespace engine::effects {
 	}
 
 	void RegisterEffectClasses() {
-		static const ecs::ClassId emitter = RegisterTree();
+		static const ecs::ClassId emitter = [] {
+			const ecs::ClassId registered = RegisterTree();
+			RegisterInterfaceEmitters();
+			return registered;
+		}();
 		(void)emitter;
 	}
 }

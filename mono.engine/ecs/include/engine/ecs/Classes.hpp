@@ -229,6 +229,11 @@ namespace engine::ecs {
 		// readable from older documents while its canonical properties are saved.
 		bool DocumentWritable = true;
 
+		// Whether documents write this property at its default too, for an instance that
+		// has the components it reads. For a component whose presence is a setting: one
+		// left out would load as an instance without it.
+		bool DocumentsPresence = false;
+
 		// A legacy alias is redundant when a canonical property has the same
 		// document value. The names have static lifetime.
 		std::span<const core::Name> DocumentSupersededBy;
@@ -417,6 +422,10 @@ namespace engine::ecs {
 		// Whether Studio may offer this class for insertion. A class can remain
 		// part of `IsA` while being absent from authoring surfaces.
 		bool StudioVisible = true;
+
+		// What to use instead of a class that is kept only for old files and
+		// scripts. Empty for every other class. Static lifetime; see `Classes::Retire`.
+		std::string_view Retired;
 
 		// The class's object-model role.
 		ClassKind Kind = ClassKind::Concrete;
@@ -632,6 +641,15 @@ namespace engine::ecs {
 		// @param id      The registered class.
 		// @param visible Whether Studio may offer the class.
 		static void SetStudioVisible(ClassId id, bool visible);
+
+		// Keeps a class only for the files and scripts that already name it. They go on
+		// working, Studio stops offering it, and the script types carry the note.
+		//
+		// @param id   The registered class.
+		// @param note One or two sentences on why it stays and what replaces it, with
+		//             static lifetime.
+		// @since v0.28
+		static void Retire(ClassId id, std::string_view note);
 
 		// Assigns a presentation group to a property declared by one exact class.
 		// Descendants receive the tag through the merged descriptor; a derived

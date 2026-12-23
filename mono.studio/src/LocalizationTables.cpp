@@ -1,12 +1,12 @@
 #include "LocalizationTables.hpp"
 
+#include "TextValues.hpp"
 #include "UiExternalImport.hpp"
 
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
-#include <engine/game/Values.hpp>
 #include <engine/gui/Components.hpp>
 #include <engine/gui/TextResolution.hpp>
 #include <engine/gui/WorldLocalization.hpp>
@@ -95,26 +95,15 @@ namespace studio {
 			return false;
 		}
 		if (!edit(document)) return false;
-		const engine::ecs::PropertyDescriptor *value = nullptr;
-		for (const auto &property : store.PropertiesOf(table))
-			if (property.Name == Name("Value")) value = &property;
-		engine::game::PropertyValue before;
-		engine::game::PropertyValue after;
-		after.Type = engine::ecs::PropertyType::String;
-		after.String = engine::gui::EncodeLocalizationCsv(document);
-		if (after.String.size() > engine::gui::LocalizationDocument::MAXIMUM_CSV_BYTES) {
+		std::string text = engine::gui::EncodeLocalizationCsv(document);
+		if (text.size() > engine::gui::LocalizationDocument::MAXIMUM_CSV_BYTES) {
 			report.Issues.push_back({"$", "a localization table is at most 4 MiB", 0});
 			return false;
 		}
-		if (value == nullptr || !engine::game::ReadProperty(store, table, *value, before) ||
-			engine::game::ValuesEqual(before, after))
-			return false;
-		if (!engine::game::WriteAuthoredProperty(store, table, *value, after)) {
+		bool changed = false;
+		if (!WriteTextValue(store, world, table, commands, std::move(description), std::move(text), changed))
 			report.Issues.push_back({"$", "the localization table could not be written", 0});
-			return false;
-		}
-		commands.RecordProperty(world, table, Name("Value"), before, after, std::move(description));
-		return true;
+		return changed;
 	}
 
 	size_t CaptureLabelText(Store &store, engine::gui::LocalizationDocument &document) {

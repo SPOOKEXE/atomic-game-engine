@@ -367,6 +367,7 @@ namespace studio {
 		case BuiltinStudioTool::MoveMode:
 		case BuiltinStudioTool::RotateMode:
 		case BuiltinStudioTool::ScaleMode:
+		case BuiltinStudioTool::PaintMaskMode:
 			return "transform";
 		case BuiltinStudioTool::SnapToggle:
 		case BuiltinStudioTool::SnapDistance:
@@ -968,6 +969,7 @@ namespace studio {
 					{"move", "Move", BuiltinStudioTool::MoveMode},
 					{"rotate", "Rotate", BuiltinStudioTool::RotateMode},
 					{"scale", "Scale", BuiltinStudioTool::ScaleMode},
+					{"paint-mask", "Paint", BuiltinStudioTool::PaintMaskMode},
 					{"snap-toggle", "Snap", BuiltinStudioTool::SnapToggle},
 					{"snap-distance", "Stud Amount", BuiltinStudioTool::SnapDistance},
 					{"snap-degrees", "Rotate Amount", BuiltinStudioTool::SnapDegrees},
@@ -1791,7 +1793,10 @@ namespace studio {
 			StartPlugins(
 				runtimeSet->Scripts,
 				store,
-				[this, &store](LoadedPlugin &plugin) { return MakePluginSurface(*this, plugin, store); },
+				[this, &store](LoadedPlugin &plugin) {
+					plugin.Vm->SetBreakpointHost(&BreakpointsHost());
+					return MakePluginSurface(*this, plugin, store);
+				},
 				target,
 				world,
 				&runtimeSet->Bindings,
@@ -1981,7 +1986,10 @@ namespace studio {
 			StartPlugins(
 				ScriptPlugins,
 				store,
-				[this, &store](LoadedPlugin &plugin) { return MakePluginSurface(*this, plugin, store); },
+				[this, &store](LoadedPlugin &plugin) {
+					plugin.Vm->SetBreakpointHost(&BreakpointsHost());
+					return MakePluginSurface(*this, plugin, store);
+				},
 				PluginRunTarget::Studio,
 				Active,
 				&StudioPluginBindings,
@@ -2913,6 +2921,7 @@ namespace studio {
 		case BuiltinStudioTool::MoveMode:
 		case BuiltinStudioTool::RotateMode:
 		case BuiltinStudioTool::ScaleMode:
+		case BuiltinStudioTool::PaintMaskMode:
 		case BuiltinStudioTool::SnapToggle:
 		case BuiltinStudioTool::SnapDistance:
 		case BuiltinStudioTool::SnapDegrees:

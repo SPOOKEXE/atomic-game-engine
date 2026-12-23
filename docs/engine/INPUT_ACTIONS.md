@@ -1,0 +1,296 @@
+# Input actions
+
+A game asks for `Jump`, not for the space bar. An input action map says which
+controls ask for which action, a context says when, and a player's own profile
+says what they press instead.
+
+[INPUT.md](INPUT.md) is the way from the OS to a GUI element and to
+`UserInputService`. This guide starts where that one writes the world's keys.
+
+## The parts
+
+| Part | Where |
+|---|---|
+| The map | `InputActionMap` instances under `ReplicatedStorage`, as JSON in `Value` |
+| The controls | paths such as `keyboard/w`, `gamepad/stick/left`, `virtual/TouchControls/Main/Jump` |
+| When actions are live | contexts, by priority |
+| What a player changed | their profile, kept on their own machine |
+| Who is playing | up to eight local players, each with their own devices |
+
+The engine has a map of its own, and a project's maps lie over it in name order.
+An action or context of the same name replaces the earlier one whole. A map that
+does not parse is left out with one warning.
+
+## A map
+
+```json
+{
+  "version": 1,
+  "name": "Racer",
+  "contexts": [
+    {"name": "Gameplay", "active": true},
+    {"name": "Driving", "priority": 10},
+    {"name": "Menu", "priority": 100, "modal": true}
+  ],
+  "actions": [
+    {
+      "name": "Steer", "type": "Vector2", "contexts": ["Driving"],
+      "bindings": [
+        {"up": "keyboard/w", "down": "keyboard/s", "left": "keyboard/a", "right": "keyboard/d"},
+        {"control": "gamepad/stick/left", "processors": [{"type": "RadialDeadzone", "min": 0.15}]}
+      ]
+    },
+    {
+      "name": "Horn", "contexts": ["Driving"],
+      "bindings": ["keyboard/h", {"control": "gamepad/button/west", "interaction": {"type": "Tap", "ticks": 12}}]
+    }
+  ]
+}
+```
+
+An action has a `type`: `Boolean` (the default), `Scalar`, `Vector2`, `Vector3`
+or `Pose`. Its bindings each give that value, and `aggregation` joins them:
+`Highest`, `Latest` or `Sum`.
+
+A binding is a path, or an object with one of these shapes:
+
+| Shape | Fields |
+|---|---|
+| One control | `control` |
+| Two on one axis | `positive`, `negative` |
+| Four directions | `up`, `down`, `left`, `right` |
+| Six directions | `right`, `left`, `up`, `down`, `backward`, `forward` |
+| One after another | `sequence`, `stepTicks` |
+| Another action | `action` |
+
+Directions held against each other cancel, or the last pressed wins with
+`"opposing": "Latest"`. A diagonal is cut to a length of one unless `normalize`
+is false. `modifiers` must be held too, and `exact` refuses the binding while
+some other modifier is down. `whileProcessed` lets it count while a text box or a
+GUI element has the device.
+
+`processors` run in order: `Deadzone`, `RadialDeadzone`, `Normalize`, `Invert`,
+`Scale`, `Clamp`, `Exponent`, `Curve`, `Threshold`, `SwapAxes`.
+
+`interaction` says when a held control counts: `Press`, `Release`, `Hold`, `Tap`,
+`MultiTap` or `Repeat`. Time is in simulation ticks, so a frame rate never turns a
+tap into a hold.
+
+`id` names a binding inside its action. A player's change is saved under it, so
+give one to a binding before you reorder them. A renamed action lists its old
+names in `aliases`.
+
+## Controls
+
+| Path | Value |
+|---|---|
+| `keyboard/w` | the key the layout calls W |
+| `keyboard/scancode/w` | the key where W is on a US board |
+| `mouse/button/primary`, `mouse/delta`, `mouse/wheel/y`, `mouse/position` | |
+| `gamepad/button/south`, `gamepad/dpad/up`, `gamepad/stick/left`, `gamepad/trigger/right` | sticks are up positive |
+| `joystick/button/0`, `joystick/axis/0`, `joystick/hat/0` | a controller without a known layout |
+| `touch/primary/contact`, `touch/primary/position`, `touch/primary/delta`, `touch/count` | |
+| `virtual/<definition>/<instance>/<field>` | published by software, such as a [virtual device](VIRTUAL_DEVICES.md) |
+
+A stick, a pointer and a hat also have `/x` and `/y`.
+
+## Contexts
+
+An action is live while one of its `contexts` is. `active` contexts are live from
+the start. A game pushes the others and pops them by the token it was given.
+
+The context with the higher priority hears a control first. An action that is
+`Active` in its use of a control (`consume`, the default) takes it from every
+context below. `Performed` takes it once the action performs, and `Never` leaves
+it. A `modal` context stops every control.
+
+A button that is still held when its context goes live does nothing until it is
+let go. Closing a menu with a button never fires what that button does in the
+game.
+
+## Ticks and frames
+
+An action is read in two views. A tick reads what was true for that tick: a press
+and release between two ticks still count once, and the same input gives the same
+ticks at any frame rate. A frame reads the newest levels, for a camera.
+
+A tick that saw a tap reads the action as on, although the key is up again.
+
+Losing focus, unplugging a pad, popping a context and changing a binding end an
+action as `Cancelled`, never as `Completed`.
+
+## The engine's own map
+
+| Action | Type | Keys and mouse | Pad |
+|---|---|---|---|
+| `Move` | Vector2, up is forward | WASD, arrows | left stick |
+| `Jump` | Boolean | Space | south button |
+| `Look` | Vector2 | | right stick |
+| `PointerLook` | Vector2 | mouse motion | |
+| `Zoom` | Scalar | I, O | |
+| `ZoomStep` | Scalar | wheel | |
+| `ShiftLock` | Boolean | either Shift | |
+| `Fire` | Boolean | left button | right trigger |
+
+They are all in the context `Gameplay`. A project replaces one by naming it.
+
+## From a script
+
+`InputActionService` is for client scripts, in Luau and in JavaScript.
+
+```luau
+local InputActionService = game:GetService("InputActionService")
+
+InputActionService:AddMap({
+	contexts = { { name = "Boat", priority = 10 } },
+	actions = {
+		{ name = "Horn", contexts = { "Boat" }, bindings = { "keyboard/h", "gamepad/button/west" } },
+	},
+})
+local token = InputActionService:PushContext("Boat")
+InputActionService:GetActionSignal("Horn", "Performed"):Connect(function()
+	print("press " .. (InputActionService:GetBindingDisplay("Horn") or "nothing") .. " to honk")
+end)
+-- On leaving the boat.
+InputActionService:PopContext(token)
+```
+
+What a script adds lies over the project's own maps and goes when the scripts end.
+A project's `InputActionMap` is read when the first script asks, and again on the tick
+after one is added or changed.
+`GetActionValue` answers with the tick's sample, and in a render step with the
+newest input. Transitions arrive before `Heartbeat`, in the order they happened.
+`InputBegan` and the rest of `UserInputService` are unchanged and hear the same
+devices, up to a frame earlier.
+
+A `player` argument is a local player from 1 to 8. `AddLocalPlayer` makes one and
+`AssignDevice` gives them a pad. `DeviceActivated` says that somebody pressed a
+device that is nobody's, which is how a second player joins.
+
+`OpenControls` publishes an on-screen control. The engine's own thumbstick and jump
+button do that, so `Move` and `Jump` hear them as they hear a pad.
+
+## What a player changes
+
+A player's bindings lie over the map and never change it. The client keeps them in
+`input` beside the content store, one file for each map name and local player, and
+Studio's Play uses the same files. `--input-profiles DIR` picks another folder and
+`--input-profiles none` keeps nothing. A run that is `--headless` or has a set length
+reads none, so that it plays the same everywhere.
+
+A file is found by the map's name. Give each project's map one, or its players' changes
+are kept under `Default` with those of every other project without a name.
+
+| After | A player's changes |
+|---|---|
+| Another map, and back | are read again |
+| A binding moved within its action | stay, by the binding's `id` |
+| An action was renamed, with `aliases` | follow it |
+| A binding or action was removed | wait in the file until it is back |
+| A pad was unplugged, or another took its slot | stay: they are the player's and not the pad's |
+| The file cannot be read whole | what can be is used, and the old file is kept as `.bak` |
+
+In the client, **Esc**, then **Controls**, lists every binding. An axis that drives two
+directions is one row until one of them gets a control of its own. Enter waits for the new
+control, and Delete puts a row back. When the control already does something else in a
+context that can be live at the same time, the page asks: take it, swap the two, use
+it for both, or change nothing. A game with its own page uses `BeginRebind`,
+`GetRebind` and `ResolveRebind`. `"rebindable": false` keeps an action off both.
+
+The page also has what a player needs of every game: sticks swapped or inverted, a
+dead zone, sensitivities, longer holds and taps, and holding an action turned into
+pressing it on and off. `"toggleable": true` offers the last for an action. With the
+sticks swapped, prompts and bindings name the stick the player really uses.
+
+Two settings are for a player who cannot hold two controls at once. They work on the
+`modifiers` of a binding, for keys and for a pad.
+
+| Setting | `SetAccessibility` | What it does |
+|---|---|---|
+| Tap a modifier to hold it | `StickyModifiers` | A modifier tapped alone counts as held until the chord it is for has been pressed and let go, or until it is tapped again |
+| Modifier counts after release | `ChordSeconds`, up to 2 | A modifier that was just let go still counts for a chord that begins within this time, and for as long as that chord is held |
+
+An `exact` binding hears such a modifier as held too, so one press never does both.
+Losing focus, unplugging the device and rebinding let go of it.
+
+A one-handed scheme is part of the map and needs no setting: put the other keys in an
+action of their own, in a context that is not live from the start and has a higher
+priority, and let the usual action read it.
+
+```json
+{"name": "OneHandWalk", "type": "Vector2", "contexts": ["OneHanded"], "bindings": [
+  {"scheme": "OneHanded", "up": "keyboard/i", "down": "keyboard/k", "left": "keyboard/j", "right": "keyboard/l"}]},
+{"name": "Move", "type": "Vector2", "contexts": ["Gameplay"], "bindings": [
+  {"up": "keyboard/w", "down": "keyboard/s", "left": "keyboard/a", "right": "keyboard/d"},
+  {"action": "OneHandWalk"}]}
+```
+
+`EnableContext("OneHanded", true)` from the game's own settings page turns it on for one
+local player, and takes those keys from everything else. The keys can be rebound like any
+other.
+
+While the page waits for a control, no named action happens. `UserInputService` still
+reports the press, and `GuiService.MenuIsOpen` is true.
+
+## In Studio
+
+**Windows > Engine > Input Actions** has the maps of the open world.
+
+| Tab | What it is for |
+|---|---|
+| Map | actions, contexts and bindings as tables, with every check of the map; undo works |
+| Conflicts | the pairs of bindings one press drives, and whether both can be live at once |
+| Monitor | the played world's values, contexts, devices and drop counters, and a button that presses a binding |
+| Trace | each event, the tick that took it, how long it waited, and whether a binding or the interface took it. Above them the p50, p95, p99 and worst wait of the last 512 events |
+| Profile | what the player changed, and what in it no longer has a binding |
+
+Renaming an action there adds the old name to `aliases`. Import and Export use the same
+JSON as `Value`. The live tabs show the world of the viewport in focus while it plays.
+Exporting a project stops at a map the game would ignore, and names each mistake in it.
+
+The trace has two waits. "To its tick" is by the clock, from the event to the frame that
+ran its tick, so a slow frame shows. "To the tick's end" is in simulation time, and is at
+most one tick. Neither says when the result was on the display, which the engine does not
+measure.
+
+**test** in the Monitor gives the played view the focus and presses the binding you pick
+for as long as its interaction needs, through the same path as
+[automation](AUTOMATION.md). It presses keys, the three mouse buttons, motion, the wheel
+and a pad. A finger, a mouse's side button, an unmapped joystick and a virtual device it
+does not.
+
+## Virtual controls
+
+Software that acts as a device opens a source and publishes typed values:
+
+```cpp
+inputactions::InputActions *actions = inputactions::ActionsOf(store);
+const DeviceHandle pedal = actions->OpenSource({
+	.Definition = "Pedals", .Instance = "Left", .Fields = {{"Force", ValueKind::Scalar}},
+});
+actions->Publish(pedal, *actions->FieldOf(pedal, "Force"), ActionValue::Of(0.4f));
+actions->CloseSource(pedal);
+```
+
+`virtual/Pedals/Left/Force` is then a control like any other. A map may name it
+before the source exists. `CancelSource` and `CloseSource` let go of everything
+the source held.
+
+## Limits
+
+A map holds at most 1024 actions, 128 contexts, 32 bindings an action, 8192
+bindings and 1 MiB of source. A player has at most 64 pushed contexts. Between
+two ticks 1024 events wait. When more come, every control is let go rather than
+one release being lost, and the monitor counts it.
+
+## Where the code is
+
+| Step | Code |
+|---|---|
+| SDL to devices and typed events | `input::DeviceAdapter`, inside `input::Translator` |
+| Events into a world | `inputactions::FeedInputActions`, from `Client::WriteInput` and `Editor::DrivePlayer` |
+| Map source, canonical form, checks | `engine/inputactions/Map.hpp` |
+| Evaluation | `inputactions::InputActions` |
+| World resource, systems, `InputActionMap` | `engine/inputactions/World.hpp` |
+
+`just input-fuzz` runs hostile maps, profiles and event streams against them.

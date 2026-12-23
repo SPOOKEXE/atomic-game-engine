@@ -2,6 +2,7 @@
 #include <cctype>
 #include <cstddef>
 #include <fstream>
+#include <set>
 #include <sourcecheck/Source.hpp>
 #include <sstream>
 #include <string>
@@ -1323,6 +1324,22 @@ namespace sourcecheck {
 			tree.UnityTargets.push_back(module);
 			for (const std::string &source : NoUnitySources(cmake)) {
 				tree.NoUnity.push_back(module + "/" + source);
+			}
+		}
+
+		// Every directory holding a `tests/`, the same way.
+		std::set<std::string> tested;
+		for (const File &file : tree.Files) {
+			const size_t tests = file.Path.find("/tests/");
+			if (tests != std::string::npos) {
+				tested.insert(file.Path.substr(0, tests));
+			}
+		}
+		for (const std::string &module : tested) {
+			const std::string cmake = readText(root / module / "CMakeLists.txt");
+			if (cmake.find("mono_add_library(") != std::string::npos ||
+				cmake.find("mono_add_tests(") != std::string::npos) {
+				tree.TestTargets.push_back(module);
 			}
 		}
 

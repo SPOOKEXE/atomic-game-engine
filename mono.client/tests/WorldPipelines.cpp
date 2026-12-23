@@ -11,12 +11,14 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <client/Client.hpp>
 #include <client/Scene.hpp>
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <set>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -250,6 +252,41 @@ TEST_CASE("an empty profile library installs the engine default graph", "[client
 	CHECK(renderer.Pipelines() == std::vector<Name>{Name("Default PBR#3")});
 }
 
+TEST_CASE("a built-in frame is picked by name unless the game has its own", "[client][pipeline]") {
+	for (const Name name : engine::graph::BuiltinFrames()) {
+		INFO(name.Text());
+		Renderer renderer;
+		const Name key = engine::render::WorldPipelineKey(name, 5);
+		CHECK(client::InstallRenderingProfiles({}, renderer, 5, name) == key);
+		// The two heaviest bring the frame their render cameras draw with.
+		std::set<Name> expected{key};
+		if (name == Name("Path Traced") || name == Name("Ray Traced Quality"))
+			expected.insert(
+				engine::render::InnerPipelineKey(
+					key, engine::graph::RecursionSource::Camera, Name("Ray Traced Performance")
+				)
+			);
+		const std::vector<Name> installed = renderer.Pipelines();
+		CHECK(std::set<Name>(installed.begin(), installed.end()) == expected);
+	}
+
+	const Name preset("Ray Traced Quality");
+	PipelineSet own;
+	REQUIRE(own.Set(preset, engine::graph::DefaultPbrDocument()));
+	Renderer renderer;
+	const Name key = client::InstallRenderingProfiles(own, renderer, 5, preset);
+	const auto drawn = renderer.DescribePipeline(key, 640, 360);
+	REQUIRE(drawn);
+	CHECK(std::ranges::none_of(drawn->Compiled.PerView, [&](const engine::graph::NodeId id) {
+		return drawn->Graph.Find(id)->Kind == Name("upscale");
+	}));
+
+	client::Options options;
+	options.RenderingProfile = "No Such Frame";
+	client::Client client;
+	CHECK_FALSE(client.Initialise(options));
+}
+
 TEST_CASE("capability tiers fall through with reasons and runnable documents", "[client][pipeline]") {
 	engine::render::DeviceCaps caps;
 	caps.HasIndirectDraws = true;
@@ -297,6 +334,25 @@ TEST_CASE("a missing selection falls back to Default PBR", "[client][pipeline]")
 	CHECK(
 		client::InstallRenderingProfiles(profiles, renderer, 12, Name("Missing")) == Name("Default PBR#12")
 	);
+	// The engine's own frames need no place in the set, and a set may replace one.
+	CHECK(
+		client::InstallRenderingProfiles(profiles, renderer, 12, Name("Default 2D")) == Name("Default 2D#12")
+	);
+	REQUIRE(profiles.Set(Name("Default 2D"), engine::graph::DefaultForwardTierCDocument()));
+	CHECK(
+		client::InstallRenderingProfiles(profiles, renderer, 12, Name("Default 2D")) == Name("Default 2D#12")
+	);
+	CHECK(renderer.Pipelines() == std::vector<Name>{Name("Default 2D#12")});
+	const auto described = renderer.DescribePipeline(Name("Default 2D#12"), 64, 64);
+	REQUIRE(described);
+	bool forward = false;
+	for (uint32_t value = 1; value <= described->Graph.Count(); ++value)
+		forward = forward || described->Graph.Find({value})->Kind == Name("forward");
+	CHECK(forward);
+	// A set without the usual name draws its own frame before the engine's.
+	PipelineSet own;
+	REQUIRE(own.Set(Name("Cinematic"), engine::graph::DefaultPbrDocument()));
+	CHECK(client::InstallRenderingProfiles(own, renderer, 13, Name("Default PBR")) == Name("Cinematic#13"));
 }
 
 TEST_CASE("a subgraph in the set is a part of its frames and never one itself", "[client][pipeline]") {

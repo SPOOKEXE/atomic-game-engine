@@ -19,9 +19,6 @@
 
 namespace engine::render {
 	namespace {
-		// How far from the eye plants widen the sun's fit, in metres. The near map
-		// reaches 96; past this the far map's texels are coarser than a crown.
-		constexpr float FOLIAGE_SHADOW_REACH = 512.0f;
 		// Steps the fitted box follows the eye in, so the far map holds still.
 		constexpr float FOLIAGE_SHADOW_STEP = 64.0f;
 
@@ -169,7 +166,7 @@ namespace engine::render {
 		const auto step = [](float metres) {
 			return std::round(metres / FOLIAGE_SHADOW_STEP) * FOLIAGE_SHADOW_STEP;
 		};
-		const core::Vector3 &eye = Input.CameraFrame.Position;
+		const core::Vector3 &eye = Prepared.Focus;
 		const auto bounds = FoliageCasterBounds(
 			source.Foliage, {step(eye.X), step(eye.Y), step(eye.Z)}, FOLIAGE_SHADOW_REACH
 		);
@@ -187,8 +184,8 @@ namespace engine::render {
 		FoliageLook &camera = frame.Looks[size_t(FoliageEye::Camera)];
 		camera.Used = drawn;
 		camera.ViewProjection = Prepared.BehaviourMatrices.ViewProjection;
-		camera.Eye = Input.VisibilityCameraFrame.Position;
-		camera.Lens = FoliageLens(Prepared.BehaviourMatrices.Projection[1][1]);
+		camera.Eye = Input.VisibilityViewer.Position;
+		camera.Lens = Input.VisibilityViewer.DetailScale();
 		const bool shadowed = drawn && Recording.GraphEnabled(core::Name("shadow"));
 		FoliageLook &nearSun = frame.Looks[size_t(FoliageEye::SunNear)];
 		nearSun = {

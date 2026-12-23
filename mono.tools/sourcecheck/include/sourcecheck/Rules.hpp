@@ -12,10 +12,12 @@
 // | `name-id` | rule 4 | `core::Name::Id()` reaching a serialiser |
 // | `public-header` | §3 | a header in `include/` unreachable from external or application demand |
 // | `unity-name` | none | two sources in one unity batch defining the same private name |
+// | `suite-id` | none | a test file the test runner would refuse for having no `TEST_SUITE_ID` |
 //
 // `unity-name` is a build rule rather than an architecture one: it guards the
 // `release` and `ci` presets, which concatenate sources, from a name that
-// only collides once they do.
+// only collides once they do. `suite-id` is a test rule: one such file stops
+// `just test` at discovery, before it has run anything.
 //
 // Each rule documents its limits. Fixtures cover both a named refusal and a
 // permitted input.
@@ -55,8 +57,8 @@ namespace sourcecheck {
 	// One thing wrong with one declaration, phrased for somebody reading a
 	// build log.
 	struct Finding {
-		// `ecs-copy`, `world-pointer`, `name-id`, `public-header` or
-		// `unity-name`.
+		// `ecs-copy`, `world-pointer`, `name-id`, `public-header`,
+		// `unity-name` or `suite-id`.
 		std::string Rule;
 
 		// Relative to the scanned root.
@@ -202,8 +204,25 @@ namespace sourcecheck {
 	// @return Findings, waived or open.
 	std::vector<Finding> CheckUnityName(const Tree &tree);
 
+	// Every test file the runner builds declares its suite.
+	//
+	// **Catches** a file under a module's `tests/` that has a Catch test case
+	// and no `TEST_SUITE_ID`, where the module's `CMakeLists.txt` calls
+	// `mono_add_library` or `mono_add_tests`. Those are the binaries the runner
+	// asks for their suites, and one such file makes the binary refuse to answer.
+	// Other test programs, such as `mono.complexsims/tests`, are left alone.
+	//
+	// There is no waiver, because the runner would not honour one.
+	//
+	// **Does not catch** a test case made by a macro whose name holds neither
+	// `TEST_CASE` nor `SCENARIO`.
+	//
+	// @param tree The scanned tree.
+	// @return Findings, all open.
+	std::vector<Finding> CheckSuiteId(const Tree &tree);
+
 	// Every rule: §11's four in the order `docs/CODE_ARCH.md` lists them, then
-	// `unity-name`.
+	// `unity-name` and `suite-id`.
 	//
 	// @param tree The scanned tree.
 	// @return The findings and what the scan had to work with.
@@ -217,8 +236,8 @@ namespace sourcecheck {
 	// @return `true` when an open finding is fatal.
 	bool Gating(std::string_view rule);
 
-	// The rule names, in §11's order, then `unity-name`.
+	// The rule names, in §11's order, then `unity-name` and `suite-id`.
 	//
-	// @return Five names.
+	// @return Six names.
 	std::vector<std::string> RuleNames();
 }

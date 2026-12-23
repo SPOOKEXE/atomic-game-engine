@@ -108,10 +108,10 @@ TEST_CASE("a remote player drives a car, cannot teleport it, and falls limp", "[
 	// This player's machine steps what it owns, as `client::Client` does.
 	engine::physics::PreparePhysicsWorld(first.World);
 	scene::PrepareGravity(first.World);
-	REQUIRE(first.Join(400));
+	REQUIRE(first.Join());
 	Remote second;
 	REQUIRE(second.Connect(first.Port));
-	REQUIRE(second.Join(400));
+	REQUIRE(second.Join());
 	const auto pressing = [&](const Vector3 &move, bool jump, auto &&done) {
 		return first.Wait(
 			[&] {

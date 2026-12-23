@@ -95,7 +95,8 @@ namespace engine::render {
 		const AtlasQuadrant *region,
 		bool clear,
 		const TargetPipeline &pipeline,
-		const glm::vec4 &housing
+		const glm::vec4 &housing,
+		bool casters
 	) {
 		SDL_GPUDepthStencilTargetInfo target{};
 		target.texture = texture;
@@ -120,7 +121,8 @@ namespace engine::render {
 			SDL_SetGPUScissor(pass, &scissor);
 		}
 		// With no casters the pass is only a clear, and there may be no instance buffers.
-		if (Prepared.ReflectedCasters > 0 || Prepared.SurfaceCasters > 0) {
+		casters = casters && (Prepared.ReflectedCasters > 0 || Prepared.SurfaceCasters > 0);
+		if (casters) {
 			const TargetPipeline &caster = pipeline != nullptr ? pipeline : State->ShadowPipeline;
 			State->BindPipeline(pass, caster, Impl::PipelineFamily::Shadow, PackDepthFormat(format));
 			State->BindInstanceBuffers(pass);
@@ -130,7 +132,7 @@ namespace engine::render {
 			SDL_PushGPUVertexUniformData(Live.Command, 0, &uniforms, sizeof(uniforms));
 		}
 		uint64_t triangles = 0;
-		if (Prepared.ReflectedCasters > 0)
+		if (casters && Prepared.ReflectedCasters > 0)
 			Result.DrawCalls += State->DrawSlots(
 				Live.Command,
 				pass,
@@ -144,7 +146,7 @@ namespace engine::render {
 				0,
 				triangles
 			);
-		if (Prepared.SurfaceCasters > 0)
+		if (casters && Prepared.SurfaceCasters > 0)
 			Result.DrawCalls += State->DrawSlots(
 				Live.Command,
 				pass,
@@ -322,7 +324,7 @@ namespace engine::render {
 					pass,
 					ParticleMeshLook::Shadow,
 					Prepared.LightViewProjection,
-					Input.VisibilityCameraFrame.Position,
+					Input.VisibilityViewer,
 					PackDepthFormat(State->ShadowFormat),
 					Result
 				);
@@ -342,7 +344,14 @@ namespace engine::render {
 			ENGINE_PROFILE_CAT("sun far cascade", core::ProfileCategory::Render);
 			const AtlasQuadrant region = SunCascadeQuadrant(SUN_CASCADE_RESOLUTION);
 			if (!RecordCasterDepth(
-					State->BeamTexture, State->DepthFormat, Prepared.FarLightViewProjection, &region
+					State->BeamTexture,
+					State->DepthFormat,
+					Prepared.FarLightViewProjection,
+					&region,
+					true,
+					{},
+					{},
+					!Prepared.SunTraced
 				))
 				return false;
 			if (!RecordFarOutdoorShadow(region)) return false;

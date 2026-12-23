@@ -59,9 +59,9 @@ namespace engine::script {
 			}
 
 			// **The one row no neutral description can express, dispatched by
-			// name.** `BreakpointService` arms `lua_callbacks()->debugstep` and
-			// reads the runtime's `Debugger` to decide whether to install at
-			// all, which is not a method, a property or a signal. A function
+			// name.** `BreakpointService` reads the runtime's `Debugger` to
+			// decide whether to install at all, and its breakpoints patch Luau
+			// code, which is not a method, a property or a signal. A function
 			// pointer on the row would have put a `lua_State *` back in a header
 			// `scriptjs` also reads, which is the coupling the module split
 			// exists to refuse - so the catalogue names the service and this

@@ -14,6 +14,7 @@
 #include "resources/BakeShader.hpp"
 #include "resources/MaterialSamplerAdmission.hpp"
 #include "resources/ResourcePreview.hpp"
+#include "resources/ShaderAdmission.hpp"
 #include "resources/ShaderBinary.hpp"
 #include "resources/StartupCompilation.hpp"
 #include "resources/TextureBand.hpp"
@@ -76,7 +77,6 @@
 #include <iterator>
 #include <limits>
 #include <optional>
-#include <spirv-tools/libspirv.hpp>
 #include <spirv_cross.hpp>
 #include <string>
 #include <tuple>
@@ -643,6 +643,11 @@ namespace engine::render {
 		if (State != nullptr) State->Textures.SetStreaming(budget, uploadPerFrame, baseSide);
 	}
 
+	void SetTextureAnisotropy(Renderer &renderer, uint32_t places) {
+		auto &State = RendererAccess::State(renderer);
+		if (State != nullptr) State->Textures.SetAnisotropy(places);
+	}
+
 	void PrewarmTexture(
 		Renderer &renderer, const core::Name &name, uint32_t level, uint32_t frames, core::Name owner
 	) {
@@ -654,6 +659,11 @@ namespace engine::render {
 	TextureStreaming(const Renderer &renderer, const core::Name &name, core::Name owner) {
 		const auto &State = RendererAccess::State(renderer);
 		return State == nullptr ? TextureTable::StreamState{} : State->Textures.StreamingState(name, owner);
+	}
+
+	TextureTable::StreamTotals TextureStreamingTotals(const Renderer &renderer) {
+		const auto &State = RendererAccess::State(renderer);
+		return State == nullptr ? TextureTable::StreamTotals{} : State->Textures.StreamingTotals();
 	}
 
 	size_t TextureBytes(const Renderer &renderer) {
@@ -700,14 +710,9 @@ namespace engine::render {
 		}
 
 		bool ValidCapturedLensProgram(std::span<const uint32_t> words) {
-			spvtools::SpirvTools validator(SPV_ENV_VULKAN_1_0);
-			if (!validator.Validate(words.data(), words.size())) return false;
+			if (AdmitShaderModule(words, ShaderStage::Fragment)) return false;
 			try {
 				spirv_cross::Compiler module(words.data(), words.size());
-				const auto entries = module.get_entry_points_and_stages();
-				if (entries.size() != 1 || entries[0].execution_model != spv::ExecutionModelFragment ||
-					entries[0].name != "main")
-					return false;
 				const auto resources = module.get_shader_resources();
 				if (!resources.storage_buffers.empty() || !resources.storage_images.empty() ||
 					!resources.subpass_inputs.empty() || !resources.atomic_counters.empty() ||
@@ -876,6 +881,11 @@ namespace engine::render {
 
 	TargetPipeline Renderer::Impl::CreateLensPipeline(core::Name name, std::span<const uint32_t> spirv) {
 		ENGINE_PROFILE_CAT("lens pipeline create", core::ProfileCategory::Render);
+		constexpr ShaderSlots SLOTS{.Samplers = 2, .Uniforms = 1};
+		if (const auto refused = AdmitShaderSlots(spirv, ShaderStage::Fragment, SLOTS)) {
+			ENGINE_ERROR("lens shader '{}': {}", name.Text(), *refused);
+			return {};
+		}
 		const bool toMsl = Binary.Form == resources::ShaderForm::Msl;
 		std::string translated;
 		if (toMsl) {
@@ -894,8 +904,8 @@ namespace engine::render {
 		fragmentInfo.entrypoint = Binary.EntryPoint;
 		fragmentInfo.format = Binary.Format;
 		fragmentInfo.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
-		fragmentInfo.num_samplers = 2;
-		fragmentInfo.num_uniform_buffers = 1;
+		fragmentInfo.num_samplers = SLOTS.Samplers;
+		fragmentInfo.num_uniform_buffers = SLOTS.Uniforms;
 
 		SDL_GPUShader *fragment = SDL_CreateGPUShader(Device, &fragmentInfo);
 		if (fragment == nullptr) {
@@ -961,9 +971,12 @@ namespace engine::render {
 			const ShaderBinary &binary,
 			core::Name name,
 			std::span<const uint32_t> spirv,
-			uint32_t samplers,
-			uint32_t uniforms
+			const ShaderSlots &slots
 		) {
+			if (const auto refused = AdmitShaderSlots(spirv, ShaderStage::Fragment, slots)) {
+				ENGINE_ERROR("content shader '{}': {}", name.Text(), *refused);
+				return nullptr;
+			}
 			std::string translated;
 			const bool toMsl = binary.Form == resources::ShaderForm::Msl;
 			if (toMsl) {
@@ -983,8 +996,8 @@ namespace engine::render {
 			info.entrypoint = binary.EntryPoint;
 			info.format = binary.Format;
 			info.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
-			info.num_samplers = samplers;
-			info.num_uniform_buffers = uniforms;
+			info.num_samplers = slots.Samplers;
+			info.num_uniform_buffers = slots.Uniforms;
 			SDL_GPUShader *shader = SDL_CreateGPUShader(device, &info);
 			if (shader == nullptr) ENGINE_ERROR("content shader '{}': {}", name.Text(), SDL_GetError());
 			return shader;
@@ -1002,6 +1015,11 @@ namespace engine::render {
 			uint32_t samplers
 		) {
 			if (spirv.empty()) return nullptr;
+			const ShaderSlots slots{.Samplers = samplers, .Uniforms = 1, .WrittenImages = 1};
+			if (const auto refused = AdmitShaderSlots(spirv, ShaderStage::Compute, slots)) {
+				ENGINE_ERROR("content shader '{}': {}", name.Text(), *refused);
+				return nullptr;
+			}
 			std::string translated;
 			const bool toMsl = binary.Form == resources::ShaderForm::Msl;
 			if (toMsl) {
@@ -1020,9 +1038,9 @@ namespace engine::render {
 			info.code_size = toMsl ? translated.size() : spirv.size() * sizeof(uint32_t);
 			info.entrypoint = binary.EntryPoint;
 			info.format = binary.Format;
-			info.num_samplers = samplers;
-			info.num_readwrite_storage_textures = 1;
-			info.num_uniform_buffers = 1;
+			info.num_samplers = slots.Samplers;
+			info.num_readwrite_storage_textures = slots.WrittenImages;
+			info.num_uniform_buffers = slots.Uniforms;
 			info.threadcount_x = 8;
 			info.threadcount_y = 8;
 			info.threadcount_z = 1;
@@ -1058,7 +1076,8 @@ namespace engine::render {
 		if (variant.Layer[0] == nullptr && !variant.LayerSpirV.empty() && ParticleVertexShader != nullptr) {
 			// The layer program binds the particle texture, the shadow atlas and
 			// the layer's two depth images, and pushes four blocks.
-			SDL_GPUShader *fragment = ContentFragment(Device, Binary, shader, variant.LayerSpirV, 4, 4);
+			SDL_GPUShader *fragment =
+				ContentFragment(Device, Binary, shader, variant.LayerSpirV, {.Samplers = 4, .Uniforms = 4});
 			if (fragment != nullptr) {
 				variant.Layer = ParticleLayerPipelines(
 					ParticleVertexShader,
@@ -1092,8 +1111,10 @@ namespace engine::render {
 		Impl::ContentVariant variant{.CodeHash = hash};
 		// Both particle programs bind a texture and the shadow atlas, and push
 		// the material, lights and local shadows.
-		SDL_GPUShader *particle = ContentFragment(State->Device, State->Binary, name, spirv[0], 2, 3);
-		SDL_GPUShader *field = ContentFragment(State->Device, State->Binary, name, spirv[1], 2, 3);
+		SDL_GPUShader *particle =
+			ContentFragment(State->Device, State->Binary, name, spirv[0], {.Samplers = 2, .Uniforms = 3});
+		SDL_GPUShader *field =
+			ContentFragment(State->Device, State->Binary, name, spirv[1], {.Samplers = 2, .Uniforms = 3});
 		if (particle != nullptr && field != nullptr) {
 			// Blended and additive, each for the display target and then HDR.
 			for (size_t index = 0; index < variant.Particle.size(); ++index) {
@@ -1123,7 +1144,9 @@ namespace engine::render {
 		variant.WeatherClouds = ContentCompute(State->Device, State->Binary, name, spirv[3], 4);
 		variant.LayerSpirV.assign(spirv[4].begin(), spirv[4].end());
 		// The fallback is a full-screen pass over `overlay.vert`, like a lens.
-		if (SDL_GPUShader *fallback = ContentFragment(State->Device, State->Binary, name, spirv[5], 9, 3)) {
+		if (SDL_GPUShader *fallback = ContentFragment(
+				State->Device, State->Binary, name, spirv[5], {.Samplers = 9, .Uniforms = 3}
+			)) {
 			if (SDL_GPUShader *vertex = State->LoadShader("overlay.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0)) {
 				SDL_GPUColorTargetDescription target{};
 				target.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
@@ -1343,6 +1366,12 @@ namespace engine::render {
 			std::ranges::equal(held->second.Images, images) && (held->second.Compute != nullptr) == compute)
 			return true;
 		if (images.size() > scene::MAX_PASS_IMAGES) return false;
+		const ShaderSlots slots{.Samplers = 10, .Uniforms = 1, .WrittenImages = compute ? 1u : 0u};
+		if (const auto refused =
+				AdmitShaderSlots(spirv, compute ? ShaderStage::Compute : ShaderStage::Fragment, slots)) {
+			ENGINE_ERROR("pass '{}': {}", name.Text(), *refused);
+			return false;
+		}
 		std::string translated;
 		const bool toMsl = State->Binary.Form == resources::ShaderForm::Msl;
 		if (toMsl) {
@@ -1363,9 +1392,9 @@ namespace engine::render {
 			info.code_size = spirv.size() * sizeof(uint32_t);
 			info.entrypoint = State->Binary.EntryPoint;
 			info.format = State->Binary.Format;
-			info.num_samplers = 10;
-			info.num_readwrite_storage_textures = 1;
-			info.num_uniform_buffers = 1;
+			info.num_samplers = slots.Samplers;
+			info.num_readwrite_storage_textures = slots.WrittenImages;
+			info.num_uniform_buffers = slots.Uniforms;
 			info.threadcount_x = 8;
 			info.threadcount_y = 8;
 			info.threadcount_z = 1;
@@ -1390,8 +1419,8 @@ namespace engine::render {
 		info.entrypoint = State->Binary.EntryPoint;
 		info.format = State->Binary.Format;
 		info.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
-		info.num_samplers = 10;
-		info.num_uniform_buffers = 1;
+		info.num_samplers = slots.Samplers;
+		info.num_uniform_buffers = slots.Uniforms;
 		SDL_GPUShader *fragment = SDL_CreateGPUShader(State->Device, &info);
 		SDL_GPUShader *vertex = State->LoadShader("overlay.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
 		Impl::PassVariant variant{.CodeHash = hash, .Images = {images.begin(), images.end()}};
@@ -1447,6 +1476,16 @@ namespace engine::render {
 			held->second.CodeHash == hash)
 			return true;
 
+		// **One sampler and no bound uniform buffer - `tonemap.frag`'s own
+		// shape**, matching what `CreatePipelines` declares for it. See
+		// `SetPostProcessShader`'s own header for the contract a
+		// `ShaderScript` used here is written against.
+		constexpr ShaderSlots SLOTS{.Samplers = 1};
+		if (const auto refused = AdmitShaderSlots(spirv, ShaderStage::Fragment, SLOTS)) {
+			ENGINE_ERROR("postprocess shader '{}': {}", name.Text(), *refused);
+			return false;
+		}
+
 		const bool toMsl = State->Binary.Form == resources::ShaderForm::Msl;
 		std::string translated;
 		if (toMsl) {
@@ -1468,12 +1507,8 @@ namespace engine::render {
 		fragmentInfo.format = State->Binary.Format;
 		fragmentInfo.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
 
-		// **One sampler and no bound uniform buffer - `tonemap.frag`'s own
-		// shape**, matching what `CreatePipelines` declares for it. See
-		// `SetPostProcessShader`'s own header for the contract a
-		// `ShaderScript` used here is written against.
-		fragmentInfo.num_samplers = 1;
-		fragmentInfo.num_uniform_buffers = 0;
+		fragmentInfo.num_samplers = SLOTS.Samplers;
+		fragmentInfo.num_uniform_buffers = SLOTS.Uniforms;
 
 		SDL_GPUShader *fragment = SDL_CreateGPUShader(State->Device, &fragmentInfo);
 		if (fragment == nullptr) {

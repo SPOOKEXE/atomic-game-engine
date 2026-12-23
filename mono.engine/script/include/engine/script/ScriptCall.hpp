@@ -1,5 +1,6 @@
 #pragma once
 
+#include <engine/core/FindName.hpp>
 #include <engine/script/InstanceShim.hpp>
 
 // Script runtime interfaces and data-defined methods.
@@ -37,6 +38,7 @@
 #include <engine/script/Signals.hpp>
 #include <engine/script/Tasks.hpp>
 #include <engine/script/Tweens.hpp>
+#include <engine/script/VirtualDeviceService.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -53,6 +55,7 @@ namespace engine::script {
 	class NodeGraphLibrary;
 	class ProceduralEndpoint;
 	class DataLifecycleBridge;
+	class HttpRequests;
 	class WebSockets;
 	struct RaycastParams;
 	struct ScriptHit;
@@ -180,6 +183,10 @@ namespace engine::script {
 		// The sockets this runtime's scripts opened. See `WebSockets.hpp`.
 		virtual WebSockets &Sockets() = 0;
 
+		// The requests this runtime's scripts wait for. See `HttpRequests.hpp`.
+		// Raises where the caller may not start one or could not wait for it.
+		virtual HttpRequests &Requests() = 0;
+
 		// The script instance whose code is making this call, or null when no
 		// script is, such as a command line.
 		virtual ecs::Entity Source() const = 0;
@@ -294,6 +301,15 @@ namespace engine::script {
 		// tick skips the copy and the registry lookup.
 		virtual core::Name AsName(size_t index) {
 			return core::Name(AsString(index));
+		}
+
+		// An argument as a name something already has, or an invalid name. Raises
+		// when it is not a string.
+		//
+		// For a method that asks and stores nothing, so that a script passing on
+		// what a player typed does not grow the registry with every question.
+		virtual core::Name AsKnownName(size_t index) {
+			return core::FindName(AsString(index));
 		}
 
 		// Strict string arguments bounded before the owned copy. VM adapters also
@@ -411,6 +427,15 @@ namespace engine::script {
 			why = CodecStatus::Unsupported;
 			return false;
 		}
+
+		// One field of a record argument under `ReadBoundedValue`'s rules, or nil
+		// when the record has none of that name.
+		virtual bool
+		ReadField(size_t index, const char *field, ScriptValue &out, CodecStatus &why, size_t maximum) = 0;
+
+		// The bytes of a field that holds a string or a buffer, or none when it is
+		// absent. Raises for anything else and past `maximum`.
+		virtual std::vector<std::byte> ReadFieldBytes(size_t index, const char *field, size_t maximum) = 0;
 
 		// Reads one RemoteEvent argument: what `ReadValue` reads, and instances.
 		virtual bool ReadRemoteValue(size_t index, ScriptValue &out, CodecStatus &why) = 0;
@@ -795,6 +820,57 @@ namespace engine::script {
 		// `Play` there would claim the name for every part in the world.
 		virtual void ReturnTween(ecs::Entity tween) = 0;
 
+		// --- virtual devices -------------------------------------------------
+		//
+		// What `VirtualDeviceService.cpp` needs from the runtime it serves. An
+		// adapter that has no devices keeps the answers here, which refuse.
+
+		// The device or definition handle this call was made on.
+		virtual VirtualDeviceHandle Device() const {
+			return {};
+		}
+
+		// The runtime's device callbacks and its place in the registry's transitions.
+		virtual VirtualDeviceHost &Devices();
+
+		// One handle, wrapped as `ReturnTween` wraps an entity.
+		virtual void ReturnDevice(const VirtualDeviceHandle &) {
+			Raise("virtual devices are not supported by this adapter");
+		}
+
+		// A list of handles.
+		virtual void ReturnDevices(std::span<const VirtualDeviceHandle>) {
+			Raise("virtual devices are not supported by this adapter");
+		}
+
+		// A value whose tables a script cannot change, at any depth.
+		virtual void ReturnFrozen(const ScriptValue &) {
+			Raise("frozen values are not supported by this adapter");
+		}
+
+		// A retained callback, as the function it is.
+		virtual void ReturnCallback(CallbackRef) {
+			Raise("callbacks are not supported by this adapter");
+		}
+
+		// Whether anything is connected, so that arguments nobody reads are never built.
+		virtual bool Listening(SignalKind, ecs::Entity) const {
+			return false;
+		}
+
+		// Fires a device signal. Tables among the arguments are frozen.
+		//
+		// @param alive An entity that has to live for the next handler to run, or null.
+		// @return The first handler error, or empty.
+		virtual std::string
+		DispatchDevice(SignalKind, ecs::Entity, std::span<const VirtualDeviceArgument>, ecs::Entity alive) {
+			(void)alive;
+			return {};
+		}
+
+		// Drops every connection on a device that has gone.
+		virtual void ForgetDevice(ecs::Entity) {}
+
 		// The shared value tree, as the language's own value.
 		//
 		// **What a record with no datatype in it is returned as**, and
@@ -898,6 +974,10 @@ namespace engine::script {
 		// Suspends until a RemoteFunction's answer to this question arrives, then
 		// answers with its values or raises its reason.
 		virtual void AwaitAnswer(uint64_t question) = 0;
+
+		// Suspends until this request ends, then answers with what `HttpRequests`
+		// made of it or raises why it failed.
+		virtual void AwaitRequest(uint64_t request) = 0;
 
 		// `BindableEvent:Fire(...)` and `BindableFunction:Invoke(...)` on the
 		// subject. Whole in each adapter, because what they carry never leaves

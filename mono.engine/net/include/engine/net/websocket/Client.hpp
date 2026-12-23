@@ -5,12 +5,12 @@
 
 // Asynchronous WebSocket client: many outbound connections on one worker.
 //
-// Plain `ws` only. The TLS in this module authenticates a pinned game server
-// inside QUIC and cannot verify a certificate chain, so there is no `wss` here
-// rather than one that checks nothing.
+// `ws`, and `wss` over a `tls::Trust` that always checks the server's
+// certificate.
 //
 // @tier L11 · shared
 
+#include <engine/net/tls/Trust.hpp>
 #include <engine/net/websocket/Connection.hpp>
 
 #include <cstddef>
@@ -31,15 +31,19 @@ namespace engine::net::websocket {
 
 		// The bounds each connection is held to.
 		ConnectionLimits Limits;
+
+		// Whose certificates a secure connection believes. Without one, a
+		// `ConnectRequest::Secure` is refused.
+		std::shared_ptr<const tls::Trust> Trust;
 	};
 
 	// Where to connect.
 	//
 	// **A name never reaches a special address.** `localhost` and a literal
 	// address are used as written. Any other host is resolved once, and an
-	// answer that is loopback, link-local, multicast or unspecified is refused:
-	// whoever controls a name's DNS must not be able to point it at this
-	// machine.
+	// answer that is loopback, link-local, multicast, unspecified or a cloud's
+	// metadata service is refused: whoever controls a name's DNS must not be able
+	// to point it at this machine.
 	//
 	// @since v0.28
 	struct ConnectRequest {
@@ -48,6 +52,9 @@ namespace engine::net::websocket {
 
 		// The TCP port. Zero is refused.
 		uint16_t Port = 80;
+
+		// Whether to speak `wss`. The certificate has to be for `Host`.
+		bool Secure = false;
 
 		// The request target. It begins with `/`.
 		std::string Target = "/";

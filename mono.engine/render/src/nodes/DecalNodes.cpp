@@ -397,7 +397,7 @@ namespace engine::render {
 		const effects::DecalFrame &frame = *Input.Source->Decals;
 		const core::Vector3 eye = Input.CameraFrame.Position;
 		const DecalView camera{
-			Prepared.Matrices.ViewProjection, eye, Prepared.SceneWidth, Prepared.SceneHeight
+			Prepared.Matrices.ViewProjection, eye, Prepared.SceneWidth, Prepared.SceneHeight, Input.Viewer
 		};
 		const DecalArea area = SelectDecals(frame, camera, resources.Visible);
 		if (resources.Visible.empty()) return true;
@@ -503,7 +503,7 @@ namespace engine::render {
 	PictureLighting ViewRecording::LightForwardPicture(
 		const ForwardPicture &picture, const LightingUniforms &lighting
 	) const {
-		const core::Vector3 &eye = picture.Eye;
+		const core::Vector3 &eye = picture.Viewer.Position;
 		const SDL_Rect &area = picture.Rows.Area;
 		const auto weather = State->WeatherFieldOf(Input.World, Prepared.Pipeline->Name);
 		const WeatherShadowLightingUniforms *const clouds =
@@ -543,9 +543,10 @@ namespace engine::render {
 		const DecalArea touched = SelectDecals(
 			frame,
 			{picture.Rows.ViewProjection,
-			 picture.Eye,
+			 picture.Viewer.Position,
 			 static_cast<uint32_t>(area.w),
-			 static_cast<uint32_t>(area.h)},
+			 static_cast<uint32_t>(area.h),
+			 picture.Viewer},
 			resources.Visible
 		);
 		if (resources.Visible.empty()) return true;
@@ -619,7 +620,9 @@ namespace engine::render {
 			light.Shadow,
 			light.Clouds
 		};
-		resources.Draw(*State, Live.Command, paint, picture.Rows.ViewProjection, picture.Eye, images, Result);
+		resources.Draw(
+			*State, Live.Command, paint, picture.Rows.ViewProjection, picture.Viewer.Position, images, Result
+		);
 		SDL_EndGPURenderPass(paint);
 		Count(RenderCounter::DecalsDrawn, resources.Rows.size());
 

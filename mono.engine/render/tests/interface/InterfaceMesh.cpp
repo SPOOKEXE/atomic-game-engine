@@ -715,3 +715,69 @@ TEST_CASE(
 	CHECK(unsized.Width == 40);
 	CHECK(unsized.Height == 30);
 }
+
+TEST_CASE("an emitter's particles are a batch of their own, made into quads", "[render][interfacemesh]") {
+	using namespace engine;
+	gui::DrawCommand box;
+	box.Kind = gui::DrawKind::Rectangle;
+	box.Bounds = box.Clip = {{0, 0}, {100, 100}};
+	gui::DrawCommand layer = box;
+	layer.Kind = gui::DrawKind::Particles;
+	layer.Source = ecs::Entity(7);
+	layer.Tint = {1, .5f, 0};
+	layer.Transparency = .5f;
+	gui::DrawList list;
+	list.Commands = {box, layer, box};
+	render::GlyphAtlas atlas;
+	render::InterfaceMesh mesh;
+	mesh.Build(list, atlas, {});
+	REQUIRE(mesh.Batches().size() == 3);
+	const render::InterfaceBatch &batch = mesh.Batches()[1];
+	CHECK(batch.Particles == layer.Source);
+	CHECK(batch.IndexCount == 0);
+	CHECK(batch.Opacity == .5f);
+	CHECK(mesh.Batches()[0].Particles == ecs::NULL_ENTITY);
+
+	std::vector<effects::InterfaceParticle> particles(4);
+	particles[0] = {.Position = {50, 50}, .Size = {20, 10}, .Colour = 0xFF808080u, .Cell = 6};
+	particles[1] = particles[0];
+	particles[1].Turn = 1.57079633f;
+	particles[2] = particles[0];
+	particles[2].Position = {130, 50}; // Outside the clip.
+	particles[3] = particles[0];
+	particles[3].Colour = 0x00FFFFFFu; // Not to be seen.
+	std::vector<render::InterfaceVertex> made;
+	render::AppendParticleQuads(particles, 4, {}, {1, 1}, false, batch, made);
+	REQUIRE(made.size() == 8);
+	CHECK(made[0].X == 40);
+	CHECK(made[0].Y == 45);
+	CHECK(made[2].X == 60);
+	CHECK(made[2].Y == 55);
+	// The seventh cell of a four by four sheet.
+	CHECK(made[0].U == .5f);
+	CHECK(made[0].V == .25f);
+	CHECK(made[2].U == .75f);
+	CHECK(made[2].V == .5f);
+	CHECK(made[0].R == 128);
+	CHECK(made[0].G == 64);
+	CHECK(made[0].B == 0);
+	CHECK(made[0].A == 128);
+	CHECK(made[0].ClipMaxX == 100);
+	// A quarter turn clockwise takes the top left corner to the top right.
+	CHECK(std::abs(made[4].X - 55) < .001f);
+	CHECK(std::abs(made[4].Y - 40) < .001f);
+
+	// Without a sheet the picture's own cell, and a square has its edges inside it.
+	made.clear();
+	const render::FlipbookCell cell{.Scale = .5f, .OffsetU = .5f, .OffsetV = 0};
+	render::AppendParticleQuads(std::span(particles).first(1), 1, cell, {.5f, 1}, false, batch, made);
+	CHECK(made[0].U == .25f);
+	CHECK(made[2].U == .5f);
+	CHECK(made[2].V == .5f);
+	made.clear();
+	render::AppendParticleQuads(std::span(particles).first(1), 1, {}, {1, 1}, true, batch, made);
+	CHECK(made[0].X == 39);
+	CHECK(made[0].Y == 44);
+	CHECK(std::abs(made[0].U + 1.0f / 20) < .0001f);
+	CHECK(std::abs(made[2].V - 1.1f) < .0001f);
+}

@@ -16,6 +16,7 @@
 // checked-in expectation, a tool that compares, and a rule that says if the two
 // disagree the question is which one is wrong.
 
+#include "InputDeclarations.hpp"
 #include "MathDeclarations.hpp"
 
 #include <engine/core/Arguments.hpp>
@@ -24,6 +25,7 @@
 #include <engine/ecs/EnumTable.hpp>
 #include <engine/effects/Registration.hpp>
 #include <engine/gui/Registration.hpp>
+#include <engine/inputactions/World.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/RenderCameras.hpp>
@@ -38,6 +40,7 @@
 #include <engine/script/Instances.hpp>
 #include <engine/script/ServiceCatalogue.hpp>
 #include <engine/script/Vocabulary.hpp>
+#include <engine/vegetation/Layer.hpp>
 
 #include <algorithm>
 #include <apidump/ApiDump.hpp>
@@ -2285,6 +2288,22 @@ export type NpcCoverPoint = { id: string, position: Vector3, distance: number, s
 export type AffordancePoint = { id: string, position: Vector3, distance: number }
 export type AffordanceInteractionResult = "interacted" | "unknown_affordance" | "no_character" | "out_of_range"
 
+-- What `VegetationService` takes and answers. `docs/engine/VEGETATION.md` lists
+-- a recipe's fields.
+export type VegetationRecipe = { [string]: any }
+export type VegetationPlantOptions = { Seed: number?, Age: number?, Season: number?, CFrame: CFrame?,
+	Collide: boolean? }
+export type VegetationMeshOptions = { Seed: number?, Age: number?, Season: number?, Level: number? }
+export type VegetationQueryOptions = { Ground: boolean?, Species: string?, MaxPlants: number? }
+export type VegetationPlant = { Layer: Instance, Species: string, Position: Vector3, Up: Vector3, Height: number,
+	Distance: number }
+export type VegetationClimate = { Temperature: number, Moisture: number, Fertility: number, Slope: number,
+	WaterDistance: number }
+export type VegetationArea = { Layer: Instance, Position: Vector3, Radius: number }
+export type VegetationStats = { Chunks: number, Waiting: number, Trees: number, GroundPlants: number,
+	Trunks: number, Undrawn: number, Individuals: number, Triangles: number, MeshBytes: number,
+	PlantBytes: number, PlaceMilliseconds: number, GrowMilliseconds: number }
+
 -- Node graphs a script builds, runs and draws. The service works on handles;
 -- the NodeGraph global wraps them in objects. See NodeGraphService.hpp.
 export type NodeGraphHandle = number
@@ -2555,6 +2574,62 @@ declare extern type AffordanceService with
 	function GetClimbing(self, character: Instance): string?
 end
 
+-- Plants grown from recipes. A `VegetationLayer` instance under `Workspace` grows
+-- species on a surface mask or on the terrain; this service holds the species,
+-- makes single plants, and answers and clears what a layer grew.
+--
+-- Recipes and clearings belong to the server, and changing them on a client
+-- raises. Every option is optional, and an unknown one raises.
+declare extern type VegetationService with
+	-- Every species name this world knows, built in and stored.
+	function GetSpecies(self): { string }
+	-- The species of each built-in biome, by the biome's name.
+	function GetBiomes(self): { [string]: { string } }
+	function GetRecipe(self, species: string): VegetationRecipe
+	-- Fields left out keep what the species has now. A new name makes a species.
+	function SetRecipe(self, species: string, recipe: VegetationRecipe): Instance
+
+	-- One plant as a `Model` with four levels of detail.
+	function CreatePlant(self, species: string, options: VegetationPlantOptions?): Model
+	-- One plant's mesh at one level of detail, 0 the finest and 3 the coarsest.
+	function CreatePlantMesh(self, species: string, options: VegetationMeshOptions?): EditableMesh
+
+	-- The plants whose roots are within `radius`, nearest first. Works out what
+	-- a layer grows there, so it answers for ground no viewer is near.
+	function GetPlantsNear(
+		self, position: Vector3, radius: number, layer: Instance?, options: VegetationQueryOptions?
+	): { VegetationPlant }
+	-- Takes what `GetPlantsNear` would find, and returns it. The plants stay
+	-- gone until `Restore`.
+	function Harvest(
+		self, position: Vector3, radius: number, layer: Instance?, options: VegetationQueryOptions?
+	): { VegetationPlant }
+	-- Clears a circle. False when a layer remembers no more clearings.
+	function Clear(self, position: Vector3, radius: number, layer: Instance?): boolean
+	-- Lets everything grow back, and returns how many clearings it forgot.
+	function Restore(self, layer: Instance?): number
+
+	function SampleClimate(self, layer: Instance, position: Vector3, normal: Vector3?): VegetationClimate
+	-- The colour the ground cover has there, for tinting the ground below it.
+	function GetGroundColor(self, layer: Instance, position: Vector3, normal: Vector3?): Color3
+	-- Grows a layer again, after a script moved its ground.
+	function Refresh(self, layer: Instance?): ()
+	function GetStats(self, layer: Instance): VegetationStats
+
+	PlantsCleared: VegetationAreaSignal
+	PlantsRestored: VegetationAreaSignal
+	-- A layer has grown everything near its viewers.
+	LayerGrown: VegetationLayerSignal
+end
+declare extern type VegetationAreaSignal with
+	function Connect(self, handler: (area: VegetationArea) -> ()): RBXScriptConnection
+	function Once(self, handler: (area: VegetationArea) -> ()): RBXScriptConnection
+end
+declare extern type VegetationLayerSignal with
+	function Connect(self, handler: (grown: { Layer: Instance }) -> ()): RBXScriptConnection
+	function Once(self, handler: (grown: { Layer: Instance }) -> ()): RBXScriptConnection
+end
+
 -- One row of a LocalizationTable. Key or Source names it; Values holds a
 -- text for each locale.
 export type LocalizationEntry = {
@@ -2746,22 +2821,143 @@ declare extern type CollectionService with
 	TagRemoved: TagSignal
 end
 
+-- How a brush of `MaskService` presses. `Hardness` is the share of the radius at
+-- full strength, 0.5 unless given. `Normal` is the way the painted side faces;
+-- without it each position takes the nearest side. `AllSides` paints every side
+-- in reach. `Erase` takes paint away instead.
+export type MaskBrushOptions = {
+	Hardness: number?,
+	Normal: Vector3?,
+	AllSides: boolean?,
+	Erase: boolean?,
+}
+
+-- Which points `MaskService:Scatter` generates. `Spacing` is the least distance
+-- between two, 1 metre unless given. Slopes are degrees from level: 0 is a floor
+-- and 90 a wall. `Min` and `Max` are the box to fill, in world space or in the
+-- space of `Frame`; boxes side by side give together what one around them gives.
+export type MaskScatterOptions = {
+	Spacing: number?,
+	Seed: number?,
+	MinSlope: number?,
+	MaxSlope: number?,
+	MaxPoints: number?,
+	Min: Vector3?,
+	Max: Vector3?,
+	Frame: CFrame?,
+}
+
+-- One generated point. `Key` names the place: the same place has the same key in
+-- every call, whatever else is painted.
+export type MaskPoint = {
+	Position: Vector3,
+	Normal: Vector3,
+	Weight: number,
+	Key: string,
+	Instance: Instance,
+}
+
+-- Named areas painted on parts and on the terrain, and points generated on them.
+--
+-- Only a server paints. A client can ask and generate, and gets the same points.
+-- An `instance` of nil paints every part in Workspace the brush reaches.
+declare extern type MaskService with
+	-- Each answers how many instances changed.
+	function Paint(
+		self, instance: Instance?, position: Vector3, radius: number, strength: number, mask: string,
+		options: MaskBrushOptions?
+	): number
+	function Erase(
+		self, instance: Instance?, position: Vector3, radius: number, strength: number, mask: string,
+		options: MaskBrushOptions?
+	): number
+	-- One edit however many positions, up to 65536, and far cheaper than as many
+	-- calls of `Paint`.
+	function PaintStroke(
+		self, instance: Instance?, positions: { Vector3 }, radius: number, strength: number, mask: string,
+		options: MaskBrushOptions?
+	): number
+
+	-- Gives a whole part one weight, or only the side facing `normal`.
+	function Fill(self, instance: Instance, mask: string, weight: number?, normal: Vector3?): boolean
+	-- Takes one mask off a part, or every mask when none is named.
+	function Clear(self, instance: Instance, mask: string?): boolean
+
+	-- The weight at a place on a surface, 0 to 1. Give the surface's normal when
+	-- it is known, which is faster and never asks another side.
+	function Sample(self, instance: Instance, mask: string, position: Vector3, normal: Vector3?): number
+	-- One 32-bit float for each position.
+	function SamplePoints(
+		self, instance: Instance, mask: string, positions: { Vector3 }, normal: Vector3?
+	): buffer
+
+	-- The masks painted on an instance, or every mask this world names, sorted.
+	function GetMasks(self, instance: Instance?): { string }
+	function GetPainted(self, mask: string): { Instance }
+	-- Square metres, a half-painted one counting half.
+	function GetArea(self, instance: Instance, mask: string): number
+
+	-- Evenly spread points on everything painted with a mask, or on one
+	-- instance. The same options give the same points on every machine.
+	function Scatter(self, mask: string, options: MaskScatterOptions?, instance: Instance?): { MaskPoint }
+	-- The same points as seven 32-bit floats each: position, normal and weight.
+	function ScatterBuffer(
+		self, mask: string, options: MaskScatterOptions?, instance: Instance?
+	): { Count: number, Points: buffer }
+
+	-- The colour Studio shows a mask in.
+	function SetMaskColor(self, mask: string, color: Color3): boolean
+	function GetMaskColor(self, mask: string): Color3
+
+	-- Fires with each instance whose paint of this mask changed, and with nil for
+	-- one that was destroyed or left Workspace.
+	function GetMaskChangedSignal(self, mask: string): MaskChangedSignal
+end
+
+declare extern type MaskChangedSignal with
+	function Connect(self, handler: (instance: Instance?) -> ()): RBXScriptConnection
+	function Once(self, handler: (instance: Instance?) -> ()): RBXScriptConnection
+end
+
 -- `CollectionService.TagAdded` and `TagRemoved`, called with the tag's name.
 declare extern type TagSignal with
 	function Connect(self, handler: (tag: string) -> ()): RBXScriptConnection
 	function Once(self, handler: (tag: string) -> ()): RBXScriptConnection
 end
 
--- JSON, a GUID and a URL escape - and **no `RequestAsync`, `GetAsync` or
--- `PostAsync`**, which are absent on purpose rather than missing.
+export type HttpRequestOptions = {
+	-- `http://` or `https://`, whose certificate is always checked.
+	Url: string,
+	-- `GET` by default. Also `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`.
+	Method: string?,
+	Headers: { [string]: string }?,
+	-- `GET` and `HEAD` take none.
+	Body: (string | buffer)?,
+	-- Whether the response's body is a buffer and not a string.
+	Binary: boolean?,
+	-- Seconds. The host's limit, 60 by default, is the most it can be.
+	Timeout: number?,
+}
+
+export type HttpResponse = {
+	-- Whether the status is from 200 to 299.
+	Success: boolean,
+	StatusCode: number,
+	StatusMessage: string,
+	-- Names in lower case. Repeated ones are joined with a comma, and `set-cookie`
+	-- with a line break.
+	Headers: { [string]: string },
+	-- A string, or a buffer when `Binary` was asked for.
+	Body: any,
+}
+
+-- JSON, a GUID, a URL escape, and requests to other servers.
+-- `docs/engine/SCRIPT_HTTP.md` has the requests.
 --
--- Arbitrary outbound HTTP from a game script is a security decision nobody has
--- taken. This engine's one route to the network is a signed manifest a client
--- verifies against a publisher key, which is a different thing and not a
--- smaller one. Declaring the three here would promise a surface that does not
--- exist; `script/src/HttpService.cpp` says what taking the decision would need.
+-- **Requests are for server scripts only, and refused unless the person running it
+-- allows it** with `--http-request HOST:PORT`.
 --
--- The four that are here observe nothing, which is what lets them exist in a VM
+-- The other four observe nothing, which is what lets them exist in a VM
 -- whose runs have to replay. `GenerateGUID` is *deterministic* for that reason -
 -- read its note before using one as a name anything outside this world has to
 -- agree is unique.
@@ -2816,6 +3012,16 @@ declare extern type HttpService with
 	-- RFC 3986: the unreserved set through unchanged, every other byte as
 	-- `%XX`. A space is `%20` and never `+`.
 	function UrlEncode(self, text: string): string
+
+	-- Sends one request and waits for the response. Raises when the host does not
+	-- allow it, the options are wrong, or no response came. A status such as 404 is
+	-- a response, with `Success` false. A redirect is one too, and not followed.
+	function RequestAsync(self, options: HttpRequestOptions): HttpResponse
+
+	-- The body of a GET, or of a POST. Raises for a status outside 200 to 299.
+	-- `contentType` is `application/json` when it is left out.
+	function GetAsync(self, url: string): string
+	function PostAsync(self, url: string, data: string | buffer, contentType: string?): string
 end
 
 )LUAU"
@@ -2823,7 +3029,8 @@ end
 		R"LUAU(-- WebSockets to and from outside the engine. `docs/engine/SCRIPT_WEBSOCKETS.md`.
 --
 -- **Server scripts only, and refused unless the person running it allows it** with
--- `--websocket-connect HOST:PORT` and `--websocket-listen PORT`. `ws://` only.
+-- `--websocket-connect HOST:PORT` and `--websocket-listen PORT`. `wss://` always
+-- checks the certificate.
 declare extern type WebSocketService with
 	-- Starts a connection. Raises when the host does not allow it, or the URL is
 	-- not one. How it went is `Opened` or `Error` and `Closed`.
@@ -2840,7 +3047,8 @@ declare extern type WebSocketService with
 	}?): WebSocketServer
 end
 
--- Interpolating a property from wherever it is to wherever it should end up.
+)LUAU"
+		R"LUAU(-- Interpolating a property from wherever it is to wherever it should end up.
 --
 -- **A tween is not an instance and is not parented.** `TweenService:Create`
 -- hands back the only handle there is, and dropping it does not stop a tween
@@ -2963,7 +3171,322 @@ declare extern type WeatherVortexSample with
 	Influence: number
 end
 
--- --- the globals -----------------------------------------------------------
+)LUAU"
+		R"LUAU(-- --- virtual devices -------------------------------------------------------
+
+-- What one field of a virtual device may hold.
+export type VirtualDeviceFieldValue = boolean | number | Vector2 | Vector3 | CFrame | VirtualDevicePose
+
+-- A pose whose position and orientation are tracked apart. A CFrame alone
+-- stands for a pose with both valid.
+export type VirtualDevicePose = { CFrame: CFrame, PositionValid: boolean?, OrientationValid: boolean? }
+
+-- One field of a schema. A scalar outside Min and Max is refused. A field with no
+-- value in a sample refuses that sample.
+export type VirtualDeviceFieldSchema = {
+	Type: Enum_VirtualDeviceValueType,
+	Default: VirtualDeviceFieldValue?,
+	Optional: boolean?,
+	Min: number?,
+	Max: number?,
+	Units: string?,
+	Space: string?,
+}
+
+-- A field as `definition.Fields` lists it, in schema order.
+export type VirtualDeviceFieldInfo = {
+	read Name: string,
+	read Type: Enum_VirtualDeviceValueType,
+	read Default: any,
+	read Optional: boolean,
+	read Min: number?,
+	read Max: number?,
+	read Units: string?,
+	read Space: string?,
+}
+
+-- How one field is corrected after preprocessing. From, Press, Release and
+-- DebounceTicks turn a scalar into a boolean that does not flicker.
+export type VirtualDeviceFieldProfile = {
+	Scale: (number | Vector2 | Vector3)?,
+	Offset: (number | Vector2 | Vector3)?,
+	Deadzone: number?,
+	Transform: CFrame?,
+	From: string?,
+	Press: number?,
+	Release: number?,
+	DebounceTicks: number?,
+}
+
+export type VirtualDeviceProfile = { Name: string, Fields: { [string]: VirtualDeviceFieldProfile }? }
+
+-- Which sample of which capture session this is. A sequence that does not grow
+-- within one session is counted as reordered and dropped.
+export type VirtualDeviceSource = {
+	SourceSequence: number?,
+	SourceTimestamp: number?,
+	SourceSession: string?,
+	[string]: any,
+}
+
+export type VirtualDeviceCreateOptions = {
+	StaleAfterTicks: number?,
+	LocalPlayer: number?,
+	ExternalSource: string?,
+	ServerLocal: boolean?,
+	Profile: VirtualDeviceProfile?,
+}
+
+-- What a signal says beside the values.
+export type VirtualDeviceEventInfo = {
+	read Tick: number,
+	read Definition: string,
+	read Device: string,
+	read LocalPlayer: number,
+	read SchemaRevision: number,
+	read Sequence: number,
+	read Session: number,
+	read Cancelled: boolean,
+	read Reason: string?,
+	read Admission: number?,
+	read SourceSession: string?,
+	read SourceSequence: number?,
+	read SourceTimestamp: number?,
+}
+
+export type VirtualDeviceStatusSnapshot = {
+	read Status: Enum_VirtualDeviceStatus,
+	read Reason: string,
+	read StatusTick: number?,
+	read LastDataTick: number?,
+	read LastDataAgeTicks: number?,
+	read StaleAfterTicks: number?,
+	read Sequence: number?,
+	read Session: number?,
+	read SourceSession: string?,
+	read SourceSequence: number?,
+	read Profile: string?,
+	read ExternalSource: string?,
+	read ServerLocal: boolean?,
+}
+
+export type VirtualDeviceDiagnostics = {
+	read Accepted: number,
+	read Rejected: number,
+	read Dropped: number,
+	read Reordered: number,
+	read Refused: number,
+	read Cancellations: number,
+	read Pending: number,
+	read PendingBytes: number,
+	read LastRefusal: string?,
+	read LastMessage: string?,
+	read Ranges: { [string]: { Min: number, Max: number } },
+}
+
+export type VirtualDeviceError = { read Reason: string, read Message: string, read Tick: number }
+
+declare extern type VirtualDeviceConnectedSignal with
+	function Connect(self, handler: (device: VirtualDevice, info: VirtualDeviceEventInfo) -> ()): RBXScriptConnection
+	function Once(self, handler: (device: VirtualDevice, info: VirtualDeviceEventInfo) -> ()): RBXScriptConnection
+end
+
+declare extern type VirtualDeviceDisconnectedSignal with
+	function Connect(self, handler: (device: VirtualDevice, reason: string, info: VirtualDeviceEventInfo) -> ()): RBXScriptConnection
+	function Once(self, handler: (device: VirtualDevice, reason: string, info: VirtualDeviceEventInfo) -> ()): RBXScriptConnection
+end
+
+declare extern type VirtualDeviceDataSignal with
+	function Connect(self, handler: (sample: { [string]: any }, info: VirtualDeviceEventInfo) -> ()): RBXScriptConnection
+	function Once(self, handler: (sample: { [string]: any }, info: VirtualDeviceEventInfo) -> ()): RBXScriptConnection
+end
+
+declare extern type VirtualDeviceValueSignal with
+	function Connect(self, handler: (field: string, value: any, previous: any, info: VirtualDeviceEventInfo) -> ()): RBXScriptConnection
+	function Once(self, handler: (field: string, value: any, previous: any, info: VirtualDeviceEventInfo) -> ()): RBXScriptConnection
+end
+
+declare extern type VirtualDeviceStatusSignal with
+	function Connect(self, handler: (status: Enum_VirtualDeviceStatus, reason: string, info: VirtualDeviceEventInfo) -> ()): RBXScriptConnection
+	function Once(self, handler: (status: Enum_VirtualDeviceStatus, reason: string, info: VirtualDeviceEventInfo) -> ()): RBXScriptConnection
+end
+
+declare extern type VirtualDeviceErrorSignal with
+	function Connect(self, handler: (problem: VirtualDeviceError) -> ()): RBXScriptConnection
+	function Once(self, handler: (problem: VirtualDeviceError) -> ()): RBXScriptConnection
+end
+
+-- One virtual device. The handle `CreateDevice` returns may write. Every other
+-- handle only reads, and a write through it raises `NotOwner`.
+declare extern type VirtualDevice with
+	Name: string
+	DefinitionName: string
+	LocalPlayer: number
+	IsProducer: boolean
+	-- Turns raw data into a record of the schema's fields, once for each sample.
+	-- It may not wait. Nil means raw data already is that record.
+	PreprocessData: ((raw: any, source: VirtualDeviceSource) -> { [string]: any }?)?
+	-- One accepted sample, before the changed values are told.
+	OnDataReceived: VirtualDeviceDataSignal
+	-- One changed field, in schema order.
+	OnValueChanged: VirtualDeviceValueSignal
+	OnStatusChanged: VirtualDeviceStatusSignal
+	OnError: VirtualDeviceErrorSignal
+	-- Queues raw data for the next tick. False and a reason when a limit refuses it.
+	function PushData(self, raw: any, source: VirtualDeviceSource?): (boolean, string?)
+	function GetLatestSample(self): { [string]: any }?
+	function GetValue(self, field: string): any
+	function GetStatus(self): VirtualDeviceStatusSnapshot
+	function GetDiagnostics(self): VirtualDeviceDiagnostics
+	function SetProfile(self, profile: VirtualDeviceProfile?): ()
+	-- Puts every field back to its default. The next sample connects it again.
+	function Disconnect(self, reason: string?): ()
+	function Destroy(self): ()
+end
+
+declare extern type VirtualDeviceDefinition with
+	Name: string
+	Multiplicity: Enum_VirtualDeviceDefinitions
+	Revision: number
+	Fields: { VirtualDeviceFieldInfo }
+	-- A Singleton takes no name. A Multiple needs one.
+	function CreateDevice(self, name: string?, options: VirtualDeviceCreateOptions?): VirtualDevice
+	function Destroy(self): ()
+end
+
+-- Input devices a script makes: a hand tracker, a wheel, a gesture model.
+declare extern type VirtualDeviceService with
+	OnDeviceConnected: VirtualDeviceConnectedSignal
+	OnDeviceDisconnected: VirtualDeviceDisconnectedSignal
+	function DefineDevice(
+		self,
+		name: string,
+		multiplicity: Enum_VirtualDeviceDefinitions,
+		schema: { [string]: VirtualDeviceFieldSchema },
+		options: { Revision: number? }?
+	): VirtualDeviceDefinition
+	function GetDefinitions(self): { VirtualDeviceDefinition }
+	function GetDefinition(self, name: string): VirtualDeviceDefinition?
+	function GetDevices(
+		self,
+		filter: { Definition: string?, LocalPlayer: number?, Status: Enum_VirtualDeviceStatus? }?
+	): { VirtualDevice }
+	function GetDevice(self, definition: string, name: string?, localPlayer: number?): VirtualDevice?
+end
+
+)LUAU"
+		R"LUAU(-- What `AutomationService` looks for. Everything given has to match, and only an
+-- element that can be seen is found.
+export type GuiQuery = {
+	Name: string?,
+	Text: string?,
+	TextContains: string?,
+	-- A class name, such as "TextButton". A class that derives from it matches too.
+	Class: string?,
+	-- Whether a press on it does something.
+	Interactive: boolean?,
+}
+
+export type AutomationStatus = {
+	-- Whether a request is taken now.
+	Available: boolean,
+	-- Why not: "NoHost", "StoppedByUser" or "NotFocused".
+	Reason: string?,
+	-- This script's inputs that have not been fed.
+	Waiting: number,
+	-- The controls this script holds down.
+	Held: number,
+	-- Inputs fed and requests refused in this world, by every script.
+	Fed: number,
+	Refused: number,
+}
+
+export type HeldInput = {
+	Keys: { string },
+	MouseButtons: { string },
+	MousePosition: Vector2,
+	Thumbstick1: Vector2,
+	Thumbstick2: Vector2,
+}
+
+export type CharacterReport = {
+	Position: Vector3,
+	LookVector: Vector3,
+	Velocity: Vector3,
+	MoveDirection: Vector3,
+	State: string,
+	Grounded: boolean,
+	Health: number,
+	MaxHealth: number,
+	WalkSpeed: number,
+	JumpSpeed: number,
+}
+
+declare extern type AutomationStoppedSignal with
+	function Connect(self, handler: (reason: string) -> ()): RBXScriptConnection
+	function Once(self, handler: (reason: string) -> ()): RBXScriptConnection
+end
+
+-- Plays the game as the player at this screen would. Client scripts only.
+--
+-- A request answers true, or false and why: "NoHost", "StoppedByUser", "NotFocused",
+-- "QueueFull", "RateLimited", "OutsideViewport" or "NotVisible". Points are pixels from
+-- the top left of the screen, as `UserInputService:GetMouseLocation` counts them.
+declare extern type AutomationService with
+	-- The player or the host stopped automation. Everything held was let go.
+	OnStopped: AutomationStoppedSignal
+	function MoveMouse(self, point: Vector2): (boolean, string?)
+	function MoveMouseBy(self, delta: Vector2): (boolean, string?)
+	-- A press and a release one tick later. Without a target, where the pointer is.
+	function Click(self, target: (Vector2 | GuiObject)?, button: Enum_UserInputType?): (boolean, string?)
+	function MouseDown(self, button: Enum_UserInputType?): (boolean, string?)
+	function MouseUp(self, button: Enum_UserInputType?): (boolean, string?)
+	function Scroll(self, notches: number): (boolean, string?)
+	-- A key of the keyboard, or a gamepad button from `ButtonA` on.
+	function KeyDown(self, key: Enum_KeyCode): (boolean, string?)
+	function KeyUp(self, key: Enum_KeyCode): (boolean, string?)
+	function TapKey(self, key: Enum_KeyCode): (boolean, string?)
+	function HoldKey(self, key: Enum_KeyCode, seconds: number): (boolean, string?)
+	-- Into the text box that has the keyboard.
+	function TypeText(self, text: string): (boolean, string?)
+	-- `Thumbstick1` or `Thumbstick2`. Held until it is set again.
+	function SetThumbstick(self, stick: Enum_KeyCode, value: Vector2): (boolean, string?)
+	function TouchTap(self, point: Vector2, finger: number?): (boolean, string?)
+	function TouchDrag(self, from: Vector2, to: Vector2, seconds: number, finger: number?): (boolean, string?)
+	-- Forgets what this script asked for and lets go of what it holds.
+	function ReleaseAll(self): ()
+
+	function GetViewportSize(self): Vector2
+	-- The middle of what can be seen of an element, or nil.
+	function GetGuiPoint(self, gui: GuiObject): Vector2?
+	-- The element a press at a point goes to.
+	function GetGuiAtPoint(self, point: Vector2): GuiObject?
+	-- A name, or a table of what has to match. The front one is found first.
+	function FindGui(self, query: string | GuiQuery, root: Instance?): GuiObject?
+	function FindAllGui(self, query: string | GuiQuery, root: Instance?): { GuiObject }
+	function GetInteractiveGui(self, root: Instance?): { GuiObject }
+	-- The pixel, whether it is on the screen, and how far in front of the camera it is.
+	function WorldToScreen(self, position: Vector3): (Vector2, boolean, number)
+	-- What is behind a pixel, looking through the player's own character.
+	function GetWorldAtPoint(self, point: Vector2, distance: number?): RaycastResult?
+	-- The parts in view and how far each is, nearest first.
+	function GetVisibleParts(
+		self,
+		options: { MaxDistance: number?, MaxParts: number?, Unobstructed: boolean? }?,
+		root: Instance?
+	): ({ BasePart }, { number })
+	function GetCharacterState(self): CharacterReport?
+	function GetHeldInput(self): HeldInput
+	function GetStatus(self): AutomationStatus
+
+	function WaitForGui(self, query: string | GuiQuery, seconds: number, root: Instance?): GuiObject?
+	-- Until everything this script asked for was fed and the game had a tick to react.
+	-- False when time ran out or automation was stopped. 60 seconds when not given.
+	function WaitUntilIdle(self, seconds: number?): boolean
+end
+
+)LUAU"
+		R"LUAU(-- --- the globals -----------------------------------------------------------
 
 declare MessagingService: MessagingService
 declare TeleportService: TeleportService
@@ -2974,6 +3497,9 @@ declare RunService: RunService
 declare ComputeService: ComputeService
 declare UpdateCadenceService: UpdateCadenceService
 declare AffordanceService: AffordanceService
+declare VirtualDeviceService: VirtualDeviceService
+declare AutomationService: AutomationService
+declare VegetationService: VegetationService
 declare NodeGraphService: NodeGraphService
 declare ProceduralService: ProceduralService
 -- One collision group's properties, as `PhysicsService` hands them back. A
@@ -3228,6 +3754,7 @@ end
 declare DataSceneService: DataSceneService
 declare ContentService: ContentService
 declare CollectionService: CollectionService
+declare MaskService: MaskService
 declare HttpService: HttpService
 declare WebSocketService: WebSocketService
 -- The world's `SoundService` instance, which `GetService` also answers.
@@ -3709,6 +4236,7 @@ declare task: {
 					   "-- RefreshGroups applies group fitting and each node's InputPortLayout.\n";
 			}
 
+			if (!info.Retired.empty()) out << "-- Deprecated. " << info.Retired << "\n";
 			out << "declare extern type " << name;
 			if (info.Parent.IsValid()) {
 				out << " extends " << Classes::Describe(info.Parent).Name.Text();
@@ -4899,6 +5427,7 @@ declare task: {
 
 		WriteBusStatus(out, true);
 		out << LUAU_SERVICES;
+		out << LUAU_INPUT_DECLARATION;
 		out << LUAU_WORLD;
 
 		// **A table of names to types, read with `index`, rather than one
@@ -4931,15 +5460,20 @@ declare task: {
 		out << "\tComputeService: ComputeService,\n";
 		out << "\tUpdateCadenceService: UpdateCadenceService,\n";
 		out << "\tAffordanceService: AffordanceService,\n";
+		out << "\tVirtualDeviceService: VirtualDeviceService,\n";
+		out << "\tAutomationService: AutomationService,\n";
+		out << "\tVegetationService: VegetationService,\n";
 		out << "\tNodeGraphService: NodeGraphService,\n";
 		out << "\tProceduralService: ProceduralService,\n";
 		out << "\tDataSceneService: DataSceneService,\n";
 		out << "\tCollectionService: CollectionService,\n";
+		out << "\tMaskService: MaskService,\n";
 		out << "\tHttpService: HttpService,\n";
 		out << "\tWebSocketService: WebSocketService,\n";
 		out << "\tCrossWorldService: CrossWorldService,\n";
 		out << "\tContextActionService: ContextActionServiceType,\n";
 		out << "\tSettingsService: SettingsServiceType,\n";
+		out << "\tInputActionService: InputActionServiceType,\n";
 		// Studio's selection, a plugin host service rather than an instance.
 		out << "\tSelection: SelectionService,\n";
 		out << "\tRenderPipelineService: RenderPipelineService,\n";
@@ -6676,6 +7210,23 @@ interface AffordancePoint { id: string; position: Vector3; distance: number; }
 type AffordanceInteractionResult = "interacted" | "unknown_affordance" | "no_character" | "out_of_range";
 )TS"
 		R"TS(
+// What `VegetationService` takes and answers. `docs/engine/VEGETATION.md` lists
+// a recipe's fields.
+type VegetationRecipe = Record<string, unknown>;
+interface VegetationPlantOptions { Seed?: number; Age?: number; Season?: number; CFrame?: CFrame;
+	Collide?: boolean; }
+interface VegetationMeshOptions { Seed?: number; Age?: number; Season?: number; Level?: number; }
+interface VegetationQueryOptions { Ground?: boolean; Species?: string; MaxPlants?: number; }
+interface VegetationPlant { Layer: Instance; Species: string; Position: Vector3; Up: Vector3; Height: number;
+	Distance: number; }
+interface VegetationClimate { Temperature: number; Moisture: number; Fertility: number; Slope: number;
+	WaterDistance: number; }
+interface VegetationArea { Layer: Instance; Position: Vector3; Radius: number; }
+interface VegetationStats { Chunks: number; Waiting: number; Trees: number; GroundPlants: number;
+	Trunks: number; Undrawn: number; Individuals: number; Triangles: number; MeshBytes: number;
+	PlantBytes: number; PlaceMilliseconds: number; GrowMilliseconds: number; }
+)TS"
+		R"TS(
 // Node graphs a script builds, runs and draws. See NodeGraphService.hpp.
 type NodeGraphHandle = number;
 interface NodeGraphNodeReport { Status: string; Note: string; Milliseconds: number; Bytes: number; }
@@ -6934,7 +7485,44 @@ declare interface AffordanceService {
 }
 
 )TS"
-		R"TS(// One row of a LocalizationTable. Key or Source names it; Values holds a
+		R"TS(// Plants grown from recipes. See the Luau half for what each method promises.
+declare interface VegetationService {
+	GetSpecies(): string[];
+	GetBiomes(): Record<string, string[]>;
+	GetRecipe(species: string): VegetationRecipe;
+	SetRecipe(species: string, recipe: VegetationRecipe): Instance;
+
+	CreatePlant(species: string, options?: VegetationPlantOptions): Model;
+	CreatePlantMesh(species: string, options?: VegetationMeshOptions): EditableMesh;
+
+	GetPlantsNear(
+		position: Vector3, radius: number, layer?: Instance | null, options?: VegetationQueryOptions
+	): VegetationPlant[];
+	Harvest(
+		position: Vector3, radius: number, layer?: Instance | null, options?: VegetationQueryOptions
+	): VegetationPlant[];
+	Clear(position: Vector3, radius: number, layer?: Instance | null): boolean;
+	Restore(layer?: Instance | null): number;
+
+	SampleClimate(layer: Instance, position: Vector3, normal?: Vector3): VegetationClimate;
+	GetGroundColor(layer: Instance, position: Vector3, normal?: Vector3): Color3;
+	Refresh(layer?: Instance | null): void;
+	GetStats(layer: Instance): VegetationStats;
+
+	readonly PlantsCleared: VegetationAreaSignal;
+	readonly PlantsRestored: VegetationAreaSignal;
+	readonly LayerGrown: VegetationLayerSignal;
+}
+declare interface VegetationAreaSignal {
+	Connect(handler: (area: VegetationArea) => void): RBXScriptConnection;
+	Once(handler: (area: VegetationArea) => void): RBXScriptConnection;
+}
+declare interface VegetationLayerSignal {
+	Connect(handler: (grown: { Layer: Instance }) => void): RBXScriptConnection;
+	Once(handler: (grown: { Layer: Instance }) => void): RBXScriptConnection;
+}
+
+// One row of a LocalizationTable. Key or Source names it; Values holds a
 // text for each locale.
 interface LocalizationEntry {
 	Key?: string;
@@ -7103,15 +7691,91 @@ declare interface CollectionService {
 	readonly TagRemoved: TagSignal;
 }
 
+// How a brush of `MaskService` presses. `Hardness` is the share of the radius at
+// full strength, 0.5 unless given. `Normal` is the way the painted side faces;
+// without it each position takes the nearest side.
+declare interface MaskBrushOptions {
+	Hardness?: number;
+	Normal?: Vector3;
+	AllSides?: boolean;
+	Erase?: boolean;
+}
+
+// Which points `MaskService.Scatter` generates. `Spacing` is the least distance
+// between two, 1 metre unless given. Slopes are degrees from level. Boxes from
+// `Min` to `Max` side by side give together what one around them gives.
+declare interface MaskScatterOptions {
+	Spacing?: number;
+	Seed?: number;
+	MinSlope?: number;
+	MaxSlope?: number;
+	MaxPoints?: number;
+	Min?: Vector3;
+	Max?: Vector3;
+	Frame?: CFrame;
+}
+
+// One generated point. The same place has the same `Key` in every call.
+declare interface MaskPoint {
+	Position: Vector3;
+	Normal: Vector3;
+	Weight: number;
+	Key: string;
+	Instance: Instance;
+}
+
+// Named areas painted on parts and on the terrain, and points generated on them.
+//
+// Only a server paints. An `instance` of null paints every part in Workspace the
+// brush reaches.
+declare interface MaskService {
+	// Each answers how many instances changed.
+	Paint(instance: Instance | null, position: Vector3, radius: number, strength: number, mask: string, options?: MaskBrushOptions): number;
+	Erase(instance: Instance | null, position: Vector3, radius: number, strength: number, mask: string, options?: MaskBrushOptions): number;
+	// One edit however many positions, up to 65536.
+	PaintStroke(instance: Instance | null, positions: Vector3[], radius: number, strength: number, mask: string, options?: MaskBrushOptions): number;
+
+	// Gives a whole part one weight, or only the side facing `normal`.
+	Fill(instance: Instance, mask: string, weight?: number, normal?: Vector3): boolean;
+	// Takes one mask off a part, or every mask when none is named.
+	Clear(instance: Instance, mask?: string): boolean;
+
+	// The weight at a place on a surface, 0 to 1.
+	Sample(instance: Instance, mask: string, position: Vector3, normal?: Vector3): number;
+	// One 32-bit float for each position.
+	SamplePoints(instance: Instance, mask: string, positions: Vector3[], normal?: Vector3): ArrayBuffer;
+
+	// The masks painted on an instance, or every mask this world names, sorted.
+	GetMasks(instance?: Instance): string[];
+	GetPainted(mask: string): Instance[];
+	// Square metres, a half-painted one counting half.
+	GetArea(instance: Instance, mask: string): number;
+
+	// Evenly spread points on everything painted with a mask, or on one instance.
+	Scatter(mask: string, options?: MaskScatterOptions, instance?: Instance): MaskPoint[];
+	// The same points as seven 32-bit floats each: position, normal and weight.
+	ScatterBuffer(mask: string, options?: MaskScatterOptions, instance?: Instance): { Count: number; Points: ArrayBuffer };
+
+	// The colour Studio shows a mask in.
+	SetMaskColor(mask: string, color: Color3): boolean;
+	GetMaskColor(mask: string): Color3;
+
+	// Fires with each instance whose paint of this mask changed, and with null
+	// for one that was destroyed or left Workspace.
+	GetMaskChangedSignal(mask: string): MaskChangedSignal;
+}
+
+declare interface MaskChangedSignal {
+	Connect(handler: (instance: Instance | null) => void): RBXScriptConnection;
+	Once(handler: (instance: Instance | null) => void): RBXScriptConnection;
+}
+
 // `CollectionService.TagAdded` and `TagRemoved`, called with the tag's name.
 declare interface TagSignal {
 	Connect(handler: (tag: string) => void): RBXScriptConnection;
 	Once(handler: (tag: string) => void): RBXScriptConnection;
 }
 
-// JSON, a GUID and a URL escape - and **no `RequestAsync`, `GetAsync` or
-// `PostAsync`**, which are absent on purpose rather than missing. See the Luau
-// half, which carries the whole argument.
 // Binary glTF 2.0 (`.glb`) to and from a scene object, in the shape the Luau
 // declaration gives. `script/GltfCodec.hpp` has every rule. Malformed input
 // throws.
@@ -7124,6 +7788,36 @@ declare const Gltf: {
 	ReadAccessor(glb: ArrayBuffer | ArrayBufferView, accessor: number): number[];
 };
 
+declare interface HttpRequestOptions {
+	// `http://` or `https://`, whose certificate is always checked.
+	Url: string;
+	// `GET` by default. Also `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`.
+	Method?: string;
+	Headers?: Record<string, string>;
+	// `GET` and `HEAD` take none.
+	Body?: string | ArrayBuffer | ArrayBufferView;
+	// Whether the response's body is an `ArrayBuffer` and not a string.
+	Binary?: boolean;
+	// Seconds. The host's limit, 60 by default, is the most it can be.
+	Timeout?: number;
+}
+
+declare interface HttpResponse<Body> {
+	// Whether the status is from 200 to 299.
+	readonly Success: boolean;
+	readonly StatusCode: number;
+	readonly StatusMessage: string;
+	// Names in lower case. Repeated ones are joined with a comma, and `set-cookie`
+	// with a line break.
+	readonly Headers: Record<string, string>;
+	readonly Body: Body;
+}
+
+// JSON, a GUID, a URL escape, and requests to other servers.
+// `docs/engine/SCRIPT_HTTP.md` has the requests.
+//
+// **Requests are for server scripts only, and refused unless the person running it
+// allows it** with `--http-request HOST:PORT`.
 declare interface HttpService {
 	// The same rules `MessagingService` encodes by, because it is the same table
 	// walk. Keys are written in sorted order. Throws for a cycle, for nesting
@@ -7148,12 +7842,24 @@ declare interface HttpService {
 	// RFC 3986: the unreserved set through unchanged, every other byte as `%XX`.
 	// A space is `%20` and never `+`.
 	UrlEncode(text: string): string;
+
+	// Sends one request. Rejects when the host does not allow it, the options are
+	// wrong, or no response came. A status such as 404 is a response, with
+	// `Success` false. A redirect is one too, and not followed.
+	RequestAsync(options: HttpRequestOptions & { Binary: true }): Promise<HttpResponse<ArrayBuffer>>;
+	RequestAsync(options: HttpRequestOptions): Promise<HttpResponse<string>>;
+
+	// The body of a GET, or of a POST. Rejects for a status outside 200 to 299.
+	// `contentType` is `application/json` when it is left out.
+	GetAsync(url: string): Promise<string>;
+	PostAsync(url: string, data: string | ArrayBuffer | ArrayBufferView, contentType?: string): Promise<string>;
 }
 
 // WebSockets to and from outside the engine. `docs/engine/SCRIPT_WEBSOCKETS.md`.
 //
 // **Server scripts only, and refused unless the person running it allows it** with
-// `--websocket-connect HOST:PORT` and `--websocket-listen PORT`. `ws://` only.
+// `--websocket-connect HOST:PORT` and `--websocket-listen PORT`. `wss://` always
+// checks the certificate.
 declare interface WebSocketService {
 	// Starts a connection. Throws when the host does not allow it, or the URL is
 	// not one. How it went is `Opened` or `Error` and `Closed`. `ConnectTimeout`
@@ -7374,7 +8080,336 @@ declare interface Debris {
 	AddItem(instance: Instance, lifetime?: number): void;
 }
 
-// --- the globals -----------------------------------------------------------
+)TS"
+		R"TS(// --- virtual devices -------------------------------------------------------
+
+// A pose whose position and orientation are tracked apart. A CFrame alone
+// stands for a pose with both valid.
+interface VirtualDevicePose { CFrame: CFrame; PositionValid?: boolean; OrientationValid?: boolean; }
+
+// What one field of a virtual device may hold.
+type VirtualDeviceFieldValue = boolean | number | Vector2 | Vector3 | CFrame | VirtualDevicePose;
+
+// One field of a schema. A scalar outside Min and Max is refused. A field with no
+// value in a sample refuses that sample.
+interface VirtualDeviceFieldSchema {
+	Type: Enum.VirtualDeviceValueType;
+	Default?: VirtualDeviceFieldValue;
+	Optional?: boolean;
+	Min?: number;
+	Max?: number;
+	Units?: string;
+	Space?: string;
+}
+
+// A field as `definition.Fields` lists it, in schema order.
+interface VirtualDeviceFieldInfo {
+	readonly Name: string;
+	readonly Type: Enum.VirtualDeviceValueType;
+	readonly Default: VirtualDeviceFieldValue;
+	readonly Optional: boolean;
+	readonly Min?: number;
+	readonly Max?: number;
+	readonly Units?: string;
+	readonly Space?: string;
+}
+
+// How one field is corrected after preprocessing. From, Press, Release and
+// DebounceTicks turn a scalar into a boolean that does not flicker.
+interface VirtualDeviceFieldProfile {
+	Scale?: number | Vector2 | Vector3;
+	Offset?: number | Vector2 | Vector3;
+	Deadzone?: number;
+	Transform?: CFrame;
+	From?: string;
+	Press?: number;
+	Release?: number;
+	DebounceTicks?: number;
+}
+
+interface VirtualDeviceProfile { Name: string; Fields?: Record<string, VirtualDeviceFieldProfile>; }
+
+// Which sample of which capture session this is. A sequence that does not grow
+// within one session is counted as reordered and dropped.
+interface VirtualDeviceSource {
+	SourceSequence?: number;
+	SourceTimestamp?: number;
+	SourceSession?: string;
+	[name: string]: unknown;
+}
+
+interface VirtualDeviceCreateOptions {
+	StaleAfterTicks?: number;
+	LocalPlayer?: number;
+	ExternalSource?: string;
+	ServerLocal?: boolean;
+	Profile?: VirtualDeviceProfile;
+}
+
+// What a signal says beside the values.
+interface VirtualDeviceEventInfo {
+	readonly Tick: number;
+	readonly Definition: string;
+	readonly Device: string;
+	readonly LocalPlayer: number;
+	readonly SchemaRevision: number;
+	readonly Sequence: number;
+	readonly Session: number;
+	readonly Cancelled: boolean;
+	readonly Reason?: string;
+	readonly Admission?: number;
+	readonly SourceSession?: string;
+	readonly SourceSequence?: number;
+	readonly SourceTimestamp?: number;
+}
+
+interface VirtualDeviceStatusSnapshot {
+	readonly Status: Enum.VirtualDeviceStatus;
+	readonly Reason: string;
+	readonly StatusTick?: number;
+	readonly LastDataTick?: number;
+	readonly LastDataAgeTicks?: number;
+	readonly StaleAfterTicks?: number;
+	readonly Sequence?: number;
+	readonly Session?: number;
+	readonly SourceSession?: string;
+	readonly SourceSequence?: number;
+	readonly Profile?: string;
+	readonly ExternalSource?: string;
+	readonly ServerLocal?: boolean;
+}
+
+interface VirtualDeviceDiagnostics {
+	readonly Accepted: number;
+	readonly Rejected: number;
+	readonly Dropped: number;
+	readonly Reordered: number;
+	readonly Refused: number;
+	readonly Cancellations: number;
+	readonly Pending: number;
+	readonly PendingBytes: number;
+	readonly LastRefusal?: string;
+	readonly LastMessage?: string;
+	readonly Ranges: Readonly<Record<string, { Min: number; Max: number }>>;
+}
+
+interface VirtualDeviceError { readonly Reason: string; readonly Message: string; readonly Tick: number; }
+
+type VirtualDeviceSample = Readonly<Record<string, VirtualDeviceFieldValue>>;
+
+declare interface VirtualDeviceConnectedSignal {
+	Connect(handler: (device: VirtualDevice, info: VirtualDeviceEventInfo) => void): RBXScriptConnection;
+	Once(handler: (device: VirtualDevice, info: VirtualDeviceEventInfo) => void): RBXScriptConnection;
+}
+
+declare interface VirtualDeviceDisconnectedSignal {
+	Connect(handler: (device: VirtualDevice, reason: string, info: VirtualDeviceEventInfo) => void): RBXScriptConnection;
+	Once(handler: (device: VirtualDevice, reason: string, info: VirtualDeviceEventInfo) => void): RBXScriptConnection;
+}
+
+declare interface VirtualDeviceDataSignal {
+	Connect(handler: (sample: VirtualDeviceSample, info: VirtualDeviceEventInfo) => void): RBXScriptConnection;
+	Once(handler: (sample: VirtualDeviceSample, info: VirtualDeviceEventInfo) => void): RBXScriptConnection;
+}
+
+declare interface VirtualDeviceValueSignal {
+	Connect(handler: (field: string, value: VirtualDeviceFieldValue, previous: VirtualDeviceFieldValue, info: VirtualDeviceEventInfo) => void): RBXScriptConnection;
+	Once(handler: (field: string, value: VirtualDeviceFieldValue, previous: VirtualDeviceFieldValue, info: VirtualDeviceEventInfo) => void): RBXScriptConnection;
+}
+
+declare interface VirtualDeviceStatusSignal {
+	Connect(handler: (status: Enum.VirtualDeviceStatus, reason: string, info: VirtualDeviceEventInfo) => void): RBXScriptConnection;
+	Once(handler: (status: Enum.VirtualDeviceStatus, reason: string, info: VirtualDeviceEventInfo) => void): RBXScriptConnection;
+}
+
+declare interface VirtualDeviceErrorSignal {
+	Connect(handler: (problem: VirtualDeviceError) => void): RBXScriptConnection;
+	Once(handler: (problem: VirtualDeviceError) => void): RBXScriptConnection;
+}
+
+// One virtual device. The handle `CreateDevice` returns may write. Every other
+// handle only reads, and a write through it throws `NotOwner`.
+declare interface VirtualDevice {
+	readonly Name: string;
+	readonly DefinitionName: string;
+	readonly LocalPlayer: number;
+	readonly IsProducer: boolean;
+	// Turns raw data into a record of the schema's fields, once for each sample.
+	// It may not wait. Null means raw data already is that record.
+	PreprocessData:
+		| ((raw: any, source: VirtualDeviceSource) => Record<string, VirtualDeviceFieldValue> | null | undefined)
+		| null;
+	// One accepted sample, before the changed values are told.
+	readonly OnDataReceived: VirtualDeviceDataSignal;
+	// One changed field, in schema order.
+	readonly OnValueChanged: VirtualDeviceValueSignal;
+	readonly OnStatusChanged: VirtualDeviceStatusSignal;
+	readonly OnError: VirtualDeviceErrorSignal;
+	// Queues raw data for the next tick. False and a reason when a limit refuses it.
+	PushData(raw: any, source?: VirtualDeviceSource): [boolean, string | null];
+	GetLatestSample(): VirtualDeviceSample | null;
+	GetValue(field: string): VirtualDeviceFieldValue;
+	GetStatus(): VirtualDeviceStatusSnapshot;
+	GetDiagnostics(): VirtualDeviceDiagnostics;
+	SetProfile(profile?: VirtualDeviceProfile | null): void;
+	// Puts every field back to its default. The next sample connects it again.
+	Disconnect(reason?: string): void;
+	Destroy(): void;
+	// Whether two handles name one device.
+	Equals(other: VirtualDevice): boolean;
+}
+
+declare interface VirtualDeviceDefinition {
+	readonly Name: string;
+	readonly Multiplicity: Enum.VirtualDeviceDefinitions;
+	readonly Revision: number;
+	readonly Fields: readonly VirtualDeviceFieldInfo[];
+	// A Singleton takes no name. A Multiple needs one.
+	CreateDevice(name?: string | null, options?: VirtualDeviceCreateOptions): VirtualDevice;
+	Destroy(): void;
+	// Whether two handles name one definition.
+	Equals(other: VirtualDeviceDefinition): boolean;
+}
+
+// Input devices a script makes: a hand tracker, a wheel, a gesture model.
+declare interface VirtualDeviceService {
+	readonly OnDeviceConnected: VirtualDeviceConnectedSignal;
+	readonly OnDeviceDisconnected: VirtualDeviceDisconnectedSignal;
+	DefineDevice(
+		name: string,
+		multiplicity: Enum.VirtualDeviceDefinitions,
+		schema: Record<string, VirtualDeviceFieldSchema>,
+		options?: { Revision?: number },
+	): VirtualDeviceDefinition;
+	GetDefinitions(): VirtualDeviceDefinition[];
+	GetDefinition(name: string): VirtualDeviceDefinition | null;
+	GetDevices(filter?: {
+		Definition?: string;
+		LocalPlayer?: number;
+		Status?: Enum.VirtualDeviceStatus;
+	}): VirtualDevice[];
+	GetDevice(definition: string, name?: string | null, localPlayer?: number): VirtualDevice | null;
+}
+
+)TS"
+		R"TS(// What `AutomationService` looks for. Everything given has to match, and only an
+// element that can be seen is found.
+interface GuiQuery {
+	Name?: string;
+	Text?: string;
+	TextContains?: string;
+	// A class name, such as "TextButton". A class that derives from it matches too.
+	Class?: string;
+	// Whether a press on it does something.
+	Interactive?: boolean;
+}
+
+interface AutomationStatus {
+	// Whether a request is taken now.
+	readonly Available: boolean;
+	// Why not: "NoHost", "StoppedByUser" or "NotFocused".
+	readonly Reason?: string;
+	// This script's inputs that have not been fed.
+	readonly Waiting: number;
+	// The controls this script holds down.
+	readonly Held: number;
+	// Inputs fed and requests refused in this world, by every script.
+	readonly Fed: number;
+	readonly Refused: number;
+}
+
+interface HeldInput {
+	readonly Keys: readonly string[];
+	readonly MouseButtons: readonly string[];
+	readonly MousePosition: Vector2;
+	readonly Thumbstick1: Vector2;
+	readonly Thumbstick2: Vector2;
+}
+
+interface CharacterReport {
+	readonly Position: Vector3;
+	readonly LookVector: Vector3;
+	readonly Velocity: Vector3;
+	readonly MoveDirection: Vector3;
+	readonly State: string;
+	readonly Grounded: boolean;
+	readonly Health: number;
+	readonly MaxHealth: number;
+	readonly WalkSpeed: number;
+	readonly JumpSpeed: number;
+}
+
+declare interface AutomationStoppedSignal {
+	Connect(handler: (reason: string) => void): RBXScriptConnection;
+	Once(handler: (reason: string) => void): RBXScriptConnection;
+}
+
+// Whether a request was taken, and why not: "NoHost", "StoppedByUser", "NotFocused",
+// "QueueFull", "RateLimited", "OutsideViewport" or "NotVisible".
+type AutomationAnswer = [boolean, string | null];
+
+// Plays the game as the player at this screen would. Client scripts only.
+//
+// Points are pixels from the top left of the screen, as
+// `UserInputService.GetMouseLocation` counts them.
+declare interface AutomationService {
+	// The player or the host stopped automation. Everything held was let go.
+	readonly OnStopped: AutomationStoppedSignal;
+	MoveMouse(point: Vector2): AutomationAnswer;
+	MoveMouseBy(delta: Vector2): AutomationAnswer;
+	// A press and a release one tick later. Without a target, where the pointer is.
+	Click(target?: Vector2 | GuiObject | null, button?: Enum.UserInputType): AutomationAnswer;
+	MouseDown(button?: Enum.UserInputType): AutomationAnswer;
+	MouseUp(button?: Enum.UserInputType): AutomationAnswer;
+	Scroll(notches: number): AutomationAnswer;
+	// A key of the keyboard, or a gamepad button from `ButtonA` on.
+	KeyDown(key: Enum.KeyCode): AutomationAnswer;
+	KeyUp(key: Enum.KeyCode): AutomationAnswer;
+	TapKey(key: Enum.KeyCode): AutomationAnswer;
+	HoldKey(key: Enum.KeyCode, seconds: number): AutomationAnswer;
+	// Into the text box that has the keyboard.
+	TypeText(text: string): AutomationAnswer;
+	// `Thumbstick1` or `Thumbstick2`. Held until it is set again.
+	SetThumbstick(stick: Enum.KeyCode, value: Vector2): AutomationAnswer;
+	TouchTap(point: Vector2, finger?: number): AutomationAnswer;
+	TouchDrag(from: Vector2, to: Vector2, seconds: number, finger?: number): AutomationAnswer;
+	// Forgets what this script asked for and lets go of what it holds.
+	ReleaseAll(): void;
+
+	GetViewportSize(): Vector2;
+	// The middle of what can be seen of an element, or null.
+	GetGuiPoint(gui: GuiObject): Vector2 | null;
+	// The element a press at a point goes to.
+	GetGuiAtPoint(point: Vector2): GuiObject | null;
+	// A name, or an object of what has to match. The front one is found first.
+	FindGui(query: string | GuiQuery, root?: Instance): GuiObject | null;
+	FindAllGui(query: string | GuiQuery, root?: Instance): GuiObject[];
+	GetInteractiveGui(root?: Instance): GuiObject[];
+	// The pixel, whether it is on the screen, and how far in front of the camera it is.
+	WorldToScreen(position: Vector3): [Vector2, boolean, number];
+	// What is behind a pixel, looking through the player's own character.
+	GetWorldAtPoint(point: Vector2, distance?: number): RaycastResult | null;
+	// The parts in view and how far each is, nearest first.
+	GetVisibleParts(
+		options?: { MaxDistance?: number; MaxParts?: number; Unobstructed?: boolean } | null,
+		root?: Instance,
+	): [BasePart[], number[]];
+	GetCharacterState(): CharacterReport | null;
+	GetHeldInput(): HeldInput;
+	GetStatus(): AutomationStatus;
+
+	WaitForGui(
+		query: string | GuiQuery,
+		seconds: number,
+		root?: Instance,
+	): GuiObject | Promise<GuiObject | null>;
+	// Until everything this script asked for was fed and the game had a tick to react.
+	// False when time ran out or automation was stopped. 60 seconds when not given.
+	WaitUntilIdle(seconds?: number): Promise<boolean>;
+}
+
+)TS"
+		R"TS(// --- the globals -----------------------------------------------------------
 
 declare const MessagingService: MessagingService;
 declare const TeleportService: TeleportService;
@@ -7384,6 +8419,9 @@ declare const RunService: RunService;
 declare const ComputeService: ComputeService;
 declare const UpdateCadenceService: UpdateCadenceService;
 declare const AffordanceService: AffordanceService;
+declare const VirtualDeviceService: VirtualDeviceService;
+declare const AutomationService: AutomationService;
+declare const VegetationService: VegetationService;
 declare const NodeGraphService: NodeGraphService;
 declare const ProceduralService: ProceduralService;
 declare const DataSceneService: DataSceneService;
@@ -7396,6 +8434,7 @@ declare const Debris: Debris;
 declare const CrossWorldService: CrossWorldService;
 declare const ContentService: ContentService;
 declare const CollectionService: CollectionService;
+declare const MaskService: MaskService;
 declare const HttpService: HttpService;
 declare const WebSocketService: WebSocketService;
 declare const ContextActionService: ContextActionService;
@@ -7754,6 +8793,7 @@ declare const task: {
 			const ClassInfo &info = Classes::Describe(id);
 			const std::string name(info.Name.Text());
 
+			if (!info.Retired.empty()) out << "/** @deprecated " << info.Retired << " */\n";
 			out << "declare interface " << name;
 			if (info.Parent.IsValid()) {
 				out << " extends " << Classes::Describe(info.Parent).Name.Text();
@@ -8190,6 +9230,9 @@ declare const task: {
 			if (name == "VisualEffect") {
 				out << "\tPlay(): void;\n";
 				out << "\tStop(clear?: boolean): void;\n";
+				// Every instance type also has an animation track's form, and TypeScript
+				// wants an interface to keep what it extends.
+				out << "\tStop(fadeTime?: number): void;\n";
 			}
 			if (name == "Sound") {
 				for (const char *method : {"Play", "Pause", "Resume", "Stop"})
@@ -8649,6 +9692,7 @@ declare const task: {
 
 		WriteBusStatus(out, false);
 		out << TYPESCRIPT_SERVICES;
+		out << TS_INPUT_DECLARATION;
 
 		// An `Instance` as well, so a service's `Parent` compares with it. See
 		// `script/DataModel.hpp`.
@@ -8681,6 +9725,9 @@ declare const task: {
 		out << "\t\t(service: \"ComputeService\"): ComputeService;\n";
 		out << "\t\t(service: \"UpdateCadenceService\"): UpdateCadenceService;\n";
 		out << "\t\t(service: \"AffordanceService\"): AffordanceService;\n";
+		out << "\t\t(service: \"VirtualDeviceService\"): VirtualDeviceService;\n";
+		out << "\t\t(service: \"AutomationService\"): AutomationService;\n";
+		out << "\t\t(service: \"VegetationService\"): VegetationService;\n";
 		out << "\t\t(service: \"ProceduralService\"): ProceduralService;\n";
 		out << "\t\t(service: \"DataSceneService\"): DataSceneService;\n";
 		out << "\t\t(service: \"MessagingService\"): MessagingService;\n";
@@ -8696,6 +9743,7 @@ declare const task: {
 		out << "\t\t(service: \"CrossWorldService\"): CrossWorldService;\n";
 		out << "\t\t(service: \"ContentService\"): ContentService;\n";
 		out << "\t\t(service: \"CollectionService\"): CollectionService;\n";
+		out << "\t\t(service: \"MaskService\"): MaskService;\n";
 		out << "\t\t(service: \"HttpService\"): HttpService;\n";
 		out << "\t\t(service: \"WebSocketService\"): WebSocketService;\n";
 		out << "\t\t(service: \"ContextActionService\"): ContextActionService;\n";
@@ -8767,6 +9815,9 @@ declare const task: {
 			if (!info.StudioVisible) {
 				klass.Tags.emplace_back("NotBrowsable");
 			}
+			if (!info.Retired.empty()) {
+				klass.Tags.emplace_back("Deprecated");
+			}
 			if (info.RuntimeLocal) {
 				klass.Tags.emplace_back("RuntimeLocal");
 			}
@@ -8812,6 +9863,7 @@ declare const task: {
 			ScriptCapabilities::Audio,
 			ScriptCapabilities::StudioDebug,
 			ScriptCapabilities::PluginHost,
+			ScriptCapabilities::Automation,
 		};
 		for (const engine::script::ServiceDefinition &service : engine::script::Services()) {
 			apidump::ReflectedService row;
@@ -8926,6 +9978,8 @@ int main(int argc, char **argv) {
 	// The particle and ribbon classes, for the reason above: they are part of
 	// what a script can name.
 	engine::effects::RegisterEffectClasses();
+	engine::inputactions::RegisterInputActionClasses();
+	engine::vegetation::RegisterVegetationClasses();
 
 	// **And the 2D tree, which a game file can carry and a script can build.**
 	// A manifest that stopped at `Part` and `Script` would leave every

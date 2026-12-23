@@ -31,7 +31,6 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/QueryPassThrough.hpp>
 #include <engine/scene/WorldMembership.hpp>
-#include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/spatial/DynamicBvh.hpp>
 #include <engine/spatial/HashGrid.hpp>
@@ -186,8 +185,8 @@ namespace engine::physics {
 			}
 
 			const ecs::Entity owner = records[at].Owner;
-			// Terrain chunks are local rows every host derives alike; see `SyncBroadphase`.
-			if (!store.AdoptOnly() && !store.Has<scene::TerrainChunk>(owner) &&
+			// Generated ground and trunks are local rows every host derives alike.
+			if (!store.AdoptOnly() && !store.Has<scene::HostDerived>(owner) &&
 				ecs::IsClientLocalInstance(store, owner))
 				return QueryCandidate{};
 			const scene::Transform *transform = store.Get<scene::Transform>(owner);

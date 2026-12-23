@@ -139,6 +139,7 @@ Then run `just preset=windows-cross configure` and
 | `clean-build-check` | Check clean-build preview and removal rules. |
 | `client-only-configuration-check` | Configure the client-only product and verify its publishing-tool dependencies. |
 | `luau-bump-check` | Check that a Luau bump moves both pins or neither. |
+| `device-feed-check` | Check the Python producer for virtual devices and its recorded hands. |
 | `patched-imgui-check` | Check patched ImGui cache publication, versioning and failure handling. |
 | `client` | Build the client. |
 | `server` | Build the server. |
@@ -288,27 +289,31 @@ server --config server.ini --game game.agame --listen 7000 \
 Scripts start from their first line when a world comes back, so a script that builds
 the world must look for what is already there.
 
-### Let game scripts use WebSockets
+### Let game scripts reach other machines
 
-Only server scripts have WebSockets, and they can open none until the person
-running the program allows it. The server takes these three options, and so does
-Studio for the server side of Run and Play. The client has none:
+Only server scripts can send HTTP requests and use WebSockets, and they reach
+nothing until the person running the program allows it. The server takes these
+options, and so does Studio for the server side of Run and Play. The client has
+none:
 
 | Flag | Setting | Purpose |
 |---|---|---|
-| `--websocket-connect HOST:PORT` | `script.websocket-connect` | A place scripts may connect to. `HOST:*` is any port. Repeat it for more. Default: none. |
+| `--http-request HOST[:PORT]` | `script.http-request` | A place scripts may send HTTP and HTTPS requests to. `HOST` alone is ports 80 and 443, and `HOST:*` or `localhost` is any port. Repeat it for more. Default: none. |
+| `--websocket-connect HOST[:PORT]` | `script.websocket-connect` | A place scripts may open a WebSocket to, `ws` or `wss`. `HOST` alone is ports 80 and 443, and `HOST:*` or `localhost` is any port. Repeat it for more. Default: none. |
 | `--websocket-listen PORT` | `script.websocket-listen` | A port scripts may listen on, on `127.0.0.1`. `ADDRESS:PORT` listens there instead, and `0` is any free port. Repeat it for more. Default: none. |
 | `--websocket-origin ORIGIN` | `script.websocket-origins` | A web origin whose pages may connect to a script's server, or `*`. Repeat it for more. Default: none. |
+| `--tls-ca FILE` | `script.tls-ca` | A certificate authority to believe for `https` and `wss` as well as the operating system's, in PEM or DER. It is for a private service. Repeat it for more. Default: none. |
 
 ```sh
-server --game game.agame --listen 7000 \
+server --game game.agame --listen 7000 --http-request api.example.com \
   --websocket-connect bots.example.com:9001 --websocket-listen 0.0.0.0:8080
 ```
 
 An option replaces what a settings file says for the same list. The driver passes
 its list to the host processes it starts; a host that joins from another machine
-uses its own. [SCRIPT_WEBSOCKETS.md](docs/engine/SCRIPT_WEBSOCKETS.md) has the
-script side and the limits.
+uses its own. [SCRIPT_HTTP.md](docs/engine/SCRIPT_HTTP.md) and
+[SCRIPT_WEBSOCKETS.md](docs/engine/SCRIPT_WEBSOCKETS.md) have the script side and the
+limits.
 
 ## Documentation and schemas
 
@@ -363,6 +368,7 @@ the backend submission call separately from engine submission bookkeeping.
 | `domain-runtime-latency-bench [trials] [warmups] [build_preset]` | Measure prepared audio mixing, image evaluation, and two offscreen Vulkan renderer suites. Defaults: `101`, `8`, `bench`; heap profiling is disabled. |
 | `domain-runtime-verify [build_preset]` | Build and verify image/audio heap probes and cold/warm procedural delivery against their full output checks. Default: `bench`. The manual build workflow runs the same checks on Linux, Windows and macOS when `domain_benchmarks=true`; output stays on stdout and timings remain invalid. |
 | `procedural-delivery-bench [build_preset] [memory]` | Check cold and warm signed directory delivery for four procedural scenes, with full cache-byte and installed-scene parity. Defaults: `bench`, `0`; use `1` for heap counters, which invalidate timing. This is a diagnostic workload, not a performance measurement. Source bundle bytes exclude manifests and network traffic; output stays on stdout. |
+| `vegetation-bench [samples] [build_preset]` | Measure growing a plant, placing and meshing a chunk, and the tick of a settled layer, without graphics. Defaults: `5`, `bench`. |
 | `weather-bench [samples] [build_preset]` | Measure seeded weather, packing, clocks, assemblies, sparse residency, events and the stateful solver without graphics. Defaults: `5`, `bench`; use `bench-o0` for unoptimized costs. |
 | `weather-descriptor-bench [samples] [build_preset]` | Measure device-free weather GPU descriptor preparation. Defaults: `5`, `bench`. |
 | `weather-residency-bench [samples] [build_preset]` | Measure actual sparse cloud page selection, retained maintenance and teleports without graphics. Defaults: `5`, `bench`. |
@@ -376,7 +382,10 @@ the backend submission call separately from engine submission bookkeeping.
 | `weather-ground-bench [trials] [warmups] [build_preset] [memory]` | Measure weather ground-height physics-ray callers. Defaults: `101`, `3`, `bench`, `0`; set `memory=1` for heap counters, which invalidate timing. |
 | `character-queries-bench [trials] [warmups] [build_preset] [memory]` | Measure character portal-query callers without graphics. Defaults: `101`, `3`, `bench`, `0`; set `memory=1` for heap counters, which invalidate timing. |
 | `viewport-queries-bench [trials] [warmups] [build_preset] [memory]` | Measure Studio viewport ray callers through the headless Studio ImGui benchmark; no GPU is needed. Defaults: `101`, `3`, `bench`, `0`; set `memory=1` for heap counters, which invalidate timing. |
+| `input-fuzz [runs] [compiler]` | Fuzz the input map and profile readers and the action evaluator with AddressSanitizer and UBSan. Defaults: `10000`, `clang++-21`. |
+| `device-feed-fuzz [runs] [compiler]` | Fuzz the device bridge's message reader and its queue with AddressSanitizer and UBSan. Defaults: `10000`, `clang++-21`. |
 | `weather-fuzz [runs] [compiler]` | Fuzz complete weather checkpoint decoding with AddressSanitizer and UBSan. Defaults: `10000`, `clang++-21`. |
+| `vegetation-fuzz [runs] [compiler]` | Fuzz the vegetation species recipe reader with libFuzzer, AddressSanitizer and UBSan. Defaults: `20000`, `clang++-21`. |
 | `procedural-fuzz [runs] [compiler]` | Fuzz portable procedural inputs, PRD1 descriptions, and script state snapshots with libFuzzer, AddressSanitizer, and UBSan. Defaults: `10000`, `clang++-21`. |
 | `video-fuzz [runs] [compiler]` | Fuzz the MPEG-1 container walk and picture decoder with AddressSanitizer and UBSan. Defaults: `20000`, `clang++-21`. |
 | `imagecodec-bench [samples]` | Measure CPU image imports at 1080p and print results to stdout. Default: `5`. |
@@ -401,6 +410,8 @@ the backend submission call separately from engine submission bookkeeping.
 | `gpu-particle-field-bench [samples]` | Measure GPU particle-field presets. Default: `1`. |
 | `ray-trace-bench [samples]` | Measure geometry trees, 65,536-ray batches and the reference path tracer. Needs a GPU. Default: `5`. |
 | `upscale-bench [samples]` | Measure the search for moved rows and each upscaling method from half size. Needs a GPU. Default: `5`. |
+| `ray-arrival-bench [samples]` | Measure how long the scene that rays meet holds a frame up while a world streams in. Needs a GPU. Default: `1`. |
+| `ray-lighting-bench [samples]` | Measure each ray traced frame, pass by pass, beside the raster one it is built on. Needs a GPU. Default: `5`. |
 | `check-bench-render-shaders` | Confirm benchmark shader staging. |
 | `medium-render-profile [seconds]` | Capture a medium render profile. Default: `15`. |
 | `shader-fuzz [runs] [compiler]` | Fuzz cooked shader parsing. Defaults: `10000`, `clang++-21`. |
@@ -480,6 +491,7 @@ the backend submission call separately from engine submission bookkeeping.
 | `studio-playlink-bench [samples] [build_preset] [memory]` | Measure quiet and active Studio Play frames. Set `memory` to `1` for heap counters. Defaults: `5`, `bench`, `0`. |
 | `script-compute-bridge-bench [trials] [warmups] [build_preset] [memory]` | Measure Luau and JavaScript compute submission through GPU completion and release. Defaults: `101`, `3`, `bench`, `0`. |
 | `script-input-dispatch-bench [samples]` | Measure input dispatch through both VMs. Default: `5`. |
+| `virtual-device-bench [samples]` | Measure the virtual device pump under a full burst through both VMs, with and without callbacks. Default: `5`. |
 | `script-source-mirror-bench [samples]` | Measure script source mirroring for cached LocalScripts. Default: `5`. |
 | `scriptjs-property-access-bench [samples]` | Measure QuickJS property reads and writes. Default: `5`. |
 | `update-cadence-native-bench [samples] [build_preset] [memory]` | Measure native cadence users: physics, animation and curved beams. Defaults: `1`, `bench`, `0`. |
@@ -530,7 +542,9 @@ authored shadow resolution. Compare lower-quality maps with
 `just weather-gpu-bench 3 bench 1920 1080 128`.
 `MONO_WEATHER_GPU_BENCH_SHADOW_RESOLUTION` sets the same value when running the
 benchmark executable directly; invalid values are refused before SDL
-initialization. Set `MONO_WEATHER_GPU_BENCH_TICK` to choose its initial
+initialization. Set `MONO_WEATHER_GPU_BENCH_VIEWS=2` to draw a second view whose
+cloud shadows are half as strong, so that it needs its own map. Set
+`MONO_WEATHER_GPU_BENCH_TICK` to choose its initial
 canonical tick, for example `MONO_WEATHER_GPU_BENCH_TICK=128`; the benchmark
 prints `initial_tick` and refuses values that leave its eight-tick phase open to
 overflow. Its default is `0`.

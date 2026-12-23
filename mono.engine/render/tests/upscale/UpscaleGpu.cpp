@@ -9,6 +9,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/render/foliage/FoliageView.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <algorithm>
@@ -140,41 +141,79 @@ TEST_CASE("motion vectors say where each surface came from", "[render][gpu][upsc
 	for (const glm::vec4 &pixel : cut.Pixels)
 		worst = std::max({worst, std::abs(pixel.x), std::abs(pixel.y)});
 	CHECK(worst < 1e-4f);
+
+	// With parallel rays a step moves everything by the same part of the picture, and
+	// a change of projection is a cut.
+	stage.View.CameraFrame.Position.X -= 40.25f;
+	stage.View.Camera.OrthographicSize = 8.0f;
+	stage.View.Camera.ObliqueDistance = 4.0f;
+	for (const auto projection : {scene::CameraProjection::Orthographic, scene::CameraProjection::Oblique}) {
+		INFO(scene::Describe(projection));
+		stage.View.Camera.Projection = projection;
+		const HdrImage switched = stage.Capture("velocity-export");
+		worst = 0.0f;
+		for (const glm::vec4 &pixel : switched.Pixels)
+			worst = std::max({worst, std::abs(pixel.x), std::abs(pixel.y)});
+		CHECK(worst < 1e-4f);
+		// The panel stands at the distance nothing leans at.
+		const auto panel = uint32_t((0.5f + (stage.Rows[1].Frame.Position.X) / (8 * aspect)) * still.Width);
+		stage.Rows[1].Frame.Position.X += 0.5f;
+		const HdrImage flat = stage.Capture("velocity-export");
+		CHECK(std::abs(flat.At(panel, middle).x - wide) < 0.02f * wide);
+		CHECK(std::abs(flat.At(4, 4).x) < 1e-4f);
+		stage.View.CameraFrame.Position.X += 0.25f;
+		const HdrImage level = stage.Capture("velocity-export");
+		for (const auto &[x, y] : {std::pair(panel, middle), {4u, 4u}, {still.Width - 4, still.Height - 2}}) {
+			INFO(x << ", " << y << ": " << level.At(x, y).x << " for " << near);
+			CHECK(std::abs(level.At(x, y).x - near) < 0.02f * std::abs(near));
+		}
+		stage.Rows[1].Frame.Position.X -= 0.5f;
+		stage.View.CameraFrame.Position.X -= 0.25f;
+	}
 }
 
 TEST_CASE("a still scene drawn small settles on the large picture", "[render][gpu][upscale][.]") {
 	Stage stage(WIDTH, HEIGHT);
 	Dress(stage);
-	const HdrImage truth = Truth(stage);
-	// Native without any antialiasing, for scale.
-	stage.Use(PlainFrame());
-	const HdrImage plain = stage.Capture("image-export");
-	const float native = DisplayError(plain, truth);
-	plain.Save("upscale-still-native");
-	truth.Save("upscale-still-truth");
-	std::array<float, 3> errors{};
-	const std::array methods{"fsr1", "temporal", "fsr2"};
-	for (size_t index = 0; index < methods.size(); ++index) {
-		stage.Use(Frame(methods[index], 0.5f));
-		stage.View.Slot = 10 + index;
-		stage.Draw();
-		const float first = DisplayError(stage.Capture("image-export"), truth);
-		for (int frame = 0; frame < 96; ++frame)
+	stage.View.Camera.OrthographicSize = 9.0f;
+	for (const bool parallel : {false, true}) {
+		const std::string lens = parallel ? "-orthographic" : "";
+		INFO("lens" << lens);
+		stage.View.Camera.Projection =
+			parallel ? scene::CameraProjection::Orthographic : scene::CameraProjection::Perspective;
+		stage.View.Slot = parallel ? 1 : 0;
+		const HdrImage truth = Truth(stage);
+		// Native without any antialiasing, for scale.
+		stage.Use(PlainFrame());
+		const HdrImage plain = stage.Capture("image-export");
+		const float native = DisplayError(plain, truth);
+		plain.Save("upscale-still-native" + lens);
+		truth.Save("upscale-still-truth" + lens);
+		std::array<float, 3> errors{};
+		const std::array methods{"fsr1", "temporal", "fsr2"};
+		for (size_t index = 0; index < methods.size(); ++index) {
+			stage.Use(Frame(methods[index], 0.5f));
+			stage.View.Slot = 10 + index + (parallel ? 20 : 0);
 			stage.Draw();
-		const HdrImage settled = stage.Capture("image-export");
-		errors[index] = DisplayError(settled, truth);
-		settled.Save(std::string("upscale-still-") + methods[index]);
-		// Still means still: the next frame may not shimmer.
-		const float shimmer = DisplayError(stage.Capture("image-export"), settled);
-		UNSCOPED_INFO(
-			methods[index] << ": first " << first << ", settled " << errors[index] << ", shimmer " << shimmer
-		);
-		CHECK(shimmer < 0.02f);
+			const float first = DisplayError(stage.Capture("image-export"), truth);
+			for (int frame = 0; frame < 96; ++frame)
+				stage.Draw();
+			const HdrImage settled = stage.Capture("image-export");
+			errors[index] = DisplayError(settled, truth);
+			settled.Save(std::string("upscale-still-") + methods[index] + lens);
+			// Still means still: the next frame may not shimmer.
+			const float shimmer = DisplayError(stage.Capture("image-export"), settled);
+			UNSCOPED_INFO(
+				methods[index] << ": first " << first << ", settled " << errors[index] << ", shimmer "
+							   << shimmer
+			);
+			CHECK(shimmer < 0.02f);
+		}
+		INFO("native " << native);
+		CHECK(errors[1] < 0.5f * errors[0]);
+		CHECK(errors[2] < 0.6f * errors[0]);
+		CHECK(errors[1] < native);
 	}
-	INFO("native " << native);
-	CHECK(errors[1] < 0.5f * errors[0]);
-	CHECK(errors[2] < 0.6f * errors[0]);
-	CHECK(errors[1] < native);
 }
 
 TEST_CASE("what a moving thing uncovers is not smeared", "[render][gpu][upscale][.]") {
@@ -346,6 +385,69 @@ TEST_CASE("plants the wind bends carry their motion and do not smear", "[render]
 		CHECK(most < 8.0f);
 		// 0.049 and 0.052 when plants write no motion.
 		CHECK(error < 0.046f);
+	}
+}
+
+// A picture that slides over a still wall has no motion vectors, as a wave has none.
+// The mark image is how a pass that draws such a thing says so.
+TEST_CASE("what is marked follows its picture and nothing else changes", "[render][gpu][upscale][.]") {
+	constexpr uint32_t SIDE = 128;
+	const auto slide = [](Stage &stage, uint32_t frame) {
+		assets::TextureData picture;
+		picture.Width = picture.Height = SIDE;
+		picture.Format = assets::TextureFormat::RGBA8;
+		picture.Pixels.resize(size_t(SIDE) * SIDE * 4);
+		for (uint32_t y = 0; y < SIDE; ++y)
+			for (uint32_t x = 0; x < SIDE; ++x) {
+				// Blocks of four, in no order a history could guess.
+				const uint32_t block = ((x + 2 * frame) / 4 % 32) * 2654435761u ^ (y / 4) * 40503u * 65537u;
+				const auto level = std::byte((block * 2654435761u >> 31) != 0 ? 230 : 40);
+				std::byte *const texel = &picture.Pixels[(size_t(y) * SIDE + x) * 4];
+				texel[0] = texel[1] = texel[2] = level;
+				texel[3] = std::byte{255};
+			}
+		REQUIRE(stage.Fixture.Render.AddTexture(core::Name("stage.sliding"), picture));
+	};
+	// Every lit pixel marked, or none, by how far the scene is lifted.
+	const auto marking = [](std::string text, const char *exposure) {
+		const size_t node = text.find("node \"temporal\"");
+		REQUIRE(node != std::string::npos);
+		text.insert(
+			node,
+			"resource \"marked\" colour R8\nnode \"marks\" \"exposure-grade\" view\nset \"exposure\" \"" +
+				std::string(exposure) + "\"\nreads \"volume-lit\" \"source\"\nwrites \"marked\" \"colour\"\n"
+		);
+		const size_t reads = text.find("reads \"depth\"\n", text.find("node \"temporal\""));
+		return text.insert(reads, "reads \"marked\" \"mark\"\n");
+	};
+	for (const char *method : {"temporal", "fsr2"}) {
+		INFO(method);
+		const auto draw = [&](const std::string &document, HdrImage &truth) {
+			Stage stage(WIDTH, HEIGHT);
+			stage.View.Lighting.Ambient = stage.View.Lighting.OutdoorAmbient = {1, 1, 1};
+			slide(stage, 0);
+			stage.Add({0, 0, -8}, glm::quat(1, 0, 0, 0), {16, 16}, {1, 1, 1}).Texture =
+				core::Name("stage.sliding");
+			stage.Use(document);
+			for (uint32_t frame = 1; frame < 48; ++frame) {
+				slide(stage, frame);
+				stage.Draw();
+			}
+			const HdrImage image = stage.Capture("image-export");
+			truth = Truth(stage);
+			return image;
+		};
+		HdrImage truth;
+		const std::string plain = Frame(method, 0.5f);
+		const HdrImage none = draw(plain, truth), zero = draw(marking(plain, "-16"), truth),
+					   full = draw(marking(plain, "16"), truth);
+		none.Save(std::string("upscale-marked-none-") + method);
+		full.Save(std::string("upscale-marked-full-") + method);
+		truth.Save(std::string("upscale-marked-truth-") + method);
+		const float before = DisplayError(none, truth), after = DisplayError(full, truth);
+		INFO("error " << before << ", marked " << after << ", zero " << DisplayError(zero, none));
+		CHECK(DisplayError(zero, none) < 1e-3f);
+		CHECK(after < 0.9f * before);
 	}
 }
 

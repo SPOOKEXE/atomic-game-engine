@@ -430,7 +430,7 @@ TEST_CASE("Only the reporting rule declines to gate", "[sourcecheck]") {
 	CHECK(sourcecheck::Gating("name-id"));
 	CHECK_FALSE(sourcecheck::Gating("public-header"));
 	CHECK(sourcecheck::Gating("unity-name"));
-	CHECK(sourcecheck::RuleNames().size() == 5);
+	CHECK(sourcecheck::RuleNames().size() == 6);
 }
 
 TEST_CASE("A tests directory is read for includes and never reported against", "[sourcecheck]") {
@@ -520,4 +520,38 @@ TEST_CASE("Two private definitions of one name in a unity batch collide", "[sour
 			tree({{"mod/src/platform/windows/A.cpp", FINITE}, {"mod/src/platform/windows/B.cpp", FINITE}})
 		).size() == 1
 	);
+}
+
+TEST_CASE("a test file the runner builds declares its suite", "[tools][sourcecheck]") {
+	constexpr std::string_view BARE = "#include <x>\n\nTEST_CASE(\"adds\", \"[x]\") {}\n";
+	const auto check = [](std::string_view path, std::string_view text) {
+		Builder builder;
+		builder.Add(path, text);
+		builder.Result.TestTargets = {"mod"};
+		return sourcecheck::CheckSuiteId(builder.Result);
+	};
+
+	const std::vector<Finding> bare = check("mod/tests/deep/Adds.cpp", BARE);
+	REQUIRE(bare.size() == 1);
+	CHECK(bare[0].Rule == "suite-id");
+	CHECK(bare[0].Line == 3);
+	CHECK(bare[0].Status == State::Open);
+	CHECK(sourcecheck::Gating("suite-id"));
+
+	// The other ways to write a case, and a suite id that is only a comment, a
+	// string, or another name. A waiver changes nothing.
+	CHECK(check("mod/tests/A.cpp", "TEMPLATE_TEST_CASE(\"a\", \"[x]\", int) {}\n").size() == 1);
+	CHECK(check("mod/tests/A.cpp", "SCENARIO(\"a\") {}\n").size() == 1);
+	const std::string body(BARE);
+	CHECK(check("mod/tests/A.cpp", "// TEST_SUITE_ID(\"a\")\n" + body).size() == 1);
+	CHECK(check("mod/tests/A.cpp", "auto s = \"TEST_SUITE_ID(a)\";\n" + body).size() == 1);
+	CHECK(check("mod/tests/A.cpp", "// arch-waiver suite-id: no\n" + body)[0].Status == State::Open);
+
+	// Declared before or after the case, no case at all, outside `tests/`, and a
+	// test program the runner does not build.
+	CHECK(check("mod/tests/A.cpp", "TEST_SUITE_ID(\"a\")\n" + body).empty());
+	CHECK(check("mod/tests/A.cpp", body + "TEST_SUITE_ID(\"a\")\n").empty());
+	CHECK(check("mod/tests/Shared.hpp", "// TEST_CASE(\"a\")\nint Shared();\n").empty());
+	CHECK(check("mod/src/A.cpp", BARE).empty());
+	CHECK(check("other/tests/A.cpp", BARE).empty());
 }
