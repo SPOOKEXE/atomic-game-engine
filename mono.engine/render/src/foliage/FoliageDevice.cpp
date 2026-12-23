@@ -753,9 +753,11 @@ namespace engine::render {
 		});
 		const bool fresh = found == Trails.end();
 		if (fresh) {
-			Trails.push_back(
-				{.World = world, .Name = name, .Seconds = seconds, .Origin = view.ParticleOrigin}
-			);
+			Trail &made = Trails.emplace_back();
+			made.World = world;
+			made.Name = name;
+			made.Seconds = seconds;
+			made.Origin = view.ParticleOrigin;
 			found = std::prev(Trails.end());
 		}
 		Trail &trail = *found;
