@@ -2851,6 +2851,9 @@ namespace engine::scene {
 		{"scene.LODHider",
 		 "The distance from each view's eye past which an item is not drawn. Applies to every drawable "
 		 "below its holder unless a nearer row overrides; zero never hides."},
+		{"scene.LODImpostor",
+		 "The distance at which an item's coarsest mesh hands over to an impostor drawn from it. Applies to "
+		 "every drawable below its holder unless a nearer row overrides; below zero never."},
 		{"scene.LODSettings",
 		 "Per-item LOD distance floors, inherited by drawable descendants. An all-zero row inherits the "
 		 "active view's default mesh LOD distances."},
@@ -4422,6 +4425,8 @@ namespace engine::scene {
 		);
 		// Appended for the same reason.
 		RegisterUnsaved<LocalRenderingProfile>("scene.LocalRenderingProfile");
+		// Appended for the same reason. One float, so the object representation is the format.
+		ecs::Components::Register<LODImpostor>("scene.LODImpostor");
 	}
 
 	void RegisterSceneClasses() {

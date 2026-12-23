@@ -12,6 +12,7 @@
 #include "RenderTypes.hpp"
 #include "RendererState.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
+#include "impostor/ImpostorLibrary.hpp"
 #include "pipeline/GraphBufferRoles.hpp"
 #include "pipeline/RenderCounters.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
@@ -756,6 +757,7 @@ namespace engine::render {
 
 	void Renderer::Impl::CommitPendingGraphHistoryWrites(SDL_GPUCommandBuffer *command) {
 		if (Temporal) Temporal->Submitted(GpuCommandIdentity(command), true);
+		if (Impostors) Impostors->Submitted(GpuCommandIdentity(command), true);
 		for (auto &slot : SceneSlots) {
 			auto &working = slot.ForwardWorking;
 			if (working.Command != GpuCommandIdentity(command) || command == nullptr) continue;
@@ -788,6 +790,8 @@ namespace engine::render {
 
 	void Renderer::Impl::DiscardPendingGraphHistoryWrites(SDL_GPUCommandBuffer *command) {
 		if (Temporal) Temporal->Submitted(command != nullptr ? GpuCommandIdentity(command) : nullptr, false);
+		if (Impostors)
+			Impostors->Submitted(command != nullptr ? GpuCommandIdentity(command) : nullptr, false);
 		// A failed batch can still submit a partial image. Its intermediate targets
 		// cannot promise old pixels, so invalidate bindings and retry the scene.
 		for (auto &slot : SceneSlots) {

@@ -77,6 +77,8 @@ namespace engine::render {
 		//
 		// @return The bounds of every row, whatever survived.
 		core::AABB RunEntityNodes();
+		// Takes the parts an impostor stands for out of the camera's order.
+		void ChoosePartImpostors();
 		void FitSunShadow(const core::AABB &worldBounds);
 		// Sets `Prepared.Focus`.
 		//

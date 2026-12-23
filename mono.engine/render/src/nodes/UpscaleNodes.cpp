@@ -13,6 +13,7 @@
 #include "RendererAccess.hpp"
 #include "capture/ViewRecording.hpp"
 #include "foliage/FoliageDevice.hpp"
+#include "impostor/PartImpostors.hpp"
 #include "upscale/TemporalViews.hpp"
 
 #include <engine/core/Log.hpp>
@@ -78,6 +79,7 @@ namespace engine::render {
 		std::vector<uint8_t> moved(State->SlotMesh.size(), 0);
 		const auto opaque = static_cast<uint32_t>(Prepared.OpaqueCount);
 		view.Motion.Begin(view.Ready);
+		bool movedImpostors = false;
 		if (Prepared.HaveInstances && State->ActiveInstanceWorld != nullptr) {
 			const InstanceResidency &instances = State->ActiveInstanceWorld->Instances;
 			for (uint32_t index = 0; index < opaque; ++index) {
@@ -94,6 +96,18 @@ namespace engine::render {
 					slot.JointWords
 				);
 			}
+			// Parts that are impostors left the camera's list and may move as well.
+			if (State->PartImpostorDraws != nullptr)
+				for (const uint32_t resident : State->PartImpostorDraws->Alone())
+					movedImpostors = view.Motion.Visit(
+										 resident,
+										 instances.KeyOf(resident),
+										 instances.Row(resident),
+										 UINT32_MAX,
+										 0,
+										 slot.JointWords
+									 ) ||
+									 movedImpostors;
 		}
 		view.Motion.End(slot.JointWords);
 		SDL_GPUBuffer *const deformed =
@@ -192,6 +206,15 @@ namespace engine::render {
 					Prepared.Pipeline->Name
 				);
 				State->SecondarySlotMask = {};
+				if (movedImpostors)
+					Result.DrawCalls += State->PartImpostorDraws->DrawMotion(
+						*State,
+						Live.Command,
+						pass,
+						{motion.Drawn, motion.Current, motion.Previous},
+						before,
+						PackTargetFormats(target.Format, depth.Format)
+					);
 			}
 			SDL_EndGPURenderPass(pass);
 		}

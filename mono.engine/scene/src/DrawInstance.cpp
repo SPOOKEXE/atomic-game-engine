@@ -174,7 +174,7 @@ namespace engine::scene {
 				c, Pair(BitsOf(instance.LodTargetQuadArea), static_cast<uint32_t>(instance.LodStrategyMode))
 			);
 			d = MixSignature(d, Pair(instance.LodLevels, BitsOf(instance.Reveal)));
-			c = MixSignature(c, Pair(BitsOf(instance.LodHideDistance), 0u));
+			c = MixSignature(c, Pair(BitsOf(instance.LodHideDistance), BitsOf(instance.LodImpostorDistance)));
 			d = MixSignature(
 				d,
 				Pair(

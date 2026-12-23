@@ -115,6 +115,7 @@ namespace registration_test {
 		"scene.StarsEffect",
 		"scene.LightEmitter",
 		"scene.LODHider",
+		"scene.LODImpostor",
 		"scene.VehicleController",
 		"scene.VehicleWheel",
 		"scene.WheelState",

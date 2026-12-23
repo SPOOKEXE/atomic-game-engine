@@ -268,9 +268,10 @@ namespace engine::scene {
 		// Inherited `LODHider::Distance`. Zero never hides; each view compares it
 		// with its own eye in `HideByDistance`.
 		float LodHideDistance = 0.0f;
-		// Explicit padding: the distance alone leaves the eight-aligned row with a
-		// four-byte tail hole.
-		uint32_t LodHideReserved = 0;
+		// Inherited `LODImpostor::Distance`: where the coarsest mesh hands over to
+		// an impostor. Zero works it out while the strategy is automatic, and below
+		// zero never does.
+		float LodImpostorDistance = 0.0f;
 		// Rule used to interpret the LOD inputs.
 		LodStrategy LodStrategyMode = LodStrategy::None;
 		// Number of valid levels including Mesh.
@@ -307,6 +308,7 @@ namespace engine::scene {
 		instance.LodBillboard = fresh.LodBillboard;
 		instance.LodTargetQuadArea = fresh.LodTargetQuadArea;
 		instance.LodHideDistance = fresh.LodHideDistance;
+		instance.LodImpostorDistance = fresh.LodImpostorDistance;
 		instance.LodStrategyMode = fresh.LodStrategyMode;
 		instance.LodLevels = fresh.LodLevels;
 		instance.Effects = fresh.Effects;
@@ -315,6 +317,19 @@ namespace engine::scene {
 	// Copies an inherited hide distance into a draw row. Null never hides.
 	inline void ApplyDrawHider(DrawInstance &instance, const LODHider *hider) {
 		instance.LodHideDistance = hider == nullptr ? 0.0f : hider->Distance;
+	}
+
+	// Copies an inherited impostor distance into a draw row. Null works it out.
+	inline void ApplyDrawImpostor(DrawInstance &instance, const LODImpostor *impostor) {
+		instance.LodImpostorDistance = impostor == nullptr ? 0.0f : impostor->Distance;
+	}
+
+	// Whether a row may ever end in an impostor: its policy is automatic, or it has
+	// a distance of its own.
+	inline bool MayEndInImpostor(const DrawInstance &instance) {
+		return instance.LodImpostorDistance > 0.0f ||
+			   (instance.LodImpostorDistance == 0.0f && (instance.LodStrategyMode == LodStrategy::Decimated ||
+														 instance.LodStrategyMode == LodStrategy::Reduced));
 	}
 
 	// Whether any row carries a hide distance. A view skips `HideByDistance` without one.
