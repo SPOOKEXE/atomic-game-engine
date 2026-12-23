@@ -20,6 +20,9 @@ namespace engine::render {
 		// The last share of `FadeDistance` a decal fades over.
 		constexpr float DISTANCE_FADE = 0.2f;
 
+		// How much further away than another a decal may be and still keep its place.
+		constexpr float KEPT_MARGIN = 1.1f;
+
 		core::AABB Joined(const core::AABB &a, const core::AABB &b) {
 			return {
 				{std::min(a.Minimum.X, b.Minimum.X),
@@ -64,6 +67,47 @@ namespace engine::render {
 			};
 		}
 
+		// Takes out all but the nearest `MAXIMUM_VISIBLE_DECALS`, without reordering.
+		void KeepNearest(
+			const effects::DecalFrame &frame,
+			const core::Vector3 &from,
+			std::vector<VisibleDecal> &visible,
+			DecalChoice *choice
+		) {
+			if (visible.size() <= MAXIMUM_VISIBLE_DECALS) {
+				if (choice != nullptr) choice->Drawn.clear();
+				return;
+			}
+			// By distance, and by what never changes where that is equal.
+			struct Rank {
+				float Away;
+				uint64_t Id;
+				uint32_t Index;
+				auto operator<=>(const Rank &) const = default;
+			};
+			const auto rank = [&](const VisibleDecal &seen) {
+				const effects::DecalInstance &decal = frame.Instances[seen.Index];
+				float away = (decal.Frame.Position - from).MagnitudeSquared();
+				if (choice != nullptr && std::ranges::binary_search(choice->Drawn, decal.Id))
+					away /= KEPT_MARGIN * KEPT_MARGIN;
+				return Rank{away, decal.Id, seen.Index};
+			};
+			std::vector<Rank> ranks(visible.size());
+			std::ranges::transform(visible, ranks.begin(), rank);
+			std::vector<Rank> nearest = ranks;
+			const auto last = nearest.begin() + std::ptrdiff_t(MAXIMUM_VISIBLE_DECALS - 1);
+			std::ranges::nth_element(nearest, last, [](const Rank &a, const Rank &b) { return a < b; });
+			size_t kept = 0;
+			for (size_t at = 0; at < visible.size(); ++at)
+				if (ranks[at] <= *last) visible[kept++] = visible[at];
+			visible.resize(kept);
+			if (choice == nullptr) return;
+			choice->Drawn.clear();
+			for (const VisibleDecal &seen : visible)
+				choice->Drawn.push_back(frame.Instances[seen.Index].Id);
+			std::ranges::sort(choice->Drawn);
+		}
+
 		bool Allows(const effects::DecalInstance &decal, uint64_t tags, bool character, bool owner) {
 			if (decal.ReceiverTags != 0 && (tags & decal.ReceiverTags) == 0) return false;
 			if ((tags & decal.IgnoreTags) != 0) return false;
@@ -86,7 +130,10 @@ namespace engine::render {
 	}
 
 	DecalArea SelectDecals(
-		const effects::DecalFrame &frame, const DecalView &view, std::vector<VisibleDecal> &visible
+		const effects::DecalFrame &frame,
+		const DecalView &view,
+		std::vector<VisibleDecal> &visible,
+		DecalChoice *choice
 	) {
 		visible.clear();
 		if (view.Width == 0 || view.Height == 0) return {};
@@ -110,8 +157,9 @@ namespace engine::render {
 			const Reach z = ReachOf(rows[2], centre, around), w = ReachOf(rows[3], centre, around);
 			// Outside one side of the view, by the furthest corner towards it.
 			const float farthest = w.At + w.Out;
-			if (x.At - x.Out > farthest || x.At + x.Out < -farthest || y.At - y.Out > farthest ||
-				y.At + y.Out < -farthest || z.At + z.Out < 0.0f || z.At - z.Out > farthest)
+			// One whose place is no number is on neither side of anything.
+			if (!(x.At - x.Out <= farthest && x.At + x.Out >= -farthest && y.At - y.Out <= farthest &&
+				  y.At + y.Out >= -farthest && z.At + z.Out >= 0.0f && z.At - z.Out <= farthest))
 				continue;
 			float opacity = decal.Opacity;
 			if (decal.FadeDistance > 0.0f)
@@ -150,6 +198,8 @@ namespace engine::render {
 			bottom = std::min(bottom, lowest(y));
 			top = std::max(top, highest(y));
 		}
+		// The pixels of the ones left out are kept: they cost a little and jump less.
+		KeepNearest(frame, afar.Position, visible, choice);
 		if (visible.empty()) return {};
 		// A pixel of room on each side for rounding.
 		const auto pixel = [](float ndc, uint32_t size, float room) {

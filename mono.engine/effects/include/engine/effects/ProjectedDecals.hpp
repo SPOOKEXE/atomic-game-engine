@@ -182,6 +182,8 @@ namespace engine::effects {
 		// `Age` when its fade-out started, or negative while it has not.
 		float FadeStart = -1.0f;
 		float SizeScale = 1.0f;
+		// `DecalPool::Made` when it was, so no two are alike.
+		uint64_t Serial = 0;
 	};
 
 	// Every stamp of one world, oldest first. A resource made by the first stamp.
@@ -200,6 +202,8 @@ namespace engine::effects {
 	// One decal as the renderer draws it this frame. No padding, so its bytes are
 	// what a frame is compared by.
 	struct DecalInstance {
+		// The same from frame to frame, and no other decal's of its world.
+		uint64_t Id = 0;
 		core::CFrame Frame;
 		core::Vector3 HalfExtent;
 		// The authored opacity times the fades over time.
@@ -240,7 +244,7 @@ namespace engine::effects {
 		DecalShape Shape = DecalShape::Box;
 		uint8_t Reserved[6] = {};
 	};
-	static_assert(sizeof(DecalInstance) == 168);
+	static_assert(sizeof(DecalInstance) == 176);
 
 	// Whether two decals differ in nothing but their place, size and opacity.
 	inline bool SameDecalLook(const DecalInstance &a, const DecalInstance &b) {

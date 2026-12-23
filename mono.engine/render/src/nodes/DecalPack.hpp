@@ -90,12 +90,31 @@ namespace engine::render {
 		uint32_t Height = 0;
 	};
 
+	// The most decals one view draws, the nearest of those it sees. It bounds the parts
+	// that own one as well: see `DecalReceiverPlan`.
+	inline constexpr size_t MAXIMUM_VISIBLE_DECALS = 4096;
+
+	// What a view that sees too many decals drew last. It draws one of those until
+	// another is nearer by a margin, so two as far away as each other do not take turns
+	// while the camera moves.
+	struct DecalChoice {
+		// `DecalInstance::Id`, ascending. Empty while the view draws all it sees.
+		std::vector<uint64_t> Drawn;
+	};
+
 	// Picks the decals a view sees, in drawing order. Leaves out one that is outside
-	// the view, past its fade distance, or smaller than about a pixel.
+	// the view, past its fade distance, or smaller than about a pixel, and the furthest
+	// ones past `MAXIMUM_VISIBLE_DECALS`.
 	//
+	// @param choice What this view drew last, brought up to date. Null for one that is
+	//               not known again next frame.
 	// @return The pixels they lie in.
-	DecalArea
-	SelectDecals(const effects::DecalFrame &frame, const DecalView &view, std::vector<VisibleDecal> &visible);
+	DecalArea SelectDecals(
+		const effects::DecalFrame &frame,
+		const DecalView &view,
+		std::vector<VisibleDecal> &visible,
+		DecalChoice *choice = nullptr
+	);
 
 	// The straight line through each pixel: a surface point relative to the eye is
 	// `Origin(pixel) + depth * Direction(pixel)`, where each is

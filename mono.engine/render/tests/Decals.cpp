@@ -16,6 +16,7 @@
 #include <array>
 #include <cmath>
 #include <random>
+#include <utility>
 #include <vector>
 
 TEST_SUITE_ID("engine.render.decals")
@@ -347,6 +348,85 @@ TEST_CASE("many marked parts share a few classes, and too many paint nothing", "
 			(part == decal ? painted : stray) += Paints(plan, decals[decal], part);
 	CHECK(painted == render::DecalReceiverPlan::MAXIMUM - 1);
 	CHECK(stray == 0);
+}
+
+TEST_CASE("a view with too many decals draws the nearest and does not waver", "[render][decal]") {
+	constexpr size_t MOST = render::MAXIMUM_VISIBLE_DECALS;
+	render::DecalView view{glm::perspectiveRH_ZO(1.5707963f, 1.0f, 0.1f, 5000.0f), {}, 4000, 4000, {}};
+	effects::DecalFrame frame;
+	const auto add = [&](float x, float away) {
+		frame.Instances.push_back(Decal({x, 0.0f, -away}));
+		frame.Instances.back().Id = 1000 + frame.Instances.size();
+	};
+	// Far to near, so that the nearest are not simply the first.
+	for (size_t index = 0; index < MOST; ++index)
+		add(0.0f, 300.0f - float(index) * 0.05f);
+	std::vector<render::VisibleDecal> visible;
+	render::DecalChoice choice;
+	(void)render::SelectDecals(frame, view, visible, &choice);
+	CHECK(visible.size() == MOST);
+	CHECK(choice.Drawn.empty());
+
+	// A hundred more in front push the furthest hundred out, and the order stays.
+	for (size_t index = 0; index < 100; ++index)
+		add(0.0f, 20.0f);
+	(void)render::SelectDecals(frame, view, visible, &choice);
+	REQUIRE(visible.size() == MOST);
+	CHECK(choice.Drawn.size() == MOST);
+	CHECK(visible.front().Index == 100);
+	CHECK(visible.back().Index == MOST + 99);
+	CHECK(std::ranges::is_sorted(visible, {}, &render::VisibleDecal::Index));
+
+	// Two left and right with room for one of them. The camera sways between them:
+	// with what it drew last it keeps to one, and without it changes every time.
+	frame.Instances.resize(MOST - 1);
+	for (effects::DecalInstance &decal : frame.Instances)
+		decal.Frame.Position = {0.0f, 0.0f, -20.0f};
+	add(-50.0f, 400.0f);
+	add(50.0f, 400.0f);
+	const auto drawn = [&](float eye, render::DecalChoice *known) {
+		view.Viewer.Position.X = eye;
+		(void)render::SelectDecals(frame, view, visible, known);
+		REQUIRE(visible.size() == MOST);
+		return visible.back().Index;
+	};
+	size_t changes = 0, wavers = 0;
+	uint32_t before = drawn(-1.0f, &choice), loose = drawn(-1.0f, nullptr);
+	CHECK(before == MOST - 1);
+	for (int step = 0; step < 20; ++step) {
+		const float eye = step % 2 == 0 ? 1.0f : -1.0f;
+		changes += std::exchange(before, drawn(eye, &choice)) != before;
+		wavers += std::exchange(loose, drawn(eye, nullptr)) != loose;
+	}
+	CHECK(changes == 0);
+	CHECK(wavers == 20);
+	// One that is nearer by more than the margin does take the place.
+	frame.Instances.back().Frame.Position.Z = -300.0f;
+	CHECK(drawn(0.0f, &choice) == MOST);
+
+	// Many in one place: which are drawn does not depend on the order they come in.
+	for (effects::DecalInstance &decal : frame.Instances)
+		decal.Frame.Position = {0.0f, 0.0f, -20.0f};
+	for (size_t index = 0; index < 500; ++index)
+		add(0.0f, 20.0f);
+	const auto ids = [&] {
+		(void)render::SelectDecals(frame, view, visible);
+		std::vector<uint64_t> found;
+		for (const render::VisibleDecal &seen : visible)
+			found.push_back(frame.Instances[seen.Index].Id);
+		std::ranges::sort(found);
+		return found;
+	};
+	const std::vector<uint64_t> first = ids();
+	CHECK(first.size() == MOST);
+	std::ranges::reverse(frame.Instances);
+	CHECK(ids() == first);
+
+	// One whose place is no number is not drawn at all.
+	frame.Instances = {Decal({NAN, 0.0f, -10.0f}), Decal({0.0f, 0.0f, -10.0f})};
+	(void)render::SelectDecals(frame, view, visible);
+	REQUIRE(visible.size() == 1);
+	CHECK(visible[0].Index == 1);
 }
 
 namespace {
