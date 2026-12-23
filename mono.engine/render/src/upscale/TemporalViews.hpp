@@ -226,6 +226,11 @@ namespace engine::render {
 		// The history of the view drawing into a target slot, made on first use.
 		TemporalView &At(size_t slot);
 
+		// Whether a slot has a history at all.
+		bool Holds(size_t slot) const {
+			return slot < Views.size() && Views[slot] != nullptr;
+		}
+
 		// Forgets a slot's history and gives its images back.
 		void Release(size_t slot);
 

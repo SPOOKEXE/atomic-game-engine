@@ -245,8 +245,10 @@ namespace engine::render {
 				if (node.Enabled && node.Kind == core::Name("upscale")) plan.Node = graph::NodeId{value};
 				if (node.Enabled &&
 					(node.Kind == core::Name("ray-trace") || node.Kind == core::Name("path-trace")))
-					plan.Settle =
-						std::max(plan.Settle, 2 * uint32_t(node.Integer(core::Name("history"), 32)));
+					// As far as the node itself takes the setting.
+					plan.Settle = std::max(
+						plan.Settle, 2 * std::clamp(node.Integer(core::Name("history"), 32), 1u, 256u)
+					);
 				if (node.Enabled && node.Kind == core::Name("deferred-lighting") &&
 					std::ranges::find(node.ReadPorts, core::Name("ray-visibility")) == node.ReadPorts.end())
 					plan.SunTraced = false;

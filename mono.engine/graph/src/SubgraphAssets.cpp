@@ -32,10 +32,9 @@ namespace engine::graph {
 				if (edit.Kind != EditKind::Set || edit.Value.empty() || !NamesRecursionGraph(edit.Key))
 					continue;
 				const core::Name inner(edit.Value);
-				const PipelineDocument *held = set.Find(inner);
-				if (held != nullptr && !IsSubgraph(*held)) continue;
+				if (FindFrame(set, inner) != nullptr) continue;
 				return Quoted(edit.Key) + " names " + Quoted(inner) + ", which is " +
-					   (held == nullptr ? "no frame of this set" : "a subgraph, not a frame");
+					   (set.Find(inner) == nullptr ? "no frame of this set" : "a subgraph, not a frame");
 			}
 			return {};
 		}

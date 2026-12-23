@@ -2234,7 +2234,13 @@ namespace engine::graph {
 			   RGBA16,
 			   false,
 			   "The scene before translucency. Where it differs from the source, history counts for "
-			   "less."}},
+			   "less."},
+			  {"mark",
+			   K::Texture,
+			   F::R8,
+			   false,
+			   "What moves without motion vectors, such as water: 0 keeps the history, 1 counts it "
+			   "least."}},
 			 {{"colour", K::Colour, RGBA16, true, "The scene at the view's size."}},
 			 "Splits a view in two: every image drawn before this node is held at `scale` times the "
 			 "view's size, and every node after it works at the full size. A temporal method also "

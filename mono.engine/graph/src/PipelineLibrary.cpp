@@ -677,10 +677,12 @@ parameter "doorway-graph" "wormholes" "recursion.doorway.graph"
 resource "colour" colour RGBA16F
 resource "opaque" colour RGBA16F
 resource "depth" depth D24S8
+resource "mark" colour R8
 resource "ordered-entities" entities R8
 resource "lod-instances" buffer R8
 input "colour"
 input "opaque" optional
+input "mark" optional
 input "depth"
 input "ordered-entities"
 input "lod-instances"
@@ -695,6 +697,7 @@ reads "colour" "source"
 reads "depth" "depth"
 reads "velocity" "velocity"
 reads "opaque" "opaque"
+reads "mark" "mark"
 writes "result" "colour"
 )"},
 
@@ -1263,16 +1266,28 @@ writes "composed-image"
 
 		// The same with rays for part of the light.
 		//
-		// @param rays    Lines that set the `ray-trace` node.
-		// @param upscale And the upscaler.
-		PipelineDocument RayTracedFrame(const char *rays, const char *upscale) {
+		// @param geometry What draws the surfaces, `GEOMETRY_PARTS` or `LighterCameras`.
+		// @param rays     Lines that set the `ray-trace` node.
+		// @param upscale  And the upscaler.
+		PipelineDocument RayTracedFrame(const std::string &geometry, const char *rays, const char *upscale) {
 			return ScaledFrame(
-				std::string(WORLD_PARTS) + GEOMETRY_PARTS +
+				std::string(WORLD_PARTS) + geometry +
 					"node \"lighting\" \"composite\" view\nset \"graph\" \"engine.lighting.rays\"\n" + rays +
 					TRACED_LIGHTING_READS + RAY_LIGHTING_PART + FINISHING_PARTS + TRACED_UPSCALE_PART +
 					upscale + UPSCALED_POST_AND_OUTPUT,
 				"lit"
 			);
+		}
+
+		// A camera whose picture hangs in the world gets the lighter frame, in time and in
+		// memory: each keeps a history of its own.
+		std::string LighterCameras() {
+			std::string parts = GEOMETRY_PARTS;
+			constexpr std::string_view GEOMETRY = "set \"graph\" \"engine.geometry\"\n";
+			parts.insert(
+				parts.find(GEOMETRY) + GEOMETRY.size(), "set \"camera-graph\" \"Ray Traced Performance\"\n"
+			);
+			return parts;
 		}
 
 		// And with paths for all of it.
@@ -1281,7 +1296,7 @@ writes "composed-image"
 			constexpr std::string_view RASTER_LIT = "reads \"lit\" \"colour\"";
 			finishing.replace(finishing.find(RASTER_LIT), RASTER_LIT.size(), "reads \"path-lit\" \"colour\"");
 			return ScaledFrame(
-				std::string(WORLD_PARTS) + GEOMETRY_PARTS +
+				std::string(WORLD_PARTS) + LighterCameras() +
 					"node \"lighting\" \"composite\" view\nset \"graph\" \"engine.lighting.paths\"\n"
 					"set \"bounces\" \"5\" \"path-trace\"\n" +
 					TRACED_LIGHTING_READS + PATH_LIGHTING_PART + finishing + TRACED_UPSCALE_PART +
@@ -1308,6 +1323,7 @@ writes "composed-image"
 				 PathTracedFrame(),
 				 UpscaledFrame(),
 				 RayTracedFrame(
+					 GEOMETRY_PARTS,
 					 "set \"shadows\" \"full\" \"ray-trace\"\n"
 					 "set \"indirect\" \"quarter\" \"ray-trace\"\n"
 					 "set \"bounces\" \"4\" \"ray-trace\"\n"
@@ -1315,6 +1331,7 @@ writes "composed-image"
 					 "set \"scale\" \"0.5\"\n"
 				 ),
 				 RayTracedFrame(
+					 LighterCameras(),
 					 "set \"shadows\" \"full\" \"ray-trace\"\n"
 					 "set \"indirect\" \"half\" \"ray-trace\"\n"
 					 "set \"reflections\" \"full\" \"ray-trace\"\n"

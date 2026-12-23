@@ -19,6 +19,8 @@
 namespace engine::render {
 	namespace {
 		constexpr SDL_GPUTextureFormat LIGHT = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+		// What `ray-signal.glsl` keeps a shadow in.
+		constexpr SDL_GPUTextureFormat SHADE = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
 		constexpr uint32_t RAY_GROUP = 8;
 
 		// `ray-lighting.comp`'s jobs.
@@ -72,7 +74,7 @@ namespace engine::render {
 		uint32_t SideOf(uint32_t scene, uint32_t scale) {
 			return (scene + scale - 1) / scale;
 		}
-		size_t GuideOf(uint32_t scale) {
+		size_t SizeOf(uint32_t scale) {
 			return std::min<size_t>(std::countr_zero(scale), 2);
 		}
 
@@ -93,6 +95,8 @@ namespace engine::render {
 				   load(rays.LightingPipeline, "ray-lighting.comp", 7, 8, 2, 2) &&
 				   load(rays.AccumulatePipeline, "ray-accumulate.comp", 6, 0, 2, 1) &&
 				   load(rays.FilterPipeline, "ray-filter.comp", 3, 0, 1, 1) &&
+				   load(rays.AccumulateShadowPipeline, "ray-accumulate-shadow.comp", 6, 0, 2, 1) &&
+				   load(rays.FilterShadowPipeline, "ray-filter-shadow.comp", 3, 0, 1, 1) &&
 				   (paths ? load(rays.ComposePipeline, "path-compose.comp", 11, 0, 1, 2)
 						  : load(rays.AnswerPipeline, "ray-resolve.comp", 9, 0, 3, 1));
 		}
@@ -246,21 +250,19 @@ namespace engine::render {
 				const uint32_t scale = question.Effect.Scale;
 				const uint32_t width = SideOf(frame.Width, scale), height = SideOf(frame.Height, scale);
 				RayLightingImages::Signal &signal = images.Signals[question.Signal];
-				auto &guide = images.Guides[GuideOf(scale)];
-				for (TemporalImage *image :
-					 {&signal.Raw,
-					  &signal.Work,
-					  &signal.Light[0],
-					  &signal.Light[1],
-					  &signal.Moments[0],
-					  &signal.Moments[1],
-					  &guide[0],
-					  &guide[1]})
+				RayLightingImages::Size &shared = images.Sizes[SizeOf(scale)];
+				auto &guide = shared.Guides;
+				const bool shade = question.Job == RayJob::Shadow, paths = question.Job == RayJob::Path;
+				TemporalImage &raw = shared.Raw[paths ? question.Signal : 0], &work = shared.Work[shade];
+				for (TemporalImage *image : {&raw, &guide[0], &guide[1]})
 					if (!pool.Ensure(*image, width, height, LIGHT)) return false;
+				for (TemporalImage *image :
+					 {&work, &signal.Light[0], &signal.Light[1], &signal.Moments[0], &signal.Moments[1]})
+					if (!pool.Ensure(*image, width, height, shade ? SHADE : LIGHT)) return false;
 				const glm::ivec4 sizes(int(width), int(height), int(frame.Width), int(frame.Height));
 
-				if (!guided[GuideOf(scale)]) {
-					guided[GuideOf(scale)] = true;
+				if (!guided[SizeOf(scale)]) {
+					guided[SizeOf(scale)] = true;
 					const std::array reads{frame.Depth, frame.Normal, frame.Material};
 					if (!run(
 							rays.GuidePipeline,
@@ -274,22 +276,21 @@ namespace engine::render {
 				}
 
 				// A path writes both of its signals in one go.
-				const bool paths = question.Job == RayJob::Path;
 				if (!paths || question.Signal == 0) {
 					SDL_GPUTexture *second = nullptr;
 					if (paths) {
-						if (!pool.Ensure(images.Signals[1].Raw, width, height, LIGHT)) return false;
-						second = images.Signals[1].Raw.Texture;
+						if (!pool.Ensure(shared.Raw[1], width, height, LIGHT)) return false;
+						second = shared.Raw[1].Texture;
 					} else {
 						// The shader's second image, which only a path fills.
 						if (!pool.Ensure(images.Unused, RAY_GROUP, RAY_GROUP, LIGHT)) return false;
 						second = images.Unused.Texture;
 					}
 					std::array<SDL_GPUStorageTextureReadWriteBinding, 2> writes{};
-					writes[0].texture = signal.Raw.Texture;
+					writes[0].texture = raw.Texture;
 					writes[1].texture = second;
 					// A shadow keeps its edges, and a quarter's rays are few already.
-					const bool rests = question.Job != RayJob::Shadow && scale < 4;
+					const bool rests = !shade && scale < 4;
 					SDL_GPUComputePass *pass =
 						SDL_BeginGPUComputePass(frame.Command, writes.data(), 2, nullptr, 0);
 					if (pass == nullptr) return false;
@@ -353,16 +354,16 @@ namespace engine::render {
 					 question.Treated.Rare ? 1.0f : 0.0f}
 				};
 				if (!run(
-						rays.AccumulatePipeline,
+						shade ? rays.AccumulateShadowPipeline : rays.AccumulatePipeline,
 						std::array{
-							signal.Raw.Texture,
+							raw.Texture,
 							guide[now].Texture,
 							history ? guide[before].Texture : nothing,
 							frame.Velocity,
 							history ? signal.Light[before].Texture : nothing,
 							history ? signal.Moments[before].Texture : nothing
 						},
-						std::array{signal.Work.Texture, signal.Moments[now].Texture},
+						std::array{work.Texture, signal.Moments[now].Texture},
 						accumulate,
 						width,
 						height
@@ -370,14 +371,18 @@ namespace engine::render {
 					return false;
 
 				// The first pass's result is also what the next frame goes on from: a
-				// little blur each frame spreads what little is known.
-				SDL_GPUTexture *source = signal.Work.Texture, *target = signal.Light[now].Texture;
-				SDL_GPUTexture *spare = signal.Raw.Texture;
+				// little blur each frame spreads what little is known. The others take
+				// turns so that the last ends in the half nothing goes on from any more.
 				const uint32_t passes = std::max(settings.Passes, 1u);
+				const auto targetOf = [&](uint32_t pass) {
+					return pass == 0					  ? signal.Light[now].Texture
+						   : (passes - 1 - pass) % 2 == 0 ? signal.Light[before].Texture
+														  : work.Texture;
+				};
+				SDL_GPUTexture *source = work.Texture;
 				// Half the blur of the sun's edge, in traced pixels.
-				const float blurs = question.Job == RayJob::Shadow
-										? radius * float(height) / (2.0f * glm::length(glm::vec3(trace.Up)))
-										: -1.0f;
+				const float blurs =
+					shade ? radius * float(height) / (2.0f * glm::length(glm::vec3(trace.Up))) : -1.0f;
 				for (uint32_t pass = 0; pass < passes; ++pass) {
 					const FilterUniforms filter{
 						trace.Eye,
@@ -388,16 +393,15 @@ namespace engine::render {
 						{question.Treated.Noise, reflects, blurs, 0.0f}
 					};
 					if (!run(
-							rays.FilterPipeline,
+							shade ? rays.FilterShadowPipeline : rays.FilterPipeline,
 							std::array{source, guide[now].Texture, signal.Moments[now].Texture},
-							std::array{target},
+							std::array{targetOf(pass)},
 							filter,
 							width,
 							height
 						))
 						return false;
-					source = target;
-					target = pass % 2 == 0 ? signal.Work.Texture : spare;
+					source = targetOf(pass);
 				}
 				signal.Result = source;
 			}
@@ -436,7 +440,7 @@ namespace engine::render {
 			return scales[index] > 0 ? images.Signals[index].Result : nothing;
 		};
 		const auto guideOf = [&](size_t index) {
-			return scales[index] > 0 ? images.Guides[GuideOf(scales[index])][now].Texture : nothing;
+			return scales[index] > 0 ? images.Sizes[SizeOf(scales[index])].Guides[now].Texture : nothing;
 		};
 		if (settings.Paths) {
 			const scene::Viewer viewer = view.SeenFrom();
@@ -506,23 +510,34 @@ namespace engine::render {
 		);
 	}
 
+	namespace {
+		// Every image a node keeps, `Images` const or not.
+		template <typename Images, typename Visit> void EachImage(Images &images, Visit &&visit) {
+			for (auto &signal : images.Signals)
+				for (auto *pair : {&signal.Light, &signal.Moments})
+					for (auto &image : *pair)
+						visit(image);
+			for (auto &size : images.Sizes)
+				for (auto *pair : {&size.Guides, &size.Raw, &size.Work})
+					for (auto &image : *pair)
+						visit(image);
+			visit(images.Unused);
+		}
+	}
+
+	uint64_t RayLightingBytes(const RayLightingImages &images) {
+		uint64_t bytes = 0;
+		EachImage(images, [&bytes](const TemporalImage &image) {
+			if (image.Texture != nullptr)
+				bytes += uint64_t(image.Width) * image.Height * (image.Format == SHADE ? 4 : 8);
+		});
+		return bytes;
+	}
+
 	void ReleaseRayLighting(SDL_GPUDevice *device, RayLightingImages &images) {
-		const auto release = [device](TemporalImage &image) {
+		EachImage(images, [device](TemporalImage &image) {
 			if (image.Texture != nullptr) gpu::ReleaseTexture(device, image.Texture);
-		};
-		for (RayLightingImages::Signal &signal : images.Signals)
-			for (TemporalImage *image :
-				 {&signal.Raw,
-				  &signal.Work,
-				  &signal.Light[0],
-				  &signal.Light[1],
-				  &signal.Moments[0],
-				  &signal.Moments[1]})
-				release(*image);
-		for (auto &pair : images.Guides)
-			for (TemporalImage &image : pair)
-				release(image);
-		release(images.Unused);
+		});
 		if (images.Shares != nullptr) gpu::ReleaseBuffer(device, images.Shares);
 		images = {};
 	}

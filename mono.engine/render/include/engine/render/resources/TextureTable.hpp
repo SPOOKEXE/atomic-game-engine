@@ -540,7 +540,7 @@ namespace engine::render {
 
 		// The average colour of an image in linear light, from up to 4,096 of its
 		// pixels, or of the default sheet for an empty name. Nothing for an image that
-		// is not here or whose pixels `Copy` could not give.
+		// is not here, was drawn on the device or does not have eight bits a channel.
 		// @since v0.28
 		std::optional<glm::vec4> MeanOf(const core::Name &name, core::Name owner = {}) const;
 
@@ -653,6 +653,9 @@ namespace engine::render {
 			// read on any recording thread, so only through `std::atomic_ref`.
 			mutable bool CellRead = false;
 
+			// What `MeanOf` answers, taken as the pixels went up.
+			std::optional<glm::vec4> Mean;
+
 			// The decoded base level is retained for exact host-owned export. Mips
 			// stay device-only: the export seam promises source pixels, not a second
 			// unbounded copy of every upload chain.
@@ -743,6 +746,11 @@ namespace engine::render {
 			const core::ChannelLayout &layout,
 			std::span<const std::byte> source,
 			bool retainSource
+		);
+
+		// The mean of a base level, as `MeanOf` gives it.
+		static std::optional<glm::vec4> Average(
+			assets::TextureFormat format, uint32_t width, uint32_t height, std::span<const std::byte> pixels
 		);
 
 		SDL_GPUDevice *Device = nullptr;

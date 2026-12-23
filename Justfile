@@ -2427,6 +2427,18 @@ ray-lighting-bench samples="5":
         exit 1
     fi
 
+[group('bench-render')]
+[doc("Measure what a changing world costs the scene that rays meet.")]
+ray-arrival-bench samples="1":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_render
+    if ! SDL_VIDEO_DRIVER=offscreen timeout --foreground --kill-after=10s 180s ./.cache/build/bench/bench/bench_render --suite engine.render.bench.rayarrival --samples {{samples}}; then
+        echo "ray-arrival-bench failed or exceeded its 180s device deadline" >&2
+        exit 1
+    fi
+
 # Builds the device-owning benchmark without running it, then proves every
 # compiled resource shader was staged beside that benchmark.
 [group('bench-render')]
