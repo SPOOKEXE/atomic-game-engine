@@ -438,6 +438,41 @@ TEST_CASE("prediction correction shares one bounded body and drawn root", "[clie
 	CHECK(store.Resource<client::LocalPlayerPrediction>()->CorrectionSeconds == 0);
 }
 
+TEST_CASE(
+	"a correction ends while each published pose is a rounding off", "[client][replication][prediction]"
+) {
+	Replica replica;
+	auto &store = replica.World;
+	const Entity root = replica.SpawnLocalCharacter();
+	constexpr float step = 1.f / 240;
+	constexpr float rounding = engine::scene::WIRE_POSITION_ERROR_METRES * .9f;
+	uint64_t tick = 0;
+	client::ReconcileLocalPlayerPrediction(store, ++tick, {});
+
+	// A real misprediction is still taken, and drawn as a blend.
+	store.Set(root, Transform{CFrame(Vector3{0, 1, 0})});
+	client::ReconcileLocalPlayerPrediction(store, ++tick, {});
+	const auto *prediction = store.Resource<client::LocalPlayerPrediction>();
+	REQUIRE(prediction->Frame.Position.Y == Approx(1));
+	REQUIRE(prediction->CorrectionSeconds > 0);
+
+	// The step of each tick lifts the character by what the pose was rounded.
+	for (int frame = 0; frame < 120; ++frame) {
+		store.ResourceMutable<client::LocalPlayerPrediction>()->Frame.Position.Y = 1 + rounding;
+		client::ReconcileLocalPlayerPrediction(store, ++tick, {});
+		store.SetFrame(step, 0);
+		replica.Systems.RunPhases(store, Phase::PreRender, Phase::PreRender);
+	}
+	CHECK(prediction->CorrectionSeconds == 0);
+	CHECK(prediction->PositionCorrection == Vector3::Zero);
+	CHECK(prediction->Frame.Position.Y == Approx(1 + rounding));
+
+	// Past the rounding the published pose is right.
+	store.ResourceMutable<client::LocalPlayerPrediction>()->Frame.Position.Y = 1 + rounding * 1.3f;
+	client::ReconcileLocalPlayerPrediction(store, ++tick, {});
+	CHECK(prediction->Frame.Position.Y == Approx(1));
+}
+
 TEST_CASE("replica fallback keeps edited camera settings until a handoff", "[client][camera]") {
 	Replica replica;
 	auto &store = replica.World;
