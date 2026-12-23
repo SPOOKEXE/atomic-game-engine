@@ -3,6 +3,7 @@
 
 #include "../RenderFixture.hpp"
 #include "../foliage/FoliageShapes.hpp"
+#include "../raytrace/WideLand.hpp"
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
 #include "foliage/FoliageDevice.hpp"
@@ -44,7 +45,9 @@ namespace {
 		return values.empty() ? 0.0 : *std::ranges::max_element(values);
 	}
 
-	constexpr std::array<const char *, 4> PASSES{"shadow", "gbuffer", "foliage", "impostors"};
+	constexpr std::array<const char *, 5> PASSES{
+		"shadow", "gbuffer", "foliage", "impostors", "shadow.far"
+	};
 
 	// What some frames took, in milliseconds.
 	struct CostSamples {
@@ -335,6 +338,49 @@ TEST_CASE("what a far wood and a far town cost", "[.][render][impostorcost][gpu]
 	}
 }
 
+// Which map of the sun costs what, and which things in it, by leaving kinds of
+// thing out of the casters by turns.
+TEST_CASE("what the shadows of a wide land cost", "[.][render][shadowcost][gpu]") {
+	CostStage stage;
+	test::WideLand land(stage.Device.Render);
+	stage.Eye.CameraFrame = core::CFrame::Angles(-0.12f, 0.0f, 0.0f);
+	stage.Eye.CameraFrame.Position = {0.0f, 60.0f, 0.0f};
+	stage.Eye.Camera.FieldOfViewRadians = 1.1f;
+	stage.Eye.Lighting.Direction = {0.5f, -0.55f, -0.65f};
+	struct Casters {
+		const char *Name;
+		// The widest half extent that casts, in metres, and whether the hills do.
+		float Least, Most;
+		bool Hills;
+	};
+	constexpr std::array<Casters, 4> CASTERS{
+		{{"everything casts", 0.0f, 1.0e9f, true},
+		 {"only the hills cast", 1.0e9f, 1.0e9f, true},
+		 {"only things under 4 m", 0.0f, 4.0f, false},
+		 {"only things over 4 m", 4.0f, 1.0e9f, false}}
+	};
+	std::array<CostSamples, CASTERS.size()> cost;
+	for (int round = 0; round < 3; ++round)
+		for (size_t which = 0; which < CASTERS.size(); ++which) {
+			const Casters &casters = CASTERS[which];
+			for (uint32_t row = 0; row < land.Rows.size(); ++row) {
+				const core::Vector3 half = land.Rows[row].HalfExtent;
+				const float widest = std::max({half.X, half.Y, half.Z});
+				land.Rows[row].CastShadow =
+					row < land.FirstThing ? casters.Hills : widest >= casters.Least && widest < casters.Most;
+			}
+			stage.Eye.Instances = land.Rows;
+			++stage.Eye.InstanceRevision;
+			for (int frame = 0; frame < 5; ++frame)
+				stage.Frame(nullptr);
+			for (int frame = 0; frame < 12; ++frame)
+				stage.Frame(&cost[which]);
+		}
+	for (size_t which = 0; which < CASTERS.size(); ++which)
+		cost[which].Print(CASTERS[which].Name);
+	CHECK(cost[0].Last.Submitted);
+}
+
 TEST_CASE("what baking an impostor costs the frames it runs in", "[.][render][impostorcost][gpu]") {
 	CostStage stage;
 	stage.Eye.CameraFrame = core::CFrame::LookAt({0.0f, 40.0f, 300.0f}, {0.0f, 0.0f, 0.0f});
@@ -394,6 +440,36 @@ TEST_CASE("what baking an impostor costs the frames it runs in", "[.][render][im
 		MiddleOf(times),
 		static_cast<unsigned long long>(stage.Library().WorkBytes() >> 20)
 	);
+}
+
+// A mesh of a million triangles, which one frame must not draw sixteen times.
+TEST_CASE("what baking the impostor of a heavy mesh costs a frame", "[.][render][impostorbake][gpu]") {
+	CostStage stage;
+	stage.Eye.CameraFrame = core::CFrame::LookAt({0.0f, 40.0f, 300.0f}, {0.0f, 0.0f, 0.0f});
+	const scene::DrawInstance ground = CostGround();
+	stage.Eye.Instances = {&ground, 1};
+	stage.Frame(nullptr);
+	// The first is small, and makes the pipelines and the working images.
+	for (const int asked : {2'000, 100'000, 1'000'000}) {
+		const test::FoliageShape ball = CostBall(asked);
+		const std::string name = "impostor-heavy.ball" + std::to_string(asked);
+		REQUIRE(stage.Device.Render.AddMesh(core::Name(name), ball.Mesh));
+		CostWood wood(name.c_str());
+		wood.Look().Meshes[0] = core::Name(name);
+		wood.Look().CastShadow = false;
+		const std::vector plants{scene::MakeFoliageInstance(core::CFrame{})};
+		REQUIRE(scene::AddFoliage(wood.Store, wood.Field, core::Name("Oak"), plants));
+		wood.Show(stage.Eye, 60.0f);
+		CostSamples baking;
+		const size_t before = stage.Library().Ready();
+		for (int frame = 0; stage.Library().Ready() == before && frame < 1200; ++frame)
+			stage.Frame(&baking);
+		REQUIRE(stage.Library().Ready() == before + 1);
+		std::printf("%zu triangles, %zu frames\n", ball.Mesh.Indices.size() / 3, baking.Whole.size());
+		baking.Print("baking");
+		std::printf("impostors cpu worst %.3f\n", WorstOf(baking.Cpu[3]));
+		stage.Eye.Foliage = {};
+	}
 }
 
 TEST_CASE("from how many triangles an impostor pays", "[.][render][impostorcost][gpu]") {

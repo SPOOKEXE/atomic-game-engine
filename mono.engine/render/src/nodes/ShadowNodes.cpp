@@ -16,6 +16,7 @@
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 
 #include <algorithm>
+#include <string>
 
 namespace engine::render {
 
@@ -332,6 +333,8 @@ namespace engine::render {
 		// map's edge.
 		if (Prepared.SunCascade && State->EnsureBeams()) {
 			ENGINE_PROFILE_CAT("sun far cascade", core::ProfileCategory::Render);
+			// Timed by itself, since it covers the whole world and the map above does not.
+			EnterNamedPass(core::Name(std::string(context.Name.Text()) + ".far"));
 			const AtlasQuadrant region = SunCascadeQuadrant(SUN_CASCADE_RESOLUTION);
 			if (!RecordCasterDepth(
 					State->BeamTexture,
