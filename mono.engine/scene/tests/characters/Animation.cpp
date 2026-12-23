@@ -228,6 +228,22 @@ TEST_CASE("a track with a layer or a flag that does not exist is refused", "[sce
 	}
 }
 
+TEST_CASE("a rig with more joints than a rig may hold is refused", "[scene][animation][hostile]") {
+	RegisterSceneClasses();
+	const auto &type = engine::ecs::Components::Describe(engine::ecs::Components::Of<Skeleton>());
+	const auto reads = [&](uint16_t joints) {
+		const Skeleton rig{Name("animation_test.rig"), joints, {}};
+		engine::core::ByteWriter writer;
+		type.Write(writer, &rig, 1);
+		Skeleton back;
+		engine::core::ByteReader reader(writer.Bytes());
+		type.Read(reader, &back, 1);
+		return !reader.Failed();
+	};
+	CHECK(reads(engine::scene::MAX_JOINTS));
+	CHECK_FALSE(reads(engine::scene::MAX_JOINTS + 1));
+}
+
 TEST_CASE("a clip's names and buffer reference survive a snapshot", "[scene][animation]") {
 	// `AnimationClip` holds two `core::Name`s, so it is registered with a
 	// hand-written pair. Interning a fresh string between the halves shifts every

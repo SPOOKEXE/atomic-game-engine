@@ -337,6 +337,8 @@ namespace engine::scene {
 				rigs[index].Rig = reader.ReadName();
 				rigs[index].JointCount = reader.ReadUInt16();
 				rigs[index].PoseScale = reader.ReadFloat();
+				// A joint mask has one bit for each joint a rig may hold.
+				if (rigs[index].JointCount > MAX_JOINTS) reader.Fail();
 				if (!std::isfinite(rigs[index].PoseScale) || rigs[index].PoseScale <= 0) reader.Fail();
 			}
 		}
