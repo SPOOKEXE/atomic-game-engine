@@ -224,6 +224,11 @@ namespace client {
 			addFloat(view.Camera.FieldOfViewRadians);
 			addFloat(view.Camera.NearPlane);
 			addFloat(view.Camera.FarPlane);
+			signature = MixCameraTemporal(signature, static_cast<uint64_t>(view.Camera.Projection));
+			addFloat(view.Camera.OrthographicSize);
+			addFloat(view.Camera.ObliqueAngleRadians);
+			addFloat(view.Camera.ObliqueDepth);
+			addFloat(view.Camera.ObliqueDistance);
 			signature = MixCameraTemporal(signature, view.Camera.ImageWidth);
 			signature = MixCameraTemporal(signature, view.Camera.ImageHeight);
 			signature = MixCameraTemporal(signature, view.Target == nullptr ? 0 : view.Target->Width);
@@ -5154,16 +5159,13 @@ namespace client {
 					  !Input.State().IsButtonDown(engine::scene::MouseButton::Right))) &&
 					request.Display.Width > 0.0f && request.Display.Height > 0.0f) {
 					const float aspect = request.Display.Width / request.Display.Height;
-					const float slope = std::tan(Views.Camera().FieldOfViewRadians * 0.5f);
-					const float x = (2.0f * Input.State().MousePosition.X / request.Display.Width - 1.0f) *
-									aspect * slope;
-					const float y =
-						(1.0f - 2.0f * Input.State().MousePosition.Y / request.Display.Height) * slope;
-					engine::render::AdornmentPointer adornment;
-					adornment.Ray = engine::core::Ray{
-						Views.CameraFrame().Position,
-						Views.CameraFrame().VectorToWorldSpace(engine::core::Vector3{x, y, -1.0f}).Unit(),
+					const engine::core::Vector2 point{
+						2.0f * Input.State().MousePosition.X / request.Display.Width - 1.0f,
+						1.0f - 2.0f * Input.State().MousePosition.Y / request.Display.Height
 					};
+					engine::render::AdornmentPointer adornment;
+					adornment.Ray =
+						engine::scene::CameraRay(Views.CameraFrame(), Views.Camera(), aspect, point);
 					adornment.Position = Input.State().MousePosition;
 					adornment.PrimaryDown = Input.State().IsButtonDown(engine::scene::MouseButton::Left);
 					adornment.SecondaryDown = Input.State().IsButtonDown(engine::scene::MouseButton::Right);

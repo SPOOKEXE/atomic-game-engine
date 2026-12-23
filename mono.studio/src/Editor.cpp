@@ -2414,14 +2414,7 @@ namespace studio {
 			// needs the lens supplied by another world's viewport.
 			if (temporary) {
 				const auto *currentLens = store.Get<engine::scene::Camera>(viewer.Instance);
-				if (currentLens == nullptr || currentLens->FieldOfViewRadians != lens.FieldOfViewRadians ||
-					currentLens->NearPlane != lens.NearPlane || currentLens->FarPlane != lens.FarPlane ||
-					currentLens->MaxImageWidth != lens.MaxImageWidth ||
-					currentLens->MaxImageHeight != lens.MaxImageHeight ||
-					currentLens->ImageWidth != lens.ImageWidth ||
-					currentLens->ImageHeight != lens.ImageHeight ||
-					currentLens->RenderFeatures.Enable != lens.RenderFeatures.Enable ||
-					currentLens->RenderFeatures.Disable != lens.RenderFeatures.Disable)
+				if (currentLens == nullptr || !engine::scene::SameLens(*currentLens, lens))
 					store.Set(viewer.Instance, lens);
 			}
 		});
@@ -2864,6 +2857,15 @@ namespace studio {
 			});
 		}
 
+		// A flat view is this panel's way of looking, laid over the free camera. The
+		// world camera keeps the lens it was authored with.
+		const ViewportFlatness flatness = FlatnessOf(viewport);
+		const bool flatEye = flatness.Flat && follow == NULL_ENTITY && !IsReplicaWorld(shown);
+		if (flatEye) {
+			eye = flatness.Eye(eye, Prefs.ViewDistance);
+			flatness.Apply(lens, Prefs.ViewDistance);
+		}
+
 		// A replica owns its own camera, while the server panel keeps its free
 		// camera. The latter is editor session state, so it must survive a window
 		// focus change instead of being replaced with the server script camera.
@@ -3019,7 +3021,13 @@ namespace studio {
 									existing != nullptr && existing->Camera != NULL_ENTITY) {
 									previousViewEye = *existing;
 								}
-								store.SetResource(engine::scene::ViewEye{viewer.Instance, behaviourEye});
+								store.SetResource(
+									engine::scene::ViewEye{
+										viewer.Instance,
+										behaviourEye,
+										flatEye ? std::optional(lens) : std::nullopt
+									}
+								);
 								clearViewEye = true;
 							});
 						}
@@ -3045,6 +3053,7 @@ namespace studio {
 									lens = *component;
 								}
 							});
+							if (flatEye) flatness.Apply(lens, Prefs.ViewDistance);
 						}
 					}
 
@@ -3128,9 +3137,7 @@ namespace studio {
 		if (viewport < Overlays.size()) {
 			OverlaySlot &slot = Overlays[viewport];
 			slot.PresentedFrame = eye;
-			slot.PresentedFieldOfView = lens.FieldOfViewRadians;
-			slot.PresentedNearPlane = lens.NearPlane;
-			slot.PresentedFarPlane = lens.FarPlane;
+			slot.PresentedLens = lens;
 			// `visual` can be a replica's authority while this viewport's camera
 			// belongs to the replica. Match `ViewportWorld` in ProjectionFor.
 			slot.PresentedWorld = shown;

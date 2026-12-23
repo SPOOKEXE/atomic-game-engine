@@ -370,7 +370,7 @@ state until v0.19.
 | `scene.PortalTransit` | 36 | 4 | yes | yes | . | . | yes | How many times a body has been through a wormhole and the cumulative map the crossings applied. The wormhole ride writes it and it travels with the body. |
 | `scene.PortalTransitSeen` | 4 | 4 | yes | yes | . | . | yes | Which `PortalTransit::Serial` this viewer has already snapped its interpolation for, so one crossing is corrected once and never twice. |
 | `scene.PostProcessing` | 4 | 4 | yes | . | . | . | yes | Resource: the fragment shader that replaces the engine's own tonemap for this world. An invalid name leaves the default pass in place. |
-| `scene.PresentedView` | 48 | 8 | yes | . | . | . | yes | The eye, field of view and image size a host last presented one camera through, kept between frames so `Camera:ViewportPointToRay` maps the pointer through the drawn view. Never saved. |
+| `scene.PresentedView` | 128 | 8 | yes | . | yes | . | yes | The eye, lens and image size a host last presented one camera through, kept between frames so `Camera:ViewportPointToRay` maps the pointer through the drawn view. Never saved. |
 | `scene.PreviousTransform` | 28 | 4 | yes | yes | . | . | yes | Where `Transform::Frame` stood when the current tick began. The presentation pass blends between the two so drawing stays smooth between ticks. |
 | `scene.PublishedCatalogue` | 24 | 8 | yes | . | . | . | yes | Resource: the published mesh names in manifest order, as the content pump saw them. It backs `ContentService:GetPublishedMeshes`. |
 | `scene.QueryPassThrough` | 2 | 1 | yes | yes | . | . | . | Which kinds of query go straight through a part that still collides: a camera's, an aim's, or both. |
@@ -468,7 +468,7 @@ state until v0.19.
 | `scene.VehicleController` | 40 | 8 | yes | yes | . | . | . | On a `VehicleController`: which part is the chassis, and the speeds, torques and steering rate its wheels are driven with. |
 | `scene.VehicleIntent` | 40 | 8 | yes | yes | . | . | yes | The steering, throttle, brake and handbrake a vehicle acts on, and the driver lease that may write them. Not sent to clients and not in a place file. |
 | `scene.VehicleWheel` | 16 | 4 | yes | yes | . | . | . | On a `WheelConstraint`: how far it steers and how much of the vehicle's drive, brake and handbrake torque reaches it. |
-| `scene.ViewEye` | 40 | 8 | yes | . | yes | . | yes | Temporary per-view camera frame used during presentation without changing the camera's authored transform. |
+| `scene.ViewEye` | 128 | 8 | yes | . | yes | . | yes | Temporary per-view camera frame, and lens when the host brings one, used during presentation without changing what the camera was authored with. |
 | `scene.ViewportPoints` | 8 | 4 | yes | . | . | . | yes | Resource: the live camera's image in the logical pixels the interface and the pointer use, on a display where those are not physical ones. Answers `Camera.ViewportSize`. Never saved. |
 | `scene.Visual` | 40 | 4 | yes | . | . | . | . | What a drawable looks like: mesh, tint, transparency, visibility, shadow casting, editor lock, and which mirror surface it shows. The draw-list walk reads it every frame. |
 | `scene.Volume` | 60 | 4 | yes | yes | . | . | . | A placed participating medium: coloured, bounded density with extinction, falloff, noise and ray-march controls. `ResolveVolumes` copies enabled instances into a bounded value snapshot for the renderer. |

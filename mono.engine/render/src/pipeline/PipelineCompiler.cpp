@@ -912,6 +912,12 @@ namespace engine::render {
 
 		RetainedNodePlan retained = RetainedNodesOf(pipeline, customKinds);
 		std::vector<graph::NodeId> entityNodes = EntityNodesOf(pipeline, compiled);
+		const bool snaps = std::ranges::any_of(entityNodes, [&](graph::NodeId id) {
+			const graph::Node *node = pipeline.Find(id);
+			const std::string *snap =
+				node->Kind == core::Name("camera") ? node->Parameter(core::Name("snap")) : nullptr;
+			return snap != nullptr && *snap == "yes";
+		});
 		const std::vector<graph::NodeId> ordered = [&] {
 			std::vector<graph::NodeId> nodes = compiled.Shared;
 			nodes.insert(nodes.end(), compiled.PerView.begin(), compiled.PerView.end());
@@ -933,6 +939,7 @@ namespace engine::render {
 			.Compiled = std::move(compiled),
 			.Projection = std::move(projection),
 			.EntityNodes = std::move(entityNodes),
+			.SnapsToPixels = snaps,
 			.RetainedNodes = std::move(retained.Nodes),
 			.RetainedFamilies = retained.Families,
 			.Schedule = std::move(schedule),

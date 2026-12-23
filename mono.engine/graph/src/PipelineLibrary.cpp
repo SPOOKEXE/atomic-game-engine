@@ -595,6 +595,8 @@ node "select-lod" view
 reads "view-instances" "instances"
 reads "view-camera" "camera"
 writes "lod-instances" "instances"
+parameter "snap" "camera" "snap"
+parameter "sort" "order-draw" "sort"
 )"},
 
 			{"engine.weather", R"(renderpipeline 4
@@ -822,6 +824,250 @@ writes "composed-image"
 			return frame;
 		}();
 		return document;
+	}
+
+	namespace {
+		// The opaque world of a flat picture: one level of light, with no shadow maps,
+		// ambient occlusion, reflections, fog or weather to pay for. A mirror is a plain
+		// pane there, which `mirror-overlay` draws.
+		constexpr const char *FLAT_FRAME = R"(renderpipeline 4
+layer "prepare"
+node "scene" "composite" world
+set "graph" "engine.scene"
+writes "world-entities"
+writes "resident-meshes"
+node "visibility" "composite" view
+set "graph" "engine.visibility"
+set "snap" "yes"
+reads "resident-meshes"
+writes "ordered-entities"
+writes "lod-instances"
+layer "world-opaque" "" "lit"
+node "geometry" "composite" view
+set "graph" "engine.geometry"
+reads "ordered-entities"
+reads "lod-instances"
+writes "albedo"
+writes "normal"
+writes "material"
+writes "emissive"
+writes "depth"
+writes "linear-depth"
+node "deferred-lighting" view
+reads "albedo" "albedo"
+reads "normal" "normal"
+reads "material" "material"
+reads "emissive" "emissive"
+reads "linear-depth" "depth"
+writes "lit" "colour"
+node "lighting-passes" "authored-passes" view
+reads "lit" "colour"
+reads "linear-depth" "depth"
+reads "normal" "normal"
+reads "albedo" "albedo"
+reads "emissive" "emissive"
+writes "lit" "colour"
+set "stage" "lighting"
+layer "background" "lit" "backed"
+node "sky" view
+reads "lit" "colour"
+reads "depth" "depth"
+writes "backed" "colour"
+layer "world-transparent" "backed" "display"
+node "mirror-overlay" view
+reads "backed" "colour"
+reads "depth" "depth"
+reads "ordered-entities" "entities"
+reads "lod-instances" "instances"
+writes "mirrored" "colour"
+node "transparent" view
+reads "mirrored" "colour"
+reads "depth" "depth"
+reads "ordered-entities" "entities"
+reads "lod-instances" "instances"
+writes "display" "colour"
+node "highlights" view
+reads "display" "colour"
+reads "depth" "depth"
+reads "ordered-entities" "entities"
+reads "lod-instances" "instances"
+writes "display" "colour"
+node "transparent-passes" "authored-passes" view
+reads "display" "colour"
+reads "linear-depth" "depth"
+reads "normal" "normal"
+reads "albedo" "albedo"
+reads "emissive" "emissive"
+writes "display" "colour"
+set "stage" "transparent"
+layer "post" "display" "tonemapped"
+node "bloom" view
+reads "display" "source"
+writes "bloom" "bloom"
+resource "tonemapped" colour RGBA8_SRGB
+node "tonemap" view
+reads "display" "colour"
+reads "bloom" "bloom"
+writes "tonemapped" "colour"
+layer "world-overlay" "tonemapped" "tonemapped"
+node "adornments" view
+reads "tonemapped" "colour"
+reads "depth" "depth"
+writes "tonemapped" "colour"
+layer "interface" "tonemapped" "composed-image"
+node "output" "composite" frame
+set "graph" "engine.output"
+reads "tonemapped" "colour"
+writes "composed-image"
+)";
+
+		// The frame of a world seen with parallel rays, from any side.
+		//
+		// The default frame without the passes that follow rays out from one eye: cloud
+		// volumes, and with them their shadow map, depth of field and shafts of light.
+		PipelineDocument ParallelFrame(bool snap) {
+			std::string text = std::string(WORLD_PARTS) + R"(node "environment" "composite" world
+set "graph" "engine.environment"
+writes "environment-clouds"
+node "visibility" "composite" view
+set "graph" "engine.visibility"
+)" + (snap ? "set \"snap\" \"yes\"\n" : "") +
+							   R"(reads "resident-meshes"
+writes "ordered-entities"
+writes "view-instances"
+writes "lod-instances"
+resource "local-shadows" depth D32F external=yes
+node "local-shadows" view
+reads "world-entities" "entities"
+reads "view-instances" "instances"
+writes "local-shadows" "atlas"
+node "reflections" "composite" view
+set "graph" "engine.reflections"
+reads "world-entities"
+reads "shadow"
+reads "ordered-entities"
+reads "lod-instances"
+reads "local-shadows"
+reads "environment-clouds"
+writes "mirror-views"
+layer "world-opaque" "" "lit"
+node "geometry" "composite" view
+set "graph" "engine.geometry"
+reads "shadow"
+reads "rain-exposure"
+reads "surface-wetness"
+reads "ordered-entities"
+reads "lod-instances"
+writes "albedo"
+writes "normal"
+writes "material"
+writes "emissive"
+writes "depth"
+writes "linear-depth"
+node "lighting" "composite" view
+set "graph" "engine.lighting"
+reads "albedo"
+reads "normal"
+reads "material"
+reads "emissive"
+reads "linear-depth"
+reads "shadow"
+reads "environment-clouds"
+reads "rain-exposure"
+writes "lit"
+writes "occlusion"
+layer "background" "lit" "volume-lit"
+node "sky" view
+reads "lit" "colour"
+reads "depth" "depth"
+reads "environment-clouds" "environment"
+writes "sky-lit" "colour"
+node "fog" view
+reads "sky-lit" "colour"
+reads "depth" "depth"
+reads "local-shadows" "local-shadows"
+writes "volume-lit" "colour"
+layer "world-transparent" "volume-lit" "wormholed"
+node "translucency" "composite" view
+set "graph" "engine.translucency"
+reads "volume-lit" "colour"
+reads "depth"
+reads "linear-depth"
+reads "mirror-views"
+reads "ordered-entities"
+reads "lod-instances"
+reads "environment-clouds"
+reads "local-shadows"
+reads "normal"
+reads "albedo"
+reads "emissive"
+writes "wormholed" "result"
+layer "post" "wormholed" "tonemapped"
+node "shader-lenses" view
+reads "wormholed" "colour"
+reads "linear-depth" "depth"
+writes "lens-b" "colour"
+writes "lens-scratch" "scratch"
+node "bloom" view
+reads "lens-b" "source"
+writes "bloom" "bloom"
+resource "tonemapped" colour RGBA8_SRGB
+node "tonemap" view
+reads "lens-b" "colour"
+reads "bloom" "bloom"
+writes "tonemapped" "colour"
+layer "world-overlay" "tonemapped" "tonemapped"
+node "adornments" view
+reads "tonemapped" "colour"
+reads "depth" "depth"
+writes "tonemapped" "colour"
+layer "interface" "tonemapped" "composed-image"
+node "output" "composite" frame
+set "graph" "engine.output"
+reads "tonemapped" "colour"
+writes "composed-image"
+)";
+			text.insert(text.find('\n') + 1, "layer \"prepare\"\n");
+			return Parsed(text);
+		}
+
+		struct BuiltinFrameLibrary {
+			std::vector<core::Name> Names;
+			std::vector<PipelineDocument> Documents;
+		};
+
+		// Sorted by name, which is the order `BuiltinFrames` promises.
+		const BuiltinFrameLibrary &Frames() {
+			static const BuiltinFrameLibrary library{
+				{core::Name("Default 2D"),
+				 core::Name("Default Orthographic"),
+				 core::Name("Default PBR"),
+				 core::Name("Default Pseudo 3D")},
+				{Parsed(FLAT_FRAME), ParallelFrame(false), DefaultPbrDocument(), ParallelFrame(true)},
+			};
+			return library;
+		}
+	}
+
+	std::span<const core::Name> BuiltinFrames() {
+		return Frames().Names;
+	}
+
+	const PipelineDocument *BuiltinFrame(core::Name name) {
+		const BuiltinFrameLibrary &library = Frames();
+		const auto found = std::find(library.Names.begin(), library.Names.end(), name);
+		return found == library.Names.end() ? nullptr : &library.Documents[found - library.Names.begin()];
+	}
+
+	const PipelineDocument *BuiltinDocument(core::Name name) {
+		const PipelineDocument *subgraph = BuiltinSubgraph(name);
+		return subgraph != nullptr ? subgraph : BuiltinFrame(name);
+	}
+
+	const PipelineDocument *FindFrame(const PipelineSet &set, core::Name name) {
+		const PipelineDocument *held = name.IsValid() ? set.Find(name) : nullptr;
+		if (held == nullptr) held = BuiltinFrame(name);
+		return held == nullptr || IsSubgraph(*held) ? nullptr : held;
 	}
 
 	PipelineDocument DefaultWorldHdrDocument() {

@@ -1,7 +1,10 @@
+#include <engine/scene/cameras/ActiveCamera.hpp>
+
 #include <glm/gtc/matrix_inverse.hpp>
 #include <glm/mat3x3.hpp>
 #include <glm/vec4.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <limits>
@@ -39,13 +42,22 @@ namespace studio {
 		constexpr float NEAR_W = 1e-4f;
 	}
 
+	namespace {
+		// How far a clip-space point is past the plane where a panel stops drawing.
+		// Clip `w` is the distance ahead of an eye; parallel rays have no such row, and
+		// their depth is zero at the near plane.
+		float Ahead(const glm::vec4 &clip, const engine::scene::Camera &lens, float plane) {
+			return engine::scene::HasVanishingPoint(lens) ? clip.w - plane : clip.z;
+		}
+	}
+
 	bool PanelProjection::WorldToPanel(Vector3 world, glm::vec2 &panel) const {
 		if (!IsValid()) {
 			return false;
 		}
 
 		const glm::vec4 clip = Matrix * glm::vec4(world.X, world.Y, world.Z, 1.0f);
-		if (clip.w <= NEAR_W) {
+		if (!(Ahead(clip, Lens, NEAR_W) > 0.0f)) {
 			return false;
 		}
 
@@ -83,22 +95,24 @@ namespace studio {
 		glm::vec4 a = Matrix * glm::vec4(from.X, from.Y, from.Z, 1.0f);
 		glm::vec4 b = Matrix * glm::vec4(to.X, to.Y, to.Z, 1.0f);
 
-		// The near plane, not an epsilon. See `PanelProjection::Near`.
-		const float plane = Near > NEAR_W ? Near : NEAR_W;
+		// The near plane, not an epsilon. See `PanelProjection::Lens`.
+		const float plane = std::max(Lens.NearPlane, NEAR_W);
+		const float aheadA = Ahead(a, Lens, plane);
+		const float aheadB = Ahead(b, Lens, plane);
 
-		const bool aBehind = a.w <= plane;
-		const bool bBehind = b.w <= plane;
+		const bool aBehind = !(aheadA > 0.0f);
+		const bool bBehind = !(aheadB > 0.0f);
 
 		if (aBehind && bBehind) {
 			return false;
 		}
 
-		// One endpoint crosses. `w` is linear in world position, so the
+		// One endpoint crosses. Both distances are linear in world position, so the
 		// parameter at which it reaches the plane is exact rather than
 		// approached - and the interpolated clip-space point is the same one
 		// that clipping in world space and re-projecting would give.
 		if (aBehind != bBehind) {
-			const float t = (plane - a.w) / (b.w - a.w);
+			const float t = aheadA / (aheadA - aheadB);
 			const glm::vec4 crossing = a + (b - a) * t;
 			if (aBehind) {
 				a = crossing;
@@ -152,7 +166,20 @@ namespace studio {
 
 		const Vector3 direction = Vector3{to.x - from.x, to.y - from.y, to.z - from.z}.Unit();
 
+		if (!engine::scene::HasVanishingPoint(Lens)) return Ray(Vector3{from.x, from.y, from.z}, direction);
 		return Ray(Eye, direction);
+	}
+
+	float PanelProjection::DistanceTo(const Vector3 &point) const {
+		if (engine::scene::HasVanishingPoint(Lens)) return (point - Eye).Magnitude();
+		const engine::scene::Viewer viewer = engine::scene::ViewerOf(CameraFrame, Lens);
+		return (point - viewer.Position).Magnitude() * viewer.DistanceScale();
+	}
+
+	Vector3 PanelProjection::Around() const {
+		if (engine::scene::HasVanishingPoint(Lens)) return Eye;
+		const engine::scene::Viewer viewer = engine::scene::ViewerOf(CameraFrame, Lens);
+		return Eye + (Eye - viewer.Position).Unit() * (Lens.FarPlane * 0.5f);
 	}
 
 	bool PanelProjection::ContainsPanel(glm::vec2 panel) const {

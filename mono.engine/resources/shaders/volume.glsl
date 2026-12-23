@@ -4,6 +4,7 @@
 #define MAX_VOLUMES 8
 #endif
 
+#include "projection.glsl"
 #include "weather-vortex.glsl"
 
 // rgb: light the media scatter toward the eye. a: transmittance to the surface.
@@ -285,13 +286,13 @@ float LocalLightTransmittance(vec3 point, vec3 lightPosition) {
 // `last`, one bit each. A light that misses the whole marched span gives every
 // sample a falloff of zero, so it is dropped once per pixel instead of once per
 // sample. The margin keeps a light whose range only grazes the span.
-uint MarchedLights(vec3 ray, float first, float last) {
+uint MarchedLights(vec3 origin, vec3 ray, float first, float last) {
 	uint mask = 0u;
 	for (int index = 0; index < MAX_LIGHTS; index++) {
 		if (index >= int(mediumLights.Count.x)) break;
 		float range = mediumLights.Position[index].w;
 		if (range <= 0.0) continue;
-		vec3 offset = mediumLights.Position[index].xyz - pass.Eye.xyz;
+		vec3 offset = mediumLights.Position[index].xyz - origin;
 		vec3 nearest = offset - ray * clamp(dot(offset, ray), first, last);
 		if (dot(nearest, nearest) <= range * range * 1.001 + 1e-3) mask |= 1u << uint(index);
 	}

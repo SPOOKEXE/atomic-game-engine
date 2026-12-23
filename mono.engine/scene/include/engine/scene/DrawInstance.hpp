@@ -319,8 +319,9 @@ namespace engine::scene {
 	// Whether a row is past its hide distance for an eye.
 	//
 	// The comparison is `distance >= LodHideDistance`, the same edge the LOD
-	// distance floors use, and a distance of zero or below never hides.
-	bool PastHideDistance(const DrawInstance &instance, const core::Vector3 &eye);
+	// distance floors use, and a distance of zero or below never hides. `scale` is the
+	// eye's `Viewer::DistanceScale`.
+	bool PastHideDistance(const DrawInstance &instance, const core::Vector3 &eye, float scale = 1.0f);
 
 	// Copies the rows one view draws, dropping those past their hide distance.
 	// Marked indices are remapped exactly as `KeepLoaded` remaps them.
@@ -330,13 +331,15 @@ namespace engine::scene {
 	// @param out       Cleared, then filled with the rows to draw.
 	// @param marked    Sorted indices into `instances` to carry across.
 	// @param retained  Cleared and filled with marked indices into `out`, when supplied.
+	// @param scale     Multiplies a distance before it is compared.
 	// @since v0.26
 	void HideByDistance(
 		std::span<const DrawInstance> instances,
 		const core::Vector3 &eye,
 		std::vector<DrawInstance> &out,
 		std::span<const uint32_t> marked = {},
-		std::vector<uint32_t> *retained = nullptr
+		std::vector<uint32_t> *retained = nullptr,
+		float scale = 1.0f
 	);
 
 	// Copies optional LOD and graph-effect state into an existing draw row.
@@ -435,6 +438,23 @@ namespace engine::scene {
 		std::span<const DrawInstance> instances,
 		std::span<const uint32_t> from,
 		const core::Vector3 &eye,
+		std::vector<uint32_t> &order
+	);
+
+	// The same, with the blended instances in order along a direction, the farthest along
+	// it first.
+	//
+	// The way the camera looks is the exact depth of a picture with parallel rays, where
+	// a distance to any point would let a step sideways count as depth. The way up on
+	// the screen gives the order of a flat world seen from above, where what stands
+	// lower is nearer. An instance stands where its centre is.
+	//
+	// @param along The direction. Any length but zero.
+	// @since v0.28
+	size_t OrderAlong(
+		std::span<const DrawInstance> instances,
+		std::span<const uint32_t> from,
+		const core::Vector3 &along,
 		std::vector<uint32_t> &order
 	);
 

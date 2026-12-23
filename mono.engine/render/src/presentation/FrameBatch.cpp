@@ -411,7 +411,7 @@ namespace engine::render {
 			const uint32_t viewHeight =
 				view.Target && view.Target->IsValid() ? view.Target->Height : std::max(height, 1u);
 			const float projection =
-				view.Projection
+				view.Projection && (*view.Projection)[2][3] != 0.0f
 					? std::abs((*view.Projection)[1][1])
 					: 1.0f / std::tan(std::clamp(view.Camera.FieldOfViewRadians, 0.01f, 3.0f) * 0.5f);
 			WeatherResidencyView demand;

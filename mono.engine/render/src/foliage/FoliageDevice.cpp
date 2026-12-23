@@ -488,9 +488,7 @@ namespace engine::render {
 	) {
 		const core::Name contentOwner = view.ContentOwnerOf(view.WorldName);
 		const float focal =
-			view.Target != nullptr
-				? float(view.Target->Height) / (2.0f * std::tan(view.Camera.FieldOfViewRadians * 0.5f))
-				: 1024.0f;
+			view.Target != nullptr ? 0.5f * float(view.Target->Height) * view.SeenFrom().Zoom : 1024.0f;
 		for (size_t index = 0; index < looks.size(); ++index) {
 			Eye &eye = tables.Eyes[index];
 			if (eye.ChunkRows.empty()) continue;

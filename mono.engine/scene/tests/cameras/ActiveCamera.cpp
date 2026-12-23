@@ -265,6 +265,33 @@ TEST_CASE("a camera without a vanishing point keeps sizes and slants depth", "[s
 	// A picture ten metres high shows a thing as large as that lens does 7.1 metres away.
 	CHECK(far.Back * far.DetailScale() == Approx(5.0f / 0.7002075f).epsilon(1e-3));
 
+	// Snapped, a point of the world lies as far from the pixels as every other does,
+	// the picture moves by half a pixel at most, and never towards what it looks at.
+	constexpr uint32_t HEIGHT = 90;
+	const float pixel = lens.OrthographicSize / HEIGHT;
+	const auto pixels = [&](const CFrame &at) {
+		const glm::vec3 seen = Seen(ResolveCamera(at, lens, aspect), {});
+		return glm::vec2(seen.x * aspect, seen.y) * (HEIGHT * 0.5f);
+	};
+	for (const auto projection : {CameraProjection::Orthographic, CameraProjection::Oblique}) {
+		lens.Projection = projection;
+		const glm::vec2 whole = pixels(engine::scene::SnapToPixels(pose, lens, HEIGHT));
+		for (const Vector3 step : {Vector3{0.0137f, 0.0f, 0.0f}, Vector3{0.31f, -0.077f, 1.9f}}) {
+			CFrame moved = pose;
+			moved.Position = moved.Position + step;
+			const CFrame snapped = engine::scene::SnapToPixels(moved, lens, HEIGHT);
+			const Vector3 by = snapped.Position - moved.Position;
+			CHECK(by.Magnitude() <= pixel * 0.7072f);
+			CHECK(by.Dot(pose.LookVector()) == Approx(0.0f).margin(1e-5));
+			const glm::vec2 off = pixels(snapped) - whole;
+			CHECK(off.x == Approx(std::round(off.x)).margin(2e-3));
+			CHECK(off.y == Approx(std::round(off.y)).margin(2e-3));
+		}
+	}
+	CHECK(engine::scene::SnapToPixels(pose, usual, HEIGHT).Position == pose.Position);
+	CHECK(engine::scene::SnapToPixels(pose, lens, 0).Position == pose.Position);
+	lens.Projection = CameraProjection::Orthographic;
+
 	// What draws the same view: every field but the way the pose is driven.
 	Camera other = lens;
 	other.Type = engine::scene::CameraType::Scriptable;

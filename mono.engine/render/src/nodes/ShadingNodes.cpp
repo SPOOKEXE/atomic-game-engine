@@ -1801,7 +1801,7 @@ namespace engine::render {
 		const auto &controls = environment.Weather;
 		const auto &appearance = environment.CloudLayer;
 		WeatherRayUniforms uniforms;
-		uniforms.ClipToEye = ClipToEye(Prepared.Matrices.ViewProjection, glm::vec3(Prepared.Uniforms.Eye));
+		uniforms.ClipToEye = ClipToEye(Prepared.SkyViewProjection, glm::vec3(Prepared.CameraEye));
 		// z selects the preset's presentation profile in weather-clouds.comp.
 		// w packs the budgeted ray extent the integrator marches, x | y << 16.
 		const glm::uvec2 rays = WeatherRayExtent(target.Width, target.Height);
@@ -1811,7 +1811,7 @@ namespace engine::render {
 			static_cast<uint32_t>(environment.CloudVolume.Shader),
 			rays.x | (rays.y << 16)
 		};
-		uniforms.Eye = Prepared.Uniforms.Eye;
+		uniforms.Eye = Prepared.CameraEye;
 		const glm::vec4 span = WeatherHorizontalSpan(controls, glm::vec3(uniforms.Eye));
 		uniforms.Minimum = {span.x, controls.BaseHeightMetres, span.y, controls.CellSizeMetres};
 		uniforms.Maximum = {span.z, controls.BaseHeightMetres + controls.ThicknessMetres, span.w, 0};
@@ -2002,12 +2002,12 @@ namespace engine::render {
 		current.Key.CellSizeMetres = environment.Weather.CellSizeMetres;
 		current.Key.DisplacementQ8 = inputs->Time.DisplacementQ8;
 		current.Key.CameraCut = Input.Source && Input.Source->CameraCut;
-		current.ViewProjection = Prepared.Matrices.ViewProjection;
-		current.Eye = glm::vec3(Prepared.Uniforms.Eye);
+		current.ViewProjection = Prepared.SkyViewProjection;
+		current.Eye = glm::vec3(Prepared.CameraEye);
 		WeatherReconstructionUniforms uniforms;
-		uniforms.ClipToEye = ClipToEye(Prepared.Matrices.ViewProjection, glm::vec3(Prepared.Uniforms.Eye));
+		uniforms.ClipToEye = ClipToEye(Prepared.SkyViewProjection, glm::vec3(Prepared.CameraEye));
 		uniforms.PreviousViewProjection = history.Accepted.ViewProjection;
-		uniforms.Eye = Prepared.Uniforms.Eye;
+		uniforms.Eye = Prepared.CameraEye;
 		uniforms.PreviousEye = glm::vec4(history.Accepted.Eye, 0);
 		uniforms.Extents = {target.Width, target.Height, rays.x, rays.y};
 		uniforms.CloudDisplacement.w =
@@ -2139,7 +2139,7 @@ namespace engine::render {
 	) {
 		SkyUniforms sky{
 			.ClipToEye = clipToEye,
-			.LightViewProjection = pass.LightViewProjection,
+			.ClipToScene = clipToEye,
 			.Planes = pass.Planes,
 			.Target = pass.Target,
 			.Direction = pass.Direction,
@@ -2213,12 +2213,13 @@ namespace engine::render {
 		};
 		SkyUniforms sky = SkyUniformsOf(
 			Prepared.Uniforms,
-			ClipToEye(Prepared.Matrices.ViewProjection, glm::vec3(Prepared.Uniforms.Eye)),
+			ClipToEye(Prepared.SkyViewProjection, glm::vec3(Prepared.CameraEye)),
 			State->Stars,
 			State->AnimationSeconds
 		);
 		// The shader has no use for the fog's own range. X and Y are the edge fade,
 		// and W is one to draw the sky behind everything, two to leave it empty.
+		sky.ClipToScene = ClipToEye(Prepared.Matrices.ViewProjection, glm::vec3(Prepared.CameraEye));
 		const glm::vec2 fade = Input.Source != nullptr ? Input.Source->EdgeFade : glm::vec2(0.0f);
 		sky.Fog = {fade, 0.0f, empty ? 2.0f : 1.0f};
 		Fullscreen(

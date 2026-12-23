@@ -2047,7 +2047,7 @@ namespace engine::render {
 		bool DispatchLodSelection(
 			SDL_GPUCommandBuffer *command,
 			const glm::mat4 &viewProjection,
-			core::Vector3 eye,
+			const scene::Viewer &viewer,
 			uint32_t width,
 			uint32_t height
 		);
@@ -2334,6 +2334,7 @@ namespace engine::render {
 			SDL_GPURenderPass *pass,
 			const glm::mat4 &viewProjection,
 			const core::CFrame &eye,
+			const scene::Viewer &viewer,
 			uint64_t &triangles,
 			uint32_t &particlesDrawn,
 			const LightUniforms &lights,
@@ -2345,6 +2346,7 @@ namespace engine::render {
 			SDL_GPURenderPass *pass,
 			const glm::mat4 &viewProjection,
 			const core::CFrame &eye,
+			const scene::Viewer &viewer,
 			uint64_t &triangles,
 			uint32_t &particlesDrawn,
 			const LightUniforms &lights,
@@ -2461,6 +2463,7 @@ namespace engine::render {
 			SDL_GPURenderPass *pass,
 			const glm::mat4 &viewProjection,
 			const core::CFrame &eye,
+			const scene::Viewer &viewer,
 			std::span<const effects::RibbonRun> runs,
 			uint64_t &triangles,
 			WorldColourTarget target = WorldColourTarget::Display,
@@ -2743,6 +2746,7 @@ namespace engine::render {
 			SDL_GPURenderPass *pass,
 			const glm::mat4 &viewProjection,
 			const core::CFrame &eye,
+			const scene::Viewer &viewer,
 			uint64_t &triangles,
 			uint32_t &particlesDrawn,
 			uint32_t &culled,
@@ -2758,14 +2762,14 @@ namespace engine::render {
 		// Draws the emitters whose particles are meshes. The picture look needs its
 		// light bound first; see `ViewRecording::DrawPictureMeshParticles`.
 		//
-		// @param eye Where the far mesh and the furthest distance are measured from,
-		//        which for a shadow is the camera and not the sun.
+		// @param viewer Where the far mesh and the furthest distance are measured from,
+		//        which for a shadow is the camera's and not the sun.
 		void DrawMeshParticles(
 			SDL_GPUCommandBuffer *command,
 			SDL_GPURenderPass *pass,
 			ParticleMeshLook look,
 			const glm::mat4 &viewProjection,
-			const core::Vector3 &eye,
+			const scene::Viewer &viewer,
 			TargetFormats formats,
 			FrameResult &result
 		);

@@ -212,9 +212,9 @@ namespace engine::render {
 	void Renderer::Impl::RequestTextureDetail(const View &view) {
 		if (view.Target == nullptr || view.Target->Height == 0 || view.Instances.empty()) return;
 		// Pixels across per unit of size at distance one.
-		const float focal =
-			float(view.Target->Height) / (2.0f * std::tan(view.Camera.FieldOfViewRadians * 0.5f));
-		std::vector<core::Vector3> eyes{view.CameraFrame.Position};
+		const scene::Viewer viewer = view.SeenFrom();
+		const float focal = float(view.Target->Height) * 0.5f * viewer.Zoom;
+		std::vector<core::Vector3> eyes{viewer.Position};
 		for (const SurfaceView &surface : view.Surfaces)
 			eyes.push_back(surface.Frame.Position);
 		for (const scene::DrawInstance &instance : view.Instances) {

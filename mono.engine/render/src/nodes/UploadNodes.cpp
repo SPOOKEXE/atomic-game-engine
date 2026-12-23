@@ -67,7 +67,7 @@ namespace engine::render {
 		return State->DispatchLodSelection(
 			Live.Command,
 			visibility.ViewProjection,
-			Input.VisibilityCameraFrame.Position,
+			Input.VisibilityViewer,
 			Prepared.SceneWidth,
 			Prepared.SceneHeight
 		);

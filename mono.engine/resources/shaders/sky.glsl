@@ -5,7 +5,9 @@
 layout(set = 3, binding = 0) uniform Pass {
 	// Clip space to world space measured from the eye.
 	mat4 ClipToEye;
-	mat4 LightViewProjection;
+	// The same for the scene in front of the sky, which only differs when its rays are
+	// parallel.
+	mat4 ClipToScene;
 	vec4 Planes;
 	vec4 Target;
 	vec4 Direction;

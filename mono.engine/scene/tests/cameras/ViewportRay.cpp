@@ -59,9 +59,7 @@ TEST_CASE(
 
 	// A presented view naming the camera replaces the eye and the size.
 	store.SetResource(
-		scene::PresentedView{
-			camera, core::CFrame(core::Vector3{9, 0, 0}), lens.FieldOfViewRadians, core::Vector2{50, 50}
-		}
+		scene::PresentedView{camera, core::CFrame(core::Vector3{9, 0, 0}), lens, core::Vector2{50, 50}}
 	);
 	REQUIRE(scene::ResolveCameraViewport(store, camera, viewport));
 	CHECK(viewport.Size.X == 50.0f);
@@ -75,7 +73,9 @@ TEST_CASE(
 	scene::Camera flat = lens;
 	flat.Projection = scene::CameraProjection::Orthographic;
 	flat.OrthographicSize = 8.0f;
-	store.Set(camera, flat);
+	store.SetResource(
+		scene::PresentedView{camera, core::CFrame(core::Vector3{9, 0, 0}), flat, core::Vector2{50, 50}}
+	);
 	REQUIRE(scene::ResolveCameraViewport(store, camera, viewport));
 	ray = scene::ViewportPointToRay(viewport, core::Vector2{50, 0}, 3.0f);
 	CHECK(ray.Direction.Z == Approx(-1.0f));

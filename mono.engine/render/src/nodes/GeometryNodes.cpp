@@ -1128,7 +1128,7 @@ namespace engine::render {
 				);
 				SDL_PushGPUFragmentUniformData(Live.Command, 2, &State->Beams, sizeof(State->Beams));
 				SDL_PushGPUFragmentUniformData(Live.Command, 3, capture.data(), sizeof(capture));
-				auto lighting = LightingAt(eye, 0, 0);
+				auto lighting = LightingAt(Input.VisibilityViewer, 0, 0);
 				if (!shadow.IsValid()) lighting.Flags.x = 0;
 				Result.DrawCalls += State->DrawSlots(
 					Live.Command,
@@ -1164,6 +1164,7 @@ namespace engine::render {
 						pass,
 						Prepared.Matrices.ViewProjection,
 						Input.VisibilityCameraFrame,
+						Input.VisibilityViewer,
 						Result.Triangles,
 						Result.ParticlesDrawn,
 						Result.Culled,
@@ -1177,6 +1178,7 @@ namespace engine::render {
 						pass,
 						Prepared.Matrices.ViewProjection,
 						Input.VisibilityCameraFrame,
+						Input.VisibilityViewer,
 						Input.RibbonRuns,
 						Result.Triangles,
 						WorldColourTarget::Hdr,
@@ -1203,7 +1205,7 @@ namespace engine::render {
 				++recordedPasses;
 				const SDL_GPUViewport viewport{0, 0, float(colour.Width), float(colour.Height), 0, 1};
 				SDL_SetGPUViewport(batchPass, &viewport);
-				const auto lighting = LightingAt(Input.VisibilityCameraFrame.Position, 0, 0);
+				const auto lighting = LightingAt(Input.VisibilityViewer, 0, 0);
 				WorldInterfaceCapture capture;
 				capture.Command = Live.Command;
 				capture.Pass = batchPass;
@@ -1375,14 +1377,15 @@ namespace engine::render {
 			);
 			if (guard != nullptr) {
 				glm::mat4 guardProjection = Prepared.Matrices.Projection;
-				guardProjection[0][0] *= static_cast<float>(Prepared.SceneWidth) / guardWidth;
-				guardProjection[1][1] *= static_cast<float>(Prepared.SceneHeight) / guardHeight;
+				for (int column = 0; column < 4; ++column) {
+					guardProjection[column][0] *= static_cast<float>(Prepared.SceneWidth) / guardWidth;
+					guardProjection[column][1] *= static_cast<float>(Prepared.SceneHeight) / guardHeight;
+				}
 				const FrameUniforms guardFrame{
 					guardProjection * Prepared.Matrices.View, Prepared.LightViewProjection, glm::mat4{1.0f}
 				};
 				SDL_PushGPUVertexUniformData(Live.Command, 0, &guardFrame, sizeof(guardFrame));
-				const LightingUniforms guardLighting =
-					LightingAt(Input.VisibilityCameraFrame.Position, 0.0f, 0.0f);
+				const LightingUniforms guardLighting = LightingAt(Input.VisibilityViewer, 0.0f, 0.0f);
 				Result.DrawCalls += State->DrawSlots(
 					Live.Command,
 					guard,
@@ -1503,7 +1506,7 @@ namespace engine::render {
 			// instance samples the surface is per instance and the uniform
 			// is per draw, so the split is a third draw rather than a
 			// per-fragment branch on data the shader does not have.
-			const LightingUniforms lighting = LightingAt(Input.VisibilityCameraFrame.Position, 0.0f, 0.0f);
+			const LightingUniforms lighting = LightingAt(Input.VisibilityViewer, 0.0f, 0.0f);
 
 			// Both samplers, every draw. A shadow map that was not rendered
 			// binds another texture in its place rather than nothing: the
@@ -1623,6 +1626,7 @@ namespace engine::render {
 					pass,
 					frameUniforms.ViewProjection,
 					Input.VisibilityCameraFrame,
+					Input.VisibilityViewer,
 					Result.Triangles,
 					Result.ParticlesDrawn,
 					Result.Culled,
@@ -1639,6 +1643,7 @@ namespace engine::render {
 					pass,
 					frameUniforms.ViewProjection,
 					Input.VisibilityCameraFrame,
+					Input.VisibilityViewer,
 					Input.RibbonRuns,
 					Result.Triangles,
 					worldTarget
@@ -1703,8 +1708,7 @@ namespace engine::render {
 						Prepared.Matrices.ViewProjection, Prepared.LightViewProjection, glm::mat4{1.0f}
 					};
 					SDL_PushGPUVertexUniformData(Live.Command, 0, &frame, sizeof(frame));
-					const auto metadataLighting =
-						LightingAt(Input.VisibilityCameraFrame.Position, 0.0f, 0.0f);
+					const auto metadataLighting = LightingAt(Input.VisibilityViewer, 0.0f, 0.0f);
 					Result.DrawCalls += State->DrawSlots(
 						Live.Command,
 						metadataPass,

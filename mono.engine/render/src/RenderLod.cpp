@@ -125,7 +125,7 @@ namespace engine::render {
 	bool Renderer::Impl::DispatchLodSelection(
 		SDL_GPUCommandBuffer *command,
 		const glm::mat4 &viewProjection,
-		core::Vector3 eye,
+		const scene::Viewer &viewer,
 		uint32_t width,
 		uint32_t height
 	) {
@@ -162,8 +162,8 @@ namespace engine::render {
 			 static_cast<uint32_t>(LodFrame.Clusters.size()),
 			 0u,
 			 0u},
-			{static_cast<float>(width), static_cast<float>(height), 0.0f, 0.0f},
-			{eye.X, eye.Y, eye.Z, Lod.CullOffscreen ? 1.0f : 0.0f},
+			{static_cast<float>(width), static_cast<float>(height), viewer.DistanceScale(), 0.0f},
+			{viewer.Position.X, viewer.Position.Y, viewer.Position.Z, Lod.CullOffscreen ? 1.0f : 0.0f},
 			{minimumDistances[0], minimumDistances[1], minimumDistances[2], 0.0f},
 		};
 		if (!(minimumDistances[0] > 0.0f) || !std::isfinite(minimumDistances[0]) ||
@@ -176,10 +176,11 @@ namespace engine::render {
 			Lod.SelectedLevels.push_back(SelectAuthoredLodLevel(
 				selection,
 				viewProjection,
-				eye,
+				viewer.Position,
 				{uniforms.Distances.x, uniforms.Distances.y, uniforms.Distances.z},
 				width,
-				height
+				height,
+				viewer.DistanceScale()
 			));
 		}
 		SDL_PushGPUComputeUniformData(command, 0, &uniforms, sizeof(uniforms));

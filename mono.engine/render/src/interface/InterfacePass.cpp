@@ -12,6 +12,7 @@
 #include <engine/render/presentation/WorldView.hpp>
 #include <engine/render/resources/ShaderLibrary.hpp>
 #include <engine/resources/Shaders.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
 
 #include <SDL3/SDL_gpu.h>
 
@@ -1894,6 +1895,7 @@ namespace engine::render {
 		auto *pass = static_cast<SDL_GPURenderPass *>(capture.Pass);
 		const glm::mat4 &viewProjection = capture.ViewProjection;
 		const core::CFrame &camera = capture.Camera;
+		const scene::Viewer viewer = scene::ViewerOf(camera, viewProjection * camera.ToMatrix());
 		const core::Color3 &ambient = capture.Ambient;
 		const core::Vector3 &sun = capture.Sun;
 		const uint32_t height = capture.Height;
@@ -1967,8 +1969,8 @@ namespace engine::render {
 			core::Vector3 axisX = spatial.AxisX;
 			core::Vector3 axisY = spatial.AxisY;
 			core::Vector3 normal = spatial.Normal;
-			const core::Vector3 toCamera = camera.Position - spatial.Origin;
-			const float distance = toCamera.Magnitude();
+			const core::Vector3 toCamera = viewer.Position - spatial.Origin;
+			const float distance = toCamera.Magnitude() * viewer.DistanceScale();
 
 			if (spatial.MaxDistance > 0.0f && distance > spatial.MaxDistance) {
 				continue;

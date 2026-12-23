@@ -499,7 +499,9 @@ namespace engine::control {
 					   camera.Frame.QuaternionY,
 					   camera.Frame.QuaternionZ,
 					   camera.Frame.QuaternionW}},
+					 {"projection", camera.Orthographic ? "orthographic" : "perspective"},
 					 {"field_of_view_radians", camera.FieldOfViewRadians},
+					 {"orthographic_height_metres", camera.HalfHeightMetres * 2.0f},
 					 {"near_plane_metres", camera.NearPlaneMetres},
 					 {"far_plane_metres", camera.FarPlaneMetres}}
 				);
@@ -943,14 +945,15 @@ namespace engine::control {
 			for (const auto &camera : source.Cameras) {
 				if (!document.contains("cameras")) document["cameras"] = json::array();
 				const size_t gltfCamera = document["cameras"].size();
-				document["cameras"].push_back(
-					{{"name", camera.Name},
-					 {"type", "perspective"},
-					 {"perspective",
-					  {{"yfov", camera.FieldOfViewRadians},
-					   {"znear", camera.NearPlaneMetres},
-					   {"zfar", camera.FarPlaneMetres}}}}
-				);
+				json lens{{"znear", camera.NearPlaneMetres}, {"zfar", camera.FarPlaneMetres}};
+				if (camera.Orthographic) {
+					lens["xmag"] = camera.HalfWidthMetres;
+					lens["ymag"] = camera.HalfHeightMetres;
+				} else {
+					lens["yfov"] = camera.FieldOfViewRadians;
+				}
+				const char *const type = camera.Orthographic ? "orthographic" : "perspective";
+				document["cameras"].push_back({{"name", camera.Name}, {"type", type}, {type, lens}});
 				nodes.push_back(
 					{{"name", camera.Name},
 					 {"camera", gltfCamera},
@@ -1342,7 +1345,7 @@ namespace engine::control {
 			"export_gltf_scene",
 			"Exports one fenced scene as a bounded glTF 2.0 GLB. Results above 40 KiB use a retained "
 			"resource with ranged reads and explicit release. The v1 subset contains built-in, EditableMesh "
-			"and bounded resident mesh geometry, source image maps, material runs and perspective cameras. "
+			"and bounded resident mesh geometry, source image maps, material runs and cameras. "
 			"Unavailable source facts are listed explicitly.",
 			schema,
 			[worlds, session, gltfResources, meshSource, textureSource](

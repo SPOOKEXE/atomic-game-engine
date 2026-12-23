@@ -14,6 +14,7 @@
 #include <engine/core/types/Vector3.hpp>
 #include <engine/effects/ProjectedDecals.hpp>
 #include <engine/scene/DrawInstance.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
 
 #include <glm/mat4x4.hpp>
 #include <glm/vec4.hpp>
@@ -67,6 +68,8 @@ namespace engine::render {
 		core::Vector3 Eye;
 		uint32_t Width = 0;
 		uint32_t Height = 0;
+		// What `FadeDistance` is measured from.
+		scene::Viewer Viewer;
 	};
 
 	struct VisibleDecal {
