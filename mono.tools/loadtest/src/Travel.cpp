@@ -83,6 +83,10 @@ namespace loadtest {
 		return NEAR_THE_DOOR + (simulated ? WALK_SPEED * static_cast<float>(secondsSince) : 0.0f);
 	}
 
+	double SecondsThrough(double now, double heardAt, double shownAt) {
+		return now - std::min(heardAt, shownAt);
+	}
+
 	bool TimeToStop(double elapsedSeconds, double runSeconds) {
 		return elapsedSeconds >= runSeconds - std::min(STOP_SECONDS, runSeconds / 4.0);
 	}
@@ -351,6 +355,10 @@ namespace loadtest {
 
 		Here->Link->Poll(Here->World, nowSeconds);
 		if (Next != nullptr) Next->Link->Poll(Next->World, nowSeconds);
+		if (Here->Link->Applied() != ShownTick && Here->Body() != nullptr) {
+			ShownTick = Here->Link->Applied();
+			ShownAt = nowSeconds;
+		}
 
 		if (!Here->Spoke && Here->Link->Admitted()) {
 			game::PortalSessionMessage fresh;
@@ -535,19 +543,24 @@ namespace loadtest {
 			if (Next->World.Has<scene::WormholeRiding>(Next->Rig()->Root))
 				crossing.ArrivalDistance =
 					std::min(crossing.ArrivalDistance, (position - EntryMouth).Magnitude());
-			crossing.ArrivalSeconds = nowSeconds - CrossedAt;
-			if (crossing.ArrivalDistance >
-				FurthestFromDoor(crossing.ArrivalSeconds, Simulated(Options.Networks)))
+			crossing.ArrivalSeconds = SecondsThrough(nowSeconds, CrossedAt, ShownAt);
+			const float allowed = FurthestFromDoor(crossing.ArrivalSeconds, Simulated(Options.Networks));
+			if (crossing.ArrivalDistance > allowed)
 				Result.Faults.push_back(
-					between + "was " + std::to_string(crossing.ArrivalDistance) + " studs from the door " +
-					std::to_string(crossing.ArrivalSeconds) + " s after it went through"
+					between + "was " + std::to_string(crossing.ArrivalDistance) +
+					" studs from the door, and " + std::to_string(allowed) +
+					" are allowed: the source last showed it " + std::to_string(nowSeconds - ShownAt) +
+					" s before, and word that it went through came " +
+					std::to_string(nowSeconds - CrossedAt) + " s before"
 				);
-			ExitMouth.reset();
 		}
 		Free.reset();
 		Aimed = false;
 		Leaving = Beyond;
-		ArrivedAt = position;
+		// Not where it is first seen: on a slow link that can be nearer the next door.
+		ArrivedAt = ExitMouth.value_or(position);
+		ExitMouth.reset();
+		ShownTick = 0;
 		ProgressFrom = position;
 		ProgressAt = nowSeconds;
 		DetourUntil = 0.0;
@@ -591,7 +604,7 @@ namespace loadtest {
 	void Traveller::Walk(double nowSeconds) {
 		const auto *body = Here->Body();
 		if (body == nullptr && Offer) return Here->Submit(++Moves, Through, nowSeconds);
-		if (body == nullptr || Result.Finished) return;
+		if (body == nullptr) return;
 		const core::Vector3 at = body->Frame.Position;
 
 		// A door is steered through in the directions of the side it was entered
@@ -614,6 +627,9 @@ namespace loadtest {
 				Free.reset();
 				break;
 			}
+			// It walked on into this door before word to stop got there, so it has to
+			// come out and stop again.
+			Result.Finished = false;
 			Heading = Through;
 			return Here->Submit(++Moves, Heading, nowSeconds);
 		}
@@ -625,7 +641,9 @@ namespace loadtest {
 		if (Halted) {
 			// Clear of the door it came by, or never in one.
 			const float on = WALK_ON + WALK_ON_SPREAD * float(Ordinal % WALK_ON_ROWS);
-			if (!ArrivedAt || (at - *ArrivedAt).Magnitude() >= on || HaltedDetours >= DETOURS_A_DOOR) {
+			if (Result.Finished || !ArrivedAt || (at - *ArrivedAt).Magnitude() >= on ||
+				HaltedDetours >= DETOURS_A_DOOR) {
+				// Said every tick, because the server walks it on with the last it heard.
 				Result.Finished = true;
 				return Here->Submit(++Moves, {}, nowSeconds);
 			}
