@@ -6813,16 +6813,39 @@ declare extern type TagSignal with
 	function Once(self, handler: (tag: string) -> ()): RBXScriptConnection
 end
 
--- JSON, a GUID and a URL escape - and **no `RequestAsync`, `GetAsync` or
--- `PostAsync`**, which are absent on purpose rather than missing.
+export type HttpRequestOptions = {
+	-- `http://` or `https://`, whose certificate is always checked.
+	Url: string,
+	-- `GET` by default. Also `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`.
+	Method: string?,
+	Headers: { [string]: string }?,
+	-- `GET` and `HEAD` take none.
+	Body: (string | buffer)?,
+	-- Whether the response's body is a buffer and not a string.
+	Binary: boolean?,
+	-- Seconds. The host's limit, 60 by default, is the most it can be.
+	Timeout: number?,
+}
+
+export type HttpResponse = {
+	-- Whether the status is from 200 to 299.
+	Success: boolean,
+	StatusCode: number,
+	StatusMessage: string,
+	-- Names in lower case. Repeated ones are joined with a comma, and `set-cookie`
+	-- with a line break.
+	Headers: { [string]: string },
+	-- A string, or a buffer when `Binary` was asked for.
+	Body: any,
+}
+
+-- JSON, a GUID, a URL escape, and requests to other servers.
+-- `docs/engine/SCRIPT_HTTP.md` has the requests.
 --
--- Arbitrary outbound HTTP from a game script is a security decision nobody has
--- taken. This engine's one route to the network is a signed manifest a client
--- verifies against a publisher key, which is a different thing and not a
--- smaller one. Declaring the three here would promise a surface that does not
--- exist; `script/src/HttpService.cpp` says what taking the decision would need.
+-- **Requests are for server scripts only, and refused unless the person running it
+-- allows it** with `--http-request HOST:PORT`.
 --
--- The four that are here observe nothing, which is what lets them exist in a VM
+-- The other four observe nothing, which is what lets them exist in a VM
 -- whose runs have to replay. `GenerateGUID` is *deterministic* for that reason -
 -- read its note before using one as a name anything outside this world has to
 -- agree is unique.
@@ -6875,12 +6898,23 @@ declare extern type HttpService with
 	-- RFC 3986: the unreserved set through unchanged, every other byte as
 	-- `%XX`. A space is `%20` and never `+`.
 	function UrlEncode(self, text: string): string
+
+	-- Sends one request and waits for the response. Raises when the host does not
+	-- allow it, the options are wrong, or no response came. A status such as 404 is
+	-- a response, with `Success` false. A redirect is one too, and not followed.
+	function RequestAsync(self, options: HttpRequestOptions): HttpResponse
+
+	-- The body of a GET, or of a POST. Raises for a status outside 200 to 299.
+	-- `contentType` is `application/json` when it is left out.
+	function GetAsync(self, url: string): string
+	function PostAsync(self, url: string, data: string | buffer, contentType: string?): string
 end
 
 -- WebSockets to and from outside the engine. `docs/engine/SCRIPT_WEBSOCKETS.md`.
 --
 -- **Server scripts only, and refused unless the person running it allows it** with
--- `--websocket-connect HOST:PORT` and `--websocket-listen PORT`. `ws://` only.
+-- `--websocket-connect HOST:PORT` and `--websocket-listen PORT`. `wss://` always
+-- checks the certificate.
 declare extern type WebSocketService with
 	-- Starts a connection. Raises when the host does not allow it, or the URL is
 	-- not one. How it went is `Opened` or `Error` and `Closed`.

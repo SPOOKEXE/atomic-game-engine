@@ -344,6 +344,7 @@ namespace engine::script {
 		JsOf(Context).Compute = ComputeEndpoint();
 		JsOf(Context).DataLifecycle = limits.DataLifecycle;
 		JsOf(Context).Sockets.SetFactory(limits.WebSockets, limits.Role);
+		JsOf(Context).Requests.SetFactory(limits.HttpRequests, limits.Role);
 		JsOf(Context).ModuleHost = limits.Modules;
 		OpenJsSurface(Context);
 		OpenJsScopes(Context);
@@ -1239,6 +1240,14 @@ namespace engine::script {
 				}
 			);
 			Store.DestroyInstance(retired);
+		}
+
+		// The requests that ended, where the Luau side resumes them.
+		HttpDelivery delivery;
+		while (JsOf(Context).Requests.Next(delivery)) {
+			if (auto *budget = static_cast<Budget *>(JS_GetRuntimeOpaque(Vm)); budget != nullptr)
+				budget->Base = budget->Taken;
+			ResumeJsRequest(Context, delivery);
 		}
 
 		note(PumpJsTasks(Context));

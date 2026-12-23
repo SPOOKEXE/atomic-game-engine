@@ -47,6 +47,7 @@
 #include <engine/script/DataLifecycleBridge.hpp>
 #include <engine/script/Debugger.hpp>
 #include <engine/script/Host.hpp>
+#include <engine/script/HttpRequestBridge.hpp>
 #include <engine/script/Language.hpp>
 #include <engine/script/RemoteEvent.hpp>
 #include <engine/script/SourceCache.hpp>
@@ -270,6 +271,8 @@ namespace engine::script {
 		// on a host that allows none and in every replay, and unused unless `Role`
 		// is a server alone.
 		WebSocketBridgeFactory WebSockets{};
+		// Makes `HttpService`'s requests, under the same rule.
+		HttpRequestBridgeFactory HttpRequests{};
 		// The most memory one VM may hold, in bytes.
 		//
 		// Allocation past this fails inside the VM, which surfaces as an
