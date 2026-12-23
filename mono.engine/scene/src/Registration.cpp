@@ -1145,13 +1145,14 @@ namespace engine::scene {
 		void ReadCloudShadows(core::ByteReader &reader, void *destination, size_t count) {
 			auto *shadows = static_cast<CloudShadows *>(destination);
 			for (size_t index = 0; index < count; index++) {
-				CloudShadows &shadow = shadows[index];
+				CloudShadows shadow;
 				shadow.Strength = reader.ReadFloat();
 				shadow.DistanceMetres = reader.ReadFloat();
 				shadow.Resolution = reader.ReadUInt32();
 				shadow.Cascades = reader.ReadUInt32();
 				shadow.UpdateSeconds = reader.ReadFloat();
 				shadow.Enabled = reader.ReadBool();
+				shadows[index] = Clamped(shadow);
 			}
 		}
 
@@ -2575,9 +2576,10 @@ namespace engine::scene {
 		 "detail, deterministic seed, generator shader and bounded ray-march quality for the resident "
 		 "environment texture."},
 		{"scene.CloudShadows",
-		 "Sun shadow settings on a `CloudShadows` child of the drawn cloud: strength, distance, "
-		 "resolution, cascades and update rate. Present, it replaces the drawn weather's own shadow "
-		 "settings, or the defaults of a cloud without weather; disabled, clouds cast no shadow."},
+		 "A cloud's own sun shadow settings: strength, distance, resolution, cascades and update rate. "
+		 "Added when a shadow property of a `CloudCompute` is written. Present, it replaces the drawn "
+		 "weather's own shadow settings, or the defaults of a cloud without weather; disabled, clouds cast "
+		 "no shadow."},
 		{"scene.CloudSource",
 		 "On a `CloudCompute`: the `WeatherCompute` whose field it draws with its own look, every "
 		 "`Clouds` and `CloudCompute` property laid over the field as presentation relative to the "

@@ -3666,6 +3666,12 @@ declare extern type CloudCompute extends Instance with
 	Height: number
 	Seed: number
 	Shader: Enum_CloudComputeShader
+	ShadowCascades: number
+	ShadowDistanceMetres: number
+	ShadowResolution: number
+	ShadowStrength: number
+	ShadowUpdateSeconds: number
+	ShadowsEnabled: boolean
 	Source: Instance
 	Steps: number
 	Thickness: number
@@ -3929,12 +3935,6 @@ declare extern type WeatherCompute extends CloudCompute with
 	PressureVariationHectopascals: number
 	RainEvaporation: number
 	RainFallSpeedMetresPerSecond: number
-	ShadowCascades: number
-	ShadowDistanceMetres: number
-	ShadowResolution: number
-	ShadowStrength: number
-	ShadowUpdateSeconds: number
-	ShadowsEnabled: boolean
 	ShearMetresPerSecond: number
 	SoundingLevels: number
 	StormIntensity: number

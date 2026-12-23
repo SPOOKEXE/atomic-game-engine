@@ -3374,6 +3374,12 @@ declare interface CloudCompute extends Instance {
 	Height: number;
 	Seed: number;
 	Shader: Enum.CloudComputeShader;
+	ShadowCascades: number;
+	ShadowDistanceMetres: number;
+	ShadowResolution: number;
+	ShadowStrength: number;
+	ShadowUpdateSeconds: number;
+	ShadowsEnabled: boolean;
 	Source: Instance;
 	Steps: number;
 	Thickness: number;
@@ -3628,12 +3634,6 @@ declare interface WeatherCompute extends CloudCompute {
 	PressureVariationHectopascals: number;
 	RainEvaporation: number;
 	RainFallSpeedMetresPerSecond: number;
-	ShadowCascades: number;
-	ShadowDistanceMetres: number;
-	ShadowResolution: number;
-	ShadowStrength: number;
-	ShadowUpdateSeconds: number;
-	ShadowsEnabled: boolean;
 	ShearMetresPerSecond: number;
 	SoundingLevels: number;
 	StormIntensity: number;
