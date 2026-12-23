@@ -172,6 +172,11 @@ namespace engine::render {
 				DamageClass::Full,
 				ChangePolicy::RevisionOnly>{},
 			Source<
+				scene::LODImpostor,
+				&DrawList::SourceRevisions::LODImpostor,
+				DamageClass::Full,
+				ChangePolicy::RevisionOnly>{},
+			Source<
 				scene::RenderEffects,
 				&DrawList::SourceRevisions::RenderEffects,
 				DamageClass::Full,

@@ -539,6 +539,9 @@ namespace client {
 			return false;
 		}
 
+		if (Settings.TextureAnisotropy != 0)
+			engine::render::SetTextureAnisotropy(Renderer, Settings.TextureAnisotropy);
+
 		// **Mips stream to what the views need.** Every view already requests
 		// detail each frame; this is the switch that makes those requests
 		// govern residency instead of holding every chain whole.

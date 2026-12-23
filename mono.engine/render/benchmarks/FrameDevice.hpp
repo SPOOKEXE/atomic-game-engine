@@ -2,6 +2,9 @@
 
 // One headless device and one busy scene for benchmarks of whole frames.
 
+#include "RendererAccess.hpp"
+#include "RendererState.hpp"
+
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/SceneTarget.hpp>
@@ -11,6 +14,7 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <initializer_list>
@@ -19,10 +23,48 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
 namespace engine::render::bench {
+	// A card with nothing to do between two frames goes down to a tenth of its clock, and
+	// the next frame is timed at that. This gives it copies to make in the meantime, for
+	// `span` from now and never into a frame's own work.
+	class Awake {
+	  public:
+		Awake(SDL_GPUDevice *device, std::chrono::duration<double> span) {
+			if (span < std::chrono::milliseconds(10)) return;
+			Worker = std::jthread([device, until = std::chrono::steady_clock::now() + span] {
+				SDL_GPUTextureCreateInfo info{};
+				info.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+				info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+				info.width = info.height = 2048;
+				info.layer_count_or_depth = info.num_levels = 1;
+				SDL_GPUTexture *const from = SDL_CreateGPUTexture(device, &info);
+				SDL_GPUTexture *const to = SDL_CreateGPUTexture(device, &info);
+				while (from != nullptr && to != nullptr && std::chrono::steady_clock::now() < until) {
+					SDL_GPUCommandBuffer *const command = SDL_AcquireGPUCommandBuffer(device);
+					if (command == nullptr) break;
+					SDL_GPUBlitInfo blit{};
+					blit.source = {from, 0, 0, 0, 0, 2048, 2048};
+					blit.destination = {to, 0, 0, 0, 0, 2048, 2048};
+					for (int copy = 0; copy < 32; ++copy)
+						SDL_BlitGPUTexture(command, &blit);
+					SDL_GPUFence *const fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
+					if (fence == nullptr) break;
+					SDL_WaitForGPUFences(device, true, &fence, 1);
+					SDL_ReleaseGPUFence(device, fence);
+				}
+				SDL_ReleaseGPUTexture(device, from);
+				SDL_ReleaseGPUTexture(device, to);
+			});
+		}
+
+	  private:
+		std::jthread Worker;
+	};
+
 	// 4,000 boxes on a floor at 1280 by 720, a quarter of them on the move.
 	struct Device {
 		// Moves what moves in the scene by a frame.
@@ -35,6 +77,8 @@ namespace engine::render::bench {
 		std::vector<scene::DrawInstance> Rows;
 		View Seen;
 		std::optional<RenderPassTimes> Times;
+		// How long the last frame took the processor.
+		std::chrono::duration<double> Spent{0.0};
 
 		Device() {
 			SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");
@@ -71,11 +115,15 @@ namespace engine::render::bench {
 		}
 
 		void Draw() {
+			// Over well before the frame is handed in, which is the last thing it does.
+			const Awake awake(RendererAccess::State(Render)->Device, Spent * 0.7);
+			const auto start = std::chrono::steady_clock::now();
 			Step(*this);
 			Seen.Instances = Rows;
 			Seen.Damage.Scene = true;
 			OverlayImage overlay;
 			Render.Render(std::span(&Seen, 1), overlay, nullptr, false);
+			Spent = std::chrono::steady_clock::now() - start;
 		}
 
 		// Frames of a document, the first time saying what the named passes cost once
@@ -85,7 +133,8 @@ namespace engine::render::bench {
 			const std::string &name,
 			const std::string &text,
 			uint32_t count,
-			int warming = 8
+			int warming = 8,
+			int timed = 480
 		) {
 			const core::Name pipeline(name);
 			static std::unordered_map<std::string, bool> made;
@@ -100,23 +149,29 @@ namespace engine::render::bench {
 				Seen.Pipeline = pipeline;
 				for (int frame = 0; frame < warming; ++frame)
 					Draw();
-				std::unordered_map<uint32_t, double> least;
-				double whole = 1e9;
-				for (int frame = 0; frame < 60; ++frame) {
+				std::unordered_map<uint32_t, std::vector<double>> taken;
+				std::vector<double> whole;
+				for (int frame = 0; frame < timed; ++frame) {
 					Draw();
 					if (!Times->Update()) continue;
 					double sum = 0.0;
 					for (const auto &[pass, spent] : Times->Gpu()) {
-						const auto [found, fresh] = least.try_emplace(pass, spent);
-						if (!fresh) found->second = std::min(found->second, spent);
+						taken[pass].push_back(spent);
 						sum += spent;
 					}
-					whole = std::min(whole, sum);
+					whole.push_back(sum);
 				}
-				std::cout << name << ": the passes of a frame " << whole << " ms on the device";
+				const auto say = [](const char *what, std::vector<double> &times) {
+					std::ranges::sort(times);
+					const auto at = [&](size_t percent) { return times[(times.size() - 1) * percent / 100]; };
+					std::cout << "\n  " << what << " " << at(50) << " / " << at(95) << " / " << at(0);
+				};
+				std::cout << name << " at " << Target->Width << "x" << Target->Height << ", " << whole.size()
+						  << " frames timed on the device, in ms as median / 95th percentile / least:";
+				if (!whole.empty()) say("every pass", whole);
 				for (const char *pass : passes)
-					if (const auto found = least.find(core::Name(pass).Id()); found != least.end())
-						std::cout << ", " << pass << " " << found->second;
+					if (const auto found = taken.find(core::Name(pass).Id()); found != taken.end())
+						say(pass, found->second);
 				std::cout << "\n";
 				made[name] = true;
 			}

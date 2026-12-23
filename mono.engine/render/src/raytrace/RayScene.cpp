@@ -21,6 +21,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <deque>
 #include <limits>
 
 namespace engine::render {
@@ -37,6 +38,8 @@ namespace engine::render {
 		constexpr size_t MOST_LIGHTS = 64, MOST_EMITTERS = 65536;
 		// Cells along the longest side of each coarser copy of a mesh.
 		constexpr std::array<uint32_t, 4> COARSE_CELLS{0, 64, 16, 4};
+		// Uses of a scene before one the device refused asks it again.
+		constexpr uint64_t REFUSED_USES = 600;
 		// `RowStates`.
 		constexpr uint8_t ROW_SAME = 0, ROW_CHANGED = 1, ROW_HIDDEN = 2;
 
@@ -207,25 +210,32 @@ namespace engine::render {
 	}
 
 	void RayScene::Sync(RendererAccess::Impl &state, const View &view, const GeometryBudget &budget) {
+		if (Lost) return;
 		ENGINE_PROFILE_CAT("ray scene sync", core::ProfileCategory::Render);
 		++Count;
+		if (Coarsening.Outstanding() > 0) Coarsening.Poll();
 		RetireLooks();
 		const std::span<const scene::DrawInstance> rows = view.Instances;
 		if (state.ResourceEpoch != ResourceEpoch) {
 			ResourceEpoch = state.ResourceEpoch;
-			Settled = RefreshResources(state) && Settled;
+			Read = RefreshResources(state) && Read;
 		}
 		size_t read = 0;
-		const bool sameRows = Settled && view.InstanceRevision != 0 &&
+		const bool sameRows = Read && view.InstanceRevision != 0 &&
 							  view.InstanceRevision == InstanceRevision && rows.data() == RowData &&
 							  rows.size() == RowParts.size() && view.EyeRig == EyeRig &&
 							  view.EyeHiddenRows.size() == HiddenRows;
 		if (!sameRows) {
+			++Done.Rows;
 			InstanceRevision = view.InstanceRevision;
 			RowData = rows.data();
 			EyeRig = view.EyeRig;
 			HiddenRows = view.EyeHiddenRows.size();
-			const bool rematched = MatchRows(rows);
+			// What was not placed is a changed row, so it lists itself again.
+			for (const uint32_t index : Unplaced)
+				Parts[index].Listed = false;
+			Unplaced.clear();
+			MatchRows(rows);
 			RowStates.resize(rows.size());
 			// Finding out that a row is as it was reads all of it, so a big world's
 			// are read by every thread.
@@ -243,7 +253,6 @@ namespace engine::render {
 								view.EyeHiddenRows.begin(), view.EyeHiddenRows.end(), uint32_t(index)
 							);
 						Part &part = Parts[RowParts[index]];
-						part.LastSeen = Count;
 						const bool same = part.Settled && part.Hidden == hidden && part.Made != nullptr &&
 										  part.MadeRevision == part.Made->Revision &&
 										  std::memcmp(&part.Row, &row, sizeof(row)) == 0;
@@ -252,28 +261,35 @@ namespace engine::render {
 				},
 				8192
 			);
-			MissingRows = 0;
-			Settled = true;
-			Behind = false;
+			Read = true;
+			Behind = Crowded = false;
+			RefusedAt = 0;
 			for (size_t index = 0; index < rows.size(); ++index) {
 				if (RowStates[index] == ROW_SAME) continue;
 				Part &part = Parts[RowParts[index]];
+				part.Used = true;
 				part.Row = rows[index];
 				part.Hidden = RowStates[index] == ROW_HIDDEN;
-				part.Settled = SyncPart(state, view, RowParts[index], read);
-				if (!part.Settled) ++MissingRows;
-				Settled = Settled && part.Settled;
+				PlacePart(state, view, RowParts[index], read);
 			}
-			if (rematched) {
-				for (uint32_t index = 0; index < Parts.size(); ++index)
-					if (Parts[index].LastSeen != 0 && Parts[index].LastSeen != Count) DropPart(index);
-				EmittingDirty = true;
-			}
+		} else if (Behind || (RefusedAt != 0 && Geometry.TriangleCount() < RefusedAt) ||
+				   (Crowded && Geometry.InstanceCount() < MAXIMUM_SCENE_INSTANCES)) {
+			// The rows are as they were, so only what waits has anything to gain.
+			Behind = Crowded = false;
+			RefusedAt = 0;
+			const std::vector<uint32_t> waiting = std::exchange(Unplaced, {});
+			for (const uint32_t index : waiting)
+				Parts[index].Listed = false;
+			for (const uint32_t index : waiting)
+				if (!Parts[index].Settled) PlacePart(state, view, index, read);
 		}
 		if (Thins) {
 			Regrade(state, view, read);
 			SyncPlants(state, view);
 		}
+		MissingRows = uint32_t(std::ranges::count_if(Unplaced, [this](uint32_t index) {
+			return !Parts[index].Settled;
+		}));
 		KeepInBudget();
 		PoseParts(state, view, budget.RefitTriangles);
 		Progress = Geometry.Update(budget);
@@ -304,15 +320,18 @@ namespace engine::render {
 												  a.ShadowNear == b.ShadowNear;
 									   }
 								   );
-		if (EmittingDirty) {
-			EmittingDirty = false;
-			Emitting.clear();
-			for (const uint32_t index : RowParts)
-				if (Parts[index].Emits) Emitting.push_back(index);
-		}
-		if (lightsChanged || MaterialsDirty || (moved && (EmitterCount > 0 || !Emitting.empty()))) {
-			GatherLights(view);
+		if (lightsChanged) {
+			GatherLamps(view);
 			++Version;
+		}
+		if (EmittingDirty || moved || MaterialsDirty) {
+			if (EmittingDirty) {
+				Emitting.clear();
+				for (const uint32_t index : RowParts)
+					if (Parts[index].Emits) Emitting.push_back(index);
+			}
+			EmittingDirty = false;
+			if (GatherEmitters()) ++Version;
 		}
 		GeometryVersion = Geometry.Revision();
 	}
@@ -327,54 +346,36 @@ namespace engine::render {
 		// Each pass reads a bounded share of the meshes and at least one.
 		do {
 			Sync(state, view, WITHOUT_LIMIT);
+			Coarsening.Join();
 		} while (Working());
 	}
 
-	bool RayScene::MatchRows(std::span<const scene::DrawInstance> rows) {
-		const auto keyOf = [](const scene::DrawInstance &row) {
-			return PartKey{row.Source, row.Variant, row.SourceWorld.Id(), 0};
-		};
-		// Rows mostly keep their order, and then so do their parts.
-		std::atomic<bool> same = rows.size() == RowKeys.size();
-		if (same) {
-			parallel::Jobs::For(
-				rows.size(),
-				4096,
-				[&](size_t begin, size_t end) {
-					for (size_t index = begin; index < end; ++index)
-						if (keyOf(rows[index]) != RowKeys[index]) {
-							same = false;
-							return;
-						}
-				},
-				8192
-			);
-			if (same) return false;
-		}
-		RowKeys.resize(rows.size());
-		RowParts.resize(rows.size());
-		// Rows with one identity, such as a hand-made list's, are told apart by
-		// their order among themselves.
-		std::map<PartKey, uint32_t> repeats;
-		for (size_t index = 0; index < rows.size(); ++index) {
-			RowKeys[index] = keyOf(rows[index]);
-			PartKey key = RowKeys[index];
-			key.Occurrence = repeats[key]++;
-			const auto [found, added] = PartIndex.try_emplace(key, 0);
-			if (added) {
-				if (FreeParts.empty()) {
-					found->second = uint32_t(Parts.size());
-					Parts.emplace_back();
-					Bands.emplace_back();
-				} else {
-					found->second = FreeParts.back();
-					FreeParts.pop_back();
-				}
-				Parts[found->second].Key = key;
-			}
-			RowParts[index] = found->second;
-		}
-		return true;
+	void RayScene::MatchRows(std::span<const scene::DrawInstance> rows) {
+		std::vector<RowKey> keys(rows.size());
+		parallel::Jobs::For(
+			rows.size(),
+			4096,
+			[&](size_t begin, size_t end) {
+				for (size_t index = begin; index < end; ++index)
+					keys[index] = {rows[index].Source, rows[index].Variant, rows[index].SourceWorld.Id(), 0};
+			},
+			8192
+		);
+		if (!Matcher.Match(std::move(keys))) return;
+		RowParts = Matcher.Ids();
+		Parts.resize(std::max(Parts.size(), Matcher.Limit()));
+		Bands.resize(Parts.size());
+		for (const uint32_t index : Matcher.Gone())
+			DropPart(index);
+	}
+
+	void RayScene::PlacePart(RendererAccess::Impl &state, const View &view, uint32_t index, size_t &read) {
+		const bool settled = SyncPart(state, view, index, read);
+		Part &part = Parts[index];
+		part.Settled = settled;
+		if (settled || part.Listed) return;
+		part.Listed = true;
+		Unplaced.push_back(index);
 	}
 
 	void RayScene::DropPart(uint32_t index) {
@@ -385,15 +386,21 @@ namespace engine::render {
 			Named.reset();
 		}
 		LeftOut -= part.LeftOut ? 1 : 0;
-		PartIndex.erase(part.Key);
+		EmittingDirty = EmittingDirty || part.Emits;
 		part = {};
 		Bands[index] = {};
-		FreeParts.push_back(index);
+	}
+
+	void RayScene::Unpose(Part &part) {
+		if (part.Posed == NO_GEOMETRY) return;
+		const size_t before = Geometry.TriangleCount();
+		Geometry.RemoveMesh(part.Posed);
+		PosedTriangles -= before - Geometry.TriangleCount();
+		part.Posed = NO_GEOMETRY;
 	}
 
 	void RayScene::Bare(Part &part) {
-		if (part.Posed != NO_GEOMETRY) Geometry.RemoveMesh(part.Posed);
-		part.Posed = NO_GEOMETRY;
+		Unpose(part);
 		Wear(part.Wears, nullptr);
 		Wear(part.Awaits, nullptr);
 		WearLook(part, nullptr);
@@ -505,13 +512,13 @@ namespace engine::render {
 			const size_t index = RegradeFrom + step < count ? RegradeFrom + step : RegradeFrom + step - count;
 			const Band &band = Bands[index];
 			const float reach = ReachOf(band);
-			if ((reach >= band.Near && reach < band.Far) || Parts[index].LastSeen == 0) continue;
+			if ((reach >= band.Near && reach < band.Far) || !Parts[index].Used) continue;
 			if (done++ == MOST) {
 				RegradeFrom = index;
 				Regrades = Regrading = true;
 				break;
 			}
-			SyncPart(state, view, uint32_t(index), read);
+			PlacePart(state, view, uint32_t(index), read);
 		}
 	}
 
@@ -527,13 +534,27 @@ namespace engine::render {
 			});
 		}
 		// Long enough for the last change to have come about.
-		if (!Thins || Regrading || Behind || Progress.PendingMeshes > 0 || Count < CoarsenedAt + 30) return;
+		constexpr uint32_t WAIT = 30, LONGEST_WAIT = 3600;
+		if (!Thins || Regrading || Behind || Progress.PendingMeshes > 0 || Count < CoarsenedAt + WAIT) return;
 		constexpr float STEP = 1.25f, MOST_COARSE = 64.0f;
 		const float before = Coarseness;
-		if (Geometry.TriangleCount() > most)
+		// Taking things for smaller does nothing for the skinned ones, so a crowd of them
+		// takes no more than half of what the rest may have.
+		const size_t still = Geometry.TriangleCount() - PosedTriangles;
+		const size_t room = most - std::min(PosedTriangles, most / 2);
+		if (still > room) {
+			// One step finer was too much, and will be again until something changes.
+			RefineWait = Refined ? std::min(RefineWait * 2, LONGEST_WAIT) : RefineWait;
+			Refined = false;
 			Coarseness = std::min(Coarseness * STEP, MOST_COARSE);
-		else if (Geometry.TriangleCount() < most / 2)
-			Coarseness = std::max(Coarseness / STEP, 1.0f);
+		} else {
+			RefineWait = Refined ? WAIT : RefineWait;
+			Refined = false;
+			if (still < room / 2 && Count >= CoarsenedAt + RefineWait) {
+				Coarseness = std::max(Coarseness / STEP, 1.0f);
+				Refined = Coarseness != before;
+			}
+		}
 		if (Coarseness == before) return;
 		CoarsenedAt = Count;
 		Regrades = true;
@@ -558,16 +579,32 @@ namespace engine::render {
 		}
 		const size_t triangles = source.Triangles;
 		GeometryMesh shape;
-		held.Late = read > 0 && read + triangles > MOST_READ_TRIANGLES;
-		if (held.Late || !ReadMesh(state.Meshes, entry, shape)) return &held;
-		read += std::max<size_t>(triangles, 1);
-		held.Revision = entry.Revision;
-		held.Pointless = false;
-		if (level > 0) {
-			CoarsenMesh(shape, COARSE_CELLS[level]);
+		if (held.Making && held.MakingOf == entry.Revision) {
+			held.Late = !held.Making->Ready();
+			if (held.Late) return &held;
+			shape = held.Making->Take();
+			held.Making.reset();
 			held.Pointless = shape.Indices.empty() || shape.Indices.size() / 3 > triangles * 2 / 3;
-			if (held.Pointless) return HoldMesh(state, entry, source, level - 1, read);
+		} else {
+			held.Late = read > 0 && read + triangles > MOST_READ_TRIANGLES;
+			if (held.Late || !ReadMesh(state.Meshes, entry, shape)) return &held;
+			read += std::max<size_t>(triangles, 1);
+			held.Pointless = false;
+			if (level > 0) {
+				// Making a mesh coarser takes far longer than reading it.
+				held.MakingOf = entry.Revision;
+				held.Making = Coarsening.Start(
+					"ray scene coarsen", [shape = std::move(shape), cells = COARSE_CELLS[level]]() mutable {
+						CoarsenMesh(shape, cells);
+						return std::move(shape);
+					}
+				);
+				held.Late = true;
+				return &held;
+			}
 		}
+		held.Revision = entry.Revision;
+		if (held.Pointless) return HoldMesh(state, entry, source, level - 1, read);
 		if (held.Slot == NO_GEOMETRY)
 			held.Slot = Geometry.AddMesh(std::move(shape));
 		else
@@ -637,21 +674,23 @@ namespace engine::render {
 					settled = false;
 					Behind = true;
 				}
+				if (held->RefusedAt != 0)
+					RefusedAt = RefusedAt == 0 ? held->RefusedAt : std::min(RefusedAt, held->RefusedAt);
 			}
 		}
 		Wear(part.Wears, held);
 
 		// A skinned row deforms a copy of its mesh; the copy starts over when the
-		// mesh does.
+		// mesh does. One that is left out needs none.
 		const bool skinned = held != nullptr && held->Slot != NO_GEOMETRY && row.SkinCount > 0 &&
-							 entry.JointCount > 0 && !entry.Packed;
+							 entry.JointCount > 0 && !entry.Packed && !grade.LeftOut;
 		if (part.Posed != NO_GEOMETRY &&
-			(!skinned || part.PosedFrom != held->Slot || part.PosedRevision != held->Revision)) {
-			Geometry.RemoveMesh(part.Posed);
-			part.Posed = NO_GEOMETRY;
-		}
+			(!skinned || part.PosedFrom != held->Slot || part.PosedRevision != held->Revision))
+			Unpose(part);
 		if (skinned && part.Posed == NO_GEOMETRY) {
+			const size_t before = Geometry.TriangleCount();
 			part.Posed = Geometry.AddDeforming(held->Slot);
+			PosedTriangles += Geometry.TriangleCount() - before;
 			part.PosedFrom = held->Slot;
 			part.PosedRevision = held->Revision;
 			part.PoseHash = 0;
@@ -676,6 +715,7 @@ namespace engine::render {
 			stretch(row.HalfExtent.Y, entry.Extent.Y),
 			stretch(row.HalfExtent.Z, entry.Extent.Z),
 		};
+		part.Scale = placed.Scale;
 		placed.Centre = {entry.Centre.X, entry.Centre.Y, entry.Centre.Z};
 		placed.FirstMaterial = look->First;
 
@@ -688,7 +728,10 @@ namespace engine::render {
 
 		if (part.Slot == NO_GEOMETRY) {
 			part.Slot = Geometry.AddInstance(placed);
-			if (part.Slot == NO_GEOMETRY) return false;
+			if (part.Slot == NO_GEOMETRY) {
+				Crowded = true;
+				return false;
+			}
 		} else {
 			Geometry.SetInstance(part.Slot, placed);
 		}
@@ -850,17 +893,24 @@ namespace engine::render {
 	// The average of an image where rays read it, or white for a name that is not
 	// one. Nothing for one whose pixels the host has not kept.
 	std::optional<glm::vec4>
-	RayScene::MeanOf(RendererAccess::Impl &state, const RayLayers::Wanted &wanted, uint64_t &revision) const {
-		const core::Name owner =
-			state.TextureContentOwnerWithFallback(wanted.Name, wanted.Owner, wanted.World, wanted.ViewWorld);
-		revision = state.Textures.RevisionOf(wanted.Name, owner);
-		return state.Textures.MeanOf(wanted.Name, owner);
+	RayScene::MeanOf(RendererAccess::Impl &state, const RayLayers::Wanted &wanted) const {
+		return state.Textures.MeanOf(
+			wanted.Name,
+			state.TextureContentOwnerWithFallback(wanted.Name, wanted.Owner, wanted.World, wanted.ViewWorld)
+		);
 	}
 
-	bool RayScene::Averaged(RendererAccess::Impl &state, Average &average, RayMaterial &material) const {
-		uint64_t revision = 0;
-		const std::optional<glm::vec4> mean = MeanOf(state, average.Shows, revision);
-		if (!mean || revision == average.Revision) return false;
+	bool RayScene::Averaged(RendererAccess::Impl &state, Average &average, RayMaterial &material) {
+		const RayLayers::Wanted &shows = average.Shows;
+		const core::Name owner =
+			state.TextureContentOwnerWithFallback(shows.Name, shows.Owner, shows.World, shows.ViewWorld);
+		// Asked first: a mean reads thousands of texels, and nearly every change to the
+		// tables is to some other image.
+		const uint64_t revision = state.Textures.RevisionOf(shows.Name, owner);
+		if (revision == average.Revision) return false;
+		++Done.Means;
+		const std::optional<glm::vec4> mean = state.Textures.MeanOf(shows.Name, owner);
+		if (!mean) return false;
 		average.Revision = revision;
 		// As `path-common.glsl` reads a roughness with no image: a step of 255 below -1.
 		const auto level = [](float value) {
@@ -958,9 +1008,8 @@ namespace engine::render {
 			// A cutout needs its holes, a set of tiles has no one average, and an image
 			// that is not here has none yet.
 			const auto has = [&](core::Name name) {
-				uint64_t revision = 0;
 				return !name.IsValid() || (!scene::IsTileSet(name.Text()) &&
-										   MeanOf(state, {name, owner, world, view.WorldName}, revision));
+										   MeanOf(state, {name, owner, world, view.WorldName}));
 			};
 			if (cutout || mirror) return nullptr;
 			for (const core::Name &name : shared)
@@ -1038,9 +1087,8 @@ namespace engine::render {
 						(colours ? look.ColourLayers : look.DataLayers).push_back(layer);
 					} else if (map == 0) {
 						// No room: its average until there is.
-						uint64_t revision = 0;
 						lacks.push_back({outRow, nullptr, wanted, out.Base});
-						if (const auto mean = MeanOf(state, wanted, revision)) out.Base *= *mean;
+						if (const auto mean = MeanOf(state, wanted)) out.Base *= *mean;
 					}
 				}
 			};
@@ -1091,7 +1139,7 @@ namespace engine::render {
 
 	// --- Lights ---------------------------------------------------------------
 
-	void RayScene::GatherLights(const View &view) {
+	void RayScene::GatherLamps(const View &view) {
 		GatheredLights.assign(view.Lights.begin(), view.Lights.end());
 		Lights.clear();
 		for (const SceneLight &light : view.Lights) {
@@ -1109,59 +1157,106 @@ namespace engine::render {
 			if (finite && row.Range > 0.0f && Luminance(row.Colour) > 0.0f) Lights.push_back(row);
 		}
 		LightCount = uint32_t(Lights.size());
+		LightsDirty = true;
+	}
+
+	uint64_t RayScene::EmitterSignature() const {
+		uint64_t hash = scene::MixSignature(1, Emitting.size());
+		for (const uint32_t index : Emitting) {
+			const Part &part = Parts[index];
+			if (part.Slot == NO_GEOMETRY || part.Wears == nullptr) continue;
+			const TracedInstance &placed = Geometry.Instances()[part.Slot];
+			hash = scene::MixSignature(hash, uint64_t(part.Slot) << 32 | placed.FirstTriangle);
+			// Where a thing is and how it is turned say nothing about what it gives off.
+			hash = MixFloat(MixFloat(MixFloat(hash, part.Scale.x), part.Scale.y), part.Scale.z);
+			hash = scene::MixSignature(
+				hash, Geometry.MeshRevision(part.Posed != NO_GEOMETRY ? part.Posed : part.Wears->Slot)
+			);
+			hash =
+				scene::MixSignature(hash, uint64_t(placed.FirstMaterial) << 1 | (placed.Mask != 0 ? 1 : 0));
+			if (part.Look == nullptr) continue;
+			for (uint32_t row = part.Look->First; row < part.Look->First + part.Look->Count; ++row) {
+				const RayMaterial &material = Materials[row];
+				hash = MixFloat(hash, Luminance(material.Emission));
+				hash = scene::MixSignature(hash, material.Flags & ray_material::LISTED);
+			}
+		}
+		return hash;
+	}
+
+	bool RayScene::GatherEmitters() {
+		if (EmitterSignature() == EmittersOf) return false;
+		++Done.Emitters;
 
 		// Emissive triangles by the material row they wear, taken row by row while
 		// the list has room: a surface is sampled directly or it is not, and a hit
 		// on it must know which.
-		for (RayMaterial &material : Materials) {
-			if ((material.Flags & ray_material::LISTED) == 0) continue;
-			material.Flags &= ~ray_material::LISTED;
-			MaterialsDirty = CutoutsDirty = true;
-		}
-		std::map<uint32_t, uint32_t> counts;
-		const auto eachTriangle = [&](auto &&visit) {
-			for (const uint32_t index : Emitting) {
-				const Part &part = Parts[index];
-				if (part.Slot == NO_GEOMETRY || part.Wears == nullptr) continue;
-				const TracedInstance &placed = Geometry.Instances()[part.Slot];
-				if (placed.Mask == 0) continue;
-				const uint32_t mesh = part.Posed != NO_GEOMETRY ? part.Posed : part.Wears->Slot;
-				const std::span<const TracedTriangle> triangles = Geometry.TrianglesOf(mesh);
-				for (uint32_t row = 0; row < triangles.size(); ++row)
-					visit(part, placed, triangles[row], placed.FirstTriangle + row);
-			}
+		struct Emitter {
+			const Part *Of;
+			const TracedInstance *Placed;
+			std::span<const TracedTriangle> Triangles;
+			std::span<const uint32_t> Runs;
 		};
-		eachTriangle([&](
-						 const Part &, const TracedInstance &placed, const TracedTriangle &triangle, uint32_t
-					 ) { ++counts[placed.FirstMaterial + triangle.Run]; });
+		std::vector<Emitter> shining;
+		std::deque<std::vector<uint32_t>> posed;
+		std::map<uint32_t, uint32_t> counts;
+		for (const uint32_t index : Emitting) {
+			const Part &part = Parts[index];
+			if (part.Slot == NO_GEOMETRY || part.Wears == nullptr || part.Look == nullptr) continue;
+			const TracedInstance &placed = Geometry.Instances()[part.Slot];
+			if (placed.Mask == 0) continue;
+			const bool own = part.Posed != NO_GEOMETRY;
+			const uint32_t mesh = own ? part.Posed : part.Wears->Slot;
+			const std::span<const TracedTriangle> triangles = Geometry.TrianglesOf(mesh);
+			std::vector<uint32_t> &runs = own ? posed.emplace_back() : part.Wears->RunTriangles;
+			if (own || part.Wears->RunsOf != Geometry.MeshRevision(mesh)) {
+				runs.clear();
+				for (const TracedTriangle &triangle : triangles) {
+					if (triangle.Run >= runs.size()) runs.resize(size_t(triangle.Run) + 1);
+					++runs[triangle.Run];
+				}
+				if (!own) part.Wears->RunsOf = Geometry.MeshRevision(mesh);
+			}
+			for (uint32_t run = 0; run < runs.size(); ++run)
+				if (runs[run] > 0) counts[placed.FirstMaterial + run] += runs[run];
+			shining.push_back({&part, &placed, triangles, runs});
+		}
+		std::vector<uint32_t> listed;
 		size_t room = MOST_EMITTERS;
 		for (const auto &[row, count] : counts) {
-			if (count > room) continue;
+			if (count > room || !(Luminance(Materials[row].Emission) > 0.0f)) continue;
 			room -= count;
-			Materials[row].Flags |= ray_material::LISTED;
-			MaterialsDirty = CutoutsDirty = true;
+			listed.push_back(row);
+		}
+		for (uint32_t row = 0; row < Materials.size(); ++row) {
+			const bool lists = std::ranges::binary_search(listed, row);
+			if (lists == ((Materials[row].Flags & ray_material::LISTED) != 0)) continue;
+			Materials[row].Flags ^= ray_material::LISTED;
+			MaterialsDirty = true;
 		}
 		Emitters.clear();
 		double total = 0.0;
-		eachTriangle([&](const Part &part,
-						 const TracedInstance &placed,
-						 const TracedTriangle &triangle,
-						 uint32_t row) {
-			const RayMaterial &material = Materials[placed.FirstMaterial + triangle.Run];
-			if ((material.Flags & ray_material::LISTED) == 0) return;
-			// The rows of the inverse transform over their squared length are the
-			// axes of the transform itself.
-			glm::vec3 first(0.0f), second(0.0f);
-			const glm::vec3 a = triangle.B - triangle.A, b = triangle.C - triangle.A;
-			for (int axis = 0; axis < 3; ++axis) {
-				const glm::vec3 turn(placed.Rows[axis]);
-				const glm::vec3 column = turn / glm::dot(turn, turn);
-				first += column * a[axis];
-				second += column * b[axis];
+		for (const Emitter &emitter : shining) {
+			const uint32_t first = emitter.Placed->FirstMaterial;
+			const auto lists = [&](uint32_t run) {
+				return (Materials[first + run].Flags & ray_material::LISTED) != 0;
+			};
+			bool any = false;
+			for (uint32_t run = 0; run < emitter.Runs.size(); ++run)
+				any = any || (emitter.Runs[run] > 0 && lists(run));
+			if (!any) continue;
+			for (uint32_t row = 0; row < emitter.Triangles.size(); ++row) {
+				const TracedTriangle &triangle = emitter.Triangles[row];
+				if (!lists(triangle.Run)) continue;
+				const glm::vec3 across = glm::cross(
+					(triangle.B - triangle.A) * emitter.Of->Scale,
+					(triangle.C - triangle.A) * emitter.Of->Scale
+				);
+				total +=
+					0.5 * double(glm::length(across)) * Luminance(Materials[first + triangle.Run].Emission);
+				Emitters.push_back({emitter.Of->Slot, emitter.Placed->FirstTriangle + row, float(total), 0});
 			}
-			total += 0.5 * double(glm::length(glm::cross(first, second))) * Luminance(material.Emission);
-			Emitters.push_back({part.Slot, row, float(total), 0});
-		});
+		}
 		EmitterPower = float(total);
 		if (!(EmitterPower > 0.0f) || !std::isfinite(EmitterPower)) {
 			EmitterPower = 0.0f;
@@ -1172,12 +1267,24 @@ namespace engine::render {
 		if (!Emitters.empty()) Emitters.back().Power = 1.0f;
 		EmitterCount = uint32_t(Emitters.size());
 		LightsDirty = true;
+		EmittersOf = EmitterSignature();
+		return true;
 	}
 
 	// --- Upload ---------------------------------------------------------------
 
 	bool RayScene::Upload(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command) {
+		if (Lost) return false;
 		ENGINE_PROFILE_CAT("ray scene upload", core::ProfileCategory::Render);
+		const auto refused = [this] {
+			if (!Refused)
+				ENGINE_ERROR(
+					"ray scene: the device refused a buffer; traced light stops and is tried again now and "
+					"then"
+				);
+			Lost = Refused = true;
+			return false;
+		};
 		const bool colours = Colours.Refresh(state, command), data = Data.Refresh(state, command);
 		if (colours || data) {
 			++Version;
@@ -1244,6 +1351,7 @@ namespace engine::render {
 		const std::span<const GeometryRange> all(&everything, 1), none;
 		std::vector<RayMaterial> worn;
 		if (MaterialsDirty) {
+			++Done.Materials;
 			worn = Materials;
 			for (RayMaterial &material : worn) {
 				for (int32_t *map : {&material.Colour, &material.EmissiveMap})
@@ -1264,13 +1372,12 @@ namespace engine::render {
 			std::copy(Emitters.begin(), Emitters.end(), lights.begin() + ptrdiff_t(Lights.size() * 3));
 		}
 		rows(LightRows, lights, LightsDirty ? all : none);
-		if (!sound) {
-			ENGINE_ERROR("ray scene: the device refused a buffer");
-			Lost = true;
-			return false;
-		}
+		if (!sound) return refused();
 		MaterialsDirty = LightsDirty = false;
-		if (sends.empty()) return true;
+		if (sends.empty()) {
+			Refused = false;
+			return true;
+		}
 
 		size_t total = 0;
 		for (const Send &part : sends)
@@ -1286,8 +1393,7 @@ namespace engine::render {
 						   : nullptr;
 		if (mapped == nullptr) {
 			if (transfer != nullptr) gpu::ReleaseTransferBuffer(state.Device, transfer);
-			Lost = true;
-			return false;
+			return refused();
 		}
 		uint32_t at = 0;
 		for (const Send &part : sends) {
@@ -1305,6 +1411,7 @@ namespace engine::render {
 		}
 		SDL_EndGPUCopyPass(copy);
 		gpu::ReleaseTransferBuffer(state.Device, transfer);
+		Refused = false;
 		return true;
 	}
 
@@ -1352,10 +1459,16 @@ namespace engine::render {
 			const uint64_t now = ++rays.Uses;
 			for (RayTraceState::World &world : rays.Worlds)
 				if (world.Id == id && world.Name == name && world.Eye == eye && world.Thinned == thinned) {
-					if (world.Scene->Lost) {
+					if (world.Scene->Lost && world.RetryAt == 0) {
+						// What it held goes now; building it all again waits.
 						world.Scene->Release(state.Device);
 						world.Scene = std::make_unique<RayScene>();
 						world.Scene->Serial = now;
+						world.Scene->Lost = world.Scene->Refused = true;
+						world.RetryAt = now + REFUSED_USES;
+					} else if (world.Scene->Lost && now >= world.RetryAt) {
+						world.Scene->Lost = false;
+						world.RetryAt = 0;
 					}
 					world.LastUsed = now;
 					return *world.Scene;
@@ -1420,6 +1533,8 @@ namespace engine::render {
 			  rays.LightingPipeline,
 			  rays.AccumulatePipeline,
 			  rays.FilterPipeline,
+			  rays.AccumulateShadowPipeline,
+			  rays.FilterShadowPipeline,
 			  rays.AnswerPipeline,
 			  rays.ComposePipeline})
 			if (pipeline != nullptr) SDL_ReleaseGPUComputePipeline(state.Device, pipeline);

@@ -104,6 +104,29 @@ namespace engine::render {
 		}
 	}
 
+	uint64_t RayScene::PlantStamp(
+		RendererAccess::Impl &state, const View &view, const scene::FoliageSpecies &species
+	) const {
+		const core::Name name = species.Meshes[0];
+		if (!name.IsValid()) return 0;
+		const core::Name content = view.ContentOwnerOf(view.WorldName);
+		const core::Name owner = state.ViewMeshOwner(name, content, view.WorldName);
+		if (!state.Meshes.Has(name, owner)) return 0;
+		const MeshEntry &entry = state.Meshes.Resolve(name, owner);
+		uint64_t stamp = MixPlants(1, entry.Revision);
+		for (const core::Name &texture : entry.Textures)
+			if (texture.IsValid())
+				stamp = MixPlants(
+					stamp,
+					state.Textures.RevisionOf(
+						texture,
+						state.TextureContentOwnerWithFallback(texture, owner, view.WorldName, view.WorldName)
+					)
+				);
+		// Never zero, which is a species whose mesh is not here.
+		return stamp | 1;
+	}
+
 	// What one plant of scale one is to a ray, off its finest mesh.
 	const RayScene::PlantLook *
 	RayScene::PlantOf(RendererAccess::Impl &state, const View &view, const scene::FoliageSpecies &species) {
@@ -114,22 +137,23 @@ namespace engine::render {
 		if (!state.Meshes.Has(name, owner)) return nullptr;
 		const MeshEntry &entry = state.Meshes.Resolve(name, owner);
 		PlantLook &look = PlantLooks[{name.Id(), owner.Id()}];
-		if (look.Revision == entry.Revision && look.Epoch == state.ResourceEpoch) return &look;
-		// Only its colours wait on images, so the shadow of the same mesh stands.
-		const float shade = look.Revision == entry.Revision ? look.Shade : 0.0f;
-		look = {.Revision = entry.Revision, .Epoch = state.ResourceEpoch};
+		if (look.Walk == PlantCount) return &look;
+		const uint64_t stamp = PlantStamp(state, view, species);
+		if (look.Stamp == stamp) {
+			look.Walk = PlantCount;
+			return &look;
+		}
+		look = {.Revision = entry.Revision, .Stamp = stamp, .Walk = PlantCount};
 		GeometryMesh mesh;
 		if (!ReadMesh(state.Meshes, entry, mesh)) return &look;
 
 		std::vector<glm::vec4> means(std::max<size_t>(entry.Runs.size(), 1), glm::vec4(1.0f));
 		for (size_t run = 0; run < std::min(means.size(), entry.Textures.size()); ++run) {
-			uint64_t revision = 0;
 			const auto &tint = entry.Colours[run];
 			means[run] = {tint[0], tint[1], tint[2], tint[3]};
 			if (entry.Textures[run].IsValid())
-				means[run] *=
-					MeanOf(state, {entry.Textures[run], owner, view.WorldName, view.WorldName}, revision)
-						.value_or(glm::vec4(0.3f, 0.4f, 0.2f, 0.5f));
+				means[run] *= MeanOf(state, {entry.Textures[run], owner, view.WorldName, view.WorldName})
+								  .value_or(glm::vec4(0.3f, 0.4f, 0.2f, 0.5f));
 		}
 		// Channel zero paints a plant by its vertices.
 		const std::span<const float> painted = (entry.AttributeMask & 1u) != 0
@@ -157,7 +181,7 @@ namespace engine::render {
 		look.Low = low;
 		look.High = high;
 		look.Colour = glm::clamp(colour / float(leaf), glm::vec3(0.0f), glm::vec3(1.0f));
-		look.Shade = shade > 0.0f ? shade : ShadeOf(mesh, means, low, high);
+		look.Shade = ShadeOf(mesh, means, low, high);
 		return &look;
 	}
 
@@ -168,7 +192,7 @@ namespace engine::render {
 			MaterialRanges.Release(row.first, 1);
 			return true;
 		});
-		uint64_t signature = view.Foliage.empty() ? 1 : MixPlants(2, state.ResourceEpoch);
+		uint64_t signature = view.Foliage.empty() ? 1 : 2;
 		for (const FoliageFieldView &field : view.Foliage) {
 			signature = MixPlants(MixPlants(signature, field.Source.Id), field.Revision);
 			signature = MixPlants(signature, BitsOf(field.Frame.Position.X, field.Frame.Position.Y));
@@ -176,12 +200,26 @@ namespace engine::render {
 			signature = MixPlants(signature, BitsOf(field.Frame.QuaternionX, field.Frame.QuaternionY));
 			signature = MixPlants(signature, BitsOf(field.Frame.QuaternionZ, 0.0f));
 		}
+		if (!view.Foliage.empty()) {
+			// Content arrives all the time while a world streams in, and next to none of it
+			// is on a plant.
+			if (signature != PlantFields || state.ResourceEpoch != PlantEpoch) {
+				PlantFields = signature;
+				PlantEpoch = state.ResourceEpoch;
+				PlantStamps = 0;
+				for (const FoliageFieldView &field : view.Foliage)
+					for (const scene::FoliageSpecies &species : field.Species)
+						PlantStamps = MixPlants(PlantStamps, PlantStamp(state, view, species));
+			}
+			signature = MixPlants(signature, PlantStamps);
+		}
 		if (signature == PlantSignature) return;
 		ENGINE_PROFILE_CAT("ray scene plants", core::ProfileCategory::Render);
 		PlantSignature = signature;
 		if (PlantBox == NO_GEOMETRY) PlantBox = Geometry.AddMesh(UnitBox());
 
 		++PlantCount;
+		++Done.Plants;
 		for (const FoliageFieldView &field : view.Foliage) {
 			for (size_t index = 0; index < field.Batches.size(); ++index) {
 				const scene::FoliageBatch &batch = field.Batches[index];

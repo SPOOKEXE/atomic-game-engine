@@ -264,6 +264,8 @@ namespace studio {
 				 DrawColliderShapeMenu();
 			 }});
 		toggle("View", "Viewport Diagnostics", "Show Active LOD", &ShowActiveLod);
+		toggle("View", "Viewport Diagnostics", "Tint Impostors", &TintImpostors);
+		toggle("View", "Viewport Diagnostics", "Draw All As Impostors", &ForceImpostors);
 		run(
 			{.Menu = "View",
 			 .Label = "Character Tiers",

@@ -3167,6 +3167,7 @@ declare extern type Folder extends Instance with
 	AutoLod2Ratio: number
 	AutoLod3Ratio: number
 	AutoLodEnabled: boolean
+	AutoLodImpostorDistance: number
 	AutoLodLevels: number
 	AutoLodStrategy: Enum_AutoMeshLODStrategy
 	AutoLodTargetQuadArea: number
@@ -3234,6 +3235,7 @@ declare extern type BasePart extends PVInstance with
 	AutoLod2Ratio: number
 	AutoLod3Ratio: number
 	AutoLodEnabled: boolean
+	AutoLodImpostorDistance: number
 	AutoLodLevels: number
 	AutoLodStrategy: Enum_AutoMeshLODStrategy
 	AutoLodTargetQuadArea: number
@@ -3301,6 +3303,7 @@ declare extern type Model extends PVInstance with
 	AutoLod2Ratio: number
 	AutoLod3Ratio: number
 	AutoLodEnabled: boolean
+	AutoLodImpostorDistance: number
 	AutoLodLevels: number
 	AutoLodStrategy: Enum_AutoMeshLODStrategy
 	AutoLodTargetQuadArea: number

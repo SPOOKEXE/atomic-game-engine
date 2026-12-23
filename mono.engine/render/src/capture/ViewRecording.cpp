@@ -224,11 +224,18 @@ namespace engine::render {
 	void ViewPreparation::OpenTemporalView() {
 		const UpscalePlan &plan = Prepared.Pipeline->Upscale;
 		if (!plan.History) {
-			if (State->Temporal) State->Temporal->Release(Input.TargetSlot);
+			if (State->Temporal) {
+				State->Temporal->Release(Input.TargetSlot);
+				State->Temporal->ReleaseIdle();
+			}
 			return;
 		}
 		if (!State->Temporal) State->Temporal = std::make_shared<TemporalResources>(*State);
 		State->Temporal->ReleaseIdle();
+		// Another graph may keep other images, so none of the last one's stay.
+		if (const TemporalIdentity &last = State->Temporal->At(Input.TargetSlot).Identity;
+			last.Pipeline != Prepared.Pipeline->Name || last.PipelineRevision != Prepared.Pipeline->Revision)
+			State->Temporal->Release(Input.TargetSlot);
 		TemporalView &view = State->Temporal->At(Input.TargetSlot);
 		const TemporalIdentity identity{
 			.World = Input.World,
@@ -859,6 +866,7 @@ namespace engine::render {
 			State->DrawOrder.resize(kept);
 			Prepared.OpaqueCount = opaqueKept;
 		}
+		ChoosePartImpostors();
 		Prepared.InstanceCount = static_cast<uint32_t>(State->DrawOrder.size());
 		return worldBounds;
 	}

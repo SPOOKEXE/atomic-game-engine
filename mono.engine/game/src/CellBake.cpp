@@ -202,10 +202,10 @@ namespace engine::game {
 				return refuse(std::string("the bundle is not valid: ") + assets::Describe(bundle.Validate()));
 			out.Row = row;
 			out.Coordinate = declared.Coordinate;
-			out.Content = assets::CellBundleName(source.Name, bundle.Coordinate);
 			const std::span<const std::byte> bytes = writer.Bytes();
 			out.Bytes.assign(bytes.begin(), bytes.end());
 			out.Root = assets::Hasher::Of(out.Bytes);
+			out.Content = assets::BakedCellName(source.Name, bundle.Coordinate, out.Root);
 			out.Instances = bundle.EntityCount;
 			return true;
 		}
@@ -384,23 +384,18 @@ namespace engine::game {
 		return finished;
 	}
 
-	bool WriteBakedCells(
-		const std::filesystem::path &baked,
-		std::string_view world,
-		const CellBakeReport &report,
-		std::string &error
-	) {
-		const std::filesystem::path folder = (baked / assets::CellBundleName(world, {0, 0, 0})).parent_path();
+	bool
+	WriteBakedCells(const std::filesystem::path &baked, const CellBakeReport &report, std::string &error) {
 		std::error_code code;
-		std::filesystem::create_directories(folder, code);
-		if (code) {
-			error = "could not make " + folder.string();
-			return false;
-		}
-		std::unordered_set<std::string> kept;
 		for (const BakedCell &cell : report.Cells) {
 			const std::filesystem::path path = baked / cell.Content;
-			kept.insert(path.filename().string());
+			std::filesystem::create_directories(path.parent_path(), code);
+			if (code) {
+				error = "could not make " + path.parent_path().string();
+				return false;
+			}
+			// Also when the file is there: the publisher takes the last one written of a
+			// cell for the one in use.
 			// Beside, then over: a bake that stops half way leaves whole files.
 			const std::filesystem::path partial = path.string() + ".partial";
 			{
@@ -420,9 +415,6 @@ namespace engine::game {
 				return false;
 			}
 		}
-		for (const auto &entry : std::filesystem::directory_iterator(folder, code))
-			if (entry.path().extension() == ".acell" && !kept.contains(entry.path().filename().string()))
-				std::filesystem::remove(entry.path(), code);
 		return true;
 	}
 }

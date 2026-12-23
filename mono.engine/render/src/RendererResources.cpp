@@ -9,6 +9,7 @@
 #include "capture/ViewRecording.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "foliage/FoliageDevice.hpp"
+#include "impostor/ImpostorLibrary.hpp"
 #include "presentation/FrameBatch.hpp"
 #include "resources/BakeShader.hpp"
 #include "resources/MaterialSamplerAdmission.hpp"
@@ -382,6 +383,15 @@ namespace engine::render {
 		}
 	}
 
+	void Renderer::SetImpostorView(bool tinted, bool everywhere) {
+		if (State == nullptr ||
+			(State->ImpostorsTinted == tinted && State->ImpostorsEverywhere == everywhere))
+			return;
+		State->ImpostorsTinted = tinted;
+		State->ImpostorsEverywhere = everywhere;
+		++State->ResourceEpoch;
+	}
+
 	void Renderer::SetMeshLodDefaults(std::array<float, 3> minimumDistances, bool cullOffscreen) {
 		if (State == nullptr) return;
 		Impl::LodState &lod = State->Lod;
@@ -512,7 +522,9 @@ namespace engine::render {
 			const uint64_t textures = state.Textures.AnimationSignature(seconds, drawnOnly);
 			const uint64_t bodies = BodyMotionSignature(state, seconds);
 			const uint64_t foliage = FoliageMotionSignature(state, seconds);
-			const uint64_t moving = bodies == 0 ? textures : scene::MixSignature(textures, bodies);
+			const uint64_t impostors = ImpostorWorkSignature(state);
+			uint64_t moving = bodies == 0 ? textures : scene::MixSignature(textures, bodies);
+			if (impostors != 0) moving = scene::MixSignature(moving, impostors);
 			return foliage == 0 ? moving : scene::MixSignature(moving, foliage);
 		}
 	}
@@ -626,6 +638,11 @@ namespace engine::render {
 	void SetTextureStreaming(Renderer &renderer, size_t budget, size_t uploadPerFrame, uint32_t baseSide) {
 		auto &State = RendererAccess::State(renderer);
 		if (State != nullptr) State->Textures.SetStreaming(budget, uploadPerFrame, baseSide);
+	}
+
+	void SetTextureAnisotropy(Renderer &renderer, uint32_t places) {
+		auto &State = RendererAccess::State(renderer);
+		if (State != nullptr) State->Textures.SetAnisotropy(places);
 	}
 
 	void PrewarmTexture(

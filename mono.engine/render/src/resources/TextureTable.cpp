@@ -74,17 +74,33 @@ namespace engine::render {
 	}
 
 	SDL_GPUSampler *TextureTable::MaterialSampler(uint32_t fade, uint32_t bias) {
-		if (fade == 0 && bias == 0) return SharedSampler;
 		const size_t index = size_t(fade) * (BIAS_STEPS + 1) + bias;
-		if (index >= MaterialSamplers.size()) MaterialSamplers.resize(index + 1);
-		SDL_GPUSampler *&held = MaterialSamplers[index];
-		if (held == nullptr) {
-			SDL_GPUSamplerCreateInfo info = SharedSamplerSettings();
-			info.min_lod = float(fade) / float(FADE_STEPS);
-			info.mip_lod_bias = -0.25f * float(bias);
-			held = SDL_CreateGPUSampler(Device, &info);
+		if (index >= MaterialSamplers.size() || (index == 0 && MaterialAnisotropy == 1)) return SharedSampler;
+		const std::atomic_ref slot(MaterialSamplers[index]);
+		if (SDL_GPUSampler *held = slot.load(std::memory_order_acquire); held != nullptr) return held;
+		SDL_GPUSamplerCreateInfo info = SharedSamplerSettings();
+		info.min_lod = float(fade) / float(FADE_STEPS);
+		info.mip_lod_bias = -0.25f * float(bias);
+		info.enable_anisotropy = MaterialAnisotropy > 1;
+		info.max_anisotropy = float(MaterialAnisotropy);
+		SDL_GPUSampler *made = SDL_CreateGPUSampler(Device, &info);
+		if (made == nullptr) return SharedSampler;
+		// Two threads can make the same one; the second gives way.
+		SDL_GPUSampler *before = nullptr;
+		if (slot.compare_exchange_strong(before, made, std::memory_order_acq_rel)) return made;
+		SDL_ReleaseGPUSampler(Device, made);
+		return before;
+	}
+
+	void TextureTable::SetAnisotropy(uint32_t places) {
+		places = std::clamp(places, 1u, MAXIMUM_ANISOTROPY);
+		if (places == MaterialAnisotropy) return;
+		MaterialAnisotropy = places;
+		// The device keeps one until the frames that read through it are done.
+		for (SDL_GPUSampler *&sampler : MaterialSamplers) {
+			if (sampler != nullptr) SDL_ReleaseGPUSampler(Device, sampler);
+			sampler = nullptr;
 		}
-		return held != nullptr ? held : SharedSampler;
 	}
 
 	bool TextureTable::Initialise(SDL_GPUDevice *device, bool retainSources, size_t maximumBytes) {
@@ -101,6 +117,7 @@ namespace engine::render {
 			ENGINE_ERROR("texture table: sampler: {}", SDL_GetError());
 			return false;
 		}
+		MaterialSamplers.assign(size_t(FADE_STEPS * FADE_LEVELS + 1) * (BIAS_STEPS + 1), nullptr);
 
 		sampler.min_filter = SDL_GPU_FILTER_NEAREST;
 		sampler.mag_filter = SDL_GPU_FILTER_NEAREST;
@@ -359,6 +376,7 @@ namespace engine::render {
 			.FlipbookFrameDurations = image.FlipbookFrameDurations,
 			.FlipbookCumulativeEnds = {},
 			.CellRead = false,
+			.Mean = {},
 			.SourcePixels = {},
 			.CopyStatus = TextureCopyStatus::Unsupported,
 			.Stream = {},
@@ -369,6 +387,7 @@ namespace engine::render {
 			elapsed += duration;
 			entry.FlipbookCumulativeEnds.push_back(elapsed);
 		}
+		entry.Mean = Average(image.Format, image.Width, image.Height, source);
 		if (retainSource) {
 			entry.SourcePixels.assign(source.begin(), source.end());
 			entry.CopyStatus = TextureCopyStatus::Copied;
@@ -496,6 +515,7 @@ namespace engine::render {
 		SDL_EndGPUCopyPass(copy);
 		SDL_SubmitGPUCommandBuffer(command);
 		gpu::ReleaseTransferBuffer(Device, transfer);
+		found->second.Mean = Average(shape.Format, shape.Width, shape.Height, pixels);
 		found->second.Revision = ++ContentGeneration;
 		return true;
 	}
@@ -897,28 +917,34 @@ namespace engine::render {
 	}
 
 	std::optional<glm::vec4> TextureTable::MeanOf(const core::Name &name, core::Name owner) const {
-		std::span<const std::byte> pixels;
-		uint32_t width = 0, height = 0;
-		assets::TextureFormat format = assets::TextureFormat::RGBA8;
 		if (!name.IsValid()) {
-			const assets::TextureData &sheet = DefaultTexture();
-			pixels = sheet.Pixels;
-			width = sheet.Width;
-			height = sheet.Height;
-			format = sheet.Format;
-		} else {
-			const auto found = Textures.find(TextureKey(name, owner));
-			if (found == Textures.end() || found->second.CopyStatus != TextureCopyStatus::Copied) return {};
-			pixels = found->second.SourcePixels;
-			width = found->second.Width;
-			height = found->second.Height;
-			format = found->second.Format;
+			static const std::optional<glm::vec4> SHEET = [] {
+				const assets::TextureData &sheet = DefaultTexture();
+				return Average(sheet.Format, sheet.Width, sheet.Height, sheet.Pixels);
+			}();
+			return SHEET;
 		}
+		const auto found = Textures.find(TextureKey(name, owner));
+		return found == Textures.end() ? std::nullopt : found->second.Mean;
+	}
+
+	std::optional<glm::vec4> TextureTable::Average(
+		assets::TextureFormat format, uint32_t width, uint32_t height, std::span<const std::byte> pixels
+	) {
 		const bool curved = format == assets::TextureFormat::RGBA8,
 				   single = format == assets::TextureFormat::R8;
 		if (!curved && !single && format != assets::TextureFormat::RGBA8_LINEAR) return {};
 		const size_t stride = single ? 1 : 4;
 		if (width == 0 || height == 0 || pixels.size() < size_t(width) * height * stride) return {};
+		static const std::array<float, 256> LINEAR = [] {
+			std::array<float, 256> values{};
+			for (size_t level = 0; level < values.size(); ++level) {
+				const double value = double(level) / 255.0;
+				values[level] =
+					float(value <= 0.04045 ? value / 12.92 : std::pow((value + 0.055) / 1.055, 2.4));
+			}
+			return values;
+		}();
 		constexpr uint32_t MOST = 64;
 		const uint32_t columns = std::min(width, MOST), rows = std::min(height, MOST);
 		glm::dvec4 sum(0.0);
@@ -928,14 +954,10 @@ namespace engine::render {
 				const size_t y = (size_t(row) * 2 + 1) * height / (rows * 2);
 				const std::byte *const texel = pixels.data() + (y * width + x) * stride;
 				for (int channel = 0; channel < 4; ++channel) {
-					if (single && channel == 3) {
-						sum[channel] += 1.0;
-						continue;
-					}
-					const double value = std::to_integer<int>(texel[single ? 0 : channel]) / 255.0;
-					sum[channel] += !curved || channel == 3 ? value
-									: value <= 0.04045		? value / 12.92
-															: std::pow((value + 0.055) / 1.055, 2.4);
+					const auto level = std::to_integer<size_t>(texel[single ? 0 : channel]);
+					sum[channel] += single && channel == 3	 ? 1.0
+									: curved && channel != 3 ? LINEAR[level]
+															 : double(level) / 255.0;
 				}
 			}
 		return glm::vec4(sum / double(columns * rows));

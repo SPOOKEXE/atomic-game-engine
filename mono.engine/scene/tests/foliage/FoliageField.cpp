@@ -10,8 +10,10 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <array>
 #include <limits>
 #include <string>
+#include <utility>
 #include <vector>
 
 TEST_SUITE_ID("engine.scene.foliagefield")
@@ -241,4 +243,76 @@ TEST_CASE("a generated field is rebuilt from its recipe and never saved", "[scen
 	CHECK(scene::BuildFoliage(store) == 1);
 	CHECK(scene::BuildFoliage(store) == 0);
 	scene::RegisterFoliageGenerator(generator, nullptr);
+}
+
+namespace {
+	// The row a component's reader makes of what its writer wrote.
+	template <class Row> Row ThroughBytes(const char *component, const Row &row) {
+		const auto &type = ecs::Components::Describe(ecs::Components::Find(core::Name(component)));
+		core::ByteWriter bytes;
+		type.Write(bytes, &row, 1);
+		Row back;
+		core::ByteReader reader(bytes.Bytes());
+		type.Read(reader, &back, 1);
+		CHECK_FALSE(reader.Failed());
+		return back;
+	}
+}
+
+TEST_CASE("foliage that arrives is held to what a script could set", "[scene][foliage][hostile]") {
+	scene::RegisterSceneClasses();
+	using Species = scene::FoliageSpecies;
+	constexpr std::array<std::pair<float Species::*, const char *>, 14> NUMBERS{{
+		{&Species::ImpostorDistance, "ImpostorDistance"},
+		{&Species::CullDistance, "CullDistance"},
+		{&Species::WindStrength, "WindStrength"},
+		{&Species::WindFlutter, "WindFlutter"},
+		{&Species::AlphaCutoff, "AlphaCutoff"},
+		{&Species::Translucency, "Translucency"},
+		{&Species::Roughness, "Roughness"},
+		{&Species::Spacing, "Spacing"},
+		{&Species::MinimumScale, "MinimumScale"},
+		{&Species::MaximumScale, "MaximumScale"},
+		{&Species::MaximumSlope, "MaximumSlope"},
+		{&Species::AlignToGround, "AlignToGround"},
+		{&Species::Sink, "Sink"},
+		{&Species::ColourVariation, "ColourVariation"},
+	}};
+	for (const float value : {1.0e30f, -1.0e30f}) {
+		INFO("given " << value);
+		ecs::Store store("foliage-hostile");
+		const ecs::Entity instance = store.CreateInstance(scene::FoliageSpeciesClass(), "Pine");
+		Species hostile;
+		hostile.LodDistances.fill(value);
+		for (const auto &[member, property] : NUMBERS) {
+			hostile.*member = value;
+			REQUIRE(store.SetProperty(instance, core::Name(property), &value, sizeof(value)));
+		}
+		const Species back = ThroughBytes("scene.FoliageSpecies", hostile);
+		for (const auto &[member, property] : NUMBERS) {
+			INFO(property);
+			CHECK(back.*member == store.Get<Species>(instance)->*member);
+		}
+		for (const float distance : back.LodDistances)
+			CHECK(distance >= 0.0f);
+
+		const ecs::Entity field = Field(store, "Forest");
+		REQUIRE(store.SetProperty(field, core::Name("Density"), &value, sizeof(value)));
+		scene::FoliageField dense;
+		dense.Density = value;
+		CHECK(
+			ThroughBytes("scene.FoliageField", dense).Density ==
+			store.Get<scene::FoliageField>(field)->Density
+		);
+	}
+
+	// A plant turned no way at all stands upright; its turn has no length to divide by.
+	std::vector<scene::FoliageInstance> plants = Square(2, 1.0f);
+	const std::array<int16_t, 4> turned = plants[1].Rotation;
+	plants[0].Rotation = {};
+	const scene::FoliageBatch batch = scene::MakeFoliageBatch(core::Name("Pine"), plants);
+	REQUIRE(batch.Count() == plants.size());
+	const core::CFrame stands = scene::FoliageInstanceFrame((*batch.Instances)[0]);
+	CHECK((stands.VectorToWorldSpace({0, 1, 0}) - core::Vector3{0, 1, 0}).Magnitude() < 1e-4f);
+	CHECK((*batch.Instances)[1].Rotation == turned);
 }

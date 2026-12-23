@@ -215,6 +215,7 @@ namespace engine::render {
 		// Plants lean along the ground; an updraft does not lift them.
 		frame.Wind.Y = 0.0f;
 		frame.Seconds = State->AnimationSeconds;
+		frame.Impostors = Recording.GraphEnabled(core::Name("impostors"));
 		State->Foliage->Prepare(*State, Live.Command, source, frame);
 	}
 }

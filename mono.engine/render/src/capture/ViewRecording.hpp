@@ -401,6 +401,9 @@ namespace engine::render {
 		PictureLighting
 		LightForwardPicture(const ForwardPicture &picture, const LightingUniforms &lighting) const;
 		bool RecordNodeFoliage(const graph::RunContext &context);
+		bool RecordNodeImpostors(const graph::RunContext &context);
+		// Whether that node has nothing to draw and nothing to bake.
+		bool ImpostorsIdle() const;
 		// The plants of the sun's far map, over the parts already in it.
 		bool RecordFarFoliageShadow(const AtlasQuadrant &region);
 		// The view's projected decals, painted on the surface images. See
@@ -609,6 +612,7 @@ namespace engine::render {
 		// `gbuffer` and `transparent`: the material head and the ordered tail.
 		static void RegisterGeometryNodes(ContextNodeTable<ViewRecording> &nodes);
 		static void RegisterFoliageNodes(ContextNodeTable<ViewRecording> &nodes);
+		static void RegisterImpostorNodes(ContextNodeTable<ViewRecording> &nodes);
 		static void RegisterParticleMeshNodes(ContextNodeTable<ViewRecording> &nodes);
 
 		// `last-frame`, `depth-linearise`, `hzb`, `ssao`, `deferred-lighting`,
