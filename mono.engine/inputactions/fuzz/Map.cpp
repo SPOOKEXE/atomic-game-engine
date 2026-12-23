@@ -55,7 +55,14 @@ extern "C" int LLVMFuzzerInitialize(int *argc, char ***argv) {
 		WriteSeed(directory, "profile.json", 2, WriteProfile(profile));
 		KnownDevices known;
 		known.Calibrations.push_back({"045e:0b13", "Pad", {{"gamepad/stick/left/x", {-0.7f, 0.1f, 0.9f}}}});
+		known.Seats = {{0x1234567890abcdefull, "045e:0b13", 1}, {0, "054c:0ce6", 2}};
+		known.Salt = 0xfedcba0987654321ull;
 		WriteSeed(directory, "devices.json", 3, WriteKnownDevices(known));
+		MapDefinition join = DefaultMap();
+		join.Join = {"Jump", 4, true};
+		WriteSeed(directory, "join.json", 0, WriteMap(join));
+		const auto joined = EncodeMap(join);
+		WriteSeed(directory, "join.map", 1, {reinterpret_cast<const char *>(joined.data()), joined.size()});
 		std::exit(0);
 	}
 	return 0;

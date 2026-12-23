@@ -144,31 +144,46 @@ namespace engine::inputactions {
 			Report("what is known of the devices cannot be saved");
 	}
 
-	void ProfileKeeper::FollowDevices(InputActions &actions, bool moved, double nowSeconds) {
-		if (!Devices.Loaded) {
-			Devices.Loaded = true;
-			std::string text;
-			const ReadResult read = ReadText(Folder / KNOWN_DEVICES_FILE, text);
-			Devices.KeepOld = read == ReadResult::Failed;
-			if (read == ReadResult::Failed) Report("the file of known devices cannot be read");
-			if (read == ReadResult::Read) {
-				std::vector<MapIssue> issues;
-				if (auto known = ParseKnownDevices(text, issues)) Devices.Known = std::move(*known);
-				Devices.KeepOld = !issues.empty();
-				if (!issues.empty())
-					Report(
-						"part of the file of known devices is left out: " + issues.front().Where + " " +
-						issues.front().Message
-					);
-			}
+	void ProfileKeeper::LoadDevices() {
+		if (std::exchange(Devices.Loaded, true)) return;
+		std::string text;
+		const ReadResult read = ReadText(Folder / KNOWN_DEVICES_FILE, text);
+		Devices.KeepOld = read == ReadResult::Failed;
+		if (read == ReadResult::Failed) Report("the file of known devices cannot be read");
+		if (read == ReadResult::Read) {
+			std::vector<MapIssue> issues;
+			if (auto known = ParseKnownDevices(text, issues)) Devices.Known = std::move(*known);
+			Devices.KeepOld = !issues.empty();
+			if (!issues.empty())
+				Report(
+					"part of the file of known devices is left out: " + issues.front().Where + " " +
+					issues.front().Message
+				);
 		}
+		// Not worth a file by itself. It is written with the first thing that is.
+		std::random_device entropy;
+		while (Devices.Known.Salt == 0)
+			Devices.Known.Salt = (static_cast<uint64_t>(entropy()) << 32) | entropy();
+	}
+
+	uint64_t ProfileKeeper::Salt() {
+		LoadDevices();
+		return Devices.Known.Salt;
+	}
+
+	void ProfileKeeper::FollowDevices(InputActions &actions, bool moved, double nowSeconds) {
+		LoadDevices();
 		if (moved) {
 			actions.SetCalibrations(Devices.Known.Calibrations);
+			actions.SetSeats(Devices.Known.Seats);
 			Devices.Revision = actions.CalibrationRevision();
+			Devices.Seats = actions.SeatRevision();
 		}
-		if (actions.CalibrationRevision() != Devices.Revision) {
+		if (actions.CalibrationRevision() != Devices.Revision || actions.SeatRevision() != Devices.Seats) {
 			Devices.Revision = actions.CalibrationRevision();
+			Devices.Seats = actions.SeatRevision();
 			Devices.Known.Calibrations = actions.Calibrations();
+			Devices.Known.Seats = actions.Seats();
 			Devices.Waiting = true;
 			Devices.WriteAt = nowSeconds + WRITE_DELAY_SECONDS;
 		}

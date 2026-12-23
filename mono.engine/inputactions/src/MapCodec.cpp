@@ -112,6 +112,12 @@ namespace engine::inputactions {
 			out.Byte(static_cast<uint8_t>(character));
 		out.Word(MapDefinition::VERSION);
 		out.Text(map.Name);
+		out.Flag(map.Join.has_value());
+		if (map.Join) {
+			out.Text(map.Join->Action);
+			out.Byte(map.Join->Players);
+			out.Flag(map.Join->FirstPadWaits);
+		}
 		out.Word(static_cast<uint32_t>(map.Contexts.size()));
 		for (const ContextDefinition &context : map.Contexts) {
 			out.Text(context.Name);
@@ -174,6 +180,12 @@ namespace engine::inputactions {
 		if (in.Word() != MapDefinition::VERSION) return std::nullopt;
 		MapDefinition map;
 		map.Name = in.Text();
+		if (in.Flag()) {
+			map.Join.emplace();
+			map.Join->Action = in.Text();
+			map.Join->Players = in.Byte();
+			map.Join->FirstPadWaits = in.Flag();
+		}
 		map.Contexts.resize(in.Count(MAXIMUM_CONTEXTS));
 		for (ContextDefinition &context : map.Contexts) {
 			context.Name = in.Text();

@@ -38,6 +38,12 @@ namespace engine::input {
 
 		DeviceAdapter();
 
+		// Makes the fingerprints of the pads that come from now on the ones another run
+		// with this salt made. Without it they are this run's own.
+		void SetSalt(uint64_t salt) {
+			Salt = salt;
+		}
+
 		// Forgets the last frame's events.
 		void BeginFrame();
 

@@ -2,6 +2,7 @@
 #include "Text.hpp"
 
 #include <engine/inputactions/Control.hpp>
+#include <engine/inputactions/Device.hpp>
 #include <engine/inputactions/Map.hpp>
 
 #include <algorithm>
@@ -295,6 +296,7 @@ namespace engine::inputactions {
 				}
 				Contexts();
 				Actions();
+				Join();
 				if (!Report.Fatal) Cycles();
 				if (Report.Fatal) return false;
 				std::ranges::sort(Map.Contexts, {}, &ContextDefinition::Name);
@@ -542,6 +544,20 @@ namespace engine::inputactions {
 						where, "waits longer than " + std::to_string(MAXIMUM_INTERACTION_TICKS) + " ticks"
 					);
 				if (interaction.Count < 2 || interaction.Count > 8) Report.Fail(where, "needs 2 to 8 taps");
+			}
+
+			void Join() {
+				if (!Map.Join) return;
+				if (Map.Join->Players < 2 || Map.Join->Players > MAXIMUM_SLOTS)
+					Report.Fail("join.players", "must be 2 to " + std::to_string(MAXIMUM_SLOTS));
+				const ActionDefinition *action = Map.FindActionUnsorted(Map.Join->Action);
+				if (action == nullptr)
+					Report.Fail("join.action", "names no action '" + Map.Join->Action + "'");
+				else if (std::ranges::none_of(action->Bindings, IsJoinBinding))
+					Report.Fail(
+						"join.action",
+						"needs a binding of one pad button, without a modifier, in '" + Map.Join->Action + "'"
+					);
 			}
 
 			void Contexts() {
@@ -862,6 +878,14 @@ namespace engine::inputactions {
 		return found == Actions.end() ? nullptr : &*found;
 	}
 
+	bool IsJoinBinding(const BindingDefinition &binding) {
+		if (binding.Shape != BindingShape::Control || !binding.Modifiers.empty() || binding.Controls.empty())
+			return false;
+		const ControlDescription *control = DescriptionOf(FindControl(binding.Controls[0]));
+		return control != nullptr && control->Storage == ControlStorage::Digital &&
+			   (control->Device == DeviceKind::Gamepad || control->Device == DeviceKind::Joystick);
+	}
+
 	bool NormalizeMap(MapDefinition &map, std::vector<MapIssue> &issues) {
 		return Normalizer(map, issues).Run();
 	}
@@ -911,6 +935,20 @@ namespace engine::inputactions {
 			if (isRow(row, Indexed("actions", index)))
 				map.Actions.push_back(ReadAction(row, Named("actions", nameOf(row), index), report));
 		});
+		if (const Json *join = fields.Find("join")) {
+			map.Join.emplace();
+			if (join->is_object()) {
+				Fields entry(*join, "join", report);
+				uint32_t players = map.Join->Players;
+				entry.Text("action", map.Join->Action);
+				entry.Whole("players", players, 2, static_cast<uint32_t>(MAXIMUM_SLOTS));
+				entry.Flag("firstPadWaits", map.Join->FirstPadWaits);
+				entry.RefuseTheRest();
+				map.Join->Players = static_cast<uint8_t>(players);
+			} else {
+				report.Fail("join", "must be an object");
+			}
+		}
 		fields.RefuseTheRest();
 		// The meaning is checked even when the reading failed, so an author sees
 		// every issue at once, but only a clean read is returned.
@@ -923,6 +961,13 @@ namespace engine::inputactions {
 		Json root = Json::object();
 		root["version"] = MapDefinition::VERSION;
 		if (!map.Name.empty()) root["name"] = map.Name;
+		if (map.Join) {
+			Json join = Json::object();
+			join["action"] = map.Join->Action;
+			join["players"] = map.Join->Players;
+			if (map.Join->FirstPadWaits) join["firstPadWaits"] = true;
+			root["join"] = std::move(join);
+		}
 		root["contexts"] = Json::array();
 		for (const ContextDefinition &context : map.Contexts) {
 			Json row = Json::object();
@@ -959,6 +1004,7 @@ namespace engine::inputactions {
 		MapDefinition merged;
 		for (const MapDefinition &layer : layers) {
 			if (!layer.Name.empty()) merged.Name = layer.Name;
+			if (layer.Join) merged.Join = layer.Join;
 			for (const ContextDefinition &context : layer.Contexts) {
 				// The context a layer was given for naming none says nothing about
 				// one an earlier layer wrote.

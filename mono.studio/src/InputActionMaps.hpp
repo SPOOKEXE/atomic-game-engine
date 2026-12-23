@@ -69,6 +69,12 @@ namespace studio {
 	// @return False when the new name is taken or is not one.
 	bool RenameAction(engine::inputactions::MapDefinition &map, std::string_view from, std::string_view to);
 
+	// Takes an action away, and the join rule that asked for it.
+	bool RemoveAction(engine::inputactions::MapDefinition &map, std::string_view name);
+
+	// The actions a join rule can ask for.
+	std::vector<std::string> JoinActions(const engine::inputactions::MapDefinition &map);
+
 	// The same for a context, which has no aliases: profiles never name one.
 	bool RenameContext(engine::inputactions::MapDefinition &map, std::string_view from, std::string_view to);
 

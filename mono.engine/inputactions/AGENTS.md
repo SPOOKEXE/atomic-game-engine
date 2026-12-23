@@ -63,6 +63,9 @@ virtual controls. The guide is
 
 ## Formats
 
+- Whose a pad is has three answers in this order: somebody said so (`AssignDevice`, a
+  join), `Seats` remembers it, or the rule of the map or of a lone player gives it one. The
+  last never overrides the others, and `Settled` is where that is kept.
 - `InputNames` is how a name reaches a person: the prompt, the page and a script go through
   it and share the labels' tables. `DisplayOf` alone is the source text. Studio shows that,
   because an author edits it.

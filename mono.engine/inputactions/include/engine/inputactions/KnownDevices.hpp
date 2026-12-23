@@ -1,7 +1,7 @@
 #pragma once
 
 // What one machine remembers about the devices that were plugged into it: how each
-// model of pad really reads.
+// model of pad really reads, and which local player each pad was given to.
 //
 // It is about hardware, so it is one file for every game and every player, beside the
 // profiles and kept by the same `ProfileKeeper`.
@@ -10,6 +10,7 @@
 
 #include <engine/inputactions/Calibration.hpp>
 #include <engine/inputactions/Map.hpp>
+#include <engine/inputactions/Seats.hpp>
 
 #include <cstdint>
 #include <optional>
@@ -28,6 +29,11 @@ namespace engine::inputactions {
 
 		// How the pads of each model really read.
 		std::vector<PadCalibration> Calibrations;
+		// Whose each pad is.
+		std::vector<PadSeat> Seats;
+		// What this machine's fingerprints are salted with, so that they mean nothing on
+		// another, or zero before there is one. The file never has what they were made of.
+		uint64_t Salt = 0;
 
 		// Whether two are the same.
 		bool operator==(const KnownDevices &) const = default;

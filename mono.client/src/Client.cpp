@@ -401,8 +401,11 @@ namespace client {
 			ENGINE_ERROR("the process this client was told to follow has already ended");
 			return false;
 		}
-		if (!Settings.InputProfiles.empty())
+		if (!Settings.InputProfiles.empty()) {
 			InputProfiles = std::make_unique<engine::inputactions::ProfileKeeper>(Settings.InputProfiles);
+			// Before SDL names the first pad, so that the machine knows it again.
+			Input.SaltDevices(InputProfiles->Salt());
+		}
 		Input.EnablePresentationInput();
 		SubmittedMoveTick = SubmittedPoseTick = 0;
 		InputLocalEpoch = InputSequenceEpoch = 0;

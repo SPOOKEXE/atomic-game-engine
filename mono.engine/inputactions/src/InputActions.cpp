@@ -113,12 +113,16 @@ namespace engine::inputactions {
 		MapDefinition merged = MergeMaps(stack);
 		if (!NormalizeMap(merged, issues)) return false;
 		Layers = std::move(layers);
-		if (merged == Merged) return true;
-		Merged = std::move(merged);
+		if (merged != Merged) Install(std::move(merged));
+		return true;
+	}
+
+	void InputActions::Install(MapDefinition merged) {
+		const std::optional<JoinDefinition> before = std::exchange(Merged, std::move(merged)).Join;
 		Revision++;
 		for (SlotState &slot : Slots)
 			slot.PlanDirty = true;
-		return true;
+		if (before != Merged.Join) SeatPads(!Merged.Join);
 	}
 
 	bool InputActions::RemoveLayer(std::string_view owner) {
@@ -138,10 +142,7 @@ namespace engine::inputactions {
 			Layers.clear();
 			merged = DefaultMap();
 		}
-		Merged = std::move(merged);
-		Revision++;
-		for (SlotState &slot : Slots)
-			slot.PlanDirty = true;
+		Install(std::move(merged));
 		return true;
 	}
 
@@ -157,6 +158,12 @@ namespace engine::inputactions {
 	}
 
 	bool InputActions::ActivateSlot(uint8_t slot) {
+		if (!Activate(slot)) return false;
+		TakeSeatsOf(slot);
+		return true;
+	}
+
+	bool InputActions::Activate(uint8_t slot) {
 		if (slot >= Slots.size() || Slots[slot].Active) return false;
 		Slots[slot] = {};
 		Slots[slot].Active = true;
@@ -171,9 +178,12 @@ namespace engine::inputactions {
 		for (DeviceRecord &record : std::span(&Registry.At(0), MAXIMUM_DEVICES)) {
 			if (record.Slot != slot) continue;
 			record.Slot = NO_SLOT;
+			// It waits for somebody, and is not the first player's by default.
+			Settled.set(record.Handle.Index);
 			if (record.Connected) Noticed.Push({record.Handle, DeviceChange::Unassigned, slot});
 		}
 		std::erase_if(Reserved, [slot](const Reservation &kept) { return kept.Slot == slot; });
+		ForgetSeatsOf(slot);
 		StopRumbles(slot);
 		LastUsed[slot] = {};
 		Slots[slot] = {};
@@ -186,7 +196,7 @@ namespace engine::inputactions {
 		return true;
 	}
 
-	bool InputActions::AssignDevice(DeviceHandle device, uint8_t slot) {
+	bool InputActions::MoveDevice(DeviceHandle device, uint8_t slot) {
 		DeviceRecord *record = Registry.Find(device);
 		if (record == nullptr || (slot != NO_SLOT && Slot(slot) == nullptr)) return false;
 		const uint8_t before = record->Slot;
@@ -205,6 +215,7 @@ namespace engine::inputactions {
 			Refresh(slot, false);
 			Gate(Slots[slot]);
 			Noticed.Push({device, DeviceChange::Assigned, slot});
+			if (Slots[slot].Model.empty()) FollowModel(device.Index);
 		}
 		return true;
 	}
@@ -690,11 +701,19 @@ namespace engine::inputactions {
 			if (!same || Slot(kept->Slot) == nullptr) continue;
 			const uint8_t slot = kept->Slot;
 			Reserved.erase(kept);
+			Settled.set(record.Handle.Index);
+			return slot;
+		}
+		// `SeatPads` has a pad's place once it is here.
+		const bool pad = record.Kind == DeviceKind::Gamepad || record.Kind == DeviceKind::Joystick;
+		if (pad && Merged.Join) return NO_SLOT;
+		if (const uint8_t slot = pad ? SeatOf(record, true) : NO_SLOT; slot != NO_SLOT) {
+			Settled.set(record.Handle.Index);
+			Recalled.set(record.Handle.Index);
 			return slot;
 		}
 		const bool alone = std::ranges::count_if(Slots, &SlotState::Active) == 1;
-		const bool shared = record.Kind != DeviceKind::Gamepad && record.Kind != DeviceKind::Joystick;
-		return alone || shared ? uint8_t{0} : NO_SLOT;
+		return alone || !pad ? uint8_t{0} : NO_SLOT;
 	}
 
 	void InputActions::Retire(uint8_t index) {
@@ -716,6 +735,8 @@ namespace engine::inputactions {
 	}
 
 	void InputActions::Arrive(uint8_t index, DeviceRecord record, EventOrigin origin) {
+		Settled.reset(index);
+		Recalled.reset(index);
 		record.Slot = SlotForNew(record);
 		record.Connected = true;
 		Registry.At(index) = std::move(record);
@@ -729,6 +750,7 @@ namespace engine::inputactions {
 		event.Origin = origin;
 		Enqueue(event, 0.0, false);
 		if (held.Slot != NO_SLOT) Noticed.Push({held.Handle, DeviceChange::Assigned, held.Slot});
+		if (Merged.Join) SeatPads();
 	}
 
 	void InputActions::Depart(uint8_t index, EventOrigin origin, double due) {
@@ -1279,12 +1301,18 @@ namespace engine::inputactions {
 		}
 		if (!frame && Session && Session->Device() == event.Device) Session->Take(held);
 		if (owner == NO_SLOT) {
-			if (!frame && event.Kind == PhysicalEventKind::Press)
+			if (!frame && event.Kind == PhysicalEventKind::Press) {
 				Noticed.Push({event.Device, DeviceChange::Activated, NO_SLOT});
+				if (AsksToJoin(event.Control) && std::ranges::count(Joining, event.Device) == 0)
+					Joining.push_back(event.Device);
+			}
 			return;
 		}
 		if (!Slots[owner].Active) return;
-		if (!frame && IsUse(event)) LastUsed[owner] = event.Device;
+		if (!frame && IsUse(event)) {
+			LastUsed[owner] = event.Device;
+			Recalled.reset(index);
+		}
 		if (!frame && Capture(owner, queued)) return;
 		ApplyToSlot(owner, queued, frame);
 	}
@@ -1604,6 +1632,7 @@ namespace engine::inputactions {
 		TickNumber++;
 		TickEnd = elapsedSeconds;
 		InFrame = false;
+		if (!Joining.empty()) LetJoin();
 		if (!Rumbles.empty())
 			std::erase_if(Rumbles, [this](const PlayedRumble &played) { return !StillPlays(played); });
 		for (SlotState &slot : Slots) {

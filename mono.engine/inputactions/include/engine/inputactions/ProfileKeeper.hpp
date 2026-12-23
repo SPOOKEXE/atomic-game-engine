@@ -51,6 +51,10 @@ namespace engine::inputactions {
 		// @param nowSeconds Any clock that only rises.
 		void Follow(uint64_t world, InputActions &actions, double nowSeconds);
 
+		// What this machine salts its devices' fingerprints with, for the host's adapter
+		// before it hears of any. The same in every run once a pad was given to a player.
+		uint64_t Salt();
+
 		// Writes every change that waits, now.
 		void Flush();
 
@@ -76,6 +80,7 @@ namespace engine::inputactions {
 		};
 
 		void FollowDevices(InputActions &actions, bool moved, double nowSeconds);
+		void LoadDevices();
 		void WriteDevices();
 		void Load(uint8_t slot, InputActions &actions, bool renamed);
 		void Write(uint8_t slot);
@@ -91,6 +96,7 @@ namespace engine::inputactions {
 			bool Loaded = false;
 			bool KeepOld = false;
 			uint32_t Revision = 0;
+			uint32_t Seats = 0;
 			bool Waiting = false;
 			double WriteAt = 0.0;
 			//@}

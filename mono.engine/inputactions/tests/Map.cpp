@@ -147,6 +147,27 @@ TEST_CASE("a bad map is refused with the place and the reason", "[inputactions]"
 	refuses(std::string(40, '['), "", "nested deeper");
 	refuses(std::string(MAXIMUM_MAP_BYTES + 1, ' '), "", "larger than");
 	refuses(Actions(R"({"name": "A"}, {"name": "A"})"), "actions.A", "declared twice");
+	const auto joins = [](std::string_view rule, std::string_view binding) {
+		return R"({"version": 1, "join": )" + std::string(rule) +
+			   R"(, "actions": [{"name": "A", "bindings": [)" + std::string(binding) + "]}]}";
+	};
+	refuses(joins("7", ""), "join", "must be an object");
+	refuses(joins(R"({"action": "B"})", ""), "join.action", "names no action 'B'");
+	refuses(
+		joins(R"({"action": "A"})", R"("keyboard/e", "gamepad/trigger/left")"), "join.action", "pad button"
+	);
+	refuses(
+		joins(
+			R"({"action": "A"})",
+			R"({"control": "gamepad/button/south", "modifiers": ["gamepad/button/leftshoulder"]})"
+		),
+		"join.action",
+		"without a modifier"
+	);
+	refuses(joins(R"({"action": "A", "players": 9})", R"("gamepad/button/south")"), "join.players", "");
+	refuses(
+		joins(R"({"action": "A", "seats": 2})", R"("gamepad/button/south")"), "join.seats", "not a field"
+	);
 	refuses(Actions(R"({"bindings": []})"), "actions[0].name", "missing");
 	refuses(Actions(R"({"name": "a/b"})"), "actions[0].name", "not a valid name");
 	refuses(Actions(R"({"name": "A", "type": "Text"})"), "actions.A.type", "Boolean");

@@ -260,3 +260,43 @@ TEST_CASE("what is known of a pad is one file for every game", "[inputactions][p
 	CHECK(folder.Text(file).find("Worn") != std::string::npos);
 	CHECK(folder.Text(file + ".bak").find("[7,") != std::string::npos);
 }
+
+TEST_CASE(
+	"whose a pad is outlives the game, with nothing in the file to know it by", "[inputactions][profile]"
+) {
+	const Scratch folder;
+	const std::string file(KNOWN_DEVICES_FILE);
+	const std::vector<PadSeat> seats{{0xfedcba9876543210ull, "045e:0b13", 1}, {0, "054c:0ce6", 2}};
+	uint64_t salt = 0;
+	{
+		ProfileKeeper keeper(folder.Path);
+		salt = keeper.Salt();
+		CHECK(salt != 0);
+		auto quest = Playing(FIRST);
+		keeper.Follow(1, *quest, 0.0);
+		keeper.Flush();
+		// Nothing to remember is no file.
+		CHECK(folder.Files() == 0);
+		quest->SetSeats(seats);
+		keeper.Follow(1, *quest, 1.0);
+	}
+	CHECK(folder.Files() == 1);
+	{
+		ProfileKeeper keeper(folder.Path);
+		// The same salt, or a pad's fingerprint would be another one.
+		CHECK(keeper.Salt() == salt);
+		auto racer = Playing(OTHER);
+		keeper.Follow(1, *racer, 0.0);
+		CHECK(racer->Seats() == seats);
+		CHECK(keeper.Problem().empty());
+	}
+
+	folder.Put(file, R"({"version": 1, "salt": "not one", "seats": [7, {"player": 3}, {"model": "045e:0b13",
+		"player": 9}, {"fingerprint": "ff", "player": 2}, {"fingerprint": "ff", "player": 3}]})");
+	ProfileKeeper keeper(folder.Path);
+	CHECK(keeper.Salt() != 0);
+	CHECK_FALSE(keeper.Problem().empty());
+	auto quest = Playing(FIRST);
+	keeper.Follow(1, *quest, 0.0);
+	CHECK(quest->Seats() == std::vector<PadSeat>{{0, "045e:0b13", 0}, {0xff, "", 1}});
+}

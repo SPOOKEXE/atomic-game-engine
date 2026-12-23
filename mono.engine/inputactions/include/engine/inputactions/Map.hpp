@@ -298,6 +298,26 @@ namespace engine::inputactions {
 		bool operator==(const ContextDefinition &) const = default;
 	};
 
+	// How a second person joins by a press of their own pad.
+	//
+	// @since v0.28
+	struct JoinDefinition {
+		// The action whose pad buttons ask for it. On a pad that has a player it is an
+		// action like any other.
+		std::string Action;
+		// How many local players there may be, the first included.
+		uint8_t Players = 8;
+		// Whether the first pad waits too, for a game whose first player may be at the
+		// keyboard. Otherwise that player has it.
+		bool FirstPadWaits = false;
+
+		// Whether two are the same.
+		bool operator==(const JoinDefinition &) const = default;
+	};
+
+	// Whether a binding can ask to join: one button of a pad, pressed alone.
+	bool IsJoinBinding(const BindingDefinition &binding);
+
 	// A whole map. Rows are sorted by name once parsed, so two sources with one
 	// meaning are equal.
 	//
@@ -312,6 +332,8 @@ namespace engine::inputactions {
 		std::vector<ContextDefinition> Contexts;
 		// The actions, by name.
 		std::vector<ActionDefinition> Actions;
+		// How people join, or nothing when the game decides that.
+		std::optional<JoinDefinition> Join;
 
 		// One row by name, or null.
 		//@{

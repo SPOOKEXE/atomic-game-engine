@@ -3,11 +3,31 @@
 #include <engine/inputactions/KnownDevices.hpp>
 #include <engine/inputactions/Profile.hpp>
 
+#include <charconv>
 #include <utility>
 
 namespace engine::inputactions {
 
 	using namespace json;
+
+	namespace {
+		// Whole numbers of 64 bits as text: a JSON reader elsewhere may keep only 53.
+		std::string Digits(uint64_t number) {
+			char text[16];
+			const auto end = std::to_chars(std::begin(text), std::end(text), number, 16).ptr;
+			return {std::begin(text), end};
+		}
+
+		void ReadDigits(Fields &fields, const char *name, uint64_t &number, Reporter &report) {
+			std::string text;
+			fields.Text(name, text, 16);
+			if (text.empty()) return;
+			const auto read = std::from_chars(text.data(), text.data() + text.size(), number, 16);
+			if (read.ec == std::errc() && read.ptr == text.data() + text.size()) return;
+			number = 0;
+			report.Fail(fields.At(name), "must be a hexadecimal number");
+		}
+	}
 
 	std::optional<KnownDevices> ParseKnownDevices(std::string_view source, std::vector<MapIssue> &issues) {
 		Reporter report(issues);
@@ -57,6 +77,23 @@ namespace engine::inputactions {
 		const size_t rows = known.Calibrations.size();
 		ClampCalibrations(known.Calibrations);
 		if (known.Calibrations.size() != rows) inner.Fail("calibrations", "names a model twice");
+		ReadDigits(fields, "salt", known.Salt, inner);
+		fields.Rows("seats", MAXIMUM_PAD_SEATS, [&](const Json &row, size_t index) {
+			const std::string where = Indexed("seats", index);
+			if (!row.is_object()) return inner.Fail(where, "must be an object");
+			Fields entry(row, where, inner);
+			PadSeat seat;
+			uint32_t player = 1;
+			ReadDigits(entry, "fingerprint", seat.Fingerprint, inner);
+			entry.Text("model", seat.Model, MAXIMUM_MODEL_BYTES);
+			entry.Whole("player", player, 1, static_cast<uint32_t>(MAXIMUM_SLOTS));
+			entry.RefuseTheRest();
+			seat.Slot = static_cast<uint8_t>(player - 1);
+			known.Seats.push_back(std::move(seat));
+		});
+		const size_t seats = known.Seats.size();
+		ClampSeats(known.Seats);
+		if (known.Seats.size() != seats) inner.Fail("seats", "has a pad twice, or one that says nothing");
 		fields.RefuseTheRest();
 		for (MapIssue &issue : found)
 			report.Warn(std::move(issue.Where), std::move(issue.Message));
@@ -80,6 +117,15 @@ namespace engine::inputactions {
 					 {"high", Shortest(axis.Reach.High)}}
 				);
 			root["calibrations"].push_back(std::move(row));
+		}
+		if (known.Salt != 0) root["salt"] = Digits(known.Salt);
+		root["seats"] = Json::array();
+		for (const PadSeat &seat : known.Seats) {
+			Json row = Json::object();
+			if (seat.Fingerprint != 0) row["fingerprint"] = Digits(seat.Fingerprint);
+			if (!seat.Model.empty()) row["model"] = seat.Model;
+			row["player"] = seat.Slot + 1;
+			root["seats"].push_back(std::move(row));
 		}
 		return root.dump(2, ' ', false, Json::error_handler_t::replace) + "\n";
 	}

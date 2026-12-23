@@ -24,6 +24,7 @@
 #include <engine/inputactions/Map.hpp>
 #include <engine/inputactions/Profile.hpp>
 #include <engine/inputactions/Rumble.hpp>
+#include <engine/inputactions/Seats.hpp>
 #include <engine/inputactions/State.hpp>
 
 #include <array>
@@ -299,8 +300,26 @@ namespace engine::inputactions {
 		// Gives a device to a player, or to nobody with `NO_SLOT`. What it holds
 		// down must be let go before it does anything for its new player.
 		//
+		// A pad's player is remembered in `Seats`, until the pad is given to nobody, the
+		// player to another pad, or the player is removed. A press of the map's join
+		// action does the same.
+		//
 		// @return False for a stale device or a player who is not here.
 		bool AssignDevice(DeviceHandle device, uint8_t slot);
+
+		// Which player each pad was given to, by whoever ran before. A pad goes to its
+		// player as soon as both are here, unless this world has given it to another.
+		void SetSeats(std::vector<PadSeat> seats);
+
+		// What was set or has happened since, and a number that moves when it changes.
+		//@{
+		const std::vector<PadSeat> &Seats() const {
+			return Remembered;
+		}
+		uint32_t SeatRevision() const {
+			return SeatsRevision;
+		}
+		//@}
 
 		// Every device this world has heard of.
 		const DeviceRegistry &Devices() const {
@@ -631,6 +650,33 @@ namespace engine::inputactions {
 		uint8_t SlotForNew(const DeviceRecord &record);
 		void Retire(uint8_t index);
 
+		// Whose a pad is.
+		// `AssignDevice` with nothing remembered.
+		bool MoveDevice(DeviceHandle device, uint8_t slot);
+		// Whether a seat's player already has a pad that it could be about.
+		bool IsTaken(const PadSeat &seat, uint8_t except) const;
+		// The player a pad is remembered for, among those who are here or among those who
+		// are not, or `NO_SLOT`.
+		uint8_t SeatOf(const DeviceRecord &device, bool here) const;
+		void RememberSeat(const DeviceRecord &device, uint8_t before, uint8_t slot);
+		void ForgetSeatsOf(uint8_t slot);
+		void Remember(std::vector<PadSeat> seats);
+		// Gives a pad to the player it is remembered for.
+		void Recall(uint8_t index, uint8_t slot);
+		// `ActivateSlot` with no pad given.
+		bool Activate(uint8_t slot);
+		// Gives a player who has just come the pads that are remembered as theirs.
+		void TakeSeatsOf(uint8_t slot);
+		// Puts every pad nobody decided about where the seats and the map's join rule say.
+		//
+		// @param ruleEnded Whether the map has just lost its rule.
+		void SeatPads(bool ruleEnded = false);
+		bool AsksToJoin(ControlId control) const;
+		// Lets in whoever asked during the last tick.
+		void LetJoin();
+		// Takes over a merged map.
+		void Install(MapDefinition merged);
+
 		// Applying one event to one view.
 		void Apply(const Queued &queued, bool frame);
 		void ApplyToSlot(uint8_t index, const Queued &queued, bool frame);
@@ -671,6 +717,14 @@ namespace engine::inputactions {
 		DeviceRegistry Registry;
 		std::array<Source, MAXIMUM_DEVICES> Sources;
 		std::vector<Reservation> Reserved;
+		std::vector<PadSeat> Remembered;
+		uint32_t SeatsRevision = 0;
+		// Devices whose player was decided by a person, the game or a seat, by index.
+		std::bitset<MAXIMUM_DEVICES> Settled;
+		// Those among them that a seat decided and nobody has used since.
+		std::bitset<MAXIMUM_DEVICES> Recalled;
+		// Pads nobody has that pressed the join action in this tick.
+		std::vector<DeviceHandle> Joining;
 		std::array<SlotState, MAXIMUM_SLOTS> Slots;
 		std::vector<PlayedRumble> Rumbles;
 		std::vector<PadCalibration> Calibrated;

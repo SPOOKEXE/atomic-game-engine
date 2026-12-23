@@ -74,9 +74,12 @@ export type InputActionDefinition = {
 	toggleable: boolean?,
 	bindings: { string | InputBindingDefinition }?,
 }
+-- How a pad without a player joins: by a button of `action`, up to `players` of them.
+export type InputJoinDefinition = { action: string, players: number?, firstPadWaits: boolean? }
 export type InputMapDefinition = {
 	version: number?,
 	name: string?,
+	join: InputJoinDefinition?,
 	contexts: { InputContextDefinition }?,
 	actions: { InputActionDefinition }?,
 }
@@ -418,9 +421,16 @@ declare interface InputActionDefinition {
 	toggleable?: boolean;
 	bindings?: (string | InputBindingDefinition)[];
 }
+// How a pad without a player joins: by a button of `action`, up to `players` of them.
+declare interface InputJoinDefinition {
+	action: string;
+	players?: number;
+	firstPadWaits?: boolean;
+}
 declare interface InputMapDefinition {
 	version?: number;
 	name?: string;
+	join?: InputJoinDefinition;
 	contexts?: InputContextDefinition[];
 	actions?: InputActionDefinition[];
 }

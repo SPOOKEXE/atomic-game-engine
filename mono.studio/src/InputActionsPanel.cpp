@@ -193,12 +193,9 @@ namespace studio {
 				}
 				if (ImGui::BeginPopupContextItem()) {
 					if (ImGui::Selectable("Remove action"))
-						edit =
-							MapEdit{"Remove an input action", [name = action.Name](MapDefinition &map) {
-										return std::erase_if(map.Actions, [&](const ActionDefinition &row) {
-												   return row.Name == name;
-											   }) > 0;
-									}};
+						edit = MapEdit{"Remove an input action", [name = action.Name](MapDefinition &map) {
+										   return RemoveAction(map, name);
+									   }};
 					ImGui::EndPopup();
 				}
 				ImGui::TableNextColumn();
@@ -267,6 +264,48 @@ namespace studio {
 				ImGui::PopID();
 			}
 			ImGui::EndTable();
+			return edit;
+		}
+
+		// How people join: by which action, how many, and whether the first pad waits.
+		Edited DrawJoin(const InputActionsPanel &panel) {
+			Edited edit;
+			const std::optional<JoinDefinition> &held = panel.Rows.Join;
+			const auto change = [&](std::function<void(MapDefinition &)> how) {
+				edit = MapEdit{"Change how players join", [how = std::move(how)](MapDefinition &map) {
+								   how(map);
+								   return true;
+							   }};
+			};
+			ImGui::SetNextItemWidth(engine::ui::Scaled(160.0f));
+			if (ImGui::BeginCombo("Join action", held ? held->Action.c_str() : "none")) {
+				if (ImGui::Selectable("none", !held) && held)
+					change([](MapDefinition &map) { map.Join.reset(); });
+				for (const std::string &name : JoinActions(panel.Rows)) {
+					if (!ImGui::Selectable(name.c_str(), held && held->Action == name)) continue;
+					change([name](MapDefinition &map) {
+						if (!map.Join) map.Join.emplace();
+						map.Join->Action = name;
+					});
+				}
+				ImGui::EndCombo();
+			}
+			ImGui::SetItemTooltip("a pad that has no player joins by a button of this action");
+			if (!held) return edit;
+			ImGui::SameLine();
+			ImGui::SetNextItemWidth(engine::ui::Scaled(90.0f));
+			int players = held->Players;
+			if (ImGui::InputInt("Players", &players, 1, 1, ImGuiInputTextFlags_EnterReturnsTrue) &&
+				players != held->Players)
+				change([players](MapDefinition &map) {
+					map.Join->Players =
+						static_cast<uint8_t>(std::clamp(players, 2, static_cast<int>(MAXIMUM_SLOTS)));
+				});
+			ImGui::SameLine();
+			bool waits = held->FirstPadWaits;
+			if (ImGui::Checkbox("First pad waits", &waits))
+				change([waits](MapDefinition &map) { map.Join->FirstPadWaits = waits; });
+			ImGui::SetItemTooltip("for a game whose first player is at the keyboard");
 			return edit;
 		}
 
@@ -966,6 +1005,7 @@ namespace studio {
 								return true;
 							}};
 				if (!panel.Signature.empty()) ImGui::SetItemTooltip("signature %s", panel.Signature.c_str());
+				if (auto changed = DrawJoin(panel)) edit = std::move(changed);
 
 				if (ImGui::BeginTable(
 						"##split", 2, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV

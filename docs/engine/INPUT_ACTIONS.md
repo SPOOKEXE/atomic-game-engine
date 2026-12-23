@@ -165,7 +165,39 @@ devices, up to a frame earlier.
 
 A `player` argument is a local player from 1 to 8. `AddLocalPlayer` makes one and
 `AssignDevice` gives them a pad. `DeviceActivated` says that somebody pressed a
-device that is nobody's, which is how a second player joins.
+device that is nobody's.
+
+## Joining
+
+A map can let a second person in by itself:
+
+```json
+"join": {"action": "Ready", "players": 4}
+```
+
+The first pad is the first player's and every other pad waits. A press of a pad button that
+`Ready` is bound to adds a local player and gives them the pad at the next tick, and does
+nothing else, though it is held on. `DeviceAssigned` tells the game. `players` is how many
+there may be, 8 without it. `"firstPadWaits": true` leaves the first pad waiting too, for a
+game whose first player is at the keyboard.
+
+Only a button counts, by itself: a trigger, a stick or a binding with `modifiers` does not
+ask to join. Without `join` a pad is the first player's while there is one player, and waits
+for `AssignDevice` once there are more.
+
+A pad keeps its player:
+
+| After | Whose the pad is |
+|---|---|
+| It was unplugged and is back | the same player's |
+| The game was closed and runs again | the same player's as soon as that player is here: added by the game, or by a press of the join action |
+| Another pad was given to that player before this one was touched | nobody's, and it may join |
+| `RemoveLocalPlayer`, or `AssignDevice` to nobody | nobody's, and it is not remembered |
+
+`devices.json` beside the players' [changes](#what-a-player-changes) holds this for every
+game on the machine. A pad with a serial number is known by a salted hash of it, which means
+nothing on another machine. Two pads of one model without one cannot be told apart, and take
+that model's players in the order they come.
 
 `OpenControls` publishes an on-screen control. The engine's own thumbstick and jump
 button do that, so `Move` and `Jump` hear them as they hear a pad.

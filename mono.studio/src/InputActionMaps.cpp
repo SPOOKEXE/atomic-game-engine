@@ -145,6 +145,7 @@ namespace studio {
 		std::erase(action->Aliases, std::string(to));
 		if (action->Aliases.size() < MAXIMUM_ALIASES) action->Aliases.push_back(old);
 		action->Name = to;
+		if (map.Join && map.Join->Action == old) map.Join->Action = to;
 		for (ActionDefinition &other : map.Actions) {
 			for (BindingDefinition &binding : other.Bindings) {
 				if (binding.Shape == BindingShape::Action)
@@ -152,6 +153,22 @@ namespace studio {
 			}
 		}
 		return true;
+	}
+
+	bool RemoveAction(MapDefinition &map, std::string_view name) {
+		const std::string gone(name);
+		if (std::erase_if(map.Actions, [&](const ActionDefinition &row) { return row.Name == gone; }) == 0)
+			return false;
+		if (map.Join && map.Join->Action == gone) map.Join.reset();
+		return true;
+	}
+
+	std::vector<std::string> JoinActions(const MapDefinition &map) {
+		std::vector<std::string> names;
+		for (const ActionDefinition &action : map.Actions) {
+			if (std::ranges::any_of(action.Bindings, IsJoinBinding)) names.push_back(action.Name);
+		}
+		return names;
 	}
 
 	bool RenameContext(MapDefinition &map, std::string_view from, std::string_view to) {
