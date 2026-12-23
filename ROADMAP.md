@@ -114,17 +114,17 @@ ENGINE:
 RENDERING:
 - [_] 2D Particle Emitters (no physics ones)
 - [x] R3 (material graphs, instances and permutation control)
-- [_] R4 (projected decals and mesh-particle effect authoring)
+- [x] R4 (projected decals and mesh-particle effect authoring)
 - [x] C03 (Reusable graph assets, versioning, and live replacement)
 - [_] more imagegraph implementation work (2D images, 3D mesh projection - textures/editable-image)
 - [_] idea: for the LOD system, could we make support for the imagegraph with rescaled and resampled images (like normal, roughness, color, etc) maps as part of the LOD? this way far away we simplify textures used and reduce memory pressure (stream lower quality from cpu to gpu in update polls with prediction).
 - [_] `New Terrain improvements are now in Early Access. Signed Distance Fields for smoother terrain, Virtual Texturing for sharper materials at far distances, and Projected Decals that follow terrain's every curve.` This Roblox update could be a really nice feature which can be used in more complex demos.
 - [_] Build towards real-time raytracing features. Reduce precision on further objects or simplify their renderer down so it at least looks good. Look at farcry island? forgot what demo it was but a very luscious green island with render distance in hundreds of kilometers and you can see all the trees and all on the island.
-- [_] Was thinking how we can make the render graph more convenient and conventional. Need ways to mark recursivity in renders (e.g. portals, mirrors, etc), and showing them in graph and making them editable - i.e. modular.
+- [x] Was thinking how we can make the render graph more convenient and conventional. Need ways to mark recursivity in renders (e.g. portals, mirrors, etc), and showing them in graph and making them editable - i.e. modular.
 - [_] R5 (HLOD, imposters & foliage authoring)
-- [_] Octahedral impostors for any mesh, and six-view cards for boxy props, with lighting, shadows, depth and a shared atlas ([plan](docs/system-plans/impostors.md)).
+- [_] Octahedral impostors for any mesh, with lighting, shadows, depth and a shared atlas ([plan](docs/system-plans/impostors.md)).
 - [_] add two render graph nodes for: `path tracing` and `ray tracing` as built-in extras with mixed scales (upsampling? dlss support? amd one? etc.) and add presets to use them.
-- [_] godot's render graphs (design-wise, separate into layers)
+- [x] godot's render graphs (design-wise, separate into layers)
 - [_] 2D & PSEUDO & ORTHOG & 3D view graph modes (also allow for orthogonal views/projections)
 - [_] could we try some minecraft shaders / pbr texture packs as test items? maybe upload to my cdn and then load it and ill check if it works
 - [_] water ripples from wind along water (native water sim dependency)
