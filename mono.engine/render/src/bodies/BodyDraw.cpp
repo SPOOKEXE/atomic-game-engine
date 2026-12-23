@@ -284,11 +284,9 @@ namespace engine::render {
 		};
 		for (glm::vec4 &plane : uniforms.Planes)
 			plane /= std::max(glm::length(glm::vec3(plane)), 1e-12f);
+		const scene::Viewer afar = viewer.Afar();
 		uniforms.Eye = {
-			viewer.Position.X,
-			viewer.Position.Y,
-			viewer.Position.Z,
-			BODY_DETAIL_RADII / viewer.DistanceScale()
+			afar.Position.X, afar.Position.Y, afar.Position.Z, BODY_DETAIL_RADII / afar.DistanceScale()
 		};
 		uniforms.Counts = {Capacity, 0, 0, 0};
 		for (uint32_t shape = 0; shape < Rows.size(); ++shape) {

@@ -184,6 +184,14 @@ namespace engine::scene {
 		return 1.0f / std::max(Zoom * HALF_REFERENCE, 1e-3f);
 	}
 
+	Viewer Viewer::Afar() const {
+		// Metres. A float this large steps by 65 kilometres, so what is subtracted from it
+		// does not show, and its square is still far from the largest one.
+		constexpr float AFAR = 1e12f;
+		if (!(Back > 0.0f)) return *this;
+		return {.Position = {0.0f, AFAR, 0.0f}, .Back = AFAR, .Zoom = Zoom * (AFAR / Back)};
+	}
+
 	core::Ray
 	CameraRay(const core::CFrame &frame, const Camera &camera, float aspectRatio, core::Vector2 point) {
 		const float half = HasVanishingPoint(camera) ? std::tan(camera.FieldOfViewRadians * 0.5f)

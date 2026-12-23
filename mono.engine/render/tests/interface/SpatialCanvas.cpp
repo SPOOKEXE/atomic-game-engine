@@ -416,6 +416,27 @@ TEST_CASE("a billboard's canvas is studs against the camera, resolved every fram
 		world.Data.SetResource(engine::scene::ActiveCamera{});
 		REQUIRE(ResolveSpatialCanvases(world.Data, world.Display, &camera, &frame) == 1);
 		CHECK(world.Resolved(collector)->Size == canvas->Size);
+
+		// A flat camera shows 24 metres on 900 pixels from any distance, which is what a
+		// lens of 70 degrees sees from 17.1.
+		const auto face = world.Collector("SurfaceGui", part);
+		engine::gui::Surface surface;
+		surface.On = engine::gui::Face::Back;
+		surface.MaxDistance = billboard.MaxDistance = 18.5f;
+		world.Data.Set(face, surface);
+		world.Data.Set(collector, billboard);
+		camera.Projection = engine::scene::CameraProjection::Orthographic;
+		camera.OrthographicSize = 24.0f;
+		for (const float stand : {40.0f, 1990.0f}) {
+			INFO("camera " << stand + 10.0f << " metres away");
+			const CFrame far(Vector3{0.0f, 0.0f, stand});
+			REQUIRE(ResolveSpatialCanvases(world.Data, world.Display, &camera, &far) == 2);
+			for (const Entity gui : {collector, face}) {
+				CHECK(world.Resolved(gui)->CurrentDistance == Approx(17.1378f).epsilon(1e-4));
+				CHECK(world.Resolved(gui)->Visible);
+			}
+			CHECK(world.Resolved(collector)->Size.X == Approx(75.0f));
+		}
 	}
 }
 
@@ -633,6 +654,20 @@ TEST_CASE("a window pointer projects onto an interactive surface canvas", "[rend
 			&geometryNear
 		)
 	);
+	// A flat camera reaches what it draws from any distance: 7.1 metres here.
+	engine::scene::Camera flatLens;
+	flatLens.Projection = engine::scene::CameraProjection::Orthographic;
+	flatLens.OrthographicSize = 10.0f;
+	flatLens.FarPlane = 4000.0f;
+	for (const float stand : {40.0f, 1990.0f}) {
+		INFO("camera at " << stand);
+		const CFrame flatFrame(Vector3{0.0f, 0.0f, stand});
+		CHECK(
+			engine::render::ResolveSpatialPointer(
+				world.Data, list, world.Display, windowPointer, router, pointer, &flatLens, &flatFrame
+			)
+		);
+	}
 	world.Data.Set(surface, originalCanvas);
 	const CFrame geometryBehind(Vector3{0.0f, 0.0f, -20.0f});
 	CHECK_FALSE(

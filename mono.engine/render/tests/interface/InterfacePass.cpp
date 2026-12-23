@@ -118,7 +118,8 @@ namespace {
 		bool spatial,
 		size_t expectedBatches = 1,
 		uint32_t corner = 0,
-		bool outside = false
+		bool outside = false,
+		float stand = 1
 	) {
 		constexpr uint32_t EXTENT = 8, PITCH_BYTES = 256;
 		const uint32_t side = EXTENT + corner;
@@ -175,7 +176,7 @@ namespace {
 		REQUIRE(pass != nullptr);
 		if (spatial) {
 			core::CFrame camera;
-			camera.Position = {0, 0, 1};
+			camera.Position = {0, 0, stand};
 			const SDL_GPUViewport viewport{float(corner), float(corner), float(EXTENT), float(EXTENT), 0, 1};
 			SDL_SetGPUViewport(pass, &viewport);
 			CHECK(
@@ -339,6 +340,20 @@ TEST_CASE(
 			interface.Submit(list, {8, 8}, {8, 8}, world);
 			CHECK(InterfacePixel(fixture.Render, interface, sampling.Target, true, 1, 8)[3] > .999f);
 			CHECK(InterfacePixel(fixture.Render, interface, sampling.Target, true, 1, 8, true)[3] == 0);
+			// The picture is two metres high with parallel rays, which a lens of 70 degrees
+			// sees from 1.43, wherever its camera stands.
+			for (const float stand : {1.0f, 2000.0f}) {
+				INFO("camera at " << stand);
+				for (const float reach : {1.5f, 1.3f}) {
+					wide.MaxDistance = reach;
+					world.Set(picture.Collector, wide);
+					interface.Submit(list, {8, 8}, {8, 8}, world);
+					const size_t drawn = reach > 1.43f ? 1 : 0;
+					(void)InterfacePixel(
+						fixture.Render, interface, sampling.Target, true, drawn, 0, false, stand
+					);
+				}
+			}
 		}
 	}
 
