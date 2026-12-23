@@ -3838,6 +3838,9 @@ namespace studio {
 					auto &foliage = State->Foliage[view.ParticleWorldName];
 					engine::render::CollectFoliage(store, foliage);
 					view.Foliage = foliage;
+					auto &ground = State->Ground[view.ParticleWorldName];
+					engine::render::CollectTerrain(store, ground);
+					view.Terrain = ground ? &*ground : nullptr;
 					ENGINE_PROFILE_CAT("effect lights and volumes", engine::core::ProfileCategory::Render);
 					static thread_local std::vector<uint32_t> visible;
 					static thread_local std::vector<engine::core::AABB> receivers;

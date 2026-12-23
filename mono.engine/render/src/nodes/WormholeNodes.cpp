@@ -80,6 +80,7 @@
 #include "presentation/GpuCommandIdentity.hpp"
 #include "presentation/IdentityForwarding.hpp"
 #include "resources/GpuHeap.hpp"
+#include "terrain/TerrainDevice.hpp"
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
@@ -1126,6 +1127,14 @@ namespace engine::render {
 						);
 					PrepareFoliagePictures(looks);
 				}
+				if (Input.Source->Terrain != nullptr) {
+					std::array<TerrainLook, CUBE_FACES> looks;
+					for (size_t face = 0; face < CUBE_FACES; ++face)
+						looks[face] = {
+							true, CubeFaceViewProjection(mouthFrame, CubeFace(face), CUBE_NEAR, farPlane)
+						};
+					PrepareTerrainPictures(looks);
+				}
 				EnterNamedPass(CUBE_PASS);
 				const SDL_GPUViewport whole{0, 0, float(cube->Face * CUBE_FACES), float(cube->Face), 0, 1};
 				// Alpha 0 where nothing was drawn: the lens shows the sky there.
@@ -1166,6 +1175,7 @@ namespace engine::render {
 					}
 					DrawWorldInto(pass, lighting, 0);
 					State->SecondarySlotMask = {};
+					DrawTerrainPicture(pass, face, lighting, faceFrame);
 					DrawFoliagePicture(pass, face, lighting, faceFrame);
 					if (!PaintCaptureDecals(
 							{.Rows =
@@ -1419,6 +1429,10 @@ namespace engine::render {
 					);
 					PrepareFoliagePictures(std::span(&look, 1));
 				}
+				if (!over && Input.Source->Terrain != nullptr) {
+					const TerrainLook look{true, viewProjection};
+					PrepareTerrainPictures(std::span(&look, 1));
+				}
 				SDL_GPURenderPass *pass = OpenScenePass(
 					layer.Colour,
 					layer.Depth,
@@ -1439,6 +1453,7 @@ namespace engine::render {
 				DrawWorldInto(pass, lighting, 0);
 				State->SecondarySlotMask = {};
 				if (!over) {
+					DrawTerrainPicture(pass, 0, lighting, camera);
 					DrawFoliagePicture(pass, 0, lighting, camera);
 					DrawWaterPicture(pass, camera, lighting, environment, output.Height);
 				}

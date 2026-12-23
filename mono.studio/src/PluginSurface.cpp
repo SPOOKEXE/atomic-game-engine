@@ -499,6 +499,7 @@ namespace studio {
 			case Editor::ToolMode::None:
 			// Roblox has no name for a brush.
 			case Editor::ToolMode::Brush:
+			case Editor::ToolMode::Sculpt:
 			case Editor::ToolMode::PaintMask:
 				return "None";
 			case Editor::ToolMode::Select:

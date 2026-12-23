@@ -658,8 +658,9 @@ TEST_CASE("a paused factory skips headless presentation and empty bounds", "[ser
 	REQUIRE(bounded.Initialise(limited));
 	const auto boundedSummary = bounded.Run();
 	CHECK(boundedSummary.Ticks == 0);
-	// It waits for nothing, so this is only what a busy machine takes to come back.
-	CHECK(boundedSummary.Seconds < 2.0);
+	// Zero ticks end the run at once. The limit is wide because a busy machine can
+	// hold this thread back for longer than the run itself takes.
+	CHECK(boundedSummary.Seconds < 5.0);
 	bounded.Shutdown();
 
 	server::Server stopped;

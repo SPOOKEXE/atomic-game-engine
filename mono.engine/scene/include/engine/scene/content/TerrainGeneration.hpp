@@ -11,9 +11,9 @@
 // and replication never sends them: each machine derives the same ground from
 // the replicated recipe instead.
 //
-// `Terrain::Generator` names a height function registered here. Three ship
-// built in (`Flat`, `Hills`, `Ridges`); a game may register more before its
-// worlds tick. An unregistered name generates nothing, like an invalid one.
+// `Terrain::Generator` names a height function registered here. Four ship
+// built in (`Flat`, `Hills`, `Ridges`, `Island`); a game may register more before
+// its worlds tick. An unregistered name generates nothing, like an invalid one.
 //
 // @tier L7 · shared
 
@@ -95,8 +95,9 @@ namespace engine::scene {
 	// horizontal plane is wanted; a present chunk is kept until it is half a
 	// chunk further than that, so a viewer on a border does not rebuild it every
 	// tick. Missing chunks are built nearest first, at most `maxBuilds` per
-	// call. When the recipe does not `GeneratesGround`, or names no registered
-	// generator, every chunk is removed and nothing is built.
+	// call. Smooth ground costs two of them for a square and one more for each
+	// height of 32 voxels somebody edited there. When the recipe does not `GeneratesGround`, or names no
+	// registered generator, every chunk is removed and nothing is built.
 	//
 	// @param store     The world.
 	// @param maxBuilds Most chunks built by this call.

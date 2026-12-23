@@ -375,6 +375,7 @@ namespace engine::render {
 		view.Bodies = frame.Bodies;
 		view.Foliage = frame.Foliage;
 		view.FoliageBenders = frame.FoliageBenders;
+		view.Terrain = frame.Terrain ? &*frame.Terrain : nullptr;
 		view.BodyObstacles = &frame.BodyObstacles;
 		view.Bakes = frame.Bakes;
 		view.RainExposureExtentMetres = frame.RainExposureExtentMetres;
@@ -557,6 +558,7 @@ namespace engine::render {
 		CollectFoliage(store, frame.Foliage);
 		frame.FoliageBenders.clear();
 		if (!frame.Foliage.empty()) CollectFoliageBenders(store, frame.FoliageBenders);
+		CollectTerrain(store, frame.Terrain);
 
 		frame.Lighting = scene::LightingOf(store);
 		CollectWeatherSimulationLayer(store, frame, newWorld);

@@ -623,6 +623,7 @@ namespace studio {
 			Skinned("Effect Timeline", [&] { DrawEffectTimelinePanel(); });
 			Skinned("World Streaming", [&] { DrawWorldStreaming(); });
 			Skinned("Foliage", [&] { DrawFoliagePanel(); });
+			Skinned("Terrain", [&] { DrawTerrainPanel(); });
 			Skinned("Virtual Devices", [&] { DrawVirtualDevices(); });
 			Skinned("Vegetation", [&] { DrawVegetation(); });
 			Skinned("Physics Settings", [&] { DrawPhysicsSettings(); });
@@ -1713,6 +1714,7 @@ namespace studio {
 			{"effectTimeline", "Effect Timeline", &ShowEffectTimeline},
 			{"worldStreaming", "World Streaming", &ShowWorldStreaming},
 			{"foliage", "Foliage", &ShowFoliage},
+			{"terrain", "Terrain", &ShowTerrain},
 			{"virtualDevices", "Virtual Devices", &ShowVirtualDevices},
 			{"vegetation", "Vegetation", &ShowVegetation},
 			{"physicsSettings", "Physics Settings", &ShowPhysicsSettings},

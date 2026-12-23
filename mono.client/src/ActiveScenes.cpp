@@ -93,6 +93,9 @@ namespace client {
 		view.FoliageBenders = scene == nullptr || scene->Frame == nullptr
 								  ? std::span<const engine::render::FoliageBender>{}
 								  : scene->Frame->FoliageBenders;
+		view.Terrain = scene == nullptr || scene->Frame == nullptr || !scene->Frame->Terrain
+						   ? nullptr
+						   : &*scene->Frame->Terrain;
 		if (scene == nullptr) return;
 		view.Wind = scene->View.Wind;
 		// The weather's falling rain and what it wets, as the scene's camera

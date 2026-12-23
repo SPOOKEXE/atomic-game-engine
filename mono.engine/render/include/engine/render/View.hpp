@@ -19,6 +19,7 @@
 #include <engine/render/capture/DataCapture.hpp>
 #include <engine/render/foliage/FoliageView.hpp>
 #include <engine/render/presentation/PresentationDamage.hpp>
+#include <engine/render/terrain/TerrainView.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/environment/CloudDensity.hpp>
@@ -562,6 +563,8 @@ namespace engine::render {
 		std::span<const FoliageFieldView> Foliage;
 		// Borrowed: who walks through them, from `CollectFoliageBenders`.
 		std::span<const FoliageBender> FoliageBenders;
+		// Borrowed: the world's smooth ground, from `CollectTerrain`, or none.
+		const TerrainView *Terrain = nullptr;
 		// The wind at the eye in metres a second, which bends them. Without one they
 		// feel half of what drives the lighting's cloud layer.
 		std::optional<core::Vector3> Wind;

@@ -86,6 +86,8 @@ namespace engine::render {
 		float AimFocus();
 		// Widens the sun's domain by the plants near the eye.
 		void FitFoliageShadow();
+		// And by the smooth ground near it.
+		void FitTerrainShadow();
 
 		// Splits the camera's order into its plain, mirror and blended runs.
 		void PartitionCameraRows();
@@ -106,6 +108,8 @@ namespace engine::render {
 		void PrepareEffects();
 		// Culls the view's plants for the camera and the sun's maps.
 		void PrepareFoliage();
+		// Moves the ground's work along and lists its chunks for the same eyes.
+		void PrepareTerrain();
 		void PrepareShadowsAndInterface();
 
 		// Points the colour, window and depth targets at this view's textures and

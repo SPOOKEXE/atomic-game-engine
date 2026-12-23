@@ -12,7 +12,8 @@
 // | `name-id` | rule 4 | `core::Name::Id()` reaching a serialiser |
 // | `public-header` | §3 | a header in `include/` unreachable from external or application demand |
 // | `unity-name` | none | two sources in one unity batch defining the same private name |
-// | `suite-id` | none | a test file the test runner would refuse for having no `TEST_SUITE_ID` |
+// | `suite-id` | none | a test file the test runner would refuse: no `TEST_SUITE_ID`, or one another file has
+// |
 //
 // `unity-name` is a build rule rather than an architecture one: it guards the
 // `release` and `ci` presets, which concatenate sources, from a name that
@@ -210,6 +211,7 @@ namespace sourcecheck {
 	// and no `TEST_SUITE_ID`, where the module's `CMakeLists.txt` calls
 	// `mono_add_library` or `mono_add_tests`. Those are the binaries the runner
 	// asks for their suites, and one such file makes the binary refuse to answer.
+	// The same goes for a name that an earlier file already declares.
 	// Other test programs, such as `mono.complexsims/tests`, are left alone.
 	//
 	// There is no waiver, because the runner would not honour one.

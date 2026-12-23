@@ -1,0 +1,110 @@
+#pragma once
+
+// What grid ground and smooth ground share when they follow the viewers.
+//
+// @tier L7 · shared
+
+#include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Entity.hpp>
+#include <engine/scene/content/TerrainGeneration.hpp>
+#include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/terrain/SmoothTerrain.hpp>
+
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <span>
+#include <vector>
+
+namespace engine::ecs {
+	class Store;
+}
+
+namespace engine::scene::detail {
+	// A square of ground, counted in squares from the world's zero.
+	struct GroundSquare {
+		int32_t X = 0;
+		int32_t Z = 0;
+		auto operator<=>(const GroundSquare &) const = default;
+	};
+
+	// How ground is cut into squares and which of them are wanted.
+	struct GroundSquares {
+		// Metres.
+		//@{
+		double Extent = 64.0;
+		double Reach = 0.0;
+		//@}
+		// The most of them there are at once, those nearest a viewer.
+		size_t Most = MAX_TERRAIN_CHUNKS;
+		// What the chunk of a square must have been built from. Zero wants none.
+		std::function<uint64_t(const GroundSquare &)> Signature;
+		// Makes a chunk. False when the store refused it.
+		std::function<bool(const GroundSquare &, uint64_t signature)> Build;
+		// Called once with the squares of this call, nearest first, before the first
+		// is built: work for several threads. May be empty.
+		std::function<void(std::span<const GroundSquare>)> Prepare{};
+		// What building a square takes of `budget`. Empty is one each.
+		std::function<size_t(const GroundSquare &)> Cost{};
+		// Whether things collide with a chunk yet. The one it replaces stays until
+		// then. Empty is at once.
+		std::function<bool(ecs::Entity)> Solid{};
+		// Called when a square's old chunk has gone and its new one is solid.
+		std::function<void(const GroundSquare &)> Replaced{};
+	};
+
+	// Keeps the chunks round the viewers and takes the others away. A chunk whose
+	// signature is old stays until its new one is built, so nothing falls through
+	// ground that is being edited.
+	//
+	// @param terrain   Their parent, or none to take every chunk away.
+	// @param budget    What this call may build, in `Cost`, nearest first. At least one
+	//                  chunk is built, and always those a viewer stands on.
+	// @return How many chunks were built or taken away.
+	size_t StreamGround(ecs::Store &store, ecs::Entity terrain, const GroundSquares &squares, size_t budget);
+
+	// Makes one chunk: a part of its own that collides as its mesh.
+	//
+	// @param centre Metres from the world's zero.
+	// @param drawn  Whether the part is also what is seen.
+	bool MakeGroundChunk(
+		ecs::Store &store,
+		ecs::Entity terrain,
+		const TerrainChunk &chunk,
+		const std::array<double, 3> &centre,
+		const core::Vector3 &halfExtent,
+		EditableMeshGeometry geometry,
+		bool drawn
+	);
+
+	// Squares of smooth ground that collide. Physics stops a world for good at 1024
+	// editable meshes, of which a game has some of its own and a square being
+	// replaced has two.
+	inline constexpr size_t MAXIMUM_SMOOTH_SQUARES = 512;
+
+	// Edits at more heights than this over one square do not collide above it.
+	inline constexpr size_t MAXIMUM_EDITED_HEIGHTS = 16;
+
+	// The edited ground over one square of 32 voxels, and a little round it.
+	struct TerrainEditedColumn {
+		int32_t X = 0, Z = 0;
+		// Of the bricks. Never zero.
+		uint64_t Signature = 0;
+		// The heights an edit reaches, in chunks, lowest first. A list and not a range:
+		// somebody may build a kilometre up. In place, because an edit copies every
+		// column of the world.
+		std::array<int32_t, MAXIMUM_EDITED_HEIGHTS> Lowest{};
+		uint32_t Count = 0;
+
+		std::span<const int32_t> Heights() const {
+			return {Lowest.data(), Count};
+		}
+	};
+	// Of the ground as it is now, in order of X, then Z.
+	std::shared_ptr<const std::vector<TerrainEditedColumn>> TerrainEditedColumnsOf(ecs::Store &store);
+
+	// `StreamTerrain` for smooth ground: its full detail round each viewer, as
+	// parts that collide and are not drawn.
+	size_t StreamSmoothTerrain(ecs::Store &store, ecs::Entity terrain, size_t maxBuilds);
+}

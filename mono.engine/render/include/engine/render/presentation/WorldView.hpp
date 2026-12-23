@@ -181,6 +181,8 @@ namespace engine::render {
 		// The world's plants, as handles to batches that never change.
 		std::vector<FoliageFieldView> Foliage;
 		std::vector<FoliageBender> FoliageBenders;
+		// The world's smooth ground, as handles to bricks that never change.
+		std::optional<TerrainView> Terrain;
 		// Bytes this packet has copied out of the store since it was made. A quiet
 		// collection adds none.
 		//@{
