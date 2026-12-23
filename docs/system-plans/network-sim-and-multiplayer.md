@@ -32,8 +32,9 @@ Nothing above the transport knows whether the network is simulated, so what is t
 | the bytes of a sealed datagram | no | no: keys and connection ids come from the operating system, and a cipher that repeated them would be broken |
 
 The first row is by construction: each decision is a draw indexed by the datagram's number, so no thread can reorder it.
-The third row is the risky one. `engine.replication.reproduction` runs a client and a server twice for every preset on
-both wires and compares datagram times, sizes and the client's rows.
+The third row was the risky one, and it holds. `engine.replication.reproduction` runs a client and a server twice for
+every preset on both wires and compares datagram times, sizes and the client's rows. QUIC needed one thing for it: its
+random draws come from a seed the test gives (`ScheduleSeed`), where a shipped connection asks the operating system.
 
 A run across processes reproduces the first row only. Those scenarios assert outcomes and never equality.
 
@@ -55,6 +56,10 @@ A run across processes reproduces the first row only. Those scenarios assert out
 - **Lab.** One program, `netlab`, holds the in-process scenarios on a virtual clock. Teleports and host failure need real
   processes, so those rows drive the real server from outside with a profile on the client side.
 
+- **No component and no script binding.** A simulated network is a property of a socket and not of a world. A game that
+  could see or set it would behave differently on the network it is being tested on. People reach it through options,
+  Studio, the debug panel and the control tools.
+
 ## Joins and threads
 
 | where | owner | rule |
@@ -75,7 +80,7 @@ A run across processes reproduces the first row only. Those scenarios assert out
 | P4 | inspector: link history, prediction corrections, panel, tools | `engine.replication.linkhistory`, `engine.control.network`, `client.*` contracts |
 | P5 | virtual clients with a profile each, report grouped by network | `tools.loadtest.*` |
 | P6 | Studio play on a profile, inspector in Studio | `studio.playlink` with conditions |
-| P7 | `netlab` and `just netlab`: the scenario matrix, each with an asserted outcome and a report beside the build | the program's own exit code, and a suite that runs the short matrix |
+| P7 | `netlab` and `just network-lab`: the scenario matrix, each with an asserted outcome and a report beside the build | the program's own exit code, `unified.networklab` for the short matrix, `unified.e2e.hostfailover` |
 | P8 | guide, example profile file | `docs/engine/NETWORK_SIMULATION.md`, and a test that parses the example |
 
 ## Scenarios
@@ -89,6 +94,30 @@ A run across processes reproduces the first row only. Those scenarios assert out
 | reproduction | in process | the same scenario twice gives the same report |
 | teleport | real servers | every traveller arrives |
 | host failure | real servers | the world comes back and clients rejoin inside the deadline |
+
+## What the lab found
+
+Fixed, each with a regression test:
+
+- A client whose first QUIC attempt was lost never joined a server that serves only QUIC: the datagram wire was refused
+  and nothing asked QUIC again. `Connector` now does, up to five attempts in all.
+- With `extreme` a crowd's client fell behind without end. A tick was up to 18 datagrams because every unanswered value
+  is offered again, only a whole tick is acknowledged, so none was, and after four seconds the server sent the whole
+  world again, during which nothing moved. The server now cuts the tick until it arrives, hears of the datagrams QUIC
+  dropped, and gets acknowledgements that do not wait for a lost one. Fifty clients on every preset, dev build, seed 1:
+  the worst was 402 ticks of a thirtieth behind and still over 90 a minute later, and is 34 now.
+- Jitter used to shuffle datagrams. It now keeps their order, as a queue does, and `reorder-percent` is what reorders.
+
+Open:
+
+- On `extreme` (20 percent loss and bursts, 600 ms round trip) a connection can go nearly silent for around ten seconds:
+  3 of 12 seeds, mostly while joining. The slowest of ten clients took 33.6 s to join and about 20 s more to be current. QUIC's own retry and rate rules are behind it by the datagram counts. That is
+  deduced and not proved, and nothing in the engine shortens it yet.
+- The server walks a player on with the last move it has. Moves are reliable and ordered, so a lost one shows as a
+  correction until it is sent again: up to 8.8 studs on `poor`, 2.9 on `mobile`,
+  0.05 on `broadband`. Repeating the
+  last few moves in every input message would fix it. That changes the input protocol.
+- Conditions cost is written as a bench job and not measured: the bench preset was not built.
 
 ## Costs to measure
 

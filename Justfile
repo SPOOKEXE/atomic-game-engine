@@ -1814,8 +1814,29 @@ integrated-stress seconds="45" port="45100": (build "server") (build "cdn") (bui
 # WormholeLoop four times round. Reports land in .cache/portal-crowd/.
 [group('stress')]
 [doc("Walk clients through the doors between four worlds, then four times round a loop of two.")]
-portal-crowd clients="64" crossings="6" seconds="300": (build "server") (build "loadtest")
-    ./scripts/portal-crowd-test.sh {{build}} {{clients}} {{crossings}} {{seconds}}
+portal-crowd clients="64" crossings="6" seconds="300" networks="": (build "server") (build "loadtest")
+    ./scripts/portal-crowd-test.sh {{build}} {{clients}} {{crossings}} {{seconds}} "{{networks}}"
+
+# Whole games on simulated bad networks: prediction, congestion, streaming,
+# interruptions, a crowd of clients on every kind of link, teleports between
+# servers and a host that dies. Each one checks what must still be true. The
+# report lands in the build's network-lab/ folder. See
+# docs/engine/NETWORK_SIMULATION.md.
+#
+#   just network-lab
+#   just preset=release network-lab 500
+[group('stress')]
+[doc("Run the multiplayer scenarios on simulated bad networks and write a report.")]
+network-lab clients="200" seed="1": (build "server") (build "loadtest") (build "netlab") (build "test_unified_tests")
+    ./scripts/network-lab.sh {{build}} {{clients}} {{seed}}
+
+# One scenario of the lab on any network, for finding out why.
+#
+#   just network-scenario streaming poor,loss-percent=20
+[group('stress')]
+[doc("Run one network lab scenario on one simulated network.")]
+network-scenario scenario network seed="1": (build "netlab")
+    ./{{build}}/tools/netlab --scenario {{scenario}} --net-profile {{network}} --net-seed {{seed}}
 
 # Loads the authored high-count point, spot, fog and environment course, then
 # proves its sixteen-volume GPU budget. The light collector's receiver-aware
@@ -2638,6 +2659,14 @@ bench-asset-cook samples="5":
     cmake --preset bench > /dev/null
     cmake --build --preset bench --target bench_assetc
     ./.cache/build/bench/bench/bench_assetc --suite tool.assetc.bench.asset-cook --samples {{samples}}
+
+# What a simulated network costs a socket: nothing chosen, a delay, and every
+# condition at once, by datagram.
+[group('bench')]
+[doc("Measure the simulated network's cost for each datagram.")]
+bench-network-conditions samples="11":
+    cmake --build --preset bench --target bench_net
+    ./.cache/build/bench/bench/bench_net --suite engine.net.bench.conditions --samples {{samples}}
 
 # PBR demo-sized automatic LOD build latency.
 [group('bench-render')]
