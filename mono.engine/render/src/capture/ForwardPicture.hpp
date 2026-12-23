@@ -11,7 +11,9 @@
 #include <SDL3/SDL_gpu.h>
 #include <glm/mat4x4.hpp>
 
+#include <cstddef>
 #include <cstdint>
+#include <optional>
 
 namespace engine::render {
 
@@ -24,6 +26,9 @@ namespace engine::render {
 		glm::mat4 ViewProjection{1.0f};
 		// `SurfaceView::TagFilter`, or zero for every row.
 		uint64_t TagFilter = 0;
+		// Its place among the looks `PrepareTerrainPictures` was given, or none for the
+		// view itself.
+		std::optional<size_t> GroundLook{};
 	};
 
 	// One picture the forward shaders draw besides the view itself: a mirror's, or a

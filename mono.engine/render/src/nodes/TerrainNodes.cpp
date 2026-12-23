@@ -64,6 +64,23 @@ namespace engine::render {
 		SDL_PushGPUVertexUniformData(Live.Command, 0, &frame, sizeof(frame));
 	}
 
+	void ViewRecording::DrawGroundMask(
+		SDL_GPURenderPass *pass, const MaskedPicture &picture, uint8_t mark, const core::AABB &within
+	) {
+		if (State->Terrain == nullptr) return;
+		Result.DrawCalls += State->Terrain->DrawMask(
+			*State,
+			Live.Command,
+			pass,
+			picture.GroundLook,
+			picture.ViewProjection,
+			mark,
+			within,
+			PackTargetFormats(SDL_GPU_TEXTUREFORMAT_R8_UNORM, picture.Depth.Format)
+		);
+		State->ActivePipeline = {};
+	}
+
 	void ViewPreparation::FitTerrainShadow() {
 		const View &source = *Input.Source;
 		if (source.Terrain == nullptr || !Recording.GraphEnabled(core::Name("terrain"))) return;

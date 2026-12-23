@@ -287,6 +287,66 @@ TEST_CASE("receiver rules sort a draw list into what each decal may paint", "[re
 		{}
 	);
 	CHECK(plan.ClassesOf(decals[4]) == glm::uvec4{0u});
+
+	// Smooth ground is no row, and the same rules hold for it.
+	const auto grounds = [&](const effects::DecalInstance &decal) {
+		return (plan.ClassesOf(decal)[int(plan.GroundMark() / 32)] >> (plan.GroundMark() % 32) & 1u) != 0;
+	};
+	decals[4].Owner = 90;
+	see({0, 1, 2, 3, 4, 5});
+	const std::array<std::array<bool, 6>, 3> painted{{
+		// decal: scenery characters wet-only not-dry its-own everything
+		{true, false, false, true, true, true},
+		{true, false, true, true, true, true},
+		{true, false, false, false, true, true},
+	}};
+	const std::array<uint64_t, 3> grown{0, WET | 64, DRY};
+	for (size_t ground = 0; ground < grown.size(); ++ground) {
+		plan.Build(decals, visible, rows, order, here, decalWorld, {.Source = 90, .Tags = grown[ground]});
+		for (size_t decal = 0; decal < decals.size(); ++decal) {
+			INFO("ground " << ground << " decal " << decal);
+			CHECK(grounds(decals[decal]) == painted[ground][decal]);
+		}
+		CHECK(plan.Refused() == 0);
+	}
+	// Of parts and ground, a decal of the ground's own paints the ground alone.
+	for (size_t row = 0; row < rows.size(); ++row)
+		CHECK_FALSE(Paints(plan, decals[4], row));
+	// Ground that no decal here tells apart costs no mask, with or without parts.
+	see({0, 5});
+	plan.Build(decals, visible, {}, {}, here, {}, {.Source = 90, .Tags = WET});
+	CHECK(plan.Count() == 0);
+	see({2});
+	plan.Build(decals, visible, {}, {}, here, {}, {.Source = 90, .Tags = WET});
+	CHECK(plan.Count() == 1);
+	CHECK(grounds(decals[2]));
+}
+
+TEST_CASE("a decal is deeper on ground that is drawn off its true place", "[render][decal]") {
+	render::DecalView view = Looking({0.0f, 0.0f, 0.0f});
+	view.Ground = {.Source = 90, .Whole = 40.0f, .Coarse = 60.0f, .VoxelSize = 2.0f};
+	const core::Vector3 ahead = core::Vector3{0.3f, -0.2f, -1.0f}.Unit();
+	effects::DecalFrame frame;
+	frame.Instances = {Decal(ahead * 20.0f), Decal(ahead * 130.0f, 4.0f)};
+	std::vector<render::VisibleDecal> visible;
+	render::SelectDecals(frame, view, visible);
+	REQUIRE(visible.size() == 2);
+	// Full detail is where it is. Past it, half a cell: four metres wide at 60 m and as
+	// much wider as it is further, by the axis it is furthest on.
+	CHECK(visible[0].Slack == 0.0f);
+	const float furthest = 130.0f * std::abs(ahead.Z);
+	CHECK(std::abs(visible[1].Slack - furthest * 2.0f / 60.0f) < 1e-3f);
+	CHECK(visible[1].Bounds.Maximum.Z - visible[1].Bounds.Minimum.Z > 8.0f + 1.9f * visible[1].Slack);
+
+	// Only that asks for the ground to be marked, and no class with it.
+	render::DecalReceiverPlan plan;
+	plan.Build(frame.Instances, visible, {}, {}, {}, {}, view.Ground);
+	CHECK(plan.Count() == 0);
+	CHECK(plan.GroundMark() == render::DecalReceiverPlan::GROUND_BIT);
+	frame.Instances.pop_back();
+	render::SelectDecals(frame, view, visible);
+	plan.Build(frame.Instances, visible, {}, {}, {}, {}, view.Ground);
+	CHECK(plan.GroundMark() == 0);
 }
 
 TEST_CASE("many marked parts share a few classes, and too many paint nothing", "[render][decal]") {

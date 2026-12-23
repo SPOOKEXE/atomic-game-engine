@@ -1185,7 +1185,8 @@ namespace engine::render {
 									   cube->Face,
 									   State->DepthFormat},
 								  .Area = scissor,
-								  .ViewProjection = viewProjection},
+								  .ViewProjection = viewProjection,
+								  .GroundLook = face},
 							 .Colour =
 								 {cube->Colour,
 								  cube->Face * uint32_t(CUBE_FACES),
