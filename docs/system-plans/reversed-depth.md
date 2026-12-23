@@ -74,7 +74,8 @@ Bending plants and new water shaders belong to the left column, if they have lan
   test off or draws wrong. The fixed pull of 2e-6 towards the eye would be a third of the whole depth at 18 km, so it
   becomes a share. The shadow pass uses the same file and must not turn.
 - **Sky test.** `NothingDrawn` becomes exactly 0, with no margin. An older comment said that a cleared D24 reads a
-  little below 1 on Vulkan. That is not checked yet, so the forced D24 run looks at the sky.
+  little below 1 on Vulkan. Measured on an RTX 4090 with driver 620.73: it reads exactly 1, also through a linear
+  filter, and so does D16. `MONO_DEPTH_FORMAT` set to `D24` or `D16` forces a format, and a test runs all three.
 - **Matrices of the sky.** The weather passes use `ClipToEye`, made from `SkyViewProjection`, together with the scene's
   depth. So the sky's matrix is flipped as well, though the sky itself has no depth.
 - **Depth into metres.** Two formulas know the direction by themselves. `CameraDepthAt` in `projection.glsl` swaps `raw`
