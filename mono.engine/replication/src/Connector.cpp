@@ -563,7 +563,10 @@ namespace engine::replication {
 
 		if (!PoseAcknowledgements) Prediction_.Reconcile(Replica_.ConsumedInput());
 
-		Port->Flush(nowSeconds);
+		// **On QUIC the answer goes out with the input, in `Advance`.** One flush
+		// sends the inputs first. Sent here, the answer took the last room in a
+		// full window, which BBR makes every five seconds, and the inputs waited.
+		if (Quic == nullptr || !Joined()) Port->Flush(nowSeconds);
 	}
 
 	net::Link *Connector::Link() {

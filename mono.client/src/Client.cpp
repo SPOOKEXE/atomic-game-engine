@@ -2885,7 +2885,6 @@ namespace client {
 				}
 			});
 
-		Connection->Advance(nowSeconds);
 		if (PumpShards(nowSeconds)) return;
 		PumpPortalSuccessor(nowSeconds, presentationReady);
 		PumpPortalCopies(nowSeconds);
@@ -4097,6 +4096,8 @@ namespace client {
 				SubmitTextChat(engine::core::Clock::Seconds());
 				SubmitToolActivations(engine::core::Clock::Seconds());
 			}
+			// Last, so that all of this frame leaves in this frame.
+			if (Connection != nullptr) Connection->Advance(engine::core::Clock::Seconds());
 		}
 
 		// After the tick and the replica's apply, so what a script set this

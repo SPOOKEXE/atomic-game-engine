@@ -113,6 +113,9 @@ world decided it (layout results, keyboard focus, cameras).
   is also how the audit repairs. Keep that one path.
 - A quiet world sends nothing, and that is not a client falling behind. `ResnapshotAfterTicks` counts only ticks whose
   values went out.
+- A joined QUIC client sends once a tick, in `Connector::Advance`, so a host calls that after it submits. One flush
+  puts inputs before answers. An answer sent earlier in the tick took the last room of a full window from them, and BBR
+  makes the window four packets small every five seconds.
 - When the game takes input without applying it, call `HoldConsumedInput` before `ClearInputs`. Otherwise the client
   drops the input from its prediction and is pulled back.
 - A child whose parent has not arrived waits in `Waiting_`, because its row will not come again.

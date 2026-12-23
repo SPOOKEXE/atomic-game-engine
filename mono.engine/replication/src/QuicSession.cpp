@@ -233,7 +233,7 @@ namespace engine::replication {
 		// The transport's own timers are driven off the tick rather than off a
 		// thread, so a session that is not otherwise sending still has to be
 		// turned over or nothing retransmits and nothing times out.
-		Connection_->Flush(nowSeconds);
+		(void)Flush(nowSeconds);
 		Take();
 	}
 

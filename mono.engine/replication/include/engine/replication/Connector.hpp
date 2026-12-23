@@ -107,11 +107,15 @@ namespace engine::replication {
 
 		// Takes everything waiting, applies it, and acknowledges.
 		//
+		// Call `Advance` after it in the same tick, and after what the tick
+		// submits: a joined QUIC connection sends there, all in one go.
+		//
 		// @param store      The replica world. Written into.
 		// @param nowSeconds The current time.
 		void Poll(ecs::Store &store, double nowSeconds);
 
-		// Advances the link and resets its per-tick budget.
+		// Sends what waits on a QUIC connection, advances the link and resets its
+		// per-tick budget.
 		//
 		// @param nowSeconds The current time.
 		void Advance(double nowSeconds);
