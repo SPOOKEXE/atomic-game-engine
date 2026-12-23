@@ -57,6 +57,7 @@ mono_add_library(client
 		# that conversion is here rather than in `effects`.
 		Engine::effects
 		Engine::inputactions
+		Engine::water
 		Engine::weather
 		Engine::vegetation
 

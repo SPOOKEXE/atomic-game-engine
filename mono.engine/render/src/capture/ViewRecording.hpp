@@ -45,6 +45,7 @@ namespace engine::render {
 	enum class SunMap : uint32_t;
 	class DecalReceiverPlan;
 	struct FoliageLook;
+	struct TerrainLook;
 
 	// The shadow map and the sampler that reads it, or the stand-ins bound where
 	// the real ones do not exist. The pipelines declare both slots and a draw
@@ -345,6 +346,17 @@ namespace engine::render {
 			const FrameUniforms &frame
 		);
 
+		// The same two steps for the smooth ground. See `nodes/TerrainNodes.cpp`.
+		//@{
+		void PrepareTerrainPictures(std::span<const TerrainLook> looks);
+		void DrawTerrainPicture(
+			SDL_GPURenderPass *pass,
+			size_t picture,
+			const LightingUniforms &lighting,
+			const FrameUniforms &frame
+		);
+		//@}
+
 		// One fullscreen triangle into a colour target, named as a graph node.
 		//
 		// @param name         The authored node name, for the timing span.
@@ -381,6 +393,28 @@ namespace engine::render {
 		// Screen-space reflections over the lit image, when the world asks for
 		// them. See `nodes/ReflectionNodes.cpp`.
 		bool RecordNodeScreenSpaceReflections(const graph::RunContext &context);
+		// The water of the view's world over the lit scene, and what an eye under
+		// it sees through. See `nodes/WaterNodes.cpp`.
+		bool RecordNodeWaterSimulate(const graph::RunContext &context);
+		bool RecordNodeWaterSurface(const graph::RunContext &context);
+		bool RecordNodeWaterUnderwater(const graph::RunContext &context);
+		// Makes the world's water ready for the pictures inside this view, before the
+		// first of their passes opens. A pipeline without `water-surface` shows none.
+		void PrepareWaterPictures();
+		// Draws the water one of those pictures sees into its open pass, over what is
+		// opaque there and before anything blended. It writes depth, and leaves the pass
+		// as `PrimeScenePass` does with `frame` pushed.
+		//
+		// @param lighting The picture's, whose `Eye` is where it is seen from.
+		// @param environment The sky to mirror, or an invalid image.
+		// @param height The picture's height in pixels.
+		void DrawWaterPicture(
+			SDL_GPURenderPass *pass,
+			const FrameUniforms &frame,
+			const LightingUniforms &lighting,
+			const Impl::NamedTexture &environment,
+			uint32_t height
+		);
 		// The view's highlights over the image it reads: a mask of the covered
 		// rows, then their fill and outline. See `nodes/HighlightNodes.cpp`.
 		bool RecordNodeHighlights(const graph::RunContext &context);
@@ -403,6 +437,7 @@ namespace engine::render {
 		PictureLighting
 		LightForwardPicture(const ForwardPicture &picture, const LightingUniforms &lighting) const;
 		bool RecordNodeFoliage(const graph::RunContext &context);
+		bool RecordNodeTerrain(const graph::RunContext &context);
 		bool RecordNodeImpostors(const graph::RunContext &context);
 		// Whether that node has nothing to draw and nothing to bake.
 		bool ImpostorsIdle() const;
@@ -410,9 +445,9 @@ namespace engine::render {
 		// @param clear Whether to clear the atlas, all of it, first.
 		// @param casters What it draws, or null for every caster as its mesh.
 		bool RecordWideSunMap(SunMap map, const AtlasQuadrant &region, bool clear, SunCasters *casters);
-		// The plants of a wide map and the parts that cast something simpler than their
+		// The plants and the ground of a wide map and the parts that cast something simpler than their
 		// mesh there, over what is already in it.
-		// @param casters The parts, or null for plants alone.
+		// @param casters The parts, or null for plants and ground alone.
 		bool RecordSimpleCasters(SunMap map, const AtlasQuadrant &region, SunCasters *casters);
 		// The view's projected decals, painted on the surface images. See
 		// `nodes/DecalNodes.cpp`.
@@ -468,6 +503,15 @@ namespace engine::render {
 		// Whether a node that draws over the images it reads, plants among them, has
 		// nothing to draw this frame, so they are as their last writer left them.
 		bool OverpaintIdle(const graph::Node &node);
+
+		// The water of the view's world, or null. `SyncWater` keyed it by the name
+		// its rows came under.
+		const WaterSet *WaterOf() const;
+		// Whether any of it can be on screen, and whether the eye is in it.
+		//@{
+		bool WaterInSight() const;
+		bool EyeInWater() const;
+		//@}
 		// Whether the linear depth a node reads holds no surface at all.
 		bool OverEmptyScene(const graph::Node &node);
 
@@ -620,6 +664,7 @@ namespace engine::render {
 		// `gbuffer` and `transparent`: the material head and the ordered tail.
 		static void RegisterGeometryNodes(ContextNodeTable<ViewRecording> &nodes);
 		static void RegisterFoliageNodes(ContextNodeTable<ViewRecording> &nodes);
+		static void RegisterTerrainNodes(ContextNodeTable<ViewRecording> &nodes);
 		static void RegisterImpostorNodes(ContextNodeTable<ViewRecording> &nodes);
 		static void RegisterParticleMeshNodes(ContextNodeTable<ViewRecording> &nodes);
 

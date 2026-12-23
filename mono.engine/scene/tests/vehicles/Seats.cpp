@@ -114,6 +114,38 @@ TEST_CASE("a seat holds one live character and gives up its capsule", "[scene][s
 	CHECK_FALSE(Sit(store, lot.Passenger, bot));
 }
 
+TEST_CASE("a seated character has its collision group back when it gets up", "[scene][seats]") {
+	Lot lot;
+	ecs::Store &store = lot.Store;
+	const Entity stays = lot.Person(), loses = lot.Person();
+	for (const char *group : {"Red", "Blue"})
+		REQUIRE(RegisterCollisionGroup(store, group) == CollisionGroupStatus::Ok);
+	const auto join = [&](Entity person, const char *group) {
+		Collider *body = store.GetMutable<Collider>(RootOfHumanoid(store, person));
+		REQUIRE(
+			SetCollisionGroup(CollisionGroupsOf(store), *body, core::Name(group)) == CollisionGroupStatus::Ok
+		);
+	};
+	join(stays, "Blue");
+	join(loses, "Red");
+	REQUIRE(Sit(store, lot.Passenger, stays));
+	REQUIRE(Sit(store, lot.Driver, loses));
+
+	// Another group gets the bit of the one that goes.
+	REQUIRE(RemoveCollisionGroup(store, "Red") == CollisionGroupStatus::Ok);
+	REQUIRE(RegisterCollisionGroup(store, "Green") == CollisionGroupStatus::Ok);
+	REQUIRE(RenameCollisionGroup(store, "Blue", "Navy") == CollisionGroupStatus::Ok);
+	REQUIRE(SetCollisionGroupsCollidable(store, "Navy", "Green", false) == CollisionGroupStatus::Ok);
+	for (const auto &[person, group] : {std::pair{stays, "Navy"}, std::pair{loses, "Default"}}) {
+		INFO(group);
+		REQUIRE(ReleaseCharacter(store, person, {}, {}));
+		const Collider &body = *store.Get<Collider>(RootOfHumanoid(store, person));
+		const auto &groups = CollisionGroupsOf(store);
+		CHECK(CollisionGroupOf(store, body) == core::Name(group));
+		CHECK(body.Mask == groups.MaskFor(groups.IndexOf(core::Name(group))));
+	}
+}
+
 TEST_CASE("the driver's seat steers with the intent its occupant walks with", "[scene][seats]") {
 	Lot lot;
 	ecs::Store &store = lot.Store;

@@ -40,6 +40,13 @@ some small assets and wrong for the rest.
 - `Uploader` is the opposite of a fetch: every write origin gets every file. It does not sign or publish.
 - A relay carries a closed list of routes (`Relay.hpp`). A prefix test would let a peer name the origin's other routes.
 
+## Copies for one kind of machine
+
+- `assets/DeliveryProfile.hpp` has the naming rule. A copy is an ordinary manifest asset called `@mobile/NAME`.
+- `Request(name)` picks the copy for `DeliverySettings::Profile` and answers under the plain name. No caller asks for a
+  copy by its own name, so a scene is the same text on every machine.
+- A missing copy is the plain asset, never a failure. `RequestKind` lists authored names only.
+
 ## The cache's byte total only triggers a walk
 
 `ContentCache` keeps a running total that decides whether `MakeRoom` walks the directory. What to evict always comes from

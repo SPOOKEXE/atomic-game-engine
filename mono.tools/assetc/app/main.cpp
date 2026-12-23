@@ -6,6 +6,7 @@
 #include <engine/core/Log.hpp>
 
 #include <assetc/Bake.hpp>
+#include <assetc/Options.hpp>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -50,7 +51,8 @@ int main(int argc, char **argv) {
 	arguments.Value(
 		"imagegraph-output", "NAME", "Select an authored image graph output (required when there are several)"
 	);
-	arguments.Value("only", "SOURCE", "bake one source and its live graph texture closure");
+	arguments.Value("only", "SOURCE", "Bake this source and no other. Give it again for more than one");
+	assetc::DeclareCookOptions(arguments);
 	arguments.Flag("live-imagegraphs", "keep image graphs live as .aimagegraph with exact source textures");
 	arguments.Flag("no-mipmaps", "Skip the mip chain, leaving every texture one level");
 	arguments.Flag("no-copy", "Skip files this cannot bake instead of copying them across");
@@ -104,7 +106,8 @@ int main(int argc, char **argv) {
 		settings.ImageGraphOutput = std::string(*selected);
 
 	settings.LiveImageGraphs = arguments.Has("live-imagegraphs");
-	if (const auto only = arguments.Get("only")) settings.Only = std::string(*only);
+	for (const std::string_view only : arguments.GetAll("only"))
+		settings.Only.emplace_back(only);
 	settings.Input = std::filesystem::path(*input);
 	settings.Output = std::filesystem::path(*output);
 	settings.CopyUnknown = !arguments.Has("no-copy");
@@ -127,18 +130,20 @@ int main(int argc, char **argv) {
 	settings.FlipbookFrames = static_cast<uint16_t>(flipbookFrames);
 
 	std::string failure;
+	if (!assetc::ReadCookOptions(arguments, settings, failure)) {
+		ENGINE_ERROR("assetc: {}", failure);
+		return 2;
+	}
 	const assetc::Report report = assetc::Bake(settings, failure);
 	if (!failure.empty()) {
 		ENGINE_ERROR("{}", failure);
 		return EXIT_FAILURE;
 	}
 
+	// A row that failed is one of the findings, which quiet mode still prints.
 	const bool quiet = arguments.Has("quiet");
 	for (const assetc::Baked &baked : report.Assets) {
-		if (!baked.Failure.empty()) {
-			// Failures remain visible in quiet mode.
-			ENGINE_WARN("assetc: {} - {}", baked.Source, baked.Failure);
-		} else if (!quiet) {
+		if (baked.Failure.empty() && !quiet) {
 			ENGINE_INFO(
 				"assetc: {} -> {} [{}] {} bytes",
 				baked.Source,
@@ -158,5 +163,6 @@ int main(int argc, char **argv) {
 	);
 
 	// Preserve successful outputs, but make any failed row fail the command.
-	return report.Failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+	const bool reported = assetc::FinishCook(arguments, report);
+	return report.Failures == 0 && reported ? EXIT_SUCCESS : EXIT_FAILURE;
 }

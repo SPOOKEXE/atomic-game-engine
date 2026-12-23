@@ -7,7 +7,7 @@ A hook is a named, fixed point in an engine pipeline where a benchmark, test, da
 | Family | Hooks | In a shipped build | Turned on by |
 |---|---|---|---|
 | data-factory | 23 | yes | A live hook connection of a data factory session |
-| render | 16 | yes | `HookSwitch::Ask` on the renderer |
+| render | 17 | yes | `HookSwitch::Ask` on the renderer |
 | physics | 12 | yes | `Store::AskHooks` on the world |
 | replication | 11 | yes | `Store::AskHooks` on the world |
 | test | 20 | no | `TestHook::Arm` in a test or benchmark |
@@ -124,6 +124,7 @@ What each `Renderer::Render` call did: records per world, view, graph node and p
 | `render.shadow` | The shadow maps a frame drew or cleared |
 | `render.surface-capture` | The mirror and portal views a frame captured and the panes it looked up |
 | `render.wormholes` | The lens pass: mouths, pixels, cube texels and table uploads |
+| `render.water` | Water surfaces and the view under them: draws, triangles and uploads |
 | `render.weather` | Weather fields, rays, history, wetness and rain maps |
 | `render.weather-shadow` | The cloud shadow map: dispatches, rebuilds and refusals |
 | `render.weather-simulation` | The stateful weather cells stepped on the device |

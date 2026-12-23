@@ -232,6 +232,11 @@ boundary = "The lens pass: mouths, pixels, cube texels and table uploads"
 
 [[hook]]
 family = "render"
+name = "render.water"
+boundary = "Water surfaces and the view under them: draws, triangles and uploads"
+
+[[hook]]
+family = "render"
 name = "render.weather"
 boundary = "Weather fields, rays, history, wetness and rain maps"
 

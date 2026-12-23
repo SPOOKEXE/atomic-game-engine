@@ -229,6 +229,28 @@ TEST_CASE("owning an entity does not grant a component", "[replication][ownershi
 	CHECK(server.World.Get<Spot>(mine)->X == 5.0f);
 }
 
+TEST_CASE(
+	"a server that applies nothing keeps a client's newest submissions", "[replication][ownership][hostile]"
+) {
+	Server server;
+	const Entity mine = server.World.Create();
+	const Entity theirs = server.World.Create();
+	server.World.Set<Spot>(mine, Spot{1.0f});
+	server.World.Set<Spot>(theirs, Spot{2.0f});
+	server.Owns(mine);
+
+	const std::array<Entity, 2> entities{mine, theirs};
+	for (uint64_t tick = 1; tick <= 1000; tick++) {
+		const std::array<float, 2> values{static_cast<float>(tick), 0.0f};
+		REQUIRE(server.Receive(SpotsFor(entities, values, tick)));
+	}
+	REQUIRE(server.Apply() == ApplyStatus::Ok);
+	CHECK(server.World.Get<Spot>(mine)->X == 1000.0f);
+	CHECK(server.World.Get<Spot>(theirs)->X == 2.0f);
+	// One refused row for each submission that was still there.
+	CHECK(server.Authority_.Stats().Unowned == 128);
+}
+
 TEST_CASE("a component no client may write is refused unread", "[replication][ownership][hostile]") {
 	// A reader takes bytes as they come, and what it costs is up to them. A client
 	// chooses which one runs by naming its component, so only those it may write run.

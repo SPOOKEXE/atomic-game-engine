@@ -1,4 +1,6 @@
 #include <engine/assets/Animation.hpp>
+#include <engine/assets/CompressedAnimation.hpp>
+#include <engine/assets/Mesh.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
@@ -11,6 +13,7 @@
 #include <engine/scene/UpdateCadence.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/characters/Animation.hpp>
+#include <engine/scene/characters/AnimatorSamples.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
 #include <engine/scene/portals/PortalTransfer.hpp>
@@ -19,8 +22,12 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
+#include <string>
+#include <utility>
 #include <vector>
 
 TEST_SUITE_ID("engine.render.animation")
@@ -90,6 +97,20 @@ TEST_CASE("animation evaluation keeps track lists separate between animators", "
 	REQUIRE(render::EvaluateAnimations(store) == 2);
 	CHECK(store.Get<scene::Bone>(first.Bone)->Transform.Position.X == 0);
 	CHECK(store.Get<scene::Bone>(second.Bone)->Transform.Position.X == 12);
+}
+
+// The row is public, so whoever writes it without its reader can leave any byte there.
+TEST_CASE("a track on a layer that does not exist plays on the highest one", "[render][animation]") {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	render::RegisterPresentationComponents();
+	ecs::Store store("animation.unknown-layer");
+	const auto rig = MakeCadencedRig(store);
+	auto *track = store.GetMutable<scene::AnimationTrack>(rig.Track);
+	track->TimePosition = 1;
+	track->Priority = static_cast<scene::AnimationPriority>(200);
+	REQUIRE(render::EvaluateAnimations(store) == 1);
+	CHECK(store.Get<scene::Bone>(rig.Bone)->Transform.Position.X == 4);
 }
 
 // Who sits under an animator and its rig is kept between frames, and a
@@ -648,4 +669,196 @@ TEST_CASE(
 	(void)render::EvaluateAnimations(store);
 	CHECK(store.Get<scene::Bone>(root)->Transform.Position.X == Catch::Approx(3.0f));
 	CHECK(store.Get<scene::Bone>(arm)->Transform.Position.X == Catch::Approx(2.0f));
+}
+
+// A sweep to a sudden change of clip: with an inertialised transition the bone
+// goes on from where it was at the speed it had, and is on the new clip exactly
+// when the time asked for is up.
+TEST_CASE("an inertialised change of clip has no step in place or speed", "[render][animation]") {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	render::RegisterPresentationComponents();
+	const auto run = [](float seconds, float step) {
+		ecs::Store store("animation.inertia");
+		const auto rig = MakeCadencedRig(store);
+		// The first clip moves 4 metres a second along X. The second stands at
+		// Y 2, turned a quarter.
+		assets::AnimationData still;
+		still.Duration = 8;
+		const core::CFrame there =
+			core::CFrame(core::Vector3{0, 2, 0}) * core::CFrame::FromAxisAngle(core::Vector3::YAxis, 1.5f);
+		still.Channels = {{0, {{0, there}, {8, there}}}};
+		REQUIRE(render::RecordAnimation(store, Name("inertia.still"), still));
+		const ecs::Entity clip = store.CreateInstance(ecs::Classes::Find(Name("Animation")), "Still");
+		store.Set(clip, scene::AnimationClip{Name("inertia.still"), Name("cadence.rig")});
+		store.GetMutable<scene::AnimationTrack>(rig.Track)->Inertial = true;
+
+		std::vector<core::CFrame> drawn;
+		// The change comes a tenth of a second in, at any frame rate.
+		const int before = static_cast<int>(std::lround(0.1f / step));
+		const int total = before + static_cast<int>(std::lround(0.6f / step));
+		for (int frame = 0; frame < total; frame++) {
+			store.AdvanceTick(step);
+			scene::AnimationTrack &track = *store.GetMutable<scene::AnimationTrack>(rig.Track);
+			track.TimePosition += step;
+			if (frame == before) {
+				track.Clip = clip;
+				track.TimePosition = 0;
+				if (seconds > 0) scene::RequestTransition(track, seconds);
+			}
+			(void)render::EvaluateAnimations(store);
+			drawn.push_back(store.Get<scene::Bone>(rig.Bone)->Transform);
+		}
+		return drawn;
+	};
+	const auto most = [](const std::vector<core::CFrame> &drawn) {
+		float step = 0;
+		for (size_t frame = 1; frame < drawn.size(); frame++)
+			step = std::max(step, (drawn[frame].Position - drawn[frame - 1].Position).Magnitude());
+		return step;
+	};
+	constexpr float STEP = 1.0f / 120.0f;
+	constexpr size_t CHANGE = 12;
+	const auto cut = run(0.0f, STEP), carried = run(0.3f, STEP);
+	// Cut, the bone jumps the whole 2 metres in a frame. Carried, the fastest
+	// frame is a quintic's: 1.875 times the mean speed of the crossing, on top
+	// of the 4 metres a second it already had the other way.
+	CHECK(most(cut) > 1.9f);
+	CHECK(most(carried) < std::hypot(1.875f * 2.0f / 0.3f, 4.0f) * STEP * 1.02f);
+	// The frame of the change goes on at 4 metres a second along X.
+	const core::Vector3 onward = carried[CHANGE].Position - carried[CHANGE - 1].Position;
+	CHECK(onward.X == Catch::Approx(4.0f * STEP).epsilon(0.05));
+	CHECK(std::abs(onward.Y) < 0.002f);
+	// Speed changes a little a frame, and never by the 4 it would lose in a cut.
+	for (size_t frame = CHANGE + 1; frame + 1 < carried.size(); frame++) {
+		const core::Vector3 change = (carried[frame + 1].Position - carried[frame].Position) -
+									 (carried[frame].Position - carried[frame - 1].Position);
+		INFO("frame " << frame);
+		CHECK(change.Magnitude() / STEP < 1.5f);
+	}
+	// It lands: exactly on the clip after 0.3 seconds, and stays.
+	for (size_t frame = CHANGE + 37; frame < carried.size(); frame++) {
+		CHECK(carried[frame].Position.X == Catch::Approx(0).margin(1e-4));
+		CHECK(carried[frame].Position.Y == Catch::Approx(2).margin(1e-4));
+		CHECK(std::abs(carried[frame].QuaternionY) == Catch::Approx(std::sin(0.75f)).margin(1e-4));
+	}
+	// The path is the clock's, not the frame rate's: the same height at the same
+	// time since the change. Along X the slower run saw the change up to three of
+	// these steps later, so it starts from that much farther on.
+	const auto coarse = run(0.3f, STEP * 4);
+	for (size_t frame = 0; frame < 12; frame++) {
+		INFO("coarse frame " << frame);
+		const core::Vector3 apart =
+			coarse[CHANGE / 4 + frame].Position - carried[CHANGE + frame * 4].Position;
+		CHECK(std::abs(apart.X) < 4.0f * 3.0f * STEP * 1.05f);
+		CHECK(std::abs(apart.Y) < 2e-3f);
+	}
+}
+
+// A clip kept compressed poses within its bound of its keys, its curves reach
+// `AnimatorSamples`, and a track playing in place keeps its travel to itself.
+TEST_CASE("compressed clips, curves and playing in place reach the evaluator", "[render][animation]") {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	render::RegisterPresentationComponents();
+	ecs::Store store("animation.compressed");
+	const auto rig = MakeCadencedRig(store);
+	assets::MeshJoint joint;
+	joint.Name = "Root";
+	assets::AnimationData walk;
+	walk.Duration = 1;
+	assets::AnimationChannel channel{0, {}};
+	assets::AnimationCurve curve;
+	curve.Name = "Contact";
+	for (int key = 0; key <= 30; key++) {
+		const float time = static_cast<float>(key) / 30.0f;
+		channel.Keys.push_back(
+			{time, core::CFrame(core::Vector3{0, 0.2f * std::sin(time * 6.28f), -3 * time})}
+		);
+		curve.Keys.push_back({time, time});
+	}
+	walk.Channels = {channel};
+	walk.Curves = {curve};
+	assets::CompressedAnimation packed;
+	std::string error;
+	const std::vector<assets::MeshJoint> joints{joint};
+	REQUIRE(assets::CompressAnimation(joints, walk, {.MaximumError = 0.002f}, packed, error));
+	REQUIRE(render::RecordAnimation(store, Name("cadence.move"), assets::PlayableClip(std::move(packed))));
+	REQUIRE(render::FindAnimation(store, Name("cadence.move")) != nullptr);
+
+	for (const float time : {0.0f, 0.21f, 0.5f, 0.77f, 1.0f}) {
+		store.GetMutable<scene::AnimationTrack>(rig.Track)->TimePosition = time;
+		(void)render::EvaluateAnimations(store);
+		const core::Vector3 posed = store.Get<scene::Bone>(rig.Bone)->Transform.Position;
+		CHECK(posed.Z == Catch::Approx(-3 * time).margin(0.004));
+		CHECK(posed.Y == Catch::Approx(0.2f * std::sin(time * 6.28f)).margin(0.006));
+		const scene::AnimatorSample *sample = scene::AnimatorSampleOf(store, rig.Animator);
+		REQUIRE(sample != nullptr);
+		REQUIRE(sample->Find(Name("Contact")) != nullptr);
+		CHECK(sample->Find(Name("Contact"))->Value == Catch::Approx(time).margin(0.01));
+		CHECK(sample->Find(Name("Contact"))->Weight == Catch::Approx(1));
+	}
+	store.GetMutable<scene::AnimationTrack>(rig.Track)->InPlace = true;
+	store.GetMutable<scene::AnimationTrack>(rig.Track)->TimePosition = 0.5f;
+	(void)render::EvaluateAnimations(store);
+	const core::Vector3 held = store.Get<scene::Bone>(rig.Bone)->Transform.Position;
+	CHECK(std::abs(held.Z) < 1e-3f);
+	// The travel left out of the pose is still told: three metres a second.
+	const scene::AnimatorSample *sample = scene::AnimatorSampleOf(store, rig.Animator);
+	REQUIRE(sample != nullptr);
+	CHECK(sample->RootVelocity.Z == Catch::Approx(-3).epsilon(0.05));
+}
+
+// A face shaped by clip curves must not jump where a bone would not. What the
+// clips say as a fact, such as a planted foot, changes with the clip.
+TEST_CASE("an inertialised change of clip carries its curves", "[render][animation]") {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	render::RegisterPresentationComponents();
+	ecs::Store store("animation.curves");
+	const auto rig = MakeCadencedRig(store);
+	const auto clip = [&](const char *name, const char *curve, float value) {
+		assets::AnimationData data;
+		data.Duration = 8;
+		data.Channels = {{0, {{0, {}}, {8, {}}}}};
+		data.Curves = {{"jawOpen", {{0, value}, {8, value}}}, {curve, {{0, 1}, {8, 1}}}};
+		REQUIRE(render::RecordAnimation(store, Name(name), data));
+		const ecs::Entity made = store.CreateInstance(ecs::Classes::Find(Name("Animation")), name);
+		store.Set(made, scene::AnimationClip{Name(name), Name("cadence.rig")});
+		return made;
+	};
+	const ecs::Entity open = clip("curves.open", "OnlyBefore", 1), shut = clip("curves.shut", "OnlyAfter", 0);
+	store.GetMutable<scene::AnimationTrack>(rig.Track)->Inertial = true;
+	store.GetMutable<scene::AnimationTrack>(rig.Track)->Clip = open;
+	float last = 1.0f, after = 0.0f;
+	for (int frame = 0; frame < 40; frame++) {
+		store.AdvanceTick(0.01f);
+		scene::AnimationTrack &track = *store.GetMutable<scene::AnimationTrack>(rig.Track);
+		if (frame == 5) {
+			track.Clip = shut;
+			scene::RequestTransition(track, 0.3f);
+		}
+		(void)render::EvaluateAnimations(store);
+		const scene::AnimatorSample *sample = scene::AnimatorSampleOf(store, rig.Animator);
+		REQUIRE(sample != nullptr);
+		const scene::AnimatorCurve *jaw = sample->Find(Name("jawOpen"));
+		REQUIRE(jaw != nullptr);
+		INFO("frame " << frame);
+		CHECK(jaw->Now == Catch::Approx(frame < 5 ? 1 : 0));
+		CHECK(jaw->Value <= last + 1e-5f);
+		// 1.875 times the mean rate is the quintic's fastest.
+		CHECK(last - jaw->Value < 1.875f * 0.01f / 0.3f * 1.05f);
+		last = jaw->Value;
+		if (frame < 5) continue;
+		const scene::AnimatorCurve *gone = sample->Find(Name("OnlyBefore"));
+		const scene::AnimatorCurve *come = sample->Find(Name("OnlyAfter"));
+		REQUIRE(come != nullptr);
+		CHECK(come->Value == Catch::Approx(1));
+		CHECK(come->Weight >= after);
+		CHECK(come->Weight + (gone != nullptr ? gone->Weight : 0.0f) == Catch::Approx(1).margin(1e-4));
+		after = come->Weight;
+	}
+	CHECK(last == Catch::Approx(0).margin(1e-5));
+	CHECK(after == Catch::Approx(1));
+	CHECK(scene::AnimatorSampleOf(store, rig.Animator)->Find(Name("OnlyBefore")) == nullptr);
 }

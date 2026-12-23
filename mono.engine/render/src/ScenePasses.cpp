@@ -18,6 +18,7 @@
 #include "foliage/FoliageDevice.hpp"
 #include "pipeline/GraphHistory.hpp"
 #include "pipeline/RenderCounters.hpp"
+#include "terrain/TerrainDevice.hpp"
 #include "weather/DomeCloudShadows.hpp"
 #include "weather/WeatherFallback.hpp"
 #include "weather/WeatherShadows.hpp"
@@ -1265,8 +1266,11 @@ namespace engine::render {
 		static const core::Name HIGHLIGHTS("highlights");
 		static const core::Name REFLECTIONS("screen-space-reflections");
 		static const core::Name PASSES("authored-passes");
+		static const core::Name WATER("water-surface");
+		static const core::Name UNDERWATER("water-underwater");
 		static const core::Name DECALS("decals");
-		return kind == HIGHLIGHTS || kind == REFLECTIONS || kind == PASSES || kind == DECALS;
+		return kind == HIGHLIGHTS || kind == REFLECTIONS || kind == PASSES || kind == WATER ||
+			   kind == UNDERWATER || kind == DECALS;
 	}
 
 	scene::PassStage ViewRecording::StageOf(const graph::Node &node) {
@@ -1278,9 +1282,14 @@ namespace engine::render {
 	bool ViewRecording::OverpaintIdle(const graph::Node &node) {
 		static const core::Name REFLECTIONS("screen-space-reflections");
 		static const core::Name PASSES("authored-passes");
+		static const core::Name WATER("water-surface");
+		static const core::Name UNDERWATER("water-underwater");
 		static const core::Name FOLIAGE("foliage");
 		if (node.Kind == FOLIAGE)
 			return State->Foliage == nullptr || !State->Foliage->Draws(FoliageEye::Camera);
+		static const core::Name TERRAIN("terrain");
+		if (node.Kind == TERRAIN)
+			return State->Terrain == nullptr || !State->Terrain->Draws(TerrainEye::Camera);
 		static const core::Name IMPOSTORS("impostors");
 		if (node.Kind == IMPOSTORS) return ImpostorsIdle();
 		static const core::Name PARTICLE_MESHES("particle-meshes");
@@ -1302,6 +1311,8 @@ namespace engine::render {
 		if (node.Kind == REFLECTIONS)
 			return State->ScreenSpaceReflections == scene::ScreenSpaceReflectionsQuality::Off ||
 				   !State->Caps.HasCompute || OverEmptyScene(node);
+		if (node.Kind == WATER) return !WaterInSight();
+		if (node.Kind == UNDERWATER) return !EyeInWater();
 		if (node.Kind == DECALS) return !Live.Activity.Decals || OverEmptyScene(node);
 		return !Live.Activity.Highlights;
 	}

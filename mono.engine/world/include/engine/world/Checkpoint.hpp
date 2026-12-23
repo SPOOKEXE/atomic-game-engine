@@ -41,6 +41,9 @@ namespace engine::world {
 
 		// What `Universe::SaveWorld` wrote.
 		std::vector<std::byte> State;
+
+		// For a shard, the last entry of the driver's transfer log that is in it.
+		uint64_t Applied = 0;
 	};
 
 	// One frame's worth of a checkpoint.
@@ -59,6 +62,9 @@ namespace engine::world {
 
 		// The bytes.
 		std::vector<std::byte> Bytes;
+
+		// `Checkpoint::Applied` of the whole one.
+		uint64_t Applied = 0;
 	};
 
 	// Copies the next piece out of a checkpoint.

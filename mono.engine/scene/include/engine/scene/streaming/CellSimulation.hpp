@@ -96,6 +96,8 @@ namespace engine::scene {
 		std::array<double, 3> Origin{};
 		// The numbers of the regions that asked for something then, sorted.
 		std::vector<uint32_t> Held;
+		// Set by whoever adds or removes a cell between two steps. Not saved.
+		bool Edited = false;
 
 		// The entry of one cell, or null.
 		const CellActivity *Find(const world::CellCoordinate &cell) const;

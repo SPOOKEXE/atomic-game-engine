@@ -762,11 +762,12 @@ namespace studio {
 		});
 
 		for (const Command &command : commands) {
-			// Procedural authority, rendering profile, attribute, physics table and plant history are
+			// Procedural authority, rendering profile, attribute, physics table, plant and ground history are
 			// edits local to this editor and not part of the peer protocol.
 			if (command.Kind == CommandKind::ProceduralAuthority ||
 				command.Kind == CommandKind::RenderingProfile || command.Kind == CommandKind::Attribute ||
-				command.Kind == CommandKind::WorldPhysics || command.Kind == CommandKind::Foliage) {
+				command.Kind == CommandKind::WorldPhysics || command.Kind == CommandKind::Foliage ||
+				command.Kind == CommandKind::Terrain) {
 				continue;
 			}
 			if (!command.World.IsValid()) {

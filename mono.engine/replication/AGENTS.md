@@ -16,7 +16,8 @@ L12, `shared` tier. What the server tells a client, and what the client does wit
 ## Connecting
 
 - The server picks the wire. `ConnectorSettings` has no matching field on purpose: two flags that must agree will
-  disagree, and the result is a silent hang. The client tries QUIC, then falls back once (`MAXIMUM_ATTEMPTS`).
+  disagree, and the result is a silent hang. The client tries QUIC, then the datagram wire. A server
+  that turns that away is there, so QUIC is asked again (`MAXIMUM_ATTEMPTS` bounds it).
 - A fallback replaces the whole session (keys, cookie and port) and is logged with the wire and the reason.
   `Advertised` only moves the first attempt: it is an unauthenticated hint.
 - `Listener` admits in this order: drop any non-handshake datagram from a stranger, answer a `Hello` with a cookie and
@@ -27,6 +28,8 @@ L12, `shared` tier. What the server tells a client, and what the client does wit
 - The server's confirmation tag and its signature prove different things. A relay passes the tag, so a test of the
   signature must run two exchanges, as `tests/Admission.cpp` does. A client with a pinned key refuses, never downgrades.
 - A claim that does not verify is dropped before `SetClientPolicy` is asked. A session without keys carries nothing.
+- `Standby` is a second connection that is admitted and sent no world, for a client about to go to another host. A world
+  that comes before the caller claims anything ends it. What it took over goes on through `Connector::ResumeInputs`.
 
 ## Messages
 
@@ -91,8 +94,21 @@ world decided it (layout results, keyboard focus, cameras).
   unconfirmed entry. Part numbers are positions, because parts arrive twice and out of order.
 - Creations, destructions and forgets go on the reliable channel, and values do not. A tick acknowledgement cannot
   repair a lost structural change. A `Structure` message is not gated on its tick and does not count as an applied tick.
+- `Settled` is the newest publication whose changes a client holds all of, left-out rows and `Structure` messages
+  counted, and the rows of `StreamedComponents` it already had left out. Say it in the final part alone. Too low only
+  makes a message late. Too high lets one be heard before the world it names.
+- What a host sends beside the world goes out with `Listener::SendAfterWorld`, or it overtakes the world on a bad network.
+  The client holds it until `Settled` reaches `User::After`. Both ends bound what is held: the server keeps the rest, and
+  a client made to hold more closes the connection.
+- Everything that ends a wait is listed at `Replica::Await`. A new way for a client to change host or world needs its
+  line there and a case in `engine.replication.afterworld`.
 - Hand every refused message to `Authority::Unsent`. A delta rebuilds itself, but a snapshot chunk or a `Structure`
-  message is built once, so a lost refusal is a client that never finishes joining.
+  message is built once, so a lost refusal is a client that never finishes joining. QUIC refuses a datagram only at
+  `Flush`, so `Listener` reads `SessionPort::DroppedAtFlush` after it.
+- A tick is acknowledged whole or not at all, so its size decides whether a lossy link ever answers. `FitTick` cuts it
+  while answers are overdue and adds a message for each answer. A re-snapshot is for when that has failed too.
+- Over QUIC an `Applied` goes at once as a datagram, and the stream repeats the newest. On the stream alone one lost
+  acknowledgement holds back all that follow it.
 - An entity that comes into view did not change, so the dirty bits miss it. It is seeded into the unconfirmed set, which
   is also how the audit repairs. Keep that one path.
 - A quiet world sends nothing, and that is not a client falling behind. `ResnapshotAfterTicks` counts only ticks whose
@@ -101,7 +117,8 @@ world decided it (layout results, keyboard focus, cameras).
   drops the input from its prediction and is pulled back.
 - A child whose parent has not arrived waits in `Waiting_`, because its row will not come again.
 - A created entity goes into the tree once it holds `Structure::Owed` rows, because a script acts on an instance as
-  soon as it sees one. A whole tick is not enough: the budget may leave rows for later ticks.
+  soon as it sees one. A whole tick is not enough: the budget may leave rows for later ticks. Until then
+  `world::IsArriving` says so and script reads of it are nil.
 
 ## Joining
 
@@ -162,7 +179,14 @@ world decided it (layout results, keyboard focus, cameras).
 `Rewind` records past placements and restores nothing. It takes a fractional tick, refuses what it did not record
 instead of using a neighbour, and compensates half the round trip: the input already names its tick.
 
+## Link history
+
+- `LinkHistory` holds running totals, so any window is one subtraction. Never store a rate in it.
+- One thread records and reads it: the owner of the session. A link that is replaced calls `Clear`, because the totals
+  of the next one start at zero.
+
 ## Checking a change
 
 Suites are `engine.replication.*`. After a change to publishing or the wire form, also run `just determinism` and
-`just replay-check`. Cost per client: `just simulation-publish-sweep`.
+`just replay-check`. `engine.replication.reproduction` runs a client and a server twice on every simulated network and
+compares the datagrams and rows; a difference is a clock, a thread or an unordered walk that reached the wire. Cost per client: `just simulation-publish-sweep`.

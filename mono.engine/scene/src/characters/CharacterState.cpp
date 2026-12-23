@@ -71,6 +71,17 @@ namespace engine::scene {
 		return std::find(row->Disabled, end, state) == end;
 	}
 
+	void NoteCharacterState(ecs::Store &store, ecs::Entity humanoid, core::Name from, float speed) {
+		const core::Name to = CharacterStateOf(store, humanoid);
+		if (to == from) return;
+		if (!store.HasResource<CharacterStateEvents>()) store.SetResource(CharacterStateEvents{});
+		CharacterStateEvents &events = *store.ResourceMutable<CharacterStateEvents>();
+		if (events.NextSequence - events.StepSequence < CharacterStateEvents::MAXIMUM_PER_TICK)
+			events.Log.push_back({events.NextSequence++, humanoid, from, to, speed});
+		else
+			events.Dropped++;
+	}
+
 	void CommitCharacterState(
 		ecs::Store &store,
 		ecs::Entity humanoid,
@@ -101,18 +112,13 @@ namespace engine::scene {
 			committed.Name = next;
 			committed.Elapsed = 0.0f;
 			committed.Revision++;
-			if (!store.HasResource<CharacterStateEvents>()) store.SetResource(CharacterStateEvents{});
-			CharacterStateEvents &events = *store.ResourceMutable<CharacterStateEvents>();
-			if (events.NextSequence - events.StepSequence < CharacterStateEvents::MAXIMUM_PER_TICK)
-				events.Log.push_back({events.NextSequence++, humanoid, committed.Previous, next, speed});
-			else
-				events.Dropped++;
 		} else {
 			committed.Elapsed += elapsed;
 		}
 		// Through `Set` every tick, because `Elapsed` moves every tick and a
 		// predicting client replays the policy from the replicated row.
 		store.Set(humanoid, committed);
+		if (changed) NoteCharacterState(store, humanoid, committed.Previous, speed);
 	}
 
 	void BeginCharacterStateTick(ecs::Store &store) {

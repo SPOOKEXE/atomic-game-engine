@@ -157,6 +157,12 @@ namespace engine::scene {
 			track.WeightTarget = target;
 			track.FadeTime = fadeTime;
 			track.FadeRemaining = fadeTime;
+			if (track.Inertial && fadeTime > 0.0f) {
+				RequestTransition(track, fadeTime);
+				track.Weight = target;
+				track.FadeTime = 0.0f;
+				track.FadeRemaining = 0.0f;
+			}
 		}
 
 		// The fade half of a step, and the stop it may finish. Weight covers
@@ -358,6 +364,13 @@ namespace engine::scene {
 		layer.SyncGroup = group;
 		store.Set(track, std::move(layer));
 		return true;
+	}
+
+	void RequestTransition(AnimationTrack &track, float seconds) {
+		if (!(seconds > 0.0f)) return;
+		track.TransitionSerial++;
+		track.TransitionHundredths =
+			static_cast<uint8_t>(std::clamp(std::lround(std::min(seconds, 2.55f) * 100.0f), 1l, 255l));
 	}
 
 	bool PlayAnimationTrack(ecs::Store &store, ecs::Entity track, float fadeTime, float weight, float speed) {

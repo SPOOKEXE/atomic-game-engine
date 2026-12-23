@@ -35,6 +35,7 @@
 #include <engine/scene/materials/MaterialRef.hpp>
 #include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
+#include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -300,6 +301,26 @@ TEST_CASE("collecting demand does not dirty the references it reads", "[client][
 
 	CHECK(client::WantedContentRevision(store) == before);
 	REQUIRE(wanted.size() == 1);
+}
+
+TEST_CASE("a layer of the ground wants its material, then what that names", "[client][contentdemand]") {
+	Store store = Fresh("contentdemand.terrain");
+	const Entity layer = store.Create();
+	store.Set(layer, engine::scene::TerrainLayer{.Material = Name("rock.amaterial")});
+	std::vector<Name> wanted;
+	client::CollectWantedContent(store, wanted);
+	REQUIRE(wanted.size() == 1);
+	CHECK(wanted[0] == Name("rock.amaterial"));
+
+	// The material arrives, and no component of the world changes for it.
+	const uint64_t before = client::WantedContentRevision(store);
+	engine::scene::RecordMaterial(
+		store, Name("rock.amaterial"), {.Colour = Name("rock.atex"), .PackedPbr = Name("rock-pbr.atex")}
+	);
+	CHECK(client::WantedContentRevision(store) != before);
+	wanted.clear();
+	client::CollectWantedContent(store, wanted);
+	CHECK(wanted == std::vector{Name("rock.amaterial"), Name("rock.atex"), Name("rock-pbr.atex")});
 }
 
 TEST_CASE("removing a content-bearing row advances demand revision", "[client][contentdemand]") {

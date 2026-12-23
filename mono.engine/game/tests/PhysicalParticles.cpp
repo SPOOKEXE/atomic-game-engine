@@ -9,6 +9,7 @@
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
+#include <engine/scene/environment/WaterBody.hpp>
 #include <engine/scene/environment/WeatherCompute.hpp>
 #include <engine/scene/environment/WeatherVortex.hpp>
 #include <engine/testing/Suite.hpp>
@@ -140,6 +141,52 @@ TEST_CASE("physical particle responses stick or remove at the hit", "[game][part
 		CHECK_FALSE(particle.Resting);
 		CHECK(particle.Position[1] > 65536);
 	}
+}
+
+TEST_CASE("physical particles die on water or float along it", "[game][particles][water]") {
+	Register();
+	// Its surface is at y = 6 and its bed is the slab.
+	const auto pour = [](World &world) {
+		const auto lake = world.Store.Create("Lake");
+		world.Store.Set(lake, scene::Transform{core::CFrame({0, 6, 0})});
+		scene::WaterBody body;
+		body.Size = {400, 5, 400};
+		body.Flow = {2, 0, 0};
+		world.Store.Set(lake, body);
+		world.Store.Set(lake, scene::WaterWaves{});
+		return lake;
+	};
+	World die("particles.water.die", scene::ParticleResponse::Die);
+	const auto pond = pour(die);
+	die.Run(120);
+	const auto *log = die.Store.Resource<scene::ParticleCollisionLog>();
+	REQUIRE(log);
+	REQUIRE_FALSE(log->Records.empty());
+	for (const auto &hit : log->Records) {
+		CHECK(hit.Hit == pond);
+		CHECK(hit.Position.Y == Approx(6.0f).margin(0.01f));
+	}
+	for (const auto &particle : Particles(die.Store))
+		CHECK(particle.Position[1] > 6 * 65536);
+
+	World floats("particles.water.float", scene::ParticleResponse::Bounce);
+	World twin("particles.water.twin", scene::ParticleResponse::Bounce);
+	(void)pour(floats);
+	(void)pour(twin);
+	floats.Run(210);
+	twin.Run(210);
+	CHECK(Same(Particles(floats.Store), Particles(twin.Store)));
+	size_t carried = 0;
+	for (const auto &particle : Particles(floats.Store)) {
+		// They plunge in from 14 metres up, and none sinks to the bed.
+		CHECK(particle.Position[1] > 3 * 65536);
+		// Older ones have settled into the current at the surface.
+		if (particle.Age < 200) continue;
+		++carried;
+		CHECK(particle.Position[1] == Approx(6 * 65536).margin(65536 / 4));
+		CHECK(particle.Velocity[0] == Approx(2 * 65536).margin(65536 / 4));
+	}
+	CHECK(carried > 0);
 }
 
 TEST_CASE("two worlds stepping one field hold the same particles", "[game][particles]") {

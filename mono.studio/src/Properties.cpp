@@ -400,9 +400,10 @@ namespace studio {
 			std::vector<AnimatorTrackEntry> Tracks;
 			bool JointPastCap = false;
 			JointCapView Cap;
+			MotionView Motion;
 
 			bool Empty() const {
-				return Humanoid == NULL_ENTITY && !JointPastCap;
+				return Humanoid == NULL_ENTITY && !JointPastCap && Motion.Empty();
 			}
 		};
 
@@ -418,7 +419,76 @@ namespace studio {
 				section.JointPastCap = true;
 				section.Cap = ReadJointCap(store);
 			}
+			section.Motion = InspectMotion(store, instance);
 			return section;
+		}
+
+		// What a matcher last found, which feet are held, what a face is doing and
+		// the selected part's morph targets.
+		void DrawMotion(const MotionView &motion) {
+			constexpr ImGuiTableFlags FLAGS = ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg;
+			if (motion.Empty()) return;
+			ImGui::SeparatorText("Motion");
+			if (ImGui::BeginTable("##motion", 2, FLAGS)) {
+				const auto cell = [](const char *label) {
+					ImGui::TableNextRow();
+					ImGui::TableNextColumn();
+					ImGui::TextUnformatted(label);
+					ImGui::TableNextColumn();
+				};
+				for (const MatcherEntry &matcher : motion.Matchers) {
+					cell("matched clip");
+					ImGui::Text(
+						"%s at %.2f s",
+						matcher.Clip.IsValid() ? Label(matcher.Clip) : "(none)",
+						static_cast<double>(matcher.Time)
+					);
+					if (matcher.State.Searches == 0) continue;
+					cell("last search");
+					ImGui::Text(
+						"cost %.2f, %u frames read",
+						static_cast<double>(matcher.State.Cost),
+						matcher.State.Compared
+					);
+					cell("since it started");
+					ImGui::Text("%u searches, %u changes", matcher.State.Searches, matcher.State.Jumps);
+				}
+				for (const FeetEntry &feet : motion.Feet) {
+					cell("feet held");
+					ImGui::TextUnformatted(
+						feet.Held[0] && feet.Held[1] ? "both"
+						: feet.Held[0]				 ? "left"
+						: feet.Held[1]				 ? "right"
+													 : "none"
+					);
+					cell("stride");
+					ImGui::Text("%.2f of the clip", static_cast<double>(feet.Stride));
+				}
+				for (const FaceEntry &face : motion.Faces) {
+					cell("expression");
+					ImGui::TextUnformatted(face.Expression.IsValid() ? Label(face.Expression) : "(none)");
+					if (face.Speech) {
+						cell("speaking");
+						ImGui::Text("%.2f s in", static_cast<double>(*face.Speech));
+					}
+				}
+				ImGui::EndTable();
+			}
+			if (motion.Morphs.empty()) return;
+			ImGui::Text("%zu morph targets", motion.Morphs.size());
+			if (!ImGui::BeginTable("##morphs", 2, FLAGS | ImGuiTableFlags_ScrollY, ImVec2(0.0f, 160.0f)))
+				return;
+			for (const engine::scene::MorphWeight &morph : motion.Morphs) {
+				ImGui::TableNextRow();
+				ImGui::TableNextColumn();
+				ImGui::TextUnformatted(Label(morph.Target));
+				ImGui::TableNextColumn();
+				if (morph.Weight == 0.0f)
+					ImGui::TextDisabled("0.00");
+				else
+					ImGui::Text("%.2f", static_cast<double>(morph.Weight));
+			}
+			ImGui::EndTable();
 		}
 
 		// Tier, reason and schedule of a character, its animator's tracks, and
@@ -449,6 +519,7 @@ namespace studio {
 				);
 				ImGui::PopStyleColor();
 			}
+			DrawMotion(section.Motion);
 			if (section.Humanoid == NULL_ENTITY) return;
 
 			if (!section.Tier) {
@@ -1779,6 +1850,15 @@ namespace studio {
 					simulation.Tier = *row;
 					simulation.FromAuthority = true;
 				}
+			});
+		}
+		// Nor does it know what a search found: only the clip it led to is sent.
+		if (!simulation.Motion.Matchers.empty() && Selection.size() == 1 && IsReplicaWorld(SelectionWorld)) {
+			Universe->Enter(VisualWorldOf(SelectionWorld), [&](Store &store) {
+				for (const MatcherEntry &found : InspectMotion(store, Selection.front()).Matchers)
+					for (MatcherEntry &shown : simulation.Motion.Matchers)
+						if (shown.Matcher == found.Matcher && shown.State.Searches == 0)
+							shown.State = found.State;
 			});
 		}
 		DrawSimulationSection(simulation);

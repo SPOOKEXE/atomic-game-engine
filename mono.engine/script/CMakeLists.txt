@@ -43,6 +43,7 @@ mono_add_library(script
 		Engine::imagegraph
 
 		# L8. WeatherCompute:Sample reads the same accepted model as native consumers.
+		Engine::water
 		Engine::weather
 
 		# L8. VegetationService registers species and asks and clears layers.

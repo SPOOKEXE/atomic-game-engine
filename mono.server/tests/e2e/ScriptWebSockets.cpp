@@ -326,7 +326,7 @@ TEST_CASE(
 	for (const bool allowed : {true, false}) {
 		CAPTURE(allowed);
 		options.RecordPath = directory / (allowed ? "allowed.rec" : "refused.rec");
-		options.Network = allowed ? access : engine::game::ScriptNetwork{};
+		options.ScriptAccess = allowed ? access : engine::game::ScriptNetwork{};
 		{
 			server::Server host;
 			REQUIRE(host.Initialise(options));
@@ -352,7 +352,7 @@ TEST_CASE(
 		// The person replaying may allow what they like.
 		server::Options again;
 		again.ReplayPath = options.RecordPath;
-		again.Network = access;
+		again.ScriptAccess = access;
 		server::Server host;
 		REQUIRE(host.Initialise(again));
 		const server::RunSummary summary = host.Run();

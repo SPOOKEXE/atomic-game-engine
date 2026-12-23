@@ -1,13 +1,26 @@
+#include "CookCache.hpp"
+#include "MaterialSource.hpp"
+#include "ModelParts.hpp"
+#include "SourceReads.hpp"
+
+#include <engine/assets/ContentHash.hpp>
 #include <engine/assets/Material.hpp>
+#include <engine/assets/Mesh.hpp>
+#include <engine/assets/MeshDecimate.hpp>
+#include <engine/assets/MeshOptimize.hpp>
 #include <engine/assets/Resample.hpp>
 #include <engine/assets/TextureSequence.hpp>
+#include <engine/bake/Flipbook.hpp>
 #include <engine/bake/GifSequence.hpp>
-#include <engine/bake/Graph.hpp>
-#include <engine/bake/Image.hpp>
+#include <engine/bake/GltfPack.hpp>
 #include <engine/bake/ImageGraph.hpp>
+#include <engine/bake/Importer.hpp>
 #include <engine/bake/Model.hpp>
+#include <engine/bake/TextureEncode.hpp>
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Log.hpp>
+#include <engine/scene/content/StockShaders.hpp>
+#include <engine/scene/lod/LevelOfDetail.hpp>
 
 #include <algorithm>
 #include <array>
@@ -15,7 +28,6 @@
 #include <assetc/ImageGraph.hpp>
 #include <assetc/Procedural.hpp>
 #include <cmath>
-#include <fstream>
 #include <map>
 #include <set>
 #include <span>
@@ -29,12 +41,26 @@ namespace assetc {
 
 	namespace {
 		using engine::assets::AssetKind;
+		using engine::assets::ContentHash;
+		using engine::assets::DeliveryProfile;
+		using engine::assets::Hasher;
+		using engine::assets::TextureData;
+		using engine::assets::TextureFormat;
+		using engine::bake::Importer;
+		using engine::bake::ImportSeverity;
+
+		// Raised when this tool gives other bytes for the same source and
+		// settings, so no older cook answers for a newer one.
+		constexpr uint32_t COOKER_VERSION = 1;
 
 		// Extensions recognized by the runtime asset catalogue.
 		constexpr std::string_view MESH_EXTENSION = ".amesh";
 		constexpr std::string_view TEXTURE_EXTENSION = ".atex";
 		constexpr std::string_view SEQUENCE_EXTENSION = ".aseq";
 		constexpr std::string_view MATERIAL_EXTENSION = ".amat";
+
+		// Names that are the hash of what they hold.
+		constexpr std::string_view GRAPH_SOURCES = "__imagegraph_sources/";
 
 		std::string Lowered(std::string text) {
 			std::transform(text.begin(), text.end(), text.begin(), [](char value) {
@@ -65,103 +91,21 @@ namespace assetc {
 			return std::string(path.substr(0, dot));
 		}
 
-		bool IsModel(std::string_view extension) {
-			return extension == ".glb" || extension == ".gltf" || extension == ".obj" || extension == ".pmx";
+		std::string DirectoryOf(std::string_view path) {
+			const size_t slash = path.find_last_of('/');
+			return slash == std::string_view::npos ? std::string() : std::string(path.substr(0, slash));
 		}
 
 		// **`.mat` is a source and `.amat` is what it bakes to**, the same split
-		// `.png` and `.atex` have. What is inside a `.mat` is three lines of text
-		// somebody or something wrote - see `ReadMaterialSource` - and a runtime
-		// parses no text.
+		// `.png` and `.atex` have. What is inside a `.mat` is lines of text
+		// somebody or something wrote, and a runtime parses no text.
 		bool IsMaterial(std::string_view extension) {
 			return extension == ".mat";
 		}
 
-		bool IsImage(std::string_view extension) {
-			// A short GIF becomes a flipbook sheet; a longer one becomes an ordered
-			// `.aseq` sequence with each source delay intact.
-			//
-			// **`.svg` is here and it is the one that has no size of its own**,
-			// which is why it enters the graph through a different node - see
-			// `IsVector` and the pipeline below.
-			return extension == ".png" || extension == ".jpg" || extension == ".jpeg" ||
-				   extension == ".bmp" || extension == ".gif" || extension == ".svg";
-		}
-
-		// The images that are drawings rather than pixels.
-		//
-		// One entry today, and a predicate rather than a comparison because the
-		// pipeline asks the question in two places - which node opens the chain,
-		// and how the texture cap is applied.
-		bool IsVector(std::string_view extension) {
-			return extension == ".svg";
-		}
-
-		std::vector<std::byte> ReadFile(const fs::path &path) {
-			std::ifstream file(path, std::ios::binary);
-			if (!file) {
-				return {};
-			}
-			file.seekg(0, std::ios::end);
-			const std::streamoff length = file.tellg();
-			if (length <= 0) {
-				return {};
-			}
-			file.seekg(0, std::ios::beg);
-
-			std::vector<std::byte> bytes(static_cast<size_t>(length));
-			file.read(reinterpret_cast<char *>(bytes.data()), length);
-			bytes.resize(static_cast<size_t>(file.gcount()));
-			return bytes;
-		}
-
-		bool WriteFile(const fs::path &path, std::span<const std::byte> bytes) {
-			std::error_code error;
-			fs::create_directories(path.parent_path(), error);
-
-			std::ofstream file(path, std::ios::binary | std::ios::trunc);
-			if (!file) {
-				return false;
-			}
-			file.write(
-				reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size())
-			);
-			return file.good();
-		}
-
-		// Puts one baked asset wherever the settings say it goes, and records
-		// what that cost.
-		//
-		// **One branch, at the only point where a bake touches its output.**
-		// Everything above this - the decode, the fit, the resize, the texture
-		// rewriting - is the same work whether the result becomes a file or
-		// stays in the caller's hands, and a second baker for the second case
-		// would be a second copy of all of it. `Settings::Output` carries the
-		// argument in full.
-		void Emit(
-			const Settings &settings,
-			Report &report,
-			Baked &baked,
-			std::span<const std::byte> bytes,
-			bool atomic = false
-		) {
-			baked.Bytes = bytes.size();
-
-			if (settings.Output.empty()) {
-				baked.Payload.assign(bytes.begin(), bytes.end());
-				report.OutputBytes += bytes.size();
-				return;
-			}
-
-			const bool written =
-				atomic ? PublishImageGraphTexture(settings.Output / baked.Output, bytes, baked.Failure)
-					   : WriteFile(settings.Output / baked.Output, bytes);
-			if (!written) {
-				if (baked.Failure.empty()) baked.Failure = "cannot write";
-				report.Failures++;
-				return;
-			}
-			report.OutputBytes += bytes.size();
+		const engine::bake::ImporterRegistry &RegistryOf(const Settings &settings) {
+			return settings.Importers != nullptr ? *settings.Importers
+												 : engine::bake::ImporterRegistry::BuiltIn();
 		}
 
 		// Resolves relative references without allowing traversal outside the tree.
@@ -204,122 +148,1067 @@ namespace assetc {
 			return !out.empty();
 		}
 
-		// One `key = value` line at a time, `#` to end of line is a comment.
+		// Where in the input a file that `source` names is.
 		//
-		// **A hand-written parser and not a format with a library**, which is the
-		// boring option `AGENTS.md` asks for: a material source has one key today
-		// and the whole of what it must do is survive being written by
-		// `scripts/fetch-materials.py` and read here. JSON would be a vendor
-		// dependency in a tool for six lines of text; a binary source would not be
-		// editable, which is the one thing a *source* has to be.
-		//
-		// **Unknown keys are ignored rather than refused.** The fetcher writes
-		// `color` and nothing else today, and `ROADMAP.md` v0.11 adds four more
-		// when there is a pass that reads them - a baker that refused an unknown
-		// key would make every material written for the newer engine unbakeable by
-		// the older one, which is the wrong direction for a content tree that
-		// outlives a build.
-		// **The five keys, read in one pass rather than five.** A `.mat` is a
-		// handful of lines and re-scanning it per key would be five parses of the
-		// same text - but the real reason is that the keys are read *together*,
-		// so a file naming `normal` twice resolves the same way as one naming
-		// `colour` twice and there is one rule about which wins.
-		struct MaterialKeys {
-			std::string Colour;
-			std::string Normal;
-			std::string Roughness;
-			std::string Occlusion;
-			std::string Height;
-			std::string PackedPbr;
-			std::string PackedRoughness;
-			std::string PackedOcclusion;
-			std::string PackedHeight;
-			std::string PackedMetalness;
-			std::string Emissive;
-			std::string Metalness;
+		// **The caller's resolver first, because it knows things the tree cannot.**
+		// A flattened store has no `tex/` folder beside the model; see
+		// `Settings::ResolveTexture`. False only for a name outside the input.
+		bool Locate(
+			const Settings &settings, const std::string &source, const std::string &named, std::string &out
+		) {
+			if (settings.ResolveTexture) {
+				const bool known = settings.ResolveTexture(source, named, out);
+				SourceReads::NoteAnswer(
+					source + "\n" + named, known ? std::string_view(out) : std::string_view()
+				);
+				if (known) return true;
+			}
+			return Resolve(DirectoryOf(source), named, out);
+		}
+
+		std::string NameIn(const engine::bake::ImporterRegistry &registry, std::string_view path) {
+			const std::string extension = ExtensionOf(path);
+			if (extension == ".imagegraph") return WithoutExtension(path) + std::string(TEXTURE_EXTENSION);
+			if (IsMaterial(extension)) return WithoutExtension(path) + std::string(MATERIAL_EXTENSION);
+			if (extension == ".rga") return WithoutExtension(path) + ".aproc";
+			if (const Importer *row = registry.ForName(path)) {
+				if (row->Model) return WithoutExtension(path) + std::string(MESH_EXTENSION);
+				if (row->Image || row->Drawing)
+					return WithoutExtension(path) + std::string(TEXTURE_EXTENSION);
+			}
+			return std::string(path);
+		}
+
+		// What the whole input says about one source.
+		struct Roles {
+			std::set<std::string> Numeric;
+			std::set<std::string> Display;
 		};
 
-		MaterialKeys MaterialKeysOf(std::span<const std::byte> bytes) {
-			MaterialKeys out;
-			const std::string_view text(reinterpret_cast<const char *>(bytes.data()), bytes.size());
+		// Turns one source into its rows, with every payload in memory.
+		//
+		// One object a source. Nothing in here writes to the output, so a cook is
+		// a function of what it reads.
+		class Cook {
+		  public:
+			Cook(const Settings &settings, const Roles &roles, const std::string &relative)
+				: Options(settings), Role(roles), Relative(relative), Extension(ExtensionOf(relative)),
+				  Registry(RegistryOf(settings)) {}
 
-			size_t start = 0;
-			while (start < text.size()) {
-				size_t end = std::min(text.find('\n', start), text.size());
-				std::string_view line = text.substr(start, end - start);
-				start = end + 1;
+			CookResult Run() {
+				if (Options.LiveImageGraphs && Relative.starts_with(GRAPH_SOURCES))
+					Fail("source art cannot use the reserved live graph dependency directory");
+				else if (Extension == ".imagegraph")
+					Graph();
+				else if (Extension == ".rga")
+					Procedural();
+				else
+					File();
+				return std::move(Out);
+			}
 
-				line = line.substr(0, std::min(line.find('#'), line.size()));
+		  private:
+			bool StaticFlipbook() const {
+				return Options.FlipbookSide != 0 || Options.FlipbookFrames != 0;
+			}
 
-				const size_t equals = line.find('=');
-				if (equals == std::string_view::npos) {
-					continue;
+			void Tell(ImportSeverity severity, std::string node, std::string reason) {
+				Out.Notes.push_back({severity, Relative, std::move(node), std::move(reason)});
+			}
+
+			// The source gave nothing. A row says so, because a caller lists rows.
+			void Fail(std::string reason, std::string node = {}) {
+				Baked row;
+				row.Source = Relative;
+				row.Failure = node.empty() ? reason : node + ": " + reason;
+				Out.Rows.push_back(std::move(row));
+				Out.Payloads.emplace_back();
+				Out.Failures++;
+				Tell(ImportSeverity::Error, std::move(node), std::move(reason));
+			}
+
+			void Refuse(std::string reason) {
+				Fail(std::move(reason));
+				Out.Failures--;
+				Out.Refused++;
+			}
+
+			Baked &
+			Add(std::string output,
+				AssetKind kind,
+				std::vector<std::byte> bytes,
+				DeliveryProfile profile = DeliveryProfile::Base) {
+				Baked row;
+				row.Source = Relative;
+				row.Output = engine::assets::VariantName(profile, output);
+				row.Kind = kind;
+				row.Profile = profile;
+				row.Bytes = bytes.size();
+				Out.Payloads.push_back(Hasher::Of(bytes));
+				row.Payload = std::move(bytes);
+				Out.Rows.push_back(std::move(row));
+				return Out.Rows.back();
+			}
+
+			// The name another source's texture has once it is baked.
+			bool TextureName(
+				const std::string &resolved, bool numeric, std::string &name, std::string &reason
+			) const {
+				if (!Options.LiveImageGraphs || ExtensionOf(resolved) != ".imagegraph") {
+					name = NameIn(Registry, resolved);
+					return true;
+				}
+				engine::imagegraph::Document graph;
+				if (!ReadImageGraphProject(Options.Input, Options.Input / resolved, graph, reason))
+					return false;
+				const auto output =
+					std::find_if(graph.Outputs.begin(), graph.Outputs.end(), [&](const auto &candidate) {
+						return Options.ImageGraphOutput.empty() ? graph.Outputs.size() == 1
+																: candidate.Name == Options.ImageGraphOutput;
+					});
+				if (output == graph.Outputs.end()) {
+					reason = "material or model live graph reference needs one selected output";
+					return false;
+				}
+				const auto expected =
+					numeric ? engine::imagegraph::OutputSpace::Linear : engine::imagegraph::OutputSpace::SRGB;
+				if (output->Space != expected) {
+					reason = "live graph output space does not match material or model map";
+					return false;
+				}
+				name = "imagegraph://" + WithoutExtension(resolved) + ".aimagegraph#" + output->Name;
+				return true;
+			}
+
+			bool Cap(TextureData &texture, std::string &reason) const {
+				const uint32_t longest = std::max(texture.Width, texture.Height);
+				if (Options.MaximumTexture == 0 || longest <= Options.MaximumTexture) return true;
+				const double scale = static_cast<double>(Options.MaximumTexture) / longest;
+				TextureData resized;
+				if (!engine::assets::ResizeImage(
+						texture,
+						std::max<uint32_t>(1, static_cast<uint32_t>(texture.Width * scale)),
+						std::max<uint32_t>(1, static_cast<uint32_t>(texture.Height * scale)),
+						resized
+					)) {
+					reason = "the texture cannot be resized";
+					return false;
+				}
+				texture = std::move(resized);
+				return true;
+			}
+
+			// The size cap, then the mip chain. Everything before this changes the
+			// pixels the levels are filtered from.
+			bool Finish(TextureData &texture, std::string &reason) const {
+				if (!Cap(texture, reason)) return false;
+				if (Options.Mipmaps && texture.Mips.empty() && !engine::assets::BuildMipChain(texture)) {
+					reason = "the mip chain cannot be built";
+					return false;
+				}
+				return true;
+			}
+
+			// Writes a finished texture and the copies the profiles want of it.
+			bool AddTexture(const std::string &name, const TextureData &texture, std::string &reason) {
+				engine::core::ByteWriter plain;
+				if (!engine::assets::Texture::Write(plain, texture)) {
+					reason = "the pipeline produced a texture the format cannot hold";
+					return false;
+				}
+				// Two profiles with one shape share the encoded bytes.
+				std::map<std::pair<engine::bake::BlockFamily, uint32_t>, std::vector<std::byte>> made;
+				for (const DeliveryProfile profile : Options.Profiles) {
+					if (profile == DeliveryProfile::Base) continue;
+					const bool phone = profile == DeliveryProfile::Mobile;
+					const auto family =
+						phone ? engine::bake::BlockFamily::Astc : engine::bake::BlockFamily::Bc;
+					const uint32_t cap = phone ? Options.MobileTexture : 0;
+					auto [bytes, fresh] = made.try_emplace({family, cap});
+					if (fresh && !Encode(texture, family, cap, bytes->second, reason)) return false;
+					// No bytes: the copy would be the plain asset over again.
+					if (!bytes->second.empty()) Add(name, AssetKind::Texture, bytes->second, profile);
+				}
+				Add(name, AssetKind::Texture, plain.TakeBytes());
+				return true;
+			}
+
+			bool Encode(
+				const TextureData &texture,
+				engine::bake::BlockFamily family,
+				uint32_t cap,
+				std::vector<std::byte> &out,
+				std::string &reason
+			) const {
+				const TextureData *from = &texture;
+				TextureData shaped;
+
+				// A smaller copy starts at a level that is already filtered.
+				size_t dropped = 0;
+				if (cap > 0) {
+					while (dropped < texture.Mips.size() &&
+						   std::max(
+							   engine::assets::MipExtent(texture.Width, static_cast<uint32_t>(dropped)),
+							   engine::assets::MipExtent(texture.Height, static_cast<uint32_t>(dropped))
+						   ) > cap)
+						dropped++;
+				}
+				// A grid of frames keeps a whole number of pixels in each cell.
+				if (dropped > 0 && !texture.IsFlipbook()) {
+					shaped = texture;
+					shaped.Width = engine::assets::MipExtent(texture.Width, static_cast<uint32_t>(dropped));
+					shaped.Height = engine::assets::MipExtent(texture.Height, static_cast<uint32_t>(dropped));
+					shaped.Pixels = std::move(shaped.Mips[dropped - 1]);
+					shaped.Mips.erase(
+						shaped.Mips.begin(), shaped.Mips.begin() + static_cast<ptrdiff_t>(dropped)
+					);
+					from = &shaped;
 				}
 
-				const auto trim = [](std::string_view value) {
-					while (!value.empty() && (value.front() == ' ' || value.front() == '\t')) {
-						value.remove_prefix(1);
+				// Blocks are four pixels a side, and Direct3D refuses a base level
+				// that is not whole blocks.
+				const bool eightBit = from->Format == TextureFormat::RGBA8 ||
+									  from->Format == TextureFormat::RGBA8_LINEAR ||
+									  from->Format == TextureFormat::R8;
+				if (eightBit && !texture.IsFlipbook() && (from->Width % 4 != 0 || from->Height % 4 != 0)) {
+					const auto whole = [](uint32_t side) { return std::max<uint32_t>(4, side / 4 * 4); };
+					TextureData fitted;
+					if (!engine::assets::ResizeImage(
+							*from, whole(from->Width), whole(from->Height), fitted
+						) ||
+						(!texture.Mips.empty() && !engine::assets::BuildMipChain(fitted))) {
+						reason = "a device copy of the texture cannot be resized";
+						return false;
 					}
-					while (!value.empty() &&
-						   (value.back() == ' ' || value.back() == '\t' || value.back() == '\r')) {
-						value.remove_suffix(1);
+					shaped = std::move(fitted);
+					from = &shaped;
+				}
+
+				const TextureFormat format = engine::bake::BlockFormatFor(*from, family);
+				TextureData encoded;
+				if (format != from->Format) {
+					if (!engine::bake::EncodeBlocks(*from, format, encoded)) {
+						reason = "a device copy of the texture cannot be compressed";
+						return false;
 					}
-					return value;
+					from = &encoded;
+				} else if (dropped == 0 || from == &texture) {
+					return true;
+				}
+				engine::core::ByteWriter writer;
+				if (!engine::assets::Texture::Write(writer, *from)) {
+					reason = "a device copy of the texture is not one the format can hold";
+					return false;
+				}
+				out = writer.TakeBytes();
+				return true;
+			}
+
+			void Graph() {
+				if (!Options.Content.Allows(engine::assets::FormOfName(Relative)))
+					return Refuse("refused: image graph project content is turned off");
+				const fs::path project = Options.Input / Relative;
+				engine::imagegraph::Document document;
+				std::string reason;
+				if (!ReadImageGraphProject(Options.Input, project, document, reason)) return Fail(reason);
+				std::error_code sizeError;
+				const auto projectBytes = fs::file_size(project, sizeError);
+				if (!sizeError) Out.SourceBytes += projectBytes;
+				if (Options.LiveImageGraphs) return LiveGraph(project, document);
+
+				const auto resolver = [&](const engine::imagegraph::Source &source,
+										  engine::imagegraph::Image &image,
+										  std::string &sourceFailure) {
+					return ReadImageGraphSourceFileTyped(
+						Options.Input, project, source, Options.Content, image, sourceFailure
+					);
 				};
+				engine::imagegraph::Diagnostic diagnostic;
+				TextureData texture;
+				if (!engine::bake::BakeImageGraphTyped(
+						document, Options.ImageGraphOutput, resolver, texture, diagnostic
+					))
+					return Fail(diagnostic.Message, diagnostic.Node);
+				if (Role.Numeric.contains(Relative) && engine::assets::IsSRGB(texture.Format))
+					return Fail("image graph numeric material maps need an explicit linear output");
+				if (Role.Display.contains(Relative) && !engine::assets::IsSRGB(texture.Format))
+					return Fail("image graph display material maps need an explicit sRGB output");
+				if (StaticFlipbook()) {
+					texture.FlipbookSide = Options.FlipbookSide;
+					texture.FlipbookFrames = Options.FlipbookFrames;
+					texture.FlipbookFrameRate = Options.FlipbookFps;
+				}
+				if (!Finish(texture, reason) || !AddTexture(NameIn(Registry, Relative), texture, reason))
+					Fail("image graph: " + reason);
+			}
 
-				const std::string key = Lowered(std::string(trim(line.substr(0, equals))));
-				const std::string value(trim(line.substr(equals + 1)));
+			// The graph itself ships, with the exact pixels it samples beside it.
+			// Those stay uncompressed on every machine: the graph computes on them.
+			void LiveGraph(const fs::path &project, const engine::imagegraph::Document &document) {
+				engine::bake::CookedImageGraph cooked;
+				std::string reason;
+				if (!CookImageGraphProject(
+						Options.Input,
+						project,
+						document,
+						WithoutExtension(Relative) + ".aimagegraph",
+						Options.Content,
+						cooked,
+						reason
+					))
+					return Fail(reason);
+				for (const auto &source : cooked.Sources) {
+					engine::core::ByteWriter writer;
+					if (!engine::assets::Texture::Write(writer, source.Texture))
+						return Fail("live graph texture closure cannot be serialized");
+					Add(source.Name, AssetKind::Texture, writer.TakeBytes());
+				}
+				const auto text = std::as_bytes(std::span(cooked.Text.data(), cooked.Text.size()));
+				Add(cooked.Name, AssetKind::ImageGraph, {text.begin(), text.end()});
+			}
 
-				// **Both spellings of colour, and one of everything else.** The
-				// two colour spellings exist because the fetcher wrote `color`
-				// and authors write both; there is no such history for the rest,
-				// so inventing synonyms now would be four more things to keep
-				// answering for.
-				if (key == "color" || key == "colour") {
-					out.Colour = value;
-				} else if (key == "normal") {
-					out.Normal = value;
-				} else if (key == "roughness") {
-					out.Roughness = value;
-				} else if (key == "occlusion" || key == "ao") {
-					out.Occlusion = value;
-				} else if (key == "height") {
-					out.Height = value;
-				} else if (key == "emissive") {
-					out.Emissive = value;
-				} else if (key == "metalness") {
-					out.Metalness = value;
-				} else if (key == "packed_pbr") {
-					out.PackedPbr = value;
-				} else if (key == "packed_roughness") {
-					out.PackedRoughness = value;
-				} else if (key == "packed_occlusion") {
-					out.PackedOcclusion = value;
-				} else if (key == "packed_height") {
-					out.PackedHeight = value;
-				} else if (key == "packed_metalness") {
-					out.PackedMetalness = value;
+			void Procedural() {
+				if (!Options.Content.Allows(engine::assets::FormOfName(Relative)))
+					return Refuse("refused: rga content is turned off");
+				std::string reason;
+				std::vector<uint8_t> artifact;
+				if (!ReadProceduralArtifactFile(Options.Input, Relative, artifact, reason))
+					return Fail(reason);
+				Out.SourceBytes += artifact.size();
+				engine::procedural::RegionResult checked;
+				engine::procedural::Diagnostic diagnostic;
+				engine::procedural::RegionScope scope;
+				if (engine::procedural::DecodeRegionResult(artifact, checked, diagnostic) !=
+						engine::procedural::Status::Ok ||
+					!engine::procedural::ReadRegionKeyScope(checked.KeyBytes, scope))
+					return Fail("procedural bake: invalid RGA1 scope");
+				engine::bake::ProceduralBake cooked;
+				if (!CookProceduralArtifact(artifact, scope, cooked, reason)) return Fail(reason);
+				for (auto &mesh : cooked.Meshes)
+					Add(mesh.Name, AssetKind::Mesh, std::move(mesh.Bytes));
+				Add(NameIn(Registry, Relative), AssetKind::Data, std::move(cooked.DescriptionBytes));
+			}
+
+			void File() {
+				if (Extension == ".gif") {
+					std::error_code sizeError;
+					const uintmax_t fileBytes = fs::file_size(Options.Input / Relative, sizeError);
+					if (sizeError || fileBytes > engine::assets::TextureSequence::MAXIMUM_PIXEL_BYTES)
+						return Fail("GIF source exceeds 256 MiB or is unavailable");
+				}
+				const std::vector<std::byte> bytes = ReadSource(Options.Input / Relative);
+				Out.SourceBytes += bytes.size();
+				if (bytes.empty()) return Fail("unreadable or empty");
+
+				// **Before anything is decoded.** The point of a content flag is
+				// that the parser is never reached. The name is asked first and
+				// the bytes second, so a file that hides one form behind the name
+				// of another is refused for what it is.
+				if (!Admits(engine::assets::FormOfName(Relative))) return;
+				if (IsMaterial(Extension)) return Material(bytes);
+
+				const Importer *named = Registry.ForName(Relative);
+				if (named == nullptr || named->Scene) {
+					// Preserve unknown files unless explicitly disabled. The output
+					// tree is also the publisher's input.
+					if (Options.CopyUnknown) Add(Relative, engine::assets::KindOfName(Relative), bytes);
+					return;
+				}
+				const Importer *row = Registry.For(Relative, bytes);
+				if (row != named && !Admits(row->Form)) return;
+				if ((named->Model != nullptr) != (row->Model != nullptr) || row->Scene)
+					return Fail("it is named as " + named->Name + " and holds " + row->Name);
+				if (row->Model) return Model(*row, bytes);
+				Image(*row, bytes);
+			}
+
+			bool Admits(engine::assets::ContentForm form) {
+				if (Options.Content.Allows(form)) return true;
+				Refuse(std::string("refused: ") + engine::assets::Describe(form) + " content is turned off");
+				return false;
+			}
+
+			void Image(const Importer &row, const std::vector<std::byte> &bytes) {
+				const bool numeric = Role.Numeric.contains(Relative);
+				const bool display = Role.Display.contains(Relative);
+				if (numeric && display)
+					return Fail("a texture cannot be both display colour and numeric material data");
+				std::string reason;
+				if (row.Name == "gif") {
+					bool taken = false;
+					if (!Sequence(bytes, numeric || display, taken)) return;
+					if (taken) return;
+				}
+
+				TextureData texture;
+				if (!Decode(row, bytes, texture)) return;
+				if (!Cap(texture, reason)) return Fail(reason);
+				// Metadata after the resize: the grid must divide the size it is
+				// kept at.
+				if (StaticFlipbook()) {
+					if (!engine::bake::MarkFlipbook(
+							texture, Options.FlipbookSide, Options.FlipbookFrames, Options.FlipbookFps, reason
+						))
+						return Fail(reason);
+				} else if (Options.FlipbookFps > 0.0f &&
+						   !engine::bake::RetimeFlipbook(texture, Options.FlipbookFps, reason)) {
+					return Fail(reason);
+				}
+				// The same bytes, read as numbers.
+				if (numeric && texture.Format == TextureFormat::RGBA8)
+					texture.Format = TextureFormat::RGBA8_LINEAR;
+				if (!Finish(texture, reason) || !AddTexture(NameIn(Registry, Relative), texture, reason))
+					Fail(reason);
+			}
+
+			// Pixels at the size they are kept at.
+			bool Decode(const Importer &row, const std::vector<std::byte> &bytes, TextureData &texture) {
+				engine::bake::ImportNote refused;
+				if (row.Drawing) {
+					// **Drawn again at the cap rather than filtered down to it.**
+					// Resampling would give edges belonging to the filter instead
+					// of to the shapes. Zero asks for the size the drawing states.
+					if (!row.Drawing(bytes, 0, 0, texture, refused))
+						return Fail(refused.Reason, refused.Node), false;
+					const uint32_t longest = std::max(texture.Width, texture.Height);
+					if (Options.MaximumTexture == 0 || longest <= Options.MaximumTexture) return true;
+					const double scale = static_cast<double>(Options.MaximumTexture) / longest;
+					const auto width = std::max<uint32_t>(1, static_cast<uint32_t>(texture.Width * scale));
+					const auto height = std::max<uint32_t>(1, static_cast<uint32_t>(texture.Height * scale));
+					if (!row.Drawing(bytes, width, height, texture, refused))
+						return Fail(refused.Reason, refused.Node), false;
+					return true;
+				}
+				if (!row.Image(bytes, texture, refused)) return Fail(refused.Reason, refused.Node), false;
+				return true;
+			}
+
+			// A GIF of more frames than a sheet holds becomes an ordered sequence
+			// with each source delay intact. False when it failed.
+			bool Sequence(const std::vector<std::byte> &bytes, bool material, bool &taken) {
+				engine::assets::TextureSequenceData sequence;
+				std::string reason;
+				if (!engine::bake::ReadGifSequence(bytes, sequence, reason))
+					return Fail("GIF sequence: " + reason), false;
+				taken = sequence.FrameDurations.size() > 256;
+				if (!taken) return true;
+				if (StaticFlipbook()) return Fail("GIF sequence cannot use a static flipbook layout"), false;
+				if (material) return Fail("GIF sequence cannot be a material texture map"), false;
+				if (Options.MaximumTexture != 0 &&
+					std::max(sequence.Width, sequence.Height) > Options.MaximumTexture)
+					return Fail("GIF sequence exceeds the frame dimension limit"), false;
+				if (Options.FlipbookFps != 0.0f || !std::isfinite(Options.FlipbookFps)) {
+					if (!std::isfinite(Options.FlipbookFps) || Options.FlipbookFps <= 0.0f ||
+						Options.FlipbookFps >= 1000.0f)
+						return Fail("GIF sequence needs FPS in (0, 1000)"), false;
+					sequence.FrameDurations.assign(
+						sequence.FrameDurations.size(), 1.0f / Options.FlipbookFps
+					);
+				}
+				engine::core::ByteWriter writer;
+				if (!engine::assets::TextureSequence::Write(writer, sequence))
+					return Fail("GIF sequence cannot be serialized"), false;
+				Add(WithoutExtension(Relative) + std::string(SEQUENCE_EXTENSION),
+					AssetKind::Animation,
+					writer.TakeBytes());
+				return true;
+			}
+
+			// The declaration of a surface shader: one beside the material, one at
+			// the input's root, or a stock one.
+			std::optional<std::string> ShaderNamed(std::string_view name) const {
+				const std::string file = std::string(name) + ".glsl";
+				std::string beside;
+				for (const std::string &directory : {DirectoryOf(Relative), std::string()}) {
+					if (!Resolve(directory, file, beside) || !SourceExists(Options.Input / beside)) continue;
+					const std::vector<std::byte> text = ReadSource(Options.Input / beside);
+					return std::string(reinterpret_cast<const char *>(text.data()), text.size());
+				}
+				if (const auto stock = engine::scene::StockSurfaceShader(name)) return std::string(*stock);
+				return std::nullopt;
+			}
+
+			void Material(const std::vector<std::byte> &bytes) {
+				const MaterialSource source = ReadMaterialSource(bytes);
+				engine::assets::MaterialData material;
+
+				std::string slots[2];
+				bool sound = ConvertShaderKeys(
+					source,
+					Relative,
+					[this](std::string_view name) { return ShaderNamed(name); },
+					material,
+					slots,
+					Out.Notes
+				);
+
+				// **One rule for every map**, and the same `NameIn` a model's
+				// texture goes through: a material naming `Bricks_Color.png` and a
+				// tree holding `Bricks_Color.atex` have to line up.
+				struct Map {
+					const char *Key;
+					const std::string &Named;
+					std::string &Into;
+					bool Numeric;
+				};
+				const Map maps[] = {
+					{"colour", source.Colour, material.ColourMap, false},
+					{"normal", source.Normal, material.NormalMap, true},
+					{"roughness", source.Roughness, material.RoughnessMap, true},
+					{"occlusion", source.Occlusion, material.OcclusionMap, true},
+					{"height", source.Height, material.HeightMap, true},
+					{"emissive", source.Emissive, material.EmissiveMap, false},
+					{"metalness", source.Metalness, material.MetalnessMap, true},
+					{"packed_pbr", source.PackedPbr, material.PackedPbrMap, true},
+					{"texture 1", slots[0], material.Texture0, false},
+					{"texture 2", slots[1], material.Texture1, false},
+				};
+				std::string reason;
+				for (const Map &map : maps) {
+					if (map.Named.empty()) continue;
+					std::string resolved;
+					if (!Locate(Options, Relative, map.Named, resolved)) {
+						reason = "a map is outside the input tree";
+					} else if (TextureName(resolved, map.Numeric, map.Into, reason)) {
+						// A material may be baked before its picture is imported,
+						// so this is a warning and the name stands.
+						if (!SourceExists(Options.Input / resolved))
+							Tell(
+								ImportSeverity::Warning,
+								map.Key,
+								"'" + map.Named + "' is not in the input, so the map draws as if absent"
+							);
+						continue;
+					}
+					Tell(ImportSeverity::Error, map.Key, reason);
+					sound = false;
+				}
+
+				if (!material.PackedPbrMap.empty()) {
+					const auto channel = [](const std::string &text, uint8_t fallback) {
+						if (text.empty()) return fallback;
+						if (text == "r") return uint8_t{0};
+						if (text == "g") return uint8_t{1};
+						if (text == "b") return uint8_t{2};
+						if (text == "a") return uint8_t{3};
+						if (text == "none") return uint8_t{255};
+						return uint8_t{254};
+					};
+					// `packed_pbr` alone is conventional ORM: AO/R, roughness/G,
+					// metalness/B. Selectors make every other order explicit.
+					material.RoughnessChannel = channel(source.PackedRoughness, 1);
+					material.OcclusionChannel = channel(source.PackedOcclusion, 0);
+					material.HeightChannel = channel(source.PackedHeight, 255);
+					material.MetalnessChannel = channel(source.PackedMetalness, 2);
+					if (material.RoughnessChannel == 254 || material.OcclusionChannel == 254 ||
+						material.HeightChannel == 254 || material.MetalnessChannel == 254) {
+						reason = "a packed PBR channel must be r, g, b, a, or none";
+						Tell(ImportSeverity::Error, "packed_pbr", reason);
+						sound = false;
+					}
+				}
+				// What is wrong is left out and the rest still draws, but the run
+				// says it failed. The row repeats the first reason for a caller that
+				// only lists rows.
+				if (AddMaterial(NameIn(Registry, Relative), material) && !sound) {
+					const auto first = std::find_if(Out.Notes.begin(), Out.Notes.end(), [](const Note &note) {
+						return note.Severity == ImportSeverity::Error;
+					});
+					Out.Rows.back().Failure = first->Node + ": " + first->Reason;
+					Out.Failures++;
 				}
 			}
-			return out;
+
+			bool AddMaterial(const std::string &name, const engine::assets::MaterialData &material) {
+				engine::core::ByteWriter writer;
+				if (!engine::assets::Material::Write(writer, material))
+					return Fail("the material is not one the format can hold", name), false;
+				Add(name, AssetKind::Material, writer.TakeBytes());
+				return true;
+			}
+
+			void Model(const Importer &row, const std::vector<std::byte> &bytes) {
+				engine::bake::ImportedModel model;
+				engine::bake::ImportNote refused;
+				std::vector<std::byte> joined;
+				if (row.Form == engine::assets::ContentForm::Gltf &&
+					!engine::bake::PackGltf(
+						bytes,
+						[this](const std::string &uri, std::vector<std::byte> &out) {
+							std::string path;
+							if (!Locate(Options, Relative, uri, path) || !SourceExists(Options.Input / path))
+								return false;
+							out = ReadSource(Options.Input / path);
+							return true;
+						},
+						joined,
+						refused.Reason
+					))
+					return Fail(refused.Reason);
+				if (!row.Model(joined.empty() ? bytes : joined, model, refused))
+					return Fail(refused.Reason, refused.Node);
+				for (engine::bake::ImportNote &note : model.Notes)
+					Tell(note.Severity, std::move(note.Node), std::move(note.Reason));
+				if (Options.ModelSize > 0.0f && !engine::bake::FitMesh(model.Mesh, Options.ModelSize))
+					return Fail("it cannot be fitted to a size, because it has no extent");
+				if (!model.MaterialLibrary.empty()) ReadLibrary(model);
+
+				std::string graphFailure;
+				ModelParts parts;
+				Out.DanglingTextures += ConvertModelParts(
+					model,
+					Relative,
+					{
+						[&](const std::string &image, const std::string &material) {
+							return FindImage(model, image, material, graphFailure);
+						},
+						[&](const std::string &image, const std::string &material) {
+							return ImagePixels(model, image, material);
+						},
+					},
+					parts,
+					Out.Notes
+				);
+				if (!graphFailure.empty()) return Fail(graphFailure);
+
+				for (auto &[name, texture] : parts.Textures) {
+					std::string reason;
+					if (!Finish(texture, reason) || !AddTexture(name, texture, reason))
+						return Fail(reason, name);
+				}
+				for (const auto &[name, material] : parts.Materials)
+					if (!AddMaterial(name, material)) return;
+
+				const std::string output = NameIn(Registry, Relative);
+				if (!engine::assets::OptimizeMesh(model.Mesh))
+					return Fail("the imported mesh is not one the format can hold");
+				if (Options.MeshLods) Levels(output, model.Mesh);
+				engine::core::ByteWriter writer;
+				if (!engine::assets::Mesh::WritePacked(writer, model.Mesh))
+					return Fail("the imported mesh is not one the format can hold");
+				Add(output, AssetKind::Mesh, writer.TakeBytes());
+			}
+
+			// The levels an automatic `LODAuto` asks for as it is first created,
+			// under the names a client looks for.
+			void Levels(const std::string &output, const engine::assets::MeshData &mesh) {
+				const engine::scene::LODAuto automatic;
+				const engine::core::Name base(output);
+				for (size_t slot = 0; slot + 1 < engine::scene::LOD_LEVELS; slot++) {
+					const engine::core::Name name = engine::scene::AutoMeshLodArtifactName(
+						base, static_cast<uint8_t>(slot + 1), automatic.Ratios[slot], automatic.Strategy
+					);
+					const auto level = [&](DeliveryProfile profile, float ratio) {
+						engine::assets::MeshData reduced;
+						// Nothing left to take off a small mesh is no fault: the
+						// client draws the level above.
+						if (!engine::assets::DecimateMesh(mesh, ratio, reduced) ||
+							!engine::assets::OptimizeMesh(reduced))
+							return;
+						engine::core::ByteWriter writer;
+						if (engine::assets::Mesh::WritePacked(writer, reduced))
+							Add(std::string(name.Text()), AssetKind::Mesh, writer.TakeBytes(), profile);
+					};
+					// A phone's screen hides twice the error.
+					for (const DeliveryProfile profile : Options.Profiles)
+						if (profile == DeliveryProfile::Mobile) level(profile, automatic.Ratios[slot] * 0.5f);
+					level(DeliveryProfile::Base, automatic.Ratios[slot]);
+				}
+			}
+
+			// One image a model names. Each is looked up and read once, however
+			// many materials name it, and complained about once.
+			struct Known {
+				ModelImage Image;
+				std::optional<TextureData> Pixels;
+				bool Read = false;
+			};
+
+			void WarnOfImage(const std::string &image, const std::string &material, std::string reason) {
+				Tell(ImportSeverity::Warning, material, "its map '" + image + "' " + std::move(reason));
+			}
+
+			// Finds one image a model names: inside it, or beside it.
+			ModelImage FindImage(
+				const engine::bake::ImportedModel &model,
+				const std::string &image,
+				const std::string &material,
+				std::string &graphFailure
+			) {
+				const auto [known, fresh] = Images.try_emplace(image);
+				ModelImage &out = known->second.Image;
+				if (!fresh) return out;
+				for (const engine::bake::EmbeddedImage &held : model.Embedded)
+					if (held.Name == image) {
+						out.Found = true;
+						return out;
+					}
+
+				std::string resolved;
+				if (!Locate(Options, Relative, image, resolved)) {
+					WarnOfImage(image, material, "is outside the input tree");
+					return out;
+				}
+				// **Checked against the tree.** A reference to something that is
+				// not being baked would be a well-formed name for an asset that
+				// never exists, and nothing downstream can catch that.
+				if (!SourceExists(Options.Input / resolved)) {
+					WarnOfImage(
+						image, material, "resolves to '" + resolved + "', which is not in the input tree"
+					);
+					return out;
+				}
+				if (!TextureName(resolved, false, out.Published, graphFailure)) return out;
+				out.Source = resolved;
+				out.Found = true;
+				return out;
+			}
+
+			// The pixels of an image `FindImage` found. Reading one from beside the
+			// model makes the model depend on its bytes, so this is asked only
+			// where a copy has to be made of them.
+			const TextureData *ImagePixels(
+				const engine::bake::ImportedModel &model,
+				const std::string &image,
+				const std::string &material
+			) {
+				Known &known = Images.at(image);
+				if (known.Read) return known.Pixels ? &*known.Pixels : nullptr;
+				known.Read = true;
+
+				std::vector<std::byte> beside;
+				std::span<const std::byte> bytes;
+				std::string name = known.Image.Source;
+				if (name.empty()) {
+					for (const engine::bake::EmbeddedImage &held : model.Embedded)
+						if (held.Name == image) bytes = held.Bytes;
+					name = image;
+				} else {
+					beside = ReadSource(Options.Input / name);
+					bytes = beside;
+				}
+				const Importer *row = Registry.For(name, bytes);
+				if (row == nullptr || (!row->Image && !row->Drawing)) {
+					WarnOfImage(image, material, "is not an image this reads");
+					return nullptr;
+				}
+				if (!Options.Content.Allows(row->Form)) {
+					WarnOfImage(
+						image,
+						material,
+						std::string("is ") + engine::assets::Describe(row->Form) + ", which is turned off"
+					);
+					return nullptr;
+				}
+				engine::bake::ImportNote refused;
+				TextureData pixels;
+				if (row->Image ? !row->Image(bytes, pixels, refused)
+							   : !row->Drawing(bytes, 0, 0, pixels, refused)) {
+					WarnOfImage(image, material, "cannot be read: " + refused.Reason);
+					return nullptr;
+				}
+				known.Pixels = std::move(pixels);
+				return &*known.Pixels;
+			}
+
+			// Fills an OBJ's submeshes from the library it names.
+			//
+			// `engine::bake` has no filesystem, so the reader records the
+			// `mtllib` name and stops. `newmtl` opens a material, `map_Kd` is its
+			// colour map and `Kd` its flat colour.
+			void ReadLibrary(engine::bake::ImportedModel &model) {
+				const std::string &library = model.MaterialLibrary;
+				std::string path;
+				if (!Locate(Options, Relative, library, path) || !SourceExists(Options.Input / path))
+					return Tell(
+						ImportSeverity::Warning,
+						library,
+						"the material library is not in the input tree, so its submeshes draw untextured"
+					);
+				const std::vector<std::byte> bytes = ReadSource(Options.Input / path);
+				std::istringstream file(
+					std::string(reinterpret_cast<const char *>(bytes.data()), bytes.size())
+				);
+				std::unordered_map<std::string, std::string> maps;
+				std::unordered_map<std::string, std::array<float, 3>> colours;
+				std::string current;
+				std::string line;
+				while (std::getline(file, line)) {
+					std::istringstream fields(line);
+					std::string word;
+					if (!(fields >> word)) continue;
+					if (word == "newmtl") {
+						current.clear();
+						fields >> current;
+					} else if (word == "map_Kd" && !current.empty()) {
+						// The last field, because `map_Kd -s 1 1 1 wood.png` is legal
+						// and the name is at the end.
+						std::string token;
+						std::string last;
+						while (fields >> token)
+							last = token;
+						if (!last.empty()) maps[current] = last;
+					} else if (word == "Kd" && !current.empty()) {
+						std::array<float, 3> tint{1.0f, 1.0f, 1.0f};
+						fields >> tint[0] >> tint[1] >> tint[2];
+						colours[current] = tint;
+					}
+				}
+				for (engine::assets::Submesh &submesh : model.Mesh.Submeshes) {
+					if (submesh.Material.empty()) continue;
+					if (const auto found = maps.find(submesh.Material);
+						found != maps.end() && submesh.Texture.empty())
+						submesh.Texture = found->second;
+					if (const auto tinted = colours.find(submesh.Material); tinted != colours.end())
+						std::copy(tinted->second.begin(), tinted->second.end(), submesh.BaseColour);
+				}
+			}
+
+			const Settings &Options;
+			const Roles &Role;
+			const std::string &Relative;
+			const std::string Extension;
+			const engine::bake::ImporterRegistry &Registry;
+			std::map<std::string, Known> Images;
+			CookResult Out;
+		};
+
+		// Everything known about a cook before it reads anything.
+		//
+		// A new setting that reaches an output byte belongs here, and nothing
+		// else does: a caller's own business in the key is a cache that never
+		// answers.
+		ContentHash ActionKey(
+			const Settings &settings,
+			const Roles &roles,
+			const std::string &relative,
+			const ContentHash &bytes
+		) {
+			engine::core::ByteWriter key;
+			key.WriteString("cook");
+			key.WriteUInt32(COOKER_VERSION);
+			key.WriteUInt32(engine::assets::Mesh::PACKED_VERSION);
+			key.WriteUInt32(engine::assets::Texture::VERSION);
+			key.WriteUInt32(engine::assets::Material::VERSION);
+			key.WriteString(settings.ImageGraphOutput);
+			key.WriteBool(settings.LiveImageGraphs);
+			key.WriteFloat(settings.ModelSize);
+			key.WriteUInt32(settings.MaximumTexture);
+			key.WriteUInt32(settings.MobileTexture);
+			key.WriteFloat(settings.FlipbookFps);
+			key.WriteUInt8(settings.FlipbookSide);
+			key.WriteUInt16(settings.FlipbookFrames);
+			key.WriteBool(settings.Mipmaps);
+			key.WriteBool(settings.CopyUnknown);
+			key.WriteBool(settings.MeshLods);
+			key.WriteUInt32(static_cast<uint32_t>(settings.Profiles.size()));
+			for (const DeliveryProfile profile : settings.Profiles)
+				key.WriteUInt8(static_cast<uint8_t>(profile));
+			key.WriteString(settings.Content.RefusedText());
+			// Any reader may be asked for an image inside a model, so all of them
+			// are in the key and not only the one that owns the name.
+			for (const Importer &row : RegistryOf(settings).Rows()) {
+				key.WriteString(row.Name);
+				key.WriteUInt32(row.Version);
+			}
+			key.WriteBool(roles.Numeric.contains(relative));
+			key.WriteBool(roles.Display.contains(relative));
+			key.WriteString(relative);
+			key.WriteRaw(bytes.Digest.data(), bytes.Digest.size());
+			return Hasher::Of(key.Bytes());
 		}
+
+		// What material sources say about how their pictures are read.
+		//
+		// Decided over the whole input before `Only` filters it, so rebaking one
+		// PBR map keeps the linear format a whole run gave it.
+		Roles RolesOf(const Settings &settings, const std::vector<std::string> &sources) {
+			Roles roles;
+			for (const std::string &material : sources) {
+				if (!IsMaterial(ExtensionOf(material))) continue;
+				const MaterialSource keys = ReadMaterialSource(ReadSource(settings.Input / material));
+				const auto record = [&](const std::string &named, std::set<std::string> &textures) {
+					std::string resolved;
+					if (!named.empty() && Locate(settings, material, named, resolved))
+						textures.insert(std::move(resolved));
+				};
+				record(keys.Colour, roles.Display);
+				record(keys.Emissive, roles.Display);
+				for (const std::string *named :
+					 {&keys.Normal,
+					  &keys.Roughness,
+					  &keys.Occlusion,
+					  &keys.Height,
+					  &keys.Metalness,
+					  &keys.PackedPbr})
+					record(*named, roles.Numeric);
+			}
+			return roles;
+		}
+
+		// Whether a directory of ours sits inside the art, where walking it would
+		// bake our own output again.
+		bool Under(const fs::path &directory, const fs::path &file) {
+			if (directory.empty()) return false;
+			const fs::path relative = file.lexically_relative(directory.lexically_normal());
+			return !relative.empty() && *relative.begin() != "..";
+		}
+
+		// Puts one source's rows where the settings say, and counts it.
+		class Delivery {
+		  public:
+			Delivery(const Settings &settings, Report &report) : Options(settings), Out(report) {}
+
+			// False when a cached payload turned out damaged. Nothing was reported
+			// then, and `damaged` names it.
+			bool Take(CookResult &result, const CookCache *cache, ContentHash &damaged) {
+				std::vector<Baked> rows;
+				std::vector<Note> notes = result.Notes;
+				size_t failures = result.Failures;
+				size_t written = 0;
+				size_t unchanged = 0;
+				uint64_t bytes = 0;
+				std::string stopped;
+				for (size_t index = 0; index < result.Rows.size(); index++) {
+					Baked &row = result.Rows[index];
+					const ContentHash &hash = result.Payloads[index];
+					// A row that names no asset only reports. One that names an asset
+					// and a failure is written: it is whole without what failed.
+					if (row.Output.empty()) {
+						Failed.insert(row.Source);
+						rows.push_back(std::move(row));
+						continue;
+					}
+					std::string problem;
+					if (const auto held = Names.find(row.Output); held != Names.end()) {
+						// Two sources may share a part, such as the linear copy of
+						// one normal map. They may not disagree about a name.
+						if (held->second.Hash == hash) {
+							held->second.Sources.insert(row.Source);
+							continue;
+						}
+						problem = "'" + *held->second.Sources.begin() + "' already gives an asset called " +
+								  row.Output;
+					} else if (!stopped.empty()) {
+						// The asset names what comes before it, so a missing part
+						// must not leave a newer asset pointing at nothing.
+						problem = "not written, because " + stopped + " was not";
+					} else {
+						const bool atHand = !row.Payload.empty() || cache == nullptr;
+						const bool same = !Options.Output.empty() && Holds(row, hash);
+						if (!same && !atHand) {
+							auto payload = cache->Payload(hash);
+							if (!payload) {
+								damaged = hash;
+								return false;
+							}
+							row.Payload = std::move(*payload);
+						}
+						if (same) {
+							unchanged++;
+						} else if (!Options.Output.empty()) {
+							row.Written =
+								PublishImageGraphTexture(Options.Output / row.Output, row.Payload, problem);
+							if (row.Written)
+								written++;
+							else
+								stopped = row.Output;
+						}
+						if (problem.empty()) {
+							Names.emplace(row.Output, WrittenOutput{hash, {row.Source}});
+							bytes += row.Bytes;
+						}
+					}
+					if (!problem.empty()) {
+						failures++;
+						notes.push_back({ImportSeverity::Error, row.Source, row.Output, problem});
+						row.Failure = std::move(problem);
+					}
+					if (!row.Failure.empty()) Failed.insert(row.Source);
+					// The bytes are the file now, and a whole tree of second copies
+					// is a bake that runs out of memory on success.
+					if (!Options.Output.empty()) row.Payload = {};
+					rows.push_back(std::move(row));
+				}
+				Out.Failures += failures;
+				Out.Refused += result.Refused;
+				Out.DanglingTextures += result.DanglingTextures;
+				Out.SourceBytes += result.SourceBytes;
+				Out.OutputBytes += bytes;
+				Out.Written += written;
+				Out.Unchanged += unchanged;
+				std::move(rows.begin(), rows.end(), std::back_inserter(Out.Assets));
+				std::move(notes.begin(), notes.end(), std::back_inserter(Out.Notes));
+				return true;
+			}
+
+			// Brings the ledger of the output up to date. A whole run also takes
+			// away what no source gives any more, so a publish of the output does
+			// not carry assets whose art was deleted.
+			void Settle(const CookCache &cache, bool whole) {
+				OutputLedger ledger = cache.ReadOutputs(Options.Output);
+				if (whole) std::erase_if(ledger, [&](const auto &entry) { return Retire(entry); });
+				for (const auto &[name, made] : Names) {
+					WrittenOutput &entry = ledger[name];
+					if (whole || entry.Hash != made.Hash) entry.Sources.clear();
+					entry.Hash = made.Hash;
+					entry.Sources.insert(made.Sources.begin(), made.Sources.end());
+				}
+				if (!cache.WriteOutputs(Options.Output, ledger))
+					Out.Notes.push_back(
+						{ImportSeverity::Warning,
+						 {},
+						 {},
+						 "the build cache could not keep the list of outputs, so old ones may stay"}
+					);
+			}
+
+		  private:
+			// Whether the ledger is done with an entry.
+			bool Retire(const OutputLedger::value_type &entry) {
+				const auto &[name, written] = entry;
+				if (Names.contains(name)) return false;
+				// A source that failed keeps what its last good cook gave.
+				if (std::any_of(written.Sources.begin(), written.Sources.end(), [&](const auto &source) {
+						return Failed.contains(source);
+					}))
+					return false;
+				std::string inside;
+				if (!Resolve({}, name, inside) || inside != name) return true;
+				const fs::path path = Options.Output / name;
+				std::error_code error;
+				if (!fs::is_regular_file(path, error)) return true;
+				// Somebody else's bytes now, so no longer ours to remove.
+				if (Hasher::Of(ReadSource(path)) != written.Hash) return true;
+				if (!fs::remove(path, error) || error) {
+					Out.Notes.push_back(
+						{ImportSeverity::Warning,
+						 name,
+						 {},
+						 "no source gives this output any more, and it cannot be removed"}
+					);
+					return false;
+				}
+				Out.Removed++;
+				return true;
+			}
+
+			bool Holds(const Baked &row, const ContentHash &hash) const {
+				std::error_code error;
+				const fs::path path = Options.Output / row.Output;
+				const uintmax_t size = fs::file_size(path, error);
+				return !error && size == row.Bytes && Hasher::Of(ReadSource(path)) == hash;
+			}
+
+			const Settings &Options;
+			Report &Out;
+			OutputLedger Names;
+			std::set<std::string> Failed;
+		};
 	}
 
 	std::string BakedName(std::string_view path) {
-		const std::string extension = ExtensionOf(path);
-		if (IsModel(extension)) {
-			return WithoutExtension(path) + std::string(MESH_EXTENSION);
-		}
-		if (IsImage(extension) || extension == ".imagegraph") {
-			return WithoutExtension(path) + std::string(TEXTURE_EXTENSION);
-		}
-		if (IsMaterial(extension)) {
-			return WithoutExtension(path) + std::string(MATERIAL_EXTENSION);
-		}
-		if (extension == ".rga") {
-			return WithoutExtension(path) + ".aproc";
-		}
-		return std::string(path);
+		return NameIn(engine::bake::ImporterRegistry::BuiltIn(), path);
 	}
 
 	Report Bake(const Settings &settings, std::string &failure) {
@@ -357,801 +1246,104 @@ namespace assetc {
 			}
 		}
 
+		std::optional<CookCache> cache;
+		if (!settings.Cache.empty()) {
+			cache = CookCache::Open(settings.Cache);
+			if (!cache) {
+				failure = "assetc: cannot use " + settings.Cache.string() + " as a build cache";
+				return report;
+			}
+		}
+
 		// Sort sources so reports are deterministic across filesystems.
 		std::vector<std::string> sources;
 		for (const fs::directory_entry &entry : fs::recursive_directory_iterator(settings.Input, error)) {
-			if (!entry.is_regular_file()) {
+			const fs::path path = entry.path().lexically_normal();
+			if (!entry.is_regular_file() || Under(settings.Cache, path) || Under(settings.Output, path))
 				continue;
-			}
 			sources.push_back(Slashed(entry.path().lexically_relative(settings.Input).generic_string()));
 		}
 		std::sort(sources.begin(), sources.end());
-
-		// Material references decide a texture's sampling intent. Keep this full
-		// list before `Only` filters the output so rebaking one named PBR map later
-		// preserves the same linear format as a whole-tree bake.
-		const std::vector<std::string> allSources = sources;
-		std::set<std::string> numericTextures;
-		std::set<std::string> displayTextures;
-		for (const std::string &materialSource : allSources) {
-			if (!IsMaterial(ExtensionOf(materialSource))) {
-				continue;
-			}
-
-			const MaterialKeys keys = MaterialKeysOf(ReadFile(settings.Input / materialSource));
-			const size_t slash = materialSource.find_last_of('/');
-			const std::string directory =
-				slash == std::string::npos ? std::string() : materialSource.substr(0, slash);
-			const auto record = [&directory](const std::string &named, std::set<std::string> &textures) {
-				std::string resolved;
-				if (!named.empty() && Resolve(directory, named, resolved)) {
-					textures.insert(std::move(resolved));
-				}
-			};
-			record(keys.Colour, displayTextures);
-			record(keys.Emissive, displayTextures);
-			for (const std::string *named :
-				 {&keys.Normal,
-				  &keys.Roughness,
-				  &keys.Occlusion,
-				  &keys.Height,
-				  &keys.Metalness,
-				  &keys.PackedPbr}) {
-				record(*named, numericTextures);
-			}
-		}
+		const Roles roles = RolesOf(settings, sources);
 
 		// **After the sort, so a filtered run and a whole one agree about what
 		// a source is.** Filtering the walk instead would work today and would
 		// stop the moment something in the loop depended on a neighbour.
 		if (!settings.Only.empty()) {
-			const std::string wanted = Slashed(settings.Only);
-			std::erase_if(sources, [&wanted](const std::string &source) { return source != wanted; });
-			if (sources.empty()) {
-				failure = "assetc: " + settings.Only + " is not in " + settings.Input.string();
-				return report;
+			std::set<std::string> wanted;
+			for (const std::string &only : settings.Only) {
+				const std::string source = Slashed(only);
+				if (!std::binary_search(sources.begin(), sources.end(), source)) {
+					failure = "assetc: " + only + " is not in " + settings.Input.string();
+					return report;
+				}
+				wanted.insert(source);
 			}
+			sources.assign(wanted.begin(), wanted.end());
 		}
 
-		const auto textureName =
-			[&](const std::string &resolved, bool numeric, std::string &name, std::string &reason) {
-				if (!settings.LiveImageGraphs || ExtensionOf(resolved) != ".imagegraph") {
-					name = BakedName(resolved);
-					return true;
-				}
-				engine::imagegraph::Document graph;
-				if (!ReadImageGraphProject(settings.Input, settings.Input / resolved, graph, reason))
-					return false;
-				const auto output =
-					std::find_if(graph.Outputs.begin(), graph.Outputs.end(), [&](const auto &candidate) {
-						return settings.ImageGraphOutput.empty()
-								   ? graph.Outputs.size() == 1
-								   : candidate.Name == settings.ImageGraphOutput;
-					});
-				if (output == graph.Outputs.end()) {
-					reason = "material or model live graph reference needs one selected output";
-					return false;
-				}
-				const auto expected =
-					numeric ? engine::imagegraph::OutputSpace::Linear : engine::imagegraph::OutputSpace::SRGB;
-				if (output->Space != expected) {
-					reason = "live graph output space does not match material or model map";
-					return false;
-				}
-				name = "imagegraph://" + WithoutExtension(resolved) + ".aimagegraph#" + output->Name;
-				return true;
-			};
-
-		for (const std::string &relative : sources) {
-			Baked baked;
-			baked.Source = relative;
-			const std::string extension = ExtensionOf(relative);
-			if (settings.LiveImageGraphs && relative.starts_with("__imagegraph_sources/")) {
-				baked.Failure = "source art cannot use the reserved live graph dependency directory";
-				++report.Failures;
-				report.Assets.push_back(std::move(baked));
-				continue;
+		// One reading of each file for the whole run, however many cooks share it.
+		std::map<Dependency, ContentHash> states;
+		const CookCache::StateOf state = [&](const Dependency &dependency) {
+			const auto [held, fresh] = states.try_emplace(dependency);
+			if (!fresh) return held->second;
+			if (dependency.Kind == Dependency::Way::Bytes) {
+				held->second = BytesState(ReadSource(settings.Input / dependency.Name));
+			} else if (dependency.Kind == Dependency::Way::Presence) {
+				held->second =
+					SourceExists(settings.Input / dependency.Name) ? PresentState() : ContentHash{};
+			} else {
+				// The model's name holds no line break: it came from a walk, and
+				// the reference is the rest.
+				const size_t line = dependency.Name.find('\n');
+				std::string resolved;
+				const bool named = settings.ResolveTexture && line != std::string::npos &&
+								   settings.ResolveTexture(
+									   std::string_view(dependency.Name).substr(0, line),
+									   std::string_view(dependency.Name).substr(line + 1),
+									   resolved
+								   );
+				held->second = AnswerState(named ? std::string_view(resolved) : std::string_view());
 			}
-			if (extension == ".imagegraph") {
-				engine::imagegraph::Document document;
-				engine::imagegraph::Diagnostic diagnostic;
-				engine::assets::TextureData texture;
-				const fs::path project = settings.Input / relative;
-				const bool admitted = settings.Content.Allows(engine::assets::FormOfName(relative));
-				if (!admitted)
-					baked.Failure = "refused: image graph project content is turned off";
-				else if (ReadImageGraphProject(settings.Input, project, document, baked.Failure)) {
-					std::error_code sizeError;
-					const auto projectBytes = fs::file_size(project, sizeError);
-					if (!sizeError) report.SourceBytes += projectBytes;
-					if (settings.LiveImageGraphs) {
-						engine::bake::CookedImageGraph cooked;
-						const auto name = WithoutExtension(relative) + ".aimagegraph";
-						if (CookImageGraphProject(
-								settings.Input,
-								project,
-								document,
-								name,
-								settings.Content,
-								cooked,
-								baked.Failure
-							)) {
-							if (!settings.Output.empty() &&
-								!PublishCookedImageGraph(settings.Output, cooked, baked.Failure)) {
-								++report.Failures;
-								report.Assets.push_back(std::move(baked));
-								continue;
-							}
-							for (const auto &source : cooked.Sources) {
-								if (std::any_of(
-										report.Assets.begin(), report.Assets.end(), [&](const auto &row) {
-											return row.Output == source.Name && row.Failure.empty();
-										}
-									))
-									continue;
-								engine::core::ByteWriter writer;
-								if (!engine::assets::Texture::Write(writer, source.Texture)) {
-									baked.Failure = "live graph texture closure cannot be serialized";
-									break;
-								}
-								Baked dependency;
-								dependency.Source = relative;
-								dependency.Output = source.Name;
-								dependency.Kind = AssetKind::Texture;
-								dependency.Bytes = writer.Bytes().size();
-								if (settings.Output.empty())
-									dependency.Payload.assign(writer.Bytes().begin(), writer.Bytes().end());
-								report.OutputBytes += dependency.Bytes;
-								report.Assets.push_back(std::move(dependency));
-							}
-							if (baked.Failure.empty()) {
-								baked.Output = cooked.Name;
-								baked.Kind = AssetKind::ImageGraph;
-								baked.Bytes = cooked.Text.size();
-								if (settings.Output.empty()) {
-									const auto bytes =
-										std::as_bytes(std::span(cooked.Text.data(), cooked.Text.size()));
-									baked.Payload.assign(bytes.begin(), bytes.end());
-								}
-								report.OutputBytes += baked.Bytes;
-								report.Assets.push_back(std::move(baked));
-								continue;
-							}
-						}
-						++report.Failures;
-						report.Assets.push_back(std::move(baked));
+			return held->second;
+		};
+
+		Delivery delivery(settings, report);
+		for (size_t index = 0; index < sources.size(); index++) {
+			const std::string &relative = sources[index];
+			if (settings.Progress && !settings.Progress(index, sources.size(), relative)) {
+				report.Cancelled = true;
+				break;
+			}
+
+			ContentHash damaged;
+			ContentHash action;
+			if (cache) {
+				const Dependency itself{Dependency::Way::Bytes, relative};
+				action = ActionKey(settings, roles, relative, state(itself));
+				if (auto found = cache->Find(action, state)) {
+					if (delivery.Take(*found, &*cache, damaged)) {
+						report.Reused++;
 						continue;
 					}
-					const auto resolver = [&](const engine::imagegraph::Source &source,
-											  engine::imagegraph::Image &image,
-											  std::string &sourceFailure) {
-						return ReadImageGraphSourceFileTyped(
-							settings.Input, project, source, settings.Content, image, sourceFailure
-						);
-					};
-					if (!engine::bake::BakeImageGraphTyped(
-							document, settings.ImageGraphOutput, resolver, texture, diagnostic
-						))
-						baked.Failure = diagnostic.Node.empty() ? diagnostic.Message
-																: diagnostic.Node + ": " + diagnostic.Message;
-					else if (numericTextures.contains(relative) && engine::assets::IsSRGB(texture.Format))
-						baked.Failure = "image graph numeric material maps need an explicit linear output";
-					else if (displayTextures.contains(relative) && !engine::assets::IsSRGB(texture.Format))
-						baked.Failure = "image graph display material maps need an explicit sRGB output";
-				}
-				if (baked.Failure.empty() && settings.MaximumTexture > 0) {
-					const uint32_t longest = std::max(texture.Width, texture.Height);
-					if (longest > settings.MaximumTexture) {
-						const double scale = double(settings.MaximumTexture) / longest;
-						engine::assets::TextureData resized;
-						if (!engine::assets::ResizeImage(
-								texture,
-								std::max(1u, uint32_t(texture.Width * scale)),
-								std::max(1u, uint32_t(texture.Height * scale)),
-								resized
-							))
-							baked.Failure = "cannot resize image graph result";
-						else
-							texture = std::move(resized);
-					}
-				}
-				if (baked.Failure.empty() && staticFlipbook) {
-					texture.FlipbookSide = settings.FlipbookSide;
-					texture.FlipbookFrames = settings.FlipbookFrames;
-					texture.FlipbookFrameRate = settings.FlipbookFps;
-				}
-				if (baked.Failure.empty() && settings.Mipmaps && !engine::assets::BuildMipChain(texture))
-					baked.Failure = "cannot build image graph mip chain";
-				if (baked.Failure.empty()) {
-					engine::core::ByteWriter writer;
-					if (!engine::assets::Texture::Write(writer, texture))
-						baked.Failure = "image graph result cannot be serialized as a texture";
-					else {
-						baked.Output = BakedName(relative);
-						baked.Kind = AssetKind::Texture;
-						Emit(settings, report, baked, writer.Bytes(), true);
-						report.Assets.push_back(std::move(baked));
-						continue;
-					}
-				}
-				if (!admitted)
-					++report.Refused;
-				else
-					++report.Failures;
-				report.Assets.push_back(std::move(baked));
-				continue;
-			}
-			if (extension == ".gif") {
-				std::error_code sizeError;
-				const uintmax_t fileBytes = fs::file_size(settings.Input / relative, sizeError);
-				if (sizeError || fileBytes > engine::assets::TextureSequence::MAXIMUM_PIXEL_BYTES) {
-					baked.Failure = "GIF source exceeds 256 MiB or is unavailable";
-					report.Failures++;
-					report.Assets.push_back(std::move(baked));
-					continue;
-				}
-			}
-			if (extension == ".rga") {
-				const engine::assets::ContentForm form = engine::assets::FormOfName(relative);
-				if (!settings.Content.Allows(form)) {
-					baked.Failure = "refused: rga content is turned off";
-					++report.Refused;
-					report.Assets.push_back(std::move(baked));
-					continue;
-				}
-				std::vector<uint8_t> artifact;
-				if (!ReadProceduralArtifactFile(settings.Input, relative, artifact, baked.Failure)) {
-					++report.Failures;
-					report.Assets.push_back(std::move(baked));
-					continue;
-				}
-				report.SourceBytes += artifact.size();
-				engine::procedural::RegionResult checked;
-				engine::procedural::Diagnostic diagnostic;
-				engine::procedural::RegionScope scope;
-				if (engine::procedural::DecodeRegionResult(artifact, checked, diagnostic) !=
-						engine::procedural::Status::Ok ||
-					!engine::procedural::ReadRegionKeyScope(checked.KeyBytes, scope)) {
-					baked.Failure = "procedural bake: invalid RGA1 scope";
-					++report.Failures;
-					report.Assets.push_back(std::move(baked));
-					continue;
-				}
-				engine::bake::ProceduralBake cooked;
-				if (!CookProceduralArtifact(artifact, scope, cooked, baked.Failure)) {
-					++report.Failures;
-					report.Assets.push_back(std::move(baked));
-					continue;
-				}
-				baked.Output = BakedName(relative);
-				baked.Kind = AssetKind::Data;
-				if (!settings.Output.empty() &&
-					!PublishProceduralBake(settings.Output, baked.Output, cooked, baked.Failure)) {
-					++report.Failures;
-					report.Assets.push_back(std::move(baked));
-					continue;
-				}
-				for (const auto &mesh : cooked.Meshes) {
-					Baked dependency;
-					dependency.Source = relative;
-					dependency.Output = mesh.Name;
-					dependency.Kind = AssetKind::Mesh;
-					dependency.Bytes = mesh.Bytes.size();
-					if (settings.Output.empty()) dependency.Payload = mesh.Bytes;
-					report.OutputBytes += dependency.Bytes;
-					report.Assets.push_back(std::move(dependency));
-				}
-				baked.Bytes = cooked.DescriptionBytes.size();
-				if (settings.Output.empty()) baked.Payload = std::move(cooked.DescriptionBytes);
-				report.OutputBytes += baked.Bytes;
-				report.Assets.push_back(std::move(baked));
-				continue;
-			}
-
-			const std::vector<std::byte> bytes = ReadFile(settings.Input / relative);
-			report.SourceBytes += bytes.size();
-
-			if (bytes.empty()) {
-				baked.Failure = "unreadable or empty";
-				report.Failures++;
-				report.Assets.push_back(std::move(baked));
-				continue;
-			}
-
-			// **Before the extension is dispatched on, so nothing decodes.** The
-			// point of a content flag is that the parser is never reached: an
-			// SVG refused here does not go through the rasteriser, and the
-			// hostile-file cost charge in `bake/src/Svg.cpp` is a second line of
-			// defence rather than the only one.
-			const engine::assets::ContentForm form = engine::assets::FormOfName(relative);
-			if (!settings.Content.Allows(form)) {
-				baked.Failure =
-					std::string("refused: ") + engine::assets::Describe(form) + " content is turned off";
-				report.Refused++;
-				report.Assets.push_back(std::move(baked));
-				continue;
-			}
-
-			const bool model = IsModel(extension);
-			const bool image = IsImage(extension);
-
-			// **Handled before the graph, because a material has no pixels.**
-			// Everything below this decodes an image or a model; a material is a
-			// reference and the only work is resolving it, so running it through
-			// `bake::Graph` would need an import node for a format with nothing to
-			// import.
-			if (IsMaterial(extension)) {
-				const MaterialKeys keys = MaterialKeysOf(bytes);
-
-				const size_t slash = relative.find_last_of('/');
-				const std::string directory =
-					slash == std::string::npos ? std::string() : relative.substr(0, slash);
-
-				engine::assets::MaterialData material;
-
-				// **Through the same `BakedName` a model's texture reference goes
-				// through**, which is the whole reason that function is exported.
-				// A material naming `Bricks_Color.png` and a baked tree holding
-				// `Bricks_Color.atex` have to line up, and two spellings of the
-				// rule is a material that resolves to nothing on a machine nobody
-				// tested.
-				//
-				// **One rule for all seven**, so a normal map outside the tree
-				// fails exactly as a colour map does. Written as a loop over
-				// pointers rather than five copies for that reason: five copies
-				// is five places for the rule to drift.
-				bool liveReferenceRefused = false;
-				const std::pair<const std::string *, std::string *> maps[] = {
-					{&keys.Colour, &material.ColourMap},
-					{&keys.Normal, &material.NormalMap},
-					{&keys.Roughness, &material.RoughnessMap},
-					{&keys.Occlusion, &material.OcclusionMap},
-					{&keys.Height, &material.HeightMap},
-					{&keys.Emissive, &material.EmissiveMap},
-					{&keys.Metalness, &material.MetalnessMap},
-					{&keys.PackedPbr, &material.PackedPbrMap},
-				};
-
-				for (const auto &[named, into] : maps) {
-					if (named->empty()) {
-						continue;
-					}
-
-					std::string resolved;
-					if (Resolve(directory, *named, resolved)) {
-						const bool numeric = into != &material.ColourMap && into != &material.EmissiveMap;
-						if (!textureName(resolved, numeric, *into, baked.Failure)) {
-							liveReferenceRefused = true;
-							++report.Failures;
-						}
-					} else {
-						// Refuse references outside the input tree, exactly as a
-						// model's are refused. An untextured material is a real
-						// state - `assets/Material.hpp` - so this is a material
-						// that draws the default rather than a failed row.
-						baked.Failure = "a map is outside the input tree";
-						report.Failures++;
-					}
-				}
-				if (!material.PackedPbrMap.empty()) {
-					const auto channel = [](const std::string &text, uint8_t fallback) {
-						if (text.empty()) return fallback;
-						if (text == "r") return uint8_t{0};
-						if (text == "g") return uint8_t{1};
-						if (text == "b") return uint8_t{2};
-						if (text == "a") return uint8_t{3};
-						if (text == "none") return uint8_t{255};
-						return uint8_t{254};
-					};
-					// `packed_pbr` alone is conventional ORM: AO/R, roughness/G,
-					// metalness/B. Selectors make every other channel order explicit.
-					material.RoughnessChannel = channel(keys.PackedRoughness, 1);
-					material.OcclusionChannel = channel(keys.PackedOcclusion, 0);
-					material.HeightChannel = channel(keys.PackedHeight, 255);
-					material.MetalnessChannel = channel(keys.PackedMetalness, 2);
-					if (material.RoughnessChannel == 254 || material.OcclusionChannel == 254 ||
-						material.HeightChannel == 254 || material.MetalnessChannel == 254) {
-						baked.Failure = "a packed PBR channel must be r, g, b, a, or none";
-						report.Failures++;
-					}
-				}
-
-				if (liveReferenceRefused) {
-					report.Assets.push_back(std::move(baked));
-					continue;
-				}
-				engine::core::ByteWriter writer;
-				if (!engine::assets::Material::Write(writer, material)) {
-					baked.Failure = "the material is not one the format can hold";
-					report.Failures++;
-					report.Assets.push_back(std::move(baked));
-					continue;
-				}
-
-				baked.Output = BakedName(relative);
-				baked.Kind = AssetKind::Material;
-				Emit(settings, report, baked, writer.Bytes());
-				report.Assets.push_back(std::move(baked));
-				continue;
-			}
-
-			if (!model && !image) {
-				if (!settings.CopyUnknown) {
-					continue;
-				}
-
-				// Preserve unknown files unless explicitly disabled.
-				baked.Output = relative;
-				baked.Kind = engine::assets::KindOfName(relative);
-				Emit(settings, report, baked, bytes);
-				report.Assets.push_back(std::move(baked));
-				continue;
-			}
-
-			const bool vector = image && IsVector(extension);
-			const bool numericTexture = image && numericTextures.contains(relative);
-			if (image && numericTexture && displayTextures.contains(relative)) {
-				baked.Failure = "a texture cannot be both display colour and numeric material data";
-				report.Failures++;
-				report.Assets.push_back(std::move(baked));
-				continue;
-			}
-			if (extension == ".gif") {
-				engine::assets::TextureSequenceData sequence;
-				std::string decodeFailure;
-				if (!engine::bake::ReadGifSequence(bytes, sequence, decodeFailure)) {
-					baked.Failure = "GIF sequence: " + decodeFailure;
-					report.Failures++;
-					report.Assets.push_back(std::move(baked));
-					continue;
-				}
-				if (sequence.FrameDurations.size() > 256) {
-					const size_t failuresBefore = report.Failures;
-					if (staticFlipbook)
-						baked.Failure = "GIF sequence cannot use a static flipbook layout";
-					else if (numericTexture || displayTextures.contains(relative))
-						baked.Failure = "GIF sequence cannot be a material texture map";
-					else if (settings.MaximumTexture != 0 &&
-							 (std::max(sequence.Width, sequence.Height) > settings.MaximumTexture))
-						baked.Failure = "GIF sequence exceeds the frame dimension limit";
-					else if (settings.FlipbookFps != 0.0f || !std::isfinite(settings.FlipbookFps)) {
-						if (!std::isfinite(settings.FlipbookFps) || settings.FlipbookFps <= 0.0f ||
-							settings.FlipbookFps >= 1000.0f)
-							baked.Failure = "GIF sequence needs FPS in (0, 1000)";
-						else
-							sequence.FrameDurations.assign(
-								sequence.FrameDurations.size(), 1.0f / settings.FlipbookFps
-							);
-					}
-					if (baked.Failure.empty()) {
-						engine::core::ByteWriter writer;
-						if (!engine::assets::TextureSequence::Write(writer, sequence))
-							baked.Failure = "GIF sequence cannot be serialized";
-						else {
-							baked.Output = WithoutExtension(relative) + std::string(SEQUENCE_EXTENSION);
-							baked.Kind = AssetKind::Animation;
-							Emit(settings, report, baked, writer.Bytes());
-						}
-					}
-					if (!baked.Failure.empty() && report.Failures == failuresBefore) report.Failures++;
-					report.Assets.push_back(std::move(baked));
-					continue;
+					cache->Drop(damaged);
 				}
 			}
 
-			engine::bake::Graph graph;
-			engine::bake::NodeId source = graph.AddSource(relative, bytes);
-
-			// **A drawing enters through `Rasterize` and everything else through
-			// `Import`.** A zero target asks for the size the document itself
-			// declares, which is the only size an SVG can be said to have -
-			// `assetc` bakes a tree and has no per-file switches, so a caller who
-			// wants a particular one builds the graph rather than walking a
-			// directory.
-			engine::bake::NodeId import =
-				vector ? graph.AddRasterize(0, 0) : graph.Add(engine::bake::NodeKind::Import);
-			graph.Connect(source, import);
-
-			engine::bake::NodeId tail = import;
-
-			if (model && settings.ModelSize > 0.0f) {
-				const engine::bake::NodeId fit = graph.AddFit(settings.ModelSize);
-				graph.Connect(tail, fit);
-				tail = fit;
-			}
-
-			// Decode first; dimensions determine whether resize is needed.
-			std::string graphFailure;
-			if (!graph.Run(graphFailure)) {
-				baked.Failure = graphFailure;
-				report.Failures++;
-				report.Assets.push_back(std::move(baked));
-				continue;
-			}
-
-			if (image && settings.MaximumTexture > 0) {
-				const engine::assets::TextureData &decoded = graph.Output(import).Texture;
-				const uint32_t longest = std::max(decoded.Width, decoded.Height);
-				if (longest > settings.MaximumTexture) {
-					const double scale = static_cast<double>(settings.MaximumTexture) / longest;
-					const uint32_t width =
-						std::max<uint32_t>(1, static_cast<uint32_t>(decoded.Width * scale));
-					const uint32_t height =
-						std::max<uint32_t>(1, static_cast<uint32_t>(decoded.Height * scale));
-
-					if (vector) {
-						// **Drawn again at the cap rather than box-filtered down
-						// to it**, which is the whole reason the raster size is a
-						// node parameter. Resampling would give edges belonging
-						// to the filter instead of to the shapes, and a drawing
-						// is the one input where the sharp answer is still
-						// available.
-						//
-						// A second graph rather than a mutated one: a node's
-						// parameters are fixed when it is added, and that is what
-						// makes a graph a description of what a bake did.
-						graph = engine::bake::Graph{};
-						source = graph.AddSource(relative, bytes);
-						import = graph.AddRasterize(width, height);
-						graph.Connect(source, import);
-						tail = import;
-
-						if (!graph.Run(graphFailure)) {
-							baked.Failure = graphFailure;
-							report.Failures++;
-							report.Assets.push_back(std::move(baked));
-							continue;
-						}
-					} else {
-						const engine::bake::NodeId resize = graph.AddResize(width, height);
-						graph.Connect(tail, resize);
-						tail = resize;
-					}
-				}
-			}
-
-			baked.Output = BakedName(relative);
-
-			// Rewrite model texture references with the same naming rule.
-			if (model) {
-				const size_t slash = relative.find_last_of('/');
-				const std::string directory =
-					slash == std::string::npos ? std::string() : relative.substr(0, slash);
-
-				engine::assets::MeshData mesh = graph.Output(tail).Mesh;
-
-				// **An OBJ keeps its materials in a second file, and reading it
-				// is this program's job rather than the importer's.**
-				// `engine::bake` has no filesystem by design, so `Obj.cpp`
-				// records the `mtllib` name and stops - which left every
-				// textured `.obj` baking to a white mesh with no error and no
-				// warning, the `.mtl` copied through the store as an `unknown`
-				// asset that nothing referenced.
-				//
-				// Filled in *before* the rewrite below rather than after, so a
-				// name found here goes through exactly the same resolver, the
-				// same in-tree check and the same `BakedName` as a glTF's. A
-				// `Submesh::Texture` that skipped that check is the dangling
-				// reference `tests/Bake.cpp` exists to catch.
-				if (const std::string &library = graph.Output(tail).MaterialLibrary; !library.empty()) {
-					std::string libraryPath;
-					if (Resolve(directory, library, libraryPath)) {
-						std::error_code missing;
-						const std::filesystem::path onDisk = settings.Input / libraryPath;
-
-						if (!std::filesystem::is_regular_file(onDisk, missing)) {
-							ENGINE_WARN(
-								"bake: {}: names material library '{}', which is not in the input tree - "
-								"its submeshes will draw untextured",
-								relative,
-								library
-							);
-						} else if (std::ifstream file(onDisk); file) {
-							// The three statements a mesh can use. `newmtl`
-							// opens a material, `map_Kd` is its colour map and
-							// `Kd` its flat colour; everything else in a `.mtl`
-							// describes lighting this engine derives from a
-							// material of its own.
-							std::unordered_map<std::string, std::string> maps;
-							std::unordered_map<std::string, std::array<float, 3>> colours;
-							std::string current;
-							std::string line;
-
-							while (std::getline(file, line)) {
-								std::istringstream fields(line);
-								std::string word;
-								if (!(fields >> word)) {
-									continue;
-								}
-								if (word == "newmtl") {
-									current.clear();
-									fields >> current;
-								} else if (word == "map_Kd" && !current.empty()) {
-									// **The last field, because a `map_Kd` may
-									// carry options.** `map_Kd -s 1 1 1 wood.png`
-									// is legal and the name is at the end.
-									std::string token;
-									std::string last;
-									while (fields >> token) {
-										last = token;
-									}
-									if (!last.empty()) {
-										maps[current] = last;
-									}
-								} else if (word == "Kd" && !current.empty()) {
-									std::array<float, 3> tint{1.0f, 1.0f, 1.0f};
-									fields >> tint[0] >> tint[1] >> tint[2];
-									colours[current] = tint;
-								}
-							}
-
-							for (engine::assets::Submesh &submesh : mesh.Submeshes) {
-								if (submesh.Material.empty()) {
-									continue;
-								}
-								if (const auto found = maps.find(submesh.Material);
-									found != maps.end() && submesh.Texture.empty()) {
-									// The raw spelling, so the loop below
-									// resolves it like any other.
-									submesh.Texture = found->second;
-								}
-								if (const auto tinted = colours.find(submesh.Material);
-									tinted != colours.end()) {
-									submesh.BaseColour[0] = tinted->second[0];
-									submesh.BaseColour[1] = tinted->second[1];
-									submesh.BaseColour[2] = tinted->second[2];
-								}
-							}
-						}
-					}
-				}
-
-				for (engine::assets::Submesh &submesh : mesh.Submeshes) {
-					if (submesh.Texture.empty()) {
-						continue;
-					}
-					std::string resolved;
-
-					// **The resolver first, because it knows things the tree
-					// cannot.** A flattened store has no `tex/` folder beside the
-					// model - see `Settings::ResolveTexture` for what that broke
-					// and for how the import log puts it back.
-					const bool named = settings.ResolveTexture &&
-									   settings.ResolveTexture(relative, submesh.Texture, resolved);
-
-					if (!named && !Resolve(directory, submesh.Texture, resolved)) {
-						// Refuse references outside the input tree.
-						submesh.Texture.clear();
-						continue;
-					}
-
-					// **Checked against the tree, and not checking is what let
-					// this ship.** `Resolve` is purely lexical - it joins and
-					// normalises and never asks whether the file is there - so a
-					// reference to something that is not being baked became a
-					// perfectly well-formed name for an asset that would never
-					// exist. Nothing downstream can catch it: the publisher
-					// signs whatever it is given, and the client's miss looks
-					// exactly like a texture that has not streamed in yet.
-					std::error_code missing;
-					if (!std::filesystem::is_regular_file(settings.Input / resolved, missing)) {
-						ENGINE_WARN(
-							"bake: {}: texture '{}' resolves to '{}', which is not in the input tree - "
-							"the submesh will draw untextured",
-							relative,
-							submesh.Texture,
-							resolved
-						);
-						submesh.Texture.clear();
-						report.DanglingTextures++;
-						continue;
-					}
-
-					if (!textureName(resolved, false, submesh.Texture, baked.Failure)) {
-						++report.Failures;
-						break;
-					}
-				}
-
-				if (!baked.Failure.empty()) {
-					report.Assets.push_back(std::move(baked));
-					continue;
-				}
-				// Serialised directly rather than through a write node, because
-				// the rewriting happened outside the graph and feeding a mesh
-				// back into one would need a node kind whose only job is to
-				// carry a value the caller already has.
-				engine::core::ByteWriter writer;
-				if (!engine::assets::Mesh::Write(writer, mesh)) {
-					baked.Failure = "the imported mesh is not one the format can hold";
-					report.Failures++;
-					report.Assets.push_back(std::move(baked));
-					continue;
-				}
-
-				baked.Kind = AssetKind::Mesh;
-				Emit(settings, report, baked, writer.Bytes());
-				report.Assets.push_back(std::move(baked));
-				continue;
-			}
-
-			// **After the resize, because the resize carries the fields across
-			// and this one overwrites one of them.** The other order would work
-			// today and would break the first time a resize stopped preserving
-			// the rate - which is exactly the failure `ResizeImage`'s note is
-			// about.
-			if (image && staticFlipbook) {
-				const engine::bake::NodeId flipbook =
-					graph.AddFlipbook(settings.FlipbookSide, settings.FlipbookFrames, settings.FlipbookFps);
-				graph.Connect(tail, flipbook);
-				tail = flipbook;
-			} else if (image && settings.FlipbookFps > 0.0f) {
-				const engine::bake::NodeId retime = graph.AddRetime(settings.FlipbookFps);
-				graph.Connect(tail, retime);
-				tail = retime;
-			}
-
-			// **Last of the texture nodes, and the order is load-bearing.** Every
-			// node above changes the pixels the levels are filtered from, and a
-			// resize drops the chain outright - built before one, a texture would
-			// reach disk with no levels and nothing saying why.
-			if (image && settings.Mipmaps) {
-				const engine::bake::NodeId mipmap = graph.Add(engine::bake::NodeKind::Mipmap);
-				graph.Connect(tail, mipmap);
-				tail = mipmap;
-			}
-
-			// The graph owns pixel transforms while material references supply the
-			// sampling intent. A numeric map therefore leaves the graph as the same
-			// RGBA bytes with a linear texture format before serialization.
-			if (!numericTexture) {
-				const engine::bake::NodeId write = graph.AddWrite(baked.Output);
-				graph.Connect(tail, write);
-			}
-
-			if (!graph.Run(graphFailure)) {
-				baked.Failure = graphFailure;
-				report.Failures++;
-				report.Assets.push_back(std::move(baked));
-				continue;
-			}
-
-			if (numericTexture) {
-				const engine::bake::Payload &output = graph.Output(tail);
-				if (output.Kind != engine::bake::PayloadKind::Texture) {
-					baked.Failure = "the pipeline did not produce a texture";
-					report.Failures++;
-					report.Assets.push_back(std::move(baked));
-					continue;
-				}
-				engine::assets::TextureData texture = output.Texture;
-				texture.Format = engine::assets::TextureFormat::RGBA8_LINEAR;
-				engine::core::ByteWriter writer;
-				if (!engine::assets::Texture::Write(writer, texture)) {
-					baked.Failure = "the pipeline produced a texture the format cannot hold";
-					report.Failures++;
-					report.Assets.push_back(std::move(baked));
-					continue;
-				}
-				baked.Kind = AssetKind::Texture;
-				Emit(settings, report, baked, writer.Bytes());
-				report.Assets.push_back(std::move(baked));
-				continue;
-			}
-
-			const std::span<const engine::bake::BakedAsset> exports = graph.Baked();
-			if (exports.empty()) {
-				baked.Failure = "the pipeline produced nothing";
-				report.Failures++;
-				report.Assets.push_back(std::move(baked));
-				continue;
-			}
-
-			baked.Kind = exports.back().Kind;
-			Emit(settings, report, baked, exports.back().Bytes);
-			report.Assets.push_back(std::move(baked));
+			const SourceReads reads(settings.Input);
+			CookResult made = Cook(settings, roles, relative).Run();
+			report.Cooked++;
+			if (cache && made.Failures == 0 && made.Refused == 0 &&
+				!cache->Store(action, reads.Found(), made))
+				made.Notes.push_back(
+					{ImportSeverity::Warning, relative, {}, "the build cache could not keep this cook"}
+				);
+			(void)delivery.Take(made, nullptr, damaged);
 		}
-
+		if (!report.Cancelled && settings.Progress && !settings.Progress(sources.size(), sources.size(), {}))
+			report.Cancelled = true;
+		if (cache && !settings.Output.empty())
+			delivery.Settle(*cache, settings.Only.empty() && !report.Cancelled);
 		return report;
 	}
 }

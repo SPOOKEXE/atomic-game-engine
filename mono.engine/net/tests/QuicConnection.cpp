@@ -312,6 +312,27 @@ TEST_CASE("an unreliable message arrives as a datagram frame", "[net][quic][conn
 	CHECK(fixture.Client->Stats().Datagrams == 1);
 }
 
+TEST_CASE("what a later flush of one tick has to send goes out in that tick", "[net][quic][connection]") {
+	Fixture fixture;
+	REQUIRE(fixture.Settle());
+	fixture.Step(10);
+	fixture.Server->ClearInbound();
+
+	// An acknowledgement when the host polls, then what the tick made.
+	fixture.Now += Fixture::TICK;
+	REQUIRE(fixture.Client->SendUnreliable(8, Text("poll"), fixture.Now));
+	fixture.Client->Flush(fixture.Now);
+	REQUIRE(fixture.Client->Send(2, Text("input"), fixture.Now));
+	REQUIRE(fixture.Client->SendUnreliable(9, Text("again"), fixture.Now));
+	fixture.Client->Flush(fixture.Now);
+	CHECK(fixture.Client->DroppedAtFlush() == 0);
+	fixture.PumpServer();
+
+	CHECK(Messages(*fixture.Server, 8) == std::vector<std::string>{"poll"});
+	CHECK(Messages(*fixture.Server, 2) == std::vector<std::string>{"input"});
+	CHECK(Messages(*fixture.Server, 9) == std::vector<std::string>{"again"});
+}
+
 TEST_CASE("an unreliable message reports whether it arrived", "[net][quic][connection]") {
 	// **The one thing the hand-rolled stack structurally cannot do.** RFC 9221
 	// datagrams are never retransmitted and their containing packet is still
@@ -356,7 +377,7 @@ TEST_CASE("a handshake completes across a lossy link", "[net][quic][connection]"
 	// `LossyTransport` is how the hand-rolled stack was proved and is how this
 	// one is. The seed makes the failure reproducible from the file alone.
 	LossSettings loss;
-	loss.LossChance = 0.2f;
+	loss.Inbound.LossChance = 0.2f;
 	loss.Seed = 7;
 
 	Fixture fixture(loss, loss);

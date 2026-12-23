@@ -1,5 +1,6 @@
 #include "RenderPipelineWorkspace.hpp"
 
+#include <engine/graph/FrameLayers.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/graph/SubgraphAssets.hpp>
 #include <engine/testing/Suite.hpp>
@@ -8,6 +9,7 @@
 
 #include <algorithm>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -397,9 +399,115 @@ TEST_CASE("make subsystem and expand keep the frame", "[studio][pipeline]") {
 	}
 	SECTION("composites of the frame") {
 		const std::string flat = Frame(DefaultPbrDocument(), panel.Profiles);
-		panel.Makes({"lighting", "atmosphere", "translucency"}, "shade");
+		// Lighting runs between them and reads the depth that water changes.
+		CHECK_FALSE(
+			panel.Work.MakeSubsystem(std::vector<std::string>{"geometry", "water"}, Name("around-lighting"))
+		);
+		CHECK(panel.Work.Status.find("select the passes between them as well") != std::string::npos);
+		panel.Makes({"geometry", "lighting", "water"}, "solid");
 		panel.Saves();
 		CHECK(Frame(*panel.Profiles.Find(FRAME), panel.Profiles) == flat);
+	}
+	SECTION("every run of neighbours in a layer stays in it, and none crosses into the next") {
+		const std::vector<FrameLayer> layers = LayersOf(DefaultPbrDocument());
+		REQUIRE(layers.size() > 1);
+		const std::string flat = Frame(DefaultPbrDocument(), panel.Profiles);
+		std::unordered_map<uint32_t, NodeScope> scopes;
+		for (const PipelineDocument document = DefaultPbrDocument(); const Edit &edit : document.Edits())
+			if (edit.Kind == EditKind::AddNode) scopes[edit.Name.Id()] = edit.Scope;
+		// The layers of the frame as it is in the set, with the nodes each holds.
+		const auto held = [](const Panel &shown) {
+			std::string text;
+			for (const FrameLayer &layer : LayersOf(*shown.Profiles.Find(FRAME))) {
+				text += std::string(layer.Name.Text()) + ' ' + std::string(layer.Takes.Text()) + ' ' +
+						std::string(layer.Makes.Text()) + ':';
+				for (const Name node : layer.Nodes)
+					text += ' ' + std::string(node.Text());
+				text += '\n';
+			}
+			return text;
+		};
+		const std::string whole = held(panel);
+
+		size_t runs = 0;
+		for (size_t index = 0; index < layers.size(); index++) {
+			const std::vector<Name> &nodes = layers[index].Nodes;
+			REQUIRE_FALSE(nodes.empty());
+			for (size_t first = 0; first < nodes.size(); first++) {
+				std::vector<std::string> run;
+				std::string names;
+				// Passes of two scopes are refused for that.
+				for (size_t last = first;
+					 last < nodes.size() && scopes.at(nodes[last].Id()) == scopes.at(nodes[first].Id());
+					 last++) {
+					run.emplace_back(nodes[last].Text());
+					names += ' ' + run.back();
+					INFO(layers[index].Name.Text() << ":" << names);
+					runs++;
+					Panel fresh;
+					fresh.Makes(run, "run");
+					fresh.Saves();
+					CHECK(Frame(*fresh.Profiles.Find(FRAME), fresh.Profiles) == flat);
+					std::string made = whole;
+					const size_t row = made.find(std::string(layers[index].Name.Text()) + ' ');
+					made.replace(made.find(names, made.find(':', row)), names.size(), " run");
+					CHECK(held(fresh) == made);
+
+					REQUIRE(fresh.Work.Expand("run"));
+					fresh.Saves();
+					CHECK(Frame(*fresh.Profiles.Find(FRAME), fresh.Profiles) == flat);
+					CHECK(held(fresh) == whole);
+				}
+			}
+			if (index + 1 == layers.size()) continue;
+			const Name last = nodes.back();
+			const Name next = layers[index + 1].Nodes.front();
+			if (scopes.at(last.Id()) != scopes.at(next.Id())) continue;
+			INFO(last.Text() << " and " << next.Text());
+			CHECK_FALSE(panel.Work.MakeSubsystem(
+				std::vector<std::string>{std::string(last.Text()), std::string(next.Text())}, Name("across")
+			));
+			CHECK(
+				panel.Work.Status.find("nothing could be put between the two any more") != std::string::npos
+			);
+		}
+		CHECK(runs > layers.size());
+		CHECK(panel.Save() == RenderPipelineWorkspace::SaveResult::Unchanged);
+	}
+	SECTION("one pass of a chain that draws on one image") {
+		for (const auto &[part, pass] : std::vector<std::pair<const char *, const char *>>{
+				 {"post", "tonemap"},
+				 {"translucency", "transparent"},
+				 {"translucency", "highlights"},
+				 {"translucency", "water-underwater"}
+			 }) {
+			INFO(part << ", " << pass);
+			Panel fresh;
+			const std::string flat = Frame(DefaultPbrDocument(), fresh.Profiles);
+			REQUIRE(fresh.Work.Enter(part));
+			fresh.Makes({pass}, "link");
+			fresh.Saves();
+			CHECK(Frame(DefaultPbrDocument(), fresh.Profiles) == flat);
+		}
+	}
+	SECTION("water, which changes the image and both depths in place") {
+		const std::string flat = Frame(DefaultPbrDocument(), panel.Profiles);
+		REQUIRE(panel.Work.Expand("water"));
+		panel.Saves();
+		CHECK(Frame(*panel.Profiles.Find(FRAME), panel.Profiles) == flat);
+		panel.Makes({"water-simulate", "water-surface"}, "lake");
+		panel.Saves();
+		CHECK(Frame(*panel.Profiles.Find(FRAME), panel.Profiles) == flat);
+
+		// An edit inside goes to the new subsystem and moves nothing else.
+		REQUIRE(panel.Work.Enter("lake"));
+		panel.Set("water-surface", "enabled", ang::Value(false));
+		panel.Saves();
+		std::string off = flat;
+		const size_t at = off.find("water-surface\n");
+		REQUIRE(at != std::string::npos);
+		off.insert(at + std::string_view("water-surface").size(), " off");
+		CHECK(Frame(*panel.Profiles.Find(FRAME), panel.Profiles) == off);
 	}
 	SECTION("a setting aimed inside follows its node") {
 		panel.Profiles.Set(FRAME, [] {

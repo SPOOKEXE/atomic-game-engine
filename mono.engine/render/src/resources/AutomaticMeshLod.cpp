@@ -11,6 +11,7 @@
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/lod/InheritedLod.hpp>
 #include <engine/scene/lod/LevelOfDetail.hpp>
+#include <engine/scene/meshes/MorphTargets.hpp>
 
 #include <algorithm>
 #include <array>
@@ -57,7 +58,8 @@ namespace engine::render {
 		world::Universe &universe,
 		std::span<const world::WorldId> worlds,
 		const core::Name &base,
-		const assets::MeshData &mesh
+		const assets::MeshData &mesh,
+		const std::function<bool(const core::Name &)> &elsewhere
 	) {
 		std::vector<AutomaticMeshLodArtifact> generated;
 		if (!base.IsValid() || !mesh.IsValid()) return generated;
@@ -81,7 +83,7 @@ namespace engine::render {
 							const core::Name name = scene::AutoMeshLodArtifactName(
 								base, level, automatic.Ratios[slot], automatic.Strategy
 							);
-							if (!name.IsValid()) continue;
+							if (!name.IsValid() || (elsewhere && elsewhere(name))) continue;
 							ratios[count] = automatic.Ratios[slot];
 							names[count++] = name;
 						}
@@ -528,7 +530,11 @@ namespace engine::render {
 													  const scene::EditableMesh &editable) {
 				if (out.IsValid() || scene::EditableMeshContentName(store, entity) != source.Base) return;
 				editableFound = true;
-				out = BuildMeshData(editable, store.Get<scene::EditableMeshFit>(entity));
+				out = BuildMeshData(
+					editable,
+					store.Get<scene::EditableMeshFit>(entity),
+					store.Get<scene::MorphTargets>(entity)
+				);
 			});
 			if (out.IsValid()) return MeshCopyStatus::Copied;
 			return editableFound ? MeshCopyStatus::Invalid : MeshCopyStatus::Missing;

@@ -195,6 +195,55 @@ TEST_CASE("a track is a row and survives a snapshot", "[scene][animation]") {
 	CHECK(back->Playing);
 }
 
+TEST_CASE("a track with a layer or a flag that does not exist is refused", "[scene][animation][hostile]") {
+	RegisterSceneClasses();
+	const auto &type = engine::ecs::Components::Describe(engine::ecs::Components::Of<AnimationTrack>());
+	std::array<AnimationTrack, 2> tracks;
+	tracks[1].Priority = AnimationPriority::Override;
+	tracks[1].Looped = true;
+	engine::core::ByteWriter writer;
+	type.Write(writer, tracks.data(), tracks.size());
+	const std::vector<std::byte> good(writer.Bytes().begin(), writer.Bytes().end());
+
+	const auto reads = [&](const std::vector<std::byte> &bytes) {
+		std::array<AnimationTrack, 2> back;
+		engine::core::ByteReader reader(bytes);
+		type.Read(reader, back.data(), back.size());
+		return !reader.Failed() && reader.AtEnd() && back[1].Priority == AnimationPriority::Override &&
+			   back[1].Looped;
+	};
+	CHECK(reads(good));
+	for (const size_t field :
+		 {offsetof(AnimationTrack, Priority),
+		  offsetof(AnimationTrack, BlendMode),
+		  offsetof(AnimationTrack, Looped),
+		  offsetof(AnimationTrack, Playing),
+		  offsetof(AnimationTrack, Stopping),
+		  offsetof(AnimationTrack, InPlace),
+		  offsetof(AnimationTrack, Inertial)}) {
+		CAPTURE(field);
+		std::vector<std::byte> bad = good;
+		bad[sizeof(AnimationTrack) + field] = std::byte{200};
+		CHECK_FALSE(reads(bad));
+	}
+}
+
+TEST_CASE("a rig with more joints than a rig may hold is refused", "[scene][animation][hostile]") {
+	RegisterSceneClasses();
+	const auto &type = engine::ecs::Components::Describe(engine::ecs::Components::Of<Skeleton>());
+	const auto reads = [&](uint16_t joints) {
+		const Skeleton rig{Name("animation_test.rig"), joints, {}};
+		engine::core::ByteWriter writer;
+		type.Write(writer, &rig, 1);
+		Skeleton back;
+		engine::core::ByteReader reader(writer.Bytes());
+		type.Read(reader, &back, 1);
+		return !reader.Failed();
+	};
+	CHECK(reads(engine::scene::MAX_JOINTS));
+	CHECK_FALSE(reads(engine::scene::MAX_JOINTS + 1));
+}
+
 TEST_CASE("a clip's names and buffer reference survive a snapshot", "[scene][animation]") {
 	// `AnimationClip` holds two `core::Name`s, so it is registered with a
 	// hand-written pair. Interning a fresh string between the halves shifts every

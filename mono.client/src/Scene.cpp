@@ -70,12 +70,14 @@
 #include <engine/scene/meshes/Skinning.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
+#include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/NodeGraphService.hpp>
 #include <engine/script/PlayerGui.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/vegetation/Layer.hpp>
 #include <engine/vegetation/Streaming.hpp>
+#include <engine/water/WaterStep.hpp>
 #include <engine/weather/Clock.hpp>
 #include <engine/weather/Runtime.hpp>
 #include <engine/weather/StatefulRuntime.hpp>
@@ -923,6 +925,7 @@ namespace client {
 		engine::scene::PrepareGravity(store);
 		engine::scene::RegisterGravitySystem(scheduler);
 		engine::scene::RegisterFallHeightSystem(scheduler);
+		engine::water::RegisterWaterSystem(scheduler);
 		engine::deform::RegisterClothSystem(scheduler, true);
 		engine::deform::RegisterSoftBodySystem(scheduler, true);
 		engine::deform::RegisterStrandSystem(scheduler, true);
@@ -1208,6 +1211,7 @@ namespace client {
 		// refuse. The same paragraph below about `DrawList` is this failure at
 		// v0.7, one component earlier.
 		engine::physics::RegisterPhysicsComponents();
+		engine::water::RegisterWaterTypes();
 
 		// **A `DrawList` is derived state, and its serialisation says so by
 		// writing nothing.**
@@ -1239,6 +1243,7 @@ namespace client {
 		store.Observe<engine::scene::FoliageField>();
 		store.Observe<engine::scene::FoliageBuilt>();
 		store.Observe<engine::scene::FoliageSpecies>();
+		store.Observe<engine::scene::TerrainRegion>();
 		// A species is found by its name and parent.
 		store.Observe<engine::ecs::InstanceName>();
 		store.Observe<engine::ecs::Hierarchy>();

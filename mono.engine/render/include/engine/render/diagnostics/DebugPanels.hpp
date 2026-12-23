@@ -95,10 +95,11 @@ namespace engine::render {
 		// Round trip in milliseconds, smoothed by `net::Link`.
 		float RoundTripMilliseconds = 0.0f;
 
-		// Gaps in the far side's sequence numbers.
+		// Packets lost in either direction: `PacketsLost` and `SendsLost` of
+		// `net::ConnectionStats`, which the link history shows apart.
 		//
 		// An estimate: a late packet and a lost one are the same thing until
-		// one of them turns up. `net::ConnectionStats::PacketsLost`.
+		// one of them turns up.
 		uint64_t PacketsLost = 0;
 
 		// Unreliable packets discarded because a newer one had already

@@ -1,0 +1,177 @@
+// See `TerrainMethods.hpp`.
+
+#include "TerrainMethods.hpp"
+
+#include <engine/ecs/Attributes.hpp>
+#include <engine/ecs/Instance.hpp>
+#include <engine/ecs/Store.hpp>
+#include <engine/scene/content/Terrain.hpp>
+#include <engine/scene/terrain/SmoothTerrain.hpp>
+#include <engine/script/ScriptCall.hpp>
+#include <engine/world/WorldOrigin.hpp>
+
+#include <cmath>
+#include <vector>
+
+namespace engine::script {
+	namespace {
+		constexpr const char *TERRAIN_CLASS = "Terrain";
+
+		void RequireTerrain(ScriptCall &call) {
+			if (call.World().Get<scene::Terrain>(call.Subject()) == nullptr)
+				call.Raise("only a Terrain has ground");
+		}
+
+		// The ground replicates, so only the machine that owns the world edits it.
+		void RequireOwnGround(ScriptCall &call) {
+			RequireTerrain(call);
+			if ((call.Role().Client && !call.Role().Server) || call.World().AdoptOnly())
+				call.Raise("client scripts cannot change the ground");
+		}
+
+		core::Vector3 VectorArgument(ScriptCall &call, size_t index, const char *what) {
+			ecs::AttributeValue value;
+			call.ReadAttribute(index, value);
+			const core::Vector3 vector =
+				value.Type == ecs::PropertyType::Vector3 ? value.Vector3 : core::Vector3{NAN, NAN, NAN};
+			if (!std::isfinite(vector.X) || !std::isfinite(vector.Y) || !std::isfinite(vector.Z))
+				call.Raise(what);
+			return vector;
+		}
+
+		std::array<double, 3> PlaceArgument(ScriptCall &call, size_t index) {
+			const world::WorldPoint point = world::WorldPointOf(
+				call.World(), VectorArgument(call, index, "the ground needs a finite Vector3 position")
+			);
+			return {point.X, point.Y, point.Z};
+		}
+
+		// An optional number, held in a range.
+		float NumberOr(ScriptCall &call, size_t index, float fallback, float low, float high) {
+			if (call.IsNil(index)) return fallback;
+			const double value = call.AsNumber(index);
+			if (!(value >= low) || !(value <= high)) call.Raise("a terrain number is out of its range");
+			return static_cast<float>(value);
+		}
+
+		uint8_t LayerOr(ScriptCall &call, size_t index) {
+			if (call.IsNil(index)) return scene::TERRAIN_NATURAL;
+			const double layer = call.AsNumber(index);
+			if (!(layer >= 0.0) || layer >= double(scene::MAXIMUM_TERRAIN_LAYERS) ||
+				layer != std::floor(layer))
+				call.Raise("a terrain layer is a whole number from 0 to 15");
+			return static_cast<uint8_t>(layer);
+		}
+
+		// The place and the size, which every change starts with.
+		template <scene::TerrainEditKind Kind, scene::TerrainBrushShape Shape>
+		scene::TerrainEdit ReadEdit(ScriptCall &call) {
+			RequireOwnGround(call);
+			scene::TerrainEdit edit;
+			edit.Kind = Kind;
+			edit.Shape = Shape;
+			edit.Centre = PlaceArgument(call, 0);
+			if constexpr (Shape == scene::TerrainBrushShape::Ball) {
+				const double radius = call.AsNumber(1);
+				if (!(radius > 0.0) || !std::isfinite(radius)) call.Raise("a ball needs a positive radius");
+				edit.Extent = core::Vector3{float(radius), float(radius), float(radius)};
+			} else {
+				const core::Vector3 size = VectorArgument(call, 1, "a block needs a finite Vector3 size");
+				if (!(size.X > 0.0f) || !(size.Y > 0.0f) || !(size.Z > 0.0f))
+					call.Raise("a block needs a positive size");
+				edit.Extent = core::Vector3{size.X * 0.5f, size.Y * 0.5f, size.Z * 0.5f};
+			}
+			return edit;
+		}
+
+		void Apply(ScriptCall &call, const scene::TerrainEdit &edit) {
+			call.ReturnBoolean(
+				scene::HasSmoothTerrain(call.World()) && scene::EditTerrain(call.World(), edit)
+			);
+		}
+
+		template <scene::TerrainBrushShape Shape> void Fill(ScriptCall &call) {
+			scene::TerrainEdit edit = ReadEdit<scene::TerrainEditKind::Add, Shape>(call);
+			edit.Material = LayerOr(call, 2);
+			edit.Blend = NumberOr(call, 3, 0.0f, 0.0f, 1.0e4f);
+			Apply(call, edit);
+		}
+
+		template <scene::TerrainBrushShape Shape> void Dig(ScriptCall &call) {
+			scene::TerrainEdit edit = ReadEdit<scene::TerrainEditKind::Subtract, Shape>(call);
+			edit.Blend = NumberOr(call, 2, 0.0f, 0.0f, 1.0e4f);
+			Apply(call, edit);
+		}
+
+		// `SmoothBall` and `FlattenBall`.
+		template <scene::TerrainEditKind Kind> void Even(ScriptCall &call) {
+			scene::TerrainEdit edit = ReadEdit<Kind, scene::TerrainBrushShape::Ball>(call);
+			edit.Strength = NumberOr(call, 2, 1.0f, 0.0f, 1.0f);
+			Apply(call, edit);
+		}
+
+		void PaintBall(ScriptCall &call) {
+			scene::TerrainEdit edit =
+				ReadEdit<scene::TerrainEditKind::Paint, scene::TerrainBrushShape::Ball>(call);
+			edit.Material = LayerOr(call, 2);
+			Apply(call, edit);
+		}
+
+		void GetDistance(ScriptCall &call) {
+			RequireTerrain(call);
+			const std::array<double, 3> place = PlaceArgument(call, 0);
+			const scene::TerrainSnapshot ground = scene::TerrainSnapshotOf(call.World());
+			call.ReturnNumber(scene::TerrainDistanceAt(ground.Field(), place));
+		}
+
+		void FindGround(ScriptCall &call) {
+			RequireTerrain(call);
+			const std::array<double, 3> from = PlaceArgument(call, 0);
+			const core::Vector3 line = VectorArgument(call, 1, "FindGround needs a finite Vector3 direction");
+			const double length =
+				std::sqrt(double(line.X) * line.X + double(line.Y) * line.Y + double(line.Z) * line.Z);
+			std::array<double, 3> hit{};
+			if (!(length > 0.0) ||
+				!scene::TerrainHit(
+					scene::TerrainSnapshotOf(call.World()),
+					from,
+					{float(line.X / length), float(line.Y / length), float(line.Z / length)},
+					length,
+					hit
+				))
+				return call.ReturnNil();
+			ecs::AttributeValue place;
+			place.Type = ecs::PropertyType::Vector3;
+			place.Vector3 = world::LocalPositionOf(call.World(), {hit[0], hit[1], hit[2]});
+			call.ReturnAttribute(place);
+		}
+	}
+
+	void ClearTerrain(ScriptCall &call) {
+		RequireOwnGround(call);
+		std::vector<scene::TerrainPlacedBrick> none;
+		const scene::TerrainSnapshot ground = scene::TerrainSnapshotOf(call.World());
+		if (ground.Volume != nullptr)
+			for (const scene::TerrainPlacedBrick &brick : ground.Volume->Bricks())
+				none.push_back({brick.Key, nullptr, 0});
+		scene::SetTerrainBricks(call.World(), none);
+		call.ReturnNil();
+	}
+
+	std::span<const InstanceMethod> TerrainInstanceMethods() {
+		using enum scene::TerrainBrushShape;
+		using enum scene::TerrainEditKind;
+		static constexpr InstanceMethod METHODS[] = {
+			{"FillBall", Fill<Ball>, TERRAIN_CLASS},
+			{"FillBlock", Fill<Box>, TERRAIN_CLASS},
+			{"DigBall", Dig<Ball>, TERRAIN_CLASS},
+			{"DigBlock", Dig<Box>, TERRAIN_CLASS},
+			{"SmoothBall", Even<Smooth>, TERRAIN_CLASS},
+			{"FlattenBall", Even<Flatten>, TERRAIN_CLASS},
+			{"PaintBall", PaintBall, TERRAIN_CLASS},
+			{"GetDistance", GetDistance, TERRAIN_CLASS},
+			{"FindGround", FindGround, TERRAIN_CLASS},
+		};
+		return METHODS;
+	}
+}

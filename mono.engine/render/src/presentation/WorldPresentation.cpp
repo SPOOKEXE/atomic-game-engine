@@ -890,7 +890,7 @@ namespace engine::render {
 		const bool adorned = view.Adornments != nullptr && !view.Adornments->Empty();
 		const bool objectLayer = !view.Instances.empty() || view.Grid.Enabled || adorned ||
 								 state.PostProcess.IsValid() || lensCount != 0 || wormholeCount != 0 ||
-								 !view.Bodies.empty() || !view.Foliage.empty();
+								 !view.Bodies.empty() || !view.Foliage.empty() || view.Terrain != nullptr;
 		if (objectLayer) {
 			objects = InstanceRowsSignature(view);
 			objects = FoldPresentationSpan(objects, view.JointFrames);
@@ -923,6 +923,13 @@ namespace engine::render {
 				objects = FoldPresentation(objects, foliage.Source.Id);
 				objects = FoldPresentation(objects, foliage.Revision);
 				objects = FoldCFrame(objects, foliage.Frame);
+			}
+			if (const TerrainView *const ground = view.Terrain; ground != nullptr) {
+				objects = FoldPresentation(objects, ground->Ground.Recipe);
+				objects = FoldPresentation(objects, ground->EditsKey);
+				objects = FoldPresentation(objects, ground->LayersKey);
+				objects = FoldPresentationObject(objects, ground->Horizon);
+				objects = FoldPresentationObject(objects, ground->Detail);
 			}
 			// GroundGrid has padding after Enabled. Hash its visible fields so a
 			// fresh View with identical authored values keeps the same cache key.
@@ -2020,6 +2027,7 @@ namespace engine::render {
 					catalogues[index].Clips.clear();
 					catalogues[index].Buffers.clear();
 					catalogues[index].Masks.clear();
+					catalogues[index].Inertial.clear();
 				}
 			}
 		);

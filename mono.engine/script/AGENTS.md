@@ -214,8 +214,15 @@ The destination must stay on the client's input clock, or the player is pulled b
 - While frozen, the source reports consumed input only up to the seal
   (`FrozenPortalPlayerInput`).
 - Forwarded rows drain one world step of input time per tick, not one row.
+- The destination drops rows past a gap. A resend is the oldest segment and one behind it, in turn: the oldest alone
+  moves one segment a round trip, and forwarding can close before the rest is there.
 - Forwarding closes when the first native move is applied, not when it is queued.
 - `MAXIMUM_FORWARDED_INPUTS` bounds how long a seal may last before input drops.
+- A step is the client's own word. The source lets rows use one second, plus the time that passed, and never more than
+  four in hand (`MoveSeconds`). A row past that counts and may jump, and moves nothing. The destination has a limit of
+  its own for what it moves at once (`CatchUpSeconds`).
+- The source lets go of the body when it sends the commit. A destination that restarted answers `Unknown`; the source
+  then keeps a body it still has, or offers the sealed baseline to the new process until that one takes it.
 
 For a wormhole, authority moves at the band and not at the middle:
 
@@ -226,6 +233,13 @@ For a wormhole, authority moves at the band and not at the middle:
 
 Read `CopyPortalObservations` before you guess at a race. Trace logs change the
 timing.
+
+## Split worlds
+
+`ShardRemotes` carries remotes between shards through the home shard, a tick for each step. A call is dropped only over a
+limit, and counted. A signal that says a player came or went asks `scene::WasPlaying` and `IsHandingOver` first.
+Text chat goes the same way. Only the home shard filters, numbers and logs a message (`AcceptShardChat`); the others
+show what it tells them.
 
 ## Checking a change
 

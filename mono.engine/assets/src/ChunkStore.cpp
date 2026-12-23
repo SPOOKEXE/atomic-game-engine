@@ -133,6 +133,12 @@ namespace engine::assets {
 		return fs::is_regular_file(PathOf(hash), failure);
 	}
 
+	bool ChunkStore::Remove(const ContentHash &hash) {
+		std::error_code failure;
+		fs::remove(PathOf(hash), failure);
+		return !Contains(hash);
+	}
+
 	bool ChunkStore::WriteAsset(const AssetEntry &asset, std::span<const std::byte> bytes) {
 		if (bytes.size() != asset.TotalBytes || !VerifyAssetShape(asset)) {
 			return false;

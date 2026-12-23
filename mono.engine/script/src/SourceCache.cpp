@@ -316,6 +316,10 @@ namespace engine::script {
 		 "Per-world singleton script clock: the update rate, simulated time owed but not yet spent, and "
 		 "which world tick was last observed.",
 		 true},
+		{"script.ShardCalls",
+		 "Per-world singleton remote calls of a split world on their way to another shard, and how many of "
+		 "each other shard's were heard. Never saved, so a shard that dies loses the ones it held.",
+		 true},
 		{"script.SourceCache",
 		 "Per-world singleton table of script text keyed by asset path, in the order programs were first "
 		 "set, with a write counter that makes noticing a change cheap.",

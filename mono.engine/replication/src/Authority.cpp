@@ -10,6 +10,7 @@
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Schema.hpp>
+#include <engine/ecs/SparseSet.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/net/Packet.hpp>
 #include <engine/parallel/Jobs.hpp>
@@ -56,12 +57,16 @@ namespace engine::replication {
 			return writer.TakeBytes();
 		}
 
-		constexpr size_t MESSAGE_OVERHEAD = 80;
+		constexpr size_t MESSAGE_OVERHEAD = 92;
 
 		constexpr size_t ENTRY_OVERHEAD = 100;
 
 		// Pose-lane sends kept for one client while it has not acknowledged them.
 		constexpr size_t MAXIMUM_POSES_SENT = 1u << 20;
+
+		// Submissions kept for one client until a host applies them: two seconds of a
+		// client at 60 Hz. Each is a client's whole answer, so the oldest goes first.
+		constexpr size_t MAXIMUM_SUBMISSIONS = 128;
 
 		// Changed poses one worker encodes at a time: about 0.1 ms of work, so a
 		// few thousand moved parts stay on the owning thread.
@@ -211,7 +216,7 @@ namespace engine::replication {
 
 	void Authority::Outstanding::Uncarry() {
 		if (SentBefore == 0) {
-			Forget();
+			SentRevision = 0;
 			return;
 		}
 		const int back = std::countr_zero(SentBefore);
@@ -287,12 +292,13 @@ namespace engine::replication {
 		Rows.resize(kept);
 	}
 
-	void
+	bool
 	Authority::OutstandingSet::SelectRecovering(uint64_t tick, size_t limit, std::vector<uint32_t> &into) {
 		into.clear();
 		if (Rows.empty()) {
-			return;
+			return false;
 		}
+		const uint32_t considered = Outstanding::Low(tick);
 
 		const size_t take = limit == 0 ? Rows.size() : limit;
 
@@ -306,13 +312,14 @@ namespace engine::replication {
 		// than spinning to find them. Examining is a compare; keeping is a
 		// serialisation, and it is the second one this bounds.
 		for (size_t step = 0; step < Rows.size() && into.size() < take; step++) {
-			if (Rows[index].Value.ConsideredAt != tick) {
+			if (Rows[index].Value.ConsideredAt != considered) {
 				into.push_back(static_cast<uint32_t>(index));
 			}
 			index = index + 1 < Rows.size() ? index + 1 : 0;
 		}
 
 		Cursor = Rows[index].Entity;
+		return limit != 0 && into.size() >= limit;
 	}
 
 	bool Authority::OutstandingSet::Contains(uint64_t entity) const {
@@ -658,6 +665,7 @@ namespace engine::replication {
 				crossing.Resource = false;
 				crossing.Attributes = false;
 				crossing.Pose = false;
+				crossing.Streamed = false;
 				crossing.Changed.clear();
 				crossing.ObservedFull = false;
 
@@ -708,6 +716,8 @@ namespace engine::replication {
 					);
 				} else {
 					crossing.Sendable = true;
+					crossing.Streamed = std::ranges::find(Settings_.StreamedComponents, name) !=
+										Settings_.StreamedComponents.end();
 					crossing.Pose = !crossing.Resource && name == Settings_.PoseComponent &&
 									descriptor.Wire.Present() && descriptor.Wire.Size == POSE_CODE_BYTES;
 				}
@@ -1462,6 +1472,8 @@ namespace engine::replication {
 		std::span<std::optional<uint64_t>> resourceHashes
 	) const {
 		ecs::Store scratch("replica");
+		// Or one instance of a high block would stand for every slot below it.
+		if (store.HandlesSplit()) (void)scratch.SplitHandles(0);
 		std::fill(resourceHashes.begin(), resourceHashes.end(), std::nullopt);
 
 		for (const ecs::Entity entity : entities) {
@@ -1684,6 +1696,7 @@ namespace engine::replication {
 		client.KnownRevision++;
 		client.StructureVisible = lane.Visible;
 		client.StructureKnownRevision = client.KnownRevision;
+		client.Said = ObservationRound;
 
 		for (OutstandingSet &unconfirmed : client.Unconfirmed) {
 			unconfirmed.Clear();
@@ -1786,9 +1799,9 @@ namespace engine::replication {
 					: std::span<const ecs::ComponentId>()
 			);
 			OutstandingSet &unconfirmed = client.Unconfirmed[slot];
-			const auto owe = [tick](Outstanding &pending, bool removed) {
+			const auto owe = [tick, now = ObservationRound](Outstanding &pending, bool removed) {
 				// An acknowledgement for the superseded value cannot cover this change.
-				pending.Forget();
+				pending.Change(now);
 				pending.Removal = removed;
 				if (pending.WaitingSince == 0) pending.WaitingSince = tick;
 			};
@@ -1946,6 +1959,7 @@ namespace engine::replication {
 				piece.Tick = staged.Tick;
 				piece.Revision = staged.Revision;
 				piece.Origin = staged.Origin;
+				piece.Structures = client.Structures;
 				client.IssuedRevision = std::max(client.IssuedRevision, staged.Revision);
 				piece.TotalBytes = static_cast<uint32_t>(staged.Bytes.size());
 				piece.Offset = static_cast<uint32_t>(staged.Sent);
@@ -1999,10 +2013,11 @@ namespace engine::replication {
 				}
 			}
 
+			// A row that a message is held for goes as one just at its deadline does.
+			uint64_t waited = lane.Tick - candidate.WaitingSince;
+			if (candidate.Awaited && waited < Settings_.StarvationTicks) waited = Settings_.StarvationTicks;
 			lane.Ranks.push_back(
-				{RankKey(
-					 lane.Tick - candidate.WaitingSince, Settings_.StarvationTicks, candidate.Initial, hint
-				 ),
+				{RankKey(waited, Settings_.StarvationTicks, candidate.Initial, hint),
 				 candidate.Entity.Id,
 				 candidate.Entry,
 				 static_cast<uint32_t>(index)}
@@ -2145,6 +2160,7 @@ namespace engine::replication {
 	Authority::Pack(Lane &lane, Client &client, const Delta &delta, size_t messageLimit) {
 
 		const size_t budget = Settings_.ChunkBytes;
+		client.FinalAt = NOWHERE;
 
 		// **The lower of what the path will carry and what this module is
 		// willing to produce.** `SetAllowance` carries the argument; the shape
@@ -2167,6 +2183,8 @@ namespace engine::replication {
 		piece.Baseline = delta.Baseline;
 		piece.ConsumedInput = delta.ConsumedInput;
 		piece.Origin = delta.Origin;
+		piece.Structures = client.Structures;
+		piece.Settled = 0;
 
 		size_t emittedAt = NOWHERE;
 
@@ -2271,10 +2289,51 @@ namespace engine::replication {
 		}
 
 		if (emittedAt != NOWHERE) {
-			MarkFinal(client.Outgoing[emittedAt]);
+			MarkFinal(client.Outgoing[emittedAt], SettledBy(lane, client));
+			client.FinalAt = emittedAt;
 		}
 
 		return placed;
+	}
+
+	uint64_t Authority::SettledBy(const Lane &lane, const Client &client) const {
+		uint64_t missing = lane.LeftOut;
+		for (const Candidate &candidate : lane.Candidates)
+			if (!candidate.Placed && candidate.Since != 0) missing = std::min(missing, candidate.Since);
+		uint64_t settled = std::min(ObservationRound, missing - 1);
+		if (settled >= client.UnsaidFrom && settled <= client.UnsaidTo && client.UnsaidFrom != 0)
+			settled = client.UnsaidFrom - 1;
+		return std::max(client.SettledHeld, settled);
+	}
+
+	bool Authority::StillOwed(const Lane &lane, const Client &client) const {
+		return lane.LeftOut != UINT64_MAX || client.StructureRevision > client.SettledHeld ||
+			   std::ranges::any_of(lane.Candidates, [](const Candidate &candidate) {
+				   return candidate.Since != 0;
+			   });
+	}
+
+	std::optional<uint64_t> Authority::MessageStamp(ClientId client, size_t bytes) const {
+		const Client *found = Reach(client);
+		if (found == nullptr) return std::nullopt;
+		// Behind one that is held even when nothing is owed any more, or it would
+		// overtake it.
+		if (!found->Owes && found->Stamps.empty()) return 0;
+		if (found->StampedMessages >= MAXIMUM_STAMPED_MESSAGES ||
+			(found->StampedMessages != 0 && found->StampedBytes + bytes > MAXIMUM_STAMPED_BYTES))
+			return std::nullopt;
+		return std::max<uint64_t>(ObservationRound, 1);
+	}
+
+	void Authority::NoteMessage(ClientId client, uint64_t stamp, size_t bytes) {
+		Client *found = Reach(client);
+		if (found == nullptr || stamp == 0) return;
+		if (found->Stamps.empty() || found->Stamps.back().Revision != stamp)
+			found->Stamps.push_back({.Revision = stamp});
+		found->Stamps.back().Messages++;
+		found->Stamps.back().Bytes += bytes;
+		found->StampedMessages++;
+		found->StampedBytes += bytes;
 	}
 
 	void Authority::CountOwed(const ecs::Store &store, Structure &structure) const {
@@ -2323,6 +2382,7 @@ namespace engine::replication {
 
 				Structure piece;
 				piece.Tick = structure.Tick;
+				piece.Revision = ObservationRound;
 				if (list == 0) {
 					piece.Created.assign(first, last);
 					const auto owed = structure.Owed.begin() + static_cast<ptrdiff_t>(offset);
@@ -2333,7 +2393,11 @@ namespace engine::replication {
 					piece.Forgotten.assign(first, last);
 				}
 
+				client.Structures++;
+				client.StructureRevision = ObservationRound;
+
 				Carried carried;
+				carried.Structure = true;
 				carried.First = static_cast<uint32_t>(client.Edits.size());
 				carried.Count = static_cast<uint32_t>(take);
 				for (auto entity = first; entity != last; ++entity) {
@@ -2584,7 +2648,7 @@ namespace engine::replication {
 	}
 
 	template <class Offer>
-	void Authority::OfferAttributes(
+	bool Authority::OfferAttributes(
 		Lane &lane,
 		const ecs::Store &store,
 		const Crossing &crossing,
@@ -2610,7 +2674,7 @@ namespace engine::replication {
 				unconfirmed.EmplaceSorted({&whole, 1}, lane.Seats);
 				offer(lane.Seats.front(), NO_SEAT, nullptr, true, crossing.ResourceChanged, nullptr);
 			}
-			return;
+			return false;
 		}
 
 		// Offers the row at `seat` when the client lacks part of it, and drops
@@ -2638,9 +2702,9 @@ namespace engine::replication {
 		};
 
 		// **Changed rows are owed, not offered.** Each goes into the
-		// unconfirmed set with its last send forgotten, since an
-		// acknowledgement of that send cannot cover this change, and the
-		// bounded walk below offers them. A world rewriting thousands of rows
+		// unconfirmed set marked as changed, since an acknowledgement of an
+		// earlier send cannot cover this change, and the bounded walk below
+		// offers them. A world rewriting thousands of rows
 		// a tick then costs each client the walk's bound, not every row: the
 		// message fits a few hundred anyway, and the walk's rotation is fair.
 		lane.Joining.clear();
@@ -2655,7 +2719,7 @@ namespace engine::replication {
 		unconfirmed.EmplaceSorted(lane.Joining, lane.Seats);
 		for (const uint32_t seat : lane.Seats) {
 			Outstanding &pending = unconfirmed.At(seat).Value;
-			pending.Forget();
+			pending.Change(ObservationRound);
 			if (pending.WaitingSince == 0) pending.WaitingSince = lane.Tick;
 		}
 
@@ -2668,15 +2732,19 @@ namespace engine::replication {
 			if (table->Find(static_cast<uint32_t>(appearing)) != nullptr) lane.Joining.push_back(appearing);
 		}
 		unconfirmed.EmplaceSorted(lane.Joining, lane.Seats);
-		for (const uint32_t seat : lane.Seats)
+		for (const uint32_t seat : lane.Seats) {
 			unconfirmed.At(seat).Value = Outstanding{.Initial = true};
+			unconfirmed.At(seat).Value.Restart(ObservationRound);
+		}
 		for (const uint32_t seat : lane.Seats)
 			offerRow(seat);
 
 		// The bounded walk, which carries changes and lost entries alike.
-		unconfirmed.SelectRecovering(ObservationRound, Settings_.RecoveryRowsPerTick, lane.Seats);
+		const bool limited =
+			unconfirmed.SelectRecovering(ObservationRound, Settings_.RecoveryRowsPerTick, lane.Seats);
 		for (const uint32_t seat : lane.Seats)
 			offerRow(seat);
+		return limited;
 	}
 
 	void Authority::BuildComponents(Lane &lane, ecs::Store &store, Client &client) {
@@ -2688,6 +2756,8 @@ namespace engine::replication {
 		lane.RowBytes = 0;
 		lane.Poses.clear();
 		lane.SourceSlot.clear();
+		lane.LeftOut = UINT64_MAX;
+		lane.Awaited = client.Stamps.empty() ? 0 : client.Stamps.front().Revision;
 
 		for (size_t slot = 0; slot < Components.size(); slot++) {
 			OutstandingSet &unconfirmed = client.Unconfirmed[slot];
@@ -2725,7 +2795,7 @@ namespace engine::replication {
 					// client's view, or from a creation the transport refused.
 					Outstanding &pending = unconfirmed.At(seat).Value;
 					pending.Initial = true;
-					pending.Forget();
+					pending.Restart(ObservationRound);
 				}
 
 				// **The repair is the recovery walk, not a second way to resend.**
@@ -2759,6 +2829,12 @@ namespace engine::replication {
 			const bool poses = crossing.Pose && client.PosesAccepted;
 			core::ByteWriter &values = lane.Values;
 			lane.Dropping.clear();
+			// Whether the recovery walk stopped at its bound.
+			bool limited = false;
+			const auto sinceOf = [&crossing, now = ObservationRound](const Outstanding &pending) -> uint64_t {
+				if (crossing.Streamed && !pending.Initial) return 0;
+				return pending.Since == 0 ? now : Outstanding::Full(pending.Since, now);
+			};
 
 			// Builds the row at `seat`. `bearing` is the entity's position in
 			// `Bearing`, `changed` whether the value moved since it was last
@@ -2775,9 +2851,10 @@ namespace engine::replication {
 				if (pending.WaitingSince == 0) {
 					pending.WaitingSince = lane.Tick;
 				}
-				pending.ConsideredAt = ObservationRound;
-				if (changed || pending.Removal != removed) pending.Forget();
+				pending.ConsideredAt = Outstanding::Low(ObservationRound);
+				if (changed || pending.Removal != removed) pending.Change(ObservationRound);
 				pending.Removal = removed;
+				const uint64_t since = sinceOf(pending);
 
 				const size_t at = values.Size();
 				uint32_t pose = NO_POSE;
@@ -2833,6 +2910,7 @@ namespace engine::replication {
 						// No message holds this row, so the table goes whole in an
 						// overlay, which `StageOversize` stages for the resource
 						// marker and `SettleAttributes` accounts for.
+						lane.LeftOut = std::min(lane.LeftOut, since);
 						client.Oversize.push_back(0);
 						lane.Stats.Oversized++;
 						return;
@@ -2842,6 +2920,7 @@ namespace engine::replication {
 						if (client.OversizeResourceHashes[slot] == hash) return;
 						client.OversizeResourceHashes[slot] = hash;
 					}
+					if (since != 0) lane.LeftOut = std::min(lane.LeftOut, since);
 					client.Oversize.push_back(entity.Id);
 					lane.Stats.Oversized++;
 					return;
@@ -2857,15 +2936,19 @@ namespace engine::replication {
 					 .WaitingSince = pending.WaitingSince,
 					 .Seat = seat,
 					 .Pose = pose,
+					 .Since = since,
 					 .Initial = pending.Initial,
-					 .Removed = removed}
+					 .Removed = removed,
+					 .Awaited = since != 0 && since <= lane.Awaited &&
+								(pending.SentRevision == 0 ||
+								 ObservationRound - pending.SentRevision > client.AnswerRounds)}
 				);
 				lane.RowBytes += lane.Candidates.back().WireBytes();
 			};
 
 			if (crossing.Attributes) {
 				const Lane::Timed timed(lane, Lane::Phase::Attributes);
-				OfferAttributes(lane, store, crossing, client, unconfirmed, offer);
+				limited = OfferAttributes(lane, store, crossing, client, unconfirmed, offer);
 			} else if (crossing.Resource) {
 				if (crossing.ResourceChanged || unconfirmed.Size() != 0) {
 					const uint64_t whole = 0;
@@ -2938,7 +3021,9 @@ namespace engine::replication {
 					const std::string_view recoverRowsName = "Authority::RecoverRows";
 					ENGINE_PROFILE_PRODUCER_DYNAMIC_STABLE("Authority::RecoverRows", recoverRowsName);
 					const Lane::Timed timed(lane, Lane::Phase::RecoverRows);
-					unconfirmed.SelectRecovering(ObservationRound, Settings_.RecoveryRowsPerTick, lane.Seats);
+					limited = unconfirmed.SelectRecovering(
+						ObservationRound, Settings_.RecoveryRowsPerTick, lane.Seats
+					);
 
 					size_t cursor = 0;
 					for (const uint32_t seat : lane.Seats) {
@@ -2971,6 +3056,19 @@ namespace engine::replication {
 			lane.Dropping.erase(std::unique(lane.Dropping.begin(), lane.Dropping.end()), lane.Dropping.end());
 			unconfirmed.EraseSorted(lane.Dropping);
 
+			// What the walk did not get to is looked for only while a message is
+			// held for it. Otherwise the client is told nothing new, which is right
+			// whatever was left.
+			if (limited && lane.Awaited == 0) lane.LeftOut = std::min(lane.LeftOut, client.SettledHeld + 1);
+			if (limited && lane.Awaited != 0) {
+				const uint32_t considered = Outstanding::Low(ObservationRound);
+				for (const OutstandingSet::Row &row : unconfirmed) {
+					if (row.Value.ConsideredAt == considered) continue;
+					if (const uint64_t since = sinceOf(row.Value); since != 0)
+						lane.LeftOut = std::min(lane.LeftOut, since);
+				}
+			}
+
 			if (lane.Candidates.size() != before) lane.SourceSlot.push_back(slot);
 		}
 		lane.Stats.Offered += lane.Candidates.size();
@@ -2986,15 +3084,36 @@ namespace engine::replication {
 			code = NO_POSE_CODE;
 	}
 
+	namespace {
+		constexpr uint32_t POSE_PAGE = 1024;
+
+		// Where `PoseSlotOf` has an entity's index.
+		struct PoseSeat {
+			uint32_t Block = 0;
+			uint32_t Page = 0;
+			uint32_t Index = 0;
+		};
+
+		PoseSeat PoseSeatOf(ecs::Entity entity) {
+			const uint32_t index = static_cast<uint32_t>(entity.Id);
+			const uint32_t within = index % ecs::SparseSet::BLOCK_INDICES;
+			return {index >> ecs::SparseSet::BLOCK_BITS, within / POSE_PAGE, within % POSE_PAGE};
+		}
+	}
+
 	uint32_t Authority::OfferPose(
 		Lane &lane, Client &client, ecs::Entity entity, const PoseCode &code, core::ByteWriter &into
 	) const {
 		Client::PoseSent sent;
 		sent.Code = code;
 
-		const uint32_t index = static_cast<uint32_t>(entity.Id);
-		if (client.PoseSlotOf.size() <= index) client.PoseSlotOf.resize(index + 1, NO_POSE);
-		uint32_t &held = client.PoseSlotOf[index];
+		const PoseSeat seat = PoseSeatOf(entity);
+		if (client.PoseSlotOf.size() <= seat.Block) client.PoseSlotOf.resize(seat.Block + size_t{1});
+		auto &pages = client.PoseSlotOf[seat.Block];
+		if (pages.size() <= seat.Page) pages.resize(seat.Page + size_t{1});
+		std::vector<uint32_t> &page = pages[seat.Page];
+		if (page.empty()) page.assign(POSE_PAGE, NO_POSE);
+		uint32_t &held = page[seat.Index];
 		if (held == NO_POSE) {
 			if (!client.FreePoseSlots.empty()) {
 				held = client.FreePoseSlots.back();
@@ -3028,9 +3147,11 @@ namespace engine::replication {
 
 	void Authority::ReleasePoses(Client &client, std::span<const ecs::Entity> entities) {
 		for (const ecs::Entity entity : entities) {
-			const uint32_t index = static_cast<uint32_t>(entity.Id);
-			if (index >= client.PoseSlotOf.size()) continue;
-			const uint32_t slot = std::exchange(client.PoseSlotOf[index], NO_POSE);
+			const PoseSeat seat = PoseSeatOf(entity);
+			if (seat.Block >= client.PoseSlotOf.size()) continue;
+			auto &pages = client.PoseSlotOf[seat.Block];
+			if (seat.Page >= pages.size() || pages[seat.Page].empty()) continue;
+			const uint32_t slot = std::exchange(pages[seat.Page][seat.Index], NO_POSE);
 			if (slot == NO_POSE) continue;
 			client.PoseSlots[slot] = Client::PoseSlot{};
 			client.FreePoseSlots.push_back(slot);
@@ -3061,9 +3182,30 @@ namespace engine::replication {
 		client.PosesSent.clear();
 	}
 
+	size_t Authority::FitTick(Client &client, uint64_t tick) const {
+		// Behind an unanswered tick, every value in it is offered again with the
+		// new ones. On a lossy link that makes the next tick bigger, less likely
+		// to arrive whole and so less likely to be answered, until the client is
+		// sent the world again for nothing. A smaller tick gets through, and what
+		// it leaves out has waited longest next time.
+		const bool waiting = client.Streamed > client.Applied;
+		if (waiting && ObservationRound - client.WaitingRound > client.AnswerRounds + SILENT_ROUNDS) {
+			const size_t held = std::min(client.MessageRoom, client.LastMessages);
+			client.MessageRoom = std::max<size_t>(held / 4, 1);
+			// Smaller ticks get their own chance before the world is sent again.
+			if (client.MessageRoom < held) client.BehindSince = tick;
+			client.RoomRound = ObservationRound;
+			client.WaitingRound = ObservationRound;
+		}
+		return std::min(client.MessageRoom, Settings_.MessagesPerTick);
+	}
+
 	void Authority::Record(Lane &lane, Client &client, const Placement &placed) {
 		if (placed.Values > 0) {
-			if (client.Streamed <= client.Applied) client.BehindSince = lane.Tick;
+			if (client.Streamed <= client.Applied) {
+				client.BehindSince = lane.Tick;
+				client.WaitingRound = ObservationRound;
+			}
 			client.StreamedBefore = client.Streamed;
 			client.Streamed = lane.Tick;
 		}
@@ -3162,6 +3304,12 @@ namespace engine::replication {
 		Structure structure;
 		structure.Tick = tick;
 
+		if (client.Said + 1 < ObservationRound) {
+			if (client.UnsaidTo <= client.SettledHeld) client.UnsaidFrom = client.Said + 1;
+			client.UnsaidTo = ObservationRound - 1;
+		}
+		client.Said = ObservationRound;
+
 		{
 			const Lane::Timed timed(lane, Lane::Phase::Structure);
 			// After a pass `Known` equals the visible list, so the same list with
@@ -3247,26 +3395,27 @@ namespace engine::replication {
 		delta.Baseline = client.Applied;
 		delta.ConsumedInput = client.ConsumedInput;
 
+		client.FinalAt = NOWHERE;
 		BuildComponents(lane, store, client);
 		client.Repairing.clear();
+		client.Owes = StillOwed(lane, client);
 
 		if (!lane.Candidates.empty()) {
+			const size_t messages = FitTick(client, lane.Tick);
 			// The lower of what the path will carry, what this module is willing
 			// to produce, and what the message count leaves for rows once every
 			// message has paid its own overhead and one entry's.
 			const size_t allowance = std::min(Settings_.BytesPerTick, client.AllowanceBytes);
 			const size_t rowRoom = Settings_.ChunkBytes - std::min(Settings_.ChunkBytes, MESSAGE_OVERHEAD);
-			const size_t spend =
-				std::min(allowance, SaturatingProduct(Settings_.MessagesPerTick, Settings_.ChunkBytes));
+			const size_t spend = std::min(allowance, SaturatingProduct(messages, Settings_.ChunkBytes));
 
 			// **Nothing is ranked on a tick that fits.** One that cannot is known
 			// before it is packed, because a message is at least the rows in it.
 			//
 			// A transport can admit fewer messages than the authority budget.
 			// Preserved refusal ages must order that next pass even if Pack fits it all.
-			const bool ranked =
-				client.TransportRefusedValues ||
-				lane.RowBytes > std::min(allowance, SaturatingProduct(Settings_.MessagesPerTick, rowRoom));
+			const bool ranked = client.TransportRefusedValues ||
+								lane.RowBytes > std::min(allowance, SaturatingProduct(messages, rowRoom));
 			client.TransportRefusedValues = false;
 			if (ranked) {
 				Prioritise(lane, handle, spend);
@@ -3277,7 +3426,7 @@ namespace engine::replication {
 
 			const auto pack = [&] {
 				const Lane::Timed timed(lane, Lane::Phase::Pack);
-				return Pack(lane, client, delta, Settings_.MessagesPerTick);
+				return Pack(lane, client, delta, messages);
 			};
 			Placement placed = pack();
 			if (!ranked && placed.Values < lane.Candidates.size()) {
@@ -3291,7 +3440,10 @@ namespace engine::replication {
 
 			const Lane::Timed recorded(lane, Lane::Phase::Record);
 			Record(lane, client, placed);
-		} else if (client.ConsumedInput > client.AcknowledgedInput) {
+			if (placed.Values > 0) client.LastMessages = client.Outgoing.size() - structureMessages;
+		} else if (client.ConsumedInput > client.AcknowledgedInput || !client.Stamps.empty()) {
+			delta.Structures = client.Structures;
+			delta.Settled = SettledBy(lane, client);
 			const auto encoded = Encode(delta);
 			size_t spent = 0;
 			for (const auto &message : client.Outgoing)
@@ -3300,6 +3452,7 @@ namespace engine::replication {
 			if (client.Outgoing.size() < Settings_.MessagesPerTick && spent <= allowance &&
 				encoded.size() <= allowance - spent) {
 				client.IssuedRevision = ObservationRound;
+				client.FinalAt = client.Outgoing.size();
 				client.Outgoing.push_back(encoded);
 				client.Carried_.push_back({});
 			}
@@ -3556,6 +3709,9 @@ namespace engine::replication {
 				client.Carried_.clear();
 				client.Edits.clear();
 				client.ValueEdits.clear();
+				// Until `PublishOne` says otherwise, which a client that waits for a
+				// copy of the world does not get to.
+				client.Owes = true;
 
 				// Keep the baseline bytes until acknowledged so a lost final
 				// chunk or acknowledgement can be retried without taking a new image.
@@ -3586,6 +3742,13 @@ namespace engine::replication {
 					client.SnapshotRetryRound = 0;
 				}
 
+				// Every row confirmed is a client in agreement, though the last tick
+				// that repeated some of them never got there whole.
+				if (client.Streamed > client.Applied &&
+					std::ranges::all_of(client.Unconfirmed, [](const auto &rows) {
+						return rows.Size() == 0;
+					}))
+					client.Streamed = client.Applied;
 				const bool adrift =
 					Owed(client) == 0 && client.Applied > 0 && client.Streamed > client.Applied &&
 					tick > std::max(client.Applied, client.BehindSince) + Settings_.ResnapshotAfterTicks;
@@ -3937,6 +4100,15 @@ namespace engine::replication {
 			}
 		}
 
+		// What the refused message said goes again in the next tick, so this one
+		// does not leave the client with everything.
+		if (carried.Structure) {
+			found->Structures--;
+			found->Said = std::min(found->Said, ObservationRound - 1);
+			if (found->FinalAt != NOWHERE && found->FinalAt < found->Outgoing.size())
+				MarkFinal(found->Outgoing[found->FinalAt], found->SettledHeld);
+		}
+
 		// A question that was never asked may not be answered. Without this a
 		// client could name the tick of an audit the link turned away and be
 		// believed, which is the one place its answer would not be bounded by
@@ -4062,8 +4234,14 @@ namespace engine::replication {
 			if (read.Applied.Tick == 0 && read.Applied.Revision == 0 && read.Applied.ConsumedInput == 0)
 				return finish(true);
 			if (read.Applied.ConsumedInput > found->ConsumedInput || read.Applied.Revision == 0 ||
-				read.Applied.Revision > found->IssuedRevision)
+				read.Applied.Revision > found->IssuedRevision || read.Applied.Settled > read.Applied.Revision)
 				return finish(false);
+			found->SettledHeld = std::max(found->SettledHeld, read.Applied.Settled);
+			while (!found->Stamps.empty() && found->Stamps.front().Revision <= found->SettledHeld) {
+				found->StampedMessages -= found->Stamps.front().Messages;
+				found->StampedBytes -= found->Stamps.front().Bytes;
+				found->Stamps.pop_front();
+			}
 			found->AcknowledgedInput = std::max(found->AcknowledgedInput, read.Applied.ConsumedInput);
 			if (const bool poses = (read.Applied.Lanes & LANE_POSES) != 0; poses != found->PosesAccepted) {
 				found->PosesAccepted = poses;
@@ -4073,6 +4251,17 @@ namespace engine::replication {
 				if (read.Applied.Tick < found->Applied) return finish(false);
 				found->AppliedRevision = read.Applied.Revision;
 				found->Applied = read.Applied.Tick;
+				const uint64_t took = ObservationRound - std::min(read.Applied.Revision, ObservationRound);
+				// A world snapshot is many round trips, and says nothing about a tick.
+				if (read.Applied.Revision != found->AwaitingSnapshotRevision)
+					found->AnswerRounds = (found->AnswerRounds * 7 + took + 4) / 8;
+				found->WaitingRound = ObservationRound;
+				// One more for each answer to a tick of the present size.
+				if (found->MessageRoom < Settings_.MessagesPerTick &&
+					read.Applied.Revision > found->RoomRound) {
+					found->MessageRoom++;
+					found->RoomRound = ObservationRound;
+				}
 				AcknowledgePoses(*found, found->AppliedRevision);
 
 				// A later publication may omit rows under the recovery budget.
@@ -4084,11 +4273,17 @@ namespace engine::replication {
 					const bool traceSlot = traceRows && Components[slot].Text() == "scene.Humanoid";
 					const bool attributes = slot < Crossings.size() && Crossings[slot].Attributes;
 					const uint64_t applied = found->AppliedRevision;
-					unconfirmed.EraseIf([&, applied](const OutstandingSet::Row &row) {
+					unconfirmed.EraseIf([&, applied](OutstandingSet::Row &row) {
 						// An acknowledged attribute entry brings the client's row up
 						// to the revision it carried. Only for an instance still
 						// known: one that left gets its whole row when it returns.
-						const bool carried = row.Value.CarriedBy(applied);
+						const bool carried = row.Value.Confirmed(applied, ObservationRound);
+						// One that changed since still says that the client has what
+						// it was then.
+						if (!carried && row.Value.CarriedBy(applied)) {
+							row.Value.Initial = false;
+							row.Value.Since = Outstanding::Low(applied + 1);
+						}
 						if (attributes && carried && row.Value.Through != 0 &&
 							found->Known.contains(row.Entity)) {
 							uint64_t &acked = found->AttributeAcked[row.Entity];
@@ -4200,6 +4395,8 @@ namespace engine::replication {
 		}
 
 		into.SubmittedTick = delta.Tick;
+		// A host whose world is stopped applies nothing, and a client may keep sending.
+		if (into.Submitted.size() == MAXIMUM_SUBMISSIONS) into.Submitted.erase(into.Submitted.begin());
 		into.Submitted.push_back(std::move(delta));
 		return true;
 	}
@@ -4352,6 +4549,9 @@ namespace engine::replication {
 		status.ConsumedInput = found->ConsumedInput;
 		status.Known = found->Known.size();
 		status.Behind = found->Behind;
+		status.MessageRoom = std::min(found->MessageRoom, Settings_.MessagesPerTick);
+		status.Settled = found->SettledHeld;
+		status.HeldMessages = found->StampedMessages;
 		return status;
 	}
 }

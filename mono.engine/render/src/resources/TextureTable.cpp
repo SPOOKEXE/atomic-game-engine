@@ -3,6 +3,7 @@
 #include "resources/TextureFormatSupport.hpp"
 
 #include <engine/assets/Builtin.hpp>
+#include <engine/assets/TextureBlocks.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/render/resources/DefaultTexture.hpp>
@@ -52,11 +53,9 @@ namespace engine::render {
 			if (!storage) return std::nullopt;
 			uint64_t bytes = 0;
 			for (uint32_t level = 0; level < image.LevelCount(); level++) {
-				const uint64_t pixels =
-					uint64_t(assets::MipExtent(image.Width, level)) * assets::MipExtent(image.Height, level);
-				if (pixels > std::numeric_limits<uint64_t>::max() / storage->BytesPerPixel)
-					return std::nullopt;
-				const uint64_t levelBytes = pixels * storage->BytesPerPixel;
+				const uint64_t levelBytes = storage->LevelBytes(
+					assets::MipExtent(image.Width, level), assets::MipExtent(image.Height, level)
+				);
 				if (levelBytes > std::numeric_limits<size_t>::max() - bytes) return std::nullopt;
 				bytes += levelBytes;
 			}
@@ -243,8 +242,10 @@ namespace engine::render {
 		const uint32_t levels = image.LevelCount() - firstLevel;
 		size_t chainBytes = 0;
 		for (uint32_t level = 0; level < levels; level++)
-			chainBytes += size_t(assets::MipExtent(image.Width, firstLevel + level)) *
-						  assets::MipExtent(image.Height, firstLevel + level) * storage.BytesPerPixel;
+			chainBytes += static_cast<size_t>(storage.LevelBytes(
+				assets::MipExtent(image.Width, firstLevel + level),
+				assets::MipExtent(image.Height, firstLevel + level)
+			));
 
 		// **Every level staged back to back in one buffer**, so a chain costs one
 		// transfer allocation and one copy pass rather than fifteen of each. The
@@ -293,9 +294,9 @@ namespace engine::render {
 			for (uint32_t level = 0; staged && level < levels; level++) {
 				const uint32_t chain = firstLevel + level;
 				const std::span<const std::byte> source = chain == 0 ? base : image.Mips[chain - 1];
-				const uint64_t pixels =
-					uint64_t(assets::MipExtent(image.Width, chain)) * assets::MipExtent(image.Height, chain);
-				const size_t destinationBytes = static_cast<size_t>(pixels * storage.BytesPerPixel);
+				const size_t destinationBytes = static_cast<size_t>(storage.LevelBytes(
+					assets::MipExtent(image.Width, chain), assets::MipExtent(image.Height, chain)
+				));
 				staged = detail::CopyPixelsForUpload(
 					image.Format, storage, source, std::span(mapped + written, destinationBytes)
 				);
@@ -320,8 +321,10 @@ namespace engine::render {
 			SDL_GPUTextureTransferInfo source{};
 			source.transfer_buffer = transfer;
 			source.offset = static_cast<uint32_t>(offset);
-			source.pixels_per_row = width;
-			source.rows_per_layer = height;
+			// A row of blocks is counted in the pixels it covers, whole blocks.
+			const uint32_t edge = storage.BytesPerBlock != 0 ? 3u : 0u;
+			source.pixels_per_row = (width + edge) & ~edge;
+			source.rows_per_layer = (height + edge) & ~edge;
 
 			SDL_GPUTextureRegion region{};
 			region.texture = texture;
@@ -331,14 +334,9 @@ namespace engine::render {
 			region.d = 1;
 
 			gpu::UploadTexture(
-				copy,
-				&source,
-				&region,
-				false,
-				static_cast<uint64_t>(width) * height * storage.BytesPerPixel,
-				"texture mips"
+				copy, &source, &region, false, storage.LevelBytes(width, height), "texture mips"
 			);
-			offset += static_cast<size_t>(width) * height * storage.BytesPerPixel;
+			offset += static_cast<size_t>(storage.LevelBytes(width, height));
 		}
 
 		SDL_EndGPUCopyPass(copy);
@@ -445,6 +443,15 @@ namespace engine::render {
 	bool TextureTable::Add(const core::Name &name, const assets::TextureData &image, core::Name owner) {
 		if (Device == nullptr || !name.IsValid() || !image.IsValid()) {
 			return false;
+		}
+		// A device that cannot sample these blocks still draws the picture. It
+		// costs the memory the blocks saved, so delivery offers each device the
+		// blocks it has and this is the fallback.
+		if (assets::BytesPerBlock(image.Format) != 0 &&
+			!detail::SupportsTextureFormat(Device, image.Format)) {
+			assets::TextureData decoded;
+			return assets::DecodeBlocks(image, decoded) &&
+				   AddFrom(name, decoded, decoded.Pixels, ScanChannels(decoded, decoded.Pixels), owner);
 		}
 		return AddFrom(name, image, image.Pixels, ScanChannels(image, image.Pixels), owner);
 	}
@@ -593,8 +600,9 @@ namespace engine::render {
 			stream->ChainBytes.resize(image.LevelCount());
 			size_t chain = 0;
 			for (uint32_t level = image.LevelCount(); level-- > 0;) {
-				chain += size_t(assets::MipExtent(image.Width, level)) *
-						 assets::MipExtent(image.Height, level) * storage->BytesPerPixel;
+				chain += static_cast<size_t>(storage->LevelBytes(
+					assets::MipExtent(image.Width, level), assets::MipExtent(image.Height, level)
+				));
 				stream->ChainBytes[level] = chain;
 			}
 			// An eighth of the base on each side still tells one material from another.
@@ -660,11 +668,15 @@ namespace engine::render {
 				return TextureBandStatus::Refused;
 			}
 		}
-		const size_t rowBytes = size_t(image.Width) * storage->BytesPerPixel;
-		const size_t sourceRow = size_t(image.Width) * assets::BytesPerPixel(image.Format);
-		const auto rows = static_cast<uint32_t>(
-			std::min<size_t>(std::max<size_t>(1, bandBytes / rowBytes), image.Height - Bands.Row)
-		);
+		// A band is whole rows, of pixels or of blocks.
+		const uint32_t unit = storage->BytesPerBlock != 0 ? 4 : 1;
+		const size_t rowBytes = static_cast<size_t>(storage->LevelBytes(image.Width, unit));
+		const size_t sourceRow = static_cast<size_t>(assets::LevelBytes(image.Format, image.Width, unit));
+		const uint32_t firstRow = Bands.Row / unit;
+		const auto rows = static_cast<uint32_t>(std::min<size_t>(
+			std::max<size_t>(1, bandBytes / rowBytes), (image.Height + unit - 1) / unit - firstRow
+		));
+		const uint32_t pixelRows = std::min(rows * unit, image.Height - Bands.Row);
 		SDL_GPUTransferBufferCreateInfo transferInfo{};
 		transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
 		transferInfo.size = static_cast<uint32_t>(rowBytes * rows);
@@ -676,7 +688,7 @@ namespace engine::render {
 			mapped != nullptr && detail::CopyPixelsForUpload(
 									 image.Format,
 									 *storage,
-									 std::span(image.Pixels).subspan(sourceRow * Bands.Row, sourceRow * rows),
+									 std::span(image.Pixels).subspan(sourceRow * firstRow, sourceRow * rows),
 									 std::span(mapped, rowBytes * rows)
 								 );
 		if (mapped != nullptr) SDL_UnmapGPUTransferBuffer(Device, transfer);
@@ -685,13 +697,13 @@ namespace engine::render {
 			SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(command);
 			SDL_GPUTextureTransferInfo source{};
 			source.transfer_buffer = transfer;
-			source.pixels_per_row = image.Width;
-			source.rows_per_layer = rows;
+			source.pixels_per_row = (image.Width + unit - 1) / unit * unit;
+			source.rows_per_layer = rows * unit;
 			SDL_GPUTextureRegion region{};
 			region.texture = Bands.Texture;
 			region.y = Bands.Row;
 			region.w = image.Width;
-			region.h = rows;
+			region.h = pixelRows;
 			region.d = 1;
 			gpu::UploadTexture(
 				copy, &source, &region, false, static_cast<uint64_t>(rowBytes) * rows, "texture bands"
@@ -704,7 +716,7 @@ namespace engine::render {
 			AbandonBands();
 			return TextureBandStatus::Refused;
 		}
-		Bands.Row += rows;
+		Bands.Row += pixelRows;
 		if (Bands.Row < image.Height) return TextureBandStatus::Partial;
 		try {
 			Entry entry = Describe(Bands.Texture, *size, image, storage->Layout, image.Pixels, false);

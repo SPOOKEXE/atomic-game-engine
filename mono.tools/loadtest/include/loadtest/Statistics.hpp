@@ -22,6 +22,23 @@
 
 namespace loadtest {
 
+	// The clients that simulated one network.
+	struct NetworkGroup {
+		std::string Name;
+		size_t Sessions = 0;
+		size_t Playing = 0;
+		double JoinP50Seconds = 0.0;
+		double JoinP95Seconds = 0.0;
+		double RoundTripP50Milliseconds = 0.0;
+		// Of the packets sent, the share this end gave up on, from 0 to 1.
+		double SendsLostShare = 0.0;
+		uint64_t BytesReceived = 0;
+		// Ticks applied in full, over a client.
+		double MeanApplied = 0.0;
+		uint64_t Incomplete = 0;
+		size_t MovingCharacters = 0;
+	};
+
 	// What a whole run did.
 	struct Summary {
 		// How many sessions ended in each stage. They add up to `Sessions`.
@@ -65,6 +82,7 @@ namespace loadtest {
 		uint64_t PacketsSent = 0;
 		uint64_t PacketsReceived = 0;
 		uint64_t PacketsLost = 0;
+		uint64_t SendsLost = 0;
 		//@}
 
 		// Totals over every session.
@@ -103,6 +121,10 @@ namespace loadtest {
 		size_t MovingCharacters = 0;
 		double CharacterMovement = 0.0;
 		//@}
+
+		// The clients of each simulated network apart, in the order first seen. A
+		// total over a good and a bad network describes neither.
+		std::vector<NetworkGroup> Networks;
 
 		// Wall time the run took, and the bytes per second that follow from it.
 		//@{
