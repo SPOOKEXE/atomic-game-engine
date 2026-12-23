@@ -7,9 +7,13 @@
 // it. What a server script sends to a player elsewhere goes to the shard that has the
 // player. All of it passes through the home shard, a tick for each step.
 //
-// It stays in order for each player as long as they stay in one shard. When they cross,
+// What a player says stays in order as long as they stay in one shard. When they cross,
 // what they say next goes from the new shard, and is behind what they said before unless
 // more than `CALLS` or `BYTES` of that still wait.
+//
+// What server scripts send them stays in order as well. The shard they left passes on what
+// still waits for them and says when that was all, and the next shard sends them nothing
+// before that, for a second at most.
 //
 // The home shard takes what a player says from the shard they are in, or were in last, and
 // from no other.

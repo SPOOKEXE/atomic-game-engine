@@ -544,9 +544,10 @@ until then. So a floor may be cut exactly at the border, which 2b could not do.
 - **Remotes are in order for each player**, over a border too: what they say in the next
   shard is later than what was on its way. More than 1,024 calls or 128 KB in one tick wait
   for the next, and only then can the two change places.
-- **Known fault:** what server scripts send a player can arrive out of order when the player
-  crosses a border. About 1 run in 4 of the test in `ShardWalk.cpp` shows it. Nothing is lost or
-  told twice.
+- **What server scripts send a player is in order too.** What waits for them in the shard they
+  left goes after them, and that shard then says that this was all. The next one sends them
+  nothing before it has heard that. It takes 2 ticks in 2 shards and at most one more than
+  there are shards, or 60 if the old shard has stopped.
 - **A shard speaks for the players it has, or had last.** The home shard drops the rest.
 - **Text chat** goes the same way, but the home shard decides. It checks the text, the
   channel and the rate once, gives the message its number and tells each shard who hears

@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <map>
 #include <memory>
+#include <set>
 
 TEST_SUITE_ID("engine.game.shardscripts")
 TEST_DEPENDS("engine.game.shardghosts")
@@ -80,6 +81,15 @@ Shared.Score.OnServerEvent:Connect(function(player, value)
 end)
 Shared.Board:GetAttributeChangedSignal("joined"):Connect(function()
 	bell:SetAttribute("joined", Shared.Board:GetAttribute("joined"))
+end)
+)";
+
+	// In a cell of each shard: tells every player a number in each tick.
+	constexpr std::string_view TELLS = R"(
+local side, number = script.Parent.Name, 0
+game:GetService("RunService").Heartbeat:Connect(function()
+	number += 1
+	game:GetService("ReplicatedStorage").Ring:FireAllClients(side .. " " .. number)
 end)
 )";
 
@@ -164,10 +174,13 @@ body:SetAttribute("Starts", (body:GetAttribute("Starts") or 0) + 1)
 		std::vector<std::unique_ptr<script::Runtime>> Runtimes;
 		std::map<std::string, std::vector<std::string>> Heard;
 		std::map<std::string, Entity> Players;
+		// Those whose connection has no room.
+		std::set<std::string> Full;
 
-		explicit Game(uint32_t shards)
+		// @param tells Whether a script in each shard tells all players a number in each tick.
+		explicit Game(uint32_t shards, bool tells = false)
 			: Town(
-				  [](Store &store) {
+				  [tells](Store &store) {
 					  (void)script::ScriptClass();
 					  (void)Block(store, "west floor", {-60.0f, 0.0f, 10.0f}, {130.0f, 1.0f, 40.0f}, true);
 					  (void)Block(store, "east floor", {60.0f, 0.0f, 10.0f}, {130.0f, 1.0f, 40.0f}, true);
@@ -197,6 +210,20 @@ body:SetAttribute("Starts", (body:GetAttribute("Starts") or 0) + 1)
 					  const Entity bell = Block(store, "bell", {50.0f, 5.0f, 5.0f}, {1.0f, 1.0f, 1.0f}, true);
 					  const Entity rings = script::MakeScript(store, "bell.luau", "Rings", false);
 					  REQUIRE(store.SetParent(rings, bell));
+					  sources.Set(Name("tells.luau"), TELLS);
+					  for (const float at : {-50.0f, 20.0f, 65.0f, 90.0f}) {
+						  if (!tells) break;
+						  const Entity teller = Block(
+							  store,
+							  "teller" + std::to_string(static_cast<int>(at)),
+							  {at, 9.0f, 5.0f},
+							  {1.0f, 1.0f, 1.0f},
+							  true
+						  );
+						  REQUIRE(
+							  store.SetParent(script::MakeScript(store, "tells.luau", "Tells", false), teller)
+						  );
+					  }
 					  // Each side of the town is where one team spawns.
 					  sources.Set(Name("births.luau"), BIRTHS);
 					  for (const bool east : {false, true}) {
@@ -298,6 +325,7 @@ body:SetAttribute("Starts", (body:GetAttribute("Starts") or 0) + 1)
 					if (shard == Shards) continue;
 					(void)Town.In(shard, [&](Store &store) {
 						script::DeliverRemoteEvents(store, player, [&](std::span<const std::byte> message) {
+							if (Full.contains(name)) return false;
 							script::ScriptValue values;
 							REQUIRE(
 								script::Decode(message.subspan(24), values, true) == script::CodecStatus::Ok
@@ -715,6 +743,104 @@ TEST_CASE("one game script does the same in a whole town and in a split one", "[
 		CHECK(scene::GhostOwnerOf(store, game.Players["ann"]) == "Town~1");
 		return true;
 	});
+}
+
+TEST_CASE("what a player is told stays in order over every border", "[game][shards][scripting]") {
+	const uint32_t shards = GENERATE(2u, 3u, 4u);
+	INFO(shards << " shards");
+	Game game(shards, true);
+	(void)game.Town.In(0, [](Store &store) {
+		script::ReachTextChat(store).Fanout = true;
+		return true;
+	});
+	game.Tick(5);
+	game.Join(0, "ann", -25.0f);
+	game.Tick(20);
+
+	std::vector<int> lines;
+	int longest = 0;
+	// Every shard says a line in each tick too, and the home shard numbers them.
+	const auto tick = [&] {
+		for (size_t shard = 0; shard < shards; shard++)
+			(void)game.Town.In(shard, [&](Store &store) {
+				(void)script::PostSystemMessage(store, "System", "a line");
+				return true;
+			});
+		const size_t heard = game.Heard["ann"].size();
+		game.Tick();
+		const size_t at = game.Of("ann");
+		if (at < shards && !game.Full.contains("ann"))
+			(void)game.Town.In(at, [&](Store &store) {
+				script::DeliverTextChat(
+					store, game.Players["ann"], [&](const script::TextChatMessage &message) {
+						lines.push_back(static_cast<int>(message.Id));
+						return true;
+					}
+				);
+				return true;
+			});
+		return game.Heard["ann"].size() > heard;
+	};
+	const auto go = [&](size_t to) {
+		(void)game.Town.In(game.Of("ann"), [&](Store &store) {
+			scene::ShardPassenger ready;
+			ready.ReadyFor = static_cast<uint32_t>(to) + 1;
+			store.Set(game.Players["ann"], ready);
+			const Entity root =
+				store.Get<scene::Character>(scene::CharacterOf(store, game.Players["ann"]))->Root;
+			const float x = to == 0 ? -25.0f : to == 1 ? 20.0f : to + 1 == shards ? 90.0f : 60.0f;
+			store.Set(root, scene::Transform{CFrame(Vector3{x, 5.0f, 10.0f})});
+			return true;
+		});
+		for (int wait = 0; game.Of("ann") != to; wait++) {
+			REQUIRE(wait < 30);
+			(void)tick();
+		}
+	};
+	std::vector<size_t> way{1, 0};
+	if (shards == 3) way = {1, 2, 1, 0, 1, 0};
+	if (shards == 4) way = {1, 2, 3, 2, 1, 0};
+	// Her connection has no room for some ticks before she crosses, and has some at once after it.
+	for (const int full : {0, 1, 2, 3, 6}) {
+		for (const size_t to : way) {
+			INFO("to " << to << " after " << full << " ticks without room");
+			if (full > 0) game.Full.insert("ann");
+			for (int at = 0; at < full; at++)
+				(void)tick();
+			go(to);
+			game.Full.clear();
+			int silent = 0;
+			while (!tick()) {
+				silent++;
+				REQUIRE(silent < 30);
+			}
+			longest = std::max(longest, silent);
+			for (int at = 0; at < 8; at++)
+				(void)tick();
+		}
+	}
+	for (int at = 0; at < 10; at++)
+		(void)tick();
+	// Held back for a few ticks only.
+	CHECK(longest <= static_cast<int>(shards) + 1);
+
+	std::map<std::string, std::vector<int>> told;
+	for (const std::string &line : game.Heard["ann"])
+		if (line.starts_with("teller")) {
+			const size_t space = line.find(' ');
+			told[line.substr(0, space)].push_back(std::stoi(line.substr(space + 1)));
+		}
+	told["chat"] = lines;
+	CHECK(told.size() == 5);
+	for (const auto &[from, numbers] : told) {
+		INFO(from);
+		REQUIRE(numbers.size() > 100);
+		std::string wrong;
+		for (size_t at = 1; at < numbers.size(); at++)
+			if (numbers[at] != numbers[at - 1] + 1)
+				wrong += std::to_string(numbers[at]) + " after " + std::to_string(numbers[at - 1]) + ", ";
+		CHECK(wrong == "");
+	}
 }
 
 TEST_CASE("who dies in one shard and spawns in another is the same player", "[game][shards][scripting]") {

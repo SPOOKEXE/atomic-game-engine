@@ -1,7 +1,7 @@
 #pragma once
 
-// A town in one process: whole, or as the two halves two hosts would run, ticked one
-// after the other in each phase by one driver.
+// A town in one process: whole, or as the two, three or four parts as many hosts would run,
+// ticked one after the other in each phase by one driver.
 
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Scheduler.hpp>
@@ -72,13 +72,21 @@ namespace shard_halves {
 		std::vector<WorldId> Ids;
 		double Now = 1.0;
 
-		// @param halves One for a town that is not split.
+		// @param halves One for a town that is not split. The third of three is past sixty
+		//               metres, and four are cut every forty metres.
 		explicit Halves(const std::function<void(Store &)> &fill, uint32_t halves = 2) {
-			const CellTable table = *CellTable::Create(Name("Town"), *ParseCellSplit("x:0"));
+			const CellTable table = *CellTable::Create(
+				Name("Town"),
+				*ParseCellSplit(
+					halves == 4	  ? "x:0,2,4"
+					: halves == 3 ? "x:0,3"
+								  : "x:0"
+				)
+			);
 			game::RegisterGameClasses();
 			physics::RegisterPhysicsComponents();
 			uint32_t shard = 0;
-			for (const char *name : {"Town", "Town~1"}) {
+			for (const char *name : {"Town", "Town~1", "Town~2", "Town~3"}) {
 				if (shard == halves) break;
 				WorldSettings settings;
 				settings.Name = Name(name);

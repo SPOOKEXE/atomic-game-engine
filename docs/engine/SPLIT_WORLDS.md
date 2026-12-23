@@ -71,7 +71,7 @@ A world that streams on one server already meets most of this.
 - **Do not put things in a `Player` from a script outside cells.** It raises when that player is in another shard. Keep a
   folder of your own with one entry for each player.
 - **`PlayerAdded` fires once** for a join, in each shard, and not for a walk over a border.
-- **Remotes** reach the handler wherever it runs, one or two ticks later.
+- **Remotes** reach the handler wherever it runs, one or two ticks later, and in order, over a border too.
 - **Text chat** is one chat for the whole world, in one order. The home shard checks it.
 - **A `BindableEvent`** stays in its shard.
 - **Collision groups, surfaces, contact rules, gravity** and the other settings of the world are set by a script outside

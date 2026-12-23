@@ -55,6 +55,8 @@ namespace engine::script {
 			std::deque<RemoteCall> ToServer;
 			// By player entity id.
 			std::map<uint64_t, std::deque<RemoteCall>> ToPlayers;
+			// The same from the shard a player left, for `JoinEarlyPushes`.
+			std::map<uint64_t, std::deque<RemoteCall>> Early;
 			std::deque<RemoteCall> Arrived;
 			// By question id, in the order they were asked.
 			std::map<uint64_t, OpenQuestion> Open;
@@ -365,6 +367,7 @@ namespace engine::script {
 		if (traffic == nullptr) return;
 		const auto waiting = traffic->ToPlayers.find(player.Id);
 		if (waiting == traffic->ToPlayers.end() || waiting->second.empty()) return;
+		if (AwaitsLastShard(store, player)) return;
 		Drain(Reach(store).ToPlayers[player.Id], send);
 	}
 
@@ -431,7 +434,7 @@ namespace engine::script {
 		return sender != ecs::NULL_ENTITY && Accept(store, message, sender, false);
 	}
 
-	bool AcceptShardPush(Store &store, std::span<const std::byte> message, Entity player) {
+	bool AcceptShardPush(Store &store, std::span<const std::byte> message, Entity player, bool early) {
 		core::ByteReader reader(message);
 		const uint32_t magic = reader.ReadUInt32();
 		const uint16_t version = reader.ReadUInt16();
@@ -448,16 +451,40 @@ namespace engine::script {
 		const auto arguments = message.subspan(HEADER_BYTES);
 		RemoteCall push{static_cast<RemoteCallKind>(kind), question, event};
 		push.Arguments = std::make_shared<std::vector<std::byte>>(arguments.begin(), arguments.end());
-		Push(store, Reach(store).ToPlayers[player.Id], std::move(push), "the queue to one player");
+		RemoteTraffic &traffic = Reach(store);
+		Push(
+			store,
+			(early ? traffic.Early : traffic.ToPlayers)[player.Id],
+			std::move(push),
+			"the queue to one player"
+		);
 		return true;
 	}
 
-	void TakeFarPushes(Store &store, const std::function<void(Entity, std::vector<std::byte>)> &body) {
+	void JoinEarlyPushes(Store &store, Entity player) {
+		const auto *held = store.Resource<RemoteTraffic>();
+		if (held == nullptr || !held->Early.contains(player.Id)) return;
+		RemoteTraffic &traffic = Reach(store);
+		std::deque<RemoteCall> all = std::move(traffic.Early[player.Id]);
+		traffic.Early.erase(player.Id);
+		std::deque<RemoteCall> &later = traffic.ToPlayers[player.Id];
+		// Put behind them one by one, so the limit holds for both together.
+		for (RemoteCall &call : std::exchange(later, {}))
+			Push(store, all, std::move(call), "the queue to one player");
+		later = std::move(all);
+	}
+
+	void TakeFarPushes(
+		Store &store,
+		const std::function<bool(Entity)> &stays,
+		const std::function<void(Entity, std::vector<std::byte>)> &body
+	) {
 		const auto *traffic = store.Resource<RemoteTraffic>();
 		if (traffic == nullptr) return;
 		std::vector<uint64_t> far;
 		for (const auto &[player, calls] : traffic->ToPlayers)
-			if (!calls.empty() && scene::IsGhost(store, Entity{player})) far.push_back(player);
+			if (!calls.empty() && scene::IsGhost(store, Entity{player}) && !stays(Entity{player}))
+				far.push_back(player);
 		for (const uint64_t player : far) {
 			for (const RemoteCall &call : std::exchange(Reach(store).ToPlayers[player], {}))
 				body(Entity{player}, Frame(call, *call.Arguments));
@@ -473,12 +500,14 @@ namespace engine::script {
 		for (const RemoteEventArrival &failure : taken)
 			Reach(store).Open.erase(failure.Question);
 
-		if (role.Server && !waiting->ToPlayers.empty()) {
+		if (role.Server && !(waiting->ToPlayers.empty() && waiting->Early.empty())) {
 			// A queue goes with its player.
-			std::erase_if(Reach(store).ToPlayers, [&](const auto &entry) {
+			const auto left = [&](const auto &entry) {
 				const Entity player(entry.first);
 				return player != ecs::NULL_ENTITY && !store.Alive(player);
-			});
+			};
+			std::erase_if(Reach(store).ToPlayers, left);
+			std::erase_if(Reach(store).Early, left);
 		}
 		if (role.Server && role.Client) {
 			RemoteTraffic &traffic = Reach(store);

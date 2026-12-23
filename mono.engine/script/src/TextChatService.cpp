@@ -456,7 +456,7 @@ namespace engine::script {
 		// `AutoJoin` channel made after they arrived admits them.
 		scene::JoinChatChannels(store, player);
 		auto *state = store.ResourceMutable<TextChatState>();
-		if (state == nullptr) return;
+		if (state == nullptr || AwaitsLastShard(store, player)) return;
 		for (TextChatDelivery &delivery : state->Outgoing) {
 			const auto found = std::ranges::find(delivery.Recipients, player);
 			if (found == delivery.Recipients.end()) continue;

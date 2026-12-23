@@ -29,7 +29,7 @@ namespace engine::script {
 		namespace limits = shard_remote_limits;
 
 		constexpr std::string_view CHANNEL = "script.remotes";
-		constexpr uint8_t CALLS_VERSION = 3;
+		constexpr uint8_t CALLS_VERSION = 4;
 		constexpr uint32_t EVERY_SHARD = 0xFFFF'FFFFu;
 		// The header of a user-lane envelope and the most one may carry.
 		constexpr size_t MESSAGE_BYTES = REMOTE_EVENT_MAXIMUM_PUSH_BYTES + 64;
@@ -41,7 +41,11 @@ namespace engine::script {
 		// And it remembers where one was who has left.
 		constexpr uint64_t STAY_TICKS = 60;
 
-		enum class CallKind : uint8_t { Remote, ChatSend, ChatDelivery, Character };
+		// Ticks a player who crossed is not sent anything when the shard they left is silent.
+		constexpr uint64_t AWAIT_TICKS = 60;
+
+		// `Passed` says that a shard has passed on all it had for a player who left it.
+		enum class CallKind : uint8_t { Remote, ChatSend, ChatDelivery, Character, Passed };
 
 		struct ShardCall {
 			uint64_t Sequence = 0;
@@ -80,12 +84,27 @@ namespace engine::script {
 			uint64_t Seen = 0;
 		};
 
+		// Which shard a player came from, and since when that is awaited.
+		struct Awaited {
+			uint32_t From = 0;
+			uint64_t Since = 0;
+		};
+		// Which shard a player went to, and when.
+		struct Departed {
+			uint32_t To = 0;
+			uint64_t Since = 0;
+		};
+
 		// Resource, by shard.
 		struct ShardCalls {
 			std::map<uint32_t, Outgoing> Out;
 			std::map<uint32_t, Heard> In;
-			// By player. Only the home shard has it.
+			// By player.
 			std::map<uint64_t, Stay> Stays;
+			// Players who came here, until the shard they left says `Passed`.
+			std::map<uint64_t, Awaited> Arrived;
+			// Players who left, until this shard has said `Passed`.
+			std::map<uint64_t, Departed> Left;
 		};
 
 		ShardCalls &Reach(ecs::Store &store) {
@@ -132,17 +151,48 @@ namespace engine::script {
 				   message[7] == std::byte{static_cast<uint8_t>(RemoteCallKind::Failure)};
 		}
 
-		// Notes which shard each player is in, for `SpeaksFor`.
-		void NoteStays(ecs::Store &store) {
-			std::map<uint64_t, Stay> &stays = Reach(store).Stays;
+		// Ticks after a player has left in which something may still come here for them. The home
+		// shard hears of it a tick late, another one yet a tick later, and what that one sent
+		// before passes the home shard.
+		uint64_t PassingTicks(const scene::WorldShard &shard) {
+			return std::min<uint64_t>(shard.Table.ShardCount() - 1, 3);
+		}
+
+		// Ends the wait for the shard a player left.
+		void Settle(ecs::Store &store, Entity player) {
+			Reach(store).Arrived.erase(player.Id);
+			JoinEarlyPushes(store, player);
+		}
+
+		// Notes which shard each player is in, and who came or left.
+		void NoteStays(ecs::Store &store, const scene::WorldShard &shard) {
+			ShardCalls &all = Reach(store);
+			std::map<uint64_t, Stay> &stays = all.Stays;
 			const uint64_t tick = store.Time().Tick;
 			store.EachChild(scene::PlayersOf(store), [&](Entity player) {
 				const auto *ghost = store.Get<scene::ShardGhost>(player);
-				const uint32_t now = ghost == nullptr ? 0 : ghost->Owner;
+				const uint32_t now = ghost == nullptr ? shard.Shard : ghost->Owner;
 				Stay &stay = stays.try_emplace(player.Id, Stay{now, now}).first->second;
-				if (stay.Now != now) stay = {now, stay.Now};
+				if (stay.Now != now) {
+					stay = {now, stay.Now};
+					if (now == shard.Shard) {
+						all.Arrived[player.Id] = {stay.Before, tick};
+						all.Left.erase(player.Id);
+					} else if (stay.Before == shard.Shard) {
+						all.Left[player.Id] = {now, tick};
+					}
+				}
 				stay.Seen = tick;
 			});
+			std::erase_if(all.Left, [&](const auto &left) { return !stays.contains(left.first); });
+			std::erase_if(all.Arrived, [&](const auto &came) { return !stays.contains(came.first); });
+			std::vector<Entity> late;
+			for (const auto &[player, awaited] : all.Arrived)
+				if (awaited.Since + AWAIT_TICKS < tick) late.push_back(Entity{player});
+			for (const Entity player : late) {
+				core::Metrics::Count("shard.remotes.not_passed", 1.0);
+				Settle(store, player);
+			}
 			// What a player said last may come after they left.
 			std::erase_if(stays, [&](const auto &stay) { return stay.second.Seen + STAY_TICKS < tick; });
 		}
@@ -161,10 +211,16 @@ namespace engine::script {
 		void Collect(ecs::Store &store, std::vector<world::TickExchangeRequest> &out) {
 			const auto *shard = store.Resource<scene::WorldShard>();
 			if (shard == nullptr) return;
-			if (shard->IsHome()) NoteStays(store);
-			TakeFarPushes(store, [&](Entity player, std::vector<std::byte> message) {
-				const auto *ghost = store.Get<scene::ShardGhost>(player);
-				ShardCall call{0, shard->Shard, ghost->Owner, player, std::move(message)};
+			NoteStays(store, *shard);
+			// What the shard before has not passed on yet goes first.
+			const auto waits = [&](Entity player) { return Reach(store).Arrived.contains(player.Id); };
+			TakeFarPushes(store, waits, [&](Entity player, std::vector<std::byte> message) {
+				// To the shard they went to until `Passed` is said there, even if they went on.
+				const auto &left = Reach(store).Left;
+				const auto departed = left.find(player.Id);
+				const uint32_t owner = departed == left.end() ? store.Get<scene::ShardGhost>(player)->Owner
+															  : departed->second.To;
+				ShardCall call{0, shard->Shard, owner, player, std::move(message)};
 				call.Refuses = IsFailure(call.Message);
 				Send(store, *shard, call);
 			});
@@ -175,6 +231,14 @@ namespace engine::script {
 				call.Refuses = message.Status != TextChatStatus::Success;
 				Send(store, *shard, call);
 			});
+			std::vector<std::pair<Entity, uint32_t>> passed;
+			for (const auto &[player, left] : Reach(store).Left)
+				if (left.Since + PassingTicks(*shard) <= store.Time().Tick && !waits(Entity{player}))
+					passed.emplace_back(Entity{player}, left.To);
+			for (const auto &[player, to] : passed) {
+				Reach(store).Left.erase(player.Id);
+				Send(store, *shard, {0, shard->Shard, to, player, {}, CallKind::Passed});
+			}
 			if (store.Time().Tick % JOIN_INTERVAL == 0) JoinFarPlayers(store);
 			const auto *calls = store.Resource<ShardCalls>();
 			if (calls == nullptr) return;
@@ -234,11 +298,12 @@ namespace engine::script {
 					(call.Target != EVERY_SHARD && call.Target >= shard.Table.ShardCount()) ||
 					// Only the home shard speaks for others.
 					(from != 0 && call.Origin != from) || ecs::Store::IsPredicted(call.Player) ||
-					kind > static_cast<uint8_t>(CallKind::Character) ||
+					kind > static_cast<uint8_t>(CallKind::Passed) ||
 					// It alone decides about text chat.
 					(call.Kind == CallKind::ChatSend && call.Target != 0) ||
 					(call.Kind == CallKind::ChatDelivery && call.Target == EVERY_SHARD) ||
-					(call.Kind == CallKind::Character && (call.Target == EVERY_SHARD || size != 0)))
+					((call.Kind == CallKind::Character || call.Kind == CallKind::Passed) &&
+					 (call.Target == EVERY_SHARD || size != 0)))
 					return std::nullopt;
 				const auto bytes = payload.subspan(reader.Position(), size);
 				call.Message.assign(bytes.begin(), bytes.end());
@@ -283,6 +348,12 @@ namespace engine::script {
 			uint32_t run = 0;
 			auto calls = ReadCalls(request.Payload, *shard, *from, run);
 			if (!calls) return TickExchangeStatus::Refused;
+			// Whether the shard a player left says it, and has more.
+			const auto comesFromLast = [&](const ShardCall &call) {
+				const auto &arrived = Reach(store).Arrived;
+				const auto awaited = arrived.find(call.Player.Id);
+				return awaited != arrived.end() && awaited->second.From == call.Origin;
+			};
 			Heard heard = Reach(store).In[*from];
 			if (heard.Run != run) heard = {run, 0};
 			for (ShardCall &call : *calls) {
@@ -309,12 +380,14 @@ namespace engine::script {
 					if (call.Target != shard->Shard) continue;
 					// They may have gone on since.
 					if (!AskForCharacter(store, call.Player)) scene::WantCharacter(store, call.Player);
+				} else if (call.Kind == CallKind::Passed) {
+					if (call.Target == shard->Shard && comesFromLast(call)) Settle(store, call.Player);
 				} else if (call.Kind != CallKind::Remote)
 					TakeChatCall(store, *shard, call);
 				else if (call.Target == EVERY_SHARD)
 					(void)AcceptShardRequest(store, call.Message, call.Player);
 				else if (call.Target == shard->Shard)
-					(void)AcceptShardPush(store, call.Message, call.Player);
+					(void)AcceptShardPush(store, call.Message, call.Player, comesFromLast(call));
 			}
 			Reach(store).In[*from] = heard;
 			core::ByteWriter writer;
@@ -405,6 +478,17 @@ namespace engine::script {
 		});
 		for (const Entity player : far)
 			scene::JoinChatChannels(store, player);
+	}
+
+	bool AwaitsLastShard(const ecs::Store &store, Entity player) {
+		const auto *shard = store.Resource<scene::WorldShard>();
+		const auto *calls = shard == nullptr ? nullptr : store.Resource<ShardCalls>();
+		if (calls == nullptr) return false;
+		// They may be here before `NoteStays` ran.
+		const auto stay = calls->Stays.find(player.Id);
+		return calls->Arrived.contains(player.Id) ||
+			   (stay != calls->Stays.end() && stay->second.Now != shard->Shard &&
+				!scene::IsGhost(store, player));
 	}
 
 	bool IsKeptElsewhere(const ecs::Store &store) {
