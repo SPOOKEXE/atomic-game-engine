@@ -864,6 +864,51 @@ namespace engine::render {
 		return TextureCopyStatus::Copied;
 	}
 
+	std::optional<glm::vec4> TextureTable::MeanOf(const core::Name &name, core::Name owner) const {
+		std::span<const std::byte> pixels;
+		uint32_t width = 0, height = 0;
+		assets::TextureFormat format = assets::TextureFormat::RGBA8;
+		if (!name.IsValid()) {
+			const assets::TextureData &sheet = DefaultTexture();
+			pixels = sheet.Pixels;
+			width = sheet.Width;
+			height = sheet.Height;
+			format = sheet.Format;
+		} else {
+			const auto found = Textures.find(TextureKey(name, owner));
+			if (found == Textures.end() || found->second.CopyStatus != TextureCopyStatus::Copied) return {};
+			pixels = found->second.SourcePixels;
+			width = found->second.Width;
+			height = found->second.Height;
+			format = found->second.Format;
+		}
+		const bool curved = format == assets::TextureFormat::RGBA8,
+				   single = format == assets::TextureFormat::R8;
+		if (!curved && !single && format != assets::TextureFormat::RGBA8_LINEAR) return {};
+		const size_t stride = single ? 1 : 4;
+		if (width == 0 || height == 0 || pixels.size() < size_t(width) * height * stride) return {};
+		constexpr uint32_t MOST = 64;
+		const uint32_t columns = std::min(width, MOST), rows = std::min(height, MOST);
+		glm::dvec4 sum(0.0);
+		for (uint32_t row = 0; row < rows; ++row)
+			for (uint32_t column = 0; column < columns; ++column) {
+				const size_t x = (size_t(column) * 2 + 1) * width / (columns * 2);
+				const size_t y = (size_t(row) * 2 + 1) * height / (rows * 2);
+				const std::byte *const texel = pixels.data() + (y * width + x) * stride;
+				for (int channel = 0; channel < 4; ++channel) {
+					if (single && channel == 3) {
+						sum[channel] += 1.0;
+						continue;
+					}
+					const double value = std::to_integer<int>(texel[single ? 0 : channel]) / 255.0;
+					sum[channel] += !curved || channel == 3 ? value
+									: value <= 0.04045		? value / 12.92
+															: std::pow((value + 0.055) / 1.055, 2.4);
+				}
+			}
+		return glm::vec4(sum / double(columns * rows));
+	}
+
 	bool TextureTable::Adopt(
 		const core::Name &name,
 		SDL_GPUTexture *texture,

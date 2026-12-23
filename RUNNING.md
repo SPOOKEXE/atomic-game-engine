@@ -401,6 +401,7 @@ the backend submission call separately from engine submission bookkeeping.
 | `gpu-particle-field-bench [samples]` | Measure GPU particle-field presets. Default: `1`. |
 | `ray-trace-bench [samples]` | Measure geometry trees, 65,536-ray batches and the reference path tracer. Needs a GPU. Default: `5`. |
 | `upscale-bench [samples]` | Measure the search for moved rows and each upscaling method from half size. Needs a GPU. Default: `5`. |
+| `ray-lighting-bench [samples]` | Measure each ray traced frame, pass by pass, beside the raster one it is built on. Needs a GPU. Default: `5`. |
 | `check-bench-render-shaders` | Confirm benchmark shader staging. |
 | `medium-render-profile [seconds]` | Capture a medium render profile. Default: `15`. |
 | `shader-fuzz [runs] [compiler]` | Fuzz cooked shader parsing. Defaults: `10000`, `clang++-21`. |

@@ -246,13 +246,15 @@ namespace engine::render {
 		if (view.Recording || view.Identity != identity || Input.Source->CameraCut ||
 			IsCameraCut(view.Camera, Input.CameraFrame))
 			view.Ready = false;
+		if (view.Identity != identity) view.SunTraced = false;
+		Prepared.SunTraced = plan.SunTraced && view.SunTraced;
 		view.Recording = false;
 		view.Identity = identity;
 		view.LastFrame = State->FrameCounter;
 		Prepared.Temporal = &view;
 
 		// Twice round the jitter after the last change, and then the picture rests.
-		const uint32_t settle = plan.Temporal ? 2 * JitterPhases(plan.Scale) : 1;
+		const uint32_t settle = std::max(plan.Temporal ? 2 * JitterPhases(plan.Scale) : 1, plan.Settle);
 		if (Prepared.Damage.Scene || !view.Ready) {
 			Prepared.Damage.Scene = true;
 			view.Settle = settle;
@@ -1710,11 +1712,13 @@ namespace engine::render {
 		};
 		Prepared.Uniforms.Fog =
 			glm::vec4{State->FogStart + viewer.Back, State->FogEnd + viewer.Back, 0.0f, 0.0f};
+		const bool plantsCast = State->Foliage != nullptr && (State->Foliage->Draws(FoliageEye::SunNear) ||
+															  State->Foliage->Draws(FoliageEye::SunFar));
 		Prepared.Uniforms.Shadow = glm::vec4{
 			Prepared.HaveShadow ? 1.0f : 0.0f,
 			1.0f / static_cast<float>(SHADOW_RESOLUTION),
 			0.0f,
-			0.0f,
+			plantsCast ? FOLIAGE_SHADOW_REACH : 0.0f,
 		};
 		Prepared.Uniforms.VolumeCount =
 			glm::vec4{static_cast<float>(Prepared.CurrentLighting.VolumeCount), 0.0f, 0.0f, 0.0f};

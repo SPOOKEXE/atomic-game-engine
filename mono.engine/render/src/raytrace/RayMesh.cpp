@@ -2,11 +2,16 @@
 
 #include <engine/core/Float16.hpp>
 
+#include <glm/common.hpp>
 #include <glm/geometric.hpp>
 #include <glm/gtc/quaternion.hpp>
 
+#include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
+#include <set>
+#include <unordered_map>
 
 namespace engine::render {
 	namespace {
@@ -96,6 +101,78 @@ namespace engine::render {
 		for (size_t run = 0; run < entry.Runs.size(); ++run)
 			add(entry.Runs[run], uint32_t(run));
 		return !out.Indices.empty();
+	}
+
+	void CoarsenMesh(GeometryMesh &mesh, uint32_t cells) {
+		if (mesh.Positions.empty()) return;
+		glm::vec3 low = mesh.Positions.front(), high = low;
+		for (const glm::vec3 &position : mesh.Positions) {
+			low = glm::min(low, position);
+			high = glm::max(high, position);
+		}
+		const glm::vec3 across = high - low;
+		const float longest = std::max({across.x, across.y, across.z});
+		if (!std::isfinite(longest) || longest <= 0.0f) return;
+		const float scale = float(std::clamp(cells, 1u, 1023u)) / longest;
+
+		struct Cell {
+			glm::dvec3 Sum{0.0};
+			uint32_t Count = 0;
+		};
+		std::unordered_map<uint32_t, Cell> grid;
+		// A corner of the coarse mesh: a cell, and which way it faces by octant.
+		struct Corner {
+			uint32_t Cell = 0, From = 0;
+			glm::vec3 Normal{0.0f};
+		};
+		std::vector<Corner> corners;
+		std::unordered_map<uint64_t, uint32_t> found;
+		std::vector<uint32_t> moved(mesh.Positions.size());
+		const bool lit = mesh.Normals.size() == mesh.Positions.size();
+		for (uint32_t index = 0; index < mesh.Positions.size(); ++index) {
+			// Rounded, so a face that lies along the grid does not flicker between two
+			// layers of cells.
+			const glm::uvec3 at((mesh.Positions[index] - low) * scale + 0.5f);
+			const uint32_t cell = at.x | at.y << 10 | at.z << 20;
+			Cell &held = grid[cell];
+			held.Sum += glm::dvec3(mesh.Positions[index]);
+			++held.Count;
+			const glm::vec3 normal = lit ? mesh.Normals[index] : glm::vec3(0.0f);
+			const uint32_t octant =
+				(normal.x < 0.0f ? 1u : 0u) | (normal.y < 0.0f ? 2u : 0u) | (normal.z < 0.0f ? 4u : 0u);
+			const auto [corner, fresh] =
+				found.try_emplace(uint64_t(cell) << 3 | octant, uint32_t(corners.size()));
+			if (fresh) corners.push_back({cell, index});
+			corners[corner->second].Normal += normal;
+			moved[index] = corner->second;
+		}
+
+		GeometryMesh coarse;
+		// One triangle between three cells is enough, whichever way it winds.
+		std::set<std::array<uint32_t, 4>> kept;
+		for (size_t triangle = 0; triangle < mesh.Indices.size() / 3; ++triangle) {
+			std::array<uint32_t, 4> key{};
+			for (size_t corner = 0; corner < 3; ++corner)
+				key[corner] = corners[moved[mesh.Indices[triangle * 3 + corner]]].Cell;
+			std::sort(key.begin(), key.begin() + 3);
+			if (key[0] == key[1] || key[1] == key[2]) continue;
+			key[3] = triangle < mesh.Runs.size() ? mesh.Runs[triangle] : 0;
+			if (!kept.insert(key).second) continue;
+			for (size_t corner = 0; corner < 3; ++corner)
+				coarse.Indices.push_back(moved[mesh.Indices[triangle * 3 + corner]]);
+			coarse.Runs.push_back(key[3]);
+		}
+		for (const Corner &corner : corners) {
+			const Cell &cell = grid[corner.Cell];
+			coarse.Positions.push_back(glm::vec3(cell.Sum / double(cell.Count)));
+			if (lit) {
+				const float length = glm::length(corner.Normal);
+				coarse.Normals.push_back(length > 1e-4f ? corner.Normal / length : mesh.Normals[corner.From]);
+			}
+			if (mesh.TexCoords.size() == mesh.Positions.size())
+				coarse.TexCoords.push_back(mesh.TexCoords[corner.From]);
+		}
+		mesh = std::move(coarse);
 	}
 
 	void SkinMesh(

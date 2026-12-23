@@ -18,9 +18,6 @@
 
 namespace engine::render {
 	namespace {
-		// How far from the eye plants widen the sun's fit, in metres. The near map
-		// reaches 96; past this the far map's texels are coarser than a crown.
-		constexpr float FOLIAGE_SHADOW_REACH = 512.0f;
 		// Steps the fitted box follows the eye in, so the far map holds still.
 		constexpr float FOLIAGE_SHADOW_STEP = 64.0f;
 

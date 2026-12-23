@@ -48,7 +48,7 @@ namespace {
 TEST_CASE("every way of looking at a world has a frame that runs", "[graph][pipeline]") {
 	const std::span<const Name> names = BuiltinFrames();
 	CHECK(std::ranges::is_sorted(names, {}, &Name::Text));
-	REQUIRE(names.size() == 4);
+	REQUIRE(names.size() == 8);
 
 	PipelineSet effects;
 	PipelineDocument grey;
@@ -79,11 +79,16 @@ TEST_CASE("every way of looking at a world has a frame that runs", "[graph][pipe
 		Name offender;
 		CHECK(graph.Compile(compiled, offender) == GraphStatus::Ok);
 
-		// The same seven layers, so an effect for one goes into any of them.
+		// The same seven layers, so an effect for one goes into any of them. A frame that
+		// draws small has one more, where its picture grows.
 		std::string layers;
 		for (const FrameLayer &layer : LayersOf(*frame))
 			layers += std::string(layer.Name.Text()) + " ";
-		CHECK(layers == "prepare world-opaque background world-transparent post world-overlay interface ");
+		const std::string small = name.Text().starts_with("Default") ? "" : "upscale ";
+		CHECK(
+			layers ==
+			"prepare world-opaque background world-transparent " + small + "post world-overlay interface "
+		);
 		for (const char *layer : {"world-opaque", "background", "world-transparent"}) {
 			INFO(layer);
 			PipelineDocument changed = *frame;

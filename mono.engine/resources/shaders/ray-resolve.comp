@@ -1,0 +1,66 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Brings what `ray-trace` found up to the scene's size, for the deferred lighting
+// to shade with (R08). Each result says beside it how much it counts for, so where
+// rays were not traced the rasteriser's own answer stands.
+
+#include "ray-enlarge.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform sampler2D depthImage;
+layout(set = 0, binding = 1) uniform sampler2D normalImage;
+layout(set = 0, binding = 2) uniform sampler2D materialImage;
+layout(set = 0, binding = 3) uniform sampler2D shadowLight;
+layout(set = 0, binding = 4) uniform sampler2D shadowGuide;
+layout(set = 0, binding = 5) uniform sampler2D indirectLight;
+layout(set = 0, binding = 6) uniform sampler2D indirectGuide;
+layout(set = 0, binding = 7) uniform sampler2D reflectionLight;
+layout(set = 0, binding = 8) uniform sampler2D reflectionGuide;
+// The sun's visibility, occlusion, and how much each counts for.
+layout(set = 1, binding = 0, rgba8) uniform writeonly image2D visibility;
+layout(set = 1, binding = 1, rgba16f) uniform writeonly image2D bounce;
+layout(set = 1, binding = 2, rgba16f) uniform writeonly image2D reflections;
+
+layout(set = 2, binding = 0) uniform ResolveValues {
+	ivec4 Size;	  // the scene, then what the indirect light is: 0 none, 1 occlusion, 2 bounced light
+	ivec4 Scales; // of shadows, indirect light and reflections; 0 for one not traced
+	vec4 Values;  // x the sky's distance, y where rays start to fade, z where they end, w the roughest reflection
+} values;
+
+ivec2 Traced(int scale) {
+	return (values.Size.xy + scale - 1) / scale;
+}
+
+void main() {
+	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+	if (any(greaterThanEqual(pixel, values.Size.xy))) return;
+	float depth = texelFetch(depthImage, pixel, 0).r;
+	vec4 packed_ = texelFetch(normalImage, pixel, 0);
+	float counts = values.Values.z > 0.0 ? 1.0 - smoothstep(values.Values.y, values.Values.z, depth) : 1.0;
+	vec4 seen = vec4(0.0), found = vec4(0.0), shown = vec4(0.0);
+	if (depth < values.Values.x && packed_.a >= 0.5 && counts > 0.0) {
+		vec3 normal = normalize(packed_.xyz * 2.0 - 1.0);
+		float roughness = texelFetch(materialImage, pixel, 0).r;
+		if (values.Scales.x > 0) {
+			seen.r = Enlarged(shadowLight, shadowGuide, pixel, Traced(values.Scales.x), values.Scales.x, normal, depth, roughness).r;
+			seen.b = counts;
+		}
+		if (values.Scales.y > 0) {
+			vec4 light = Enlarged(indirectLight, indirectGuide, pixel, Traced(values.Scales.y), values.Scales.y, normal, depth, roughness);
+			if (values.Size.z == 1) seen.ga = vec2(light.r, counts);
+			else found = vec4(max(light.rgb, vec3(0.0)), counts);
+		}
+		if (values.Scales.z > 0) {
+			float smoothness = 1.0 - smoothstep(values.Values.w - 0.1, values.Values.w, roughness);
+			if (smoothness > 0.0) {
+				vec4 light = Enlarged(reflectionLight, reflectionGuide, pixel, Traced(values.Scales.z), values.Scales.z, normal, depth, roughness);
+				shown = vec4(max(light.rgb, vec3(0.0)), counts * smoothness);
+			}
+		}
+	}
+	imageStore(visibility, pixel, seen);
+	imageStore(bounce, pixel, found);
+	imageStore(reflections, pixel, shown);
+}
