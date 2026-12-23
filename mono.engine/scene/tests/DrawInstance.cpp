@@ -14,6 +14,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <limits>
+#include <numeric>
 #include <span>
 #include <type_traits>
 #include <vector>
@@ -175,6 +177,66 @@ TEST_CASE(
 
 	CHECK(engine::scene::OrderForDrawing({}, Vector3::Zero, order) == 0);
 	CHECK(order.empty());
+}
+
+TEST_CASE("blended rows come out as a plain stable sort would leave them", "[scene][drawinstance]") {
+	// A small grid holds many rows, so most distances are shared, from an eye in its
+	// middle and along an axis alike. A quarter of the rows are opaque.
+	std::vector<DrawInstance> instances(700);
+	uint32_t roll = 7;
+	const auto next = [&roll](uint32_t below) {
+		roll = roll * 1664525u + 1013904223u;
+		return (roll >> 16) % below;
+	};
+	for (DrawInstance &instance : instances) {
+		instance.Frame = CFrame(Vector3(float(next(5)) - 2.0f, float(next(3)) - 1.0f, float(next(5)) - 2.0f));
+		instance.Transparency = next(4) == 0 ? 0.0f : 0.5f;
+	}
+	std::vector<uint32_t> everything(instances.size());
+	std::iota(everything.begin(), everything.end(), 0u);
+	// A filter's list, in no order of its own and with a row the frame does not hold.
+	std::vector<uint32_t> some;
+	for (uint32_t step = 0; step < 300; step++)
+		some.push_back((step * 37u) % 700u);
+	some.insert(some.begin() + 100, 5000u);
+
+	const auto plain = [&](const std::vector<uint32_t> &from, const auto &farness) {
+		std::vector<uint32_t> opaque, blended;
+		for (const uint32_t index : from) {
+			const bool solid = index < instances.size() && !engine::scene::IsTransparent(instances[index]);
+			(solid ? opaque : blended).push_back(index);
+		}
+		const auto far = [&](uint32_t index) {
+			return index < instances.size() ? farness(instances[index].Frame.Position)
+											: std::numeric_limits<float>::max();
+		};
+		std::stable_sort(blended.begin(), blended.end(), [&](uint32_t left, uint32_t right) {
+			return far(left) > far(right);
+		});
+		opaque.insert(opaque.end(), blended.begin(), blended.end());
+		return opaque;
+	};
+
+	std::vector<uint32_t> order;
+	for (const Vector3 &eye : {Vector3::Zero, Vector3{9.0f, 1.0f, 0.0f}, Vector3{0.5f, 0.0f, -40.0f}}) {
+		const auto distance = [&](const Vector3 &at) { return (at - eye).MagnitudeSquared(); };
+		engine::scene::OrderForDrawing(instances, eye, order);
+		CHECK(order == plain(everything, distance));
+		// Fewer rows after more, so nothing is left over from the sort before.
+		engine::scene::OrderSubset(instances, some, eye, order);
+		CHECK(order == plain(some, distance));
+	}
+	for (const Vector3 &along : {Vector3{0.0f, 0.0f, -1.0f}, Vector3{0.0f, 1.0f, 0.0f}}) {
+		engine::scene::OrderAlong(instances, some, along, order);
+		CHECK(order == plain(some, [&](const Vector3 &at) { return at.Dot(along); }));
+	}
+
+	// A row that is nowhere sorts as the farthest and leaves the others alone.
+	instances[everything.back()].Frame.Position.X = std::numeric_limits<float>::quiet_NaN();
+	instances[everything.back()].Transparency = 0.5f;
+	const size_t opaque = engine::scene::OrderForDrawing(instances, Vector3::Zero, order);
+	CHECK(order[opaque] == everything.back());
+	CHECK(std::ranges::is_permutation(order, everything));
 }
 
 TEST_CASE("a hair of transparency is treated as opaque", "[scene][drawinstance]") {

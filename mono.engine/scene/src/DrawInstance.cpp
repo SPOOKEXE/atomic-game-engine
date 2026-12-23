@@ -3,6 +3,7 @@
 #include <engine/scene/DrawInstance.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <limits>
 #include <vector>
@@ -244,24 +245,43 @@ namespace engine::scene {
 	}
 
 	namespace {
-		// Restores source order before the stable sort. Both whole-list and
-		// subset ordering reach this point, so this is the one place equal
-		// transparent distances keep their recorded order.
+		// A blended row while it is sorted.
+		struct BlendedRow {
+			float Farness;
+			// Its place in source order, which decides between equal distances.
+			uint32_t Place;
+			uint32_t Index;
+		};
+
+		// Puts blended rows farthest first, and rows equally far in source order.
 		//
-		// @param farness How far away a position counts as.
+		// The distances are taken once each, up front. A comparison that read them from
+		// the instances would touch two scattered rows every time it was asked.
+		//
+		// @param transparent Row numbers in reverse source order, as both callers fill them.
+		// @param farness     How far away a position counts as.
 		template <class Farness>
 		void SortTransparent(
 			std::span<const DrawInstance> instances, std::span<uint32_t> transparent, const Farness &farness
 		) {
-			std::reverse(transparent.begin(), transparent.end());
-			std::stable_sort(transparent.begin(), transparent.end(), [&](uint32_t left, uint32_t right) {
-				const float far = std::numeric_limits<float>::max();
-				const float leftDistance =
-					left < instances.size() ? farness(instances[left].Frame.Position) : far;
-				const float rightDistance =
-					right < instances.size() ? farness(instances[right].Frame.Position) : far;
-				return leftDistance > rightDistance;
+			static thread_local std::vector<BlendedRow> rows;
+			rows.resize(transparent.size());
+			for (uint32_t place = 0; place < rows.size(); place++) {
+				const uint32_t index = transparent[transparent.size() - 1 - place];
+				float far = std::numeric_limits<float>::max();
+				if (index < instances.size()) {
+					const float distance = farness(instances[index].Frame.Position);
+					// Not a number would leave the sort without an order.
+					if (!std::isnan(distance)) far = distance;
+				}
+				rows[place] = {far, place, index};
+			}
+			std::sort(rows.begin(), rows.end(), [](const BlendedRow &left, const BlendedRow &right) {
+				return left.Farness != right.Farness ? left.Farness > right.Farness
+													 : left.Place < right.Place;
 			});
+			for (size_t place = 0; place < rows.size(); place++)
+				transparent[place] = rows[place].Index;
 		}
 
 		auto DistanceFrom(const core::Vector3 &eye) {
@@ -295,9 +315,7 @@ namespace engine::scene {
 			return opaque;
 		}
 
-		// Filling the tail backwards reverses equal-distance entries. Restore
-		// their world order before the stable sort, which only keeps the order it
-		// was given.
+		// Filling the tail backwards reversed it, which `SortTransparent` expects.
 		SortTransparent(instances, std::span<uint32_t>(order).subspan(opaque), DistanceFrom(eye));
 		return opaque;
 	}
@@ -352,13 +370,8 @@ namespace engine::scene {
 			return opaque;
 		}
 
-		// **The tail came out reversed, and a stable sort preserves that.**
-		// This looked unnecessary until a test put three panes at one distance
-		// and got them back `{2, 1, 0}`: stability only promises that *equal*
-		// elements keep the order they were given, and the order they were given
-		// was backwards. Reversing here is what makes "equal distances keep
-		// world order" true, and that is what makes a recording of a scene with
-		// coincident transparent faces replay.
+		// Rows equally far away keep world order, which is what makes a recording of a
+		// scene with coincident transparent faces replay.
 		SortTransparent(instances, std::span<uint32_t>(order).subspan(opaque), farness);
 
 		return opaque;
