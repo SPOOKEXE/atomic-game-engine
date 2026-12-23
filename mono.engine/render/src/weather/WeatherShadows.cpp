@@ -1,6 +1,7 @@
 #include "weather/WeatherShadows.hpp"
 
 #include "pipeline/RenderCounters.hpp"
+#include "weather/DomeCloudShadows.hpp"
 #include "weather/WeatherGpu.hpp"
 
 #include <engine/core/Profiling.hpp>
@@ -201,6 +202,39 @@ namespace engine::render {
 		if (!(std::abs(density - heldDensity) <= HELD_DENSITY_FRACTION * heldDensity)) return false;
 		const float lengths = heldSun.Magnitude() * sun.Magnitude();
 		return lengths > 0 && std::isfinite(lengths) && heldSun.Dot(sun) >= HELD_SUN_COSINE * lengths;
+	}
+
+	CloudShadowRequest
+	CloudShadowRequestOf(const scene::Environment &environment, core::Vector3 sun, size_t slot) {
+		CloudShadowRequest request{.Slot = slot};
+		if (!CloudCastsShadow(environment)) return request;
+		const auto &controls = environment.Weather;
+		const auto &volume = environment.CloudVolume;
+		request.Sun = sun;
+		request.Density =
+			environment.CloudLayer.Density * std::clamp(environment.CloudLayer.Cover, 0.0f, 1.0f);
+		uint64_t settings = DomeCloudCastsShadow(environment) ? 2 : 1;
+		for (const float value : {
+				 controls.ShadowStrength,
+				 controls.ShadowDistanceMetres,
+				 controls.ShadowUpdateSeconds,
+				 volume.CellSize,
+				 volume.Detail,
+				 volume.Height,
+				 volume.Thickness,
+			 })
+			settings = Mix(settings, value);
+		for (const uint32_t value :
+			 {controls.ShadowResolution, controls.ShadowCascades, uint32_t(volume.Shader), volume.Seed})
+			settings = scene::MixSignature(settings, value);
+		request.Settings = settings;
+		return request;
+	}
+
+	bool MayShareStaleShadow(const CloudShadowRequest &previous, const CloudShadowRequest &next) {
+		return previous.Settings == next.Settings &&
+			   (previous.Slot == next.Slot ||
+				HoldsCloudShadowLighting(previous.Sun, previous.Density, next.Sun, next.Density));
 	}
 
 	size_t AppendWeatherShadowDemand(

@@ -163,6 +163,11 @@ Shaders in `mono.engine/resources/shaders/weather-*`; host in
    preset's body is empty (`ProfileEmpty`): two thirds of a stratus layer.
    `environment-cloud-shadow.comp` fills the same map for a `CloudCompute`
    painted on the sky, from the noise `environment-clouds.glsl` shares with it.
+   A world and pipeline have one map. A further view in the same frame uses it as
+   it is when its own lighting asks for the same one. With another sun, cover or
+   shadow setting it fills the map again for itself (`MayShareStaleShadow`), so
+   two such views cost one rebuild each, every frame. The field underneath stays
+   the first view's.
 6. `weather-temporal.comp`, `weather-reconstruct.comp`: depth-aware temporal
    reconstruction. Camera cuts, travel over 32 m, preset and shadow toggles
    reset history. Exact-neutral samples preserve the scene bit for bit.
