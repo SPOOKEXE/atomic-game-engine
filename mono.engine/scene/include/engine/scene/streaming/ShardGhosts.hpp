@@ -41,7 +41,8 @@ namespace engine::scene {
 	struct ShardGhost {
 		// The shard that has the real one.
 		uint32_t Owner = 0;
-		uint32_t Reserved = 0;
+		// One for a row all shards have (`ShardCommons.hpp`), zero for one from past a border.
+		uint32_t Common = 0;
 
 		bool operator==(const ShardGhost &) const = default;
 	};

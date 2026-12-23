@@ -942,7 +942,8 @@ namespace engine::scene {
 			template <class Body> static void EachPlayer(const ecs::Store &store, Body &&body) {
 				static const ecs::ClassId players = ecs::Classes::Find(core::Name("Players"));
 				store.EachChild(ServiceOf(store, players), [&](Entity child) {
-					if (store.IsA(child, PlayerClass())) body(child);
+					// One in another shard is looked after there.
+					if (store.IsA(child, PlayerClass()) && !store.Has<ShardGhost>(child)) body(child);
 				});
 			}
 

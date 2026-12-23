@@ -10,6 +10,7 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/streaming/ShardCommons.hpp>
 #include <engine/scene/streaming/ShardCrossing.hpp>
 #include <engine/scene/streaming/StreamingRegions.hpp>
 #include <engine/scene/streaming/ShardPassenger.hpp>
@@ -154,6 +155,9 @@ namespace server {
 			for (const auto &[index, occupant] : Players) {
 				const ecs::Entity player = occupant.Instance;
 				if (!scene::IsHere(store, player) || script::IsTeleporting(store, player)) continue;
+				// The spawn is here since they came.
+				if (scene::IsHeldForSpawn(store, player) && !scene::SpawnShardOf(store, player).IsValid())
+					scene::ReleaseHeld(store, player);
 				// Nobody has loaded one yet, or the time to wait for the next is over.
 				const auto *waiting = store.Get<scene::PlayerRespawn>(player);
 				if (scene::CharacterOf(store, player) != ecs::NULL_ENTITY &&

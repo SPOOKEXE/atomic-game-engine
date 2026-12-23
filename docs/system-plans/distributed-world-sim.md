@@ -3,8 +3,8 @@
 One world whose cells are simulated by several hosts. It starts with cells that
 work alone, and adds interaction across borders one kind at a time.
 
-**Status: approved. Slice 1a is built in v0.27, and 1b, 2a, 2b, 3 and 4 in v0.28. The rest
-is v0.28.** "What exists" and the parts named "What slice ... does" describe the code.
+**Status: approved. Slice 1a is built in v0.27, and 1b, 2a, 2b, 3, 4 and 5a in v0.28. The
+rest is v0.28.** "What exists" and the parts named "What slice ... does" describe the code.
 The rest is proposed unless it says otherwise.
 
 ## The idea
@@ -54,6 +54,7 @@ signal when it moves.
 | Cells for each client | `mono.server/src/CellInterest.cpp` | Each player is sent the cells near it |
 | Copies past the border | `scene/streaming/ShardGhosts.hpp` | What a neighbour has near the border, under the same handles: solid, seen, in queries, read-only |
 | Moving a cell | `world/CellMover.hpp`, `scene/streaming/ShardCells.cpp` | One cell of a running world to another shard, by `shard_move_cell` |
+| One world for scripts | `scene/streaming/ShardCommons.hpp`, `script/ShardRemotes.hpp` | What is outside cells and all players, in every shard. Remotes reach the shard with the handler |
 | Origin | `world/WorldOrigin.hpp` | Whole steps. Cell names do not change when it moves |
 
 Gaps found while reading:
@@ -491,6 +492,33 @@ until then. So a floor may be cut exactly at the border, which 2b could not do.
 - **The driver dies**: the game is down, so nobody owns two of anything. The world starts
   from its file with the split it was started with.
 
+## What slice 5a does
+
+- **The home shard is the middle.** What is outside cells, and the list of players, goes
+  from it to every other shard on the exchange 3 opened. A shard tells it about its own
+  players. So each shard speaks to one other about these and not to all.
+- **`Players` lists everybody.** A player in another shard is a copy a script may read.
+  `PlayerAdded` and `PlayerRemoving` fire once for a join and a leave, in every shard, and
+  never for a crossing. The shard a player leaves keeps a copy of the row in the same tick,
+  so nobody's list misses them. Who dials the home shard and has their spawn in another
+  one is no player until they are there, so that is one join too.
+- **Services** are the same instance everywhere. Their properties belong to the home shard.
+- **RemoteEvents and RemoteFunctions** go to every shard, and one without a handler drops
+  the call. What a server script sends goes to the shard that has the player. Both pass
+  the home shard, a tick for each step, in order for each player. At most 4,096 calls wait
+  for one shard, 256 of them from one player. More are dropped and counted.
+- **A call is kept until the next shard says it has it**, so a cancelled tick loses none.
+  A shard that dies loses the calls it had not passed on.
+
+What a script author meets:
+
+- A script cannot put an instance in a player who is in another shard. It raises. Keep what
+  a game stores for each player in a folder of its own, outside cells.
+- A player who dies and has their spawn in another shard goes there by the way of 1b. That
+  is a new `Player`, so scripts hear them leave and join.
+- A `BindableEvent` stays in its shard.
+- Text chat is not passed on between shards.
+
 ## Phases
 
 Each ends in something that can ship. Everything is off unless an operator asks.
@@ -503,7 +531,7 @@ Each ends in something that can ship. Everything is off unless an operator asks.
 | **2b** | Players cross and the client keeps its world | A client walks over the border and back at 0 to 150 ms. Every input counts once. A LocalScript counter survives 20 crossings, and it sees instances leave and arrive |
 | **3** | Copies past the border: seen, solid, in queries | A crate rests on a ghost floor. No cell inside the margin is missing while crossing |
 | **4** | Moving a resting cell, by an operator command | Kill source, destination and driver at each of the eight steps: one owner, nothing lost or doubled |
-| 5a | Scripts outside cells, `Players`, remotes across shards | One game script passes the same checks on one host and on two |
+| **5a** | Scripts outside cells, `Players`, remotes across shards | One game script passes the same checks on one host and on two |
 | 5b | Touching sets move together | A pile built across a border comes to rest, with total mass and body count unchanged |
 | 6 | Load balancing | Below |
 

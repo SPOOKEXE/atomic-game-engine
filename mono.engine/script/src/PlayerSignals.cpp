@@ -15,6 +15,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/streaming/ShardCommons.hpp>
 #include <engine/script/Signals.hpp>
 
 namespace engine::script {
@@ -43,8 +44,18 @@ namespace engine::script {
 			   ecs::Classes::IsA(store.ClassOf(instance), scene::PlayerClass());
 	}
 
+	bool HasPlayerJoined(const ecs::Store &store, ecs::Entity container, ecs::Entity instance) {
+		return IsPlayerOfService(store, container, instance) && !scene::WasPlaying(store, instance) &&
+			   !scene::IsHeldForSpawn(store, instance);
+	}
+
+	bool IsPlayerLeaving(const ecs::Store &store, ecs::Entity container, ecs::Entity instance) {
+		return IsPlayerOfService(store, container, instance) && !scene::IsHandingOver(store) &&
+			   !scene::IsHeldForSpawn(store, instance);
+	}
+
 	ecs::Entity PlayerLosingCharacter(const ecs::Store &store, ecs::Entity container, ecs::Entity instance) {
-		if (container == ecs::NULL_ENTITY || instance == ecs::NULL_ENTITY) {
+		if (container == ecs::NULL_ENTITY || instance == ecs::NULL_ENTITY || scene::IsHandingOver(store)) {
 			return ecs::NULL_ENTITY;
 		}
 

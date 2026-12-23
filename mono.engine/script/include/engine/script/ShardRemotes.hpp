@@ -1,0 +1,35 @@
+#pragma once
+
+// RemoteEvents and RemoteFunctions in a world that is split into shards.
+//
+// A client talks to the shard its player is in, and the handler may be in another. So
+// what a client sends goes to every shard, and a shard that has no handler for it drops
+// it. What a server script sends to a player elsewhere goes to the shard that has the
+// player. All of it passes through the home shard, a tick for each step, and stays in
+// order for each player.
+//
+// A call is kept until the next shard says it has it, so a tick that was cancelled loses
+// none. A shard that dies loses those it had not passed on.
+//
+// @tier L9 · server
+
+#include <engine/ecs/StoreFwd.hpp>
+
+#include <cstddef>
+
+namespace engine::script {
+	namespace shard_remote_limits {
+		// Calls waiting for one shard, and those from one player among them.
+		inline constexpr size_t WAITING = 4'096;
+		inline constexpr size_t WAITING_PER_PLAYER = 256;
+		// Bytes and calls in one message.
+		inline constexpr size_t BYTES = 128 * 1024;
+		inline constexpr size_t CALLS = 1'024;
+	}
+
+	// Lets a shard pass calls on. Called by `game::OpenWorldShard`.
+	bool OpenShardRemotes(ecs::Store &store);
+
+	// Registers the queues, which are never saved.
+	void RegisterShardRemoteComponents();
+}

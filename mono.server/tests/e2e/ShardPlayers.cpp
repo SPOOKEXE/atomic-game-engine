@@ -5,6 +5,7 @@
 
 #include "../fixtures/ShardTown.hpp"
 
+#include <engine/scene/streaming/ShardPassenger.hpp>
 #include <engine/testing/Suite.hpp>
 
 TEST_SUITE_ID("server.e2e.shardplayers")
@@ -26,6 +27,19 @@ game:GetService("RunService").Heartbeat:Connect(function()
 	part:SetAttribute("Count", (part:GetAttribute("Count") or 0) + 1)
 end)
 )";
+	// In the home shard, which everybody passes on their way in.
+	constexpr const char *CENSUS = R"(
+local Players = game:GetService("Players")
+local joined, left = 0, 0
+Players.PlayerAdded:Connect(function()
+	joined += 1
+	script:SetAttribute("Joined", joined)
+end)
+Players.PlayerRemoving:Connect(function()
+	left += 1
+	script:SetAttribute("Left", left)
+end)
+)";
 }
 
 TEST_CASE("players of a split town go to the shard of their spawn and back when its host dies", "[server][hosts][shards]") {
@@ -45,6 +59,7 @@ TEST_CASE("players of a split town go to the shard of their spawn and back when 
 		Put(store, pad, "Anchored", true);
 		const Entity clock = Block(store, "clock", workspace, {24.0f, 4.0f, 4.0f}, {1.0f, 1.0f, 1.0f});
 		Script(store, clock, "clock.luau", CLOCK);
+		Script(store, store.FindFirstRoot("ServerScriptService"), "census.luau", CENSUS);
 	});
 
 	server::Options options = TownOptions(game);
@@ -81,12 +96,30 @@ TEST_CASE("players of a split town go to the shard of their spawn and back when 
 		return player.Replica->Get<scene::Transform>(rig->Root)->Frame.Position.X;
 	};
 	CHECK(stands(player.Self) > 25.0f);
-	// Nobody is left behind in the half the player came through.
+	// The half the player came through lists them, and has nobody.
 	REQUIRE(Until(driver, {&player}, [&] {
-		size_t left = 1;
-		driver.Enter([&](Store &store) { left = scene::PlayerCount(store); });
-		return left == 0;
+		size_t listed = 0, left = 1;
+		driver.Enter([&](Store &store) {
+			listed = scene::PlayerCount(store);
+			left = 0;
+			store.EachChild(scene::PlayersOf(store), [&](Entity who) {
+				left += scene::IsHere(store, who) ? 1 : 0;
+			});
+		});
+		return listed == 1 && left == 0;
 	}));
+	const auto census = [&](const char *name) {
+		ecs::AttributeValue value;
+		driver.Enter([&](Store &store) {
+			store.EachChild(store.FindFirstRoot("ServerScriptService"), [&](Entity child) {
+				(void)ecs::GetAttribute(store, child, Name(name), value);
+			});
+		});
+		return value.Double;
+	};
+	// One player came, whichever shards they passed.
+	CHECK(census("Joined") == 1);
+	CHECK(census("Left") == 0);
 
 	Join(second, driver, "second", game, true);
 	REQUIRE(Until(driver, {&player}, [&] {
@@ -100,6 +133,8 @@ TEST_CASE("players of a split town go to the shard of their spawn and back when 
 	// From the copy, and with nobody in it who is not there.
 	CHECK(player.Attribute("clock", "Starts").Double == 2);
 	CHECK(scene::PlayerCount(*player.Replica) == 1);
+	CHECK(census("Joined") == 2);
+	CHECK(census("Left") == 1);
 
 	// The driver begins no tick. The host lets the player go after two seconds,
 	// long before the connection would have timed out. It stands near the border, so

@@ -2951,6 +2951,12 @@ namespace engine::scene {
 		{"scene.ShardNeighbours",
 		 "Resource: what a shard last told and heard from each of its neighbours about what is near the "
 		 "border. Neither saved nor sent."},
+		{"scene.ShardCommons",
+		 "Resource: the instances outside cells and the players this shard tells the others about, and what "
+		 "changed of them. Neither saved nor sent."},
+		{"scene.ShardPlayers",
+		 "Resource: players who came from or went to another shard, so a script hears of each of them once. "
+		 "Saved and never sent."},
 		{"scene.LocalTransparency",
 		 "A per-viewer override of `Visual::Transparency`, written only through `SetLocalTransparency`, "
 		 "that fades a part standing between the camera and what it is watching.",

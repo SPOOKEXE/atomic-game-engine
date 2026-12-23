@@ -15,6 +15,7 @@
 #include <engine/orchestration/Join.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/streaming/ShardPassenger.hpp>
 #include <engine/scene/streaming/WorldShard.hpp>
 #include <engine/script/PortalTransfer.hpp>
 #include <engine/script/Teleport.hpp>
@@ -62,7 +63,9 @@ namespace server {
 			std::vector<ecs::Entity> players;
 			if (const ecs::Entity service = scene::PlayersOf(store); service != ecs::NULL_ENTITY) {
 				store.EachChild(service, [&](ecs::Entity child) {
-					if (store.IsA(child, scene::PlayerClass())) players.push_back(child);
+					// A copy goes when the shard that has the player says so.
+					if (store.IsA(child, scene::PlayerClass()) && scene::IsHere(store, child))
+						players.push_back(child);
 				});
 			}
 			for (const ecs::Entity player : players) {

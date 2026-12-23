@@ -1,0 +1,401 @@
+// One game script and one script in a cell, with two players, in a whole town and in one
+// that is split: what they see and what the clients hear is the same.
+
+#include "ShardHalves.hpp"
+
+#include <engine/ecs/Attributes.hpp>
+#include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/streaming/ShardCommons.hpp>
+#include <engine/scene/streaming/ShardPassenger.hpp>
+#include <engine/script/Codec.hpp>
+#include <engine/script/Instances.hpp>
+#include <engine/script/RemoteEvent.hpp>
+#include <engine/script/ShardCopies.hpp>
+#include <engine/script/SourceCache.hpp>
+#include <engine/scripthost/Runtime.hpp>
+#include <engine/testing/Suite.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+
+#include <algorithm>
+#include <map>
+#include <memory>
+
+TEST_SUITE_ID("engine.game.shardscripts")
+TEST_DEPENDS("engine.game.shardghosts")
+TEST_DEPENDS("engine.scripthost.remoteevent")
+
+using namespace shard_halves;
+
+namespace {
+	constexpr std::string_view GAME = R"(
+local Players = game:GetService("Players")
+local Shared = game:GetService("ReplicatedStorage")
+local board = Shared.Board
+local joined, left = 0, 0
+local function add(player)
+	joined += 1
+	board:SetAttribute("joined", joined)
+	board:SetAttribute("listed", #Players:GetPlayers())
+	local score = Instance.new("IntValue")
+	score.Name = player.Name
+	score.Parent = board
+end
+for _, player in Players:GetPlayers() do add(player) end
+Players.PlayerAdded:Connect(add)
+Players.PlayerRemoving:Connect(function(player)
+	left += 1
+	board:SetAttribute("left", left)
+	board:SetAttribute("gone", player.Name)
+end)
+Shared.Score.OnServerEvent:Connect(function(player, value)
+	local score = board:FindFirstChild(player.Name)
+	if value ~= score.Value + 1 then board:SetAttribute("fault", player.Name .. value) end
+	score.Value = value
+	Shared.Score:FireClient(player, "score " .. value)
+end)
+Shared.Ask.OnServerInvoke = function(player, what)
+	return what .. " for " .. player.Name
+end
+)";
+	constexpr std::string_view BELL = R"(
+local Shared = game:GetService("ReplicatedStorage")
+local bell = script.Parent
+local rung = 0
+Shared.Ring.OnServerEvent:Connect(function(player)
+	rung += 1
+	bell:SetAttribute("rung", rung)
+	Shared.Ring:FireAllClients("rung by " .. player.Name)
+end)
+Shared.Board:GetAttributeChangedSignal("joined"):Connect(function()
+	bell:SetAttribute("joined", Shared.Board:GetAttribute("joined"))
+end)
+)";
+
+	Entity Service(Store &store, std::string_view name) {
+		return store.FindFirstRoot(name);
+	}
+
+	Entity Child(Store &store, Entity parent, std::string_view kind, std::string_view name) {
+		const Entity made = store.CreateInstance(Classes::Find(Name(kind)), name);
+		REQUIRE(store.SetParent(made, parent));
+		return made;
+	}
+
+	double Number(const Store &store, Entity row, std::string_view name) {
+		ecs::AttributeValue value;
+		return store.Alive(row) && ecs::GetAttribute(store, row, Name(name), value) ? value.Double : -1.0;
+	}
+
+	struct Game {
+		Halves Town;
+		size_t Shards;
+		std::vector<std::unique_ptr<script::Runtime>> Runtimes;
+		std::map<std::string, std::vector<std::string>> Heard;
+		std::map<std::string, Entity> Players;
+
+		explicit Game(uint32_t shards)
+			: Town(
+				  [](Store &store) {
+					  (void)script::ScriptClass();
+					  (void)Block(store, "west floor", {-60.0f, 0.0f, 10.0f}, {130.0f, 1.0f, 40.0f}, true);
+					  (void)Block(store, "east floor", {60.0f, 0.0f, 10.0f}, {130.0f, 1.0f, 40.0f}, true);
+					  const Entity shared = Service(store, "ReplicatedStorage");
+					  (void)Child(store, shared, "Folder", "Board");
+					  (void)Child(store, shared, "RemoteEvent", "Score");
+					  (void)Child(store, shared, "RemoteEvent", "Ring");
+					  (void)Child(store, shared, "RemoteFunction", "Ask");
+					  store.SetResource(script::SourceCache{});
+					  auto &sources = *store.ResourceMutable<script::SourceCache>();
+					  sources.Set(Name("game.luau"), GAME);
+					  sources.Set(Name("bell.luau"), BELL);
+					  const Entity game = script::MakeScript(store, "game.luau", "Game", false);
+					  REQUIRE(store.SetParent(game, Service(store, "ServerScriptService")));
+					  const Entity bell = Block(store, "bell", {50.0f, 5.0f, 5.0f}, {1.0f, 1.0f, 1.0f}, true);
+					  const Entity rings = script::MakeScript(store, "bell.luau", "Rings", false);
+					  REQUIRE(store.SetParent(rings, bell));
+				  },
+				  shards
+			  ),
+			  Shards(shards) {
+			for (size_t shard = 0; shard < Shards; shard++)
+				(void)Town.Machine.Worlds().Enter(
+					Town.Ids[shard], [&](Store &store, ecs::Scheduler &systems) {
+						script::RuntimeLimits limits;
+						limits.Role = script::HostRole::OfServer();
+						Runtimes.push_back(script::MakeRuntime(store, script::Language::Luau, limits));
+						script::Runtime *runtime = Runtimes.back().get();
+						std::vector<Entity> scripts;
+						store.Each<const script::LuaSourceContainer>([&](Entity row,
+																		 const script::LuaSourceContainer &) {
+							if (!store.Has<script::Disabled>(row)) scripts.push_back(row);
+						});
+						for (const Entity row : scripts) {
+							const bool ran = runtime->RunInstance(row);
+							INFO(runtime->LastError());
+							REQUIRE(ran);
+						}
+						systems.Add("test.scripts", ecs::Phase::Simulation, [runtime](Store &live) {
+							if (!runtime->Heartbeat(live.Time().Delta))
+								WARN(live.Name() << ": " << runtime->LastError());
+						});
+					}
+				);
+		}
+
+		~Game() {
+			// A runtime goes before the store it hooked.
+			for (size_t shard = 0; shard < Shards; shard++)
+				(void)Town.Machine.Worlds().Enter(Town.Ids[shard], [&](Store &) { Runtimes[shard].reset(); });
+		}
+
+		// The shard that has a player, or nothing between two.
+		size_t Of(const std::string &name) {
+			for (size_t shard = 0; shard < Shards; shard++)
+				if (Town.In(shard, [&](Store &store) { return scene::IsHere(store, Players.at(name)); }))
+					return shard;
+			return Shards;
+		}
+
+		void Join(size_t shard, const std::string &name, float x) {
+			Players[name] = Town.In(shard, [&](Store &store) {
+				const Entity player = scene::AddPlayer(store, name);
+				(void)scene::LoadCharacter(store, player, CFrame(Vector3{x, 5.0f, 10.0f}));
+				return player;
+			});
+		}
+
+		void
+		Say(const std::string &name, std::string_view remote, script::ScriptValue value, bool asks = false) {
+			const size_t shard = Of(name);
+			REQUIRE(shard < Shards);
+			const bool taken = Town.In(shard, [&](Store &store) {
+				const Entity event = store.FindFirstChild(Service(store, "ReplicatedStorage"), remote);
+				script::ScriptValue arguments(script::ValueTag::Array);
+				arguments.Items.push_back(std::move(value));
+				std::vector<std::byte> message;
+				if (!script::EncodeRemoteEvent(event, true, arguments, message)) return false;
+				if (asks) {
+					// The kind and the number of the question, as a client writes them.
+					message[7] = std::byte{static_cast<uint8_t>(script::RemoteCallKind::Ask)};
+					message[16] = std::byte{1};
+				}
+				return script::AcceptRemoteEvent(store, message, Players.at(name));
+			});
+			REQUIRE(taken);
+		}
+
+		void Tick(int ticks = 1) {
+			for (int tick = 0; tick < ticks; tick++) {
+				Town.Tick();
+				for (const auto &[name, player] : Players) {
+					const size_t shard = Of(name);
+					if (shard == Shards) continue;
+					(void)Town.In(shard, [&](Store &store) {
+						script::DeliverRemoteEvents(store, player, [&](std::span<const std::byte> message) {
+							script::ScriptValue values;
+							REQUIRE(
+								script::Decode(message.subspan(24), values, true) == script::CodecStatus::Ok
+							);
+							REQUIRE_FALSE(values.Items.empty());
+							Heard[name].push_back(values.Items.front().Text);
+							return true;
+						});
+						return true;
+					});
+				}
+			}
+		}
+	};
+
+	script::ScriptValue Amount(double amount) {
+		script::ScriptValue value(script::ValueTag::Number);
+		value.Number = amount;
+		return value;
+	}
+	script::ScriptValue Words(std::string_view text) {
+		script::ScriptValue value(script::ValueTag::String);
+		value.Text = text;
+		return value;
+	}
+}
+
+TEST_CASE("one game script does the same in a whole town and in a split one", "[game][shards][scripting]") {
+	const uint32_t shards = GENERATE(1u, 2u);
+	INFO(shards << " shards");
+	Game game(shards);
+	const size_t east = shards - 1;
+	game.Tick(5);
+	game.Join(0, "ann", -25.0f);
+	game.Join(east, "bob", 60.0f);
+	game.Tick(20);
+
+	for (int value = 1; value <= 20; value++) {
+		game.Say("ann", "Score", Amount(value));
+		game.Say("bob", "Score", Amount(value));
+		if (value == 5) game.Say("bob", "Ring", {});
+		if (value == 9) game.Say("ann", "Ring", {});
+		game.Tick();
+	}
+	game.Say("bob", "Ask", Words("a word"), true);
+	game.Tick(20);
+
+	// Ann walks over the border, and goes on where she is.
+	const size_t before = game.Of("ann");
+	(void)game.Town.In(before, [&](Store &store) {
+		const Entity ann = game.Players["ann"];
+		scene::ShardPassenger ready;
+		ready.ReadyFor = 2;
+		store.Set(ann, ready);
+		const Entity root = store.Get<scene::Character>(scene::CharacterOf(store, ann))->Root;
+		store.Set(root, scene::Transform{CFrame(Vector3{25.0f, 5.0f, 10.0f})});
+		return true;
+	});
+	int missed = 0;
+	for (int tick = 0; tick < 20; tick++) {
+		game.Tick();
+		// She is in nobody's hands for a moment, and in everybody's list all the time.
+		for (size_t shard = 0; shard < shards; shard++)
+			missed +=
+				game.Town.In(
+					shard,
+					[&](Store &store) {
+						return store.FindFirstChild(scene::PlayersOf(store), "ann") == game.Players["ann"];
+					}
+				)
+					? 0
+					: 1;
+	}
+	CHECK(missed == 0);
+	REQUIRE(game.Of("ann") == east);
+	for (int value = 21; value <= 25; value++) {
+		game.Say("ann", "Score", Amount(value));
+		game.Tick();
+	}
+	game.Tick(20);
+	CHECK(game.Of("ann") == east);
+	if (shards == 2) {
+		// Two who dialled the home shard and are to be sent on: one is, and for the other
+		// the spawn moves here. Only the second one ever joined.
+		std::vector<Entity> waiting;
+		(void)game.Town.In(0, [&](Store &store) {
+			for (const char *name : {"cid", "dee"}) {
+				waiting.push_back(scene::AddPlayer(store, name));
+				scene::HoldForSpawn(store, waiting.back());
+			}
+			return true;
+		});
+		game.Tick(10);
+		(void)game.Town.In(1, [&](Store &store) {
+			for (const Entity player : waiting)
+				CHECK_FALSE(store.Alive(player));
+			return true;
+		});
+		(void)game.Town.In(0, [&](Store &store) {
+			CHECK(scene::IsHeldForSpawn(store, waiting[1]));
+			store.DestroyInstance(waiting[0]);
+			scene::ReleaseHeld(store, waiting[1]);
+			CHECK_FALSE(scene::IsHeldForSpawn(store, waiting[1]));
+			return true;
+		});
+		game.Tick(10);
+		(void)game.Town.In(1, [&](Store &store) {
+			CHECK(store.FindFirstChild(scene::PlayersOf(store), "dee") == waiting[1]);
+			return true;
+		});
+		(void)game.Town.In(0, [&](Store &store) {
+			const Entity board = store.FindFirstChild(Service(store, "ReplicatedStorage"), "Board");
+			CHECK(Number(store, board, "joined") == 3.0);
+			CHECK(Number(store, board, "left") == -1.0);
+			CHECK(Number(store, board, "listed") == 3.0);
+			store.DestroyInstance(waiting[1]);
+			return true;
+		});
+		game.Tick(10);
+	}
+	(void)game.Town.In(game.Of("bob"), [&](Store &store) {
+		(void)scene::RemoveCharacter(store, game.Players["bob"]);
+		store.DestroyInstance(game.Players["bob"]);
+		return true;
+	});
+	game.Tick(20);
+
+	// Every shard has the same board and the same list, whoever wrote it.
+	for (size_t shard = 0; shard < shards; shard++) {
+		INFO("shard " << shard);
+		(void)game.Town.In(shard, [&](Store &store) {
+			const Entity board = store.FindFirstChild(Service(store, "ReplicatedStorage"), "Board");
+			// Whoever joined the split town on the way did it once.
+			CHECK(Number(store, board, "joined") == 1.0 + shards);
+			CHECK(Number(store, board, "left") == static_cast<double>(shards));
+			ecs::AttributeValue gone;
+			REQUIRE(ecs::GetAttribute(store, board, Name("gone"), gone));
+			CHECK(gone.String == "bob");
+			ecs::AttributeValue fault;
+			CHECK_FALSE(ecs::GetAttribute(store, board, Name("fault"), fault));
+			for (const auto &[name, score] : std::map<std::string, int64_t>{{"ann", 25}, {"bob", 20}}) {
+				INFO(name);
+				const Entity row = store.FindFirstChild(board, name);
+				REQUIRE(row != NULL_ENTITY);
+				int64_t value = 0;
+				REQUIRE(store.GetProperty(row, Name("Value"), &value, sizeof(value)));
+				CHECK(value == score);
+			}
+			std::vector<std::string> listed;
+			store.EachChild(scene::PlayersOf(store), [&](Entity player) {
+				listed.emplace_back(store.InstanceNameOf(player).Text());
+			});
+			CHECK(listed == std::vector<std::string>{"ann"});
+			return true;
+		});
+	}
+	(void)game.Town.In(east, [&](Store &store) {
+		const Entity bell = store.FindFirstChild(scene::WorkspaceOf(store), "bell");
+		CHECK(Number(store, bell, "rung") == 2.0);
+		CHECK(Number(store, bell, "joined") == 1.0 + shards);
+		return true;
+	});
+
+	// Each client heard what is for it, once and in the order it was said.
+	const auto scores = [&](const std::string &name) {
+		std::vector<std::string> out;
+		for (const std::string &line : game.Heard[name])
+			if (line.starts_with("score")) out.push_back(line);
+		return out;
+	};
+	for (const auto &[name, last] : std::map<std::string, int>{{"ann", 25}, {"bob", 20}}) {
+		INFO(name);
+		std::vector<std::string> wanted;
+		for (int value = 1; value <= last; value++)
+			wanted.push_back("score " + std::to_string(value));
+		CHECK(scores(name) == wanted);
+		CHECK(std::ranges::count(game.Heard[name], "rung by bob") == 1);
+		CHECK(std::ranges::count(game.Heard[name], "rung by ann") == 1);
+	}
+	CHECK(std::ranges::count(game.Heard["bob"], "a word for bob") == 1);
+
+	if (shards == 1) return;
+	// What the home shard owns is not written in another one, and it is said who does.
+	(void)game.Town.In(1, [&](Store &store) {
+		const Entity shared = Service(store, "ReplicatedStorage");
+		const Entity board = store.FindFirstChild(shared, "Board");
+		CHECK(script::ShardCopyRefusal(store, board).find("'Town'") != std::string::npos);
+		CHECK(script::ShardCopyRefusal(store, shared, "SetAttribute").find("'Town'") != std::string::npos);
+		CHECK(script::ShardCopyRefusal(store, shared, "GetChildren").empty());
+		CHECK(
+			script::ShardCopyRefusal(store, store.FindFirstChild(shared, "Ring"), "FireAllClients").empty()
+		);
+		return true;
+	});
+	(void)game.Town.In(0, [&](Store &store) {
+		CHECK(
+			script::ShardCopyRefusal(
+				store, store.FindFirstChild(Service(store, "ReplicatedStorage"), "Board")
+			)
+				.empty()
+		);
+		CHECK(scene::GhostOwnerOf(store, game.Players["ann"]) == "Town~1");
+		return true;
+	});
+}

@@ -418,8 +418,8 @@ namespace engine::script {
 
 		// Raises for what another shard owns, with its name.
 		void RaiseForShardCopy(lua_State *state, const Store &store, Entity instance) {
-			if (scene::IsGhost(store, instance))
-				luaL_errorL(state, "%s", ShardCopyRefusal(store, instance).c_str());
+			if (const std::string refusal = ShardCopyRefusal(store, instance); !refusal.empty())
+				luaL_errorL(state, "%s", refusal.c_str());
 		}
 
 		// Writes the value at index three to a property `InstanceNewIndex`
@@ -1231,7 +1231,7 @@ namespace engine::script {
 				// same fact lived, and the two would come apart the first time
 				// something parented a player by hand.
 				if (listened(SignalKind::PlayerAdded, change.To) &&
-					IsPlayerOfService(*context.World, change.To, change.Instance)) {
+					HasPlayerJoined(*context.World, change.To, change.Instance)) {
 					PushInstance(state, change.Instance);
 					note(FireSignal(state, SignalKind::PlayerAdded, change.To, 1, {}, change.Instance));
 				}

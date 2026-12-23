@@ -21,6 +21,7 @@
 #include <engine/scene/characters/Tools.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
 #include <engine/scene/portals/BodyIdentity.hpp>
+#include <engine/scene/streaming/ShardGhosts.hpp>
 #include <engine/scene/streaming/WorldShard.hpp>
 
 #include <algorithm>
@@ -851,7 +852,8 @@ namespace engine::scene {
 		std::vector<ecs::Entity> loading;
 
 		store.EachChild(players, [&](ecs::Entity player) {
-			if (!store.IsA(player, playerClass)) {
+			// The shard that has a player gives them their body.
+			if (!store.IsA(player, playerClass) || IsGhost(store, player)) {
 				return;
 			}
 

@@ -1,3 +1,6 @@
+#include "CommonRows.hpp"
+#include "ShardSets.hpp"
+
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
@@ -13,14 +16,13 @@
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/scene/streaming/ShardGhosts.hpp>
+#include <engine/scene/streaming/ShardPassenger.hpp>
 #include <engine/scene/streaming/StreamingRegions.hpp>
 #include <engine/scene/streaming/WorldShard.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/world/CellDemand.hpp>
 #include <engine/world/ShardTransfer.hpp>
 #include <engine/world/TickExchange.hpp>
-
-#include "ShardSets.hpp"
 
 #include <algorithm>
 #include <array>
@@ -86,6 +88,7 @@ namespace engine::scene {
 			size_t Cursor = 0;
 			std::vector<world::InterestSource> Visitors;
 			uint64_t VisitedAt = 0;
+			CommonReader Commons;
 		};
 
 		// What this shard was told by one neighbour.
@@ -100,6 +103,9 @@ namespace engine::scene {
 			bool Whole = false;
 			// A copy was refused since it began.
 			bool Refused = false;
+			// The same for the rows all shards have, dropped once every shard has named its own.
+			std::unordered_set<uint64_t> StaleCommons;
+			bool CommonsSettled = false;
 		};
 
 		// Resource, by shard on both sides. Never saved.
@@ -122,12 +128,24 @@ namespace engine::scene {
 			return std::max(settings.StreamingRange, settings.LeaveRange);
 		}
 
+		// Every shard and the home shard tell each other what all of them have.
+		bool Speak(
+			const WorldShard &shard,
+			uint32_t left,
+			uint32_t right,
+			const world::CellSpace &space,
+			float margin
+		) {
+			return left != right &&
+				   (left == 0 || right == 0 || shard.Table.AreNear(left, right, space, margin));
+		}
+
 		// The answers every tick may hold, so one shard's share is known to all of them.
 		size_t ShareOf(const WorldShard &shard, const world::CellSpace &space, float margin) {
 			size_t pairs = 0;
 			for (uint32_t left = 0; left < shard.Table.ShardCount(); left++)
 				for (uint32_t right = 0; right < shard.Table.ShardCount(); right++)
-					if (left != right && shard.Table.AreNear(left, right, space, margin)) pairs++;
+					if (Speak(shard, left, right, space, margin)) pairs++;
 			return limits::TICK_BYTES / std::max<size_t>(pairs, 1);
 		}
 
@@ -138,7 +156,8 @@ namespace engine::scene {
 				ecs::Components::Of<ecs::DirtyBits>(),
 				ecs::Components::Of<ecs::Hierarchy>(),
 				ecs::Components::Of<Suspended>(),
-				ecs::Components::Of<ShardGhost>()
+				ecs::Components::Of<ShardGhost>(),
+				ecs::Components::Of<ShardPassenger>()
 			};
 			return std::find(LEFT.begin(), LEFT.end(), id) == LEFT.end() &&
 				   ecs::Components::Describe(id).Serialisable;
@@ -318,9 +337,11 @@ namespace engine::scene {
 			std::vector<world::InterestSource> here;
 			AppendSimulationInterest(store, settings, false, here);
 			if (!store.HasResource<ShardNeighbours>()) store.SetResource(ShardNeighbours{});
+			TrackCommons(store);
+			shard = store.Resource<WorldShard>();
 			const auto &sources = store.Resource<ShardNeighbours>()->Sources;
 			for (uint32_t other = 0; other < shard->Table.ShardCount(); other++) {
-				if (other == shard->Shard || !shard->Table.AreNear(shard->Shard, other, space, margin)) continue;
+				if (!Speak(*shard, shard->Shard, other, space, margin)) continue;
 				world::TickExchangeRequest request;
 				request.Stamp.DestinationWorld = shard->Table.NameOf(other).Text();
 				const auto known = sources.find(other);
@@ -390,7 +411,7 @@ namespace engine::scene {
 			using world::TickExchangeStatus;
 			const auto *shard = store.Resource<WorldShard>();
 			const auto other =
-				shard == nullptr ? std::nullopt : shard->Table.ShardOf(core::Name(request.Stamp.SourceWorld));
+				shard == nullptr ? std::nullopt : shard->Table.ShardNamed(request.Stamp.SourceWorld);
 			if (!other || *other == shard->Shard) return TickExchangeStatus::Refused;
 			ENGINE_PROFILE_CAT("scene.ShardGhosts.Serve", core::ProfileCategory::ECS);
 			core::ByteReader asked(request.Payload);
@@ -420,17 +441,31 @@ namespace engine::scene {
 				reader.Settled = false;
 				reader.Cursor = 0;
 				reader.LookedAt = 0;
+				BeginCommons(store, reader.Commons);
 			}
 			const Mark before = reader.At;
 			reader.At = {store.HandleBlock(), before.Sequence + 1};
 			if (reader.LookedAt == 0 || tick - reader.LookedAt >= LOOK_TICKS || reader.Taken != shard->Applied) {
-				Look(store, *shard, *other, reader);
+				reader.Near.clear();
+				if (shard->Table.AreNear(
+						shard->Shard, *other, StreamingSpaceOf(store), MarginOf(StreamingSettingsOf(store))
+					))
+					Look(store, *shard, *other, reader);
 				reader.LookedAt = tick;
 				reader.Taken = shard->Applied;
 			}
 			const world::CellSpace space = StreamingSpaceOf(store);
 			size_t room = ShareOf(*shard, space, MarginOf(StreamingSettingsOf(store)));
 			room -= std::min<size_t>(room, 1024);
+			// Half at most, and always the same, so what fits does not depend on the ghosts.
+			core::ByteWriter commons;
+			const bool speaks = shard->IsHome() || *other == 0;
+			if (speaks) {
+				size_t half = room / 2;
+				const size_t before = half;
+				ServeCommons(store, *shard, *other, reader.Commons, half, commons);
+				room -= before - half;
+			}
 			const auto spend = [&room](size_t bytes) {
 				if (bytes > room) return false;
 				room -= bytes;
@@ -548,6 +583,8 @@ namespace engine::scene {
 			writer.WriteRaw(poses.Bytes().data(), poses.Size());
 			writer.WriteUInt32(copied);
 			writer.WriteRaw(copies.Bytes().data(), copies.Size());
+			writer.WriteUInt8(speaks ? 1 : 0);
+			writer.WriteRaw(commons.Bytes().data(), commons.Size());
 			payload = writer.TakeBytes();
 			core::Metrics::Count("shard.ghosts.bytes", static_cast<double>(payload.size()));
 			core::Metrics::Count("shard.ghosts.poses", posed);
@@ -577,6 +614,7 @@ namespace engine::scene {
 			std::vector<Entity> Gone;
 			std::vector<GhostPose> Poses;
 			std::vector<GhostCopy> Copies;
+			std::optional<CommonAnswer> Commons;
 		};
 
 		// The whole answer is read before any of it is used.
@@ -633,50 +671,81 @@ namespace engine::scene {
 				(void)reader.Skip(bytes);
 				answer.Copies.push_back(std::move(copy));
 			}
-			if (reader.Failed() || !reader.AtEnd()) return std::nullopt;
+			const uint8_t speaks = reader.ReadUInt8();
+			if (reader.Failed() || speaks > 1) return std::nullopt;
+			if (speaks == 1) {
+				answer.Commons = ReadCommons(reader, payload);
+				if (!answer.Commons) return std::nullopt;
+			}
+			if (!reader.AtEnd()) return std::nullopt;
 			return answer;
 		}
 
+	}
+
+	bool IsCopiedComponent(uint32_t component) {
+		return IsCopied(ecs::ComponentId{component});
+	}
+
+	uint64_t PrintOfRows(const ecs::Store &store, const std::vector<Entity> &rows) {
+		return PrintOf(store, rows);
+	}
+
+	void DropCopy(ecs::Store &store, Entity root) {
+		const std::vector<Entity> rows = TreeOf(store, root);
+		WithdrawInstances(store, rows);
+		ForgetInstances(store, rows);
+	}
+
+	void WriteOverRow(ecs::Store &store, Entity row, const ecs::Store &from) {
+		const auto held = store.ComponentsOf(row);
+		const std::vector<ecs::ComponentId> now(held.begin(), held.end());
+		for (const ecs::ComponentId id : now)
+			if (IsCopied(id) && from.GetComponent(row, id) == nullptr) store.RemoveComponent(row, id);
+		for (const ecs::ComponentId id : from.ComponentsOf(row)) {
+			if (!IsCopied(id)) continue;
+			const void *is = store.GetComponent(row, id);
+			const void *shall = from.GetComponent(row, id);
+			if (is == nullptr || !SameValue(ecs::Components::Describe(id), is, shall))
+				store.SetComponent(row, id, shall);
+		}
+	}
+
+	// Makes the attributes of these instances what they are in `from`.
+	void TakeAttributes(ecs::Store &store, const std::vector<Entity> &rows, const ecs::Store &from) {
+		for (const Entity row : rows) {
+			const auto each = [&](const ecs::Store &world, const auto &body) {
+				const auto *table = world.Resource<ecs::AttributeTable>();
+				const auto *held = table == nullptr ? nullptr : table->Find(static_cast<uint32_t>(row.Id));
+				if (held == nullptr) return;
+				std::vector<core::Name> names;
+				for (const ecs::AttributeSlot &slot : held->Slots)
+					names.push_back(core::Name::FromId(slot.Name));
+				for (const core::Name name : names)
+					body(name);
+			};
+			each(store, [&](core::Name name) {
+				ecs::AttributeValue value;
+				if (ecs::GetAttribute(store, row, name, value) && !ecs::GetAttribute(from, row, name, value))
+					(void)ecs::SetAttribute(store, row, name, {});
+			});
+			each(from, [&](core::Name name) {
+				ecs::AttributeValue is, shall;
+				if (!ecs::GetAttribute(from, row, name, shall)) return;
+				core::ByteWriter left, right;
+				const bool had = ecs::GetAttribute(store, row, name, is);
+				if (had) ecs::WriteAttributeValue(left, is);
+				ecs::WriteAttributeValue(right, shall);
+				if (!had || !std::ranges::equal(left.Bytes(), right.Bytes()))
+					(void)ecs::SetAttribute(store, row, name, shall);
+			});
+		}
+	}
+
+	namespace {
 		bool IsGhostOf(const ecs::Store &store, Entity row, uint32_t owner) {
 			const auto *ghost = store.Get<ShardGhost>(row);
-			return ghost != nullptr && ghost->Owner == owner;
-		}
-
-		void Drop(ecs::Store &store, Entity root) {
-			const std::vector<Entity> rows = TreeOf(store, root);
-			WithdrawInstances(store, rows);
-			ForgetInstances(store, rows);
-		}
-
-		// Makes the attributes of these instances what they are in `from`.
-		void TakeAttributes(ecs::Store &store, const std::vector<Entity> &rows, const ecs::Store &from) {
-			for (const Entity row : rows) {
-				const auto each = [&](const ecs::Store &world, const auto &body) {
-					const auto *table = world.Resource<ecs::AttributeTable>();
-					const auto *held = table == nullptr ? nullptr : table->Find(static_cast<uint32_t>(row.Id));
-					if (held == nullptr) return;
-					std::vector<core::Name> names;
-					for (const ecs::AttributeSlot &slot : held->Slots)
-						names.push_back(core::Name::FromId(slot.Name));
-					for (const core::Name name : names)
-						body(name);
-				};
-				each(store, [&](core::Name name) {
-					ecs::AttributeValue value;
-					if (ecs::GetAttribute(store, row, name, value) && !ecs::GetAttribute(from, row, name, value))
-						(void)ecs::SetAttribute(store, row, name, {});
-				});
-				each(from, [&](core::Name name) {
-					ecs::AttributeValue is, shall;
-					if (!ecs::GetAttribute(from, row, name, shall)) return;
-					core::ByteWriter left, right;
-					const bool had = ecs::GetAttribute(store, row, name, is);
-					if (had) ecs::WriteAttributeValue(left, is);
-					ecs::WriteAttributeValue(right, shall);
-					if (!had || !std::ranges::equal(left.Bytes(), right.Bytes()))
-						(void)ecs::SetAttribute(store, row, name, shall);
-				});
-			}
+			return ghost != nullptr && ghost->Owner == owner && ghost->Common == 0;
 		}
 
 		// Writes a copy over what is here.
@@ -689,7 +758,9 @@ namespace engine::scene {
 			if (!ReadTree(copy.Bytes, scratch, rows)) return NULL_ENTITY;
 			const auto here = [&](Entity row) { return store.Alive(row) && store.ClassOf(row).IsValid(); };
 			for (const Entity row : rows)
-				if (here(row) && !store.Has<ShardGhost>(row)) return NULL_ENTITY;
+				if (const auto *ghost = store.Get<ShardGhost>(row);
+					here(row) && (ghost == nullptr || ghost->Common != 0))
+					return NULL_ENTITY;
 
 			const Entity root = rows.front();
 			const std::vector<Entity> before = here(root) ? TreeOf(store, root) : std::vector<Entity>{};
@@ -700,24 +771,14 @@ namespace engine::scene {
 			if (same) {
 				// The same instances with other values, so nobody sees them come and go.
 				for (const Entity row : rows) {
-					const auto held = store.ComponentsOf(row);
-					const std::vector<ecs::ComponentId> now(held.begin(), held.end());
-					for (const ecs::ComponentId id : now)
-						if (IsCopied(id) && scratch.GetComponent(row, id) == nullptr) store.RemoveComponent(row, id);
-					for (const ecs::ComponentId id : scratch.ComponentsOf(row)) {
-						if (!IsCopied(id)) continue;
-						const void *is = store.GetComponent(row, id);
-						const void *shall = scratch.GetComponent(row, id);
-						if (is == nullptr || !SameValue(ecs::Components::Describe(id), is, shall))
-							store.SetComponent(row, id, shall);
-					}
+					WriteOverRow(store, row, scratch);
 				}
 				TakeAttributes(store, rows, scratch);
 			} else {
-				if (!before.empty()) Drop(store, root);
+				if (!before.empty()) DropCopy(store, root);
 				// One that hung elsewhere.
 				for (const Entity row : rows)
-					if (here(row)) Drop(store, row);
+					if (here(row)) DropCopy(store, row);
 				std::vector<Entity> missing;
 				for (const Entity row : rows) {
 					if (store.Alive(row) && !store.ComponentsOf(row).empty()) store.Destroy(row);
@@ -775,6 +836,26 @@ namespace engine::scene {
 			}
 		}
 
+		// A player who is not where they were may be in the next shard's list, so nobody is
+		// taken for gone before all have named theirs.
+		void DropStaleCommons(ecs::Store &store, const WorldShard &shard) {
+			auto &sources = store.ResourceMutable<ShardNeighbours>()->Sources;
+			const size_t speakers = shard.IsHome() ? shard.Table.ShardCount() - 1 : 1;
+			size_t settled = 0;
+			std::vector<std::pair<uint64_t, uint32_t>> stale;
+			for (const auto &[from, source] : sources) {
+				settled += source.CommonsSettled ? 1 : 0;
+				for (const uint64_t row : source.StaleCommons)
+					stale.emplace_back(row, from);
+			}
+			if (stale.empty() || settled < speakers) return;
+			for (auto &[from, source] : sources)
+				source.StaleCommons.clear();
+			std::sort(stale.begin(), stale.end());
+			for (const auto &[row, from] : stale)
+				if (HearsCommonFrom(store, shard, Entity{row}, from)) DropCopy(store, Entity{row});
+		}
+
 		void Apply(ecs::Store &store, std::span<const world::TickExchangeReply> replies) {
 			const auto *shard = store.Resource<WorldShard>();
 			if (shard == nullptr) return;
@@ -785,7 +866,7 @@ namespace engine::scene {
 				if (reply.Status == world::TickExchangeStatus::Complete)
 					ordered.emplace(reply.Stamp.DestinationWorld, &reply);
 			for (const auto &[name, reply] : ordered) {
-				const auto owner = shard->Table.ShardOf(core::Name(name));
+				const auto owner = shard->Table.ShardNamed(name);
 				if (!owner || *owner == shard->Shard) continue;
 				const auto answer = ReadAnswer(reply->Payload);
 				Source source = std::move(store.ResourceMutable<ShardNeighbours>()->Sources[*owner]);
@@ -803,12 +884,13 @@ namespace engine::scene {
 					source.Stale.clear();
 					source.Refused = false;
 					store.Each<const ShardGhost>([&](Entity row, const ShardGhost &ghost) {
-						if (ghost.Owner == *owner && !store.Has<ShardGhost>(store.ParentOf(row)))
+						if (ghost.Owner == *owner && ghost.Common == 0 &&
+							!IsGhostOf(store, store.ParentOf(row), *owner))
 							source.Stale.insert(row.Id);
 					});
 				}
 				for (const Entity root : answer->Gone)
-					if (IsGhostOf(store, root, *owner)) Drop(store, root);
+					if (IsGhostOf(store, root, *owner)) DropCopy(store, root);
 				for (const GhostPose &pose : answer->Poses) {
 					if (!IsGhostOf(store, pose.Row, *owner) || !store.Has<Transform>(pose.Row)) continue;
 					store.Set(pose.Row, Transform{pose.Frame});
@@ -832,7 +914,7 @@ namespace engine::scene {
 				}
 				std::erase_if(source.Left, [&](auto &left) {
 					if (--left.second > 0) return false;
-					if (IsGhostOf(store, Entity{left.first}, *owner)) Drop(store, Entity{left.first});
+					if (IsGhostOf(store, Entity{left.first}, *owner)) DropCopy(store, Entity{left.first});
 					return true;
 				});
 				bool again = false;
@@ -843,13 +925,32 @@ namespace engine::scene {
 					std::vector<uint64_t> stale(source.Stale.begin(), source.Stale.end());
 					std::sort(stale.begin(), stale.end());
 					for (const uint64_t root : stale)
-						if (IsGhostOf(store, Entity{root}, *owner)) Drop(store, Entity{root});
+						if (IsGhostOf(store, Entity{root}, *owner)) DropCopy(store, Entity{root});
 					source.Stale.clear();
 				}
-				source.At = again ? Mark{} : answer->At;
+				bool whole = true;
+				if (answer->Commons) {
+					const CommonAnswer &commons = *answer->Commons;
+					if (answer->Begins || commons.Begins) {
+						source.StaleCommons.clear();
+						source.CommonsSettled = false;
+						store.Each<const ShardGhost>([&](Entity row, const ShardGhost &) {
+							if (HearsCommonFrom(store, *shard, row, *owner))
+								source.StaleCommons.insert(row.Id);
+						});
+					}
+					std::vector<uint64_t> named;
+					whole = ApplyCommons(store, *shard, *owner, commons, named);
+					for (const uint64_t row : named)
+						source.StaleCommons.erase(row);
+					source.CommonsSettled = source.CommonsSettled || commons.Settles;
+				}
+				source.At = whole && !again ? answer->At : Mark{};
 				keep();
 			}
-			if (store.HasResource<ShardNeighbours>()) RefuseJoints(store);
+			if (!store.HasResource<ShardNeighbours>()) return;
+			DropStaleCommons(store, *shard);
+			RefuseJoints(store);
 		}
 	}
 

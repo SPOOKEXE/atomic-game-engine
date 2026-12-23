@@ -6,11 +6,13 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/portals/BodyIdentity.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
+#include <engine/scene/streaming/ShardCommons.hpp>
 #include <engine/scene/streaming/ShardGhosts.hpp>
 #include <engine/scene/streaming/StreamingRegions.hpp>
 #include <engine/scene/streaming/WorldShard.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/script/Instances.hpp>
+#include <engine/script/ShardRemotes.hpp>
 #include <engine/world/WorldOrigin.hpp>
 
 #include <algorithm>
@@ -111,7 +113,7 @@ namespace engine::game {
 			auto *newer = store.ResourceMutable<scene::WorldShard>();
 			newer->Table = table;
 			const uint64_t opened = newer->Authored;
-			if (!scene::OpenShardGhosts(store)) {
+			if (!scene::OpenShardGhosts(store) || !script::OpenShardRemotes(store)) {
 				error = "the world cannot look past its border";
 				return std::nullopt;
 			}
@@ -168,7 +170,8 @@ namespace engine::game {
 				store.Set(row, script::Disabled{});
 		}
 		store.SetResource(scene::WorldShard{table, shard, authored, spawn, pad, 0, {}, table.Revision()});
-		if (!scene::OpenShardGhosts(store)) {
+		if (shard != 0) scene::MarkCommons(store);
+		if (!scene::OpenShardGhosts(store) || !script::OpenShardRemotes(store)) {
 			error = "the world cannot look past its border";
 			return std::nullopt;
 		}

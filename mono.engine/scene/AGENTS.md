@@ -218,6 +218,9 @@ another world.
   and never replicated.
 - A row with `ShardGhost` is a copy of what another shard owns. Ask `IsHere` before you count, save, simulate or reward
   anything, and `GhostOwnerOf` for the message to an author. Anything that writes rows from a script has to refuse a ghost.
+- What is outside cells belongs to the home shard and is a ghost in the others (`ShardCommons`). A service is not marked:
+  ask `IsHomeService` before you write a property of one. `WasPlaying` and `IsHandingOver` tell a crossing from a join or
+  a leave.
 
 ## Check a change
 

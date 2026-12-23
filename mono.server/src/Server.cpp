@@ -70,6 +70,7 @@
 #include <engine/scene/characters/ToolActivation.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
+#include <engine/scene/streaming/ShardCommons.hpp>
 #include <engine/scene/streaming/ShardCrossing.hpp>
 #include <engine/scene/streaming/ShardPassenger.hpp>
 #include <engine/scene/streaming/WorldShard.hpp>
@@ -2338,6 +2339,12 @@ namespace server {
 
 				Players[client.Index] = Occupant{player, client.Generation};
 				CellInterest::Welcome(store, player);
+				// The shard of their spawn makes the player who joins.
+				const auto *playing =
+					store.Get<engine::scene::PlayersServiceComponent>(engine::scene::PlayersOf(store));
+				if ((playing == nullptr || playing->CharacterAutoLoads) &&
+					engine::scene::SpawnShardOf(store, player).IsValid())
+					engine::scene::HoldForSpawn(store, player);
 
 				// **And a body, which is the other half of admitting somebody.**
 				// A `Player` with no character is a row in a service that nothing

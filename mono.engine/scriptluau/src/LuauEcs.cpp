@@ -89,8 +89,8 @@ namespace engine::script {
 		void RequireLocalComponent(lua_State *state, Entity entity, ComponentId component) {
 			const Store &store = StoreOf(state);
 			if (!ClientExecution(state)) {
-				if (scene::IsGhost(store, entity))
-					luaL_errorL(state, "%s", ShardCopyRefusal(store, entity).c_str());
+				if (const std::string refusal = ShardCopyRefusal(store, entity); !refusal.empty())
+					luaL_errorL(state, "%s", refusal.c_str());
 				if (ecs::IsClientLocalInstance(store, entity))
 					luaL_errorL(state, "server component writes cannot change client-local instances");
 				return;

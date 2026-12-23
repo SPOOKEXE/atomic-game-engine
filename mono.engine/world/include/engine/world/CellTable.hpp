@@ -104,6 +104,9 @@ namespace engine::world {
 
 		// The shard a world is, or nothing when it is none of this table's.
 		std::optional<uint32_t> ShardOf(core::Name world) const;
+		// The same for a name as another process wrote it. A `core::Name` is kept for ever,
+		// so none is made of text from outside.
+		std::optional<uint32_t> ShardNamed(std::string_view world) const;
 
 		// Gives every group of the world a shard: the one its centre is in. Once,
 		// before the table is handed out, so a group stays where it is put when a

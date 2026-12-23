@@ -15,7 +15,7 @@
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
-#include <engine/scene/streaming/ShardPassenger.hpp>
+#include <engine/scene/streaming/ShardGhosts.hpp>
 #include <engine/scene/streaming/StreamingRegions.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/script/Instances.hpp>
@@ -304,14 +304,24 @@ end)
 			CHECK(store.Get<scene::Transform>(crate)->Frame.Position.X > 1.0f);
 		});
 
-		// Every handle that was authored in a cell is in exactly one store, and
-		// every other one is in both and names the same thing.
+		// Every handle that was authored in a cell is in exactly one store. Every
+		// other one is in both and names the same thing. At home it is real, and in the
+		// other a copy, but for the services and the terrain, which each has.
 		std::map<uint64_t, std::string> inCells[2], outside[2];
 		for (int half = 0; half < 2; half++)
 			REQUIRE(
 				town.Driver.Worlds().Enter(town.Driver.Worlds().Find(shards[half].World), [&](Store &store) {
 					store.EachEntity([&](Entity row) {
-						if (Store::HandleBlockOf(row) != 0 || !scene::IsHere(store, row)) return;
+						const auto *copy = store.Get<scene::ShardGhost>(row);
+						if (Store::HandleBlockOf(row) != 0 || !store.ClassOf(row).IsValid() ||
+							(copy != nullptr && copy->Common == 0))
+							return;
+						const bool each = store.Has<scene::ServiceComponent>(row) ||
+										  store.ParentOf(row) == ecs::NULL_ENTITY ||
+										  store.ClassOf(row) == ecs::Classes::Find(Name("Terrain"));
+						INFO("half " << half << " has " << store.InstanceNameOf(row).Text() << " " << row.Id);
+						if (scene::CellRootOf(store, row) == ecs::NULL_ENTITY)
+							CHECK((copy != nullptr) == (half == 1 && !each));
 						auto &list =
 							scene::CellRootOf(store, row) != ecs::NULL_ENTITY ? inCells[half] : outside[half];
 						list.emplace(row.Id, std::string(store.InstanceNameOf(row).Text()));
@@ -335,7 +345,13 @@ end)
 			CHECK_FALSE(inCells[1].contains(handle));
 			CHECK_FALSE(outside[1].contains(handle));
 		}
-		CHECK(outside[0] == outside[1]);
+		for (int half = 0; half < 2; half++)
+			for (const auto &[handle, name] : outside[half]) {
+				INFO("half " << half << " has " << name << " " << handle);
+				const auto same = outside[1 - half].find(handle);
+				REQUIRE(same != outside[1 - half].end());
+				CHECK(same->second == name);
+			}
 		CHECK(outside[0].size() > 10);
 		return town.Places();
 	}

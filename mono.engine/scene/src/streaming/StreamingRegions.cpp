@@ -12,6 +12,7 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
+#include <engine/scene/streaming/ShardGhosts.hpp>
 #include <engine/scene/streaming/StreamingRegions.hpp>
 #include <engine/scene/streaming/WorldShard.hpp>
 #include <engine/world/Postbox.hpp>
@@ -210,7 +211,8 @@ namespace engine::scene {
 		template <class Body> void EachRegionPlayer(const ecs::Store &store, Body &&body) {
 			static const ecs::ClassId players = ecs::Classes::Find(core::Name("Players"));
 			store.EachChild(ServiceOf(store, players), [&](Entity child) {
-				if (store.IsA(child, PlayerClass())) body(child);
+				// One in another shard is in no region here.
+				if (store.IsA(child, PlayerClass()) && !IsGhost(store, child)) body(child);
 			});
 		}
 

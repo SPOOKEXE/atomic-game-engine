@@ -1,11 +1,15 @@
+#include "ShardCalls.hpp"
+
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/streaming/ShardGhosts.hpp>
 #include <engine/script/RemoteEvent.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/ScriptCall.hpp>
+#include <engine/script/ShardRemotes.hpp>
 
 #include <algorithm>
 #include <deque>
@@ -204,6 +208,9 @@ namespace engine::script {
 			RemoteTraffic &traffic = Reach(call.World());
 			if (traffic.Open.size() >= REMOTE_FUNCTION_MAXIMUM_OPEN)
 				call.Raise("too many RemoteFunction calls are waiting for an answer");
+			// Shards ask the same players, so no two of them use one number.
+			traffic.LastQuestion =
+				std::max(traffic.LastQuestion, static_cast<uint64_t>(call.World().HandleBlock()) << 32);
 			question.Question = ++traffic.LastQuestion;
 			// Raises where the caller cannot wait, so nothing is sent for it.
 			call.AwaitAnswer(question.Question);
@@ -252,6 +259,7 @@ namespace engine::script {
 		ecs::Components::Register<RemoteTraffic>(
 			"script.RemoteTraffic", WriteTransientTraffic, ReadTransientTraffic
 		);
+		RegisterShardRemoteComponents();
 	}
 
 	void FireServerMethod(ScriptCall &call) {
@@ -360,53 +368,100 @@ namespace engine::script {
 		Drain(Reach(store).ToPlayers[player.Id], send);
 	}
 
+	namespace {
+		// @param passes Whether the other shards of a split world have to hear a request.
+		bool Accept(Store &store, std::span<const std::byte> message, Entity sender, bool passes) {
+			core::ByteReader reader(message);
+			const uint32_t magic = reader.ReadUInt32();
+			const uint16_t version = reader.ReadUInt16();
+			const uint8_t toServer = reader.ReadUInt8();
+			const uint8_t kindByte = reader.ReadUInt8();
+			const Entity event(reader.ReadUInt64());
+			const uint64_t question = reader.ReadUInt64();
+			if (reader.Failed() || magic != MAGIC || version != VERSION ||
+				kindByte > static_cast<uint8_t>(RemoteCallKind::Failure))
+				return false;
+			const auto kind = static_cast<RemoteCallKind>(kindByte);
+			if ((kind == RemoteCallKind::Fire) != (question == 0)) return false;
+
+			const bool fromPlayer = sender != ecs::NULL_ENTITY;
+			const size_t maximum =
+				fromPlayer ? REMOTE_EVENT_MAXIMUM_REQUEST_BYTES : REMOTE_EVENT_MAXIMUM_PUSH_BYTES;
+			const std::span<const std::byte> arguments = message.subspan(HEADER_BYTES);
+			if (toServer != (fromPlayer ? 1 : 0) || arguments.size() > maximum) return false;
+			if (fromPlayer) {
+				// An authority already has every event it will ever be asked for.
+				if (!store.Alive(sender) || !store.IsA(sender, scene::PlayerClass()) ||
+					!Carries(store, event, kind) || !Shared(store, event))
+					return false;
+			}
+			RemoteCall call{kind, question, event, sender, fromPlayer, nullptr};
+			// An answer is taken only for a question this end asked that peer, so a
+			// client cannot fill the queue with them.
+			if ((kind == RemoteCallKind::Answer || kind == RemoteCallKind::Failure) &&
+				!Settle(Reach(store), call))
+				// Another shard may have asked it.
+				return fromPlayer && passes && PassRequestOn(store, message, sender);
+			const bool answers = kind == RemoteCallKind::Answer || kind == RemoteCallKind::Failure;
+			if (fromPlayer && passes && !answers) (void)PassRequestOn(store, message, sender);
+
+			std::deque<RemoteCall> &arrived = Reach(store).Arrived;
+			if (fromPlayer) {
+				const auto held = [&](const RemoteCall &waiting) { return waiting.Sender == sender; };
+				// One client filling the queue costs that client its own oldest call.
+				if (static_cast<size_t>(std::ranges::count_if(arrived, held)) >=
+					REMOTE_EVENT_MAXIMUM_WAITING_PER_SENDER) {
+					const auto oldest = std::ranges::find_if(arrived, held);
+					const RemoteCall dropped = std::move(*oldest);
+					arrived.erase(oldest);
+					Refuse(store, dropped, true);
+				}
+			}
+			call.Arguments = std::make_shared<std::vector<std::byte>>(arguments.begin(), arguments.end());
+			Push(store, arrived, std::move(call), "the arrival queue");
+			return true;
+		}
+	}
+
 	bool AcceptRemoteEvent(Store &store, std::span<const std::byte> message, Entity sender) {
+		return Accept(store, message, sender, true);
+	}
+
+	bool AcceptShardRequest(Store &store, std::span<const std::byte> message, Entity sender) {
+		return sender != ecs::NULL_ENTITY && Accept(store, message, sender, false);
+	}
+
+	bool AcceptShardPush(Store &store, std::span<const std::byte> message, Entity player) {
 		core::ByteReader reader(message);
 		const uint32_t magic = reader.ReadUInt32();
 		const uint16_t version = reader.ReadUInt16();
 		const uint8_t toServer = reader.ReadUInt8();
-		const uint8_t kindByte = reader.ReadUInt8();
+		const uint8_t kind = reader.ReadUInt8();
 		const Entity event(reader.ReadUInt64());
 		const uint64_t question = reader.ReadUInt64();
-		if (reader.Failed() || magic != MAGIC || version != VERSION ||
-			kindByte > static_cast<uint8_t>(RemoteCallKind::Failure))
+		if (reader.Failed() || magic != MAGIC || version != VERSION || toServer != 0 ||
+			kind > static_cast<uint8_t>(RemoteCallKind::Failure) ||
+			(kind == static_cast<uint8_t>(RemoteCallKind::Fire)) != (question == 0) ||
+			message.size() - HEADER_BYTES > REMOTE_EVENT_MAXIMUM_PUSH_BYTES || !store.Alive(player) ||
+			!store.IsA(player, scene::PlayerClass()))
 			return false;
-		const auto kind = static_cast<RemoteCallKind>(kindByte);
-		if ((kind == RemoteCallKind::Fire) != (question == 0)) return false;
-
-		const bool fromPlayer = sender != ecs::NULL_ENTITY;
-		const size_t maximum =
-			fromPlayer ? REMOTE_EVENT_MAXIMUM_REQUEST_BYTES : REMOTE_EVENT_MAXIMUM_PUSH_BYTES;
-		const std::span<const std::byte> arguments = message.subspan(HEADER_BYTES);
-		if (toServer != (fromPlayer ? 1 : 0) || arguments.size() > maximum) return false;
-		if (fromPlayer) {
-			// An authority already has every event it will ever be asked for.
-			if (!store.Alive(sender) || !store.IsA(sender, scene::PlayerClass()) ||
-				!Carries(store, event, kind) || !Shared(store, event))
-				return false;
-		}
-		RemoteCall call{kind, question, event, sender, fromPlayer, nullptr};
-		// An answer is taken only for a question this end asked that peer, so a
-		// client cannot fill the queue with them.
-		if ((kind == RemoteCallKind::Answer || kind == RemoteCallKind::Failure) &&
-			!Settle(Reach(store), call))
-			return false;
-
-		std::deque<RemoteCall> &arrived = Reach(store).Arrived;
-		if (fromPlayer) {
-			const auto held = [&](const RemoteCall &waiting) { return waiting.Sender == sender; };
-			// One client filling the queue costs that client its own oldest call.
-			if (static_cast<size_t>(std::ranges::count_if(arrived, held)) >=
-				REMOTE_EVENT_MAXIMUM_WAITING_PER_SENDER) {
-				const auto oldest = std::ranges::find_if(arrived, held);
-				const RemoteCall dropped = std::move(*oldest);
-				arrived.erase(oldest);
-				Refuse(store, dropped, true);
-			}
-		}
-		call.Arguments = std::make_shared<std::vector<std::byte>>(arguments.begin(), arguments.end());
-		Push(store, arrived, std::move(call), "the arrival queue");
+		const auto arguments = message.subspan(HEADER_BYTES);
+		RemoteCall push{static_cast<RemoteCallKind>(kind), question, event};
+		push.Arguments = std::make_shared<std::vector<std::byte>>(arguments.begin(), arguments.end());
+		Push(store, Reach(store).ToPlayers[player.Id], std::move(push), "the queue to one player");
 		return true;
+	}
+
+	void TakeFarPushes(Store &store, const std::function<void(Entity, std::vector<std::byte>)> &body) {
+		const auto *traffic = store.Resource<RemoteTraffic>();
+		if (traffic == nullptr) return;
+		std::vector<uint64_t> far;
+		for (const auto &[player, calls] : traffic->ToPlayers)
+			if (!calls.empty() && scene::IsGhost(store, Entity{player})) far.push_back(player);
+		for (const uint64_t player : far) {
+			for (const RemoteCall &call : std::exchange(Reach(store).ToPlayers[player], {}))
+				body(Entity{player}, Frame(call, *call.Arguments));
+		}
 	}
 
 	std::vector<RemoteEventArrival>
@@ -465,6 +520,7 @@ namespace engine::script {
 				continue;
 			}
 			if (asks && !connected(call.Event, call.ToServer)) {
+				if (call.ToServer && IsKeptElsewhere(store)) continue;
 				held.push_back(std::move(call));
 				continue;
 			}

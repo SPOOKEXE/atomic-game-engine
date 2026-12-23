@@ -15,7 +15,7 @@ namespace engine::ecs {
 
 namespace engine::world {
 	// Maximum requests or replies admitted in one exchange round.
-	inline constexpr size_t MAXIMUM_TICK_EXCHANGE_MESSAGES = 256;
+	inline constexpr size_t MAXIMUM_TICK_EXCHANGE_MESSAGES = 1024;
 	// Maximum aggregate payload bytes admitted in one exchange round.
 	inline constexpr size_t MAXIMUM_TICK_EXCHANGE_BYTES = 1024 * 1024;
 

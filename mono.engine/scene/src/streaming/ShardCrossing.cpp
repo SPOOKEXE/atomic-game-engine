@@ -1,3 +1,6 @@
+#include "CommonRows.hpp"
+#include "ShardSets.hpp"
+
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
@@ -12,8 +15,6 @@
 #include <engine/scene/streaming/StreamingRegions.hpp>
 #include <engine/scene/streaming/WorldShard.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
-
-#include "ShardSets.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -117,9 +118,15 @@ namespace engine::scene {
 				offer.Handles.push_back(root.Id);
 				store.EachDescendant(root, [&](Entity below) { offer.Handles.push_back(below.Id); });
 			}
+			NotePassing(store, set.Roots, true);
+			const HandingOver passes(store);
 			std::vector<KeptCopy> copies;
-			for (const Entity root : set.Roots)
+			std::vector<KeptPlayer> players;
+			for (const Entity root : set.Roots) {
 				if (KeptCopy copy; CopyForGhost(store, root, copy)) copies.push_back(std::move(copy));
+				if (KeptPlayer copy; CopyPlayer(store, root, set.To, copy))
+					players.push_back(std::move(copy));
+			}
 			core::ByteWriter writer;
 			const bool sealed = offer.Handles.size() <= limits::HANDLES && store.Shelve(set.Roots, writer);
 			if (sealed && writer.Size() <= limits::BYTES) {
@@ -128,6 +135,8 @@ namespace engine::scene {
 				store.ResourceMutable<WorldShard>()->Sealed.push_back({offer.Handles, offer.Payload});
 				for (const KeptCopy &copy : copies)
 					LeaveGhost(store, copy, set.To);
+				for (const KeptPlayer &copy : players)
+					LeavePlayer(store, copy);
 				out.push_back(std::move(offer));
 				continue;
 			}
@@ -146,9 +155,10 @@ namespace engine::scene {
 	}
 
 	void ReleaseSealedSets(ecs::Store &store) {
-		auto *shard = store.ResourceMutable<WorldShard>();
+		const auto *shard = store.Resource<WorldShard>();
 		if (shard == nullptr || shard->Sealed.empty()) return;
-		for (const SealedSet &set : std::exchange(shard->Sealed, {})) {
+		const HandingOver passes(store);
+		for (const SealedSet &set : std::exchange(store.ResourceMutable<WorldShard>()->Sealed, {})) {
 			// The ghosts it left.
 			WithdrawInstances(store, EntitiesOf(set.Handles));
 			core::ByteReader reader(set.Bytes);
@@ -166,7 +176,11 @@ namespace engine::scene {
 		if (!transfer.Arriving)
 			std::erase_if(handles, [&](Entity handle) { return store.Has<ShardGhost>(handle); });
 		// Whatever is live here is from before this entry, whichever way it went.
-		WithdrawInstances(store, handles);
+		{
+			NotePassing(store, handles, !transfer.Arriving);
+			const HandingOver passes(store);
+			WithdrawInstances(store, handles);
+		}
 		if (transfer.Arriving) {
 			ExpectInstances(store, handles);
 			core::ByteReader reader(transfer.Payload);
@@ -176,6 +190,7 @@ namespace engine::scene {
 				return false;
 			}
 			Admitted(store, handles, roots);
+			NotePassing(store, roots, false);
 			ShowAgain(store, handles);
 			core::Metrics::Count("shard.crossings.in", 1.0);
 		} else {

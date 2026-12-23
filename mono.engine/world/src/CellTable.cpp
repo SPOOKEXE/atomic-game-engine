@@ -77,11 +77,14 @@ namespace engine::world {
 	}
 
 	std::optional<uint32_t> CellTable::ShardOf(core::Name world) const {
-		if (!world.IsValid() || Revision_ == 0) return std::nullopt;
-		if (world == World_) return 0;
-		const auto shard = ShardNumberOf(world.Text());
-		if (!shard || *shard >= ShardCount() || ShardedWorldOf(world.Text()) != World_.Text())
-			return std::nullopt;
+		return world.IsValid() ? ShardNamed(world.Text()) : std::nullopt;
+	}
+
+	std::optional<uint32_t> CellTable::ShardNamed(std::string_view world) const {
+		if (world.empty() || Revision_ == 0) return std::nullopt;
+		if (world == World_.Text()) return 0;
+		const auto shard = ShardNumberOf(world);
+		if (!shard || *shard >= ShardCount() || ShardedWorldOf(world) != World_.Text()) return std::nullopt;
 		return shard;
 	}
 

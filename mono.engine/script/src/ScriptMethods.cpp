@@ -110,6 +110,7 @@
 #include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
+#include <engine/scene/streaming/ShardCommons.hpp>
 #include <engine/script/DataModel.hpp>
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/LocalizationService.hpp>
@@ -369,7 +370,7 @@ namespace engine::script {
 
 			std::vector<ecs::Entity> players;
 			store.EachChild(call.Subject(), [&](ecs::Entity child) {
-				if (store.IsA(child, player)) {
+				if (store.IsA(child, player) && !scene::IsHeldForSpawn(store, child)) {
 					players.push_back(child);
 				}
 			});
