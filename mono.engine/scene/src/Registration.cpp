@@ -108,6 +108,7 @@
 #include <engine/scene/vehicles/Vehicles.hpp>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstddef>
@@ -357,6 +358,34 @@ namespace engine::scene {
 				keypoints[index].Joint = reader.ReadUInt16();
 				keypoints[index].Reserved[0] = 0;
 				keypoints[index].Reserved[1] = 0;
+			}
+		}
+
+		// The row as it lies in memory: it holds no name and has no padding.
+		void WriteAnimationTracks(core::ByteWriter &writer, const void *source, size_t count) {
+			writer.WriteRaw(source, count * sizeof(AnimationTrack));
+		}
+
+		// A priority picks one of a few layers and a flag is a `bool`, so a byte that is
+		// neither is refused before it becomes one.
+		void ReadAnimationTracks(core::ByteReader &reader, void *destination, size_t count) {
+			auto *tracks = static_cast<AnimationTrack *>(destination);
+			for (size_t index = 0; index < count; index++) {
+				std::array<uint8_t, sizeof(AnimationTrack)> bytes{};
+				reader.ReadRaw(bytes.data(), bytes.size());
+				bool valid =
+					bytes[offsetof(AnimationTrack, Priority)] <= uint8_t(AnimationPriority::Override) &&
+					bytes[offsetof(AnimationTrack, BlendMode)] <= uint8_t(AnimationBlendMode::Additive);
+				for (const size_t flag :
+					 {offsetof(AnimationTrack, Looped),
+					  offsetof(AnimationTrack, Playing),
+					  offsetof(AnimationTrack, Stopping),
+					  offsetof(AnimationTrack, InPlace),
+					  offsetof(AnimationTrack, Inertial)})
+					valid = valid && bytes[flag] <= 1;
+				if (!valid) reader.Fail();
+				if (reader.Failed()) return;
+				tracks[index] = std::bit_cast<AnimationTrack>(bytes);
 			}
 		}
 
@@ -4164,7 +4193,9 @@ namespace engine::scene {
 		// predicting the same field rather than needing a second one. Nothing new
 		// has to be stored for the v0.24 decision to go either way.
 		ecs::Components::Register<Animator>("scene.Animator");
-		ecs::Components::Register<AnimationTrack>("scene.AnimationTrack");
+		ecs::Components::Register<AnimationTrack>(
+			"scene.AnimationTrack", WriteAnimationTracks, ReadAnimationTracks
+		);
 		// Studio's preview pose. Registered here so its first install after the
 		// table is sealed does not register it late; it is never written.
 		ecs::Components::Register<AnimationPreview>("scene.AnimationPreview");
