@@ -405,11 +405,28 @@ namespace unified {
 			Note(result, "walk_corrections", static_cast<double>(walked.Corrections));
 			Note(result, "walk_furthest", walked.Furthest);
 			Note(result, "walk_snaps", static_cast<double>(walked.Snaps));
+			for (const auto &link : host.Server->Links())
+				Note(
+					result,
+					"walk_inputs_filled",
+					static_cast<double>(host.Server->Authority().StatusOf(link.Client).InputsFilled)
+				);
 			// The server walks on with the last move it has, so a lost one shows as a
-			// correction until it was sent again. That is never a second of walking,
-			// and a link that loses nothing has none worth seeing.
+			// correction until a later datagram brings it again. That is never a second of
+			// walking, and a link that loses nothing has none worth seeing. A link that loses
+			// one in ten or more also loses what is sent again. A sender learns of a loss a
+			// round trip later, so a move lost twice cannot arrive sooner than after two and a
+			// half, and the client hears of it after three.
 			constexpr float WALK_SPEED = 16.0f;
-			Expect(result, walked.Furthest < WALK_SPEED, "a correction was over a second of walking");
+			constexpr float HEAVY_LOSS = 0.1f;
+			double longest = 1.0;
+			if (profile.Up.LossChance >= HEAVY_LOSS)
+				longest = std::max(
+					longest,
+					3.0 * (profile.Up.LatencySeconds + profile.Up.JitterSeconds +
+						   profile.Down.LatencySeconds + profile.Down.JitterSeconds)
+				);
+			Expect(result, walked.Furthest < WALK_SPEED * longest, "a lost move was corrected too late");
 			if (profile.Up.LossChance <= 0.0f && profile.Down.LossChance <= 0.0f)
 				Expect(
 					result,
