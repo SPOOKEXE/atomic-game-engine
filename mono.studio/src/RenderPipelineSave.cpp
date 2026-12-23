@@ -359,6 +359,15 @@ namespace studio {
 				return false;
 			}
 
+			// Where a node stands among the document's: its own place, or the one a
+			// subsystem took over from the passes it holds. Nothing for any other new node.
+			static std::optional<double> PlaceOf(const Node &node) {
+				if (node.Authored != NONE) return static_cast<double>(node.Authored);
+				const auto place = node.Held->Params.find(PLACE_HINT);
+				if (place == node.Held->Params.end()) return std::nullopt;
+				return place->second.AsNumber(0.0);
+			}
+
 			bool NameResources() {
 				for (const RenderPipelineBoundaryPort &port : Inputs)
 					AddOutput(NONE, std::string(port.Name.Text()), port.Loaded);
@@ -366,7 +375,10 @@ namespace studio {
 				for (size_t index = 0; index < Nodes.size(); index++)
 					documentOrder[index] = index;
 				std::stable_sort(documentOrder.begin(), documentOrder.end(), [&](size_t left, size_t right) {
-					return Nodes[left].Authored < Nodes[right].Authored;
+					// Writers of one image run in this order, so a new subsystem has to be
+					// where its passes were and not behind those that follow them.
+					constexpr double last = std::numeric_limits<double>::infinity();
+					return PlaceOf(Nodes[left]).value_or(last) < PlaceOf(Nodes[right]).value_or(last);
 				});
 				for (const size_t index : documentOrder) {
 					const Node &node = Nodes[index];
@@ -610,11 +622,9 @@ namespace studio {
 				}
 				std::vector<bool> ranked(Nodes.size());
 				for (size_t index = 0; index < Nodes.size(); index++) {
-					ranked[index] = Nodes[index].Authored != NONE;
-					const auto place = Nodes[index].Held->Params.find(PLACE_HINT);
-					if (ranked[index] || place == Nodes[index].Held->Params.end()) continue;
-					ranked[index] = true;
-					key[index].second = place->second.AsNumber(0.0);
+					const std::optional<double> place = PlaceOf(Nodes[index]);
+					ranked[index] = place.has_value();
+					if (place) key[index].second = *place;
 				}
 				const auto settle = [&](bool before) {
 					const std::vector<bool> fixed = ranked;

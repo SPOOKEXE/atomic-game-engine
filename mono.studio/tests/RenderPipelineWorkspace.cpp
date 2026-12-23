@@ -247,9 +247,67 @@ TEST_CASE("make subsystem and expand keep the frame", "[studio][pipeline]") {
 	}
 	SECTION("composites of the frame") {
 		const std::string flat = Frame(DefaultPbrDocument(), panel.Profiles);
-		panel.Makes({"lighting", "atmosphere", "translucency"}, "shade");
+		// Water runs between them and changes the depth both sides read.
+		CHECK_FALSE(panel.Work.MakeSubsystem(
+			std::vector<std::string>{"lighting", "atmosphere", "translucency"}, Name("around-water")
+		));
+		CHECK(panel.Work.Status.find("select the passes between them as well") != std::string::npos);
+		panel.Makes({"lighting", "water", "atmosphere", "translucency"}, "shade");
 		panel.Saves();
 		CHECK(Frame(*panel.Profiles.Find(FRAME), panel.Profiles) == flat);
+	}
+	SECTION("every run of neighbouring composites of the frame") {
+		// Each writes some images in place, so a run has to hand on the right state of them.
+		const std::vector<std::string> parts{
+			"geometry", "lighting", "water", "atmosphere", "translucency", "post"
+		};
+		for (size_t first = 0; first < parts.size(); first++)
+			for (size_t last = first; last < parts.size(); last++) {
+				INFO(parts[first] << " to " << parts[last]);
+				Panel fresh;
+				const std::string flat = Frame(DefaultPbrDocument(), fresh.Profiles);
+				fresh.Makes({parts.begin() + first, parts.begin() + last + 1}, "run");
+				fresh.Saves();
+				CHECK(Frame(*fresh.Profiles.Find(FRAME), fresh.Profiles) == flat);
+				REQUIRE(fresh.Work.Expand("run"));
+				fresh.Saves();
+				CHECK(Frame(*fresh.Profiles.Find(FRAME), fresh.Profiles) == flat);
+			}
+	}
+	SECTION("one pass of a chain that draws on one image") {
+		for (const auto &[part, pass] : std::vector<std::pair<const char *, const char *>>{
+				 {"post", "tonemap"},
+				 {"translucency", "transparent"},
+				 {"translucency", "highlights"},
+				 {"translucency", "water-underwater"}
+			 }) {
+			INFO(part << ", " << pass);
+			Panel fresh;
+			const std::string flat = Frame(DefaultPbrDocument(), fresh.Profiles);
+			REQUIRE(fresh.Work.Enter(part));
+			fresh.Makes({pass}, "link");
+			fresh.Saves();
+			CHECK(Frame(DefaultPbrDocument(), fresh.Profiles) == flat);
+		}
+	}
+	SECTION("water, which changes the image and both depths in place") {
+		const std::string flat = Frame(DefaultPbrDocument(), panel.Profiles);
+		REQUIRE(panel.Work.Expand("water"));
+		panel.Saves();
+		CHECK(Frame(*panel.Profiles.Find(FRAME), panel.Profiles) == flat);
+		panel.Makes({"water-simulate", "water-surface"}, "lake");
+		panel.Saves();
+		CHECK(Frame(*panel.Profiles.Find(FRAME), panel.Profiles) == flat);
+
+		// An edit inside goes to the new subsystem and moves nothing else.
+		REQUIRE(panel.Work.Enter("lake"));
+		panel.Set("water-surface", "enabled", ang::Value(false));
+		panel.Saves();
+		std::string off = flat;
+		const size_t at = off.find("water-surface\n");
+		REQUIRE(at != std::string::npos);
+		off.insert(at + std::string_view("water-surface").size(), " off");
+		CHECK(Frame(*panel.Profiles.Find(FRAME), panel.Profiles) == off);
 	}
 	SECTION("a setting aimed inside follows its node") {
 		panel.Profiles.Set(FRAME, [] {
