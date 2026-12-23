@@ -76,7 +76,8 @@ Windows, Engine, Foliage opens the brush.
 A dab plants the level it points at. Under a roof, a bridge or in a cave it stays
 under what is overhead, and it plants neither inside solid parts nor below them. In
 the open, ground up to half a radius above the point belongs to the dab too, so a
-wide brush beside a low roof also plants the roof.
+wide brush beside a low roof also plants the roof. Under a roof that slopes with the
+ground, one dab covers less on the uphill side. Another dab further up fills it.
 
 A field holds up to 1,048,576 plants in 2,048 batches. The panel says so when a
 stroke did not fit.

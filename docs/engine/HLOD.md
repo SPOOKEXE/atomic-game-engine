@@ -23,9 +23,20 @@ change because of it.
 A bake is one undo step. It writes meshes and pictures below `baked/cells/<world>/`
 in the content store. A file is named after its bytes, so a proxy that changed is a
 new file and the old one stays: a world saved earlier, an undo step or another game
-with a world of the same name may still ask for it. Nothing deletes old files. They
-take about 1 MiB each. When you delete them by hand, `Validate` counts the ones this
-world misses, and `Bake proxies` makes those again.
+with a world of the same name may still ask for it. The bundles that hold the cells
+themselves are kept in the same way. `cdn` publishes them all, but a cell brings only
+the newest files of its neighbours to a player.
+
+Nothing deletes old files, so the folder grows with each bake that changed
+something. What you may delete by hand:
+
+- Proxy files, which end in `.amesh` and `.atex`, about 1 MiB for each changed cell
+  and bake. Once they are gone, `Validate` counts the ones this world misses, and
+  `Bake proxies` makes those again. Another game that shares the store has to do the
+  same.
+- Not the bundles, which end in `.acell`. The document of a saved game that streams
+  leaves its cells out, so a bundle can be the only copy of what stood there. There is
+  no command yet that says which bundles no saved game uses.
 
 Splitting or merging cells removes the baked proxies, because they are of cells
 that are gone, and starts a new bake. Undo brings the old ones back.
