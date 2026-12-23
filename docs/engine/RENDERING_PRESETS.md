@@ -25,7 +25,8 @@ game:GetService("Lighting").RenderingProfile = "Ray Traced Quality"
   leaves the world its own setting. A name nothing answers to is warned about in the log.
   The world is then drawn with the game's own `Default PBR`, or without one the first of
   the game's frames by name, or without any the engine's `Default PBR`.
-- A server script sets it for everyone. A `LocalScript` cannot set it yet.
+- A `LocalScript` sets it for its own player alone, as a graphics menu does. The choice
+  stands whatever the server says later, until the script sets an empty name.
 - `client --rendering-profile "Path Traced"` draws every world that way on one machine.
 - Studio lists the shipped frames beside the universe's own in the viewport's pipeline
   picker and in the render pipeline panel, where one can be opened and copied.
@@ -39,9 +40,7 @@ hold either. A setting for a node inside a subgraph names the node last:
 set "indirect" "off" "ray-trace"
 ```
 
-`RayTracedCourtyard` is a yard to compare them in. Pick the frame with
-`--rendering-profile`: its key E should step to the next, but a `LocalScript` reads the key,
-so it does nothing yet.
+`RayTracedCourtyard` is a yard to compare them in: E steps to the next.
 
 What each profile costs in time and memory, in a small scene or over a large view, has not
 been measured yet.

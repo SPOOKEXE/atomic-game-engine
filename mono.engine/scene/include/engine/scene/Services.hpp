@@ -156,6 +156,14 @@ namespace engine::scene {
 		core::Name Profile;
 	};
 
+	// Resource: the frame a script on a joined machine picked for that machine alone,
+	// before the one the server sends. An empty name is no choice. Never saved or sent.
+	//
+	// @since v0.28
+	struct LocalRenderingProfile {
+		core::Name Profile;
+	};
+
 	// What `Players` holds that no other service does.
 	//
 	// **A component of its own rather than fields on `ServiceComponent`**, for
@@ -423,7 +431,8 @@ namespace engine::scene {
 	// @return The service instance.
 	ecs::Entity StarterPlayerOf(const ecs::Store &store);
 
-	// `Lighting.RenderingProfile`, or an empty name when nothing chose one.
+	// `Lighting.RenderingProfile`, or an empty name when nothing chose one. On a joined
+	// machine its own `LocalRenderingProfile` goes first.
 	//
 	// @param store The world.
 	// @return The frame's name.
