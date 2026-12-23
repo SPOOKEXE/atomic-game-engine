@@ -32,7 +32,7 @@
 #include <unordered_map>
 #include <vector>
 
-TEST_SUITE_ID("engine.scene.terrain");
+TEST_SUITE_ID("engine.scene.smoothterrain");
 TEST_TIER("fast");
 
 using namespace engine;
