@@ -20,11 +20,14 @@ namespace engine::world {
 		}
 	}
 
-	bool Driver::Distribute(const CellTable &table, ShardOpener opener) {
+	bool Driver::Distribute(
+		const CellTable &table, ShardOpener opener, std::optional<std::vector<LoadedInstance>> loaded
+	) {
 		if (!Settings_.CoordinateHostTicks || table.Revision() == 0 || TableOf(table.World()) != nullptr)
 			return false;
 		DistributedWorld &world = Distributed.emplace_back();
 		world.Table = table;
+		if (loaded) world.Log.SetLoaded(std::move(*loaded));
 		for (uint32_t shard = 0; shard < table.ShardCount(); shard++)
 			world.Shards.emplace_back().World = table.NameOf(shard);
 		// A shard may be opened ahead of its first grant to find out whether it can be,

@@ -19,9 +19,11 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace engine::core {
@@ -133,6 +135,14 @@ namespace engine::world {
 		Full,
 	};
 
+	// Something the world was loaded with that stood in a cell.
+	struct LoadedInstance {
+		uint64_t Handle = 0;
+		// That cell, and the shard that had it then.
+		CellUnit Unit;
+		uint32_t Shard = 0;
+	};
+
 	// The driver's record of what has gone from shard to shard in one world.
 	class ShardTransferLog {
 	  public:
@@ -144,11 +154,15 @@ namespace engine::world {
 		// Says which shard mints from a block of handles from now on.
 		void GrantBlock(uint32_t block, uint32_t shard);
 
+		// Says what was loaded in which cell. Without it what was loaded is taken on the
+		// word of the shard that offers it.
+		void SetLoaded(std::vector<LoadedInstance> loaded);
+
 		// Decides about one offer, and records it when it is taken.
 		//
 		// A handle belongs to the shard it last went to. One that never went anywhere
-		// belongs to the shard that mints from its block, and what every shard loaded
-		// is taken on the word of the shard that offers it.
+		// belongs to the shard that mints from its block, and what every shard loaded to
+		// the one whose cell it was in, or the home shard's. See `SetLoaded`.
 		ShardVerdict Admit(uint32_t from, ShardOffer &&offer);
 
 		// The same for a whole cell. Its bytes are not counted with the others.
@@ -241,6 +255,9 @@ namespace engine::world {
 			return entry.Payload.size() + entry.Handles.size() * sizeof(uint64_t) + sizeof(Entry);
 		}
 		std::optional<uint32_t> OwnerOf(uint64_t handle) const;
+		// Whether a shard may have something that was loaded and never went anywhere. One
+		// that was given the cell and starts from the file has what was in it.
+		bool MayHaveLoaded(uint32_t shard, uint64_t handle) const;
 		static void Raise(std::vector<uint64_t> &marks, uint32_t shard, uint64_t value);
 
 		size_t ByteLimit;
@@ -252,6 +269,9 @@ namespace engine::world {
 		std::unordered_map<uint64_t, uint32_t> Owners;
 		// The shard that mints from each block, by block.
 		std::vector<std::optional<uint32_t>> Blocks;
+		// By handle, and the cells that went to another shard than had them then.
+		std::optional<std::vector<LoadedInstance>> Loaded;
+		std::set<std::pair<CellUnit, uint32_t>> Given;
 		// For each shard, the newest entry of it, and the newest that was dropped.
 		std::vector<uint64_t> Newest;
 		std::vector<uint64_t> Dropped;

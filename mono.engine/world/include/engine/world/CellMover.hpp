@@ -87,6 +87,7 @@ namespace engine::world {
 		Refused,
 	};
 
+	// What a host says to one command.
 	struct CellMoveAnswer {
 		std::string World;
 		uint64_t Move = 0;
@@ -146,6 +147,7 @@ namespace engine::world {
 	// The driver's list of cells to move in one world, and how far the first has got.
 	class CellMover {
 	  public:
+		// One cell somebody asked to have moved.
 		struct Order {
 			uint64_t Number = 0;
 			CellUnit Unit;

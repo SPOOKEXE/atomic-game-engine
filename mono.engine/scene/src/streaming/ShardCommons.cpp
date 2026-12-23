@@ -299,14 +299,7 @@ namespace engine::scene {
 					return scratch.ClassOf(row).IsValid() && scratch.ParentOf(row) == NULL_ENTITY;
 				}))
 				return false;
-			bool finite = true;
-			scratch.Each<const Transform>([&](Entity, const Transform &placed) {
-				finite = finite && IsFiniteVector(placed.Frame.Position);
-			});
-			scratch.Each<const Motion>([&](Entity, const Motion &motion) {
-				finite = finite && IsFiniteVector(motion.Linear) && IsFiniteVector(motion.Angular);
-			});
-			return finite;
+			return HasSoundBodies(scratch);
 		}
 
 		enum class Placed : uint8_t { Done, Refused, NoParent };

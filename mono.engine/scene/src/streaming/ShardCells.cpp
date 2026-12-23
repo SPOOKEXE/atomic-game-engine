@@ -58,7 +58,7 @@ namespace engine::scene {
 			SealedCell cell;
 			for (double &axis : cell.Origin) {
 				axis = reader.ReadDouble();
-				if (!std::isfinite(axis)) return std::nullopt;
+				if (!IsOriginAxis(axis)) return std::nullopt;
 			}
 			const uint32_t size = reader.ReadUInt32();
 			if (reader.Failed() || size != reader.Remaining()) return std::nullopt;
@@ -164,16 +164,10 @@ namespace engine::scene {
 		core::ByteReader reader(cell->Contents);
 		std::vector<Entity> roots;
 		if (!scratch.Unshelve(reader, roots) || !reader.AtEnd()) return false;
-		bool good = std::ranges::all_of(cell->Instances, [&](Entity instance) {
-			return scratch.ClassOf(instance).IsValid();
-		});
-		scratch.Each<const Transform>([&](Entity, const Transform &placed) {
-			good = good && IsFiniteVector(placed.Frame.Position);
-		});
-		scratch.Each<const Motion>([&](Entity, const Motion &motion) {
-			good = good && IsFiniteVector(motion.Linear) && IsFiniteVector(motion.Angular);
-		});
-		return good;
+		return std::ranges::all_of(
+				   cell->Instances, [&](Entity instance) { return scratch.ClassOf(instance).IsValid(); }
+			   ) &&
+			   HasSoundBodies(scratch);
 	}
 
 	std::optional<std::vector<uint64_t>> ListShardCell(std::span<const std::byte> bytes) {

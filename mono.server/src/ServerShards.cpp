@@ -118,8 +118,10 @@ namespace server {
 			PrepareProjectWorld(here.front());
 		}
 		// All of them were read from one document, so any one has every group.
-		(void)Worlds().Enter(here.front(), [this](ecs::Store &store) {
+		std::vector<world::LoadedInstance> loaded;
+		(void)Worlds().Enter(here.front(), [&](ecs::Store &store) {
 			(void)Split->PlaceGroups(scene::StreamingSpaceOf(store));
+			loaded = game::LoadedInCells(store, *Split);
 		});
 		// Told now and once, where a host would be started again for it forever.
 		const bool opened = std::ranges::all_of(here, [this](const world::WorldId id) {
@@ -129,7 +131,7 @@ namespace server {
 		});
 		if (trial && Worlds().Destroy(here.front()) != world::WorldStatus::Ok) return false;
 		Driver_->SetShardTransfers(scene::ShardTransfers());
-		return opened && Driver_->Distribute(*Split, ShardOpening());
+		return opened && Driver_->Distribute(*Split, ShardOpening(), std::move(loaded));
 	}
 
 	std::optional<uint64_t>

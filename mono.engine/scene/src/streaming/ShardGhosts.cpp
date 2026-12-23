@@ -242,14 +242,7 @@ namespace engine::scene {
 					return scratch.ClassOf(row).IsValid();
 				}))
 				return false;
-			bool finite = true;
-			scratch.Each<const Transform>([&](Entity, const Transform &placed) {
-				finite = finite && IsFiniteVector(placed.Frame.Position);
-			});
-			scratch.Each<const Motion>([&](Entity, const Motion &motion) {
-				finite = finite && IsFiniteVector(motion.Linear) && IsFiniteVector(motion.Angular);
-			});
-			return finite;
+			return HasSoundBodies(scratch);
 		}
 
 		bool SameValue(const ecs::TypeDescriptor &type, const void *left, const void *right) {
@@ -646,11 +639,8 @@ namespace engine::scene {
 				pose.Moves = moves == 1;
 				pose.Linear = ReadOne<core::Vector3>(reader);
 				pose.Angular = ReadOne<core::Vector3>(reader);
-				const core::CFrame &frame = pose.Frame;
-				const float length = frame.QuaternionX * frame.QuaternionX + frame.QuaternionY * frame.QuaternionY +
-									 frame.QuaternionZ * frame.QuaternionZ + frame.QuaternionW * frame.QuaternionW;
-				if (moves > 1 || !IsFiniteVector(pose.Frame.Position) || !(std::abs(length - 1.0f) < 0.1f) ||
-					!IsFiniteVector(pose.Linear) || !IsFiniteVector(pose.Angular))
+				if (moves > 1 || !IsSoundFrame(pose.Frame) || !IsFiniteVector(pose.Linear) ||
+					!IsFiniteVector(pose.Angular))
 					return std::nullopt;
 				answer.Poses.push_back(pose);
 			}

@@ -2,9 +2,11 @@
 
 // What `ShardCrossing.cpp` asks of the lists `CellSimulation.cpp` keeps.
 
+#include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/world/CellMover.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <cmath>
 #include <cstddef>
@@ -27,6 +29,21 @@ namespace engine::scene {
 	inline bool IsFiniteVector(const core::Vector3 &value) {
 		return std::isfinite(value.X) && std::isfinite(value.Y) && std::isfinite(value.Z);
 	}
+
+	// The same for where it stands and how it is turned.
+	inline bool IsSoundFrame(const core::CFrame &frame) {
+		const float length = frame.QuaternionX * frame.QuaternionX + frame.QuaternionY * frame.QuaternionY +
+							 frame.QuaternionZ * frame.QuaternionZ + frame.QuaternionW * frame.QuaternionW;
+		return IsFiniteVector(frame.Position) && std::abs(length - 1.0f) < 0.1f;
+	}
+	// The same for one axis of the place a cell was stored at.
+	inline bool IsOriginAxis(double axis) {
+		return std::abs(axis) <= static_cast<double>(world::MAXIMUM_ORIGIN_STEPS) *
+									 static_cast<double>(world::MAXIMUM_ORIGIN_STEP);
+	}
+	// Whether everything in a store that was read from a neighbour stands and moves so
+	// that physics can work with it. In ShardCrossing.cpp.
+	bool HasSoundBodies(ecs::Store &store);
 
 	// Subtrees that joints connect and that are past the border of this shard.
 	struct LeavingSet {

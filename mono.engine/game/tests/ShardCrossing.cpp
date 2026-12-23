@@ -3,6 +3,7 @@
 // `mono.server` proves the same with processes.
 
 #include "ShardRig.hpp"
+#include "SpoiledFrame.hpp"
 
 #include <engine/core/Bytes.hpp>
 #include <engine/ecs/Attributes.hpp>
@@ -34,6 +35,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 TEST_SUITE_ID("engine.game.shardcrossing")
@@ -257,6 +259,9 @@ TEST_CASE("a set crosses whole, and what cannot is put back where it was", "[gam
 		wrong.Payload.resize(size);
 		CHECK_FALSE(callbacks.Check(wrong));
 	}
+	wrong = out[0];
+	wrong.Payload = spoiled_frame::WithoutRotation(out[0].Payload, {4.0f, 5.0f, 5.0f});
+	CHECK_FALSE(callbacks.Check(wrong));
 
 	const ShardTransfer left{"Town", 1, false, out[0].Handles, {}};
 	const ShardTransfer came{"Town~1", 1, true, out[0].Handles, out[0].Payload};
@@ -282,6 +287,28 @@ TEST_CASE("a set crosses whole, and what cannot is put back where it was", "[gam
 	REQUIRE(callbacks.Take(back, ShardTransfer{"Town", 2, true, out[0].Handles, out[0].Payload}));
 	CHECK(back.ClassOf(first).IsValid());
 	CHECK(callbacks.Applied(back) == 2);
+	// A checkpoint that puts the spawn or a cell where nothing can be is not one.
+	const auto loads = [&] {
+		core::ByteWriter written;
+		REQUIRE(back.Save(written));
+		core::ByteReader again(written.Bytes());
+		return Store("Town").Load(again);
+	};
+	REQUIRE(loads());
+	scene::WorldShard &opened = *back.ResourceMutable<scene::WorldShard>();
+	const CFrame spawn = std::exchange(opened.Spawn, CFrame(Vector3{std::nanf(""), 0.0f, 0.0f}));
+	CHECK_FALSE(loads());
+	opened.Spawn = spawn;
+	scene::CellActivities &cells = *back.ResourceMutable<scene::CellActivities>();
+	if (cells.Cells.empty()) cells.Cells.push_back({.Coordinate = {9, 0, 9}});
+	REQUIRE(loads());
+	cells.Cells.front().Origin[1] = 1e300;
+	CHECK_FALSE(loads());
+	cells.Cells.front().Origin[1] = 0.0;
+	cells.Origin[1] = -1e300;
+	CHECK_FALSE(loads());
+	cells.Origin[1] = 0.0;
+	REQUIRE(loads());
 
 	// Regions made later in two shards never have one number.
 	std::set<uint32_t> numbers;

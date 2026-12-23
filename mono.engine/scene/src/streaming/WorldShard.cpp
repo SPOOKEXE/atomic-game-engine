@@ -1,3 +1,5 @@
+#include "ShardSets.hpp"
+
 #include <engine/core/Bytes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
@@ -52,7 +54,8 @@ namespace engine::scene {
 				const uint64_t applied = reader.ReadUInt64();
 				const uint64_t openedAt = reader.ReadUInt64();
 				const uint32_t sets = reader.ReadUInt32();
-				if (!table || shard >= table->ShardCount() || sets > world::shard_transfer_limits::OFFERS) {
+				if (!table || shard >= table->ShardCount() || !IsSoundFrame(spawn) ||
+					sets > world::shard_transfer_limits::OFFERS) {
 					reader.Fail();
 					return;
 				}

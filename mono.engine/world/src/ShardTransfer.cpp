@@ -67,6 +67,18 @@ namespace engine::world {
 		return block < Blocks.size() ? Blocks[block] : std::nullopt;
 	}
 
+	void ShardTransferLog::SetLoaded(std::vector<LoadedInstance> loaded) {
+		std::ranges::sort(loaded, {}, &LoadedInstance::Handle);
+		Loaded = std::move(loaded);
+	}
+
+	bool ShardTransferLog::MayHaveLoaded(uint32_t shard, uint64_t handle) const {
+		if (!Loaded) return true;
+		const auto known = std::ranges::lower_bound(*Loaded, handle, {}, &LoadedInstance::Handle);
+		if (known == Loaded->end() || known->Handle != handle) return shard == 0;
+		return known->Shard == shard || Given.contains({known->Unit, shard});
+	}
+
 	ShardVerdict ShardTransferLog::Admit(uint32_t from, ShardOffer &&offer) {
 		if (offer.To == from || offer.To >= cell_table_limits::SHARDS || offer.Payload.empty() ||
 			offer.Payload.size() > shard_transfer_limits::BYTES ||
@@ -122,7 +134,8 @@ namespace engine::world {
 		for (const uint64_t handle : entry.Handles) {
 			const bool loaded = ecs::Store::HandleBlockOf(ecs::Entity{handle}) == 0;
 			const std::optional<uint32_t> owner = OwnerOf(handle);
-			if (owner ? *owner != entry.From : !loaded) return ShardVerdict::Refused;
+			if (owner ? *owner != entry.From : !loaded || !MayHaveLoaded(entry.From, handle))
+				return ShardVerdict::Refused;
 			fresh += Owners.contains(handle) ? 0 : 1;
 		}
 		entry.Sequence = Next;
@@ -133,6 +146,7 @@ namespace engine::world {
 		Raise(Newest, entry.From, Next);
 		Raise(Newest, entry.To, Next);
 		HeldBytes += SizeOf(entry);
+		if (entry.Cell) Given.emplace(*entry.Cell, entry.To);
 		Kept.push_back(std::move(entry));
 		Next++;
 		return ShardVerdict::Accepted;

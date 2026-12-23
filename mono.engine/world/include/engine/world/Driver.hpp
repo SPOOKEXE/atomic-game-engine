@@ -287,9 +287,15 @@ namespace engine::world {
 		// @param table  Who owns what. The driver keeps it and is the only writer.
 		// @param opener Opens the shards this process holds. A host needs its own,
 		//               given to `TickExchangeHost::SetShardOpener`.
+		// @param loaded What was loaded in which cell, from `game::LoadedInCells`. Without
+		//               it a shard is believed about what the file had.
 		// @return False without `DriverSettings::CoordinateHostTicks`, or for a
 		//         world that is distributed already.
-		bool Distribute(const CellTable &table, ShardOpener opener);
+		bool Distribute(
+			const CellTable &table,
+			ShardOpener opener,
+			std::optional<std::vector<LoadedInstance>> loaded = std::nullopt
+		);
 
 		// Installs what moves instances between shards, for the shards of this process
 		// and for the checks before a decision. A host needs its own, given to

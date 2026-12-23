@@ -203,6 +203,17 @@ namespace engine::scene {
 		return true;
 	}
 
+	bool HasSoundBodies(ecs::Store &store) {
+		bool sound = true;
+		store.Each<const Transform>([&](Entity, const Transform &placed) {
+			sound = sound && IsSoundFrame(placed.Frame);
+		});
+		store.Each<const Motion>([&](Entity, const Motion &motion) {
+			sound = sound && IsFiniteVector(motion.Linear) && IsFiniteVector(motion.Angular);
+		});
+		return sound;
+	}
+
 	bool CheckShardOffer(const world::ShardOffer &offer) {
 		if (offer.Handles.empty() || offer.Handles.size() > world::shard_transfer_limits::HANDLES) return false;
 		// Read into a world of its own, so what is wrong with it shows here.
@@ -221,14 +232,7 @@ namespace engine::scene {
 				return scratch.ClassOf(handle).IsValid();
 			}))
 			return false;
-		bool finite = true;
-		scratch.Each<const Transform>([&](Entity, const Transform &placed) {
-			finite = finite && IsFiniteVector(placed.Frame.Position);
-		});
-		scratch.Each<const Motion>([&](Entity, const Motion &motion) {
-			finite = finite && IsFiniteVector(motion.Linear) && IsFiniteVector(motion.Angular);
-		});
-		return finite;
+		return HasSoundBodies(scratch);
 	}
 
 	world::ShardTransferCallbacks ShardTransfers() {

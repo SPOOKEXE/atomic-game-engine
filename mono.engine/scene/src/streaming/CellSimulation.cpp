@@ -1160,7 +1160,7 @@ namespace engine::scene {
 					(void)reader.ReadRaw(cell.Contents.data(), bytes);
 					for (double &axis : cell.Origin) {
 						axis = reader.ReadDouble();
-						if (!std::isfinite(axis)) reader.Fail();
+						if (!IsOriginAxis(axis)) reader.Fail();
 					}
 					const uint8_t asked = reader.ReadUInt8();
 					if (asked > 1) reader.Fail();
@@ -1182,7 +1182,7 @@ namespace engine::scene {
 				}
 				for (double &axis : rows[row].Origin) {
 					axis = reader.ReadDouble();
-					if (!std::isfinite(axis)) reader.Fail();
+					if (!IsOriginAxis(axis)) reader.Fail();
 				}
 				const uint32_t numbers = reader.ReadUInt32();
 				if (numbers > world::cell_limits::REGIONS) reader.Fail();

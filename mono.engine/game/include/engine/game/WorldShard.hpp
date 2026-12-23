@@ -5,10 +5,12 @@
 // @tier L9 · server
 
 #include <engine/world/CellTable.hpp>
+#include <engine/world/ShardTransfer.hpp>
 
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace engine::ecs {
 	class Store;
@@ -37,4 +39,8 @@ namespace engine::game {
 	OpenWorldShard(
 		ecs::Store &store, const world::CellTable &table, uint32_t shard, uint32_t block, std::string &error
 	);
+
+	// Everything that stands in a cell of a whole world, for `world::Driver::Distribute`.
+	// Asked before the world is opened as a shard and drops the cells of others.
+	std::vector<world::LoadedInstance> LoadedInCells(ecs::Store &store, const world::CellTable &table);
 }

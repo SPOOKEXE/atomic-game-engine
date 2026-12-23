@@ -22,6 +22,8 @@
 
 namespace engine::replication {
 
+	// A second connection, to a host the player may cross to, that fills its own store
+	// until the client is ready to change to it.
 	class Standby {
 	  public:
 		// The wire is declared first, as the connection borrows it.

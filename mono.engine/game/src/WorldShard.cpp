@@ -94,6 +94,19 @@ namespace engine::game {
 		}
 	}
 
+	std::vector<world::LoadedInstance> LoadedInCells(ecs::Store &store, const world::CellTable &table) {
+		const world::CellSpace space = scene::StreamingSpaceOf(store);
+		std::vector<world::LoadedInstance> loaded;
+		store.Each<const scene::CellMember>([&](Entity root, const scene::CellMember &member) {
+			const uint32_t shard = table.OwnerOf(member.Home, space).Shard;
+			loaded.push_back({root.Id, member.Home, shard});
+			store.EachDescendant(root, [&](Entity below) {
+				loaded.push_back({below.Id, member.Home, shard});
+			});
+		});
+		return loaded;
+	}
+
 	std::optional<uint64_t>
 	OpenWorldShard(
 		ecs::Store &store, const world::CellTable &table, uint32_t shard, uint32_t block, std::string &error

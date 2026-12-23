@@ -96,6 +96,7 @@ namespace engine::game {
 		// As many borders as one place can be near in practice.
 		static constexpr size_t MAXIMUM_ROUTES = 4;
 
+		// One shard the client may cross into, and how far the two have got with it.
 		struct Near {
 			ShardFollowMessage Route;
 			double HeardAt = 0.0;

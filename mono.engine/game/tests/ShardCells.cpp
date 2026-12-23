@@ -2,6 +2,7 @@
 // its way, and all that is in it is in one of them in every tick.
 
 #include "ShardRig.hpp"
+#include "SpoiledFrame.hpp"
 
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -19,6 +20,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
 #include <mutex>
 #include <set>
 #include <string>
@@ -166,6 +168,7 @@ TEST_CASE("a cell that rests goes to another shard and back with all that is in 
 	INFO(rig.Wrong);
 	REQUIRE(rig.Wrong == "");
 	REQUIRE(OwnerOf(rig) == 1);
+	int checked = 0;
 	for (const uint32_t to : {0u, 1u, 0u}) {
 		const auto outcome = Send(rig, to);
 		INFO(outcome.Reason);
@@ -174,12 +177,25 @@ TEST_CASE("a cell that rests goes to another shard and back with all that is in 
 		// A tick for each piece and one or two more.
 		CHECK(outcome.ClosedTicks < 16);
 		CHECK(OwnerOf(rig) == to);
+		// Bytes that would put something nowhere are not taken for a cell.
+		const ShardTransferLog &log = *rig.Machine.TransfersOf(Name("Town"));
+		if (const auto cell = log.CellDue(to, log.Sequence() - 1)) {
+			const auto reads = scene::ShardTransfers().CheckCell;
+			CHECK(reads(cell->Bytes));
+			CHECK_FALSE(reads(spoiled_frame::WithoutRotation(cell->Bytes, {31.0f, 1.0f, 5.0f})));
+			std::vector<std::byte> far(cell->Bytes.begin(), cell->Bytes.end());
+			const double axis = 1e300;
+			std::memcpy(far.data() + sizeof(uint32_t) + sizeof(uint16_t), &axis, sizeof(axis));
+			CHECK_FALSE(reads(far));
+			checked++;
+		}
 		// The log keeps the bytes until both have a checkpoint with the cell.
 		rig.Tick(60);
 		INFO(rig.Wrong);
 		REQUIRE(rig.Wrong == "");
 		CHECK_FALSE(rig.Machine.TransfersOf(Name("Town"))->HoldsCell());
 	}
+	CHECK(checked == 3);
 	// What makes no sense is refused with a reason.
 	std::string reason;
 	CHECK_FALSE(rig.Machine.MoveCell(Name("Town"), HOUSE, 0, reason).has_value());

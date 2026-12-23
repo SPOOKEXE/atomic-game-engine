@@ -84,6 +84,24 @@ TEST_CASE("the log lets each handle go only from the shard that has it", "[world
 	CHECK(log.Bytes() == 0);
 }
 
+TEST_CASE("what was loaded goes only from the shard that loaded it in a cell", "[world][shards]") {
+	ShardTransferLog log;
+	const CellUnit mine{-2, 0, 0}, theirs{3, 0, 0};
+	const uint64_t west = Handle(0, 7), east = Handle(0, 3), stays = Handle(0, 4), nowhere = Handle(0, 9);
+	log.SetLoaded({{west, mine, 0}, {east, theirs, 1}, {stays, theirs, 1}});
+	CHECK(log.Admit(0, Offer(1, {east})) == ShardVerdict::Refused);
+	CHECK(log.Admit(1, Offer(0, {west})) == ShardVerdict::Refused);
+	// What was in no cell is the home shard's.
+	CHECK(log.Admit(1, Offer(2, {nowhere})) == ShardVerdict::Refused);
+	CHECK(log.Admit(0, Offer(1, {nowhere})) == ShardVerdict::Accepted);
+	CHECK(log.Admit(1, Offer(0, {east})) == ShardVerdict::Accepted);
+	CHECK(log.Admit(0, Offer(1, {east})) == ShardVerdict::Accepted);
+	// A shard that starts from the file has what was in a cell it was given.
+	CHECK(log.Admit(2, Offer(0, {stays})) == ShardVerdict::Refused);
+	REQUIRE(log.AdmitCell(1, 2, theirs, 1, 2, {}, std::vector<std::byte>(8)) == ShardVerdict::Accepted);
+	CHECK(log.Admit(2, Offer(0, {stays})) == ShardVerdict::Accepted);
+}
+
 TEST_CASE("a full log makes the next set wait", "[world][shards]") {
 	ShardTransferLog log(1'000, 4);
 	log.GrantBlock(1, 0);

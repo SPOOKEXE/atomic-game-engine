@@ -2,6 +2,7 @@
 // that crosses, and dropped or made again when the neighbour says so.
 
 #include "ShardHalves.hpp"
+#include "SpoiledFrame.hpp"
 
 #include <engine/core/types/Ray.hpp>
 #include <engine/ecs/Attributes.hpp>
@@ -225,6 +226,10 @@ TEST_CASE("copies that are damaged change nothing, and are asked for again", "[g
 		half.Payload.resize(size);
 		CHECK(apply(half) == 0);
 	}
+	TickExchangeReply turned = whole;
+	turned.Payload = spoiled_frame::WithoutRotation(whole.Payload, {3.0f, 10.0f, 5.0f});
+	// That one is left out, and the others come.
+	CHECK(apply(turned) == 5);
 	// Any one byte may be wrong. It may still read as another value, and is never
 	// written over what is this shard's own.
 	const Entity mine = town.Find(0, "mine");
