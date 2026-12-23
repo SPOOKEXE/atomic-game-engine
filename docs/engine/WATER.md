@@ -110,6 +110,13 @@ draws over the lit scene before fog and particles. `water-underwater` runs with 
 below the surface. A pipeline file saved before v0.28 has none of them and draws no water until you add them. The `lit`,
 `depth` and `linear-depth` pictures the composite is given must be the same size.
 
+Mirrors, portals and wormholes show a plainer surface on the same waves. It mirrors the sky and nothing else, bends
+nothing, and works out what shows through it from the body's depth, not from its bed. So a lake seen in one has no foam
+along its shore or round what floats in it, and no pale shallows.
+
+With [`engine.upscale`](RENDERING_PRESETS.md) the waves leave no trails, but `temporal` and `fsr2` soften the small
+ripples, because a wave has no motion for them to follow. `fsr1` keeps more of them.
+
 ## Limits
 
 | What | Most |

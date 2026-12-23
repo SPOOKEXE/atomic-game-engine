@@ -24,7 +24,8 @@ struct WaterView {
 	vec4 CameraDepth;
 	// xy one pixel in UV, z the far depth, w the near depth.
 	vec4 Screen;
-	// x 1 with an environment image, y rain over 10 mm/h, zw unused.
+	// x 1 with an environment image, y rain over 10 mm/h, z metres one pixel covers a
+	// metre from the eye, w unused.
 	vec4 Images;
 	// xyz the way sunlight travels, w unused.
 	vec4 Sun;

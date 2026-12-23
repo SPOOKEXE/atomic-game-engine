@@ -160,6 +160,8 @@ namespace engine::render {
 		// Whether the last sync moved it.
 		bool Moving = false;
 		uint64_t SyncedFrame = 0;
+		// The frame its rows were last made ready for pictures on, else zero.
+		uint64_t PicturesFrame = 0;
 
 		SDL_GPUBuffer *SectionRows = nullptr;
 		uint32_t SectionBytes = 0;
@@ -190,12 +192,15 @@ namespace engine::render {
 		// Bound where a surface has no sections; never read.
 		SDL_GPUBuffer *NoRows = nullptr;
 		TargetPipeline Surface;
+		// The plainer surface of a mirror's or a doorway's picture.
+		TargetPipeline Picture;
 		TargetPipeline Shore;
 		TargetPipeline Absorb;
 		TargetPipeline Scatter;
 		SDL_GPUComputePipeline *Simulate = nullptr;
 		bool SimulateTried = false;
 		bool SurfaceTried = false;
+		bool PictureTried = false;
 		bool UnderwaterTried = false;
 		// Whether a view whose images do not line up has been reported.
 		bool MismatchReported = false;

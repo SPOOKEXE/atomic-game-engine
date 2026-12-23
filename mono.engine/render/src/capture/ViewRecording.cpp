@@ -1085,6 +1085,19 @@ namespace engine::render {
 			Prepared.SurfaceSignature = MixFloat(Prepared.SurfaceSignature, CaptureScale);
 			Prepared.SurfaceSignature = scene::MixSignature(Prepared.SurfaceSignature, CapturePixels);
 
+			// Water moves with nothing else changing, so it counts where a capture sees it.
+			const WaterSet *water =
+				Recording.GraphEnabled(core::Name("water-surface")) ? Recording.WaterOf() : nullptr;
+			if (water != nullptr &&
+				std::ranges::any_of(bank.CapturePlan.Entries, [&](const SurfaceCaptureEntry &capture) {
+					return std::ranges::any_of(water->Bodies, [&](const WaterDraw &draw) {
+						return WaterInView(
+							draw.Bounds, capture.Matrices.ViewProjection, capture.Frame.Position
+						);
+					});
+				}))
+				Prepared.SurfaceSignature = scene::MixSignature(Prepared.SurfaceSignature, water->Revision);
+
 			for (size_t index = 0; index < Prepared.AcceptedCount; index++) {
 				Prepared.SurfaceSignature =
 					scene::MixSignature(Prepared.SurfaceSignature, Prepared.Accepted[index].Index);

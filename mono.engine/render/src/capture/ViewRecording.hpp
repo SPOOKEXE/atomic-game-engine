@@ -384,6 +384,23 @@ namespace engine::render {
 		bool RecordNodeWaterSimulate(const graph::RunContext &context);
 		bool RecordNodeWaterSurface(const graph::RunContext &context);
 		bool RecordNodeWaterUnderwater(const graph::RunContext &context);
+		// Makes the world's water ready for the pictures inside this view, before the
+		// first of their passes opens. A pipeline without `water-surface` shows none.
+		void PrepareWaterPictures();
+		// Draws the water one of those pictures sees into its open pass, over what is
+		// opaque there and before anything blended. It writes depth, and leaves the pass
+		// as `PrimeScenePass` does with `frame` pushed.
+		//
+		// @param lighting The picture's, whose `Eye` is where it is seen from.
+		// @param environment The sky to mirror, or an invalid image.
+		// @param height The picture's height in pixels.
+		void DrawWaterPicture(
+			SDL_GPURenderPass *pass,
+			const FrameUniforms &frame,
+			const LightingUniforms &lighting,
+			const Impl::NamedTexture &environment,
+			uint32_t height
+		);
 		// The view's highlights over the image it reads: a mask of the covered
 		// rows, then their fill and outline. See `nodes/HighlightNodes.cpp`.
 		bool RecordNodeHighlights(const graph::RunContext &context);

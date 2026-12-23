@@ -76,6 +76,9 @@ function body changes no physics and needs no other edit. The one place the weat
   answer: certainty falls smoothly to the sky for a ray that does not climb, a thick hit and the picture's edge.
 - **A river's surface fades into the still water its ends stand in.** Two solid surfaces at one height cut through each
   other along every wave.
+- **A capture draws a plainer surface into its own pass.** A mirror, a doorway or a wormhole's cube would need copies of
+  its picture and its depth for the real one. `water-picture.frag` blends instead, and shares its waves, light and foam
+  with `water-surface.frag` in `water-lighting.glsl`, so the two cannot drift apart.
 
 Rejected: smoothed particles for the body of a lake (cost follows volume, not surface), a height field per lake (a sea
 would need one the size of the world), buoyancy from the drawn mesh (a client would decide physics).
@@ -114,6 +117,16 @@ Device time of the demo at 1920 x 1080 on a GeForce RTX 4090, the median of 35 s
 | `water-surface`, as it is now, four | not timed | 0.46 ms | as above: no rays |
 | `water-underwater` | - | - | 0.13 ms |
 | `water-simulate`, 110 x 100 cells | 0.02 ms | 0.02 ms | 0.05 ms |
+
+`water-pictures` is the plainer surface in what a mirror, a doorway or a wormhole shows, all of a frame's captures
+together, on the same machine and preset. Other work moved the device's clock between and during these runs, so the
+fastest of about 73 frames is the figure to read. The share is steadier: both passes are of the same frames.
+
+| what shows the lake | fastest | median, two runs | share of `water-surface`, same frames |
+|---|---|---|---|
+| a mirror on the shore | 0.02 ms | 0.02 ms, 0.10 ms | 5% to 7% |
+| a doorway, from 2 m | 0.17 ms | 1.6 ms, 0.52 ms | 58% |
+| a round mouth, from 3.5 m | 0.11 ms | 0.72 ms, 0.57 ms | 37% to 39% |
 
 The device's shallow water stays within 0.006 mm of the processor's after 300 steps.
 
