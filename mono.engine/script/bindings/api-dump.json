@@ -930,7 +930,7 @@
 		{
 			"name": "CloudShadows",
 			"superclass": "Instance",
-			"tags": ["NotBrowsable"],
+			"tags": ["NotBrowsable","Deprecated"],
 			"members": [
 				{"kind":"property","name":"Cascades","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"DistanceMetres","type":"number","writable":true,"valueType":"float","storage":"field"},

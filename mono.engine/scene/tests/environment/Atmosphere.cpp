@@ -448,8 +448,16 @@ TEST_CASE(
 TEST_CASE("a retired CloudShadows instance still sets its cloud's shadows", "[scene][atmosphere][weather]") {
 	RegisterSceneClasses();
 	const auto retiredClass = Classes::Find(Name("CloudShadows"));
-	CHECK_FALSE(Classes::Describe(retiredClass).StudioVisible);
-	CHECK(Classes::Describe(retiredClass).Creatable);
+	const auto described = Classes::Describe(retiredClass);
+	CHECK_FALSE(described.StudioVisible);
+	CHECK(described.Creatable);
+	// The note names properties the cloud has.
+	const auto cloudProperties = Classes::Describe(Classes::Find(Name("CloudCompute"))).Properties;
+	size_t named = 0;
+	for (const auto &property : cloudProperties)
+		named += property.Name.Text().starts_with("Shadow") &&
+				 described.Retired.find(property.Name.Text()) != std::string_view::npos;
+	CHECK(named == 6);
 	const std::string parentClass = GENERATE(std::string("CloudCompute"), std::string("WeatherCompute"));
 	Store store("atmosphere_test.retired_shadows");
 	const Entity cloud = store.CreateInstance(Classes::Find(Name(parentClass)), "Clouds");

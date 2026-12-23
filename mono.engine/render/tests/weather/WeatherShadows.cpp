@@ -65,10 +65,11 @@ namespace {
 	}
 
 	// The middle texel of the light before local shadows, or of the finished `lit`.
-	std::array<float, 4> ReadCentre(Renderer &renderer, uint32_t extent, bool lit = false) {
+	std::array<float, 4>
+	ReadCentre(Renderer &renderer, uint32_t extent, bool lit = false, uint32_t slot = 0) {
 		auto *device = static_cast<SDL_GPUDevice *>(renderer.Backend().Device);
 		auto *texture = static_cast<SDL_GPUTexture *>(
-			renderer.ResourceTexture(core::Name(lit ? "lit" : "lighting-baseline"), 0)
+			renderer.ResourceTexture(core::Name(lit ? "lit" : "lighting-baseline"), slot)
 		);
 		REQUIRE(texture);
 		SDL_GPUTransferBufferCreateInfo description{};
@@ -220,6 +221,35 @@ TEST_CASE(
 	REQUIRE(low.Enabled);
 	CHECK(low.Lighting.Receiver.w > 0);
 	CHECK(low.Lighting.Receiver.w < 1);
+}
+
+TEST_CASE("only time passing lets a stale cloud shadow map stand in", "[render][weather][shadows]") {
+	scene::Environment environment;
+	environment.HasClouds = environment.HasWeatherCompute = true;
+	environment.Weather.ShadowsEnabled = true;
+	const core::Vector3 noon{0, -1, 0}, evening{.7f, -.7f, 0};
+	const CloudShadowRequest first = CloudShadowRequestOf(environment, noon, 0);
+	REQUIRE(first.Settings != 0);
+
+	// One view may wait a frame, however far its own sun or cover went.
+	CHECK(MayShareStaleShadow(first, CloudShadowRequestOf(environment, evening, 0)));
+	// Another view may only while it is lit alike.
+	CHECK(MayShareStaleShadow(first, CloudShadowRequestOf(environment, noon, 1)));
+	CHECK_FALSE(MayShareStaleShadow(first, CloudShadowRequestOf(environment, evening, 1)));
+	auto thin = environment;
+	thin.CloudLayer.Density *= .5f;
+	CHECK_FALSE(MayShareStaleShadow(first, CloudShadowRequestOf(thin, noon, 1)));
+	for (const auto change : {
+			 +[](scene::WeatherCompute &weather) { weather.ShadowStrength *= .5f; },
+			 +[](scene::WeatherCompute &weather) { weather.ShadowDistanceMetres *= .5f; },
+			 +[](scene::WeatherCompute &weather) { weather.ShadowResolution /= 2; },
+			 +[](scene::WeatherCompute &weather) { weather.ShadowsEnabled = false; },
+		 }) {
+		auto other = environment;
+		change(other.Weather);
+		CHECK_FALSE(MayShareStaleShadow(first, CloudShadowRequestOf(other, noon, 0)));
+		CHECK_FALSE(MayShareStaleShadow(CloudShadowRequestOf(other, noon, 0), first));
+	}
 }
 
 TEST_CASE("a retained cloud shadow map holds small sun and cover changes", "[render][weather][shadows]") {
@@ -732,6 +762,51 @@ static void CheckShadowsAttenuateSunlight(test::FixtureDevice &fixture) {
 		const auto painted = ReadCentre(fixture.Render, EXTENT);
 		for (uint32_t channel = 0; channel < 3; ++channel)
 			CHECK(painted[channel] == Catch::Approx(direct[channel] * .4f).epsilon(.01));
+	}
+	// Two views of this world, each with its own lighting, share the one map. Each
+	// is lit by its own cloud whichever is drawn first, together or in turns.
+	{
+		SceneTarget otherTarget{EXTENT, EXTENT};
+		std::array pair{view, view};
+		pair[1].Target = &otherTarget;
+		pair[1].Slot = 1;
+		const auto shadowsOf = [&pair](size_t index) -> scene::WeatherCompute & {
+			return pair[index].Lighting.EnvironmentState.Weather;
+		};
+		const auto expect = [&](size_t index, float share) {
+			INFO("view " << index);
+			CHECK(
+				ReadCentre(fixture.Render, EXTENT, false, uint32_t(index))[0] ==
+				Catch::Approx(direct[0] * share).epsilon(.01)
+			);
+		};
+		const auto draw = [&](size_t first, size_t count) {
+			REQUIRE(fixture.Render.Render(std::span(pair).subspan(first, count), overlay, nullptr, false)
+						.Submitted);
+		};
+		for (const size_t plain : {size_t(0), size_t(1)}) {
+			INFO("the view without cloud shadows is " << plain);
+			shadowsOf(plain).ShadowsEnabled = false;
+			shadowsOf(1 - plain).ShadowsEnabled = true;
+			for (int frame = 0; frame < 3; ++frame) {
+				draw(0, 2);
+				expect(plain, 1);
+				expect(1 - plain, .4f);
+			}
+		}
+		shadowsOf(0).ShadowsEnabled = shadowsOf(1).ShadowsEnabled = true;
+		shadowsOf(1).ShadowStrength = .5f;
+		for (int frame = 0; frame < 4; ++frame) {
+			INFO("both in frame " << frame);
+			draw(0, 2);
+			expect(0, .4f);
+			expect(1, .7f);
+		}
+		for (int frame = 0; frame < 4; ++frame) {
+			INFO("one in frame " << frame);
+			draw(size_t(frame % 2), 1);
+			expect(size_t(frame % 2), frame % 2 == 0 ? .4f : .7f);
+		}
 	}
 	controls.ShadowsEnabled = false;
 	REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);

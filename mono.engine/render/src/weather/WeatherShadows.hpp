@@ -49,6 +49,15 @@ namespace engine::render {
 		bool Enabled = false;
 	};
 
+	// What one view's lighting asks of its world's map. `Settings` folds the choices
+	// that do not move by themselves and is zero for a view without cloud shadows.
+	struct CloudShadowRequest {
+		size_t Slot = 0;
+		uint64_t Settings = 0;
+		core::Vector3 Sun{};
+		float Density = 0;
+	};
+
 	struct WeatherShadowCache {
 		SDL_GPUTexture *Texture = nullptr;
 		GraphHistoryGeneration Contents;
@@ -58,6 +67,8 @@ namespace engine::render {
 		// See `RecordNodeWeatherShadowMap`.
 		bool Deferred = false;
 		uint64_t DeferredFrame = 0;
+		// The last view recorded with this world. See `MayShareStaleShadow`.
+		CloudShadowRequest Asked;
 		// The sun and density of the last staged plan. See `HoldsCloudShadowLighting`.
 		core::Vector3 HeldSun{};
 		float HeldDensity = 0;
@@ -122,6 +133,13 @@ namespace engine::render {
 	// changes both a little on every frame.
 	[[nodiscard]] bool
 	HoldsCloudShadowLighting(core::Vector3 heldSun, float heldDensity, core::Vector3 sun, float density);
+	[[nodiscard]] CloudShadowRequest
+	CloudShadowRequestOf(const scene::Environment &environment, core::Vector3 sun, size_t slot);
+	// Whether a map that is out of date for `next` may light it for one frame, given
+	// the view recorded before it. Time passing may do that. Views of one world with
+	// different lighting may not, or each would show the other's shadows.
+	[[nodiscard]] bool
+	MayShareStaleShadow(const CloudShadowRequest &previous, const CloudShadowRequest &next);
 	// Contributes offscreen casters to the same world page union used by visible rays.
 	[[nodiscard]] size_t AppendWeatherShadowDemand(
 		std::span<WeatherResidencyView> views, size_t count, const WeatherShadowPlan &plan, uint64_t layerKey

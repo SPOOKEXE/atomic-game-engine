@@ -26,6 +26,12 @@ namespace engine::render {
 			found->Pipeline = Prepared.Pipeline->Name;
 		}
 		if (found == nullptr) return true;
+		const core::Vector3 sun{State->Sun.x, State->Sun.y, State->Sun.z};
+		const CloudShadowRequest request = CloudShadowRequestOf(environment, sun, Input.TargetSlot);
+		const bool mayShareStale = MayShareStaleShadow(found->Shadows.Asked, request);
+		found->Shadows.Asked = request;
+		// This view reads no map, and another view of the world may still use it.
+		if (request.Settings == 0) return true;
 		const auto *inputs = painted ? nullptr : found->InputsFor(Live.Command);
 		const bool resident = environment.HasWeatherCompute && controls.Enabled && controls.ShadowsEnabled &&
 							  effectiveDensity > 0 && inputs && inputs->Uniforms.Phase.z != UINT32_MAX &&
@@ -48,7 +54,6 @@ namespace engine::render {
 			view.View.CameraPositionMetres = Input.CameraFrame.Position;
 			views[viewCount++] = view;
 		}
-		const core::Vector3 sun{State->Sun.x, State->Sun.y, State->Sun.z};
 		const auto receivers = std::span(views).first(viewCount);
 		const DomeCloudShadowPlan dome = BuildDomeCloudShadowPlan(environment, sun, receivers);
 		const auto weatherPlan = [&](core::Vector3 planSun, float planDensity) {
@@ -120,7 +125,7 @@ namespace engine::render {
 										retained.Height == plan.Resolution * plan.Cascades;
 		const bool deferringThisFrame =
 			found->Shadows.Deferred && found->Shadows.DeferredFrame == State->FrameCounter;
-		if (readyAndCompatible && (deferringThisFrame || !found->Shadows.Deferred)) {
+		if (readyAndCompatible && mayShareStale && (deferringThisFrame || !found->Shadows.Deferred)) {
 			found->Shadows.Deferred = true;
 			found->Shadows.DeferredFrame = State->FrameCounter;
 			Count(RenderCounter::WeatherShadowStaggered, 1);
