@@ -20,6 +20,7 @@
 #include <SDL3/SDL_gpu.h>
 #include <glm/mat4x4.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <span>
@@ -108,9 +109,9 @@ namespace engine::render {
 			TargetFormats formats
 		);
 
-		// A part in the sun's far map, by its resident slot and its look.
+		// A part in one of the sun's wide maps, by its resident slot and its look.
 		struct ShadowRow {
-			uint32_t Resident = 0, Look = 0;
+			uint32_t Resident = 0, Look = 0, Map = 0;
 		};
 		static constexpr uint32_t NO_LOOK = UINT32_MAX;
 
@@ -126,20 +127,21 @@ namespace engine::render {
 			const RendererAccess::Impl &state, const View &view, const scene::DrawInstance &row, float focal
 		) const;
 
-		// Sends the parts of the far map. Outside any pass.
+		// Sends the parts of every map. Outside any pass.
 		bool SendShadows(
 			RendererAccess::Impl &state, SDL_GPUCommandBuffer *command, std::span<const ShadowRow> rows
 		);
 
-		bool CastsShadows() const {
-			return !Cast.empty();
+		bool CastsShadows(uint32_t map) const {
+			return std::ranges::any_of(Cast, [map](const CastRun &run) { return run.Map == map; });
 		}
 
-		// Draws them into the open depth pass.
+		// Draws those of one map into the open depth pass.
 		uint32_t DrawShadows(
 			RendererAccess::Impl &state,
 			SDL_GPUCommandBuffer *command,
 			SDL_GPURenderPass *pass,
+			uint32_t map,
 			const glm::mat4 &viewProjection,
 			TargetFormats formats
 		);
@@ -215,9 +217,9 @@ namespace engine::render {
 		RowBuffer Rows;
 		bool Sent = false;
 
-		// The rows of the far map that share a look lie together in `ShadowRows`.
+		// The rows of a map that share a look lie together in `ShadowRows`.
 		struct CastRun {
-			uint32_t Look = 0, First = 0, Count = 0;
+			uint32_t Look = 0, First = 0, Count = 0, Map = 0;
 		};
 		std::vector<CastRun> Cast;
 		RowBuffer ShadowRows;

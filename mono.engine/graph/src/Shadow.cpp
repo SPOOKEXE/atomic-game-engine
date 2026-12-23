@@ -223,23 +223,17 @@ namespace engine::graph {
 		};
 		Across = axis(0);
 		Up = axis(1);
+		Shortest = std::min(Across.Length, Up.Length);
+		Longest = std::max(Across.Length, Up.Length);
 	}
 
 	bool ShadowCasterTest::Casts(const scene::DrawInstance &instance) const {
-		// The sphere around the box first, which needs no rotation. It answers for
-		// nearly everything.
-		const float radius = instance.HalfExtent.Magnitude();
-		const core::Vector3 at = instance.Frame.Position;
-		for (const Axis *axis : {&Across, &Up}) {
-			const float middle = axis->Way.X * at.X + axis->Way.Y * at.Y + axis->Way.Z * at.Z + axis->Offset;
-			if (std::abs(middle) > 1.0f + radius * axis->Length) return false;
-		}
-		if (Least <= 0.0f) return true;
-		if (radius * std::max(Across.Length, Up.Length) < Least) return false;
-		const core::Vector3 half = instance.HalfExtent;
-		if (std::min({half.X, half.Y, half.Z}) * std::min(Across.Length, Up.Length) >= Least) return true;
+		return Casts(instance.Frame, instance.HalfExtent, instance.HalfExtent.Magnitude());
+	}
+
+	bool ShadowCasterTest::Spans(const core::CFrame &frame, const core::Vector3 &half) const {
 		const auto width = [&](const Axis &axis) {
-			const core::Vector3 way = instance.Frame.VectorToObjectSpace(axis.Way);
+			const core::Vector3 way = frame.VectorToObjectSpace(axis.Way);
 			return std::abs(way.X) * half.X + std::abs(way.Y) * half.Y + std::abs(way.Z) * half.Z;
 		};
 		return width(Across) >= Least || width(Up) >= Least;

@@ -1,16 +1,19 @@
 #pragma once
 
-// Which casters each map of the sun draws in a large world, whose near map covers
-// only the eye's surroundings and whose far map has texels of many metres.
+// Which casters each map of the sun draws in a large world. The near map covers only the
+// eye's surroundings, the middle one the land about it, and the far one the whole world
+// with texels of many metres.
 //
-// The picked rows of both maps lie side by side in one index stream, so a run of
-// equal things stays one draw however many of them a map leaves out. `DrawSlots`
-// reads it as `SlotPicks`. A part of a few texels of the far map that has an impostor
-// casts that in place of its mesh.
+// The picked rows of the maps lie one after another in one index stream, so a run of
+// equal things stays one draw however many of them a map leaves out. `DrawSlots` reads
+// it as `SlotPicks`. In the middle and the far map a thing of a few texels casts its
+// impostor if the camera has one for it, or else a coarse copy of its mesh when that is
+// heavy (`CasterShapes`).
 
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
 #include "impostor/PartImpostors.hpp"
+#include "nodes/CasterShapes.hpp"
 
 #include <glm/mat4x4.hpp>
 
@@ -22,6 +25,14 @@
 namespace engine::render {
 	struct View;
 
+	// The maps of the sun in a large world, finest first.
+	enum class SunMap : uint32_t {
+		Near,
+		Middle,
+		Far,
+		Count,
+	};
+
 	class SunCasters {
 	  public:
 		// The caster slots of a view: `Reflected` from zero, and `Surface` from
@@ -31,13 +42,15 @@ namespace engine::render {
 		};
 		struct Map {
 			glm::mat4 Light{1.0f};
+			// Its width. A map without any is not drawn.
 			uint32_t Texels = 0;
 			// Texels a thing must span to be drawn.
 			float Least = 0.0f;
 		};
+		using Maps = std::array<Map, size_t(SunMap::Count)>;
 
-		// A thing under one texel of the far map covers no more than one of them, and
-		// which one flickers with every change of the map.
+		// A thing under one texel of a wide map covers no more than one of them, and which
+		// one flickers with every change of the map. Zero draws every mesh as it is.
 		float FarTexels = 1.0f;
 
 		SunCasters() = default;
@@ -45,7 +58,7 @@ namespace engine::render {
 		SunCasters &operator=(const SunCasters &) = delete;
 		~SunCasters();
 
-		// Picks and uploads the rows of both maps. Outside any pass.
+		// Picks and uploads the rows of every map. Outside any pass.
 		//
 		// @return `false` when there is nothing to draw by, and every caster has to be.
 		bool Record(
@@ -53,31 +66,67 @@ namespace engine::render {
 			const View &view,
 			SDL_GPUCommandBuffer *command,
 			const Slots &slots,
-			const Map &nearMap,
-			const Map &farMap
+			const Maps &maps
 		);
 
-		const SlotPicks &Near() const {
-			return Picks[0];
+		// The rows a map draws with their own mesh.
+		const SlotPicks &Picks(SunMap map) const {
+			return Picked[size_t(map)];
 		}
-		const SlotPicks &Far() const {
-			return Picks[1];
+		// How many rows a map draws as a coarse copy.
+		uint32_t CoarseRows(SunMap map) const {
+			return Coarse[size_t(map)].Rows;
 		}
+		const CasterShapes &Shapes() const {
+			return Copies;
+		}
+		// Draws those into the open depth pass, whose viewport is the map's.
+		//
+		// @return The draw calls it took.
+		uint32_t DrawCoarse(
+			RendererAccess::Impl &state,
+			SDL_GPUCommandBuffer *command,
+			SDL_GPURenderPass *pass,
+			SunMap map,
+			const glm::mat4 &light,
+			TargetFormats formats
+		);
 
 	  private:
 		SDL_GPUDevice *Device = nullptr;
 		SDL_GPUBuffer *Buffer = nullptr;
 		SDL_GPUTransferBuffer *Transfer = nullptr;
 		uint32_t Capacity = 0;
-		// Per slot, a bit for each map that draws its mesh.
-		std::vector<uint8_t> Drawn;
-		// Per slot, the look the far map draws in its place.
-		std::vector<uint32_t> Looks;
+		// What the maps draw for a slot, a bit for each map in each field.
+		struct Pick {
+			uint32_t Slot = 0;
+			uint8_t Mesh = 0, Impostor = 0;
+			// For each level of `CasterShapes`.
+			std::array<uint8_t, CasterShapes::CELLS.size()> Copy{};
+			uint32_t Look = PartImpostors::NO_LOOK;
+		};
+		// Rows of one map that lie together and cast the same copy.
+		struct Run {
+			CasterShapes::Shape Shape;
+			uint32_t First = 0, Count = 0;
+		};
+		struct CoarseMap {
+			std::vector<Run> Runs;
+			uint32_t Rows = 0;
+		};
+		// The slots that any map draws, in their order, for each range of slots.
+		std::vector<std::vector<Pick>> Kept;
 		std::vector<PartImpostors::ShadowRow> Cast;
 		std::vector<uint32_t> Rows;
-		std::array<std::vector<uint32_t>, 2> Before;
-		std::array<SlotPicks, 2> Picks;
+		std::array<std::vector<uint32_t>, CasterShapes::CELLS.size()> CoarseSlots;
+		std::array<std::vector<uint32_t>, size_t(SunMap::Count)> Before;
+		std::array<SlotPicks, size_t(SunMap::Count)> Picked;
+		std::array<CoarseMap, size_t(SunMap::Count)> Coarse;
+		CasterShapes Copies;
+		TargetPipeline Pipeline;
+		bool PipelineTried = false;
 
+		bool LoadPipeline(RendererAccess::Impl &state);
 		bool Reserve(uint32_t rows);
 	};
 }

@@ -49,11 +49,13 @@ namespace engine::render {
 		glm::vec4 Window{0.0f, 0.0f, 0.0f, 0.0f};
 	};
 
-	// Where the far sun cascade sits in its atlas: the whole of it.
+	// Where one of the sun's wide maps sits in their atlas, which holds them side by side.
 	//
 	// @param resolution One cascade tile's side in texels.
+	// @param place      Which map, from the left.
+	// @param places     How many the atlas has room for.
 	// @return The quadrant, in texels and as a lookup window.
-	AtlasQuadrant SunCascadeQuadrant(uint32_t resolution);
+	AtlasQuadrant SunCascadeQuadrant(uint32_t resolution, uint32_t place = 0, uint32_t places = 1);
 
 	// A flat quad in the world: one corner and the two edges leaving it.
 	//

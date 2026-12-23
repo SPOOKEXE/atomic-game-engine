@@ -84,32 +84,35 @@ seventeenth is wanted the one longest unused goes, but never one the frame draws
 so a mesh without a place keeps its simplest level. While something is baked, 21
 MiB more are held, and given back 240 frames later.
 
-Measured by `mono.engine/render/tests/impostor/ImpostorCost.cpp`: `dev` preset, RTX
-4090, 1920 by 1080, on a machine busy with other builds (load average 75 to 84, and 40
-for the parts). The
-same view is drawn without impostors and with them by turns, 180 frames each. Triangles
+Measured by `mono.engine/render/tests/impostor/ImpostorCost.cpp`: `dev` preset with
+the renderer optimised (`-O2`), RTX 4090, 1920 by 1080, on a machine busy with other
+builds (load average 45). The same view is drawn without impostors and with them by turns, 180 frames each. Triangles
 and draws are exact. Times are the median, and the worst frame in brackets.
 
 | Camera view | without impostors | with them |
 |---|---|---|
 | **100,000 trees of one kind** | | |
 | Triangles | 67,342,572 | 1,231,720 |
-| Draws | 14 | 16 |
-| Plants, GPU | 6.22 ms (7.02) | 0.74 ms (0.79) |
-| Sun shadow, GPU | 5.80 ms (6.56) | 0.34 ms (0.37) |
-| All passes, GPU | 12.5 ms (14.5) | 1.2 ms (1.4) |
+| Draws | 16 | 18 |
+| Plants, GPU | 6.13 ms (6.16) | 0.73 ms (0.75) |
+| The sun's near map, GPU | 0.28 ms (0.29) | 0.23 ms (0.24) |
+| The sun's middle map, GPU | 2.99 ms (3.21) | 0.30 ms (0.32) |
+| The sun's far map, GPU | 5.69 ms (5.71) | 0.11 ms (0.12) |
+| All passes, GPU | 15.2 ms (15.8) | 1.5 ms (1.8) |
 | Atlases | none | 16 MiB |
 | **10,000 parts of 20 meshes** | | |
 | Triangles | 6,681,564 | 335,450 |
-| Draws | 50 | 63 |
-| Camera passes, GPU | 6.34 ms (7.45) | 2.75 ms (4.0 at most) |
-| Camera passes, CPU | 5.0 ms | 1.8 ms |
-| The sun's far map, GPU | 4.73 ms (6.00) | 0.45 ms (0.50) |
-| All passes, GPU | 12.4 ms (14.8) | 4.6 ms (5.8) |
+| Draws | 71 | 84 |
+| Camera passes, GPU | 2.23 ms (2.48) | 1.07 ms (2.54 at most) |
+| Camera passes, CPU | 0.55 ms | 0.29 ms |
+| The sun's middle map, GPU | 0.30 ms (0.33) | 0.35 ms (0.87) |
+| The sun's far map, GPU | 0.09 ms (0.10) | 0.16 ms (0.38) |
+| All passes, GPU | 3.13 ms (3.52) | 2.15 ms (4.49) |
 | Atlases | none | 256 MiB |
 
-The GPU's clock moves with its load and was low for this scene, so its times are longer
-than under load in a game. Compare the columns and not the numbers with other pages.
+The GPU's clock moves with its load. Compare the columns and not the numbers with other
+pages. In the shadow maps of the second scene the meshes cast coarse copies of themselves,
+which cost no more than impostors.
 
 In the second scene 7,027 of the parts are impostors, in 16 draws. Only 16 of its 20
 meshes can have an atlas at a time, so the others stay meshes, in the shadow too.
@@ -150,8 +153,8 @@ place in memory for another.
   the same, so the plain mix stays.
 - The sun's near map, the shadows of lamps, mirrors, doorways and the pictures inside a
   wormhole's mouth draw the mesh.
-- A part casts its impostor into the sun's far map once the camera has an atlas for its
-  look, and its mesh until then.
+- A part casts its impostor into the sun's middle and far maps once the camera has an
+  atlas for its look. Until then it casts its mesh, or a coarse copy of a heavy one.
 - Leaves do not flutter in an impostor. The plant still leans.
 - A pipeline without the `impostors` node, and one whose scene pass is the
   `forward` node, draws meshes only.

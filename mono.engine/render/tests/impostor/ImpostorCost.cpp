@@ -13,6 +13,7 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/graph/PipelineDocument.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/render/foliage/FoliageView.hpp>
 #include <engine/render/pipeline/PipelineReaders.hpp>
 #include <engine/scene/Registration.hpp>
@@ -46,7 +47,9 @@ namespace {
 		return values.empty() ? 0.0 : *std::ranges::max_element(values);
 	}
 
-	constexpr std::array<const char *, 5> PASSES{"shadow", "gbuffer", "foliage", "impostors", "shadow.far"};
+	constexpr std::array<const char *, 6> PASSES{
+		"shadow", "gbuffer", "foliage", "impostors", "shadow.far", "shadow.middle"
+	};
 
 	// What some frames took, in milliseconds.
 	struct CostSamples {
@@ -88,6 +91,15 @@ namespace {
 	};
 
 	struct CostStage {
+		// As a client has, which a test process has not. Few, for a machine in use.
+		struct Workers {
+			Workers() {
+				parallel::Jobs::Start(4);
+			}
+			~Workers() {
+				parallel::Jobs::Stop();
+			}
+		} Pool;
 		test::FixtureDevice Device;
 		SceneTarget Target{1920, 1080};
 		OverlayImage Overlay;
@@ -374,7 +386,12 @@ TEST_CASE("what the shadows of a wide land cost", "[.][render][shadowcost][gpu]"
 			stage.Eye.Instances = land.Rows;
 			++stage.Eye.InstanceRevision;
 			stage.Frame(nullptr);
-			RendererAccess::State(stage.Device.Render)->SunPicks->FarTexels = casters.Texels;
+			SunCasters &sun = *RendererAccess::State(stage.Device.Render)->SunPicks;
+			sun.FarTexels = casters.Texels;
+			// Until every heavy mesh has its coarse copy.
+			do {
+				stage.Frame(nullptr);
+			} while (sun.Shapes().Waiting() > 0);
 			for (int frame = 0; frame < 4; ++frame)
 				stage.Frame(nullptr);
 			for (int frame = 0; frame < 10; ++frame)

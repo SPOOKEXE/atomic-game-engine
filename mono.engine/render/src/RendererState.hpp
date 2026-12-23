@@ -1990,6 +1990,15 @@ namespace engine::render {
 		std::vector<scene::SurfaceResampleMode> SlotResample;
 		// Whether a shadow run needs per-material alpha state.
 		std::vector<uint8_t> SlotShadowDetail;
+		// The box of each scene slot's thing, so that a pass can choose among the slots
+		// without reading their rows, which are large and lie scattered.
+		struct Box {
+			core::CFrame Frame;
+			core::Vector3 HalfExtent;
+			// From the middle to a corner.
+			float Radius = 0.0f;
+		};
+		std::vector<Box> SlotBox;
 		// Whether the slot is a surface's part and draws both faces.
 		std::vector<uint8_t> SlotTwoSided;
 
@@ -3466,9 +3475,10 @@ namespace engine::render {
 		SDL_GPUTextureSamplerBinding LocalShadowAtlasBinding() const;
 		SDL_GPUSampler *ShadowSampler = nullptr;
 
-		// The shadow atlas the far sun cascade is drawn into, bound at the
-		// authored `beamMap` slot. Its upper 2x3 tile block is unused.
+		// The shadow atlas the sun's wide maps are drawn into, bound at the authored
+		// `beamMap` slot, and how many it has room for. It grows and stays so.
 		SDL_GPUTexture *BeamTexture = nullptr;
+		uint32_t BeamMaps = 0;
 
 		// What every pass pushes. Only the sun cascade fields are written; the
 		// portal fields stay zero so the authored `Beams` layout keeps its shape.
@@ -3745,7 +3755,8 @@ namespace engine::render {
 		// **Shares `ShadowSampler`**, because it is the same kind of map read the
 		// same way - a depth texture clamped at the edge, with the fragment
 		// shader range-checking anyway.
-		bool EnsureBeams();
+		// @param maps How many wide maps of the sun it has to hold.
+		bool EnsureBeams(uint32_t maps);
 
 		// The one sampler every offscreen scene texture is read through.
 		//

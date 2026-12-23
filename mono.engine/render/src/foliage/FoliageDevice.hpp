@@ -71,6 +71,7 @@ namespace engine::render {
 	enum class FoliageEye : uint8_t {
 		Camera,
 		SunNear,
+		SunMiddle,
 		SunFar,
 		Count,
 	};
