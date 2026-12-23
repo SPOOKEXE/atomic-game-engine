@@ -685,6 +685,9 @@ namespace engine::replication {
 			// messages it may still be holding for a later one.
 			uint64_t Settled = 0;
 			size_t HeldMessages = 0;
+
+			// Inputs that an `InputsAgain` brought before the `Input` itself.
+			uint64_t InputsFilled = 0;
 		};
 
 		// One client's stream.
@@ -1303,6 +1306,10 @@ namespace engine::replication {
 			uint64_t WaitingRound = 0;
 
 			std::vector<Input> Pending;
+			// `Input::Sequence` of the newest one taken, and how many of them a
+			// repeat brought before the original did.
+			uint64_t InputSequence = 0;
+			uint64_t InputsFilled = 0;
 			uint64_t ConsumedInput = 0;
 			uint64_t AcknowledgedInput = 0;
 			// Set by `HoldConsumedInput` for one `ClearInputs`.

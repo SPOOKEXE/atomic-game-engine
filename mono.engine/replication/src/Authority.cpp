@@ -4227,7 +4227,25 @@ namespace engine::replication {
 
 		switch (read.Kind) {
 		case MessageKind::Input:
+			if (const uint64_t sequence = read.Input.Sequence; sequence != 0) {
+				// Taken already, from an `InputsAgain` that overtook it.
+				if (sequence <= found->InputSequence) return finish(true);
+				// This channel loses nothing, so what a gap skips never comes.
+				found->InputSequence = sequence;
+			}
 			found->Pending.push_back(std::move(read.Input));
+			return finish(true);
+
+		case MessageKind::InputsAgain:
+			// One that starts past the next input is left alone. To take it would
+			// put its inputs before those that `Input` still brings.
+			if (read.InputsAgain.First > found->InputSequence + 1) return finish(true);
+			for (Input &input : read.InputsAgain.Inputs) {
+				if (input.Sequence <= found->InputSequence) continue;
+				found->InputSequence = input.Sequence;
+				found->InputsFilled++;
+				found->Pending.push_back(std::move(input));
+			}
 			return finish(true);
 
 		case MessageKind::Applied:
@@ -4552,6 +4570,7 @@ namespace engine::replication {
 		status.MessageRoom = std::min(found->MessageRoom, Settings_.MessagesPerTick);
 		status.Settled = found->SettledHeld;
 		status.HeldMessages = found->StampedMessages;
+		status.InputsFilled = found->InputsFilled;
 		return status;
 	}
 }
