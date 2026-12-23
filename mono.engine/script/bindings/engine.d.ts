@@ -1021,7 +1021,10 @@ declare namespace Enum {
 	interface OutlineMode extends EnumItem { readonly __enum: "OutlineMode"; }
 	interface PaddingMode extends EnumItem { readonly __enum: "PaddingMode"; }
 	interface PartType extends EnumItem { readonly __enum: "PartType"; }
+	interface ParticleBlendMode extends EnumItem { readonly __enum: "ParticleBlendMode"; }
 	interface ParticleChannel extends EnumItem { readonly __enum: "ParticleChannel"; }
+	interface ParticleEmitter2DMode extends EnumItem { readonly __enum: "ParticleEmitter2DMode"; }
+	interface ParticleEmitter2DShape extends EnumItem { readonly __enum: "ParticleEmitter2DShape"; }
 	interface ParticleEmitterShape extends EnumItem { readonly __enum: "ParticleEmitterShape"; }
 	interface ParticleEmitterShapeInOut extends EnumItem { readonly __enum: "ParticleEmitterShapeInOut"; }
 	interface ParticleEmitterShapeStyle extends EnumItem { readonly __enum: "ParticleEmitterShapeStyle"; }
@@ -1650,12 +1653,30 @@ declare namespace Enum {
 		readonly Wedge: PartType;
 		readonly CornerWedge: PartType;
 	};
+	const ParticleBlendMode: {
+		readonly Normal: ParticleBlendMode;
+		readonly Additive: ParticleBlendMode;
+		readonly Multiply: ParticleBlendMode;
+	};
 	const ParticleChannel: {
 		readonly Rain: ParticleChannel;
 		readonly Snow: ParticleChannel;
 		readonly Hail: ParticleChannel;
 		readonly All: ParticleChannel;
 		readonly Debris: ParticleChannel;
+	};
+	const ParticleEmitter2DMode: {
+		readonly Angle: ParticleEmitter2DMode;
+		readonly Outward: ParticleEmitter2DMode;
+		readonly Inward: ParticleEmitter2DMode;
+	};
+	const ParticleEmitter2DShape: {
+		readonly Point: ParticleEmitter2DShape;
+		readonly Line: ParticleEmitter2DShape;
+		readonly Rectangle: ParticleEmitter2DShape;
+		readonly Circle: ParticleEmitter2DShape;
+		readonly Ring: ParticleEmitter2DShape;
+		readonly Border: ParticleEmitter2DShape;
 	};
 	const ParticleEmitterShape: {
 		readonly Box: ParticleEmitterShape;
@@ -5247,6 +5268,48 @@ declare interface UIVirtualCollection extends Instance {
 	SetVirtualPage(first: number, extentBefore: number, records: { Key: string; Extent?: number; Fields: Record<string, unknown> }[], revision: number): void;
 }
 
+declare interface ParticleEmitter2D extends UIComponent {
+	Acceleration: Vector2;
+	AlignToVelocity: boolean;
+	BlendMode: Enum.ParticleBlendMode;
+	Color: ColorSequence;
+	Drag: number;
+	EmissionAngle: number;
+	EmissionMode: Enum.ParticleEmitter2DMode;
+	EmitterSize: UDim2;
+	Enabled: boolean;
+	FlipbookFramerate: NumberRange;
+	FlipbookFrames: number;
+	FlipbookLayout: Enum.ParticleFlipbookLayout;
+	FlipbookMode: Enum.ParticleFlipbookMode;
+	FlipbookStartRandom: boolean;
+	Lifetime: NumberRange;
+	LockedToParent: boolean;
+	MaxParticles: number;
+	MaxSpeed: number;
+	NoiseFrequency: number;
+	NoiseScrollSpeed: number;
+	NoiseStrength: number;
+	Position: UDim2;
+	RadialAcceleration: number;
+	Rate: number;
+	RateOverDistance: number;
+	RotSpeed: NumberRange;
+	Rotation: NumberRange;
+	Shape: Enum.ParticleEmitter2DShape;
+	Size: NumberSequence;
+	SoftParticles: boolean;
+	Speed: NumberRange;
+	Spread: number;
+	Squash: NumberSequence;
+	TangentialAcceleration: number;
+	Texture: string;
+	TimeScale: number;
+	Transparency: NumberSequence;
+	VelocityInheritance: number;
+	ZIndex: number;
+}
+
 declare interface Service extends Instance {
 	readonly Fixture: boolean;
 	Scope: Enum.ServiceScope;
@@ -7215,6 +7278,7 @@ declare const Instance: {
 		(className: "UIStyle", parent?: Instance): UIStyle;
 		(className: "UITheme", parent?: Instance): UITheme;
 		(className: "UIVirtualCollection", parent?: Instance): UIVirtualCollection;
+		(className: "ParticleEmitter2D", parent?: Instance): ParticleEmitter2D;
 		(className: "Player", parent?: Instance): Player;
 		(className: "Team", parent?: Instance): Team;
 		(className: "ChatChannel", parent?: Instance): ChatChannel;

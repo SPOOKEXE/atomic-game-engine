@@ -91,6 +91,9 @@ replicates it.
   mesh, Studio's painter and the reference raster all ask it. Never work out a
   corner in a painter.
 
+- A `ParticleLayer` child leaves one `Particles` command: the parent's rectangle, clip,
+  tint and turn, and no particles. `effects` has those. The pointer goes through it.
+
 ## Input
 
 - `Router::Update` returns `GuiEvent`s. It cannot fire signals, which are a layer

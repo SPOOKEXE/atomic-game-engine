@@ -42,6 +42,7 @@ is an authored world in `mono.engine/examples/assets/worlds/`.
 | `StreamedTown` | A town two kilometres across of which each client is sent only the cells near it, with pads that load the far end before they send a player there, a dungeon under the street that only those who go down are sent, a vault in it opened for one player, and a mill kept running for everybody. Run it with `SCENE=StreamedTown.luau scripts/demos/run-local-server.sh 1`. |
 | `NonEuclidean`, `Hallway`, `Tunnels`, `Portals-1-world` | Spaces that are larger or smaller inside than outside. |
 | `Mirrors-1-world`, `Mirrors-4-worlds`, `StressMirrors` | Planar mirrors, views between worlds, a mirror ball. |
+| `InterfaceEffects` | A reward screen whose motion is `ParticleEmitter2D`s: twinkles along a card's rounded border, confetti, a burning fuse, abilities that charge, clipped snow, ink that multiplies, a coin with a trail, and embers on a banner in the world. |
 | `Interface`, `UiLab`, `NodeGraph` | A game HUD, the interface test scene, node graphs drawn from a script. |
 | `Localization` | A shop in five languages, switched while it runs. |
 | `CrowdStress`, `JointChainStress`, `LightingStress`, `ReplicationStress`, `StressPhysics`, `StressParticles`, `StressScripts`, `StressChurn` | Load scenes, one per system. |

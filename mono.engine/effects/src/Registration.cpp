@@ -5,6 +5,7 @@
 #include <engine/ecs/EnumTable.hpp>
 #include <engine/ecs/Property.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/effects/InterfaceParticles.hpp>
 #include <engine/effects/ParticleSystem.hpp>
 #include <engine/effects/ProjectedDecals.hpp>
 #include <engine/effects/Registration.hpp>
@@ -352,6 +353,25 @@ namespace engine::effects {
 			);
 			ecs::Components::Register<ParticleMesh>("effects.ParticleMesh", WriteMeshes, ReadMeshes);
 			ecs::Components::Register<EmitterSlot>("effects.EmitterSlot", WriteSlots, ReadSlots);
+			ecs::Components::Register<InterfaceEmitter>("effects.InterfaceEmitter");
+			ecs::Components::Register<InterfaceEmitterSlot>(
+				"effects.InterfaceEmitterSlot",
+				[](core::ByteWriter &, const void *, size_t) {},
+				[](core::ByteReader &, void *destination, size_t count) {
+					std::fill_n(
+						static_cast<InterfaceEmitterSlot *>(destination), count, InterfaceEmitterSlot{}
+					);
+				}
+			);
+			ecs::Components::Register<InterfaceParticles>(
+				"effects.InterfaceParticles",
+				[](core::ByteWriter &, const void *, size_t) {},
+				[](core::ByteReader &, void *destination, size_t count) {
+					auto *pools = static_cast<InterfaceParticles *>(destination);
+					for (size_t index = 0; index < count; index++)
+						pools[index] = {};
+				}
+			);
 			ecs::Components::Register<Beam>("effects.Beam", WriteBeams, ReadBeams);
 			ecs::Components::Register<Trail>("effects.Trail", WriteTrails, ReadTrails);
 			// Points a run recorded, so nothing is written and a load starts over.
@@ -473,6 +493,15 @@ namespace engine::effects {
 		{"effects.EmitterSlot",
 		 "Which row of the particle pool's block table an emitter owns, kept on the emitter's own row so the "
 		 "per-frame passes read a column instead of a hash map.",
+		 true},
+		{"effects.InterfaceEmitter",
+		 "Makes an emitter one of the interface's: its box in the parent element, the shape and direction "
+		 "particles leave it in, their acceleration in pixels and how they blend."},
+		{"effects.InterfaceEmitterSlot",
+		 "What one machine has going for a 2D emitter: its block in the pool and the burst it was asked for.",
+		 true},
+		{"effects.InterfaceParticles",
+		 "Per-world singleton pool of the interface's particles, stepped where the interface is compiled.",
 		 true},
 		{"effects.ParticleEmitter",
 		 "The authored settings of one particle emitter: size, colour, transparency and squash over a "

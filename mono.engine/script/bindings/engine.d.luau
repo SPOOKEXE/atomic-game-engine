@@ -1162,7 +1162,16 @@ end
 declare extern type Enum_PartType extends EnumItem with
 end
 
+declare extern type Enum_ParticleBlendMode extends EnumItem with
+end
+
 declare extern type Enum_ParticleChannel extends EnumItem with
+end
+
+declare extern type Enum_ParticleEmitter2DMode extends EnumItem with
+end
+
+declare extern type Enum_ParticleEmitter2DShape extends EnumItem with
 end
 
 declare extern type Enum_ParticleEmitterShape extends EnumItem with
@@ -1923,12 +1932,30 @@ declare Enum: {
 		Wedge: Enum_PartType,
 		CornerWedge: Enum_PartType,
 	},
+	ParticleBlendMode: {
+		Normal: Enum_ParticleBlendMode,
+		Additive: Enum_ParticleBlendMode,
+		Multiply: Enum_ParticleBlendMode,
+	},
 	ParticleChannel: {
 		Rain: Enum_ParticleChannel,
 		Snow: Enum_ParticleChannel,
 		Hail: Enum_ParticleChannel,
 		All: Enum_ParticleChannel,
 		Debris: Enum_ParticleChannel,
+	},
+	ParticleEmitter2DMode: {
+		Angle: Enum_ParticleEmitter2DMode,
+		Outward: Enum_ParticleEmitter2DMode,
+		Inward: Enum_ParticleEmitter2DMode,
+	},
+	ParticleEmitter2DShape: {
+		Point: Enum_ParticleEmitter2DShape,
+		Line: Enum_ParticleEmitter2DShape,
+		Rectangle: Enum_ParticleEmitter2DShape,
+		Circle: Enum_ParticleEmitter2DShape,
+		Ring: Enum_ParticleEmitter2DShape,
+		Border: Enum_ParticleEmitter2DShape,
 	},
 	ParticleEmitterShape: {
 		Box: Enum_ParticleEmitterShape,
@@ -5619,6 +5646,49 @@ declare extern type UIVirtualCollection extends Instance with
 	function SetVirtualPage(self, first: number, extentBefore: number, records: { { Key: string, Extent: number?, Fields: { [string]: any } } }, revision: number): ()
 end
 
+declare extern type ParticleEmitter2D extends UIComponent with
+	Acceleration: Vector2
+	AlignToVelocity: boolean
+	BlendMode: Enum_ParticleBlendMode
+	Color: ColorSequence
+	Drag: number
+	EmissionAngle: number
+	EmissionMode: Enum_ParticleEmitter2DMode
+	EmitterSize: UDim2
+	Enabled: boolean
+	FlipbookFramerate: NumberRange
+	FlipbookFrames: number
+	FlipbookLayout: Enum_ParticleFlipbookLayout
+	FlipbookMode: Enum_ParticleFlipbookMode
+	FlipbookStartRandom: boolean
+	Lifetime: NumberRange
+	LockedToParent: boolean
+	MaxParticles: number
+	MaxSpeed: number
+	NoiseFrequency: number
+	NoiseScrollSpeed: number
+	NoiseStrength: number
+	Position: UDim2
+	RadialAcceleration: number
+	Rate: number
+	RateOverDistance: number
+	RotSpeed: NumberRange
+	Rotation: NumberRange
+	Shape: Enum_ParticleEmitter2DShape
+	Size: NumberSequence
+	SoftParticles: boolean
+	Speed: NumberRange
+	Spread: number
+	Squash: NumberSequence
+	TangentialAcceleration: number
+	read Texture: string
+	write Texture: string?
+	TimeScale: number
+	Transparency: NumberSequence
+	VelocityInheritance: number
+	ZIndex: number
+end
+
 declare extern type Service extends Instance with
 	read Fixture: boolean
 	Scope: Enum_ServiceScope
@@ -7939,6 +8009,7 @@ type CreatableInstances = {
 	UIStyle: UIStyle,
 	UITheme: UITheme,
 	UIVirtualCollection: UIVirtualCollection,
+	ParticleEmitter2D: ParticleEmitter2D,
 	Player: Player,
 	Team: Team,
 	ChatChannel: ChatChannel,

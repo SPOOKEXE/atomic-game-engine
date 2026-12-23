@@ -47,6 +47,7 @@
 #include <engine/delivery/Uploader.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/ecs/StoreFwd.hpp>
+#include <engine/effects/InterfaceParticles.hpp>
 #include <engine/effects/Particles.hpp>
 #include <engine/effects/Ribbon.hpp>
 #include <engine/game/WebSockets.hpp>
@@ -5280,6 +5281,9 @@ namespace studio {
 		// signature, find nothing to compare it against and rebuild every time.
 		std::vector<engine::gui::Compiled> GuiLists;
 
+		// The particles in each of those lists, as last drawn.
+		std::vector<engine::effects::InterfaceParticleFrame> GuiParticles;
+
 		// The retained scene, game UI, host UI, and geometry signatures for each
 		// viewport. A turn in the round robin can update one image without
 		// invalidating the other layers or the other panels.
@@ -8104,7 +8108,7 @@ namespace studio {
 	// grows by adding a row rather than by editing `Editor::NewGame`. See the
 	// definition in `Editor.cpp` for what a row means and why the keys are
 	// fixed.
-	const std::array<Editor::DefaultWorldEntry, 22> &DefaultWorldCatalogue();
+	const std::array<Editor::DefaultWorldEntry, 24> &DefaultWorldCatalogue();
 
 	// Lays the default place's floor: an anchored 512 by 1 by 512 `Part` named
 	// `Baseplate` in Workspace, its top face at y = 0. Installs the services

@@ -450,6 +450,8 @@ namespace engine::gui {
 			const FontPackage *fonts,
 			GlyphCache &glyphs
 		) {
+			// It has no simulation, so no particles either.
+			if (command.Kind == DrawKind::Particles) return true;
 			const CollectorTransform *transform = FindTransform(list, command.Collector);
 			const Rect bounds = Transform(command.Bounds, transform);
 			const Rect clip = Transform(command.Clip, transform);

@@ -1,5 +1,6 @@
 #include "EnvironmentModes.hpp"
 
+#include <engine/core/Clock.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
@@ -698,6 +699,7 @@ namespace engine::render {
 			if (frame.Compiled.Rebuilds() != 0) frame.Compiled = {};
 			frame.SpatialCommands = {};
 			frame.SpatialCollectors.clear();
+			frame.InterfaceParticles = {};
 			return;
 		}
 		gui::Screen screen;
@@ -710,6 +712,7 @@ namespace engine::render {
 			if (!store.CloneTo(*frozenGui)) {
 				frame.SpatialCommands = {};
 				frame.SpatialCollectors.clear();
+				frame.InterfaceParticles = {};
 				return;
 			}
 			guiStore = &*frozenGui;
@@ -728,5 +731,12 @@ namespace engine::render {
 													 const gui::SpatialCanvas &canvas) {
 			frame.SpatialCollectors.push_back({collector, canvas});
 		});
+		// Without the screens this is another list than the one it was compiled as, which
+		// the host may have compiled too.
+		const uint64_t signature = scene::MixSignature(frame.Compiled.Signature(), 1);
+		if (!frozen) {
+			effects::StepInterfaceParticles(store, frame.SpatialCommands, signature, core::Clock::Seconds());
+		}
+		effects::CollectInterfaceParticles(store, frame.SpatialCommands, signature, frame.InterfaceParticles);
 	}
 }

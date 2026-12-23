@@ -68,6 +68,7 @@ namespace engine::replication {
 			"effects.Decal",
 			"effects.EffectEvent",
 			"effects.EffectPlayback",
+			"effects.InterfaceEmitter",
 			"effects.ParticleEmitter",
 			"effects.ParticleMesh",
 			"effects.ProjectedDecal",

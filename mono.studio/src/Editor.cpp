@@ -357,8 +357,8 @@ namespace studio {
 	// The keys are what land in `studio.json` and they never change. A row may
 	// be renamed for the interface freely; renaming its key silently unticks it
 	// for everybody who had it on.
-	const std::array<Editor::DefaultWorldEntry, 22> &DefaultWorldCatalogue() {
-		static const std::array<Editor::DefaultWorldEntry, 22> catalogue{{
+	const std::array<Editor::DefaultWorldEntry, 24> &DefaultWorldCatalogue() {
+		static const std::array<Editor::DefaultWorldEntry, 24> catalogue{{
 			{"rings",
 			 "Rings",
 			 "Rings.luau",
@@ -484,6 +484,20 @@ namespace studio {
 			 "",
 			 "A firing range of projected decals: bullet holes on curved and swinging "
 			 "targets, scorches, footprints, a puddle and an area marker.",
+			 false},
+			{"effects",
+			 "Effects",
+			 "Effects.luau",
+			 "",
+			 "A quarry yard of mesh particles, with a blast, a firework and a sparking "
+			 "coil that each play their parts in time.",
+			 false},
+			{"interface-effects",
+			 "Interface Effects",
+			 "InterfaceEffects.luau",
+			 "",
+			 "A reward screen whose motion is particles in the interface: a glittering "
+			 "card, confetti, a fuse, snow, ink and a coin with a trail.",
 			 false},
 			{"magic",
 			 "Magic",
@@ -679,6 +693,7 @@ namespace studio {
 		Overlays.resize(1 + extras);
 		State->Adornments.resize(1 + extras);
 		GuiLists.resize(1 + extras);
+		GuiParticles.resize(1 + extras);
 		GuiRouterStoreIdentities.resize(1 + extras);
 		GuiRouterRuntimeIdentities.resize(1 + extras);
 		ViewportPresentations.resize(1 + extras);
@@ -3189,6 +3204,7 @@ namespace studio {
 		const bool clientPresentation = visual.IsValid() && ModeOf(visual) == RunMode::Play;
 		const bool particlesEnabled =
 			ShowParticleEmitters && (!clientPresentation || ClientSettings.EnableParticles);
+		bool interfaceParticlesMoved = false;
 		if (visual.IsValid() && !remoteEye) {
 			ENGINE_PROFILE_CAT("viewport collect scene", engine::core::ProfileCategory::Render);
 			const Name selectedProfile = Universe->SettingsOf(visual).RenderingProfile;
@@ -3541,6 +3557,27 @@ namespace studio {
 						GuiLists[viewport].DamageValid(),
 						GuiLists[viewport].Damage()
 					);
+					// An edited world previews them, and a paused one holds them still.
+					engine::effects::InterfaceParticleFrame &particles = GuiParticles[viewport];
+					const bool held =
+						(IsRunning(shown) || IsReplicaWorld(shown)) && !IsActivelyRunning(shown);
+					if (!particlesEnabled) {
+						interfaceParticlesMoved = !particles.Runs.empty();
+						particles = {};
+					} else if (held) {
+						engine::effects::CollectInterfaceParticles(
+							store, GuiLists[viewport].Commands(), GuiLists[viewport].Signature(), particles
+						);
+					} else {
+						interfaceParticlesMoved = engine::effects::AdvanceInterfaceParticles(
+							store,
+							GuiLists[viewport].Commands(),
+							GuiLists[viewport].Signature(),
+							engine::core::Clock::Seconds(),
+							particles
+						);
+					}
+					GameInterface.SubmitParticles(particles);
 				}
 
 				if (shown != visual && !remoteEye) {
@@ -3935,6 +3972,7 @@ namespace studio {
 		const bool weatherWorkPending = Renderer.HasPendingWeatherWork(view.World);
 		damage.Environment = damage.Environment || weatherWorkPending;
 		damage.Scene = damage.Scene || weatherWorkPending;
+		damage.GameInterface = damage.GameInterface || interfaceParticlesMoved;
 		damage.Overlay = Overlay.IsDirty();
 		const engine::render::PresentationCacheApplicability cacheApplicability{
 			.Objects = !view.Instances.empty() || view.Grid.Enabled,

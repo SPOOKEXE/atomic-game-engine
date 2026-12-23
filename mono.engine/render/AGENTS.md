@@ -215,6 +215,15 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
 - A new retained layer adds a row to Studio's `Cascaded Cache Hits` view and a test
   of its upward cascade.
 
+## Particles of the interface
+
+- `InterfacePass` turns `SubmitParticles` into quads in buffers of their own at each
+  `Prepare`. They have no part in the list's signature, so a new frame of them leaves the
+  mesh, its buffers and the retained pictures of other collectors alone. A collector with
+  an emitter in it is drawn directly and not retained.
+- Their batch has no indices. `ParticlesOf` finds its quads, and a batch without any is
+  skipped.
+
 ## Debug panels
 
 `Overlay.hpp` and `DebugPanels.hpp` draw pixels into a CPU buffer, so they work

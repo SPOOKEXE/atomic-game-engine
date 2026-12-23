@@ -348,6 +348,10 @@ namespace engine::effects {
 		// Whether particles are recomputed from the parent's frame each step.
 		bool Locked = false;
 
+		// Whether they live on a canvas, where nothing moves along Z. Only an
+		// `InterfaceParticles` pool has such a block, and no device steps one.
+		bool Flat = false;
+
 		// Whether the particles are meshes, whose cell bits are a direction, and
 		// whether they follow their velocity. See `ParticleInstance::RotationAndCell`.
 		//@{
@@ -454,6 +458,16 @@ namespace engine::effects {
 		ParticleShape Shape = ParticleShape::Box;
 		ParticleShapeStyle ShapeStyle = ParticleShapeStyle::Volume;
 		ParticleShapeDirection ShapeDirection = ParticleShapeDirection::Outward;
+		//@}
+
+		// What a flat emitter has instead of the three above, and the radius of its
+		// parent's corners. Its `Half`, `Emission` and `SpreadX` are on the canvas: X is
+		// right and Z is up.
+		//@{
+		InterfaceEmitterShape FlatShape = InterfaceEmitterShape::Point;
+		InterfaceEmitterAim FlatAim = InterfaceEmitterAim::Angle;
+		bool Flat = false;
+		float Corner = 0.0f;
 		//@}
 	};
 

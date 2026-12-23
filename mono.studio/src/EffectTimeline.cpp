@@ -34,17 +34,20 @@ namespace studio {
 			return nullptr;
 		}
 
-		// The classes an event acts on, and which of them stay on for a while.
+		// The classes an event acts on, which of them stay on for a while, and for how
+		// long a new event keeps them on. An emitter's is a burst.
 		struct Actable {
 			Name Class;
 			bool Lasts;
+			float Duration = 0.0f;
 		};
 		const std::vector<Actable> &Actables() {
 			static const std::vector<Actable> classes{
 				{Name("ParticleEmitter"), true},
-				{Name("Beam"), true},
-				{Name("Trail"), true},
-				{Name("Light"), true},
+				{Name("ParticleEmitter2D"), true},
+				{Name("Beam"), true, 0.25f},
+				{Name("Trail"), true, 0.25f},
+				{Name("Light"), true, 0.25f},
 				{Name("ProjectedDecal"), false},
 				{Name("Sound"), false},
 				{Name("VisualEffect"), false},
@@ -110,6 +113,12 @@ namespace studio {
 			view.Rows.push_back(std::move(row));
 		});
 		CollectTargets(store, effect, view);
+		// A 2D emitter hangs under the element it draws in, so one that an effect in
+		// the same element plays is beside the effect.
+		store.EachChild(store.ParentOf(effect), [&](Entity child) {
+			if (store.Has<engine::effects::InterfaceEmitter>(child))
+				view.Targets.emplace_back(child, std::string(store.InstanceNameOf(child).Text()));
+		});
 		return view;
 	}
 
@@ -300,10 +309,8 @@ namespace studio {
 				return false;
 			}
 			store.GetMutable<EffectEvent>(event)->Target = action.Subject;
-			// Something that stays on does nothing for no time at all.
-			if (const Actable *kind = ActableOf(store, action.Subject);
-				kind != nullptr && kind->Lasts && kind->Class != Name("ParticleEmitter"))
-				store.GetMutable<EffectEvent>(event)->Duration = 0.25f;
+			if (const Actable *kind = ActableOf(store, action.Subject))
+				store.GetMutable<EffectEvent>(event)->Duration = kind->Duration;
 			commands.RecordCreate(store, world, event, "Add an effect event");
 			made = event;
 			return true;

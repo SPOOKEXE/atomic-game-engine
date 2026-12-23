@@ -17,6 +17,7 @@
 #include <engine/delivery/IntakeBudget.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/StoreFwd.hpp>
+#include <engine/effects/InterfaceParticles.hpp>
 #include <engine/game/Content.hpp>
 #include <engine/game/Play.hpp>
 #include <engine/game/PortalSession.hpp>
@@ -719,6 +720,8 @@ namespace client {
 		engine::gui::Compiled InterfaceList;
 		engine::world::WorldId InterfaceViewportWorld;
 		bool InterfaceHasViewport = false;
+		// Particles of the emitters in `InterfaceList`, as last given to `Interface`.
+		engine::effects::InterfaceParticleFrame InterfaceParticles;
 
 		// Where the pointer is, for the world's own interface. Long-lived: it
 		// holds the hover and the press across frames.

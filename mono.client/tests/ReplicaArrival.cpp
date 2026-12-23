@@ -482,7 +482,8 @@ TEST_CASE("every interface, script and effect component is classified", "[client
 			name == "effects.EmitterSlot" || name == "effects.ParticleSystem" ||
 			name == "effects.RibbonBuffer" || name == "effects.BeamCadenceCache" ||
 			name == "effects.TrailHistory" || name == "effects.DecalFade" || name == "effects.DecalPool" ||
-			name == "effects.EffectRuns";
+			name == "effects.EffectRuns" || name == "effects.InterfaceEmitterSlot" ||
+			name == "effects.InterfaceParticles";
 
 		CHECK((excluded == (Row(name) == nullptr)));
 	}
@@ -1170,12 +1171,13 @@ TEST_CASE("every row a class holds crosses or is declared local", "[client][repl
 		}
 	}
 	std::ranges::sort(forgotten);
-	// Each machine's own particle block, trail points and decal fade, and the objects
+	// Each machine's own particle blocks, trail points and decal fade, and the objects
 	// one script makes and nobody else is told of.
 	CHECK(
 		forgotten == std::vector<std::string_view>{
 						 "effects.DecalFade",
 						 "effects.EmitterSlot",
+						 "effects.InterfaceEmitterSlot",
 						 "effects.TrailHistory",
 						 "script.TeleportOptions",
 						 "script.Translator",

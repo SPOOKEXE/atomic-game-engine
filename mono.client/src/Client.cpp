@@ -5194,6 +5194,17 @@ namespace client {
 										   );
 				}
 				interfaceContinuous = InterfaceHasViewport;
+				// The frame after the last particle draws too, to be rid of it.
+				if (engine::effects::AdvanceInterfaceParticles(
+						store,
+						InterfaceList.Commands(),
+						InterfaceList.Signature(),
+						request.Seconds,
+						InterfaceParticles
+					)) {
+					Interface.SubmitParticles(InterfaceParticles);
+					interfaceContinuous = true;
+				}
 				if (hasInterfaceCommands) {
 					// A retained viewport still observes its scene and update policy on
 					// a list cache hit. Its renderer owns that narrower cache, while the
