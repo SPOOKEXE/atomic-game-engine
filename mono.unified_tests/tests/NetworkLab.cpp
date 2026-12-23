@@ -49,6 +49,10 @@ TEST_CASE("a predicted walk on a poor network ends where the server put it", "[u
 	Passes(Run("prediction", "poor"));
 }
 
+TEST_CASE("a client on a poor network steers by moves and places as old as the link", "[unified][lab]") {
+	Passes(Run("steering", "poor"));
+}
+
 TEST_CASE("a world too big for its link stays current and ends equal", "[unified][lab]") {
 	Passes(Run("congestion", "congested"));
 }

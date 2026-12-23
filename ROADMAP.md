@@ -133,11 +133,11 @@ RENDERING:
 - [x] merge the cloud effects into the cloud compute entity as new components. this way we don't waste a new 'class instance' just for these effect when they should all be under a component that render the effects from a cloud 'class' parented under lighting.
 
 PIPELINES:
-- [_] [asset-pipelines](docs/system-plans/asset-pipelines.md)
+- [x] [asset-pipelines](docs/system-plans/asset-pipelines.md)
 - [_] [network-sim-and-multiplayer](docs/system-plans/network-sim-and-multiplayer.md)
-- [_] [native-water-and-fluid-sim](docs/system-plans/native-water-and-fluid-sim.md)
+- [x] [native-water-and-fluid-sim](docs/system-plans/native-water-and-fluid-sim.md)
 - [_] [distributed-world-sim](docs/system-plans/distributed-world-sim.md), every slice after 1a.
-- [_] [character-addons](docs/system-plans/characters/new-addons.md)
+- [x] [character-addons](docs/system-plans/characters/new-addons.md)
 
 ### v0.29
 

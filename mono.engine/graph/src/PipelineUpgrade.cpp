@@ -1,6 +1,6 @@
 // Gives a saved document of version 3 or older the nodes whose passes other
 // nodes used to run inside themselves, so it draws the frame it was saved with,
-// and the foliage pass the default frame has gained since.
+// and the terrain and foliage passes the default frame has gained since.
 
 #include "PipelineInternal.hpp"
 
@@ -269,7 +269,7 @@ namespace engine::graph {
 				split(node, "transparent");
 		}
 
-		// The default frame draws foliage, impostors and mesh particles into the surface planes
+		// The default frame draws the ground, foliage, impostors and mesh particles into the surface planes
 		// straight after the geometry pass, and a saved copy of an older one gains
 		// those passes with it.
 		void AddSurfacePasses(Upgrade &upgrade) {
@@ -299,6 +299,7 @@ namespace engine::graph {
 					if (const Edit *plane = upgrade.Port(geometry, EditKind::Writes, port))
 						written.push_back(Writes(plane->Target, port));
 				lines.insert(lines.end(), written.begin(), written.end());
+				upgrade.Insert(geometry.End, geometry, "terrain", "terrain", lines);
 				upgrade.Insert(geometry.End, geometry, "foliage", "foliage", lines);
 				upgrade.Insert(geometry.End, geometry, "impostors", "impostors", lines);
 				upgrade.Insert(

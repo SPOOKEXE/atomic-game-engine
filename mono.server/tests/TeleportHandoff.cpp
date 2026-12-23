@@ -93,6 +93,8 @@ end)
 )";
 		scene::RegisterSceneClasses();
 		script::RegisterScriptComponents();
+		// The worlds are authored before a host registers the classes of a script.
+		(void)script::ScriptClass();
 		world::Universe authored;
 		for (const auto *name : {"server.world", "walk.destination"}) {
 			const auto id = authored.Create({.Name = core::Name(name)});

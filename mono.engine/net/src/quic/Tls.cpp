@@ -798,7 +798,7 @@ namespace engine::net::quic {
 			return Refuse(ALERT_HANDSHAKE_FAILURE, "the client does not accept raw public keys");
 		}
 		if (!sawProtocol) {
-			return Refuse(ALERT_HANDSHAKE_FAILURE, "the client offered another application protocol");
+			return Refuse(ALERT_NO_APPLICATION_PROTOCOL, "the client offered another application protocol");
 		}
 		if (peerParameters.empty()) {
 			return Refuse(ALERT_MISSING_EXTENSION, "the client sent no transport parameters");

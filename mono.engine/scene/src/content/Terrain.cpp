@@ -6,6 +6,8 @@
 #include <engine/scene/content/Terrain.hpp>
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
 #include <stdexcept>
 
 namespace engine::scene {
@@ -17,9 +19,13 @@ namespace engine::scene {
 		// a save file and a wire as often as from a property setter, and a reader
 		// that trusted them would turn somebody else's number into an allocation.
 		Terrain Clamped(Terrain terrain) {
-			terrain.ChunkExtent = std::clamp(terrain.ChunkExtent, 0.0f, MAX_CHUNK_EXTENT);
-			terrain.VerticalExtent = std::max(terrain.VerticalExtent, 0.0f);
-			terrain.ViewDistance = std::max(terrain.ViewDistance, 0.0f);
+			// What is no number is no length.
+			const auto length = [](float value, float most) {
+				return std::isfinite(value) ? std::clamp(value, 0.0f, most) : 0.0f;
+			};
+			terrain.ChunkExtent = length(terrain.ChunkExtent, MAX_CHUNK_EXTENT);
+			terrain.VerticalExtent = length(terrain.VerticalExtent, std::numeric_limits<float>::max());
+			terrain.ViewDistance = length(terrain.ViewDistance, std::numeric_limits<float>::max());
 			terrain.ChunkResolution = std::min(terrain.ChunkResolution, MAX_CHUNK_RESOLUTION);
 			return terrain;
 		}
