@@ -44,6 +44,51 @@ namespace engine::world {
 		return nullptr;
 	}
 
+	const CellMover *Driver::MovesOf(core::Name world) const {
+		for (const DistributedWorld &distributed : Distributed)
+			if (distributed.Table.ShardOf(world)) return &distributed.Mover;
+		return nullptr;
+	}
+
+	std::optional<uint64_t>
+	Driver::MoveCell(core::Name world, const CellUnit &unit, uint32_t shard, std::string &reason) {
+		for (DistributedWorld &distributed : Distributed) {
+			if (!distributed.Table.ShardOf(world)) continue;
+			if (Transfers.MovesCells()) return distributed.Mover.Ask(distributed.Table, unit, shard, reason);
+			reason = "this server moves no cells";
+			return std::nullopt;
+		}
+		reason = "the world is not split";
+		return std::nullopt;
+	}
+
+	void Driver::DecideCells() {
+		for (DistributedWorld &world : Distributed) {
+			auto ready = world.Mover.TakeReady();
+			if (!ready) continue;
+			auto handles = Transfers.ListCell(ready->Bytes);
+			CellTable next = world.Table;
+			std::string reason;
+			if (!handles)
+				reason = "its bytes name nothing";
+			else if (next.Move(ready->Asked.Unit, ready->Epoch, ready->Asked.To) != CellMove::Moved)
+				reason = "the table cannot give it away";
+			else if (world.Log.AdmitCell(
+						 ready->From,
+						 ready->Asked.To,
+						 ready->Asked.Unit,
+						 ready->Asked.Number,
+						 next.Revision(),
+						 std::move(*handles),
+						 std::move(ready->Bytes)
+					 ) != ShardVerdict::Accepted)
+				reason = "it holds what is not its shard's own";
+			else
+				world.Table = std::move(next);
+			world.Mover.Decided(*ready, reason.empty(), reason);
+		}
+	}
+
 	std::vector<Driver::ShardPlace> Driver::Shards() const {
 		std::vector<ShardPlace> places;
 		for (const DistributedWorld &world : Distributed)
@@ -100,6 +145,7 @@ namespace engine::world {
 		constexpr size_t SETTLE_BYTES = 640 * 1024;
 		bool any = false;
 		command.Transfers.clear();
+		command.Moves.clear();
 		for (const ShardStamp &stamp : command.Shards) {
 			for (DistributedWorld &world : Distributed) {
 				const auto number = world.Table.ShardOf(core::Name(stamp.World));
@@ -113,9 +159,37 @@ namespace engine::world {
 					if (command.Transfers.empty()) command.Transfers.push_back(shard.Repair.front());
 				} else if (world.Log.LastFor(*number) > shard.Applied) {
 					any = true;
+					const auto cell = world.Log.CellDue(*number, shard.Applied);
+					if (cell && (shard.StagedMove != cell->Move || !shard.StagedWhole)) {
+						// A piece in each round, and a table alone, so it fits beside the rest.
+						if (!command.Tables.empty() || !command.Moves.empty()) continue;
+						const uint64_t from = shard.StagedMove == cell->Move ? shard.StagedBytes : 0;
+						const auto piece = cell->Bytes.subspan(
+							from, std::min<size_t>(cell->Bytes.size() - from, cell_move_limits::PIECE_BYTES)
+						);
+						CellMoveCommand &stage = command.Moves.emplace_back();
+						stage.World = stamp.World;
+						stage.Move = cell->Move;
+						stage.Operation = CellMoveOperation::Stage;
+						stage.Unit = cell->Unit;
+						stage.Bytes = cell->Bytes.size();
+						stage.Offset = from;
+						stage.Piece.assign(piece.begin(), piece.end());
+						continue;
+					}
 					(void)world.Log.Collect(
-						*number, stamp.World, shard.Applied, SETTLE_BYTES, command.Transfers
+						*number,
+						stamp.World,
+						shard.Applied,
+						SETTLE_BYTES,
+						command.Transfers,
+						shard.StagedWhole ? shard.StagedMove : 0
 					);
+				}
+				if (command.Tables.empty()) {
+					const size_t before = command.Moves.size();
+					world.Mover.Commands(world.Table, *number, command.Moves);
+					any = any || command.Moves.size() != before;
 				}
 			}
 		}
@@ -184,7 +258,35 @@ namespace engine::world {
 	}
 
 	bool Driver::SettleShards(const TickExchangeCommand &command, const TickExchangeResult &result) {
-		if (result.Shards.size() != command.Shards.size()) return false;
+		if (result.Shards.size() != command.Shards.size() || result.Moves.size() != command.Moves.size())
+			return false;
+		for (size_t at = 0; at < command.Moves.size(); at++) {
+			const CellMoveCommand &asked = command.Moves[at];
+			CellMoveAnswer answer = result.Moves[at];
+			if (answer.World != asked.World || answer.Move != asked.Move ||
+				answer.Operation != asked.Operation)
+				return false;
+			for (DistributedWorld &world : Distributed) {
+				const auto number = world.Table.ShardOf(core::Name(asked.World));
+				if (!number) continue;
+				if (asked.Operation == CellMoveOperation::Stage) {
+					GrantedShard &shard = world.Shards[*number];
+					shard.StagedMove = asked.Move;
+					shard.StagedBytes = std::min(answer.Bytes, asked.Bytes);
+					shard.StagedWhole = answer.State == CellMoveState::Done && answer.Bytes == asked.Bytes;
+					const auto due = world.Log.CellDue(*number, shard.Applied);
+					// It was read by such a shard before it was decided.
+					if (due && due->Move == asked.Move && answer.State != CellMoveState::Done) {
+						ENGINE_ERROR(
+							"shard '{}' cannot take a cell it was given: {}", asked.World, answer.Reason
+						);
+						return false;
+					}
+				}
+				world.Mover.Hear(*number, std::move(answer));
+				break;
+			}
+		}
 		for (size_t at = 0; at < command.Shards.size(); at++) {
 			const ShardStamp &stamp = command.Shards[at];
 			const ShardAnswer &answer = result.Shards[at];
@@ -384,9 +486,18 @@ namespace engine::world {
 				}
 				participant.Command.Tables.clear();
 				participant.Command.Transfers.clear();
+				participant.Command.Moves.clear();
 			}
 			return settled;
 		};
+		for (DistributedWorld &world : Distributed) {
+			std::vector<uint64_t> runs(world.Shards.size(), 0);
+			for (const auto &participant : participants)
+				for (const ShardStamp &stamp : participant.Command.Shards)
+					if (const auto number = world.Table.ShardOf(core::Name(stamp.World)))
+						runs[*number] = stamp.Run;
+			world.Mover.Tick(world.Table, runs, !world.Log.HoldsCell());
+		}
 		// What came and went is told before anybody simulates, so no tick has a set in
 		// two shards or in none.
 		for (;;) {
@@ -506,6 +617,7 @@ namespace engine::world {
 					   return participant.Host == Universe_.HostOf(world);
 				   });
 		});
+		DecideCells();
 		PruneTransfers();
 		return true;
 	}

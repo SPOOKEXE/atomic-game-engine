@@ -586,7 +586,8 @@ namespace engine::scene {
 				for (const StreamingRegions::Row &region : Regions.Rows)
 					regions.emplace_back(region.Settings.Number, region.Settings.Load);
 				SimulatedSubtrees::Roll &entries = Subtrees.Entries;
-				if (entries.Declarations == Subtrees.Declarations && entries.Undeclared == known &&
+				if (!std::exchange(Activities.Edited, false) &&
+					entries.Declarations == Subtrees.Declarations && entries.Undeclared == known &&
 					entries.Regions == regions && entries.MayLeave.size() == Activities.Cells.size())
 					return;
 				entries.Declarations = Subtrees.Declarations;
@@ -845,12 +846,19 @@ namespace engine::scene {
 				Say(activity, StreamingEventKind::Activated);
 			}
 
+			// The cell another shard is to have, which stays out once it is out.
+			LeavingCell *Leaving() {
+				auto *shard = Store.HasResource<WorldShard>() ? Store.ResourceMutable<WorldShard>() : nullptr;
+				return shard != nullptr && shard->Leaving ? &*shard->Leaving : nullptr;
+			}
+
 			// Puts back the stored cells somebody or something is about to reach,
 			// and those the disk did not take.
 			//
 			// @return Whether the world changed.
 			bool Restore() {
 				bool changed = false;
+				const LeavingCell *goes = Leaving();
 				int32_t budget = Settings.ActivationsPerTick;
 				Reached.assign(Activities.Cells.size(), 0);
 				for (const uint32_t entry : Subtrees.Entries.Elsewhere)
@@ -860,6 +868,7 @@ namespace engine::scene {
 				for (size_t entry = 0; entry < Activities.Cells.size(); entry++) {
 					CellActivity &activity = Activities.Cells[entry];
 					if (activity.Ring != CellRing::Stored) continue;
+					if (goes != nullptr && goes->Unit == activity.Coordinate) continue;
 					const bool unwritten = activity.Spilled != nullptr && activity.Spilled->Failed();
 					// Nobody and nothing is near it.
 					if (!unwritten && Near[entry] == 0 && Reached[entry] == 0 &&
@@ -961,11 +970,21 @@ namespace engine::scene {
 				const float delta = Store.Time().Delta > 0.0f ? Store.Time().Delta : 1.0f / 60.0f;
 				const auto grace = static_cast<uint64_t>(std::ceil(Settings.GraceSeconds / delta));
 				if (Host.Spill != nullptr && !Host.Spill->Accepts()) return;
+				LeavingCell *goes = Leaving();
+				const auto isGoing = [&](const CellActivity &activity) {
+					return goes != nullptr && goes->Unit == activity.Coordinate;
+				};
 				std::vector<CellActivity *> leaving;
 				for (size_t entry = 0; entry < Activities.Cells.size(); entry++) {
 					CellActivity &activity = Activities.Cells[entry];
 					if (leaving.size() >= static_cast<size_t>(Settings.ActivationsPerTick)) break;
-					if (activity.Ring != CellRing::Resting || Tick - activity.WantedTick <= grace) continue;
+					if (activity.Ring != CellRing::Resting) continue;
+					if (isGoing(activity)) {
+						goes->Held = "";
+						leaving.push_back(&activity);
+						continue;
+					}
+					if (Tick - activity.WantedTick <= grace) continue;
 					if (Subtrees.Entries.MayLeave[entry] == 0) continue;
 					if (IsTouched(activity)) continue;
 					leaving.push_back(&activity);
@@ -992,7 +1011,12 @@ namespace engine::scene {
 						[](const SimulatedSubtree &other, Entity id) { return other.Root.Id < id.Id; }
 					);
 					if (at != Subtrees.Subtrees.end() && at->Root == root) {
-						if (split[at->Set] != 0) return;
+						if (split[at->Set] != 0) {
+							const size_t place = static_cast<size_t>(at - Subtrees.Subtrees.begin());
+							if (goes != nullptr && Cells[place] == goes->Unit)
+								goes->Held = "something in it is joined to another cell";
+							return;
+						}
 						cell = Cells[static_cast<size_t>(at - Subtrees.Subtrees.begin())];
 					} else if (member != nullptr) {
 						cell = member->Home;
@@ -1006,6 +1030,8 @@ namespace engine::scene {
 						const auto *home = member == nullptr ? nullptr : DeclarationOf(member->Home);
 						if (home == nullptr || !IsStreamingException(Settings, *home))
 							roots[index].push_back(root);
+						else if (isGoing(*leaving[index]))
+							goes->Held = "something in it is in every shard";
 					}
 				});
 
@@ -1015,6 +1041,8 @@ namespace engine::scene {
 					// after the grace time.
 					activity.WantedTick = Tick;
 					if (roots[index].empty()) continue;
+					// It moves whole or not at all.
+					if (isGoing(activity) && !goes->Held.empty()) continue;
 					size_t instances = roots[index].size();
 					for (const Entity root : roots[index])
 						Store.EachDescendant(root, [&](Entity) { instances++; });
@@ -1023,6 +1051,7 @@ namespace engine::scene {
 						ENGINE_WARN(
 							"streaming: a cell holds something that cannot be stored and stays loaded"
 						);
+						if (isGoing(activity)) goes->Held = "something in it cannot be saved";
 						continue;
 					}
 					activity.Ring = CellRing::Stored;
@@ -1031,7 +1060,8 @@ namespace engine::scene {
 					activity.Contents.assign(bytes.begin(), bytes.end());
 					const world::WorldPoint origin = world::WorldPointOf(Store, {});
 					activity.Origin = {origin.X, origin.Y, origin.Z};
-					if (!Spill(activity)) {
+					// One that goes to another shard is read again at once.
+					if (!isGoing(activity) && !Spill(activity)) {
 						// No room, so it stays. No script ran while it was out.
 						(void)Unstore(Store, activity);
 						activity.Ring = CellRing::Resting;

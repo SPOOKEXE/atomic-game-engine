@@ -24,6 +24,7 @@ namespace engine::scene {
 				writer.WriteRaw(&rows[row].Spawn, sizeof(core::CFrame));
 				writer.WriteUInt64(rows[row].SpawnPad.Id);
 				writer.WriteUInt64(rows[row].Applied);
+				writer.WriteUInt64(rows[row].OpenedAt);
 				writer.WriteUInt32(static_cast<uint32_t>(rows[row].Sealed.size()));
 				for (const SealedSet &set : rows[row].Sealed) {
 					writer.WriteUInt32(static_cast<uint32_t>(set.Handles.size()));
@@ -49,6 +50,7 @@ namespace engine::scene {
 				(void)reader.ReadRaw(&spawn, sizeof(core::CFrame));
 				const ecs::Entity pad{reader.ReadUInt64()};
 				const uint64_t applied = reader.ReadUInt64();
+				const uint64_t openedAt = reader.ReadUInt64();
 				const uint32_t sets = reader.ReadUInt32();
 				if (!table || shard >= table->ShardCount() || sets > world::shard_transfer_limits::OFFERS) {
 					reader.Fail();
@@ -71,7 +73,9 @@ namespace engine::scene {
 					set.Bytes.resize(bytes);
 					(void)reader.ReadRaw(set.Bytes.data(), bytes);
 				}
-				rows[row] = {std::move(*table), shard, authored, spawn, pad, applied, std::move(sealed)};
+				rows[row] = {
+					std::move(*table), shard, authored, spawn, pad, applied, std::move(sealed), openedAt
+				};
 			}
 		}
 	}

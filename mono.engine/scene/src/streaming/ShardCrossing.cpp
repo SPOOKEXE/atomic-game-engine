@@ -82,6 +82,24 @@ namespace engine::scene {
 		}
 	}
 
+	void ExpectInstances(ecs::Store &store, const std::vector<Entity> &handles) {
+		std::vector<Entity> missing;
+		for (const Entity handle : handles) {
+			// Its own handles were kept for it, and whatever wrote on one meanwhile meant
+			// a body that was not here.
+			if (store.Alive(handle) && !store.ComponentsOf(handle).empty()) {
+				ENGINE_WARN_EVERY(
+					10.0,
+					"shard: '{}' was written on a body that was in another shard",
+					ecs::Components::Describe(store.ComponentsOf(handle).front()).Name.Text()
+				);
+				store.Destroy(handle);
+			}
+			if (!store.Alive(handle)) missing.push_back(handle);
+		}
+		store.CreateAt(missing);
+	}
+
 	void SealLeavingSets(ecs::Store &store, size_t bytes, std::vector<world::ShardOffer> &out) {
 		namespace limits = world::shard_transfer_limits;
 		if (!store.HasResource<WorldShard>()) return;
@@ -142,6 +160,7 @@ namespace engine::scene {
 	bool TakeShardTransfer(ecs::Store &store, const world::ShardTransfer &transfer) {
 		if (!store.HasResource<WorldShard>()) return false;
 		ENGINE_PROFILE_CAT("scene.TakeShardTransfer", core::ProfileCategory::ECS);
+		if (transfer.Cell) return TakeShardCell(store, transfer);
 		std::vector<Entity> handles = EntitiesOf(transfer.Handles);
 		// What has left stays to be seen from here.
 		if (!transfer.Arriving)
@@ -149,21 +168,7 @@ namespace engine::scene {
 		// Whatever is live here is from before this entry, whichever way it went.
 		WithdrawInstances(store, handles);
 		if (transfer.Arriving) {
-			// Its own handles were kept for it, and whatever wrote on one meanwhile meant
-			// a body that was not here.
-			std::vector<Entity> missing;
-			for (const Entity handle : handles) {
-				if (store.Alive(handle) && !store.ComponentsOf(handle).empty()) {
-					ENGINE_WARN_EVERY(
-						10.0,
-						"shard: '{}' was written on a body that was in another shard",
-						ecs::Components::Describe(store.ComponentsOf(handle).front()).Name.Text()
-					);
-					store.Destroy(handle);
-				}
-				if (!store.Alive(handle)) missing.push_back(handle);
-			}
-			store.CreateAt(missing);
+			ExpectInstances(store, handles);
 			core::ByteReader reader(transfer.Payload);
 			std::vector<Entity> roots;
 			if (!store.Unshelve(reader, roots)) {
@@ -221,6 +226,10 @@ namespace engine::scene {
 			return shard == nullptr ? 0 : shard->Applied;
 		};
 		callbacks.Check = CheckShardOffer;
+		callbacks.SealCell = SealShardCell;
+		callbacks.ReleaseCell = ReleaseShardCell;
+		callbacks.CheckCell = CheckShardCell;
+		callbacks.ListCell = ListShardCell;
 		return callbacks;
 	}
 }

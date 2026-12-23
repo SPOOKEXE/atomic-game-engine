@@ -13,6 +13,7 @@
 // @tier L4 · shared
 
 #include <engine/ecs/Entity.hpp>
+#include <engine/world/CellMover.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -73,6 +74,12 @@ namespace engine::world {
 		std::vector<uint64_t> Handles;
 		// The sealed set, for the shard it comes to.
 		std::vector<std::byte> Payload;
+		// A whole cell and not a set. Its bytes are staged at the shard it comes to
+		// before the entry is, under this number.
+		std::optional<CellUnit> Cell = std::nullopt;
+		uint64_t Move = 0;
+		// The revision of the cell table that gave it to its new shard.
+		uint64_t Revision = 0;
 
 		bool operator==(const ShardTransfer &) const = default;
 	};
@@ -96,8 +103,24 @@ namespace engine::world {
 		// by the driver before it decides, so a decision can always be carried out.
 		std::function<bool(const ShardOffer &)> Check;
 
+		// Takes a cell out of this shard, once all of it rests, and writes it. Until
+		// `ReleaseCell` or the entry of the log it does not come back.
+		//
+		// @param reason Written when the answer is not `Done`, for an operator.
+		std::function<
+			CellMoveState(ecs::Store &, const CellUnit &, std::vector<std::byte> &bytes, std::string &reason)>
+			SealCell;
+		// Lets the cell that was sealed last come back.
+		std::function<void(ecs::Store &)> ReleaseCell;
+		// Whether a shard can read a cell. `ListCell` only names what is in it.
+		std::function<bool(std::span<const std::byte>)> CheckCell;
+		std::function<std::optional<std::vector<uint64_t>>(std::span<const std::byte>)> ListCell;
+
 		bool Valid() const {
 			return Offer && Release && Take && Applied && Check;
+		}
+		bool MovesCells() const {
+			return Valid() && SealCell && ReleaseCell && CheckCell && ListCell;
 		}
 	};
 
@@ -128,17 +151,47 @@ namespace engine::world {
 		// is taken on the word of the shard that offers it.
 		ShardVerdict Admit(uint32_t from, ShardOffer &&offer);
 
+		// The same for a whole cell. Its bytes are not counted with the others.
+		//
+		// @param handles  Every instance in it. None for a cell with nothing in it.
+		// @param move     The number its bytes are staged under.
+		// @param revision The revision of the table that names its new shard.
+		ShardVerdict AdmitCell(
+			uint32_t from,
+			uint32_t to,
+			const CellUnit &unit,
+			uint64_t move,
+			uint64_t revision,
+			std::vector<uint64_t> handles,
+			std::vector<std::byte> payload
+		);
+
+		// A cell a shard has to be sent before it can go on.
+		struct DueCell {
+			CellUnit Unit;
+			uint64_t Move = 0;
+			std::span<const std::byte> Bytes;
+		};
+		// The cell the next entry past `after` brings to `shard`, if it does.
+		std::optional<DueCell> CellDue(uint32_t shard, uint64_t after) const;
+
+		// Whether it holds a cell that both of its shards do not keep themselves yet.
+		bool HoldsCell() const;
+
 		// Appends the entries for `shard` past `after`, in order, while `out` stays
 		// within `bytes` and the messages one tick command may have. It is always
 		// given one when it is empty and there is any.
 		//
+		// @param staged The number of the cell that shard has staged. It stops at any
+		//               other one that comes to it.
 		// @return Whether that was all of them.
 		bool Collect(
 			uint32_t shard,
 			std::string_view world,
 			uint64_t after,
 			size_t bytes,
-			std::vector<ShardTransfer> &out
+			std::vector<ShardTransfer> &out,
+			uint64_t staged = 0
 		) const;
 
 		// Whether an entry past `after` for `shard` was forgotten, so the log cannot
@@ -178,8 +231,13 @@ namespace engine::world {
 			uint32_t To = 0;
 			std::vector<uint64_t> Handles;
 			std::vector<std::byte> Payload;
+			std::optional<CellUnit> Cell;
+			uint64_t Move = 0;
+			uint64_t Revision = 0;
 		};
+		ShardVerdict Append(Entry &&entry);
 		static size_t SizeOf(const Entry &entry) {
+			if (entry.Cell) return entry.Handles.size() * sizeof(uint64_t) + sizeof(Entry);
 			return entry.Payload.size() + entry.Handles.size() * sizeof(uint64_t) + sizeof(Entry);
 		}
 		std::optional<uint32_t> OwnerOf(uint64_t handle) const;

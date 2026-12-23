@@ -242,7 +242,7 @@ state until v0.19.
 | `scene.CameraCharacterHold` | 88 | 8 | yes | yes | . | . | yes | Local character and Humanoid camera hold while the source rig retires and the successor rig is pending. |
 | `scene.CameraSubject` | 16 | 8 | yes | yes | . | . | . | The camera's follow target, chosen explicitly or automatically from the local player's Humanoid. Each camera keeps its own selection before and after becoming current. |
 | `scene.CarriedCamera` | 40 | 4 | . | . | . | . | yes | A camera carried in from another world that keeps its place behind its body until its own script moves it. |
-| `scene.CellActivities` | 96 | 8 | yes | . | . | . | . | Resource: the streaming cells that may stand still while nobody is near, whether each runs, rests or is out of the world, and the contents of those that are out. Never sent. |
+| `scene.CellActivities` | 104 | 8 | yes | . | . | . | . | Resource: the streaming cells that may stand still while nobody is near, whether each runs, rests or is out of the world, and the contents of those that are out. Never sent. |
 | `scene.CellCoverage` | 24 | 4 | yes | yes | . | . | . | On an authored subtree whose bounds leave its home cell: every streaming cell they touch, so the cell is loaded for a viewer who can only see the far end. |
 | `scene.CellMember` | 12 | 4 | yes | yes | . | . | . | On the root of an authored subtree: the streaming cell its pivot was authored in. Written by `AssignCells` from authored placements and not moved as the subtree moves. |
 | `scene.CellResidency` | 64 | 8 | yes | . | yes | . | yes | On a `StreamingCell`: what the cell is doing in this process, with its revision, demand, bytes and last failure. Never saved or sent. |
@@ -513,7 +513,7 @@ state until v0.19.
 | `scene.WheelState` | 64 | 8 | yes | yes | . | . | yes | What physics last found of a wheel: what it stands on, how far it is turned, how fast it rolls, what its suspension carries and how much it slips. Not sent to clients. |
 | `scene.WorldBounds` | 4 | 4 | yes | yes | . | . | yes | Resource: how far the world reaches from the origin on each axis. Camera framing, the bounce loop and wire quantisation all read it. |
 | `scene.WorldMembershipMemo` | 112 | 8 | yes | . | . | . | yes | Resource: what `SyncWorldMembership` last compared the tree against. Saves nothing and loads empty, so the first sync after a load walks the tree. |
-| `scene.WorldShard` | 184 | 8 | yes | . | . | . | yes | Resource: which shard of a distributed world this is and who owns every cell. Saved and never sent. |
+| `scene.WorldShard` | 232 | 8 | yes | . | . | . | yes | Resource: which shard of a distributed world this is and who owns every cell. Saved and never sent. |
 | `scene.Wormhole` | 48 | 8 | yes | . | yes | . | . | One wormhole mouth: the other mouth it pairs with (this one is side A), the far world's name (which makes the other mouth a stand-in for that world's), the mouth shape and size, and the throat's depth, squash, rim softness and lens radius. Resolved into a bounded pair snapshot the renderer lenses and captures from. |
 | `scene.WormholeCrossingLog` | 32 | 8 | . | . | . | . | yes | The authority protocol steps (Offer, Commit, Cancel) recorded at throat centres since the last read, capped so an unread log stays bounded. |
 | `scene.WormholeFarCasts` | 2320 | 8 | . | . | yes | . | yes | Camera-arm pieces past a cross-world mouth that a world's scripts asked to be cast in the far world, and the host's answers from the last frame. |

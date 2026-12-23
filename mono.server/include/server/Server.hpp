@@ -1257,6 +1257,8 @@ namespace server {
 		//
 		// @since v0.19
 		void RegisterControlTools(engine::control::HookRegistration &registration);
+		// The tools about a world that is split. In ControlShards.cpp.
+		void RegisterShardTools(engine::control::HookRegistration &registration);
 
 		// Activates this run's ordered core and data-factory control hooks.
 		void ConfigureControlHooks();

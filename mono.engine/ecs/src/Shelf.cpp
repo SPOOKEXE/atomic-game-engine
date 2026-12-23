@@ -5,6 +5,7 @@
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Instance.hpp>
+#include <engine/ecs/Shelf.hpp>
 #include <engine/ecs/Store.hpp>
 
 #include <algorithm>
@@ -81,6 +82,19 @@ namespace engine::ecs {
 			}
 			return !nodes.empty();
 		}
+	}
+
+	std::optional<std::vector<Entity>> ShelvedInstances(std::span<const std::byte> bytes) {
+		core::ByteReader reader(bytes);
+		if (reader.ReadUInt32() != SHELF_MAGIC || reader.ReadUInt16() != SHELF_VERSION) return std::nullopt;
+		const uint32_t count = reader.ReadUInt32();
+		if (reader.Failed() || count > reader.Remaining() / (3 * sizeof(uint64_t))) return std::nullopt;
+		std::vector<Entity> instances(count);
+		for (Entity &instance : instances) {
+			instance = Entity{reader.ReadUInt64()};
+			(void)reader.Skip(2 * sizeof(uint64_t));
+		}
+		return instances;
 	}
 
 	bool Store::Shelve(std::span<const Entity> roots, core::ByteWriter &writer) {

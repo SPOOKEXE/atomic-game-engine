@@ -16,6 +16,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
+#include <string_view>
 #include <vector>
 
 namespace engine::ecs {
@@ -28,6 +30,13 @@ namespace engine::scene {
 	struct SealedSet {
 		std::vector<uint64_t> Handles;
 		std::vector<std::byte> Bytes;
+	};
+
+	// The cell that is on its way to another shard.
+	struct LeavingCell {
+		world::CellUnit Unit;
+		// Why it is not out of the world yet, for an operator.
+		std::string_view Held;
 	};
 
 	// Resource: which shard this world is, and who owns every cell. Saved, so a
@@ -47,6 +56,10 @@ namespace engine::scene {
 		// The last entry of the driver's transfer log this world has taken in.
 		uint64_t Applied = 0;
 		std::vector<SealedSet> Sealed;
+		// The revision of the table it dropped the cells of others by.
+		uint64_t OpenedAt = 0;
+		// Never saved, so a shard that comes back has the cell as one that rests.
+		std::optional<LeavingCell> Leaving{};
 
 		bool IsHome() const {
 			return Shard == 0;

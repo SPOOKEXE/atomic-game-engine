@@ -85,6 +85,8 @@ cells. Below everything that draws, and below `physics`.
   is. Ask `CellSpace` for the owner and bounds, never `CellGrid`.
   `CellTable::PlaceGroups` places groups by their centre before the table goes
   out.
+- `CellMover` gives a cell of a running world to another shard. Its decision is an entry of the transfer log, so a cell
+  comes back after a crash as a body does. Never add a second journal.
 
 ## Checkpoints and spills
 

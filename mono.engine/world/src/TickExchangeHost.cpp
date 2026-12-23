@@ -141,7 +141,8 @@ namespace engine::world {
 				   (command.Operation == TickExchangeOperation::Begin ? command.Round == 0
 																	  : command.FrameSeconds == 0) &&
 				   (NamesShards(command.Operation) || (command.Shards.empty() && command.Tables.empty())) &&
-				   (command.Operation == TickExchangeOperation::Settle || command.Transfers.empty()) &&
+				   (command.Operation == TickExchangeOperation::Settle ||
+					(command.Transfers.empty() && command.Moves.empty())) &&
 				   command.Shards.size() <= MAXIMUM_TICK_EXCHANGE_MESSAGES &&
 				   command.Tables.size() <= command.Shards.size() &&
 				   std::all_of(
@@ -160,9 +161,10 @@ namespace engine::world {
 				   (result.Operation == TickExchangeOperation::Begin || result.Rounds == 0) &&
 				   (NamesShards(result.Operation) || result.Shards.empty()) &&
 				   (result.Operation == TickExchangeOperation::End || result.Offers.empty()) &&
+				   (result.Operation == TickExchangeOperation::Settle || result.Moves.empty()) &&
 				   (result.Success ||
 					(result.Requests.empty() && result.Replies.empty() && result.Rounds == 0 &&
-					 result.Shards.empty() && result.Offers.empty())) &&
+					 result.Shards.empty() && result.Offers.empty() && result.Moves.empty())) &&
 				   result.Shards.size() <= MAXIMUM_TICK_EXCHANGE_MESSAGES &&
 				   std::all_of(
 					   result.Shards.begin(),
@@ -182,7 +184,7 @@ namespace engine::world {
 		encoded.WriteFloat(command.FrameSeconds);
 		if (!WriteShards(encoded, command) || !WriteBatch(encoded, command.Requests) ||
 			!WriteBatch(encoded, command.Replies) || !WriteBarrierBatch(encoded, command.BarrierRecords) ||
-			!WriteShardTransfers(encoded, command.Transfers))
+			!WriteShardTransfers(encoded, command.Transfers) || !WriteCellMoves(encoded, command.Moves))
 			return false;
 		writer.WriteRaw(encoded.Bytes().data(), encoded.Size());
 		return true;
@@ -193,7 +195,8 @@ namespace engine::world {
 		read.FrameSeconds = reader.ReadFloat();
 		if (!ReadShards(reader, read) || !ReadBatch(reader, read.Requests) ||
 			!ReadBatch(reader, read.Replies) || !ReadBarrierBatch(reader, read.BarrierRecords) ||
-			!ReadShardTransfers(reader, read.Transfers) || !reader.AtEnd() || !Valid(read))
+			!ReadShardTransfers(reader, read.Transfers) || !ReadCellMoves(reader, read.Moves) ||
+			!reader.AtEnd() || !Valid(read))
 			return false;
 		command = std::move(read);
 		return true;
@@ -212,7 +215,8 @@ namespace engine::world {
 			encoded.WriteUInt64(answer.Applied);
 		}
 		if (!WriteBatch(encoded, result.Requests) || !WriteBatch(encoded, result.Replies) ||
-			!WriteBarrierBatch(encoded, result.BarrierRecords) || !WriteShardOffers(encoded, result.Offers))
+			!WriteBarrierBatch(encoded, result.BarrierRecords) || !WriteShardOffers(encoded, result.Offers) ||
+			!WriteCellMoves(encoded, result.Moves))
 			return false;
 		writer.WriteRaw(encoded.Bytes().data(), encoded.Size());
 		return true;
@@ -234,7 +238,7 @@ namespace engine::world {
 		}
 		if (success > 1 || !ReadBatch(reader, read.Requests) || !ReadBatch(reader, read.Replies) ||
 			!ReadBarrierBatch(reader, read.BarrierRecords) || !ReadShardOffers(reader, read.Offers) ||
-			!reader.AtEnd() || !Valid(read))
+			!ReadCellMoves(reader, read.Moves) || !reader.AtEnd() || !Valid(read))
 			return false;
 		result = std::move(read);
 		return true;
@@ -265,7 +269,11 @@ namespace engine::world {
 	bool
 	TickExchangeHost::AcceptShards(const TickExchangeCommand &command, std::vector<ShardAnswer> &answers) {
 		// A world that was taken away and given back is another one under its name.
-		std::erase_if(Shards, [&](const HeldShard &held) { return Worlds.Find(held.World) != held.Id; });
+		std::erase_if(Shards, [&](const HeldShard &held) {
+			if (Worlds.Find(held.World) == held.Id) return false;
+			Moving.Forget(held.World.Text());
+			return true;
+		});
 		if (command.Shards.empty() && Shards.empty()) return true;
 
 		for (const std::vector<std::byte> &bytes : command.Tables) {
@@ -364,7 +372,17 @@ namespace engine::world {
 			if (transfer.Sequence != 0 && transfer.Sequence <= answer->Applied) continue;
 			bool taken = false;
 			(void)Worlds.Enter(held->Id, [&](ecs::Store &store) {
-				taken = Transfers.Take(store, transfer);
+				if (transfer.Cell && transfer.Arriving) {
+					ShardTransfer whole = transfer;
+					auto staged = Moving.Take(transfer.World, transfer.Move);
+					if (!staged) return;
+					whole.Payload = std::move(*staged);
+					taken = Transfers.Take(store, whole);
+				} else {
+					taken = Transfers.Take(store, transfer);
+					// It is another shard's now, so nobody reads it here again.
+					if (transfer.Cell) Moving.Forget(transfer.World);
+				}
 				answer->Applied = Transfers.Applied(store);
 			});
 			if (!taken) {
@@ -377,6 +395,20 @@ namespace engine::world {
 			}
 		}
 		return true;
+	}
+	bool TickExchangeHost::MoveCells(
+		std::span<const CellMoveCommand> commands, std::vector<CellMoveAnswer> &answers
+	) {
+		for (const CellMoveCommand &command : commands) {
+			const auto held = std::find_if(Shards.begin(), Shards.end(), [&](const HeldShard &shard) {
+				return shard.World.Text() == command.World;
+			});
+			if (held == Shards.end()) return false;
+			(void)Worlds.Enter(held->Id, [&](ecs::Store &store) {
+				answers.push_back(Moving.Answer(store, Transfers, command));
+			});
+		}
+		return answers.size() == commands.size();
 	}
 	void TickExchangeHost::CollectOffers(uint64_t frame, std::vector<ShardOffer> &offers) {
 		if (!Transfers.Valid() || Shards.empty()) return;
@@ -417,7 +449,8 @@ namespace engine::world {
 			if (Stage != Phase::Idle || command.Frame <= LastFrame || Worlds.TickExchangeFrameOpen())
 				return result;
 			std::vector<ShardAnswer> answers;
-			result.Success = AcceptShards(command, answers) && TakeTransfers(command.Transfers, answers);
+			result.Success = AcceptShards(command, answers) && TakeTransfers(command.Transfers, answers) &&
+							 MoveCells(command.Moves, result.Moves);
 			if (result.Success) result.Shards = std::move(answers);
 		} else if (command.Operation == TickExchangeOperation::Begin) {
 			if (Stage != Phase::Idle || command.Frame <= LastFrame || Worlds.TickExchangeFrameOpen())
@@ -549,6 +582,7 @@ namespace engine::world {
 			result.BarrierRecords.clear();
 			result.Shards.clear();
 			result.Offers.clear();
+			result.Moves.clear();
 		}
 		LastCommand.assign(encoded.Bytes().begin(), encoded.Bytes().end());
 		LastResult = result;

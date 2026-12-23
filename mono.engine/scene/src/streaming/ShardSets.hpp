@@ -4,14 +4,22 @@
 
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Entity.hpp>
+#include <engine/world/CellMover.hpp>
 
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
 #include <vector>
 
 namespace engine::ecs {
 	class Store;
+}
+
+namespace engine::world {
+	struct ShardTransfer;
 }
 
 namespace engine::scene {
@@ -58,4 +66,17 @@ namespace engine::scene {
 
 	// Gives up handles that have no row here any more, but not those this store mints.
 	void ForgetInstances(ecs::Store &store, const std::vector<ecs::Entity> &handles);
+
+	// Makes every handle ready for `Store::Unshelve`, whatever was written on one while
+	// its body was elsewhere.
+	void ExpectInstances(ecs::Store &store, const std::vector<ecs::Entity> &handles);
+
+	// `world::ShardTransferCallbacks` for whole cells. In ShardCells.cpp.
+	world::CellMoveState SealShardCell(
+		ecs::Store &store, const world::CellUnit &unit, std::vector<std::byte> &bytes, std::string &reason
+	);
+	void ReleaseShardCell(ecs::Store &store);
+	bool CheckShardCell(std::span<const std::byte> bytes);
+	std::optional<std::vector<uint64_t>> ListShardCell(std::span<const std::byte> bytes);
+	bool TakeShardCell(ecs::Store &store, const world::ShardTransfer &transfer);
 }
