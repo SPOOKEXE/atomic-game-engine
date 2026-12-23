@@ -31,9 +31,16 @@ float WaterShown(vec2 rest, vec3 water) {
 	return kind == WATER_RIVER ? 1.0 - WaterJoined(body.Row, vec3(rest.x, water.z, rest.y), water.x) : 1.0;
 }
 
-// Metres of water one pixel covers, `distance_` metres off along `eye`.
+// Metres of water one pixel covers, `distance_` metres off along `eye`. Never the full
+// length near the horizon, since the waves there turn their faces to the eye.
 float WaterFootprint(float distance_, vec3 eye) {
 	return distance_ * view.Row.Images.z / max(abs(eye.y), 0.08);
+}
+
+// The same for ripples and gusts, which lie as flat as the water at rest: the full
+// length, or whole gusts would fall between two rows and flicker as the eye moves.
+float WaterRippleFootprint(float distance_, vec3 eye) {
+	return distance_ * view.Row.Images.z / max(abs(eye.y), 0.0005);
 }
 
 // The slope of the surface at rest and of the waves on it, together.
