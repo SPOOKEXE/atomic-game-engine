@@ -600,7 +600,7 @@ The baseline supports:
 - planar or authored UV output where a graph requests it;
 - normal, roughness, occlusion, height, emissive, and metalness maps already
   carried by `MaterialData`;
-- material distance scaling and future virtual-texture integration;
+- sharp and unrepeated ground at any distance, without virtual texturing (see below);
 - a separate physical surface name for friction, restitution, footsteps, and
   gameplay queries.
 
@@ -610,6 +610,43 @@ returns the stable material or surface name used at the hit.
 
 Material-only graph edits invalidate material artifacts and render bindings.
 They do not rebuild an unchanged heightfield or collision mesh.
+
+### Virtual texturing was measured and not built
+
+Virtual texturing would keep the blended ground of each distant tile in a cached
+picture, a page, so that a pixel reads one picture instead of blending every layer.
+Two smaller changes took most of its reason away:
+
+- Materials are read at up to four places along a surface seen at a low angle
+  ([Texture detail](../engine/TEXTURE_LOD.md)).
+- `engine/ground` (`mono.engine/resources/shaders/engine-ground.glsl`) blends up to
+  four layers and hides the repeat of their maps.
+
+Measured on 2026-12-23 in the client: `dev` preset, RTX 4090, 1280 by 720, load
+average 51 to 66, a height field with four materials. The time is the G-buffer pass
+on the GPU, the middle of three runs. "Simple blend" is the same ground with plain
+layers.
+
+| View | Simple blend, plain filtering | Simple blend, 4 places | `engine/ground`, 4 places |
+|---|---|---|---|
+| 20 m | 0.044 ms | 0.067 ms | 0.075 ms |
+| 200 m | 0.037 ms | 0.046 ms | 0.061 ms |
+| 2,000 m | 0.046 ms | 0.047 ms | 0.050 ms |
+| Low, across the ground | 0.036 ms | 0.048 ms | 0.039 ms |
+
+A page could save part of 0.05 to 0.075 ms. No stripes or repeated spots are left in
+the pictures for it to hide, and at 2,000 m all three versions look the same.
+
+What pages would give, from a separate test program with a first version of them:
+
+- The error against a finely sampled picture fell from 6.6 to 2.3 steps of 255 at 250
+  to 1,000 m.
+- Far flicker fell by 40 to 50 %. It is small already: 0.51 of 255 at 200 m and 0.40
+  at 2,000 m.
+- They held 60 to 377 MiB, by their resolution.
+
+Look at this again when real terrain shimmers in motion at a distance, or when a
+surface blends many more layers than four. Repeat the table on that terrain first.
 
 ## Editing model
 

@@ -237,6 +237,7 @@ namespace engine::render {
 		RayScene &scene = RaySceneFor(state, view);
 		scene.Sync(state, view, {});
 		if (!scene.Upload(state, frame.Command)) return false;
+		scene.AskMeans(state, frame.Command);
 
 		const uint64_t sky = SkySignatureOf(state, frame.Command, frame.Environment);
 		uniforms.Outdoor.w = frame.Environment != nullptr ? 1.0f : 0.0f;

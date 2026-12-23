@@ -41,19 +41,9 @@ namespace {
 	const core::Name REFERENCE("reference");
 	const glm::quat AHEAD(1, 0, 0, 0);
 
-	std::string Preset(const char *name, std::string_view settings = {}) {
-		const graph::PipelineDocument *document = graph::BuiltinFrame(core::Name(name));
-		REQUIRE(document != nullptr);
-		return graph::Write(*document) + std::string(settings) + ExportNode("image-export", "upscaled");
-	}
-
 	// Nothing drawn small, so what is left is the lighting's own error.
 	std::string FullSize(const char *name, std::string_view settings = {}) {
 		return Preset(name, "set \"scale\" \"1\" \"upscale\"\n" + std::string(settings));
-	}
-
-	std::string Raster() {
-		return graph::Write(graph::DefaultPbrDocument()) + ExportNode("image-export", "wormholed");
 	}
 
 	// A room lit through its open side and by a panel in the ceiling, with a red

@@ -60,6 +60,19 @@ namespace engine::render::test {
 		return graph;
 	}
 
+	// A frame the engine ships, by its profile's name, with its last HDR image as `image-export`.
+	// `settings` follow its last node, so they are for that one or name their own.
+	inline std::string Preset(const char *name, std::string_view settings = {}) {
+		const graph::PipelineDocument *document = graph::BuiltinFrame(core::Name(name));
+		REQUIRE(document != nullptr);
+		return graph::Write(*document) + std::string(settings) + ExportNode("image-export", "upscaled");
+	}
+
+	// The default frame, the same way.
+	inline std::string Raster() {
+		return graph::Write(graph::DefaultPbrDocument()) + ExportNode("image-export", "wormholed");
+	}
+
 	struct HdrImage {
 		uint32_t Width = 0, Height = 0;
 		std::vector<glm::vec4> Pixels;

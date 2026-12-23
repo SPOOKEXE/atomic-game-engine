@@ -405,7 +405,8 @@ namespace engine::render {
 		// Whether that node has nothing to draw and nothing to bake.
 		bool ImpostorsIdle() const;
 		// The plants of the sun's far map, over the parts already in it.
-		bool RecordFarFoliageShadow(const AtlasQuadrant &region);
+		// @param parts Whether to draw the parts that cast their impostor there too.
+		bool RecordFarFoliageShadow(const AtlasQuadrant &region, bool parts);
 		// The view's projected decals, painted on the surface images. See
 		// `nodes/DecalNodes.cpp`.
 		bool RecordNodeDecals(const graph::RunContext &context);

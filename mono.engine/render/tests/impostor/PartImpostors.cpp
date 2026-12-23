@@ -9,6 +9,7 @@
 #include "../upscale/UpscaleFrame.hpp"
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
+#include "nodes/SunCasters.hpp"
 
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -452,4 +453,56 @@ TEST_CASE("an impostor follows its texture and says how far it moved", "[render]
 	CHECK(motion.x < most);
 	CHECK(std::abs(motion.y) < 2e-3f);
 	CHECK(glm::length(moved.At(moved.Width - 4, 4)) < 1e-4f);
+}
+
+// A town so wide that one texel of the sun's far map is metres across, and its parts
+// a few texels.
+TEST_CASE("a far part casts its impostor into the sun's far map", "[render][impostor][shadow][gpu]") {
+	PartImpostorStage stage(800, 450);
+	stage.Know("impostor.ring", FoliageRingShape());
+	stage.Know("impostor.crate", FoliageCrateShape());
+	stage.View.CameraFrame = core::CFrame::LookAt({0.0f, 160.0f, 500.0f}, {0.0f, 0.0f, 60.0f});
+	stage.View.Camera.FarPlane = 6000.0f;
+	stage.View.Lighting.Direction = core::Vector3{0.62f, -0.55f, -0.35f}.Unit();
+	stage.Add({0, 0, 0}, UPWARDS, {2400, 2400}, {0.55f, 0.6f, 0.5f});
+	FoliageChance chance{23};
+	uint32_t parts = 0;
+	for (float z = -1140.0f; z < 1150.0f; z += 60.0f)
+		for (float x = -1140.0f; x < 1150.0f; x += 60.0f) {
+			scene::DrawInstance &row = stage.Stand(
+				++parts % 2 == 0 ? "impostor.ring" : "impostor.crate",
+				{x, 8.0f, z},
+				glm::angleAxis(chance(0.0f, 6.28f), glm::vec3(0, 1, 0)),
+				{8.0f, 8.0f, 8.0f}
+			);
+			row.CastShadow = true;
+			row.LodImpostorDistance = 1.0f;
+		}
+	stage.Settle();
+	REQUIRE(stage.Library().Ready() == 2);
+	const auto &state = RendererAccess::State(stage.Fixture.Render);
+	const auto rowsOf = [&] {
+		const SlotPicks &far = state->SunPicks->Far();
+		return far.Before.back() - far.Before.front();
+	};
+	const HdrImage drawn = stage.Capture("image-export");
+	// The ground is all that is left of the meshes.
+	CHECK(rowsOf() == 1);
+	CHECK(state->PartImpostorDraws->CastsShadows());
+
+	state->SunPicks->FarTexels = 0.0f;
+	const HdrImage mesh = stage.Capture("image-export");
+	CHECK(rowsOf() == 1 + parts);
+	for (scene::DrawInstance &row : stage.Rows)
+		row.CastShadow = false;
+	const HdrImage bare = stage.Capture("image-export");
+	drawn.Save("part-far-shadow");
+	mesh.Save("part-far-shadow-mesh");
+	bare.Save("part-far-shadow-none");
+	const float apart = DisplayError(drawn, mesh), shadows = DisplayError(bare, mesh);
+	INFO("impostors " << apart << ", all shadows " << shadows);
+	CHECK(shadows > 0.02f);
+	// Most of it is a pale hole the mesh of a crate on the ground leaves in its own
+	// shadow, because its far faces are what a map holds. The impostor leaves none.
+	CHECK(apart < shadows * 0.4f);
 }

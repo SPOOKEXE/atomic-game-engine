@@ -138,20 +138,26 @@ namespace engine::render {
 		return axes;
 	}
 
-	ImpostorBox ImpostorBoxOf(const MeshTable &meshes, const MeshEntry &mesh) {
-		ImpostorBox box;
-		box.Centre = {mesh.Centre.X, mesh.Centre.Y, mesh.Centre.Z};
-		box.Half = {mesh.Extent.X, mesh.Extent.Y, mesh.Extent.Z};
-		const float longest = std::max({box.Half.x, box.Half.y, box.Half.z, 1e-4f});
-		box.Half = glm::max(box.Half, glm::vec3(longest * IMPOSTOR_FLATTEST));
-		// A packed mesh keeps no vertices here, so its box's corner stands in.
-		float furthest = 0.0f;
-		for (const assets::MeshVertex &vertex : meshes.HostVerticesOf(mesh)) {
-			const glm::vec3 at(vertex.Position[0], vertex.Position[1], vertex.Position[2]);
-			furthest = std::max(furthest, glm::length((at - box.Centre) / box.Half));
+	bool ImpostorBoxReader::Read(const MeshTable &meshes, const MeshEntry &mesh, size_t most) {
+		if (Next == 0) {
+			Box.Centre = {mesh.Centre.X, mesh.Centre.Y, mesh.Centre.Z};
+			Box.Half = {mesh.Extent.X, mesh.Extent.Y, mesh.Extent.Z};
+			const float longest = std::max({Box.Half.x, Box.Half.y, Box.Half.z, 1e-4f});
+			Box.Half = glm::max(Box.Half, glm::vec3(longest * IMPOSTOR_FLATTEST));
+			Furthest = 0.0f;
 		}
-		box.Half *= furthest > 0.0f ? furthest : std::sqrt(3.0f);
-		return box;
+		const std::span<const assets::MeshVertex> vertices = meshes.HostVerticesOf(mesh);
+		const size_t end = vertices.size() - Next > most ? Next + most : vertices.size();
+		for (; Next < end; ++Next) {
+			const auto &at = vertices[Next].Position;
+			const glm::vec3 from = (glm::vec3(at[0], at[1], at[2]) - Box.Centre) / Box.Half;
+			Furthest = std::max(Furthest, glm::dot(from, from));
+		}
+		if (Next < vertices.size()) return false;
+		// A packed mesh keeps no vertices here, so its box's corner stands in.
+		Box.Half *= Furthest > 0.0f ? std::sqrt(Furthest) : std::sqrt(3.0f);
+		Next = 0;
+		return true;
 	}
 
 	glm::mat4 ImpostorClip(const ImpostorBox &box, const ImpostorAxes &axes) {
@@ -204,6 +210,11 @@ namespace engine::render {
 	bool AcceptsImpostor(const ImpostorMatch &match) {
 		return match.Outline >= IMPOSTOR_LEAST_OUTLINE && match.Worst >= IMPOSTOR_LEAST_VIEW &&
 			   match.Colour <= IMPOSTOR_MOST_COLOUR;
+	}
+
+	uint32_t ImpostorViewsAFrame(uint64_t triangles, uint32_t left) {
+		const uint64_t fit = IMPOSTOR_FRAME_TRIANGLES / std::max<uint64_t>(triangles, 1);
+		return std::min(uint32_t(std::clamp<uint64_t>(fit, 1, IMPOSTOR_VIEWS)), left);
 	}
 
 	void ImpostorColumn(SDL_GPURenderPass *pass, uint32_t column) {
@@ -396,12 +407,14 @@ namespace engine::render {
 		const ImpostorBox &box,
 		std::span<const ImpostorAxes> axes
 	) {
+		const uint64_t triangles = subject.Mesh->Whole.IndexCount / 3;
+		const uint32_t views = ImpostorViewsAFrame(triangles, uint32_t(axes.size()) - Column);
 		std::array<SDL_GPUColorTargetInfo, 3> targets{};
 		for (size_t image = 0; image < targets.size(); ++image) {
 			targets[image].texture = RowImages[image];
-			targets[image].load_op = SDL_GPU_LOADOP_CLEAR;
+			targets[image].load_op = Column == 0 ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD;
 			targets[image].store_op = SDL_GPU_STOREOP_STORE;
-			targets[image].cycle = true;
+			targets[image].cycle = Column == 0;
 		}
 		SDL_GPUDepthStencilTargetInfo depth{};
 		depth.texture = RowDepth;
@@ -414,9 +427,12 @@ namespace engine::render {
 		SDL_GPURenderPass *const pass =
 			SDL_BeginGPURenderPass(command, targets.data(), Uint32(targets.size()), &depth);
 		if (pass == nullptr) return false;
-		const bool drawn = subject.Draw(command, pass, box, axes);
+		const bool drawn = subject.Draw(command, pass, box, axes.subspan(Column, views), Column);
 		SDL_EndGPURenderPass(pass);
 		if (!drawn) return false;
+		Drawn = triangles * views;
+		Column += views;
+		if (Column < axes.size()) return true;
 		for (SDL_GPUTexture *const image : RowImages)
 			SDL_GenerateMipmapsForGPUTexture(command, image);
 		return true;
@@ -443,11 +459,19 @@ namespace engine::render {
 				return false;
 			}
 		}
-		if (Row == 0) atlas.Box = ImpostorBoxOf(state.Meshes, *subject.Mesh);
+		if (!Boxed) {
+			// A frame that reads vertices draws nothing yet.
+			Drawn = 0;
+			Boxed = Reader.Read(state.Meshes, *subject.Mesh, IMPOSTOR_FRAME_VERTICES);
+			if (!Boxed) return true;
+			atlas.Box = Reader.Box;
+		}
 		std::array<ImpostorAxes, IMPOSTOR_VIEWS> axes;
 		for (uint32_t column = 0; column < IMPOSTOR_VIEWS; ++column)
 			axes[column] = ImpostorAxesAt({float(column), float(Row)});
 		if (!DrawRow(command, subject, atlas.Box, axes)) return false;
+		if (Column < IMPOSTOR_VIEWS) return true;
+		Column = 0;
 		SDL_GPUCopyPass *const copy = SDL_BeginGPUCopyPass(command);
 		if (copy == nullptr) return false;
 		const std::array<SDL_GPUTexture *, 3> into{atlas.Colour, atlas.Surface, atlas.Traits};
@@ -472,6 +496,10 @@ namespace engine::render {
 		const ImpostorAtlas &atlas = Entries[subject.Key].Atlas;
 		static const std::array<ImpostorAxes, IMPOSTOR_VIEWS> PROBES = ImpostorProbes();
 		if (!DrawRow(command, subject, atlas.Box, PROBES)) return false;
+		if (Column < IMPOSTOR_VIEWS) return true;
+		Column = 0;
+		// One past the last row says the check is drawn too.
+		++Row;
 		SDL_GPUCopyPass *const copy = SDL_BeginGPUCopyPass(command);
 		if (copy == nullptr) return false;
 		SDL_GPUTextureLocation from{}, to{};
@@ -561,14 +589,20 @@ namespace engine::render {
 		entry.State = shown ? Stage::Accepted : Stage::Refused;
 		Litter = Litter || !shown;
 		Making = 0;
-		Row = 0;
+		Rewind();
+	}
+
+	void ImpostorLibrary::Rewind() {
+		Row = Column = 0;
+		Boxed = false;
+		Reader = {};
 	}
 
 	void ImpostorLibrary::Abandon() {
 		if (const auto found = Entries.find(Making); found != Entries.end())
 			found->second.State = Stage::Baking;
 		Making = 0;
-		Row = 0;
+		Rewind();
 	}
 
 	void ImpostorLibrary::Submitted(const void *command, bool reached) {
@@ -620,18 +654,13 @@ namespace engine::render {
 			started.Mesh = subject->Mesh->Revision;
 			started.Used = Frame;
 			Making = subject->Key;
-			Row = 0;
+			Rewind();
 		}
 		Worked = MadeAt = Frame;
 		Recorded = GpuCommandIdentity(command);
 		const bool whole = Entries[Making].State == Stage::Checking;
 		const bool done = whole ? Check(command, *subject) : Bake(state, command, *subject);
-		if (!done) {
-			Answer(false);
-			return;
-		}
-		// One past the last row says the check is drawn too.
-		if (whole) ++Row;
+		if (!done) Answer(false);
 	}
 
 	void ImpostorLibrary::Release(SDL_GPUDevice *device) {
@@ -640,7 +669,7 @@ namespace engine::render {
 		Entries.clear();
 		Wanted.clear();
 		Making = 0;
-		Row = 0;
+		Rewind();
 		Recorded = nullptr;
 		ReleaseWork(device);
 		if (CheckPipeline != nullptr)

@@ -83,6 +83,30 @@ namespace engine::graph {
 		const core::AABB &world, const core::Vector3 &eye, float reach = DIRECTIONAL_SHADOW_REACH
 	);
 
+	// Whether a thing can darken a map of `FitDirectionalLight`: it is within the
+	// map's four sides, and spans at least so many texels of it one way or the other.
+	// What lies nearer the light than the map or beyond it still counts, because the
+	// shadow pipeline clamps depth.
+	class ShadowCasterTest {
+	  public:
+		// @param light  The map's view-projection, which has to be a directional one.
+		// @param texels Width of the map.
+		// @param least  Texels a thing must span. Zero lets any size through.
+		ShadowCasterTest(const glm::mat4 &light, uint32_t texels, float least);
+
+		bool Casts(const scene::DrawInstance &instance) const;
+
+	  private:
+		struct Axis {
+			core::Vector3 Way;
+			float Length = 0.0f, Offset = 0.0f;
+		};
+		// Across the map and up it, where the map is one either side of zero.
+		Axis Across, Up;
+		// The least half width of a thing on that scale.
+		float Least = 0.0f;
+	};
+
 	// The box every instance in a draw list occupies.
 	//
 	// What `FitDirectionalLight` is fitted to. Separate because a caller may
