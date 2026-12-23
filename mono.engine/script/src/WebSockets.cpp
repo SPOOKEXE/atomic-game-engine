@@ -14,19 +14,19 @@ namespace engine::script {
 		// 1013, try again later: this world cannot hold the client.
 		constexpr uint16_t TRY_AGAIN_LATER = 1013;
 
-		ScriptValue TextValue(std::string text) {
+		ScriptValue SocketText(std::string text) {
 			ScriptValue value(ValueTag::String);
 			value.Text = std::move(text);
 			return value;
 		}
 
-		ScriptValue TruthValue(bool truth) {
+		ScriptValue SocketTruth(bool truth) {
 			ScriptValue value(truth ? ValueTag::True : ValueTag::False);
 			value.Boolean = truth;
 			return value;
 		}
 
-		ScriptValue NumberValue(double number) {
+		ScriptValue SocketNumber(double number) {
 			ScriptValue value(ValueTag::Number);
 			value.Number = number;
 			return value;
@@ -209,7 +209,7 @@ namespace engine::script {
 				ScriptValue data(event.Binary ? ValueTag::Buffer : ValueTag::String);
 				data.Text = std::move(event.Data);
 				out = {
-					SignalKind::WebSocketMessageReceived, socket, {std::move(data), TruthValue(event.Binary)}
+					SignalKind::WebSocketMessageReceived, socket, {std::move(data), SocketTruth(event.Binary)}
 				};
 				return true;
 			}
@@ -222,11 +222,11 @@ namespace engine::script {
 				WebSocketDelivery closed{
 					SignalKind::WebSocketClosed,
 					socket,
-					{NumberValue(event.Code), TextValue(std::move(event.Reason)), TruthValue(event.Clean)}
+					{SocketNumber(event.Code), SocketText(std::move(event.Reason)), SocketTruth(event.Clean)}
 				};
 				if (failed) {
 					After = std::move(closed);
-					out = {SignalKind::WebSocketError, socket, {TextValue(std::move(event.Error))}};
+					out = {SignalKind::WebSocketError, socket, {SocketText(std::move(event.Error))}};
 				} else {
 					out = std::move(closed);
 				}

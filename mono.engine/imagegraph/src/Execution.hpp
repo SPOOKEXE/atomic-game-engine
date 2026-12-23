@@ -19,7 +19,7 @@ namespace engine::imagegraph::detail {
 				using T = std::decay_t<decltype(value)>;
 				if constexpr (std::is_same_v<T, Blend>) return 2;
 				if constexpr (std::is_same_v<T, Resize> || std::is_same_v<T, Transform> ||
-							  std::is_same_v<T, Warp> || std::is_same_v<T, Lookup>)
+							  std::is_same_v<T, Warp> || std::is_same_v<T, imagegraph::Lookup>)
 					return value.Filter == Sampling::Bilinear ? 4 : 1;
 				if constexpr (std::is_same_v<T, Project>)
 					return (value.Filter == Sampling::Bilinear ? 4 : 1) *
@@ -43,8 +43,10 @@ namespace engine::imagegraph::detail {
 	// Which input supplies a non-generator's extent: image.lookup takes its Vector input's
 	// and image.project its Position input's.
 	inline size_t ExtentInput(const Operation &operation) {
-		return std::holds_alternative<Lookup>(operation) || std::holds_alternative<Project>(operation) ? 1
-																									   : 0;
+		return std::holds_alternative<imagegraph::Lookup>(operation) ||
+					   std::holds_alternative<Project>(operation)
+				   ? 1
+				   : 0;
 	}
 	// Generators and resampling operations declare their extent; the rest take the first input's.
 	inline ImageExtent Extent(const Operation &operation, const ImageExtent &input, size_t bytesPerPixel) {
