@@ -6277,7 +6277,7 @@ declare extern type Terrain extends Instance with
 	function SmoothBall(self, centre: Vector3, radius: number, strength: number?): boolean
 	function FlattenBall(self, centre: Vector3, radius: number, strength: number?): boolean
 	function PaintBall(self, centre: Vector3, radius: number, layer: number?): boolean
-	function Clear(self): ()
+	function Clear(self): boolean
 	-- Metres to the ground, negative inside it.
 	function GetDistance(self, position: Vector3): number
 	-- Where a line as long as `direction` meets the ground, with no chunk needed.

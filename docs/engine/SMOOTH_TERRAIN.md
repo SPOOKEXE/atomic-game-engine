@@ -97,7 +97,7 @@ local place = ground:FindGround(above, Vector3.new(0, -1000, 0))
 | `SmoothBall(centre, radius, strength?)` | Evens out bumps. |
 | `FlattenBall(centre, radius, strength?)` | Pulls the ground to the centre's height. |
 | `PaintBall(centre, radius, layer?)` | Changes the layer. Without one the layers' own rules hold again. |
-| `Clear()` | Puts back the ground the recipe makes. |
+| `Clear()` | Puts back the ground the recipe makes. True when there was an edit to take away. |
 | `GetDistance(position)` | Metres to the ground, negative inside it. |
 | `FindGround(origin, direction)` | Where a line as long as `direction` meets the ground, or nil. |
 

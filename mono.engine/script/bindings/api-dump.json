@@ -4050,7 +4050,7 @@
 			"members": [
 				{"kind":"property","name":"ChunkExtent","type":"number","writable":true,"valueType":"float","storage":"computed"},
 				{"kind":"property","name":"ChunkResolution","type":"number","writable":true,"valueType":"int32","storage":"computed"},
-				{"kind":"method","name":"Clear","parameters":[],"returns":"()"},
+				{"kind":"method","name":"Clear","parameters":[],"returns":"boolean"},
 				{"kind":"property","name":"Detail","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"method","name":"DigBall","parameters":[{"name":"centre","type":"Vector3"},{"name":"radius","type":"number"},{"name":"blend","type":"number?"}],"returns":"boolean"},
 				{"kind":"method","name":"DigBlock","parameters":[{"name":"centre","type":"Vector3"},{"name":"size","type":"Vector3"},{"name":"blend","type":"number?"}],"returns":"boolean"},
