@@ -498,22 +498,7 @@ namespace engine::ecs {
 		// inside the body would grow the very thing being iterated.
 		const DeferScope defer(*this);
 
-		// The directory rather than the tables, because an entity carrying no
-		// components at all is in no table and is still an entity.
-		//
-		// Every region, in order of index. Walking to `Capacity()` alone would
-		// miss the rest silently, since a directory with none behaves identically.
-		const auto walk = [&](uint32_t base, size_t issued) {
-			for (uint32_t local = 0; local < issued; local++) {
-				const uint32_t index = base + local;
-				if (State->Directory.Live(index))
-					body(EntityId::Pack(index, State->Directory.Generation(index)));
-			}
-		};
-		walk(0, State->Directory.Capacity());
-		for (const SparseSet::BlockMark &mark : State->Directory.BlockMarks())
-			walk(mark.Block * SparseSet::BLOCK_INDICES, mark.Issued);
-		walk(SparseSet::PREDICTED_BASE, State->Directory.PredictedCapacity());
+		EachLive(State->Directory, body);
 	}
 
 	std::string_view Store::NameOf(Entity entity) const {

@@ -42,6 +42,7 @@
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <thread>
@@ -1019,7 +1020,7 @@ namespace engine::world {
 		// Simulation. Empty local rounds are legal when another host owes more.
 		bool HasTickExchangeEndpoints() const;
 		// Opens a joined exchange frame and returns local catch-up rounds.
-		int BeginTickExchangeFrame(float frameSeconds);
+		int BeginTickExchangeFrame(float frameSeconds, std::optional<double> clockSeconds = std::nullopt);
 		// Begins the input phase for the next joined exchange round.
 		bool BeginTickExchangeRound();
 		// Collects locally produced requests for the open exchange round.

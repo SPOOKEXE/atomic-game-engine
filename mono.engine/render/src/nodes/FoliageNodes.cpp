@@ -8,6 +8,7 @@
 #include "impostor/PartImpostors.hpp"
 #include "nodes/SunCasters.hpp"
 #include "resources/Primitives.hpp"
+#include "terrain/TerrainDevice.hpp"
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
@@ -143,10 +144,12 @@ namespace engine::render {
 		const glm::mat4 &light =
 			map == SunMap::Far ? Prepared.FarLightViewProjection : Prepared.MiddleLightViewProjection;
 		const bool plants = State->Foliage != nullptr && State->Foliage->Draws(eye);
+		const TerrainEye groundEye = map == SunMap::Far ? TerrainEye::SunFar : TerrainEye::SunMiddle;
+		const bool ground = State->Terrain != nullptr && State->Terrain->Draws(groundEye);
 		const bool impostors = casters != nullptr && State->PartImpostorDraws != nullptr &&
 							   State->PartImpostorDraws->CastsShadows(uint32_t(map));
 		const bool copies = casters != nullptr && casters->CoarseRows(map) > 0;
-		if (!plants && !impostors && !copies) return true;
+		if (!plants && !ground && !impostors && !copies) return true;
 		SDL_GPUDepthStencilTargetInfo target{};
 		target.texture = State->BeamTexture;
 		target.load_op = SDL_GPU_LOADOP_LOAD;
@@ -160,6 +163,8 @@ namespace engine::render {
 		SDL_SetGPUViewport(pass, &viewport);
 		SDL_SetGPUScissor(pass, &scissor);
 		const TargetFormats formats = PackDepthFormat(State->DepthFormat);
+		if (ground)
+			Result.DrawCalls += State->Terrain->Draw(*State, Live.Command, pass, groundEye, light, formats);
 		if (plants) Result.DrawCalls += State->Foliage->Draw(*State, Live.Command, pass, eye, light, formats);
 		if (copies) Result.DrawCalls += casters->DrawCoarse(*State, Live.Command, pass, map, light, formats);
 		if (impostors)

@@ -387,6 +387,9 @@ the backend submission call separately from engine submission bookkeeping.
 | `weather-fuzz [runs] [compiler]` | Fuzz complete weather checkpoint decoding with AddressSanitizer and UBSan. Defaults: `10000`, `clang++-21`. |
 | `vegetation-fuzz [runs] [compiler]` | Fuzz the vegetation species recipe reader with libFuzzer, AddressSanitizer and UBSan. Defaults: `20000`, `clang++-21`. |
 | `procedural-fuzz [runs] [compiler]` | Fuzz portable procedural inputs, PRD1 descriptions, and script state snapshots with libFuzzer, AddressSanitizer, and UBSan. Defaults: `10000`, `clang++-21`. |
+| `water-fuzz [runs] [compiler]` | Fuzz the saved water region reader with AddressSanitizer and UBSan. Defaults: `20000`, `clang++-21`. |
+| `cell-fuzz [runs] [compiler]` | Fuzz the streaming cell bundle parser with AddressSanitizer and UBSan. Defaults: `20000`, `clang++-21`. |
+| `content-fuzz [runs] [compiler]` | Fuzz the FBX, Blender and Photoshop importers and the clip, pose, mesh and texture readers with AddressSanitizer and UBSan. Defaults: `20000`, `clang++-21`. |
 | `video-fuzz [runs] [compiler]` | Fuzz the MPEG-1 container walk and picture decoder with AddressSanitizer and UBSan. Defaults: `20000`, `clang++-21`. |
 | `imagecodec-bench [samples]` | Measure CPU image imports at 1080p and print results to stdout. Default: `5`. |
 | `ui-headless-bench [samples]` | Measure ImGui layout and frozen draw signatures without a GPU. Default: `5`. |

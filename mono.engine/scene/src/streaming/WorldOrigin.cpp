@@ -15,6 +15,7 @@
 #include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/characters/Ragdoll.hpp>
 #include <engine/scene/deform/Cloth.hpp>
+#include <engine/scene/deform/FootLock.hpp>
 #include <engine/scene/deform/MeshDeformers.hpp>
 #include <engine/scene/environment/GpuBodyField.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
@@ -292,6 +293,7 @@ namespace engine::scene {
 					Move(joint, delta);
 			}
 			MoveSpringBones(store, delta);
+			MoveFootLocks(store, delta);
 			MovePhysicalParticles(store, delta);
 		}
 

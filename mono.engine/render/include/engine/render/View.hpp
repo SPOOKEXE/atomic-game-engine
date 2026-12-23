@@ -19,6 +19,7 @@
 #include <engine/render/capture/DataCapture.hpp>
 #include <engine/render/foliage/FoliageView.hpp>
 #include <engine/render/presentation/PresentationDamage.hpp>
+#include <engine/render/terrain/TerrainView.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/environment/CloudDensity.hpp>
@@ -170,6 +171,8 @@ namespace engine::render {
 		// Rate in mm/h the whole population stands for; heavier local rain shows no more particles.
 		// Zero leaves the packet to its spawn samples alone.
 		float BoundMillimetresPerHour = 0;
+		// How many of the population the bound is drawn with, or zero for as many as may be drawn.
+		uint32_t Particles = 0;
 		// Multiplies local rates before they are compared with the bound.
 		float Scale = 1;
 		// Wind the spawn samples were cleared of geometry along. Their own velocities exclude it.
@@ -558,6 +561,8 @@ namespace engine::render {
 		const GpuBodyObstacles *BodyObstacles = nullptr;
 		// Borrowed: the world's plants, from `CollectFoliage`.
 		std::span<const FoliageFieldView> Foliage;
+		// Borrowed: the world's smooth ground, from `CollectTerrain`, or none.
+		const TerrainView *Terrain = nullptr;
 		// The wind at the eye in metres a second, which bends them. Without one they
 		// feel half of what drives the lighting's cloud layer.
 		std::optional<core::Vector3> Wind;

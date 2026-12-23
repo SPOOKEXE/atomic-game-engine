@@ -2,6 +2,7 @@
 #include "diagnostics/GpuTransfers.hpp"
 #include "foliage/FoliageDevice.hpp"
 #include "pipeline/RenderCounters.hpp"
+#include "terrain/TerrainDevice.hpp"
 
 #include <engine/core/Profiling.hpp>
 #include <engine/effects/Ribbon.hpp>
@@ -137,6 +138,7 @@ namespace engine::render {
 				}
 			}
 		}
+		PrepareWaterPictures();
 		// Plants have no tags, so a surface that shows only some shows none of them.
 		if (!Input.Source->Foliage.empty()) {
 			static thread_local std::vector<FoliageLook> looks;
@@ -154,6 +156,20 @@ namespace engine::render {
 				);
 			}
 			PrepareFoliagePictures(looks);
+		}
+		// Nor has the ground.
+		if (Input.Source->Terrain != nullptr) {
+			static thread_local std::vector<TerrainLook> looks;
+			looks.assign(captures.Entries.size(), {});
+			for (size_t index = 0; index < looks.size(); ++index) {
+				const SurfaceCaptureEntry &entry = captures.Entries[index];
+				looks[index] = {
+					refresh[entry.RootSlot] && unseen[index] == 0u &&
+						Input.Surfaces[entry.Source].TagFilter == 0,
+					entry.Matrices.ViewProjection
+				};
+			}
+			PrepareTerrainPictures(looks);
 		}
 		bool captureUploadedRibbons = false;
 		const auto uploadRibbons = [&](std::span<const effects::RibbonVertex> vertices) {
@@ -350,6 +366,7 @@ namespace engine::render {
 			}
 			DrawWorldInto(pass, lighting, filter);
 			State->SecondarySlotMask = {};
+			DrawTerrainPicture(pass, size_t(&entry - captures.Entries.data()), lighting, frame);
 			DrawFoliagePicture(pass, size_t(&entry - captures.Entries.data()), lighting, frame);
 			const auto shadow = ShadowBindings();
 			// Terminal mirror panes share every uniform but their effect, and plain
@@ -544,6 +561,8 @@ namespace engine::render {
 			if (decals && !PaintCaptureDecals(picture, lighting, pass)) {
 				return false;
 			}
+			// Water has no tags either.
+			if (filter == 0) DrawWaterPicture(pass, frame, lighting, environment, entry.Height);
 			DrawCaptureSky(
 				pass,
 				environment,

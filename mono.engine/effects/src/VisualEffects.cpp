@@ -1,4 +1,5 @@
 #include <engine/core/Bytes.hpp>
+#include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
@@ -115,15 +116,21 @@ namespace engine::effects {
 			return static_cast<float>((z ^ (z >> 31)) >> 40) * (1.0f / 16777216.0f);
 		}
 
-		// The events of an effect in tree order.
-		void EventsOf(const ecs::Store &store, Entity effect, std::vector<Row> &rows) {
+		// The events of an effect in tree order, and whether that is all of them.
+		bool EventsOf(const ecs::Store &store, Entity effect, std::vector<Row> &rows) {
 			rows.clear();
+			bool all = true;
 			store.EachChild(effect, [&](Entity child) {
 				const EffectEvent *event = store.Get<EffectEvent>(child);
-				if (event != nullptr && event->Enabled && event->Target != ecs::NULL_ENTITY &&
-					store.Alive(event->Target))
+				if (event == nullptr || !event->Enabled || event->Target == ecs::NULL_ENTITY ||
+					!store.Alive(event->Target))
+					return;
+				if (rows.size() < MAX_EFFECT_EVENTS)
 					rows.push_back({child, *event, ActionOf(store, event->Target)});
+				else
+					all = false;
 			});
+			return all;
 		}
 
 		// Moves on when any effect or event is written, comes, goes or changes parent.
@@ -135,10 +142,23 @@ namespace engine::effects {
 		}
 
 		// Reads a run's events and length again when they may have changed.
-		void Refresh(const ecs::Store &store, Entity effect, EffectRuns::Run &run) {
+		void Refresh(const ecs::Store &store, EffectRuns &runs, Entity effect, EffectRuns::Run &run) {
 			const uint64_t version = AuthoredVersion(store);
 			if (std::exchange(run.Authored, version) == version) return;
-			EventsOf(store, effect, run.Rows);
+			if (!EventsOf(store, effect, run.Rows)) {
+				// Without rows or a length it is over at once, looped or not.
+				run.Rows.clear();
+				run.Length = 0.0;
+				if (!runs.Overfull.insert(effect.Id).second) return;
+				const core::Name name = store.InstanceNameOf(effect);
+				ENGINE_WARN(
+					"visual effect '{}' has more than {} events and does not play",
+					name.IsValid() ? name.Text() : "without a name",
+					MAX_EFFECT_EVENTS
+				);
+				return;
+			}
+			runs.Overfull.erase(effect.Id);
 			KnownLengths known;
 			run.Length = LengthWithin(store, effect, run.Depth, known);
 		}
@@ -307,7 +327,7 @@ namespace engine::effects {
 		) {
 			const auto found = runs.Runs.find(particle.Effect.Id);
 			if (found == runs.Runs.end() || !store.Alive(particle.Effect)) return;
-			Refresh(store, particle.Effect, found->second);
+			Refresh(store, runs, particle.Effect, found->second);
 			const std::vector<Row> &rows = found->second.Rows;
 			const Place place{particle.State.Position, particle.State.Velocity};
 			const uint64_t happening = uint64_t(particle.State.Generation) << 32 | particle.State.Seed;
@@ -358,32 +378,55 @@ namespace engine::effects {
 		// small bursts would share the room of the first. `seconds` is what one pass of a
 		// looped effect takes, and zero for one that ends.
 		void Reserve(ecs::Store &store, const std::vector<Row> &rows, double seconds) {
-			std::vector<std::pair<Entity, double>> expected, next;
-			const auto of = [&](Entity emitter) {
-				const auto found = std::ranges::find(expected, emitter, &std::pair<Entity, double>::first);
-				return found == expected.end() ? 0.0 : found->second;
+			// Each emitter aimed at, in the order they first come, and for each row its
+			// target's place in that list and its source's.
+			std::vector<Entity> emitters;
+			std::unordered_map<uint64_t, uint32_t> places;
+			constexpr uint32_t NOWHERE = UINT32_MAX;
+			struct Link {
+				uint32_t Target = NOWHERE;
+				uint32_t Source = NOWHERE;
 			};
+			std::vector<Link> links(rows.size());
+			for (size_t at = 0; at < rows.size(); ++at) {
+				const Entity target = rows[at].Event.Target;
+				if (store.Get<ParticleEmitter>(target) == nullptr) continue;
+				const auto [found, made] =
+					places.try_emplace(target.Id, static_cast<uint32_t>(emitters.size()));
+				if (made) emitters.push_back(target);
+				links[at].Target = found->second;
+			}
+			for (size_t at = 0; at < rows.size(); ++at)
+				if (const auto found = places.find(rows[at].Event.Source.Id); found != places.end())
+					links[at].Source = found->second;
+
+			std::vector<double> expected(emitters.size()), next(emitters.size());
 			// Each pass reaches one link further down a chain of particles.
 			for (int link = 0; link < MAX_EFFECT_DEPTH; ++link) {
-				next.clear();
-				for (const Row &row : rows) {
-					const ParticleEmitter *emitter = store.Get<ParticleEmitter>(row.Event.Target);
-					if (emitter == nullptr) continue;
-					const bool timed = row.Event.Trigger == EffectTrigger::Time;
-					double count = std::max(row.Event.Count, 0);
-					if (timed && row.Event.Duration > 0.0f)
+				std::ranges::fill(next, 0.0);
+				for (size_t at = 0; at < rows.size(); ++at) {
+					if (links[at].Target == NOWHERE) continue;
+					const EffectEvent &event = rows[at].Event;
+					const bool timed = event.Trigger == EffectTrigger::Time;
+					double count = std::max(event.Count, 0);
+					if (timed && event.Duration > 0.0f) {
+						const ParticleEmitter *emitter = store.Get<ParticleEmitter>(event.Target);
 						count = 1.0 + static_cast<double>(emitter->Rate) *
-										  std::min(row.Event.Duration, emitter->Lifetime.Maximum);
-					count *=
-						timed ? static_cast<double>(std::max(row.Event.Repeat, 1)) : of(row.Event.Source);
-					auto found = std::ranges::find(next, row.Event.Target, &std::pair<Entity, double>::first);
-					if (found == next.end()) found = next.insert(found, {row.Event.Target, 0.0});
-					found->second = std::min(found->second + count, 1.0e6);
+										  std::min(event.Duration, emitter->Lifetime.Maximum);
+					}
+					if (timed)
+						count *= static_cast<double>(std::max(event.Repeat, 1));
+					else
+						count *= links[at].Source == NOWHERE ? 0.0 : expected[links[at].Source];
+					double &sum = next[links[at].Target];
+					sum = std::min(sum + count, 1.0e6);
 				}
 				if (next == expected) break;
 				std::swap(expected, next);
 			}
-			for (const auto &[emitter, count] : expected) {
+			for (size_t at = 0; at < emitters.size(); ++at) {
+				const Entity emitter = emitters[at];
+				const double count = expected[at];
 				// What an earlier pass left is still there. One that ends has room to be
 				// played again over itself once.
 				const double life =
@@ -396,7 +439,7 @@ namespace engine::effects {
 		// Ends what an effect has going at its parts.
 		void EndParts(ecs::Store &store, EffectRuns &runs, Entity effect, bool clear, int depth) {
 			std::vector<Row> rows;
-			EventsOf(store, effect, rows);
+			(void)EventsOf(store, effect, rows);
 			for (const Row &row : rows) {
 				const Entity target = row.Event.Target;
 				if (!store.Alive(target)) continue;
@@ -437,6 +480,7 @@ namespace engine::effects {
 				return !store.Alive(effect) || store.Get<VisualEffect>(effect) == nullptr ||
 					   store.Has<scene::OutsideWorld>(effect);
 			});
+			std::erase_if(runs.Overfull, [&](uint64_t effect) { return !store.Alive(Entity{effect}); });
 			if (auto *system = store.ResourceMutable<ParticleSystem>())
 				std::erase_if(system->Reserved, [&](const auto &entry) {
 					return !store.Alive(Entity{entry.first});
@@ -485,7 +529,7 @@ namespace engine::effects {
 				run.Done = true;
 				return;
 			}
-			Refresh(store, effect, run);
+			Refresh(store, runs, effect, run);
 			const double length = run.Length;
 			const bool looped = authored->Looped && length > 0.0;
 			const double speed = std::max(static_cast<double>(authored->TimeScale), 0.0);

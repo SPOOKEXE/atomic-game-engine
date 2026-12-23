@@ -4,10 +4,15 @@
 #include "PartInternal.hpp"
 
 #include <engine/scene/Sounds.hpp>
+#include <engine/scene/characters/Faces.hpp>
+#include <engine/scene/characters/MotionMatching.hpp>
 #include <engine/scene/characters/MotorRigs.hpp>
+#include <engine/scene/characters/Retargeting.hpp>
+#include <engine/scene/deform/FootLock.hpp>
 #include <engine/scene/deform/MeshDeformers.hpp>
 #include <engine/scene/devices/VirtualDevices.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
+#include <engine/scene/environment/WaterBody.hpp>
 #include <engine/scene/foliage/FoliageField.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
@@ -1052,6 +1057,13 @@ namespace engine::scene {
 			TagProperty(weatherVortex, "Enabled", "Behavior");
 			// Plants held as batches. Appended to keep existing class ids.
 			RegisterFoliageClasses(instance, pvInstance);
+			// Water bodies. Appended to keep existing class ids.
+			RegisterWaterClasses(pvInstance, instance);
+			// Motion matching, retargeting, faces and feet. Appended likewise.
+			RegisterMotionMatchingClasses(instance, trackClass);
+			RegisterRetargetingClasses(instance);
+			RegisterFaceClasses(instance);
+			RegisterFootLockClasses(instance);
 
 			return part;
 		}

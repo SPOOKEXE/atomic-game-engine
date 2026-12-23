@@ -1,0 +1,229 @@
+#pragma once
+
+// Ground made of a signed distance: hills from the world's height function,
+// caves, cliffs and arches where somebody dug or built.
+//
+// `Workspace.Terrain` keeps the recipe it always had. Its `Smooth` switch turns
+// the same recipe from grid chunks into a field that brushes and scripts edit
+// in place, that collides as it looks, and that a renderer draws to the horizon
+// at falling detail.
+//
+// What was edited lives in `TerrainRegion` instances under the Terrain, 32
+// voxels a side, which save and replicate like any instance, so a stroke sends
+// the regions it touched and nothing else. Everything drawn or collided is built
+// from them and the recipe on each machine.
+//
+// `TerrainLayer` instances say what covers the ground: a colour each, and the
+// slopes and heights it covers.
+//
+// @tier L7 · shared
+
+#include <engine/core/Name.hpp>
+#include <engine/core/types/Color3.hpp>
+#include <engine/core/types/Vector3.hpp>
+#include <engine/ecs/Entity.hpp>
+#include <engine/ecs/Instance.hpp>
+#include <engine/scene/content/TerrainGeneration.hpp>
+#include <engine/scene/terrain/TerrainVolume.hpp>
+
+#include <array>
+#include <cstdint>
+#include <memory>
+#include <span>
+#include <vector>
+
+namespace engine::ecs {
+	class Store;
+}
+
+namespace engine::scene {
+	// On the Terrain instance: how its ground is meshed when it is smooth.
+	struct SmoothTerrain {
+		// Metres between two samples of the field. Edits are stored at it, so a
+		// change of it stretches them.
+		float VoxelSize = 1.0f;
+		// Metres from the eye the ground is drawn.
+		float Horizon = 4096.0f;
+		// How many of its own widths away a chunk is drawn at full detail. More is
+		// finer and slower.
+		float Detail = 3.0f;
+		// Off is the grid of `Terrain`.
+		bool Smooth = false;
+		// Explicit padding.
+		std::array<uint8_t, 3> Reserved{};
+	};
+	inline constexpr float MINIMUM_VOXEL_SIZE = 0.125f;
+	inline constexpr float MAXIMUM_VOXEL_SIZE = 64.0f;
+	inline constexpr float MAXIMUM_TERRAIN_HORIZON = 500'000.0f;
+
+	// Bricks along one side of a region.
+	inline constexpr int32_t TERRAIN_REGION = 2;
+	inline constexpr size_t TERRAIN_REGION_BRICKS = 8;
+
+	// The edited bricks of one cube of the world, 32 voxels a side.
+	struct TerrainRegion {
+		// In regions from the world's zero.
+		int32_t X = 0, Y = 0, Z = 0;
+		// x fastest, then y, then z. Null is untouched ground.
+		std::array<std::shared_ptr<const TerrainBrick>, TERRAIN_REGION_BRICKS> Bricks;
+		// Of each brick, zero for a null one.
+		std::array<uint64_t, TERRAIN_REGION_BRICKS> Signatures{};
+		// A signature of the bricks and the place. Never zero once written.
+		uint64_t Key = 0;
+	};
+
+	// The most layers one world's ground has, and so the most a brush can paint.
+	inline constexpr size_t MAXIMUM_TERRAIN_LAYERS = 16;
+
+	// One thing the ground is made of, a child of the Terrain. Layers lie over
+	// each other in the order of `Index`, each where the slope and the height are
+	// in its range.
+	struct TerrainLayer {
+		// A published material whose maps cover it, or none for a plain colour. The
+		// colour multiplies them, and the roughness is for one without such a map.
+		core::Name Material = {};
+		// Metres one copy of the maps covers.
+		float TileSize = 4.0f;
+		core::Color3 Colour{1.0f, 1.0f, 1.0f};
+		float Roughness = 0.9f;
+		// Degrees from level.
+		//@{
+		float MinimumSlope = 0.0f;
+		float MaximumSlope = 90.0f;
+		//@}
+		// Metres above the world's zero.
+		//@{
+		float MinimumHeight = -1.0e6f;
+		float MaximumHeight = 1.0e6f;
+		//@}
+		// How wide the edges of those ranges are: degrees and metres.
+		//@{
+		float SlopeBlend = 6.0f;
+		float HeightBlend = 6.0f;
+		//@}
+		// Metres from the eye at which it starts to show, for what stands on the
+		// ground near by and is only a colour far off, such as a forest.
+		float From = 0.0f;
+		// Which layer it is, which is what a painted corner stores.
+		uint8_t Index = 0;
+		// Off leaves the layer to brushes and scripts.
+		bool Grows = true;
+		// Explicit padding.
+		std::array<uint8_t, 2> Reserved{};
+
+		bool operator==(const TerrainLayer &) const = default;
+	};
+
+	// The ground of a world at one moment. A worker keeps it and reads it while
+	// the world goes on changing.
+	struct TerrainSnapshot {
+		std::shared_ptr<const TerrainVolume> Volume;
+		TerrainHeightFunction Height = nullptr;
+		uint64_t Seed = 0;
+		float VerticalExtent = 0.0f;
+		float VoxelSize = 1.0f;
+		// A signature of the recipe, without the edits. Never zero.
+		uint64_t Recipe = 0;
+
+		// Reads this object, which must stay where it is.
+		TerrainField Field() const;
+		// The heights the surface lies between, in metres.
+		std::array<double, 2> Heights() const;
+	};
+
+	// The settings on the world's Terrain, clamped, or the defaults.
+	SmoothTerrain SmoothTerrainSettings(const ecs::Store &store);
+	// Whether the world's ground is a field. `Terrain::Enabled` says only whether
+	// the recipe puts ground into it, so what somebody built stands without one.
+	bool HasSmoothTerrain(const ecs::Store &store);
+
+	// The ground now. Gathers the regions again when one has changed.
+	TerrainSnapshot TerrainSnapshotOf(ecs::Store &store);
+
+	// Changes the ground. Creates and removes regions as it needs, so an empty
+	// world stays empty when a hole is filled again.
+	//
+	// @param edit  With its centre in metres from the world's zero.
+	// @param store A world this machine may write: a replica is told its ground.
+	// @return False when nothing was changed because the edit is refused.
+	bool EditTerrain(ecs::Store &store, const TerrainEdit &edit);
+
+	// Puts whole bricks in, or takes them out where the handle is null. What an
+	// editor's undo and a script's voxels use.
+	bool SetTerrainBricks(ecs::Store &store, std::span<const TerrainPlacedBrick> bricks);
+
+	// The bricks that differ between two volumes, in key order.
+	void ChangedTerrainBricks(
+		const TerrainVolume &before, const TerrainVolume &after, std::vector<TerrainBrickKey> &out
+	);
+
+	// The rectangle in which the ground of two volumes differs, with what is beside
+	// an edit and reads it for its slope. For whoever keeps something made from the
+	// ground and has to make the changed part again.
+	//
+	// @param voxelSize Of both.
+	// @param low,high  Metres from the world's zero, along x and z.
+	// @return False when they are the same, and the rectangle is as it was.
+	bool ChangedTerrainArea(
+		const TerrainVolume &before,
+		const TerrainVolume &after,
+		float voxelSize,
+		std::array<double, 2> &low,
+		std::array<double, 2> &high
+	);
+
+	// The layers of the world's ground by `Index`, the first of two that share
+	// one. Some plain ones when it has none.
+	std::vector<TerrainLayer> TerrainLayersOf(ecs::Store &store);
+
+	// How far a point is above the ground, in metres, negative inside it. The
+	// field between its samples.
+	float TerrainDistanceAt(const TerrainField &field, const std::array<double, 3> &place);
+
+	// The top of the ground over one point.
+	struct TerrainFooting {
+		// Metres from the world's zero.
+		double Height = 0.0;
+		// Of length one, out of the ground.
+		core::Vector3 Normal{0.0f, 1.0f, 0.0f};
+		// The painted layer there, or `TERRAIN_NATURAL`.
+		uint8_t Material = TERRAIN_NATURAL;
+	};
+
+	// Where something set down from above stands, edits included. For what puts
+	// many things on the ground: a column nobody edited costs four heights.
+	//
+	// @param x,z Metres from the world's zero, so a caller with a `Transform`
+	//            adds the origin with `world::WorldPointOf`.
+	// @return False over a hole that goes through, or without ground.
+	bool TerrainFootingAt(const TerrainSnapshot &ground, double x, double z, TerrainFooting &out);
+
+	// A signature of the edits in a rectangle, in metres from the world's zero.
+	// Zero where there are none. With `TerrainSnapshot::Recipe` it says whether
+	// anything that stands on the rectangle must be set down again.
+	uint64_t TerrainEditSignature(
+		const TerrainSnapshot &ground, const std::array<double, 2> &low, const std::array<double, 2> &high
+	);
+
+	// Where a line first meets the ground, worked out from the field, so it needs
+	// no chunk near by.
+	//
+	// @param from      Metres from the world's zero.
+	// @param direction Of length one.
+	// @param reach     Metres the line goes, at most `MAXIMUM_TERRAIN_HORIZON`.
+	// @param hit       Within a hundredth of a voxel of the ground.
+	// @return False when it meets none, or starts inside the ground.
+	bool TerrainHit(
+		const TerrainSnapshot &ground,
+		const std::array<double, 3> &from,
+		const core::Vector3 &direction,
+		double reach,
+		std::array<double, 3> &hit
+	);
+
+	// The components and classes. Called by the scene's own registration.
+	//@{
+	void RegisterTerrainComponents();
+	void RegisterTerrainClasses(ecs::ClassId instance, ecs::ClassId terrain);
+	//@}
+}

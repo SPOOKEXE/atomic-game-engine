@@ -13,7 +13,9 @@
 #include "foliage/FoliageDevice.hpp"
 #include "portal/WormholeLens.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
+#include "terrain/TerrainDevice.hpp"
 #include "upscale/TemporalViews.hpp"
+#include "water/WaterGpu.hpp"
 
 #include <engine/assets/Builtin.hpp>
 #include <engine/core/Log.hpp>
@@ -35,6 +37,7 @@
 #include <cstring>
 #include <limits>
 #include <sstream>
+#include <utility>
 #include <vector>
 
 namespace engine::render {
@@ -218,6 +221,13 @@ namespace engine::render {
 			Prepared.Damage.Particles = true;
 			Prepared.Damage.Portals = true;
 			State->SlotAt(Input.TargetSlot).InstanceSourcesReady = false;
+		}
+		// Moving water changes the picture with nothing else in it changing.
+		const WaterSet *water = Recording.WaterOf();
+		const uint64_t revision = water != nullptr ? water->Revision : 0;
+		if (std::exchange(State->SlotAt(Input.TargetSlot).WaterRevision, revision) != revision) {
+			Prepared.Damage.Scene = true;
+			Prepared.Damage.Environment = true;
 		}
 	}
 
@@ -926,6 +936,7 @@ namespace engine::render {
 		}
 		const float seen = AimFocus();
 		FitFoliageShadow();
+		FitTerrainShadow();
 		// **Fitted to the whole draw list, not to what survived culling.** A
 		// caster outside the camera's frustum still shadows into it, so the
 		// light has to see everything - and fitting to the culled set is the
@@ -1156,6 +1167,19 @@ namespace engine::render {
 			Prepared.SurfaceSignature = scene::MixSignature(Prepared.SurfaceSignature, MirrorDepth);
 			Prepared.SurfaceSignature = MixFloat(Prepared.SurfaceSignature, CaptureScale);
 			Prepared.SurfaceSignature = scene::MixSignature(Prepared.SurfaceSignature, CapturePixels);
+
+			// Water moves with nothing else changing, so it counts where a capture sees it.
+			const WaterSet *water =
+				Recording.GraphEnabled(core::Name("water-surface")) ? Recording.WaterOf() : nullptr;
+			if (water != nullptr &&
+				std::ranges::any_of(bank.CapturePlan.Entries, [&](const SurfaceCaptureEntry &capture) {
+					return std::ranges::any_of(water->Bodies, [&](const WaterDraw &draw) {
+						return WaterInView(
+							draw.Bounds, capture.Matrices.ViewProjection, capture.Frame.Position
+						);
+					});
+				}))
+				Prepared.SurfaceSignature = scene::MixSignature(Prepared.SurfaceSignature, water->Revision);
 
 			for (size_t index = 0; index < Prepared.AcceptedCount; index++) {
 				Prepared.SurfaceSignature =
@@ -1459,6 +1483,7 @@ namespace engine::render {
 		Prepared.RibbonCount = 0;
 		CullBodies(*State, Live.Command, Prepared.BehaviourMatrices.ViewProjection, Input.VisibilityViewer);
 		PrepareFoliage();
+		PrepareTerrain();
 		{
 			ENGINE_PROFILE_CAT("prepare particles", core::ProfileCategory::Particles);
 			State->Recorder.BeginStage();
@@ -1469,7 +1494,9 @@ namespace engine::render {
 				effectsVisible ? State->PrepareParticles(source, Live.Command, Live.TimingSlot)
 							   : Impl::ParticlePreparation{};
 			const Impl::GpuParticleFieldPreparation fieldPrepared =
-				effectsVisible ? State->PrepareGpuParticleFields(source, Live.Command, Live.TimingSlot)
+				effectsVisible ? State->PrepareGpuParticleFields(
+									 source, Owner.CurrentLighting(), Live.Command, Live.TimingSlot
+								 )
 							   : Impl::GpuParticleFieldPreparation{};
 			Prepared.ParticleCount = prepared.Count + fieldPrepared.Count;
 			Result.ComputeDispatches += prepared.Dispatches + fieldPrepared.Dispatches;
@@ -1506,9 +1533,11 @@ namespace engine::render {
 							   (Prepared.ReflectedCasters > 0 || Prepared.SurfaceCasters > 0);
 		const bool plantsCast = State->Foliage != nullptr && (State->Foliage->Draws(FoliageEye::SunNear) ||
 															  State->Foliage->Draws(FoliageEye::SunFar));
+		const bool groundCasts = State->Terrain != nullptr && (State->Terrain->Draws(TerrainEye::SunNear) ||
+															   State->Terrain->Draws(TerrainEye::SunFar));
 		const bool particlesCast = Prepared.ParticleCount > 0 && State->HasMeshParticles(true);
 		Prepared.HaveShadow = Recording.GraphEnabled(core::Name("shadow")) &&
-							  (partsCast || plantsCast || particlesCast) &&
+							  (partsCast || plantsCast || groundCasts || particlesCast) &&
 							  State->EnsureShadow(Prepared.Pipeline->Formats.Shadow);
 
 		Prepared.CurrentLighting = Owner.CurrentLighting();

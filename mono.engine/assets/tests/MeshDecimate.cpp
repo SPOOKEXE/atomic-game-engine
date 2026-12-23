@@ -152,6 +152,27 @@ TEST_CASE(
 	CHECK(output.Indices.size() == source.Indices.size());
 }
 
+TEST_CASE("a reduced mesh keeps its morph targets on the blended vertices", "[assets][mesh-decimate]") {
+	engine::assets::MeshData source = Grid(8);
+	// Each vertex rises by its own x, so a blend of positions and a blend of
+	// deltas have to agree on every surviving vertex.
+	engine::assets::MorphTarget &tilt = source.Morphs.emplace_back();
+	tilt.Name = "tilt";
+	tilt.DefaultWeight = 0.5f;
+	for (uint32_t vertex = 0; vertex < source.Vertices.size(); vertex++)
+		tilt.Deltas.push_back({vertex, {0.0f, source.Vertices[vertex].Position[0], 0.0f}, {}});
+
+	engine::assets::MeshData reduced;
+	REQUIRE(engine::assets::ReduceMesh(source, 0.25f, reduced));
+	REQUIRE(reduced.Vertices.size() < source.Vertices.size());
+	REQUIRE(reduced.Morphs.size() == 1);
+	CHECK(reduced.Morphs[0].Name == "tilt");
+	CHECK(reduced.Morphs[0].DefaultWeight == 0.5f);
+	REQUIRE(reduced.Morphs[0].Deltas.size() == reduced.Vertices.size());
+	for (const engine::assets::MorphDelta &delta : reduced.Morphs[0].Deltas)
+		CHECK(std::abs(delta.Position[1] - reduced.Vertices[delta.Vertex].Position[0]) < 1e-4f);
+}
+
 TEST_CASE("mesh decimation cancellation does not publish partial output", "[assets][mesh-decimate]") {
 	using namespace engine::assets;
 	const MeshData source = Grid(24);

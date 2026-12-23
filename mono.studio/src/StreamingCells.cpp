@@ -392,7 +392,7 @@ namespace studio {
 			if (const size_t stale = engine::game::StaleCellProxies(store).size(); stale != 0)
 				issues.push_back(
 					std::to_string(stale) +
-					" cell(s) do not look like their proxy any more. Bake the proxies again"
+					" cell(s) have a proxy that is out of date. Bake the proxies again"
 				);
 		if (const size_t missing = engine::game::MissingProxyContent(store, contentExists).size();
 			missing != 0)
@@ -537,7 +537,7 @@ namespace studio {
 			commands.RecordDestroy(store, world, proxies, description);
 			(void)store.DestroyAuthored(proxies);
 		}
-		(void)WriteRecorded(store, world, service, "CellSize", size, description, commands);
+		(void)RecordPropertyWrite(store, world, service, "CellSize", size, description, commands);
 		(void)engine::scene::DeclareCells(store);
 		for (const Entity row : CellDeclarationsOf(store))
 			cells.erase(store.Get<engine::scene::StreamingCellDeclaration>(row)->Coordinate);
@@ -576,7 +576,9 @@ namespace studio {
 		const char *description,
 		CommandLog &commands
 	) {
-		return WriteRecorded(store, world, instance, property, ReferenceValue(target), description, commands);
+		return RecordPropertyWrite(
+			store, world, instance, property, ReferenceValue(target), description, commands
+		);
 	}
 
 	void ShowStandIns(Store &store, StandInPreview preview) {
@@ -717,7 +719,7 @@ namespace studio {
 		after.Name = Name("AlwaysLoaded");
 		for (const Entity instance : instances)
 			if (store.Alive(instance) &&
-				WriteRecorded(
+				RecordPropertyWrite(
 					store, world, instance, "StreamingMode", after, "Move to always loaded", commands
 				))
 				changed++;

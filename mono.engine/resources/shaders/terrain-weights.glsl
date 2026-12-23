@@ -1,0 +1,135 @@
+// Which layers cover smooth ground at a place: by slope, height and paint, with
+// edges that wander.
+//
+// Include after defining TERRAIN_RULES, a uniform binding of the fragment stage.
+// `at` is metres from a point the caller picks, its anchor. Whoever fills the
+// uniform works out in doubles where the anchor is, so nothing here sees a large
+// number or a moved origin.
+struct TerrainRule {
+	// Least and most degrees from level, how wide the ends are, and one when the
+	// layer grows by itself.
+	vec4 Slope;
+	// Least and most metres above the world's zero, how wide the ends are, and
+	// metres from the eye at which it starts to show.
+	vec4 Height;
+};
+
+layout(set = 3, binding = TERRAIN_RULES) uniform TerrainRules {
+	// xz: the anchor in the noise's repeat of 65536 m. y: its metres above the
+	// world's zero. w: how many layers.
+	vec4 Anchor;
+	TerrainRule Rows[16];
+} terrainRules;
+
+float TerrainHash(ivec2 at) {
+	uint n = uint(at.x) * 1597334677u ^ uint(at.y) * 3812015801u;
+	n = (n ^ (n >> 15)) * 2246822519u;
+	return float((n ^ (n >> 13)) & 0xFFFFu) / 65535.0;
+}
+
+// Smooth noise in [0, 1] that repeats every 65536 metres. `metres` is a power of
+// two. `width` is how many metres a pixel covers: bumps it cannot show are gone.
+float TerrainNoise(vec2 place, float metres, float width) {
+	float shown = 1.0 - smoothstep(0.25, 0.75, width / metres);
+	if (shown <= 0.0) return 0.5;
+	vec2 at = place / metres, whole = floor(at), part = at - whole;
+	part = part * part * (3.0 - 2.0 * part);
+	ivec2 mask = ivec2(int(65536.0 / metres) - 1), low = ivec2(whole);
+	float bumps = mix(
+		mix(TerrainHash(low & mask), TerrainHash((low + ivec2(1, 0)) & mask), part.x),
+		mix(TerrainHash((low + ivec2(0, 1)) & mask), TerrainHash((low + ivec2(1, 1)) & mask), part.x),
+		part.y
+	);
+	return mix(0.5, bumps, shown);
+}
+
+// One end of a range: nothing at zero, all at one. It wanders between the two and
+// not past them, so ground inside a range is wholly covered.
+float TerrainEnd(float along, float wander) {
+	along = clamp(along, 0.0, 1.0);
+	along += wander * 2.0 * along * (1.0 - along);
+	return smoothstep(0.0, 1.0, along);
+}
+
+// One inside a range, fading out over `blend` outside it.
+float TerrainRange(float value, float least, float most, float blend, float wander) {
+	float width = max(blend, 1e-3);
+	return TerrainEnd((value - least) / width + 1.0, wander) * TerrainEnd((most - value) / width + 1.0, wander);
+}
+
+// The four layers that cover a place most.
+//
+// `painted` has one for the layer somebody painted there, all zero for none.
+// `ids` and `weights` go from the largest down, with the fifth one's weight taken
+// from each so that a layer comes in from nothing. One weight is always above
+// zero. A layer that starts at a distance is never among them: `farId` is the
+// largest of those and `farShare` how much it covers once it shows, zero for none.
+void TerrainWeightsWide(
+	vec3 at, vec3 normal, vec4 painted[4], float width, out uvec4 ids, out vec4 weights, out uint farId, out float farShare
+) {
+	vec2 place = at.xz + terrainRules.Anchor.xz;
+	float height = at.y + terrainRules.Anchor.y, slope = degrees(acos(clamp(normal.y, -1.0, 1.0)));
+	// Edges wander, so no contour line shows.
+	float wander = TerrainNoise(place, 16.0, width) + TerrainNoise(place, 64.0, width) * 1.5 - 1.25;
+	int count = int(terrainRules.Anchor.w);
+	float shares[16];
+	float grown = 1.0;
+	farId = 0u;
+	farShare = 0.0;
+	for (int index = 0; index < count; ++index) {
+		TerrainRule rule = terrainRules.Rows[index];
+		float paint = painted[index >> 2][index & 3];
+		float cover = rule.Slope.w *
+			TerrainRange(slope, rule.Slope.x, rule.Slope.y, rule.Slope.z, wander) *
+			TerrainRange(height, rule.Height.x, rule.Height.y, rule.Height.z, wander);
+		shares[index] = 0.0;
+		if (rule.Height.w > 0.0) {
+			// In patches, as woods are.
+			if (cover > 0.0)
+				cover *= smoothstep(
+					0.35, 0.6, TerrainNoise(place, 128.0, width) * 0.6 + TerrainNoise(place, 32.0, width) * 0.4
+				);
+			cover = max(cover, paint);
+			if (cover > farShare) {
+				farShare = cover;
+				farId = uint(index);
+			}
+			continue;
+		}
+		// The first layer is under all the others, so bare ground is that.
+		if (index == 0) cover = 1.0;
+		for (int under = 0; under < index; ++under)
+			shares[under] *= 1.0 - cover;
+		shares[index] = cover;
+		grown -= paint;
+	}
+	ids = uvec4(0u);
+	weights = vec4(0.0);
+	float fifth = 0.0;
+	for (int index = 0; index < count; ++index) {
+		if (terrainRules.Rows[index].Height.w > 0.0) continue;
+		float share = shares[index] * max(grown, 0.0) + painted[index >> 2][index & 3];
+		uint id = uint(index);
+		// Each of the four hands down what the new one pushes out.
+		for (int rank = 0; rank < 4; ++rank)
+			if (share > weights[rank]) {
+				float lower = weights[rank];
+				uint other = ids[rank];
+				weights[rank] = share;
+				ids[rank] = id;
+				share = lower;
+				id = other;
+			}
+		fifth = max(fifth, share);
+	}
+	weights = max(weights - fifth, 0.0);
+	// Five that are equal would leave nothing.
+	weights.x += 1e-4;
+}
+
+// The same for whoever has no pixel, such as a bake with its own width of texel.
+void TerrainWeights(
+	vec3 at, vec3 normal, vec4 painted[4], out uvec4 ids, out vec4 weights, out uint farId, out float farShare
+) {
+	TerrainWeightsWide(at, normal, painted, 0.0, ids, weights, farId, farShare);
+}

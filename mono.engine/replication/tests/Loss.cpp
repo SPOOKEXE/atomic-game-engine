@@ -53,7 +53,7 @@ TEST_CASE(
 	engine::replication::AuthoritySettings authority;
 	authority.MessagesPerTick = 8;
 	engine::net::LossSettings loss;
-	loss.LossChance = 0.15f;
+	loss.Inbound.LossChance = 0.15f;
 	loss.Seed = 17;
 	Wire wire(session, authority, loss, loss);
 	REQUIRE(wire.Join(512));
@@ -588,11 +588,11 @@ TEST_CASE("a join survives a link that is dropping datagrams", "[replication][lo
 	// meant to cope and had never been asked to. Stated by seed rather than by
 	// percentage alone: the case is reproducible from the two numbers below.
 	LossSettings toClient;
-	toClient.LossChance = 0.5f;
+	toClient.Inbound.LossChance = 0.5f;
 	toClient.Seed = 4;
 
 	LossSettings toServer;
-	toServer.LossChance = 0.5f;
+	toServer.Inbound.LossChance = 0.5f;
 	toServer.Seed = 104;
 
 	Wire wire({}, {}, toClient, toServer);
@@ -618,11 +618,11 @@ TEST_CASE("a handshake survives a link that is dropping datagrams", "[replicatio
 	RegisterTypes();
 
 	LossSettings toServer;
-	toServer.LossChance = 0.4f;
+	toServer.Inbound.LossChance = 0.4f;
 	toServer.Seed = 1;
 
 	LossSettings toClient;
-	toClient.LossChance = 0.4f;
+	toClient.Inbound.LossChance = 0.4f;
 	toClient.Seed = 51;
 
 	std::vector<std::unique_ptr<Transport>> ends = engine::net::MakeLoopbackTransport(2);
@@ -683,7 +683,7 @@ TEST_CASE("the priority rotation still drains under loss", "[replication][loss]"
 	authority.StarvationTicks = 5;
 
 	LossSettings toClient;
-	toClient.LossChance = 0.25f;
+	toClient.Inbound.LossChance = 0.25f;
 	toClient.Seed = 3;
 
 	Wire wire({}, authority, toClient);

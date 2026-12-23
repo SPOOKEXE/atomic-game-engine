@@ -125,6 +125,7 @@ namespace engine::render {
 		std::vector<ImageUse> SettleImages(graph::RenderGraph &pipeline) {
 			static constexpr std::array made{
 				std::string_view("gbuffer"),
+				std::string_view("terrain"),
 				std::string_view("foliage"),
 				std::string_view("impostors"),
 				std::string_view("particle-meshes"),
@@ -334,7 +335,9 @@ namespace engine::render {
 				std::string_view("spatial-overlay"),
 				std::string_view("surface-capture"),
 				std::string_view("transparent"),
-				std::string_view("transparent-layer")
+				std::string_view("transparent-layer"),
+				std::string_view("water-surface"),
+				std::string_view("water-underwater")
 			};
 			if (target.Kind == graph::ResourceKind::Storage) return OutputUse::Store;
 			return KindIn(node.Kind, blends) ? OutputUse::Blend : OutputUse::Draw;
@@ -816,6 +819,9 @@ namespace engine::render {
 				std::string_view("deferred-lighting"),
 				std::string_view("screen-space-reflections"),
 				std::string_view("authored-passes"),
+				std::string_view("water-simulate"),
+				std::string_view("water-surface"),
+				std::string_view("water-underwater"),
 				std::string_view("skybox-compute"),
 				std::string_view("clouds-compute"),
 				std::string_view("weather-residency"),
@@ -839,6 +845,7 @@ namespace engine::render {
 				std::string_view("tessellated-draw"),
 				std::string_view("forward"),
 				std::string_view("gbuffer"),
+				std::string_view("terrain"),
 				std::string_view("foliage"),
 				std::string_view("impostors"),
 				std::string_view("particle-meshes"),

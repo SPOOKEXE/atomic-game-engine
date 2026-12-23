@@ -22,6 +22,7 @@
 #include <engine/game/Content.hpp>
 #include <engine/game/Play.hpp>
 #include <engine/game/PortalSession.hpp>
+#include <engine/game/ShardFollow.hpp>
 #include <engine/game/TeleportFollow.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/gui/Compile.hpp>
@@ -53,6 +54,8 @@
 #include <engine/render/resources/EditableMeshes.hpp>
 #include <engine/render/resources/ShaderLibrary.hpp>
 #include <engine/replication/Connector.hpp>
+#include <engine/replication/LinkHistory.hpp>
+#include <engine/replication/Standby.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/cameras/CameraContinuation.hpp>
 #include <engine/scene/characters/Input.hpp>
@@ -494,6 +497,25 @@ namespace client {
 		// @param nowSeconds The current time.
 		void PollServer(double nowSeconds, bool presentationReady);
 		void ReceiveServerMessage(std::span<const std::byte> message);
+
+		// A connection held ready to the host of the shard behind a border.
+		struct ShardBeside {
+			engine::game::ShardFollowMessage Route;
+			engine::net::Endpoint Endpoint;
+			std::unique_ptr<engine::replication::Standby> Connection;
+			// What came on it that is for the client once it plays there.
+			std::vector<std::vector<std::byte>> Heard;
+			bool Claimed = false;
+		};
+		// Follows the player from shard to shard of a split world.
+		//
+		// @return Whether the connection was changed or is about to be.
+		bool PumpShards(double nowSeconds);
+		bool OpenShard(const engine::game::ShardFollowMessage &route, double nowSeconds);
+		void
+		AdoptShard(ShardBeside &beside, const engine::game::ShardFollowMessage &answer, double nowSeconds);
+		// Starts the picture again when the first of the new shard has come.
+		void LandInShard(engine::ecs::Store &store);
 		bool ReceivePortalSession(const engine::game::PortalSessionMessage &message);
 		void PumpPortalSuccessor(double nowSeconds, bool presentationReady);
 		struct PortalCopy;
@@ -591,13 +613,8 @@ namespace client {
 		// a fall there starts from.
 		void SubmitLimbPose(uint64_t tick, double nowSeconds);
 
-		// Gathers what the F4 panel shows, and moves the rate window on.
-		//
-		// **Not `const`, and not idempotent.** A byte *rate* is a derivative and
-		// `net` only keeps the integral, so this reads the cumulative counters,
-		// subtracts what it read last time, and remembers the new reading -
-		// calling it twice in one frame would report the second call's window as
-		// zero seconds long. Called once per panel redraw and nowhere else.
+		// Gathers what the F4 panel shows. Rates are over the last second of
+		// `LinkRecord`, because `net` keeps totals and no clock.
 		//
 		// @return The panel's view of the link, all zero and `Connected` false
 		//         when this client was never given `--connect`.
@@ -675,6 +692,13 @@ namespace client {
 
 		// Gathers what the F9 panel shows this frame.
 		DebugPanelSample SampleDebugPanel();
+
+		// Changes the simulated network in front of every open socket and of
+		// those opened later. Does nothing in a build without test hooks.
+		void SimulateNetwork(const engine::net::NetworkProfile &profile);
+
+		// Loses everything both ways, on every open socket, for this long.
+		void InterruptNetwork(double seconds);
 
 		// **What draws a `ScreenGui` in a shipped client.** `mono.client` does
 		// not link `Engine::ui` and must not - that is what keeps Dear ImGui out
@@ -990,10 +1014,18 @@ namespace client {
 		// copied on the presentation lanes and submitted together below.
 		ActiveSceneCollector ActiveScenes;
 
-		// Opens one ephemeral UDP socket for this client, wrapped in the seeded
-		// Settings.Impairment when one is active. `salt` gives each socket its
-		// own draws under one seed. Null when the socket cannot be opened.
+		// Opens one ephemeral UDP socket for this client, behind the conditions of
+		// Settings.Network. `salt` gives each socket its own draws under one
+		// seed. Null when the socket cannot be opened.
 		std::unique_ptr<engine::net::Transport> OpenSocket(uint32_t salt);
+
+		// The sockets of the server this client plays on, the one it is moving
+		// to, the one it left and those it only looks into. For changing the
+		// network in front of all of them at once.
+		void EachSocket(const std::function<void(engine::net::Transport *)> &visit);
+
+		// Keeps one sample of the connection when it is time for another.
+		void RecordLink(const engine::ecs::Store &store, double nowSeconds);
 
 		// Due capture frames advanced so far, indexing CaptureFrameSchedule.
 		size_t CaptureScheduleIndex = 0;
@@ -1015,6 +1047,9 @@ namespace client {
 		std::optional<engine::assets::SigningKey> ClientIdentity;
 		std::unique_ptr<engine::replication::Connector> Connection;
 		engine::net::Endpoint ConnectedServer;
+		engine::game::ShardFollower Shards;
+		std::vector<ShardBeside> ShardsBeside;
+		bool ShardLanding = false;
 		struct PortalWorldView {
 			engine::render::WorldViewFrame Frame;
 			engine::render::WorldCameraFrame Camera;
@@ -1442,16 +1477,8 @@ namespace client {
 		// once per press.
 		bool ReportedNoNetwork = false;
 
-		// The previous reading of the link's cumulative counters, and when it
-		// was taken. `SampleNetwork` differences against these to turn totals
-		// into rates - see its declaration for why the differencing lives here
-		// rather than in `net`.
-		bool NetworkSampled = false;
-		double NetworkSampledAt = 0.0;
-		uint64_t NetworkLastReceivedBytes = 0;
-		uint64_t NetworkLastSentBytes = 0;
-		uint64_t NetworkLastReceivedPackets = 0;
-		uint64_t NetworkLastSentPackets = 0;
+		// The last minute of `Connection`, sampled while it is polled.
+		engine::replication::LinkHistory LinkRecord;
 
 		// The camera the rendered world placed this frame.
 		//

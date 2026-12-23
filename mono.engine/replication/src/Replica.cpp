@@ -13,7 +13,9 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <unordered_set>
+#include <utility>
 
 namespace engine::replication {
 
@@ -97,6 +99,8 @@ namespace engine::replication {
 		if (delta.Final) {
 			Counting.Last = delta.Part;
 			Counting.Ended = true;
+			Counting.Settled = delta.Settled;
+			Counting.Structures = delta.Structures;
 		}
 
 		if (!Counting.Ended) {
@@ -170,6 +174,7 @@ namespace engine::replication {
 			Outstanding = chunk.TotalBytes;
 			SnapshotTick = chunk.Tick;
 			SnapshotRevision = revision;
+			SnapshotStructures_ = chunk.Structures;
 			Stage = chunk.Stage;
 			Assembling = true;
 		}
@@ -270,7 +275,14 @@ namespace engine::replication {
 		// somewhere else.
 		Arriving_.clear();
 		Waiting_.clear();
+		ArrivingMoved_ = true;
 		Stats_.Waiting = 0;
+
+		// What was said before it was taken is in it, though it may still come.
+		Structures_ = SnapshotStructures_;
+		WorldRevision_ = SnapshotRevision;
+		Promises_.clear();
+		Settled_ = std::max(Settled_, SnapshotRevision);
 
 		Applied_ = SnapshotTick;
 		AppliedRevision_ = SnapshotRevision;
@@ -355,6 +367,7 @@ namespace engine::replication {
 		if (delta.ConsumedInput < ConsumedInput_ || (Counting.Counting && revision == Counting.Revision &&
 													 delta.ConsumedInput != Counting.ConsumedInput))
 			return ApplyStatus::Malformed;
+		if (delta.Settled > revision) return ApplyStatus::Malformed;
 
 		// **The write itself is shared with the inbound direction**, which is
 		// what `Submission.hpp` is for: a delta going up the wire is the same
@@ -392,6 +405,8 @@ namespace engine::replication {
 		const bool complete = Count(delta, whole);
 
 		Stats_.Deltas++;
+		for (const auto &component : delta.Components)
+			Stats_.Rows += component.Entities.size();
 
 		TakeRows(delta);
 
@@ -410,6 +425,7 @@ namespace engine::replication {
 				if (arriving.Owed > 0 && arriving.Rows.empty()) return false;
 				if (Publications_ - arriving.Since < HOLD_PUBLICATIONS) return false;
 				overdue.push_back(arriving);
+				ArrivingMoved_ = true;
 				return true;
 			});
 
@@ -432,7 +448,9 @@ namespace engine::replication {
 		// **The tick is whole: everything the sender emitted for it is applied.**
 		// The parents go back on for every arrival whose rows are all here. One
 		// the budget left rows of for a later tick stays held.
-		ReleaseArrivals(store);
+		Promise(Counting.Structures, Counting.Settled);
+		Settle();
+		ReleaseArrivals(store, true);
 
 		Applied_ = delta.Tick;
 		AppliedRevision_ = revision;
@@ -507,9 +525,104 @@ namespace engine::replication {
 		store.ForgetTreeChanges(held);
 	}
 
-	void Replica::ReleaseArrivals(ecs::Store &store) {
+	void Replica::Promise(uint32_t structures, uint64_t settled) {
+		if (settled <= Settled_) return;
+		if (!Promises_.empty() &&
+			(Promises_.back().Structures == structures || Promises_.size() >= MAXIMUM_PROMISES)) {
+			Promises_.back() = {structures, std::max(Promises_.back().Settled, settled)};
+			return;
+		}
+		Promises_.push_back({structures, settled});
+	}
+
+	void Replica::Settle() {
+		while (!Promises_.empty() && Promises_.front().Structures <= Structures_) {
+			Settled_ = std::max(Settled_, Promises_.front().Settled);
+			Promises_.pop_front();
+		}
+	}
+
+	bool Replica::RoomToHold(size_t messages, size_t bytes) const {
+		return Held_.size() + messages <= 2 * MAXIMUM_STAMPED_MESSAGES &&
+			   Stats_.HeldBytes + bytes <= 2 * MAXIMUM_STAMPED_BYTES;
+	}
+
+	bool Replica::Await(replication::User &&message) {
+		if (!RoomToHold(1, message.Bytes.size())) return false;
+		Stats_.HeldBytes += message.Bytes.size();
+		Held_.push_back({message.After, Publications_, std::move(message.Bytes)});
+		Stats_.Held = Held_.size();
+		Stats_.EverHeld++;
+		return true;
+	}
+
+	std::vector<std::vector<std::byte>> Replica::TakeReady() {
+		std::vector<std::vector<std::byte>> ready;
+		while (!Held_.empty() && Held_.front().After <= Settled_) {
+			Stats_.LongestHeld = std::max(Stats_.LongestHeld, Publications_ - Held_.front().Since);
+			Stats_.HeldBytes -= Held_.front().Bytes.size();
+			ready.push_back(std::move(Held_.front().Bytes));
+			Held_.pop_front();
+		}
+		Stats_.Held = Held_.size();
+		return ready;
+	}
+
+	std::vector<std::vector<std::byte>> Replica::TakeHeld() {
+		std::vector<std::vector<std::byte>> held;
+		held.reserve(Held_.size());
+		for (HeldMessage &message : Held_)
+			held.push_back(std::move(message.Bytes));
+		Held_.clear();
+		Stats_.Held = 0;
+		Stats_.HeldBytes = 0;
+		return held;
+	}
+
+	bool Replica::Resume(std::vector<std::vector<std::byte>> &&held) {
+		size_t bytes = 0;
+		for (const auto &message : held)
+			bytes += message.size();
+		if (!RoomToHold(held.size(), bytes)) return false;
+		Stats_.HeldBytes += bytes;
+		Stats_.EverHeld += held.size();
+		// The first world there is settles its own publication, which is one or
+		// more.
+		for (size_t index = held.size(); index-- > 0;)
+			Held_.push_front({1, Publications_, std::move(held[index])});
+		Stats_.Held = Held_.size();
+		return true;
+	}
+
+	bool Replica::Overdue() const {
+		return !Held_.empty() && Publications_ - Held_.front().Since >= HELD_PUBLICATIONS;
+	}
+
+	void Replica::ShareArriving(ecs::Store &store) {
+		if (!std::exchange(ArrivingMoved_, false)) return;
+		const auto *marker = store.Resource<world::Replica>();
+		if (marker == nullptr) return;
+		std::vector<uint64_t> arriving;
+		arriving.reserve(Arriving_.size() + Waiting_.size());
+		for (const Arrival &each : Arriving_)
+			arriving.push_back(each.Entity.Id);
+		// Those are in order already.
+		const auto waiting = static_cast<ptrdiff_t>(arriving.size());
+		for (const auto &[child, parent] : Waiting_)
+			arriving.push_back(child.Id);
+		std::sort(arriving.begin() + waiting, arriving.end());
+		std::inplace_merge(arriving.begin(), arriving.begin() + waiting, arriving.end());
+		arriving.erase(std::unique(arriving.begin(), arriving.end()), arriving.end());
+		if (marker->Arriving != arriving)
+			store.ResourceMutable<world::Replica>()->Arriving = std::move(arriving);
+	}
+
+	void Replica::ReleaseArrivals(ecs::Store &store, bool whole) {
+		const auto released = [this, whole](const Arrival &arriving) {
+			return (whole && arriving.Whole()) || (arriving.Revision != 0 && arriving.Revision <= Settled_);
+		};
 		for (const Arrival &arriving : Arriving_) {
-			if (!arriving.Whole()) continue;
+			if (!released(arriving)) continue;
 			if (arriving.Parent == ecs::NULL_ENTITY) {
 				// It never had one. A replicated root is an ordinary thing -
 				// `Instance.new` with no parent is exactly this - and putting it
@@ -523,7 +636,7 @@ namespace engine::replication {
 				WaitForParent(arriving.Entity, arriving.Parent);
 			}
 		}
-		std::erase_if(Arriving_, [](const Arrival &arriving) { return arriving.Whole(); });
+		if (std::erase_if(Arriving_, released) > 0) ArrivingMoved_ = true;
 	}
 
 	void Replica::TakeParents(const WriteOutcome &outcome) {
@@ -551,7 +664,9 @@ namespace engine::replication {
 			return at != named.end() && at->Child == child ? &*at : nullptr;
 		};
 
-		std::erase_if(Waiting_, [&find](const auto &waiting) { return find(waiting.first) != nullptr; });
+		if (std::erase_if(Waiting_, [&find](const auto &waiting) { return find(waiting.first) != nullptr; }) >
+			0)
+			ArrivingMoved_ = true;
 		// A linked arrival forgets the parent it was held for, so that
 		// `HoldArrivals` takes the new one from the tree.
 		for (Arrival &arriving : Arriving_) {
@@ -572,13 +687,15 @@ namespace engine::replication {
 			return;
 		}
 		Waiting_.emplace_back(child, parent);
+		ArrivingMoved_ = true;
 		Stats_.Waiting = Waiting_.size();
 	}
 
 	void Replica::LinkWaiting(ecs::Store &store) {
-		std::erase_if(Waiting_, [&store](const auto &waiting) {
-			return !store.Alive(waiting.first) || store.SetParent(waiting.first, waiting.second);
-		});
+		if (std::erase_if(Waiting_, [&store](const auto &waiting) {
+				return !store.Alive(waiting.first) || store.SetParent(waiting.first, waiting.second);
+			}) > 0)
+			ArrivingMoved_ = true;
 		Stats_.Waiting = Waiting_.size();
 	}
 
@@ -586,6 +703,11 @@ namespace engine::replication {
 		ENGINE_PROFILE_CAT("replica.structure", core::ProfileCategory::Network);
 
 		if (!Joined_) {
+			Stats_.Stale++;
+			return ApplyStatus::Stale;
+		}
+		// Sent before the copy of the world this replica has, and in it.
+		if (structure.Revision != 0 && structure.Revision <= WorldRevision_) {
 			Stats_.Stale++;
 			return ApplyStatus::Stale;
 		}
@@ -656,6 +778,7 @@ namespace engine::replication {
 					.Since = Publications_,
 					.Owed =
 						structure.Owed.empty() ? uint8_t{0} : std::to_integer<uint8_t>(structure.Owed[at]),
+					.Revision = structure.Revision,
 				}
 			);
 		}
@@ -665,6 +788,13 @@ namespace engine::replication {
 			});
 		}
 		Forgotten_.insert(Forgotten_.end(), structure.Forgotten.begin(), structure.Forgotten.end());
+		if (!structure.Created.empty() || !structure.Destroyed.empty()) ArrivingMoved_ = true;
+
+		// A tick that was only short of this message is met by it.
+		Structures_++;
+		const uint64_t before = Settled_;
+		Settle();
+		if (Settled_ != before) ReleaseArrivals(store, false);
 
 		Stats_.Structures++;
 		return ApplyStatus::Ok;
@@ -800,6 +930,7 @@ namespace engine::replication {
 			(void)registered;
 			store.SetResource(world::AuthorityTick{tick, store.Time().Elapsed});
 		}
+		if (carriesState) ShareArriving(store);
 
 		if (Observations != nullptr) {
 			const ExchangeIdentity identity{
@@ -844,7 +975,11 @@ namespace engine::replication {
 		WriteMessage(
 			writer,
 			replication::Applied{
-				Applied_, ConsumedInput_, AppliedRevision_, AcceptPoses_ ? LANE_POSES : uint8_t{0}
+				Applied_,
+				ConsumedInput_,
+				AppliedRevision_,
+				AcceptPoses_ ? LANE_POSES : uint8_t{0},
+				Settled_,
 			}
 		);
 		return {writer.Bytes().begin(), writer.Bytes().end()};

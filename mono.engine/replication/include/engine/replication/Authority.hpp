@@ -201,6 +201,13 @@ namespace engine::replication {
 		//
 		// @since v0.26
 		core::Name PoseComponent = core::Name("scene.Transform");
+
+		// Values that are always on their way: a client that has one of them has
+		// it, however old it is. A message sent after the world does not wait for
+		// the newest of these. See `Authority::MessageStamp`.
+		//
+		// @since v0.28
+		std::vector<core::Name> StreamedComponents{core::Name("scene.Transform"), core::Name("scene.Motion")};
 	};
 
 	// How the authority notices that a component's value moved.
@@ -668,6 +675,16 @@ namespace engine::replication {
 			// Zero for a client that is keeping up, and while a snapshot is still
 			// going out. What a host shortens a client's range by.
 			size_t Behind = 0;
+
+			// How many messages of values one tick may be. Fewer than
+			// `AuthoritySettings::MessagesPerTick` while whole ticks do not get
+			// through.
+			size_t MessageRoom = 0;
+
+			// The newest publication this client holds everything of, and the
+			// messages it may still be holding for a later one.
+			uint64_t Settled = 0;
+			size_t HeldMessages = 0;
 		};
 
 		// One client's stream.
@@ -684,6 +701,22 @@ namespace engine::replication {
 		bool Delivered(
 			ClientId client, std::span<const ecs::Entity> entities, std::span<const core::Name> components
 		) const;
+
+		// What `User::After` says in a message this client may read only after the
+		// world as the last `Publish` had it.
+		//
+		// A message and the world travel on different channels, so the first can
+		// come before the instances it names. The receiver holds it until it has
+		// that publication. A client that already holds everything needs no wait,
+		// and gets zero.
+		//
+		// @param bytes The size of the payload.
+		// @return Nothing when the client has not answered for as many messages as
+		//         it will hold. The caller keeps the message and tries again.
+		std::optional<uint64_t> MessageStamp(ClientId client, size_t bytes) const;
+
+		// Counts a message the link took, sent under what `MessageStamp` said.
+		void NoteMessage(ClientId client, uint64_t stamp, size_t bytes);
 
 		// Whether any admitted client needs an initial or continuing snapshot stream.
 		bool HasPendingSnapshots() const;
@@ -860,6 +893,10 @@ namespace engine::replication {
 		static constexpr size_t NOWHERE = static_cast<size_t>(-1);
 		static constexpr uint32_t NO_POSE = UINT32_MAX;
 		static constexpr uint32_t NO_SEAT = UINT32_MAX;
+		// How long an answer is taken to need before there was one, and how many
+		// publications past the usual say that ticks are not getting through.
+		static constexpr uint64_t FIRST_ANSWER_ROUNDS = 30;
+		static constexpr uint64_t SILENT_ROUNDS = 8;
 
 		// One row that changed this tick. Built once in the survey and read by
 		// every client, so what moved is located in the store and in `Bearing`
@@ -885,9 +922,29 @@ namespace engine::replication {
 			// Recovery sends a tombstone only after an actual removal was observed.
 			bool Removal = false;
 
-			// The newest publication that carried the value as it stands, or zero
-			// while none has, and the 64 before that one: bit `k` is
-			// `SentRevision - 1 - k`.
+			// The low half of a publication, never zero, which means none.
+			static uint32_t Low(uint64_t revision) {
+				return std::max(static_cast<uint32_t>(revision), 1u);
+			}
+
+			// The publication `low` came from, no newer than `now`.
+			static uint64_t Full(uint32_t low, uint64_t now) {
+				return now - static_cast<uint32_t>(static_cast<uint32_t>(now) - low);
+			}
+
+			// The last publication that looked at this row, by its low half.
+			uint32_t ConsideredAt = 0;
+
+			// The publication the value last changed in, and the first one with a
+			// change the receiver may lack, by their low halves. Both are zero for a
+			// row that is only sent again.
+			//@{
+			uint32_t Changed = 0;
+			uint32_t Since = 0;
+			//@}
+
+			// The newest publication that carried the row, or zero while none has,
+			// and the 64 before that one: bit `k` is `SentRevision - 1 - k`.
 			//
 			// **Every one of them, because an acknowledgement is always late.** A
 			// row is sent again each tick until it is confirmed, so by the time a
@@ -901,14 +958,12 @@ namespace engine::replication {
 
 			uint64_t WaitingSince = 0;
 
-			uint64_t ConsideredAt = 0;
-
 			// For an attribute row, the table revision its last offer brought the
 			// receiver up to. Acknowledging the publication that carried it moves
 			// `Client::AttributeAcked` there.
 			uint64_t Through = 0;
 
-			// Whether `revision` carried this value.
+			// Whether `revision` carried this row, whatever its value was then.
 			bool CarriedBy(uint64_t revision) const {
 				if (revision == 0 || revision >= SentRevision)
 					return revision != 0 && revision == SentRevision;
@@ -922,11 +977,23 @@ namespace engine::replication {
 			// Takes back the newest `Carry`, for a message the transport refused.
 			void Uncarry();
 
-			// Forgets every send, which an acknowledgement of one no longer
-			// covers: the value changed, or the receiver dropped the entity.
-			void Forget() {
+			// Whether an acknowledgement of `revision` covers the value as it stands.
+			bool Confirmed(uint64_t revision, uint64_t now) const {
+				return CarriedBy(revision) && (Changed == 0 || revision >= Full(Changed, now));
+			}
+
+			// Notes that publication `now` has a new value. The sends stay: the
+			// receiver that acknowledges one of them held the row as it was then.
+			void Change(uint64_t now) {
+				Changed = Low(now);
+				if (Since == 0) Since = Changed;
+			}
+
+			// Starts again for a receiver that has nothing of this row.
+			void Restart(uint64_t now) {
 				SentRevision = 0;
 				SentBefore = 0;
+				Changed = Since = Low(now);
 			}
 		};
 
@@ -1040,11 +1107,19 @@ namespace engine::replication {
 			// @param limit How many to take, or zero for all of them.
 			// @param into  Cleared and filled. Not sorted: the wrap is what
 			//              makes it a rotation.
-			void SelectRecovering(uint64_t tick, size_t limit, std::vector<uint32_t> &into);
+			// @return Whether the limit may have left rows out.
+			bool SelectRecovering(uint64_t tick, size_t limit, std::vector<uint32_t> &into);
 
-			// Drops every row a predicate answers true for, in one pass.
+			// Drops every row a predicate answers true for, in one pass. The
+			// predicate may change the value of a row it keeps.
 			template <class Match> void EraseIf(Match &&match) {
-				Rows.erase(std::remove_if(Rows.begin(), Rows.end(), match), Rows.end());
+				size_t kept = 0;
+				for (size_t index = 0; index < Rows.size(); index++) {
+					if (match(Rows[index])) continue;
+					if (kept != index) Rows[kept] = Rows[index];
+					kept++;
+				}
+				Rows.resize(kept);
 			}
 
 		  private:
@@ -1094,6 +1169,9 @@ namespace engine::replication {
 			// an answer for has to go with it - otherwise a later `Disputed`
 			// naming that tick would be accepted for an audit that never went.
 			bool Audit = false;
+
+			// Whether this was a `Structure` message, which the receiver counts.
+			bool Structure = false;
 		};
 
 		// One blob of a join, and how far through it this client is.
@@ -1169,6 +1247,39 @@ namespace engine::replication {
 			uint64_t AwaitingSnapshotRevision = 0;
 			uint64_t SnapshotRetryRound = 0;
 
+			// How many `Structure` messages the link took, and the publication of
+			// the last one.
+			uint32_t Structures = 0;
+			uint64_t StructureRevision = 0;
+
+			// The last publication that told this client everything made and gone by
+			// then. The next one that does stands in for those between, which were
+			// refused by the link or made while a copy of the world was on its way,
+			// so what it creates counts as new from then on. A client may not be told
+			// that it holds one of those publications: see `SettledBy`.
+			uint64_t Said = 0;
+			uint64_t UnsaidFrom = 0;
+			uint64_t UnsaidTo = 0;
+
+			// Where the last publish put `Delta::Final`, in `Outgoing`.
+			size_t FinalAt = NOWHERE;
+
+			// The newest publication the client says it holds everything of, and
+			// whether the last publish left it owed anything a message waits for.
+			uint64_t SettledHeld = 0;
+			bool Owes = true;
+
+			// The messages sent under each publication it has not got to yet,
+			// oldest first, and what they come to. See `MessageStamp`.
+			struct Stamped {
+				uint64_t Revision = 0;
+				size_t Messages = 0;
+				size_t Bytes = 0;
+			};
+			std::deque<Stamped> Stamps;
+			size_t StampedMessages = 0;
+			size_t StampedBytes = 0;
+
 			uint64_t Streamed = 0;
 
 			uint64_t StreamedBefore = 0;
@@ -1177,6 +1288,19 @@ namespace engine::replication {
 			// every one before them. How far behind it is counts from here, so a
 			// change after a long quiet spell has its round trip to be confirmed.
 			uint64_t BehindSince = 0;
+
+			// How many messages of values one tick may be for this client. Only a
+			// tick that arrives whole is acknowledged, and on a lossy link the
+			// chance of that falls with every message in it. See `FitTick`.
+			size_t MessageRoom = SIZE_MAX;
+			// The publication it last changed at.
+			uint64_t RoomRound = 0;
+			// Messages of values in the last tick that had any.
+			size_t LastMessages = 0;
+			// Publications an answer takes, smoothed, and the publication the
+			// current wait for one started at.
+			uint64_t AnswerRounds = FIRST_ANSWER_ROUNDS;
+			uint64_t WaitingRound = 0;
 
 			std::vector<Input> Pending;
 			uint64_t ConsumedInput = 0;
@@ -1256,8 +1380,10 @@ namespace engine::replication {
 			};
 			bool PosesAccepted = false;
 			std::vector<PoseSlot> PoseSlots;
-			// The pose slot of each entity, by entity index, or `NO_POSE`.
-			std::vector<uint32_t> PoseSlotOf;
+			// The pose slot of each entity, by entity index, or `NO_POSE`. Pages of a list
+			// for each block of indices, made for the first entity in them: a shard's handles
+			// start at the hundred millionth, and a handle from another machine can have any.
+			std::vector<std::vector<std::vector<uint32_t>>> PoseSlotOf;
 			std::vector<uint32_t> FreePoseSlots;
 			std::deque<PoseSent> PosesSent;
 
@@ -1323,8 +1449,15 @@ namespace engine::replication {
 			// whole entry and carry no entity handle.
 			uint32_t Pose = NO_POSE;
 
+			// The first publication with a change the client may lack, or zero for
+			// one a message does not wait for. See `StreamedComponents`.
+			uint64_t Since = 0;
+
 			bool Initial = false;
 			bool Removed = false;
+
+			// Whether a message is held for this row, and it is not on its way.
+			bool Awaited = false;
 
 			// Whether the last packing pass found it room.
 			bool Placed = false;
@@ -1439,6 +1572,9 @@ namespace engine::replication {
 			// wire form the pose lane can carry.
 			bool Pose = false;
 
+			// Whether this slot is one of `AuthoritySettings::StreamedComponents`.
+			bool Streamed = false;
+
 			// This tick's changed rows, ascending by entity, with rows the slot's
 			// suppressor covers left out. The attribute slot's are read from the
 			// table's change journal, so they cost the changes and not the table.
@@ -1535,6 +1671,14 @@ namespace engine::replication {
 		struct Lane {
 			// The tick being published.
 			uint64_t Tick = 0;
+
+			// The oldest publication a message is held for, or zero.
+			uint64_t Awaited = 0;
+
+			// The first publication with a change that no candidate stands for: a
+			// row that goes the oversize way, or one the recovery walk did not get
+			// to.
+			uint64_t LeftOut = UINT64_MAX;
 
 			// The entities this client may be sent, ascending by handle.
 			std::vector<ecs::Entity> Visible;
@@ -1841,8 +1985,10 @@ namespace engine::replication {
 		// it has just been told about, then a bounded walk of the unconfirmed
 		// rest, which this tick's changed rows join. `offer` is
 		// `BuildComponents`' row writer.
+		//
+		// @return Whether the walk's bound may have left rows out.
 		template <class Offer>
-		void OfferAttributes(
+		bool OfferAttributes(
 			Lane &lane,
 			const ecs::Store &store,
 			const Crossing &crossing,
@@ -1917,7 +2063,20 @@ namespace engine::replication {
 		// Cuts the rows `Lane::Order` names into messages. `delta` supplies the
 		// header every message repeats.
 		Placement Pack(Lane &lane, Client &client, const Delta &delta, size_t messageLimit);
+
+		// The newest publication the client holds everything of once it has this
+		// one, by what the last packing pass left out.
+		uint64_t SettledBy(const Lane &lane, const Client &client) const;
+
 		void Record(Lane &lane, Client &client, const Placement &placed);
+
+		// Whether a publish that offered these rows left the client owed something
+		// a message waits for.
+		bool StillOwed(const Lane &lane, const Client &client) const;
+
+		// How many messages of values this tick may be for a client, fewer each
+		// time no tick has been acknowledged for longer than an answer takes.
+		size_t FitTick(Client &client, uint64_t tick) const;
 
 		// Writes one pose-lane entry for `entity` into `into`, binding a slot
 		// when the entity has none. Called from a worker; touches only the

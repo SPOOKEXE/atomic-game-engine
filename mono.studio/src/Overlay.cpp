@@ -896,6 +896,7 @@ namespace studio {
 					DragSelectionBox(index, projections[index]);
 				}
 				PaintFoliage(index, projections[index]);
+				SculptTerrain(index, projections[index]);
 				BrushViewport(index, projections[index]);
 				slot.List->PopClipRect();
 			}
@@ -1709,7 +1710,7 @@ namespace studio {
 		const ToolMode mode = Dragging.Axis >= 0 ? Dragging.Mode : CurrentTool;
 
 		if (mode == ToolMode::None || mode == ToolMode::Select || mode == ToolMode::Brush ||
-			mode == ToolMode::PaintMask) {
+			mode == ToolMode::Sculpt || mode == ToolMode::PaintMask) {
 			return false;
 		}
 
@@ -2223,6 +2224,7 @@ namespace studio {
 							case ToolMode::PaintMask:
 							case ToolMode::None:
 							case ToolMode::Brush:
+							case ToolMode::Sculpt:
 								break;
 							}
 
@@ -2883,7 +2885,7 @@ namespace studio {
 		// again at execution so putting the tool down cannot select through a
 		// running game's interface.
 		if (CurrentTool == ToolMode::None || CurrentTool == ToolMode::Brush ||
-			CurrentTool == ToolMode::PaintMask) {
+			CurrentTool == ToolMode::Sculpt || CurrentTool == ToolMode::PaintMask) {
 			return;
 		}
 

@@ -149,6 +149,12 @@ TEST_CASE("highlights fill and outline their rows in both depth modes", "[render
 	CHECK(top.Outline > 60);
 	CHECK(occluded.Fill > 400);
 	CHECK(occluded.Outline > 60);
+	// A box that is half way through appearing is filled and ringed as a whole one.
+	rows[0].Reveal = 0.5f;
+	const Counts fading = render(false, true, gui::HighlightDepthMode::AlwaysOnTop);
+	rows[0].Reveal = 0.0f;
+	CHECK(fading.Fill == top.Fill);
+	CHECK(fading.Outline == top.Outline);
 	// Behind the wall only AlwaysOnTop shows.
 	CHECK(topWalled.Fill > 400);
 	CHECK(topWalled.Outline > 60);

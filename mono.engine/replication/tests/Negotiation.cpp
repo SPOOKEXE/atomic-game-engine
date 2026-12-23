@@ -351,9 +351,10 @@ TEST_CASE("a silent server costs two attempts and no more", "[replication][negot
 	}
 
 	// **Bounded, and the bound is two because there are two stacks.** A client
-	// that kept cycling would be one that never reports a wrong address.
+	// that kept cycling would be one that never reports a wrong address. The
+	// third attempt is only for a server that answered something.
 	CHECK(client.Rejected());
-	CHECK(client.Attempts() == Connector::MAXIMUM_ATTEMPTS);
+	CHECK(client.Attempts() == 2);
 	CHECK(client.Wire() == WireKind::Datagram);
 }
 
@@ -378,6 +379,43 @@ TEST_CASE("a lost refusal costs the deadline and not the connection", "[replicat
 
 	CHECK(field.Client->Wire() == WireKind::Datagram);
 	CHECK(field.Client->Attempts() == 2);
+}
+
+TEST_CASE(
+	"a client whose first quic attempt was lost still joins a quic-only server", "[replication][negotiation]"
+) {
+	// A bad link eats the whole first attempt. The server then turns the datagram
+	// wire away, which says that it is there, so QUIC is worth asking again.
+	ConnectorSettings connecting;
+	connecting.AttemptSeconds = 1.0;
+
+	Field field(WireMode::Quic);
+	auto &link = static_cast<LossyTransport &>(*field.ClientWire);
+	engine::net::NetworkProfile dead;
+	dead.Up.LossChance = dead.Down.LossChance = 1.0f;
+	link.SetProfile(dead, engine::net::LinkEnd::Client);
+	field.Connect(connecting);
+	for (uint64_t tick = 1; tick <= 120 && field.Client->Wire() == WireKind::Quic; tick++)
+		field.Tick(tick);
+	REQUIRE(field.Client->Wire() == WireKind::Datagram);
+
+	link.SetProfile({}, engine::net::LinkEnd::Client);
+	SECTION("the second time it is asked") {
+		REQUIRE(field.Admit());
+		CHECK(field.Client->Attempts() == 3);
+		CHECK(field.Client->Wire() == WireKind::Quic);
+		CHECK(field.Server->Count() == 1);
+	}
+	SECTION("and not for ever once the link is dead for good") {
+		for (uint64_t tick = 121; tick <= 200 && field.Client->Wire() == WireKind::Datagram; tick++)
+			field.Tick(tick);
+		REQUIRE(field.Client->Wire() == WireKind::Quic);
+		link.SetProfile(dead, engine::net::LinkEnd::Client);
+		for (uint64_t tick = 201; tick <= 1200 && !field.Client->Rejected(); tick++)
+			field.Tick(tick);
+		CHECK(field.Client->Rejected());
+		CHECK(field.Client->Attempts() == Connector::MAXIMUM_ATTEMPTS);
+	}
 }
 
 TEST_CASE("the fallback survives a link losing the handshake too", "[replication][negotiation]") {
@@ -523,7 +561,9 @@ TEST_CASE(
 		field.Replica.Set(provider, beforePause);
 	}
 	const auto bulk = field.World.Create();
-	field.World.Set(bulk, Bulk{replication_test::NoisyText(24 * 1024, 'w')});
+	// More than the first windows of a new link take, so the snapshot is still on
+	// its way when the pause arrives.
+	field.World.Set(bulk, Bulk{replication_test::NoisyText(160 * 1024, 'w')});
 	field.Server->Authority().Replicate(Name("endtoend_test.Bulk"));
 	field.Server->Authority().Replicate(Name("scene.WeatherClock"));
 	ConnectorSettings settings;

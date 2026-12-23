@@ -135,6 +135,19 @@ namespace engine::replication {
 		// @since v0.13
 		bool SendTo(ClientId client, std::span<const std::byte> message, double nowSeconds);
 
+		// Sends a message the client reads only once it has the world as the last
+		// `Publish` had it, and after every such message before it. For what names
+		// instances: a message and the world travel on different channels.
+		//
+		// **Everything it names is there, and that is not everything it could
+		// know.** The newest position and velocity of an instance the client
+		// already had may still come after it.
+		//
+		// @return `false` as `SendTo`, and when the client has not got to as many
+		//         of these as it may hold. The caller keeps it and tries again.
+		// @since v0.28
+		bool SendAfterWorld(ClientId client, std::span<const std::byte> message, double nowSeconds);
+
 		// Sets the added one-way delay for one admitted client's outgoing stream.
 		//
 		// @return `false` when the handle is unknown or stale.
@@ -211,6 +224,10 @@ namespace engine::replication {
 		// @param policy Called as `policy(ClientId, const assets::PublicKey &)`.
 		// @since v0.9
 		void SetClientPolicy(std::function<bool(ClientId, const assets::PublicKey &)> policy);
+
+		// Decides which clients are sent no world for now. What was due to one waits, as
+		// it does for a client that has not proved who it is.
+		void SetWithheld(std::function<bool(ClientId)> withheld);
 
 		// Requires every client to prove an identity before it is replicated to.
 		//
@@ -299,6 +316,9 @@ namespace engine::replication {
 		// @param nowSeconds The current time.
 		void Disconnect(ClientId client, double nowSeconds);
 
+		// `Disconnect` for everybody, for a host that has to stop serving.
+		void DisconnectAll(double nowSeconds);
+
 		// Applies the state every client sent for the entities it owns.
 		//
 		// **A host calls this once per tick, before its simulation runs.** What
@@ -350,6 +370,31 @@ namespace engine::replication {
 		// @return The count.
 		size_t Count() const {
 			return Peers.size();
+		}
+
+		// One client's connection, as counters.
+		//
+		// @since v0.28
+		struct ClientLink {
+			ClientId Client;
+			net::Endpoint Where;
+			net::ConnectionStats Link;
+			// Every message to and from this client, by kind.
+			TrafficBreakdown Sent;
+			TrafficBreakdown Received;
+		};
+
+		// Every client's connection now, in the order they were admitted.
+		//
+		// @since v0.28
+		std::vector<ClientLink> Links() const;
+
+		// Rows of replicated state built for clients since this listener opened:
+		// `Authority::Statistics::Offered`, added up.
+		//
+		// @since v0.28
+		uint64_t RowsOffered() const {
+			return Offered;
 		}
 
 		// How many clients can be sent a message right now.
@@ -461,6 +506,12 @@ namespace engine::replication {
 			std::vector<std::byte> Welcome;
 
 			std::optional<assets::PublicKey> Identity;
+
+			TrafficBreakdown Sent;
+			TrafficBreakdown Received;
+
+			// `Wire->Send`, counted when the wire takes it.
+			bool Send(std::span<const std::byte> message, double nowSeconds);
 		};
 
 		// What an identity claim is signed over. The admission transcript on the
@@ -488,6 +539,7 @@ namespace engine::replication {
 
 		bool RequireIdentity = false;
 		std::function<bool(ClientId, const assets::PublicKey &)> ClientPolicy;
+		std::function<bool(ClientId)> Withheld;
 		replication::Authority Authority_;
 
 		// Missing entropy fails closed; no peer is admitted.
@@ -511,6 +563,11 @@ namespace engine::replication {
 		std::vector<std::byte> Reply;
 
 		uint32_t NextConnection = 1;
+
+		uint64_t Offered = 0;
+
+		// Which of one peer's messages this tick a full path may still drop.
+		std::vector<size_t> Unreliable;
 
 		Statistics Stats_;
 	};

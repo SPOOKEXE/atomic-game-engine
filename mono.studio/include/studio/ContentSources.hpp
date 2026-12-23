@@ -39,6 +39,7 @@
 //
 // @tier client
 
+#include <engine/assets/DeliveryProfile.hpp>
 #include <engine/delivery/Source.hpp>
 
 #include <filesystem>
@@ -100,6 +101,16 @@ namespace studio {
 		//
 		// @since v0.14
 		bool MemoryOnly = true;
+
+		// The machines an import also writes texture copies for, and whether it
+		// writes models' levels of detail. Off by default: they cost cook time
+		// and store space, and an editor draws the plain asset.
+		//
+		// @since v0.28
+		//@{
+		std::vector<engine::assets::DeliveryProfile> CookProfiles;
+		bool CookMeshLods = false;
+		//@}
 
 		// The list a fresh install starts with: one origin, on this machine.
 		//

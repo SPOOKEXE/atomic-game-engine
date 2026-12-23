@@ -31,8 +31,10 @@
 #include <engine/script/EcsInstanceMethods.hpp>
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/ScriptCall.hpp>
+#include <engine/script/ShardCopies.hpp>
 #include <engine/script/Subtree.hpp>
 #include <engine/script/WorldQueries.hpp>
+#include <engine/world/Postbox.hpp>
 
 #include <cmath>
 #include <cstdint>
@@ -1166,6 +1168,7 @@ namespace engine::script {
 			void ReturnInstance(ecs::Entity value) override {
 				const auto &role = Role();
 				value = InstanceForScriptRead(World(), value, role.Client && !role.Server);
+				if (world::IsArriving(World(), value)) value = ecs::NULL_ENTITY;
 				// Nil for a null, which this language spells `null` - see the
 				// interface. `MakeJsInstance` makes the same call.
 				Set(MakeJsInstance(Context, value));
@@ -1421,7 +1424,8 @@ namespace engine::script {
 				const auto &role = Role();
 				const bool client = role.Client && !role.Server;
 				for (const Entity value : values) {
-					if (!InstanceVisibleToScript(World(), value, client)) continue;
+					if (!InstanceVisibleToScript(World(), value, client) || world::IsArriving(World(), value))
+						continue;
 					JS_SetPropertyUint32(Context, array, written++, MakeJsInstance(Context, value));
 				}
 				return array;
@@ -1532,6 +1536,9 @@ namespace engine::script {
 				const bool client = call.World().AdoptOnly() || (role.Client && !role.Server);
 				if (!client && ecs::IsClientLocalInstance(call.World(), call.Subject()))
 					call.Raise("client-owned instances are private to client execution");
+				if (const std::string refusal = ShardCopyRefusal(call.World(), call.Subject(), name);
+					!refusal.empty())
+					call.Raise(refusal.c_str());
 				NeutralInstanceMethods()[static_cast<size_t>(magic)].Function(call);
 			} catch (const JsRaised &) {
 				return JS_EXCEPTION;

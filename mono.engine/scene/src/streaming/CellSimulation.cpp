@@ -1,3 +1,7 @@
+#include "Births.hpp"
+#include "ShardSets.hpp"
+#include "ShardTables.hpp"
+
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
@@ -15,16 +19,23 @@
 #include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/scene/streaming/PortalInterest.hpp>
+#include <engine/scene/streaming/ShardBirths.hpp>
+#include <engine/scene/streaming/ShardGhosts.hpp>
+#include <engine/scene/streaming/ShardPassenger.hpp>
+#include <engine/scene/streaming/ShardPiles.hpp>
 #include <engine/scene/streaming/StreamingLeases.hpp>
 #include <engine/scene/streaming/StreamingRegions.hpp>
 #include <engine/scene/streaming/WorldOrigin.hpp>
 #include <engine/scene/streaming/WorldShard.hpp>
+#include <engine/world/CellBalance.hpp>
+#include <engine/world/CellMover.hpp>
 #include <engine/world/Postbox.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <optional>
 #include <tuple>
 #include <utility>
@@ -44,7 +55,7 @@ namespace engine::scene {
 			const bool read = spilled == nullptr || spilled->Read(bytes);
 			core::ByteReader reader(bytes);
 			std::vector<ecs::Entity> roots;
-			if (!read || !store.Unshelve(reader, roots)) {
+			if (!read || !UnshelveNamed(store, reader, roots)) {
 				ENGINE_ERROR("streaming: a stored cell could not be put back and is lost");
 				return false;
 			}
@@ -65,6 +76,11 @@ namespace engine::scene {
 		constexpr float STORED_MARGIN = 4.0f;
 		// How much further than it is put back a spilled cell is read ahead.
 		constexpr float READ_AHEAD = 1.25f;
+		// How far past a border a body is before it changes shard, in metres. It has to
+		// come as far back to return, so standing on the line does nothing.
+		constexpr float SHARD_BAND = 1.0f;
+		// Ticks before a set that nobody took is offered again.
+		constexpr uint64_t OFFER_AGAIN = 64;
 
 		// One subtree with rows that simulate.
 		struct SimulatedSubtree {
@@ -104,6 +120,17 @@ namespace engine::scene {
 			std::vector<std::pair<uint64_t, uint32_t>> Owners;
 			// What simulates and is always loaded, which no cell holds.
 			std::vector<Entity> Lasting;
+			// In a shard, the sets that are in another shard's cells: by the root that
+			// leads each, since when, and the shard it is to go to while it is offered.
+			struct Outside {
+				Entity Root;
+				uint64_t Since = 0;
+				std::optional<uint32_t> To;
+			};
+			std::vector<Outside> Leaving;
+			// What has run in each cell, counted in rows and averaged over some reports. A
+			// cell that only just rests is still one that costs.
+			std::map<CellCoordinate, float> Costs;
 
 			// What a step needs to know of each entry of `CellActivities::Cells`
 			// without asking its declaration, and what those entries were made from.
@@ -142,7 +169,7 @@ namespace engine::scene {
 			out.Lasting.clear();
 			std::vector<std::pair<Entity, Entity>> found;
 			const auto take = [&](Entity row) {
-				if (store.Has<OutsideWorld>(row)) return;
+				if (store.Has<OutsideWorld>(row) || store.Has<ShardGhost>(row)) return;
 				if (const Entity root = StreamedRootOf(store, row); root != NULL_ENTITY)
 					found.emplace_back(root, row);
 				else
@@ -232,7 +259,7 @@ namespace engine::scene {
 				// What was moved or copied out of a resting subtree goes on.
 				std::vector<Entity> strays;
 				store.Each<const Suspended>([&](Entity row, const Suspended &) {
-					if (OwnerOf(out, row) == nullptr) strays.push_back(row);
+					if (OwnerOf(out, row) == nullptr && !store.Has<ShardGhost>(row)) strays.push_back(row);
 				});
 				for (const Entity row : strays)
 					store.Remove<Suspended>(row);
@@ -373,6 +400,8 @@ namespace engine::scene {
 			// The entries somebody may be near, and those a moving body may touch.
 			std::vector<uint8_t> Near{};
 			std::vector<uint8_t> Reached{};
+			// The cell that goes while it is busy, once no player is in it.
+			std::optional<CellCoordinate> Cleared{};
 
 			const StreamingCellDeclaration *DeclarationOf(const CellCoordinate &cell) const {
 				const auto at = Subtrees.Index.ByCoordinate.Find(cell);
@@ -450,6 +479,115 @@ namespace engine::scene {
 				return cell == NOWHERE ? !shard.IsHome() : !shard.Owns(cell, Space);
 			}
 
+			// The shard whose cells hold a subtree well past the border, or nothing.
+			std::optional<uint32_t> ShardPast(
+				const WorldShard &shard, const SimulatedSubtree &subtree, const CellCoordinate &cell
+			) const {
+				if (cell == NOWHERE) return shard.IsHome() ? std::nullopt : std::optional<uint32_t>(0);
+				const auto *placed = Store.Get<Transform>(subtree.Lead);
+				if (placed == nullptr || shard.Owns(cell, Space)) return std::nullopt;
+				for (int axis = 0; axis < 6; axis++) {
+					core::Vector3 near = placed->Frame.Position;
+					(axis / 2 == 0	 ? near.X
+					 : axis / 2 == 1 ? near.Y
+									 : near.Z) += axis % 2 == 0 ? SHARD_BAND : -SHARD_BAND;
+					const auto beside = Space.OwnerOf(near);
+					if (beside && shard.Owns(*beside, Space)) return std::nullopt;
+				}
+				return shard.Table.OwnerOf(cell, Space).Shard;
+			}
+
+			// Stops what is in the cells of other shards, and picks what is to go there.
+			//
+			// The first moving subtree of a set says where all of it is. A set with nothing
+			// that moves stays and stops, and so does one with a player whose client could
+			// not follow yet.
+			void Border(const WorldShard &shard, std::vector<uint8_t> &runs) {
+				// Where the clients of each set can go: one more than the shard, or nowhere.
+				constexpr uint32_t ANYWHERE = std::numeric_limits<uint32_t>::max();
+				std::vector<uint32_t> ready(Subtrees.Subtrees.size(), ANYWHERE);
+				// A character on its way to where it will first stand rests, and a player
+				// who came to the home shard for it does not wait for the client.
+				std::vector<uint8_t> unborn(Subtrees.Subtrees.size(), 0);
+				std::vector<uint8_t> goes(Subtrees.Subtrees.size(), 0);
+				EachPlayedSubtree([&](size_t at, Entity player) {
+					if (const auto *birth = Store.Get<ShardBirth>(player)) {
+						unborn[Subtrees.Subtrees[at].Set] = 1;
+						if (birth->At == ShardBirth::Stage::Passing) return;
+					}
+					const auto *passenger = Store.Get<ShardPassenger>(player);
+					const uint32_t follows = passenger == nullptr ? 0 : passenger->ReadyFor;
+					uint32_t &all = ready[Subtrees.Subtrees[at].Set];
+					all = all == ANYWHERE || all == follows ? follows : 0;
+				});
+				std::vector<uint8_t> led(Subtrees.Subtrees.size(), 0);
+				std::vector<uint8_t> foreign(Subtrees.Subtrees.size(), 0);
+				// A pile that was handed to this shard is its own wherever it stands.
+				std::vector<uint8_t> guests(Subtrees.Subtrees.size(), 0);
+				std::vector<Entity> settled;
+				for (size_t at = 0; at < Cells.size(); at++) {
+					const SimulatedSubtree &subtree = Subtrees.Subtrees[at];
+					if (!Store.Has<ShardGuest>(subtree.Root)) continue;
+					if (IsForeign(shard, Cells[at]))
+						guests[subtree.Set] = 1;
+					else
+						settled.push_back(subtree.Root);
+				}
+				for (const Entity root : settled)
+					Store.Remove<ShardGuest>(root);
+				std::vector<SimulatedSubtrees::Outside> leaving;
+				for (size_t at = 0; at < Cells.size(); at++) {
+					const SimulatedSubtree &subtree = Subtrees.Subtrees[at];
+					const uint32_t set = subtree.Set;
+					if (guests[set] != 0) continue;
+					if (subtree.Lead == NULL_ENTITY) {
+						foreign[set] |= IsForeign(shard, Cells[at]) ? 1 : 0;
+						continue;
+					}
+					if (std::exchange(led[set], uint8_t{1}) != 0) continue;
+					const std::optional<uint32_t> to = ShardPast(shard, subtree, Cells[at]);
+					if (!to) {
+						// Past the border, on ground this shard was not told of yet.
+						if (Cells[at] != NOWHERE && IsForeign(shard, Cells[at]) &&
+							!SeesShard(Store, shard.Table.OwnerOf(Cells[at], Space).Shard))
+							runs[set] = 0;
+						continue;
+					}
+					goes[set] = 1;
+					if (unborn[set] != 0) runs[set] = 0;
+					if (ready[set] != ANYWHERE && ready[set] != *to + 1) {
+						runs[set] = 0;
+						continue;
+					}
+					const auto known = std::find_if(
+						Subtrees.Leaving.begin(),
+						Subtrees.Leaving.end(),
+						[&](const SimulatedSubtrees::Outside &before) { return before.Root == subtree.Root; }
+					);
+					SimulatedSubtrees::Outside next{subtree.Root, Tick, to};
+					if (known != Subtrees.Leaving.end()) {
+						// It was offered, and it is still here.
+						runs[set] = 0;
+						next.Since = known->Since;
+						if (Tick - known->Since < OFFER_AGAIN)
+							next.To.reset();
+						else
+							next.Since = Tick;
+					}
+					leaving.push_back(next);
+				}
+				Subtrees.Leaving = std::move(leaving);
+				for (size_t set = 0; set < runs.size(); set++)
+					if (foreign[set] != 0 && led[set] == 0) runs[set] = 0;
+				std::vector<Entity> born;
+				EachPlayedSubtree([&](size_t at, Entity player) {
+					if (goes[Subtrees.Subtrees[at].Set] == 0 && Store.Has<ShardBirth>(player))
+						born.push_back(player);
+				});
+				for (const Entity player : born)
+					EndBirth(Store, player);
+			}
+
 			bool Runs(const CellCoordinate &cell) const {
 				const CellActivity *activity = ActivityOf(cell);
 				return activity == nullptr || activity->Ring == CellRing::Running;
@@ -483,6 +621,10 @@ namespace engine::scene {
 						!Subtrees.Index.ByCoordinate.Find(cell))
 						known.push_back(cell);
 				}
+				// One that goes to another shard has an entry though all in it sleeps.
+				if (const LeavingCell *goes = Leaving();
+					goes != nullptr && !Subtrees.Index.ByCoordinate.Find(goes->Unit))
+					known.push_back(goes->Unit);
 				const auto settle = [&] {
 					std::sort(known.begin(), known.end());
 					known.erase(std::unique(known.begin(), known.end()), known.end());
@@ -492,7 +634,8 @@ namespace engine::scene {
 				for (const StreamingRegions::Row &region : Regions.Rows)
 					regions.emplace_back(region.Settings.Number, region.Settings.Load);
 				SimulatedSubtrees::Roll &entries = Subtrees.Entries;
-				if (entries.Declarations == Subtrees.Declarations && entries.Undeclared == known &&
+				if (!std::exchange(Activities.Edited, false) &&
+					entries.Declarations == Subtrees.Declarations && entries.Undeclared == known &&
 					entries.Regions == regions && entries.MayLeave.size() == Activities.Cells.size())
 					return;
 				entries.Declarations = Subtrees.Declarations;
@@ -572,9 +715,39 @@ namespace engine::scene {
 					if (!hold.Group) Mark(Grid.ClampedSpanOf(hold.Volume.Bounds()), Near);
 			}
 
+			// Finds out whether the cell that goes while it is busy may stand still, which
+			// is when no player is in it any more.
+			void Clear() {
+				const LeavingCell *goes = Leaving();
+				if (goes == nullptr || !goes->Busy) return;
+				bool played = false;
+				EachPlayedSubtree([&](size_t at, Entity) { played = played || Cells[at] == goes->Unit; });
+				if (!played) Cleared = goes->Unit;
+			}
+
+			// Hands the players of that cell to the shard that is to have it, as soon as
+			// their clients can follow. They wait for the cell there.
+			void HandOver() {
+				const LeavingCell *goes = Leaving();
+				if (goes == nullptr || !goes->Busy) return;
+				EachPlayedSubtree([&](size_t at, Entity player) {
+					const auto *passenger = Store.Get<ShardPassenger>(player);
+					if (Cells[at] != goes->Unit || Store.Has<ShardGuest>(Subtrees.Subtrees[at].Root) ||
+						passenger == nullptr || passenger->ReadyFor != *goes->Busy + 1)
+						return;
+					OfferPile(
+						Store,
+						{Subtrees.Subtrees[at].Root},
+						*goes->Busy,
+						world::cell_move_limits::DEADLINE_TICKS
+					);
+				});
+			}
+
 			// Measures every cell against everybody, and starts or stops it.
 			void Measure() {
 				Survey();
+				Clear();
 				for (size_t entry = 0; entry < Activities.Cells.size(); entry++) {
 					CellActivity &activity = Activities.Cells[entry];
 					// Far from everybody and not running: there it stays.
@@ -657,6 +830,7 @@ namespace engine::scene {
 					else
 						activity.Spilled->Cool();
 				}
+				if (Cleared == activity.Coordinate) near = wanted = false;
 				if (wanted || near) activity.WantedTick = Tick;
 				if (activity.Ring == CellRing::Stored || near == (activity.Ring == CellRing::Running)) return;
 				activity.Ring = near ? CellRing::Running : CellRing::Resting;
@@ -685,7 +859,9 @@ namespace engine::scene {
 				// they may come in.
 				std::vector<uint32_t> played;
 				if (!Space.Groups().empty())
-					EachPlayedSubtree([&](size_t at) { played.push_back(static_cast<uint32_t>(at)); });
+					EachPlayedSubtree([&](size_t at, Entity) {
+						played.push_back(static_cast<uint32_t>(at));
+					});
 				const auto touch =
 					[&](Entity body, const core::Vector3 &from, const core::Vector3 &to, float around) {
 						if (!Space.Groups().empty()) {
@@ -751,12 +927,19 @@ namespace engine::scene {
 				Say(activity, StreamingEventKind::Activated);
 			}
 
+			// The cell another shard is to have, which stays out once it is out.
+			LeavingCell *Leaving() {
+				auto *shard = Store.HasResource<WorldShard>() ? Store.ResourceMutable<WorldShard>() : nullptr;
+				return shard != nullptr && shard->Leaving ? &*shard->Leaving : nullptr;
+			}
+
 			// Puts back the stored cells somebody or something is about to reach,
 			// and those the disk did not take.
 			//
 			// @return Whether the world changed.
 			bool Restore() {
 				bool changed = false;
+				const LeavingCell *goes = Leaving();
 				int32_t budget = Settings.ActivationsPerTick;
 				Reached.assign(Activities.Cells.size(), 0);
 				for (const uint32_t entry : Subtrees.Entries.Elsewhere)
@@ -766,6 +949,7 @@ namespace engine::scene {
 				for (size_t entry = 0; entry < Activities.Cells.size(); entry++) {
 					CellActivity &activity = Activities.Cells[entry];
 					if (activity.Ring != CellRing::Stored) continue;
+					if (goes != nullptr && goes->Unit == activity.Coordinate) continue;
 					const bool unwritten = activity.Spilled != nullptr && activity.Spilled->Failed();
 					// Nobody and nothing is near it.
 					if (!unwritten && Near[entry] == 0 && Reached[entry] == 0 &&
@@ -799,11 +983,10 @@ namespace engine::scene {
 				std::vector<uint8_t> runs(Subtrees.Subtrees.size(), 0);
 				for (size_t at = 0; at < Cells.size(); at++)
 					if (Runs(Cells[at])) runs[Subtrees.Subtrees[at].Set] = 1;
-				EachPlayedSubtree([&](size_t at) { runs[Subtrees.Subtrees[at].Set] = 1; });
-				// A shard's borders are closed, so a set stops where any of it got out.
+				EachPlayedSubtree([&](size_t at, Entity) { runs[Subtrees.Subtrees[at].Set] = 1; });
 				if (const auto *shard = Store.Resource<WorldShard>()) {
-					for (size_t at = 0; at < Cells.size(); at++)
-						if (IsForeign(*shard, Cells[at])) runs[Subtrees.Subtrees[at].Set] = 0;
+					Border(*shard, runs);
+					HandOver();
 					if (!shard->IsHome())
 						for (const Entity row : Subtrees.Lasting)
 							if (!Store.Has<Suspended>(row)) Store.Set(row, Suspended{});
@@ -823,7 +1006,7 @@ namespace engine::scene {
 				}
 			}
 
-			// Calls `body` with the index of every player's own subtree.
+			// Calls `body` with the index of every player's own subtree, and the player.
 			template <class Body> void EachPlayedSubtree(Body &&body) const {
 				EachPlayer(Store, [&](Entity player) {
 					const Entity root = StreamedRootOf(Store, CharacterOf(Store, player));
@@ -834,14 +1017,15 @@ namespace engine::scene {
 						[](const SimulatedSubtree &subtree, Entity id) { return subtree.Root.Id < id.Id; }
 					);
 					if (at != Subtrees.Subtrees.end() && at->Root == root)
-						body(static_cast<size_t>(at - Subtrees.Subtrees.begin()));
+						body(static_cast<size_t>(at - Subtrees.Subtrees.begin()), player);
 				});
 			}
 
 			template <class Body> static void EachPlayer(const ecs::Store &store, Body &&body) {
 				static const ecs::ClassId players = ecs::Classes::Find(core::Name("Players"));
 				store.EachChild(ServiceOf(store, players), [&](Entity child) {
-					if (store.IsA(child, PlayerClass())) body(child);
+					// One in another shard is looked after there.
+					if (store.IsA(child, PlayerClass()) && !store.Has<ShardGhost>(child)) body(child);
 				});
 			}
 
@@ -869,11 +1053,21 @@ namespace engine::scene {
 				const float delta = Store.Time().Delta > 0.0f ? Store.Time().Delta : 1.0f / 60.0f;
 				const auto grace = static_cast<uint64_t>(std::ceil(Settings.GraceSeconds / delta));
 				if (Host.Spill != nullptr && !Host.Spill->Accepts()) return;
+				LeavingCell *goes = Leaving();
+				const auto isGoing = [&](const CellActivity &activity) {
+					return goes != nullptr && goes->Unit == activity.Coordinate;
+				};
 				std::vector<CellActivity *> leaving;
 				for (size_t entry = 0; entry < Activities.Cells.size(); entry++) {
 					CellActivity &activity = Activities.Cells[entry];
 					if (leaving.size() >= static_cast<size_t>(Settings.ActivationsPerTick)) break;
-					if (activity.Ring != CellRing::Resting || Tick - activity.WantedTick <= grace) continue;
+					if (activity.Ring != CellRing::Resting) continue;
+					if (isGoing(activity)) {
+						goes->Held = "";
+						leaving.push_back(&activity);
+						continue;
+					}
+					if (Tick - activity.WantedTick <= grace) continue;
 					if (Subtrees.Entries.MayLeave[entry] == 0) continue;
 					if (IsTouched(activity)) continue;
 					leaving.push_back(&activity);
@@ -886,10 +1080,12 @@ namespace engine::scene {
 					const uint32_t set = Subtrees.Subtrees[at].Set;
 					if (Cells[at] != Cells[set]) split[set] = 1;
 				}
-				EachPlayedSubtree([&](size_t at) { split[Subtrees.Subtrees[at].Set] = 1; });
+				EachPlayedSubtree([&](size_t at, Entity) { split[Subtrees.Subtrees[at].Set] = 1; });
 
 				std::vector<std::vector<Entity>> roots(leaving.size());
 				EachStreamedRoot(Store, [&](Entity root) {
+					// A guest belongs to a cell another shard keeps.
+					if (Store.Has<ShardGhost>(root) || Store.Has<ShardGuest>(root)) return;
 					const auto *member = Store.Get<CellMember>(root);
 					std::optional<CellCoordinate> cell;
 					const auto at = std::lower_bound(
@@ -899,7 +1095,12 @@ namespace engine::scene {
 						[](const SimulatedSubtree &other, Entity id) { return other.Root.Id < id.Id; }
 					);
 					if (at != Subtrees.Subtrees.end() && at->Root == root) {
-						if (split[at->Set] != 0) return;
+						if (split[at->Set] != 0) {
+							const size_t place = static_cast<size_t>(at - Subtrees.Subtrees.begin());
+							if (goes != nullptr && Cells[place] == goes->Unit)
+								goes->Held = "something in it is joined to another cell";
+							return;
+						}
 						cell = Cells[static_cast<size_t>(at - Subtrees.Subtrees.begin())];
 					} else if (member != nullptr) {
 						cell = member->Home;
@@ -913,6 +1114,8 @@ namespace engine::scene {
 						const auto *home = member == nullptr ? nullptr : DeclarationOf(member->Home);
 						if (home == nullptr || !IsStreamingException(Settings, *home))
 							roots[index].push_back(root);
+						else if (isGoing(*leaving[index]))
+							goes->Held = "something in it is in every shard";
 					}
 				});
 
@@ -922,14 +1125,17 @@ namespace engine::scene {
 					// after the grace time.
 					activity.WantedTick = Tick;
 					if (roots[index].empty()) continue;
+					// It moves whole or not at all.
+					if (isGoing(activity) && !goes->Held.empty()) continue;
 					size_t instances = roots[index].size();
 					for (const Entity root : roots[index])
 						Store.EachDescendant(root, [&](Entity) { instances++; });
 					core::ByteWriter writer;
-					if (!Store.Shelve(roots[index], writer)) {
+					if (!ShelveNamed(Store, roots[index], writer)) {
 						ENGINE_WARN(
 							"streaming: a cell holds something that cannot be stored and stays loaded"
 						);
+						if (isGoing(activity)) goes->Held = "something in it cannot be saved";
 						continue;
 					}
 					activity.Ring = CellRing::Stored;
@@ -938,7 +1144,8 @@ namespace engine::scene {
 					activity.Contents.assign(bytes.begin(), bytes.end());
 					const world::WorldPoint origin = world::WorldPointOf(Store, {});
 					activity.Origin = {origin.X, origin.Y, origin.Z};
-					if (!Spill(activity)) {
+					// One that goes to another shard is read again at once.
+					if (!isGoing(activity) && !Spill(activity)) {
 						// No room, so it stays. No script ran while it was out.
 						(void)Unstore(Store, activity);
 						activity.Ring = CellRing::Resting;
@@ -1036,7 +1243,7 @@ namespace engine::scene {
 					(void)reader.ReadRaw(cell.Contents.data(), bytes);
 					for (double &axis : cell.Origin) {
 						axis = reader.ReadDouble();
-						if (!std::isfinite(axis)) reader.Fail();
+						if (!IsOriginAxis(axis)) reader.Fail();
 					}
 					const uint8_t asked = reader.ReadUInt8();
 					if (asked > 1) reader.Fail();
@@ -1058,7 +1265,7 @@ namespace engine::scene {
 				}
 				for (double &axis : rows[row].Origin) {
 					axis = reader.ReadDouble();
-					if (!std::isfinite(axis)) reader.Fail();
+					if (!IsOriginAxis(axis)) reader.Fail();
 				}
 				const uint32_t numbers = reader.ReadUInt32();
 				if (numbers > world::cell_limits::REGIONS) reader.Fail();
@@ -1168,6 +1375,214 @@ namespace engine::scene {
 		AppendWindowInterest(store, settings, out);
 	}
 
+	namespace {
+		// Fills in all that goes with these sets of subtrees: their roots, the players
+		// whose bodies they are, and their joints.
+		//
+		// @param sets Their leading subtrees, sorted.
+		// @return Whether nothing of it is joined to what stays.
+		bool GatherSet(
+			ecs::Store &store,
+			const SimulatedSubtrees &subtrees,
+			std::span<const uint32_t> sets,
+			LeavingSet &set
+		) {
+			const auto moves = [&](const SimulatedSubtree &subtree) {
+				return std::binary_search(sets.begin(), sets.end(), subtree.Set);
+			};
+			for (const SimulatedSubtree &subtree : subtrees.Subtrees)
+				if (moves(subtree)) set.Roots.push_back(subtree.Root);
+			// A player goes with its body, with all it carries.
+			store.EachChild(PlayersOf(store), [&](Entity player) {
+				const Entity body = StreamedRootOf(store, CharacterOf(store, player));
+				if (body != NULL_ENTITY &&
+					std::find(set.Roots.begin(), set.Roots.end(), body) != set.Roots.end())
+					set.Roots.push_back(player);
+			});
+
+			// A joint goes with its two parts, and holds them here when one stays.
+			bool whole = true;
+			const auto look = [&](Entity joint, Entity a, Entity b) {
+				const auto goes = [&](Entity part) {
+					const auto *row = OwnerOf(subtrees, part);
+					return row != nullptr && moves(subtrees.Subtrees[row->second]);
+				};
+				if (goes(a) != goes(b)) whole = false;
+				if (!goes(a) || !whole) return;
+				const Entity root = StreamedRootOf(store, joint);
+				if (std::find(set.Roots.begin(), set.Roots.end(), root) != set.Roots.end() ||
+					std::find(set.Roots.begin(), set.Roots.end(), joint) != set.Roots.end())
+					return;
+				// One straight under Workspace is in no cell, and goes by itself. The copy
+				// the other shard loaded makes way for it.
+				if (root == joint || root == NULL_ENTITY)
+					set.Roots.push_back(joint);
+				else
+					whole = false;
+			};
+			store.Each<const Constraint>([&](Entity row, const Constraint &joint) {
+				Entity a, b;
+				if (joint.Enabled && JointBodies(store, joint, a, b)) look(row, a, b);
+			});
+			store.Each<const WeldConstraint>([&](Entity row, const WeldConstraint &weld) {
+				if (weld.Enabled) look(row, weld.Part0, weld.Part1);
+			});
+			store.Each<const JointInstance>([&](Entity row, const JointInstance &weld) {
+				if (weld.Enabled) look(row, weld.Part0, weld.Part1);
+			});
+			return whole;
+		}
+
+		// The pile that goes to another shard as a guest, or nothing when some of it
+		// cannot.
+		std::optional<LeavingSet>
+		GatherPile(ecs::Store &store, const SimulatedSubtrees &subtrees, const LeavingSet &asked) {
+			std::vector<uint32_t> sets;
+			for (const Entity root : asked.Roots) {
+				const auto at = std::lower_bound(
+					subtrees.Subtrees.begin(),
+					subtrees.Subtrees.end(),
+					root,
+					[](const SimulatedSubtree &subtree, Entity value) { return subtree.Root.Id < value.Id; }
+				);
+				if (at == subtrees.Subtrees.end() || at->Root != root) return std::nullopt;
+				sets.push_back(at->Set);
+			}
+			std::sort(sets.begin(), sets.end());
+			sets.erase(std::unique(sets.begin(), sets.end()), sets.end());
+			LeavingSet set{asked.To, {}, asked.Holds};
+			if (sets.empty() || !GatherSet(store, subtrees, sets, set)) return std::nullopt;
+			for (const Entity root : set.Roots) {
+				if (!store.IsA(root, PlayerClass())) continue;
+				const auto *passenger = store.Get<ShardPassenger>(root);
+				if (passenger == nullptr || passenger->ReadyFor != asked.To + 1) return std::nullopt;
+			}
+			return set;
+		}
+	}
+
+	void TakeLeavingSets(ecs::Store &store, size_t most, std::vector<LeavingSet> &out) {
+		OfferedPiles offered;
+		if (auto *piles = store.ResourceMutable<OfferedPiles>()) offered = std::exchange(*piles, {});
+		auto *held = store.ResourceMutable<SimulatedSubtrees>();
+		if (held == nullptr || (offered.Piles.empty() &&
+								std::none_of(held->Leaving.begin(), held->Leaving.end(), [](const auto &set) {
+									return set.To.has_value();
+								})))
+			return;
+		SimulatedSubtrees subtrees = std::move(*held);
+		RefreshSubtrees(store, subtrees);
+		// Nothing goes twice in one tick.
+		std::vector<Entity> gone;
+		for (const LeavingSet &asked : offered.Piles) {
+			if (out.size() >= most) break;
+			std::optional<LeavingSet> set = GatherPile(store, subtrees, asked);
+			if (!set || std::ranges::any_of(set->Roots, [&](Entity root) {
+					return std::ranges::find(gone, root) != gone.end();
+				}))
+				continue;
+			for (const Entity root : set->Roots)
+				if (StreamedRootOf(store, root) == root) store.Set(root, ShardGuest{.Holds = set->Holds});
+			gone.insert(gone.end(), set->Roots.begin(), set->Roots.end());
+			out.push_back(std::move(*set));
+		}
+		std::sort(subtrees.Leaving.begin(), subtrees.Leaving.end(), [](const auto &left, const auto &right) {
+			return left.Root.Id < right.Root.Id;
+		});
+		for (SimulatedSubtrees::Outside &outside : subtrees.Leaving) {
+			if (!outside.To || out.size() >= most) continue;
+			LeavingSet set{*std::exchange(outside.To, std::nullopt), {}, 0};
+			const auto leader = std::lower_bound(
+				subtrees.Subtrees.begin(),
+				subtrees.Subtrees.end(),
+				outside.Root,
+				[](const SimulatedSubtree &subtree, Entity root) { return subtree.Root.Id < root.Id; }
+			);
+			// A script may have destroyed it since.
+			if (leader == subtrees.Subtrees.end() || leader->Root != outside.Root ||
+				std::ranges::find(gone, outside.Root) != gone.end())
+				continue;
+			if (GatherSet(store, subtrees, {&leader->Set, 1}, set)) {
+				out.push_back(std::move(set));
+			} else {
+				KeepsBirths(store, set);
+				ENGINE_WARN_EVERY(
+					10.0,
+					"'{}' is joined to something that stays, so it stops at the border of its shard",
+					store.InstanceNameOf(outside.Root).Text()
+				);
+			}
+		}
+		*store.ResourceMutable<SimulatedSubtrees>() = std::move(subtrees);
+	}
+
+	void MeasureShardCells(ecs::Store &store, float milliseconds, world::ShardLoad &out) {
+		ENGINE_PROFILE_CAT("scene.MeasureShardCells", core::ProfileCategory::ECS);
+		// How much of the average the last report is.
+		constexpr float LATEST = 0.2f;
+		const auto *shard = store.Resource<WorldShard>();
+		auto *subtrees = store.ResourceMutable<SimulatedSubtrees>();
+		if (shard == nullptr || subtrees == nullptr) return;
+		const world::CellSpace space = StreamingSpaceOf(store);
+		std::map<CellCoordinate, world::CellLoad> cells;
+		std::map<CellCoordinate, float> ran;
+		float all = shard->IsHome() ? static_cast<float>(subtrees->Lasting.size()) : 0.0f;
+		for (const SimulatedSubtree &subtree : subtrees->Subtrees) {
+			const auto *placed = subtree.Lead == NULL_ENTITY ? nullptr : store.Get<Transform>(subtree.Lead);
+			if (placed == nullptr) continue;
+			const float rows = subtree.Resting == 0 ? static_cast<float>(subtree.Count) : 0.0f;
+			all += rows;
+			const auto cell = space.OwnerOf(placed->Frame.Position);
+			if (!cell || !shard->Owns(*cell, space)) continue;
+			ran[*cell] += rows;
+			cells[*cell].Unit = *cell;
+		}
+		for (auto known = subtrees->Costs.begin(); known != subtrees->Costs.end();)
+			known = cells.contains(known->first) ? std::next(known) : subtrees->Costs.erase(known);
+		CellStep::EachPlayer(store, [&](Entity player) {
+			const auto *placed = store.Get<Transform>(StreamedRootOf(store, CharacterOf(store, player)));
+			if (placed == nullptr) placed = store.Get<Transform>(CharacterOf(store, player));
+			const auto cell = placed == nullptr ? std::nullopt : space.OwnerOf(placed->Frame.Position);
+			if (cell && cells.contains(*cell)) cells[*cell].Players++;
+		});
+		if (all <= 0.0f) return;
+		for (auto &[unit, cell] : cells) {
+			cell.Resting = ran[unit] == 0.0f;
+			float &cost = subtrees->Costs.try_emplace(unit, ran[unit]).first->second;
+			cost += (ran[unit] - cost) * LATEST;
+			cell.Milliseconds = milliseconds * std::min(cost / all, 1.0f);
+			const auto beside = [&](const std::optional<CellCoordinate> &next) {
+				if (!next) return;
+				const uint32_t owner = shard->Table.OwnerOf(*next, space).Shard;
+				if (owner != shard->Shard) cell.Beside |= uint64_t{1} << owner;
+			};
+			const auto box = space.BoundsOf(unit);
+			if (!box) continue;
+			// Just past the middle of each side.
+			const core::Vector3 middle = (box->Minimum + box->Maximum) * 0.5f;
+			for (int axis = 0; axis < 6; axis++) {
+				core::Vector3 past = middle;
+				(axis / 2 == 0	 ? past.X
+				 : axis / 2 == 1 ? past.Y
+								 : past.Z) = axis % 2 == 0 ? (axis / 2 == 0	  ? box->Maximum.X
+															  : axis / 2 == 1 ? box->Maximum.Y
+																			  : box->Maximum.Z) +
+																 0.5f
+														   : (axis / 2 == 0	  ? box->Minimum.X
+															  : axis / 2 == 1 ? box->Minimum.Y
+																			  : box->Minimum.Z) -
+																 0.5f;
+				beside(space.OwnerOf(past));
+			}
+			if (cell.Beside != 0) out.Cells.push_back(cell);
+		}
+		std::ranges::sort(out.Cells, [](const world::CellLoad &left, const world::CellLoad &right) {
+			return std::tuple(-left.Milliseconds, left.Unit) < std::tuple(-right.Milliseconds, right.Unit);
+		});
+		if (out.Cells.size() > world::cell_balance_limits::CELLS)
+			out.Cells.resize(world::cell_balance_limits::CELLS);
+	}
+
 	void WakeEveryCell(ecs::Store &store) {
 		if (auto *activities = store.ResourceMutable<CellActivities>()) {
 			for (CellActivity &cell : activities->Cells) {
@@ -1182,6 +1597,26 @@ namespace engine::scene {
 			store.Remove<Suspended>(row);
 	}
 
+	namespace {
+		// Whether a player has a body no step has seen, so it runs or rests from its first
+		// tick on.
+		bool HasNewBody(const ecs::Store &store) {
+			const auto *subtrees = store.Resource<SimulatedSubtrees>();
+			if (subtrees == nullptr) return false;
+			bool isNew = false;
+			CellStep::EachPlayer(store, [&](Entity player) {
+				const Entity root = StreamedRootOf(store, CharacterOf(store, player));
+				isNew = isNew || (root != NULL_ENTITY &&
+								  !std::ranges::binary_search(
+									  subtrees->Subtrees, root.Id, {}, [](const SimulatedSubtree &subtree) {
+										  return subtree.Root.Id;
+									  }
+								  ));
+			});
+			return isNew;
+		}
+	}
+
 	void StepCellSimulation(ecs::Store &store, const CellSimulationHost &host) {
 		const bool active = store.HasResource<CellActivities>();
 		const auto *row = store.Get<StreamingSettings>(WorldStreamingServiceOf(store));
@@ -1190,7 +1625,9 @@ namespace engine::scene {
 			return;
 		// A shard that was just opened closes its borders at once.
 		const bool sharded = store.HasResource<WorldShard>();
-		if (store.Time().Tick % CELL_SIMULATION_INTERVAL != 0 && (active || !sharded)) return;
+		if (store.Time().Tick % CELL_SIMULATION_INTERVAL != 0 && (active || !sharded) &&
+			!(sharded && HasNewBody(store)))
+			return;
 		ExpireStreamingLeases(store);
 		ENGINE_PROFILE_CAT("scene.StepCellSimulation", core::ProfileCategory::ECS);
 
@@ -1214,6 +1651,7 @@ namespace engine::scene {
 		if (active) activities = std::move(*store.ResourceMutable<CellActivities>());
 		CellStep step{store, subtrees, activities, host, settings, std::move(regions)};
 		AppendSimulationInterest(store, settings, host.Viewed, step.Sources);
+		AppendShardVisitors(store, step.Sources);
 		step.Ask();
 		(void)step.Regroup();
 		RefreshSubtrees(store, subtrees);

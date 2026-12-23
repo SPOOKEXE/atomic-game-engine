@@ -5,6 +5,7 @@
 // @tier L9 · shared
 
 #include <engine/assets/Mesh.hpp>
+#include <engine/bake/ImportNote.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -14,21 +15,6 @@
 #include <vector>
 
 namespace engine::bake {
-
-	// Model format.
-	enum class ModelFormat : uint8_t {
-		// Not a format this reads.
-		Unknown,
-
-		// glTF 2.0, as a binary `.glb` container or as raw `.gltf` JSON.
-		Gltf,
-
-		// Wavefront OBJ. Text, and the one format here with no header at all.
-		Obj,
-
-		// PMX 2.0 and 2.1, the MikuMikuDance model format.
-		Pmx,
-	};
 
 	// An image embedded in the model.
 	struct EmbeddedImage {
@@ -42,10 +28,58 @@ namespace engine::bake {
 		std::vector<std::byte> Bytes;
 	};
 
-	// Import result.
+	// Which channel of an image a value is read from: 0 is red, 3 is alpha.
+	struct ImportedMap {
+		// The image, as the model spells it. Empty means there is none.
+		std::string Image;
+		uint8_t Channel = 0;
+	};
+
+	// How a material treats alpha.
+	enum class ImportedAlpha : uint8_t { Opaque, Cutout, Blend };
+
+	// A surface as the source describes it, before it becomes an engine material.
+	//
+	// One vocabulary for every format, so conversion and its checks are written
+	// once. A factor multiplies its map, and a map with no factor is one.
+	struct ImportedMaterial {
+		std::string Name;
+
+		float BaseColour[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+		std::string BaseColourMap;
+
+		std::string NormalMap;
+
+		// Linear light. Black with a map means the map alone.
+		float Emissive[3] = {0.0f, 0.0f, 0.0f};
+		std::string EmissiveMap;
+
+		//@{
+		ImportedMap Occlusion;
+		ImportedMap Roughness;
+		ImportedMap Metalness;
+		ImportedMap Height;
+		float RoughnessFactor = 1.0f;
+		float MetalnessFactor = 0.0f;
+		//@}
+
+		float IndexOfRefraction = 1.5f;
+		float Transmission = 0.0f;
+		ImportedAlpha Alpha = ImportedAlpha::Opaque;
+	};
+
+	// Import result: the intermediate form every model reader produces and every
+	// later stage reads.
 	struct ImportedModel {
 		// The geometry, with node transforms baked in and bounds computed.
 		assets::MeshData Mesh;
+
+		// The surfaces, in the source's order. `Submesh::Material` names one.
+		// Empty for a format whose reader fills only the submesh fields.
+		std::vector<ImportedMaterial> Materials;
+
+		// What was approximated or left out, in source order.
+		std::vector<ImportNote> Notes;
 
 		// Images that arrived inside the model, in first-use order.
 		std::vector<EmbeddedImage> Embedded;
@@ -75,46 +109,18 @@ namespace engine::bake {
 		std::string MaterialLibrary;
 	};
 
-	// Identifies a format from the leading bytes.
+	// Imports a model with whichever built-in row of `Importer.hpp` its bytes or,
+	// failing that, its name belongs to. A caller with a registry of its own, or
+	// one that wants the failure's node apart from its reason, asks that instead.
 	//
-	// **OBJ is never the answer**, because it has no signature - it is a text
-	// file whose first line may be a comment. `ModelFormatOfName` is what
-	// recognises one, and that asymmetry is stated rather than papered over
-	// with a heuristic that would misfire on a stray text file.
-	//
-	// @param bytes The file, or as much of its front as is available.
-	// @return The format, or `Unknown`.
-	ModelFormat ModelFormatOfBytes(std::span<const std::byte> bytes);
-
-	// Identifies a format from a file name's extension.
-	//
-	// @param name The file name.
-	// @return The format, or `Unknown`.
-	ModelFormat ModelFormatOfName(std::string_view name);
-
-	// A name for a format, for a log line and a command line.
-	//
-	// @param format The format.
-	// @return A view valid for the lifetime of the process.
-	std::string_view Describe(ModelFormat format);
-
-	// Imports a model.
-	//
-	// The format is passed rather than sniffed so that OBJ is reachable at all;
-	// a caller that has a name should ask `ModelFormatOfName` first and fall
-	// back to `ModelFormatOfBytes`.
-	//
-	// Every count in every one of these formats is treated as hostile, for
-	// `Image.hpp`'s reason: this runs over a directory somebody uploaded.
-	//
-	// @param format  Which reader to use.
-	// @param bytes   The file.
+	// @param name    The file's name or path. OBJ is found by nothing else.
+	// @param bytes   The file. Every count in it is treated as hostile.
 	// @param out     Filled on success, left alone on failure.
-	// @param failure Set to why on failure, so a bake tool can name the file
-	//                *and* the reason. Untouched on success.
+	// @param failure Set to why on failure.
 	// @return `false` on anything this cannot read or will not trust.
-	bool
-	ReadModel(ModelFormat format, std::span<const std::byte> bytes, ImportedModel &out, std::string &failure);
+	bool ReadModel(
+		std::string_view name, std::span<const std::byte> bytes, ImportedModel &out, std::string &failure
+	);
 
 	// Scales and recentres a mesh so its longest axis measures `size` and its
 	// box is centred on the origin.

@@ -1437,7 +1437,7 @@ TEST_CASE("a message limit past what a part number can carry is capped", "[repli
 	// One entity per message, which is the cheapest way to a world that wants
 	// more parts than the numbering allows.
 	AuthoritySettings settings;
-	settings.ChunkBytes = 196;
+	settings.ChunkBytes = 208;
 	settings.ChunksPerTick = 64;
 	settings.MessagesPerTick = 4096;
 	settings.BytesPerTick = 4 * 1024 * 1024;
@@ -2278,8 +2278,8 @@ TEST_CASE("a spawned entity is not put in the tree until its tick is whole", "[r
 // a script acts on an instance the moment it sees one.
 TEST_CASE("a spawned entity is not put in the tree before all of its rows", "[replication]") {
 	AuthoritySettings settings;
-	settings.BytesPerTick = 400;
-	settings.ChunkBytes = 200;
+	settings.BytesPerTick = 424;
+	settings.ChunkBytes = 212;
 	Pair pair;
 	pair.Authority_ = Authority(settings);
 	pair.Handle = pair.Authority_.Admit();

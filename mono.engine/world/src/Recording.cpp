@@ -1,8 +1,10 @@
 #include <engine/core/Log.hpp>
 #include <engine/world/Recording.hpp>
+#include <engine/world/TickExchangeHost.hpp>
 
 #include <algorithm>
 #include <string>
+#include <utility>
 
 namespace engine::world {
 
@@ -59,7 +61,7 @@ namespace engine::world {
 			return;
 		}
 
-		RecordedBarrier barrier;
+		RecordedBarrier barrier = std::exchange(Noted, {});
 		barrier.FrameSeconds = frameSeconds;
 		barrier.ClockSeconds = universe.ClockSample();
 
@@ -67,6 +69,17 @@ namespace engine::world {
 		barrier.Traffic.assign(traffic.begin(), traffic.end());
 
 		Timeline.push_back(std::move(barrier));
+	}
+
+	void Recorder::NoteDelivery(const RemoteDelivery &delivery) {
+		if (Started) Noted.Deliveries.push_back(delivery);
+	}
+
+	void Recorder::NoteCommand(const TickExchangeCommand &command, bool success) {
+		if (!Started) return;
+		core::ByteWriter writer;
+		if (WriteTickExchangeControl(writer, command))
+			Noted.Commands.push_back({writer.TakeBytes(), success});
 	}
 
 	void Recorder::End(const Universe &universe) {
@@ -97,6 +110,17 @@ namespace engine::world {
 			for (const Envelope &envelope : barrier.Traffic) {
 				WriteEnvelope(writer, envelope);
 			}
+			writer.WriteUInt32(static_cast<uint32_t>(barrier.Deliveries.size()));
+			for (const RemoteDelivery &delivery : barrier.Deliveries) {
+				writer.WriteString(delivery.World.Text());
+				WriteDelivery(writer, delivery.Message);
+			}
+			writer.WriteUInt32(static_cast<uint32_t>(barrier.Commands.size()));
+			for (const RecordedBarrier::Command &command : barrier.Commands) {
+				writer.WriteBool(command.Success);
+				writer.WriteUInt32(static_cast<uint32_t>(command.Bytes.size()));
+				writer.WriteRaw(command.Bytes.data(), command.Bytes.size());
+			}
 		}
 
 		writer.WriteBool(EndState.has_value());
@@ -109,6 +133,7 @@ namespace engine::world {
 		Started = false;
 		Initial.clear();
 		Timeline.clear();
+		Noted = {};
 		EndState.reset();
 	}
 
@@ -128,6 +153,7 @@ namespace engine::world {
 		const uint32_t version = reader.ReadUInt32();
 		// Version 1 has no timer sample per barrier, so it replays with zero.
 		// Version 2 has no end fingerprint, so its replay has nothing to check.
+		// Version 3 has nothing about a driver, because no host was recorded.
 		if (version == 0 || version > Recorder::VERSION) {
 			ENGINE_ERROR("replayer: recording version {}, this build reads {}.", version, Recorder::VERSION);
 			return false;
@@ -148,6 +174,27 @@ namespace engine::world {
 			const uint32_t traffic = reader.ReadUInt32();
 			for (uint32_t at = 0; at < traffic && !reader.Failed(); at++) {
 				barrier.Traffic.push_back(ReadEnvelope(reader));
+			}
+
+			if (version >= 4) {
+				const uint32_t deliveries = reader.ReadUInt32();
+				for (uint32_t at = 0; at < deliveries && !reader.Failed(); at++) {
+					RemoteDelivery delivery;
+					delivery.World = core::Name(reader.ReadString());
+					delivery.Message = ReadDelivery(reader);
+					barrier.Deliveries.push_back(std::move(delivery));
+				}
+				const uint32_t commands = reader.ReadUInt32();
+				for (uint32_t at = 0; at < commands && !reader.Failed(); at++) {
+					RecordedBarrier::Command command;
+					command.Success = reader.ReadBool();
+					const uint32_t size = reader.ReadUInt32();
+					const bool fits = size <= MAXIMUM_TICK_EXCHANGE_BYTES && size <= reader.Remaining();
+					if (!fits) reader.Fail();
+					command.Bytes.resize(fits ? size : 0);
+					(void)reader.ReadRaw(command.Bytes.data(), command.Bytes.size());
+					barrier.Commands.push_back(std::move(command));
+				}
 			}
 
 			Timeline.push_back(std::move(barrier));
@@ -190,6 +237,12 @@ namespace engine::world {
 		if (Position >= Timeline.size()) {
 			return false;
 		}
+		if (!Timeline[Position].Commands.empty()) {
+			ENGINE_ERROR(
+				"replayer: a host of a split world was recorded, which only its own exchange replays"
+			);
+			return false;
+		}
 
 		const RecordedBarrier &barrier = Timeline[Position++];
 		LastFrame = barrier.FrameSeconds;
@@ -198,6 +251,30 @@ namespace engine::world {
 		// recorded rather than what this run's worlds happen to have queued.
 		universe.InjectTraffic(barrier.Traffic);
 		universe.Tick(barrier.FrameSeconds, barrier.ClockSeconds);
+		return true;
+	}
+
+	bool Replayer::OfHost() const {
+		return std::ranges::any_of(Timeline, [](const RecordedBarrier &barrier) {
+			return !barrier.Commands.empty();
+		});
+	}
+
+	bool Replayer::Step(Universe &universe, TickExchangeHost &host) {
+		if (Position >= Timeline.size() || Differs) return false;
+		const RecordedBarrier &barrier = Timeline[Position++];
+		LastFrame = barrier.FrameSeconds;
+		for (const RemoteDelivery &delivery : barrier.Deliveries)
+			(void)universe.Deliver(delivery.World, delivery.Message);
+		for (const RecordedBarrier::Command &recorded : barrier.Commands) {
+			core::ByteReader reader(recorded.Bytes);
+			TickExchangeCommand command;
+			Differs = !ReadTickExchangeControl(reader, command) ||
+					  host.Handle(command, barrier.ClockSeconds).Success != recorded.Success;
+			if (!Differs) continue;
+			ENGINE_ERROR("replayer: frame {} of this host did not go as it did", Position - 1);
+			return false;
+		}
 		return true;
 	}
 

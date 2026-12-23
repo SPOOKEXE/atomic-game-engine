@@ -182,6 +182,21 @@ bool Escaped(vec3 position, vec3 velocity) {
 		any(isnan(velocity)) || any(isinf(velocity));
 }
 
+// Moves the start of a generated path aside, so a population is not as many curtains as it has
+// paths: their share of the field's floor apart, where the exposure map sees open sky there. Where
+// it does not, or there is no map, the path keeps to where it was cleared.
+vec3 Spread(uint index, vec3 at) {
+	if (field.rainState.z <= 0.0) return at;
+	uint seed = Mix(index ^ field.control.y ^ 0x53505244u);
+	vec2 aside = vec2(float(seed >> 16u), float(seed & 0xffffu)) * (1.0 / 65535.0) - 0.5;
+	float apart = 2.0 * sqrt(field.bounds.x * field.bounds.z / float(max(field.sampleOptions.x, 1u)));
+	vec3 moved = at + TurnedBy(field.rotation, vec3(aside.x, 0.0, aside.y) * apart * 2.0);
+	if (Escaped(moved, vec3(0.0))) return at;
+	vec3 coordinate = RainMapCoordinate(field.rainMapX, field.rainMapY, field.rainMapZ, moved);
+	if (coordinate.x < 0.0 || coordinate.y < 0.0 || coordinate.x > 1.0 || coordinate.y > 1.0) return at;
+	return coordinate.z < textureLod(rainExposureImage, coordinate.xy, 0.0).r ? moved : at;
+}
+
 // One step of a particle that follows the precipitation map. The state's last lane holds how far
 // along its cleared path a particle may still go: metres for generated samples, whose speed varies
 // with the weather, and seconds for authored ones.
@@ -229,8 +244,14 @@ void Precipitate(uint index) {
 		float age = field.control.z != 0u
 			? float(Mix(index ^ field.control.y) >> 8u) * (1.0 / 16777216.0) * seconds : 0.0;
 		position = field.centreDelta.xyz + TurnedBy(field.rotation, sampled.xyz + cleared * age);
+		if (!authored) position = Spread(index, position);
 		remaining = (seconds - age) * (authored ? 1.0 : length(cleared));
 		LocalPrecipitation local = PrecipitationAt(field.map, position);
+		if (!authored) {
+			// Moved aside, it may start in what falls next door.
+			layer = DrawnLayer(PhaseLayer(share, local.Rates * field.rates.y));
+			path = PathOf(index, layer);
+		}
 		velocity = PhysicalWind(position, local) + StillAirVelocity(path, layer, local);
 	}
 	LocalPrecipitation here = PrecipitationAt(field.map, position);

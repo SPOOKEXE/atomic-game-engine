@@ -757,6 +757,8 @@ namespace sourcecheck {
 	std::vector<Finding> CheckSuiteId(const Tree &tree) {
 		std::vector<Finding> findings;
 		const std::set<std::string> targets(tree.TestTargets.begin(), tree.TestTargets.end());
+		// The file that declared each suite name first.
+		std::map<std::string, std::string> names;
 
 		for (const File &file : tree.Files) {
 			const size_t tests = file.Path.find("/tests/");
@@ -769,6 +771,7 @@ namespace sourcecheck {
 			const std::string_view text = file.Stripped;
 			size_t firstCase = std::string_view::npos;
 			bool declared = false;
+			size_t declaredAt = 0;
 			for (size_t index = 0; index < text.size() && !declared;) {
 				if (!IsIdentifierChar(text[index])) {
 					index++;
@@ -783,12 +786,40 @@ namespace sourcecheck {
 					continue;
 				}
 				declared = word == "TEST_SUITE_ID";
+				if (declared) {
+					declaredAt = start;
+				}
 				if (firstCase == std::string_view::npos &&
 					(word.find("TEST_CASE") != std::string_view::npos || word.starts_with("SCENARIO"))) {
 					firstCase = start;
 				}
 			}
-			if (declared || firstCase == std::string_view::npos) {
+			if (declared) {
+				// The registry keeps one file a name, so the runner refuses the second
+				// one as a file without any. The name is a string, which only the
+				// unstripped text still holds, at the same offsets.
+				const std::string_view raw = file.Raw;
+				const size_t open = raw.find('"', declaredAt);
+				const size_t close = open == std::string_view::npos ? open : raw.find('"', open + 1);
+				if (close == std::string_view::npos) {
+					continue;
+				}
+				const std::string name(raw.substr(open + 1, close - open - 1));
+				const auto [prior, first] = names.emplace(name, file.Path);
+				if (first) {
+					continue;
+				}
+				Finding finding;
+				finding.Rule = "suite-id";
+				finding.Path = file.Path;
+				finding.Line = LineAt(text, declaredAt);
+				finding.Message = "the suite name `" + name + "` is already the name of " + prior->second +
+								  ". The test runner refuses the whole binary, so `just test` stops before "
+								  "it runs anything. Give this one a name of its own.";
+				findings.push_back(finding);
+				continue;
+			}
+			if (firstCase == std::string_view::npos) {
 				continue;
 			}
 

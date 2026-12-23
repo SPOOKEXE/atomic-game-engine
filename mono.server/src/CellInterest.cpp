@@ -12,6 +12,7 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/streaming/PortalInterest.hpp>
+#include <engine/scene/streaming/ShardPassenger.hpp>
 #include <engine/scene/streaming/StreamingLeases.hpp>
 
 #include <algorithm>
@@ -404,7 +405,7 @@ namespace server {
 		std::map<uint32_t, Ground> grounds;
 
 		for (const CellViewer &viewer : viewers) {
-			if (!store.Alive(viewer.Player)) continue;
+			if (!engine::scene::IsHere(store, viewer.Player)) continue;
 			const auto *held = store.Get<RegionPasses>(viewer.Player);
 			const auto standing = Bodies.find(viewer.Client.Index);
 			std::vector<std::pair<float, uint32_t>> open;

@@ -8,6 +8,7 @@
 #include "nodes/SunCasters.hpp"
 #include "pipeline/RenderCounters.hpp"
 #include "resources/Primitives.hpp"
+#include "terrain/TerrainDevice.hpp"
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
@@ -295,6 +296,15 @@ namespace engine::render {
 					Live.Command,
 					pass,
 					FoliageEye::SunNear,
+					Prepared.LightViewProjection,
+					PackDepthFormat(State->ShadowFormat)
+				);
+			if (State->Terrain != nullptr)
+				Result.DrawCalls += State->Terrain->Draw(
+					*State,
+					Live.Command,
+					pass,
+					TerrainEye::SunNear,
 					Prepared.LightViewProjection,
 					PackDepthFormat(State->ShadowFormat)
 				);

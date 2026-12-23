@@ -1,0 +1,338 @@
+// `water-micro-normal.glsl` on a real device: what the wind does to the ripples, what
+// is left of them far off and when the clock wraps, and the picture a lake makes of them.
+
+#include "../RenderFixture.hpp"
+
+#include <engine/ecs/Store.hpp>
+#include <engine/graph/PipelineDocument.hpp>
+#include <engine/msl/Translate.hpp>
+#include <engine/render/resources/ShaderCompiler.hpp>
+#include <engine/render/water/Water.hpp>
+#include <engine/scene/Registration.hpp>
+#include <engine/scene/Services.hpp>
+#include <engine/testing/Suite.hpp>
+#include <engine/water/WaterStep.hpp>
+
+#include <SDL3/SDL_gpu.h>
+#include <catch2/catch_approx.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <memory>
+#include <span>
+#include <string>
+#include <vector>
+
+TEST_SUITE_ID("engine.render.water-ripples")
+TEST_DEPENDS("engine.render.water")
+
+namespace {
+	using namespace engine;
+	using namespace engine::render;
+
+	constexpr uint32_t PLACES = 4096;
+
+	struct RippleUniforms {
+		// The wind and the current, in metres a second over X and Z.
+		glm::vec4 Moving{};
+		// Rain, seconds, the footprint of a pixel and the strength.
+		glm::vec4 Setup{0, 0, 0.005f, 1};
+	};
+
+	std::string ShaderText(const char *name) {
+		const auto path = std::filesystem::path(MONO_SOURCE_ROOT) / "mono.engine/resources/shaders" / name;
+		std::ifstream file(path, std::ios::binary);
+		REQUIRE(file.good());
+		return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+	}
+
+	// Both functions at 64 by 64 places over 240 m of flat water: the normal, and the
+	// slope a pixel cannot show in w.
+	std::string ProbeSource() {
+		std::string ripples = ShaderText("water-micro-normal.glsl");
+		const std::string include = "#include \"rain-common.glsl\"";
+		const size_t at = ripples.find(include);
+		REQUIRE(at != std::string::npos);
+		ripples.replace(at, include.size(), ShaderText("rain-common.glsl"));
+		return R"(#version 450
+layout(local_size_x = 64) in;
+layout(std430, set = 1, binding = 0) writeonly buffer Results { vec4 Values[]; } results;
+layout(set = 2, binding = 0) uniform Inputs { vec4 Moving; vec4 Setup; } inputs;
+)" + ripples +
+			   R"(
+void main() {
+	uint index = gl_GlobalInvocationID.x;
+	vec3 place = vec3(float(index % 64u), 0.0, float(index / 64u)) * 3.77 - vec3(120.0, 0.0, 120.0);
+	results.Values[index] = vec4(
+		WaterMicroNormal(place, vec3(0.0, 1.0, 0.0), inputs.Moving.zw, inputs.Moving.xy, inputs.Setup.x,
+			inputs.Setup.y, inputs.Setup.z, inputs.Setup.w),
+		WaterMicroSpread(place.xz, inputs.Moving.xy, inputs.Setup.y, inputs.Setup.z, inputs.Setup.w));
+}
+)";
+	}
+
+	SDL_GPUComputePipeline *RipplePipeline(SDL_GPUDevice *device) {
+		const auto formats = SDL_GetGPUShaderFormats(device);
+		if (!(formats & (SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_MSL)))
+			SKIP("the ripple probe needs SPIR-V or translated MSL");
+		ShaderCompiler compiler;
+		const auto compiled = compiler.Compile(ProbeSource(), ShaderStage::Compute, "ripple-probe.comp");
+		INFO(compiled.Error);
+		REQUIRE_FALSE(compiled.Failed);
+		SDL_GPUComputePipelineCreateInfo info{};
+		std::string metal;
+		if (formats & SDL_GPU_SHADERFORMAT_SPIRV) {
+			info.code = reinterpret_cast<const Uint8 *>(compiled.SpirV.data());
+			info.code_size = compiled.SpirV.size() * sizeof(uint32_t);
+			info.entrypoint = "main";
+			info.format = SDL_GPU_SHADERFORMAT_SPIRV;
+		} else {
+			auto translated = msl::Translate(compiled.SpirV);
+			INFO(translated.Error);
+			REQUIRE_FALSE(translated.Failed);
+			metal = std::move(translated.Source);
+			info.code = reinterpret_cast<const Uint8 *>(metal.data());
+			info.code_size = metal.size();
+			info.entrypoint = msl::ENTRY_POINT;
+			info.format = SDL_GPU_SHADERFORMAT_MSL;
+		}
+		info.num_readwrite_storage_buffers = 1;
+		info.num_uniform_buffers = 1;
+		info.threadcount_x = 64;
+		info.threadcount_y = info.threadcount_z = 1;
+		return SDL_CreateGPUComputePipeline(device, &info);
+	}
+
+	std::vector<glm::vec4>
+	ProbeRipples(SDL_GPUDevice *device, SDL_GPUComputePipeline *pipeline, const RippleUniforms &uniforms) {
+		constexpr uint32_t BYTES = PLACES * sizeof(glm::vec4);
+		SDL_GPUBufferCreateInfo bufferInfo{};
+		bufferInfo.usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
+		bufferInfo.size = BYTES;
+		const auto releaseBuffer = [device](SDL_GPUBuffer *buffer) { gpu::ReleaseBuffer(device, buffer); };
+		std::unique_ptr<SDL_GPUBuffer, decltype(releaseBuffer)> rows(
+			gpu::CreateBuffer(device, &bufferInfo), releaseBuffer
+		);
+		SDL_GPUTransferBufferCreateInfo transferInfo{};
+		transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
+		transferInfo.size = BYTES;
+		const auto releaseTransfer = [device](SDL_GPUTransferBuffer *buffer) {
+			gpu::ReleaseTransferBuffer(device, buffer);
+		};
+		std::unique_ptr<SDL_GPUTransferBuffer, decltype(releaseTransfer)> download(
+			gpu::CreateTransferBuffer(device, &transferInfo), releaseTransfer
+		);
+		REQUIRE(rows);
+		REQUIRE(download);
+		SDL_GPUCommandBuffer *command = SDL_AcquireGPUCommandBuffer(device);
+		REQUIRE(command != nullptr);
+		const SDL_GPUStorageBufferReadWriteBinding written{rows.get(), false, 0, 0, 0};
+		SDL_GPUComputePass *pass = SDL_BeginGPUComputePass(command, nullptr, 0, &written, 1);
+		REQUIRE(pass != nullptr);
+		SDL_BindGPUComputePipeline(pass, pipeline);
+		SDL_PushGPUComputeUniformData(command, 0, &uniforms, sizeof(uniforms));
+		SDL_DispatchGPUCompute(pass, PLACES / 64, 1, 1);
+		SDL_EndGPUComputePass(pass);
+		SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(command);
+		REQUIRE(copy != nullptr);
+		const SDL_GPUBufferRegion source{rows.get(), 0, BYTES};
+		const SDL_GPUTransferBufferLocation destination{download.get(), 0};
+		SDL_DownloadFromGPUBuffer(copy, &source, &destination);
+		SDL_EndGPUCopyPass(copy);
+		const auto releaseFence = [device](SDL_GPUFence *fence) { SDL_ReleaseGPUFence(device, fence); };
+		std::unique_ptr<SDL_GPUFence, decltype(releaseFence)> fence(
+			SDL_SubmitGPUCommandBufferAndAcquireFence(command), releaseFence
+		);
+		REQUIRE(fence);
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+		while (!SDL_QueryGPUFence(device, fence.get()) && std::chrono::steady_clock::now() < deadline)
+			SDL_Delay(1);
+		REQUIRE(SDL_QueryGPUFence(device, fence.get()));
+		const void *mapped = SDL_MapGPUTransferBuffer(device, download.get(), false);
+		REQUIRE(mapped != nullptr);
+		std::vector<glm::vec4> found(PLACES);
+		std::memcpy(found.data(), mapped, BYTES);
+		SDL_UnmapGPUTransferBuffer(device, download.get());
+		return found;
+	}
+}
+
+TEST_CASE("ripples follow the wind, wrap with the clock and fade into roughness", "[render][gpu][water][.]") {
+	test::FixtureDevice fixture;
+	fixture.Initialise();
+	if (!fixture.Render.Capabilities().HasCompute) SKIP("the selected GPU has no compute support");
+	auto *device = static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device);
+	const auto release = [device](SDL_GPUComputePipeline *made) {
+		SDL_ReleaseGPUComputePipeline(device, made);
+	};
+	std::unique_ptr<SDL_GPUComputePipeline, decltype(release)> pipeline(RipplePipeline(device), release);
+	INFO(SDL_GetError());
+	REQUIRE(pipeline);
+	const auto probe = [&](glm::vec4 moving, glm::vec4 setup) {
+		return ProbeRipples(device, pipeline.get(), {moving, setup});
+	};
+	// Mean square slopes: along X, along Z, and those a pixel cannot show.
+	const auto slopes = [](const std::vector<glm::vec4> &rows) {
+		glm::dvec3 sum{};
+		for (const glm::vec4 &row : rows) {
+			const glm::dvec3 slope{row.x / row.y, row.z / row.y, row.w};
+			sum += slope * slope;
+		}
+		return sum / double(rows.size());
+	};
+	// The largest difference between two of the same places.
+	const auto apart = [](const std::vector<glm::vec4> &a, const std::vector<glm::vec4> &b) {
+		float most = 0;
+		for (size_t index = 0; index < a.size(); ++index)
+			most = std::max(most, glm::length(a[index] - b[index]));
+		return most;
+	};
+
+	// Without wind, current or rain the surface is a mirror at every distance.
+	for (const float footprint : {0.005f, 0.3f, 4.0f}) {
+		const glm::dvec3 still = slopes(probe({}, {0, 77, footprint, 1}));
+		CHECK(still.x + still.y + still.z < 1e-12);
+	}
+
+	// More wind is rougher, and most of it runs along the wind.
+	double before = 0;
+	for (const float speed : {4.0f, 8.0f, 14.0f}) {
+		const glm::dvec3 near = slopes(probe({speed, 0, 0, 0}, {0, 77, 0.005f, 1}));
+		INFO(speed << " m/s: " << near.x << " along, " << near.y << " across, " << near.z << " hidden");
+		CHECK(near.x > near.y * 1.15);
+		const glm::dvec3 turned = slopes(probe({0, speed, 0, 0}, {0, 77, 0.005f, 1}));
+		CHECK(turned.y > turned.x * 1.15);
+		const double total = near.x + near.y + near.z;
+		CHECK(total > before * 1.2);
+		before = total;
+		// What a pixel stops showing goes into the spread, so the water is as rough far
+		// off as it is close by, and past the longest ripple all of it is there.
+		for (const float footprint : {0.02f, 0.05f, 0.12f, 0.3f, 1.0f, 4.0f}) {
+			INFO("at " << footprint << " m a pixel");
+			const glm::dvec3 far = slopes(probe({speed, 0, 0, 0}, {0, 77, footprint, 1}));
+			CHECK(far.x + far.y + far.z == Catch::Approx(total).epsilon(0.05));
+			if (footprint > 0.45f) CHECK(far.x + far.y == 0);
+		}
+		// Half the strength is half the slope.
+		const glm::dvec3 half = slopes(probe({speed, 0, 0, 0}, {0, 77, 0.005f, 0.5f}));
+		CHECK(half.x + half.y + half.z == Catch::Approx(total * 0.25).epsilon(0.02));
+	}
+
+	// The clock starts over at 1024 s, with wind, a current and rain.
+	for (const glm::vec4 moving : {glm::vec4{9, 3, 0, 0}, glm::vec4{6, -5, 1.5f, 0.4f}}) {
+		const auto at = [&](float seconds) { return probe(moving, {0.8f, seconds, 0.005f, 1}); };
+		const auto start = at(0);
+		const float wrapped = apart(start, at(1024));
+		// A frame apart, as the bound for what no eye can find.
+		const float frame = apart(start, at(1.0f / 60.0f));
+		const float later = apart(start, at(0.4f));
+		INFO("over the wrap " << wrapped << ", over a frame " << frame << ", over 0.4 s " << later);
+		CHECK(wrapped < frame * 0.1f);
+		CHECK(later > frame);
+	}
+}
+
+TEST_CASE("a lake shows its wind and one unbroken path of sun", "[render][gpu][water][.]") {
+	constexpr uint32_t WIDTH = 640, HEIGHT = 360;
+	const core::Name world("water-ripples-world"), name("water-ripples");
+	test::FixtureDevice device;
+	device.Initialise();
+	graph::RenderGraph graph;
+	core::Name offender;
+	REQUIRE(graph::Build(graph::DefaultPbrDocument(), graph, offender) == graph::PipelineDocumentStatus::Ok);
+	REQUIRE(device.Render.SetPipeline(name, graph));
+	ecs::Store store("water-ripples");
+	scene::RegisterSceneClasses();
+	water::RegisterWaterTypes();
+	const ecs::Entity lake = store.CreateInstance(scene::WaterBodyClass(), "Lake");
+	auto *body = store.GetMutable<scene::WaterBody>(lake);
+	body->Shape = scene::WaterShape::Rectangle;
+	body->Size = {800, 20, 800};
+	REQUIRE(store.SetParent(lake, scene::InstallServices(store)));
+
+	SceneTarget target{WIDTH, HEIGHT};
+	OverlayImage overlay;
+	View view;
+	view.World = 735;
+	view.WorldName = world;
+	view.Pipeline = name;
+	view.Target = &target;
+	view.Camera.FarPlane = 1000;
+	// Eyes 1.7 m over the lake, looking to a sun 24 degrees up.
+	view.CameraFrame = core::CFrame::LookAt({0, 1.7f, 0}, {0, 0.2f, -10});
+	view.OverrideLighting = true;
+	view.Lighting.Direct = {1.6f, 1.5f, 1.3f};
+	view.Lighting.Direction = core::Vector3{0, -0.41f, 0.91f}.Unit();
+	view.Lighting.Ambient = view.Lighting.OutdoorAmbient = {0.25f, 0.27f, 0.3f};
+
+	uint32_t ticks = 0;
+	const auto take = [&](float wind, float seconds, const std::string &label) {
+		auto *waves = store.GetMutable<scene::WaterWaves>(lake);
+		// Only a wind sea has a wind of its own. Ten metres of open water cannot raise
+		// waves of 80 m and longer, so the ripples are all there is.
+		waves->Model = scene::WaterWaveModel::WindSea;
+		waves->Fetch = 0.01f;
+		waves->Length = 2000;
+		waves->WindSpeed = wind;
+		++ticks;
+		store.AdvanceTick(seconds / float(ticks));
+		// Drawn at the tick itself, not on the way to it.
+		store.SetFrame(0, 1);
+		view.Damage = {.Scene = true, .Objects = true, .Environment = true};
+		SyncWater(device.Render, store, world);
+		for (int frame = 0; frame < 3; ++frame)
+			REQUIRE(device.Render.Render({&view, 1}, overlay, nullptr, false).Submitted);
+		REQUIRE(SDL_WaitForGPUIdle(static_cast<SDL_GPUDevice *>(device.Render.Backend().Device)));
+		device.Render.PumpCompute();
+		auto image = test::CaptureSlot(device.Render, view.Slot, WIDTH, HEIGHT);
+		// Set to a folder, each picture is kept there to look at.
+		if (const char *folder = std::getenv("MONO_WATER_IMAGES"))
+			test::WriteImagePreview(std::filesystem::path(folder) / (label + ".ppm"), image.View());
+		return image;
+	};
+	const auto bright = [](const test::CapturedImage &image, uint32_t x, uint32_t y) {
+		const std::byte *pixel = image.Bytes.data() + y * image.RowStrideBytes + x * 4;
+		return std::to_integer<int>(pixel[0]) + std::to_integer<int>(pixel[1]) +
+			   std::to_integer<int>(pixel[2]);
+	};
+	// Mean difference of two pictures below the horizon, a byte a channel at most.
+	const auto apart = [&](const test::CapturedImage &a, const test::CapturedImage &b) {
+		double sum = 0;
+		for (uint32_t y = HEIGHT / 2; y < HEIGHT; ++y)
+			for (uint32_t x = 0; x < WIDTH; ++x)
+				sum += std::abs(bright(a, x, y) - bright(b, x, y));
+		return sum / (WIDTH * HEIGHT * 1.5);
+	};
+
+	const auto still = take(0, 10, "ripples-still");
+	const auto light = take(5, 10, "ripples-light");
+	const auto strong = take(14, 10, "ripples-strong");
+	CHECK(apart(still, take(0, 20, "ripples-still-later")) < 0.05);
+	CHECK(apart(still, light) > 0.5);
+	CHECK(apart(light, strong) > 0.5);
+	CHECK(apart(strong, take(14, 10.5f, "ripples-strong-later")) > 0.5);
+	// The picture at the end of the clock is the one it starts with.
+	CHECK(apart(take(14, 1024, "ripples-wrap-start"), take(14, 2048, "ripples-wrap-end")) < 0.05);
+
+	// The sun's path runs from the horizon to the feet with no dark gap: no few rows of
+	// it are half as dark as the brightest, and all are brighter than the water beside.
+	for (const auto *image : {&light, &strong}) {
+		double darkest = 1e9, brightest = 0;
+		for (uint32_t top = HEIGHT * 2 / 5; top + 12 <= HEIGHT * 3 / 4; top += 12) {
+			double under = 0, beside = 0;
+			for (uint32_t y = top; y < top + 12; ++y)
+				for (uint32_t x = 0; x < WIDTH / 16; ++x) {
+					under += bright(*image, WIDTH / 2 - WIDTH / 32 + x, y);
+					beside += bright(*image, x, y);
+				}
+			CHECK(under > beside * 2);
+			darkest = std::min(darkest, under);
+			brightest = std::max(brightest, under);
+		}
+		INFO((image == &light ? "light" : "strong") << " wind");
+		CHECK(darkest > brightest * 0.5);
+	}
+}

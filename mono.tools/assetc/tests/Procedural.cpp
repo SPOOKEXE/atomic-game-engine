@@ -158,7 +158,7 @@ TEST_CASE("assetc dispatches bounded rga before its ordinary source reader", "[a
 	assetc::Settings settings;
 	settings.Input = scratch.Root / "raw";
 	settings.Output = scratch.Root / "baked";
-	settings.Only = "region.rga";
+	settings.Only = {"region.rga"};
 	settings.CopyUnknown = false;
 	std::string failure;
 	const assetc::Report report = assetc::Bake(settings, failure);
@@ -185,7 +185,7 @@ TEST_CASE("rga policy refusal precedes reading and a large source is bounded", "
 	assetc::Settings settings;
 	settings.Input = scratch.Root / "raw";
 	settings.Output = scratch.Root / "baked";
-	settings.Only = "region.rga";
+	settings.Only = {"region.rga"};
 	settings.Content.Allow(assets::ContentForm::RegionArtifact, false);
 	std::string failure;
 	const assetc::Report refused = assetc::Bake(settings, failure);

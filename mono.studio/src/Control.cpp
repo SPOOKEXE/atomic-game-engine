@@ -14,8 +14,10 @@
 // Every tool here runs on the editor thread, called from `PumpControl` in the
 // frame loop, because `Universe::Enter` aborts on a foreign one.
 
+#include "AssetImportTools.hpp"
 #include "ControlAutomation.hpp"
 #include "DataFactoryHost.hpp"
+#include "EditorState.hpp"
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Paths.hpp>
@@ -343,6 +345,9 @@ namespace studio {
 				},
 			}
 		);
+
+		for (Tool &tool : AssetImportTools(State->Imports, Content))
+			registration.Add(std::move(tool));
 
 		registration.Add(
 			Tool{

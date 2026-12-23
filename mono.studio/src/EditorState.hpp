@@ -11,6 +11,7 @@
 //
 // @tier L13 · client
 
+#include "AssetImport.hpp"
 #include "DeviceMonitor.hpp"
 #include "EffectTimeline.hpp"
 #include "FoliageBrush.hpp"
@@ -25,6 +26,7 @@
 #include "ScriptEdits.hpp"
 #include "StreamingPanel.hpp"
 #include "SurfaceMaskBrush.hpp"
+#include "TerrainBrush.hpp"
 #include "VegetationPanel.hpp"
 
 #include <engine/core/GpuTraffic.hpp>
@@ -233,6 +235,8 @@ namespace studio {
 		std::unordered_map<engine::core::Name, engine::render::GpuBodyObstacles> BodyObstacles;
 		// Each drawn world's plants, kept the same way.
 		std::unordered_map<engine::core::Name, std::vector<engine::render::FoliageFieldView>> Foliage;
+		// And its smooth ground.
+		std::unordered_map<engine::core::Name, std::optional<engine::render::TerrainView>> Ground;
 		std::unordered_map<engine::core::Name, std::unordered_map<Entity, Editor::PreviewedTrack>>
 			AnimationPreviews;
 		std::vector<Editor::FreeEye> FreeEyes;
@@ -318,6 +322,7 @@ namespace studio {
 		EffectTimelinePanel EffectTimeline;
 		StreamingPanel Streaming;
 		FoliageBrushPanel FoliageBrush;
+		TerrainBrushPanel TerrainBrush;
 		DeviceMonitor Devices;
 		VegetationPanel Vegetation;
 		PhysicsSettingsPanel PhysicsSettings;
@@ -325,6 +330,8 @@ namespace studio {
 		// The document the Render Pipeline panel edits. Its canvas is drawn by
 		// `Editor::RenderPipelineCanvas`.
 		RenderPipelineWorkspace RenderPipelines;
+		// Every import of source art, whoever asked for it.
+		AssetImports Imports{engine::assets::DefaultLocalPaths()};
 		// The generation of `RenderPipelines` the canvas was last told about, and the
 		// document it showed then.
 		uint64_t RenderPipelineGeneration = 0;

@@ -26,10 +26,11 @@
 #include "EditorState.hpp"
 #include "ProfilerFlame.hpp"
 
-#include <engine/assets/Animation.hpp>
 #include <engine/assets/Builtin.hpp>
+#include <engine/assets/CompressedAnimation.hpp>
 #include <engine/assets/ContentForm.hpp>
 #include <engine/assets/ContentPolicy.hpp>
+#include <engine/assets/DeliveryProfile.hpp>
 #include <engine/assets/LocalStore.hpp>
 #include <engine/assets/Manifest.hpp>
 #include <engine/assets/Material.hpp>
@@ -66,6 +67,7 @@
 #include <algorithm>
 #include <client/ContentDemand.hpp>
 #include <client/DebugPanel.hpp>
+#include <client/NetworkPanel.hpp>
 #include <filesystem>
 #include <fstream>
 #include <imgui.h>
@@ -362,6 +364,7 @@ namespace studio {
 		if (!ContentRequested) CollectImageGraphReferences();
 		(void)RefreshLiveImageGraphs();
 		PumpAssetExport();
+		PumpAssetImports();
 
 		if (ContentUploads) {
 			ENGINE_PROFILE_CAT("content.upload", engine::core::ProfileCategory::Assets);
@@ -660,8 +663,8 @@ namespace studio {
 				RecordContentAssetFootprint(name, asset->Bytes.size(), 0, 0);
 				ContentResident.Remember(name, asset->Kind, asset->Root);
 			} else if (asset->Kind == engine::assets::AssetKind::Animation) {
-				engine::assets::AnimationData animation;
-				if (!engine::assets::Animation::Read(reader, animation)) {
+				engine::assets::PlayableClip animation;
+				if (!engine::assets::PlayableClip::Read(reader, animation)) {
 					RecordContentAssetFailure(name);
 					continue;
 				}
@@ -696,31 +699,7 @@ namespace studio {
 				// one thing; recording its colour and forgetting its normals
 				// would draw a part textured and flat, which reads as the normal
 				// map being broken rather than absent.
-				engine::scene::MaterialMaps maps{
-					.Colour = engine::core::Name(material.ColourMap),
-					.Normal = engine::core::Name(material.NormalMap),
-					.Roughness = engine::core::Name(material.RoughnessMap),
-					.Occlusion = engine::core::Name(material.OcclusionMap),
-					.Height = engine::core::Name(material.HeightMap),
-					.Metalness = engine::core::Name(material.MetalnessMap),
-					.Emissive = engine::core::Name(material.EmissiveMap),
-					.PackedPbr = engine::core::Name(material.PackedPbrMap),
-					.RoughnessChannel = material.RoughnessChannel,
-					.OcclusionChannel = material.OcclusionChannel,
-					.HeightChannel = material.HeightChannel,
-					.MetalnessChannel = material.MetalnessChannel,
-					.SpecularFactor = material.SpecularFactor,
-					.TransmissionFactor = material.TransmissionFactor,
-					.IndexOfRefraction = material.IndexOfRefraction,
-					.Thickness = material.Thickness,
-					.Shader = engine::core::Name(material.Shader),
-					.Texture0 = engine::core::Name(material.Texture0),
-					.Texture1 = engine::core::Name(material.Texture1),
-				};
-				std::copy(
-					std::begin(material.Parameters), std::end(material.Parameters), maps.Parameters.begin()
-				);
-				maps.ParameterMask = material.ParameterMask;
+				const engine::scene::MaterialMaps maps = MaterialMapsOf(material);
 				EachOpenWorld([&name, &maps](engine::ecs::Store &store) {
 					engine::scene::RecordMaterial(store, name, maps);
 				});
@@ -781,7 +760,8 @@ namespace studio {
 		// script disagreeing with the editor about what works.
 		PublishedMeshNames.clear();
 		for (const engine::assets::AssetEntry *entry : catalogue->OfKind(engine::assets::AssetKind::Mesh)) {
-			if (entry != nullptr && engine::assets::IsRuntimeReadable(entry->Name)) {
+			if (entry != nullptr && engine::assets::IsRuntimeReadable(entry->Name) &&
+				engine::assets::IsAuthored(entry->Name)) {
 				PublishedMeshNames.emplace_back(entry->Name);
 			}
 		}
@@ -1447,16 +1427,19 @@ namespace studio {
 			ImGui::EndTabBar();
 		}
 
-		// --- replication traffic ----------------------------------------------
+		// --- play clients -----------------------------------------------------
 		//
-		// One dropdown per Play client: server-to-replica messages and the
-		// replica's acknowledgements, by message kind, over the run.
-		bool anyLink = false;
+		// The network they are all on, then one inspector for each.
+		ImGui::SeparatorText("Play network");
+		client::NetworkPanelSample shown;
+		client::DescribeNetwork(shown, Settings.Network, true);
+		const client::NetworkPanelChoice choice =
+			client::DrawNetworkConditions("play network", shown, Settings.Network.Extra);
+		if (choice.Change) SimulateNetwork(*choice.Change);
+		if (choice.InterruptSeconds > 0.0) InterruptNetwork(choice.InterruptSeconds);
 		for (const WorldRun &run : Runs) {
 			for (const std::unique_ptr<PlayLink> &link : run.Links) {
 				if (link == nullptr) continue;
-				if (!anyLink) ImGui::SeparatorText("Play traffic");
-				anyLink = true;
 				const LinkReport &report = link->Report();
 				const std::string name = Universe != nullptr
 											 ? std::string(Universe->NameOf(link->ReplicaWorld()).Text())
@@ -1465,9 +1448,7 @@ namespace studio {
 										  std::to_string(report.TotalMessages) + " messages###traffic-" +
 										  name;
 				if (ImGui::CollapsingHeader(title.c_str()))
-					client::DrawTrafficBreakdown(
-						("##traffic-" + name).c_str(), report.Downstream, report.Upstream, "down", "up"
-					);
+					client::DrawNetworkInspector(name.c_str(), client::NetworkPanelSampleOf(link->History()));
 			}
 		}
 

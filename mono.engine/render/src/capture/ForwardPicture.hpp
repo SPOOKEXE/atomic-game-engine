@@ -24,6 +24,9 @@ namespace engine::render {
 		glm::mat4 ViewProjection{1.0f};
 		// `SurfaceView::TagFilter`, or zero for every row.
 		uint64_t TagFilter = 0;
+		// Marks all of a row that is part of the way through appearing, and not only
+		// the pixels it shows. An outline drawn round the mask wants that.
+		bool Whole = false;
 	};
 
 	// One picture the forward shaders draw besides the view itself: a mirror's, or a

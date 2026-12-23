@@ -184,6 +184,7 @@ namespace engine::game {
 			!std::isfinite(input.FacingDirection.Z) || !std::isfinite(input.HipHeight)) {
 			return false;
 		}
+		input.StepSeconds = std::min(input.StepSeconds, script::MAXIMUM_PLAYER_INPUT_STEP);
 		input.HipHeight = std::clamp(input.HipHeight, 0.0f, scene::MAXIMUM_HIP_HEIGHT);
 		if (input.HasTransit) {
 			float length = 0.0f;
