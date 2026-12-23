@@ -5,6 +5,7 @@
 // recovered as world * (Rest * Transform)^-1.
 
 #include "../PropertyTags.hpp"
+#include "../characters/BakedBytes.hpp"
 #include "EnumField.hpp"
 #include "SpringBones.hpp"
 
@@ -37,7 +38,6 @@
 #include <array>
 #include <cmath>
 #include <map>
-#include <mutex>
 
 namespace engine::scene {
 
@@ -46,22 +46,20 @@ namespace engine::scene {
 		using core::CFrame;
 		using core::Vector3;
 
-		std::mutex &Lock() {
-			static std::mutex lock;
-			return lock;
-		}
+		// Each controller's last solve, as a world resource that is never saved.
+		struct BoneSolves {
+			struct Solve {
+				// How far the chain's tip ended from its target.
+				float Error = 0.0f;
+				std::vector<BoneInterpolation> Bones;
+			};
+			std::map<uint64_t, Solve> Controllers;
+		};
 
-		// How far each controller's tip ended from its target, by (world,
-		// controller).
-		std::map<std::pair<uint64_t, uint64_t>, float> &Errors() {
-			static std::map<std::pair<uint64_t, uint64_t>, float> errors;
-			return errors;
-		}
-
-		// Last solve per (world, controller).
-		std::map<std::pair<uint64_t, uint64_t>, std::vector<BoneInterpolation>> &Solves() {
-			static std::map<std::pair<uint64_t, uint64_t>, std::vector<BoneInterpolation>> solves;
-			return solves;
+		// The world's `T`, set empty the first time it is asked for.
+		template <class T> T &StateOf(ecs::Store &store) {
+			if (!store.HasResource<T>()) store.SetResource(T{});
+			return *store.ResourceMutable<T>();
 		}
 
 		bool Finite(const Vector3 &point) {
@@ -197,9 +195,12 @@ namespace engine::scene {
 		}
 		const float error =
 			std::sqrt((ResolveBone(store, chain.back()).Position - target->Position).MagnitudeSquared());
-		std::lock_guard guard(Lock());
-		Solves()[{store.Identity(), controller.Id}] = std::move(record);
-		Errors()[{store.Identity(), controller.Id}] = error;
+		auto &solves = StateOf<BoneSolves>(store).Controllers;
+		// A new controller sweeps out the destroyed ones, so a world that keeps
+		// making and destroying them holds no more than live at once.
+		if (!solves.contains(controller.Id))
+			std::erase_if(solves, [&](const auto &entry) { return !store.Alive(ecs::Entity{entry.first}); });
+		solves[controller.Id] = {error, std::move(record)};
 		return true;
 	}
 
@@ -250,7 +251,7 @@ namespace engine::scene {
 		}
 
 		// A spring chain's simulated joints, its clock, and the animated pose it
-		// last started from and wrote, by (world, controller).
+		// last started from and wrote.
 		struct SpringState {
 			std::vector<Vector3> Position, Previous;
 			// The joints one substep before Position, and where the animation
@@ -276,10 +277,10 @@ namespace engine::scene {
 			bool SkinWritten = false, AddedFit = false;
 		};
 
-		std::map<std::pair<uint64_t, uint64_t>, SpringState> &Springs() {
-			static std::map<std::pair<uint64_t, uint64_t>, SpringState> springs;
-			return springs;
-		}
+		// Each spring controller's state, as a world resource that is never saved.
+		struct SpringBones {
+			std::map<uint64_t, SpringState> Controllers;
+		};
 
 		bool Same(const CFrame &a, const CFrame &b) {
 			return a.Position == b.Position && a.QuaternionW == b.QuaternionW &&
@@ -550,29 +551,22 @@ namespace engine::scene {
 		std::sort(controllers.begin(), controllers.end(), [](ecs::Entity a, ecs::Entity b) {
 			return a.Id < b.Id;
 		});
-		{
-			// A destroyed controller's state goes, and a destroyed, disabled or
-			// unskinned one gives its SkinMesh back its shape.
-			std::lock_guard guard(Lock());
-			auto &springs = Springs();
-			for (auto it = springs.lower_bound({store.Identity(), 0});
-				 it != springs.end() && it->first.first == store.Identity();) {
-				const auto found = present.find(it->first.second);
-				if (found == present.end() || !found->second) RestoreSkin(store, it->second);
-				it = found == present.end() ? springs.erase(it) : std::next(it);
-			}
-		}
-		if (!(dt > 0.0f)) return 0;
+		// A destroyed controller's state goes, and a destroyed, disabled or
+		// unskinned one gives its SkinMesh back its shape.
+		if (SpringBones *springs = store.ResourceMutable<SpringBones>())
+			std::erase_if(springs->Controllers, [&](auto &entry) {
+				const auto found = present.find(entry.first);
+				if (found == present.end() || !found->second) RestoreSkin(store, entry.second);
+				return found == present.end();
+			});
+		if (!(dt > 0.0f) || controllers.empty()) return 0;
+		auto &springs = StateOf<SpringBones>(store).Controllers;
 		size_t stepped = 0;
 		for (const ecs::Entity controller : controllers) {
 			const SpringBoneChain row = *store.Get<SpringBoneChain>(controller);
 			const std::vector<ecs::Entity> chain = BoneChainOf(store, controller);
 			if (chain.size() < 2) continue;
-			SpringState *state = nullptr;
-			{
-				std::lock_guard guard(Lock());
-				state = &Springs()[{store.Identity(), controller.Id}];
-			}
+			SpringState *state = &springs[controller.Id];
 			const size_t n = chain.size();
 			const bool fresh = state->Base.size() != n;
 			if (fresh) {
@@ -809,10 +803,11 @@ namespace engine::scene {
 		return stepped;
 	}
 
-	void MoveSpringBones(const ecs::Store &store, const Vector3 &delta) {
-		std::lock_guard guard(Lock());
-		for (auto &[key, state] : Springs()) {
-			if (key.first != store.Identity() || HasOwnSpace(store, ecs::Entity{key.second})) continue;
+	void MoveSpringBones(ecs::Store &store, const Vector3 &delta) {
+		SpringBones *springs = store.ResourceMutable<SpringBones>();
+		if (springs == nullptr) return;
+		for (auto &[controller, state] : springs->Controllers) {
+			if (HasOwnSpace(store, ecs::Entity{controller})) continue;
 			for (std::vector<Vector3> *joints :
 				 {&state.Position,
 				  &state.Previous,
@@ -879,9 +874,10 @@ namespace engine::scene {
 	}
 
 	std::vector<BoneInterpolation> BoneInterpolations(const ecs::Store &store, ecs::Entity controller) {
-		std::lock_guard guard(Lock());
-		const auto found = Solves().find({store.Identity(), controller.Id});
-		return found == Solves().end() ? std::vector<BoneInterpolation>{} : found->second;
+		const BoneSolves *solves = store.Resource<BoneSolves>();
+		if (solves == nullptr) return {};
+		const auto found = solves->Controllers.find(controller.Id);
+		return found == solves->Controllers.end() ? std::vector<BoneInterpolation>{} : found->second.Bones;
 	}
 
 	void RegisterBoneControllerComponents() {
@@ -889,6 +885,8 @@ namespace engine::scene {
 		ecs::Components::Register<IKHierarchyChain>("scene.IKHierarchyChain");
 		ecs::Components::Register<IKCustomChain>("scene.IKCustomChain");
 		ecs::Components::Register<SpringBoneChain>("scene.SpringBoneChain");
+		detail::RegisterUnsavedRow<BoneSolves>("scene.BoneSolves");
+		detail::RegisterUnsavedRow<SpringBones>("scene.SpringBones");
 	}
 
 	void RegisterBoneControllerClasses(ecs::ClassId instance) {
@@ -990,9 +988,10 @@ namespace engine::scene {
 	}
 
 	std::optional<float> BoneControllerError(const ecs::Store &store, ecs::Entity controller) {
-		std::lock_guard guard(Lock());
-		const auto found = Errors().find({store.Identity(), controller.Id});
-		if (found == Errors().end()) return std::nullopt;
-		return found->second;
+		const BoneSolves *solves = store.Resource<BoneSolves>();
+		if (solves == nullptr) return std::nullopt;
+		const auto found = solves->Controllers.find(controller.Id);
+		if (found == solves->Controllers.end()) return std::nullopt;
+		return found->second.Error;
 	}
 }

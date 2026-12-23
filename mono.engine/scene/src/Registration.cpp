@@ -2566,6 +2566,13 @@ namespace engine::scene {
 		{"scene.FootLocks",
 		 "Where each `FootLockController` is holding each foot; never saved or sent.",
 		 true},
+		{"scene.BoneSolves",
+		 "The last solve of each IK bone controller: each bone before and after, and how far the tip "
+		 "ended from its target; never saved or sent.",
+		 true},
+		{"scene.SpringBones",
+		 "The simulated joints of each `SpringBoneController`; never saved or sent.",
+		 true},
 		{"scene.AnimationTrackLayer",
 		 "A track's optional bone mask (saved bone names and their revision) and sync group, on tracks "
 		 "that use either."},
