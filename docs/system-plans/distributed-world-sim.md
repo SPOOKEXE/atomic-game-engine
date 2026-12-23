@@ -537,8 +537,12 @@ until then. So a floor may be cut exactly at the border, which 2b could not do.
   materials, clips and collision shapes are held by name.
 - **RemoteEvents and RemoteFunctions** go to every shard, and one without a handler drops
   the call. What a server script sends goes to the shard that has the player. Both pass
-  the home shard, a tick for each step, in order for each player. At most 4,096 calls wait
-  for one shard, 256 of them from one player. More are dropped and counted.
+  the home shard, a tick for each step. At most 4,096 calls wait for one shard, 256 of them
+  from one player and 8 that tell a player no. More are dropped and counted.
+- **Remotes are in order for each player**, over a border too: what they say in the next
+  shard is later than what was on its way. More than 1,024 calls or 128 KB in one tick wait
+  for the next, and only then can the two change places.
+- **A shard speaks for the players it has, or had last.** The home shard drops the rest.
 - **Text chat** goes the same way, but the home shard decides. It checks the text, the
   channel and the rate once, gives the message its number and tells each shard who hears
   it. All players read one order, and every shard has the same log. What a player was not

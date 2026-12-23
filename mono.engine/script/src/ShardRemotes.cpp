@@ -36,6 +36,10 @@ namespace engine::script {
 		constexpr size_t CALL_BYTES = 1 + 4 + 4 + 8 + 4;
 		// Ticks between two looks at who is not in every channel yet.
 		constexpr uint64_t JOIN_INTERVAL = 30;
+		// Ticks the home shard waits to hear that a player is in the shard that speaks for them.
+		constexpr uint64_t DOUBT_TICKS = 4;
+		// And it remembers where one was who has left.
+		constexpr uint64_t STAY_TICKS = 60;
 
 		enum class CallKind : uint8_t { Remote, ChatSend, ChatDelivery, Character };
 
@@ -47,6 +51,8 @@ namespace engine::script {
 			Entity Player;
 			std::vector<std::byte> Message;
 			CallKind Kind = CallKind::Remote;
+			// Tells a player no. Known only where it is made.
+			bool Refuses = false;
 
 			// Whether a player or a script outside the home shard says it, and it is no
 			// answer to one.
@@ -63,12 +69,23 @@ namespace engine::script {
 			// The handle block of the run that spoke. No two runs have the same.
 			uint32_t Run = 0;
 			uint64_t Sequence = 0;
+			// Who the next call is from, while nobody knows them to be in that shard.
+			Entity Doubted;
+			uint64_t DoubtedAt = 0;
+		};
+		// The shard a player is in, and the one before.
+		struct Stay {
+			uint32_t Now = 0;
+			uint32_t Before = 0;
+			uint64_t Seen = 0;
 		};
 
 		// Resource, by shard.
 		struct ShardCalls {
 			std::map<uint32_t, Outgoing> Out;
 			std::map<uint32_t, Heard> In;
+			// By player. Only the home shard has it.
+			std::map<uint64_t, Stay> Stays;
 		};
 
 		ShardCalls &Reach(ecs::Store &store) {
@@ -78,11 +95,15 @@ namespace engine::script {
 
 		void Queue(ecs::Store &store, uint32_t to, ShardCall call) {
 			Outgoing &out = Reach(store).Out[to];
-			const auto from = [&](const ShardCall &waiting) {
-				return waiting.Player == call.Player && waiting.IsSaid();
+			const auto alike = [&](const ShardCall &waiting) {
+				return waiting.Player == call.Player && waiting.Refuses == call.Refuses &&
+					   waiting.IsSaid() == call.IsSaid();
 			};
-			if (call.IsSaid() &&
-				static_cast<size_t>(std::ranges::count_if(out.Calls, from)) >= limits::WAITING_PER_PLAYER) {
+			const size_t most = call.Refuses	? limits::REFUSALS_PER_PLAYER
+								: call.IsSaid() ? limits::WAITING_PER_PLAYER
+												: limits::WAITING;
+			if (most != limits::WAITING &&
+				static_cast<size_t>(std::ranges::count_if(out.Calls, alike)) >= most) {
 				core::Metrics::Count("shard.remotes.dropped", 1.0);
 				return;
 			}
@@ -105,17 +126,53 @@ namespace engine::script {
 					Queue(store, other, call);
 		}
 
+		// Whether a pushed remote tells its client that a question was not taken.
+		bool IsFailure(std::span<const std::byte> message) {
+			return message.size() > 7 &&
+				   message[7] == std::byte{static_cast<uint8_t>(RemoteCallKind::Failure)};
+		}
+
+		// Notes which shard each player is in, for `SpeaksFor`.
+		void NoteStays(ecs::Store &store) {
+			std::map<uint64_t, Stay> &stays = Reach(store).Stays;
+			const uint64_t tick = store.Time().Tick;
+			store.EachChild(scene::PlayersOf(store), [&](Entity player) {
+				const auto *ghost = store.Get<scene::ShardGhost>(player);
+				const uint32_t now = ghost == nullptr ? 0 : ghost->Owner;
+				Stay &stay = stays.try_emplace(player.Id, Stay{now, now}).first->second;
+				if (stay.Now != now) stay = {now, stay.Now};
+				stay.Seen = tick;
+			});
+			// What a player said last may come after they left.
+			std::erase_if(stays, [&](const auto &stay) { return stay.second.Seen + STAY_TICKS < tick; });
+		}
+
+		// Whether the home shard knows a shard to have the player, or to have had them last.
+		// What they said there may come after they have gone on.
+		bool SpeaksFor(ecs::Store &store, uint32_t shard, const ShardCall &call) {
+			const bool asks = call.IsSaid() || call.Kind == CallKind::ChatDelivery;
+			// A script may say something to all of them.
+			if (!asks || (call.Kind != CallKind::Remote && call.Player == ecs::NULL_ENTITY)) return true;
+			const std::map<uint64_t, Stay> &stays = Reach(store).Stays;
+			const auto stay = stays.find(call.Player.Id);
+			return stay != stays.end() && (stay->second.Now == shard || stay->second.Before == shard);
+		}
+
 		void Collect(ecs::Store &store, std::vector<world::TickExchangeRequest> &out) {
 			const auto *shard = store.Resource<scene::WorldShard>();
 			if (shard == nullptr) return;
+			if (shard->IsHome()) NoteStays(store);
 			TakeFarPushes(store, [&](Entity player, std::vector<std::byte> message) {
 				const auto *ghost = store.Get<scene::ShardGhost>(player);
-				Send(store, *shard, {0, shard->Shard, ghost->Owner, player, std::move(message)});
+				ShardCall call{0, shard->Shard, ghost->Owner, player, std::move(message)};
+				call.Refuses = IsFailure(call.Message);
+				Send(store, *shard, call);
 			});
 			TakeFarChat(store, [&](const TextChatMessage &message, Entity player) {
 				ShardCall call{0, shard->Shard, store.Get<scene::ShardGhost>(player)->Owner, player, {}};
 				call.Message = EncodeShardChatDelivery(message, {&player, 1}, false);
 				call.Kind = CallKind::ChatDelivery;
+				call.Refuses = message.Status != TextChatStatus::Success;
 				Send(store, *shard, call);
 			});
 			if (store.Time().Tick % JOIN_INTERVAL == 0) JoinFarPlayers(store);
@@ -230,6 +287,22 @@ namespace engine::script {
 			if (heard.Run != run) heard = {run, 0};
 			for (ShardCall &call : *calls) {
 				if (call.Sequence <= heard.Sequence) continue;
+				if (shard->IsHome() && !SpeaksFor(store, *from, call)) {
+					const uint64_t now = store.Time().Tick;
+					if (heard.Doubted != call.Player) {
+						heard.Doubted = call.Player;
+						heard.DoubtedAt = now;
+					}
+					// The player may have come there in this tick. The other shard sends it again.
+					if (now - heard.DoubtedAt < DOUBT_TICKS) break;
+					heard.Sequence = call.Sequence;
+					core::Metrics::Count("shard.remotes.refused", 1.0);
+					ENGINE_WARN_EVERY(
+						10.0, "shard: '{}' spoke for a player it does not have", request.Stamp.SourceWorld
+					);
+					continue;
+				}
+				heard.Doubted = ecs::NULL_ENTITY;
 				heard.Sequence = call.Sequence;
 				if (shard->IsHome()) Send(store, *shard, call);
 				if (call.Kind == CallKind::Character) {
@@ -316,6 +389,7 @@ namespace engine::script {
 				const auto some =
 					std::span(there).subspan(at, std::min(there.size() - at, SHARD_CHAT_RECIPIENTS));
 				ShardCall call{0, 0, other, {}, {}, CallKind::ChatDelivery};
+				if (!logged) call = {0, 0, other, some.front(), {}, CallKind::ChatDelivery, true};
 				call.Message = EncodeShardChatDelivery(message, some, logged && at == 0);
 				Queue(store, other, std::move(call));
 			}

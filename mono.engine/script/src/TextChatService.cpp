@@ -95,6 +95,13 @@ namespace engine::script {
 			});
 		}
 
+		// No message can carry a longer name, to a client or to another shard, so a channel with
+		// one is nobody's.
+		ecs::Entity ChannelNamed(const ecs::Store &store, std::string_view channel) {
+			return channel.size() > MAXIMUM_TEXT_CHAT_CHANNEL_BYTES ? ecs::NULL_ENTITY
+																	: scene::FindChatChannel(store, channel);
+		}
+
 		// Logs and queues one accepted message for everybody on its channel.
 		TextChatStatus
 		Deliver(ecs::Store &store, TextChatState &state, ecs::Entity channel, TextChatMessage message) {
@@ -355,8 +362,9 @@ namespace engine::script {
 		TextChatState &state = ReachTextChat(store);
 		if (!IsPlayer(store, player))
 			return Refuse(store, state, player, channel, text, TextChatStatus::NoSender);
-		if (text.size() <= MAXIMUM_TEXT_CHAT_BYTES * 2 && channel.size() <= MAXIMUM_TEXT_CHAT_CHANNEL_BYTES &&
-			AskHomeToChat(store, player, channel, text))
+		if (channel.size() > MAXIMUM_TEXT_CHAT_CHANNEL_BYTES)
+			return Refuse(store, state, player, channel, text, TextChatStatus::UnknownChannel);
+		if (text.size() <= MAXIMUM_TEXT_CHAT_BYTES * 2 && AskHomeToChat(store, player, channel, text))
 			return TextChatStatus::Sending;
 
 		std::string normalized;
@@ -396,7 +404,7 @@ namespace engine::script {
 			status != TextChatStatus::Success) {
 			return status;
 		}
-		const ecs::Entity found = scene::FindChatChannel(store, channel);
+		const ecs::Entity found = ChannelNamed(store, channel);
 		if (found == ecs::NULL_ENTITY) return TextChatStatus::UnknownChannel;
 		if (AskHomeToChat(store, ecs::NULL_ENTITY, channel, normalized)) return TextChatStatus::Success;
 
@@ -411,7 +419,7 @@ namespace engine::script {
 		TextChatMessage message;
 		const TextChatStatus status = NormalizeTextChat(text, message.Text);
 		if (status != TextChatStatus::Success) return status;
-		if (scene::FindChatChannel(store, channel) == ecs::NULL_ENTITY) return TextChatStatus::UnknownChannel;
+		if (ChannelNamed(store, channel) == ecs::NULL_ENTITY) return TextChatStatus::UnknownChannel;
 		message.Channel = std::string(channel);
 		message.SenderName = "System";
 		message.Timestamp = store.Time().Elapsed;

@@ -73,6 +73,11 @@ Shared.Ring.OnServerEvent:Connect(function(player)
 	bell:SetAttribute("rung", rung)
 	Shared.Ring:FireAllClients("rung by " .. player.Name)
 end)
+local last = {}
+Shared.Score.OnServerEvent:Connect(function(player, value)
+	if value ~= (last[player.Name] or 0) + 1 then bell:SetAttribute("fault", player.Name .. value) end
+	last[player.Name] = value
+end)
 Shared.Board:GetAttributeChangedSignal("joined"):Connect(function()
 	bell:SetAttribute("joined", Shared.Board:GetAttribute("joined"))
 end)
@@ -478,6 +483,94 @@ TEST_CASE("players in two shards hear each other once and in one order", "[game]
 	});
 }
 
+TEST_CASE("nobody pushes out or speaks for a player of another shard", "[game][shards][scripting]") {
+	Game game(2);
+	(void)game.Town.In(0, [](Store &store) {
+		script::ReachTextChat(store).Fanout = true;
+		return true;
+	});
+	game.Tick(5);
+	game.Join(0, "ann", -25.0f);
+	game.Join(1, "bob", 60.0f);
+	const std::vector<std::string> crowd{"c0", "c1", "c2", "c3"};
+	for (const std::string &name : crowd)
+		game.Join(1, name, 70.0f);
+	game.Tick(20);
+	const auto chat = [&](size_t shard, const std::string &name, std::string_view text) {
+		(void)game.Town.In(shard, [&](Store &store) {
+			(void)script::SubmitTextChat(store, game.Players[name], "General", text);
+			return true;
+		});
+	};
+	std::vector<std::string> heard;
+	const auto listen = [&] {
+		(void)game.Town.In(1, [&](Store &store) {
+			script::DeliverTextChat(store, game.Players["bob"], [&](const script::TextChatMessage &message) {
+				heard.push_back(message.SenderName + ": " + message.Text);
+				return true;
+			});
+			return true;
+		});
+	};
+
+	// Four clients say what is refused, as fast as they can. What the home shard sends to
+	// others there still comes, once and in order.
+	const std::string refused(100, 'x');
+	for (int tick = 0; tick < 40; tick++) {
+		for (const std::string &name : crowd)
+			for (int line = 0; line < 256; line++)
+				chat(1, name, refused);
+		if (tick >= 25 && tick < 30) chat(0, "ann", "line " + std::to_string(tick));
+		if (tick == 25) game.Say("ann", "Ring", {});
+		game.Tick();
+		listen();
+	}
+	for (int tick = 0; tick < 60; tick++) {
+		game.Tick();
+		listen();
+	}
+	std::erase_if(heard, [](const std::string &line) { return !line.starts_with("ann"); });
+	CHECK(
+		heard == std::vector<std::string>{
+					 "ann: line 25", "ann: line 26", "ann: line 27", "ann: line 28", "ann: line 29"
+				 }
+	);
+	CHECK(std::ranges::count(game.Heard["bob"], "rung by ann") == 1);
+
+	// The host of shard 1 says it has ann, who never was there. What its own players say
+	// after that is heard all the same.
+	const auto forge = [&](std::string_view remote) {
+		(void)game.Town.In(1, [&](Store &store) {
+			script::ScriptValue arguments(script::ValueTag::Array);
+			arguments.Items.push_back(Amount(1.0));
+			std::vector<std::byte> message;
+			const Entity event = store.FindFirstChild(Service(store, "ReplicatedStorage"), remote);
+			REQUIRE(script::EncodeRemoteEvent(event, true, arguments, message));
+			(void)script::AcceptRemoteEvent(store, message, game.Players["ann"]);
+			return true;
+		});
+	};
+	chat(1, "ann", "forged");
+	forge("Score");
+	game.Say("bob", "Score", Amount(1.0));
+	game.Tick(20);
+	(void)game.Town.In(0, [&](Store &store) {
+		CHECK(std::ranges::none_of(script::TextChatLogOf(store), [](const script::TextChatMessage &message) {
+			return message.Text == "forged";
+		}));
+		const Entity board = store.FindFirstChild(Service(store, "ReplicatedStorage"), "Board");
+		for (const auto &[name, score] : std::map<std::string, int64_t>{{"ann", 0}, {"bob", 1}}) {
+			INFO(name);
+			int64_t value = -1;
+			REQUIRE(
+				store.GetProperty(store.FindFirstChild(board, name), Name("Value"), &value, sizeof(value))
+			);
+			CHECK(value == score);
+		}
+		return true;
+	});
+}
+
 TEST_CASE("one game script does the same in a whole town and in a split one", "[game][shards][scripting]") {
 	const uint32_t shards = GENERATE(1u, 2u);
 	INFO(shards << " shards");
@@ -509,8 +602,10 @@ TEST_CASE("one game script does the same in a whole town and in a split one", "[
 		store.Set(root, scene::Transform{CFrame(Vector3{25.0f, 5.0f, 10.0f})});
 		return true;
 	});
-	int missed = 0;
+	int missed = 0, said = 20;
 	for (int tick = 0; tick < 20; tick++) {
+		// Both handlers hear what she says on the way in the order she said it.
+		if (game.Of("ann") < shards) game.Say("ann", "Score", Amount(++said));
 		game.Tick();
 		// She is in nobody's hands for a moment, and in everybody's list all the time.
 		for (size_t shard = 0; shard < shards; shard++)
@@ -526,10 +621,11 @@ TEST_CASE("one game script does the same in a whole town and in a split one", "[
 	}
 	CHECK(missed == 0);
 	REQUIRE(game.Of("ann") == east);
-	for (int value = 21; value <= 25; value++) {
-		game.Say("ann", "Score", Amount(value));
+	for (int more = 0; more < 5; more++) {
+		game.Say("ann", "Score", Amount(++said));
 		game.Tick();
 	}
+	CHECK(said > 35);
 	game.Tick(20);
 	CHECK(game.Of("ann") == east);
 	(void)game.Town.In(game.Of("bob"), [&](Store &store) {
@@ -551,7 +647,7 @@ TEST_CASE("one game script does the same in a whole town and in a split one", "[
 			CHECK(gone.String == "bob");
 			ecs::AttributeValue fault;
 			CHECK_FALSE(ecs::GetAttribute(store, board, Name("fault"), fault));
-			for (const auto &[name, score] : std::map<std::string, int64_t>{{"ann", 25}, {"bob", 20}}) {
+			for (const auto &[name, score] : std::map<std::string, int64_t>{{"ann", said}, {"bob", 20}}) {
 				INFO(name);
 				const Entity row = store.FindFirstChild(board, name);
 				REQUIRE(row != NULL_ENTITY);
@@ -571,6 +667,8 @@ TEST_CASE("one game script does the same in a whole town and in a split one", "[
 		const Entity bell = store.FindFirstChild(scene::WorkspaceOf(store), "bell");
 		CHECK(Number(store, bell, "rung") == 2.0);
 		CHECK(Number(store, bell, "joined") == 2.0);
+		ecs::AttributeValue fault;
+		CHECK_FALSE(ecs::GetAttribute(store, bell, Name("fault"), fault));
 		return true;
 	});
 
@@ -581,7 +679,7 @@ TEST_CASE("one game script does the same in a whole town and in a split one", "[
 			if (line.starts_with("score")) out.push_back(line);
 		return out;
 	};
-	for (const auto &[name, last] : std::map<std::string, int>{{"ann", 25}, {"bob", 20}}) {
+	for (const auto &[name, last] : std::map<std::string, int>{{"ann", said}, {"bob", 20}}) {
 		INFO(name);
 		std::vector<std::string> wanted;
 		for (int value = 1; value <= last; value++)

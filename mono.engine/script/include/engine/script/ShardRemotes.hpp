@@ -5,8 +5,14 @@
 // A client talks to the shard its player is in, and the handler may be in another. So
 // what a client sends goes to every shard, and a shard that has no handler for it drops
 // it. What a server script sends to a player elsewhere goes to the shard that has the
-// player. All of it passes through the home shard, a tick for each step, and stays in
-// order for each player.
+// player. All of it passes through the home shard, a tick for each step.
+//
+// It stays in order for each player as long as they stay in one shard. When they cross,
+// what they say next goes from the new shard, and is behind what they said before unless
+// more than `CALLS` or `BYTES` of that still wait.
+//
+// The home shard takes what a player says from the shard they are in, or were in last, and
+// from no other.
 //
 // Text chat goes the same way, but only the home shard decides about a message. See
 // `TextChatService.hpp`.
@@ -25,6 +31,8 @@ namespace engine::script {
 		// Calls waiting for one shard, and those from one player among them.
 		inline constexpr size_t WAITING = 4'096;
 		inline constexpr size_t WAITING_PER_PLAYER = 256;
+		// Those that tell a player that what they said was refused.
+		inline constexpr size_t REFUSALS_PER_PLAYER = 8;
 		// Bytes and calls in one message.
 		inline constexpr size_t BYTES = 128 * 1024;
 		inline constexpr size_t CALLS = 1'024;
