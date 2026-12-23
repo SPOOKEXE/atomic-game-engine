@@ -8,9 +8,9 @@
 --   * `Misty`: a pale morning that fades with distance
 --   * `Night`: moonlight, lamps and a wide bloom
 --
--- Stone, brick, tile, glass and copper are materials read from three packs with
+-- Stone, brick, tile, glass and metal are materials read from three packs with
 -- LabPBR maps, all public domain. `docs/engine/TEXTURE_PACKS.md` says how to put
--- them on your local content origin. Without them those blocks keep a flat colour.
+-- them on your local content origin. Without them those blocks are white.
 --
 -- Grass, leaves, plants and water are shaders in this file. Wind and waves move
 -- the vertices, so their shadows move as well.
@@ -210,7 +210,8 @@ type Kind = {
 	-- Numbered tiles the pack holds. One is picked for each block.
 	Tiles: number?,
 	Shader: string?,
-	Colour: Color3,
+	-- White unless given, which shows a pack's own colours.
+	Colour: Color3?,
 	-- Seen through, so the block behind keeps its face.
 	Open: boolean?,
 	Transparency: number?,
@@ -218,18 +219,18 @@ type Kind = {
 }
 
 local KINDS: { [string]: Kind } = {
-	Stone = { Pack = "mosque/stone", Tiles = 3, Colour = Color3.fromRGB(148, 130, 98) },
-	Sand = { Pack = "mosque/sandstone", Tiles = 3, Colour = Color3.fromRGB(220, 190, 160) },
-	Brick = { Pack = "mosque/bricks", Tiles = 3, Colour = Color3.fromRGB(186, 152, 92) },
-	Marble = { Pack = "mosque/quartz_block", Tiles = 3, Colour = Color3.fromRGB(236, 226, 214) },
-	Teal = { Pack = "mosque/prismarine_bricks", Tiles = 15, Colour = Color3.fromRGB(58, 142, 156) },
-	Mosaic = { Pack = "mosque/diorite", Tiles = 3, Colour = Color3.fromRGB(214, 190, 170) },
-	Frieze = { Pack = "mosque/andesite", Tiles = 3, Colour = Color3.fromRGB(190, 170, 200) },
-	Floor = { Pack = "mosque/granite", Tiles = 3, Colour = Color3.fromRGB(150, 138, 116) },
-	Wood = { Pack = "mosque/acacia_wood", Colour = Color3.fromRGB(112, 58, 30) },
-	Door = { Pack = "mosque/acacia_trapdoor", Colour = Color3.fromRGB(130, 50, 40) },
-	Glass = { Pack = "mosque/black_stained_glass", Tiles = 3, Colour = Color3.fromRGB(70, 60, 90), Open = true, Transparency = 0.1 },
-	Copper = { Pack = "chronos/copper_block", Tiles = 16, Colour = Color3.fromRGB(200, 164, 142) },
+	Stone = { Pack = "mosque/stone", Tiles = 3 },
+	Sand = { Pack = "mosque/sandstone", Tiles = 3 },
+	Brick = { Pack = "mosque/bricks", Tiles = 3 },
+	Marble = { Pack = "mosque/quartz_block", Tiles = 3 },
+	Teal = { Pack = "mosque/prismarine_bricks", Tiles = 15 },
+	Mosaic = { Pack = "mosque/diorite", Tiles = 3 },
+	Frieze = { Pack = "mosque/andesite", Tiles = 3 },
+	Floor = { Pack = "mosque/granite", Tiles = 3 },
+	Wood = { Pack = "mosque/acacia_wood" },
+	Door = { Pack = "mosque/acacia_trapdoor" },
+	Glass = { Pack = "mosque/black_stained_glass", Tiles = 3, Open = true, Transparency = 0.1 },
+	Copper = { Pack = "chronos/copper_block", Tiles = 16 },
 	Grass = { Shader = "BlockGrass", Colour = Color3.fromRGB(96, 140, 60) },
 	Leaves = { Shader = "BlockLeaves", Colour = Color3.fromRGB(70, 110, 45), Open = true },
 	Water = { Shader = "BlockWater", Colour = Color3.fromRGB(40, 90, 110), Open = true, Transparency = 0.3 },
@@ -237,8 +238,8 @@ local KINDS: { [string]: Kind } = {
 }
 -- One row of smoothness from 0 to 100, in two metals.
 for step = 0, 10 do
-	KINDS[`Gold{step}`] = { Pack = `mattest/gold_block_{step}`, Colour = Color3.fromRGB(240, 198, 94) }
-	KINDS[`Iron{step}`] = { Pack = `mattest/iron_block_{step}`, Colour = Color3.fromRGB(134, 130, 126) }
+	KINDS[`Gold{step}`] = { Pack = `mattest/gold_block_{step}` }
+	KINDS[`Iron{step}`] = { Pack = `mattest/iron_block_{step}` }
 end
 
 local cells: { [number]: string } = {}
@@ -548,12 +549,12 @@ for name, shape in shapes do
 	part.Size = (shape.High - shape.Low):Max(Vector3.one * 0.05)
 	part.Position = (shape.High + shape.Low) / 2
 	part.MeshId = mesh.ContentId
-	part.Color = if shape.Pack ~= nil then Color3.new(1, 1, 1) else shape.Kind.Colour
+	part.Color = shape.Kind.Colour or Color3.new(1, 1, 1)
 	part.Transparency = shape.Kind.Transparency or 0
 	-- A lamp's light sits inside its block, which must not shade it.
 	part.CastShadow = name ~= "Water" and name ~= "Lamp"
 	if shape.Kind.Glow ~= nil then
-		part.EmissiveTint = shape.Kind.Colour
+		part.EmissiveTint = part.Color
 		part.EmissiveStrength = shape.Kind.Glow
 	end
 	if shape.Pack ~= nil or shape.Kind.Shader ~= nil then
