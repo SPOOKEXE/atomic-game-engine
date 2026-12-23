@@ -29,6 +29,19 @@ number rules out.
   `ParticleInstance`, and `render` picks near or far mesh for the whole emitter. A
   field for meshes goes on `ParticleMesh`, so emitters without one pay nothing.
 
+## Particles of the interface
+
+- A `ParticleEmitter2D` is a `ParticleEmitter` with an `InterfaceEmitter` beside it, which
+  keeps it out of `RefreshEmitters`. `InterfaceParticles.hpp` has its pool, and
+  `StepPool` in `ParticlePool.hpp` is the one step both pools take.
+- It is stepped by whoever compiled the interface, with the list. It is no scheduler
+  system: only a compile knows where the parent is, and a server compiles nothing.
+- A world can have several lists in a frame, and each step sees one. Whether an emitter is
+  still drawn is told in stepped time, which a slow frame moves by a tenth of a second at
+  most, or one list would release what the other draws.
+- Stepping writes no row the interface's signature folds. If it did, a moving particle
+  would lay out and upload the interface each frame.
+
 ## Beams and trails
 
 - `RecordTrails` runs in `Simulation` and everything else derives in `PreRender`. A
@@ -69,17 +82,18 @@ the world.
 
 ## Links
 
+`gui`, for the class an interface emitter derives from and the list it is drawn in.
 Not `render`, `assets` or `physics`. The host turns the stream into a
 `render::ParticleBatch`, and a texture is a `core::Name`.
 
 ## What replicates
 
 `ParticleEmitter`, `ParticleMesh`, `Beam`, `Trail`, `Decal`, `Texture`, `ProjectedDecal`,
-`VisualEffect`, `EffectEvent` and `EffectPlayback` cross to clients, and only what is authored:
+`InterfaceEmitter`, `VisualEffect`, `EffectEvent` and `EffectPlayback` cross to clients, and only what is authored:
 
 - They are observed, never signed: they are the widest rows in the engine and are written about once.
 - The particle pool, `EmitterSlot`, `TrailHistory`, `RibbonBuffer`, `DecalPool` and
-  `DecalFade` belong to one process. A client adds its own when an effect arrives, so a
+  `DecalFade`, `InterfaceEmitterSlot` and `InterfaceParticles` belong to one process. A client adds its own when an effect arrives, so a
   new per-run field goes in one of those and not in an authored row.
 
 ## Measuring

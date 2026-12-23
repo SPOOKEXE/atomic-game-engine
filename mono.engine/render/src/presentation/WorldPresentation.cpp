@@ -1939,6 +1939,16 @@ namespace engine::render {
 		for (const core::Name name : available->Names()) {
 			addCandidate(name);
 		}
+		// `Default PBR` is every world's setting until somebody picks another.
+		if (selected.IsValid() && selected != core::Name("Default PBR") &&
+			graph::FindFrame(*available, selected) == nullptr)
+			ENGINE_WARN(
+				"no rendering profile is called '{}', in the game or in the engine; world {} is drawn with "
+				"'{}'",
+				selected.Text(),
+				world,
+				candidates.empty() ? "Default PBR" : candidates.front().Text()
+			);
 
 		for (const core::Name name : candidates) {
 			const graph::PipelineDocument *document = graph::FindFrame(*available, name);

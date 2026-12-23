@@ -4,6 +4,7 @@
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/core/types/SequenceBytes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/Ribbon.hpp>
 #include <engine/effects/VisualEffects.hpp>
@@ -474,15 +475,12 @@ namespace engine::effects {
 		}
 
 		void ReadRibbonGradient(core::ByteReader &reader, core::ColorSequence &sequence) {
-			sequence = core::ColorSequence{};
-			const uint32_t count = reader.ReadUInt32();
-			for (uint32_t index = 0; index < count; index++) {
+			core::ReadKeypoints(reader, sequence, 4 * sizeof(float), [&reader] {
 				const float time = reader.ReadFloat();
 				const float red = reader.ReadFloat();
 				const float green = reader.ReadFloat();
-				const float blue = reader.ReadFloat();
-				(void)sequence.Add(core::ColorKeypoint{time, core::Color3{red, green, blue}});
-			}
+				return core::ColorKeypoint{time, core::Color3{red, green, reader.ReadFloat()}};
+			});
 		}
 
 		void WriteCurve(core::ByteWriter &writer, const core::NumberSequence &sequence) {
@@ -495,14 +493,11 @@ namespace engine::effects {
 		}
 
 		void ReadCurve(core::ByteReader &reader, core::NumberSequence &sequence) {
-			sequence = core::NumberSequence{};
-			const uint32_t count = reader.ReadUInt32();
-			for (uint32_t index = 0; index < count; index++) {
+			core::ReadKeypoints(reader, sequence, 3 * sizeof(float), [&reader] {
 				const float time = reader.ReadFloat();
 				const float value = reader.ReadFloat();
-				const float envelope = reader.ReadFloat();
-				(void)sequence.Add(core::NumberKeypoint{time, value, envelope});
-			}
+				return core::NumberKeypoint{time, value, reader.ReadFloat()};
+			});
 		}
 	}
 

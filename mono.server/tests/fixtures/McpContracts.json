@@ -2847,6 +2847,12 @@
         "name": "AGENTS.md (engine/input)",
         "uri": "atomic://agents/engine/input"
       },
+      "atomic://agents/engine/inputactions": {
+        "description": "The invariants specific to engine/inputactions. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/inputactions)",
+        "uri": "atomic://agents/engine/inputactions"
+      },
       "atomic://agents/engine/msl": {
         "description": "The invariants specific to engine/msl. AGENTS.md rule: read this before changing anything in it.",
         "mimeType": "text/markdown",
@@ -2948,6 +2954,12 @@
         "mimeType": "text/markdown",
         "name": "AGENTS.md (engine/ui)",
         "uri": "atomic://agents/engine/ui"
+      },
+      "atomic://agents/engine/vegetation": {
+        "description": "The invariants specific to engine/vegetation. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/vegetation)",
+        "uri": "atomic://agents/engine/vegetation"
       },
       "atomic://agents/engine/videocodec": {
         "description": "The invariants specific to engine/videocodec. AGENTS.md rule: read this before changing anything in it.",
@@ -3422,7 +3434,7 @@
         "name": "entity_query"
       },
       "export_gltf_scene": {
-        "description": "Exports one fenced scene as a bounded glTF 2.0 GLB. Results above 40 KiB use a retained resource with ranged reads and explicit release. The v1 subset contains built-in, EditableMesh and bounded resident mesh geometry, source image maps, material runs and perspective cameras. Unavailable source facts are listed explicitly.",
+        "description": "Exports one fenced scene as a bounded glTF 2.0 GLB. Results above 40 KiB use a retained resource with ranged reads and explicit release. The v1 subset contains built-in, EditableMesh and bounded resident mesh geometry, source image maps, material runs and cameras. Unavailable source facts are listed explicitly.",
         "inputSchema": {
           "additionalProperties": false,
           "properties": {
@@ -6456,6 +6468,12 @@
         "name": "AGENTS.md (engine/input)",
         "uri": "atomic://agents/engine/input"
       },
+      "atomic://agents/engine/inputactions": {
+        "description": "The invariants specific to engine/inputactions. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/inputactions)",
+        "uri": "atomic://agents/engine/inputactions"
+      },
       "atomic://agents/engine/msl": {
         "description": "The invariants specific to engine/msl. AGENTS.md rule: read this before changing anything in it.",
         "mimeType": "text/markdown",
@@ -6557,6 +6575,12 @@
         "mimeType": "text/markdown",
         "name": "AGENTS.md (engine/ui)",
         "uri": "atomic://agents/engine/ui"
+      },
+      "atomic://agents/engine/vegetation": {
+        "description": "The invariants specific to engine/vegetation. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/vegetation)",
+        "uri": "atomic://agents/engine/vegetation"
       },
       "atomic://agents/engine/videocodec": {
         "description": "The invariants specific to engine/videocodec. AGENTS.md rule: read this before changing anything in it.",

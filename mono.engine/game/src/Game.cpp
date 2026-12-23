@@ -19,6 +19,7 @@
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/gui/PlayerGui.hpp>
 #include <engine/gui/Registration.hpp>
+#include <engine/inputactions/World.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
@@ -29,16 +30,19 @@
 #include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/environment/Atmosphere.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/script/BakedProceduralReference.hpp>
 #include <engine/script/CharacterController.hpp>
 #include <engine/script/Clock.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
+#include <engine/script/DeviceActions.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/ProceduralJobs.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/scripthost/Runtime.hpp>
+#include <engine/vegetation/Layer.hpp>
 #include <engine/world/WorldOrigin.hpp>
 
 #include <algorithm>
@@ -493,8 +497,13 @@ namespace engine::game {
 					continue;
 				}
 
+				const bool present =
+					descriptor.DocumentsPresence &&
+					std::ranges::all_of(descriptor.Reads->Ids(), [&](ecs::ComponentId component) {
+						return store.HasComponent(instance, component);
+					});
 				if (const PropertyValue *fallback = defaults.Of(id, descriptor);
-					fallback != nullptr && ValuesEqual(value, *fallback)) {
+					!present && fallback != nullptr && ValuesEqual(value, *fallback)) {
 					continue;
 				}
 
@@ -861,6 +870,28 @@ namespace engine::game {
 			return true;
 		}
 
+		// A cloud's shadows were an instance under it. A saved `CloudShadows` gives its
+		// settings to the cloud and goes, unless something hangs under it.
+		void FoldRetiredCloudShadows(
+			const XmlElement &element, Store &store, std::unordered_map<uint32_t, Entity> &byId
+		) {
+			if (element.Attribute("class") != "CloudShadows" || !element.HasAttribute("id")) return;
+			uint32_t local = 0;
+			const std::string_view text = element.Attribute("id");
+			if (std::from_chars(text.data(), text.data() + text.size(), local).ec != std::errc{}) return;
+			const auto found = byId.find(local);
+			if (found == byId.end() || !scene::FoldCloudShadows(store, found->second)) return;
+			bool parent = false;
+			store.EachChild(found->second, [&](Entity) { parent = true; });
+			if (parent) return;
+			ENGINE_INFO(
+				"game file: CloudShadows '{}' was moved into the properties of its cloud",
+				element.Attribute("name")
+			);
+			store.DestroyInstance(found->second);
+			byId.erase(found);
+		}
+
 		bool ReadInstance(
 			const XmlDocument &document,
 			const XmlElement &element,
@@ -948,6 +979,7 @@ namespace engine::game {
 							)) {
 							return false;
 						}
+						FoldRetiredCloudShadows(*child, store, byId);
 						continue;
 					}
 
@@ -1843,6 +1875,10 @@ namespace engine::game {
 		// other document-wide registrations rather than behind a client setup
 		// path that happens to draw ribbons.
 		effects::RegisterEffectClasses();
+		vegetation::RegisterVegetationClasses();
+
+		// `InputActionMap`, which a project keeps under `ReplicatedStorage`.
+		inputactions::RegisterInputActionClasses();
 
 		script::ScriptClass();
 
@@ -2088,6 +2124,13 @@ namespace engine::game {
 						"'; one language per world is required";
 				return nullptr;
 			}
+		}
+
+		// The top level of a client's script may already ask for an action, and
+		// its heartbeat reads what the tick's sample left.
+		if (limits.Role.Client) {
+			inputactions::InstallInputActions(store, scheduler);
+			script::InstallDeviceActions(scheduler);
 		}
 
 		std::shared_ptr<script::Runtime> runtime = script::MakeRuntime(store, language, limits);

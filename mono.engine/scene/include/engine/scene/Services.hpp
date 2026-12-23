@@ -147,6 +147,23 @@ namespace engine::scene {
 		ScreenSpaceReflectionsQuality Quality = ScreenSpaceReflectionsQuality::Off;
 	};
 
+	// `Lighting.RenderingProfile`: the frame this world is drawn with, by name, on
+	// the Lighting service for `AmbientOcclusionSettings`' reasons. A service
+	// without one, or with an empty name, leaves the world its own setting.
+	//
+	// @since v0.28
+	struct RenderingProfileSettings {
+		core::Name Profile;
+	};
+
+	// Resource: the frame a script on a joined machine picked for that machine alone,
+	// before the one the server sends. An empty name is no choice. Never saved or sent.
+	//
+	// @since v0.28
+	struct LocalRenderingProfile {
+		core::Name Profile;
+	};
+
 	// What `Players` holds that no other service does.
 	//
 	// **A component of its own rather than fields on `ServiceComponent`**, for
@@ -413,6 +430,14 @@ namespace engine::scene {
 	// @param store The world.
 	// @return The service instance.
 	ecs::Entity StarterPlayerOf(const ecs::Store &store);
+
+	// `Lighting.RenderingProfile`, or an empty name when nothing chose one. On a joined
+	// machine its own `LocalRenderingProfile` goes first.
+	//
+	// @param store The world.
+	// @return The frame's name.
+	// @since v0.28
+	core::Name RenderingProfileOf(const ecs::Store &store);
 
 	// The world's `SoundService`, or a null entity when it has none.
 	//

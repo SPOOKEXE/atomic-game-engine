@@ -65,7 +65,7 @@ namespace studio {
 		// layout is rebuilt once and then owned by the ini again. **Bump this
 		// when a panel is added or the arrangement changes**, and not otherwise
 		// - every bump costs everybody their layout.
-		constexpr const char *DOCKSPACE = "StudioDockSpace.v27";
+		constexpr const char *DOCKSPACE = "StudioDockSpace.v31";
 
 		constexpr const char *VIEWPORT = "Viewport 1";
 		constexpr const char *VIEWPORT2 = "Viewport 2";
@@ -140,9 +140,13 @@ namespace studio {
 			{"Dataset Editor", PluginDock::Bottom},
 			{"DataStores", PluginDock::Right},
 			{"Localization", PluginDock::Bottom},
+			{"Input Actions", PluginDock::Bottom},
 			{"Effect Timeline", PluginDock::Bottom},
 			{"World Streaming", PluginDock::Bottom},
+			{"Virtual Devices", PluginDock::Bottom},
+			{"Vegetation", PluginDock::Bottom},
 			{"Physics Settings", PluginDock::Bottom},
+			{"Surface Masks", PluginDock::Right},
 			{"CDN", PluginDock::Right},
 			{"Roblox Import", PluginDock::Bottom},
 			{"Bus", PluginDock::Bottom},
@@ -151,6 +155,7 @@ namespace studio {
 			{"Debugger", PluginDock::Bottom},
 			{"Call Stack", PluginDock::Bottom},
 			{"Breakpoints", PluginDock::Bottom},
+			{"Breakpoint History", PluginDock::Bottom},
 		};
 
 		constexpr auto SKINNABLE = [] {
@@ -614,9 +619,14 @@ namespace studio {
 			Skinned("Physics Profiler", [&] { DrawPhysicsSolver(); });
 			Skinned("DataStores", [&] { DrawDataStores(); });
 			Skinned("Localization", [&] { DrawLocalizationTables(); });
+			Skinned("Input Actions", [&] { DrawInputActions(); });
 			Skinned("Effect Timeline", [&] { DrawEffectTimelinePanel(); });
 			Skinned("World Streaming", [&] { DrawWorldStreaming(); });
+			Skinned("Foliage", [&] { DrawFoliagePanel(); });
+			Skinned("Virtual Devices", [&] { DrawVirtualDevices(); });
+			Skinned("Vegetation", [&] { DrawVegetation(); });
 			Skinned("Physics Settings", [&] { DrawPhysicsSettings(); });
+			Skinned("Surface Masks", [&] { DrawSurfaceMasks(); });
 			Skinned("CDN", [&] { DrawCdn(); });
 			Skinned(ROJO_SYNC, [&] { DrawRojoSync(); });
 			Skinned("Render Pipeline", [&] { DrawRenderPipeline(); });
@@ -673,6 +683,7 @@ namespace studio {
 			Skinned("Debugger", [&] { DrawDebugger(); });
 			Skinned("Call Stack", [&] { DrawCallStack(); });
 			Skinned("Breakpoints", [&] { DrawBreakpointsWatch(); });
+			Skinned("Breakpoint History", [&] { DrawBreakpointHistory(); });
 		}
 
 		// After every panel, so each tab rect and script window is current.
@@ -713,6 +724,7 @@ namespace studio {
 			// The frame's ordered key presses have been copied into the played
 			// world; drop them so the next frame starts empty.
 			PlayedInput->Translator.ConsumePresentation();
+			PlayedInput->Scripted.ConsumePresentation();
 		}
 
 		// **Immediately after the camera moves and before the frame ends.** See
@@ -1696,9 +1708,14 @@ namespace studio {
 			{"datasets", "DataStore Editor", &ShowDatasets},
 			{"dataStores", "DataStore Config", &ShowDataStores},
 			{"localization", "Localization", &ShowLocalization},
+			{"inputActions", "Input Actions", &ShowInputActions},
 			{"effectTimeline", "Effect Timeline", &ShowEffectTimeline},
 			{"worldStreaming", "World Streaming", &ShowWorldStreaming},
+			{"foliage", "Foliage", &ShowFoliage},
+			{"virtualDevices", "Virtual Devices", &ShowVirtualDevices},
+			{"vegetation", "Vegetation", &ShowVegetation},
 			{"physicsSettings", "Physics Settings", &ShowPhysicsSettings},
+			{"surfaceMasks", "Surface Masks", &ShowSurfaceMasks},
 			{"cdn", "CDN", &ShowCdn},
 			{"output", "Output", &ShowOutput},
 			{"preferences", "Preferences", &ShowSettings},
@@ -1735,6 +1752,7 @@ namespace studio {
 			{"gpuHeap", "GPU Heap", &ShowGpuHeap},
 			{"callStack", "Call Stack", &ShowCallStack},
 			{"breakpoints", "Breakpoints", &ShowBreakpointsWatch},
+			{"breakpointHistory", "Breakpoint History", &ShowBreakpointHistory},
 			{"rojoSync", "Sync Rojo", &ShowRojoSync},
 		};
 	}
@@ -1904,6 +1922,7 @@ namespace studio {
 				 Action::ToolMove,
 				 Action::ToolRotate,
 				 Action::ToolScale,
+				 Action::ToolPaintMask,
 				 Action::ClientSettings,
 				 Action::StopAll,
 				 Action::ShowStatistics,
@@ -1913,6 +1932,7 @@ namespace studio {
 				 Action::ShowGpuHeap,
 				 Action::ShowPreferences,
 				 Action::TakeScreenshot,
+				 Action::ToggleScriptInput,
 			 }) {
 			if (Keybinds::Fired(id)) {
 				Operators.Run(id);

@@ -246,13 +246,15 @@ namespace engine::render {
 		if (view.Recording || view.Identity != identity || Input.Source->CameraCut ||
 			IsCameraCut(view.Camera, Input.CameraFrame))
 			view.Ready = false;
+		if (view.Identity != identity) view.SunTraced = false;
+		Prepared.SunTraced = plan.SunTraced && view.SunTraced;
 		view.Recording = false;
 		view.Identity = identity;
 		view.LastFrame = State->FrameCounter;
 		Prepared.Temporal = &view;
 
 		// Twice round the jitter after the last change, and then the picture rests.
-		const uint32_t settle = plan.Temporal ? 2 * JitterPhases(plan.Scale) : 1;
+		const uint32_t settle = std::max(plan.Temporal ? 2 * JitterPhases(plan.Scale) : 1, plan.Settle);
 		if (Prepared.Damage.Scene || !view.Ready) {
 			Prepared.Damage.Scene = true;
 			view.Settle = settle;
@@ -1710,11 +1712,22 @@ namespace engine::render {
 		};
 		Prepared.Uniforms.Fog =
 			glm::vec4{State->FogStart + viewer.Back, State->FogEnd + viewer.Back, 0.0f, 0.0f};
+		const bool plantsCast = State->Foliage != nullptr && (State->Foliage->Draws(FoliageEye::SunNear) ||
+															  State->Foliage->Draws(FoliageEye::SunFar));
+		// The maps have the plants around the eye, or around what a camera with parallel
+		// rays looks at. One that shows more than they hold gets none of them.
+		float plantsReach = plantsCast ? FOLIAGE_SHADOW_REACH : 0.0f, plantsAt = 0.0f;
+		if (viewer.Back > 0.0f) {
+			const glm::mat4 &lens = Prepared.OutputMatrices.Projection;
+			if (glm::length(1.0f / glm::vec2(lens[0][0], lens[1][1])) > 0.6f * FOLIAGE_SHADOW_REACH)
+				plantsReach = 0.0f;
+			plantsAt = forward.Dot(Prepared.Focus - behaviourFrame.Position);
+		}
 		Prepared.Uniforms.Shadow = glm::vec4{
 			Prepared.HaveShadow ? 1.0f : 0.0f,
 			1.0f / static_cast<float>(SHADOW_RESOLUTION),
-			0.0f,
-			0.0f,
+			plantsAt,
+			plantsReach,
 		};
 		Prepared.Uniforms.VolumeCount =
 			glm::vec4{static_cast<float>(Prepared.CurrentLighting.VolumeCount), 0.0f, 0.0f, 0.0f};

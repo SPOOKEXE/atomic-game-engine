@@ -488,15 +488,11 @@ clouds.Shader = Enum.CloudComputeShader.Storm
 clouds.Color = Color3.fromRGB(83, 94, 112)
 clouds.WindDirection = Vector2.new(0.9, 0.3)
 clouds.Steps = 32
+clouds.ShadowStrength = 0.72
+clouds.ShadowDistanceMetres = 2048
+clouds.ShadowResolution = 256
+clouds.ShadowCascades = 2
 clouds.Parent = Lighting
-
-local cloudShadows = Instance.new("CloudShadows")
-cloudShadows.Name = "Weather Cloud Shadows"
-cloudShadows.Strength = 0.72
-cloudShadows.DistanceMetres = 2048
-cloudShadows.Resolution = 256
-cloudShadows.Cascades = 2
-cloudShadows.Parent = clouds
 
 -- Rain, snow and hail fall where the weather says; this field is their look.
 local precipitation = Instance.new("GpuParticleField")

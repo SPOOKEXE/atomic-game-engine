@@ -1,4 +1,5 @@
 #include "resources/MaterialSamplerAdmission.hpp"
+#include "resources/ShaderAdmission.hpp"
 #include "resources/ShaderPlan.hpp"
 
 #include <engine/assets/Shader.hpp>
@@ -252,6 +253,8 @@ namespace engine::render {
 		candidate.SpirV.reserve(payload->Bytes.size() / 4);
 		while (reader.Remaining() != 0)
 			candidate.SpirV.push_back(reader.ReadUInt32());
+		if (const auto error = AdmitShaderModule(candidate.SpirV, ShaderStage::Fragment))
+			return "cooked material shader: " + *error;
 		if (const auto error = AdmitCookedMaterialInterface(candidate.SpirV)) return error;
 		candidate.Capabilities = InspectShaderCapabilities(candidate.SpirV);
 		candidate.CodeHash = assets::Hasher::Of(std::as_bytes(std::span(candidate.SpirV)));
@@ -271,14 +274,14 @@ namespace engine::render {
 		for (const auto &[heldKey, held] : State->Baked) {
 			if (heldKey == key || static_cast<uint32_t>(heldKey >> 32) != owner.Id()) continue;
 			count += held.size();
-			for (const auto &[program, words] : held)
-				bytes += words.size() * sizeof(uint32_t);
+			for (const auto &[text, program] : held)
+				bytes += program.SpirV.size() * sizeof(uint32_t);
 		}
 		BakedPrograms programs;
 		if (auto error = ReadBakedPrograms(data, programs)) return error;
 		size_t arriving = 0;
-		for (const auto &[program, words] : programs)
-			arriving += words.size() * sizeof(uint32_t);
+		for (const auto &[text, program] : programs)
+			arriving += program.SpirV.size() * sizeof(uint32_t);
 		if (count + programs.size() > MAXIMUM_BAKED_PROGRAMS || bytes + arriving > MAXIMUM_BAKED_BYTES)
 			return "baked shader owner budget exceeded";
 		State->Baked[key] = std::move(programs);
@@ -446,12 +449,12 @@ namespace engine::render {
 			for (size_t index = first; index < State->Tasks.size(); ++index) {
 				const CompileTask task = State->Tasks[index];
 				const auto held = baked->find(ProgramKey(task.Stage, task.Source));
-				if (held == baked->end()) {
+				if (held == baked->end() || held->second.Stage != task.Stage) {
 					State->Tasks[left++] = task;
 					continue;
 				}
-				task.Out->SpirV = held->second;
-				task.Out->Capabilities = InspectShaderCapabilities(held->second);
+				task.Out->SpirV = held->second.SpirV;
+				task.Out->Capabilities = InspectShaderCapabilities(held->second.SpirV);
 			}
 			core::Metrics::Count("shader.baked.hits", State->Tasks.size() - left);
 			core::Metrics::Count("shader.baked.misses", left - first);

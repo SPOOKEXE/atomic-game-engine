@@ -165,7 +165,12 @@ namespace engine::render {
 		// @param store The world.
 		// @param extra Host lines to draw after the world's, such as an
 		//              editor's diagnostics.
-		void Build(ecs::Store &store, std::span<const AdornmentLine> extra = {});
+		// @param faces Host faces, drawn with the world's own.
+		void Build(
+			ecs::Store &store,
+			std::span<const AdornmentLine> extra = {},
+			std::span<const AdornmentFace> faces = {}
+		);
 
 		// The lines, valid until the next `Build`.
 		const std::vector<AdornmentLine> &Lines() const {

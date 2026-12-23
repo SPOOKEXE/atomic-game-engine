@@ -94,6 +94,8 @@ namespace engine::render {
 		frameNodes.Set(core::Name("velocity"), &ViewRecording::RecordNodeVelocity);
 
 		frameNodes.Set(core::Name("upscale"), &ViewRecording::RecordNodeUpscale);
+		frameNodes.Set(core::Name("ray-trace"), &ViewRecording::RecordNodeRayTrace);
+		frameNodes.Set(core::Name("path-trace"), &ViewRecording::RecordNodePathTrace);
 
 		// The authored depth hierarchy: the same pyramid the occlusion cull
 		// seeds mid-gbuffer, rebuilt here over the *finished* depth so
@@ -1336,6 +1338,39 @@ namespace engine::render {
 			Count(RenderCounter::EmptyLightingClears, 1);
 			if (blackSkyLit) Live.BlackSkyLit = pbr.Lit.Texture;
 			return true;
+		}
+
+		// The compiler wires the ray images all together or not at all.
+		const Impl::NamedTexture traced[]{
+			ReadPort(context, core::Name("ray-visibility")),
+			ReadPort(context, core::Name("ray-bounce")),
+			ReadPort(context, core::Name("ray-reflections")),
+		};
+		if (std::ranges::all_of(traced, &Impl::NamedTexture::IsValid)) {
+			std::array<SDL_GPUTextureSamplerBinding, SPILL_BINDINGS + std::size(traced)> bindings{};
+			const auto rays = std::ranges::copy(spillBindings, bindings.begin()).out;
+			std::ranges::transform(traced, rays, [sampler](const Impl::NamedTexture &image) {
+				return SDL_GPUTextureSamplerBinding{image.Texture, sampler};
+			});
+			if (!State->EnsureFullscreen(
+					State->DeferredLightingRaysPipeline,
+					"deferred-lighting-rays.frag",
+					static_cast<uint32_t>(bindings.size()),
+					4,
+					std::array{pbr.Lit.Format}
+				))
+				return false;
+			fullscreen(
+				context.Name,
+				State->DeferredLightingRaysPipeline,
+				pbr.Lit,
+				bindings,
+				&Prepared.Uniforms,
+				&Prepared.SceneLights,
+				SDL_FColor{State->FogColour.r, State->FogColour.g, State->FogColour.b, 1.0f},
+				&State->Beams
+			);
+			return applyLocalShadowCorrections();
 		}
 
 		fullscreen(

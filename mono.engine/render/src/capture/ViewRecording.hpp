@@ -579,6 +579,7 @@ namespace engine::render {
 		// `viewProjection`, confined to `region` when one is given.
 		// @param clear Clears the whole target first; later tiles of one atlas load it.
 		// @param housing `ShadowCasterUniforms::Housing`.
+		// @param casters Whether there is more to the pass than its clear.
 		bool RecordCasterDepth(
 			SDL_GPUTexture *target,
 			SDL_GPUTextureFormat format,
@@ -586,7 +587,8 @@ namespace engine::render {
 			const AtlasQuadrant *region = nullptr,
 			bool clear = true,
 			const TargetPipeline &pipeline = {},
-			const glm::vec4 &housing = {}
+			const glm::vec4 &housing = {},
+			bool casters = true
 		);
 
 		// Renders every shadow-casting local light's faces into the local shadow
@@ -696,6 +698,10 @@ namespace engine::render {
 		bool RecordFsr2(
 			const graph::RunContext &context, const Impl::NamedTexture &source, SDL_GPUTexture *&result
 		);
+		// `ray-trace` and `path-trace`, in `nodes/RayLightingNodes.cpp`.
+		bool RecordNodeRayTrace(const graph::RunContext &context);
+		bool RecordNodePathTrace(const graph::RunContext &context);
+		bool RecordRayNode(const graph::RunContext &context, bool paths);
 		bool DepthServes(const Impl::NamedTexture &depth, const Impl::NamedTexture &target) const;
 		bool RecordNodeShadow(const graph::RunContext &context);
 		bool RecordNodeSurfaceCapture(const graph::RunContext &context);

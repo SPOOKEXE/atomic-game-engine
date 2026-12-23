@@ -497,6 +497,9 @@ namespace studio {
 		const char *RibbonToolName() const {
 			switch (Owner.CurrentTool) {
 			case Editor::ToolMode::None:
+			// Roblox has no name for a brush.
+			case Editor::ToolMode::Brush:
+			case Editor::ToolMode::PaintMask:
 				return "None";
 			case Editor::ToolMode::Select:
 				return "Select";
@@ -1447,14 +1450,22 @@ namespace studio {
 			std::string_view method, HostArguments arguments, HostValue &result, std::string &failure
 		) {
 			const engine::graph::PipelineSet &profiles = Owner.RenderingProfiles;
+			// The first edit of a frame the engine ships gives the game its own copy.
+			const auto profileNamed = [&profiles](engine::core::Name name) {
+				const engine::graph::PipelineDocument *const held = profiles.Find(name);
+				return held != nullptr ? held : engine::graph::BuiltinFrame(name);
+			};
 
-			// `GetProfiles()`: every profile a world can select, in the set's order.
+			// `GetProfiles()`: every profile a world can select, in the set's order,
+			// then the engine's own frames.
 			// A subgraph is not one.
 			if (method == "GetProfiles") {
 				std::vector<HostValue> names;
 				for (const engine::core::Name profile : engine::graph::FrameNames(profiles)) {
 					names.push_back(HostValue::Of(profile.Text()));
 				}
+				for (const engine::core::Name frame : engine::graph::BuiltinFrames())
+					if (profiles.Find(frame) == nullptr) names.push_back(HostValue::Of(frame.Text()));
 				result = HostValue::List(std::move(names));
 				return true;
 			}
@@ -1464,7 +1475,7 @@ namespace studio {
 			// `graph::PositionsOf`. Nil for an unknown profile.
 			if (method == "GetNodePositions") {
 				const engine::graph::PipelineDocument *document =
-					profiles.Find(engine::core::Name(At(arguments, 0).AsText()));
+					profileNamed(engine::core::Name(At(arguments, 0).AsText()));
 				if (document == nullptr) {
 					return true;
 				}
@@ -1516,7 +1527,7 @@ namespace studio {
 			// an unknown profile.
 			if (method == "GetNodes") {
 				const engine::graph::PipelineDocument *document =
-					profiles.Find(engine::core::Name(At(arguments, 0).AsText()));
+					profileNamed(engine::core::Name(At(arguments, 0).AsText()));
 				if (document == nullptr) return true;
 				engine::graph::PipelineExpansion expansion;
 				engine::graph::PipelineDocumentError refused;
@@ -1757,7 +1768,7 @@ namespace studio {
 							  method == "AddEffect" || method == "MoveEffect";
 			if (edit) {
 				const engine::core::Name profile(At(arguments, 0).AsText());
-				const engine::graph::PipelineDocument *found = profiles.Find(profile);
+				const engine::graph::PipelineDocument *found = profileNamed(profile);
 				if (found == nullptr) {
 					failure = std::string(method) + ": no rendering profile named '" +
 							  std::string(At(arguments, 0).AsText()) + "'";

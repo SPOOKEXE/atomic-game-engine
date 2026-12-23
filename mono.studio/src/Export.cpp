@@ -1,5 +1,9 @@
+#include "InputActionMaps.hpp"
+
 #include <engine/assets/Signature.hpp>
 #include <engine/delivery/Validation.hpp>
+#include <engine/ecs/Store.hpp>
+#include <engine/inputactions/World.hpp>
 
 #include <algorithm>
 #include <filesystem>
@@ -7,6 +11,7 @@
 #include <string>
 #include <studio/Export.hpp>
 #include <utility>
+#include <vector>
 
 namespace studio {
 	namespace {
@@ -36,6 +41,28 @@ namespace studio {
 					severity = ProjectFindingSeverity::Skipped;
 				}
 				into.Add(finding.Code, severity, finding.Source, finding.Path, finding.Explanation);
+			}
+		}
+
+		// Names every mistake in a world's input action maps. The game leaves out a map with
+		// a fatal one, and its players would have no controls from it.
+		void CheckInputMaps(engine::game::ProjectValidationReport &report, engine::ecs::Store &store) {
+			for (const engine::ecs::Entity instance : engine::inputactions::InputActionMaps(store)) {
+				engine::inputactions::MapDefinition map;
+				std::vector<engine::inputactions::MapIssue> issues;
+				(void)ReadInputActionMap(store, instance, map, issues);
+				for (engine::inputactions::MapIssue &issue : issues) {
+					std::string where =
+						std::string(store.Name()) + "/" + std::string(store.InstanceNameOf(instance).Text());
+					if (!issue.Where.empty()) where += ": " + issue.Where;
+					report.Add(
+						"export.input-map",
+						issue.Fatal ? ProjectFindingSeverity::Error : ProjectFindingSeverity::Warning,
+						"input",
+						std::move(where),
+						std::move(issue.Message)
+					);
+				}
 			}
 		}
 
@@ -152,7 +179,7 @@ namespace studio {
 
 	ExportPreflight PreflightExport(
 		const ExportRequest &request,
-		const engine::world::Universe &universe,
+		engine::world::Universe &universe,
 		const ContentSources &content,
 		const engine::delivery::AssetClient *client,
 		engine::world::WorldId activeWorld
@@ -165,6 +192,9 @@ namespace studio {
 				preflight.RemoteWorlds++;
 			} else {
 				preflight.LocalWorlds++;
+				(void)universe.Enter(world, [&](engine::ecs::Store &store) {
+					CheckInputMaps(preflight.Validation, store);
+				});
 			}
 		}
 

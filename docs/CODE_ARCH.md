@@ -162,7 +162,7 @@ checks it.
 | 11 | `scripthost` | shared | which VM to open |
 | 10 | `scriptluau` `scriptjs` | shared | one adapter each, and neither names the other |
 | 9 | `script` `graph` `bake` `bakegraph` `deform` `imagegraph` | shared | what a script may name, what is drawn, what bends, importing |
-| 8 | `assets` `audiocodec` `effects` `imagecodec` `physics` `videocodec` `weather` | shared | content addressing, codecs, simulation |
+| 8 | `assets` `audiocodec` `effects` `imagecodec` `inputactions` `physics` `vegetation` `videocodec` `weather` | shared | content addressing, codecs, simulation, named input, plants |
 | 7 | `scene` `gui` | shared | what a thing in a world is, what a 2D thing is |
 | 6 | `spatial` | shared | where things are |
 | 5 | `collision` | shared | hulls and triangle soups |
@@ -171,7 +171,7 @@ checks it.
 | 2 | `graphcore` `parallel` `wormhole` | shared | shared dependency compilation, jobs, threads, processes, ipc, wormhole lensing |
 | 1 | `core` | shared | platform and values |
 
-The current graph has 66 module entries: 47 layered entries and 19 entries in
+The current graph has 68 module entries: 49 layered entries and 19 entries in
 the program band.
 
 **`testing` is L3 and linked by no program.** It owns scenario observations
@@ -385,9 +385,9 @@ that can no longer be changed.
 this table is stale.
 
 The `loadtest` column uses `modules.loadtest.links`; `tests` uses the
-`programs.unified_tests` closure. The checked-in closure sizes are 43 for
-client, 39 for server, 50 for studio, 28 for launcher, 27 for cdn, 31 for
-loadtest and 48 for tests.
+`programs.unified_tests` closure. The checked-in closure sizes are 45 for
+client, 41 for server, 52 for studio, 30 for launcher, 29 for cdn, 33 for
+loadtest and 50 for tests.
 
 | module | L | tier | client | server | studio | launcher | cdn | loadtest | tests |
 |---|---|---|---|---|---|---|---|---|---|
@@ -410,7 +410,9 @@ loadtest and 48 for tests.
 | `audiocodec` | 8 | shared | O | O | O | . | . | O | O |
 | `effects` | 8 | shared | O | O | O | O | O | O | O |
 | `imagecodec` | 8 | shared | O | O | O | O | O | O | O |
+| `inputactions` | 8 | shared | O | O | O | O | O | O | O |
 | `physics` | 8 | shared | O | O | O | O | O | O | O |
+| `vegetation` | 8 | shared | O | O | O | O | O | O | O |
 | `videocodec` | 8 | shared | O | . | O | . | . | . | O |
 | `weather` | 8 | shared | O | O | O | O | O | O | O |
 | `bake` | 9 | shared | . | . | O | . | . | . | . |
@@ -446,7 +448,7 @@ Three rows are worth reading twice.
 in one of those cells has made the server contain a graphics stack, and
 `just check-server-is-headless` is the recipe that notices.
 
-**The `cdn` column lists the content-origin closure.** It contains 27 modules,
+**The `cdn` column lists the content-origin closure.** It contains 29 modules,
 all with the `shared` tier, including `ecs`.
 
 **One module is absent from the `tests` column**: `bake`. It is covered only

@@ -8,6 +8,7 @@
 // `studio/Projection.hpp` for the arithmetic and the two traps it exists to
 // avoid.
 
+#include "EditorState.hpp"
 #include "GuiInputText.hpp"
 #include "LodPreview.hpp"
 #include "PlayedInput.hpp"
@@ -800,6 +801,11 @@ namespace studio {
 				 !SurfaceDragStoreMatches())) {
 				CancelSurfaceDrag();
 			}
+			if (const MaskStroke &stroke = State->SurfaceMasks.Stroke;
+				stroke.Active && (stroke.Viewport >= Overlays.size() || !Overlays[stroke.Viewport].Drawn ||
+								  !projections[stroke.Viewport].IsValid()))
+				EndMaskStroke(true);
+			State->SurfaceMasks.Pointed.reset();
 			if (SurfaceGesture.Active) {
 				const size_t viewport = SurfaceGesture.Viewport;
 				if (viewport >= Overlays.size() || !Overlays[viewport].Drawn ||
@@ -889,6 +895,8 @@ namespace studio {
 				if (!movingSelection) {
 					DragSelectionBox(index, projections[index]);
 				}
+				PaintFoliage(index, projections[index]);
+				BrushViewport(index, projections[index]);
 				slot.List->PopClipRect();
 			}
 		}
@@ -1700,7 +1708,8 @@ namespace studio {
 		// other operation.
 		const ToolMode mode = Dragging.Axis >= 0 ? Dragging.Mode : CurrentTool;
 
-		if (mode == ToolMode::None || mode == ToolMode::Select) {
+		if (mode == ToolMode::None || mode == ToolMode::Select || mode == ToolMode::Brush ||
+			mode == ToolMode::PaintMask) {
 			return false;
 		}
 
@@ -2211,7 +2220,9 @@ namespace studio {
 							}
 
 							case ToolMode::Select:
+							case ToolMode::PaintMask:
 							case ToolMode::None:
+							case ToolMode::Brush:
 								break;
 							}
 
@@ -2871,7 +2882,8 @@ namespace studio {
 		// A pick can be queued before a toolbar press in the same frame. Check
 		// again at execution so putting the tool down cannot select through a
 		// running game's interface.
-		if (CurrentTool == ToolMode::None) {
+		if (CurrentTool == ToolMode::None || CurrentTool == ToolMode::Brush ||
+			CurrentTool == ToolMode::PaintMask) {
 			return;
 		}
 
@@ -3092,6 +3104,24 @@ namespace studio {
 		slot.PointerEye = panel.CameraFrame;
 		slot.PointerLens = panel.Lens;
 
+		// A script that plays this panel has the pointer until the person moves
+		// theirs. What follows reads the one of the two that counts.
+		ImVec2 panelPointer = mouse;
+		bool pointerMoved = ImGui::GetIO().MouseDelta.x != 0.0f || ImGui::GetIO().MouseDelta.y != 0.0f;
+		if (ScriptOwnsPointer(index)) {
+			const engine::scene::InputState &scripted = PlayedInput->Scripted.State();
+			pointer.Position = scripted.MousePosition;
+			pointer.Down = scripted.IsButtonDown(engine::scene::MouseButton::Left);
+			pointer.SecondaryDown = scripted.IsButtonDown(engine::scene::MouseButton::Right);
+			pointer.Wheel = scripted.WheelDelta;
+			pointer.Inside = true;
+			panelPointer = ImVec2(
+				slot.X + pointer.Position.X * slot.Width / request.Display.Width,
+				slot.Y + pointer.Position.Y * slot.Height / request.Display.Height
+			);
+			pointerMoved = scripted.MouseDelta != engine::core::Vector2{};
+		}
+
 		// A held GUI drag takes this frame's pointer motion before the layout
 		// below runs, so the list rendered this frame and the outline drawn over
 		// it both put the element under the cursor. Applying it after the
@@ -3236,18 +3266,15 @@ namespace studio {
 				std::all_of(events.begin(), events.end(), [](const engine::gui::GuiEvent &event) {
 					return event.Passive;
 				});
-			if ((untaken || (!ImGui::IsMouseDown(ImGuiMouseButton_Left) &&
-							 !ImGui::IsMouseDown(ImGuiMouseButton_Right))) &&
-				selected && !fingersOnly) {
+			if ((untaken || (!pointer.Down && !pointer.SecondaryDown)) && selected && !fingersOnly) {
 				if (panel.IsValid()) {
 					engine::render::AdornmentPointer adornment;
-					adornment.Ray = panel.PanelToRay(glm::vec2(mouse.x, mouse.y));
+					adornment.Ray = panel.PanelToRay(glm::vec2(panelPointer.x, panelPointer.y));
 					adornment.Position = pointer.Position;
-					adornment.PrimaryDown = selected && ImGui::IsMouseDown(ImGuiMouseButton_Left);
-					adornment.SecondaryDown = selected && ImGui::IsMouseDown(ImGuiMouseButton_Right);
-					adornment.Moved =
-						ImGui::GetIO().MouseDelta.x != 0.0f || ImGui::GetIO().MouseDelta.y != 0.0f;
-					adornment.Inside = panel.ContainsPanel(glm::vec2(mouse.x, mouse.y));
+					adornment.PrimaryDown = pointer.Down;
+					adornment.SecondaryDown = pointer.SecondaryDown;
+					adornment.Moved = pointerMoved;
+					adornment.Inside = panel.ContainsPanel(glm::vec2(panelPointer.x, panelPointer.y));
 					const std::span<const engine::gui::GuiEvent> routed =
 						AdornmentRouters[index].Update(store, adornment, 0.1f);
 					events.insert(events.end(), routed.begin(), routed.end());
@@ -3378,6 +3405,7 @@ namespace studio {
 		// hover and press shades behave while authoring, and there is no VM to
 		// tell. That is the same split `RunMode` already draws everywhere else.
 		DeliverViewportGuiEvents(shown, events);
+		DrawScriptInputNotice(index);
 	}
 
 	size_t Editor::PluginOverlayViewport(WorldId world) {
@@ -3486,6 +3514,13 @@ namespace studio {
 		engine::scene::ControllerState pad;
 		for (const auto &[from, to] : NAVIGATION_PAD)
 			if (pressed(from)) pad.Slots[0].Buttons |= 1u << static_cast<uint8_t>(to);
+		// A script's keys and text reach the interface as the person's do.
+		const engine::input::PresentationInput *scripted =
+			shown == PlayedInput->AutomatedWorld ? &PlayedInput->Scripted.PendingPresentation() : nullptr;
+		if (scripted != nullptr) {
+			keys.insert(keys.end(), scripted->KeyPresses.begin(), scripted->KeyPresses.end());
+			pad.Slots[0].Buttons |= scripted->PressedControllerButtons[0];
+		}
 
 		std::vector<engine::gui::GuiEvent> events;
 		Universe->Enter(shown, [&](Store &store) {
@@ -3513,6 +3548,8 @@ namespace studio {
 					edit(engine::input::PresentationEditKind::CaretLeft);
 				else if (ImGui::IsKeyPressed(ImGuiKey_RightArrow, true))
 					edit(engine::input::PresentationEditKind::CaretRight);
+				if (scripted != nullptr)
+					edits.insert(edits.end(), scripted->Edits.begin(), scripted->Edits.end());
 			}
 
 			// Cancel belongs to a box this viewport shows. A box focused through

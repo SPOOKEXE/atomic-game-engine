@@ -77,6 +77,12 @@ needs it too. These stay out of a replica:
   `input::KeyOf`. Do not branch on `event.key.key` elsewhere. Escape releasing a focused text box is the exception.
   `tests/Actions.cpp` checks that every action has a name and a binding.
 
+- The controls page (`ControlsMenu`) edits the interface world's `InputActions` and nothing else, and
+  `ProfileKeeper` saves what changed. `Input.ReleaseAll()` runs while the menu is open, but not while the page
+  listens for a control: the capture has to hear the press.
+- A run with `--headless`, `--frames` or `--profile-seconds` reads no profile, so a capture or a benchmark does not
+  depend on whose machine it runs on.
+
 ## Order in the frame
 
 1. The swapchain wait comes before input is read, or every frame is drawn from input one frame old.

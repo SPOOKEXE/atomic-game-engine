@@ -2082,6 +2082,7 @@ namespace engine::script {
 			bound.Signals.DropCallback(reference);
 			bound.Tasks.Cancel(reference);
 			bound.Actions.DropCallback(reference);
+			bound.Devices.DropCallback(reference);
 			bound.Subscriptions.DropCallback(reference);
 			bound.Scopes.DropCallback(static_cast<uint64_t>(reference));
 			bound.WaitTicks.erase(reference);

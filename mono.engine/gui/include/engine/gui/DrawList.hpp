@@ -56,6 +56,14 @@ namespace engine::gui {
 
 		// A run of text inside `Bounds`, aligned by the two alignment fields.
 		Text,
+
+		// The place in paint order of the particles whose emitter is `Source`.
+		// They move every frame and the list does not, so a painter that draws
+		// them is handed them beside it. One with no particles draws nothing.
+		// `Bounds`, `Rotation` and `CornerRadius` are the parent's.
+		//
+		// @since v0.28
+		Particles,
 	};
 
 	// Structural paint boundaries. They describe work which must be isolated by

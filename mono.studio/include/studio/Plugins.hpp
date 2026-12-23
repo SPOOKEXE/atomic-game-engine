@@ -304,6 +304,7 @@ namespace studio {
 		MoveMode,
 		RotateMode,
 		ScaleMode,
+		PaintMaskMode,
 		SnapToggle,
 		SnapDistance,
 		SnapDegrees,

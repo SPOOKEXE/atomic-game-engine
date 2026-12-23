@@ -341,10 +341,12 @@ namespace engine::graph {
 					ParseLayerPoint(row.Key.Text(), place->Point);
 					continue;
 				}
-				if (row.Kind != EditKind::Reads && row.Kind != EditKind::Writes &&
-					(row.Kind != EditKind::Set || (row.Name.IsValid() && row.Name != edit.Name)))
+				// A setting for a node by its name, such as one inside a composite, may stand
+				// between the rows.
+				if (row.Kind != EditKind::Reads && row.Kind != EditKind::Writes && row.Kind != EditKind::Set)
 					break;
-				if (row.Kind == EditKind::Set && row.Key == core::Name(COMPOSITE_GRAPH_SETTING))
+				if (row.Kind == EditKind::Set && (!row.Name.IsValid() || row.Name == edit.Name) &&
+					row.Key == core::Name(COMPOSITE_GRAPH_SETTING))
 					graph = core::Name(row.Value);
 				body.push_back(row);
 			}

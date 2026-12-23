@@ -41,6 +41,8 @@ const uint RAY_CUTOUT = 8u;
 const uint RAY_PIXELATED = 16u;
 // Its triangles are in the light list, so a surface may be sampled directly.
 const uint RAY_LISTED = 32u;
+// A box of plants: `Emission.w` is how much leaf a cubic metre of it has.
+const uint RAY_HAZE = 64u;
 
 layout(set = 0, binding = RAY_SCENE_BUFFER + 0, std430) readonly buffer RayInstanceNodes { RayNode Data[]; } instanceNodes;
 layout(set = 0, binding = RAY_SCENE_BUFFER + 1, std430) readonly buffer RayInstances { RayInstance Data[]; } rayInstances;
@@ -230,6 +232,23 @@ bool TraceScene(vec3 origin, vec3 direction, float nearest, float farthest, uint
 		if (!waiting) return found;
 	}
 	return found;
+}
+
+// The part of a ray inside the box of plants it hit: from where, and for how long.
+// Nothing for the far side of a box the ray came into from outside, which its near
+// side has answered for.
+vec2 RayHazeSpan(uint held, float hit, vec3 origin, vec3 direction) {
+	RayInstance instance = rayInstances.Data[held];
+	vec3 offset = origin - instance.Position.xyz, from, along;
+	for (int axis = 0; axis < 3; ++axis) {
+		from[axis] = dot(instance.Rows[axis].xyz, offset) + instance.Rows[axis].w;
+		along[axis] = dot(instance.Rows[axis].xyz, direction);
+	}
+	vec3 over = RayInverse(along), one = (-0.5 - from) * over, two = (0.5 - from) * over;
+	vec3 low = min(one, two), high = max(one, two);
+	float enters = max(low.x, max(low.y, low.z)), leaves = min(high.x, min(high.y, high.z));
+	if (enters <= 0.0) return vec2(0.0, max(leaves, 0.0));
+	return abs(hit - enters) <= abs(hit - leaves) ? vec2(enters, max(leaves - enters, 0.0)) : vec2(hit, 0.0);
 }
 
 // A mesh-space normal in the world.

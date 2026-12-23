@@ -215,4 +215,24 @@ TEST_CASE("an effect's events are read, dragged, added and undone on the timelin
 	CHECK(view.Position > 0.5);
 	(void)apply({.What = EffectTimelineAction::Kind::Stop});
 	CHECK_FALSE(read().Playing);
+
+	// An effect in an element is offered the 2D emitters beside it, and bursts one.
+	Entity twinkles;
+	universe.Enter(world, [&](Store &store) {
+		const auto make = [&](const char *type, const char *name, Entity parent) {
+			const Entity child = store.CreateInstance(engine::ecs::Classes::Find(Name(type)), name);
+			REQUIRE(store.SetParent(child, parent));
+			return child;
+		};
+		const Entity screen = make("ScreenGui", "Hud", store.ParentOf(effect));
+		const Entity card = make("Frame", "Card", screen);
+		REQUIRE(store.SetParent(effect, card));
+		twinkles = make("ParticleEmitter2D", "Twinkles", card);
+	});
+	view = read();
+	REQUIRE(view.Targets.size() == 3);
+	CHECK(view.Targets.back().first == twinkles);
+	const Entity added = apply({.What = EffectTimelineAction::Kind::Add, .Subject = twinkles});
+	CHECK(event(added).Duration == 0.0f);
+	CHECK(read().Rows.back().Kind == "ParticleEmitter2D");
 }

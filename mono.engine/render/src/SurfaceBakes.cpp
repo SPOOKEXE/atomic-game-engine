@@ -2,6 +2,7 @@
 #include "RendererState.hpp"
 #include "pipeline/RenderCounters.hpp"
 #include "resources/MaterialSamplerAdmission.hpp"
+#include "resources/ShaderAdmission.hpp"
 
 #include <engine/assets/ContentHash.hpp>
 #include <engine/core/Log.hpp>
@@ -29,14 +30,18 @@ namespace engine::render {
 		const auto hash = assets::Hasher::Of(std::as_bytes(spirv));
 		auto &held = BakePipelines[ShaderVariantKey(name, owner)];
 		if (held.Pipeline != nullptr && held.CodeHash == hash) return true;
+		if (const auto refused = AdmitShaderSlots(spirv, ShaderStage::Fragment, SURFACE_FRAGMENT_SLOTS)) {
+			ENGINE_ERROR("bake '{}': {}", name.Text(), *refused);
+			return false;
+		}
 		SDL_GPUShaderCreateInfo info{};
 		info.code = reinterpret_cast<const Uint8 *>(spirv.data());
 		info.code_size = spirv.size() * sizeof(uint32_t);
 		info.entrypoint = Binary.EntryPoint;
 		info.format = Binary.Format;
 		info.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
-		info.num_samplers = SURFACE_FRAGMENT_SAMPLERS;
-		info.num_uniform_buffers = 3;
+		info.num_samplers = SURFACE_FRAGMENT_SLOTS.Samplers;
+		info.num_uniform_buffers = SURFACE_FRAGMENT_SLOTS.Uniforms;
 		SDL_GPUShader *fragment =
 			Binary.Form == resources::ShaderForm::Msl ? nullptr : SDL_CreateGPUShader(Device, &info);
 		if (fragment == nullptr) {

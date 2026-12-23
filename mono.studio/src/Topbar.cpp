@@ -319,6 +319,7 @@ namespace studio {
 		toggle("Windows", "Script", "Scripting", &ShowScripting);
 		toggle("Windows", "Script", "Call Stack", &ShowCallStack);
 		toggle("Windows", "Script", "Breakpoints", &ShowBreakpointsWatch);
+		toggle("Windows", "Script", "Breakpoint History", &ShowBreakpointHistory);
 		toggle("Windows", "Script", "Debugger", &ShowDebugger);
 
 		toggle("Windows", "Render", "Render Pipeline", &ShowRenderPipeline);
@@ -332,8 +333,13 @@ namespace studio {
 		toggle("Windows", "Engine", "DataStore Config", &ShowDataStores);
 		toggle("Windows", "Engine", "DataStore Editor", &ShowDatasets);
 		toggle("Windows", "Engine", "Localization", &ShowLocalization);
+		toggle("Windows", "Engine", "Input Actions", &ShowInputActions);
 		toggle("Windows", "Engine", "World Streaming", &ShowWorldStreaming);
+		toggle("Windows", "Engine", "Foliage", &ShowFoliage);
+		toggle("Windows", "Engine", "Virtual Devices", &ShowVirtualDevices);
+		toggle("Windows", "Engine", "Vegetation", &ShowVegetation);
 		toggle("Windows", "Engine", "Physics Settings", &ShowPhysicsSettings);
+		toggle("Windows", "Engine", "Surface Masks", &ShowSurfaceMasks);
 		toggle("Windows", "Engine", "Network", &ShowNetwork);
 		toggle("Windows", "Engine", "Team Create", &ShowTeamCreate);
 		toggle("Windows", "Engine", "Team Chat", &ShowTeamChat);

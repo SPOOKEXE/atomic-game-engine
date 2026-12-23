@@ -984,7 +984,9 @@ TEST_CASE("a baked graph is drawn from its bake until its text moves", "[render]
 	engine::render::BakedPrograms programs;
 	REQUIRE_FALSE(engine::render::ReadBakedPrograms(arrived, programs));
 	const auto isBaked = [&programs](const std::vector<uint32_t> &words) {
-		return std::ranges::any_of(programs, [&](const auto &program) { return program.second == words; });
+		return std::ranges::any_of(programs, [&](const auto &program) {
+			return program.second.SpirV == words;
+		});
 	};
 
 	const Name asset("Dissolve.ashader"), owner("dissolve-world");
@@ -1030,6 +1032,30 @@ TEST_CASE("a baked graph is drawn from its bake until its text moves", "[render]
 	CHECK(library.Refresh(world.Held, owner) == 0);
 	REQUIRE(SetShaderSource(world.Held, world.Graph, "node a = add uv normal\n"));
 	CHECK(engine::render::BakeMaterialGraph(world.Held, world.Graph, compiler).Error.starts_with("1: "));
+
+	// A program filed under another stage's text is not taken for it.
+	engine::assets::ShaderData misfiled = arrived;
+	const auto vertex = compiler.Compile(
+		"#version 450\nvoid main() { gl_Position = vec4(0.5); }\n", engine::render::ShaderStage::Vertex, "v"
+	);
+	REQUIRE_FALSE(vertex.Failed);
+	for (engine::assets::ShaderVariant &variant : misfiled.Variants) {
+		engine::core::ByteWriter words;
+		for (const uint32_t word : vertex.SpirV)
+			words.WriteUInt32(word);
+		variant.Stage = "vertex";
+		variant.Payloads.front().Bytes = words.TakeBytes();
+	}
+	REQUIRE(SetShaderSource(world.Held, world.Graph, DISSOLVE));
+	const Name again = world.ShaderOf(0);
+	const auto misfile = library.InstallBaked(asset, misfiled, owner);
+	INFO(misfile.value_or(""));
+	REQUIRE_FALSE(misfile);
+	(void)library.Refresh(world.Held, owner);
+	REQUIRE(library.Find(again, owner) != nullptr);
+	CHECK(library.Find(again, owner)->Error.empty());
+	CHECK(library.Find(again, owner)->SpirV != vertex.SpirV);
+
 	arrived.ShaderAbi = "atomic.material.v1";
 	CHECK(library.InstallBaked(asset, arrived, owner));
 }

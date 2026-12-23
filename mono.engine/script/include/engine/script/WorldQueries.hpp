@@ -12,10 +12,18 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <vector>
+
+namespace engine::ecs {
+	class Store;
+}
+namespace engine::physics {
+	struct ColliderHit;
+}
 
 namespace engine::script {
 	struct ServiceMethod;
@@ -77,6 +85,9 @@ namespace engine::script {
 
 	// The most instances one batch of overlaps may ask for between them.
 	inline constexpr size_t MAXIMUM_SCRIPT_BATCH_PARTS = 65536;
+
+	// What a script is told about a hit. No hit is one with no instance.
+	ScriptHit ReportedHit(const ecs::Store &store, const std::optional<physics::ColliderHit> &hit);
 
 	// The queries installed on `workspace` in both VMs.
 	std::span<const ServiceMethod> WorkspaceQueryMethods();

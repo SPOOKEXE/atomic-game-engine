@@ -105,6 +105,29 @@ namespace engine::scene {
 		return true;
 	}
 
+	bool SetLocalReveal(ecs::Store &store, ecs::Entity instance, float share) {
+		const ecs::ClassId basePart = ecs::Classes::Find(core::Name("BasePart"));
+		if (!store.Alive(instance) || !basePart.IsValid() ||
+			!ecs::Classes::IsA(store.ClassOf(instance), basePart))
+			return false;
+		const LocalReveal *row = store.Get<LocalReveal>(instance);
+		if (share == 0.0f || !std::isfinite(share)) {
+			if (row != nullptr) store.Remove<LocalReveal>(instance);
+			return true;
+		}
+		share = std::clamp(share, -1.0f, 1.0f);
+		// What is drawn follows the row's arrival, so one that says 0 is made again.
+		if (row != nullptr && row->Share == 0.0f) {
+			store.Remove<LocalReveal>(instance);
+			row = nullptr;
+		}
+		if (row == nullptr)
+			store.Set(instance, LocalReveal{share});
+		else if (row->Share != share)
+			store.GetMutable<LocalReveal>(instance)->Share = share;
+		return true;
+	}
+
 	float VolumeOf(const Collider &collider, const CollisionShapes *shapes) {
 		// Half-extents, as everywhere else in this module - `InverseInertiaOf`
 		// reads the same field the same way.
