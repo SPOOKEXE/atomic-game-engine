@@ -2,8 +2,10 @@
 
 // What `ShardCrossing.cpp` asks of the lists `CellSimulation.cpp` keeps.
 
+#include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Entity.hpp>
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -13,6 +15,11 @@ namespace engine::ecs {
 }
 
 namespace engine::scene {
+	// What a neighbour sends may hold anything, and a body at no place breaks physics.
+	inline bool IsFiniteVector(const core::Vector3 &value) {
+		return std::isfinite(value.X) && std::isfinite(value.Y) && std::isfinite(value.Z);
+	}
+
 	// Subtrees that joints connect and that are past the border of this shard.
 	struct LeavingSet {
 		// The shard whose cells they are in.
@@ -23,4 +30,32 @@ namespace engine::scene {
 	// Hands over the sets the last step found, by the handle that leads each. One that
 	// is not taken after all is found again some ticks later.
 	void TakeLeavingSets(ecs::Store &store, size_t most, std::vector<LeavingSet> &out);
+
+	// Takes instances that are live here out, with all that is under them. Their handles
+	// are left taken and empty.
+	void WithdrawInstances(ecs::Store &store, const std::vector<ecs::Entity> &handles);
+
+	// A subtree as a ghost would hold it.
+	struct KeptCopy {
+		ecs::Entity Parent;
+		// The root and everything under it.
+		std::vector<ecs::Entity> Rows;
+		std::vector<std::byte> Bytes;
+	};
+	// Copies a subtree that is about to be sealed.
+	//
+	// @return False for one that is never shown past a border.
+	bool CopyForGhost(const ecs::Store &store, ecs::Entity root, KeptCopy &out);
+	// Leaves that copy in the place of what was sealed, or whoever looks from here would
+	// miss it until its new owner shows it. It goes when that shard does not within a
+	// second.
+	void LeaveGhost(ecs::Store &store, const KeptCopy &copy, uint32_t owner);
+	// Shows these to the neighbours as something new.
+	void ShowAgain(ecs::Store &store, const std::vector<ecs::Entity> &handles);
+
+	// Whether this shard was ever told all that another one has near the border.
+	bool SeesShard(const ecs::Store &store, uint32_t shard);
+
+	// Gives up handles that have no row here any more, but not those this store mints.
+	void ForgetInstances(ecs::Store &store, const std::vector<ecs::Entity> &handles);
 }

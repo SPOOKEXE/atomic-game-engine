@@ -8,6 +8,7 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/scene/streaming/ShardCrossing.hpp>
+#include <engine/scene/streaming/ShardGhosts.hpp>
 #include <engine/scene/streaming/StreamingRegions.hpp>
 #include <engine/scene/streaming/WorldShard.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
@@ -25,44 +26,12 @@ namespace engine::scene {
 		using ecs::Entity;
 		using ecs::NULL_ENTITY;
 
-		bool IsFinite(const core::Vector3 &value) {
-			return std::isfinite(value.X) && std::isfinite(value.Y) && std::isfinite(value.Z);
-		}
-
 		std::vector<Entity> EntitiesOf(const std::vector<uint64_t> &handles) {
 			std::vector<Entity> entities;
 			entities.reserve(handles.size());
 			for (const uint64_t handle : handles)
 				entities.push_back(Entity{handle});
 			return entities;
-		}
-
-		// Gives up handles that have no row here any more. Those this store mints stay
-		// taken, or it would give the index of a body that lives elsewhere to a new one.
-		void Forget(ecs::Store &store, const std::vector<Entity> &handles) {
-			std::vector<Entity> free;
-			for (const Entity handle : handles)
-				if (ecs::Store::HandleBlockOf(handle) != store.HandleBlock()) free.push_back(handle);
-			store.DiscardShelved(free);
-		}
-
-		// Takes out whatever of a set is live here, which a shard that went back in time
-		// still has.
-		void Withdraw(ecs::Store &store, const std::vector<Entity> &handles) {
-			std::unordered_set<uint64_t> named;
-			for (const Entity handle : handles)
-				named.insert(handle.Id);
-			std::vector<Entity> roots;
-			for (const Entity handle : handles)
-				if (store.Alive(handle) && store.ClassOf(handle).IsValid() &&
-					!named.contains(store.ParentOf(handle).Id))
-					roots.push_back(handle);
-			for (const Entity root : roots) {
-				// Alive no more when it was below another one of them.
-				if (!store.Alive(root) || !store.ClassOf(root).IsValid()) continue;
-				core::ByteWriter unread;
-				if (!store.Shelve({&root, 1}, unread)) store.DestroyInstance(root);
-			}
 		}
 
 		void Admitted(ecs::Store &store, const std::vector<Entity> &handles, const std::vector<Entity> &roots) {
@@ -85,6 +54,34 @@ namespace engine::scene {
 		}
 	}
 
+	// Gives up handles that have no row here any more. Those this store mints stay
+	// taken, or it would give the index of a body that lives elsewhere to a new one.
+	void ForgetInstances(ecs::Store &store, const std::vector<Entity> &handles) {
+		std::vector<Entity> free;
+		for (const Entity handle : handles)
+			if (ecs::Store::HandleBlockOf(handle) != store.HandleBlock()) free.push_back(handle);
+		store.DiscardShelved(free);
+	}
+
+	// Takes out whatever of a set is live here, which a shard that went back in time
+	// still has.
+	void WithdrawInstances(ecs::Store &store, const std::vector<Entity> &handles) {
+		std::unordered_set<uint64_t> named;
+		for (const Entity handle : handles)
+			named.insert(handle.Id);
+		std::vector<Entity> roots;
+		for (const Entity handle : handles)
+			if (store.Alive(handle) && store.ClassOf(handle).IsValid() &&
+				!named.contains(store.ParentOf(handle).Id))
+				roots.push_back(handle);
+		for (const Entity root : roots) {
+			// Alive no more when it was below another one of them.
+			if (!store.Alive(root) || !store.ClassOf(root).IsValid()) continue;
+			core::ByteWriter unread;
+			if (!store.Shelve({&root, 1}, unread)) store.DestroyInstance(root);
+		}
+	}
+
 	void SealLeavingSets(ecs::Store &store, size_t bytes, std::vector<world::ShardOffer> &out) {
 		namespace limits = world::shard_transfer_limits;
 		if (!store.HasResource<WorldShard>()) return;
@@ -102,12 +99,17 @@ namespace engine::scene {
 				offer.Handles.push_back(root.Id);
 				store.EachDescendant(root, [&](Entity below) { offer.Handles.push_back(below.Id); });
 			}
+			std::vector<KeptCopy> copies;
+			for (const Entity root : set.Roots)
+				if (KeptCopy copy; CopyForGhost(store, root, copy)) copies.push_back(std::move(copy));
 			core::ByteWriter writer;
 			const bool sealed = offer.Handles.size() <= limits::HANDLES && store.Shelve(set.Roots, writer);
 			if (sealed && writer.Size() <= limits::BYTES) {
 				offer.Payload = writer.TakeBytes();
 				used += offer.Payload.size() + offer.Handles.size() * sizeof(uint64_t);
 				store.ResourceMutable<WorldShard>()->Sealed.push_back({offer.Handles, offer.Payload});
+				for (const KeptCopy &copy : copies)
+					LeaveGhost(store, copy, set.To);
 				out.push_back(std::move(offer));
 				continue;
 			}
@@ -129,6 +131,8 @@ namespace engine::scene {
 		auto *shard = store.ResourceMutable<WorldShard>();
 		if (shard == nullptr || shard->Sealed.empty()) return;
 		for (const SealedSet &set : std::exchange(shard->Sealed, {})) {
+			// The ghosts it left.
+			WithdrawInstances(store, EntitiesOf(set.Handles));
 			core::ByteReader reader(set.Bytes);
 			std::vector<Entity> roots;
 			if (!store.Unshelve(reader, roots)) ENGINE_ERROR("shard: a set was lost at the border");
@@ -138,9 +142,12 @@ namespace engine::scene {
 	bool TakeShardTransfer(ecs::Store &store, const world::ShardTransfer &transfer) {
 		if (!store.HasResource<WorldShard>()) return false;
 		ENGINE_PROFILE_CAT("scene.TakeShardTransfer", core::ProfileCategory::ECS);
-		const std::vector<Entity> handles = EntitiesOf(transfer.Handles);
+		std::vector<Entity> handles = EntitiesOf(transfer.Handles);
+		// What has left stays to be seen from here.
+		if (!transfer.Arriving)
+			std::erase_if(handles, [&](Entity handle) { return store.Has<ShardGhost>(handle); });
 		// Whatever is live here is from before this entry, whichever way it went.
-		Withdraw(store, handles);
+		WithdrawInstances(store, handles);
 		if (transfer.Arriving) {
 			// Its own handles were kept for it, and whatever wrote on one meanwhile meant
 			// a body that was not here.
@@ -160,15 +167,16 @@ namespace engine::scene {
 			core::ByteReader reader(transfer.Payload);
 			std::vector<Entity> roots;
 			if (!store.Unshelve(reader, roots)) {
-				Forget(store, handles);
+				ForgetInstances(store, handles);
 				return false;
 			}
 			Admitted(store, handles, roots);
+			ShowAgain(store, handles);
 			core::Metrics::Count("shard.crossings.in", 1.0);
 		} else {
 			auto &sealed = store.ResourceMutable<WorldShard>()->Sealed;
 			std::erase_if(sealed, [&](const SealedSet &set) { return set.Handles == transfer.Handles; });
-			Forget(store, handles);
+			ForgetInstances(store, handles);
 			if (transfer.Sequence != 0) core::Metrics::Count("shard.crossings.out", 1.0);
 		}
 		if (transfer.Sequence != 0) store.ResourceMutable<WorldShard>()->Applied = transfer.Sequence;
@@ -195,10 +203,10 @@ namespace engine::scene {
 			return false;
 		bool finite = true;
 		scratch.Each<const Transform>([&](Entity, const Transform &placed) {
-			finite = finite && IsFinite(placed.Frame.Position);
+			finite = finite && IsFiniteVector(placed.Frame.Position);
 		});
 		scratch.Each<const Motion>([&](Entity, const Motion &motion) {
-			finite = finite && IsFinite(motion.Linear) && IsFinite(motion.Angular);
+			finite = finite && IsFiniteVector(motion.Linear) && IsFiniteVector(motion.Angular);
 		});
 		return finite;
 	}

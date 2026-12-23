@@ -64,8 +64,8 @@ TEST_CASE("crates cross a border whose hosts are killed and none is lost or doub
 	const auto game = SaveTown(
 		"server-e2e-shard-crossings.agame",
 		[](Store &store, Entity workspace) {
-			// In a cell of the west half, so the other shard has none.
-			(void)Block(store, "home_only", workspace, {-50.0f, 10.0f, 10.0f}, {1.0f, 1.0f, 1.0f});
+			// Too far in the west for the other shard to have even a copy.
+			(void)Block(store, "home_only", workspace, {-2'000.0f, 10.0f, 10.0f}, {1.0f, 1.0f, 1.0f});
 			for (int row = 0; row < CRATES; row++) {
 				const float z = static_cast<float>(row) * 20.0f + 10.0f;
 				for (const float x : {-10.0f, 10.0f})

@@ -122,7 +122,10 @@ TEST_CASE("a loaded world becomes one shard and stops what no other one takes", 
 	home.Move(home.West, -2.0f);
 	CHECK_FALSE(home.Rests(home.West));
 	CHECK_FALSE(other.Rests(other.East));
+	// Nobody told it what ground there is, so it stops on the first centimetre.
 	other.Move(other.East, -0.5f);
+	CHECK(other.Rests(other.East));
+	other.Move(other.East, 2.0f);
 	CHECK_FALSE(other.Rests(other.East));
 	other.Move(other.East, -2.0f);
 	CHECK(other.Rests(other.East));

@@ -7,11 +7,13 @@
 #include <engine/scene/Sounds.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/streaming/ShardGhosts.hpp>
 #include <engine/scene/streaming/StreamingLeases.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/script/CharacterController.hpp>
 #include <engine/script/DataModel.hpp>
 #include <engine/script/InstanceShim.hpp>
+#include <engine/script/ShardCopies.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/script/Subtree.hpp>
 #include <engine/world/CellGrid.hpp>
@@ -414,6 +416,12 @@ namespace engine::script {
 			return 1;
 		}
 
+		// Raises for what another shard owns, with its name.
+		void RaiseForShardCopy(lua_State *state, const Store &store, Entity instance) {
+			if (scene::IsGhost(store, instance))
+				luaL_errorL(state, "%s", ShardCopyRefusal(store, instance).c_str());
+		}
+
 		// Writes the value at index three to a property `InstanceNewIndex`
 		// has found on a live instance.
 		void WriteInstancePropertyFrom(
@@ -428,6 +436,7 @@ namespace engine::script {
 				luaL_errorL(state, "'%s' is read-only", field);
 			}
 			RequirePropertyAccess(state, property);
+			RaiseForShardCopy(state, store, instance);
 
 			// The write half of the same exception - see the getter above.
 			// `luaL_checklstring` rather than `luaL_checkstring`, so an embedded
@@ -773,6 +782,7 @@ namespace engine::script {
 				luaL_errorL(state, "could not create a '%s'", className);
 			}
 			if (created.Failure == InstanceCreateFailure::ParentRefused) {
+				RaiseForShardCopy(state, store, parent);
 				luaL_errorL(state, "could not parent the new '%s'", className);
 			}
 

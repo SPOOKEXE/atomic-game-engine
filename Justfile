@@ -3552,6 +3552,23 @@ shard-tick-bench samples="31":
     cmake --build --preset bench --target bench_server server
     ./.cache/build/bench/bench/bench_server --suite server.bench.shardtick --samples {{samples}}
 
+# What a thousand moving bodies near a border between two shards cost a tick, and how
+# many bytes they are.
+[group('bench-engine')]
+[doc("What a thousand moving bodies near a border between two shards cost a tick.")]
+shard-ghosts-bench samples="31":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_game
+    ./.cache/build/bench/bench/bench_game --suite engine.game.bench.shardghosts --samples {{samples}}
+
+# One busy town on one host, and cut over two.
+[group('bench-engine')]
+[doc("What a tick of one busy town costs on one host, and cut over two.")]
+shard-town-bench samples="31":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_server server
+    ./.cache/build/bench/bench/bench_server --suite server.bench.shardtown --samples {{samples}}
+
 # What 63 thousand, 250 thousand and a million instances in streaming cells cost a
 # server each tick while its players are in a few of them.
 [group('bench')]

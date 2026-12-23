@@ -1,6 +1,7 @@
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/streaming/ShardGhosts.hpp>
 #include <engine/scene/streaming/ShardPassenger.hpp>
 #include <engine/scene/streaming/StreamingRegions.hpp>
 #include <engine/scene/streaming/WorldShard.hpp>
@@ -56,7 +57,7 @@ namespace engine::scene {
 	}
 
 	bool IsHere(const ecs::Store &store, ecs::Entity instance) {
-		return store.Alive(instance) && store.ClassOf(instance).IsValid();
+		return store.Alive(instance) && store.ClassOf(instance).IsValid() && !store.Has<ShardGhost>(instance);
 	}
 
 	bool IsSealed(const ecs::Store &store, ecs::Entity instance) {

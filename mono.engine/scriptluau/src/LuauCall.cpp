@@ -34,6 +34,7 @@
 #include <engine/script/EcsInstanceMethods.hpp>
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/ScriptCall.hpp>
+#include <engine/script/ShardCopies.hpp>
 #include <engine/script/Subtree.hpp>
 #include <engine/script/WorldQueries.hpp>
 
@@ -1267,6 +1268,8 @@ namespace engine::script {
 				RequireWorldWritable(state, name);
 
 			LuauCall call(state);
+			if (const std::string refusal = ShardCopyRefusal(call.World(), call.Subject(), name); !refusal.empty())
+				call.Raise(refusal.c_str());
 			NeutralInstanceMethods()[static_cast<size_t>(row)].Function(call);
 
 			// **A yield is the return and cannot be anything else**, which is the

@@ -6,6 +6,7 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/portals/BodyIdentity.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
+#include <engine/scene/streaming/ShardGhosts.hpp>
 #include <engine/scene/streaming/StreamingRegions.hpp>
 #include <engine/scene/streaming/WorldShard.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
@@ -109,7 +110,12 @@ namespace engine::game {
 			if (store.HandleBlock() != block) StartRun(store, block);
 			auto *newer = store.ResourceMutable<scene::WorldShard>();
 			newer->Table = table;
-			return newer->Authored;
+			const uint64_t opened = newer->Authored;
+			if (!scene::OpenShardGhosts(store)) {
+				error = "the world cannot look past its border";
+				return std::nullopt;
+			}
+			return opened;
 		}
 
 		if (!scene::StreamingSettingsOf(store).Enabled) {
@@ -162,6 +168,10 @@ namespace engine::game {
 				store.Set(row, script::Disabled{});
 		}
 		store.SetResource(scene::WorldShard{table, shard, authored, spawn, pad, 0, {}});
+		if (!scene::OpenShardGhosts(store)) {
+			error = "the world cannot look past its border";
+			return std::nullopt;
+		}
 		// Stands the copies still before anything can move them.
 		scene::StepCellSimulation(store, {});
 		return authored;

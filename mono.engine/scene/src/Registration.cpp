@@ -2885,6 +2885,12 @@ namespace engine::scene {
 		 "On a `Player` in a shard: the secret its client claims it with in the next shard, whether the "
 		 "client can go there yet, and the last input it had. Saved and never sent.",
 		 true},
+		{"scene.ShardGhost",
+		 "On every instance of a copy that a shard holds of what is past its border: the shard that has "
+		 "the real one. Saved and never sent."},
+		{"scene.ShardNeighbours",
+		 "Resource: what a shard last told and heard from each of its neighbours about what is near the "
+		 "border. Neither saved nor sent."},
 		{"scene.LocalTransparency",
 		 "A per-viewer override of `Visual::Transparency`, written only through `SetLocalTransparency`, "
 		 "that fades a part standing between the camera and what it is watching.",

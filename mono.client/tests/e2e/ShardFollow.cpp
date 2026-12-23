@@ -45,7 +45,8 @@ namespace {
 
 	constexpr int CROSSINGS = 20;
 
-	// Walks to one side, turns round there, and says at each border what it still knows:
+	// Walks to one side until it sees the mark there and the other one is out of range,
+	// turns round, and says each time what it still knows:
 	// how often it turned, how often it was started, and what came and went meanwhile.
 	constexpr const char *WALK = R"(
 local player = game:GetService("Players").LocalPlayer
@@ -64,12 +65,12 @@ game:GetService("RunService").Heartbeat:Connect(function()
 	local here = root.Position
 	local seen = workspace:FindFirstChild(side > 0 and "east" or "west")
 	local other = workspace:FindFirstChild(side > 0 and "west" or "east")
-	if here.X * side > 3 and seen and not other then
+	if here.X * side > 12 and seen and not other then
 		side = -side
 		turns += 1
 		print("walk-turn", turns, came, went)
 	end
-	local way = Vector3.new(side * 5 - here.X, 0, 10 - here.Z)
+	local way = Vector3.new(side * 14 - here.X, 0, 10 - here.Z)
 	player:Move(way.Magnitude > 0.5 and way.Unit or Vector3.zero, false)
 end)
 )";
@@ -143,6 +144,10 @@ TEST_CASE("[client] a client keeps its world while its player changes shard twen
 		(void)scene::InstallServices(store);
 		const ecs::Entity streaming = scene::WorldStreamingServiceOf(store);
 		Put(store, streaming, "CellSize", core::Vector3{20.0f, 20.0f, 20.0f});
+		// So near that each side is out of range from the other one.
+		Put(store, streaming, "StreamingRange", 12.0f);
+		Put(store, streaming, "LeaveRange", 12.0f);
+		Put(store, streaming, "GraceSeconds", 0.0f);
 		Put(store, streaming, "Enabled", true);
 		for (int cell = -2; cell < 2; cell++)
 			Block(
@@ -150,11 +155,11 @@ TEST_CASE("[client] a client keeps its world while its player changes shard twen
 				"Part",
 				"floor",
 				{static_cast<float>(cell) * 20.0f + 10.0f, 1.0f, 10.0f},
-				{26.0f, 1.0f, 120.0f}
+				{20.0f, 1.0f, 120.0f}
 			);
 		Block(store, "SpawnLocation", "pad", {-12.0f, 1.1f, 10.0f}, {4.0f, 1.0f, 4.0f});
-		Block(store, "Part", "west", {-15.0f, 4.0f, 2.0f}, {1.0f, 1.0f, 1.0f});
-		Block(store, "Part", "east", {15.0f, 4.0f, 2.0f}, {1.0f, 1.0f, 1.0f});
+		Block(store, "Part", "west", {-30.0f, 4.0f, 2.0f}, {1.0f, 1.0f, 1.0f});
+		Block(store, "Part", "east", {30.0f, 4.0f, 2.0f}, {1.0f, 1.0f, 1.0f});
 		script::SourceCache sources;
 		sources.Set(core::Name("walk.luau"), WALK);
 		store.SetResource(sources);

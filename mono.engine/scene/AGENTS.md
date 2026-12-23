@@ -214,6 +214,8 @@ another world.
   handle is not used again. Each costs a slot until the shard starts again.
 - `ShardPassenger` on a `Player` is what the next shard has to know of its client. Its token is a secret, so it is saved
   and never replicated.
+- A row with `ShardGhost` is a copy of what another shard owns. Ask `IsHere` before you count, save, simulate or reward
+  anything, and `GhostOwnerOf` for the message to an author. Anything that writes rows from a script has to refuse a ghost.
 
 ## Check a change
 

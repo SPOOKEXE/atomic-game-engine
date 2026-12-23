@@ -15,6 +15,7 @@
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
+#include <engine/scene/streaming/ShardPassenger.hpp>
 #include <engine/scene/streaming/StreamingRegions.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/script/Instances.hpp>
@@ -54,7 +55,7 @@ namespace {
 
 	// What every crate runs. Its count is part of the world, so a copy has it. Every
 	// shard has the same `game.JobId`, so a script tells the halves apart by the block
-	// that stands at the far end of its own.
+	// that stands at the far end of its own, too far away for the other to have a copy.
 	constexpr const char *CRATE = R"(
 local MessagingService = game:GetService("MessagingService")
 local crate = script.Parent
@@ -181,7 +182,7 @@ end)
 			};
 			for (const bool east : {false, true}) {
 				const Entity end = Make(store, "Part", east ? "east_end" : "west_end", workspace);
-				Put(store, end, "Position", Vector3{east ? 610.0f : -610.0f, 10.0f, 10.0f});
+				Put(store, end, "Position", Vector3{east ? 3'010.0f : -3'010.0f, 10.0f, 10.0f});
 				Put(store, end, "Anchored", true);
 			}
 			for (int cell = -4; cell < 4; cell++)
@@ -310,7 +311,7 @@ end)
 			REQUIRE(
 				town.Driver.Worlds().Enter(town.Driver.Worlds().Find(shards[half].World), [&](Store &store) {
 					store.EachEntity([&](Entity row) {
-						if (Store::HandleBlockOf(row) != 0 || !store.ClassOf(row).IsValid()) return;
+						if (Store::HandleBlockOf(row) != 0 || !scene::IsHere(store, row)) return;
 						auto &list =
 							scene::CellRootOf(store, row) != ecs::NULL_ENTITY ? inCells[half] : outside[half];
 						list.emplace(row.Id, std::string(store.InstanceNameOf(row).Text()));

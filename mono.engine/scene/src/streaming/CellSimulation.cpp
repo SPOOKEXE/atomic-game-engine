@@ -15,6 +15,7 @@
 #include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/scene/streaming/PortalInterest.hpp>
+#include <engine/scene/streaming/ShardGhosts.hpp>
 #include <engine/scene/streaming/ShardPassenger.hpp>
 #include <engine/scene/streaming/StreamingLeases.hpp>
 #include <engine/scene/streaming/StreamingRegions.hpp>
@@ -158,7 +159,7 @@ namespace engine::scene {
 			out.Lasting.clear();
 			std::vector<std::pair<Entity, Entity>> found;
 			const auto take = [&](Entity row) {
-				if (store.Has<OutsideWorld>(row)) return;
+				if (store.Has<OutsideWorld>(row) || store.Has<ShardGhost>(row)) return;
 				if (const Entity root = StreamedRootOf(store, row); root != NULL_ENTITY)
 					found.emplace_back(root, row);
 				else
@@ -248,7 +249,7 @@ namespace engine::scene {
 				// What was moved or copied out of a resting subtree goes on.
 				std::vector<Entity> strays;
 				store.Each<const Suspended>([&](Entity row, const Suspended &) {
-					if (OwnerOf(out, row) == nullptr) strays.push_back(row);
+					if (OwnerOf(out, row) == nullptr && !store.Has<ShardGhost>(row)) strays.push_back(row);
 				});
 				for (const Entity row : strays)
 					store.Remove<Suspended>(row);
@@ -510,7 +511,13 @@ namespace engine::scene {
 					}
 					if (std::exchange(led[set], uint8_t{1}) != 0) continue;
 					const std::optional<uint32_t> to = ShardPast(shard, subtree, Cells[at]);
-					if (!to) continue;
+					if (!to) {
+						// Past the border, on ground this shard was not told of yet.
+						if (Cells[at] != NOWHERE && IsForeign(shard, Cells[at]) &&
+							!SeesShard(Store, shard.Table.OwnerOf(Cells[at], Space).Shard))
+							runs[set] = 0;
+						continue;
+					}
 					if (ready[set] != ANYWHERE && ready[set] != *to + 1) {
 						runs[set] = 0;
 						continue;
@@ -975,6 +982,7 @@ namespace engine::scene {
 
 				std::vector<std::vector<Entity>> roots(leaving.size());
 				EachStreamedRoot(Store, [&](Entity root) {
+					if (Store.Has<ShardGhost>(root)) return;
 					const auto *member = Store.Get<CellMember>(root);
 					std::optional<CellCoordinate> cell;
 					const auto at = std::lower_bound(
@@ -1372,6 +1380,7 @@ namespace engine::scene {
 		if (active) activities = std::move(*store.ResourceMutable<CellActivities>());
 		CellStep step{store, subtrees, activities, host, settings, std::move(regions)};
 		AppendSimulationInterest(store, settings, host.Viewed, step.Sources);
+		AppendShardVisitors(store, step.Sources);
 		step.Ask();
 		(void)step.Regroup();
 		RefreshSubtrees(store, subtrees);

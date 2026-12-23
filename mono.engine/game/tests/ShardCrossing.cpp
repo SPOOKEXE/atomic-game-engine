@@ -18,6 +18,7 @@
 #include <engine/scene/portals/BodyIdentity.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/scene/streaming/ShardCrossing.hpp>
+#include <engine/scene/streaming/ShardGhosts.hpp>
 #include <engine/scene/streaming/StreamingRegions.hpp>
 #include <engine/scene/streaming/WorldShard.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
@@ -135,7 +136,7 @@ namespace {
 			if (shard == nullptr || store.Time().Tick % 8 != 0) return;
 			std::vector<Entity> made;
 			store.Each<const scene::BodyIdentity>([&](Entity body, const scene::BodyIdentity &identity) {
-				if (identity.Key.High != AUTHORED) made.push_back(body);
+				if (identity.Key.High != AUTHORED && !scene::IsGhost(store, body)) made.push_back(body);
 			});
 			for (size_t at = 0; at + MADE < made.size(); at++)
 				store.DestroyInstance(made[at]);
@@ -215,6 +216,7 @@ namespace {
 						seen.clear();
 						live.Each<const scene::BodyIdentity>(
 							[&](Entity body, const scene::BodyIdentity &identity) {
+								if (scene::IsGhost(live, body)) return;
 								const bool lid = identity.Key.High == AUTHORED && identity.Key.Low % 2 == 1;
 								seen.push_back(
 									{identity.Key,
@@ -493,7 +495,7 @@ TEST_CASE("a set crosses whole, and what cannot is put back where it was", "[gam
 	REQUIRE(out.size() == 1);
 	CHECK(out[0].To == 1);
 	CHECK(out[0].Handles == std::vector<uint64_t>{first.Id, second.Id, weld.Id});
-	CHECK_FALSE(home.ClassOf(first).IsValid());
+	CHECK(scene::IsGhost(home, first));
 	CHECK(home.ClassOf(stuck).IsValid());
 	CHECK(callbacks.Check(out[0]));
 
@@ -524,7 +526,7 @@ TEST_CASE("a set crosses whole, and what cannot is put back where it was", "[gam
 	REQUIRE(callbacks.Take(other, came));
 	CHECK(callbacks.Applied(home) == 1);
 	CHECK(callbacks.Applied(other) == 1);
-	CHECK_FALSE(home.ClassOf(first).IsValid());
+	CHECK(scene::IsGhost(home, first));
 	REQUIRE(other.ClassOf(first).IsValid());
 	CHECK(other.Get<scene::WeldConstraint>(weld)->Part1 == second);
 	CHECK(other.ParentOf(second) == scene::WorkspaceOf(other));
