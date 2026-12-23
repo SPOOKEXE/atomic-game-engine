@@ -306,6 +306,10 @@ namespace engine::render {
 			return HeldTriangles;
 		}
 
+		size_t InstanceCount() const {
+			return Parts.size() - FreeParts.size();
+		}
+
 		// Moves asked for and moves made so far. They are made in the order asked, so
 		// a row says what it was last given once the second has caught up with what
 		// the first was then.

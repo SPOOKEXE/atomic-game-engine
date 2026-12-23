@@ -21,7 +21,9 @@
 
 #include <array>
 #include <cmath>
+#include <numbers>
 #include <string>
+#include <utility>
 
 TEST_SUITE_ID("engine.render.raytrace.realtime")
 TEST_DEPENDS("engine.render.raytrace.node")
@@ -597,4 +599,190 @@ TEST_CASE("a traced scene stays within its budget of triangles", "[render][gpu][
 	const float before = LandError(free, truth), after = LandError(tight, truth);
 	INFO("error " << before << ", in the budget " << after);
 	CHECK(after < 1.2f * before);
+
+	// And stays as it is, rather than trying the finer meshes over and over.
+	uint32_t changes = 0;
+	float last = scene.Coarseness;
+	for (int frame = 0; frame < 600; ++frame) {
+		stage.Draw();
+		changes += scene.Coarseness != last ? 1 : 0;
+		last = scene.Coarseness;
+	}
+	INFO(changes << " changes of coarseness in 600 frames");
+	CHECK(changes <= 8);
+}
+
+// What a change has nothing to do with is not worked out again for it.
+TEST_CASE("a change to a traced scene costs what it touched", "[render][gpu][raytrace][.]") {
+	// Large enough that the lamp has its own maps before it grows, and not an average.
+	Stage stage(192, 128);
+	Furnish(stage);
+	// Boxes so far off that they wear their texture's average, a named one.
+	assets::TextureData paint;
+	paint.Width = paint.Height = 8;
+	paint.Format = assets::TextureFormat::RGBA8;
+	paint.Pixels.assign(8 * 8 * 4, std::byte{200});
+	const core::Name coat("stage.coat");
+	REQUIRE(stage.Fixture.Render.AddTexture(coat, paint));
+	for (int far = 0; far < 8; ++far)
+		stage.Add({float(far) * 50.0f - 175.0f, 0, -400}, AHEAD, {40, 40}, {1, 1, 1}).Texture = coat;
+	const size_t panel = 5, block = 6;
+	REQUIRE(stage.Rows[panel].EmissiveStrength > 0.0f);
+	stage.Use(FullSize("Ray Traced Performance"));
+	const RayScene &scene = Arrived(stage);
+	REQUIRE(scene.Complete());
+	for (int frame = 0; frame < 8; ++frame)
+		stage.Draw();
+	const auto done = [&](auto &&change, int frames = 6) {
+		const RayScene::Tally before = scene.Done;
+		for (int frame = 0; frame < frames; ++frame) {
+			change();
+			stage.Draw();
+		}
+		return RayScene::Tally{
+			.Rows = scene.Done.Rows - before.Rows,
+			.Means = scene.Done.Means - before.Means,
+			.Plants = scene.Done.Plants - before.Plants,
+			.Emitters = scene.Done.Emitters - before.Emitters,
+			.Materials = scene.Done.Materials - before.Materials,
+		};
+	};
+	const float power = scene.EmitterPower;
+	REQUIRE(power > 0.0f);
+	REQUIRE(scene.EmitterCount > 0);
+
+	// Things move while something glows, and so does what glows.
+	const RayScene::Tally moved = done([&] {
+		stage.Rows[block].Frame.Position.X += 0.01f;
+		stage.Rows[panel].Frame.Position.X -= 0.02f;
+	});
+	CHECK(moved.Rows == 6);
+	CHECK(moved.Emitters == 0);
+	CHECK(moved.Materials == 0);
+
+	// A lamp put out takes its light with it, and one twice as long gives off twice as much.
+	const float strength = stage.Rows[panel].EmissiveStrength;
+	done([&] { stage.Rows[panel].EmissiveStrength = 0.0f; });
+	const float without = scene.EmitterPower;
+	CHECK(without < power);
+	done([&] { stage.Rows[panel].EmissiveStrength = strength; });
+	CHECK(std::abs(scene.EmitterPower / power - 1.0f) < 1e-3f);
+	const RayScene::Tally grown = done([&] { stage.Rows[panel].HalfExtent.X = 2.0f; });
+	CHECK(grown.Emitters == 1);
+	CHECK(grown.Materials == 0);
+	CHECK(std::abs((scene.EmitterPower - without) / (power - without) - 2.0f) < 1e-3f);
+
+	// Content that is on nothing here, as a world streaming in brings every frame.
+	int arrived = 0;
+	const RayScene::Tally unrelated = done([&] {
+		REQUIRE(
+			stage.Fixture.Render.AddTexture(core::Name("stage.other" + std::to_string(arrived++)), paint)
+		);
+	});
+	CHECK(unrelated.Means == 0);
+	CHECK(unrelated.Emitters == 0);
+	CHECK(unrelated.Materials == 0);
+	// And the coat of the far boxes, whose averages are then taken again.
+	paint.Pixels.assign(paint.Pixels.size(), std::byte{90});
+	const RayScene::Tally repainted = done([&, first = true]() mutable {
+		if (std::exchange(first, false)) REQUIRE(stage.Fixture.Render.AddTexture(coat, paint));
+	});
+	CHECK(repainted.Means > 0);
+	CHECK(repainted.Means <= 2);
+	CHECK(repainted.Materials > 0);
+
+	// A row that can never be placed holds nothing else up: rows that say they are as
+	// they were are not looked at again. Its mesh puts it right when it comes.
+	stage.Add({0, 0, -7}, AHEAD, {1, 1}, {1, 1, 1}).Mesh = core::Name("stage.late");
+	stage.View.InstanceRevision = 9;
+	done([] {});
+	CHECK(scene.MissingRows == 1);
+	CHECK_FALSE(scene.Working());
+	CHECK(done([] {}).Rows == 0);
+	assets::MeshData late;
+	late.Vertices = {
+		{{-0.5f, -0.5f, 0}, {0, 0, 1}, {0, 1}},
+		{{0.5f, -0.5f, 0}, {0, 0, 1}, {1, 1}},
+		{{0.5f, 0.5f, 0}, {0, 0, 1}, {1, 0}}
+	};
+	late.Indices = {0, 1, 2};
+	late.ComputeBounds();
+	done([&, first = true]() mutable {
+		if (std::exchange(first, false))
+			REQUIRE(stage.Fixture.Render.AddMesh(core::Name("stage.late"), late));
+	});
+	CHECK(scene.MissingRows == 0);
+	CHECK(scene.Complete());
+}
+
+// Skinned things have a mesh of their own each and are never made coarser, so many
+// of them must not cost the rest of the world its shape.
+TEST_CASE("a crowd leaves the still part of a traced world its triangles", "[render][gpu][raytrace][.]") {
+	Stage stage(96, 64);
+	stage.View.Lighting.Direct = {2.4f, 2.2f, 2.0f};
+	stage.View.Lighting.Direction = {0.35f, -0.62f, -0.7f};
+	stage.Add({0, -2, -20}, UPWARDS, {80, 80}, {0.8f, 0.8f, 0.8f});
+	const auto ball = [&](const char *name, uint32_t side, bool skinned) {
+		assets::MeshData mesh;
+		mesh.JointCount = skinned ? 1 : 0;
+		for (uint32_t y = 0; y <= side; ++y)
+			for (uint32_t x = 0; x <= side; ++x) {
+				const float turn = float(x) / float(side) * 2.0f * std::numbers::pi_v<float>;
+				const float fall = float(y) / float(side) * std::numbers::pi_v<float>;
+				const glm::vec3 way(
+					std::sin(fall) * std::cos(turn), std::cos(fall), std::sin(fall) * std::sin(turn)
+				);
+				assets::MeshVertex vertex{
+					{way.x * 0.5f, way.y * 0.5f, way.z * 0.5f}, {way.x, way.y, way.z}, {0, 0}
+				};
+				if (skinned) vertex.Weights[0] = 65535;
+				mesh.Vertices.push_back(vertex);
+			}
+		for (uint32_t y = 0; y < side; ++y)
+			for (uint32_t x = 0; x < side; ++x) {
+				const uint32_t at = y * (side + 1) + x;
+				for (const uint32_t index : {at, at + 1, at + side + 2, at, at + side + 2, at + side + 1})
+					mesh.Indices.push_back(index);
+			}
+		mesh.ComputeBounds();
+		REQUIRE(stage.Fixture.Render.AddMesh(core::Name(name), mesh));
+	};
+	// 7,200 triangles a body, and a statue of 20,000.
+	ball("crowd.body", 60, true);
+	ball("crowd.statue", 100, false);
+	const auto place = [&](const char *mesh, glm::vec3 at, float size) -> scene::DrawInstance & {
+		scene::DrawInstance &row = stage.Add(at, AHEAD, {size, size}, {0.7f, 0.6f, 0.5f});
+		row.Mesh = core::Name(mesh);
+		row.HalfExtent = {size * 0.5f, size * 0.5f, size * 0.5f};
+		return row;
+	};
+	place("crowd.statue", {0, 0, -6}, 3.0f);
+	const std::vector<core::CFrame> joints(1);
+	stage.View.JointFrames = joints;
+	const size_t budget = 60'000;
+	stage.Use(FullSize(
+		"Ray Traced Performance", "set \"most-triangles\" \"" + std::to_string(budget) + "\" \"ray-trace\"\n"
+	));
+	const RayScene &scene = Arrived(stage);
+	const size_t still = scene.Geometry.TriangleCount();
+	CHECK(still > 20'000);
+	CHECK(scene.Coarseness == 1.0f);
+
+	// Sixteen close by, and sixty so far off that they are left out.
+	for (int body = 0; body < 16; ++body)
+		place("crowd.body", {float(body % 8) * 1.2f - 4.2f, -1.4f, -9.0f - float(body / 8)}, 1.0f).SkinCount =
+			1;
+	for (int body = 0; body < 60; ++body)
+		place("crowd.body", {float(body) * 2.0f - 60.0f, -1.4f, -900.0f}, 0.2f).SkinCount = 1;
+	for (int frame = 0; frame < 400; ++frame)
+		stage.Draw();
+	INFO(scene.Geometry.TriangleCount() << " triangles, coarseness " << scene.Coarseness);
+	CHECK(scene.LeftOut == 60);
+	CHECK(scene.Coarseness == 1.0f);
+	// The bodies' own mesh, one copy each near by, and none far off.
+	CHECK(scene.Geometry.TriangleCount() == still + 17 * 7200);
+	stage.Rows.resize(2);
+	for (int frame = 0; frame < 60; ++frame)
+		stage.Draw();
+	CHECK(scene.Geometry.TriangleCount() <= still + 7200);
 }
