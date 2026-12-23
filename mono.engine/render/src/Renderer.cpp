@@ -1229,6 +1229,7 @@ namespace engine::render {
 				  &pool.States,
 				  &pool.Work,
 				  &pool.EmitWork,
+				  &pool.Births,
 				  &pool.Params,
 				  &pool.Curves,
 				  &pool.EmitterRuntime,
@@ -1244,6 +1245,7 @@ namespace engine::render {
 				 {&pool.StateStaging,
 				  &pool.WorkStaging,
 				  &pool.EmitWorkStaging,
+				  &pool.BirthStaging,
 				  &pool.ParamStaging,
 				  &pool.CurveStaging,
 				  &pool.EmitterRuntimeStaging}) {

@@ -1048,8 +1048,8 @@ The motivating example is external Python hand tracking, received by Luau over
 an approved HTTP or other transport bridge, then submitted through
 `device:PushData`. Queue admission never calls handlers inline. The fixed-tick
 pump preprocesses, validates, commits, and delivers events. Network access is a
-separate host permission and implementation task: current `HttpService` has no
-HTTP request methods. Local virtual device creation does not grant network,
+separate host permission: `HttpService` requests are off until the person running
+the server names the address. Local virtual device creation does not grant network,
 camera, OS input injection, or physical-hardware impersonation privileges.
 
 Virtual controls enter the same normalization, map, context, and sampling path

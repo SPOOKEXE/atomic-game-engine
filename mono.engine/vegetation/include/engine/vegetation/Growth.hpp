@@ -46,6 +46,7 @@ namespace engine::vegetation {
 		Petal,
 	};
 
+	// One corner of a grown plant's mesh, in the plant's own space.
 	struct PlantVertex {
 		core::Vector3 Position;
 		core::Vector3 Normal;

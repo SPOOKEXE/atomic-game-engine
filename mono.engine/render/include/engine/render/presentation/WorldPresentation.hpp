@@ -259,6 +259,9 @@ namespace engine::render {
 		std::vector<effects::EmitterRuntime> RuntimeStates;
 		//@}
 
+		// The pool's bursts that start somewhere else than their emitter.
+		std::vector<effects::ParticleBirths> Births;
+
 		// Whether batch pointers already name Blocks.
 		bool Detached = false;
 

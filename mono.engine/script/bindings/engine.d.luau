@@ -985,6 +985,9 @@ end
 declare extern type Enum_CameraMode extends EnumItem with
 end
 
+declare extern type Enum_CameraProjection extends EnumItem with
+end
+
 declare extern type Enum_CameraType extends EnumItem with
 end
 
@@ -1052,6 +1055,9 @@ declare extern type Enum_EasingDirection extends EnumItem with
 end
 
 declare extern type Enum_EasingStyle extends EnumItem with
+end
+
+declare extern type Enum_EffectTrigger extends EnumItem with
 end
 
 declare extern type Enum_ElasticBehavior extends EnumItem with
@@ -1446,6 +1452,11 @@ declare Enum: {
 		Classic: Enum_CameraMode,
 		LockFirstPerson: Enum_CameraMode,
 	},
+	CameraProjection: {
+		Perspective: Enum_CameraProjection,
+		Orthographic: Enum_CameraProjection,
+		Oblique: Enum_CameraProjection,
+	},
 	CameraType: {
 		Fixed: Enum_CameraType,
 		Attach: Enum_CameraType,
@@ -1577,6 +1588,11 @@ declare Enum: {
 		Back: Enum_EasingStyle,
 		Elastic: Enum_EasingStyle,
 		Bounce: Enum_EasingStyle,
+	},
+	EffectTrigger: {
+		Time: Enum_EffectTrigger,
+		ParticleBorn: Enum_EffectTrigger,
+		ParticleDied: Enum_EffectTrigger,
 	},
 	ElasticBehavior: {
 		WhenScrollable: Enum_ElasticBehavior,
@@ -3349,13 +3365,22 @@ declare extern type Camera extends PVInstance with
 	CameraType: Enum_CameraType
 	FarPlaneZ: number
 	FieldOfView: number
+	read HideTags: string
+	write HideTags: string?
 	ImageHeight: number
 	ImageWidth: number
 	MaxImageHeight: number
 	MaxImageWidth: number
 	NearPlaneZ: number
+	ObliqueAngle: number
+	ObliqueDepth: number
+	ObliqueDistance: number
+	OrthographicSize: number
+	Projection: Enum_CameraProjection
 	RenderFeatureDisableMask: number
 	RenderFeatureEnableMask: number
+	read ShowTags: string
+	write ShowTags: string?
 	SurfaceSize: Vector3
 	read ViewportSize: Vector2
 end
@@ -4858,6 +4883,33 @@ declare extern type ProjectedDecal extends Attachment with
 	SortOrder: number
 	SurfaceWeight: number
 	Transparency: number
+end
+
+declare extern type VisualEffect extends Attachment with
+	AutoPlay: boolean
+	Duration: number
+	Looped: boolean
+	read Playing: boolean
+	read TimeLength: number
+	read TimePosition: number
+	TimeScale: number
+	function Play(self): ()
+	function Stop(self, clear: boolean?): ()
+end
+
+declare extern type EffectEvent extends Instance with
+	Chance: number
+	Count: number
+	Duration: number
+	Enabled: boolean
+	FadeTime: number
+	Interval: number
+	Repeat: number
+	Source: Instance
+	Target: Instance
+	Time: number
+	Trigger: Enum_EffectTrigger
+	VelocityInheritance: number
 end
 
 declare extern type InputActionMap extends ValueBase with
@@ -7065,16 +7117,39 @@ declare extern type TagSignal with
 	function Once(self, handler: (tag: string) -> ()): RBXScriptConnection
 end
 
--- JSON, a GUID and a URL escape - and **no `RequestAsync`, `GetAsync` or
--- `PostAsync`**, which are absent on purpose rather than missing.
+export type HttpRequestOptions = {
+	-- `http://` or `https://`, whose certificate is always checked.
+	Url: string,
+	-- `GET` by default. Also `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`.
+	Method: string?,
+	Headers: { [string]: string }?,
+	-- `GET` and `HEAD` take none.
+	Body: (string | buffer)?,
+	-- Whether the response's body is a buffer and not a string.
+	Binary: boolean?,
+	-- Seconds. The host's limit, 60 by default, is the most it can be.
+	Timeout: number?,
+}
+
+export type HttpResponse = {
+	-- Whether the status is from 200 to 299.
+	Success: boolean,
+	StatusCode: number,
+	StatusMessage: string,
+	-- Names in lower case. Repeated ones are joined with a comma, and `set-cookie`
+	-- with a line break.
+	Headers: { [string]: string },
+	-- A string, or a buffer when `Binary` was asked for.
+	Body: any,
+}
+
+-- JSON, a GUID, a URL escape, and requests to other servers.
+-- `docs/engine/SCRIPT_HTTP.md` has the requests.
 --
--- Arbitrary outbound HTTP from a game script is a security decision nobody has
--- taken. This engine's one route to the network is a signed manifest a client
--- verifies against a publisher key, which is a different thing and not a
--- smaller one. Declaring the three here would promise a surface that does not
--- exist; `script/src/HttpService.cpp` says what taking the decision would need.
+-- **Requests are for server scripts only, and refused unless the person running it
+-- allows it** with `--http-request HOST:PORT`.
 --
--- The four that are here observe nothing, which is what lets them exist in a VM
+-- The other four observe nothing, which is what lets them exist in a VM
 -- whose runs have to replay. `GenerateGUID` is *deterministic* for that reason -
 -- read its note before using one as a name anything outside this world has to
 -- agree is unique.
@@ -7127,12 +7202,23 @@ declare extern type HttpService with
 	-- RFC 3986: the unreserved set through unchanged, every other byte as
 	-- `%XX`. A space is `%20` and never `+`.
 	function UrlEncode(self, text: string): string
+
+	-- Sends one request and waits for the response. Raises when the host does not
+	-- allow it, the options are wrong, or no response came. A status such as 404 is
+	-- a response, with `Success` false. A redirect is one too, and not followed.
+	function RequestAsync(self, options: HttpRequestOptions): HttpResponse
+
+	-- The body of a GET, or of a POST. Raises for a status outside 200 to 299.
+	-- `contentType` is `application/json` when it is left out.
+	function GetAsync(self, url: string): string
+	function PostAsync(self, url: string, data: string | buffer, contentType: string?): string
 end
 
 -- WebSockets to and from outside the engine. `docs/engine/SCRIPT_WEBSOCKETS.md`.
 --
 -- **Server scripts only, and refused unless the person running it allows it** with
--- `--websocket-connect HOST:PORT` and `--websocket-listen PORT`. `ws://` only.
+-- `--websocket-connect HOST:PORT` and `--websocket-listen PORT`. `wss://` always
+-- checks the certificate.
 declare extern type WebSocketService with
 	-- Starts a connection. Raises when the host does not allow it, or the URL is
 	-- not one. How it went is `Opened` or `Error` and `Closed`.
@@ -8277,6 +8363,9 @@ declare extern type RenderPipelineService with
 	function GetNodeKinds(self): { RenderPipelineNodeKind }
 	-- Every composite that names a subgraph, in every profile.
 	function GetInstances(self, subgraph: string): { RenderPipelineInstance }
+	-- The layers of a frame in the order they draw. Empty for one without layers,
+	-- nil for an unknown profile.
+	function GetLayers(self, profile: string): { RenderPipelineLayer }?
 	-- Adds a copy of a subgraph that never changes, called `name@version`, and
 	-- answers that name. Raises when that version is published with other content.
 	function PublishSubgraph(self, subgraph: string): string
@@ -8302,6 +8391,21 @@ declare extern type RenderPipelineService with
 	function ConnectPorts(self, profile: string, from: string, output: string, to: string, input: string): string
 	-- Leaves one port's row empty.
 	function DisconnectPort(self, profile: string, node: string, port: string): ()
+	-- Adds an empty layer in front of the layer `before`, or last without one.
+	function AddLayer(self, profile: string, name: string, before: string?): ()
+	-- Moves a layer with everything in it. Raises when the frame cannot run in that
+	-- order.
+	function MoveLayer(self, profile: string, name: string, before: string?): ()
+	-- Removes a layer that holds nothing.
+	function RemoveLayer(self, profile: string, name: string): ()
+	-- What a hidden layer would have drawn on goes to the next one unchanged.
+	function SetLayerHidden(self, profile: string, name: string, hidden: boolean): ()
+	-- Puts a composite of `subgraph` into a layer, wired to the picture there. `point`
+	-- is `start`, `end`, `before` or `after`, `end` without one, and the last two take
+	-- the name of a node of that layer as `GetNodes` lists it:
+	-- `AddEffect(profile, "glow", "my.glow", "post", "before", "tonemap")`.
+	function AddEffect(self, profile: string, name: string, subgraph: string, layer: string, point: string?, node: string?): ()
+	function MoveEffect(self, profile: string, name: string, layer: string, point: string?, node: string?): ()
 end
 
 -- One port binding of a pipeline node.
@@ -8371,6 +8475,19 @@ export type RenderPipelineInstance = {
 	Profile: string,
 	Path: string,
 	Version: number?,
+}
+
+-- One layer of a frame. `Takes` is the image it draws on and `Makes` the one it
+-- hands on.
+export type RenderPipelineLayer = {
+	Name: string,
+	Hidden: boolean,
+	-- Whether the canvas shows its nodes collapsed.
+	Closed: boolean,
+	Takes: string?,
+	Makes: string?,
+	Nodes: { string },
+	Effects: { { Node: string, Point: string, Anchor: string? } },
 }
 
 -- `DockWidgetPluginGuiInfo.new(...)`, a plain table here rather than a userdata.
@@ -8675,6 +8792,8 @@ type CreatableInstances = {
 	Decal: Decal,
 	Texture: Texture,
 	ProjectedDecal: ProjectedDecal,
+	VisualEffect: VisualEffect,
+	EffectEvent: EffectEvent,
 	InputActionMap: InputActionMap,
 	VegetationLayer: VegetationLayer,
 	VegetationSpecies: VegetationSpecies,

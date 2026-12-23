@@ -135,11 +135,27 @@ namespace engine::render {
 			const SkyUniforms *captureUniforms = nullptr,
 			const scene::WorldLighting *captureLighting = nullptr
 		);
-		// Whether `RecordCaptureWeather` would draw anything under `lighting`.
+		// Whether there is weather to draw over a capture under `lighting`.
 		static bool CaptureWeatherVisible(const scene::WorldLighting &lighting);
 
+		// Whether captures have a sky and no environment image to read it from: a frame
+		// without compute work, or one saved before `surface-capture` read the image.
+		bool CaptureSkyFallback(const scene::WorldLighting &lighting) const;
+
+		// Lays the environment behind an open capture, where nothing is drawn yet.
+		// `eye` and `viewProjection` are the capture's own.
+		void DrawCaptureSky(
+			SDL_GPURenderPass *pass,
+			const Impl::NamedTexture &environment,
+			const glm::mat4 &viewProjection,
+			const core::Vector3 &eye,
+			uint32_t width,
+			uint32_t height
+		);
+
 		// Applies the accepted world field to a completed local capture before its
-		// parent samples it. Captures use their own depth and no temporal history.
+		// parent samples it, and the sky where `CaptureSkyFallback` says so. Captures use
+		// their own depth and no temporal history.
 		bool RecordCaptureWeather(
 			const graph::RunContext &context,
 			SDL_GPUTexture *colour,

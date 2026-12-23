@@ -2,6 +2,7 @@
 
 #include "RenderPipelineCanvas.hpp"
 
+#include <engine/graph/FrameLayers.hpp>
 #include <engine/graph/SubgraphAssets.hpp>
 
 #include <algorithm>
@@ -165,6 +166,16 @@ namespace studio::render_pipeline {
 					"; a subsystem holds one kind";
 			return false;
 		}
+
+		const std::vector<FrameLayer> layers = LayersOf(current);
+		for (const FrameLayer &layer : layers)
+			for (const EffectPlace &effect : layer.Effects)
+				for (const std::string &id : chosen)
+					if (names.Nodes.at(id) == effect.Node) {
+						error = Tick(effect.Node.Text()) + " was put into layer " + Tick(layer.Name.Text()) +
+								", which wires it; a subsystem holds passes with wires of their own";
+						return false;
+					}
 
 		std::map<std::string, int64_t> order{{RENDER_INPUTS, -1}};
 		for (const std::string &id : names.Order)
@@ -334,6 +345,22 @@ namespace studio::render_pipeline {
 		if (!apply(outer, edits) ||
 			!SaveRenderPipelineGraph(outer, basis, document, error, RenderPipelineCatalogue(wider)))
 			return false;
+		// An effect beside one of the passes stays beside it: inside a subsystem a pass
+		// keeps its name when nothing else has it.
+		for (const FrameLayer &layer : layers)
+			for (const EffectPlace &effect : layer.Effects) {
+				if (std::none_of(chosen.begin(), chosen.end(), [&](const std::string &id) {
+						return names.Nodes.at(id) == effect.Anchor;
+					}))
+					continue;
+				PipelineDocument kept = document;
+				PipelineExpansion expansion;
+				PipelineDocumentError refused;
+				std::string ignored;
+				if (MoveEffect(kept, effect, ignored) &&
+					ExpandDocument(kept, &wider, expansion, refused) == PipelineDocumentStatus::Ok)
+					document = std::move(kept);
+			}
 		std::string broken;
 		if (!Replays(document, wider, broken) && Replays(current, set, error)) {
 			error = std::move(broken);
@@ -398,6 +425,14 @@ namespace studio::render_pipeline {
 		}
 		if (start == edits.size()) {
 			error = Tick(composite.Text()) + " is not a composite of this pipeline";
+			return false;
+		}
+		std::unordered_set<uint32_t> effects;
+		for (const FrameLayer &layer : LayersOf(source))
+			for (const EffectPlace &effect : layer.Effects)
+				effects.insert(effect.Node.Id());
+		if (effects.contains(composite.Id())) {
+			error = Tick(composite.Text()) + " was put into a layer, which wires it as one; open it instead";
 			return false;
 		}
 		const PipelineDocument *inside = set.Find(graph);
@@ -565,6 +600,9 @@ namespace studio::render_pipeline {
 					case EditKind::Version:
 					case EditKind::Parameter:
 					case EditKind::Migrate:
+					// Of a frame, and this is a subgraph.
+					case EditKind::Layer:
+					case EditKind::At:
 						break;
 					}
 				}
@@ -609,6 +647,13 @@ namespace studio::render_pipeline {
 					}
 					if (!reach(edit.Target)) continue;
 					break;
+				case EditKind::At:
+					if (Name beside(edit.Value); beside.IsValid() && !edit.Value.empty()) {
+						const bool there = reach(beside);
+						edit.Value = there ? std::string(beside.Text()) : std::string();
+						if (!there) edit.Key = Name(Describe(LayerPoint::End));
+					}
+					break;
 				case EditKind::Group:
 					if (edit.Target == composite) {
 						for (const Name name : made)
@@ -651,8 +696,19 @@ namespace studio::render_pipeline {
 			return false;
 		}
 		std::unordered_map<uint32_t, Name> flatNames;
-		const std::vector<FlatBlock> was = BlocksOf(outer, {});
-		const std::vector<FlatBlock> is = BlocksOf(after, {});
+		// An effect beside a node in here stands at the end of its layer until that node's
+		// name is known, so effects are left out of both.
+		const auto wired = [&](const PipelineExpansion &expansion) {
+			std::vector<FlatBlock> blocks = BlocksOf(expansion, {});
+			std::erase_if(blocks, [&](const FlatBlock &block) {
+				const std::string path(expansion.CompositeOf(block.Node).Text());
+				return effects.contains(block.Node.Id()) ||
+					   effects.contains(Name(path.substr(0, path.find('/'))).Id());
+			});
+			return blocks;
+		};
+		const std::vector<FlatBlock> was = wired(outer);
+		const std::vector<FlatBlock> is = wired(after);
 		for (size_t index = 0; index < was.size() && index < is.size(); index++)
 			flatNames.emplace(was[index].Node.Id(), is[index].Node);
 		document = build(&flatNames);

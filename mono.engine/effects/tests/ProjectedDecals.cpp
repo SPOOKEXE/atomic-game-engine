@@ -117,6 +117,15 @@ TEST_CASE("a decal is where its attachment is and follows the part it is on", "[
 	world.Move(part, At(20.0f));
 	CHECK(world.Drawn()[0].Frame.Position.X == 23.0f);
 
+	// Inside an effect on the part, it is still on the part.
+	const Entity effect = world.Data.CreateInstance(Classes::Find(Name("VisualEffect")), "Effect");
+	world.Data.GetMutable<engine::scene::Attachment>(effect)->Frame = At(100.0f);
+	REQUIRE(world.Data.SetParent(effect, part));
+	REQUIRE(world.Data.SetParent(decal, effect));
+	CHECK(world.Drawn()[0].Frame.Position.X == 123.0f);
+	CHECK(world.Drawn()[0].Owner == part.Id);
+	REQUIRE(world.Data.SetParent(decal, part));
+
 	// Equal rows have one revision, and any change another.
 	DecalFrame first;
 	DecalFrame second;

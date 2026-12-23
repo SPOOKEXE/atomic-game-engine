@@ -114,6 +114,7 @@ namespace engine::scene {
 
 	// Resource: the masks a world names and their colours.
 	struct SurfaceMaskTable {
+		// One mask and the colour an editor shows it in.
 		struct Row {
 			core::Name Mask;
 			core::Color3 Colour;
@@ -210,6 +211,7 @@ namespace engine::scene {
 	// The paint instances had before an edit, for whoever undoes it. One history
 	// handed to many edits keeps what was there before the first.
 	struct MaskHistory {
+		// One instance and the masks it wore before the first edit.
 		struct Row {
 			ecs::Entity Holder;
 			// Nothing for an instance that wore no masks.
@@ -350,6 +352,7 @@ namespace engine::scene {
 	// One reader's place in the changes. It keeps the revisions it saw rather
 	// than reading a log, because a replica adopts painted rows and writes none.
 	struct MaskCursor {
+		// The last revision this reader saw of one mask on one instance.
 		struct Seen {
 			uint64_t Surface = 0;
 			core::Name Mask;

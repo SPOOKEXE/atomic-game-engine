@@ -53,15 +53,19 @@ state until v0.19.
 | `effects.Decal` | 28 | 4 | yes | . | . | . | . | A single image projected onto one face of its parent BasePart, with colour, transparency and draw order. |
 | `effects.DecalFade` | 8 | 4 | yes | . | . | . | yes | How far one projected decal has faded in and for how long it has been enabled, kept by each machine that draws it. |
 | `effects.DecalPool` | 48 | 8 | yes | . | . | . | yes | Per-world singleton holding every stamp of a projected decal, oldest first, under one hard limit. |
+| `effects.EffectEvent` | 56 | 8 | yes | . | yes | . | . | One thing a visual effect does: to which of its parts, at what time or on which particle's birth or death, how often, for how long and how many. |
+| `effects.EffectPlayback` | 32 | 8 | yes | yes | . | . | yes | Whether a visual effect plays and since which tick, sent so that every machine sees the same one. |
+| `effects.EffectRuns` | 168 | 8 | yes | . | . | . | yes | Per-world singleton of what each playing effect has reached on this machine, the particles it follows and the lights it holds on. |
 | `effects.EmitterSlot` | 12 | 4 | yes | . | . | . | yes | Which row of the particle pool's block table an emitter owns, kept on the emitter's own row so the per-frame passes read a column instead of a hash map. |
 | `effects.ParticleEmitter` | 1300 | 4 | yes | . | yes | . | . | The authored settings of one particle emitter: size, colour, transparency and squash over a particle's life, the spawn shape and rate, and the material and flipbook facts. |
 | `effects.ParticleMesh` | 40 | 4 | yes | . | . | . | . | Makes an emitter's particles solid meshes: the near and far mesh and their distances, the axis they turn about, roughness, metalness and whether they cast shadows. |
-| `effects.ParticleSystem` | 448 | 8 | yes | . | . | . | yes | Per-world singleton particle pool: the particle slots a step writes, the per-emitter blocks, the free lists that hand slots and blocks out, and last step's statistics. |
+| `effects.ParticleSystem` | 528 | 8 | yes | . | . | . | yes | Per-world singleton particle pool: the particle slots a step writes, the per-emitter blocks, the free lists that hand slots and blocks out, and last step's statistics. |
 | `effects.ProjectedDecal` | 144 | 4 | yes | . | . | . | . | A box that paints the surfaces inside it: colour, normal, roughness, metalness and glow, the fades by depth, angle, distance and time, which surfaces it takes, and how many stamps it allows. |
 | `effects.RibbonBuffer` | 48 | 8 | yes | . | . | . | yes | Per-world singleton holding the vertices and per-ribbon runs that this frame's beams and trails were built into, ready for the renderer. |
 | `effects.Texture` | 44 | 4 | yes | . | . | . | . | A tiled image projected onto one face of its parent BasePart, including tile size, offset, colour, transparency and draw order. |
 | `effects.Trail` | 696 | 8 | yes | . | yes | . | . | A trail following two attachments: its authored colour, transparency, lifetime and texture. |
 | `effects.TrailHistory` | 456 | 4 | yes | . | . | . | yes | The ring of recorded edge points one trail is drawn from, kept by each machine that draws it. |
+| `effects.VisualEffect` | 12 | 4 | yes | . | yes | . | . | An effect made of the emitters, beams, lights, decals and sounds under it, played by its events: its length, speed, and whether it loops or plays by itself. |
 
 ## `graph`
 
@@ -238,7 +242,7 @@ state until v0.19.
 | `scene.BreakGroup` | 12 | 4 | yes | yes | . | . | . | How a structure of welded pieces comes apart: whether it breaks by itself, how many fallen pieces it may have and how long they stay. |
 | `scene.BreakLimits` | 12 | 4 | yes | yes | . | . | . | The push from one part and the sustained force from all of them that a part stands before physics reports it broken. Read when a step publishes its contacts. |
 | `scene.CFrameValue` | 28 | 4 | yes | yes | . | . | . | The coordinate frame stored by a `CFrameValue` instance. |
-| `scene.Camera` | 40 | 4 | yes | yes | . | . | . | The lens: vertical field of view, near plane and far plane. It deliberately holds no aspect ratio, because that is a fact about a window and not about the world; plain Camera instances are local to their viewer. |
+| `scene.Camera` | 80 | 8 | yes | . | . | . | . | The lens: its projection, how much it sees, near and far planes, and the tags it shows and hides. It deliberately holds no aspect ratio, because that is a fact about a window and not about the world; plain Camera instances are local to their viewer. |
 | `scene.CameraBodyPose` | 88 | 8 | yes | . | . | . | yes | Local last-presented body rows, joint palette and root pose retained while a replica's source rows retire. |
 | `scene.CameraCharacterHold` | 88 | 8 | yes | yes | . | . | yes | Local character and Humanoid camera hold while the source rig retires and the successor rig is pending. |
 | `scene.CameraSubject` | 16 | 8 | yes | yes | . | . | . | The camera's follow target, chosen explicitly or automatically from the local player's Humanoid. Each camera keeps its own selection before and after becoming current. |
@@ -588,4 +592,4 @@ state until v0.19.
 
 ---
 
-489 components registered by the engine, 0 without a description.
+493 components registered by the engine, 0 without a description.

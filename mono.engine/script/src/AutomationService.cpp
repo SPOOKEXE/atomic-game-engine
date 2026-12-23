@@ -24,6 +24,9 @@
 #include <engine/script/VirtualDeviceService.hpp>
 #include <engine/script/WorldQueries.hpp>
 
+#include <glm/geometric.hpp>
+#include <glm/mat4x4.hpp>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -638,11 +641,15 @@ namespace engine::script {
 			bool localView
 		) {
 			const ecs::Entity own = OwnCharacter(store);
-			const float slopeY = std::tan(view.FieldOfViewRadians * 0.5f);
-			const float slopeX = slopeY * view.Size.X / view.Size.Y;
-			// How much further out than its middle a sphere of radius one still shows.
-			const float marginX = std::sqrt(1.0f + slopeX * slopeX);
-			const float marginY = std::sqrt(1.0f + slopeY * slopeY);
+			// The four sides of the picture as planes that face inwards, seen from the eye.
+			const glm::mat4 rows = glm::transpose(
+				scene::ResolveCamera(core::CFrame{}, view.Lens, view.Size.X / view.Size.Y).Projection
+			);
+			std::array<glm::vec4, 4> sides{
+				rows[3] + rows[0], rows[3] - rows[0], rows[3] + rows[1], rows[3] - rows[1]
+			};
+			for (glm::vec4 &side : sides)
+				side /= glm::length(glm::vec3(side));
 			std::vector<SeenPart> seen;
 			// `Each` has no const overload; the walk only reads.
 			const_cast<ecs::Store &>(store)
@@ -657,8 +664,9 @@ namespace engine::script {
 						const float depth = -local.Z;
 						const float distance = local.Magnitude();
 						if (depth + radius <= 0.0f || distance - radius > reach) return;
-						if (std::abs(local.X) > depth * slopeX + radius * marginX) return;
-						if (std::abs(local.Y) > depth * slopeY + radius * marginY) return;
+						const glm::vec4 middle(local.X, local.Y, local.Z, 1.0f);
+						for (const glm::vec4 &side : sides)
+							if (glm::dot(side, middle) < -radius) return;
 						seen.push_back({part, distance, transform.Frame.Position});
 					}
 				);
@@ -673,6 +681,29 @@ namespace engine::script {
 													   : left.Part.Id < right.Part.Id;
 			});
 			return seen;
+		}
+
+		// Whether nothing stands between the picture and the middle of a part. A camera
+		// without a vanishing point looks along parallel lines, not out of one eye.
+		bool InPlainSight(
+			const ecs::Store &store,
+			const scene::CameraViewport &view,
+			const SeenPart &part,
+			const physics::PhysicsQueryParams &params
+		) {
+			core::Vector3 from = view.Frame.Position;
+			if (!scene::HasVanishingPoint(view.Lens)) {
+				core::Vector2 point;
+				// The middle is beside or behind the camera, so nothing can be in front.
+				if (scene::WorldToViewportPoint(view, part.Middle, point) <= 0.0f) return true;
+				from = scene::ViewportPointToRay(view, point).Origin;
+			}
+			const core::Vector3 way = part.Middle - from;
+			const float length = way.Magnitude();
+			if (length <= 0.001f) return true;
+			const auto hit = physics::Raycast(store, core::Ray{from, way * (1.0f / length)}, length, params);
+			// What stands in front hides it. A part nothing can touch hides nothing.
+			return !hit || hit->Owner == part.Part;
 		}
 
 		// `GetVisibleParts(options?, root?): ({ BasePart }, { number })` - the parts in view
@@ -705,15 +736,7 @@ namespace engine::script {
 				for (const SeenPart &part :
 					 PartsInView(store, view, root, static_cast<float>(reach), LocalView(call))) {
 					if (parts.size() >= most) break;
-					if (unobstructed && part.Distance > 0.001f) {
-						const core::Vector3 way =
-							(part.Middle - view.Frame.Position) * (1.0f / part.Distance);
-						const auto hit = physics::Raycast(
-							store, core::Ray{view.Frame.Position, way}, part.Distance, params
-						);
-						// What stands in front hides it. A part nothing can touch hides nothing.
-						if (hit && hit->Owner != part.Part) continue;
-					}
+					if (unobstructed && !InPlainSight(store, view, part, params)) continue;
 					parts.push_back(part.Part);
 					distances.Items.push_back(AutomationNumber(part.Distance));
 				}

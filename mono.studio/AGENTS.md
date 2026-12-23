@@ -144,6 +144,9 @@ call `Enter` from a tree node.
   `migrate` line for those that are not in it (`SaveRenderPipelineGraph`). Edit a boundary through the workspace.
 - The renderer knows flat nodes. Map a canvas node with `RenderPipelineTrace`, never by position.
 - Inner views are arcs painted over a node (`RenderPipelineRecursion`), never links: the document has no such edge.
+- Layers are not nodes. The canvas shows them as captions (`RenderPipelineLayers`), and an effect's place is the
+  node's `place` parameter, which a save writes back as its `at` line. Change layers through
+  `RenderPipelineWorkspace::EditLayers`, which refuses an order the frame cannot run in.
 - Undo stores the `ang::EditRecord`s the graph returns (`src/GraphHistory.hpp`): one gesture or one field edit is one
   step.
 - `RenderPipelineWorkspace` needs no window. Test there.

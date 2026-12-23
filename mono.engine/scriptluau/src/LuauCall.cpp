@@ -394,6 +394,13 @@ namespace engine::script {
 				return Context.Sockets;
 			}
 
+			HttpRequests &Requests() override {
+				if (Context.Package != nullptr) Raise("data-script packages may not make requests");
+				if (Context.ReadOnlyDepth > 0) Raise("a read-only callback may not make requests");
+				RequireSuspendable(State);
+				return Context.Requests;
+			}
+
 			ecs::Entity Source() const override {
 				return ExecutionSource(State);
 			}
@@ -805,6 +812,36 @@ namespace engine::script {
 					return false;
 				out = std::move(candidate);
 				return true;
+			}
+
+			bool ReadField(
+				size_t index, const char *field, ScriptValue &out, CodecStatus &why, size_t maximum
+			) override {
+				luaL_checktype(State, Slot(index), LUA_TTABLE);
+				lua_rawgetfield(State, Slot(index), field);
+				ValueReadBudget budget{maximum};
+				const bool read =
+					Answer(ReadScriptValue(State, lua_gettop(State), out, 0, Begin(), &budget), why);
+				lua_pop(State, 1);
+				return read;
+			}
+
+			std::vector<std::byte> ReadFieldBytes(size_t index, const char *field, size_t maximum) override {
+				luaL_checktype(State, Slot(index), LUA_TTABLE);
+				lua_rawgetfield(State, Slot(index), field);
+				size_t length = 0;
+				const void *data = nullptr;
+				if (lua_type(State, -1) == LUA_TSTRING)
+					data = lua_tolstring(State, -1, &length);
+				else if (lua_isbuffer(State, -1))
+					data = lua_tobuffer(State, -1, &length);
+				else if (!lua_isnil(State, -1))
+					Raise("expected a string or a buffer");
+				if (length > maximum) Raise("string or buffer is too large");
+				const auto *first = static_cast<const std::byte *>(data);
+				std::vector<std::byte> bytes(first, first + length);
+				lua_pop(State, 1);
+				return bytes;
 			}
 
 			bool ReadRemoteValue(size_t index, ScriptValue &out, CodecStatus &why) override {
@@ -1227,6 +1264,10 @@ namespace engine::script {
 			void AwaitAnswer(uint64_t question) override {
 				if (Context.Package != nullptr) Raise("data-script packages may not suspend");
 				Suspend(Context.AwaitedAnswers, question);
+			}
+
+			void AwaitRequest(uint64_t request) override {
+				Suspend(Context.AwaitedRequests, request);
 			}
 
 			void FireBindable() override {

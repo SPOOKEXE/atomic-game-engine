@@ -52,8 +52,12 @@ namespace engine::graph {
 
 			uint64_t Of(const PipelineDocument &document) {
 				PipelineDocument computed;
-				for (const Edit &edit : document.Edits())
-					if (!IsCanvasLine(edit.Kind)) computed.Record(edit);
+				for (Edit edit : document.Edits()) {
+					if (IsCanvasLine(edit.Kind)) continue;
+					// Whether a layer is shown closed is for the canvas too.
+					if (edit.Kind == EditKind::Layer) edit.Optional = false;
+					computed.Record(std::move(edit));
+				}
 				uint64_t hash = ang::HashText(ang::HASH_SEED, Write(computed));
 				for (const SubgraphInstance &placed : CompositesOf(document))
 					hash = ang::HashMix(hash, OfNamed(placed.Graph));

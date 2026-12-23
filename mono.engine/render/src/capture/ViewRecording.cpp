@@ -994,9 +994,9 @@ namespace engine::render {
 		// Capture weather runs compute passes over a whole capture texture
 		// after its render pass (`RecordCaptureWeather`), so while it shows,
 		// every capture keeps a texture of its own.
-		Prepared.AtlasCaptures = CaptureSurfaces &&
-								 !ViewRecording::CaptureWeatherVisible(Owner.CurrentLighting()) &&
-								 State->EnsureCaptureClearPipeline();
+		Prepared.AtlasCaptures =
+			CaptureSurfaces && !ViewRecording::CaptureWeatherVisible(Owner.CurrentLighting()) &&
+			!Recording.CaptureSkyFallback(Owner.CurrentLighting()) && State->EnsureCaptureClearPipeline();
 		{
 			ENGINE_PROFILE_CAT("ensure surfaces", core::ProfileCategory::Portals);
 
@@ -1085,6 +1085,8 @@ namespace engine::render {
 					MixFloat(Prepared.SurfaceSignature, Prepared.Accepted[index].ImageOpacity);
 			}
 
+			// The sky is made after this, so a changed one is seen a frame later.
+			const uint64_t sky = State->EnvironmentSignature(Live.Command, bank.Sky);
 			for (size_t index = 0; index < Prepared.AcceptedCount; index++) {
 				Impl::SurfaceSlotState &state = bank.Surfaces[Prepared.Accepted[index].Index];
 
@@ -1111,8 +1113,8 @@ namespace engine::render {
 				// A present stream must refresh even while geometry and camera are still.
 				const bool liveStream = Input.GameInterfaceHook != nullptr || !Input.Particles.empty() ||
 										!Input.RibbonRuns.empty();
-				const bool changed =
-					!state.Ready || state.Signature != Prepared.SurfaceSignature || liveStream;
+				const bool changed = !state.Ready || state.Signature != Prepared.SurfaceSignature ||
+									 state.Sky != sky || liveStream;
 				const bool due =
 					DueToDraw(state.Drawn, Prepared.Accepted[index].View->FPS, Prepared.FrameSeconds);
 

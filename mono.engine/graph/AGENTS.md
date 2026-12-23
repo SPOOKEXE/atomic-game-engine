@@ -60,6 +60,17 @@ another. A host brings the check of one document (`PipelineAdmission`) and adds 
 of its own. `UnchangedResources` decides which history survives; a node property that
 changes what a pass draws has to be in its fingerprint.
 
+## Layers are lines, and expansion takes them away
+
+`FrameLayers.hpp` has the rules and the edits, `src/LayerExpansion.cpp` the work.
+`PlanLayers` runs before the steps above and settles what every layer takes, so the
+composites are wired once. `PlaceEffects` runs after them, on flat nodes, because an
+effect may stand beside a node inside a composite. A new `EditKind` that can stand in a
+node's block has to be moved with it in `MoveLayer`. Only frames have layers.
+
+The picture is found by port name (`colour`, `source`, `image`, `scene`) and kind. A
+node that calls its picture something else cannot be an effect.
+
 ## Recursion is settings, not edges
 
 `Recursion.hpp` is the one place that says which node takes inner views, what its

@@ -545,6 +545,9 @@ namespace engine::scene {
 					"Fixed", "Attach", "Watch", "Track", "Follow", "Custom", "Scriptable"
 				}
 			);
+			ecs::EnumTable::Register(
+				"CameraProjection", std::array<std::string_view, 3>{"Perspective", "Orthographic", "Oblique"}
+			);
 			// `Player.CameraMode` and `StarterPlayer.CameraMode`, in
 			// `scene::PlayerCameraMode`'s order.
 			ecs::EnumTable::Register(

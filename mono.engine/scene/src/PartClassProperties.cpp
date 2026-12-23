@@ -805,7 +805,14 @@ namespace engine::scene::part_detail {
 		{"CFrame", "Position and rotation of the camera."},
 		{"Position", "Camera position in metres; writing it keeps the rotation."},
 		{"Orientation", "Camera rotation as Y-X-Z turns in degrees; writing it keeps the position."},
-		{"FieldOfView", "Vertical view angle, in degrees."},
+		{"FieldOfView", "Vertical view angle, in degrees. Perspective cameras only."},
+		{"Projection", "Whether far things shrink (Perspective), keep their size, or lean (Oblique)."},
+		{"OrthographicSize", "Height of the image in metres, for Orthographic and Oblique cameras."},
+		{"ObliqueAngle", "The way depth leans on an Oblique image, in degrees up from its right edge."},
+		{"ObliqueDepth", "How long a metre of depth is drawn on an Oblique image, in metres."},
+		{"ObliqueDistance", "How far ahead an Oblique image does not lean, in metres."},
+		{"ShowTags", "Tags this camera draws, separated by commas; empty draws everything."},
+		{"HideTags", "Tags this camera leaves out, separated by commas; they win over ShowTags."},
 		{"ViewportSize", "Pixel size of the image this camera is drawn into; zero until something draws it."},
 		{"CameraSubject", "The humanoid or instance the camera follows."},
 		{"CameraType", "How the pose is driven; Scriptable leaves it entirely to scripts."},
@@ -1341,6 +1348,16 @@ namespace engine::scene::part_detail {
 		}
 		ecs::Classes::Computed(cameraClass, CameraSubjectProperty());
 		ecs::Classes::Computed(cameraClass, CameraTypeProperty());
+		ecs::Classes::Computed(cameraClass, CameraProjectionProperty());
+		// A height of zero, or an infinite one, sees nothing at all.
+		ecs::Classes::ClampedProperty<&Camera::OrthographicSize, 0.001f, 1.0e6f>(
+			cameraClass, "OrthographicSize"
+		);
+		ecs::Classes::Computed(cameraClass, ObliqueAngleProperty());
+		ecs::Classes::ClampedProperty<&Camera::ObliqueDepth, 0.0f, 4.0f>(cameraClass, "ObliqueDepth");
+		ecs::Classes::Property<&Camera::ObliqueDistance>(cameraClass, "ObliqueDistance");
+		ecs::Classes::Computed(cameraClass, ShowTagsProperty());
+		ecs::Classes::Computed(cameraClass, HideTagsProperty());
 		ecs::Classes::Computed(cameraClass, CameraSubjectAutomaticProperty());
 		ecs::Classes::Computed(cameraClass, ViewportSizeProperty());
 		ecs::Classes::Property<&Camera::NearPlane>(cameraClass, "NearPlaneZ");

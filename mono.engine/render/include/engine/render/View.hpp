@@ -520,6 +520,9 @@ namespace engine::render {
 		// arch-waiver ecs-copy: a frame's value for the renderer, which reads no store.
 		world::WorldOrigin ParticleOrigin;
 
+		// Borrowed: the world's bursts that start somewhere else than their emitter.
+		std::span<const effects::ParticleBirths> ParticleBirths;
+
 		// How many blocks the world's pool has ever handed out, from
 		// `effects::ParticleSystem::Blocks`.
 		//

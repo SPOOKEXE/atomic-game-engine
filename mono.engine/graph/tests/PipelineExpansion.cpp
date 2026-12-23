@@ -149,12 +149,13 @@ TEST_CASE("the shipped frames expand to the frames their authors wrote pass by p
 	CHECK(Frame(DefaultPbrDocument()) == Frame(*flat.Find(Name("default"))));
 	CHECK(Frame(DefaultPbrDataCaptureDocument()) == Frame(*flat.Find(Name("capture"))));
 
-	// A node says which composite it came out of. The local shadow node stands in
-	// the frame itself, since several composites read its atlases.
+	// A node says which composite it came out of. Two stand in the frame itself: the
+	// local shadows, whose atlases several composites read, and the adornments, which
+	// are a layer of their own.
 	PipelineDocumentError error;
 	PipelineExpansion expansion;
 	REQUIRE(ExpandDocument(DefaultPbrDocument(), nullptr, expansion, error) == Status::Ok);
-	CHECK(expansion.NodeSources.size() + 1 == NodeNames(expansion.Flat).size());
+	CHECK(expansion.NodeSources.size() + 2 == NodeNames(expansion.Flat).size());
 	CHECK_FALSE(expansion.CompositeOf(Name("local-shadows")).IsValid());
 	CHECK(expansion.CompositeOf(Name("gbuffer")) == Name("geometry"));
 	CHECK(expansion.CompositeOf(Name("bloom")) == Name("post"));
@@ -176,8 +177,16 @@ TEST_CASE(
 	"a saved version 3 frame opens with every pass its nodes used to run inside", "[graph][composite]"
 ) {
 	const PipelineSet saved = GoldenFrames("DefaultFramesVersion3.pipelines");
-	CHECK(Frame(DefaultPbrDocument()) == Frame(*saved.Find(Name("default"))));
-	CHECK(Frame(DefaultPbrDataCaptureDocument()) == Frame(*saved.Find(Name("capture"))));
+	// Its captures work the sky out, because the wire to the sky's image came later.
+	const auto unwired = [](const PipelineDocument &document) {
+		std::string frame = Frame(document);
+		const std::string wire = "reads \"environment-clouds\" \"environment\"\n";
+		const size_t at = frame.find(wire, frame.find("node \"surface-capture\""));
+		REQUIRE(at < frame.find("writes \"mirror-views\""));
+		return frame.erase(at, wire.size());
+	};
+	CHECK(unwired(DefaultPbrDocument()) == Frame(*saved.Find(Name("default"))));
+	CHECK(unwired(DefaultPbrDataCaptureDocument()) == Frame(*saved.Find(Name("capture"))));
 }
 
 TEST_CASE("a pass taken out of an older node is named, wired and switched like it", "[graph][composite]") {
@@ -366,7 +375,7 @@ TEST_CASE("edits outside a composite reach the nodes inside it by flat name", "[
 
 TEST_CASE("a set replaces a built-in subgraph and is found before it", "[graph][composite]") {
 	PipelineSet set;
-	set.Set(Name("engine.post"), Parse(R"(resource "colour" colour RGBA16F
+	set.Set(Name("engine.image"), Parse(R"(resource "colour" colour RGBA16F
 resource "linear-depth" colour R32F
 resource "depth" depth D24S8
 input "colour"
@@ -386,7 +395,7 @@ writes "result" "colour"
 	CHECK(FrameNames(set) == std::vector<Name>{Name("main")});
 
 	// A broken replacement is reported rather than passed over for the built-in.
-	set.Set(Name("engine.post"), PipelineDocument{});
+	set.Set(Name("engine.image"), PipelineDocument{});
 	CHECK(Refused(DefaultPbrDocument(), &set).Why == Status::NotSubgraph);
 }
 

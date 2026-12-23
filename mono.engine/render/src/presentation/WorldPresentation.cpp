@@ -16,6 +16,7 @@
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/effects/VisualEffects.hpp>
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/render/Renderer.hpp>
@@ -1562,6 +1563,7 @@ namespace engine::render {
 		Blocks.clear();
 		SpawnStates.clear();
 		RuntimeStates.clear();
+		Births.clear();
 		Pool = 0;
 		BlockCount = 0;
 		SourceWorld = {};
@@ -1626,6 +1628,7 @@ namespace engine::render {
 		}
 		frame.Pool = system->Capacity;
 		frame.BlockCount = static_cast<uint32_t>(system->Blocks.size());
+		frame.Births.assign(system->Births.begin(), system->Births.end());
 
 		if (!rebuildLayout && refreshResident) {
 			ENGINE_PROFILE_CAT("collect effects.resident", core::ProfileCategory::Particles);
@@ -1726,26 +1729,45 @@ namespace engine::render {
 	) {
 		lights.clear();
 
-		store.Each<const scene::Light>([&](ecs::Entity entity, const scene::Light &bulb) {
-			scene::ResolvedLocalLight source;
-			if (scene::ResolveLocalLight(store, entity, bulb, source) != scene::LocalLightRejection::None)
-				return;
-			SceneLight light;
-			static const core::Name DATA_FACTORY_ID("DataFactoryId");
-			ecs::AttributeValue identifier;
-			if (ecs::GetAttribute(store, entity, DATA_FACTORY_ID, identifier) &&
-				identifier.Type == ecs::PropertyType::String)
-				light.DataFactoryId = core::Name(identifier.String);
-			light.Position = source.Position;
-			light.Range = source.Range;
-			light.Colour = source.Colour;
-			light.Direction = source.Direction;
-			light.ConeCosine = source.ConeCosine;
-			light.Shadows = bulb.Shadows;
-			HouseLight(store, store.ParentOf(entity), light);
+		// @param level How far on an effect holds it, over its own `Enabled`.
+		// @param place Where it stands instead of at its parent, or null.
+		const auto add =
+			[&](ecs::Entity entity, const scene::Light &authored, float level, const core::Vector3 *place) {
+				scene::Light bulb = authored;
+				if (level > 0.0f && (place != nullptr || !bulb.Enabled)) {
+					bulb.Enabled = true;
+					bulb.Brightness *= level;
+				}
+				scene::ResolvedLocalLight source;
+				if (scene::ResolveLocalLight(store, entity, bulb, source) != scene::LocalLightRejection::None)
+					return;
+				SceneLight light;
+				static const core::Name DATA_FACTORY_ID("DataFactoryId");
+				ecs::AttributeValue identifier;
+				if (ecs::GetAttribute(store, entity, DATA_FACTORY_ID, identifier) &&
+					identifier.Type == ecs::PropertyType::String)
+					light.DataFactoryId = core::Name(identifier.String);
+				light.Position = source.Position;
+				light.Range = source.Range;
+				light.Colour = source.Colour;
+				light.Direction = source.Direction;
+				light.ConeCosine = source.ConeCosine;
+				light.Shadows = bulb.Shadows;
+				if (place != nullptr)
+					light.Position = *place;
+				else
+					HouseLight(store, store.ParentOf(entity), light);
 
-			lights.push_back(light);
+				lights.push_back(light);
+			};
+		const auto *effects = store.Resource<effects::EffectRuns>();
+		store.Each<const scene::Light>([&](ecs::Entity entity, const scene::Light &bulb) {
+			add(entity, bulb, effects::EffectLevel(effects, entity), nullptr);
 		});
+		if (effects != nullptr)
+			for (const effects::EffectRuns::Flash &flash : effects->Flashes)
+				if (const scene::Light *bulb = store.Get<scene::Light>(flash.Light); bulb != nullptr)
+					add(flash.Light, *bulb, effects::FlashLevel(flash), &flash.Position);
 
 		// A light field is also a real point light at its centre, so it lights
 		// fog, clouds, particles and surfaces and casts shadows.

@@ -11,26 +11,8 @@
 namespace engine::scene {
 
 	namespace {
-		// The part an attachment hangs off, or a null entity.
-		//
-		// **One step and not a walk, which is the whole of why attachments do not
-		// nest.** Following a chain would make this pass order-dependent - an
-		// attachment resolved against another attachment's *resolved* frame reads
-		// a value that may or may not have been written yet, depending on which
-		// archetype the store visited first. `Attachments.hpp` carries the
-		// argument; this function is where the rule is actually kept.
-		//
-		// A `Transform` is the test rather than a class check, because that is
-		// what is actually needed - anything with a place in the world can carry
-		// an attachment, and asking `IsA("BasePart")` would refuse a `Model` root
-		// that legitimately has one.
-		const Transform *ParentPlacement(const ecs::Store &store, ecs::Entity attachment) {
-			const ecs::Entity parent = store.ParentOf(attachment);
-			if (parent == ecs::NULL_ENTITY) {
-				return nullptr;
-			}
-			return store.Get<Transform>(parent);
-		}
+		// How many attachments may hang under one another.
+		constexpr int MAX_ATTACHMENT_DEPTH = 16;
 
 		// Whether two frames are the same value.
 		//
@@ -47,19 +29,27 @@ namespace engine::scene {
 		}
 	}
 
-	core::CFrame ResolveAttachment(const ecs::Store &store, ecs::Entity attachment) {
+	// A `Transform` is the test rather than a class check, because that is what is
+	// needed: `IsA("BasePart")` would refuse a `Model` root that has a place.
+	ecs::Entity AttachmentPart(const ecs::Store &store, ecs::Entity attachment, core::CFrame &local) {
 		const Attachment *point = store.Get<Attachment>(attachment);
-		if (point == nullptr) {
-			return core::CFrame{};
+		local = point == nullptr ? core::CFrame{} : point->Frame;
+		for (int depth = 0; point != nullptr && depth < MAX_ATTACHMENT_DEPTH; ++depth) {
+			attachment = store.ParentOf(attachment);
+			if (attachment == ecs::NULL_ENTITY) break;
+			if (store.Get<Transform>(attachment) != nullptr) return attachment;
+			point = store.Get<Attachment>(attachment);
+			if (point != nullptr) local = point->Frame * local;
 		}
+		return ecs::NULL_ENTITY;
+	}
 
-		const Transform *placement = ParentPlacement(store, attachment);
-		if (placement == nullptr) {
-			// An attachment on nothing keeps its local frame, which is what makes
-			// it usable as a bare point in space.
-			return point->Frame;
-		}
-		return placement->Frame * point->Frame;
+	core::CFrame ResolveAttachment(const ecs::Store &store, ecs::Entity attachment) {
+		core::CFrame local;
+		const ecs::Entity part = AttachmentPart(store, attachment, local);
+		// An attachment on nothing keeps its local frame, which is what makes it
+		// usable as a bare point in space.
+		return part == ecs::NULL_ENTITY ? local : store.Get<Transform>(part)->Frame * local;
 	}
 
 	size_t ResolveAttachments(ecs::Store &store) {
@@ -102,9 +92,7 @@ namespace engine::scene {
 		// `WorldCFrame` computes on demand. A ViewportFrame's contents resolve.
 		store.Query<const Attachment>().Without<Unpresented>().Each(
 			[&store, &resolved, &moved](ecs::Entity entity, const Attachment &point) {
-				const Transform *placement = ParentPlacement(store, entity);
-				const core::CFrame world =
-					placement == nullptr ? point.Frame : placement->Frame * point.Frame;
+				const core::CFrame world = ResolveAttachment(store, entity);
 				resolved++;
 
 				// Exact rather than tolerant. This is a cache of a product the same

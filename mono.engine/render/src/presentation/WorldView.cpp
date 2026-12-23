@@ -362,6 +362,7 @@ namespace engine::render {
 		view.ParticlePool = frame.Particles.Pool;
 		view.ParticleDelta = frame.ParticleDelta;
 		view.ParticleOrigin = frame.Particles.Origin;
+		view.ParticleBirths = frame.Particles.Births;
 		view.ParticleBlocks = frame.Particles.BlockCount;
 		view.Decals = &frame.Decals;
 		view.GpuParticles = frame.GpuParticles;

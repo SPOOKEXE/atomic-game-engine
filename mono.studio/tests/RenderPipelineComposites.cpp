@@ -153,7 +153,8 @@ TEST_CASE("the default profile opens as its composites", "[studio][pipeline]") {
 	};
 	CHECK(wired("geometry", "albedo", "lighting", "albedo"));
 	CHECK(wired("lighting", "lit", "atmosphere", "colour"));
-	CHECK(wired("post", "result", "output", "colour"));
+	CHECK(wired("post", "result", "adornments", "colour"));
+	CHECK(wired("adornments", "colour", "output", "colour"));
 }
 
 TEST_CASE("nodes nobody placed stand clear of each other", "[studio][pipeline]") {
@@ -199,14 +200,16 @@ TEST_CASE("a canvas change is written where the document says it", "[studio][pip
 	}
 
 	SECTION("a second use of a subgraph names its nodes under itself") {
-		const std::string second = canvas.Add("render.graph.engine.post");
+		const std::string second = canvas.Add("render.graph.engine.image");
 		canvas.Wire("translucency", "result", second, "colour");
 		canvas.Wire("geometry", "linear-depth", second, "linear-depth");
-		canvas.Wire("geometry", "depth", second, "depth");
-		canvas.Wire(second, "result", "output", "colour");
+		canvas.Wire(second, "result", "adornments", "colour");
 		const PipelineDocument saved = canvas.Save();
 		Builds(saved);
-		CHECK(Expanded(saved).find("post.2/tonemap") != std::string::npos);
+		CHECK(Expanded(saved).find("image/tonemap") != std::string::npos);
+		// The adornments draw over the picture in place, so what makes it goes first.
+		const std::vector<std::string> order = NodeOrder(saved);
+		CHECK(At(order, "image") < At(order, "adornments"));
 	}
 
 	SECTION("removing a composite removes what aimed at the nodes inside it") {
@@ -242,7 +245,7 @@ TEST_CASE("a canvas change is written where the document says it", "[studio][pip
 }
 
 TEST_CASE("a subgraph is edited through its boundary nodes", "[studio][pipeline]") {
-	const Name post("engine.post");
+	const Name post("engine.image");
 	Canvas canvas(*BuiltinSubgraph(post));
 	REQUIRE(canvas.Graph.FindNode(studio::RENDER_INPUTS) != nullptr);
 	REQUIRE(canvas.Graph.FindNode(studio::RENDER_OUTPUTS) != nullptr);

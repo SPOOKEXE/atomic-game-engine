@@ -1,7 +1,7 @@
 # net - module invariants
 
-L11, `shared` tier. Connection lifecycle, framing, channels, encryption, congestion, HTTP and WebSocket. It links only
-`core`.
+L11, `shared` tier. Connection lifecycle, framing, channels, encryption, congestion, HTTP, WebSocket and TLS to public
+servers. It links only `core`.
 
 ## Conventions the build does not check
 
@@ -10,7 +10,8 @@ L11, `shared` tier. Connection lifecycle, framing, channels, encryption, congest
 - Time is passed in, never read. Timeouts are something a suite states instead of waiting for, and no clock reaches a
   recorded run.
 - A `Link` does no I/O. It says what to send and records what was sent, so the lifecycle is tested without a socket.
-- No vendor type in a public header: no asio and no `ngtcp2_` name. asio and ngtcp2 are `VENDOR`, never `VENDOR_PUBLIC`.
+- No vendor type in a public header: no asio, `ngtcp2_` or `mbedtls_` name. All three are `VENDOR`, never
+  `VENDOR_PUBLIC`.
 - A `Transport` is not thread-safe. One owner, one thread.
 - Loopback uses real encoding, so no configuration skips this path.
 
@@ -107,6 +108,7 @@ A content protocol, not a web framework. Widening it is a security change.
 - `Message.hpp` parses spans and owns no socket. Keep the wire format testable there.
 - Everything runs inside `Pump` on the caller's thread, so a handler must not block.
 - Connection count, buffer size and message size all have bounds in `ServerSettings`. Timeouts count polls.
+- It is for this engine's own content servers. A request to anybody else's goes through `fetch/`.
 - `ReceivedBytes` and `SentBytes` are counted at the socket. Counted from parsed requests, a peer that never finishes a
   message would show as zero.
 
@@ -121,12 +123,26 @@ RFC 6455, both ends. `Frame` and `Handshake` are private and parse spans; `Hub` 
   close has a bound in `ConnectionLimits`. A peer that breaks a rule gets the close code for it.
 - A request with an `Origin` not in `ServerSettings::Origins` gets a 403. Any web page can reach a loopback port, so the
   default admits no browser.
-- A host name that resolves to loopback, link-local, multicast or an unspecified address is refused. The lookup happens
-  once, and only the answers judged are connected to.
-- No `wss`. The TLS here checks a pinned game server inside QUIC, not a certificate chain. Do not add a mode that
-  encrypts and verifies nothing.
+- `wss` is for the client only. A server that needs it stands behind a proxy.
 - No extensions and no subprotocols are offered or accepted.
 - Destroying a `Client` waits for a name lookup in progress. The operating system cannot abandon one.
+
+## fetch/, tls/ and Dial
+
+What a script's request to somebody else's server runs on. `fetch::Client` is the requests, `tls::Trust` the certificate
+authorities, and `src/Dial` and `src/Stream` the connection under them and under `websocket/`.
+
+- There is no way to skip a certificate check, not in an option, a build or a test. A test makes its own authority. Do
+  not add a mode that encrypts and verifies nothing.
+- mbedTLS is named in `src/tls/` only. `quic/Tls` is separate: it pins one game server's key and knows no chain.
+- `IsOrdinaryAddress` refuses what a DNS name may not lead to: loopback, link-local, multicast, unspecified, and cloud
+  metadata services. The lookup happens once, and only the answers judged are connected to.
+- `AnswerReader` parses spans and owns no socket. Conflicting lengths, a coding other than `chunked` and a cut body are
+  failures. A body that ends with its connection counts as whole only after a TLS goodbye.
+- A redirect is an answer and is never followed here.
+- Never log a header's value or a body. They hold keys.
+- `fetch::Client` hands outcomes over with `Take` and calls nobody back. Name lookups of one client run one at a time,
+  so a slow DNS server delays the others.
 
 ## Checking a change
 

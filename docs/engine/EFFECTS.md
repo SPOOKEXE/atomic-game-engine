@@ -1,6 +1,114 @@
 # Effects
 
-This page covers particles that are solids. A `ParticleEmitter` draws flat pictures
+Two things: an effect made of several parts that happen in time, and particles that
+are solids.
+
+## Effects made of parts
+
+A `VisualEffect` plays its parts together: a flash, then sparks, a scorch under them, a
+sound, dust where each stone lands. The parts are ordinary instances under it, switched
+off. What happens to them and when is its `EffectEvent` children, one for each thing. The
+whole effect saves, clones and replicates as instances do, and needs no script to run.
+
+```luau
+local effect = Instance.new("VisualEffect")
+effect.Parent = crate
+
+local flash = Instance.new("PointLight", effect)
+flash.Enabled = false
+local stones = Instance.new("ParticleEmitter", effect)
+stones.Enabled = false
+local dust = Instance.new("ParticleEmitter", effect)
+dust.Enabled = false
+
+local light = Instance.new("EffectEvent", effect)
+light.Target = flash
+light.Duration = 0.06
+light.FadeTime = 0.4
+
+local throw = Instance.new("EffectEvent", effect)
+throw.Target = stones
+throw.Time = 0.02
+throw.Count = 18
+
+local land = Instance.new("EffectEvent", effect)
+land.Trigger = Enum.EffectTrigger.ParticleDied
+land.Source = stones
+land.Target = dust
+land.Count = 3
+
+effect:Play()
+```
+
+`effect:Play()` starts it from the beginning and `effect:Stop()` ends it. What is in the
+air finishes, unless `effect:Stop(true)`. `AutoPlay` plays it when it enters the world and
+`Looped` plays it again. `Duration` is the length of one play, or 0 for as long as its
+timed events. `Playing`, `TimePosition` and `TimeLength` can be read.
+
+### What an event does
+
+It follows from the class of its `Target`:
+
+| Target | What happens |
+|---|---|
+| `ParticleEmitter` | `Count` particles at once. With a `Duration`, its own `Rate` for that long. |
+| `Beam`, `Trail`, a light | On for `Duration`, then out over `FadeTime`. |
+| `ProjectedDecal` | One stamp where the decal is. |
+| `Sound` | Played from its start. |
+| `VisualEffect` | Played whole. |
+
+An event never writes to its target. A `Beam` is drawn at the brighter of what effects ask
+and its own `Enabled`, so author the parts off.
+
+### When it happens
+
+`Trigger` is `Time` unless set: `Time` seconds in, `Repeat` times, `Interval` apart.
+`Chance` is how likely each one is.
+
+`ParticleBorn` and `ParticleDied` happen for each particle of `Source` that this effect
+asked for, at the place of that particle:
+
+- An emitter's particles start there, with `VelocityInheritance` of its velocity.
+- A decal is stamped there and a light stands there.
+- A sound is heard from its own place.
+- A beam, a trail or another effect has one place, so nothing happens.
+
+These chain: a shell dies into stars and one star in six dies into an ember.
+
+Do not leave a `Source` running by itself with a `Rate`. Its own particles take the
+numbers the effect's are followed by, and the places drift apart.
+
+### Who sees it
+
+Playing is replicated, so what the server plays every client sees, and one who joins
+half-way sees the rest. A client script that plays an effect the server made plays it on
+that client alone. A headless server does no work for it.
+
+An effect is for the eye. Nothing in a game's rules may wait for one.
+
+### Limits
+
+| Limit | Value |
+|---|---|
+| Particles from one event at once | 1,000 |
+| Particles followed for births and deaths in a world | 1,024 |
+| Lights standing where particles were | 32 |
+| Effects inside effects | 8 deep |
+
+What does not fit is left out, never queued. An emitter makes room for one whole play, up
+to its `MaxParticles`.
+
+### In Studio
+
+Open Windows, Render, Effect Timeline and select the effect or any part of it. Each event
+is a row: drag a bar to move it, drag its end to change how long it lasts, and hold Alt for
+thousandths of a second. Add event lists the parts it can act on. The rest of an event is
+in Properties. Play shows it in the viewport without running the game, and leaves nothing
+in the saved world.
+
+## Particles that are solids
+
+A `ParticleEmitter` draws flat pictures
 until its `Mesh` is set. Then every particle is that mesh: lit, shadowed and hidden
 behind things as a part is, and still one row in the particle pool. Use it for
 debris, leaves, shells, shards, coins and sparks.
@@ -18,7 +126,7 @@ stones.Parent = hopper
 
 `Mesh` takes an engine mesh, a mesh asset, or the `ContentId` of an `EditableMesh`.
 
-## What the properties mean for a mesh
+### What the properties mean for a mesh
 
 | Property | For a mesh |
 |---|---|
@@ -39,7 +147,7 @@ The other curves, shapes, forces, noise and limits work as they do for pictures.
 `ContentShader`, `Effect`, `Additive`, `ZOffset`, `SoftParticles` and flipbooks are for
 pictures and do nothing to a mesh.
 
-## Distance and cost
+### Distance and cost
 
 An emitter picks its near or far mesh, and is left out when it is out of view, as a
 whole. It is measured by the box its particles can reach, so many small emitters are
@@ -53,7 +161,7 @@ is cheap and a thousand of two thousand is not, so give `Mesh` something light a
 
 An emitter without a mesh costs what it did before.
 
-## Where they show
+### Where they show
 
 | Place | Rule |
 |---|---|
@@ -71,4 +179,5 @@ nothing.
 Particles are pictures for the player. They do not collide, and nothing in a game's
 rules may read them.
 
-The `Effects` demo shows stones, sparks, swarf, leaves and paper darts.
+The `Effects` demo shows stones, sparks, swarf, leaves and paper darts, and a blast, a
+firework and a coil made of parts.

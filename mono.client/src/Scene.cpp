@@ -19,6 +19,7 @@
 #include <engine/effects/ProjectedDecals.hpp>
 #include <engine/effects/Registration.hpp>
 #include <engine/effects/Ribbon.hpp>
+#include <engine/effects/VisualEffects.hpp>
 #include <engine/examples/Scene.hpp>
 #include <engine/game/CollisionContent.hpp>
 #include <engine/game/PhysicalParticles.hpp>
@@ -659,6 +660,22 @@ namespace client {
 				[](Store &world) { (void)engine::scene::ResolveAttachments(world); },
 				SystemOrder{{}, {}, {}, {"script-heartbeat"}}
 			);
+			// Before the emitters, which it asks for particles, and after the scripts that
+			// play an effect.
+			scheduler.Add(
+				"step-effects",
+				Phase::Simulation,
+				[](Store &world) {
+					(void)engine::effects::StepEffects(world, static_cast<float>(world.Time().Delta));
+				},
+				SystemOrder{
+					{},
+					{"resolve-attachments-after-scripts", "refresh-emitters-after-scripts"},
+					{},
+					{"script-heartbeat"}
+				}
+			);
+			scheduler.SetCategory("step-effects", engine::core::ProfileCategory::Particles);
 			scheduler.Add(
 				"refresh-emitters-after-scripts",
 				Phase::Simulation,

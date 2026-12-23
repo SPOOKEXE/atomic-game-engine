@@ -6,6 +6,7 @@
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/Ribbon.hpp>
+#include <engine/effects/VisualEffects.hpp>
 #include <engine/scene/Attachments.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/WorldMembership.hpp>
@@ -48,8 +49,11 @@ namespace engine::effects {
 		for (const ecs::Entity entity : stale)
 			store.Set(entity, TrailHistory{});
 
+		const EffectRuns *const effects = store.Resource<EffectRuns>();
 		store.Query<const Trail, TrailHistory>().Without<scene::OutsideWorld>().Each(
-			[&store, delta, &recorded](ecs::Entity, const Trail &trail, TrailHistory &history) {
+			[&store, delta, &recorded, effects](
+				ecs::Entity entity, const Trail &trail, TrailHistory &history
+			) {
 				// Ageing happens whether or not the trail is enabled, so a disabled
 				// trail fades out rather than freezing. That is the other half of
 				// "disabling does not clear": it stops recording and lets what is
@@ -71,7 +75,7 @@ namespace engine::effects {
 					history.Recorded--;
 				}
 
-				if (!trail.Enabled) {
+				if (!trail.Enabled && !(EffectLevel(effects, entity) > 0.0f)) {
 					return;
 				}
 
@@ -258,11 +262,13 @@ namespace engine::effects {
 		buffer->Vertices.clear();
 		buffer->Runs.clear();
 
+		const EffectRuns *const effects = store.Resource<EffectRuns>();
 		// Beams, trails, decals and textures in storage are not drawn; see
 		// `scene/WorldMembership.hpp`.
 		store.Query<const Beam>().Without<scene::OutsideWorld>().Each([&](ecs::Entity entity,
 																		  const Beam &beam) {
-			if (!beam.Enabled) {
+			const float level = beam.Enabled ? 1.0f : EffectLevel(effects, entity);
+			if (!(level > 0.0f)) {
 				return;
 			}
 
@@ -272,6 +278,12 @@ namespace engine::effects {
 				))
 				return;
 			if (beamCache == nullptr) uncachedRebuilt++;
+			if (level < 1.0f)
+				for (size_t at = first; at < buffer->Vertices.size(); ++at) {
+					uint32_t &colour = buffer->Vertices[at].Colour;
+					const float alpha = static_cast<float>(colour >> 24) * level;
+					colour = (colour & 0x00FFFFFFu) | (static_cast<uint32_t>(alpha + 0.5f) << 24);
+				}
 
 			RibbonRun run;
 			run.First = first;

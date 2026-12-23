@@ -1015,7 +1015,8 @@ namespace engine::graph {
 			  {"shadow", K::Texture, D32, false, "The owning world's shadows."},
 			  {"entities", K::Entities, F::R8, false, "The ordered world draw ranges."},
 			  {"instances", K::Buffer, F::R8, false, "Uploaded instance attributes."},
-			  {"local-shadows", K::Texture, D32, false, "Shadows of local lights on particles."}},
+			  {"local-shadows", K::Texture, D32, false, "Shadows of local lights on particles."},
+			  {"environment", K::Texture, RGBA16, false, "The world's sky, behind every picture."}},
 			 {{"surface", K::Colour, HDR, true, "Root mirror radiance."}},
 			 "Captures a bounded mirror tree in child-first order, before composition."},
 

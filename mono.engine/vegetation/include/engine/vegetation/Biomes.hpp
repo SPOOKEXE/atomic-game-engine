@@ -12,6 +12,7 @@
 
 namespace engine::vegetation {
 
+	// A named set of species that grow together.
 	struct Biome {
 		std::string_view Name;
 		std::string_view Description;

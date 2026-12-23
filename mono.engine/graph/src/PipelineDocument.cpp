@@ -1,6 +1,7 @@
 #include "PipelineInternal.hpp"
 
 #include <engine/ecs/Components.hpp>
+#include <engine/graph/FrameLayers.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/graph/Schedule.hpp>
 
@@ -154,6 +155,10 @@ namespace engine::graph {
 			return "parameter";
 		case EditKind::Migrate:
 			return "migrate";
+		case EditKind::Layer:
+			return "layer";
+		case EditKind::At:
+			return "at";
 		}
 		return "unknown";
 	}
@@ -196,6 +201,8 @@ namespace engine::graph {
 			return "a composite is wired for a newer version of its subgraph";
 		case PipelineDocumentStatus::BadParameter:
 			return "a parameter or migration line cannot be what it says";
+		case PipelineDocumentStatus::BadLayer:
+			return "a layer or a place in one cannot be what it says";
 		}
 		return "unknown";
 	}
@@ -572,6 +579,8 @@ namespace engine::graph {
 				case EditKind::Version:
 				case EditKind::Parameter:
 				case EditKind::Migrate:
+				case EditKind::Layer:
+				case EditKind::At:
 					break;
 				case EditKind::Input:
 					// Handled once every resource is known.
@@ -828,6 +837,23 @@ namespace engine::graph {
 					name(edit.Name);
 					if (edit.Target.IsValid()) name(edit.Target);
 					break;
+				case EditKind::Layer:
+					name(edit.Name);
+					if (edit.Key.IsValid() || edit.Target.IsValid()) {
+						name(edit.Key);
+						name(edit.Target);
+					}
+					if (!edit.Enabled) out += " hidden";
+					if (edit.Optional) out += " closed";
+					break;
+				case EditKind::At:
+					name(edit.Target);
+					out += ' ' + std::string(edit.Key.Text());
+					if (!edit.Value.empty()) {
+						out.push_back(' ');
+						AppendQuoted(out, edit.Value);
+					}
+					break;
 				}
 
 				out.push_back('\n');
@@ -1078,11 +1104,34 @@ namespace engine::graph {
 						 line.Name(edit.Name, "the old name in quotes") &&
 						 (!line.More() || line.Name(edit.Target, "the new name in quotes"));
 				if (parsed) edit.Key = core::Name(side);
+			} else if (version >= 4 && word == "layer") {
+				edit.Kind = EditKind::Layer;
+				parsed = line.Name(edit.Name, "the layer's name in quotes") &&
+						 (!line.AtName() || (line.Name(edit.Key, "the image it takes in quotes") &&
+											 line.Name(edit.Target, "the image it makes in quotes")));
+				while (parsed && line.More()) {
+					const std::string_view flag = line.Word();
+					parsed = line.Need(flag == "hidden" || flag == "closed", "`hidden`, `closed` or the end");
+					if (flag == "hidden") edit.Enabled = false;
+					if (flag == "closed") edit.Optional = true;
+				}
+			} else if (version >= 4 && word == "at") {
+				edit.Kind = EditKind::At;
+				parsed = line.Name(edit.Target, "the layer's name in quotes");
+				const std::string_view point = parsed ? line.Word() : std::string_view{};
+				LayerPoint known{};
+				parsed = parsed && line.Need(
+									   ParseLayerPoint(point, known),
+									   "`start`, `end`, `before \"node\"` or `after \"node\"`"
+								   );
+				if (parsed && (known == LayerPoint::Before || known == LayerPoint::After))
+					parsed = line.Text(edit.Value, NODE);
+				if (parsed) edit.Key = core::Name(point);
 			} else {
 				line.Need(
 					false,
 					"a line that starts with resource, node, reads, writes, set, enable, input, output, "
-					"version, parameter, migrate, move, group, comment, mute or preview"
+					"version, parameter, migrate, layer, at, move, group, comment, mute or preview"
 				);
 			}
 

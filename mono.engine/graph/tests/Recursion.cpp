@@ -80,10 +80,10 @@ TEST_CASE("a frame states how far it looks into itself", "[graph][recursion]") {
 		 {"wormholes", "recursion.doorway.graph", "Inner"},
 		 {"gbuffer", "recursion.camera.budget", "0.25"}}
 	));
-	CHECK(Of(stated, RecursionSource::Mirror) == RecursionSettings{.Depth = 2, .Scale = 0.5f});
-	CHECK(Of(stated, RecursionSource::Portal) == RecursionSettings{.Pixels = 1'500'000});
+	CHECK(Of(stated, RecursionSource::Mirror) == RecursionSettings{.Depth = 2, .Scale = 0.5f, .Graph = {}});
+	CHECK(Of(stated, RecursionSource::Portal) == RecursionSettings{.Pixels = 1'500'000, .Graph = {}});
 	CHECK(Of(stated, RecursionSource::Doorway) == RecursionSettings{.Depth = 3, .Graph = Name("Inner")});
-	CHECK(Of(stated, RecursionSource::Camera) == RecursionSettings{.Pixels = 250'000});
+	CHECK(Of(stated, RecursionSource::Camera) == RecursionSettings{.Pixels = 250'000, .Graph = {}});
 
 	// The built-in subgraphs hand the same settings to the frame that uses them.
 	std::string text = Write(DefaultPbrDocument());
@@ -116,7 +116,7 @@ TEST_CASE("a frame states how far it looks into itself", "[graph][recursion]") {
 	};
 	CHECK(
 		RecursionOf(node, RecursionSource::Mirror) ==
-		RecursionSettings{.Depth = 3, .Scale = LEAST_RECURSION_SCALE}
+		RecursionSettings{.Depth = 3, .Scale = LEAST_RECURSION_SCALE, .Graph = {}}
 	);
 	PipelineDocument off = Default({{"surface-capture", "recursion.mirror.depth", "2"}});
 	off.Record({.Kind = EditKind::Enable, .Name = Name("surface-capture"), .Enabled = false});

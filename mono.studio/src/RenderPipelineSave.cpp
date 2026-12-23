@@ -137,6 +137,10 @@ namespace studio {
 				bool Composite() const {
 					return Kind == Name(COMPOSITE_KIND);
 				}
+				// Put into a layer, which binds its picture and says when it runs.
+				bool Effect() const {
+					return Held->Params.contains(LAYER_PLACE);
+				}
 			};
 
 			// One resource as it leaves an output port, or a subgraph's input.
@@ -148,6 +152,8 @@ namespace studio {
 				Name Was;
 				// Outputs of one resource share a root: passes that write in place.
 				size_t Parent = 0;
+				// The output whose image this one changes in place, or NONE.
+				size_t Changes = NONE;
 			};
 
 			const ang::Graph &Canvas;
@@ -180,6 +186,10 @@ namespace studio {
 			const ang::NodeInstance *Boundary(const ang::Graph &graph, const char *id) const {
 				const ang::NodeInstance *node = graph.FindNode(id);
 				return node != nullptr && node->Def == id ? node : nullptr;
+			}
+
+			bool IsSubgraphCanvas() const {
+				return Boundary(Canvas, RENDER_INPUTS) != nullptr;
 			}
 
 			bool ReadNodes() {
@@ -293,12 +303,13 @@ namespace studio {
 						openName = edit.Name;
 						Owner[index] = open;
 						if (open != GONE) Nodes[open].First = Nodes[open].Last = index;
-					} else if (edit.Kind == EditKind::AddResource || edit.Kind == EditKind::Enable) {
+					} else if (edit.Kind == EditKind::AddResource || edit.Kind == EditKind::Enable ||
+							   edit.Kind == EditKind::Layer) {
 						open = NONE;
-					} else if (open != NONE &&
-							   (edit.Kind == EditKind::Reads || edit.Kind == EditKind::Writes ||
-								(edit.Kind == EditKind::Set &&
-								 (!edit.Name.IsValid() || edit.Name == openName)))) {
+					} else if (open != NONE && (edit.Kind == EditKind::Reads ||
+												edit.Kind == EditKind::Writes || edit.Kind == EditKind::At ||
+												(edit.Kind == EditKind::Set &&
+												 (!edit.Name.IsValid() || edit.Name == openName)))) {
 						Owner[index] = open;
 						if (open != GONE) Nodes[open].Last = index;
 						target = openName;
@@ -401,7 +412,8 @@ namespace studio {
 						);
 						// A pass that was just added writes all of its outputs. A composite
 						// writes what somebody takes.
-						if (linked || was.IsValid() || (node.Was == nullptr && !node.Composite()))
+						if (linked || was.IsValid() ||
+							(node.Was == nullptr && !node.Composite() && !node.Effect()))
 							AddOutput(index, port, was);
 					}
 				}
@@ -414,7 +426,8 @@ namespace studio {
 						const std::string input = InPlaceInput(node, written.Port);
 						if (!input.empty())
 							if (const ang::Link *link = LinkTo(Canvas, node.Held->Id, input)) {
-								Join(output, FindOutput(link->FromNode, link->FromPort));
+								Written[output].Changes = FindOutput(link->FromNode, link->FromPort);
+								Join(output, Written[output].Changes);
 								continue;
 							}
 					}
@@ -494,6 +507,46 @@ namespace studio {
 				return ScopeOf(node) != NodeScope::View;
 			}
 
+			// The new spelling of the node an effect stands beside. False when it is gone,
+			// or not known yet.
+			bool Beside(
+				EffectPlace &place,
+				const std::unordered_map<uint32_t, size_t> &byOriginal,
+				const std::unordered_map<uint32_t, Name> *inner
+			) {
+				if (const auto own = byOriginal.find(place.Anchor.Id()); own != byOriginal.end()) {
+					place.Anchor = Nodes[own->second].Saved;
+					return true;
+				}
+				if (!BasisFlat.NodeSources.contains(place.Anchor.Id())) return false;
+				ReachesInside = true;
+				if (inner == nullptr) return false;
+				const auto found = inner->find(place.Anchor.Id());
+				if (found == inner->end() || !found->second.IsValid()) return false;
+				place.Anchor = found->second;
+				return true;
+			}
+
+			// The `at` line of an effect. One whose neighbour was removed goes to the end of
+			// its layer, which is a place it always has.
+			Edit PlaceRow(
+				const Node &node,
+				const std::unordered_map<uint32_t, size_t> &byOriginal,
+				const std::unordered_map<uint32_t, Name> *inner
+			) {
+				EffectPlace place;
+				ReadPlace(*node.Held, place);
+				const bool beside = place.Point == LayerPoint::Before || place.Point == LayerPoint::After;
+				if (beside && !Beside(place, byOriginal, inner)) place.Point = LayerPoint::End;
+				return {
+					.Kind = EditKind::At,
+					.Target = place.Layer,
+					.Key = Name(Describe(place.Point)),
+					.Value = beside && place.Point != LayerPoint::End ? std::string(place.Anchor.Text())
+																	  : std::string()
+				};
+			}
+
 			NodeScope ScopeOf(const Node &node) const {
 				if (node.Composite()) {
 					if (node.Type.Subgraph != nullptr && node.Type.Subgraph->Error.empty())
@@ -532,10 +585,20 @@ namespace studio {
 					precede(nodeAt(link.FromNode), nodeAt(link.ToNode), wasLinked(link));
 
 				// Writers of one resource run in turn, and a reader of one write runs
-				// before the next.
+				// before the next. A wire decides the turn before the document does: a node
+				// just added in front of a pass that draws in place writes first.
 				std::map<size_t, std::vector<size_t>> chains;
-				for (size_t output = 0; output < Written.size(); output++)
-					chains[Root(output)].push_back(output);
+				std::vector<bool> placed(Written.size(), false);
+				std::vector<size_t> back;
+				for (size_t output = 0; output < Written.size(); output++) {
+					back.clear();
+					for (size_t at = output; at != NONE && !placed[at]; at = Written[at].Changes) {
+						placed[at] = true;
+						back.push_back(at);
+					}
+					std::vector<size_t> &chain = chains[Root(output)];
+					chain.insert(chain.end(), back.rbegin(), back.rend());
+				}
 				for (const auto &[root, chain] : chains)
 					for (size_t place = 0; place + 1 < chain.size(); place++) {
 						const Output &write = Written[chain[place]];
@@ -599,6 +662,8 @@ namespace studio {
 				bool seen = false;
 				bool shared = false;
 				for (const size_t index : order) {
+					// An effect runs where its layer says, wherever its line stands.
+					if (Nodes[index].Effect()) continue;
 					if (SharedScope(Nodes[index]))
 						shared = seen;
 					else if (shared)
@@ -622,7 +687,7 @@ namespace studio {
 					key[index] = {0, -1.0};
 					if (Nodes[index].Authored == NONE) continue;
 					key[index].second = static_cast<double>(Nodes[index].Authored);
-					if (SharedScope(Nodes[index])) continue;
+					if (SharedScope(Nodes[index]) || Nodes[index].Effect()) continue;
 					firstView = std::min(firstView, key[index].second);
 					lastView = std::max(lastView, key[index].second);
 				}
@@ -669,13 +734,13 @@ namespace studio {
 			) const {
 				size_t lastView = 0;
 				for (const Node &node : Nodes)
-					if (node.Authored != NONE && !SharedScope(node))
+					if (node.Authored != NONE && !SharedScope(node) && !node.Effect())
 						lastView = std::max(lastView, node.Authored);
 				for (size_t index = 0; index < Nodes.size(); index++) {
 					const Node &node = Nodes[index];
 					const bool late =
 						node.Authored != NONE ? node.Authored > lastView : ScopeOf(node) == NodeScope::Frame;
-					key[index].first = !SharedScope(node) ? 1 : late ? 2 : 0;
+					key[index].first = node.Effect() ? 2 : !SharedScope(node) ? 1 : late ? 2 : 0;
 				}
 				for (bool changed = true; changed;) {
 					changed = false;
@@ -921,6 +986,13 @@ namespace studio {
 						out.Record(std::move(edit));
 						return true;
 					}
+					case EditKind::Layer:
+						// A subsystem made from part of a frame is no frame.
+						if (IsSubgraphCanvas()) return true;
+						if (edit.Key.IsValid()) edit.Key = Now(edit.Key);
+						if (edit.Target.IsValid()) edit.Target = Now(edit.Target);
+						out.Record(std::move(edit));
+						return true;
 					case EditKind::Preview: {
 						// Gone with the node that writes it, or when that one was told so.
 						for (const ang::NodeInstance &was : Before.Nodes()) {
@@ -991,13 +1063,19 @@ namespace studio {
 					prepare(index);
 					if (node.First == NONE) {
 						EmitNew(index, out);
+						if (node.Effect()) out.Record(PlaceRow(node, byOriginal, inner));
 						placed.insert(index);
 						continue;
 					}
 					placed.insert(index);
-					EmitBlock(index, out, [&](size_t at) {
-						if (!written[at]) written[at] = loose(at);
-					});
+					EmitBlock(
+						index,
+						out,
+						[&](size_t at) {
+							if (!written[at]) written[at] = loose(at);
+						},
+						[&] { return PlaceRow(node, byOriginal, inner); }
+					);
 				}
 				flush(edits.size());
 				open();
@@ -1162,8 +1240,8 @@ namespace studio {
 					out.Record(std::move(setting));
 			}
 
-			template <typename Loose>
-			void EmitBlock(size_t index, PipelineDocument &out, const Loose &loose) {
+			template <typename Loose, typename Place>
+			void EmitBlock(size_t index, PipelineDocument &out, const Loose &loose, const Place &place) {
 				const std::span<const Edit> edits = Basis.Edits();
 				const Node &node = Nodes[index];
 				std::unordered_set<std::string> bound[2];
@@ -1229,6 +1307,9 @@ namespace studio {
 						if (LastLine.at({EditKind::Set, node.Original.Id(), edit.Key.Id()}) == at)
 							edit.Value = SettingNow(node, edit);
 						if (edit.Name.IsValid()) edit.Name = node.Saved;
+						break;
+					case EditKind::At:
+						edit = place();
 						break;
 					default:
 						break;

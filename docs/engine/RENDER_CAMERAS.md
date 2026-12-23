@@ -64,8 +64,22 @@ Both sets together are at most eight.
   `MaxImageHeight`.
 - `TransparentBackground` leaves pixels nothing covers empty instead of drawing
   the sky.
-- `FieldOfView`, `NearPlaneZ`, `FarPlaneZ` and the render features are those of
-  any `Camera`.
+- `FieldOfView`, `NearPlaneZ`, `FarPlaneZ`, the projection, `ShowTags`, `HideTags` and
+  the render features are those of any `Camera`.
+
+## Drawing only some things
+
+Any camera can draw a part of the world, by tag:
+
+```luau
+CollectionService:AddTag(ghost, "Ghost")
+workspace.CurrentCamera.HideTags = "Ghost"
+minimap.ShowTags = "Map, Players"
+```
+
+`ShowTags` empty means everything. A tag in `HideTags` wins. What a camera leaves out
+still casts its shadow and still shows in mirrors, which have a `TagFilter` of their
+own. Foliage fields and particles do not read these and are always drawn.
 
 ## What the frame allows
 

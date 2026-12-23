@@ -5,6 +5,7 @@
 #include <engine/graph/Cull.hpp>
 #include <engine/graph/EntityFlow.hpp>
 #include <engine/graph/Shadow.hpp>
+#include <engine/scene/Tagging.hpp>
 
 #include <algorithm>
 
@@ -295,6 +296,7 @@ namespace engine::graph {
 			wholeOutput = true;
 		} else if (kind == "cull-frustum") {
 			const std::string *mode = node.Parameter(core::Name("culling"));
+			const Viewpoint viewpoint = viewpointFor(node.Reads);
 			if (mode != nullptr && *mode == "none") {
 				into.assign(source.begin(), source.end());
 				wholeOutput = wholeSource;
@@ -302,17 +304,22 @@ namespace engine::graph {
 				result.BoundedAll = true;
 				CullAndBound(
 					instances,
-					Frustum::FromViewProjection(ViewProjectionOf(viewpointFor(node.Reads), aspect)),
+					Frustum::FromViewProjection(ViewProjectionOf(viewpoint, aspect)),
 					into,
 					result.Bounds
 				);
 			} else {
 				FilterByFrustum(
-					instances,
-					source,
-					Frustum::FromViewProjection(ViewProjectionOf(viewpointFor(node.Reads), aspect)),
-					into
+					instances, source, Frustum::FromViewProjection(ViewProjectionOf(viewpoint, aspect)), into
 				);
+			}
+			// Before the bounds are used, and after they are taken: what the camera
+			// leaves out is still part of the world its shadows are fitted to.
+			if ((viewpoint.Lens.ShowTags | viewpoint.Lens.HideTags) != 0) {
+				std::erase_if(into, [&](uint32_t index) {
+					return !scene::CameraDraws(viewpoint.Lens, instances[index].TagMask);
+				});
+				wholeOutput = false;
 			}
 		} else if (kind == "cull-distance") {
 			const float radius = node.Number(core::Name("radius"), 0.0f);

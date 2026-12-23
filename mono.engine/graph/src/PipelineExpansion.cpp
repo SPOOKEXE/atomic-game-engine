@@ -1,3 +1,4 @@
+#include "LayerExpansion.hpp"
 #include "PipelineInternal.hpp"
 
 #include <engine/core/Chars.hpp>
@@ -303,6 +304,14 @@ namespace engine::graph {
 					case EditKind::Preview:
 						out.Canvas.push_back(edit);
 						break;
+
+					case EditKind::Layer:
+					case EditKind::At:
+						return Deny(
+							Status::BadLayer,
+							edit.Kind == EditKind::Layer ? edit.Name : edit.Target,
+							"a subgraph has no layers; the frame that places it does"
+						);
 					}
 				}
 				if (const Status closed = close(); closed != Status::Ok) return closed;
@@ -1009,6 +1018,16 @@ namespace engine::graph {
 		PipelineDocumentError &error
 	) {
 		out = {};
+		if (HasLayers(document)) {
+			// Layers are a way to write a frame: they become plain wires here.
+			LayerPlan plan;
+			if (const Status planned = PlanLayers(document, library, plan, error); planned != Status::Ok)
+				return planned;
+			if (const Status expanded = ExpandDocument(plan.Document, library, out, error);
+				expanded != Status::Ok)
+				return expanded;
+			return PlaceEffects(plan, out, error);
+		}
 		const bool composites = HasComposite(document);
 		if (!composites && !IsSubgraph(document)) {
 			out.Flat = document;

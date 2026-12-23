@@ -23,8 +23,8 @@
 #include <engine/examples/Scene.hpp>
 #include <engine/game/CollisionContent.hpp>
 #include <engine/game/PhysicalParticles.hpp>
+#include <engine/game/ScriptNetwork.hpp>
 #include <engine/game/WeatherGround.hpp>
-#include <engine/game/WebSockets.hpp>
 #include <engine/graph/Cull.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/Services.hpp>
@@ -3716,6 +3716,7 @@ namespace studio {
 				view.ParticlePool = DrawnParticles->Pool;
 				view.ParticleBlocks = DrawnParticles->BlockCount;
 				view.ParticleOrigin = DrawnParticles->Origin;
+				view.ParticleBirths = DrawnParticles->Births;
 			}
 			// Every surface and nested camera in this render reads the same prepared
 			// displayed pool. `Renderer::PrepareParticles` consumes the delta on the
@@ -7373,7 +7374,7 @@ namespace studio {
 		engine::script::RuntimeLimits limits;
 		limits.Compute = Renderer.ComputeForWorld(std::string(Universe->NameOf(world).Text()));
 		limits.NodeGraphs = client::PipelineGraphHost(RenderingProfiles);
-		limits.WebSockets = engine::game::MakeWebSocketFactory(Settings.WebSockets);
+		Settings.Network.Allow(limits);
 		// **The authority is a server and nothing else, in Play as in Run.**
 		// Play's clients are replicas with runtimes of their own
 		// (`SpawnPlayer`), which run every `LocalScript` a client should; a
