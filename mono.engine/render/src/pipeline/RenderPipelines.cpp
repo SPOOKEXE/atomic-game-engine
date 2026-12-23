@@ -1709,10 +1709,6 @@ namespace engine::render {
 		// keeps the engine's own shader and the world keeps running.
 		const bool toMsl = Binary.Form == resources::ShaderForm::Msl;
 		const auto create = [&](std::span<const uint32_t> words) -> SDL_GPUShader * {
-			if (const auto refused = AdmitShaderSlots(words, ShaderStage::Fragment, SURFACE_FRAGMENT_SLOTS)) {
-				ENGINE_ERROR("shader '{}': {}", name.Text(), *refused);
-				return nullptr;
-			}
 			std::string translated;
 			if (toMsl) {
 				msl::Translation result = msl::Translate(words);
@@ -1738,29 +1734,65 @@ namespace engine::render {
 			if (shader == nullptr) ENGINE_ERROR("shader '{}': {}", name.Text(), SDL_GetError());
 			return shader;
 		};
-		SDL_GPUShader *fragment = create(spirv);
-		if (fragment == nullptr) return false;
-
 		// A `Vertex` hook replaces the engine's vertex stages. Each keeps the
 		// storage it reads and adds the material's values after its own uniforms.
 		ShaderVariant variant;
+		constexpr std::array<uint32_t, 4> UNIFORMS{2, 3, 2, 3};
+		// The full-format stages also read the post-skin stage's rows.
+		constexpr std::array<uint32_t, 4> STORAGE{6, 5, 6, 5};
+		constexpr std::array<const char *, 4> PROGRAMS{
+			" vertex stage", " packed vertex stage", " shadow vertex stage", " packed shadow vertex stage"
+		};
+		const bool hookFits = vertexWords.empty() || (vertexWords.size() == variant.Vertex.size() && !toMsl);
+
+		// **Every program before any is created, side by side.** A check is about
+		// a millisecond, a deforming shader has six programs, and this is the
+		// render thread. A check touches nothing but its own row, so the join waits
+		// on no other job and on nothing this thread still has to do.
+		struct SlotCheck {
+			std::span<const uint32_t> Words;
+			ShaderStage Stage = ShaderStage::Fragment;
+			ShaderSlots Slots;
+			const char *Program = "";
+			std::optional<std::string> Refused;
+		};
+		std::vector<SlotCheck> checks;
+		checks.push_back({spirv, ShaderStage::Fragment, SURFACE_FRAGMENT_SLOTS, "", {}});
+		for (size_t stage = 0; hookFits && stage < vertexWords.size(); ++stage)
+			checks.push_back(
+				{vertexWords[stage],
+				 ShaderStage::Vertex,
+				 {.StorageBuffers = STORAGE[stage], .Uniforms = UNIFORMS[stage]},
+				 PROGRAMS[stage],
+				 {}}
+			);
+		if (hookFits && !gbufferWords.empty() && GBufferPipeline != nullptr)
+			checks.push_back({gbufferWords, ShaderStage::Fragment, SURFACE_FRAGMENT_SLOTS, "", {}});
+		parallel::Jobs::For(
+			checks.size(),
+			1,
+			[&](size_t first, size_t last) {
+				for (size_t index = first; index < last; ++index)
+					checks[index].Refused =
+						AdmitShaderSlots(checks[index].Words, checks[index].Stage, checks[index].Slots);
+			},
+			2
+		);
+		for (const SlotCheck &check : checks) {
+			if (!check.Refused) continue;
+			ENGINE_ERROR("shader '{}'{}: {}", name.Text(), check.Program, *check.Refused);
+			return false;
+		}
+		if (!hookFits) {
+			ENGINE_ERROR("shader '{}': a Vertex hook needs all four SPIR-V stages", name.Text());
+			return false;
+		}
+
+		SDL_GPUShader *fragment = create(spirv);
+		if (fragment == nullptr) return false;
 		variant.Fragment = fragment;
 		if (!vertexWords.empty()) {
-			if (vertexWords.size() != variant.Vertex.size() || toMsl) {
-				ENGINE_ERROR("shader '{}': a Vertex hook needs all four SPIR-V stages", name.Text());
-				ReleaseVariant(variant);
-				return false;
-			}
-			constexpr std::array<uint32_t, 4> UNIFORMS{2, 3, 2, 3};
-			// The full-format stages also read the post-skin stage's rows.
-			constexpr std::array<uint32_t, 4> STORAGE{6, 5, 6, 5};
 			for (size_t stage = 0; stage < variant.Vertex.size(); ++stage) {
-				const ShaderSlots slots{.StorageBuffers = STORAGE[stage], .Uniforms = UNIFORMS[stage]};
-				if (const auto refused = AdmitShaderSlots(vertexWords[stage], ShaderStage::Vertex, slots)) {
-					ENGINE_ERROR("shader '{}' vertex stage: {}", name.Text(), *refused);
-					ReleaseVariant(variant);
-					return false;
-				}
 				SDL_GPUShaderCreateInfo info{};
 				info.code = reinterpret_cast<const Uint8 *>(vertexWords[stage].data());
 				info.code_size = vertexWords[stage].size() * sizeof(uint32_t);
@@ -1771,7 +1803,7 @@ namespace engine::render {
 				info.num_uniform_buffers = UNIFORMS[stage];
 				variant.Vertex[stage] = SDL_CreateGPUShader(Device, &info);
 				if (variant.Vertex[stage] == nullptr) {
-					ENGINE_ERROR("shader '{}' vertex stage: {}", name.Text(), SDL_GetError());
+					ENGINE_ERROR("shader '{}'{}: {}", name.Text(), PROGRAMS[stage], SDL_GetError());
 					ReleaseVariant(variant);
 					return false;
 				}

@@ -1,3 +1,4 @@
+#include <engine/core/FindName.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -267,4 +268,27 @@ TEST_CASE("a racing first sighting still yields one id and one entry", "[name]")
 	// happened to lose the `Ids` race would leave an orphaned row in `Texts`
 	// and an id bound to it, so the count is what says the double-check ran.
 	REQUIRE(Name::Count() == before + TEXTS);
+}
+
+TEST_CASE("finding a name answers for a known text and keeps nothing of an unknown one", "[core][name]") {
+	using engine::core::FindName;
+	const std::string text = "find name known later";
+	const size_t before = Name::Count();
+	CHECK_FALSE(FindName(text).IsValid());
+	CHECK_FALSE(FindName("").IsValid());
+	CHECK(Name::Count() == before);
+	CHECK_FALSE(Name::Exists(text));
+
+	// Found from the moment it is a name, through the same buffer and another one.
+	const Name made(text);
+	CHECK(FindName(text) == made);
+	CHECK(FindName(std::string(text)) == made);
+	CHECK(Name::Count() == before + 1);
+
+	// The buffer that found it now holds other text of the same length.
+	std::string reused = text;
+	CHECK(FindName(reused) == made);
+	reused[0] = 'F';
+	CHECK_FALSE(FindName(reused).IsValid());
+	CHECK(Name::Count() == before + 1);
 }

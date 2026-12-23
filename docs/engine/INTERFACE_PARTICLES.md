@@ -58,7 +58,8 @@ that clip it. A `CanvasGroup` above fades and tints them with the rest of the gr
 
 - `Normal` covers what is below. The oldest particle is drawn first.
 - `Additive` adds light. Use it for sparks and glows.
-- `Multiply` tints what is below, as ink on paper. White changes nothing.
+- `Multiply` tints what is below, as ink on paper. White changes nothing. On a canvas the
+  scene lights, the light falls on what is below and not on the particles.
 
 In a `CanvasGroup`, particles blend with the group's own picture only.
 
@@ -101,7 +102,11 @@ one set of particles. The first view moves it and both draw it.
 An emitter has at most 4,096 particles. A world has room for 32,768, which an emitter takes
 in powers of two: one that wants 401 takes 512, so 64 of those fill the world. When there
 is no room left an emitter makes fewer particles than it was asked for, and the log says
-so. `MaxParticles` sets a lower limit, and then the emitter takes no more than that.
+so. A burst that found no room at all is dropped, and does not come later. An emitter
+gives back most of the room of a burst once those particles are gone. `MaxParticles` sets
+a lower limit, and then the emitter takes no more than that.
+
+`TimeScale` multiplies `Rate`. Particles that are alive keep their own speed.
 
 ## What it costs
 

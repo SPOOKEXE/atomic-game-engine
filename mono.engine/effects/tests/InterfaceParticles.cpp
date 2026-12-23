@@ -350,6 +350,17 @@ TEST_CASE("2D particles live only while their element is drawn", "[effects][inte
 	world.Step();
 	CHECK(world.Step().empty());
 	CHECK(held().Statistics.Blocks == 0);
+	// The one after a dropped one has the whole grace again to be seen in.
+	world.Rows.GetMutable<gui::Element>(world.Panel)->Visible = false;
+	effects::EmitParticles(world.Rows, world.Emitter, 50);
+	for (int step = 0; step < 20; step++)
+		world.Step();
+	effects::EmitParticles(world.Rows, world.Emitter, 50);
+	for (int step = 0; step < 5; step++)
+		world.Step();
+	world.Rows.GetMutable<gui::Element>(world.Panel)->Visible = true;
+	world.Step();
+	CHECK(world.Step().size() == 50);
 
 	// Two lists of one world in a frame move them once, and each draws its own.
 	world.Settings().Speed = {60.0f, 60.0f};
@@ -413,9 +424,9 @@ TEST_CASE(
 		settings.Enabled = true;
 		settings.Rate = 60.0f;
 	}
-	for (int step = 0; step < 60; step++) {
-		// Asked for or not, there is nowhere to draw them.
-		for (const Entity emitter : silent)
+	for (int step = 0; step < 80; step++) {
+		// Asked for or not, there is nowhere to draw them. The last are dropped unseen.
+		for (const Entity emitter : step < 60 ? silent : std::vector<Entity>{})
 			(void)effects::EmitParticles(world.Rows, emitter, 5);
 		world.Step();
 	}
@@ -428,7 +439,7 @@ TEST_CASE(
 	CHECK(drawn(node));
 	REQUIRE(world.Frame.Runs.size() == 1);
 	CHECK(world.Frame.Runs[0].Emitter == world.Emitter);
-	CHECK(world.Frame.Particles.size() == Approx(59).margin(2));
+	CHECK(world.Frame.Particles.size() == Approx(79).margin(2));
 	CHECK(world.Rows.Resource<InterfaceParticles>()->Pool.Statistics.Blocks == 1);
 
 	// One that is moved out plays, with none of the bursts it was asked for before.
@@ -436,7 +447,7 @@ TEST_CASE(
 	for (int step = 0; step < 30; step++)
 		world.Step();
 	REQUIRE(world.Frame.Runs.size() == 2);
-	CHECK(world.Frame.Particles.size() < 59 + 30 + 30 + 10);
+	CHECK(world.Frame.Particles.size() < 79 + 30 + 30 + 10);
 }
 
 TEST_CASE("a 2D emitter's block grows to its limit and no more", "[effects][interface_particles]") {
@@ -640,6 +651,24 @@ TEST_CASE(
 	CHECK(world.Step().size() == effects::MAX_INTERFACE_PARTICLES);
 	CHECK(pool().Statistics.EmittersRefused == 0);
 
+	// A burst that found no room is over, also when there is room again.
+	const Entity late = world.Still(world.Panel);
+	effects::EmitParticles(world.Rows, late, 10);
+	world.Step();
+	CHECK(pool().Statistics.EmittersRefused == 1);
+	CHECK(world.Step().size() == effects::MAX_INTERFACE_PARTICLES);
+	world.Rows.DestroyInstance(large[0]);
+	world.Step();
+	CHECK(world.Step().size() == 7 * 4096);
+	effects::EmitParticles(world.Rows, late, 10);
+	world.Step();
+	CHECK(world.Step().size() == 7 * 4096 + 10);
+	world.Rows.DestroyInstance(late);
+	large[0] = world.Still(world.Panel);
+	effects::EmitParticles(world.Rows, large[0], 4096);
+	world.Step();
+	REQUIRE(world.Step().size() == effects::MAX_INTERFACE_PARTICLES);
+
 	// The room of one large one serves small ones, and mixed sizes never share a row.
 	world.Rows.DestroyInstance(large[3]);
 	world.Rows.DestroyInstance(large[6]);
@@ -658,6 +687,44 @@ TEST_CASE(
 		next = first + count;
 	}
 	CHECK(next == pool().Used);
+}
+
+TEST_CASE("a 2D emitter gives back the rows of a burst that is over", "[effects][interface_particles]") {
+	World world;
+	const auto rows = [&] {
+		uint32_t most = 0;
+		for (const effects::EmitterBlock &block : world.Rows.Resource<InterfaceParticles>()->Pool.Blocks)
+			most = std::max(most, block.Capacity);
+		return most;
+	};
+	world.Settings().Enabled = true;
+	world.Settings().Rate = 20.0f;
+	world.Settings().Lifetime = {0.5f, 0.5f};
+	for (int step = 0; step < 60; step++)
+		world.Step();
+	const uint32_t usual = rows();
+	const size_t alive = world.Frame.Particles.size();
+	CHECK(usual <= 32);
+	effects::EmitParticles(world.Rows, world.Emitter, 4000);
+	CHECK(world.Step().size() >= 4000);
+	CHECK(rows() == 4096);
+	for (int step = 0; step < 60; step++)
+		world.Step();
+	CHECK(rows() <= usual * 2);
+	CHECK(world.Frame.Particles.size() == Approx(alive).margin(1));
+
+	// The room it has now is steady, and those alive stay where they were.
+	const uint32_t settled = rows();
+	for (int step = 0; step < 60; step++) {
+		world.Step();
+		CHECK(rows() == settled);
+	}
+
+	// `TimeScale` makes more of them, and does not age those alive any faster.
+	world.Settings().TimeScale = 3.0f;
+	for (int step = 0; step < 60; step++)
+		world.Step();
+	CHECK(world.Frame.Particles.size() == Approx(alive * 3).margin(2));
 }
 
 TEST_CASE("two lists that draw one 2D emitter agree about it", "[effects][interface_particles]") {

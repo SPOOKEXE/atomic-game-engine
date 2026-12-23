@@ -1277,6 +1277,15 @@ namespace engine::render {
 		// Bound unchecked width, height and stride before resource allocation.
 		static constexpr uint64_t MAX_GRAPH_BUFFER_BYTES = 64u * 1024u * 1024u;
 		static constexpr uint64_t MAX_GRAPH_BUFFER_TOTAL_BYTES = 256u * 1024u * 1024u;
+		// The images whose size a render graph decides, over every view.
+		uint64_t GraphImageBytes() const;
+		// Whether a graph may have an image of this size beside `held` bytes of others.
+		// Says why not in the log.
+		static bool AdmitsGraphImage(
+			core::Name name, SDL_GPUTextureFormat format, uint32_t width, uint32_t height, uint64_t held
+		);
+		static constexpr uint64_t MAX_GRAPH_IMAGE_BYTES = 1024u * 1024u * 1024u;
+		static constexpr uint64_t MAX_GRAPH_IMAGE_TOTAL_BYTES = 4 * MAX_GRAPH_IMAGE_BYTES;
 		struct TessellationState {
 			SDL_GPUBuffer *Plans = nullptr;
 			SDL_GPUTransferBuffer *Transfer = nullptr;
@@ -1333,6 +1342,18 @@ namespace engine::render {
 		bool RetainFrameTargetExtent(
 			GraphTarget &current, SDL_GPUTextureFormat format, uint32_t width, uint32_t height
 		);
+		// Makes `texture` the image of a key that holds several, so that every lookup finds
+		// it. One that is null or not there leaves the key without an image, with the
+		// others kept as later rows.
+		void ShowGraphTarget(
+			const InstalledPipeline &pipeline,
+			core::Name resource,
+			graph::NodeScope scope,
+			uint64_t owner,
+			SDL_GPUTexture *texture
+		);
+		// Frees one image of a graph and the row that held it.
+		void ReleaseGraphTarget(SDL_GPUTexture *texture);
 		// The device format a graph image is held in.
 		SDL_GPUTextureFormat
 		StoredFormat(const InstalledPipeline &pipeline, graph::ResourceId resource) const;

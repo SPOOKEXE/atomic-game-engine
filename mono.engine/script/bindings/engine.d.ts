@@ -3413,6 +3413,7 @@ declare interface CloudCompute extends Instance {
 	WindSpeed: number;
 }
 
+/** @deprecated Kept for old saves and scripts. Use ShadowsEnabled, ShadowStrength, ShadowDistanceMetres, ShadowResolution, ShadowCascades and ShadowUpdateSeconds of CloudCompute. */
 declare interface CloudShadows extends Instance {
 	Cascades: number;
 	DistanceMetres: number;

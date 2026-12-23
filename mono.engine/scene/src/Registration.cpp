@@ -106,6 +106,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 namespace engine::scene {
@@ -1432,6 +1433,20 @@ namespace engine::scene {
 				if (camera.Reserved[0] == 1) reader.ReadRaw(bytes + PLAIN_CAMERA_BYTES, LENS_BYTES);
 				if (camera.Reserved[0] > 1 || camera.Projection > CameraProjection::Oblique) reader.Fail();
 				camera.Reserved[0] = 0;
+				// The height and the slant have a range for scripts too. The others have
+				// none, so what arrives there only has to be a number.
+				constexpr float ANY = std::numeric_limits<float>::max();
+				const Camera usual;
+				const auto hold = [](float &value, float low, float high, float otherwise) {
+					value = std::isfinite(value) ? std::clamp(value, low, high) : otherwise;
+				};
+				hold(camera.FieldOfViewRadians, -ANY, ANY, usual.FieldOfViewRadians);
+				hold(camera.NearPlane, -ANY, ANY, usual.NearPlane);
+				hold(camera.FarPlane, -ANY, ANY, usual.FarPlane);
+				hold(camera.OrthographicSize, 0.001f, 1.0e6f, usual.OrthographicSize);
+				hold(camera.ObliqueAngleRadians, -ANY, ANY, usual.ObliqueAngleRadians);
+				hold(camera.ObliqueDepth, 0.0f, 4.0f, usual.ObliqueDepth);
+				hold(camera.ObliqueDistance, -ANY, ANY, usual.ObliqueDistance);
 				cameras[index] = reader.Failed() ? Camera{} : camera;
 			}
 		}
@@ -1874,7 +1889,13 @@ namespace engine::scene {
 				mesh.Alphas.clear();
 				mesh.Indices.clear();
 
+				// Both counts are held to the bytes that follow, before anything is sized.
+				constexpr size_t VERTEX_BYTES = 12 * sizeof(float);
 				const uint32_t vertices = reader.ReadUInt32();
+				if (vertices > reader.Remaining() / VERTEX_BYTES) {
+					reader.Fail();
+					return;
+				}
 				mesh.Positions.reserve(vertices);
 				mesh.Normals.reserve(vertices);
 				mesh.UVs.reserve(vertices);
@@ -1908,6 +1929,10 @@ namespace engine::scene {
 				}
 
 				const uint32_t indices = reader.ReadUInt32();
+				if (indices > reader.Remaining() / sizeof(uint32_t)) {
+					reader.Fail();
+					return;
+				}
 				mesh.Indices.reserve(indices);
 				for (uint32_t entry = 0; entry < indices; entry++) {
 					mesh.Indices.push_back(reader.ReadUInt32());

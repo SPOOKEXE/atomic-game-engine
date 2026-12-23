@@ -50,7 +50,8 @@ namespace {
 			wide ? name + ", wide" : name,
 			graph::Write(*graph::BuiltinFrame(core::Name(name))),
 			1,
-			wide ? 160 : 8
+			wide ? 160 : 8,
+			wide ? 240 : 480
 		);
 	}
 }

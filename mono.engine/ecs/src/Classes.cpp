@@ -483,6 +483,16 @@ namespace engine::ecs {
 		table.Entries[id.Index].Info.StudioVisible = visible;
 	}
 
+	void Classes::Retire(ClassId id, std::string_view note) {
+		auto &table = Get();
+		std::lock_guard lock(table.Guard);
+		if (!id.IsValid() || id.Index >= table.Entries.size()) {
+			return;
+		}
+		table.Entries[id.Index].Info.StudioVisible = false;
+		table.Entries[id.Index].Info.Retired = note;
+	}
+
 	bool Classes::IsA(ClassId derived, ClassId base) {
 		if (!derived.IsValid() || !base.IsValid()) {
 			return false;
