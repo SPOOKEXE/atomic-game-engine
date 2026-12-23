@@ -275,6 +275,7 @@ namespace engine::scene {
 		callbacks.ReleaseCell = ReleaseShardCell;
 		callbacks.CheckCell = CheckShardCell;
 		callbacks.ListCell = ListShardCell;
+		callbacks.Load = MeasureShardCells;
 		return callbacks;
 	}
 }

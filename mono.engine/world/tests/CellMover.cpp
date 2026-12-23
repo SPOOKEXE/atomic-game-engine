@@ -47,7 +47,9 @@ namespace {
 			Callbacks.Applied = [](const ecs::Store &) { return uint64_t{0}; };
 			Callbacks.Check = [](const ShardOffer &) { return true; };
 			Callbacks.SealCell =
-				[this](ecs::Store &, const CellUnit &, std::vector<std::byte> &bytes, std::string &reason) {
+				[this](
+					ecs::Store &, const CellMoveCommand &, std::vector<std::byte> &bytes, std::string &reason
+				) {
 					if (Seals != CellMoveState::Done) reason = "somebody is in it";
 					if (Seals == CellMoveState::Done) bytes = Contents;
 					return Seals;

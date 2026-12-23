@@ -87,6 +87,8 @@ cells. Below everything that draws, and below `physics`.
   out.
 - `CellMover` gives a cell of a running world to another shard. Its decision is an entry of the transfer log, so a cell
   comes back after a crash as a body does. Never add a second journal.
+- `CellBalance` picks a move and `CellMover` makes it. The policy is pure: costs in, one move out. Costs are wall time, so
+  only the moves made are repeatable, from a recording.
 
 ## Checkpoints and spills
 

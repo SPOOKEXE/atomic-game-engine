@@ -23,6 +23,7 @@ namespace engine::ecs {
 }
 
 namespace engine::world {
+	struct ShardLoad;
 	struct ShardTransfer;
 }
 
@@ -52,6 +53,8 @@ namespace engine::scene {
 		// The shard whose cells they are in.
 		uint32_t To = 0;
 		std::vector<ecs::Entity> Roots;
+		// For a pile, how long its bodies stay guests at least.
+		uint64_t Holds = 0;
 	};
 
 	// Resource: what `OfferPile` asked for in this tick. Never saved.
@@ -104,8 +107,13 @@ namespace engine::scene {
 
 	// `world::ShardTransferCallbacks` for whole cells. In ShardCells.cpp.
 	world::CellMoveState SealShardCell(
-		ecs::Store &store, const world::CellUnit &unit, std::vector<std::byte> &bytes, std::string &reason
+		ecs::Store &store,
+		const world::CellMoveCommand &command,
+		std::vector<std::byte> &bytes,
+		std::string &reason
 	);
+	// `ShardTransferCallbacks::Load`. In CellSimulation.cpp.
+	void MeasureShardCells(ecs::Store &store, float milliseconds, world::ShardLoad &out);
 	void ReleaseShardCell(ecs::Store &store);
 	bool CheckShardCell(std::span<const std::byte> bytes);
 	std::optional<std::vector<uint64_t>> ListShardCell(std::span<const std::byte> bytes);

@@ -25,6 +25,8 @@ namespace engine::scene {
 		// shard's. Zero until this shard has looked at it.
 		uint64_t Since = 0;
 		uint64_t Touched = 0;
+		// Ticks it stays here at least, for a player whose cell comes after it.
+		uint64_t Holds = 0;
 
 		bool operator==(const ShardGuest &) const = default;
 	};
@@ -35,7 +37,8 @@ namespace engine::scene {
 	// follow, or it stays.
 	//
 	// @param roots The streamed roots of its bodies.
-	void OfferPile(ecs::Store &store, std::vector<ecs::Entity> roots, uint32_t to);
+	// @param holds `ShardGuest::Holds`.
+	void OfferPile(ecs::Store &store, std::vector<ecs::Entity> roots, uint32_t to, uint64_t holds = 0);
 
 	// Called by `RegisterStreamingComponents`.
 	void RegisterShardPileComponents();

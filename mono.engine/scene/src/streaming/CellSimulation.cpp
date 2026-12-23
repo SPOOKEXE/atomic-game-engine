@@ -27,12 +27,15 @@
 #include <engine/scene/streaming/StreamingRegions.hpp>
 #include <engine/scene/streaming/WorldOrigin.hpp>
 #include <engine/scene/streaming/WorldShard.hpp>
+#include <engine/world/CellBalance.hpp>
+#include <engine/world/CellMover.hpp>
 #include <engine/world/Postbox.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <optional>
 #include <tuple>
 #include <utility>
@@ -125,6 +128,9 @@ namespace engine::scene {
 				std::optional<uint32_t> To;
 			};
 			std::vector<Outside> Leaving;
+			// What has run in each cell, counted in rows and averaged over some reports. A
+			// cell that only just rests is still one that costs.
+			std::map<CellCoordinate, float> Costs;
 
 			// What a step needs to know of each entry of `CellActivities::Cells`
 			// without asking its declaration, and what those entries were made from.
@@ -394,6 +400,8 @@ namespace engine::scene {
 			// The entries somebody may be near, and those a moving body may touch.
 			std::vector<uint8_t> Near{};
 			std::vector<uint8_t> Reached{};
+			// The cell that goes while it is busy, once no player is in it.
+			std::optional<CellCoordinate> Cleared{};
 
 			const StreamingCellDeclaration *DeclarationOf(const CellCoordinate &cell) const {
 				const auto at = Subtrees.Index.ByCoordinate.Find(cell);
@@ -613,6 +621,10 @@ namespace engine::scene {
 						!Subtrees.Index.ByCoordinate.Find(cell))
 						known.push_back(cell);
 				}
+				// One that goes to another shard has an entry though all in it sleeps.
+				if (const LeavingCell *goes = Leaving();
+					goes != nullptr && !Subtrees.Index.ByCoordinate.Find(goes->Unit))
+					known.push_back(goes->Unit);
 				const auto settle = [&] {
 					std::sort(known.begin(), known.end());
 					known.erase(std::unique(known.begin(), known.end()), known.end());
@@ -703,9 +715,39 @@ namespace engine::scene {
 					if (!hold.Group) Mark(Grid.ClampedSpanOf(hold.Volume.Bounds()), Near);
 			}
 
+			// Finds out whether the cell that goes while it is busy may stand still, which
+			// is when no player is in it any more.
+			void Clear() {
+				const LeavingCell *goes = Leaving();
+				if (goes == nullptr || !goes->Busy) return;
+				bool played = false;
+				EachPlayedSubtree([&](size_t at, Entity) { played = played || Cells[at] == goes->Unit; });
+				if (!played) Cleared = goes->Unit;
+			}
+
+			// Hands the players of that cell to the shard that is to have it, as soon as
+			// their clients can follow. They wait for the cell there.
+			void HandOver() {
+				const LeavingCell *goes = Leaving();
+				if (goes == nullptr || !goes->Busy) return;
+				EachPlayedSubtree([&](size_t at, Entity player) {
+					const auto *passenger = Store.Get<ShardPassenger>(player);
+					if (Cells[at] != goes->Unit || Store.Has<ShardGuest>(Subtrees.Subtrees[at].Root) ||
+						passenger == nullptr || passenger->ReadyFor != *goes->Busy + 1)
+						return;
+					OfferPile(
+						Store,
+						{Subtrees.Subtrees[at].Root},
+						*goes->Busy,
+						world::cell_move_limits::DEADLINE_TICKS
+					);
+				});
+			}
+
 			// Measures every cell against everybody, and starts or stops it.
 			void Measure() {
 				Survey();
+				Clear();
 				for (size_t entry = 0; entry < Activities.Cells.size(); entry++) {
 					CellActivity &activity = Activities.Cells[entry];
 					// Far from everybody and not running: there it stays.
@@ -788,6 +830,7 @@ namespace engine::scene {
 					else
 						activity.Spilled->Cool();
 				}
+				if (Cleared == activity.Coordinate) near = wanted = false;
 				if (wanted || near) activity.WantedTick = Tick;
 				if (activity.Ring == CellRing::Stored || near == (activity.Ring == CellRing::Running)) return;
 				activity.Ring = near ? CellRing::Running : CellRing::Resting;
@@ -943,6 +986,7 @@ namespace engine::scene {
 				EachPlayedSubtree([&](size_t at, Entity) { runs[Subtrees.Subtrees[at].Set] = 1; });
 				if (const auto *shard = Store.Resource<WorldShard>()) {
 					Border(*shard, runs);
+					HandOver();
 					if (!shard->IsHome())
 						for (const Entity row : Subtrees.Lasting)
 							if (!Store.Has<Suspended>(row)) Store.Set(row, Suspended{});
@@ -1406,7 +1450,7 @@ namespace engine::scene {
 			}
 			std::sort(sets.begin(), sets.end());
 			sets.erase(std::unique(sets.begin(), sets.end()), sets.end());
-			LeavingSet set{asked.To, {}};
+			LeavingSet set{asked.To, {}, asked.Holds};
 			if (sets.empty() || !GatherSet(store, subtrees, sets, set)) return std::nullopt;
 			for (const Entity root : set.Roots) {
 				if (!store.IsA(root, PlayerClass())) continue;
@@ -1438,7 +1482,7 @@ namespace engine::scene {
 				}))
 				continue;
 			for (const Entity root : set->Roots)
-				if (StreamedRootOf(store, root) == root) store.Set(root, ShardGuest{});
+				if (StreamedRootOf(store, root) == root) store.Set(root, ShardGuest{.Holds = set->Holds});
 			gone.insert(gone.end(), set->Roots.begin(), set->Roots.end());
 			out.push_back(std::move(*set));
 		}
@@ -1447,7 +1491,7 @@ namespace engine::scene {
 		});
 		for (SimulatedSubtrees::Outside &outside : subtrees.Leaving) {
 			if (!outside.To || out.size() >= most) continue;
-			LeavingSet set{*std::exchange(outside.To, std::nullopt), {}};
+			LeavingSet set{*std::exchange(outside.To, std::nullopt), {}, 0};
 			const auto leader = std::lower_bound(
 				subtrees.Subtrees.begin(),
 				subtrees.Subtrees.end(),
@@ -1470,6 +1514,73 @@ namespace engine::scene {
 			}
 		}
 		*store.ResourceMutable<SimulatedSubtrees>() = std::move(subtrees);
+	}
+
+	void MeasureShardCells(ecs::Store &store, float milliseconds, world::ShardLoad &out) {
+		ENGINE_PROFILE_CAT("scene.MeasureShardCells", core::ProfileCategory::ECS);
+		// How much of the average the last report is.
+		constexpr float LATEST = 0.2f;
+		const auto *shard = store.Resource<WorldShard>();
+		auto *subtrees = store.ResourceMutable<SimulatedSubtrees>();
+		if (shard == nullptr || subtrees == nullptr) return;
+		const world::CellSpace space = StreamingSpaceOf(store);
+		std::map<CellCoordinate, world::CellLoad> cells;
+		std::map<CellCoordinate, float> ran;
+		float all = shard->IsHome() ? static_cast<float>(subtrees->Lasting.size()) : 0.0f;
+		for (const SimulatedSubtree &subtree : subtrees->Subtrees) {
+			const auto *placed = subtree.Lead == NULL_ENTITY ? nullptr : store.Get<Transform>(subtree.Lead);
+			if (placed == nullptr) continue;
+			const float rows = subtree.Resting == 0 ? static_cast<float>(subtree.Count) : 0.0f;
+			all += rows;
+			const auto cell = space.OwnerOf(placed->Frame.Position);
+			if (!cell || !shard->Owns(*cell, space)) continue;
+			ran[*cell] += rows;
+			cells[*cell].Unit = *cell;
+		}
+		for (auto known = subtrees->Costs.begin(); known != subtrees->Costs.end();)
+			known = cells.contains(known->first) ? std::next(known) : subtrees->Costs.erase(known);
+		CellStep::EachPlayer(store, [&](Entity player) {
+			const auto *placed = store.Get<Transform>(StreamedRootOf(store, CharacterOf(store, player)));
+			if (placed == nullptr) placed = store.Get<Transform>(CharacterOf(store, player));
+			const auto cell = placed == nullptr ? std::nullopt : space.OwnerOf(placed->Frame.Position);
+			if (cell && cells.contains(*cell)) cells[*cell].Players++;
+		});
+		if (all <= 0.0f) return;
+		for (auto &[unit, cell] : cells) {
+			cell.Resting = ran[unit] == 0.0f;
+			float &cost = subtrees->Costs.try_emplace(unit, ran[unit]).first->second;
+			cost += (ran[unit] - cost) * LATEST;
+			cell.Milliseconds = milliseconds * std::min(cost / all, 1.0f);
+			const auto beside = [&](const std::optional<CellCoordinate> &next) {
+				if (!next) return;
+				const uint32_t owner = shard->Table.OwnerOf(*next, space).Shard;
+				if (owner != shard->Shard) cell.Beside |= uint64_t{1} << owner;
+			};
+			const auto box = space.BoundsOf(unit);
+			if (!box) continue;
+			// Just past the middle of each side.
+			const core::Vector3 middle = (box->Minimum + box->Maximum) * 0.5f;
+			for (int axis = 0; axis < 6; axis++) {
+				core::Vector3 past = middle;
+				(axis / 2 == 0	 ? past.X
+				 : axis / 2 == 1 ? past.Y
+								 : past.Z) = axis % 2 == 0 ? (axis / 2 == 0	  ? box->Maximum.X
+															  : axis / 2 == 1 ? box->Maximum.Y
+																			  : box->Maximum.Z) +
+																 0.5f
+														   : (axis / 2 == 0	  ? box->Minimum.X
+															  : axis / 2 == 1 ? box->Minimum.Y
+																			  : box->Minimum.Z) -
+																 0.5f;
+				beside(space.OwnerOf(past));
+			}
+			if (cell.Beside != 0) out.Cells.push_back(cell);
+		}
+		std::ranges::sort(out.Cells, [](const world::CellLoad &left, const world::CellLoad &right) {
+			return std::tuple(-left.Milliseconds, left.Unit) < std::tuple(-right.Milliseconds, right.Unit);
+		});
+		if (out.Cells.size() > world::cell_balance_limits::CELLS)
+			out.Cells.resize(world::cell_balance_limits::CELLS);
 	}
 
 	void WakeEveryCell(ecs::Store &store) {

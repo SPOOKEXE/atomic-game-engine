@@ -116,15 +116,21 @@ namespace engine::scene {
 	}
 
 	world::CellMoveState SealShardCell(
-		ecs::Store &store, const world::CellUnit &unit, std::vector<std::byte> &bytes, std::string &reason
+		ecs::Store &store,
+		const world::CellMoveCommand &command,
+		std::vector<std::byte> &bytes,
+		std::string &reason
 	) {
 		using world::CellMoveState;
+		const world::CellUnit &unit = command.Unit;
 		auto *shard = store.HasResource<WorldShard>() ? store.ResourceMutable<WorldShard>() : nullptr;
 		if (shard == nullptr || !shard->Owns(unit, StreamingSpaceOf(store))) {
 			reason = "the shard does not have it";
 			return CellMoveState::Refused;
 		}
-		if (!shard->Leaving || shard->Leaving->Unit != unit) shard->Leaving = LeavingCell{unit, ""};
+		const std::optional<uint32_t> busy = command.Busy ? std::optional(command.To) : std::nullopt;
+		if (!shard->Leaving || shard->Leaving->Unit != unit || shard->Leaving->Busy != busy)
+			shard->Leaving = LeavingCell{unit, "", busy};
 		const CellActivity *entry = EntryOf(store, unit);
 		if (entry == nullptr || entry->Ring != CellRing::Stored) {
 			if (LiveIn(store, unit).empty()) {
@@ -136,7 +142,7 @@ namespace engine::scene {
 			else if (entry == nullptr)
 				reason = "it never rests, by the Simulation of its world";
 			else
-				reason = "somebody is near it";
+				reason = command.Busy ? "a player in it cannot be handed over" : "somebody is near it";
 			return CellMoveState::Waiting;
 		}
 		ENGINE_PROFILE_CAT("scene.SealShardCell", core::ProfileCategory::ECS);

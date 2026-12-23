@@ -3,8 +3,7 @@
 One world whose cells are simulated by several hosts. It starts with cells that
 work alone, and adds interaction across borders one kind at a time.
 
-**Status: approved. Slice 1a is built in v0.27, and 1b, 2a, 2b, 3, 4, 5a and 5b in v0.28.
-The rest is v0.28.** "What exists" and the parts named "What slice ... does" describe the code.
+**Status: every slice is built, 1a in v0.27 and the rest in v0.28.** "What exists" and the parts named "What slice ... does" describe the code.
 The rest is proposed unless it says otherwise.
 
 ## The idea
@@ -56,6 +55,7 @@ signal when it moves.
 | Moving a cell | `world/CellMover.hpp`, `scene/streaming/ShardCells.cpp` | One cell of a running world to another shard, by `shard_move_cell` |
 | One world for scripts | `scene/streaming/ShardCommons.hpp`, `script/ShardRemotes.hpp` | What is outside cells and all players, in every shard. Remotes reach the shard with the handler |
 | Piles | `game/src/ShardPiles.hpp`, `scene/streaming/ShardPiles.hpp` | Bodies that touch over a border are solved by one shard |
+| Load balancing | `world/CellBalance.hpp` | A shard over its budget gives a cell to a neighbour, with `--shard-budget` |
 | Origin | `world/WorldOrigin.hpp` | Whole steps. Cell names do not change when it moves |
 
 Gaps found while reading:
@@ -601,6 +601,27 @@ them hands over.
 Until a pile is in one solver, which takes a tick or two after the first touch, each side
 takes the other for a wall, as in slice 3.
 
+## What slice 6 does
+
+`--shard-budget MS` on the driver, with `--split-world`, moves cells by itself. Without it
+nothing is measured and nothing moves. `world/CellBalance.hpp` holds the rules.
+
+- **What a cell costs** is its part of the running instances of its shard, times what the
+  shard's ticks took. Shards report it every 60 ticks, for cells at their border only,
+  because no other cell can go. The average of ticks is measured, the part of one cell is
+  an estimate.
+- **When one goes:** its shard was over budget for 600 ticks, and the neighbour stays under
+  three quarters of the budget with the cell. A resting cell goes first, then the dearest.
+- **It stays there** for 18,000 ticks, which is 5 minutes, so a crowd that walks to and fro
+  over a border moves nothing back.
+- **A cell in use** is moved with its players: they are handed over ahead of it as guests,
+  the cell then stands still, and is sealed as in slice 4. `shard_move_cell` does the same
+  with `busy`.
+- `shard_status` says what each shard and cell cost.
+
+The budget is wall time, so the same run need not move the same cells. A recording holds
+the moves that were made.
+
 ## Phases
 
 Each ends in something that can ship. Everything is off unless an operator asks.
@@ -615,7 +636,7 @@ Each ends in something that can ship. Everything is off unless an operator asks.
 | **4** | Moving a resting cell, by an operator command | Kill source, destination and driver at each of the eight steps: one owner, nothing lost or doubled |
 | **5a** | Scripts outside cells, `Players`, remotes across shards | One game script passes the same checks on one host and on two |
 | **5b** | Touching sets move together | A pile built across a border comes to rest, with total mass and body count unchanged |
-| 6 | Load balancing | Below |
+| **6** | Load balancing | Below |
 
 ### Load balancing, last
 

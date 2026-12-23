@@ -38,6 +38,9 @@ namespace engine::scene {
 		world::CellUnit Unit;
 		// Why it is not out of the world yet, for an operator.
 		std::string_view Held;
+		// The shard it goes to while somebody is in it. Nothing when it waits until
+		// nobody is.
+		std::optional<uint32_t> Busy{};
 	};
 
 	// A pad the whole world was loaded with, which may be in a cell only another shard

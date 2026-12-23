@@ -386,6 +386,11 @@ namespace server {
 		// into. Experimental. A host that joins has to be given the same value.
 		std::string SplitWorld;
 
+		// What the ticks of one shard may cost on average, in milliseconds. A shard that
+		// stays over it gives cells at its border to a neighbour with room. Zero moves
+		// none, and only the driver reads it.
+		double ShardBudgetMilliseconds = 0.0;
+
 		// How many reserved servers may run at once. Each is a host process
 		// started by the first teleport to it, which ends once it has stood
 		// empty for `ReservedServerIdleSeconds`. Zero starts none, and

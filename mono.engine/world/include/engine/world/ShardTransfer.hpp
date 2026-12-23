@@ -13,6 +13,7 @@
 // @tier L4 · shared
 
 #include <engine/ecs/Entity.hpp>
+#include <engine/world/CellBalance.hpp>
 #include <engine/world/CellMover.hpp>
 
 #include <cstddef>
@@ -106,17 +107,23 @@ namespace engine::world {
 		std::function<bool(const ShardOffer &)> Check;
 
 		// Takes a cell out of this shard, once all of it rests, and writes it. Until
-		// `ReleaseCell` or the entry of the log it does not come back.
+		// `ReleaseCell` or the entry of the log it does not come back. For a busy one it
+		// first hands over the players in it.
 		//
 		// @param reason Written when the answer is not `Done`, for an operator.
-		std::function<
-			CellMoveState(ecs::Store &, const CellUnit &, std::vector<std::byte> &bytes, std::string &reason)>
+		std::function<CellMoveState(
+			ecs::Store &, const CellMoveCommand &, std::vector<std::byte> &bytes, std::string &reason
+		)>
 			SealCell;
 		// Lets the cell that was sealed last come back.
 		std::function<void(ecs::Store &)> ReleaseCell;
 		// Whether a shard can read a cell. `ListCell` only names what is in it.
 		std::function<bool(std::span<const std::byte>)> CheckCell;
 		std::function<std::optional<std::vector<uint64_t>>(std::span<const std::byte>)> ListCell;
+
+		// Says what each cell at the border costs, for a shard whose ticks cost this many
+		// milliseconds. Without it nobody balances anything.
+		std::function<void(ecs::Store &, float milliseconds, ShardLoad &)> Load;
 
 		bool Valid() const {
 			return Offer && Release && Take && Applied && Check;

@@ -8,9 +8,9 @@
 #include <utility>
 
 namespace engine::scene {
-	void OfferPile(ecs::Store &store, std::vector<ecs::Entity> roots, uint32_t to) {
+	void OfferPile(ecs::Store &store, std::vector<ecs::Entity> roots, uint32_t to, uint64_t holds) {
 		if (!store.HasResource<OfferedPiles>()) store.SetResource(OfferedPiles{});
-		store.ResourceMutable<OfferedPiles>()->Piles.push_back({to, std::move(roots)});
+		store.ResourceMutable<OfferedPiles>()->Piles.push_back({to, std::move(roots), holds});
 	}
 
 	void RegisterShardPileComponents() {

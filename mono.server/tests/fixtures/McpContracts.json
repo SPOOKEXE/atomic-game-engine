@@ -5215,9 +5215,13 @@
         "name": "seek_backward"
       },
       "shard_move_cell": {
-        "description": "Gives one cell of a split world to another shard, while the game runs. It goes once all that is in it rests, so nobody may be near it, and is out of the world for some ticks. The answer is the number of the order. Ask shard_status what became of it.",
+        "description": "Gives one cell of a split world to another shard, while the game runs. It goes once all that is in it rests, so nobody may be near it, and is out of the world for some ticks. With busy it does not wait: the players in it are handed over first. The answer is the number of the order. Ask shard_status what became of it.",
         "inputSchema": {
           "properties": {
+            "busy": {
+              "description": "Whether players may be in it",
+              "type": "boolean"
+            },
             "cell": {
               "description": "The cell's place in the grid: its corner over CellSize",
               "items": {
@@ -5242,7 +5246,7 @@
         "name": "shard_move_cell"
       },
       "shard_status": {
-        "description": "The world --split-world cut into shards: which host runs each one and under which grant, what has crossed between them, and the cells that move. Empty when no world is split.",
+        "description": "The world --split-world cut into shards: which host runs each one and under which grant, what has crossed between them, and the cells that move. With --shard-budget also what each shard and the cells at its border cost. Empty when no world is split.",
         "inputSchema": {
           "type": "object"
         },
@@ -7299,9 +7303,13 @@
         "name": "script_check"
       },
       "shard_move_cell": {
-        "description": "Gives one cell of a split world to another shard, while the game runs. It goes once all that is in it rests, so nobody may be near it, and is out of the world for some ticks. The answer is the number of the order. Ask shard_status what became of it.",
+        "description": "Gives one cell of a split world to another shard, while the game runs. It goes once all that is in it rests, so nobody may be near it, and is out of the world for some ticks. With busy it does not wait: the players in it are handed over first. The answer is the number of the order. Ask shard_status what became of it.",
         "inputSchema": {
           "properties": {
+            "busy": {
+              "description": "Whether players may be in it",
+              "type": "boolean"
+            },
             "cell": {
               "description": "The cell's place in the grid: its corner over CellSize",
               "items": {
@@ -7326,7 +7334,7 @@
         "name": "shard_move_cell"
       },
       "shard_status": {
-        "description": "The world --split-world cut into shards: which host runs each one and under which grant, what has crossed between them, and the cells that move. Empty when no world is split.",
+        "description": "The world --split-world cut into shards: which host runs each one and under which grant, what has crossed between them, and the cells that move. With --shard-budget also what each shard and the cells at its border cost. Empty when no world is split.",
         "inputSchema": {
           "type": "object"
         },

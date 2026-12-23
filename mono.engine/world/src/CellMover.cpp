@@ -75,6 +75,8 @@ namespace engine::world {
 			writer.WriteUInt64(command.Move);
 			writer.WriteUInt8(static_cast<uint8_t>(command.Operation));
 			WriteUnit(writer, command.Unit);
+			writer.WriteUInt32(command.To);
+			writer.WriteUInt8(command.Busy ? 1 : 0);
 			writer.WriteUInt64(command.Bytes);
 			writer.WriteUInt64(command.Offset);
 			WritePiece(writer, command.Piece);
@@ -92,9 +94,13 @@ namespace engine::world {
 			const uint8_t operation = reader.ReadUInt8();
 			command.Operation = static_cast<CellMoveOperation>(operation);
 			command.Unit = ReadUnit(reader);
+			command.To = reader.ReadUInt32();
+			const uint8_t busy = reader.ReadUInt8();
+			command.Busy = busy == 1;
 			command.Bytes = reader.ReadUInt64();
 			command.Offset = reader.ReadUInt64();
-			if (!ReadPiece(reader, command.Piece) || command.World.empty() || command.Move == 0 ||
+			if (!ReadPiece(reader, command.Piece) || command.World.empty() || command.Move == 0 || busy > 1 ||
+				command.To >= cell_table_limits::SHARDS ||
 				operation > static_cast<uint8_t>(CellMoveOperation::Release) || !IsValid(command.Unit) ||
 				!AreBounds(command.Bytes, command.Offset, command.Piece.size()) ||
 				(command.Operation != CellMoveOperation::Stage && !command.Piece.empty()))
@@ -171,7 +177,7 @@ namespace engine::world {
 				held.Move = command.Move;
 			}
 			if (held.Size == 0) {
-				answer.State = callbacks.SealCell(store, command.Unit, held.Bytes, answer.Reason);
+				answer.State = callbacks.SealCell(store, command, held.Bytes, answer.Reason);
 				if (answer.State != CellMoveState::Done) return answer;
 				held.Size = held.Bytes.size();
 				if (held.Size == 0 || held.Size > move_limits::BYTES) {
@@ -245,8 +251,9 @@ namespace engine::world {
 		if (const auto known = Staged.find(world); known != Staged.end()) Staged.erase(known);
 	}
 
-	std::optional<uint64_t>
-	CellMover::Ask(const CellTable &table, const CellUnit &unit, uint32_t to, std::string &reason) {
+	std::optional<uint64_t> CellMover::Ask(
+		const CellTable &table, const CellUnit &unit, uint32_t to, std::string &reason, bool busy
+	) {
 		const auto refuse = [&](const char *why) -> std::optional<uint64_t> {
 			reason = why;
 			return std::nullopt;
@@ -258,7 +265,7 @@ namespace engine::world {
 			std::ranges::any_of(Waiting, [&](const Order &order) { return order.Unit == unit; }))
 			return refuse("the cell is on its way already");
 		if (Waiting.size() >= move_limits::WAITING) return refuse("too many cells wait to move");
-		Waiting.push_back({Next++, unit, to});
+		Waiting.push_back({Next++, unit, to, busy});
 		return Waiting.back().Number;
 	}
 
@@ -325,6 +332,8 @@ namespace engine::world {
 			command.Move = Try;
 			command.Operation = operation;
 			command.Unit = Asked.Unit;
+			command.To = Asked.To;
+			command.Busy = Asked.Busy;
 			return command;
 		};
 		if (Step == Stage::Idle || Step == Stage::Ready) return;

@@ -178,11 +178,11 @@ namespace engine::game {
 				if (!store.Has<scene::ShardGuest>(piles.Roots[at])) held[Find(piles.Pile, at)] = 1;
 			const uint64_t tick = std::max<uint64_t>(store.Time().Tick, 1);
 			for (auto [root, guest] : guests) {
-				if (guest.Since == 0) guest = {tick, tick};
+				if (guest.Since == 0) guest.Since = guest.Touched = tick;
 				const auto known = piles.Index.find(root.Id);
 				if (known != piles.Index.end() && held[Find(piles.Pile, known->second)] != 0)
 					guest.Touched = tick;
-				if (tick > guest.Touched + LET_GO) {
+				if (tick > std::max(guest.Touched + LET_GO, guest.Since + guest.Holds)) {
 					WakeTree(store, root);
 					store.Remove<scene::ShardGuest>(root);
 				} else if (!(*store.Get<scene::ShardGuest>(root) == guest)) {

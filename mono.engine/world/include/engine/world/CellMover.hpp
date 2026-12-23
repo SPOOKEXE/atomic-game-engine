@@ -75,6 +75,9 @@ namespace engine::world {
 		uint64_t Offset = 0;
 		// The piece, for Stage.
 		std::vector<std::byte> Piece;
+		// The shard it goes to, and whether it goes while somebody is in it.
+		uint32_t To = 0;
+		bool Busy = false;
 
 		bool operator==(const CellMoveCommand &) const = default;
 	};
@@ -152,6 +155,8 @@ namespace engine::world {
 			uint64_t Number = 0;
 			CellUnit Unit;
 			uint32_t To = 0;
+			// Whether it does not wait until nobody is near it.
+			bool Busy = false;
 		};
 		// What became of an order.
 		struct Outcome {
@@ -174,9 +179,11 @@ namespace engine::world {
 
 		// Puts a cell on the list.
 		//
+		// @param busy Whether it goes while somebody is in it. They are handed over first.
 		// @return Its number, or nothing with a reason.
-		std::optional<uint64_t>
-		Ask(const CellTable &table, const CellUnit &unit, uint32_t to, std::string &reason);
+		std::optional<uint64_t> Ask(
+			const CellTable &table, const CellUnit &unit, uint32_t to, std::string &reason, bool busy = false
+		);
 
 		// Starts a tick.
 		//

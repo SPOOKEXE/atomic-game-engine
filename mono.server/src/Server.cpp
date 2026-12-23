@@ -974,6 +974,7 @@ namespace server {
 		driver.Universe = universe;
 		driver.CoordinateHostTicks =
 			!IsHost() && (!Settings.RemoteWorlds.empty() || Settings.ReservedServers > 0 || Split);
+		if (Split) driver.Balance.BudgetMilliseconds = static_cast<float>(Settings.ShardBudgetMilliseconds);
 		// A listening host is one replication authority and one UDP endpoint.
 		// Keeping one world in it makes the process, physics state, ECS store,
 		// and listener share the same failure and restart boundary.
