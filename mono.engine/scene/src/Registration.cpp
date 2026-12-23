@@ -1440,6 +1440,13 @@ namespace engine::scene {
 			}
 		}
 
+		void WriteLocalReveals(core::ByteWriter &, const void *, size_t) {}
+
+		// A restored world has no viewer yet, so nothing is revealed: a share of 0.
+		void ReadLocalReveals(core::ByteReader &, void *destination, size_t count) {
+			std::fill_n(static_cast<LocalReveal *>(destination), count, LocalReveal{0.0f});
+		}
+
 		// **A `RenderedSignature` is derived state, and its serialisation says
 		// so by writing nothing.**
 		//
@@ -2904,6 +2911,10 @@ namespace engine::scene {
 		 "Resource: which shard of a distributed world this is and who owns every cell. Saved and never "
 		 "sent.",
 		 true},
+		{"scene.LocalReveal",
+		 "On a part whose `Visible` is off: how much of it this machine draws all the same. The streamer "
+		 "puts it on what stands in for a cell that is not loaded.",
+		 true},
 		{"scene.LocalTransparency",
 		 "A per-viewer override of `Visual::Transparency`, written only through `SetLocalTransparency`, "
 		 "that fades a part standing between the camera and what it is watching.",
@@ -3483,6 +3494,7 @@ namespace engine::scene {
 		ecs::Components::Register<LocalTransparency>(
 			"scene.LocalTransparency", WriteLocalTransparencies, ReadLocalTransparencies
 		);
+		ecs::Components::Register<LocalReveal>("scene.LocalReveal", WriteLocalReveals, ReadLocalReveals);
 		ecs::Components::Register<SurfaceCamera>("scene.SurfaceCamera");
 		ecs::Components::Register<RenderCamera>("scene.RenderCamera");
 

@@ -21,6 +21,9 @@ How the engine fits together, what its components hold and how its behavior is c
 - @subpage md_docs_2engine_2FOLIAGE
 
   Plants by the thousand: species, placing, growing from a seed, and how they are drawn.
+- @subpage md_docs_2engine_2HLOD
+
+  Coarse meshes that stand for the cells of a streamed world that are not loaded.
 - @subpage md_docs_2engine_2HOOKS
 
   Generated list of engine hooks by family, where each one is registered and what it records.

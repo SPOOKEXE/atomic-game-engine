@@ -287,6 +287,31 @@ namespace engine::game {
 			RemoveCell(store, gone);
 		}
 		MemberVersion = 0;
+
+		// Far placeholders keep how much of them is drawn.
+		std::map<uint64_t, uint32_t> known;
+		std::vector<FarStandIn> last;
+		last.swap(Far);
+		FarOf.assign(count, NEVER_FAR);
+		for (size_t at = 0; at < count; at++) {
+			const Entity instance = Declared[at].FarPlaceholder;
+			// A group is wherever its region is, so it has no distance of its own.
+			if (instance == NULL_ENTITY || world::IsGroup(Index.Cells[at].Coordinate)) continue;
+			const core::AABB box = Index.Grid.BoundsOf(Index.Cells[at].Coordinate);
+			const auto [found, fresh] = known.try_emplace(instance.Id, static_cast<uint32_t>(Far.size()));
+			if (fresh) {
+				Far.push_back({instance, box, {}, false, 0.0f});
+				const auto old = std::ranges::find(last, instance, &FarStandIn::Instance);
+				if (old != last.end()) {
+					Far.back().Wanted = old->Wanted;
+					Far.back().Shown = old->Shown;
+				}
+			}
+			FarStandIn &far = Far[found->second];
+			far.Box = far.Box.Union(box);
+			far.Cells.push_back(static_cast<uint32_t>(at));
+			FarOf[at] = found->second;
+		}
 	}
 
 	void CellStreamer::ObserveMembers(Store &store) {
@@ -751,24 +776,66 @@ namespace engine::game {
 		ResolveWaiting(store);
 	}
 
-	void CellStreamer::ShowPlaceholders(Store &store) {
+	void CellStreamer::ShowPlaceholders(Store &store, std::span<const world::InterestSource> sources) {
 		if (Options.Role != CellRole::Viewer) return;
+		const float fade = Settings.PlaceholderFade;
+		// The first look is not a change, so nothing fades into a world that has
+		// just opened.
+		const float step = Standing && fade > 0.0f ? store.Time().Delta / fade : 1.0f;
+		Standing = true;
+		const auto follow = [step](float &share, bool wanted) {
+			share = wanted ? std::min(share + step, 1.0f) : std::max(share - step, 0.0f);
+		};
+		const auto show = [&](Entity instance, float share, bool hidden) {
+			std::vector<Entity> parts{instance};
+			store.EachDescendant(instance, [&](Entity part) { parts.push_back(part); });
+			for (const Entity part : parts) {
+				const auto *visual = store.Get<scene::Visual>(part);
+				if (visual == nullptr) continue;
+				if (visual->Visible)
+					(void)scene::SetLocalTransparency(store, part, hidden ? 1.0f : 0.0f);
+				else
+					(void)scene::SetLocalReveal(store, part, share);
+			}
+		};
+
+		for (FarStandIn &far : Far) {
+			// A tenth of the range between coming and going, so standing at the edge
+			// does not flicker.
+			const float range = Settings.FarPlaceholderRange * (far.Wanted ? 1.0f : 1.1f);
+			far.Wanted = !sources.empty() && std::ranges::none_of(far.Cells, [&](uint32_t cell) {
+				return Cells[cell].Row.Life.State == CellState::Active;
+			}) && std::ranges::none_of(sources, [&](const world::InterestSource &source) {
+				return world::DistanceSquaredTo(far.Box, source.Position) < range * range;
+			});
+			const float before = far.Shown;
+			follow(far.Shown, far.Wanted);
+			if (far.Shown != before && store.Alive(far.Instance))
+				show(far.Instance, far.Shown, far.Shown == 0.0f);
+		}
+
 		for (size_t at = 0; at < Cells.size(); at++) {
 			const Entity placeholder = Declared[at].Placeholder;
 			if (placeholder == NULL_ENTITY || !store.Alive(placeholder)) continue;
 			Cell &cell = Cells[at];
-			const bool hidden =
-				cell.Row.Life.State == CellState::Active || cell.Row.Life.State == CellState::Cooling;
-			if (hidden == cell.PlaceholderHidden) continue;
+			const CellState state = cell.Row.Life.State;
+			// It comes back over a cell that is about to go, and leaves over one that
+			// has arrived. A cell that went at once has it at once, so no moment shows
+			// a hole.
+			if (state != CellState::Active && state != CellState::Cooling)
+				cell.StandIn = 1.0f;
+			else
+				follow(cell.StandIn, state == CellState::Cooling);
+			const float far = FarOf[at] == NEVER_FAR ? 0.0f : Far[FarOf[at]].Shown;
+			// The two trade places pixel by pixel.
+			const float share = far == 0.0f							  ? cell.StandIn
+								: cell.StandIn == 0.0f || far == 1.0f ? 0.0f
+																	  : far - 1.0f;
+			const bool hidden = state == CellState::Active || state == CellState::Cooling || far == 1.0f;
+			if (share == cell.StandInShown && hidden == cell.PlaceholderHidden) continue;
+			cell.StandInShown = share;
 			cell.PlaceholderHidden = hidden;
-			const auto show = [&](Entity part) {
-				(void)scene::SetLocalTransparency(store, part, hidden ? 1.0f : 0.0f);
-			};
-			show(placeholder);
-			std::vector<Entity> below;
-			store.EachDescendant(placeholder, [&](Entity part) { below.push_back(part); });
-			for (const Entity part : below)
-				show(part);
+			show(placeholder, share, hidden);
 		}
 	}
 
@@ -919,7 +986,7 @@ namespace engine::game {
 			Evict(store);
 			Publish(store);
 		}
-		ShowPlaceholders(store);
+		ShowPlaceholders(store, sources);
 		std::stable_sort(Events.begin(), Events.end(), [&](const auto &left, const auto &right) {
 			const auto name = [&](const scene::StreamingEvent &event) {
 				return Index.ByCoordinate.Find(event.Coordinate).value_or(0);
@@ -1100,8 +1167,17 @@ namespace engine::game {
 		for (Cell &cell : Cells) {
 			DropFetch(cell, source);
 			RemoveCell(store, cell);
-			if (cell.PlaceholderHidden) cell.PlaceholderHidden = false;
 		}
+		// Nothing says any more which of them should be seen.
+		std::vector<Entity> revealed;
+		store.Each<const scene::LocalReveal>([&](Entity part, const scene::LocalReveal &) {
+			revealed.push_back(part);
+		});
+		for (const Entity part : revealed)
+			(void)scene::SetLocalReveal(store, part, 0.0f);
+		Far.clear();
+		FarOf.clear();
+		Standing = false;
 		Links.clear();
 		Anchored.clear();
 		Cells.clear();

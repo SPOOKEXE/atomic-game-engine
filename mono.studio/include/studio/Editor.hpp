@@ -1519,6 +1519,8 @@ namespace studio {
 		void PaintFoliage(size_t viewport, const PanelProjection &panel);
 		// Ends the stroke that is held, as one undo step.
 		void FinishFoliageStroke();
+		// Goes on with the proxy bake the streaming panel started.
+		void StepStreamingProxies();
 		// Chooses the focused viewport's preview locale from `locales` or by name.
 		// Answers whether it changed.
 		bool DrawLocalePicker(const char *label, const std::vector<std::string> &locales);

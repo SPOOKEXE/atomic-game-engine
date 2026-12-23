@@ -352,6 +352,22 @@ namespace engine::game {
 			bool IsWanted = false;
 			bool IsAdmitted = false;
 			bool PlaceholderHidden = false;
+			// How much of the placeholder's hidden parts the cell itself asks for,
+			// and what they were last told, which a far placeholder has a say in.
+			float StandIn = 0.0f;
+			float StandInShown = 0.0f;
+		};
+
+		// One far placeholder and the cells that share it.
+		struct FarStandIn {
+			ecs::Entity Instance;
+			// Around all of its cells.
+			core::AABB Box;
+			std::vector<uint32_t> Cells;
+			// Whether it is far enough and nothing of it is loaded, and how much of
+			// it is drawn.
+			bool Wanted = false;
+			float Shown = 0.0f;
 		};
 
 		// A reference from one cell, or from the always-loaded part, to something
@@ -384,7 +400,7 @@ namespace engine::game {
 		void RemoveCell(ecs::Store &store, Cell &cell);
 		void Resolve(ecs::Store &store, const std::string &target, ecs::Entity found);
 		void ResolveWaiting(ecs::Store &store);
-		void ShowPlaceholders(ecs::Store &store);
+		void ShowPlaceholders(ecs::Store &store, std::span<const world::InterestSource> sources);
 		void WriteRows(ecs::Store &store);
 		void Lease(const std::vector<core::Name> &names, int step);
 
@@ -396,6 +412,12 @@ namespace engine::game {
 		// arch-waiver ecs-copy: the declarations `Index` was built from, in its order,
 		// taken again when the declared version moves.
 		std::vector<scene::StreamingCellDeclaration> Declared;
+		std::vector<FarStandIn> Far;
+		// Which of them each cell shares, or `NEVER_FAR`.
+		static constexpr uint32_t NEVER_FAR = ~0u;
+		std::vector<uint32_t> FarOf;
+		// Whether what stands in has been shown once, which it is at once.
+		bool Standing = false;
 		uint64_t DeclaredVersion = 0;
 		bool HasIndex = false;
 		uint64_t MemberVersion = 0;

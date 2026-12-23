@@ -326,6 +326,7 @@ state until v0.19.
 | `scene.LightingService` | 44 | 4 | yes | yes | . | . | . | On the single `Lighting` service instance: ambient and outdoor ambient colour, sun brightness, time of day, geographic latitude and the default render feature policy. |
 | `scene.LocalMoveIntent` | 88 | 8 | yes | yes | . | . | yes | Resource on a client: the local player's move, facing and jump request from `Player:Move`, `Player:SetFacingDirection` and `Humanoid.Jump`, with the portal crossing the move was read against, and the `HipHeight` and `PlatformStand` a script set on its own character. Sent as a move input or applied through the player's lease; never replicated. |
 | `scene.LocalPlayer` | 8 | 8 | yes | yes | . | . | yes | Resource: the `Player` this host is looking through, or null on a server. It backs the `Players.LocalPlayer` property. |
+| `scene.LocalReveal` | 4 | 4 | yes | . | . | . | yes | On a part whose `Visible` is off: how much of it this machine draws all the same. The streamer puts it on what stands in for a cell that is not loaded. |
 | `scene.LocalSound` | 120 | 8 | yes | . | . | . | . | What a client's own scripts changed on a server's sound, kept until the server changes the same field. Local and never saved. |
 | `scene.LocalSoundGroup` | 8 | 4 | yes | . | . | . | . | `scene.LocalSound` for a sound group's volume. |
 | `scene.LocalTagNames` | 24 | 8 | yes | . | . | . | yes | Resource: the tag names a replica's own scripts registered, put back into the `TagTable` each time the authority's arrives. |
@@ -388,7 +389,7 @@ state until v0.19.
 | `scene.RenderPass` | 92 | 4 | yes | . | yes | . | . | On a `RenderPass` instance: a full-screen shader run after lighting or transparent draws, the surface that asks for it, and the image it writes. |
 | `scene.RenderPose` | 80 | 8 | yes | yes | . | . | yes | Resource on a predicting client: where its own character's root is drawn this frame, read by `BasePart:GetRenderCFrame`. Never replicated. |
 | `scene.Rendered` | 4 | 1 | yes | yes | . | . | yes | Marks exactly the entities a draw list should contain, added and removed only by `SyncRendered`; the `Mark` byte is that walk's own scratch and is zero between passes. |
-| `scene.RenderedSignature` | 136 | 8 | yes | . | . | . | yes | Resource: a rolling hash of the instance tree `SyncRendered` last ran against, so the walk can early-out on a frame where nothing structural moved. |
+| `scene.RenderedSignature` | 144 | 8 | yes | . | . | . | yes | Resource: a rolling hash of the instance tree `SyncRendered` last ran against, so the walk can early-out on a frame where nothing structural moved. |
 | `scene.RigKeypoint` | 36 | 4 | yes | . | . | . | . | One authored named semantic point under a skeleton: its joint slot and joint-local frame. The data-rig export derives its current world frame from the named joint pose. |
 | `scene.RigidBody` | 40 | 4 | yes | yes | . | . | . | Mass, linear and angular damping, body kind and collision detection mode of a physics body. Gravity queries it every tick and the contact solver reads it per contact. |
 | `scene.RootMotionClips` | 168 | 8 | yes | . | . | . | yes | Per-world root-joint curves and clip timelines (length and markers) the simulation reads for root motion and the track clock. Not saved: hosts record them again from the content they hold. |
@@ -425,12 +426,12 @@ state until v0.19.
 | `scene.SpringBoneChain` | 48 | 8 | yes | yes | . | . | . | A SpringBoneController's swing: gravity, stiffness back to the animated pose, damping, an angle limit and a blend weight for the bone chain its IKHierarchyChain names, and the SkinMesh part it dual-quaternion skins onto that chain. |
 | `scene.StarsEffect` | 44 | 4 | yes | yes | . | . | . | On a child of `Lighting`: the procedural point-star field drawn per pixel in the sky pass, with density, size, brightness, tint, twinkle and horizon fade. |
 | `scene.StarterPlayer` | 16 | 8 | yes | yes | . | . | . | On the `StarterPlayer` service: whether a world without a `PlayerModule` gets the engine defaults, and the `ModuleScript` that drives characters. |
-| `scene.StreamingCellDeclaration` | 88 | 8 | yes | . | yes | . | . | On a `StreamingCell`: its grid position, policy, priority and placeholder, the cells its contents touch, and the name and content root of its baked bundle. |
+| `scene.StreamingCellDeclaration` | 96 | 8 | yes | . | yes | . | . | On a `StreamingCell`: its grid position, policy, priority and placeholder, the cells its contents touch, and the name and content root of its baked bundle. |
 | `scene.StreamingEvents` | 40 | 8 | yes | . | . | . | yes | Resource: cells that appeared, went or failed at the last publication barriers, read by each script runtime with a cursor. Never saved. |
 | `scene.StreamingLeases` | 32 | 8 | yes | . | . | . | yes | Resource: regions scripts asked to keep loaded, each with an owner and an expiry tick. |
 | `scene.StreamingOverride` | 1 | 1 | yes | yes | . | . | . | On an instance whose `StreamingMode` is not `Automatic`: kept out of every cell, or kept loaded with each child placed on its own. |
 | `scene.StreamingRegion` | 16 | 4 | yes | . | . | . | . | On a `StreamingRegion`: its number, shape, when it is loaded, and whether it is a cell of its own. |
-| `scene.StreamingSettings` | 68 | 4 | yes | . | . | . | . | On `WorldStreamingService`: the cell size, the load, leave and simulation ranges, what far cells do and the budgets. |
+| `scene.StreamingSettings` | 76 | 4 | yes | . | . | . | . | On `WorldStreamingService`: the cell size, the load, leave and simulation ranges, what far cells do and the budgets. |
 | `scene.Sun` | 24 | 4 | yes | yes | . | . | yes | Per-world singleton directional light: the direction it shines and the ambient standing in for sky on the faces it misses. |
 | `scene.Surface` | 4 | 4 | yes | . | . | . | . | The physical material name a part feels like, resolved against the world's `SurfaceTable` once per contact. Separate, on purpose, from what the part looks like. |
 | `scene.SurfaceAppearance` | 252 | 4 | yes | . | yes | . | . | How a drawable's surface is rendered: the tint, emission, alpha and shader values a part authors, and the maps, factors and shader `ResolveMaterials` derives from its `Material`, which are never saved or sent. |
@@ -567,4 +568,4 @@ state until v0.19.
 
 ---
 
-478 components registered by the engine, 0 without a description.
+479 components registered by the engine, 0 without a description.

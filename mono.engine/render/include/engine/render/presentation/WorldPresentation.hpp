@@ -87,6 +87,8 @@ namespace engine::render {
 			SourceRevision Tags{};
 			// Source revision for local transparency modifiers.
 			SourceRevision LocalTransparency{};
+			// Source revision for parts only this machine shows.
+			SourceRevision LocalReveal{};
 			// Source revision for character limb membership.
 			SourceRevision CharacterLimb{};
 			// Source revision for skeleton data.

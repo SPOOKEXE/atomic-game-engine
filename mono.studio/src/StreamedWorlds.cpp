@@ -1,15 +1,25 @@
 #include "StreamedWorlds.hpp"
 
+#include "StreamingCells.hpp"
+
+#include <engine/assets/LocalStore.hpp>
+#include <engine/assets/Mesh.hpp>
+#include <engine/assets/Texture.hpp>
+#include <engine/core/Bytes.hpp>
 #include <engine/core/Clock.hpp>
 #include <engine/delivery/Client.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/CellBake.hpp>
+#include <engine/game/CellProxies.hpp>
 #include <engine/game/CellStreamer.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
 
 #include <algorithm>
+#include <fstream>
+#include <map>
 #include <memory>
 #include <optional>
+#include <studio/Commands.hpp>
 
 namespace studio {
 
@@ -64,6 +74,102 @@ namespace studio {
 		return whole ? WorldBakeStep::Done : WorldBakeStep::Failed;
 	}
 
+	// Reads each file once. A null is a name no file answers to.
+	struct WorldProxyBake::Content {
+		template <class Data, class Format>
+		static const Data *
+		Read(std::map<engine::core::Name, std::unique_ptr<Data>> &held, engine::core::Name name, Format) {
+			const auto [found, fresh] = held.try_emplace(name);
+			if (!fresh) return found->second.get();
+			std::ifstream file(
+				engine::assets::FindInStore(engine::assets::DefaultLocalPaths(), name.Text()),
+				std::ios::binary
+			);
+			const std::vector<char> bytes{std::istreambuf_iterator<char>(file), {}};
+			engine::core::ByteReader reader(std::as_bytes(std::span(bytes)));
+			auto data = std::make_unique<Data>();
+			if (!bytes.empty() && Format::Read(reader, *data)) found->second = std::move(data);
+			return found->second.get();
+		}
+		std::map<engine::core::Name, std::unique_ptr<engine::assets::MeshData>> Meshes;
+		std::map<engine::core::Name, std::unique_ptr<engine::assets::TextureData>> Textures;
+	};
+
+	WorldProxyBake::WorldProxyBake() = default;
+	WorldProxyBake::~WorldProxyBake() = default;
+	WorldProxyBake::WorldProxyBake(WorldProxyBake &&) noexcept = default;
+	WorldProxyBake &WorldProxyBake::operator=(WorldProxyBake &&) noexcept = default;
+
+	WorldProxyBake
+	BeginProxyBake(engine::ecs::Store &store, std::string_view place, uint64_t history, bool all) {
+		WorldProxyBake bake;
+		bake.World = store.Identity();
+		bake.History = history;
+		bake.Source = std::make_unique<WorldProxyBake::Content>();
+		WorldProxyBake::Content &content = *bake.Source;
+		engine::game::CellProxyOptions options;
+		options.All = all;
+		bake.Baker = std::make_unique<engine::game::CellProxyBaker>(
+			store,
+			place,
+			engine::game::CellProxySources{
+				[&content](engine::core::Name name) {
+					return WorldProxyBake::Content::Read(content.Meshes, name, engine::assets::Mesh{});
+				},
+				[&content](engine::core::Name name) {
+					return WorldProxyBake::Content::Read(content.Textures, name, engine::assets::Texture{});
+				}
+			},
+			options
+		);
+		return bake;
+	}
+
+	WorldBakeStep StepProxyBake(
+		WorldProxyBake &bake,
+		engine::ecs::Store &store,
+		uint64_t history,
+		const std::filesystem::path &baked,
+		double seconds,
+		std::string &error
+	) {
+		if (bake.World != store.Identity() || bake.History != history) {
+			error = "the world was edited while its proxies were baked";
+			return WorldBakeStep::Failed;
+		}
+		// As many as there are cores to make them on.
+		constexpr size_t AT_ONCE = 16;
+		const double until = engine::core::Clock::Seconds() + seconds;
+		while (bake.Baker->Done() < bake.Baker->Total()) {
+			bake.Baker->Advance(AT_ONCE);
+			if (engine::core::Clock::Seconds() >= until && bake.Baker->Done() < bake.Baker->Total())
+				return WorldBakeStep::Working;
+		}
+		return engine::game::WriteBakedProxies(baked, bake.Baker->Report(), error) ? WorldBakeStep::Done
+																				   : WorldBakeStep::Failed;
+	}
+
+	bool FinishProxyBake(
+		WorldProxyBake &bake,
+		engine::ecs::Store &store,
+		engine::world::WorldId world,
+		CommandLog &commands,
+		std::string &error
+	) {
+		constexpr const char *DESCRIPTION = "Bake cell proxies";
+		const engine::game::CellProxyEdits edits{
+			[&](engine::ecs::Entity made) { commands.RecordCreate(store, world, made, DESCRIPTION); },
+			[&](engine::ecs::Entity doomed) {
+				commands.RecordDestroy(store, world, doomed, DESCRIPTION);
+				(void)store.DestroyAuthored(doomed);
+			},
+			[&](engine::ecs::Entity row, engine::core::Name property, engine::ecs::Entity target) {
+				(void)PointRecorded(store, world, row, property.Text(), target, DESCRIPTION, commands);
+			}
+		};
+		return bake.Baker->Finish(store, edits, error);
+	}
+
 	bool BakeStreamedWorlds(
 		engine::world::Universe &universe,
 		const std::filesystem::path &baked,
@@ -82,6 +188,7 @@ namespace studio {
 				baker.Advance(store, baker.Total());
 				written = FinishCellBake(store, baker, baked, name, error);
 				if (written) cells += baker.Report().Cells.size();
+				engine::game::PruneBakedProxies(baked, name, store);
 			});
 			if (entered != engine::world::WorldStatus::Ok) {
 				error = "the world is busy";

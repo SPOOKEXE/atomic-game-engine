@@ -5796,6 +5796,7 @@ declare extern type WorldStreamingService extends Service with
 	AudioRange: number
 	CellSize: Vector3
 	Enabled: boolean
+	FarPlaceholderRange: number
 	GraceSeconds: number
 	LeaveRange: number
 	LookaheadSeconds: number
@@ -5803,6 +5804,7 @@ declare extern type WorldStreamingService extends Service with
 	MemoryBudget: number
 	NearRange: number
 	OriginDistance: number
+	PlaceholderFade: number
 	Simulation: Enum_StreamingCellSimulation
 	SimulationRange: number
 	StagingBudget: number
@@ -5928,6 +5930,7 @@ declare extern type StreamingCell extends Instance with
 	write Bundle: string?
 	BundleRoot: string
 	Coordinate: Vector3
+	FarPlaceholder: Instance
 	Placeholder: Instance
 	Policy: Enum_StreamingCellPolicy
 	PriorityBias: number
