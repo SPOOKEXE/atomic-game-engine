@@ -88,6 +88,7 @@ A run across processes reproduces the first row only. Those scenarios assert out
 | scenario | where | must hold |
 |---|---|---|
 | prediction and reconciliation | in process | the body ends where the server put it, corrections are bounded, no snap on a mild profile |
+| steering | in process | the server walks a body by moves, and its client holds places, no older than the link makes them |
 | congestion | in process | the client ends equal to the server, and the queue stays inside its bound |
 | streaming | in process | rows near the player arrive before rows far from it, and all arrive |
 | hundreds of clients | in process | every client joins on its own profile and ends equal to the server |
@@ -129,6 +130,10 @@ Fixed, each with a regression test:
   named, failed the same way three times, and its world was held down for good. Any player who goes through a doorway in
   the moment its host stops could leave such a handoff behind. No player can stop the host with it. It needs a data
   store and worlds on hosts. v0.27.0 has the same line. The key of a travelling body is now left as it is.
+- The load test's walker steered by the place it last heard, so on a slow and regular link it circled its goal. It now
+  adds the moves the server has not answered, as a client that predicts does. See "Repeats and who steers" below.
+- One slow client failed a whole run of the load test: everybody walked until the last had its doors, and then all were
+  out of time. The run now stops everybody 40 s before its end, and a client that is short says so for itself.
 - The lab's crowd stopped at fifty players, which is what a world admits unless told otherwise, and it checked that
   everybody sees everybody before a full link had brought every row. It now waits for that and says how long it took.
 - Jitter used to shuffle datagrams. It now keeps their order, as a queue does, and `reorder-percent` is what reorders.
@@ -159,6 +164,59 @@ headers. The first number is for walking straight and the second for turning all
 At 240 moves a second and 100 ms most ticks have more in flight than a repeat may add to, so 26 to 37 of the 240 ticks
 carry one. Each holds up to eight moves.
 
+### Repeats and who steers
+
+With repeats the hub's teleport row got worse, and the cause was the load test and not the engine. A client that steers
+by the place it hears is always one round trip late. Lost moves shake it out of its circle, and repeats bring those
+moves back. **Such a client, for example a bot without prediction, does worse on `satellite` when loss is repaired.** A
+client that predicts does not.
+
+Posts reached in 120 s of the lab's `steering`, mean of 12 seeds (11 for steering by what is heard on `poor`). It has
+no doorway, so it settles the steering and not the door:
+
+| profile | heard place, repeats | heard place, none | predicted place, repeats | predicted place, none |
+|---|---|---|---|---|
+| wifi | 153.7 | 153.2 | 171.2 | 171.0 |
+| mobile | 138.5 | 137.2 | 170.9 | 171.2 |
+| poor | 128.9 | 106.6 | 170.9 | 159.3 |
+| satellite | 14.2 | 28.8 | 166.6 | 168.3 |
+
+On `satellite` steering by the heard place was worse with repeats for each of the 12 seeds, and with no loss at all it
+reached 1 post, with repeats or without. The predicted place on `satellite` was 1.8 posts lower with repeats, with a
+standard deviation of 4.4, and lower for 9 of 12 seeds. Repeats lower the age of the move the server uses, 95th
+percentile: 200 to 133 ms on `mobile`, 539 to 200 on `poor`, about 940 to 780 on `satellite`. The age of the place the
+client holds does not change.
+
+The hub, 16 clients on four profiles, five variants side by side, with the walker that steers by the heard place. Of 8
+rounds 6 count; the others had a host that was started again:
+
+| variant | crossings a run | turned back for each crossing | clients under 3 doors, of 96 |
+|---|---|---|---|
+| before repeats | 149 | 0.47 | 4 |
+| all three: repeats, moves sent first, doorway rows together | 130 | 0.65 | 15 |
+| none of the three | 150 | 0.50 | 4 |
+| no repeats | 150 | 0.42 | 4 |
+| no moves first | 126 | 0.55 | 20 |
+
+The hub again, crossings of one client with the walker that predicts, 14 rounds that count of 20:
+
+| profile | repeats | none | difference, standard deviation | p |
+|---|---|---|---|---|
+| wifi | 16.34 | 16.41 | -0.07, 0.80 | 0.81 |
+| mobile | 15.43 | 15.14 | +0.29, 0.88 | 0.33 |
+| poor | 10.02 | 9.00 | +1.02, 1.18 | 0.005 |
+| satellite | 7.43 | 7.48 | -0.05, 0.72 | 0.86 |
+
+In 7 of those rounds the old walker ran beside it and had its fault again: 17 clients under 3 doors with repeats and 5
+without, of 112. The new one had none.
+
+**Decision: repeats stay on.** The rule was set before these results: a client that predicts must do no worse with them,
+within the spread, on `mobile`, `poor` and `satellite`, in the lab and in at least 6 rounds of the hub.
+
+Seen and not explained: in the first 7 rounds a predicting client on `wifi` turned back in front of a door 0.14 times
+for each crossing with repeats and 0.07 without (p 0.057; against none of the three changes 0.06, p 0.015). That is one
+of about 30 comparisons, and the next 7 rounds had 0.04 against 0.04 (p 0.97).
+
 A crowd of 200 clients, each on its own preset, passed in a release build (`netlab --scenario crowd --clients 200`, seed
 1): all were playing after 59.1 s, the worst was then 112 ticks of a thirtieth behind, all were current 11.9 s later and
 saw everybody 23.9 s later. The 83.0 simulated seconds took 143.8 s of a machine with 24 cores and a load of 9 to 16
@@ -170,11 +228,15 @@ Open:
   seconds: 3 of 12 seeds, mostly while joining. The slowest of ten clients took 33.6 s to join and about 20 s more to
   be current. QUIC's own retry and rate rules are behind it by the datagram counts. That is deduced and not proved,
   and nothing in the engine shortens it yet.
-- The teleport row with a profile on every client is not green each time. In 8 runs of the hub with 16 clients, 3
-  passed. What failed the others: the load test's walker on `satellite` steers by a place 0.7 s old and turns back in
-  front of a door; a connection on `wifi` got nearly nothing for 8 seconds, once in 730 crossings, and the body walked
-  on with its last move until it fell off the island; and a host that is a second late in a tick exchange is started
-  again, which a busy machine does to a whole server. With no profile it passed 3 of 3.
+- The teleport row with a profile on every client is not green each time. With the two changes of the load test 8 of 9
+  runs of the hub passed (16 clients, 3 doors, three hubs side by side, load 26 to 42). All 16 clients finished in the
+  ninth too. It failed because one on `poor` was first seen 36.2 studs from its door 1.07 s after it went through, and
+  33.1 is allowed. The load test starts that clock when the client hears of the crossing, and the body walks from the
+  crossing itself. A late message explains 3 studs. That is a guess: this run kept no trace.
+- A host that is more than a second late in a tick exchange is started again, and a busy machine does that to a whole
+  server: 6 of the 20 rounds above. That the cause is a pause of the disk or the scheduler is deduced, not proved.
+- A connection on `wifi` got nearly nothing for 8 seconds, once in 730 crossings, and the body walked on with its last
+  move until it fell off the island. Why is not known. The server walks a body on while its client is silent.
 - A QUIC flush puts each message in a packet of its own, so a client's tick is about three packets. ngtcp2 can put them
   in one. That would leave more of a small window free, and is not done.
 
