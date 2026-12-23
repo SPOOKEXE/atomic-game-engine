@@ -181,6 +181,8 @@ namespace engine::net::quic {
 		// from a timeout without parsing a string.
 		bool Turned = false;
 		ngtcp2_tstamp Last = STAMP_BASE;
+		// Whether packets went out at `Last` that ngtcp2 does not pace yet.
+		bool BurstOpen = false;
 
 		// One outbound stream per channel, opened lazily.
 		//
@@ -254,6 +256,22 @@ namespace engine::net::quic {
 			if (Conn != nullptr) {
 				ngtcp2_conn_del(Conn);
 			}
+		}
+
+		// Moves the connection's clock on, never back, because ngtcp2 takes no
+		// earlier time than the last.
+		//
+		// **All that is sent at one instant is one burst**, and the next packet's
+		// time is set when the clock leaves it. Set after each flush, it held back
+		// a later flush of the same tick: a client that acknowledges when it polls
+		// sent its input a tick late, and dropped what was unreliable beside it.
+		void MoveTo(double nowSeconds) {
+			const ngtcp2_tstamp now = std::max(Last, Stamp(nowSeconds));
+			if (BurstOpen && now > Last) {
+				ngtcp2_conn_update_pkt_tx_time(Conn, Last);
+				BurstOpen = false;
+			}
+			Last = now;
 		}
 
 		void Fail(const char *reason) {
@@ -1164,7 +1182,7 @@ namespace engine::net::quic {
 		// tick's time gives one - the clamp is here so that a caller which
 		// receives twice inside one tick, or hands over a slightly older number,
 		// gets a refusal from nothing.
-		inside.Last = std::max(inside.Last, Stamp(nowSeconds));
+		inside.MoveTo(nowSeconds);
 
 		ngtcp2_pkt_info info{};
 		const int result = ngtcp2_conn_read_pkt(
@@ -1285,7 +1303,7 @@ namespace engine::net::quic {
 		if (inside.Conn == nullptr || inside.Phase == ConnectionState::Closed) {
 			return 0;
 		}
-		inside.Last = std::max(inside.Last, Stamp(nowSeconds));
+		inside.MoveTo(nowSeconds);
 
 		// The expiry timer is driven off the tick rather than off a thread, which
 		// is the whole reason ngtcp2 was the library.
@@ -1487,7 +1505,7 @@ namespace engine::net::quic {
 			inside.PendingDatagrams.clear();
 		}
 
-		ngtcp2_conn_update_pkt_tx_time(inside.Conn, inside.Last);
+		inside.BurstOpen = true;
 		if (inside.Phase == ConnectionState::Closing && ngtcp2_conn_in_draining_period(inside.Conn)) {
 			inside.Phase = ConnectionState::Closed;
 		}
@@ -1516,7 +1534,7 @@ namespace engine::net::quic {
 			inside.Phase == ConnectionState::Closed) {
 			return;
 		}
-		inside.Last = std::max(inside.Last, Stamp(nowSeconds));
+		inside.MoveTo(nowSeconds);
 
 		std::vector<std::byte> packet(Transport::MAXIMUM_DATAGRAM_BYTES);
 		ngtcp2_ccerr error{};
