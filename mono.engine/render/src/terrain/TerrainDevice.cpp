@@ -1,5 +1,6 @@
 #include "TerrainDevice.hpp"
 
+#include "SceneDepth.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "resources/GpuHeap.hpp"
 
@@ -257,7 +258,7 @@ namespace engine::render {
 		info.rasterizer_state.enable_depth_clip = true;
 		info.depth_stencil_state.enable_depth_test = true;
 		info.depth_stencil_state.enable_depth_write = true;
-		info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
+		info.depth_stencil_state.compare_op = SceneDepth::NEARER;
 		info.target_info.has_depth_stencil_target = true;
 		info.target_info.color_target_descriptions = state.VariantGBufferTargets.data();
 		info.target_info.num_color_targets = Uint32(state.VariantGBufferTargets.size());
@@ -269,6 +270,7 @@ namespace engine::render {
 		shadow.fragment_shader = ShadowFragment;
 		// A caster nearer the sun than the map still lands in it, as a part does.
 		shadow.rasterizer_state.enable_depth_clip = false;
+		shadow.depth_stencil_state.compare_op = OwnDepth::NEARER;
 		shadow.target_info.color_target_descriptions = nullptr;
 		shadow.target_info.num_color_targets = 0;
 		shadow.target_info.depth_stencil_format = state.ShadowFormat;

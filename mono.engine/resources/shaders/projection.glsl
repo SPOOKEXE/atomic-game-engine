@@ -1,12 +1,8 @@
+#include "scene-depth.glsl"
+
 // Fullscreen UV is top-origin; SDL clip coordinates are Y-up with 0..1 depth.
 vec2 ClipCoordinates(vec2 uv) {
 	return vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
-}
-
-// Whether nothing was drawn at a stored depth, so the sky is seen there. Only the value the
-// depth is cleared to says so: ground tens of kilometres off is stored just short of it.
-bool NothingDrawn(float raw) {
-	return raw >= 1.0;
 }
 
 vec3 WorldAtHardwareDepth(mat4 inverseViewProjection, vec2 uv, float raw) {
@@ -22,7 +18,7 @@ bool ParallelRays(mat4 inverseViewProjection) {
 // Where a march or a ray through a pixel starts: the eye, or the pixel's own point of
 // the near plane when the rays are parallel.
 vec3 RayOrigin(mat4 inverseViewProjection, vec2 uv, vec3 eye) {
-	return ParallelRays(inverseViewProjection) ? WorldAtHardwareDepth(inverseViewProjection, uv, 0.0) : eye;
+	return ParallelRays(inverseViewProjection) ? WorldAtHardwareDepth(inverseViewProjection, uv, DEPTH_NEAR) : eye;
 }
 
 // Where in clip coordinates the picture shows what is straight ahead of the eye. Zero for a plain
@@ -89,7 +85,7 @@ float CameraDepthAt(
 // Which way a pixel looks, one metre long.
 vec3 PixelDirection(mat4 inverseViewProjection, vec4 cameraDepth, vec2 middle, vec2 uv) {
 	if (!ParallelRays(inverseViewProjection)) return normalize(LensRay(inverseViewProjection, middle, uv));
-	vec3 start = WorldAtHardwareDepth(inverseViewProjection, uv, 0.0);
+	vec3 start = WorldAtHardwareDepth(inverseViewProjection, uv, DEPTH_NEAR);
 	return normalize(
 		WorldAtLinearDepth(inverseViewProjection, cameraDepth, uv, dot(cameraDepth, vec4(start, 1.0)) + 1.0) - start
 	);

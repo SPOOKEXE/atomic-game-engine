@@ -20,7 +20,7 @@ layout(set = 3, binding = 0) uniform CameraMotion {
 
 void main() {
 	float depth = texture(depthImage, inUv * motion.Target.zw).r;
-	if (depth >= 1.0) {
+	if (NothingDrawn(depth)) {
 		outMotion = vec2(0.0);
 		return;
 	}

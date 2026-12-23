@@ -1,8 +1,8 @@
 # Reversed scene depth plan
 
-**Status: decided, not built.** The scene's depth image will hold 1 at the near plane and 0 at the far plane. Today it
-is the other way round. Numbers below are marked measured, calculated, target or guess. What is measured is today's
-depth, before the change.
+**Status: decided. Step 1, the names, is built; the direction has not turned.** The scene's depth image will hold 1 at
+the near plane and 0 at the far plane. Today it is the other way round. Numbers below are marked measured, calculated,
+target or guess. What is measured is today's depth, before the change.
 
 ## Goal
 
@@ -25,8 +25,8 @@ depth and rebuilt point, with the camera 11 km from the origin, near 0.1 m and f
 | 18 km | 426 m | 2 mm | 40 m |
 | 100 km | 5.1 km | 15 mm | 1.3 km |
 
-There is a second fault today. Several shaders call a pixel sky when its depth is 0.999999 or more. Everything past
-these distances is then sky (calculated):
+A second fault is cured already. Several shaders called a pixel sky when its depth was 0.999999 or more, so everything
+past these distances was sky (calculated). They now ask `NothingDrawn`, which takes only the cleared value:
 
 | Near | Far | Sky from |
 |---|---|---|
@@ -73,11 +73,17 @@ Bending plants and new water shaders belong to the left column, if they have lan
 - **Impostors.** `gl_FragDepth` is declared `depth_greater`, and that turns. A wrong word here switches the early depth
   test off or draws wrong. The fixed pull of 2e-6 towards the eye would be a third of the whole depth at 18 km, so it
   becomes a share. The shadow pass uses the same file and must not turn.
-- **Sky test.** Exactly 0, with no margin. `decal-capture.frag` has such a test as well.
+- **Sky test.** `NothingDrawn` becomes exactly 0, with no margin. An older comment said that a cleared D24 reads a
+  little below 1 on Vulkan. That is not checked yet, so the forced D24 run looks at the sky.
+- **Matrices of the sky.** The weather passes use `ClipToEye`, made from `SkyViewProjection`, together with the scene's
+  depth. So the sky's matrix is flipped as well, though the sky itself has no depth.
+- **Depth into metres.** Two formulas know the direction by themselves. `CameraDepthAt` in `projection.glsl` swaps `raw`
+  and `1 - raw`. `CubeStripDistance` in `wormhole.frag` becomes `near * far / (near + raw * (far - near))`.
 - **Near and far written as 0 and 1.** `projection.glsl`, `grid.glsl`, `lens-pass.glsl`, `wormhole-pass.glsl`,
   `ssr-composite.frag`, `weather-fallback.frag` and `weather-temporal.comp`.
 - **Upscaling.** The nearest neighbour is the greatest value. FSR 2 has `FFX_FSR2_OPTION_INVERTED_DEPTH`; the engine's
-  own `atomicMin` for it becomes `atomicMax`, with another clear value.
+  own `atomicMin` for it (`fsr2-callbacks.glsl`) becomes `atomicMax`, and `fsr2-luminance.comp` clears to 0 and not
+  to the bits of 1.0.
 - **Picking.** The depth read back is turned to `1 - raw`, so picks stay as they are.
 - **Stage probe.** The images it writes to disk hold flipped values, and it says so.
 
@@ -101,8 +107,8 @@ the answer for a far horizon is a larger near plane.
 
 Each is a commit that builds and passes.
 
-1. **Names.** One header and one GLSL file for nearer, clear, bias sign, near, far and sky. Scene passes use them, and
-   shadow passes state their own. The direction is still the old one.
+1. **Names.** `SceneDepth.hpp` and `scene-depth.glsl` hold nearer, clear, bias sign, near, far and sky. Scene passes use
+   them, and shadow passes state their own. The direction is still the old one.
 2. **The matrix type.** Scene passes take it. The flip does nothing yet.
 3. **The author's copy**, with its test. It is still 1:1.
 4. **The switch.** The values of step 1, the flip of step 2, `1 - raw` in step 3, the FSR 2 option and the tests that

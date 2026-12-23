@@ -1,6 +1,7 @@
 #include "upscale/TemporalViews.hpp"
 
 #include "RendererState.hpp"
+#include "SceneDepth.hpp"
 #include "compute/MeshDeformStage.hpp"
 #include "raytrace/RayLighting.hpp"
 #include "resources/GpuHeap.hpp"
@@ -332,12 +333,10 @@ namespace engine::render {
 			info.fragment_shader = fragment;
 			info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
 			info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-			info.rasterizer_state.enable_depth_bias = true;
-			info.rasterizer_state.depth_bias_constant_factor = -4.0f;
-			info.rasterizer_state.depth_bias_slope_factor = -1.0f;
+			SceneDepth::PullNearer(info.rasterizer_state);
 			info.depth_stencil_state.enable_depth_test = true;
 			info.depth_stencil_state.enable_depth_write = false;
-			info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
+			info.depth_stencil_state.compare_op = SceneDepth::NEARER_OR_SAME;
 			info.target_info.color_target_descriptions = &colour;
 			info.target_info.num_color_targets = 1;
 			Rows = State.Graphics.Create(info);

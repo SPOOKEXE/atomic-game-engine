@@ -11,6 +11,7 @@
 #include "DisplayColour.hpp"
 #include "RenderTypes.hpp"
 #include "RendererState.hpp"
+#include "SceneDepth.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "impostor/ImpostorLibrary.hpp"
 #include "pipeline/GraphBufferRoles.hpp"
@@ -1592,7 +1593,7 @@ namespace engine::render {
 			info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
 			// The pass has a depth attachment, which this never writes.
 			info.depth_stencil_state.enable_depth_test = behind;
-			info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
+			info.depth_stencil_state.compare_op = SceneDepth::NEARER_OR_SAME;
 			info.depth_stencil_state.enable_depth_write = false;
 			info.target_info.color_target_descriptions = &target;
 			info.target_info.num_color_targets = 1;

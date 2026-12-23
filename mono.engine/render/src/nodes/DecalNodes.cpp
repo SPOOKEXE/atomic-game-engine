@@ -18,6 +18,7 @@
 #include "InstanceMask.hpp"
 #include "RenderTypes.hpp"
 #include "RendererAccess.hpp"
+#include "SceneDepth.hpp"
 #include "capture/ViewRecording.hpp"
 #include "pipeline/RenderCounters.hpp"
 #include "resources/RowBuffer.hpp"
@@ -165,7 +166,7 @@ namespace engine::render {
 				// A box that reaches past the far plane still paints what is before it.
 				info.rasterizer_state.enable_depth_clip = false;
 				info.depth_stencil_state.enable_depth_test = true;
-				info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_GREATER_OR_EQUAL;
+				info.depth_stencil_state.compare_op = SceneDepth::FARTHER_OR_SAME;
 				info.target_info.color_target_descriptions = targets.data();
 				info.target_info.num_color_targets = static_cast<uint32_t>(targets.size());
 				info.target_info.has_depth_stencil_target = true;
