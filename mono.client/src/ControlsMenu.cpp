@@ -63,7 +63,9 @@ namespace client {
 		constexpr std::array<float, 5> STRETCHES{0.5f, 1.0f, 1.5f, 2.0f, 4.0f};
 		constexpr std::array<float, 6> CHORD_TIMES{0.0f, 0.1f, 0.2f, 0.3f, 0.5f, 1.0f};
 		constexpr std::array<float, 5> STRENGTHS{0.0f, 0.25f, 0.5f, 0.75f, 1.0f};
-		constexpr std::array<Setting, 11> SETTINGS{{
+		constexpr std::array<float, 5> TOUCH_SIZES{0.75f, 1.0f, 1.25f, 1.5f, 2.0f};
+		constexpr std::array<float, 4> OPACITIES{0.25f, 0.5f, 0.75f, 1.0f};
+		constexpr std::array<Setting, 14> SETTINGS{{
 			{"SWAP STICKS", &Accessibility::SwapSticks, nullptr, {}, false, &PadSettings::SwapSticks},
 			{"INVERT STICK UP/DOWN",
 			 &Accessibility::InvertStickY,
@@ -98,6 +100,9 @@ namespace client {
 			 false,
 			 nullptr,
 			 &PadSettings::RumbleStrength},
+			{"TOUCH CONTROL SIZE", nullptr, &Accessibility::TouchScale, TOUCH_SIZES},
+			{"TOUCH CONTROL OPACITY", nullptr, &Accessibility::TouchOpacity, OPACITIES},
+			{"TOUCH CONTROLS ON THE OTHER SIDE", &Accessibility::TouchMirrored},
 		}};
 
 		std::string Upper(std::string_view text) {

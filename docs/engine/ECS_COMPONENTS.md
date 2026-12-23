@@ -171,7 +171,7 @@ state until v0.19.
 
 | component | size | align | save | raw | pad | wire | hidden | what it is for |
 |---|---|---|---|---|---|---|---|---|
-| `inputactions.WorldActions` | 44568 | 8 | yes | . | . | . | yes | Resource: this client's named input actions, with their contexts, devices and players. Local to the machine: never saved and never sent. |
+| `inputactions.WorldActions` | 46128 | 8 | yes | . | . | . | yes | Resource: this client's named input actions, with their contexts, devices and players. Local to the machine: never saved and never sent. |
 
 ## `physics`
 

@@ -390,6 +390,16 @@ namespace engine::script {
 				return index < Argc && ReadJsEnumValue(Context, Argv[index], enumName, member);
 			}
 
+			uint32_t ReadTouch(size_t index) override {
+				const auto *report = index < Argc
+										 ? static_cast<const InputReport *>(
+											   JS_GetOpaque(Argv[index], JsOf(Context).InputObjectClass)
+										   )
+										 : nullptr;
+				if (report == nullptr) Raise("expected an InputObject");
+				return report->Contact;
+			}
+
 			std::string AsString(size_t index) override {
 				// **A string or a number and nothing else**, which is what
 				// `luaL_checklstring` accepts on the other side. Letting
@@ -1425,8 +1435,8 @@ namespace engine::script {
 
 			// One action's record as a plain object.
 			//
-			// Roblox's four fields, and the two it does not have are absent from
-			// the *binding* rather than from the record - see the Luau twin.
+			// Roblox's fields. `title`, `description` and `image` are there once a script
+			// has set them.
 			JSValue MakeBoundAction(const BoundActionReport &report) {
 				JSValue record = JS_NewObject(Context);
 
@@ -1446,6 +1456,15 @@ namespace engine::script {
 				JS_SetPropertyStr(
 					Context, record, "createTouchButton", JS_NewBool(Context, report.CreateTouchButton)
 				);
+				const auto text = [&](const char *field, std::string_view value) {
+					if (!value.empty())
+						JS_SetPropertyStr(
+							Context, record, field, JS_NewStringLen(Context, value.data(), value.size())
+						);
+				};
+				text("title", report.Title);
+				text("description", report.Description);
+				text("image", report.Image);
 				return record;
 			}
 

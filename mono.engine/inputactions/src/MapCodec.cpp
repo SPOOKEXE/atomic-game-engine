@@ -83,8 +83,8 @@ namespace engine::inputactions {
 				if (value > limit || value > Bytes.size() - At) Good = false;
 				return Good ? value : 0;
 			}
-			std::string Text() {
-				const size_t size = Count(MAXIMUM_PATH_BYTES);
+			std::string Text(size_t limit = MAXIMUM_PATH_BYTES) {
+				const size_t size = Count(limit);
 				std::string value(size, '\0');
 				for (char &character : value)
 					character = static_cast<char>(Byte());
@@ -106,6 +106,49 @@ namespace engine::inputactions {
 		};
 	}
 
+	namespace {
+		// A placement is a byte of which fields there are, then those.
+		enum PlacementField : uint8_t { HasAnchor = 1, HasOffset = 2, HasSize = 4, HasArea = 8 };
+
+		void Write(Writer &out, const TouchPlacement &place) {
+			const auto pair = [&](const core::Vector2 &value) {
+				out.Number(value.X);
+				out.Number(value.Y);
+			};
+			out.Byte(
+				static_cast<uint8_t>(
+					(place.Anchor ? HasAnchor : 0) | (place.Offset ? HasOffset : 0) |
+					(place.Size ? HasSize : 0) | (place.Area ? HasArea : 0)
+				)
+			);
+			if (place.Anchor) pair(*place.Anchor);
+			if (place.Offset) pair(*place.Offset);
+			if (place.Size) out.Number(*place.Size);
+			if (place.Area) {
+				pair(place.Area->Low);
+				pair(place.Area->Size);
+			}
+		}
+
+		TouchPlacement ReadPlacement(Reader &in) {
+			const auto pair = [&] {
+				const float x = in.Number();
+				return core::Vector2{x, in.Number()};
+			};
+			TouchPlacement place;
+			// A bit nobody knows is not written back, which refuses the map.
+			const uint8_t fields = in.Byte();
+			if ((fields & HasAnchor) != 0) place.Anchor = pair();
+			if ((fields & HasOffset) != 0) place.Offset = pair();
+			if ((fields & HasSize) != 0) place.Size = in.Number();
+			if ((fields & HasArea) != 0) {
+				const core::Vector2 low = pair();
+				place.Area = TouchArea{low, pair()};
+			}
+			return place;
+		}
+	}
+
 	std::vector<std::byte> EncodeMap(const MapDefinition &map) {
 		Writer out;
 		for (const char character : MAGIC)
@@ -117,6 +160,18 @@ namespace engine::inputactions {
 			out.Text(map.Join->Action);
 			out.Byte(map.Join->Players);
 			out.Flag(map.Join->FirstPadWaits);
+		}
+		out.Word(static_cast<uint32_t>(map.Touch.size()));
+		for (const TouchControlDefinition &control : map.Touch) {
+			out.Text(control.Name);
+			out.Byte(static_cast<uint8_t>(control.Kind));
+			out.Text(control.Action);
+			out.Text(control.Label);
+			out.Text(control.Icon);
+			Write(out, control.Place);
+			Write(out, control.Large);
+			Write(out, control.Portrait);
+			out.Flag(control.Hidden);
 		}
 		out.Word(static_cast<uint32_t>(map.Contexts.size()));
 		for (const ContextDefinition &context : map.Contexts) {
@@ -185,6 +240,19 @@ namespace engine::inputactions {
 			map.Join->Action = in.Text();
 			map.Join->Players = in.Byte();
 			map.Join->FirstPadWaits = in.Flag();
+		}
+		const size_t touch = in.Count(MAXIMUM_TOUCH_CONTROLS);
+		for (size_t index = 0; index < touch && in.Good; index++) {
+			TouchControlDefinition &control = map.Touch.emplace_back();
+			control.Name = in.Text();
+			control.Kind = in.Choice<TouchControlKind>();
+			control.Action = in.Text();
+			control.Label = in.Text();
+			control.Icon = in.Text(MAXIMUM_ICON_BYTES);
+			control.Place = ReadPlacement(in);
+			control.Large = ReadPlacement(in);
+			control.Portrait = ReadPlacement(in);
+			control.Hidden = in.Flag();
 		}
 		map.Contexts.resize(in.Count(MAXIMUM_CONTEXTS));
 		for (ContextDefinition &context : map.Contexts) {

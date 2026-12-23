@@ -47,6 +47,18 @@ virtual controls. The guide is
   until it is let go. Without that, closing a menu fires what its button was
   bound to underneath.
 
+## Touch
+
+- `PlaceTouchControl` is the only code that says where a control is. The game, Studio's
+  picture and the tests ask it, so a preview cannot differ from a game.
+- `TouchSurface` is the only code that gives a finger to a control. A script draws what
+  `GetTouchControls` says and never works out a hit of its own.
+- A finger belongs to what it landed on until it lifts. What it had going away leaves it with
+  nothing, never with the control underneath.
+- A gesture is of free fingers only. How long a tap and a hold take is the input translator's
+  to say, so `UserInputService` and an action agree.
+- A row of a later map says only what it changes. A reader wants the merged map.
+
 ## A person's file
 
 - `ProfileKeeper` is the only code that reads or writes a profile file. It is told a

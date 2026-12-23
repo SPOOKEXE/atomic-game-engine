@@ -766,7 +766,7 @@ namespace engine::script {
 			SignalKind::VirtualDeviceError,
 		};
 
-		constexpr std::array<ServiceMethod, 5> SERVICE_METHODS{{
+		constexpr std::array<ServiceMethod, 5> VIRTUAL_DEVICE_METHODS{{
 			{"DefineDevice", DefineDevice},
 			{"GetDefinitions", GetDefinitions, true},
 			{"GetDefinition", GetDefinition, true},
@@ -1371,7 +1371,7 @@ namespace engine::script {
 		static const ServiceSurface SURFACE = [] {
 			ServiceSurface surface;
 			surface.Name = "VirtualDeviceService";
-			surface.Methods = SERVICE_METHODS;
+			surface.Methods = VIRTUAL_DEVICE_METHODS;
 			surface.Signals = SERVICE_SIGNALS;
 			return surface;
 		}();

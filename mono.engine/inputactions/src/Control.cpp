@@ -129,6 +129,27 @@ namespace engine::inputactions {
 				AddPair(Touch, "touch/primary/position", "Touch Position", false, 0);
 				AddPair(Touch, "touch/primary/delta", "Touch Drag", true, 0);
 				Add(Touch, "touch/count", "Touches", ValueKind::Scalar, ControlStorage::Analog, 2);
+				// What a finger does that has no control of the screen. See `TouchSurface`.
+				constexpr std::array<Named, 6> GESTURES{{
+					{"tap", "Tap"},
+					{"hold", "Touch and Hold"},
+					{"swipe/left", "Swipe Left"},
+					{"swipe/right", "Swipe Right"},
+					{"swipe/up", "Swipe Up"},
+					{"swipe/down", "Swipe Down"},
+				}};
+				for (size_t gesture = 0; gesture < GESTURES.size(); gesture++)
+					Add(Touch,
+						"touch/" + std::string(GESTURES[gesture].Path),
+						std::string(GESTURES[gesture].Display),
+						ValueKind::Boolean,
+						ControlStorage::Digital,
+						gesture + 1);
+				AddPair(Touch, "touch/point", "Finger Position", false, 3);
+				AddPair(Touch, "touch/drag", "Drag", true, 2);
+				AddPair(Touch, "touch/pan", "Two-Finger Drag", true, 4);
+				Add(Touch, "touch/pinch", "Pinch", ValueKind::Scalar, ControlStorage::Relative, 6);
+				Add(Touch, "touch/rotate", "Two-Finger Turn", ValueKind::Scalar, ControlStorage::Relative, 7);
 
 				// In `scene::ControllerButton` order.
 				FirstPad = Rows.size();

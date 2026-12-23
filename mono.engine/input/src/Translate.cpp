@@ -1028,6 +1028,8 @@ namespace engine::input {
 		ended.Delta = delta;
 		ended.StartPosition = contact.Start;
 		ended.Contact = contact.Contact;
+		// A palm, a call or a lost focus: no finger chose to lift, so nothing is a gesture.
+		if (cancelled) ended.Fingers = 0;
 		TouchCurrent.Push(ended);
 
 		// A lift stamped earlier than the landing took no time at all.

@@ -6630,11 +6630,6 @@ declare interface WebSocketService {
 }
 
 // What `GetBoundActionInfo` reports about one bound action.
-//
-// **Four of Roblox's six fields.** `title` and `description` come from
-// `SetTitle` and `SetDescription`, which decorate a touch button - there is no
-// touch surface, so the pair is not bound and reporting them as empty strings
-// would claim they had been set to nothing.
 declare interface BoundActionInfo {
 	// The keys and input types this action claims, in the order they were bound.
 	readonly inputTypes: (Enum.KeyCode | Enum.UserInputType)[];
@@ -6646,17 +6641,23 @@ declare interface BoundActionInfo {
 	// the same word meaning the opposite thing.
 	readonly stackOrder: number;
 
-	// Always false: the argument is accepted at bind time and ignored.
+	// Whether it has a button on a touch screen. A server has no screen, and there are
+	// seven places.
 	readonly createTouchButton: boolean;
+
+	// What `SetTitle`, `SetDescription` and `SetImage` were given.
+	readonly title?: string;
+	readonly description?: string;
+	readonly image?: string;
 }
 
 // A priority stack over keys and buttons, which is what this adds over polling: the
 // highest claim on a key decides, and what its handler returns decides whether
 // anything below it hears the press.
 declare interface ContextActionService {
-	// The touch-button argument is accepted and ignored: there is no touch
-	// surface, and refusing it would make a script fail on a line describing
-	// something this engine does not have.
+	// With `createTouchButton` a client gets an `ImageButton` for the action in the
+	// player's `PlayerGui.ContextActionGui`, which is shown on a touch screen. Its
+	// press and release call the handler as a key would.
 	//
 	// **What the handler returns decides who else hears the key.**
 	// `Enum.ContextActionResult.Pass` hands the press to the next claim down;
@@ -6690,6 +6691,15 @@ declare interface ContextActionService {
 
 	UnbindAction(name: string): void;
 	UnbindAllActions(): void;
+
+	// What the action's touch button shows and where its centre is. Nothing for a name
+	// that is not bound. The description is shown nowhere: `GetBoundActionInfo` has it.
+	SetTitle(name: string, title: string): void;
+	SetDescription(name: string, description: string): void;
+	SetImage(name: string, image: string): void;
+	SetPosition(name: string, position: UDim2): void;
+	// The button, to restyle. Null for an action without one.
+	GetButton(name: string): ImageButton | null;
 
 	// `null` for a name nothing has bound, which is what `if (info)` reads.
 	GetBoundActionInfo(name: string): BoundActionInfo | null;
@@ -7518,11 +7528,40 @@ declare interface InputActionDefinition {
 	toggleable?: boolean;
 	bindings?: (string | InputBindingDefinition)[];
 }
+// How a pad without a player joins: by a button of `action`, up to `players` of them.
+declare interface InputJoinDefinition {
+	action: string;
+	players?: number;
+	firstPadWaits?: boolean;
+}
+// Where a touch control is, in points of the safe area: its centre is `offset` from the
+// point `anchor` names as a fraction. `area` is where a thumb brings a stick up, as
+// fractions: x, y, width, height.
+declare interface InputTouchPlacement {
+	anchor?: [number, number];
+	offset?: [number, number];
+	size?: number;
+	area?: [number, number, number, number];
+}
+// One button or stick of the screen. A row changes what it says of the row an earlier
+// map has by its name.
+declare interface InputTouchControlDefinition extends InputTouchPlacement {
+	name: string;
+	type?: "Button" | "Stick";
+	action?: string;
+	label?: string;
+	icon?: string;
+	large?: InputTouchPlacement;
+	portrait?: InputTouchPlacement;
+	hidden?: boolean;
+}
 declare interface InputMapDefinition {
 	version?: number;
 	name?: string;
+	join?: InputJoinDefinition;
 	contexts?: InputContextDefinition[];
 	actions?: InputActionDefinition[];
+	touch?: InputTouchControlDefinition[];
 }
 
 declare interface InputActionInfo {
@@ -7569,7 +7608,7 @@ declare interface InputActiveContext {
 declare interface InputDevice {
 	// This connection of the device. A pad plugged in again has another.
 	Id: number;
-	Kind: "Keyboard" | "Mouse" | "Touch" | "Gamepad" | "Joystick" | "Virtual";
+	Kind: "Keyboard" | "Mouse" | "Touch" | "Gamepad" | "Joystick" | "Pen" | "Virtual";
 	Name: string;
 	// The same for every pad of one model, such as "045e:0b13", and empty for what is
 	// no pad. Bindings and settings can be kept for it.
@@ -7616,6 +7655,27 @@ declare interface InputAccessibility {
 	StickyModifiers?: boolean;
 	ChordSeconds?: number;
 	RumbleStrength?: number;
+	TouchScale?: number;
+	TouchOpacity?: number;
+	TouchMirrored?: boolean;
+}
+// A touch control as it is now, for whoever draws it. Lengths are in points.
+declare interface InputTouchControl {
+	Name: string;
+	Type: "Button" | "Stick";
+	Action: string;
+	Label: string;
+	Icon: string;
+	// Its centre on the screen. A floating stick's is under the thumb while it is held.
+	Position: Vector2;
+	Size: number;
+	// Whether a finger can use it: its action is live and nobody hides it.
+	Shown: boolean;
+	Floating: boolean;
+	Held: boolean;
+	// How far a stick is pushed, up positive.
+	Value: Vector2;
+	Opacity: number;
 }
 // How hard each motor runs, from 0 to 1, and for how long, up to 5 seconds.
 declare interface InputRumble {
@@ -7770,6 +7830,15 @@ declare interface InputActionService {
 	PlayRumble(effect: InputRumble): number | null;
 	// One effect, or all of the player's.
 	StopRumble(token?: number | null, player?: number): void;
+
+	// The input map's buttons and sticks for a touch screen. The default player scripts
+	// draw them and bring them up; a game with an interface of its own does both itself.
+	GetTouchControls(): InputTouchControl[];
+	// Changes what it names. `FixedSticks` keeps every stick in its place, and `Hidden`
+	// names the controls that are not there for now.
+	SetTouchControls(changed: { Enabled?: boolean; FixedSticks?: boolean; Hidden?: string[] }): void;
+	// Whether a finger is a touch control's, so that a camera leaves it alone.
+	IsTouchControl(input: InputObject): boolean;
 
 	// On-screen controls. Each field is the control
 	// "virtual/<definition>/<instance>/<field>".

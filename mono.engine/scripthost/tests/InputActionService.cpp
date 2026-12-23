@@ -6,11 +6,13 @@
 
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/gui/Event.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/inputactions/World.hpp>
 #include <engine/scene/Localization.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/SourceCache.hpp>
@@ -22,6 +24,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 
 TEST_SUITE_ID("engine.scripthost.inputactions")
 
@@ -378,6 +381,279 @@ TEST_CASE("on-screen controls drive an action, and end with their runtime", "[sc
 		CHECK(actions.Map().FindAction("Dash") == nullptr);
 		for (const inputactions::DeviceRecord &device : actions.Devices().All())
 			CHECK_FALSE((device.Connected && device.Kind == inputactions::DeviceKind::Virtual));
+	}
+}
+
+TEST_CASE("a script reads and rules the touch controls of the map", "[scripting][inputactions][touch]") {
+	for (const Language language : LANGUAGES) {
+		CAPTURE(static_cast<int>(language));
+		Bench bench(language);
+		scene::SetViewportSize(bench.World, 800, 400);
+		const auto finger = [&bench](scene::TouchEventKind kind, uint32_t contact, core::Vector2 at) {
+			auto &touches = *bench.World.ResourceMutable<scene::TouchState>();
+			scene::TouchEvent event;
+			event.Kind = kind;
+			event.Contact = contact;
+			event.Position = event.StartPosition = at;
+			touches.Push(event);
+			if (kind == scene::TouchEventKind::Started) touches.Active++;
+			if (kind == scene::TouchEventKind::Ended) touches.Active--;
+			bench.Beat();
+		};
+		bench.Run(
+			R"(
+			Actions:AddMap({ version = 1,
+				actions = { { name = "Fire", displayName = "Fire", bindings = { "keyboard/f" } } },
+				touch = {
+					{ name = "Fire", action = "Fire", icon = "asset://fire.png", anchor = { 1, 0 }, offset = { -100, 100 }, size = 60 },
+					{ name = "Jump", label = "Hop" },
+				} })
+			Actions:SetTouchControls({ Enabled = true })
+			local function find(name)
+				for _, control in Actions:GetTouchControls() do
+					if control.Name == name then return control end
+				end
+				error("no control " .. name)
+			end
+			for _, name in { "Performed", "Completed" } do
+				Actions:GetActionSignal("Fire", name):Connect(function() say(name) end)
+			end
+			game:GetService("UserInputService").TouchStarted:Connect(function(input)
+				say(if Actions:IsTouchControl(input) then "control" else "free")
+			end)
+			local ticks = 0
+			game:GetService("RunService").Heartbeat:Connect(function()
+				ticks += 1
+				if ticks == 1 then
+					assert(#Actions:GetTouchControls() == 3)
+					local fire = find("Fire")
+					assert(fire.Type == "Button" and fire.Action == "Fire" and fire.Icon == "asset://fire.png")
+					assert(fire.Position == Vector2.new(700, 100) and fire.Size == 60, tostring(fire.Position))
+					assert(fire.Shown and not fire.Held and not fire.Floating and fire.Opacity == 1)
+					assert(find("Jump").Label == "Hop" and find("Jump").Action == "Jump")
+					assert(find("Thumbstick").Type == "Stick" and find("Thumbstick").Floating)
+				end
+				if ticks == 2 then
+					assert(find("Fire").Held)
+					Actions:SetTouchControls({ FixedSticks = true })
+				end
+				if ticks == 4 then
+					local stick = find("Thumbstick")
+					assert(stick.Held and not stick.Floating and stick.Value == Vector2.new(0, 1), tostring(stick.Value))
+					Actions:SetTouchControls({ Hidden = { "Fire" } })
+					Actions:SetAccessibility({ TouchScale = 2, TouchOpacity = 0.5, TouchMirrored = true })
+				end
+				if ticks == 6 then
+					assert(not find("Fire").Shown and find("Jump").Shown)
+					assert(find("Fire").Size == 120 and find("Fire").Position == Vector2.new(200, 200))
+					assert(find("Fire").Opacity == 0.5)
+					assert(Actions:GetAccessibility().TouchMirrored)
+				end
+			end)
+			assert(string.find(refused(function() Actions:SetTouchControls({ Hidden = 3 }) end), "Hidden"))
+			assert(string.find(refused(function() Actions:SetTouchControls({ Colour = 3 }) end), "Colour"))
+			refused(function() Actions:IsTouchControl(3) end)
+		)",
+			R"(
+			Actions.AddMap({ version: 1,
+				actions: [{ name: "Fire", displayName: "Fire", bindings: ["keyboard/f"] }],
+				touch: [
+					{ name: "Fire", action: "Fire", icon: "asset://fire.png", anchor: [1, 0], offset: [-100, 100], size: 60 },
+					{ name: "Jump", label: "Hop" },
+				] })
+			Actions.SetTouchControls({ Enabled: true })
+			const must = (ok, what) => { if (!ok) throw new Error("expected " + what) }
+			const find = (name) => {
+				const found = Actions.GetTouchControls().find((control) => control.Name === name)
+				must(found !== undefined, name)
+				return found
+			}
+			const at = (value, x, y) => value.X === x && value.Y === y
+			for (const name of ["Performed", "Completed"])
+				Actions.GetActionSignal("Fire", name).Connect(() => say(name))
+			game.GetService("UserInputService").TouchStarted.Connect((input) => {
+				say(Actions.IsTouchControl(input) ? "control" : "free")
+			})
+			let ticks = 0
+			game.GetService("RunService").Heartbeat.Connect(() => {
+				ticks += 1
+				if (ticks === 1) {
+					must(Actions.GetTouchControls().length === 3, "three controls")
+					const fire = find("Fire")
+					must(fire.Type === "Button" && fire.Action === "Fire" && fire.Icon === "asset://fire.png", "the row")
+					must(at(fire.Position, 700, 100) && fire.Size === 60, "its place")
+					must(fire.Shown && !fire.Held && !fire.Floating && fire.Opacity === 1, "its state")
+					must(find("Jump").Label === "Hop" && find("Jump").Action === "Jump", "jump")
+					must(find("Thumbstick").Type === "Stick" && find("Thumbstick").Floating, "the stick")
+				}
+				if (ticks === 2) {
+					must(find("Fire").Held, "held")
+					Actions.SetTouchControls({ FixedSticks: true })
+				}
+				if (ticks === 4) {
+					const stick = find("Thumbstick")
+					must(stick.Held && !stick.Floating && at(stick.Value, 0, 1), "a pushed stick")
+					Actions.SetTouchControls({ Hidden: ["Fire"] })
+					Actions.SetAccessibility({ TouchScale: 2, TouchOpacity: 0.5, TouchMirrored: true })
+				}
+				if (ticks === 6) {
+					must(!find("Fire").Shown && find("Jump").Shown, "hidden")
+					must(find("Fire").Size === 120 && at(find("Fire").Position, 200, 200), "the other side")
+					must(find("Fire").Opacity === 0.5, "opacity")
+					must(Actions.GetAccessibility().TouchMirrored, "the setting")
+				}
+			})
+			must(refused(() => Actions.SetTouchControls({ Hidden: 3 })).includes("Hidden"), "a list")
+			must(refused(() => Actions.SetTouchControls({ Colour: 3 })).includes("Colour"), "a known name")
+			refused(() => Actions.IsTouchControl(3))
+		)"
+		);
+		bench.Beat();
+		finger(scene::TouchEventKind::Started, 1, {700.0f, 100.0f});
+		finger(scene::TouchEventKind::Ended, 1, {700.0f, 100.0f});
+		finger(scene::TouchEventKind::Started, 2, {120.0f, 220.0f});
+		finger(scene::TouchEventKind::Ended, 2, {120.0f, 220.0f});
+		bench.Beat(2);
+		finger(scene::TouchEventKind::Started, 3, {250.0f, 60.0f});
+		CHECK(bench.Said() == "control;Performed;Completed;control;free;");
+
+		// The controls go with the script that asked for them.
+		bench.Scripts.reset();
+		bench.Beat(2);
+		const auto &surface = inputactions::ActionsOf(std::as_const(bench.World))->Touch();
+		CHECK_FALSE(surface.Options().Enabled);
+	}
+}
+
+TEST_CASE(
+	"a bound action's touch button is an instance that calls its handler", "[scripting][inputactions][touch]"
+) {
+	for (const Language language : LANGUAGES) {
+		CAPTURE(static_cast<int>(language));
+		Bench bench(language);
+		scene::SetViewportSize(bench.World, 800, 400);
+		const ecs::Entity player = scene::AddPlayer(bench.World, "Player", true, 1);
+		const ecs::Entity playerGui = bench.World.FindFirstChild(player, "PlayerGui");
+		REQUIRE(playerGui != ecs::NULL_ENTITY);
+		bench.Run(
+			R"(
+			local CAS = game:GetService("ContextActionService")
+			local function open(name, state, input)
+				say(name .. " " .. state.Name .. " " .. input.UserInputType.Name)
+			end
+			CAS:BindAction("Open", open, true, Enum.KeyCode.E)
+			CAS:BindAction("Quiet", open, false, Enum.KeyCode.Q)
+			assert(CAS:GetBoundActionInfo("Open").createTouchButton)
+			assert(CAS:GetBoundActionInfo("Open").title == nil)
+			assert(not CAS:GetBoundActionInfo("Quiet").createTouchButton)
+			assert(CAS:GetButton("Quiet") == nil and CAS:GetButton("Nobody") == nil)
+			CAS:SetTitle("Open", "Open it")
+			CAS:SetDescription("Open", "Opens the door")
+			CAS:SetImage("Open", "asset://door.png")
+			CAS:SetTitle("Nobody", "Nothing")
+			local info = CAS:GetBoundActionInfo("Open")
+			assert(info.title == "Open it" and info.description == "Opens the door" and info.image == "asset://door.png")
+			local button = CAS:GetButton("Open")
+			assert(button.ClassName == "ImageButton" and button.Name == "OpenButton")
+			assert(button.ActionTitle.Text == "Open it")
+			assert(button.Parent.Name == "ContextActionGui" and not button.Parent.Enabled)
+			-- Seven have a place, each its own.
+			local places = { [tostring(button.Position)] = true }
+			for index = 2, 8 do
+				CAS:BindAction("More" .. index, open, true)
+				local more = CAS:GetButton("More" .. index)
+				assert((more ~= nil) == (index <= 7), "button " .. index)
+				if more then
+					assert(not places[tostring(more.Position)])
+					places[tostring(more.Position)] = true
+				end
+			end
+			-- A place somebody chose is kept, and the one it had is free again.
+			CAS:SetPosition("Open", UDim2.fromScale(0.5, 0.5))
+			assert(CAS:GetButton("Open").Position == UDim2.fromScale(0.5, 0.5))
+			refused(function() CAS:SetPosition("Open", 3) end)
+			-- Bound again without a button, it has none.
+			CAS:BindAction("More2", open, false)
+			assert(CAS:GetButton("More2") == nil)
+			for index = 3, 8 do CAS:UnbindAction("More" .. index) end
+			assert(#button.Parent:GetChildren() == 1)
+		)",
+			R"(
+			const CAS = game.GetService("ContextActionService")
+			const must = (ok, what) => { if (!ok) throw new Error("expected " + what) }
+			const open = (name, state, input) => {
+				say(name + " " + state.Name + " " + input.UserInputType.Name)
+			}
+			CAS.BindAction("Open", open, true, Enum.KeyCode.E)
+			CAS.BindAction("Quiet", open, false, Enum.KeyCode.Q)
+			must(CAS.GetBoundActionInfo("Open").createTouchButton, "a button")
+			must(CAS.GetBoundActionInfo("Open").title === undefined, "no title")
+			must(!CAS.GetBoundActionInfo("Quiet").createTouchButton, "no button")
+			must(CAS.GetButton("Quiet") === null && CAS.GetButton("Nobody") === null, "null")
+			CAS.SetTitle("Open", "Open it")
+			CAS.SetDescription("Open", "Opens the door")
+			CAS.SetImage("Open", "asset://door.png")
+			CAS.SetTitle("Nobody", "Nothing")
+			const info = CAS.GetBoundActionInfo("Open")
+			must(info.title === "Open it" && info.description === "Opens the door" && info.image === "asset://door.png", "what was set")
+			const button = CAS.GetButton("Open")
+			must(button.ClassName === "ImageButton" && button.Name === "OpenButton", "the instance")
+			must(button.FindFirstChild("ActionTitle").Text === "Open it", "the title")
+			must(button.Parent.Name === "ContextActionGui" && !button.Parent.Enabled, "its parent")
+			const key = (instance) => instance.Position.X.Offset + "," + instance.Position.Y.Offset
+			const places = new Set([key(button)])
+			for (let index = 2; index <= 8; index++) {
+				CAS.BindAction("More" + index, open, true)
+				const more = CAS.GetButton("More" + index)
+				must((more !== null) === (index <= 7), "button " + index)
+				if (more !== null) {
+					must(!places.has(key(more)), "a place of its own")
+					places.add(key(more))
+				}
+			}
+			CAS.SetPosition("Open", UDim2.fromScale(0.5, 0.5))
+			must(CAS.GetButton("Open").Position.X.Scale === 0.5, "its new place")
+			refused(() => CAS.SetPosition("Open", 3))
+			CAS.BindAction("More2", open, false)
+			must(CAS.GetButton("More2") === null, "none")
+			for (let index = 3; index <= 8; index++) CAS.UnbindAction("More" + index)
+			must(button.Parent.GetChildren().length === 1, "one child")
+		)"
+		);
+		const ecs::Entity gui = bench.World.FindFirstChild(playerGui, "ContextActionGui");
+		const ecs::Entity button = bench.World.FindFirstChild(gui, "OpenButton");
+		REQUIRE(button != ecs::NULL_ENTITY);
+		const auto enabled = [&] {
+			bool on = false;
+			REQUIRE(bench.World.GetProperty(gui, core::Name("Enabled"), &on, sizeof(on)));
+			return on;
+		};
+		bench.Beat();
+		CHECK_FALSE(enabled());
+		bench.World.ResourceMutable<scene::TouchState>()->Enabled = true;
+		bench.Beat();
+		CHECK(enabled());
+
+		const auto press = [&](gui::EventKind kind, ecs::Entity on) {
+			gui::GuiEvent event;
+			event.Kind = kind;
+			event.Instance = on;
+			event.Position = {400.0f, 200.0f};
+			bench.Scripts->DeliverGuiEvents({&event, 1});
+			bench.Beat();
+		};
+		press(gui::EventKind::InputBegan, button);
+		press(gui::EventKind::InputEnded, button);
+		press(gui::EventKind::InputBegan, gui);
+		CHECK(bench.Said() == "Open Begin MouseButton1;Open End MouseButton1;");
+		bench.Tap(KeyCode::E);
+		CHECK(bench.Said() == "Open Begin Keyboard;Open End Keyboard;");
+
+		// A button the game destroyed is gone, and the action goes on.
+		bench.World.DestroyInstance(button);
+		bench.Beat();
+		bench.Tap(KeyCode::E);
+		CHECK(bench.Said() == "Open Begin Keyboard;Open End Keyboard;");
 	}
 }
 

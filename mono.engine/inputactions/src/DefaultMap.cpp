@@ -69,6 +69,18 @@ namespace engine::inputactions {
         {"id": "Trigger", "control": "gamepad/trigger/right"}
       ]
     }
+  ],
+  "touch": [
+    {
+      "name": "Thumbstick", "type": "Stick", "action": "Move",
+      "anchor": [0, 1], "offset": [120, -120], "size": 120, "area": [0, 0.3333, 0.4, 0.6667],
+      "portrait": {"area": [0, 0.6, 1, 0.4]}
+    },
+    {
+      "name": "Jump", "type": "Button", "action": "Jump", "label": "Jump",
+      "anchor": [1, 1], "offset": [-60, -55], "size": 70,
+      "large": {"offset": [-110, -150], "size": 120}
+    }
   ]
 })json";
 	}

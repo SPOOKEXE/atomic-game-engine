@@ -148,7 +148,10 @@ namespace game_player_module_test {
 			event.Position = at;
 			event.StartPosition = start;
 			event.Delta = delta;
-			Store.ResourceMutable<scene::TouchState>()->Push(event);
+			auto &touches = *Store.ResourceMutable<scene::TouchState>();
+			touches.Push(event);
+			if (kind == scene::TouchEventKind::Started) touches.Active++;
+			if (kind == scene::TouchEventKind::Ended) touches.Active--;
 		}
 
 		CFrame Eye() const {
@@ -578,6 +581,21 @@ TEST_CASE(
 	client.Touch(scene::TouchEventKind::Ended, 6, {200.0f, 540.0f}, {200.0f, 600.0f});
 	client.Frames(1);
 	CHECK(game::ReadLocalMove(client.Store, client.Player).Direction.Magnitude() == 0.0f);
+
+	// The jump button is pressed where the game put it, and not where it was.
+	const Entity button = client.Store.FindFirstChild(touchGui, "JumpButton");
+	const core::UDim2 middle{0.5f, 0.0f, 0.5f, 0.0f};
+	REQUIRE(client.Store.SetProperty(button, core::Name("Position"), &middle, sizeof(middle)));
+	client.Frames(2);
+	client.Touch(scene::TouchEventKind::Started, 10, {800.0f, 450.0f}, {800.0f, 450.0f});
+	client.Frames(1);
+	CHECK(game::ReadLocalMove(client.Store, client.Player).Jump);
+	client.Touch(scene::TouchEventKind::Ended, 10, {800.0f, 450.0f}, {800.0f, 450.0f});
+	client.Frames(1);
+	scene::ConsumeLocalJump(client.Store);
+	client.Touch(scene::TouchEventKind::Started, 11, jump, jump);
+	client.Frames(1);
+	CHECK_FALSE(game::ReadLocalMove(client.Store, client.Player).Jump);
 }
 
 TEST_CASE("WASD relative to the camera reaches the server's intent as a move input", "[game][playermodule]") {

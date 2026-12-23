@@ -587,11 +587,6 @@ end
 declare UserInputService: UserInputServiceType
 
 -- What `GetBoundActionInfo` reports about one bound action.
---
--- **Four of Roblox's six fields.** `title` and `description` come from
--- `SetTitle` and `SetDescription`, which decorate a touch button - there is no
--- touch surface, so the pair is not bound and reporting them as empty strings
--- would claim they had been set to nothing.
 declare extern type BoundActionInfo with
 	-- The keys and input types this action claims, in the order they were bound.
 	read inputTypes: { Enum_KeyCode | Enum_UserInputType }
@@ -603,14 +598,20 @@ declare extern type BoundActionInfo with
 	-- the same word meaning the opposite thing.
 	read stackOrder: number
 
-	-- Always false: the argument is accepted at bind time and ignored.
+	-- Whether it has a button on a touch screen. A server has no screen, and there are
+	-- seven places.
 	read createTouchButton: boolean
+
+	-- What `SetTitle`, `SetDescription` and `SetImage` were given.
+	read title: string?
+	read description: string?
+	read image: string?
 end
 
 declare extern type ContextActionServiceType with
-	-- The touch-button argument is accepted and ignored: there is no touch
-	-- surface, and refusing it would make a Roblox script fail on a line that
-	-- describes something this engine simply does not have.
+	-- With `createTouchButton` a client gets an `ImageButton` for the action in the
+	-- player's `PlayerGui.ContextActionGui`, which is shown on a touch screen. Its
+	-- press and release call the handler as a key would.
 	--
 	-- **The handler's third argument is an `InputObject` since v0.16**, which is
 	-- what Roblox has always passed. It was an `Enum.KeyCode`, so a handler
@@ -644,6 +645,15 @@ declare extern type ContextActionServiceType with
 
 	function UnbindAction(self, name: string): ()
 	function UnbindAllActions(self): ()
+
+	-- What the action's touch button shows and where its centre is. Nothing for a name
+	-- that is not bound. The description is shown nowhere: `GetBoundActionInfo` has it.
+	function SetTitle(self, name: string, title: string): ()
+	function SetDescription(self, name: string, description: string): ()
+	function SetImage(self, name: string, image: string): ()
+	function SetPosition(self, name: string, position: UDim2): ()
+	-- The button, to restyle. Nil for an action without one.
+	function GetButton(self, name: string): ImageButton?
 
 	-- `nil` for a name nothing has bound, which is what `if info then` reads.
 	function GetBoundActionInfo(self, name: string): BoundActionInfo?
@@ -7935,11 +7945,36 @@ export type InputActionDefinition = {
 	toggleable: boolean?,
 	bindings: { string | InputBindingDefinition }?,
 }
+-- How a pad without a player joins: by a button of `action`, up to `players` of them.
+export type InputJoinDefinition = { action: string, players: number?, firstPadWaits: boolean? }
+-- Where a touch control is, in points of the safe area: its centre is `offset` from the
+-- point `anchor` names as a fraction. `area` is where a thumb brings a stick up, as
+-- fractions: x, y, width, height.
+export type InputTouchPlacement = {
+	anchor: { number }?,
+	offset: { number }?,
+	size: number?,
+	area: { number }?,
+}
+-- One button or stick of the screen. A row changes what it says of the row an earlier
+-- map has by its name.
+export type InputTouchControlDefinition = InputTouchPlacement & {
+	name: string,
+	type: ("Button" | "Stick")?,
+	action: string?,
+	label: string?,
+	icon: string?,
+	large: InputTouchPlacement?,
+	portrait: InputTouchPlacement?,
+	hidden: boolean?,
+}
 export type InputMapDefinition = {
 	version: number?,
 	name: string?,
+	join: InputJoinDefinition?,
 	contexts: { InputContextDefinition }?,
 	actions: { InputActionDefinition }?,
+	touch: { InputTouchControlDefinition }?,
 }
 
 export type InputActionInfo = {
@@ -7981,7 +8016,7 @@ export type InputActiveContext = { Name: string, Priority: number, Owner: string
 export type InputDevice = {
 	-- This connection of the device. A pad plugged in again has another.
 	Id: number,
-	Kind: "Keyboard" | "Mouse" | "Touch" | "Gamepad" | "Joystick" | "Virtual",
+	Kind: "Keyboard" | "Mouse" | "Touch" | "Gamepad" | "Joystick" | "Pen" | "Virtual",
 	Name: string,
 	-- The same for every pad of one model, such as "045e:0b13", and empty for what is
 	-- no pad. Bindings and settings can be kept for it.
@@ -8028,6 +8063,27 @@ export type InputAccessibility = {
 	StickyModifiers: boolean?,
 	ChordSeconds: number?,
 	RumbleStrength: number?,
+	TouchScale: number?,
+	TouchOpacity: number?,
+	TouchMirrored: boolean?,
+}
+-- A touch control as it is now, for whoever draws it. Lengths are in points.
+export type InputTouchControl = {
+	Name: string,
+	Type: "Button" | "Stick",
+	Action: string,
+	Label: string,
+	Icon: string,
+	-- Its centre on the screen. A floating stick's is under the thumb while it is held.
+	Position: Vector2,
+	Size: number,
+	-- Whether a finger can use it: its action is live and nobody hides it.
+	Shown: boolean,
+	Floating: boolean,
+	Held: boolean,
+	-- How far a stick is pushed, up positive.
+	Value: Vector2,
+	Opacity: number,
 }
 -- How hard each motor runs, from 0 to 1, and for how long, up to 5 seconds.
 export type InputRumble = {
@@ -8185,6 +8241,18 @@ declare extern type InputActionServiceType with
 	function PlayRumble(self, effect: InputRumble): number?
 	-- One effect, or all of the player's.
 	function StopRumble(self, token: number?, player: number?): ()
+
+	-- The input map's buttons and sticks for a touch screen. The default player scripts
+	-- draw them and bring them up; a game with an interface of its own does both itself.
+	function GetTouchControls(self): { InputTouchControl }
+	-- Changes what it names. `FixedSticks` keeps every stick in its place, and `Hidden`
+	-- names the controls that are not there for now.
+	function SetTouchControls(
+		self,
+		changed: { Enabled: boolean?, FixedSticks: boolean?, Hidden: { string }? }
+	): ()
+	-- Whether a finger is a touch control's, so that a camera leaves it alone.
+	function IsTouchControl(self, input: InputObject): boolean
 
 	-- On-screen controls. Each field is the control
 	-- "virtual/<definition>/<instance>/<field>".

@@ -16,6 +16,7 @@
 
 #include <engine/core/types/Vector2.hpp>
 #include <engine/inputactions/Control.hpp>
+#include <engine/inputactions/TouchLayout.hpp>
 #include <engine/inputactions/Value.hpp>
 
 #include <cstddef>
@@ -334,6 +335,8 @@ namespace engine::inputactions {
 		std::vector<ActionDefinition> Actions;
 		// How people join, or nothing when the game decides that.
 		std::optional<JoinDefinition> Join;
+		// The buttons and sticks of a touch screen, by name.
+		std::vector<TouchControlDefinition> Touch;
 
 		// One row by name, or null.
 		//@{
@@ -369,7 +372,8 @@ namespace engine::inputactions {
 	std::string WriteMap(const MapDefinition &map);
 
 	// Lays maps over one another: a later action or context replaces the earlier
-	// one of its name whole.
+	// one of its name whole. A later touch control changes only what it says, and an
+	// action that a touch control asks for gets a binding to it unless it has one.
 	MapDefinition MergeMaps(std::span<const MapDefinition> layers);
 
 	// The canonical bytes. The same for every source with one meaning.

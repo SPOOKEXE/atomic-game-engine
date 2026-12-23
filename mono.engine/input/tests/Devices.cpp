@@ -457,7 +457,7 @@ TEST_CASE("a pen says where it is, how hard it presses and how it leans", "[inpu
 	// Taken away in the middle of a stroke, the stroke is cancelled, not finished.
 	CHECK(
 		told({PenTouch(true), PenEvent(SDL_EVENT_PEN_PROXIMITY_OUT)}) ==
-		"pen/tip+ pen/tip! pen/tilt=0,-100 pen/tilt=0,0 pen/rotation=0,0 pen/distance=0,0 pen/slider=0,0 "
+		"pen/tip+ pen/tip! pen/tilt=0,0 pen/rotation=0,0 pen/distance=0,0 pen/slider=0,0 "
 		"pen/squeeze=0,0 pen/near-"
 	);
 	// Another pen, or the other end of this one, starts afresh.

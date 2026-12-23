@@ -3,11 +3,14 @@
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/gui/Components.hpp>
 #include <engine/gui/Input.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/inputactions/World.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
+#include <engine/scene/Services.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/characters/Input.hpp>
 
 #include <algorithm>
@@ -126,6 +129,44 @@ namespace engine::inputactions {
 			}
 		}
 
+		// The interface that shows the touch controls, or null.
+		ecs::Entity TouchGuiOf(const ecs::Store &store) {
+			const auto *player = store.Resource<scene::LocalPlayer>();
+			if (player == nullptr || !store.Alive(player->Instance)) return ecs::NULL_ENTITY;
+			const ecs::Entity playerGui = store.FindFirstChild(player->Instance, "PlayerGui");
+			return playerGui == ecs::NULL_ENTITY ? playerGui : store.FindFirstChild(playerGui, TOUCH_GUI);
+		}
+
+		// Whether something in front of the touch controls takes a finger. What shows a
+		// control is not in front of it.
+		bool IsOverTouchControls(const ecs::Store &store, const InputActions &actions, core::Vector2 point) {
+			if (!gui::ScreenTakesInputAt(store, point)) return false;
+			const ecs::Entity shown = TouchGuiOf(store);
+			ecs::Entity target = gui::ScreenTargetAt(store, point);
+			if (shown == ecs::NULL_ENTITY || target == ecs::NULL_ENTITY ||
+				!store.IsDescendantOf(target, shown))
+				return true;
+			while (store.ParentOf(target) != shown)
+				target = store.ParentOf(target);
+			const std::string name(store.InstanceNameOf(target).Text());
+			return std::ranges::none_of(actions.Map().Touch, [&name](const TouchControlDefinition &row) {
+				return name == row.Name + "Button" || name == row.Name + "Base" || name == row.Name + "Knob";
+			});
+		}
+
+		// Where the interface has the button of a control.
+		std::optional<DrawnTouchButton> DrawnButton(const ecs::Store &store, std::string_view name) {
+			const ecs::Entity shown = TouchGuiOf(store);
+			if (shown == ecs::NULL_ENTITY) return std::nullopt;
+			const ecs::Entity button = store.FindFirstChild(shown, std::string(name) + "Button");
+			const auto *look = store.Get<gui::Element>(button);
+			if (look == nullptr) return std::nullopt;
+			if (!look->Visible) return DrawnTouchButton{{}, {}, false};
+			gui::ScreenElement drawn;
+			if (!gui::ScreenElementOf(store, button, drawn)) return std::nullopt;
+			return DrawnTouchButton{drawn.Visible.Min, drawn.Visible.Max, true};
+		}
+
 		void Feed(ecs::Store &store, WorldActions &world, const HardwareInput &hardware, bool rowMotion) {
 			HostInput host;
 			host.Input = store.Resource<scene::InputState>();
@@ -145,6 +186,11 @@ namespace engine::inputactions {
 			host.InterfaceTakes = [&store](const core::Vector2 &point) {
 				return gui::ScreenTakesInputAt(store, point);
 			};
+			host.Screen = TouchScreenOf(store);
+			host.TouchFront.Takes = [&store, &world](const core::Vector2 &point) {
+				return IsOverTouchControls(store, world.Actions, point);
+			};
+			host.TouchFront.Drawn = [&store](std::string_view name) { return DrawnButton(store, name); };
 			world.Actions.Feed(host);
 		}
 
@@ -193,6 +239,29 @@ namespace engine::inputactions {
 			if (const auto *input = store.Resource<scene::InputState>()) motion = input->FrameMouseDelta;
 			world->Actions.AdvanceFrame(motion);
 		}
+	}
+
+	TouchScreen TouchScreenOf(const ecs::Store &store) {
+		TouchScreen screen;
+		const auto *areas = store.Get<gui::ScreenAreas>(gui::GuiServiceOf(store));
+		const auto take = [](const core::Rect &area, core::Vector2 &low, core::Vector2 &size) {
+			low = area.Min;
+			size = area.Max - area.Min;
+		};
+		if (areas != nullptr) {
+			take(areas->Of(gui::ScreenInsets::CoreUISafeInsets), screen.Low, screen.Size);
+			take(areas->Of(gui::ScreenInsets::None), screen.WholeLow, screen.WholeSize);
+		}
+		if (screen.Size.X > 0.0f && screen.Size.Y > 0.0f) return screen;
+		// Nobody has laid an interface out here yet.
+		const auto *shown = store.Resource<scene::ActiveCamera>();
+		if (shown == nullptr) return screen;
+		const auto high = static_cast<float>(shown->ViewportHeight);
+		const core::Vector2 whole{high * shown->AspectRatio, high};
+		screen = {};
+		screen.Size = whole;
+		screen.WholeSize = whole;
+		return screen;
 	}
 
 	constexpr ecs::ComponentDoc INPUT_ACTION_DOCS[] = {

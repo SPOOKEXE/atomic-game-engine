@@ -16,7 +16,7 @@ enums = 140
 functions = 299
 
 services = 29
-service_methods = 328
+service_methods = 336
 service_properties = 14
 service_signals = 49
 
@@ -1463,7 +1463,7 @@ described = false
 ["components"."inputactions.WorldActions"]
 name = "inputactions.WorldActions"
 kind = "Data"
-size = 44568
+size = 46128
 alignment = 8
 trivial = false
 serialisable = true
@@ -73027,7 +73027,7 @@ availability = "Always"
 languages = ["Luau", "JavaScript"]
 required_capabilities = ["input"]
 surface = true
-method_count = 6
+method_count = 11
 property_count = 0
 signal_count = 0
 
@@ -73048,6 +73048,31 @@ languages = ["Luau", "JavaScript"]
 
 ["services"."ContextActionService"."methods"."UnbindAllActions"]
 name = "UnbindAllActions"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."ContextActionService"."methods"."SetTitle"]
+name = "SetTitle"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."ContextActionService"."methods"."SetDescription"]
+name = "SetDescription"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."ContextActionService"."methods"."SetImage"]
+name = "SetImage"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."ContextActionService"."methods"."SetPosition"]
+name = "SetPosition"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."ContextActionService"."methods"."GetButton"]
+name = "GetButton"
 kind = "Method"
 languages = ["Luau", "JavaScript"]
 
@@ -73317,7 +73342,7 @@ availability = "Always"
 languages = ["Luau", "JavaScript"]
 required_capabilities = ["input"]
 surface = true
-method_count = 38
+method_count = 41
 property_count = 0
 signal_count = 10
 
@@ -73488,6 +73513,21 @@ languages = ["Luau", "JavaScript"]
 
 ["services"."InputActionService"."methods"."StopRumble"]
 name = "StopRumble"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."InputActionService"."methods"."GetTouchControls"]
+name = "GetTouchControls"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."InputActionService"."methods"."SetTouchControls"]
+name = "SetTouchControls"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."InputActionService"."methods"."IsTouchControl"]
+name = "IsTouchControl"
 kind = "Method"
 languages = ["Luau", "JavaScript"]
 

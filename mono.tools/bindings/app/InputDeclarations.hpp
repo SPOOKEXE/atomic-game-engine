@@ -76,12 +76,34 @@ export type InputActionDefinition = {
 }
 -- How a pad without a player joins: by a button of `action`, up to `players` of them.
 export type InputJoinDefinition = { action: string, players: number?, firstPadWaits: boolean? }
+-- Where a touch control is, in points of the safe area: its centre is `offset` from the
+-- point `anchor` names as a fraction. `area` is where a thumb brings a stick up, as
+-- fractions: x, y, width, height.
+export type InputTouchPlacement = {
+	anchor: { number }?,
+	offset: { number }?,
+	size: number?,
+	area: { number }?,
+}
+-- One button or stick of the screen. A row changes what it says of the row an earlier
+-- map has by its name.
+export type InputTouchControlDefinition = InputTouchPlacement & {
+	name: string,
+	type: ("Button" | "Stick")?,
+	action: string?,
+	label: string?,
+	icon: string?,
+	large: InputTouchPlacement?,
+	portrait: InputTouchPlacement?,
+	hidden: boolean?,
+}
 export type InputMapDefinition = {
 	version: number?,
 	name: string?,
 	join: InputJoinDefinition?,
 	contexts: { InputContextDefinition }?,
 	actions: { InputActionDefinition }?,
+	touch: { InputTouchControlDefinition }?,
 }
 
 export type InputActionInfo = {
@@ -170,6 +192,27 @@ export type InputAccessibility = {
 	StickyModifiers: boolean?,
 	ChordSeconds: number?,
 	RumbleStrength: number?,
+	TouchScale: number?,
+	TouchOpacity: number?,
+	TouchMirrored: boolean?,
+}
+-- A touch control as it is now, for whoever draws it. Lengths are in points.
+export type InputTouchControl = {
+	Name: string,
+	Type: "Button" | "Stick",
+	Action: string,
+	Label: string,
+	Icon: string,
+	-- Its centre on the screen. A floating stick's is under the thumb while it is held.
+	Position: Vector2,
+	Size: number,
+	-- Whether a finger can use it: its action is live and nobody hides it.
+	Shown: boolean,
+	Floating: boolean,
+	Held: boolean,
+	-- How far a stick is pushed, up positive.
+	Value: Vector2,
+	Opacity: number,
 }
 -- How hard each motor runs, from 0 to 1, and for how long, up to 5 seconds.
 export type InputRumble = {
@@ -329,6 +372,18 @@ declare extern type InputActionServiceType with
 	-- One effect, or all of the player's.
 	function StopRumble(self, token: number?, player: number?): ()
 
+	-- The input map's buttons and sticks for a touch screen. The default player scripts
+	-- draw them and bring them up; a game with an interface of its own does both itself.
+	function GetTouchControls(self): { InputTouchControl }
+	-- Changes what it names. `FixedSticks` keeps every stick in its place, and `Hidden`
+	-- names the controls that are not there for now.
+	function SetTouchControls(
+		self,
+		changed: { Enabled: boolean?, FixedSticks: boolean?, Hidden: { string }? }
+	): ()
+	-- Whether a finger is a touch control's, so that a camera leaves it alone.
+	function IsTouchControl(self, input: InputObject): boolean
+
 	-- On-screen controls. Each field is the control
 	-- "virtual/<definition>/<instance>/<field>".
 	function OpenControls(
@@ -427,12 +482,34 @@ declare interface InputJoinDefinition {
 	players?: number;
 	firstPadWaits?: boolean;
 }
+// Where a touch control is, in points of the safe area: its centre is `offset` from the
+// point `anchor` names as a fraction. `area` is where a thumb brings a stick up, as
+// fractions: x, y, width, height.
+declare interface InputTouchPlacement {
+	anchor?: [number, number];
+	offset?: [number, number];
+	size?: number;
+	area?: [number, number, number, number];
+}
+// One button or stick of the screen. A row changes what it says of the row an earlier
+// map has by its name.
+declare interface InputTouchControlDefinition extends InputTouchPlacement {
+	name: string;
+	type?: "Button" | "Stick";
+	action?: string;
+	label?: string;
+	icon?: string;
+	large?: InputTouchPlacement;
+	portrait?: InputTouchPlacement;
+	hidden?: boolean;
+}
 declare interface InputMapDefinition {
 	version?: number;
 	name?: string;
 	join?: InputJoinDefinition;
 	contexts?: InputContextDefinition[];
 	actions?: InputActionDefinition[];
+	touch?: InputTouchControlDefinition[];
 }
 
 declare interface InputActionInfo {
@@ -526,6 +603,27 @@ declare interface InputAccessibility {
 	StickyModifiers?: boolean;
 	ChordSeconds?: number;
 	RumbleStrength?: number;
+	TouchScale?: number;
+	TouchOpacity?: number;
+	TouchMirrored?: boolean;
+}
+// A touch control as it is now, for whoever draws it. Lengths are in points.
+declare interface InputTouchControl {
+	Name: string;
+	Type: "Button" | "Stick";
+	Action: string;
+	Label: string;
+	Icon: string;
+	// Its centre on the screen. A floating stick's is under the thumb while it is held.
+	Position: Vector2;
+	Size: number;
+	// Whether a finger can use it: its action is live and nobody hides it.
+	Shown: boolean;
+	Floating: boolean;
+	Held: boolean;
+	// How far a stick is pushed, up positive.
+	Value: Vector2;
+	Opacity: number;
 }
 // How hard each motor runs, from 0 to 1, and for how long, up to 5 seconds.
 declare interface InputRumble {
@@ -681,6 +779,15 @@ declare interface InputActionService {
 	PlayRumble(effect: InputRumble): number | null;
 	// One effect, or all of the player's.
 	StopRumble(token?: number | null, player?: number): void;
+
+	// The input map's buttons and sticks for a touch screen. The default player scripts
+	// draw them and bring them up; a game with an interface of its own does both itself.
+	GetTouchControls(): InputTouchControl[];
+	// Changes what it names. `FixedSticks` keeps every stick in its place, and `Hidden`
+	// names the controls that are not there for now.
+	SetTouchControls(changed: { Enabled?: boolean; FixedSticks?: boolean; Hidden?: string[] }): void;
+	// Whether a finger is a touch control's, so that a camera leaves it alone.
+	IsTouchControl(input: InputObject): boolean;
 
 	// On-screen controls. Each field is the control
 	// "virtual/<definition>/<instance>/<field>".

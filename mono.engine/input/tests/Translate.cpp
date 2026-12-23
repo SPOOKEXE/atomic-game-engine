@@ -924,7 +924,10 @@ TEST_CASE("focus loss and synthetic cancellation lift fingers", "[input][touch]"
 
 	translator.CancelSyntheticInput();
 	CHECK(translator.Touches().Active == 1);
-	CHECK(translator.Touches().At(translator.Touches().Written - 1).Kind == TouchEventKind::Ended);
+	const auto taken = translator.Touches().At(translator.Touches().Written - 1);
+	CHECK(taken.Kind == TouchEventKind::Ended);
+	// No finger chose to lift, which one that did says.
+	CHECK(taken.Fingers == 0);
 	REQUIRE(translator.PendingPresentation().PrimarySamples.size() == 1);
 	CHECK(translator.PendingPresentation().PrimarySamples[0].Cancelled);
 	CHECK(translator.PendingPresentation().PrimarySamples[0].Finger == started[1].Contact);
@@ -937,6 +940,9 @@ TEST_CASE("focus loss and synthetic cancellation lift fingers", "[input][touch]"
 		CHECK((sample.Cancelled && sample.Finger != 0));
 	// A lift for a finger already released by focus loss is ignored.
 	CHECK_FALSE(translator.HandleEvent(FingerEvent(SDL_EVENT_FINGER_UP, 1, 10.0f, 10.0f)));
+	REQUIRE(translator.HandleEvent(FingerEvent(SDL_EVENT_FINGER_DOWN, 3, 10.0f, 10.0f)));
+	REQUIRE(translator.HandleEvent(FingerEvent(SDL_EVENT_FINGER_UP, 3, 10.0f, 10.0f)));
+	CHECK(TouchesOf(translator, TouchEventKind::Ended).back().Fingers == 1);
 }
 
 TEST_CASE("a finger whose samples overflowed presses nothing until it lifts", "[input][touch]") {

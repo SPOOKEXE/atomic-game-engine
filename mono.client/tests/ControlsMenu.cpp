@@ -256,6 +256,16 @@ TEST_CASE(
 	CHECK(person.Text() == "RUMBLE: OFF");
 	CHECK(person.Actions.Slot(0)->Profile.Access.RumbleStrength == 0.0f);
 
+	person.Pick("TOUCH CONTROL SIZE: 100%");
+	person.Choose();
+	CHECK(person.Text() == "TOUCH CONTROL SIZE: 125%");
+	person.Pick("TOUCH CONTROL OPACITY: 100%");
+	person.Choose();
+	CHECK(person.Actions.Slot(0)->Profile.Access.TouchOpacity == 0.25f);
+	person.Pick("TOUCH CONTROLS ON THE OTHER SIDE: OFF");
+	person.Choose();
+	CHECK(person.Actions.Slot(0)->Profile.Access.TouchMirrored);
+
 	REQUIRE(person.Actions.ActivateSlot(3));
 	person.Frame();
 	person.Pick("PLAYER: 1");

@@ -86,6 +86,7 @@ namespace engine::inputactions {
 			FrameLevels[index].Generation = Registry.At(index).Handle.Generation;
 		}
 		Slots[0].Active = true;
+		TakeTouchRows();
 		Commit();
 	}
 
@@ -123,6 +124,19 @@ namespace engine::inputactions {
 		for (SlotState &slot : Slots)
 			slot.PlanDirty = true;
 		if (before != Merged.Join) SeatPads(!Merged.Join);
+		TakeTouchRows();
+	}
+
+	void InputActions::TakeTouchRows() {
+		std::vector<TouchControlDefinition> rows = Merged.Touch;
+		std::erase_if(rows, [](const TouchControlDefinition &row) { return row.Hidden; });
+		if (std::ranges::equal(rows, Surface.Controls(), {}, {}, &TouchControlState::Definition)) return;
+		Surface.ReleaseAll();
+		DrainTouch();
+		// Its fields are the rows, so other rows are another device.
+		(void)CloseSource(std::exchange(TouchSource, DeviceHandle{}));
+		Surface.SetControls(rows);
+		SettleTouchSource();
 	}
 
 	bool InputActions::RemoveLayer(std::string_view owner) {
@@ -447,6 +461,65 @@ namespace engine::inputactions {
 			Counts.Released++;
 		}
 		std::erase_if(Rumbles, [owner](const PlayedRumble &played) { return played.Owner == owner; });
+		if (TouchOwner == owner) SetTouchOptions({});
+	}
+
+	// --- touch controls --------------------------------------------------------
+
+	void InputActions::SetTouchOptions(TouchOptions options, uint64_t owner) {
+		TouchOwner = owner;
+		Surface.SetOptions(std::move(options));
+		SettleTouchSource();
+		DrainTouch();
+	}
+
+	void InputActions::SettleTouchSource() {
+		const DeviceRecord *open = Registry.Find(TouchSource);
+		if (!Surface.Options().Enabled || Surface.Controls().empty()) {
+			if (open != nullptr) (void)CloseSource(TouchSource);
+			TouchSource = {};
+			return;
+		}
+		const uint8_t slot = Registry.At(TOUCH_DEVICE).Slot;
+		if (open != nullptr) {
+			if (open->Slot != slot) (void)MoveDevice(TouchSource, slot);
+			return;
+		}
+		SourceDescription source;
+		source.Definition = TOUCH_DEFINITION;
+		source.Instance = TOUCH_INSTANCE;
+		source.Slot = slot;
+		source.Origin = EventOrigin::Hardware;
+		for (const TouchControlState &row : Surface.Controls())
+			source.Fields.push_back(
+				{row.Definition.Name,
+				 row.Definition.Kind == TouchControlKind::Stick ? ValueKind::Vector2 : ValueKind::Boolean}
+			);
+		TouchSource = OpenSource(source);
+	}
+
+	void InputActions::DrainTouch() {
+		for (const TouchChange &change : Surface.TakeChanges()) {
+			if (change.Control == TouchSurface::NO_CONTROL)
+				Derive(TOUCH_DEVICE, change.Gesture, change.Kind, change.Value, false);
+			else if (TouchSource.IsValid())
+				(void)Publish(TouchSource, change.Control, change.Value);
+		}
+	}
+
+	void InputActions::UpdateTouch(const TouchScreen &screen) {
+		const SlotState *slot = Slot(Registry.At(TOUCH_DEVICE).Slot);
+		TouchScreen wanted = screen;
+		if (slot != nullptr) {
+			wanted.Scale = slot->Profile.Access.TouchScale;
+			wanted.Mirrored = slot->Profile.Access.TouchMirrored;
+		}
+		Surface.Update(wanted, [slot](core::Name action) {
+			const uint16_t index = slot == nullptr ? NO_INDEX : slot->Compiled->FindAction(action);
+			return index != NO_INDEX && slot->Tick.Actions[index].Live;
+		});
+		SettleTouchSource();
+		DrainTouch();
 	}
 
 	// --- rumble ----------------------------------------------------------------
@@ -1066,8 +1139,15 @@ namespace engine::inputactions {
 		// Touches from before this world began listening are somebody else's.
 		if (!TouchesPrimed) TouchesRead = touches.Written;
 		TouchesPrimed = true;
+		UpdateTouch(host.Screen);
+		// A lift may be among the events a whole ring ago.
+		if (TouchesRead < touches.Oldest()) Surface.ForgetFingers();
+		if (!Focused) Surface.ReleaseAll();
+		DrainTouch();
 		for (uint64_t at = std::max(TouchesRead, touches.Oldest()); at < touches.Written; at++) {
 			const scene::TouchEvent &event = touches.At(at);
+			Surface.Take(event, host.TouchFront, TickNumber);
+			DrainTouch();
 			if (event.Kind == scene::TouchEventKind::Started && PrimaryContact == 0) {
 				PrimaryContact = event.Contact;
 				const bool taken = host.InterfaceTakes && host.InterfaceTakes(event.Position);
@@ -1089,6 +1169,10 @@ namespace engine::inputactions {
 			}
 		}
 		TouchesRead = touches.Written;
+		if (touches.Active == 0) {
+			Surface.ForgetFingers();
+			DrainTouch();
+		}
 		// A reader that fell a whole ring behind may have missed the lift.
 		if (touches.Active == 0 && PrimaryContact != 0) {
 			PrimaryContact = 0;

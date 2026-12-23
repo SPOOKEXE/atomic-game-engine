@@ -35,6 +35,9 @@ namespace engine::inputactions {
 			fields.Flag("stickyModifiers", read.StickyModifiers);
 			fields.Number("chordSeconds", read.ChordSeconds);
 			fields.Number("rumbleStrength", read.RumbleStrength);
+			fields.Number("touchScale", read.TouchScale);
+			fields.Number("touchOpacity", read.TouchOpacity);
+			fields.Flag("touchMirrored", read.TouchMirrored);
 			fields.RefuseTheRest();
 			for (MapIssue &issue : found)
 				report.Warn(std::move(issue.Where), std::move(issue.Message));
@@ -226,6 +229,9 @@ namespace engine::inputactions {
 		within(access.RepeatScale, 0.25f, 8.0f, 1.0f);
 		within(access.ChordSeconds, 0.0f, 2.0f, 0.0f);
 		within(access.RumbleStrength, 0.0f, 1.0f, 1.0f);
+		within(access.TouchScale, 0.5f, 2.0f, 1.0f);
+		// Never so faint that nobody finds them.
+		within(access.TouchOpacity, 0.1f, 1.0f, 1.0f);
 		return access;
 	}
 
@@ -379,6 +385,9 @@ namespace engine::inputactions {
 		flag("stickyModifiers", access.StickyModifiers);
 		number("chordSeconds", access.ChordSeconds, plain.ChordSeconds);
 		number("rumbleStrength", access.RumbleStrength, plain.RumbleStrength);
+		number("touchScale", access.TouchScale, plain.TouchScale);
+		number("touchOpacity", access.TouchOpacity, plain.TouchOpacity);
+		flag("touchMirrored", access.TouchMirrored);
 		if (!settings.empty()) root["accessibility"] = std::move(settings);
 		root["bindings"] = WriteOverrides(profile.Overrides);
 		for (const PadProfile &pad : profile.Pads) {

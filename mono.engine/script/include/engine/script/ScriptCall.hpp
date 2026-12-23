@@ -370,6 +370,10 @@ namespace engine::script {
 		// @return `false` when the value is not a member of that set.
 		virtual bool ReadEnum(size_t index, core::Name enumName, core::Name &member) = 0;
 
+		// The finger an `InputObject` argument is, as `InputReport::Contact`, or zero for
+		// one that is no finger's. Raises for anything else.
+		virtual uint32_t ReadTouch(size_t index) = 0;
+
 		// An argument as whatever attribute it can be.
 		//
 		// **By the value's own type rather than by a descriptor**, which is the

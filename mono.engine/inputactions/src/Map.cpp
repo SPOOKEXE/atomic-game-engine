@@ -253,6 +253,76 @@ namespace engine::inputactions {
 			return action;
 		}
 
+		constexpr Names<static_cast<size_t>(TouchControlKind::Count)> TOUCH_KIND_NAMES{"Button", "Stick"};
+
+		// Reads a list of exactly N numbers.
+		//
+		// @return False when the field is missing or is something else.
+		template <size_t N>
+		bool ReadNumbers(Fields &fields, std::string_view name, std::array<float, N> &out, Reporter &report) {
+			const Json *value = fields.Find(name);
+			if (value == nullptr) return false;
+			bool sound = value->is_array() && value->size() == N;
+			for (size_t index = 0; sound && index < N; index++) {
+				const Json &entry = (*value)[index];
+				const double number = entry.is_number() ? entry.get<double>() : NAN;
+				sound = std::isfinite(number) && std::abs(number) <= 1e6;
+				if (sound) out[index] = static_cast<float>(number);
+			}
+			if (!sound) report.Fail(fields.At(name), "must be a list of " + std::to_string(N) + " numbers");
+			return sound;
+		}
+
+		void ReadPlacement(Fields &fields, TouchPlacement &place, Reporter &report) {
+			std::array<float, 2> pair{};
+			if (ReadNumbers(fields, "anchor", pair, report)) place.Anchor = core::Vector2{pair[0], pair[1]};
+			if (ReadNumbers(fields, "offset", pair, report)) place.Offset = core::Vector2{pair[0], pair[1]};
+			if (fields.Find("size") != nullptr) fields.Number("size", place.Size.emplace());
+			std::array<float, 4> area{};
+			if (ReadNumbers(fields, "area", area, report))
+				place.Area = TouchArea{{area[0], area[1]}, {area[2], area[3]}};
+		}
+
+		TouchControlDefinition ReadTouch(const Json &value, const std::string &where, Reporter &report) {
+			TouchControlDefinition control;
+			Fields fields(value, where, report);
+			fields.Text("name", control.Name);
+			fields.Choice("type", TOUCH_KIND_NAMES, control.Kind);
+			fields.Text("action", control.Action);
+			fields.Text("label", control.Label);
+			fields.Text("icon", control.Icon, MAXIMUM_ICON_BYTES);
+			fields.Flag("hidden", control.Hidden);
+			ReadPlacement(fields, control.Place, report);
+			const auto part = [&](std::string_view name, TouchPlacement &place) {
+				const Json *row = fields.Find(name);
+				if (row == nullptr) return;
+				if (!row->is_object()) return report.Fail(fields.At(name), "must be an object");
+				Fields entry(*row, fields.At(name), report);
+				ReadPlacement(entry, place, report);
+				entry.RefuseTheRest();
+			};
+			part("large", control.Large);
+			part("portrait", control.Portrait);
+			fields.RefuseTheRest();
+			return control;
+		}
+
+		void WritePlacement(Json &row, const TouchPlacement &place) {
+			const auto pair = [](const core::Vector2 &value) {
+				return Json::array({Shortest(value.X), Shortest(value.Y)});
+			};
+			if (place.Anchor) row["anchor"] = pair(*place.Anchor);
+			if (place.Offset) row["offset"] = pair(*place.Offset);
+			if (place.Size) row["size"] = Shortest(*place.Size);
+			if (place.Area)
+				row["area"] = Json::array(
+					{Shortest(place.Area->Low.X),
+					 Shortest(place.Area->Low.Y),
+					 Shortest(place.Area->Size.X),
+					 Shortest(place.Area->Size.Y)}
+				);
+		}
+
 		// The scheme a control suggests.
 		std::string_view SchemeOf(std::string_view path) {
 			const size_t slash = path.find('/');
@@ -298,10 +368,12 @@ namespace engine::inputactions {
 				Contexts();
 				Actions();
 				Join();
+				Touch();
 				if (!Report.Fatal) Cycles();
 				if (Report.Fatal) return false;
 				std::ranges::sort(Map.Contexts, {}, &ContextDefinition::Name);
 				std::ranges::sort(Map.Actions, {}, &ActionDefinition::Name);
+				std::ranges::sort(Map.Touch, {}, &TouchControlDefinition::Name);
 				return true;
 			}
 
@@ -561,6 +633,66 @@ namespace engine::inputactions {
 					);
 			}
 
+			// The rows of a touch screen. An action that is not here may be another
+			// layer's, so only its name is checked.
+			void Touch() {
+				if (Map.Touch.size() > MAXIMUM_TOUCH_CONTROLS)
+					return Report.Fail("touch", "holds more than " + std::to_string(MAXIMUM_TOUCH_CONTROLS));
+				std::set<std::string_view> names;
+				for (size_t index = 0; index < Map.Touch.size(); index++) {
+					const TouchControlDefinition &control = Map.Touch[index];
+					const std::string where = Named("touch", control.Name, index);
+					if (!IsValidName(control.Name))
+						Report.Fail(where + ".name", "is missing or not a valid name");
+					else if (!names.insert(control.Name).second)
+						Report.Fail(where, "is declared twice");
+					if (control.Kind >= TouchControlKind::Count) Report.Fail(where, "has an unknown type");
+					if (!control.Action.empty() && !IsValidName(control.Action))
+						Report.Fail(where + ".action", "is not a valid name");
+					if (control.Label.size() > MAXIMUM_PATH_BYTES || control.Icon.size() > MAXIMUM_ICON_BYTES)
+						Report.Fail(where, "has too long a label or icon");
+					if (!IsUtf8(control.Label) || !IsUtf8(control.Icon))
+						Report.Fail(where, "has a label or icon that is not UTF-8");
+					Placement(control.Place, where);
+					Placement(control.Large, where + ".large");
+					Placement(control.Portrait, where + ".portrait");
+
+					const ActionDefinition *action = Map.FindActionUnsorted(control.Action);
+					if (action == nullptr || control.Hidden) continue;
+					const bool stick = control.Kind == TouchControlKind::Stick;
+					if (stick != (action->Kind == ValueKind::Vector2))
+						Report.Warn(
+							where + ".action",
+							stick ? "is not a Vector2 action, which a stick is for"
+								  : "is a Vector2 action, which a stick is for"
+						);
+				}
+			}
+
+			void Placement(const TouchPlacement &place, const std::string &where) {
+				const auto within = [](const core::Vector2 &value, float low, float high) {
+					return value.X >= low && value.X <= high && value.Y >= low && value.Y <= high;
+				};
+				if (place.Anchor && !within(*place.Anchor, 0.0f, 1.0f))
+					Report.Fail(where + ".anchor", "must be from 0 to 1");
+				if (place.Offset && !within(*place.Offset, -10000.0f, 10000.0f))
+					Report.Fail(where + ".offset", "must be from -10000 to 10000");
+				if (place.Size && !(*place.Size >= 16.0f && *place.Size <= 1000.0f))
+					Report.Fail(where + ".size", "must be from 16 to 1000");
+				else if (place.Size && *place.Size < MINIMUM_TOUCH_TARGET)
+					Report.Warn(
+						where + ".size",
+						"is drawn smaller than the " +
+							std::to_string(static_cast<int>(MINIMUM_TOUCH_TARGET)) + " points a finger hits"
+					);
+				// A little over one, for a third and two thirds that do not add up.
+				constexpr float WHOLE = 1.001f;
+				if (place.Area &&
+					!(within(place.Area->Low, 0.0f, 1.0f) && within(place.Area->Size, 0.01f, 1.0f) &&
+					  within(place.Area->Low + place.Area->Size, 0.0f, WHOLE)))
+					Report.Fail(where + ".area", "must be [x, y, width, height] inside 0 to 1");
+			}
+
 			void Contexts() {
 				std::set<std::string_view> names;
 				for (size_t index = 0; index < Map.Contexts.size(); index++) {
@@ -794,6 +926,46 @@ namespace engine::inputactions {
 			return row;
 		}
 
+		// Puts a later layer's touch control over an earlier one.
+		void MergeTouch(TouchControlDefinition &under, const TouchControlDefinition &over) {
+			if (over.Kind == TouchControlKind::Stick) under.Kind = over.Kind;
+			if (!over.Action.empty()) under.Action = over.Action;
+			if (!over.Label.empty()) under.Label = over.Label;
+			if (!over.Icon.empty()) under.Icon = over.Icon;
+			// What a layer says of every screen is so on every screen: an exception of an
+			// earlier layer does not outlive it.
+			const auto take = [&](auto TouchPlacement::*field) {
+				if (over.Place.*field) {
+					under.Place.*field = over.Place.*field;
+					(under.Large.*field).reset();
+					(under.Portrait.*field).reset();
+				}
+				if (over.Large.*field) under.Large.*field = over.Large.*field;
+				if (over.Portrait.*field) under.Portrait.*field = over.Portrait.*field;
+			};
+			take(&TouchPlacement::Anchor);
+			take(&TouchPlacement::Offset);
+			take(&TouchPlacement::Size);
+			take(&TouchPlacement::Area);
+		}
+
+		// Binds the action of a touch control to it, unless it has such a binding.
+		void BindTouch(ActionDefinition &action, const TouchControlDefinition &control) {
+			std::string path = TouchControlPath(control.Name);
+			const ControlId wanted = FindControl(path);
+			const bool bound = std::ranges::any_of(action.Bindings, [&](const BindingDefinition &binding) {
+				return binding.Shape != BindingShape::Action &&
+					   std::ranges::any_of(binding.Controls, [&](const std::string &control) {
+						   return !control.empty() && FindControl(control) == wanted;
+					   });
+			});
+			if (bound || action.Bindings.size() >= MAXIMUM_BINDINGS_PER_ACTION) return;
+			BindingDefinition binding;
+			binding.Scheme = "Touch";
+			binding.Controls.push_back(std::move(path));
+			action.Bindings.push_back(std::move(binding));
+		}
+
 		template <typename Row> const Row *FindSorted(const std::vector<Row> &rows, std::string_view name) {
 			const auto found = std::ranges::lower_bound(rows, name, {}, &Row::Name);
 			return found != rows.end() && found->Name == name ? &*found : nullptr;
@@ -936,6 +1108,10 @@ namespace engine::inputactions {
 			if (isRow(row, Indexed("actions", index)))
 				map.Actions.push_back(ReadAction(row, Named("actions", nameOf(row), index), report));
 		});
+		fields.Rows("touch", MAXIMUM_TOUCH_CONTROLS, [&](const Json &row, size_t index) {
+			if (isRow(row, Indexed("touch", index)))
+				map.Touch.push_back(ReadTouch(row, Named("touch", nameOf(row), index), report));
+		});
 		if (const Json *join = fields.Find("join")) {
 			map.Join.emplace();
 			if (join->is_object()) {
@@ -996,12 +1172,26 @@ namespace engine::inputactions {
 				row["bindings"].push_back(BindingJson(binding));
 			root["actions"].push_back(std::move(row));
 		}
+		for (const TouchControlDefinition &control : map.Touch) {
+			Json row = Json::object();
+			row["name"] = control.Name;
+			row["type"] = Describe(control.Kind);
+			if (!control.Action.empty()) row["action"] = control.Action;
+			if (!control.Label.empty()) row["label"] = control.Label;
+			if (!control.Icon.empty()) row["icon"] = control.Icon;
+			WritePlacement(row, control.Place);
+			if (!control.Large.Empty()) WritePlacement(row["large"], control.Large);
+			if (!control.Portrait.Empty()) WritePlacement(row["portrait"], control.Portrait);
+			if (control.Hidden) row["hidden"] = true;
+			root["touch"].push_back(std::move(row));
+		}
 		return root.dump(2, ' ', false, Json::error_handler_t::replace) + "\n";
 	}
 
 	MapDefinition MergeMaps(std::span<const MapDefinition> layers) {
 		std::map<std::string, ContextDefinition> contexts;
 		std::map<std::string, ActionDefinition> actions;
+		std::map<std::string, TouchControlDefinition> touch;
 		MapDefinition merged;
 		for (const MapDefinition &layer : layers) {
 			if (!layer.Name.empty()) merged.Name = layer.Name;
@@ -1021,6 +1211,21 @@ namespace engine::inputactions {
 					actions.erase(alias);
 				actions.insert_or_assign(action.Name, action);
 			}
+			for (const TouchControlDefinition &control : layer.Touch) {
+				const auto [found, fresh] = touch.try_emplace(control.Name, control);
+				if (fresh) continue;
+				// A hidden row stays as one, because what is made here may be laid over
+				// another map. It keeps nothing for a later layer that brings it back.
+				if (control.Hidden || found->second.Hidden)
+					found->second = control;
+				else
+					MergeTouch(found->second, control);
+			}
+		}
+		for (auto &[name, control] : touch) {
+			if (const auto action = actions.find(control.Action); action != actions.end() && !control.Hidden)
+				BindTouch(action->second, control);
+			merged.Touch.push_back(std::move(control));
 		}
 		for (auto &[name, context] : contexts)
 			merged.Contexts.push_back(std::move(context));

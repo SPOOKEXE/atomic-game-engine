@@ -26,6 +26,7 @@
 #include <engine/inputactions/Rumble.hpp>
 #include <engine/inputactions/Seats.hpp>
 #include <engine/inputactions/State.hpp>
+#include <engine/inputactions/TouchSurface.hpp>
 
 #include <array>
 #include <bitset>
@@ -143,6 +144,11 @@ namespace engine::inputactions {
 		bool Typing = false;
 		// Whether the interface takes a press or a wheel at a point.
 		std::function<bool(const core::Vector2 &)> InterfaceTakes;
+		// The screen the touch controls are on. The scale and the side come from the
+		// player's settings.
+		TouchScreen Screen;
+		// What a finger that lands is told by the interface.
+		TouchInterface TouchFront;
 	};
 
 	// What one action reads as.
@@ -419,6 +425,20 @@ namespace engine::inputactions {
 		// Removes a source.
 		bool CloseSource(DeviceHandle source);
 
+		// --- touch controls ----------------------------------------------------
+
+		// The buttons and sticks of the map's `touch` rows, and which finger has which.
+		// They play for whoever the touch screen is.
+		const TouchSurface &Touch() const {
+			return Surface;
+		}
+
+		// Brings them up or takes them away.
+		//
+		// @param owner Whatever `ReleaseOwner` will be called with, which takes them away,
+		//              or zero.
+		void SetTouchOptions(TouchOptions options, uint64_t owner = 0);
+
 		// --- rumble ------------------------------------------------------------
 
 		// Plays an effect on one of a player's pads. It ends by itself, and with its
@@ -641,6 +661,14 @@ namespace engine::inputactions {
 		// Whether a live action of a player reads a control.
 		bool IsRead(const SlotState &slot, ControlId control) const;
 		void ReconcileTouches(const HostInput &host);
+		// Takes over the touch rows of the merged map.
+		void TakeTouchRows();
+		// Lays the touch controls out and finds which of them are live.
+		void UpdateTouch(const TouchScreen &screen);
+		// Opens, closes or moves the device they are on, as they need.
+		void SettleTouchSource();
+		// Puts what the fingers did into the events.
+		void DrainTouch();
 		void Derive(
 			uint8_t device,
 			ControlId control,
@@ -767,6 +795,10 @@ namespace engine::inputactions {
 		double TickEnd = 0.0;
 		uint64_t TouchesRead = 0;
 		uint32_t PrimaryContact = 0;
+		TouchSurface Surface;
+		// The virtual device of the touch controls, while they are there.
+		DeviceHandle TouchSource;
+		uint64_t TouchOwner = 0;
 		bool TouchesPrimed = false;
 		// Where each logical key was last seen on the board, by key ordinal, or zero.
 		std::array<uint8_t, static_cast<size_t>(scene::KeyCode::KeyboardCount)> PlaceOfKey{};
@@ -792,11 +824,4 @@ namespace engine::inputactions {
 	// `Zoom`, `ZoomStep`, `ShiftLock` and `Fire`, bound as the engine's own
 	// controls always were. A project's map lies over it.
 	const MapDefinition &DefaultMap();
-
-	// The controls the default map gives a touch screen, published by the default
-	// touch interface.
-	//@{
-	inline constexpr std::string_view TOUCH_DEFINITION = "TouchControls";
-	inline constexpr std::string_view TOUCH_INSTANCE = "Main";
-	//@}
 }

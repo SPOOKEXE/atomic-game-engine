@@ -11,12 +11,14 @@
 -- rebinding both reach the character. See docs/engine/INPUT_ACTIONS.md.
 --
 -- Touch: on a touch screen, or after the first touch, it builds a ScreenGui
--- named TouchGui in the player's PlayerGui. A thumb landing in the walking
--- corner (the lower left; the bottom of an upright screen), outside any GUI
--- button, walks; every other finger is the camera's. JumpButton holds jump while
--- a finger is on it. Both sit inside the device's safe area. A game restyles them
--- by editing the TouchGui instances. They ask for the same two actions, through the
--- controls `virtual/TouchControls/Main/Thumbstick` and `.../Jump`.
+-- named TouchGui in the player's PlayerGui and draws the input map's touch controls
+-- in it: a button is `<name>Button`, a stick `<name>Base` and `<name>Knob`. The
+-- default map has a stick called Thumbstick, which walks under a thumb that lands in
+-- the lower left (the bottom of an upright screen), and a button called Jump. Every
+-- finger that no control has is the camera's. Which finger has what is
+-- `InputActionService`'s to say, and where a control is the map's. A game restyles
+-- them by editing the TouchGui instances, and a button that was moved is pressed
+-- where it is.
 --
 -- Movement modes, from the local player's settings:
 --   DevTouchMovementMode     UserChoice and DynamicThumbstick put the stick
@@ -42,10 +44,6 @@ local InputActionService = game:GetService("InputActionService")
 
 local ControlModule = {}
 
--- How far, in pixels, the thumb travels from the stick's centre for full speed.
-local THUMBSTICK_RADIUS = 60
--- The fixed stick's gap from the screen's corner, in pixels.
-local THUMBSTICK_MARGIN = 30
 -- A click or tap shorter than this, in seconds, sets a click-to-move target.
 local CLICK_SECONDS = 0.3
 -- How close, in metres along the ground, counts as arrived.
@@ -61,16 +59,29 @@ local jumping = false
 local sources: { [string]: Source } = {}
 local connections: { RBXScriptConnection } = {}
 
+-- How see-through each part of a touch control is at full opacity.
+local BUTTON_TRANSPARENCY = 0.5
+local BASE_TRANSPARENCY = 0.6
+local KNOB_TRANSPARENCY = 0.3
+
+-- What shows one touch control, and what it was last drawn as.
+type Drawn = {
+	Button: GuiButton?,
+	Base: GuiObject?,
+	Knob: GuiObject?,
+	-- Whether this module made them. It moves and fades nobody else's buttons.
+	Made: boolean,
+	At: Vector2?,
+	Size: number,
+	Opacity: number,
+}
+
 -- Touch control state.
 local touchGui: ScreenGui? = nil
-local thumbBase: Frame? = nil
-local thumbKnob: Frame? = nil
-local jumpButton: TextButton? = nil
-local thumbTouch: InputObject? = nil
-local thumbOrigin = Vector2.new()
--- The on-screen controls as an input device, once a finger may use them.
-local touchControls: number? = nil
-local jumpTouches: { [InputObject]: boolean } = {}
+local touchShown = false
+local drawn: { [string]: Drawn } = {}
+-- The touch mode the controls were last set up for.
+local touchMode: typeof(Enum.DevTouchMovementMode.UserChoice)? = nil
 
 -- Click-to-move state: the target in world space, and when the mouse went down.
 local clickTarget: Vector3? = nil
@@ -123,195 +134,238 @@ end
 
 -- --- touch controls ------------------------------------------------------------
 
--- Moves an on-screen control: "Thumbstick", up and right positive, or "Jump".
-local function setTouchControl(field: string, value: Vector2 | boolean)
-	if touchControls == nil then
-		touchControls = InputActionService:OpenControls("TouchControls", "Main", {
-			Thumbstick = "Vector2",
-			Jump = "Boolean",
-		})
-	end
-	InputActionService:SetControl(touchControls :: number, field, value)
-end
-
 local function screenSize(): Vector2
 	local camera = workspace.CurrentCamera :: Camera?
 	return if camera ~= nil then camera.ViewportSize else Vector2.new()
 end
 
-local function inside(gui: GuiObject?, point: Vector2): boolean
-	if gui == nil or not gui.Visible then
-		return false
-	end
-	local low = gui.AbsolutePosition
-	local high = low + gui.AbsoluteSize
-	return point.X >= low.X and point.Y >= low.Y and point.X <= high.X and point.Y <= high.Y
-end
-
--- The corner and size of the safe area TouchGui is laid out in, in screen pixels.
-local function touchArea(): (Vector2, Vector2)
-	if touchGui ~= nil then
-		return touchGui.AbsolutePosition, touchGui.AbsoluteSize
-	end
-	return Vector2.new(), screenSize()
-end
-
--- Whether a finger landing at `point` takes the dynamic thumbstick: the left two
--- fifths of the lower two thirds, or the bottom two fifths of an upright screen.
--- Out to the screen's own edges, past the safe area.
-local function inWalkingCorner(point: Vector2): boolean
-	local low, size = touchArea()
-	if size.Y > size.X then
-		return point.Y >= low.Y + size.Y * 0.6
-	end
-	return point.X <= low.X + size.X * 0.4 and point.Y >= low.Y + size.Y / 3
-end
-
--- Sizes the jump button for the screen: 70 pixels in a phone's corner, 120 and
--- higher up the side on a tablet.
-local function layoutJump(gui: ScreenGui, jump: TextButton)
-	local small = math.min(gui.AbsoluteSize.X, gui.AbsoluteSize.Y) <= 500
-	local side = if small then 70 else 120
-	jump.Size = UDim2.fromOffset(side, side)
-	jump.Position = UDim2.new(1, 10 - side * 1.5, 1, if small then -side - 20 else -side * 1.75)
-end
-
--- Where a fixed thumbstick sits: its centre in screen pixels, at the bottom left
--- of the safe area TouchGui is laid out in.
-local function fixedOrigin(): Vector2
-	local low, size = touchArea()
-	local gap = THUMBSTICK_MARGIN + THUMBSTICK_RADIUS * 1.5
-	return low + Vector2.new(gap, size.Y - gap)
-end
-
--- Draws the stick at `origin` in screen pixels, with its knob pushed by `offset`.
-local function placeThumb(origin: Vector2, offset: Vector2)
-	local at = if touchGui ~= nil then origin - touchGui.AbsolutePosition else origin
-	if thumbBase ~= nil then
-		thumbBase.Position = UDim2.fromOffset(at.X, at.Y)
-	end
-	if thumbKnob ~= nil then
-		thumbKnob.Position = UDim2.fromOffset(at.X + offset.X, at.Y + offset.Y)
-	end
-end
-
-local function releaseThumb()
-	thumbTouch = nil
-	if touchControls ~= nil then
-		setTouchControl("Thumbstick", Vector2.new())
-	end
-	local touchMode = modes()
-	if touchMode == Enum.DevTouchMovementMode.Thumbstick then
-		placeThumb(fixedOrigin(), Vector2.new())
-	else
-		if thumbBase ~= nil then
-			thumbBase.Visible = false
-		end
-		if thumbKnob ~= nil then
-			thumbKnob.Visible = false
-		end
-	end
-end
-
--- Builds TouchGui once: a stick base and knob, and a jump button. Plain
--- instances, so a game may restyle or replace any of them.
-local function buildTouchGui()
+-- Finds TouchGui, or makes it. Plain instances, so a game may restyle or replace any
+-- of them, or bring a TouchGui of its own.
+local function findTouchGui(): ScreenGui?
 	if touchGui ~= nil and touchGui.Parent ~= nil then
-		return
+		return touchGui
 	end
+	table.clear(drawn)
+	touchGui = nil
 	local player = localPlayer()
 	local playerGui = if player then player:FindFirstChild("PlayerGui") else nil
 	if playerGui == nil then
-		return
+		return nil
 	end
 	local existing = playerGui:FindFirstChild("TouchGui")
 	if existing ~= nil and existing:IsA("ScreenGui") then
 		touchGui = existing :: ScreenGui
-		thumbBase = existing:FindFirstChild("ThumbstickBase") :: Frame?
-		thumbKnob = existing:FindFirstChild("ThumbstickKnob") :: Frame?
-		jumpButton = existing:FindFirstChild("JumpButton") :: TextButton?
-		return
+		return touchGui
 	end
-
 	local gui = Instance.new("ScreenGui")
 	gui.Name = "TouchGui"
 	gui.ResetOnSpawn = false
-
-	local base = Instance.new("Frame")
-	base.Name = "ThumbstickBase"
-	base.AnchorPoint = Vector2.new(0.5, 0.5)
-	base.Size = UDim2.fromOffset(THUMBSTICK_RADIUS * 2, THUMBSTICK_RADIUS * 2)
-	base.BackgroundColor3 = Color3.new(0, 0, 0)
-	base.BackgroundTransparency = 0.6
-	base.Visible = false
-	base.Parent = gui
-	local baseCorner = Instance.new("UICorner")
-	baseCorner.CornerRadius = UDim.new(0.5, 0)
-	baseCorner.Parent = base
-
-	local knob = Instance.new("Frame")
-	knob.Name = "ThumbstickKnob"
-	knob.AnchorPoint = Vector2.new(0.5, 0.5)
-	knob.Size = UDim2.fromOffset(THUMBSTICK_RADIUS, THUMBSTICK_RADIUS)
-	knob.BackgroundColor3 = Color3.new(1, 1, 1)
-	knob.BackgroundTransparency = 0.3
-	knob.Visible = false
-	knob.Parent = gui
-	local knobCorner = Instance.new("UICorner")
-	knobCorner.CornerRadius = UDim.new(0.5, 0)
-	knobCorner.Parent = knob
-
-	local jump = Instance.new("TextButton")
-	jump.Name = "JumpButton"
-	jump.BackgroundColor3 = Color3.new(0, 0, 0)
-	jump.BackgroundTransparency = 0.5
-	jump.TextColor3 = Color3.new(1, 1, 1)
-	jump.Text = "Jump"
-	jump.TextSize = 20
-	jump.Parent = gui
-	local jumpCorner = Instance.new("UICorner")
-	jumpCorner.CornerRadius = UDim.new(0.5, 0)
-	jumpCorner.Parent = jump
-
 	gui.Parent = playerGui
-	layoutJump(gui, jump)
-	gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
-		layoutJump(gui, jump)
-	end)
 	touchGui = gui
-	thumbBase = base
-	thumbKnob = knob
-	jumpButton = jump
+	return gui
+end
+
+local function round(object: GuiObject)
+	object.AnchorPoint = Vector2.new(0.5, 0.5)
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0.5, 0)
+	corner.Parent = object
+end
+
+local function makeDisc(name: string, color: Color3): Frame
+	local disc = Instance.new("Frame")
+	disc.Name = name
+	disc.BackgroundColor3 = color
+	round(disc)
+	return disc
+end
+
+-- The instances of a control: the ones TouchGui has by its name, or new ones.
+local function drawnOf(gui: ScreenGui, control: InputTouchControl): Drawn
+	local known = drawn[control.Name]
+	if known ~= nil then
+		return known
+	end
+	local parts: Drawn = {
+		Button = nil,
+		Base = nil,
+		Knob = nil,
+		Made = false,
+		At = nil,
+		Size = 0,
+		Opacity = -1,
+	}
+	if control.Type == "Stick" then
+		parts.Base = gui:FindFirstChild(control.Name .. "Base") :: GuiObject?
+		parts.Knob = gui:FindFirstChild(control.Name .. "Knob") :: GuiObject?
+		if parts.Base == nil and parts.Knob == nil then
+			parts.Made = true
+			local base = makeDisc(control.Name .. "Base", Color3.new(0, 0, 0))
+			local knob = makeDisc(control.Name .. "Knob", Color3.new(1, 1, 1))
+			base.Visible = false
+			knob.Visible = false
+			base.Parent = gui
+			knob.Parent = gui
+			parts.Base = base
+			parts.Knob = knob
+		end
+	else
+		parts.Button = gui:FindFirstChild(control.Name .. "Button") :: GuiButton?
+		if parts.Button == nil then
+			parts.Made = true
+			local button = Instance.new("TextButton")
+			button.Name = control.Name .. "Button"
+			button.BackgroundColor3 = Color3.new(0, 0, 0)
+			button.TextColor3 = Color3.new(1, 1, 1)
+			button.TextSize = 20
+			button.Text = if control.Icon ~= "" then "" elseif control.Label ~= "" then control.Label else control.Name
+			round(button)
+			if control.Icon ~= "" then
+				local icon = Instance.new("ImageLabel")
+				icon.Name = "Icon"
+				icon.AnchorPoint = Vector2.new(0.5, 0.5)
+				icon.Position = UDim2.fromScale(0.5, 0.5)
+				icon.Size = UDim2.fromScale(0.6, 0.6)
+				icon.BackgroundTransparency = 1
+				icon.Image = control.Icon
+				icon.Parent = button
+			end
+			button.Visible = false
+			button.Parent = gui
+			parts.Button = button
+		end
+	end
+	drawn[control.Name] = parts
+	return parts
+end
+
+local function faded(transparency: number, opacity: number): number
+	return 1 - (1 - transparency) * opacity
+end
+
+local function drawControl(gui: ScreenGui, control: InputTouchControl)
+	local parts = drawnOf(gui, control)
+	local at = control.Position - gui.AbsolutePosition
+	local moved = at ~= parts.At or control.Size ~= parts.Size
+	parts.At = at
+	parts.Size = control.Size
+	local fade = control.Opacity ~= parts.Opacity
+	parts.Opacity = control.Opacity
+
+	local button = parts.Button
+	if button ~= nil then
+		if button.Visible ~= control.Shown then
+			button.Visible = control.Shown
+		end
+		if moved and parts.Made then
+			button.Position = UDim2.fromOffset(at.X, at.Y)
+			button.Size = UDim2.fromOffset(control.Size, control.Size)
+		end
+		if fade and parts.Made then
+			button.BackgroundTransparency = faded(BUTTON_TRANSPARENCY, control.Opacity)
+		end
+	end
+
+	-- A floating stick is there while a thumb is.
+	local shown = control.Shown and (control.Held or not control.Floating)
+	local base, knob = parts.Base, parts.Knob
+	if base ~= nil then
+		if base.Visible ~= shown then
+			base.Visible = shown
+		end
+		if moved then
+			base.Position = UDim2.fromOffset(at.X, at.Y)
+			if parts.Made then
+				base.Size = UDim2.fromOffset(control.Size, control.Size)
+			end
+		end
+		if fade and parts.Made then
+			base.BackgroundTransparency = faded(BASE_TRANSPARENCY, control.Opacity)
+		end
+	end
+	if knob ~= nil then
+		if knob.Visible ~= shown then
+			knob.Visible = shown
+		end
+		if shown then
+			local push = Vector2.new(control.Value.X, -control.Value.Y) * (control.Size / 2)
+			knob.Position = UDim2.fromOffset(at.X + push.X, at.Y + push.Y)
+		end
+		if moved and parts.Made then
+			knob.Size = UDim2.fromOffset(control.Size / 2, control.Size / 2)
+		end
+		if fade and parts.Made then
+			knob.BackgroundTransparency = faded(KNOB_TRANSPARENCY, control.Opacity)
+		end
+	end
+end
+
+local function drawTouchControls()
+	if not touchShown then
+		return
+	end
+	local gui = findTouchGui()
+	if gui == nil then
+		return
+	end
+	local there: { [string]: boolean } = {}
+	for _, control in InputActionService:GetTouchControls() do
+		there[control.Name] = true
+		-- Nobody has said how large the screen is yet.
+		if control.Size > 0 then
+			drawControl(gui, control)
+		end
+	end
+	-- Another map may have fewer.
+	for name, parts in drawn do
+		if there[name] then
+			continue
+		end
+		for _, object in { parts.Button, parts.Base, parts.Knob } :: { GuiObject? } do
+			if object ~= nil then
+				if parts.Made then
+					object:Destroy()
+				else
+					object.Visible = false
+				end
+			end
+		end
+		drawn[name] = nil
+	end
 end
 
 -- Shows or hides the touch controls for the current mode.
 local function showTouchControls(visible: boolean)
-	local touchMode = modes()
-	local sticks = touchMode ~= Enum.DevTouchMovementMode.Scriptable
-		and touchMode ~= Enum.DevTouchMovementMode.ClickToMove
-	if visible and touchMode ~= Enum.DevTouchMovementMode.Scriptable then
-		buildTouchGui()
+	local mode = modes()
+	touchMode = mode
+	touchShown = visible and mode ~= Enum.DevTouchMovementMode.Scriptable
+	local hidden: { string } = {}
+	if mode == Enum.DevTouchMovementMode.ClickToMove then
+		-- A tap walks instead. A game's own buttons stay.
+		for _, control in InputActionService:GetTouchControls() do
+			if control.Action == "Move" or control.Action == "Jump" then
+				table.insert(hidden, control.Name)
+			end
+		end
 	end
-	if touchGui == nil then
-		return
-	end
-	touchGui.Enabled = visible and touchMode ~= Enum.DevTouchMovementMode.Scriptable
-	if jumpButton ~= nil then
-		jumpButton.Visible = sticks
-	end
-	if thumbTouch == nil then
-		releaseThumb()
-	end
-	if sticks and touchMode == Enum.DevTouchMovementMode.Thumbstick and thumbBase ~= nil and thumbKnob ~= nil then
-		thumbBase.Visible = true
-		thumbKnob.Visible = true
+	InputActionService:SetTouchControls({
+		Enabled = touchShown,
+		FixedSticks = mode == Enum.DevTouchMovementMode.Thumbstick,
+		Hidden = hidden,
+	})
+	drawTouchControls()
+	if touchGui ~= nil then
+		touchGui.Enabled = touchShown
 	end
 end
 
-local function touchControlsActive(): boolean
-	local touchMode = modes()
-	return touchGui ~= nil and touchGui.Enabled and touchMode ~= Enum.DevTouchMovementMode.Scriptable
-		and touchMode ~= Enum.DevTouchMovementMode.ClickToMove
+local function isTouchControlHeld(): boolean
+	for _, control in InputActionService:GetTouchControls() do
+		if control.Held then
+			return true
+		end
+	end
+	return false
 end
 
 -- --- click to move ---------------------------------------------------------------
@@ -359,66 +413,15 @@ end
 
 -- --- input handlers -----------------------------------------------------------
 
-local function onTouchStarted(input: InputObject, processed: boolean)
-	showTouchControls(true)
-	local point = Vector2.new(input.Position.X, input.Position.Y)
-	if touchControlsActive() and inside(jumpButton, point) then
-		jumpTouches[input] = true
-		setTouchControl("Jump", true)
-		return
-	end
-	if processed or thumbTouch ~= nil or not touchControlsActive() then
-		return
-	end
-	local touchMode = modes()
-	if touchMode == Enum.DevTouchMovementMode.Thumbstick then
-		local origin = fixedOrigin()
-		if (point - origin).Magnitude > THUMBSTICK_RADIUS * 2 then
-			return
-		end
-		thumbOrigin = origin
-	else
-		if not inWalkingCorner(point) then
-			return
-		end
-		thumbOrigin = point
-	end
-	thumbTouch = input
-	clickTarget = nil
-	if thumbBase ~= nil and thumbKnob ~= nil then
-		thumbBase.Visible = true
-		thumbKnob.Visible = true
-	end
-	placeThumb(thumbOrigin, Vector2.new())
-end
-
-local function onTouchMoved(input: InputObject, _processed: boolean)
-	if input ~= thumbTouch then
-		return
-	end
-	local offset = Vector2.new(input.Position.X, input.Position.Y) - thumbOrigin
-	if offset.Magnitude > THUMBSTICK_RADIUS then
-		offset = offset.Unit * THUMBSTICK_RADIUS
-	end
-	placeThumb(thumbOrigin, offset)
-	setTouchControl("Thumbstick", Vector2.new(offset.X, -offset.Y) / THUMBSTICK_RADIUS)
-end
-
-local function onTouchEnded(input: InputObject, _processed: boolean)
-	if jumpTouches[input] then
-		jumpTouches[input] = nil
-		if next(jumpTouches) == nil then
-			setTouchControl("Jump", false)
-		end
-	end
-	if input == thumbTouch then
-		releaseThumb()
+local function onTouchStarted(_input: InputObject, _processed: boolean)
+	if not touchShown then
+		showTouchControls(true)
 	end
 end
 
 local function onTouchTap(positions: { Vector2 }, processed: boolean)
-	local touchMode = modes()
-	if not processed and touchMode == Enum.DevTouchMovementMode.ClickToMove and positions[1] ~= nil then
+	local mode = modes()
+	if not processed and mode == Enum.DevTouchMovementMode.ClickToMove and positions[1] ~= nil then
 		clickTo(positions[1])
 	end
 end
@@ -447,7 +450,7 @@ local function onLastInputTypeChanged(lastType: typeof(Enum.UserInputType.Touch)
 		or lastType == Enum.UserInputType.MouseButton1
 		or lastType == Enum.UserInputType.MouseMovement
 	then
-		if touchGui ~= nil and thumbTouch == nil then
+		if touchShown and not isTouchControlHeld() then
 			showTouchControls(false)
 		end
 	end
@@ -458,7 +461,11 @@ local function step(_delta: number)
 	if player == nil then
 		return
 	end
-	local _, computerMode = modes()
+	local mode, computerMode = modes()
+	if touchShown and mode ~= touchMode then
+		showTouchControls(true)
+	end
+	drawTouchControls()
 	local move = Vector3.zero
 	local jump = false
 	if focused then
@@ -515,8 +522,6 @@ function ControlModule:Enable()
 		end)
 	)
 	table.insert(connections, UserInputService.TouchStarted:Connect(onTouchStarted))
-	table.insert(connections, UserInputService.TouchMoved:Connect(onTouchMoved))
-	table.insert(connections, UserInputService.TouchEnded:Connect(onTouchEnded))
 	table.insert(connections, UserInputService.TouchTap:Connect(onTouchTap))
 	table.insert(connections, UserInputService.InputBegan:Connect(onInputBegan))
 	table.insert(connections, UserInputService.InputEnded:Connect(onInputEnded))
@@ -537,15 +542,8 @@ function ControlModule:Disable()
 		connection:Disconnect()
 	end
 	table.clear(connections)
-	releaseThumb()
-	table.clear(jumpTouches)
-	if touchControls ~= nil then
-		InputActionService:ReleaseControls(touchControls :: number)
-	end
+	showTouchControls(false)
 	clickTarget = nil
-	if touchGui ~= nil then
-		touchGui.Enabled = false
-	end
 	local player = localPlayer()
 	if player ~= nil then
 		player:Move(Vector3.zero, false)
@@ -582,10 +580,9 @@ function ControlModule:GetTouchGui(): ScreenGui?
 	return touchGui
 end
 
--- Whether a finger is the thumbstick's or the jump button's. The camera leaves
--- those alone.
+-- Whether a finger is a touch control's. The camera leaves those alone.
 function ControlModule:OwnsTouch(input: InputObject): boolean
-	return input == thumbTouch or jumpTouches[input] == true
+	return InputActionService:IsTouchControl(input)
 end
 
 -- Walks in a straight line to `target`, as a click does in ClickToMove.

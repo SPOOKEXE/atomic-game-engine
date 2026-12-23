@@ -510,6 +510,14 @@ namespace engine::script {
 				return ReadEnumValue(State, Slot(index), enumName, member);
 			}
 
+			uint32_t ReadTouch(size_t index) override {
+				const auto *report = static_cast<const InputReport *>(
+					lua_touserdatatagged(State, Slot(index), TAG_INPUT_OBJECT)
+				);
+				if (report == nullptr) Raise("expected an InputObject");
+				return report->Contact;
+			}
+
 			std::string AsString(size_t index) override {
 				(void)ReplaceTraceback(State, Slot(index));
 				size_t length = 0;
@@ -1341,12 +1349,8 @@ namespace engine::script {
 
 			// One action's record, left on the stack.
 			//
-			// Roblox's four fields, and the two it does not have are absent from
-			// the *binding* rather than from the record: `title` and
-			// `description` come from `SetTitle` and `SetDescription`, which
-			// decorate a touch button, and there is no touch surface - so
-			// reporting them as empty strings would claim they had been set to
-			// nothing.
+			// Roblox's fields. `title`, `description` and `image` are there once a script
+			// has set them.
 			void PushBoundAction(const BoundActionReport &report) {
 				lua_createtable(State, 0, 4);
 
@@ -1365,6 +1369,15 @@ namespace engine::script {
 
 				lua_pushboolean(State, report.CreateTouchButton ? 1 : 0);
 				lua_setfield(State, -2, "createTouchButton");
+
+				const auto text = [this](const char *field, std::string_view value) {
+					if (value.empty()) return;
+					lua_pushlstring(State, value.data(), value.size());
+					lua_setfield(State, -2, field);
+				};
+				text("title", report.Title);
+				text("description", report.Description);
+				text("image", report.Image);
 			}
 
 			// Where the receiver sits, and therefore where the arguments start.

@@ -1219,11 +1219,6 @@ end
 declare UserInputService: UserInputServiceType
 
 -- What `GetBoundActionInfo` reports about one bound action.
---
--- **Four of Roblox's six fields.** `title` and `description` come from
--- `SetTitle` and `SetDescription`, which decorate a touch button - there is no
--- touch surface, so the pair is not bound and reporting them as empty strings
--- would claim they had been set to nothing.
 declare extern type BoundActionInfo with
 	-- The keys and input types this action claims, in the order they were bound.
 	read inputTypes: { Enum_KeyCode | Enum_UserInputType }
@@ -1235,14 +1230,20 @@ declare extern type BoundActionInfo with
 	-- the same word meaning the opposite thing.
 	read stackOrder: number
 
-	-- Always false: the argument is accepted at bind time and ignored.
+	-- Whether it has a button on a touch screen. A server has no screen, and there are
+	-- seven places.
 	read createTouchButton: boolean
+
+	-- What `SetTitle`, `SetDescription` and `SetImage` were given.
+	read title: string?
+	read description: string?
+	read image: string?
 end
 
 declare extern type ContextActionServiceType with
-	-- The touch-button argument is accepted and ignored: there is no touch
-	-- surface, and refusing it would make a Roblox script fail on a line that
-	-- describes something this engine simply does not have.
+	-- With `createTouchButton` a client gets an `ImageButton` for the action in the
+	-- player's `PlayerGui.ContextActionGui`, which is shown on a touch screen. Its
+	-- press and release call the handler as a key would.
 	--
 	-- **The handler's third argument is an `InputObject` since v0.16**, which is
 	-- what Roblox has always passed. It was an `Enum.KeyCode`, so a handler
@@ -1276,6 +1277,15 @@ declare extern type ContextActionServiceType with
 
 	function UnbindAction(self, name: string): ()
 	function UnbindAllActions(self): ()
+
+	-- What the action's touch button shows and where its centre is. Nothing for a name
+	-- that is not bound. The description is shown nowhere: `GetBoundActionInfo` has it.
+	function SetTitle(self, name: string, title: string): ()
+	function SetDescription(self, name: string, description: string): ()
+	function SetImage(self, name: string, image: string): ()
+	function SetPosition(self, name: string, position: UDim2): ()
+	-- The button, to restyle. Nil for an action without one.
+	function GetButton(self, name: string): ImageButton?
 
 	-- `nil` for a name nothing has bound, which is what `if info then` reads.
 	function GetBoundActionInfo(self, name: string): BoundActionInfo?
@@ -7739,11 +7749,6 @@ declare interface WebSocketService {
 }
 
 // What `GetBoundActionInfo` reports about one bound action.
-//
-// **Four of Roblox's six fields.** `title` and `description` come from
-// `SetTitle` and `SetDescription`, which decorate a touch button - there is no
-// touch surface, so the pair is not bound and reporting them as empty strings
-// would claim they had been set to nothing.
 declare interface BoundActionInfo {
 	// The keys and input types this action claims, in the order they were bound.
 	readonly inputTypes: (Enum.KeyCode | Enum.UserInputType)[];
@@ -7755,17 +7760,23 @@ declare interface BoundActionInfo {
 	// the same word meaning the opposite thing.
 	readonly stackOrder: number;
 
-	// Always false: the argument is accepted at bind time and ignored.
+	// Whether it has a button on a touch screen. A server has no screen, and there are
+	// seven places.
 	readonly createTouchButton: boolean;
+
+	// What `SetTitle`, `SetDescription` and `SetImage` were given.
+	readonly title?: string;
+	readonly description?: string;
+	readonly image?: string;
 }
 
 // A priority stack over keys and buttons, which is what this adds over polling: the
 // highest claim on a key decides, and what its handler returns decides whether
 // anything below it hears the press.
 declare interface ContextActionService {
-	// The touch-button argument is accepted and ignored: there is no touch
-	// surface, and refusing it would make a script fail on a line describing
-	// something this engine does not have.
+	// With `createTouchButton` a client gets an `ImageButton` for the action in the
+	// player's `PlayerGui.ContextActionGui`, which is shown on a touch screen. Its
+	// press and release call the handler as a key would.
 	//
 	// **What the handler returns decides who else hears the key.**
 	// `Enum.ContextActionResult.Pass` hands the press to the next claim down;
@@ -7799,6 +7810,15 @@ declare interface ContextActionService {
 
 	UnbindAction(name: string): void;
 	UnbindAllActions(): void;
+
+	// What the action's touch button shows and where its centre is. Nothing for a name
+	// that is not bound. The description is shown nowhere: `GetBoundActionInfo` has it.
+	SetTitle(name: string, title: string): void;
+	SetDescription(name: string, description: string): void;
+	SetImage(name: string, image: string): void;
+	SetPosition(name: string, position: UDim2): void;
+	// The button, to restyle. Null for an action without one.
+	GetButton(name: string): ImageButton | null;
 
 	// `null` for a name nothing has bound, which is what `if (info)` reads.
 	GetBoundActionInfo(name: string): BoundActionInfo | null;

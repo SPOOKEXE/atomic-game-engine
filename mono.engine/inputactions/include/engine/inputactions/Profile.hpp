@@ -80,6 +80,13 @@ namespace engine::inputactions {
 		float ChordSeconds = 0.0f;
 		// Multiplies the strength of every rumble, up to 1. Zero turns rumble off.
 		float RumbleStrength = 1.0f;
+		// The controls of a touch screen: how large they are, how solid, and whether left
+		// and right are changed over.
+		//@{
+		float TouchScale = 1.0f;
+		float TouchOpacity = 1.0f;
+		bool TouchMirrored = false;
+		//@}
 
 		// Whether two settings are the same.
 		bool operator==(const Accessibility &) const = default;

@@ -349,7 +349,7 @@ namespace engine::script {
 		void SetOwnLayer(ScriptCall &call, const char *method, MapDefinition layer) {
 			InputActions &actions = Actions(call);
 			const std::string owner = InputActionLayer(call.RuntimeIdentity());
-			if (layer.Actions.empty() && layer.Contexts.empty()) {
+			if (layer.Actions.empty() && layer.Contexts.empty() && layer.Touch.empty()) {
 				(void)actions.RemoveLayer(owner);
 				return;
 			}
@@ -793,6 +793,9 @@ namespace engine::script {
 				{"StickyModifiers", InputTruth(access.StickyModifiers)},
 				{"ChordSeconds", InputNumber(access.ChordSeconds)},
 				{"RumbleStrength", InputNumber(access.RumbleStrength)},
+				{"TouchScale", InputNumber(access.TouchScale)},
+				{"TouchOpacity", InputNumber(access.TouchOpacity)},
+				{"TouchMirrored", InputTruth(access.TouchMirrored)},
 			};
 			if (access.StickDeadzone >= 0.0f)
 				out.Entries.emplace_back("StickDeadzone", InputNumber(access.StickDeadzone));
@@ -886,6 +889,9 @@ namespace engine::script {
 			flag("StickyModifiers", access.StickyModifiers);
 			number("ChordSeconds", access.ChordSeconds);
 			number("RumbleStrength", access.RumbleStrength);
+			number("TouchScale", access.TouchScale);
+			number("TouchOpacity", access.TouchOpacity);
+			flag("TouchMirrored", access.TouchMirrored);
 			options.Done();
 			(void)actions.SetProfile(slot, std::move(profile));
 		}
@@ -930,6 +936,56 @@ namespace engine::script {
 			const double token = call.AsNumber(0);
 			if (token >= 1.0 && token < 9007199254740992.0)
 				(void)actions.StopRumble(static_cast<uint64_t>(token));
+		}
+
+		// --- the map's touch controls --------------------------------------------
+
+		void GetTouchControls(ScriptCall &call) {
+			const auto point = [](const core::Vector2 &value) {
+				return InputActionValue(ActionValue::Of(value));
+			};
+			const InputActions &actions = Actions(call);
+			const SlotState *slot = actions.Slot(actions.Devices().At(inputactions::TOUCH_DEVICE).Slot);
+			const float opacity = slot == nullptr ? 1.0f : slot->Profile.Access.TouchOpacity;
+			ScriptValue out(ValueTag::Array);
+			for (const inputactions::TouchControlState &control : actions.Touch().Controls()) {
+				const bool stick = control.Definition.Kind == inputactions::TouchControlKind::Stick;
+				ScriptValue row(ValueTag::Map);
+				row.Entries = {
+					{"Name", InputText(control.Definition.Name)},
+					{"Type", InputText(Describe(control.Definition.Kind))},
+					{"Action", InputText(control.Definition.Action)},
+					{"Label", InputText(control.Definition.Label)},
+					{"Icon", InputText(control.Definition.Icon)},
+					{"Position",
+					 point(stick && control.Fingers != 0 ? control.Origin : control.Place.Centre)},
+					{"Size", InputNumber(control.Place.Size)},
+					{"Shown", InputTruth(control.Shown)},
+					{"Floating", InputTruth(control.Place.HasArea)},
+					{"Held", InputTruth(control.Fingers != 0)},
+					{"Value", point(control.Value)},
+					{"Opacity", InputNumber(opacity)},
+				};
+				out.Items.push_back(std::move(row));
+			}
+			call.ReturnValue(out);
+		}
+
+		// `SetTouchControls({ Enabled = true, FixedSticks = false, Hidden = { "Jump" } })`.
+		void SetTouchControls(ScriptCall &call) {
+			InputActions &actions = Actions(call);
+			InputOptions options(call, 0, "SetTouchControls");
+			inputactions::TouchOptions asked = actions.Touch().Options();
+			asked.Enabled = options.Flag("Enabled").value_or(asked.Enabled);
+			asked.FixedSticks = options.Flag("FixedSticks").value_or(asked.FixedSticks);
+			if (auto hidden = options.Texts("Hidden")) asked.Hidden = std::move(*hidden);
+			options.Done();
+			KeepWhileRunning(call);
+			actions.SetTouchOptions(std::move(asked), call.RuntimeIdentity());
+		}
+
+		void IsTouchControl(ScriptCall &call) {
+			call.ReturnBoolean(Actions(call).Touch().Owns(call.ReadTouch(0)));
 		}
 
 		// --- on-screen controls --------------------------------------------------
@@ -1013,7 +1069,7 @@ namespace engine::script {
 	}
 
 	const ServiceSurface &InputActionServiceSurface() {
-		static constexpr std::array<ServiceMethod, 38> METHODS{{
+		static constexpr std::array<ServiceMethod, 41> METHODS{{
 			{"GetActionValue", GetActionValue},
 			{"GetActionState", GetActionState},
 			{"IsActionActive", IsActionActive},
@@ -1048,6 +1104,9 @@ namespace engine::script {
 			{"SetAccessibility", SetAccessibility},
 			{"PlayRumble", PlayRumble},
 			{"StopRumble", StopRumble},
+			{"GetTouchControls", GetTouchControls},
+			{"SetTouchControls", SetTouchControls},
+			{"IsTouchControl", IsTouchControl},
 			{"OpenControls", OpenControls},
 			{"SetControl", SetControl},
 			{"ReleaseControls", ReleaseControls},
