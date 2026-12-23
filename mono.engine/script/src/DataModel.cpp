@@ -112,7 +112,7 @@ namespace engine::script {
 			for (const DataModelAttributes::Entry &entry : held->Entries)
 				if (entry.Value.Type != ecs::PropertyType::Opaque) names.push_back(entry.Name);
 		}
-		std::ranges::sort(names, {}, &core::Name::Text);
+		std::ranges::sort(names, {}, [](core::Name name) { return name.Text(); });
 		return names;
 	}
 
