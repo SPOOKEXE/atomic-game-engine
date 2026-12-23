@@ -27,6 +27,40 @@ namespace engine::render {
 		nodes.Set(core::Name("surface-capture"), &ViewRecording::RecordNodeSurfaceCapture);
 	}
 
+	void ViewRecording::DrawCaptureSky(
+		SDL_GPURenderPass *pass,
+		const Impl::NamedTexture &environment,
+		const glm::mat4 &viewProjection,
+		const core::Vector3 &eye,
+		uint32_t width,
+		uint32_t height
+	) {
+		// As the view does it: an image nothing wrote, or a black one without stars, leaves
+		// the background it was cleared to.
+		if (!environment.IsValid() || State->EnvironmentSignature(Live.Command, environment.Texture) == 0 ||
+			(!State->Stars.Enabled &&
+			 State->IsBlackEnvironment(
+				 Prepared.CurrentLighting.EnvironmentState, Live.Command, environment.Texture
+			 )) ||
+			!State->EnsureCaptureSkyPipeline())
+			return;
+		SkyUniforms sky = SkyUniformsOf(
+			Prepared.Uniforms,
+			ClipToEye(viewProjection, glm::vec3{eye.X, eye.Y, eye.Z}),
+			State->Stars,
+			State->AnimationSeconds
+		);
+		sky.Target = {float(width), float(height), 1.0f, 1.0f};
+		State->Graphics.Bind(pass, State->CaptureSkyPipeline, State->ActiveFormats);
+		const SDL_GPUTextureSamplerBinding binding{environment.Texture, Live.Sampler};
+		SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
+		SDL_PushGPUFragmentUniformData(Live.Command, 0, &sky, sizeof(sky));
+		SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+		++Result.DrawCalls;
+		// What draws next binds its own pipeline and image again.
+		State->ActivePipeline = {};
+	}
+
 	bool ViewRecording::RecordNodeSurfaceCapture(const graph::RunContext &context) {
 		ENGINE_PROFILE_CAT("capture surfaces", core::ProfileCategory::Portals);
 		EnterNamedPass(context.Name);
@@ -40,6 +74,8 @@ namespace engine::render {
 			return false;
 		}
 		const auto &captures = bank.CapturePlan;
+		const Impl::NamedTexture environment = ReadPort(context, core::Name("environment"));
+		bank.Sky = environment.Texture;
 		uint64_t surfaceLookupProbes = 0;
 		std::array<const SurfaceView *, scene::MAX_SURFACES> surfaceOf{};
 		{
@@ -505,6 +541,14 @@ namespace engine::render {
 			if (decals && !PaintCaptureDecals(picture, lighting, pass)) {
 				return false;
 			}
+			DrawCaptureSky(
+				pass,
+				environment,
+				entry.Matrices.ViewProjection,
+				entry.Frame.Position,
+				entry.Width,
+				entry.Height
+			);
 			// Each recursive capture owns its reflected eye and oblique pane clip.
 			DrawGroundGrid(
 				pass, entry.Matrices.ViewProjection, entry.Frame, WorldColourTarget::Hdr, State->ActiveFormats
@@ -615,6 +659,7 @@ namespace engine::render {
 				root->ViewProjection = entry.Matrices.ViewProjection;
 				root->Ready = true;
 				root->Signature = Prepared.SurfaceSignature;
+				root->Sky = State->EnvironmentSignature(Live.Command, environment.Texture);
 				root->Drawn = Prepared.FrameSeconds;
 			}
 			++Result.SurfacePasses;

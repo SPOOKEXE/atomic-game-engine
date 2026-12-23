@@ -426,11 +426,13 @@ resource "shadow" depth D32F
 resource "ordered-entities" entities R8
 resource "lod-instances" buffer R8
 resource "local-shadows" depth D32F
+resource "environment-clouds" texture RGBA16F
 input "world-entities"
 input "shadow" optional
 input "ordered-entities"
 input "lod-instances"
 input "local-shadows" optional
+input "environment-clouds" optional
 output "mirror-views"
 resource "mirror-views" colour RGBA16F external=yes
 node "surface-capture" view
@@ -439,6 +441,7 @@ reads "shadow" "shadow"
 reads "ordered-entities" "entities"
 reads "lod-instances" "instances"
 reads "local-shadows" "local-shadows"
+reads "environment-clouds" "environment"
 writes "mirror-views" "surface"
 parameter "mirror-depth" "surface-capture" "recursion.mirror.depth"
 parameter "mirror-budget" "surface-capture" "recursion.mirror.budget"
@@ -715,6 +718,7 @@ reads "shadow"
 reads "ordered-entities"
 reads "lod-instances"
 reads "local-shadows"
+reads "environment-clouds"
 writes "mirror-views"
 node "geometry" "composite" view
 set "graph" "engine.geometry"

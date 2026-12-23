@@ -473,6 +473,15 @@ namespace engine::render {
 		return false;
 	}
 
+	uint64_t Renderer::Impl::EnvironmentSignature(const void *command, SDL_GPUTexture *texture) const {
+		if (texture == nullptr) return 0;
+		for (const EnvironmentTarget &target : Environments) {
+			if (target.CloudTarget == texture) return target.Cloud.SignatureFor(command);
+			if (target.SkyTarget == texture) return target.Sky.SignatureFor(command);
+		}
+		return 0;
+	}
+
 	void Renderer::Impl::ForgetEnvironmentTexture(SDL_GPUTexture *texture) {
 		if (texture == nullptr) return;
 		std::erase_if(Environments, [texture](const EnvironmentTarget &target) {

@@ -177,8 +177,16 @@ TEST_CASE(
 	"a saved version 3 frame opens with every pass its nodes used to run inside", "[graph][composite]"
 ) {
 	const PipelineSet saved = GoldenFrames("DefaultFramesVersion3.pipelines");
-	CHECK(Frame(DefaultPbrDocument()) == Frame(*saved.Find(Name("default"))));
-	CHECK(Frame(DefaultPbrDataCaptureDocument()) == Frame(*saved.Find(Name("capture"))));
+	// Its captures work the sky out, because the wire to the sky's image came later.
+	const auto unwired = [](const PipelineDocument &document) {
+		std::string frame = Frame(document);
+		const std::string wire = "reads \"environment-clouds\" \"environment\"\n";
+		const size_t at = frame.find(wire, frame.find("node \"surface-capture\""));
+		REQUIRE(at < frame.find("writes \"mirror-views\""));
+		return frame.erase(at, wire.size());
+	};
+	CHECK(unwired(DefaultPbrDocument()) == Frame(*saved.Find(Name("default"))));
+	CHECK(unwired(DefaultPbrDataCaptureDocument()) == Frame(*saved.Find(Name("capture"))));
 }
 
 TEST_CASE("a pass taken out of an older node is named, wired and switched like it", "[graph][composite]") {

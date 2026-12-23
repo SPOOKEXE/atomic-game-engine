@@ -28,6 +28,14 @@ fixed entry count. Children are recorded before their parent. `surface-capture`
 records the plan. A saved document that names `mirror-capture` loads as
 `surface-capture`.
 
+A capture is a picture of the world like any other, so the sky stands behind it.
+`surface-capture` reads the world's sky image on its `environment` port and draws the
+same sky as the view, stars included, after the capture's opaque things and before what
+blends. Before this a capture was cleared to the fog colour and nothing drew over it. A
+frame saved without that wire works the sky out from the lighting instead, without the
+stars. A saved frame that uses `engine.reflections` gets the wire by reading
+`environment-clouds` there.
+
 ### Recursion is stated in the document
 
 A frame looks into itself in four ways. Each belongs to the node that takes the

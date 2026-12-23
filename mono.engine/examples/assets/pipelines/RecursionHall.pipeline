@@ -46,6 +46,7 @@ reads "shadow"
 reads "ordered-entities"
 reads "lod-instances"
 reads "local-shadows"
+reads "environment-clouds"
 writes "mirror-views"
 node "geometry" "composite" view
 set "graph" "engine.geometry"
@@ -120,6 +121,9 @@ node "scene" "composite" world
 set "graph" "engine.scene"
 writes "world-entities"
 writes "resident-meshes"
+node "environment" "composite" world
+set "graph" "engine.environment"
+writes "environment-clouds"
 node "visibility" "composite" view
 set "graph" "engine.visibility"
 reads "resident-meshes"
@@ -149,9 +153,15 @@ reads "emissive"
 reads "linear-depth"
 writes "lit"
 writes "occlusion"
+resource "skied" colour RGBA16F
+node "sky" view
+reads "lit" "colour"
+reads "depth" "depth"
+reads "environment-clouds" "environment"
+writes "skied" "colour"
 node "translucency" "composite" view
 set "graph" "engine.translucency"
-reads "lit" "colour"
+reads "skied" "colour"
 reads "depth"
 reads "linear-depth"
 reads "ordered-entities"

@@ -29,6 +29,7 @@ reads "shadow"
 reads "ordered-entities"
 reads "lod-instances"
 reads "local-shadows"
+reads "environment-clouds"
 writes "mirror-views"
 node "geometry" "composite" view
 set "graph" "engine.geometry"
