@@ -123,8 +123,9 @@ trusted before it is bounded.
 
 **Every new untrusted parser needs a fuzz target.** Corpora belong beside the
 targets. `just shader-fuzz` and `just presentation-fuzz` cover their respective
-owned byte formats; negative parser tests are not fuzzing, and other untrusted
-parsers still need equivalent coverage.
+owned byte formats, and `just scene-fuzz` covers component rows, pipeline and
+material graphs, and baked shader programs. Negative parser tests are not fuzzing,
+and other untrusted parsers still need equivalent coverage.
 
 **Capability, not trust.** Nothing is safe because of where it ran.
 

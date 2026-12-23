@@ -46,7 +46,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CXX_COMPILER_ID STREQUAL "GN
    NOT CMAKE_CROSSCOMPILING AND
    NOT (MONO_FUZZ_GUI OR MONO_FUZZ_BAKE OR MONO_FUZZ_SHADER OR MONO_FUZZ_PRESENTATION OR
         MONO_FUZZ_PORTAL_EXCHANGE OR MONO_FUZZ_WEATHER OR MONO_FUZZ_PROCEDURAL OR
-        MONO_FUZZ_PROCEDURAL_DESCRIPTION OR MONO_FUZZ_PROCEDURAL_STATE OR MONO_FUZZ_VIDEO))
+        MONO_FUZZ_PROCEDURAL_DESCRIPTION OR MONO_FUZZ_PROCEDURAL_STATE OR MONO_FUZZ_VIDEO OR
+        MONO_FUZZ_SCENE))
 	message(FATAL_ERROR
 		"Linux builds use GCC; this configure picked ${CMAKE_CXX_COMPILER_ID} (${CMAKE_CXX_COMPILER}).\n"
 		"  Reconfigure without a compiler override: `cmake --preset <name> --fresh`.")
@@ -69,6 +70,7 @@ option(MONO_BUILD_BENCH  "Build the benchmark binaries" OFF)
 # Set by the `sims` presets, which turn every program off as well.
 option(MONO_SIMS_ONLY    "Configure physics, deform and what they link, and nothing else" OFF)
 option(MONO_TRACY        "Compile in the Tracy client" ON)
+option(MONO_FUZZ_SCENE "Build the readers of rows, graphs and baked programs with libFuzzer and sanitizers" OFF)
 option(MONO_WERROR       "Treat warnings as errors"    OFF)
 
 # The heap profiler's allocator hooks - core/HeapProfile.hpp.

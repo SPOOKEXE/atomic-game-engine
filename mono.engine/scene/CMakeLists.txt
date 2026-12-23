@@ -73,3 +73,10 @@ add_custom_command(
 	VERBATIM
 )
 target_sources(engine_scene PRIVATE "${stock_shaders}")
+
+if(MONO_FUZZ_SCENE)
+	mono_add_fuzzer(fuzz_material_graph
+		SOURCES fuzz/MaterialGraph.cpp
+		INSTRUMENT engine_core engine_scene
+	)
+endif()
