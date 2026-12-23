@@ -62,7 +62,10 @@ A material gives a layer its colour, normal, roughness, occlusion and height map
 the channels of a packed one. Its own shader or graph, metalness and glow are not used.
 The maps lie on the ground from three sides, so a cliff is not smeared. No copy lies
 beside itself: patches of the ground read the maps from different places, and on top
-also turned. Where two layers meet, the height maps decide which one shows, so grass
+also turned. Where a copy is less than about 96 pixels wide on the screen, copies 8 times
+as large take over from it, and 8 times larger ones from those, so a mountain far off
+does not show the same stone again and again. The larger copies are paler, and on level
+ground softer. Where two layers meet, the height maps decide which one shows, so grass
 fills the gaps between stones first.
 
 Until the maps arrive, a layer is its plain colour.
@@ -131,6 +134,19 @@ cover it most are blended, by `engine-ground.glsl`. The maps of all layers are c
 into two texture arrays, 1024 texels a side with up to 8 layers and 512 with more. That
 is 85 MiB of device memory at most, and none in a world whose layers are colours.
 
+Measured 2026-12-24 at 1920x1080 on the `Island` recipe with a `Horizon` of 120 km and 5
+layers, engine sources at `-O2`, on a desktop GPU that other work shared. Milliseconds of
+the GPU for drawing the ground, from two runs:
+
+| Camera above the ground | Layers are colours | Layers have maps |
+|---|---|---|
+| 1.8 m | 0.17 and 0.39 | 0.34 and 0.34 |
+| 200 m | 0.34 and 0.82 | 0.57 and 0.58 |
+| 2000 m | 0.35 and 0.54 | 0.54 and 0.66 |
+
+The higher numbers for colours are from the first views of one run. Most likely the GPU
+had not raised its clock yet; that was not checked.
+
 The `terrain` node of a render pipeline draws it into the planes of the G-buffer
 pass. Shadows, mirrors, doorways and wormholes draw the same chunks.
 
@@ -167,9 +183,12 @@ to 70 ms for one tick in twenty. Use a smaller brush while others play.
 
 - Exact light far from the world's zero. Steep ground a few hundred metres off gets
   speckled shadows when the camera is about 8 km from zero with the usual near plane of
-  0.1 metres, and about 16 km with 0.5. Up to 2 km there is none. In a world with a far
-  horizon set `OriginDistance` of the WorldStreamingService, 1024 for example, which
-  moves the zero after the players.
+  0.1 metres, and about 16 km with 0.5. In a world with a far horizon set
+  `OriginDistance` of the WorldStreamingService, 1024 for example, which moves the zero
+  after the players.
+- Exact light on ground kilometres from the camera. The light is placed from the stored
+  depth, which gets coarser with the distance, and `OriginDistance` does not change that.
+  A `NearPlane` of 0.5 instead of 0.1 makes it five times finer.
 - Water. A Terrain is ground only.
 - Colliders for ground no viewer is near. Use `FindGround`.
 - The shader or graph of a layer's material. Only its maps are read.

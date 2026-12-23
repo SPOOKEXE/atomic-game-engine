@@ -300,7 +300,7 @@ TEST_CASE("a layer shows its material, as sharp, as rough and as steady as it is
 		tiles,
 		{.Colour = core::Name("terrain_picture.colour"), .Normal = core::Name("terrain_picture.normal")}
 	);
-	world.AddLayer("Floor", {.Material = tiles, .TileSize = 6.0f, .Index = 0});
+	world.AddLayer("Floor", {.Material = tiles, .TileSize = 12.0f, .Index = 0});
 	world.AddLayer("Wall", {.Colour = {0.02f, 0.02f, 0.8f}, .MinimumSlope = 60.0f, .Index = 2});
 	world.Seen.CameraFrame = core::CFrame::LookAt({0.0f, 22.0f, 40.0f}, {0.0f, 2.0f, 0.0f});
 	const auto counts = [&](const char *name) {
@@ -366,15 +366,42 @@ TEST_CASE("a layer shows its material, as sharp, as rough and as steady as it is
 	INFO(bent << " pixels differ with bumps");
 	CHECK(bent > 20'000);
 
-	// So far off that a pixel holds many copies, it is the middle of its colours.
-	world.Seen.CameraFrame = core::CFrame::LookAt({0.0f, 2200.0f, 4000.0f}, {0.0f, 2.0f, 0.0f});
-	world.Seen.Camera.FieldOfViewRadians = 0.02f;
+	// So far off that a copy is a few pixels wide, larger copies stand in for it: squares of the
+	// picture that hold some copies each still differ, where the small ones alone are one flat
+	// colour that repeats.
+	world.Recipe().Generator = core::Name("Flat");
+	world.Recipe().Enabled = true;
+	upload("terrain_picture.normal", [](int, int) { return std::array{128, 128, 255, 255}; });
+	world.Seen.Camera.FieldOfViewRadians = 0.4f;
 	world.Seen.Camera.FarPlane = 8000.0f;
 	world.Settings().Horizon = 8000.0f;
-	world.Settle();
-	const auto [red, green, blue] = counts("terrain-material-far.bmp");
-	CHECK(red < 300);
-	CHECK(green < 300);
+	const auto far = [&](float along, const char *name) {
+		world.Seen.CameraFrame = core::CFrame::LookAt({along, 1400.0f, 2400.0f}, {along, 0.0f, 1400.0f});
+		world.Settle();
+		return world.Take(name);
+	};
+	const std::vector<uint8_t> wide = far(779.99f, "terrain-material-far.bmp");
+	CHECK(Count(wide, [](int r, int g, int b) { return r + g > 60 && r + g > 2 * b; }) == 640 * 360);
+	std::vector<double> squares;
+	for (size_t y = 0; y + 24 <= 360; y += 24)
+		for (size_t x = 0; x + 24 <= 640; x += 24) {
+			double sum = 0.0;
+			for (size_t at = 0; at < 24 * 24; ++at)
+				sum += wide[((y + at / 24) * 640 + x + at % 24) * 4];
+			squares.push_back(sum / (24.0 * 24.0));
+		}
+	double middle = 0.0, spread = 0.0;
+	for (const double square : squares)
+		middle += square / double(squares.size());
+	for (const double square : squares)
+		spread += (square - middle) * (square - middle) / double(squares.size());
+	INFO("squares differ by " << std::sqrt(spread) << " about " << middle);
+	CHECK(std::sqrt(spread) > 10.0);
+	// 65 copies of 12 metres from the world's zero the place in a map starts again. The larger
+	// copies go on over it, so an eye that steps across sees the same ground.
+	const size_t jumped = differ(wide, far(780.01f, "terrain-material-far-over.bmp"));
+	INFO(jumped << " pixels differ over the place where the maps start again");
+	CHECK(jumped < 400);
 
 	// A world whose layers are colours again holds no maps.
 	world.Store.Each<const scene::TerrainLayer>([&](ecs::Entity entity, const scene::TerrainLayer &) {
