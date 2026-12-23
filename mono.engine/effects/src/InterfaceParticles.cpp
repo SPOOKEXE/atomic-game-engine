@@ -136,9 +136,17 @@ namespace engine::effects {
 		// pool is full, and then some births find no room.
 		void MakeRoom(ParticleSystem &pool, uint32_t index, uint32_t wanted, uint32_t limit) {
 			EmitterBlock &block = pool.Blocks[index];
-			if (block.Capacity >= wanted) return;
 			// Powers of two, so that one which grows a little each frame is not moved each frame.
 			const uint32_t rows = std::min(std::bit_ceil(wanted), limit);
+			if (block.Capacity >= wanted) {
+				// It gives back what a burst or a higher rate took, and keeps twice what it
+				// needs now, so that one which goes up and down does not trade rows each time.
+				const uint32_t keep = std::min(rows * 2, limit);
+				if (block.Capacity / 4 < rows || block.Capacity <= keep) return;
+				detail::Give(pool, block.First + keep, block.Capacity - keep);
+				block.Capacity = keep;
+				return;
+			}
 			uint32_t first = 0;
 			if (!detail::Take(pool, rows, first)) {
 				pool.Statistics.EmittersRefused++;
@@ -149,6 +157,8 @@ namespace engine::effects {
 					rows,
 					pool.MaximumCapacity
 				);
+				// A burst belongs to the moment it was asked for, not to when rows come free.
+				if (block.Capacity == 0) pool.RuntimeStates[index].Requested = 0;
 				return;
 			}
 			const uint32_t live = pool.RuntimeStates[index].Live;
@@ -322,6 +332,12 @@ namespace engine::effects {
 				row.Stale = true;
 		}
 
+		// The rows of those that are gone serve the bursts of this very frame.
+		for (uint32_t index = 0; index < pool.Blocks.size(); index++) {
+			const Entity owner = pool.Blocks[index].Owner;
+			if (owner != ecs::NULL_ENTITY && !store.Has<ParticleEmitter>(owner)) Release(pool, index);
+		}
+
 		for (const Place &place : held.Places) {
 			if (!store.Has<InterfaceEmitter>(place.Emitter)) continue;
 			InterfaceEmitterSlot *slot = &detail::InterfaceSlotOf(store, place.Emitter);
@@ -426,11 +442,10 @@ namespace engine::effects {
 		for (uint32_t index = 0; index < pool.Blocks.size(); index++) {
 			const Entity owner = pool.Blocks[index].Owner;
 			if (owner == ecs::NULL_ENTITY) continue;
-			const ParticleEmitter *emitter = store.Get<ParticleEmitter>(owner);
 			const EmitterRuntime &runtime = pool.RuntimeStates[index];
-			const bool gone = emitter == nullptr ||
-							  held.Time - held.Rows[index].Seen > INTERFACE_EMITTER_GRACE ||
-							  (runtime.Live == 0 && runtime.Requested == 0 && !KeepsBlock(*emitter));
+			const bool gone = held.Time - held.Rows[index].Seen > INTERFACE_EMITTER_GRACE ||
+							  (runtime.Live == 0 && runtime.Requested == 0 &&
+							   !KeepsBlock(*store.Get<ParticleEmitter>(owner)));
 			if (gone) Release(pool, index);
 		}
 		// A burst asked of an emitter nobody draws is not kept for when it is shown.
@@ -440,6 +455,7 @@ namespace engine::effects {
 			if (slot.Waited <= static_cast<float>(INTERFACE_EMITTER_GRACE)) return;
 			slot.Requested = 0;
 			slot.ClearRequested = false;
+			slot.Waited = 0.0f;
 		});
 
 		if (delta <= 0.0f || pool.Statistics.Blocks == 0) return pool.Statistics;

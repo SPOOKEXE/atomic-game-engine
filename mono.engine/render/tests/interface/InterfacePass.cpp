@@ -183,7 +183,7 @@ namespace {
 					{command.get(), pass, glm::mat4(1), camera, {}, {}, EXTENT, EXTENT, corner, corner},
 					true,
 					WorldColourTarget::Hdr
-				) == 1
+				) == expectedBatches
 			);
 		} else {
 			interface.Record(command.get(), pass);
@@ -596,6 +596,30 @@ TEST_CASE(
 	CHECK(std::abs(lit[0] - HALF) < .01f);
 	CHECK(lit[1] == 0);
 	CHECK(std::abs(lit[2] - HALF) < .01f);
+
+	// A canvas the scene lights, in the dark. Its panel is dim, and a filter over it takes
+	// the share it says of that: none for white, half for half.
+	canvas.LightInfluence = .7f;
+	world.Set(surface, canvas);
+	list.Commands = {grey, layer};
+	list.Commands[0].Collector = list.Commands[1].Collector = surface;
+	list.Commands[0].Spatial = list.Commands[1].Spatial = true;
+	list.Commands[1].Tint = {1, 1, 1};
+	list.CollectorRanges = {{.Collector = surface, .First = 0, .Count = 2, .Spatial = true}};
+	const auto dim = [&](uint32_t packed, size_t draws = 2) {
+		one(packed, ParticleBlend::Multiply);
+		interface.Submit(list, {8, 8}, {8, 8}, world);
+		interface.SubmitParticles(frame);
+		return InterfacePixel(
+			fixture.Render, interface, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, true, draws
+		);
+	};
+	const auto bare = dim(colour(255, 255, 255, 0), 1), white = dim(colour(255, 255, 255, 255)),
+			   half = dim(colour(128, 128, 128, 255));
+	CHECK(bare[0] > 0);
+	CHECK(bare[0] < HALF * .9f);
+	CHECK(std::abs(white[0] - bare[0]) < .002f);
+	CHECK(half[0] < bare[0] * .6f);
 }
 
 TEST_CASE(

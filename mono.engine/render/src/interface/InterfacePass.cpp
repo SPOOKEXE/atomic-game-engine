@@ -1108,16 +1108,19 @@ namespace engine::render {
 		if (Particles.Runs.empty()) return false;
 		ENGINE_PROFILE_CAT("interface particles", core::ProfileCategory::Interface);
 
+		RunsByEmitter.clear();
+		for (const effects::InterfaceParticleRun &run : Particles.Runs)
+			RunsByEmitter.push_back({run.Emitter.Id, &run});
+		std::ranges::sort(RunsByEmitter, {}, &EmitterRun::Emitter);
+
 		const std::vector<InterfaceBatch> &batches = Mesh.Batches();
 		for (size_t index = 0; index < batches.size(); index++) {
 			const InterfaceBatch &batch = batches[index];
 			if (batch.Particles == ecs::NULL_ENTITY) continue;
-			const auto run = std::find_if(
-				Particles.Runs.begin(),
-				Particles.Runs.end(),
-				[&](const effects::InterfaceParticleRun &entry) { return entry.Emitter == batch.Particles; }
-			);
-			if (run == Particles.Runs.end()) continue;
+			const auto found =
+				std::ranges::lower_bound(RunsByEmitter, batch.Particles.Id, {}, &EmitterRun::Emitter);
+			if (found == RunsByEmitter.end() || found->Emitter != batch.Particles.Id) continue;
+			const effects::InterfaceParticleRun *const run = found->Run;
 			// One whose texture is missing or still loading waits for it, as a
 			// picture does. A flash of plain squares would be the worse of the two.
 			InterfaceImage image;
@@ -2118,6 +2121,9 @@ namespace engine::render {
 			const float influence = std::clamp(spatial.LightInfluence, 0.0f, 1.0f);
 			const float fullbright = spatial.Brightness * (1.0f - influence);
 			const float scene = influence * (direct + bounce);
+			// Multiply is a filter over a picture that is lit already, and lighting the
+			// filter too would make white darken.
+			const bool filter = particles != nullptr && particles->Blend == effects::ParticleBlend::Multiply;
 
 			struct SpatialUniforms {
 				glm::mat4 ViewProjection;
@@ -2134,12 +2140,13 @@ namespace engine::render {
 				glm::vec4{origin.X, origin.Y, origin.Z, 1.0f},
 				glm::vec4{axisX.X, axisX.Y, axisX.Z, 0.0f},
 				glm::vec4{axisY.X, axisY.Y, axisY.Z, 0.0f},
-				glm::vec4{
-					fullbright + influence * ambient.R + scene,
-					fullbright + influence * ambient.G + scene,
-					fullbright + influence * ambient.B + scene,
-					1.0f,
-				},
+				filter ? glm::vec4{1.0f}
+					   : glm::vec4{
+							 fullbright + influence * ambient.R + scene,
+							 fullbright + influence * ambient.G + scene,
+							 fullbright + influence * ambient.B + scene,
+							 1.0f,
+						 },
 				glm::vec4{spatial.Size.X, spatial.Size.Y, 0.0f, 0.0f},
 				glm::vec4{transformOrigin.X, transformOrigin.Y, transformScale.X, transformScale.Y},
 			};
