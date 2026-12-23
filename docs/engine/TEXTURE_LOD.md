@@ -65,9 +65,31 @@ for a number of frames, before the camera arrives.
 
 `engine::render::TextureStreamingTotals` gives the budget, the bytes held now, the highest value since
 the budget was set, the bytes uploaded in the last frame, and how many textures are coarser than views
-ask. `engine::render::TextureStreaming` gives the requested and the resident level of one texture. The
-same values are in the metrics `textures.streaming.budget_bytes`, `textures.streaming.held_bytes`,
-`textures.streaming.waiting` and `textures.streamed_bytes`.
+ask. `engine::render::TextureStreaming` gives the requested and the resident level of one texture.
+
+The same values are metrics: `textures.streaming.budget_bytes`, `textures.streaming.held_bytes`,
+`textures.streaming.waiting` and `textures.streamed_bytes`. To read them from a running client, start it
+with `--mcp-port 8799` and call the MCP tool `metrics_read` with the prefix `textures.`. Held bytes are
+also reported with a budget of 0, so you can see what a scene takes whole before you choose a budget.
+
+## What it costs and saves
+
+`BlockValley` for 500 frames at 1280 by 720, headless, with the camera of the demo:
+
+| Budget | Most held | Held at the end | `Renderer::Render views`, mean |
+|---|---|---|---|
+| 0 (off) | 63.4 MiB | 63.4 MiB | 1.94 to 3.28 ms |
+| 384 MiB | 27.7 MiB | 22.4 MiB | 2.44 to 2.81 ms |
+| 48 MiB | 27.4 MiB | 22.4 MiB | 2.56 to 4.12 ms |
+
+The range is over three rounds in a different order each. They ran on an RTX 4090 with the `dev` preset
+(Debug) while other builds kept the CPU load average between 67 and 94, so the frame times differ by
+less than their noise. Two spans show the cost itself: `texture demand` takes 0.18 to 0.27 ms a frame on
+the CPU, and `texture streaming` 0.04 to 0.07 ms.
+
+This scene needs less than either budget, so both hold the same. The renderer test "a fast ride and a
+teleport through a textured town stay in budget and never pop" covers a budget that is too small: 12 MiB
+for textures of 128 MiB.
 
 ## Make smaller levels that stay correct
 

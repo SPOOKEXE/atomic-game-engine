@@ -11,6 +11,7 @@
 #include <engine/assets/Mesh.hpp>
 #include <engine/assets/Resample.hpp>
 #include <engine/assets/Texture.hpp>
+#include <engine/core/Metrics.hpp>
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/render/capture/SceneTextures.hpp>
@@ -2753,6 +2754,11 @@ TEST_CASE(
 	for (int frame = 0; frame < 40; ++frame)
 		ride.push_back({4, false});
 
+	const auto reported = [] {
+		for (const core::Gauge &gauge : core::Metrics::Snapshot().Gauges)
+			if (gauge.Name == core::Name("textures.streaming.held_bytes")) return size_t(gauge.Value);
+		return size_t(0);
+	};
 	std::vector<std::vector<float>> whole;
 	size_t before = 0;
 	{
@@ -2760,6 +2766,7 @@ TEST_CASE(
 		for (const Frame &frame : ride)
 			whole.push_back(town.Draw(frame.Z, frame.Cut));
 		before = render::TextureBytes(town.Plane.Fixture.Render);
+		CHECK(reported() == before);
 	}
 
 	Town town(BUDGET, UPLOAD, sheets);
@@ -2823,6 +2830,7 @@ TEST_CASE(
 	CHECK(before > 10 * BUDGET);
 	CHECK(peak <= BUDGET);
 	CHECK(totals.Peak <= BUDGET);
+	CHECK(reported() == totals.Held);
 	CHECK(uploaded <= UPLOAD);
 	CHECK(worstPop < 1.0f);
 	CHECK(worstBlur < 5.0f);

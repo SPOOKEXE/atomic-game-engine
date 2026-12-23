@@ -263,7 +263,15 @@ namespace engine::render {
 		});
 		StreamUploaded = 0;
 		Fading.clear();
+		// With no budget too, since what whole textures hold is what a budget is chosen from.
+		const auto report = [&](size_t waiting) {
+			core::Metrics::Count("textures.streamed_bytes", double(StreamUploaded));
+			core::Metrics::SetGauge("textures.streaming.budget_bytes", double(StreamBudget));
+			core::Metrics::SetGauge("textures.streaming.held_bytes", double(HeldBytes()));
+			core::Metrics::SetGauge("textures.streaming.waiting", double(waiting));
+		};
 		if (StreamBudget == 0 || Device == nullptr) {
+			report(0);
 			++StreamFrame;
 			return;
 		}
@@ -396,10 +404,7 @@ namespace engine::render {
 			if (step > 0) Fading.emplace_back(entry->Texture, step);
 		}
 		std::sort(Fading.begin(), Fading.end());
-		core::Metrics::Count("textures.streamed_bytes", double(StreamUploaded));
-		core::Metrics::SetGauge("textures.streaming.budget_bytes", double(StreamBudget));
-		core::Metrics::SetGauge("textures.streaming.held_bytes", double(HeldBytes()));
-		core::Metrics::SetGauge("textures.streaming.waiting", double(waiting));
+		report(waiting);
 		++StreamFrame;
 	}
 }
