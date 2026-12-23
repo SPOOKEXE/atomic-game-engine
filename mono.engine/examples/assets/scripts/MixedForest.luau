@@ -23,8 +23,8 @@ local UP = Vector3.new(0, 1, 0)
 
 Lighting.ClockTime = 9.2
 Lighting.GeographicLatitude = 50
-Lighting.Brightness = 2.8
-Lighting.OutdoorAmbient = Color3.fromRGB(104, 118, 128)
+Lighting.Brightness = 1.4
+Lighting.OutdoorAmbient = Color3.fromRGB(172, 184, 198)
 
 local mist = Instance.new("FogEffect")
 mist.Name = "Morning Mist"
@@ -138,7 +138,7 @@ layer.TemperatureVariation = 3
 layer.LapseRate = 24
 layer.Moisture = 0.6
 layer.ClimateScale = 160
-layer.ViewDistance = 170
+layer.ViewDistance = 260
 layer.GroundDistance = 48
 layer.Parent = workspace
 
@@ -192,6 +192,6 @@ local starterPlayerScripts = game:GetService("StarterPlayer"):FindFirstChild("St
 local shot = starterPlayerScripts and starterPlayerScripts:FindFirstChild("DemoCamera")
 if shot then
 	shot:SetAttribute("Name", "MixedForest Camera")
-	shot:SetAttribute("CFrame", CFrame.lookAt(Vector3.new(4, 7.5, 62), Vector3.new(-6, 11, 0)))
+	shot:SetAttribute("CFrame", CFrame.lookAt(Vector3.new(3, Height(3, 53) + 2.2, 53), Vector3.new(-3, 9, 0)))
 	shot:SetAttribute("FieldOfView", 58)
 end

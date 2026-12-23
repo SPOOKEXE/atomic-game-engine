@@ -23,8 +23,8 @@ local UP = Vector3.new(0, 1, 0)
 
 Lighting.ClockTime = 10.5
 Lighting.GeographicLatitude = 40
-Lighting.Brightness = 2.8
-Lighting.OutdoorAmbient = Color3.fromRGB(116, 126, 136)
+Lighting.Brightness = 1.4
+Lighting.OutdoorAmbient = Color3.fromRGB(172, 184, 198)
 
 local sky = Instance.new("SkyboxCompute")
 sky.Name = "Climate Sky"

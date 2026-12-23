@@ -29,8 +29,8 @@ local UP = Vector3.new(0, 1, 0)
 
 Lighting.ClockTime = 15.5
 Lighting.GeographicLatitude = 48
-Lighting.Brightness = 2.6
-Lighting.OutdoorAmbient = Color3.fromRGB(118, 128, 140)
+Lighting.Brightness = 1.4
+Lighting.OutdoorAmbient = Color3.fromRGB(172, 184, 198)
 
 local haze = Instance.new("FogEffect")
 haze.Name = "Meadow Haze"
