@@ -20,6 +20,11 @@ larger than the base side (256 pixels) stream. Textures without a mip chain, and
 The budget covers everything the table holds on the GPU: textures that do not stream, new levels on
 their way in, and old levels that a frame in flight can still read.
 
+The budget limits detail, not what a scene must have. These are held even when they are larger than the
+budget together: textures that do not stream, and the smallest levels of each texture that does, up to
+an eighth of the base side. When `textures.streaming.held_bytes` stays over
+`textures.streaming.budget_bytes`, use a larger budget, or give the textures without mips a mip chain.
+
 ## What decides the level
 
 Each frame, every view asks for the detail of what it draws: the camera, mirrors, portals and render
@@ -53,7 +58,7 @@ GPU. It then blends in over 12 frames, and blends out before it goes, so a chang
 show as a jump. Plants are the exception: their pictures change level at once.
 
 To change a level, the GPU holds the old and the new copy of a texture for a few frames. The renderer
-keeps that much of the budget free, so the total never goes over it. Set the budget to at least twice the
+keeps that much of the budget free, so a change of level does not go over it. Set the budget to at least twice the
 largest texture that the scene shows at full size.
 
 ## Before a teleport

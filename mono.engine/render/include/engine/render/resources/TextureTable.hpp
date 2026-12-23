@@ -162,7 +162,9 @@ namespace engine::render {
 		// frame) uploads them in priority order, at most `uploadPerFrame` bytes a
 		// frame, a large level in bands over several. What the device holds,
 		// textures on their way in and out included, stays inside `budget`: finer
-		// detail than anybody asks for goes first, then the least wanted. A
+		// detail than anybody asks for goes first, then the least wanted. Textures
+		// that do not stream and the tails, from an eighth of `baseSide` down, are
+		// always held, so they alone can pass it. A
 		// texture nobody asks for falls back to its base level. Levels blend in
 		// and out through `SamplerFor`. Zero turns it off for textures added
 		// afterwards.
