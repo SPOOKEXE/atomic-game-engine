@@ -7,9 +7,9 @@
 #
 # Three parts, one report directory beside the build:
 #
-#   netlab      in one process on a simulated clock: prediction, congestion,
-#               streaming, interruption and a crowd. The same seed gives the
-#               same report, byte for byte.
+#   netlab      in one process on a simulated clock: prediction, steering,
+#               congestion, streaming, interruption, events and a crowd. The
+#               same seed gives the same report, byte for byte.
 #   teleport    clients on mixed networks walk between worlds that are each a
 #               server process. Every one has to arrive, every time.
 #   failover    the machine a world runs on is killed under players on a poor

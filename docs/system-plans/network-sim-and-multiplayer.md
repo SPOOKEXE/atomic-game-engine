@@ -91,7 +91,7 @@ A run across processes reproduces the first row only. Those scenarios assert out
 | steering | in process | the server walks a body by moves, and its client holds places, no older than the link makes them |
 | congestion | in process | the client ends equal to the server, and the queue stays inside its bound |
 | streaming | in process | rows near the player arrive before rows far from it, and all arrive |
-| hundreds of clients | in process | every client joins on its own profile and ends equal to the server |
+| hundreds of clients | in process | every client joins on its own profile, catches up, sees everybody and sees its character walk |
 | reproduction | in process | the same scenario twice gives the same report |
 | teleport | real servers | every traveller arrives |
 | host failure | real servers | the world comes back and clients rejoin inside the deadline |
@@ -134,6 +134,12 @@ Fixed, each with a regression test:
   adds the moves the server has not answered, as a client that predicts does. See "Repeats and who steers" below.
 - One slow client failed a whole run of the load test: everybody walked until the last had its doors, and then all were
   out of time. The run now stops everybody 40 s before its end, and a client that is short says so for itself.
+- The load test called a body misplaced that was not. It counted from when the client heard of the crossing, and on
+  `poor` that word came up to 1.6 s late. It now counts from the last tick in which the source showed the body. And a
+  client that had stopped was silent, so its body walked on through the next door. It now says stop each tick, and
+  measures from the door the body really took. In 614 crossings each place a client held was one the server had given
+  that body, at most 0.05 studs off. Of 1158 crossings after the change the nearest was 10.6 studs inside the limit. The
+  limit was never above 72 studs, and the fault it is for is 100.
 - The lab's crowd stopped at fifty players, which is what a world admits unless told otherwise, and it checked that
   everybody sees everybody before a full link had brought every row. It now waits for that and says how long it took.
 - Jitter used to shuffle datagrams. It now keeps their order, as a queue does, and `reorder-percent` is what reorders.
@@ -228,13 +234,10 @@ Open:
   seconds: 3 of 12 seeds, mostly while joining. The slowest of ten clients took 33.6 s to join and about 20 s more to
   be current. QUIC's own retry and rate rules are behind it by the datagram counts. That is deduced and not proved,
   and nothing in the engine shortens it yet.
-- The teleport row with a profile on every client is not green each time. With the two changes of the load test 8 of 9
-  runs of the hub passed (16 clients, 3 doors, three hubs side by side, load 26 to 42). All 16 clients finished in the
-  ninth too. It failed because one on `poor` was first seen 36.2 studs from its door 1.07 s after it went through, and
-  33.1 is allowed. The load test starts that clock when the client hears of the crossing, and the body walks from the
-  crossing itself. A late message explains 3 studs. That is a guess: this run kept no trace.
-- A host that is more than a second late in a tick exchange is started again, and a busy machine does that to a whole
-  server: 6 of the 20 rounds above. That the cause is a pause of the disk or the scheduler is deduced, not proved.
+- The teleport row with a profile on every client is still red when a host is started again. That happens when it is
+  more than a second late in a tick exchange, and a busy machine does it to a whole server: 6 of the 20 rounds above.
+  Two servers beside each other lose a host in the same tenth of a second. That the cause is a pause of the disk or
+  the scheduler is deduced from that, not proved.
 - A connection on `wifi` got nearly nothing for 8 seconds, once in 730 crossings, and the body walked on with its last
   move until it fell off the island. Why is not known. The server walks a body on while its client is silent.
 - A QUIC flush puts each message in a packet of its own, so a client's tick is about three packets. ngtcp2 can put them
