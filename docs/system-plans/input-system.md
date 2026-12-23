@@ -28,10 +28,8 @@ Not built, by the section that asks for it:
 | Processors | screen-density normalization and smoothing | No action in the engine needs either yet |
 | Interactions | slow press | `Hold` and `Release` cover what the engine binds |
 | Accessibility | touch target sizes | They need touch layouts. Sticky modifiers and a time for chords are each player's own settings, and a one-handed scheme is a context of the map, as the guide shows |
-| Device output | rumble and trigger effects | A device says whether it can rumble. Nothing sends an effect |
+| Device output | triggers that push back, lights | Rumble is built, the trigger motors SDL offers included. The rest needs commands of each maker's own, which SDL does not have in common |
 | Local multiplayer | a second character on one client, a map's own `Join` action, a pad's player kept across a restart | One `LocalPlayer` for each client is a limit of the engine and not of input. Up to eight local players have their own devices, contexts, profiles and actions, `DeviceActivated` says who wants in, and a pad unplugged during a session comes back to its player |
-| User profile | overrides and calibration for one model of pad | A player's changes hold for every pad they use |
-| Script API and names | translated display names | `DisplayName` is shown as it is written |
 | Studio tools | conflicts as a matrix by scheme, a source diff, playing a saved physical fixture | Conflicts are a list with both sides, the source is one JSON text, and **test** presses a binding |
 | Recording levels | files of an action trace or a physical trace | A recording holds the accepted character intent, and Studio's trace is a ring in memory |
 | End-to-end latency | anything after the tick sample | Not measured: when the result reaches the display, the server or a correction. The trace and `just input-bench` give p50, p95, p99 and worst from an event to its tick and to that tick's end |

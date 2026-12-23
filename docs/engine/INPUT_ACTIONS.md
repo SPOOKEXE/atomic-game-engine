@@ -170,6 +170,32 @@ device that is nobody's, which is how a second player joins.
 `OpenControls` publishes an on-screen control. The engine's own thumbstick and jump
 button do that, so `Move` and `Jump` hear them as they hear a pad.
 
+## Rumble
+
+```luau
+local token = InputActionService:PlayRumble({ Low = 0.8, High = 0.2, Seconds = 0.3 })
+InputActionService:StopRumble(token)
+```
+
+`Low` is the heavy motor, `High` the light one, and `LeftTrigger` and `RightTrigger` are
+motors in the triggers, which few pads have. Each is from 0 to 1. An effect lasts at most
+5 seconds, and a player has at most 16 at once. Effects that overlap do not add up: each
+motor runs as hard as the strongest asks.
+
+It runs on the pad the player used last. The token is nil when that has no motors, or when
+the player last pressed a key or a mouse button, so a pad left on a table stays quiet.
+`Device` names a pad from `GetDevices` instead, whose `Rumble` and `TriggerRumble` say what
+it has. The player's `RumbleStrength`, on the controls page as **Rumble**, turns every
+effect down or off.
+
+The motors stop with the effect, the script, the pad, its player, the window's focus and
+the client's menu, and a quarter of a second after the world's ticks stop. An effect that
+was only paused goes on when the ticks do. A server script cannot rumble: send the client a
+remote. Triggers that push back are not supported, because each maker has its own commands
+for them and SDL has none in common.
+
+The tests use SDL's virtual pads. No physical pad was tried.
+
 ## What a player changes
 
 A player's bindings lie over the map and never change it. The client keeps them in
@@ -184,6 +210,7 @@ are kept under `Default` with those of every other project without a name.
 | After | A player's changes |
 |---|---|
 | Another map, and back | are read again |
+| Another model of pad | stay, with what is kept for that model over them |
 | A binding moved within its action | stay, by the binding's `id` |
 | An action was renamed, with `aliases` | follow it |
 | A binding or action was removed | wait in the file until it is back |
@@ -212,6 +239,60 @@ Two settings are for a player who cannot hold two controls at once. They work on
 
 An `exact` binding hears such a modifier as held too, so one press never does both.
 Losing focus, unplugging the device and rebinding let go of it.
+
+### One model of pad
+
+A second pad may have its buttons elsewhere, or a stick that is too quick. The first row of
+the controls page turns from **every device** to each model of pad the player has. What is
+changed there counts only on pads of that model, over what is changed for every device: its
+bindings, sticks swapped or inverted, the dead zone, the stick sensitivity and rumble.
+
+The model of the pad the player used last decides, from the press that takes it up. The
+keyboard and the mouse change nothing about it.
+
+```luau
+local model = InputActionService:GetDevices()[4].Model -- "045e:0b13"
+InputActionService:SetBinding("Jump", "Pad", { Controls = { "gamepad/button/east" }, Model = model })
+InputActionService:SetAccessibility({ StickDeadzone = 0.3, Model = model })
+InputActionService:SetAccessibility({ Model = model, Reset = { "StickDeadzone" } })
+```
+
+`GetBindings` and `ResetBindings` take the model as their last argument, where `""` is what
+counts on every other device. `BeginRebind` with a `Model` listens to that model alone. A
+model is the maker's and the product's number. Two pads of one model cannot be told apart by
+it, and a pad that names neither number nor mapping has none.
+
+**Calibrate this pad**, on the same page, is for a stick that rests beside its centre or
+does not reach the end, and for a trigger that never opens. The player leaves the pad alone
+for a second, then turns each stick all the way round and pulls each trigger. An axis that
+was not moved keeps the end it had, and a pad that reads true needs no correction and gets
+none. Delete forgets it.
+
+A calibration is about the pad and not the game, so the machine has one file for it,
+`devices.json` beside the profiles, and every player and game uses it. It corrects what
+actions read. `UserInputService` still gives what the pad reports.
+
+### In the player's language
+
+`displayName`, `category` and the names of controls, such as `Space`, are looked up in the
+game's [localization tables](LOCALIZATION.md) as a label's text is. `GetActions`,
+`GetBindings`, `GetBindingDisplay` and the controls page give the translation, and
+`BindingsChanged` fires when the player changes the language, so a prompt is read again.
+
+```csv
+Key,Source,de
+,Pick up,Aufheben
+,Space,Leertaste
+input.Jump,Jump,Springen
+input.Hop,Jump,Hopsen
+```
+
+The key `input.` and the action's name tells two actions apart that read alike in the source
+language. The controls page has only ASCII letters: it writes `Größe` as `GROSSE`, and a
+name in Cyrillic, Greek or Japanese as the game wrote it. The page's own words are English,
+as the rest of that menu is.
+
+### One hand
 
 A one-handed scheme is part of the map and needs no setting: put the other keys in an
 action of their own, in a context that is not live from the start and has a higher
@@ -278,6 +359,8 @@ the source held.
 
 ## Limits
 
+A profile keeps changes for at most 64 models of pad, and a machine as many calibrations.
+
 A map holds at most 1024 actions, 128 contexts, 32 bindings an action, 8192
 bindings and 1 MiB of source. A player has at most 64 pushed contexts. Between
 two ticks 1024 events wait. When more come, every control is let go rather than
@@ -289,8 +372,9 @@ one release being lost, and the monitor counts it.
 |---|---|
 | SDL to devices and typed events | `input::DeviceAdapter`, inside `input::Translator` |
 | Events into a world | `inputactions::FeedInputActions`, from `Client::WriteInput` and `Editor::DrivePlayer` |
+| Effects to a pad's motors | `InputActions::PlayRumble`, `input::RumbleOutput` |
 | Map source, canonical form, checks | `engine/inputactions/Map.hpp` |
 | Evaluation | `inputactions::InputActions` |
 | World resource, systems, `InputActionMap` | `engine/inputactions/World.hpp` |
 
-`just input-fuzz` runs hostile maps, profiles and event streams against them.
+`just input-fuzz` runs hostile maps, profiles, device files and event streams against them.
