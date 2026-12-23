@@ -1865,7 +1865,7 @@ namespace engine::graph {
 			 S::View,
 			 {{"source", K::Texture, RGBA16, true, "The lit frame."}},
 			 {{"bloom", K::Colour, F::RGBA16F, true, "The bright parts, spread."}},
-			 "Extracts HDR highlights and filters them with a bounded screen-space kernel.",
+			 "Takes what is brighter than the threshold and spreads it smoothly through smaller images.",
 			 false,
 			 "bloom.frag"},
 
