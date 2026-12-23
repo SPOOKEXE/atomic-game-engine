@@ -1,7 +1,8 @@
 # Reversed scene depth plan
 
 **Status: decided, not built.** The scene's depth image will hold 1 at the near plane and 0 at the far plane. Today it
-is the other way round. Numbers below are marked calculated, target or guess. Nothing here is measured on a GPU yet.
+is the other way round. Numbers below are marked measured, calculated, target or guess. What is measured is today's
+depth, before the change.
 
 ## Goal
 
@@ -72,7 +73,7 @@ Bending plants and new water shaders belong to the left column, if they have lan
 - **Impostors.** `gl_FragDepth` is declared `depth_greater`, and that turns. A wrong word here switches the early depth
   test off or draws wrong. The fixed pull of 2e-6 towards the eye would be a third of the whole depth at 18 km, so it
   becomes a share. The shadow pass uses the same file and must not turn.
-- **Sky test.** Exactly 0, with no margin.
+- **Sky test.** Exactly 0, with no margin. `decal-capture.frag` has such a test as well.
 - **Near and far written as 0 and 1.** `projection.glsl`, `grid.glsl`, `lens-pass.glsl`, `wormhole-pass.glsl`,
   `ssr-composite.frag`, `weather-fallback.frag` and `weather-temporal.comp`.
 - **Upscaling.** The nearest neighbour is the greatest value. FSR 2 has `FFX_FSR2_OPTION_INVERTED_DEPTH`; the engine's
@@ -120,3 +121,31 @@ Each is a commit that builds and passes.
 - D24 and D16 are each forced once, if the device takes them.
 - A walk of 18 km at a near plane of 0.1 m shows no dark hillsides, and a view of 100 km shows its horizon.
 - GPU time is compared for each pass, not only for each frame. A wrong early depth test shows there. Target: no change.
+
+## Before: projected decals
+
+Measured by the world lane on 2026-12-24, on an RTX 4090 with the dev preset and today's depth. The largest error in
+metres of the place a decal pixel is put, against the exact place:
+
+- **Main view** is how decal shaders find the place there: `RaysOf`, made in doubles.
+- **Mirror way** is `ClipToEye` from a float matrix, as in `decal-capture.frag`.
+- **Best possible** is the best the stored depth allows.
+
+| View | Near | Distance | Main view | Mirror way | Best possible |
+|---|---|---|---|---|---|
+| Plain | 0.1 m | 5 km | 29.1 | 36.6 | 10.8 |
+| Plain | 0.1 m | 60 km | 3,875 | 5,718 | 1,672 |
+| Plain | 0.5 m | 5 km | 3.6 | 4.9 | 2.3 |
+| Plain | 0.5 m | 60 km | 542 | 915 | 343 |
+| Portal | 0.1 m | 5 km | 0.58 | 0.85 | 0.41 |
+| Portal | 0.1 m | 60 km | 95 | 92 | 73 |
+| Portal | 0.5 m | 5 km | 0.67 | 0.72 | 0.45 |
+| Portal | 0.5 m | 60 km | 92 | 113 | 74 |
+| Mirror | 0.1 m | 5 km | 0.71 | 1.13 | 0.40 |
+| Mirror | 0.1 m | 60 km | 107 | 171 | 64 |
+| Mirror | 0.5 m | 5 km | 0.86 | 1.19 | 0.46 |
+| Mirror | 0.5 m | 60 km | 127 | 143 | 63 |
+
+The error is all along the line of sight. Sideways every row is right to about 1 cm. With an exact depth put in, the
+error along the line is 0.014 m or less at 60 km. So the rays are right, and the stored depth is the whole error. Decal
+shaders need no change for precision, only the turned sky test and compare.
