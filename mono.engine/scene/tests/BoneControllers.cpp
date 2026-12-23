@@ -30,7 +30,7 @@
 #include <vector>
 
 TEST_SUITE_ID("engine.scene.bonecontrollers")
-TEST_DEPENDS("engine.core.kinematics")
+TEST_DEPENDS("engine.core.math.kinematics")
 
 using namespace engine;
 using Catch::Approx;

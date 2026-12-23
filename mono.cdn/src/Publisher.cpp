@@ -14,7 +14,9 @@
 #include <map>
 #include <set>
 #include <string>
+#include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace cdn {
@@ -161,6 +163,19 @@ namespace cdn {
 			return varied.contains(name) ? 1 : 0;
 		};
 
+		// A cell keeps its bundle and its proxy of every bake, and only those written
+		// last are downloaded with their neighbours. Without this they would bring
+		// every earlier one along.
+		std::map<std::string, std::pair<fs::file_time_type, std::string>> newest;
+		for (const fs::path &file : files) {
+			const std::string name = ContentName(contentDirectory, file);
+			std::string place = engine::assets::CellContentPlace(name);
+			if (place.empty()) continue;
+			std::pair written{fs::last_write_time(file, failure), name};
+			auto &held = newest[std::move(place)];
+			if (held.second.empty() || written > held) held = std::move(written);
+		}
+
 		std::vector<GroupCandidate> candidates;
 		std::vector<std::vector<std::byte>> samples;
 
@@ -207,9 +222,12 @@ namespace cdn {
 
 			const ContentHash root = manifest.AddAsset(name, engine::assets::KindOfName(name), chunks);
 
-			const std::string block = form == engine::assets::ContentForm::ACell
-										  ? engine::assets::CellBundleBlock(name)
-										  : std::string{};
+			std::string block = form == engine::assets::ContentForm::ACell
+									? engine::assets::CellBundleBlock(name)
+									: std::string{};
+			// An earlier bake's file is a group of its own.
+			const auto last = newest.find(engine::assets::CellContentPlace(name));
+			if (last != newest.end() && last->second.second != name) block = name;
 			candidates.push_back(
 				GroupCandidate{
 					.Root = root,

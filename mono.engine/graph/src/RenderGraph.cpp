@@ -354,9 +354,14 @@ namespace engine::graph {
 	}
 
 	ResourceId RenderGraph::AddResource(const ResourceDesc &desc) try {
+		// A buffer states its rows as a size, and is held to a byte limit instead.
+		const bool image = desc.Kind != ResourceKind::Buffer && desc.Kind != ResourceKind::Camera &&
+						   desc.Kind != ResourceKind::Entities;
+		const bool tooLong = image && desc.Width != 0 && desc.Height != 0 &&
+							 std::max(desc.Width, desc.Height) > MAXIMUM_IMAGE_EXTENT;
 		if (Resources.size() >= MAXIMUM_RESOURCES || !desc.Name.IsValid() || desc.Samples == 0 ||
 			desc.Depth == 0 || desc.Layers == 0 || desc.MipCount == 0 || desc.FirstMip > 31 ||
-			desc.MipCount > 32 - desc.FirstMip) {
+			desc.MipCount > 32 - desc.FirstMip || tooLong) {
 			return {};
 		}
 

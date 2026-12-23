@@ -97,6 +97,7 @@ namespace engine::render {
 			{RenderBoundary::WeatherShadow, "render.weather.shadow_rebuilds"},
 			{RenderBoundary::WeatherShadow, "render.weather.shadow_cache_hits"},
 			{RenderBoundary::WeatherShadow, "render.weather.shadow_staggered"},
+			{RenderBoundary::WeatherShadow, "render.weather.shadow_borrowed"},
 			{RenderBoundary::WeatherShadow, "render.weather.shadow_missing_fields"},
 			{RenderBoundary::WeatherShadow, "render.weather.shadow_refused_demands"},
 			{RenderBoundary::WeatherShadow, "render.weather.shadow_resource_refusals"},

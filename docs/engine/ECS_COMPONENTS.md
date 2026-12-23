@@ -226,7 +226,7 @@ state until v0.19.
 | `scene.AnimationClip` | 16 | 8 | yes | . | . | . | . | On an `Animation` instance: which asset or `AnimationBuffer` supplies the clip and which `Skeleton::Rig` its channels were authored against, so playing a fox's walk on a dragon is refusable. |
 | `scene.AnimationEvents` | 40 | 8 | yes | . | . | . | yes | The track clock's marker, loop and stop reports for the last tick, read by each script runtime with a cursor. Never saved. |
 | `scene.AnimationPreview` | 168 | 8 | . | . | . | . | yes | Resource: an editor's previewed animation tracks and the bone poses they produce in a world that does not tick. Never saved, replicated or observed. |
-| `scene.AnimationTrack` | 48 | 8 | yes | yes | . | . | . | One clip playing on one animator: its play head, speed, current and target weight, fade time and time left in the fade, loop count, priority, loop flag, blend mode, and whether it is running or stopping. |
+| `scene.AnimationTrack` | 48 | 8 | yes | . | . | . | . | One clip playing on one animator: its play head, speed, current and target weight, fade time and time left in the fade, loop count, priority, loop flag, blend mode, and whether it is running or stopping. |
 | `scene.AnimationTrackLayer` | 40 | 8 | yes | . | . | . | . | A track's optional bone mask (saved bone names and their revision) and sync group, on tracks that use either. |
 | `scene.Animator` | 16 | 8 | yes | yes | . | . | . | On an `Animator` instance: which rig it poses, whether the root channel moves the body and by how much, and whether the pose may be evaluated less often at distance. |
 | `scene.AnimatorSamples` | 56 | 8 | yes | . | . | . | yes | What each Animator read out of its clips this frame besides bones: named curves and how fast the clips travel. Never saved or sent. |
@@ -339,6 +339,7 @@ state until v0.19.
 | `scene.LODAuto` | 36 | 4 | yes | . | . | . | . | Automatically produced coarse mesh artifacts, their triangle ratios, generation strategy, level count, projected quad-area target, and optional final billboard texture. On a container its policy reaches every drawable descendant without a nearer row. |
 | `scene.LODCustom` | 36 | 4 | yes | . | . | . | . | Per-level authored mesh overrides and an optional final billboard texture. Nil fields inherit the matching `scene.LODAuto` field and valid fields take precedence. |
 | `scene.LODHider` | 4 | 4 | yes | yes | . | . | . | The distance from each view's eye past which an item is not drawn. Applies to every drawable below its holder unless a nearer row overrides; zero never hides. |
+| `scene.LODImpostor` | 4 | 4 | yes | yes | . | . | . | The distance at which an item's coarsest mesh hands over to an impostor drawn from it. Applies to every drawable below its holder unless a nearer row overrides; below zero never. |
 | `scene.LODSettings` | 12 | 4 | yes | . | . | . | . | Per-item LOD distance floors, inherited by drawable descendants. An all-zero row inherits the active view's default mesh LOD distances. |
 | `scene.LayeredShaders` | 120 | 8 | yes | . | . | . | yes | Per-world singleton holding the surfaces `ResolveMaterials` generates from layer stacks, and what each part's stack was built from. Derived and never saved. |
 | `scene.Light` | 28 | 4 | yes | yes | . | . | . | A point, spot or surface light: colour, brightness, range, cone angle, face and enabled flag. The client walks these rows and fills its lighting uniforms. |
@@ -636,4 +637,4 @@ state until v0.19.
 
 ---
 
-532 components registered by the engine, 0 without a description.
+533 components registered by the engine, 0 without a description.

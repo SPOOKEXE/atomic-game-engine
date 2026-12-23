@@ -1,0 +1,661 @@
+#include "impostor/ImpostorLibrary.hpp"
+
+#include "RendererState.hpp"
+#include "diagnostics/GpuTransfers.hpp"
+#include "presentation/GpuCommandIdentity.hpp"
+#include "resources/GpuHeap.hpp"
+
+#include <engine/core/Log.hpp>
+#include <engine/core/Profiling.hpp>
+
+#include <glm/common.hpp>
+#include <glm/geometric.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/matrix.hpp>
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <utility>
+
+namespace engine::render {
+	namespace {
+		// What an impostor has to reach to be shown.
+		constexpr float IMPOSTOR_LEAST_OUTLINE = 0.85f, IMPOSTOR_MOST_COLOUR = 0.05f;
+		// The same for its worst view. Thin bars that line up from one side and not
+		// from the next fail here: a lattice tower's worst is 0.69 and a bare tree's
+		// too, where crowns reach 0.84 and solids 0.92.
+		constexpr float IMPOSTOR_LEAST_VIEW = 0.78f;
+		// The shortest side of the squeezed box over the longest. A flatter mesh
+		// would have its angles bent too far.
+		constexpr float IMPOSTOR_FLATTEST = 1.0f / 8.0f;
+		// Frames after a bake before another recipe may start one, because the
+		// textures of a new place arrive a mip at a time.
+		constexpr uint64_t IMPOSTOR_REST_FRAMES = 120;
+		// Frames a half baked mesh waits for something to want it again.
+		constexpr uint64_t IMPOSTOR_WAIT_FRAMES = 30;
+		// Frames the working images outlive the last bake.
+		constexpr uint64_t IMPOSTOR_WORK_FRAMES = 240;
+		constexpr uint32_t IMPOSTOR_SIDE = IMPOSTOR_VIEWS * IMPOSTOR_TILE;
+		constexpr uint32_t IMPOSTOR_SHRINKS = std::bit_width(IMPOSTOR_SAMPLES);
+		// `IMPOSTOR_GAIN` of `impostor-common.glsl`.
+		constexpr float IMPOSTOR_GAIN = 2.0f;
+
+		constexpr SDL_GPUTextureUsageFlags IMPOSTOR_DRAWN =
+			SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+
+		// `Check` of `impostor-check.vert`.
+		struct ImpostorCheckUniforms {
+			glm::vec4 Columns{float(IMPOSTOR_VIEWS), 0.0f, 0.0f, 0.0f};
+			std::array<glm::vec4, IMPOSTOR_VIEWS> Eyes{};
+		};
+
+		uint64_t ImpostorBytes(uint32_t width, uint32_t height, uint32_t levels) {
+			uint64_t bytes = 0;
+			for (uint32_t level = 0; level < levels; ++level)
+				bytes += uint64_t(std::max(width >> level, 1u)) * std::max(height >> level, 1u) * 4;
+			return bytes;
+		}
+
+		SDL_GPUTexture *ImpostorImage(
+			SDL_GPUDevice *device,
+			SDL_GPUTextureFormat format,
+			SDL_GPUTextureUsageFlags usage,
+			uint32_t width,
+			uint32_t height,
+			uint32_t levels
+		) {
+			SDL_GPUTextureCreateInfo info{};
+			info.type = SDL_GPU_TEXTURETYPE_2D;
+			info.format = format;
+			info.usage = usage;
+			info.width = width;
+			info.height = height;
+			info.layer_count_or_depth = 1;
+			info.num_levels = levels;
+			return gpu::CreateTexture(device, &info);
+		}
+
+		void DropImage(SDL_GPUDevice *device, SDL_GPUTexture *&image) {
+			if (image != nullptr) gpu::ReleaseTexture(device, std::exchange(image, nullptr));
+		}
+
+		// Directions between the baked ones, spread over the whole sphere: each is
+		// near the middle of the three views that are mixed for it, which is where
+		// an impostor is at its worst.
+		std::array<ImpostorAxes, IMPOSTOR_VIEWS> ImpostorProbes() {
+			std::array<ImpostorAxes, IMPOSTOR_VIEWS> probes;
+			for (uint32_t probe = 0; probe < probes.size(); ++probe) {
+				const uint32_t column = probe % 4, row = probe / 4;
+				const glm::vec2 tile(column * 4 + 1 + row % 2, row * 4 + 1 + probe % 3);
+				probes[probe] =
+					ImpostorAxesAt(tile + glm::vec2(1.0f + float(probe % 2), 2.0f - float(probe % 2)) / 3.0f);
+			}
+			return probes;
+		}
+
+		float ImpostorLinear(uint8_t stored) {
+			const float value = float(stored) / 255.0f;
+			return value <= 0.04045f ? value / 12.92f : std::pow((value + 0.055f) / 1.055f, 2.4f);
+		}
+		float ImpostorShown(float linear) {
+			linear = std::clamp(linear, 0.0f, 1.0f);
+			return linear <= 0.0031308f ? linear * 12.92f : 1.055f * std::pow(linear, 1.0f / 2.4f) - 0.055f;
+		}
+	}
+
+	// --- Shapes and measures --------------------------------------------------
+
+	glm::vec4 ImpostorEye(const glm::mat4 &viewProjection) {
+		// The point whose clip place is nowhere but in depth, which is what the
+		// three rows without depth have in common.
+		const glm::dmat4 rows = glm::transpose(glm::dmat4(viewProjection));
+		const glm::dvec3 x(rows[0]), y(rows[1]), w(rows[3]);
+		const glm::dvec3 at =
+			-(rows[0].w * glm::cross(y, w) + rows[1].w * glm::cross(w, x) + rows[3].w * glm::cross(x, y));
+		const double flat = glm::dot(x, glm::cross(y, w));
+		const double length = glm::length(at);
+		if (std::abs(flat) > length * 1e-9) return glm::vec4(at / flat, 1.0);
+		const glm::dvec3 way = at / std::max(length, 1e-300);
+		return glm::vec4(glm::dot(way, glm::dvec3(rows[2])) > 0.0 ? -way : way, 0.0);
+	}
+
+	ImpostorAxes ImpostorAxesAt(glm::vec2 place) {
+		glm::vec2 square = place / float(IMPOSTOR_VIEWS - 1) * 2.0f - 1.0f;
+		const float height = 1.0f - std::abs(square.x) - std::abs(square.y);
+		// The corners fold under to the nadir.
+		if (height < 0.0f)
+			square = {
+				(1.0f - std::abs(square.y)) * (square.x < 0.0f ? -1.0f : 1.0f),
+				(1.0f - std::abs(square.x)) * (square.y < 0.0f ? -1.0f : 1.0f)
+			};
+		ImpostorAxes axes;
+		axes.Direction = glm::normalize(glm::vec3(square.x, height, square.y));
+		const glm::vec3 pole =
+			std::abs(axes.Direction.y) > 0.999f ? glm::vec3(0.0f, 0.0f, 1.0f) : glm::vec3(0.0f, 1.0f, 0.0f);
+		axes.Right = glm::normalize(glm::cross(pole, axes.Direction));
+		axes.Up = glm::cross(axes.Direction, axes.Right);
+		return axes;
+	}
+
+	ImpostorBox ImpostorBoxOf(const MeshTable &meshes, const MeshEntry &mesh) {
+		ImpostorBox box;
+		box.Centre = {mesh.Centre.X, mesh.Centre.Y, mesh.Centre.Z};
+		box.Half = {mesh.Extent.X, mesh.Extent.Y, mesh.Extent.Z};
+		const float longest = std::max({box.Half.x, box.Half.y, box.Half.z, 1e-4f});
+		box.Half = glm::max(box.Half, glm::vec3(longest * IMPOSTOR_FLATTEST));
+		// A packed mesh keeps no vertices here, so its box's corner stands in.
+		float furthest = 0.0f;
+		for (const assets::MeshVertex &vertex : meshes.HostVerticesOf(mesh)) {
+			const glm::vec3 at(vertex.Position[0], vertex.Position[1], vertex.Position[2]);
+			furthest = std::max(furthest, glm::length((at - box.Centre) / box.Half));
+		}
+		box.Half *= furthest > 0.0f ? furthest : std::sqrt(3.0f);
+		return box;
+	}
+
+	glm::mat4 ImpostorClip(const ImpostorBox &box, const ImpostorAxes &axes) {
+		glm::mat4 view(1.0f);
+		for (int column = 0; column < 3; ++column)
+			view[column] = {axes.Right[column], axes.Up[column], -0.5f * axes.Direction[column], 0.0f};
+		view[3] = {0.0f, 0.0f, 0.5f, 1.0f};
+		return glm::translate(glm::scale(view, 1.0f / box.Half), -box.Centre);
+	}
+
+	ImpostorMatch CompareImpostor(
+		std::span<const uint8_t> mesh, std::span<const uint8_t> impostor, uint32_t width, uint32_t height
+	) {
+		constexpr uint32_t BLOCK = 4;
+		size_t shared = 0, joined = 0;
+		double difference = 0.0;
+		float worst = 1.0f;
+		const std::array<std::span<const uint8_t>, 2> pictures{mesh, impostor};
+		for (uint32_t view = 0; view + height <= width; view += height) {
+			size_t sharedHere = 0, joinedHere = 0;
+			for (uint32_t block = 0; block < (height / BLOCK) * (height / BLOCK); ++block) {
+				const uint32_t left = view + block % (height / BLOCK) * BLOCK;
+				const uint32_t top = block / (height / BLOCK) * BLOCK;
+				std::array<glm::vec3, 2> sum{};
+				for (uint32_t pixel = 0; pixel < BLOCK * BLOCK; ++pixel) {
+					const size_t at = (size_t(top + pixel / BLOCK) * width + left + pixel % BLOCK) * 4;
+					const bool there = mesh[at + 3] >= 128, shown = impostor[at + 3] >= 128;
+					joinedHere += there || shown ? 1 : 0;
+					if (!there || !shown) continue;
+					++sharedHere;
+					for (size_t side = 0; side < 2; ++side) {
+						const uint8_t *const stored = &pictures[side][at];
+						const float share = IMPOSTOR_GAIN * 255.0f / float(stored[3]);
+						for (int channel = 0; channel < 3; ++channel)
+							sum[side][channel] += ImpostorShown(ImpostorLinear(stored[channel]) * share);
+					}
+				}
+				const glm::vec3 apart = glm::abs(sum[0] - sum[1]);
+				difference += (apart.x + apart.y + apart.z) / 3.0f;
+			}
+			if (joinedHere == 0) continue;
+			worst = std::min(worst, float(double(sharedHere) / double(joinedHere)));
+			shared += sharedHere;
+			joined += joinedHere;
+		}
+		if (shared == 0) return {};
+		return {float(double(shared) / double(joined)), worst, float(difference / double(shared))};
+	}
+
+	bool AcceptsImpostor(const ImpostorMatch &match) {
+		return match.Outline >= IMPOSTOR_LEAST_OUTLINE && match.Worst >= IMPOSTOR_LEAST_VIEW &&
+			   match.Colour <= IMPOSTOR_MOST_COLOUR;
+	}
+
+	void ImpostorColumn(SDL_GPURenderPass *pass, uint32_t column) {
+		constexpr uint32_t WIDE = IMPOSTOR_TILE * IMPOSTOR_SAMPLES;
+		const SDL_GPUViewport viewport{float(column * WIDE), 0.0f, float(WIDE), float(WIDE), 0.0f, 1.0f};
+		const SDL_Rect scissor{int(column * WIDE), 0, int(WIDE), int(WIDE)};
+		SDL_SetGPUViewport(pass, &viewport);
+		SDL_SetGPUScissor(pass, &scissor);
+	}
+
+	// --- What is asked for ----------------------------------------------------
+
+	void ImpostorLibrary::Begin(SDL_GPUDevice *device, uint64_t frame) {
+		Frame = frame;
+		Wanted.clear();
+		Stuck = false;
+		if (!std::exchange(Litter, false)) return;
+		for (auto &[key, entry] : Entries)
+			if (entry.State == Stage::Refused) DropAtlas(device, entry.Atlas);
+	}
+
+	const ImpostorAtlas *ImpostorLibrary::Find(uint64_t key, const MeshEntry &mesh) {
+		const auto found = Entries.find(key);
+		if (found == Entries.end()) return nullptr;
+		Entry &entry = found->second;
+		entry.Used = Frame;
+		return entry.Shown && entry.Mesh == mesh.Revision ? &entry.Atlas : nullptr;
+	}
+
+	void ImpostorLibrary::Want(ImpostorSubject subject) {
+		if (const auto found = Entries.find(subject.Key); found != Entries.end()) {
+			const Entry &entry = found->second;
+			const bool same = entry.Recipe == subject.Recipe && entry.Mesh == subject.Mesh->Revision;
+			const bool settled = entry.State == Stage::Accepted || entry.State == Stage::Refused;
+			if (settled && (same || Frame < entry.Settled + IMPOSTOR_REST_FRAMES)) return;
+		}
+		Wanted.push_back(std::move(subject));
+	}
+
+	bool ImpostorLibrary::Pending() const {
+		// `Step` also gives the working images back once they have rested.
+		return !Wanted.empty() || Fence != nullptr || Making != 0 || RowDepth != nullptr;
+	}
+
+	uint64_t ImpostorLibrary::WorkSignature() const {
+		return Making != 0 || Fence != nullptr || (!Wanted.empty() && !Stuck) ? Frame | 1 : 0;
+	}
+
+	size_t ImpostorLibrary::Ready() const {
+		return size_t(std::ranges::count(Entries, Stage::Accepted, [](const auto &entry) {
+			return entry.second.State;
+		}));
+	}
+
+	size_t ImpostorLibrary::Refused() const {
+		return size_t(std::ranges::count(Entries, Stage::Refused, [](const auto &entry) {
+			return entry.second.State;
+		}));
+	}
+
+	size_t ImpostorLibrary::Held() const {
+		return size_t(std::ranges::count_if(Entries, [](const auto &entry) {
+			return entry.second.Atlas.Colour != nullptr;
+		}));
+	}
+
+	uint64_t ImpostorLibrary::Bytes() const {
+		return Held() * 3 * ImpostorBytes(IMPOSTOR_SIDE, IMPOSTOR_SIDE, IMPOSTOR_LEVELS);
+	}
+
+	uint64_t ImpostorLibrary::WorkBytes() const {
+		if (RowDepth == nullptr) return 0;
+		constexpr uint32_t WIDE = IMPOSTOR_SIDE * IMPOSTOR_SAMPLES, HIGH = IMPOSTOR_TILE * IMPOSTOR_SAMPLES;
+		return 3 * ImpostorBytes(WIDE, HIGH, IMPOSTOR_SHRINKS) + ImpostorBytes(WIDE, HIGH, 1) +
+			   4 * ImpostorBytes(IMPOSTOR_SIDE, IMPOSTOR_TILE, 1);
+	}
+
+	const ImpostorMatch *ImpostorLibrary::MatchOf(uint64_t key) const {
+		const auto found = Entries.find(key);
+		if (found == Entries.end()) return nullptr;
+		const Stage stage = found->second.State;
+		return stage == Stage::Accepted || stage == Stage::Refused ? &found->second.Match : nullptr;
+	}
+
+	void ImpostorLibrary::Bind(SDL_GPURenderPass *pass, const ImpostorAtlas &atlas) const {
+		const std::array<SDL_GPUTextureSamplerBinding, 3> images{
+			{{atlas.Colour, Clamp}, {atlas.Surface, Clamp}, {atlas.Traits, Clamp}}
+		};
+		SDL_BindGPUFragmentSamplers(pass, 0, images.data(), Uint32(images.size()));
+	}
+
+	// --- Resources ------------------------------------------------------------
+
+	bool ImpostorLibrary::Load(RendererAccess::Impl &state) {
+		if (Tried) return CheckPipeline != nullptr && Clamp != nullptr;
+		Tried = true;
+		SDL_GPUSamplerCreateInfo sampler{};
+		sampler.min_filter = sampler.mag_filter = SDL_GPU_FILTER_LINEAR;
+		sampler.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_LINEAR;
+		sampler.address_mode_u = sampler.address_mode_v = sampler.address_mode_w =
+			SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+		sampler.max_lod = float(IMPOSTOR_LEVELS);
+		Clamp = SDL_CreateGPUSampler(state.Device, &sampler);
+
+		SDL_GPUShader *const vertex =
+			state.LoadShader("impostor-check.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 2);
+		SDL_GPUShader *const fragment =
+			state.LoadShader("impostor-check.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 0);
+		if (vertex != nullptr && fragment != nullptr) {
+			SDL_GPUColorTargetDescription colour{};
+			colour.format = IMPOSTOR_FORMATS[0];
+			SDL_GPUGraphicsPipelineCreateInfo info{};
+			info.vertex_shader = vertex;
+			info.fragment_shader = fragment;
+			info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+			info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+			info.target_info.color_target_descriptions = &colour;
+			info.target_info.num_color_targets = 1;
+			CheckPipeline = SDL_CreateGPUGraphicsPipeline(state.Device, &info);
+		}
+		state.Graphics.ReleaseShader(vertex);
+		state.Graphics.ReleaseShader(fragment);
+		if (CheckPipeline == nullptr || Clamp == nullptr) {
+			ENGINE_WARN("impostors: far meshes keep their coarsest level: {}", SDL_GetError());
+			return false;
+		}
+		return true;
+	}
+
+	bool ImpostorLibrary::LoadWork(RendererAccess::Impl &state) {
+		if (RowDepth != nullptr) return true;
+		constexpr uint32_t WIDE = IMPOSTOR_SIDE * IMPOSTOR_SAMPLES, HIGH = IMPOSTOR_TILE * IMPOSTOR_SAMPLES;
+		bool made = true;
+		for (size_t image = 0; image < RowImages.size(); ++image) {
+			RowImages[image] = ImpostorImage(
+				state.Device, IMPOSTOR_FORMATS[image], IMPOSTOR_DRAWN, WIDE, HIGH, IMPOSTOR_SHRINKS
+			);
+			made = made && RowImages[image] != nullptr;
+		}
+		for (SDL_GPUTexture **picture : {&MeshPicture, &ImpostorPicture}) {
+			*picture = ImpostorImage(
+				state.Device, IMPOSTOR_FORMATS[0], IMPOSTOR_DRAWN, IMPOSTOR_SIDE, IMPOSTOR_TILE, 1
+			);
+			made = made && *picture != nullptr;
+		}
+		SDL_GPUTransferBufferCreateInfo info{};
+		info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
+		info.size = 2 * IMPOSTOR_SIDE * IMPOSTOR_TILE * 4;
+		Readback = gpu::CreateTransferBuffer(state.Device, &info);
+		RowDepth = ImpostorImage(
+			state.Device, state.DepthFormat, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET, WIDE, HIGH, 1
+		);
+		if (made && Readback != nullptr && RowDepth != nullptr) return true;
+		ENGINE_WARN("impostors: no room to bake in: {}", SDL_GetError());
+		ReleaseWork(state.Device);
+		return false;
+	}
+
+	void ImpostorLibrary::ReleaseWork(SDL_GPUDevice *device) {
+		for (SDL_GPUTexture *&image : RowImages)
+			DropImage(device, image);
+		DropImage(device, RowDepth);
+		DropImage(device, MeshPicture);
+		DropImage(device, ImpostorPicture);
+		if (Fence != nullptr) SDL_ReleaseGPUFence(device, std::exchange(Fence, nullptr));
+		if (Readback != nullptr) gpu::ReleaseTransferBuffer(device, std::exchange(Readback, nullptr));
+	}
+
+	void ImpostorLibrary::DropAtlas(SDL_GPUDevice *device, ImpostorAtlas &atlas) {
+		for (SDL_GPUTexture **image : {&atlas.Colour, &atlas.Surface, &atlas.Traits})
+			DropImage(device, *image);
+	}
+
+	bool ImpostorLibrary::Room(SDL_GPUDevice *device) {
+		if (Held() < MAXIMUM_IMPOSTORS) return true;
+		const auto oldest = std::ranges::min_element(Entries, {}, [](const auto &entry) {
+			return entry.second.Atlas.Colour != nullptr ? entry.second.Used : UINT64_MAX;
+		});
+		if (oldest == Entries.end() || oldest->second.Used >= Frame) return false;
+		DropAtlas(device, oldest->second.Atlas);
+		Entries.erase(oldest);
+		return true;
+	}
+
+	// --- Baking ---------------------------------------------------------------
+
+	bool ImpostorLibrary::DrawRow(
+		SDL_GPUCommandBuffer *command,
+		const ImpostorSubject &subject,
+		const ImpostorBox &box,
+		std::span<const ImpostorAxes> axes
+	) {
+		std::array<SDL_GPUColorTargetInfo, 3> targets{};
+		for (size_t image = 0; image < targets.size(); ++image) {
+			targets[image].texture = RowImages[image];
+			targets[image].load_op = SDL_GPU_LOADOP_CLEAR;
+			targets[image].store_op = SDL_GPU_STOREOP_STORE;
+			targets[image].cycle = true;
+		}
+		SDL_GPUDepthStencilTargetInfo depth{};
+		depth.texture = RowDepth;
+		depth.clear_depth = 1.0f;
+		depth.load_op = SDL_GPU_LOADOP_CLEAR;
+		depth.store_op = SDL_GPU_STOREOP_DONT_CARE;
+		depth.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
+		depth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+		depth.cycle = true;
+		SDL_GPURenderPass *const pass =
+			SDL_BeginGPURenderPass(command, targets.data(), Uint32(targets.size()), &depth);
+		if (pass == nullptr) return false;
+		const bool drawn = subject.Draw(command, pass, box, axes);
+		SDL_EndGPURenderPass(pass);
+		if (!drawn) return false;
+		for (SDL_GPUTexture *const image : RowImages)
+			SDL_GenerateMipmapsForGPUTexture(command, image);
+		return true;
+	}
+
+	bool ImpostorLibrary::Bake(
+		RendererAccess::Impl &state, SDL_GPUCommandBuffer *command, const ImpostorSubject &subject
+	) {
+		Entry &entry = Entries[subject.Key];
+		ImpostorAtlas &atlas = entry.Atlas;
+		if (atlas.Colour == nullptr) {
+			const std::array<SDL_GPUTexture **, 3> images{&atlas.Colour, &atlas.Surface, &atlas.Traits};
+			for (size_t image = 0; image < images.size(); ++image)
+				*images[image] = ImpostorImage(
+					state.Device,
+					IMPOSTOR_FORMATS[image],
+					IMPOSTOR_DRAWN,
+					IMPOSTOR_SIDE,
+					IMPOSTOR_SIDE,
+					IMPOSTOR_LEVELS
+				);
+			if (atlas.Colour == nullptr || atlas.Surface == nullptr || atlas.Traits == nullptr) {
+				ENGINE_WARN("impostors: no room for an atlas: {}", SDL_GetError());
+				return false;
+			}
+		}
+		if (Row == 0) atlas.Box = ImpostorBoxOf(state.Meshes, *subject.Mesh);
+		std::array<ImpostorAxes, IMPOSTOR_VIEWS> axes;
+		for (uint32_t column = 0; column < IMPOSTOR_VIEWS; ++column)
+			axes[column] = ImpostorAxesAt({float(column), float(Row)});
+		if (!DrawRow(command, subject, atlas.Box, axes)) return false;
+		SDL_GPUCopyPass *const copy = SDL_BeginGPUCopyPass(command);
+		if (copy == nullptr) return false;
+		const std::array<SDL_GPUTexture *, 3> into{atlas.Colour, atlas.Surface, atlas.Traits};
+		for (size_t image = 0; image < into.size(); ++image) {
+			SDL_GPUTextureLocation from{}, to{};
+			from.texture = RowImages[image];
+			from.mip_level = IMPOSTOR_SHRINKS - 1;
+			to.texture = into[image];
+			to.y = Row * IMPOSTOR_TILE;
+			SDL_CopyGPUTextureToTexture(copy, &from, &to, IMPOSTOR_SIDE, IMPOSTOR_TILE, 1, false);
+		}
+		SDL_EndGPUCopyPass(copy);
+		if (++Row < IMPOSTOR_VIEWS) return true;
+		for (SDL_GPUTexture *const image : into)
+			SDL_GenerateMipmapsForGPUTexture(command, image);
+		entry.State = Stage::Checking;
+		Count(RenderCounter::ImpostorBakes, 1);
+		return true;
+	}
+
+	bool ImpostorLibrary::Check(SDL_GPUCommandBuffer *command, const ImpostorSubject &subject) {
+		const ImpostorAtlas &atlas = Entries[subject.Key].Atlas;
+		static const std::array<ImpostorAxes, IMPOSTOR_VIEWS> PROBES = ImpostorProbes();
+		if (!DrawRow(command, subject, atlas.Box, PROBES)) return false;
+		SDL_GPUCopyPass *const copy = SDL_BeginGPUCopyPass(command);
+		if (copy == nullptr) return false;
+		SDL_GPUTextureLocation from{}, to{};
+		from.texture = RowImages[0];
+		from.mip_level = IMPOSTOR_SHRINKS - 1;
+		to.texture = MeshPicture;
+		SDL_CopyGPUTextureToTexture(copy, &from, &to, IMPOSTOR_SIDE, IMPOSTOR_TILE, 1, false);
+		SDL_EndGPUCopyPass(copy);
+
+		SDL_GPUColorTargetInfo target{};
+		target.texture = ImpostorPicture;
+		target.load_op = SDL_GPU_LOADOP_CLEAR;
+		target.store_op = SDL_GPU_STOREOP_STORE;
+		SDL_GPURenderPass *const pass = SDL_BeginGPURenderPass(command, &target, 1, nullptr);
+		if (pass == nullptr) return false;
+		SDL_BindGPUGraphicsPipeline(pass, CheckPipeline);
+		Bind(pass, atlas);
+		ImpostorCheckUniforms uniforms;
+		for (size_t probe = 0; probe < PROBES.size(); ++probe)
+			uniforms.Eyes[probe] = glm::vec4(PROBES[probe].Direction, 0.0f);
+		SDL_PushGPUVertexUniformData(command, 0, &uniforms, sizeof(uniforms));
+		const ImpostorLookUniforms look;
+		SDL_PushGPUVertexUniformData(command, 1, &look, sizeof(look));
+		SDL_DrawGPUPrimitives(pass, 6, IMPOSTOR_VIEWS, 0, 0);
+		SDL_EndGPURenderPass(pass);
+		return true;
+	}
+
+	void ImpostorLibrary::Settle(RendererAccess::Impl &state) {
+		constexpr uint32_t PICTURE = IMPOSTOR_SIDE * IMPOSTOR_TILE * 4;
+		const auto found = Entries.find(Making);
+		if (Fence == nullptr) {
+			// The check was submitted with an earlier frame, so a command of its own
+			// reads what that one drew.
+			SDL_GPUCommandBuffer *const command = SDL_AcquireGPUCommandBuffer(state.Device);
+			if (command == nullptr) return;
+			SDL_GPUCopyPass *const copy = SDL_BeginGPUCopyPass(command);
+			if (copy == nullptr) {
+				SDL_CancelGPUCommandBuffer(command);
+				return;
+			}
+			for (const auto &[picture, offset] :
+				 {std::pair{MeshPicture, 0u}, std::pair{ImpostorPicture, PICTURE}}) {
+				SDL_GPUTextureRegion region{};
+				region.texture = picture;
+				region.w = IMPOSTOR_SIDE;
+				region.h = IMPOSTOR_TILE;
+				region.d = 1;
+				SDL_GPUTextureTransferInfo into{};
+				into.transfer_buffer = Readback;
+				into.offset = offset;
+				gpu::DownloadTexture(copy, &region, &into, PICTURE, "impostor check");
+			}
+			SDL_EndGPUCopyPass(copy);
+			Fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
+			if (Fence == nullptr) Abandon();
+			return;
+		}
+		if (!SDL_QueryGPUFence(state.Device, Fence)) return;
+		SDL_ReleaseGPUFence(state.Device, std::exchange(Fence, nullptr));
+		const auto *const bytes =
+			static_cast<const uint8_t *>(SDL_MapGPUTransferBuffer(state.Device, Readback, false));
+		if (bytes == nullptr || found == Entries.end()) {
+			if (bytes != nullptr) SDL_UnmapGPUTransferBuffer(state.Device, Readback);
+			Abandon();
+			return;
+		}
+		Entry &entry = found->second;
+		entry.Match =
+			CompareImpostor({bytes, PICTURE}, {bytes + PICTURE, PICTURE}, IMPOSTOR_SIDE, IMPOSTOR_TILE);
+		SDL_UnmapGPUTransferBuffer(state.Device, Readback);
+		const bool shown = AcceptsImpostor(entry.Match);
+		ENGINE_DEBUG(
+			"impostors: {} a mesh: outline {:.3f}, worst {:.3f}, colour {:.4f}",
+			shown ? "accepted" : "refused",
+			entry.Match.Outline,
+			entry.Match.Worst,
+			entry.Match.Colour
+		);
+		Answer(shown);
+	}
+
+	void ImpostorLibrary::Answer(bool shown) {
+		Entry &entry = Entries[Making];
+		entry.Settled = Frame;
+		entry.Shown = shown;
+		entry.State = shown ? Stage::Accepted : Stage::Refused;
+		Litter = Litter || !shown;
+		Making = 0;
+		Row = 0;
+	}
+
+	void ImpostorLibrary::Abandon() {
+		if (const auto found = Entries.find(Making); found != Entries.end())
+			found->second.State = Stage::Baking;
+		Making = 0;
+		Row = 0;
+	}
+
+	void ImpostorLibrary::Submitted(const void *command, bool reached) {
+		if (Recorded == nullptr || (command != nullptr && command != Recorded)) return;
+		Recorded = nullptr;
+		// What was drawn never arrived, so it is drawn again from the first row.
+		if (!reached) Abandon();
+	}
+
+	void ImpostorLibrary::Step(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command) {
+		if (Worked == Frame) return;
+		ENGINE_PROFILE_CAT("bake impostors", core::ProfileCategory::Render);
+		const auto making = Entries.find(Making);
+		if (Making != 0 && making == Entries.end()) Abandon();
+		// A drawn check is finished whether its mesh is still in view or not.
+		if (Making != 0 && making->second.State == Stage::Checking && Row > IMPOSTOR_VIEWS) {
+			Worked = MadeAt = Frame;
+			if (Recorded == nullptr) Settle(state);
+			return;
+		}
+		if (Wanted.empty()) {
+			if (RowDepth != nullptr && Frame > MadeAt + IMPOSTOR_WORK_FRAMES) {
+				Abandon();
+				ReleaseWork(state.Device);
+			}
+			return;
+		}
+		Stuck = !Load(state) || !LoadWork(state);
+		if (Stuck) return;
+		// What was started is finished first, while something still wants it. Another
+		// view of the frame may, or the next frame.
+		auto subject = std::ranges::find(Wanted, Making, &ImpostorSubject::Key);
+		if (Making != 0 && subject == Wanted.end() && Frame <= MadeAt + IMPOSTOR_WAIT_FRAMES) return;
+		if (Making == 0 || subject == Wanted.end()) {
+			Abandon();
+			subject = std::ranges::max_element(Wanted, {}, &ImpostorSubject::Worth);
+		}
+		Entry *entry = nullptr;
+		if (const auto found = Entries.find(subject->Key); found != Entries.end()) entry = &found->second;
+		const bool changed =
+			entry != nullptr && (entry->Recipe != subject->Recipe || entry->Mesh != subject->Mesh->Revision);
+		if (Making == 0 || changed) {
+			Stuck = (entry == nullptr || entry->Atlas.Colour == nullptr) && !Room(state.Device);
+			if (Stuck) return;
+			Entry &started = Entries[subject->Key];
+			started.State = Stage::Baking;
+			if (started.Mesh != subject->Mesh->Revision) started.Shown = false;
+			started.Recipe = subject->Recipe;
+			started.Mesh = subject->Mesh->Revision;
+			started.Used = Frame;
+			Making = subject->Key;
+			Row = 0;
+		}
+		Worked = MadeAt = Frame;
+		Recorded = GpuCommandIdentity(command);
+		const bool whole = Entries[Making].State == Stage::Checking;
+		const bool done = whole ? Check(command, *subject) : Bake(state, command, *subject);
+		if (!done) {
+			Answer(false);
+			return;
+		}
+		// One past the last row says the check is drawn too.
+		if (whole) ++Row;
+	}
+
+	void ImpostorLibrary::Release(SDL_GPUDevice *device) {
+		for (auto &[key, entry] : Entries)
+			DropAtlas(device, entry.Atlas);
+		Entries.clear();
+		Wanted.clear();
+		Making = 0;
+		Row = 0;
+		Recorded = nullptr;
+		ReleaseWork(device);
+		if (CheckPipeline != nullptr)
+			SDL_ReleaseGPUGraphicsPipeline(device, std::exchange(CheckPipeline, nullptr));
+		if (Clamp != nullptr) SDL_ReleaseGPUSampler(device, std::exchange(Clamp, nullptr));
+		Tried = false;
+	}
+
+	void ReleaseImpostors(RendererAccess::Impl &state) {
+		if (state.Impostors == nullptr) return;
+		state.Impostors->Release(state.Device);
+		state.Impostors.reset();
+	}
+
+	uint64_t ImpostorWorkSignature(const RendererAccess::Impl &state) {
+		return state.Impostors == nullptr ? 0 : state.Impostors->WorkSignature();
+	}
+}

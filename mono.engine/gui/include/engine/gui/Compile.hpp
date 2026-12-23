@@ -325,6 +325,8 @@ namespace engine::gui {
 			// Whether the collector was walked at all. One that is hidden keeps
 			// its signature and has no commands.
 			bool Painted = false;
+			// Whether this compile builds it again rather than keeping its commands.
+			bool Build = true;
 			size_t Elements = 0;
 			//@{
 			size_t FirstCommand = 0;

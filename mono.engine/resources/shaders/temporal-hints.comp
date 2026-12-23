@@ -16,6 +16,7 @@ layout(set = 0, binding = 1) uniform sampler2D opaqueImage;
 layout(set = 0, binding = 2) uniform sampler2D depthImage;
 layout(set = 0, binding = 3) uniform sampler2D velocityImage;
 layout(set = 0, binding = 4) uniform sampler2D previousSurface;
+layout(set = 0, binding = 5) uniform sampler2D markImage;
 // xy the motion, z 1 where the history belongs to something else, w translucency.
 layout(set = 1, binding = 0, rgba16f) uniform writeonly image2D hintsImage;
 // x the distance from the eye, y how far the surface around moved by itself, in
@@ -30,6 +31,8 @@ layout(set = 2, binding = 0) uniform Hints {
 	vec4 Size;
 	// xy the jitter in drawn pixels, z 1 with a history, w 1 with an opaque image.
 	vec4 Jitter;
+	// x 1 with a mark image.
+	vec4 Marked;
 } hints;
 
 // How much nearer something must have been last frame, as a part of the
@@ -112,5 +115,7 @@ void main() {
 		vec3 change = abs(all - solid);
 		translucent = smoothstep(0.01, 0.2, max(change.r, max(change.g, change.b)));
 	}
+	// What moves with no motion to follow says so itself.
+	if (hints.Marked.x > 0.5) translucent = max(translucent, clamp(texelFetch(markImage, pixel, 0).r, 0.0, 1.0));
 	imageStore(hintsImage, pixel, vec4(velocity, hidden, translucent));
 }

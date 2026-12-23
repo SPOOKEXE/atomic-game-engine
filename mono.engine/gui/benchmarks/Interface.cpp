@@ -1045,6 +1045,73 @@ namespace interface_bench {
 	}
 }
 
+namespace interface_bench {
+	// 100 signs in the world, each a panel with a title that fits itself and a line below.
+	// A frame gives one title another colour. The other 99 are kept, so what the row costs
+	// beyond the unchanged one is what a compile spends on collectors it does not build.
+	struct SignScenario {
+		static constexpr int COUNT = 100;
+		std::unique_ptr<Store> Data;
+		std::vector<Entity> Titles;
+		Compiled List;
+		int Step = 0;
+
+		explicit SignScenario(std::string_view name) {
+			EnsureRegistered();
+			Data = std::make_unique<Store>(name);
+			const Entity home = Data->CreateInstance(
+				engine::ecs::Classes::Find(engine::core::Name("Instance")), "StarterGui"
+			);
+			for (int index = 0; index < COUNT; index++) {
+				const Entity sign = Data->CreateInstance(GuiClass("BillboardGui"), "Sign");
+				Data->SetParent(sign, home);
+				SpatialCanvas canvas;
+				canvas.Kind = SpatialCanvasKind::Billboard;
+				canvas.Size = {200.0f, 80.0f};
+				Data->Set(sign, canvas);
+				const Entity panel = Data->CreateInstance(GuiClass("Frame"), "Panel");
+				Data->SetParent(panel, sign);
+				Require(Data->GetMutable<Element>(panel)).Size = engine::core::UDim2(1.0f, 0.0f, 1.0f, 0.0f);
+				for (const float top : {0.0f, 0.6f}) {
+					const Entity label = Data->CreateInstance(GuiClass("TextLabel"), "Text");
+					Data->SetParent(label, panel);
+					Element &shape = Require(Data->GetMutable<Element>(label));
+					shape.Position = engine::core::UDim2(0.0f, 0.0f, top, 0.0f);
+					shape.Size = engine::core::UDim2(1.0f, 0.0f, top == 0.0f ? 0.6f : 0.4f, 0.0f);
+					Label &text = Require(Data->GetMutable<Label>(label));
+					text.Text = top == 0.0f ? "Blacksmith " + std::to_string(index) : "Open until dusk";
+					text.Scaled = true;
+					if (top == 0.0f) Titles.push_back(label);
+				}
+			}
+			Frame(false);
+		}
+
+		bool Frame(bool changes) {
+			if (changes) {
+				Step++;
+				Require(Data->GetMutable<Label>(Titles[static_cast<size_t>(Step % COUNT)])).Color.R =
+					Step / COUNT % 2 == 0 ? 0.25f : 0.75f;
+			}
+			CompileRequest request;
+			request.Display = Display();
+			const bool rebuilt = List.Rebuild(*Data, request);
+			Consume(List.Commands().Commands.size());
+			return rebuilt;
+		}
+	};
+}
+
+BENCH("UI · 100 billboards, unchanged", 1) {
+	static SignScenario signs("gui_bench_signs_still");
+	Consume(signs.Frame(false));
+}
+
+BENCH("UI · 100 billboards, one changes colour", 1) {
+	static SignScenario signs("gui_bench_signs_one");
+	Consume(signs.Frame(true));
+}
+
 BENCH("UI · deep interface, unchanged", 1) {
 	Consume(Deep().Frame({}));
 }

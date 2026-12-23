@@ -664,6 +664,9 @@ TEST_CASE("a container's LOD and hide rows reach drawn descendants", "[render][p
 	// An edit on the non-drawable holder still reaches the row.
 	store.Set(model, scene::LODHider{60.0f});
 	CHECK(row().LodHideDistance == 60.0f);
+	CHECK(row().LodImpostorDistance == 0.0f);
+	store.Set(model, scene::LODImpostor{500.0f});
+	CHECK(row().LodImpostorDistance == 500.0f);
 
 	// Tree edits are answered from the damage pass without a rebuild: one outside
 	// every holder touches no row, and a move across a holder re-resolves only
@@ -686,6 +689,7 @@ TEST_CASE("a container's LOD and hide rows reach drawn descendants", "[render][p
 	CHECK(drawList->RowsRevision != steady);
 	CHECK(drawList->Instances.front().LodStrategyMode == scene::LodStrategy::None);
 	CHECK(drawList->Instances.front().LodHideDistance == 0.0f);
+	CHECK(drawList->Instances.front().LodImpostorDistance == 0.0f);
 
 	REQUIRE(store.SetParent(part, spawned));
 	REQUIRE(store.SetParent(spawned, model));

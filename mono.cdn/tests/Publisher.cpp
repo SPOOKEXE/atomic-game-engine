@@ -11,6 +11,7 @@
 
 #include <array>
 #include <cdn/Publisher.hpp>
+#include <chrono>
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
@@ -350,6 +351,40 @@ TEST_CASE("cells are downloaded with their neighbours and with nothing else", "[
 	};
 	CHECK(apart.size() == 6);
 	CHECK(manifest->Bundles().size() == 6);
+}
+
+TEST_CASE("an earlier bake of a cell is not downloaded with its neighbours", "[cdn][publisher]") {
+	Workspace workspace;
+	const std::string before = "cells/Town/0_0_0.ffffffffffffffff.acell";
+	const std::string now = "cells/Town/0_0_0.0000000000000001.acell";
+	const std::string beside = "cells/Town/1_0_0.0000000000000002.acell";
+	const std::string oldProxy = "cells/Town/0_0_0.near.ffffffffffffffff.amesh";
+	const std::string proxy = "cells/Town/0_0_0.near.0000000000000003.amesh";
+	const std::string farProxy = "cells/Town/0_0_0.far.0000000000000004.amesh";
+	for (const std::string &name : {before, now, beside, oldProxy, proxy, farProxy})
+		workspace.Add(name, "bytes of " + name);
+	// Written last, whatever its name sorts as.
+	const auto written = std::filesystem::last_write_time(workspace.Content() / now);
+	for (const std::string &name : {before, oldProxy})
+		std::filesystem::last_write_time(workspace.Content() / name, written - std::chrono::hours(1));
+	REQUIRE(cdn::Publish(workspace.Content(), workspace.Store(), Key()).has_value());
+	auto store = ChunkStore::Open(workspace.Store(), false);
+	REQUIRE(store.has_value());
+	SignatureBytes signature;
+	const auto manifest = store->ReadManifest(signature);
+	REQUIRE(manifest.has_value());
+	const auto bundleOf = [&](const std::string &name) {
+		const auto *const asset = manifest->Find(name);
+		REQUIRE(asset != nullptr);
+		return manifest->BundleFor(asset->Root);
+	};
+	CHECK(bundleOf(now) == bundleOf(beside));
+	CHECK(bundleOf(before) != bundleOf(now));
+	CHECK(bundleOf(proxy) == bundleOf(farProxy));
+	CHECK(bundleOf(oldProxy) != bundleOf(proxy));
+	// A world saved earlier can still have them.
+	CHECK(bundleOf(oldProxy) != nullptr);
+	CHECK(bundleOf(before) != nullptr);
 }
 
 TEST_CASE("every published asset is in exactly one bundle", "[cdn][publisher]") {

@@ -583,9 +583,9 @@ source-check: (build "sourcecheck")
         code=$?
         set -e
 
-        # The open findings on the three rules that gate, which is what the exit
+        # The open findings on the rules that gate, which is what the exit
         # status has to agree with.
-        gating=$(printf '%s\n' "$out" | awk '/^(ecs-copy|world-pointer|name-id) - / { total += $3 } END { print total + 0 }')
+        gating=$(printf '%s\n' "$out" | awk '/^(ecs-copy|world-pointer|name-id|unity-name|suite-id) - / { total += $3 } END { print total + 0 }')
 
         if [ -z "$want" ]; then
             if [ "$code" -ne 0 ] || printf '%s\n' "$out" | grep -q '^  open '; then
@@ -613,8 +613,8 @@ source-check: (build "sourcecheck")
     # A glob that matched nothing would leave `failures` at zero and print a
     # tick, which is the exact failure this recipe exists to refuse.
     count=$(find mono.tools/sourcecheck/tests/fixtures -mindepth 1 -maxdepth 1 -type d | wc -l)
-    if [ "$count" -lt 13 ]; then
-        echo "only $count fixture(s) under mono.tools/sourcecheck/tests/fixtures - there are thirteen."
+    if [ "$count" -lt 14 ]; then
+        echo "only $count fixture(s) under mono.tools/sourcecheck/tests/fixtures - there are fourteen."
         exit 1
     fi
     echo "-- sourcecheck fixtures ok - $count fixture(s)"
@@ -2507,6 +2507,18 @@ ray-lighting-bench samples="5":
     cmake --build --preset bench --target bench_render
     if ! SDL_VIDEO_DRIVER=offscreen timeout --foreground --kill-after=10s 180s ./.cache/build/bench/bench/bench_render --suite engine.render.bench.raylighting --samples {{samples}}; then
         echo "ray-lighting-bench failed or exceeded its 180s device deadline" >&2
+        exit 1
+    fi
+
+[group('bench-render')]
+[doc("Measure what a changing world costs the scene that rays meet.")]
+ray-arrival-bench samples="1":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_render
+    if ! SDL_VIDEO_DRIVER=offscreen timeout --foreground --kill-after=10s 180s ./.cache/build/bench/bench/bench_render --suite engine.render.bench.rayarrival --samples {{samples}}; then
+        echo "ray-arrival-bench failed or exceeded its 180s device deadline" >&2
         exit 1
     fi
 

@@ -25,6 +25,11 @@ namespace engine::render {
 
 	// Why words that came from outside are not one valid Vulkan 1.0 module of `stage`
 	// with `entryPoint` as its only entry point, or nothing.
+	//
+	// Files on disk are checked like those from a server: a downloaded game is files on
+	// disk. A baked program of 54 KB takes about 12 ms of processor time. If that comes
+	// to matter, keep the content hash of what passed, with the stage, entry point and
+	// validator version, in a place content cannot write to, and skip words found there.
 	std::optional<std::string> AdmitShaderModule(
 		std::span<const uint32_t> spirv, ShaderStage stage, std::string_view entryPoint = "main"
 	);

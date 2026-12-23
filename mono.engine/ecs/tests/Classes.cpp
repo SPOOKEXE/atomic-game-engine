@@ -85,6 +85,14 @@ TEST_CASE("creatability does not change virtual class ancestry", "[ecs]") {
 	CHECK(Classes::Describe(concrete).Kind == engine::ecs::ClassKind::Concrete);
 	CHECK(Classes::IsA(concrete, virtualBase));
 	CHECK(Classes::IsA(concrete, tree.Instance));
+
+	// A retired class still makes instances, and only it carries the note.
+	Classes::Retire(concrete, "Use test.VirtualBase.");
+	CHECK(Classes::Describe(concrete).Retired == "Use test.VirtualBase.");
+	CHECK_FALSE(Classes::Describe(concrete).StudioVisible);
+	CHECK(Classes::Describe(concrete).Creatable);
+	CHECK(Classes::Describe(virtualBase).Retired.empty());
+	Classes::Retire(ClassId{}, "Nothing to retire.");
 }
 
 TEST_CASE("a field property generates a conversion that reads and writes it", "[ecs]") {

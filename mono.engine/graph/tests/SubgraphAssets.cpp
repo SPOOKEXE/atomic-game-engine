@@ -1,6 +1,8 @@
 // Subgraphs as assets: what a composite may set, which version it was wired for, what
 // replacing one set with another touches, and what a published copy promises.
 
+#include "HostileSets.hpp"
+
 #include <engine/graph/SubgraphAssets.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -580,4 +582,19 @@ migrate 2 input "gone"
 		PipelineDocumentError error;
 		CHECK(Read(std::string("renderpipeline 4\n") + line, ignored, error) != Status::Ok);
 	}
+}
+
+TEST_CASE(
+	"the instances of a hostile set are counted no further than a frame holds", "[graph][subgraph][hostile]"
+) {
+	const PipelineSet before = test::MultiplyingSubgraphs(test::Handing::Nothing);
+	PipelineSet after = before;
+	after.Set(Name("main"), test::MultiplyingFrame(test::Handing::Nothing));
+	const auto instances = InstancesIn(after, Name("main"), *after.Find(Name("main")));
+	REQUIRE(instances.size() == RenderGraph::MAXIMUM_NODES);
+	CHECK(instances.front().Path == Name("t"));
+
+	const ReplacementPlan plan = PlanReplacement(before, after, Runs);
+	CHECK(plan.Changed == std::vector{Name("main")});
+	CHECK(plan.Refused == Name("main"));
 }

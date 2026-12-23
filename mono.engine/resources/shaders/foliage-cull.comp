@@ -63,7 +63,11 @@ void main() {
 	uint fade = 0u;
 	if (cull.Counts.w != 0u && away > end - band)
 		fade = uint(clamp((away - end + band) / band, 0.0, 1.0) * float(FOLIAGE_FADE_STEPS) + 0.5);
-	uint bucket = kind.Levels.y + min(level + cull.Counts.z, levels - 1u);
+	// An eye that skips levels skips meshes, and takes the impostor for a mesh
+	// only when it skips them all.
+	uint meshes = kind.Levels.z;
+	uint drawn = level >= meshes ? level : min(level + cull.Counts.z, (cull.Counts.z >= 4u ? levels : meshes) - 1u);
+	uint bucket = kind.Levels.y + drawn;
 	if (fade < FOLIAGE_FADE_STEPS) File(bucket, slot, work.x | fade << 20u);
 	if (fade != 0u && !last && end < hidden) File(bucket + 1u, slot, work.x | fade << 20u | 1u << 26u);
 }

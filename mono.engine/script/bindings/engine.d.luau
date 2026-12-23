@@ -3229,6 +3229,7 @@ declare extern type Folder extends Instance with
 	AutoLod2Ratio: number
 	AutoLod3Ratio: number
 	AutoLodEnabled: boolean
+	AutoLodImpostorDistance: number
 	AutoLodLevels: number
 	AutoLodStrategy: Enum_AutoMeshLODStrategy
 	AutoLodTargetQuadArea: number
@@ -3296,6 +3297,7 @@ declare extern type BasePart extends PVInstance with
 	AutoLod2Ratio: number
 	AutoLod3Ratio: number
 	AutoLodEnabled: boolean
+	AutoLodImpostorDistance: number
 	AutoLodLevels: number
 	AutoLodStrategy: Enum_AutoMeshLODStrategy
 	AutoLodTargetQuadArea: number
@@ -3363,6 +3365,7 @@ declare extern type Model extends PVInstance with
 	AutoLod2Ratio: number
 	AutoLod3Ratio: number
 	AutoLodEnabled: boolean
+	AutoLodImpostorDistance: number
 	AutoLodLevels: number
 	AutoLodStrategy: Enum_AutoMeshLODStrategy
 	AutoLodTargetQuadArea: number
@@ -3772,6 +3775,7 @@ declare extern type CloudCompute extends Instance with
 	WindSpeed: number
 end
 
+-- Deprecated. Kept for old saves and scripts. Use ShadowsEnabled, ShadowStrength, ShadowDistanceMetres, ShadowResolution, ShadowCascades and ShadowUpdateSeconds of CloudCompute.
 declare extern type CloudShadows extends Instance with
 	Cascades: number
 	DistanceMetres: number

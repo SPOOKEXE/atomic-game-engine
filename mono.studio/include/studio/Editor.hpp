@@ -6300,6 +6300,13 @@ namespace studio {
 		// level of detail.
 		bool ShowActiveLod = false;
 
+		// Whether impostors are coloured, and whether everything that has one is
+		// drawn as it. See `render::Renderer::SetImpostorView`.
+		//@{
+		bool TintImpostors = false;
+		bool ForceImpostors = false;
+		//@}
+
 		// Whether the viewport labels each character with its simulation tier,
 		// reason and step interval. A replica's labels come from its authority's
 		// rows; see `mono.studio/src/SimulationInspection.hpp`.

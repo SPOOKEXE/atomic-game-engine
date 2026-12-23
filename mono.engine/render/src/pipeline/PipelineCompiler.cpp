@@ -126,6 +126,7 @@ namespace engine::render {
 			static constexpr std::array made{
 				std::string_view("gbuffer"),
 				std::string_view("foliage"),
+				std::string_view("impostors"),
 				std::string_view("particle-meshes"),
 				std::string_view("depth-linearise"),
 				std::string_view("depth-validity"),
@@ -244,8 +245,10 @@ namespace engine::render {
 				if (node.Enabled && node.Kind == core::Name("upscale")) plan.Node = graph::NodeId{value};
 				if (node.Enabled &&
 					(node.Kind == core::Name("ray-trace") || node.Kind == core::Name("path-trace")))
-					plan.Settle =
-						std::max(plan.Settle, 2 * uint32_t(node.Integer(core::Name("history"), 32)));
+					// As far as the node itself takes the setting.
+					plan.Settle = std::max(
+						plan.Settle, 2 * std::clamp(node.Integer(core::Name("history"), 32), 1u, 256u)
+					);
 				if (node.Enabled && node.Kind == core::Name("deferred-lighting") &&
 					std::ranges::find(node.ReadPorts, core::Name("ray-visibility")) == node.ReadPorts.end())
 					plan.SunTraced = false;
@@ -842,6 +845,7 @@ namespace engine::render {
 				std::string_view("forward"),
 				std::string_view("gbuffer"),
 				std::string_view("foliage"),
+				std::string_view("impostors"),
 				std::string_view("particle-meshes"),
 				std::string_view("depth-peel"),
 				std::string_view("decals"),

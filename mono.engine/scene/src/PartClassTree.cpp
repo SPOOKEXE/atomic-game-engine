@@ -746,13 +746,15 @@ namespace engine::scene {
 			const ecs::ClassId cloudComputeClass = ecs::Classes::Register("CloudCompute", instance, cloud);
 			ecs::Classes::Alias("Clouds", cloudComputeClass);
 			ecs::Classes::Alias("CloudProcedural", cloudComputeClass);
-			// Retired: a cloud's shadows are properties of the cloud. Worlds and
-			// scripts that make this child still load, and `FoldCloudShadows` moves
-			// its settings to the cloud. Studio offers it no more.
+			// `FoldCloudShadows` moves the settings of this child to the cloud.
 			const std::array cloudShadows{ecs::Components::Of<CloudShadows>()};
 			const ecs::ClassId cloudShadowsClass =
 				ecs::Classes::Register("CloudShadows", instance, cloudShadows);
-			ecs::Classes::SetStudioVisible(cloudShadowsClass, false);
+			ecs::Classes::Retire(
+				cloudShadowsClass,
+				"Kept for old saves and scripts. Use ShadowsEnabled, ShadowStrength, ShadowDistanceMetres, "
+				"ShadowResolution, ShadowCascades and ShadowUpdateSeconds of CloudCompute."
+			);
 
 			const std::array volume{ecs::Components::Of<Volume>(), ecs::Components::Of<VolumeSource>()};
 			const ecs::ClassId volumeClass = ecs::Classes::Register("Volume", pvInstance, volume);

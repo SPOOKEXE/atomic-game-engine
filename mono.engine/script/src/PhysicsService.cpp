@@ -15,6 +15,7 @@
 
 #include "PhysicsServiceRows.hpp"
 
+#include <engine/core/FindName.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/CollisionGroups.hpp>
 #include <engine/script/BreakSignals.hpp>
@@ -134,9 +135,9 @@ namespace engine::script {
 			const std::string second = GroupName(call, 1);
 			const spatial::CollisionGroups &groups = scene::CollisionGroupsOf(call.World());
 			for (const std::string &name : {first, second})
-				if (groups.IndexOf(core::Name(name)) == spatial::NO_GROUP)
+				if (groups.IndexOf(core::FindName(name)) == spatial::NO_GROUP)
 					RaiseUnlessOk(call, scene::CollisionGroupStatus::Unknown, name);
-			call.ReturnBoolean(groups.Collidable(core::Name(first), core::Name(second)));
+			call.ReturnBoolean(groups.Collidable(core::FindName(first), core::FindName(second)));
 		}
 
 		// `PhysicsService.CollisionGroupCount`, read only.
