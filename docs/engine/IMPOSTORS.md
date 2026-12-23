@@ -21,7 +21,7 @@ Both properties are read the same way. 0 works the distance out, a number above 
 is metres, and -1 never does it. A distance on a part works without automatic LOD
 too.
 
-Worked out, a mesh changes over when it is no wider on the screen than 64 pixels
+Worked out, a mesh changes over when it is no wider on the screen than 48 pixels
 and than the square whose pixels are four for each triangle of its simplest level.
 So a crate of 156 triangles waits until it is 25 pixels wide.
 
@@ -84,25 +84,64 @@ so a mesh without a place keeps its simplest level. While something is baked, 21
 MiB more are held, and given back 240 frames later.
 
 Measured by `mono.engine/render/tests/impostor/ImpostorCost.cpp`: `dev` preset, RTX
-4090, 1920 by 1080, on a machine busy with other builds (load average 50 to 70).
-Triangles and draws are exact, times are not. Each row compares two runs with the
-GPU at the same clock.
+4090, 1920 by 1080, on a machine busy with other builds (load average 75 to 84). The
+same view is drawn without impostors and with them by turns, 180 frames each. Triangles
+and draws are exact. Times are the median, and the worst frame in brackets.
 
-| | without impostors | with them |
+| Camera view | without impostors | with them |
 |---|---|---|
-| 100,000 trees, camera pass, GPU | 6.18 ms | 0.67 ms |
-| 100,000 trees, sun shadow, GPU | 5.75 ms | 0.31 ms |
-| 10,000 parts of 20 meshes, triangles | 6,681,564 | 322,014 |
-| 10,000 parts, camera passes, GPU at a low clock | 6.3 ms | 2.7 ms |
-| 10,000 parts, camera passes, GPU at a high clock | 0.64 ms | 0.34 ms |
-| 10,000 parts, camera passes, CPU | 4.5 ms | 1.6 ms |
+| **100,000 trees of one kind** | | |
+| Triangles | 67,342,572 | 1,231,720 |
+| Draws | 14 | 16 |
+| Plants, GPU | 6.22 ms (7.02) | 0.74 ms (0.79) |
+| Sun shadow, GPU | 5.80 ms (6.56) | 0.34 ms (0.37) |
+| All passes, GPU | 12.5 ms (14.5) | 1.2 ms (1.4) |
+| Atlases | none | 16 MiB |
+| **10,000 parts of 20 meshes** | | |
+| Triangles | 6,681,564 | 335,450 |
+| Draws | 50 | 63 |
+| Camera passes, GPU | 5.10 ms (17.8) | 3.35 ms (7.7 at most) |
+| Camera passes, CPU | 6.0 ms | 1.8 ms |
+| All passes, GPU | 10.3 ms (28.5) | 9.1 ms (18.5) |
+| Atlases | none | 256 MiB |
 
-In the second scene 7,029 of the parts are impostors, in 16 draws, with 255 MiB of
-atlases. Only 16 of its 20 meshes can have an atlas at a time, so the others stay
-meshes.
+The GPU ran at a low clock for this scene, 390 MHz in the middle, so its times are longer
+than under load in a game. Compare the columns and not the numbers with other pages.
+
+In the second scene 7,027 of the parts are impostors, in 16 draws. Only 16 of its 20
+meshes can have an atlas at a time, so the others stay meshes. The shadows of parts are
+meshes in both columns, which is why the whole frame gains less than the camera.
+
+**One bake** of a tree with 8,986 triangles takes 19 frames, 124 ms when nothing waits
+between them. While it runs a frame takes 5.5 ms where it took 4.9 ms, and the worst frame
+18.5 ms where it was 16.5 ms. The bake itself is 0.08 ms on the GPU (0.68) and 0.09 ms on
+the CPU. The first bake after a start is no slower: its longest frame was 14.6 ms.
+
+**From how many triangles it pays**, counted in the simplest level, with ten thousand on
+the screen and the time of the camera passes on the GPU:
+
+| Triangles | Where it changes over: mesh, impostor | Three times as far: mesh, impostor |
+|---|---|---|
+| 24 | 0.13 ms, 0.14 ms | 0.10 ms, 0.02 ms |
+| 100 | 0.29 ms, 0.56 ms | 0.17 ms, 0.06 ms |
+| 196 | 0.64 ms, 0.78 ms | 0.32 ms, 0.14 ms |
+| 288 | 0.76 ms, 0.72 ms | 0.51 ms, 0.21 ms |
+| 784 | 1.59 ms, 0.59 ms | 1.05 ms, 0.27 ms |
+| 3,192 | 4.26 ms, 0.59 ms | 2.68 ms, 0.28 ms |
+
+So an impostor pays at once from about 300 triangles. Below that the mesh is as cheap or
+cheaper where they change over, by up to 0.03 ms a thousand, and the impostor is cheaper
+further out. For a mesh that is already coarse the gain is small, and `-1` keeps the
+place in memory for another.
 
 ## What is not there
 
+- The light and dark between leaves is softer than the mesh's. At 48 pixels a
+  leafy tree keeps about half of the contrast its mesh has inside a block of 4 by 4
+  pixels, a plain ring 0.7 to 0.9 of it. Mixing three views is the smaller part of
+  that: the nearest view alone brings half up to 0.57, but it lets a crate crawl 1.7
+  times as much as its mesh when one turns past it. Giving that view more weight does
+  the same, so the plain mix stays.
 - Shadows of parts, mirrors, doorways and the pictures inside a wormhole's mouth
   draw the mesh. Plants cast their impostor into the far sun map and their mesh
   into the near one.

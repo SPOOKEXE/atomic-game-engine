@@ -367,7 +367,7 @@ TEST_CASE("impostors stay within their memory, and the unused give way", "[rende
 				.LodImpostorDistance = 1.0f;
 	};
 	fill(0, MESHES);
-	// Two of them never get one while all are in view, so this never settles.
+	// Two of them never get one while all are in view.
 	stage.Draw();
 	for (int frame = 0; frame < 1200 && stage.Counts().Shown < MAXIMUM_IMPOSTORS; ++frame) {
 		stage.Draw();
@@ -377,6 +377,8 @@ TEST_CASE("impostors stay within their memory, and the unused give way", "[rende
 	for (int frame = 0; frame < 60; ++frame)
 		stage.Draw();
 	CHECK(stage.Library().Held() == MAXIMUM_IMPOSTORS);
+	// Those two do not keep a still picture being drawn again.
+	CHECK(stage.Library().WorkSignature() == 0);
 	CHECK(stage.Library().Bytes() <= uint64_t(256) << 20);
 	CHECK(stage.Library().WorkBytes() <= uint64_t(32) << 20);
 	// Every mesh is on the picture all the same.

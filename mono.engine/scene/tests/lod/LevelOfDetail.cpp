@@ -240,7 +240,8 @@ TEST_CASE("a level's mesh and triangles come from the base, the ratio or the cat
 TEST_CASE("an impostor takes over where the coarsest mesh's triangles are too small to see", "[scene][lod]") {
 	// Four pixels a triangle: a mesh of a hundred is twenty pixels across there.
 	CHECK(ImpostorPixels(100, 4.0f) == Catch::Approx(20.0f));
-	// Never wider than the picture has texels, and never nothing.
+	// Never wider than a picture looks right at, and never nothing.
+	CHECK(IMPOSTOR_PIXELS == 48.0f);
 	CHECK(ImpostorPixels(1'000'000, 4.0f) == IMPOSTOR_PIXELS);
 	CHECK(ImpostorPixels(0, 4.0f) == 1.0f);
 

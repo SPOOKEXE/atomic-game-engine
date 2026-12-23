@@ -160,7 +160,8 @@ namespace engine::render {
 		void Bind(SDL_GPURenderPass *pass, const ImpostorAtlas &atlas) const;
 
 		// Changes every frame while something is being baked, and zero otherwise,
-		// so a still picture is drawn again until its impostors are done.
+		// so a still picture is drawn again until its impostors are done. What has no
+		// place left does not count.
 		uint64_t WorkSignature() const;
 
 		// For panels and tests.
@@ -224,6 +225,9 @@ namespace engine::render {
 
 		std::unordered_map<uint64_t, Entry> Entries;
 		std::vector<ImpostorSubject> Wanted;
+		// Whether what is wanted cannot be made while the view stays as it is: every
+		// place is in use, or the device has no way to bake.
+		bool Stuck = false;
 		uint64_t Frame = 0;
 		// The frame `Step` last worked in: once a frame, however many views.
 		uint64_t Worked = 0;

@@ -100,10 +100,10 @@ four mesh levels. It does not use up a mesh level. An authored `Billboard` textu
 An impostor is chosen when both are true:
 
 1. The coarsest loaded mesh level has fewer pixels a triangle than its target, four by default.
-2. The mesh's sphere is no wider on screen than a tile, 64 pixels.
+2. The mesh's sphere is no wider on screen than 48 pixels. A tile has 64, but leafy crowns look too soft that large.
 
 Example (calculated): 10,000 triangles leave 1,250 at level three. Times four is 5,000 pixels, a 71 pixel square, so
-the 64 pixel limit decides. An authored distance replaces both tests. Size comes from the projection, not the
+the 48 pixel limit decides. An authored distance replaces both tests. Size comes from the projection, not the
 distance, so zoom and orthographic cameras are right. With no atlas yet, the coarsest mesh stays.
 
 - **Plants** keep the draft's path: `foliage-cull.comp` files them on the GPU. It picks by distance times a lens factor,

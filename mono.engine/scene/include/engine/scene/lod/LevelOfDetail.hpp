@@ -321,8 +321,9 @@ namespace engine::scene {
 	// Where a far mesh hands over to its impostor, a picture of it, for plants and
 	// parts alike.
 	//@{
-	// The most pixels an impostor is shown across, one for each of its texels.
-	inline constexpr float IMPOSTOR_PIXELS = 64.0f;
+	// The most pixels an impostor is shown across. It has 64 texels, but a crown
+	// of leaves that wide shows that its light and dark are softer than the mesh's.
+	inline constexpr float IMPOSTOR_PIXELS = 48.0f;
 	// The share of the distance the two are mixed over.
 	inline constexpr float IMPOSTOR_FADE = 0.12f;
 

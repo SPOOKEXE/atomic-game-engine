@@ -219,6 +219,7 @@ namespace engine::render {
 	void ImpostorLibrary::Begin(SDL_GPUDevice *device, uint64_t frame) {
 		Frame = frame;
 		Wanted.clear();
+		Stuck = false;
 		if (!std::exchange(Litter, false)) return;
 		for (auto &[key, entry] : Entries)
 			if (entry.State == Stage::Refused) DropAtlas(device, entry.Atlas);
@@ -248,7 +249,7 @@ namespace engine::render {
 	}
 
 	uint64_t ImpostorLibrary::WorkSignature() const {
-		return Making != 0 || Fence != nullptr || !Wanted.empty() ? Frame | 1 : 0;
+		return Making != 0 || Fence != nullptr || (!Wanted.empty() && !Stuck) ? Frame | 1 : 0;
 	}
 
 	size_t ImpostorLibrary::Ready() const {
@@ -595,7 +596,8 @@ namespace engine::render {
 			}
 			return;
 		}
-		if (!Load(state) || !LoadWork(state)) return;
+		Stuck = !Load(state) || !LoadWork(state);
+		if (Stuck) return;
 		// What was started is finished first, while something still wants it. Another
 		// view of the frame may, or the next frame.
 		auto subject = std::ranges::find(Wanted, Making, &ImpostorSubject::Key);
@@ -609,7 +611,8 @@ namespace engine::render {
 		const bool changed =
 			entry != nullptr && (entry->Recipe != subject->Recipe || entry->Mesh != subject->Mesh->Revision);
 		if (Making == 0 || changed) {
-			if ((entry == nullptr || entry->Atlas.Colour == nullptr) && !Room(state.Device)) return;
+			Stuck = (entry == nullptr || entry->Atlas.Colour == nullptr) && !Room(state.Device);
+			if (Stuck) return;
 			Entry &started = Entries[subject->Key];
 			started.State = Stage::Baking;
 			if (started.Mesh != subject->Mesh->Revision) started.Shown = false;

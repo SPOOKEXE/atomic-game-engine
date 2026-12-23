@@ -434,7 +434,7 @@ TEST_CASE(
 		REQUIRE(stage.Device.Render.AddMesh(core::Name(subject.Name), subject.Shape.Mesh));
 
 	constexpr std::array<float, 5> SIZES{64.0f, 48.0f, 32.0f, 16.0f, 8.0f};
-	constexpr std::array<float, 2> TURNED{64.0f, 32.0f};
+	constexpr std::array<float, 3> TURNED{64.0f, 48.0f, 32.0f};
 	for (const Subject &subject : subjects) {
 		stage.Focal = ImpostorStage::WIDE;
 		stage.Show(core::Name(subject.Name), true);
@@ -493,7 +493,7 @@ TEST_CASE(
 				std::printf(
 					"%s turning at %.0f px: %.2f\n", subject.Name, TURNED[size], drawn[size] / mesh[size]
 				);
-			CHECK(drawn[size] <= 1.6 * mesh[size]);
+			CHECK(drawn[size] <= 1.5 * mesh[size]);
 		}
 	}
 	CHECK(stage.Library().Ready() == 3);

@@ -33,6 +33,7 @@
 #include <memory>
 #include <span>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace engine::render {
@@ -227,6 +228,12 @@ namespace engine::render {
 			return MovedFrame != 0 && MovedFrame + 1 >= frame;
 		}
 
+		// The draws the device wrote for an eye of the last prepared view, as
+		// `SDL_GPUIndexedIndirectDrawCommand`, and how many. For tests.
+		std::pair<SDL_GPUBuffer *, uint32_t> DrawsOf(FoliageEye eye) const {
+			const Eye &own = Own.Eyes[size_t(eye)];
+			return {own.Arguments.Handle, uint32_t(own.Draws.size())};
+		}
 		const FoliageCounts &Counts() const {
 			return Last;
 		}
