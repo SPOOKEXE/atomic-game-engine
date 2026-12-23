@@ -54,6 +54,7 @@
 #include <engine/game/Play.hpp>
 #include <engine/net/Conditions.hpp>
 #include <engine/replication/Authority.hpp>
+#include <engine/replication/InputRepeats.hpp>
 #include <engine/replication/LinkHistory.hpp>
 #include <engine/replication/Prediction.hpp>
 #include <engine/replication/Protocol.hpp>
@@ -523,6 +524,8 @@ namespace studio {
 		engine::replication::Prediction Moves_;
 		// Sequence number of the newest move, one per replica tick.
 		uint64_t MoveSequence_ = 0;
+		// What a simulated network carries of them twice.
+		engine::replication::InputRepeats Repeats_;
 		// Replica tick the newest move was read on.
 		uint64_t MoveReadTick_ = 0;
 		// Each move applied to the authority and the authority tick it was

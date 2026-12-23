@@ -15,6 +15,7 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
+#include <engine/scene/portals/BodyIdentity.hpp>
 #include <engine/scene/portals/PortalTransfer.hpp>
 #include <engine/script/PortalObservation.hpp>
 #include <engine/script/PortalTransfer.hpp>
@@ -292,6 +293,70 @@ TEST_CASE(
 	for (int tick = 0; tick < 24; ++tick)
 		replayed.Tick(1.0f / 60);
 	replayed.Enter(replayed.Find(core::Name("destination")), [&](ecs::Store &store) {
+		CHECK(scene::PlayerCount(store) == 1);
+		CHECK(PortalTransferPlayer(store, id) != ecs::NULL_ENTITY);
+	});
+}
+
+TEST_CASE(
+	"a host that starts again replays decisions about bodies that other worlds named",
+	"[script][portal-transfer]"
+) {
+	Pair pair({}, false, PortalTransferDurability::RequirePrepareCommit);
+	const auto id = pair.Begin();
+	pair.Tick(8);
+	PortalTransferDecision decision;
+	pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
+		const auto pending = PortalTransferPendingDecisions(store);
+		REQUIRE(pending.size() == 1);
+		decision = pending.front();
+	});
+
+	// The scene is built again under a new session, and has named a body of its
+	// own before the journal is read.
+	const auto restart = [](world::Universe &worlds) {
+		for (const char *name : {"source", "destination"}) {
+			world::WorldSettings settings;
+			settings.Name = core::Name(name);
+			settings.TickRate = 60;
+			worlds.Enter(worlds.Create(settings), [&](ecs::Store &store, ecs::Scheduler &scheduler) {
+				store.AskHooks(core::HookConsumer::Host, core::HookFamily::Replication);
+				scene::InstallServices(store);
+				REQUIRE(ConfigurePortalTransfers(
+					store, 909, false, PortalTransferDurability::RequirePrepareCommit
+				));
+				RegisterTeleportAdmission(scheduler);
+				REQUIRE(scene::MintBodyIdentity(store).Key == scene::BodyKey{909, 1});
+			});
+		}
+	};
+	world::Universe several;
+	restart(several);
+	several.Enter(several.Find(core::Name("source")), [&](ecs::Store &store) {
+		PortalTransferDecision other = decision;
+		other.Receipt.Id.Sequence++;
+		other.Body.Key = {202, 7};
+		CHECK(RestorePortalTransferDecision(store, decision));
+		CHECK(RestorePortalTransferDecision(store, other));
+		CHECK(PortalTransferReceipts(store).size() == 2);
+		CHECK(scene::MintBodyIdentity(store).Key == scene::BodyKey{909, 2});
+		// A key this session gave is not given again.
+		PortalTransferDecision own = decision;
+		own.Receipt.Id.Sequence += 2;
+		own.Body.Key = {909, 40};
+		CHECK(RestorePortalTransferDecision(store, own));
+		CHECK(scene::MintBodyIdentity(store).Key == scene::BodyKey{909, 41});
+	});
+
+	world::Universe again;
+	restart(again);
+	again.Enter(again.Find(core::Name("source")), [&](ecs::Store &store) {
+		REQUIRE(RestorePortalTransferDecision(store, decision));
+		REQUIRE(MarkPortalTransferDurable(store, id, decision.Receipt.Fence.BaselineHash));
+	});
+	for (int tick = 0; tick < 24; ++tick)
+		again.Tick(1.0f / 60);
+	again.Enter(again.Find(core::Name("destination")), [&](ecs::Store &store) {
 		CHECK(scene::PlayerCount(store) == 1);
 		CHECK(PortalTransferPlayer(store, id) != ecs::NULL_ENTITY);
 	});

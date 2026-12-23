@@ -5,6 +5,7 @@
 #include <array>
 #include <bit>
 #include <cstddef>
+#include <limits>
 #include <type_traits>
 #include <utility>
 
@@ -120,6 +121,8 @@ namespace engine::replication {
 			return "disputed";
 		case MessageKind::Schemas:
 			return "schemas";
+		case MessageKind::InputsAgain:
+			return "inputs again";
 		}
 		return "?";
 	}
@@ -200,15 +203,44 @@ namespace engine::replication {
 	void WriteMessage(core::ByteWriter &writer, const Input &input) {
 		WriteFront(writer, MessageKind::Input);
 		writer.WriteUInt64(input.Tick);
+		writer.WriteUInt64(input.Sequence);
 		WriteBytes(writer, input.Bytes);
+	}
+
+	void WriteMessage(core::ByteWriter &writer, const InputsAgain &again) {
+		WriteFront(writer, MessageKind::InputsAgain);
+		writer.WriteUInt64(again.First);
+		writer.WriteUInt8(static_cast<uint8_t>(again.Inputs.size()));
+		writer.WriteUInt64(again.Inputs.empty() ? 0 : again.Inputs.front().Tick);
+		// A held key makes the same input every tick, so each is written as the
+		// bytes in the middle that the one before it does not have.
+		std::span<const std::byte> before;
+		uint64_t tick = again.Inputs.empty() ? 0 : again.Inputs.front().Tick;
+		for (const Input &input : again.Inputs) {
+			const std::span<const std::byte> bytes = input.Bytes;
+			const size_t shared = std::min(before.size(), bytes.size());
+			size_t front = 0;
+			while (front < shared && before[front] == bytes[front])
+				front++;
+			size_t back = 0;
+			while (back < shared - front &&
+				   before[before.size() - 1 - back] == bytes[bytes.size() - 1 - back])
+				back++;
+			writer.WriteUInt16(static_cast<uint16_t>(input.Tick - tick));
+			writer.WriteUInt8(static_cast<uint8_t>(bytes.size()));
+			writer.WriteUInt8(static_cast<uint8_t>(front));
+			writer.WriteUInt8(static_cast<uint8_t>(back));
+			writer.WriteRaw(bytes.data() + front, bytes.size() - front - back);
+			before = bytes;
+			tick = input.Tick;
+		}
 	}
 
 	std::optional<MessageKind> PeekMessageKind(std::span<const std::byte> message) {
 		core::ByteReader reader(message);
 		const uint16_t version = reader.ReadUInt16();
 		const uint8_t kind = reader.ReadUInt8();
-		if (reader.Failed() || version != PROTOCOL_VERSION ||
-			kind > static_cast<uint8_t>(MessageKind::Schemas)) {
+		if (reader.Failed() || version != PROTOCOL_VERSION || kind >= MESSAGE_KINDS) {
 			return std::nullopt;
 		}
 		return static_cast<MessageKind>(kind);
@@ -284,7 +316,7 @@ namespace engine::replication {
 		}
 
 		const uint8_t kind = reader.ReadUInt8();
-		if (reader.Failed() || kind > static_cast<uint8_t>(MessageKind::Schemas)) {
+		if (reader.Failed() || kind >= MESSAGE_KINDS) {
 			return false;
 		}
 
@@ -398,10 +430,46 @@ namespace engine::replication {
 
 		case MessageKind::Input:
 			read.Input.Tick = reader.ReadUInt64();
+			read.Input.Sequence = reader.ReadUInt64();
 			if (reader.Failed() || !ReadBytes(reader, read.Input.Bytes)) {
 				return false;
 			}
 			break;
+
+		case MessageKind::InputsAgain: {
+			InputsAgain &again = read.InputsAgain;
+			again.First = reader.ReadUInt64();
+			const uint8_t count = reader.ReadUInt8();
+			uint64_t tick = reader.ReadUInt64();
+			if (reader.Failed() || count < 2 || count > MAXIMUM_REPEATED_INPUTS || again.First == 0 ||
+				again.First > std::numeric_limits<uint64_t>::max() - count) {
+				return false;
+			}
+			again.Inputs.resize(count);
+			std::span<const std::byte> before;
+			for (size_t index = 0; index < count; index++) {
+				Input &input = again.Inputs[index];
+				const uint16_t later = reader.ReadUInt16();
+				const size_t size = reader.ReadUInt8();
+				const size_t front = reader.ReadUInt8();
+				const size_t back = reader.ReadUInt8();
+				if (reader.Failed() || size > MAXIMUM_REPEATED_INPUT_BYTES || front > before.size() ||
+					back > before.size() - front || front + back > size ||
+					later > std::numeric_limits<uint64_t>::max() - tick || (index == 0 && later != 0)) {
+					return false;
+				}
+				tick += later;
+				input.Tick = tick;
+				input.Sequence = again.First + index;
+				input.Bytes.resize(size);
+				std::ranges::copy(before.first(front), input.Bytes.begin());
+				std::ranges::copy(before.last(back), input.Bytes.end() - static_cast<ptrdiff_t>(back));
+				const size_t middle = size - front - back;
+				if (middle > 0 && !reader.ReadRaw(input.Bytes.data() + front, middle)) return false;
+				before = input.Bytes;
+			}
+			break;
+		}
 
 		case MessageKind::Applied:
 			read.Applied.Tick = reader.ReadUInt64();
