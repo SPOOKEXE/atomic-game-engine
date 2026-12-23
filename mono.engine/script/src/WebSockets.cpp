@@ -1,6 +1,7 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/script/Runtime.hpp>
 #include <engine/script/WebSockets.hpp>
 
 #include <utility>
@@ -31,12 +32,10 @@ namespace engine::script {
 			return value;
 		}
 
-		ecs::Entity MakeSocketInstance(ecs::Store &store, std::string_view className, bool local) {
+		ecs::Entity MakeSocketInstance(ecs::Store &store, std::string_view className) {
 			const ecs::ClassId made = ecs::Classes::Find(core::Name(className));
-			const ecs::Entity instance = local ? store.CreatePredictedInstance(made, className)
-											   : store.CreateInstance(made, className);
+			const ecs::Entity instance = store.CreateInstance(made, className);
 			if (instance == ecs::NULL_ENTITY) return instance;
-			if (local) store.Set(instance, ecs::ClientLocal{});
 			// A copy would show a connection it does not have.
 			store.Set(instance, ecs::NotArchivable{});
 			return instance;
@@ -51,8 +50,8 @@ namespace engine::script {
 		}
 	}
 
-	void WebSockets::SetFactory(WebSocketBridgeFactory factory) {
-		Factory = std::move(factory);
+	void WebSockets::SetFactory(WebSocketBridgeFactory factory, const HostRole &role) {
+		Factory = role.Server && !role.Client ? std::move(factory) : WebSocketBridgeFactory{};
 	}
 
 	WebSocketBridge *WebSockets::Bridge() {
@@ -61,27 +60,27 @@ namespace engine::script {
 	}
 
 	ecs::Entity
-	WebSockets::AddSocket(ecs::Store &store, const Owner &owner, WebSocketHandle handle, WebSocket shown) {
-		const ecs::Entity instance = MakeSocketInstance(store, "WebSocket", owner.Local);
+	WebSockets::AddSocket(ecs::Store &store, ecs::Entity source, WebSocketHandle handle, WebSocket shown) {
+		const ecs::Entity instance = MakeSocketInstance(store, "WebSocket");
 		if (instance == ecs::NULL_ENTITY) {
 			Sockets->Close(handle, TRY_AGAIN_LATER, "the world is full");
 			return instance;
 		}
 		store.Set(instance, std::move(shown));
-		Records.emplace(handle, Record{.Instance = instance, .Belongs = owner});
+		Records.emplace(handle, Record{.Instance = instance, .Source = source});
 		ByInstance.emplace(instance, handle);
 		return instance;
 	}
 
 	ecs::Entity
-	WebSockets::AddServer(ecs::Store &store, const Owner &owner, WebSocketHandle handle, uint16_t port) {
-		const ecs::Entity instance = MakeSocketInstance(store, "WebSocketServer", owner.Local);
+	WebSockets::AddServer(ecs::Store &store, ecs::Entity source, WebSocketHandle handle, uint16_t port) {
+		const ecs::Entity instance = MakeSocketInstance(store, "WebSocketServer");
 		if (instance == ecs::NULL_ENTITY) {
 			Sockets->CloseServer(handle);
 			return instance;
 		}
 		store.Set(instance, WebSocketServer{port});
-		Records.emplace(handle, Record{.Instance = instance, .Belongs = owner, .Server = true});
+		Records.emplace(handle, Record{.Instance = instance, .Source = source, .Server = true});
 		ByInstance.emplace(instance, handle);
 		return instance;
 	}
@@ -124,7 +123,7 @@ namespace engine::script {
 	void WebSockets::CloseOwned(ecs::Store &store, const std::function<bool(ecs::Entity)> &stopped) {
 		std::vector<WebSocketHandle> servers;
 		for (auto &[handle, record] : Records) {
-			if (!stopped(record.Belongs.Source)) continue;
+			if (!stopped(record.Source)) continue;
 			CloseRecord(store, handle, record, GOING_AWAY, "the script stopped");
 			if (record.Server) servers.push_back(handle);
 		}
@@ -174,7 +173,7 @@ namespace engine::script {
 				const ecs::Entity listener = server->second.Instance;
 				const ecs::Entity peer = AddSocket(
 					store,
-					server->second.Belongs,
+					server->second.Source,
 					event.Socket,
 					{.State = WebSocketState::Open,
 					 .Url = std::move(event.Target),

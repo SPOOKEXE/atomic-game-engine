@@ -108,7 +108,10 @@ namespace {
 		std::unique_ptr<script::Runtime> Runtime;
 		Language Which;
 
-		explicit World(Language language, bool allowed = true) : Which(language) {
+		explicit World(
+			Language language, bool allowed = true, script::HostRole role = script::HostRole::OfServer()
+		)
+			: Which(language) {
 			// Each Luau chunk has its own globals. What the chunks here share is
 			// a module's table, read into locals before each and stored after.
 			scene::InstallServices(Store);
@@ -119,6 +122,7 @@ namespace {
 			REQUIRE(Store.SetParent(kit, scene::WorkspaceOf(Store)));
 
 			script::RuntimeLimits limits;
+			limits.Role = role;
 			if (allowed) limits.WebSockets = [line = Line] { return std::make_unique<PlayedBridge>(line); };
 			Runtime = script::MakeRuntime(Store, language, limits);
 			REQUIRE(Runtime != nullptr);
@@ -473,6 +477,18 @@ TEST_CASE("a socket a host did not allow is refused with the reason", "[script][
 		size_t held = 0;
 		world.Store.Each<const script::WebSocket>([&](ecs::Entity, const script::WebSocket &) { held++; });
 		CHECK(held == 0);
+	}
+
+	// A player's machine opens none, even when its host passes the bridge. A
+	// single-player run is one too.
+	for (const script::HostRole role : {script::HostRole::OfClient(), script::HostRole::OfBoth()}) {
+		World client(language, true, role);
+		for (const char *call : {"Connect('ws://127.0.0.1:1/')", "Listen(0)"}) {
+			const std::string why = client.Refusal(luauService + ":" + call, jsService + "." + call);
+			CHECK(why.find("only a server's scripts have WebSockets") != std::string::npos);
+		}
+		client.Beat();
+		CHECK((client.Line->Alive == 0 && client.Line->Connects.empty() && client.Line->Listens.empty()));
 	}
 
 	World world(language);

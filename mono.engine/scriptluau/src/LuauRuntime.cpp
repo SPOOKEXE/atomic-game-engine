@@ -877,7 +877,7 @@ namespace engine::script {
 		bounds->Context.NodeGraphSource = limits.NodeGraphs;
 		bounds->Context.Compute = ComputeEndpoint();
 		bounds->Context.DataLifecycle = limits.DataLifecycle;
-		bounds->Context.Sockets.SetFactory(limits.WebSockets);
+		bounds->Context.Sockets.SetFactory(limits.WebSockets, limits.Role);
 		bounds->Context.Profiler = &ScriptProfile;
 		bounds->Context.ModuleHost = limits.Modules;
 		bounds->Context.BareChunkNames = limits.BareChunkNames;

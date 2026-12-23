@@ -587,8 +587,9 @@ namespace studio {
 		// Normal Studio launches leave this false and retain their normal worlds.
 		bool DataFactory = false;
 
-		// The WebSockets a game's scripts may open while it runs or plays here.
-		// None by default. Plugins and the command bar have none.
+		// The WebSockets a game's server scripts may open while it runs or plays
+		// here. None by default. Play's clients, plugins and the command bar have
+		// none.
 		engine::game::WebSocketAccess WebSockets;
 
 		// How many viewport panels are open at start-up, counting the main one.

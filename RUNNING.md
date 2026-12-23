@@ -290,8 +290,9 @@ the world must look for what is already there.
 
 ### Let game scripts use WebSockets
 
-Scripts can open no socket until the person running the program allows it. The
-server, the client and Studio take the same three options:
+Only server scripts have WebSockets, and they can open none until the person
+running the program allows it. The server takes these three options, and so does
+Studio for the server side of Run and Play. The client has none:
 
 | Flag | Setting | Purpose |
 |---|---|---|

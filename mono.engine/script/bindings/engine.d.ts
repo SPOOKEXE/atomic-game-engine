@@ -6457,7 +6457,7 @@ declare interface HttpService {
 
 // WebSockets to and from outside the engine. `docs/engine/SCRIPT_WEBSOCKETS.md`.
 //
-// **Refused unless the person running the program allows it** with
+// **Server scripts only, and refused unless the person running it allows it** with
 // `--websocket-connect HOST:PORT` and `--websocket-listen PORT`. `ws://` only.
 declare interface WebSocketService {
 	// Starts a connection. Throws when the host does not allow it, or the URL is
