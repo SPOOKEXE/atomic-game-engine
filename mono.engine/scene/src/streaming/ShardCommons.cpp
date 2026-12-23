@@ -186,7 +186,7 @@ namespace engine::scene {
 			Stamp(commons, known->second);
 			if (!isNew) return;
 			commons.Order.push_back(IndexOf(row));
-			if (store.Has<Motion>(row)) commons.Movers.push_back(IndexOf(row));
+			if (store.Has<Motion>(row) || store.Has<Simulated>(row)) commons.Movers.push_back(IndexOf(row));
 			for (const ecs::ComponentId id : store.ComponentsOf(row)) {
 				if (!IsCopiedComponent(id.Index) || id == ecs::Components::Of<Transform>() ||
 					id == ecs::Components::Of<Motion>())

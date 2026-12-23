@@ -435,7 +435,7 @@ state until v0.19.
 | `scene.ShapedColliders` | 248 | 8 | yes | . | . | . | yes | Resource: the colliders whose shape is built from an editable mesh, and the geometry wanted as a compound, kept from what changed. Derived from the colliders. Never saved or sent. |
 | `scene.ShardBirth` | 4 | 4 | yes | yes | . | . | yes | On a `Player` of a distributed world from the end of one character until the next one stands: how far the way over the home shard is, which makes it. Saved and never sent to a client. |
 | `scene.ShardCommons` | 376 | 8 | yes | . | . | . | . | Resource: the instances outside cells and the players this shard tells the others about, and what changed of them. Neither saved nor sent. |
-| `scene.ShardGhost` | 8 | 4 | yes | yes | . | . | . | On every instance of a copy that a shard holds of what is past its border: the shard that has the real one. Saved and never sent. |
+| `scene.ShardGhost` | 12 | 4 | yes | yes | . | . | . | On every instance of a copy that a shard holds of what is past its border: the shard that has the real one. Saved and never sent. |
 | `scene.ShardGuest` | 24 | 8 | yes | yes | . | . | . | On the root of a subtree another shard simulates here because it touches bodies of this shard. It goes home once it has touched none of them for a second. |
 | `scene.ShardNeighbours` | 104 | 8 | yes | . | . | . | . | Resource: what a shard last told and heard from each of its neighbours about what is near the border. Neither saved nor sent. |
 | `scene.ShardPassenger` | 88 | 8 | yes | yes | . | . | yes | On a `Player` in a shard: the secret its client claims it with in the next shard, whether the client can go there yet, and the last input it had. Saved and never sent. |

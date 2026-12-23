@@ -5,6 +5,7 @@
 
 #include <engine/ecs/Attributes.hpp>
 #include <engine/scene/Chat.hpp>
+#include <engine/scene/characters/CharacterState.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/streaming/ShardBirths.hpp>
@@ -86,6 +87,9 @@ local function watch(player)
 		if not character:FindFirstChild("Humanoid") then script.Parent:SetAttribute("fault", true) end
 		births += 1
 		script.Parent:SetAttribute("births", births)
+		character.Humanoid.Died:Connect(function()
+			script.Parent:SetAttribute("deaths", (script.Parent:GetAttribute("deaths") or 0) + 1)
+		end)
 	end)
 end
 for _, player in Players:GetPlayers() do watch(player) end
@@ -95,8 +99,20 @@ Players.PlayerAdded:Connect(watch)
 	// Outside cells: what a game does to every new character before its first wait.
 	constexpr std::string_view DRESS = R"(
 local Players = game:GetService("Players")
+local board = game:GetService("ReplicatedStorage").Board
+local function count(what)
+	board:SetAttribute(what, (board:GetAttribute(what) or 0) + 1)
+end
 local function watch(player)
+	player.CharacterRemoving:Connect(function(character)
+		if character ~= player.Character then count("fault") end
+		count("removed")
+	end)
 	player.CharacterAdded:Connect(function(character)
+		character.Humanoid.Died:Connect(function()
+			if character.Humanoid.Health > 0 or character.Parent == nil then count("fault") end
+			count("died")
+		end)
 		local life = (player:GetAttribute("Life") or 0) + 1
 		player:SetAttribute("Life", life)
 		character:SetAttribute("Life", life)
@@ -209,6 +225,16 @@ body:SetAttribute("Starts", (body:GetAttribute("Starts") or 0) + 1)
 						systems.Add("test.scripts", ecs::Phase::Simulation, [runtime](Store &live) {
 							std::vector<Entity> spawned;
 							(void)scene::UpdateRespawns(live, spawned);
+							// What the controller's step says of who has no health.
+							scene::BeginCharacterStateTick(live);
+							std::vector<Entity> dead;
+							live.Each<const scene::Humanoid>([&](Entity row, const scene::Humanoid &human) {
+								if (human.Health <= 0.0f && !scene::IsGhost(live, row)) dead.push_back(row);
+							});
+							for (const Entity row : dead)
+								scene::CommitCharacterState(
+									live, row, Name(scene::DEAD_STATE), 0.0f, 0, 0.0f
+								);
 							(void)runtime->UpdateScripts();
 							if (!runtime->Heartbeat(live.Time().Delta))
 								WARN(live.Name() << ": " << runtime->LastError());
@@ -753,4 +779,138 @@ TEST_CASE("a script asks for a character in any shard", "[game][shards][scriptin
 		CHECK(Number(store, scene::CharacterOf(store, ann), "Starts") == 1.0);
 		return true;
 	});
+}
+
+TEST_CASE("the game hears each death once, wherever the character is", "[game][shards][scripting]") {
+	const uint32_t shards = GENERATE(1u, 2u);
+	INFO(shards << " shards");
+	Game game(shards);
+	const size_t last = shards - 1;
+	game.Tick(5);
+	game.Join(0, "ann", -25.0f);
+	const Entity ann = game.Players["ann"];
+	(void)game.Town.In(0, [&](Store &store) {
+		Set(store, ann, "RespawnTime", 0.05f);
+		return true;
+	});
+	const auto run = [&](std::string_view source) {
+		return game.Town.In(0, [&](Store &) {
+			return game.Runtimes[0]->Run(source) ? std::string() : game.Runtimes[0]->LastError();
+		});
+	};
+	// In the shard that has her, once she is in one.
+	const auto withAnn = [&](const auto &body) {
+		for (int tick = 0; tick < 30; tick++) {
+			if (const size_t at = game.Of("ann"); at < shards)
+				return game.Town.In(at, [&](Store &store) { return body(store); });
+			game.Tick();
+		}
+		FAIL("she is in no shard");
+		return false;
+	};
+	const auto ready = [&](size_t to) {
+		(void)withAnn([&](Store &store) {
+			scene::ShardPassenger passenger;
+			passenger.ReadyFor = static_cast<uint32_t>(to) + 1;
+			store.Set(ann, passenger);
+			return true;
+		});
+	};
+	const auto place = [&](float x) {
+		(void)withAnn([&](Store &store) {
+			const Entity root = store.Get<scene::Character>(scene::CharacterOf(store, ann))->Root;
+			store.Set(root, scene::Transform{CFrame(Vector3{x, 5.0f, 10.0f})});
+			return true;
+		});
+	};
+	game.Tick(10);
+
+	constexpr int LIVES = 20;
+	bool east = false;
+	for (int life = 1; life <= LIVES; life++) {
+		INFO("life " << life);
+		// Three of four die some ticks after they were put past the border.
+		if (life % 4 != 0) {
+			ready(east ? 0 : last);
+			place(east ? -25.0f : 25.0f);
+			game.Tick(life % 9);
+		}
+		Entity body;
+		(void)withAnn([&](Store &store) {
+			body = scene::CharacterOf(store, ann);
+			east = life % 2 == 1;
+			Set(store, ann, "Team", store.FindFirstChild(Service(store, "Teams"), east ? "east" : "west"));
+			REQUIRE(scene::TakeDamage(store, store.Get<scene::Character>(body)->Humanoid, 1000.0f));
+			return true;
+		});
+		const size_t to = east ? last : 0;
+		bool stands = false;
+		for (int tick = 0; tick < 60 && !stands; tick++) {
+			game.Tick();
+			if (game.Of("ann") == shards) continue;
+			ready(to);
+			stands = game.Of("ann") == to && game.Town.In(to, [&](Store &store) {
+				const Entity now = scene::CharacterOf(store, ann);
+				return now != NULL_ENTITY && now != body && !store.Has<scene::ShardBirth>(ann);
+			});
+		}
+		REQUIRE(stands);
+		game.Tick(5);
+		(void)game.Town.In(0, [&](Store &store) {
+			const Entity board = store.FindFirstChild(Service(store, "ReplicatedStorage"), "Board");
+			CHECK(Number(store, board, "died") == life);
+			CHECK(Number(store, board, "removed") == life);
+			CHECK(Number(store, board, "fault") == -1.0);
+			// The home shard has every body, and nothing of those before.
+			const Entity now = scene::CharacterOf(store, ann);
+			CHECK((now != NULL_ENTITY && now != body));
+			CHECK((!store.Alive(body) || !store.ClassOf(body).IsValid()));
+			return true;
+		});
+	}
+
+	for (size_t shard = 0; shard < shards; shard++)
+		(void)game.Town.In(shard, [&](Store &store) {
+			for (const char *side : {"west pad", "east pad"}) {
+				const Entity pad = store.FindFirstChild(scene::WorkspaceOf(store), side);
+				if (pad == NULL_ENTITY || scene::IsGhost(store, pad)) continue;
+				INFO(side);
+				// Of all it saw come, only the last may live, and that one is in the west.
+				const bool sees = shards == 1 || shard == 0;
+				CHECK(Number(store, pad, "deaths") == Number(store, pad, "births") - (sees ? 1.0 : 0.0));
+			}
+			return true;
+		});
+
+	// Far from the border she is told of now and then, to the home shard alone.
+	(void)withAnn([&](Store &store) {
+		east = true;
+		Set(store, ann, "Team", store.FindFirstChild(Service(store, "Teams"), "east"));
+		(void)scene::RemoveCharacter(store, ann);
+		return true;
+	});
+	for (int tick = 0; tick < 30; tick++) {
+		game.Tick();
+		if (game.Of("ann") < shards) ready(last);
+	}
+	REQUIRE(game.Of("ann") == last);
+	CHECK(run("assert(game.Players.ann.Character.HumanoidRootPart.Position.X > 90)") == "");
+	place(80.0f);
+	game.Tick(20);
+	CHECK(run("assert(math.abs(game.Players.ann.Character.HumanoidRootPart.Position.X - 80) < 5)") == "");
+	(void)withAnn([&](Store &store) {
+		const auto *rig = store.Get<scene::Character>(scene::CharacterOf(store, ann));
+		(void)scene::TakeDamage(store, rig->Humanoid, 30.0f);
+		return true;
+	});
+	game.Tick(130);
+	CHECK(
+		run("assert(game.Players.ann.Character.Humanoid.Health < "
+			"game.Players.ann.Character.Humanoid.MaxHealth)") == ""
+	);
+	const std::string refused = run("game.Players.ann.Character.Humanoid.Health = 5");
+	if (shards == 1)
+		CHECK(refused == "");
+	else
+		CHECK(refused.find("'Town~1'") != std::string::npos);
 }

@@ -508,6 +508,14 @@ until then. So a floor may be cut exactly at the border, which 2b could not do.
   it stands there, and its own scripts start there. The shard that serves the client keeps
   it all the while and sends it on only when the spawn is in a third shard. A few ticks pass
   between the old body and the new one.
+- **Copies of characters.** The home shard has a copy of the body of every player, wherever
+  it is, so a game script reads `player.Character` as in a whole world. One past the margin
+  is told of 4 times a second, and its health and attributes once a second. It counts
+  against the limits of 3. Nobody's client is sent it, because it is out of range.
+- **`Died` is told by itself**, ahead of what else changed. So it fires once in every shard
+  that has the character or a copy, also when it dies in the tick it crosses or its body is
+  gone in the next one. Other states fire for a copy when it is told, and short ones are
+  missed. `CharacterRemoving` fires with the copy, and not for a crossing.
 - **Services** are the same instance everywhere. Their properties belong to the home shard,
   and so do those of `Workspace`.
 - **Tags go by name.** A mask is bits of one shard's `TagTable`, and each shard gives a new
@@ -547,6 +555,9 @@ What a script author meets:
   After it the character may be in another shard, and a script that writes it is told so.
   What goes on for as long as the character lives belongs in a `Script` in
   `StarterCharacterScripts`, which goes where it goes.
+- A script outside cells reads any character and hears `Died`, but writes only those near
+  it: writing `Health` of a copy raises. Damage belongs in a script that goes with the character
+  or stands in the cell.
 - `LoadCharacter` gives nil when another shard has the player or makes the character. It
   comes some ticks later, with `CharacterAdded`.
 - What a script ties to a new character goes to its shard with it, an anchored part too. A

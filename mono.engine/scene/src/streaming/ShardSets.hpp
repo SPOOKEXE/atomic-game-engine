@@ -2,6 +2,7 @@
 
 // What `ShardCrossing.cpp` asks of the lists `CellSimulation.cpp` keeps.
 
+#include <engine/core/Name.hpp>
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Entity.hpp>
@@ -14,6 +15,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace engine::ecs {
@@ -75,6 +77,13 @@ namespace engine::scene {
 	// miss it until its new owner shows it. It goes when that shard does not within a
 	// second.
 	void LeaveGhost(ecs::Store &store, const KeptCopy &copy, uint32_t owner);
+	// The state each humanoid among some rows is in.
+	using KeptStates = std::vector<std::pair<ecs::Entity, core::Name>>;
+	KeptStates StatesOf(const ecs::Store &store, const std::vector<ecs::Entity> &rows);
+	// Lets scripts hear which of them are in another state since. For rows that were written over
+	// with what their shard says.
+	void NoteStates(ecs::Store &store, const KeptStates &before);
+
 	// Shows these to the neighbours as something new.
 	void ShowAgain(ecs::Store &store, const std::vector<ecs::Entity> &handles);
 

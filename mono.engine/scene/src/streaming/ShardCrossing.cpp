@@ -11,6 +11,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/scene/streaming/ShardCrossing.hpp>
 #include <engine/scene/streaming/ShardGhosts.hpp>
@@ -54,6 +55,19 @@ namespace engine::scene {
 				else
 					store.Remove<CellMember>(root);
 				if (store.Has<CellCoverage>(root)) store.Remove<CellCoverage>(root);
+			}
+		}
+	}
+
+	namespace {
+		// A player who comes without the body this shard has a copy of has lost it. It goes while
+		// the old row still says whose it is, or nobody hears `CharacterRemoving`.
+		void DropLeftBodies(ecs::Store &store, const std::vector<Entity> &handles) {
+			for (const Entity handle : handles) {
+				if (!store.Has<ShardGhost>(handle) || !store.IsA(handle, PlayerClass())) continue;
+				const Entity body = CharacterOf(store, handle);
+				if (store.Has<ShardGhost>(body) && std::ranges::find(handles, body) == handles.end())
+					DropCopy(store, body);
 			}
 		}
 	}
@@ -181,6 +195,8 @@ namespace engine::scene {
 		// What has left stays to be seen from here.
 		if (!transfer.Arriving)
 			std::erase_if(handles, [&](Entity handle) { return store.Has<ShardGhost>(handle); });
+		if (transfer.Arriving) DropLeftBodies(store, handles);
+		const KeptStates states = StatesOf(store, handles);
 		// Whatever is live here is from before this entry, whichever way it went.
 		{
 			NotePassing(store, handles, !transfer.Arriving);
@@ -198,6 +214,7 @@ namespace engine::scene {
 			Admitted(store, handles, roots);
 			NotePassing(store, roots, false);
 			ShowAgain(store, handles);
+			NoteStates(store, states);
 			core::Metrics::Count("shard.crossings.in", 1.0);
 		} else {
 			auto &sealed = store.ResourceMutable<WorldShard>()->Sealed;
