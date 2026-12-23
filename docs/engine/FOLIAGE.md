@@ -79,6 +79,10 @@ the open, ground up to half a radius above the point belongs to the dab too, so 
 wide brush beside a low roof also plants the roof. Under a roof that slopes with the
 ground, one dab covers less on the uphill side. Another dab further up fills it.
 
+One dab looks at 65,536 places at most. With the widest radius, 128 m, plants of a
+`Spacing` under 1.7 m come out thinner than asked. Dab again with another `Seed` or use a
+smaller brush. A `Spacing` under 0.05 m counts as 0.05.
+
 A field holds up to 1,048,576 plants in 2,048 batches. The panel says so when a
 stroke did not fit.
 

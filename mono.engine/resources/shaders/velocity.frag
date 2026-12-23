@@ -3,7 +3,8 @@
 
 // How far a moved surface went since the last frame, as a part of the image,
 // right and down. A masked surface keeps `shadow.frag`'s cutoff, so its holes
-// keep the motion of what shows through them.
+// keep the motion of what shows through them, and one that is fading leaves
+// out the pixels it does not show.
 
 layout(location = 0) in vec4 inCurrent;
 layout(location = 1) in vec2 inTexCoord;
@@ -13,6 +14,7 @@ layout(location = 4) in vec4 inPrevious;
 
 layout(set = 2, binding = 0) uniform sampler2D colourMap;
 
+#include "reveal.glsl"
 #include "udim.glsl"
 #include "screen-motion.glsl"
 
@@ -28,6 +30,7 @@ layout(location = 0) out vec2 outVelocity;
 
 void main() {
 	if (OutsideUdimTile(inTexCoord, shadow.Flipbook.w)) discard;
+	if (RevealHides(inAppearance)) discard;
 	uint alphaMode = inAppearance & 0xFFu;
 	if (alphaMode == 1u) {
 		vec2 cellUv = fract(inTexCoord) * shadow.Flipbook.x + shadow.Flipbook.yz;

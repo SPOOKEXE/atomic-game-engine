@@ -141,6 +141,24 @@ namespace engine::game {
 			return value.String;
 		}
 
+		// Texels to a metre that make a picture as sharp as the screen at a distance.
+		float DensityAt(float range) {
+			return std::clamp(VIEW_PIXELS / (2.0f * VIEW_SLOPE * std::max(range, 1.0f)), 0.05f, 32.0f);
+		}
+
+		// Everything besides its contents that a proxy depends on, as its part says it.
+		std::string OptionsTextOf(const scene::StreamingSettings &settings, const CellProxyOptions &options) {
+			core::ByteWriter writer;
+			writer.WriteUInt32(options.CellTriangles);
+			writer.WriteUInt32(options.CellSide);
+			writer.WriteUInt32(options.FarTriangles);
+			writer.WriteUInt32(options.FarSide);
+			writer.WriteFloat(options.TexelsPerPixel);
+			writer.WriteFloat(DensityAt(settings.StreamingRange));
+			writer.WriteFloat(DensityAt(settings.FarPlaceholderRange));
+			return assets::Hasher::Of(writer.Bytes()).ToHex().substr(0, 8);
+		}
+
 		CellCoordinate BlockOf(const CellCoordinate &cell, int32_t cells) {
 			const auto down = [cells](int32_t at) { return at >= 0 ? at / cells : (at + 1) / cells - 1; };
 			return {down(cell.X), down(cell.Y), down(cell.Z)};
@@ -325,22 +343,9 @@ namespace engine::game {
 		state.Sources = std::move(sources);
 		state.Options = options;
 		const scene::StreamingSettings settings = scene::StreamingSettingsOf(store);
-		const auto density = [](float range) {
-			return std::clamp(VIEW_PIXELS / (2.0f * VIEW_SLOPE * std::max(range, 1.0f)), 0.05f, 32.0f);
-		};
-		state.NearDensity = density(settings.StreamingRange);
-		state.FarDensity = density(settings.FarPlaceholderRange);
-		{
-			core::ByteWriter writer;
-			writer.WriteUInt32(options.CellTriangles);
-			writer.WriteUInt32(options.CellSide);
-			writer.WriteUInt32(options.FarTriangles);
-			writer.WriteUInt32(options.FarSide);
-			writer.WriteFloat(options.TexelsPerPixel);
-			writer.WriteFloat(state.NearDensity);
-			writer.WriteFloat(state.FarDensity);
-			state.OptionsText = assets::Hasher::Of(writer.Bytes()).ToHex().substr(0, 8);
-		}
+		state.NearDensity = DensityAt(settings.StreamingRange);
+		state.FarDensity = DensityAt(settings.FarPlaceholderRange);
+		state.OptionsText = OptionsTextOf(settings, options);
 
 		const Entity folder = CellProxyFolder(store);
 		const auto mine = [&](Entity part) {
@@ -610,8 +615,9 @@ namespace engine::game {
 		return missing;
 	}
 
-	std::vector<CellCoordinate> StaleCellProxies(Store &store) {
+	std::vector<CellCoordinate> StaleCellProxies(Store &store, const CellProxyOptions &options) {
 		std::vector<CellCoordinate> stale;
+		const std::string how = OptionsTextOf(scene::StreamingSettingsOf(store), options);
 		const Entity folder = CellProxyFolder(store);
 		const std::map<CellCoordinate, std::vector<Piece>> pieces = ReadPieces(store);
 		scene::StreamingIndex index;
@@ -627,9 +633,9 @@ namespace engine::game {
 			const bool same =
 				found == pieces.end()
 					? !standing
-					: SourceOf(store, declared.Placeholder)
-						  .starts_with(
-							  HashOf(found->second, index.Grid.BoundsOf(declared.Coordinate).Minimum).ToHex()
+					: SourceOf(store, declared.Placeholder) ==
+						  SourceText(
+							  HashOf(found->second, index.Grid.BoundsOf(declared.Coordinate).Minimum), how
 						  );
 			if (!same) stale.push_back(declared.Coordinate);
 		}

@@ -392,7 +392,7 @@ namespace studio {
 			if (const size_t stale = engine::game::StaleCellProxies(store).size(); stale != 0)
 				issues.push_back(
 					std::to_string(stale) +
-					" cell(s) do not look like their proxy any more. Bake the proxies again"
+					" cell(s) have a proxy that is out of date. Bake the proxies again"
 				);
 		if (const size_t missing = engine::game::MissingProxyContent(store, contentExists).size();
 			missing != 0)

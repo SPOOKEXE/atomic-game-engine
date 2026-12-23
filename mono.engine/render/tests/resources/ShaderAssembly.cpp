@@ -190,6 +190,11 @@ TEST_CASE("engine/ground reads the arrays and rows its user names", "[render][sh
 		"	o.Occlusion = ground.Occlusion;\n}\n";
 	Compiles(AssembleShader("ground", head + body, {}));
 	Compiles(AssembleShader("tile", head + "#define GROUND_TOP_ONLY\n" + body, {}));
+	Compiles(AssembleShader(
+		"wide",
+		head + "#define GROUND_WIDE\n" + body + "vec3 GroundWrapsOf(uint id) { return vec3(0); }\n",
+		{}
+	));
 }
 
 TEST_CASE("includes resolve world modules once and name the author's file and line", "[render][shader]") {

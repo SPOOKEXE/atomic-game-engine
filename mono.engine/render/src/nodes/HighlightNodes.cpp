@@ -136,7 +136,8 @@ namespace engine::render {
 
 		InvalidateBackgroundTexture(target.Texture, context.Kind);
 		EnterNamedPass(context.Name);
-		const MaskedPicture picture = MaskedView(depth);
+		MaskedPicture picture = MaskedView(depth);
+		picture.Whole = true;
 		SDL_GPURenderPass *pass = BeginInstanceMask(*mask, picture);
 		if (pass == nullptr) return false;
 		for (const gui::HighlightDepthMode mode :
