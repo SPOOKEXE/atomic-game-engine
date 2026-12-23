@@ -100,13 +100,18 @@ namespace engine::inputactions {
 
 			std::vector<WorldActions::MapRead> read;
 			bool changed = false;
+			// Where the map after the last one found was: the next one, unless maps moved.
+			auto next = world.MapsRead.begin();
 			for (const ecs::Entity instance : InputActionMaps(store)) {
 				WorldActions::MapRead &row = read.emplace_back();
 				row.Instance = instance;
 				(void)store.GetProperty(instance, core::Name("Value"), &row.Source, sizeof(row.Source));
 				row.Name = store.GetFullName(instance);
 				const auto held =
-					std::ranges::find(world.MapsRead, instance, &WorldActions::MapRead::Instance);
+					next != world.MapsRead.end() && next->Instance == instance
+						? next
+						: std::ranges::find(world.MapsRead, instance, &WorldActions::MapRead::Instance);
+				if (held != world.MapsRead.end()) next = held + 1;
 				if (held != world.MapsRead.end() && held->Source == row.Source) {
 					row.Map = std::move(held->Map);
 					changed = changed || held->Name != row.Name ||
