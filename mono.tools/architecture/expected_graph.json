@@ -415,6 +415,7 @@
         "gui",
         "imagecodec",
         "imagegraph",
+        "net",
         "parallel",
         "physics",
         "procedural",

@@ -42,6 +42,7 @@
 #include <engine/script/Tasks.hpp>
 #include <engine/script/Traceback.hpp>
 #include <engine/script/Tweens.hpp>
+#include <engine/script/WebSockets.hpp>
 
 #include <cstdint>
 #include <memory>
@@ -116,6 +117,9 @@ namespace engine::script {
 		std::shared_ptr<ComputeBridge> Compute{};
 		std::shared_ptr<ProceduralEndpoint> Procedural{};
 		std::shared_ptr<DataLifecycleBridge> DataLifecycle;
+
+		// The sockets this VM's scripts opened. They close with it.
+		WebSockets Sockets;
 
 		// The program surface installed for plugin runtimes.
 		HostSurface *Host = nullptr;

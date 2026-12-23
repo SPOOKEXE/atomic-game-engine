@@ -450,6 +450,8 @@ TEST_CASE("every interface, script and effect component is classified", "[client
 		// addressed to its recipients, never as the authority's whole log.
 		// `RemoteEvent` calls wait in queues that belong to one end of one link.
 		// `game` has no entity to replicate, so its attributes are each world's own.
+		// A socket belongs to the runtime that opened it, and its address is not a
+		// client's business.
 		const bool excluded =
 			name == "gui.Canvas" || name == "gui.CanvasTransform" || name == "gui.Resolved" ||
 			name == "gui.SpatialCanvas" || name == "gui.GuiServiceState" || name == "gui.ScrollState" ||
@@ -474,6 +476,7 @@ TEST_CASE("every interface, script and effect component is classified", "[client
 			name == "script.CharacterControllerHost" || name == "gui.LocalizationCache" ||
 			name == "gui.LayoutMemory" || name == "gui.ScreenAreas" || name == "script.Translator" ||
 			name == "script.RemoteTraffic" || name == "script.DataModelAttributes" ||
+			name == "script.WebSocket" || name == "script.WebSocketServer" ||
 			// What each machine that draws makes for itself.
 			name == "effects.EmitterSlot" || name == "effects.ParticleSystem" ||
 			name == "effects.RibbonBuffer" || name == "effects.BeamCadenceCache" ||
@@ -1143,15 +1146,17 @@ TEST_CASE("every row a class holds crosses or is declared local", "[client][repl
 		}
 	}
 	std::ranges::sort(forgotten);
-	// Each machine's own particle block, trail points and decal fade, and two objects one
-	// script makes and nobody else is told of.
+	// Each machine's own particle block, trail points and decal fade, and the objects
+	// one script makes and nobody else is told of.
 	CHECK(
 		forgotten == std::vector<std::string_view>{
 						 "effects.DecalFade",
 						 "effects.EmitterSlot",
 						 "effects.TrailHistory",
 						 "script.TeleportOptions",
-						 "script.Translator"
+						 "script.Translator",
+						 "script.WebSocket",
+						 "script.WebSocketServer"
 					 }
 	);
 }

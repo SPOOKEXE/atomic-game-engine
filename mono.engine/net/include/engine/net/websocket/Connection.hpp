@@ -116,12 +116,14 @@ namespace engine::net::websocket {
 	// happened, and none runs after the owner is destroyed. Copy what is needed
 	// and hand it over: nothing inside a tick may read what they write.
 	struct Callbacks {
-		// The handshake finished.
-		std::function<void(ConnectionId, const OpenInfo &)> Open;
+		// The handshake finished. Returning false turns the connection away with
+		// 1013, and `Close` follows.
+		std::function<bool(ConnectionId, const OpenInfo &)> Open;
 
 		// A whole message arrived. The bytes are valid during the call only,
-		// and are valid UTF-8 when `binary` is false.
-		std::function<void(ConnectionId, std::span<const std::byte>, bool binary)> Message;
+		// and are valid UTF-8 when `binary` is false. Returning false says there
+		// is no room for it, and ends the connection the same way.
+		std::function<bool(ConnectionId, std::span<const std::byte>, bool binary)> Message;
 
 		// The connection is over. Called once for each connection that opened,
 		// and once for each client connection that never did.

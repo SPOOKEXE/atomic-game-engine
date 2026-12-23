@@ -47,8 +47,24 @@ read and not by a sweep, because a `&` in a CDATA script is an operator.
 
 - `assets` yes, `bake` never: it carries the image and model decoders, and a
   dedicated server links this module. `bakegraph` holds the pipeline text.
-- This module opens the path it is given and does not fetch. It opens no socket
-  and resolves no content id; those bytes arrive from `delivery` or a store.
+- This module opens the path it is given and does not fetch. It resolves no
+  content id; those bytes arrive from `delivery` or a store. Its only sockets are
+  the ones below.
+
+## Script WebSockets
+
+`WebSockets.cpp` is what stands behind `WebSocketService`: the host's list, the
+limits and the sockets.
+
+- The list comes from the command line or the settings file, and from nothing a
+  game, a script or a server wrote. It is checked where the socket is opened. The
+  checks in `script` are for messages, not for safety.
+- `net` calls back on its own threads. `Mailbox` is the only thing both sides
+  touch, and a script hears of nothing before its runtime's next heartbeat.
+- Peers are untrusted. Whatever they can make grow is charged to a limit in
+  `WebSocketLimits`.
+- A program sets `RuntimeLimits::WebSockets` for a game's scripts only. Studio
+  plugins, the command bar and data-factory hosts have no sockets.
 
 ## Player motion
 

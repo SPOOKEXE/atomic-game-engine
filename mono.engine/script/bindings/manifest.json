@@ -3272,6 +3272,36 @@
 			]
 		},
 		{
+			"name": "WebSocket",
+			"parent": "Instance",
+			"constructible": false,
+			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "script.WebSocket"],
+			"properties": [
+				{"name": "ClassName", "type": "Name", "kind": "computed", "bytes": 4, "writable": false, "nullable": false, "reads": ["ecs.InstanceClass"], "writes": []},
+				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
+				{"name": "Parent", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["ecs.Hierarchy"], "writes": ["ecs.Hierarchy"]},
+				{"name": "RemoteAddress", "type": "String", "kind": "computed", "bytes": 32, "writable": false, "nullable": false, "reads": ["script.WebSocket"], "writes": []},
+				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
+				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
+				{"name": "State", "type": "enum", "kind": "computed", "bytes": 4, "writable": false, "nullable": false, "enum": "WebSocketState", "reads": ["script.WebSocket"], "writes": []},
+				{"name": "Url", "type": "String", "kind": "computed", "bytes": 32, "writable": false, "nullable": false, "reads": ["script.WebSocket"], "writes": []}
+			]
+		},
+		{
+			"name": "WebSocketServer",
+			"parent": "Instance",
+			"constructible": false,
+			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "script.WebSocketServer"],
+			"properties": [
+				{"name": "ClassName", "type": "Name", "kind": "computed", "bytes": 4, "writable": false, "nullable": false, "reads": ["ecs.InstanceClass"], "writes": []},
+				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
+				{"name": "Parent", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["ecs.Hierarchy"], "writes": ["ecs.Hierarchy"]},
+				{"name": "Port", "type": "int32", "kind": "computed", "bytes": 4, "writable": false, "nullable": false, "reads": ["script.WebSocketServer"], "writes": []},
+				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
+				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]}
+			]
+		},
+		{
 			"name": "PluginGuiService",
 			"parent": "Instance",
 			"constructible": false,
@@ -7071,6 +7101,7 @@
 		{"name": "WeatherDomain", "members": ["Bounded", "Horizon"]},
 		{"name": "WeatherMode", "members": ["Procedural", "Stateful"]},
 		{"name": "WeatherTopBoundary", "members": ["Closed", "Escape"]},
+		{"name": "WebSocketState", "members": ["Connecting", "Open", "Closing", "Closed"]},
 		{"name": "WormholeShape", "members": ["Sphere", "Disc", "Box", "Prism", "Torus", "Cylinder"]},
 		{"name": "ZIndexBehavior", "members": ["Global", "Sibling"]}
 	]

@@ -53,6 +53,7 @@ namespace engine::script {
 	class NodeGraphLibrary;
 	class ProceduralEndpoint;
 	class DataLifecycleBridge;
+	class WebSockets;
 	struct RaycastParams;
 	struct ScriptHit;
 
@@ -176,6 +177,13 @@ namespace engine::script {
 		// Returns the host bridge that owns asynchronous data-lifecycle requests.
 		virtual const std::shared_ptr<DataLifecycleBridge> &DataLifecycle() const = 0;
 
+		// The sockets this runtime's scripts opened. See `WebSockets.hpp`.
+		virtual WebSockets &Sockets() = 0;
+
+		// The script instance whose code is making this call, or null when no
+		// script is, such as a command line.
+		virtual ecs::Entity Source() const = 0;
+
 		// Every tween this VM has made.
 		//
 		// **On the interface for `Changes`' reason**: what a tween is and the
@@ -271,6 +279,10 @@ namespace engine::script {
 		// argument asks: a loop that stopped at the first nil would truncate a
 		// key list at a hole where Luau's `lua_gettop` walk skipped it.
 		virtual size_t Arguments() const = 0;
+
+		// Whether an argument is a string and nothing that converts to one, for a
+		// method that takes either text or bytes.
+		virtual bool IsString(size_t index) const = 0;
 
 		// An argument as a string. Raises when it is not one.
 		virtual std::string AsString(size_t index) = 0;

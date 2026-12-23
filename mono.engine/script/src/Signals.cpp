@@ -183,8 +183,18 @@ namespace engine::script {
 	}
 
 	void SignalTable::DropSubject(ecs::Entity subject, std::vector<CallbackRef> &released) {
+		// The sockets' are here because a server makes and retires an instance for
+		// every visitor.
 		for (const SignalKind kind :
-			 {SignalKind::Heartbeat, SignalKind::Changed, SignalKind::PropertyChanged}) {
+			 {SignalKind::Heartbeat,
+			  SignalKind::Changed,
+			  SignalKind::PropertyChanged,
+			  SignalKind::WebSocketOpened,
+			  SignalKind::WebSocketMessageReceived,
+			  SignalKind::WebSocketClosed,
+			  SignalKind::WebSocketError,
+			  SignalKind::WebSocketClientConnected}) {
+			if (!Any(kind)) continue;
 			const uint64_t key = KeyOf(kind, subject);
 			const auto list = Lists.find(key);
 			if (list == Lists.end()) {
