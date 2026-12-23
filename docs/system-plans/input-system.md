@@ -25,12 +25,11 @@ Not built, by the section that asks for it:
 | Touch | gestures of one part of the screen, pressure, a control that is neither a button nor a stick | Nothing in the engine asks for a region, a game draws its own wheel and publishes it with `OpenControls`, and `TouchState` carries no pressure |
 | XR and tracked sources | every adapter | Out of the first scope. `Pose` actions and their validity work from a virtual source |
 | Action declaration | `SimulationUse`, `DefaultValue` and `NetworkPolicy` | Every action has both views and rests at zero, and only `CharacterIntent` is sent, so nothing would read them |
-| Processors | screen-density normalization and smoothing | No action in the engine needs either yet |
-| Interactions | slow press | `Hold` and `Release` cover what the engine binds |
+| Processors | screen-density normalization and smoothing | Fingers are in points already, and a mouse reports counts and not pixels, so there is no density to take out. Smoothing makes every turn late, no action of the engine wants that, and a script that does smooths the value it reads |
 | Device output | triggers that push back, lights | Rumble is built, the trigger motors SDL offers included. The rest needs commands of each maker's own, which SDL does not have in common |
 | Local multiplayer | a second character on one client | One `LocalPlayer` for each client is a limit of the engine and not of input. Up to eight local players have their own devices, contexts, profiles and actions, join by the map's own action, and find their pad again after a restart |
-| Studio tools | conflicts as a matrix by scheme, a source diff, playing a saved physical fixture | Conflicts are a list with both sides, the source is one JSON text, and **test** presses a binding |
-| Recording levels | files of an action trace or a physical trace | A recording holds the accepted character intent, and Studio's trace is a ring in memory |
+| Studio tools | a source diff | An exported map is JSON in one fixed order, which any diff tool compares, and undo shows an edit in the panel |
+| Recording levels | files of what the actions said | A saved trace is the physical one, one player's controls by tick, and Studio plays it again. The Monitor shows what the actions make of it. A recording holds the accepted character intent |
 | End-to-end latency | anything after the tick sample | Not measured: when the result reaches the display, the server or a correction. The trace and `just input-bench` give p50, p95, p99 and worst from an event to its tick and to that tick's end |
 | Controller coverage | any check on hardware | No physical controller, no pen, no touch screen and no Windows or macOS run was checked. The tests use synthetic SDL events on Linux, and only a person with the devices can check the rest |
 

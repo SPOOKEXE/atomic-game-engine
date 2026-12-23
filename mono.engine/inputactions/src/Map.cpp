@@ -36,7 +36,7 @@ namespace engine::inputactions {
 			"SwapAxes"
 		};
 		constexpr Names<static_cast<size_t>(InteractionKind::Count)> INTERACTION_NAMES{
-			"Press", "Release", "Hold", "Tap", "MultiTap", "Repeat"
+			"Press", "Release", "Hold", "Tap", "MultiTap", "Repeat", "SlowPress"
 		};
 		constexpr Names<static_cast<size_t>(BindingShape::Count)> SHAPE_NAMES{
 			"Control", "Axis", "Composite2D", "Composite3D", "Sequence", "Action"
@@ -587,6 +587,7 @@ namespace engine::inputactions {
 				uint32_t count = 2;
 				switch (interaction.Kind) {
 				case InteractionKind::Hold:
+				case InteractionKind::SlowPress:
 					ticks = 30;
 					break;
 				case InteractionKind::Tap:

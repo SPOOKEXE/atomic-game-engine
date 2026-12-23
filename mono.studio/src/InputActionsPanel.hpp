@@ -32,6 +32,11 @@ namespace studio {
 
 		// The pairs of bindings one control drives in `Rows` over the engine's own map.
 		std::vector<engine::inputactions::BindingConflict> Conflicts;
+		// The same by context and scheme, and the cell the list is narrowed to.
+		//@{
+		ConflictTable ConflictCells;
+		std::optional<size_t> ConflictCell;
+		//@}
 		std::string Signature;
 
 		// What the detail pane shows: an action or a context.
@@ -45,6 +50,7 @@ namespace studio {
 		std::string Filter;
 		std::string ControlFilter;
 		std::string FilePath;
+		std::string TracePath;
 		std::string Status;
 
 		// The player the monitor, the trace and the profile show.
@@ -70,6 +76,10 @@ namespace studio {
 		engine::world::WorldId TestWorld;
 		uint8_t TestFrames = 0;
 		//@}
+
+		// The trace file being played, once its world's view has the focus. `TestWorld` and
+		// `TestFrames` are the same as a test's: only one of them runs.
+		std::optional<TracePlayback> Playback;
 
 		// The Touch tab: the control that is picked, and the screen it is shown on.
 		//@{

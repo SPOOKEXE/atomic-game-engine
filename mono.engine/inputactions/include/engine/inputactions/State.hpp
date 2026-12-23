@@ -31,7 +31,7 @@ namespace engine::inputactions {
 	inline constexpr size_t MAXIMUM_LAYERS = 8;
 	inline constexpr size_t EVENT_CAPACITY = 1024;
 	inline constexpr size_t TRANSITION_CAPACITY = 256;
-	inline constexpr size_t TRACE_CAPACITY = 512;
+	inline constexpr size_t TRACE_CAPACITY = 2048;
 	inline constexpr uint8_t MAXIMUM_TICK_COUNT = 32;
 	//@}
 

@@ -112,6 +112,8 @@ TEST_CASE("a test of every kind of binding performs its action and lets go again
 	played.Frame();
 	const std::string source = R"({"version": 1, "name": "Tested", "actions": [
 		{"name": "Hold", "bindings": [{"control": "keyboard/h", "interaction": {"type": "Hold", "ticks": 40}}]},
+		{"name": "Slow", "bindings": [
+			{"control": "keyboard/u", "interaction": {"type": "SlowPress", "ticks": 5}}]},
 		{"name": "Tap", "bindings": [{"control": "keyboard/t", "interaction": {"type": "Tap", "ticks": 5}}]},
 		{"name": "Twice", "bindings": [
 			{"control": "keyboard/y", "interaction": {"type": "MultiTap", "ticks": 5, "count": 3}}]},
@@ -153,6 +155,112 @@ TEST_CASE("a test of every kind of binding performs its action and lets go again
 	// Nothing is pressed in a world that does not have the input.
 	played.Frame(AutomationRefusal::NotFocused);
 	CHECK(studio::QueueBindingTest(played.World, move.front()) == AutomationRefusal::NotFocused);
+}
+
+TEST_CASE("a saved trace plays the same again", "[studio][input]") {
+	// What the actions of a world said since a tick: "12 Jump Performed".
+	struct Listener {
+		const InputActions &Actions;
+		uint64_t Read = Actions.Transitions().Written;
+		uint64_t Start = Actions.Tick();
+		std::string Said{};
+
+		void Listen() {
+			const auto &ring = Actions.Transitions();
+			for (; Read < ring.Written; Read++) {
+				const ActionTransition &row = ring.At(Read);
+				Said += std::to_string(row.Tick - Start) + " " + std::string(row.Action.Text()) + " " +
+						std::string(Describe(row.Kind)) + "\n";
+			}
+		}
+	};
+	const auto key = [](std::string_view name, bool down) {
+		scene::InputAutomationEvent event;
+		event.Kind = scene::InputAutomationKind::Key;
+		event.Code = name == "W" ? scene::KeyCode::W : scene::KeyCode::Space;
+		event.State = down ? scene::InputAutomationState::Down : scene::InputAutomationState::Up;
+		return event;
+	};
+	const auto stick = [](float x, float y) {
+		scene::InputAutomationEvent event;
+		event.Kind = scene::InputAutomationKind::GamepadAxis;
+		event.Code = scene::KeyCode::Thumbstick1;
+		event.X = x;
+		event.Y = y;
+		return event;
+	};
+	const auto turn = [](float x, float y) {
+		scene::InputAutomationEvent event;
+		event.Relative = true;
+		event.X = x;
+		event.Y = y;
+		return event;
+	};
+	using Step = scene::AutomationState::Step;
+	std::vector<Step> script{
+		{0, key("W", true)},
+		{4, key("Space", true)},
+		{6, key("Space", false)},
+		{30, key("W", false)},
+		{40, stick(0.5f, -1.0f)},
+		{60, stick(0.0f, 0.0f)}
+	};
+	// Longer than the world's queue holds at once.
+	for (uint64_t tick = 0; tick < 200; tick++)
+		script.push_back({70 + tick, turn(static_cast<float>(tick % 7) - 3.0f, 1.0f)});
+
+	Played first;
+	first.Frame();
+	InputActions &recorded = *ActionsOf(first.World);
+	recorded.SetTracing(true);
+	Listener told{recorded};
+	scene::EnsureAutomation(first.World).Queue("script", script, 1, first.World.Time().Tick, {});
+	for (int frame = 0; frame < 290; frame++) {
+		first.Frame();
+		told.Listen();
+	}
+	const InputTrace trace = CaptureTrace(recorded, 0);
+	CHECK(trace.Steps.size() > 200);
+	CHECK(told.Said.find("Jump Performed") != std::string::npos);
+	CHECK(told.Said.find("Move Changed") != std::string::npos);
+
+	std::vector<MapIssue> issues;
+	const auto read = ParseTrace(WriteTrace(trace), issues);
+	REQUIRE(read.has_value());
+	studio::TracePlayback playback = studio::PlaybackOf(*read);
+	CHECK(playback.LeftOut == 0);
+	Played second;
+	second.Frame();
+	Listener again{*ActionsOf(second.World)};
+	for (int frame = 0; frame < 290; frame++) {
+		REQUIRE(studio::FeedTrace(second.World, playback) == AutomationRefusal::None);
+		CHECK(scene::EnsureAutomation(second.World).Waiting() <= scene::MAXIMUM_AUTOMATION_QUEUE / 2);
+		second.Frame();
+		again.Listen();
+	}
+	CHECK(playback.Next == playback.Steps.size());
+	CHECK_FALSE(scene::EnsureAutomation(second.World).Active());
+	CHECK(again.Said == told.Said);
+
+	// A trace that ends with something held lets go of it, one that begins with a
+	// release leaves that out, and what cannot be pressed is counted.
+	const InputTrace odd{
+		"",
+		{{0, "keyboard/e", ActionValue::Of(false)},
+		 {2, "keyboard/w", ActionValue::Of(true)},
+		 {2, "keyboard/scancode/w", ActionValue::Of(true)},
+		 {5, "pen/tip", ActionValue::Of(true)}}
+	};
+	const studio::TracePlayback short_ = studio::PlaybackOf(odd);
+	CHECK(short_.Steps.size() == 2);
+	CHECK(short_.Steps.back().Offset == 6);
+	CHECK(short_.LeftOut == 1);
+
+	// It ends with the world's input.
+	studio::TracePlayback refused = short_;
+	second.Frame(AutomationRefusal::NotFocused);
+	CHECK(studio::FeedTrace(second.World, refused) == AutomationRefusal::NotFocused);
+	CHECK(refused.Next == 0);
 }
 
 TEST_CASE("the panel shows the map and presses a binding in the played world", "[studio][input]") {
@@ -201,6 +309,13 @@ TEST_CASE("the panel shows the map and presses a binding in the played world", "
 	panelpicture::Click(draw, panelpicture::TabAt("Touch"));
 	panelpicture::Frame(draw);
 	CHECK(panel.TouchPreset != 0);
+
+	const auto hard = std::ranges::count(panel.Conflicts, true, &BindingConflict::Hard);
+	const std::string tab = "Conflicts " + std::to_string(hard) + "###conflicts";
+	panelpicture::Click(draw, panelpicture::TabAt(tab.c_str()));
+	panelpicture::Frame(draw);
+	CHECK(panel.ConflictCells.Contexts.front() == "Gameplay");
+	panelpicture::SavePanelPicture("input-actions-conflicts");
 
 	panelpicture::Click(draw, panelpicture::TabAt("Monitor"));
 	panelpicture::Frame(draw);

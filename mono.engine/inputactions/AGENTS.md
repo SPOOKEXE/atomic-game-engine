@@ -59,6 +59,12 @@ virtual controls. The guide is
   to say, so `UserInputService` and an action agree.
 - A row of a later map says only what it changes. A reader wants the merged map.
 
+## A trace file
+
+- `CaptureTrace` leaves out the keys the interface took. A person types passwords there, so
+  nothing may put them back.
+- It names controls and ticks, never a device, an account or a path.
+
 ## A person's file
 
 - `ProfileKeeper` is the only code that reads or writes a profile file. It is told a

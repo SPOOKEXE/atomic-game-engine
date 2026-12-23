@@ -206,6 +206,37 @@ TEST_CASE("a binding keeps its controls through a change of shape", "[studio][in
 		  }) == "Action3");
 }
 
+TEST_CASE("conflicts are counted by context and scheme", "[studio][input]") {
+	std::vector<MapIssue> issues;
+	const auto map = ParseMap(
+		R"({"version": 1, "name": "C",
+		"contexts": [{"name": "Foot", "active": true}, {"name": "Car", "active": true}, {"name": "Menu"}],
+		"actions": [
+			{"name": "Jump", "contexts": ["Foot"], "bindings": ["keyboard/space", "gamepad/button/south"]},
+			{"name": "Roll", "contexts": ["Foot", "Car"], "bindings": ["keyboard/space"]},
+			{"name": "Brake", "contexts": ["Car"], "bindings": ["gamepad/button/south"]}]})",
+		issues
+	);
+	REQUIRE(map.has_value());
+	const std::vector<BindingConflict> conflicts = FindConflicts(*map);
+	REQUIRE(conflicts.size() == 2);
+	const studio::ConflictTable table = studio::ConflictTableOf(*map, conflicts);
+	// The menu has none, so it has no row.
+	REQUIRE(table.Contexts == std::vector<std::string>{"Car", "Foot"});
+	REQUIRE(table.Schemes.size() == 2);
+	const auto pad = static_cast<size_t>(std::ranges::find(table.Schemes, "Gamepad") - table.Schemes.begin());
+	REQUIRE(pad < 2);
+	const size_t keys = 1 - pad;
+	// Both hear the space bar on foot. The pad's two never meet, so each context has it.
+	CHECK(table.Cells[2 + keys].Hard == 1);
+	CHECK(table.Cells[keys].Hard + table.Cells[keys].Soft == 0);
+	CHECK(table.Cells[pad].Soft == 1);
+	CHECK(table.Cells[2 + pad].Soft == 1);
+	CHECK(table.CellsOf[0] == std::vector<size_t>{2 + keys});
+	CHECK(table.CellsOf[1].size() == 2);
+	CHECK(studio::ConflictTableOf(*map, {}).Cells.empty());
+}
+
 TEST_CASE("the monitor and the trace say what the players of a world do", "[studio][input]") {
 	InputActions actions;
 	engine::scene::InputState input;

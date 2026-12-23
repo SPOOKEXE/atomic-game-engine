@@ -9,12 +9,14 @@
 #include <engine/ecs/Entity.hpp>
 #include <engine/inputactions/InputActions.hpp>
 #include <engine/inputactions/Map.hpp>
+#include <engine/inputactions/Profile.hpp>
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -114,6 +116,37 @@ namespace studio {
 		const std::filesystem::path &path, const engine::inputactions::MapDefinition &map, std::string &error
 	);
 	//@}
+
+	// Reads a small text file that somebody picked.
+	//
+	// @return Nothing, with the reason, when it cannot be read or is over `most` bytes.
+	std::optional<std::string> ReadPickedFile(
+		const std::filesystem::path &path, size_t most, std::vector<engine::inputactions::MapIssue> &issues
+	);
+
+	// Writes one, whole or not at all.
+	bool WritePickedFile(const std::filesystem::path &path, std::string_view text, std::string &error);
+
+	// How many pairs of bindings share a control where one context is live, by the scheme
+	// of the control: a row for each context that has any, a column for each scheme.
+	struct ConflictTable {
+		// The pairs of one cell.
+		struct Cell {
+			size_t Hard = 0;
+			size_t Soft = 0;
+		};
+		std::vector<std::string> Contexts;
+		std::vector<std::string> Schemes;
+		// `Contexts.size()` rows of `Schemes.size()`.
+		std::vector<Cell> Cells;
+		// The cells each conflict is counted in, in the order they were given. A pair that
+		// is never live together is in the contexts of both.
+		std::vector<std::vector<size_t>> CellsOf;
+	};
+	ConflictTable ConflictTableOf(
+		const engine::inputactions::MapDefinition &map,
+		const std::vector<engine::inputactions::BindingConflict> &conflicts
+	);
 
 	// --- the monitor -----------------------------------------------------------
 

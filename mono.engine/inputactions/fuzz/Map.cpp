@@ -1,8 +1,9 @@
-// Hostile action maps, canonical bytes, profiles and files of known devices. Whatever is accepted must
-// survive its own writer.
+// Hostile action maps, canonical bytes, profiles, files of known devices and traces. Whatever is
+// accepted must survive its own writer.
 
 #include <engine/inputactions/InputActions.hpp>
 #include <engine/inputactions/KnownDevices.hpp>
+#include <engine/inputactions/Trace.hpp>
 
 #include <algorithm>
 #include <cstdlib>
@@ -63,6 +64,14 @@ extern "C" int LLVMFuzzerInitialize(int *argc, char ***argv) {
 		WriteSeed(directory, "join.json", 0, WriteMap(join));
 		const auto joined = EncodeMap(join);
 		WriteSeed(directory, "join.map", 1, {reinterpret_cast<const char *>(joined.data()), joined.size()});
+		WriteSeed(directory, "touch.json", 0, R"({"version": 1, "name": "T", "touch": [
+			{"name": "Fire", "action": "Jump", "label": "Fire", "anchor": [1, 1], "offset": [-160, -60],
+			 "size": 70, "large": {"offset": [-280, -150], "size": 110}, "portrait": {"anchor": [0, 1]}},
+			{"name": "Look", "type": "Stick", "action": "Turn", "area": [0.5, 0, 0.5, 1]},
+			{"name": "Thumbstick", "hidden": true}]})");
+		WriteSeed(directory, "trace.json", 4, R"({"trace": 1, "map": "0123456789abcdef", "steps": [
+			[0, "keyboard/w", true], [3, "mouse/delta", [3, -4.5]], [4, "gamepad/trigger/left", 0.5],
+			[9, "keyboard/w", false]]})");
 		std::exit(0);
 	}
 	return 0;
@@ -72,7 +81,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
 	if (size == 0) return 0;
 	const std::string_view text(reinterpret_cast<const char *>(data + 1), size - 1);
 	std::vector<MapIssue> issues;
-	switch (data[0] % 4) {
+	switch (data[0] % 5) {
 	case 0:
 		if (const auto map = ParseMap(text, issues)) CheckMap(*map);
 		break;
@@ -84,6 +93,12 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
 			issues.clear();
 			const auto again = ParseKnownDevices(WriteKnownDevices(*known), issues);
 			Require(again.has_value() && *again == *known && issues.empty());
+		}
+		break;
+	case 4:
+		if (const auto trace = ParseTrace(text, issues)) {
+			const auto again = ParseTrace(WriteTrace(*trace), issues);
+			Require(again.has_value() && *again == *trace && issues.empty());
 		}
 		break;
 	default:

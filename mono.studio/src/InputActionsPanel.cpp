@@ -14,6 +14,7 @@
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/inputactions/Control.hpp>
+#include <engine/inputactions/Trace.hpp>
 #include <engine/inputactions/World.hpp>
 #include <engine/ui/Fields.hpp>
 #include <engine/ui/Metrics.hpp>
@@ -662,16 +663,48 @@ namespace studio {
 
 		void DrawConflicts(InputActionsPanel &panel) {
 			ImGui::TextDisabled("With the engine's own map underneath. A hard one does both at one press.");
+			const ConflictTable &cells = panel.ConflictCells;
+			const int columns = static_cast<int>(cells.Schemes.size()) + 1;
+			if (!cells.Contexts.empty() &&
+				ImGui::BeginTable("##cells", columns, TABLE & ~ImGuiTableFlags_ScrollY)) {
+				ImGui::TableSetupColumn("Hard / told apart");
+				for (const std::string &scheme : cells.Schemes)
+					ImGui::TableSetupColumn(scheme.empty() ? "no scheme" : scheme.c_str());
+				ImGui::TableHeadersRow();
+				for (size_t index = 0; index < cells.Cells.size(); index++) {
+					if (index % cells.Schemes.size() == 0) {
+						ImGui::TableNextColumn();
+						ImGui::TextUnformatted(cells.Contexts[index / cells.Schemes.size()].c_str());
+					}
+					ImGui::TableNextColumn();
+					const auto [hard, soft] = cells.Cells[index];
+					if (hard + soft == 0) continue;
+					ImGui::PushID(static_cast<int>(index));
+					ImGui::PushStyleColor(ImGuiCol_Text, hard > 0 ? WRONG : QUIET);
+					const std::string text = std::to_string(hard) + " / " + std::to_string(soft);
+					if (ImGui::Selectable(text.c_str(), panel.ConflictCell == index))
+						panel.ConflictCell =
+							panel.ConflictCell == index ? std::nullopt : std::optional<size_t>(index);
+					ImGui::PopStyleColor();
+					ImGui::PopID();
+				}
+				ImGui::EndTable();
+			}
+			std::vector<size_t> shown;
+			for (size_t index = 0; index < panel.Conflicts.size(); index++) {
+				if (!panel.ConflictCell || std::ranges::count(cells.CellsOf[index], *panel.ConflictCell) != 0)
+					shown.push_back(index);
+			}
 			if (!ImGui::BeginTable("##conflicts", 4, TABLE)) return;
 			ImGui::TableSetupScrollFreeze(0, 1);
 			for (const char *title : {"Control", "Action", "Other action", "Kind"})
 				ImGui::TableSetupColumn(title);
 			ImGui::TableHeadersRow();
 			ImGuiListClipper clipper;
-			clipper.Begin(static_cast<int>(panel.Conflicts.size()));
+			clipper.Begin(static_cast<int>(shown.size()));
 			while (clipper.Step()) {
 				for (int line = clipper.DisplayStart; line < clipper.DisplayEnd; line++) {
-					const BindingConflict &row = panel.Conflicts[static_cast<size_t>(line)];
+					const BindingConflict &row = panel.Conflicts[shown[static_cast<size_t>(line)]];
 					ImGui::PushID(line);
 					ImGui::TableNextRow();
 					ImGui::TableNextColumn();
@@ -822,9 +855,21 @@ namespace studio {
 				});
 			panel.Tracing.reset();
 		};
+		// Lets go of what a trace holds, when it does not end by itself.
+		const auto stopPlayback = [&](std::string status) {
+			if (!panel.Playback) return;
+			const bool begun = panel.Playback->Next > 0;
+			panel.Playback.reset();
+			panel.Status = std::move(status);
+			if (begun && Universe->NameOf(panel.TestWorld).IsValid())
+				Universe->Enter(panel.TestWorld, [](Store &store) {
+					engine::scene::EnsureAutomation(store).Cancel("the trace was stopped");
+				});
+		};
 		if (!ShowInputActions) {
 			stopTracing();
 			panel.Test.reset();
+			stopPlayback("");
 			return;
 		}
 		// Asked for in an earlier frame. The played view has to have the input first, and
@@ -839,6 +884,21 @@ namespace studio {
 			if (taken || panel.TestFrames-- == 0) {
 				panel.Status = taken ? "" : "not tested: " + std::string(engine::scene::Describe(refusal));
 				panel.Test.reset();
+			}
+		}
+		if (panel.Playback) {
+			TracePlayback &playback = *panel.Playback;
+			auto refusal = engine::scene::AutomationRefusal::NoHost;
+			if (Universe->NameOf(panel.TestWorld).IsValid())
+				Universe->Enter(panel.TestWorld, [&](Store &store) { refusal = FeedTrace(store, playback); });
+			if (refusal != engine::scene::AutomationRefusal::None) {
+				if (playback.Next > 0 || panel.TestFrames-- == 0)
+					stopPlayback("trace stopped: " + std::string(engine::scene::Describe(refusal)));
+			} else if (playback.Next >= playback.Steps.size()) {
+				panel.Status = std::to_string(playback.Steps.size()) + " steps played";
+				if (playback.LeftOut > 0)
+					panel.Status += ", " + std::to_string(playback.LeftOut) + " left out";
+				panel.Playback.reset();
 			}
 		}
 		if (!BeginPanel("Input Actions", &ShowInputActions)) {
@@ -865,6 +925,8 @@ namespace studio {
 				panel.Read = panel.Map;
 				panel.Version = version;
 				panel.Conflicts.clear();
+				panel.ConflictCells = {};
+				panel.ConflictCell.reset();
 				panel.Signature.clear();
 				panel.Readable = panel.Map != NULL_ENTITY &&
 								 ReadInputActionMap(store, panel.Map, panel.Rows, panel.Issues);
@@ -879,7 +941,9 @@ namespace studio {
 					}
 				}
 				const std::array layers{DefaultMap(), panel.Rows};
-				panel.Conflicts = FindConflicts(MergeMaps(layers));
+				const MapDefinition merged = MergeMaps(layers);
+				panel.Conflicts = FindConflicts(merged);
+				panel.ConflictCells = ConflictTableOf(merged, panel.Conflicts);
 				panel.Signature = SignatureOf(panel.Rows);
 			});
 
@@ -890,6 +954,8 @@ namespace studio {
 		Edited edit;
 		bool openImport = false;
 		bool openExport = false;
+		bool openSaveTrace = false;
+		bool openPlayTrace = false;
 		ImGui::SetNextItemWidth(engine::ui::Scaled(240.0f));
 		if (ImGui::BeginCombo("##map", held ? selected->second.c_str() : "no map")) {
 			for (const auto &[instance, path] : maps) {
@@ -1044,6 +1110,7 @@ namespace studio {
 						return known;
 					};
 					if (auto test = DrawMonitor(panel, tests)) {
+						stopPlayback("");
 						panel.Test = std::move(test);
 						panel.TestWorld = played;
 						panel.TestFrames = TEST_WAIT_FRAMES;
@@ -1061,6 +1128,17 @@ namespace studio {
 							Universe->Enter(played, [](Store &store) { ActionsOf(store)->SetTracing(true); });
 							panel.Tracing = played;
 						}
+					}
+					ImGui::SameLine();
+					ImGui::BeginDisabled(panel.Trace.empty());
+					openSaveTrace = ImGui::Button("Save");
+					ImGui::EndDisabled();
+					ImGui::SetItemTooltip("Holds every key the game heard, but none the interface took");
+					ImGui::SameLine();
+					if (panel.Playback) {
+						if (ImGui::Button("Stop")) stopPlayback("trace stopped");
+					} else {
+						openPlayTrace = ImGui::Button("Play a file");
 					}
 					DrawTrace(panel);
 				}
@@ -1111,6 +1189,39 @@ namespace studio {
 			panel.Status = WriteInputActionFile(panel.FilePath, panel.Rows, error)
 							   ? std::to_string(panel.Rows.Actions.size()) + " actions exported"
 							   : error;
+		}
+
+		if (openSaveTrace) ImGui::OpenPopup("Save an input trace");
+		if (openPlayTrace) ImGui::OpenPopup("Play an input trace");
+		if (engine::ui::FilePrompt("Save an input trace", panel.TracePath, "Save", {".json"}, false) &&
+			playing) {
+			InputTrace trace;
+			Universe->Enter(played, [&](Store &store) {
+				trace = CaptureTrace(*ActionsOf(store), panel.Slot);
+			});
+			std::string error;
+			panel.Status = WritePickedFile(panel.TracePath, WriteTrace(trace), error)
+							   ? std::to_string(trace.Steps.size()) + " steps saved"
+							   : error;
+		}
+		if (engine::ui::FilePrompt("Play an input trace", panel.TracePath, "Play", {".json"}, true) &&
+			playing) {
+			std::vector<MapIssue> wrong;
+			const auto text = ReadPickedFile(panel.TracePath, MAXIMUM_MAP_BYTES, wrong);
+			const auto trace = text ? ParseTrace(*text, wrong) : std::nullopt;
+			if (!trace) {
+				panel.Status = wrong.front().Where + " " + wrong.front().Message;
+			} else {
+				bool same = false;
+				Universe->Enter(played, [&](Store &store) {
+					same = SignatureOf(ActionsOf(store)->Map()) == trace->Map;
+				});
+				panel.Playback = PlaybackOf(*trace);
+				panel.Status = same ? "playing" : "playing, on a map that has changed since";
+				panel.TestWorld = played;
+				panel.TestFrames = TEST_WAIT_FRAMES;
+				ImGui::SetWindowFocus(ViewportIdentity(FocusedViewport));
+			}
 		}
 
 		// --- write --------------------------------------------------------------

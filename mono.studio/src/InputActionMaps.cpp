@@ -11,6 +11,7 @@
 #include <array>
 #include <cstdio>
 #include <fstream>
+#include <iterator>
 #include <studio/Commands.hpp>
 #include <system_error>
 #include <utility>
@@ -227,29 +228,26 @@ namespace studio {
 		return std::string(where.substr(0, where.find_first_of(".[")));
 	}
 
-	bool ReadInputActionFile(
-		const std::filesystem::path &path, MapDefinition &map, std::vector<MapIssue> &issues
-	) {
-		issues.clear();
+	std::optional<std::string>
+	ReadPickedFile(const std::filesystem::path &path, size_t most, std::vector<MapIssue> &issues) {
 		std::ifstream input(path, std::ios::binary);
-		std::string text(MAXIMUM_MAP_BYTES + 1, '\0');
+		std::string text(most + 1, '\0');
 		input.read(text.data(), static_cast<std::streamsize>(text.size()));
 		if (!input.is_open() || input.bad()) {
 			issues.push_back({path.string(), "could not be read", true});
-			return false;
+			return std::nullopt;
 		}
 		text.resize(static_cast<size_t>(input.gcount()));
-		std::optional<MapDefinition> read = ParseMap(text, issues);
-		if (read) map = std::move(*read);
-		return read.has_value();
+		if (text.size() <= most) return text;
+		issues.push_back({path.string(), "is larger than " + std::to_string(most) + " bytes", true});
+		return std::nullopt;
 	}
 
-	bool
-	WriteInputActionFile(const std::filesystem::path &path, const MapDefinition &map, std::string &error) {
+	bool WritePickedFile(const std::filesystem::path &path, std::string_view text, std::string &error) {
 		std::filesystem::path temporary = path;
 		temporary += ".tmp";
 		std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
-		output << WriteMap(map);
+		output << text;
 		output.close();
 		std::error_code failure;
 		if (output) std::filesystem::rename(temporary, path, failure);
@@ -257,6 +255,76 @@ namespace studio {
 		std::filesystem::remove(temporary, failure);
 		error = "could not write " + path.string();
 		return false;
+	}
+
+	bool ReadInputActionFile(
+		const std::filesystem::path &path, MapDefinition &map, std::vector<MapIssue> &issues
+	) {
+		issues.clear();
+		const std::optional<std::string> text = ReadPickedFile(path, MAXIMUM_MAP_BYTES, issues);
+		std::optional<MapDefinition> read = text ? ParseMap(*text, issues) : std::nullopt;
+		if (read) map = std::move(*read);
+		return read.has_value();
+	}
+
+	bool
+	WriteInputActionFile(const std::filesystem::path &path, const MapDefinition &map, std::string &error) {
+		return WritePickedFile(path, WriteMap(map), error);
+	}
+
+	ConflictTable ConflictTableOf(const MapDefinition &map, const std::vector<BindingConflict> &conflicts) {
+		// Where a pair meets, and with what.
+		struct Meeting {
+			std::vector<std::string> Contexts;
+			std::string Scheme;
+		};
+		std::vector<Meeting> meetings;
+		std::vector<std::string> met;
+		ConflictTable table;
+		const auto add = [](std::vector<std::string> &names, const std::string &name) {
+			if (std::ranges::count(names, name) == 0) names.push_back(name);
+		};
+		for (const BindingConflict &conflict : conflicts) {
+			Meeting &meeting = meetings.emplace_back();
+			const ActionDefinition *one = map.FindAction(conflict.Action);
+			const ActionDefinition *other = map.FindAction(conflict.OtherAction);
+			if (one == nullptr || other == nullptr) continue;
+			std::ranges::copy_if(
+				one->Contexts, std::back_inserter(meeting.Contexts), [other](const std::string &name) {
+					return std::ranges::count(other->Contexts, name) != 0;
+				}
+			);
+			if (meeting.Contexts.empty()) {
+				meeting.Contexts = one->Contexts;
+				for (const std::string &name : other->Contexts)
+					add(meeting.Contexts, name);
+			}
+			const auto binding = std::ranges::find(one->Bindings, conflict.Binding, &BindingDefinition::Id);
+			if (binding != one->Bindings.end()) meeting.Scheme = binding->Scheme;
+			for (const std::string &name : meeting.Contexts)
+				add(met, name);
+			add(table.Schemes, meeting.Scheme);
+		}
+		// Contexts in the map's order, which is how the map tab lists them.
+		for (const ContextDefinition &context : map.Contexts) {
+			if (std::ranges::count(met, context.Name) != 0) table.Contexts.push_back(context.Name);
+		}
+		std::ranges::sort(table.Schemes);
+		table.Cells.resize(table.Contexts.size() * table.Schemes.size());
+		for (size_t index = 0; index < meetings.size(); index++) {
+			std::vector<size_t> &cells = table.CellsOf.emplace_back();
+			const auto scheme = std::ranges::find(table.Schemes, meetings[index].Scheme);
+			for (const std::string &name : meetings[index].Contexts) {
+				const auto context = std::ranges::find(table.Contexts, name);
+				if (context == table.Contexts.end()) continue;
+				const size_t cell =
+					static_cast<size_t>(context - table.Contexts.begin()) * table.Schemes.size() +
+					static_cast<size_t>(scheme - table.Schemes.begin());
+				(conflicts[index].Hard ? table.Cells[cell].Hard : table.Cells[cell].Soft)++;
+				cells.push_back(cell);
+			}
+		}
+		return table;
 	}
 
 	// --- the monitor -----------------------------------------------------------

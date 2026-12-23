@@ -298,6 +298,10 @@ namespace engine::inputactions {
 				out.Ongoing = level && quick;
 				break;
 			}
+			case InteractionKind::SlowPress:
+				if (fell && !cancelled && Tick - state.DownTick > rule.Ticks) pulse();
+				out.Ongoing = level;
+				break;
 			case InteractionKind::MultiTap: {
 				if (state.Count > 0 && Tick - state.MarkTick > rule.Ticks && !level) state.Count = 0;
 				if (rose && state.Count > 0 && Tick - state.MarkTick > rule.Ticks) state.Count = 0;

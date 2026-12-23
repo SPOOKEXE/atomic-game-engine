@@ -156,6 +156,9 @@ namespace engine::inputactions {
 		MultiTap,
 		// At once, then again after `Ticks`, then every `IntervalTicks`.
 		Repeat,
+		// For one tick when it is let go after longer than `Ticks`: what a `Tap` of the
+		// same ticks is not.
+		SlowPress,
 		// Not an interaction. The count.
 		Count,
 	};

@@ -73,8 +73,10 @@ GUI element has the device.
 `Scale`, `Clamp`, `Exponent`, `Curve`, `Threshold`, `SwapAxes`.
 
 `interaction` says when a held control counts: `Press`, `Release`, `Hold`, `Tap`,
-`MultiTap` or `Repeat`. Time is in simulation ticks, so a frame rate never turns a
-tap into a hold.
+`MultiTap`, `Repeat` or `SlowPress`. Time is in simulation ticks, so a frame rate never
+turns a tap into a hold. A `SlowPress` counts when the control is let go after longer than
+its `ticks`, so a `Tap` and a `SlowPress` of the same ticks share one control and never
+both count. `Hold` counts while it is still held.
 
 `id` names a binding inside its action. A player's change is saved under it, so
 give one to a binding before you reorder them. A renamed action lists its old
@@ -278,7 +280,7 @@ where it is drawn. `Player.DevTouchMovementMode` keeps its meaning.
 for _, control in InputActionService:GetTouchControls() do
 	print(control.Name, control.Position, control.Held)
 end
-InputActionService:SetTouchControls({ Hidden = { "Jump" } })
+InputActionService:SetTouchControls({ Hidden = { "Jump" }, FixedSticks = true })
 ```
 
 A game without the default scripts turns them on with `SetTouchControls({ Enabled = true })`
@@ -478,9 +480,9 @@ reports the press, and `GuiService.MenuIsOpen` is true.
 |---|---|
 | Map | actions, contexts and bindings as tables, with every check of the map; undo works |
 | Touch | the [touch controls](#touch-controls) on the screen of a phone or a tablet, either way up. Dragging one writes its row, and the list under them names what is covered, does not fit or is too small |
-| Conflicts | the pairs of bindings one press drives, and whether both can be live at once |
+| Conflicts | the pairs of bindings one press drives, and whether both can be live at once. The table above them counts them by context and scheme, and a cell narrows the list to its own |
 | Monitor | the played world's values, contexts, devices and drop counters, and a button that presses a binding |
-| Trace | each event, the tick that took it, how long it waited, and whether a binding or the interface took it. Above them the p50, p95, p99 and worst wait of the last 512 events |
+| Trace | each event, the tick that took it, how long it waited, and whether a binding or the interface took it. Above them the p50, p95, p99 and worst wait of the last 2048 events. A trace can be [saved and played](#a-trace-as-a-file) |
 | Profile | what the player changed, and what in it no longer has a binding |
 
 On the Touch tab a change counts for every screen, except where the map already says something
@@ -501,6 +503,20 @@ for as long as its interaction needs, through the same path as
 [automation](AUTOMATION.md). It presses keys, the three mouse buttons, motion, the wheel
 and a pad. A finger, a mouse's side button, an unmapped joystick and a virtual device it
 does not.
+
+### A trace as a file
+
+With **Record** on, **Save** writes what the picked player pressed as JSON, one step a line:
+the tick, the control and its value. **Play a file** presses it all again in the played
+world, tick for tick, through the same emulated devices as **test**. It stops when the view
+loses the input, and says how many steps it could not play: fingers, a pen and the side
+buttons of a mouse cannot be emulated. The pointer moves as far as it did, from wherever it
+is, so a click on a button of the screen may miss.
+
+The file has no device and no account in it, but it has every key the game heard. A key the
+interface took, such as a line of chat, is left out. Playing the same input does not make the
+same game: other players, physics and random numbers are not in the file. The panel says so
+when the map has changed since.
 
 ## Virtual controls
 
@@ -523,7 +539,7 @@ the source held.
 
 A profile keeps changes for at most 64 models of pad, and a machine as many calibrations.
 
-A map holds at most 24 touch controls, 1024 actions, 128 contexts, 32 bindings an action, 8192
+A trace file holds at most 4096 steps over ten minutes. A map holds at most 24 touch controls, 1024 actions, 128 contexts, 32 bindings an action, 8192
 bindings and 1 MiB of source. A player has at most 64 pushed contexts. Between
 two ticks 1024 events wait. When more come, every control is let go rather than
 one release being lost, and the monitor counts it.
@@ -535,6 +551,7 @@ one release being lost, and the monitor counts it.
 | SDL to devices and typed events | `input::DeviceAdapter`, inside `input::Translator` |
 | Events into a world | `inputactions::FeedInputActions`, from `Client::WriteInput` and `Editor::DrivePlayer` |
 | Touch controls: rows and places, then fingers | `engine/inputactions/TouchLayout.hpp`, `TouchSurface.hpp` |
+| Trace files | `engine/inputactions/Trace.hpp` |
 | Effects to a pad's motors | `InputActions::PlayRumble`, `input::RumbleOutput` |
 | Map source, canonical form, checks | `engine/inputactions/Map.hpp` |
 | Evaluation | `inputactions::InputActions` |
