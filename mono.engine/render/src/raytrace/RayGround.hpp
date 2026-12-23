@@ -7,8 +7,12 @@
 // coarser, since rays pick up light and shape from the ground and not its detail.
 // Past the finest levels every vertex stands where the level above would have it,
 // which leaves about a third of the triangles and no seam open, as `TerrainVertex`
-// says. A set is shown when the last of its trees is built and not before, so
+// says. A set is shown when the last of its trees is there and not before, so
 // ground that arrives or is dug never opens a hole.
+//
+// Tasks make the pieces, trees and all, out of surfaces that are theirs alone. The
+// caller's thread copies a few finished ones a call. Work nobody wants any more ends on
+// a worker too, so that nothing here ever waits for one.
 //
 // Its surface is off from the drawn one by about a cell, `Slip`, and a drawn place may
 // be under it: `OutOfGround` of `path-common.glsl` is for that.
@@ -18,12 +22,14 @@
 #include "raytrace/GeometryScene.hpp"
 #include "terrain/TerrainChunks.hpp"
 
+#include <engine/parallel/Tasks.hpp>
 #include <engine/world/WorldOrigin.hpp>
 
 #include <glm/vec3.hpp>
 
 #include <array>
 #include <cstdint>
+#include <deque>
 #include <memory>
 #include <unordered_map>
 #include <vector>
@@ -71,8 +77,21 @@ namespace engine::render {
 
 		// Whether another `Sync` would get further.
 		bool Working() const {
-			return Chunks != nullptr && !Resting && (Pending || !Chunks->Settled());
+			return Work != nullptr && !Resting && (Pending || !Work->Chunks.Settled());
 		}
+		// Whether a set waits for its place in the tree over the instances.
+		bool Arriving() const {
+			return Pending;
+		}
+		// Tasks that have not ended, of the set being made and of those given up.
+		//@{
+		size_t Making() const {
+			return Work == nullptr ? 0 : Work->Chunks.Working() + Work->Scope.Outstanding();
+		}
+		size_t Ending() const {
+			return Ends.Outstanding();
+		}
+		//@}
 		// Triangles on show, and with those that wait to be or to go.
 		//@{
 		uint32_t ShownTriangles() const {
@@ -115,6 +134,24 @@ namespace engine::render {
 			bool Shown = false;
 		};
 
+		// A piece on its way. In the order of `TerrainChunks::Waiting`, but for those
+		// whose chunk was let go meanwhile.
+		struct Build {
+			uint32_t Id = 0;
+			// What the task that makes it makes, and which of those it is.
+			parallel::Arrival<std::shared_ptr<std::vector<BuiltGeometry>>> Batch;
+			size_t Index = 0;
+		};
+		// What tasks are at. Its end waits for the running ones, so it goes through
+		// `Leave`.
+		struct Workshop {
+			TerrainChunks Chunks;
+			std::deque<Build> Builds;
+			parallel::TaskScope Scope{
+				"ray scene ground", parallel::TaskLane::Background, core::ProfileCategory::Render
+			};
+		};
+
 		void Clear(GeometryScene &scene);
 		// Starts the chunks over. What is on show stays until something takes its place.
 		void Restart(GeometryScene &scene);
@@ -128,14 +165,24 @@ namespace engine::render {
 		uint32_t Coarsest() const;
 		// Goes on with a step less.
 		void Shrink();
-		// Hands chunks that have arrived to the scene.
+		// Gives up what tasks are at, and has another task wait for them.
+		void Leave();
+		// Starts tasks for chunks that have arrived.
+		void Start();
+		// Hands pieces that are made to the scene.
 		void Take(GeometryScene &scene);
+		// Whether pieces are about to go.
+		bool Lets() const;
+		// The scene had no room for more.
+		void Refuse(GeometryScene &scene);
+		// Places the pieces of `Next`. False when there was no room.
+		bool PlaceNext(GeometryScene &scene);
 		bool Ready(const GeometryScene &scene) const;
 		void Swap(GeometryScene &scene);
 		void Remove(GeometryScene &scene, uint32_t id);
 		GeometryInstance PlaceOf(const Piece &piece, bool shown) const;
 
-		std::unique_ptr<TerrainChunks> Chunks;
+		std::unique_ptr<Workshop> Work;
 		// By what each chunk has as its `FirstVertex`.
 		std::unordered_map<uint32_t, Piece> Pieces;
 		uint32_t LastId = 0;
@@ -163,6 +210,10 @@ namespace engine::render {
 		uint32_t Waited = 0, SinceStep = 0, GrowsAfter = 0;
 		// It found no room and waits before it tries again.
 		bool Resting = false;
+		// Waits for what `Leave` was given.
+		parallel::TaskScope Ends{
+			"ray scene ground end", parallel::TaskLane::Background, core::ProfileCategory::Render
+		};
 	};
 
 	// The chunk's mesh in metres from its low corner, without the triangles that fold

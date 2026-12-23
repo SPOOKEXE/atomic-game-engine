@@ -16,8 +16,17 @@
 
 namespace engine::render {
 	namespace {
-		// Triangles read in one `Sync`, which is well under a millisecond.
-		constexpr size_t MOST_GROUND_READ = 1u << 14;
+		// Triangles copied into the scene in one `Sync`, 160 bytes each and as many again
+		// for the device.
+		constexpr size_t MOST_GROUND_TAKEN = 1u << 12;
+		// Pieces let go in one `Sync`.
+		constexpr size_t MOST_GROUND_LEFT = 64;
+		// Pieces that tasks make at a time, so that what waits to be taken stays small, and
+		// how many one of them makes. Starting one may wake a thread, which takes longer
+		// than anything else here, so a `Sync` starts few.
+		constexpr size_t MOST_GROUND_MADE = 64, GROUND_TASK_PIECES = 8, GROUND_TASKS = 2;
+		// `TerrainChunks::Request::Starting` of this one.
+		constexpr uint64_t GROUND_STARTING = 200'000;
 		// `Sync`s the drawn ground may keep this one waiting.
 		constexpr uint32_t LONGEST_GROUND_WAIT = 30;
 		// The least the horizon shrinks to, in metres, and `Sync`s until there may be more
@@ -84,7 +93,7 @@ namespace engine::render {
 	void RayGround::Clear(GeometryScene &scene) {
 		while (!Pieces.empty())
 			Remove(scene, Pieces.begin()->first);
-		Chunks.reset();
+		Leave();
 		Shown.clear();
 		Next.clear();
 		TooMany.clear();
@@ -94,8 +103,14 @@ namespace engine::render {
 		Visible = Waited = SinceStep = GrowsAfter = 0;
 	}
 
+	void RayGround::Leave() {
+		if (Work != nullptr)
+			Ends.Start("end ray ground", [work = std::move(Work)]() mutable { work.reset(); });
+	}
+
 	void RayGround::Restart(GeometryScene &scene) {
-		Chunks = std::make_unique<TerrainChunks>();
+		Leave();
+		Work = std::make_unique<Workshop>();
 		Pending = false;
 		Next.clear();
 		Leaving.clear();
@@ -124,44 +139,104 @@ namespace engine::render {
 		GrowsAfter = std::clamp(GrowsAfter * 2, GROUND_GROWS, LONGEST_GROUND_GROWS);
 	}
 
+	void RayGround::Start() {
+		const std::span<TerrainChunks::Chunk *const> waiting = Work->Chunks.Waiting();
+		const size_t end = std::min(waiting.size(), MOST_GROUND_MADE);
+		size_t index = 0;
+		while (index < end && waiting[index]->FirstVertex != 0)
+			++index;
+		for (size_t tasks = 0; index < end && tasks < GROUND_TASKS; ++tasks) {
+			// The task has the surfaces for itself: nobody reads a chunk's again once it is
+			// waiting here.
+			struct Source {
+				scene::TerrainChunkSurface Surface;
+				uint8_t Level;
+			};
+			std::vector<Source> sources;
+			const size_t first = index;
+			for (; index < end && sources.size() < GROUND_TASK_PIECES; ++index) {
+				TerrainChunks::Chunk &chunk = *waiting[index];
+				chunk.FirstVertex = ++LastId;
+				sources.push_back({std::exchange(chunk.Surface, {}), chunk.Key.Level});
+			}
+			const auto batch = Work->Scope.Start(
+				"ray scene ground pieces",
+				[sources = std::move(sources), voxel = Voxel, fold = Rules.FoldFrom] {
+					auto built = std::make_shared<std::vector<BuiltGeometry>>();
+					for (const Source &source : sources)
+						built->push_back(
+							BuildGeometry(RayGroundMesh(source.Surface, source.Level, voxel, fold))
+						);
+					return built;
+				}
+			);
+			for (size_t of = first; of < index; ++of)
+				Work->Builds.push_back({waiting[of]->FirstVertex, batch, of - first});
+		}
+	}
+
 	void RayGround::Take(GeometryScene &scene) {
-		const std::span<TerrainChunks::Chunk *const> waiting = Chunks->Waiting();
+		ENGINE_PROFILE_CAT("take ray ground", core::ProfileCategory::Render);
+		const std::span<TerrainChunks::Chunk *const> waiting = Work->Chunks.Waiting();
+		std::deque<Build> &builds = Work->Builds;
 		size_t taken = 0, read = 0;
 		bool full = false;
-		for (; taken < waiting.size() && read < MOST_GROUND_READ; ++taken) {
-			TerrainChunks::Chunk &chunk = *waiting[taken];
-			read += chunk.Surface.Indices.size() / 3 + 1;
-			const float cell = scene::TerrainCellSize(Voxel, chunk.Key.Level);
-			GeometryMesh mesh = RayGroundMesh(chunk.Surface, chunk.Key.Level, Voxel, Rules.FoldFrom);
+		for (; taken < waiting.size() && read < MOST_GROUND_TAKEN; ++taken) {
+			const TerrainChunks::Chunk &chunk = *waiting[taken];
+			// Those before it are of chunks that were let go.
+			while (!builds.empty() && builds.front().Id != chunk.FirstVertex)
+				builds.pop_front();
+			if (builds.empty() || !builds.front().Batch.Ready()) break;
+			BuiltGeometry &built = (*builds.front().Batch.Value())[builds.front().Index];
 			Piece piece;
-			piece.Triangles = uint32_t(mesh.Indices.size() / 3);
-			piece.Corner = scene::TerrainChunkCorner(chunk.Key, Voxel);
-			piece.Middle = piece.Corner[1] +
-						   double(chunk.Surface.Bounds.Minimum.Y + chunk.Surface.Bounds.Maximum.Y) * 0.5;
-			const double side = double(cell) * scene::TERRAIN_CHUNK_CELLS;
-			piece.Area = side * side;
-			if (uint64_t(Held) + piece.Triangles > uint64_t(Rules.MostTriangles) * 2) {
-				full = true;
+			piece.Triangles = uint32_t(built.Triangles.size());
+			full = uint64_t(Held) + piece.Triangles > uint64_t(Rules.MostTriangles) * 2;
+			if (full && Lets()) {
+				// There is room once those have gone.
+				full = false;
 				break;
 			}
-			if (piece.Triangles != 0) {
-				piece.Mesh = scene.AddMesh(std::move(mesh));
-				if (piece.Mesh != NO_GEOMETRY) piece.Slot = scene.AddInstance(PlaceOf(piece, false));
-				if (piece.Slot == NO_GEOMETRY) {
-					if (piece.Mesh != NO_GEOMETRY) scene.RemoveMesh(piece.Mesh);
-					full = true;
-					break;
-				}
+			read += piece.Triangles;
+			piece.Corner = scene::TerrainChunkCorner(chunk.Key, Voxel);
+			const double side =
+				double(scene::TerrainCellSize(Voxel, chunk.Key.Level)) * scene::TERRAIN_CHUNK_CELLS;
+			piece.Area = side * side;
+			if (!full && piece.Triangles != 0) {
+				const BvhNode &whole = built.Nodes.front();
+				piece.Middle = piece.Corner[1] + double(whole.Minimum.y + whole.Maximum.y) * 0.5;
+				piece.Mesh = scene.AddBuilt(std::move(built));
+				full = piece.Mesh == NO_GEOMETRY;
 			}
+			if (full) break;
+			builds.pop_front();
 			Held += piece.Triangles;
-			chunk.FirstVertex = ++LastId;
-			Pieces.emplace(LastId, piece);
+			Pieces.emplace(chunk.FirstVertex, piece);
 		}
-		if (taken != 0) Chunks->Place(taken);
-		if (!full) return;
+		if (waiting.empty()) builds.clear();
+		if (taken != 0) Work->Chunks.Place(taken);
+		if (full) Refuse(scene);
+	}
+
+	bool RayGround::Lets() const {
+		return std::ranges::any_of(Leaving, [&](uint32_t id) {
+			const auto found = Pieces.find(id);
+			return found != Pieces.end() && !found->second.Shown;
+		});
+	}
+
+	void RayGround::Refuse(GeometryScene &scene) {
 		Shrink();
 		Restart(scene);
 		Resting = true;
+	}
+
+	bool RayGround::PlaceNext(GeometryScene &scene) {
+		return std::ranges::all_of(Next, [&](uint32_t id) {
+			Piece &piece = Pieces.at(id);
+			if (piece.Mesh != NO_GEOMETRY && piece.Slot == NO_GEOMETRY)
+				piece.Slot = scene.AddInstance(PlaceOf(piece, false));
+			return piece.Mesh == NO_GEOMETRY || piece.Slot != NO_GEOMETRY;
+		});
 	}
 
 	bool RayGround::Ready(const GeometryScene &scene) const {
@@ -173,6 +248,7 @@ namespace engine::render {
 	}
 
 	void RayGround::Swap(GeometryScene &scene) {
+		ENGINE_PROFILE_CAT("show ray ground", core::ProfileCategory::Render);
 		for (const uint32_t id : Shown)
 			Pieces.at(id).Shown = false;
 		Visible = 0;
@@ -211,16 +287,18 @@ namespace engine::render {
 		bool waits
 	) {
 		if (ground == nullptr) {
-			if (Chunks != nullptr) Clear(scene);
+			if (Work != nullptr) Clear(scene);
 			return;
 		}
 		ENGINE_PROFILE_CAT("ray scene ground", core::ProfileCategory::Render);
-		if (Chunks == nullptr) {
+		if (Ends.Outstanding() > 0) Ends.Poll();
+		if (Work == nullptr) {
 			// A coarse set first, which is there soonest.
-			Chunks = std::make_unique<TerrainChunks>();
+			Work = std::make_unique<Workshop>();
 			Step = Coarsest();
-			// A set, and part of the next one beside it.
-			scene.Reserve(std::min(rules.MostTriangles, 1u << 19) / 4 * 5);
+			// A set, the next one beside it, and the gaps pieces of other sizes leave between
+			// them. Rows nobody has written take no memory.
+			scene.Reserve(std::min(rules.MostTriangles, 1u << 19) * 3);
 		}
 		if (Rules != rules) {
 			Rules = rules;
@@ -239,32 +317,40 @@ namespace engine::render {
 		++SinceStep;
 		if (Resting && SinceStep < GROUND_RESTS) return;
 		Resting = false;
-		// Nothing is asked for while a set waits for its trees: the next one would let go
+		if (Work->Scope.Outstanding() > 0) Work->Scope.Poll();
+		// Nothing is asked for while a set waits for its places: the next one would let go
 		// of pieces this one is about to show.
 		if (Pending) {
 			if (!Ready(scene)) return;
 			Swap(scene);
 		}
-		std::erase_if(Leaving, [&](uint32_t id) {
-			const auto found = Pieces.find(id);
-			if (found != Pieces.end() && found->second.Shown) return false;
-			Remove(scene, id);
-			return true;
-		});
+		if (!Leaving.empty()) {
+			ENGINE_PROFILE_CAT("let ray ground go", core::ProfileCategory::Render);
+			size_t left = 0;
+			std::erase_if(Leaving, [&](uint32_t id) {
+				const auto found = Pieces.find(id);
+				if ((found != Pieces.end() && found->second.Shown) || left == MOST_GROUND_LEFT) return false;
+				Remove(scene, id);
+				++left;
+				return true;
+			});
+		}
 		Waited = waits ? Waited + 1 : 0;
 		if (waits && Waited < LONGEST_GROUND_WAIT) return;
 
 		const world::WorldPoint at = world::WorldPointOf(Origin, {eye.x, eye.y, eye.z});
 		const float detail = StepOf(Step).Detail;
-		Chunks->Update({ground->Ground, {at.X, at.Y, at.Z}, Reach(), detail});
-		for (const TerrainChunks::Chunk &chunk : Chunks->TakeDropped())
+		Work->Chunks.Update({ground->Ground, {at.X, at.Y, at.Z}, Reach(), detail, GROUND_STARTING});
+		for (const TerrainChunks::Chunk &chunk : Work->Chunks.TakeDropped())
 			Leaving.push_back(chunk.FirstVertex);
+		Start();
 		Take(scene);
+		if (Resting) return;
 
-		const std::span<const TerrainChunks::Chunk *const> next = Chunks->Shown();
+		const std::span<const TerrainChunks::Chunk *const> next = Work->Chunks.Shown();
 		if (next.empty() || std::ranges::equal(next, Shown, {}, &TerrainChunks::Chunk::FirstVertex)) {
 			// With room to spare there is more of it again.
-			if (Step > 0 && Chunks->Settled() && SinceStep > GrowsAfter &&
+			if (Step > 0 && Work->Chunks.Settled() && SinceStep > GrowsAfter &&
 				Visible < Rules.MostTriangles / 2) {
 				--Step;
 				SinceStep = 0;
@@ -279,8 +365,13 @@ namespace engine::render {
 		}
 		if (triangles <= Rules.MostTriangles || (Step >= Coarsest() && Reach() <= LEAST_GROUND)) {
 			TooMany.clear();
+			// All of them at once, so that the tree over the instances is made once a set.
+			if (!PlaceNext(scene)) {
+				Refuse(scene);
+				return;
+			}
 			Pending = true;
-			NextDetail = Chunks->ShownDetail();
+			NextDetail = Work->Chunks.ShownDetail();
 		} else if (Next != TooMany) {
 			// It stays what the chunks show until the smaller one is there.
 			TooMany = Next;

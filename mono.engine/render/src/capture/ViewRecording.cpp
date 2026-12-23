@@ -13,6 +13,7 @@
 #include "foliage/FoliageDevice.hpp"
 #include "portal/WormholeLens.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
+#include "raytrace/RayScene.hpp"
 #include "terrain/TerrainDevice.hpp"
 #include "upscale/TemporalViews.hpp"
 #include "water/WaterGpu.hpp"
@@ -368,6 +369,7 @@ namespace engine::render {
 		}
 		if (State->BatchFirst || !State->BatchActive) {
 			State->FrameCounter++;
+			RestRays(*State);
 			State->PreviewSubmitted = false;
 			State->PollPreview();
 		}

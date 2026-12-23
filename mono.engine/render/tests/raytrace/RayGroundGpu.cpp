@@ -27,6 +27,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -64,6 +65,32 @@ namespace {
 			0.3 + 0.18 * std::sin(x / 21.0) * std::sin(z / 27.0) + 0.06 * std::sin(x / 7.0 + z / 9.0)
 		);
 	}
+
+	// While it is set, whoever asks how high `StoppedHills` are waits, so a task that
+	// makes ground is caught halfway.
+	std::atomic<bool> Stopped = false;
+	std::atomic<int> Caught = 0;
+	float StoppedHills(uint64_t seed, double x, double z) {
+		if (Stopped) {
+			++Caught;
+			Stopped.wait(true);
+			--Caught;
+		}
+		return Hills(seed, x, z);
+	}
+	void Open() {
+		Stopped = false;
+		Stopped.notify_all();
+	}
+
+	struct Workers {
+		Workers() {
+			parallel::Jobs::Start();
+		}
+		~Workers() {
+			parallel::Jobs::Stop();
+		}
+	};
 
 	// A stage whose world has smooth ground, red all over.
 	struct GroundStage : Stage {
@@ -411,15 +438,82 @@ TEST_CASE(
 // What the ground costs rays on an island of 120 km with mountains of 2.4 km, printed
 // for a person to read, with a picture of each. Hidden, because times say nothing on a
 // busy machine: run it alone, one section at a time.
+// A world that closes and a preset that is switched off leave tasks halfway through a
+// piece of ground. No frame waits for them, and nothing of the rays is left.
+TEST_CASE("rays let go of a world without a wait", "[render][gpu][raytrace][rayground][.]") {
+	Workers workers;
+	GroundStage stage(320, 200, StoppedHills);
+	RendererAccess::Impl &state = *RendererAccess::State(stage.Fixture.Render);
+	stage.Use(Preset("Ray Traced Performance"));
+	stage.Look({0.0f, 30.0f, 0.0f}, {40.0f, 10.0f, 60.0f}, 1.1f);
+	stage.Settle(5);
+	const auto sceneOf = [&]() -> RayScene * {
+		for (const RayTraceState::World &held : state.Rays->Worlds)
+			if (held.Thinned) return held.Scene.get();
+		return nullptr;
+	};
+	REQUIRE(sceneOf() != nullptr);
+
+	const bool closes = GENERATE(true, false);
+	// Opens the way after a while, so that a wait shows as a failure and not as a hang.
+	std::atomic<bool> late = false, over = false;
+	std::thread rescue([&] {
+		for (int waits = 0; waits < 2000 && !over; ++waits)
+			std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		late = !over;
+		Open();
+	});
+	Stopped = true;
+	stage.Look({4000.0f, 30.0f, 0.0f}, {4040.0f, 10.0f, 60.0f}, 1.1f);
+	int frames = 0;
+	// The rays' ground lets the drawn one go first for a while.
+	for (; frames < 2000 && (Caught < 2 || sceneOf()->Ground.Making() == 0); ++frames) {
+		stage.Draw();
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+	const size_t making = sceneOf()->Ground.Making();
+	bool kept = false;
+	if (closes) {
+		// The drawn ground is `ForgetTerrain`'s, and would wait here.
+		ForgetRays(state, stage.View.World, stage.View.WorldName);
+	} else {
+		stage.Use(Preset("Raster Upscaled"));
+		for (int frame = 0; frame < 200; ++frame)
+			stage.Draw();
+		// Somebody may only be trying another preset.
+		kept = sceneOf() != nullptr;
+		for (int frame = 0; frame < 60; ++frame)
+			stage.Draw();
+	}
+	const bool gone = sceneOf() == nullptr;
+	const size_t ending = state.Rays->Ends.Outstanding();
+	const bool waited = late;
+	over = true;
+	rescue.join();
+	CHECK(making > 0);
+	CHECK(kept == !closes);
+	CHECK(gone);
+	CHECK(ending > 0);
+	CHECK_FALSE(waited);
+
+	for (frames = 0; state.Rays->Ends.Outstanding() > 0 && frames < 2000; ++frames) {
+		stage.Draw();
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+	CHECK(state.Rays->Ends.Outstanding() == 0);
+	// And back.
+	stage.Use(Preset("Ray Traced Performance"));
+	stage.Settle(5);
+	REQUIRE(sceneOf() != nullptr);
+	for (frames = 0; sceneOf()->Working() && frames < 4000; ++frames) {
+		stage.Draw();
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+	CHECK(sceneOf()->Ground.ShownTriangles() > 1'000);
+}
+
 TEST_CASE("what smooth ground costs rays", "[.][raygroundcost][gpu]") {
-	struct Workers {
-		Workers() {
-			parallel::Jobs::Start();
-		}
-		~Workers() {
-			parallel::Jobs::Stop();
-		}
-	} workers;
+	Workers workers;
 	GroundStage stage(1280, 720);
 	auto &recipe = *stage.Store.GetMutable<scene::Terrain>(scene::TerrainInstanceOf(stage.Store));
 	recipe.Generator = core::Name("Island");
@@ -527,7 +621,12 @@ TEST_CASE("what smooth ground costs rays", "[.][raygroundcost][gpu]") {
 		const auto [view, high, down] =
 			GENERATE(table<const char *, double, float>({{"eye", 1.8, -0.02f}, {"above", 1500.0, -0.35f}}));
 		const char *const name = GENERATE(
-			"Raster Upscaled", "Ray Traced Performance", "Ray Traced Quality", "Path Traced", "reference"
+			"Raster",
+			"Raster Upscaled",
+			"Ray Traced Performance",
+			"Ray Traced Quality",
+			"Path Traced",
+			"reference"
 		);
 		DYNAMIC_SECTION(view << " " << name) {
 			look(high, down);
@@ -536,7 +635,7 @@ TEST_CASE("what smooth ground costs rays", "[.][raygroundcost][gpu]") {
 				Settled(stage, 40, 20'000).Save(std::string("island-") + view + "-reference");
 				return;
 			}
-			stage.Use(Preset(name));
+			stage.Use(std::string_view(name) == "Raster" ? Raster() : Preset(name));
 			settle();
 			spent.clear();
 			for (int count = 0; count < 90; ++count)
@@ -569,6 +668,8 @@ TEST_CASE("what smooth ground costs rays", "[.][raygroundcost][gpu]") {
 				double(std::clock() - began) * 1000.0 / CLOCKS_PER_SEC / 240.0
 			);
 			print(what);
+			stage.Capture("image-export")
+				.Save(std::string("island-moving-") + std::string(what).substr(0, 3));
 		}
 		look(12.0, -0.1f);
 		settle();
@@ -607,5 +708,30 @@ TEST_CASE("what smooth ground costs rays", "[.][raygroundcost][gpu]") {
 				traced = count;
 		}
 		std::printf("one dab: drawn after %d frames, traced after %d\n", drawn, traced);
+
+		// Switched off: what is left once the scene has been let go.
+		stage.Use(Preset("Raster Upscaled"));
+		for (int count = 0; count < 300; ++count)
+			frame();
+		spent.clear();
+		for (int count = 0; count < 60; ++count) {
+			at[0] += 8.0 / 60.0;
+			look(1.8, -0.1f);
+			frame();
+		}
+		size_t zones = 0;
+		for (const auto &[name, values] : spent)
+			zones += name.starts_with("zone ray") ? values.size() : 0;
+		constexpr int CALLS = 100'000;
+		const auto start = std::chrono::steady_clock::now();
+		for (int call = 0; call < CALLS; ++call)
+			RestRays(state);
+		std::printf(
+			"off: %zu scenes, %zu tasks, %zu spans of rays in 60 frames, %.0f ns a frame\n",
+			state.Rays->Worlds.size(),
+			state.Rays->Ends.Outstanding(),
+			zones,
+			std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - start).count() / CALLS
+		);
 	}
 }

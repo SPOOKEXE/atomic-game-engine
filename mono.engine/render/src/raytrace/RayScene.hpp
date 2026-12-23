@@ -172,7 +172,10 @@ namespace engine::render {
 		// `Sync` by whoever traces with `ray_mask::GROUND`.
 		void MeetGround(const RayGroundRules &rules) {
 			GroundRules = rules;
+			GroundIdle = 0;
 		}
+		// Called once a frame: lets the ground go once nobody has traced it for a while.
+		void RestGround();
 
 		// Brings the scene up to `view`'s rows and lights.
 		void Sync(RendererAccess::Impl &state, const View &view, const GeometryBudget &budget);
@@ -443,6 +446,8 @@ namespace engine::render {
 		void SyncGround(RendererAccess::Impl &state, const View &view);
 		void CoverRayGround(RendererAccess::Impl &state, const View &view, uint32_t head);
 		std::optional<RayGroundRules> GroundRules;
+		// Frames since `MeetGround`.
+		uint32_t GroundIdle = 0;
 		// Kept for the next ground once claimed.
 		std::optional<uint32_t> GroundRows;
 		uint64_t GroundCovered = 0, GroundEpoch = ~0ull;
@@ -563,6 +568,8 @@ namespace engine::render {
 		bool MaterialsDirty = true, LightsDirty = true, CutoutsDirty = true;
 
 		RayBuffer InstanceNodes, Instances, MeshNodes, Triangles, Corners, MaterialRows;
+		// What uploads of an ordinary size go through, made once.
+		SDL_GPUTransferBuffer *Staging = nullptr;
 		uint64_t Count = 0, Version = 1, GeometryVersion = 0;
 
 		// Makes coarser copies of meshes. Last, so it is gone before what it writes.
@@ -590,6 +597,8 @@ namespace engine::render {
 	struct RayTraceState {
 		struct World {
 			uint64_t Id = 0, Eye = 0, LastUsed = 0;
+			// The frame it was last asked for in.
+			uint64_t LastFrame = 0;
 			core::Name Name;
 			bool Thinned = false;
 			std::unique_ptr<RayScene> Scene;
@@ -618,6 +627,11 @@ namespace engine::render {
 		// By view slot and node; `TraceReference`'s own have no node.
 		std::map<std::pair<size_t, uint32_t>, std::shared_ptr<ReferencePicture>> Pictures;
 		std::pair<size_t, uint32_t> LastPicture;
+		// Where scenes go that are over: what their tasks are at is waited for there, and
+		// what they held is given back there.
+		parallel::TaskScope Ends{
+			"ray scene end", parallel::TaskLane::Background, core::ProfileCategory::Render
+		};
 	};
 
 	// The renderer's rays, made on first use.
@@ -632,6 +646,10 @@ namespace engine::render {
 	RayScene &RaySceneFor(RendererAccess::Impl &state, const View &view, bool thinned = false);
 	// The scene of a world as an eye that hides nothing sees it.
 	RayScene &RaySceneFor(RendererAccess::Impl &state, uint64_t world, core::Name name);
+
+	// Called once a frame. Lets go of what no view has traced for a few seconds: the scene
+	// of the traced presets, and the ground in the others.
+	void RestRays(RendererAccess::Impl &state);
 
 	// Gives back what rays hold of one world, and everything before the device goes.
 	void ForgetRays(RendererAccess::Impl &state, uint64_t world, core::Name name);

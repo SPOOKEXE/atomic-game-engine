@@ -3,6 +3,7 @@
 
 #include "raytrace/RayGround.hpp"
 
+#include <engine/core/FrameGraph.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/render/terrain/TerrainView.hpp>
@@ -14,17 +15,26 @@
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <glm/geometric.hpp>
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
+#include <ctime>
 #include <limits>
+#include <map>
+#include <memory>
 #include <optional>
 #include <random>
+#include <string>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 using namespace engine;
@@ -34,8 +44,18 @@ TEST_SUITE_ID("engine.render.rayground");
 TEST_DEPENDS("engine.render.terrainchunks");
 
 namespace {
+	// While it is set, whoever asks how high the hills are waits, so a task that makes
+	// ground is caught halfway.
+	std::atomic<bool> Stopped = false;
+	std::atomic<int> Caught = 0;
+
 	// Hills some two hundred metres apart on land that rises and falls over kilometres.
 	float Hills(uint64_t, double x, double z) {
+		if (Stopped) {
+			++Caught;
+			Stopped.wait(true);
+			--Caught;
+		}
 		return float(
 			0.35 * std::sin(x * 0.03) * std::cos(z * 0.024) +
 			0.45 * std::sin(x * 0.0011) * std::cos(z * 0.0013)
@@ -44,8 +64,8 @@ namespace {
 	constexpr float HILLS = 60.0f;
 
 	struct Workers {
-		Workers() {
-			parallel::Jobs::Start(4);
+		explicit Workers(unsigned count) {
+			parallel::Jobs::Start(count);
 		}
 		~Workers() {
 			parallel::Jobs::Stop();
@@ -57,7 +77,7 @@ namespace {
 		ecs::Store Store{"ray-ground"};
 		std::optional<TerrainView> View;
 
-		HillWorld() {
+		explicit HillWorld(unsigned workers = 4) : Threads(workers) {
 			scene::RegisterSceneClasses();
 			scene::RegisterTerrainGenerator(core::Name("ray_ground.Hills"), Hills);
 			scene::InstallServices(Store);
@@ -108,11 +128,12 @@ namespace {
 			return Scene.Update(budget);
 		}
 		void Settle(const HillWorld &world, glm::vec3 eye) {
+			const auto patience = std::chrono::steady_clock::now() + std::chrono::minutes(2);
 			// It gets finer a while after it has arrived, if there is room.
-			for (int syncs = 0, still = 0; still < 80; ++syncs) {
+			for (int still = 0; still < 80;) {
 				Sync(world, eye, NO_LIMIT);
 				std::this_thread::sleep_for(std::chrono::microseconds(200));
-				REQUIRE(syncs < 60'000);
+				REQUIRE(std::chrono::steady_clock::now() < patience);
 				still = Ground.Working() ? 0 : still + 1;
 			}
 		}
@@ -128,12 +149,54 @@ namespace {
 			const glm::vec3 outward = glm::cross(triangle.B - triangle.A, triangle.C - triangle.A);
 			return glm::dot(outward, direction) > 0.0f ? position + direction * hit.Distance : position;
 		}
+		// A sum over the triangles on show and where they are, whatever their order.
+		uint64_t Sum() const {
+			uint64_t sum = 0;
+			for (const TracedInstance &placed : Scene.Instances()) {
+				if (placed.Mask == 0) continue;
+				std::vector<uint32_t> nodes{0};
+				while (!nodes.empty()) {
+					const BvhNode node = Scene.MeshNodes()[placed.FirstNode + nodes.back()];
+					nodes.pop_back();
+					if (node.Count == 0) {
+						nodes.push_back(node.First);
+						nodes.push_back(node.First + 1);
+						continue;
+					}
+					for (uint32_t item = 0; item < node.Count; ++item) {
+						const uint32_t row = placed.FirstTriangle + node.First + item;
+						const TracedTriangle &triangle = Scene.Triangles()[row];
+						uint64_t mix = 1;
+						for (const glm::vec3 &point : {placed.Position, triangle.A, triangle.B, triangle.C})
+							for (int axis = 0; axis < 3; ++axis)
+								mix = scene::TerrainMix(mix, std::bit_cast<uint32_t>(point[axis]));
+						for (size_t corner = 0; corner < 3; ++corner)
+							mix = scene::TerrainMix(mix, Scene.Corners()[size_t(row) * 3 + corner].Normal);
+						sum += mix;
+					}
+				}
+			}
+			return sum;
+		}
 		// How high the ground is under a place, or nothing for a hole in it.
 		std::optional<float> Below(float x, float z) const {
 			const GeometryHit hit = Scene.Closest({{x, 500.0f, z}, {0, -1, 0}}, ray_mask::GROUND);
 			return hit.Found ? std::optional(500.0f - hit.Distance) : std::nullopt;
 		}
 	};
+
+	// Milliseconds this thread has run, which another program that takes the processor away
+	// does not change. The clock on the wall where there is no such count.
+	double ThreadMilliseconds() {
+#ifdef CLOCK_THREAD_CPUTIME_ID
+		timespec now{};
+		clock_gettime(CLOCK_THREAD_CPUTIME_ID, &now);
+		return double(now.tv_sec) * 1e3 + double(now.tv_nsec) * 1e-6;
+#else
+		return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch())
+			.count();
+#endif
+	}
 }
 
 TEST_CASE(
@@ -236,6 +299,192 @@ TEST_CASE(
 	CHECK_FALSE(rays.Ground.Working());
 	CHECK(rays.Scene.TriangleCount() == 0);
 	CHECK_FALSE(rays.Below(2.0f, 44.0f));
+}
+
+// Tasks make the pieces while their chunks are dug away, left behind and made again.
+TEST_CASE("the ground of rays is the same however it came to be", "[render][raytrace][terrain]") {
+	HillWorld world;
+	Rays rays;
+	const glm::vec3 start(40.0f, float(world.HeightAt(40.0, -20.0)) + 1.8f, -20.0f);
+	size_t making = 0;
+	for (int turn = 0; turn < 240; ++turn) {
+		const double x = 60.0 + turn % 7 * 9.0, z = -30.0 + turn % 5 * 12.0;
+		if (turn % 3 == 0) {
+			world.Edit(
+				turn % 2 == 0 ? scene::TerrainEditKind::Subtract : scene::TerrainEditKind::Add,
+				scene::TerrainBrushShape::Ball,
+				{x, world.HeightAt(x, z), z},
+				{4, 0, 0}
+			);
+			world.Follow();
+		}
+		// To and fro, so that sets are given up for others that want some of the same.
+		rays.Sync(world, start + glm::vec3(float(turn / 8 % 2) * 180.0f, 0, 0));
+		making = std::max(making, rays.Ground.Making());
+		if (turn % 4 == 0) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+	CHECK(making > 0);
+	rays.Settle(world, start);
+	Rays fresh;
+	fresh.Settle(world, start);
+	CHECK(rays.Ground.ShownTriangles() > 5'000);
+	CHECK(rays.Ground.ShownTriangles() == fresh.Ground.ShownTriangles());
+	CHECK(rays.Sum() == fresh.Sum());
+	CHECK(rays.Scene.TriangleCount() == rays.Ground.ShownTriangles());
+}
+
+TEST_CASE("ground on its way is dropped without a wait", "[render][raytrace][terrain]") {
+	HillWorld world;
+	auto rays = std::make_unique<Rays>();
+	const glm::vec3 eye(40.0f, 60.0f, -20.0f);
+	if (GENERATE(false, true)) rays->Settle(world, eye);
+	// Opens the way after a while, so that a wait shows as a failure and not as a hang.
+	std::atomic<bool> late = false, over = false;
+	Stopped = true;
+	std::thread rescue([&] {
+		for (int waits = 0; waits < 1000 && !over; ++waits)
+			std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		late = !over;
+		Stopped = false;
+		Stopped.notify_all();
+	});
+	const auto catchOne = [&](glm::vec3 from) {
+		for (int syncs = 0; Caught == 0 && syncs < 5000; ++syncs) {
+			rays->Sync(world, from);
+			std::this_thread::sleep_for(std::chrono::microseconds(500));
+		}
+		CHECK(Caught > 0);
+	};
+	catchOne(eye + glm::vec3(3000, 0, 0));
+	CHECK(rays->Ground.Making() > 0);
+
+	// Other rules start it over, and no ground ends it.
+	rays->Rules.FoldFrom = 3;
+	rays->Sync(world, eye);
+	CHECK(rays->Ground.Ending() > 0);
+	rays->Ground.Sync(rays->Scene, nullptr, {}, rays->Rules, 5, false);
+	rays->Scene.Update(NO_LIMIT);
+	CHECK(rays->Ground.Making() == 0);
+	CHECK(rays->Ground.Ending() > 0);
+	CHECK(rays->Scene.TriangleCount() == 0);
+	CHECK_FALSE(rays->Ground.Working());
+	CHECK_FALSE(late);
+	CHECK(Caught > 0);
+	over = true;
+	rescue.join();
+
+	// What was dropped goes, and there can be ground again.
+	rays->Settle(world, eye);
+	CHECK(rays->Ground.Ending() == 0);
+	CHECK(rays->Below(eye.x, eye.z));
+}
+
+// What the thread that draws pays while the eye moves, without a device: the pieces
+// taken, the trees, and a copy of what would be sent.
+TEST_CASE("what moving over smooth ground costs the drawing thread", "[.][raygroundtime]") {
+	// As many workers as the machine has.
+	HillWorld world(0);
+	auto &recipe = *world.Store.GetMutable<scene::Terrain>(scene::TerrainInstanceOf(world.Store));
+	recipe.Generator = core::Name("Island");
+	recipe.Seed = 7;
+	recipe.VerticalExtent = 2400.0f;
+	world.Store.GetMutable<scene::SmoothTerrain>(scene::TerrainInstanceOf(world.Store))->Horizon = 120'000.0f;
+	world.Follow();
+	Rays rays;
+	std::array<double, 3> at{-15'000.0, 0.0, -5'000.0};
+	std::map<std::string, std::vector<double>> spent;
+	std::vector<std::byte> sent(size_t(64) << 20);
+	core::FrameGraph::SetEnabled(true);
+	double longest = 0.0;
+	std::string within;
+	const auto step = [&](double high) {
+		at[1] = world.HeightAt(at[0], at[2]) + high;
+		core::FrameGraph::BeginFrame();
+		const double began = ThreadMilliseconds();
+		rays.Ground.Sync(rays.Scene, &*world.View, glm::vec3(at[0], at[1], at[2]), rays.Rules, 5, false);
+		const double taken = ThreadMilliseconds();
+		rays.Scene.Update({.InstanceWork = 1u << 13});
+		const double built = ThreadMilliseconds();
+		size_t bytes = 0;
+		const auto copy = [&](const auto &rows, const std::vector<GeometryRange> &ranges, size_t each) {
+			for (const GeometryRange &range : ranges) {
+				const size_t size = std::min(sizeof(rows[0]) * each * range.Count, sent.size());
+				std::memcpy(sent.data(), rows.data() + size_t(range.First) * each, size);
+				bytes += size;
+			}
+		};
+		const GeometryChanges changes = rays.Scene.TakeChanges();
+		copy(rays.Scene.InstanceNodes(), changes.InstanceNodes, 1);
+		copy(rays.Scene.Instances(), changes.Instances, 1);
+		copy(rays.Scene.MeshNodes(), changes.MeshNodes, 1);
+		copy(rays.Scene.Triangles(), changes.Triangles, 1);
+		copy(rays.Scene.Corners(), changes.Triangles, 3);
+		const double ended = ThreadMilliseconds();
+		core::FrameGraph::EndFrame();
+		if (ended - began > longest) {
+			longest = ended - began;
+			within.clear();
+			for (const core::FrameSpan &span : core::FrameGraph::Spans())
+				if (span.Milliseconds > 0.05)
+					within += " " + std::string(span.Name) + " " + std::to_string(span.Milliseconds);
+		}
+		spent["taking"].push_back(taken - began);
+		spent["trees"].push_back(built - taken);
+		spent["copying"].push_back(ended - built);
+		spent["all"].push_back(ended - began);
+		spent["MiB sent"].push_back(double(bytes) / 1048576.0);
+		std::this_thread::sleep_for(std::chrono::milliseconds(8));
+	};
+	const auto print = [&](const char *what) {
+		std::printf("%-8s", what);
+		for (auto &[name, values] : spent) {
+			std::ranges::sort(values);
+			std::printf(
+				"  %s %.2f, 95 %% %.2f, most %.2f;",
+				name.c_str(),
+				values[values.size() / 2],
+				values[values.size() * 95 / 100],
+				values.back()
+			);
+		}
+		std::printf(
+			" %u triangles in %zu rows and %zu nodes; the longest:%s\n",
+			rays.Ground.ShownTriangles(),
+			rays.Scene.Triangles().size(),
+			rays.Scene.MeshNodes().size(),
+			within.c_str()
+		);
+		spent.clear();
+		longest = 0.0;
+	};
+	do
+		step(1.8);
+	while (rays.Ground.Working() || rays.Ground.ShownTriangles() < 200'000);
+	print("arriving");
+	for (int count = 0; count < 100; ++count)
+		step(1.8);
+	print("resting");
+	for (const auto &[what, metres, high] :
+		 {std::tuple{"run", 8.0 / 60.0, 1.8}, std::tuple{"flight", 200.0 / 60.0, 300.0}}) {
+		for (int count = 0; count < 480; ++count) {
+			at[0] += metres;
+			step(high);
+		}
+		print(what);
+	}
+	for (int count = 0; count < 240; ++count) {
+		const double x = at[0] + 20.0 + count * 0.2, z = at[2] + 14.0;
+		if (count % 3 == 0) {
+			REQUIRE(
+				scene::EditTerrain(
+					world.Store, {.Centre = {x, world.HeightAt(x, z), z}, .Extent = {4, 4, 4}, .Blend = 2.0f}
+				)
+			);
+			world.Follow();
+		}
+		step(12.0);
+	}
+	print("stroke");
 }
 
 TEST_CASE("the ground of rays ends nearer rather than go over its budget", "[render][raytrace][terrain]") {

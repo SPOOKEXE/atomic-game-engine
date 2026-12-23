@@ -46,6 +46,11 @@ namespace engine::render {
 		constexpr std::array<uint32_t, 4> COARSE_CELLS{0, 64, 16, 4};
 		// Uses of a scene before one the device refused asks it again.
 		constexpr uint64_t REFUSED_USES = 600;
+		// The size of `RayScene::Staging`: more than the ground of a frame.
+		constexpr uint32_t STAGING_BYTES = 4u << 20;
+		// `GeometryBudget::InstanceWork` for ground: a third of a millisecond, as
+		// boxes this few cost more each.
+		constexpr uint64_t GROUND_INSTANCE_WORK = 1u << 13;
 		// Of white, what a surface shader is taken to send back until its average is
 		// known: middle grey.
 		constexpr float GUESSED_SHARE = 0.18f;
@@ -303,7 +308,11 @@ namespace engine::render {
 		WearMeans(state);
 		KeepInBudget();
 		PoseParts(state, view, budget.RefitTriangles);
-		Progress = Geometry.Update(budget);
+		GeometryBudget spent = budget;
+		// Ground comes by the hundred pieces while somebody walks, so its share of the tree
+		// over the instances is made over a few frames.
+		if (Ground.Arriving()) spent.InstanceWork = std::min(spent.InstanceWork, GROUND_INSTANCE_WORK);
+		Progress = Geometry.Update(spent);
 		for (HeldLook *const look : Retired)
 			if (look->Stamp == 0) look->Stamp = Geometry.AskedMoves() + 1;
 
@@ -1561,17 +1570,21 @@ namespace engine::render {
 		size_t total = 0;
 		for (const Send &part : sends)
 			total += part.Size;
-		SDL_GPUTransferBufferCreateInfo info{};
-		info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-		info.size = uint32_t(std::max<size_t>(total, 16));
-		SDL_GPUTransferBuffer *transfer = total <= std::numeric_limits<uint32_t>::max()
-											  ? gpu::CreateTransferBuffer(state.Device, &info)
-											  : nullptr;
+		// A buffer of its own for the few that are large, so that none of that stays.
+		const bool own = total > STAGING_BYTES;
+		SDL_GPUTransferBuffer *transfer = own ? nullptr : Staging;
+		if (transfer == nullptr && total <= std::numeric_limits<uint32_t>::max()) {
+			SDL_GPUTransferBufferCreateInfo info{};
+			info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+			info.size = own ? uint32_t(total) : STAGING_BYTES;
+			transfer = gpu::CreateTransferBuffer(state.Device, &info);
+			if (!own) Staging = transfer;
+		}
 		auto *mapped = transfer
-						   ? static_cast<std::byte *>(SDL_MapGPUTransferBuffer(state.Device, transfer, false))
+						   ? static_cast<std::byte *>(SDL_MapGPUTransferBuffer(state.Device, transfer, !own))
 						   : nullptr;
 		if (mapped == nullptr) {
-			if (transfer != nullptr) gpu::ReleaseTransferBuffer(state.Device, transfer);
+			if (own && transfer != nullptr) gpu::ReleaseTransferBuffer(state.Device, transfer);
 			return refused();
 		}
 		uint32_t at = 0;
@@ -1594,7 +1607,7 @@ namespace engine::render {
 		}
 		SDL_EndGPUCopyPass(copy);
 		letGo();
-		gpu::ReleaseTransferBuffer(state.Device, transfer);
+		if (own) gpu::ReleaseTransferBuffer(state.Device, transfer);
 		Refused = false;
 		return true;
 	}
@@ -1617,6 +1630,7 @@ namespace engine::render {
 			if (buffer->Handle != nullptr) gpu::ReleaseBuffer(device, buffer->Handle);
 			*buffer = {};
 		}
+		if (Staging != nullptr) gpu::ReleaseTransferBuffer(device, std::exchange(Staging, nullptr));
 		Colours.Release(device);
 		Data.Release(device);
 	}
@@ -1636,6 +1650,15 @@ namespace engine::render {
 	}
 
 	namespace {
+		// Frames a scene is kept with nobody tracing it.
+		constexpr uint64_t RAYS_KEPT_FRAMES = 240;
+
+		// Ends a scene without waiting for its tasks.
+		void EndScene(RendererAccess::Impl &state, std::unique_ptr<RayScene> scene) {
+			scene->Release(state.Device);
+			state.Rays->Ends.Start("end ray scene", [scene = std::move(scene)]() mutable { scene.reset(); });
+		}
+
 		RayScene &
 		RaySceneOf(RendererAccess::Impl &state, uint64_t id, core::Name name, uint64_t eye, bool thinned) {
 			constexpr size_t MOST_WORLDS = 4;
@@ -1645,8 +1668,7 @@ namespace engine::render {
 				if (world.Id == id && world.Name == name && world.Eye == eye && world.Thinned == thinned) {
 					if (world.Scene->Lost && world.RetryAt == 0) {
 						// What it held goes now; building it all again waits.
-						world.Scene->Release(state.Device);
-						world.Scene = std::make_unique<RayScene>();
+						EndScene(state, std::exchange(world.Scene, std::make_unique<RayScene>()));
 						world.Scene->Serial = now;
 						world.Scene->Lost = world.Scene->Refused = true;
 						world.RetryAt = now + REFUSED_USES;
@@ -1655,6 +1677,7 @@ namespace engine::render {
 						world.RetryAt = 0;
 					}
 					world.LastUsed = now;
+					world.LastFrame = state.FrameCounter;
 					return *world.Scene;
 				}
 			if (rays.Worlds.size() >= MOST_WORLDS) {
@@ -1663,10 +1686,12 @@ namespace engine::render {
 						return a.LastUsed < b.LastUsed;
 					}
 				);
-				oldest->Scene->Release(state.Device);
+				EndScene(state, std::move(oldest->Scene));
 				rays.Worlds.erase(oldest);
 			}
-			rays.Worlds.push_back({id, eye, now, name, thinned, std::make_unique<RayScene>()});
+			rays.Worlds.push_back(
+				{id, eye, now, state.FrameCounter, name, thinned, std::make_unique<RayScene>()}
+			);
 			rays.Worlds.back().Scene->Serial = now;
 			return *rays.Worlds.back().Scene;
 		}
@@ -1681,11 +1706,33 @@ namespace engine::render {
 		return RaySceneOf(state, world, name, 0, false);
 	}
 
+	void RayScene::RestGround() {
+		if (!GroundRules || ++GroundIdle <= RAYS_KEPT_FRAMES) return;
+		Ground.Sync(Geometry, nullptr, {}, *GroundRules, 0, false);
+		GroundHead.reset();
+		GroundRules.reset();
+	}
+
+	void RestRays(RendererAccess::Impl &state) {
+		if (state.Rays == nullptr) return;
+		RayTraceState &rays = *state.Rays;
+		if (rays.Ends.Outstanding() > 0) rays.Ends.Poll();
+		std::erase_if(rays.Worlds, [&](RayTraceState::World &held) {
+			if (!held.Thinned) {
+				held.Scene->RestGround();
+				return false;
+			}
+			if (held.LastFrame + RAYS_KEPT_FRAMES >= state.FrameCounter) return false;
+			EndScene(state, std::move(held.Scene));
+			return true;
+		});
+	}
+
 	void ForgetRays(RendererAccess::Impl &state, uint64_t world, core::Name name) {
 		if (state.Rays == nullptr) return;
-		std::erase_if(state.Rays->Worlds, [&](const RayTraceState::World &held) {
+		std::erase_if(state.Rays->Worlds, [&](RayTraceState::World &held) {
 			if (held.Id != world || held.Name != name) return false;
-			held.Scene->Release(state.Device);
+			EndScene(state, std::move(held.Scene));
 			return true;
 		});
 	}

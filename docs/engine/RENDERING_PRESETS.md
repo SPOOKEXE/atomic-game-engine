@@ -171,9 +171,13 @@ On an island 120 kilometres across, seen from eye height and from 1,500 metres u
 hold 436,356 and 260,152 triangles of ground in 48 megabytes, and up to 100 while it is
 dug. The tracing pass takes 1.2, 2.3 and 6.6 ms there, on the card and at the size
 of the table above, from `Ray Traced Performance` to
-`Path Traced`, and 0.7, 0.9 and 1.7 ms from above. While the eye moves, the copy takes 2
-to 5 ms of the drawing thread a frame, and the drawn ground goes first. Dug ground is in
-the rays about two frames after it is drawn.
+`Path Traced`, and 0.7, 0.9 and 1.7 ms from above. While the eye moves or somebody digs,
+workers make the pieces of the copy, and the drawing thread only takes in a few finished
+ones a frame: 0.1 ms in the middle frame and half a millisecond at worst, on a Ryzen 9
+9900X. The
+drawn ground goes first, and dug ground is in the rays at most a few frames after it.
+What only the traced presets hold is let go 240 frames after the last of them was drawn.
+From then on they cost nothing.
 
 The wide scene above is 131,072 things on sixteen kilometres of ground. About a third of
 them are left out, and rays meet 715,559 triangles for the rest. From `Ray Traced

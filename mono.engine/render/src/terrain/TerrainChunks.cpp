@@ -17,9 +17,7 @@ namespace engine::render {
 		// Cells past a chunk that its vertices read, and so where a brick counts.
 		constexpr int32_t EDIT_REACH = 2 * scene::TerrainColumn::MARGIN;
 
-		// Nanoseconds a frame gives to starting a set's meshes, and to letting old ones
-		// go. A far horizon has some 12,000 places, most of them empty.
-		constexpr uint64_t STARTING = 1'000'000;
+		// Nanoseconds a frame gives to letting old meshes go.
 		constexpr uint64_t LETTING_GO = 300'000;
 		// Columns whose heights are kept: under 2 MiB.
 		constexpr size_t KEPT_HEIGHTS = 256;
@@ -212,7 +210,7 @@ namespace engine::render {
 		});
 	}
 
-	void TerrainChunks::MeshMissing(Set &set) {
+	void TerrainChunks::MeshMissing(Set &set, uint64_t starting) {
 		if (set.Started == set.Wishes.size()) return;
 		ENGINE_PROFILE_CAT("start terrain meshes", core::ProfileCategory::Terrain);
 		// A task a column, so the height function is read once for the chunks that
@@ -220,9 +218,9 @@ namespace engine::render {
 		if (std::exchange(HeightsRecipe, set.Ground->Recipe) != set.Ground->Recipe) Heights.clear();
 		// With the same places as the set that is shown, most chunks are the same too.
 		const Set *const same = Front && Front->Places == set.Places ? &*Front : nullptr;
-		const uint64_t until = core::Clock::Nanoseconds() + STARTING;
+		const uint64_t until = core::Clock::Nanoseconds() + starting;
 		for (size_t columns = 1; set.Started < set.Wishes.size(); ++columns) {
-			if (columns % 64 == 0 && core::Clock::Nanoseconds() > until) break;
+			if (columns % 4 == 0 && core::Clock::Nanoseconds() > until) break;
 			std::vector<Wish> wishes;
 			const Column column = ColumnOf(set.Wishes[set.Started].Key);
 			bool edited = false;
@@ -348,7 +346,7 @@ namespace engine::render {
 			Picking.reset();
 			Asked.reset();
 		}
-		if (Back) MeshMissing(*Back);
+		if (Back) MeshMissing(*Back, request.Starting);
 		ShowIfWhole();
 		LetGo();
 		if (!Picking && !Back) {
