@@ -90,6 +90,19 @@ namespace engine::effects {
 			return range.Minimum + Unit(seed) * (range.Maximum - range.Minimum);
 		}
 
+		// The whole part of a count that a rate or a life can take past any integer.
+		uint32_t WholeParticles(float count) {
+			constexpr float LARGEST = 1.0e9f;
+			return count > 0.0f ? static_cast<uint32_t>(std::min(count, LARGEST)) : 0;
+		}
+
+		// A curve's sample, held to where two of them can still be blended: the span
+		// between two of the largest floats is infinite, and a pixel of that is no number.
+		float SampleHeld(float value) {
+			constexpr float LARGEST = 1.0e18f;
+			return std::isfinite(value) ? std::clamp(value, -LARGEST, LARGEST) : 0.0f;
+		}
+
 		// One seed per particle per purpose.
 		//
 		// The purpose is folded in rather than the seed being advanced, because
@@ -102,7 +115,9 @@ namespace engine::effects {
 
 		uint32_t PackRgb(const core::Color3 &colour, float brightness) {
 			const auto channel = [brightness](float value) {
-				return static_cast<uint32_t>(std::clamp(value * brightness, 0.0f, 1.0f) * 255.0f + 0.5f);
+				return static_cast<uint32_t>(
+					std::clamp(SampleHeld(value * brightness), 0.0f, 1.0f) * 255.0f + 0.5f
+				);
 			};
 			return channel(colour.R) | (channel(colour.G) << 8) | (channel(colour.B) << 16);
 		}
@@ -531,7 +546,7 @@ namespace engine::effects {
 				return std::min(start + cell, cells - 1);
 			}
 			case FlipbookMode::PingPong: {
-				const auto step = static_cast<uint32_t>(age * block.FlipbookRate);
+				const auto step = WholeParticles(age * block.FlipbookRate);
 				const uint32_t span = cells * 2 - 2;
 				const uint32_t at = span == 0 ? 0 : (start + step) % span;
 				return at < cells ? at : span - at;
@@ -539,7 +554,7 @@ namespace engine::effects {
 			case FlipbookMode::Loop:
 				break;
 			}
-			return (start + static_cast<uint32_t>(age * block.FlipbookRate)) % cells;
+			return (start + WholeParticles(age * block.FlipbookRate)) % cells;
 		}
 	}
 
@@ -553,9 +568,9 @@ namespace engine::effects {
 			// its final width instead of shrinking away.
 			const float age = static_cast<float>(index) / static_cast<float>(CURVE_SAMPLES - 1);
 
-			out.Size[index] = emitter.Size.Evaluate(age);
-			out.Alpha[index] = 1.0f - emitter.Transparency.Evaluate(age);
-			out.Squash[index] = emitter.Squash.Evaluate(age);
+			out.Size[index] = SampleHeld(emitter.Size.Evaluate(age));
+			out.Alpha[index] = 1.0f - SampleHeld(emitter.Transparency.Evaluate(age));
+			out.Squash[index] = SampleHeld(emitter.Squash.Evaluate(age));
 			// A mesh's brightness is its glow, and its colour what it reflects.
 			out.Colour[index] = PackRgb(emitter.Colour.Evaluate(age), solid ? 1.0f : emitter.Brightness);
 		}
@@ -828,7 +843,7 @@ namespace engine::effects {
 		uint32_t BlockSizeFor(const ParticleEmitter &emitter, uint32_t requested, uint32_t ceiling) {
 			const float rate = std::max({emitter.Rate, emitter.RateOverDistance, 0.0f});
 			const float steady = rate * std::max(emitter.Lifetime.Maximum, 0.0f);
-			uint32_t slots = std::max(static_cast<uint32_t>(std::ceil(steady)) + 1, requested);
+			uint32_t slots = std::max(WholeParticles(std::ceil(steady)) + 1, requested);
 			if (emitter.MaxParticles > 0) {
 				slots = std::min(slots, static_cast<uint32_t>(emitter.MaxParticles));
 			}
@@ -1448,7 +1463,7 @@ namespace engine::effects {
 									block.RateOverDistance;
 								runtime.Pending += distanceDebt;
 								if (system->DeviceStepped) {
-									const uint32_t owed = static_cast<uint32_t>(runtime.Pending);
+									const uint32_t owed = WholeParticles(runtime.Pending);
 									runtime.Pending -= static_cast<float>(owed);
 									runtime.Requested += owed;
 								}
@@ -1833,8 +1848,10 @@ namespace engine::effects {
 			state.Position = block.Frame.PointToWorldSpace(local);
 
 			const float degrees = Between(SeedOf(id, index, 12), spawn.Rotation);
+			// Signed first, for a turn the other way. Wide ends make one that is no number.
+			const float turn = std::fmod(degrees * TURNS_PER_DEGREE + 1.0f, 1.0f);
 			const auto turns =
-				static_cast<uint32_t>(std::fmod(degrees * TURNS_PER_DEGREE + 1.0f, 1.0f) * 65535.0f);
+				static_cast<uint32_t>(std::isfinite(turn) ? static_cast<int32_t>(turn * 65535.0f) : 0);
 			const uint32_t cells = std::min<uint32_t>(block.Frames, FlipbookCells(block.Flipbook));
 			uint32_t phase = 0;
 			if (block.Solid)
@@ -2077,7 +2094,8 @@ namespace engine::effects {
 							// than as an angle: adding past 65,535 wraps to zero for
 							// free, so a spinning particle needs no `fmod` and cannot
 							// drift out of range after a few thousand frames.
-							const auto turned = static_cast<int32_t>(state.Spin * scaled * 65536.0f);
+							const float spun = state.Spin * scaled * 65536.0f;
+							const auto turned = std::abs(spun) < 2.0e9f ? static_cast<int32_t>(spun) : 0;
 							const uint32_t rotation =
 								(static_cast<uint32_t>(
 									static_cast<int32_t>(state.Rotation & 0xFFFFu) + turned
@@ -2156,7 +2174,7 @@ namespace engine::effects {
 				// on every tick whether or not it comes due, so it is not
 				// part of what dispatches.
 				runtime.Pending += runtime.ContinuousRate * delta;
-				const auto accumulated = static_cast<uint32_t>(runtime.Pending);
+				const auto accumulated = WholeParticles(runtime.Pending);
 				const uint32_t owed = accumulated + runtime.Requested;
 				if (owed == 0) {
 					continue;
