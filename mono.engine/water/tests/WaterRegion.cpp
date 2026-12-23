@@ -347,9 +347,13 @@ TEST_CASE("a saved region with a number that is none is refused, and a wild one 
 		*number = kept;
 	}
 
-	held->Holders.clear();
+	// The lake these cells belong to is gone, so nothing puts its lift right.
+	const float highest = std::numeric_limits<float>::max();
+	held->Holders = {{ecs::Entity{0x7fffffff}, highest}};
+	held->HeldBy[90] = held->HeldBy[91] = 1;
+	held->HeldRest[90] = highest;
 	for (size_t cell = 60; cell < 80; cell++) {
-		const float wild = std::numeric_limits<float>::max() * (cell % 2 == 0 ? 1.0f : -1.0f);
+		const float wild = highest * (cell % 2 == 0 ? 1.0f : -1.0f);
 		held->Grid.Water[cell] = wild;
 		held->Grid.SpeedX[cell] = held->Grid.SpeedZ[cell] = -wild;
 	}
