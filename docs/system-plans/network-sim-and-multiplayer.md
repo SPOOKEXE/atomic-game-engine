@@ -110,12 +110,12 @@ Fixed, each with a regression test:
 
 Open:
 
-- On `extreme` (20 percent loss and bursts, 600 ms round trip) a connection can go nearly silent for around ten seconds:
-  3 of 12 seeds, mostly while joining. The slowest of ten clients took 33.6 s to join and about 20 s more to be current. QUIC's own retry and rate rules are behind it by the datagram counts. That is
-  deduced and not proved, and nothing in the engine shortens it yet.
+- On `extreme` (20 percent loss and bursts, 600 ms round trip) a connection can go nearly silent for around ten
+  seconds: 3 of 12 seeds, mostly while joining. The slowest of ten clients took 33.6 s to join and about 20 s more to
+  be current. QUIC's own retry and rate rules are behind it by the datagram counts. That is deduced and not proved,
+  and nothing in the engine shortens it yet.
 - The server walks a player on with the last move it has. Moves are reliable and ordered, so a lost one shows as a
-  correction until it is sent again: up to 8.8 studs on `poor`, 2.9 on `mobile`,
-  0.05 on `broadband`. Repeating the
+  correction until it is sent again: up to 8.8 studs on `poor`, 2.9 on `mobile`, 0.05 on `broadband`. Repeating the
   last few moves in every input message would fix it. That changes the input protocol.
 - Conditions cost is written as a bench job and not measured: the bench preset was not built.
 
