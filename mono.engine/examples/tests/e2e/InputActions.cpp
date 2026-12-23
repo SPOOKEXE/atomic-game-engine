@@ -4,8 +4,13 @@
 #include <engine/examples/Scene.hpp>
 #include <engine/gui/Components.hpp>
 #include <engine/gui/PlayerGui.hpp>
+#include <engine/gui/Registration.hpp>
+#include <engine/gui/Services.hpp>
 #include <engine/inputactions/World.hpp>
+#include <engine/physics/Pipeline.hpp>
+#include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
@@ -42,11 +47,21 @@ namespace {
 		std::shared_ptr<script::Runtime> Runtime;
 		ecs::Entity Panel;
 
-		void Load() {
+		// @param first Whether the player is there before the scene is built, as on a client
+		//              that runs it alone. A player of a game joins after.
+		void Load(bool first = true) {
 			script::RuntimeLimits limits;
 			limits.Role = script::HostRole::OfBoth();
 			std::string error;
 			World.SetResource(scene::InputState{});
+			if (first) {
+				scene::RegisterSceneClasses();
+				gui::RegisterGuiClasses();
+				(void)scene::InstallServices(World);
+				(void)gui::InstallGuiServices(World);
+				physics::PreparePhysicsWorld(World);
+				(void)scene::AddPlayer(World, "Player", true, 1);
+			}
 			const bool loaded = examples::LoadScene(
 				World, Systems, examples::ExamplePath("InputActions.luau"), error, &Runtime, &limits
 			);
@@ -99,6 +114,15 @@ TEST_CASE("one key walks or swings the crane, by the context that is live", "[ex
 	yard.Load();
 	CHECK(yard.Line("Mode") == "Walking");
 	CHECK(yard.Line("Third") == "Use the crane: E");
+	// There is somebody to walk, and the panel outlives them.
+	const ecs::Entity player = yard.World.Resource<scene::LocalPlayer>()->Instance;
+	CHECK(scene::CharacterOf(yard.World, player) != ecs::NULL_ENTITY);
+	REQUIRE(scene::LoadCharacter(yard.World, player) != ecs::NULL_ENTITY);
+	yard.Beat(2);
+	CHECK(yard.Line("Mode") == "Walking");
+	Yard joined;
+	joined.Load(false);
+	CHECK(joined.Line("Third") == "Use the crane: E");
 
 	const core::Vector3 parked = yard.Where("CraneHook");
 	yard.Hold(KeyCode::D, 20);

@@ -99,10 +99,18 @@ part("CraneMast", Vector3.new(1, 14, 1), Vector3.new(0, 8, 0), Color3.fromRGB(21
 -- client may only move what it made.
 part("Tray", Vector3.new(8, 0.4, 8), Vector3.new(12, 0.2, 0), Color3.fromRGB(40, 90, 60))
 
+-- A client on its own has no server to give its player somebody to walk.
+local localPlayer = game:GetService("Players").LocalPlayer
+if game:GetService("RunService"):IsServer() and localPlayer and localPlayer.Character == nil then
+	localPlayer:LoadCharacter()
+end
+
 -- --- the panel -----------------------------------------------------------------
 
 local screen = Instance.new("ScreenGui")
 screen.Name = "ControlsPanel"
+-- The panel and its script stay when the player gets a new body.
+screen.ResetOnSpawn = false
 
 local panel = Instance.new("Frame")
 panel.Name = "Panel"
@@ -136,7 +144,6 @@ for index, name in { "Rebind", "Toggle" } do
 	place(button, name, 164 + (index - 1) * 26)
 end
 
-local localPlayer = game:GetService("Players").LocalPlayer
 if localPlayer then
 	screen.Parent = assert(localPlayer:FindFirstChild("PlayerGui"))
 else
