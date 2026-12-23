@@ -24,6 +24,7 @@
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Instance.hpp>
+#include <engine/effects/ProjectedDecals.hpp>
 #include <engine/effects/Ribbon.hpp>
 #include <engine/examples/DemosLoader.hpp>
 #include <engine/game/Game.hpp>
@@ -34,7 +35,6 @@
 #include <engine/game/TeleportFollow.hpp>
 #include <engine/game/TextChat.hpp>
 #include <engine/game/ToolActivation.hpp>
-#include <engine/game/WebSockets.hpp>
 #include <engine/gui/Compile.hpp>
 #include <engine/gui/Components.hpp>
 #include <engine/gui/ImageLoads.hpp>
@@ -1203,7 +1203,6 @@ namespace client {
 		limits.NodeGraphs = PipelineGraphHost(RenderingProfiles);
 		limits.DataCapture = DataCapture;
 		limits.DataLifecycle = DataLifecycle;
-		limits.WebSockets = engine::game::MakeWebSocketFactory(Settings.WebSockets);
 
 		for (const engine::world::WorldId id : worlds) {
 			const engine::world::WorldSettings worldSettings = Universe_->SettingsOf(id);
@@ -1276,7 +1275,6 @@ namespace client {
 		limits.NodeGraphs = PipelineGraphHost(RenderingProfiles);
 		limits.DataCapture = DataCapture;
 		limits.DataLifecycle = DataLifecycle;
-		limits.WebSockets = engine::game::MakeWebSocketFactory(Settings.WebSockets);
 		for (uint32_t index = 0; index < worlds; index++) {
 			engine::world::WorldSettings world;
 
@@ -1756,12 +1754,14 @@ namespace client {
 			decoded = std::make_shared<const engine::audio::SampleBuffer>(*samples);
 		}
 
-		// Opened whether or not a sound was asked for: a world's own scripts
-		// will want one, and a device that is only opened when a flag is passed
-		// is a device nothing exercises.
-		Sound = Settings.DataFactory
-					? std::unique_ptr<engine::audio::Device>(engine::audio::OpenNullDevice({}))
-					: engine::audio::OpenDevice({});
+		// A window opens one whether or not a sound was asked for: a world's own
+		// scripts will want it. Nobody listens to a headless run, and SDL waits
+		// without a limit for a sound server that does not answer, so only
+		// `--sound` opens one there.
+		if (Settings.DataFactory)
+			Sound = engine::audio::OpenNullDevice({});
+		else if (!Settings.Headless || decoded)
+			Sound = engine::audio::OpenDevice({});
 		if (Sound == nullptr) {
 			// Not a failure. A CI container has no sound server and a laptop
 			// may have its output disabled; a game that refused to start
@@ -2214,7 +2214,6 @@ namespace client {
 				engine::script::RuntimeLimits limits;
 				limits.NodeGraphs = PipelineGraphHost(RenderingProfiles);
 				limits.Compute = compute;
-				limits.WebSockets = engine::game::MakeWebSocketFactory(Settings.WebSockets);
 
 				replicaScripts = BuildReplicatedWorld(store, systems, interpolation, limits);
 				if (replicaScripts) PendingReplicaLanguages.push_back({Replicated, limits});
@@ -5419,6 +5418,7 @@ namespace client {
 			deformSeconds = store.Time().Elapsed;
 			// Rows of this world carry no `SourceWorld`, so the sources name none.
 			engine::gui::CollectHighlights(store, {}, Highlights);
+			engine::effects::CollectDecals(store, Decals);
 			ClientAdornments.Build(store);
 		});
 		if (!deformRows.Rows.empty()) {
@@ -5451,6 +5451,7 @@ namespace client {
 		view.DeformSeconds = deformSeconds;
 		view.Highlights = Highlights.Styles;
 		view.HighlightSources = Highlights.Sources;
+		view.Decals = &Decals;
 		view.Adornments = &ClientAdornments;
 		if (Settings.EnableParticles) {
 			const auto &particles =
@@ -5462,6 +5463,7 @@ namespace client {
 			view.ParticlePool = particles.Pool;
 			view.ParticleBlocks = particles.BlockCount;
 			view.ParticleOrigin = particles.Origin;
+			view.ParticleBirths = particles.Births;
 		}
 		// The collected scene packet owns the storm's device-local field request.
 		// Omitting it here leaves the normal game view with only authored puffs.

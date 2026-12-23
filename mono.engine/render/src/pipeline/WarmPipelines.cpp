@@ -22,6 +22,16 @@ namespace engine::render {
 				   : DeviceFormat(pipeline.Graph.FindResourceDesc(resource)->Format, DepthFormat);
 	}
 
+	namespace {
+		// Whether a pass draws into the whole of the surface images.
+		bool SurfacePass(core::Name kind) {
+			static const std::array kinds{
+				core::Name("gbuffer"), core::Name("foliage"), core::Name("particle-meshes")
+			};
+			return std::ranges::find(kinds, kind) != kinds.end();
+		}
+	}
+
 	std::vector<Renderer::Impl::PipelineTwin>
 	Renderer::Impl::TwinsOf(const InstalledPipeline &pipeline) const {
 		std::vector<PipelineTwin> twins;
@@ -35,9 +45,8 @@ namespace engine::render {
 				if (pipeline.Graph.FindResourceDesc(resource)->Kind == graph::ResourceKind::Depth)
 					depth = node.Kind == core::Name("shadow")		   ? pipeline.Formats.Shadow
 							: node.Kind == core::Name("local-shadows") ? pipeline.Formats.LocalShadows
-							: node.Kind == core::Name("gbuffer") || node.Kind == core::Name("foliage")
-								? pipeline.Formats.Depth
-								: StoredFormat(pipeline, resource);
+							: SurfacePass(node.Kind)				   ? pipeline.Formats.Depth
+																	   : StoredFormat(pipeline, resource);
 			const auto add = [&](std::span<const SDL_GPUTextureFormat> kept,
 								 std::span<const SDL_GPUTextureFormat> stored) {
 				const std::array pairs{
@@ -59,7 +68,7 @@ namespace engine::render {
 			}
 			// The surface passes always have every attachment, whether or not the
 			// document names them all.
-			if (node.Kind == core::Name("gbuffer") || node.Kind == core::Name("foliage")) {
+			if (SurfacePass(node.Kind)) {
 				add(GBufferTargets({}), GBufferTargets(pipeline.Formats));
 				continue;
 			}

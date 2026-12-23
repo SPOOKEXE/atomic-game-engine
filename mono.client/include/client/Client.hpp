@@ -1499,6 +1499,9 @@ namespace client {
 		// frame and kept so the lists keep their capacity.
 		engine::gui::HighlightFrame Highlights;
 
+		// The drawn world's projected decals, kept for the same reason.
+		engine::effects::DecalFrame Decals;
+
 		// The point and spot lights nearest this frame's eye.
 		//
 		// A vector rather than a span, unlike the ribbons: the set is *chosen*

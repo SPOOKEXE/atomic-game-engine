@@ -5,6 +5,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <initializer_list>
 
 TEST_SUITE_ID("studio.renderpipelineframes")
 TEST_DEPENDS("engine.render.pipelinerecords")
@@ -29,6 +30,40 @@ namespace {
 			record.GpuMilliseconds = milliseconds;
 		else
 			record.CpuMilliseconds = milliseconds;
+		return record;
+	}
+
+	// The captures one view of `frame` drew, by depth.
+	render::RenderStageRecord
+	Captures(uint64_t frame, const char *pipeline, std::initializer_list<std::array<uint64_t, 2>> levels) {
+		static uint64_t sequence = 0;
+		render::RenderStageRecord record;
+		record.Boundary = RenderBoundary::SurfaceCapture;
+		record.Source.Sequence = ++sequence;
+		record.Source.Frame = frame;
+		record.Source.Pipeline = core::Name(pipeline);
+		// A record finds a counter's slot itself, so ask it which one answers.
+		const auto set = [&](render::RenderCounter counter, uint64_t value) {
+			render::RenderStageRecord probe;
+			probe.Boundary = record.Boundary;
+			for (size_t slot = 0; slot < render::RENDER_COUNTERS_PER_BOUNDARY; ++slot) {
+				probe.Counted = uint64_t{1} << slot;
+				if (!probe.Count(counter)) continue;
+				record.Counted |= probe.Counted;
+				record.Counts[slot] = value;
+				return;
+			}
+			FAIL("no slot for a capture counter");
+		};
+		size_t level = 0;
+		for (const auto &[views, pixels] : levels) {
+			const auto from = [&](render::RenderCounter first) {
+				return static_cast<render::RenderCounter>(static_cast<size_t>(first) + level);
+			};
+			set(from(render::RenderCounter::SurfaceCapturesDepth1), views);
+			set(from(render::RenderCounter::SurfacePixelsDepth1), pixels);
+			++level;
+		}
 		return record;
 	}
 }
@@ -93,4 +128,57 @@ TEST_CASE("pipeline panels show one pipeline's last frame and its late device ti
 	frames.Add(std::array{Record(RenderBoundary::Node, "shadow-node", 4, 1, "shown")});
 	frames.Read(core::Name("another"));
 	CHECK(frames.Nodes().empty());
+}
+
+TEST_CASE("pipeline panels show what each depth of captures costs", "[studio][hooks][recursion]") {
+	render::Renderer renderer;
+	studio::RenderPipelineFrames frames(renderer);
+	frames.Read(core::Name("shown"));
+	const core::Name node("surface-capture");
+
+	// Two views of one frame, over an older one, beside another pipeline's.
+	frames.Add(
+		std::array{
+			Captures(1, "shown", {{9, 9000}, {9, 9000}}),
+			Captures(2, "shown", {{2, 800}, {3, 300}, {1, 25}}),
+			Captures(2, "hidden", {{7, 7000}}),
+			Captures(2, "shown", {{1, 400}, {1, 100}}),
+		}
+	);
+	frames.Add(
+		std::array{
+			Record(RenderBoundary::PassGpu, "surface-capture", 2, 1.0, "shown"),
+			Record(RenderBoundary::PassGpu, "surface-capture.depth-2", 2, .5, "shown"),
+			Record(RenderBoundary::PassGpu, "surface-capture.depth-2", 2, .25, "shown"),
+			Record(RenderBoundary::PassGpu, "surface-capture.depth-3", 2, .125, "shown"),
+		}
+	);
+	auto depths = frames.Captures(node);
+	CHECK(depths[0].Views == 3);
+	CHECK(depths[0].Pixels == 1200);
+	CHECK(depths[1].Views == 4);
+	CHECK(depths[1].Pixels == 400);
+	CHECK(depths[2].Views == 1);
+	CHECK(depths[3].Views == 0);
+	CHECK(depths[0].Gpu == 1.0);
+	CHECK(depths[1].Gpu == .75);
+	CHECK(depths[2].Gpu == .125);
+
+	// The deeper levels are part of the node's own time.
+	graph::ProfilePass pass;
+	pass.Name = node;
+	pass.Kind = node;
+	frames.Time(pass);
+	CHECK(pass.Elapsed == 1875);
+
+	// The next frame starts again, and another pipeline forgets it.
+	frames.Add(std::array{Captures(3, "shown", {{1, 64}})});
+	frames.Add(std::array{Record(RenderBoundary::PassGpu, "surface-capture", 3, .5, "shown")});
+	depths = frames.Captures(node);
+	CHECK(depths[0].Views == 1);
+	CHECK(depths[0].Gpu == .5);
+	CHECK(depths[1].Views == 0);
+	CHECK(depths[1].Gpu == 0);
+	frames.Read(core::Name("another"));
+	CHECK(frames.Captures(node)[0].Views == 0);
 }

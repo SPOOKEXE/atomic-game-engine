@@ -6,7 +6,9 @@
 #include "portal/DoorwayImage.hpp"
 #include "portal/WormholeLens.hpp"
 
+#include <engine/render/pipeline/PipelineReaders.hpp>
 #include <engine/render/portal/DoorwayPictures.hpp>
+#include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -17,6 +19,7 @@
 #include <cmath>
 #include <iostream>
 #include <numbers>
+#include <string>
 #include <vector>
 
 TEST_SUITE_ID("engine.render.doorwaypictures")
@@ -124,6 +127,36 @@ TEST_CASE("every doorway in sight or behind another gets one picture", "[render]
 	REQUIRE(PlanDoorways(frame, huge, shots) == 2);
 	CHECK(shots[0].Width == width);
 
+	// What the eye's frame allows: how many doors deep, how sharp each level is, and
+	// how many pixels in all, spent from the screen inward.
+	REQUIRE(plan() == 2);
+	const std::array full{shots[0], shots[1]};
+	CHECK(full[0].DrawnWidth == full[0].Width);
+	frame.Recursion.Depth = 1;
+	CHECK(plan() == 1);
+	frame.Recursion = {};
+	frame.Recursion.Scale = 0.5f;
+	REQUIRE(plan() == 2);
+	CHECK(shots[0].DrawnWidth == full[0].Width / 2);
+	CHECK(shots[1].DrawnWidth == full[1].Width / 4);
+	CHECK(shots[0].Width == full[0].Width);
+	CHECK(shots[0].FromWorld == full[0].FromWorld);
+	const auto area = [](const DoorwayShot &shot) { return uint64_t(shot.DrawnWidth) * shot.DrawnHeight; };
+	frame.Recursion = {};
+	frame.Recursion.Pixels = area(full[0]);
+	REQUIRE(plan() == 1);
+	CHECK(shots[0].DrawnWidth == full[0].Width);
+	frame.Recursion.Pixels = area(full[0]) + area(full[1]) / 2;
+	REQUIRE(plan() == 2);
+	CHECK(shots[1].DrawnWidth == full[1].Width / 2);
+	frame.Recursion.Pixels = area(full[0]) / 2;
+	REQUIRE(plan() >= 1);
+	CHECK(shots[0].DrawnWidth == full[0].Width / 2);
+	CHECK(area(shots[0]) <= frame.Recursion.Pixels);
+	frame.Recursion.Pixels = area(full[0]) / 100;
+	CHECK(plan() == 0);
+	frame.Recursion = {};
+
 	// Looking away sees none, a full list keeps the nearest, an unheld far
 	// world gives nothing to draw, and a bent door has no picture.
 	CHECK(PlanDoorways(frame, {}, std::span(shots).first(1)) == 1);
@@ -152,6 +185,8 @@ namespace {
 		size_t Drawn = 0;
 		// How much of world two is held.
 		float Reach = 0.0f;
+		graph::RecursionSettings Recursion;
+		core::Name Inner;
 
 		Rooms(WormholeDevice &device, uint32_t width, uint32_t height)
 			: Device(device), Target{width, height} {
@@ -185,6 +220,8 @@ namespace {
 			frame.Width = Target.Width;
 			frame.Height = Target.Height;
 			frame.Projection = Lens(Display.Camera, float(Target.Width) / float(Target.Height));
+			frame.Recursion = Recursion;
+			frame.Pipeline = Inner;
 			Drawn = Doors.Draw(Device.Fixture.Render, frame, [&](size_t world, View &view) {
 				view.World = 9100 + world;
 				view.WorldName = world == 0 ? ONE : TWO;
@@ -398,4 +435,78 @@ TEST_CASE("the edge of a world held in part fades into its sky", "[render][gpu][
 	CHECK(part[1] < whole[1] * 0.8f);
 	CHECK(part[1] > whole[1] * 0.2f);
 	CHECK(part[2] == Catch::Approx(0.0f).margin(0.01));
+}
+
+TEST_CASE("a doorway draws with the frame its document names", "[render][gpu][wormhole][doorway][.]") {
+	WormholeDevice device;
+	Renderer &renderer = device.Fixture.Render;
+	Rooms rooms(device, 320, 192);
+	const core::CFrame here = At(0, 3, 0);
+	const core::CFrame there = At(300, 3, 40);
+	rooms.Pairs[0] = {Door(1, here, TWO, there)};
+	rooms.Pairs[1] = {Door(2, there, ONE, here)};
+	rooms.Rows[0] = {Block(device.Box, 1, {0, -0.1f, 0}, {30, 0.1f, 30}, {0.6f, 0.6f, 0.2f})};
+	rooms.Rows[1] = {
+		Block(device.Box, 2, {300, -0.1f, 40}, {60, 0.1f, 60}, {0.2f, 0.4f, 0.7f}),
+		Block(device.Box, 3, {300, 3.0f, 30}, {1.0f, 1.0f, 1.0f}, {0.9f, 0.1f, 0.1f}),
+	};
+	const core::CFrame eye = core::CFrame::LookAt({0.5f, 3, 6}, {0, 3, 0});
+	const auto usual = rooms.Frame(eye);
+	REQUIRE(rooms.Drawn == 1);
+
+	// The forward frame is the cheap one. It has no lens pass, so the picture is what
+	// its tone mapper reads.
+	const core::Name main("Main"), inner("Inner");
+	graph::PipelineDocument outer = graph::DefaultPbrDocument();
+	const auto set = [&](const char *part, const char *value) {
+		outer.Record(
+			{.Kind = graph::EditKind::Set,
+			 .Name = core::Name("wormholes"),
+			 .Key = core::Name(std::string("recursion.doorway.") + part),
+			 .Value = value}
+		);
+	};
+	set("graph", "Inner");
+	set("scale", "0.5");
+	graph::PipelineSet documents;
+	REQUIRE(documents.Set(main, outer));
+	REQUIRE(documents.Set(inner, graph::DefaultPbrTierBDocument()));
+	const core::Name key = InstallWorldPipeline(documents, renderer, 9100, main);
+	REQUIRE(key == WorldPipelineKey(main, 9100));
+	constexpr auto DOORWAY = graph::RecursionSource::Doorway;
+	rooms.Recursion = renderer.RecursionOf(key)[size_t(DOORWAY)];
+	rooms.Inner = renderer.InnerPipeline(key, DOORWAY);
+	CHECK(rooms.Recursion.Scale == 0.5f);
+	REQUIRE(rooms.Inner == InnerPipelineKey(key, DOORWAY, inner));
+
+	RenderHookScope hooks(renderer);
+	const uint64_t before = LatestRenderRecord(renderer);
+	const auto cheap = rooms.Frame(eye);
+	CHECK(rooms.Drawn == 1);
+	size_t drewInner = 0;
+	for (const RenderNodeRecord &record : RenderNodeRecords(renderer, before))
+		drewInner += record.Source.Pipeline == rooms.Inner;
+	CHECK(drewInner > 0);
+	// The red block beyond the door is where it was.
+	const auto red = [](const glm::vec4 &pixel) { return pixel.r > 2.0f * pixel.g && pixel.r > 0.1f; };
+	const size_t sharp = Count(usual, red), soft = Count(cheap, red);
+	INFO("red pixels " << sharp << " then " << soft);
+	CHECK(sharp > 200);
+	CHECK(soft > sharp * 8 / 10);
+	CHECK(soft < sharp * 12 / 10);
+
+	// A still picture is kept until the frame it draws with is edited.
+	rooms.Frame(eye);
+	CHECK(rooms.Drawn == 0);
+	graph::PipelineDocument edited = *documents.Find(inner);
+	edited.Record({.Kind = graph::EditKind::Enable, .Name = core::Name("fog"), .Enabled = false});
+	REQUIRE(documents.Set(inner, edited));
+	REQUIRE(InstallWorldPipeline(documents, renderer, 9100, main) == key);
+	rooms.Frame(eye);
+	CHECK(rooms.Drawn == 1);
+
+	// A frame that is gone leaves the picture to the engine's own.
+	documents.Remove(inner);
+	REQUIRE(InstallWorldPipeline(documents, renderer, 9100, main) == key);
+	CHECK_FALSE(renderer.InnerPipeline(key, DOORWAY).IsValid());
 }

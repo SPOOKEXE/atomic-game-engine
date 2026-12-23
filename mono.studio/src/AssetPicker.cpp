@@ -113,6 +113,11 @@ namespace studio {
 		if (property == "Shader" && owner.IsValid() && material.IsValid() &&
 			engine::ecs::Classes::IsA(owner, material))
 			return AssetKind::Shader;
+		// `Mesh` on a `SoftBody` is a part.
+		const auto emitter = engine::ecs::Classes::Find(engine::core::Name("ParticleEmitter"));
+		if ((property == "Mesh" || property == "FarMesh") && owner.IsValid() && emitter.IsValid() &&
+			engine::ecs::Classes::IsA(owner, emitter))
+			return AssetKind::Mesh;
 		const auto sky = engine::ecs::Classes::Find(engine::core::Name("SkyboxTextures"));
 		if (!owner.IsValid() || !sky.IsValid() || !engine::ecs::Classes::IsA(owner, sky))
 			return AssetKind::Unknown;

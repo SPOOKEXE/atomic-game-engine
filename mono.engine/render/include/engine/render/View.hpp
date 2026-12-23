@@ -8,6 +8,7 @@
 #include <engine/core/types/Color3.hpp>
 #include <engine/effects/ParticleSystem.hpp>
 #include <engine/effects/Particles.hpp>
+#include <engine/effects/ProjectedDecals.hpp>
 #include <engine/effects/Ribbon.hpp>
 #include <engine/gui/Highlights.hpp>
 #include <engine/render/GroundGrid.hpp>
@@ -126,11 +127,9 @@ namespace engine::render {
 		// pipeline is bound twice per frame rather than once per emitter.
 		bool Additive = false;
 
-		// Whether the quad keeps world up rather than the camera's.
-		//
-		// From `effects::ParticleOrientation::FacingCameraWorldUp`, which is what
-		// stops a column of smoke rolling when the camera does.
-		bool WorldUp = false;
+		// How a quad or a mesh is turned.
+		// arch-waiver ecs-copy: a batch is one frame's picture of an emitter, read while the store moves on.
+		effects::ParticleOrientation Orientation = effects::ParticleOrientation::FacingCamera;
 
 		// Whether an untextured quad receives the analytic soft-disc mask.
 		bool SoftParticles = false;
@@ -140,6 +139,20 @@ namespace engine::render {
 
 		// The emitter's `Content` hook shader, or invalid for the engine's.
 		core::Name Shader;
+
+		// The emitter's mesh settings, and how brightly its colour glows, which is
+		// `LightEmission` times `Brightness`. Without a mesh both are left alone.
+		//@{
+		// arch-waiver ecs-copy: a batch is one frame's picture of an emitter, read while the store moves on.
+		effects::ParticleMesh Mesh;
+		float Glow = 0.0f;
+		//@}
+
+		// Whether the particles are meshes in the G-buffer rather than quads over
+		// the lit scene.
+		bool Solid() const {
+			return Mesh.Mesh.IsValid();
+		}
 	};
 
 	// Render-local binding from an authored world to its admitted content session.
@@ -509,6 +522,9 @@ namespace engine::render {
 		// arch-waiver ecs-copy: a frame's value for the renderer, which reads no store.
 		world::WorldOrigin ParticleOrigin;
 
+		// Borrowed: the world's bursts that start somewhere else than their emitter.
+		std::span<const effects::ParticleBirths> ParticleBirths;
+
 		// How many blocks the world's pool has ever handed out, from
 		// `effects::ParticleSystem::Blocks`.
 		//
@@ -529,6 +545,8 @@ namespace engine::render {
 
 		std::span<const effects::RibbonVertex> RibbonVertices;
 		std::span<const effects::RibbonRun> RibbonRuns;
+		// Borrowed: the world's projected decals, or none.
+		const effects::DecalFrame *Decals = nullptr;
 		std::optional<GpuParticleFieldView> GpuParticles;
 		// Borrowed: the world's fields of device bodies, stepped by
 		// `ParticleDelta` on the same terms.

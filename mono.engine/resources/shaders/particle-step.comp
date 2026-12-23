@@ -1,4 +1,5 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
 
 // Ages, integrates and shades every live particle, on the device.
 //
@@ -82,7 +83,9 @@ const uint PARAM_ACCELERATION = 7u;  // xyz
 const uint PARAM_DRAG = 10u;
 const uint PARAM_FIRST = 11u;  // this block's first slot in the state pool
 const uint PARAM_CAPACITY = 12u;
-const uint PARAM_FLAGS = 13u;  // bit 0 locked, bit 1 fixed cell, bit 2 random playback phase
+// bit 0 locked, bit 1 fixed cell, bit 2 random playback phase, bit 3 follows its
+// velocity, bit 4 a mesh
+const uint PARAM_FLAGS = 13u;
 const uint PARAM_CELLS = 14u;
 const uint PARAM_PLAYBACK = 15u;  // 0 loop, 1 one-shot, 2 ping-pong
 const uint PARAM_RATE = 16u;  // flipbook frames a second
@@ -135,6 +138,8 @@ layout(set = 2, binding = 0) uniform Step {
 } step_;
 
 // --- the pieces --------------------------------------------------------------
+
+#include "particle-direction.glsl"
 
 float BlockFloat(uint base, uint word) { return uintBitsToFloat(params.words[base + word]); }
 uint BlockUint(uint base, uint word) { return params.words[base + word]; }
@@ -483,6 +488,10 @@ void main() {
 
 	uint start = randomStart ? (remembered >> 16u) : 0u;
 	uint cell = fixedCell ? (remembered >> 16u) : FlipbookCell(base, age, lifetime, cells, start);
+	// `AttitudeOf` in `ParticleSystem.cpp` is the host's copy of this choice.
+	bool along = (flags & 8u) != 0u;
+	if ((flags & 16u) != 0u) cell = along ? PackDirection(velocity) : remembered >> 16u;
+	else if (along) turned = PackDirection(velocity);
 	instances.words[instanceAt + INSTANCE_ROTATION] = turned | (cell << 16u);
 
 	uint colour = SampleColour(curveAt, cursor);

@@ -16,8 +16,10 @@
 #include <engine/ecs/Property.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/ParticleSystem.hpp>
+#include <engine/effects/ProjectedDecals.hpp>
 #include <engine/effects/Registration.hpp>
 #include <engine/effects/Ribbon.hpp>
+#include <engine/effects/VisualEffects.hpp>
 #include <engine/examples/Scene.hpp>
 #include <engine/game/CollisionContent.hpp>
 #include <engine/game/PhysicalParticles.hpp>
@@ -656,6 +658,22 @@ namespace client {
 				[](Store &world) { (void)engine::scene::ResolveAttachments(world); },
 				SystemOrder{{}, {}, {}, {"script-heartbeat"}}
 			);
+			// Before the emitters, which it asks for particles, and after the scripts that
+			// play an effect.
+			scheduler.Add(
+				"step-effects",
+				Phase::Simulation,
+				[](Store &world) {
+					(void)engine::effects::StepEffects(world, static_cast<float>(world.Time().Delta));
+				},
+				SystemOrder{
+					{},
+					{"resolve-attachments-after-scripts", "refresh-emitters-after-scripts"},
+					{},
+					{"script-heartbeat"}
+				}
+			);
+			scheduler.SetCategory("step-effects", engine::core::ProfileCategory::Particles);
 			scheduler.Add(
 				"refresh-emitters-after-scripts",
 				Phase::Simulation,
@@ -678,6 +696,10 @@ namespace client {
 				SystemOrder{{}, {"step-particles"}}
 			);
 			scheduler.SetCategory("record-trails", engine::core::ProfileCategory::Particles);
+			scheduler.Add("step-decals", Phase::Simulation, [](Store &world) {
+				(void)engine::effects::StepDecals(world, static_cast<float>(world.Time().Delta));
+			});
+			scheduler.SetCategory("step-decals", engine::core::ProfileCategory::Particles);
 			// The `PreRender` half of the pair above. `build-ribbons` depends on
 			// it, so everything the host reads after `Present` -
 			// `render::CollectLights`, `CollectParticleBatches` - see a frame
@@ -1080,26 +1102,49 @@ namespace client {
 		}
 		const std::string text(std::istreambuf_iterator<char>(input), {});
 
+		// A set carries a frame with the subgraphs it uses. Everything is worked out on
+		// the side, so a refusal leaves the caller's set alone.
+		const engine::core::Name name(COMMAND_LINE_RENDER_PIPELINE);
+		engine::graph::PipelineSet loaded = profiles;
 		engine::graph::PipelineDocument document;
 		engine::graph::PipelineDocumentError refused;
-		if (engine::graph::Read(text, document, refused) != engine::graph::PipelineDocumentStatus::Ok) {
+		if (text.starts_with("renderpipelines ")) {
+			engine::graph::PipelineSet file;
+			if (engine::graph::Read(text, file, refused) != engine::graph::PipelineDocumentStatus::Ok) {
+				error = std::move(refused.Reason);
+				return false;
+			}
+			const std::vector<engine::core::Name> frames = engine::graph::FrameNames(file);
+			const engine::core::Name main("main");
+			const bool named = std::find(frames.begin(), frames.end(), main) != frames.end();
+			if (!named && frames.size() != 1) {
+				error = frames.empty() ? "the set holds no frame"
+									   : "the set holds several frames and none is named main";
+				return false;
+			}
+			const auto arrived = engine::graph::MergePipelines(loaded, file, "command-line");
+			const engine::core::Name frame = arrived.at((named ? main : frames.front()).Id());
+			document = *loaded.Find(frame);
+			loaded.Remove(frame);
+		} else if (engine::graph::Read(text, document, refused) !=
+				   engine::graph::PipelineDocumentStatus::Ok) {
 			error = std::move(refused.Reason);
 			return false;
 		}
 
 		engine::graph::RegisterRenderNodeKinds();
 		engine::graph::RenderGraph graph;
-		if (engine::graph::Build(document, &profiles, graph, refused) !=
+		if (engine::graph::Build(document, &loaded, graph, refused) !=
 			engine::graph::PipelineDocumentStatus::Ok) {
 			error = std::move(refused.Reason);
 			return false;
 		}
 
-		const engine::core::Name name(COMMAND_LINE_RENDER_PIPELINE);
-		if (!profiles.Set(name, std::move(document))) {
+		if (!loaded.Set(name, std::move(document))) {
 			error = "could not name the pipeline";
 			return false;
 		}
+		profiles = std::move(loaded);
 		selected = name;
 		return true;
 	}

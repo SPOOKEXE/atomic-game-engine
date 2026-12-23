@@ -12,6 +12,7 @@
 #include <engine/assets/LocalStore.hpp>
 #include <engine/assets/Material.hpp>
 #include <engine/assets/Mesh.hpp>
+#include <engine/assets/Shader.hpp>
 #include <engine/assets/Texture.hpp>
 #include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/materials/Materials.hpp>
@@ -109,6 +110,7 @@ namespace studio {
 		// has a row for it.
 		engine::scene::CollisionShapes Shapes;
 		engine::scene::MaterialMaps Material;
+		engine::assets::ShaderData Shader;
 		std::vector<std::byte> Audio;
 
 		// What it costs a frame to register, in bytes.

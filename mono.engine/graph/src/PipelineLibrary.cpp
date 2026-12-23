@@ -4,6 +4,7 @@
 // a kind of its own.
 
 #include <engine/core/Assert.hpp>
+#include <engine/graph/FrameLayers.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 
 #include <algorithm>
@@ -148,6 +149,25 @@ writes "object-ids" "object-ids"
 writes "semantic-ids" "semantic-ids"
 writes "part-ids" "part-ids"
 writes "depth" "depth"
+node "particle-meshes" view
+reads "albedo" "albedo"
+reads "normal" "normal"
+reads "material" "material"
+reads "emissive" "emissive"
+reads "depth" "depth"
+reads "mesh-uv" "mesh-uv"
+reads "object-ids" "object-ids"
+reads "semantic-ids" "semantic-ids"
+reads "part-ids" "part-ids"
+writes "albedo" "albedo"
+writes "normal" "normal"
+writes "material" "material"
+writes "emissive" "emissive"
+writes "mesh-uv" "mesh-uv"
+writes "object-ids" "object-ids"
+writes "semantic-ids" "semantic-ids"
+writes "part-ids" "part-ids"
+writes "depth" "depth"
 node "depth-peel" view
 reads "depth" "first-depth"
 reads "ordered-entities" "entities"
@@ -159,6 +179,51 @@ enable "depth-peel" no
 node "depth-linearise" view
 reads "depth" "depth"
 writes "linear-depth" "linear"
+node "decals" view
+reads "albedo" "albedo"
+reads "normal" "normal"
+reads "material" "material"
+reads "emissive" "emissive"
+reads "linear-depth" "linear-depth"
+reads "depth" "depth"
+reads "ordered-entities" "entities"
+reads "lod-instances" "instances"
+writes "albedo" "albedo"
+writes "normal" "normal"
+writes "material" "material"
+writes "emissive" "emissive"
+parameter "camera-budget" "gbuffer" "recursion.camera.budget"
+parameter "camera-scale" "gbuffer" "recursion.camera.scale"
+parameter "camera-graph" "gbuffer" "recursion.camera.graph"
+)"},
+
+			{"engine.image", R"(renderpipeline 4
+resource "colour" colour RGBA16F
+resource "linear-depth" colour R32F
+input "colour"
+input "linear-depth"
+output "result"
+node "shader-lenses" view
+reads "colour" "colour"
+reads "linear-depth" "depth"
+writes "lens-b" "colour"
+writes "lens-scratch" "scratch"
+node "dof" view
+reads "lens-b" "colour"
+reads "linear-depth" "depth"
+writes "dof" "colour"
+node "god-rays" view
+reads "dof" "colour"
+reads "linear-depth" "depth"
+writes "god-rays" "colour"
+node "bloom" view
+reads "god-rays" "source"
+writes "bloom" "bloom"
+resource "result" colour RGBA8_SRGB
+node "tonemap" view
+reads "god-rays" "colour"
+reads "bloom" "bloom"
+writes "result" "colour"
 )"},
 
 			{"engine.lighting", R"(renderpipeline 4
@@ -334,6 +399,8 @@ reads "composed-image" "image"
 
 			// Adornments draw in place on the display image, so no tone or temporal pass
 			// sees them.
+			// `engine.image` with the adornments over it, as frames wired it before the two
+			// were layers of their own.
 			{"engine.post", R"(renderpipeline 4
 resource "colour" colour RGBA16F
 resource "linear-depth" colour R32F
@@ -342,27 +409,11 @@ input "colour"
 input "linear-depth"
 input "depth" optional
 output "result"
-node "shader-lenses" view
-reads "colour" "colour"
-reads "linear-depth" "depth"
-writes "lens-b" "colour"
-writes "lens-scratch" "scratch"
-node "dof" view
-reads "lens-b" "colour"
-reads "linear-depth" "depth"
-writes "dof" "colour"
-node "god-rays" view
-reads "dof" "colour"
-reads "linear-depth" "depth"
-writes "god-rays" "colour"
-node "bloom" view
-reads "god-rays" "source"
-writes "bloom" "bloom"
-resource "result" colour RGBA8_SRGB
-node "tonemap" view
-reads "god-rays" "colour"
-reads "bloom" "bloom"
-writes "result" "colour"
+node "image" "composite" view
+set "graph" "engine.image"
+reads "colour"
+reads "linear-depth"
+writes "result"
 node "adornments" view
 reads "result" "colour"
 reads "depth" "depth"
@@ -375,11 +426,13 @@ resource "shadow" depth D32F
 resource "ordered-entities" entities R8
 resource "lod-instances" buffer R8
 resource "local-shadows" depth D32F
+resource "environment-clouds" texture RGBA16F
 input "world-entities"
 input "shadow" optional
 input "ordered-entities"
 input "lod-instances"
 input "local-shadows" optional
+input "environment-clouds" optional
 output "mirror-views"
 resource "mirror-views" colour RGBA16F external=yes
 node "surface-capture" view
@@ -388,7 +441,14 @@ reads "shadow" "shadow"
 reads "ordered-entities" "entities"
 reads "lod-instances" "instances"
 reads "local-shadows" "local-shadows"
+reads "environment-clouds" "environment"
 writes "mirror-views" "surface"
+parameter "mirror-depth" "surface-capture" "recursion.mirror.depth"
+parameter "mirror-budget" "surface-capture" "recursion.mirror.budget"
+parameter "mirror-scale" "surface-capture" "recursion.mirror.scale"
+parameter "portal-depth" "surface-capture" "recursion.portal.depth"
+parameter "portal-budget" "surface-capture" "recursion.portal.budget"
+parameter "portal-scale" "surface-capture" "recursion.portal.scale"
 )"},
 
 			{"engine.scene", R"(renderpipeline 4
@@ -473,6 +533,38 @@ node "wormholes" view
 reads "display" "colour"
 reads "linear-depth" "depth"
 reads "environment-clouds" "environment"
+writes "result" "colour"
+parameter "doorway-depth" "wormholes" "recursion.doorway.depth"
+parameter "doorway-budget" "wormholes" "recursion.doorway.budget"
+parameter "doorway-scale" "wormholes" "recursion.doorway.scale"
+parameter "doorway-graph" "wormholes" "recursion.doorway.graph"
+)"},
+
+			// A scene drawn small, built back up to the view's size. `opaque` is the
+			// scene before anything translucent went over it, which is how the
+			// upscaler tells a smoke trail from a surface.
+			{"engine.upscale", R"(renderpipeline 4
+resource "colour" colour RGBA16F
+resource "opaque" colour RGBA16F
+resource "depth" depth D24S8
+resource "ordered-entities" entities R8
+resource "lod-instances" buffer R8
+input "colour"
+input "opaque" optional
+input "depth"
+input "ordered-entities"
+input "lod-instances"
+output "result"
+node "velocity" view
+reads "depth" "depth"
+reads "ordered-entities" "entities"
+reads "lod-instances" "instances"
+writes "velocity" "velocity"
+node "upscale" view
+reads "colour" "source"
+reads "depth" "depth"
+reads "velocity" "velocity"
+reads "opaque" "opaque"
 writes "result" "colour"
 )"},
 
@@ -661,6 +753,7 @@ reads "shadow"
 reads "ordered-entities"
 reads "lod-instances"
 reads "local-shadows"
+reads "environment-clouds"
 writes "mirror-views"
 node "geometry" "composite" view
 set "graph" "engine.geometry"
@@ -748,11 +841,14 @@ writes "wormholed" "result"
 )";
 
 		constexpr const char *POST_AND_OUTPUT = R"(node "post" "composite" view
-set "graph" "engine.post"
+set "graph" "engine.image"
 reads "wormholed" "colour"
 reads "linear-depth"
-reads "depth"
 writes "tonemapped" "result"
+node "adornments" view
+reads "tonemapped" "colour"
+reads "depth" "depth"
+writes "tonemapped" "colour"
 node "output" "composite" frame
 set "graph" "engine.output"
 reads "tonemapped" "colour"
@@ -775,10 +871,16 @@ writes "composed-image"
 	}
 
 	PipelineDocument DefaultPbrDocument() {
-		static const PipelineDocument document = Parsed(
-			std::string(WORLD_PARTS) + GEOMETRY_PARTS + LIGHTING_PART + WATER_PART + FINISHING_PARTS +
-			POST_AND_OUTPUT
-		);
+		static const PipelineDocument document = [] {
+			PipelineDocument frame = Parsed(
+				std::string(WORLD_PARTS) + GEOMETRY_PARTS + LIGHTING_PART + WATER_PART + FINISHING_PARTS +
+				POST_AND_OUTPUT
+			);
+			const bool layered = StateDefaultLayers(frame);
+			ENGINE_ASSERT(layered);
+			static_cast<void>(layered);
+			return frame;
+		}();
 		return document;
 	}
 

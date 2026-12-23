@@ -217,7 +217,8 @@ TEST_CASE("run reports colour nodes, sum subgraph members and show bytes beside 
 		CHECK(add->Note == "broke");
 		const DrawList &list = view.Paint();
 		CHECK(tests::HasText(list, "1.50 ms"));
-		CHECK(tests::HasText(list, "failed"));
+		// A failure says why.
+		CHECK(tests::HasText(list, "broke"));
 		engine::ang::RunTimeline timeline;
 		timeline.Push(
 			{.RunNumber = 1,
@@ -226,6 +227,8 @@ TEST_CASE("run reports colour nodes, sum subgraph members and show bytes beside 
 		);
 		view.SetTimeline(timeline);
 		CHECK(tests::HasText(view.Paint(), "3.00 ms"));
+		view.SetStatus("one", {.Status = engine::ang::NodeStatus::Failed, .Note = "not a node"});
+		CHECK(tests::HasText(view.Paint(), "not a node"));
 		view.ClearRunFeedback();
 		CHECK(view.StatusOf("add") == nullptr);
 		CHECK(!tests::HasText(view.Paint(), "ms"));

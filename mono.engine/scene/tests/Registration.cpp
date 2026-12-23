@@ -586,3 +586,50 @@ TEST_CASE("every scene component obeys the serialisation rules", "[scene][regist
 
 	CHECK(engine::ecs::Describe(engine::ecs::AuditComponents("scene.")) == "");
 }
+
+TEST_CASE("a camera from before projections loads as the camera it was", "[scene][registration]") {
+	using namespace engine;
+	RegisterSceneComponents();
+	const auto &lens = ecs::Components::Describe(ecs::Components::Of<scene::Camera>());
+	REQUIRE(lens.Write != nullptr);
+
+	scene::Camera cameras[3];
+	cameras[0].FieldOfViewRadians = 0.9f;
+	cameras[1].FarPlane = 77.0f;
+	cameras[1].Projection = scene::CameraProjection::Oblique;
+	cameras[1].OrthographicSize = 12.0f;
+	cameras[1].ObliqueDepth = 0.25f;
+	cameras[1].HideTags = uint64_t{1} << 40;
+	cameras[2].ImageWidth = 320;
+
+	// The plain ones are still the forty bytes a snapshot always held for them.
+	ByteWriter plain;
+	lens.Write(plain, &cameras[0], 1);
+	CHECK(plain.Bytes().size() == 40);
+	CHECK(std::memcmp(plain.Bytes().data(), &cameras[0], 40) == 0);
+
+	ByteWriter writer;
+	lens.Write(writer, cameras, 3);
+	CHECK(writer.Bytes().size() == 40 + sizeof(scene::Camera) + 40);
+	scene::Camera back[3];
+	ByteReader reader(writer.Bytes());
+	lens.Read(reader, back, 3);
+	CHECK_FALSE(reader.Failed());
+	for (int index = 0; index < 3; ++index) {
+		INFO("camera " << index);
+		CHECK(scene::SameLens(back[index], cameras[index]));
+		CHECK(back[index].Reserved[0] == 0);
+	}
+
+	// A projection nobody has, or a cut row, is refused rather than drawn.
+	cameras[1].Projection = static_cast<scene::CameraProjection>(9);
+	ByteWriter wrong;
+	lens.Write(wrong, &cameras[1], 1);
+	ByteReader strange(wrong.Bytes());
+	lens.Read(strange, back, 1);
+	CHECK(strange.Failed());
+	ByteReader cut(writer.Bytes().subspan(0, 90));
+	lens.Read(cut, back, 2);
+	CHECK(cut.Failed());
+	CHECK(scene::SameLens(back[1], scene::Camera{}));
+}

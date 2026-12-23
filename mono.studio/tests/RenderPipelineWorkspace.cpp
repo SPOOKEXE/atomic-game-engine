@@ -1,12 +1,15 @@
 #include "RenderPipelineWorkspace.hpp"
 
+#include <engine/graph/FrameLayers.hpp>
 #include <engine/graph/PipelineDocument.hpp>
+#include <engine/graph/SubgraphAssets.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -16,11 +19,12 @@ TEST_DEPENDS("studio.renderpipelinecomposites")
 using namespace engine::graph;
 using engine::core::Name;
 namespace ang = engine::ang;
+using studio::RenderPipelineBoundaryPort;
 using studio::RenderPipelineWorkspace;
 
 namespace {
 	const Name FRAME("Default PBR");
-	const Name POST("engine.post");
+	const Name POST("engine.image");
 
 	// Stands in for the renderer: a frame has to build, a subgraph to expand.
 	bool Admit(const PipelineDocument &document, const PipelineSet &set, std::string &error) {
@@ -108,7 +112,7 @@ TEST_CASE("editing a built-in subgraph copies it into the set", "[studio][pipeli
 
 	panel.Set("god-rays", "precision", ang::Value("float32"));
 	panel.Saves();
-	CHECK(panel.Work.Status.find("copied the built-in \"engine.post\"") != std::string::npos);
+	CHECK(panel.Work.Status.find("copied the built-in \"engine.image\"") != std::string::npos);
 	CHECK(panel.Work.ShowsCopy());
 	// The canvas still knows every node it shows.
 	for (const ang::NodeInstance &node : panel.Work.Canvas().Nodes())
@@ -209,6 +213,154 @@ TEST_CASE("a boundary edit reaches every composite that uses it", "[studio][pipe
 	}
 }
 
+TEST_CASE("a subgraph's parameters, versions and instances are edited as one asset", "[studio][pipeline]") {
+	const Name glow("my.glow");
+	const Name main("main");
+	const auto parse = [](const std::string &body) {
+		PipelineDocument document;
+		PipelineDocumentError error;
+		const bool read = Read("renderpipeline 4\n" + body, document, error) == PipelineDocumentStatus::Ok;
+		INFO(error.Reason);
+		REQUIRE(read);
+		return document;
+	};
+	Panel panel;
+	panel.Profiles = {};
+	panel.Profiles.Set(glow, parse(R"(resource "in" colour RGBA16F
+input "in"
+output "out"
+node "soften" "blur" view
+reads "in" "source"
+writes "out" "colour"
+set "radius" "6"
+)"));
+	panel.Profiles.Set(main, parse(R"(resource "lit" colour RGBA16F external=yes
+node "near" "composite" view
+set "graph" "my.glow"
+reads "lit" "in"
+writes "a" "out"
+node "far" "composite" view
+set "graph" "my.glow"
+reads "a" "in"
+writes "b" "out"
+)"));
+	RenderPipelineWorkspace &work = panel.Work;
+	const auto says = [&](Name document, const char *line) {
+		INFO(panel.Text(document));
+		return panel.Text(document).find(line) != std::string::npos;
+	};
+	const auto does = [&](bool done) {
+		INFO(work.Status);
+		REQUIRE(done);
+	};
+
+	REQUIRE(work.Open(panel.Profiles, glow));
+	CHECK(work.Users().size() == 2);
+	does(work.Expose("soften", Name("radius"), Name("spread")));
+	REQUIRE(work.Parameters().size() == 1);
+	CHECK(work.Parameters()[0].Node == Name("soften"));
+	// One setting has one owner, and a name a composite needs is taken.
+	CHECK_FALSE(work.Expose("soften", Name("radius"), Name("again")));
+	CHECK_FALSE(work.Expose("soften", Name("sigma"), Name("graph")));
+	panel.Saves();
+	CHECK(says(glow, "parameter \"spread\" \"soften\" \"radius\""));
+
+	// The composite shows it with the subgraph's own value, and an edit is one line.
+	REQUIRE(work.Open(panel.Profiles, main));
+	const auto type = work.Catalogue().Types().FindNode(work.Canvas().FindNode("far")->Def);
+	REQUIRE(type != nullptr);
+	REQUIRE(type->FindParam("spread") != nullptr);
+	CHECK(type->FindParam("spread")->Default == ang::Value(6.0));
+	panel.Set("far", "spread", ang::Value(12.0));
+	panel.Saves();
+	CHECK(says(main, "set \"spread\" \"12\""));
+
+	// An edit of the subgraph says what else it changes.
+	REQUIRE(work.Open(panel.Profiles, glow));
+	panel.Set("soften", "radius", ang::Value(9.0));
+	panel.Saves();
+	CHECK(work.Status.find("2 instances in 1 frame") != std::string::npos);
+
+	// The next version renames a pass, a port and the parameter. Everybody follows.
+	does(work.RaiseVersion());
+	does(work.RenameParameter(Name("spread"), Name("reach")));
+	does(work.RenameParameter(Name("reach"), Name("width")));
+	RenderPipelineBoundaryPort port = work.Ports(true)[0];
+	port.Name = Name("picture");
+	does(work.ChangePort(true, Name("in"), port));
+	panel.Set("soften", studio::RENDER_PIPELINE_LABEL, ang::Value(std::string("smooth")));
+	panel.Saves();
+	CHECK(says(glow, "version 2"));
+	CHECK(says(glow, "migrate 1 parameter \"spread\" \"width\""));
+	CHECK(says(glow, "migrate 1 input \"in\" \"picture\""));
+	CHECK(says(glow, "parameter \"width\" \"smooth\" \"radius\""));
+	CHECK(says(main, "set \"width\" \"12\""));
+	CHECK(says(main, "\"picture\""));
+
+	// A frame from elsewhere that was wired for version 1 opens with every wire on.
+	panel.Profiles.Set(Name("other"), parse(R"(resource "lit" colour RGBA16F external=yes
+node "g" "composite" view
+set "graph" "my.glow"
+set "version" "1"
+set "spread" "3"
+reads "lit" "in"
+writes "a" "out"
+)"));
+	const std::string ran = Frame(*panel.Profiles.Find(Name("other")), panel.Profiles);
+	REQUIRE(work.Open(panel.Profiles, Name("other")));
+	CHECK(work.Status.find("1 composite brought") != std::string::npos);
+	CHECK(work.Canvas().FindNode("g")->Params.at("width") == ang::Value(3.0));
+	panel.Saves();
+	CHECK(says(Name("other"), "set \"version\" \"2\""));
+	CHECK(Frame(*panel.Profiles.Find(Name("other")), panel.Profiles) == ran);
+
+	// A published copy is another revision to choose, and cannot be edited.
+	std::string error;
+	const Name published = PublishSubgraph(panel.Profiles, glow, error);
+	REQUIRE(published == Name("my.glow@2"));
+	REQUIRE(work.Open(panel.Profiles, main));
+	CHECK(work.RevisionsOf(glow) == work.RevisionsOf(published));
+	REQUIRE(work.RevisionsOf(glow).size() == 2);
+	does(work.UseRevision("near", published));
+	panel.Saves();
+	CHECK(says(main, "set \"graph\" \"my.glow@2\""));
+	const std::string kept = panel.Text(published);
+	REQUIRE(work.Open(panel.Profiles, published));
+	panel.Set("smooth", "radius", ang::Value(1.0));
+	CHECK(panel.Save() == RenderPipelineWorkspace::SaveResult::Refused);
+	CHECK(work.Status.find("never changes") != std::string::npos);
+	CHECK(panel.Text(published) == kept);
+
+	// Taking a composite apart keeps the value it gave.
+	REQUIRE(work.Open(panel.Profiles, main));
+	const std::string flat = Frame(*panel.Profiles.Find(main), panel.Profiles);
+	does(work.Expand("far"));
+	panel.Saves();
+	CHECK_FALSE(says(main, "\"my.glow\"\n"));
+	CHECK(Frame(*panel.Profiles.Find(main), panel.Profiles) == flat);
+	RenderGraph graph;
+	PipelineDocumentError refused;
+	REQUIRE(
+		ReplayDocument(*panel.Profiles.Find(main), &panel.Profiles, graph, refused) ==
+		PipelineDocumentStatus::Ok
+	);
+	std::string radius;
+	for (const NodeParameter &held : graph.Find(NodeId{static_cast<uint32_t>(graph.Count())})->Parameters)
+		if (held.Key == Name("radius")) radius = held.Value;
+	CHECK(radius == "12");
+
+	// Removing a parameter takes the lines that set it, and undo brings both back.
+	REQUIRE(work.Open(panel.Profiles, glow));
+	does(work.RemoveParameter(Name("width")));
+	panel.Saves();
+	CHECK(says(glow, "migrate 1 parameter \"spread\"\n"));
+	CHECK_FALSE(says(Name("other"), "\"width\""));
+	REQUIRE(work.Undo());
+	panel.Saves();
+	CHECK(says(glow, "parameter \"width\""));
+	CHECK(says(Name("other"), "set \"width\" \"3\""));
+}
+
 TEST_CASE("make subsystem and expand keep the frame", "[studio][pipeline]") {
 	Panel panel;
 
@@ -247,32 +399,80 @@ TEST_CASE("make subsystem and expand keep the frame", "[studio][pipeline]") {
 	}
 	SECTION("composites of the frame") {
 		const std::string flat = Frame(DefaultPbrDocument(), panel.Profiles);
-		// Water runs between them and changes the depth both sides read.
-		CHECK_FALSE(panel.Work.MakeSubsystem(
-			std::vector<std::string>{"lighting", "atmosphere", "translucency"}, Name("around-water")
-		));
+		// Lighting runs between them and reads the depth that water changes.
+		CHECK_FALSE(
+			panel.Work.MakeSubsystem(std::vector<std::string>{"geometry", "water"}, Name("around-lighting"))
+		);
 		CHECK(panel.Work.Status.find("select the passes between them as well") != std::string::npos);
-		panel.Makes({"lighting", "water", "atmosphere", "translucency"}, "shade");
+		panel.Makes({"geometry", "lighting", "water"}, "solid");
 		panel.Saves();
 		CHECK(Frame(*panel.Profiles.Find(FRAME), panel.Profiles) == flat);
 	}
-	SECTION("every run of neighbouring composites of the frame") {
-		// Each writes some images in place, so a run has to hand on the right state of them.
-		const std::vector<std::string> parts{
-			"geometry", "lighting", "water", "atmosphere", "translucency", "post"
-		};
-		for (size_t first = 0; first < parts.size(); first++)
-			for (size_t last = first; last < parts.size(); last++) {
-				INFO(parts[first] << " to " << parts[last]);
-				Panel fresh;
-				const std::string flat = Frame(DefaultPbrDocument(), fresh.Profiles);
-				fresh.Makes({parts.begin() + first, parts.begin() + last + 1}, "run");
-				fresh.Saves();
-				CHECK(Frame(*fresh.Profiles.Find(FRAME), fresh.Profiles) == flat);
-				REQUIRE(fresh.Work.Expand("run"));
-				fresh.Saves();
-				CHECK(Frame(*fresh.Profiles.Find(FRAME), fresh.Profiles) == flat);
+	SECTION("every run of neighbours in a layer stays in it, and none crosses into the next") {
+		const std::vector<FrameLayer> layers = LayersOf(DefaultPbrDocument());
+		REQUIRE(layers.size() > 1);
+		const std::string flat = Frame(DefaultPbrDocument(), panel.Profiles);
+		std::unordered_map<uint32_t, NodeScope> scopes;
+		for (const PipelineDocument document = DefaultPbrDocument(); const Edit &edit : document.Edits())
+			if (edit.Kind == EditKind::AddNode) scopes[edit.Name.Id()] = edit.Scope;
+		// The layers of the frame as it is in the set, with the nodes each holds.
+		const auto held = [](const Panel &shown) {
+			std::string text;
+			for (const FrameLayer &layer : LayersOf(*shown.Profiles.Find(FRAME))) {
+				text += std::string(layer.Name.Text()) + ' ' + std::string(layer.Takes.Text()) + ' ' +
+						std::string(layer.Makes.Text()) + ':';
+				for (const Name node : layer.Nodes)
+					text += ' ' + std::string(node.Text());
+				text += '\n';
 			}
+			return text;
+		};
+		const std::string whole = held(panel);
+
+		size_t runs = 0;
+		for (size_t index = 0; index < layers.size(); index++) {
+			const std::vector<Name> &nodes = layers[index].Nodes;
+			REQUIRE_FALSE(nodes.empty());
+			for (size_t first = 0; first < nodes.size(); first++) {
+				std::vector<std::string> run;
+				std::string names;
+				// Passes of two scopes are refused for that.
+				for (size_t last = first;
+					 last < nodes.size() && scopes.at(nodes[last].Id()) == scopes.at(nodes[first].Id());
+					 last++) {
+					run.emplace_back(nodes[last].Text());
+					names += ' ' + run.back();
+					INFO(layers[index].Name.Text() << ":" << names);
+					runs++;
+					Panel fresh;
+					fresh.Makes(run, "run");
+					fresh.Saves();
+					CHECK(Frame(*fresh.Profiles.Find(FRAME), fresh.Profiles) == flat);
+					std::string made = whole;
+					const size_t row = made.find(std::string(layers[index].Name.Text()) + ' ');
+					made.replace(made.find(names, made.find(':', row)), names.size(), " run");
+					CHECK(held(fresh) == made);
+
+					REQUIRE(fresh.Work.Expand("run"));
+					fresh.Saves();
+					CHECK(Frame(*fresh.Profiles.Find(FRAME), fresh.Profiles) == flat);
+					CHECK(held(fresh) == whole);
+				}
+			}
+			if (index + 1 == layers.size()) continue;
+			const Name last = nodes.back();
+			const Name next = layers[index + 1].Nodes.front();
+			if (scopes.at(last.Id()) != scopes.at(next.Id())) continue;
+			INFO(last.Text() << " and " << next.Text());
+			CHECK_FALSE(panel.Work.MakeSubsystem(
+				std::vector<std::string>{std::string(last.Text()), std::string(next.Text())}, Name("across")
+			));
+			CHECK(
+				panel.Work.Status.find("nothing could be put between the two any more") != std::string::npos
+			);
+		}
+		CHECK(runs > layers.size());
+		CHECK(panel.Save() == RenderPipelineWorkspace::SaveResult::Unchanged);
 	}
 	SECTION("one pass of a chain that draws on one image") {
 		for (const auto &[part, pass] : std::vector<std::pair<const char *, const char *>>{
@@ -337,6 +537,91 @@ TEST_CASE("make subsystem and expand keep the frame", "[studio][pipeline]") {
 		CHECK_FALSE(panel.Work.MakeSubsystem(std::vector<std::string>{"post"}, POST));
 		CHECK(panel.Save() == RenderPipelineWorkspace::SaveResult::Unchanged);
 	}
+}
+
+TEST_CASE("layers and effects are edited on the canvas and as layers", "[studio][pipeline][layers]") {
+	Panel panel;
+	std::string why;
+	const auto edit = [&](const RenderPipelineWorkspace::LayerChange &change) {
+		return panel.Work.EditLayers(change, "done");
+	};
+	const auto effect = [&](const char *name, EffectPlace place) {
+		place.Node = Name(name);
+		return edit([place](PipelineDocument &document, const PipelineSet &set, std::string &error) {
+			return AddEffect(document, &set, place, Name("engine.image"), error);
+		});
+	};
+	const std::string before = panel.Text(FRAME);
+
+	// Every node says its layer, and nothing is an edit yet.
+	const auto &captions = panel.Work.LayerCaptions();
+	CHECK(captions.at("geometry").find("world-opaque") != std::string::npos);
+	CHECK(captions.at("adornments").find("world-overlay") != std::string::npos);
+	CHECK(panel.Save() == RenderPipelineWorkspace::SaveResult::Unchanged);
+
+	// Hidden and shut are the layer's own, and the canvas shows both.
+	REQUIRE(edit([](PipelineDocument &document, const PipelineSet &, std::string &error) {
+		return HideLayer(document, Name("background"), true, error) &&
+			   CloseLayer(document, Name("prepare"), true, error);
+	}));
+	CHECK(panel.Work.Status == "done");
+	CHECK(captions.at("atmosphere").find("hidden") != std::string::npos);
+	panel.Saves();
+	CHECK(panel.Text(FRAME).find("layer \"background\" \"lit\" \"volume-lit\" hidden") != std::string::npos);
+	const std::string closedNode = [&] {
+		for (const FrameLayer &layer : LayersOf(panel.Work.Document()))
+			if (layer.Name == Name("prepare")) return panel.Work.CanvasNode(layer.Nodes.front());
+		return std::string();
+	}();
+	REQUIRE(panel.Work.Canvas().FindNode(closedNode) != nullptr);
+	CHECK(panel.Work.Canvas().FindNode(closedNode)->Collapsed);
+
+	// An order that cannot run is refused with a reason and leaves the frame.
+	const std::string kept = panel.Text(FRAME);
+	CHECK_FALSE(edit([](PipelineDocument &document, const PipelineSet &, std::string &error) {
+		return MoveLayer(document, Name("world-opaque"), 3, error);
+	}));
+	CHECK(panel.Work.Status.find("world-opaque") != std::string::npos);
+	CHECK(panel.Save() == RenderPipelineWorkspace::SaveResult::Unchanged);
+	CHECK(panel.Text(FRAME) == kept);
+
+	// An effect arrives without a wire, keeps its line through edits of the canvas,
+	// and a pass beside it keeps its own place.
+	REQUIRE(effect("extra", {{}, Name("post"), LayerPoint::Before, Name("dof")}));
+	CHECK(captions.at("extra").find("before dof") != std::string::npos);
+	panel.Saves();
+	CHECK(panel.Text(FRAME).find("at \"post\" before \"dof\"") != std::string::npos);
+	const std::string withEffect = Frame(*panel.Profiles.Find(FRAME), panel.Profiles);
+	REQUIRE(panel.Work.Apply(ang::edit::MoveNode{"extra", {40.0f, 60.0f}}));
+	panel.Saves();
+	CHECK(Frame(*panel.Profiles.Find(FRAME), panel.Profiles) == withEffect);
+	CHECK(panel.Text(FRAME).find("at \"post\" before \"dof\"") != std::string::npos);
+	panel.Set("extra", "enabled", false);
+	panel.Saves();
+	CHECK(Frame(*panel.Profiles.Find(FRAME), panel.Profiles) != withEffect);
+	panel.Set("extra", "enabled", true);
+	panel.Saves();
+	CHECK(Frame(*panel.Profiles.Find(FRAME), panel.Profiles) == withEffect);
+
+	// The node an effect stands beside can go into a subgraph and come out again.
+	REQUIRE(panel.Work.Expand("post"));
+	panel.Saves();
+	CHECK(panel.Text(FRAME).find("at \"post\" before") != std::string::npos);
+	CHECK(LayersOf(*panel.Profiles.Find(FRAME)).size() == 7);
+	panel.Makes({"dof", "god-rays"}, "optics");
+	panel.Saves();
+	CHECK_FALSE(panel.Work.MakeSubsystem(std::vector<std::string>{"extra", "bloom"}, Name("both")));
+	CHECK(panel.Work.Status.find("extra") != std::string::npos);
+	CHECK_FALSE(panel.Work.Expand("extra"));
+
+	// A name that is taken gets a number.
+	CHECK(panel.Work.FreeNodeName("extra") != Name("extra"));
+	CHECK(panel.Work.FreeNodeName("fresh") == Name("fresh"));
+
+	while (panel.Work.CanUndo())
+		REQUIRE(panel.Work.Undo());
+	panel.Save();
+	CHECK(panel.Text(FRAME) == before);
 }
 
 TEST_CASE("canvas nodes are followed into the frame by name", "[studio][pipeline]") {

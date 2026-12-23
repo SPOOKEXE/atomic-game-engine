@@ -1,0 +1,26 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// FSR 2's own exposure, which it weighs samples and locks with and takes back
+// out before the image leaves it: the mean of the luminance image, eased.
+
+#define FSR2_LUMINANCE 0
+#include "fsr2-callbacks.glsl"
+
+layout(local_size_x = 1, local_size_y = 1) in;
+
+layout(set = 0, binding = 1) uniform sampler2D previousExposure;
+layout(set = 1, binding = 0, rg32f) uniform writeonly image2D exposure;
+
+void main() {
+	float sum = 0.0;
+	for (int y = 0; y < LumaMipDimensions().y; ++y)
+		for (int x = 0; x < LumaMipDimensions().x; ++x)
+			sum += LoadMipLuma(ivec2(x, y), 0);
+	float mean = sum / float(LumaMipDimensions().x * LumaMipDimensions().y);
+	if (FrameIndex() != 0) {
+		float before = texelFetch(previousExposure, ivec2(0), 0).y;
+		mean = before + (mean - before) * (1.0 - exp(-DeltaTime()));
+	}
+	imageStore(exposure, ivec2(0), vec4(ComputeAutoExposureFromLavg(mean), mean, 0.0, 0.0));
+}

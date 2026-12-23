@@ -9,11 +9,11 @@ generated_by = "schemadump"
 source = "runtime registries"
 
 ["reference"."counts"]
-components = 460
-classes = 240
-properties = 4968
-enums = 135
-functions = 298
+components = 469
+classes = 243
+properties = 5080
+enums = 139
+functions = 299
 
 services = 24
 service_methods = 227
@@ -200,6 +200,66 @@ padded = false
 wire_size = 0
 described = false
 
+["components"."effects.DecalFade"]
+name = "effects.DecalFade"
+kind = "Data"
+size = 8
+alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."effects.DecalPool"]
+name = "effects.DecalPool"
+kind = "Data"
+size = 48
+alignment = 8
+trivial = false
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."effects.EffectEvent"]
+name = "effects.EffectEvent"
+kind = "Data"
+size = 56
+alignment = 8
+trivial = true
+serialisable = true
+raw_serialisation = false
+padded = true
+wire_size = 0
+described = false
+
+["components"."effects.EffectPlayback"]
+name = "effects.EffectPlayback"
+kind = "Data"
+size = 32
+alignment = 8
+trivial = true
+serialisable = true
+raw_serialisation = true
+padded = false
+wire_size = 0
+described = false
+
+["components"."effects.EffectRuns"]
+name = "effects.EffectRuns"
+kind = "Data"
+size = 168
+alignment = 8
+trivial = false
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
 ["components"."effects.EmitterSlot"]
 name = "effects.EmitterSlot"
 kind = "Data"
@@ -224,12 +284,36 @@ padded = true
 wire_size = 0
 described = false
 
+["components"."effects.ParticleMesh"]
+name = "effects.ParticleMesh"
+kind = "Data"
+size = 40
+alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
 ["components"."effects.ParticleSystem"]
 name = "effects.ParticleSystem"
 kind = "Data"
-size = 440
+size = 528
 alignment = 8
 trivial = false
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."effects.ProjectedDecal"]
+name = "effects.ProjectedDecal"
+kind = "Data"
+size = 144
+alignment = 4
+trivial = true
 serialisable = true
 raw_serialisation = false
 padded = false
@@ -281,6 +365,18 @@ trivial = true
 serialisable = true
 raw_serialisation = false
 padded = false
+wire_size = 0
+described = false
+
+["components"."effects.VisualEffect"]
+name = "effects.VisualEffect"
+kind = "Data"
+size = 12
+alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = false
+padded = true
 wire_size = 0
 described = false
 
@@ -1772,6 +1868,18 @@ padded = false
 wire_size = 0
 described = false
 
+["components"."scene.BakedShader"]
+name = "scene.BakedShader"
+kind = "Data"
+size = 4
+alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
 ["components"."scene.BloomEffect"]
 name = "scene.BloomEffect"
 kind = "Data"
@@ -1883,11 +1991,11 @@ described = false
 ["components"."scene.Camera"]
 name = "scene.Camera"
 kind = "Data"
-size = 40
-alignment = 4
+size = 80
+alignment = 8
 trivial = true
 serialisable = true
-raw_serialisation = true
+raw_serialisation = false
 padded = false
 wire_size = 0
 described = false
@@ -2903,7 +3011,7 @@ described = false
 ["components"."scene.LayeredShaders"]
 name = "scene.LayeredShaders"
 kind = "Data"
-size = 112
+size = 120
 alignment = 8
 trivial = false
 serialisable = true
@@ -9895,7 +10003,7 @@ name = "Camera"
 creatable = true
 inherits = "PVInstance"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.PreviousTransform", "scene.Camera", "scene.CameraSubject", "scene.Pivot"]
-property_count = 24
+property_count = 31
 
 ["classes"."Camera"."properties"."Parent"]
 name = "Parent"
@@ -10054,6 +10162,91 @@ nullable = false
 reads = ["scene.Camera"]
 writes = ["scene.Camera"]
 enum = "CameraType"
+
+["classes"."Camera"."properties"."Projection"]
+name = "Projection"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = true
+scriptable = true
+nullable = false
+reads = ["scene.Camera"]
+writes = ["scene.Camera"]
+enum = "CameraProjection"
+
+["classes"."Camera"."properties"."OrthographicSize"]
+name = "OrthographicSize"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Camera"]
+writes = ["scene.Camera"]
+
+["classes"."Camera"."properties"."ObliqueAngle"]
+name = "ObliqueAngle"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Camera"]
+writes = ["scene.Camera"]
+
+["classes"."Camera"."properties"."ObliqueDepth"]
+name = "ObliqueDepth"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Camera"]
+writes = ["scene.Camera"]
+
+["classes"."Camera"."properties"."ObliqueDistance"]
+name = "ObliqueDistance"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Camera"]
+writes = ["scene.Camera"]
+
+["classes"."Camera"."properties"."ShowTags"]
+name = "ShowTags"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = true
+scriptable = true
+nullable = false
+reads = ["scene.Camera"]
+writes = ["scene.Camera"]
+
+["classes"."Camera"."properties"."HideTags"]
+name = "HideTags"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = true
+scriptable = true
+nullable = false
+reads = ["scene.Camera"]
+writes = ["scene.Camera"]
 
 ["classes"."Camera"."properties"."CameraSubjectAutomatic"]
 name = "CameraSubjectAutomatic"
@@ -15692,6 +15885,218 @@ scriptable = true
 nullable = false
 reads = ["scene.EditableMesh"]
 writes = ["scene.EditableMesh"]
+
+["classes"."EffectEvent"]
+name = "EffectEvent"
+creatable = true
+inherits = "Instance"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "effects.EffectEvent"]
+property_count = 17
+
+["classes"."EffectEvent"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."EffectEvent"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."EffectEvent"."properties"."ClassName"]
+name = "ClassName"
+type = "Name"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceClass"]
+writes = []
+
+["classes"."EffectEvent"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."EffectEvent"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
+["classes"."EffectEvent"."properties"."Target"]
+name = "Target"
+type = "Reference"
+value_size = 8
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.EffectEvent"]
+writes = ["effects.EffectEvent"]
+
+["classes"."EffectEvent"."properties"."Trigger"]
+name = "Trigger"
+type = "Enum"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.EffectEvent"]
+writes = ["effects.EffectEvent"]
+enum = "EffectTrigger"
+
+["classes"."EffectEvent"."properties"."Source"]
+name = "Source"
+type = "Reference"
+value_size = 8
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.EffectEvent"]
+writes = ["effects.EffectEvent"]
+
+["classes"."EffectEvent"."properties"."Time"]
+name = "Time"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.EffectEvent"]
+writes = ["effects.EffectEvent"]
+
+["classes"."EffectEvent"."properties"."Repeat"]
+name = "Repeat"
+type = "Int32"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.EffectEvent"]
+writes = ["effects.EffectEvent"]
+
+["classes"."EffectEvent"."properties"."Interval"]
+name = "Interval"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.EffectEvent"]
+writes = ["effects.EffectEvent"]
+
+["classes"."EffectEvent"."properties"."Duration"]
+name = "Duration"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.EffectEvent"]
+writes = ["effects.EffectEvent"]
+
+["classes"."EffectEvent"."properties"."FadeTime"]
+name = "FadeTime"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.EffectEvent"]
+writes = ["effects.EffectEvent"]
+
+["classes"."EffectEvent"."properties"."Count"]
+name = "Count"
+type = "Int32"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.EffectEvent"]
+writes = ["effects.EffectEvent"]
+
+["classes"."EffectEvent"."properties"."Chance"]
+name = "Chance"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.EffectEvent"]
+writes = ["effects.EffectEvent"]
+
+["classes"."EffectEvent"."properties"."VelocityInheritance"]
+name = "VelocityInheritance"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.EffectEvent"]
+writes = ["effects.EffectEvent"]
+
+["classes"."EffectEvent"."properties"."Enabled"]
+name = "Enabled"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.EffectEvent"]
+writes = ["effects.EffectEvent"]
 
 ["classes"."FaceInstance"]
 name = "FaceInstance"
@@ -27123,7 +27528,7 @@ name = "MaterialGraph"
 creatable = true
 inherits = "Instance"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.ShaderSource"]
-property_count = 8
+property_count = 9
 
 ["classes"."MaterialGraph"."properties"."Parent"]
 name = "Parent"
@@ -27220,6 +27625,18 @@ scriptable = true
 nullable = false
 reads = ["scene.ShaderSource"]
 writes = []
+
+["classes"."MaterialGraph"."properties"."BakedShader"]
+name = "BakedShader"
+type = "Name"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.BakedShader"]
+writes = ["scene.BakedShader"]
 
 ["classes"."MaterialLayer"]
 name = "MaterialLayer"
@@ -36655,7 +37072,7 @@ name = "ParticleEmitter"
 creatable = true
 inherits = "Instance"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "effects.ParticleEmitter", "effects.EmitterSlot"]
-property_count = 49
+property_count = 57
 
 ["classes"."ParticleEmitter"."properties"."Parent"]
 name = "Parent"
@@ -37252,6 +37669,102 @@ scriptable = true
 nullable = false
 reads = ["scene.ContentEffect"]
 writes = ["scene.ContentEffect"]
+
+["classes"."ParticleEmitter"."properties"."Mesh"]
+name = "Mesh"
+type = "Name"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleMesh"]
+writes = ["effects.ParticleMesh"]
+
+["classes"."ParticleEmitter"."properties"."FarMesh"]
+name = "FarMesh"
+type = "Name"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleMesh"]
+writes = ["effects.ParticleMesh"]
+
+["classes"."ParticleEmitter"."properties"."MeshSpinAxis"]
+name = "MeshSpinAxis"
+type = "Vector3"
+value_size = 12
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleMesh"]
+writes = ["effects.ParticleMesh"]
+
+["classes"."ParticleEmitter"."properties"."MeshFarDistance"]
+name = "MeshFarDistance"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleMesh"]
+writes = ["effects.ParticleMesh"]
+
+["classes"."ParticleEmitter"."properties"."MeshMaxDistance"]
+name = "MeshMaxDistance"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleMesh"]
+writes = ["effects.ParticleMesh"]
+
+["classes"."ParticleEmitter"."properties"."MeshRoughness"]
+name = "MeshRoughness"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleMesh"]
+writes = ["effects.ParticleMesh"]
+
+["classes"."ParticleEmitter"."properties"."MeshMetalness"]
+name = "MeshMetalness"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleMesh"]
+writes = ["effects.ParticleMesh"]
+
+["classes"."ParticleEmitter"."properties"."MeshCastShadow"]
+name = "MeshCastShadow"
+type = "Bool"
+value_size = 1
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleMesh"]
+writes = ["effects.ParticleMesh"]
 
 ["classes"."PhysicalParticleField"]
 name = "PhysicalParticleField"
@@ -39192,6 +39705,519 @@ nullable = false
 reads = ["ecs.Hierarchy", "scene.Constraint"]
 writes = []
 
+["classes"."ProjectedDecal"]
+name = "ProjectedDecal"
+creatable = true
+inherits = "Attachment"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Attachment", "effects.ProjectedDecal", "effects.DecalFade"]
+property_count = 42
+
+["classes"."ProjectedDecal"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."ProjectedDecal"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."ProjectedDecal"."properties"."ClassName"]
+name = "ClassName"
+type = "Name"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceClass"]
+writes = []
+
+["classes"."ProjectedDecal"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."ProjectedDecal"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
+["classes"."ProjectedDecal"."properties"."CFrame"]
+name = "CFrame"
+type = "CFrame"
+value_size = 28
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Attachment"]
+writes = ["scene.Attachment"]
+
+["classes"."ProjectedDecal"."properties"."Position"]
+name = "Position"
+type = "Vector3"
+value_size = 12
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Attachment"]
+writes = ["scene.Attachment"]
+
+["classes"."ProjectedDecal"."properties"."WorldCFrame"]
+name = "WorldCFrame"
+type = "CFrame"
+value_size = 28
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Attachment"]
+writes = []
+
+["classes"."ProjectedDecal"."properties"."WorldPosition"]
+name = "WorldPosition"
+type = "Vector3"
+value_size = 12
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Attachment"]
+writes = []
+
+["classes"."ProjectedDecal"."properties"."Size"]
+name = "Size"
+type = "Vector3"
+value_size = 12
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ProjectedDecal"]
+writes = ["effects.ProjectedDecal"]
+
+["classes"."ProjectedDecal"."properties"."Color"]
+name = "Color"
+type = "Color3"
+value_size = 12
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ProjectedDecal"]
+writes = ["effects.ProjectedDecal"]
+
+["classes"."ProjectedDecal"."properties"."ColorMap"]
+name = "ColorMap"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ProjectedDecal"]
+writes = ["effects.ProjectedDecal"]
+
+["classes"."ProjectedDecal"."properties"."NormalMap"]
+name = "NormalMap"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ProjectedDecal"]
+writes = ["effects.ProjectedDecal"]
+
+["classes"."ProjectedDecal"."properties"."RoughnessMap"]
+name = "RoughnessMap"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ProjectedDecal"]
+writes = ["effects.ProjectedDecal"]
+
+["classes"."ProjectedDecal"."properties"."MetalnessMap"]
+name = "MetalnessMap"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ProjectedDecal"]
+writes = ["effects.ProjectedDecal"]
+
+["classes"."ProjectedDecal"."properties"."EmissiveMap"]
+name = "EmissiveMap"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ProjectedDecal"]
+writes = ["effects.ProjectedDecal"]
+
+["classes"."ProjectedDecal"."properties"."EmissiveTint"]
+name = "EmissiveTint"
+type = "Color3"
+value_size = 12
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ProjectedDecal"]
+writes = ["effects.ProjectedDecal"]
+
+["classes"."ProjectedDecal"."properties"."EmissiveStrength"]
+name = "EmissiveStrength"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ProjectedDecal"]
+writes = ["effects.ProjectedDecal"]
+
+["classes"."ProjectedDecal"."properties"."Transparency"]
+name = "Transparency"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ProjectedDecal"]
+writes = ["effects.ProjectedDecal"]
+
+["classes"."ProjectedDecal"."properties"."ColorWeight"]
+name = "ColorWeight"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ProjectedDecal"]
+writes = ["effects.ProjectedDecal"]
+
+["classes"."ProjectedDecal"."properties"."NormalWeight"]
+name = "NormalWeight"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ProjectedDecal"]
+writes = ["effects.ProjectedDecal"]
+
+["classes"."ProjectedDecal"."properties"."SurfaceWeight"]
+name = "SurfaceWeight"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ProjectedDecal"]
+writes = ["effects.ProjectedDecal"]
+
+["classes"."ProjectedDecal"."properties"."Flatness"]
+name = "Flatness"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ProjectedDecal"]
+writes = ["effects.ProjectedDecal"]
+
+["classes"."ProjectedDecal"."properties"."Roughness"]
+name = "Roughness"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ProjectedDecal"]
+writes = ["effects.ProjectedDecal"]
+
+["classes"."ProjectedDecal"."properties"."Metalness"]
+name = "Metalness"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ProjectedDecal"]
+writes = ["effects.ProjectedDecal"]
+
+["classes"."ProjectedDecal"."properties"."DepthFade"]
+name = "DepthFade"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ProjectedDecal"]
+writes = ["effects.ProjectedDecal"]
+
+["classes"."ProjectedDecal"."properties"."EdgeFade"]
+name = "EdgeFade"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ProjectedDecal"]
+writes = ["effects.ProjectedDecal"]
+
+["classes"."ProjectedDecal"."properties"."AngleFadeStart"]
+name = "AngleFadeStart"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ProjectedDecal"]
+writes = ["effects.ProjectedDecal"]
+
+["classes"."ProjectedDecal"."properties"."AngleFadeEnd"]
+name = "AngleFadeEnd"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ProjectedDecal"]
+writes = ["effects.ProjectedDecal"]
+
+["classes"."ProjectedDecal"."properties"."FadeDistance"]
+name = "FadeDistance"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ProjectedDecal"]
+writes = ["effects.ProjectedDecal"]
+
+["classes"."ProjectedDecal"."properties"."Lifetime"]
+name = "Lifetime"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ProjectedDecal"]
+writes = ["effects.ProjectedDecal"]
+
+["classes"."ProjectedDecal"."properties"."FadeInTime"]
+name = "FadeInTime"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ProjectedDecal"]
+writes = ["effects.ProjectedDecal"]
+
+["classes"."ProjectedDecal"."properties"."FadeOutTime"]
+name = "FadeOutTime"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ProjectedDecal"]
+writes = ["effects.ProjectedDecal"]
+
+["classes"."ProjectedDecal"."properties"."SizeVariation"]
+name = "SizeVariation"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ProjectedDecal"]
+writes = ["effects.ProjectedDecal"]
+
+["classes"."ProjectedDecal"."properties"."RandomSpin"]
+name = "RandomSpin"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ProjectedDecal"]
+writes = ["effects.ProjectedDecal"]
+
+["classes"."ProjectedDecal"."properties"."ReceiverTag"]
+name = "ReceiverTag"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ProjectedDecal"]
+writes = ["effects.ProjectedDecal"]
+
+["classes"."ProjectedDecal"."properties"."IgnoreTag"]
+name = "IgnoreTag"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ProjectedDecal"]
+writes = ["effects.ProjectedDecal"]
+
+["classes"."ProjectedDecal"."properties"."SortOrder"]
+name = "SortOrder"
+type = "Int32"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ProjectedDecal"]
+writes = ["effects.ProjectedDecal"]
+
+["classes"."ProjectedDecal"."properties"."MaxStamps"]
+name = "MaxStamps"
+type = "Int32"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ProjectedDecal"]
+writes = ["effects.ProjectedDecal"]
+
+["classes"."ProjectedDecal"."properties"."Receivers"]
+name = "Receivers"
+type = "Enum"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ProjectedDecal"]
+writes = ["effects.ProjectedDecal"]
+enum = "DecalReceivers"
+
+["classes"."ProjectedDecal"."properties"."Shape"]
+name = "Shape"
+type = "Enum"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ProjectedDecal"]
+writes = ["effects.ProjectedDecal"]
+enum = "DecalShape"
+
+["classes"."ProjectedDecal"."properties"."Enabled"]
+name = "Enabled"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ProjectedDecal"]
+writes = ["effects.ProjectedDecal"]
+
 ["classes"."RagdollController"]
 name = "RagdollController"
 creatable = true
@@ -39761,7 +40787,7 @@ name = "RenderCamera"
 creatable = true
 inherits = "Camera"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.PreviousTransform", "scene.RenderCamera", "scene.Camera", "scene.CameraSubject", "scene.Pivot"]
-property_count = 29
+property_count = 36
 
 ["classes"."RenderCamera"."properties"."Parent"]
 name = "Parent"
@@ -39920,6 +40946,91 @@ nullable = false
 reads = ["scene.Camera"]
 writes = ["scene.Camera"]
 enum = "CameraType"
+
+["classes"."RenderCamera"."properties"."Projection"]
+name = "Projection"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = true
+scriptable = true
+nullable = false
+reads = ["scene.Camera"]
+writes = ["scene.Camera"]
+enum = "CameraProjection"
+
+["classes"."RenderCamera"."properties"."OrthographicSize"]
+name = "OrthographicSize"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Camera"]
+writes = ["scene.Camera"]
+
+["classes"."RenderCamera"."properties"."ObliqueAngle"]
+name = "ObliqueAngle"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Camera"]
+writes = ["scene.Camera"]
+
+["classes"."RenderCamera"."properties"."ObliqueDepth"]
+name = "ObliqueDepth"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Camera"]
+writes = ["scene.Camera"]
+
+["classes"."RenderCamera"."properties"."ObliqueDistance"]
+name = "ObliqueDistance"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Camera"]
+writes = ["scene.Camera"]
+
+["classes"."RenderCamera"."properties"."ShowTags"]
+name = "ShowTags"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = true
+scriptable = true
+nullable = false
+reads = ["scene.Camera"]
+writes = ["scene.Camera"]
+
+["classes"."RenderCamera"."properties"."HideTags"]
+name = "HideTags"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = true
+scriptable = true
+nullable = false
+reads = ["scene.Camera"]
+writes = ["scene.Camera"]
 
 ["classes"."RenderCamera"."properties"."CameraSubjectAutomatic"]
 name = "CameraSubjectAutomatic"
@@ -49755,7 +50866,7 @@ name = "SurfaceCamera"
 creatable = true
 inherits = "Camera"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.PreviousTransform", "scene.SurfaceCamera", "scene.Camera", "scene.CameraSubject", "scene.Pivot"]
-property_count = 30
+property_count = 37
 
 ["classes"."SurfaceCamera"."properties"."Parent"]
 name = "Parent"
@@ -49914,6 +51025,91 @@ nullable = false
 reads = ["scene.Camera"]
 writes = ["scene.Camera"]
 enum = "CameraType"
+
+["classes"."SurfaceCamera"."properties"."Projection"]
+name = "Projection"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = true
+scriptable = true
+nullable = false
+reads = ["scene.Camera"]
+writes = ["scene.Camera"]
+enum = "CameraProjection"
+
+["classes"."SurfaceCamera"."properties"."OrthographicSize"]
+name = "OrthographicSize"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Camera"]
+writes = ["scene.Camera"]
+
+["classes"."SurfaceCamera"."properties"."ObliqueAngle"]
+name = "ObliqueAngle"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Camera"]
+writes = ["scene.Camera"]
+
+["classes"."SurfaceCamera"."properties"."ObliqueDepth"]
+name = "ObliqueDepth"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Camera"]
+writes = ["scene.Camera"]
+
+["classes"."SurfaceCamera"."properties"."ObliqueDistance"]
+name = "ObliqueDistance"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Camera"]
+writes = ["scene.Camera"]
+
+["classes"."SurfaceCamera"."properties"."ShowTags"]
+name = "ShowTags"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = true
+scriptable = true
+nullable = false
+reads = ["scene.Camera"]
+writes = ["scene.Camera"]
+
+["classes"."SurfaceCamera"."properties"."HideTags"]
+name = "HideTags"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = true
+scriptable = true
+nullable = false
+reads = ["scene.Camera"]
+writes = ["scene.Camera"]
 
 ["classes"."SurfaceCamera"."properties"."CameraSubjectAutomatic"]
 name = "CameraSubjectAutomatic"
@@ -62760,6 +63956,205 @@ nullable = false
 reads = ["gui.ViewportPhysicsEnabled"]
 writes = ["gui.ViewportPhysicsEnabled"]
 
+["classes"."VisualEffect"]
+name = "VisualEffect"
+creatable = true
+inherits = "Attachment"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Attachment", "effects.VisualEffect", "effects.EffectPlayback"]
+property_count = 16
+
+["classes"."VisualEffect"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."VisualEffect"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."VisualEffect"."properties"."ClassName"]
+name = "ClassName"
+type = "Name"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceClass"]
+writes = []
+
+["classes"."VisualEffect"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."VisualEffect"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
+["classes"."VisualEffect"."properties"."CFrame"]
+name = "CFrame"
+type = "CFrame"
+value_size = 28
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Attachment"]
+writes = ["scene.Attachment"]
+
+["classes"."VisualEffect"."properties"."Position"]
+name = "Position"
+type = "Vector3"
+value_size = 12
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Attachment"]
+writes = ["scene.Attachment"]
+
+["classes"."VisualEffect"."properties"."WorldCFrame"]
+name = "WorldCFrame"
+type = "CFrame"
+value_size = 28
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Attachment"]
+writes = []
+
+["classes"."VisualEffect"."properties"."WorldPosition"]
+name = "WorldPosition"
+type = "Vector3"
+value_size = 12
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Attachment"]
+writes = []
+
+["classes"."VisualEffect"."properties"."Duration"]
+name = "Duration"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.VisualEffect"]
+writes = ["effects.VisualEffect"]
+
+["classes"."VisualEffect"."properties"."TimeScale"]
+name = "TimeScale"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.VisualEffect"]
+writes = ["effects.VisualEffect"]
+
+["classes"."VisualEffect"."properties"."Looped"]
+name = "Looped"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.VisualEffect"]
+writes = ["effects.VisualEffect"]
+
+["classes"."VisualEffect"."properties"."AutoPlay"]
+name = "AutoPlay"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.VisualEffect"]
+writes = ["effects.VisualEffect"]
+
+["classes"."VisualEffect"."properties"."Playing"]
+name = "Playing"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.VisualEffect", "effects.EffectPlayback"]
+writes = []
+
+["classes"."VisualEffect"."properties"."TimeLength"]
+name = "TimeLength"
+type = "Double"
+value_size = 8
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.VisualEffect", "effects.EffectPlayback"]
+writes = []
+
+["classes"."VisualEffect"."properties"."TimePosition"]
+name = "TimePosition"
+type = "Double"
+value_size = 8
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.VisualEffect", "effects.EffectPlayback"]
+writes = []
+
 ["classes"."Volume"]
 name = "Volume"
 creatable = true
@@ -65951,7 +67346,7 @@ name = "WorldCamera"
 creatable = false
 inherits = "Camera"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.PreviousTransform", "scene.Camera", "scene.CameraSubject", "scene.Pivot"]
-property_count = 24
+property_count = 31
 
 ["classes"."WorldCamera"."properties"."Parent"]
 name = "Parent"
@@ -66110,6 +67505,91 @@ nullable = false
 reads = ["scene.Camera"]
 writes = ["scene.Camera"]
 enum = "CameraType"
+
+["classes"."WorldCamera"."properties"."Projection"]
+name = "Projection"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = true
+scriptable = true
+nullable = false
+reads = ["scene.Camera"]
+writes = ["scene.Camera"]
+enum = "CameraProjection"
+
+["classes"."WorldCamera"."properties"."OrthographicSize"]
+name = "OrthographicSize"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Camera"]
+writes = ["scene.Camera"]
+
+["classes"."WorldCamera"."properties"."ObliqueAngle"]
+name = "ObliqueAngle"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Camera"]
+writes = ["scene.Camera"]
+
+["classes"."WorldCamera"."properties"."ObliqueDepth"]
+name = "ObliqueDepth"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Camera"]
+writes = ["scene.Camera"]
+
+["classes"."WorldCamera"."properties"."ObliqueDistance"]
+name = "ObliqueDistance"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Camera"]
+writes = ["scene.Camera"]
+
+["classes"."WorldCamera"."properties"."ShowTags"]
+name = "ShowTags"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = true
+scriptable = true
+nullable = false
+reads = ["scene.Camera"]
+writes = ["scene.Camera"]
+
+["classes"."WorldCamera"."properties"."HideTags"]
+name = "HideTags"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = true
+scriptable = true
+nullable = false
+reads = ["scene.Camera"]
+writes = ["scene.Camera"]
 
 ["classes"."WorldCamera"."properties"."CameraSubjectAutomatic"]
 name = "CameraSubjectAutomatic"
@@ -69320,6 +70800,13 @@ kind = "Method"
 source = "neutral"
 scriptable = true
 
+["classes"."Instance"."functions"."Stamp"]
+name = "Stamp"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
 ["classes"."Instance"."functions"."Stop"]
 name = "Stop"
 owner = "Instance"
@@ -71279,6 +72766,10 @@ items = ["Outline", "Middle", "Inset"]
 name = "CameraMode"
 items = ["Classic", "LockFirstPerson"]
 
+["enums"."CameraProjection"]
+name = "CameraProjection"
+items = ["Perspective", "Orthographic", "Oblique"]
+
 ["enums"."CameraType"]
 name = "CameraType"
 items = ["Fixed", "Attach", "Watch", "Track", "Follow", "Custom", "Scriptable"]
@@ -71335,6 +72826,14 @@ items = ["Sink", "Pass"]
 name = "CornerMode"
 items = ["None", "Rounded", "Pill"]
 
+["enums"."DecalReceivers"]
+name = "DecalReceivers"
+items = ["Scenery", "Everything", "Characters", "ParentOnly"]
+
+["enums"."DecalShape"]
+name = "DecalShape"
+items = ["Box", "Ellipse"]
+
 ["enums"."DeformColliderShape"]
 name = "DeformColliderShape"
 items = ["Sphere", "Capsule", "Box", "Plane"]
@@ -71362,6 +72861,10 @@ items = ["In", "Out", "InOut"]
 ["enums"."EasingStyle"]
 name = "EasingStyle"
 items = ["Linear", "Quad", "Cubic", "Quart", "Quint", "Sine", "Exponential", "Circular", "Back", "Elastic", "Bounce"]
+
+["enums"."EffectTrigger"]
+name = "EffectTrigger"
+items = ["Time", "ParticleBorn", "ParticleDied"]
 
 ["enums"."ElasticBehavior"]
 name = "ElasticBehavior"

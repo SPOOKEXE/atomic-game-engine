@@ -2,6 +2,7 @@
 
 #include "AnimationMethods.hpp"
 
+#include "EffectMethods.hpp"
 #include "SoundMethods.hpp"
 
 #include <engine/assets/Animation.hpp>
@@ -133,9 +134,9 @@ namespace engine::script {
 	}
 
 	void AnimationTrackPlay(ScriptCall &call) {
-		// One method table serves every class, and a `VideoFrame` and a `Sound`
-		// have a `Play`.
-		if (PlayVideo(call) || PlaySoundMethod(call)) return;
+		// One method table serves every class, and a `VideoFrame`, a `Sound` and a
+		// `VisualEffect` have a `Play`.
+		if (PlayVideo(call) || PlaySoundMethod(call) || PlayEffectMethod(call)) return;
 		RequireAnimationTrack(call, "Play");
 		RequireAnimationOwnership(call, call.Subject());
 		const double fade = OptionalAnimationNumber(call, 0, DEFAULT_FADE_SECONDS, "Play");
@@ -151,7 +152,7 @@ namespace engine::script {
 	}
 
 	void AnimationTrackStop(ScriptCall &call) {
-		if (StopSoundMethod(call)) return;
+		if (StopSoundMethod(call) || StopEffectMethod(call)) return;
 		RequireAnimationTrack(call, "Stop");
 		RequireAnimationOwnership(call, call.Subject());
 		const double fade = OptionalAnimationNumber(call, 0, DEFAULT_FADE_SECONDS, "Stop");

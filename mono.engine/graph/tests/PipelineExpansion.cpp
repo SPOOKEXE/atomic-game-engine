@@ -165,15 +165,16 @@ TEST_CASE("the shipped frames expand to the frames their authors wrote pass by p
 	CHECK(Frame(DefaultPbrDocument()) == Frame(*flat.Find(Name("default"))));
 	CHECK(Frame(DefaultPbrDataCaptureDocument()) == Frame(*flat.Find(Name("capture"))));
 
-	// A node says which composite it came out of. The local shadow node stands in
-	// the frame itself, since several composites read its atlases.
+	// A node says which composite it came out of. Two stand in the frame itself: the
+	// local shadows, whose atlases several composites read, and the adornments, which
+	// are a layer of their own.
 	PipelineDocumentError error;
 	PipelineExpansion expansion;
 	REQUIRE(ExpandDocument(DefaultPbrDocument(), nullptr, expansion, error) == Status::Ok);
-	CHECK(expansion.CompositeOf.size() + 1 == NodeNames(expansion.Flat).size());
-	CHECK_FALSE(expansion.CompositeOf.contains(Name("local-shadows").Id()));
-	CHECK(expansion.CompositeOf.at(Name("gbuffer").Id()) == Name("geometry"));
-	CHECK(expansion.CompositeOf.at(Name("bloom").Id()) == Name("post"));
+	CHECK(expansion.NodeSources.size() + 2 == NodeNames(expansion.Flat).size());
+	CHECK_FALSE(expansion.CompositeOf(Name("local-shadows")).IsValid());
+	CHECK(expansion.CompositeOf(Name("gbuffer")) == Name("geometry"));
+	CHECK(expansion.CompositeOf(Name("bloom")) == Name("post"));
 	// Flat text is a document like any other, and the patchable form states every
 	// resource before the node that writes it.
 	CHECK(Frame(expansion.Flat) == Frame(DefaultPbrDocument()));
@@ -192,8 +193,16 @@ TEST_CASE(
 	"a saved version 3 frame opens with every pass its nodes used to run inside", "[graph][composite]"
 ) {
 	const PipelineSet saved = GoldenFrames("DefaultFramesVersion3.pipelines");
-	CHECK(Frame(WithoutWater(DefaultPbrDocument())) == Frame(*saved.Find(Name("default"))));
-	CHECK(Frame(WithoutWater(DefaultPbrDataCaptureDocument())) == Frame(*saved.Find(Name("capture"))));
+	// Its captures work the sky out, because the wire to the sky's image came later.
+	const auto unwired = [](const PipelineDocument &document) {
+		std::string frame = Frame(document);
+		const std::string wire = "reads \"environment-clouds\" \"environment\"\n";
+		const size_t at = frame.find(wire, frame.find("node \"surface-capture\""));
+		REQUIRE(at < frame.find("writes \"mirror-views\""));
+		return frame.erase(at, wire.size());
+	};
+	CHECK(unwired(WithoutWater(DefaultPbrDocument())) == Frame(*saved.Find(Name("default"))));
+	CHECK(unwired(WithoutWater(DefaultPbrDataCaptureDocument())) == Frame(*saved.Find(Name("capture"))));
 }
 
 TEST_CASE("a pass taken out of an older node is named, wired and switched like it", "[graph][composite]") {
@@ -305,9 +314,9 @@ writes "scratch" "colour"
 		NodeNames(expansion.Flat) ==
 		std::vector<std::string>{"first", "warm/second", "cool/first", "cool/second", "second"}
 	);
-	CHECK(expansion.CompositeOf.at(Name("first").Id()) == Name("warm"));
-	CHECK(expansion.CompositeOf.at(Name("cool/first").Id()) == Name("cool"));
-	CHECK_FALSE(expansion.CompositeOf.contains(Name("second").Id()));
+	CHECK(expansion.CompositeOf(Name("first")) == Name("warm"));
+	CHECK(expansion.CompositeOf(Name("cool/first")) == Name("cool"));
+	CHECK_FALSE(expansion.CompositeOf(Name("second")).IsValid());
 
 	RenderGraph graph;
 	REQUIRE(ReplayDocument(document, &set, graph, error) == Status::Ok);
@@ -382,7 +391,7 @@ TEST_CASE("edits outside a composite reach the nodes inside it by flat name", "[
 
 TEST_CASE("a set replaces a built-in subgraph and is found before it", "[graph][composite]") {
 	PipelineSet set;
-	set.Set(Name("engine.post"), Parse(R"(resource "colour" colour RGBA16F
+	set.Set(Name("engine.image"), Parse(R"(resource "colour" colour RGBA16F
 resource "linear-depth" colour R32F
 resource "depth" depth D24S8
 input "colour"
@@ -402,7 +411,7 @@ writes "result" "colour"
 	CHECK(FrameNames(set) == std::vector<Name>{Name("main")});
 
 	// A broken replacement is reported rather than passed over for the built-in.
-	set.Set(Name("engine.post"), PipelineDocument{});
+	set.Set(Name("engine.image"), PipelineDocument{});
 	CHECK(Refused(DefaultPbrDocument(), &set).Why == Status::NotSubgraph);
 }
 
@@ -433,6 +442,24 @@ writes "out"
 	theirs.Set(Name("engine.post"), post);
 	theirs.Set(Name("bright"), DefaultPbrDocument());
 
+	// Frames named for inner views: on the node itself, and through a parameter of the
+	// subgraph that holds it. Both sides have a `feed` of their own.
+	const std::string scene = Write(DefaultForwardTierCDocument());
+	ours.Set(Name("feed"), DefaultPbrTierBDocument());
+	theirs.Set(Name("feed"), DefaultForwardTierCDocument());
+	PipelineDocument direct = DefaultPbrDocument();
+	direct.Record(
+		{.Kind = EditKind::Set,
+		 .Name = Name("wormholes"),
+		 .Key = Name("recursion.doorway.graph"),
+		 .Value = "feed"}
+	);
+	theirs.Set(Name("direct"), direct);
+	std::string stated = Write(DefaultPbrDocument());
+	const std::string geometry = "set \"graph\" \"engine.geometry\"\n";
+	stated.insert(stated.find(geometry) + geometry.size(), "set \"camera-graph\" \"feed\"\n");
+	theirs.Set(Name("exposed"), Parse(stated.substr(stated.find('\n') + 1)));
+
 	const std::string ourMain = Frame(*ours.Find(Name("main")), &ours);
 	const std::string theirMain = Frame(*theirs.Find(Name("main")), &theirs);
 	const std::string theirBright = Frame(*theirs.Find(Name("bright")), &theirs);
@@ -445,6 +472,12 @@ writes "out"
 	CHECK(Frame(*ours.Find(Name("Guest/main")), &ours) == theirMain);
 	CHECK(Frame(*ours.Find(Name("bright")), &ours) == theirBright);
 	CHECK(Frame(*ours.Find(Name("stock")), &ours) == Frame(DefaultPbrDocument()));
+	REQUIRE(names.at(Name("feed").Id()) == Name("Guest/feed"));
+	CHECK(Write(*ours.Find(Name("Guest/feed"))) == scene);
+	for (const char *frame : {"direct", "exposed"}) {
+		INFO(frame);
+		CHECK(Frame(*ours.Find(Name(frame)), &ours).find(".graph\" \"Guest/feed\"") != std::string::npos);
+	}
 }
 
 TEST_CASE("a composite that cannot stand for its subgraph is refused by name", "[graph][composite]") {
@@ -507,7 +540,12 @@ writes "x"
 			 Case{use + "reads \"lit\" \"inn\"\n", Status::UnknownPort, "inn", "\"mask\""},
 			 Case{use + "reads \"lit\" \"in\"\nreads \"lit\" \"in\"\n", Status::UnknownPort, "in", "twice"},
 			 Case{use + "reads \"dark\" \"in\"\n", Status::UnknownName, "dark", "above"},
-			 Case{use + "set \"radius\" \"2\"\n", Status::BadSetting, "radius", "inner node"},
+			 Case{
+				 use + "reads \"lit\" \"in\"\nset \"radius\" \"2\"\n",
+				 Status::BadSetting,
+				 "radius",
+				 "inner node"
+			 },
 			 Case{
 				 "node \"t\" \"composite\" frame\nset \"graph\" \"my.tint\"\nreads \"lit\" \"in\"\n",
 				 Status::ScopeMismatch,

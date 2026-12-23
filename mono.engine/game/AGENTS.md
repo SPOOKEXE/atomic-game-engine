@@ -63,8 +63,9 @@ limits and the sockets.
   touch, and a script hears of nothing before its runtime's next heartbeat.
 - Peers are untrusted. Whatever they can make grow is charged to a limit in
   `WebSocketLimits`.
-- A program sets `RuntimeLimits::WebSockets` for a game's scripts only. Studio
-  plugins, the command bar and data-factory hosts have no sockets.
+- A program sets `RuntimeLimits::WebSockets` for a game's server scripts only. The
+  client, Studio's Play clients, plugins and command bar, and data-factory hosts
+  have no sockets.
 
 ## Player motion
 

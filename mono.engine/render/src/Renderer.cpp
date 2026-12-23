@@ -340,6 +340,10 @@ namespace engine::render {
 		Triangles += view.Triangles;
 		SurfaceInstances += view.SurfaceInstances;
 		SurfacePasses += view.SurfacePasses;
+		for (size_t depth = 0; depth < SurfacePassesByDepth.size(); ++depth) {
+			SurfacePassesByDepth[depth] += view.SurfacePassesByDepth[depth];
+			SurfacePixelsByDepth[depth] += view.SurfacePixelsByDepth[depth];
+		}
 		SurfaceAllocations += view.SurfaceAllocations;
 		SurfaceBudgetExceeded = SurfaceBudgetExceeded || view.SurfaceBudgetExceeded;
 		RibbonVertices += view.RibbonVertices;
@@ -1003,15 +1007,20 @@ namespace engine::render {
 		// Its destructor releases the cubes, lens tables and sampler, so it goes
 		// while the device is still alive.
 		State->WormholeCache.reset();
-		// Rain maps, wetness states, water, reflections, highlights and adornments, the
-		// same way and for the same reason.
+		// Rain maps, wetness states, water, reflections, masks, highlights, decals and
+		// adornments, the same way and for the same reason.
 		State->Rain.reset();
 		State->Water.reset();
 		State->Reflections.reset();
 		State->Highlights.reset();
+		State->Decals.reset();
+		State->RowMask.reset();
 		State->Adornments.reset();
-		State->HighlightMaskPipelines = {};
-		State->PackedHighlightMaskPipelines = {};
+		State->InstanceMaskPipelines = {};
+		State->PackedInstanceMaskPipelines = {};
+		State->Temporal.reset();
+		State->VelocityPipeline = {};
+		State->PackedVelocityPipeline = {};
 		if (State->SurfaceSampler) {
 			SDL_ReleaseGPUSampler(device, State->SurfaceSampler);
 		}
@@ -1222,6 +1231,7 @@ namespace engine::render {
 				  &pool.States,
 				  &pool.Work,
 				  &pool.EmitWork,
+				  &pool.Births,
 				  &pool.Params,
 				  &pool.Curves,
 				  &pool.EmitterRuntime,
@@ -1237,6 +1247,7 @@ namespace engine::render {
 				 {&pool.StateStaging,
 				  &pool.WorkStaging,
 				  &pool.EmitWorkStaging,
+				  &pool.BirthStaging,
 				  &pool.ParamStaging,
 				  &pool.CurveStaging,
 				  &pool.EmitterRuntimeStaging}) {

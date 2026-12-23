@@ -2,6 +2,7 @@
 #extension GL_GOOGLE_include_directive : require
 #include "projection.glsl"
 #include "ambient-lighting.glsl"
+#include "surface-planes.glsl"
 layout(location = 0) in vec2 inUv;
 layout(location = 0) out vec4 outResponse;
 layout(set = 2, binding = 0) uniform sampler2D albedoImage;
@@ -38,6 +39,6 @@ void main() {
     vec3 world = WorldAtLinearDepth(pass.InverseViewProjection, pass.CameraDepth, inUv, depth);
     float fog = clamp((distance(world, pass.Eye.xyz) - pass.Fog.x) /
                       max(pass.Fog.y - pass.Fog.x, 0.0001), 0.0, 1.0);
-    outResponse.rgb = AmbientRadiance(albedo, clamp(material.g, 0.0, 1.0), normal,
+    outResponse.rgb = AmbientRadiance(albedo, SurfaceMetalness(packed.a, material.g), normal,
                                      pass.Ambient.rgb, pass.OutdoorAmbient.rgb, material.b) * (1.0 - fog);
 }

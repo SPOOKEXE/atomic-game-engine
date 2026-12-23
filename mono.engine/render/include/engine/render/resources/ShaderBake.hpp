@@ -1,0 +1,57 @@
+#pragma once
+
+// A material graph's shaders, compiled ahead and written as one `.ashader`.
+//
+// A bake holds the keyword sets some `Material` turns on and nothing else. Each
+// program is filed under the text it was compiled from, so `ShaderLibrary` can
+// tell a program that still stands from one an edit or a newer engine replaced.
+//
+// @tier L12 · client
+
+#include <engine/assets/Shader.hpp>
+#include <engine/ecs/Entity.hpp>
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+namespace engine::ecs {
+	class Store;
+}
+
+namespace engine::render {
+	class ShaderCompiler;
+
+	// The `ShaderData::ShaderAbi` of a bake.
+	inline constexpr std::string_view BAKED_SURFACE_ABI = "atomic.baked-surface.v1";
+
+	// What one world may have installed.
+	inline constexpr size_t MAXIMUM_BAKED_PROGRAMS = 1024;
+	inline constexpr size_t MAXIMUM_BAKED_BYTES = 64 * 1024 * 1024;
+
+	// SPIR-V by the key of the text it was compiled from.
+	using BakedPrograms = std::unordered_map<std::string, std::vector<uint32_t>>;
+
+	struct ShaderBake {
+		assets::ShaderData Data;
+		// The surfaces baked: one per keyword set in use, and one per layer stack
+		// drawn over the graph.
+		size_t Surfaces = 0;
+		// Every keyword set the graph could be asked for.
+		size_t Declared = 1;
+		// Why nothing was baked, or empty.
+		std::string Error;
+	};
+
+	// Compiles what `graph` is drawn with in this world. A graph no Material names
+	// bakes its shader with no keywords. A graph whose newest text does not compile
+	// is refused, so a bake is never of an older text than the document it is of.
+	ShaderBake BakeMaterialGraph(ecs::Store &store, ecs::Entity graph, ShaderCompiler &compiler);
+
+	// The programs of a bake, or why it is not one.
+	std::optional<std::string> ReadBakedPrograms(const assets::ShaderData &data, BakedPrograms &out);
+}

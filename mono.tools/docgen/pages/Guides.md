@@ -12,6 +12,9 @@ How the engine fits together, what its components hold and how its behavior is c
 - @subpage md_docs_2engine_2ECS__COMPONENTS
 
   Generated reference to the engine's component types.
+- @subpage md_docs_2engine_2EFFECTS
+
+  Effects made of parts that play in time, and particles that are solid meshes.
 - @subpage md_docs_2engine_2ENGINE__STRESS__TEST
 
   Measured workloads across engine modules.
@@ -24,6 +27,16 @@ How the engine fits together, what its components hold and how its behavior is c
 - @subpage md_docs_2engine_2INPUT
 
   Input path from SDL to scripts.
+- @subpage md_docs_2engine_2MATERIAL__GRAPHS
+
+  Surfaces made from nodes, their instances and how many shaders they compile.
+- @subpage md_docs_2engine_2PROJECTED__DECALS
+
+  Boxes that paint the surfaces inside them: impacts, footprints, puddles and markers.
+
+- @subpage md_docs_2engine_2MESH__PROJECTION
+
+  Images laid onto a mesh, and maps of its shape, as image graph nodes.
 
 @htmlonly
 </div>

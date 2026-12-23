@@ -1,5 +1,7 @@
 #include "RenderPipelineWorkspace.hpp"
 
+#include <engine/graph/SubgraphAssets.hpp>
+
 #include <algorithm>
 #include <set>
 #include <utility>
@@ -37,40 +39,6 @@ namespace studio {
 			else
 				set.Set(name, *document);
 		}
-
-		std::string FlatText(const PipelineDocument &document, const PipelineSet &set) {
-			PipelineExpansion expansion;
-			PipelineDocumentError refused;
-			return ExpandDocument(document, &set, expansion, refused) == PipelineDocumentStatus::Ok
-					   ? Write(expansion.Flat)
-					   : "refused " + refused.Reason;
-		}
-	}
-
-	bool render_pipeline::AdmitsChange(
-		const PipelineSet &before,
-		const PipelineSet &after,
-		const RenderPipelineWorkspace::Admission &admit,
-		Name &refused,
-		std::string &reason
-	) {
-		const std::vector<Name> changed = Differences(before, after);
-		for (const Name name : after.Names()) {
-			const PipelineDocument &document = *after.Find(name);
-			const PipelineDocument *was = before.Find(name);
-			const bool edited = std::find(changed.begin(), changed.end(), name) != changed.end();
-			if (IsSubgraph(document)) {
-				if (!edited || admit(document, after, reason)) continue;
-			} else {
-				if (was != nullptr && FlatText(document, after) == FlatText(*was, before)) continue;
-				if (admit(document, after, reason)) continue;
-				std::string ignored;
-				if (!edited && was != nullptr && !admit(*was, before, ignored)) continue;
-			}
-			refused = name;
-			return false;
-		}
-		return true;
 	}
 
 	bool RenderPipelineWorkspace::Open(const PipelineSet &profiles, Name document) {
@@ -96,14 +64,28 @@ namespace studio {
 			Graph = {};
 			Basis = Current = {};
 			Names = {};
+			Captions = {};
 			Status = "no pipeline is called " + NameIn(Shown());
 			return false;
 		}
 		Basis = *document;
+		// A canvas shows the ports a subgraph has now. The document keeps the older
+		// wiring, which runs the same, until something here is saved.
+		size_t migrated = 0;
+		std::string stays;
+		for (const SubgraphInstance &composite : CompositesOf(Basis)) {
+			const PipelineDocument *inner = Types.Document(composite.Graph);
+			if (composite.WiredFor != 0 && inner != nullptr && composite.WiredFor < VersionOf(*inner) &&
+				MigrateComposite(Basis, &Drafts, composite.Path, stays))
+				migrated++;
+		}
 		if (!LoadRenderPipelineGraph(Basis, Graph, Status, Types)) return false;
 		Types.ShowBoundary(Graph);
 		if (!ReadCanvas()) return false;
 		Retrace();
+		if (migrated > 0)
+			Status = std::to_string(migrated) + (migrated == 1 ? " composite" : " composites") +
+					 " brought to the version its subgraph has now";
 		return true;
 	}
 
@@ -114,21 +96,14 @@ namespace studio {
 		if (!SaveRenderPipelineGraph(Graph, Basis, document, Status, Types, &names)) return false;
 		Current = std::move(document);
 		Names = std::move(names);
+		Captions = RenderLayersOf(Current, Names);
 
 		PipelineSet drafts = Opened;
 		const PipelineDocument *held = Opened.Find(Shown());
 		if (held == nullptr) held = BuiltinSubgraph(Shown());
 		if (held == nullptr || Write(*held) != Write(Current)) {
 			drafts.Set(Shown(), Current);
-			render_pipeline::BoundaryRenames renames;
-			for (const bool input : {true, false}) {
-				auto &side = input ? renames.Inputs : renames.Outputs;
-				for (const Edit &edit : Basis.Edits())
-					if (edit.Kind == (input ? EditKind::Input : EditKind::Output)) side[edit.Name.Id()] = {};
-				for (const RenderPipelineBoundaryPort &port : Ports(input))
-					if (port.Loaded.IsValid()) side[port.Loaded.Id()] = port.Name;
-			}
-			render_pipeline::RebindCallers(drafts, Shown(), renames);
+			render_pipeline::RebindCallers(drafts, Opened, Shown(), Names.Boundary);
 		}
 		Drafts = std::move(drafts);
 		const std::string before = TypesText();
@@ -141,6 +116,11 @@ namespace studio {
 	}
 
 	void RenderPipelineWorkspace::Retrace() {
+		Used.clear();
+		if (IsSubgraph(Current))
+			for (const Name name : FrameNames(Drafts))
+				for (SubgraphInstance &instance : InstancesIn(Drafts, name, *Drafts.Find(name)))
+					if (instance.Graph == Shown()) Used.push_back(std::move(instance));
 		const PipelineDocument *frame = Types.Document(Levels.front().Document);
 		if (frame == nullptr) return;
 		std::vector<Name> path;
@@ -278,6 +258,8 @@ namespace studio {
 				for (const PortSpec &port : *ports)
 					text += std::string(port.Name.Text()) + ' ' + Describe(port.Kind) + ' ';
 			}
+			for (const SubgraphParameter &parameter : graph.Parameters)
+				text += '\n' + std::string(parameter.Spec.Name.Text()) + '=' + parameter.Spec.Default;
 		}
 		return text;
 	}
@@ -446,15 +428,8 @@ namespace studio {
 			Status = std::move(error);
 			return false;
 		}
-		Snapshot before{.Opened = Opened, .Basis = Basis, .Graph = Graph, .History = History};
-		std::vector<Snapshot> past = std::move(Past);
 		set.Set(Shown(), document);
-		Drafts = std::move(set);
-		Types.SetLibrary(Drafts);
-		ShowDocument();
-		past.push_back(std::move(before));
-		Past = std::move(past);
-		Pending = true;
+		Replace(std::move(set));
 		Status = "made " + NameIn(name) + " from " + std::to_string(nodes.size()) +
 				 (nodes.size() == 1 ? " pass" : " passes");
 		return true;
@@ -471,20 +446,183 @@ namespace studio {
 			return false;
 		}
 		const Name expanded = name->second;
+		PipelineSet set = Drafts;
+		set.Set(Shown(), document);
+		Replace(std::move(set));
+		Status = "expanded " + NameIn(expanded);
+		return true;
+	}
+
+	bool RenderPipelineWorkspace::EditLayers(const LayerChange &change, std::string done) {
+		if (!ReadCanvas()) return false;
+		PipelineDocument document = Current;
+		std::string error;
+		if (!change(document, Drafts, error)) {
+			Status = std::move(error);
+			return false;
+		}
+		PipelineExpansion expansion;
+		PipelineDocumentError refused;
+		if (ExpandDocument(document, &Drafts, expansion, refused) == PipelineDocumentStatus::BadLayer) {
+			Status = std::move(refused.Reason);
+			return false;
+		}
+		PipelineSet set = Drafts;
+		set.Set(Shown(), std::move(document));
+		Replace(std::move(set));
+		Status = std::move(done);
+		return true;
+	}
+
+	std::string RenderPipelineWorkspace::CanvasNode(Name node) const {
+		for (const auto &[id, name] : Names.Nodes)
+			if (name == node) return id;
+		return {};
+	}
+
+	Name RenderPipelineWorkspace::FreeNodeName(std::string base) const {
+		// A name inside a composite counts: taking it would rename that node.
+		PipelineExpansion expansion;
+		PipelineDocumentError ignored;
+		ExpandDocument(Current, &Drafts, expansion, ignored);
+		Name name(base);
+		for (uint32_t suffix = 2; !CanvasNode(name).empty() || expansion.NodeSources.contains(name.Id());
+			 suffix++)
+			name = Name(base + "." + std::to_string(suffix));
+		return name;
+	}
+
+	// Shows other documents in place of the canvas's, as one step.
+	void RenderPipelineWorkspace::Replace(PipelineSet drafts) {
 		Snapshot before{.Opened = Opened, .Basis = Basis, .Graph = Graph, .History = History};
 		std::vector<Snapshot> past = std::move(Past);
-		Drafts.Set(Shown(), document);
+		Drafts = std::move(drafts);
 		Types.SetLibrary(Drafts);
 		ShowDocument();
 		past.push_back(std::move(before));
 		Past = std::move(past);
 		Pending = true;
-		Status = "expanded " + NameIn(expanded);
+	}
+
+	std::vector<RenderPipelineWorkspace::Exposed> RenderPipelineWorkspace::Parameters() const {
+		std::vector<Exposed> parameters;
+		for (const Edit &edit : Current.Edits())
+			if (edit.Kind == EditKind::Parameter) parameters.push_back({edit.Name, edit.Target, edit.Key});
+		return parameters;
+	}
+
+	// Writes the shown subgraph with its parameters edited, and its callers with it.
+	bool RenderPipelineWorkspace::SetParameters(PipelineDocument document, std::span<const Renamed> renames) {
+		// First, because a line about a name that went is refused without its new one.
+		RecordRenames(document, "parameter", renames);
+		PipelineExpansion expansion;
+		PipelineDocumentError refused;
+		if (ExpandDocument(document, &Drafts, expansion, refused) == PipelineDocumentStatus::BadParameter) {
+			Status = std::move(refused.Reason);
+			return false;
+		}
+		PipelineSet set = Drafts;
+		set.Set(Shown(), std::move(document));
+		RenderPipelineBoundaryRenames changed;
+		for (const Renamed &rename : renames)
+			changed.Parameters[rename.Was.Id()] = rename.Now;
+		if (!renames.empty()) render_pipeline::RebindCallers(set, Drafts, Shown(), changed);
+		Replace(std::move(set));
+		return true;
+	}
+
+	bool RenderPipelineWorkspace::Expose(const std::string &node, Name setting, Name name) {
+		if (!ReadCanvas()) return false;
+		const auto held = Names.Nodes.find(node);
+		if (held == Names.Nodes.end() || !IsSubgraph(Current)) {
+			Status = "only a setting inside a subgraph can be exposed";
+			return false;
+		}
+		PipelineDocument document = Current;
+		document.Record({.Kind = EditKind::Parameter, .Name = name, .Target = held->second, .Key = setting});
+		if (!SetParameters(std::move(document), {})) return false;
+		Status = "a composite can set " + NameIn(name) + " now";
+		return true;
+	}
+
+	bool RenderPipelineWorkspace::RenameParameter(Name name, Name now) {
+		if (!ReadCanvas()) return false;
+		const std::vector<Exposed> parameters = Parameters();
+		const auto is = [](Name wanted) {
+			return [wanted](const Exposed &parameter) { return parameter.Name == wanted; };
+		};
+		if (!now.IsValid() || now.Text().empty() ||
+			std::none_of(parameters.begin(), parameters.end(), is(name)) ||
+			std::any_of(parameters.begin(), parameters.end(), is(now))) {
+			Status = "a parameter needs a name no other one has";
+			return false;
+		}
+		PipelineDocument document;
+		for (Edit edit : Current.Edits()) {
+			if (edit.Kind == EditKind::Parameter && edit.Name == name) edit.Name = now;
+			document.Record(std::move(edit));
+		}
+		const Renamed rename{name, now};
+		return SetParameters(std::move(document), {&rename, 1});
+	}
+
+	bool RenderPipelineWorkspace::RemoveParameter(Name name) {
+		if (!ReadCanvas()) return false;
+		PipelineDocument document;
+		for (const Edit &edit : Current.Edits())
+			if (edit.Kind != EditKind::Parameter || edit.Name != name) document.Record(edit);
+		const Renamed rename{name, {}};
+		return SetParameters(std::move(document), {&rename, 1});
+	}
+
+	std::vector<Name> RenderPipelineWorkspace::RevisionsOf(Name graph) const {
+		std::string_view base = graph.Text();
+		if (IsPublishedName(graph)) base = base.substr(0, base.rfind('@'));
+		const std::string prefix = std::string(base) + '@';
+		std::vector<Name> revisions;
+		for (const RenderPipelineSubgraph &held : Types.Subgraphs())
+			if (held.Graph == Name(base) ||
+				(IsPublishedName(held.Graph) && held.Graph.Text().starts_with(prefix)))
+				revisions.push_back(held.Graph);
+		return revisions;
+	}
+
+	bool RenderPipelineWorkspace::RaiseVersion() {
+		if (!ReadCanvas()) return false;
+		if (!IsSubgraph(Current)) {
+			Status = "only a subgraph has a version";
+			return false;
+		}
+		const uint32_t version = VersionOf(Current) + 1;
+		PipelineDocument document;
+		document.Record({.Kind = EditKind::Version, .Number = version});
+		for (const Edit &edit : Current.Edits())
+			if (edit.Kind != EditKind::Version) document.Record(edit);
+		PipelineSet set = Drafts;
+		set.Set(Shown(), std::move(document));
+		Replace(std::move(set));
+		Status = NameIn(Shown()) + " is version " + std::to_string(version) + " now";
+		return true;
+	}
+
+	bool RenderPipelineWorkspace::UseRevision(const std::string &node, Name graph) {
+		if (!ReadCanvas()) return false;
+		const auto held = Names.Nodes.find(node);
+		PipelineDocument document = Current;
+		std::string error = "only a subsystem has a revision";
+		if (held == Names.Nodes.end() || !MigrateComposite(document, &Drafts, held->second, error, graph)) {
+			Status = std::move(error);
+			return false;
+		}
+		PipelineSet set = Drafts;
+		set.Set(Shown(), std::move(document));
+		Replace(std::move(set));
+		Status = NameIn(held->second) + " uses " + NameIn(graph) + " now";
 		return true;
 	}
 
 	RenderPipelineWorkspace::SaveResult
-	RenderPipelineWorkspace::Save(PipelineSet &profiles, const Admission &admit) {
+	RenderPipelineWorkspace::Save(PipelineSet &profiles, const PipelineAdmission &admit) {
 		Pending = false;
 		Held = true;
 		if (Levels.empty()) {
@@ -499,10 +637,9 @@ namespace studio {
 			Retrace();
 			return SaveResult::Unchanged;
 		}
-		Name refused;
-		std::string reason;
-		if (!render_pipeline::AdmitsChange(profiles, Drafts, admit, refused, reason)) {
-			Status = refused == Shown() ? std::move(reason) : NameIn(refused) + ": " + reason;
+		const ReplacementPlan plan = PlanReplacement(profiles, Drafts, admit);
+		if (!plan) {
+			Status = plan.Refused == Shown() ? plan.Reason : NameIn(plan.Refused) + ": " + plan.Reason;
 			return SaveResult::Refused;
 		}
 
@@ -513,6 +650,7 @@ namespace studio {
 		Held = false;
 		Status = copied ? "copied the built-in " + NameIn(Shown()) + " into this game and saved it"
 						: "saved " + std::string(Shown().Text());
+		if (!plan.Touched.empty()) Status += ", which changes " + plan.Summary();
 		Retrace();
 		return SaveResult::Saved;
 	}

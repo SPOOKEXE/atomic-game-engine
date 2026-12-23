@@ -150,3 +150,137 @@ TEST_CASE("a zero aspect ratio yields identity rather than infinities", "[scene]
 	CHECK(matrices.View == glm::mat4(1.0f));
 	CHECK(matrices.ViewProjection == glm::mat4(1.0f));
 }
+
+namespace {
+	// Where a world point lands on the image, and how deep.
+	glm::vec3 Seen(const CameraMatrices &matrices, const Vector3 &point) {
+		const glm::vec4 clip = matrices.ViewProjection * glm::vec4(point.X, point.Y, point.Z, 1.0f);
+		return glm::vec3(clip) / clip.w;
+	}
+}
+
+TEST_CASE("a camera without a vanishing point keeps sizes and slants depth", "[scene][activecamera]") {
+	using engine::core::Ray;
+	using engine::core::Vector2;
+	using engine::scene::CameraProjection;
+	using engine::scene::CameraRay;
+	using engine::scene::Viewer;
+	using engine::scene::ViewerOf;
+
+	Camera lens;
+	lens.NearPlane = 0.5f;
+	lens.FarPlane = 200.0f;
+	lens.OrthographicSize = 10.0f;
+	const float aspect = 16.0f / 9.0f;
+
+	// Orthographic: five metres up is the top edge at any distance, and depth is even.
+	lens.Projection = CameraProjection::Orthographic;
+	const CameraMatrices flat = ResolveCamera(CFrame(), lens, aspect);
+	for (const float ahead : {1.0f, 30.0f, 150.0f}) {
+		INFO("ahead " << ahead);
+		CHECK(Seen(flat, {0.0f, 5.0f, -ahead}).y == Approx(1.0f));
+		CHECK(Seen(flat, {5.0f * aspect, 0.0f, -ahead}).x == Approx(1.0f));
+		CHECK(Seen(flat, {0.0f, 0.0f, -ahead}).z == Approx((ahead - 0.5f) / 199.5f));
+	}
+
+	// Oblique: nothing leans at `ObliqueDistance`, and each metre behind it is drawn
+	// `ObliqueDepth` metres along the angle. Depth is the same as without the slant.
+	lens.Projection = CameraProjection::Oblique;
+	lens.ObliqueAngleRadians = 0.5235988f; // 30 degrees
+	lens.ObliqueDepth = 0.5f;
+	lens.ObliqueDistance = 20.0f;
+	const CameraMatrices leaning = ResolveCamera(CFrame(), lens, aspect);
+	CHECK(Seen(leaning, {1.0f, 2.0f, -20.0f}).x == Approx(1.0f / (5.0f * aspect)));
+	CHECK(Seen(leaning, {1.0f, 2.0f, -20.0f}).y == Approx(2.0f / 5.0f));
+	const glm::vec3 behind = Seen(leaning, {0.0f, 0.0f, -24.0f});
+	CHECK(behind.x * 5.0f * aspect == Approx(2.0f * std::cos(lens.ObliqueAngleRadians)));
+	CHECK(behind.y * 5.0f == Approx(2.0f * std::sin(lens.ObliqueAngleRadians)));
+	CHECK(behind.z == Approx(Seen(flat, {0.0f, 0.0f, -24.0f}).z));
+
+	// No height is no picture, as a zero aspect is.
+	lens.OrthographicSize = 0.0f;
+	CHECK(ResolveCamera(CFrame(), lens, aspect).ViewProjection == glm::mat4(1.0f));
+	CHECK_FALSE(engine::scene::ValidLens(lens));
+	lens.OrthographicSize = 10.0f;
+
+	// The ray through a point of the image meets only what is drawn there, and the
+	// viewer looks along the ray through the middle, for every projection and pose.
+	const CFrame pose = CFrame(Vector3(3.0f, 8.0f, -12.0f)) * CFrame::Angles(-0.4f, 1.1f, 0.2f);
+	for (const auto projection :
+		 {CameraProjection::Perspective, CameraProjection::Orthographic, CameraProjection::Oblique}) {
+		INFO("projection " << static_cast<int>(projection));
+		lens.Projection = projection;
+		CHECK(engine::scene::ValidLens(lens));
+		const CameraMatrices seen = ResolveCamera(pose, lens, aspect);
+		for (const Vector2 point : {Vector2{0.0f, 0.0f}, Vector2{-0.8f, 0.6f}, Vector2{1.0f, -1.0f}}) {
+			const Ray ray = CameraRay(pose, lens, aspect, point);
+			CHECK(ray.Direction.Magnitude() == Approx(1.0f));
+			for (const float along : {2.0f, 25.0f, 90.0f}) {
+				const glm::vec3 at = Seen(seen, ray.Origin + ray.Direction * along);
+				CHECK(at.x == Approx(point.X).margin(2e-4));
+				CHECK(at.y == Approx(point.Y).margin(2e-4));
+			}
+		}
+
+		const Viewer viewer = ViewerOf(pose, lens);
+		const Viewer same = ViewerOf(pose, seen.Projection);
+		CHECK((viewer.Position - same.Position).Magnitude() < 0.05f);
+		CHECK(viewer.Zoom == Approx(same.Zoom));
+		const Ray middle = CameraRay(pose, lens, aspect, {});
+		if (projection == CameraProjection::Perspective) {
+			CHECK(viewer.Position == pose.Position);
+			CHECK(viewer.Back == 0.0f);
+			CHECK(viewer.Zoom == Approx(1.0f / std::tan(lens.FieldOfViewRadians * 0.5f)));
+		} else {
+			CHECK(viewer.Back == Approx(5000.0f));
+			CHECK((viewer.Position + middle.Direction * viewer.Back - middle.Origin).Magnitude() < 0.01f);
+			// A metre at the camera covers a tenth of the picture seen from there too.
+			CHECK(viewer.Zoom / viewer.Back == Approx(2.0f / lens.OrthographicSize));
+			// Everything in the picture is seen along nearly the same direction.
+			const Ray corner = CameraRay(pose, lens, aspect, {1.0f, 1.0f});
+			const Vector3 from = (corner.Origin + corner.Direction * 50.0f - viewer.Position).Unit();
+			CHECK((from - middle.Direction).Magnitude() < 0.003f);
+		}
+
+		// A near plane skewed onto a wall cuts there and moves nothing sideways.
+		const Vector3 wall = pose.PointToWorldSpace({0.0f, 0.0f, -10.0f});
+		const Vector3 normal = pose.VectorToWorldSpace(Vector3{0.3f, 0.1f, -1.0f}.Unit());
+		const glm::mat4 skewed =
+			engine::scene::ObliqueProjection(seen.Projection, pose, normal, normal.Dot(wall));
+		const CameraMatrices cut = engine::scene::ResolveSurfaceCamera(pose, skewed);
+		CHECK(Seen(cut, wall).z == Approx(0.0f).margin(1e-4));
+		CHECK(Seen(cut, wall + normal * 0.5f).z > 0.0f);
+		CHECK(Seen(cut, wall - normal * 0.5f).z < 0.0f);
+		const Vector3 beyond = pose.PointToWorldSpace({2.0f, 1.0f, -40.0f});
+		CHECK(Seen(cut, beyond).x == Approx(Seen(seen, beyond).x).margin(1e-4));
+		CHECK(Seen(cut, beyond).y == Approx(Seen(seen, beyond).y).margin(1e-4));
+	}
+
+	// A lens of 70 degrees is the one detail distances are written for.
+	Camera usual;
+	usual.FieldOfViewRadians = 1.2217305f;
+	CHECK(ViewerOf(pose, usual).DetailScale() == Approx(1.0f).epsilon(1e-4));
+	lens.Projection = CameraProjection::Orthographic;
+	const Viewer far = ViewerOf(pose, lens);
+	// A picture ten metres high shows a thing as large as that lens does 7.1 metres away.
+	CHECK(far.Back * far.DetailScale() == Approx(5.0f / 0.7002075f).epsilon(1e-3));
+
+	// What draws the same view: every field but the way the pose is driven.
+	Camera other = lens;
+	other.Type = engine::scene::CameraType::Scriptable;
+	CHECK(engine::scene::SameLens(lens, other));
+	for (auto change :
+		 {+[](Camera &c) { c.Projection = CameraProjection::Oblique; },
+		  +[](Camera &c) { c.OrthographicSize += 1.0f; },
+		  +[](Camera &c) { c.ObliqueDepth += 0.1f; },
+		  +[](Camera &c) { c.ObliqueDistance += 1.0f; },
+		  +[](Camera &c) { c.ObliqueAngleRadians += 0.1f; },
+		  +[](Camera &c) { c.ShowTags = 1; },
+		  +[](Camera &c) { c.HideTags = 1; },
+		  +[](Camera &c) { c.FieldOfViewRadians += 0.1f; },
+		  +[](Camera &c) { c.ImageWidth += 1; }}) {
+		other = lens;
+		change(other);
+		CHECK_FALSE(engine::scene::SameLens(lens, other));
+	}
+}

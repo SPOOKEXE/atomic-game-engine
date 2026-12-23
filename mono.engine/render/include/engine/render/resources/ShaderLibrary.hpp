@@ -211,6 +211,17 @@ namespace engine::render {
 			core::Name name, const assets::ShaderData &data, std::string_view variant, core::Name owner
 		);
 
+		// Installs what `BakeMaterialGraph` wrote. A shader whose graph names this
+		// asset (`scene::BakedShader`) takes every program it holds for the exact
+		// text it would compile, and compiles the rest, so an old bake is slow and
+		// never wrong. A graph whose bake has not arrived waits up to three
+		// seconds for it before it is compiled.
+		// @param name The asset's name.
+		// @param owner The world it serves, or empty for all of them.
+		// @return Why it was refused; what was installed before stands.
+		std::optional<std::string>
+		InstallBaked(core::Name name, const assets::ShaderData &data, core::Name owner = {});
+
 		// Resolves everything this world's materials name.
 		//
 		// **Idempotent, and that is the property the frame loop depends on.** A

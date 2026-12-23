@@ -9644,9 +9644,104 @@ TEST_CASE("plugins read and edit rendering profiles as undoable steps", "[studio
 			done("SetNodeParameter", {"ssao", "precision", ""});
 			CHECK(text().find("precision") == std::string::npos);
 
+			// A subgraph's own parameter is set on the composite.
+			const engine::core::Name glow("my.glow");
+			engine::graph::PipelineDocument document;
+			engine::graph::PipelineDocumentError refused;
+			REQUIRE(
+				engine::graph::Read(
+					"renderpipeline 4\nversion 2\nresource \"in\" colour RGBA16F\ninput \"in\"\n"
+					"output \"out\"\nnode \"soften\" \"blur\" view\nreads \"in\" \"source\"\n"
+					"writes \"out\" \"colour\"\nparameter \"spread\" \"soften\" \"radius\"\n",
+					document,
+					refused
+				) == engine::graph::PipelineDocumentStatus::Ok
+			);
+			editor.RenderingProfiles.Set(glow, document);
+			done("AddNode", {"glow", "my.glow"});
+			done("SetNodeParameter", {"glow", "spread", "9"});
+			CHECK(text().find("set \"spread\" \"9\"") != std::string::npos);
+			CHECK_FALSE(call("SetNodeParameter", {"glow", "radius", "9"}));
+			CHECK(failure.find("my.glow") != std::string::npos);
+
+			const auto of = [&](std::string_view method, engine::core::Name graph) {
+				const std::vector<HostValue> arguments{HostValue::Of(graph.Text())};
+				result = {};
+				failure.clear();
+				return surface->Call(
+					"RenderPipelineService." + std::string(method), arguments, result, failure
+				);
+			};
+			REQUIRE(of("GetInstances", glow));
+			REQUIRE(result.Items.size() == 1);
+			CHECK(field(result.Items[0], "Path").AsText() == "glow");
+			CHECK(field(result.Items[0], "Profile").AsText() == frame.Text());
+			REQUIRE(of("PublishSubgraph", glow));
+			CHECK(result.AsText() == "my.glow@2");
+			REQUIRE(editor.RenderingProfiles.Find(engine::core::Name("my.glow@2")) != nullptr);
+			const std::vector<HostValue> move{
+				HostValue::Of(std::string_view("my.glow@2")),
+				HostValue::Of(std::string_view("soften")),
+				HostValue::Of(4.0),
+				HostValue::Of(4.0)
+			};
+			CHECK_FALSE(surface->Call("RenderPipelineService.MoveNode", move, result, failure));
+			CHECK(failure.find("never changes") != std::string::npos);
+			CHECK_FALSE(of("PublishSubgraph", frame));
+			REQUIRE(of("GetNodeKinds", glow));
+			for (const HostValue &kind : result.Items) {
+				if (field(kind, "Kind").AsText() != "my.glow") continue;
+				CHECK(field(kind, "Version").AsNumber() == 2.0);
+				CHECK(field(kind, "Revision").AsText().size() == 16);
+				REQUIRE(field(kind, "Parameters").Items.size() == 1);
+				CHECK(field(field(kind, "Parameters").Items[0], "Name").AsText() == "spread");
+			}
+
+			// Layers: read in order, hidden, moved where legal, and given an effect. An
+			// unwired node may wait for its wire, so nothing after it would be checked.
+			done("ConnectPorts", {"translucency", "result", "glow", "in"});
+			const auto layers = [&] {
+				done("GetLayers", {});
+				std::string names;
+				for (const HostValue &layer : result.Items)
+					names += std::string(field(layer, "Name").AsText()) + " ";
+				return names;
+			};
+			CHECK(
+				layers() == "prepare world-opaque background world-transparent post world-overlay interface "
+			);
+			done("AddLayer", {"mood", "post"});
+			done("AddEffect", {"tint", "my.glow", "mood"});
+			CHECK(layers().find("world-transparent mood post") != std::string::npos);
+			REQUIRE(field(result.Items[4], "Effects").Items.size() == 1);
+			CHECK(field(field(result.Items[4], "Effects").Items[0], "Node").AsText() == "tint");
+			CHECK(field(field(result.Items[4], "Effects").Items[0], "Point").AsText() == "end");
+			done("MoveEffect", {"tint", "post", "before", "tonemap"});
+			CHECK(text().find("at \"post\" before \"tonemap\"") != std::string::npos);
+			CHECK_FALSE(call("MoveEffect", {"tint", "post", "above", "tonemap"}));
+			CHECK(failure.find("above") != std::string::npos);
+			CHECK_FALSE(call("MoveEffect", {"tint", "post", "before"}));
+			CHECK_FALSE(call("MoveEffect", {"tint", "post", "before", "fog"}));
+			CHECK(failure.find("fog") != std::string::npos);
+			CHECK_FALSE(call("MoveLayer", {"world-opaque", "interface"}));
+			CHECK_FALSE(call("MoveLayer", {"mood", "nowhere"}));
+			CHECK_FALSE(call("RemoveLayer", {"post"}));
+			done("MoveLayer", {"mood"});
+			CHECK(layers().ends_with("interface mood "));
+			done("RemoveLayer", {"mood"});
+			const std::vector<HostValue> hide{
+				HostValue::Of(frame.Text()),
+				HostValue::Of(std::string_view("background")),
+				HostValue::Of(true)
+			};
+			REQUIRE(surface->Call("RenderPipelineService.SetLayerHidden", hide, result, failure));
+			layers();
+			CHECK(field(result.Items[2], "Hidden").AsBoolean());
+
 			while (editor.Commands->CanUndo())
 				studio::ToolsProbe::UndoEdit(editor);
 			CHECK(text() == before);
+			CHECK(editor.RenderingProfiles.Find(engine::core::Name("my.glow@2")) == nullptr);
 		});
 	}
 }

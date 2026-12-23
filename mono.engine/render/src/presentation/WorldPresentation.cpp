@@ -1,4 +1,5 @@
 #include "EnvironmentModes.hpp"
+#include "portal/DoorwayImage.hpp"
 #include "presentation/PresentationSource.hpp"
 #include "presentation/PresentationSourceDamage.hpp"
 #include "presentation/PresentationSourceOrder.hpp"
@@ -15,6 +16,7 @@
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/effects/VisualEffects.hpp>
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/render/Renderer.hpp>
@@ -934,6 +936,7 @@ namespace engine::render {
 				objects = FoldPresentation(objects, source.Highlight);
 			}
 			objects = FoldPresentation(objects, adorned ? view.Adornments->Revision() : 0);
+			objects = FoldPresentation(objects, view.Decals != nullptr ? view.Decals->Revision : 0);
 			objects = FoldPresentation(objects, state.Animation);
 			objects = FoldPresentation(objects, state.Resources);
 			objects = FoldPresentation(objects, state.PostProcess.Id());
@@ -1560,6 +1563,7 @@ namespace engine::render {
 		Blocks.clear();
 		SpawnStates.clear();
 		RuntimeStates.clear();
+		Births.clear();
 		Pool = 0;
 		BlockCount = 0;
 		SourceWorld = {};
@@ -1624,6 +1628,7 @@ namespace engine::render {
 		}
 		frame.Pool = system->Capacity;
 		frame.BlockCount = static_cast<uint32_t>(system->Blocks.size());
+		frame.Births.assign(system->Births.begin(), system->Births.end());
 
 		if (!rebuildLayout && refreshResident) {
 			ENGINE_PROFILE_CAT("collect effects.resident", core::ProfileCategory::Particles);
@@ -1683,10 +1688,15 @@ namespace engine::render {
 				batch.LightEmission = emitter.LightEmission;
 				batch.LightInfluence = emitter.LightInfluence;
 				batch.Additive = emitter.Additive;
-				batch.WorldUp = emitter.Orientation == effects::ParticleOrientation::FacingCameraWorldUp;
+				batch.Orientation = emitter.Orientation;
 				batch.SoftParticles = emitter.SoftParticles;
 				batch.Effect = scene::ContentEffectOf(store, entity);
 				batch.Shader = scene::ContentShaderOf(store, entity);
+				if (const auto *mesh = store.Get<effects::ParticleMesh>(entity);
+					mesh && mesh->Mesh.IsValid()) {
+					batch.Mesh = *mesh;
+					batch.Glow = emitter.LightEmission * emitter.Brightness;
+				}
 				frame.Batches.push_back(batch);
 			}
 		);
@@ -1719,26 +1729,45 @@ namespace engine::render {
 	) {
 		lights.clear();
 
-		store.Each<const scene::Light>([&](ecs::Entity entity, const scene::Light &bulb) {
-			scene::ResolvedLocalLight source;
-			if (scene::ResolveLocalLight(store, entity, bulb, source) != scene::LocalLightRejection::None)
-				return;
-			SceneLight light;
-			static const core::Name DATA_FACTORY_ID("DataFactoryId");
-			ecs::AttributeValue identifier;
-			if (ecs::GetAttribute(store, entity, DATA_FACTORY_ID, identifier) &&
-				identifier.Type == ecs::PropertyType::String)
-				light.DataFactoryId = core::Name(identifier.String);
-			light.Position = source.Position;
-			light.Range = source.Range;
-			light.Colour = source.Colour;
-			light.Direction = source.Direction;
-			light.ConeCosine = source.ConeCosine;
-			light.Shadows = bulb.Shadows;
-			HouseLight(store, store.ParentOf(entity), light);
+		// @param level How far on an effect holds it, over its own `Enabled`.
+		// @param place Where it stands instead of at its parent, or null.
+		const auto add =
+			[&](ecs::Entity entity, const scene::Light &authored, float level, const core::Vector3 *place) {
+				scene::Light bulb = authored;
+				if (level > 0.0f && (place != nullptr || !bulb.Enabled)) {
+					bulb.Enabled = true;
+					bulb.Brightness *= level;
+				}
+				scene::ResolvedLocalLight source;
+				if (scene::ResolveLocalLight(store, entity, bulb, source) != scene::LocalLightRejection::None)
+					return;
+				SceneLight light;
+				static const core::Name DATA_FACTORY_ID("DataFactoryId");
+				ecs::AttributeValue identifier;
+				if (ecs::GetAttribute(store, entity, DATA_FACTORY_ID, identifier) &&
+					identifier.Type == ecs::PropertyType::String)
+					light.DataFactoryId = core::Name(identifier.String);
+				light.Position = source.Position;
+				light.Range = source.Range;
+				light.Colour = source.Colour;
+				light.Direction = source.Direction;
+				light.ConeCosine = source.ConeCosine;
+				light.Shadows = bulb.Shadows;
+				if (place != nullptr)
+					light.Position = *place;
+				else
+					HouseLight(store, store.ParentOf(entity), light);
 
-			lights.push_back(light);
+				lights.push_back(light);
+			};
+		const auto *effects = store.Resource<effects::EffectRuns>();
+		store.Each<const scene::Light>([&](ecs::Entity entity, const scene::Light &bulb) {
+			add(entity, bulb, effects::EffectLevel(effects, entity), nullptr);
 		});
+		if (effects != nullptr)
+			for (const effects::EffectRuns::Flash &flash : effects->Flashes)
+				if (const scene::Light *bulb = store.Get<scene::Light>(flash.Light); bulb != nullptr)
+					add(flash.Light, *bulb, effects::FlashLevel(flash), &flash.Position);
 
 		// A light field is also a real point light at its centre, so it lights
 		// fog, clouds, particles and surfaces and casts shadows.
@@ -1787,6 +1816,59 @@ namespace engine::render {
 		return core::Name(std::format("{}#{}", profile.Text(), world));
 	}
 
+	core::Name InnerPipelineKey(core::Name outer, graph::RecursionSource source, core::Name frame) {
+		if (!frame.IsValid()) return {};
+		const std::string_view key = outer.Text();
+		const size_t world = key.rfind('#');
+		return core::Name(
+			std::format(
+				"{}/{}{}",
+				frame.Text(),
+				graph::Describe(source),
+				world == std::string_view::npos ? std::string_view{} : key.substr(world)
+			)
+		);
+	}
+
+	// Installs the frames `outer` names for its inner views and adds the keys that
+	// are in use to `keeps`.
+	static void InstallInnerPipelines(
+		const graph::PipelineSet &profiles,
+		Renderer &renderer,
+		core::Name outer,
+		std::vector<core::Name> &keeps
+	) {
+		const graph::FrameRecursion recursion = renderer.RecursionOf(outer);
+		for (size_t index = 0; index < recursion.size(); ++index) {
+			const auto source = static_cast<graph::RecursionSource>(index);
+			const core::Name frame = recursion[index].Graph;
+			if (!frame.IsValid()) continue;
+			const core::Name key = InnerPipelineKey(outer, source, frame);
+			const graph::PipelineDocument *document = profiles.Find(frame);
+			const bool usable = document != nullptr && !graph::IsSubgraph(*document);
+			// A refused update leaves the last working one in.
+			if (usable) keeps.push_back(key);
+			std::string reason;
+			if (!usable) {
+				reason = document == nullptr ? "the set has no frame of that name" : "it is a subgraph";
+			} else if (source == graph::RecursionSource::Doorway) {
+				if (const auto picture = DoorwayDocument(*document, &profiles, reason);
+					picture && !renderer.SetPipelineDocument(key, *picture))
+					reason = "the renderer refused it";
+			} else if (!renderer.SetPipelineDocument(key, *document, &profiles)) {
+				reason = "the renderer refused it";
+			}
+			if (!reason.empty())
+				ENGINE_WARN(
+					"pipeline '{}': {} views cannot draw with '{}': {}",
+					outer.Text(),
+					graph::Describe(source),
+					frame.Text(),
+					reason
+				);
+		}
+	}
+
 	core::Name InstallWorldPipeline(
 		const graph::PipelineSet &profiles, Renderer &renderer, uint64_t world, core::Name selected
 	) {
@@ -1822,12 +1904,17 @@ namespace engine::render {
 			return graph::PipelineDocument{};
 		};
 
+		// What this world draws with now goes only once something takes its place.
+		const std::vector<core::Name> installed = renderer.Pipelines();
 		const std::string suffix = "#" + std::to_string(world);
-		for (const core::Name key : renderer.Pipelines()) {
-			if (key.Text().ends_with(suffix)) {
-				(void)renderer.RemovePipeline(key);
-			}
-		}
+		const auto replaceWith = [&](core::Name kept) {
+			std::vector<core::Name> keeps{kept};
+			if (kept.IsValid()) InstallInnerPipelines(profiles, renderer, kept, keeps);
+			for (const core::Name key : installed)
+				if (std::find(keeps.begin(), keeps.end(), key) == keeps.end() && key.Text().ends_with(suffix))
+					(void)renderer.RemovePipeline(key);
+			return kept;
+		};
 
 		graph::PipelineSet defaults;
 		const graph::PipelineSet *available = &profiles;
@@ -1855,19 +1942,22 @@ namespace engine::render {
 			assert(document != nullptr);
 
 			const core::Name key = WorldPipelineKey(name, world);
-			if (renderer.SetPipelineDocument(key, *document, available)) {
-				return key;
+			if (renderer.SetPipelineDocument(key, *document, available)) return replaceWith(key);
+			// An update that cannot run leaves the last working frame of that profile.
+			if (std::find(installed.begin(), installed.end(), key) != installed.end()) {
+				ENGINE_WARN(
+					"pipeline '{}': the update was refused, so the last working frame stays", name.Text()
+				);
+				return replaceWith(key);
 			}
 		}
 
 		if (profiles.Count() > 0 && tier != DefaultPipelineTier::Unavailable) {
 			const graph::PipelineDocument fallback = defaultDocument();
 			const core::Name key = WorldPipelineKey(core::Name("Default PBR"), world);
-			if (renderer.SetPipelineDocument(key, fallback)) {
-				return key;
-			}
+			if (renderer.SetPipelineDocument(key, fallback)) return replaceWith(key);
 		}
-		return {};
+		return replaceWith({});
 	}
 
 	// What each component is for, shown on hover in Studio. Hidden rows are

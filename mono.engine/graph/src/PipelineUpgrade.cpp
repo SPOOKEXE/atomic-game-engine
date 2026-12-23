@@ -269,9 +269,10 @@ namespace engine::graph {
 				split(node, "transparent");
 		}
 
-		// The default frame draws foliage into the surface planes straight after the
-		// geometry pass, and a saved copy of an older one gains that pass with it.
-		void AddFoliage(Upgrade &upgrade) {
+		// The default frame draws foliage and mesh particles into the surface planes
+		// straight after the geometry pass, and a saved copy of an older one gains
+		// those passes with it.
+		void AddSurfacePasses(Upgrade &upgrade) {
 			for (const SavedNode &geometry : upgrade.NodesOf("gbuffer")) {
 				std::vector<Edit> lines;
 				std::vector<Edit> written;
@@ -298,7 +299,45 @@ namespace engine::graph {
 					if (const Edit *plane = upgrade.Port(geometry, EditKind::Writes, port))
 						written.push_back(Writes(plane->Target, port));
 				lines.insert(lines.end(), written.begin(), written.end());
-				upgrade.Insert(geometry.End, geometry, "foliage", "foliage", std::move(lines));
+				upgrade.Insert(geometry.End, geometry, "foliage", "foliage", lines);
+				upgrade.Insert(
+					geometry.End, geometry, "particle-meshes", "particle-meshes", std::move(lines)
+				);
+			}
+		}
+
+		// Projected decals came after version 3. They go where a deferred frame has its
+		// surfaces and their linear depth and has not lit them yet.
+		void AddDecals(Upgrade &upgrade) {
+			const std::vector<SavedNode> surfaces = upgrade.NodesOf("gbuffer");
+			const std::vector<SavedNode> linear = upgrade.NodesOf("depth-linearise");
+			const std::vector<SavedNode> lighting = upgrade.NodesOf("deferred-lighting");
+			if (surfaces.size() != 1 || linear.empty() || lighting.empty()) return;
+			const SavedNode &filled = surfaces.front();
+			const Edit *hardware = upgrade.Port(filled, EditKind::Writes, "depth");
+			if (hardware == nullptr) return;
+			for (const SavedNode &node : linear) {
+				const Edit *from = upgrade.Port(node, EditKind::Reads, "depth");
+				const Edit *into = upgrade.Port(node, EditKind::Writes, "linear");
+				if (from == nullptr || into == nullptr || from->Target != hardware->Target ||
+					node.First < filled.First || node.First > lighting.front().First)
+					continue;
+				std::vector<Edit> lines;
+				std::vector<Edit> painted;
+				for (const char *port : {"albedo", "normal", "material", "emissive"}) {
+					const Edit *surface = upgrade.Port(filled, EditKind::Writes, port);
+					if (surface == nullptr) return;
+					lines.push_back(Reads(surface->Target, port));
+					painted.push_back(Writes(surface->Target, port));
+				}
+				lines.push_back(Reads(into->Target, "linear-depth"));
+				lines.push_back(Reads(hardware->Target, "depth"));
+				for (const char *port : {"entities", "instances"})
+					if (const Edit *draws = upgrade.Port(filled, EditKind::Reads, port))
+						lines.push_back(Reads(draws->Target, port));
+				lines.insert(lines.end(), painted.begin(), painted.end());
+				upgrade.Insert(node.End, filled, "decals", "decals", std::move(lines));
+				return;
 			}
 		}
 
@@ -330,7 +369,8 @@ namespace engine::graph {
 	void StateHiddenPasses(PipelineDocument &document) {
 		Upgrade upgrade(document);
 		SplitLocalShadows(upgrade);
-		AddFoliage(upgrade);
+		AddSurfacePasses(upgrade);
+		AddDecals(upgrade);
 		SplitOcclusion(upgrade);
 		SplitReflections(upgrade);
 		SplitHighlights(upgrade);

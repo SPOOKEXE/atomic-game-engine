@@ -473,6 +473,15 @@ namespace engine::render {
 		return false;
 	}
 
+	uint64_t Renderer::Impl::EnvironmentSignature(const void *command, SDL_GPUTexture *texture) const {
+		if (texture == nullptr) return 0;
+		for (const EnvironmentTarget &target : Environments) {
+			if (target.CloudTarget == texture) return target.Cloud.SignatureFor(command);
+			if (target.SkyTarget == texture) return target.Sky.SignatureFor(command);
+		}
+		return 0;
+	}
+
 	void Renderer::Impl::ForgetEnvironmentTexture(SDL_GPUTexture *texture) {
 		if (texture == nullptr) return;
 		std::erase_if(Environments, [texture](const EnvironmentTarget &target) {
@@ -494,12 +503,15 @@ namespace engine::render {
 		WeatherGenerations.clear();
 	}
 
-	void Renderer::Impl::ForgetWeatherPipeline(core::Name pipeline) {
+	void Renderer::Impl::ForgetWeatherTemporalPipeline(core::Name pipeline) {
 		std::erase_if(WeatherTemporalTargets, [this, pipeline](auto &target) {
 			if (target.Pipeline != pipeline) return false;
 			ReleaseWeatherTemporalHistory(Device, target.History);
 			return true;
 		});
+	}
+
+	void Renderer::Impl::ForgetWeatherPipeline(core::Name pipeline) {
 		std::erase_if(WeatherGenerations, [this, pipeline](WeatherGpuGeneration &generation) {
 			if (generation.Pipeline != pipeline) return false;
 			ReleaseWeatherGpuClock(Device, generation.Clock);

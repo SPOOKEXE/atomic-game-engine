@@ -296,6 +296,8 @@ namespace studio {
 		toggle("Windows", "Render", "Asset Pipeline", &ShowAssetPipeline);
 		toggle("Windows", "Render", "Procedural Generation", &ShowProcedural);
 		toggle("Windows", "Render", "Material Preview", &ShowMaterialPreview);
+		toggle("Windows", "Render", "Material Graph", &ShowMaterialGraph);
+		toggle("Windows", "Render", "Effect Timeline", &ShowEffectTimeline);
 
 		toggle("Windows", "Engine", "DataStore Config", &ShowDataStores);
 		toggle("Windows", "Engine", "DataStore Editor", &ShowDatasets);

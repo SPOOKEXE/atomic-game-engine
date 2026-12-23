@@ -614,3 +614,113 @@ TEST_CASE("a surface's rate cap drops frames rather than queueing them", "[rende
 	CHECK(DueToDraw(1.0, -30.0f, 1.0));
 	CHECK(DueToDraw(1.0, 120.0f, 1.0));
 }
+
+TEST_CASE("a frame's scale and pixel goal shrink a capture plan in steps", "[render][surface-capture-plan]") {
+	MirrorCaptures fixture;
+	for (SurfaceView &mirror : fixture.Mirrors) {
+		mirror.Width = 512;
+		mirror.Height = 512;
+	}
+	fixture.Request.Width = 1024;
+	fixture.Request.Height = 1024;
+	fixture.Request.Depth = 3;
+	fixture.Request.MirrorDepth = 3;
+	const auto plan = [&] {
+		SurfaceCapturePlan made;
+		REQUIRE(PlanSurfaceCaptures(fixture.Request, made) == SurfaceCaptureStatus::Ok);
+		CHECK(made.Postorder.size() == made.Entries.size());
+		return made;
+	};
+	const auto deepest = [](const SurfaceCapturePlan &made) {
+		uint32_t depth = 0;
+		for (const SurfaceCaptureEntry &entry : made.Entries)
+			depth = std::max(depth, entry.Depth);
+		return depth;
+	};
+	const SurfaceCapturePlan full = plan();
+	REQUIRE(deepest(full) == 3);
+	const uint64_t whole = SurfaceCaptureSignature(fixture.Request);
+
+	// Each level is half of the one that shows it, so its pixels fall by powers of
+	// four, and the geometry is the same.
+	fixture.Request.Scale = 0.5f;
+	const SurfaceCapturePlan halved = plan();
+	REQUIRE(halved.Entries.size() == full.Entries.size());
+	for (size_t index = 0; index < full.Entries.size(); ++index) {
+		const SurfaceCaptureEntry &before = full.Entries[index];
+		const SurfaceCaptureEntry &after = halved.Entries[index];
+		CHECK(after.Slot == before.Slot);
+		CHECK(after.Matrices.ViewProjection == before.Matrices.ViewProjection);
+		CHECK(after.Width <= std::max(1u, before.Width >> before.Depth));
+	}
+	CHECK(halved.Pixels < full.Pixels / 3);
+	CHECK(SurfaceCaptureSignature(fixture.Request) != whole);
+	// The same for mirrors whose own size is what limits them.
+	{
+		std::array<SurfaceView, 2> small = fixture.Mirrors;
+		for (SurfaceView &mirror : small)
+			mirror.Width = mirror.Height = 64;
+		SurfaceCaptureRequest request = fixture.Request;
+		request.Mirrors = small;
+		SurfaceCapturePlan made;
+		REQUIRE(PlanSurfaceCaptures(request, made) == SurfaceCaptureStatus::Ok);
+		REQUIRE(deepest(made) == 3);
+		for (const SurfaceCaptureEntry &entry : made.Entries)
+			CHECK(entry.Width == 64u >> entry.Depth);
+	}
+
+	// A goal gives up the deepest level first, then resolution, and never refuses
+	// what it can shrink. A plan that fits is the plan without a goal.
+	fixture.Request.Scale = 1.0f;
+	fixture.Request.PixelGoal = full.Pixels;
+	CHECK(plan().Pixels == full.Pixels);
+	uint32_t last = 3;
+	uint64_t shown = 0;
+	for (const SurfaceCaptureEntry &entry : full.Entries)
+		if (entry.Depth == 1) shown += uint64_t(entry.Width) * entry.Height;
+	// Down to a thirtieth of what the eye sees at once; an eighth a side is the least.
+	for (uint64_t goal = full.Pixels - 1; goal > shown / 30; goal = goal * 2 / 3) {
+		fixture.Request.PixelGoal = goal;
+		const SurfaceCapturePlan fitted = plan();
+		CHECK(fitted.Pixels <= goal);
+		REQUIRE_FALSE(fitted.Entries.empty());
+		CHECK(deepest(fitted) <= last);
+		last = deepest(fitted);
+		if (last > 1) CHECK(fitted.Entries.front().Width == full.Entries.front().Width);
+	}
+	CHECK(last == 1);
+	// Past that, the largest mirrors that fit are kept and the rest are left out.
+	{
+		std::array<SurfaceView, 6> row;
+		for (size_t index = 0; index < row.size(); ++index) {
+			row[index] = fixture.Mirrors[0];
+			row[index].Index = int16_t(index);
+			const float size = 0.3f + 0.1f * float(index);
+			row[index].PaneFirst = row[index].PaneFirst * size;
+			row[index].PaneSecond = row[index].PaneSecond * size;
+		}
+		SurfaceCaptureRequest crowded = fixture.Request;
+		crowded.Mirrors = row;
+		crowded.PixelGoal = 0;
+		crowded.Depth = crowded.MirrorDepth = 1;
+		crowded.Scale = 0.125f;
+		SurfaceCapturePlan all;
+		REQUIRE(PlanSurfaceCaptures(crowded, all) == SurfaceCaptureStatus::Ok);
+		REQUIRE(all.Entries.size() == row.size());
+		crowded.Scale = 1.0f;
+		crowded.PixelGoal = all.Pixels - 1;
+		SurfaceCapturePlan fitted;
+		REQUIRE(PlanSurfaceCaptures(crowded, fitted) == SurfaceCaptureStatus::Ok);
+		CHECK(fitted.Entries.size() == 5);
+		CHECK(fitted.Roots[0] == NO_SURFACE_CAPTURE);
+		CHECK(fitted.Pixels <= crowded.PixelGoal);
+	}
+	// One no plan can meet is reported, as a hard budget is.
+	fixture.Request.PixelGoal = 1;
+	SurfaceCapturePlan none;
+	CHECK(PlanSurfaceCaptures(fixture.Request, none) == SurfaceCaptureStatus::BudgetExceeded);
+	CHECK(none.Entries.empty());
+	fixture.Request.PixelGoal = 0;
+	fixture.Request.Scale = 0.0f;
+	CHECK(PlanSurfaceCaptures(fixture.Request, none) == SurfaceCaptureStatus::Invalid);
+}

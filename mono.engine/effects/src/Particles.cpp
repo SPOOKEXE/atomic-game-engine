@@ -33,4 +33,31 @@ namespace engine::effects {
 	float UnpackParticleHeight(uint32_t packed) {
 		return static_cast<float>(packed >> 16) / SIZE_SCALE;
 	}
+
+	// `particle-direction.glsl` is the device's copy of this pair.
+	uint32_t PackDirection(const core::Vector3 &direction) {
+		const float sum = std::abs(direction.X) + std::abs(direction.Y) + std::abs(direction.Z);
+		if (!(sum > 0.0f)) return PackDirection({0.0f, 1.0f, 0.0f});
+		float x = direction.X / sum, z = direction.Z / sum;
+		if (direction.Y < 0.0f) {
+			const float folded = (1.0f - std::abs(z)) * (x < 0.0f ? -1.0f : 1.0f);
+			z = (1.0f - std::abs(x)) * (z < 0.0f ? -1.0f : 1.0f);
+			x = folded;
+		}
+		const auto byte = [](float value) {
+			return static_cast<uint32_t>(std::clamp(value * 127.0f + 128.5f, 0.0f, 255.0f));
+		};
+		return byte(x) | (byte(z) << 8);
+	}
+
+	core::Vector3 UnpackDirection(uint32_t packed) {
+		const float x = (static_cast<float>(packed & 0xFFu) - 128.0f) / 127.0f;
+		const float z = (static_cast<float>((packed >> 8) & 0xFFu) - 128.0f) / 127.0f;
+		core::Vector3 direction{x, 1.0f - std::abs(x) - std::abs(z), z};
+		if (direction.Y < 0.0f) {
+			direction.X = (1.0f - std::abs(z)) * (x < 0.0f ? -1.0f : 1.0f);
+			direction.Z = (1.0f - std::abs(x)) * (z < 0.0f ? -1.0f : 1.0f);
+		}
+		return direction.Unit();
+	}
 }

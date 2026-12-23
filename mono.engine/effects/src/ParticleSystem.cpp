@@ -114,54 +114,16 @@ namespace engine::effects {
 
 		// --- spawning --------------------------------------------------------
 
-		// A point inside the emitter's shape, in the parent's local space.
+		// One emitter's births this tick.
 		//
-		// The half-extent is the parent's `Bounds`, so an emitter's volume is the
-		// part it is on - which is Roblox's arrangement and is the one that makes
-		// resizing a part resize its effect without touching the emitter.
-		// Everything one emitter's births need, copied off its row.
-		//
-		// The spawn pass used to read `ParticleEmitter`, a fifteen-hundred-byte row,
-		// for every emitter. Refresh now samples its spawn-only values into a
-		// separate compact array, so this plan is filled without touching the ECS
-		// or widening the hot block streamed by ageing.
-		//
-		// The emission normal, spread in radians and inherited velocity are already
-		// resolved in that resident row because they change with authored or parent
-		// state, not with each birth.
-		//
-		// **Determinism is unaffected, and that is not luck.** Every draw is
-		// seeded from the emitter's own id and the block's own spawn counter -
-		// `SeedOf` - so a particle's value depends on nothing outside its
-		// emitter and the order emitters are visited in cannot reach it. Within
-		// one plan the loop stays serial, because the counter advances.
+		// **Determinism is unaffected by the order plans run in.** Every draw is seeded
+		// from the emitter's own id and the block's own spawn counter, `SeedOf`, so a
+		// particle's value depends on nothing outside its emitter. Within one plan the
+		// loop stays serial, because the counter advances.
 		struct SpawnPlan {
 			uint32_t Block = 0;
 			uint32_t Id = 0;
 			uint32_t Owed = 0;
-			Vector3 Half;
-
-			ParticleShape Shape = ParticleShape::Box;
-			ParticleShapeStyle ShapeStyle = ParticleShapeStyle::Volume;
-			ParticleShapeDirection ShapeDirection = ParticleShapeDirection::Outward;
-			float ShapePartial = 0.0f;
-
-			// Resolved rather than carried as an enum and two degrees: the
-			// helpers wanted a normal and radians, and turning them into one was
-			// per-particle work.
-			Vector3 Emission;
-			float SpreadX = 0.0f;
-			float SpreadY = 0.0f;
-
-			core::NumberRange Speed;
-			core::NumberRange Lifetime;
-			core::NumberRange RotationSpeed;
-			core::NumberRange Rotation;
-
-			// The parent's motion times `VelocityInheritance`, or zero. Resolved
-			// here because it is a store lookup and the store is what the worker
-			// may not touch.
-			Vector3 Inherited;
 
 			// Written by whichever worker takes this plan, summed afterwards.
 			// Per plan rather than one shared counter, which is the reason the
@@ -169,7 +131,13 @@ namespace engine::effects {
 			uint32_t Dropped = 0;
 		};
 
-		Vector3 SpawnPoint(const SpawnPlan &plan, const Vector3 &half, uint32_t id, uint32_t index) {
+		// A point inside the emitter's shape, in the parent's local space.
+		//
+		// The half-extent is the parent's `Bounds`, so an emitter's volume is the
+		// part it is on - which is Roblox's arrangement and is the one that makes
+		// resizing a part resize its effect without touching the emitter.
+		Vector3 SpawnPoint(const EmitterSpawnState &plan, uint32_t id, uint32_t index) {
+			const Vector3 &half = plan.Half;
 			const float x = Unit(SeedOf(id, index, 1)) * 2.0f - 1.0f;
 			const float y = Unit(SeedOf(id, index, 2)) * 2.0f - 1.0f;
 			const float z = Unit(SeedOf(id, index, 3)) * 2.0f - 1.0f;
@@ -238,8 +206,9 @@ namespace engine::effects {
 		}
 
 		// Which way a new particle goes, in the parent's local space.
-		Vector3
-		SpawnDirection(const SpawnPlan &plan, const Vector3 &localPoint, uint32_t id, uint32_t index) {
+		Vector3 SpawnDirection(
+			const EmitterSpawnState &plan, const Vector3 &localPoint, uint32_t id, uint32_t index
+		) {
 			Vector3 direction = plan.Emission;
 
 			// A shaped emitter throws outward from its own centre rather than
@@ -443,6 +412,38 @@ namespace engine::effects {
 				   left.QuaternionW == right.QuaternionW;
 		}
 
+		// Settles what the pool's sixteen-bit halves mean for this emitter.
+		//
+		// @return Whether it changed.
+		bool ApplyAttitude(
+			const ecs::Store &store, ecs::Entity entity, const ParticleEmitter &emitter, EmitterBlock &block
+		) {
+			const ParticleMesh *mesh = store.Get<ParticleMesh>(entity);
+			const bool solid = mesh != nullptr && mesh->Mesh.IsValid();
+			const bool along = emitter.Orientation == ParticleOrientation::VelocityParallel ||
+							   emitter.Orientation == ParticleOrientation::VelocityPerpendicular;
+			if (block.Solid == solid && block.AlongVelocity == along) return false;
+			block.Solid = solid;
+			block.AlongVelocity = along;
+			return true;
+		}
+
+		// The two halves of `ParticleInstance::RotationAndCell`, from the turn the
+		// particle has made, the cell its flipbook shows and what it was born with.
+		uint32_t AttitudeOf(
+			const EmitterBlock &block,
+			uint32_t rotation,
+			uint32_t cell,
+			uint32_t born,
+			const Vector3 &velocity
+		) {
+			if (block.Solid)
+				cell = block.AlongVelocity ? PackDirection(velocity) : born;
+			else if (block.AlongVelocity)
+				rotation = PackDirection(velocity);
+			return rotation | (cell << 16);
+		}
+
 		uint32_t FlipbookPhase(const EmitterBlock &block, uint32_t cells, uint64_t seed) {
 			const bool fixed = block.FlipbookPlayback == FlipbookMode::Random;
 			if (!fixed && !block.FlipbookStartRandom) {
@@ -544,7 +545,7 @@ namespace engine::effects {
 
 	// --- the sampled curves --------------------------------------------------
 
-	void SampleCurves(const ParticleEmitter &emitter, ParticleCurves &out) {
+	void SampleCurves(const ParticleEmitter &emitter, ParticleCurves &out, bool solid) {
 		for (uint32_t index = 0; index < CURVE_SAMPLES; index++) {
 			// **The last sample is at time 1 and not at 15/16**, which is off by
 			// one in the direction that shows: a size curve ending at zero would
@@ -555,7 +556,8 @@ namespace engine::effects {
 			out.Size[index] = emitter.Size.Evaluate(age);
 			out.Alpha[index] = 1.0f - emitter.Transparency.Evaluate(age);
 			out.Squash[index] = emitter.Squash.Evaluate(age);
-			out.Colour[index] = PackRgb(emitter.Colour.Evaluate(age), emitter.Brightness);
+			// A mesh's brightness is its glow, and its colour what it reflects.
+			out.Colour[index] = PackRgb(emitter.Colour.Evaluate(age), solid ? 1.0f : emitter.Brightness);
 		}
 	}
 
@@ -660,26 +662,17 @@ namespace engine::effects {
 	namespace {
 		// What the emitter's parent is doing, for `VelocityInheritance`.
 		//
-		// **Two steps rather than one, because an emitter on an attachment is
-		// two parents from the part that moves.** Everywhere else in this file one
-		// step is enough - a frame and a half-extent both live on the immediate
-		// parent, and an attachment carries its own. Motion does not: an
-		// attachment has no velocity of its own and never will, so stopping at it
-		// would mean every attachment-parented effect inherited nothing, which is
-		// precisely the arrangement a rocket exhaust uses.
-		//
-		// It stops at two. A deeper chain is the transform hierarchy `scene`
-		// refuses to have.
+		// **Past any attachments, because an emitter on one is two parents from the
+		// part that moves.** Everywhere else in this file one step is enough: a frame
+		// and a half-extent both live on the immediate parent, and an attachment
+		// carries its own frame. An attachment has no velocity, so stopping at it
+		// would mean a rocket's exhaust inherited nothing.
 		const scene::Motion *ParentMotion(const ecs::Store &store, ecs::Entity emitter) {
-			const ecs::Entity parent = store.ParentOf(emitter);
-			if (parent == ecs::NULL_ENTITY) {
-				return nullptr;
-			}
-			if (const scene::Motion *motion = store.Get<scene::Motion>(parent)) {
-				return motion;
-			}
-			const ecs::Entity grandparent = store.ParentOf(parent);
-			return grandparent == ecs::NULL_ENTITY ? nullptr : store.Get<scene::Motion>(grandparent);
+			ecs::Entity parent = store.ParentOf(emitter);
+			core::CFrame local;
+			if (parent != ecs::NULL_ENTITY && store.Get<scene::Attachment>(parent) != nullptr)
+				parent = scene::AttachmentPart(store, parent, local);
+			return parent == ecs::NULL_ENTITY ? nullptr : store.Get<scene::Motion>(parent);
 		}
 	}
 
@@ -764,6 +757,7 @@ namespace engine::effects {
 		store.Observe<scene::VectorField3D>();
 		store.Observe<ecs::Hierarchy>();
 		store.Observe<scene::ContentEffect>();
+		store.Observe<ParticleMesh>();
 	}
 
 	namespace {
@@ -863,6 +857,27 @@ namespace engine::effects {
 		return true;
 	}
 
+	bool EmitParticlesAt(ecs::Store &store, ecs::Entity emitter, uint32_t count, const ParticleStart &start) {
+		const EmitterSlot *slot = store.Get<EmitterSlot>(emitter);
+		const uint32_t before = slot == nullptr ? 0 : slot->Requested;
+		const bool plain = !start.Placed && start.Follower == ecs::NULL_ENTITY && start.Velocity == Vector3{};
+		auto *system = plain ? nullptr : store.ResourceMutable<ParticleSystem>();
+		if (system != nullptr && system->Births.size() >= MAX_PARTICLE_BIRTHS) return false;
+		if (!EmitParticles(store, emitter, count)) return false;
+		if (system != nullptr && count > 0)
+			system->Births.push_back({.Emitter = emitter, .Start = start, .Count = count, .First = before});
+		return true;
+	}
+
+	void ReserveParticles(ecs::Store &store, ecs::Entity emitter, uint32_t count) {
+		auto *system = store.ResourceMutable<ParticleSystem>();
+		if (system == nullptr) return;
+		if (count == 0)
+			system->Reserved.erase(emitter.Id);
+		else
+			system->Reserved[emitter.Id] = count;
+	}
+
 	bool ClearParticles(ecs::Store &store, ecs::Entity emitter) {
 		if (store.Get<ParticleEmitter>(emitter) == nullptr) {
 			return false;
@@ -873,6 +888,11 @@ namespace engine::effects {
 		}
 		slot->Requested = 0;
 		slot->ClearRequested = true;
+		if (auto *system = store.ResourceMutable<ParticleSystem>();
+			system != nullptr && !system->Births.empty())
+			std::erase_if(system->Births, [&](const ParticleBirths &burst) {
+				return !burst.Resolved && burst.Emitter == emitter;
+			});
 		return true;
 	}
 
@@ -884,9 +904,10 @@ namespace engine::effects {
 		}
 
 		// Folds the authored fields `render::CollectParticleBatches` copies into
-		// a batch, the emitter's `scene::ContentEffect` grade and shader among them. Keep the
-		// two lists the same.
-		uint64_t BatchKeyOf(const ParticleEmitter &emitter, const scene::ContentEffect &content) {
+		// a batch, the emitter's `scene::ContentEffect` grade and shader and its
+		// `ParticleMesh` among them. Keep the two lists the same.
+		uint64_t BatchKeyOf(const ecs::Store &store, ecs::Entity entity, const ParticleEmitter &emitter) {
+			const scene::ContentEffect content = ContentOf(store, entity);
 			uint64_t key = 0xcbf29ce484222325ull;
 			const auto fold = [&key](uint64_t value) {
 				key ^= value;
@@ -902,6 +923,21 @@ namespace engine::effects {
 			fold(emitter.SoftParticles ? 1u : 0u);
 			fold(static_cast<uint64_t>(content.Effect));
 			fold(std::hash<core::Name>{}(content.Shader));
+			if (const ParticleMesh *mesh = store.Get<ParticleMesh>(entity); mesh != nullptr) {
+				fold(std::hash<core::Name>{}(mesh->Mesh));
+				fold(std::hash<core::Name>{}(mesh->FarMesh));
+				for (const float value :
+					 {mesh->SpinAxis.X,
+					  mesh->SpinAxis.Y,
+					  mesh->SpinAxis.Z,
+					  mesh->FarDistance,
+					  mesh->MaxDistance,
+					  mesh->Roughness,
+					  mesh->Metalness,
+					  emitter.Brightness})
+					fold(std::bit_cast<uint32_t>(value));
+				fold(mesh->CastShadow ? 1u : 0u);
+			}
 			return key;
 		}
 	}
@@ -962,6 +998,7 @@ namespace engine::effects {
 			system->OutsideWorldMembership = store.ComponentMembershipVersion<scene::OutsideWorld>();
 			system->EmitterChangeVersion = store.ComponentChangeVersion<ParticleEmitter>();
 			system->ContentEffectChangeVersion = store.ComponentChangeVersion<scene::ContentEffect>();
+			system->ParticleMeshChangeVersion = store.ComponentChangeVersion<ParticleMesh>();
 			system->EmitterSlotChangeVersion = store.ComponentChangeVersion<EmitterSlot>();
 			system->Statistics.EmitterClaimAttempts = 0;
 			system->EmitterRows = 0;
@@ -1124,7 +1161,7 @@ namespace engine::effects {
 						if (slot->Index == NO_SLOT || slot->Index >= system->Blocks.size()) {
 							return;
 						}
-						const uint64_t batchKey = BatchKeyOf(emitter, ContentOf(store, entity));
+						const uint64_t batchKey = BatchKeyOf(store, entity, emitter);
 						if (system->BatchKeys[slot->Index] != batchKey) {
 							system->BatchKeys[slot->Index] = batchKey;
 							layoutChanged = true;
@@ -1158,7 +1195,8 @@ namespace engine::effects {
 							return;
 						}
 
-						SampleCurves(emitter, block.Curves);
+						(void)ApplyAttitude(store, entity, emitter, block);
+						SampleCurves(emitter, block.Curves, block.Solid);
 						block.CurveRevision++;
 						residentChanged = true;
 						if (ApplyPlayback(store, emitter, block, true, catalogueChanged)) {
@@ -1169,25 +1207,56 @@ namespace engine::effects {
 			}
 		}
 		bool gradesChanged = false;
-		// A grade written on an emitter changes its batch and nothing it simulates.
+		// A grade or a mesh written on an emitter changes its batch. A grade changes
+		// nothing it simulates; a mesh changes only how the pool's bits are read.
+		const auto regrade = [&](ecs::Entity entity) {
+			const ParticleEmitter *emitter = store.Get<ParticleEmitter>(entity);
+			const EmitterSlot *slot = store.Get<EmitterSlot>(entity);
+			if (emitter == nullptr || slot == nullptr || slot->Index >= system->BatchKeys.size()) return;
+			EmitterBlock &block = system->Blocks[slot->Index];
+			if (ApplyAttitude(store, entity, *emitter, block)) {
+				SampleCurves(*emitter, block.Curves, block.Solid);
+				block.CurveRevision++;
+				block.Revision++;
+				residentChanged = true;
+				gradesChanged = true;
+			}
+			const uint64_t batchKey = BatchKeyOf(store, entity, *emitter);
+			if (system->BatchKeys[slot->Index] != batchKey) {
+				system->BatchKeys[slot->Index] = batchKey;
+				layoutChanged = true;
+				gradesChanged = true;
+			}
+		};
 		VisitWrittenSince<const scene::ContentEffect>(
-			store,
-			system->ContentEffectChangeVersion,
-			[&](ecs::Entity entity, const scene::ContentEffect &effect) {
-				const ParticleEmitter *emitter = store.Get<ParticleEmitter>(entity);
-				const EmitterSlot *slot = store.Get<EmitterSlot>(entity);
-				if (emitter == nullptr || slot == nullptr || slot->Index >= system->BatchKeys.size()) return;
-				const uint64_t batchKey = BatchKeyOf(*emitter, effect);
-				if (system->BatchKeys[slot->Index] != batchKey) {
-					system->BatchKeys[slot->Index] = batchKey;
-					layoutChanged = true;
-					gradesChanged = true;
-				}
+			store, system->ContentEffectChangeVersion, [&](ecs::Entity entity, const scene::ContentEffect &) {
+				regrade(entity);
+			}
+		);
+		VisitWrittenSince<const ParticleMesh>(
+			store, system->ParticleMeshChangeVersion, [&](ecs::Entity entity, const ParticleMesh &) {
+				regrade(entity);
 			}
 		);
 
 		const uint64_t slotChangeVersion = store.ComponentChangeVersion<EmitterSlot>();
 		const bool queuedOperations = system->EmitterSlotChangeVersion != slotChangeVersion;
+
+		// Tells the bursts waiting on an emitter's row which block they went to, and
+		// their place among all it was asked for.
+		const auto resolveBirths = [&](ecs::Entity entity, uint32_t index, uint32_t before, uint32_t taken) {
+			for (ParticleBirths &burst : system->Births) {
+				if (burst.Resolved || burst.Emitter != entity) continue;
+				burst.Count = burst.First >= taken ? 0 : std::min(burst.Count, taken - burst.First);
+				burst.First += before;
+				burst.Block = index;
+				burst.Generation = system->Blocks[index].Generation;
+				// What a device pool numbers them, when only bursts are born there.
+				burst.Index = burst.First;
+				burst.Numbered = system->DeviceStepped;
+				burst.Resolved = true;
+			}
+		};
 
 		size_t emitterRows = 0;
 		{
@@ -1335,6 +1404,7 @@ namespace engine::effects {
 							runtime.Requested =
 								static_cast<uint32_t>(std::min<uint64_t>(requested, system->BlockCeiling));
 						}
+						resolveBirths(entity, slot.Index, previous, runtime.Requested - previous);
 						if (system->DeviceStepped && runtime.Requested != previous) {
 							block.Revision++;
 							residentChanged = true;
@@ -1443,7 +1513,10 @@ namespace engine::effects {
 					return;
 				}
 				uint32_t first = 0;
-				const uint32_t wanted = BlockSizeFor(*emitter, slot.Requested, system->BlockCeiling);
+				uint32_t expected = slot.Requested;
+				if (const auto held = system->Reserved.find(entity.Id); held != system->Reserved.end())
+					expected = std::max(expected, held->second);
+				const uint32_t wanted = BlockSizeFor(*emitter, expected, system->BlockCeiling);
 				// **The ceiling is on rows in use, not rows ever made** - which
 				// is what `MAX_EMITTER_SLOTS` has always claimed to be. A free
 				// row costs nothing to take, so it is only a fresh one that has
@@ -1501,7 +1574,8 @@ namespace engine::effects {
 				// is subtracted like any other, so the *steady* rate is unchanged
 				// and only the first particle moves.
 				runtime.Pending = runtime.Enabled && emitter->Rate > 0.0f ? 1.0f : 0.0f;
-				SampleCurves(*emitter, block.Curves);
+				(void)ApplyAttitude(store, entity, *emitter, block);
+				SampleCurves(*emitter, block.Curves, block.Solid);
 				ApplyPlayback(store, *emitter, block);
 				const ecs::Entity parent = store.ParentOf(entity);
 				block.Frame = FrameOfParent(store, parent);
@@ -1530,15 +1604,16 @@ namespace engine::effects {
 					system->SpawnStates[reused] = spawnState;
 					system->RuntimeStates[reused] = runtime;
 					system->FrameParents[reused] = parent;
-					system->BatchKeys[reused] = BatchKeyOf(*emitter, ContentOf(store, entity));
+					system->BatchKeys[reused] = BatchKeyOf(store, entity, *emitter);
 				} else {
 					slot.Index = static_cast<uint32_t>(system->Blocks.size());
 					system->Blocks.push_back(block);
 					system->SpawnStates.push_back(spawnState);
 					system->RuntimeStates.push_back(runtime);
 					system->FrameParents.push_back(parent);
-					system->BatchKeys.push_back(BatchKeyOf(*emitter, ContentOf(store, entity)));
+					system->BatchKeys.push_back(BatchKeyOf(store, entity, *emitter));
 				}
+				resolveBirths(entity, slot.Index, 0, runtime.Requested);
 				if (system->DeviceStepped && !runtime.Enabled) {
 					system->RuntimeStates[slot.Index].DeviceRetiring = true;
 					system->RetiringBlocks.push_back(slot.Index);
@@ -1597,6 +1672,13 @@ namespace engine::effects {
 				live++;
 			}
 		}
+
+		// A burst whose emitter went, or left the world, before it had a block.
+		std::erase_if(system->Births, [&](const ParticleBirths &burst) {
+			if (burst.Resolved) return burst.Count == 0;
+			const EmitterSlot *slot = store.Get<EmitterSlot>(burst.Emitter);
+			return slot == nullptr || slot->Requested == 0;
+		});
 
 		system->Statistics.Blocks = static_cast<uint32_t>(live);
 		system->EmitterRows = emitterRows;
@@ -1699,6 +1781,121 @@ namespace engine::effects {
 			return velocity.Unit() * maximum;
 		}
 
+		// Moves one live particle by `seconds`, ages and turns apart.
+		//
+		// Drag first, then acceleration, then position - which is semi-implicit Euler
+		// and is what `physics::Integrate` uses. Explicit Euler on a drag term diverges
+		// at large steps, and a particle system is exactly where a large step happens: a
+		// frame after a stall is a tenth of a second.
+		//
+		// @param damping What drag leaves of the velocity over the step, and `push` what
+		//                the block's acceleration adds: the same for a whole block.
+		void Integrate(
+			const EmitterBlock &block, float damping, const Vector3 &push, float seconds, ParticleState &state
+		) {
+			state.Velocity = state.Velocity * damping;
+			state.Velocity = state.Velocity + (push + ProceduralForce(block, state) * seconds);
+			state.Velocity = LimitedVelocity(state.Velocity, block.MaxSpeed);
+			if (block.Locked) {
+				// A locked particle's offset from its parent is what is preserved, so
+				// it is recomputed rather than integrated. That is what makes an engine
+				// glow stay on the engine.
+				state.LocalOffset = state.LocalOffset + state.Velocity * seconds;
+				state.Position = block.Frame.PointToWorldSpace(state.LocalOffset);
+			} else {
+				state.Position = state.Position + state.Velocity * seconds;
+			}
+		}
+
+		// The state particle `index` of a block is born with. `particle-emission.comp`
+		// is the device's copy.
+		//
+		// **A per-particle index that keeps advancing rather than the slot number**,
+		// because the slot is reused the moment a particle dies - so seeding from it
+		// would make every replacement particle identical to the one it replaced, and a
+		// steady emitter would settle into a repeating loop of the same few particles.
+		ParticleState
+		BirthOf(const EmitterBlock &block, const EmitterSpawnState &spawn, uint32_t id, uint32_t index) {
+			const Vector3 local = SpawnPoint(spawn, id, index);
+			const Vector3 direction = SpawnDirection(spawn, local, id, index);
+			const float speed = Between(SeedOf(id, index, 10), spawn.Speed);
+
+			ParticleState state;
+			state.Lifetime = std::max(Between(SeedOf(id, index, 11), spawn.Lifetime), 1e-4f);
+			state.LocalOffset = local;
+			state.Seed = index;
+			state.Generation = block.Generation;
+			state.Spin = Between(SeedOf(id, index, 13), spawn.RotationSpeed) * TURNS_PER_DEGREE;
+			// It keeps some of what its parent was doing, so smoke from a moving vehicle
+			// trails behind it rather than being left in a neat line at the origin of
+			// each frame.
+			state.Velocity = block.Frame.VectorToWorldSpace(direction) * speed + spawn.Inherited;
+			state.Position = block.Frame.PointToWorldSpace(local);
+
+			const float degrees = Between(SeedOf(id, index, 12), spawn.Rotation);
+			const auto turns =
+				static_cast<uint32_t>(std::fmod(degrees * TURNS_PER_DEGREE + 1.0f, 1.0f) * 65535.0f);
+			const uint32_t cells = std::min<uint32_t>(block.Frames, FlipbookCells(block.Flipbook));
+			uint32_t phase = 0;
+			if (block.Solid)
+				phase = static_cast<uint32_t>(Unit(SeedOf(id, index, 15)) * 65536.0f);
+			else if (cells > 1)
+				phase = FlipbookPhase(block, cells, SeedOf(id, index, 15));
+			state.Rotation = (turns & 0xFFFFu) | (phase << 16);
+			return state;
+		}
+
+		// Puts a newborn particle where its burst starts, if it is one of `births`'.
+		void PlaceBirth(
+			const std::vector<ParticleBirths> &births,
+			uint32_t index,
+			const EmitterBlock &block,
+			ParticleState &state
+		) {
+			for (const ParticleBirths &burst : births) {
+				if (!burst.Numbered || burst.Block != index || burst.Generation != state.Generation ||
+					state.Seed - burst.Index >= burst.Count)
+					continue;
+				if (burst.Start.Placed) {
+					const Vector3 moved = burst.Start.Position - block.Frame.Position;
+					state.Position = state.Position + moved;
+					state.LocalOffset = state.LocalOffset + block.Frame.VectorToObjectSpace(moved);
+				}
+				state.Velocity = state.Velocity + burst.Start.Velocity;
+				return;
+			}
+		}
+	}
+
+	bool
+	FollowBirth(const ParticleSystem &system, const ParticleBirths &births, uint32_t at, ParticleState &out) {
+		if (!births.Numbered || at >= births.Count || births.Block >= system.Blocks.size()) return false;
+		const EmitterBlock &block = system.Blocks[births.Block];
+		if (block.Capacity == 0 || block.Generation != births.Generation) return false;
+		out = BirthOf(
+			block, system.SpawnStates[births.Block], static_cast<uint32_t>(block.Owner.Id), births.Index + at
+		);
+		if (births.Start.Placed) {
+			const Vector3 moved = births.Start.Position - block.Frame.Position;
+			out.Position = out.Position + moved;
+			out.LocalOffset = out.LocalOffset + block.Frame.VectorToObjectSpace(moved);
+		}
+		out.Velocity = out.Velocity + births.Start.Velocity;
+		return true;
+	}
+
+	bool FollowStep(const ParticleSystem &system, uint32_t block, float delta, ParticleState &state) {
+		if (block >= system.Blocks.size() || system.Blocks[block].Generation != state.Generation) {
+			state.Lifetime = 0.0f;
+			return false;
+		}
+		const EmitterBlock &held = system.Blocks[block];
+		// Given back at the end of the longest life in it, which can be a tick early.
+		if (held.Capacity == 0) return false;
+		state.Age += delta;
+		if (state.Age >= state.Lifetime) return false;
+		Integrate(held, std::max(0.0f, 1.0f - held.Drag * delta), held.Acceleration * delta, delta, state);
+		return true;
 	}
 
 	ParticleStatistics StepParticles(ecs::Store &store, float delta) {
@@ -1709,6 +1906,11 @@ namespace engine::effects {
 			return {};
 		}
 		system->PresentationRevision++;
+		std::erase_if(system->Births, [&](ParticleBirths &burst) {
+			if (!burst.Resolved) return false;
+			burst.Age += delta;
+			return burst.Age > PARTICLE_BIRTH_SECONDS;
+		});
 
 		// **Released on the first device-stepped tick.** The device owns the pool
 		// and neither array is read on this side again: at the client's default
@@ -1823,7 +2025,7 @@ namespace engine::effects {
 						// of them. Asking here means those never make the call.
 						const uint32_t cells =
 							std::min<uint32_t>(block.Frames, FlipbookCells(block.Flipbook));
-						const bool animated = cells > 1;
+						const bool animated = cells > 1 && !block.Solid;
 						const scene::FlipbookFacts *const timeline = TimelineOf(textures, block);
 
 						// --- age what is alive ---------------------------------
@@ -1848,27 +2050,8 @@ namespace engine::effects {
 								continue;
 							}
 
-							// Drag first, then acceleration, then position - which is
-							// semi-implicit Euler and is what `physics::Integrate`
-							// uses. Explicit Euler on a drag term diverges at large
-							// steps, and a particle system is exactly where a large
-							// step happens: a frame after a stall is a tenth of a
-							// second.
-							state.Velocity = state.Velocity * damping;
-							state.Velocity = state.Velocity + (push + ProceduralForce(block, state) * scaled);
-							state.Velocity = LimitedVelocity(state.Velocity, block.MaxSpeed);
-
+							Integrate(block, damping, push, scaled, state);
 							ParticleInstance &instance = instances[row];
-							if (block.Locked) {
-								// A locked particle's offset from its parent is what is
-								// preserved, so it is recomputed rather than
-								// integrated. That is what makes an engine glow stay
-								// on the engine.
-								state.LocalOffset = state.LocalOffset + state.Velocity * scaled;
-								state.Position = block.Frame.PointToWorldSpace(state.LocalOffset);
-							} else {
-								state.Position = state.Position + state.Velocity * scaled;
-							}
 							instance.Position = state.Position;
 
 							// **One cursor for four curves.** `Size`, `Squash`,
@@ -1906,7 +2089,8 @@ namespace engine::effects {
 								animated ? FlipbookCell(block, timeline, state.Age, state.Lifetime, phase)
 										 : 0u;
 							state.Rotation = rotation | (phase << 16);
-							instance.RotationAndCell = rotation | (cell << 16);
+							instance.RotationAndCell =
+								AttitudeOf(block, rotation, cell, phase, state.Velocity);
 							instance.Colour = WithAlpha(
 								SampleColourCurve(block.Curves.Colour, cursor),
 								SampleCurve(block.Curves.Alpha, cursor)
@@ -1982,32 +2166,19 @@ namespace engine::effects {
 					runtime.Pending = Unit(SeedOf(static_cast<uint32_t>(block.Owner.Id), 0, 14));
 					runtime.RatePhasePending = false;
 				}
+				// Those of the rate come first, so a burst's particles follow them.
+				for (ParticleBirths &burst : system->Births)
+					if (burst.Resolved && burst.Block == index && burst.Generation == block.Generation &&
+						!burst.Numbered) {
+						burst.Index = runtime.Spawned + accumulated + burst.First;
+						burst.Numbered = true;
+					}
 				runtime.Requested = 0;
-
-				const EmitterSpawnState &emitter = system->SpawnStates[index];
 
 				SpawnPlan plan;
 				plan.Block = static_cast<uint32_t>(index);
 				plan.Id = block.Owner.Id;
 				plan.Owed = owed;
-				plan.Half = emitter.Half;
-
-				plan.Shape = emitter.Shape;
-				plan.ShapeStyle = emitter.ShapeStyle;
-				plan.ShapeDirection = emitter.ShapeDirection;
-				plan.ShapePartial = emitter.ShapePartial;
-
-				plan.Emission = emitter.Emission;
-				plan.SpreadX = emitter.SpreadX;
-				plan.SpreadY = emitter.SpreadY;
-
-				plan.Speed = emitter.Speed;
-				plan.Lifetime = emitter.Lifetime;
-				plan.RotationSpeed = emitter.RotationSpeed;
-				plan.Rotation = emitter.Rotation;
-
-				plan.Inherited = emitter.Inherited;
-
 				runtime.Idle = 0.0f;
 				plans.push_back(plan);
 			}
@@ -2022,13 +2193,19 @@ namespace engine::effects {
 			// indexing it is a segmentation fault rather than a wrong answer.
 			// Resolved once here, on the thread that filled it.
 			SpawnPlan *const planned = plans.data();
+			const EmitterSpawnState *const spawns = system->SpawnStates.data();
+			// Most ticks have none, and then no birth asks.
+			const std::vector<ParticleBirths> *const births =
+				system->Births.empty() ? nullptr : &system->Births;
 
 			// The same reasoning as `planned`: resolved on the thread that owns
 			// them, not named from inside a worker.
 			parallel::Jobs::For(
 				plans.size(),
 				SPAWN_GRAIN,
-				[instances, states, &blocks, &runtimes, planned, textures](size_t begin, size_t end) {
+				[instances, states, &blocks, &runtimes, planned, textures, spawns, births](
+					size_t begin, size_t end
+				) {
 					for (size_t at = begin; at < end; at++) {
 						SpawnPlan &plan = planned[at];
 						EmitterBlock &block = blocks[plan.Block];
@@ -2036,7 +2213,8 @@ namespace engine::effects {
 						const scene::FlipbookFacts *const timeline = TimelineOf(textures, block);
 
 						const uint32_t id = plan.Id;
-						const Vector3 &half = plan.Half;
+						const uint32_t cells =
+							std::min<uint32_t>(block.Frames, FlipbookCells(block.Flipbook));
 
 						// A newborn particle is at the head of every curve, so
 						// its size and its colour are the block's first sample
@@ -2069,45 +2247,21 @@ namespace engine::effects {
 							// particles.
 							const uint32_t index = runtime.Spawned++;
 
-							const Vector3 local = SpawnPoint(plan, half, id, index);
-							const Vector3 direction = SpawnDirection(plan, local, id, index);
-							const float speed = Between(SeedOf(id, index, 10), plan.Speed);
-
-							state.Age = 0.0f;
-							state.Lifetime = std::max(Between(SeedOf(id, index, 11), plan.Lifetime), 1e-4f);
-							state.LocalOffset = local;
-							state.Seed = index;
-							state.Generation = block.Generation;
-							state.Spin =
-								Between(SeedOf(id, index, 13), plan.RotationSpeed) * TURNS_PER_DEGREE;
-							state.Velocity = block.Frame.VectorToWorldSpace(direction) * speed;
-
-							// A new particle keeps some of what its parent was
-							// doing, so smoke from a moving vehicle trails behind
-							// it rather than being left in a neat line at the
-							// origin of each frame.
-							state.Velocity = state.Velocity + plan.Inherited;
-
-							state.Position = block.Frame.PointToWorldSpace(local);
-
-							const float degrees = Between(SeedOf(id, index, 12), plan.Rotation);
-							const auto turns = static_cast<uint32_t>(
-								std::fmod(degrees * TURNS_PER_DEGREE + 1.0f, 1.0f) * 65535.0f
-							);
-							const uint32_t cells =
-								std::min<uint32_t>(block.Frames, FlipbookCells(block.Flipbook));
-							const uint32_t phase =
-								cells > 1 ? FlipbookPhase(block, cells, SeedOf(id, index, 15)) : 0u;
-							state.Rotation = (turns & 0xFFFFu) | (phase << 16);
+							state = BirthOf(block, spawns[plan.Block], id, index);
+							if (births != nullptr) PlaceBirth(*births, plan.Block, block, state);
 
 							// The ageing pass has not seen this particle yet, so
 							// its first frame is written here.
 							ParticleInstance &instance = instances[row];
 							instance.Position = state.Position;
 							instance.Slot = bornSlot;
+							const uint32_t phase = state.Rotation >> 16;
 							const uint32_t cell =
-								cells > 1 ? FlipbookCell(block, timeline, 0.0f, state.Lifetime, phase) : 0u;
-							instance.RotationAndCell = state.Rotation | (cell << 16);
+								cells > 1 && !block.Solid
+									? FlipbookCell(block, timeline, 0.0f, state.Lifetime, phase)
+									: 0u;
+							instance.RotationAndCell =
+								AttitudeOf(block, state.Rotation & 0xFFFFu, cell, phase, state.Velocity);
 							instance.Size = bornSize;
 							instance.Colour = bornColour;
 
@@ -2126,6 +2280,13 @@ namespace engine::effects {
 		for (const SpawnPlan &plan : plans) {
 			counted.Emitted += plan.Owed - plan.Dropped;
 			counted.SpawnsDropped += plan.Dropped;
+			if (plan.Dropped == 0) continue;
+			// The number of one that found no room goes to another particle later.
+			const uint32_t spawned = runtimes[plan.Block].Spawned;
+			for (ParticleBirths &burst : system->Births)
+				if (burst.Numbered && burst.Block == plan.Block &&
+					burst.Generation == blocks[plan.Block].Generation)
+					burst.Count = burst.Index >= spawned ? 0 : std::min(burst.Count, spawned - burst.Index);
 		}
 
 		for (const EmitterRuntime &runtime : runtimes) {

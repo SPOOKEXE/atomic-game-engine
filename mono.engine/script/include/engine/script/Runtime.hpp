@@ -267,7 +267,8 @@ namespace engine::script {
 		// Host-bound typed GPU work. Empty on hosts without a renderer.
 		ComputeBridgeFactory Compute{};
 		// Opens sockets for `WebSocketService`, within what the host allows. Empty
-		// on a host that allows none and in every replay.
+		// on a host that allows none and in every replay, and unused unless `Role`
+		// is a server alone.
 		WebSocketBridgeFactory WebSockets{};
 		// The most memory one VM may hold, in bytes.
 		//

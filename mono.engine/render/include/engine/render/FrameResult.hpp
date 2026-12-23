@@ -3,11 +3,14 @@
 // What one Render call did: pass activity, frame results and GPU memory statistics.
 
 #include <engine/core/Name.hpp>
+#include <engine/render/SurfaceView.hpp>
 #include <engine/render/capture/SpatialDepthFrame.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <optional>
+#include <string_view>
 #include <vector>
 
 namespace engine::render {
@@ -42,7 +45,13 @@ namespace engine::render {
 		bool Ribbons = false;
 		// Whether the recorded view had highlights covering drawn rows.
 		bool Highlights = false;
+		// Whether the recorded view had projected decals.
+		bool Decals = false;
 	};
+
+	// Joins a capture node's name to a depth in the name its deeper captures are
+	// timed under: `surface-capture.depth-2`. The first depth keeps the node's name.
+	inline constexpr std::string_view CAPTURE_DEPTH_PASS = ".depth-";
 
 	// What one `Render` call submitted, and whether it reached the display.
 	//
@@ -95,6 +104,13 @@ namespace engine::render {
 		// @since v0.8
 		uint32_t SurfacePasses = 0;
 
+		// The same passes by how many mirrors they were seen through, the first
+		// entry being those the view itself sees, and the pixels they covered.
+		//@{
+		std::array<uint32_t, MAX_PORTAL_DEPTH> SurfacePassesByDepth{};
+		std::array<uint64_t, MAX_PORTAL_DEPTH> SurfacePixelsByDepth{};
+		//@}
+
 		// How many surface slots had their textures built or resized this
 		// frame. At most `MAX_SURFACE_ALLOCATIONS_PER_FRAME`; a view with more
 		// slots to size than that finishes over the following frames.
@@ -127,8 +143,8 @@ namespace engine::render {
 		// @since v0.10
 		uint32_t Particles = 0;
 
-		// How many particle quads reached a draw in any camera pass. This may exceed
-		// Particles when portals draw the pool again. Zero means resident simulation
+		// How many particles reached a draw in any camera or shadow pass. This may
+		// exceed Particles when portals or shadows draw the pool again. Zero means resident simulation
 		// changed no scene pixel and the particle image can remain cached.
 		uint32_t ParticlesDrawn = 0;
 

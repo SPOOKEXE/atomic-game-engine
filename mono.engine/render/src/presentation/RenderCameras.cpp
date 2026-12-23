@@ -1,4 +1,5 @@
 #include <engine/core/Log.hpp>
+#include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/render/Renderer.hpp>
@@ -154,13 +155,25 @@ namespace engine::render {
 		if (Scene == nullptr) Scene = std::make_unique<WorldCameraFrame>();
 		WorldViewInterface spatial(frame.Spatial, nullptr);
 		OverlayImage nothing;
-		const View base = CameraView(frame.Displayed);
+		View base = CameraView(frame.Displayed);
+		const graph::RecursionSettings allowed =
+			renderer.RecursionOf(base.Pipeline)[static_cast<size_t>(graph::RecursionSource::Camera)];
+		if (const core::Name inner = renderer.InnerPipeline(base.Pipeline, graph::RecursionSource::Camera);
+			inner.IsValid())
+			base.Pipeline = inner;
 		size_t drawn = 0;
+		uint64_t pixels = 0;
 		for (const Due &item : due) {
 			Entry &entry = Entries[item.Index];
 			const auto camera = *store.Get<scene::RenderCamera>(entry.Instance);
 			const auto &lens = *store.Get<scene::Camera>(entry.Instance);
-			const SceneTarget target = RenderCameraTarget(lens, frame.Extent);
+			SceneTarget target = RenderCameraTarget(lens, frame.Extent);
+			target.Width = std::max(1u, uint32_t(std::round(float(target.Width) * allowed.Scale)));
+			target.Height = std::max(1u, uint32_t(std::round(float(target.Height) * allowed.Scale)));
+			// The rest wait, longest first, so a picture larger than the budget is
+			// still drawn, alone in its frame.
+			const uint64_t covered = uint64_t(target.Width) * target.Height;
+			if (allowed.Pixels != 0 && drawn != 0 && pixels + covered > allowed.Pixels) break;
 
 			View view = base;
 			view.CameraFrame = store.Get<scene::Transform>(entry.Instance)->Frame;
@@ -196,7 +209,10 @@ namespace engine::render {
 			entry.Requests = camera.Requests;
 			entry.Drawn = true;
 			++drawn;
+			pixels += covered;
 		}
+		core::Metrics::Count("render.camera.pictures", double(drawn));
+		core::Metrics::Count("render.camera.pixels", double(pixels));
 		return drawn;
 	}
 }

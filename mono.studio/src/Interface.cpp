@@ -65,7 +65,7 @@ namespace studio {
 		// layout is rebuilt once and then owned by the ini again. **Bump this
 		// when a panel is added or the arrangement changes**, and not otherwise
 		// - every bump costs everybody their layout.
-		constexpr const char *DOCKSPACE = "StudioDockSpace.v26";
+		constexpr const char *DOCKSPACE = "StudioDockSpace.v27";
 
 		constexpr const char *VIEWPORT = "Viewport 1";
 		constexpr const char *VIEWPORT2 = "Viewport 2";
@@ -126,6 +126,7 @@ namespace studio {
 			{"Render Pipeline", PluginDock::Bottom},
 			{"Asset Pipeline", PluginDock::Bottom},
 			{"Material Preview", PluginDock::Right},
+			{"Material Graph", PluginDock::Bottom},
 			{"Image Composer", PluginDock::Bottom},
 			{"Procedural Generation", PluginDock::Bottom},
 			{"Pipeline Profile", PluginDock::Bottom},
@@ -139,6 +140,7 @@ namespace studio {
 			{"Dataset Editor", PluginDock::Bottom},
 			{"DataStores", PluginDock::Right},
 			{"Localization", PluginDock::Bottom},
+			{"Effect Timeline", PluginDock::Bottom},
 			{"World Streaming", PluginDock::Bottom},
 			{"Physics Settings", PluginDock::Bottom},
 			{"CDN", PluginDock::Right},
@@ -612,6 +614,7 @@ namespace studio {
 			Skinned("Physics Profiler", [&] { DrawPhysicsSolver(); });
 			Skinned("DataStores", [&] { DrawDataStores(); });
 			Skinned("Localization", [&] { DrawLocalizationTables(); });
+			Skinned("Effect Timeline", [&] { DrawEffectTimelinePanel(); });
 			Skinned("World Streaming", [&] { DrawWorldStreaming(); });
 			Skinned("Physics Settings", [&] { DrawPhysicsSettings(); });
 			Skinned("CDN", [&] { DrawCdn(); });
@@ -620,6 +623,7 @@ namespace studio {
 			Skinned("Image Composer", [&] { DrawImageComposer(); });
 			Skinned("Procedural Generation", [&] { DrawProceduralGeneration(); });
 			Skinned("Material Preview", [&] { DrawMaterialPreview(); });
+			Skinned("Material Graph", [&] { DrawMaterialGraph(); });
 			Skinned("Pipeline Profile", [&] { DrawPipelineProfile(); });
 			State->RenderPipelineFrames.EndPanels();
 			Skinned("Asset Pipeline", [&] { DrawAssetPipeline(); });
@@ -1676,6 +1680,7 @@ namespace studio {
 			{"datasets", "DataStore Editor", &ShowDatasets},
 			{"dataStores", "DataStore Config", &ShowDataStores},
 			{"localization", "Localization", &ShowLocalization},
+			{"effectTimeline", "Effect Timeline", &ShowEffectTimeline},
 			{"worldStreaming", "World Streaming", &ShowWorldStreaming},
 			{"physicsSettings", "Physics Settings", &ShowPhysicsSettings},
 			{"cdn", "CDN", &ShowCdn},
@@ -1691,6 +1696,7 @@ namespace studio {
 			{"assetPipeline", "Asset Pipeline", &ShowAssetPipeline},
 			{"procedural", "Procedural Generation", &ShowProcedural},
 			{"materialPreview", "Material Preview", &ShowMaterialPreview},
+			{"materialGraph", "Material Graph", &ShowMaterialGraph},
 			{"network", "Network", &ShowNetwork},
 			{"control", "Control (MCP)", &ShowControl},
 			{"teamCreate", "Team Create", &ShowTeamCreate},

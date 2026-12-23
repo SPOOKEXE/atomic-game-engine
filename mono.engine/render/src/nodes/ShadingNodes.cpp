@@ -60,6 +60,14 @@ namespace engine::render {
 		}
 	}
 
+	// Whether a lens effect can read its distances from `depth`: the depth is read
+	// by its place in the image, so after an upscale it may be the smaller one.
+	bool ViewRecording::DepthServes(const Impl::NamedTexture &depth, const Impl::NamedTexture &target) const {
+		const bool whole = depth.Width == target.Width && depth.Height == target.Height;
+		return whole || (depth.Width == Prepared.SceneWidth && depth.Height == Prepared.SceneHeight &&
+						 target.Width == Prepared.OutputWidth && target.Height == Prepared.OutputHeight);
+	}
+
 	void ViewRecording::RegisterShadingNodes(ContextNodeTable<ViewRecording> &frameNodes) {
 		RegisterWeatherShadowNodes(frameNodes);
 		for (const auto kind :
@@ -82,6 +90,10 @@ namespace engine::render {
 		frameNodes.Set(core::Name("depth-validity"), &ViewRecording::RecordNodeDepthValidity);
 
 		frameNodes.Set(core::Name("camera-motion"), &ViewRecording::RecordNodeCameraMotion);
+
+		frameNodes.Set(core::Name("velocity"), &ViewRecording::RecordNodeVelocity);
+
+		frameNodes.Set(core::Name("upscale"), &ViewRecording::RecordNodeUpscale);
 
 		// The authored depth hierarchy: the same pyramid the occlusion cull
 		// seeds mid-gbuffer, rebuilt here over the *finished* depth so
@@ -662,7 +674,7 @@ namespace engine::render {
 							 pbr.PreviousCameraTemporalSequence + 1 == Input.Source->CameraTemporalSequence;
 		CameraMotionUniforms uniforms{
 			Prepared.Uniforms.InverseViewProjection,
-			history ? pbr.PreviousCameraMotionViewProjection : Prepared.Matrices.ViewProjection,
+			history ? pbr.PreviousCameraMotionViewProjection : Prepared.OutputMatrices.ViewProjection,
 			glm::vec4{
 				float(target.Width),
 				float(target.Height),
@@ -684,7 +696,7 @@ namespace engine::render {
 		);
 		pbr.CameraMotionProduced = history;
 		pbr.CameraMotionSourceFrame = history ? pbr.PreviousCameraMotionFrame : 0;
-		pbr.PreviousCameraMotionViewProjection = Prepared.Matrices.ViewProjection;
+		pbr.PreviousCameraMotionViewProjection = Prepared.OutputMatrices.ViewProjection;
 		pbr.PreviousCameraMotionFrame = State->FrameCounter;
 		pbr.PreviousCameraMotionWorld = Input.Source != nullptr ? Input.Source->World : 0;
 		pbr.PreviousCameraMotionWorldName = Input.Source != nullptr ? Input.Source->WorldName : core::Name{};
@@ -2462,7 +2474,7 @@ namespace engine::render {
 		const Impl::NamedTexture target = GraphTexture(context.Writes.front(), context, true);
 		if (!colour.IsValid() || !depth.IsValid() || !target.IsValid() || !HoldsLight(colour.Format) ||
 			!HoldsDistance(depth.Format) || !HoldsLight(target.Format) || colour.Width != target.Width ||
-			colour.Height != target.Height || depth.Width != target.Width || depth.Height != target.Height)
+			colour.Height != target.Height || !DepthServes(depth, target))
 			return false;
 		if (!State->EnsureFullscreen(
 				State->DepthOfFieldPipeline, "dof.frag", 2, 1, std::array{target.Format}
@@ -2512,7 +2524,7 @@ namespace engine::render {
 		const Impl::NamedTexture target = GraphTexture(context.Writes.front(), context, true);
 		if (!source.IsValid() || !depth.IsValid() || !target.IsValid() || !HoldsLight(source.Format) ||
 			!HoldsDistance(depth.Format) || !HoldsLight(target.Format) || source.Width != target.Width ||
-			source.Height != target.Height || depth.Width != target.Width || depth.Height != target.Height)
+			source.Height != target.Height || !DepthServes(depth, target))
 			return false;
 
 		if (!State->EnsureFullscreen(

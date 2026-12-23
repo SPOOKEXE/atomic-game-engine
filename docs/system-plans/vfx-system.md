@@ -6,16 +6,23 @@ This document defines the next production stages of the visual effects system.
 It is not a claim that every item below exists today.
 
 The engine already has a substantial effects foundation. Particle emitters,
-beams, trails, decals, tiled face textures, deterministic particle spawning,
-CPU and device-owned particle stepping, bounded pools, portal carry, asset
-demand, script classes, save support, and Studio visibility controls already
-exist. New work must extend those paths instead of placing a second effects
-runtime beside them.
+beams, trails, decals, projected decals, tiled face textures, deterministic
+particle spawning, CPU and device-owned particle stepping, bounded pools, portal
+carry, asset demand, script classes, save support, and Studio visibility
+controls already exist. New work must extend those paths instead of placing a
+second effects runtime beside them.
 
-The first new production feature is a compiled multi-output visual effect that
-can drive the existing primitive types. Mesh particles, projected decals,
-bounded visual collision, fields, authoring graphs, and richer Studio tools are
-then added as capabilities of the same runtime.
+The first slice of coordinated effects is built as instances and not as an asset:
+a `VisualEffect` holds `EffectEvent` rows that ask its parts (emitters, beams,
+trails, lights, sounds, projected decals and other effects) for something at a time
+or when a particle is born or dies. It is saved, replicated as one row anchored to
+a tick, played from Luau, JavaScript and Studio, and described in
+[EFFECTS.md](../engine/EFFECTS.md). What follows under "Effect definition" (the
+published asset, parameters, quality ceilings and the one-shot service) is not.
+
+The next production feature is that asset: a compiled multi-output visual effect
+that can drive the existing primitive types. Bounded visual collision, fields, authoring graphs, and richer Studio tools are then added as
+capabilities of the same runtime.
 
 ## Product goal
 
@@ -358,6 +365,10 @@ without walking children each frame.
 
 ### `VisualEffect` instance
 
+The class exists with `Duration`, `TimeScale`, `Looped`, `AutoPlay`, `Playing`,
+`TimeLength` and `TimePosition`, and the methods `Play` and `Stop`. The surface
+below is the one an asset-backed effect needs beside them.
+
 Add a script-visible `VisualEffect` instance for persistent or controllable
 effects. Its minimal surface is:
 
@@ -517,17 +528,17 @@ explicit compatibility status in the inspector.
 
 ### Mesh particles
 
-A mesh-particle output references one stable mesh name and one material name per
-output. Individual particles carry only transform, colour, age, seed, and output
-slot. They do not carry asset strings.
+Built: a `ParticleEmitter` with a `Mesh` draws one for each particle. The guide is
+[Effects](../engine/EFFECTS.md). The emitter's optional `ParticleMesh` row holds the
+mesh, its far form and its surface. A particle stays the pool's 28 bytes: the word
+that holds a quad's flipbook cell holds the attitude or the direction of flight, so
+there is no second layout, and one compute step serves both.
 
-The renderer groups visible entries by mesh, material variant, blend mode, and
-view policy. It draws instanced resident meshes. A missing mesh uses the standard
-visible fallback mesh; a missing material uses the standard fallback material.
+The `particle-meshes` graph node instances each mesh over the pool into the
+g-buffer, so nothing after it knows a particle from a part. A particle that fades
+dissolves. An emitter whose mesh has not arrived draws nothing.
 
-The first release supports rigid mesh particles only. It does not skin a mesh,
-run an animation track per particle, or create one material instance per
-particle. Flipbook animation remains a texture concern.
+They are rigid. There is no skin, animation track or material instance for each.
 
 Mesh output caps are lower than billboard caps because each entry has more
 geometry and transform data. The budget system accounts for submitted triangles,
@@ -567,25 +578,16 @@ texture phase must not change when segment count changes.
 The existing `Decal` and tiled `Texture` remain face-bound authored instances.
 They are ideal for signs, labels, and surfaces that share a part face.
 
-Add a separate transient `ProjectedDecal` output for impacts and effect graphs.
-It contains:
+`ProjectedDecal` is the built one for impacts, footprints, puddles and markers. The
+guide is [Projected decals](../engine/PROJECTED_DECALS.md). It is a class with a
+place in the tree, and `Stamp` copies it into a bounded pool with one eviction
+rule, the oldest first. Effect graphs stamp through the same call.
 
-- world transform and half extent;
-- material or image name;
-- colour and transparency;
-- normal fade and depth bias;
-- lifetime and fade curve;
-- projection layer and receiver mask;
-- stable spawn seed.
-
-Projected decals are pooled instances rendered through a bounded projection
-volume. They do not alter mesh UVs, write into source textures, or become
-permanent scene geometry.
-
-The first release clips against the scene depth and normal buffers where the
-active render pipeline exposes them. A pipeline without those capabilities
-skips projected decals with a visible capability diagnostic. It does not build a
-private depth pass.
+It is the `decals` graph node between the g-buffer and lighting. It reads the
+scene's own depth and changes the surface before light reaches it, without
+altering mesh UVs, source textures or geometry. Mirrors and bent wormhole mouths
+are forward captures without a g-buffer: there the same boxes are lit in one pass
+over the capture's depth, after its opaque surfaces and before anything blended.
 
 ## Fields and forces
 
@@ -1560,10 +1562,9 @@ phase is marked complete.
 Gate: two clients receive the same logical event and seed while running different
 visual quality levels, and authoritative world state remains identical.
 
-### Phase 5: mesh particles and richer ribbons
+### Phase 5: triangle budgets and richer ribbons
 
-- add mesh-particle packed state, residency, grouping, instanced drawing, and
-  triangle budgets;
+- count mesh-particle triangles against a budget;
 - add ribbon output, segment ceilings, curve properties, texture modes, and
   teleport breaks;
 - add material integration and visible fallbacks;
@@ -1573,9 +1574,8 @@ visual quality levels, and authoritative world state remains identical.
 Gate: mixed billboard, mesh, beam, and trail scenes remain inside declared memory
 and frame budgets with no per-entry asset lookup.
 
-### Phase 6: projected decals, fields, and visual collision
+### Phase 6: fields and visual collision
 
-- add projected-decal pool and graph output;
 - add bounded field tables and spatial lookup;
 - add copied collision-scene contract and CPU reference responses;
 - add optional device visual collision where render capabilities permit;
@@ -1734,8 +1734,8 @@ These choices remain open until the named evidence exists:
 
 1. Whether CPU output groups below a measured particle count are faster than
    device dispatch and residency updates.
-2. Whether mesh-particle transforms remain full precision or can use a packed
-   layout without visible instability at expected world scales.
+2. Whether a mesh particle needs more than the 14 bits its direction of flight
+   has, for a long mesh seen close.
 3. Whether projected decals need a dedicated clustered cull or fit the existing
    transparent-instance cull at production counts.
 4. Whether adaptive beam tessellation saves enough vertices to justify per-view

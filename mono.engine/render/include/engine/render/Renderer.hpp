@@ -17,6 +17,7 @@
 #include <engine/graph/EngineGraph.hpp>
 #include <engine/graph/Frustum.hpp>
 #include <engine/graph/PipelineProfile.hpp>
+#include <engine/graph/Recursion.hpp>
 #include <engine/graph/RenderGraph.hpp>
 #include <engine/graph/Schedule.hpp>
 #include <engine/imagegraph/Document.hpp>
@@ -387,6 +388,17 @@ namespace engine::render {
 
 		// Every installed graph key, sorted by text.
 		std::vector<core::Name> Pipelines() const;
+
+		// What an installed graph allows mirrors, portals, doorways and render
+		// cameras (`graph::RecursionOf`). A name nothing is installed under answers
+		// for the engine default graph, which is what a view naming it draws with.
+		//
+		// @param name The graph's key, as in `View::Pipeline`.
+		graph::FrameRecursion RecursionOf(core::Name name) const;
+
+		// The installed graph that the inner views of `name` draw with, or invalid
+		// when it names none or the one it names is not installed.
+		core::Name InnerPipeline(core::Name name, graph::RecursionSource source) const;
 
 		// Copies an installed graph, its compiled schedule, and its device-free
 		// dimensioned profile for a read-only host diagnostic.

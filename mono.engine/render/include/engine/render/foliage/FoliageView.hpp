@@ -48,10 +48,12 @@ namespace engine::render {
 		bool Casts = false;
 		// A signature of everything above but `Frame` and `Source`. Never zero.
 		uint64_t Revision = 0;
-		// The change versions this was read at, for the collector alone.
+		// The change versions this was read at and which batches those were, for the
+		// collector alone.
 		//@{
 		uint64_t BatchesRead = 0;
 		uint64_t SpeciesRead = 0;
+		uint64_t BatchesKey = 0;
 		//@}
 	};
 

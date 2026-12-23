@@ -343,7 +343,7 @@ namespace engine::script {
 		JsOf(Context).NodeGraphSource = limits.NodeGraphs;
 		JsOf(Context).Compute = ComputeEndpoint();
 		JsOf(Context).DataLifecycle = limits.DataLifecycle;
-		JsOf(Context).Sockets.SetFactory(limits.WebSockets);
+		JsOf(Context).Sockets.SetFactory(limits.WebSockets, limits.Role);
 		JsOf(Context).ModuleHost = limits.Modules;
 		OpenJsSurface(Context);
 		OpenJsScopes(Context);

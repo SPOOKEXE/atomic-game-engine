@@ -129,6 +129,24 @@ namespace {
 		case 17:
 			inputs = 2;
 			return Warp{3, static_cast<Sampling>(choose.Below(2)), choose.Below(2) == 0};
+		case 18: {
+			inputs = 2 + choose.Below(2);
+			Project project{.SizeX = 2, .SizeY = 2};
+			project.Shape = static_cast<ProjectionShape>(choose.Below(5));
+			if (inputs == 2 && project.Shape == ProjectionShape::Box) project.Shape = ProjectionShape::Planar;
+			if (inputs == 3 && choose.Below(2) == 0) project.Facing = 0;
+			project.Wrap = static_cast<LookupWrap>(choose.Below(3));
+			project.Filter = static_cast<Sampling>(choose.Below(2));
+			return project;
+		}
+		case 19: {
+			Curves curves{.Channels = choose.Set()};
+			curves.Points = {{0, choose.Unit()}, {0.4, choose.Unit()}, {1, choose.Unit()}};
+			return curves;
+		}
+		case 20:
+			inputs = 1 + choose.Below(2);
+			return NormalBlend{};
 		default: {
 			inputs = 2;
 			Lookup lookup;
@@ -183,7 +201,7 @@ TEST_CASE("every pixel of a random graph obeys the channels found for its node",
 		document.Nodes.push_back({"n0", Source{"pixels", SourceInterpretation::Data}, {}, {}});
 		while (document.Nodes.size() < 9) {
 			size_t inputs = 0;
-			Operation operation = Next(choose, choose.Below(19), inputs);
+			Operation operation = Next(choose, choose.Below(22), inputs);
 			Node node{"n" + std::to_string(document.Nodes.size()), std::move(operation), {}, {}};
 			for (size_t input = 0; input < inputs; ++input)
 				node.Inputs.push_back("n" + std::to_string(choose.Below(uint32_t(document.Nodes.size()))));
@@ -270,6 +288,26 @@ TEST_CASE("a mesh tile's pixels obey the channels of its components", "[imagegra
 													 : rgba[pixel + layout.Source(uint32_t(from))];
 				wrong += rgba[pixel + channel] != expected;
 			}
+		CHECK(wrong == 0);
+	}
+	triangle.Positions = {{0.1f, 0.5f, 0.9f}, {0.7f, 0.2f, 0.4f}, {0.3f, 1, 0}};
+	for (const auto map :
+		 {MeshMapKind::Position,
+		  MeshMapKind::Normal,
+		  MeshMapKind::Curvature,
+		  MeshMapKind::Occlusion,
+		  MeshMapKind::Id,
+		  MeshMapKind::Visible}) {
+		MeshMap node{.Width = 16, .Height = 16, .Map = map};
+		const ChannelLayout layout = MeshTileLayout(node);
+		std::vector<float> rgba;
+		Diagnostic diagnostic;
+		REQUIRE(RasteriseMesh(node, triangle, rgba, diagnostic));
+		size_t wrong = 0;
+		for (size_t pixel = 0; pixel < rgba.size(); pixel += 4)
+			for (size_t channel = 0; channel < 4; ++channel)
+				wrong += rgba[pixel + channel] != rgba[pixel + layout.Source(uint32_t(layout.From[channel]))];
+		INFO("map " << int(map));
 		CHECK(wrong == 0);
 	}
 }

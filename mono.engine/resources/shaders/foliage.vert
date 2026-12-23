@@ -11,14 +11,16 @@ layout(location = 2) in vec2 inTexCoord;
 
 layout(location = 0) out vec3 outNormal;
 layout(location = 1) out vec2 outTexCoord;
-layout(location = 2) flat out vec3 outTint;
+layout(location = 2) out vec4 outColour;
 layout(location = 3) flat out uint outFade;
+layout(location = 4) out float outLeaf;
 
 void main() {
 	FoliageVertex vertex = LoadFoliageVertex(inPosition, inNormal);
 	outNormal = vertex.Normal;
 	outTexCoord = inTexCoord;
-	outTint = vertex.Tint;
+	outColour = vertex.Colour;
+	outLeaf = vertex.Leaf;
 	outFade = vertex.Fade;
 	gl_Position = frame.ViewProjection * vec4(vertex.World, 1.0);
 }

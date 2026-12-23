@@ -3,6 +3,8 @@
 
 #include <engine/core/Paths.hpp>
 #include <engine/graph/PipelineDocument.hpp>
+#include <engine/graph/Recursion.hpp>
+#include <engine/graph/SubgraphAssets.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/pipeline/Capabilities.hpp>
 #include <engine/testing/Suite.hpp>
@@ -79,6 +81,87 @@ TEST_CASE("a command-line pipeline selects a parsed demo profile", "[client][pip
 	CHECK(
 		client::InstallRenderingProfiles(profiles, renderer, 2, selected) ==
 		Name("Command Line Render Pipeline#2")
+	);
+}
+
+TEST_CASE(
+	"a command-line set brings a frame and the subgraph two of its effects share", "[client][pipeline]"
+) {
+	const std::filesystem::path path =
+		engine::core::Paths::Base().parent_path() / "assets/examples/pipelines/RenderGraphStation.pipeline";
+	const Name frame(client::COMMAND_LINE_RENDER_PIPELINE);
+	const Name halo("station.halo");
+	PipelineSet profiles;
+	REQUIRE(profiles.Set(Name("before"), engine::graph::DefaultPbrDocument()));
+	Name selected;
+	std::string error;
+
+	REQUIRE(client::LoadRenderPipelineFile(path, profiles, selected, error));
+	CHECK(selected == frame);
+	CHECK(profiles.Count() == 3);
+	CHECK(profiles.Find(Name("before")) != nullptr);
+	CHECK(profiles.Find(Name("main")) == nullptr);
+	REQUIRE(profiles.Find(frame) != nullptr);
+	REQUIRE(profiles.Find(halo) != nullptr);
+
+	std::vector<Name> halos;
+	for (const engine::graph::SubgraphInstance &instance :
+		 engine::graph::InstancesIn(profiles, frame, *profiles.Find(frame)))
+		if (instance.Graph == halo) halos.push_back(instance.Path);
+	CHECK(halos == std::vector<Name>{Name("near-halo"), Name("far-halo")});
+	// Neither names a picture: their place in a layer wires them, one after the other.
+	engine::graph::RenderGraph station;
+	engine::graph::PipelineDocumentError fault;
+	REQUIRE(
+		engine::graph::Build(*profiles.Find(frame), &profiles, station, fault) ==
+		engine::graph::PipelineDocumentStatus::Ok
+	);
+	const auto first = [&](const char *node, bool written) {
+		for (uint32_t index = 1; index <= station.Count(); ++index)
+			if (const engine::graph::Node &held = *station.Find({index}); held.Name == Name(node))
+				return station.FindResourceDesc((written ? held.Writes : held.Reads).front())->Name;
+		return Name();
+	};
+	CHECK(first("pick", false) == Name("wormholed"));
+	CHECK(first("add-back", true).IsValid());
+	CHECK(first("far-halo/pick", false) == first("add-back", true));
+	Renderer renderer;
+	CHECK(client::InstallRenderingProfiles(profiles, renderer, 2, selected).IsValid());
+
+	// A frame beside the one named main is there for its inner views.
+	PipelineSet hall;
+	REQUIRE(
+		client::LoadRenderPipelineFile(path.parent_path() / "RecursionHall.pipeline", hall, selected, error)
+	);
+	CHECK(selected == frame);
+	CHECK(hall.Find(Name("feed")) != nullptr);
+	engine::graph::RenderGraph drawn;
+	REQUIRE(
+		engine::graph::Build(*hall.Find(frame), &hall, drawn, fault) ==
+		engine::graph::PipelineDocumentStatus::Ok
+	);
+	const engine::graph::FrameRecursion recursion = engine::graph::RecursionOf(drawn);
+	const auto of = [&](engine::graph::RecursionSource source) { return recursion[size_t(source)]; };
+	CHECK(of(engine::graph::RecursionSource::Mirror).Depth == 3);
+	CHECK(of(engine::graph::RecursionSource::Mirror).Pixels == 1'500'000);
+	CHECK(of(engine::graph::RecursionSource::Camera).Graph == Name("feed"));
+	selected = frame;
+
+	// A refused set leaves what the caller had.
+	const auto refuses = [&](std::string_view text, std::string_view reason) {
+		const TemporaryPipelineFile file(text);
+		selected = Name("previous");
+		CHECK_FALSE(client::LoadRenderPipelineFile(file.Path, profiles, selected, error));
+		INFO(error);
+		CHECK(error.find(reason) != std::string::npos);
+		CHECK(selected == Name("previous"));
+		CHECK(profiles.Count() == 3);
+	};
+	refuses("renderpipelines 4\n", "no frame");
+	refuses("renderpipelines 4\npipeline \"a\"\npipeline \"b\"\n", "several frames");
+	refuses(
+		"renderpipelines 4\npipeline \"main\"\nnode \"x\" \"composite\" view\nset \"graph\" \"gone\"\n",
+		"gone"
 	);
 }
 
@@ -230,11 +313,11 @@ TEST_CASE("a subgraph in the set is a part of its frames and never one itself", 
 			error
 		) == engine::graph::PipelineDocumentStatus::Ok
 	);
-	REQUIRE(profiles.Set(Name("engine.post"), post));
+	REQUIRE(profiles.Set(Name("engine.image"), post));
 	REQUIRE(profiles.Set(Name("main"), engine::graph::DefaultPbrDocument()));
 
 	Renderer renderer;
-	CHECK(client::InstallRenderingProfiles(profiles, renderer, 5, Name("engine.post")) == Name("main#5"));
+	CHECK(client::InstallRenderingProfiles(profiles, renderer, 5, Name("engine.image")) == Name("main#5"));
 	const auto installed = renderer.DescribePipeline(Name("main#5"), 640, 480);
 	REQUIRE(installed.has_value());
 	for (uint32_t value = 1; value <= installed->Graph.Count(); ++value)

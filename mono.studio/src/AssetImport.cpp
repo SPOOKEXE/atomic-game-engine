@@ -5,6 +5,7 @@
 #include <engine/core/Name.hpp>
 #include <engine/game/CollisionContent.hpp>
 #include <engine/parallel/Tasks.hpp>
+#include <engine/render/resources/ShaderBake.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -156,6 +157,12 @@ namespace studio {
 			ready.Material = MaterialMapsOf(material);
 			break;
 		}
+		case AssetKind::Shader:
+			// Shaders baked for another surface contract would not match this build's.
+			if (!engine::assets::Shader::Read(reader, ready.Shader) ||
+				ready.Shader.ShaderAbi != engine::render::BAKED_SURFACE_ABI)
+				return false;
+			break;
 		default:
 			return false;
 		}

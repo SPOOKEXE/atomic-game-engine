@@ -974,6 +974,7 @@ declare namespace Enum {
 	interface Axis extends EnumItem { readonly __enum: "Axis"; }
 	interface BorderMode extends EnumItem { readonly __enum: "BorderMode"; }
 	interface CameraMode extends EnumItem { readonly __enum: "CameraMode"; }
+	interface CameraProjection extends EnumItem { readonly __enum: "CameraProjection"; }
 	interface CameraType extends EnumItem { readonly __enum: "CameraType"; }
 	interface ClothAnchorRegion extends EnumItem { readonly __enum: "ClothAnchorRegion"; }
 	interface ClothCollisionMode extends EnumItem { readonly __enum: "ClothCollisionMode"; }
@@ -988,6 +989,8 @@ declare namespace Enum {
 	interface ConstraintMotion extends EnumItem { readonly __enum: "ConstraintMotion"; }
 	interface ContextActionResult extends EnumItem { readonly __enum: "ContextActionResult"; }
 	interface CornerMode extends EnumItem { readonly __enum: "CornerMode"; }
+	interface DecalReceivers extends EnumItem { readonly __enum: "DecalReceivers"; }
+	interface DecalShape extends EnumItem { readonly __enum: "DecalShape"; }
 	interface DeformColliderShape extends EnumItem { readonly __enum: "DeformColliderShape"; }
 	interface DeformTeleportMode extends EnumItem { readonly __enum: "DeformTeleportMode"; }
 	interface DevComputerMovementMode extends EnumItem { readonly __enum: "DevComputerMovementMode"; }
@@ -995,6 +998,7 @@ declare namespace Enum {
 	interface DominantAxis extends EnumItem { readonly __enum: "DominantAxis"; }
 	interface EasingDirection extends EnumItem { readonly __enum: "EasingDirection"; }
 	interface EasingStyle extends EnumItem { readonly __enum: "EasingStyle"; }
+	interface EffectTrigger extends EnumItem { readonly __enum: "EffectTrigger"; }
 	interface ElasticBehavior extends EnumItem { readonly __enum: "ElasticBehavior"; }
 	interface FillDirection extends EnumItem { readonly __enum: "FillDirection"; }
 	interface FinishRecordingOperation extends EnumItem { readonly __enum: "FinishRecordingOperation"; }
@@ -1180,6 +1184,11 @@ declare namespace Enum {
 		readonly Classic: CameraMode;
 		readonly LockFirstPerson: CameraMode;
 	};
+	const CameraProjection: {
+		readonly Perspective: CameraProjection;
+		readonly Orthographic: CameraProjection;
+		readonly Oblique: CameraProjection;
+	};
 	const CameraType: {
 		readonly Fixed: CameraType;
 		readonly Attach: CameraType;
@@ -1256,6 +1265,16 @@ declare namespace Enum {
 		readonly Rounded: CornerMode;
 		readonly Pill: CornerMode;
 	};
+	const DecalReceivers: {
+		readonly Scenery: DecalReceivers;
+		readonly Everything: DecalReceivers;
+		readonly Characters: DecalReceivers;
+		readonly ParentOnly: DecalReceivers;
+	};
+	const DecalShape: {
+		readonly Box: DecalShape;
+		readonly Ellipse: DecalShape;
+	};
 	const DeformColliderShape: {
 		readonly Sphere: DeformColliderShape;
 		readonly Capsule: DeformColliderShape;
@@ -1301,6 +1320,11 @@ declare namespace Enum {
 		readonly Back: EasingStyle;
 		readonly Elastic: EasingStyle;
 		readonly Bounce: EasingStyle;
+	};
+	const EffectTrigger: {
+		readonly Time: EffectTrigger;
+		readonly ParticleBorn: EffectTrigger;
+		readonly ParticleDied: EffectTrigger;
 	};
 	const ElasticBehavior: {
 		readonly WhenScrollable: ElasticBehavior;
@@ -2652,6 +2676,7 @@ declare interface Instance {
 	IsAncestorOf(descendant: Instance): boolean;
 	ClearAllChildren(): void;
 	Emit(count: number): void;
+	Stamp(place: CFrame, part?: Instance | null): boolean;
 	GetPivot(): CFrame;
 	PivotTo(target: CFrame): void;
 	BulkMoveTo(parts: Instance[], placements: CFrame[]): void;
@@ -3106,13 +3131,20 @@ declare interface Camera extends PVInstance {
 	CameraType: Enum.CameraType;
 	FarPlaneZ: number;
 	FieldOfView: number;
+	HideTags: string;
 	ImageHeight: number;
 	ImageWidth: number;
 	MaxImageHeight: number;
 	MaxImageWidth: number;
 	NearPlaneZ: number;
+	ObliqueAngle: number;
+	ObliqueDepth: number;
+	ObliqueDistance: number;
+	OrthographicSize: number;
+	Projection: Enum.CameraProjection;
 	RenderFeatureDisableMask: number;
 	RenderFeatureEnableMask: number;
+	ShowTags: string;
 	SurfaceSize: Vector3;
 	readonly ViewportSize: Vector2;
 }
@@ -4298,6 +4330,7 @@ declare interface MaterialLayer extends Instance {
 }
 
 declare interface MaterialGraph extends Instance {
+	BakedShader: string;
 	readonly CompileError: string;
 	readonly Revision: number;
 	Source: string;
@@ -4518,6 +4551,7 @@ declare interface ParticleEmitter extends Instance {
 	Effect: Enum.SurfaceEffect;
 	EmissionDirection: Enum.NormalId;
 	Enabled: boolean;
+	FarMesh: string;
 	FlipbookFramerate: NumberRange;
 	FlipbookFrames: number;
 	FlipbookLayout: Enum.ParticleFlipbookLayout;
@@ -4529,6 +4563,13 @@ declare interface ParticleEmitter extends Instance {
 	LockedToPart: boolean;
 	MaxParticles: number;
 	MaxSpeed: number;
+	Mesh: string;
+	MeshCastShadow: boolean;
+	MeshFarDistance: number;
+	MeshMaxDistance: number;
+	MeshMetalness: number;
+	MeshRoughness: number;
+	MeshSpinAxis: Vector3;
 	NoiseFrequency: number;
 	NoiseScrollSpeed: number;
 	NoiseStrength: number;
@@ -4609,6 +4650,69 @@ declare interface Texture extends FaceInstance {
 	Texture: string;
 	Transparency: number;
 	ZIndex: number;
+}
+
+declare interface ProjectedDecal extends Attachment {
+	AngleFadeEnd: number;
+	AngleFadeStart: number;
+	Color: Color3;
+	ColorMap: string;
+	ColorWeight: number;
+	DepthFade: number;
+	EdgeFade: number;
+	EmissiveMap: string;
+	EmissiveStrength: number;
+	EmissiveTint: Color3;
+	Enabled: boolean;
+	FadeDistance: number;
+	FadeInTime: number;
+	FadeOutTime: number;
+	Flatness: number;
+	IgnoreTag: string;
+	Lifetime: number;
+	MaxStamps: number;
+	Metalness: number;
+	MetalnessMap: string;
+	NormalMap: string;
+	NormalWeight: number;
+	RandomSpin: boolean;
+	ReceiverTag: string;
+	Receivers: Enum.DecalReceivers;
+	Roughness: number;
+	RoughnessMap: string;
+	Shape: Enum.DecalShape;
+	Size: Vector3;
+	SizeVariation: number;
+	SortOrder: number;
+	SurfaceWeight: number;
+	Transparency: number;
+}
+
+declare interface VisualEffect extends Attachment {
+	AutoPlay: boolean;
+	Duration: number;
+	Looped: boolean;
+	readonly Playing: boolean;
+	readonly TimeLength: number;
+	readonly TimePosition: number;
+	TimeScale: number;
+	Play(): void;
+	Stop(clear?: boolean): void;
+}
+
+declare interface EffectEvent extends Instance {
+	Chance: number;
+	Count: number;
+	Duration: number;
+	Enabled: boolean;
+	FadeTime: number;
+	Interval: number;
+	Repeat: number;
+	Source: Instance;
+	Target: Instance;
+	Time: number;
+	Trigger: Enum.EffectTrigger;
+	VelocityInheritance: number;
 }
 
 declare interface GuiBase extends Instance {
@@ -6559,7 +6663,7 @@ declare interface HttpService {
 
 // WebSockets to and from outside the engine. `docs/engine/SCRIPT_WEBSOCKETS.md`.
 //
-// **Refused unless the person running the program allows it** with
+// **Server scripts only, and refused unless the person running it allows it** with
 // `--websocket-connect HOST:PORT` and `--websocket-listen PORT`. `ws://` only.
 declare interface WebSocketService {
 	// Starts a connection. Throws when the host does not allow it, or the URL is
@@ -6913,6 +7017,14 @@ declare interface RenderPipelineService {
 	// What `AddNode` takes: every registered node kind, sorted by `Kind`, then
 	// every subgraph, with the category `Subsystem`.
 	GetNodeKinds(): RenderPipelineNodeKind[];
+	// Every composite that names a subgraph, in every profile.
+	GetInstances(subgraph: string): RenderPipelineInstance[];
+	// The layers of a frame in the order they draw. Empty for one without layers,
+	// null for an unknown profile.
+	GetLayers(profile: string): RenderPipelineLayer[] | null;
+	// Adds a copy of a subgraph that never changes, called `name@version`, and
+	// returns that name. Throws when that version is published with other content.
+	PublishSubgraph(subgraph: string): string;
 
 	// The edits. Each is one undoable step in Studio's history, groups into a
 	// `ChangeHistoryService` recording like any other edit, and throws with
@@ -6935,6 +7047,20 @@ declare interface RenderPipelineService {
 	ConnectPorts(profile: string, from: string, output: string, to: string, input: string): string;
 	// Leaves one port's row empty.
 	DisconnectPort(profile: string, node: string, port: string): void;
+	// Adds an empty layer in front of the layer `before`, or last without one.
+	AddLayer(profile: string, name: string, before?: string | null): void;
+	// Moves a layer with everything in it. Throws when the frame cannot run in that
+	// order.
+	MoveLayer(profile: string, name: string, before?: string | null): void;
+	// Removes a layer that holds nothing.
+	RemoveLayer(profile: string, name: string): void;
+	// What a hidden layer would have drawn on goes to the next one unchanged.
+	SetLayerHidden(profile: string, name: string, hidden: boolean): void;
+	// Puts a composite of `subgraph` into a layer, wired to the picture there. `point`
+	// is `end` when absent, and `before` and `after` take the name of a node of that
+	// layer as `GetNodes` lists it.
+	AddEffect(profile: string, name: string, subgraph: string, layer: string, point?: "start" | "end" | "before" | "after" | null, node?: string | null): void;
+	MoveEffect(profile: string, name: string, layer: string, point?: "start" | "end" | "before" | "after" | null, node?: string | null): void;
 }
 
 // One port binding of a pipeline node. `Resource` is absent for an empty row.
@@ -6958,6 +7084,9 @@ declare interface RenderPipelineNode {
 	Parameters: { [key: string]: string };
 	// The composite it came out of, as `outer/inner` when they nest.
 	Composite?: string;
+	// The subgraph that holds it and its name in there.
+	Subgraph?: string;
+	SubgraphNode?: string;
 }
 
 // One slot of a node kind.
@@ -6984,6 +7113,39 @@ declare interface RenderPipelineNodeKind {
 	Repeatable: boolean;
 	Inputs: RenderPipelinePort[];
 	Outputs: RenderPipelinePort[];
+	// A subgraph's own: the version it states, a hash of its content, and what a
+	// composite of it may set.
+	Version?: number;
+	Revision?: string;
+	Parameters?: RenderPipelineParameter[];
+}
+
+// A setting a subgraph hands to its composites, and what it drives.
+declare interface RenderPipelineParameter {
+	Name: string;
+	Default: string;
+	Targets: { Node: string; Setting: string }[];
+}
+
+// One composite of a subgraph. `Path` is `outer/inner` for one inside another
+// subgraph, and `Version` the one it was wired for.
+declare interface RenderPipelineInstance {
+	Profile: string;
+	Path: string;
+	Version?: number;
+}
+
+// One layer of a frame. `Takes` is the image it draws on and `Makes` the one it
+// hands on.
+declare interface RenderPipelineLayer {
+	Name: string;
+	Hidden: boolean;
+	// Whether the canvas shows its nodes collapsed.
+	Closed: boolean;
+	Takes?: string;
+	Makes?: string;
+	Nodes: string[];
+	Effects: { Node: string; Point: string; Anchor?: string }[];
 }
 
 declare const RenderPipelineService: RenderPipelineService;
@@ -7213,6 +7375,9 @@ declare const Instance: {
 		(className: "FaceInstance", parent?: Instance): FaceInstance;
 		(className: "Decal", parent?: Instance): Decal;
 		(className: "Texture", parent?: Instance): Texture;
+		(className: "ProjectedDecal", parent?: Instance): ProjectedDecal;
+		(className: "VisualEffect", parent?: Instance): VisualEffect;
+		(className: "EffectEvent", parent?: Instance): EffectEvent;
 		(className: "SelectionBox", parent?: Instance): SelectionBox;
 		(className: "SelectionSphere", parent?: Instance): SelectionSphere;
 		(className: "BoxHandleAdornment", parent?: Instance): BoxHandleAdornment;

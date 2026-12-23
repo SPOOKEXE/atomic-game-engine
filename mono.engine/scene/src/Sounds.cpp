@@ -97,16 +97,7 @@ namespace engine::scene {
 
 		// Seconds of real time since the anchor was written.
 		double AnchorAge(const Store &store, const FoundPlayback &found) {
-			const SoundPlayback &row = found.Row;
-			double ticks = 0.0;
-			if (found.Local) {
-				ticks = static_cast<double>(store.Time().Tick) - static_cast<double>(row.Tick);
-			} else if (const auto *authority = store.Resource<world::AuthorityTick>()) {
-				// Between messages this machine's own clock carries the server's on.
-				ticks = static_cast<double>(authority->Tick) - static_cast<double>(row.Tick);
-				return std::max(0.0, ticks * row.Step + (store.Time().Elapsed - authority->LocalElapsed));
-			}
-			return std::max(0.0, ticks * row.Step);
+			return world::SecondsSinceTick(store, found.Row.Tick, found.Row.Step, found.Local);
 		}
 
 		// Where playback would be with no end to the clip.

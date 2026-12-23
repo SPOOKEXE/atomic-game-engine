@@ -287,6 +287,8 @@ namespace engine::render {
 		std::map<DeformKey, Entry> Entries;
 		uint64_t Frame = 0;
 		Buffer Draw, Bricks, Empty;
+		// The bytes of `Draw` this frame's records and vertices fill.
+		uint32_t DrawUsed = 0;
 		uint64_t BrickKey = 0;
 		std::vector<std::pair<DeformKey, uint32_t>> Records;
 		std::unordered_map<std::string_view, SDL_GPUComputePipeline *> Pipelines;
@@ -1602,7 +1604,10 @@ namespace engine::render {
 				work.push_back(std::move(item));
 			}
 		}
-		if (work.empty()) return;
+		if (work.empty()) {
+			state.DrawUsed = 0;
+			return;
+		}
 
 		// The draw buffer: a count row, a record row per part, then its vertices.
 		uint32_t rows = 1 + static_cast<uint32_t>(work.size());
@@ -1619,6 +1624,7 @@ namespace engine::render {
 			entry.DrawnCount = work[index].DrawnCount;
 		}
 		if (!state.Ensure(state.Draw, size_t(rows) * 16, true)) return;
+		state.DrawUsed = rows * 16;
 		state.Stage<glm::uvec4>(state.Draw, records);
 
 		SDL_GPUCommandBuffer *command = SDL_AcquireGPUCommandBuffer(state.Device());
@@ -1906,6 +1912,10 @@ namespace engine::render {
 
 	SDL_GPUBuffer *MeshDeformStage::DrawBuffer() const {
 		return Held->Draw.Handle;
+	}
+
+	uint32_t MeshDeformStage::DrawBytes() const {
+		return Held->Draw.Handle != nullptr ? Held->DrawUsed : 0;
 	}
 
 	const MeshDeformStatistics &MeshDeformStage::Statistics() const {

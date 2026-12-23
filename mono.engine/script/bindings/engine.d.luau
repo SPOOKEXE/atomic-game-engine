@@ -997,6 +997,9 @@ end
 declare extern type Enum_CameraMode extends EnumItem with
 end
 
+declare extern type Enum_CameraProjection extends EnumItem with
+end
+
 declare extern type Enum_CameraType extends EnumItem with
 end
 
@@ -1039,6 +1042,12 @@ end
 declare extern type Enum_CornerMode extends EnumItem with
 end
 
+declare extern type Enum_DecalReceivers extends EnumItem with
+end
+
+declare extern type Enum_DecalShape extends EnumItem with
+end
+
 declare extern type Enum_DeformColliderShape extends EnumItem with
 end
 
@@ -1058,6 +1067,9 @@ declare extern type Enum_EasingDirection extends EnumItem with
 end
 
 declare extern type Enum_EasingStyle extends EnumItem with
+end
+
+declare extern type Enum_EffectTrigger extends EnumItem with
 end
 
 declare extern type Enum_ElasticBehavior extends EnumItem with
@@ -1449,6 +1461,11 @@ declare Enum: {
 		Classic: Enum_CameraMode,
 		LockFirstPerson: Enum_CameraMode,
 	},
+	CameraProjection: {
+		Perspective: Enum_CameraProjection,
+		Orthographic: Enum_CameraProjection,
+		Oblique: Enum_CameraProjection,
+	},
 	CameraType: {
 		Fixed: Enum_CameraType,
 		Attach: Enum_CameraType,
@@ -1525,6 +1542,16 @@ declare Enum: {
 		Rounded: Enum_CornerMode,
 		Pill: Enum_CornerMode,
 	},
+	DecalReceivers: {
+		Scenery: Enum_DecalReceivers,
+		Everything: Enum_DecalReceivers,
+		Characters: Enum_DecalReceivers,
+		ParentOnly: Enum_DecalReceivers,
+	},
+	DecalShape: {
+		Box: Enum_DecalShape,
+		Ellipse: Enum_DecalShape,
+	},
 	DeformColliderShape: {
 		Sphere: Enum_DeformColliderShape,
 		Capsule: Enum_DeformColliderShape,
@@ -1570,6 +1597,11 @@ declare Enum: {
 		Back: Enum_EasingStyle,
 		Elastic: Enum_EasingStyle,
 		Bounce: Enum_EasingStyle,
+	},
+	EffectTrigger: {
+		Time: Enum_EffectTrigger,
+		ParticleBorn: Enum_EffectTrigger,
+		ParticleDied: Enum_EffectTrigger,
 	},
 	ElasticBehavior: {
 		WhenScrollable: Enum_ElasticBehavior,
@@ -2887,6 +2919,7 @@ declare extern type Instance with
 	function IsAncestorOf(self, descendant: Instance): boolean
 	function ClearAllChildren(self): ()
 	function Emit(self, count: number): ()
+	function Stamp(self, place: CFrame, part: Instance?): boolean
 	function GetPivot(self): CFrame
 	function PivotTo(self, target: CFrame): ()
 	function BulkMoveTo(self, parts: { Instance }, placements: { CFrame }): ()
@@ -3365,13 +3398,22 @@ declare extern type Camera extends PVInstance with
 	CameraType: Enum_CameraType
 	FarPlaneZ: number
 	FieldOfView: number
+	read HideTags: string
+	write HideTags: string?
 	ImageHeight: number
 	ImageWidth: number
 	MaxImageHeight: number
 	MaxImageWidth: number
 	NearPlaneZ: number
+	ObliqueAngle: number
+	ObliqueDepth: number
+	ObliqueDistance: number
+	OrthographicSize: number
+	Projection: Enum_CameraProjection
 	RenderFeatureDisableMask: number
 	RenderFeatureEnableMask: number
+	read ShowTags: string
+	write ShowTags: string?
 	SurfaceSize: Vector3
 	read ViewportSize: Vector2
 end
@@ -4613,6 +4655,8 @@ declare extern type MaterialLayer extends Instance with
 end
 
 declare extern type MaterialGraph extends Instance with
+	read BakedShader: string
+	write BakedShader: string?
 	read CompileError: string
 	read Revision: number
 	Source: string
@@ -4843,6 +4887,8 @@ declare extern type ParticleEmitter extends Instance with
 	Effect: Enum_SurfaceEffect
 	EmissionDirection: Enum_NormalId
 	Enabled: boolean
+	read FarMesh: string
+	write FarMesh: string?
 	FlipbookFramerate: NumberRange
 	FlipbookFrames: number
 	FlipbookLayout: Enum_ParticleFlipbookLayout
@@ -4854,6 +4900,14 @@ declare extern type ParticleEmitter extends Instance with
 	LockedToPart: boolean
 	MaxParticles: number
 	MaxSpeed: number
+	read Mesh: string
+	write Mesh: string?
+	MeshCastShadow: boolean
+	MeshFarDistance: number
+	MeshMaxDistance: number
+	MeshMetalness: number
+	MeshRoughness: number
+	MeshSpinAxis: Vector3
 	NoiseFrequency: number
 	NoiseScrollSpeed: number
 	NoiseStrength: number
@@ -4939,6 +4993,76 @@ declare extern type Texture extends FaceInstance with
 	write Texture: string?
 	Transparency: number
 	ZIndex: number
+end
+
+declare extern type ProjectedDecal extends Attachment with
+	AngleFadeEnd: number
+	AngleFadeStart: number
+	Color: Color3
+	read ColorMap: string
+	write ColorMap: string?
+	ColorWeight: number
+	DepthFade: number
+	EdgeFade: number
+	read EmissiveMap: string
+	write EmissiveMap: string?
+	EmissiveStrength: number
+	EmissiveTint: Color3
+	Enabled: boolean
+	FadeDistance: number
+	FadeInTime: number
+	FadeOutTime: number
+	Flatness: number
+	read IgnoreTag: string
+	write IgnoreTag: string?
+	Lifetime: number
+	MaxStamps: number
+	Metalness: number
+	read MetalnessMap: string
+	write MetalnessMap: string?
+	read NormalMap: string
+	write NormalMap: string?
+	NormalWeight: number
+	RandomSpin: boolean
+	read ReceiverTag: string
+	write ReceiverTag: string?
+	Receivers: Enum_DecalReceivers
+	Roughness: number
+	read RoughnessMap: string
+	write RoughnessMap: string?
+	Shape: Enum_DecalShape
+	Size: Vector3
+	SizeVariation: number
+	SortOrder: number
+	SurfaceWeight: number
+	Transparency: number
+end
+
+declare extern type VisualEffect extends Attachment with
+	AutoPlay: boolean
+	Duration: number
+	Looped: boolean
+	read Playing: boolean
+	read TimeLength: number
+	read TimePosition: number
+	TimeScale: number
+	function Play(self): ()
+	function Stop(self, clear: boolean?): ()
+end
+
+declare extern type EffectEvent extends Instance with
+	Chance: number
+	Count: number
+	Duration: number
+	Enabled: boolean
+	FadeTime: number
+	Interval: number
+	Repeat: number
+	Source: Instance
+	Target: Instance
+	Time: number
+	Trigger: Enum_EffectTrigger
+	VelocityInheritance: number
 end
 
 declare extern type GuiBase extends Instance with
@@ -7020,7 +7144,7 @@ end
 
 -- WebSockets to and from outside the engine. `docs/engine/SCRIPT_WEBSOCKETS.md`.
 --
--- **Refused unless the person running the program allows it** with
+-- **Server scripts only, and refused unless the person running it allows it** with
 -- `--websocket-connect HOST:PORT` and `--websocket-listen PORT`. `ws://` only.
 declare extern type WebSocketService with
 	-- Starts a connection. Raises when the host does not allow it, or the URL is
@@ -7548,6 +7672,14 @@ declare extern type RenderPipelineService with
 	-- What `AddNode` takes: every registered node kind, sorted by `Kind`, then
 	-- every subgraph, with the category `Subsystem`.
 	function GetNodeKinds(self): { RenderPipelineNodeKind }
+	-- Every composite that names a subgraph, in every profile.
+	function GetInstances(self, subgraph: string): { RenderPipelineInstance }
+	-- The layers of a frame in the order they draw. Empty for one without layers,
+	-- nil for an unknown profile.
+	function GetLayers(self, profile: string): { RenderPipelineLayer }?
+	-- Adds a copy of a subgraph that never changes, called `name@version`, and
+	-- answers that name. Raises when that version is published with other content.
+	function PublishSubgraph(self, subgraph: string): string
 
 	-- The edits. Each is one undoable step in Studio's history, groups into a
 	-- `ChangeHistoryService` recording like any other edit, and raises with
@@ -7570,6 +7702,21 @@ declare extern type RenderPipelineService with
 	function ConnectPorts(self, profile: string, from: string, output: string, to: string, input: string): string
 	-- Leaves one port's row empty.
 	function DisconnectPort(self, profile: string, node: string, port: string): ()
+	-- Adds an empty layer in front of the layer `before`, or last without one.
+	function AddLayer(self, profile: string, name: string, before: string?): ()
+	-- Moves a layer with everything in it. Raises when the frame cannot run in that
+	-- order.
+	function MoveLayer(self, profile: string, name: string, before: string?): ()
+	-- Removes a layer that holds nothing.
+	function RemoveLayer(self, profile: string, name: string): ()
+	-- What a hidden layer would have drawn on goes to the next one unchanged.
+	function SetLayerHidden(self, profile: string, name: string, hidden: boolean): ()
+	-- Puts a composite of `subgraph` into a layer, wired to the picture there. `point`
+	-- is `start`, `end`, `before` or `after`, `end` without one, and the last two take
+	-- the name of a node of that layer as `GetNodes` lists it:
+	-- `AddEffect(profile, "glow", "my.glow", "post", "before", "tonemap")`.
+	function AddEffect(self, profile: string, name: string, subgraph: string, layer: string, point: string?, node: string?): ()
+	function MoveEffect(self, profile: string, name: string, layer: string, point: string?, node: string?): ()
 end
 
 -- One port binding of a pipeline node.
@@ -7590,6 +7737,9 @@ export type RenderPipelineNode = {
 	Parameters: { [string]: string },
 	-- The composite it came out of, as `outer/inner` when they nest.
 	Composite: string?,
+	-- The subgraph that holds it and its name in there.
+	Subgraph: string?,
+	SubgraphNode: string?,
 }
 
 -- One slot of a node kind.
@@ -7616,6 +7766,39 @@ export type RenderPipelineNodeKind = {
 	Repeatable: boolean,
 	Inputs: { RenderPipelinePort },
 	Outputs: { RenderPipelinePort },
+	-- A subgraph's own: the version it states, a hash of its content, and what a
+	-- composite of it may set.
+	Version: number?,
+	Revision: string?,
+	Parameters: { RenderPipelineParameter }?,
+}
+
+-- A setting a subgraph hands to its composites, and what it drives.
+export type RenderPipelineParameter = {
+	Name: string,
+	Default: string,
+	Targets: { { Node: string, Setting: string } },
+}
+
+-- One composite of a subgraph. `Path` is `outer/inner` for one inside another
+-- subgraph, and `Version` the one it was wired for.
+export type RenderPipelineInstance = {
+	Profile: string,
+	Path: string,
+	Version: number?,
+}
+
+-- One layer of a frame. `Takes` is the image it draws on and `Makes` the one it
+-- hands on.
+export type RenderPipelineLayer = {
+	Name: string,
+	Hidden: boolean,
+	-- Whether the canvas shows its nodes collapsed.
+	Closed: boolean,
+	Takes: string?,
+	Makes: string?,
+	Nodes: { string },
+	Effects: { { Node: string, Point: string, Anchor: string? } },
 }
 
 -- `DockWidgetPluginGuiInfo.new(...)`, a plain table here rather than a userdata.
@@ -7923,6 +8106,9 @@ type CreatableInstances = {
 	FaceInstance: FaceInstance,
 	Decal: Decal,
 	Texture: Texture,
+	ProjectedDecal: ProjectedDecal,
+	VisualEffect: VisualEffect,
+	EffectEvent: EffectEvent,
 	SelectionBox: SelectionBox,
 	SelectionSphere: SelectionSphere,
 	BoxHandleAdornment: BoxHandleAdornment,

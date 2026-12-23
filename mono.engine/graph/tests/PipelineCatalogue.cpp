@@ -190,6 +190,7 @@ TEST_CASE("the default PBR frame's kinds and material ports are registered", "[g
 							 "surface-capture",
 							 "gbuffer",
 							 "foliage",
+							 "particle-meshes",
 							 "depth-linearise",
 							 "ssao",
 							 "deferred-lighting",
@@ -311,8 +312,10 @@ TEST_CASE("a kind's slot count matches what the default frame binds", "[graph][c
 	ports("surface-capture", 4, 1);
 	ports("gbuffer", 3, 8);
 	ports("foliage", 9, 9);
+	ports("particle-meshes", 9, 9);
 	ports("depth-peel", 3, 3);
 	ports("depth-linearise", 1, 1);
+	ports("decals", 8, 4);
 	ports("depth-validity", 1, 1);
 	ports("ssao", 2, 1);
 	ports("deferred-lighting", 8, 1);

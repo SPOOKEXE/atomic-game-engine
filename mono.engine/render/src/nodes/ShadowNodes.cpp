@@ -306,6 +306,16 @@ namespace engine::render {
 					Prepared.LightViewProjection,
 					PackDepthFormat(State->ShadowFormat)
 				);
+			if (Prepared.ParticleCount > 0 && GraphEnabled(core::Name("particle-meshes")))
+				State->DrawMeshParticles(
+					Live.Command,
+					pass,
+					ParticleMeshLook::Shadow,
+					Prepared.LightViewProjection,
+					Input.VisibilityCameraFrame.Position,
+					PackDepthFormat(State->ShadowFormat),
+					Result
+				);
 			{
 				ENGINE_PROFILE_CAT("shadow end", core::ProfileCategory::Render);
 				SDL_EndGPURenderPass(pass);

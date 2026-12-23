@@ -78,6 +78,7 @@
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/ParticleSystem.hpp>
+#include <engine/effects/ProjectedDecals.hpp>
 #include <engine/gui/PlayerGui.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/imagecodec/Image.hpp>
@@ -154,6 +155,13 @@ namespace engine::script {
 				!(ecs::Store::IsPredicted(instance) && ecs::IsClientLocalInstance(call.World(), instance))) {
 				call.Raise("client scripts may only change their own local instances");
 			}
+		}
+
+		// Stamps belong to the process that made them and change no replicated row, so
+		// any script that can see a decal may add to its stamps or take them away.
+		void RequireStampable(ScriptCall &call) {
+			if (ScriptReadSubject(call) != call.Subject())
+				call.Raise("this script cannot see that ProjectedDecal");
 		}
 
 		void RequireOwnedSubtree(ScriptCall &call, Entity instance) {
@@ -2414,8 +2422,13 @@ namespace engine::script {
 			call.ReturnNil();
 		}
 
-		// `editableMesh:Clear()` or `particleEmitter:Clear()`
+		// `editableMesh:Clear()`, `particleEmitter:Clear()` or `projectedDecal:Clear()`
 		void EditableMeshClear(ScriptCall &call) {
+			if (call.World().Get<effects::ProjectedDecal>(call.Subject()) != nullptr) {
+				RequireStampable(call);
+				call.ReturnBoolean(effects::ClearDecalStamps(call.World(), call.Subject()) > 0);
+				return;
+			}
 			RequireOwnedMutation(call, call.Subject());
 			if (call.World().Get<effects::ParticleEmitter>(call.Subject()) != nullptr) {
 				call.ReturnBoolean(effects::ClearParticles(call.World(), call.Subject()));
@@ -2536,6 +2549,17 @@ namespace engine::script {
 			if (!effects::EmitParticles(call.World(), call.Subject(), static_cast<uint32_t>(requested))) {
 				call.Raise("Emit needs a ParticleEmitter");
 			}
+		}
+
+		// `projectedDecal:Stamp(place, part?)`. False when the decal allows no stamps
+		// or the part has no place.
+		void ProjectedDecalStamp(ScriptCall &call) {
+			RequireStampable(call);
+			if (call.World().Get<effects::ProjectedDecal>(call.Subject()) == nullptr)
+				call.Raise("Stamp needs a ProjectedDecal");
+			const core::CFrame place = call.AsCFrame(0);
+			const Entity part = call.IsNil(1) ? ecs::NULL_ENTITY : call.AsInstance(1);
+			call.ReturnBoolean(effects::StampDecal(call.World(), call.Subject(), place, part));
 		}
 
 		// Raises unless the subject is an `EditableImage`. These methods share
@@ -2952,7 +2976,7 @@ namespace engine::script {
 		// catalogue: a method table is a map from a name to a callable and no
 		// entry can be reached before another. Grouped by what they do, so a
 		// reader can see that the four attribute calls arrived together.
-		constexpr std::array<InstanceMethod, 228> SCRIPT_METHODS{{
+		constexpr std::array<InstanceMethod, 229> SCRIPT_METHODS{{
 			{"TrackSurface", TrackerTrackSurface},
 			{"GetSurfaceAt", WaterGetSurfaceAt},
 			{"GetVolume", WaterGetVolume},
@@ -3065,6 +3089,7 @@ namespace engine::script {
 			{"SetBones", SkinnedMeshPartSetBones},
 			{"Clear", EditableMeshClear},
 			{"Emit", ParticleEmitterEmit},
+			{"Stamp", ProjectedDecalStamp},
 
 			{"BakeAnimation", BakeAnimation},
 			{"SetAnimationData", SetAnimationData},

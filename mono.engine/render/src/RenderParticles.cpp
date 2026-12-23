@@ -30,11 +30,14 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
+#include <compare>
 #include <cstring>
 #include <limits>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 namespace engine::render {
@@ -89,7 +92,8 @@ namespace engine::render {
 				0.0f,
 				effects::MAX_PARTICLE_SIZE
 			);
-			billboard = std::max(billboard, std::hypot(x, y) * 0.5f);
+			// A mesh is as deep as it is wide.
+			billboard = std::max(billboard, std::hypot(x, y, block.Solid ? x : 0.0f) * 0.5f);
 		}
 
 		if (!Finite(block.Frame.Position) || !Finite(block.Acceleration) || !Finite(spawn.Half) ||
@@ -240,6 +244,12 @@ namespace engine::render {
 		constexpr uint32_t PARTICLE_WORK_WORDS = 2;
 		static_assert(sizeof(ParticleWorkItem) == PARTICLE_WORK_WORDS * sizeof(uint32_t));
 
+		// One burst that starts somewhere else, as `particle-emission.comp` reads it:
+		// its block and generation, its first request and how many, its place, and the
+		// velocity it adds.
+		constexpr uint32_t PARTICLE_BIRTH_WORDS = 10;
+		constexpr uint32_t PARTICLE_BIRTH_PLACED = 1u << 31;
+
 		// How many block tables may be brought up to date in one frame.
 		//
 		// **A fixed budget rather than "however many changed", and the first
@@ -319,8 +329,9 @@ namespace engine::render {
 			// keeps its phase as a cell; the other modes use it as an initial offset.
 			const uint32_t cells = std::min<uint32_t>(block.Frames, effects::FlipbookCells(block.Flipbook));
 			const bool fixed = block.FlipbookPlayback == effects::FlipbookMode::Random;
-			words[PARTICLE_PARAM_FLAGS] =
-				(block.Locked ? 1u : 0u) | (fixed ? 2u : 0u) | (block.FlipbookStartRandom ? 4u : 0u);
+			words[PARTICLE_PARAM_FLAGS] = (block.Locked ? 1u : 0u) | (fixed ? 2u : 0u) |
+										  (block.FlipbookStartRandom ? 4u : 0u) |
+										  (block.AlongVelocity ? 8u : 0u) | (block.Solid ? 16u : 0u);
 			words[PARTICLE_PARAM_CELLS] = cells;
 			words[PARTICLE_PARAM_PLAYBACK] = static_cast<uint32_t>(block.FlipbookPlayback);
 			PutFloat(words, PARTICLE_PARAM_RATE, block.FlipbookRate);
@@ -632,7 +643,28 @@ namespace engine::render {
 		return true;
 	}
 
-	bool Renderer::Impl::ReserveParticleStaging(uint32_t workItems, uint32_t emitters) {
+	uint32_t Renderer::Impl::StageParticleBirths(std::span<const effects::ParticleBirths> births) {
+		ParticlePool &pool = ActiveParticleWorld->Pool;
+		if (births.empty() || pool.BirthStaging == nullptr) return 0;
+		auto *words = static_cast<uint32_t *>(SDL_MapGPUTransferBuffer(Device, pool.BirthStaging, true));
+		if (words == nullptr) return 0;
+		uint32_t rows = 0;
+		for (const effects::ParticleBirths &burst : births) {
+			const effects::ParticleStart &start = burst.Start;
+			if (!burst.Resolved || (!start.Placed && start.Velocity == core::Vector3{})) continue;
+			uint32_t *const row = words + rows++ * PARTICLE_BIRTH_WORDS;
+			row[0] = burst.Block;
+			row[1] = burst.Generation;
+			row[2] = burst.First;
+			row[3] = burst.Count | (start.Placed ? PARTICLE_BIRTH_PLACED : 0u);
+			PutVector(row, 4, start.Position);
+			PutVector(row, 7, start.Velocity);
+		}
+		SDL_UnmapGPUTransferBuffer(Device, pool.BirthStaging);
+		return rows;
+	}
+
+	bool Renderer::Impl::ReserveParticleStaging(uint32_t workItems, uint32_t emitters, uint32_t births) {
 		ParticlePool &Particles = ActiveParticleWorld->Pool;
 		// One shape for each transient upload: a read-only storage buffer and the
 		// transfer beside it, grown in powers of two and never shrunk.
@@ -702,6 +734,14 @@ namespace engine::render {
 				std::max(emitters, 1u),
 				PARTICLE_WORK_WORDS * word,
 				"emission work list"
+			) ||
+			!grow(
+				Particles.Births,
+				Particles.BirthStaging,
+				Particles.BirthCapacity,
+				births,
+				PARTICLE_BIRTH_WORDS * word,
+				"placed births"
 			)) {
 			return false;
 		}
@@ -837,6 +877,7 @@ namespace engine::render {
 				  &Particles.States,
 				  &Particles.Work,
 				  &Particles.EmitWork,
+				  &Particles.Births,
 				  &Particles.Params,
 				  &Particles.Curves,
 				  &Particles.EmitterRuntime,
@@ -852,6 +893,7 @@ namespace engine::render {
 				 {&Particles.StateStaging,
 				  &Particles.WorkStaging,
 				  &Particles.EmitWorkStaging,
+				  &Particles.BirthStaging,
 				  &Particles.ParamStaging,
 				  &Particles.CurveStaging,
 				  &Particles.EmitterRuntimeStaging}) {
@@ -927,7 +969,8 @@ namespace engine::render {
 
 		const uint32_t word = static_cast<uint32_t>(sizeof(uint32_t));
 		const bool upload = Particles.WorkUpdates > 0 || Particles.EmitWorkUpdates > 0 ||
-							Particles.ParamUpdates > 0 || Particles.CurveUpdates > 0;
+							Particles.BirthRows > 0 || Particles.ParamUpdates > 0 ||
+							Particles.CurveUpdates > 0;
 
 		// Changed uploads share one copy pass. All are cycled: this is each
 		// buffer's first touch of the command, so the previous frame's dispatch
@@ -973,6 +1016,14 @@ namespace engine::render {
 				Particles.EmitWorkUpdates * PARTICLE_WORK_WORDS * word,
 				true,
 				RenderCounter::ParticlesEmitWorkUploadBytes
+			);
+			send(
+				Particles.BirthStaging,
+				Particles.Births,
+				0,
+				Particles.BirthRows * PARTICLE_BIRTH_WORDS * word,
+				true,
+				RenderCounter::ParticlesParameterUploadBytes
 			);
 
 			// Each destination is touched once before its scatter pass, so cycling
@@ -1086,10 +1137,18 @@ namespace engine::render {
 				return {false, dispatches};
 			}
 			SDL_BindGPUComputePipeline(pass, ParticleEmit);
-			SDL_GPUBuffer *const reads[2] = {Particles.EmitWork, Particles.Params};
-			SDL_BindGPUComputeStorageBuffers(pass, 0, reads, 2);
+			// A pipeline's buffers are all bound, so any stands in for births there are none of.
+			SDL_GPUBuffer *const reads[3] = {
+				Particles.EmitWork,
+				Particles.Params,
+				Particles.Births != nullptr ? Particles.Births : Particles.EmitWork
+			};
+			SDL_BindGPUComputeStorageBuffers(pass, 0, reads, 3);
 			const float emission[4] = {
-				Particles.Delta, static_cast<float>(Particles.EmitWorkItems), 0.0f, 0.0f
+				Particles.Delta,
+				static_cast<float>(Particles.EmitWorkItems),
+				static_cast<float>(Particles.BirthRows),
+				0.0f
 			};
 			SDL_PushGPUComputeUniformData(command, 0, emission, sizeof(emission));
 			const uint32_t groups = ParticleWorkgroups(Particles.EmitWorkItems);
@@ -1156,9 +1215,11 @@ namespace engine::render {
 			glm::vec4 CameraUp;
 			glm::vec4 CameraForward;
 
-			// x: flipbook side. y: Z offset. z: whether world up is kept.
+			// x: flipbook side. y: Z offset. z: the `effects::ParticleOrientation`.
 			// w: unused, named so the struct's size is stated rather than implied.
 			glm::vec4 Options;
+			// xyz: where the camera is.
+			glm::vec4 Eye;
 		};
 
 		struct ParticleMaterial {
@@ -1195,13 +1256,34 @@ namespace engine::render {
 		// have been moved onto the instance instead - four more bytes a particle,
 		// which is two megabytes a frame at the target count against a handful of
 		// extra draw calls. The draw calls are cheaper.
+		std::strong_ordering CompareParticleMeshes(const ParticleBatch &left, const ParticleBatch &right) {
+			const auto key = [](const ParticleBatch &batch) {
+				const effects::ParticleMesh &mesh = batch.Mesh;
+				return std::tuple{
+					batch.Solid(),
+					mesh.Mesh.Id(),
+					mesh.FarMesh.Id(),
+					mesh.CastShadow,
+					std::bit_cast<uint32_t>(mesh.SpinAxis.X),
+					std::bit_cast<uint32_t>(mesh.SpinAxis.Y),
+					std::bit_cast<uint32_t>(mesh.SpinAxis.Z),
+					std::bit_cast<uint32_t>(mesh.FarDistance),
+					std::bit_cast<uint32_t>(mesh.MaxDistance),
+					std::bit_cast<uint32_t>(mesh.Roughness),
+					std::bit_cast<uint32_t>(mesh.Metalness),
+					std::bit_cast<uint32_t>(batch.Glow)
+				};
+			};
+			return key(left) <=> key(right);
+		}
+
 		bool SameParticleState(const render::ParticleBatch &left, const render::ParticleBatch &right) {
-			return left.Additive == right.Additive && left.WorldUp == right.WorldUp &&
-				   left.SourceWorld == right.SourceWorld && left.SoftParticles == right.SoftParticles &&
-				   left.Texture == right.Texture && left.FlipbookSide == right.FlipbookSide &&
-				   left.ZOffset == right.ZOffset && left.LightEmission == right.LightEmission &&
-				   left.LightInfluence == right.LightInfluence && left.Effect == right.Effect &&
-				   left.Shader == right.Shader;
+			return left.Additive == right.Additive && left.Orientation == right.Orientation &&
+				   CompareParticleMeshes(left, right) == 0 && left.SourceWorld == right.SourceWorld &&
+				   left.SoftParticles == right.SoftParticles && left.Texture == right.Texture &&
+				   left.FlipbookSide == right.FlipbookSide && left.ZOffset == right.ZOffset &&
+				   left.LightEmission == right.LightEmission && left.LightInfluence == right.LightInfluence &&
+				   left.Effect == right.Effect && left.Shader == right.Shader;
 		}
 	}
 
@@ -1255,6 +1337,7 @@ namespace engine::render {
 			Particles.WorkUpdates = 0;
 			Particles.EmitWorkItems = 0;
 			Particles.EmitWorkUpdates = 0;
+			Particles.BirthRows = 0;
 			Particles.ParamUpdates = 0;
 			Particles.CurveUpdates = 0;
 			ActiveParticleWorld->PreparedFrame = FrameCounter;
@@ -1318,6 +1401,7 @@ namespace engine::render {
 		if (!refresh) {
 			Particles.WorkUpdates = 0;
 			Particles.EmitWorkUpdates = 0;
+			Particles.BirthRows = 0;
 			Particles.ParamUpdates = 0;
 			Particles.CurveUpdates = 0;
 			Particles.Delta = 0.0f;
@@ -1338,6 +1422,7 @@ namespace engine::render {
 		}
 		Particles.WorkUpdates = 0;
 		Particles.EmitWorkUpdates = 0;
+		Particles.BirthRows = 0;
 		Particles.ParamUpdates = 0;
 		Particles.CurveUpdates = 0;
 
@@ -1373,6 +1458,7 @@ namespace engine::render {
 					ParticleOrder.begin(), ParticleOrder.end(), [batches](uint32_t left, uint32_t right) {
 						const render::ParticleBatch &a = batches[left];
 						const render::ParticleBatch &b = batches[right];
+						if (const auto order = CompareParticleMeshes(a, b); order != 0) return order < 0;
 						if (a.Additive != b.Additive) {
 							return !a.Additive;
 						}
@@ -1400,7 +1486,7 @@ namespace engine::render {
 						if (a.Shader != b.Shader) {
 							return a.Shader.Id() < b.Shader.Id();
 						}
-						return static_cast<int>(a.WorldUp) < static_cast<int>(b.WorldUp);
+						return a.Orientation < b.Orientation;
 					}
 				);
 			}
@@ -1428,7 +1514,11 @@ namespace engine::render {
 			!ReserveParticleTables(view.ParticleBlocks, command)) {
 			return {};
 		}
-		if (!ReserveParticleStaging(total, static_cast<uint32_t>(batches.size()))) {
+		if (!ReserveParticleStaging(
+				total,
+				static_cast<uint32_t>(batches.size()),
+				static_cast<uint32_t>(view.ParticleBirths.size())
+			)) {
 			return {};
 		}
 
@@ -1558,6 +1648,14 @@ namespace engine::render {
 						batch.Spawn->Lifetime.Maximum,
 						Particles.SimulatedSeconds
 					);
+					// The bounds are the emitter's, and these are not born there.
+					for (const effects::ParticleBirths &burst : view.ParticleBirths)
+						if (burst.Resolved && burst.Block == batch.Index &&
+							burst.Generation == block.Generation)
+							record.CullableAfter = std::max(
+								record.CullableAfter,
+								Particles.SimulatedSeconds + double{batch.Spawn->Lifetime.Maximum}
+							);
 				}
 
 				if (rebuildLayout) {
@@ -1628,6 +1726,7 @@ namespace engine::render {
 			SDL_UnmapGPUTransferBuffer(Device, Particles.WorkStaging);
 			SDL_UnmapGPUTransferBuffer(Device, Particles.EmitWorkStaging);
 		}
+		Particles.BirthRows = refreshResident ? StageParticleBirths(view.ParticleBirths) : 0;
 		if (refreshResident) {
 			SDL_UnmapGPUTransferBuffer(Device, Particles.ParamStaging);
 			SDL_UnmapGPUTransferBuffer(Device, Particles.CurveStaging);
@@ -1760,6 +1859,7 @@ namespace engine::render {
 		// `scene::NormalOf` states. Taken here rather than negated in the shader,
 		// so the convention lives in one place.
 		uniforms.CameraForward = axis(0.0f, 0.0f, -1.0f);
+		uniforms.Eye = {eye.Position.X, eye.Position.Y, eye.Position.Z, 1.0f};
 
 		SDL_GPUBufferBinding vertexBinding{};
 		vertexBinding.buffer = ActiveParticleWorld->Buffer;
@@ -1848,11 +1948,13 @@ namespace engine::render {
 		for (size_t groupIndex = 0; groupIndex < ParticleGroups.size(); groupIndex++) {
 			const ParticleGroup &group = ParticleGroups[groupIndex];
 			const ParticleDrawGroup &plan = particleWorld.DrawGroups[groupIndex];
+			const render::ParticleBatch &state = batches[group.Batch];
+			// Drawn with the surfaces already, by `DrawMeshParticles`.
+			if (state.Solid()) continue;
 			culled += plan.Culled;
 			if (plan.RunCount == 0) {
 				continue;
 			}
-			const render::ParticleBatch &state = batches[group.Batch];
 
 			// **Bound once per pipeline rather than once per group**, which the
 			// sort is what makes possible: every blended group precedes every
@@ -1886,7 +1988,7 @@ namespace engine::render {
 			uniforms.Options = glm::vec4{
 				state.FlipbookSide <= 0.0f ? 1.0f : state.FlipbookSide,
 				state.ZOffset,
-				state.WorldUp ? 1.0f : 0.0f,
+				static_cast<float>(state.Orientation),
 				0.0f,
 			};
 			SDL_PushGPUVertexUniformData(command, 0, &uniforms, sizeof(uniforms));

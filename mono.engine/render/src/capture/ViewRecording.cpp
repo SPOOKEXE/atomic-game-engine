@@ -13,6 +13,7 @@
 #include "foliage/FoliageDevice.hpp"
 #include "portal/WormholeLens.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
+#include "upscale/TemporalViews.hpp"
 #include "water/WaterGpu.hpp"
 
 #include <engine/assets/Builtin.hpp>
@@ -31,6 +32,7 @@
 #include <algorithm>
 #include <bit>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <limits>
 #include <sstream>
@@ -162,6 +164,7 @@ namespace engine::render {
 
 		SignContent();
 		if (!OpenTarget()) return ViewStart::Abandoned;
+		OpenTemporalView();
 		SelectRows();
 		if (!AcceptSurfaces()) return ViewStart::Abandoned;
 		const core::AABB worldBounds = RunEntityNodes();
@@ -223,6 +226,71 @@ namespace engine::render {
 			Prepared.Damage.Scene = true;
 			Prepared.Damage.Environment = true;
 		}
+	}
+
+	void ViewPreparation::OpenTemporalView() {
+		const UpscalePlan &plan = Prepared.Pipeline->Upscale;
+		if (!plan.History) {
+			if (State->Temporal) State->Temporal->Release(Input.TargetSlot);
+			return;
+		}
+		if (!State->Temporal) State->Temporal = std::make_shared<TemporalResources>(*State);
+		State->Temporal->ReleaseIdle();
+		TemporalView &view = State->Temporal->At(Input.TargetSlot);
+		const TemporalIdentity identity{
+			.World = Input.World,
+			.WorldName = Input.Source->WorldName,
+			.Pipeline = Prepared.Pipeline->Name,
+			.PipelineRevision = Prepared.Pipeline->Revision,
+			.Camera = Input.Source->CameraTemporalId,
+			.SceneWidth = Prepared.SceneWidth,
+			.SceneHeight = Prepared.SceneHeight,
+			.OutputWidth = Prepared.OutputWidth,
+			.OutputHeight = Prepared.OutputHeight,
+		};
+		// A frame that was recorded and never submitted left nothing to go on from.
+		if (view.Recording || view.Identity != identity || Input.Source->CameraCut ||
+			IsCameraCut(view.Camera, Input.CameraFrame))
+			view.Ready = false;
+		view.Recording = false;
+		view.Identity = identity;
+		view.LastFrame = State->FrameCounter;
+		Prepared.Temporal = &view;
+
+		// Twice round the jitter after the last change, and then the picture rests.
+		const uint32_t settle = plan.Temporal ? 2 * JitterPhases(plan.Scale) : 1;
+		if (Prepared.Damage.Scene || !view.Ready) {
+			Prepared.Damage.Scene = true;
+			view.Settle = settle;
+		} else if (view.Settle > 0) {
+			Prepared.Damage.Scene = true;
+			view.Settle--;
+		}
+	}
+
+	void ViewPreparation::JitterCamera() {
+		Prepared.OutputMatrices = Prepared.Matrices;
+		TemporalView *const view = Prepared.Temporal;
+		if (view == nullptr || !Prepared.Damage.Scene) return;
+		if (!view->Ready) view->Phase = 0;
+		view->Recording = true;
+		view->Command = GpuCommandIdentity(Live.Command);
+		view->Phase++;
+		view->PreviousViewProjection = view->Ready ? view->ViewProjection : Prepared.Matrices.ViewProjection;
+		view->PreviousCamera = view->Ready ? view->Camera : Input.CameraFrame;
+		view->PreviousJitter = view->Jitter;
+		view->SinceLast = std::clamp(static_cast<float>(State->AnimationSeconds - view->Seconds), 0.0f, 1.0f);
+		view->Seconds = State->AnimationSeconds;
+		view->ViewProjection = Prepared.Matrices.ViewProjection;
+		view->Camera = Input.CameraFrame;
+		view->Jitter = glm::vec2{0.0f};
+		const UpscalePlan &plan = Prepared.Pipeline->Upscale;
+		if (!plan.Temporal) return;
+		view->Jitter = JitterOf(view->Phase % JitterPhases(plan.Scale));
+		Prepared.Matrices.Projection = JitterProjection(
+			Prepared.Matrices.Projection, view->Jitter, Prepared.SceneWidth, Prepared.SceneHeight
+		);
+		Prepared.Matrices.ViewProjection = Prepared.Matrices.Projection * Prepared.Matrices.View;
 	}
 
 	bool ViewPreparation::OpenTarget() {
@@ -341,8 +409,11 @@ namespace engine::render {
 			State->EnsureScene(0, 0);
 		}
 
-		Prepared.SceneWidth = Prepared.Offscreen ? Input.Target->Width : Prepared.Width;
-		Prepared.SceneHeight = Prepared.Offscreen ? Input.Target->Height : Prepared.Height;
+		Prepared.OutputWidth = Prepared.Offscreen ? Input.Target->Width : Prepared.Width;
+		Prepared.OutputHeight = Prepared.Offscreen ? Input.Target->Height : Prepared.Height;
+		const float viewScale = Prepared.Pipeline->Upscale.Scale;
+		Prepared.SceneWidth = graph::ScaledExtent(Prepared.OutputWidth, viewScale);
+		Prepared.SceneHeight = graph::ScaledExtent(Prepared.OutputHeight, viewScale);
 
 		// **What the pass is drawing *onto*, which is not what it draws.** An
 		// offscreen target is allocated in blocks, so the attachment is at least
@@ -351,6 +422,11 @@ namespace engine::render {
 		// `SCENE_TARGET_BLOCK`.
 		Prepared.TargetWidth = Prepared.Offscreen ? State->SlotAt(Input.TargetSlot).Width : Prepared.Width;
 		Prepared.TargetHeight = Prepared.Offscreen ? State->SlotAt(Input.TargetSlot).Height : Prepared.Height;
+		// A smaller scene has attachments of its own, block-rounded in proportion.
+		Prepared.TargetWidth =
+			std::max(Prepared.SceneWidth, graph::ScaledExtent(Prepared.TargetWidth, viewScale));
+		Prepared.TargetHeight =
+			std::max(Prepared.SceneHeight, graph::ScaledExtent(Prepared.TargetHeight, viewScale));
 
 		{
 			// Nothing at all on a steady window, and a texture allocation on the
@@ -561,8 +637,8 @@ namespace engine::render {
 										 ? scene::ResolveSurfaceCamera(behaviourFrame, *source.Projection)
 										 : scene::ResolveCamera(behaviourFrame, Input.Camera, cameraAspect);
 		State->ActiveDataCaptureSource.ProjectionAvailable = true;
-		State->ActiveDataCaptureSource.Width = Prepared.SceneWidth;
-		State->ActiveDataCaptureSource.Height = Prepared.SceneHeight;
+		State->ActiveDataCaptureSource.Width = Prepared.OutputWidth;
+		State->ActiveDataCaptureSource.Height = Prepared.OutputHeight;
 		for (size_t column = 0; column < 4; ++column)
 			for (size_t row = 0; row < 4; ++row)
 				State->ActiveDataCaptureSource.Projection[column * 4 + row] =
@@ -571,17 +647,27 @@ namespace engine::render {
 			State->DataCaptureSources.resize(Input.TargetSlot + 1);
 		}
 		State->DataCaptureSources[Input.TargetSlot] = State->ActiveDataCaptureSource;
+		JitterCamera();
 		if (CaptureSurfaces) {
+			// What the frame's document says of the pictures this view needs: a view
+			// with a capture budget is drawn for a portal.
+			const graph::RecursionSettings &stated = Prepared.Pipeline->Recursion[static_cast<size_t>(
+				source.SurfaceBudget ? graph::RecursionSource::Portal : graph::RecursionSource::Mirror
+			)];
+			const uint32_t bounces = stated.Depth != 0 ? stated.Depth : State->SurfaceBounces;
 			const auto budget = source.SurfaceBudget.value_or(
 				View::SurfaceCaptureBudget{
-					std::max(Prepared.CaptureLevels, std::max(1u, State->SurfaceBounces)), UINT64_MAX
+					std::max(Prepared.CaptureLevels, std::max(1u, bounces)), UINT64_MAX
 				}
 			);
 			Prepared.CaptureLevels = budget.Depth;
-			// An explicit capture budget owns the whole path. Otherwise the
-			// authored mirror count must not inherit the default capture depth.
-			MirrorDepth = source.SurfaceBudget || State->SurfaceBounces == 0 ? MAX_CAPTURE_DEPTH
-																			 : State->SurfaceBounces;
+			// An explicit capture budget owns the whole path unless the document
+			// stops it sooner. Otherwise the authored mirror count must not inherit
+			// the default capture depth.
+			const uint32_t levels = source.SurfaceBudget ? stated.Depth : bounces;
+			MirrorDepth = levels == 0 ? MAX_CAPTURE_DEPTH : levels;
+			CaptureScale = stated.Scale;
+			CapturePixels = stated.Pixels;
 			const uint64_t capturePixels = budget.Pixels;
 			// What each root slot holds now, so a mirror's screen-sized capture
 			// keeps its size inside the hysteresis band instead of reallocating.
@@ -594,12 +680,14 @@ namespace engine::render {
 				.Frame = behaviourFrame,
 				.Projection = Prepared.BehaviourMatrices.Projection,
 				.PixelBudget = capturePixels,
-				.Width = Prepared.SceneWidth,
-				.Height = Prepared.SceneHeight,
+				.Width = Prepared.OutputWidth,
+				.Height = Prepared.OutputHeight,
 				.Depth = budget.Depth,
 				.MirrorDepth = MirrorDepth,
 				.RootLimit = State->SurfaceLimit,
-				.Held = heldExtents
+				.Held = heldExtents,
+				.Scale = CaptureScale,
+				.PixelGoal = CapturePixels,
 			};
 			const uint64_t captureSignature = SurfaceCaptureSignature(keyedCaptureRequest);
 			if (bank.CaptureCache.NeedsRefresh(captureSignature)) {
@@ -915,9 +1003,9 @@ namespace engine::render {
 		// Capture weather runs compute passes over a whole capture texture
 		// after its render pass (`RecordCaptureWeather`), so while it shows,
 		// every capture keeps a texture of its own.
-		Prepared.AtlasCaptures = CaptureSurfaces &&
-								 !ViewRecording::CaptureWeatherVisible(Owner.CurrentLighting()) &&
-								 State->EnsureCaptureClearPipeline();
+		Prepared.AtlasCaptures =
+			CaptureSurfaces && !ViewRecording::CaptureWeatherVisible(Owner.CurrentLighting()) &&
+			!Recording.CaptureSkyFallback(Owner.CurrentLighting()) && State->EnsureCaptureClearPipeline();
 		{
 			ENGINE_PROFILE_CAT("ensure surfaces", core::ProfileCategory::Portals);
 
@@ -994,6 +1082,8 @@ namespace engine::render {
 			Prepared.SurfaceSignature =
 				scene::MixSignature(Prepared.SurfaceSignature, Prepared.CaptureLevels);
 			Prepared.SurfaceSignature = scene::MixSignature(Prepared.SurfaceSignature, MirrorDepth);
+			Prepared.SurfaceSignature = MixFloat(Prepared.SurfaceSignature, CaptureScale);
+			Prepared.SurfaceSignature = scene::MixSignature(Prepared.SurfaceSignature, CapturePixels);
 
 			for (size_t index = 0; index < Prepared.AcceptedCount; index++) {
 				Prepared.SurfaceSignature =
@@ -1004,6 +1094,8 @@ namespace engine::render {
 					MixFloat(Prepared.SurfaceSignature, Prepared.Accepted[index].ImageOpacity);
 			}
 
+			// The sky is made after this, so a changed one is seen a frame later.
+			const uint64_t sky = State->EnvironmentSignature(Live.Command, bank.Sky);
 			for (size_t index = 0; index < Prepared.AcceptedCount; index++) {
 				Impl::SurfaceSlotState &state = bank.Surfaces[Prepared.Accepted[index].Index];
 
@@ -1030,8 +1122,8 @@ namespace engine::render {
 				// A present stream must refresh even while geometry and camera are still.
 				const bool liveStream = Input.GameInterfaceHook != nullptr || !Input.Particles.empty() ||
 										!Input.RibbonRuns.empty();
-				const bool changed =
-					!state.Ready || state.Signature != Prepared.SurfaceSignature || liveStream;
+				const bool changed = !state.Ready || state.Signature != Prepared.SurfaceSignature ||
+									 state.Sky != sky || liveStream;
 				const bool due =
 					DueToDraw(state.Drawn, Prepared.Accepted[index].View->FPS, Prepared.FrameSeconds);
 
@@ -1303,7 +1395,8 @@ namespace engine::render {
 		{
 			ENGINE_PROFILE_CAT("prepare particles", core::ProfileCategory::Particles);
 			State->Recorder.BeginStage();
-			const bool effectsVisible = Recording.GraphEnabled(core::Name("transparent")) ||
+			const bool effectsVisible = Recording.GraphEnabled(core::Name("particle-meshes")) ||
+										Recording.GraphEnabled(core::Name("transparent")) ||
 										Recording.GraphEnabled(core::Name("transparent-layer"));
 			const Impl::ParticlePreparation prepared =
 				effectsVisible ? State->PrepareParticles(source, Live.Command, Live.TimingSlot)
@@ -1348,7 +1441,9 @@ namespace engine::render {
 							   (Prepared.ReflectedCasters > 0 || Prepared.SurfaceCasters > 0);
 		const bool plantsCast = State->Foliage != nullptr && (State->Foliage->Draws(FoliageEye::SunNear) ||
 															  State->Foliage->Draws(FoliageEye::SunFar));
-		Prepared.HaveShadow = Recording.GraphEnabled(core::Name("shadow")) && (partsCast || plantsCast) &&
+		const bool particlesCast = Prepared.ParticleCount > 0 && State->HasMeshParticles(true);
+		Prepared.HaveShadow = Recording.GraphEnabled(core::Name("shadow")) &&
+							  (partsCast || plantsCast || particlesCast) &&
 							  State->EnsureShadow(Prepared.Pipeline->Formats.Shadow);
 
 		Prepared.CurrentLighting = Owner.CurrentLighting();
@@ -1469,7 +1564,7 @@ namespace engine::render {
 			const graph::ResourceDesc *resource =
 				Prepared.Pipeline->Graph.FindResourceDesc(node->Writes[output]);
 			if (resource != nullptr) {
-				resource->Resolve(Prepared.SceneWidth, Prepared.SceneHeight, outWidth, outHeight);
+				resource->Resolve(Prepared.OutputWidth, Prepared.OutputHeight, outWidth, outHeight);
 			}
 		};
 		Impl::PbrDimensions &sizes = Prepared.PbrDimensions;
@@ -1633,8 +1728,9 @@ namespace engine::render {
 		Prepared.LensGroupCount = 0;
 		size_t lensCount = 0;
 		Prepared.LensPassData = {};
-		Prepared.LensPassData.ViewProjection = Prepared.Matrices.ViewProjection;
-		Prepared.LensPassData.InverseViewProjection = Prepared.Uniforms.InverseViewProjection;
+		// Lenses bend the finished scene, after any upscale.
+		Prepared.LensPassData.ViewProjection = Prepared.OutputMatrices.ViewProjection;
+		Prepared.LensPassData.InverseViewProjection = glm::inverse(Prepared.OutputMatrices.ViewProjection);
 		Prepared.LensPassData.Target = Prepared.Uniforms.Target;
 		Prepared.LensPassData.Eye = Prepared.Uniforms.Eye;
 		Prepared.LensPassData.CameraDepth = Prepared.Uniforms.CameraDepth;
@@ -1684,6 +1780,11 @@ namespace engine::render {
 		};
 		Prepared.SceneScissor =
 			SDL_Rect{0, 0, static_cast<int>(Prepared.SceneWidth), static_cast<int>(Prepared.SceneHeight)};
+
+		// Half a level past the drawn size, because the frames that are added up
+		// hold more detail than the view's own size does.
+		const UpscalePlan &upscale = Prepared.Pipeline->Upscale;
+		State->MaterialMipBias = upscale.Temporal ? std::log2(upscale.Scale) - 0.5f : 0.0f;
 
 		Live.Sampler = State->SurfaceSampler;
 		Prepared.DepthBindings = {SDL_GPUTextureSamplerBinding{Live.DepthTarget.texture, Live.Sampler}};

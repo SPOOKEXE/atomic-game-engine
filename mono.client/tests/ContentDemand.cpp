@@ -18,6 +18,7 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/Particles.hpp>
+#include <engine/effects/ProjectedDecals.hpp>
 #include <engine/effects/Registration.hpp>
 #include <engine/effects/Ribbon.hpp>
 #include <engine/gui/Components.hpp>
@@ -27,6 +28,7 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
+#include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
 #include <engine/scene/environment/Atmosphere.hpp>
 #include <engine/scene/lod/LevelOfDetail.hpp>
@@ -89,6 +91,10 @@ TEST_CASE("every place content can be named is collected", "[client][contentdema
 	engine::effects::ParticleEmitter spark;
 	spark.Texture = Name("spark.atex");
 	store.Set(emitter, spark);
+	engine::effects::ParticleMesh shard;
+	shard.Mesh = Name("shard.amesh");
+	shard.FarMesh = Name("shard-far.amesh");
+	store.Set(emitter, shard);
 
 	const Entity beam = store.Create();
 	engine::effects::Beam bolt;
@@ -104,6 +110,15 @@ TEST_CASE("every place content can be named is collected", "[client][contentdema
 	engine::effects::Decal sign;
 	sign.Image = Name("sign.atex");
 	store.Set(decal, sign);
+
+	const Entity scorch = store.Create();
+	engine::effects::ProjectedDecal burn;
+	burn.ColourMap = Name("burn.atex");
+	burn.NormalMap = Name("burn-normal.atex");
+	burn.RoughnessMap = Name("burn-roughness.atex");
+	burn.MetalnessMap = Name("burn-metalness.atex");
+	burn.EmissiveMap = Name("burn-emissive.atex");
+	store.Set(scorch, burn);
 
 	const Entity texture = store.Create();
 	engine::effects::Texture tiles;
@@ -143,10 +158,17 @@ TEST_CASE("every place content can be named is collected", "[client][contentdema
 	CHECK(Holds(wanted, "label-hover.atex"));
 	CHECK(Holds(wanted, "label-pressed.atex"));
 	CHECK(Holds(wanted, "spark.atex"));
+	CHECK(Holds(wanted, "shard.amesh"));
+	CHECK(Holds(wanted, "shard-far.amesh"));
 	CHECK(Holds(wanted, "bolt.atex"));
 	CHECK(Holds(wanted, "swoosh.atex"));
 	CHECK(Holds(wanted, "sign.atex"));
 	CHECK(Holds(wanted, "tiles.atex"));
+	CHECK(Holds(wanted, "burn.atex"));
+	CHECK(Holds(wanted, "burn-normal.atex"));
+	CHECK(Holds(wanted, "burn-roughness.atex"));
+	CHECK(Holds(wanted, "burn-metalness.atex"));
+	CHECK(Holds(wanted, "burn-emissive.atex"));
 
 	CHECK(Holds(wanted, "model.amesh"));
 	CHECK(Holds(wanted, "oak.amat"));
@@ -453,6 +475,18 @@ TEST_CASE(
 	client::CollectWantedContent(store, wanted);
 	CHECK(Holds(wanted, "replacement.ashader"));
 	CHECK_FALSE(Holds(wanted, "material.ashader"));
+}
+
+TEST_CASE("a material graph's bake joins content demand", "[client][contentdemand]") {
+	Store store = Fresh("contentdemand.baked-graph");
+	const auto graph = store.Create();
+	const auto before = client::WantedContentRevision(store);
+	store.Set(graph, engine::scene::BakedShader{Name("Dissolve.ashader")});
+	CHECK(client::WantedContentRevision(store) != before);
+	std::vector<Name> wanted;
+	client::CollectWantedContent(store, wanted);
+	REQUIRE(wanted.size() == 1);
+	CHECK(Holds(wanted, "Dissolve.ashader"));
 }
 
 TEST_CASE("mesh submesh image references survive reconstruction of demand", "[client][contentdemand]") {

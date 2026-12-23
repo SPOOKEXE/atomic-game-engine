@@ -878,6 +878,11 @@ namespace engine::scene::part_detail {
 		for (const std::string_view property :
 			 {"CameraSubject",
 			  "CameraType",
+			  "Projection",
+			  "OrthographicSize",
+			  "ObliqueAngle",
+			  "ObliqueDepth",
+			  "ObliqueDistance",
 			  "CameraSubjectAutomatic",
 			  "NearPlaneZ",
 			  "FarPlaneZ",
@@ -886,7 +891,8 @@ namespace engine::scene::part_detail {
 			  "ImageWidth",
 			  "ImageHeight"})
 			TagProperty(cameraClass, property, "Camera");
-		for (const std::string_view property : {"RenderFeatureEnableMask", "RenderFeatureDisableMask"})
+		for (const std::string_view property :
+			 {"RenderFeatureEnableMask", "RenderFeatureDisableMask", "ShowTags", "HideTags"})
 			TagProperty(cameraClass, property, "Rendering");
 		TagProperty(cameraClass, "SurfaceSize", "Geometry");
 		TagProperty(surfaceCameraClass, "ImageTransparency", "Appearance");

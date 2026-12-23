@@ -259,6 +259,10 @@ namespace engine::scene::part_detail {
 	PropertyDescriptor HumanoidRootPartProperty();
 	PropertyDescriptor CameraSubjectProperty();
 	PropertyDescriptor CameraTypeProperty();
+	PropertyDescriptor CameraProjectionProperty();
+	PropertyDescriptor ObliqueAngleProperty();
+	PropertyDescriptor ShowTagsProperty();
+	PropertyDescriptor HideTagsProperty();
 	PropertyDescriptor CameraSubjectAutomaticProperty();
 	PropertyDescriptor FieldOfViewProperty();
 	PropertyDescriptor ViewportSizeProperty();

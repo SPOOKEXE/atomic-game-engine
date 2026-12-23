@@ -23,16 +23,19 @@ namespace engine::render {
 		constexpr float FOLIAGE_SHADOW_REACH = 512.0f;
 		// Steps the fitted box follows the eye in, so the far map holds still.
 		constexpr float FOLIAGE_SHADOW_STEP = 64.0f;
+
+		// A projection's vertical scale against one of 70 degrees, so zooming in
+		// brings detail.
+		float FoliageLens(float scale) {
+			return 1.0f / std::max(std::abs(scale) * std::tan(glm::radians(35.0f)), 1e-3f);
+		}
 	}
 
 	void ViewRecording::RegisterFoliageNodes(ContextNodeTable<ViewRecording> &frameNodes) {
 		frameNodes.Set(core::Name("foliage"), &ViewRecording::RecordNodeFoliage);
 	}
 
-	bool ViewRecording::RecordNodeFoliage(const graph::RunContext &context) {
-		if (State->Foliage == nullptr || !State->Foliage->Draws(FoliageEye::Camera)) return true;
-		ENGINE_PROFILE_CAT("draw foliage", core::ProfileCategory::Render);
-		EnterNamedPass(context.Name);
+	SDL_GPURenderPass *ViewRecording::OpenSurfacePass(TargetFormats &formats) {
 		Live.EmptyGBufferNormals = false;
 		Live.EmptyHardwareDepth = nullptr;
 		Impl::PbrSlot &pbr = *Prepared.Pbr;
@@ -47,12 +50,12 @@ namespace engine::render {
 			&pbr.MeshUv,
 		};
 		std::array<SDL_GPUColorTargetInfo, planes.size()> targets{};
-		std::array<SDL_GPUTextureFormat, planes.size()> formats{};
+		std::array<SDL_GPUTextureFormat, planes.size()> stored{};
 		for (size_t plane = 0; plane < planes.size(); ++plane) {
 			targets[plane].texture = planes[plane]->Texture;
 			targets[plane].load_op = SDL_GPU_LOADOP_LOAD;
 			targets[plane].store_op = SDL_GPU_STOREOP_STORE;
-			formats[plane] = planes[plane]->Format;
+			stored[plane] = planes[plane]->Format;
 		}
 		SDL_GPUDepthStencilTargetInfo depth = Live.DepthTarget;
 		depth.load_op = SDL_GPU_LOADOP_LOAD;
@@ -61,21 +64,73 @@ namespace engine::render {
 		SDL_GPURenderPass *const pass =
 			SDL_BeginGPURenderPass(Live.Command, targets.data(), Uint32(targets.size()), &depth);
 		if (pass == nullptr) {
-			ENGINE_ERROR("foliage: SDL_BeginGPURenderPass: {}", SDL_GetError());
-			return false;
+			ENGINE_ERROR("surface images: SDL_BeginGPURenderPass: {}", SDL_GetError());
+			return nullptr;
 		}
 		SDL_SetGPUViewport(pass, &Prepared.SceneViewport);
 		SDL_SetGPUScissor(pass, &Prepared.SceneScissor);
+		formats = PackTargetFormats(stored, Live.DepthFormat);
+		return pass;
+	}
+
+	bool ViewRecording::RecordNodeFoliage(const graph::RunContext &context) {
+		if (State->Foliage == nullptr || !State->Foliage->Draws(FoliageEye::Camera)) return true;
+		ENGINE_PROFILE_CAT("draw foliage", core::ProfileCategory::Render);
+		EnterNamedPass(context.Name);
+		TargetFormats formats;
+		SDL_GPURenderPass *const pass = OpenSurfacePass(formats);
+		if (pass == nullptr) return false;
 		Result.DrawCalls += State->Foliage->Draw(
-			*State,
-			Live.Command,
-			pass,
-			FoliageEye::Camera,
-			Prepared.Matrices.ViewProjection,
-			PackTargetFormats(formats, Live.DepthFormat)
+			*State, Live.Command, pass, FoliageEye::Camera, Prepared.Matrices.ViewProjection, formats
 		);
 		SDL_EndGPURenderPass(pass);
 		return true;
+	}
+
+	FoliageLook ViewRecording::FoliagePictureLook(
+		const glm::mat4 &viewProjection, const core::Vector3 &eye, float scale, uint32_t height
+	) const {
+		FoliageLook look;
+		look.Used = true;
+		look.ViewProjection = viewProjection;
+		look.Eye = eye;
+		// A small picture of a plant is as coarse as a small plant.
+		look.Lens = FoliageLens(scale) * float(Prepared.SceneHeight) / float(std::max(height, 1u));
+		return look;
+	}
+
+	void ViewRecording::PrepareFoliagePictures(std::span<const FoliageLook> looks) {
+		if (State->Foliage == nullptr || !GraphEnabled(core::Name("foliage"))) return;
+		State->Foliage->PreparePictures(*State, Live.Command, *Input.Source, looks);
+	}
+
+	void ViewRecording::DrawFoliagePicture(
+		SDL_GPURenderPass *pass, size_t picture, const LightingUniforms &lighting, const FrameUniforms &frame
+	) {
+		if (State->Foliage == nullptr || !State->Foliage->DrawsPicture(picture)) return;
+		const TargetFormats formats = State->ActiveFormats;
+		const auto *const clouds = State->WeatherFieldOf(Input.World, Prepared.Pipeline->Name);
+		const auto *const cloudLight = clouds != nullptr && lighting.CloudShadow.Receiver.w != 0.0f
+										   ? clouds->Shadows.LightingFor(Live.Command)
+										   : nullptr;
+		LightingUniforms lit = lighting;
+		lit.CloudShadow = cloudLight != nullptr ? *cloudLight : WeatherShadowLightingUniforms{};
+		FoliagePictureLight light;
+		light.SunViewProjection = Prepared.LightViewProjection;
+		light.Lighting = &lit;
+		light.Samplers.fill({State->FallbackTexture, State->SurfaceSampler});
+		const ShadowBinding shadow = ShadowBindings();
+		light.Samplers[0] = {shadow.Texture, shadow.Sampler};
+		if (State->BeamTexture != nullptr) light.Samplers[3] = {State->BeamTexture, shadow.Sampler};
+		light.Samplers[15] = {
+			cloudLight != nullptr && clouds->Shadows.Texture != nullptr ? clouds->Shadows.Texture
+																		: State->FallbackTexture,
+			State->WeatherSampler
+		};
+		Result.DrawCalls += State->Foliage->DrawPicture(*State, Live.Command, pass, picture, light, formats);
+		State->ActivePipeline = {};
+		PrimeScenePass(pass, Prepared.SceneLights, WorldColourTarget::Hdr, formats);
+		SDL_PushGPUVertexUniformData(Live.Command, 0, &frame, sizeof(frame));
 	}
 
 	bool ViewRecording::RecordFarFoliageShadow(const AtlasQuadrant &region) {
@@ -128,11 +183,16 @@ namespace engine::render {
 		FoliageLook &camera = frame.Looks[size_t(FoliageEye::Camera)];
 		camera.Used = drawn;
 		camera.ViewProjection = Prepared.BehaviourMatrices.ViewProjection;
+		camera.Eye = Input.VisibilityCameraFrame.Position;
+		camera.Lens = FoliageLens(Prepared.BehaviourMatrices.Projection[1][1]);
 		const bool shadowed = drawn && Recording.GraphEnabled(core::Name("shadow"));
 		FoliageLook &nearSun = frame.Looks[size_t(FoliageEye::SunNear)];
 		nearSun = {
 			.Used = shadowed,
 			.ViewProjection = Prepared.LightViewProjection,
+			.Eye = camera.Eye,
+			.Lens = camera.Lens,
+			.Casts = true,
 			.Ends = false,
 			.Skip = 1,
 			.Fades = false,
@@ -141,14 +201,13 @@ namespace engine::render {
 		farSun = {
 			.Used = shadowed && Prepared.SunCascade,
 			.ViewProjection = Prepared.FarLightViewProjection,
+			.Eye = camera.Eye,
+			.Lens = camera.Lens,
+			.Casts = true,
 			.Ends = false,
 			.Skip = scene::FOLIAGE_LODS,
 			.Fades = false,
 		};
-		frame.Eye = Input.VisibilityCameraFrame.Position;
-		// The lens against one of 70 degrees, so zooming in brings detail.
-		const float zoom = Prepared.BehaviourMatrices.Projection[1][1];
-		frame.Lens = 1.0f / std::max(std::abs(zoom) * std::tan(glm::radians(35.0f)), 1e-3f);
 		const scene::Clouds &clouds = Owner.CurrentLighting().EnvironmentState.CloudLayer;
 		const glm::vec2 drift(clouds.WindDirection.X, clouds.WindDirection.Y);
 		const float length = glm::length(drift);

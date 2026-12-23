@@ -50,6 +50,15 @@ namespace engine::render {
 		// False has already ended the view.
 		bool OpenTarget();
 
+		// Opens the view's history when its pipeline keeps one, starting it over
+		// after a cut, and damages a still scene while its picture is still being
+		// built up.
+		void OpenTemporalView();
+
+		// Keeps the camera as it is for what is drawn after an `upscale` node, and
+		// moves the one the scene is drawn with inside a pixel.
+		void JitterCamera();
+
 		// Drops the rows whose mesh is not resident and those hidden by distance.
 		void SelectRows();
 
@@ -96,7 +105,7 @@ namespace engine::render {
 		void BindSamplers();
 
 		float CameraAspect() const {
-			return static_cast<float>(Prepared.SceneWidth) / static_cast<float>(Prepared.SceneHeight);
+			return static_cast<float>(Prepared.OutputWidth) / static_cast<float>(Prepared.OutputHeight);
 		}
 
 		ViewRecording &Recording;
@@ -111,5 +120,8 @@ namespace engine::render {
 		// may cross; `AcceptSurfaces` decides both.
 		bool CaptureSurfaces = false;
 		uint32_t MirrorDepth = 0;
+		// The frame's `graph::RecursionSettings` for the captures of this view.
+		float CaptureScale = 1.0f;
+		uint64_t CapturePixels = 0;
 	};
 }

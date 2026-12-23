@@ -39,6 +39,7 @@
 #include <vector>
 
 namespace engine::script {
+	struct HostRole;
 	struct InstanceMethod;
 
 	// `Enum.WebSocketState`, in its order.
@@ -82,25 +83,20 @@ namespace engine::script {
 	//     for (entity : sockets.TakeRetired(store)) forget and destroy it
 	class WebSockets {
 	  public:
-		// Whom a new socket belongs to.
-		struct Owner {
-			// The script that asked. The socket closes when it stops.
-			ecs::Entity Source;
-			// Whether its instance is this client's own rather than the world's.
-			bool Local = false;
-		};
-
-		// Sets what makes the bridge. Empty when the host allows no sockets.
-		void SetFactory(WebSocketBridgeFactory factory);
+		// Sets what makes the bridge. Empty when the host allows no sockets, and
+		// dropped unless `role` is a server and nothing else: a player's machine
+		// opens no socket for a game, whatever its host passes.
+		void SetFactory(WebSocketBridgeFactory factory, const HostRole &role);
 
 		// The bridge, made on first use, or null when the host allows none.
 		WebSocketBridge *Bridge();
 
 		// Makes the instance for a socket or a listener the bridge just opened.
-		// Closes it and returns null when the world cannot hold another.
+		// Closes it and returns null when the world cannot hold another. It closes
+		// too when `source`, the script that asked, stops.
 		//@{
-		ecs::Entity AddSocket(ecs::Store &store, const Owner &owner, WebSocketHandle handle, WebSocket shown);
-		ecs::Entity AddServer(ecs::Store &store, const Owner &owner, WebSocketHandle handle, uint16_t port);
+		ecs::Entity AddSocket(ecs::Store &store, ecs::Entity source, WebSocketHandle handle, WebSocket shown);
+		ecs::Entity AddServer(ecs::Store &store, ecs::Entity source, WebSocketHandle handle, uint16_t port);
 		//@}
 
 		// The bridge's name for an instance, or zero once it is closed.
@@ -127,7 +123,7 @@ namespace engine::script {
 	  private:
 		struct Record {
 			ecs::Entity Instance;
-			Owner Belongs;
+			ecs::Entity Source;
 			bool Server = false;
 			// Whether a script closed it. Nothing but `Closed` follows.
 			bool Asked = false;

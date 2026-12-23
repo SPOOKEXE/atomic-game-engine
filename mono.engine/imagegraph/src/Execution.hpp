@@ -21,6 +21,9 @@ namespace engine::imagegraph::detail {
 				if constexpr (std::is_same_v<T, Resize> || std::is_same_v<T, Transform> ||
 							  std::is_same_v<T, Warp> || std::is_same_v<T, Lookup>)
 					return value.Filter == Sampling::Bilinear ? 4 : 1;
+				if constexpr (std::is_same_v<T, Project>)
+					return (value.Filter == Sampling::Bilinear ? 4 : 1) *
+						   (value.Shape == ProjectionShape::Box ? 3 : 1);
 				if constexpr (std::is_same_v<T, Noise>)
 					return uint64_t(value.Octaves) *
 						   (value.Type == NoiseType::Gabor ? 9 * uint64_t(value.Impulses) : 4);
@@ -30,15 +33,18 @@ namespace engine::imagegraph::detail {
 					return value.Distortion != 0 ? 1 + uint64_t(value.Detail) * 4 : 1;
 				if constexpr (std::is_same_v<T, Blur>) return 2 * (2 * uint64_t(std::ceil(value.Radius)) + 1);
 				if constexpr (std::is_same_v<T, NormalMap>) return 4;
-				if constexpr (std::is_same_v<T, MeshAttribute>) return 1 + uint64_t(value.Padding);
+				if constexpr (std::is_same_v<T, MeshAttribute> || std::is_same_v<T, MeshMap>)
+					return 1 + uint64_t(value.Padding);
 				return 1;
 			},
 			operation
 		);
 	}
-	// Which input supplies a non-generator's extent: image.lookup takes its Vector input's.
+	// Which input supplies a non-generator's extent: image.lookup takes its Vector input's
+	// and image.project its Position input's.
 	inline size_t ExtentInput(const Operation &operation) {
-		return std::holds_alternative<Lookup>(operation) ? 1 : 0;
+		return std::holds_alternative<Lookup>(operation) || std::holds_alternative<Project>(operation) ? 1
+																									   : 0;
 	}
 	// Generators and resampling operations declare their extent; the rest take the first input's.
 	inline ImageExtent Extent(const Operation &operation, const ImageExtent &input, size_t bytesPerPixel) {
@@ -49,7 +55,8 @@ namespace engine::imagegraph::detail {
 							  std::is_same_v<T, Crop> || std::is_same_v<T, Transform> ||
 							  std::is_same_v<T, Noise> || std::is_same_v<T, Voronoi> ||
 							  std::is_same_v<T, Gradient> || std::is_same_v<T, Wave> ||
-							  std::is_same_v<T, MeshAttribute> || std::is_same_v<T, MeshCapsules>)
+							  std::is_same_v<T, MeshAttribute> || std::is_same_v<T, MeshCapsules> ||
+							  std::is_same_v<T, MeshMap>)
 					return {value.Width, value.Height, size_t(value.Width) * value.Height * bytesPerPixel};
 				else
 					return {input.Width, input.Height, size_t(input.Width) * input.Height * bytesPerPixel};
@@ -57,10 +64,12 @@ namespace engine::imagegraph::detail {
 			operation
 		);
 	}
-	// Whether every connected input must share the first input's canvas.
-	inline bool MatchingInputs(const Operation &operation) {
+	// Whether the input in `slot` must share the canvas of the input that gives the extent.
+	inline bool MatchingInput(const Operation &operation, size_t slot) {
+		if (std::holds_alternative<Project>(operation)) return slot > 0;
 		return std::holds_alternative<Blend>(operation) || std::holds_alternative<Math>(operation) ||
-			   std::holds_alternative<Channels>(operation) || std::holds_alternative<Warp>(operation);
+			   std::holds_alternative<Channels>(operation) || std::holds_alternative<Warp>(operation) ||
+			   std::holds_alternative<NormalBlend>(operation);
 	}
 	// A depth-first order over the nodes `target` reaches that keeps few images live:
 	// at each node the input whose subtree peaks highest above what it leaves runs first.

@@ -1,5 +1,5 @@
 // The Image Composer scene: eight chained image graphs that between them use every
-// node kind, and the clock that turns the planet once in three minutes and the
+// node kind a flat picture needs, and the clock that turns the planet once in three minutes and the
 // asteroid belt once in twelve. What the graphs look like is the GPU's half; this
 // suite checks every document is one the client admits and that the inputs move.
 
@@ -19,6 +19,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <filesystem>
+#include <initializer_list>
 #include <set>
 #include <string>
 #include <string_view>
@@ -91,7 +92,9 @@ namespace {
 	};
 }
 
-TEST_CASE("the image composer scene admits every graph and uses every node kind", "[examples][imagegraph]") {
+TEST_CASE(
+	"the image composer scene admits every graph and uses every flat node kind", "[examples][imagegraph]"
+) {
 	const Composer scene;
 	INFO(scene.Error);
 	REQUIRE(scene.Loaded);
@@ -110,6 +113,17 @@ TEST_CASE("the image composer scene admits every graph and uses every node kind"
 		nodes += document.Nodes.size();
 		for (const auto &node : document.Nodes)
 			kinds.insert(node.Value.index());
+	}
+	// The materials hall shows the kinds that need a surface or a tone curve.
+	for (const engine::imagegraph::Operation &elsewhere :
+		 std::initializer_list<engine::imagegraph::Operation>{
+			 engine::imagegraph::MeshMap{},
+			 engine::imagegraph::Project{},
+			 engine::imagegraph::Curves{},
+			 engine::imagegraph::NormalBlend{}
+		 }) {
+		CHECK_FALSE(kinds.contains(elsewhere.index()));
+		kinds.insert(elsewhere.index());
 	}
 	CHECK(kinds.size() == std::variant_size_v<engine::imagegraph::Operation>);
 	CHECK(nodes > 700);

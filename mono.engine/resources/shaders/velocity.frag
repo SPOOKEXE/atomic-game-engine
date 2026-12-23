@@ -1,21 +1,20 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 
-// Writes one highlight's index into the highlight mask.
-//
-// Paired with `shadow.vert` or `packed-shadow.vert`, so it takes their outputs
-// and keeps `shadow.frag`'s cutoff: a clipped surface marks only what it shows.
-// `nodes/HighlightNodes.cpp` draws every covered row once per highlight and
-// `highlight.frag` reads the mask back.
+// How far a moved surface went since the last frame, as a part of the image,
+// right and down. A masked surface keeps `shadow.frag`'s cutoff, so its holes
+// keep the motion of what shows through them.
 
-layout(location = 0) in vec3 inWorldPosition;
+layout(location = 0) in vec4 inCurrent;
 layout(location = 1) in vec2 inTexCoord;
 layout(location = 2) flat in uint inAppearance;
 layout(location = 3) flat in float inInstanceAlpha;
+layout(location = 4) in vec4 inPrevious;
 
 layout(set = 2, binding = 0) uniform sampler2D colourMap;
 
 #include "udim.glsl"
+#include "screen-motion.glsl"
 
 // `DrawSlots`' compact shadow block.
 layout(set = 3, binding = 0) uniform Shadow {
@@ -25,24 +24,15 @@ layout(set = 3, binding = 0) uniform Shadow {
 	vec4 Flipbook;
 } shadow;
 
-layout(set = 3, binding = 1) uniform Highlight {
-	// x: the highlight's index plus one, over 255.
-	vec4 Mask;
-} highlight;
-
-layout(location = 0) out vec4 outMask;
+layout(location = 0) out vec2 outVelocity;
 
 void main() {
 	if (OutsideUdimTile(inTexCoord, shadow.Flipbook.w)) discard;
-
 	uint alphaMode = inAppearance & 0xFFu;
 	if (alphaMode == 1u) {
 		vec2 cellUv = fract(inTexCoord) * shadow.Flipbook.x + shadow.Flipbook.yz;
 		float alpha = inInstanceAlpha * texture(colourMap, cellUv).a * shadow.Material.x;
-		float cutoff = float((inAppearance >> 8u) & 0xFFu) / 255.0;
-		if (alpha < cutoff) {
-			discard;
-		}
+		if (alpha < float((inAppearance >> 8u) & 0xFFu) / 255.0) discard;
 	}
-	outMask = vec4(highlight.Mask.x, 0.0, 0.0, 0.0);
+	outVelocity = ScreenMotion(inCurrent, inPrevious);
 }

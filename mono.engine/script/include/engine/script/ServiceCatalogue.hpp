@@ -286,8 +286,8 @@ namespace engine::script {
 	// @since v0.15
 	const ServiceSurface &HttpServiceSurface();
 
-	// `WebSocketService`: `Connect` out to a server and `Listen` as one, where the
-	// host allows it. `WebSocketService.cpp` carries the decision about what a
+	// `WebSocketService`: `Connect` out to a server and `Listen` as one, on a
+	// server whose host allows it. `WebSocketService.cpp` carries the decision about what a
 	// script may reach.
 	//
 	// @since v0.28

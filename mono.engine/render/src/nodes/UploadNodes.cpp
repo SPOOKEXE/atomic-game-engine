@@ -62,7 +62,7 @@ namespace engine::render {
 				: scene::ResolveCamera(
 					  Input.VisibilityCameraFrame,
 					  Input.Camera,
-					  float(Prepared.SceneWidth) / float(Prepared.SceneHeight)
+					  float(Prepared.OutputWidth) / float(Prepared.OutputHeight)
 				  );
 		return State->DispatchLodSelection(
 			Live.Command,

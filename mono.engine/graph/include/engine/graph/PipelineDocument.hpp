@@ -32,7 +32,7 @@
 // its ports are that subgraph's boundary names.
 //
 //     node "post" "composite" view
-//     set "graph" "engine.post"
+//     set "graph" "engine.image"
 //     reads "wormholed" "colour"
 //     writes "tonemapped"
 //
@@ -122,6 +122,27 @@ namespace engine::graph {
 		Input,
 		Output,
 		//@}
+
+		// States which version of its ports and parameters a subgraph is. One
+		// without the line is version 1.
+		Version,
+
+		// Lets a composite of this subgraph set `Key` of the node `Target` under the
+		// name `Name`. Lines that share a name are one parameter.
+		Parameter,
+
+		// Says what a port or parameter of an older `Number` is called since, so a
+		// composite wired for that version still binds. `Key` is `input`, `output`
+		// or `parameter`, and an invalid `Target` says it is gone.
+		Migrate,
+
+		// Opens a layer of a frame, which holds the nodes below it. `Key` is the image
+		// it takes and `Target` the one it makes. See `FrameLayers.hpp`.
+		Layer,
+
+		// Puts the node above it at a point of the layer `Target` instead of where it
+		// stands. `Key` is the point and `Value` the node it is measured from.
+		At,
 	};
 
 	// A stable, human-readable name for an edit kind.
@@ -204,11 +225,12 @@ namespace engine::graph {
 		// `AddNode`'s partition, and the field the whole version turns on.
 		NodeScope Scope = NodeScope::View;
 
-		// `Enable`'s new state.
+		// `Enable`'s new state, and whether a `Layer` draws.
 		bool Enabled = true;
 
 		// `Input`: whether a caller may leave it unbound. Legal only when every
 		// inner reader's port is itself optional; the unbound reads are dropped.
+		// `Layer`: whether an editor shows it closed.
 		bool Optional = false;
 
 		// For `Set`: which parameter, and what to.
@@ -228,6 +250,11 @@ namespace engine::graph {
 		float X = 0.0f;
 		float Y = 0.0f;
 		//@}
+
+		// `Version`'s number, and the version a `Migrate` line starts from.
+		uint32_t Number = 0;
+
+		bool operator==(const Edit &) const = default;
 	};
 
 	// Why a document would not build or parse.
@@ -283,12 +310,23 @@ namespace engine::graph {
 		// resource the subgraph writes.
 		BadInput,
 
-		// A setting the node cannot take: anything but `graph` on a composite,
-		// or a precision that names no output or that an output refuses.
+		// A setting the node cannot take: a parameter a composite's subgraph does
+		// not have or a value it refuses, or a precision that names no output or
+		// that an output refuses.
 		BadSetting,
 
 		// Two nodes that write one resource ask for different precisions.
 		PrecisionConflict,
+
+		// A composite was wired for a newer version than its subgraph has.
+		NewerVersion,
+
+		// A `parameter` or `migrate` line that cannot be what it says.
+		BadParameter,
+
+		// A `layer` or `at` line cannot be what it says, or the layers cannot run in
+		// that order.
+		BadLayer,
 	};
 
 	// A stable, human-readable name for a status.
@@ -304,15 +342,21 @@ namespace engine::graph {
 		// The node, resource, port or line that was refused.
 		core::Name Offender{};
 
-		// One sentence naming what was refused and what was expected instead.
+		// One sentence naming what was refused and what was expected instead. When
+		// the offender came out of a composite it ends with the line to look at: the
+		// subgraph and the name inside it.
 		std::string Reason{};
 	};
 
 	// The node kind that stands for a subgraph. Never in `NodeCatalogue`: its
 	// ports depend on which subgraph it names.
 	inline constexpr std::string_view COMPOSITE_KIND = "composite";
-	// The one setting a composite takes: the subgraph's name.
+	// The composite setting that names the subgraph.
 	inline constexpr std::string_view COMPOSITE_GRAPH_SETTING = "graph";
+	// The composite setting that says which version of the subgraph its ports and
+	// parameters were written for. A composite without one means the current one.
+	// Every other setting of a composite is a parameter of its subgraph.
+	inline constexpr std::string_view COMPOSITE_VERSION_SETTING = "version";
 	// How many composites may sit inside one another.
 	inline constexpr size_t MAXIMUM_SUBGRAPH_DEPTH = 16;
 
@@ -365,7 +409,7 @@ namespace engine::graph {
 	//
 	// **It is also a library.** A composite looks its subgraph up here before it
 	// looks in the built-in library, so a set holding a pipeline named
-	// `engine.post` replaces that subsystem in every frame that uses it.
+	// `engine.image` replaces that subsystem in every frame that uses it.
 	//
 	// **Names are sorted on the way out.** A set written twice with the same
 	// contents produces byte-identical text whatever order the editor happened
@@ -390,8 +434,9 @@ namespace engine::graph {
 	//
 	// A name that already means something else in `into` arrives as `prefix/name`,
 	// with a number after it when that is taken too. So does a replacement for a
-	// built-in subgraph, and a document whose own subgraph was renamed. Composites
-	// that arrive name their subgraphs by the new names.
+	// built-in subgraph, and a document that names one that was renamed. Composites
+	// that arrive name their subgraphs by the new names, and nodes the frames of their
+	// inner views (`Recursion.hpp`).
 	//
 	// @return Each arriving name's id to the name it has in `into`.
 	std::unordered_map<uint32_t, core::Name>
@@ -422,7 +467,8 @@ namespace engine::graph {
 	BoundaryOf(const PipelineDocument &document, const PipelineSet *library = nullptr);
 
 	// The subgraphs the engine ships, sorted by text: `engine.geometry`,
-	// `engine.post` and the rest of the default frame's parts.
+	// `engine.image` and the rest of the default frame's parts, and `engine.post` for
+	// the frames saved with it.
 	std::span<const core::Name> BuiltinSubgraphs();
 
 	// One of them as a document, or null for a name the engine does not ship.
@@ -438,11 +484,34 @@ namespace engine::graph {
 		// `enable` edit.
 		PipelineDocument Flat;
 
-		// The flat name id of every node that came out of a composite, to that
-		// composite's path: `post`, or `outer/inner` when they nest. What a
-		// profile sums by.
-		std::unordered_map<uint32_t, core::Name> CompositeOf;
+		// Where a node or resource that came out of a composite was written.
+		struct Source {
+			// The composite's path: `post`, or `outer/inner` when they nest. What a
+			// profile sums by.
+			core::Name Composite{};
+			// The subgraph that holds the line, and the name it has there.
+			core::Name Graph{};
+			core::Name Inner{};
+		};
+
+		// By flat name id. Nodes and resources do not share a namespace.
+		//@{
+		std::unordered_map<uint32_t, Source> NodeSources;
+		std::unordered_map<uint32_t, Source> ResourceSources;
+		//@}
+
+		// The composite a flat node came out of, invalid for a node of the document's
+		// own.
+		core::Name CompositeOf(core::Name node) const {
+			const auto found = NodeSources.find(node.Id());
+			return found == NodeSources.end() ? core::Name{} : found->second.Composite;
+		}
 	};
+
+	// Says where a flat node or resource was written, as a clause to end a message
+	// with: ` (node "blur" of subgraph "game.glow", placed by "bloom")`. Empty for a
+	// name of the document's own.
+	std::string SourceText(const PipelineExpansion &expansion, core::Name flat);
 
 	// Replaces every composite with its subgraph's nodes.
 	//
@@ -459,6 +528,12 @@ namespace engine::graph {
 	//   `resource`, `node` or `writes` are taken wherever the line stands, so they
 	//   always mean what this document says. Nodes and resources do not share a
 	//   namespace.
+	// - **Parameters**: a `set` line on a composite gives one of the subgraph's
+	//   `parameter` lines a value for this instance alone. The inner node's own
+	//   setting is the default.
+	// - **Versions**: a composite that states an older version than its subgraph has
+	//   is taken through the subgraph's `migrate` lines, one version at a time. One
+	//   that states a newer version is refused.
 	// - **Later edits reach inside**: `enable`, `set` and `move` find an inner node
 	//   by its flat name, and `reads` an inner resource. `enable` on a composite
 	//   switches every node in it and forgets none of their own states.
@@ -506,12 +581,15 @@ namespace engine::graph {
 	// @param library  The set the document belongs to. May be null.
 	// @param graph    Filled in. Must be empty.
 	// @param error    Filled on refusal, untouched on success.
+	// @param expanded Receives the flat document and where its nodes came from, for a
+	//                 caller that refuses the graph later and has to say which line.
 	// @return `Ok`, or why not.
 	PipelineDocumentStatus ReplayDocument(
 		const PipelineDocument &document,
 		const PipelineSet *library,
 		RenderGraph &graph,
-		PipelineDocumentError &error
+		PipelineDocumentError &error,
+		PipelineExpansion *expanded = nullptr
 	);
 
 	// The same against the built-in library alone, naming only the offender.
@@ -551,6 +629,9 @@ namespace engine::graph {
 	//     set "precision" "float11" "deferred-lighting"
 	//     input "depth"
 	//     input "shadow" optional
+	//     version 2
+	//     parameter "strength" "glow" "intensity"
+	//     migrate 1 input "colour" "source"
 	//
 	// A resource line states its kind and format, then only the fields that
 	// differ from the default as `key=value`: `size=1024x512`, `divisor`,

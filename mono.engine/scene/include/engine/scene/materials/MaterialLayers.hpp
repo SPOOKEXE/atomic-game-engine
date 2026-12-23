@@ -97,6 +97,15 @@ namespace engine::scene {
 		std::string Error;
 	};
 
+	// The keywords a source declares with `#pragma keyword`, in order, at most eight.
+	std::vector<std::string> DeclaredKeywords(std::string_view source);
+
+	// The declared ones of `keywords` in the order the source declares them, joined
+	// by commas: one spelling for one permutation. `unknown` receives the first
+	// word it does not declare.
+	std::string
+	ShaderKeywordSet(std::string_view source, std::string_view keywords, std::string *unknown = nullptr);
+
 	// Composes layers, already in order, over a surface's source. An empty base
 	// is the engine's surface over the Material's maps. `keywords` are the base's declared switches to turn
 	// on, joined by commas.
@@ -107,6 +116,15 @@ namespace engine::scene {
 		std::string_view keywords = {},
 		bool constantOpacity = false
 	);
+
+	// What a `Material` with keywords and no layers draws with: `base`'s source with
+	// `set` (from `ShaderKeywordSet`) turned on, under the name `ResolveMaterials`
+	// gives it. With no keywords, the base as it is.
+	struct KeywordSurface {
+		core::Name Name;
+		std::string Source;
+	};
+	KeywordSurface SurfaceWithKeywords(const core::Name &base, std::string_view source, std::string_view set);
 
 	// A surface that reads a baked prefix from `engineBaked`, a five-layer
 	// array declared after `base`'s own textures, keeping `base`'s Light and
@@ -133,11 +151,17 @@ namespace engine::scene {
 		// One generated surface's source and how many parts draw with it.
 		struct Entry {
 			std::string Source;
+			// Moves when Source does. The name says which stack it is and not what
+			// the text says, so an edit that does not compile is a failed revision
+			// of a shader the renderer still holds, not a new shader it never had.
+			uint32_t Revision = 0;
 			// The script a compile error is reported on.
 			ecs::Entity Reporter = ecs::NULL_ENTITY;
 			uint32_t Uses = 0;
 		};
 		std::unordered_map<uint32_t, Entry> Surfaces;
+		// Counts every change of a Source, so no revision is ever used twice.
+		uint32_t Edits = 0;
 		// What each part's stack was built from, and the shader it got.
 		struct Held {
 			uint64_t Signature = 0;

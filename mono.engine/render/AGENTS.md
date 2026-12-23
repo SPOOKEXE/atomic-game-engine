@@ -90,7 +90,8 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
   set. Cull a caster to the eye and its shadow vanishes at the screen edge. The
   near sun cascade skips casters outside its own side planes, never its near or
   far plane: shadow depth is clamped, so a caster sunward of the map still casts.
-- Screen passes hand `DrawSlots` a zero tag filter. Only a surface camera filters.
+- Screen passes hand `DrawSlots` a zero tag filter: `Camera.ShowTags` and `HideTags`
+  already left their list in `cull-frustum`. Only a surface camera filters as it draws.
 
 ## Textures and meshes
 
@@ -122,6 +123,8 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
   gives a non-empty error.
 - `ShaderLibrary` is the one path from a name to a module: a `ShaderScript` in the
   world, an installed cooked material, a built-in, then a diagnostic.
+- `ShaderPlan` says which stages a surface needs, for `ShaderLibrary` and `BakeShaders` alike. A baked program is
+  filed by the hash of its stage and whole GLSL, so a stale bake is never drawn: it is compiled again.
 - A new selectable built-in `.frag` is two changes: the file in `resources/` and
   its name in `BuiltInShaderNames`.
 - `src/resources/ShaderBinary.hpp` picks format, file and entry point together from
@@ -135,6 +138,8 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
 - `PlanSurfaceCaptures` decides every mirror capture inside its budgets, children
   first. `surface-capture` records that list and decides nothing. A new route from
   mirror to mirror is a field of the plan, never a recorder that recurses.
+- Depth, size per level and budget come from the frame's `graph::RecursionSettings`
+  through the plan's request. Do not add a limit of its own to a node.
 - A pane inside another pane's picture is drawn from a camera derived from that
   pane's camera with `scene::ReflectCamera`, never from the eye. The wrong camera
   falls back to a plain lit pane and looks like culling.
@@ -190,6 +195,9 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
   level has to widen that range too.
 - `FoliageDevice` holds one view's draws at a time: it is prepared and drawn
   before the next view is prepared.
+- A pass that draws the world for another eye (`DrawWorldInto`) also has to show its
+  plants: `PrepareFoliagePictures` before the pass opens, `DrawFoliagePicture` after
+  `DrawWorldInto`. One set of pictures is held at a time.
 
 ## Presentation cache
 

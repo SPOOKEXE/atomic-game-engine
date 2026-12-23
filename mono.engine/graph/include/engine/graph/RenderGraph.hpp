@@ -467,6 +467,13 @@ namespace engine::graph {
 		// resource written before this field existed still means "the view".
 		uint32_t Divisor = 1;
 
+		// The part of the view's size this is held at, before `Divisor`.
+		//
+		// **Settled when a pipeline is compiled and never authored.** Under one for
+		// the images a scene is drawn into ahead of an `upscale` node, which is what
+		// names the scale. Ignored when `Width` and `Height` are set.
+		float ViewScale = 1.0f;
+
 		// Explicit usage and allocation shape. Defaults preserve the one-layer,
 		// one-sample resources written before the compositor contract grew these
 		// fields.
@@ -513,6 +520,14 @@ namespace engine::graph {
 		// Logical payload bytes for the complete declared shape.
 		uint64_t Bytes(uint32_t viewWidth, uint32_t viewHeight) const;
 	};
+
+	// The smallest part of a view's side a scene may be drawn at.
+	inline constexpr double MINIMUM_VIEW_SCALE = 0.25;
+
+	// A view's extent at a scale: rounded, never zero, and `extent` itself at one.
+	// The renderer sizes the scene with this and `ResourceDesc::Resolve` its images,
+	// so both agree to the pixel.
+	uint32_t ScaledExtent(uint32_t extent, float scale);
 
 	// A handle to a resource in one graph.
 	//
@@ -866,6 +881,13 @@ namespace engine::graph {
 		// @param format   Its new format.
 		// @return `false` for an unknown resource.
 		bool SetFormat(ResourceId resource, ResourceFormat format);
+
+		// Changes the part of the view's size a resource is held at.
+		//
+		// @param resource The resource.
+		// @param scale    See `ResourceDesc::ViewScale`.
+		// @return `false` for an unknown resource.
+		bool SetViewScale(ResourceId resource, float scale);
 
 		// Checks everything that can be checked without running.
 		//

@@ -990,6 +990,22 @@ TEST_CASE(
 				 "lookup"
 			 ),
 			 LATTICE},
+			{"curves",
+			 Procedural(
+				 {gradient,
+				  {"curves", Curves{{{0, 0.8}, {0.2, 0.1}, {0.25, 0.7}, {1, 1}}, 5}, {"gradient"}, {}}},
+				 "curves"
+			 )},
+			{"blended normals",
+			 Procedural(
+				 {{"rough", Noise{32, 32, NoiseType::Value, 5, 2, 2, 0.5, 3}, {}, {}},
+				  {"smooth", Noise{32, 32, NoiseType::Value, 2, 1, 2, 0.5, 8}, {}, {}},
+				  {"fine", NormalMap{6}, {"rough"}, {}},
+				  {"broad", NormalMap{16}, {"smooth"}, {}},
+				  {"both", NormalBlend{1.5}, {"broad", "fine"}, {}}},
+				 "both"
+			 ),
+			 LATTICE},
 			{"seamless noise, voronoi, blur, normal and warp", seamless, 24},
 			{"wide intermediates", wide}
 		};
@@ -1215,6 +1231,117 @@ TEST_CASE(
 		CHECK(tile != stale);
 		CHECK(fixture.Render.TextureHandle(tile, owner) != nullptr);
 		CHECK(fixture.Render.TextureHandle(stale, owner) == nullptr);
+		meshes.Forget(fixture.Render, owner);
+	}
+
+	{
+		// A picture projected over a mesh in every shape, position and normal baked from it.
+		scene::RegisterSceneClasses();
+		ecs::Store store("imagegraph.projection");
+		const auto entity = store.CreateInstance(scene::EditableMeshClass(), "Ball");
+		// The upper front of a ball, away from the poles and the join behind it, where a last
+		// bit of position moves the picture a long way.
+		scene::EditableMeshGeometry ball;
+		constexpr uint32_t STEPS = 12;
+		for (uint32_t row = 0; row <= STEPS; ++row)
+			for (uint32_t column = 0; column <= STEPS; ++column) {
+				const float u = float(column) / STEPS, v = float(row) / STEPS;
+				const float around = (u - 0.5f) * 2.4f, up = (0.5f - v) * 2.0f;
+				const core::Vector3 unit{
+					std::cos(up) * std::sin(around), std::sin(up), std::cos(up) * std::cos(around)
+				};
+				ball.Positions.push_back(unit);
+				ball.Normals.push_back(unit);
+				ball.UVs.push_back({0.02f + u * 0.96f, 0.02f + v * 0.96f});
+				ball.Colours.push_back({1, 1, 1});
+				ball.Alphas.push_back(1);
+			}
+		for (uint32_t row = 0; row < STEPS; ++row)
+			for (uint32_t column = 0; column < STEPS; ++column) {
+				const uint32_t a = row * (STEPS + 1) + column;
+				for (const uint32_t index : {a, a + STEPS + 1, a + STEPS + 2, a, a + STEPS + 2, a + 1})
+					ball.Indices.push_back(index);
+			}
+		REQUIRE(scene::ReplaceEditableMesh(store, entity, ball) == scene::EditableMeshCommit::Applied);
+		const std::string mesh = std::string(scene::EditableMeshContentName(store, entity).Text());
+		const core::Name owner("gpu-imagegraph-projection");
+		render::ImageGraphMeshUploader meshes;
+		for (const auto shape :
+			 {ProjectionShape::Planar,
+			  ProjectionShape::Box,
+			  ProjectionShape::Cylinder,
+			  ProjectionShape::Sphere,
+			  ProjectionShape::Camera}) {
+			INFO("shape " << int(shape));
+			MeshMap position{.Width = 64, .Height = 64, .Mesh = mesh, .Minimum = -1.5, .Maximum = 1.5};
+			MeshMap normal = position;
+			normal.Map = MeshMapKind::Normal;
+			Project project{.Shape = shape, .Minimum = -1.5, .Maximum = 1.5};
+			project.RotateY = 25;
+			project.RotateX = -10;
+			project.SizeX = project.SizeY = 1.5;
+			project.Facing = shape == ProjectionShape::Box ? -1 : 0.2;
+			project.Wrap = LookupWrap::Repeat;
+			if (shape == ProjectionShape::Camera) {
+				project.CentreX = 1.2;
+				project.CentreZ = 2.5;
+				project.Wrap = LookupWrap::Transparent;
+			}
+			Document document = Procedural(
+				{{"noise", Noise{48, 48, NoiseType::Value, 4, 2, 2, 0.5, 6}, {}, {}},
+				 {"picture",
+				  Ramp{
+					  Channel::Red,
+					  RampInterpolation::Linear,
+					  {{0, {0, 20, 90, 255}}, {0.5, {240, 80, 0, 255}}, {1, {255, 255, 200, 255}}}
+				  },
+				  {"noise"},
+				  {}},
+				 {"position", position, {}, {}},
+				 {"normal", normal, {}, {}},
+				 {"projected", project, {"picture", "position", "normal"}, {}}},
+				"projected"
+			);
+			document.Storage = Precision::Wide;
+			Plan plan;
+			Diagnostic diagnostic;
+			REQUIRE(Compile(document, plan, diagnostic));
+			Image expected;
+			REQUIRE(EvaluateWith(
+				document, plan, {}, {{}, render::EditableMeshResolver(store)}, expected, diagnostic
+			));
+			Document lowered = document;
+			std::vector<render::ImageGraphSourceBinding> bindings;
+			REQUIRE(meshes.Lower(store, owner, lowered, bindings, diagnostic));
+			REQUIRE(bindings.size() == 2);
+			CHECK(bindings[0].Format == assets::TextureFormat::RGBA32_FLOAT);
+			const std::string label = "projection " + std::to_string(int(shape));
+			const core::Name graph(label), output(label + ".png");
+			REQUIRE(render::SetImageGraph(fixture.Render, owner, graph, lowered, bindings, diagnostic));
+			auto result = render::ImageGraphEvaluation::Pending;
+			for (size_t frame = 0; frame < 16 && result == render::ImageGraphEvaluation::Pending; ++frame) {
+				result = render::EvaluateImageGraph(fixture.Render, owner, graph, "main", output, diagnostic);
+				if (const core::Name needed = render::ImageGraphNeededSource(fixture.Render, owner, graph);
+					result == render::ImageGraphEvaluation::Pending && needed.IsValid())
+					REQUIRE(meshes.Provide(store, fixture.Render, owner, needed, diagnostic));
+			}
+			INFO(diagnostic.Message);
+			REQUIRE(result == render::ImageGraphEvaluation::Updated);
+			const auto actual = CaptureTexture(fixture.Render, output, owner);
+			render::test::ImageTolerance allowed;
+			allowed.Absolute = 2.0 / 255;
+			// The facing limit falls between pixels, and single precision may take the other side.
+			allowed.AllowedMismatchedPixels = 8;
+			render::test::CheckImage(
+				fixture.Render,
+				"imagegraph",
+				output.Text(),
+				"CPU projection reference",
+				{expected.Width, expected.Height, render::test::ImageFormat::Rgba8Unorm, expected.Pixels, 0},
+				actual.View(),
+				allowed
+			);
+		}
 		meshes.Forget(fixture.Render, owner);
 	}
 }

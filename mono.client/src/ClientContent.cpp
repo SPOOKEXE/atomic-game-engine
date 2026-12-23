@@ -17,6 +17,7 @@
 #include <engine/imagegraph/Reference.hpp>
 #include <engine/render/presentation/Animation.hpp>
 #include <engine/render/resources/AutomaticMeshLod.hpp>
+#include <engine/render/resources/ShaderBake.hpp>
 #include <engine/scene/Audio.hpp>
 #include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/cameras/RenderCameras.hpp>
@@ -629,6 +630,13 @@ namespace client {
 				engine::assets::ShaderData shader;
 				if (!engine::assets::Shader::Read(reader, shader) || reader.Remaining() != 0) {
 					ENGINE_WARN("content: {} is not a cooked shader this engine reads", asset->Name);
+					continue;
+				}
+				// A material graph's bake serves the shaders its text still matches.
+				if (shader.ShaderAbi == engine::render::BAKED_SURFACE_ABI) {
+					for (const auto owner : content.Owners)
+						if (const auto error = Shaders.InstallBaked(name, shader, owner))
+							ENGINE_WARN("content: baked shaders {} refused: {}", asset->Name, *error);
 					continue;
 				}
 				// Material names select the declared material variant, never collection order.

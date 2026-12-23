@@ -57,6 +57,23 @@ From C++, `scene/foliage/FoliageField.hpp` has `MakeFoliageInstance`,
 A batch is one culling box, so it should be small on the ground. `BatchFoliage`
 and `AddPlants` cut batches by 64 metre tiles.
 
+## Painting a plant by its vertices
+
+A mesh can say its own colours and movement through the first two `Attributes`
+channels of an `EditableMesh` or an `assets::Mesh`:
+
+| Channel | x, y, z | w |
+|---|---|---|
+| 0 | Linear colour. It may pass 1, to outshine a tint | How open the vertex is to the sky, 0 to 1 |
+| 1 | Metres it leans, metres it shakes, and where the shake starts in turns | Tissue: below 0.95 bark, 1 leaf, 2 petal |
+
+The metres are for a plant of scale one in a wind of 10 m/s. With channel 1, the
+species' `WindStrength` and `WindFlutter` are not read, only leaves take a plant's
+tint, and only they let light through. A mesh without it is all leaf.
+
+`Tint` is linear light, 0 to 1. `Translucency` is how much of the sun passes
+through a leaf from behind.
+
 ## Growing plants from a seed
 
 A field whose `Generator` names a registered function builds its plants from its
@@ -82,15 +99,29 @@ Zero derives them from the plant's size: 9, 24 and 60 times its longest side.
 A plant between two levels is drawn as both, each with the pixels the other
 leaves, so nothing pops.
 
+Mirrors, surface cameras, flat doorways and the pictures inside a wormhole's
+mouth show plants too, culled and levelled for their own eye and lit like the
+parts beside them. That costs one more cull and one more set of draws a picture,
+and only in a frame that redraws the picture. A mirror whose plants move in the
+wind is redrawn every frame.
+
 The wind is the weather's at the camera, or half of what drives the clouds in a
 world with no weather. It leans a plant by `WindStrength` metres at 10 m/s and
 shakes its leaves by `WindFlutter`. A plant's own wind weight scales both.
 
+A view that builds its picture up over several frames, such as one with an
+`upscale` node, draws the camera's plants once more in the `velocity` node to say
+how far the wind moved them. A level whose plants move less than a twentieth of a
+pixel between two frames is left out, so a distant wood costs nothing there.
+
 ## What is not there
 
 - Plants have no object, semantic or part identifiers in captured planes.
-- Mirrors and surface cameras' forward views leave plants out.
+- A pipeline whose scene pass is the `forward` node draws no plants. The
+  `foliage` node needs the G-buffer.
+- A surface camera with a tag filter shows no plants, which have no tags.
+- A captured metalness plane shows how much light a leaf lets through, which
+  travels in that channel. `surface-planes.glsl` says how the two are told apart.
 - A mesh stored packed cannot be a plant.
-- Wind writes no motion vectors.
 - Plants cast shadows from the sun, not from local lights, and past about 512
   metres from the camera they cast none.

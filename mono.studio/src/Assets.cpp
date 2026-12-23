@@ -37,12 +37,14 @@
 #include <engine/assets/AssetKind.hpp>
 #include <engine/assets/LocalStore.hpp>
 #include <engine/assets/Mesh.hpp>
+#include <engine/assets/Shader.hpp>
 #include <engine/assets/Texture.hpp>
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/game/CollisionContent.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/capture/SceneTextures.hpp>
+#include <engine/render/resources/ShaderBake.hpp>
 #include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/content/TextureCatalogue.hpp>
 #include <engine/ui/Metrics.hpp>
@@ -549,6 +551,10 @@ namespace studio {
 				EachOpenWorld([this](engine::ecs::Store &store) { ApplyKnownContentFacts(store); });
 			return;
 		}
+		case engine::assets::AssetKind::Shader:
+			if (const auto error = Shaders.InstallBaked(interned, asset.Shader))
+				ENGINE_WARN("baked shaders {} refused: {}", asset.Name, *error);
+			return;
 		default:
 			return;
 		}

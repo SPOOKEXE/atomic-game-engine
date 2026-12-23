@@ -59,27 +59,6 @@ namespace engine::scene {
 			return lines;
 		}
 
-		// The names a source declares with `#pragma keyword`, at most eight.
-		std::vector<std::string> Keywords(std::string_view source) {
-			std::vector<std::string> names;
-			for (size_t at = 0; at < source.size();) {
-				size_t end = source.find('\n', at);
-				if (end == std::string_view::npos) end = source.size();
-				std::string_view line = source.substr(at, end - at);
-				at = end + 1;
-				constexpr std::string_view LEAD = "#pragma keyword ";
-				if (!line.starts_with(LEAD)) continue;
-				line.remove_prefix(LEAD.size());
-				while (!line.empty() && (line.back() == ' ' || line.back() == '\r'))
-					line.remove_suffix(1);
-				const bool word = !line.empty() && std::all_of(line.begin(), line.end(), [](char letter) {
-					return std::isalnum(static_cast<unsigned char>(letter)) || letter == '_';
-				});
-				if (word && names.size() < 8) names.emplace_back(line);
-			}
-			return names;
-		}
-
 		// `layer` over `o`, for a colour-like value.
 		std::string Blended(LayerBlend blend, const std::string &from, const std::string &to) {
 			switch (blend) {
@@ -97,6 +76,47 @@ namespace engine::scene {
 		}
 	}
 
+	std::vector<std::string> DeclaredKeywords(std::string_view source) {
+		std::vector<std::string> names;
+		for (size_t at = 0; at < source.size();) {
+			size_t end = source.find('\n', at);
+			if (end == std::string_view::npos) end = source.size();
+			std::string_view line = source.substr(at, end - at);
+			at = end + 1;
+			constexpr std::string_view LEAD = "#pragma keyword ";
+			if (!line.starts_with(LEAD)) continue;
+			line.remove_prefix(LEAD.size());
+			while (!line.empty() && (line.back() == ' ' || line.back() == '\r'))
+				line.remove_suffix(1);
+			const bool word = !line.empty() && std::all_of(line.begin(), line.end(), [](char letter) {
+				return std::isalnum(static_cast<unsigned char>(letter)) || letter == '_';
+			});
+			if (word && names.size() < 8) names.emplace_back(line);
+		}
+		return names;
+	}
+
+	std::string ShaderKeywordSet(std::string_view source, std::string_view keywords, std::string *unknown) {
+		const std::vector<std::string> declared = DeclaredKeywords(source);
+		std::vector<bool> on(declared.size(), false);
+		while (!keywords.empty()) {
+			const size_t end = std::min(keywords.find(','), keywords.size());
+			std::string word(keywords.substr(0, end));
+			std::erase(word, ' ');
+			keywords = end < keywords.size() ? keywords.substr(end + 1) : std::string_view{};
+			if (word.empty()) continue;
+			const auto found = std::find(declared.begin(), declared.end(), word);
+			if (found != declared.end())
+				on[static_cast<size_t>(found - declared.begin())] = true;
+			else if (unknown != nullptr && unknown->empty())
+				*unknown = word;
+		}
+		std::string set;
+		for (size_t index = 0; index < declared.size(); ++index)
+			if (on[index]) set += (set.empty() ? "" : ",") + declared[index];
+		return set;
+	}
+
 	LayeredSurface ComposeLayers(
 		std::string_view base,
 		std::span<const LayerSource> layers,
@@ -104,20 +124,18 @@ namespace engine::scene {
 		bool constantOpacity
 	) {
 		LayeredSurface result;
+		// Only what the shader declares, so the permutations are its author's.
+		std::string unknown;
+		const std::string set = ShaderKeywordSet(base, keywords, &unknown);
+		if (!unknown.empty()) {
+			result.Error = "the shader declares no keyword '" + unknown + "'";
+			return result;
+		}
 		std::string defines;
-		const std::vector<std::string> switches = Keywords(base);
-		while (!keywords.empty()) {
-			const size_t end = std::min(keywords.find(','), keywords.size());
-			std::string word(keywords.substr(0, end));
-			std::erase(word, ' ');
-			keywords = end < keywords.size() ? keywords.substr(end + 1) : std::string_view{};
-			if (word.empty()) continue;
-			// Only what the shader declares, so the permutations are its author's.
-			if (std::find(switches.begin(), switches.end(), word) == switches.end()) {
-				result.Error = "the shader declares no keyword '" + word + "'";
-				return result;
-			}
-			defines += "#define " + word + " 1\n";
+		for (size_t at = 0; at < set.size();) {
+			const size_t end = std::min(set.find(',', at), set.size());
+			defines += "#define " + set.substr(at, end - at) + " 1\n";
+			at = end + 1;
 		}
 		// The base's declarations come first and in order, so its parameters keep
 		// the floats they have without layers.
@@ -242,6 +260,11 @@ namespace engine::scene {
 	}
 
 	namespace {
+		// Where the surfaces generated from one base shader are filed.
+		std::string LayeredPrefix(const core::Name &base) {
+			return "layers/" + std::string(base.Text()) + "/";
+		}
+
 		ecs::PropertyDescriptor LayerBlendProperty() {
 			ecs::PropertyDescriptor property;
 			property.Name = core::Name("Blend");
@@ -423,6 +446,14 @@ namespace engine::scene {
 		return found;
 	}
 
+	KeywordSurface
+	SurfaceWithKeywords(const core::Name &base, std::string_view source, std::string_view set) {
+		if (set.empty()) return {base, std::string(source)};
+		return {
+			core::Name(LayeredPrefix(base) + TextKey(std::string(set))), ComposeLayers(source, {}, set).Source
+		};
+	}
+
 	void ResolveMaterialLayers(ecs::Store &store) {
 		struct Row {
 			ecs::Entity Entity;
@@ -491,6 +522,22 @@ namespace engine::scene {
 			const auto [text, added] = modulesByName.try_emplace(name.Id());
 			if (added) text->second = ShaderModuleTextOf(store, name);
 			return text->second;
+		};
+		// Files one generated surface under the name of its stack, which a later edit
+		// of the same stack keeps.
+		const auto file = [&](const std::string &prefix,
+							  const std::string &stack,
+							  std::string source,
+							  ecs::Entity reporter) {
+			const core::Name name(prefix + TextKey(stack));
+			LayeredShaders::Entry &entry = held->Surfaces[name.Id()];
+			++entry.Uses;
+			entry.Reporter = reporter;
+			if (entry.Revision == 0 || entry.Source != source) {
+				entry.Source = std::move(source);
+				entry.Revision = ++held->Edits;
+			}
+			return name;
 		};
 		// The surfaces composed this pass for parts with no layers, which differ
 		// only by base and keywords.
@@ -578,6 +625,15 @@ namespace engine::scene {
 				}
 				const std::string_view switches =
 					keywords.IsValid() ? std::string_view(keywords.Text()) : std::string_view{};
+				std::string unknown;
+				std::string stack = ShaderKeywordSet(baseText.Code, switches, &unknown);
+				if (!unknown.empty()) stack = switches;
+				// One layer as part of a stack's identity. A written-in opacity is text.
+				const auto describe = [&stack](const LayerSource &layer, bool constantOpacity) {
+					stack += "\n" + layer.Module + "\n" + layer.Mask + "\n" +
+							 std::to_string(int(layer.Blend)) + " " + std::to_string(int(layer.Channels));
+					if (constantOpacity) stack += " " + Float(layer.Opacity);
+				};
 				// The prefix bakes over the base; the live stack reads the bake.
 				core::Name bakeShader;
 				if (baking) {
@@ -597,11 +653,15 @@ namespace engine::scene {
 					if (!bake.Error.empty())
 						bake.Source = "#error " + bake.Error +
 									  "\nvoid Surface(SurfaceInput i, inout SurfaceOutput o) {}\n";
-					bakeShader = core::Name("bake/" + TextKey(bake.Source));
-					auto &entry = held->Surfaces[bakeShader.Id()];
-					++entry.Uses;
-					entry.Source = std::move(bake.Source);
-					entry.Reporter = baked.front().Entity;
+					for (const LayerSource &layer : prefix)
+						describe(layer, true);
+					bakeShader = file(
+						"bake/",
+						std::string(base.Text()) + "\n" + stack,
+						std::move(bake.Source),
+						baked.front().Entity
+					);
+					stack += "\nlive";
 				}
 				const std::string bakedBase = baking ? BakedBase(baseText.Code) : std::string();
 				LayeredSurface composed = ComposeLayers(
@@ -613,13 +673,16 @@ namespace engine::scene {
 									  "\nvoid Surface(SurfaceInput i, inout SurfaceOutput o) {}\n";
 					composed.Opacities.clear();
 				}
-				const core::Name shader(
-					"layers/" + std::string(base.Text()) + "/" + TextKey(composed.Source)
+				for (size_t index = 0; index < sources.size(); ++index)
+					describe(
+						sources[index], index < composed.Opacities.size() && composed.Opacities[index].empty()
+					);
+				const core::Name shader = file(
+					LayeredPrefix(base),
+					stack,
+					std::move(composed.Source),
+					baseText.Found || rows.empty() ? baseText.Source : rows.front().Entity
 				);
-				auto &surface = held->Surfaces[shader.Id()];
-				++surface.Uses;
-				surface.Source = std::move(composed.Source);
-				surface.Reporter = baseText.Found || rows.empty() ? baseText.Source : rows.front().Entity;
 				if (state.Shader.IsValid()) release(state.Shader);
 				if (state.BakeShader.IsValid()) release(state.BakeShader);
 				state = {signature, shader, std::move(composed.Opacities), {}, {}, 0, 0};

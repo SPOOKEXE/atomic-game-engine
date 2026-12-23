@@ -1,9 +1,15 @@
+#include "LayerExpansion.hpp"
 #include "PipelineInternal.hpp"
 
+#include <engine/core/Chars.hpp>
 #include <engine/graph/PipelineDocument.hpp>
+#include <engine/graph/Recursion.hpp>
 
 #include <algorithm>
+#include <cmath>
+#include <format>
 #include <memory>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -29,6 +35,17 @@ namespace engine::graph {
 				bool Enabled = true;
 				// The composites it sits in, outermost first. Empty for a plain node.
 				std::vector<core::Name> Inside;
+				// The subgraph whose line it is and its name there. Invalid for a node of
+				// the document itself.
+				core::Name Graph{};
+				core::Name Inner{};
+			};
+
+			// A setting of a node that a parameter of this document drives.
+			struct Driven {
+				core::Name Parameter;
+				size_t Node = 0;
+				core::Name Setting;
 			};
 
 			// Declarations in document order: a resource edit, or a node by index.
@@ -48,6 +65,20 @@ namespace engine::graph {
 			std::unordered_map<uint32_t, bool> Composites;
 			std::vector<Edit> Canvas;
 			std::vector<Edit> Boundary;
+
+			// The document's `parameter` lines, down to the nodes they reach, and the
+			// same for each composite placed here, by its path.
+			std::vector<Driven> Parameters;
+			std::unordered_map<uint32_t, std::vector<Driven>> CompositeParameters;
+			// What the parameters of a composite wired for an older version are called
+			// now, by its path. Lines outside its own block use the old names as well.
+			std::unordered_map<uint32_t, std::unordered_map<uint32_t, core::Name>> OldParameters;
+			uint32_t Version = 1;
+			// The `version` line and the `migrate` lines, oldest version first.
+			std::vector<Edit> Stated;
+			std::vector<Edit> Migrations;
+			// Resources that came out of a composite, by flat name id.
+			std::unordered_map<uint32_t, PipelineExpansion::Source> ResourceSources;
 
 			void Know(core::Name resource) {
 				if (Known.insert(resource.Id()).second) Resources.push_back(resource);
@@ -71,9 +102,62 @@ namespace engine::graph {
 			Edit Declared;
 			core::Name Graph;
 			std::vector<Edit> Binds;
+			// Its own `set` lines except `graph`: a version and parameters.
+			std::vector<Edit> Settings;
 			// Settings aimed by name at the nodes it is about to add.
 			std::vector<Edit> Inner;
+			std::unordered_map<uint32_t, core::Name> OldParameters;
 		};
+
+		std::string Listed(std::string list, core::Name name) {
+			return std::move(list) + (list.empty() ? "" : ", ") + Quoted(name);
+		}
+
+		// Whether a setting of a node kind takes a value. A setting the kind does not
+		// declare is an authored shader's own and takes any text.
+		bool TakesValue(core::Name kind, core::Name setting, const std::string &value, std::string &reason) {
+			const NodeKindSpec *spec = FindNodeKind(kind);
+			if (spec == nullptr) return true;
+			for (const ParameterSpec &parameter : spec->Params) {
+				if (parameter.Name != setting) continue;
+				switch (parameter.Widget) {
+				case ParameterWidget::Text:
+					return true;
+				case ParameterWidget::Toggle:
+					reason = "takes `true` or `false`";
+					return value == "true" || value == "false";
+				case ParameterWidget::Number: {
+					double number = 0.0;
+					const char *end = value.data() + value.size();
+					const auto read = core::FromChars(value.data(), end, number);
+					reason = "takes a number";
+					if (value.empty() || read.ec != std::errc{} || read.ptr != end || !std::isfinite(number))
+						return false;
+					if (!parameter.HasRange || (number >= parameter.Minimum && number <= parameter.Maximum))
+						return true;
+					reason =
+						std::format("takes a number from {:g} to {:g}", parameter.Minimum, parameter.Maximum);
+					return false;
+				}
+				case ParameterWidget::Select:
+					if (std::find(parameter.Options.begin(), parameter.Options.end(), value) !=
+						parameter.Options.end())
+						return true;
+					reason = "takes one of:";
+					for (const std::string &option : parameter.Options)
+						reason += ' ' + option;
+					return false;
+				}
+			}
+			return true;
+		}
+
+		void SetOn(std::vector<Edit> &body, core::Name setting, std::string value) {
+			std::erase_if(body, [&](const Edit &existing) {
+				return existing.Kind == EditKind::Set && existing.Key == setting;
+			});
+			body.push_back({.Kind = EditKind::Set, .Key = setting, .Value = std::move(value)});
+		}
 
 		class Expander {
 		  public:
@@ -91,6 +175,7 @@ namespace engine::graph {
 					if (edit.Kind == EditKind::Writes) resourceNames.insert(edit.Target.Id());
 				}
 
+				std::vector<const Edit *> parameters;
 				std::unique_ptr<OpenComposite> composite;
 				FlatFrame::FlatNode node;
 				bool building = false;
@@ -170,14 +255,10 @@ namespace engine::graph {
 							break;
 						}
 						if (composite != nullptr) {
-							if (edit.Key != core::Name(COMPOSITE_GRAPH_SETTING))
-								return Deny(
-									Status::BadSetting,
-									edit.Key,
-									"composite " + Quoted(open) + " takes only `graph`, not " +
-										Quoted(edit.Key) + "; set it on an inner node by name"
-								);
-							composite->Graph = core::Name(edit.Value);
+							if (edit.Key == core::Name(COMPOSITE_GRAPH_SETTING))
+								composite->Graph = core::Name(edit.Value);
+							else
+								composite->Settings.push_back(edit);
 							break;
 						}
 						if (!building) return Deny(Status::UnknownName, edit.Key, "no node is open above it");
@@ -205,6 +286,17 @@ namespace engine::graph {
 						out.Boundary.push_back(edit);
 						break;
 
+					case EditKind::Version:
+						out.Version = edit.Number;
+						out.Stated.push_back(edit);
+						break;
+					case EditKind::Parameter:
+						parameters.push_back(&edit);
+						break;
+					case EditKind::Migrate:
+						out.Migrations.push_back(edit);
+						break;
+
 					case EditKind::Move:
 					case EditKind::Group:
 					case EditKind::Comment:
@@ -212,10 +304,20 @@ namespace engine::graph {
 					case EditKind::Preview:
 						out.Canvas.push_back(edit);
 						break;
+
+					case EditKind::Layer:
+					case EditKind::At:
+						return Deny(
+							Status::BadLayer,
+							edit.Kind == EditKind::Layer ? edit.Name : edit.Target,
+							"a subgraph has no layers; the frame that places it does"
+						);
 					}
 				}
 				if (const Status closed = close(); closed != Status::Ok) return closed;
-				return CheckBoundary(out);
+				if (const Status exposed = Expose(parameters, out); exposed != Status::Ok) return exposed;
+				if (const Status boundary = CheckBoundary(out); boundary != Status::Ok) return boundary;
+				return CheckMigrations(out);
 			}
 
 		  private:
@@ -226,25 +328,118 @@ namespace engine::graph {
 			Status SetByName(const Edit &edit, FlatFrame &out) {
 				const auto found = out.NodeAt.find(edit.Name.Id());
 				if (found == out.NodeAt.end()) {
-					if (out.Composites.contains(edit.Name.Id()))
-						return Deny(
-							Status::BadSetting,
-							edit.Key,
-							"composite " + Quoted(edit.Name) + " takes only `graph`, on its own lines"
-						);
+					if (out.Composites.contains(edit.Name.Id())) {
+						Edit setting = edit;
+						setting.Key = ParameterNow(out, edit.Name, edit.Key);
+						return setting.Key.IsValid() ? SetParameter(edit.Name, setting, out) : Status::Ok;
+					}
 					return Deny(
 						Status::UnknownName,
 						edit.Name,
 						"no node " + Quoted(edit.Name) + " is declared above it"
 					);
 				}
-				std::vector<Edit> &body = out.Nodes[found->second].Body;
-				std::erase_if(body, [&](const Edit &existing) {
-					return existing.Kind == EditKind::Set && existing.Key == edit.Key;
-				});
-				Edit own = edit;
-				own.Name = {};
-				body.push_back(std::move(own));
+				SetOn(out.Nodes[found->second].Body, edit.Key, edit.Value);
+				return Status::Ok;
+			}
+
+			// What a parameter of a composite is called now. Invalid for one that is gone.
+			static core::Name ParameterNow(const FlatFrame &out, core::Name composite, core::Name parameter) {
+				const auto old = out.OldParameters.find(composite.Id());
+				if (old == out.OldParameters.end()) return parameter;
+				const auto found = old->second.find(parameter.Id());
+				return found == old->second.end() ? parameter : found->second;
+			}
+
+			// Gives one instance's parameter a value.
+			Status SetParameter(core::Name composite, const Edit &edit, FlatFrame &out) {
+				const std::string who = "composite " + Quoted(composite);
+				if (edit.Key == core::Name(COMPOSITE_GRAPH_SETTING) ||
+					edit.Key == core::Name(COMPOSITE_VERSION_SETTING))
+					return Deny(
+						Status::BadSetting,
+						edit.Key,
+						who + " takes " + Quoted(edit.Key) + " on its own lines only"
+					);
+				bool known = false;
+				std::string names;
+				core::Name last;
+				for (const FlatFrame::Driven &driven : out.CompositeParameters[composite.Id()]) {
+					if (driven.Parameter != last) names = Listed(std::move(names), driven.Parameter);
+					last = driven.Parameter;
+					if (driven.Parameter != edit.Key) continue;
+					known = true;
+					FlatFrame::FlatNode &node = out.Nodes[driven.Node];
+					std::string reason;
+					if (!TakesValue(node.Declared.NodeKind, driven.Setting, edit.Value, reason))
+						return Deny(
+							Status::BadSetting,
+							edit.Key,
+							who + " sets " + Quoted(edit.Key) + " to \"" + edit.Value + "\", and " +
+								Quoted(driven.Setting) + " of its node " + Quoted(node.Declared.Name) + ' ' +
+								reason
+						);
+					SetOn(node.Body, driven.Setting, edit.Value);
+				}
+				if (known) return Status::Ok;
+				return Deny(
+					Status::BadSetting,
+					edit.Key,
+					who + " has no parameter " + Quoted(edit.Key) + "; " +
+						(names.empty() ? "its subgraph has none, so set it on an inner node by name"
+									   : "it has " + names)
+				);
+			}
+
+			// Follows each `parameter` line to the nodes it reaches, through a composite's
+			// own parameters when it names one.
+			Status Expose(std::span<const Edit *const> lines, FlatFrame &out) {
+				for (const Edit *line : lines) {
+					const std::string who = "parameter " + Quoted(line->Name);
+					if (!line->Name.IsValid() || line->Name == core::Name(COMPOSITE_GRAPH_SETTING) ||
+						line->Name == core::Name(COMPOSITE_VERSION_SETTING) ||
+						line->Name == core::Name("enabled"))
+						return Deny(
+							Status::BadParameter,
+							line->Name,
+							who + " cannot have that name; a composite uses it"
+						);
+					std::vector<FlatFrame::Driven> reached;
+					if (const auto node = out.NodeAt.find(line->Target.Id()); node != out.NodeAt.end()) {
+						reached.push_back({line->Name, node->second, line->Key});
+					} else if (const auto inner = out.CompositeParameters.find(line->Target.Id());
+							   inner != out.CompositeParameters.end()) {
+						const core::Name now = ParameterNow(out, line->Target, line->Key);
+						for (const FlatFrame::Driven &driven : inner->second)
+							if (driven.Parameter == now)
+								reached.push_back({line->Name, driven.Node, driven.Setting});
+						if (reached.empty())
+							return Deny(
+								Status::BadParameter,
+								line->Name,
+								who + " drives " + Quoted(line->Key) +
+									", which is no parameter of composite " + Quoted(line->Target)
+							);
+					} else {
+						return Deny(
+							Status::BadParameter,
+							line->Name,
+							who + " drives a node " + Quoted(line->Target) + " this document does not have"
+						);
+					}
+					for (const FlatFrame::Driven &driven : reached) {
+						for (const FlatFrame::Driven &held : out.Parameters)
+							if (held.Node == driven.Node && held.Setting == driven.Setting)
+								return Deny(
+									Status::BadParameter,
+									line->Name,
+									who + " drives " + Quoted(driven.Setting) + " of node " +
+										Quoted(out.Nodes[driven.Node].Declared.Name) + ", which " +
+										Quoted(held.Parameter) + " drives already"
+								);
+						out.Parameters.push_back(driven);
+					}
+				}
 				return Status::Ok;
 			}
 
@@ -285,15 +480,118 @@ namespace engine::graph {
 				Open.push_back(name);
 				const Status expanded = Expand(*document, *flat);
 				Open.pop_back();
-				if (expanded != Status::Ok) return expanded;
+				if (expanded != Status::Ok) {
+					// The innermost document is the one that holds the line.
+					if (!std::exchange(Located, true)) Error.Reason += " (in subgraph " + Quoted(name) + ')';
+					return expanded;
+				}
 				out = flat;
 				Done.emplace(name.Id(), std::move(flat));
 				return Status::Ok;
 			}
 
+			static std::string_view SideOf(EditKind row) {
+				return row == EditKind::Reads ? "input" : row == EditKind::Writes ? "output" : "parameter";
+			}
+
+			// Rewrites a composite wired for an older version of its subgraph.
+			Status Migrate(OpenComposite &composite, const FlatFrame &inner) {
+				Migrated.clear();
+				const std::string who = "composite " + Quoted(composite.Declared.Name);
+				const core::Name key(COMPOSITE_VERSION_SETTING);
+				uint32_t version = inner.Version;
+				for (const Edit &setting : composite.Settings) {
+					if (setting.Key != key) continue;
+					std::string_view digits = setting.Value;
+					if (!graphcore::text::TakeUnsigned(digits, version) || !graphcore::text::AtEnd(digits) ||
+						version == 0)
+						return Deny(
+							Status::BadSetting,
+							key,
+							who + " states version \"" + setting.Value +
+								"\", which is not a whole number from 1"
+						);
+				}
+				std::erase_if(composite.Settings, [&](const Edit &setting) { return setting.Key == key; });
+				if (version > inner.Version)
+					return Deny(
+						Status::NewerVersion,
+						composite.Declared.Name,
+						who + " is wired for version " + std::to_string(version) + " of " +
+							Quoted(composite.Graph) + ", which is version " + std::to_string(inner.Version) +
+							" here"
+					);
+				if (version == inner.Version) return Status::Ok;
+				Migrated = " (it is wired for version " + std::to_string(version) + " of " +
+						   Quoted(composite.Graph) + ", now version " + std::to_string(inner.Version) + ')';
+				for (Edit &bind : composite.Binds) {
+					if (!bind.Target.IsValid()) continue;
+					const core::Name port = bind.Key.IsValid() ? bind.Key : bind.Target;
+					bind.Key = MigratedName(inner.Migrations, SideOf(bind.Kind), port, version);
+					if (!bind.Key.IsValid()) bind.Target = {};
+				}
+				for (Edit &setting : composite.Settings)
+					setting.Key = MigratedName(inner.Migrations, SideOf(setting.Kind), setting.Key, version);
+				std::erase_if(composite.Settings, [](const Edit &setting) { return !setting.Key.IsValid(); });
+				for (const Edit &step : inner.Migrations)
+					if (step.Number >= version && step.Key.Text() == "parameter")
+						composite.OldParameters.emplace(
+							step.Name.Id(), MigratedName(inner.Migrations, "parameter", step.Name, version)
+						);
+				return Status::Ok;
+			}
+
+			Status CheckMigrations(FlatFrame &flat) {
+				if (flat.Version == 0)
+					return Deny(Status::BadParameter, {}, "a subgraph's versions start at 1");
+				std::stable_sort(
+					flat.Migrations.begin(), flat.Migrations.end(), [](const Edit &left, const Edit &right) {
+						return left.Number < right.Number;
+					}
+				);
+				for (size_t index = 0; index < flat.Migrations.size(); ++index) {
+					const Edit &step = flat.Migrations[index];
+					const std::string_view side = step.Key.Text();
+					const std::string who = "the migration of " + std::string(side) + ' ' +
+											Quoted(step.Name) + " from version " +
+											std::to_string(step.Number);
+					if (step.Number == 0 || step.Number >= flat.Version)
+						return Deny(
+							Status::BadParameter,
+							step.Name,
+							who + " starts at no version older than this one, which is " +
+								std::to_string(flat.Version)
+						);
+					for (size_t earlier = 0; earlier < index; ++earlier)
+						if (flat.Migrations[earlier].Number == step.Number &&
+							flat.Migrations[earlier].Key == step.Key &&
+							flat.Migrations[earlier].Name == step.Name)
+							return Deny(Status::BadParameter, step.Name, who + " is listed twice");
+					const core::Name now = MigratedName(flat.Migrations, side, step.Name, step.Number);
+					if (!now.IsValid()) continue;
+					const bool held =
+						side == "parameter"
+							? std::any_of(
+								  flat.Parameters.begin(),
+								  flat.Parameters.end(),
+								  [&](const FlatFrame::Driven &driven) { return driven.Parameter == now; }
+							  )
+							: std::any_of(flat.Boundary.begin(), flat.Boundary.end(), [&](const Edit &edit) {
+								  return edit.Name == now && Describe(edit.Kind) == side;
+							  });
+					if (!held)
+						return Deny(
+							Status::BadParameter,
+							step.Name,
+							who + " ends at " + Quoted(now) + ", which this version does not have"
+						);
+				}
+				return Status::Ok;
+			}
+
 			// Puts a composite's nodes and resources into the document around it.
 			Status Inline(
-				const OpenComposite &composite,
+				OpenComposite &composite,
 				std::unordered_set<uint32_t> &nodeNames,
 				std::unordered_set<uint32_t> &resourceNames,
 				FlatFrame &out
@@ -312,11 +610,16 @@ namespace engine::graph {
 					return found;
 				}
 
+				if (const Status migrated = Migrate(composite, *inner); migrated != Status::Ok)
+					return migrated;
+
 				// Boundary resources to the caller's, and the optional ones nobody gave.
 				std::unordered_map<uint32_t, core::Name> bound;
 				std::unordered_set<uint32_t> absent;
-				if (const Status binds = Bind(composite, *inner, out, bound, absent); binds != Status::Ok)
+				if (const Status binds = Bind(composite, *inner, out, bound, absent); binds != Status::Ok) {
+					Error.Reason += Migrated;
 					return binds;
+				}
 
 				for (const auto &node : inner->Nodes)
 					if (node.Declared.Scope != composite.Declared.Scope)
@@ -354,6 +657,19 @@ namespace engine::graph {
 						);
 				}
 
+				for (const core::Name resource : inner->Resources) {
+					if (bound.contains(resource.Id()) || absent.contains(resource.Id())) continue;
+					const auto deeper = inner->ResourceSources.find(resource.Id());
+					PipelineExpansion::Source source{name, composite.Graph, resource};
+					if (deeper != inner->ResourceSources.end()) {
+						source = deeper->second;
+						source.Composite = Under(name, source.Composite);
+					}
+					out.ResourceSources.emplace(resourceName.at(resource.Id()).Id(), source);
+				}
+
+				// Where each inner node went.
+				std::vector<size_t> placed(inner->Nodes.size());
 				for (const FlatFrame::Item &item : inner->Items) {
 					if (!item.Resource.empty()) {
 						Edit resource = item.Resource.front();
@@ -366,6 +682,11 @@ namespace engine::graph {
 						continue;
 					}
 					FlatFrame::FlatNode node = inner->Nodes[item.Node];
+					if (!node.Graph.IsValid()) {
+						node.Graph = composite.Graph;
+						node.Inner = node.Declared.Name;
+					}
+					placed[item.Node] = out.Nodes.size();
 					node.Declared.Name = nodeName.at(node.Declared.Name.Id());
 					node.Inside.insert(node.Inside.begin(), name);
 					for (size_t index = 1; index < node.Inside.size(); ++index)
@@ -380,6 +701,24 @@ namespace engine::graph {
 					}
 					out.AddNode(std::move(node));
 				}
+				const auto keep = [&](core::Name path, const std::vector<FlatFrame::Driven> &parameters) {
+					std::vector<FlatFrame::Driven> &kept = out.CompositeParameters[path.Id()];
+					for (const FlatFrame::Driven &driven : parameters)
+						kept.push_back({driven.Parameter, placed[driven.Node], driven.Setting});
+				};
+				keep(name, inner->Parameters);
+				if (!composite.OldParameters.empty())
+					out.OldParameters.emplace(name.Id(), std::move(composite.OldParameters));
+				for (const auto &[path, parameters] : inner->CompositeParameters)
+					keep(Under(name, core::Name::FromId(path)), parameters);
+				for (const auto &[path, old] : inner->OldParameters)
+					out.OldParameters.emplace(Under(name, core::Name::FromId(path)).Id(), old);
+				for (const Edit &setting : composite.Settings)
+					if (const Status set = SetParameter(name, setting, out); set != Status::Ok) {
+						Error.Reason += Migrated;
+						return set;
+					}
+
 				// Subgraphs inside subgraphs multiply, so the graph's own limits are
 				// applied at every level rather than once at the end.
 				if (out.Nodes.size() > RenderGraph::MAXIMUM_NODES ||
@@ -525,6 +864,11 @@ namespace engine::graph {
 
 			const PipelineSet *Library;
 			PipelineDocumentError &Error;
+			// Whether the error already says which subgraph holds the refused line.
+			bool Located = false;
+			// What to add to a refusal of the composite being closed when its ports were
+			// taken from an older version.
+			std::string Migrated;
 			// The subgraphs being expanded, outermost first.
 			std::vector<core::Name> Open;
 			std::unordered_map<uint32_t, std::shared_ptr<const FlatFrame>> Done;
@@ -536,6 +880,52 @@ namespace engine::graph {
 				return edit.Kind == EditKind::AddNode && edit.NodeKind == composite;
 			});
 		}
+
+		// Which subgraph each composite of a document places.
+		std::unordered_map<uint32_t, core::Name> PlacedSubgraphs(const PipelineDocument &document) {
+			std::unordered_map<uint32_t, core::Name> placed;
+			core::Name open;
+			bool composite = false;
+			for (const Edit &edit : document.Edits()) {
+				if (edit.Kind == EditKind::AddNode) {
+					open = edit.Name;
+					composite = edit.NodeKind == core::Name(COMPOSITE_KIND);
+				}
+				if (composite && edit.Kind == EditKind::Set && (!edit.Name.IsValid() || edit.Name == open) &&
+					edit.Key == core::Name(COMPOSITE_GRAPH_SETTING))
+					placed[open.Id()] = core::Name(edit.Value);
+			}
+			return placed;
+		}
+
+		// Whether a parameter of a subgraph ends in a setting that names a frame.
+		bool ParameterNamesFrame(
+			const PipelineSet &set, core::Name subgraph, core::Name parameter, size_t depth = 0
+		) {
+			const PipelineDocument *document = set.Find(subgraph);
+			if (document == nullptr) document = BuiltinSubgraph(subgraph);
+			if (document == nullptr || depth > MAXIMUM_SUBGRAPH_DEPTH) return false;
+			const auto placed = PlacedSubgraphs(*document);
+			return std::any_of(document->Edits().begin(), document->Edits().end(), [&](const Edit &edit) {
+				if (edit.Kind != EditKind::Parameter || edit.Name != parameter) return false;
+				const auto inner = placed.find(edit.Target.Id());
+				return inner == placed.end() ? NamesRecursionGraph(edit.Key)
+											 : ParameterNamesFrame(set, inner->second, edit.Key, depth + 1);
+			});
+		}
+	}
+
+	core::Name
+	MigratedName(std::span<const Edit> steps, std::string_view side, core::Name name, uint32_t from) {
+		uint32_t taken = 0;
+		for (const Edit &step : steps) {
+			if (step.Number < from || step.Number == taken || step.Key.Text() != side || step.Name != name)
+				continue;
+			taken = step.Number;
+			name = step.Target;
+			if (!name.IsValid()) return {};
+		}
+		return name;
 	}
 
 	bool IsSubgraph(const PipelineDocument &document) {
@@ -569,14 +959,18 @@ namespace engine::graph {
 				rename(name);
 		}
 
-		// A `graph` setting on a composite, which is the only edit that names
-		// another document.
-		const auto eachReference = [](std::vector<Edit> &edits, const auto &visit) {
-			bool composite = false;
+		// The edits that name another document: the subgraph of a composite, and the
+		// frame of a node's inner views, set on the node or through a parameter.
+		const auto eachReference = [&](core::Name document, std::vector<Edit> &edits, const auto &visit) {
+			const auto placed = PlacedSubgraphs(*from.Find(document));
+			core::Name open;
 			for (Edit &edit : edits) {
-				if (edit.Kind == EditKind::AddNode) composite = edit.NodeKind == core::Name(COMPOSITE_KIND);
-				if (composite && edit.Kind == EditKind::Set &&
-					edit.Key == core::Name(COMPOSITE_GRAPH_SETTING))
+				if (edit.Kind == EditKind::AddNode) open = edit.Name;
+				if (edit.Kind != EditKind::Set) continue;
+				const auto composite = placed.find((edit.Name.IsValid() ? edit.Name : open).Id());
+				if (composite == placed.end() ? NamesRecursionGraph(edit.Key)
+											  : edit.Key == core::Name(COMPOSITE_GRAPH_SETTING) ||
+													ParameterNamesFrame(from, composite->second, edit.Key))
 					visit(edit);
 			}
 		};
@@ -594,7 +988,9 @@ namespace engine::graph {
 				if (names.at(name.Id()) != name || into.Find(name) == nullptr) continue;
 				std::vector<Edit> edits = editsOf(name);
 				bool moved = false;
-				eachReference(edits, [&](Edit &edit) { moved = moved || renamed(edit.Value).IsValid(); });
+				eachReference(name, edits, [&](Edit &edit) {
+					moved = moved || renamed(edit.Value).IsValid();
+				});
 				if (!moved) continue;
 				rename(name);
 				settled = false;
@@ -603,7 +999,7 @@ namespace engine::graph {
 
 		for (const core::Name name : from.Names()) {
 			std::vector<Edit> edits = editsOf(name);
-			eachReference(edits, [&](Edit &edit) {
+			eachReference(name, edits, [&](Edit &edit) {
 				if (const core::Name now = renamed(edit.Value); now.IsValid())
 					edit.Value = std::string(now.Text());
 			});
@@ -622,6 +1018,16 @@ namespace engine::graph {
 		PipelineDocumentError &error
 	) {
 		out = {};
+		if (HasLayers(document)) {
+			// Layers are a way to write a frame: they become plain wires here.
+			LayerPlan plan;
+			if (const Status planned = PlanLayers(document, library, plan, error); planned != Status::Ok)
+				return planned;
+			if (const Status expanded = ExpandDocument(plan.Document, library, out, error);
+				expanded != Status::Ok)
+				return expanded;
+			return PlaceEffects(plan, out, error);
+		}
 		const bool composites = HasComposite(document);
 		if (!composites && !IsSubgraph(document)) {
 			out.Flat = document;
@@ -636,6 +1042,9 @@ namespace engine::graph {
 			return Status::Ok;
 		}
 
+		std::vector<core::Name> nodeNames;
+		for (const FlatFrame::FlatNode &node : flat.Nodes)
+			nodeNames.push_back(node.Declared.Name);
 		for (FlatFrame::Item &item : flat.Items) {
 			if (!item.Resource.empty()) {
 				out.Flat.Record(std::move(item.Resource.front()));
@@ -647,16 +1056,39 @@ namespace engine::graph {
 				node.Enabled && std::all_of(node.Inside.begin(), node.Inside.end(), [&](core::Name path) {
 					return flat.Composites.at(path.Id());
 				});
-			if (!node.Inside.empty()) out.CompositeOf.emplace(name.Id(), node.Inside.back());
+			if (!node.Inside.empty())
+				out.NodeSources.emplace(
+					name.Id(), PipelineExpansion::Source{node.Inside.back(), node.Graph, node.Inner}
+				);
 			out.Flat.Record(std::move(node.Declared));
 			for (Edit &edit : node.Body)
 				out.Flat.Record(std::move(edit));
 			if (!enabled) out.Flat.Record({.Kind = EditKind::Enable, .Name = name, .Enabled = false});
 		}
-		for (std::vector<Edit> *rest : {&flat.Canvas, &flat.Boundary})
+		out.ResourceSources = std::move(flat.ResourceSources);
+		for (std::vector<Edit> *rest : {&flat.Canvas, &flat.Boundary, &flat.Stated, &flat.Migrations})
 			for (Edit &edit : *rest)
 				out.Flat.Record(std::move(edit));
+		for (const FlatFrame::Driven &driven : flat.Parameters)
+			out.Flat.Record(
+				{.Kind = EditKind::Parameter,
+				 .Name = driven.Parameter,
+				 .Target = nodeNames[driven.Node],
+				 .Key = driven.Setting}
+			);
 		return Status::Ok;
+	}
+
+	std::string SourceText(const PipelineExpansion &expansion, core::Name flat) {
+		for (const bool node : {true, false}) {
+			const auto &sources = node ? expansion.NodeSources : expansion.ResourceSources;
+			const auto found = sources.find(flat.Id());
+			if (found == sources.end()) continue;
+			const PipelineExpansion::Source &source = found->second;
+			return std::string(node ? " (node " : " (resource ") + Quoted(source.Inner) + " of subgraph " +
+				   Quoted(source.Graph) + ", placed by " + Quoted(source.Composite) + ')';
+		}
+		return {};
 	}
 
 	PipelineDocument FlatDocument(const PipelineDocument &document, const PipelineSet *library) {

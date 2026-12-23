@@ -31,6 +31,8 @@ call `Enter` from a tree node.
   selection lives.
 - Editor code that sets a part's maps writes them on the Material from `scene::MaterialOf`. One it has to make goes in
   ReplicatedStorage's `PartMaterials` folder (`src/PartMaterials.hpp`), shared by the parts with the same maps.
+- `MaterialGraphCanvas` turns a graph's text into canvas nodes and back, keeping comments and order. Nothing else in
+  Studio parses or writes that text.
 - An undo document holds no reference out of its subtree. `Command::DocumentReferences` and `IncomingReferences` carry
   those, and `EditRecord` sends them by path.
 - A locked part is left out of the proxy list before the raycast in `PickInViewport`. Filtering the hit afterwards
@@ -138,7 +140,13 @@ call `Enter` from a tree node.
 - The Render Pipeline canvas shows the document as written, and an untouched canvas saves it back byte for byte. A save
   takes the document and every frame that uses it, or nothing.
 - An edit inside a built-in subgraph puts a copy of that name in the profile set. Revert removes the copy.
+- A saved rename of a port or parameter also rewrites the composites in the set, and from version 2 on writes the
+  `migrate` line for those that are not in it (`SaveRenderPipelineGraph`). Edit a boundary through the workspace.
 - The renderer knows flat nodes. Map a canvas node with `RenderPipelineTrace`, never by position.
+- Inner views are arcs painted over a node (`RenderPipelineRecursion`), never links: the document has no such edge.
+- Layers are not nodes. The canvas shows them as captions (`RenderPipelineLayers`), and an effect's place is the
+  node's `place` parameter, which a save writes back as its `at` line. Change layers through
+  `RenderPipelineWorkspace::EditLayers`, which refuses an order the frame cannot run in.
 - Undo stores the `ang::EditRecord`s the graph returns (`src/GraphHistory.hpp`): one gesture or one field edit is one
   step.
 - `RenderPipelineWorkspace` needs no window. Test there.

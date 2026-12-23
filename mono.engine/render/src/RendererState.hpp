@@ -100,9 +100,16 @@ namespace engine::render {
 	struct RainWorld;
 	struct ReflectionResources;
 	struct HighlightResources;
+	struct InstanceMask;
+	struct DecalResources;
+	struct TemporalResources;
+	struct ParticleMeshResources;
 	struct AdornmentResources;
 	// Which half of the two-pass transparent-layer capture a draw records.
 	enum class TransparentLayerPhase : uint8_t { None, Nearest, Colour };
+	// Which picture mesh particles are drawn into: the surface images, the sun's
+	// map, or one the forward shaders light.
+	enum class ParticleMeshLook : uint8_t { Surface, Shadow, Picture };
 
 	struct DataCaptureSource {
 		std::string SnapshotId;
@@ -849,6 +856,7 @@ namespace engine::render {
 		// page, field and shadow resources, so one left behind would hand a
 		// reinstalled pipeline of the same name freed buffers and textures.
 		void ForgetWeatherPipeline(core::Name pipeline);
+		void ForgetWeatherTemporalPipeline(core::Name pipeline);
 		void ReleaseWeatherPipelines();
 
 		// Each owner selects one grade. Missing owners use the engine tonemap.
@@ -1089,6 +1097,8 @@ namespace engine::render {
 		bool IsBlackEnvironment(
 			const scene::Environment &environment, const void *command, SDL_GPUTexture *texture
 		) const;
+		// Changes when what an environment image holds does. Zero for one nothing wrote.
+		uint64_t EnvironmentSignature(const void *command, SDL_GPUTexture *texture) const;
 		void ReleaseEnvironments();
 		// Drops the signatures recorded for a graph image about to be released,
 		// so a closed world's sky does not stay listed and a later image at the
@@ -1414,7 +1424,25 @@ namespace engine::render {
 			uint32_t localY,
 			uint32_t localZ
 		);
-		void ReleaseGraphState(core::Name pipeline);
+		// What a replaced frame hands on to the next one. Everything else it retained is
+		// released, so history restarts wherever what feeds it changed.
+		struct KeptGraphState {
+			// Resources whose history still means the same thing.
+			std::vector<core::Name> History;
+			// The baked weather volume and its buffers, and the clouds' own temporal
+			// history.
+			bool WeatherField = false;
+			bool WeatherHistory = false;
+
+			bool Keeps(core::Name resource) const {
+				return std::find(History.begin(), History.end(), resource) != History.end();
+			}
+		};
+		static KeptGraphState KeptAcross(const InstalledPipeline &before, const InstalledPipeline &after);
+		void ReleaseGraphState(core::Name pipeline) {
+			ReleaseGraphState(pipeline, KeptGraphState());
+		}
+		void ReleaseGraphState(core::Name pipeline, const KeptGraphState &kept);
 		void ReleaseAllGraphState();
 
 		// The same geometry and the same shaders as the opaque pipeline, with
@@ -1844,14 +1872,31 @@ namespace engine::render {
 		// The screen-space reflection pyramid, trace and composite, owned by
 		// `nodes/ReflectionNodes.cpp`.
 		std::shared_ptr<ReflectionResources> Reflections;
-		// The highlight mask, its pipelines and the composite, owned by
-		// `nodes/HighlightNodes.cpp`.
+		// The highlights' composite, owned by `nodes/HighlightNodes.cpp`.
 		std::shared_ptr<HighlightResources> Highlights;
-		// The highlight mask pipelines by `gui::HighlightDepthMode`, and their
-		// packed-mesh twins, which `DrawSlots` swaps a packed mesh onto. Owned
-		// by `Highlights`; null until the first highlight draws.
-		std::array<TargetPipeline, 2> HighlightMaskPipelines{};
-		std::array<TargetPipeline, 2> PackedHighlightMaskPipelines{};
+		// The projected decals' pipeline and per-view rows, owned by
+		// `nodes/DecalNodes.cpp`.
+		std::shared_ptr<DecalResources> Decals;
+		// The mesh particles' pipelines, owned by `nodes/ParticleMeshNodes.cpp`.
+		std::shared_ptr<ParticleMeshResources> ParticleMeshes;
+		// Which rows cover a pixel, for highlights and decals. See
+		// `nodes/InstanceMask.hpp`.
+		std::shared_ptr<InstanceMask> RowMask;
+		// Its pipelines without and with the depth test, and their packed-mesh
+		// twins, which `DrawSlots` swaps a packed mesh onto. Null until the first
+		// mask is drawn.
+		std::array<TargetPipeline, 2> InstanceMaskPipelines{};
+		std::array<TargetPipeline, 2> PackedInstanceMaskPipelines{};
+		// What views remember between frames, and the passes that read it, in
+		// `upscale/TemporalViews.hpp`; made by the first pipeline that asks.
+		std::shared_ptr<TemporalResources> Temporal;
+		// The pipelines the `velocity` node draws moved rows with, held here so
+		// `DrawSlots` finds the packed one.
+		TargetPipeline VelocityPipeline;
+		TargetPipeline PackedVelocityPipeline;
+		// How far below their own level materials are read in the view being drawn,
+		// zero or less; see `TextureTable::Sampler`.
+		float MaterialMipBias = 0.0f;
 		// The `adornments` node's pipelines and per-view rows, owned by
 		// `nodes/AdornmentNodes.cpp`.
 		std::shared_ptr<AdornmentResources> Adornments;
@@ -1949,6 +1994,8 @@ namespace engine::render {
 		// another view's buffers, and it draws no instanced geometry, so this is
 		// never read; it exists so a scene pass always binds valid buffers.
 		SDL_GPUBuffer *EmptyStorageBuffer = nullptr;
+		// Makes `EmptyStorageBuffer` when it is first asked for; null when refused.
+		SDL_GPUBuffer *EnsureEmptyStorage();
 
 		// Packed rows are world-owned. Several cameras looking at one world share
 		// this pool and upload changed rows once; each target keeps only its own
@@ -2471,6 +2518,11 @@ namespace engine::render {
 			SDL_GPUTransferBuffer *EmitWorkStaging = nullptr;
 			uint32_t EmitWorkCapacity = 0;
 
+			// Bursts that start somewhere else than their emitter, made for the first.
+			SDL_GPUBuffer *Births = nullptr;
+			SDL_GPUTransferBuffer *BirthStaging = nullptr;
+			uint32_t BirthCapacity = 0;
+
 			// The two tables the step reads by block index, and the one staging
 			// staging records that feed them.
 			//
@@ -2535,6 +2587,7 @@ namespace engine::render {
 			uint32_t WorkUpdates = 0;
 			uint32_t EmitWorkItems = 0;
 			uint32_t EmitWorkUpdates = 0;
+			uint32_t BirthRows = 0;
 			uint32_t ParamUpdates = 0;
 			uint32_t CurveUpdates = 0;
 			float Delta = 0.0f;
@@ -2627,7 +2680,11 @@ namespace engine::render {
 		bool ReserveParticlePool(uint32_t slots, SDL_GPUCommandBuffer *command);
 		bool PrepareParticleTimeline(const View &view, SDL_GPUCommandBuffer *command);
 		bool ReserveParticleTables(uint32_t blocks, SDL_GPUCommandBuffer *command);
-		bool ReserveParticleStaging(uint32_t workItems, uint32_t emitters);
+		bool ReserveParticleStaging(uint32_t workItems, uint32_t emitters, uint32_t births);
+		// Writes the bursts that start somewhere else for `particle-emission.comp`.
+		//
+		// @return How many rows it wrote.
+		uint32_t StageParticleBirths(std::span<const effects::ParticleBirths> births);
 		//@}
 
 		// Runs changed-state uploads, emission and integration in the frame's
@@ -2706,6 +2763,24 @@ namespace engine::render {
 			WorldColourTarget target = WorldColourTarget::Display,
 			TransparentLayerPhase layer = TransparentLayerPhase::None,
 			float captureCorner = 0.0f
+		);
+
+		// Whether the prepared particles hold any mesh, or any that casts a shadow.
+		bool HasMeshParticles(bool casting) const;
+
+		// Draws the emitters whose particles are meshes. The picture look needs its
+		// light bound first; see `ViewRecording::DrawPictureMeshParticles`.
+		//
+		// @param eye Where the far mesh and the furthest distance are measured from,
+		//        which for a shadow is the camera and not the sun.
+		void DrawMeshParticles(
+			SDL_GPUCommandBuffer *command,
+			SDL_GPURenderPass *pass,
+			ParticleMeshLook look,
+			const glm::mat4 &viewProjection,
+			const core::Vector3 &eye,
+			TargetFormats formats,
+			FrameResult &result
 		);
 
 		// Chosen once by `ChooseDepthFormat` so pipelines and depth textures,
@@ -3420,6 +3495,10 @@ namespace engine::render {
 			// rendered refreshes on the signature it happens to hold, which is
 			// why the two are always tested together.
 			uint64_t Signature = 0;
+
+			// What the sky image held when the slot was drawn, as `EnvironmentSignature`
+			// tells it. Apart from the other, which is known before the sky is made.
+			uint64_t Sky = 0;
 		};
 
 		// The images doorways show, written by the capture node of the view whose
@@ -3532,6 +3611,10 @@ namespace engine::render {
 			std::vector<effects::RibbonVertex> CaptureRibbons;
 			std::vector<CaptureBlendSlot> CaptureBlendOrder;
 			SurfaceSlotState Surfaces[scene::MAX_SURFACES];
+
+			// The environment image these captures were last drawn with. A capture is
+			// drawn again when what it holds changed.
+			SDL_GPUTexture *Sky = nullptr;
 
 			// **Grown to the depth actually reached**, so a world with no
 			// recursive mirrors costs one empty vector per viewport.
@@ -3667,11 +3750,25 @@ namespace engine::render {
 		// The bank's atlas depth, made on first use.
 		bool EnsureAtlasDepth(SurfaceBank &bank);
 
+		// A pipeline that draws one triangle over a capture, inside its pass. `behind`
+		// tests depth, so it fills only what nothing covered.
+		bool EnsureCaptureTriangle(
+			TargetPipeline &pipeline,
+			const char *vertexName,
+			const char *fragmentName,
+			uint32_t samplers,
+			bool behind
+		);
+
 		// Fills the viewport with one colour and leaves depth alone: how an
 		// atlas page pass clears a cell without clearing the page. Made on
 		// first use.
 		TargetPipeline CaptureClearPipeline;
 		bool EnsureCaptureClearPipeline();
+
+		// Draws the sky where a capture has nothing yet. Made on first use.
+		TargetPipeline CaptureSkyPipeline;
+		bool EnsureCaptureSkyPipeline();
 
 		// Surface slots built or resized during frame `FrameCounter`.
 		uint32_t SurfaceAllocationsThisFrame();

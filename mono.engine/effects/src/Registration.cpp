@@ -6,12 +6,15 @@
 #include <engine/ecs/Property.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/ParticleSystem.hpp>
+#include <engine/effects/ProjectedDecals.hpp>
 #include <engine/effects/Registration.hpp>
 #include <engine/effects/Ribbon.hpp>
+#include <engine/effects/VisualEffects.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/streaming/WorldOrigin.hpp>
 
+#include <algorithm>
 #include <array>
 #include <string_view>
 
@@ -242,6 +245,45 @@ namespace engine::effects {
 			}
 		}
 
+		void WriteMeshes(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *meshes = static_cast<const ParticleMesh *>(source);
+			for (size_t index = 0; index < count; index++) {
+				const ParticleMesh &mesh = meshes[index];
+				writer.WriteName(mesh.Mesh);
+				writer.WriteName(mesh.FarMesh);
+				for (const float value :
+					 {mesh.SpinAxis.X,
+					  mesh.SpinAxis.Y,
+					  mesh.SpinAxis.Z,
+					  mesh.FarDistance,
+					  mesh.MaxDistance,
+					  mesh.Roughness,
+					  mesh.Metalness})
+					writer.WriteFloat(value);
+				writer.WriteBool(mesh.CastShadow);
+			}
+		}
+
+		void ReadMeshes(core::ByteReader &reader, void *destination, size_t count) {
+			auto *meshes = static_cast<ParticleMesh *>(destination);
+			for (size_t index = 0; index < count; index++) {
+				ParticleMesh mesh;
+				mesh.Mesh = reader.ReadName();
+				mesh.FarMesh = reader.ReadName();
+				for (float *value :
+					 {&mesh.SpinAxis.X,
+					  &mesh.SpinAxis.Y,
+					  &mesh.SpinAxis.Z,
+					  &mesh.FarDistance,
+					  &mesh.MaxDistance,
+					  &mesh.Roughness,
+					  &mesh.Metalness})
+					*value = reader.ReadFloat();
+				mesh.CastShadow = reader.ReadBool();
+				meshes[index] = mesh;
+			}
+		}
+
 		// A slot is a position in one process's pool. Restoring it would point an
 		// emitter at whatever block took that number - rule 4's hazard, so nothing
 		// crosses and the reader clears.
@@ -261,8 +303,8 @@ namespace engine::effects {
 	}
 
 	namespace {
-		// Moves live particles, the noise that pushes them and recorded trail
-		// points with a world's origin.
+		// Moves live particles, the noise that pushes them, recorded trail points
+		// and the stamps on no part with a world's origin.
 		// An emitter's own frame and the ribbons are worked out again from the
 		// instances, which the scene moves.
 		void ShiftEffects(ecs::Store &store, const core::Vector3 &delta) {
@@ -276,6 +318,18 @@ namespace engine::effects {
 					block.NoisePhase = NoisePhaseAt(origin, block.NoiseFrequency);
 					if (block.NoiseStrength != 0.0f) block.Revision++;
 				}
+				for (ParticleBirths &burst : particles->Births)
+					burst.Start.Position = burst.Start.Position + delta;
+			}
+			if (auto *runs = store.ResourceMutable<EffectRuns>()) {
+				for (EffectRuns::Followed &particle : runs->Particles)
+					particle.State.Position = particle.State.Position + delta;
+				for (EffectRuns::Flash &flash : runs->Flashes)
+					flash.Position = flash.Position + delta;
+			}
+			if (auto *decals = store.ResourceMutable<DecalPool>()) {
+				for (DecalStamp &stamp : decals->Stamps)
+					if (stamp.Anchor == ecs::NULL_ENTITY) stamp.Frame.Position = stamp.Frame.Position + delta;
 			}
 			store.Each<TrailHistory>([&](ecs::Entity entity, TrailHistory &history) {
 				if (scene::HasOwnSpace(store, entity)) return;
@@ -296,6 +350,7 @@ namespace engine::effects {
 			ecs::Components::Register<ParticleEmitter>(
 				"effects.ParticleEmitter", WriteEmitters, ReadEmitters, EMITTER_BYTES
 			);
+			ecs::Components::Register<ParticleMesh>("effects.ParticleMesh", WriteMeshes, ReadMeshes);
 			ecs::Components::Register<EmitterSlot>("effects.EmitterSlot", WriteSlots, ReadSlots);
 			ecs::Components::Register<Beam>("effects.Beam", WriteBeams, ReadBeams);
 			ecs::Components::Register<Trail>("effects.Trail", WriteTrails, ReadTrails);
@@ -311,6 +366,43 @@ namespace engine::effects {
 			);
 			ecs::Components::Register<Decal>("effects.Decal", WriteDecals, ReadDecals);
 			ecs::Components::Register<Texture>("effects.Texture", WriteTextures, ReadTextures);
+			// Seven names, two of them tags, past the numbers.
+			constexpr uint32_t PROJECTED_DECAL_BYTES =
+				static_cast<uint32_t>(sizeof(ProjectedDecal)) + 7 * 1024;
+			ecs::Components::Register<ProjectedDecal>(
+				"effects.ProjectedDecal", WriteProjectedDecals, ReadProjectedDecals, PROJECTED_DECAL_BYTES
+			);
+			// How far a decal has faded in and the stamps in the air belong to one
+			// run on one machine, so neither is written and a load starts over.
+			ecs::Components::Register<DecalFade>(
+				"effects.DecalFade",
+				[](core::ByteWriter &, const void *, size_t) {},
+				[](core::ByteReader &, void *destination, size_t count) {
+					std::fill_n(static_cast<DecalFade *>(destination), count, DecalFade{});
+				}
+			);
+			ecs::Components::Register<DecalPool>(
+				"effects.DecalPool",
+				[](core::ByteWriter &, const void *, size_t) {},
+				[](core::ByteReader &, void *destination, size_t count) {
+					std::fill_n(static_cast<DecalPool *>(destination), count, DecalPool{});
+				}
+			);
+			ecs::Components::Register<VisualEffect>(
+				"effects.VisualEffect", WriteVisualEffects, ReadVisualEffects
+			);
+			ecs::Components::Register<EffectEvent>(
+				"effects.EffectEvent", WriteEffectEvents, ReadEffectEvents
+			);
+			ecs::Components::Register<EffectPlayback>("effects.EffectPlayback");
+			// What one machine has going, so a load plays its effects again from their rows.
+			ecs::Components::Register<EffectRuns>(
+				"effects.EffectRuns",
+				[](core::ByteWriter &, const void *, size_t) {},
+				[](core::ByteReader &, void *destination, size_t count) {
+					std::fill_n(static_cast<EffectRuns *>(destination), count, EffectRuns{});
+				}
+			);
 			ecs::Components::Register<ParticleSystem>("effects.ParticleSystem", WriteSystems, ReadSystems);
 
 			// **The ribbon buffer, and forgetting it was caught by a snapshot test
@@ -361,6 +453,23 @@ namespace engine::effects {
 		{"effects.Decal",
 		 "A single image projected onto one face of its parent BasePart, with colour, transparency and draw "
 		 "order."},
+		{"effects.DecalFade",
+		 "How far one projected decal has faded in and for how long it has been enabled, kept by each "
+		 "machine that draws it.",
+		 true},
+		{"effects.DecalPool",
+		 "Per-world singleton holding every stamp of a projected decal, oldest first, under one hard limit.",
+		 true},
+		{"effects.EffectEvent",
+		 "One thing a visual effect does: to which of its parts, at what time or on which particle's birth "
+		 "or death, how often, for how long and how many."},
+		{"effects.EffectPlayback",
+		 "Whether a visual effect plays and since which tick, sent so that every machine sees the same one.",
+		 true},
+		{"effects.EffectRuns",
+		 "Per-world singleton of what each playing effect has reached on this machine, the particles it "
+		 "follows and the lights it holds on.",
+		 true},
 		{"effects.EmitterSlot",
 		 "Which row of the particle pool's block table an emitter owns, kept on the emitter's own row so the "
 		 "per-frame passes read a column instead of a hash map.",
@@ -368,10 +477,19 @@ namespace engine::effects {
 		{"effects.ParticleEmitter",
 		 "The authored settings of one particle emitter: size, colour, transparency and squash over a "
 		 "particle's life, the spawn shape and rate, and the material and flipbook facts."},
+		{"effects.ParticleMesh",
+		 "Makes an emitter's particles solid meshes: the near and far mesh and their distances, the axis "
+		 "they turn about, roughness, metalness and whether they cast shadows."},
 		{"effects.ParticleSystem",
 		 "Per-world singleton particle pool: the particle slots a step writes, the per-emitter blocks, the "
 		 "free lists that hand slots and blocks out, and last step's statistics.",
 		 true},
+		{"effects.ProjectedDecal",
+		 "A box that paints the surfaces inside it: colour, normal, roughness, metalness and glow, the "
+		 "fades by depth, angle, distance and time, which surfaces it takes, and how many stamps it allows."},
+		{"effects.VisualEffect",
+		 "An effect made of the emitters, beams, lights, decals and sounds under it, played by its events: "
+		 "its length, speed, and whether it loops or plays by itself."},
 		{"effects.RibbonBuffer",
 		 "Per-world singleton holding the vertices and per-ribbon runs that this frame's beams and trails "
 		 "were built into, ready for the renderer.",

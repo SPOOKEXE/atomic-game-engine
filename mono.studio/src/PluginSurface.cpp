@@ -62,6 +62,7 @@
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/graph/Precision.hpp>
+#include <engine/graph/SubgraphAssets.hpp>
 #include <engine/gui/Components.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/script/Instances.hpp>
@@ -1504,9 +1505,11 @@ namespace studio {
 			}
 
 			// `GetNodes(profile)`: every node as `{ Name, Kind, Scope, Enabled,
-			// X, Y, Moved, Reads, Writes, Parameters, Composite }`, in the order
-			// they run. Composites are expanded, and `Composite` is the path of the
-			// one a node came out of, nil for a node of the profile's own. While a
+			// X, Y, Moved, Reads, Writes, Parameters, Composite, Subgraph,
+			// SubgraphNode }`, in the order they run. Composites are expanded, and
+			// `Composite` is the path of the one a node came out of, `Subgraph` the
+			// document that holds it and `SubgraphNode` its name there, all three nil
+			// for a node of the profile's own. While a
 			// composite waits for an input the profile's own nodes are listed as they
 			// are, composites with the kind `composite`. `Reads` and `Writes` are
 			// `{ { Port, Resource } }`, with `Resource` nil for an empty row. Nil for
@@ -1520,7 +1523,8 @@ namespace studio {
 				const engine::graph::PipelineDocumentStatus status =
 					engine::graph::ExpandDocument(*document, &profiles, expansion, refused);
 				if (status == engine::graph::PipelineDocumentStatus::UnboundInput) {
-					expansion = {.Flat = *document, .CompositeOf = {}};
+					expansion = {};
+					expansion.Flat = *document;
 				} else if (status != engine::graph::PipelineDocumentStatus::Ok) {
 					failure = "GetNodes: " + refused.Reason;
 					return false;
@@ -1558,9 +1562,14 @@ namespace studio {
 							HostValue::Of(std::string_view(parameter.Value))
 						);
 					item.Entries.emplace_back("Parameters", std::move(parameters));
-					if (const auto composite = expansion.CompositeOf.find(node.Name.Id());
-						composite != expansion.CompositeOf.end())
-						item.Entries.emplace_back("Composite", HostValue::Of(composite->second.Text()));
+					if (const auto source = expansion.NodeSources.find(node.Name.Id());
+						source != expansion.NodeSources.end()) {
+						item.Entries.emplace_back(
+							"Composite", HostValue::Of(source->second.Composite.Text())
+						);
+						item.Entries.emplace_back("Subgraph", HostValue::Of(source->second.Graph.Text()));
+						item.Entries.emplace_back("SubgraphNode", HostValue::Of(source->second.Inner.Text()));
+					}
 					nodes.push_back(std::move(item));
 				}
 				result = HostValue::List(std::move(nodes));
@@ -1571,7 +1580,9 @@ namespace studio {
 			// Category, Source, Repeatable, Inputs, Outputs }`: every registered kind
 			// sorted by kind, then every subgraph, with the category `Subsystem`. A
 			// port is `{ Name, Kind, Format, Required, Summary, Precisions }`, where
-			// `Precisions` lists the words an adjustable output may be given.
+			// `Precisions` lists the words an adjustable output may be given. A subgraph
+			// has `Version`, `Revision` and `Parameters` as well, each parameter being
+			// `{ Name, Default, Targets }` with targets `{ Node, Setting }`.
 			if (method == "GetNodeKinds") {
 				const auto ports = [](const std::vector<engine::graph::PortSpec> &specs, bool output) {
 					std::vector<HostValue> items;
@@ -1628,9 +1639,110 @@ namespace studio {
 					item.Entries.emplace_back("Repeatable", HostValue::Of(true));
 					item.Entries.emplace_back("Inputs", ports(graph.Inputs, false));
 					item.Entries.emplace_back("Outputs", ports(graph.Outputs, false));
+					item.Entries.emplace_back("Version", HostValue::Of(static_cast<double>(graph.Version)));
+					item.Entries.emplace_back(
+						"Revision",
+						HostValue::Of(std::string_view(engine::graph::RevisionText(graph.Revision)))
+					);
+					std::vector<HostValue> parameters;
+					for (const engine::graph::SubgraphParameter &parameter : graph.Parameters) {
+						HostValue listed(HostTag::Map);
+						listed.Entries.emplace_back("Name", HostValue::Of(parameter.Spec.Name.Text()));
+						listed.Entries.emplace_back(
+							"Default", HostValue::Of(std::string_view(parameter.Spec.Default))
+						);
+						std::vector<HostValue> targets;
+						for (const auto &target : parameter.Targets) {
+							HostValue at(HostTag::Map);
+							at.Entries.emplace_back("Node", HostValue::Of(target.Node.Text()));
+							at.Entries.emplace_back("Setting", HostValue::Of(target.Setting.Text()));
+							targets.push_back(std::move(at));
+						}
+						listed.Entries.emplace_back("Targets", HostValue::List(std::move(targets)));
+						parameters.push_back(std::move(listed));
+					}
+					item.Entries.emplace_back("Parameters", HostValue::List(std::move(parameters)));
 					kinds.push_back(std::move(item));
 				}
 				result = HostValue::List(std::move(kinds));
+				return true;
+			}
+
+			// `GetInstances(subgraph)`: every composite that names it, in every frame,
+			// as `{ Profile, Path, Version }`. `Path` is `outer/inner` for one inside
+			// another subgraph, and `Version` the one it was wired for, nil when it
+			// states none.
+			if (method == "GetInstances") {
+				const engine::core::Name wanted(At(arguments, 0).AsText());
+				std::vector<HostValue> found;
+				for (const engine::core::Name profile : engine::graph::FrameNames(profiles))
+					for (const engine::graph::SubgraphInstance &instance :
+						 engine::graph::InstancesIn(profiles, profile, *profiles.Find(profile))) {
+						if (instance.Graph != wanted) continue;
+						HostValue item(HostTag::Map);
+						item.Entries.emplace_back("Profile", HostValue::Of(profile.Text()));
+						item.Entries.emplace_back("Path", HostValue::Of(instance.Path.Text()));
+						if (instance.WiredFor != 0)
+							item.Entries.emplace_back(
+								"Version", HostValue::Of(static_cast<double>(instance.WiredFor))
+							);
+						found.push_back(std::move(item));
+					}
+				result = HostValue::List(std::move(found));
+				return true;
+			}
+
+			// `PublishSubgraph(subgraph)`: adds a copy that never changes, called
+			// `name@version`, and returns that name. One undoable step.
+			if (method == "PublishSubgraph") {
+				engine::core::Name published;
+				std::string error;
+				if (!Owner.PublishRenderPipeline(
+						engine::core::Name(At(arguments, 0).AsText()), published, error
+					)) {
+					failure = "PublishSubgraph: " + error;
+					return false;
+				}
+				result = HostValue::Of(published.Text());
+				return true;
+			}
+
+			// `GetLayers(profile)`: the layers of a frame in the order they draw, as
+			// `{ Name, Hidden, Closed, Takes, Makes, Nodes, Effects }`. Nil for an unknown
+			// profile.
+			if (method == "GetLayers") {
+				const engine::graph::PipelineDocument *document =
+					profiles.Find(engine::core::Name(At(arguments, 0).AsText()));
+				if (document == nullptr) return true;
+				std::vector<HostValue> layers;
+				for (const engine::graph::FrameLayer &layer : engine::graph::LayersOf(*document)) {
+					HostValue item(HostTag::Map);
+					item.Entries.emplace_back("Name", HostValue::Of(layer.Name.Text()));
+					item.Entries.emplace_back("Hidden", HostValue::Of(layer.Hidden));
+					item.Entries.emplace_back("Closed", HostValue::Of(layer.Closed));
+					if (layer.Takes.IsValid())
+						item.Entries.emplace_back("Takes", HostValue::Of(layer.Takes.Text()));
+					if (layer.Makes.IsValid())
+						item.Entries.emplace_back("Makes", HostValue::Of(layer.Makes.Text()));
+					std::vector<HostValue> nodes;
+					for (const engine::core::Name node : layer.Nodes)
+						nodes.push_back(HostValue::Of(node.Text()));
+					item.Entries.emplace_back("Nodes", HostValue::List(std::move(nodes)));
+					std::vector<HostValue> effects;
+					for (const engine::graph::EffectPlace &place : layer.Effects) {
+						HostValue effect(HostTag::Map);
+						effect.Entries.emplace_back("Node", HostValue::Of(place.Node.Text()));
+						effect.Entries.emplace_back(
+							"Point", HostValue::Of(std::string_view(engine::graph::Describe(place.Point)))
+						);
+						if (!place.Anchor.Text().empty())
+							effect.Entries.emplace_back("Anchor", HostValue::Of(place.Anchor.Text()));
+						effects.push_back(std::move(effect));
+					}
+					item.Entries.emplace_back("Effects", HostValue::List(std::move(effects)));
+					layers.push_back(std::move(item));
+				}
+				result = HostValue::List(std::move(layers));
 				return true;
 			}
 
@@ -1640,7 +1752,9 @@ namespace studio {
 			// instance edits. Every world selecting the profile renders the edit.
 			const bool edit = method == "AddNode" || method == "MoveNode" || method == "SetNodeEnabled" ||
 							  method == "SetNodeParameter" || method == "ConnectPorts" ||
-							  method == "DisconnectPort";
+							  method == "DisconnectPort" || method == "AddLayer" || method == "MoveLayer" ||
+							  method == "RemoveLayer" || method == "SetLayerHidden" ||
+							  method == "AddEffect" || method == "MoveEffect";
 			if (edit) {
 				const engine::core::Name profile(At(arguments, 0).AsText());
 				const engine::graph::PipelineDocument *found = profiles.Find(profile);
@@ -1694,8 +1808,17 @@ namespace studio {
 						document, profiles, name(1), name(2), name(3), name(4), resource, error
 					);
 					if (done) result = HostValue::Of(resource.Text());
-				} else {
+				} else if (method == "DisconnectPort") {
 					done = render_pipeline::DisconnectPort(document, profiles, name(1), name(2), error);
+				} else {
+					done = render_pipeline::ChangeLayers(
+						document,
+						profiles,
+						[&](engine::graph::PipelineDocument &changed, std::string &reason) {
+							return ChangeLayer(method, arguments, profiles, changed, reason);
+						},
+						error
+					);
 				}
 				if (!done || !Owner.EditRenderingProfile(
 								 profile, &document, "Plugin: " + std::string(method), error
@@ -1709,6 +1832,58 @@ namespace studio {
 
 			failure = "RenderPipelineService has no member '" + std::string(method) + "'";
 			return false;
+		}
+
+		// One layer edit, on a copy of the profile it names.
+		static bool ChangeLayer(
+			std::string_view method,
+			HostArguments arguments,
+			const engine::graph::PipelineSet &profiles,
+			engine::graph::PipelineDocument &document,
+			std::string &error
+		) {
+			using namespace engine::graph;
+			const auto name = [&](size_t index) { return engine::core::Name(At(arguments, index).AsText()); };
+			if (method == "RemoveLayer") return RemoveLayer(document, name(1), error);
+			if (method == "SetLayerHidden")
+				return HideLayer(document, name(1), At(arguments, 2).AsBoolean(), error);
+			if (method == "AddLayer" || method == "MoveLayer") {
+				// `before` names the layer it goes in front of. Without one it goes last.
+				std::vector<FrameLayer> layers = LayersOf(document);
+				if (method == "MoveLayer")
+					std::erase_if(layers, [&](const FrameLayer &layer) { return layer.Name == name(1); });
+				size_t index = layers.size();
+				if (At(arguments, 2).Tag != HostTag::Nil) {
+					const auto found =
+						std::find_if(layers.begin(), layers.end(), [&](const FrameLayer &layer) {
+							return layer.Name == name(2);
+						});
+					if (found == layers.end()) {
+						error = "no other layer is called '" + std::string(At(arguments, 2).AsText()) + "'";
+						return false;
+					}
+					index = static_cast<size_t>(found - layers.begin());
+				}
+				return method == "AddLayer" ? AddLayer(document, name(1), index, error)
+											: MoveLayer(document, name(1), index, error);
+			}
+			const bool adds = method == "AddEffect";
+			const size_t at = adds ? 3 : 2;
+			EffectPlace place{name(1), name(at), LayerPoint::End, {}};
+			if (const HostValue point = At(arguments, at + 1);
+				point.Tag != HostTag::Nil && !ParseLayerPoint(point.AsText(), place.Point)) {
+				error = "'" + std::string(point.AsText()) + "' is not start, end, before or after";
+				return false;
+			}
+			if (place.Point == LayerPoint::Before || place.Point == LayerPoint::After) {
+				if (At(arguments, at + 2).AsText().empty()) {
+					error = std::string("which node does it go ") + Describe(place.Point) + "?";
+					return false;
+				}
+				place.Anchor = name(at + 2);
+			}
+			return adds ? AddEffect(document, &profiles, place, name(2), error)
+						: MoveEffect(document, place, error);
 		}
 
 		// Reads a finish operation from an `EnumItem`, a string or a number.

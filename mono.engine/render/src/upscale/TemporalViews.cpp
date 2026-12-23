@@ -1,0 +1,363 @@
+#include "upscale/TemporalViews.hpp"
+
+#include "RendererState.hpp"
+#include "compute/MeshDeformStage.hpp"
+#include "resources/GpuHeap.hpp"
+
+#include <engine/core/Log.hpp>
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <cstring>
+#include <utility>
+
+namespace engine::render {
+	namespace {
+		// Past these a frame's change is a cut. A turn of 45 degrees or a jump of 10
+		// metres in one frame leaves little of the last picture on the screen.
+		constexpr float CUT_FACING = 0.7071f;
+		constexpr float CUT_DISTANCE = 10.0f;
+
+		float Halton(uint32_t index, uint32_t base) {
+			float fraction = 1.0f, result = 0.0f;
+			for (; index > 0; index /= base) {
+				fraction /= static_cast<float>(base);
+				result += fraction * static_cast<float>(index % base);
+			}
+			return result;
+		}
+
+		constexpr uint32_t HEADER_WORDS = 4;
+		constexpr uint32_t ROW_WORDS = sizeof(MotionRow) / sizeof(uint32_t);
+		constexpr uint32_t DEFORMED = 0x80000000u;
+	}
+
+	glm::vec2 JitterOf(uint32_t phase) {
+		// Index 0 of a Halton sequence is the corner, which no other index balances.
+		return {Halton(phase + 1, 2) - 0.5f, Halton(phase + 1, 3) - 0.5f};
+	}
+
+	uint32_t JitterPhases(float scale) {
+		const float side = 1.0f / std::clamp(scale, 0.1f, 1.0f);
+		return static_cast<uint32_t>(std::ceil(8.0f * side * side));
+	}
+
+	glm::mat4
+	JitterProjection(const glm::mat4 &projection, glm::vec2 offset, uint32_t width, uint32_t height) {
+		glm::mat4 jittered = projection;
+		const float right = 2.0f * offset.x / static_cast<float>(std::max(width, 1u));
+		const float up = -2.0f * offset.y / static_cast<float>(std::max(height, 1u));
+		for (int column = 0; column < 4; ++column) {
+			jittered[column][0] += right * projection[column][3];
+			jittered[column][1] += up * projection[column][3];
+		}
+		return jittered;
+	}
+
+	bool IsCameraCut(const core::CFrame &before, const core::CFrame &after) {
+		return (after.Position - before.Position).Magnitude() > CUT_DISTANCE ||
+			   before.LookVector().Dot(after.LookVector()) < CUT_FACING ||
+			   before.UpVector().Dot(after.UpVector()) < CUT_FACING;
+	}
+
+	void RowMotion::Begin(bool keep) {
+		Compare = keep;
+		++Frame;
+		Deformed = false;
+		Rows.clear();
+		RowSlots.clear();
+		Packed.clear();
+	}
+
+	bool RowMotion::Visit(
+		uint32_t slot,
+		const InstanceKey &key,
+		const GpuInstance &row,
+		uint32_t skin,
+		uint32_t joints,
+		std::span<const uint32_t> pose
+	) {
+		if (slot >= Slots.size()) Slots.resize(slot + 1);
+		Held &held = Slots[slot];
+		const bool deformed = skin != UINT32_MAX && (skin & DEFORMED) != 0;
+		Deformed |= deformed;
+		const bool known = Compare && held.Frame + 1 == Frame && held.Key == key;
+		const bool placed = held.Position == row.Position && held.Scale == row.Scale &&
+							std::memcmp(&held.Rotation, &row.Rotation, sizeof(PackedRotation)) == 0;
+		held.Frame = Frame;
+		// Most rows of most frames end here, with nothing but the frame written.
+		if (known && placed && skin == UINT32_MAX && held.Skin == UINT32_MAX) return false;
+		const Held before = held;
+		held.Key = key;
+		held.Position = row.Position;
+		held.Scale = row.Scale;
+		held.Rotation = row.Rotation;
+		held.Skin = skin;
+		if (!known) return false;
+
+		MotionRow motion{
+			.Position = before.Position,
+			.Joints = MotionRow::NONE,
+			.Scale = before.Scale,
+			.Deformed = MotionRow::NONE,
+			.Rotation = before.Rotation,
+		};
+		bool moved = !placed;
+		if (deformed) {
+			// The stage writes a part's vertices only while it bends, so any
+			// deformed part is taken to have changed shape.
+			if (before.Skin != UINT32_MAX && (before.Skin & DEFORMED) != 0) {
+				motion.Deformed = before.Skin & ~DEFORMED;
+				moved = true;
+			}
+		} else if (skin != UINT32_MAX && joints != 0 && before.Skin != UINT32_MAX &&
+				   (before.Skin & DEFORMED) == 0) {
+			const size_t words = size_t(joints) * GPU_JOINT_WORDS;
+			const size_t from = size_t(before.Skin) * GPU_JOINT_WORDS, to = size_t(skin) * GPU_JOINT_WORDS;
+			if (from + words <= Pose.size() && to + words <= pose.size()) {
+				motion.Joints = static_cast<uint32_t>(from);
+				moved |= std::memcmp(Pose.data() + from, pose.data() + to, words * sizeof(uint32_t)) != 0;
+			}
+		}
+		if (!moved) return false;
+		Rows.push_back(motion);
+		RowSlots.push_back(slot);
+		return true;
+	}
+
+	void RowMotion::End(std::span<const uint32_t> pose) {
+		if (!Rows.empty()) {
+			const auto [low, high] = std::minmax_element(RowSlots.begin(), RowSlots.end());
+			const uint32_t first = *low, slots = *high - *low + 1;
+			const uint32_t rowsAt = HEADER_WORDS + slots;
+			const uint32_t poseAt = rowsAt + static_cast<uint32_t>(Rows.size()) * ROW_WORDS;
+			const bool posed = std::any_of(Rows.begin(), Rows.end(), [](const MotionRow &row) {
+				return row.Joints != MotionRow::NONE;
+			});
+			Packed.assign(poseAt + (posed ? Pose.size() : 0), MotionRow::NONE);
+			Packed[0] = first;
+			Packed[1] = slots;
+			Packed[2] = rowsAt;
+			Packed[3] = poseAt;
+			for (size_t index = 0; index < Rows.size(); ++index)
+				Packed[HEADER_WORDS + RowSlots[index] - first] = static_cast<uint32_t>(index);
+			std::memcpy(Packed.data() + rowsAt, Rows.data(), Rows.size() * sizeof(MotionRow));
+			if (posed) std::copy(Pose.begin(), Pose.end(), Packed.begin() + poseAt);
+		}
+		Pose.assign(pose.begin(), pose.end());
+	}
+
+	glm::mat4 TemporalView::Reprojection() const {
+		// In doubles: a world kilometres across loses the small motion between two
+		// frames when a float inverse is multiplied back.
+		return glm::mat4(glm::dmat4(PreviousViewProjection) * glm::inverse(glm::dmat4(ViewProjection)));
+	}
+
+	namespace {
+		// A view not drawn for this many frames gives its images back.
+		constexpr uint64_t IDLE_FRAMES = 240;
+
+		void ReleaseImage(SDL_GPUDevice *device, TemporalImage &image) {
+			if (image.Texture != nullptr) gpu::ReleaseTexture(device, image.Texture);
+			image = {};
+		}
+
+		void ReleaseView(SDL_GPUDevice *device, TemporalView &view) {
+			for (TemporalImage *image :
+				 {&view.Colour[0],
+				  &view.Colour[1],
+				  &view.Surface[0],
+				  &view.Surface[1],
+				  &view.Range[0],
+				  &view.Range[1],
+				  &view.Hints})
+				ReleaseImage(device, *image);
+			Fsr2Images &fsr = view.Fsr;
+			for (auto *pair : {&fsr.Exposure, &fsr.Velocity, &fsr.LockStatus, &fsr.LumaHistory})
+				for (TemporalImage &image : *pair)
+					ReleaseImage(device, image);
+			for (TemporalImage *image :
+				 {&fsr.Luminance, &fsr.Depth, &fsr.LockLuma, &fsr.Locks, &fsr.Reactive, &fsr.Prepared})
+				ReleaseImage(device, *image);
+			if (fsr.PreviousDepth != nullptr) gpu::ReleaseBuffer(device, fsr.PreviousDepth);
+			if (view.MotionRows != nullptr) gpu::ReleaseBuffer(device, view.MotionRows);
+			if (view.DeformedVertices != nullptr) gpu::ReleaseBuffer(device, view.DeformedVertices);
+		}
+	}
+
+	TemporalResources::~TemporalResources() {
+		for (const auto &view : Views)
+			if (view) ReleaseView(State.Device, *view);
+		ReleaseImage(State.Device, Enlarged);
+		if (Transfer != nullptr) gpu::ReleaseTransferBuffer(State.Device, Transfer);
+		for (SDL_GPUComputePipeline *pipeline : {Hints, Accumulate})
+			if (pipeline != nullptr) SDL_ReleaseGPUComputePipeline(State.Device, pipeline);
+		for (SDL_GPUComputePipeline *pipeline : Fsr2)
+			if (pipeline != nullptr) SDL_ReleaseGPUComputePipeline(State.Device, pipeline);
+	}
+
+	TemporalView &TemporalResources::At(size_t slot) {
+		if (Views.size() <= slot) Views.resize(slot + 1);
+		if (!Views[slot]) Views[slot] = std::make_unique<TemporalView>();
+		return *Views[slot];
+	}
+
+	void TemporalResources::Release(size_t slot) {
+		if (slot >= Views.size() || !Views[slot]) return;
+		ReleaseView(State.Device, *Views[slot]);
+		Views[slot].reset();
+	}
+
+	void TemporalResources::ReleaseIdle() {
+		for (size_t slot = 0; slot < Views.size(); ++slot)
+			if (Views[slot] && Views[slot]->LastFrame + IDLE_FRAMES < State.FrameCounter) Release(slot);
+	}
+
+	void TemporalResources::Submitted(SDL_GPUCommandBuffer *command, bool completed) {
+		for (const auto &view : Views) {
+			if (!view || !view->Recording || (command != nullptr && view->Command != command)) continue;
+			view->Recording = false;
+			view->Command = nullptr;
+			view->Ready = completed;
+		}
+	}
+
+	bool TemporalResources::Ensure(
+		TemporalImage &image, uint32_t width, uint32_t height, SDL_GPUTextureFormat format, bool target
+	) {
+		if (image.Texture != nullptr && image.Width == width && image.Height == height &&
+			image.Format == format)
+			return true;
+		ReleaseImage(State.Device, image);
+		SDL_GPUTextureCreateInfo info{};
+		info.type = SDL_GPU_TEXTURETYPE_2D;
+		info.format = format;
+		info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
+		if (target) info.usage |= SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+		info.width = width;
+		info.height = height;
+		info.layer_count_or_depth = 1;
+		info.num_levels = 1;
+		info.sample_count = SDL_GPU_SAMPLECOUNT_1;
+		image.Texture = gpu::CreateTexture(State.Device, &info);
+		if (image.Texture == nullptr) {
+			ENGINE_ERROR("temporal image {}x{}: {}", width, height, SDL_GetError());
+			return false;
+		}
+		image.Width = width;
+		image.Height = height;
+		image.Format = format;
+		return true;
+	}
+
+	bool TemporalResources::Reserve(
+		SDL_GPUBuffer *&buffer, uint32_t &capacity, uint32_t bytes, SDL_GPUBufferUsageFlags usage
+	) {
+		if (buffer != nullptr && capacity >= bytes) return true;
+		if (buffer != nullptr) gpu::ReleaseBuffer(State.Device, buffer);
+		SDL_GPUBufferCreateInfo info{};
+		info.usage = usage;
+		info.size = std::bit_ceil(std::max(bytes, 4096u));
+		buffer = gpu::CreateBuffer(State.Device, &info);
+		capacity = buffer != nullptr ? info.size : 0;
+		if (buffer == nullptr) ENGINE_ERROR("temporal buffer of {} bytes: {}", info.size, SDL_GetError());
+		return buffer != nullptr;
+	}
+
+	bool TemporalResources::UploadMotion(SDL_GPUCommandBuffer *command, TemporalView &view) {
+		const std::span<const uint32_t> words = view.Motion.Words();
+		const uint32_t bytes = static_cast<uint32_t>(words.size_bytes());
+		if (!Reserve(view.MotionRows, view.MotionCapacity, bytes, SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ))
+			return false;
+		if (TransferCapacity < bytes) {
+			if (Transfer != nullptr) gpu::ReleaseTransferBuffer(State.Device, Transfer);
+			SDL_GPUTransferBufferCreateInfo info{};
+			info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+			info.size = std::bit_ceil(std::max(bytes, 4096u));
+			Transfer = gpu::CreateTransferBuffer(State.Device, &info);
+			TransferCapacity = Transfer != nullptr ? info.size : 0;
+			if (Transfer == nullptr) return false;
+		}
+		void *mapped = SDL_MapGPUTransferBuffer(State.Device, Transfer, true);
+		if (mapped == nullptr) return false;
+		std::memcpy(mapped, words.data(), bytes);
+		SDL_UnmapGPUTransferBuffer(State.Device, Transfer);
+		SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(command);
+		if (copy == nullptr) return false;
+		const SDL_GPUTransferBufferLocation source{Transfer, 0};
+		const SDL_GPUBufferRegion destination{view.MotionRows, 0, bytes};
+		gpu::UploadBuffer(copy, &source, &destination, true, "motion rows");
+		SDL_EndGPUCopyPass(copy);
+		return true;
+	}
+
+	bool TemporalResources::KeepDeformed(SDL_GPUCommandBuffer *command, TemporalView &view) {
+		view.DeformedReady = false;
+		SDL_GPUBuffer *const drawn = State.MeshDeform ? State.MeshDeform->DrawBuffer() : nullptr;
+		const uint32_t bytes = State.MeshDeform ? State.MeshDeform->DrawBytes() : 0;
+		if (drawn == nullptr || bytes == 0) return true;
+		if (!Reserve(
+				view.DeformedVertices, view.DeformedCapacity, bytes, SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ
+			))
+			return false;
+		SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(command);
+		if (copy == nullptr) return false;
+		const SDL_GPUBufferLocation from{drawn, 0}, to{view.DeformedVertices, 0};
+		SDL_CopyGPUBufferToBuffer(copy, &from, &to, bytes, true);
+		SDL_EndGPUCopyPass(copy);
+		view.DeformedReady = true;
+		return true;
+	}
+
+	// The row pipelines take the opaque one's vertex layout and depth format. Their
+	// depth is pulled toward the eye a touch, so a surface passes the test against
+	// the depth the opaque pass wrote for it.
+	bool TemporalResources::EnsureVelocity(SDL_GPUTextureFormat target) {
+		if (!State.EnsureFullscreen(CameraVelocity, "velocity-camera.frag", 1, 1, std::array{target}))
+			return false;
+		if (RowsTried) return true;
+		RowsTried = true;
+		SDL_GPUShader *vertex = State.LoadShader("velocity.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 8);
+		SDL_GPUShader *packed = State.LoadShader("packed-velocity.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 2, 8);
+		SDL_GPUShader *fragment = State.LoadShader("velocity.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
+		if (vertex != nullptr && packed != nullptr && fragment != nullptr) {
+			SDL_GPUColorTargetDescription colour{};
+			colour.format = target;
+			SDL_GPUGraphicsPipelineCreateInfo info = State.VariantOpaqueInfo;
+			info.vertex_shader = vertex;
+			info.fragment_shader = fragment;
+			info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+			info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+			info.rasterizer_state.enable_depth_bias = true;
+			info.rasterizer_state.depth_bias_constant_factor = -4.0f;
+			info.rasterizer_state.depth_bias_slope_factor = -1.0f;
+			info.depth_stencil_state.enable_depth_test = true;
+			info.depth_stencil_state.enable_depth_write = false;
+			info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
+			info.target_info.color_target_descriptions = &colour;
+			info.target_info.num_color_targets = 1;
+			Rows = State.Graphics.Create(info);
+			info.vertex_shader = packed;
+			info.vertex_input_state = SDL_GPUVertexInputState{};
+			PackedRows = State.Graphics.Create(info);
+			if (Rows == nullptr || PackedRows == nullptr)
+				ENGINE_ERROR("velocity pipeline: {}", SDL_GetError());
+		}
+		State.Graphics.ReleaseShader(vertex);
+		State.Graphics.ReleaseShader(packed);
+		State.Graphics.ReleaseShader(fragment);
+		State.VelocityPipeline = Rows;
+		State.PackedVelocityPipeline = PackedRows;
+		return true;
+	}
+
+	bool TemporalResources::EnsureUpscale() {
+		if (!UpscaleTried) {
+			UpscaleTried = true;
+			Hints = State.LoadComputePipeline("temporal-hints.comp", 5, 0, 2, 0, 8, 8);
+			Accumulate = State.LoadComputePipeline("temporal-upscale.comp", 4, 0, 2, 0, 8, 8);
+		}
+		return Hints != nullptr && Accumulate != nullptr;
+	}
+}

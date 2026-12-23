@@ -35,11 +35,12 @@ namespace engine::graph {
 		bool Compatible(const ResourceDesc &left, const ResourceDesc &right) {
 			return left.Kind == right.Kind && left.Format == right.Format && left.Width == right.Width &&
 				   left.Height == right.Height && left.Divisor == right.Divisor &&
-				   left.Access == right.Access && left.Samples == right.Samples &&
-				   left.Depth == right.Depth && left.Layers == right.Layers &&
-				   left.FirstMip == right.FirstMip && left.MipCount == right.MipCount &&
-				   left.ColourSpace == right.ColourSpace && left.AlphaSpace == right.AlphaSpace &&
-				   left.BufferStride == right.BufferStride && left.Owner == right.Owner;
+				   left.ViewScale == right.ViewScale && left.Access == right.Access &&
+				   left.Samples == right.Samples && left.Depth == right.Depth &&
+				   left.Layers == right.Layers && left.FirstMip == right.FirstMip &&
+				   left.MipCount == right.MipCount && left.ColourSpace == right.ColourSpace &&
+				   left.AlphaSpace == right.AlphaSpace && left.BufferStride == right.BufferStride &&
+				   left.Owner == right.Owner;
 		}
 
 		NodeScope ScopeOf(const RenderGraph &graph, ResourceId resource) {

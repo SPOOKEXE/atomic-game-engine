@@ -362,7 +362,9 @@ namespace engine::render {
 		view.ParticlePool = frame.Particles.Pool;
 		view.ParticleDelta = frame.ParticleDelta;
 		view.ParticleOrigin = frame.Particles.Origin;
+		view.ParticleBirths = frame.Particles.Births;
 		view.ParticleBlocks = frame.Particles.BlockCount;
+		view.Decals = &frame.Decals;
 		view.GpuParticles = frame.GpuParticles;
 		if (view.GpuParticles)
 			core::Metrics::Count(
@@ -493,6 +495,7 @@ namespace engine::render {
 		frame.Tick = time.Tick;
 		frame.Seconds = time.Elapsed;
 		frame.ParticleDelta = advanced ? time.Delta : 0.0f;
+		effects::CollectDecals(store, frame.Decals);
 		bool fieldCollected = false;
 		store.Observe<scene::GpuParticleField>();
 		store.Observe<scene::GpuParticleSource>();
