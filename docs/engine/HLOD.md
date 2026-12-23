@@ -88,6 +88,9 @@ side and above. So a tree far off stays a tree and does not become its trunk.
 ## What it leaves out
 
 - Moving things. Parts that are not anchored are not baked.
+- A second way of drawing far things. A proxy is an ordinary mesh in the ordinary
+  LOD ladder, so [impostors](IMPOSTORS.md) follow the same rule for it as for any
+  part. Each proxy is one of a kind and saves too little to be given one by itself.
 - Light a part gives off, reflections, and what its own shader draws. A proxy is
   a rough surface with a colour.
 - Plants of a `FoliageField`. Fields are always loaded and have their own

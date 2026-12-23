@@ -18,6 +18,7 @@
 
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
+#include "impostor/ImpostorLibrary.hpp"
 
 #include <engine/render/foliage/FoliageView.hpp>
 
@@ -82,7 +83,8 @@ namespace engine::render {
 		bool Casts = false;
 		// Whether the near and far planes cut. A sun map clamps depth instead.
 		bool Ends = true;
-		// Levels coarser than the camera would draw.
+		// Mesh levels coarser than the camera would draw. `scene::FOLIAGE_LODS`
+		// takes the impostor of everything that has one.
 		uint32_t Skip = 0;
 		// Whether plants fade between levels.
 		bool Fades = true;
@@ -94,6 +96,8 @@ namespace engine::render {
 		// Metres a second.
 		core::Vector3 Wind;
 		double Seconds = 0.0;
+		// Whether far plants may be impostors, which takes the `impostors` node.
+		bool Impostors = false;
 	};
 
 	// What one plant pass in a picture is lit by.
@@ -112,6 +116,8 @@ namespace engine::render {
 		// Plants the device culled, for each eye.
 		std::array<uint32_t, size_t(FoliageEye::Count)> Candidates{};
 		std::array<uint32_t, size_t(FoliageEye::Count)> Draws{};
+		// Species whose far plants are impostors.
+		uint32_t Impostors = 0;
 		// The same for all of its pictures together, and how many saw a plant.
 		uint32_t Pictures = 0;
 		uint32_t PictureCandidates = 0;
@@ -263,7 +269,17 @@ namespace engine::render {
 		// A species as this frame draws it.
 		struct Ladder {
 			std::array<const MeshEntry *, scene::FOLIAGE_LODS> Meshes{};
+			// Levels that are meshes, and with the impostor after them.
+			uint32_t MeshCount = 0;
 			uint32_t Count = 0;
+			const ImpostorAtlas *Impostor = nullptr;
+			// Tells its impostor from others, or zero when it may have none.
+			uint64_t ImpostorKey = 0;
+			// Where the impostor takes over, and the camera's plants past it.
+			float ImpostorStart = 0.0f;
+			uint64_t Beyond = 0;
+			// The world that asked, for its textures.
+			core::Name ContentOwner;
 			FoliageSpeciesRow Row;
 			scene::FoliageSpecies Look;
 			// Where the nearest drawn plant is, for texture detail.
@@ -272,6 +288,8 @@ namespace engine::render {
 
 		struct DrawCall {
 			SDL_GPUTexture *Texture = nullptr;
+			// Set for an impostor, which has no texture of its own.
+			const ImpostorAtlas *Impostor = nullptr;
 			glm::vec4 Colour{1.0f};
 			glm::vec4 Surface{0.0f};
 			// How far its nearest plant is, over that plant's scale.
@@ -341,12 +359,18 @@ namespace engine::render {
 		void ListDraws(
 			RendererAccess::Impl &state, const View &view, std::span<const FoliageLook> looks, Tables &tables
 		);
-		// Draws the calls `counts` picks of an eye whose buffers are bound.
+		// Asks for the impostors the camera's far plants would use.
+		void WantImpostors(RendererAccess::Impl &state, const View &view);
+		// Draws the calls `counts` picks of an eye. Meshes and impostors take turns,
+		// and `turn` binds a pipeline and its buffers at each, told whether
+		// impostors are next.
 		uint32_t DrawCalls(
 			RendererAccess::Impl &state,
 			SDL_GPUCommandBuffer *command,
 			SDL_GPURenderPass *pass,
 			const Eye &eye,
+			const glm::mat4 &viewProjection,
+			const std::function<void(bool)> &turn,
 			const std::function<bool(const DrawCall &)> &counts
 		);
 		bool Send(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command);
@@ -366,7 +390,14 @@ namespace engine::render {
 			SDL_GPURenderPass *pass,
 			const Tables &tables,
 			const Eye &eye,
-			const glm::mat4 &viewProjection
+			const glm::mat4 &viewProjection,
+			bool impostors
+		);
+		// Builds the impostors' pipelines from the meshes', or leaves them null.
+		void LoadImpostors(
+			RendererAccess::Impl &state,
+			SDL_GPUGraphicsPipelineCreateInfo surface,
+			SDL_GPUGraphicsPipelineCreateInfo shadow
 		);
 
 		bool Tried = false, MotionTried = false;
@@ -376,6 +407,11 @@ namespace engine::render {
 		SDL_GPUShader *Vertex = nullptr, *Fragment = nullptr, *ShadowVertex = nullptr,
 					  *ShadowFragment = nullptr, *PictureVertex = nullptr, *PictureFragment = nullptr;
 		TargetPipeline Surface, Shadow, Motion, Picture;
+		TargetPipeline ImpostorSurface, ImpostorShadow, ImpostorMotion;
+		SDL_GPUGraphicsPipeline *ImpostorBake = nullptr;
+		// The six vertices of an impostor's square, counted off.
+		Buffer Square;
+		bool SquareSent = false;
 
 		Buffer Arena;
 		uint32_t ArenaPlants = 0;
@@ -398,6 +434,7 @@ namespace engine::render {
 		uint32_t StagingBytes = 0;
 		glm::vec4 Wind{0.0f};
 		glm::vec4 Clock{0.0f};
+		bool Impostors = false;
 		uint64_t Serial = 0;
 		uint64_t MovedFrame = 0;
 		FoliageCounts Last;

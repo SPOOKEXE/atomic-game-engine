@@ -163,6 +163,18 @@ namespace engine::scene {
 		float Distance = 0.0f;
 	};
 
+	// Where an item's coarsest mesh hands over to an impostor, a picture of it.
+	//
+	// Without a row the distance is worked out, for every item whose `LODAuto`
+	// policy is on. On a container it applies to every drawable descendant unless
+	// a nearer one carries its own row.
+	//
+	// @since v0.28
+	struct LODImpostor {
+		// Metres from the eye. Below zero keeps the mesh at any distance.
+		float Distance = 0.0f;
+	};
+
 	// A resolved automatic/custom ladder copied into a draw snapshot.
 	//
 	// This is not registered as ECS storage. `LODAuto` and `LODCustom`
@@ -305,4 +317,31 @@ namespace engine::scene {
 	uint32_t LevelTriangles(
 		const LevelOfDetail &lod, const MeshCatalogue &catalogue, const core::Name &base, uint8_t level
 	);
+
+	// Where a far mesh hands over to its impostor, a picture of it, for plants and
+	// parts alike.
+	//@{
+	// The most pixels an impostor is shown across, one for each of its texels.
+	inline constexpr float IMPOSTOR_PIXELS = 64.0f;
+	// The share of the distance the two are mixed over.
+	inline constexpr float IMPOSTOR_FADE = 0.12f;
+
+	// How many pixels across a mesh is when a picture does as well: once its
+	// triangles are smaller than `quadArea` pixels, and never more than
+	// `IMPOSTOR_PIXELS`.
+	//
+	// @param triangles Of the coarsest mesh there is.
+	// @param quadArea  As `LODAuto::TargetQuadArea`.
+	float ImpostorPixels(uint32_t triangles, float quadArea);
+
+	// The distance the mesh is gone at.
+	//
+	// @param radius Of the sphere the mesh fits in.
+	// @param pixels As `ImpostorPixels` answers.
+	// @param focal  Pixels one metre covers at a distance of one.
+	float ImpostorDistance(float radius, float pixels, float focal);
+
+	// How much of the impostor is shown, from nought to one where the mesh is gone.
+	float ImpostorShare(float distance, float gone);
+	//@}
 }

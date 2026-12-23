@@ -174,7 +174,7 @@ TEST_CASE(
 		[&](const auto &...source) { (CheckSource(source, index++), ...); },
 		engine::render::presentation_source_damage_detail::SOURCE_TABLE
 	);
-	CHECK(index == 17);
+	CHECK(index == 18);
 	constexpr auto revisions = std::apply(
 		[](const auto &...source) {
 			return std::array{std::remove_cvref_t<decltype(source)>::RevisionMember...};

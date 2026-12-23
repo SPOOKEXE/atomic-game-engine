@@ -9,9 +9,9 @@ generated_by = "schemadump"
 source = "runtime registries"
 
 ["reference"."counts"]
-components = 469
+components = 471
 classes = 243
-properties = 5080
+properties = 5097
 enums = 139
 functions = 299
 
@@ -2996,6 +2996,18 @@ padded = false
 wire_size = 0
 described = false
 
+["components"."scene.LODImpostor"]
+name = "scene.LODImpostor"
+kind = "Data"
+size = 4
+alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = true
+padded = false
+wire_size = 0
+described = false
+
 ["components"."scene.LODSettings"]
 name = "scene.LODSettings"
 kind = "Data"
@@ -3076,6 +3088,18 @@ alignment = 8
 trivial = true
 serialisable = true
 raw_serialisation = true
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.LocalReveal"]
+name = "scene.LocalReveal"
+kind = "Data"
+size = 4
+alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = false
 padded = false
 wire_size = 0
 described = false
@@ -3827,7 +3851,7 @@ described = false
 ["components"."scene.RenderedSignature"]
 name = "scene.RenderedSignature"
 kind = "Data"
-size = 136
+size = 144
 alignment = 8
 trivial = false
 serialisable = true
@@ -4271,7 +4295,7 @@ described = false
 ["components"."scene.StreamingCellDeclaration"]
 name = "scene.StreamingCellDeclaration"
 kind = "Data"
-size = 88
+size = 96
 alignment = 8
 trivial = true
 serialisable = true
@@ -4331,7 +4355,7 @@ described = false
 ["components"."scene.StreamingSettings"]
 name = "scene.StreamingSettings"
 kind = "Data"
-size = 68
+size = 76
 alignment = 4
 trivial = true
 serialisable = true
@@ -5653,7 +5677,7 @@ name = "Accessory"
 creatable = true
 inherits = "Model"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.Pivot", "scene.Accessory"]
-property_count = 21
+property_count = 22
 
 ["classes"."Accessory"."properties"."Parent"]
 name = "Parent"
@@ -5908,6 +5932,18 @@ scriptable = true
 nullable = false
 reads = ["scene.LODHider"]
 writes = ["scene.LODHider"]
+
+["classes"."Accessory"."properties"."AutoLodImpostorDistance"]
+name = "AutoLodImpostorDistance"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.LODImpostor"]
+writes = ["scene.LODImpostor"]
 
 ["classes"."Animation"]
 name = "Animation"
@@ -7561,7 +7597,7 @@ name = "BasePart"
 creatable = false
 inherits = "PVInstance"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.PreviousTransform", "scene.Bounds", "scene.RigidBody", "scene.Collider", "scene.Surface", "scene.PhysicsProperties", "scene.Visual", "scene.SurfaceAppearance", "scene.Tags", "scene.LocalTransparency", "scene.Pivot"]
-property_count = 63
+property_count = 64
 
 ["classes"."BasePart"."properties"."Parent"]
 name = "Parent"
@@ -8326,6 +8362,18 @@ scriptable = true
 nullable = false
 reads = ["scene.LODHider"]
 writes = ["scene.LODHider"]
+
+["classes"."BasePart"."properties"."AutoLodImpostorDistance"]
+name = "AutoLodImpostorDistance"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.LODImpostor"]
+writes = ["scene.LODImpostor"]
 
 ["classes"."Beam"]
 name = "Beam"
@@ -9627,7 +9675,7 @@ name = "BreakGroup"
 creatable = true
 inherits = "Model"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.Pivot", "scene.BreakGroup"]
-property_count = 24
+property_count = 25
 
 ["classes"."BreakGroup"."properties"."Parent"]
 name = "Parent"
@@ -9882,6 +9930,18 @@ scriptable = true
 nullable = false
 reads = ["scene.LODHider"]
 writes = ["scene.LODHider"]
+
+["classes"."BreakGroup"."properties"."AutoLodImpostorDistance"]
+name = "AutoLodImpostorDistance"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.LODImpostor"]
+writes = ["scene.LODImpostor"]
 
 ["classes"."BreakGroup"."properties"."AutoBreak"]
 name = "AutoBreak"
@@ -16285,7 +16345,7 @@ name = "Folder"
 creatable = true
 inherits = "Instance"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName"]
-property_count = 17
+property_count = 18
 
 ["classes"."Folder"."properties"."Parent"]
 name = "Parent"
@@ -16479,6 +16539,18 @@ scriptable = true
 nullable = false
 reads = ["scene.LODHider"]
 writes = ["scene.LODHider"]
+
+["classes"."Folder"."properties"."AutoLodImpostorDistance"]
+name = "AutoLodImpostorDistance"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.LODImpostor"]
+writes = ["scene.LODImpostor"]
 
 ["classes"."Folder"."properties"."StreamingMode"]
 name = "StreamingMode"
@@ -28448,7 +28520,7 @@ name = "MeshPart"
 creatable = true
 inherits = "BasePart"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.PreviousTransform", "scene.Bounds", "scene.RigidBody", "scene.Collider", "scene.Surface", "scene.PhysicsProperties", "scene.Visual", "scene.SurfaceAppearance", "scene.Tags", "scene.LocalTransparency", "scene.Pivot"]
-property_count = 90
+property_count = 91
 
 ["classes"."MeshPart"."properties"."Parent"]
 name = "Parent"
@@ -29214,6 +29286,18 @@ nullable = false
 reads = ["scene.LODHider"]
 writes = ["scene.LODHider"]
 
+["classes"."MeshPart"."properties"."AutoLodImpostorDistance"]
+name = "AutoLodImpostorDistance"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.LODImpostor"]
+writes = ["scene.LODImpostor"]
+
 ["classes"."MeshPart"."properties"."MeshId"]
 name = "MeshId"
 type = "Name"
@@ -29978,7 +30062,7 @@ name = "Model"
 creatable = true
 inherits = "PVInstance"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.Pivot"]
-property_count = 21
+property_count = 22
 
 ["classes"."Model"."properties"."Parent"]
 name = "Parent"
@@ -30233,6 +30317,18 @@ scriptable = true
 nullable = false
 reads = ["scene.LODHider"]
 writes = ["scene.LODHider"]
+
+["classes"."Model"."properties"."AutoLodImpostorDistance"]
+name = "AutoLodImpostorDistance"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.LODImpostor"]
+writes = ["scene.LODImpostor"]
 
 ["classes"."ModuleScript"]
 name = "ModuleScript"
@@ -36288,7 +36384,7 @@ name = "Part"
 creatable = true
 inherits = "BasePart"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.PreviousTransform", "scene.Bounds", "scene.RigidBody", "scene.Collider", "scene.Surface", "scene.PhysicsProperties", "scene.Visual", "scene.SurfaceAppearance", "scene.Tags", "scene.LocalTransparency", "scene.Pivot"]
-property_count = 64
+property_count = 65
 
 ["classes"."Part"."properties"."Parent"]
 name = "Parent"
@@ -37053,6 +37149,18 @@ scriptable = true
 nullable = false
 reads = ["scene.LODHider"]
 writes = ["scene.LODHider"]
+
+["classes"."Part"."properties"."AutoLodImpostorDistance"]
+name = "AutoLodImpostorDistance"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.LODImpostor"]
+writes = ["scene.LODImpostor"]
 
 ["classes"."Part"."properties"."Shape"]
 name = "Shape"
@@ -45008,7 +45116,7 @@ name = "SkinnedMeshPart"
 creatable = true
 inherits = "MeshPart"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.PreviousTransform", "scene.Bounds", "scene.RigidBody", "scene.Collider", "scene.Surface", "scene.PhysicsProperties", "scene.Visual", "scene.SurfaceAppearance", "scene.Tags", "scene.LocalTransparency", "scene.Pivot", "scene.Skeleton"]
-property_count = 92
+property_count = 93
 
 ["classes"."SkinnedMeshPart"."properties"."Parent"]
 name = "Parent"
@@ -45773,6 +45881,18 @@ scriptable = true
 nullable = false
 reads = ["scene.LODHider"]
 writes = ["scene.LODHider"]
+
+["classes"."SkinnedMeshPart"."properties"."AutoLodImpostorDistance"]
+name = "AutoLodImpostorDistance"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.LODImpostor"]
+writes = ["scene.LODImpostor"]
 
 ["classes"."SkinnedMeshPart"."properties"."MeshId"]
 name = "MeshId"
@@ -47802,7 +47922,7 @@ name = "SpawnLocation"
 creatable = true
 inherits = "Part"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.PreviousTransform", "scene.Bounds", "scene.RigidBody", "scene.Collider", "scene.Surface", "scene.PhysicsProperties", "scene.Visual", "scene.SurfaceAppearance", "scene.Tags", "scene.LocalTransparency", "scene.Pivot", "scene.SpawnLocation"]
-property_count = 68
+property_count = 69
 
 ["classes"."SpawnLocation"."properties"."Parent"]
 name = "Parent"
@@ -48567,6 +48687,18 @@ scriptable = true
 nullable = false
 reads = ["scene.LODHider"]
 writes = ["scene.LODHider"]
+
+["classes"."SpawnLocation"."properties"."AutoLodImpostorDistance"]
+name = "AutoLodImpostorDistance"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.LODImpostor"]
+writes = ["scene.LODImpostor"]
 
 ["classes"."SpawnLocation"."properties"."Shape"]
 name = "Shape"
@@ -50372,7 +50504,7 @@ name = "StreamingCell"
 creatable = true
 inherits = "Instance"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.StreamingCellDeclaration"]
-property_count = 14
+property_count = 15
 
 ["classes"."StreamingCell"."properties"."Parent"]
 name = "Parent"
@@ -50534,6 +50666,18 @@ writes = ["scene.StreamingCellDeclaration"]
 
 ["classes"."StreamingCell"."properties"."Placeholder"]
 name = "Placeholder"
+type = "Reference"
+value_size = 8
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.StreamingCellDeclaration"]
+writes = ["scene.StreamingCellDeclaration"]
+
+["classes"."StreamingCell"."properties"."FarPlaceholder"]
+name = "FarPlaceholder"
 type = "Reference"
 value_size = 8
 kind = "Field"
@@ -52609,7 +52753,7 @@ name = "TerrainChunk"
 creatable = false
 inherits = "MeshPart"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.PreviousTransform", "scene.Bounds", "scene.RigidBody", "scene.Collider", "scene.Surface", "scene.PhysicsProperties", "scene.Visual", "scene.SurfaceAppearance", "scene.Tags", "scene.LocalTransparency", "scene.Pivot", "scene.EditableMesh", "scene.EditableMeshFit", "scene.TerrainChunk"]
-property_count = 90
+property_count = 91
 
 ["classes"."TerrainChunk"."properties"."Parent"]
 name = "Parent"
@@ -53374,6 +53518,18 @@ scriptable = true
 nullable = false
 reads = ["scene.LODHider"]
 writes = ["scene.LODHider"]
+
+["classes"."TerrainChunk"."properties"."AutoLodImpostorDistance"]
+name = "AutoLodImpostorDistance"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.LODImpostor"]
+writes = ["scene.LODImpostor"]
 
 ["classes"."TerrainChunk"."properties"."MeshId"]
 name = "MeshId"
@@ -57531,7 +57687,7 @@ name = "Tool"
 creatable = true
 inherits = "Model"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.Pivot", "scene.Tool"]
-property_count = 24
+property_count = 25
 
 ["classes"."Tool"."properties"."Parent"]
 name = "Parent"
@@ -57786,6 +57942,18 @@ scriptable = true
 nullable = false
 reads = ["scene.LODHider"]
 writes = ["scene.LODHider"]
+
+["classes"."Tool"."properties"."AutoLodImpostorDistance"]
+name = "AutoLodImpostorDistance"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.LODImpostor"]
+writes = ["scene.LODImpostor"]
 
 ["classes"."Tool"."properties"."Grip"]
 name = "Grip"
@@ -67001,7 +67169,7 @@ name = "Workspace"
 creatable = false
 inherits = "WorldRoot"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.Pivot", "scene.Service"]
-property_count = 28
+property_count = 29
 
 ["classes"."Workspace"."properties"."Parent"]
 name = "Parent"
@@ -67256,6 +67424,18 @@ scriptable = true
 nullable = false
 reads = ["scene.LODHider"]
 writes = ["scene.LODHider"]
+
+["classes"."Workspace"."properties"."AutoLodImpostorDistance"]
+name = "AutoLodImpostorDistance"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.LODImpostor"]
+writes = ["scene.LODImpostor"]
 
 ["classes"."Workspace"."properties"."CurrentCamera"]
 name = "CurrentCamera"
@@ -67728,7 +67908,7 @@ name = "WorldModel"
 creatable = true
 inherits = "WorldRoot"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.Pivot"]
-property_count = 21
+property_count = 22
 
 ["classes"."WorldModel"."properties"."Parent"]
 name = "Parent"
@@ -67984,12 +68164,24 @@ nullable = false
 reads = ["scene.LODHider"]
 writes = ["scene.LODHider"]
 
+["classes"."WorldModel"."properties"."AutoLodImpostorDistance"]
+name = "AutoLodImpostorDistance"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.LODImpostor"]
+writes = ["scene.LODImpostor"]
+
 ["classes"."WorldRoot"]
 name = "WorldRoot"
 creatable = false
 inherits = "Model"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.Pivot"]
-property_count = 21
+property_count = 22
 
 ["classes"."WorldRoot"."properties"."Parent"]
 name = "Parent"
@@ -68245,12 +68437,24 @@ nullable = false
 reads = ["scene.LODHider"]
 writes = ["scene.LODHider"]
 
+["classes"."WorldRoot"."properties"."AutoLodImpostorDistance"]
+name = "AutoLodImpostorDistance"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.LODImpostor"]
+writes = ["scene.LODImpostor"]
+
 ["classes"."WorldStreamingService"]
 name = "WorldStreamingService"
 creatable = false
 inherits = "Service"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Service", "scene.StreamingSettings"]
-property_count = 22
+property_count = 24
 
 ["classes"."WorldStreamingService"."properties"."Parent"]
 name = "Parent"
@@ -68447,6 +68651,30 @@ writes = ["scene.StreamingSettings"]
 
 ["classes"."WorldStreamingService"."properties"."GraceSeconds"]
 name = "GraceSeconds"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.StreamingSettings"]
+writes = ["scene.StreamingSettings"]
+
+["classes"."WorldStreamingService"."properties"."PlaceholderFade"]
+name = "PlaceholderFade"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.StreamingSettings"]
+writes = ["scene.StreamingSettings"]
+
+["classes"."WorldStreamingService"."properties"."FarPlaceholderRange"]
+name = "FarPlaceholderRange"
 type = "Float"
 value_size = 4
 kind = "Field"

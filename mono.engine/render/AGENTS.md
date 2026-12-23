@@ -199,6 +199,22 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
   plants: `PrepareFoliagePictures` before the pass opens, `DrawFoliagePicture` after
   `DrawWorldInto`. One set of pictures is held at a time.
 
+## Impostors
+
+- `ImpostorLibrary` holds every atlas, for plants and parts alike. Whoever wants one
+  calls `Want` with a way to draw the mesh each time its view is prepared, and
+  `Find` says when it may be shown. Only the `impostors` node calls `Step`.
+- A pointer from `Find` is good until the next `Begin`. An atlas is let go there and
+  nowhere else, because a pass of the same frame may still read it.
+- What cannot be in a picture taken once keeps its mesh. A new way for a part to
+  look different over time has to be added to `PartImpostorPlain`, and one that
+  looks different from its neighbours to `PartImpostorKey`.
+- The limits of `AcceptsImpostor` are measured. Change them with the shapes of
+  `ImpostorPicture.cpp` in view.
+- A part shown as an impostor leaves the camera's draw list and nothing else. A pass
+  that walks the camera's list and needs every surface, as `velocity` does, also
+  has to visit `PartImpostors::Alone`.
+
 ## Presentation cache
 
 - `PresentationDamageTracker` is the one invalidation boundary for the client and

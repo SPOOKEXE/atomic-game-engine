@@ -7,6 +7,7 @@
 #include "diagnostics/GpuTransfers.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "foliage/FoliageDevice.hpp"
+#include "impostor/PartImpostors.hpp"
 #include "pipeline/BlendSupport.hpp"
 #include "portal/PortalCaptureTreeQueue.hpp"
 #include "presentation/FrameBatch.hpp"
@@ -1107,6 +1108,8 @@ namespace engine::render {
 		ReleaseRays(*State);
 		ReleaseBodies(*State);
 		ReleaseFoliage(*State);
+		ReleasePartImpostors(*State);
+		ReleaseImpostors(*State);
 		for (auto &[key, layered] : State->LayeredTextures)
 			if (layered.Texture != nullptr) gpu::ReleaseTexture(device, layered.Texture);
 		if (State->OverlayTexture) {

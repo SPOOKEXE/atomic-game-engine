@@ -413,6 +413,10 @@ namespace studio {
 		view("Triggers", "Outline trigger colliders", &ShowPhysicsTriggers);
 		view("Network Owners", "Outline simulated parts by the player that owns them", &ShowPhysicsOwners);
 		view("Show Active LOD", "Label each mesh with the level of detail it draws", &ShowActiveLod);
+		view("Tint Impostors", "Colour every mesh and plant that is drawn as an impostor", &TintImpostors);
+		view(
+			"Draw All As Impostors", "Draw every mesh and plant that has an impostor as it", &ForceImpostors
+		);
 		view("Character Tiers", "Label each character with its simulation tier", &ShowCharacterTiers);
 		view("LOD Debug Radii", "Draw the distances levels of detail switch at", &ShowLodDebugRadii);
 

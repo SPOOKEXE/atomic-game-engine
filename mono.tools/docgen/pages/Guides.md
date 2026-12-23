@@ -27,6 +27,9 @@ How the engine fits together, what its components hold and how its behavior is c
 - @subpage md_docs_2engine_2HOOKS
 
   Generated list of engine hooks by family, where each one is registered and what it records.
+- @subpage md_docs_2engine_2IMPOSTORS
+
+  Pictures that stand for far meshes: which meshes get one, when it takes over and what it costs.
 - @subpage md_docs_2engine_2INPUT
 
   Input path from SDL to scripts.

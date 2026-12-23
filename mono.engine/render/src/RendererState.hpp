@@ -91,6 +91,8 @@
 namespace engine::render {
 	struct BodyDevice;
 	class FoliageDevice;
+	class ImpostorLibrary;
+	class PartImpostors;
 	struct RayTraceState;
 	class StartupCompilation;
 	struct WormholeResources;
@@ -727,6 +729,12 @@ namespace engine::render {
 		// own. `Renderer::SetUntextured` is the only door; see `DrawSlots`,
 		// where the substitution happens.
 		bool UntexturedMode = false;
+
+		// Set by `Renderer::SetImpostorView`.
+		//@{
+		bool ImpostorsTinted = false;
+		bool ImpostorsEverywhere = false;
+		//@}
 
 		// The default graph's opaque path. Geometry writes material properties,
 		// then screen-sized passes consume those textures. Portal panes and the
@@ -3817,6 +3825,11 @@ namespace engine::render {
 		std::shared_ptr<BodyDevice> Bodies;
 		// The plants of every world drawn; see foliage/FoliageDevice.hpp.
 		std::shared_ptr<FoliageDevice> Foliage;
+		// The pictures far meshes end in; see impostor/ImpostorLibrary.hpp. Made
+		// with the first thing that may want one.
+		std::shared_ptr<ImpostorLibrary> Impostors;
+		// The parts the view being drawn shows as impostors.
+		std::shared_ptr<PartImpostors> PartImpostorDraws;
 		// Starts them again after a command buffer they recorded into was dropped.
 		void LoseRays();
 

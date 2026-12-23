@@ -10,12 +10,18 @@
 #include <engine/scene/lod/LevelOfDetail.hpp>
 #include <engine/testing/Suite.hpp>
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 TEST_SUITE_ID("engine.scene.levelofdetail")
 
 using engine::core::Name;
 using engine::scene::DEFAULT_TARGET_QUAD_AREA;
+using engine::scene::IMPOSTOR_FADE;
+using engine::scene::IMPOSTOR_PIXELS;
+using engine::scene::ImpostorDistance;
+using engine::scene::ImpostorPixels;
+using engine::scene::ImpostorShare;
 using engine::scene::LevelMesh;
 using engine::scene::LevelOfDetail;
 using engine::scene::LevelTriangles;
@@ -229,4 +235,23 @@ TEST_CASE("a level's mesh and triangles come from the base, the ratio or the cat
 	ladder.Ratios[0] = 0.5f;
 	CHECK(LevelMesh(ladder, BaseMesh(), 1) == decimated);
 	CHECK(LevelTriangles(ladder, catalogue, BaseMesh(), 1) == 1400);
+}
+
+TEST_CASE("an impostor takes over where the coarsest mesh's triangles are too small to see", "[scene][lod]") {
+	// Four pixels a triangle: a mesh of a hundred is twenty pixels across there.
+	CHECK(ImpostorPixels(100, 4.0f) == Catch::Approx(20.0f));
+	// Never wider than the picture has texels, and never nothing.
+	CHECK(ImpostorPixels(1'000'000, 4.0f) == IMPOSTOR_PIXELS);
+	CHECK(ImpostorPixels(0, 4.0f) == 1.0f);
+
+	const float gone = ImpostorDistance(3.0f, 20.0f, 1000.0f);
+	// Where the two begin to mix the mesh is as wide as was asked.
+	const float begins = gone * (1.0f - IMPOSTOR_FADE);
+	CHECK(2.0f * 3.0f * 1000.0f / begins == Catch::Approx(20.0f));
+	CHECK(ImpostorShare(begins, gone) == Catch::Approx(0.0f).margin(1e-4));
+	CHECK(ImpostorShare((begins + gone) * 0.5f, gone) == Catch::Approx(0.5f).margin(1e-3));
+	CHECK(ImpostorShare(gone, gone) == 1.0f);
+	CHECK(ImpostorShare(gone * 0.5f, gone) == 0.0f);
+	// Twice the size is twice as far.
+	CHECK(ImpostorDistance(6.0f, 20.0f, 1000.0f) == Catch::Approx(2.0f * gone));
 }

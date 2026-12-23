@@ -133,6 +133,12 @@ Zero derives them from the plant's size: 9, 24 and 60 times its longest side.
 A plant between two levels is drawn as both, each with the pixels the other
 leaves, so nothing pops.
 
+Past its last mesh a plant is drawn as its impostor, one square that looks like the
+plant from every side. That starts where the last mesh would have more triangles
+than its size on the screen is worth, or at the species' `ImpostorDistance`, and
+minus one never does it. A species whose impostor would not look like it, such as a
+bare tree, keeps its last mesh. See [Impostors](IMPOSTORS.md).
+
 Mirrors, surface cameras, flat doorways and the pictures inside a wormhole's
 mouth show plants too, culled and levelled for their own eye and lit like the
 parts beside them. That costs one more cull and one more set of draws a picture,

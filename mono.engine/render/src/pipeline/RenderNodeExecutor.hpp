@@ -49,6 +49,7 @@ namespace engine::render {
 			"forward",
 			"gbuffer",
 			"foliage",
+			"impostors",
 			"particle-meshes",
 			"depth-peel",
 			"decals",

@@ -2873,6 +2873,7 @@ declare interface Folder extends Instance {
 	AutoLod2Ratio: number;
 	AutoLod3Ratio: number;
 	AutoLodEnabled: boolean;
+	AutoLodImpostorDistance: number;
 	AutoLodLevels: number;
 	AutoLodStrategy: Enum.AutoMeshLODStrategy;
 	AutoLodTargetQuadArea: number;
@@ -2938,6 +2939,7 @@ declare interface BasePart extends PVInstance {
 	AutoLod2Ratio: number;
 	AutoLod3Ratio: number;
 	AutoLodEnabled: boolean;
+	AutoLodImpostorDistance: number;
 	AutoLodLevels: number;
 	AutoLodStrategy: Enum.AutoMeshLODStrategy;
 	AutoLodTargetQuadArea: number;
@@ -2998,6 +3000,7 @@ declare interface Model extends PVInstance {
 	AutoLod2Ratio: number;
 	AutoLod3Ratio: number;
 	AutoLodEnabled: boolean;
+	AutoLodImpostorDistance: number;
 	AutoLodLevels: number;
 	AutoLodStrategy: Enum.AutoMeshLODStrategy;
 	AutoLodTargetQuadArea: number;

@@ -13,6 +13,7 @@
 #include "bodies/BodyField.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
+#include "impostor/PartImpostors.hpp"
 #include "presentation/GpuDrawPackets.hpp"
 #include "weather/RainGpu.hpp"
 
@@ -203,6 +204,8 @@ namespace engine::render {
 				if (native != nullptr && native == InstanceMaskPipelines[mode])
 					return PackedInstanceMaskPipelines[mode];
 			if (native != nullptr && native == VelocityPipeline) return PackedVelocityPipeline;
+			if (native != nullptr && PartImpostorDraws != nullptr && native == PartImpostorDraws->Bake())
+				return PartImpostorDraws->PackedBake();
 			return TargetPipeline{};
 		};
 		struct PackedDescriptor {

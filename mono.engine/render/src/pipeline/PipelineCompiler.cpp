@@ -126,6 +126,7 @@ namespace engine::render {
 			static constexpr std::array made{
 				std::string_view("gbuffer"),
 				std::string_view("foliage"),
+				std::string_view("impostors"),
 				std::string_view("particle-meshes"),
 				std::string_view("depth-linearise"),
 				std::string_view("depth-validity"),
@@ -815,6 +816,7 @@ namespace engine::render {
 				std::string_view("forward"),
 				std::string_view("gbuffer"),
 				std::string_view("foliage"),
+				std::string_view("impostors"),
 				std::string_view("particle-meshes"),
 				std::string_view("depth-peel"),
 				std::string_view("decals"),

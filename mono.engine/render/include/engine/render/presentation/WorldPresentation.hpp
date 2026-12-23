@@ -105,6 +105,8 @@ namespace engine::render {
 			SourceRevision LODSettings{};
 			// Source revision for LOD hide distances.
 			SourceRevision LODHider{};
+			// Source revision for impostor distances.
+			SourceRevision LODImpostor{};
 			// Source revision for the instance tree, which inherited LOD rows follow.
 			SourceRevision Hierarchy{};
 			// Source revision for render effects.
@@ -114,7 +116,7 @@ namespace engine::render {
 		// The parent of every instance on a drawn row's ancestor path, as it was
 		// when inherited LOD rows were last resolved. A tree edit re-resolves only
 		// the rows under an instance whose parent differs from this. Empty while
-		// the world holds no `LODAuto`, `LODSettings` or `LODHider` row.
+		// the world holds no inheritable LOD row.
 		std::unordered_map<uint64_t, uint64_t> LodResolvedParents;
 
 		// One row per visible scene instance.
