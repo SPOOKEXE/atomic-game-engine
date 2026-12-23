@@ -1513,6 +1513,12 @@ namespace studio {
 		// The active world's streaming cells: their table, counters, checks, the
 		// edits to declarations and a budget from a recorded path.
 		void DrawWorldStreaming();
+		// The brush that plants a `FoliageField`.
+		void DrawFoliagePanel();
+		// Shows the brush under the pointer and makes the stroke it is dragged.
+		void PaintFoliage(size_t viewport, const PanelProjection &panel);
+		// Ends the stroke that is held, as one undo step.
+		void FinishFoliageStroke();
 		// Chooses the focused viewport's preview locale from `locales` or by name.
 		// Answers whether it changed.
 		bool DrawLocalePicker(const char *label, const std::vector<std::string> &locales);
@@ -5454,6 +5460,9 @@ namespace studio {
 
 			// Drag an axis to grow along it.
 			Scale,
+
+			// Paint with what the Foliage panel is set to. It selects nothing.
+			Brush,
 		};
 
 		// Which manipulator is offered right now.
@@ -6732,6 +6741,7 @@ namespace studio {
 		bool ShowLocalization = false;
 		bool ShowEffectTimeline = false;
 		bool ShowWorldStreaming = false;
+		bool ShowFoliage = false;
 		bool ShowStreamingCells = false;
 		bool ShowPhysicsSettings = false;
 		bool ShowCdn = false;

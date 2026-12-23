@@ -303,6 +303,7 @@ namespace studio {
 		toggle("Windows", "Engine", "DataStore Editor", &ShowDatasets);
 		toggle("Windows", "Engine", "Localization", &ShowLocalization);
 		toggle("Windows", "Engine", "World Streaming", &ShowWorldStreaming);
+		toggle("Windows", "Engine", "Foliage", &ShowFoliage);
 		toggle("Windows", "Engine", "Physics Settings", &ShowPhysicsSettings);
 		toggle("Windows", "Engine", "Network", &ShowNetwork);
 		toggle("Windows", "Engine", "Team Create", &ShowTeamCreate);
