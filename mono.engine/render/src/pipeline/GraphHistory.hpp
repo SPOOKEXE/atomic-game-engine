@@ -68,10 +68,11 @@ namespace engine::render {
 		bool Ready = false;
 		bool Pending = false;
 
+		// A command that has written the storage no longer finds in it what was there before.
 		bool Matches(uint64_t candidate, const void *command) const {
-			return (Ready && Signature == candidate) ||
-				   (Pending && PendingCommand == GpuCommandIdentity(command) &&
-					PendingSignature == candidate);
+			if (Pending && PendingCommand == GpuCommandIdentity(command))
+				return PendingSignature == candidate;
+			return Ready && Signature == candidate;
 		}
 
 		uint64_t SignatureFor(const void *command) const {

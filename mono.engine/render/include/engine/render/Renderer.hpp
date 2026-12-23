@@ -602,6 +602,14 @@ namespace engine::render {
 		// @since v0.19
 		void SetUntextured(bool enabled);
 
+		// Shows where impostors are, or what every mesh would look like as one,
+		// from here on. Both are off until asked for.
+		//
+		// @param tinted     Whether what is drawn as an impostor is coloured.
+		// @param everywhere Whether every mesh that has one is drawn as it at any
+		//                   distance. A mesh an author keeps from having one stays.
+		void SetImpostorView(bool tinted, bool everywhere);
+
 		// Default mesh LOD distance floors and offscreen cluster culling for
 		// every view this renderer draws, including surface, portal and
 		// viewport-frame captures.

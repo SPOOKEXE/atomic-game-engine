@@ -64,6 +64,7 @@
 #include "ShardCalls.hpp"
 #include "SoundMethods.hpp"
 #include "StreamingMethods.hpp"
+#include "TerrainMethods.hpp"
 #include "ToolMethods.hpp"
 #include "VehicleMethods.hpp"
 #include "WaterMethods.hpp"
@@ -72,6 +73,7 @@
 
 #include <engine/assets/Animation.hpp>
 #include <engine/core/Bytes.hpp>
+#include <engine/core/FindName.hpp>
 #include <engine/core/math/Streams.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -101,6 +103,7 @@
 #include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/content/RenderPasses.hpp>
 #include <engine/scene/content/Shaders.hpp>
+#include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/content/TileSets.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
@@ -499,12 +502,12 @@ namespace engine::script {
 		// `instance:RemoveTag(name)`
 		void RemoveTag(ScriptCall &call) {
 			RequireOwnedMutation(call, call.Subject());
-			call.ReturnBoolean(scene::RemoveTag(call.World(), call.Subject(), Name(call.AsString(0))));
+			call.ReturnBoolean(scene::RemoveTag(call.World(), call.Subject(), call.AsKnownName(0)));
 		}
 
 		// `instance:HasTag(name)`
 		void HasTag(ScriptCall &call) {
-			call.ReturnBoolean(scene::HasTag(call.World(), ScriptReadSubject(call), Name(call.AsString(0))));
+			call.ReturnBoolean(scene::HasTag(call.World(), ScriptReadSubject(call), call.AsKnownName(0)));
 		}
 
 		// `instance:GetTags()` - every tag this instance carries, sorted.
@@ -1005,7 +1008,7 @@ namespace engine::script {
 
 		// `instance:GetAttribute(name)`
 		void GetAttribute(ScriptCall &call) {
-			const Name name = call.AsName(0);
+			const Name name = call.AsKnownName(0);
 
 			AttributeValue &value = AttributeScratch();
 			if (!ReadScriptAttribute(call.World(), ScriptReadSubject(call), name, value)) {
@@ -1111,7 +1114,7 @@ namespace engine::script {
 		// class this game does not register is asking a question with a correct
 		// answer, and every lookup below answers it with "nothing found".
 		ecs::ClassId ClassArgument(ScriptCall &call, size_t index) {
-			return ecs::Classes::Find(Name(call.AsString(index)));
+			return ecs::Classes::Find(call.AsKnownName(index));
 		}
 
 		// `instance:IsA(className)`
@@ -1338,7 +1341,7 @@ namespace engine::script {
 		FindChildWithComponents(ScriptCall &call, std::span<const std::string> wanted, bool recursive) {
 			std::vector<ecs::ComponentId> ids;
 			for (const std::string &name : wanted) {
-				const ecs::ComponentId id = ecs::Components::Find(core::Name(name));
+				const ecs::ComponentId id = ecs::Components::Find(core::FindName(name));
 				if (!id.IsValid()) return ecs::NULL_ENTITY;
 				ids.push_back(id);
 			}
@@ -1407,17 +1410,16 @@ namespace engine::script {
 
 		// `instance:FindFirstAncestor(name)`
 		void FindFirstAncestor(ScriptCall &call) {
-			const std::string name = call.AsString(0);
-			const Name wanted(name);
+			const Name wanted = call.AsKnownName(0);
 			ReturnAncestor(
 				call,
-				name.empty()
+				!wanted.IsValid()
 					? ecs::NULL_ENTITY
 					: FindScriptAncestor(
 						  call,
 						  [&](Entity ancestor) { return call.World().InstanceNameOf(ancestor) == wanted; }
 					  ),
-				name == DATA_MODEL_NAME
+				call.AsString(0) == DATA_MODEL_NAME
 			);
 		}
 
@@ -2429,6 +2431,7 @@ namespace engine::script {
 
 		// `editableMesh:Clear()`, `particleEmitter:Clear()` or `projectedDecal:Clear()`
 		void EditableMeshClear(ScriptCall &call) {
+			if (call.World().Get<scene::Terrain>(call.Subject()) != nullptr) return ClearTerrain(call);
 			if (call.World().Get<effects::ProjectedDecal>(call.Subject()) != nullptr) {
 				RequireStampable(call);
 				call.ReturnBoolean(effects::ClearDecalStamps(call.World(), call.Subject()) > 0);
@@ -3251,6 +3254,8 @@ namespace engine::script {
 			rows.insert(rows.end(), bodies.begin(), bodies.end());
 			const std::span<const InstanceMethod> foliage = FoliageInstanceMethods();
 			rows.insert(rows.end(), foliage.begin(), foliage.end());
+			const std::span<const InstanceMethod> terrain = TerrainInstanceMethods();
+			rows.insert(rows.end(), terrain.begin(), terrain.end());
 			const std::span<const InstanceMethod> vehicles = VehicleInstanceMethods();
 			rows.insert(rows.end(), vehicles.begin(), vehicles.end());
 			const std::span<const InstanceMethod> sound = SoundServiceInstanceMethods();

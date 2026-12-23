@@ -9,11 +9,11 @@ generated_by = "schemadump"
 source = "runtime registries"
 
 ["reference"."counts"]
-components = 523
-classes = 261
-properties = 5481
+components = 533
+classes = 263
+properties = 5524
 enums = 147
-functions = 323
+functions = 332
 
 services = 29
 service_methods = 329
@@ -1827,7 +1827,7 @@ size = 48
 alignment = 8
 trivial = true
 serialisable = true
-raw_serialisation = true
+raw_serialisation = false
 padded = false
 wire_size = 0
 described = false
@@ -2008,6 +2008,18 @@ alignment = 4
 trivial = true
 serialisable = true
 raw_serialisation = true
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.BoneSolves"]
+name = "scene.BoneSolves"
+kind = "Data"
+size = 48
+alignment = 8
+trivial = false
+serialisable = true
+raw_serialisation = false
 padded = false
 wire_size = 0
 described = false
@@ -3176,6 +3188,18 @@ padded = false
 wire_size = 0
 described = false
 
+["components"."scene.LODImpostor"]
+name = "scene.LODImpostor"
+kind = "Data"
+size = 4
+alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = true
+padded = false
+wire_size = 0
+described = false
+
 ["components"."scene.LODSettings"]
 name = "scene.LODSettings"
 kind = "Data"
@@ -3626,6 +3650,18 @@ kind = "Data"
 size = 8
 alignment = 8
 trivial = true
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.OfferedPiles"]
+name = "scene.OfferedPiles"
+kind = "Data"
+size = 24
+alignment = 8
+trivial = false
 serialisable = true
 raw_serialisation = false
 padded = false
@@ -4292,6 +4328,18 @@ padded = false
 wire_size = 0
 described = false
 
+["components"."scene.ShardBirth"]
+name = "scene.ShardBirth"
+kind = "Data"
+size = 4
+alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = true
+padded = false
+wire_size = 0
+described = false
+
 ["components"."scene.ShardCommons"]
 name = "scene.ShardCommons"
 kind = "Data"
@@ -4307,8 +4355,20 @@ described = false
 ["components"."scene.ShardGhost"]
 name = "scene.ShardGhost"
 kind = "Data"
-size = 8
+size = 12
 alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = true
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.ShardGuest"]
+name = "scene.ShardGuest"
+kind = "Data"
+size = 24
+alignment = 8
 trivial = true
 serialisable = true
 raw_serialisation = true
@@ -4343,7 +4403,7 @@ described = false
 ["components"."scene.ShardPlayers"]
 name = "scene.ShardPlayers"
 kind = "Data"
-size = 56
+size = 32
 alignment = 8
 trivial = false
 serialisable = true
@@ -4367,7 +4427,7 @@ described = false
 ["components"."scene.SimulatedSubtrees"]
 name = "scene.SimulatedSubtrees"
 kind = "Data"
-size = 504
+size = 552
 alignment = 8
 trivial = false
 serialisable = true
@@ -4444,6 +4504,18 @@ alignment = 4
 trivial = true
 serialisable = true
 raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.SmoothTerrain"]
+name = "scene.SmoothTerrain"
+kind = "Data"
+size = 16
+alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = true
 padded = false
 wire_size = 0
 described = false
@@ -4600,6 +4672,18 @@ alignment = 8
 trivial = true
 serialisable = true
 raw_serialisation = true
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.SpringBones"]
+name = "scene.SpringBones"
+kind = "Data"
+size = 48
+alignment = 8
+trivial = false
+serialisable = true
+raw_serialisation = false
 padded = false
 wire_size = 0
 described = false
@@ -4946,6 +5030,42 @@ kind = "Data"
 size = 16
 alignment = 8
 trivial = true
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.TerrainGathered"]
+name = "scene.TerrainGathered"
+kind = "Data"
+size = 64
+alignment = 8
+trivial = false
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.TerrainLayer"]
+name = "scene.TerrainLayer"
+kind = "Data"
+size = 56
+alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.TerrainRegion"]
+name = "scene.TerrainRegion"
+kind = "Data"
+size = 216
+alignment = 8
+trivial = false
 serialisable = true
 raw_serialisation = false
 padded = false
@@ -5519,7 +5639,7 @@ described = false
 ["components"."scene.WorldShard"]
 name = "scene.WorldShard"
 kind = "Data"
-size = 248
+size = 256
 alignment = 8
 trivial = false
 serialisable = true
@@ -5867,7 +5987,7 @@ described = false
 ["components"."script.RemoteTraffic"]
 name = "script.RemoteTraffic"
 kind = "Data"
-size = 264
+size = 312
 alignment = 8
 trivial = false
 serialisable = true
@@ -5891,7 +6011,7 @@ described = false
 ["components"."script.ShardCalls"]
 name = "script.ShardCalls"
 kind = "Data"
-size = 96
+size = 240
 alignment = 8
 trivial = false
 serialisable = true
@@ -6301,7 +6421,7 @@ name = "Accessory"
 creatable = true
 inherits = "Model"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.Pivot", "scene.Accessory"]
-property_count = 21
+property_count = 22
 
 ["classes"."Accessory"."properties"."Parent"]
 name = "Parent"
@@ -6556,6 +6676,18 @@ scriptable = true
 nullable = false
 reads = ["scene.LODHider"]
 writes = ["scene.LODHider"]
+
+["classes"."Accessory"."properties"."AutoLodImpostorDistance"]
+name = "AutoLodImpostorDistance"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.LODImpostor"]
+writes = ["scene.LODImpostor"]
 
 ["classes"."Animation"]
 name = "Animation"
@@ -8233,7 +8365,7 @@ name = "BasePart"
 creatable = false
 inherits = "PVInstance"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.PreviousTransform", "scene.Bounds", "scene.RigidBody", "scene.Collider", "scene.Surface", "scene.PhysicsProperties", "scene.Visual", "scene.SurfaceAppearance", "scene.Tags", "scene.LocalTransparency", "scene.Pivot"]
-property_count = 66
+property_count = 67
 
 ["classes"."BasePart"."properties"."Parent"]
 name = "Parent"
@@ -8998,6 +9130,18 @@ scriptable = true
 nullable = false
 reads = ["scene.LODHider"]
 writes = ["scene.LODHider"]
+
+["classes"."BasePart"."properties"."AutoLodImpostorDistance"]
+name = "AutoLodImpostorDistance"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.LODImpostor"]
+writes = ["scene.LODImpostor"]
 
 ["classes"."BasePart"."properties"."SurfaceMasks"]
 name = "SurfaceMasks"
@@ -10335,7 +10479,7 @@ name = "BreakGroup"
 creatable = true
 inherits = "Model"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.Pivot", "scene.BreakGroup"]
-property_count = 24
+property_count = 25
 
 ["classes"."BreakGroup"."properties"."Parent"]
 name = "Parent"
@@ -10590,6 +10734,18 @@ scriptable = true
 nullable = false
 reads = ["scene.LODHider"]
 writes = ["scene.LODHider"]
+
+["classes"."BreakGroup"."properties"."AutoLodImpostorDistance"]
+name = "AutoLodImpostorDistance"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.LODImpostor"]
+writes = ["scene.LODImpostor"]
 
 ["classes"."BreakGroup"."properties"."AutoBreak"]
 name = "AutoBreak"
@@ -17343,7 +17499,7 @@ name = "Folder"
 creatable = true
 inherits = "Instance"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName"]
-property_count = 17
+property_count = 18
 
 ["classes"."Folder"."properties"."Parent"]
 name = "Parent"
@@ -17537,6 +17693,18 @@ scriptable = true
 nullable = false
 reads = ["scene.LODHider"]
 writes = ["scene.LODHider"]
+
+["classes"."Folder"."properties"."AutoLodImpostorDistance"]
+name = "AutoLodImpostorDistance"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.LODImpostor"]
+writes = ["scene.LODImpostor"]
 
 ["classes"."Folder"."properties"."StreamingMode"]
 name = "StreamingMode"
@@ -29796,7 +29964,7 @@ name = "MeshPart"
 creatable = true
 inherits = "BasePart"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.PreviousTransform", "scene.Bounds", "scene.RigidBody", "scene.Collider", "scene.Surface", "scene.PhysicsProperties", "scene.Visual", "scene.SurfaceAppearance", "scene.Tags", "scene.LocalTransparency", "scene.Pivot"]
-property_count = 93
+property_count = 94
 
 ["classes"."MeshPart"."properties"."Parent"]
 name = "Parent"
@@ -30561,6 +30729,18 @@ scriptable = true
 nullable = false
 reads = ["scene.LODHider"]
 writes = ["scene.LODHider"]
+
+["classes"."MeshPart"."properties"."AutoLodImpostorDistance"]
+name = "AutoLodImpostorDistance"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.LODImpostor"]
+writes = ["scene.LODImpostor"]
 
 ["classes"."MeshPart"."properties"."SurfaceMasks"]
 name = "SurfaceMasks"
@@ -31362,7 +31542,7 @@ name = "Model"
 creatable = true
 inherits = "PVInstance"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.Pivot"]
-property_count = 21
+property_count = 22
 
 ["classes"."Model"."properties"."Parent"]
 name = "Parent"
@@ -31617,6 +31797,18 @@ scriptable = true
 nullable = false
 reads = ["scene.LODHider"]
 writes = ["scene.LODHider"]
+
+["classes"."Model"."properties"."AutoLodImpostorDistance"]
+name = "AutoLodImpostorDistance"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.LODImpostor"]
+writes = ["scene.LODImpostor"]
 
 ["classes"."ModuleScript"]
 name = "ModuleScript"
@@ -38096,7 +38288,7 @@ name = "Part"
 creatable = true
 inherits = "BasePart"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.PreviousTransform", "scene.Bounds", "scene.RigidBody", "scene.Collider", "scene.Surface", "scene.PhysicsProperties", "scene.Visual", "scene.SurfaceAppearance", "scene.Tags", "scene.LocalTransparency", "scene.Pivot"]
-property_count = 67
+property_count = 68
 
 ["classes"."Part"."properties"."Parent"]
 name = "Parent"
@@ -38861,6 +39053,18 @@ scriptable = true
 nullable = false
 reads = ["scene.LODHider"]
 writes = ["scene.LODHider"]
+
+["classes"."Part"."properties"."AutoLodImpostorDistance"]
+name = "AutoLodImpostorDistance"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.LODImpostor"]
+writes = ["scene.LODImpostor"]
 
 ["classes"."Part"."properties"."SurfaceMasks"]
 name = "SurfaceMasks"
@@ -47483,7 +47687,7 @@ name = "SkinnedMeshPart"
 creatable = true
 inherits = "MeshPart"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.PreviousTransform", "scene.Bounds", "scene.RigidBody", "scene.Collider", "scene.Surface", "scene.PhysicsProperties", "scene.Visual", "scene.SurfaceAppearance", "scene.Tags", "scene.LocalTransparency", "scene.Pivot", "scene.Skeleton"]
-property_count = 95
+property_count = 96
 
 ["classes"."SkinnedMeshPart"."properties"."Parent"]
 name = "Parent"
@@ -48248,6 +48452,18 @@ scriptable = true
 nullable = false
 reads = ["scene.LODHider"]
 writes = ["scene.LODHider"]
+
+["classes"."SkinnedMeshPart"."properties"."AutoLodImpostorDistance"]
+name = "AutoLodImpostorDistance"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.LODImpostor"]
+writes = ["scene.LODImpostor"]
 
 ["classes"."SkinnedMeshPart"."properties"."SurfaceMasks"]
 name = "SurfaceMasks"
@@ -50313,7 +50529,7 @@ name = "SpawnLocation"
 creatable = true
 inherits = "Part"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.PreviousTransform", "scene.Bounds", "scene.RigidBody", "scene.Collider", "scene.Surface", "scene.PhysicsProperties", "scene.Visual", "scene.SurfaceAppearance", "scene.Tags", "scene.LocalTransparency", "scene.Pivot", "scene.SpawnLocation"]
-property_count = 71
+property_count = 72
 
 ["classes"."SpawnLocation"."properties"."Parent"]
 name = "Parent"
@@ -51078,6 +51294,18 @@ scriptable = true
 nullable = false
 reads = ["scene.LODHider"]
 writes = ["scene.LODHider"]
+
+["classes"."SpawnLocation"."properties"."AutoLodImpostorDistance"]
+name = "AutoLodImpostorDistance"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.LODImpostor"]
+writes = ["scene.LODImpostor"]
 
 ["classes"."SpawnLocation"."properties"."SurfaceMasks"]
 name = "SurfaceMasks"
@@ -55016,8 +55244,8 @@ writes = ["scene.Tension"]
 name = "Terrain"
 creatable = false
 inherits = "Instance"
-components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Terrain"]
-property_count = 15
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Terrain", "scene.SmoothTerrain"]
+property_count = 19
 
 ["classes"."Terrain"."properties"."Parent"]
 name = "Parent"
@@ -55199,12 +55427,60 @@ nullable = false
 reads = ["scene.SurfaceMasks"]
 writes = ["scene.SurfaceMasks"]
 
+["classes"."Terrain"."properties"."Smooth"]
+name = "Smooth"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SmoothTerrain"]
+writes = ["scene.SmoothTerrain"]
+
+["classes"."Terrain"."properties"."VoxelSize"]
+name = "VoxelSize"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SmoothTerrain"]
+writes = ["scene.SmoothTerrain"]
+
+["classes"."Terrain"."properties"."Horizon"]
+name = "Horizon"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SmoothTerrain"]
+writes = ["scene.SmoothTerrain"]
+
+["classes"."Terrain"."properties"."Detail"]
+name = "Detail"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SmoothTerrain"]
+writes = ["scene.SmoothTerrain"]
+
 ["classes"."TerrainChunk"]
 name = "TerrainChunk"
 creatable = false
 inherits = "MeshPart"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.PreviousTransform", "scene.Bounds", "scene.RigidBody", "scene.Collider", "scene.Surface", "scene.PhysicsProperties", "scene.Visual", "scene.SurfaceAppearance", "scene.Tags", "scene.LocalTransparency", "scene.Pivot", "scene.EditableMesh", "scene.EditableMeshFit", "scene.TerrainChunk", "scene.HostDerived"]
-property_count = 93
+property_count = 94
 
 ["classes"."TerrainChunk"."properties"."Parent"]
 name = "Parent"
@@ -55970,6 +56246,18 @@ nullable = false
 reads = ["scene.LODHider"]
 writes = ["scene.LODHider"]
 
+["classes"."TerrainChunk"."properties"."AutoLodImpostorDistance"]
+name = "AutoLodImpostorDistance"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.LODImpostor"]
+writes = ["scene.LODImpostor"]
+
 ["classes"."TerrainChunk"."properties"."SurfaceMasks"]
 name = "SurfaceMasks"
 type = "String"
@@ -56329,6 +56617,308 @@ scriptable = true
 nullable = false
 reads = ["scene.ContactField"]
 writes = ["scene.ContactField"]
+
+["classes"."TerrainLayer"]
+name = "TerrainLayer"
+creatable = true
+inherits = "Instance"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.TerrainLayer"]
+property_count = 18
+
+["classes"."TerrainLayer"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."TerrainLayer"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."TerrainLayer"."properties"."ClassName"]
+name = "ClassName"
+type = "Name"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceClass"]
+writes = []
+
+["classes"."TerrainLayer"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."TerrainLayer"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
+["classes"."TerrainLayer"."properties"."Index"]
+name = "Index"
+type = "Int32"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.TerrainLayer"]
+writes = ["scene.TerrainLayer"]
+
+["classes"."TerrainLayer"."properties"."MaterialId"]
+name = "MaterialId"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.TerrainLayer"]
+writes = ["scene.TerrainLayer"]
+
+["classes"."TerrainLayer"."properties"."TileSize"]
+name = "TileSize"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.TerrainLayer"]
+writes = ["scene.TerrainLayer"]
+
+["classes"."TerrainLayer"."properties"."Color"]
+name = "Color"
+type = "Color3"
+value_size = 12
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.TerrainLayer"]
+writes = ["scene.TerrainLayer"]
+
+["classes"."TerrainLayer"."properties"."Roughness"]
+name = "Roughness"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.TerrainLayer"]
+writes = ["scene.TerrainLayer"]
+
+["classes"."TerrainLayer"."properties"."MinimumSlope"]
+name = "MinimumSlope"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.TerrainLayer"]
+writes = ["scene.TerrainLayer"]
+
+["classes"."TerrainLayer"."properties"."MaximumSlope"]
+name = "MaximumSlope"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.TerrainLayer"]
+writes = ["scene.TerrainLayer"]
+
+["classes"."TerrainLayer"."properties"."MinimumHeight"]
+name = "MinimumHeight"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.TerrainLayer"]
+writes = ["scene.TerrainLayer"]
+
+["classes"."TerrainLayer"."properties"."MaximumHeight"]
+name = "MaximumHeight"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.TerrainLayer"]
+writes = ["scene.TerrainLayer"]
+
+["classes"."TerrainLayer"."properties"."SlopeBlend"]
+name = "SlopeBlend"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.TerrainLayer"]
+writes = ["scene.TerrainLayer"]
+
+["classes"."TerrainLayer"."properties"."HeightBlend"]
+name = "HeightBlend"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.TerrainLayer"]
+writes = ["scene.TerrainLayer"]
+
+["classes"."TerrainLayer"."properties"."From"]
+name = "From"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.TerrainLayer"]
+writes = ["scene.TerrainLayer"]
+
+["classes"."TerrainLayer"."properties"."Grows"]
+name = "Grows"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.TerrainLayer"]
+writes = ["scene.TerrainLayer"]
+
+["classes"."TerrainRegion"]
+name = "TerrainRegion"
+creatable = false
+inherits = "Instance"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.TerrainRegion"]
+property_count = 6
+
+["classes"."TerrainRegion"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."TerrainRegion"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."TerrainRegion"."properties"."ClassName"]
+name = "ClassName"
+type = "Name"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceClass"]
+writes = []
+
+["classes"."TerrainRegion"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."TerrainRegion"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
+["classes"."TerrainRegion"."properties"."Bricks"]
+name = "Bricks"
+type = "String"
+value_size = 32
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = false
+nullable = false
+reads = ["scene.TerrainRegion"]
+writes = ["scene.TerrainRegion"]
 
 ["classes"."TextBox"]
 name = "TextBox"
@@ -60162,7 +60752,7 @@ name = "Tool"
 creatable = true
 inherits = "Model"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.Pivot", "scene.Tool"]
-property_count = 24
+property_count = 25
 
 ["classes"."Tool"."properties"."Parent"]
 name = "Parent"
@@ -60417,6 +61007,18 @@ scriptable = true
 nullable = false
 reads = ["scene.LODHider"]
 writes = ["scene.LODHider"]
+
+["classes"."Tool"."properties"."AutoLodImpostorDistance"]
+name = "AutoLodImpostorDistance"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.LODImpostor"]
+writes = ["scene.LODImpostor"]
 
 ["classes"."Tool"."properties"."Grip"]
 name = "Grip"
@@ -65462,7 +66064,7 @@ name = "VegetationTrunk"
 creatable = false
 inherits = "Part"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.PreviousTransform", "scene.Bounds", "scene.RigidBody", "scene.Collider", "scene.Surface", "scene.PhysicsProperties", "scene.Visual", "scene.SurfaceAppearance", "scene.Tags", "scene.LocalTransparency", "scene.Pivot", "scene.HostDerived", "vegetation.VegetationRow"]
-property_count = 67
+property_count = 68
 
 ["classes"."VegetationTrunk"."properties"."Parent"]
 name = "Parent"
@@ -66227,6 +66829,18 @@ scriptable = true
 nullable = false
 reads = ["scene.LODHider"]
 writes = ["scene.LODHider"]
+
+["classes"."VegetationTrunk"."properties"."AutoLodImpostorDistance"]
+name = "AutoLodImpostorDistance"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.LODImpostor"]
+writes = ["scene.LODImpostor"]
 
 ["classes"."VegetationTrunk"."properties"."SurfaceMasks"]
 name = "SurfaceMasks"
@@ -72573,7 +73187,7 @@ name = "Workspace"
 creatable = false
 inherits = "WorldRoot"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.Pivot", "scene.Service"]
-property_count = 29
+property_count = 30
 
 ["classes"."Workspace"."properties"."Parent"]
 name = "Parent"
@@ -72828,6 +73442,18 @@ scriptable = true
 nullable = false
 reads = ["scene.LODHider"]
 writes = ["scene.LODHider"]
+
+["classes"."Workspace"."properties"."AutoLodImpostorDistance"]
+name = "AutoLodImpostorDistance"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.LODImpostor"]
+writes = ["scene.LODImpostor"]
 
 ["classes"."Workspace"."properties"."CurrentCamera"]
 name = "CurrentCamera"
@@ -73312,7 +73938,7 @@ name = "WorldModel"
 creatable = true
 inherits = "WorldRoot"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.Pivot"]
-property_count = 21
+property_count = 22
 
 ["classes"."WorldModel"."properties"."Parent"]
 name = "Parent"
@@ -73568,12 +74194,24 @@ nullable = false
 reads = ["scene.LODHider"]
 writes = ["scene.LODHider"]
 
+["classes"."WorldModel"."properties"."AutoLodImpostorDistance"]
+name = "AutoLodImpostorDistance"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.LODImpostor"]
+writes = ["scene.LODImpostor"]
+
 ["classes"."WorldRoot"]
 name = "WorldRoot"
 creatable = false
 inherits = "Model"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.Pivot"]
-property_count = 21
+property_count = 22
 
 ["classes"."WorldRoot"."properties"."Parent"]
 name = "Parent"
@@ -73828,6 +74466,18 @@ scriptable = true
 nullable = false
 reads = ["scene.LODHider"]
 writes = ["scene.LODHider"]
+
+["classes"."WorldRoot"."properties"."AutoLodImpostorDistance"]
+name = "AutoLodImpostorDistance"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.LODImpostor"]
+writes = ["scene.LODImpostor"]
 
 ["classes"."WorldStreamingService"]
 name = "WorldStreamingService"
@@ -74861,6 +75511,20 @@ kind = "Method"
 source = "neutral"
 scriptable = true
 
+["classes"."Instance"."functions"."DigBall"]
+name = "DigBall"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."DigBlock"]
+name = "DigBlock"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
 ["classes"."Instance"."functions"."Disconnect"]
 name = "Disconnect"
 owner = "Instance"
@@ -74938,6 +75602,20 @@ kind = "Method"
 source = "neutral"
 scriptable = true
 
+["classes"."Instance"."functions"."FillBall"]
+name = "FillBall"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."FillBlock"]
+name = "FillBlock"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
 ["classes"."Instance"."functions"."FindFirstAncestor"]
 name = "FindFirstAncestor"
 owner = "Instance"
@@ -74994,6 +75672,13 @@ kind = "Method"
 source = "neutral"
 scriptable = true
 
+["classes"."Instance"."functions"."FindGround"]
+name = "FindGround"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
 ["classes"."Instance"."functions"."FindNearestParticle"]
 name = "FindNearestParticle"
 owner = "Instance"
@@ -75031,6 +75716,13 @@ scriptable = true
 
 ["classes"."Instance"."functions"."FireServer"]
 name = "FireServer"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."FlattenBall"]
+name = "FlattenBall"
 owner = "Instance"
 kind = "Method"
 source = "neutral"
@@ -75269,6 +75961,13 @@ scriptable = true
 
 ["classes"."Instance"."functions"."GetDisplacements"]
 name = "GetDisplacements"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."GetDistance"]
+name = "GetDistance"
 owner = "Instance"
 kind = "Method"
 source = "neutral"
@@ -75906,6 +76605,13 @@ scriptable = true
 
 ["classes"."Instance"."functions"."Move"]
 name = "Move"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."PaintBall"]
+name = "PaintBall"
 owner = "Instance"
 kind = "Method"
 source = "neutral"
@@ -76550,6 +77256,13 @@ scriptable = true
 
 ["classes"."Instance"."functions"."SetVirtualPage"]
 name = "SetVirtualPage"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."SmoothBall"]
+name = "SmoothBall"
 owner = "Instance"
 kind = "Method"
 source = "neutral"

@@ -52,6 +52,17 @@ TEST_CASE("the far sun cascade fills its atlas and looks up the whole of it", "[
 	REQUIRE(cascade.Window.y == Approx(1.0f));
 	REQUIRE(cascade.Window.z == Approx(0.0f));
 	REQUIRE(cascade.Window.w == Approx(0.0f));
+
+	// Two side by side share its width and not a texel.
+	const AtlasQuadrant left = engine::render::SunCascadeQuadrant(TILE, 0, 2);
+	const AtlasQuadrant right = engine::render::SunCascadeQuadrant(TILE, 1, 2);
+	REQUIRE(left.X == Approx(0.0f));
+	REQUIRE(right.X == Approx(left.Width));
+	REQUIRE(right.Width == Approx(2.0f * TILE));
+	REQUIRE(left.Window.x == Approx(0.5f));
+	REQUIRE(right.Window.x == Approx(0.5f));
+	REQUIRE(right.Window.y == Approx(1.0f));
+	REQUIRE(right.Window.z == Approx(0.5f));
 }
 
 // --- the spatial canvas quad ---------------------------------------------

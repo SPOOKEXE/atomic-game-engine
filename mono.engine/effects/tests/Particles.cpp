@@ -6,6 +6,8 @@
 // screenshot: a block whose live prefix is off by one loses a particle somewhere
 // off camera, and the frame looks fine.
 
+#include "HostileRows.hpp"
+
 #include <engine/core/Bytes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
@@ -33,6 +35,7 @@
 #include <initializer_list>
 #include <limits>
 #include <set>
+#include <string_view>
 #include <utility>
 
 TEST_SUITE_ID("engine.effects.particles")
@@ -943,6 +946,116 @@ TEST_CASE("an emitter's curves hold no more keypoints than were sent", "[effects
 	CHECK(restored.Colour.Count == engine::core::SEQUENCE_CAPACITY);
 	CHECK(restored.MaxParticles == 321);
 	CHECK(restored.FlipbookFrames == 77);
+}
+
+TEST_CASE("an emitter's numbers arrive as a script could set them", "[effects][hostile]") {
+	using Row = ParticleEmitter;
+	using engine::effects::testing::ThroughBytes;
+	constexpr std::string_view COMPONENT = "effects.ParticleEmitter";
+	engine::effects::testing::CheckHeldToSetters<Row>(
+		"ParticleEmitter",
+		COMPONENT,
+		{{&Row::Rate, "Rate"},
+		 {&Row::RateOverDistance, "RateOverDistance"},
+		 {&Row::Drag, "Drag"},
+		 {&Row::MaxSpeed, "MaxSpeed"},
+		 {&Row::NoiseStrength, "NoiseStrength"},
+		 {&Row::NoiseFrequency, "NoiseFrequency"},
+		 {&Row::VelocityInheritance, "VelocityInheritance"},
+		 {&Row::LightEmission, "LightEmission"},
+		 {&Row::LightInfluence, "LightInfluence"},
+		 {&Row::Brightness, "Brightness"},
+		 {&Row::ShapePartial, "ShapePartial"},
+		 {&Row::TimeScale, "TimeScale"}},
+		{{&Row::MaxParticles, "MaxParticles"}}
+	);
+
+	// These have no range of their own, and must be numbers all the same.
+	constexpr float INFINITE = std::numeric_limits<float>::infinity();
+	for (const float value : {std::numeric_limits<float>::quiet_NaN(), INFINITE, -INFINITE}) {
+		INFO(value);
+		Row hostile;
+		for (NumberRange *range :
+			 {&hostile.Lifetime,
+			  &hostile.Speed,
+			  &hostile.Rotation,
+			  &hostile.RotationSpeed,
+			  &hostile.FlipbookFramerate})
+			*range = {value, value};
+		hostile.Size = NumberSequence(value);
+		hostile.Colour = ColorSequence(Color3{value, value, value});
+		hostile.Acceleration = {value, value, value};
+		hostile.SpreadAngle = {value, value};
+		hostile.NoiseScrollSpeed = hostile.RadialAcceleration = value;
+		hostile.TangentialAcceleration = hostile.ZOffset = value;
+		const Row back = ThroughBytes(COMPONENT, hostile);
+		CHECK(back.Lifetime == Row{}.Lifetime);
+		CHECK(back.Speed == Row{}.Speed);
+		CHECK(back.Rotation == Row{}.Rotation);
+		CHECK(back.RotationSpeed == Row{}.RotationSpeed);
+		CHECK(back.FlipbookFramerate == Row{}.FlipbookFramerate);
+		CHECK(back.Acceleration == Row{}.Acceleration);
+		CHECK(back.SpreadAngle == Row{}.SpreadAngle);
+		CHECK(back.NoiseScrollSpeed == Row{}.NoiseScrollSpeed);
+		CHECK(back.RadialAcceleration == Row{}.RadialAcceleration);
+		CHECK(back.TangentialAcceleration == Row{}.TangentialAcceleration);
+		CHECK(back.ZOffset == Row{}.ZOffset);
+		CHECK(std::isfinite(back.Size.Evaluate(0.5f)));
+		CHECK(std::isfinite(back.Colour.Evaluate(0.5f).G));
+	}
+
+	// An ordinal past the last of its enum is the default, not a value no case handles.
+	Row unnamed;
+	unnamed.EmissionDirection = static_cast<engine::scene::NormalId>(6);
+	unnamed.Orientation = static_cast<engine::effects::ParticleOrientation>(4);
+	unnamed.Shape = static_cast<ParticleShape>(4);
+	unnamed.ShapeStyle = static_cast<engine::effects::ParticleShapeStyle>(2);
+	unnamed.ShapeDirection = static_cast<engine::effects::ParticleShapeDirection>(3);
+	unnamed.Flipbook = static_cast<FlipbookLayout>(255);
+	unnamed.FlipbookPlayback = static_cast<FlipbookMode>(4);
+	unnamed.FlipbookFrames = 65535;
+	const Row named = ThroughBytes(COMPONENT, unnamed);
+	CHECK(named.EmissionDirection == Row{}.EmissionDirection);
+	CHECK(named.Orientation == Row{}.Orientation);
+	CHECK(named.Shape == Row{}.Shape);
+	CHECK(named.ShapeStyle == Row{}.ShapeStyle);
+	CHECK(named.ShapeDirection == Row{}.ShapeDirection);
+	CHECK(named.Flipbook == Row{}.Flipbook);
+	CHECK(named.FlipbookPlayback == Row{}.FlipbookPlayback);
+	CHECK(named.FlipbookFrames == 4096);
+}
+
+TEST_CASE("an emitter of huge numbers fills its block and no more", "[effects][hostile]") {
+	// Finite, so a script may set them, and past what any integer holds.
+	constexpr float HUGE_NUMBER = std::numeric_limits<float>::max();
+	Store store("effects_test");
+	const Entity emitter = MakeEmitter(store);
+	ParticleEmitter &settings = Settings(store, emitter);
+	settings.Rate = 500.0f;
+	settings.Lifetime = NumberRange{HUGE_NUMBER, HUGE_NUMBER};
+	settings.RotationSpeed = NumberRange{HUGE_NUMBER, HUGE_NUMBER};
+	settings.Rotation = NumberRange{-HUGE_NUMBER, HUGE_NUMBER};
+	settings.FlipbookFramerate = NumberRange{HUGE_NUMBER, HUGE_NUMBER};
+	settings.Flipbook = FlipbookLayout::Grid4x4;
+	settings.Size = NumberSequence(-HUGE_NUMBER, HUGE_NUMBER);
+	settings.Squash = NumberSequence(HUGE_NUMBER, -HUGE_NUMBER);
+	settings.Transparency = NumberSequence(-HUGE_NUMBER, HUGE_NUMBER);
+	for (int frame = 0; frame < 4; ++frame)
+		(void)Frame(store, 0.1f);
+
+	const auto *system = store.Resource<ParticleSystem>();
+	const uint32_t slot = store.Get<EmitterSlot>(emitter)->Index;
+	REQUIRE(slot != NO_SLOT);
+	CHECK(system->Blocks[slot].Capacity == system->BlockCeiling);
+	// The first comes at once, and then fifty a frame.
+	CHECK(system->RuntimeStates[slot].Live == 1 + 4 * 50);
+	for (uint32_t sample = 0; sample + 1 < CURVE_SAMPLES; ++sample) {
+		INFO(sample);
+		const ParticleCurves &curves = system->Blocks[slot].Curves;
+		CHECK(std::isfinite(curves.Size[sample + 1] - curves.Size[sample]));
+		CHECK(std::isfinite(curves.Squash[sample + 1] - curves.Squash[sample]));
+		CHECK(std::isfinite(curves.Alpha[sample + 1] - curves.Alpha[sample]));
+	}
 }
 
 TEST_CASE("a spawn point lands inside the parent's own volume", "[effects]") {

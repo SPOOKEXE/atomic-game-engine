@@ -40,10 +40,50 @@ hold either. A setting for a node inside a subgraph names the node last:
 set "indirect" "off" "ray-trace"
 ```
 
+A part that shows a camera's picture is a view of its own, so in `Ray Traced Quality`
+and `Path Traced` those are drawn with `Ray Traced Performance`. `camera-graph` on the
+`geometry` node names another frame for them. Portals, doorways and mirrors that are
+drawn as views of their own use the raster frame.
+
 `RayTracedCourtyard` is a yard to compare them in: E steps to the next.
 
-What each profile costs in time and memory, in a small scene or over a large view, has not
-been measured yet.
+What they cost on an RTX 4090, all passes at 1280 by 720, measured on the device:
+
+| Profile | 4,001 parts, a quarter moving: median, 95th percentile | 131,072 things: fastest frame, medians |
+|---|---|---|
+| `Raster Upscaled` | 0.26 ms, 0.27 ms | 56 ms, 61 ms |
+| `Ray Traced Performance` | 0.84 ms, 0.89 ms | 15 ms, 18 ms |
+| `Ray Traced Quality` | 1.49 ms, 1.83 ms | 18 ms, 19 to 34 ms |
+| `Path Traced` | 2.42 ms, 2.95 ms | 22 ms, 23 to 36 ms |
+
+These are from a machine that was also building and drawing for other programs. That
+moved the medians of the second scene by up to a factor of two from one run to the next,
+so a range is what several runs gave, and the fastest frame is the better guide to what
+the card needs. `just ray-lighting-bench` has every pass.
+
+How far each picture is from `reference-trace` at 1280 by 720, with the camera at rest
+and sliding (root mean square of the displayed value, one is white):
+
+| Profile | `PathTracedRoom` | `RayTracedCourtyard` |
+|---|---|---|
+| `Raster Upscaled` | 0.427, 0.428 | 0.075, 0.077 |
+| `Ray Traced Performance` | 0.042, 0.041 | 0.019, 0.020 |
+| `Ray Traced Quality` | 0.039, 0.037 | 0.016, 0.017 |
+| `Path Traced` | 0.044, 0.041 | 0.018, 0.017 |
+
+Light off the surroundings is all that lights most of the room, so raster leaves it
+nearly black. Most of what is left in the room is brightness: the traced pictures are 2 to 4
+percent darker than the reference, which follows light over more bounces.
+
+The images kept for traced light, for each view that uses it:
+
+| Profile | A pixel of the scene | Shown at 1920 by 1080 | Shown at 3840 by 2160 |
+|---|---|---|---|
+| `Ray Traced Performance` | 65 bytes | 34 MB | 135 MB |
+| `Ray Traced Quality` | 104 bytes | 121 MB | 485 MB |
+| `Path Traced` | 140 bytes | 129 MB | 516 MB |
+
+A view that changes to another profile gives them back.
 
 ## The `ray-trace` node
 
@@ -88,10 +128,15 @@ uses. The sun has a shadow ray of its own at full size, so its edge stays sharp.
 
 A ray or two a pixel is mostly noise. Each answer is averaged with the frames before
 and blurred along surfaces, the more the less is known of a pixel. This is
-[SVGF](https://cg.ivd.kit.edu/publications/2017/svgf/svgf_preprint.pdf), with two
-changes: a shadow is never blurred wider than its own soft edge, and where a dozen
-frames are known the history of a shadow or a mirror stays unblurred. The averages are
+[SVGF](https://cg.ivd.kit.edu/publications/2017/svgf/svgf_preprint.pdf), with three
+changes: a shadow is never blurred wider than its own soft edge, where a dozen frames
+are known the history of a shadow or a mirror stays unblurred, and old light is scaled
+when the light changes. The averages are
 kept in few bits and rounded up or down by chance, so that a slow change is not lost.
+Light off the surroundings that changes by less than its own noise shows in the pixels
+around as two averages, one of 8 frames and one of them all, that move apart. The old
+light is then scaled to the new, so a view at rest follows a lamp in about 32 frames.
+Changes under 4 percent of the light, and mirrors, take as long as `history` does.
 [ReBLUR](https://developer.download.nvidia.com/video/gputechconf/gtc/2020/presentations/s22699-fast-denoising-with-self-stabilizing-recurrent-blurs.pdf)
 and [ReSTIR GI](https://research.nvidia.com/publication/2021-06_restir-gi-path-resampling-real-time-path-tracing)
 were read and not built.
@@ -101,25 +146,56 @@ were read and not built.
 What rays meet is thinned by how large it looks from the camera:
 
 - a mesh is swapped for a coarser copy whose surface is off by less than a pixel
+- a thing less than 24 pixels across wears the average colour of its textures, but for
+  cutouts, tile sets and images drawn on the device
 - a thing less than a pixel across is left out, unless it glows
-- past `most-triangles`, everything gets coarser by steps until it fits
+- past `most-triangles`, everything gets coarser by steps until it fits. Skinned things
+  cannot, so a crowd takes at most half of the budget from the rest
 - each batch of foliage is a box of haze, as thick as its plants on average. Within
   512 metres their shadows come from the sun's maps, leaf by leaf
 - a camera with parallel rays sees everything at one size, so there all of this goes by
   how much its picture holds
-- where rays see the sun, the sun's far map holds plants alone. Glass, particles and
-  mirrors past the near map, about 96 metres, get no shadow from parts there
+- where rays see the sun, the sun's middle and far maps hold plants alone. Glass,
+  particles and mirrors past the near map, about 96 metres, get no shadow from parts there
+
+The wide scene above is 131,072 things on sixteen kilometres of ground. About a third of
+them are left out, and rays meet 715,559 triangles for the rest. From `Ray Traced
+Performance` to `Path Traced` the tracing pass takes 2.2, 4.3 and 8.2 ms in its fastest
+frame, and its blur 0.15 to 0.4 ms. Drawing the things takes 10 ms or more in every
+profile. `Raster Upscaled` also draws them into the three shadow maps of the sun, which
+takes about a third as long as drawing them for the camera. At 640 by 360 the picture of `Ray Traced Quality` is about 0.08 from
+the reference, still or moving: more than in the yard, as most things are a few pixels.
+
+`just ray-arrival-bench` measures a world that streams in, 1,024 things a frame. Bringing
+the traced scene up to date then took 19 ms in the middle frame, 60 ms in one of fifty
+and 177 ms at worst, in a development build on a busy machine. One thing that comes or
+goes takes 30 ms there.
 
 ## Known limits
 
+- A world too large for one map of the sun has a near map, 96 metres each way from the
+  eye, and a far one over all of it. A world of more than 4 kilometres from corner to
+  corner has a middle map between them, 1,000 metres each way. Each is 2,048 texels wide,
+  so a texel of the middle map is about a metre, and one of the far map 11 metres in a
+  world of 16 kilometres. A thing narrower than a texel of a map casts no shadow into it. Past the
+  middle map a tree or a house has no shadow, and a hill has one.
+- In the middle and the far map a heavy mesh a few texels wide casts a coarse copy of
+  itself, of about the same outline.
 - Rays run as compute shaders on any device. SDL_GPU has no hardware tracing.
-- Things far off keep their textures. The average colour that should stand in for them is
-  found only by a host that keeps copies of its images, which the client does not. For the
-  same reason a haze of plants wears one plain green in place of its textures.
+- A part with a shader or a ground material is one plain colour to a ray: the average of
+  what it shows from its six sides. The light it throws on other things is right on the
+  whole, but in a traced mirror and in the `reference-trace` frame its pattern is missing.
+  Seen by the camera it looks as in the raster frame.
+- That colour is found some frames after the part appears, and is middle grey until then.
+  It is taken once, so a shader that changes with time keeps the colour it had.
+- A shader that glows gives rays no light. One that cuts holes, or is a whole program of
+  its own, leaves the part the colour it has without the shader.
 - A plain window, smoke or a particle is drawn over the traced picture as in the raster
   frame, and is not lit by rays.
 - Clouds shadow the ground in the `ray-trace` frames, not in `Path Traced`.
-- Fast camera motion leaves mirrors a little grainy: they keep eight frames then.
+- Fast camera motion leaves mirrors a little grainy: they keep eight frames then. In
+  `Ray Traced Performance` the edges in a curved mirror are also jagged, as reflections
+  are traced at half size.
 - An orthographic or oblique camera works in every profile. Its mirrors show one direction,
   as a real one seen from very far away would.
 - `ray-trace` cannot feed the capture outputs of `deferred-lighting`; the frame is
@@ -168,6 +244,10 @@ set "scale" "0.5" "upscale"
 `opaque` is the scene before anything translucent. Where the two differ, such as
 in smoke and particles, old frames count for less, because a particle has no
 motion of its own to follow.
+
+`mark` is an optional image that says the same outright, for `temporal` and `fsr2`:
+0 where old frames count as always, 1 where they count least. A pass that draws
+something whose surface moves without motion vectors can write it.
 
 ## The `velocity` node
 

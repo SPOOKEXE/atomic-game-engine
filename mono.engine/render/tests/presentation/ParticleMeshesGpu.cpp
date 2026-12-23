@@ -299,6 +299,21 @@ TEST_CASE("an emitter with a mesh draws solids", "[render][gpu][particles][parti
 		write("MeshMaxDistance", 3.0f);
 		CHECK(Find(draw("albedo"), Red).Count == 0);
 		CHECK(frame.Culled > 0);
+		// With parallel rays only the height of the picture counts: twenty metres is what
+		// a lens of 70 degrees sees from 14.3.
+		view.Camera.Projection = scene::CameraProjection::Orthographic;
+		view.Camera.OrthographicSize = 20.0f;
+		view.Camera.FarPlane = 4000.0f;
+		for (const float stand : {40.0f, 1990.0f}) {
+			INFO("camera " << stand + 10.0f << " metres away");
+			view.CameraFrame = core::CFrame(core::Vector3{0, 0, stand});
+			write("MeshMaxDistance", 15.5f);
+			CHECK(Find(draw("albedo"), Red).Count > 0);
+			write("MeshMaxDistance", 13.0f);
+			CHECK(Find(draw("albedo"), Red).Count == 0);
+		}
+		view.Camera.Projection = scene::CameraProjection::Perspective;
+		view.CameraFrame = core::CFrame{};
 		write("MeshMaxDistance", 0.0f);
 		CHECK(Find(draw("albedo"), Red).Count > 0);
 	}

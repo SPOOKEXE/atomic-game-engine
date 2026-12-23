@@ -91,6 +91,15 @@ namespace engine::scene {
 		}
 	}
 
+	namespace {
+		bool FiniteMatrix(const glm::mat4 &matrix) {
+			for (int column = 0; column < 4; ++column)
+				for (int row = 0; row < 4; ++row)
+					if (!std::isfinite(matrix[column][row])) return false;
+			return true;
+		}
+	}
+
 	bool SameLens(const Camera &left, const Camera &right) {
 		return left.FieldOfViewRadians == right.FieldOfViewRadians && left.NearPlane == right.NearPlane &&
 			   left.FarPlane == right.FarPlane && left.MaxImageWidth == right.MaxImageWidth &&
@@ -175,6 +184,14 @@ namespace engine::scene {
 		return 1.0f / std::max(Zoom * HALF_REFERENCE, 1e-3f);
 	}
 
+	Viewer Viewer::Afar() const {
+		// Metres. A float this large steps by 65 kilometres, so what is subtracted from it
+		// does not show, and its square is still far from the largest one.
+		constexpr float AFAR = 1e12f;
+		if (!(Back > 0.0f)) return *this;
+		return {.Position = {0.0f, AFAR, 0.0f}, .Back = AFAR, .Zoom = Zoom * (AFAR / Back)};
+	}
+
 	core::Ray
 	CameraRay(const core::CFrame &frame, const Camera &camera, float aspectRatio, core::Vector2 point) {
 		const float half = HasVanishingPoint(camera) ? std::tan(camera.FieldOfViewRadians * 0.5f)
@@ -201,6 +218,11 @@ namespace engine::scene {
 		matrices.View = glm::inverse(frame.ToMatrix());
 		matrices.Projection = ProjectionOf(camera, aspectRatio);
 		matrices.ViewProjection = matrices.Projection * matrices.View;
+		// A script or a server may give a lens no image can be made with. Every bound
+		// culled by it would turn out not to be a number.
+		if (!FiniteMatrix(matrices.Projection) || !FiniteMatrix(matrices.View) ||
+			!FiniteMatrix(matrices.ViewProjection))
+			return {};
 		return matrices;
 	}
 

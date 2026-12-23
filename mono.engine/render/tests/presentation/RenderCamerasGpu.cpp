@@ -6,6 +6,8 @@
 #include <engine/assets/Builtin.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/gui/Registration.hpp>
+#include <engine/render/capture/FrameCapture.hpp>
+#include <engine/render/foliage/FoliageView.hpp>
 #include <engine/render/presentation/RenderCameras.hpp>
 #include <engine/render/presentation/WorldView.hpp>
 #include <engine/render/resources/ShaderLibrary.hpp>
@@ -21,7 +23,11 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <cstdlib>
+#include <filesystem>
 #include <span>
+#include <string>
+#include <vector>
 
 TEST_SUITE_ID("engine.render.rendercamerasgpu")
 TEST_DEPENDS("engine.scene.rendercameras")
@@ -169,4 +175,128 @@ TEST_CASE("a RenderCamera draws on request and on its rate", "[render][gpu][rend
 	store.Destroy(camera);
 	CHECK(render(6.0) == 0);
 	CHECK_FALSE(fixture.Render.TextureSize(content, width, height, WORLD));
+}
+
+// A block that hides and a plant that ends, both at 18.5 metres, on a picture 24 metres
+// high: what a lens of 70 degrees sees from 17.1.
+TEST_CASE(
+	"a screen shows the same from a flat RenderCamera near and far", "[render][gpu][render-camera][.]"
+) {
+	gui::RegisterGuiClasses();
+	scene::RegisterSceneClasses();
+	FixtureDevice fixture;
+	fixture.Initialise();
+
+	ecs::Store store("render-cameras");
+	const ecs::Entity workspace = scene::InstallServices(store);
+	const ecs::Entity camera = store.CreateInstance(scene::RenderCameraClass(), "Monitor");
+	REQUIRE(store.SetParent(camera, workspace));
+	store.GetMutable<scene::RenderCamera>(camera)->AutoRender = false;
+	{
+		auto *lens = store.GetMutable<scene::Camera>(camera);
+		lens->ImageWidth = lens->ImageHeight = 256;
+		lens->Projection = scene::CameraProjection::Orthographic;
+		lens->OrthographicSize = 24.0f;
+		lens->FarPlane = 4000.0f;
+	}
+	const core::Name content = scene::RenderCameraContentName(store, camera);
+
+	const core::Name cube(assets::BuiltinName(assets::BuiltinMesh::Cube));
+	const ecs::Entity field = store.CreateInstance(scene::FoliageFieldClass(), "Field");
+	store.Set(field, scene::Transform{});
+	const ecs::Entity species = store.CreateInstance(scene::FoliageSpeciesClass(), "Block");
+	store.SetParent(species, field);
+	{
+		auto &look = *store.GetMutable<scene::FoliageSpecies>(species);
+		look.Meshes[0] = cube;
+		look.WindStrength = look.WindFlutter = look.Translucency = look.AlphaCutoff = 0.0f;
+		look.ImpostorDistance = -1.0f;
+		// For a plant of scale one, and this one is eight times as large.
+		look.CullDistance = 18.5f / 8.0f;
+	}
+	core::CFrame at;
+	at.Position = {506.0f, 0.0f, 0.0f};
+	REQUIRE(
+		scene::AddFoliage(
+			store, field, core::Name("Block"), {scene::MakeFoliageInstance(at, 8.0f, {0.1f, 0.9f, 0.1f})}
+		)
+	);
+	std::vector<render::FoliageFieldView> fields;
+	render::CollectFoliage(store, fields);
+
+	// The screen stands at the origin, what it shows five hundred metres aside.
+	std::array<scene::DrawInstance, 2> rows;
+	rows[0].Source = 1;
+	rows[0].Mesh = cube;
+	rows[0].Texture = content;
+	rows[0].HalfExtent = {4.0f, 4.0f, 0.1f};
+	rows[1].Source = 2;
+	rows[1].Mesh = cube;
+	rows[1].Frame.Position = {494.0f, 0.0f, 0.0f};
+	rows[1].HalfExtent = {4.0f, 4.0f, 4.0f};
+	rows[1].Tint = {0.9f, 0.1f, 0.1f};
+	rows[1].LodHideDistance = 18.5f;
+
+	render::SceneTarget target{256, 256};
+	render::View view;
+	view.World = 42;
+	view.WorldName = WORLD;
+	view.ContentOwner = WORLD;
+	view.Target = &target;
+	view.Instances = rows;
+	view.Foliage = fields;
+	view.CameraFrame.Position = {0.0f, 0.0f, 7.0f};
+	view.OverrideLighting = true;
+	view.Lighting.Direct = {1.0f, 1.0f, 1.0f};
+	view.Lighting.Direction = core::Vector3{-0.2f, -0.3f, -1.0f}.Unit();
+	view.Lighting.Ambient = {0.4f, 0.4f, 0.4f};
+
+	render::RenderCameras cameras;
+	const auto screen = [&](float stand) {
+		store.Set(camera, scene::Transform{core::CFrame(core::Vector3{500.0f, 0.0f, stand})});
+		REQUIRE(scene::RequestCameraRender(store, camera));
+		REQUIRE(
+			cameras.Render(
+				fixture.Render,
+				store,
+				{.Displayed = view,
+				 .Lighting = view.Lighting,
+				 .Extent = {256.0f, 256.0f},
+				 .Seconds = stand,
+				 .Owners = std::span(&WORLD, 1)}
+			) == 1
+		);
+		view.Damage.Scene = true;
+		render::OverlayImage overlay;
+		for (int frame = 0; frame < 3; ++frame)
+			REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
+		if (const char *folder = std::getenv("FLAT_CAMERA_PICTURES"))
+			render::RequestSceneCapture(
+				fixture.Render,
+				std::filesystem::path(folder) / ("screen-" + std::to_string(int(stand)) + ".bmp"),
+				0
+			);
+		const uint64_t token =
+			render::RequestSceneCapture(fixture.Render, render::SceneCaptureRequest{.ViewSlot = 0});
+		REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, true).Submitted);
+		auto taken = render::TakeSceneCapture(fixture.Render, token);
+		REQUIRE(taken);
+		return std::move(taken->Pixels);
+	};
+	// Pixels clearly red, the block, and clearly green, the plant, on the screen.
+	const auto shown = [](const std::vector<uint8_t> &pixels) {
+		std::array<size_t, 2> count{};
+		for (size_t pixel = 0; pixel < pixels.size(); pixel += 4) {
+			const int first = pixels[pixel], green = pixels[pixel + 1], last = pixels[pixel + 2];
+			count[0] += std::max(first, last) > green + 60;
+			count[1] += green > std::max(first, last) + 60;
+		}
+		return count;
+	};
+	const auto near = shown(screen(50.0f)), far = shown(screen(2000.0f));
+	INFO("block " << near[0] << " and " << far[0] << ", plant " << near[1] << " and " << far[1]);
+	CHECK(near[0] > 1000);
+	CHECK(near[1] > 1000);
+	CHECK(std::abs(int(near[0]) - int(far[0])) < 20);
+	CHECK(std::abs(int(near[1]) - int(far[1])) < 20);
 }

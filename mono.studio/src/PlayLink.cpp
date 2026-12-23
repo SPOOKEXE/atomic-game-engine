@@ -631,7 +631,7 @@ namespace studio {
 	}
 
 	void PlayLink::Await(engine::replication::User &&message) {
-		if (message.After == 0) {
+		if (Client.HearsNow(message.After)) {
 			Heard_.push_back(std::move(message.Bytes));
 			return;
 		}

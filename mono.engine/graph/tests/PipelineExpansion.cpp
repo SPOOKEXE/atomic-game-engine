@@ -1,6 +1,8 @@
 // Composites and the built-in subgraphs: what they expand to, what reaches
 // inside them, and what is refused.
 
+#include "HostileSets.hpp"
+
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -670,4 +672,36 @@ TEST_CASE("a precision setting lands on the resource and is refused where it can
 	CHECK(conflict.Offender == "to");
 	CHECK(conflict.Reason.find("float32") != std::string::npos);
 	CHECK(conflict.Reason.find("float16") != std::string::npos);
+}
+
+TEST_CASE(
+	"subgraphs that only multiply are refused before they are all placed", "[graph][composite][hostile]"
+) {
+	PipelineSet hostile = test::MultiplyingSubgraphs(test::Handing::Nothing);
+	hostile.Set(Name("main"), test::MultiplyingFrame(test::Handing::Nothing));
+	const Refusal refused = Refused(*hostile.Find(Name("main")), &hostile);
+	INFO(refused.Reason);
+	CHECK(refused.Why == Status::Refused);
+	CHECK(refused.Reason.find("composites") != std::string::npos);
+}
+
+TEST_CASE("merging a set asks once which parameters name a frame", "[graph][composite][hostile]") {
+	PipelineSet hostile = test::MultiplyingSubgraphs(test::Handing::Parameter);
+	hostile.Set(Name("main"), test::MultiplyingFrame(test::Handing::Parameter));
+	hostile.Set(Name("feed"), DefaultForwardTierCDocument());
+	// One that contains itself answers too.
+	hostile.Set(Name("my.loop"), Parse(R"(output "x"
+node "again" "composite" view
+set "graph" "my.loop"
+set "p" "feed"
+writes "x"
+parameter "p" "again" "p"
+)"));
+	PipelineSet ours;
+	ours.Set(Name("feed"), DefaultPbrTierBDocument());
+	const auto names = MergePipelines(ours, hostile, "Guest");
+	CHECK(names.at(Name("feed").Id()) == Name("Guest/feed"));
+	// The parameter reaches no node, so its value is text and not a frame.
+	CHECK(Write(*ours.Find(Name("main"))) == Write(test::MultiplyingFrame(test::Handing::Parameter)));
+	CHECK(ours.Find(Name("my.loop")) != nullptr);
 }

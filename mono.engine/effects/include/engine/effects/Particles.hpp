@@ -357,7 +357,8 @@ namespace engine::effects {
 		// happen.
 		float ZOffset = 0.0f;
 
-		// How fast the emitter's own clock runs, with 1 being real time.
+		// A factor on `Rate`. Particles that are alive keep their own time, and so
+		// does `RateOverDistance`.
 		float TimeScale = 1.0f;
 
 		// Which face of the parent part particles leave from.

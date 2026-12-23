@@ -2560,7 +2560,7 @@ namespace engine::game {
 					CellBakeReport report;
 					partitioned = true;
 					baked = BakeCells(store, settings.Name.Text(), nullptr, report, error) &&
-							WriteBakedCells(options.BakedCells, settings.Name.Text(), report, error);
+							WriteBakedCells(options.BakedCells, report, error);
 				});
 				if (!baked) return false;
 			}

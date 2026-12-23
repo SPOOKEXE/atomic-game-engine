@@ -3835,6 +3835,9 @@ namespace studio {
 					auto &foliage = State->Foliage[view.ParticleWorldName];
 					engine::render::CollectFoliage(store, foliage);
 					view.Foliage = foliage;
+					auto &ground = State->Ground[view.ParticleWorldName];
+					engine::render::CollectTerrain(store, ground);
+					view.Terrain = ground ? &*ground : nullptr;
 					ENGINE_PROFILE_CAT("effect lights and volumes", engine::core::ProfileCategory::Render);
 					static thread_local std::vector<uint32_t> visible;
 					static thread_local std::vector<engine::core::AABB> receivers;
@@ -3893,6 +3896,7 @@ namespace studio {
 			// renderer's state and the renderer is shared: a preview render or
 			// another panel would otherwise inherit whatever the last click left.
 			Renderer.SetUntextured(ShowColliders && ColliderHideTextures);
+			Renderer.SetImpostorView(TintImpostors, ForceImpostors);
 		}
 
 		// Before the panel's own frame, which shows the pictures. An authority

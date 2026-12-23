@@ -4277,6 +4277,7 @@ declare task: {
 					   "-- RefreshGroups applies group fitting and each node's InputPortLayout.\n";
 			}
 
+			if (!info.Retired.empty()) out << "-- Deprecated. " << info.Retired << "\n";
 			out << "declare extern type " << name;
 			if (info.Parent.IsValid()) {
 				out << " extends " << Classes::Describe(info.Parent).Name.Text();
@@ -5215,6 +5216,28 @@ declare task: {
 				out << "\tfunction Impulse(self, position: Vector3, radius: number, speed: number): "
 					   "boolean\n";
 				out << "\tfunction ClearBodies(self): boolean\n";
+			}
+			if (name == "Terrain") {
+				out << "\t-- These change ground that is `Smooth`. A layer is the `Index` of a "
+					   "TerrainLayer;\n"
+					   "\t-- without one the ground keeps to the layers' own rules. False when refused.\n";
+				out << "\tfunction FillBall(self, centre: Vector3, radius: number, layer: number?, blend: "
+					   "number?): boolean\n";
+				out << "\tfunction FillBlock(self, centre: Vector3, size: Vector3, layer: number?, blend: "
+					   "number?): boolean\n";
+				out << "\tfunction DigBall(self, centre: Vector3, radius: number, blend: number?): boolean\n";
+				out << "\tfunction DigBlock(self, centre: Vector3, size: Vector3, blend: number?): boolean\n";
+				out << "\tfunction SmoothBall(self, centre: Vector3, radius: number, strength: number?): "
+					   "boolean\n";
+				out << "\tfunction FlattenBall(self, centre: Vector3, radius: number, strength: number?): "
+					   "boolean\n";
+				out << "\tfunction PaintBall(self, centre: Vector3, radius: number, layer: number?): "
+					   "boolean\n";
+				out << "\tfunction Clear(self): ()\n";
+				out << "\t-- Metres to the ground, negative inside it.\n";
+				out << "\tfunction GetDistance(self, position: Vector3): number\n";
+				out << "\t-- Where a line as long as `direction` meets the ground, with no chunk needed.\n";
+				out << "\tfunction FindGround(self, origin: Vector3, direction: Vector3): Vector3?\n";
 			}
 			if (name == "FoliageField") {
 				out << "\t-- Plants are 32 bytes each in the field's frame: position and scale as float32, "
@@ -8898,6 +8921,7 @@ declare const task: {
 			const ClassInfo &info = Classes::Describe(id);
 			const std::string name(info.Name.Text());
 
+			if (!info.Retired.empty()) out << "/** @deprecated " << info.Retired << " */\n";
 			out << "declare interface " << name;
 			if (info.Parent.IsValid()) {
 				out << " extends " << Classes::Describe(info.Parent).Name.Text();
@@ -9514,6 +9538,25 @@ declare const task: {
 				out << "\tImpulse(position: Vector3, radius: number, speed: number): boolean;\n";
 				out << "\tClearBodies(): boolean;\n";
 			}
+			if (name == "Terrain") {
+				out << "\t// These change ground that is `Smooth`. A layer is the `Index` of a "
+					   "TerrainLayer;\n"
+					   "\t// without one the ground keeps to the layers' own rules. False when refused.\n";
+				out << "\tFillBall(centre: Vector3, radius: number, layer?: number, blend?: number): "
+					   "boolean;\n";
+				out << "\tFillBlock(centre: Vector3, size: Vector3, layer?: number, blend?: number): "
+					   "boolean;\n";
+				out << "\tDigBall(centre: Vector3, radius: number, blend?: number): boolean;\n";
+				out << "\tDigBlock(centre: Vector3, size: Vector3, blend?: number): boolean;\n";
+				out << "\tSmoothBall(centre: Vector3, radius: number, strength?: number): boolean;\n";
+				out << "\tFlattenBall(centre: Vector3, radius: number, strength?: number): boolean;\n";
+				out << "\tPaintBall(centre: Vector3, radius: number, layer?: number): boolean;\n";
+				out << "\tClear(): void;\n";
+				out << "\t// Metres to the ground, negative inside it.\n";
+				out << "\tGetDistance(position: Vector3): number;\n";
+				out << "\t// Where a line as long as `direction` meets the ground, with no chunk needed.\n";
+				out << "\tFindGround(origin: Vector3, direction: Vector3): Vector3 | null;\n";
+			}
 			if (name == "FoliageField") {
 				out << "\t// Plants are 32 bytes each in the field's frame: position and scale as float32, "
 					   "rotation x, y, z, w as int16, tint RGBA8, wind weight and phase as uint16.\n";
@@ -9939,6 +9982,9 @@ declare const task: {
 			}
 			if (!info.StudioVisible) {
 				klass.Tags.emplace_back("NotBrowsable");
+			}
+			if (!info.Retired.empty()) {
+				klass.Tags.emplace_back("Deprecated");
 			}
 			if (info.RuntimeLocal) {
 				klass.Tags.emplace_back("RuntimeLocal");

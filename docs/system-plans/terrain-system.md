@@ -8,6 +8,25 @@ runtime that exists today.
 Named masks are the exception. They are painted on generated chunks and kept on
 `Workspace.Terrain`: see [SURFACE_MASKS.md](../engine/SURFACE_MASKS.md).
 
+One part exists: smooth ground, `docs/engine/SMOOTH_TERRAIN.md`. It took some
+decisions of this plan before the graph and the module that the plan has for them:
+
+- **One field, not two domains.** A height function gives the distance everywhere, and
+  sparse bricks of 16 samples a side replace it where somebody dug or built. Both are
+  meshed by the same code, so there is no clipping rule and no seam between them.
+- **LOD and seams** as in "LOD selection": an octree of chunks of 32 cells. Two levels
+  that meet read the same samples, so there are no skirts, and a vertex slides onto the
+  coarser level before the change.
+- **Editing** by operations on the field, one undo step a drag. What is saved and sent
+  is the bricks, not a journal.
+- **Collision** from the same mesh at full detail near viewers, and a ray through the
+  field everywhere else.
+- **No terrain module.** The field, the mesh and collision are in `scene/terrain`, the
+  drawing is in `render/src/terrain`.
+
+What the plan still has to add is the graph, erosion and other simulation, baked
+artifacts, generation on the GPU, and volume generators for caves that nobody dug.
+
 The first production path is heightfield terrain. Sparse signed-distance
 volumes extend it for caves, overhangs, arches, and destructive edits that a
 heightfield cannot represent. The two domains share graph authoring, chunk
@@ -600,7 +619,7 @@ The baseline supports:
 - planar or authored UV output where a graph requests it;
 - normal, roughness, occlusion, height, emissive, and metalness maps already
   carried by `MaterialData`;
-- material distance scaling and future virtual-texture integration;
+- sharp and unrepeated ground at any distance, without virtual texturing (see below);
 - a separate physical surface name for friction, restitution, footsteps, and
   gameplay queries.
 
@@ -610,6 +629,43 @@ returns the stable material or surface name used at the hit.
 
 Material-only graph edits invalidate material artifacts and render bindings.
 They do not rebuild an unchanged heightfield or collision mesh.
+
+### Virtual texturing was measured and not built
+
+Virtual texturing would keep the blended ground of each distant tile in a cached
+picture, a page, so that a pixel reads one picture instead of blending every layer.
+Two smaller changes took most of its reason away:
+
+- Materials are read at up to four places along a surface seen at a low angle
+  ([Texture detail](../engine/TEXTURE_LOD.md)).
+- `engine/ground` (`mono.engine/resources/shaders/engine-ground.glsl`) blends up to
+  four layers and hides the repeat of their maps.
+
+Measured on 2026-12-23 in the client: `dev` preset, RTX 4090, 1280 by 720, load
+average 51 to 66, a height field with four materials. The time is the G-buffer pass
+on the GPU, the middle of three runs. "Simple blend" is the same ground with plain
+layers.
+
+| View | Simple blend, plain filtering | Simple blend, 4 places | `engine/ground`, 4 places |
+|---|---|---|---|
+| 20 m | 0.044 ms | 0.067 ms | 0.075 ms |
+| 200 m | 0.037 ms | 0.046 ms | 0.061 ms |
+| 2,000 m | 0.046 ms | 0.047 ms | 0.050 ms |
+| Low, across the ground | 0.036 ms | 0.048 ms | 0.039 ms |
+
+A page could save part of 0.05 to 0.075 ms. No stripes or repeated spots are left in
+the pictures for it to hide, and at 2,000 m all three versions look the same.
+
+What pages would give, from a separate test program with a first version of them:
+
+- The error against a finely sampled picture fell from 6.6 to 2.3 steps of 255 at 250
+  to 1,000 m.
+- Far flicker fell by 40 to 50 %. It is small already: 0.51 of 255 at 200 m and 0.40
+  at 2,000 m.
+- They held 60 to 377 MiB, by their resolution.
+
+Look at this again when real terrain shimmers in motion at a distance, or when a
+surface blends many more layers than four. Repeat the table on that terrain first.
 
 ## Editing model
 

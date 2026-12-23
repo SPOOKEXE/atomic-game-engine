@@ -583,9 +583,9 @@ source-check: (build "sourcecheck")
         code=$?
         set -e
 
-        # The open findings on the three rules that gate, which is what the exit
+        # The open findings on the rules that gate, which is what the exit
         # status has to agree with.
-        gating=$(printf '%s\n' "$out" | awk '/^(ecs-copy|world-pointer|name-id) - / { total += $3 } END { print total + 0 }')
+        gating=$(printf '%s\n' "$out" | awk '/^(ecs-copy|world-pointer|name-id|unity-name|suite-id) - / { total += $3 } END { print total + 0 }')
 
         if [ -z "$want" ]; then
             if [ "$code" -ne 0 ] || printf '%s\n' "$out" | grep -q '^  open '; then
@@ -613,8 +613,8 @@ source-check: (build "sourcecheck")
     # A glob that matched nothing would leave `failures` at zero and print a
     # tick, which is the exact failure this recipe exists to refuse.
     count=$(find mono.tools/sourcecheck/tests/fixtures -mindepth 1 -maxdepth 1 -type d | wc -l)
-    if [ "$count" -lt 13 ]; then
-        echo "only $count fixture(s) under mono.tools/sourcecheck/tests/fixtures - there are thirteen."
+    if [ "$count" -lt 14 ]; then
+        echo "only $count fixture(s) under mono.tools/sourcecheck/tests/fixtures - there are fourteen."
         exit 1
     fi
     echo "-- sourcecheck fixtures ok - $count fixture(s)"
@@ -2123,6 +2123,27 @@ video-fuzz runs="20000" compiler="clang++-21":
     "$fuzz_build/fuzz/fuzz_video" --write-seeds "$fuzz_build/fuzz/corpus"
     "$fuzz_build/fuzz/fuzz_video" "$fuzz_build/fuzz/corpus" -runs={{runs}} -max_len=65536 -timeout=10 -rss_limit_mb=1024 -artifact_prefix="$fuzz_build/fuzz/artifacts/"
 
+# Coverage-guided rows, pipelines, material graphs and compiled programs, as a server
+# or a downloaded game holds them. One tree for the four: most of it is the scene.
+[group('fuzz')]
+[doc("Fuzz the readers of component rows, pipeline and material graphs, and baked shader programs.")]
+scene-fuzz runs="20000" compiler="clang++-21":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    fuzz_build=".cache/build/scene-fuzz"
+    cmake --preset dev -B "$fuzz_build" -DCMAKE_CXX_COMPILER="{{compiler}}" -DCMAKE_C_COMPILER="${CC:-clang-21}" -DMONO_BUILD_TESTS=OFF -DMONO_TRACY=OFF -DMONO_HEAP_PROFILE=OFF -DMONO_FUZZ_SCENE=ON
+    targets="fuzz_component_rows fuzz_pipeline_document fuzz_material_graph fuzz_baked_programs"
+    cmake --build "$fuzz_build" --target $targets -j 4
+    # A small stack, so a chain that fits in one input shows a reader that recurses on it.
+    ulimit -s 512
+    for target in $targets; do
+        corpus="$fuzz_build/fuzz/$target-corpus"
+        artifacts="$fuzz_build/fuzz/$target-artifacts"
+        mkdir -p "$corpus" "$artifacts"
+        "$fuzz_build/fuzz/$target" --write-seeds "$corpus"
+        "$fuzz_build/fuzz/$target" "$corpus" -runs={{runs}} -max_len=65536 -timeout=10 -rss_limit_mb=2048 -artifact_prefix="$artifacts/"
+    done
+
 # Documentation and schemas.
 
 # The API reference, from the comments already in the headers.
@@ -2524,6 +2545,18 @@ ray-lighting-bench samples="5":
         exit 1
     fi
 
+[group('bench-render')]
+[doc("Measure what a changing world costs the scene that rays meet.")]
+ray-arrival-bench samples="1":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_render
+    if ! SDL_VIDEO_DRIVER=offscreen timeout --foreground --kill-after=10s 180s ./.cache/build/bench/bench/bench_render --suite engine.render.bench.rayarrival --samples {{samples}}; then
+        echo "ray-arrival-bench failed or exceeded its 180s device deadline" >&2
+        exit 1
+    fi
+
 # Builds the device-owning benchmark without running it, then proves every
 # compiled resource shader was staged beside that benchmark.
 [group('bench-render')]
@@ -2834,8 +2867,9 @@ bench-mesh-lod samples="5":
 [doc("Measure pose search and compressed clip reads.")]
 bench-motion samples="7":
     cmake --preset bench > /dev/null
-    cmake --build --preset bench --target bench_assets
+    cmake --build --preset bench --target bench_assets bench_render
     ./.cache/build/bench/bench/bench_assets --suite engine.assets.bench.motion --samples {{samples}}
+    ./.cache/build/bench/bench/bench_render --suite engine.render.bench.animators --samples {{samples}}
 
 # What giving 50,000 parts their Material costs a frame: still, after one factor
 # write, after one part is pointed at another, and resolved on demand.
@@ -3738,13 +3772,14 @@ shard-ghosts-bench samples="31":
     cmake --build --preset bench --target bench_game
     ./.cache/build/bench/bench/bench_game --suite engine.game.bench.shardghosts --samples {{samples}}
 
-# One busy town on one host, and cut over two.
+# One busy town on one host, and cut over two. Every host has `workers` threads for its
+# work, so two hosts have twice as many, as two machines have.
 [group('bench-engine')]
 [doc("What a tick of one busy town costs on one host, and cut over two.")]
-shard-town-bench samples="31":
+shard-town-bench samples="31" workers="4":
     cmake --preset bench > /dev/null
     cmake --build --preset bench --target bench_server server
-    ./.cache/build/bench/bench/bench_server --suite server.bench.shardtown --samples {{samples}}
+    ATOMIC_ENGINE_JOBS_WORKERS={{workers}} ./.cache/build/bench/bench/bench_server --suite server.bench.shardtown --samples {{samples}}
 
 # What 63 thousand, 250 thousand and a million instances in streaming cells cost a
 # server each tick while its players are in a few of them.

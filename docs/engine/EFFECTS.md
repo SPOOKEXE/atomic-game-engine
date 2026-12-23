@@ -166,7 +166,7 @@ An emitter without a mesh costs what it did before.
 | Place | Rule |
 |---|---|
 | Surfaces and lighting | In the surface images with parts, so decals, ambient occlusion, reflections, fog and all lights treat them as parts. |
-| Sun shadow | In the near shadow map. The far map leaves them out. |
+| Sun shadow | In the near shadow map. The middle and the far map leave them out. |
 | Local lights | Lit by them, but cast no shadow from them. |
 | Mirrors and surface cameras | Drawn, and lit as they are drawn. |
 | Bent wormhole mouths | Left out of the picture on the sphere. |

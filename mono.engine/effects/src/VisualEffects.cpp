@@ -284,7 +284,7 @@ namespace engine::effects {
 						// The first particle comes at once, however low the rate.
 						if (debt == debts.end()) debt = debts.insert(debts.end(), {row.Id, 1.0f});
 						debt->Owed += emitter->Rate * static_cast<float>(over);
-						const auto whole = static_cast<uint32_t>(debt->Owed);
+						const auto whole = static_cast<uint32_t>(std::min(1.0e9f, debt->Owed));
 						debt->Owed -= static_cast<float>(whole);
 						if (whole > 0)
 							Ask(store,

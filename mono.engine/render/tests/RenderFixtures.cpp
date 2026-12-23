@@ -1,6 +1,7 @@
 // Analytic planes exercise actual graph images. The oracle uses pinhole rays,
 // independent of ResolveCamera, renderer matrices and shader projection code.
 
+#include "GroundFixture.hpp"
 #include "RenderFixture.hpp"
 #include "RendererTestHooks.hpp"
 #include "raytrace/PathTracer.hpp"
@@ -36,6 +37,7 @@
 #include <cstring>
 #include <limits>
 #include <map>
+#include <numeric>
 #include <sstream>
 
 TEST_SUITE_ID("engine.render.fixtures")
@@ -2874,6 +2876,253 @@ namespace {
 	};
 }
 
+// A striped floor seen at a low angle. A pixel far out covers many texels along the floor and few
+// across it, so plain filtering mixes the stripes into one colour long before they are too fine.
+TEST_CASE("a floor keeps its stripes at a low angle, streamed or not", "[render][gpu][streaming][.]") {
+	assets::TextureData stripes = Chained(1024, 0);
+	for (size_t texel = 0; texel < stripes.Pixels.size() / 4; ++texel)
+		for (size_t channel = 0; channel < 3; ++channel)
+			stripes.Pixels[texel * 4 + channel] = std::byte(texel % 64 < 32 ? 230 : 20);
+	stripes.Mips.clear();
+	REQUIRE(assets::BuildMipChain(stripes));
+
+	struct Seen {
+		std::vector<int> Row, Whole;
+		uint32_t Level = 0;
+	};
+	// `places` of zero leaves the renderer as it comes.
+	const auto draw = [&](uint32_t places, bool streamed, bool pixelated = false) {
+		PlaneScene plane{core::Name("floor")};
+		auto &renderer = plane.Fixture.Render;
+		plane.Target = render::SceneTarget{640, 360};
+		plane.View.Camera.FarPlane = 100;
+		plane.View.CameraFrame = core::CFrame(core::Vector3{0, 0, 0});
+		plane.View.Lighting.Ambient = plane.View.Lighting.OutdoorAmbient = {1, 1, 1};
+		plane.View.Lighting.Direct = {0, 0, 0};
+		plane.View.OverrideLighting = true;
+		if (places != 0) render::SetTextureAnisotropy(renderer, places);
+		if (streamed) render::SetTextureStreaming(renderer, 64 << 20, 64 << 20, 64);
+		REQUIRE(renderer.AddTexture(core::Name("floor"), stripes));
+		plane.Surface = Panel(
+			{0, -1, -14}, {8, 16}, glm::angleAxis(-1.5707963f, glm::vec3(1, 0, 0)), {1, 1, 1}, uint64_t(300)
+		);
+		plane.Surface.Texture = core::Name("floor");
+		if (pixelated) plane.Surface.Resample = scene::SurfaceResampleMode::Pixelated;
+		for (int frame = 0; frame < (streamed ? 40 : 2); ++frame)
+			(void)plane.Capture();
+		const auto image = plane.Capture();
+		Seen seen;
+		// The row where the floor is 12 units away.
+		for (uint32_t x = 280; x < 360; ++x)
+			seen.Row.push_back(plane.At(image, x, 195)[1]);
+		for (uint32_t y = 180; y < 360; ++y)
+			for (uint32_t x = 0; x < 640; ++x)
+				seen.Whole.push_back(plane.At(image, x, y)[1]);
+		seen.Level = render::TextureStreaming(renderer, core::Name("floor")).Resident;
+		return seen;
+	};
+	const auto contrast = [](const Seen &seen) {
+		const auto [low, high] = std::ranges::minmax(seen.Row);
+		return high - low;
+	};
+
+	const Seen plain = draw(1, false), usual = draw(0, false), four = draw(4, false);
+	INFO("contrast " << contrast(plain) << " plain, " << contrast(usual) << " as it comes");
+	CHECK(contrast(usual) > 3 * contrast(plain) + 20);
+	CHECK(usual.Whole == four.Whole);
+	// More than a device can do is as much as it can.
+	CHECK(draw(16, false).Whole == draw(1000, false).Whole);
+	// Nearest filtering is asked for by the art and stays as it is.
+	CHECK(draw(1, false, true).Whole == draw(16, false, true).Whole);
+
+	// The levels that a low angle reads are on the device, and no finer ones than the near edge needs.
+	const Seen streamed = draw(0, true);
+	int most = 0, places = 0;
+	for (size_t at = 0; at < usual.Whole.size(); ++at) {
+		const int apart = std::abs(streamed.Whole[at] - usual.Whole[at]);
+		most = std::max(most, apart);
+		places += apart != 0;
+	}
+	INFO("level " << streamed.Level << ", " << places << " pixels differ, by " << most << " at most");
+	CHECK(streamed.Level > 0);
+	// Near the edges of the picture a read could use a level a little finer than depth asks for.
+	CHECK(most <= 2);
+}
+
+namespace {
+	// Flat ground seen from straight above, drawn by a Surface that calls engine/ground with two
+	// materials, the first of them bumps whose colour is their height. `show` 0 is the colour and 1 the
+	// normal; 3 and 2 are the same from the maps alone, read as any normal map is.
+	struct GroundScene {
+		static constexpr uint32_t SIDE = 240;
+		// Metres that one copy of the maps covers. The picture is 8 metres wide and high.
+		static constexpr float REPEAT = render::test::GROUND_REPEAT;
+		PlaneScene Plane{core::Name("fixture.white")};
+		render::ShaderCompiler Compiler;
+
+		GroundScene() {
+			auto &renderer = Plane.Fixture.Render;
+			Plane.Target = render::SceneTarget{SIDE, SIDE};
+			Plane.View.CameraFrame =
+				core::CFrame(core::Vector3{0, 0, 0}, glm::angleAxis(-1.5707963f, glm::vec3(1, 0, 0)));
+			Plane.View.Lighting.Ambient = Plane.View.Lighting.OutdoorAmbient = {1, 1, 1};
+			Plane.View.Lighting.Direct = {0, 0, 0};
+			Plane.View.OverrideLighting = true;
+			Plane.Surface = Panel(
+				{0, -4, 0},
+				{16, 16},
+				glm::angleAxis(-1.5707963f, glm::vec3(1, 0, 0)),
+				{1, 1, 1},
+				uint64_t(300)
+			);
+			render::test::AddGroundMaps(renderer);
+			Draw("ground", "");
+			render::test::WearGround(Plane.Surface);
+		}
+		void Draw(const char *name, const std::string &extra) {
+			render::test::AddGroundShader(Plane.Fixture.Render, Compiler, name, extra);
+			Plane.Surface.Shader = core::Name(name);
+		}
+		std::vector<std::array<int, 3>> Picture(float show, float anchor, float share) {
+			Plane.Surface.MaterialParameters[0] = show;
+			Plane.Surface.MaterialParameters[1] = anchor;
+			Plane.Surface.MaterialParameters[2] = share;
+			(void)Plane.Capture();
+			const auto image = Plane.Capture();
+			if (const char *output = std::getenv("MONO_RENDER_PREVIEW_DIR"); output != nullptr) {
+				std::filesystem::create_directories(output);
+				const std::string name = "ground-" + std::to_string(int(show)) + "-" +
+										 std::to_string(int(anchor)) + "-" +
+										 std::to_string(int(share * 100)) + ".ppm";
+				render::test::WriteImagePreview(std::filesystem::path(output) / name, image.View());
+			}
+			std::vector<std::array<int, 3>> out;
+			for (uint32_t y = 0; y < SIDE; ++y)
+				for (uint32_t x = 0; x < SIDE; ++x)
+					out.push_back(Plane.At(image, x, y));
+			return out;
+		}
+	};
+
+	// How alike a picture is to itself a number of pixels to the side: 1 the same, 0 unrelated.
+	float Alike(const std::vector<std::array<int, 3>> &picture, uint32_t side, uint32_t step) {
+		double mean = 0, own = 0, both = 0;
+		for (const auto &pixel : picture)
+			mean += pixel[0];
+		mean /= double(picture.size());
+		for (uint32_t y = 0; y < side; ++y)
+			for (uint32_t x = 0; x + step < side; ++x) {
+				const double a = picture[y * side + x][0] - mean, b = picture[y * side + x + step][0] - mean;
+				own += a * a;
+				both += a * b;
+			}
+		return float(both / std::max(own, 1.0));
+	}
+
+	// How well normals lean away from where a picture of heights rises, over both directions: 1 all of
+	// them, 0 no relation, -1 the wrong way.
+	float Follows(
+		const std::vector<std::array<int, 3>> &heights,
+		const std::vector<std::array<int, 3>> &normals,
+		uint32_t side
+	) {
+		double both = 0, falls = 0, leans = 0;
+		for (const auto &[step, channel] : {std::pair{size_t(1), size_t(0)}, {size_t(side), size_t(2)}}) {
+			double middle = 0;
+			for (const auto &pixel : normals)
+				middle += pixel[channel];
+			middle /= double(normals.size());
+			for (uint32_t y = 1; y + 1 < side; ++y)
+				for (uint32_t x = 1; x + 1 < side; ++x) {
+					const size_t at = size_t(y) * side + x;
+					const double fall = heights[at - step][0] - heights[at + step][0];
+					const double lean = normals[at][channel] - middle;
+					both += fall * lean;
+					falls += fall * fall;
+					leans += lean * lean;
+				}
+		}
+		return float(both / std::sqrt(std::max(falls * leans, 1.0)));
+	}
+}
+
+TEST_CASE(
+	"ground shows no repeat, stays with a moving anchor and joins its materials",
+	"[render][gpu][material][ground][.]"
+) {
+	GroundScene scene;
+	const auto largest = [](const auto &a, const auto &b) {
+		int most = 0;
+		for (size_t at = 0; at < a.size(); ++at)
+			for (size_t channel = 0; channel < 3; ++channel)
+				most = std::max(most, std::abs(a[at][channel] - b[at][channel]));
+		return most;
+	};
+	const auto still = scene.Picture(0, 0, 0);
+	// One copy is 60 pixels. The maps alone would be the same again there.
+	INFO(
+		"alike one copy on " << Alike(still, scene.SIDE, 60) << ", at 2 pixels "
+							 << Alike(still, scene.SIDE, 2)
+	);
+	CHECK(Alike(still, scene.SIDE, 2) > 0.7f);
+	CHECK(std::abs(Alike(still, scene.SIDE, 60)) < 0.4f);
+
+	// The patches start again in the middle of this picture, and nothing shows there: the pixels on
+	// either side are no further apart than anywhere else.
+	std::vector<double> steps(scene.SIDE, 0.0);
+	for (uint32_t y = 0; y < scene.SIDE; ++y)
+		for (uint32_t x = 1; x < scene.SIDE; ++x)
+			steps[x] += std::abs(still[y * scene.SIDE + x][0] - still[y * scene.SIDE + x - 1][0]);
+	const double middle = steps[scene.SIDE / 2],
+				 usual = std::accumulate(steps.begin(), steps.end(), 0.0) / (scene.SIDE - 1);
+	INFO("a pixel's step in the middle " << middle / scene.SIDE << ", anywhere " << usual / scene.SIDE);
+	CHECK(middle < 2 * usual);
+
+	// The same ground from another anchor, two of them where the patches start again. A joint that
+	// moves by the rounding of a metre is a few steps of colour; other patches are over two hundred.
+	for (const float anchor : {77.0f, 130.0f, -130.0f}) {
+		INFO("anchor " << anchor);
+		CHECK(largest(still, scene.Picture(0, anchor, 0)) <= 6);
+	}
+
+	// Every patch leans away from where its own bumps rise, as the engine's normal maps do, however far
+	// the patch is turned.
+	const auto normals = scene.Picture(1, 0, 0), plainNormals = scene.Picture(2, 0, 0);
+	const auto plain = scene.Picture(3, 0, 0);
+	INFO("the maps alone are alike " << Alike(plain, scene.SIDE, 60) << " one copy on");
+	CHECK(Alike(plain, scene.SIDE, 60) > 0.95f);
+	INFO(
+		"leans with the bumps " << Follows(still, normals, scene.SIDE) << ", with a plain normal map "
+								<< Follows(plain, plainNormals, scene.SIDE)
+	);
+	// The picture's curve keeps even a plain normal map from a full score.
+	CHECK(Follows(plain, plainNormals, scene.SIDE) > 0.6f);
+	CHECK(Follows(still, normals, scene.SIDE) > 0.9f * Follows(plain, plainNormals, scene.SIDE));
+
+	// Nothing of a material whose share is nothing, all of it at one, and it never comes in with a step.
+	const auto blueOf = [&](float share) {
+		double sum = 0;
+		for (const auto &pixel : scene.Picture(0, 0, share))
+			sum += pixel[2];
+		return sum / (scene.SIDE * scene.SIDE);
+	};
+	double before = blueOf(0), step = 0;
+	const double first = before;
+	for (int part = 1; part <= 25; ++part) {
+		const double now = blueOf(float(part) / 25);
+		step = std::max(step, now - before);
+		CHECK(now >= before - 0.5);
+		before = now;
+	}
+	INFO("blue from " << first << " to " << before << ", largest step " << step);
+	CHECK(first < 2);
+	CHECK(before > 200);
+	// The two change places over a fifth of the shares or more, and the picture's curve steepens that.
+	CHECK(step < 80);
+	CHECK(blueOf(0.02f) == first);
+	CHECK(blueOf(0.04f) - first < 4);
+}
+
 // The same ride through a town drawn twice, once with every sheet whole and once under a
 // budget a tenth of that, which is about two sheets at full size. Two things can show. Blur is
 // how far a frame is from the whole one. A pop is a block that changes from one frame to the
@@ -2977,8 +3226,10 @@ TEST_CASE(
 	CHECK(totals.Peak <= BUDGET);
 	CHECK(reported() == totals.Held);
 	CHECK(uploaded <= UPLOAD);
-	CHECK(worstPop < 1.0f);
-	CHECK(worstBlur < 5.0f);
+	// Materials read at several places along the walls, so the whole town is sharper and a missing level
+	// counts for more. The levels held are the same as without: 0.6 and 3.8 against a plain whole one.
+	CHECK(worstPop < 1.25f);
+	CHECK(worstBlur < 6.0f);
 	CHECK(settled < 1.5f);
 }
 

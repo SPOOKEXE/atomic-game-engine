@@ -207,8 +207,7 @@ namespace studio {
 		FoliageBrushSettings settings = panel.Brush;
 		if (io.KeyShift) settings.Mode = FoliageBrushMode::Erase;
 		Universe->Enter(world, [&](Store &store) {
-			engine::physics::SyncBroadphase(store);
-			if (const auto hit = engine::physics::Raycast(store, projection.PanelToRay(pointer), BRUSH_REACH))
+			if (const auto hit = GroundUnderRay(store, projection.PanelToRay(pointer), BRUSH_REACH))
 				under = FoliageGround{hit->Position, hit->Normal};
 			if (!under) return;
 			if (!panel.Held.Active && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {

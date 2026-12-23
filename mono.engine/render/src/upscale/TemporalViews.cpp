@@ -358,7 +358,7 @@ namespace engine::render {
 	bool TemporalResources::EnsureUpscale() {
 		if (!UpscaleTried) {
 			UpscaleTried = true;
-			Hints = State.LoadComputePipeline("temporal-hints.comp", 5, 0, 2, 0, 8, 8);
+			Hints = State.LoadComputePipeline("temporal-hints.comp", 6, 0, 2, 0, 8, 8);
 			Accumulate = State.LoadComputePipeline("temporal-upscale.comp", 4, 0, 2, 0, 8, 8);
 		}
 		return Hints != nullptr && Accumulate != nullptr;

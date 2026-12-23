@@ -242,7 +242,28 @@ Open:
   move until it fell off the island. Why is not known. The server walks a body on while its client is silent.
 - A QUIC flush puts each message in a packet of its own, so a client's tick is about three packets. ngtcp2 can put them
   in one. That would leave more of a small window free, and is not done.
-- Conditions cost is written as a bench job and not measured: the bench preset was not built.
+
+What the conditions cost, from `just bench-network-conditions` (`bench` preset, load 21 to 24): a datagram over the bare
+loopback takes 141 ns, wrapped with no profile 148 ns, with delay alone 264 ns and with every condition at once 205 ns.
+The last is less than delay alone, likely because a lost datagram is never handed on. Deciding a datagram's fate is 16 ns of that.
+
+## Against the code before this work
+
+The lab's walk on the lab's network, linked once with v0.28.0 at 986616873 and once with this work at 3db0c172c, which
+does not repeat moves yet. Dev builds, seeds 1 to 8, largest correction in one walk in studs:
+
+| profile | before, median and worst | after, median and worst | corrections in a walk, before and after |
+|---|---|---|---|
+| off | 0.05, 0.05 | 0.00, 0.00 | 328, 0 |
+| broadband | 0.05, 0.05 | 0.00, 0.00 | 251, 0 |
+| wifi | 1.84, 3.75 | 2.15, 2.42 | 219, 120 |
+| mobile | 3.23, 4.80 | 3.15, 3.44 | 173, 121 |
+| poor | 9.07, 12.03 | 9.07, 9.08 | 156, 136 |
+| extreme | 26.93, 39.86 | 3.20, 24.96 | 32, 111 |
+
+The worst walk is better on every profile that loses packets. The median on `wifi` is worse, 2.15 where it was 1.84.
+The program for this was a copy of the scenario with its own counter, because the old code has neither, and it is not
+kept. v0.27.0 was not measured.
 
 ## Costs to measure
 

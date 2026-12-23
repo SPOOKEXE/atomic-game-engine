@@ -6,7 +6,7 @@ namespace engine::scene {
 
 	bool AnyInheritedLod(ecs::Store &store) {
 		return store.CountMatching<LODAuto>() != 0 || store.CountMatching<LODSettings>() != 0 ||
-			   store.CountMatching<LODHider>() != 0;
+			   store.CountMatching<LODHider>() != 0 || store.CountMatching<LODImpostor>() != 0;
 	}
 
 	InheritedLod ResolveInheritedLod(const ecs::Store &store, ecs::Entity entity) {
@@ -20,7 +20,10 @@ namespace engine::scene {
 			}
 			if (resolved.Settings == nullptr) resolved.Settings = store.Get<LODSettings>(at);
 			if (resolved.Hider == nullptr) resolved.Hider = store.Get<LODHider>(at);
-			if (automatic != nullptr && resolved.Settings != nullptr && resolved.Hider != nullptr) break;
+			if (resolved.Impostor == nullptr) resolved.Impostor = store.Get<LODImpostor>(at);
+			if (automatic != nullptr && resolved.Settings != nullptr && resolved.Hider != nullptr &&
+				resolved.Impostor != nullptr)
+				break;
 		}
 		if (automatic != nullptr) {
 			resolved.Automatic = automaticInherited ? InheritedAutoPolicy(*automatic) : *automatic;

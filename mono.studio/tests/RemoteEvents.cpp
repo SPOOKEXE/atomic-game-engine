@@ -23,6 +23,18 @@ TEST_DEPENDS("engine.scripthost.remoteevent")
 
 namespace {
 	using namespace engine;
+	// Answers each event with a part made for it and a push to its sender.
+	constexpr std::string_view ANSWERING_SERVER = R"(
+local remote = game:GetService('ReplicatedStorage').ViewPose
+remote.OnServerEvent:Connect(function(sender, payload)
+    assert(sender and sender:IsA('Player'))
+    local proof = Instance.new('Part')
+    proof.Name = sender.Name .. ':' .. payload
+    proof.Parent = workspace
+    remote:FireClient(sender, 'for ' .. sender.Name, proof)
+end)
+)";
+
 	struct RemoteSession {
 		world::Universe Worlds;
 		world::WorldId Authority;
@@ -30,7 +42,11 @@ namespace {
 		std::shared_ptr<script::Runtime> AuthorityRuntime;
 
 		// @param network The profile both clients are on.
-		explicit RemoteSession(std::string_view clientSource, std::string_view network = "off") {
+		explicit RemoteSession(
+			std::string_view clientSource,
+			std::string_view network = "off",
+			std::string_view serverSource = ANSWERING_SERVER
+		) {
 			parallel::Jobs::Start(1);
 			scene::RegisterSceneClasses();
 			(void)script::ScriptClass();
@@ -49,16 +65,7 @@ namespace {
 				const auto client = script::MakeScript(store, "studio-remote-client.luau", "Sender", true);
 				REQUIRE(store.SetParent(client, store.FindFirstRoot("ReplicatedFirst")));
 				script::SourceCache sources;
-				sources.Set(core::Name("studio-remote-server.luau"), R"(
-local remote = game:GetService('ReplicatedStorage').ViewPose
-remote.OnServerEvent:Connect(function(sender, payload)
-    assert(sender and sender:IsA('Player'))
-    local proof = Instance.new('Part')
-    proof.Name = sender.Name .. ':' .. payload
-    proof.Parent = workspace
-    remote:FireClient(sender, 'for ' .. sender.Name, proof)
-end)
-)");
+				sources.Set(core::Name("studio-remote-server.luau"), serverSource);
 				sources.Set(core::Name("studio-remote-client.luau"), clientSource);
 				store.SetResource(sources);
 				script::SourceMirror mirror;
@@ -140,5 +147,59 @@ remote:FireServer('ask')
 		CHECK(store.FindFirstChild(workspace, "first:heard first:ask") != ecs::NULL_ENTITY);
 		CHECK(store.FindFirstChild(workspace, "second:heard second:ask") != ecs::NULL_ENTITY);
 		CHECK(store.FindFirstChild(workspace, "second:heard first:ask") == ecs::NULL_ENTITY);
+	});
+}
+
+TEST_CASE(
+	"a Studio client on a poor network hears pushes in the order they were sent", "[studio][remote-event]"
+) {
+	// Most ticks change nothing, so most pushes wait for no world. One that does and was
+	// lost on the way arrives together with later ones.
+	RemoteSession session(
+		R"(
+local remote = game:GetService('ReplicatedStorage').ViewPose
+local last, late = 0, 0
+remote.OnClientEvent:Connect(function(number)
+    if number ~= last + 1 then late += 1 end
+    last = number
+    if number == 3000 then remote:FireServer('late ' .. late) end
+end)
+remote:FireServer('ask')
+)",
+		GENERATE("mobile", "poor", "extreme"),
+		R"(
+game:GetService('Players').CharacterAutoLoads = false
+local remote = game:GetService('ReplicatedStorage').ViewPose
+remote.OnServerEvent:Connect(function(sender, payload)
+    if payload == 'ask' then
+        -- It has nothing to stand on here, and so it changes in every tick.
+        if sender.Character then sender.Character:Destroy() end
+        local number = 0
+        local function push()
+            number += 1
+            remote:FireClient(sender, number)
+        end
+        for round = 1, 120 do
+            Instance.new("Folder").Parent = workspace
+            for _ = 1, 5 do push() end
+            for _ = 1, round % 24 do task.wait() end
+            for _ = 1, 20 do
+                push()
+                task.wait()
+            end
+        end
+        return
+    end
+    local proof = Instance.new('Folder')
+    proof.Name = sender.Name .. ':' .. payload
+    proof.Parent = workspace
+end)
+)"
+	);
+	session.Step(5400);
+	session.Worlds.Enter(session.Authority, [](ecs::Store &store) {
+		const auto workspace = scene::WorkspaceOf(store);
+		CHECK(store.FindFirstChild(workspace, "first:late 0") != ecs::NULL_ENTITY);
+		CHECK(store.FindFirstChild(workspace, "second:late 0") != ecs::NULL_ENTITY);
 	});
 }

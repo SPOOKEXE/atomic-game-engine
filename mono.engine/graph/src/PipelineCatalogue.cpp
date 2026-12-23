@@ -643,7 +643,9 @@ namespace engine::graph {
 				{"overlay", "image", A::Unused, R::Unit},
 				// Signed values.
 				{"gbuffer", "mesh-uv", A::Unused, R::Signed},
+				{"terrain", "mesh-uv", A::Unused, R::Signed},
 				{"foliage", "mesh-uv", A::Unused, R::Signed},
+				{"impostors", "mesh-uv", A::Unused, R::Signed},
 				{"particle-meshes", "mesh-uv", A::Unused, R::Signed},
 				{"velocity", "velocity", A::Unused, R::Signed},
 				{"camera-motion", "velocity", A::Unused, R::Signed},
@@ -739,7 +741,9 @@ namespace engine::graph {
 				 "surface-capture",
 				 "forward",
 				 "gbuffer",
+				 "terrain",
 				 "foliage",
+				 "impostors",
 				 "particle-meshes",
 				 "depth-peel",
 				 "decals",
@@ -870,7 +874,9 @@ namespace engine::graph {
 				 "surface-capture",
 				 "select-lod",
 				 "gbuffer",
+				 "terrain",
 				 "foliage",
+				 "impostors",
 				 "particle-meshes",
 				 "depth-peel",
 				 "decals",
@@ -879,7 +885,7 @@ namespace engine::graph {
 				 "highlights",
 				 "wormholes"}
 			);
-			if (Named(spec.Kind, {"gbuffer", "foliage", "particle-meshes"})) {
+			if (Named(spec.Kind, {"gbuffer", "terrain", "foliage", "impostors", "particle-meshes"})) {
 				spec.Needs.ColourTargets = 8;
 			}
 			for (const PortSpec &output : spec.Outputs) {
@@ -1134,6 +1140,32 @@ namespace engine::graph {
 			 "albedo, normal and material in that order; a node declaring fewer is "
 			 "refused rather than drawn short."},
 
+			{"terrain",
+			 "Terrain",
+			 C::Draw,
+			 S::View,
+			 {{"albedo", K::Colour, RGBA8, true, "The planes the geometry pass filled."},
+			  {"normal", K::Colour, LDR, true, "World normals."},
+			  {"material", K::Colour, RGBA8, true, "Roughness and metalness."},
+			  {"emissive", K::Colour, RGBA16, true, "Emitted light."},
+			  {"depth", K::Depth, D24, true, "What stands on the ground or in it."},
+			  {"mesh-uv", K::Colour, RG16, false, "Mesh texture coordinates."},
+			  {"object-ids", K::Colour, R32U, false, "Object labels."},
+			  {"semantic-ids", K::Colour, R32U, false, "Semantic labels."},
+			  {"part-ids", K::Colour, R32U, false, "Part labels."}},
+			 {{"albedo", K::Colour, RGBA8, true, "The same planes, drawn on in place."},
+			  {"normal", K::Colour, LDR, true, "World normals."},
+			  {"material", K::Colour, RGBA8, true, "Roughness and metalness."},
+			  {"emissive", K::Colour, RGBA16, true, "Emitted light."},
+			  {"mesh-uv", K::Colour, RG16, true, "Mesh texture coordinates.", true},
+			  {"object-ids", K::Colour, R32U, true, "Object labels; the ground's is zero.", true},
+			  {"semantic-ids", K::Colour, R32U, true, "Semantic labels; the ground's is zero.", true},
+			  {"part-ids", K::Colour, R32U, true, "Part labels; the ground's is zero.", true},
+			  {"depth", K::Depth, D24, true, "Scene depth with the ground in it."}},
+			 "Draws a `Terrain` whose `Smooth` is on into the planes of the G-buffer pass: chunks from the "
+			 "edited field, finer near the eye, with the layers' materials blended over them. Wire every "
+			 "output to the resource it reads. Free while the view has no smooth ground."},
+
 			{"foliage",
 			 "Foliage",
 			 C::Draw,
@@ -1160,6 +1192,33 @@ namespace engine::graph {
 			 "level "
 			 "of detail and faded between levels on the device, and bent by the wind. Wire every output to "
 			 "the resource it reads. Free while the view has no foliage."},
+
+			{"impostors",
+			 "Impostors",
+			 C::Draw,
+			 S::View,
+			 {{"albedo", K::Colour, RGBA8, true, "The planes the geometry pass filled."},
+			  {"normal", K::Colour, LDR, true, "World normals."},
+			  {"material", K::Colour, RGBA8, true, "Roughness and metalness."},
+			  {"emissive", K::Colour, RGBA16, true, "Emitted light."},
+			  {"depth", K::Depth, D24, true, "What the impostors stand behind."},
+			  {"mesh-uv", K::Colour, RG16, false, "Mesh texture coordinates."},
+			  {"object-ids", K::Colour, R32U, false, "Object labels."},
+			  {"semantic-ids", K::Colour, R32U, false, "Semantic labels."},
+			  {"part-ids", K::Colour, R32U, false, "Part labels."}},
+			 {{"albedo", K::Colour, RGBA8, true, "The same planes, drawn on in place."},
+			  {"normal", K::Colour, LDR, true, "World normals."},
+			  {"material", K::Colour, RGBA8, true, "Roughness and metalness."},
+			  {"emissive", K::Colour, RGBA16, true, "Emitted light."},
+			  {"mesh-uv", K::Colour, RG16, true, "Mesh texture coordinates.", true},
+			  {"object-ids", K::Colour, R32U, true, "Object labels of the parts they stand for.", true},
+			  {"semantic-ids", K::Colour, R32U, true, "Semantic labels of the parts they stand for.", true},
+			  {"part-ids", K::Colour, R32U, true, "Part labels of the parts they stand for.", true},
+			  {"depth", K::Depth, D24, true, "Scene depth with the impostors in it."}},
+			 "Draws every part whose coarsest mesh is too small on the screen as a square that looks into "
+			 "views of it baked on this machine, and bakes a row of views a frame. Without this node parts "
+			 "and plants keep their coarsest mesh. Wire every output to the resource it reads. Free while "
+			 "nothing is small enough."},
 
 			{"particle-meshes",
 			 "Mesh Particles",
@@ -2251,7 +2310,13 @@ namespace engine::graph {
 			   RGBA16,
 			   false,
 			   "The scene before translucency. Where it differs from the source, history counts for "
-			   "less."}},
+			   "less."},
+			  {"mark",
+			   K::Texture,
+			   F::R8,
+			   false,
+			   "What moves without motion vectors, such as water: 0 keeps the history, 1 counts it "
+			   "least."}},
 			 {{"colour", K::Colour, RGBA16, true, "The scene at the view's size."}},
 			 "Splits a view in two: every image drawn before this node is held at `scale` times the "
 			 "view's size, and every node after it works at the full size. A temporal method also "

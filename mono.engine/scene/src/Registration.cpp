@@ -104,14 +104,17 @@
 #include <engine/scene/portals/BodyIdentity.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
+#include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/scene/vehicles/Seats.hpp>
 #include <engine/scene/vehicles/Vehicles.hpp>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 namespace engine::scene {
@@ -335,6 +338,8 @@ namespace engine::scene {
 				rigs[index].Rig = reader.ReadName();
 				rigs[index].JointCount = reader.ReadUInt16();
 				rigs[index].PoseScale = reader.ReadFloat();
+				// A joint mask has one bit for each joint a rig may hold.
+				if (rigs[index].JointCount > MAX_JOINTS) reader.Fail();
 				if (!std::isfinite(rigs[index].PoseScale) || rigs[index].PoseScale <= 0) reader.Fail();
 			}
 		}
@@ -356,6 +361,34 @@ namespace engine::scene {
 				keypoints[index].Joint = reader.ReadUInt16();
 				keypoints[index].Reserved[0] = 0;
 				keypoints[index].Reserved[1] = 0;
+			}
+		}
+
+		// The row as it lies in memory: it holds no name and has no padding.
+		void WriteAnimationTracks(core::ByteWriter &writer, const void *source, size_t count) {
+			writer.WriteRaw(source, count * sizeof(AnimationTrack));
+		}
+
+		// A priority picks one of a few layers and a flag is a `bool`, so a byte that is
+		// neither is refused before it becomes one.
+		void ReadAnimationTracks(core::ByteReader &reader, void *destination, size_t count) {
+			auto *tracks = static_cast<AnimationTrack *>(destination);
+			for (size_t index = 0; index < count; index++) {
+				std::array<uint8_t, sizeof(AnimationTrack)> bytes{};
+				reader.ReadRaw(bytes.data(), bytes.size());
+				bool valid =
+					bytes[offsetof(AnimationTrack, Priority)] <= uint8_t(AnimationPriority::Override) &&
+					bytes[offsetof(AnimationTrack, BlendMode)] <= uint8_t(AnimationBlendMode::Additive);
+				for (const size_t flag :
+					 {offsetof(AnimationTrack, Looped),
+					  offsetof(AnimationTrack, Playing),
+					  offsetof(AnimationTrack, Stopping),
+					  offsetof(AnimationTrack, InPlace),
+					  offsetof(AnimationTrack, Inertial)})
+					valid = valid && bytes[flag] <= 1;
+				if (!valid) reader.Fail();
+				if (reader.Failed()) return;
+				tracks[index] = std::bit_cast<AnimationTrack>(bytes);
 			}
 		}
 
@@ -1438,6 +1471,20 @@ namespace engine::scene {
 				if (camera.Reserved[0] == 1) reader.ReadRaw(bytes + PLAIN_CAMERA_BYTES, LENS_BYTES);
 				if (camera.Reserved[0] > 1 || camera.Projection > CameraProjection::Oblique) reader.Fail();
 				camera.Reserved[0] = 0;
+				// The height and the slant have a range for scripts too. The others have
+				// none, so what arrives there only has to be a number.
+				constexpr float ANY = std::numeric_limits<float>::max();
+				const Camera usual;
+				const auto hold = [](float &value, float low, float high, float otherwise) {
+					value = std::isfinite(value) ? std::clamp(value, low, high) : otherwise;
+				};
+				hold(camera.FieldOfViewRadians, -ANY, ANY, usual.FieldOfViewRadians);
+				hold(camera.NearPlane, -ANY, ANY, usual.NearPlane);
+				hold(camera.FarPlane, -ANY, ANY, usual.FarPlane);
+				hold(camera.OrthographicSize, 0.001f, 1.0e6f, usual.OrthographicSize);
+				hold(camera.ObliqueAngleRadians, -ANY, ANY, usual.ObliqueAngleRadians);
+				hold(camera.ObliqueDepth, 0.0f, 4.0f, usual.ObliqueDepth);
+				hold(camera.ObliqueDistance, -ANY, ANY, usual.ObliqueDistance);
 				cameras[index] = reader.Failed() ? Camera{} : camera;
 			}
 		}
@@ -1880,7 +1927,13 @@ namespace engine::scene {
 				mesh.Alphas.clear();
 				mesh.Indices.clear();
 
+				// Both counts are held to the bytes that follow, before anything is sized.
+				constexpr size_t VERTEX_BYTES = 12 * sizeof(float);
 				const uint32_t vertices = reader.ReadUInt32();
+				if (vertices > reader.Remaining() / VERTEX_BYTES) {
+					reader.Fail();
+					return;
+				}
 				mesh.Positions.reserve(vertices);
 				mesh.Normals.reserve(vertices);
 				mesh.UVs.reserve(vertices);
@@ -1914,6 +1967,10 @@ namespace engine::scene {
 				}
 
 				const uint32_t indices = reader.ReadUInt32();
+				if (indices > reader.Remaining() / sizeof(uint32_t)) {
+					reader.Fail();
+					return;
+				}
 				mesh.Indices.reserve(indices);
 				for (uint32_t entry = 0; entry < indices; entry++) {
 					mesh.Indices.push_back(reader.ReadUInt32());
@@ -2820,6 +2877,19 @@ namespace engine::scene {
 		 "Resource: the height below which moving bodies are removed and characters die. Set through the "
 		 "`workspace.FallenPartsDestroyHeight` property.",
 		 true},
+		{"scene.SmoothTerrain",
+		 "On the `Terrain`: whether its ground is a field that is edited in place, the metres between two "
+		 "samples of it, and how far and how finely it is drawn."},
+		{"scene.TerrainRegion",
+		 "On a `TerrainRegion`: the edited bricks of one cube of ground, 32 voxels a side. Everywhere else "
+		 "the ground is what the recipe makes."},
+		{"scene.TerrainLayer",
+		 "On a `TerrainLayer`: the material or colour the ground is covered with, and the slopes and heights "
+		 "it covers."},
+		{"scene.TerrainGathered",
+		 "Resource: the regions of the world as one sorted volume, made again when one changes. Never saved "
+		 "or sent.",
+		 true},
 		{"scene.FoliageBuilt",
 		 "On a `FoliageField` with a generator: the batches this machine built from its settings, and the "
 		 "signature of the settings they came from. Never saved or sent.",
@@ -2889,6 +2959,9 @@ namespace engine::scene {
 		{"scene.LODHider",
 		 "The distance from each view's eye past which an item is not drawn. Applies to every drawable "
 		 "below its holder unless a nearer row overrides; zero never hides."},
+		{"scene.LODImpostor",
+		 "The distance at which an item's coarsest mesh hands over to an impostor drawn from it. Applies to "
+		 "every drawable below its holder unless a nearer row overrides; below zero never."},
 		{"scene.LODSettings",
 		 "Per-item LOD distance floors, inherited by drawable descendants. An all-zero row inherits the "
 		 "active view's default mesh LOD distances."},
@@ -4152,7 +4225,9 @@ namespace engine::scene {
 		// predicting the same field rather than needing a second one. Nothing new
 		// has to be stored for the v0.24 decision to go either way.
 		ecs::Components::Register<Animator>("scene.Animator");
-		ecs::Components::Register<AnimationTrack>("scene.AnimationTrack");
+		ecs::Components::Register<AnimationTrack>(
+			"scene.AnimationTrack", WriteAnimationTracks, ReadAnimationTracks
+		);
 		// Studio's preview pose. Registered here so its first install after the
 		// table is sealed does not register it late; it is never written.
 		ecs::Components::Register<AnimationPreview>("scene.AnimationPreview");
@@ -4508,6 +4583,8 @@ namespace engine::scene {
 		);
 		// Appended for the same reason.
 		RegisterUnsaved<LocalRenderingProfile>("scene.LocalRenderingProfile");
+		// Appended for the same reason. One float, so the object representation is the format.
+		ecs::Components::Register<LODImpostor>("scene.LODImpostor");
 		// Appended for the same reason: water bodies and what floats on them.
 		RegisterWaterComponents();
 		// Appended for the same reason: motion matching, retargeting, faces and feet.
@@ -4516,6 +4593,8 @@ namespace engine::scene {
 		RegisterFaceComponents();
 		RegisterFootLockComponents();
 		RegisterMorphTargetComponents();
+		// Appended for the same reason: ground that is a field.
+		RegisterTerrainComponents();
 	}
 
 	void RegisterSceneClasses() {

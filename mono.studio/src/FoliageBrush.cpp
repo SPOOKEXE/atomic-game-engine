@@ -1,5 +1,7 @@
 #include "FoliageBrush.hpp"
 
+#include "TerrainBrush.hpp"
+
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/Broadphase.hpp>
 #include <engine/physics/Query.hpp>
@@ -84,6 +86,13 @@ namespace studio {
 			for (size_t at = 0; at < hits.size(); at++)
 				if (hits[at] && hits[at]->Distance > 0.0f)
 					out[at] = FoliageGround{hits[at]->Position, hits[at]->Normal};
+			// Smooth ground has no colliders in a world that does not run.
+			if (engine::scene::HasSmoothTerrain(store))
+				for (size_t at = 0; at < out.size(); at++)
+					if (const auto ground = SmoothGroundUnderRay(
+							store, rays[at].Ray, out[at] ? from[at].Y - out[at]->Position.Y : reach
+						))
+						out[at] = FoliageGround{ground->Position, ground->Normal};
 			return out;
 		};
 	}

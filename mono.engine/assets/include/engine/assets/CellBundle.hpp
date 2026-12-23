@@ -197,13 +197,28 @@ namespace engine::assets {
 	// @return The name, `cells/<world>/<x>_<y>_<z>.acell`, or `group_<number>.acell` there.
 	std::string CellBundleName(std::string_view world, const std::array<int32_t, 3> &coordinate);
 
+	// The content name of a baked bundle: `CellBundleName` with the start of the
+	// bytes' hash before the extension. One name never means two contents, whichever
+	// game or bake they came from.
+	//
+	// @param contents The hash of the bundle's bytes.
+	std::string BakedCellName(
+		std::string_view world, const std::array<int32_t, 3> &coordinate, const ContentHash &contents
+	);
+
+	// What a baked file below `cells/` is of, a bundle or a proxy's mesh or picture:
+	// its name without the hash. The same for every bake of it.
+	//
+	// @return Empty for a name that is not below `cells/`.
+	std::string CellContentPlace(std::string_view name);
+
 	// Which cells are downloaded together: the eight of one block of two by two by
 	// two. A group is a block of its own.
 	//
 	// Alone, the cells around a viewer would be a round trip each. All of a world
 	// together, the first of them would bring the rest.
 	//
-	// @param name What `CellBundleName` made.
+	// @param name What `CellBundleName` or `BakedCellName` made.
 	// @return The block's name, or empty for any other name.
 	std::string CellBundleBlock(std::string_view name);
 }

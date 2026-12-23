@@ -355,7 +355,10 @@ namespace engine::script {
 				return awaited != arrived.end() && awaited->second.From == call.Origin;
 			};
 			Heard heard = Reach(store).In[*from];
-			if (heard.Run != run) heard = {run, 0};
+			if (heard.Run != run) {
+				heard = {};
+				heard.Run = run;
+			}
 			for (ShardCall &call : *calls) {
 				if (call.Sequence <= heard.Sequence) continue;
 				if (shard->IsHome() && !SpeaksFor(store, *from, call)) {

@@ -17,6 +17,7 @@ is sent the outcome and draws finer detail over it that nothing depends on.
 | height, normal and velocity, processor | `water::EvaluateWaves` for one wave set, `water::CurrentWater(store).At(place)` for the world | `mono.engine/water/include/engine/water/Waves.hpp`, `WaterField.hpp` |
 | the same, shader | `WaterWaves` | `mono.engine/resources/shaders/engine-water.glsl` |
 | **where ripples go** | `WaterMicroNormal`, called once per water pixel after the waves and before any light | `mono.engine/resources/shaders/water-micro-normal.glsl` |
+| **where ripples a pixel cannot show go** | `WaterMicroSpread`, the slopes left out, as a standard deviation | the same file |
 | its strength | `WaterAppearance::Ripples`, 0 to 2 | the component header |
 
 `WaterMicroNormal` is given the world position, the wave normal, the current, the wind at 10 m, the rain, a wrapped
@@ -29,8 +30,23 @@ vec3 WaterMicroNormal(
 ```
 
 It returns a unit normal. Ripples are drawn and never felt, so replacing the
-function body changes no physics and needs no other edit. The one place the weather's wind becomes wave heights is
-`WindOver` in `mono.engine/water/src/WaterField.cpp`, read by `WindSea` bodies only.
+function body changes no physics and needs no other edit.
+
+The ripples are seven bands, from 0.9 m to 4 cm. How steep each is comes from the short-wave part of the spectrum of
+Elfouhaily and others (1997), equations 40, 41 and 44, as the
+[Ocean Optics Web Book](https://oceanopticsbook.info/view/surfaces/level-2/wave-variance-spectra-examples) restates
+them. The spectrum starts all at once at 2.2 m/s. Ours starts softly round that speed, or every lull in the wind would
+have a hard edge. What holds, and is tested in `mono.engine/render/tests/water/WaterRipples.cpp`:
+
+- A ripple's heading and rate never follow the wind, only its height does. Otherwise a turning wind would throw the
+  whole pattern across the lake.
+- Every rate fits the clock's 1024 seconds, so nothing jumps when it starts over.
+- A band fades out before a pixel is too wide for it, and `WaterMicroSpread` takes over what it leaves. The two slope
+  variances add up to the same at every distance. `water-surface.frag` and `water-picture.frag` widen the mirrored
+  light and the sun's glitter by it. Without it the sun's path breaks into separate blobs.
+
+The weather's wind comes in at one place, `WindOver` in `mono.engine/water/src/WaterField.cpp`. It sizes the waves of
+`WindSea` bodies and ripples every body.
 
 ## What exists
 
@@ -130,8 +146,19 @@ fastest of about 73 frames is the figure to read. The share is steadier: both pa
 
 The device's shallow water stays within 0.006 mm of the processor's after 300 steps.
 
-The processor side has no number that means anything yet: `dev` is unoptimised. `just water-bench` measures it on the
-`bench` preset: one water step with floating boxes, compiling a river, and shallow-water steps.
+The processor side, from `just water-bench` on the `bench` preset, on a Ryzen 9 9900X busy with other work (load 18
+to 23 on 24 threads):
+
+| Step | Time |
+|---|---|
+| a world without water | 40 ns |
+| 100 floating boxes, 8 waves | 0.64 ms |
+| 1,000 floating boxes, 8 waves | 6.6 ms |
+| 4,000 floating boxes, 8 waves | 26.6 ms |
+| one question to a river of 128 points | 0.40 us |
+| a simulated body of 128 x 128 cells, one tick | 1.1 ms |
+
+So a box costs about 6.5 us, and 1,000 boxes awake in water take 40 percent of a tick at 60 a second.
 
 ## Limits
 

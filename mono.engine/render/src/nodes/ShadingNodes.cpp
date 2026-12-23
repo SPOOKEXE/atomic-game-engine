@@ -1401,8 +1401,13 @@ namespace engine::render {
 		if (!pages || !previousPages) return RefuseWeather();
 		// This weather replaces the shadow map a painted cloud left.
 		std::erase_if(State->WeatherGenerations, [this](const WeatherGpuGeneration &generation) {
-			return generation.World == Input.World && generation.Pipeline == Prepared.Pipeline->Name &&
-				   generation.Pages == nullptr;
+			if (generation.World != Input.World || generation.Pipeline != Prepared.Pipeline->Name ||
+				generation.Pages != nullptr)
+				return false;
+			// The one in use is filled again in place.
+			for (const WeatherShadowCache &map : generation.OtherShadows)
+				State->ReleaseGraphTarget(map.Texture);
+			return true;
 		});
 		auto found = std::find_if(
 			State->WeatherGenerations.begin(),

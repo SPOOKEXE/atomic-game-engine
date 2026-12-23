@@ -99,6 +99,20 @@ TEST_CASE("animation evaluation keeps track lists separate between animators", "
 	CHECK(store.Get<scene::Bone>(second.Bone)->Transform.Position.X == 12);
 }
 
+// The row is public, so whoever writes it without its reader can leave any byte there.
+TEST_CASE("a track on a layer that does not exist plays on the highest one", "[render][animation]") {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	render::RegisterPresentationComponents();
+	ecs::Store store("animation.unknown-layer");
+	const auto rig = MakeCadencedRig(store);
+	auto *track = store.GetMutable<scene::AnimationTrack>(rig.Track);
+	track->TimePosition = 1;
+	track->Priority = static_cast<scene::AnimationPriority>(200);
+	REQUIRE(render::EvaluateAnimations(store) == 1);
+	CHECK(store.Get<scene::Bone>(rig.Bone)->Transform.Position.X == 4);
+}
+
 // Who sits under an animator and its rig is kept between frames, and a
 // reparent is seen on the next frame.
 TEST_CASE("animation evaluation follows a track and a bone moved between animators", "[render][animation]") {

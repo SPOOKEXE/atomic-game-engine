@@ -64,6 +64,10 @@ namespace engine::replication {
 		// Pose-lane sends kept for one client while it has not acknowledged them.
 		constexpr size_t MAXIMUM_POSES_SENT = 1u << 20;
 
+		// Submissions kept for one client until a host applies them: two seconds of a
+		// client at 60 Hz. Each is a client's whole answer, so the oldest goes first.
+		constexpr size_t MAXIMUM_SUBMISSIONS = 128;
+
 		// Changed poses one worker encodes at a time: about 0.1 ms of work, so a
 		// few thousand moved parts stay on the owning thread.
 		constexpr size_t POSE_ENCODE_GRAIN = 4096;
@@ -4487,6 +4491,8 @@ namespace engine::replication {
 		}
 
 		into.SubmittedTick = delta.Tick;
+		// A host whose world is stopped applies nothing, and a client may keep sending.
+		if (into.Submitted.size() == MAXIMUM_SUBMISSIONS) into.Submitted.erase(into.Submitted.begin());
 		into.Submitted.push_back(std::move(delta));
 		return true;
 	}

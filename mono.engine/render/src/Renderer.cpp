@@ -7,6 +7,7 @@
 #include "diagnostics/GpuTransfers.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "foliage/FoliageDevice.hpp"
+#include "impostor/PartImpostors.hpp"
 #include "pipeline/BlendSupport.hpp"
 #include "portal/PortalCaptureTreeQueue.hpp"
 #include "presentation/FrameBatch.hpp"
@@ -15,6 +16,7 @@
 #include "resources/ResourcePreview.hpp"
 #include "resources/ShaderBinary.hpp"
 #include "resources/StartupCompilation.hpp"
+#include "terrain/TerrainDevice.hpp"
 #include "water/WaterGpu.hpp"
 #include "weather/RainGpu.hpp"
 
@@ -1015,6 +1017,7 @@ namespace engine::render {
 		State->Highlights.reset();
 		State->Decals.reset();
 		State->RowMask.reset();
+		State->SunPicks.reset();
 		State->Adornments.reset();
 		State->InstanceMaskPipelines = {};
 		State->PackedInstanceMaskPipelines = {};
@@ -1109,6 +1112,9 @@ namespace engine::render {
 		ReleaseRays(*State);
 		ReleaseBodies(*State);
 		ReleaseFoliage(*State);
+		ReleaseTerrain(*State);
+		ReleasePartImpostors(*State);
+		ReleaseImpostors(*State);
 		for (auto &[key, layered] : State->LayeredTextures)
 			if (layered.Texture != nullptr) gpu::ReleaseTexture(device, layered.Texture);
 		if (State->OverlayTexture) {
@@ -1211,6 +1217,7 @@ namespace engine::render {
 		ForgetRays(*State, world, name);
 		ForgetBodies(*State, world, name);
 		ForgetFoliage(*State, world, name);
+		ForgetTerrain(*State, world, name);
 		for (Impl::InstanceWorld &resident : State->InstanceWorlds) {
 			if (!sameWorld(resident)) {
 				continue;

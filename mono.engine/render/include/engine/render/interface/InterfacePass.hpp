@@ -528,6 +528,12 @@ namespace engine::render {
 		const ParticleDraw *ParticlesOf(size_t batch) const;
 		static void BindGeometry(void *renderPass, void *vertices, void *indices);
 		effects::InterfaceParticleFrame Particles;
+		// The runs of `Particles` sorted by emitter, to find the one of a batch.
+		struct EmitterRun {
+			uint64_t Emitter = 0;
+			const effects::InterfaceParticleRun *Run = nullptr;
+		};
+		std::vector<EmitterRun> RunsByEmitter;
 		std::vector<ParticleDraw> ParticleDraws; // By `Batch`.
 		std::vector<InterfaceVertex> ParticleVertices;
 		void *ParticleVertexBuffer = nullptr;

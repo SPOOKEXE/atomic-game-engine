@@ -105,14 +105,26 @@ namespace engine::render {
 	// that `Newest` does not name.
 	struct RayLightingImages {
 		struct Signal {
-			TemporalImage Raw, Work;
+			// Once this frame has gone on from the older half of `Light`, the blur's result
+			// goes there.
 			std::array<TemporalImage, 2> Light, Moments;
-			// The blur's result, one of the above, once recorded.
+			// The averages that tell when the light itself changes, of light off the
+			// surroundings alone.
+			std::array<TemporalImage, 2> Trends;
+			// Which of those the last pass wrote.
 			SDL_GPUTexture *Result = nullptr;
 		};
 		std::array<Signal, 3> Signals;
+		// What the signals of one scale share: its surfaces, and images nothing is kept
+		// in from one signal to the next.
+		struct Size {
+			std::array<TemporalImage, 2> Guides;
+			// This frame's rays, the second for what a path finds in reflections, and the
+			// blur's stopover, one for light and one for shadows.
+			std::array<TemporalImage, 2> Raw, Work;
+		};
 		// By scale: full, half and quarter.
-		std::array<std::array<TemporalImage, 2>, 3> Guides;
+		std::array<Size, 3> Sizes;
 		// Stands in for an output a pass has no use for.
 		TemporalImage Unused;
 		SDL_GPUBuffer *Shares = nullptr;
@@ -137,6 +149,9 @@ namespace engine::render {
 		const RayLightingFrame &frame,
 		uint32_t &dispatches
 	);
+
+	// Bytes of the images a node keeps for one view.
+	uint64_t RayLightingBytes(const RayLightingImages &images);
 
 	void ReleaseRayLighting(SDL_GPUDevice *device, RayLightingImages &images);
 }
