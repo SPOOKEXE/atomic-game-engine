@@ -40,6 +40,23 @@ mono_add_library(net
 		Vendor::cryptopp
 		Vendor::ngtcp2
 		Vendor::mbedtls
+	# No edge is wrong here. Only a program that lets its scripts reach other
+	# machines needs these, and in a batch with the transport they would take
+	# mbedTLS into the client and the CDN as well.
+	NO_UNITY
+		src/Dial.cpp
+		src/Stream.cpp
+		src/fetch/Answer.cpp
+		src/fetch/Client.cpp
+		src/tls/Library.cpp
+		src/tls/Roots.cpp
+		src/tls/Session.cpp
+		src/tls/Trust.cpp
+		src/websocket/Client.cpp
+		src/websocket/Frame.cpp
+		src/websocket/Handshake.cpp
+		src/websocket/Hub.cpp
+		src/websocket/Server.cpp
 )
 
 # The operating system's root certificates, in `src/tls/Roots.cpp`. Linux keeps

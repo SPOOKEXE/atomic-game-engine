@@ -114,6 +114,14 @@ mono_add_library(game
 	# the project-format API. `Project.cpp` supplies all limits and path policy;
 	# miniz supplies the byte codec and streaming callbacks.
 	VENDOR Vendor::miniz
+
+	# For the same reason as the list in `net`: a program that gives its scripts no
+	# network does not link it.
+	NO_UNITY
+		src/Destination.cpp
+		src/HttpRequests.cpp
+		src/ScriptNetwork.cpp
+		src/WebSockets.cpp
 )
 
 # The suites stand up peers of their own, with certificates made on the spot.
