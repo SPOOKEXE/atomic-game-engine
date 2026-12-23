@@ -79,6 +79,27 @@ stand in a wood and grass in its clearings.
 like, and `GetGroundColor` gives the colour its ground cover has. Use the second
 to tint the ground, so the grass does not end at its roots.
 
+## Walking through it
+
+Grass, ferns, flowers and shrubs under two metres bend away from every
+character that walks through them and stand up again behind it. Trees, cacti and
+larger shrubs do not. `Bend = false` turns it off for a layer and `BendStrength`, 0
+to 1, says how far they go over. A species goes over by its `Flexibility`: meadow
+grass lies down and an agave hardly moves.
+
+```lua
+layer.Bend = true
+layer.BendStrength = 0.6
+```
+
+```js
+layer.Bend = true;
+layer.BendStrength = 0.6;
+```
+
+Each machine bends the plants it draws, so nothing is sent or saved.
+[Foliage](FOLIAGE.md) says how many characters count and what that costs.
+
 ## Recipes
 
 A recipe is JSON. Fields left out come from the built-in species of the same name,

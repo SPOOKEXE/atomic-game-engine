@@ -109,9 +109,18 @@ The wind is the weather's at the camera, or half of what drives the clouds in a
 world with no weather. It leans a plant by `WindStrength` metres at 10 m/s and
 shakes its leaves by `WindFlutter`. A plant's own wind weight scales both.
 
+A species with a `BendStrength` above zero gives way to characters: a plant near
+the feet turns about its root, away from them, and one right under them is pressed
+down. What they leave stands up again over about a second. At most 16 characters
+bend the plants of a view, the nearest within 60 metres of the camera, and the last
+of them do so faintly, so none stops with a jump. Feet above the plant, or a floor
+below it, do nothing. This is the picture's alone: it is worked out for each view on
+the graphics device, and the world, its saves and other machines never hear of it.
+A script that asks for a plant's place gets the one it grew in.
+
 A view that builds its picture up over several frames, such as one with an
 `upscale` node, draws the camera's plants once more in the `velocity` node to say
-how far the wind moved them. A level whose plants move less than a twentieth of a
+how far the wind and the characters moved them. A level whose plants move less than a twentieth of a
 pixel between two frames is left out, so a distant wood costs nothing there.
 
 ## What is not there
