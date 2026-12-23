@@ -3,8 +3,9 @@
 // Which parts of a view are small enough to be drawn as impostors, and their
 // drawing. `ImpostorLibrary` holds the atlases and `ImpostorNodes.cpp` draws.
 //
-// A part keeps its row on the device, its shadow and its place in every other
-// pass: only the camera's own draw list lets go of it. While the two change over
+// A part keeps its row on the device and its place in every other pass: only the
+// camera's own draw list lets go of it, and the sun's far map where the part is small
+// in that too. While the two change over
 // it is in both, and the impostor is dithered in over the mesh.
 //
 // @tier L12 · client
@@ -19,6 +20,7 @@
 #include <SDL3/SDL_gpu.h>
 #include <glm/mat4x4.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <span>
@@ -107,6 +109,43 @@ namespace engine::render {
 			TargetFormats formats
 		);
 
+		// A part in one of the sun's wide maps, by its resident slot and its look.
+		struct ShadowRow {
+			uint32_t Resident = 0, Look = 0, Map = 0;
+		};
+		static constexpr uint32_t NO_LOOK = UINT32_MAX;
+
+		// Whether any part of the view has an atlas, so `ShadowLook` can find one.
+		bool HasAtlas() const;
+
+		// The look whose impostor stands for a part in a map of the sun, or `NO_LOOK`. A
+		// thing is as wide in every picture of such a map, so nothing changes over. Only
+		// what the camera has an atlas for has a look. Any thread may ask.
+		//
+		// @param focal Texels of the map one metre covers.
+		uint32_t ShadowLook(
+			const RendererAccess::Impl &state, const View &view, const scene::DrawInstance &row, float focal
+		) const;
+
+		// Sends the parts of every map. Outside any pass.
+		bool SendShadows(
+			RendererAccess::Impl &state, SDL_GPUCommandBuffer *command, std::span<const ShadowRow> rows
+		);
+
+		bool CastsShadows(uint32_t map) const {
+			return std::ranges::any_of(Cast, [map](const CastRun &run) { return run.Map == map; });
+		}
+
+		// Draws those of one map into the open depth pass.
+		uint32_t DrawShadows(
+			RendererAccess::Impl &state,
+			SDL_GPUCommandBuffer *command,
+			SDL_GPURenderPass *pass,
+			uint32_t map,
+			const glm::mat4 &viewProjection,
+			TargetFormats formats
+		);
+
 		// The pipelines a part is baked with, for `DrawSlots` to find the packed one.
 		//@{
 		const TargetPipeline &Bake() const {
@@ -158,7 +197,16 @@ namespace engine::render {
 			const Look &look,
 			std::span<const scene::DrawInstance> rows
 		);
-		void BindShown(RendererAccess::Impl &state, SDL_GPURenderPass *pass);
+		// Rows on the device, as `part-impostor.vert` reads them.
+		struct RowBuffer {
+			SDL_GPUBuffer *Buffer = nullptr;
+			SDL_GPUTransferBuffer *Transfer = nullptr;
+			uint32_t Capacity = 0;
+
+			bool Send(SDL_GPUDevice *device, SDL_GPUCommandBuffer *command, std::span<const ShownRow> rows);
+			void Release(SDL_GPUDevice *device);
+		};
+		static void BindRows(RendererAccess::Impl &state, SDL_GPURenderPass *pass, const RowBuffer &rows);
 
 		std::vector<Look> Looks;
 		std::unordered_map<uint64_t, uint32_t> LookRows;
@@ -166,13 +214,18 @@ namespace engine::render {
 		std::vector<uint32_t> ShownLooks, AloneSlots;
 		PartImpostorCounts Last;
 
-		SDL_GPUBuffer *Buffer = nullptr;
-		SDL_GPUTransferBuffer *Transfer = nullptr;
-		uint32_t Capacity = 0;
+		RowBuffer Rows;
 		bool Sent = false;
 
-		bool Tried = false, MotionTried = false;
-		TargetPipeline BakeWhole, BakePacked, Surface, Motion;
+		// The rows of a map that share a look lie together in `ShadowRows`.
+		struct CastRun {
+			uint32_t Look = 0, First = 0, Count = 0, Map = 0;
+		};
+		std::vector<CastRun> Cast;
+		RowBuffer ShadowRows;
+
+		bool Tried = false, MotionTried = false, ShadowTried = false;
+		TargetPipeline BakeWhole, BakePacked, Surface, Motion, Shadow;
 	};
 
 	void ReleasePartImpostors(RendererAccess::Impl &state);

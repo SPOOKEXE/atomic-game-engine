@@ -499,3 +499,44 @@ TEST_CASE(
 	CHECK(stage.Library().Ready() == 3);
 	CHECK(stage.Library().Refused() == 2);
 }
+
+TEST_CASE("a heavy mesh is baked a few views a frame and looks the same", "[render][impostor][gpu]") {
+	CHECK(ImpostorViewsAFrame(0, IMPOSTOR_VIEWS) == IMPOSTOR_VIEWS);
+	CHECK(ImpostorViewsAFrame(1'000, IMPOSTOR_VIEWS) == IMPOSTOR_VIEWS);
+	CHECK(ImpostorViewsAFrame(1'000, 3) == 3);
+	CHECK(ImpostorViewsAFrame(IMPOSTOR_FRAME_TRIANGLES / 5, IMPOSTOR_VIEWS) == 5);
+	CHECK(ImpostorViewsAFrame(IMPOSTOR_FRAME_TRIANGLES * 40, IMPOSTOR_VIEWS) == 1);
+
+	// The heavy one is the light one drawn over itself many times, so their pictures
+	// have to be the same to the bit.
+	ImpostorStage stage;
+	const test::FoliageShape light = test::FoliageRingShape();
+	test::FoliageShape heavy = light;
+	const auto indices = light.Mesh.Indices;
+	heavy.Mesh.Submeshes.clear();
+	while (heavy.Mesh.Indices.size() / 3 < IMPOSTOR_FRAME_TRIANGLES / 7)
+		heavy.Mesh.Indices.insert(heavy.Mesh.Indices.end(), indices.begin(), indices.end());
+	std::array<std::vector<uint8_t>, 2> pictures;
+	std::array<uint32_t, 2> frames{};
+	for (size_t which = 0; which < 2; ++which) {
+		const test::FoliageShape &shape = which == 0 ? light : heavy;
+		const core::Name name(which == 0 ? "light-ring" : "heavy-ring");
+		REQUIRE(stage.Device.Render.AddMesh(name, shape.Mesh));
+		stage.Show(name, true);
+		const size_t before = which;
+		uint64_t most = 0;
+		stage.Sweep(shape, 16.0f);
+		for (int tries = 0; tries < 600 && stage.Library().Ready() == before; ++tries) {
+			stage.Sweep(shape, 16.0f);
+			most = std::max(most, stage.Library().WorkTriangles());
+			++frames[which];
+			SDL_Delay(1);
+		}
+		REQUIRE(stage.Library().Ready() == before + 1);
+		CHECK(most > 0);
+		CHECK(most <= IMPOSTOR_FRAME_TRIANGLES);
+		pictures[which] = stage.Sweep(shape, 48.0f);
+	}
+	CHECK(frames[1] > frames[0]);
+	CHECK(pictures[0] == pictures[1]);
+}

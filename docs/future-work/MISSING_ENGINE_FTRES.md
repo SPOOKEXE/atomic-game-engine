@@ -482,6 +482,10 @@ bounded uploads, eviction, and prewarming. Begin with ordinary mip streaming.
 Introduce sparse tiled virtual textures only if terrain/material scale needs
 them and backend support justifies the added machinery.
 
+For the ground this was measured on 2026-12-23, and virtual texturing was not built.
+The numbers, and when to look again, are in
+[Terrain system plan](../system-plans/terrain-system.md#virtual-texturing-was-measured-and-not-built).
+
 Prove rapid travel through a textured town under a fixed GPU memory budget,
 including a second camera and a teleport. Inspect requested versus resident
 detail and upload spikes. References: Unity's [mipmap streaming](https://docs.unity3d.com/Manual/TextureStreaming.html)

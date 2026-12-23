@@ -547,11 +547,12 @@ namespace engine::render {
 				const FoliageLook &look = looks[index];
 				if (!look.Used || (look.Casts && !ladder.Look.CastShadow)) continue;
 				if (!FoliageBoxSeen(Planes[index], low, high)) continue;
-				const auto [near, far] = FoliageBoxDistance(
+				auto [near, far] = FoliageBoxDistance(
 					Froms[index],
 					FoliageVector(source.Minimum) - middle,
 					FoliageVector(source.Maximum) + middle
 				);
+				if (look.Away > 0.0f) near = far = look.Away;
 				const float closest = near * look.Lens / source.LargestScale;
 				const float furthest = far * look.Lens / source.SmallestScale;
 				if (closest >= row.Shape.z) continue;
@@ -730,7 +731,8 @@ namespace engine::render {
 							   SDL_GPUCommandBuffer *command,
 							   SDL_GPURenderPass *pass,
 							   const ImpostorBox &box,
-							   std::span<const ImpostorAxes> axes
+							   std::span<const ImpostorAxes> axes,
+							   uint32_t first
 						   ) {
 				SDL_BindGPUGraphicsPipeline(pass, ImpostorBake);
 				const SDL_GPUBufferBinding vertices{state.Meshes.Vertices(), 0};
@@ -744,7 +746,7 @@ namespace engine::render {
 					SDL_BindGPUFragmentSamplers(pass, 0, &texture, 1);
 					SDL_PushGPUFragmentUniformData(command, 0, &run.Material, sizeof(run.Material));
 					for (size_t column = 0; column < axes.size(); ++column) {
-						ImpostorColumn(pass, uint32_t(column));
+						ImpostorColumn(pass, first + uint32_t(column));
 						const glm::mat4 clip = ImpostorClip(box, axes[column]);
 						SDL_PushGPUVertexUniformData(command, 0, &clip, sizeof(clip));
 						SDL_DrawGPUIndexedPrimitives(
@@ -813,7 +815,8 @@ namespace engine::render {
 			if (eye.Draws.empty()) continue;
 			FoliageCullUniforms uniforms;
 			uniforms.Planes = FoliagePlanes(look);
-			uniforms.Eye = glm::vec4(FoliageVector(look.Eye), look.Lens);
+			uniforms.Eye =
+				glm::vec4(FoliageVector(look.Eye), look.Away > 0.0f ? -(look.Away * look.Lens) : look.Lens);
 			const uint32_t chunks = uint32_t(eye.ChunkRows.size());
 			uniforms.Counts = {chunks, FOLIAGE_GROUP_ROW, look.Skip, look.Fades ? 1u : 0u};
 			{

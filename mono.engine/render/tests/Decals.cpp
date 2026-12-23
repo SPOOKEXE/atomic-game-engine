@@ -101,9 +101,9 @@ TEST_CASE("a view picks the decals it can see and the pixels they lie in", "[ren
 	// With parallel rays the fade goes by how much the picture shows, wherever the
 	// camera stands: ten metres high is what a lens of 70 degrees sees from 7.1 metres.
 	const render::DecalView solid = view;
-	view.ViewProjection = glm::orthoRH_ZO(-5.0f, 5.0f, -5.0f, 5.0f, 0.1f, 500.0f);
+	view.ViewProjection = glm::orthoRH_ZO(-5.0f, 5.0f, -5.0f, 5.0f, 0.1f, 5000.0f);
 	view.Viewer = scene::ViewerOf(core::CFrame{}, view.ViewProjection);
-	for (const float away : {5.0f, 200.0f}) {
+	for (const float away : {5.0f, 200.0f, 2000.0f}) {
 		CHECK(opacityAt(away, 10.0f) == Approx(1.0f));
 		CHECK(opacityAt(away, 7.0f) == 0.0f);
 	}

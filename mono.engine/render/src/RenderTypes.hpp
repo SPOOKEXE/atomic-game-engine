@@ -411,10 +411,16 @@ namespace engine::render {
 	// The authored `Beams` block's array length. The arrays are unused and stay zero.
 	constexpr uint32_t MAX_PORTAL_BEAMS = 6;
 
-	// The far sun cascade atlas, bound at the authored `beamMap` slot: a square
-	// of `SUN_CASCADE_TILES` tiles of `SUN_CASCADE_RESOLUTION` texels a side.
+	// The sun's wide maps, side by side in one atlas bound at the authored `beamMap`
+	// slot. Each is a square of `SUN_CASCADE_TILES` tiles of `SUN_CASCADE_RESOLUTION`
+	// texels a side.
 	constexpr uint32_t SUN_CASCADE_TILES = 2;
 	constexpr uint32_t SUN_CASCADE_RESOLUTION = 1024;
+
+	// How far around the eye the middle map of the sun reaches, in metres. A texel of it
+	// is then about one, so a tree or a house still has a shape. A world that is not
+	// wider than twice this has texels as fine in its far map, and no middle one.
+	constexpr float SUN_MIDDLE_REACH = 1000.0f;
 
 	// The shadow atlas block every lit pass binds. Authored shaders declare this
 	// layout, so the portal fields remain: `Light`, `Back`, `Plane`, `Region`
@@ -433,8 +439,13 @@ namespace engine::render {
 		glm::vec4 SunFarRegion{0.0f, 0.0f, 0.0f, 0.0f};
 
 		// x: 1 while the main map is the near cascade and `SunFar` covers the
-		// rest of the world. y: one far-map texel in its own 0..1 coordinates.
+		// rest of the world. y: one texel of a wide map in its own 0..1 coordinates.
+		// z: 1 while `SunMiddle` is live.
 		glm::vec4 SunCascade{0.0f, 0.0f, 0.0f, 0.0f};
+
+		// The middle map, between the near one and the far one, and where it sits.
+		glm::mat4 SunMiddle{1.0f};
+		glm::vec4 SunMiddleRegion{0.0f, 0.0f, 0.0f, 0.0f};
 	};
 
 	// How many indirect draw arguments one slot-run emits: one per non-empty

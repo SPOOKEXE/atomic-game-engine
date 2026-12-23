@@ -79,7 +79,9 @@ namespace engine::render {
 
 		SDL_GPUBuffer *storage[] = {
 			instances != nullptr ? instances : InstanceBuffer,
-			indices != nullptr ? indices : InstanceIndexBuffer,
+			indices != nullptr				? indices
+			: SecondarySlotPicks != nullptr ? SecondarySlotPicks->Indices
+											: InstanceIndexBuffer,
 			skinOffsets != nullptr ? skinOffsets : SkinOffsetBuffer,
 			JointBuffer,
 			Meshes.Attributes(),
@@ -123,6 +125,13 @@ namespace engine::render {
 		// tenth caller from being the one that forgets.
 		ENGINE_PROFILE_CAT("draw slots", core::ProfileCategory::Render);
 		DrawEncoder encoder(command, pass, DrawPacketCapture);
+
+		const SlotPicks *const picks = indirect == nullptr ? SecondarySlotPicks : nullptr;
+		if (picks != nullptr && first + count >= picks->Before.size()) return 0;
+		// How many rows of the bound index stream some slots draw.
+		const auto rowsOf = [&](uint32_t slot, uint32_t run) {
+			return picks == nullptr ? run : picks->Before[slot + run] - picks->Before[slot];
+		};
 
 		uint32_t calls = 0;
 
@@ -669,7 +678,13 @@ namespace engine::render {
 					1
 				);
 			} else {
-				encoder.Indexed(range.IndexCount, run, range.FirstIndex, range.VertexOffset, slot);
+				encoder.Indexed(
+					range.IndexCount,
+					run,
+					range.FirstIndex,
+					range.VertexOffset,
+					picks == nullptr ? slot : picks->Before[slot]
+				);
 				if (firstTile && visibilityPass == VisibilityPass::MainCamera)
 					RecordVisibilityDraw(slot, run);
 			}
@@ -819,7 +834,7 @@ namespace engine::render {
 		const std::span<const uint8_t> mask =
 			indirect == nullptr ? SecondarySlotMask : std::span<const uint8_t>{};
 		const auto selected = [&](uint32_t candidate) {
-			return candidate >= mask.size() || mask[candidate] != 0;
+			return (candidate >= mask.size() || mask[candidate] != 0) && rowsOf(candidate, 1) != 0;
 		};
 		while (slot < first + count) {
 			// **A filtered-out slot ends the run and is stepped over.** The draw
@@ -988,9 +1003,14 @@ namespace engine::render {
 			bool simpleShadow = lighting == nullptr && SlotShadowDetail[slot] == 0;
 			const bool plainShadow = simpleShadow && (base == ShadowPipeline || base == RainCasterPipeline) &&
 									 indirect == nullptr && !shader.IsValid() && SlotLod[slot] == NO_LOD_DRAW;
-			while (slot + run < first + count && scene::MatchesTags(SlotTags[slot + run], tagFilter) &&
-				   selected(slot + run)) {
+			while (slot + run < first + count) {
 				const uint32_t next = slot + run;
+				// A slot with no row in the stream draws nothing, so it ends no run.
+				if (rowsOf(next, 1) == 0) {
+					run++;
+					continue;
+				}
+				if (!scene::MatchesTags(SlotTags[next], tagFilter) || !selected(next)) break;
 				const bool samePlainShadow = plainShadow && SlotShadowDetail[next] == 0 &&
 											 !SlotShader[next].IsValid() && SlotLod[next] == NO_LOD_DRAW &&
 											 SlotMesh[next] == mesh &&
@@ -1009,7 +1029,7 @@ namespace engine::render {
 			const uint32_t phaseInstances =
 				indirect != nullptr
 					? (slotRun < indirect->RunDraws->size() ? (*indirect->RunDraws)[slotRun] : 0u)
-					: run;
+					: rowsOf(slot, run);
 			bool resolvedBeforeGBuffer = false;
 			if (!mesh->Packed && ActiveFamily == PipelineFamily::GBuffer && shader.IsValid()) {
 				const auto authored = ShaderVariants.find(ShaderVariantKey(shader, SlotShaderOwner[slot]));

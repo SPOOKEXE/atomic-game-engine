@@ -377,7 +377,7 @@ inserts the nodes they leave out.
   built-in passes other than dispatch, weather history, pack-channels, blit and
   last-frame.
 - Object id outputs take `uint8` and `uint16`.
-- The far sun cascade, the rain map and captures use the device's depth format.
+- The sun's middle and far maps, the rain map and captures use the device's depth format.
 - File capture and preview read 8-bit images.
 - Whether a format can blend is asked of Vulkan. Other backends refuse it when
   the document's pipelines are built at install.
