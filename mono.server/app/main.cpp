@@ -387,7 +387,7 @@ int main(int argc, char **argv) {
 	}
 	std::string refused;
 	if (auto network = engine::game::ScriptNetwork::FromFlags(refused)) {
-		options.Network = std::move(*network);
+		options.ScriptAccess = std::move(*network);
 	} else {
 		std::fprintf(stderr, "%s\n", refused.c_str());
 		return 2;

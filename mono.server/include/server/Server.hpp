@@ -638,7 +638,7 @@ namespace server {
 		// reaches nothing whatever this says.
 		//
 		// @since v0.28
-		engine::game::ScriptNetwork Network;
+		engine::game::ScriptNetwork ScriptAccess;
 
 		// The process this server must not outlive, or zero. Set by a program
 		// that launched it, such as the studio for a team test, so a launcher

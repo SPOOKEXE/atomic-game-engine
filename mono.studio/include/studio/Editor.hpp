@@ -597,7 +597,7 @@ namespace studio {
 		// What a game's server scripts may reach while it runs or plays here.
 		// Nothing by default. Play's clients, plugins and the command bar reach
 		// nothing.
-		engine::game::ScriptNetwork Network;
+		engine::game::ScriptNetwork ScriptAccess;
 
 		// How many viewport panels are open at start-up, counting the main one.
 		//

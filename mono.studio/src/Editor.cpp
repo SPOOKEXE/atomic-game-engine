@@ -7364,7 +7364,7 @@ namespace studio {
 		engine::script::RuntimeLimits limits;
 		limits.Compute = Renderer.ComputeForWorld(std::string(Universe->NameOf(world).Text()));
 		limits.NodeGraphs = client::PipelineGraphHost(RenderingProfiles);
-		Settings.Network.Allow(limits);
+		Settings.ScriptAccess.Allow(limits);
 		// **The authority is a server and nothing else, in Play as in Run.**
 		// Play's clients are replicas with runtimes of their own
 		// (`SpawnPlayer`), which run every `LocalScript` a client should; a

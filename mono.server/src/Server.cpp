@@ -1050,7 +1050,7 @@ namespace server {
 			);
 		}
 		// A script reaches the same places whichever process its world is in.
-		for (std::string &word : Settings.Network.CommandLine())
+		for (std::string &word : Settings.ScriptAccess.CommandLine())
 			driver.Hosts.Arguments.push_back(std::move(word));
 		if (driver.CoordinateHostTicks) driver.Hosts.Arguments.emplace_back("--host-tick-exchange");
 		if (Split) {
@@ -1334,7 +1334,7 @@ namespace server {
 			ENGINE_INFO(
 				"replaying {} barrier(s) from {}", Replayer_->Barriers(), Settings.ReplayPath.string()
 			);
-			if (!Settings.Network.IsEmpty())
+			if (!Settings.ScriptAccess.IsEmpty())
 				ENGINE_WARN(
 					"a replay makes no requests and opens no WebSockets, so the ones allowed to scripts are "
 					"ignored"
@@ -1907,7 +1907,7 @@ namespace server {
 		limits.Role = engine::script::HostRole::OfServer();
 		// What came from outside is not in a recording, so a replay's scripts are
 		// told the host allows nothing.
-		if (Replayer_ == nullptr) Settings.Network.Allow(limits);
+		if (Replayer_ == nullptr) Settings.ScriptAccess.Allow(limits);
 
 		const double scriptTickRate = Worlds().SettingsOf(id).ScriptTickRate;
 		std::string failure;
@@ -4704,7 +4704,7 @@ namespace server {
 		}
 
 		ENGINE_INFO("recording to {}", Settings.RecordPath.string());
-		if (Replayer_ == nullptr && !Settings.Network.IsEmpty())
+		if (Replayer_ == nullptr && !Settings.ScriptAccess.IsEmpty())
 			ENGINE_WARN(
 				"scripts may reach other machines and what those answer is not recorded, so a replay of this "
 				"run reaches none and is not checked against how it ended"
@@ -4725,7 +4725,7 @@ namespace server {
 			// other machines: what arrived is not recorded, and serving it leaves rows a
 			// replay never has.
 			const bool heardOutside =
-				Settings.Listening || (Replayer_ == nullptr && !Settings.Network.IsEmpty());
+				Settings.Listening || (Replayer_ == nullptr && !Settings.ScriptAccess.IsEmpty());
 			if (!heardOutside && (!Replayer_ || Replayer_->RecordedEnd())) {
 				Recorder_->End(Worlds());
 			}
