@@ -278,7 +278,8 @@ namespace engine::vegetation {
 		Dirty = Unsurveyed = true;
 		if (wanted.Mask != Settings.Mask) Paint = {};
 		if (wanted.ViewDistance != Settings.ViewDistance ||
-			wanted.GroundDistance != Settings.GroundDistance || wanted.DetailScale != Settings.DetailScale)
+			wanted.GroundDistance != Settings.GroundDistance || wanted.DetailScale != Settings.DetailScale ||
+			wanted.Bend != Settings.Bend || wanted.BendStrength != Settings.BendStrength)
 			for (auto &[key, individual] : Individuals) {
 				individual.Distances = DistancesOf(
 					wanted, individual.Layer, individual.Variant, individual.Mesh.Size, individual.Largest
@@ -545,9 +546,9 @@ namespace engine::vegetation {
 			const auto &demands = covers ? from->Demands : from->WoodyDemands;
 			std::shared_ptr<const GatheredSites> painted;
 			if (!from->Ground.has_value())
-				painted = std::make_shared<const GatheredSites>(
-					GatherPainted(store, Settings.Mask, area, demands, from->Settings.Seed, covers)
-				);
+				painted = std::make_shared<const GatheredSites>(GatherPainted(
+					store, Settings.Mask, area, demands, from->Settings.Seed, covers, Paint.FindMoving(store)
+				));
 			const bool placed = planting.From == Now && planting.Placed;
 			planting.Recheck = false;
 			// A stroke marks more than it touches: the same sites under the same

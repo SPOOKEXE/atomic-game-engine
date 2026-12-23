@@ -462,6 +462,25 @@ TEST_CASE("only what an edit touched is grown again", "[vegetation][streaming]")
 	}
 	garden.Change([](VegetationLayer &layer) { layer.ViewDistance = 24.0f; });
 
+	// Grass gives way to characters as far as its layer lets it, and trees do not.
+	const auto bends = [&](bool woody) {
+		garden.Tick();
+		std::set<float> strengths;
+		for (const Garden::Drawn &plant : garden.Plants(woody))
+			strengths.insert(plant.Kind.BendStrength);
+		return strengths;
+	};
+	REQUIRE_FALSE(bends(false).empty());
+	const float most = *bends(false).rbegin();
+	CHECK(*bends(false).begin() > 0.5f);
+	CHECK(bends(true) == std::set<float>{0.0f});
+	const auto standing = garden.Picture();
+	garden.Change([](VegetationLayer &layer) { layer.BendStrength = 0.5f; });
+	CHECK(*bends(false).rbegin() == most * 0.5f);
+	garden.Change([](VegetationLayer &layer) { layer.Bend = false; });
+	CHECK(bends(false) == std::set<float>{0.0f});
+	CHECK(garden.Picture() == standing);
+
 	// A species edited in the world is grown by the layers that use it.
 	const size_t individuals = StatsOf(store, garden.Layer).Individuals;
 	SpeciesRecipe tall = *FindBuiltInSpecies("Birch");
@@ -542,6 +561,131 @@ TEST_CASE("plants follow the paint", "[vegetation][streaming][paint]") {
 	garden.Settle();
 	CHECK(garden.Trees().empty());
 	CHECK(garden.Picture().empty());
+}
+
+// Where a script puts the ground decides where plants stand, without `Refresh`.
+TEST_CASE("plants follow painted ground that a script moves", "[vegetation][streaming][paint][motion]") {
+	for (const VegetationRole role : {VegetationRole::Presented, VegetationRole::Colliders}) {
+		INFO("role " << static_cast<int>(role));
+		const bool drawn = role == VegetationRole::Presented;
+		VegetationLayer layer = Garden::Small();
+		layer.Mask = RED;
+		layer.ViewDistance = 48.0f;
+		Garden garden("vegetation_streaming.moved", layer);
+		Store &store = garden.World;
+		const Entity floor = garden.Block({16.0f, 2.0f, 16.0f}, {-14.0f, -1.0f, 0.0f});
+		const Entity rest = garden.Block({12.0f, 2.0f, 12.0f}, {22.0f, -1.0f, 0.0f});
+		REQUIRE(FillSurface(store, floor, RED, 1.0f, UP).Surfaces == 1);
+		REQUIRE(FillSurface(store, rest, RED, 1.0f, UP).Surfaces == 1);
+		garden.Settle(role);
+
+		// How many trunks have their foot on a part.
+		const auto on = [&](Entity part) {
+			const CFrame frame = store.Get<Transform>(part)->Frame;
+			const Vector3 half = store.Get<Bounds>(part)->HalfExtent;
+			size_t count = 0;
+			for (const auto &[key, trunk] : garden.Rows("VegetationTrunk")) {
+				const float height = store.Get<Collider>(trunk)->Extent.Y;
+				const Vector3 foot =
+					store.Get<Transform>(trunk)->Frame.Position - Vector3{0.0f, height, 0.0f};
+				const Vector3 at = frame.PointToObjectSpace(foot);
+				count += std::abs(at.X) <= half.X + 0.5f && std::abs(at.Z) <= half.Z + 0.5f &&
+								 std::abs(at.Y - half.Y) < 0.8f
+							 ? 1
+							 : 0;
+			}
+			return count;
+		};
+		const auto all = [&] { return garden.Rows("VegetationTrunk"); };
+		const auto undisturbed = on(rest);
+		REQUIRE(on(floor) > 1);
+		REQUIRE(undisturbed > 1);
+		CHECK(all().size() == on(floor) + undisturbed);
+		const auto standing = all();
+
+		const auto place = [&](const CFrame &frame) {
+			Transform moved = *store.Get<Transform>(floor);
+			moved.Frame = frame;
+			store.Set(floor, moved);
+		};
+		const auto settled = [&] {
+			for (int tick = 0; tick < 30; ++tick)
+				garden.Tick(role);
+			garden.Settle(role);
+			CHECK(on(floor) > 1);
+			CHECK(on(rest) == undisturbed);
+			CHECK(all().size() == on(floor) + undisturbed);
+			if (drawn)
+				for (const Garden::Drawn &plant : garden.Plants(false)) {
+					const bool stands = std::ranges::any_of(std::array{floor, rest}, [&](Entity part) {
+						const Vector3 at = store.Get<Transform>(part)->Frame.PointToObjectSpace(plant.At);
+						const Vector3 half = store.Get<Bounds>(part)->HalfExtent;
+						return std::abs(at.X) <= half.X + 0.1f && std::abs(at.Z) <= half.Z + 0.1f &&
+							   std::abs(at.Y - half.Y) < 0.5f;
+					});
+					CHECK(stands);
+				}
+		};
+
+		// Moved, turned, resized. A step leaves the old plants until it rests.
+		place(CFrame(Vector3{-14.0f, 5.0f, 9.0f}));
+		garden.Tick(role);
+		CHECK(all().size() == standing.size());
+		settled();
+		place(CFrame(Vector3{-14.0f, 5.0f, 9.0f}) * CFrame::Angles(0.0f, 0.6f, 0.0f));
+		settled();
+		place(CFrame(Vector3{-14.0f, 5.0f, 9.0f}) * CFrame::Angles(0.0f, 0.6f, 0.3f));
+		settled();
+		Bounds wide = *store.Get<Bounds>(floor);
+		wide.HalfExtent = {8.0f, 1.0f, 3.0f};
+		store.Set(floor, wide);
+		settled();
+
+		// A raft that rocks: its plants go once, and nothing is worked on while it
+		// rocks on, also when it is in the same place at every look.
+		for (const int period : {112, 16, 61}) {
+			INFO("a period of " << period << " ticks");
+			const auto rock = [&](int tick) {
+				const float turn = 6.2831853f * static_cast<float>(tick) / static_cast<float>(period);
+				place(CFrame(Vector3{-14.0f, 5.0f + std::sin(turn), 0.0f}));
+				garden.Tick(role);
+			};
+			int tick = 0;
+			for (; tick < 90; ++tick)
+				rock(tick);
+			for (; tick < 4000 && StatsOf(store, garden.Layer).Waiting > 0; ++tick)
+				rock(tick);
+			const uint64_t before = NextVegetationEvent(store);
+			for (const int end = tick + 300; tick < end; ++tick) {
+				rock(tick);
+				REQUIRE(StatsOf(store, garden.Layer).Waiting == 0);
+			}
+			CHECK(NextVegetationEvent(store) == before);
+			CHECK(all().size() == undisturbed);
+			CHECK(on(rest) == undisturbed);
+			// Asked meanwhile, the ground has no plants to pick either.
+			CHECK(PlantsNear(store, {-14.0f, 6.0f, 0.0f}, 6.0f, garden.Layer).empty());
+
+			// A viewer who comes by finds nothing left behind where it once was.
+			garden.World.Set(garden.Eye, Transform{CFrame(Vector3{300.0f, 2.0f, 0.0f})});
+			for (int step = 0; step < 20; ++step)
+				rock(tick++);
+			garden.World.Set(garden.Eye, Transform{CFrame(Vector3{0.0f, 2.0f, 0.0f})});
+			for (int step = 0; step < 5; ++step)
+				rock(tick++);
+			settled();
+		}
+
+		// Moved off and back between two looks, and by hand.
+		const auto whole = all().size();
+		const CFrame home = store.Get<Transform>(floor)->Frame;
+		RefreshVegetation(store, garden.Layer);
+		place(home * CFrame(Vector3{0.0f, 9.0f, 0.0f}));
+		garden.Tick(role);
+		place(home);
+		settled();
+		CHECK(all().size() == whole);
+	}
 }
 
 TEST_CASE(

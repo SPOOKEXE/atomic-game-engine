@@ -129,9 +129,7 @@ namespace engine::render {
 		Result.DrawCalls++;
 
 		const bool swaying = State->Foliage != nullptr && State->Foliage->Draws(FoliageEye::Camera);
-		const FoliageBreeze breeze =
-			swaying ? State->Foliage->Breeze() : FoliageBreeze{.Clock = glm::vec4(-1.0f)};
-		const bool plants = swaying && view.Ready && view.WindClock.x >= 0.0f;
+		const bool plants = swaying && view.Ready && view.Breeze.Clock.x >= 0.0f;
 		if (rows || plants) {
 			colour.load_op = SDL_GPU_LOADOP_LOAD;
 			colour.cycle = false;
@@ -153,7 +151,7 @@ namespace engine::render {
 					{.Drawn = Prepared.Matrices.ViewProjection,
 					 .Current = view.ViewProjection,
 					 .Previous = view.PreviousViewProjection,
-					 .Before = {view.Wind, view.WindClock},
+					 .Before = view.Breeze,
 					 .Focal = 0.5f * height * std::abs(Prepared.Matrices.Projection[1][1])},
 					PackTargetFormats(target.Format, depth.Format)
 				);
@@ -195,8 +193,7 @@ namespace engine::render {
 			}
 			SDL_EndGPURenderPass(pass);
 		}
-		view.Wind = breeze.Wind;
-		view.WindClock = breeze.Clock;
+		view.Breeze = swaying ? State->Foliage->Breeze() : FoliageBreeze{.Clock = glm::vec4(-1.0f)};
 		view.DeformedReady = false;
 		if (view.Motion.DrewDeformed() && !temporal.KeepDeformed(Live.Command, view)) return false;
 		StageHistoryWrites(context, Live.Command);

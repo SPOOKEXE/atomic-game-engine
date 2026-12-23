@@ -146,6 +146,11 @@ namespace engine::vegetation {
 
 		VegetationStats Stats() const;
 
+		// Painted surfaces whose plants are down because they move.
+		std::span<const ecs::Entity> Moving() const {
+			return Paint.Moving();
+		}
+
 	  private:
 		// A mean that needs no history.
 		struct Meter {

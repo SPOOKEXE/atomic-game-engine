@@ -61,6 +61,8 @@ TEST_CASE("a layer is saved whole and its settings are bounded", "[vegetation][l
 	layer.Seed = -7;
 	layer.Season = 0.5f;
 	layer.Wind = 2.0f;
+	layer.Bend = false;
+	layer.BendStrength = 0.25f;
 	layer.ColdColour = {0.1f, 0.2f, 0.3f};
 	layer.Collide = false;
 	CHECK(ThroughBytes(layer) == layer);

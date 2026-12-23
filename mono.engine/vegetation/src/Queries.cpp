@@ -1,5 +1,6 @@
 #include "Seeds.hpp"
 #include "Sites.hpp"
+#include "StreamState.hpp"
 
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
@@ -35,7 +36,9 @@ namespace engine::vegetation {
 				PlacementArea{{centre.X, centre.Z}, {centre.X, centre.Z}}.Grown(radius + 1.0f);
 			const GatheredSites sites =
 				layer.Mask.IsValid()
-					? GatherPainted(store, layer.Mask, area, demands, settings.Seed, ground)
+					? GatherPainted(
+						  store, layer.Mask, area, demands, settings.Seed, ground, MovingGround(store, entity)
+					  )
 					: GatherGenerated(scene::TerrainSettings(store), area, demands, settings.Seed, ground);
 			std::vector<PlantInstance> plants;
 			PlacePlants(species, settings, {sites[0], sites[1], sites[2]}, area, plants, ground);

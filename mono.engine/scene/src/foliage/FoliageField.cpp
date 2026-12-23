@@ -209,6 +209,7 @@ namespace engine::scene {
 					  species.CullDistance,
 					  species.WindStrength,
 					  species.WindFlutter,
+					  species.BendStrength,
 					  species.AlphaCutoff,
 					  species.Translucency,
 					  species.Roughness})
@@ -243,6 +244,7 @@ namespace engine::scene {
 					  &species.CullDistance,
 					  &species.WindStrength,
 					  &species.WindFlutter,
+					  &species.BendStrength,
 					  &species.AlphaCutoff,
 					  &species.Translucency,
 					  &species.Roughness})
@@ -739,6 +741,7 @@ namespace engine::scene {
 		);
 		ecs::Classes::ClampedProperty<&FoliageSpecies::WindStrength, 0.0f, 10.0f>(species, "WindStrength");
 		ecs::Classes::ClampedProperty<&FoliageSpecies::WindFlutter, 0.0f, 1.0f>(species, "WindFlutter");
+		ecs::Classes::ClampedProperty<&FoliageSpecies::BendStrength, 0.0f, 1.0f>(species, "BendStrength");
 		ecs::Classes::ClampedProperty<&FoliageSpecies::AlphaCutoff, 0.0f, 1.0f>(species, "AlphaCutoff");
 		ecs::Classes::ClampedProperty<&FoliageSpecies::Translucency, 0.0f, 1.0f>(species, "Translucency");
 		ecs::Classes::ClampedProperty<&FoliageSpecies::Roughness, 0.0f, 1.0f>(species, "Roughness");
@@ -757,6 +760,7 @@ namespace engine::scene {
 			TagProperty(species, property, "LOD");
 		TagProperty(species, "WindStrength", "Wind");
 		TagProperty(species, "WindFlutter", "Wind");
+		TagProperty(species, "BendStrength", "Wind");
 
 		ecs::Classes::ClampedProperty<&FoliageSpecies::Spacing, 0.01f, 10000.0f>(species, "Spacing");
 		ecs::Classes::ClampedProperty<&FoliageSpecies::MinimumScale, 0.01f, 100.0f>(species, "MinimumScale");
@@ -788,6 +792,7 @@ namespace engine::scene {
 			{"CullDistance", "Metres past which the plant is not drawn; 0 never hides it."},
 			{"WindStrength", "Metres the top of the plant leans in a wind of 10 m/s."},
 			{"WindFlutter", "Metres its leaves shake in the same wind."},
+			{"BendStrength", "How far a character who walks through pushes the plant over, 0 to 1."},
 			{"AlphaCutoff", "Texture alpha below this is a hole."},
 			{"Translucency", "How much light passes through a leaf from behind, 0 to 1."},
 			{"Roughness", "Surface roughness, 0 to 1."},

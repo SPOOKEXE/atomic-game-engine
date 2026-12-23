@@ -4462,6 +4462,7 @@ end
 declare extern type FoliageSpecies extends Instance with
 	AlignToGround: number
 	AlphaCutoff: number
+	BendStrength: number
 	CastShadow: boolean
 	ColourVariation: number
 	CullDistance: number
@@ -4927,6 +4928,8 @@ declare extern type InputActionMap extends ValueBase with
 end
 
 declare extern type VegetationLayer extends Instance with
+	Bend: boolean
+	BendStrength: number
 	read Biome: string
 	write Biome: string?
 	Clearings: string

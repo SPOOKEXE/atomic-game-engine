@@ -373,6 +373,7 @@ namespace engine::render {
 			);
 		view.Bodies = frame.Bodies;
 		view.Foliage = frame.Foliage;
+		view.FoliageBenders = frame.FoliageBenders;
 		view.BodyObstacles = &frame.BodyObstacles;
 		view.Bakes = frame.Bakes;
 		view.RainExposureExtentMetres = frame.RainExposureExtentMetres;
@@ -553,6 +554,8 @@ namespace engine::render {
 		CollectGpuBodyFields(store, frame.Bodies);
 		CollectGpuBodyObstacles(store, frame.Bodies, frame.BodyObstacles);
 		CollectFoliage(store, frame.Foliage);
+		frame.FoliageBenders.clear();
+		if (!frame.Foliage.empty()) CollectFoliageBenders(store, frame.FoliageBenders);
 
 		frame.Lighting = scene::LightingOf(store);
 		CollectWeatherSimulationLayer(store, frame, newWorld);
