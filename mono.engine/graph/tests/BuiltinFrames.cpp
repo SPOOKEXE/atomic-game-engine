@@ -3,6 +3,7 @@
 
 #include <engine/graph/FrameLayers.hpp>
 #include <engine/graph/PipelineDocument.hpp>
+#include <engine/graph/Recursion.hpp>
 #include <engine/graph/RenderGraph.hpp>
 #include <engine/graph/SubgraphAssets.hpp>
 #include <engine/testing/Suite.hpp>
@@ -159,6 +160,35 @@ TEST_CASE("a flat frame pays only for a flat world, and says how it snaps and so
 	REQUIRE(Read(text, above, refused) == PipelineDocumentStatus::Ok);
 	RenderGraph graph;
 	CHECK(Build(above, nullptr, graph, refused) != PipelineDocumentStatus::Ok);
+}
+
+TEST_CASE("the costly traced frames give render cameras the light one", "[graph][pipeline][recursion]") {
+	const Name light("Ray Traced Performance");
+	const auto cameras = [](const PipelineDocument &document) {
+		const RenderGraph graph = Built(document);
+		const Node *node = OfKind(graph, "gbuffer");
+		REQUIRE(node != nullptr);
+		return RecursionOf(*node, RecursionSource::Camera).Graph;
+	};
+	CHECK(cameras(*BuiltinFrame(Name("Path Traced"))) == light);
+	CHECK(cameras(*BuiltinFrame(Name("Ray Traced Quality"))) == light);
+	CHECK(cameras(*BuiltinFrame(light)) == Name());
+	CHECK(cameras(*BuiltinFrame(Name("Default PBR"))) == Name());
+
+	// A game that saves such a frame need not save the light one beside it.
+	PipelineSet before;
+	PipelineSet after;
+	REQUIRE(after.Set(Name("Main"), *BuiltinFrame(Name("Path Traced"))));
+	const auto runs = [](const PipelineDocument &document, const PipelineSet &within, std::string &reason) {
+		RenderGraph graph;
+		PipelineDocumentError refused;
+		if (Build(document, &within, graph, refused) == PipelineDocumentStatus::Ok) return true;
+		reason = refused.Reason;
+		return false;
+	};
+	const ReplacementPlan plan = PlanReplacement(before, after, runs);
+	INFO(plan.Reason);
+	CHECK(plan);
 }
 
 TEST_CASE("a name means the set's frame before the engine's", "[graph][pipeline]") {
