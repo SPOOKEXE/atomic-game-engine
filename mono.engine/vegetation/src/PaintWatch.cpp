@@ -19,6 +19,11 @@ namespace engine::vegetation {
 	namespace {
 		// Ticks between two looks at where painted surfaces are.
 		constexpr uint64_t SHAPE_TICKS = 8;
+		// Ticks a surface that moved must be still to count as resting.
+		constexpr uint32_t REST_TICKS = 12;
+		// Ticks with a move in them, without a rest between, that make it a motion
+		// and not a step.
+		constexpr uint32_t STEADY_MOVES = 2;
 
 		uint64_t HashTile(const scene::MaskTile &tile) {
 			uint64_t hash = 0;
@@ -68,8 +73,11 @@ namespace engine::vegetation {
 				return change.Mask == mask;
 			}))
 			ReadPaint(store, mask, out);
-		if (Surfaces.empty()) return out;
-		if (store.Time().Tick % SHAPE_TICKS == 0) ReadShapes(store, out);
+		if (Surfaces.empty()) {
+			InMotion.clear();
+			return out;
+		}
+		ReadMotion(store, out);
 		ReadTerrain(store, out);
 		return out;
 	}
@@ -146,29 +154,54 @@ namespace engine::vegetation {
 		});
 	}
 
-	void PaintWatch::ReadShapes(ecs::Store &store, std::vector<core::AABB> &out) {
+	// Takes over where a surface is and what it looks like. Returns whether that is
+	// different from before.
+	bool PaintWatch::Follow(const ecs::Store &store, ecs::Entity entity, Surface &surface) {
+		const auto *transform = store.Get<scene::Transform>(entity);
+		// `Workspace.Terrain` has no place of its own.
+		if (transform == nullptr) return false;
+		const uint64_t shape = ShapeOf(store, entity);
+		const core::CFrame &now = transform->Frame;
+		if (shape == surface.Shape && now.Position == surface.Frame.Position &&
+			now.RightVector() == surface.Frame.RightVector() && now.UpVector() == surface.Frame.UpVector())
+			return false;
+		surface.Frame = now;
+		surface.Shape = shape;
+		return true;
+	}
+
+	const std::vector<ecs::Entity> &PaintWatch::FindMoving(const ecs::Store &store) {
 		for (auto &[id, surface] : Surfaces) {
-			const ecs::Entity entity{id};
-			const auto *transform = store.Get<scene::Transform>(entity);
-			// `Workspace.Terrain` has no place of its own.
-			if (transform == nullptr) continue;
-			const uint64_t shape = ShapeOf(store, entity);
-			const core::CFrame &now = transform->Frame;
-			const bool stayed = now.Position == surface.Frame.Position &&
-								now.RightVector() == surface.Frame.RightVector() &&
-								now.UpVector() == surface.Frame.UpVector();
-			if (!stayed || shape != surface.Shape) {
-				surface.Frame = now;
-				surface.Shape = shape;
-				surface.Moving = true;
-				continue;
+			if (surface.Moving || !Follow(store, ecs::Entity{id}, surface)) continue;
+			surface.Moving = true;
+			surface.Moves = surface.Still = 0;
+			InMotion.push_back(ecs::Entity{id});
+		}
+		return InMotion;
+	}
+
+	void PaintWatch::ReadMotion(ecs::Store &store, std::vector<core::AABB> &out) {
+		// The ones known to move are looked at every tick: a rocking raft may be in
+		// the same place at two looks further apart.
+		std::erase_if(InMotion, [&](ecs::Entity entity) {
+			const auto found = Surfaces.find(entity.Id);
+			if (found == Surfaces.end()) return true;
+			Surface &surface = found->second;
+			if (Follow(store, entity, surface)) {
+				surface.Still = 0;
+				if (++surface.Moves < STEADY_MOVES || surface.Bare) return false;
+				surface.Bare = true;
+				out.push_back(surface.Bounds);
+				return false;
 			}
-			if (!surface.Moving) continue;
-			surface.Moving = false;
-			out.push_back(surface.Bounds);
+			if (++surface.Still < REST_TICKS) return false;
+			if (!surface.Bare) out.push_back(surface.Bounds);
+			surface.Moving = surface.Bare = false;
 			surface.Bounds = BoundsOf(store, entity, surface.Grid, surface.Keys).value_or(core::AABB{});
 			out.push_back(surface.Bounds);
-		}
+			return true;
+		});
+		if (store.Time().Tick % SHAPE_TICKS == 0) (void)FindMoving(store);
 	}
 
 	void PaintWatch::ReadTerrain(ecs::Store &store, std::vector<core::AABB> &out) {

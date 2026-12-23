@@ -38,8 +38,20 @@ The weight of the paint is the share of a full stand that grows: a mask at 0.25
 carries about a quarter of the plants a mask at 1 does.
 
 Painting or erasing the mask grows only the ground under the brush again. So does
-changing a species: only the layers that use it grow again. After a script moves
-the painted ground itself, call `VegetationService:Refresh(layer)`.
+changing a species: only the layers that use it grow again.
+
+A script may move, turn or resize the painted parts. Plants stand on ground that
+rests:
+
+- A part that jumps to another place keeps its plants where they were for a fifth
+  of a second, and then they grow where it is now.
+- A part that keeps moving loses its plants, trunks too, until it has been still for
+  as long. A lift grows grass at each stop, and a raft that never stops rocking
+  grows none.
+
+Only the chunks such a part left or came to grow again. For plants that ride on a
+part, put a `FoliageField` on it and set the field's `CFrame` with the part's.
+`VegetationService:Refresh(layer)` still grows a whole layer again.
 
 ## Climate
 

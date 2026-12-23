@@ -24,10 +24,18 @@ namespace engine::vegetation {
 	  public:
 		// World boxes in which sites may have changed since the last call.
 		//
-		// A surface that moves or is reshaped counts once it has been still for a
-		// moment: growing a wood again for every tick of a slide would finish
-		// nothing.
+		// Ground in motion grows nothing: a surface that keeps moving or changing
+		// shape counts as gone, and as new once it has been still for
+		// `REST_TICKS`. One that only jumps keeps its old plants until then, so a
+		// single step does not blink.
 		std::vector<core::AABB> Changes(ecs::Store &store, const core::Name &mask);
+
+		// The surfaces nothing may be placed on now, as of this very moment.
+		const std::vector<ecs::Entity> &FindMoving(const ecs::Store &store);
+		// The same as of the last look.
+		const std::vector<ecs::Entity> &Moving() const {
+			return InMotion;
+		}
 
 		// Moves what is remembered with the world's origin.
 		void Shift(const core::Vector3 &delta);
@@ -45,15 +53,22 @@ namespace engine::vegetation {
 			// Where the surface itself is and what it looks like.
 			core::CFrame Frame;
 			uint64_t Shape = 0;
+			// Whether it is one of `InMotion`, in how many ticks since it was seen to
+			// move, how long it has been still, and whether its plants are gone.
 			bool Moving = false;
+			uint32_t Moves = 0;
+			uint32_t Still = 0;
+			bool Bare = false;
 		};
 
 		void ReadPaint(ecs::Store &store, const core::Name &mask, std::vector<core::AABB> &out);
-		void ReadShapes(ecs::Store &store, std::vector<core::AABB> &out);
+		static bool Follow(const ecs::Store &store, ecs::Entity entity, Surface &surface);
+		void ReadMotion(ecs::Store &store, std::vector<core::AABB> &out);
 		void ReadTerrain(ecs::Store &store, std::vector<core::AABB> &out);
 
 		scene::MaskCursor Cursor;
 		std::map<uint64_t, Surface> Surfaces;
+		std::vector<ecs::Entity> InMotion;
 		uint64_t TerrainVersion = 0;
 		// Terrain chunks seen, by instance, with the recipe each was built from.
 		std::map<uint64_t, uint64_t> Ground;

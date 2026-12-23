@@ -136,6 +136,7 @@ namespace engine::vegetation {
 			const PlacementArea &area,
 			float spacing,
 			uint64_t seed,
+			std::span<const ecs::Entity> moving,
 			std::vector<PlantSite> &out
 		) {
 			scene::ScatterRequest request;
@@ -149,8 +150,10 @@ namespace engine::vegetation {
 			std::vector<scene::SurfacePoint> points;
 			scene::ScatterMask(store, mask, request, points);
 			out.reserve(points.size());
-			for (const scene::SurfacePoint &point : points)
+			for (const scene::SurfacePoint &point : points) {
+				if (std::ranges::find(moving, point.Surface) != moving.end()) continue;
 				out.push_back({point.Position, point.Normal, point.Weight, point.Key});
+			}
 		}
 
 		// Calls `spread(area, spacing, seed, out)` for every stratum that is wanted.
@@ -179,12 +182,13 @@ namespace engine::vegetation {
 		const PlacementArea &area,
 		const std::array<StratumDemand, STRATUM_COUNT> &demands,
 		uint64_t seed,
-		bool ground
+		bool ground,
+		std::span<const ecs::Entity> moving
 	) {
 		ENGINE_PROFILE("vegetation.sites-painted");
 		return EachStratum(
 			area, demands, seed, ground, [&](const auto &reach, float spacing, uint64_t own, auto &out) {
-				SpreadPainted(store, mask, reach, spacing, own, out);
+				SpreadPainted(store, mask, reach, spacing, own, moving, out);
 			}
 		);
 	}
