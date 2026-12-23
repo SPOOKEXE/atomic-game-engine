@@ -30,11 +30,11 @@ layout(set = 2, binding = 2) uniform sampler2D environmentImage;
 layout(set = 2, binding = 3) uniform sampler2D shadowImage;
 
 layout(set = 3, binding = 0) uniform View {
-	WaterView view;
-};
+	WaterView Row;
+} view;
 layout(set = 3, binding = 1) uniform Body {
-	WaterBodyRow body;
-};
+	WaterBodyRow Row;
+} body;
 layout(set = 3, binding = 2) uniform Waves {
 	WaterWaveRow Row[WATER_MAXIMUM_WAVES];
 } waves;
@@ -58,11 +58,11 @@ const int REFLECTED_STEPS = 20;
 const float REFLECTED_RISE = 0.06;
 
 float AxialDepth(vec3 world) {
-	return dot(view.CameraDepth, vec4(world, 1.0));
+	return dot(view.Row.CameraDepth, vec4(world, 1.0));
 }
 
 vec2 ScreenUv(vec3 world) {
-	vec4 clip = view.ViewProjection * vec4(world, 1.0);
+	vec4 clip = view.Row.ViewProjection * vec4(world, 1.0);
 	vec2 ndc = clip.xy / max(clip.w, 1e-6);
 	return vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
 }
@@ -72,7 +72,7 @@ float SceneDepthAt(vec2 uv) {
 }
 
 vec3 SkyAlong(vec3 direction) {
-	if (view.Images.x < 0.5) return view.Ambient.rgb * mix(1.0, 1.6, clamp(direction.y, 0.0, 1.0));
+	if (view.Row.Images.x < 0.5) return view.Row.Ambient.rgb * mix(1.0, 1.6, clamp(direction.y, 0.0, 1.0));
 	// The sky pass's equirect lookup.
 	vec2 uv = vec2(atan(direction.x, direction.z) / 6.2831853 + 0.5,
 		asin(clamp(direction.y, -1.0, 1.0)) / -3.14159265 + 0.5);
@@ -95,12 +95,12 @@ vec3 ReflectedAlong(vec3 from, vec3 ray, float distance) {
 		float travelled = before + reach;
 		vec3 at = from + lifted * travelled;
 		float axial = AxialDepth(at);
-		if (axial <= view.Screen.w) break;
+		if (axial <= view.Row.Screen.w) break;
 		vec2 uv = ScreenUv(at);
 		if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) break;
 		float solid = SceneDepthAt(uv);
 		// A long last step can pass the far plane, which is still open sky.
-		if (solid < axial && solid < view.Screen.z * 0.99) {
+		if (solid < axial && solid < view.Row.Screen.z * 0.99) {
 			// Halve the last step to find where it went behind.
 			float near = before, far = travelled;
 			for (int turn = 0; turn < 5; turn++) {
@@ -145,10 +145,10 @@ vec3 Reflected(vec3 from, vec3 mirror, float distance, float spread) {
 float Carried(vec2 place, vec2 flow, float scale) {
 	float total = 0.0;
 	for (int layer = 0; layer < 2; layer++) {
-		float age = fract(view.Eye.w * 0.375 + 0.5 * float(layer));
+		float age = fract(view.Row.Eye.w * 0.375 + 0.5 * float(layer));
 		vec2 at = (place - flow * (age - 0.5) * 2.6666667) * scale;
-		float grain = LookNoise(vec3(at, float(layer) * 17.0 + view.Eye.w * 0.25)) * 0.6 +
-					  LookNoise(vec3(at * 2.7, float(layer) * 31.0 - view.Eye.w * 0.375)) * 0.4;
+		float grain = LookNoise(vec3(at, float(layer) * 17.0 + view.Row.Eye.w * 0.25)) * 0.6 +
+					  LookNoise(vec3(at * 2.7, float(layer) * 31.0 - view.Row.Eye.w * 0.375)) * 0.4;
 		total += grain * (1.0 - abs(2.0 * age - 1.0));
 	}
 	return total;
@@ -162,7 +162,7 @@ float FoamOver(float cover, float grain) {
 // Foam round moving bodies and behind them.
 float WakeCover(vec2 place) {
 	float cover = 0.0;
-	int count = int(view.Wind.z);
+	int count = int(view.Row.Wind.z);
 	for (int index = 0; index < count; index++) {
 		WaterWake wake = wakes.Row[index];
 		vec2 offset = place - wake.Place.xz;
@@ -192,37 +192,37 @@ float WakeCover(vec2 place) {
 }
 
 void main() {
-	vec2 uv = gl_FragCoord.xy * view.Screen.xy;
-	int kind = int(body.Extent.w);
+	vec2 uv = gl_FragCoord.xy * view.Row.Screen.xy;
+	int kind = int(body.Row.Extent.w);
 	if ((kind == WATER_RECTANGLE || kind == WATER_ELLIPSE) &&
-		WaterEdge(body, WaterToLocal(body, inRest)) < -0.01)
+		WaterEdge(body.Row, WaterToLocal(body.Row, inRest)) < -0.01)
 		discard;
 	if (kind == WATER_CELLS && (inWater.y < 1e-3 || inWater.x > 0.999)) discard;
 
-	float shown = kind == WATER_RIVER ? 1.0 - WaterJoined(body, vec3(inRest.x, inWater.z, inRest.y), inWater.x) : 1.0;
+	float shown = kind == WATER_RIVER ? 1.0 - WaterJoined(body.Row, vec3(inRest.x, inWater.z, inRest.y), inWater.x) : 1.0;
 	if (shown < 0.004) discard;
 
-	vec3 toEye = view.Eye.xyz - inWorld;
+	vec3 toEye = view.Row.Eye.xyz - inWorld;
 	float distance_ = length(toEye);
 	vec3 eye = toEye / max(distance_, 1e-4);
 	float axial = AxialDepth(inWorld);
-	float footprint = distance_ * view.Screen.y * 1.2 / max(abs(eye.y), 0.08);
+	float footprint = distance_ * view.Row.Screen.y * 1.2 / max(abs(eye.y), 0.08);
 
-	WaterSurface wave = WaterWaves(inRest, int(body.Flow.w), inWater.x, footprint);
+	WaterSurface wave = WaterWaves(inRest, int(body.Row.Flow.w), inWater.x, footprint);
 	vec3 waveNormal = normalize(normalize(inNormal) / max(inNormal.y, 0.05) +
 		vec3(wave.Normal.x, 0.0, wave.Normal.z) / max(wave.Normal.y, 0.05));
-	bool under = dot(waveNormal, eye) < 0.0 && view.Eye.y < inWorld.y + 0.02;
+	bool under = dot(waveNormal, eye) < 0.0 && view.Row.Eye.y < inWorld.y + 0.02;
 
 	vec2 flow = inFlow.xz;
-	vec3 normal = WaterMicroNormal(inWorld, waveNormal, flow, view.Wind.xy, view.Images.y, view.Eye.w,
-		footprint, body.Look.z * (1.0 + inFlow.w * 2.0));
+	vec3 normal = WaterMicroNormal(inWorld, waveNormal, flow, view.Row.Wind.xy, view.Row.Images.y, view.Row.Eye.w,
+		footprint, body.Row.Look.z * (1.0 + inFlow.w * 2.0));
 
-	vec3 toSun = -normalize(view.Sun.xyz);
-	float shade = DirectionalShadowVisibility(shadowImage, view.LightViewProjection, view.Shadow, inWorld,
+	vec3 toSun = -normalize(view.Row.Sun.xyz);
+	float shade = DirectionalShadowVisibility(shadowImage, view.Row.LightViewProjection, view.Row.Shadow, inWorld,
 		vec3(0.0, 1.0, 0.0), toSun);
-	vec3 sunlight = view.SunColour.rgb * shade;
+	vec3 sunlight = view.Row.SunColour.rgb * shade;
 	// Light that has gone into the water and is on its way out again.
-	vec3 within = body.Colour.rgb * (view.Ambient.rgb + sunlight * max(toSun.y, 0.0));
+	vec3 within = body.Row.Colour.rgb * (view.Row.Ambient.rgb + sunlight * max(toSun.y, 0.0));
 
 	vec3 colour;
 	if (under) {
@@ -234,16 +234,16 @@ void main() {
 			colour = within * mix(0.6, 1.0, cosine);
 		} else {
 			float bend = pow(1.0 - clamp(dot(leaving, normal), 0.0, 1.0), 5.0);
-			vec2 seen = clamp(uv + normal.xz * 0.06 * body.Look.x, vec2(0.0), vec2(1.0));
+			vec2 seen = clamp(uv + normal.xz * 0.06 * body.Row.Look.x, vec2(0.0), vec2(1.0));
 			float solid = SceneDepthAt(seen);
-			vec3 above = solid < view.Screen.z * 0.99 && solid > axial ? textureLod(sceneImage, seen, 0.0).rgb
+			vec3 above = solid < view.Row.Screen.z * 0.99 && solid > axial ? textureLod(sceneImage, seen, 0.0).rgb
 																	   : SkyAlong(leaving);
 			colour = mix(above, within, 0.02 + 0.98 * bend);
 		}
 	} else {
 		// Rain stirs the surface with rings a pixel this far off cannot hold.
-		float stirred = min(view.Images.y, 1.0) * min(body.Look.z, 1.0) * smoothstep(0.02, 0.06, footprint);
-		float spread = clamp(0.03 + 0.25 * body.Look.y + 0.05 * sqrt(footprint) + 0.06 * stirred, 0.0, 0.18);
+		float stirred = min(view.Row.Images.y, 1.0) * min(body.Row.Look.z, 1.0) * smoothstep(0.02, 0.06, footprint);
+		float spread = clamp(0.03 + 0.25 * body.Row.Look.y + 0.05 * sqrt(footprint) + 0.06 * stirred, 0.0, 0.18);
 		float lit = max(dot(normal, eye), 0.03);
 		// The mean over those slopes, by Bruneton's fit for a rough sea. A smooth
 		// one would draw a bright line along every crest seen edge on.
@@ -252,7 +252,7 @@ void main() {
 		// What is behind, unbent first to know how far the bend may go.
 		float straight = SceneDepthAt(uv);
 		float behind = max(straight - axial, 0.0);
-		vec2 bend = normal.xz * body.Look.x * 0.12 * min(behind, 2.0) / (1.0 + axial * 0.12);
+		vec2 bend = normal.xz * body.Row.Look.x * 0.12 * min(behind, 2.0) / (1.0 + axial * 0.12);
 		vec2 seen = clamp(uv + bend, vec2(0.001), vec2(0.999));
 		float solid = SceneDepthAt(seen);
 		if (solid < axial) {
@@ -260,12 +260,12 @@ void main() {
 			seen = uv;
 			solid = straight;
 		}
-		bool open = solid >= view.Screen.z * 0.99;
+		bool open = solid >= view.Row.Screen.z * 0.99;
 		float thickness = open ? DEEPEST : (solid - axial) * distance_ / max(axial, 1e-4);
-		vec3 bed = WorldAtLinearDepth(view.InverseViewProjection, view.CameraDepth, seen, solid);
+		vec3 bed = WorldAtLinearDepth(view.Row.InverseViewProjection, view.Row.CameraDepth, seen, solid);
 		float below = open ? DEEPEST : max(inWorld.y - bed.y, 0.0);
-		vec3 passed = exp(-body.Absorption.rgb * (thickness + 0.5 * below));
-		float scattered = 1.0 - exp(-body.Colour.a * thickness);
+		vec3 passed = exp(-body.Row.Absorption.rgb * (thickness + 0.5 * below));
+		float scattered = 1.0 - exp(-body.Row.Colour.a * thickness);
 		vec3 through = open ? vec3(0.0) : textureLod(sceneImage, seen, 0.0).rgb * passed;
 		through = through * (1.0 - scattered) + within * scattered;
 
@@ -273,7 +273,7 @@ void main() {
 		colour = mix(through, reflected, fresnel);
 
 		// The sun's glitter: ripples a pixel cannot hold spread it instead.
-		float roughness = clamp(body.Look.y + 0.02 * sqrt(footprint) + inFlow.w * 0.25 + 0.15 * stirred, 0.03, 0.6);
+		float roughness = clamp(body.Row.Look.y + 0.02 * sqrt(footprint) + inFlow.w * 0.25 + 0.15 * stirred, 0.03, 0.6);
 		vec3 halfway = normalize(eye + toSun);
 		float alpha = roughness * roughness;
 		float squared = alpha * alpha;
@@ -285,17 +285,17 @@ void main() {
 
 		// Foam: where the bed is close, where crests crowd, where it runs steep,
 		// and round what moves in it.
-		float shoreDepth = straight >= view.Screen.z * 0.99
+		float shoreDepth = straight >= view.Row.Screen.z * 0.99
 							   ? DEEPEST
-							   : inWorld.y - WorldAtLinearDepth(view.InverseViewProjection, view.CameraDepth, uv, straight).y;
-		float lap = 0.75 + 0.25 * sin(view.Eye.w * 1.1780972 + inWorld.x * 0.35 + inWorld.z * 0.27);
-		float shore = body.Foam.a > 0.0
-						  ? (1.0 - smoothstep(0.0, body.Foam.a * lap, shoreDepth)) * step(0.0, shoreDepth) * 0.6
+							   : inWorld.y - WorldAtLinearDepth(view.Row.InverseViewProjection, view.Row.CameraDepth, uv, straight).y;
+		float lap = 0.75 + 0.25 * sin(view.Row.Eye.w * 1.1780972 + inWorld.x * 0.35 + inWorld.z * 0.27);
+		float shore = body.Row.Foam.a > 0.0
+						  ? (1.0 - smoothstep(0.0, body.Row.Foam.a * lap, shoreDepth)) * step(0.0, shoreDepth) * 0.6
 						  : 0.0;
 		float crest = smoothstep(0.32, 0.7, wave.Crowding) * inWater.x;
 		float cover = max(max(shore, crest), WakeCover(inWorld.xz));
-		float foam = FoamOver(clamp(cover * body.Absorption.a, 0.0, 1.0), Carried(inWorld.xz, flow, 2.2));
-		vec3 white = body.Foam.rgb * (view.Ambient.rgb + sunlight * max(dot(waveNormal, toSun), 0.0));
+		float foam = FoamOver(clamp(cover * body.Row.Absorption.a, 0.0, 1.0), Carried(inWorld.xz, flow, 2.2));
+		vec3 white = body.Row.Foam.rgb * (view.Row.Ambient.rgb + sunlight * max(dot(waveNormal, toSun), 0.0));
 		if (inFlow.w > 0.0) {
 			// Streaks drawn out along the fall, thin enough between them to see
 			// the water behind, and shaded so the sheet is not one flat white.
@@ -303,13 +303,13 @@ void main() {
 			vec2 level = normalize(vec2(-along.z, along.x) + vec2(1e-6, 0.0));
 			vec2 streak = vec2(dot(inWorld, along) * 0.35, dot(inWorld.xz, level) * 3.0);
 			float grain = Carried(streak, vec2(length(inFlow.xyz) * 0.35, 0.0), 1.5);
-			foam = max(foam, FoamOver(clamp(inFlow.w * body.Absorption.a * 0.72, 0.0, 1.0), grain));
+			foam = max(foam, FoamOver(clamp(inFlow.w * body.Row.Absorption.a * 0.72, 0.0, 1.0), grain));
 			white *= mix(1.0, smoothstep(0.15, 0.7, grain) * 0.45 + 0.55, inFlow.w);
 		}
 		colour = mix(colour, white, clamp(foam, 0.0, 1.0) * 0.92);
 	}
 
-	float haze = clamp((distance_ - view.Fog.x) / max(view.Fog.y - view.Fog.x, 0.0001), 0.0, 1.0);
-	outColour = vec4(mix(colour, view.FogColour.rgb, haze), shown);
+	float haze = clamp((distance_ - view.Row.Fog.x) / max(view.Row.Fog.y - view.Row.Fog.x, 0.0001), 0.0, 1.0);
+	outColour = vec4(mix(colour, view.Row.FogColour.rgb, haze), shown);
 	outDepth = axial;
 }

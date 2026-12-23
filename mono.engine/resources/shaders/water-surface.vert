@@ -17,11 +17,11 @@ layout(std430, set = 0, binding = 1) readonly buffer Cells {
 } cells;
 
 layout(set = 1, binding = 0) uniform View {
-	WaterView view;
-};
+	WaterView Row;
+} view;
 layout(set = 1, binding = 1) uniform Body {
-	WaterBodyRow body;
-};
+	WaterBodyRow Row;
+} body;
 layout(set = 1, binding = 2) uniform Waves {
 	WaterWaveRow Row[WATER_MAXIMUM_WAVES];
 } waves;
@@ -58,16 +58,16 @@ vec2 CornerOf(int corner) {
 }
 
 vec4 CellAt(ivec2 at) {
-	ivec2 size = ivec2(body.Rows.xy);
+	ivec2 size = ivec2(body.Row.Rows.xy);
 	at = clamp(at, ivec2(0), size - 1);
-	return cells.Row[int(body.Rows.w) + at.y * size.x + at.x];
+	return cells.Row[int(body.Row.Rows.w) + at.y * size.x + at.x];
 }
 
 void main() {
-	int kind = int(body.Extent.w);
+	int kind = int(body.Row.Extent.w);
 	vec2 rest;
-	float surface = body.Place.y, depth = body.Place.w, fade = 1.0, spacing = 0.0, white = 0.0;
-	vec3 flow = body.Flow.xyz;
+	float surface = body.Row.Place.y, depth = body.Row.Place.w, fade = 1.0, spacing = 0.0, white = 0.0;
+	vec3 flow = body.Row.Flow.xyz;
 	outNormal = vec3(0.0, 1.0, 0.0);
 	if (kind == WATER_RIVER) {
 		int quad = gl_VertexIndex / 6;
@@ -75,7 +75,7 @@ void main() {
 		int across = quad % RIVER_ACROSS;
 		int along = quad / RIVER_ACROSS;
 		float share = (float(along % RIVER_ALONG) + corner.y) / float(RIVER_ALONG);
-		int first = int(body.Rows.w) + along / RIVER_ALONG;
+		int first = int(body.Row.Rows.w) + along / RIVER_ALONG;
 		WaterSection a = sections.Row[first], b = sections.Row[first + 1];
 		float side = (float(across) + corner.x) / float(RIVER_ACROSS) * 2.0 - 1.0;
 		vec4 centre = mix(a.Centre, b.Centre, share);
@@ -83,17 +83,17 @@ void main() {
 		rest = centre.xz + right * side * centre.w;
 		surface = centre.y;
 		depth = mix(a.Right.z, b.Right.z, share) * (1.0 - side * side);
-		fade = WaterShoreFade(centre.w * (1.0 - abs(side)), min(body.Extent.z, centre.w));
+		fade = WaterShoreFade(centre.w * (1.0 - abs(side)), min(body.Row.Extent.z, centre.w));
 		vec3 along3 = normalize(mix(a.Along.xyz, b.Along.xyz, share));
 		outNormal = normalize(cross(vec3(right.x, 0.0, right.y), along3));
 		flow += along3 *
 				(mix(a.Right.w, b.Right.w, share) * (1.0 - 0.7 * side * side));
 		white = mix(a.Along.w, b.Along.w, share);
 	} else if (kind == WATER_CELLS) {
-		ivec2 size = ivec2(body.Rows.xy);
+		ivec2 size = ivec2(body.Row.Rows.xy);
 		int quad = gl_VertexIndex / 6;
 		ivec2 at = ivec2(quad % (size.x - 1), quad / (size.x - 1)) + ivec2(CornerOf(gl_VertexIndex % 6));
-		rest = WaterToWorld(body, (vec2(at) + 0.5) * body.Rows.z - body.Extent.xy);
+		rest = WaterToWorld(body.Row, (vec2(at) + 0.5) * body.Row.Rows.z - body.Row.Extent.xy);
 		vec4 cell = CellAt(at);
 		if (cell.y < 0.0) {
 			// Just under the lake that has it, so the two surfaces meet with no gap.
@@ -114,53 +114,53 @@ void main() {
 		} else {
 			surface = cell.x + cell.y;
 		}
-		surface += body.Place.y;
+		surface += body.Row.Place.y;
 		depth = abs(cell.y);
 		vec4 east = CellAt(at + ivec2(1, 0)), west = CellAt(at - ivec2(1, 0));
 		vec4 south = CellAt(at + ivec2(0, 1)), north = CellAt(at - ivec2(0, 1));
 		if (min(min(east.y, west.y), min(south.y, north.y)) > 1e-3) {
 			vec2 slope = vec2(east.x + east.y - west.x - west.y, south.x + south.y - north.x - north.y) /
-						 (2.0 * body.Rows.z);
-			vec2 world = body.Axes.xy * slope.x + body.Axes.zw * slope.y;
+						 (2.0 * body.Row.Rows.z);
+			vec2 world = body.Row.Axes.xy * slope.x + body.Row.Axes.zw * slope.y;
 			outNormal = normalize(vec3(-world.x, 1.0, -world.y));
 		}
-		vec2 motion = body.Axes.xy * cell.z + body.Axes.zw * cell.w;
+		vec2 motion = body.Row.Axes.xy * cell.z + body.Row.Axes.zw * cell.w;
 		flow += vec3(motion.x, 0.0, motion.y);
 		// Water that outruns its own waves is white.
 		white = smoothstep(0.8, 2.0, length(motion) / sqrt(9.81 * max(depth, 0.05)));
 		// No waves here. All the way to one is a piece another body draws.
 		fade = cell.y < 0.0 ? 1.0 : 0.0;
 	} else {
-		int side = int(body.Grid.z) + 1;
-		vec2 unit = vec2(gl_VertexIndex % side, gl_VertexIndex / side) / body.Grid.z * 2.0 - 1.0;
-		vec2 next = unit + 2.0 / body.Grid.z * mix(vec2(-1.0), vec2(1.0), lessThan(unit, vec2(0.0)));
-		vec2 local = body.Grid.xy + vec2(Stretched(unit.x, body.Stretch.xy), Stretched(unit.y, body.Stretch.zw));
-		vec2 near = body.Grid.xy + vec2(Stretched(next.x, body.Stretch.xy), Stretched(next.y, body.Stretch.zw));
+		int side = int(body.Row.Grid.z) + 1;
+		vec2 unit = vec2(gl_VertexIndex % side, gl_VertexIndex / side) / body.Row.Grid.z * 2.0 - 1.0;
+		vec2 next = unit + 2.0 / body.Row.Grid.z * mix(vec2(-1.0), vec2(1.0), lessThan(unit, vec2(0.0)));
+		vec2 local = body.Row.Grid.xy + vec2(Stretched(unit.x, body.Row.Stretch.xy), Stretched(unit.y, body.Row.Stretch.zw));
+		vec2 near = body.Row.Grid.xy + vec2(Stretched(next.x, body.Row.Stretch.xy), Stretched(next.y, body.Row.Stretch.zw));
 		spacing = max(abs(local.x - near.x), abs(local.y - near.y));
-		if (kind != WATER_OCEAN) local = clamp(local, -body.Extent.xy, body.Extent.xy);
+		if (kind != WATER_OCEAN) local = clamp(local, -body.Row.Extent.xy, body.Row.Extent.xy);
 		if (kind == WATER_ELLIPSE) {
 			// Pull the corners in, so the last vertices lie on the shore.
-			float out_ = length(local / body.Extent.xy);
+			float out_ = length(local / body.Row.Extent.xy);
 			if (out_ > 1.0) local /= out_;
 		}
-		rest = WaterToWorld(body, local);
-		fade = kind == WATER_OCEAN ? 1.0 : WaterShoreFade(max(WaterEdge(body, local), 0.0), body.Extent.z);
+		rest = WaterToWorld(body.Row, local);
+		fade = kind == WATER_OCEAN ? 1.0 : WaterShoreFade(max(WaterEdge(body.Row, local), 0.0), body.Row.Extent.z);
 	}
-	WaterSurface wave = WaterWaves(rest, int(body.Flow.w), fade, spacing);
+	WaterSurface wave = WaterWaves(rest, int(body.Row.Flow.w), fade, spacing);
 	outWorld = vec3(rest.x, surface, rest.y) + wave.Offset;
 	outRest = rest;
 	outFlow = vec4(flow, white);
 	outWater = vec3(fade, depth, surface);
-	gl_Position = view.ViewProjection * vec4(outWorld, 1.0);
+	gl_Position = view.Row.ViewProjection * vec4(outWorld, 1.0);
 	if (kind == WATER_RIVER) {
-		if (WaterNearJoin(body, vec3(rest.x, surface, rest.y), MOUTH_REACH) > 0.0) {
+		if (WaterNearJoin(body.Row, vec3(rest.x, surface, rest.y), MOUTH_REACH) > 0.0) {
 			// The mouth lies over the waves it fades into, or the two would cut
 			// through each other. Only its depth moves, toward the eye, and from
 			// before the shore, so it is clear of them by the time it is there.
-			vec3 toEye = view.Eye.xyz - outWorld;
+			vec3 toEye = view.Row.Eye.xyz - outWorld;
 			float away = max(length(toEye), 1e-3);
 			toEye *= min(MOUTH_CLEARANCE / max(abs(toEye.y) / away, 0.05), away * 0.5) / away;
-			vec4 nearer = view.ViewProjection * vec4(outWorld + toEye, 1.0);
+			vec4 nearer = view.Row.ViewProjection * vec4(outWorld + toEye, 1.0);
 			gl_Position.z = nearer.z / nearer.w * gl_Position.w;
 		}
 	}

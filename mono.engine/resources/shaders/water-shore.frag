@@ -17,11 +17,11 @@ layout(std430, set = 2, binding = 1) readonly buffer Sections {
 } sections;
 
 layout(set = 3, binding = 0) uniform View {
-	WaterView view;
-};
+	WaterView Row;
+} view;
 layout(set = 3, binding = 1) uniform Body {
-	WaterBodyRow body;
-};
+	WaterBodyRow Row;
+} body;
 
 // Metres past its edge that still water wets.
 const float WET_REACH = 1.0;
@@ -32,12 +32,12 @@ float Past(WaterSection section, vec2 place) {
 }
 
 void main() {
-	vec2 uv = gl_FragCoord.xy * view.Screen.xy;
+	vec2 uv = gl_FragCoord.xy * view.Row.Screen.xy;
 	float axial = textureLod(sceneDepth, uv, 0.0).r;
-	if (axial >= view.Screen.z * 0.99) discard;
-	vec3 world = WorldAtLinearDepth(view.InverseViewProjection, view.CameraDepth, uv, axial);
-	float surface = body.Place.y, joined = 0.0;
-	if (int(body.Extent.w) == WATER_RIVER) {
+	if (axial >= view.Row.Screen.z * 0.99) discard;
+	vec3 world = WorldAtLinearDepth(view.Row.InverseViewProjection, view.Row.CameraDepth, uv, axial);
+	float surface = body.Row.Place.y, joined = 0.0;
+	if (int(body.Row.Extent.w) == WATER_RIVER) {
 		WaterSection a = sections.Row[inPiece], b = sections.Row[inPiece + 1];
 		// Half open between the planes of its two cross-sections, which its
 		// neighbours share, so no pixel is darkened twice or left out in a bend.
@@ -49,12 +49,12 @@ void main() {
 		surface = mix(a.Centre.y, b.Centre.y, share);
 		// The lake it runs into wets its own shore, and what it wets starts on the
 		// line where this stops, so no strip between them is darkened twice.
-		joined = WaterNearJoin(body, vec3(world.x, surface, world.z), WET_REACH);
-	} else if (WaterEdge(body, WaterToLocal(body, world.xz)) < -WET_REACH) {
+		joined = WaterNearJoin(body.Row, vec3(world.x, surface, world.z), WET_REACH);
+	} else if (WaterEdge(body.Row, WaterToLocal(body.Row, world.xz)) < -WET_REACH) {
 		discard;
 	}
 	// The line wanders, as the last wave left it.
-	float band = body.Look.w * (0.7 + 0.6 * LookNoise(vec3(world.xz * 1.3, 0.0)));
+	float band = body.Row.Look.w * (0.7 + 0.6 * LookNoise(vec3(world.xz * 1.3, 0.0)));
 	float wet = 1.0 - smoothstep(band * 0.55, max(band, 1e-3), world.y - surface);
 	// What lies well under is dimmed by the water over it, and would be darkened
 	// twice where two bodies meet.

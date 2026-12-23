@@ -16,11 +16,11 @@ layout(location = 0) out vec4 outColour;
 layout(set = 2, binding = 0) uniform sampler2D sceneDepth;
 
 layout(set = 3, binding = 0) uniform View {
-	WaterView view;
-};
+	WaterView Row;
+} view;
 layout(set = 3, binding = 1) uniform Body {
-	WaterBodyRow body;
-};
+	WaterBodyRow Row;
+} body;
 layout(set = 3, binding = 2) uniform Waves {
 	WaterWaveRow Row[WATER_MAXIMUM_WAVES];
 } waves;
@@ -34,35 +34,35 @@ layout(set = 3, binding = 3) uniform Step {
 #include "engine-water.glsl"
 
 void main() {
-	vec3 lens = WorldAtHardwareDepth(view.InverseViewProjection, inUv, 0.0);
+	vec3 lens = WorldAtHardwareDepth(view.Row.InverseViewProjection, inUv, 0.0);
 	vec2 rest = lens.xz;
-	WaterSurface wave = WaterWaves(rest, int(body.Flow.w), step_.Pass.y, 0.0);
+	WaterSurface wave = WaterWaves(rest, int(body.Row.Flow.w), step_.Pass.y, 0.0);
 	// One step back from where the wave carried it.
 	rest -= wave.Offset.xz;
-	wave = WaterWaves(rest, int(body.Flow.w), step_.Pass.y, 0.0);
+	wave = WaterWaves(rest, int(body.Row.Flow.w), step_.Pass.y, 0.0);
 	float surface = step_.Pass.z + wave.Offset.y;
 	if (lens.y > surface) discard;
 
 	float axial = textureLod(sceneDepth, inUv, 0.0).r;
-	vec3 far = WorldAtLinearDepth(view.InverseViewProjection, view.CameraDepth, inUv, min(axial, view.Screen.z * 0.999));
-	vec3 ray = far - view.Eye.xyz;
+	vec3 far = WorldAtLinearDepth(view.Row.InverseViewProjection, view.Row.CameraDepth, inUv, min(axial, view.Row.Screen.z * 0.999));
+	vec3 ray = far - view.Row.Eye.xyz;
 	float travelled = length(ray);
 	ray /= max(travelled, 1e-4);
 	// The way out, where nothing drew the surface.
-	if (ray.y > 1e-4) travelled = min(travelled, max(surface - view.Eye.y, 0.0) / ray.y + 0.5);
+	if (ray.y > 1e-4) travelled = min(travelled, max(surface - view.Row.Eye.y, 0.0) / ray.y + 0.5);
 
-	vec3 passed = exp(-body.Absorption.rgb * travelled) * exp(-body.Colour.a * travelled);
+	vec3 passed = exp(-body.Row.Absorption.rgb * travelled) * exp(-body.Row.Colour.a * travelled);
 	if (step_.Pass.x < 0.5) {
 		outColour = vec4(passed, 1.0);
 		return;
 	}
-	float down = max(surface - view.Eye.y, 0.0);
-	vec3 toSun = -normalize(view.Sun.xyz);
-	vec3 reaching = exp(-body.Absorption.rgb * down * 0.6);
+	float down = max(surface - view.Row.Eye.y, 0.0);
+	vec3 toSun = -normalize(view.Row.Sun.xyz);
+	vec3 reaching = exp(-body.Row.Absorption.rgb * down * 0.6);
 	// Light comes down, so looking up is brighter.
 	float upward = 0.7 + 0.3 * ray.y + 0.8 * max(ray.y, 0.0) * max(ray.y, 0.0);
 	float glow = pow(max(dot(ray, toSun), 0.0), 8.0) * 0.6;
-	vec3 scattered = body.Colour.rgb * reaching *
-					 (view.Ambient.rgb * upward + view.SunColour.rgb * max(toSun.y, 0.0) * (upward + glow));
+	vec3 scattered = body.Row.Colour.rgb * reaching *
+					 (view.Row.Ambient.rgb * upward + view.Row.SunColour.rgb * max(toSun.y, 0.0) * (upward + glow));
 	outColour = vec4(scattered * (1.0 - passed) * 3.0, 0.0);
 }
