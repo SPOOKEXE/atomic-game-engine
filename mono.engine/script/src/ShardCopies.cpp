@@ -3,12 +3,23 @@
 #include <engine/scene/streaming/ShardGhosts.hpp>
 #include <engine/scene/streaming/WorldShard.hpp>
 #include <engine/script/EcsInstanceMethods.hpp>
+#include <engine/script/ScriptCall.hpp>
 #include <engine/script/ShardCopies.hpp>
 
 #include <algorithm>
 #include <array>
 
 namespace engine::script {
+	void RaiseUnlessHome(ScriptCall &call, std::string_view what) {
+		const auto *shard = call.World().Resource<scene::WorldShard>();
+		if (shard == nullptr || shard->IsHome()) return;
+		const std::string why =
+			std::string(what) + " the same in all shards, and '" +
+			std::string(shard->Table.NameOf(0).Text()) +
+			"' owns them. Set them there, or send that shard a message with MessagingService";
+		call.Raise(why.c_str());
+	}
+
 	std::string ShardCopyRefusal(const ecs::Store &store, ecs::Entity instance) {
 		if (scene::IsHomeService(store, instance)) {
 			const auto *shard = store.Resource<scene::WorldShard>();

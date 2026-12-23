@@ -1,3 +1,6 @@
+#include "ShardSets.hpp"
+#include "ShardTables.hpp"
+
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
@@ -23,8 +26,6 @@
 #include <engine/scene/streaming/WorldShard.hpp>
 #include <engine/world/Postbox.hpp>
 
-#include "ShardSets.hpp"
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -48,7 +49,7 @@ namespace engine::scene {
 			const bool read = spilled == nullptr || spilled->Read(bytes);
 			core::ByteReader reader(bytes);
 			std::vector<ecs::Entity> roots;
-			if (!read || !store.Unshelve(reader, roots)) {
+			if (!read || !UnshelveNamed(store, reader, roots)) {
 				ENGINE_ERROR("streaming: a stored cell could not be put back and is lost");
 				return false;
 			}
@@ -1048,7 +1049,7 @@ namespace engine::scene {
 					for (const Entity root : roots[index])
 						Store.EachDescendant(root, [&](Entity) { instances++; });
 					core::ByteWriter writer;
-					if (!Store.Shelve(roots[index], writer)) {
+					if (!ShelveNamed(Store, roots[index], writer)) {
 						ENGINE_WARN(
 							"streaming: a cell holds something that cannot be stored and stays loaded"
 						);

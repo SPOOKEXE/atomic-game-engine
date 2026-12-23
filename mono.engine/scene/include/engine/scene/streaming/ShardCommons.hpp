@@ -10,7 +10,8 @@
 // told who owns it.
 //
 // A service is the same instance everywhere and stays unmarked, because each shard puts
-// its own parts in `Workspace`. Only its properties belong to the home shard.
+// its own parts in `Workspace`. Only its properties belong to the home shard, and so do
+// the tables a world has one of, such as collision groups and surfaces.
 //
 // @tier L7 · server
 

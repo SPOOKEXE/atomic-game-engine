@@ -1,5 +1,6 @@
 #include "CommonRows.hpp"
 #include "ShardSets.hpp"
+#include "ShardTables.hpp"
 
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Log.hpp>
@@ -128,7 +129,8 @@ namespace engine::scene {
 					players.push_back(std::move(copy));
 			}
 			core::ByteWriter writer;
-			const bool sealed = offer.Handles.size() <= limits::HANDLES && store.Shelve(set.Roots, writer);
+			const bool sealed =
+				offer.Handles.size() <= limits::HANDLES && ShelveNamed(store, set.Roots, writer);
 			if (sealed && writer.Size() <= limits::BYTES) {
 				offer.Payload = writer.TakeBytes();
 				used += offer.Payload.size() + offer.Handles.size() * sizeof(uint64_t);
@@ -143,7 +145,7 @@ namespace engine::scene {
 			if (sealed) {
 				core::ByteReader reader(writer.Bytes());
 				std::vector<Entity> roots;
-				if (!store.Unshelve(reader, roots)) ENGINE_ERROR("shard: a set was lost at the border");
+				if (!UnshelveNamed(store, reader, roots)) ENGINE_ERROR("shard: a set was lost at the border");
 			}
 			core::Metrics::Count("shard.crossings.refused", 1.0);
 			ENGINE_WARN_EVERY(
@@ -163,7 +165,7 @@ namespace engine::scene {
 			WithdrawInstances(store, EntitiesOf(set.Handles));
 			core::ByteReader reader(set.Bytes);
 			std::vector<Entity> roots;
-			if (!store.Unshelve(reader, roots)) ENGINE_ERROR("shard: a set was lost at the border");
+			if (!UnshelveNamed(store, reader, roots)) ENGINE_ERROR("shard: a set was lost at the border");
 		}
 	}
 
@@ -185,7 +187,7 @@ namespace engine::scene {
 			ExpectInstances(store, handles);
 			core::ByteReader reader(transfer.Payload);
 			std::vector<Entity> roots;
-			if (!store.Unshelve(reader, roots)) {
+			if (!UnshelveNamed(store, reader, roots)) {
 				ForgetInstances(store, handles);
 				return false;
 			}
@@ -227,7 +229,9 @@ namespace engine::scene {
 		scratch.CreateAt(handles);
 		core::ByteReader reader(offer.Payload);
 		std::vector<Entity> roots;
-		if (!scratch.Unshelve(reader, roots) || !reader.AtEnd()) return false;
+		if (!scratch.Unshelve(reader, roots)) return false;
+		const auto names = ReadBitNames(reader);
+		if (!names || !names->Known || !reader.AtEnd()) return false;
 		if (!std::all_of(handles.begin(), handles.end(), [&](Entity handle) {
 				return scratch.ClassOf(handle).IsValid();
 			}))

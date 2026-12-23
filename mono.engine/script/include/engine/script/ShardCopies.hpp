@@ -15,6 +15,8 @@
 #include <string_view>
 
 namespace engine::script {
+	class ScriptCall;
+
 	// Why a script may not write `instance`, for an error message.
 	//
 	// @return Empty for what this world owns, which is everything in a world that is not
@@ -23,4 +25,9 @@ namespace engine::script {
 
 	// The same for calling a method on it. Methods that only read are allowed.
 	std::string ShardCopyRefusal(const ecs::Store &store, ecs::Entity instance, std::string_view method);
+
+	// Raises in a shard that is not the home one, for a table the whole world shares.
+	//
+	// @param what Its name and a verb, such as "collision groups are".
+	void RaiseUnlessHome(ScriptCall &call, std::string_view what);
 }

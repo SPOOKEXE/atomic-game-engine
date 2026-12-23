@@ -1,5 +1,6 @@
 #include "CommonRows.hpp"
 #include "ShardSets.hpp"
+#include "ShardTables.hpp"
 
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Log.hpp>
@@ -43,7 +44,7 @@ namespace engine::scene {
 		namespace limits = shard_ghost_limits;
 
 		constexpr std::string_view CHANNEL = "scene.ghosts";
-		constexpr uint8_t GHOST_VERSION = 1;
+		constexpr uint8_t GHOST_VERSION = 2;
 		// Ticks between two looks at what is within the margin, and before a subtree that
 		// was sent is compared with what it has become.
 		constexpr uint64_t LOOK_TICKS = 4;
@@ -222,11 +223,21 @@ namespace engine::scene {
 			for (size_t at = 1; at < rows.size(); at++)
 				if (!scratch.SetParent(rows[at], store.ParentOf(rows[at]))) return false;
 			scratch.SetResource(ecs::SelectAttributes(store, rows));
-			return scratch.Shelve({rows.data(), 1}, writer);
+			const BitNames names = NamesOfBits(scratch, rows, store);
+			if (!scratch.Shelve({rows.data(), 1}, writer)) return false;
+			WriteBitNames(writer, names);
+			return true;
 		}
 
 		// Reads a copy into a world of its own, so what is wrong with it shows there.
-		bool ReadTree(std::span<const std::byte> bytes, ecs::Store &scratch, const std::vector<Entity> &rows) {
+		//
+		// @param store Who numbers the bits.
+		bool ReadTree(
+			ecs::Store &store,
+			std::span<const std::byte> bytes,
+			ecs::Store &scratch,
+			const std::vector<Entity> &rows
+		) {
 			if (std::any_of(rows.begin(), rows.end(), [](Entity row) {
 					return row == NULL_ENTITY || ecs::Store::IsPredicted(row);
 				}))
@@ -235,14 +246,17 @@ namespace engine::scene {
 			scratch.CreateAt(rows);
 			core::ByteReader reader(bytes);
 			std::vector<Entity> roots;
-			if (!scratch.Unshelve(reader, roots) || !reader.AtEnd() || roots.size() != 1 ||
-				roots.front() != rows.front())
+			if (!scratch.Unshelve(reader, roots) || roots.size() != 1 || roots.front() != rows.front())
 				return false;
-			if (!std::all_of(rows.begin(), rows.end(), [&](Entity row) {
-					return scratch.ClassOf(row).IsValid();
-				}))
+			const auto names = ReadBitNames(reader);
+			if (!names || !names->Known || !reader.AtEnd()) return false;
+			if (!std::all_of(
+					rows.begin(), rows.end(), [&](Entity row) { return scratch.ClassOf(row).IsValid(); }
+				) ||
+				!HasSoundBodies(scratch))
 				return false;
-			return HasSoundBodies(scratch);
+			NumberBits(scratch, rows, *names, store);
+			return true;
 		}
 
 		bool SameValue(const ecs::TypeDescriptor &type, const void *left, const void *right) {
@@ -332,6 +346,7 @@ namespace engine::scene {
 			if (!store.HasResource<ShardNeighbours>()) store.SetResource(ShardNeighbours{});
 			TrackCommons(store);
 			shard = store.Resource<WorldShard>();
+			const uint64_t tables = shard->IsHome() ? 0 : PrintOfHomeTables(WriteHomeTables(store));
 			const auto &sources = store.Resource<ShardNeighbours>()->Sources;
 			for (uint32_t other = 0; other < shard->Table.ShardCount(); other++) {
 				if (!Speak(*shard, shard->Shard, other, space, margin)) continue;
@@ -349,6 +364,7 @@ namespace engine::scene {
 				writer.WriteUInt8(GHOST_VERSION);
 				writer.WriteUInt32(at.Run);
 				writer.WriteUInt64(at.Sequence);
+				writer.WriteUInt64(other == 0 ? tables : 0);
 				writer.WriteUInt32(static_cast<uint32_t>(near.size()));
 				for (const world::InterestSource *source : near)
 					WriteVisitor(writer, *source);
@@ -411,6 +427,7 @@ namespace engine::scene {
 			const uint8_t version = asked.ReadUInt8();
 			const uint32_t run = asked.ReadUInt32();
 			const Mark at{run, asked.ReadUInt64()};
+			const uint64_t knows = asked.ReadUInt64();
 			const uint32_t visitors = asked.ReadUInt32();
 			if (asked.Failed() || version != GHOST_VERSION || visitors > limits::VISITORS ||
 				asked.Remaining() != visitors * VISITOR_BYTES)
@@ -450,6 +467,23 @@ namespace engine::scene {
 			const world::CellSpace space = StreamingSpaceOf(store);
 			size_t room = ShareOf(*shard, space, MarginOf(StreamingSettingsOf(store)));
 			room -= std::min<size_t>(room, 1024);
+			const auto spend = [&room](size_t bytes) {
+				if (bytes > room) return false;
+				room -= bytes;
+				return true;
+			};
+			// It says which ones it has, so one that lost some is told again.
+			std::vector<std::byte> tables;
+			if (shard->IsHome()) tables = WriteHomeTables(store);
+			if (tables.empty() || PrintOfHomeTables(tables) == knows) {
+				tables.clear();
+			} else if (!spend(tables.size())) {
+				ENGINE_WARN_EVERY(
+					30.0,
+					"shard: there are too many surfaces and contact rules for the other shards to have them"
+				);
+				tables.clear();
+			}
 			// Half at most, and always the same, so what fits does not depend on the ghosts.
 			core::ByteWriter commons;
 			const bool speaks = shard->IsHome() || *other == 0;
@@ -459,11 +493,6 @@ namespace engine::scene {
 				ServeCommons(store, *shard, *other, reader.Commons, half, commons);
 				room -= before - half;
 			}
-			const auto spend = [&room](size_t bytes) {
-				if (bytes > room) return false;
-				room -= bytes;
-				return true;
-			};
 
 			// What is gone from here or is too far by now.
 			std::unordered_set<uint64_t> near;
@@ -578,6 +607,8 @@ namespace engine::scene {
 			writer.WriteRaw(copies.Bytes().data(), copies.Size());
 			writer.WriteUInt8(speaks ? 1 : 0);
 			writer.WriteRaw(commons.Bytes().data(), commons.Size());
+			writer.WriteUInt32(static_cast<uint32_t>(tables.size()));
+			writer.WriteRaw(tables.data(), tables.size());
 			payload = writer.TakeBytes();
 			core::Metrics::Count("shard.ghosts.bytes", static_cast<double>(payload.size()));
 			core::Metrics::Count("shard.ghosts.poses", posed);
@@ -608,6 +639,8 @@ namespace engine::scene {
 			std::vector<GhostPose> Poses;
 			std::vector<GhostCopy> Copies;
 			std::optional<CommonAnswer> Commons;
+			// Empty when this shard has the same.
+			std::span<const std::byte> Tables;
 		};
 
 		// The whole answer is read before any of it is used.
@@ -667,7 +700,9 @@ namespace engine::scene {
 				answer.Commons = ReadCommons(reader, payload);
 				if (!answer.Commons) return std::nullopt;
 			}
-			if (!reader.AtEnd()) return std::nullopt;
+			const uint32_t tables = reader.ReadUInt32();
+			if (reader.Failed() || tables != reader.Remaining()) return std::nullopt;
+			answer.Tables = payload.last(tables);
 			return answer;
 		}
 
@@ -745,7 +780,7 @@ namespace engine::scene {
 		Entity Place(ecs::Store &store, const GhostCopy &copy, uint32_t owner) {
 			ecs::Store scratch("shard-ghost");
 			const std::vector<Entity> &rows = copy.Rows;
-			if (!ReadTree(copy.Bytes, scratch, rows)) return NULL_ENTITY;
+			if (!ReadTree(store, copy.Bytes, scratch, rows)) return NULL_ENTITY;
 			const auto here = [&](Entity row) { return store.Alive(row) && store.ClassOf(row).IsValid(); };
 			for (const Entity row : rows)
 				if (const auto *ghost = store.Get<ShardGhost>(row);
@@ -777,7 +812,7 @@ namespace engine::scene {
 				store.CreateAt(missing);
 				core::ByteReader reader(copy.Bytes);
 				std::vector<Entity> roots;
-				if (!store.Unshelve(reader, roots)) {
+				if (!UnshelveNamed(store, reader, roots)) {
 					ForgetInstances(store, rows);
 					return NULL_ENTITY;
 				}
@@ -869,6 +904,12 @@ namespace engine::scene {
 					source.At = {};
 					keep();
 					continue;
+				}
+				// First, as they say what the rest means.
+				if (!answer->Tables.empty() &&
+					(*owner != 0 || shard->IsHome() || !TakeHomeTables(store, answer->Tables))) {
+					core::Metrics::Count("shard.tables.invalid", 1.0);
+					ENGINE_WARN_EVERY(10.0, "shard: tables from '{}' were refused", name);
 				}
 				if (answer->Begins) {
 					source.Stale.clear();

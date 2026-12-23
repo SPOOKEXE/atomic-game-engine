@@ -502,7 +502,23 @@ until then. So a floor may be cut exactly at the border, which 2b could not do.
   never for a crossing. The shard a player leaves keeps a copy of the row in the same tick,
   so nobody's list misses them. Who dials the home shard and has their spawn in another
   one is no player until they are there, so that is one join too.
-- **Services** are the same instance everywhere. Their properties belong to the home shard.
+- **Services** are the same instance everywhere. Their properties belong to the home shard,
+  and so do those of `Workspace`.
+- **Tags go by name.** A mask is bits of one shard's `TagTable`, and each shard gives a new
+  tag its next bit. So what leaves a store carries the names of its bits, and the bits are
+  numbered again where it arrives: crossings, copies, rows outside cells and stored cells.
+  The last one was a fault in a whole world too: a full table gave the bit of a tag that
+  only a stored cell had to another name.
+- **Other tables belong to the home shard.** Collision groups, surfaces and contact rules,
+  gravity, fall height, mirror limits, destruction limits and character fidelity. A shard
+  says which ones it has and is told when they are not the same, so one that went back in
+  time is put right. What crosses names its collision group too, because it may be there
+  before the table.
+- **Checked and right as they are:** `effects.EmitterSlot` is written empty, change marks
+  stay behind, region and body numbers come from a range of each shard, weather layer keys
+  are hashes of a name, `ParameterMask`, `GpuParticleField.Layers`, `RagdollBody.Index` and
+  `WormholeFramePiece.Index` count within the asset or the instance, and decals, surfaces,
+  materials, clips and collision shapes are held by name.
 - **RemoteEvents and RemoteFunctions** go to every shard, and one without a handler drops
   the call. What a server script sends goes to the shard that has the player. Both pass
   the home shard, a tick for each step, in order for each player. At most 4,096 calls wait
@@ -528,6 +544,13 @@ What a script author meets:
 - A shard knows the enabled spawns the world was loaded with, of all shards. What a script
   changes of one, or makes, is known only where that spawn is.
 - A `BindableEvent` stays in its shard.
+- A `RemoteEvent` from a script of another shard can come to a client 1 to 3 ticks before the
+  copy of a part made in the same tick. The part is nil in it then
+  ([SCRIPT_REMOTE_EVENTS](../engine/SCRIPT_REMOTE_EVENTS.md)).
+- Collision groups, surfaces, contact rules and the settings of `Workspace` are set by a
+  script outside cells. In a cell of another shard it raises. Any script may use a new tag.
+- `PhysicsService:SetPartsCollidable` and attributes on `game` are known only in the shard
+  that set them, and the first is forgotten when a part changes shard.
 
 ## Phases
 

@@ -2,6 +2,7 @@
 // those of a stored cell, so all that is new is who has them.
 
 #include "ShardSets.hpp"
+#include "ShardTables.hpp"
 
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Log.hpp>
@@ -30,12 +31,12 @@ namespace engine::scene {
 		using ecs::NULL_ENTITY;
 
 		constexpr uint32_t CELL_MAGIC = 0x4C4C4543; // "CELL"
-		constexpr uint16_t CELL_VERSION = 1;
+		constexpr uint16_t CELL_VERSION = 2;
 
 		struct SealedCell {
 			// Where the world's zero was when it was stored.
 			std::array<double, 3> Origin{};
-			// `Store::Shelve` bytes. Empty for a cell with nothing in it.
+			// `ShelveNamed` bytes. Empty for a cell with nothing in it.
 			std::span<const std::byte> Contents;
 			std::vector<Entity> Instances;
 		};
@@ -163,7 +164,9 @@ namespace engine::scene {
 		scratch.CreateAt(cell->Instances);
 		core::ByteReader reader(cell->Contents);
 		std::vector<Entity> roots;
-		if (!scratch.Unshelve(reader, roots) || !reader.AtEnd()) return false;
+		if (!scratch.Unshelve(reader, roots)) return false;
+		const auto names = ReadBitNames(reader);
+		if (!names || !names->Known || !reader.AtEnd()) return false;
 		return std::ranges::all_of(
 				   cell->Instances, [&](Entity instance) { return scratch.ClassOf(instance).IsValid(); }
 			   ) &&

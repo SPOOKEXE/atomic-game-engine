@@ -1,5 +1,6 @@
 #include "CommonRows.hpp"
 #include "ShardSets.hpp"
+#include "ShardTables.hpp"
 
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Log.hpp>
@@ -283,23 +284,38 @@ namespace engine::scene {
 				scratch.Set(row, BLANK);
 			}
 			scratch.SetResource(ecs::SelectAttributes(store, rows));
-			return scratch.Shelve(rows, writer);
+			const BitNames names = NamesOfBits(scratch, rows, store);
+			if (!scratch.Shelve(rows, writer)) return false;
+			WriteBitNames(writer, names);
+			return true;
 		}
 
 		// Everything of a batch is read into a world of its own before any of it is used.
-		bool
-		ReadRows(std::span<const std::byte> bytes, const std::vector<Entity> &rows, ecs::Store &scratch) {
+		//
+		// @param store Who numbers the bits.
+		bool ReadRows(
+			ecs::Store &store,
+			std::span<const std::byte> bytes,
+			const std::vector<Entity> &rows,
+			ecs::Store &scratch
+		) {
 			(void)scratch.SplitHandles(0);
 			scratch.CreateAt(rows);
 			core::ByteReader reader(bytes);
 			std::vector<Entity> roots;
-			if (!scratch.Unshelve(reader, roots) || !reader.AtEnd() || roots.size() != rows.size())
+			if (!scratch.Unshelve(reader, roots) || roots.size() != rows.size()) return false;
+			const auto names = ReadBitNames(reader);
+			if (!names || !names->Known || !reader.AtEnd()) return false;
+			if (!std::ranges::all_of(
+					rows,
+					[&](Entity row) {
+						return scratch.ClassOf(row).IsValid() && scratch.ParentOf(row) == NULL_ENTITY;
+					}
+				) ||
+				!HasSoundBodies(scratch))
 				return false;
-			if (!std::ranges::all_of(rows, [&](Entity row) {
-					return scratch.ClassOf(row).IsValid() && scratch.ParentOf(row) == NULL_ENTITY;
-				}))
-				return false;
-			return HasSoundBodies(scratch);
+			NumberBits(scratch, rows, *names, store);
+			return true;
 		}
 
 		enum class Placed : uint8_t { Done, Refused, NoParent };
@@ -468,7 +484,7 @@ namespace engine::scene {
 			for (const CommonRow &row : some)
 				rows.push_back(row.Row);
 			ecs::Store scratch("shard-common");
-			if (!ReadRows(bytes, rows, scratch)) return;
+			if (!ReadRows(store, bytes, rows, scratch)) return;
 			// As if the home shard had told of them, which it does next.
 			for (const CommonRow &row : some)
 				(void)PlaceRow(store, row, 0, scratch);
@@ -720,7 +736,7 @@ namespace engine::scene {
 			for (const CommonRow &row : batch.Rows)
 				rows.push_back(row.Row);
 			ecs::Store scratch("shard-common");
-			if (!ReadRows(batch.Bytes, rows, scratch)) {
+			if (!ReadRows(store, batch.Bytes, rows, scratch)) {
 				core::Metrics::Count("shard.commons.invalid", 1.0);
 				ENGINE_WARN_EVERY(
 					10.0, "shard: '{}' sent rows that cannot be read", shard.Table.NameOf(from).Text()
