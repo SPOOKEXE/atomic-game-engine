@@ -9,6 +9,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
 #include <assetc/Bake.hpp>
 #include <assetc/ResourcePack.hpp>
@@ -18,6 +19,9 @@
 #include <map>
 #include <miniz.h>
 #include <random>
+#include <span>
+#include <string>
+#include <vector>
 
 TEST_SUITE_ID("tools.assetc.resourcepack")
 TEST_DEPENDS("tools.assetc.bake")
@@ -209,4 +213,211 @@ TEST_CASE("a pack is read the same from a folder and a zip, and bakes", "[assetc
 	CHECK_FALSE(assetc::ImportResourcePack(raw / "stone.mat", raw, none, failure));
 	fs::create_directories(scratch.Root / "empty");
 	CHECK_FALSE(assetc::ImportResourcePack(scratch.Root / "empty", raw, none, failure));
+}
+
+namespace {
+	using Files = std::map<std::string, std::vector<std::byte>>;
+	void Lay(const fs::path &path, std::span<const std::byte> bytes) {
+		fs::create_directories(path.parent_path());
+		std::ofstream file(path, std::ios::binary);
+		file.write(reinterpret_cast<const char *>(bytes.data()), std::streamsize(bytes.size()));
+		REQUIRE(file);
+	}
+	void Zip(const fs::path &path, const Files &files) {
+		mz_zip_archive archive{};
+		REQUIRE(mz_zip_writer_init_file(&archive, path.string().c_str(), 0));
+		for (const auto &[name, bytes] : files)
+			REQUIRE(mz_zip_writer_add_mem(&archive, name.c_str(), bytes.data(), bytes.size(), 6));
+		REQUIRE(mz_zip_writer_finalize_archive(&archive));
+		REQUIRE(mz_zip_writer_end(&archive));
+	}
+	assetc::PackReport Import(const fs::path &from, const fs::path &to) {
+		assetc::PackReport report;
+		std::string failure;
+		const bool read = assetc::ImportResourcePack(from, to, report, failure);
+		INFO(failure);
+		REQUIRE(read);
+		return report;
+	}
+	// How many of the skipped lines hold both texts.
+	size_t Said(const assetc::PackReport &report, std::string_view file, std::string_view why) {
+		return size_t(std::ranges::count_if(report.Skipped, [&](const std::string &line) {
+			return line.find(file) != std::string::npos && line.find(why) != std::string::npos;
+		}));
+	}
+	std::vector<std::string> Names(const fs::path &folder) {
+		std::vector<std::string> names;
+		for (const auto &entry : fs::directory_iterator(folder))
+			names.push_back(entry.path().filename().string());
+		std::ranges::sort(names);
+		return names;
+	}
+}
+
+TEST_CASE("a pack folder's links are not followed", "[assetc][resourcepack]") {
+	Scratch scratch;
+	const fs::path pack = scratch.Root / "pack", block = pack / "assets/minecraft/textures/block";
+	const auto picture = Png(Flat(2, 2, {50, 60, 70, 255}));
+	Lay(scratch.Root / "private/photo.png", picture);
+	Lay(block / "stone.png", picture);
+	std::error_code error;
+	fs::create_symlink(scratch.Root / "private/photo.png", block / "photo.png", error);
+	if (error) SKIP("this machine does not let a test make links");
+	fs::create_directory_symlink(scratch.Root / "private", block / "album");
+	fs::create_symlink(scratch.Root / "nowhere", block / "stone_n.png");
+
+	const auto report = Import(pack, scratch.Root / "raw");
+	CHECK(report.Blocks.size() == 1);
+	CHECK(report.Skipped.size() == 3);
+	CHECK(Said(report, "photo.png", "link") == 1);
+	CHECK(Said(report, "album", "link") == 1);
+	CHECK(Said(report, "stone_n.png", "link") == 1);
+	CHECK(Names(scratch.Root / "raw") == std::vector<std::string>{"stone.mat", "stone.png"});
+}
+
+TEST_CASE("two blocks of one name are reported and the first is kept", "[assetc][resourcepack]") {
+	Scratch scratch;
+	const std::string root = "assets/minecraft/";
+	const auto shade = [](uint8_t value) { return Png(Flat(2, 2, {value, value, value, 255})); };
+	const fs::path zip = scratch.Root / "twice.zip", raw = scratch.Root / "raw";
+	Zip(zip,
+		{
+			{root + "textures/block/stone.png", shade(10)},
+			{root + "textures/block/stone_n.png", Png(Flat(2, 2, {128, 128, 255, 255}))},
+			// Its colour would replace the normal map of stone.
+			{root + "textures/block/stone_normal.png", shade(20)},
+			{root + "textures/block/a/b.png", shade(30)},
+			{root + "textures/block/a_b.png", shade(40)},
+			{root + "textures/block/dirt.png", shade(50)},
+			{root + "textures/blocks/dirt.png", shade(60)},
+			{root + "textures/block/Sand.png", shade(70)},
+			{root + "textures/block/sand.png", shade(80)},
+			{root + "mcpatcher/ctm/wool/1.png", shade(90)},
+			{root + "optifine/ctm/wool/1.png", shade(100)},
+		});
+	const auto report = Import(zip, raw);
+	CHECK(report.Blocks.size() == 5);
+	CHECK(report.Skipped.size() == 5);
+	CHECK(Said(report, "block/stone_normal.png", "stone_normal.png") == 1);
+	CHECK(Said(report, "block/a_b.png", "already") == 1);
+	CHECK(Said(report, "blocks/dirt.png", "already") == 1);
+	CHECK(Said(report, "block/sand.png", "already") == 1);
+	CHECK(Said(report, "optifine/ctm/wool/1.png", "already") == 1);
+	CHECK(At(Image(raw / "a_b.png"))[0] == 30);
+	CHECK(At(Image(raw / "dirt.png"))[0] == 50);
+	CHECK(At(Image(raw / "wool_1.png"))[0] == 90);
+	// Still the normal map, and no material of its own.
+	CHECK(At(Image(raw / "stone_normal.png"))[2] == 255);
+	CHECK_FALSE(fs::exists(raw / "stone_normal.mat"));
+}
+
+TEST_CASE("a pack's sizes and names are checked before they are used", "[assetc][resourcepack]") {
+	Scratch scratch;
+	const std::string block = "assets/minecraft/textures/block/";
+	const auto small = Png(Flat(2, 2, {1, 2, 3, 255}));
+	// A small file whose header claims a gigabyte of pixels.
+	auto claims = small;
+	for (const size_t at : {size_t(18), size_t(22)})
+		claims[at] = std::byte{0x40};
+	const std::vector<std::byte> animated(2, std::byte{'{'});
+	// 32 pixels wide and 600 frames long: 19200 rows, each frame small.
+	auto strip = Flat(32, 19200, {5, 5, 5, 255});
+	strip.Pixels[0] = std::byte{200};
+	std::vector<std::byte> tall;
+	std::string failure;
+	REQUIRE(
+		engine::imagecodec::EncodePng(
+			strip.Width, strip.Height, strip.Pixels, tall, failure, 1, {32, 19200, 1 << 28, 1 << 28}
+		)
+	);
+	std::string gif = "GIF89a";
+	const auto *letters = reinterpret_cast<const std::byte *>(gif.data());
+	const fs::path zip = scratch.Root / "sizes.zip", raw = scratch.Root / "raw";
+	Zip(zip,
+		{
+			{block + "stone.png", small},
+			{block + "claims.png", claims},
+			{block + "water.png", tall},
+			{block + "water.png.mcmeta", animated},
+			{block + "water_n.png", Png(Flat(4, 8, {128, 128, 255, 255}))},
+			{block + "still.png", tall},
+			{block + "other.png", std::vector<std::byte>(letters, letters + gif.size())},
+			{block + std::string(230, 'x') + ".png", small},
+			{block + "red\x1b[31m\nalert_\xff.png", {letters, letters + gif.size()}},
+		});
+	const auto report = Import(zip, raw);
+	CHECK(report.Blocks.size() == 2);
+	CHECK(Said(report, "claims.png", "wider or taller") == 1);
+	CHECK(Said(report, "still.png", "wider or taller") == 1);
+	CHECK(Said(report, "other.png", "not a PNG") == 1);
+	CHECK(Said(report, "xxxx", "longer than") == 1);
+	CHECK(Said(report, "red?[31m?alert_?.png", "not a PNG") == 1);
+	CHECK(report.Skipped.size() == 5);
+	for (const std::string &line : report.Skipped)
+		CHECK(std::ranges::all_of(line, [](char letter) { return letter >= ' ' && letter <= '~'; }));
+	// The first frame of each map, whatever its own size.
+	const auto water = Image(raw / "water.png");
+	CHECK(water.Width == 32);
+	CHECK(water.Height == 32);
+	CHECK(At(water)[0] == 200);
+	CHECK(Image(raw / "water_normal.png").Height == 4);
+	const auto named =
+		std::ranges::find_if(report.Blocks, [](const auto &row) { return row.Name == "water"; });
+	REQUIRE(named != report.Blocks.end());
+	CHECK(named->Frames == 600);
+}
+
+TEST_CASE("a pack is imported under its own name", "[assetc][resourcepack]") {
+	Scratch scratch;
+	const fs::path root = scratch.Root;
+	fs::create_directories(root / "Folder.zip/inner");
+	CHECK(assetc::ResourcePackName(root / "mosque.zip") == "mosque");
+	CHECK(assetc::ResourcePackName(root / "Mosque-v0.7.ZIP") == "Mosque-v0.7");
+	CHECK(assetc::ResourcePackName(root / "Mosque-v0.7") == "Mosque-v0.7");
+	CHECK(assetc::ResourcePackName(root / "Mosque-v0.7" / "") == "Mosque-v0.7");
+	CHECK(assetc::ResourcePackName(root / "Folder.zip") == "Folder.zip");
+	CHECK(assetc::ResourcePackName(root / "Folder.zip/inner/..") == "Folder.zip");
+	CHECK(assetc::ResourcePackName(root / "a\nb.zip") == "a_b");
+	CHECK(assetc::ResourcePackName("..") == fs::current_path().parent_path().filename().string());
+	CHECK(assetc::ResourcePackName(".") == fs::current_path().filename().string());
+	CHECK(assetc::ResourcePackName(root / ".zip").empty());
+	CHECK(assetc::ResourcePackName(root / "...zip").empty());
+	CHECK(assetc::ResourcePackName(root.root_path()).empty());
+}
+
+TEST_CASE("a newer pack takes away what the older one left", "[assetc][resourcepack]") {
+	Scratch scratch;
+	const std::string block = "assets/minecraft/textures/block/";
+	const auto grey = Png(Flat(2, 2, {90, 90, 90, 255}));
+	const auto bump = Png(Flat(2, 2, {128, 128, 255, 255}));
+	const fs::path raw = scratch.Root / "raw";
+	Zip(scratch.Root / "old.zip",
+		{{block + "stone.png", grey},
+		 {block + "stone_n.png", bump},
+		 {block + "gone.png", grey},
+		 {block + "gone_n.png", bump},
+		 {block + "gone_s.png", Png(Flat(2, 2, {9, 9, 9, 9}))}});
+	Zip(scratch.Root / "new.zip", {{block + "stone.png", grey}, {block + "sand.png", grey}});
+	CHECK(Import(scratch.Root / "old.zip", raw).Removed == 0);
+	CHECK(Import(scratch.Root / "old.zip", raw).Removed == 0);
+	const std::string own = "color = mine.png\n";
+	Lay(raw / "mine.mat", std::as_bytes(std::span(own)));
+	Lay(raw / "mine.png", grey);
+	Lay(raw / "notes.txt", grey);
+
+	// Two maps of stone, and a material with four pictures.
+	CHECK(Import(scratch.Root / "new.zip", raw).Removed == 7);
+	CHECK(
+		Names(raw) ==
+		std::vector<std::string>{
+			"mine.mat", "mine.png", "notes.txt", "sand.mat", "sand.png", "stone.mat", "stone.png"
+		}
+	);
+
+	// A pack that cannot be read takes nothing away.
+	assetc::PackReport none;
+	std::string failure;
+	Zip(scratch.Root / "bare.zip", {{"readme.txt", grey}});
+	CHECK_FALSE(assetc::ImportResourcePack(scratch.Root / "bare.zip", raw, none, failure));
+	CHECK(Names(raw).size() == 7);
 }

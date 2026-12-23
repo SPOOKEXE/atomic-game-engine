@@ -38,7 +38,7 @@ namespace assetc {
 	// Splits one block's textures. `normal` and `specular` may be empty; one that is a different
 	// size from the other is read at the larger size with nearest texels.
 	//
-	// @param colour RGBA8 pixels, as `engine::bake::ReadImage` gives them.
+	// @param colour RGBA8 pixels, top row first.
 	BlockMaps ConvertLabPbr(
 		const engine::assets::TextureData &colour,
 		const engine::assets::TextureData &normal,
@@ -61,13 +61,25 @@ namespace assetc {
 		std::vector<PackBlock> Blocks;
 		// Files that could not be used, each with why.
 		std::vector<std::string> Skipped;
+		// Files an earlier import wrote for a block or a map the pack no longer has.
+		size_t Removed = 0;
 	};
+
+	// The folder name a pack goes by: its own without `.zip`, also for `.`, `..` and a path that
+	// ends in a slash. Empty when the path names nothing, as the root of a disk does.
+	std::string ResourcePackName(const std::filesystem::path &pack);
 
 	// Reads `pack` and writes one `.mat` and its maps for each block into `output`.
 	//
 	// Block textures and connected-texture tiles are read, from every namespace in the pack. Item,
 	// entity and interface art is not. Files are never written outside `output`, whatever the
-	// archive names them.
+	// archive names them, and a link in a folder is not followed. A block whose files another one
+	// already gave is skipped, in the order of their paths. Importing over an earlier import removes
+	// what that one wrote and this one did not. It knows its own materials by their first line, so a
+	// material somebody else put there is left alone.
+	//
+	// A picture's size is read before the picture is decoded. A still one, or one frame of an animated
+	// one, may be 8192 pixels on a side.
 	//
 	// @return `false` with `failure` set when the pack cannot be opened, holds no block, or is over
 	//         a limit. Some blocks may be written by then.

@@ -305,8 +305,11 @@ int main(int argc, char **argv) {
 
 	if (const auto pack = arguments.Get("resource-pack")) {
 		const std::filesystem::path source{std::string(*pack)};
-		const std::string name =
-			source.filename().empty() ? source.parent_path().filename().string() : source.stem().string();
+		const std::string name = assetc::ResourcePackName(source);
+		if (name.empty()) {
+			ENGINE_ERROR("resource pack: {} has no name of its own to import it under", source.string());
+			return 1;
+		}
 		assetc::PackReport blocks;
 		std::string failure;
 		const bool read = assetc::ImportResourcePack(source, paths.Raw / "packs" / name, blocks, failure);
@@ -316,15 +319,25 @@ int main(int argc, char **argv) {
 			ENGINE_ERROR("resource pack: {}", failure);
 			return 1;
 		}
+		// Baking adds to its folder and never takes away, so blocks an earlier import baked would be
+		// published for ever. All of it is made again from raw/.
+		std::error_code cleared;
+		std::filesystem::remove_all(paths.Baked / "packs" / name, cleared);
+		if (cleared) {
+			ENGINE_ERROR("resource pack: cannot clear the old bake of {}: {}", name, cleared.message());
+			return 1;
+		}
 		size_t animated = 0;
 		for (const assetc::PackBlock &block : blocks.Blocks)
 			animated += block.Frames > 1 ? 1 : 0;
 		ENGINE_INFO(
-			"resource pack: {} block(s) as packs/{}/<block>.amat, {} skipped, {} animated kept as one frame",
+			"resource pack: {} block(s) as packs/{}/<block>.amat, {} skipped, {} animated kept as one frame, "
+			"{} old file(s) removed",
 			blocks.Blocks.size(),
 			name,
 			blocks.Skipped.size(),
-			animated
+			animated,
+			blocks.Removed
 		);
 	}
 

@@ -1,4 +1,3 @@
-#include <engine/bake/Image.hpp>
 #include <engine/imagecodec/Image.hpp>
 
 #include <algorithm>
@@ -12,6 +11,7 @@
 #include <memory>
 #include <miniz.h>
 #include <optional>
+#include <set>
 #include <span>
 
 namespace assetc {
@@ -22,7 +22,17 @@ namespace assetc {
 		constexpr size_t MAXIMUM_FILE = 64u * 1024u * 1024u;
 		constexpr size_t MAXIMUM_TOTAL = 2048u * 1024u * 1024u;
 		constexpr size_t MAXIMUM_FILES = 65536;
+		// Of a still picture, or of one frame of an animated one.
 		constexpr uint32_t MAXIMUM_SIDE = 8192;
+		// Decoded pixels of one file, its frames together, and of a whole pack.
+		constexpr uint64_t MAXIMUM_PIXELS = uint64_t(MAXIMUM_SIDE) * MAXIMUM_SIDE;
+		constexpr uint64_t MAXIMUM_PACK_PIXELS = 64 * MAXIMUM_PIXELS;
+		// Letters in a block's name. File systems hold 255, and a map's ending needs some.
+		constexpr size_t MAXIMUM_NAME = 200;
+		// The first line of a material this importer wrote. Only such files are ever removed.
+		constexpr std::string_view MARK = "# read from a block pack; the next import replaces it\n";
+		// The endings of the maps beside it.
+		constexpr std::array<std::string_view, 4> MAPS{".png", "_normal.png", "_pbr.png", "_emissive.png"};
 
 		double Linear(uint8_t value) {
 			const double encoded = value / 255.0;
@@ -204,6 +214,10 @@ namespace assetc {
 			bool Has(const std::string &name) const {
 				return Files.contains(name);
 			}
+			// Links in a folder. They are never followed: one may lead anywhere on this machine.
+			const std::vector<std::string> &Links() const {
+				return Linked;
+			}
 			void Each(const std::function<void(const std::string &)> &visit) const {
 				for (const auto &[name, place] : Files)
 					visit(name);
@@ -242,15 +256,20 @@ namespace assetc {
 					 );
 					 !error && walk != fs::recursive_directory_iterator();
 					 walk.increment(error)) {
-					if (!walk->is_regular_file(error)) continue;
-					if (Files.size() == MAXIMUM_FILES) {
+					const bool link = walk->is_symlink(error);
+					if (!link && !walk->is_regular_file(error)) continue;
+					if (Files.size() + Linked.size() == MAXIMUM_FILES) {
 						failure = "the pack holds more than " + std::to_string(MAXIMUM_FILES) + " files";
 						return false;
 					}
-					Files.emplace(
-						walk->path().lexically_relative(root).generic_string(),
-						Place{0, static_cast<size_t>(walk->file_size(error)), walk->path()}
-					);
+					std::string name = walk->path().lexically_relative(root).generic_string();
+					if (link)
+						Linked.push_back(std::move(name));
+					else
+						Files.emplace(
+							std::move(name),
+							Place{0, static_cast<size_t>(walk->file_size(error)), walk->path()}
+						);
 				}
 				// Each step clears the error of the file before it, so this is a folder's.
 				if (error) failure = "cannot list " + root.string() + ": " + error.message();
@@ -262,7 +281,69 @@ namespace assetc {
 			bool Archive = false;
 			size_t Total = 0;
 			std::map<std::string, Place> Files;
+			std::vector<std::string> Linked;
 		};
+
+		// The size a PNG's first chunk gives, before anything is decoded.
+		struct Extent {
+			uint32_t Width = 0, Height = 0;
+		};
+		std::optional<Extent> PngExtent(std::span<const std::byte> bytes) {
+			constexpr std::array<uint8_t, 16> HEAD{
+				0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0, 0, 13, 'I', 'H', 'D', 'R'
+			};
+			if (bytes.size() < HEAD.size() + 8 || std::memcmp(bytes.data(), HEAD.data(), HEAD.size()) != 0)
+				return std::nullopt;
+			const auto number = [&](size_t at) {
+				uint32_t value = 0;
+				for (size_t index = 0; index < 4; ++index)
+					value = value << 8 | std::to_integer<uint32_t>(bytes[at + index]);
+				return value;
+			};
+			return Extent{number(HEAD.size()), number(HEAD.size() + 4)};
+		}
+		// Whether an animated picture is a strip of square frames, one under another.
+		bool Strip(uint32_t width, uint32_t height) {
+			return width > 0 && height > width && height % width == 0;
+		}
+
+		// A pack's own text for a log: a name in an archive may hold any byte.
+		std::string Shown(std::string_view text) {
+			std::string out(text.substr(0, 512));
+			for (char &letter : out)
+				if (letter < ' ' || letter > '~') letter = '?';
+			return out;
+		}
+		// A name as a file system that ignores case sees it.
+		std::string FileKey(std::string text) {
+			for (char &letter : text)
+				if (letter >= 'A' && letter <= 'Z') letter = char(letter - 'A' + 'a');
+			return text;
+		}
+
+		// Removes what an earlier import left in `output` and this one did not write.
+		size_t RemoveLeftovers(const fs::path &output, const std::set<std::string> &written) {
+			std::vector<std::string> names;
+			std::error_code error;
+			for (fs::directory_iterator walk(output, error); !error && walk != fs::directory_iterator();
+				 walk.increment(error)) {
+				if (walk->path().extension() != ".mat") continue;
+				std::ifstream file(walk->path(), std::ios::binary);
+				std::string first(MARK.size(), '\0');
+				file.read(first.data(), std::streamsize(first.size()));
+				if (file && first == MARK) names.push_back(walk->path().stem().string());
+			}
+			size_t removed = 0;
+			const auto drop = [&](const std::string &file) {
+				if (!written.contains(FileKey(file))) removed += fs::remove(output / file, error) ? 1 : 0;
+			};
+			for (const std::string &name : names) {
+				for (const std::string_view map : MAPS)
+					drop(name + std::string(map));
+				drop(name + ".mat");
+			}
+			return removed;
+		}
 
 		// The material name of a block's colour texture, or nothing for any other file.
 		std::optional<std::string> BlockName(std::string_view path) {
@@ -321,6 +402,23 @@ namespace assetc {
 		}
 	}
 
+	std::string ResourcePackName(const fs::path &pack) {
+		std::error_code error;
+		fs::path whole = fs::absolute(pack, error).lexically_normal();
+		// A slash at the end leaves an empty last part.
+		if (!whole.has_filename()) whole = whole.parent_path();
+		std::string name = whole.filename().string();
+		constexpr std::string_view ZIP = ".zip";
+		if (FileKey(name).ends_with(ZIP) && !fs::is_directory(whole, error))
+			name.resize(name.size() - ZIP.size());
+		// It becomes a folder's name, and part of the name materials are asked for by.
+		for (char &letter : name)
+			if (static_cast<unsigned char>(letter) < ' ' || letter == 0x7f ||
+				std::string_view("/\\:*?\"<>|").find(letter) != std::string_view::npos)
+				letter = '_';
+		return name.find_first_not_of(". ") == std::string::npos ? std::string() : name;
+	}
+
 	bool ImportResourcePack(
 		const fs::path &pack, const fs::path &output, PackReport &report, std::string &failure
 	) {
@@ -329,63 +427,104 @@ namespace assetc {
 		std::error_code error;
 		fs::create_directories(output, error);
 
+		const auto skip = [&](const std::string &path, const std::string &reason) {
+			report.Skipped.push_back(Shown(path) + ": " + reason);
+		};
+		for (const std::string &link : files.Links())
+			skip(link, "a link, which is not followed");
+
 		std::vector<std::pair<std::string, std::string>> blocks;
 		files.Each([&](const std::string &path) {
-			if (auto name = BlockName(path)) blocks.emplace_back(path, std::move(*name));
+			auto name = BlockName(path);
+			if (!name) return;
+			if (name->size() > MAXIMUM_NAME)
+				skip(path, "its name is longer than " + std::to_string(MAXIMUM_NAME) + " letters");
+			else
+				blocks.emplace_back(path, std::move(*name));
 		});
+		// The files written, in small letters, since some file systems do not tell the two apart.
+		std::set<std::string> written;
+		uint64_t pixels = 0;
 		for (const auto &[path, name] : blocks) {
 			const std::string stem = path.substr(0, path.size() - 4);
+			const bool animated = files.Has(path + ".mcmeta");
+			// Reads one picture, and keeps the first frame of an animated one. Each map may have
+			// frames of its own size.
+			uint32_t frames = 1;
 			const auto read = [&](const std::string &from, TextureData &image) {
-				std::string reason;
+				const auto refuse = [&](const std::string &reason) {
+					skip(from, reason);
+					image = {};
+					return false;
+				};
 				const std::vector<std::byte> bytes = files.Read(from);
-				if (!bytes.empty() && engine::bake::ReadImage(bytes, image, reason) &&
-					image.Width <= MAXIMUM_SIDE && image.Height <= MAXIMUM_SIDE)
-					return true;
-				report.Skipped.push_back(
-					from + ": " +
-					(bytes.empty()	  ? "damaged, or over the size limit"
-					 : reason.empty() ? "wider or taller than " + std::to_string(MAXIMUM_SIDE)
-									  : reason)
-				);
-				image = {};
-				return false;
+				if (bytes.empty()) return refuse("damaged, or over the size limit");
+				const auto extent = PngExtent(bytes);
+				if (!extent) return refuse("not a PNG");
+				const auto [width, height] = *extent;
+				const bool strip = animated && Strip(width, height);
+				if (width > MAXIMUM_SIDE || (strip ? width : height) > MAXIMUM_SIDE)
+					return refuse("wider or taller than " + std::to_string(MAXIMUM_SIDE));
+				const uint64_t area = uint64_t(width) * height;
+				if (area > MAXIMUM_PIXELS) return refuse("too many frames for their size");
+				if (pixels + area > MAXIMUM_PACK_PIXELS) return refuse("the pack holds too many pixels");
+				pixels += area;
+				// The whole strip is decoded, so its height is not held to one frame's limit.
+				const engine::imagecodec::Limits limits{
+					.MaximumWidth = MAXIMUM_SIDE,
+					.MaximumHeight = height,
+					.MaximumEncodedBytes = MAXIMUM_FILE,
+					.MaximumPixelBytes = size_t(MAXIMUM_PIXELS) * 4,
+				};
+				engine::imagecodec::Image decoded;
+				std::string reason;
+				if (!engine::imagecodec::Decode(
+						bytes, engine::imagecodec::Format::Png, decoded, reason, limits
+					))
+					return refuse(Shown(reason));
+				if (strip) frames = std::max(frames, height / width);
+				image.Width = width;
+				image.Height = strip ? width : height;
+				image.Format = engine::assets::TextureFormat::RGBA8;
+				image.Pixels = std::move(decoded.Pixels);
+				image.Pixels.resize(size_t(image.Width) * image.Height * 4);
+				return true;
 			};
 			TextureData colour, normal, specular;
 			if (!read(path, colour)) continue;
 			if (files.Has(stem + "_n.png")) (void)read(stem + "_n.png", normal);
 			if (files.Has(stem + "_s.png")) (void)read(stem + "_s.png", specular);
 
-			// An animated texture is a strip of square frames. Each map is cut to its own first.
-			uint32_t frames = 1;
-			if (files.Has(path + ".mcmeta") && colour.Height > colour.Width &&
-				colour.Height % colour.Width == 0) {
-				frames = colour.Height / colour.Width;
-				for (TextureData *image : {&colour, &normal, &specular})
-					if (image->Width > 0 && image->Height > image->Width) {
-						image->Height = image->Width;
-						image->Pixels.resize(size_t(image->Width) * image->Width * 4);
-					}
-			}
-
 			const BlockMaps maps = ConvertLabPbr(colour, normal, specular);
-			std::string source = "color = " + name + ".png\n";
-			if (!WriteImage(output / (name + ".png"), maps.Colour, failure)) return false;
-			if (!maps.Normal.Pixels.empty()) {
-				if (!WriteImage(output / (name + "_normal.png"), maps.Normal, failure)) return false;
-				source += "normal = " + name + "_normal.png\n";
+			const std::array<const TextureData *, MAPS.size()> images{
+				&maps.Colour, &maps.Normal, &maps.Packed, &maps.Emissive
+			};
+			std::vector<std::string> own{name + ".mat"};
+			for (size_t map = 0; map < MAPS.size(); ++map)
+				if (!images[map]->Pixels.empty()) own.push_back(name + std::string(MAPS[map]));
+			const auto taken =
+				std::ranges::find_if(own, [&](const auto &file) { return written.contains(FileKey(file)); });
+			if (taken != own.end()) {
+				skip(path, "another block of the pack already gives " + *taken);
+				continue;
 			}
+			for (const std::string &file : own)
+				written.insert(FileKey(file));
+			for (size_t map = 0; map < MAPS.size(); ++map)
+				if (!images[map]->Pixels.empty() &&
+					!WriteImage(output / (name + std::string(MAPS[map])), *images[map], failure))
+					return false;
+
+			std::string source = std::string(MARK) + "color = " + name + ".png\n";
+			if (!maps.Normal.Pixels.empty()) source += "normal = " + name + "_normal.png\n";
 			if (!maps.Packed.Pixels.empty()) {
-				if (!WriteImage(output / (name + "_pbr.png"), maps.Packed, failure)) return false;
 				source += "packed_pbr = " + name + "_pbr.png\n";
 				source += specular.Pixels.empty() ? "packed_roughness = none\npacked_metalness = none\n"
 												  : "packed_roughness = r\npacked_metalness = b\n";
 				source += normal.Pixels.empty() ? "packed_occlusion = none\npacked_height = none\n"
 												: "packed_occlusion = g\npacked_height = a\n";
 			}
-			if (!maps.Emissive.Pixels.empty()) {
-				if (!WriteImage(output / (name + "_emissive.png"), maps.Emissive, failure)) return false;
-				source += "emissive = " + name + "_emissive.png\n";
-			}
+			if (!maps.Emissive.Pixels.empty()) source += "emissive = " + name + "_emissive.png\n";
 			if (!specular.Pixels.empty()) source += "specular = " + std::to_string(maps.Specular) + "\n";
 			// The material goes last, so one that stands has every map it names.
 			if (!Write(output / (name + ".mat"), std::as_bytes(std::span(source)))) {
@@ -408,6 +547,7 @@ namespace assetc {
 			failure = "no block texture in " + pack.string();
 			return false;
 		}
+		report.Removed = RemoveLeftovers(output, written);
 		return true;
 	}
 }

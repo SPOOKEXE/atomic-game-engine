@@ -11,8 +11,8 @@ just build contentimport
 .cache/build/dev/tools/contentimport --resource-pack ~/packs/mosque.zip --publish
 ```
 
-`--resource-pack` takes a folder or a zip. The file name becomes the name of the pack. `--publish`
-bakes and signs the result into the local content store. `--root FOLDER` uses another store.
+`--resource-pack` takes a folder or a zip. Its name, without `.zip`, becomes the name of the pack.
+`--publish` bakes and signs the result into the local content store. `--root FOLDER` uses another store.
 
 Then name a block in a material:
 
@@ -24,7 +24,19 @@ material.Parent = part
 
 The importer reads `textures/block/` of every namespace in the pack, and the numbered tiles of
 connected textures. Tile 3 of `stone` is `stone_3`. Pictures of items, entities and the interface are
-left out. A file that cannot be read is reported and skipped.
+left out.
+
+These files are reported and skipped:
+
+- a file that is not a PNG, or is damaged
+- a picture with more than 8192 pixels on a side. One frame counts for an animated picture, and all its
+  frames together may have as many pixels as one picture of 8192 by 8192.
+- a block whose files another block of the pack already gives, such as `a/b.png` and `a_b.png`
+- a block whose name is longer than 200 letters
+- a link in a folder. What it points to is not part of the pack, and `--publish` would serve it.
+
+Import a newer version under the same name to replace the older one. Files that the new version does not
+have are removed. Materials that you added to the folder yourself stay.
 
 ## What the maps become
 
