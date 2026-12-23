@@ -4,6 +4,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -216,6 +217,32 @@ TEST_CASE("floating point survives bit-for-bit, specials and NaN payloads includ
 		ByteReader reader = ReaderOver(writer);
 		REQUIRE(std::bit_cast<uint32_t>(reader.ReadFloat()) == pattern);
 	}
+}
+
+TEST_CASE("a number read within a range is always in it", "[bytes]") {
+	ByteWriter writer;
+	const std::array<double, 6> given{
+		0.25,
+		-7.0,
+		7.0,
+		std::numeric_limits<double>::infinity(),
+		-std::numeric_limits<double>::infinity(),
+		std::numeric_limits<double>::quiet_NaN()
+	};
+	const std::array<double, 6> held{0.25, 0.0, 1.0, 0.5, 0.5, 0.5};
+	for (const double value : given) {
+		writer.WriteFloat(static_cast<float>(value));
+		writer.WriteDouble(value);
+	}
+	ByteReader reader(writer.Bytes());
+	for (const double value : held) {
+		CHECK(reader.ReadFloatWithin(0.0f, 1.0f, 0.5f) == static_cast<float>(value));
+		CHECK(reader.ReadDoubleWithin(0.0, 1.0, 0.5) == value);
+	}
+	CHECK_FALSE(reader.Failed());
+	// Past the end it is the value for none, not the zero a failed read gives.
+	CHECK(reader.ReadFloatWithin(0.0f, 1.0f, 0.5f) == 0.5f);
+	CHECK(reader.Failed());
 }
 
 TEST_CASE("strings survive emptiness, nulls and length", "[bytes]") {

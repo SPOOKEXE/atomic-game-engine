@@ -54,7 +54,7 @@ state until v0.19.
 | `effects.DecalFade` | 8 | 4 | yes | . | . | . | yes | How far one projected decal has faded in and for how long it has been enabled, kept by each machine that draws it. |
 | `effects.DecalPool` | 48 | 8 | yes | . | . | . | yes | Per-world singleton holding every stamp of a projected decal, oldest first, under one hard limit. |
 | `effects.EffectEvent` | 56 | 8 | yes | . | yes | . | . | One thing a visual effect does: to which of its parts, at what time or on which particle's birth or death, how often, for how long and how many. |
-| `effects.EffectPlayback` | 32 | 8 | yes | yes | . | . | yes | Whether a visual effect plays and since which tick, sent so that every machine sees the same one. |
+| `effects.EffectPlayback` | 32 | 8 | yes | . | . | . | yes | Whether a visual effect plays and since which tick, sent so that every machine sees the same one. |
 | `effects.EffectRuns` | 168 | 8 | yes | . | . | . | yes | Per-world singleton of what each playing effect has reached on this machine, the particles it follows and the lights it holds on. |
 | `effects.EmitterSlot` | 12 | 4 | yes | . | . | . | yes | Which row of the particle pool's block table an emitter owns, kept on the emitter's own row so the per-frame passes read a column instead of a hash map. |
 | `effects.ParticleEmitter` | 1300 | 4 | yes | . | yes | . | . | The authored settings of one particle emitter: size, colour, transparency and squash over a particle's life, the spawn shape and rate, and the material and flipbook facts. |
