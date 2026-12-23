@@ -36,6 +36,7 @@
 #include <cstring>
 #include <limits>
 #include <map>
+#include <numeric>
 #include <sstream>
 
 TEST_SUITE_ID("engine.render.fixtures")
@@ -2945,6 +2946,243 @@ TEST_CASE("a floor keeps its stripes at a low angle, streamed or not", "[render]
 	CHECK(streamed.Level > 0);
 	// Near the edges of the picture a read could use a level a little finer than depth asks for.
 	CHECK(most <= 2);
+}
+
+namespace {
+	// Flat ground seen from straight above, drawn by a Surface that calls engine/ground with two
+	// materials, the first of them bumps whose colour is their height. `show` 0 is the colour and 1 the
+	// normal; 3 and 2 are the same from the maps alone, read as any normal map is.
+	struct GroundScene {
+		static constexpr uint32_t SIDE = 240;
+		// Metres that one copy of the maps covers. The picture is 8 metres wide and high.
+		static constexpr float REPEAT = 2;
+		PlaneScene Plane{core::Name("fixture.white")};
+		render::ShaderCompiler Compiler;
+
+		GroundScene() {
+			auto &renderer = Plane.Fixture.Render;
+			Plane.Target = render::SceneTarget{SIDE, SIDE};
+			Plane.View.CameraFrame =
+				core::CFrame(core::Vector3{0, 0, 0}, glm::angleAxis(-1.5707963f, glm::vec3(1, 0, 0)));
+			Plane.View.Lighting.Ambient = Plane.View.Lighting.OutdoorAmbient = {1, 1, 1};
+			Plane.View.Lighting.Direct = {0, 0, 0};
+			Plane.View.OverrideLighting = true;
+			Plane.Surface = Panel(
+				{0, -4, 0},
+				{16, 16},
+				glm::angleAxis(-1.5707963f, glm::vec3(1, 0, 0)),
+				{1, 1, 1},
+				uint64_t(300)
+			);
+			assets::TextureData bumps = Map(), other = Map(), relief = Map();
+			relief.Format = assets::TextureFormat::RGBA8_LINEAR;
+			for (uint32_t texel = 0; texel < 256 * 256; ++texel) {
+				const float turn = 6.2831853f / 256, u = float(texel % 256) * turn,
+							v = float(texel / 256) * turn;
+				const auto byte = [](float value) { return uint8_t(std::lround(value)); };
+				const uint8_t height = byte(127 + 63 * std::sin(2 * u + v) + 63 * std::sin(3 * v - u + 1));
+				Set(bumps, texel, {height, 0, 0, height});
+				Set(other, texel, {0, 0, 255, 128});
+				// The normal leans away from the side that rises.
+				const float alongU = 2 * std::cos(2 * u + v) - std::cos(3 * v - u + 1);
+				const float alongV = std::cos(2 * u + v) + 3 * std::cos(3 * v - u + 1);
+				Set(relief, texel, {byte(127.5f - 20 * alongU), byte(127.5f - 20 * alongV), 128, 255});
+			}
+			for (const auto &[name, map] :
+				 {std::pair{"ground.bumps", &bumps}, {"ground.blue", &other}, {"ground.lean", &relief}}) {
+				REQUIRE(assets::BuildMipChain(*map));
+				REQUIRE(renderer.AddTexture(core::Name(name), *map));
+			}
+			Draw("ground", "");
+			const std::array colours{core::Name("ground.bumps"), core::Name("ground.blue")};
+			const std::array reliefs{core::Name("ground.lean"), core::Name("ground.lean")};
+			Plane.Surface.MaterialTexture0 = core::Name(scene::ComposeLayerSet(colours));
+			Plane.Surface.MaterialTexture1 = core::Name(scene::ComposeLayerSet(reliefs));
+			Plane.Surface.MaterialParameterMask = 0xFFFF;
+		}
+		static assets::TextureData Map() {
+			assets::TextureData map;
+			map.Width = map.Height = 256;
+			map.Format = assets::TextureFormat::RGBA8;
+			map.Pixels.resize(256 * 256 * 4);
+			return map;
+		}
+		static void Set(assets::TextureData &map, uint32_t texel, std::array<uint8_t, 4> value) {
+			for (size_t channel = 0; channel < 4; ++channel)
+				map.Pixels[texel * 4 + channel] = std::byte{value[channel]};
+		}
+		void Draw(const char *name, const std::string &extra) {
+			const auto assembled = render::AssembleShader(
+				name,
+				"#pragma texture colours[2]\n#pragma texture reliefs[2]\n#pragma parameter float show = 0\n"
+				"#pragma parameter float anchor = 0\n#pragma parameter float share = 0\n"
+				"#define GROUND_COLOURS colours\n#define GROUND_RELIEFS reliefs\n" +
+					extra +
+					"#include \"engine/ground\"\n"
+					"GroundRow GroundRowOf(uint id) {\n"
+					"	return GroundRow(vec3(1), 2.0, vec3(mod(anchor / 2.0, 65.0), 0, 0));\n}\n"
+					"void Surface(SurfaceInput i, inout SurfaceOutput o) {\n"
+					"	vec3 at = i.WorldPosition - vec3(anchor, 0, 0);\n"
+					"	float blue = share < 0.0 ? clamp(i.WorldPosition.x / 8.0 + 0.5, 0.0, 1.0) : share;\n"
+					"	GroundSample ground = GroundMaterial(at, dFdx(at), dFdy(at), normalize(i.Normal), "
+					"uvec4(0, 1, 0, 0), "
+					"vec4(1.0 - blue, blue, 0, 0));\n"
+					"	vec2 uv = i.WorldPosition.xz * 0.5;\n"
+					"	vec3 plain = ApplyNormalMap(normalize(i.Normal), uv, texture(reliefs, vec3(uv, "
+					"0)).xyz);\n"
+					"	o.Albedo = show < 0.5 ? ground.Albedo : show < 1.5 ? ground.Normal * 0.5 + 0.5 : "
+					"show < 2.5 ? plain * 0.5 + 0.5 : texture(colours, vec3(uv, 0)).rgb;\n"
+					"	o.Normal = vec3(0, 1, 0);\n}\n",
+				{}
+			);
+			INFO(assembled.Error);
+			REQUIRE(assembled.Error.empty());
+			const auto forward = Compiler.Compile(assembled.Forward, render::ShaderStage::Fragment, name);
+			const auto gbuffer = Compiler.Compile(assembled.GBuffer, render::ShaderStage::Fragment, name);
+			INFO(forward.Error << gbuffer.Error);
+			REQUIRE(
+				Plane.Fixture.Render.AddMaterialShader(core::Name(name), forward.SpirV, {}, gbuffer.SpirV)
+			);
+			Plane.Surface.Shader = core::Name(name);
+		}
+		std::vector<std::array<int, 3>> Picture(float show, float anchor, float share) {
+			Plane.Surface.MaterialParameters[0] = show;
+			Plane.Surface.MaterialParameters[1] = anchor;
+			Plane.Surface.MaterialParameters[2] = share;
+			(void)Plane.Capture();
+			const auto image = Plane.Capture();
+			if (const char *output = std::getenv("MONO_RENDER_PREVIEW_DIR"); output != nullptr) {
+				std::filesystem::create_directories(output);
+				const std::string name = "ground-" + std::to_string(int(show)) + "-" +
+										 std::to_string(int(anchor)) + "-" +
+										 std::to_string(int(share * 100)) + ".ppm";
+				render::test::WriteImagePreview(std::filesystem::path(output) / name, image.View());
+			}
+			std::vector<std::array<int, 3>> out;
+			for (uint32_t y = 0; y < SIDE; ++y)
+				for (uint32_t x = 0; x < SIDE; ++x)
+					out.push_back(Plane.At(image, x, y));
+			return out;
+		}
+	};
+
+	// How alike a picture is to itself a number of pixels to the side: 1 the same, 0 unrelated.
+	float Alike(const std::vector<std::array<int, 3>> &picture, uint32_t side, uint32_t step) {
+		double mean = 0, own = 0, both = 0;
+		for (const auto &pixel : picture)
+			mean += pixel[0];
+		mean /= double(picture.size());
+		for (uint32_t y = 0; y < side; ++y)
+			for (uint32_t x = 0; x + step < side; ++x) {
+				const double a = picture[y * side + x][0] - mean, b = picture[y * side + x + step][0] - mean;
+				own += a * a;
+				both += a * b;
+			}
+		return float(both / std::max(own, 1.0));
+	}
+
+	// How well normals lean away from where a picture of heights rises, over both directions: 1 all of
+	// them, 0 no relation, -1 the wrong way.
+	float Follows(
+		const std::vector<std::array<int, 3>> &heights,
+		const std::vector<std::array<int, 3>> &normals,
+		uint32_t side
+	) {
+		double both = 0, falls = 0, leans = 0;
+		for (const auto &[step, channel] : {std::pair{size_t(1), size_t(0)}, {size_t(side), size_t(2)}}) {
+			double middle = 0;
+			for (const auto &pixel : normals)
+				middle += pixel[channel];
+			middle /= double(normals.size());
+			for (uint32_t y = 1; y + 1 < side; ++y)
+				for (uint32_t x = 1; x + 1 < side; ++x) {
+					const size_t at = size_t(y) * side + x;
+					const double fall = heights[at - step][0] - heights[at + step][0];
+					const double lean = normals[at][channel] - middle;
+					both += fall * lean;
+					falls += fall * fall;
+					leans += lean * lean;
+				}
+		}
+		return float(both / std::sqrt(std::max(falls * leans, 1.0)));
+	}
+}
+
+TEST_CASE(
+	"ground shows no repeat, stays with a moving anchor and joins its materials",
+	"[render][gpu][material][ground][.]"
+) {
+	GroundScene scene;
+	const auto largest = [](const auto &a, const auto &b) {
+		int most = 0;
+		for (size_t at = 0; at < a.size(); ++at)
+			for (size_t channel = 0; channel < 3; ++channel)
+				most = std::max(most, std::abs(a[at][channel] - b[at][channel]));
+		return most;
+	};
+	const auto still = scene.Picture(0, 0, 0);
+	// One copy is 60 pixels. The maps alone would be the same again there.
+	INFO(
+		"alike one copy on " << Alike(still, scene.SIDE, 60) << ", at 2 pixels "
+							 << Alike(still, scene.SIDE, 2)
+	);
+	CHECK(Alike(still, scene.SIDE, 2) > 0.7f);
+	CHECK(std::abs(Alike(still, scene.SIDE, 60)) < 0.4f);
+
+	// The patches start again in the middle of this picture, and nothing shows there: the pixels on
+	// either side are no further apart than anywhere else.
+	std::vector<double> steps(scene.SIDE, 0.0);
+	for (uint32_t y = 0; y < scene.SIDE; ++y)
+		for (uint32_t x = 1; x < scene.SIDE; ++x)
+			steps[x] += std::abs(still[y * scene.SIDE + x][0] - still[y * scene.SIDE + x - 1][0]);
+	const double middle = steps[scene.SIDE / 2],
+				 usual = std::accumulate(steps.begin(), steps.end(), 0.0) / (scene.SIDE - 1);
+	INFO("a pixel's step in the middle " << middle / scene.SIDE << ", anywhere " << usual / scene.SIDE);
+	CHECK(middle < 2 * usual);
+
+	// The same ground from another anchor, two of them where the patches start again. A joint that
+	// moves by the rounding of a metre is a few steps of colour; other patches are over two hundred.
+	for (const float anchor : {77.0f, 130.0f, -130.0f}) {
+		INFO("anchor " << anchor);
+		CHECK(largest(still, scene.Picture(0, anchor, 0)) <= 6);
+	}
+
+	// Every patch leans away from where its own bumps rise, as the engine's normal maps do, however far
+	// the patch is turned.
+	const auto normals = scene.Picture(1, 0, 0), plainNormals = scene.Picture(2, 0, 0);
+	const auto plain = scene.Picture(3, 0, 0);
+	INFO("the maps alone are alike " << Alike(plain, scene.SIDE, 60) << " one copy on");
+	CHECK(Alike(plain, scene.SIDE, 60) > 0.95f);
+	INFO(
+		"leans with the bumps " << Follows(still, normals, scene.SIDE) << ", with a plain normal map "
+								<< Follows(plain, plainNormals, scene.SIDE)
+	);
+	// The picture's curve keeps even a plain normal map from a full score.
+	CHECK(Follows(plain, plainNormals, scene.SIDE) > 0.6f);
+	CHECK(Follows(still, normals, scene.SIDE) > 0.9f * Follows(plain, plainNormals, scene.SIDE));
+
+	// Nothing of a material whose share is nothing, all of it at one, and it never comes in with a step.
+	const auto blueOf = [&](float share) {
+		double sum = 0;
+		for (const auto &pixel : scene.Picture(0, 0, share))
+			sum += pixel[2];
+		return sum / (scene.SIDE * scene.SIDE);
+	};
+	double before = blueOf(0), step = 0;
+	const double first = before;
+	for (int part = 1; part <= 25; ++part) {
+		const double now = blueOf(float(part) / 25);
+		step = std::max(step, now - before);
+		CHECK(now >= before - 0.5);
+		before = now;
+	}
+	INFO("blue from " << first << " to " << before << ", largest step " << step);
+	CHECK(first < 2);
+	CHECK(before > 200);
+	// The two change places over a fifth of the shares or more, and the picture's curve steepens that.
+	CHECK(step < 80);
+	CHECK(blueOf(0.02f) == first);
+	CHECK(blueOf(0.04f) - first < 4);
 }
 
 // The same ride through a town drawn twice, once with every sheet whole and once under a

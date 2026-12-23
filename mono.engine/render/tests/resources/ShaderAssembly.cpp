@@ -176,6 +176,22 @@ TEST_CASE("engine/wrinkle shades folds from a Tension channel anywhere it is nam
 	));
 }
 
+TEST_CASE("engine/ground reads the arrays and rows its user names", "[render][shader]") {
+	const std::string head = "#pragma texture colours[4]\n#pragma texture reliefs[4]\n"
+							 "#define GROUND_COLOURS colours\n#define GROUND_RELIEFS reliefs\n";
+	const std::string body =
+		"#include \"engine/ground\"\n"
+		"GroundRow GroundRowOf(uint id) { return GroundRow(vec3(1), 4.0, vec3(0)); }\n"
+		"void Surface(SurfaceInput i, inout SurfaceOutput o) {\n"
+		"	GroundSample ground = GroundMaterial(i.WorldPosition, dFdx(i.WorldPosition), "
+		"dFdy(i.WorldPosition), "
+		"i.Normal, uvec4(0, 1, 2, 3), vec4(1));\n"
+		"	o.Albedo = ground.Albedo;\n	o.Normal = ground.Normal;\n	o.Roughness = ground.Roughness;\n"
+		"	o.Occlusion = ground.Occlusion;\n}\n";
+	Compiles(AssembleShader("ground", head + body, {}));
+	Compiles(AssembleShader("tile", head + "#define GROUND_TOP_ONLY\n" + body, {}));
+}
+
 TEST_CASE("includes resolve world modules once and name the author's file and line", "[render][shader]") {
 	const auto modules = From(
 		{{"a", "#include \"b\"\nfloat A() { return B(); }\n"},
