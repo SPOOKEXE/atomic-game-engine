@@ -189,6 +189,7 @@ TEST_CASE("bulk prerequisites share a reliable route apart from controls", "[rep
 	CHECK(QuicRouteFor(MessageKind::Schemas).Channel == QuicRouteFor(MessageKind::SnapshotChunk).Channel);
 	CHECK(QuicRouteFor(MessageKind::Structure).Reliable);
 	CHECK(QuicRouteFor(MessageKind::Input).Reliable);
+	CHECK_FALSE(QuicRouteFor(MessageKind::InputsAgain).Reliable);
 
 	// And the one whose loss is covered by the next one arriving does not go on
 	// a stream at all.

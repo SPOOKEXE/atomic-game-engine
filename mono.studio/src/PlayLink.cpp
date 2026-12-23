@@ -566,7 +566,9 @@ namespace studio {
 
 		Wire_->Exchange();
 		for (PlayWire::Message &message : Wire_->TakeAtAuthority()) {
-			if (engine::replication::PeekMessageKind(message) == engine::replication::MessageKind::Input) {
+			const auto kind = engine::replication::PeekMessageKind(message);
+			if (kind == engine::replication::MessageKind::Input ||
+				kind == engine::replication::MessageKind::InputsAgain) {
 				MovesArrived_.push_back(std::move(message));
 				continue;
 			}
@@ -933,11 +935,16 @@ namespace studio {
 						if (hasInput) {
 							(void)link->Moves_.Record(++link->MoveSequence_, encoded);
 							if (link->Wire_) {
+								const engine::replication::Input input{
+									link->MoveSequence_, encoded, link->Repeats_.Next()
+								};
 								engine::core::ByteWriter writer;
-								engine::replication::WriteMessage(
-									writer, engine::replication::Input{link->MoveSequence_, encoded}
-								);
+								engine::replication::WriteMessage(writer, input);
 								link->SendUp(writer.Bytes());
+								link->Repeats_.Took(input);
+								engine::core::ByteWriter again;
+								if (link->Repeats_.Write(again, link->Client.ConsumedInput()))
+									link->SendUp(again.Bytes());
 							}
 							engine::scene::NoteLocalEditsSent(store, link->MoveSequence_);
 							if (link->Moves_.Ahead() <= link->PredictedMoves()) {
@@ -1251,6 +1258,7 @@ namespace studio {
 		TeleportRequests_.clear();
 		Wire_.reset();
 		MovesArrived_.clear();
+		Repeats_ = {};
 		LocaleSent_.clear();
 		AcknowledgementSent_.clear();
 		History_.Clear();

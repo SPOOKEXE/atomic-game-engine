@@ -907,6 +907,7 @@ namespace engine::replication {
 			break;
 
 		case MessageKind::Input:
+		case MessageKind::InputsAgain:
 		case MessageKind::Applied:
 		case MessageKind::Identify:
 		case MessageKind::Disputed:

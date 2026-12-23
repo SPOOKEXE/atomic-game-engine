@@ -27,6 +27,16 @@ namespace engine::replication {
 		// How much of a join may wait on the stream of a path whose window is
 		// still small: about one tick's offer.
 		constexpr uint64_t MINIMUM_BULK_BACKLOG = 64 * 1024;
+
+		// Input is repeated only while no more than this is in flight. BBR measures
+		// the round trip every five seconds, and for a fifth of a second it lets
+		// only a small window be in flight, four packets at the least. With more
+		// than that sent already, the inputs themselves would wait.
+		constexpr uint64_t REPEATS_IN_FLIGHT = 4 * net::Transport::MAXIMUM_DATAGRAM_BYTES;
+
+		// What a repeat leaves free of the window as it is now. Without it the
+		// repeats fill a small window, and the next tick's input waits.
+		constexpr uint64_t ROOM_FOR_INPUTS = net::Transport::MAXIMUM_DATAGRAM_BYTES;
 	}
 
 	QuicRoute QuicRouteFor(MessageKind kind) {
@@ -57,6 +67,10 @@ namespace engine::replication {
 			return {9, false};
 		case MessageKind::Disputed:
 			return {10, false};
+		case MessageKind::InputsAgain:
+			// Not beside `Input`: a stream would keep it behind the very loss
+			// it is there to fill.
+			return {11, false};
 		}
 		return {1, true};
 	}
@@ -170,6 +184,12 @@ namespace engine::replication {
 			StateApplied(nowSeconds);
 			Remaining -= size;
 			return true;
+		}
+
+		if (*kind == MessageKind::InputsAgain) {
+			const net::quic::Connection::Statistics link = Connection_->Stats();
+			const uint64_t flight = link.BytesInFlight + message.size();
+			if (flight > REPEATS_IN_FLIGHT || flight + ROOM_FOR_INPUTS > link.CongestionWindow) return false;
 		}
 
 		const bool taken = route.Reliable ? Connection_->Send(route.Channel, message, nowSeconds)
