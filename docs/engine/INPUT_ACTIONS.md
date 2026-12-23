@@ -89,7 +89,8 @@ names in `aliases`.
 | `mouse/button/primary`, `mouse/delta`, `mouse/wheel/y`, `mouse/position` | |
 | `gamepad/button/south`, `gamepad/dpad/up`, `gamepad/stick/left`, `gamepad/trigger/right` | sticks are up positive |
 | `joystick/button/0`, `joystick/axis/0`, `joystick/hat/0` | a controller without a known layout |
-| `touch/primary/contact`, `touch/primary/position`, `touch/primary/delta`, `touch/count` | |
+| `touch/primary/contact`, `touch/primary/position`, `touch/primary/delta`, `touch/count` | the first finger, wherever it is |
+| `touch/tap`, `touch/hold`, `touch/swipe/left`, `touch/drag`, `touch/pinch` and more | see [Gestures](#gestures) |
 | `pen/tip`, `pen/eraser`, `pen/button/1` to `pen/button/5`, `pen/near` | see [A pen](#a-pen) |
 | `pen/position`, `pen/delta`, `pen/pressure`, `pen/tilt`, `pen/rotation`, `pen/distance`, `pen/slider`, `pen/squeeze` | |
 | `virtual/<definition>/<instance>/<field>` | published by software, such as a [virtual device](VIRTUAL_DEVICES.md) |
@@ -231,8 +232,100 @@ game on the machine. A pad with a serial number is known by a salted hash of it,
 nothing on another machine. Two pads of one model without one cannot be told apart, and take
 that model's players in the order they come.
 
-`OpenControls` publishes an on-screen control. The engine's own thumbstick and jump
-button do that, so `Move` and `Jump` hear them as they hear a pad.
+## Touch controls
+
+The buttons and sticks of a touch screen are rows of the map too. The engine's map has two,
+`Thumbstick` for `Move` and `Jump` for `Jump`:
+
+```json
+"touch": [
+  {"name": "Fire", "action": "Fire", "label": "Fire",
+   "anchor": [1, 1], "offset": [-160, -60], "size": 70,
+   "large": {"offset": [-280, -150], "size": 110}},
+  {"name": "Jump", "offset": [-60, -140]},
+  {"name": "Thumbstick", "hidden": true}
+]
+```
+
+| Field | What it is |
+|---|---|
+| `name` | what later maps change it by, and the control `virtual/TouchControls/Main/<name>` |
+| `type` | `Button`, held while a finger is on it, or `Stick`, a `Vector2` that is up positive |
+| `action` | the action it asks for. The action gets a binding to it, unless it has one |
+| `label`, `icon` | what a button says, or the picture it shows |
+| `anchor`, `offset` | a point of the safe area as fractions, and the control's centre from there |
+| `size` | how wide and high it is |
+| `area` | where a thumb brings a stick up: `x`, `y`, width and height as fractions. A stick without one stays in its place |
+| `large`, `portrait` | what is different on a screen whose short side is over 500 points, and on an upright one |
+| `hidden` | takes away a control of an earlier map |
+
+Lengths are in points, as a `ScreenGui`'s offsets are. A row changes only what it says, so
+the `Jump` above keeps its action, its label and its size. What it says of every screen
+replaces the exceptions an earlier map made. A control that does not fit is moved inward, and
+one drawn smaller than 44 points is still hit within 44.
+
+A control is on the screen while its action is live, so a button for `Honk` comes and goes
+with the context of the car. A finger belongs to the control it landed on until it lifts, and
+the control lets go when its action's context, the window's focus or the control itself goes
+away. Something of the interface in front of a control has the finger first.
+
+The default player scripts draw them in `PlayerGui.TouchGui` on a touch screen or after the
+first touch: a button is `<name>Button`, a stick `<name>Base` and `<name>Knob`. A game that
+puts its own instances with those names there first has its own look, and a button is pressed
+where it is drawn. `Player.DevTouchMovementMode` keeps its meaning.
+
+```luau
+for _, control in InputActionService:GetTouchControls() do
+	print(control.Name, control.Position, control.Held)
+end
+InputActionService:SetTouchControls({ Hidden = { "Jump" } })
+```
+
+A game without the default scripts turns them on with `SetTouchControls({ Enabled = true })`
+and draws them from `GetTouchControls` in a render step. `IsTouchControl(input)` says whether
+a finger is a control's, so that a camera leaves it alone.
+
+`OpenControls` is for a control that is none of these, such as a wheel: it opens a device
+whose values a script sets.
+
+### Buttons from ContextActionService
+
+`BindAction` with `true` for its touch button makes an `ImageButton` in
+`PlayerGui.ContextActionGui`, in the first free place around the jump button, up to seven.
+The gui is shown on a touch screen. `SetTitle`, `SetImage` and `SetPosition` change it and
+`GetButton` gives it to a script. Its press and release call the handler as a key would.
+
+### Gestures
+
+A finger that no control and nothing of the interface has makes gestures. They are controls,
+so an action binds them:
+
+| Control | Value |
+|---|---|
+| `touch/tap` | a press, at the end of a short touch |
+| `touch/hold` | held once a finger has stayed for half a second, until it lifts |
+| `touch/swipe/left`, `/right`, `/up`, `/down` | a press, when one finger goes 60 points and lifts within 24 ticks |
+| `touch/point` | where one finger is |
+| `touch/drag` | how far one finger moved, once it is 12 points from where it landed |
+| `touch/pan` | how far two or more moved together |
+| `touch/pinch` | the change in distance between two, as a power of two: 1 for twice as far |
+| `touch/rotate` | the turn of two about each other, 1 for half a turn clockwise |
+
+```json
+{"name": "Zoom", "type": "Scalar", "aggregation": "Sum", "bindings": ["touch/pinch"]}
+```
+
+A thumb on a stick and a finger on the view are not a pinch. The gesture signals of
+`UserInputService` still tell of every finger. There is no gesture for one part of the screen
+only.
+
+### What a player sets
+
+The controls page has the size of the touch controls (`TouchScale`, 0.5 to 2), how solid they
+are (`TouchOpacity`, 0.1 to 1) and the two sides changed over for a left-handed player
+(`TouchMirrored`).
+
+The tests use synthetic fingers. No physical touch screen was tried.
 
 ## Rumble
 
@@ -384,10 +477,15 @@ reports the press, and `GuiService.MenuIsOpen` is true.
 | Tab | What it is for |
 |---|---|
 | Map | actions, contexts and bindings as tables, with every check of the map; undo works |
+| Touch | the [touch controls](#touch-controls) on the screen of a phone or a tablet, either way up. Dragging one writes its row, and the list under them names what is covered, does not fit or is too small |
 | Conflicts | the pairs of bindings one press drives, and whether both can be live at once |
 | Monitor | the played world's values, contexts, devices and drop counters, and a button that presses a binding |
 | Trace | each event, the tick that took it, how long it waited, and whether a binding or the interface took it. Above them the p50, p95, p99 and worst wait of the last 512 events |
 | Profile | what the player changed, and what in it no longer has a binding |
+
+On the Touch tab a change counts for every screen, except where the map already says something
+else for this sort. "Only on large screens" or "Only on upright screens" keeps it for that
+sort alone. "Script buttons" shows the places `ContextActionService` uses.
 
 Renaming an action there adds the old name to `aliases`. Import and Export use the same
 JSON as `Value`. The live tabs show the world of the viewport in focus while it plays.
@@ -425,7 +523,7 @@ the source held.
 
 A profile keeps changes for at most 64 models of pad, and a machine as many calibrations.
 
-A map holds at most 1024 actions, 128 contexts, 32 bindings an action, 8192
+A map holds at most 24 touch controls, 1024 actions, 128 contexts, 32 bindings an action, 8192
 bindings and 1 MiB of source. A player has at most 64 pushed contexts. Between
 two ticks 1024 events wait. When more come, every control is let go rather than
 one release being lost, and the monitor counts it.
@@ -436,6 +534,7 @@ one release being lost, and the monitor counts it.
 |---|---|
 | SDL to devices and typed events | `input::DeviceAdapter`, inside `input::Translator` |
 | Events into a world | `inputactions::FeedInputActions`, from `Client::WriteInput` and `Editor::DrivePlayer` |
+| Touch controls: rows and places, then fingers | `engine/inputactions/TouchLayout.hpp`, `TouchSurface.hpp` |
 | Effects to a pad's motors | `InputActions::PlayRumble`, `input::RumbleOutput` |
 | Map source, canonical form, checks | `engine/inputactions/Map.hpp` |
 | Evaluation | `inputactions::InputActions` |

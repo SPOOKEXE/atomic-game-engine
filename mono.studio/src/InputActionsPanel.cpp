@@ -8,6 +8,7 @@
 #include "InputActionsPanel.hpp"
 
 #include "EditorState.hpp"
+#include "TouchLayoutPanel.hpp"
 
 #include <engine/core/Clock.hpp>
 #include <engine/ecs/Components.hpp>
@@ -33,6 +34,21 @@
 #include <vector>
 
 namespace studio {
+	std::optional<std::string>
+	DraftText(InputActionsPanel &panel, const char *label, const std::string &id, const std::string &held) {
+		const bool editing = panel.DraftField == id;
+		std::string shown = editing ? panel.Draft : held;
+		(void)engine::ui::TextField(label, shown);
+		const bool finished = ImGui::IsItemDeactivatedAfterEdit();
+		if (ImGui::IsItemActive()) {
+			panel.DraftField = id;
+			panel.Draft = shown;
+		} else if (editing) {
+			panel.DraftField.clear();
+		}
+		return finished && shown != held ? std::optional(std::move(shown)) : std::nullopt;
+	}
+
 	namespace {
 		using engine::core::Name;
 		using engine::ecs::Entity;
@@ -48,10 +64,6 @@ namespace studio {
 		// How long a test waits for the played view to get the input.
 		constexpr uint8_t TEST_WAIT_FRAMES = 30;
 
-		struct MapEdit {
-			std::string Description;
-			std::function<bool(MapDefinition &)> Apply;
-		};
 		using Edited = std::optional<MapEdit>;
 
 		// An edit of one action, or of one binding of it, by name.
@@ -79,22 +91,6 @@ namespace studio {
 					}};
 		}
 		//@}
-
-		// A text that counts once somebody is done with it.
-		std::optional<std::string>
-		Text(InputActionsPanel &panel, const char *label, const std::string &id, const std::string &held) {
-			const bool editing = panel.DraftField == id;
-			std::string shown = editing ? panel.Draft : held;
-			(void)engine::ui::TextField(label, shown);
-			const bool finished = ImGui::IsItemDeactivatedAfterEdit();
-			if (ImGui::IsItemActive()) {
-				panel.DraftField = id;
-				panel.Draft = shown;
-			} else if (editing) {
-				panel.DraftField.clear();
-			}
-			return finished && shown != held ? std::optional(std::move(shown)) : std::nullopt;
-		}
 
 		// Every name of an enumeration that counts itself.
 		template <class Kind> std::optional<Kind> Choose(const char *label, Kind held) {
@@ -232,7 +228,7 @@ namespace studio {
 				ImGui::TableNextRow();
 				ImGui::TableNextColumn();
 				ImGui::SetNextItemWidth(-1.0f);
-				if (auto renamed = Text(panel, "##name", "context " + name, name))
+				if (auto renamed = DraftText(panel, "##name", "context " + name, name))
 					edit = MapEdit{"Rename an input context", [name, to = *renamed](MapDefinition &map) {
 									   return RenameContext(map, name, to);
 								   }};
@@ -401,10 +397,10 @@ namespace studio {
 			};
 
 			ImGui::SetNextItemWidth(width);
-			if (auto name = Text(panel, "Id", id + "id", binding.Id))
+			if (auto name = DraftText(panel, "Id", id + "id", binding.Id))
 				change([value = *name](BindingDefinition &row) { row.Id = value; });
 			ImGui::SetNextItemWidth(width);
-			if (auto scheme = Text(panel, "Scheme", id + "scheme", binding.Scheme))
+			if (auto scheme = DraftText(panel, "Scheme", id + "scheme", binding.Scheme))
 				change([value = *scheme](BindingDefinition &row) { row.Scheme = value; });
 
 			ImGui::SetNextItemWidth(width);
@@ -587,7 +583,7 @@ namespace studio {
 			};
 
 			ImGui::SetNextItemWidth(width);
-			if (auto name = Text(panel, "Name", action.Name + "/name", action.Name))
+			if (auto name = DraftText(panel, "Name", action.Name + "/name", action.Name))
 				edit =
 					MapEdit{"Rename an input action", [from = action.Name, to = *name](MapDefinition &map) {
 								return RenameAction(map, from, to);
@@ -600,10 +596,10 @@ namespace studio {
 				ImGui::TextDisabled("before: %s", aliases.c_str());
 			}
 			ImGui::SetNextItemWidth(width);
-			if (auto shown = Text(panel, "Display name", action.Name + "/display", action.DisplayName))
+			if (auto shown = DraftText(panel, "Display name", action.Name + "/display", action.DisplayName))
 				change([value = *shown](ActionDefinition &row) { row.DisplayName = value; });
 			ImGui::SetNextItemWidth(width);
-			if (auto group = Text(panel, "Category", action.Name + "/category", action.Category))
+			if (auto group = DraftText(panel, "Category", action.Name + "/category", action.Category))
 				change([value = *group](ActionDefinition &row) { row.Category = value; });
 			ImGui::SetNextItemWidth(width);
 			if (auto kind = Choose("Type", action.Kind))
@@ -999,7 +995,7 @@ namespace studio {
 				}
 				ImGui::SameLine();
 				ImGui::SetNextItemWidth(engine::ui::Scaled(160.0f));
-				if (auto name = Text(panel, "Name", "map/name", panel.Rows.Name))
+				if (auto name = DraftText(panel, "Name", "map/name", panel.Rows.Name))
 					edit = {"Rename an input action map", [value = *name](MapDefinition &map) {
 								map.Name = value;
 								return true;
@@ -1021,6 +1017,12 @@ namespace studio {
 					ImGui::EndChild();
 					ImGui::EndTable();
 				}
+				ImGui::EndDisabled();
+				ImGui::EndTabItem();
+			}
+			if (ImGui::BeginTabItem("Touch")) {
+				ImGui::BeginDisabled(!ready);
+				if (auto changed = DrawTouchLayout(panel)) edit = std::move(changed);
 				ImGui::EndDisabled();
 				ImGui::EndTabItem();
 			}

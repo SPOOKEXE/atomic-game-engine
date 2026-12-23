@@ -6,11 +6,13 @@
 #include "InputActionMaps.hpp"
 #include "InputActionTest.hpp"
 
+#include <engine/core/types/Vector2.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/inputactions/Profile.hpp>
 #include <engine/world/World.hpp>
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -68,5 +70,32 @@ namespace studio {
 		engine::world::WorldId TestWorld;
 		uint8_t TestFrames = 0;
 		//@}
+
+		// The Touch tab: the control that is picked, and the screen it is shown on.
+		//@{
+		std::string TouchControl;
+		size_t TouchPreset = 0;
+		bool TouchUpright = false;
+		// Whether a change is for that sort of screen alone.
+		bool TouchOnly = false;
+		// Whether the places of the buttons scripts ask for are shown.
+		bool TouchButtons = false;
+		// From the pointer to the centre of the control it holds, and whether it moved.
+		std::optional<engine::core::Vector2> TouchDrag;
+		bool TouchDragged = false;
+		//@}
 	};
+
+	// One change somebody made to the map shown, applied once its world is entered to
+	// write.
+	struct MapEdit {
+		std::string Description;
+		std::function<bool(engine::inputactions::MapDefinition &)> Apply;
+	};
+
+	// A text field that answers once somebody is done with it.
+	//
+	// @param id Which field it is, among all of the panel's.
+	std::optional<std::string>
+	DraftText(InputActionsPanel &panel, const char *label, const std::string &id, const std::string &held);
 }

@@ -162,9 +162,9 @@ camera the previous frame placed. Each frame it sums:
 
 clamps it to unit length and calls `Player:Move(move, true)`. The `Jump` action
 (Space and the A button) sets `Humanoid.Jump = true` while held and `false` on
-release. The touch thumbstick, a stick of radius 60 pixels, and the touch jump button
-are the controls `virtual/TouchControls/Main/Thumbstick` and `.../Jump`, which the
-engine's map binds to the same two actions.
+release. The touch thumbstick and jump button are
+[touch controls](../../engine/INPUT_ACTIONS.md#touch-controls) of the engine's map, which
+ask for the same two actions.
 `WindowFocusReleased` stops all input until `WindowFocused`, under the hosts'
 own key clearing. Each script runtime takes the focus edges against the focus
 it last reported, not against the host's previous frame, so a gain on a frame
@@ -196,20 +196,21 @@ request and nothing places the camera.
 ### Touch and click-to-move
 
 On a touch screen (`UserInputService.TouchEnabled`), or after the first
-`TouchStarted`, the module builds `PlayerGui.TouchGui`: a `ScreenGui` with
-`ThumbstickBase` and `ThumbstickKnob` frames and a `JumpButton` text button at
-the bottom right, laid out inside the device's safe area. The jump button is 70
-pixels on a phone and 120 on a screen whose short side is over 500, and is
-placed again when the area changes size. They are plain instances; a game restyles them in place, or
-puts its own `TouchGui` with those names in `PlayerGui` first and the module
-uses it. `LastInputTypeChanged` to `Touch` shows the controls and to the
+`TouchStarted`, the module builds `PlayerGui.TouchGui`: a `ScreenGui` with the map's touch
+controls, laid out inside the device's safe area. Each button is `<name>Button` and each
+stick `<name>Base` and `<name>Knob`, so the engine's own two are `JumpButton`,
+`ThumbstickBase` and `ThumbstickKnob`. The jump button is 70 points on a phone and 120 on a
+screen whose short side is over 500. The module only draws: `InputActionService` says where
+each control is and which finger has it. They are plain instances. A game restyles them in
+place, or puts its own `TouchGui` with those names in `PlayerGui` first and the module uses
+it. A button that was moved is pressed where it is. `LastInputTypeChanged` to `Touch` shows the controls and to the
 keyboard or mouse hides them.
 
 | `Player.DevTouchMovementMode` | Touch control |
 |---|---|
 | `UserChoice`, `DynamicThumbstick` | A finger landing in the left two fifths of the lower two thirds (the bottom two fifths of an upright screen), not on a GUI element, becomes the stick's centre |
 | `Thumbstick` | The stick stays at the bottom left; a finger within two radii of it takes it |
-| `ClickToMove` | No stick or jump button; a `TouchTap` not on the GUI walks to the tapped point |
+| `ClickToMove` | No stick or jump button, and the map's other controls stay; a `TouchTap` not on the GUI walks to the tapped point |
 | `Scriptable` | No touch controls and no touch movement |
 
 | `Player.DevComputerMovementMode` | Keyboard and mouse |

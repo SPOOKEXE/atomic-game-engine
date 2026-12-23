@@ -198,6 +198,10 @@ TEST_CASE("the panel shows the map and presses a binding in the played world", "
 	CHECK_FALSE(panel.Conflicts.empty());
 	panelpicture::SavePanelPicture("input-actions-map");
 
+	panelpicture::Click(draw, panelpicture::TabAt("Touch"));
+	panelpicture::Frame(draw);
+	CHECK(panel.TouchPreset != 0);
+
 	panelpicture::Click(draw, panelpicture::TabAt("Monitor"));
 	panelpicture::Frame(draw);
 	REQUIRE(panel.Actions.size() > 2);

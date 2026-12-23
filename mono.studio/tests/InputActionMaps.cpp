@@ -91,6 +91,9 @@ TEST_CASE("an action map is created, edited, renamed and undone", "[studio][inpu
 		use.Bindings.emplace_back().Controls = {"keyboard/e"};
 		use.Bindings.emplace_back().Controls = {"gamepad/button/start"};
 		map.Join = JoinDefinition{"Use", 4, false};
+		TouchControlDefinition &button = map.Touch.emplace_back();
+		button.Name = "UseButton";
+		button.Action = "Use";
 		ActionDefinition &again = map.Actions.emplace_back();
 		again.Name = "UseAgain";
 		BindingDefinition &from = again.Bindings.emplace_back();
@@ -110,6 +113,7 @@ TEST_CASE("an action map is created, edited, renamed and undone", "[studio][inpu
 	CHECK(map.FindAction("Interact")->Contexts == std::vector<std::string>{"Shop"});
 	REQUIRE(map.Join.has_value());
 	CHECK(map.Join->Action == "Interact");
+	CHECK(map.Touch.at(0).Action == "Interact");
 	CHECK(studio::JoinActions(map) == std::vector<std::string>{"Interact"});
 	MapDefinition without = map;
 	std::erase_if(without.Actions, [](const ActionDefinition &row) { return row.Name == "UseAgain"; });

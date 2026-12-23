@@ -146,6 +146,8 @@ namespace studio {
 		if (action->Aliases.size() < MAXIMUM_ALIASES) action->Aliases.push_back(old);
 		action->Name = to;
 		if (map.Join && map.Join->Action == old) map.Join->Action = to;
+		for (engine::inputactions::TouchControlDefinition &control : map.Touch)
+			if (control.Action == old) control.Action = to;
 		for (ActionDefinition &other : map.Actions) {
 			for (BindingDefinition &binding : other.Bindings) {
 				if (binding.Shape == BindingShape::Action)
@@ -378,6 +380,7 @@ namespace studio {
 			add(pad.Overrides, &pad);
 		return rows;
 	}
+
 	std::vector<std::string> DeviceRows(const InputActions &actions) {
 		std::vector<std::string> rows;
 		for (const DeviceRecord &device : actions.Devices().All()) {
