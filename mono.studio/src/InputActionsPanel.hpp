@@ -4,6 +4,7 @@
 // from the world, and the monitor's rows from the world that is being played.
 
 #include "InputActionMaps.hpp"
+#include "InputActionTest.hpp"
 
 #include <engine/ecs/Entity.hpp>
 #include <engine/inputactions/Profile.hpp>
@@ -53,11 +54,19 @@ namespace studio {
 		std::vector<std::string> Contexts;
 		std::vector<std::string> Devices;
 		std::vector<TraceRow> Trace;
+		std::array<WaitRow, 2> Waits;
 		std::string Counters;
 		engine::inputactions::InputProfile Profile;
 		std::vector<engine::inputactions::OrphanedOverride> Orphans;
 
 		// The world that records its events for this panel, so that closing it stops.
 		std::optional<engine::world::WorldId> Tracing;
+
+		// The binding being tested, until its world's view has the focus and takes it.
+		//@{
+		std::optional<BindingTest> Test;
+		engine::world::WorldId TestWorld;
+		uint8_t TestFrames = 0;
+		//@}
 	};
 }

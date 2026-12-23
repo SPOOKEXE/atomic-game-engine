@@ -10,6 +10,7 @@
 #include <engine/inputactions/InputActions.hpp>
 #include <engine/inputactions/Map.hpp>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -137,6 +138,13 @@ namespace studio {
 		std::string Waited;
 	};
 
+	// One line of percentiles over the events the trace holds.
+	struct WaitRow {
+		std::string_view Name;
+		// Events counted, the 50th, 95th and 99th percentile, and the longest.
+		std::array<std::string, 5> Cells;
+	};
+
 	// Moves when anything the monitor shows does, so a panel in front of a quiet world
 	// writes no text.
 	uint64_t MonitorVersion(const engine::inputactions::InputActions &actions, uint8_t slot);
@@ -150,6 +158,9 @@ namespace studio {
 	std::vector<std::string> DeviceRows(const engine::inputactions::InputActions &actions);
 	// The newest first.
 	std::vector<TraceRow> TraceRows(const engine::inputactions::InputActions &actions, size_t most);
+	// How long the traced events waited: until a tick could take them, and until the end
+	// of the time that tick stands for.
+	std::array<WaitRow, 2> WaitRows(const engine::inputactions::InputActions &actions);
 	// What was dropped or refused, as "name count", leaving out the zeroes.
 	std::string CounterText(const engine::inputactions::InputCounters &counters);
 	//@}

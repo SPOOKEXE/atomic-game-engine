@@ -45,6 +45,8 @@ namespace studio {
 		constexpr ImVec4 WRONG{1.0f, 0.35f, 0.35f, 1.0f};
 		constexpr ImVec4 QUIET{0.55f, 0.55f, 0.58f, 1.0f};
 		constexpr size_t TRACE_ROWS = 200;
+		// How long a test waits for the played view to get the input.
+		constexpr uint8_t TEST_WAIT_FRAMES = 30;
 
 		struct MapEdit {
 			std::string Description;
@@ -656,15 +658,21 @@ namespace studio {
 
 		// --- the running world -----------------------------------------------------
 
-		void DrawMonitor(const InputActionsPanel &panel) {
+		// @param tests The bindings of an action that can be pressed from here.
+		// @return The one that was picked.
+		std::optional<BindingTest> DrawMonitor(
+			const InputActionsPanel &panel,
+			const std::function<std::vector<BindingTest>(const std::string &)> &tests
+		) {
+			std::optional<BindingTest> picked;
 			for (const std::string &device : panel.Devices)
 				ImGui::TextUnformatted(device.c_str());
 			for (const std::string &context : panel.Contexts)
 				ImGui::BulletText("%s", context.c_str());
 			ImGui::TextDisabled("%s", panel.Counters.c_str());
-			if (!ImGui::BeginTable("##monitor", 6, TABLE)) return;
+			if (!ImGui::BeginTable("##monitor", 7, TABLE)) return picked;
 			ImGui::TableSetupScrollFreeze(0, 1);
-			for (const char *title : {"Action", "Type", "Value", "Phase", "Control", "Binding"})
+			for (const char *title : {"Action", "Type", "Value", "Phase", "Control", "Binding", ""})
 				ImGui::TableSetupColumn(title);
 			ImGui::TableHeadersRow();
 			for (const ActionMonitorRow &row : panel.Actions) {
@@ -676,11 +684,38 @@ namespace studio {
 					ImGui::TextUnformatted(cell->c_str());
 				}
 				if (!row.Live) ImGui::PopStyleColor();
+				ImGui::TableNextColumn();
+				ImGui::PushID(row.Name.c_str());
+				if (ImGui::SmallButton("test")) ImGui::OpenPopup("##test");
+				if (ImGui::BeginPopup("##test")) {
+					const std::vector<BindingTest> known = tests(row.Name);
+					if (known.empty()) ImGui::TextDisabled("Nothing here can be pressed for you.");
+					for (const BindingTest &test : known) {
+						if (ImGui::Selectable(test.Label.c_str())) picked = test;
+					}
+					ImGui::EndPopup();
+				}
+				ImGui::PopID();
 			}
 			ImGui::EndTable();
+			return picked;
 		}
 
 		void DrawTrace(const InputActionsPanel &panel) {
+			if (!panel.Trace.empty() && ImGui::BeginTable("##waits", 6, TABLE & ~ImGuiTableFlags_ScrollY)) {
+				for (const char *title : {"Waited", "Events", "p50", "p95", "p99", "Worst"})
+					ImGui::TableSetupColumn(title);
+				ImGui::TableHeadersRow();
+				for (const WaitRow &row : panel.Waits) {
+					ImGui::TableNextColumn();
+					ImGui::TextUnformatted(row.Name.data(), row.Name.data() + row.Name.size());
+					for (const std::string &cell : row.Cells) {
+						ImGui::TableNextColumn();
+						ImGui::TextUnformatted(cell.c_str());
+					}
+				}
+				ImGui::EndTable();
+			}
 			if (!ImGui::BeginTable("##trace", 7, TABLE)) return;
 			ImGui::TableSetupScrollFreeze(0, 1);
 			for (const char *title : {"Tick", "Control", "Event", "Value", "Player", "Went to", "Waited"})
@@ -761,7 +796,22 @@ namespace studio {
 		};
 		if (!ShowInputActions) {
 			stopTracing();
+			panel.Test.reset();
 			return;
+		}
+		// Asked for in an earlier frame. The played view has to have the input first, and
+		// the click that asked took it away.
+		if (panel.Test) {
+			auto refusal = engine::scene::AutomationRefusal::NoHost;
+			if (Universe->NameOf(panel.TestWorld).IsValid())
+				Universe->Enter(panel.TestWorld, [&](Store &store) {
+					refusal = QueueBindingTest(store, *panel.Test);
+				});
+			const bool taken = refusal == engine::scene::AutomationRefusal::None;
+			if (taken || panel.TestFrames-- == 0) {
+				panel.Status = taken ? "" : "not tested: " + std::string(engine::scene::Describe(refusal));
+				panel.Test.reset();
+			}
 		}
 		if (!BeginPanel("Input Actions", &ShowInputActions)) {
 			ImGui::End();
@@ -865,6 +915,7 @@ namespace studio {
 				panel.Devices = DeviceRows(*actions);
 				panel.Counters = CounterText(actions->Counters());
 				panel.Trace = actions->Tracing() ? TraceRows(*actions, TRACE_ROWS) : std::vector<TraceRow>();
+				panel.Waits = WaitRows(*actions);
 				panel.Profile = actions->Slot(panel.Slot)->Profile;
 				panel.Orphans = actions->Slot(panel.Slot)->Orphans;
 			});
@@ -949,7 +1000,21 @@ namespace studio {
 				ImGui::EndTabItem();
 			}
 			if (ImGui::BeginTabItem("Monitor")) {
-				if (live()) DrawMonitor(panel);
+				if (live()) {
+					const auto tests = [&](const std::string &action) {
+						std::vector<BindingTest> known;
+						Universe->Enter(played, [&](Store &store) {
+							known = BindingTestsOf(ActionsOf(store)->MapOf(panel.Slot), action);
+						});
+						return known;
+					};
+					if (auto test = DrawMonitor(panel, tests)) {
+						panel.Test = std::move(test);
+						panel.TestWorld = played;
+						panel.TestFrames = TEST_WAIT_FRAMES;
+						ImGui::SetWindowFocus(ViewportIdentity(FocusedViewport));
+					}
+				}
 				ImGui::EndTabItem();
 			}
 			if (ImGui::BeginTabItem("Trace")) {

@@ -372,6 +372,18 @@ namespace studio {
 		return rows;
 	}
 
+	std::array<WaitRow, 2> WaitRows(const InputActions &actions) {
+		const auto row = [](std::string_view name, const WaitSpread &spread) {
+			WaitRow out{name, {std::to_string(spread.Events)}};
+			const std::array waits{spread.P50, spread.P95, spread.P99, spread.Worst};
+			for (size_t cell = 0; cell < waits.size() && spread.Events > 0; cell++)
+				out.Cells[cell + 1] = Milliseconds(waits[cell]);
+			return out;
+		};
+		const TracedWaits waits = actions.TraceWaits();
+		return {row("to its tick", waits.ToTick), row("to the tick's end", waits.ToTickEnd)};
+	}
+
 	std::string CounterText(const InputCounters &counters) {
 		std::string text;
 		const auto add = [&text](std::string_view name, uint64_t count) {

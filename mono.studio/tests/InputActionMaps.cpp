@@ -245,6 +245,10 @@ TEST_CASE("the monitor and the trace say what the players of a world do", "[stud
 	CHECK(traced("keyboard/space").Player == "1");
 	CHECK(traced("keyboard/f3").Route == "no binding");
 	CHECK(studio::TraceRows(actions, 1).size() == 1);
+	// These came from rows, which carry no time, so there is nothing to spread.
+	const auto waits = studio::WaitRows(actions);
+	CHECK(waits[0].Cells[0] == "0");
+	CHECK(waits[1].Cells[4].empty());
 
 	REQUIRE(actions.PushContext(0, DEFAULT_CONTEXT, 40, 7, "Shop") != 0);
 	frame();

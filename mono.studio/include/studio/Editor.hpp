@@ -1096,6 +1096,7 @@ namespace studio {
 		friend struct PhysicsPanelProbe;
 		friend struct DeviceMonitorProbe;
 		friend struct SurfaceMaskProbe;
+		friend struct InputActionsProbe;
 		friend struct EditorState;
 		friend struct UiAuthoringProbe;
 		friend struct ToolsProbe;
