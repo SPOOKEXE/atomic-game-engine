@@ -128,6 +128,9 @@ namespace unified {
 				engine::physics::RegisterPhysicsComponents();
 				(void)engine::script::ScriptClass();
 				Workspace = engine::scene::InstallServices(World);
+				// A world admits fifty unless its game says otherwise.
+				World.GetMutable<engine::scene::PlayersServiceComponent>(engine::scene::PlayersOf(World))
+					->MaxPlayers = static_cast<int32_t>(clients) + 1;
 				engine::physics::PreparePhysicsWorld(World);
 				Systems.Add("previous", Phase::PreSimulation, engine::scene::CapturePreviousTransforms);
 				engine::physics::RegisterPhysicsSystems(Systems);
@@ -836,19 +839,38 @@ namespace unified {
 				"a client on " + worst + " was still over three seconds behind after a minute"
 			);
 
+			// How many clients miss somebody. A client is current in time before it has
+			// every row: what a full link could not take is offered again later.
+			std::string missing;
+			const auto incomplete = [&] {
+				size_t clientsMissing = 0;
+				for (size_t index = 0; index < clients.size(); index++) {
+					const engine::ecs::Store &seen = clients[index]->World();
+					const bool everyone = std::ranges::all_of(host.Players, [&](const auto &entry) {
+						const Entity root = host.RootOf(entry.second.Instance);
+						return seen.Alive(root) && seen.Has<Transform>(root);
+					});
+					if (everyone) continue;
+					clientsMissing++;
+					missing = networks[index % networks.size()].Name;
+				}
+				return clientsMissing;
+			};
+			while (incomplete() > 0 && host.Now < full + 60.0)
+				for (int more = 0; more < 30; more++)
+					tick();
+			Note(result, "all_seen_seconds", host.Now - full);
+			const size_t unseeing = incomplete();
+
 			Fingerprint digest;
-			size_t incomplete = 0;
 			size_t still = 0;
 			for (const auto &client : clients) {
 				digest.Add(client->Connection()->Applied());
-				bool everyone = true;
 				for (const auto &[slot, player] : host.Players) {
 					const Entity root = host.RootOf(player.Instance);
-					const bool here = client->World().Alive(root) && client->World().Has<Transform>(root);
-					everyone = everyone && here;
-					if (here) digest.Add(client->World().Get<Transform>(root)->Frame.Position);
+					if (client->World().Alive(root) && client->World().Has<Transform>(root))
+						digest.Add(client->World().Get<Transform>(root)->Frame.Position);
 				}
-				incomplete += everyone ? 0 : 1;
 				still += client->Report().CharacterMovement > 1.0 ? 0 : 1;
 			}
 			Expect(
@@ -856,8 +878,9 @@ namespace unified {
 			);
 			Expect(
 				result,
-				incomplete == 0,
-				std::to_string(incomplete) + " clients do not see everybody who is there"
+				unseeing == 0,
+				std::to_string(unseeing) + " clients do not see everybody who is there, the last on " +
+					missing
 			);
 			Expect(result, still == 0, std::to_string(still) + " clients never saw their character walk");
 			result.SimulatedSeconds = host.Now;
