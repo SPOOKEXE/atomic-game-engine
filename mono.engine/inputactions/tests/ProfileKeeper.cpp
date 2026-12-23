@@ -222,3 +222,41 @@ TEST_CASE("a profile's file name is safe wherever it is written", "[inputactions
 	CHECK(ProfileFileName(std::string(5000, 'x'), 7).size() < 80);
 	CHECK(ProfileFileName("", 0).ends_with(".json"));
 }
+
+TEST_CASE("what is known of a pad is one file for every game", "[inputactions][profile]") {
+	const Scratch folder;
+	const std::string file(KNOWN_DEVICES_FILE);
+	const PadCalibration worn{"045e:0b13", "Worn", {{"gamepad/stick/left/x", {-0.7f, 0.3f, 1.0f}}}};
+	{
+		ProfileKeeper keeper(folder.Path);
+		auto quest = Playing(FIRST);
+		keeper.Follow(1, *quest, 0.0);
+		quest->SetCalibrations({worn});
+		keeper.Follow(1, *quest, 1.0);
+		CHECK(folder.Files() == 0);
+		keeper.Follow(1, *quest, 1.6);
+		CHECK(folder.Text(file).find("045e:0b13") != std::string::npos);
+		CHECK(folder.Files() == 1);
+		// The next world has it before it was asked.
+		auto racer = Playing(OTHER);
+		keeper.Follow(2, *racer, 2.0);
+		CHECK(racer->Calibrations() == std::vector{worn});
+		racer->SetCalibrations({});
+		keeper.Follow(2, *racer, 3.0);
+	}
+	CHECK(folder.Text(file).find("045e:0b13") == std::string::npos);
+
+	// One a person broke: what can be read is, and the rest is put aside.
+	folder.Put(file, R"({"version": 1, "calibrations": [7, {"model": "045e:0b13", "axes": [
+		{"control": "gamepad/stick/left/x", "low": -0.7, "rest": 0.3, "high": 1}]}]})");
+	ProfileKeeper keeper(folder.Path);
+	auto quest = Playing(FIRST);
+	keeper.Follow(3, *quest, 0.0);
+	CHECK(quest->Calibrations().size() == 1);
+	CHECK_FALSE(keeper.Problem().empty());
+	quest->SetCalibrations({worn});
+	keeper.Follow(3, *quest, 1.0);
+	keeper.Flush();
+	CHECK(folder.Text(file).find("Worn") != std::string::npos);
+	CHECK(folder.Text(file + ".bak").find("[7,") != std::string::npos);
+}

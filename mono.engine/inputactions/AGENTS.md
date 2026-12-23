@@ -52,11 +52,20 @@ virtual controls. The guide is
 - `ProfileKeeper` is the only code that reads or writes a profile file. It is told a
   world's identity, so it never saves one map's changes under another.
 - A file it did not wholly understand is put aside as `.bak` before it is written over.
+- What is changed for one model of pad is laid over the rest by `InputProfile::For`
+  before anything reads a profile. Code that reads `Overrides` or `Access` directly is
+  about every device.
+- A calibration is the machine's, in `devices.json`, and corrects a level where it is read.
+  The levels kept are what the pad reported, so a calibration can be changed or run at
+  any time.
 - An override without a binding stays in the profile as an orphan. A map that drops a
   binding for one version must not lose what people chose.
 
 ## Formats
 
+- `InputNames` is how a name reaches a person: the prompt, the page and a script go through
+  it and share the labels' tables. `DisplayOf` alone is the source text. Studio shows that,
+  because an author edits it.
 - `ParseMap`, `DecodeMap` and `ParseProfile` read hostile bytes. Every count is
   checked before anything is sized by it, and what they accept survives its own
   writer. `just input-fuzz` holds them to it.

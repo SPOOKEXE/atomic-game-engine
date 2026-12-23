@@ -15,10 +15,12 @@
 // @tier L8 · shared
 
 #include <engine/core/types/Vector2.hpp>
+#include <engine/inputactions/Control.hpp>
 #include <engine/inputactions/Value.hpp>
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -242,6 +244,10 @@ namespace engine::inputactions {
 	// A binding as a person reads it, `Left Ctrl + S`, or empty for one that names
 	// no control.
 	std::string DisplayOf(const BindingDefinition &binding);
+
+	// The same with each control as `name` has it.
+	std::string
+	DisplayOf(const BindingDefinition &binding, const std::function<std::string(ControlId)> &name);
 
 	// One thing a player can ask for.
 	//

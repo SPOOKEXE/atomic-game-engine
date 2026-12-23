@@ -1,6 +1,7 @@
 #include "InputActionLayer.hpp"
 
 #include <engine/ecs/Store.hpp>
+#include <engine/inputactions/Names.hpp>
 #include <engine/inputactions/World.hpp>
 #include <engine/script/InputActionSignals.hpp>
 #include <engine/script/Signals.hpp>
@@ -91,6 +92,7 @@ namespace engine::script {
 			{"Part", InputNumber(session.Part + 1.0)},
 			{"Control", InputText(session.Captured)},
 			{"Modifiers", InputTexts(session.Modifiers)},
+			{"Model", InputText(session.Model)},
 			{"Conflicts", std::move(conflicts)},
 		};
 		return out;
@@ -102,6 +104,7 @@ namespace engine::script {
 			{"Id", InputNumber(InputDeviceNumber(device.Handle))},
 			{"Kind", InputText(Describe(device.Kind))},
 			{"Name", InputText(device.DisplayName)},
+			{"Model", InputText(ModelOf(device))},
 			{"Player", LocalPlayerNumber(device.Slot)},
 			{"Buttons", InputNumber(device.ButtonCount)},
 			{"Axes", InputNumber(device.AxisCount)},
@@ -129,23 +132,26 @@ namespace engine::script {
 			const inputactions::SlotState *state = actions->Slot(slot);
 			if (state == nullptr) continue;
 			cursor.Profiles[slot] = state->ProfileRevision;
+			cursor.Models[slot] = state->ModelRevision;
 			cursor.Rebinds[slot] = state->Rebind.Revision;
 		}
 		return cursor;
 	}
 
 	std::vector<InputActionNews>
-	TakeInputActionNews(const ecs::Store &store, const SignalTable &signals, InputActionCursor &cursor) {
+	TakeInputActionNews(ecs::Store &store, const SignalTable &signals, InputActionCursor &cursor) {
 		std::vector<InputActionNews> news;
 		const InputActions *actions = inputactions::ActionsOf(store);
 		if (actions == nullptr) return news;
 		const InputActionCursor heard = std::exchange(cursor, FirstInputActionNews(store));
 		if (!signals.Connected(SignalKind::InputAction, ecs::NULL_ENTITY)) return news;
+		cursor.Names = inputactions::InputNames(store).Revision();
 
 		// Prompts first, so a handler of a press reads the new ones.
-		bool rebound = heard.Map != cursor.Map;
+		bool rebound = heard.Map != cursor.Map || (heard.Names != 0 && heard.Names != cursor.Names);
 		for (size_t slot = 0; slot < cursor.Profiles.size(); slot++)
-			rebound = rebound || heard.Profiles[slot] != cursor.Profiles[slot];
+			rebound = rebound || heard.Profiles[slot] != cursor.Profiles[slot] ||
+					  heard.Models[slot] != cursor.Models[slot];
 		if (rebound) news.push_back({core::Name("BindingsChanged"), {}});
 
 		const auto &notices = actions->Notices();

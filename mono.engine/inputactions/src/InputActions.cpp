@@ -177,6 +177,10 @@ namespace engine::inputactions {
 		StopRumbles(slot);
 		LastUsed[slot] = {};
 		Slots[slot] = {};
+		if (Session && Registry.Find(Session->Device()) != nullptr &&
+			Registry.Find(Session->Device())->Slot == NO_SLOT)
+			Session.reset();
+		TunePads();
 		// The next player here counts profile revisions from the start again.
 		Bound[slot] = {};
 		return true;
@@ -187,7 +191,9 @@ namespace engine::inputactions {
 		if (record == nullptr || (slot != NO_SLOT && Slot(slot) == nullptr)) return false;
 		const uint8_t before = record->Slot;
 		if (before == slot) return true;
+		if (Session && Session->Device() == device) (void)EndCalibration(false);
 		record->Slot = slot;
+		TunePads();
 		if (before != NO_SLOT) {
 			Refresh(before, true);
 			Refresh(before, false);
@@ -211,6 +217,147 @@ namespace engine::inputactions {
 		state.Profile = std::move(profile);
 		state.ProfileRevision++;
 		state.PlanDirty = true;
+		TunePads();
+		return true;
+	}
+
+	// --- calibration -----------------------------------------------------------
+
+	void InputActions::TunePads() {
+		for (size_t pad = 0; pad < Tunings.size(); pad++) {
+			PadTuning &tuning = Tunings[pad];
+			tuning = {};
+			const DeviceRecord &record = Registry.At(static_cast<uint8_t>(FIRST_PAD_DEVICE + pad));
+			if (!record.Connected) continue;
+			const std::string model = ModelOf(record);
+			if (const SlotState *slot = Slot(record.Slot); slot != nullptr) {
+				tuning.Rumble = slot->Profile.Access.RumbleStrength;
+				if (const PadProfile *own = slot->Profile.PadOf(model); own != nullptr)
+					tuning.Rumble = own->Settings.RumbleStrength.value_or(tuning.Rumble);
+			}
+			const auto known = std::ranges::find(Calibrated, model, &PadCalibration::Model);
+			if (model.empty() || known == Calibrated.end()) continue;
+			for (const AxisCalibration &axis : known->Axes) {
+				const ControlDescription *control = DescriptionOf(FindControl(axis.Control));
+				if (control->Device != record.Kind) continue;
+				tuning.Axes[control->Index] = axis.Reach;
+				tuning.Corrected.set(control->Index);
+			}
+		}
+	}
+
+	float InputActions::Corrected(uint8_t device, size_t index, float reported) const {
+		if (device < FIRST_PAD_DEVICE || device >= FIRST_FREE_DEVICE) return reported;
+		const PadTuning &tuning = Tunings[device - FIRST_PAD_DEVICE];
+		return tuning.Corrected.test(index) ? tuning.Axes[index].Correct(reported) : reported;
+	}
+
+	float InputActions::LevelIn(const PhysicalEvent &event) const {
+		const ControlDescription *row = DescriptionOf(event.Control);
+		if (row == nullptr || row->Storage == ControlStorage::Digital || row->IsRelative())
+			return event.Value.Magnitude();
+		float level = 0.0f;
+		for (size_t axis = 0; axis < WidthOf(row->Storage); axis++)
+			level = std::hypot(
+				level, Corrected(event.Device.Index, row->Index + axis, ComponentOf(event.Value, axis))
+			);
+		return level;
+	}
+
+	bool InputActions::IsUse(const PhysicalEvent &event) const {
+		return event.Kind == PhysicalEventKind::Press ||
+			   (event.Kind == PhysicalEventKind::Value && LevelIn(event) >= USED_LEVEL);
+	}
+
+	void InputActions::FollowModel(uint8_t device) {
+		const DeviceRecord &record = Registry.At(device);
+		if (record.Kind != DeviceKind::Gamepad && record.Kind != DeviceKind::Joystick) return;
+		if (Slot(record.Slot) == nullptr) return;
+		SlotState &slot = Slots[record.Slot];
+		if (slot.UsedPad == record.Handle) return;
+		slot.UsedPad = record.Handle;
+		std::string model = ModelOf(record);
+		if (model == slot.Model) return;
+		const bool differs =
+			slot.Profile.PadOf(model) != nullptr || slot.Profile.PadOf(slot.Model) != nullptr;
+		slot.Model = std::move(model);
+		if (!differs) return;
+		slot.PlanDirty = true;
+		slot.ModelRevision++;
+	}
+
+	std::string InputActions::NameOfModel(std::string_view model) const {
+		for (const DeviceRecord &record : Registry.All()) {
+			if (record.Connected && !model.empty() && ModelOf(record) == model) return record.DisplayName;
+		}
+		return {};
+	}
+
+	bool InputActions::IsAnswering(uint8_t slot) const {
+		if (Slots[slot].Rebind.Phase == RebindPhase::Capturing) return true;
+		const DeviceRecord *pad = Session ? Registry.Find(Session->Device()) : nullptr;
+		return pad != nullptr && pad->Slot == slot;
+	}
+
+	void InputActions::SetCalibrations(std::vector<PadCalibration> calibrations) {
+		ClampCalibrations(calibrations);
+		if (calibrations == Calibrated) return;
+		Calibrated = std::move(calibrations);
+		CalibratedRevision++;
+		TunePads();
+		for (uint8_t slot = 0; slot < Slots.size(); slot++) {
+			if (!Slots[slot].Active) continue;
+			Refresh(slot, false);
+			Refresh(slot, true);
+		}
+	}
+
+	bool InputActions::BeginCalibration(DeviceHandle device, std::string &reason) {
+		const DeviceRecord *record = Registry.Find(device);
+		if (record == nullptr) {
+			reason = "the pad is not there";
+			return false;
+		}
+		if (ModelOf(*record).empty()) {
+			reason = "the device is no pad that says which model it is";
+			return false;
+		}
+		if (Slot(record->Slot) == nullptr) {
+			reason = "nobody plays with it";
+			return false;
+		}
+		(void)EndCalibration(false);
+		Session.emplace(*record, TickLevels[device.Index], TickNumber);
+		if (Session->AxisCount() == 0) {
+			Session.reset();
+			reason = "it has nothing to calibrate";
+			return false;
+		}
+		(void)CancelRebind(record->Slot);
+		Silence(record->Slot);
+		Slots[record->Slot].Frame.Settled = false;
+		return true;
+	}
+
+	bool InputActions::EndCalibration(bool keep) {
+		if (!Session) return false;
+		const PadCalibration found = Session->Result();
+		const DeviceRecord *record = Registry.Find(Session->Device());
+		const bool rested = Session->Stage() == CalibrationSession::Phase::Moving;
+		Session.reset();
+		if (record != nullptr && Slot(record->Slot) != nullptr) {
+			// A stick still pushed must be let go before it plays.
+			Gate(Slots[record->Slot]);
+			Slots[record->Slot].Frame.Settled = false;
+		}
+		if (keep && rested) {
+			std::vector<PadCalibration> next = Calibrated;
+			std::erase_if(next, [&found](const PadCalibration &row) { return row.Model == found.Model; });
+			// The newest last, and the oldest gives way.
+			if (next.size() >= MAXIMUM_PAD_MODELS) next.erase(next.begin());
+			next.push_back(found);
+			SetCalibrations(std::move(next));
+		}
 		return true;
 	}
 
@@ -353,8 +500,9 @@ namespace engine::inputactions {
 		order.Tick = TickNumber;
 		for (const PlayedRumble &played : Rumbles) {
 			if (!StillPlays(played)) continue;
-			const float gain = Slots[played.Slot].Profile.Access.RumbleStrength;
-			RumbleLevels &pad = order.Pads[played.Device.Index - FIRST_PAD_DEVICE];
+			const size_t place = played.Device.Index - FIRST_PAD_DEVICE;
+			const float gain = Tunings[place].Rumble;
+			RumbleLevels &pad = order.Pads[place];
 			pad.Low = std::max(pad.Low, played.Levels.Low * gain);
 			pad.High = std::max(pad.High, played.Levels.High * gain);
 			pad.LeftTrigger = std::max(pad.LeftTrigger, played.Levels.LeftTrigger * gain);
@@ -479,6 +627,7 @@ namespace engine::inputactions {
 
 	void InputActions::Enqueue(const PhysicalEvent &event, double due, bool processed) {
 		Queued queued{event, due, processed};
+		if (IsUse(event) && Registry.Find(event.Device) != nullptr) FollowModel(event.Device.Index);
 		Apply(queued, true);
 		if (QueueCount == 0) LastDue = 0.0;
 		// Order is the promise: an event never overtakes the one before it.
@@ -561,7 +710,9 @@ namespace engine::inputactions {
 				);
 			}
 		}
+		if (Session && Session->Device() == record.Handle) (void)EndCalibration(false);
 		(void)Registry.Disconnect(record.Handle);
+		TunePads();
 	}
 
 	void InputActions::Arrive(uint8_t index, DeviceRecord record, EventOrigin origin) {
@@ -569,6 +720,9 @@ namespace engine::inputactions {
 		record.Connected = true;
 		Registry.At(index) = std::move(record);
 		const DeviceRecord &held = Registry.At(index);
+		TunePads();
+		// Until one is used, the first to come is the one the player will want.
+		if (Slot(held.Slot) != nullptr && Slots[held.Slot].Model.empty()) FollowModel(index);
 		PhysicalEvent event;
 		event.Device = held.Handle;
 		event.Kind = PhysicalEventKind::Connected;
@@ -1029,11 +1183,14 @@ namespace engine::inputactions {
 					value = ActionValue::Of(held.Has(row->Index));
 					break;
 				case ControlStorage::Analog:
-					value = ActionValue::Of(held.Analog[row->Index]);
+					value = ActionValue::Of(Corrected(index, row->Index, held.Analog[row->Index]));
 					break;
 				case ControlStorage::AnalogPair:
 					value = ActionValue::Of(
-						core::Vector2{held.Analog[row->Index], held.Analog[size_t{row->Index} + 1]}
+						core::Vector2{
+							Corrected(index, row->Index, held.Analog[row->Index]),
+							Corrected(index, size_t{row->Index} + 1, held.Analog[size_t{row->Index} + 1])
+						}
 					);
 					break;
 				default:
@@ -1120,15 +1277,14 @@ namespace engine::inputactions {
 			for (size_t axis = 0; axis < WidthOf(row->Storage); axis++)
 				held.Analog[row->Index + axis] = ComponentOf(event.Value, axis);
 		}
+		if (!frame && Session && Session->Device() == event.Device) Session->Take(held);
 		if (owner == NO_SLOT) {
 			if (!frame && event.Kind == PhysicalEventKind::Press)
 				Noticed.Push({event.Device, DeviceChange::Activated, NO_SLOT});
 			return;
 		}
 		if (!Slots[owner].Active) return;
-		if (!frame && (event.Kind == PhysicalEventKind::Press ||
-					   (event.Kind == PhysicalEventKind::Value && event.Value.Magnitude() >= USED_LEVEL)))
-			LastUsed[owner] = event.Device;
+		if (!frame && IsUse(event)) LastUsed[owner] = event.Device;
 		if (!frame && Capture(owner, queued)) return;
 		ApplyToSlot(owner, queued, frame);
 	}
@@ -1243,8 +1399,12 @@ namespace engine::inputactions {
 		for (uint8_t index = 0; index < Slots.size(); index++) {
 			SlotState &slot = Slots[index];
 			if (!slot.Active) continue;
+			const bool fresh = slot.PlanDirty;
 			if (slot.PlanDirty) InstallPlan(index);
 			if (slot.ContextsDirty) RebuildOrder(index);
+			// A new binding listens once it was seen let go. This pass sees that before the
+			// tick's events, such as the press that made another model of pad count.
+			if (fresh && !IsAnswering(index)) Pass(index, false, {});
 		}
 	}
 
@@ -1253,9 +1413,10 @@ namespace engine::inputactions {
 		slot.PlanDirty = false;
 		slot.ContextsDirty = true;
 		slot.Orphans.clear();
-		MapDefinition applied = ApplyProfile(Merged, slot.Profile, slot.Orphans);
+		const InputProfile profile = slot.Profile.For(slot.Model);
+		MapDefinition applied = ApplyProfile(Merged, profile, slot.Orphans);
 		const std::shared_ptr<const Plan> before = std::move(slot.Compiled);
-		slot.Compiled = std::make_shared<const Plan>(std::move(applied), slot.Profile.Access);
+		slot.Compiled = std::make_shared<const Plan>(std::move(applied), profile.Access);
 		const Plan &plan = *slot.Compiled;
 
 		ActionView old = std::move(slot.Tick);
@@ -1463,6 +1624,8 @@ namespace engine::inputactions {
 			Apply(next, false);
 		}
 
+		if (Session) Session->Advance(TickNumber);
+
 		for (uint8_t index = 0; index < Slots.size(); index++) {
 			SlotState &slot = Slots[index];
 			if (!slot.Active) continue;
@@ -1470,7 +1633,7 @@ namespace engine::inputactions {
 				EndRebind(slot, RebindPhase::TimedOut);
 			ActionView &view = slot.Tick;
 			if (view.Settled) continue;
-			if (slot.Rebind.Phase != RebindPhase::Capturing) Pass(index, false, {});
+			if (!IsAnswering(index)) Pass(index, false, {});
 
 			const Plan &plan = *slot.Compiled;
 			bool quiet = view.Settled;
@@ -1526,7 +1689,7 @@ namespace engine::inputactions {
 			view.Bindings = slot.Tick.Bindings;
 			view.Actions = slot.Tick.Actions;
 			view.Modifiers = slot.Tick.Modifiers;
-			if (slot.Rebind.Phase != RebindPhase::Capturing) Pass(index, true, {});
+			if (!IsAnswering(index)) Pass(index, true, {});
 			bool quiet = view.Settled;
 			for (size_t control = 0; control < plan.Controls.size(); control++) {
 				if (view.Tapped[control] != 0) {
@@ -1613,10 +1776,16 @@ namespace engine::inputactions {
 		// A profile with one binding changed, or why it cannot be. The controls are the
 		// ones the person uses: with the sticks swapped, the other one is what is kept.
 		std::optional<InputProfile> WithOverride(
-			const MapDefinition &map, InputProfile profile, BindingOverride changed, std::string &reason
+			const MapDefinition &map,
+			InputProfile profile,
+			std::string_view model,
+			std::string_view modelName,
+			BindingOverride changed,
+			std::string &reason
 		) {
 			const std::string action = changed.Action;
 			const std::string binding = changed.Binding;
+			const bool swapped = profile.For(model).Access.SwapSticks;
 			for (auto *paths : {&changed.Controls, &changed.Modifiers}) {
 				for (std::string &path : *paths) {
 					if (path.empty()) continue;
@@ -1626,14 +1795,25 @@ namespace engine::inputactions {
 						return std::nullopt;
 					}
 					path = PathOf(control);
-					if (profile.Access.SwapSticks) SwapStick(path);
+					if (swapped) SwapStick(path);
 				}
 			}
-			profile.Set(std::move(changed));
+			if (!model.empty()) {
+				if (!IsForPads(changed)) {
+					reason = "only a pad's own controls are kept for a model of pad";
+					return std::nullopt;
+				}
+				if (profile.EditPad(model, modelName) == nullptr) {
+					reason = "there is no such model of pad, or too many have their own controls";
+					return std::nullopt;
+				}
+			}
+			profile.Set(std::move(changed), model);
+			const InputProfile counts = profile.For(model);
 			std::vector<OrphanedOverride> orphans;
-			(void)ApplyProfile(map, profile, orphans);
+			(void)ApplyProfile(map, counts, orphans);
 			for (const OrphanedOverride &orphan : orphans) {
-				const BindingOverride &row = profile.Overrides[orphan.Index];
+				const BindingOverride &row = counts.Overrides[orphan.Index];
 				if (row.Action != action || row.Binding != binding) continue;
 				reason = orphan.Reason;
 				return std::nullopt;
@@ -1644,16 +1824,23 @@ namespace engine::inputactions {
 
 	const MapDefinition &InputActions::MapOf(uint8_t slot) {
 		const SlotState *state = Slot(slot);
-		if (state == nullptr || (state->Profile.Overrides.empty() && !state->Profile.Access.SwapSticks))
+		if (state == nullptr || (state->Profile.Overrides.empty() && !state->Profile.Access.SwapSticks &&
+								 state->Profile.PadOf(state->Model) == nullptr))
 			return Merged;
 		BoundMap &bound = Bound[slot];
 		// Revisions of the map start at one, so an empty entry never matches.
-		if (bound.Map != Revision || bound.Profile != state->ProfileRevision) {
-			bound.Definition = WithBindings(Merged, state->Profile);
+		if (bound.Map != Revision || bound.Profile != state->ProfileRevision || bound.Model != state->Model) {
+			bound.Definition = MapFor(slot, state->Model);
+			bound.Model = state->Model;
 			bound.Map = Revision;
 			bound.Profile = state->ProfileRevision;
 		}
 		return bound.Definition;
+	}
+
+	MapDefinition InputActions::MapFor(uint8_t slot, std::string_view model) const {
+		const SlotState *state = Slot(slot);
+		return state == nullptr ? Merged : WithBindings(Merged, state->Profile.For(model));
 	}
 
 	bool InputActions::BeginRebind(
@@ -1690,11 +1877,22 @@ namespace engine::inputactions {
 			reason = "the binding has no such control";
 			return false;
 		}
+		if (!options.Model.empty() && !IsModel(options.Model)) {
+			reason = "there is no such model of pad";
+			return false;
+		}
+		constexpr uint8_t PADS = DeviceBit(DeviceKind::Gamepad) | DeviceBit(DeviceKind::Joystick);
 		uint8_t devices = options.Devices;
-		if (devices == 0) {
+		if (!options.Model.empty()) {
+			// A binding of the keyboard would not be the pad's to change.
+			if (found->Scheme != "Gamepad" && !found->Scheme.empty()) {
+				reason = "the binding is not one of a pad";
+				return false;
+			}
+			devices = PADS;
+		} else if (devices == 0) {
 			devices =
-				found->Scheme == "Gamepad"
-					? static_cast<uint8_t>(DeviceBit(DeviceKind::Gamepad) | DeviceBit(DeviceKind::Joystick))
+				found->Scheme == "Gamepad" ? PADS
 				: found->Scheme == "KeyboardMouse"
 					? static_cast<uint8_t>(DeviceBit(DeviceKind::Keyboard) | DeviceBit(DeviceKind::Mouse))
 					: uint8_t{0xff};
@@ -1709,6 +1907,7 @@ namespace engine::inputactions {
 		slot.Rebind.DeadlineTick = TickNumber + std::max<uint32_t>(options.TimeoutTicks, 1);
 		slot.Rebind.Devices = devices;
 		slot.Rebind.EscapeCancels = options.EscapeCancels;
+		slot.Rebind.Model = options.Model;
 		Silence(index);
 		slot.Frame.Settled = false;
 		return true;
@@ -1725,24 +1924,31 @@ namespace engine::inputactions {
 	bool InputActions::Capture(uint8_t index, const Queued &queued) {
 		SlotState &slot = Slots[index];
 		RebindSession &session = slot.Rebind;
-		if (session.Phase != RebindPhase::Capturing) return false;
 		const PhysicalEvent &event = queued.Event;
+		if (session.Phase != RebindPhase::Capturing) {
+			if (!IsAnswering(index)) return false;
+			if (event.Kind != PhysicalEventKind::Motion) Refresh(index, false);
+			return true;
+		}
 		const ControlDescription *row = DescriptionOf(event.Control);
 		const DeviceKind kind = row == nullptr ? DeviceKind::Virtual : row->Device;
 		// Everything is swallowed, whether or not it is an answer. The levels are
 		// followed all the same, for when the capture ends.
 		if (event.Kind != PhysicalEventKind::Motion) Refresh(index, false);
+		const bool escape = event.Kind == PhysicalEventKind::Press && session.EscapeCancels &&
+							event.Control == KeyControl(KeyCode::Escape);
+		if (escape) {
+			EndRebind(slot, RebindPhase::Cancelled);
+			return true;
+		}
 		if ((session.Devices & DeviceBit(kind)) == 0) return true;
+		if (!session.Model.empty() && ModelOf(Registry.At(event.Device.Index)) != session.Model) return true;
 		// A key is captured by its letter. Its place on the board is the same press.
 		if (kind == DeviceKind::Keyboard && row->Index >= KEYBOARD_KEYS) return true;
 
 		const std::string path = PathOf(event.Control);
 		const bool modifier = IsModifier(event.Control);
 		if (event.Kind == PhysicalEventKind::Press) {
-			if (session.EscapeCancels && event.Control == KeyControl(KeyCode::Escape)) {
-				EndRebind(slot, RebindPhase::Cancelled);
-				return true;
-			}
 			if (modifier) {
 				if (session.Modifiers.size() < MAXIMUM_MODIFIERS) session.Modifiers.push_back(path);
 				return true;
@@ -1750,7 +1956,7 @@ namespace engine::inputactions {
 		} else if (event.Kind == PhysicalEventKind::Release) {
 			// A modifier let go with nothing pressed meanwhile is the answer itself.
 			if (!modifier || std::erase(session.Modifiers, path) == 0) return true;
-		} else if (event.Kind != PhysicalEventKind::Value || event.Value.Magnitude() < CAPTURE_LEVEL ||
+		} else if (event.Kind != PhysicalEventKind::Value || LevelIn(event) < CAPTURE_LEVEL ||
 				   kind == DeviceKind::Mouse || kind == DeviceKind::Touch) {
 			return true;
 		}
@@ -1770,7 +1976,7 @@ namespace engine::inputactions {
 	bool InputActions::CommitCapture(uint8_t index) {
 		SlotState &slot = Slots[index];
 		RebindSession &session = slot.Rebind;
-		const MapDefinition current = WithBindings(Merged, slot.Profile);
+		const MapDefinition current = MapFor(index, session.Model);
 		const BindingDefinition *binding = FindBinding(current, session.Action, session.Binding);
 		if (binding == nullptr) {
 			EndRebind(slot, RebindPhase::Cancelled);
@@ -1782,13 +1988,15 @@ namespace engine::inputactions {
 		changed.Controls.resize(authored->Controls.size());
 		changed.Controls[session.Part] = session.Captured;
 		std::string reason;
-		std::optional<InputProfile> profile = WithOverride(Merged, slot.Profile, std::move(changed), reason);
+		std::optional<InputProfile> profile = WithOverride(
+			Merged, slot.Profile, session.Model, NameOfModel(session.Model), std::move(changed), reason
+		);
 		if (!profile) {
 			// It does not fit, a trigger for a stick say. Keep listening.
 			session.Captured.clear();
 			return false;
 		}
-		session.Conflicts = FindConflicts(WithBindings(Merged, *profile), session.Action);
+		session.Conflicts = FindConflicts(WithBindings(Merged, profile->For(session.Model)), session.Action);
 		std::erase_if(session.Conflicts, [&session](const BindingConflict &conflict) {
 			return !conflict.Hard || conflict.Control != session.Captured;
 		});
@@ -1809,7 +2017,7 @@ namespace engine::inputactions {
 			EndRebind(slot, RebindPhase::Cancelled);
 			return true;
 		}
-		const MapDefinition current = WithBindings(Merged, slot.Profile);
+		const MapDefinition current = MapFor(index, session.Model);
 		const BindingDefinition *binding = FindBinding(current, session.Action, session.Binding);
 		if (binding == nullptr) {
 			EndRebind(slot, RebindPhase::Cancelled);
@@ -1833,7 +2041,9 @@ namespace engine::inputactions {
 					if (path == conflict.Control) path = gives;
 				}
 				// An action the game fixed keeps its control, and the two share it.
-				if (auto next = WithOverride(Merged, profile, std::move(changed), reason))
+				if (auto next = WithOverride(
+						Merged, profile, session.Model, NameOfModel(session.Model), std::move(changed), reason
+					))
 					profile = std::move(*next);
 			}
 		}
@@ -1841,7 +2051,14 @@ namespace engine::inputactions {
 		if (binding->Shape == BindingShape::Control) changed.Modifiers = session.Modifiers;
 		changed.Controls.resize(std::max<size_t>(changed.Controls.size(), size_t{session.Part} + 1));
 		changed.Controls[session.Part] = session.Captured;
-		if (auto next = WithOverride(Merged, std::move(profile), std::move(changed), reason)) {
+		if (auto next = WithOverride(
+				Merged,
+				std::move(profile),
+				session.Model,
+				NameOfModel(session.Model),
+				std::move(changed),
+				reason
+			)) {
 			(void)SetProfile(index, std::move(*next));
 			EndRebind(slot, RebindPhase::Committed);
 		} else {
@@ -1858,12 +2075,15 @@ namespace engine::inputactions {
 		return true;
 	}
 
-	bool InputActions::SetBinding(uint8_t slot, BindingOverride changed, std::string &reason) {
+	bool InputActions::SetBinding(
+		uint8_t slot, BindingOverride changed, std::string &reason, std::string_view model
+	) {
 		if (Slot(slot) == nullptr) {
 			reason = "nobody plays there";
 			return false;
 		}
-		auto profile = WithOverride(Merged, Slots[slot].Profile, std::move(changed), reason);
+		auto profile =
+			WithOverride(Merged, Slots[slot].Profile, model, NameOfModel(model), std::move(changed), reason);
 		return profile && SetProfile(slot, std::move(*profile));
 	}
 }

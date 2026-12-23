@@ -1,7 +1,8 @@
-// Hostile action maps, canonical bytes and profiles. Whatever is accepted must
+// Hostile action maps, canonical bytes, profiles and files of known devices. Whatever is accepted must
 // survive its own writer.
 
 #include <engine/inputactions/InputActions.hpp>
+#include <engine/inputactions/KnownDevices.hpp>
 
 #include <algorithm>
 #include <cstdlib>
@@ -48,7 +49,13 @@ extern "C" int LLVMFuzzerInitialize(int *argc, char ***argv) {
 		profile.Overrides.push_back({"Jump", "Key", {"keyboard/j"}, {"keyboard/leftshift"}});
 		profile.Access.Toggles = {"Fire"};
 		profile.Access.SwapSticks = true;
+		PadProfile &pad = *profile.EditPad("045e:0b13", "Pad");
+		pad.Settings.StickDeadzone = 0.2f;
+		pad.Overrides.push_back({"Jump", "Pad", {"gamepad/button/east"}, {}});
 		WriteSeed(directory, "profile.json", 2, WriteProfile(profile));
+		KnownDevices known;
+		known.Calibrations.push_back({"045e:0b13", "Pad", {{"gamepad/stick/left/x", {-0.7f, 0.1f, 0.9f}}}});
+		WriteSeed(directory, "devices.json", 3, WriteKnownDevices(known));
 		std::exit(0);
 	}
 	return 0;
@@ -58,19 +65,27 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
 	if (size == 0) return 0;
 	const std::string_view text(reinterpret_cast<const char *>(data + 1), size - 1);
 	std::vector<MapIssue> issues;
-	switch (data[0] % 3) {
+	switch (data[0] % 4) {
 	case 0:
 		if (const auto map = ParseMap(text, issues)) CheckMap(*map);
 		break;
 	case 1:
 		if (const auto map = DecodeMap(std::as_bytes(std::span(text)))) CheckMap(*map);
 		break;
+	case 3:
+		if (const auto known = ParseKnownDevices(text, issues)) {
+			issues.clear();
+			const auto again = ParseKnownDevices(WriteKnownDevices(*known), issues);
+			Require(again.has_value() && *again == *known && issues.empty());
+		}
+		break;
 	default:
 		if (const auto profile = ParseProfile(text, issues)) {
 			const auto again = ParseProfile(WriteProfile(*profile), issues);
 			Require(again.has_value() && *again == *profile);
 			std::vector<OrphanedOverride> orphans;
-			MapDefinition applied = ApplyProfile(DefaultMap(), *profile, orphans);
+			const std::string model = profile->Pads.empty() ? std::string() : profile->Pads[0].Model;
+			MapDefinition applied = ApplyProfile(DefaultMap(), profile->For(model), orphans);
 			// Whatever a profile asks for, what plays is still a map, less the
 			// bindings the person took away.
 			for (ActionDefinition &action : applied.Actions) {

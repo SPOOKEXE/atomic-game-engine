@@ -800,6 +800,11 @@ namespace engine::inputactions {
 	}
 
 	std::string DisplayOf(const BindingDefinition &binding) {
+		return DisplayOf(binding, [](ControlId control) { return DisplayOf(control); });
+	}
+
+	std::string
+	DisplayOf(const BindingDefinition &binding, const std::function<std::string(ControlId)> &name) {
 		if (binding.Shape == BindingShape::Action) return {};
 		std::string parts;
 		for (const std::string &path : binding.Controls) {
@@ -807,13 +812,12 @@ namespace engine::inputactions {
 			if (!control.IsValid()) continue;
 			// Steps follow one another, and directions stand side by side.
 			if (!parts.empty()) parts += binding.Shape == BindingShape::Sequence ? ", " : " / ";
-			parts += DisplayOf(control);
+			parts += name(control);
 		}
 		if (parts.empty()) return {};
 		std::string held;
 		for (const std::string &path : binding.Modifiers) {
-			if (const ControlId control = FindControl(path); control.IsValid())
-				held += DisplayOf(control) + " + ";
+			if (const ControlId control = FindControl(path); control.IsValid()) held += name(control) + " + ";
 		}
 		return held + parts;
 	}

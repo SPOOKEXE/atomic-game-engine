@@ -337,6 +337,9 @@ namespace engine::inputactions {
 		uint8_t Devices = 0;
 		// Whether Escape ends the capture rather than being captured.
 		bool EscapeCancels = true;
+		// The model of pad the new control is kept for, which is then the only one that
+		// may answer. Empty for every device.
+		std::string Model;
 		// Modifiers held with the captured control, and it.
 		//@{
 		std::vector<std::string> Modifiers;
@@ -360,6 +363,14 @@ namespace engine::inputactions {
 		std::vector<OrphanedOverride> Orphans;
 		uint32_t ProfileRevision = 0;
 		//@}
+		// The pad the player used last, and its model. The profile counts as it is on that
+		// model until another is used.
+		//@{
+		DeviceHandle UsedPad;
+		std::string Model;
+		//@}
+		// Moves when going over to another model of pad changed what is bound.
+		uint32_t ModelRevision = 0;
 		// What is evaluated.
 		std::shared_ptr<const Plan> Compiled;
 		// Contexts as asked for, and as committed, highest first.

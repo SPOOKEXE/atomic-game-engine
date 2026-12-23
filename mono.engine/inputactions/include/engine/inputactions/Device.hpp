@@ -135,6 +135,19 @@ namespace engine::inputactions {
 		}
 	};
 
+	// The most bytes in a model's name for itself.
+	inline constexpr size_t MAXIMUM_MODEL_BYTES = 64;
+
+	// Which model of pad this is, the same on every machine: its maker's and product's
+	// numbers as `045e:0b13`, or the platform mapping's identity without them. Says
+	// nothing about which one of that model it is.
+	//
+	// @return Empty for a device that is no pad or joystick, or that tells nothing.
+	std::string ModelOf(const DeviceRecord &device);
+
+	// Whether text could be a model `ModelOf` gives.
+	bool IsModel(std::string_view text);
+
 	// What a `PhysicalEvent` reports.
 	//
 	// @since v0.28

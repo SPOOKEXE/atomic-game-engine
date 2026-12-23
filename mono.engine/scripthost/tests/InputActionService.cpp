@@ -8,6 +8,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/inputactions/World.hpp>
+#include <engine/scene/Localization.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Input.hpp>
@@ -439,6 +440,162 @@ TEST_CASE("a script runs a pad's motors, and its end stops them", "[scripting][i
 		bench.Scripts.reset();
 		beat();
 		CHECK_FALSE(levels().Any());
+	}
+}
+
+TEST_CASE("a script keeps bindings and settings for one model of pad", "[scripting][inputactions]") {
+	for (const Language language : LANGUAGES) {
+		CAPTURE(static_cast<int>(language));
+		Bench bench(language);
+		inputactions::DeviceRegistry adapter;
+		inputactions::DeviceRecord pad;
+		pad.Kind = inputactions::DeviceKind::Gamepad;
+		pad.DisplayName = "Pad";
+		pad.Vendor = 0x045e;
+		pad.Product = 0x0b13;
+		(void)adapter.ConnectAt(inputactions::FIRST_PAD_DEVICE, pad);
+		auto &row = bench.World.ResourceMutable<scene::ControllerState>()->Slots[0];
+		row.Connected = row.Mapped = true;
+		inputactions::HardwareInput hardware;
+		hardware.Sources[0].Devices = &adapter;
+		inputactions::FeedInputActions(bench.World, hardware);
+		bench.Beat();
+		bench.Run(
+			R"(
+			local function names(word, what) local said = refused(what) assert(string.find(said, word, 1, true), said) end
+			local model
+			for _, device in Actions:GetDevices() do
+				if device.Kind == "Gamepad" then model = device.Model else assert(device.Model == "") end
+			end
+			assert(model == "045e:0b13")
+			local spare = "054c:0ce6"
+			Actions:CreateAction({ name = "Use", bindings = {
+				{ id = "Pad", scheme = "Gamepad", control = "gamepad/button/west" },
+				{ id = "Key", scheme = "KeyboardMouse", control = "keyboard/e" } } })
+			local function use(of) return Actions:GetBindings("Use", nil, of)[1] end
+			Actions:SetBinding("Use", "Pad", { Controls = { "gamepad/button/north" }, Model = model })
+			-- The one pad there is counts at once.
+			assert(use().Controls[1] == "gamepad/button/north" and use().Changed)
+			assert(use("").Controls[1] == "gamepad/button/west" and not use("").Changed)
+			assert(use(spare).Controls[1] == "gamepad/button/west")
+			names("pad", function() Actions:SetBinding("Use", "Key", { Controls = { "keyboard/q" }, Model = model }) end)
+			names("Model", function() Actions:SetBinding("Use", "Pad", { Controls = {}, Model = "Pad!" }) end)
+			names("not one of a pad", function() Actions:BeginRebind("Use", { Binding = "Key", Model = model }) end)
+			Actions:BeginRebind("Use", { Binding = "Pad", Model = model })
+			assert(Actions:GetRebind().Model == model and Actions:CancelRebind())
+
+			Actions:SetAccessibility({ StickDeadzone = 0.2, RumbleStrength = 0.5 })
+			Actions:SetAccessibility({ Model = model, StickDeadzone = 5, SwapSticks = true })
+			local own = Actions:GetAccessibility(nil, model)
+			assert(own.SwapSticks and own.StickDeadzone > 0.89 and own.RumbleStrength == 0.5)
+			assert(not Actions:GetAccessibility().SwapSticks)
+			names("HoldScale", function() Actions:SetAccessibility({ Model = model, HoldScale = 2 }) end)
+			names("Reset", function() Actions:SetAccessibility({ Model = model, Reset = { "HoldScale" } }) end)
+			Actions:SetAccessibility({ Model = model, Reset = { "SwapSticks", "StickDeadzone" } })
+			assert(not Actions:GetAccessibility(nil, model).SwapSticks)
+
+			Actions:ResetBindings("Use", nil, nil, "")
+			assert(use().Changed)
+			Actions:ResetBindings("Use", "Pad", nil, model)
+			assert(not use().Changed)
+			Actions:SetBinding("Use", "Pad", { Controls = { "gamepad/button/north" }, Model = spare })
+			Actions:ResetBindings()
+			assert(not use(spare).Changed)
+			say("done")
+		)",
+			R"(
+			const names = (word, what) => { const said = refused(what); if (!said.includes(word)) throw new Error(said) }
+			const must = (ok, what) => { if (!ok) throw new Error(what) }
+			const model = Actions.GetDevices().find((device) => device.Kind === "Gamepad").Model
+			must(model === "045e:0b13", model)
+			const spare = "054c:0ce6"
+			Actions.CreateAction({ name: "Use", bindings: [
+				{ id: "Pad", scheme: "Gamepad", control: "gamepad/button/west" },
+				{ id: "Key", scheme: "KeyboardMouse", control: "keyboard/e" }] })
+			const use = (of) => Actions.GetBindings("Use", null, of)[0]
+			Actions.SetBinding("Use", "Pad", { Controls: ["gamepad/button/north"], Model: model })
+			must(use().Controls[0] === "gamepad/button/north" && use().Changed, "own")
+			must(use("").Controls[0] === "gamepad/button/west" && !use("").Changed, "every")
+			must(use(spare).Controls[0] === "gamepad/button/west", "spare")
+			names("pad", () => Actions.SetBinding("Use", "Key", { Controls: ["keyboard/q"], Model: model }))
+			names("Model", () => Actions.SetBinding("Use", "Pad", { Controls: [], Model: "Pad!" }))
+			names("not one of a pad", () => Actions.BeginRebind("Use", { Binding: "Key", Model: model }))
+			Actions.BeginRebind("Use", { Binding: "Pad", Model: model })
+			must(Actions.GetRebind().Model === model && Actions.CancelRebind(), "rebind")
+
+			Actions.SetAccessibility({ StickDeadzone: 0.2, RumbleStrength: 0.5 })
+			Actions.SetAccessibility({ Model: model, StickDeadzone: 5, SwapSticks: true })
+			const own = Actions.GetAccessibility(null, model)
+			must(own.SwapSticks && own.StickDeadzone > 0.89 && own.RumbleStrength === 0.5, "settings")
+			must(!Actions.GetAccessibility().SwapSticks, "general")
+			names("HoldScale", () => Actions.SetAccessibility({ Model: model, HoldScale: 2 }))
+			names("Reset", () => Actions.SetAccessibility({ Model: model, Reset: ["HoldScale"] }))
+			Actions.SetAccessibility({ Model: model, Reset: ["SwapSticks", "StickDeadzone"] })
+			must(!Actions.GetAccessibility(null, model).SwapSticks, "reset")
+
+			Actions.ResetBindings("Use", null, null, "")
+			must(use().Changed, "kept")
+			Actions.ResetBindings("Use", "Pad", null, model)
+			must(!use().Changed, "gone")
+			Actions.SetBinding("Use", "Pad", { Controls: ["gamepad/button/north"], Model: spare })
+			Actions.ResetBindings()
+			must(!use(spare).Changed, "all")
+			say("done")
+		)"
+		);
+		CHECK(bench.Said() == "done;");
+	}
+}
+
+TEST_CASE("a script reads actions in the viewer's language", "[scripting][inputactions]") {
+	for (const Language language : LANGUAGES) {
+		CAPTURE(static_cast<int>(language));
+		Bench bench(language);
+		REQUIRE(scene::InstallLocalizationViewer(bench.World, "en"));
+		bench.Run(
+			R"(
+			local service = game:GetService("LocalizationService")
+			local words = Instance.new("LocalizationTable")
+			words.Parent = service
+			words:SetEntry({ Source = "Use it", Values = { de = "Benutzen" } })
+			words:SetEntry({ Source = "E", Values = { de = "Taste E" } })
+			Actions:CreateAction({ name = "Use", displayName = "Use it", category = "Hands", bindings = {
+				{ control = "keyboard/e" } } })
+			local function read()
+				for _, action in Actions:GetActions() do
+					if action.Name == "Use" then say(action.DisplayName .. "/" .. action.Category) end
+				end
+				say(Actions:GetBindingDisplay("Use") .. "/" .. Actions:GetBindings("Use")[1].Display)
+			end
+			read()
+			Actions.BindingsChanged:Connect(function() say("changed") read() end)
+		)",
+			R"(
+			const service = game.GetService("LocalizationService")
+			const words = Instance.new("LocalizationTable")
+			words.Parent = service
+			words.SetEntry({ Source: "Use it", Values: { de: "Benutzen" } })
+			words.SetEntry({ Source: "E", Values: { de: "Taste E" } })
+			Actions.CreateAction({ name: "Use", displayName: "Use it", category: "Hands", bindings: [
+				{ control: "keyboard/e" }] })
+			const read = () => {
+				for (const action of Actions.GetActions())
+					if (action.Name === "Use") say(action.DisplayName + "/" + action.Category)
+				say(Actions.GetBindingDisplay("Use") + "/" + Actions.GetBindings("Use")[0].Display)
+			}
+			read()
+			Actions.BindingsChanged.Connect(() => { say("changed"); read() })
+		)"
+		);
+		CHECK(bench.Said() == "Use it/Hands;E/E;");
+		// The action that was just made is one change. After that it is quiet.
+		bench.Beat(3);
+		(void)bench.Said();
+		bench.Beat(3);
+		CHECK(bench.Said().empty());
+		REQUIRE(scene::SetViewerLocale(bench.World, "de"));
+		bench.Beat(3);
+		CHECK(bench.Said() == "changed;Benutzen/Hands;Taste E/Taste E;");
 	}
 }
 

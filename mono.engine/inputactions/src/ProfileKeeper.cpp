@@ -52,6 +52,14 @@ namespace engine::inputactions {
 			std::filesystem::remove(temporary, ignored);
 			return false;
 		}
+
+		// Out of the way of a new file, with what this build did not take from it.
+		void PutAside(const std::filesystem::path &path) {
+			std::filesystem::path aside = path;
+			aside += ".bak";
+			std::error_code failure;
+			std::filesystem::rename(path, aside, failure);
+		}
 	}
 
 	std::string ProfileFileName(std::string_view map, uint8_t slot) {
@@ -115,10 +123,7 @@ namespace engine::inputactions {
 		if (!player.Waiting) return;
 		const std::filesystem::path path = Folder / ProfileFileName(player.Waiting->MapName, slot);
 		if (player.KeepOld) {
-			std::filesystem::path aside = path;
-			aside += ".bak";
-			std::error_code failure;
-			std::filesystem::rename(path, aside, failure);
+			PutAside(path);
 			player.KeepOld = false;
 		}
 		if (ReplaceText(path, WriteProfile(*player.Waiting)))
@@ -128,13 +133,57 @@ namespace engine::inputactions {
 		player.Waiting.reset();
 	}
 
+	void ProfileKeeper::WriteDevices() {
+		if (!Devices.Waiting) return;
+		Devices.Waiting = false;
+		const std::filesystem::path path = Folder / KNOWN_DEVICES_FILE;
+		if (std::exchange(Devices.KeepOld, false)) PutAside(path);
+		if (ReplaceText(path, WriteKnownDevices(Devices.Known)))
+			Trouble.clear();
+		else
+			Report("what is known of the devices cannot be saved");
+	}
+
+	void ProfileKeeper::FollowDevices(InputActions &actions, bool moved, double nowSeconds) {
+		if (!Devices.Loaded) {
+			Devices.Loaded = true;
+			std::string text;
+			const ReadResult read = ReadText(Folder / KNOWN_DEVICES_FILE, text);
+			Devices.KeepOld = read == ReadResult::Failed;
+			if (read == ReadResult::Failed) Report("the file of known devices cannot be read");
+			if (read == ReadResult::Read) {
+				std::vector<MapIssue> issues;
+				if (auto known = ParseKnownDevices(text, issues)) Devices.Known = std::move(*known);
+				Devices.KeepOld = !issues.empty();
+				if (!issues.empty())
+					Report(
+						"part of the file of known devices is left out: " + issues.front().Where + " " +
+						issues.front().Message
+					);
+			}
+		}
+		if (moved) {
+			actions.SetCalibrations(Devices.Known.Calibrations);
+			Devices.Revision = actions.CalibrationRevision();
+		}
+		if (actions.CalibrationRevision() != Devices.Revision) {
+			Devices.Revision = actions.CalibrationRevision();
+			Devices.Known.Calibrations = actions.Calibrations();
+			Devices.Waiting = true;
+			Devices.WriteAt = nowSeconds + WRITE_DELAY_SECONDS;
+		}
+		if (Devices.Waiting && nowSeconds >= Devices.WriteAt) WriteDevices();
+	}
+
 	void ProfileKeeper::Flush() {
+		WriteDevices();
 		for (uint8_t slot = 0; slot < MAXIMUM_SLOTS; slot++)
 			Write(slot);
 	}
 
 	void ProfileKeeper::Follow(uint64_t world, InputActions &actions, double nowSeconds) {
 		const bool moved = world != World;
+		FollowDevices(actions, moved, nowSeconds);
 		// The name too: a world that took the place of another counts its revisions
 		// afresh.
 		const bool renamed = actions.Map().Name != Map;

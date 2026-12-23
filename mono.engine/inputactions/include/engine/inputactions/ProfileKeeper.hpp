@@ -1,7 +1,7 @@
 #pragma once
 
 // Keeps the profiles of the people at this machine as files, one for each map and
-// local player.
+// local player, and one more with what the machine knows of its devices.
 //
 // A host that has a folder for them makes one keeper and tells it once a frame
 // which world its player is in. A profile is read when its map is first seen and
@@ -10,6 +10,7 @@
 // @tier L8 · shared
 
 #include <engine/inputactions/InputActions.hpp>
+#include <engine/inputactions/KnownDevices.hpp>
 
 #include <array>
 #include <cstdint>
@@ -23,6 +24,9 @@ namespace engine::inputactions {
 	// The file one map's profile is kept in. Told by the map's name alone, so an
 	// updated map finds what was saved for the last one.
 	std::string ProfileFileName(std::string_view map, uint8_t slot);
+
+	// The file `KnownDevices` is kept in. No map's profile has this name.
+	inline constexpr std::string_view KNOWN_DEVICES_FILE = "devices.json";
 
 	// Loads and saves the profiles of one played world at a time.
 	//
@@ -71,12 +75,26 @@ namespace engine::inputactions {
 			//@}
 		};
 
+		void FollowDevices(InputActions &actions, bool moved, double nowSeconds);
+		void WriteDevices();
 		void Load(uint8_t slot, InputActions &actions, bool renamed);
 		void Write(uint8_t slot);
 		void Report(std::string problem);
 
 		std::filesystem::path Folder;
 		std::array<Player, MAXIMUM_SLOTS> Players;
+		// What the machine knows, which outlives a world.
+		struct Machine {
+			KnownDevices Known;
+			// As `Player` has them.
+			//@{
+			bool Loaded = false;
+			bool KeepOld = false;
+			uint32_t Revision = 0;
+			bool Waiting = false;
+			double WriteAt = 0.0;
+			//@}
+		} Devices;
 		uint64_t World = UINT64_MAX;
 		uint32_t MapRevision = 0;
 		std::string Map;

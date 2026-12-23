@@ -122,6 +122,9 @@ export type InputDevice = {
 	Id: number,
 	Kind: "Keyboard" | "Mouse" | "Touch" | "Gamepad" | "Joystick" | "Virtual",
 	Name: string,
+	-- The same for every pad of one model, such as "045e:0b13", and empty for what is
+	-- no pad. Bindings and settings can be kept for it.
+	Model: string,
 	Player: number?,
 	Buttons: number,
 	Axes: number,
@@ -147,6 +150,8 @@ export type InputRebind = {
 	Part: number,
 	Control: string,
 	Modifiers: { string },
+	-- The model of pad it is kept for, empty for every device.
+	Model: string,
 	Conflicts: { { Control: string, Action: string, Binding: string } },
 }
 export type InputAccessibility = {
@@ -258,8 +263,9 @@ declare extern type InputActionServiceType with
 	-- Something was pressed on a device that nobody has.
 	read DeviceActivated: InputDeviceSignal
 
-	-- An action's bindings as the player has them.
-	function GetBindings(self, action: string, player: number?): { InputBindingInfo }
+	-- An action's bindings as the player has them on the pad they used last, on a
+	-- `model` of pad, or on every other one when that is "".
+	function GetBindings(self, action: string, player: number?, model: string?): { InputBindingInfo }
 	-- What to show for an action: for "KeyboardMouse", "Gamepad" or "Touch", or
 	-- for whatever the player used last. Nil when nothing is bound there.
 	function GetBindingDisplay(self, action: string, scheme: string?, player: number?): string?
@@ -267,15 +273,17 @@ declare extern type InputActionServiceType with
 	read BindingsChanged: InputBindingsSignal
 
 	-- The player's own bindings, which stay on their machine. Empty controls
-	-- unbind.
+	-- unbind. With a `Model` it is kept for that model of pad, over the one for every
+	-- device.
 	function SetBinding(
 		self,
 		action: string,
 		binding: string,
-		changed: { Controls: { string }?, Modifiers: { string }?, Player: number? }
+		changed: { Controls: { string }?, Modifiers: { string }?, Player: number?, Model: string? }
 	): ()
-	-- One binding, one action's, or all of them, back to the game's.
-	function ResetBindings(self, action: string?, binding: string?, player: number?): ()
+	-- One binding, one action's, or all of them, back to the game's. With a `model`
+	-- only what is kept for it, and with "" only what is kept for every device.
+	function ResetBindings(self, action: string?, binding: string?, player: number?, model: string?): ()
 	function GetConflicts(self, action: string?, player: number?): { InputBindingConflict }
 
 	-- Waits for the player to press what they want. Their actions are quiet until
@@ -290,6 +298,8 @@ declare extern type InputActionServiceType with
 			Devices: { string }?,
 			EscapeCancels: boolean?,
 			Player: number?,
+			-- Kept for this model of pad, which alone may then answer.
+			Model: string?,
 		}?
 	): ()
 	function GetRebind(self, player: number?): InputRebind
@@ -298,9 +308,16 @@ declare extern type InputActionServiceType with
 	function CancelRebind(self, player: number?): boolean
 	read RebindChanged: InputRebindSignal
 
-	function GetAccessibility(self, player: number?): InputAccessibility
+	-- The settings for every device, or as they count on one model of pad.
+	function GetAccessibility(self, player: number?, model: string?): InputAccessibility
 	-- Changes what it names and leaves the rest. A `Player` field picks the player.
-	function SetAccessibility(self, changed: InputAccessibility & { Player: number? }): ()
+	-- With a `Model`, what is kept for that model of pad: `SwapSticks`, `InvertStickY`,
+	-- `StickDeadzone`, `StickSensitivity` and `RumbleStrength`. `Reset` names the ones
+	-- that go back to the setting for every pad.
+	function SetAccessibility(
+		self,
+		changed: InputAccessibility & { Player: number?, Model: string?, Reset: { string }? }
+	): ()
 
 	-- Runs the motors of the pad the player used last, and returns a token. Nil when
 	-- that has none, or was no pad. Effects that overlap do not add up: each motor runs
@@ -454,6 +471,9 @@ declare interface InputDevice {
 	Id: number;
 	Kind: "Keyboard" | "Mouse" | "Touch" | "Gamepad" | "Joystick" | "Virtual";
 	Name: string;
+	// The same for every pad of one model, such as "045e:0b13", and empty for what is
+	// no pad. Bindings and settings can be kept for it.
+	Model: string;
 	Player: number | null;
 	Buttons: number;
 	Axes: number;
@@ -479,6 +499,8 @@ declare interface InputRebind {
 	Part: number;
 	Control: string;
 	Modifiers: string[];
+	// The model of pad it is kept for, empty for every device.
+	Model: string;
 	Conflicts: { Control: string; Action: string; Binding: string }[];
 }
 declare interface InputAccessibility {
@@ -585,8 +607,9 @@ declare interface InputActionService {
 	// Something was pressed on a device that nobody has.
 	readonly DeviceActivated: InputDeviceSignal;
 
-	// An action's bindings as the player has them.
-	GetBindings(action: string, player?: number): InputBindingInfo[];
+	// An action's bindings as the player has them on the pad they used last, on a
+	// `model` of pad, or on every other one when that is "".
+	GetBindings(action: string, player?: number | null, model?: string): InputBindingInfo[];
 	// What to show for an action: for "KeyboardMouse", "Gamepad" or "Touch", or
 	// for whatever the player used last. Null when nothing is bound there.
 	GetBindingDisplay(action: string, scheme?: string | null, player?: number): string | null;
@@ -594,14 +617,21 @@ declare interface InputActionService {
 	readonly BindingsChanged: InputBindingsSignal;
 
 	// The player's own bindings, which stay on their machine. Empty controls
-	// unbind.
+	// unbind. With a `Model` it is kept for that model of pad, over the one for every
+	// device.
 	SetBinding(
 		action: string,
 		binding: string,
-		changed: { Controls?: string[]; Modifiers?: string[]; Player?: number }
+		changed: { Controls?: string[]; Modifiers?: string[]; Player?: number; Model?: string }
 	): void;
-	// One binding, one action's, or all of them, back to the game's.
-	ResetBindings(action?: string | null, binding?: string | null, player?: number): void;
+	// One binding, one action's, or all of them, back to the game's. With a `model`
+	// only what is kept for it, and with "" only what is kept for every device.
+	ResetBindings(
+		action?: string | null,
+		binding?: string | null,
+		player?: number | null,
+		model?: string
+	): void;
 	GetConflicts(action?: string | null, player?: number): InputBindingConflict[];
 
 	// Waits for the player to press what they want. Their actions are quiet until
@@ -615,6 +645,8 @@ declare interface InputActionService {
 			Devices?: string[];
 			EscapeCancels?: boolean;
 			Player?: number;
+			// Kept for this model of pad, which alone may then answer.
+			Model?: string;
 		}
 	): void;
 	GetRebind(player?: number): InputRebind;
@@ -623,9 +655,15 @@ declare interface InputActionService {
 	CancelRebind(player?: number): boolean;
 	readonly RebindChanged: InputRebindSignal;
 
-	GetAccessibility(player?: number): InputAccessibility;
+	// The settings for every device, or as they count on one model of pad.
+	GetAccessibility(player?: number | null, model?: string): InputAccessibility;
 	// Changes what it names and leaves the rest. A `Player` field picks the player.
-	SetAccessibility(changed: InputAccessibility & { Player?: number }): void;
+	// With a `Model`, what is kept for that model of pad: `SwapSticks`, `InvertStickY`,
+	// `StickDeadzone`, `StickSensitivity` and `RumbleStrength`. `Reset` names the ones
+	// that go back to the setting for every pad.
+	SetAccessibility(
+		changed: InputAccessibility & { Player?: number; Model?: string; Reset?: string[] }
+	): void;
 
 	// Runs the motors of the pad the player used last, and returns a token. Null when
 	// that has none, or was no pad. Effects that overlap do not add up: each motor runs
