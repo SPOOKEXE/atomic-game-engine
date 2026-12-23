@@ -317,7 +317,7 @@ namespace engine::game {
 	}
 
 	bool WebSocketAccess::AddDestination(std::string_view text, std::string &error) {
-		return game::AddDestination(Destinations, text, 0, error);
+		return game::AddDestination(Destinations, text, error);
 	}
 
 	bool WebSocketAccess::AddListener(std::string_view text, std::string &error) {

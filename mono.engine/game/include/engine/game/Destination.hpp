@@ -12,8 +12,8 @@
 
 namespace engine::game {
 
-	// A host as a script must write it. Letter case does not matter; `localhost`
-	// and `127.0.0.1` are two hosts.
+	// A host as a script must write it. Letter case does not matter, and
+	// `localhost`, `127.0.0.1` and `[::1]` are one host: this machine.
 	//
 	// @since v0.28
 	struct Destination {
@@ -27,13 +27,14 @@ namespace engine::game {
 
 	// Adds one entry as a person writes it.
 	//
-	// @param text `HOST:PORT` or `HOST:*`, with IPv6 as `[::1]:80`.
-	// @param bare The port a `HOST` alone means, or zero to refuse one.
+	// `HOST` alone is ports 80 and 443, where a URL without a port goes. For this
+	// machine it is every port, because nothing there has a usual one.
+	//
+	// @param text `HOST`, `HOST:PORT` or `HOST:*`, with IPv6 as `[::1]:80`.
 	// @param[out] error What is wrong with it.
 	// @return Whether it was added.
 	// @since v0.28
-	bool
-	AddDestination(std::vector<Destination> &list, std::string_view text, uint16_t bare, std::string &error);
+	bool AddDestination(std::vector<Destination> &list, std::string_view text, std::string &error);
 
 	// Whether `list` has this place.
 	//

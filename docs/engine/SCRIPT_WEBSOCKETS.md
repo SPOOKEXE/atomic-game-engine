@@ -23,9 +23,11 @@ and the settings-file names. A script and a game file cannot read or change
 the list. A call the list does not allow raises, and
 the message names the option that would allow it.
 
-- A script must write the host as the list has it. Letter case does not matter.
-  `localhost` and `127.0.0.1` are two hosts.
-- `localhost` is this machine and is not looked up. Another name is looked up
+- `bots.example.com` alone allows `ws://` on port 80 and `wss://` on port 443.
+  `localhost` alone allows every port of this machine, and `localhost`, `127.0.0.1`
+  and `[::1]` are the same host.
+- A script must write any other host as the list has it. Letter case does not matter.
+- `localhost` is not looked up. Another name is looked up
   once for each connection, and is refused when it resolves to this machine, a
   link-local or multicast address, or a cloud's metadata service. A private address such as
   `10.0.0.5` is allowed.

@@ -120,8 +120,9 @@ TEST_CASE("only the person running a program says what scripts reach", "[game][h
 	INFO(error);
 	REQUIRE(network);
 	const std::vector<std::string> spelled{
+		"--http-request=api.example.test:80",
 		"--http-request=api.example.test:443",
-		"--http-request=[::1]:443",
+		"--http-request=[::1]:*",
 		"--http-request=localhost:*",
 		"--http-request=127.0.0.1:8000",
 		"--websocket-connect=example.test:9001",
@@ -143,6 +144,26 @@ TEST_CASE("only the person running a program says what scripts reach", "[game][h
 	REQUIRE(narrowed);
 	CHECK((narrowed->IsEmpty() && narrowed->Authorities.empty()));
 
+	// This machine has three spellings and any port. Another host alone has the
+	// ports of `http` and `https`, or `ws` and `wss`, and no name stands for it.
+	for (const char *option : {"--http-request", "--websocket-connect"}) {
+		for (const char *here : {"localhost", "127.0.0.1", "[::1]"}) {
+			const auto local = Launch({option, here}, error);
+			REQUIRE(local);
+			const auto &list = local->Requests.empty() ? local->WebSockets.Destinations : local->Requests;
+			for (const char *host : {"LocalHost", "127.0.0.1", "::1"})
+				CHECK(game::Allows(list, {host, 3000}));
+			CHECK_FALSE(game::Allows(list, {"127.0.0.2", 3000}));
+			CHECK_FALSE(game::Allows(list, {"localhost.example.test", 3000}));
+		}
+		const auto named = Launch({option, "example.test", option, "127.0.0.1:8000"}, error);
+		REQUIRE(named);
+		const auto &list = named->Requests.empty() ? named->WebSockets.Destinations : named->Requests;
+		CHECK((game::Allows(list, {"example.test", 80}) && game::Allows(list, {"example.test", 443})));
+		CHECK_FALSE(game::Allows(list, {"example.test", 8080}));
+		CHECK((game::Allows(list, {"localhost", 8000}) && !game::Allows(list, {"localhost", 8001})));
+	}
+
 	// A wrong entry stops the program rather than being skipped.
 	for (const auto &[option, value] : std::vector<std::pair<std::string, std::string>>{
 			 {"--http-request", "https://example.test"},
@@ -153,7 +174,6 @@ TEST_CASE("only the person running a program says what scripts reach", "[game][h
 			 {"--http-request", "::1"},
 			 {"--http-request", "[name]"},
 			 {"--http-request", "[]"},
-			 {"--websocket-connect", "example.test"},
 			 {"--websocket-connect", "example.test:"},
 			 {"--websocket-connect", "example.test:0"},
 			 {"--websocket-connect", "example.test:70000"},
@@ -208,7 +228,7 @@ TEST_CASE("scripts make requests and hold secure sockets, in either language", "
 	network.Authorities.push_back(authority.File);
 	REQUIRE(network.Load(error));
 	for (const uint16_t port : {plain.Port, secure.Port, stranger.Port})
-		REQUIRE(game::AddDestination(network.Requests, "LocalHost:" + std::to_string(port), 0, error));
+		REQUIRE(game::AddDestination(network.Requests, "LocalHost:" + std::to_string(port), error));
 	REQUIRE(network.WebSockets.AddDestination("localhost:" + std::to_string(front.Port), error));
 
 	ecs::Store store{"requests"};
@@ -254,7 +274,7 @@ TEST_CASE("scripts make requests and hold secure sockets, in either language", "
 			local moved = http:RequestAsync({ Url = secure .. "/moved" })
 			assert(moved.StatusCode == 302 and moved.Headers.location == "http://127.0.0.1:1/elsewhere")
 
-			refused("--http-request 127.0.0.1:$PLAIN", "http://127.0.0.1:$PLAIN/")
+			refused("--http-request 127.0.0.2:$PLAIN", "http://127.0.0.2:$PLAIN/")
 			refused("--http-request localhost:1", "https://localhost:1/")
 			refused("authority this machine trusts", "https://localhost:$STRANGER/")
 			refused("too long", plain .. "/silent", { Timeout = 0.3 })
@@ -300,7 +320,7 @@ TEST_CASE("scripts make requests and hold secure sockets, in either language", "
 			const moved = await http.RequestAsync({ Url: secure + "/moved" });
 			check(moved.StatusCode === 302 && moved.Headers.location === "http://127.0.0.1:1/elsewhere", "302");
 
-			await refused("--http-request 127.0.0.1:$PLAIN", "http://127.0.0.1:$PLAIN/");
+			await refused("--http-request 127.0.0.2:$PLAIN", "http://127.0.0.2:$PLAIN/");
 			await refused("--http-request localhost:1", "https://localhost:1/");
 			await refused("authority this machine trusts", "https://localhost:$STRANGER/");
 			await refused("too long", plain + "/silent", { Timeout: 0.3 });

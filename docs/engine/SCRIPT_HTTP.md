@@ -22,11 +22,16 @@ option and the settings-file names. A script and a game file cannot read or chan
 the list. A request the list does not allow raises, and the message names the option
 that would allow it.
 
-- `api.example.com` is port 443. Write `api.example.com:80` for plain `http://`, and
-  `api.example.com:*` for any port.
-- A script must write the host as the list has it. Letter case does not matter.
-  `localhost` and `127.0.0.1` are two hosts.
-- `localhost` is this machine and is not looked up. Another name is looked up once
+- `api.example.com` allows `http://` on port 80 and `https://` on port 443. Write
+  `api.example.com:8080` for another port, and `api.example.com:*` for any port.
+- `localhost` allows every port of this machine, for `http://` and `https://`.
+  `localhost:3000` allows one. `localhost`, `127.0.0.1` and `[::1]` are the same
+  host, on the list and in a script. A service that listens on only one of IPv4 and
+  IPv6 is reached through the name `localhost`, which tries both.
+- `https://localhost` needs a certificate for `localhost` from an authority that
+  `--tls-ca` names, or use `http://`.
+- A script must write any other host as the list has it. Letter case does not matter.
+- `localhost` is not looked up. Another name is looked up once
   for each request, and is refused when it resolves to this machine, a link-local or
   multicast address, or a cloud's metadata service. A private address such as
   `10.0.0.5` is allowed.
