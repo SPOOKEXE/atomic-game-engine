@@ -711,6 +711,8 @@ Milliseconds a tick, the middle of 13 rounds taken in turns:
 | 14,400 | 7.90 | 5.11 |
 | 19,200 | not run | 6.09 |
 
+28,800 crates on two such hosts took 8.7 and 8.3 ms, in two runs of their own and not in turns with the rows above.
+
 Without fixed cores the recipe gave 4.9 to 5.2 ms for 9,600 on one host and 5.3 to 6.0 for
 14,400 on two. The gain is gone when other work fills the machine: at a load of 17 to 25 the
 same two took about 7.0 and 9.3 ms, because a tick waits for the slower host.
