@@ -43,10 +43,10 @@ changing a species: only the layers that use it grow again.
 A script may move, turn or resize the painted parts. Plants stand on ground that
 rests:
 
-- A part that jumps to another place keeps its plants where they were for a fifth
-  of a second, and then they grow where it is now.
+- A part that jumps to another place keeps its plants where they were for up to
+  half a second, and then they grow where it is now.
 - A part that keeps moving loses its plants, trunks too, until it has been still for
-  as long. A lift grows grass at each stop, and a raft that never stops rocking
+  a fifth of a second. A lift grows grass at each stop, and a raft that never stops rocking
   grows none.
 
 Only the chunks such a part left or came to grow again. For plants that ride on a
