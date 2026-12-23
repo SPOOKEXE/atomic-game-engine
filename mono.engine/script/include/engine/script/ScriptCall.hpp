@@ -1,5 +1,6 @@
 #pragma once
 
+#include <engine/core/FindName.hpp>
 #include <engine/script/InstanceShim.hpp>
 
 // Script runtime interfaces and data-defined methods.
@@ -299,6 +300,15 @@ namespace engine::script {
 		// tick skips the copy and the registry lookup.
 		virtual core::Name AsName(size_t index) {
 			return core::Name(AsString(index));
+		}
+
+		// An argument as a name something already has, or an invalid name. Raises
+		// when it is not a string.
+		//
+		// For a method that asks and stores nothing, so that a script passing on
+		// what a player typed does not grow the registry with every question.
+		virtual core::Name AsKnownName(size_t index) {
+			return core::FindName(AsString(index));
 		}
 
 		// Strict string arguments bounded before the owned copy. VM adapters also
