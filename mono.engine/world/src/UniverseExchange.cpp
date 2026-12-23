@@ -6,6 +6,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/world/Universe.hpp>
+#include <engine/world/WallClock.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -46,7 +47,7 @@ namespace engine::world {
 	bool Universe::TickExchangeFrameOpen() const {
 		return ExchangeStage != ExchangePhase::Closed;
 	}
-	int Universe::BeginTickExchangeFrame(float frameSeconds) {
+	int Universe::BeginTickExchangeFrame(float frameSeconds, std::optional<double> clockSeconds) {
 		RequireDriverThread("BeginTickExchangeFrame");
 		NoteGlobalMutation();
 		if (!RetainedWorlds.empty()) {
@@ -56,6 +57,12 @@ namespace engine::world {
 		ENGINE_PROFILE("begin tick exchange frame");
 		if (Ticking || !std::isfinite(frameSeconds) || frameSeconds < 0) return -1;
 		ExchangeStarted = core::Clock::Nanoseconds();
+		// One `os.clock()` for the whole frame, as in `Tick`.
+		if (!clockSeconds && Settings_.WallClockEpoch >= 0.0)
+			clockSeconds = PinnedClockSeconds += static_cast<double>(frameSeconds);
+		LastClockSample = clockSeconds ? *clockSeconds : SampleClockSeconds();
+		for (const auto &world : Registry)
+			if (world != nullptr) world->ClockSample = LastClockSample;
 		DrainControls();
 		RouteBarrier();
 		RefreshLanes(parallel::Jobs::PinnedWorkerCount());
@@ -328,13 +335,14 @@ namespace engine::world {
 		RequireDriverThread("CancelTickExchangeFrame");
 		if (ExchangeStage == ExchangePhase::Closed) return;
 		// A world that gave nobody anything and waits for nobody ends its tick alone,
-		// one ahead of the others. One with half an answer cannot go on.
+		// one ahead of the others. One with half an answer cannot go on, unless it asks
+		// for all of it again.
 		DispatchExchangeWorlds(ExchangeWork::Cancel, [&](size_t at) {
 			World &world = *ActiveList[at];
 			if (!ExchangeParticipants[at] || world.State() == WorldState::Faulted) return;
 			const bool answered =
 				ExchangeStage == ExchangePhase::BarrierCollected && ExchangeParticipants[at] == SPOKE;
-			if (answered || HasTickExchanges(world.Storage())) {
+			if (answered || NeedsTickExchangeAnswer(world.Storage())) {
 				ENGINE_ERROR(
 					"world '{}' stops, because the exchange it was in was cancelled", world.Name().Text()
 				);

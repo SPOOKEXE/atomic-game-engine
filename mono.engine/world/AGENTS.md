@@ -75,7 +75,9 @@ cells. Below everything that draws, and below `physics`.
 - Each run of a shard mints handles from a block no run had before, so a dead run's
   handle never names something else. A world has 127 such runs, and then an error.
 - A world whose tick was cancelled finishes it alone when it had said nothing in a
-  tick exchange. Otherwise it faults.
+  tick exchange, or only on channels that say `Repeats`. Otherwise it faults, and a
+  shard that faults on a live host is stopped for good. So every channel a shard
+  opens has to repeat.
 - A shard opens at its first Begin, when it is known what it owns. One whose load
   digest differs is closed, because one handle would name two things. The others
   go on without a missing shard.
