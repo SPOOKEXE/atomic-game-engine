@@ -1520,6 +1520,17 @@ namespace engine::script {
 			});
 			if (peer == state.Peers.end()) {
 				if (state.Peers.size() == MAXIMUM_RECORDS) {
+					// The one heard from longest ago makes room, unless something it sent
+					// is still open here.
+					const auto idle =
+						std::find_if(state.Peers.begin(), state.Peers.end(), [&](const auto &p) {
+							return std::none_of(state.In.begin(), state.In.end(), [&](const auto &r) {
+								return r.Id.SourceWorld == p.World && !r.Committed && !r.Cancelled;
+							});
+						});
+					if (idle != state.Peers.end()) state.Peers.erase(idle);
+				}
+				if (state.Peers.size() == MAXIMUM_RECORDS) {
 					Send(
 						store,
 						from,
@@ -1528,8 +1539,11 @@ namespace engine::script {
 					return;
 				}
 				state.Peers.push_back({std::string(from), message.Id.SourceIncarnation, 0, {}});
-				peer = state.Peers.end() - 1;
+			} else {
+				// Kept in the order they were last heard from.
+				std::rotate(peer, peer + 1, state.Peers.end());
 			}
+			peer = state.Peers.end() - 1;
 			if (message.Id.SourceIncarnation != peer->Incarnation) {
 				// A retired incarnation, or a sealed fence from one never current here, is a
 				// journal replay from an earlier process of that world. It may not retire the
@@ -1555,16 +1569,10 @@ namespace engine::script {
 						);
 					return;
 				}
-				if (peer->RetiredIncarnations.size() == MAXIMUM_RECORDS) {
-					Send(
-						store,
-						from,
-						Response(
-							state, message, MessageKind::Refuse, "portal incarnation history bound reached"
-						)
-					);
-					return;
-				}
+				// The oldest is forgotten: nothing that process sent is still on its way
+				// after the world restarted this many times.
+				if (peer->RetiredIncarnations.size() == MAXIMUM_RECORDS)
+					peer->RetiredIncarnations.erase(peer->RetiredIncarnations.begin());
 				peer->RetiredIncarnations.push_back(peer->Incarnation);
 				state.In.erase(
 					std::remove_if(

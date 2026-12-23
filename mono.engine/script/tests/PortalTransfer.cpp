@@ -1795,3 +1795,55 @@ TEST_CASE(
 			CHECK(seconds <= 1.0 + 9.0 / 60 + .001);
 	});
 }
+
+TEST_CASE(
+	"a world keeps taking bodies after more restarts and more peers than it remembers",
+	"[script][portal-transfer][portal-restart]"
+) {
+	Pair pair;
+	const auto send = [&](world::WorldId world) {
+		pair.Worlds.Enter(world, [&](ecs::Store &store) {
+			const auto part = scene::MakePart(store, scene::PartDesc{});
+			store.SetParent(part, scene::WorkspaceOf(store));
+			store.Set(part, scene::Motion{});
+			store.Set(part, scene::Simulated{});
+			PortalTransferId id;
+			std::string failure;
+			const bool begun = BeginPortalObjectTransfer(store, part, "destination", {}, id, failure);
+			INFO(failure);
+			REQUIRE(begun);
+		});
+		pair.Tick(9);
+		pair.Worlds.Enter(world, [&](ecs::Store &store) {
+			REQUIRE(PortalTransferReceipts(store).back().Stage == PortalTransferStage::Committed);
+		});
+	};
+	const bool peers = GENERATE(false, true);
+	CAPTURE(peers);
+	for (int index = 0; index < 70; ++index) {
+		CAPTURE(index);
+		if (peers) {
+			world::WorldSettings settings;
+			settings.Name = core::Name("peer." + std::to_string(index));
+			settings.TickRate = 60;
+			const auto peer = pair.Worlds.Create(settings);
+			pair.Worlds.Enter(peer, [&](ecs::Store &store, ecs::Scheduler &scheduler) {
+				store.AskHooks(core::HookConsumer::Host, core::HookFamily::Replication);
+				scene::InstallServices(store);
+				REQUIRE(ConfigurePortalTransfers(store, 5000 + static_cast<uint64_t>(index)));
+				RegisterTeleportAdmission(scheduler);
+			});
+			pair.Tick(3);
+			send(peer);
+			pair.Worlds.Destroy(peer);
+			pair.Tick();
+			continue;
+		}
+		pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
+			AbandonPortalTransfers(store);
+			REQUIRE(ConfigurePortalTransfers(store, 7000 + static_cast<uint64_t>(index)));
+		});
+		pair.Tick(3);
+		send(pair.Source);
+	}
+}
