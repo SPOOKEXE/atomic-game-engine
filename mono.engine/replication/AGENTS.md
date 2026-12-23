@@ -113,6 +113,9 @@ world decided it (layout results, keyboard focus, cameras).
   is also how the audit repairs. Keep that one path.
 - A quiet world sends nothing, and that is not a client falling behind. `ResnapshotAfterTicks` counts only ticks whose
   values went out.
+- The QUIC handshake names `PROTOCOL_VERSION`, so a client of another version is refused and told so in one round trip.
+  Past the handshake each end would drop all the other one says and neither would hear why. The datagram wire only drops
+  its hello, and the client gives up after its attempts.
 - A joined QUIC client sends once a tick, in `Connector::Advance`, so a host calls that after it submits. One flush
   puts inputs before answers. An answer sent earlier in the tick took the last room of a full window from them, and BBR
   makes the window four packets small every five seconds.

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -66,6 +67,9 @@ namespace engine::replication {
 		// ahead of deltas while the snapshot takes turns with them.
 		net::quic::ConnectionSettings ConnectionSettingsOf(const QuicSessionSettings &settings) {
 			net::quic::ConnectionSettings connection = settings.Connection;
+			// The handshake ends between two versions of `PROTOCOL_VERSION`. Past it
+			// each end would drop every message of the other one, and say nothing.
+			connection.Tls.Protocol += '.' + std::to_string(PROTOCOL_VERSION);
 			connection.BulkChannels = static_cast<uint16_t>(
 				connection.BulkChannels | (1u << QuicRouteFor(MessageKind::SnapshotChunk).Channel)
 			);
