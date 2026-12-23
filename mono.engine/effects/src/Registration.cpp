@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <string_view>
 
 namespace engine::effects {
@@ -285,6 +286,53 @@ namespace engine::effects {
 			}
 		}
 
+		void WriteInterfaceEmitters(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *emitters = static_cast<const InterfaceEmitter *>(source);
+			for (size_t index = 0; index < count; index++) {
+				const InterfaceEmitter &emitter = emitters[index];
+				for (const core::UDim2 *box : {&emitter.Position, &emitter.EmitterSize})
+					for (const float value : {box->X.Scale, box->X.Offset, box->Y.Scale, box->Y.Offset})
+						writer.WriteFloat(value);
+				for (const float value :
+					 {emitter.Acceleration.X, emitter.Acceleration.Y, emitter.EmissionAngle, emitter.Spread})
+					writer.WriteFloat(value);
+				writer.WriteUInt8(static_cast<uint8_t>(emitter.Shape));
+				writer.WriteUInt8(static_cast<uint8_t>(emitter.Aim));
+				writer.WriteUInt8(static_cast<uint8_t>(emitter.Blend));
+				writer.WriteBool(emitter.AlignToVelocity);
+			}
+		}
+
+		// What a file or a peer says is not trusted: `Blend` picks a pipeline out of an
+		// array. A value that means nothing here becomes the one a new emitter has.
+		void ReadInterfaceEmitters(core::ByteReader &reader, void *destination, size_t count) {
+			auto *emitters = static_cast<InterfaceEmitter *>(destination);
+			const auto number = [&](float &value) {
+				if (const float read = reader.ReadFloat(); std::isfinite(read)) value = read;
+			};
+			const auto choice = [&]<class Enum>(Enum &value, Enum last) {
+				if (const uint8_t read = reader.ReadUInt8(); read <= static_cast<uint8_t>(last))
+					value = static_cast<Enum>(read);
+			};
+			for (size_t index = 0; index < count; index++) {
+				InterfaceEmitter emitter;
+				for (core::UDim2 *box : {&emitter.Position, &emitter.EmitterSize})
+					for (float *value : {&box->X.Scale, &box->X.Offset, &box->Y.Scale, &box->Y.Offset})
+						number(*value);
+				for (float *value :
+					 {&emitter.Acceleration.X,
+					  &emitter.Acceleration.Y,
+					  &emitter.EmissionAngle,
+					  &emitter.Spread})
+					number(*value);
+				choice(emitter.Shape, InterfaceEmitterShape::Border);
+				choice(emitter.Aim, InterfaceEmitterAim::Inward);
+				choice(emitter.Blend, ParticleBlend::Multiply);
+				emitter.AlignToVelocity = reader.ReadBool();
+				emitters[index] = emitter;
+			}
+		}
+
 		// A slot is a position in one process's pool. Restoring it would point an
 		// emitter at whatever block took that number - rule 4's hazard, so nothing
 		// crosses and the reader clears.
@@ -353,7 +401,9 @@ namespace engine::effects {
 			);
 			ecs::Components::Register<ParticleMesh>("effects.ParticleMesh", WriteMeshes, ReadMeshes);
 			ecs::Components::Register<EmitterSlot>("effects.EmitterSlot", WriteSlots, ReadSlots);
-			ecs::Components::Register<InterfaceEmitter>("effects.InterfaceEmitter");
+			ecs::Components::Register<InterfaceEmitter>(
+				"effects.InterfaceEmitter", WriteInterfaceEmitters, ReadInterfaceEmitters
+			);
 			ecs::Components::Register<InterfaceEmitterSlot>(
 				"effects.InterfaceEmitterSlot",
 				[](core::ByteWriter &, const void *, size_t) {},

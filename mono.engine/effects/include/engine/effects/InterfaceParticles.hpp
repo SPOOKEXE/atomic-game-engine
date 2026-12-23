@@ -63,6 +63,7 @@ namespace engine::effects {
 		struct Place {
 			ecs::Entity Emitter;
 			core::Rect Bounds;	   // The parent element, in canvas pixels.
+			core::Vector2 Canvas;  // The size of that canvas.
 			float Rotation = 0.0f; // The parent's, in degrees.
 			float Corner = 0.0f;   // The radius of the parent's corners.
 		};
@@ -74,8 +75,14 @@ namespace engine::effects {
 			core::Vector2 Centre; // Of the emitter's box.
 			core::Vector2 Moved;  // How far that went since the last step.
 			float Travelled = 0.0f;
-			double Shown = -1.0; // `Time` when a list last drew it, and negative before.
-			bool Stale = true;	 // Whether its emitter was written since.
+			// The list that moves it, by its address, and `Time` when it last did, negative
+			// before. Others only draw it, until this one has stopped for a moment.
+			//@{
+			const gui::DrawList *List = nullptr;
+			double Shown = -1.0;
+			//@}
+			double Seen = -1.0; // `Time` when any list last drew it.
+			bool Stale = true;	// Whether its emitter was written since.
 		};
 
 		// Positions and velocities are in canvas pixels. Sizes are in units of
@@ -134,9 +141,12 @@ namespace engine::effects {
 
 	// Moves the particles of the emitters a list draws, and gives birth to more.
 	//
-	// Several lists may be stepped with the same `seconds`. Time passes once, and an
-	// emitter that none has drawn for `INTERFACE_EMITTER_GRACE` loses its particles.
+	// Several lists of one world may be stepped in a frame. Time passes once. An emitter
+	// that two of them draw, as two views of one billboard do, follows its place in the
+	// first and shows at the same place of its element in the other. One that none has
+	// drawn for `INTERFACE_EMITTER_GRACE` loses its particles.
 	//
+	// @param list      Kept at one address from frame to frame, which is how it is known.
 	// @param signature The list's, as `gui::Compiled` has it: while it is the same, so
 	//                  are the emitters' places. Zero is never the same.
 	// @param seconds   `core::Clock::Seconds()`, for all of a world's lists.

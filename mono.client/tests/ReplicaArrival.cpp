@@ -54,6 +54,7 @@
 #include <algorithm>
 #include <client/Replicated.hpp>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -695,6 +696,38 @@ TEST_CASE("an effect authored on the authority arrives with its settings", "[cli
 	CHECK_FALSE(link.Replica.Get<engine::effects::ParticleMesh>(emitter)->Mesh.IsValid());
 	REQUIRE(link.Replica.Get<engine::effects::Decal>(late) != nullptr);
 	CHECK(link.Replica.Get<engine::effects::Decal>(late)->Image == Name("late.atex"));
+}
+
+TEST_CASE("a 2D emitter of a hostile server arrives with values in range", "[client][replication][effects]") {
+	Link link;
+	const Entity emitter =
+		link.World.CreateInstance(engine::ecs::Classes::Find(Name("ParticleEmitter2D")), "Sparks");
+	REQUIRE(link.World.SetParent(emitter, engine::scene::WorkspaceOf(link.World)));
+	auto &sent = *link.World.GetMutable<engine::effects::InterfaceEmitter>(emitter);
+	sent.Shape = static_cast<engine::effects::InterfaceEmitterShape>(200);
+	sent.Aim = static_cast<engine::effects::InterfaceEmitterAim>(200);
+	sent.Blend = static_cast<engine::effects::ParticleBlend>(200);
+	sent.EmissionAngle = std::numeric_limits<float>::quiet_NaN();
+	sent.Spread = 40.0f;
+	REQUIRE(link.Join());
+	link.Settle();
+
+	const auto *arrived = link.Replica.Get<engine::effects::InterfaceEmitter>(emitter);
+	REQUIRE(arrived != nullptr);
+	CHECK(arrived->Spread == 40.0f);
+	CHECK(arrived->EmissionAngle == 0.0f);
+	CHECK(arrived->Shape == engine::effects::InterfaceEmitterShape::Point);
+	CHECK(arrived->Aim == engine::effects::InterfaceEmitterAim::Angle);
+	CHECK(arrived->Blend == engine::effects::ParticleBlend::Normal);
+
+	// As a change to one that is there already, too.
+	link.World.GetMutable<engine::effects::InterfaceEmitter>(emitter)->Blend =
+		static_cast<engine::effects::ParticleBlend>(255);
+	link.World.GetMutable<engine::effects::InterfaceEmitter>(emitter)->Spread = 50.0f;
+	link.Settle();
+	arrived = link.Replica.Get<engine::effects::InterfaceEmitter>(emitter);
+	CHECK(arrived->Spread == 50.0f);
+	CHECK(arrived->Blend == engine::effects::ParticleBlend::Normal);
 }
 
 TEST_CASE("a ScreenGui authored on the authority arrives drawable", "[client][replication][gui]") {

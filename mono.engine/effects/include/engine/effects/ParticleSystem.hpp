@@ -820,13 +820,11 @@ namespace engine::effects {
 
 		// How far the pool has been handed out, in slots.
 		//
-		// **A bump allocator with a free list and not a general one**, because
-		// blocks are all that is allocated and they are never resized. Freeing a
-		// block pushes its range here; allocating takes an exact-fit range if
-		// there is one and bumps otherwise.
+		// Falls again when the last of them comes back, so an empty pool is as new.
 		uint32_t Used = 0;
 
-		// Ranges freed by dead emitters, as `(first, capacity)` pairs.
+		// Ranges below `Used` that no block has, as `(first, count)` pairs in order.
+		// No two touch: a range given back joins its neighbours.
 		std::vector<std::pair<uint32_t, uint32_t>> Free;
 	};
 

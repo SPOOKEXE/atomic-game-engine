@@ -2,13 +2,16 @@
 // element they hang under says, that they follow it or stay behind, that they come
 // and go with it, and that none of it makes the interface compile again.
 
+#include <engine/core/Bytes.hpp>
 #include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/InterfaceParticles.hpp>
 #include <engine/effects/Registration.hpp>
 #include <engine/gui/Compile.hpp>
 #include <engine/gui/Components.hpp>
 #include <engine/gui/Registration.hpp>
+#include <engine/gui/VirtualCollection.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -16,8 +19,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <limits>
 #include <numbers>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 TEST_SUITE_ID("engine.effects.interface_particles")
@@ -372,6 +379,66 @@ TEST_CASE("2D particles live only while their element is drawn", "[effects][inte
 	CHECK(held().Statistics.Blocks == 0);
 }
 
+TEST_CASE(
+	"a 2D emitter in a virtual record or a node canvas does nothing", "[effects][interface_particles]"
+) {
+	World world;
+	world.Settings().Enabled = true;
+	world.Settings().Rate = 60.0f;
+
+	// The row of a virtual list, drawn once for each of two records.
+	const Entity list = world.Make("ScrollingFrame", world.Screen);
+	world.Rows.GetMutable<gui::Element>(list)->Size = UDim2{0.0f, 200.0f, 0.0f, 100.0f};
+	const Entity collection = world.Make("UIVirtualCollection", list);
+	const Entity row = world.Make("Frame", collection);
+	world.Rows.GetMutable<gui::Element>(row)->Size = UDim2{0.0f, 200.0f, 0.0f, 20.0f};
+	gui::VirtualCollection records;
+	records.ItemCount = 2;
+	records.FixedExtent = 20.0f;
+	records.Page.Records.resize(2);
+	records.Page.Records[0].Key = "one";
+	records.Page.Records[1].Key = "two";
+	world.Rows.Set(collection, records);
+
+	// A node on a canvas, and the canvas itself.
+	const Entity canvas = world.Make("NodeCanvas", world.Screen);
+	world.Rows.GetMutable<gui::Element>(canvas)->Size = UDim2{0.0f, 400.0f, 0.0f, 300.0f};
+	const Entity node = world.Make("NodeCanvasNode", canvas);
+	world.Rows.GetMutable<gui::Element>(node)->Size = UDim2{0.0f, 100.0f, 0.0f, 60.0f};
+
+	std::vector<Entity> silent;
+	for (const Entity parent : {row, node, canvas}) {
+		silent.push_back(world.Still(parent));
+		auto &settings = *world.Rows.GetMutable<ParticleEmitter>(silent.back());
+		settings.Enabled = true;
+		settings.Rate = 60.0f;
+	}
+	for (int step = 0; step < 60; step++) {
+		// Asked for or not, there is nowhere to draw them.
+		for (const Entity emitter : silent)
+			(void)effects::EmitParticles(world.Rows, emitter, 5);
+		world.Step();
+	}
+	const auto drawn = [&](Entity parent) {
+		return std::ranges::any_of(world.List.Commands().Commands, [&](const gui::DrawCommand &command) {
+			return command.Source == parent;
+		});
+	};
+	CHECK(drawn(row));
+	CHECK(drawn(node));
+	REQUIRE(world.Frame.Runs.size() == 1);
+	CHECK(world.Frame.Runs[0].Emitter == world.Emitter);
+	CHECK(world.Frame.Particles.size() == Approx(59).margin(2));
+	CHECK(world.Rows.Resource<InterfaceParticles>()->Pool.Statistics.Blocks == 1);
+
+	// One that is moved out plays, with none of the bursts it was asked for before.
+	REQUIRE(world.Rows.SetParent(silent[0], world.Panel));
+	for (int step = 0; step < 30; step++)
+		world.Step();
+	REQUIRE(world.Frame.Runs.size() == 2);
+	CHECK(world.Frame.Particles.size() < 59 + 30 + 30 + 10);
+}
+
 TEST_CASE("a 2D emitter's block grows to its limit and no more", "[effects][interface_particles]") {
 	World world;
 	world.Settings().MaxParticles = 300;
@@ -459,4 +526,325 @@ TEST_CASE("a new 2D emitter has settings that mean something in pixels", "[effec
 	// None of the 3D machinery takes it for one of its own.
 	CHECK(world.Rows.Get<effects::EmitterSlot>(made) == nullptr);
 	CHECK(effects::RefreshEmitters(world.Rows) == 0);
+}
+
+TEST_CASE(
+	"a 2D emitter from a file keeps its fields and no value out of range", "[effects][interface_particles]"
+) {
+	const float broken[]{
+		std::numeric_limits<float>::quiet_NaN(),
+		std::numeric_limits<float>::infinity(),
+		-std::numeric_limits<float>::infinity()
+	};
+	World world;
+	auto &good = world.Flat();
+	good.Position = UDim2{0.1f, 2.0f, 0.3f, 4.0f};
+	good.EmitterSize = UDim2{0.5f, 6.0f, 0.7f, 8.0f};
+	good.Acceleration = {9.0f, 10.0f};
+	good.EmissionAngle = 11.0f;
+	good.Spread = 12.0f;
+	good.Shape = InterfaceEmitterShape::Border;
+	good.Aim = InterfaceEmitterAim::Inward;
+	good.Blend = effects::ParticleBlend::Multiply;
+	good.AlignToVelocity = true;
+
+	const Entity hostile = world.Still(world.Panel);
+	auto &bad = *world.Rows.GetMutable<InterfaceEmitter>(hostile);
+	bad.Position = UDim2{broken[0], broken[1], broken[2], 5.0f};
+	bad.EmitterSize = UDim2{broken[1], 0.0f, broken[0], 0.0f};
+	bad.Acceleration = {broken[2], broken[0]};
+	bad.EmissionAngle = broken[1];
+	bad.Spread = broken[0];
+	bad.Shape = static_cast<InterfaceEmitterShape>(200);
+	bad.Aim = static_cast<InterfaceEmitterAim>(200);
+	bad.Blend = static_cast<effects::ParticleBlend>(200);
+
+	core::ByteWriter file;
+	world.Rows.Save(file);
+	World loaded;
+	core::ByteReader reader(file.Bytes());
+	REQUIRE(loaded.Rows.Load(reader));
+
+	const InterfaceEmitter kept = *loaded.Rows.Get<InterfaceEmitter>(world.Emitter);
+	CHECK(kept.Position == UDim2{0.1f, 2.0f, 0.3f, 4.0f});
+	CHECK(kept.EmitterSize == UDim2{0.5f, 6.0f, 0.7f, 8.0f});
+	CHECK(kept.Acceleration == Vector2{9.0f, 10.0f});
+	CHECK(kept.EmissionAngle == 11.0f);
+	CHECK(kept.Spread == 12.0f);
+	CHECK(kept.Shape == InterfaceEmitterShape::Border);
+	CHECK(kept.Aim == InterfaceEmitterAim::Inward);
+	CHECK(kept.Blend == effects::ParticleBlend::Multiply);
+	CHECK(kept.AlignToVelocity);
+
+	const InterfaceEmitter plain;
+	const InterfaceEmitter read = *loaded.Rows.Get<InterfaceEmitter>(hostile);
+	CHECK(
+		read.Position == UDim2{plain.Position.X.Scale, plain.Position.X.Offset, plain.Position.Y.Scale, 5.0f}
+	);
+	CHECK(read.EmitterSize == UDim2{plain.EmitterSize.X.Scale, 0.0f, plain.EmitterSize.Y.Scale, 0.0f});
+	CHECK(read.Acceleration == plain.Acceleration);
+	CHECK(read.EmissionAngle == plain.EmissionAngle);
+	CHECK(read.Spread == plain.Spread);
+	CHECK(read.Shape == plain.Shape);
+	CHECK(read.Aim == plain.Aim);
+	CHECK(read.Blend == plain.Blend);
+
+	// A bool is one byte in the file as well, and any that is not zero is true.
+	const auto &type = ecs::Components::Describe(ecs::Components::Of<InterfaceEmitter>());
+	core::ByteWriter row;
+	type.Write(row, &plain, 1);
+	std::vector<std::byte> bytes(row.Bytes().begin(), row.Bytes().end());
+	bytes.back() = std::byte{200};
+	core::ByteReader again(bytes);
+	InterfaceEmitter aligned;
+	type.Read(again, &aligned, 1);
+	CHECK_FALSE(again.Failed());
+	CHECK(again.Remaining() == 0);
+	uint8_t stored = 0;
+	std::memcpy(&stored, &aligned.AlignToVelocity, 1);
+	CHECK(stored == 1);
+}
+
+TEST_CASE(
+	"a pool that was full of small 2D emitters has room for large ones", "[effects][interface_particles]"
+) {
+	World world;
+	const auto pool = [&]() -> const effects::ParticleSystem & {
+		return world.Rows.Resource<InterfaceParticles>()->Pool;
+	};
+	// Every other one goes first, so that the ranges given back do not touch at once.
+	std::vector<Entity> small;
+	for (int index = 0; index < 512; index++) {
+		small.push_back(world.Still(world.Panel));
+		effects::EmitParticles(world.Rows, small.back(), 60);
+	}
+	world.Step();
+	REQUIRE(world.Step().size() == 512 * 60);
+	REQUIRE(pool().Used == effects::MAX_INTERFACE_PARTICLES);
+	for (size_t index = 0; index < small.size(); index += 2)
+		world.Rows.DestroyInstance(small[index]);
+	world.Step();
+	CHECK(pool().Free.size() == 256);
+	for (size_t index = 1; index < small.size(); index += 2)
+		world.Rows.DestroyInstance(small[index]);
+	world.Step();
+	CHECK(pool().Free.empty());
+	CHECK(pool().Used == 0);
+
+	std::vector<Entity> large;
+	for (int index = 0; index < 8; index++) {
+		large.push_back(world.Still(world.Panel));
+		effects::EmitParticles(world.Rows, large.back(), 4096);
+	}
+	world.Step();
+	CHECK(world.Step().size() == effects::MAX_INTERFACE_PARTICLES);
+	CHECK(pool().Statistics.EmittersRefused == 0);
+
+	// The room of one large one serves small ones, and mixed sizes never share a row.
+	world.Rows.DestroyInstance(large[3]);
+	world.Rows.DestroyInstance(large[6]);
+	const int sizes[]{3, 700, 60, 1500, 1, 250};
+	for (const int count : sizes)
+		effects::EmitParticles(world.Rows, world.Still(world.Panel), static_cast<uint32_t>(count));
+	world.Step();
+	CHECK(world.Step().size() == 6 * 4096 + 3 + 700 + 60 + 1500 + 1 + 250);
+	std::vector<std::pair<uint32_t, uint32_t>> ranges = pool().Free;
+	for (const effects::EmitterBlock &block : pool().Blocks)
+		if (block.Capacity > 0) ranges.emplace_back(block.First, block.Capacity);
+	std::ranges::sort(ranges);
+	uint32_t next = 0;
+	for (const auto &[first, count] : ranges) {
+		CHECK(first == next);
+		next = first + count;
+	}
+	CHECK(next == pool().Used);
+}
+
+TEST_CASE("two lists that draw one 2D emitter agree about it", "[effects][interface_particles]") {
+	World world;
+	auto &element = *world.Rows.GetMutable<gui::Element>(world.Panel);
+	element.Position = UDim2{0.25f, 0.0f, 0.25f, 0.0f};
+	element.Size = UDim2{0.5f, 0.0f, 0.5f, 0.0f};
+	world.Flat().EmitterSize = UDim2{1.0f, 0.0f, 1.0f, 0.0f};
+	world.Flat().Shape = InterfaceEmitterShape::Rectangle;
+	world.Settings().RateOverDistance = 1.0f;
+	world.Settings().VelocityInheritance = 1.0f;
+
+	// The same interface on a canvas half as large, as two views of one world have.
+	gui::Compiled small;
+	gui::CompileRequest request;
+	request.Display.Width = 400.0f;
+	request.Display.Height = 300.0f;
+	InterfaceParticleFrame second;
+	const auto both = [&](bool first) {
+		// Each asks the clock, so the second is a moment later.
+		if (first) world.Step();
+		world.Seconds += 0.001;
+		small.Rebuild(world.Rows, request);
+		effects::AdvanceInterfaceParticles(
+			world.Rows, small.Commands(), small.Signature(), world.Seconds, second
+		);
+	};
+	const auto agree = [&](size_t count) {
+		REQUIRE(world.Frame.Particles.size() == count);
+		REQUIRE(second.Particles.size() == count);
+		for (size_t index = 0; index < count; index++) {
+			CHECK(
+				second.Particles[index].Position.X ==
+				Approx(world.Frame.Particles[index].Position.X * 0.5f).margin(0.01)
+			);
+			CHECK(
+				second.Particles[index].Position.Y ==
+				Approx(world.Frame.Particles[index].Position.Y * 0.5f).margin(0.01)
+			);
+			CHECK(second.Particles[index].Size == world.Frame.Particles[index].Size);
+		}
+	};
+	world.Settings().Enabled = true;
+	world.Settings().Rate = 0.0f;
+	effects::EmitParticles(world.Rows, world.Emitter, 30);
+	for (int step = 0; step < 60; step++)
+		both(true);
+	// Nothing moved, so none was born for the way and none is under way.
+	agree(30);
+	const std::vector<InterfaceParticle> before = world.Frame.Particles;
+	for (int step = 0; step < 20; step++)
+		both(true);
+	agree(30);
+	for (size_t index = 0; index < before.size(); index++)
+		CHECK((before[index].Position - world.Frame.Particles[index].Position).Magnitude() < 0.01f);
+
+	// A way of 80 pixels is one way, whoever else draws it.
+	world.Rows.GetMutable<gui::Element>(world.Panel)->Position = UDim2{0.35f, 0.0f, 0.25f, 0.0f};
+	world.Settings().VelocityInheritance = 0.0f;
+	both(true);
+	both(true);
+	CHECK(world.Frame.Particles.size() == Approx(110).margin(1));
+	agree(world.Frame.Particles.size());
+
+	// The first view closes. The other takes the emitter on with its particles in place.
+	const std::vector<InterfaceParticle> last = second.Particles;
+	for (int step = 0; step < 40; step++) {
+		world.Seconds += STEP;
+		both(false);
+	}
+	REQUIRE(second.Particles.size() == last.size());
+	for (size_t index = 0; index < last.size(); index++)
+		CHECK((last[index].Position - second.Particles[index].Position).Magnitude() < 0.01f);
+	world.Rows.GetMutable<gui::Element>(world.Panel)->Position = UDim2{0.25f, 0.0f, 0.25f, 0.0f};
+	world.Seconds += STEP;
+	both(false);
+	world.Seconds += STEP;
+	both(false);
+	CHECK(second.Particles.size() == Approx(last.size() + 40).margin(1));
+}
+
+TEST_CASE(
+	"a canvas that changes size carries its 2D particles and moves nothing", "[effects][interface_particles]"
+) {
+	World world;
+	// A billboard of 2 by 1 studs, whose canvas has more pixels the closer the camera is.
+	const Entity billboard = world.Make("BillboardGui", world.Rows.ParentOf(world.Screen));
+	const auto resize = [&](float pixelsPerStud) {
+		gui::SpatialCanvas canvas;
+		canvas.Kind = gui::SpatialCanvasKind::Billboard;
+		canvas.Size = {2.0f * pixelsPerStud, pixelsPerStud};
+		world.Rows.Set(billboard, canvas);
+		// Something else that changes has the list compiled again: a canvas alone does not.
+		world.Rows.GetMutable<gui::Element>(world.Panel)->Position.X.Offset += 1.0f;
+	};
+	resize(100.0f);
+	const auto put = [&](const UDim2 &position) {
+		const Entity panel = world.Make("Frame", billboard);
+		auto &element = *world.Rows.GetMutable<gui::Element>(panel);
+		element.Position = position;
+		element.Size = UDim2{0.2f, 0.0f, 0.2f, 0.0f};
+		return panel;
+	};
+	const Entity share = put(UDim2{0.5f, 0.0f, 0.5f, 0.0f});
+	const Entity pixels = put(UDim2{0.0f, 30.0f, 0.0f, 20.0f});
+	world.Rows.GetMutable<gui::Element>(pixels)->Size = UDim2{0.0f, 20.0f, 0.0f, 20.0f};
+	const auto trail = [&](Entity parent, bool locked) {
+		const Entity made = world.Still(parent);
+		auto &settings = *world.Rows.GetMutable<ParticleEmitter>(made);
+		settings.Enabled = true;
+		settings.Rate = 0.0f;
+		settings.RateOverDistance = 1.0f;
+		settings.LockedToPart = locked;
+		world.Rows.GetMutable<InterfaceEmitter>(made)->Shape = InterfaceEmitterShape::Rectangle;
+		effects::EmitParticles(world.Rows, made, 10);
+		return made;
+	};
+	const Entity free = trail(share, false), held = trail(share, true), still = trail(pixels, false);
+	const auto of = [&](Entity emitter) {
+		std::vector<InterfaceParticle> rows;
+		for (const effects::InterfaceParticleRun &run : world.Frame.Runs)
+			if (run.Emitter == emitter)
+				rows.assign(
+					world.Frame.Particles.begin() + run.First,
+					world.Frame.Particles.begin() + run.First + run.Count
+				);
+		return rows;
+	};
+	world.Step();
+	world.Step();
+	const auto freeAt = of(free), heldAt = of(held), stillAt = of(still);
+	REQUIRE(freeAt.size() == 10);
+	REQUIRE(heldAt.size() == 10);
+	REQUIRE(stillAt.size() == 10);
+
+	// The camera comes closer and goes away again, a little each frame.
+	const auto check = [&](float ratio) {
+		const auto freeNow = of(free), heldNow = of(held), stillNow = of(still);
+		REQUIRE(freeNow.size() == 10);
+		REQUIRE(heldNow.size() == 10);
+		REQUIRE(stillNow.size() == 10);
+		for (size_t index = 0; index < 10; index++) {
+			CHECK((freeNow[index].Position - freeAt[index].Position * ratio).Magnitude() < 0.05f);
+			CHECK((heldNow[index].Position - heldAt[index].Position * ratio).Magnitude() < 0.05f);
+			CHECK((stillNow[index].Position - stillAt[index].Position).Magnitude() < 0.05f);
+			CHECK(freeNow[index].Size == freeAt[index].Size);
+		}
+	};
+	for (int step = 1; step <= 100; step++) {
+		resize(100.0f + static_cast<float>(step));
+		world.Step();
+	}
+	check(2.0f);
+	for (int step = 100; step-- > 50;) {
+		resize(100.0f + static_cast<float>(step));
+		world.Step();
+	}
+	check(1.5f);
+
+	// An element that does move leaves its trail, while the canvas grows too.
+	for (int step = 0; step < 20; step++) {
+		resize(150.0f + static_cast<float>(step + 1) * 0.5f);
+		world.Rows.GetMutable<gui::Element>(share)->Position =
+			UDim2{0.5f - 0.01f * static_cast<float>(step + 1), 0.0f, 0.5f, 0.0f};
+		world.Step();
+	}
+	// A fifth of a canvas that is 300 to 320 pixels wide is 62 pixels. Its growth carries the
+	// element 10 of them the other way, and which of the two is meant nothing says.
+	CHECK(of(free).size() >= 10 + 50);
+	CHECK(of(free).size() <= 10 + 64);
+	CHECK(of(still).size() == 10);
+}
+
+TEST_CASE(
+	"a 2D emitter asked for more than any can hold is full and no more", "[effects][interface_particles]"
+) {
+	World world;
+	constexpr uint32_t EVERY = std::numeric_limits<uint32_t>::max();
+	world.Settings().Enabled = true;
+	world.Settings().Rate = 600.0f;
+	world.Step();
+	REQUIRE(effects::EmitParticles(world.Rows, world.Emitter, EVERY));
+	REQUIRE(effects::EmitParticles(world.Rows, world.Emitter, EVERY));
+	CHECK(world.Step().size() == effects::MAX_INTERFACE_EMITTER_PARTICLES);
+	// Written past the function, as nothing in the engine does.
+	effects::ClearParticles(world.Rows, world.Emitter);
+	world.Step();
+	world.Rows.GetMutable<effects::InterfaceEmitterSlot>(world.Emitter)->Requested = EVERY;
+	CHECK(world.Step().size() == effects::MAX_INTERFACE_EMITTER_PARTICLES);
 }

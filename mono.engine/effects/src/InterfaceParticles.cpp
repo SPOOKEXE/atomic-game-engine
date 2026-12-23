@@ -1,6 +1,7 @@
 #include "ParticlePool.hpp"
 
 #include <engine/core/FrameGraph.hpp>
+#include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/effects/InterfaceParticles.hpp>
@@ -28,14 +29,66 @@ namespace engine::effects {
 		constexpr uint32_t FIRST_ROWS = 256;
 		// A frame after a stall is stepped as if it had been this long, in seconds.
 		constexpr double LONGEST_STEP = 0.1;
+		// A list that has not drawn an emitter for this long, in stepped seconds, neither
+		// moves it nor keeps others from doing so.
+		constexpr double LAPSE = 1.5 * LONGEST_STEP;
 		// `NoiseFrequency` is in waves for each of these pixels.
 		constexpr float NOISE_PIXELS = 100.0f;
 
-		void PlacesIn(const gui::DrawList &list, std::vector<Place> &out) {
+		void PlacesIn(const ecs::Store &store, const gui::DrawList &list, std::vector<Place> &out) {
 			out.clear();
-			for (const gui::DrawCommand &command : list.Commands)
-				if (command.Kind == gui::DrawKind::Particles)
-					out.push_back({command.Source, command.Bounds, command.Rotation, command.CornerRadius});
+			for (const gui::DrawCommand &command : list.Commands) {
+				if (command.Kind != gui::DrawKind::Particles) continue;
+				const auto *spatial = store.Get<gui::SpatialCanvas>(command.Collector);
+				out.push_back(
+					{command.Source,
+					 command.Bounds,
+					 spatial != nullptr ? spatial->Size : list.CanvasSize,
+					 command.Rotation,
+					 command.CornerRadius}
+				);
+			}
+		}
+
+		// `to / from` along each axis, and 1 along one that has no length.
+		Vector2 Ratio(const Vector2 &from, const Vector2 &to) {
+			return {
+				from.X > 0.0f && to.X > 0.0f ? to.X / from.X : 1.0f,
+				from.Y > 0.0f && to.Y > 0.0f ? to.Y / from.Y : 1.0f
+			};
+		}
+
+		// Where a point of a canvas is after `point * Scale + Shift`.
+		struct Mapping {
+			Vector2 Scale{1.0f, 1.0f};
+			Vector2 Shift;
+
+			Vector2 At(const Vector2 &point) const {
+				return {point.X * Scale.X + Shift.X, point.Y * Scale.Y + Shift.Y};
+			}
+		};
+
+		// From one list's canvas to another's: what is somewhere in the parent stays there.
+		Mapping Between(const Place &from, const Place &to) {
+			const Vector2 scale = Ratio(from.Bounds.Max - from.Bounds.Min, to.Bounds.Max - to.Bounds.Min);
+			return {
+				scale,
+				{to.Bounds.Min.X - from.Bounds.Min.X * scale.X, to.Bounds.Min.Y - from.Bounds.Min.Y * scale.Y}
+			};
+		}
+
+		// Moves the live particles of a block. Their sizes and speeds stay in pixels.
+		void MoveLive(ParticleSystem &pool, uint32_t index, const Mapping &mapping) {
+			const EmitterBlock &block = pool.Blocks[index];
+			for (uint32_t row = block.First; row < block.First + pool.RuntimeStates[index].Live; row++) {
+				ParticleState &state = pool.States[row];
+				state.LocalOffset.X *= mapping.Scale.X;
+				state.LocalOffset.Z *= mapping.Scale.Y;
+				const Vector2 at = mapping.At({state.Position.X, state.Position.Y});
+				state.Position.X = at.X;
+				state.Position.Y = at.Y;
+				pool.Instances[row].Position = state.Position;
+			}
 		}
 
 		// The block an emitter has, or `NO_SLOT`.
@@ -46,7 +99,7 @@ namespace engine::effects {
 
 		void Release(ParticleSystem &pool, uint32_t index) {
 			EmitterBlock &block = pool.Blocks[index];
-			pool.Free.emplace_back(block.First, block.Capacity);
+			detail::Give(pool, block.First, block.Capacity);
 			pool.FreeSlots.push_back(index);
 			pool.Statistics.Blocks--;
 			block.Capacity = 0;
@@ -84,17 +137,24 @@ namespace engine::effects {
 		void MakeRoom(ParticleSystem &pool, uint32_t index, uint32_t wanted, uint32_t limit) {
 			EmitterBlock &block = pool.Blocks[index];
 			if (block.Capacity >= wanted) return;
-			// Powers of two, so that a range given back fits the next one asked for.
+			// Powers of two, so that one which grows a little each frame is not moved each frame.
 			const uint32_t rows = std::min(std::bit_ceil(wanted), limit);
 			uint32_t first = 0;
 			if (!detail::Take(pool, rows, first)) {
 				pool.Statistics.EmittersRefused++;
+				ENGINE_WARN_EVERY(
+					5.0,
+					"2D particle emitter {}: no {} rows left of the world's {}, so it makes fewer particles",
+					block.Owner.Id,
+					rows,
+					pool.MaximumCapacity
+				);
 				return;
 			}
 			const uint32_t live = pool.RuntimeStates[index].Live;
 			std::copy_n(pool.States.begin() + block.First, live, pool.States.begin() + first);
 			std::copy_n(pool.Instances.begin() + block.First, live, pool.Instances.begin() + first);
-			if (block.Capacity > 0) pool.Free.emplace_back(block.First, block.Capacity);
+			detail::Give(pool, block.First, block.Capacity);
 			block.First = first;
 			block.Capacity = rows;
 		}
@@ -234,11 +294,11 @@ namespace engine::effects {
 		pool.Statistics.EmittersRefused = 0;
 		const double passed = std::clamp(seconds - held.Stepped, 0.0, LONGEST_STEP);
 		const float delta = held.Stepped > 0.0 ? static_cast<float>(passed) : 0.0f;
-		held.Stepped = seconds;
+		held.Stepped = std::max(held.Stepped, seconds);
 		held.Time += static_cast<double>(delta);
 
 		if (signature == 0 || signature != held.PlacesOf) {
-			PlacesIn(list, held.Places);
+			PlacesIn(store, list, held.Places);
 			held.PlacesOf = signature;
 		}
 
@@ -271,10 +331,16 @@ namespace engine::effects {
 
 			slot->Waited = 0.0f;
 			uint32_t index = BlockOf(pool, *slot, place.Emitter);
-			if (index == NO_SLOT) {
+			if (index != NO_SLOT) {
+				Row &drawn = held.Rows[index];
+				drawn.Seen = held.Time;
+				// Another list moves it, and this one only draws it.
+				if (drawn.List != &list && held.Time - drawn.Shown <= LAPSE) continue;
+			} else {
 				slot->ClearRequested = false;
 				if (!KeepsBlock(*emitter) && slot->Requested == 0) continue;
 				index = slot->Block = Claim(held, place.Emitter);
+				held.Rows[index].Seen = held.Time;
 			}
 			EmitterRuntime &runtime = pool.RuntimeStates[index];
 			Row &row = held.Rows[index];
@@ -284,11 +350,15 @@ namespace engine::effects {
 			const float scale = parent != nullptr && parent->Scale > 0.0f ? parent->Scale : 1.0f;
 			const bool rewrite = row.Stale || row.Scale != scale;
 			const bool moved = row.At.Bounds.Min != place.Bounds.Min ||
-							   row.At.Bounds.Max != place.Bounds.Max || row.At.Rotation != place.Rotation ||
-							   row.At.Corner != place.Corner;
+							   row.At.Bounds.Max != place.Bounds.Max || row.At.Canvas != place.Canvas ||
+							   row.At.Rotation != place.Rotation || row.At.Corner != place.Corner;
+			const Place before = row.At;
 			const Vector2 centre = row.Centre;
+			const double away = held.Time - row.Shown;
+			const bool shown = row.Shown >= 0.0;
+			const bool taken = std::exchange(row.List, &list) != &list;
 			// One that was not drawn starts here, however far off it was.
-			const bool followed = row.Shown >= 0.0 && held.Time - row.Shown <= 1.5 * LONGEST_STEP;
+			const bool followed = shown && !taken && away <= LAPSE;
 			row.Shown = held.Time;
 			if (rewrite || moved) {
 				row.At = place;
@@ -296,10 +366,29 @@ namespace engine::effects {
 				if (rewrite) CopySettings(store, *emitter, *flat, scale, pool, index);
 				PutInPlace(*flat, pool, index, row);
 				row.Stale = false;
+				if (taken && shown) MoveLive(pool, index, Between(before, place));
 				row.Moved = followed ? row.Moved + (row.Centre - centre) : Vector2{};
+				if (followed && before.Canvas != place.Canvas) {
+					// A canvas in studs has more pixels as the camera comes closer, and a screen
+					// can be resized. An element still in it keeps either its share of the canvas
+					// or its pixels, so the way it went is the shorter by the two readings.
+					const Vector2 ratio = Ratio(before.Canvas, place.Canvas);
+					Mapping mapping;
+					const auto read = [](float from, float to, float share, float &by, float &way) {
+						if (std::abs(to - from * share) >= std::abs(to - from)) return;
+						by = share;
+						way += from - from * share;
+					};
+					read(centre.X, row.Centre.X, ratio.X, mapping.Scale.X, row.Moved.X);
+					read(centre.Y, row.Centre.Y, ratio.Y, mapping.Scale.Y, row.Moved.Y);
+					MoveLive(pool, index, mapping);
+				}
 			}
-			if (delta > 0.0f && emitter->VelocityInheritance != 0.0f) {
-				const Vector2 carried = row.Moved * (emitter->VelocityInheritance / delta);
+			// By the time since this list moved it last: others may have stepped in between.
+			if (emitter->VelocityInheritance != 0.0f && delta > 0.0f) {
+				const float took = followed ? static_cast<float>(std::max(away, 0.0)) : delta;
+				const Vector2 carried =
+					took > 0.0f ? row.Moved * (emitter->VelocityInheritance / took) : Vector2{};
 				pool.SpawnStates[index].Inherited = {carried.X, carried.Y, 0.0f};
 			}
 			if (emitter->Enabled && emitter->RateOverDistance > 0.0f) {
@@ -308,7 +397,9 @@ namespace engine::effects {
 				row.Travelled -= whole;
 				runtime.Requested += static_cast<uint32_t>(std::min(whole, 4096.0f));
 			}
-			runtime.Requested += std::exchange(slot->Requested, 0u);
+			runtime.Requested = static_cast<uint32_t>(std::min<uint64_t>(
+				uint64_t(runtime.Requested) + std::exchange(slot->Requested, 0u), pool.BlockCeiling
+			));
 
 			const uint32_t limit =
 				emitter->MaxParticles > 0
@@ -316,19 +407,18 @@ namespace engine::effects {
 					: pool.BlockCeiling;
 			if (pool.Blocks[index].Capacity > limit) {
 				runtime.Live = std::min(runtime.Live, limit);
-				pool.Free.emplace_back(pool.Blocks[index].First + limit, pool.Blocks[index].Capacity - limit);
+				detail::Give(pool, pool.Blocks[index].First + limit, pool.Blocks[index].Capacity - limit);
 				pool.Blocks[index].Capacity = limit;
 			}
 			const auto due = static_cast<uint32_t>(std::ceil(runtime.ContinuousRate * delta));
-			const uint64_t wanted = uint64_t(runtime.Live) + runtime.Requested + due + 1;
+			const auto wanted = static_cast<uint32_t>(
+				std::min<uint64_t>(uint64_t(runtime.Live) + runtime.Requested + due + 1, limit)
+			);
+			// One that is off is only asked for bursts, and needs no room for its rate.
 			MakeRoom(
 				pool,
 				index,
-				detail::BlockSizeFor(
-					*emitter,
-					static_cast<uint32_t>(std::min<uint64_t>(wanted, pool.BlockCeiling)),
-					pool.BlockCeiling
-				),
+				emitter->Enabled ? detail::BlockSizeFor(*emitter, wanted, pool.BlockCeiling) : wanted,
 				limit
 			);
 		}
@@ -339,7 +429,7 @@ namespace engine::effects {
 			const ParticleEmitter *emitter = store.Get<ParticleEmitter>(owner);
 			const EmitterRuntime &runtime = pool.RuntimeStates[index];
 			const bool gone = emitter == nullptr ||
-							  held.Time - held.Rows[index].Shown > INTERFACE_EMITTER_GRACE ||
+							  held.Time - held.Rows[index].Seen > INTERFACE_EMITTER_GRACE ||
 							  (runtime.Live == 0 && runtime.Requested == 0 && !KeepsBlock(*emitter));
 			if (gone) Release(pool, index);
 		}
@@ -379,7 +469,7 @@ namespace engine::effects {
 
 		std::vector<Place> scanned;
 		const bool known = signature != 0 && signature == held->PlacesOf;
-		if (!known) PlacesIn(list, scanned);
+		if (!known) PlacesIn(store, list, scanned);
 		const ParticleSystem &pool = held->Pool;
 		// The birth number above the place in the block, so one plain sort orders the oldest first.
 		std::vector<uint64_t> order;
@@ -391,6 +481,8 @@ namespace engine::effects {
 			const uint32_t index = BlockOf(pool, *slot, place.Emitter);
 			if (index == NO_SLOT || pool.RuntimeStates[index].Live == 0) continue;
 
+			// The canvas of the list that moves them may be another than this one's.
+			const Mapping mapping = Between(held->Rows[index].At, place);
 			const uint32_t live = pool.RuntimeStates[index].Live;
 			const std::span<const ParticleState> states(pool.States.data() + pool.Blocks[index].First, live);
 			const std::span<const ParticleInstance> instances(
@@ -420,7 +512,7 @@ namespace engine::effects {
 				if (flat->AlignToVelocity && (velocity.X != 0.0f || velocity.Y != 0.0f))
 					turn += std::atan2(velocity.X, -velocity.Y);
 				out.Particles.push_back(
-					{.Position = {from.Position.X, from.Position.Y},
+					{.Position = mapping.At({from.Position.X, from.Position.Y}),
 					 .Size = Vector2{UnpackParticleWidth(from.Size), UnpackParticleHeight(from.Size)} *
 							 InterfaceParticles::PIXELS_PER_SIZE,
 					 .Turn = turn,

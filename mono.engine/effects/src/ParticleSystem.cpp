@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <iterator>
 #include <limits>
 #include <numbers>
 #include <type_traits>
@@ -889,21 +890,22 @@ namespace engine::effects {
 	}
 
 	namespace detail {
-		// Takes a range out of the pool, exact-fit from the free list or bumped.
-		//
-		// **Exact fit and not best fit, because a block is never resized.** A
-		// best-fit split would leave a tail that only a smaller block could use,
-		// and blocks come in a handful of sizes derived from rate and lifetime -
-		// so exact fit reuses almost everything and costs a linear scan over a
-		// list that is empty in a steady scene.
+		// The smallest free range that holds it, and rows never handed out only when none
+		// does. What is over stays free, so a large range serves many small blocks.
 		bool Take(ParticleSystem &system, uint32_t wanted, uint32_t &first) {
-			for (size_t index = 0; index < system.Free.size(); index++) {
-				if (system.Free[index].second == wanted) {
-					first = system.Free[index].first;
-					system.Free[index] = system.Free.back();
-					system.Free.pop_back();
-					return true;
-				}
+			auto best = system.Free.end();
+			for (auto at = system.Free.begin(); at != system.Free.end(); ++at) {
+				if (at->second < wanted || (best != system.Free.end() && at->second >= best->second))
+					continue;
+				best = at;
+				if (at->second == wanted) break;
+			}
+			if (best != system.Free.end()) {
+				first = best->first;
+				best->first += wanted;
+				best->second -= wanted;
+				if (best->second == 0) system.Free.erase(best);
+				return true;
 			}
 
 			if (!GrowFor(system, wanted)) {
@@ -912,6 +914,29 @@ namespace engine::effects {
 			first = system.Used;
 			system.Used += wanted;
 			return true;
+		}
+
+		// Joined with the free rows on either side. Without that a pool which held many
+		// small blocks would have no room for a large one ever again.
+		void Give(ParticleSystem &system, uint32_t first, uint32_t count) {
+			if (count == 0) return;
+			auto after = std::lower_bound(system.Free.begin(), system.Free.end(), std::pair{first, 0u});
+			if (after != system.Free.end() && first + count == after->first) {
+				count += after->second;
+				after = system.Free.erase(after);
+			}
+			if (after != system.Free.begin()) {
+				const auto before = std::prev(after);
+				if (before->first + before->second == first) {
+					first = before->first;
+					count += before->second;
+					after = system.Free.erase(before);
+				}
+			}
+			if (first + count == system.Used)
+				system.Used = first;
+			else
+				system.Free.insert(after, {first, count});
 		}
 	}
 
@@ -938,8 +963,9 @@ namespace engine::effects {
 		}
 		if (store.Has<InterfaceEmitter>(emitter)) {
 			InterfaceEmitterSlot &flat = detail::InterfaceSlotOf(store, emitter);
-			flat.Requested =
-				static_cast<uint32_t>(std::min<uint64_t>(uint64_t(flat.Requested) + count, UINT32_MAX));
+			flat.Requested = static_cast<uint32_t>(
+				std::min<uint64_t>(uint64_t(flat.Requested) + count, MAX_INTERFACE_EMITTER_PARTICLES)
+			);
 			return true;
 		}
 		EmitterSlot *slot = store.GetMutable<EmitterSlot>(emitter);
@@ -1231,7 +1257,7 @@ namespace engine::effects {
 				slot.Requested = static_cast<uint32_t>(std::min<uint64_t>(requested, system->BlockCeiling));
 			}
 			if (block.Capacity > 0) {
-				system->Free.emplace_back(block.First, block.Capacity);
+				detail::Give(*system, block.First, block.Capacity);
 				system->RetryRefused = true;
 				layoutChanged = true;
 				residentChanged = true;
@@ -1762,7 +1788,7 @@ namespace engine::effects {
 			EmitterBlock &block = system->Blocks[index];
 			EmitterRuntime &runtime = system->RuntimeStates[index];
 			if (block.ClaimedAt != claimGeneration && block.Capacity > 0) {
-				system->Free.emplace_back(block.First, block.Capacity);
+				detail::Give(*system, block.First, block.Capacity);
 				system->RetryRefused = true;
 				block.Capacity = 0;
 				runtime.Live = 0;

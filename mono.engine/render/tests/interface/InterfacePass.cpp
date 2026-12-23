@@ -506,6 +506,9 @@ TEST_CASE(
 	shows({HALF * .5f, HALF * .75f, HALF});
 	one(colour(0, 0, 0, 0), ParticleBlend::Multiply);
 	shows({HALF, HALF, HALF});
+	// A value that names no blend mode covers what is below, and reads past no array.
+	one(colour(255, 0, 0, 128), static_cast<ParticleBlend>(200));
+	shows({.75f, .25f, .25f});
 
 	// The edge of a square fades over the pixel it goes through, on both its sides.
 	one(colour(255, 255, 255, 255), ParticleBlend::Normal, {4.5f - 7.75f, 4.5f});

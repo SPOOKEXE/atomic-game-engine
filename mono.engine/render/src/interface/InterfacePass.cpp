@@ -1125,11 +1125,14 @@ namespace engine::render {
 				image = Images ? Images(run->Texture) : InterfaceImage{};
 				if (image.Texture == nullptr) continue;
 			}
-			PipelineSet &set = Blends[static_cast<size_t>(run->Blend)];
+			// Every index into `Blends` is this one, so a value that is no mode stops here.
+			const effects::ParticleBlend blend =
+				static_cast<size_t>(run->Blend) < Blends.size() ? run->Blend : effects::ParticleBlend::Normal;
+			PipelineSet &set = Blends[static_cast<size_t>(blend)];
 			if (set.Screen == nullptr) {
 				auto *gpu = static_cast<SDL_GPUDevice *>(Device);
 				SDL_GPUShader *fragment = Load(gpu, "interface.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
-				const bool built = fragment != nullptr && BuildPipelines(fragment, run->Blend, set);
+				const bool built = fragment != nullptr && BuildPipelines(fragment, blend, set);
 				if (fragment != nullptr) Graphics->ReleaseShader(fragment);
 				if (!built) {
 					ENGINE_WARN_EVERY(5.0, "interface particles: pipeline: {}", SDL_GetError());
@@ -1144,7 +1147,7 @@ namespace engine::render {
 			draw.FirstIndex = static_cast<uint32_t>(ParticleVertices.size() / 4 * 6);
 			draw.Texture = image.Texture;
 			draw.SampledSRGB = image.SampledSRGB;
-			draw.Blend = run->Blend;
+			draw.Blend = blend;
 			const bool square = image.Texture == nullptr && !run->Soft;
 			if (image.Texture == nullptr) draw.Shape = square ? ParticleDraw::SQUARE : ParticleDraw::DOT;
 			AppendParticleQuads(

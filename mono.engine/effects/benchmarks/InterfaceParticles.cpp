@@ -12,7 +12,8 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <memory>
+#include <stdexcept>
+#include <string>
 
 TEST_SUITE_ID("engine.effects.bench.interface_particles")
 
@@ -23,6 +24,8 @@ using engine::effects::ParticleEmitter;
 using engine::testing::Consume;
 
 namespace interface_particles_bench {
+	constexpr size_t MOST = engine::effects::MAX_INTERFACE_EMITTER_PARTICLES;
+
 	struct World {
 		Store Rows{"effects.bench.interface_particles"};
 		engine::gui::CompileRequest Request;
@@ -36,7 +39,8 @@ namespace interface_particles_bench {
 			return made;
 		}
 
-		// `emitters` panels with one emitter each, brought to `particles` alive in all.
+		// `emitters` panels with one emitter each, brought to `particles` alive in all. It
+		// throws if they are not: a pool that is full refuses some without a word here.
 		World(size_t panels, size_t emitters, size_t particles) {
 			engine::effects::RegisterEffectClasses();
 			Request.Display.Width = 1920.0f;
@@ -53,10 +57,17 @@ namespace interface_particles_bench {
 				const Entity emitter = Make("ParticleEmitter2D", panel);
 				auto &settings = *Rows.GetMutable<ParticleEmitter>(emitter);
 				settings.Lifetime = {1.0f, 1.0f};
-				settings.Rate = float(particles) / float(emitters);
+				// Each lives a second. A block of the most rows is kept full.
+				const size_t each = particles / emitters;
+				settings.Rate = float(each) * (each == MOST ? 1.1f : 1.0f);
 			}
+			size_t live = 0;
 			for (int step = 0; step < 90; step++)
-				Step();
+				live = Step();
+			if (live * 25 > particles * 26 || live * 25 < particles * 24)
+				throw std::runtime_error(
+					"wanted " + std::to_string(particles) + " particles and has " + std::to_string(live)
+				);
 		}
 
 		size_t Step() {
@@ -101,7 +112,12 @@ BENCH("16 emitters of 250 particles, a frame", 100) {
 	Consume(Frames(world, 100));
 }
 
-BENCH("80 emitters of 400 particles, a full pool, a frame", 20) {
-	static World world(256, 80, 32000);
+BENCH("64 emitters of 400 particles, a frame", 20) {
+	static World world(256, 64, 25600);
+	Consume(Frames(world, 20));
+}
+
+BENCH("8 emitters of 4,096 particles, a full pool, a frame", 20) {
+	static World world(256, 8, 8 * interface_particles_bench::MOST);
 	Consume(Frames(world, 20));
 }

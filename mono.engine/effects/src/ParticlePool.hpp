@@ -52,6 +52,9 @@ namespace engine::effects::detail {
 	// Takes `wanted` rows out of the pool, growing it up to its ceiling.
 	bool Take(ParticleSystem &system, uint32_t wanted, uint32_t &first);
 
+	// Puts rows that were taken back.
+	void Give(ParticleSystem &system, uint32_t first, uint32_t count);
+
 	// Ages, moves and gives birth to the particles of a pool the host steps.
 	ParticleStatistics StepPool(ParticleSystem &system, const scene::TextureCatalogue *textures, float delta);
 

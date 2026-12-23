@@ -67,6 +67,17 @@ texture that has not loaded draws nothing until it has.
 
 The pointer goes through particles to the elements behind.
 
+## Where they do not work
+
+An emitter does nothing in two places, whatever it is asked for:
+
+- Under the template of a `UIVirtualCollection`. The template is drawn once for each
+  record, and an emitter has one set of particles.
+- In a `NodeCanvas`, which draws its nodes moved and zoomed.
+
+Put the emitter beside the list or the canvas, over it by `ZIndex`, or move it out to
+start it.
+
 ## When they exist
 
 Each player's machine makes its own. A server has none, and the emitter itself is saved
@@ -80,8 +91,17 @@ They stay where they were born when the element moves. Turn `LockedToParent` on 
 them move with it. `RateOverDistance` emits one for so many pixels moved, spread along the
 way, which makes a trail behind a dragged element.
 
-An emitter has at most 4,096 particles and a world 32,768. `MaxParticles` sets a lower
-limit.
+A billboard sized in studs has more pixels the closer the camera is. Its particles keep
+their place on it, and an emitter in it has not moved. The same holds for a screen that is
+resized.
+
+When two views show the same emitter, as two Studio panels on one world do, there is still
+one set of particles. The first view moves it and both draw it.
+
+An emitter has at most 4,096 particles. A world has room for 32,768, which an emitter takes
+in powers of two: one that wants 401 takes 512, so 64 of those fill the world. When there
+is no room left an emitter makes fewer particles than it was asked for, and the log says
+so. `MaxParticles` sets a lower limit, and then the emitter takes no more than that.
 
 ## What it costs
 
@@ -94,10 +114,11 @@ desktop (Ryzen 9 9900X) that was busy with other builds (load about 65). An opti
 
 | Case | Time |
 |---|---|
-| 256 panels, no emitter | 0.0003 ms |
-| 16 emitters of 20 particles, stepped | 0.13 ms |
-| 16 emitters of 250 particles, stepped | 1.2 ms |
-| 80 emitters of 400 particles, a full pool, stepped | 7.7 ms |
+| 256 panels, no emitter | 0.0004 ms |
+| 16 emitters of 20 particles, stepped | 0.17 ms |
+| 16 emitters of 250 particles, stepped | 1.3 ms |
+| 64 emitters of 400 particles (25,600), stepped | 8.5 ms |
+| 8 emitters of 4,096 particles (32,768, a full pool), stepped | 11 ms |
 | Quads for 32,768 particles | 4.5 ms |
 
 The rows are in `effects/benchmarks/InterfaceParticles.cpp` and
