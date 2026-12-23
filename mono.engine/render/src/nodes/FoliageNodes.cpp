@@ -93,6 +93,12 @@ namespace engine::render {
 		look.Used = true;
 		look.ViewProjection = viewProjection;
 		look.Eye = eye;
+		// A picture with parallel rays has no distance of its own, so it gets the one
+		// at which the view's own lens would show a metre as large.
+		if (viewProjection[0][3] == 0.0f && viewProjection[1][3] == 0.0f && viewProjection[2][3] == 0.0f) {
+			look.Away = Input.VisibilityViewer.Zoom / std::max(std::abs(scale), 1e-6f);
+			scale = Input.VisibilityViewer.Zoom;
+		}
 		// A small picture of a plant is as coarse as a small plant.
 		look.Lens = FoliageLens(scale) * float(Prepared.SceneHeight) / float(std::max(height, 1u));
 		return look;
@@ -190,6 +196,7 @@ namespace engine::render {
 		camera.ViewProjection = Prepared.BehaviourMatrices.ViewProjection;
 		camera.Eye = Input.VisibilityViewer.Position;
 		camera.Lens = Input.VisibilityViewer.DetailScale();
+		camera.Away = Input.VisibilityViewer.Back;
 		const bool shadowed = drawn && Recording.GraphEnabled(core::Name("shadow"));
 		FoliageLook &nearSun = frame.Looks[size_t(FoliageEye::SunNear)];
 		nearSun = {
@@ -197,6 +204,7 @@ namespace engine::render {
 			.ViewProjection = Prepared.LightViewProjection,
 			.Eye = camera.Eye,
 			.Lens = camera.Lens,
+			.Away = camera.Away,
 			.Casts = true,
 			.Ends = false,
 			.Skip = 1,
@@ -208,6 +216,7 @@ namespace engine::render {
 			.ViewProjection = Prepared.FarLightViewProjection,
 			.Eye = camera.Eye,
 			.Lens = camera.Lens,
+			.Away = camera.Away,
 			.Casts = true,
 			.Ends = false,
 			.Skip = scene::FOLIAGE_LODS,

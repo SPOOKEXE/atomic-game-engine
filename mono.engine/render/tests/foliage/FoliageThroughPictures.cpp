@@ -225,6 +225,11 @@ TEST_CASE("mirrors, doorways and mouths show plants where they show parts", "[re
 		pair.Softness = 0.01f;
 		view.Lighting.Wormholes[0] = pair;
 		compare({ground(1, 0.0f), ground(2, 200.0f)}, 200.0f, -5.0f, "doorway");
+		// Far as it stands, a flat camera sees them as large as from near.
+		view.Camera.Projection = scene::CameraProjection::Orthographic;
+		view.Camera.OrthographicSize = 6.0f;
+		store.GetMutable<scene::FoliageSpecies>(species)->CullDistance = 20.0f;
+		compare({ground(1, 0.0f), ground(2, 200.0f)}, 200.0f, -5.0f, "doorway-flat");
 	}
 	SECTION("a round mouth shows them in its picture of the other side") {
 		pair.Shape = scene::WormholeShape::Sphere;

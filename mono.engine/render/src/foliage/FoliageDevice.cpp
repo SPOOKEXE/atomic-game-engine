@@ -637,11 +637,12 @@ namespace engine::render {
 				const FoliageLook &look = looks[index];
 				if (!look.Used || (look.Casts && !ladder.Look.CastShadow)) continue;
 				if (!FoliageBoxSeen(Planes[index], low, high)) continue;
-				const auto [near, far] = FoliageBoxDistance(
+				auto [near, far] = FoliageBoxDistance(
 					Froms[index],
 					FoliageVector(source.Minimum) - middle,
 					FoliageVector(source.Maximum) + middle
 				);
+				if (look.Away > 0.0f) near = far = look.Away;
 				const float closest = near * look.Lens / source.LargestScale;
 				const float furthest = far * look.Lens / source.SmallestScale;
 				if (closest >= row.Shape.z) continue;
@@ -904,7 +905,8 @@ namespace engine::render {
 			if (eye.Draws.empty()) continue;
 			FoliageCullUniforms uniforms;
 			uniforms.Planes = FoliagePlanes(look);
-			uniforms.Eye = glm::vec4(FoliageVector(look.Eye), look.Lens);
+			uniforms.Eye =
+				glm::vec4(FoliageVector(look.Eye), look.Away > 0.0f ? -(look.Away * look.Lens) : look.Lens);
 			const uint32_t chunks = uint32_t(eye.ChunkRows.size());
 			uniforms.Counts = {chunks, FOLIAGE_GROUP_ROW, look.Skip, look.Fades ? 1u : 0u};
 			{

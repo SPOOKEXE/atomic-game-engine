@@ -158,6 +158,11 @@ Zero derives them from the plant's size: 9, 24 and 60 times its longest side.
 A plant between two levels is drawn as both, each with the pixels the other
 leaves, so nothing pops.
 
+An orthographic or pseudo 3D camera shows a plant at one size from any distance, so
+where it stands does not count. Every plant is as far away as a lens of 70 degrees
+would stand to show the same height: 0.71 times `OrthographicSize`. Zooming in
+brings finer levels, and moving the camera back does not change them.
+
 Past its last mesh a plant is drawn as its impostor, one square that looks like the
 plant from every side. That starts where the last mesh would have more triangles
 than its size on the screen is worth, or at the species' `ImpostorDistance`, and

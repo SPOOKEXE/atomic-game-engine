@@ -79,9 +79,9 @@ The images kept for traced light, for each view that uses it:
 
 | Profile | A pixel of the scene | Shown at 1920 by 1080 | Shown at 3840 by 2160 |
 |---|---|---|---|
-| `Ray Traced Performance` | 64 bytes | 33 MB | 133 MB |
-| `Ray Traced Quality` | 100 bytes | 117 MB | 467 MB |
-| `Path Traced` | 124 bytes | 114 MB | 457 MB |
+| `Ray Traced Performance` | 65 bytes | 34 MB | 135 MB |
+| `Ray Traced Quality` | 104 bytes | 121 MB | 485 MB |
+| `Path Traced` | 140 bytes | 129 MB | 516 MB |
 
 A view that changes to another profile gives them back.
 
@@ -128,10 +128,15 @@ uses. The sun has a shadow ray of its own at full size, so its edge stays sharp.
 
 A ray or two a pixel is mostly noise. Each answer is averaged with the frames before
 and blurred along surfaces, the more the less is known of a pixel. This is
-[SVGF](https://cg.ivd.kit.edu/publications/2017/svgf/svgf_preprint.pdf), with two
-changes: a shadow is never blurred wider than its own soft edge, and where a dozen
-frames are known the history of a shadow or a mirror stays unblurred. The averages are
+[SVGF](https://cg.ivd.kit.edu/publications/2017/svgf/svgf_preprint.pdf), with three
+changes: a shadow is never blurred wider than its own soft edge, where a dozen frames
+are known the history of a shadow or a mirror stays unblurred, and old light is scaled
+when the light changes. The averages are
 kept in few bits and rounded up or down by chance, so that a slow change is not lost.
+Light off the surroundings that changes by less than its own noise shows in the pixels
+around as two averages, one of 8 frames and one of them all, that move apart. The old
+light is then scaled to the new, so a view at rest follows a lamp in about 32 frames.
+Changes under 4 percent of the light, and mirrors, take as long as `history` does.
 [ReBLUR](https://developer.download.nvidia.com/video/gputechconf/gtc/2020/presentations/s22699-fast-denoising-with-self-stabilizing-recurrent-blurs.pdf)
 and [ReSTIR GI](https://research.nvidia.com/publication/2021-06_restir-gi-path-resampling-real-time-path-tracing)
 were read and not built.

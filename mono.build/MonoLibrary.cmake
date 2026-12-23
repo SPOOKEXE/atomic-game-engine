@@ -685,6 +685,33 @@ function(mono_add_tests name)
 	add_test(NAME ${name} COMMAND ${target})
 endfunction()
 
+# A libFuzzer program for one of a module's readers.
+#
+#   mono_add_fuzzer(<target> SOURCES <files> INSTRUMENT <engine targets> [LINK <targets>])
+#
+# INSTRUMENT names every module the input runs through. They are built with coverage
+# and sanitizers themselves, so a reader spread over a module needs no list of its
+# files, and an undefined operation in one stops the run as a crash does.
+function(mono_add_fuzzer target)
+	cmake_parse_arguments(ARG "" "" "SOURCES;INSTRUMENT;LINK" ${ARGN})
+	if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+		message(FATAL_ERROR "${target} requires Clang with libFuzzer")
+	endif()
+	set(checks -fno-sanitize-recover=undefined -fno-omit-frame-pointer -O1 -g)
+	foreach(module IN LISTS ARG_INSTRUMENT)
+		get_target_property(done ${module} MONO_FUZZ_INSTRUMENTED)
+		if(NOT done)
+			target_compile_options(${module} PRIVATE -fsanitize=fuzzer-no-link,address,undefined ${checks})
+			set_target_properties(${module} PROPERTIES MONO_FUZZ_INSTRUMENTED ON)
+		endif()
+	endforeach()
+	add_executable(${target} ${ARG_SOURCES})
+	target_link_libraries(${target} PRIVATE ${ARG_INSTRUMENT} ${ARG_LINK})
+	target_compile_options(${target} PRIVATE -fsanitize=fuzzer,address,undefined ${checks})
+	target_link_options(${target} PRIVATE -fsanitize=fuzzer,address,undefined)
+	set_target_properties(${target} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${MONO_STAGE_ROOT}/fuzz")
+endfunction()
+
 # ---------------------------------------------------------------------------
 # mono_add_benchmarks
 # ---------------------------------------------------------------------------

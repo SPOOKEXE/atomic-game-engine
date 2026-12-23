@@ -2036,6 +2036,27 @@ video-fuzz runs="20000" compiler="clang++-21":
     "$fuzz_build/fuzz/fuzz_video" --write-seeds "$fuzz_build/fuzz/corpus"
     "$fuzz_build/fuzz/fuzz_video" "$fuzz_build/fuzz/corpus" -runs={{runs}} -max_len=65536 -timeout=10 -rss_limit_mb=1024 -artifact_prefix="$fuzz_build/fuzz/artifacts/"
 
+# Coverage-guided rows, pipelines, material graphs and compiled programs, as a server
+# or a downloaded game holds them. One tree for the four: most of it is the scene.
+[group('fuzz')]
+[doc("Fuzz the readers of component rows, pipeline and material graphs, and baked shader programs.")]
+scene-fuzz runs="20000" compiler="clang++-21":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    fuzz_build=".cache/build/scene-fuzz"
+    cmake --preset dev -B "$fuzz_build" -DCMAKE_CXX_COMPILER="{{compiler}}" -DCMAKE_C_COMPILER="${CC:-clang-21}" -DMONO_BUILD_TESTS=OFF -DMONO_TRACY=OFF -DMONO_HEAP_PROFILE=OFF -DMONO_FUZZ_SCENE=ON
+    targets="fuzz_component_rows fuzz_pipeline_document fuzz_material_graph fuzz_baked_programs"
+    cmake --build "$fuzz_build" --target $targets -j 4
+    # A small stack, so a chain that fits in one input shows a reader that recurses on it.
+    ulimit -s 512
+    for target in $targets; do
+        corpus="$fuzz_build/fuzz/$target-corpus"
+        artifacts="$fuzz_build/fuzz/$target-artifacts"
+        mkdir -p "$corpus" "$artifacts"
+        "$fuzz_build/fuzz/$target" --write-seeds "$corpus"
+        "$fuzz_build/fuzz/$target" "$corpus" -runs={{runs}} -max_len=65536 -timeout=10 -rss_limit_mb=2048 -artifact_prefix="$artifacts/"
+    done
+
 # Documentation and schemas.
 
 # The API reference, from the comments already in the headers.

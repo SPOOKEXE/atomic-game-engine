@@ -172,7 +172,7 @@ namespace studio {
 
 	float PanelProjection::DistanceTo(const Vector3 &point) const {
 		if (engine::scene::HasVanishingPoint(Lens)) return (point - Eye).Magnitude();
-		const engine::scene::Viewer viewer = engine::scene::ViewerOf(CameraFrame, Lens);
+		const engine::scene::Viewer viewer = engine::scene::ViewerOf(CameraFrame, Lens).Afar();
 		return (point - viewer.Position).Magnitude() * viewer.DistanceScale();
 	}
 

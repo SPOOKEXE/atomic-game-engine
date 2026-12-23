@@ -174,3 +174,16 @@ if(MONO_FUZZ_PORTAL_EXCHANGE)
 	target_link_options(fuzz_portal_exchange PRIVATE -fsanitize=fuzzer,address,undefined)
 	set_target_properties(fuzz_portal_exchange PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${MONO_STAGE_ROOT}/fuzz")
 endif()
+
+if(MONO_FUZZ_SCENE)
+	# The admission sources are compiled in: instrumenting the whole renderer for
+	# four files would take as long as building it again.
+	mono_add_fuzzer(fuzz_baked_programs
+		SOURCES fuzz/BakedPrograms.cpp src/resources/ShaderBake.cpp src/resources/ShaderAdmission.cpp
+			src/resources/MaterialSamplerAdmission.cpp src/resources/ShaderCompiler.cpp
+		INSTRUMENT engine_core engine_assets
+		LINK Engine::render ${render_vendor}
+	)
+	target_include_directories(fuzz_baked_programs PRIVATE include src
+		${CMAKE_SOURCE_DIR}/mono.vendor/sdl/src/video/khronos)
+endif()

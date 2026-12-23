@@ -34,3 +34,10 @@ mono_add_library(effects
 		Engine::scene
 		Engine::spatial
 )
+
+if(MONO_FUZZ_SCENE)
+	mono_add_fuzzer(fuzz_component_rows
+		SOURCES fuzz/Rows.cpp
+		INSTRUMENT engine_core engine_ecs engine_scene engine_effects
+	)
+endif()

@@ -3,9 +3,10 @@
 // pixel follows its surface back to the last frame, averages with it, and keeps
 // how much the average still varies for `ray-filter.comp` to filter by.
 //
-// Two things keep an old picture from trailing behind a new one: a history that
-// belongs to another surface is dropped, and one the pixels around no longer
-// agree with is pulled to them.
+// Three things keep an old picture from trailing behind a new one: a history that
+// belongs to another surface is dropped, one the pixels around no longer agree with
+// is pulled to them, and where the light itself changes by less than its noise, two
+// averages that remember for longer and for shorter drift apart and say so.
 
 #include "camera-rays.glsl"
 #include "ray-guide.glsl"
@@ -21,6 +22,12 @@ layout(set = 0, binding = 4) uniform sampler2D lightBefore;
 layout(set = 0, binding = 5) uniform sampler2D momentsBefore;
 layout(set = 1, binding = 0, RAY_SIGNAL_FORMAT) uniform writeonly image2D light;
 layout(set = 1, binding = 1, RAY_SIGNAL_FORMAT) uniform writeonly image2D moments;
+#ifndef RAY_SHADOW
+// The light of the pixels around, warm and cold: xy over the last few frames, and zw
+// over as many as the history has.
+layout(set = 0, binding = 6) uniform sampler2D trendBefore;
+layout(set = 1, binding = 2, rgba16f) uniform writeonly image2D trend;
+#endif
 
 layout(set = 2, binding = 0) uniform AccumulateValues {
 	mat4 PreviousViewProjection;
@@ -31,10 +38,16 @@ layout(set = 2, binding = 0) uniform AccumulateValues {
 	// x one for reflections, y most frames while the pixel moves over the image, z
 	// most while it does not, w one when rare bright rays bring the light
 	vec4 Kind;
+	vec4 Trend; // x one when the signal has a trend
 } values;
 
 float Luminance(vec3 colour) {
 	return dot(colour, vec3(0.2126, 0.7152, 0.0722));
+}
+
+// The warm and the cold part of a colour, so that a change of colour alone shows.
+vec2 Tones(vec3 colour) {
+	return vec2(colour.r, colour.b) + 0.5 * colour.g;
 }
 
 struct History {
@@ -42,7 +55,9 @@ struct History {
 	vec3 Moments; // and the frames in them
 	float Reached;
 	float Weight;
+	vec4 Trend;
 };
+const History NOTHING = History(vec3(0.0), vec3(0.0), 0.0, 0.0, vec4(0.0));
 
 // What the last frame held at a traced position, from the pixels around it that
 // were the same surface.
@@ -55,7 +70,7 @@ History Recall(vec2 position, vec3 normal, float roughness, float distance, floa
 		ivec2(-1, 0), ivec2(-1, 1), ivec2(2, 0), ivec2(2, 1), ivec2(0, -1), ivec2(1, -1), ivec2(0, 2), ivec2(1, 2),
 		ivec2(-1, -1), ivec2(2, -1), ivec2(-1, 2), ivec2(2, 2)
 	);
-	History found = History(vec3(0.0), vec3(0.0), 0.0, 0.0);
+	History found = NOTHING;
 	vec2 low = floor(position), part = position - low;
 	for (int index = 0; index < (around ? 16 : 4); ++index) {
 		if (index == 4 && found.Weight >= 0.05) break;
@@ -71,12 +86,16 @@ History Recall(vec2 position, vec3 normal, float roughness, float distance, floa
 		found.Light += texelFetch(lightBefore, at, 0).rgb * weight;
 		found.Moments += moment.xyz * weight;
 		found.Reached += moment.w * weight;
+#ifndef RAY_SHADOW
+		if (values.Trend.x > 0.5) found.Trend += texelFetch(trendBefore, at, 0) * weight;
+#endif
 		found.Weight += weight;
 	}
-	if (found.Weight < 0.05) return History(vec3(0.0), vec3(0.0), 0.0, 0.0);
+	if (found.Weight < 0.05) return NOTHING;
 	found.Light /= found.Weight;
 	found.Moments /= found.Weight;
 	found.Reached /= found.Weight;
+	found.Trend /= found.Weight;
 	return found;
 }
 
@@ -124,7 +143,7 @@ void main() {
 	// A pixel that found nothing in a ray's way goes by the ones around it.
 	if (here.a < 0.0 && nears > 0.0) here.a = near / nears;
 
-	History before = History(vec3(0.0), vec3(0.0), 0.0, 0.0);
+	History before = NOTHING;
 	// Each frame of a moving pixel blurs its history a little more, so what has
 	// sharp edges keeps fewer of them.
 	float most = values.Kind.z;
@@ -182,6 +201,34 @@ void main() {
 	vec3 mean = sum / weights, spread = sqrt(max(squares / weights - mean * mean, vec3(0.0)));
 
 	float frames = before.Weight > 0.0 ? min(before.Moments.z + (sent ? 1.0 : 0.0), most) : 1.0;
+#ifndef RAY_SHADOW
+	if (values.Trend.x > 0.5) {
+		// Frames the short average goes back, and that are left of a history that is over.
+		const float SHORT = 8.0, LEFT = 4.0;
+		// How many times what chance does, and what part of the light, a change is.
+		const float SURE = 2.5, SEEN = 0.04;
+		vec2 tones = Tones(mean);
+		vec4 drift = before.Weight > 0.0 ? before.Trend : tones.xyxy;
+		if (sent && before.Weight > 0.0) {
+			drift.xy = mix(drift.xy, tones, 1.0 / min(frames, SHORT));
+			drift.zw = mix(drift.zw, tones, 1.0 / frames);
+		}
+		if (frames > SHORT) {
+			// Beyond what chance moves the short one by, and beyond what can be seen. An
+			// average that forgets like this one is worth twice the frames it goes back.
+			vec2 chance = max(Tones(spread), vec2(swings)) / sqrt(weights * 2.0 * SHORT);
+			vec2 apart = abs(drift.xy - drift.zw) / (SURE * chance + SEEN * drift.zw + 1e-4);
+			float over = smoothstep(0.75, 1.5, max(apart.x, apart.y));
+			vec2 grown = clamp(drift.xy / max(drift.zw, vec2(1e-4)), 0.1, 4.0);
+			vec3 light = mix(vec3(1.0), vec3(grown.x, 0.5 * (grown.x + grown.y), grown.y), over);
+			before.Light *= light;
+			before.Moments.xy *= vec2(light.g, light.g * light.g);
+			frames = mix(frames, LEFT, over);
+			drift.zw = mix(drift.zw, drift.xy, over);
+		}
+		imageStore(trend, pixel, Fair(drift, uvec2(pixel) + 8192u));
+	}
+#endif
 	float share = 1.0 / frames;
 	if (before.Weight > 0.0) {
 		vec3 reach = max(spread, vec3(swings)) * values.Values.w + 0.01 * mean + 1e-4;

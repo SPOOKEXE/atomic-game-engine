@@ -74,6 +74,13 @@ add_custom_command(
 )
 target_sources(engine_scene PRIVATE "${stock_shaders}")
 
+if(MONO_FUZZ_SCENE)
+	mono_add_fuzzer(fuzz_material_graph
+		SOURCES fuzz/MaterialGraph.cpp
+		INSTRUMENT engine_core engine_scene
+	)
+endif()
+
 option(MONO_FUZZ_SURFACE_MASKS "Build the painted mask reader with libFuzzer and sanitizers" OFF)
 if(MONO_FUZZ_SURFACE_MASKS)
 	if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
