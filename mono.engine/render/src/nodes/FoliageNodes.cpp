@@ -5,6 +5,8 @@
 #include "capture/ViewPreparation.hpp"
 #include "capture/ViewRecording.hpp"
 #include "foliage/FoliageDevice.hpp"
+#include "impostor/PartImpostors.hpp"
+#include "nodes/SunCasters.hpp"
 #include "resources/Primitives.hpp"
 #include "terrain/TerrainDevice.hpp"
 
@@ -92,6 +94,12 @@ namespace engine::render {
 		look.Used = true;
 		look.ViewProjection = viewProjection;
 		look.Eye = eye;
+		// A picture with parallel rays has no distance of its own, so it gets the one
+		// at which the view's own lens would show a metre as large.
+		if (viewProjection[0][3] == 0.0f && viewProjection[1][3] == 0.0f && viewProjection[2][3] == 0.0f) {
+			look.Away = Input.VisibilityViewer.Zoom / std::max(std::abs(scale), 1e-6f);
+			scale = Input.VisibilityViewer.Zoom;
+		}
 		// A small picture of a plant is as coarse as a small plant.
 		look.Lens = FoliageLens(scale) * float(Prepared.SceneHeight) / float(std::max(height, 1u));
 		return look;
@@ -131,10 +139,17 @@ namespace engine::render {
 		SDL_PushGPUVertexUniformData(Live.Command, 0, &frame, sizeof(frame));
 	}
 
-	bool ViewRecording::RecordFarOutdoorShadow(const AtlasQuadrant &region) {
-		const bool plants = State->Foliage != nullptr && State->Foliage->Draws(FoliageEye::SunFar);
-		const bool ground = State->Terrain != nullptr && State->Terrain->Draws(TerrainEye::SunFar);
-		if (!plants && !ground) return true;
+	bool ViewRecording::RecordSimpleCasters(SunMap map, const AtlasQuadrant &region, SunCasters *casters) {
+		const FoliageEye eye = map == SunMap::Far ? FoliageEye::SunFar : FoliageEye::SunMiddle;
+		const glm::mat4 &light =
+			map == SunMap::Far ? Prepared.FarLightViewProjection : Prepared.MiddleLightViewProjection;
+		const bool plants = State->Foliage != nullptr && State->Foliage->Draws(eye);
+		const TerrainEye groundEye = map == SunMap::Far ? TerrainEye::SunFar : TerrainEye::SunMiddle;
+		const bool ground = State->Terrain != nullptr && State->Terrain->Draws(groundEye);
+		const bool impostors = casters != nullptr && State->PartImpostorDraws != nullptr &&
+							   State->PartImpostorDraws->CastsShadows(uint32_t(map));
+		const bool copies = casters != nullptr && casters->CoarseRows(map) > 0;
+		if (!plants && !ground && !impostors && !copies) return true;
 		SDL_GPUDepthStencilTargetInfo target{};
 		target.texture = State->BeamTexture;
 		target.load_op = SDL_GPU_LOADOP_LOAD;
@@ -149,12 +164,12 @@ namespace engine::render {
 		SDL_SetGPUScissor(pass, &scissor);
 		const TargetFormats formats = PackDepthFormat(State->DepthFormat);
 		if (ground)
-			Result.DrawCalls += State->Terrain->Draw(
-				*State, Live.Command, pass, TerrainEye::SunFar, Prepared.FarLightViewProjection, formats
-			);
-		if (plants)
-			Result.DrawCalls += State->Foliage->Draw(
-				*State, Live.Command, pass, FoliageEye::SunFar, Prepared.FarLightViewProjection, formats
+			Result.DrawCalls += State->Terrain->Draw(*State, Live.Command, pass, groundEye, light, formats);
+		if (plants) Result.DrawCalls += State->Foliage->Draw(*State, Live.Command, pass, eye, light, formats);
+		if (copies) Result.DrawCalls += casters->DrawCoarse(*State, Live.Command, pass, map, light, formats);
+		if (impostors)
+			Result.DrawCalls += State->PartImpostorDraws->DrawShadows(
+				*State, Live.Command, pass, uint32_t(map), light, formats
 			);
 		SDL_EndGPURenderPass(pass);
 		return true;
@@ -186,6 +201,7 @@ namespace engine::render {
 		camera.ViewProjection = Prepared.BehaviourMatrices.ViewProjection;
 		camera.Eye = Input.VisibilityViewer.Position;
 		camera.Lens = Input.VisibilityViewer.DetailScale();
+		camera.Away = Input.VisibilityViewer.Back;
 		const bool shadowed = drawn && Recording.GraphEnabled(core::Name("shadow"));
 		FoliageLook &nearSun = frame.Looks[size_t(FoliageEye::SunNear)];
 		nearSun = {
@@ -193,6 +209,7 @@ namespace engine::render {
 			.ViewProjection = Prepared.LightViewProjection,
 			.Eye = camera.Eye,
 			.Lens = camera.Lens,
+			.Away = camera.Away,
 			.Casts = true,
 			.Ends = false,
 			.Skip = 1,
@@ -204,11 +221,16 @@ namespace engine::render {
 			.ViewProjection = Prepared.FarLightViewProjection,
 			.Eye = camera.Eye,
 			.Lens = camera.Lens,
+			.Away = camera.Away,
 			.Casts = true,
 			.Ends = false,
 			.Skip = scene::FOLIAGE_LODS,
 			.Fades = false,
 		};
+		FoliageLook &middleSun = frame.Looks[size_t(FoliageEye::SunMiddle)];
+		middleSun = farSun;
+		middleSun.Used = shadowed && Prepared.SunMiddle;
+		middleSun.ViewProjection = Prepared.MiddleLightViewProjection;
 		const scene::Clouds &clouds = Owner.CurrentLighting().EnvironmentState.CloudLayer;
 		const glm::vec2 drift(clouds.WindDirection.X, clouds.WindDirection.Y);
 		const float length = glm::length(drift);

@@ -41,6 +41,17 @@ Every kind of camera has these: the viewer's, a `RenderCamera`, and the camera o
 `ViewportFrame`. They are saved with a world, sent to clients and used by culling,
 shadow cascades, level of detail, mirrors, doorways, picking and the pointer.
 
+## Distances
+
+A distance somebody sets, such as `MaxDistance` of a sign, `FadeDistance` of a decal,
+the start of a coarser mesh or where a part hides, is metres from a `Perspective`
+camera. The other two show a thing at one size from anywhere, so where they stand does
+not count. For them every thing is as far away as a lens of 70 degrees would stand to
+show the same height: 0.71 times `OrthographicSize`. `BillboardGui.CurrentDistance`
+reads that number too.
+
+What hides what, fog and the near and far planes use the place of the camera.
+
 ## Frames
 
 A world names its frame in its `RenderingProfile` setting (in Studio, the **Rendering

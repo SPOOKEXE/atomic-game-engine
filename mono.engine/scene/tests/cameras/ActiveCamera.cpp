@@ -235,6 +235,10 @@ TEST_CASE("a camera without a vanishing point keeps sizes and slants depth", "[s
 			CHECK(viewer.Position == pose.Position);
 			CHECK(viewer.Back == 0.0f);
 			CHECK(viewer.Zoom == Approx(1.0f / std::tan(lens.FieldOfViewRadians * 0.5f)));
+			// Authored distances are the plain ones, to the bit.
+			CHECK(viewer.Afar().Position == viewer.Position);
+			CHECK(viewer.Afar().DistanceScale() == 1.0f);
+			CHECK(viewer.Afar().Zoom == viewer.Zoom);
 		} else {
 			CHECK(viewer.Back == Approx(5000.0f));
 			CHECK((viewer.Position + middle.Direction * viewer.Back - middle.Origin).Magnitude() < 0.01f);
@@ -244,6 +248,18 @@ TEST_CASE("a camera without a vanishing point keeps sizes and slants depth", "[s
 			const Ray corner = CameraRay(pose, lens, aspect, {1.0f, 1.0f});
 			const Vector3 from = (corner.Origin + corner.Direction * 50.0f - viewer.Position).Unit();
 			CHECK((from - middle.Direction).Magnitude() < 0.003f);
+			// An authored distance is one number, wherever the camera and the thing are,
+			// and a metre keeps its size there.
+			for (const float stand : {0.0f, 50.0f, 2000.0f, 90000.0f}) {
+				CFrame moved = pose;
+				moved.Position = moved.Position - middle.Direction * stand;
+				const Viewer afar = ViewerOf(moved, lens).Afar();
+				for (const Vector3 at : {Vector3{}, Vector3{400.0f, -90.0f, 7000.0f}}) {
+					const float away = (at - afar.Position).Magnitude();
+					CHECK(away * afar.DistanceScale() == Approx(7.14074f).epsilon(1e-5));
+					CHECK(afar.Zoom / away == Approx(2.0f / lens.OrthographicSize));
+				}
+			}
 		}
 
 		// A near plane skewed onto a wall cuts there and moves nothing sideways.

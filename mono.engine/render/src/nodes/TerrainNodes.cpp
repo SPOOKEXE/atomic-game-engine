@@ -102,6 +102,9 @@ namespace engine::render {
 		frame.Slot = uint32_t(Input.TargetSlot);
 		frame.Looks[size_t(TerrainEye::Camera)] = {drawn, Prepared.BehaviourMatrices.ViewProjection, true};
 		frame.Looks[size_t(TerrainEye::SunNear)] = {shadowed, Prepared.LightViewProjection, false};
+		frame.Looks[size_t(TerrainEye::SunMiddle)] = {
+			shadowed && Prepared.SunMiddle, Prepared.MiddleLightViewProjection, false
+		};
 		frame.Looks[size_t(TerrainEye::SunFar)] = {
 			shadowed && Prepared.SunCascade, Prepared.FarLightViewProjection, false
 		};

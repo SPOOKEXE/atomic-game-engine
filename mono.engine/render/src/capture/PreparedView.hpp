@@ -130,8 +130,12 @@ namespace engine::render {
 		// The whole-world far cascade, drawn into the beam atlas and read beyond
 		// the near map's edge. Only meaningful while `SunCascade` is set.
 		glm::mat4 FarLightViewProjection{1.0f};
+		// Around the eye like the near one and `SUN_MIDDLE_REACH` wide each way. Only
+		// meaningful while `SunMiddle` is set, in a world whose far map is coarser.
+		glm::mat4 MiddleLightViewProjection{1.0f};
 		bool SunCascade = false;
-		// Rays shade everything opaque, so the far cascade holds plants alone. What
+		bool SunMiddle = false;
+		// Rays shade everything opaque, so the wide maps hold plants alone. What
 		// still reads the maps, such as glass, keeps the near one whole.
 		bool SunTraced = false;
 		core::AABB DirectionalShadowBounds;

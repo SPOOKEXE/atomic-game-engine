@@ -78,6 +78,8 @@ namespace engine::render {
 	enum class TerrainEye : uint8_t {
 		Camera,
 		SunNear,
+		// A map of 1 km each way, in a world whose far map is too coarse for it.
+		SunMiddle,
 		SunFar,
 		Count,
 	};

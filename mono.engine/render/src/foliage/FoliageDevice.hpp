@@ -71,6 +71,7 @@ namespace engine::render {
 	enum class FoliageEye : uint8_t {
 		Camera,
 		SunNear,
+		SunMiddle,
 		SunFar,
 		Count,
 	};
@@ -83,6 +84,9 @@ namespace engine::render {
 		// vertical field of view of 70 degrees at the view's own height.
 		core::Vector3 Eye;
 		float Lens = 1.0f;
+		// With parallel rays, how far away every plant counts as, wherever the camera
+		// stands: only its size on the screen matters. Zero with a vanishing point.
+		float Away = 0.0f;
 		// Whether it draws a shadow, which plants may opt out of.
 		bool Casts = false;
 		// Whether the near and far planes cut. A sun map clamps depth instead.

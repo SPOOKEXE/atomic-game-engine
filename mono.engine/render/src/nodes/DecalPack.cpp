@@ -86,6 +86,7 @@ namespace engine::render {
 		// Pixels one metre covers at a clip `w` of one.
 		const float scale =
 			0.5f * static_cast<float>(view.Height) * glm::length(glm::vec3{rows[1].x, rows[1].y, rows[1].z});
+		const scene::Viewer afar = view.Viewer.Afar();
 		float left = 1.0f, right = -1.0f, bottom = 1.0f, top = -1.0f;
 		for (uint32_t index = 0; index < frame.Instances.size(); ++index) {
 			const effects::DecalInstance &decal = frame.Instances[index];
@@ -107,8 +108,7 @@ namespace engine::render {
 			float opacity = decal.Opacity;
 			if (decal.FadeDistance > 0.0f)
 				opacity *= std::clamp(
-					(decal.FadeDistance -
-					 (centre - view.Viewer.Position).Magnitude() * view.Viewer.DistanceScale()) /
+					(decal.FadeDistance - (centre - afar.Position).Magnitude() * afar.DistanceScale()) /
 						(decal.FadeDistance * DISTANCE_FADE),
 					0.0f,
 					1.0f
