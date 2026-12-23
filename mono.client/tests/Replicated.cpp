@@ -1527,11 +1527,18 @@ TEST_CASE(
 	native.Motion.Frame.Position.Y = 0;
 	native.Motion.Linear.Y = 0;
 	REQUIRE(client::AcceptNativePlayerMotion(arrived, native, 4));
-	const std::array<engine::replication::Input, 1> overflowDuration{
+	// A step no client has counts as the longest one an input may state.
+	const float longestStep = static_cast<float>(engine::script::MAXIMUM_PLAYER_INPUT_STEP);
+	const std::array<engine::replication::Input, 1> endlessDuration{
 		{{4, engine::game::EncodeMoveInput({{1, 0, 0}, false, std::numeric_limits<double>::max()})}}
 	};
-	CHECK_FALSE(client::ReconcileNativePlayerPrediction(arrived, overflowDuration, 3));
-	CHECK(arrived.Resource<client::NativePlayerPrediction>()->AppliedPoseTick == 54);
+	CHECK(client::ReconcileNativePlayerPrediction(arrived, endlessDuration, 3));
+	CHECK(arrived.Resource<client::NativePlayerPrediction>()->AppliedPoseTick == 56);
+	CHECK(
+		arrived.Resource<client::LocalPlayerPrediction>()->Frame.Position.X -
+			native.Motion.Frame.Position.X <=
+		16 * (longestStep + phaseOffset) + .01f
+	);
 	for (uint64_t tick = 103; tick <= 1127; ++tick)
 		recorded &= client::RecordPortalPredictionInput(store, tick, {{1, 0, 0}, false}, .01f);
 	REQUIRE(recorded);

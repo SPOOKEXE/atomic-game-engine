@@ -1719,3 +1719,79 @@ TEST_CASE(
 		CHECK(FrozenPortalPlayerInput(store, pair.Player) == frozen);
 	});
 }
+
+TEST_CASE(
+	"forwarded steps move a body no further than the time that passed allows",
+	"[script][portal-transfer][portal-move][portal-catch-up]"
+) {
+	// One row that states three seconds, or ten seconds of ordinary rows, against
+	// two honest clients after two seconds without a link: one that steps evenly,
+	// and one whose steps are long and uneven. Each before native control starts
+	// and after.
+	enum class Rows { Long, Many, Outage, Uneven };
+	const auto rows = GENERATE(Rows::Long, Rows::Many, Rows::Outage, Rows::Uneven);
+	const bool honest = rows == Rows::Outage || rows == Rows::Uneven;
+	const bool native = GENERATE(false, true);
+	CAPTURE(static_cast<int>(rows), native);
+	Pair pair;
+	LetHatThrough(pair);
+	pair.Worlds.Enter(pair.Destination, [](ecs::Store &store) { physics::PreparePhysicsWorld(store); });
+	const auto id = pair.Begin();
+	pair.Tick(9);
+	const int waited = honest ? 120 : 0;
+	pair.Tick(waited);
+	constexpr uint64_t FIRST = 9100;
+	const uint64_t count = rows == Rows::Long ? 1 : rows == Rows::Many ? 600 : rows == Rows::Outage ? 120 : 8;
+	const auto stepOf = [&](uint64_t row) {
+		constexpr double UNEVEN[]{.5, .02, .3, .18};
+		return rows == Rows::Long ? 3 : rows == Rows::Uneven ? UNEVEN[row % 4] : 1.0 / 60;
+	};
+	ecs::Entity player;
+	scene::Character rig;
+	core::Vector3 before;
+	float walkSpeed = 0;
+	pair.Worlds.Enter(pair.Destination, [&](ecs::Store &store) {
+		player = PortalTransferPlayer(store, id);
+		REQUIRE(player != ecs::NULL_ENTITY);
+		rig = *store.Get<scene::Character>(scene::CharacterOf(store, player));
+		before = store.Get<scene::Transform>(rig.Root)->Frame.Position;
+		walkSpeed = store.Get<scene::Humanoid>(rig.Humanoid)->WalkSpeed;
+		if (native) ClosePortalPlayerMoveForwarding(store, player, FIRST + count + 1);
+	});
+	pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
+		for (uint64_t row = 0; row < count; ++row)
+			REQUIRE(ForwardPortalPlayerMove(
+				store, pair.Player, {0, 0, -1}, row + 1 == count, FIRST + row, stepOf(row)
+			));
+		// An ordinary row behind them, so that every one of them is overdue.
+		REQUIRE(ForwardPortalPlayerMove(store, pair.Player, {0, 0, -1}, false, FIRST + count, 1.0 / 60));
+	});
+	// This world steps nothing by itself: it has no physics system, so what the
+	// body moves is what the rows moved it.
+	bool jumped = false;
+	uint64_t acknowledged = 0;
+	for (int tick = 0; tick < 30; ++tick) {
+		pair.Tick();
+		pair.Worlds.Enter(pair.Destination, [&](ecs::Store &store) {
+			auto &intent = IntentOf(store, rig.Humanoid);
+			jumped |= intent.Jump;
+			intent.Jump = false;
+		});
+	}
+	pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
+		acknowledged = PortalTransferOfPlayer(store, pair.Player)->AcknowledgedInputTick;
+	});
+	// Every row counts and its jump is made, whatever it may move.
+	CHECK(acknowledged == FIRST + count);
+	CHECK(jumped);
+	pair.Worlds.Enter(pair.Destination, [&](ecs::Store &store) {
+		const float seconds =
+			(before.Z - store.Get<scene::Transform>(rig.Root)->Frame.Position.Z) / walkSpeed;
+		// Without native control the newest row of each message is not moved through:
+		// it steers the world's next step, and nothing steps here. The rows come in two.
+		if (honest)
+			CHECK(seconds == Catch::Approx(2.0 + 1.0 / 60).margin(native ? .001 : .051));
+		else
+			CHECK(seconds <= 1.0 + 9.0 / 60 + .001);
+	});
+}
