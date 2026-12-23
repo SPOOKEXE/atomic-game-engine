@@ -198,6 +198,16 @@ namespace engine::replication {
 			return Settled_;
 		}
 
+		// Whether a message is heard as soon as it arrives. One whose world is here
+		// already is, because the server knows that then and stamps nothing that
+		// follows, which would be heard ahead of it.
+		//
+		// @param after The message's `After`. Hold the message with `Await` when not.
+		// @since v0.28
+		bool HearsNow(uint64_t after) const {
+			return after == 0 || (after <= Settled_ && Held_.empty());
+		}
+
 		// Takes a message whose `After` is not zero.
 		//
 		// @return `false` when too many are held already, which a sender that keeps
