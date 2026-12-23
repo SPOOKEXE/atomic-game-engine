@@ -16,6 +16,7 @@
 #include <engine/scripthost/Runtime.hpp>
 #include <engine/scriptjs/Runtime.hpp>
 #include <engine/scriptluau/Runtime.hpp>
+#include <engine/vegetation/Layer.hpp>
 
 namespace engine::script {
 
@@ -25,6 +26,7 @@ namespace engine::script {
 		// call those methods, or the first probe would claim the compiler name and
 		// a later effect-class registration would abort.
 		effects::RegisterEffectComponents();
+		vegetation::RegisterVegetationComponents();
 
 		if (language == Language::JavaScript) {
 			return MakeJavaScriptRuntime(store, limits);

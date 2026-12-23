@@ -209,7 +209,7 @@ Planned lens properties:
 
 | Property | Type | Meaning |
 |---|---|---|
-| `ProjectionMode` | named enum | `Perspective`, with orthographic reserved until fully supported |
+| `Projection` | named enum | `Perspective`, `Orthographic` or `Oblique`. Done: see `docs/engine/VIEW_MODES.md` |
 | `FieldOfView` | number | Vertical field of view in degrees at the script boundary |
 | `FocalLength` | number | Optional physical-lens authoring value in millimetres |
 | `SensorHeight` | number | Sensor height used to convert focal length to vertical field of view |
@@ -493,9 +493,9 @@ gameplay.
 
 ### Lens model
 
-Perspective remains the first supported projection. Orthographic projection is
-added only with complete culling, pointer projection, surface-camera, shadow,
-and Studio support.
+Perspective is the default projection. Orthographic and oblique cameras exist too, with
+culling, pointer projection, surface cameras, shadows and Studio support. See
+`docs/engine/VIEW_MODES.md`.
 
 The lens model keeps:
 
@@ -1510,7 +1510,6 @@ The first complete system does not include:
 - per-portal gameplay worlds advanced by render sampling;
 - one audio listener mixed independently for every split-screen view;
 - a universal graph virtual machine;
-- orthographic cameras before all consumers support them;
 - ray-traced depth of field as a requirement;
 - network replication of per-frame camera matrices;
 - preserving every current direct camera writer after migration.

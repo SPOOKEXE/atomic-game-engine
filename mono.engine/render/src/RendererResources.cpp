@@ -641,6 +641,11 @@ namespace engine::render {
 		return State == nullptr ? TextureTable::StreamState{} : State->Textures.StreamingState(name, owner);
 	}
 
+	TextureTable::StreamTotals TextureStreamingTotals(const Renderer &renderer) {
+		const auto &State = RendererAccess::State(renderer);
+		return State == nullptr ? TextureTable::StreamTotals{} : State->Textures.StreamingTotals();
+	}
+
 	size_t TextureBytes(const Renderer &renderer) {
 		const auto &State = RendererAccess::State(renderer);
 		return State == nullptr ? 0 : State->Textures.ResidentBytes();

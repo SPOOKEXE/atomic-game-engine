@@ -1,5 +1,6 @@
 #include <engine/core/Clock.hpp>
 #include <engine/core/HeapProfile.hpp>
+#include <engine/core/HeapThreadCounters.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -12,6 +13,7 @@
 #include <functional>
 #include <iterator>
 #include <new>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -139,6 +141,7 @@ namespace engine::core {
 		constinit thread_local uint32_t ThreadNode = HeapProfile::ROOT;
 		constinit thread_local uint32_t ThreadDepth = 0;
 		constinit thread_local bool ThreadAllowsRegistration = true;
+		constinit thread_local HeapThreadCounters ThreadCounters{};
 
 		// Returns the child of `parent` named `name`, or zero.
 		uint32_t FindChild(uint32_t parent, std::string_view name) {
@@ -198,6 +201,9 @@ namespace engine::core {
 		// allocator hooks, so it is compiled out with them rather than left as a
 		// function nothing calls.
 		void RecordAllocation(uint32_t node, size_t bytes) {
+			ThreadCounters.AllocatedBytes += bytes;
+			ThreadCounters.Allocations++;
+
 			const auto amount = static_cast<int64_t>(bytes);
 			TagNode &entry = Tree[node];
 
@@ -225,6 +231,9 @@ namespace engine::core {
 
 		// Removes one allocation from the node it was charged to.
 		void RecordFree(uint32_t node, size_t bytes) {
+			ThreadCounters.ReleasedBytes += bytes;
+			ThreadCounters.Releases++;
+
 			const auto amount = static_cast<int64_t>(bytes);
 			TagNode &entry = Tree[node];
 
@@ -496,6 +505,11 @@ namespace engine::core {
 
 	bool HeapProfile::IsCompiledIn() {
 		return TRACKING;
+	}
+
+	std::optional<HeapThreadCounters> ReadHeapThreadCounters() {
+		if constexpr (!TRACKING) return std::nullopt;
+		return ThreadCounters;
 	}
 
 	size_t HeapProfile::BlockOverhead() {

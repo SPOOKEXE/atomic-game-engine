@@ -2709,3 +2709,93 @@ TEST_CASE("text sits inside its padding, runs past its edge and drops lines with
 	CHECK(placed.TextFits);
 	CHECK(placed.TextSize > 5);
 }
+
+TEST_CASE("an emitter's particles have a place in the list and nothing else", "[gui][compile][particles]") {
+	World world("gui_compile.particles");
+	const Entity screen = world.Make("ScreenGui");
+	const Entity panel = world.Make("Frame", screen);
+	auto &element = *world.Data.GetMutable<Element>(panel);
+	element.Position = UDim2{0.0f, 100.0f, 0.0f, 50.0f};
+	element.Size = UDim2{0.0f, 200.0f, 0.0f, 100.0f};
+	element.Rotation = 30.0f;
+	const auto emitter = [&](Entity parent, int32_t order) {
+		const Entity made = world.Make("UIComponent", parent);
+		world.Data.Set(made, ParticleLayer{.ZIndex = order});
+		return made;
+	};
+	const auto button = [&](Entity parent, int32_t order) {
+		const Entity made = world.Make("TextButton", parent);
+		world.Data.GetMutable<Element>(made)->ZIndex = order;
+		world.Data.GetMutable<Element>(made)->Size = UDim2{0.0f, 200.0f, 0.0f, 100.0f};
+		return made;
+	};
+	const auto at = [&](Entity source) {
+		const auto &commands = world.List.Commands().Commands;
+		return std::find_if(
+				   commands.begin(),
+				   commands.end(),
+				   [&](const DrawCommand &command) { return command.Source == source; }
+			   ) -
+			   commands.begin();
+	};
+	const auto command = [&](Entity source) -> const DrawCommand & {
+		REQUIRE(static_cast<size_t>(at(source)) < world.List.Commands().Commands.size());
+		return world.List.Commands().Commands[static_cast<size_t>(at(source))];
+	};
+
+	const Entity below = button(panel, 1), above = button(panel, 3);
+	const Entity between = emitter(panel, 2);
+	const Entity corner = world.Make("UICorner", panel);
+	world.Data.GetMutable<Corner>(corner)->Radius = {0.1f, 5.0f};
+	world.Rebuild();
+	CHECK(at(panel) < at(below));
+	CHECK(at(below) < at(between));
+	CHECK(at(between) < at(above));
+	const DrawCommand placed = command(between);
+	CHECK(placed.Kind == DrawKind::Particles);
+	CHECK(placed.Collector == screen);
+	CHECK(placed.Bounds.Min.X == Approx(100.0f));
+	CHECK(placed.Bounds.Max.Y == Approx(150.0f));
+	CHECK(placed.Rotation == Approx(30.0f));
+	CHECK(placed.CornerRadius == Approx(15.0f));
+	CHECK(placed.Clip.Max.X == Approx(800.0f));
+
+	// Only a change of its place compiles anything.
+	const uint64_t signature = world.List.Signature();
+	CHECK_FALSE(world.Rebuild());
+	world.Data.GetMutable<ParticleLayer>(between)->ZIndex = 4;
+	CHECK(world.Rebuild());
+	CHECK(world.List.Signature() != signature);
+	CHECK(at(between) > at(above));
+
+	// An element that clips its descendants clips them.
+	world.Data.GetMutable<Element>(panel)->Rotation = 0.0f;
+	world.Data.GetMutable<Element>(panel)->ClipsDescendants = true;
+	world.Rebuild();
+	CHECK(command(between).Clip.Min.X == Approx(100.0f));
+	CHECK(command(between).Clip.Max.Y == Approx(150.0f));
+
+	// The pointer goes through to the button behind.
+	Router router;
+	Pointer pointer;
+	pointer.Position = {150.0f, 100.0f};
+	pointer.Inside = true;
+	router.Update(world.Data, world.List.Commands(), pointer);
+	CHECK(router.Hovered() == above);
+
+	// `Global` sorts them with everything else, and a collector may hold one itself.
+	const Entity wide = emitter(screen, 2);
+	world.Rebuild();
+	CHECK(command(wide).Bounds.Max.X == Approx(800.0f));
+	world.Data.GetMutable<Layer>(screen)->Behavior = ZIndexBehavior::Global;
+	world.Rebuild();
+	CHECK(at(below) < at(wide));
+	CHECK(at(wide) < at(above));
+	CHECK(at(above) < at(between));
+
+	// A hidden element shows none.
+	world.Data.GetMutable<Element>(panel)->Visible = false;
+	world.Rebuild();
+	CHECK(static_cast<size_t>(at(between)) == world.List.Commands().Commands.size());
+	CHECK(static_cast<size_t>(at(wide)) < world.List.Commands().Commands.size());
+}

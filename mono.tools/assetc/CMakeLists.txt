@@ -8,7 +8,14 @@ mono_add_library(assetc
 		Engine::bake
 		Engine::procedural
 		Engine::imagegraph
+		Engine::imagecodec
+	VENDOR Vendor::miniz
 )
+
+# The resource pack suite writes the zips it reads.
+if(TARGET test_assetc)
+	target_link_libraries(test_assetc PRIVATE Vendor::miniz)
+endif()
 
 # The end-to-end benchmark joins the ECS host to the ordinary asset cooker.
 if(TARGET bench_assetc)

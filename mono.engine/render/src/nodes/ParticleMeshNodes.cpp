@@ -198,7 +198,7 @@ namespace engine::render {
 		SDL_GPURenderPass *pass,
 		ParticleMeshLook look,
 		const glm::mat4 &viewProjection,
-		const core::Vector3 &eye,
+		const scene::Viewer &viewer,
 		TargetFormats formats,
 		FrameResult &result
 	) {
@@ -242,7 +242,9 @@ namespace engine::render {
 				const ParticleCullSpan &span = world.PreparedSpans[group.FirstSpan + offset];
 				const bool settled = span.Cullable && seconds >= span.CullableAfter;
 				// Particles keep the box they were born under until its last one dies.
-				const float away = ranged && settled ? DistanceTo(span.Bounds, eye) : 0.0f;
+				const float away = ranged && settled
+									   ? DistanceTo(span.Bounds, viewer.Position) * viewer.DistanceScale()
+									   : 0.0f;
 				if (!ParticleDrawVisible(span.Bounds, settled, frustum) ||
 					(batch.Mesh.MaxDistance > 0.0f && away > batch.Mesh.MaxDistance)) {
 					if (!casting) result.Culled += span.Count;
@@ -351,7 +353,7 @@ namespace engine::render {
 			pass,
 			ParticleMeshLook::Surface,
 			Prepared.Matrices.ViewProjection,
-			Input.VisibilityCameraFrame.Position,
+			Input.VisibilityViewer,
 			formats,
 			Result
 		);
@@ -374,7 +376,7 @@ namespace engine::render {
 			pass,
 			ParticleMeshLook::Picture,
 			picture.Rows.ViewProjection,
-			picture.Eye,
+			picture.Viewer,
 			PackTargetFormats(picture.Colour.Format, picture.Rows.Depth.Format),
 			Result
 		);

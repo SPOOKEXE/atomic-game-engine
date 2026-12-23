@@ -568,6 +568,21 @@ namespace engine::script {
 	// @since v0.16
 	void OpenJsTweenHandle(JSContext *context);
 
+	// Registers the classes of the device and definition handles, the twin of
+	// `OpenVirtualDeviceHandles`.
+	//
+	// @since v0.28
+	void OpenJsVirtualDeviceHandles(JSContext *context);
+
+	// Runs this VM's share of the tick's device work, and of its emulated input. See
+	// `PumpVirtualDevices` and `PumpAutomation`.
+	//
+	// @return An error message when a handler threw, or empty.
+	std::string PumpJsDevices(JSContext *context);
+
+	// Ends the devices of a script that stopped, and lets go of the input it holds.
+	void StopJsDevices(JSContext *context, ecs::Entity script);
+
 	// One `Tween` object for a tween's entity.
 	//
 	// @param context The VM.

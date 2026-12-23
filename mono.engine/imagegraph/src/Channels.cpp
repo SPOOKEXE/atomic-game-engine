@@ -163,6 +163,16 @@ namespace engine::imagegraph {
 							tags[channel] = Constant(tag) ? tag : pick.Input * 4 + tag;
 						}
 						return tags;
+					} else if constexpr (std::is_same_v<T, Reduce>) {
+						if (node.Map == ReduceMap::Data) return inputs[0];
+						if (node.Map == ReduceMap::Colour) return Weighted(inputs[0], inputs[0][3] == ONE);
+						if (node.Map == ReduceMap::Roughness) {
+							Tags tags = inputs[0];
+							for (size_t channel = 0; channel < 4; ++channel)
+								if (node.Channels & (1u << channel)) tags[channel] += 100;
+							return tags;
+						}
+						return {0, 1, 2, inputs[0][3] == ONE && node.Map == ReduceMap::Normal ? int(ONE) : 3};
 					} else if constexpr (std::is_same_v<T, NormalBlend>)
 						return {0, 1, 2, inputs[0][3] == ONE ? int(ONE) : 3};
 					else if constexpr (std::is_same_v<T, Project>)

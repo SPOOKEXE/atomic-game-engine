@@ -1970,6 +1970,17 @@ namespace engine::gui {
 		int32_t ZIndex = 0;
 	};
 
+	// Marks a child that paints particles over its parent, and says in what order.
+	//
+	// The compile leaves one `DrawKind::Particles` command where they go. What the
+	// particles are is not this module's to know.
+	//
+	// @since v0.28
+	struct ParticleLayer {
+		// Compared with the `ZIndex` of the elements that share the parent.
+		int32_t ZIndex = 1;
+	};
+
 	// Multiplies a ramp of colour and transparency into what the parent draws.
 	//
 	// **A modifier and not a fill, which is why it multiplies.** Roblox's

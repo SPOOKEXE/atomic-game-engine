@@ -6,6 +6,7 @@
 //
 // @tier L12 · client
 
+#include <engine/effects/InterfaceParticles.hpp>
 #include <engine/effects/ProjectedDecals.hpp>
 #include <engine/effects/Ribbon.hpp>
 #include <engine/gui/Compile.hpp>
@@ -208,6 +209,8 @@ namespace engine::render {
 		gui::DrawList SpatialCommands;
 		// Collectors that own spatial interface resources.
 		std::vector<SpatialCollector> SpatialCollectors;
+		// Particles of the emitters in `SpatialCommands`.
+		effects::InterfaceParticleFrame InterfaceParticles;
 	};
 
 	// The live presentation owner authorizes a retained packet by name and store identity.

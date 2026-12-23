@@ -1,0 +1,190 @@
+// Grown plants: the same everywhere, sound geometry, and inside their budgets
+// whatever the recipe asks.
+
+#include <engine/testing/Suite.hpp>
+#include <engine/vegetation/Growth.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <cmath>
+#include <cstring>
+#include <random>
+#include <thread>
+
+TEST_SUITE_ID("engine.vegetation.growth")
+TEST_DEPENDS("engine.vegetation.species")
+
+using namespace engine::vegetation;
+using engine::core::Vector3;
+
+namespace {
+	bool Same(const Plant &a, const Plant &b) {
+		for (size_t level = 0; level < PLANT_LEVELS; ++level) {
+			const PlantMesh &x = a.Levels[level];
+			const PlantMesh &y = b.Levels[level];
+			if (x.Indices != y.Indices || x.Vertices.size() != y.Vertices.size()) return false;
+			for (size_t index = 0; index < x.Vertices.size(); ++index) {
+				const PlantVertex &p = x.Vertices[index];
+				const PlantVertex &q = y.Vertices[index];
+				if (!(p.Position == q.Position) || !(p.Normal == q.Normal) || p.Colour.R != q.Colour.R ||
+					p.Occlusion != q.Occlusion || p.Sway != q.Sway || p.Phase != q.Phase ||
+					p.Tissue != q.Tissue)
+					return false;
+			}
+		}
+		return true;
+	}
+
+	// Half the area of every triangle that is not wood, so a leaf with both faces
+	// counts once.
+	float LeafArea(const PlantMesh &mesh) {
+		float area = 0.0f;
+		for (size_t index = 0; index + 2 < mesh.Indices.size(); index += 3) {
+			const PlantVertex &a = mesh.Vertices[mesh.Indices[index]];
+			if (a.Tissue == PlantTissue::Wood) continue;
+			const Vector3 u = mesh.Vertices[mesh.Indices[index + 1]].Position - a.Position;
+			const Vector3 v = mesh.Vertices[mesh.Indices[index + 2]].Position - a.Position;
+			area += u.Cross(v).Magnitude() * 0.5f;
+		}
+		return area;
+	}
+
+	void CheckSound(const Plant &plant) {
+		for (size_t level = 0; level < PLANT_LEVELS; ++level) {
+			const PlantMesh &mesh = plant.Levels[level];
+			INFO("level " << level);
+			CHECK(mesh.Triangles() <= PLANT_TRIANGLES[level]);
+			CHECK(mesh.Triangles() > 0);
+			CHECK(mesh.Indices.size() % 3 == 0);
+			size_t bad = 0;
+			for (const uint32_t index : mesh.Indices)
+				bad += index >= mesh.Vertices.size() ? 1 : 0;
+			for (const PlantVertex &vertex : mesh.Vertices) {
+				const Vector3 &p = vertex.Position;
+				const bool finite =
+					std::isfinite(p.X + p.Y + p.Z) && std::isfinite(vertex.UV.X + vertex.UV.Y);
+				const float length = vertex.Normal.Magnitude();
+				const auto share = [](float value) { return value >= 0.0f && value <= 1.0f; };
+				const bool sound = finite && std::abs(length - 1.0f) < 0.01f && share(vertex.Occlusion) &&
+								   share(vertex.Sway) && share(vertex.Flutter) && share(vertex.Phase) &&
+								   share(vertex.Colour.R) && share(vertex.Colour.G) && share(vertex.Colour.B);
+				bad += sound ? 0 : 1;
+			}
+			CHECK(bad == 0);
+		}
+	}
+}
+
+TEST_CASE("every species grows sound geometry inside its budgets", "[vegetation][growth]") {
+	for (const SpeciesRecipe &recipe : BuiltInSpecies())
+		for (const float age : {0.0f, 0.5f, 1.0f}) {
+			INFO(recipe.Name << " at " << age);
+			const Plant plant = GrowPlant(recipe, {.Seed = 11, .Age = age});
+			CheckSound(plant);
+			// It stands on the ground and is about as tall as it says.
+			CHECK(plant.Minimum.Y <= 0.05f);
+			CHECK(plant.Minimum.Y >= -recipe.Height * 0.3f - 0.2f);
+			if (age == 1.0f) CHECK(plant.Maximum.Y <= recipe.Height * 2.0f + 0.3f);
+			// Coarser levels keep the crown as full as it was.
+			const float area = LeafArea(plant.Levels[0]);
+			if (age == 1.0f && recipe.Layer == Stratum::Canopy && area > 1.0f) {
+				CHECK(LeafArea(plant.Levels[1]) > area * 0.5f);
+				CHECK(LeafArea(plant.Levels[2]) > area * 0.2f);
+			}
+		}
+}
+
+TEST_CASE("leaves, blades and seed heads face the sky from every side", "[vegetation][growth]") {
+	const Plant plant = GrowPlant(*FindBuiltInSpecies("Feather Grass"), {.Seed = 5});
+	size_t heads = 0;
+	float lowest = 1.0f;
+	for (const PlantVertex &vertex : plant.Levels[0].Vertices) {
+		heads += vertex.Tissue == PlantTissue::Petal ? 1 : 0;
+		lowest = std::min(lowest, vertex.Normal.Y);
+	}
+	REQUIRE(heads > 0);
+	// A blade's own facing would leave half of them unlit, black against the rest.
+	CHECK(lowest > 0.4f);
+
+	// Outdoor light falls on what faces up, so a crown's underside faces up too
+	// and is dark by its occlusion alone.
+	for (const char *name : {"Spruce", "Oak"}) {
+		INFO(name);
+		const Plant tree = GrowPlant(*FindBuiltInSpecies(name), {.Seed = 5});
+		size_t leaves = 0;
+		size_t down = 0;
+		for (const PlantVertex &vertex : tree.Levels[0].Vertices) {
+			if (vertex.Tissue != PlantTissue::Leaf) continue;
+			++leaves;
+			down += vertex.Normal.Y < 0.0f ? 1 : 0;
+		}
+		REQUIRE(leaves > 1000);
+		CHECK(down * 50 < leaves);
+	}
+}
+
+TEST_CASE("one request grows the same plant on every thread", "[vegetation][growth]") {
+	const SpeciesRecipe &oak = *FindBuiltInSpecies("Oak");
+	const GrowthRequest request{.Seed = 42, .Age = 0.8f, .Leaves = 0.7f, .Wind = {0.3f, 0.1f}};
+	const Plant here = GrowPlant(oak, request);
+	std::array<Plant, 4> there;
+	{
+		std::vector<std::thread> threads;
+		for (Plant &plant : there)
+			threads.emplace_back([&] { plant = GrowPlant(oak, request); });
+		for (std::thread &thread : threads)
+			thread.join();
+	}
+	for (const Plant &plant : there)
+		CHECK(Same(here, plant));
+	CHECK_FALSE(Same(here, GrowPlant(oak, {.Seed = 43, .Age = 0.8f, .Leaves = 0.7f, .Wind = {0.3f, 0.1f}})));
+
+	// Bare in winter: the wood stays and the leaves go.
+	const Plant bare = GrowPlant(oak, {.Seed = 42, .Leaves = 0.0f});
+	CHECK(LeafArea(bare.Levels[0]) < LeafArea(GrowPlant(oak, {.Seed = 42}).Levels[0]) * 0.02f);
+}
+
+TEST_CASE("a recipe at any corner of its ranges stays inside its budgets", "[vegetation][growth]") {
+	std::mt19937 random(5);
+	for (int round = 0; round < 60; ++round) {
+		SpeciesRecipe recipe;
+		recipe.Form = static_cast<PlantForm>(round % static_cast<int>(PLANT_FORM_COUNT));
+		recipe.Leaf = static_cast<LeafShape>(random() % LEAF_SHAPE_COUNT);
+		recipe.Crown = static_cast<CrownShape>(random() % CROWN_SHAPE_COUNT);
+		for (const SpeciesField &field : SpeciesFields())
+			for (size_t index = 0; index < field.Width(); ++index) {
+				const uint32_t pick = random() % 4;
+				const float t = pick == 0	? 0.0f
+								: pick == 1 ? 1.0f
+											: static_cast<float>(random() % 1000) / 999.0f;
+				field.Slot(recipe)[index] = field.Minimum + (field.Maximum - field.Minimum) * t;
+			}
+		ClampSpecies(recipe);
+		INFO("round " << round << "\n" << WriteSpecies(recipe));
+		const Plant plant = GrowPlant(recipe, {.Seed = random(), .Age = 1.0f});
+		for (size_t level = 0; level < PLANT_LEVELS; ++level)
+			REQUIRE(plant.Levels[level].Triangles() <= PLANT_TRIANGLES[level]);
+		size_t bad = 0;
+		for (const PlantMesh &mesh : plant.Levels)
+			for (const PlantVertex &vertex : mesh.Vertices)
+				bad += std::isfinite(
+						   vertex.Position.X + vertex.Position.Y + vertex.Position.Z + vertex.Normal.X +
+						   vertex.Normal.Y + vertex.Normal.Z
+					   )
+						   ? 0
+						   : 1;
+		REQUIRE(bad == 0);
+	}
+}
+
+TEST_CASE("only woody plants have a trunk, and it grows with them", "[vegetation][growth]") {
+	const SpeciesRecipe &oak = *FindBuiltInSpecies("Oak");
+	const Trunk young = TrunkOf(oak, 0.3f, 1.0f);
+	const Trunk old = TrunkOf(oak, 1.0f, 1.0f);
+	CHECK(young.Radius > 0.0f);
+	CHECK(old.Radius > young.Radius);
+	CHECK(old.Height > young.Height);
+	CHECK(old.Height < oak.Height);
+	for (const SpeciesRecipe &recipe : BuiltInSpecies())
+		if (recipe.Layer == Stratum::Ground) CHECK(TrunkOf(recipe, 1.0f, 1.0f).Radius == 0.0f);
+}

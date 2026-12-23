@@ -127,7 +127,7 @@ namespace engine::render {
 			   Mask == other.Mask;
 	}
 
-	uint32_t GeometryScene::Ranges::Claim(uint32_t count) {
+	uint32_t RowRanges::Claim(uint32_t count) {
 		for (auto hole = Free.begin(); hole != Free.end(); ++hole) {
 			if (hole->second < count) continue;
 			const auto [first, size] = *hole;
@@ -140,7 +140,7 @@ namespace engine::render {
 		return first;
 	}
 
-	void GeometryScene::Ranges::Release(uint32_t first, uint32_t count) {
+	void RowRanges::Release(uint32_t first, uint32_t count) {
 		if (count == 0) return;
 		auto hole = Free.emplace(first, count).first;
 		if (const auto next = std::next(hole); next != Free.end() && first + count == next->first) {
@@ -529,6 +529,7 @@ namespace engine::render {
 		if (Parts[slot].MoveQueued) return;
 		Parts[slot].MoveQueued = true;
 		MoveQueue.push_back(slot);
+		++MovesAsked;
 	}
 
 	void GeometryScene::Place(uint32_t slot) {
@@ -581,14 +582,20 @@ namespace engine::render {
 			part.Box = box;
 			return;
 		}
-		if (box.Minimum == part.Box.Minimum && box.Maximum == part.Box.Maximum) return;
 		part.Box = box;
 		BvhNode &leaf = TopNodes[part.Leaf];
-		leaf.Minimum = box.Empty() ? glm::vec3(NOWHERE) : box.Minimum;
-		leaf.Maximum = box.Empty() ? glm::vec3(NOWHERE) : box.Maximum;
+		const BvhBox shown = ShownBox(slot);
+		if (shown.Minimum == leaf.Minimum && shown.Maximum == leaf.Maximum) return;
+		leaf.Minimum = shown.Minimum;
+		leaf.Maximum = shown.Maximum;
 		Note(Changes.InstanceNodes, part.Leaf, 1);
 		RefitAbove(part.Leaf);
 		++Moves;
+	}
+
+	BvhBox GeometryScene::ShownBox(uint32_t slot) const {
+		const BvhBox &box = Parts[slot].Box;
+		return box.Empty() || Rows[slot].Mask == 0 ? BvhBox{glm::vec3(NOWHERE), glm::vec3(NOWHERE)} : box;
 	}
 
 	void GeometryScene::RefitAbove(uint32_t leaf) {
@@ -620,9 +627,9 @@ namespace engine::render {
 				Enclose(node, TopNodes[node.First], TopNodes[node.First + 1]);
 				continue;
 			}
-			const BvhBox &box = Parts[node.First].Box;
-			node.Minimum = box.Empty() ? glm::vec3(NOWHERE) : box.Minimum;
-			node.Maximum = box.Empty() ? glm::vec3(NOWHERE) : box.Maximum;
+			const BvhBox shown = ShownBox(node.First);
+			node.Minimum = shown.Minimum;
+			node.Maximum = shown.Maximum;
 		}
 		Note(Changes.InstanceNodes, 0, uint32_t(TopNodes.size()));
 	}
@@ -705,6 +712,7 @@ namespace engine::render {
 			MoveQueue.pop_front();
 			Parts[slot].MoveQueued = false;
 			Place(slot);
+			++MovesMade;
 			++report.InstancesMoved;
 		}
 

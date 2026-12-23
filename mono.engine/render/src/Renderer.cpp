@@ -1203,6 +1203,9 @@ namespace engine::render {
 		const auto sameWorld = [world, name](const auto &resident) {
 			return resident.Id == world && resident.Name == name;
 		};
+		std::erase_if(State->EyeTracks, [&](const auto &track) {
+			return track.second.World == world && track.second.WorldName == name;
+		});
 		ForgetRays(*State, world, name);
 		ForgetBodies(*State, world, name);
 		ForgetFoliage(*State, world, name);

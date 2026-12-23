@@ -7,6 +7,7 @@
 #include <engine/ecs/EnumTable.hpp>
 #include <engine/ecs/Property.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/effects/InterfaceParticles.hpp>
 #include <engine/effects/ParticleSystem.hpp>
 #include <engine/effects/ProjectedDecals.hpp>
 #include <engine/effects/Registration.hpp>
@@ -18,6 +19,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <limits>
 #include <string_view>
 
@@ -250,6 +252,53 @@ namespace engine::effects {
 			}
 		}
 
+		void WriteInterfaceEmitters(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *emitters = static_cast<const InterfaceEmitter *>(source);
+			for (size_t index = 0; index < count; index++) {
+				const InterfaceEmitter &emitter = emitters[index];
+				for (const core::UDim2 *box : {&emitter.Position, &emitter.EmitterSize})
+					for (const float value : {box->X.Scale, box->X.Offset, box->Y.Scale, box->Y.Offset})
+						writer.WriteFloat(value);
+				for (const float value :
+					 {emitter.Acceleration.X, emitter.Acceleration.Y, emitter.EmissionAngle, emitter.Spread})
+					writer.WriteFloat(value);
+				writer.WriteUInt8(static_cast<uint8_t>(emitter.Shape));
+				writer.WriteUInt8(static_cast<uint8_t>(emitter.Aim));
+				writer.WriteUInt8(static_cast<uint8_t>(emitter.Blend));
+				writer.WriteBool(emitter.AlignToVelocity);
+			}
+		}
+
+		// What a file or a peer says is not trusted: `Blend` picks a pipeline out of an
+		// array. A value that means nothing here becomes the one a new emitter has.
+		void ReadInterfaceEmitters(core::ByteReader &reader, void *destination, size_t count) {
+			auto *emitters = static_cast<InterfaceEmitter *>(destination);
+			const auto number = [&](float &value) {
+				if (const float read = reader.ReadFloat(); std::isfinite(read)) value = read;
+			};
+			const auto choice = [&]<class Enum>(Enum &value, Enum last) {
+				if (const uint8_t read = reader.ReadUInt8(); read <= static_cast<uint8_t>(last))
+					value = static_cast<Enum>(read);
+			};
+			for (size_t index = 0; index < count; index++) {
+				InterfaceEmitter emitter;
+				for (core::UDim2 *box : {&emitter.Position, &emitter.EmitterSize})
+					for (float *value : {&box->X.Scale, &box->X.Offset, &box->Y.Scale, &box->Y.Offset})
+						number(*value);
+				for (float *value :
+					 {&emitter.Acceleration.X,
+					  &emitter.Acceleration.Y,
+					  &emitter.EmissionAngle,
+					  &emitter.Spread})
+					number(*value);
+				choice(emitter.Shape, InterfaceEmitterShape::Border);
+				choice(emitter.Aim, InterfaceEmitterAim::Inward);
+				choice(emitter.Blend, ParticleBlend::Multiply);
+				emitter.AlignToVelocity = reader.ReadBool();
+				emitters[index] = emitter;
+			}
+		}
+
 		// A slot is a position in one process's pool. Restoring it would point an
 		// emitter at whatever block took that number - rule 4's hazard, so nothing
 		// crosses and the reader clears.
@@ -318,6 +367,27 @@ namespace engine::effects {
 			);
 			ecs::Components::Register<ParticleMesh>("effects.ParticleMesh", WriteMeshes, ReadMeshes);
 			ecs::Components::Register<EmitterSlot>("effects.EmitterSlot", WriteSlots, ReadSlots);
+			ecs::Components::Register<InterfaceEmitter>(
+				"effects.InterfaceEmitter", WriteInterfaceEmitters, ReadInterfaceEmitters
+			);
+			ecs::Components::Register<InterfaceEmitterSlot>(
+				"effects.InterfaceEmitterSlot",
+				[](core::ByteWriter &, const void *, size_t) {},
+				[](core::ByteReader &, void *destination, size_t count) {
+					std::fill_n(
+						static_cast<InterfaceEmitterSlot *>(destination), count, InterfaceEmitterSlot{}
+					);
+				}
+			);
+			ecs::Components::Register<InterfaceParticles>(
+				"effects.InterfaceParticles",
+				[](core::ByteWriter &, const void *, size_t) {},
+				[](core::ByteReader &, void *destination, size_t count) {
+					auto *pools = static_cast<InterfaceParticles *>(destination);
+					for (size_t index = 0; index < count; index++)
+						pools[index] = {};
+				}
+			);
 			ecs::Components::Register<Beam>("effects.Beam", WriteBeams, ReadBeams);
 			ecs::Components::Register<Trail>("effects.Trail", WriteTrails, ReadTrails);
 			// Points a run recorded, so nothing is written and a load starts over.
@@ -441,6 +511,15 @@ namespace engine::effects {
 		{"effects.EmitterSlot",
 		 "Which row of the particle pool's block table an emitter owns, kept on the emitter's own row so the "
 		 "per-frame passes read a column instead of a hash map.",
+		 true},
+		{"effects.InterfaceEmitter",
+		 "Makes an emitter one of the interface's: its box in the parent element, the shape and direction "
+		 "particles leave it in, their acceleration in pixels and how they blend."},
+		{"effects.InterfaceEmitterSlot",
+		 "What one machine has going for a 2D emitter: its block in the pool and the burst it was asked for.",
+		 true},
+		{"effects.InterfaceParticles",
+		 "Per-world singleton pool of the interface's particles, stepped where the interface is compiled.",
 		 true},
 		{"effects.ParticleEmitter",
 		 "The authored settings of one particle emitter: size, colour, transparency and squash over a "

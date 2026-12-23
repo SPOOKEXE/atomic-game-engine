@@ -6,7 +6,9 @@
 #include <engine/net/Wire.hpp>
 #include <engine/replication/Connector.hpp>
 #include <engine/replication/Listener.hpp>
+#include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/SurfaceMasks.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -583,4 +585,59 @@ TEST_CASE("a real session writes the round trip it measured", "[replication]") {
 
 	CHECK(trip < 200.0f);
 	CHECK(trip >= 0.0f);
+}
+
+TEST_CASE("a painted mask, its colour and its changes reach a replica", "[replication][surface-masks]") {
+	using namespace engine::scene;
+	RegisterSceneClasses();
+	Wire wire;
+	for (const char *component : {"scene.Transform", "scene.Bounds", "scene.Visual"})
+		wire.Authority_.Replicate(Name(component));
+	wire.Authority_.Replicate(Name("scene.SurfaceMasks"), engine::replication::ChangeDetection::Observed);
+	wire.Authority_.Replicate(
+		Name("scene.SurfaceMaskTable"), engine::replication::ChangeDetection::Observed, true
+	);
+	wire.Server.Observe<SurfaceMasks>();
+
+	const Name mask("replication_test.Vegetation");
+	const engine::core::Vector3 up{0.0f, 1.0f, 0.0f}, middle{0.0f, 1.0f, 0.0f}, side{20.0f, 1.0f, 0.0f};
+	PartDesc desc;
+	desc.Size = {80.0f, 2.0f, 80.0f};
+	const Entity block = MakePart(wire.Server, desc);
+	MaskBrush brush;
+	brush.Mask = mask;
+	brush.Radius = 6.0f;
+	const MaskStamp first{middle, up}, second{side, up};
+	REQUIRE(PaintSurfaces(wire.Server, brush, {&first, 1}, {&block, 1}).Surfaces == 1);
+	REQUIRE(SetSurfaceMaskColour(wire.Server, mask, {1.0f, 0.0f, 0.0f}));
+	REQUIRE(wire.Join(2048));
+	CHECK(SampleSurfaceMask(wire.Client, block, mask, middle, up) == 1.0f);
+	CHECK(SampleSurfaceMask(wire.Client, block, mask, side, up) == 0.0f);
+	CHECK(SurfaceMaskColour(wire.Client, mask) == engine::core::Color3{1.0f, 0.0f, 0.0f});
+
+	// A replica hears of a stroke by comparing revisions, and only once.
+	MaskCursor cursor = FirstMaskChange(wire.Client);
+	REQUIRE(PaintSurfaces(wire.Server, brush, {&second, 1}, {&block, 1}).Surfaces == 1);
+	std::vector<MaskChange> heard;
+	for (int tick = 0; tick < 512; tick++) {
+		wire.Tick();
+		for (const MaskChange &change : TakeMaskChanges(wire.Client, cursor))
+			heard.push_back(change);
+	}
+	REQUIRE(heard.size() == 1);
+	CHECK(heard[0].Mask == mask);
+	CHECK(heard[0].Surface == block);
+	CHECK(SampleSurfaceMask(wire.Client, block, mask, side, up) == 1.0f);
+
+	// Both sides scatter the same points.
+	ScatterRequest request;
+	std::vector<SurfacePoint> ours, theirs;
+	CHECK(ScatterMask(wire.Server, mask, request, ours) > 50);
+	(void)ScatterMask(wire.Client, mask, request, theirs);
+	CHECK(std::ranges::equal(ours, theirs, {}, &SurfacePoint::Key, &SurfacePoint::Key));
+
+	REQUIRE(ClearSurface(wire.Server, block));
+	for (int tick = 0; tick < 512 && wire.Client.Get<SurfaceMasks>(block) != nullptr; tick++)
+		wire.Tick();
+	CHECK(wire.Client.Get<SurfaceMasks>(block) == nullptr);
 }

@@ -106,6 +106,21 @@ The named values live in `engine::control::Server.hpp`. None is a
 default in the sense that matters here: `--mcp-port` takes a number and has to be
 given, and no program opens a socket without it.
 
+### The device bridge is a smaller door
+
+`--device-bridge PORT` lets a program on the same machine feed
+[virtual devices](docs/engine/VIRTUAL_DEVICES.md) of a `client` or `studio`. It
+binds `127.0.0.1`, and it is off unless the flag asks for it, as above. It takes
+values for a device that a game script made and named a source for. It cannot run
+a script, read a world or press a key.
+
+It asks for a token, because a player may have it open while a game runs. The
+token is new for each run, in a file that only the same user may read, or one that
+the user wrote. On Windows the file takes the rights of the user's local
+application folder.
+
+The lines are untrusted: `just device-feed-fuzz` runs their reader.
+
 ## How the code is meant to defend itself
 
 These are the rules a fix should restore, not just work around:

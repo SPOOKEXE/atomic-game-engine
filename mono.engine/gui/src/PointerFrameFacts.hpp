@@ -23,6 +23,7 @@ namespace engine::gui::detail {
 
 	// Compact paint command.
 	struct PointerFrameCommand {
+		DrawKind Kind = DrawKind::Rectangle;
 		bool Spatial = false;
 		ecs::Entity Source, Collector, Collection;
 		std::string Key;

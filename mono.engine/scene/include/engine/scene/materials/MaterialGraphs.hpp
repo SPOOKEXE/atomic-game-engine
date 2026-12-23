@@ -88,7 +88,7 @@ namespace engine::scene {
 		Construct,
 		// A declared texture and vec2 coordinates in, a vec4 out.
 		Sample,
-		// vec2 coordinates and a float scale in, a float out.
+		// vec2 or vec3 coordinates and a float scale in, a float out.
 		Noise,
 		// A vec3 in 0 to 1 in, a world normal out.
 		NormalMap,

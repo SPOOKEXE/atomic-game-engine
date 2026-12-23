@@ -57,6 +57,40 @@ From C++, `scene/foliage/FoliageField.hpp` has `MakeFoliageInstance`,
 A batch is one culling box, so it should be small on the ground. `BatchFoliage`
 and `AddPlants` cut batches by 64 metre tiles.
 
+## Painting plants in Studio
+
+Windows, Engine, Foliage opens the brush.
+
+1. `New field`, then `New species`. The new species is selected, and Properties
+   has its meshes, distances and wind, and what the brush reads: `Spacing`,
+   `MinimumScale`, `MaximumScale`, `MaximumSlope`, `AlignToGround`, `Sink` and
+   `ColourVariation`.
+2. Tick `Paint` and drag in the viewport. Hold Shift to erase.
+
+| Mode | What a drag does |
+|---|---|
+| Scatter | Fills the ground under the brush with plants `Spacing` apart. Going over a place again adds none. `Density` leaves some of the places empty. |
+| Place | One plant for a click. |
+| Erase | Takes plants away: the picked species, or every one with the box unticked. |
+
+A dab plants the level it points at. Under a roof, a bridge or in a cave it stays
+under what is overhead, and it plants neither inside solid parts nor below them. In
+the open, ground up to half a radius above the point belongs to the dab too, so a
+wide brush beside a low roof also plants the roof.
+
+A field holds up to 1,048,576 plants in 2,048 batches. The panel says so when a
+stroke did not fit.
+
+Plants stand on what a raycast in a script would hit, so the ground needs
+`CanQuery`. Plants of one species keep their distance from each other and none from
+other species, so grass grows under trees. The same seed strews the same ground the
+same way.
+
+One drag is one undo step. It holds the tiles that changed and not the whole
+field. Strokes are not sent to others in a team session.
+
+A field with a generator cannot be painted.
+
 ## Painting a plant by its vertices
 
 A mesh can say its own colours and movement through the first two `Attributes`

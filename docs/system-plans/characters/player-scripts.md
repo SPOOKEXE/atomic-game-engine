@@ -154,16 +154,17 @@ Camera policy lives only here. The engine holds the `Camera` row
 Runs on the local client, bound at `Enum.RenderPriority.Input`, so it reads the
 camera the previous frame placed. Each frame it sums:
 
-- `W`/`S`/`A`/`D` and the arrows as a camera-space move (X right, Z back),
-- the left stick of the active gamepad (the last one used, else the first
-  connected; dead zone 0.2),
-- the touch thumbstick, as a stick of radius 60 pixels,
+- the `Move` [input action](../../engine/INPUT_ACTIONS.md) as a camera-space move
+  (X right, Z back): `W`/`S`/`A`/`D`, the arrows and the left stick until a game's
+  map or a player says otherwise,
 - every source added with `AddSource(name, fn)`, where `fn()` returns a
   camera-space move and whether to jump,
 
-clamps it to unit length and calls `Player:Move(move, true)`. Space, the A
-button or a finger on the touch jump button sets `Humanoid.Jump = true` while
-held and `false` on release.
+clamps it to unit length and calls `Player:Move(move, true)`. The `Jump` action
+(Space and the A button) sets `Humanoid.Jump = true` while held and `false` on
+release. The touch thumbstick, a stick of radius 60 pixels, and the touch jump button
+are the controls `virtual/TouchControls/Main/Thumbstick` and `.../Jump`, which the
+engine's map binds to the same two actions.
 `WindowFocusReleased` stops all input until `WindowFocused`, under the hosts'
 own key clearing. Each script runtime takes the focus edges against the focus
 it last reported, not against the host's previous frame, so a gain on a frame

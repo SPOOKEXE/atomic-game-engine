@@ -18,8 +18,9 @@ void main() {
 	ivec2 pixel = ivec2(gl_FragCoord.xy) * 2;
 	vec2 uv = (vec2(pixel) + 0.5) / pass.Target.xy;
 	vec3 surface = WorldAt(uv, texelFetch(depthImage, pixel, 0).r);
-	vec3 ray = normalize(surface - pass.Eye.xyz);
-	float maximum = length(surface - pass.Eye.xyz);
+	vec3 origin = RayOrigin(pass.InverseViewProjection, uv, pass.Eye.xyz);
+	vec3 ray = normalize(surface - origin);
+	float maximum = length(surface - origin);
 	// All active media share one march. Compositing each volume independently
 	// makes two overlapping volumes change colour when their entity order changes.
 	float first = maximum;
@@ -29,14 +30,14 @@ void main() {
 		if (volumeIndex >= uint(pass.VolumeCount.x)) break;
 		float enter;
 		float exit;
-		if (!Interval(pass.Volumes[volumeIndex], pass.Eye.xyz, ray, maximum, enter, exit)) continue;
+		if (!Interval(pass.Volumes[volumeIndex], origin, ray, maximum, enter, exit)) continue;
 		first = min(first, enter);
 		last = max(last, exit);
 		steps = max(steps, uint(clamp(pass.Volumes[volumeIndex].Steps.x, 1.0, 64.0)));
 	}
 	float cloudEnter;
 	float cloudExit;
-	if (CloudInterval(pass.Eye.xyz, ray, maximum, cloudEnter, cloudExit)) {
+	if (CloudInterval(origin, ray, maximum, cloudEnter, cloudExit)) {
 		first = min(first, cloudEnter);
 		last = max(last, cloudExit);
 		steps = max(steps, 64u);
@@ -56,11 +57,11 @@ void main() {
 	// Negative until a volume's sun march first runs.
 	float sunHeld[MAX_VOLUMES];
 	for (uint index = 0u; index < MAX_VOLUMES; index++) sunHeld[index] = -1.0;
-	uint lights = MarchedLights(ray, first, last);
+	uint lights = MarchedLights(origin, ray, first, last);
 	for (uint stepIndex = 0u; stepIndex < 64u; stepIndex++) {
 		if (stepIndex >= steps) break;
 		float distanceAlongRay = first + (float(stepIndex) + 0.5) * delta;
-		vec3 point = pass.Eye.xyz + ray * distanceAlongRay;
+		vec3 point = origin + ray * distanceAlongRay;
 		float extinction = 0.0;
 		vec3 source = vec3(0.0);
 		bool localSampled = false;
@@ -71,7 +72,7 @@ void main() {
 			Volume volume = pass.Volumes[volumeIndex];
 			float enter;
 			float exit;
-			if (!Interval(volume, pass.Eye.xyz, ray, maximum, enter, exit) || distanceAlongRay < enter ||
+			if (!Interval(volume, origin, ray, maximum, enter, exit) || distanceAlongRay < enter ||
 				distanceAlongRay > exit) continue;
 			float density = DensityAt(volume, volumeIndex, point);
 			// The sun's march through this volume runs on even steps and is held

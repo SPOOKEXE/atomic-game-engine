@@ -26,6 +26,8 @@ namespace client {
 	enum class SettingsMenuResult {
 		None,
 		Changed,
+		// Show the controls page. See `ControlsMenu`.
+		Controls,
 		Action,
 		Closed,
 		Quit,
@@ -44,11 +46,11 @@ namespace client {
 	class SettingsMenu {
 	  public:
 		// The number of built-in rows before the script-authored ones: the
-		// presentation toggles and the language.
-		static constexpr size_t BUILTIN_ROWS = 5;
+		// presentation toggles, the language and the controls page.
+		static constexpr size_t BUILTIN_ROWS = 6;
 
 		// The number of fixed rows, including close and quit.
-		static constexpr size_t FIXED_ROWS = 7;
+		static constexpr size_t FIXED_ROWS = 8;
 
 		// Gives the language row what it cycles through.
 		//

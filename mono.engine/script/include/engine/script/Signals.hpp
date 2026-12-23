@@ -27,6 +27,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
@@ -405,6 +406,13 @@ namespace engine::script {
 		// @since v0.26
 		AffordanceInteracted,
 
+		// `VegetationService.PlantsCleared` and its two siblings. No subject; the
+		// connection carries the signal's name. Called with one table
+		// (`VegetationService.hpp`).
+		//
+		// @since v0.28
+		Vegetation,
+
 		// `ChatService.MessageReceived` - a chat message this world logged:
 		// delivered, accepted, or a refusal of this host's own send. Fired on
 		// the `ChatService` instance with the `TextChatService.hpp` message table.
@@ -518,6 +526,12 @@ namespace engine::script {
 		// @since v0.27
 		PlayerTeleport,
 
+		// `MaskService:GetMaskChangedSignal(mask)` - paint of that mask changed on
+		// an instance. No subject; the connection carries the mask's name. The
+		// handler gets the instance, or nil when it was destroyed or left
+		// Workspace. Fired at the barrier, once however many strokes there were.
+		SurfaceMaskChanged,
+
 		// `TeleportService.LocalPlayerArrivedFromTeleport` - this client's player
 		// got here by teleport. Called once with the arriving gui and the data,
 		// at the first barrier that has both a handler and the arrived player, so
@@ -574,7 +588,37 @@ namespace engine::script {
 		SoundStopped,
 		SoundDidLoop,
 		SoundEnded,
+
+		// `VirtualDeviceService.OnDeviceConnected(device, metadata)` - a virtual
+		// device took its first valid sample, or its first after a cancellation.
+		// Fired by `PumpVirtualDevices` at the head of the beat.
+		//
+		// @since v0.28
+		VirtualDeviceConnected,
+		// `VirtualDeviceService.OnDeviceDisconnected(device, reason, metadata)`.
+		VirtualDeviceDisconnected,
+		// `device.OnDataReceived(sample, metadata)`. The subject is the device.
+		VirtualDeviceData,
+		// `device.OnValueChanged(field, now, before, metadata)`.
+		VirtualDeviceValue,
+		// `device.OnStatusChanged(status, reason, metadata)`.
+		VirtualDeviceStatusChanged,
+		// `device.OnError(info)`.
+		VirtualDeviceError,
+
+		// Everything `InputActionService` tells, told apart by the property: an
+		// event's name, or `Performed:Jump` for one action. Fired by the beat right
+		// after the raw input it was made of.
+		//
+		// @since v0.28
+		InputAction,
 		//@}
+
+		// `AutomationService.OnStopped(reason)` - the host let go of everything scripts
+		// held and forgot what waited. Fired by `PumpAutomation`.
+		//
+		// @since v0.28
+		AutomationStopped,
 
 		// A `WebSocket`'s four and a `WebSocketServer`'s one, fired at the barrier
 		// in the order things happened to the sockets. `Opened` takes nothing,
@@ -786,6 +830,13 @@ namespace engine::script {
 		// @param subject  The instance being dropped.
 		// @param released Appended with every callable to release.
 		void DropSubject(ecs::Entity subject, std::vector<CallbackRef> &released);
+
+		// The same for a subject that is a handle and not an instance.
+		//
+		// @param kinds Every signal the handle has.
+		void DropSubject(
+			ecs::Entity subject, std::span<const SignalKind> kinds, std::vector<CallbackRef> &released
+		);
 
 		// Empties the table and reports every callable to release.
 		//

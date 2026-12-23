@@ -46,6 +46,9 @@ namespace engine::imagegraph {
 		constexpr std::array<std::string_view, 5> PROJECTION_SHAPES{
 			"planar", "box", "cylinder", "sphere", "camera"
 		};
+		constexpr std::array<std::string_view, 5> REDUCE_MAPS{
+			"colour", "data", "normal", "roughness", "cutout"
+		};
 		constexpr std::string_view CHANNEL_LETTERS = "rgba";
 
 		bool PortableText(std::string_view text) {
@@ -492,6 +495,12 @@ namespace engine::imagegraph {
 		}
 		template <class V> void Describe(NormalBlend &value, V &v) {
 			v.Number("strength", value.Strength, -16, 16);
+		}
+		template <class V> void Describe(Reduce &value, V &v) {
+			v.Count("levels", value.Levels, 1, Limits::MaximumReduceLevels);
+			v.Choice("map", value.Map, REDUCE_MAPS);
+			v.Mask("channels", value.Channels);
+			v.Number("threshold", value.Threshold, 0.01, 1);
 		}
 		template <class V> void Visit(Operation &operation, V &v) {
 			std::visit([&](auto &value) { Describe(value, v); }, operation);

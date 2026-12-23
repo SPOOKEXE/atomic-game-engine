@@ -18,6 +18,8 @@ publishes, so this module cannot be `client`.
   view and aspect ratio kept apart.
 - The near plane is `z >= 0`, because `core` pins `GLM_FORCE_DEPTH_ZERO_TO_ONE`. The
   OpenGL form clips the whole scene, so check this first when nothing draws.
+- `order-draw` orders what is see-through by `scene::OrderAlong` when rays are
+  parallel, and by distance from the eye when they are not.
 
 ## Order is authored
 

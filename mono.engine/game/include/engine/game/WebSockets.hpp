@@ -72,7 +72,7 @@ namespace engine::game {
 
 		// Adds one entry as a person writes it.
 		//
-		// @param text `HOST:PORT` or `HOST:*`, with IPv6 as `[::1]:80`.
+		// @param text `HOST`, `HOST:PORT` or `HOST:*`, with IPv6 as `[::1]:80`.
 		// @param[out] error What is wrong with it.
 		// @return Whether it was added.
 		bool AddDestination(std::string_view text, std::string &error);

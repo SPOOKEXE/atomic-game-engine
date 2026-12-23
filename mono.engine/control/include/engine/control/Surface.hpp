@@ -24,6 +24,7 @@
 // @tier shared
 
 #include <engine/control/HookRegistry.hpp>
+#include <engine/scene/characters/InputAutomation.hpp>
 #include <engine/script/GltfSceneExport.hpp>
 
 #include <functional>
@@ -91,70 +92,22 @@ namespace engine::control {
 	// Host callback that serializes the current frame graph or explains why it cannot.
 	using RenderGraphProvider = std::function<nlohmann::json(const nlohmann::json &, std::string &)>;
 
-	// One input action a host accepts from the control surface.
+	// The input a host accepts from the control surface: a click, a key, a finger.
 	//
-	// The control module names no windowing API. A graphical host routes this to
-	// its existing event pump, while a host without an input path leaves these
-	// tools unregistered.
-	enum class InputAutomationKind : uint8_t {
-		MouseMove,
-		MouseButton,
-		MouseWheel,
-		Key,
-		Text,
-	};
-
-	// Whether an emulated button or key is a complete click, press, or release.
-	enum class InputAutomationState : uint8_t {
-		Click,
-		Down,
-		Up,
-	};
-
-	// Validated input action passed from a control tool to the host.
-	struct InputAutomationEvent {
-		// Input category being emulated.
-		InputAutomationKind Kind = InputAutomationKind::MouseMove;
-		// Click, press, or release state for buttons and keys.
-		InputAutomationState State = InputAutomationState::Click;
-		// Horizontal pointer position for pointer events.
-		float X = 0.0f;
-		// Vertical pointer position for pointer events.
-		float Y = 0.0f;
-		// Wheel notches for a wheel event.
-		float Wheel = 0.0f;
-		// Mouse button name for a button event.
-		std::string Button;
-		// Key name for a key event.
-		std::string Key;
-		// Text inserted by a text event.
-		std::string Text;
-		// Modifier keys held with the event.
-		std::vector<std::string> Modifiers;
-	};
+	// The control module names no windowing API. A graphical host routes these to its
+	// existing event pump, as it does for `AutomationService`, and a host without an
+	// input path leaves the tools unregistered.
+	//@{
+	using scene::InputAutomationEvent;
+	using scene::InputAutomationKind;
+	using scene::InputAutomationState;
+	using scene::TouchAutomationEvent;
+	using scene::TouchAutomationPhase;
+	//@}
 
 	// Delivers a validated automation event to the host's input boundary.
 	using InputAutomationCallback =
 		std::function<nlohmann::json(const InputAutomationEvent &, std::string &)>;
-
-	// What an emulated finger does. `Tap` is a down now and an up on the
-	// host's next input frame.
-	enum class TouchAutomationPhase : uint8_t {
-		Tap,
-		Down,
-		Move,
-		Up,
-	};
-
-	// One validated emulated finger, in client window coordinates.
-	struct TouchAutomationEvent {
-		// Which finger, 0 to 9. The same number names the same finger from
-		// `Down` to `Up`.
-		uint32_t Finger = 0;
-		TouchAutomationPhase Phase = TouchAutomationPhase::Tap;
-		float X = 0.0f;
-		float Y = 0.0f;
-	};
 
 	// Delivers a validated emulated finger to the host's input boundary.
 	using TouchAutomationCallback =

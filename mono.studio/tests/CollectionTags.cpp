@@ -284,12 +284,13 @@ TEST_CASE(
 		const Entity a = store.FindFirstChild(engine::scene::WorkspaceOf(store), "A");
 		store.GetMutable<engine::scene::Transform>(a)->Frame =
 			engine::core::CFrame(engine::core::Vector3{100, 0, 0});
-		const float fieldOfView = 70.0f * 3.14159265f / 180.0f;
+		engine::scene::Camera lens;
+		lens.FieldOfViewRadians = 70.0f * 3.14159265f / 180.0f;
 		store.SetResource(
 			engine::scene::PresentedView{
 				camera,
 				engine::core::CFrame(engine::core::Vector3{100, 0, 20}),
-				fieldOfView,
+				lens,
 				engine::core::Vector2{200, 100}
 			}
 		);

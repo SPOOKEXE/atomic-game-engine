@@ -71,6 +71,15 @@ TEST_CASE("a graph names the line of what is wrong with it", "[scene][material]"
 	CHECK_FALSE(ErrorOf("node a = 1\nnode a = 2\n").empty());
 	CHECK(ErrorOf("node a = vec3 uv 1\noutput Albedo = a\n").empty());
 	CHECK(ErrorOf("output Roughness = 0.4\n").empty());
+	// What a material's layout refuses is on the declaration, not on the whole shader.
+	CHECK(ErrorOf("texture a\n\ntexture a\n") == "3: 'a' is declared twice");
+	CHECK(ErrorOf("texture a\ntexture b\ntexture c\n").starts_with("3: "));
+	CHECK(ErrorOf("parameter vec3 a = 1, 2\nnode b = a\n") == "1: 'a' needs one number per component");
+	CHECK(
+		ErrorOf("parameter vec4 a\nparameter vec4 b\nparameter vec4 c\nparameter vec4 d\nparameter float e\n")
+			.starts_with("5: ")
+	);
+	CHECK(CompileMaterialGraph("texture a\ntexture a\nnode b = sample a uv\n", "g").Problems.size() == 1);
 }
 
 TEST_CASE("a Material names a graph as it names a script", "[scene][material]") {

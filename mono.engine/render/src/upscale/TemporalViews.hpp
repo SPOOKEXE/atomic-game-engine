@@ -56,6 +56,7 @@ namespace engine::render {
 		core::Name Pipeline;
 		uint64_t PipelineRevision = 0;
 		std::string Camera;
+		scene::CameraProjection Projection = scene::CameraProjection::Perspective;
 		uint32_t SceneWidth = 0, SceneHeight = 0;
 		uint32_t OutputWidth = 0, OutputHeight = 0;
 
@@ -155,6 +156,9 @@ namespace engine::render {
 		uint32_t PreviousDepthCapacity = 0;
 	};
 
+	// What `raytrace/RayLighting` keeps for one node.
+	struct RayLightingImages;
+
 	struct TemporalView {
 		TemporalIdentity Identity;
 		// Whether the frame before was drawn to the end, so its images and rows hold.
@@ -202,6 +206,11 @@ namespace engine::render {
 		std::array<TemporalImage, 2> Colour, Surface, Range;
 		TemporalImage Hints;
 		Fsr2Images Fsr;
+		// By the name of the node that traces them.
+		std::map<uint32_t, std::shared_ptr<RayLightingImages>> Rays;
+		// Whether rays saw the sun for the whole of the last picture, so the next
+		// one's shadow map need not hold what is far off.
+		bool SunTraced = false;
 
 		// Maps this frame's clip space to last frame's.
 		glm::mat4 Reprojection() const;

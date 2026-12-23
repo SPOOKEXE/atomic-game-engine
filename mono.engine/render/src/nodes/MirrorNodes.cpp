@@ -100,8 +100,7 @@ namespace engine::render {
 			};
 			SDL_PushGPUVertexUniformData(Live.Command, 0, &frameUniforms, sizeof(frameUniforms));
 
-			const LightingUniforms plainLighting =
-				LightingAt(Input.VisibilityCameraFrame.Position, 0.0f, 0.0f);
+			const LightingUniforms plainLighting = LightingAt(Input.VisibilityViewer, 0.0f, 0.0f);
 			const ShadowBinding shadow = ShadowBindings();
 			const bool surfaceImagesEnabled = GraphEnabled(core::Name("surface-capture"));
 			LightingUniforms mirroredUniforms{};
@@ -145,8 +144,7 @@ namespace engine::render {
 							Prepared.LightViewProjection,
 							shown.ViewProjection,
 						};
-						mirroredUniforms =
-							LightingAt(Input.VisibilityCameraFrame.Position, 1.0f, shown.ImageOpacity);
+						mirroredUniforms = LightingAt(Input.VisibilityViewer, 1.0f, shown.ImageOpacity);
 						mirroredUniforms.Mirror.x = static_cast<float>(shown.Effect);
 						// A capture holds radiance, so a display target maps it
 						// where the pane samples it.

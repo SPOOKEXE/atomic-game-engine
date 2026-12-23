@@ -2,6 +2,7 @@
 
 #include "RendererState.hpp"
 #include "compute/MeshDeformStage.hpp"
+#include "raytrace/RayLighting.hpp"
 #include "resources/GpuHeap.hpp"
 
 #include <engine/core/Log.hpp>
@@ -181,6 +182,8 @@ namespace engine::render {
 				 {&fsr.Luminance, &fsr.Depth, &fsr.LockLuma, &fsr.Locks, &fsr.Reactive, &fsr.Prepared})
 				ReleaseImage(device, *image);
 			if (fsr.PreviousDepth != nullptr) gpu::ReleaseBuffer(device, fsr.PreviousDepth);
+			for (const auto &[node, images] : view.Rays)
+				ReleaseRayLighting(device, *images);
 			if (view.MotionRows != nullptr) gpu::ReleaseBuffer(device, view.MotionRows);
 			if (view.DeformedVertices != nullptr) gpu::ReleaseBuffer(device, view.DeformedVertices);
 		}

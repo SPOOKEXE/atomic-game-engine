@@ -198,6 +198,16 @@ the repository:
 | [Poly Haven](https://polyhaven.com/) | CC0-1.0 | PBR material sets |
 | [cgbookcase](https://www.cgbookcase.com/) | CC0-1.0 | PBR material sets |
 
+The `BlockValley` demo wears three resource packs that a person downloads by the
+commands in `docs/engine/TEXTURE_PACKS.md`. They are not in the repository or in a
+release:
+
+| Source | Licence | What comes from it |
+|---|---|---|
+| [Mosque v0.7](https://github.com/Null-MC/Mosque) | CC0-1.0 | Stone, brick, tile and glass blocks with LabPBR maps |
+| [Chronos v11](https://github.com/Null-MC/Chronos-RP) | CC0-1.0 | Copper blocks with LabPBR maps |
+| [Material Test v0.2](https://github.com/Null-MC/Material-Test) | CC0-1.0 | Metal test blocks with LabPBR maps |
+
 **`mono.engine/examples/assets/audio/tornado-*.wav`** (five files) ship in
 `client/audio/` and `studio/audio/` of every release archive. They are the
 project author's own recordings, under the MIT licence.

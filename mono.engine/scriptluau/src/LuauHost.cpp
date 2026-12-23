@@ -1,4 +1,5 @@
 #include "LuauBindings.hpp"
+#include "LuauBreakpoints.hpp"
 
 #include <engine/core/Clock.hpp>
 #include <engine/core/Log.hpp>
@@ -269,6 +270,7 @@ namespace engine::script {
 			FlushBindingRecords(context);
 			if (!context.Spans.Begin({label, length}, state, context.ResumeDepth))
 				luaL_errorL(state, "debug.profilebegin: too many labels are open; call debug.profileend");
+			if (context.Measuring) context.Breaks->LabelBegin(state, {label, length});
 			return 0;
 		}
 
@@ -278,6 +280,7 @@ namespace engine::script {
 			LuauContext &context = ContextOf(state);
 			FlushBindingRecords(context);
 			context.Spans.End(state, context.ResumeDepth);
+			if (context.Measuring) context.Breaks->LabelEnd(state);
 			return 0;
 		}
 

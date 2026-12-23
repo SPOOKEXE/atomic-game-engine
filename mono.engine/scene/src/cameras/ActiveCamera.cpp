@@ -114,6 +114,18 @@ namespace engine::scene {
 			   left.Projection == right.Projection;
 	}
 
+	std::string_view Describe(CameraProjection projection) {
+		switch (projection) {
+		case CameraProjection::Orthographic:
+			return "orthographic";
+		case CameraProjection::Oblique:
+			return "oblique";
+		case CameraProjection::Perspective:
+			break;
+		}
+		return "perspective";
+	}
+
 	bool ValidLens(const Camera &camera) {
 		return std::isfinite(camera.FieldOfViewRadians) && camera.FieldOfViewRadians > 0.0f &&
 			   camera.FieldOfViewRadians < std::numbers::pi_v<float> && std::isfinite(camera.NearPlane) &&
@@ -122,6 +134,27 @@ namespace engine::scene {
 			   camera.OrthographicSize > 0.0f && std::isfinite(camera.ObliqueAngleRadians) &&
 			   std::isfinite(camera.ObliqueDepth) && std::isfinite(camera.ObliqueDistance) &&
 			   camera.Projection <= CameraProjection::Oblique;
+	}
+
+	core::CFrame SnapToPixels(const core::CFrame &frame, const Camera &camera, uint32_t height) {
+		if (HasVanishingPoint(camera) || height == 0 || !(camera.OrthographicSize > 0.0f)) return frame;
+		// In doubles: far from the origin a float cannot hold a position in pixels.
+		const double pixel = double(camera.OrthographicSize) / height;
+		const glm::vec2 slant = Slant(camera);
+		const core::Vector3 look = frame.LookVector();
+		core::CFrame snapped = frame;
+		const auto snap = [&](const core::Vector3 &axis, float lean) {
+			// What a step of the camera moves the picture by, with a slant also a step
+			// towards what it shows.
+			const core::Vector3 across = axis + look * lean;
+			const double at = double(frame.Position.X) * across.X + double(frame.Position.Y) * across.Y +
+							  double(frame.Position.Z) * across.Z;
+			snapped.Position =
+				snapped.Position + axis * static_cast<float>(std::round(at / pixel) * pixel - at);
+		};
+		snap(frame.RightVector(), slant.x);
+		snap(frame.UpVector(), slant.y);
+		return snapped;
 	}
 
 	Viewer ViewerOf(const core::CFrame &frame, const glm::mat4 &projection) {

@@ -130,6 +130,15 @@ namespace engine::graph {
 		return scene::ResolveCamera(viewpoint.Frame, viewpoint.Lens, aspect).ViewProjection;
 	}
 
+	namespace {
+		// Where a viewpoint's distances are measured from.
+		scene::Viewer ViewerAt(const Viewpoint &viewpoint) {
+			return viewpoint.Fitted
+					   ? scene::ViewerOf(viewpoint.Frame, viewpoint.Projection * viewpoint.Frame.ToMatrix())
+					   : scene::ViewerOf(viewpoint.Frame, viewpoint.Lens);
+		}
+	}
+
 	void AllEntities(size_t count, std::vector<uint32_t> &into) {
 		into.resize(count);
 		for (size_t index = 0; index < count; index++) {
@@ -323,7 +332,8 @@ namespace engine::graph {
 			}
 		} else if (kind == "cull-distance") {
 			const float radius = node.Number(core::Name("radius"), 0.0f);
-			FilterByDistance(instances, source, viewpointFor(node.Reads).Frame.Position, radius, into);
+			const scene::Viewer viewer = ViewerAt(viewpointFor(node.Reads));
+			FilterByDistance(instances, source, viewer.Position, radius / viewer.DistanceScale(), into);
 			wholeOutput = wholeSource && radius <= 0.0f;
 		} else if (kind == "filter-tag") {
 			const uint32_t mask = node.Integer(core::Name("mask"), 0);
@@ -331,7 +341,16 @@ namespace engine::graph {
 			wholeOutput = wholeSource && mask == 0;
 		} else {
 			result.Ordered = true;
-			result.Opaque = OrderEntities(instances, source, viewpointFor(node.Reads).Frame.Position, into);
+			const Viewpoint viewpoint = viewpointFor(node.Reads);
+			const scene::Viewer viewer = ViewerAt(viewpoint);
+			const std::string *sort = node.Parameter(core::Name("sort"));
+			if (sort != nullptr && *sort == "y") {
+				result.Opaque = scene::OrderAlong(instances, source, viewpoint.Frame.UpVector(), into);
+			} else if (viewer.Back > 0.0f) {
+				result.Opaque = scene::OrderAlong(instances, source, viewpoint.Frame.LookVector(), into);
+			} else {
+				result.Opaque = OrderEntities(instances, source, viewer.Position, into);
+			}
 		}
 		entities.MarkWholeDrawList(output, wholeOutput);
 

@@ -15,7 +15,7 @@ void main() {
 	float depth = texture(depthImage, inUv * pass.Target.zw).r;
 	float behind = depth < 0.999999 ? 0.0 : 1.0;
 	if (behind < 0.5 && pass.Fog.y > 0.0) {
-		vec4 seen = pass.ClipToEye * vec4(inUv.x * 2.0 - 1.0, 1.0 - inUv.y * 2.0, depth, 1.0);
+		vec4 seen = pass.ClipToScene * vec4(inUv.x * 2.0 - 1.0, 1.0 - inUv.y * 2.0, depth, 1.0);
 		behind = smoothstep(pass.Fog.x, pass.Fog.y, length(seen.xyz / seen.w));
 	}
 	if (pass.Fog.w < 0.5 || behind <= 0.0) {

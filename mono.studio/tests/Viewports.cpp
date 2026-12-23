@@ -725,7 +725,7 @@ namespace studio {
 		}
 
 		static float PresentedFieldOfView(const Editor &editor, size_t viewport) {
-			return editor.Overlays[viewport].PresentedFieldOfView;
+			return editor.Overlays[viewport].PresentedLens.FieldOfViewRadians;
 		}
 
 		static engine::world::WorldId PresentedWorld(const Editor &editor, size_t viewport) {
@@ -742,7 +742,7 @@ namespace studio {
 			slot.Presented = true;
 			slot.PresentedWorld = world;
 			slot.PresentedFrame = frame;
-			slot.PresentedFieldOfView = 0.5f;
+			slot.PresentedLens.FieldOfViewRadians = 0.5f;
 			slot.Drawn = true;
 			slot.ClearFrame();
 			CHECK_FALSE(slot.Drawn);
@@ -790,9 +790,9 @@ namespace studio {
 				slot.Presented = true;
 				slot.PresentedWorld = world;
 				slot.PresentedFrame = index == 0 ? first : second;
-				slot.PresentedFieldOfView = index == 0 ? 0.7f : 1.1f;
-				slot.PresentedNearPlane = index == 0 ? 0.25f : 0.5f;
-				slot.PresentedFarPlane = index == 0 ? 200.0f : 400.0f;
+				slot.PresentedLens.FieldOfViewRadians = index == 0 ? 0.7f : 1.1f;
+				slot.PresentedLens.NearPlane = index == 0 ? 0.25f : 0.5f;
+				slot.PresentedLens.FarPlane = index == 0 ? 200.0f : 400.0f;
 			}
 		}
 
@@ -977,6 +977,25 @@ namespace studio {
 			editor.Extras[0].Follow = extra;
 		}
 
+		static void SetPose(Editor &editor, const engine::core::CFrame &pose) {
+			editor.CameraFrame = pose;
+		}
+		static const engine::core::CFrame &Pose(const Editor &editor) {
+			return editor.CameraFrame;
+		}
+		static void SetFlat(Editor &editor, bool flat) {
+			editor.SetViewportFlat(0, flat);
+		}
+		static void Face(Editor &editor, ViewportSide side) {
+			editor.FaceViewport(0, side);
+		}
+		static ViewportFlatness &Flatness(Editor &editor) {
+			return editor.FlatnessOf(0);
+		}
+		static const engine::scene::Camera &PresentedLens(const Editor &editor) {
+			return editor.Overlays[0].PresentedLens;
+		}
+
 		static std::array<engine::ecs::Entity, 2> Follows(const Editor &editor) {
 			return {editor.FollowCamera, editor.Extras[0].Follow};
 		}
@@ -1112,7 +1131,7 @@ namespace studio {
 			slot.Drawn = true;
 			PanelProjection panel;
 			panel.CameraFrame = eye;
-			panel.FieldOfViewRadians = 1.2f;
+			panel.Lens.FieldOfViewRadians = 1.2f;
 			panel.ImageMin = {corner.x, corner.y};
 			panel.ImageSize = {size.x, size.y};
 			panel.RenderSize = {size.x, size.y};
@@ -2760,9 +2779,9 @@ TEST_CASE(
 		});
 		studio::ViewportCameraProbe::SetOverlayRectangle(editor, 0, 0, 0, 800, 400, 800, 400);
 		const auto projection = studio::ViewportCameraProbe::Projection(editor, 0);
-		CHECK(projection.FieldOfViewRadians == 0.73f);
-		CHECK(projection.Near == 0.3f);
-		CHECK(projection.Far == 450.0f);
+		CHECK(projection.Lens.FieldOfViewRadians == 0.73f);
+		CHECK(projection.Lens.NearPlane == 0.3f);
+		CHECK(projection.Lens.FarPlane == 450.0f);
 		const auto other = editor.Universe->Create({.Name = core::Name("overlay.other.camera")});
 		editor.Universe->Enter(other, [&](ecs::Store &store) {
 			scene::InstallServices(store);
@@ -2771,7 +2790,7 @@ TEST_CASE(
 			lens->FieldOfViewRadians = 0.91f;
 		});
 		editor.Active = other;
-		CHECK(studio::ViewportCameraProbe::Projection(editor, 0).FieldOfViewRadians == 0.91f);
+		CHECK(studio::ViewportCameraProbe::Projection(editor, 0).Lens.FieldOfViewRadians == 0.91f);
 	}
 
 	SECTION("an unpresented viewport projects from its followed camera") {
@@ -2794,7 +2813,7 @@ TEST_CASE(
 		studio::ViewportCameraProbe::SetOverlayRectangle(editor, 0, 0, 0, 800, 400, 800, 400);
 		const auto projection = studio::ViewportCameraProbe::Projection(editor, 0);
 		CHECK(projection.CameraFrame.Position == followed.Position);
-		CHECK(projection.FieldOfViewRadians == 0.83f);
+		CHECK(projection.Lens.FieldOfViewRadians == 0.83f);
 	}
 
 	SECTION("an unpresented runtime viewport ignores an old follow lens") {
@@ -2817,7 +2836,7 @@ TEST_CASE(
 		studio::ViewportCameraProbe::SetFollows(editor, camera, ecs::NULL_ENTITY);
 		studio::ViewportCameraProbe::SetOverlayRectangle(editor, 0, 0, 0, 800, 400, 800, 400);
 		const auto projection = studio::ViewportCameraProbe::Projection(editor, 0);
-		CHECK(projection.FieldOfViewRadians == scene::Camera{}.FieldOfViewRadians);
+		CHECK(projection.Lens.FieldOfViewRadians == scene::Camera{}.FieldOfViewRadians);
 	}
 }
 
@@ -3185,6 +3204,47 @@ TEST_CASE(
 		);
 		CHECK(studio::ViewportCameraProbe::PresentedFieldOfView(editor, 0) == 0.61f);
 		CHECK(studio::ViewportCameraProbe::PresentedFieldOfView(editor, 1) == 1.19f);
+	}
+
+	{
+		INFO("a flat viewport draws orthographically and leaves the world camera's lens alone");
+		using Probe = studio::ViewportCameraProbe;
+		Probe::SetPose(editor, core::CFrame::LookAt(core::Vector3{0, 10, 10}, core::Vector3::Zero));
+		Probe::SetFlat(editor, true);
+		CHECK(Probe::Pose(editor).Position.Magnitude() < 1e-3f);
+		Probe::Face(editor, studio::ViewportSide::Top);
+		Probe::Present(editor, 0);
+		CHECK(Probe::PresentedLens(editor).Projection == scene::CameraProjection::Orthographic);
+		CHECK(Probe::PresentedLens(editor).FieldOfViewRadians == 0.61f);
+		editor.Universe->Enter(Probe::ViewerWorld(editor, 0), [](ecs::Store &store) {
+			const auto *authored = store.Get<scene::Camera>(scene::WorldCameraOf(store));
+			REQUIRE(authored != nullptr);
+			CHECK(authored->Projection == scene::CameraProjection::Perspective);
+		});
+
+		Probe::SetOverlayRectangle(editor, 0, 0.0f, 0.0f, 800.0f, 400.0f, 800, 400);
+		Probe::Flatness(editor).Height = 40.0f;
+		Probe::Present(editor, 0);
+		const studio::PanelProjection flat = Probe::Projection(editor, 0);
+		// Ten pixels a metre at any height, with X to the right and -Z up.
+		glm::vec2 low{}, high{};
+		REQUIRE(flat.WorldToPanel({5, 0, -3}, low));
+		REQUIRE(flat.WorldToPanel({5, 30, -3}, high));
+		CHECK(low.x == Catch::Approx(450.0f).margin(0.05));
+		CHECK(low.y == Catch::Approx(170.0f).margin(0.05));
+		CHECK(glm::length(low - high) < 0.05f);
+		// A click means the column under it, and nothing behind the camera is drawn.
+		const core::Ray ray = flat.PanelToRay(low);
+		CHECK(ray.Origin.X == Catch::Approx(5.0f).margin(0.01));
+		CHECK(ray.Origin.Z == Catch::Approx(-3.0f).margin(0.01));
+		CHECK(ray.Direction.Y == Catch::Approx(-1.0f));
+		CHECK_FALSE(flat.WorldToPanel({5, 100000, -3}, high));
+		CHECK(flat.DistanceTo({0, 0, 0}) == Catch::Approx(flat.DistanceTo({15, 25, 5})).epsilon(1e-2));
+		CHECK((flat.Around() - Probe::Pose(editor).Position).Magnitude() < 0.1f);
+
+		Probe::SetFlat(editor, false);
+		Probe::Present(editor, 0);
+		CHECK(Probe::PresentedLens(editor).Projection == scene::CameraProjection::Perspective);
 	}
 
 	{
@@ -3663,6 +3723,81 @@ TEST_CASE(
 		CHECK(controls.WireframeBottom - controls.WireframeTop == 24.0f);
 		CHECK(controls.WireframeContains(controls.CentreX, controls.WireframeTop));
 		CHECK_FALSE(controls.WireframeContains(controls.WireframeRight + 1.0f, controls.WireframeTop));
+	}
+
+	SECTION("the flat view toggle sits below the wireframe one") {
+		const studio::ViewportDirectionControls controls =
+			ResolveViewportDirectionControls(100.0f, 50.0f, 800.0f, 1.0f);
+		CHECK(controls.FlatTop > controls.WireframeBottom);
+		CHECK(controls.FlatContains(controls.CentreX, controls.FlatTop + 24.0f));
+		CHECK_FALSE(controls.FlatContains(controls.CentreX, controls.FlatTop + 25.0f));
+		CHECK_FALSE(controls.FlatContains(controls.CentreX, controls.WireframeBottom));
+	}
+
+	SECTION("a flat view keeps what it looks at, from every side and back") {
+		using namespace engine;
+		using studio::ViewportSide;
+		constexpr float FOV = 1.0f;
+		const core::CFrame start(core::Vector3{3, 4, 5}, core::CFrame::Angles(-0.4f, 0.7f, 0).Rotation());
+		const core::Vector3 aimed = start.Position + start.LookVector() * 12.0f;
+		studio::ViewportFlatness flatness;
+		scene::Camera lens;
+		lens.FieldOfViewRadians = FOV;
+		core::CFrame pose = start;
+
+		// A view that is not flat changes nothing.
+		flatness.Apply(lens, 200.0f);
+		CHECK(lens.Projection == scene::CameraProjection::Perspective);
+		CHECK(flatness.Eye(pose, 200.0f).Position == pose.Position);
+		flatness.Leave(pose, FOV);
+		CHECK(pose.Position == start.Position);
+
+		const auto across = [&](const core::CFrame &eye, const scene::Camera &through) {
+			const glm::mat4 matrix = scene::ResolveCamera(eye, through, 1.5f).ViewProjection;
+			const core::Vector3 side = aimed + eye.RightVector() * 2.0f;
+			const glm::vec4 clip = matrix * glm::vec4(side.X, side.Y, side.Z, 1);
+			return glm::vec3(clip) / clip.w;
+		};
+		const glm::vec3 before = across(pose, lens);
+		flatness.Enter(pose, 12.0f, FOV);
+		CHECK((pose.Position - aimed).Magnitude() < 1e-4f);
+		flatness.Apply(lens, 200.0f);
+		CHECK(lens.Projection == scene::CameraProjection::Orthographic);
+		CHECK(scene::ValidLens(lens));
+		const glm::vec3 after = across(flatness.Eye(pose, 200.0f), lens);
+		CHECK(after.x == Catch::Approx(before.x).epsilon(1e-3));
+		CHECK(after.y == Catch::Approx(before.y).margin(1e-3));
+		// As much is drawn behind the point as in front of it.
+		CHECK(after.z == Catch::Approx(0.5f).margin(1e-2));
+
+		struct Side {
+			ViewportSide From;
+			core::Vector3 Look, Up;
+		};
+		const std::array SIDES{
+			Side{ViewportSide::Top, {0, -1, 0}, {0, 0, -1}},
+			Side{ViewportSide::Bottom, {0, 1, 0}, {0, 0, 1}},
+			Side{ViewportSide::Front, {0, 0, 1}, {0, 1, 0}},
+			Side{ViewportSide::Back, {0, 0, -1}, {0, 1, 0}},
+			Side{ViewportSide::Left, {1, 0, 0}, {0, 1, 0}},
+			Side{ViewportSide::Right, {-1, 0, 0}, {0, 1, 0}},
+			Side{ViewportSide::Isometric, core::Vector3{-1, -1, -1}.Unit(), core::Vector3{-1, 2, -1}.Unit()},
+		};
+		for (const Side &side : SIDES) {
+			CAPTURE(static_cast<int>(side.From));
+			const studio::ViewportCameraPose faced = studio::FaceSide(aimed, side.From);
+			CHECK((faced.Frame.LookVector() - side.Look).Magnitude() < 1e-4f);
+			CHECK((faced.Frame.UpVector() - side.Up).Magnitude() < 1e-4f);
+			CHECK((faced.Frame.Position - aimed).Magnitude() < 1e-4f);
+		}
+
+		const float height = flatness.Height;
+		flatness.Zoom(1.0f);
+		CHECK(flatness.Height < height);
+		flatness.Zoom(-1.0f);
+		CHECK(flatness.Height == Catch::Approx(height));
+		flatness.Leave(pose, FOV);
+		CHECK((pose.Position - start.Position).Magnitude() < 1e-3f);
 	}
 
 	SECTION("wireframe toggle follows Studio interface scale") {
@@ -4398,12 +4533,12 @@ TEST_CASE(
 		const auto right = studio::ViewportCameraProbe::Projection(editor, 1);
 		CHECK(left.CameraFrame.Position == first.Position);
 		CHECK(right.CameraFrame.Position == second.Position);
-		CHECK(left.FieldOfViewRadians == 0.7f);
-		CHECK(right.FieldOfViewRadians == 1.1f);
-		CHECK(left.Near == 0.25f);
-		CHECK(right.Near == 0.5f);
-		CHECK(left.Far == 200.0f);
-		CHECK(right.Far == 400.0f);
+		CHECK(left.Lens.FieldOfViewRadians == 0.7f);
+		CHECK(right.Lens.FieldOfViewRadians == 1.1f);
+		CHECK(left.Lens.NearPlane == 0.25f);
+		CHECK(right.Lens.NearPlane == 0.5f);
+		CHECK(left.Lens.FarPlane == 200.0f);
+		CHECK(right.Lens.FarPlane == 400.0f);
 
 		editor.Universe->Enter(world, [&](ecs::Store &store) {
 			const auto workspace = scene::InstallServices(store);
@@ -4444,17 +4579,13 @@ TEST_CASE(
 			gui::Router router;
 			const auto route = [&](const studio::PanelProjection &panel,
 								   const core::CFrame *geometry = nullptr) {
-				scene::Camera camera;
-				camera.FieldOfViewRadians = panel.FieldOfViewRadians;
-				camera.NearPlane = panel.Near;
-				camera.FarPlane = panel.Far;
 				return render::RouteGuiPointer(
 					store,
 					list,
 					screen,
 					router,
 					pointer,
-					&camera,
+					&panel.Lens,
 					&panel.CameraFrame,
 					panel.RenderSize.x / panel.RenderSize.y,
 					geometry

@@ -38,6 +38,7 @@
 #include <engine/script/Signals.hpp>
 #include <engine/script/Tasks.hpp>
 #include <engine/script/Tweens.hpp>
+#include <engine/script/VirtualDeviceService.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -818,6 +819,57 @@ namespace engine::script {
 		// neutral instance methods are installed flat on every instance, so a
 		// `Play` there would claim the name for every part in the world.
 		virtual void ReturnTween(ecs::Entity tween) = 0;
+
+		// --- virtual devices -------------------------------------------------
+		//
+		// What `VirtualDeviceService.cpp` needs from the runtime it serves. An
+		// adapter that has no devices keeps the answers here, which refuse.
+
+		// The device or definition handle this call was made on.
+		virtual VirtualDeviceHandle Device() const {
+			return {};
+		}
+
+		// The runtime's device callbacks and its place in the registry's transitions.
+		virtual VirtualDeviceHost &Devices();
+
+		// One handle, wrapped as `ReturnTween` wraps an entity.
+		virtual void ReturnDevice(const VirtualDeviceHandle &) {
+			Raise("virtual devices are not supported by this adapter");
+		}
+
+		// A list of handles.
+		virtual void ReturnDevices(std::span<const VirtualDeviceHandle>) {
+			Raise("virtual devices are not supported by this adapter");
+		}
+
+		// A value whose tables a script cannot change, at any depth.
+		virtual void ReturnFrozen(const ScriptValue &) {
+			Raise("frozen values are not supported by this adapter");
+		}
+
+		// A retained callback, as the function it is.
+		virtual void ReturnCallback(CallbackRef) {
+			Raise("callbacks are not supported by this adapter");
+		}
+
+		// Whether anything is connected, so that arguments nobody reads are never built.
+		virtual bool Listening(SignalKind, ecs::Entity) const {
+			return false;
+		}
+
+		// Fires a device signal. Tables among the arguments are frozen.
+		//
+		// @param alive An entity that has to live for the next handler to run, or null.
+		// @return The first handler error, or empty.
+		virtual std::string
+		DispatchDevice(SignalKind, ecs::Entity, std::span<const VirtualDeviceArgument>, ecs::Entity alive) {
+			(void)alive;
+			return {};
+		}
+
+		// Drops every connection on a device that has gone.
+		virtual void ForgetDevice(ecs::Entity) {}
 
 		// The shared value tree, as the language's own value.
 		//

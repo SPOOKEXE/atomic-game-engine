@@ -2,24 +2,40 @@
 
 ## Status
 
-This document describes future work. It extends the current SDL translator,
-world input resources, script services, client intent path, Studio keybinds,
-replication input channel, and recording tools. It does not claim that named
-game actions, touch layouts, input profiles, local multiplayer, pen input, or
-XR input exist today. Raw touch exists: `input::Translator` records fingers and
-their gestures in `scene::TouchState`, `UserInputService` fires the touch
-signals, and the default `ControlModule` builds a script-owned thumbstick and
-jump button (see [player scripts](characters/player-scripts.md#touch-and-click-to-move)). General scripted devices and external tracking ingress
-are specified in the [VirtualDeviceService plan](virtual-device-service.md)
-and are also future work.
+Built in v0.28.0, as the [guide](../engine/INPUT_ACTIONS.md) describes it: normalized
+devices (`input::DeviceAdapter`), action maps with their compiler, evaluator, contexts,
+consumption, profiles, rebinding, accessibility and up to eight local players
+(`mono.engine/inputactions`), `InputActionService` in Luau and JavaScript, the default
+character and camera controls on named actions, the on-screen controls as a virtual
+source, the client's controls page and Studio's Input Actions panel. Scripted devices,
+their transports and script automation are the
+[VirtualDeviceService plan](virtual-device-service.md)'s, built as
+[virtual devices](../engine/VIRTUAL_DEVICES.md) and
+[automation](../engine/AUTOMATION.md).
 
-The first production target is deliberately smaller than the complete device
-matrix: keyboard, mouse, and mapped gamepads feeding named and typed actions,
-with deterministic fixed-tick samples, rebinding, context stacks, accessibility
-transforms, character intent, scripting parity, Studio authoring, and useful
-latency diagnostics. Touch follows on the same action path. Pen and XR add new
-physical control kinds only after the action model has proved it can carry
-them.
+Where the two differ, the guide and the code are right and this text is the design they
+came from. The names that changed: `InputActionService` is one service rather than a
+root under `UserInputService`, a project's map is an `InputActionMap` instance with a
+JSON `Value` rather than a binary asset, and a person's profile is JSON as well.
+
+Not built, by the section that asks for it:
+
+| Section | What is missing | Why |
+|---|---|---|
+| Touch | an authored `TouchLayout` with its editor and previews, `ContextActionService` touch buttons, gestures as controls of an action | The engine's thumbstick and jump button are controls that actions bind, and gestures stay `UserInputService` signals. A layout needs a screen editor of its own |
+| Pen, XR and tracked sources | every adapter | Out of the first scope. `Pose` actions and their validity work from a virtual source |
+| Action declaration | `SimulationUse`, `DefaultValue` and `NetworkPolicy` | Every action has both views and rests at zero, and only `CharacterIntent` is sent, so nothing would read them |
+| Processors | screen-density normalization and smoothing | No action in the engine needs either yet |
+| Interactions | slow press | `Hold` and `Release` cover what the engine binds |
+| Accessibility | touch target sizes | They need touch layouts. Sticky modifiers and a time for chords are each player's own settings, and a one-handed scheme is a context of the map, as the guide shows |
+| Device output | rumble and trigger effects | A device says whether it can rumble. Nothing sends an effect |
+| Local multiplayer | a second character on one client, a map's own `Join` action, a pad's player kept across a restart | One `LocalPlayer` for each client is a limit of the engine and not of input. Up to eight local players have their own devices, contexts, profiles and actions, `DeviceActivated` says who wants in, and a pad unplugged during a session comes back to its player |
+| User profile | overrides and calibration for one model of pad | A player's changes hold for every pad they use |
+| Script API and names | translated display names | `DisplayName` is shown as it is written |
+| Studio tools | conflicts as a matrix by scheme, a source diff, playing a saved physical fixture | Conflicts are a list with both sides, the source is one JSON text, and **test** presses a binding |
+| Recording levels | files of an action trace or a physical trace | A recording holds the accepted character intent, and Studio's trace is a ring in memory |
+| End-to-end latency | anything after the tick sample | Not measured: when the result reaches the display, the server or a correction. The trace and `just input-bench` give p50, p95, p99 and worst from an event to its tick and to that tick's end |
+| Controller coverage | any check on hardware | No physical controller and no Windows or macOS run was checked. The tests use synthetic SDL events on Linux, and only a person with the devices can check the rest |
 
 ## Product goal
 

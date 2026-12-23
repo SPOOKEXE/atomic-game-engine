@@ -1,18 +1,22 @@
 --!strict
 -- The default control policy. It runs on the local player's client, bound at
--- `Enum.RenderPriority.Input`, and turns keys, sticks and touches into the
--- local character's move request: WASD, the arrows and the left stick walk
--- relative to the camera through `Player:Move(direction, true)`, and Space or
--- the A button holds `Humanoid.Jump`. The engine sends that to the authority.
--- Losing window focus stops the character. Disabled, it sends neutral input
--- once and then nothing.
+-- `Enum.RenderPriority.Input`, and turns the `Move` and `Jump` input actions into
+-- the local character's move request, relative to the camera, through
+-- `Player:Move(direction, true)` and `Humanoid.Jump`. The engine sends that to the
+-- authority. Losing window focus stops the character. Disabled, it sends neutral
+-- input once and then nothing.
+--
+-- What asks for the actions is the input map's to say (WASD, the arrows, the left
+-- stick, Space and the A button by default), so a game's own map and a player's
+-- rebinding both reach the character. See docs/engine/INPUT_ACTIONS.md.
 --
 -- Touch: on a touch screen, or after the first touch, it builds a ScreenGui
 -- named TouchGui in the player's PlayerGui. A thumb landing in the walking
 -- corner (the lower left; the bottom of an upright screen), outside any GUI
 -- button, walks; every other finger is the camera's. JumpButton holds jump while
 -- a finger is on it. Both sit inside the device's safe area. A game restyles them
--- by editing the TouchGui instances.
+-- by editing the TouchGui instances. They ask for the same two actions, through the
+-- controls `virtual/TouchControls/Main/Thumbstick` and `.../Jump`.
 --
 -- Movement modes, from the local player's settings:
 --   DevTouchMovementMode     UserChoice and DynamicThumbstick put the stick
@@ -34,11 +38,10 @@
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
+local InputActionService = game:GetService("InputActionService")
 
 local ControlModule = {}
 
--- Sticks below this read as centred.
-local STICK_DEADZONE = 0.2
 -- How far, in pixels, the thumb travels from the stick's centre for full speed.
 local THUMBSTICK_RADIUS = 60
 -- The fixed stick's gap from the screen's corner, in pixels.
@@ -65,23 +68,13 @@ local thumbKnob: Frame? = nil
 local jumpButton: TextButton? = nil
 local thumbTouch: InputObject? = nil
 local thumbOrigin = Vector2.new()
-local thumbMove = Vector3.zero
+-- The on-screen controls as an input device, once a finger may use them.
+local touchControls: number? = nil
 local jumpTouches: { [InputObject]: boolean } = {}
 
 -- Click-to-move state: the target in world space, and when the mouse went down.
 local clickTarget: Vector3? = nil
 local clickStarted = 0
-
-local KEYS: { { key: EnumItem, move: Vector3 } } = {
-	{ key = Enum.KeyCode.W, move = Vector3.new(0, 0, -1) },
-	{ key = Enum.KeyCode.Up, move = Vector3.new(0, 0, -1) },
-	{ key = Enum.KeyCode.S, move = Vector3.new(0, 0, 1) },
-	{ key = Enum.KeyCode.Down, move = Vector3.new(0, 0, 1) },
-	{ key = Enum.KeyCode.A, move = Vector3.new(-1, 0, 0) },
-	{ key = Enum.KeyCode.Left, move = Vector3.new(-1, 0, 0) },
-	{ key = Enum.KeyCode.D, move = Vector3.new(1, 0, 0) },
-	{ key = Enum.KeyCode.Right, move = Vector3.new(1, 0, 0) },
-}
 
 local function localPlayer(): Player?
 	return Players.LocalPlayer :: Player?
@@ -112,37 +105,9 @@ local function modes(): (typeof(Enum.DevTouchMovementMode.UserChoice), typeof(En
 	return player.DevTouchMovementMode, player.DevComputerMovementMode
 end
 
-local function activeGamepad(): EnumItem?
-	local pads = UserInputService:GetConnectedGamepads()
-	local last = UserInputService:GetLastInputType()
-	for _, pad in pads do
-		if pad == last then
-			return pad
-		end
-	end
-	return pads[1]
-end
-
--- The left stick as a camera-relative move, and whether A is held.
-local function gamepad(): (Vector3, boolean)
-	local pad = activeGamepad()
-	if pad == nil then
-		return Vector3.zero, false
-	end
-	local move = Vector3.zero
-	local jump = false
-	for _, input in UserInputService:GetGamepadState(pad :: any) do
-		if input.KeyCode == Enum.KeyCode.Thumbstick1 then
-			-- The stick reads down as positive, which is backward.
-			local stick = Vector3.new(input.Position.X, 0, input.Position.Y)
-			if stick.Magnitude >= STICK_DEADZONE then
-				move = stick
-			end
-		elseif input.KeyCode == Enum.KeyCode.ButtonA then
-			jump = true
-		end
-	end
-	return move, jump
+-- Whether a control path is a key or a mouse button's.
+local function isComputerControl(path: string): boolean
+	return string.find(path, "^keyboard/") ~= nil or string.find(path, "^mouse/") ~= nil
 end
 
 local function setJump(player: Player, held: boolean)
@@ -157,6 +122,17 @@ local function setJump(player: Player, held: boolean)
 end
 
 -- --- touch controls ------------------------------------------------------------
+
+-- Moves an on-screen control: "Thumbstick", up and right positive, or "Jump".
+local function setTouchControl(field: string, value: Vector2 | boolean)
+	if touchControls == nil then
+		touchControls = InputActionService:OpenControls("TouchControls", "Main", {
+			Thumbstick = "Vector2",
+			Jump = "Boolean",
+		})
+	end
+	InputActionService:SetControl(touchControls :: number, field, value)
+end
 
 local function screenSize(): Vector2
 	local camera = workspace.CurrentCamera :: Camera?
@@ -221,7 +197,9 @@ end
 
 local function releaseThumb()
 	thumbTouch = nil
-	thumbMove = Vector3.zero
+	if touchControls ~= nil then
+		setTouchControl("Thumbstick", Vector2.new())
+	end
 	local touchMode = modes()
 	if touchMode == Enum.DevTouchMovementMode.Thumbstick then
 		placeThumb(fixedOrigin(), Vector2.new())
@@ -386,6 +364,7 @@ local function onTouchStarted(input: InputObject, processed: boolean)
 	local point = Vector2.new(input.Position.X, input.Position.Y)
 	if touchControlsActive() and inside(jumpButton, point) then
 		jumpTouches[input] = true
+		setTouchControl("Jump", true)
 		return
 	end
 	if processed or thumbTouch ~= nil or not touchControlsActive() then
@@ -422,12 +401,16 @@ local function onTouchMoved(input: InputObject, _processed: boolean)
 		offset = offset.Unit * THUMBSTICK_RADIUS
 	end
 	placeThumb(thumbOrigin, offset)
-	local stick = Vector3.new(offset.X, 0, offset.Y) / THUMBSTICK_RADIUS
-	thumbMove = if stick.Magnitude >= STICK_DEADZONE then stick else Vector3.zero
+	setTouchControl("Thumbstick", Vector2.new(offset.X, -offset.Y) / THUMBSTICK_RADIUS)
 end
 
 local function onTouchEnded(input: InputObject, _processed: boolean)
-	jumpTouches[input] = nil
+	if jumpTouches[input] then
+		jumpTouches[input] = nil
+		if next(jumpTouches) == nil then
+			setTouchControl("Jump", false)
+		end
+	end
 	if input == thumbTouch then
 		releaseThumb()
 	end
@@ -479,26 +462,21 @@ local function step(_delta: number)
 	local move = Vector3.zero
 	local jump = false
 	if focused then
-		if computerMode ~= Enum.DevComputerMovementMode.Scriptable then
-			for _, binding in KEYS do
-				if UserInputService:IsKeyDown(binding.key :: any) then
-					move += binding.move
-				end
-			end
-			jump = UserInputService:IsKeyDown(Enum.KeyCode.Space)
+		local scriptable = computerMode == Enum.DevComputerMovementMode.Scriptable
+		if not (scriptable and isComputerControl(InputActionService:GetActionState("Move").Control)) then
+			local steer = InputActionService:GetActionValue("Move") :: Vector2
+			move = Vector3.new(steer.X, 0, -steer.Y)
 		end
-		local stick, button = gamepad()
-		move += stick
-		jump = jump or button
-		move += thumbMove
-		jump = jump or next(jumpTouches) ~= nil
+		if not (scriptable and isComputerControl(InputActionService:GetActionState("Jump").Control)) then
+			jump = InputActionService:GetActionValue("Jump") :: boolean
+		end
 		for _, source in sources do
 			local extra, wantsJump = source()
 			move += extra
 			jump = jump or wantsJump
 		end
 	end
-	-- Two keys at once are not faster than one.
+	-- A source and the player together are not faster than one.
 	if move.Magnitude > 1 then
 		move = move.Unit
 	end
@@ -561,6 +539,9 @@ function ControlModule:Disable()
 	table.clear(connections)
 	releaseThumb()
 	table.clear(jumpTouches)
+	if touchControls ~= nil then
+		InputActionService:ReleaseControls(touchControls :: number)
+	end
 	clickTarget = nil
 	if touchGui ~= nil then
 		touchGui.Enabled = false
