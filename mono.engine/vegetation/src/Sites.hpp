@@ -33,6 +33,7 @@ namespace engine::vegetation {
 
 	// The ground of a world at one moment, for a worker to keep.
 	struct GeneratedGround {
+		// arch-waiver ecs-copy: a worker places plants from it while the world goes on.
 		scene::Terrain Recipe;
 		// Set when the ground is smooth. Digging and filling are in it.
 		std::optional<scene::TerrainSnapshot> Smooth;
