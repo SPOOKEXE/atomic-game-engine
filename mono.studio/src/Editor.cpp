@@ -1361,6 +1361,7 @@ namespace studio {
 		for (const engine::core::Name texture : remainingPreviewTextures)
 			ReleaseRetiredProceduralPreviewTexture(texture);
 		Renderer.Shutdown();
+		PlayedInput->Rumble.Stop();
 		for (SDL_Gamepad *gamepad : PlayedInput->Gamepads)
 			SDL_CloseGamepad(gamepad);
 		PlayedInput->Gamepads.clear();

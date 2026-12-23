@@ -402,6 +402,22 @@ namespace studio {
 		return drove;
 	}
 
+	void Editor::DriveRumble() {
+		// The panel being played. Every other world lost its focus, which ended its
+		// effects.
+		const size_t panel = PlayedInput->FingerViewport;
+		const WorldId world = panel <= Extras.size() ? ViewportWorld(panel) : WorldId{};
+		engine::inputactions::RumbleOrder order;
+		if (world.IsValid()) {
+			Universe->Enter(world, [&](engine::ecs::Store &store) {
+				if (const auto *actions = engine::inputactions::ActionsOf(std::as_const(store));
+					actions != nullptr)
+					order = actions->Rumble();
+			});
+		}
+		PlayedInput->Rumble.Drive(PlayedInput->Translator.Devices(), order, SDL_GetTicksNS());
+	}
+
 	void Editor::ReleaseViewportInput() {
 		for (WorldRun &run : Runs) {
 			for (const std::unique_ptr<PlayLink> &link : run.Links) {
