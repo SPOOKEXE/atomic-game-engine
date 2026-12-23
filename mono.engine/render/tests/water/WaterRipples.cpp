@@ -335,4 +335,34 @@ TEST_CASE("a lake shows its wind and one unbroken path of sun", "[render][gpu][w
 		INFO((image == &light ? "light" : "strong") << " wind");
 		CHECK(darkest > brightest * 0.5);
 	}
+
+	// Through a long lens gusts far off are thinner than a row. They must have run together
+	// there: turning the eye by parts of a pixel changes next to nothing at the horizon.
+	store.GetMutable<scene::WaterBody>(lake)->Size = {3000, 20, 3000};
+	view.Camera.FarPlane = 6000;
+	view.Camera.FieldOfViewRadians = 0.2094f;
+	constexpr int TURNS = 8;
+	constexpr float PIXEL = 0.2094f / HEIGHT;
+	std::vector<test::CapturedImage> turned;
+	for (int turn = 0; turn < TURNS; ++turn) {
+		const float pitch = -0.0349f + PIXEL * (float(turn * 3 % TURNS) / TURNS - 0.5f);
+		view.CameraFrame = core::CFrame::LookAt({0, 1.7f, 0}, {0, 1.7f + std::sin(pitch), -std::cos(pitch)});
+		turned.push_back(take(4, 10, "ripples-turned-" + std::to_string(turn)));
+	}
+	// The horizon is a third down. The rows after the edge itself.
+	double change = 0;
+	constexpr uint32_t TOP = HEIGHT / 3 + 4, UNDER = TOP + HEIGHT / 9;
+	for (uint32_t y = TOP; y < UNDER; ++y)
+		for (uint32_t x = 0; x < WIDTH; ++x) {
+			double sum = 0, squares = 0;
+			for (const auto &image : turned) {
+				const double value = bright(image, x, y) / 3.0;
+				sum += value;
+				squares += value * value;
+			}
+			change += std::sqrt(std::max(squares / TURNS - sum * sum / TURNS / TURNS, 0.0));
+		}
+	change /= double(UNDER - TOP) * WIDTH;
+	INFO("a pixel changes by " << change << " of 255");
+	CHECK(change < 3.0);
 }

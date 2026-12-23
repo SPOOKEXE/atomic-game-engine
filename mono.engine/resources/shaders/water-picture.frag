@@ -51,13 +51,14 @@ void main() {
 	vec3 toEye = view.Row.Eye.xyz - inWorld;
 	float distance_ = length(toEye);
 	vec3 eye = toEye / max(distance_, 1e-4);
-	float footprint = WaterFootprint(distance_, eye);
+	float footprint = WaterFootprint(distance_, eye), rippled = WaterRippleFootprint(distance_, eye);
 
-	WaterSurface wave = WaterWaves(inRest, int(body.Row.Flow.w), inWater.x, footprint);
+	vec4 grain = WaterGrain(distance_, eye, footprint);
+	WaterSurface wave = WaterWaves(inRest, int(body.Row.Flow.w), inWater.x, grain);
 	vec3 waveNormal = WaterWaveNormal(inNormal, wave.Normal);
 	bool under = dot(waveNormal, eye) < 0.0 && view.Row.Eye.y < inWorld.y + 0.02;
 	vec3 normal = WaterMicroNormal(inWorld, waveNormal, inFlow.xz, body.Row.Wind.xy, view.Row.Images.y,
-		view.Row.Eye.w, footprint, body.Row.Look.z * (1.0 + inFlow.w * 2.0));
+		view.Row.Eye.w, rippled, body.Row.Look.z * (1.0 + inFlow.w * 2.0));
 
 	vec3 toSun = -normalize(view.Row.Sun.xyz);
 	vec3 sunlight = WaterSunlight(inWorld, toSun);
@@ -80,13 +81,12 @@ void main() {
 		float stirred = WaterStirred(footprint);
 		// These two are the main surface's.
 		// The ripples a pixel cannot hold, on top of what else is in it.
-		float ripples = WaterMicroSpread(inWorld.xz, body.Row.Wind.xy, view.Row.Eye.w, footprint,
+		float ripples = WaterMicroSpread(inWorld.xz, body.Row.Wind.xy, view.Row.Eye.w, rippled,
 			body.Row.Look.z * (1.0 + inFlow.w * 2.0));
 		float spread = clamp(0.03 + 0.25 * body.Row.Look.y + 0.05 * sqrt(footprint) + 0.06 * stirred, 0.0, 0.18);
 		spread = min(sqrt(spread * spread + 0.5 * ripples * ripples), 0.3);
-		float roughness =
-			clamp(body.Row.Look.y + 0.02 * sqrt(footprint) + inFlow.w * 0.25 + 0.15 * stirred, 0.03, 0.6);
-		roughness = sqrt(sqrt(roughness * roughness * roughness * roughness + ripples * ripples));
+		float roughness = WaterRoughness(inFlow.w, footprint, stirred,
+			ripples * ripples + WaterLostSlope(int(body.Row.Flow.w), inWater.x, grain));
 		float lit = max(dot(normal, eye), 0.03);
 		float fresnel = WaterFresnel(lit, spread);
 

@@ -50,6 +50,9 @@ not count. For them every thing is as far away as a lens of 70 degrees would sta
 show the same height: 0.71 times `OrthographicSize`. `BillboardGui.CurrentDistance`
 reads that number too.
 
+Water is as fine as the size of the picture asks for, wherever the camera stands. A
+picture that starts in the water is tinted where it does.
+
 What hides what, fog and the near and far planes use the place of the camera.
 
 ## Frames
