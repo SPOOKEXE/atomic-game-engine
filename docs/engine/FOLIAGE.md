@@ -160,7 +160,8 @@ the feet turns about its root, away from them, and one right under them is press
 down. What they leave stands up again over about a second. At most 16 characters
 bend the plants of a view, the nearest within 60 metres of the camera, and the last
 of them do so faintly, so none stops with a jump. Feet above the plant, or a floor
-below it, do nothing. This is the picture's alone: it is worked out for each view on
+below it, do nothing. An impostor does not bend, so a plant stands upright by the
+distance at which it begins to fade into one. This is the picture's alone: it is worked out for each view on
 the graphics device, and the world, its saves and other machines never hear of it.
 A script that asks for a plant's place gets the one it grew in.
 
