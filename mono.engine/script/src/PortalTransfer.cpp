@@ -2411,7 +2411,11 @@ namespace engine::script {
 			decision.Body.Generation == 0 || decision.Baseline.empty() ||
 			assets::Hasher::Of(decision.Baseline) != decision.Receipt.Fence.BaselineHash)
 			return false;
-		if (decision.Body.Key.Low == std::numeric_limits<uint64_t>::max() ||
+		if (decision.Body.Key.Low == std::numeric_limits<uint64_t>::max()) return false;
+		// A body keeps the key of the world that named it first. Only a key of this
+		// world's own namespace could be given again.
+		const auto *names = store.Resource<scene::BodyIdentityAuthority>();
+		if (names != nullptr && names->Namespace == decision.Body.Key.High &&
 			!scene::ConfigureBodyIdentityAuthority(store, decision.Body.Key.High, decision.Body.Key.Low + 1))
 			return false;
 		for (const auto &record : state->Out)

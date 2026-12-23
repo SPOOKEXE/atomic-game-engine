@@ -189,6 +189,7 @@ TEST_CASE("bulk prerequisites share a reliable route apart from controls", "[rep
 	CHECK(QuicRouteFor(MessageKind::Schemas).Channel == QuicRouteFor(MessageKind::SnapshotChunk).Channel);
 	CHECK(QuicRouteFor(MessageKind::Structure).Reliable);
 	CHECK(QuicRouteFor(MessageKind::Input).Reliable);
+	CHECK_FALSE(QuicRouteFor(MessageKind::InputsAgain).Reliable);
 
 	// And the one whose loss is covered by the next one arriving does not go on
 	// a stream at all.
@@ -295,6 +296,52 @@ TEST_CASE("an input reaches the server over QUIC", "[replication][quic]") {
 	REQUIRE(inputs[0].Inputs.size() == 1);
 	CHECK(inputs[0].Inputs[0].Tick == 7);
 	CHECK(Text(inputs[0].Inputs[0].Bytes) == "jump");
+}
+
+TEST_CASE("an input leaves in its own tick, and no answer goes ahead of it", "[replication][quic]") {
+	RegisterTypes();
+	double now = 0.0;
+	uint64_t tick = 0;
+	auto ends = MakeLoopbackTransport(2);
+	Listener server(*ends[0], ListenerSettings{});
+	server.Authority().Replicate(Name("endtoend_test.Spot"));
+	Connector client(*ends[1], ends[0]->Local(), now);
+	Store world{"server"};
+	Store copy{"client"};
+	const Entity spot = world.Create();
+	size_t used = 0;
+	const auto step = [&](bool submit) {
+		tick++;
+		now = static_cast<double>(tick) / 60.0;
+		server.Poll(now);
+		for (const auto &submission : server.Inputs())
+			used += submission.Inputs.size();
+		server.ClearInputs();
+		// News every tick, so every tick has an answer.
+		world.Set(spot, Spot{static_cast<float>(tick), 0.0f});
+		server.Publish(world, tick, now);
+		server.Advance(now);
+		world.ClearChanges();
+		const uint64_t before = client.LinkStats().PacketsSent;
+		client.Poll(copy, now);
+		if (submit) {
+			// While BBR keeps the window small, an answer sent here takes the room
+			// that the input needs.
+			CHECK(client.LinkStats().PacketsSent == before);
+			REQUIRE(client.Submit(tick, std::array{std::byte{1}, std::byte{2}}, now));
+		}
+		client.Advance(now);
+		if (submit) CHECK(client.LinkStats().PacketsSent > before);
+	};
+	for (int wait = 0; wait < 600 && !client.Joined(); wait++)
+		step(false);
+	REQUIRE(client.Joined());
+	REQUIRE(client.Wire() == WireKind::Quic);
+	for (int count = 1; count <= 120; count++) {
+		step(true);
+		// All but the one that has just left.
+		CHECK(used == static_cast<size_t>(count) - 1);
+	}
 }
 
 TEST_CASE("a user message crosses over QUIC", "[replication][quic]") {

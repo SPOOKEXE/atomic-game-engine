@@ -175,6 +175,39 @@ TEST_CASE("a water grid is fine by the eye and reaches the shore", "[render][wat
 	CHECK(std::fabs(row.Stretch.x * std::expm1(row.Stretch.y) - OCEAN_REACH_METRES) < 4.0f);
 }
 
+TEST_CASE("a flat camera has its water grid under the picture", "[render][water]") {
+	scene::Camera lens;
+	lens.FarPlane = 6000.0f;
+	const Vector3 eye{3.0f, 40.0f, 900.0f};
+	const auto matrix = [&](const core::CFrame &frame) {
+		return scene::ResolveCamera(frame, lens, 1.6f).ViewProjection;
+	};
+	core::CFrame frame = core::CFrame::LookAt(eye, {3.0f, 0.0f, 0.0f});
+	CHECK(HasEye(matrix(frame)));
+	CHECK(WaterEye(matrix(frame), eye, 2.0f, false) == eye);
+	lens.OrthographicSize = 24.0f;
+	const core::AABB sea{{-1e9f, -20.0f, -1e9f}, {1e9f, 1.0f, 1e9f}};
+	for (const auto projection : {scene::CameraProjection::Orthographic, scene::CameraProjection::Oblique}) {
+		lens.Projection = projection;
+		for (const float slope : {20.0f, 45.0f, 90.0f})
+			for (const float away : {50.0f, 2000.0f}) {
+				INFO(slope << " degrees down from " << away);
+				const float turn = slope * 0.01745329f;
+				const Vector3 at{70.0f, std::sin(turn) * away, std::cos(turn) * away};
+				const Vector3 up = slope < 89.0f ? Vector3{0, 1, 0} : Vector3{0, 0, -1};
+				frame = core::CFrame::LookAt(at, {70.0f, 0.0f, 0.0f}, up);
+				lens.ObliqueDistance = away;
+				CHECK_FALSE(HasEye(matrix(frame)));
+				const Vector3 far = scene::ViewerOf(frame, lens).Position;
+				const Vector3 over = WaterEye(matrix(frame), far, 0.0f, true);
+				CHECK(std::hypot(over.X - 70.0f, over.Z) < 0.5f);
+				CHECK(over.Y > 5.0f);
+				CHECK(over.Y < 18.0f);
+				CHECK(WaterInView(sea, matrix(frame), far, true));
+			}
+	}
+}
+
 TEST_CASE("a river knows the still water its ends run into", "[render][water]") {
 	water::WaterField field;
 	std::vector<WaterDraw> bodies;

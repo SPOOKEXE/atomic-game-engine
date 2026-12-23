@@ -24,6 +24,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -86,7 +87,8 @@ void main() {
 		CameraDepthAt(inputs.Inverse, inputs.CameraDepth, inputs.Lens.xy, inputs.Lens.z, at.xy, at.w),
 		dot(inputs.CameraDepth, vec4(WorldAtHardwareDepth(inputs.FloatInverse, at.xy, at.w), 1.0)), 0.0, 0.0);
 	results.Values[row + 3u] = vec4(PixelDirection(inputs.Inverse, inputs.CameraDepth, inputs.Lens.xy, at.xy), 0.0);
-	results.Values[row + 4u] = vec4(LensMiddle(inputs.ViewProjection), 0.0, 0.0);
+	results.Values[row + 4u] = vec4(LensMiddle(inputs.ViewProjection),
+		DepthSlack(inputs.Inverse, 0.0, at.xy, at.z), DepthSlack(inputs.Inverse, 1.0 / 65535.0, at.xy, at.z));
 }
 )";
 	}
@@ -268,6 +270,7 @@ TEST_CASE("a pixel's surface is where it was drawn, through every lens", "[rende
 				}
 				const std::vector<glm::vec4> found = Probe(device, pipeline.get(), uniforms);
 				double place = 0.0, placeBefore = 0.0, depth = 0.0, depthBefore = 0.0, turned = 0.0;
+				double uncovered = 0.0, slack = 0.0;
 				for (uint32_t index = 0; index < POINTS; ++index) {
 					const glm::vec4 *row = &found[size_t(index) * ANSWERS];
 					const double real = uniforms.Points[index].z;
@@ -279,6 +282,10 @@ TEST_CASE("a pixel's surface is where it was drawn, through every lens", "[rende
 						turned = std::max(
 							turned, glm::length(glm::dvec3(row[3]) - glm::normalize(places[index] - from))
 						);
+					uncovered = std::max(uncovered, std::abs(double(row[2].x) - real) - double(row[4].z));
+					slack = std::max(slack, double(row[4].z));
+					// An image of 16 bits is 256 times coarser than one of floats is at its far end.
+					if (!flat && away > 1000.0) CHECK(row[4].w > row[4].z * 200.0f);
 					CHECK(glm::length(glm::vec2(row[4]) - glm::vec2(uniforms.Lens)) < 1e-6f);
 				}
 				INFO("place " << place << " m, before " << placeBefore << " m");
@@ -306,8 +313,36 @@ TEST_CASE("a pixel's surface is where it was drawn, through every lens", "[rende
 				if (!flat && !lens.Cut)
 					CHECK(depth < 0.01 + furthest * furthest / double(nearPlane) / double(1 << 24) * 1.5);
 				CHECK(depth < depthBefore * 1.05 + 0.02);
+				// What `DepthSlack` allows for is what is lost, and not much more.
+				INFO("slack " << slack << " m, not covered " << uncovered << " m");
+				CHECK(uncovered < 0.01 + away * 1e-6);
+				if (flat)
+					CHECK(slack == 0.0);
+				else
+					CHECK(slack < 0.01 + furthest * furthest / double(nearPlane) / double(1 << 24) * 2.5);
 			}
 		}
+
+	// With the fine end of the depth at the far plane next to nothing is lost, and the slack
+	// follows by itself.
+	scene::Camera camera;
+	camera.NearPlane = 0.1f, camera.FarPlane = 100'000.0f;
+	glm::mat4 turnedRound{1.0f};
+	turnedRound[2][2] = -1.0f, turnedRound[3][2] = 1.0f;
+	const glm::mat4 reversed = turnedRound * scene::ResolveCamera(eye, camera, 16.0f / 9.0f).ViewProjection;
+	LensUniforms uniforms{
+		.ViewProjection = reversed,
+		.Inverse = ClipToWorld(reversed),
+		.FloatInverse = glm::inverse(reversed),
+		.CameraDepth = {glm::vec3(look), -eye.LookVector().Dot(eye.Position)},
+		.Lens = {LensMiddle(reversed), FarthestDepth(reversed), 0.0f},
+		.Points = {},
+	};
+	uniforms.Points.fill({0.5f, 0.5f, 60'000.0f, 0.0f});
+	const std::vector<glm::vec4> found = Probe(device, pipeline.get(), uniforms);
+	INFO("slack " << found[4].z << " m at 60 km with a reversed depth");
+	CHECK(found[4].z > 0.0f);
+	CHECK(found[4].z < 0.05f);
 }
 
 // Houses two kilometres off on a floor, and their shadows. Moved a kilometre together with the
@@ -407,4 +442,86 @@ TEST_CASE("a shadow far off stays under its house wherever the world lies", "[re
 	CHECK(bands < shadow / 6);
 	CHECK(shifted < shadow / 20);
 	CHECK(both < shadow / 20);
+}
+
+// A roof and a wall a fifth of a metre thick, looked at from further and further off. The slack of
+// a coarse depth moves what is asked for its shadow towards the sun, and must not move it through.
+TEST_CASE("a thin roof and a thin wall keep their shadows far off", "[render][gpu]") {
+	constexpr int WIDTH = 640, HEIGHT = 360;
+	test::FixtureDevice fixture;
+	fixture.Initialise();
+	graph::RenderGraph graph;
+	core::Name offender;
+	const core::Name pipeline("lens-thin");
+	REQUIRE(graph::Build(graph::DefaultPbrDocument(), graph, offender) == graph::PipelineDocumentStatus::Ok);
+	REQUIRE(fixture.Render.SetPipeline(pipeline, graph));
+	SceneTarget target{WIDTH, HEIGHT};
+	std::vector<scene::DrawInstance> rows;
+	const auto box = [&](core::Vector3 at, core::Vector3 half) {
+		scene::DrawInstance row;
+		row.Source = rows.size() + 1;
+		row.Frame.Position = at;
+		row.HalfExtent = half;
+		row.Tint = {0.7f, 0.7f, 0.7f};
+		rows.push_back(row);
+	};
+	box({0, -1, 0}, {60, 1, 60});
+	box({-7, 3.5f, 0}, {6, 0.1f, 6});
+	box({7, 2, 2}, {6, 2, 0.1f});
+	const auto picture = [&](float away, float nearPlane, const std::string &name) {
+		View view;
+		view.World = 9;
+		view.WorldName = core::Name("lens-thin-world");
+		view.Pipeline = pipeline;
+		view.Target = &target;
+		view.OverrideLighting = true;
+		view.Lighting.Direct = {1.6f, 1.6f, 1.6f};
+		view.Lighting.Ambient = {0.15f, 0.15f, 0.15f};
+		view.Lighting.Direction = core::Vector3{-0.2f, -0.8f, -0.5f}.Unit();
+		view.Camera.NearPlane = nearPlane;
+		view.Camera.FarPlane = 20'000.0f;
+		view.Camera.FieldOfViewRadians = 2.0f * std::atan(10.0f / away);
+		// Low enough to see the floor below the roof.
+		view.CameraFrame = core::CFrame::LookAt(
+			core::Vector3{0.0f, 0.3f, 0.95f}.Unit() * away, core::Vector3{0.0f, 1.0f, 0.0f}
+		);
+		view.Instances = rows;
+		OverlayImage overlay;
+		for (int frame = 0; frame < 4; ++frame)
+			REQUIRE(fixture.Render.Render({&view, 1}, overlay, nullptr, true).Submitted);
+		if (const char *folder = std::getenv("TERRAIN_PICTURES"))
+			RequestSceneCapture(fixture.Render, std::filesystem::path(folder) / name, 0);
+		const uint64_t token = RequestSceneCapture(fixture.Render, SceneCaptureRequest{.ViewSlot = 0});
+		REQUIRE(fixture.Render.Render({&view, 1}, overlay, nullptr, true).Submitted);
+		auto taken = TakeSceneCapture(fixture.Render, token);
+		REQUIRE(taken);
+		return std::move(taken->Pixels);
+	};
+	for (const float away : {20.0f, 100.0f, 200.0f, 500.0f, 2000.0f}) {
+		const std::string name = "lens-thin-" + std::to_string(int(away));
+		const auto dark = [](const std::vector<uint8_t> &pixels, size_t at) {
+			return int(pixels[at]) + pixels[at + 1] + pixels[at + 2] < 330;
+		};
+		// A tenth of the way to the near plane leaves the depth nothing to lose.
+		const std::vector<uint8_t> fine = picture(away, away * 0.1f, name + "-fine.bmp");
+		for (const float nearPlane : {0.5f, 0.1f}) {
+			const std::vector<uint8_t> coarse =
+				picture(away, nearPlane, name + (nearPlane < 0.3f ? "-01.bmp" : "-05.bmp"));
+			size_t shadow = 0, leaked = 0, specks = 0;
+			for (size_t at = 0; at < fine.size(); at += 4) {
+				shadow += dark(fine, at);
+				leaked += dark(fine, at) && !dark(coarse, at);
+				specks += !dark(fine, at) && dark(coarse, at);
+			}
+			std::ostringstream said;
+			said << away << " m, near plane " << nearPlane << ": " << shadow << " in shadow, " << leaked
+				 << " leaked, " << specks << " specks";
+			INFO(said.str());
+			if (std::getenv("TERRAIN_PICTURES") != nullptr) WARN(said.str());
+			CHECK(shadow > 5'000);
+			// Two kilometres off a place itself is metres wrong, and so are the edges of a shadow.
+			CHECK(leaked < shadow / (away < 1000.0f ? 50 : 5));
+			CHECK(specks < shadow / (away < 1000.0f ? 50 : 20));
+		}
+	}
 }

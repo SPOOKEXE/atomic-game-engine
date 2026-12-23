@@ -1,9 +1,13 @@
 // Whether two hosts carry more of one busy town than one host does.
 //
-// The town is a row of yards with crates that are thrown up again and again, all awake.
-// It is run whole on one host and cut in the middle over two, the driver and its hosts
-// each a process. The plan stops here if two hosts do not take one and a half times the
-// crates in the time one host needs, so that is the third row.
+// The town is a row of yards, each with 200 crates that are thrown up again and again. A
+// bigger town has more yards, not higher piles, so its work grows with its crates. It is run
+// whole on one host and cut in the middle over two, the driver and its hosts each a process.
+// The plan wants two hosts to take one and a half times the crates in the time one needs, so
+// that is the third row of each three.
+//
+// Hosts on one machine share its cores. `just shard-town-bench` gives every host the same few
+// workers, however many hosts there are, as it is with a machine for each.
 
 #include <engine/core/Clock.hpp>
 #include <engine/core/Paths.hpp>
@@ -36,8 +40,7 @@ namespace shardtown_bench {
 	using core::Vector3;
 	using ecs::Entity;
 
-	// Half of them on each side of the cut.
-	constexpr int YARDS = 16;
+	constexpr int CRATES = 200;
 	constexpr float YARD = 32.0f;
 
 	constexpr const char *THROW = R"(
@@ -47,7 +50,7 @@ game:GetService("RunService").Heartbeat:Connect(function()
 	tick += 1
 	for at, crate in yard:GetChildren() do
 		if crate:IsA("Part") and not crate.Anchored and (tick + at) % 90 == 0 then
-			crate.AssemblyLinearVelocity = Vector3.new(0, 9, 0)
+			crate:SetLinearVelocity(Vector3.new(0, 9, 0))
 		end
 	end
 end)
@@ -70,7 +73,7 @@ end)
 		return part;
 	}
 
-	void Build(ecs::Store &store, int crates) {
+	void Build(ecs::Store &store, int yards) {
 		const Entity workspace = scene::InstallServices(store);
 		const Entity streaming = scene::WorldStreamingServiceOf(store);
 		Put(store, streaming, "CellSize", Vector3{YARD, YARD, YARD});
@@ -80,17 +83,17 @@ end)
 		// Everything runs, with nobody there.
 		const Entity all = store.CreateInstance(scene::StreamingRegionClass(), "all");
 		store.Set(all, scene::Transform{core::CFrame(Vector3{0.0f, 0.0f, 0.0f})});
-		store.Set(all, scene::Bounds{Vector3{YARD * YARDS, YARD * 2.0f, YARD * 2.0f}});
+		store.Set(all, scene::Bounds{Vector3{YARD * static_cast<float>(yards), YARD * 2.0f, YARD * 2.0f}});
 		store.Set(all, scene::StreamingRegion{});
 		(void)store.SetParent(all, workspace);
 		const Name source("throw.luau");
 		script::SourceCache cache;
 		cache.Set(source, THROW);
 		store.SetResource(cache);
-		for (int at = 0; at < YARDS; at++) {
-			const Vector3 middle{(static_cast<float>(at - YARDS / 2) + 0.5f) * YARD, 0.5f, YARD * 0.5f};
+		for (int at = 0; at < yards; at++) {
+			const Vector3 middle{(static_cast<float>(at - yards / 2) + 0.5f) * YARD, 0.5f, YARD * 0.5f};
 			const Entity floor = Block(store, workspace, middle, {YARD - 2.0f, 1.0f, YARD - 2.0f}, true);
-			for (int crate = 0; crate < crates / YARDS; crate++)
+			for (int crate = 0; crate < CRATES; crate++)
 				(void)Block(
 					store,
 					floor,
@@ -109,14 +112,18 @@ end)
 	}
 
 	struct Fleet {
-		Fleet(int hosts, int crates) : Hosts(hosts), Crates(crates) {
+		Fleet(int hosts, int yards) : Hosts(hosts), Yards(yards) {
 			scene::RegisterSceneClasses();
 			(void)script::ScriptClass();
 			const auto game = std::filesystem::temp_directory_path() /
 							  ("bench-shard-town-" + std::to_string(parallel::CurrentProcessId()) + ".agame");
 			world::Universe authored;
+			// The driver keeps the lobby: it starts with at least one world of its own.
+			authored.Enter(authored.Create({.Name = Name("lobby")}), [](ecs::Store &store) {
+				(void)scene::InstallServices(store);
+			});
 			authored.Enter(authored.Create({.Name = Name("Town")}), [&](ecs::Store &store) {
-				Build(store, crates);
+				Build(store, yards);
 			});
 			std::string error;
 			if (!game::SaveGame(authored, Name("town"), game, error)) throw std::runtime_error(error);
@@ -147,17 +154,17 @@ end)
 		}
 
 		const int Hosts;
-		const int Crates;
+		const int Yards;
 		server::Server Driver;
 	};
 
-	void Ticks(int hosts, int crates) {
+	void Ticks(int hosts, int yards) {
 		// Never destroyed, as in ShardTick.cpp.
 		static Fleet *fleet = nullptr;
-		if (fleet == nullptr || fleet->Hosts != hosts || fleet->Crates != crates) {
+		if (fleet == nullptr || fleet->Hosts != hosts || fleet->Yards != yards) {
 			delete fleet;
 			fleet = nullptr;
-			fleet = new Fleet(hosts, crates);
+			fleet = new Fleet(hosts, yards);
 		}
 		for (int tick = 0; tick < 20; tick++)
 			if (!fleet->Tick()) throw std::runtime_error("a tick was not finished");
@@ -165,11 +172,20 @@ end)
 }
 
 BENCH("busy town - 3,200 crates on 1 host", 20) {
-	shardtown_bench::Ticks(1, 3'200);
+	shardtown_bench::Ticks(1, 16);
 }
 BENCH("busy town - 3,200 crates on 2 hosts", 20) {
-	shardtown_bench::Ticks(2, 3'200);
+	shardtown_bench::Ticks(2, 16);
 }
 BENCH("busy town - 4,800 crates on 2 hosts", 20) {
-	shardtown_bench::Ticks(2, 4'800);
+	shardtown_bench::Ticks(2, 24);
+}
+BENCH("busy town - 9,600 crates on 1 host", 20) {
+	shardtown_bench::Ticks(1, 48);
+}
+BENCH("busy town - 9,600 crates on 2 hosts", 20) {
+	shardtown_bench::Ticks(2, 48);
+}
+BENCH("busy town - 14,400 crates on 2 hosts", 20) {
+	shardtown_bench::Ticks(2, 72);
 }
