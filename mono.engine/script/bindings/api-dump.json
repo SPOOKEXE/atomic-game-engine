@@ -4234,6 +4234,7 @@
 			"tags": [],
 			"members": [
 				{"kind":"property","name":"Color","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
+				{"kind":"property","name":"CrownSize","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"From","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Grows","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"HeightBlend","type":"number","writable":true,"valueType":"float","storage":"field"},

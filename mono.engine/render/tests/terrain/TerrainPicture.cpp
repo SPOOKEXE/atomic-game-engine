@@ -412,6 +412,63 @@ TEST_CASE("a layer shows its material, as sharp, as rough and as steady as it is
 	CHECK(world.Drawn().Counts().MapBytes == 0);
 }
 
+// A layer that stands for a wood shows tree tops where a pixel can hold them. Over
+// all of them it is as bright as without, so nothing changes where they fade out.
+TEST_CASE("a layer far off shows the crowns of its wood", "[render][terrain][gpu]") {
+	GroundWorld world(640, 360);
+	world.Recipe().Generator = core::Name("terrain_picture.Rough");
+	world.Recipe().Enabled = true;
+	world.Recipe().VerticalExtent = 300.0f;
+	world.Settings().Horizon = 20'000.0f;
+	world.AddLayer("Turf", {.Colour = {0.3f, 0.3f, 0.3f}, .Index = 0});
+	world.AddLayer("Wood", {.Colour = {0.1f, 0.4f, 0.05f}, .From = 100.0f, .Index = 1});
+	const ecs::Entity wood = world.Store.FindFirstChild(scene::TerrainInstanceOf(world.Store), "Wood");
+	REQUIRE(world.Store.Get<scene::TerrainLayer>(wood) != nullptr);
+	world.Seen.Camera.FarPlane = 20'000.0f;
+	// Ground on both sides of the world's zero.
+	const auto picture = [&](float height, float crown, const char *name) {
+		world.Store.GetMutable<scene::TerrainLayer>(wood)->CrownSize = crown;
+		world.Seen.CameraFrame = core::CFrame::LookAt({0.0f, height, 0.0f}, {0.0f, 0.0f, -height * 0.3f});
+		world.Settle();
+		return world.Take(name);
+	};
+	// How much light it gives, and how much two neighbours differ.
+	const auto measure = [](const std::vector<uint8_t> &pixels) {
+		double sum = 0.0, step = 0.0;
+		for (size_t at = 4; at < pixels.size(); at += 4) {
+			sum += std::pow(double(pixels[at + 1]) / 255.0, 2.2);
+			step += std::abs(int(pixels[at + 1]) - int(pixels[at - 3]));
+		}
+		return std::array{sum / double(pixels.size() / 4), step / double(pixels.size() / 4)};
+	};
+	// Without crowns the layer lies in patches with the turf between them, and with crowns
+	// it is closed.
+	const auto turf = [](int r, int g, int) { return r * 10 > g * 9; };
+	const size_t bare = Count(picture(400.0f, 0.0f, "crowns-off.bmp"), turf);
+	const size_t closed = Count(picture(400.0f, 0.01f, "crowns-closed.bmp"), turf);
+	INFO(bare << " pixels of turf without crowns, " << closed << " with");
+	CHECK(bare > 10'000);
+	CHECK(closed < bare / 10);
+	// Crowns too small for any pixel: the same closed wood without them.
+	constexpr float UNSEEN = 0.01f;
+	const auto [evenLight, evenStep] = measure(picture(400.0f, UNSEEN, "crowns-none.bmp"));
+	for (const float size : {9.0f, 16.0f}) {
+		const auto [light, step] =
+			measure(picture(400.0f, size, size < 10.0f ? "crowns-9.bmp" : "crowns-16.bmp"));
+		INFO(
+			size << " m: light " << light << ", step " << step << "; even " << evenLight << ", " << evenStep
+		);
+		CHECK(step > evenStep * 4.0);
+		CHECK(std::abs(light - evenLight) < evenLight * 0.2);
+	}
+	// From so high that a pixel holds many crowns, there is nothing left of them.
+	const auto [highLight, highStep] = measure(picture(6'000.0f, UNSEEN, "crowns-high-none.bmp"));
+	const auto [light, step] = measure(picture(6'000.0f, 9.0f, "crowns-high.bmp"));
+	INFO("high: light " << light << ", step " << step << "; even " << highLight << ", " << highStep);
+	CHECK(step < highStep * 1.25);
+	CHECK(std::abs(light - highLight) < highLight * 0.08);
+}
+
 TEST_CASE("a mirror shows the ground behind the camera", "[render][terrain][gpu]") {
 	GroundWorld world(512, 320);
 	REQUIRE(

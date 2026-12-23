@@ -7626,6 +7626,7 @@
 			"properties": [
 				{"name": "ClassName", "type": "Name", "kind": "computed", "bytes": 4, "writable": false, "nullable": false, "reads": ["ecs.InstanceClass"], "writes": []},
 				{"name": "Color", "type": "Color3", "kind": "field", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.TerrainLayer"], "writes": ["scene.TerrainLayer"]},
+				{"name": "CrownSize", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainLayer"], "writes": ["scene.TerrainLayer"]},
 				{"name": "From", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainLayer"], "writes": ["scene.TerrainLayer"]},
 				{"name": "Grows", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.TerrainLayer"], "writes": ["scene.TerrainLayer"]},
 				{"name": "HeightBlend", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainLayer"], "writes": ["scene.TerrainLayer"]},

@@ -7,7 +7,7 @@
 // number or a moved origin.
 struct TerrainRule {
 	// Least and most degrees from level, how wide the ends are, and one when the
-	// layer grows by itself.
+	// layer grows by itself, two when it is also a closed wood.
 	vec4 Slope;
 	// Least and most metres above the world's zero, how wide the ends are, and
 	// metres from the eye at which it starts to show.
@@ -79,13 +79,13 @@ void TerrainWeightsWide(
 	for (int index = 0; index < count; ++index) {
 		TerrainRule rule = terrainRules.Rows[index];
 		float paint = painted[index >> 2][index & 3];
-		float cover = rule.Slope.w *
+		float cover = min(rule.Slope.w, 1.0) *
 			TerrainRange(slope, rule.Slope.x, rule.Slope.y, rule.Slope.z, wander) *
 			TerrainRange(height, rule.Height.x, rule.Height.y, rule.Height.z, wander);
 		shares[index] = 0.0;
 		if (rule.Height.w > 0.0) {
-			// In patches, as woods are.
-			if (cover > 0.0)
+			// In patches, as woods are, but for a layer that draws its own trees.
+			if (cover > 0.0 && rule.Slope.w < 1.5)
 				cover *= smoothstep(
 					0.35, 0.6, TerrainNoise(place, 128.0, width) * 0.6 + TerrainNoise(place, 32.0, width) * 0.4
 				);

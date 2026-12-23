@@ -6409,6 +6409,7 @@ end
 
 declare extern type TerrainLayer extends Instance with
 	Color: Color3
+	CrownSize: number
 	From: number
 	Grows: boolean
 	HeightBlend: number

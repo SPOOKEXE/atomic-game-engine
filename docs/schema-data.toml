@@ -11,7 +11,7 @@ source = "runtime registries"
 ["reference"."counts"]
 components = 534
 classes = 263
-properties = 5524
+properties = 5525
 enums = 147
 functions = 332
 
@@ -5063,7 +5063,7 @@ described = false
 ["components"."scene.TerrainLayer"]
 name = "scene.TerrainLayer"
 kind = "Data"
-size = 56
+size = 60
 alignment = 4
 trivial = true
 serialisable = true
@@ -56635,7 +56635,7 @@ name = "TerrainLayer"
 creatable = true
 inherits = "Instance"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.TerrainLayer"]
-property_count = 18
+property_count = 19
 
 ["classes"."TerrainLayer"."properties"."Parent"]
 name = "Parent"
@@ -56831,6 +56831,18 @@ writes = ["scene.TerrainLayer"]
 
 ["classes"."TerrainLayer"."properties"."From"]
 name = "From"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.TerrainLayer"]
+writes = ["scene.TerrainLayer"]
+
+["classes"."TerrainLayer"."properties"."CrownSize"]
+name = "CrownSize"
 type = "Float"
 value_size = 4
 kind = "Field"

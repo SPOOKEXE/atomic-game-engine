@@ -421,8 +421,9 @@ namespace engine::render {
 		TerrainRulesUniforms rules;
 		uint32_t count = 0;
 		for (const scene::TerrainLayer &layer : layers) {
+			const float grows = !layer.Grows ? 0.0f : layer.CrownSize > 0.0f ? 2.0f : 1.0f;
 			rules.Rows[layer.Index] = {
-				{layer.MinimumSlope, layer.MaximumSlope, layer.SlopeBlend, layer.Grows ? 1.0f : 0.0f},
+				{layer.MinimumSlope, layer.MaximumSlope, layer.SlopeBlend, grows},
 				{layer.MinimumHeight, layer.MaximumHeight, layer.HeightBlend, layer.From}
 			};
 			count = std::max(count, uint32_t(layer.Index) + 1);
@@ -452,6 +453,7 @@ namespace engine::render {
 			for (int axis = 0; axis < 3; ++axis)
 				colours.Wraps[index][axis] =
 					Wrapped(std::floor(anchor[size_t(axis)] / tile / TERRAIN_MAP_WRAP), TERRAIN_MAP_WRAPS);
+			colours.Wraps[index][3] = layer.CrownSize;
 		}
 		return colours;
 	}
