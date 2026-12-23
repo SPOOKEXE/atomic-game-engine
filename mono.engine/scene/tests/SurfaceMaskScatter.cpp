@@ -288,6 +288,20 @@ TEST_CASE("parts lying on each other scatter as one and cost as many", "[scene][
 	for (size_t index = 0; index < std::min(one.size(), all.size()); index++)
 		CHECK(one[index].Position == all[index].Position);
 
+	// A floor laid again a millimetre off is thinned like one, and many of them are
+	// refused before they are compared.
+	const auto floors = [&](int count) {
+		Store store("surface_mask_scatter.floors");
+		for (int floor = 0; floor < count; floor++) {
+			const float by = static_cast<float>(floor) * 1e-3f;
+			add(store, CFrame(Vector3{by, by, by}));
+		}
+		return Scatter(store, Asking(0.5f)).size();
+	};
+	CHECK(floors(2) > one.size() * 9 / 10);
+	CHECK(floors(5) > one.size() * 9 / 10);
+	CHECK(floors(25) == 0);
+
 	// Almost on each other, no two places are the same, and what would be more
 	// pairs than a call looks at gives nothing instead.
 	Store near("surface_mask_scatter.near");

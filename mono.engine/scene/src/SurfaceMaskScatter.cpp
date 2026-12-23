@@ -399,11 +399,18 @@ namespace engine::scene {
 			candidates.resize(kept);
 		}
 
-		// The most pairs of candidates one call compares, and the most it finds
-		// within a spacing. The largest request over open ground has 43 and 9 to a
-		// candidate; more is parts lying almost on each other.
+		// The most pairs of candidates one call compares, to a candidate and in all, and
+		// the most it finds within a spacing. The largest request over open ground has
+		// 43 and 9 to a candidate, and each part lying almost on another adds as many
+		// again: six deep are thinned and more are refused. What `ALWAYS_COMPARED` pairs
+		// cost is not worth a refusal, however few candidates they are between.
+		constexpr size_t COMPARED_TO_EACH = 256;
+		constexpr size_t ALWAYS_COMPARED = size_t{1} << 24;
 		constexpr size_t MAXIMUM_COMPARED = size_t{1} << 29;
 		constexpr size_t MAXIMUM_CROWDED = size_t{1} << 27;
+		// One candidate in this many is counted before any is compared, so what will be
+		// refused is refused before the work and not after it.
+		constexpr size_t COUNTED_FIRST = 61;
 
 		// Which candidates crowd each other: for each, the others within a spacing.
 		struct Neighbours {
@@ -437,16 +444,8 @@ namespace engine::scene {
 			for (uint32_t index = 0; index < count; index++)
 				placed[next[bucket[index]]++] = index;
 
-			Neighbours neighbours;
-			neighbours.First.reserve(candidates.size() + 1);
-			neighbours.First.push_back(0);
-			neighbours.Others.reserve(candidates.size() * 9);
-			const double reach = spacing * spacing;
-			size_t compared = 0;
-			for (uint32_t index = 0; index < count; index++) {
-				if (compared > MAXIMUM_COMPARED || neighbours.Others.size() > MAXIMUM_CROWDED)
-					return std::nullopt;
-				const Candidate &one = candidates[index];
+			// Calls `each` with where the candidates near one start and end in `placed`.
+			const auto around = [&](const Candidate &one, const auto &each) {
 				const int64_t x = cellOf(one, 0), y = cellOf(one, 1), z = cellOf(one, 2);
 				std::array<size_t, 27> looked;
 				size_t seen = 0;
@@ -456,8 +455,28 @@ namespace engine::scene {
 					const auto end = looked.begin() + static_cast<std::ptrdiff_t>(seen);
 					if (std::find(looked.begin(), end, near) != end) continue;
 					looked[seen++] = near;
-					compared += starts[near + 1] - starts[near];
-					for (uint32_t at = starts[near]; at < starts[near + 1]; at++) {
+					each(starts[near], starts[near + 1]);
+				}
+			};
+			const size_t most =
+				std::min(std::max(candidates.size() * COMPARED_TO_EACH, ALWAYS_COMPARED), MAXIMUM_COMPARED);
+			size_t expected = 0;
+			for (size_t index = 0; index < candidates.size(); index += COUNTED_FIRST)
+				around(candidates[index], [&](uint32_t from, uint32_t to) { expected += to - from; });
+			if (expected * COUNTED_FIRST > most) return std::nullopt;
+
+			Neighbours neighbours;
+			neighbours.First.reserve(candidates.size() + 1);
+			neighbours.First.push_back(0);
+			neighbours.Others.reserve(candidates.size() * 9);
+			const double reach = spacing * spacing;
+			size_t compared = 0;
+			for (uint32_t index = 0; index < count; index++) {
+				if (compared > most || neighbours.Others.size() > MAXIMUM_CROWDED) return std::nullopt;
+				const Candidate &one = candidates[index];
+				around(one, [&](uint32_t start, uint32_t end) {
+					compared += end - start;
+					for (uint32_t at = start; at < end; at++) {
 						const uint32_t other = placed[at];
 						if (other == index) continue;
 						const GridPoint &from = one.At, &to = candidates[other].At;
@@ -466,7 +485,7 @@ namespace engine::scene {
 						if (one.Normal.Dot(candidates[other].Normal) <= SAME_SIDE) continue;
 						neighbours.Others.push_back(other);
 					}
-				}
+				});
 				neighbours.First.push_back(static_cast<uint32_t>(neighbours.Others.size()));
 			}
 			return neighbours;
