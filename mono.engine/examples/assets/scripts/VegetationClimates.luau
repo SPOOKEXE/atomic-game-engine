@@ -114,7 +114,7 @@ layer.TemperatureVariation = 30
 layer.Moisture = 0.5
 layer.MoistureVariation = 0.35
 layer.ClimateScale = 150
-layer.ViewDistance = 220
+layer.ViewDistance = 300
 layer.GroundDistance = 64
 layer.Parent = workspace
 
