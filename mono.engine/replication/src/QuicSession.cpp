@@ -155,6 +155,19 @@ namespace engine::replication {
 			return true;
 		}
 
+		// **An acknowledgement goes at once as a datagram, and the stream repeats
+		// the newest once the one before it is through.** Each one covers all before it, so a lost one is
+		// answered by the next. On the stream alone a lost one holds back all
+		// that follow it, and on a link that loses a quarter the server heard
+		// nothing for seconds and sent the whole world again.
+		if (*kind == MessageKind::Applied &&
+			Connection_->SendUnreliable(route.Channel, message, nowSeconds)) {
+			LatestApplied.assign(message.begin(), message.end());
+			StateApplied(nowSeconds);
+			Remaining -= size;
+			return true;
+		}
+
 		const bool taken = route.Reliable ? Connection_->Send(route.Channel, message, nowSeconds)
 										  : Connection_->SendUnreliable(route.Channel, message, nowSeconds);
 		if (taken) {
@@ -163,8 +176,15 @@ namespace engine::replication {
 		return taken;
 	}
 
+	void QuicSession::StateApplied(double nowSeconds) {
+		const uint8_t channel = QuicRouteFor(MessageKind::Applied).Channel;
+		if (LatestApplied.empty() || Connection_->QueuedBytes(channel) != 0) return;
+		if (Connection_->Send(channel, LatestApplied, nowSeconds)) LatestApplied.clear();
+	}
+
 	size_t QuicSession::Flush(double nowSeconds) {
 		ENGINE_PROFILE_CAT("QuicSession::Flush", core::ProfileCategory::Network);
+		StateApplied(nowSeconds);
 
 		while (!Waiting.empty() && Waiting.front().ReadyAtSeconds <= nowSeconds) {
 			const Delayed &next = Waiting.front();
@@ -179,6 +199,11 @@ namespace engine::replication {
 		}
 
 		return Connection_->Flush(nowSeconds);
+	}
+
+	size_t QuicSession::DroppedAtFlush() const {
+		// What a simulated delay held back is not what was sent last.
+		return SimulatedLatencySeconds > 0.0 ? 0 : Connection_->DroppedAtFlush();
 	}
 
 	bool QuicSession::Receive(std::span<const std::byte> datagram, double nowSeconds) {

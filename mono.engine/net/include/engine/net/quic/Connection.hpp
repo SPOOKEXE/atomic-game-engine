@@ -296,6 +296,12 @@ namespace engine::net::quic {
 		// @since v0.19
 		size_t Flush(double nowSeconds);
 
+		// How many unreliable messages the last `Flush` dropped because the path
+		// would not take them yet. They are the last ones queued.
+		//
+		// @since v0.28
+		size_t DroppedAtFlush() const;
+
 		// When the next timer expires.
 		//
 		// A caller that only flushes on its own tick is correct and will
@@ -456,6 +462,12 @@ namespace engine::net::quic {
 
 			// The congestion window ngtcp2 is pacing against, in bytes.
 			uint64_t CongestionWindow = 0;
+
+			// How much of it is in use: sent, and neither acknowledged nor given
+			// up on.
+			//
+			// @since v0.28
+			uint64_t BytesInFlight = 0;
 
 			// Packets the loss detector gave up on.
 			uint64_t PacketsLost = 0;

@@ -41,7 +41,7 @@ sets both directions unless it starts with `up.` (client to server) or `down.`.
 | key | sets | most |
 |---|---|---|
 | `latency-ms` | delay one way | 10000 |
-| `jitter-ms` | extra delay for each datagram, from none to this | 10000 |
+| `jitter-ms` | extra delay for each datagram, from none to this. Those behind a late one wait with it | 10000 |
 | `loss-percent` | datagrams lost one by one | 100 |
 | `burst-percent`, `burst-datagrams` | how often a burst of loss starts, and its average length | 100, 10000 |
 | `duplicate-percent` | datagrams that arrive twice | 100 |

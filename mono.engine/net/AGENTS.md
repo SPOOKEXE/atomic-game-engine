@@ -99,6 +99,8 @@ One way to make a network bad: `Conditions.hpp` holds the numbers and the profil
 - The nth datagram of a direction has the same loss, duplicate, reorder and jitter for one seed, whatever the clock did.
   The queue, an interruption and the arrival time follow the clock, so they repeat only on a virtual one
   (`LossSettings::Now`). Draw every number for every datagram before anything reads the time, or this stops being true.
+- Jitter keeps the order. A tick is several datagrams, and jitter that shuffled them would starve the replica's
+  whole-tick acknowledgement on links no player has. `ReorderChance` is what reorders.
 - Each peer has its own link. A limit shared by every client of a server is another model.
 - `Send` answers `Ok` for a datagram the network took. A sender is told no more than on a real one.
 - Prefer `DropNext` to a percentage in a test of one behaviour.

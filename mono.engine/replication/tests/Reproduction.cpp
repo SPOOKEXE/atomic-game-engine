@@ -181,3 +181,85 @@ TEST_CASE("a client and a server under one seed and one profile run the same twi
 		}
 	}
 }
+
+TEST_CASE("a tick too big to arrive whole is cut until it does", "[replication][lab]") {
+	// A thousand moving rows are over a dozen datagrams a tick. With more than a
+	// quarter of them lost a whole tick would come once in minutes, and only a
+	// whole one is acknowledged, so the client used to be sent the world again and
+	// again, and saw nothing move while each copy crossed.
+	//
+	// The second half minute counts, and seeds 5, 8 and 9 are here because they
+	// are the worst of the first twelve: the handshake and the first copy of the
+	// world can wait many seconds for QUIC to try again, and seed 8 once goes
+	// eleven seconds without a whole tick in the half minute that counts.
+	const uint32_t seed = GENERATE(1u, 5u, 8u, 9u);
+	INFO("seed " << seed);
+	RegisterTypes();
+	double now = 0.0;
+	auto ends = net::MakeLoopbackTransport(2);
+	std::string error;
+	const auto extreme = net::ParseProfileSpec("extreme", {}, error);
+	REQUIRE(extreme);
+	net::LossSettings conditions = net::SettingsFor(*extreme, net::LinkEnd::Client, seed);
+	conditions.Now = [&now] { return now; };
+	net::LossyTransport clientEnd(std::move(ends[1]), conditions);
+
+	replication::ListenerSettings serving;
+	serving.Quic.Connection.ScheduleSeed = 1;
+	replication::Listener server(*ends[0], serving);
+	server.Authority().Replicate(core::Name("endtoend_test.Spot"));
+	replication::ConnectorSettings joining;
+	joining.Quic.Connection.ScheduleSeed = 2;
+	joining.AttemptSeconds = 20.0;
+	replication::Connector client(clientEnd, ends[0]->Local(), now, joining);
+
+	ecs::Store world("server");
+	ecs::Store replica("client");
+	world.Observe<Spot>();
+	std::vector<ecs::Entity> entities;
+	for (int index = 0; index < 1000; index++) {
+		entities.push_back(world.Create());
+		world.Set(entities.back(), Spot{0.0f, static_cast<float>(index)});
+	}
+
+	uint64_t current = 0;
+	uint64_t longest = 0;
+	size_t resnapshots = 0;
+	size_t least = SIZE_MAX;
+	const auto step = [&](uint64_t tick, bool moving) {
+		now = static_cast<double>(tick) / 30.0;
+		if (moving)
+			for (size_t index = 0; index < entities.size(); index++)
+				world.Set(entities[index], Spot{static_cast<float>(tick), static_cast<float>(index)});
+		server.Poll(now);
+		server.Publish(world, tick, now);
+		for (const auto &link : server.Links())
+			least = std::min(least, server.Authority().StatusOf(link.Client).MessageRoom);
+		server.Advance(now);
+		world.ClearChanges();
+		client.Poll(replica, now);
+		client.Advance(now);
+		const uint64_t behind = tick - client.Applied();
+		if (!moving || tick <= 900) return;
+		resnapshots += server.Authority().Stats().Resnapshots;
+		current += behind < 60;
+		longest = std::max(longest, behind);
+	};
+	uint64_t tick = 1;
+	for (; tick <= 1800; tick++)
+		step(tick, true);
+	INFO(current << " of 900 ticks current, at most " << longest << " behind");
+	CHECK(least < 8);
+	CHECK(resnapshots <= 1);
+	CHECK(current > 500);
+
+	// What was left out of the small ticks comes in the ones after.
+	for (const uint64_t quiet = tick + 300; tick < quiet; tick++)
+		step(tick, false);
+	size_t apart = 0;
+	for (const ecs::Entity entity : entities) {
+		const Spot *held = replica.Get<Spot>(entity);
+		apart += held == nullptr || held->X != world.Get<Spot>(entity)->X;
+	}
+	CHECK(apart == 0);
+}

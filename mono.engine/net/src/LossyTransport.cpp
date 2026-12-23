@@ -159,14 +159,17 @@ namespace engine::net {
 		const Endpoint &peer,
 		std::span<const std::byte> bytes,
 		const DatagramFate &fate,
-		double nowSeconds
+		double nowSeconds,
+		double &latestDue
 	) {
 		if (fate.Lost != LossCause::None) {
 			CountLoss(lane, fate.Lost);
 			return false;
 		}
 
-		const double due = nowSeconds + fate.DelaySeconds;
+		// Behind everything already on its way: a wait on a path is a queue, and
+		// only `ReorderChance` lets one past another.
+		const double due = std::max(nowSeconds + fate.DelaySeconds, latestDue);
 		const bool holding = std::ranges::find(lane.Held, peer, &Waiting::Peer) != lane.Held.end();
 		if (fate.Reorder && !holding) {
 			lane.Held.push_back({peer, {bytes.begin(), bytes.end()}, due, 0});
@@ -176,7 +179,8 @@ namespace engine::net {
 			return false;
 		}
 
-		const bool delayed = fate.DelaySeconds > 0.0;
+		latestDue = due;
+		const bool delayed = due > nowSeconds;
 		if (delayed) {
 			Queue(lane, peer, bytes, due);
 			lane.Counters.Delayed++;
@@ -216,9 +220,12 @@ namespace engine::net {
 		if (conditioned) {
 			SendDue(now);
 			DatagramFate fate;
-			if (Out.Active) fate = LinkTo(to).Outbound.Offer(datagram.size(), now);
+			double unordered = 0.0;
+			PeerLink *link = Out.Active ? &LinkTo(to) : nullptr;
+			if (link != nullptr) fate = link->Outbound.Offer(datagram.size(), now);
 			if (Interrupted(now)) fate.Lost = LossCause::Interrupted;
-			if (!PassesNow(Out, to, datagram, fate, now)) return TransportStatus::Ok;
+			double &latestDue = link != nullptr ? link->OutboundDue : unordered;
+			if (!PassesNow(Out, to, datagram, fate, now, latestDue)) return TransportStatus::Ok;
 		}
 
 		const TransportStatus status = Inner->Send(to, datagram);
@@ -272,7 +279,9 @@ namespace engine::net {
 			const uint64_t number = In.Counters.Arrived++;
 			In.Counters.ArrivedBytes += datagram.size();
 			DatagramFate fate;
-			if (In.Active) fate = LinkTo(inbound.From).Inbound.Offer(datagram.size(), now);
+			double unordered = 0.0;
+			PeerLink *link = In.Active ? &LinkTo(inbound.From) : nullptr;
+			if (link != nullptr) fate = link->Inbound.Offer(datagram.size(), now);
 			if (Interrupted(now)) fate.Lost = LossCause::Interrupted;
 			if (Spend(Arming) || Nominated(Settings_.Drop, number)) fate.Lost = LossCause::Chance;
 			if (fate.Lost == LossCause::None) {
@@ -282,7 +291,8 @@ namespace engine::net {
 						Spend(DuplicateArming) || Nominated(Settings_.Duplicate, number) || fate.Duplicate;
 				}
 			}
-			if (PassesNow(In, inbound.From, datagram, fate, now)) return hand(inbound.From);
+			double &latestDue = link != nullptr ? link->InboundDue : unordered;
+			if (PassesNow(In, inbound.From, datagram, fate, now, latestDue)) return hand(inbound.From);
 		}
 	}
 

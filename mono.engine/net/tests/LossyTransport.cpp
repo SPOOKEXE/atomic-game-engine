@@ -307,7 +307,9 @@ TEST_CASE("a delayed datagram waits out its delay", "[net][transport][lossy]") {
 	CHECK(link.Receiver->Stats().Dropped == 0);
 }
 
-TEST_CASE("seeded jitter reorders without losing and repeats under one seed", "[net][transport][lossy]") {
+TEST_CASE(
+	"seeded jitter spreads arrivals, keeps their order and repeats under one seed", "[net][transport][lossy]"
+) {
 	const auto run = [] {
 		ManualSeconds = 0.0;
 		LossSettings settings;
@@ -316,23 +318,35 @@ TEST_CASE("seeded jitter reorders without losing and repeats under one seed", "[
 		settings.Seed = 7;
 		settings.Now = ManualNow;
 		Link link(settings);
-		for (const std::string &text : Numbered(40))
-			link.Say(text);
-		CHECK(link.Heard().empty());
-		ManualSeconds = 0.080;
-		std::vector<std::string> heard = link.Heard();
+		// One each five milliseconds, so the jitter spans six of them.
+		std::vector<double> arrivals;
+		std::vector<std::string> heard;
+		const std::vector<std::string> texts = Numbered(40);
+		for (int step = 0; step < 300; step++) {
+			ManualSeconds = step * 0.001;
+			if (step % 5 == 0 && step < 200) link.Say(texts[static_cast<size_t>(step) / 5]);
+			for (const std::string &text : link.Heard()) {
+				heard.push_back(text);
+				arrivals.push_back(ManualSeconds);
+			}
+		}
 		CHECK(link.Receiver->Stats().Delayed == 40);
-		return heard;
+		CHECK(heard == texts);
+		return arrivals;
 	};
-	const std::vector<std::string> first = run();
-	const std::vector<std::string> second = run();
-	CHECK(first == second);
-	CHECK(first != Numbered(40));
-	std::vector<std::string> sorted = first;
-	std::sort(sorted.begin(), sorted.end(), [](const std::string &left, const std::string &right) {
-		return std::stoi(left) < std::stoi(right);
-	});
-	CHECK(sorted == Numbered(40));
+	const std::vector<double> first = run();
+	CHECK(first == run());
+	REQUIRE(first.size() == 40);
+	double least = 1.0;
+	double most = 0.0;
+	for (size_t index = 0; index < first.size(); index++) {
+		const double took = first[index] - static_cast<double>(index) * 0.005;
+		least = std::min(least, took);
+		most = std::max(most, took);
+	}
+	CHECK(least >= 0.050);
+	CHECK(most <= 0.082);
+	CHECK(most - least > 0.015);
 }
 
 TEST_CASE("seeded duplicate and reorder chances repeat under one seed", "[net][transport][lossy]") {

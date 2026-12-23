@@ -33,7 +33,8 @@ namespace engine::net {
 		double LatencySeconds = 0.0;
 
 		// Extra delay for each datagram, uniform in `[0, JitterSeconds)`.
-		// Unequal delays also reorder, as they do on a real path.
+		// Unequal delays do not reorder: what is behind a late one waits with it,
+		// as in the queues of a real path. `ReorderChance` reorders.
 		double JitterSeconds = 0.0;
 
 		// The chance that any one datagram is lost on its own, in `[0, 1]`.
@@ -207,7 +208,8 @@ namespace engine::net {
 		// Hold it until the next datagram has gone past.
 		bool Reorder = false;
 		// Seconds after it was offered that each copy arrives: time in the
-		// queue, latency, and that copy's own jitter.
+		// queue, latency, and that copy's own jitter. The first copy may not
+		// pass the datagrams before it, which is the caller's to hold it to.
 		double DelaySeconds = 0.0;
 		double DuplicateDelaySeconds = 0.0;
 	};

@@ -288,6 +288,9 @@ namespace engine::net {
 		struct PeerLink {
 			LinkConditioner Inbound;
 			LinkConditioner Outbound;
+			// When the last datagram each way arrives. The next comes no sooner.
+			double InboundDue = 0.0;
+			double OutboundDue = 0.0;
 			uint64_t UsedAt = 0;
 		};
 
@@ -301,7 +304,8 @@ namespace engine::net {
 			const Endpoint &peer,
 			std::span<const std::byte> bytes,
 			const DatagramFate &fate,
-			double nowSeconds
+			double nowSeconds,
+			double &latestDue
 		);
 		void SendDue(double nowSeconds);
 

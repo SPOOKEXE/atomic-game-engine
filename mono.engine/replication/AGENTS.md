@@ -95,7 +95,12 @@ world decided it (layout results, keyboard focus, cameras).
 - Creations, destructions and forgets go on the reliable channel, and values do not. A tick acknowledgement cannot
   repair a lost structural change. A `Structure` message is not gated on its tick and does not count as an applied tick.
 - Hand every refused message to `Authority::Unsent`. A delta rebuilds itself, but a snapshot chunk or a `Structure`
-  message is built once, so a lost refusal is a client that never finishes joining.
+  message is built once, so a lost refusal is a client that never finishes joining. QUIC refuses a datagram only at
+  `Flush`, so `Listener` reads `SessionPort::DroppedAtFlush` after it.
+- A tick is acknowledged whole or not at all, so its size decides whether a lossy link ever answers. `FitTick` cuts it
+  while answers are overdue and adds a message for each answer. A re-snapshot is for when that has failed too.
+- Over QUIC an `Applied` goes at once as a datagram, and the stream repeats the newest. On the stream alone one lost
+  acknowledgement holds back all that follow it.
 - An entity that comes into view did not change, so the dirty bits miss it. It is seeded into the unconfirmed set, which
   is also how the audit repairs. Keep that one path.
 - A quiet world sends nothing, and that is not a client falling behind. `ResnapshotAfterTicks` counts only ticks whose

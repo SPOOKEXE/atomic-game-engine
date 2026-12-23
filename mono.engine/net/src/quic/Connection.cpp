@@ -248,6 +248,7 @@ namespace engine::net::quic {
 		// Unreliable messages waiting for a packet with room.
 		std::deque<std::vector<std::byte>> PendingDatagrams;
 		uint64_t NextDatagramId = 1;
+		size_t DroppedAtFlush = 0;
 
 		// Handshake bytes handed to ngtcp2, kept alive for the connection.
 		//
@@ -1297,6 +1298,7 @@ namespace engine::net::quic {
 		ENGINE_PROFILE_CAT("quic::Connection::Flush", core::ProfileCategory::Network);
 
 		Internals &inside = *Inside;
+		inside.DroppedAtFlush = 0;
 		if (inside.Conn == nullptr || inside.Phase == ConnectionState::Closed) {
 			return 0;
 		}
@@ -1497,6 +1499,7 @@ namespace engine::net::quic {
 		// for - which is the same sentence `net/AGENTS.md` writes about the
 		// stale rule, arriving here as a queue that never carries over.
 		if (!inside.PendingDatagrams.empty()) {
+			inside.DroppedAtFlush = inside.PendingDatagrams.size();
 			inside.Counters.DatagramsRefused += static_cast<uint64_t>(inside.PendingDatagrams.size());
 			inside.PendingDatagrams.clear();
 		}
@@ -1506,6 +1509,10 @@ namespace engine::net::quic {
 			inside.Phase = ConnectionState::Closed;
 		}
 		return sent;
+	}
+
+	size_t Connection::DroppedAtFlush() const {
+		return Inside->DroppedAtFlush;
 	}
 
 	double Connection::ExpirySeconds() const {
@@ -1595,6 +1602,7 @@ namespace engine::net::quic {
 				stats.LeastRoundTripMilliseconds = static_cast<double>(info.min_rtt) / 1e6;
 			}
 			stats.CongestionWindow = info.cwnd;
+			stats.BytesInFlight = info.bytes_in_flight;
 			stats.PacketsLost = info.pkt_lost;
 			stats.Received = info.pkt_recv;
 			stats.BytesSent = info.bytes_sent;

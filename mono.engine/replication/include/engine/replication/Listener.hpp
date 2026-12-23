@@ -553,6 +553,9 @@ namespace engine::replication {
 
 		uint64_t Offered = 0;
 
+		// Which of one peer's messages this tick a full path may still drop.
+		std::vector<size_t> Unreliable;
+
 		Statistics Stats_;
 	};
 }

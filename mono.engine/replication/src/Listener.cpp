@@ -5,6 +5,7 @@
 #include <engine/net/Wire.hpp>
 #include <engine/net/quic/Tls.hpp>
 #include <engine/replication/Listener.hpp>
+#include <engine/replication/QuicSession.hpp>
 
 #include <algorithm>
 #include <array>
@@ -735,14 +736,24 @@ namespace engine::replication {
 			}
 
 			const std::span<const std::vector<std::byte>> messages = Authority_.Outgoing(peer.Client);
+			Unreliable.clear();
 			for (size_t index = 0; index < messages.size(); index++) {
 				if (peer.Send(messages[index], nowSeconds)) {
+					const auto kind = PeekMessageKind(messages[index]);
+					if (kind && !QuicRouteFor(*kind).Reliable) Unreliable.push_back(index);
 					continue;
 				}
 
 				Authority_.Unsent(peer.Client, index);
 			}
 			peer.Wire->Flush(nowSeconds);
+			// A path that would not take the tail of the tick refused it, though
+			// only once it was asked to carry it.
+			for (size_t dropped = peer.Wire->DroppedAtFlush(); dropped > 0 && !Unreliable.empty();
+				 dropped--) {
+				Authority_.Unsent(peer.Client, Unreliable.back());
+				Unreliable.pop_back();
+			}
 		}
 	}
 

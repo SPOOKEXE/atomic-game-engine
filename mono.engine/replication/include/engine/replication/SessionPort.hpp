@@ -73,6 +73,17 @@ namespace engine::replication {
 		// @return The number of datagrams handed to the transport.
 		virtual size_t Flush(double nowSeconds) = 0;
 
+		// How many of the unreliable messages `Send` took the last `Flush` threw
+		// away because the path was full. They are the last ones sent.
+		//
+		// **The caller has to hear of them.** One that believed they went would
+		// wait for an answer to a tick that never left.
+		//
+		// @since v0.28
+		virtual size_t DroppedAtFlush() const {
+			return 0;
+		}
+
 		// Takes one datagram that arrived from this peer.
 		//
 		// **Every field of it is hostile.**
