@@ -3771,13 +3771,14 @@ shard-ghosts-bench samples="31":
     cmake --build --preset bench --target bench_game
     ./.cache/build/bench/bench/bench_game --suite engine.game.bench.shardghosts --samples {{samples}}
 
-# One busy town on one host, and cut over two.
+# One busy town on one host, and cut over two. Every host has `workers` threads for its
+# work, so two hosts have twice as many, as two machines have.
 [group('bench-engine')]
 [doc("What a tick of one busy town costs on one host, and cut over two.")]
-shard-town-bench samples="31":
+shard-town-bench samples="31" workers="4":
     cmake --preset bench > /dev/null
     cmake --build --preset bench --target bench_server server
-    ./.cache/build/bench/bench/bench_server --suite server.bench.shardtown --samples {{samples}}
+    ATOMIC_ENGINE_JOBS_WORKERS={{workers}} ./.cache/build/bench/bench/bench_server --suite server.bench.shardtown --samples {{samples}}
 
 # What 63 thousand, 250 thousand and a million instances in streaming cells cost a
 # server each tick while its players are in a few of them.
