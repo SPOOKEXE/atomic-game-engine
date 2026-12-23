@@ -455,6 +455,41 @@ namespace engine::assets {
 	}
 
 	namespace {
+		// The source's morph targets carried onto a reduction, each output vertex
+		// taking the blend of deltas its position took of positions.
+		std::vector<MorphTarget> ReducedMorphs(const MeshData &source, const MeshVertexSources &sources) {
+			constexpr uint32_t NONE = std::numeric_limits<uint32_t>::max();
+			std::vector<uint32_t> deltaOf(source.Vertices.size(), NONE);
+			std::vector<MorphTarget> out;
+			out.reserve(source.Morphs.size());
+			for (const MorphTarget &target : source.Morphs) {
+				for (uint32_t index = 0; index < target.Deltas.size(); index++)
+					deltaOf[target.Deltas[index].Vertex] = index;
+				MorphTarget &reduced = out.emplace_back();
+				reduced.Name = target.Name;
+				reduced.DefaultWeight = target.DefaultWeight;
+				for (uint32_t vertex = 0; vertex < sources.Count(); vertex++) {
+					MorphDelta blended;
+					blended.Vertex = vertex;
+					bool moves = false;
+					for (uint32_t at = sources.Offsets[vertex]; at < sources.Offsets[vertex + 1]; at++) {
+						const uint32_t index = deltaOf[sources.Vertices[at]];
+						if (index == NONE) continue;
+						moves = true;
+						for (int axis = 0; axis < 3; axis++) {
+							blended.Position[axis] +=
+								target.Deltas[index].Position[axis] * sources.Weights[at];
+							blended.Normal[axis] += target.Deltas[index].Normal[axis] * sources.Weights[at];
+						}
+					}
+					if (moves) reduced.Deltas.push_back(blended);
+				}
+				for (const MorphDelta &delta : target.Deltas)
+					deltaOf[delta.Vertex] = NONE;
+			}
+			return out;
+		}
+
 		bool Reduce(
 			const MeshData &source,
 			float ratio,
@@ -478,7 +513,8 @@ namespace engine::assets {
 				}
 			}
 			Blends blends;
-			if (options.Sources != nullptr) {
+			const bool trackSources = options.Sources != nullptr || !source.Morphs.empty();
+			if (trackSources) {
 				blends.resize(source.Vertices.size());
 				for (uint32_t vertex = 0; vertex < blends.size(); vertex++)
 					blends[vertex].emplace_back(vertex, 1.0f);
@@ -543,7 +579,7 @@ namespace engine::assets {
 						   reduction,
 						   cancel,
 						   welds,
-						   options.Sources != nullptr ? &blends : nullptr
+						   trackSources ? &blends : nullptr
 					   )) {}
 				if (cancel.StopRequested()) return false;
 				// Ratio is a target, not permission to punch holes. A boundary, skin or
@@ -554,7 +590,7 @@ namespace engine::assets {
 			MeshData reduced;
 			reduced.JointCount = source.JointCount;
 			MeshVertexSources sources;
-			if (options.Sources != nullptr) sources.Offsets.push_back(0);
+			if (trackSources) sources.Offsets.push_back(0);
 			std::vector<uint32_t> remap(vertices.size(), std::numeric_limits<uint32_t>::max());
 			for (uint32_t submesh = 0; submesh < runCount; submesh++) {
 				Submesh run;
@@ -570,7 +606,7 @@ namespace engine::assets {
 						if (remap[old] == std::numeric_limits<uint32_t>::max()) {
 							remap[old] = static_cast<uint32_t>(reduced.Vertices.size());
 							reduced.Vertices.push_back(vertices[old]);
-							if (options.Sources != nullptr) {
+							if (trackSources) {
 								for (const auto &[vertex, weight] : blends[old]) {
 									sources.Vertices.push_back(vertex);
 									sources.Weights.push_back(weight);
@@ -587,6 +623,7 @@ namespace engine::assets {
 				}
 			}
 
+			if (!source.Morphs.empty()) reduced.Morphs = ReducedMorphs(source, sources);
 			if (!reduced.IsValid()) {
 				return false;
 			}

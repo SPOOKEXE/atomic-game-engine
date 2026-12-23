@@ -14,6 +14,7 @@
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/game/ScriptNetwork.hpp>
+#include <engine/net/ConditionOptions.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/parallel/Process.hpp>
 #include <engine/parallel/Settings.hpp>
@@ -99,6 +100,7 @@ int main(int argc, char **argv) {
 	arguments.Value("height", "PX", "Window height (default 900)");
 	arguments.Value("scale", "FACTOR", "Interface scale (default 1.0)");
 	arguments.Value("tick-rate", "HZ", "Simulation ticks per second while running (default 60)");
+	engine::net::DeclareConditionOptions(arguments);
 	arguments.Value("frames", "N", "Exit after N presented frames");
 	arguments.Value("viewports", "N", "Open N viewport panels at startup (default 1)");
 	arguments.Value("capture", "PATH", "Write the viewport's world to a BMP and carry on");
@@ -272,9 +274,13 @@ int main(int argc, char **argv) {
 	options.ScaleAuthored = arguments.Has("scale");
 	options.TickRate = arguments.GetNumber("tick-rate", options.TickRate);
 	options.TickRateAuthored = arguments.Has("tick-rate");
+	if (std::string error; !engine::net::ReadConditionOptions(arguments, options.Network, error, true)) {
+		std::fprintf(stderr, "%s\n", error.c_str());
+		return 2;
+	}
 	std::string refused;
 	if (auto network = engine::game::ScriptNetwork::FromFlags(refused)) {
-		options.Network = std::move(*network);
+		options.ScriptAccess = std::move(*network);
 	} else {
 		std::fprintf(stderr, "%s\n", refused.c_str());
 		return 2;

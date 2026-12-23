@@ -452,7 +452,7 @@ is an authoring reference, not evidence that Atomic lacks GPU particles.
 
 ### R05. HLOD, impostors, and foliage authoring
 
-P2. Extension. Foliage, its brush and proxies for unloaded cells are built:
+P2. Extension. Foliage, its brush, impostors and proxies for unloaded cells are built:
 
 - `FoliageField` draws plants by the hundred thousand with wind, culled on the GPU,
   and Studio paints them. See [Foliage](../engine/FOLIAGE.md).
@@ -460,12 +460,14 @@ P2. Extension. Foliage, its brush and proxies for unloaded cells are built:
   with one picture that shows while the cells are not loaded. Collision, AI and
   replication do not read it. See [HLOD](../engine/HLOD.md), which has the forest
   and village measured: triangles, draws, memory and popping.
+- Past their simplest mesh, plants and parts with automatic LOD are drawn as one
+  square made on the device, which turns with the viewer. A mesh it does not look
+  like keeps its simplest level. See [Impostors](../engine/IMPOSTORS.md).
 
 The comparison was Unreal's
 [World Partition HLOD](https://dev.epicgames.com/documentation/en-us/unreal-engine/world-partition---hierarchical-level-of-detail-in-unreal-engine).
 
-What remains is impostors, which turn with the viewer where a proxy's cards do
-not, and a smaller proxy: it is about 1 MiB a cell without block compressed
+What remains is a smaller proxy: it is about 1 MiB a cell without block compressed
 pictures.
 
 ### R06. View-driven mip residency before virtual texturing
@@ -479,6 +481,10 @@ Add requested/resident mip ranges, priorities across cameras and portals,
 bounded uploads, eviction, and prewarming. Begin with ordinary mip streaming.
 Introduce sparse tiled virtual textures only if terrain/material scale needs
 them and backend support justifies the added machinery.
+
+For the ground this was measured on 2026-12-23, and virtual texturing was not built.
+The numbers, and when to look again, are in
+[Terrain system plan](../system-plans/terrain-system.md#virtual-texturing-was-measured-and-not-built).
 
 Prove rapid travel through a textured town under a fixed GPU memory budget,
 including a second camera and a teleport. Inspect requested versus resident

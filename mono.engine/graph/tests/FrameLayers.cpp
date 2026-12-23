@@ -187,7 +187,8 @@ TEST_CASE("an effect is put at a point of a layer without a wire", "[graph][laye
 	}
 	SECTION("at the end it draws on what the layer makes, and what follows takes it") {
 		const Flat flat(With(frame, set, place("world-opaque", LayerPoint::End)), set);
-		CHECK(flat.Place(rays) == flat.Place("lighting-passes") + 1);
+		// Water is the last of the solid world, so an effect here draws over it.
+		CHECK(flat.Place(rays) == flat.Place("water-surface") + 1);
 		CHECK(flat.In(rays) == "lit");
 		CHECK(flat.In("sky") == flat.Out(rays));
 		// Passes of the layer itself still draw in place on the image before it.

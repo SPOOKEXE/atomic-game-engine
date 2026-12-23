@@ -15,6 +15,7 @@
 #include <engine/control/Surface.hpp>
 #include <engine/control/features/DataCapture.hpp>
 #include <engine/control/features/DataScene.hpp>
+#include <engine/control/features/Network.hpp>
 #include <engine/control/features/PhysicsObservation.hpp>
 #include <engine/control/features/RenderGraph.hpp>
 #include <engine/control/features/Script.hpp>
@@ -358,6 +359,21 @@ namespace client {
 								};
 							},
 						}
+					);
+				}
+			},
+			PermanentHook{
+				"client.network",
+				[this] {
+					engine::control::AddNetworkTools(
+						ControlSurface,
+						{.History = [this] { return Connection == nullptr ? nullptr : &LinkRecord; },
+						 .Clients = {},
+						 .Network = [this]() -> const engine::net::NetworkSetup & {
+							 return Settings.Network;
+						 },
+						 .Change = [this](const engine::net::NetworkProfile &to) { SimulateNetwork(to); },
+						 .Interrupt = [this](double seconds) { InterruptNetwork(seconds); }}
 					);
 				}
 			},

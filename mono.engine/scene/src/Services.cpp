@@ -32,6 +32,7 @@
 #include <engine/scene/environment/GpuBodyField.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
+#include <engine/scene/streaming/WorldShard.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/scene/vehicles/Seats.hpp>
 #include <engine/scene/vehicles/Vehicles.hpp>
@@ -2386,6 +2387,9 @@ namespace engine::scene {
 			identity.UserId = userId;
 		} else if (settings != nullptr) {
 			identity.UserId = settings->NextUserId++;
+			// Each shard counts for itself, in numbers no other one gives.
+			if (const auto *shard = store.Resource<WorldShard>())
+				identity.UserId += static_cast<int64_t>(shard->Shard) << 40;
 		}
 		store.Set(player, identity);
 

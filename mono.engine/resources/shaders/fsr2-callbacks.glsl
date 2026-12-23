@@ -31,7 +31,7 @@ layout(set = 2, binding = 0) uniform Fsr2 {
 	// xy the drawn size, zw the output size.
 	ivec4 Sizes;
 	// xy the luminance image's size, z the frames since the history started,
-	// w 1 with an opaque image.
+	// w 1 with an opaque image, and 2 more with a mark image.
 	ivec4 Frame;
 	// Device depth to distance, and the tangents of the half angles; see
 	// `GetViewSpaceDepth`.
@@ -99,15 +99,17 @@ vec3 LoadInputColor(ivec2 pixel) {
 #ifdef FSR2_OPAQUE
 layout(set = 0, binding = FSR2_OPAQUE) uniform sampler2D opaqueImage;
 // The SDK's `ffx_fsr2_autogen_reactive_pass`, with a slope in place of its
-// threshold: a hard one flickers where smoke thins out.
+// threshold: a hard one flickers where smoke thins out. A mark image adds to it.
+layout(set = 0, binding = FSR2_MARKS) uniform sampler2D markImage;
 float LoadReactiveMask(ivec2 pixel) {
-	if (fsr2.Frame.w == 0) return 0.0;
+	float marked = (fsr2.Frame.w & 2) != 0 ? clamp(texelFetch(markImage, pixel, 0).r, 0.0, 0.9) : 0.0;
+	if ((fsr2.Frame.w & 1) == 0) return marked;
 	vec3 all = LoadInputColor(pixel);
 	vec3 solid = texelFetch(opaqueImage, pixel, 0).rgb;
 	all /= 1.0 + max(all.r, max(all.g, all.b));
 	solid /= 1.0 + max(solid.r, max(solid.g, solid.b));
 	vec3 change = abs(all - solid);
-	return min(max(change.r, max(change.g, change.b)) * 4.0, 0.9);
+	return max(min(max(change.r, max(change.g, change.b)) * 4.0, 0.9), marked);
 }
 float LoadTransparencyAndCompositionMask(ivec2 pixel) {
 	return 0.0;

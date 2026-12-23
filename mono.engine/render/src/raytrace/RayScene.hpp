@@ -12,7 +12,10 @@
 
 #include "RendererAccess.hpp"
 #include "raytrace/GeometryScene.hpp"
+#include "raytrace/RowMatcher.hpp"
+#include "raytrace/SurfaceMeans.hpp"
 
+#include <engine/parallel/Tasks.hpp>
 #include <engine/render/SceneLight.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/foliage/FoliageField.hpp>
@@ -171,6 +174,10 @@ namespace engine::render {
 		// Sends what changed. False when the device refused a buffer.
 		bool Upload(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command);
 
+		// Asks for the average colours of the surface shaders nobody has averaged yet,
+		// from the rows of the frame being recorded. After `Upload`, outside any pass.
+		void AskMeans(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command);
+
 		// Binds the six storage buffers `ray-scene.glsl` declares.
 		void Bind(SDL_GPUComputePass *pass) const;
 
@@ -214,7 +221,8 @@ namespace engine::render {
 		float Coarseness = 1.0f;
 		// Whether another `Sync` would get further.
 		bool Working() const {
-			return Behind || Regrading || PosesWaiting > 0 || !Progress.Complete();
+			return Lost ? false
+						: Behind || Regrading || PosesWaiting > 0 || AwaitsMeans || !Progress.Complete();
 		}
 		bool Complete() const {
 			return !Working() && MissingRows == 0;
@@ -227,8 +235,21 @@ namespace engine::render {
 		// The emitters' area times radiance, summed.
 		float EmitterPower = 0.0f;
 
-		// The device refused a buffer, so what it holds is not to be trusted.
+		// How often what a change may call for was done over, for tests and profiling.
+		struct Tally {
+			uint64_t Rows = 0;		// `Sync`s that looked at every row.
+			uint64_t Means = 0;		// Images averaged for flat materials.
+			uint64_t Plants = 0;	// Walks over every batch of plants.
+			uint64_t Emitters = 0;	// Lists of emissive triangles.
+			uint64_t Materials = 0; // Uploads of the material rows.
+		};
+		Tally Done;
+
+		// The device refused a buffer. The scene does nothing until `RaySceneFor` lets
+		// it try again.
 		bool Lost = false;
+		// It was refused before and says so only once.
+		bool Refused = false;
 
 	  private:
 		struct HeldMesh {
@@ -237,10 +258,17 @@ namespace engine::render {
 			uint32_t Users = 0;
 			// Triangles the scene held when it had no room for this, or zero.
 			size_t RefusedAt = 0;
-			// It waits for a `Sync` with room to read it.
+			// It waits for a `Sync` with room to read it, or for a coarser copy that is
+			// being made.
 			bool Late = false;
 			// Nearly as many triangles as the finer one, which stands in for it.
 			bool Pointless = false;
+			// The coarser copy on its way, and the revision of the mesh it is of.
+			std::optional<parallel::Arrival<GeometryMesh>> Making;
+			uint64_t MakingOf = 0;
+			// Emissive triangles are listed by run: how many each has, of which tree.
+			std::vector<uint32_t> RunTriangles;
+			uint64_t RunsOf = ~0ull;
 		};
 		// The material rows of one look on one mesh, shared by every part with both.
 		struct HeldLook {
@@ -253,17 +281,14 @@ namespace engine::render {
 			uint64_t Stamp = 0;
 		};
 		struct Source;
-		struct PartKey {
-			uint64_t Source = 0, Variant = 0;
-			uint32_t World = 0, Occurrence = 0;
-			auto operator<=>(const PartKey &) const = default;
-		};
 		// One draw row and what stands for it here.
 		struct Part {
-			PartKey Key;
 			// A byte copy of the row, so an unchanged one is skipped at a glance.
 			scene::DrawInstance Row;
 			bool Hidden = false, Settled = false, Emits = false, LeftOut = false;
+			// It is in `Unplaced`.
+			bool Listed = false;
+			glm::vec3 Scale{1.0f};
 			uint32_t Slot = NO_GEOMETRY;
 			// What it is made of, as it was when last synced.
 			const Source *Made = nullptr;
@@ -274,8 +299,8 @@ namespace engine::render {
 			// A skinned part's own mesh, what it was copied from, and its last pose.
 			uint32_t Posed = NO_GEOMETRY, PosedFrom = NO_GEOMETRY;
 			uint64_t PosedRevision = 0, PoseHash = 0, LastPosed = 0;
-			// The last `Sync` whose rows had it; zero for a free part.
-			uint64_t LastSeen = 0;
+			// Some row has it.
+			bool Used = false;
 		};
 		// A mesh as the mesh table has it for the rows of one world.
 		struct Source {
@@ -307,8 +332,10 @@ namespace engine::render {
 			uint64_t LastSeen = 0;
 		};
 
-		// Finds or makes the part of every row. False when they are who they were.
-		bool MatchRows(std::span<const scene::DrawInstance> rows);
+		// Finds or makes the part of every row, and drops those of rows that are gone.
+		void MatchRows(std::span<const scene::DrawInstance> rows);
+		// `SyncPart`, and a note of whether it is to be tried again.
+		void PlacePart(RendererAccess::Impl &state, const View &view, uint32_t part, size_t &read);
 		// Brings one part up to its row. False when it has to be tried again.
 		bool SyncPart(RendererAccess::Impl &state, const View &view, uint32_t part, size_t &read);
 		// The scene's copy of a mesh, read and coarsened if there is room for it in this
@@ -322,6 +349,8 @@ namespace engine::render {
 		);
 		void PoseParts(RendererAccess::Impl &state, const View &view, uint64_t budget);
 		void DropPart(uint32_t part);
+		// Gives back a skinned part's own mesh.
+		void Unpose(Part &part);
 		// Takes off all a part wears.
 		void Bare(Part &part);
 		// Reads the mesh and texture tables again after a change to either. False when
@@ -352,14 +381,22 @@ namespace engine::render {
 		void WearLook(Part &part, HeldLook *look);
 		// Frees the rows and layers of looks no placed instance still names.
 		void RetireLooks();
-		void GatherLights(const View &view);
+		// The lights of the view.
+		void GatherLamps(const View &view);
+		// The emissive triangles, when anything about them changed. False when not.
+		bool GatherEmitters();
+		// What the list of emissive triangles was, or would be, made of.
+		uint64_t EmitterSignature() const;
 
 		// RayPlants.cpp: a thinned scene's boxes of plants.
 		//@{
 		// One plant of scale one: its box, its colour, and the shadow it casts in
 		// square metres, on average over directions.
 		struct PlantLook {
-			uint64_t Revision = 0, Epoch = 0;
+			// The mesh's, and `PlantStamp` when it was made.
+			uint64_t Revision = 0, Stamp = 0;
+			// The walk that last asked.
+			uint64_t Walk = 0;
 			glm::vec3 Low{0.0f}, High{0.0f}, Colour{0.0f};
 			float Shade = 0.0f;
 		};
@@ -368,6 +405,9 @@ namespace engine::render {
 			uint64_t LastSeen = 0;
 		};
 		void SyncPlants(RendererAccess::Impl &state, const View &view);
+		// Changes with a species' mesh and the images on it, and with nothing else.
+		uint64_t
+		PlantStamp(RendererAccess::Impl &state, const View &view, const scene::FoliageSpecies &species) const;
 		// Null for a species whose mesh is not here.
 		const PlantLook *
 		PlantOf(RendererAccess::Impl &state, const View &view, const scene::FoliageSpecies &species);
@@ -379,28 +419,38 @@ namespace engine::render {
 		std::vector<std::pair<uint32_t, uint64_t>> PlantRowsFreed;
 		uint32_t PlantBox = NO_GEOMETRY;
 		uint64_t PlantSignature = 1, PlantCount = 0;
+		// What the fields were and the resource epoch when the stamps of their species
+		// were last mixed, and the mix.
+		uint64_t PlantFields = 0, PlantEpoch = ~0ull, PlantStamps = 0;
 		//@}
 
 		std::vector<Part> Parts;
 		std::vector<Band> Bands;
-		std::vector<uint32_t> FreeParts;
-		std::map<PartKey, uint32_t> PartIndex;
-		// What the last `Sync` read, to tell whether the next has anything to do.
-		std::vector<PartKey> RowKeys;
-		std::vector<uint32_t> RowParts;
+		// Numbers the parts by row.
+		RowMatcher Matcher;
+		std::span<const uint32_t> RowParts;
 		// By row: unchanged, changed, or changed and hidden from this eye.
 		std::vector<uint8_t> RowStates;
 		const scene::DrawInstance *RowData = nullptr;
 		uint64_t InstanceRevision = 0, EyeRig = 0, ResourceEpoch = ~0ull;
 		size_t HiddenRows = 0;
-		// `Settled`: every row was placed. `Behind`: some meshes wait to be read.
-		bool Settled = false, Behind = false;
+		// `Read`: every row has been looked at since the tables last changed.
+		// `Behind`: some meshes wait to be read or made coarser.
+		bool Read = false, Behind = false;
+		// Parts that are not where they belong yet, and what they wait for besides a
+		// mesh to arrive: the least triangles the scene held when it refused one, or
+		// zero, and a slot.
+		std::vector<uint32_t> Unplaced;
+		size_t RefusedAt = 0;
+		bool Crowded = false;
 		std::shared_ptr<const std::vector<Identity>> Named;
 		uint32_t PosesWaiting = 0;
 		// By owner and name, and how coarse.
 		std::map<std::pair<uint64_t, uint32_t>, HeldMesh> Meshes;
 		// Some mesh is worn by nobody.
 		bool Unworn = false;
+		// Triangles of the skinned parts' own meshes.
+		size_t PosedTriangles = 0;
 
 		// Whether `Thin` was ever called, what it asked, and who is looking.
 		bool Thins = false;
@@ -412,6 +462,10 @@ namespace engine::render {
 		bool Regrades = false, Regrading = false;
 		size_t RegradeFrom = 0;
 		uint64_t CoarsenedAt = 0;
+		// The last change of `Coarseness` was to a finer one, and how many `Sync`s to
+		// wait before the next of those: longer each time the scene had no room for it.
+		bool Refined = false;
+		uint32_t RefineWait = 30;
 
 		std::vector<RayMaterial> Materials;
 		RowRanges MaterialRanges;
@@ -430,11 +484,41 @@ namespace engine::render {
 			uint32_t Row = 0;
 			RayMap Map = RayMap::Colour;
 			RayLayers::Wanted Shows;
-			uint64_t Revision = 0;
+			// Of the image averaged; the default sheet's is zero.
+			uint64_t Revision = ~0ull;
 			glm::vec4 Base{1.0f};
 			uint32_t RoughnessChannel = 255, MetalnessChannel = 255;
 		};
 		std::vector<Average> Averages;
+		// A look whose colour comes from a surface shader, which a ray cannot run.
+		struct Painted {
+			HeldLook *Look = nullptr;
+			// The look, and the look but for its values.
+			uint64_t Key = 0, Kind = 0;
+			core::Name Shader, ShaderOwner, Owner, World, ViewWorld;
+			// The images the shader may read.
+			std::array<core::Name, 3> Reads;
+			// Of the shader and its images, or zero while they are not here.
+			uint64_t Stamp = 0;
+			bool Settled = false;
+			// Whether the look wears a guess until its average is here.
+			bool Guessed = false;
+
+			uint64_t Asks() const {
+				return Key ^ Stamp * 0x9E3779B97F4A7C15ull;
+			}
+		};
+		std::vector<Painted> Paints;
+		// An average is on its way, and the `Sync` before which none is looked for
+		// after a search that found nothing to draw.
+		bool AwaitsMeans = false;
+		uint64_t AskAgain = 0;
+		static uint64_t StampOf(RendererAccess::Impl &state, const Painted &paint);
+		void Paint(HeldLook &look, const glm::vec3 &colour);
+		// Puts on the guess, or with its inverse takes it off again.
+		void Shade(HeldLook &look, float by);
+		// Puts on the averages that arrived.
+		void WearMeans(RendererAccess::Impl &state);
 		// Material rows whose colour found no layer free.
 		struct Lack {
 			uint32_t Row = 0;
@@ -443,20 +527,25 @@ namespace engine::render {
 			glm::vec4 Base{1.0f};
 		};
 		std::vector<Lack> Lacks;
-		std::optional<glm::vec4>
-		MeanOf(RendererAccess::Impl &state, const RayLayers::Wanted &wanted, uint64_t &revision) const;
+		std::optional<glm::vec4> MeanOf(RendererAccess::Impl &state, const RayLayers::Wanted &wanted) const;
 		// Writes an average into its row. False when the image is as it was.
-		bool Averaged(RendererAccess::Impl &state, Average &average, RayMaterial &material) const;
+		bool Averaged(RendererAccess::Impl &state, Average &average, RayMaterial &material);
 		std::vector<SceneLight> GatheredLights;
 		std::vector<RayLight> Lights;
 		std::vector<RayEmitter> Emitters;
 		// Parts that emit, in the order of their rows once sorted out.
 		std::vector<uint32_t> Emitting;
+		uint64_t EmittersOf = 0;
 		bool EmittingDirty = true;
 		bool MaterialsDirty = true, LightsDirty = true, CutoutsDirty = true;
 
 		RayBuffer InstanceNodes, Instances, MeshNodes, Triangles, Corners, MaterialRows;
 		uint64_t Count = 0, Version = 1, GeometryVersion = 0;
+
+		// Makes coarser copies of meshes. Last, so it is gone before what it writes.
+		parallel::TaskScope Coarsening{
+			"ray scene", parallel::TaskLane::Background, core::ProfileCategory::Render
+		};
 	};
 
 	// A picture `PathTracer` is adding to; see ReferencePicture.hpp.
@@ -481,8 +570,11 @@ namespace engine::render {
 			core::Name Name;
 			bool Thinned = false;
 			std::unique_ptr<RayScene> Scene;
+			// The use at which a scene the device refused may try again.
+			uint64_t RetryAt = 0;
 		};
 		std::vector<World> Worlds;
+		SurfaceMeans Means;
 		uint64_t Uses = 0;
 		// Repeats and blends, for every layer and the sky.
 		SDL_GPUSampler *Sampler = nullptr;
@@ -496,6 +588,7 @@ namespace engine::render {
 		// `RayLighting`'s.
 		SDL_GPUComputePipeline *GuidePipeline = nullptr, *LightingPipeline = nullptr,
 							   *AccumulatePipeline = nullptr, *FilterPipeline = nullptr,
+							   *AccumulateShadowPipeline = nullptr, *FilterShadowPipeline = nullptr,
 							   *AnswerPipeline = nullptr, *ComposePipeline = nullptr;
 		// By view slot and node; `TraceReference`'s own have no node.
 		std::map<std::pair<size_t, uint32_t>, std::shared_ptr<ReferencePicture>> Pictures;

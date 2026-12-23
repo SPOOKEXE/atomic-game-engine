@@ -22,6 +22,7 @@
 #include <engine/script/ServiceSurface.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/vegetation/Layer.hpp>
+#include <engine/water/WaterStep.hpp>
 #include <engine/world/Postbox.hpp>
 
 #include <algorithm>
@@ -190,6 +191,7 @@ namespace {
 		engine::scene::RegisterSceneComponents();
 		engine::gui::RegisterGuiComponents();
 		engine::physics::RegisterPhysicsComponents();
+		engine::water::RegisterWaterTypes();
 		engine::effects::RegisterEffectComponents();
 		engine::vegetation::RegisterVegetationComponents();
 		engine::graph::RegisterPipelineComponents();

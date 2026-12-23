@@ -454,7 +454,8 @@ TEST_CASE("every interface, script and effect component is classified", "[client
 		// `Translator` is made by each run and each client for itself.
 		// Chat state is per connection: a message crosses as a user-lane copy
 		// addressed to its recipients, never as the authority's whole log.
-		// `RemoteEvent` calls wait in queues that belong to one end of one link.
+		// `RemoteEvent` calls wait in queues that belong to one end of one link, and so do
+		// those for another shard.
 		// `game` has no entity to replicate, so its attributes are each world's own.
 		// Raw device samples wait in the process whose scripts or bridge pushed them, and
 		// a virtual device's place among the input actions is that machine's player's.
@@ -483,9 +484,10 @@ TEST_CASE("every interface, script and effect component is classified", "[client
 			name == "script.SourceRoot" || name == "script.TextChatState" ||
 			name == "script.CharacterControllerHost" || name == "gui.LocalizationCache" ||
 			name == "gui.LayoutMemory" || name == "gui.ScreenAreas" || name == "script.Translator" ||
-			name == "script.RemoteTraffic" || name == "script.DataModelAttributes" ||
-			name == "script.VirtualDeviceIngress" || name == "script.VirtualDeviceActions" ||
-			name == "script.WebSocket" || name == "script.WebSocketServer" ||
+			name == "script.RemoteTraffic" || name == "script.ShardCalls" ||
+			name == "script.DataModelAttributes" || name == "script.VirtualDeviceIngress" ||
+			name == "script.VirtualDeviceActions" || name == "script.WebSocket" ||
+			name == "script.WebSocketServer" ||
 			// What each machine that draws makes for itself.
 			name == "effects.EmitterSlot" || name == "effects.ParticleSystem" ||
 			name == "effects.RibbonBuffer" || name == "effects.BeamCadenceCache" ||

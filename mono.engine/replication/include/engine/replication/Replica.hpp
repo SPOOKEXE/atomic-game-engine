@@ -29,6 +29,7 @@
 #include <engine/replication/Protocol.hpp>
 
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <span>
 #include <unordered_set>
@@ -170,6 +171,77 @@ namespace engine::replication {
 			Preface_ = std::move(callback);
 		}
 
+		// --- messages that go after the world -----------------------------------
+		//
+		// A message names instances, and the world they are in comes on other
+		// channels. So one that says `User::After` is held here until this replica
+		// has everything of that publication, and every one behind it is held too.
+		// `docs/system-plans/network-sim-and-multiplayer.md` has the reasons.
+		//
+		// What ends the wait, in every case there is:
+		//
+		//  - The publication came, or a later copy of the whole world did.
+		//  - What the message named left this client's view. The publication still
+		//    settles, and the instance reads as nil.
+		//  - The world went on at another host. `TakeHeld` and `Resume` bring the
+		//    messages to the new connection, and its first copy of the world
+		//    releases them, before anything that host sent.
+		//  - The connection ended. They go with it, as one still on the wire does.
+		//  - `HELD_PUBLICATIONS` went by. `Overdue` says so, and the caller closes
+		//    the connection, because a sender that keeps the rule cannot do this.
+
+		// The newest publication this replica has everything of, except the newest
+		// position and velocity of what it already had. Zero before the join.
+		//
+		// @since v0.28
+		uint64_t Settled() const {
+			return Settled_;
+		}
+
+		// Whether a message is heard as soon as it arrives. One whose world is here
+		// already is, because the server knows that then and stamps nothing that
+		// follows, which would be heard ahead of it.
+		//
+		// @param after The message's `After`. Hold the message with `Await` when not.
+		// @since v0.28
+		bool HearsNow(uint64_t after) const {
+			return after == 0 || (after <= Settled_ && Held_.empty());
+		}
+
+		// Takes a message whose `After` is not zero.
+		//
+		// @return `false` when too many are held already, which a sender that keeps
+		//         to `MAXIMUM_STAMPED_MESSAGES` never reaches.
+		// @since v0.28
+		bool Await(replication::User &&message);
+
+		// The payloads of the held messages whose turn has come, in the order they
+		// were sent. Call after the last `Receive` of a poll.
+		//
+		// @since v0.28
+		std::vector<std::vector<std::byte>> TakeReady();
+
+		// Every held payload, in order, for another connection to `Resume`.
+		//
+		// @since v0.28
+		std::vector<std::vector<std::byte>> TakeHeld();
+
+		// Holds what `TakeHeld` of an earlier connection gave, in front of
+		// everything else, until this replica has a world.
+		//
+		// @return `false` when that is more than may be held.
+		// @since v0.28
+		bool Resume(std::vector<std::vector<std::byte>> &&held);
+
+		// Whether the front message has been held through `HELD_PUBLICATIONS`.
+		//
+		// @since v0.28
+		bool Overdue() const;
+
+		// The most publications a message is held through: a minute at sixty a
+		// second. A client this far behind has been sent the world again long ago.
+		static constexpr uint64_t HELD_PUBLICATIONS = 3600;
+
 		// How much of the joining snapshot is still missing, in bytes.
 		//
 		// @return The outstanding byte count, zero once joined.
@@ -233,6 +305,11 @@ namespace engine::replication {
 
 			// Deltas applied.
 			uint64_t Deltas = 0;
+
+			// Component rows those deltas carried, pose lane included.
+			//
+			// @since v0.28
+			uint64_t Rows = 0;
 
 			// Deltas applied in part, because a value named a row this client
 			// does not hold yet.
@@ -318,6 +395,17 @@ namespace engine::replication {
 			uint64_t Poses = 0;
 			uint64_t PoseMisses = 0;
 			//@}
+
+			// Messages held now for the world they go after, their size, how many
+			// ever were, and the most publications one of them waited.
+			//
+			// @since v0.28
+			//@{
+			uint64_t Held = 0;
+			uint64_t HeldBytes = 0;
+			uint64_t EverHeld = 0;
+			uint64_t LongestHeld = 0;
+			//@}
 		};
 
 		// What this replica has seen.
@@ -381,6 +469,10 @@ namespace engine::replication {
 			// abandoning this tick can tell a lost part from a tick that was
 			// complete and merely named a row this client does not hold.
 			bool Whole = false;
+
+			// `Delta::Settled` and `Delta::Structures` of the final part.
+			uint64_t Settled = 0;
+			uint32_t Structures = 0;
 		};
 
 		// Withholds an arriving entity's parent, and gives it back.
@@ -405,14 +497,29 @@ namespace engine::replication {
 		// descends from the parent - so the object would still draw and this
 		// would fix nothing.
 		//@{
+		// @param whole Whether a tick just became whole. An arrival whose rows are
+		//              all here waits for one. One from a publication this replica
+		//              has everything of does not.
 		void HoldArrivals(ecs::Store &store);
-		void ReleaseArrivals(ecs::Store &store);
+		void ReleaseArrivals(ecs::Store &store, bool whole);
 		//@}
 
 		// Keeps what a delta said about parents: a child it settled is no longer
 		// waiting, an arrival goes where it was last sent, and one whose parent
 		// could not be linked waits for it.
 		void TakeParents(const WriteOutcome &outcome);
+
+		// Notes that a whole tick leaves this replica with everything up to
+		// `settled`, once `structures` structure messages have come. They travel on
+		// another channel.
+		void Promise(uint32_t structures, uint64_t settled);
+
+		// Takes the promises the structure messages so far have met.
+		void Settle();
+
+		// Tells scripts in this world which instances are not there yet. See
+		// `world::Replica::Arriving`.
+		void ShareArriving(ecs::Store &store);
 
 		// Puts `child` in the list of those waiting for a parent.
 		void WaitForParent(ecs::Entity child, ecs::Entity parent);
@@ -444,6 +551,10 @@ namespace engine::replication {
 			// when it did not say. See `Structure::Owed`.
 			uint8_t Owed = 0;
 			std::vector<core::Name> Rows = {};
+
+			// The publication that made it, or zero when unsaid. Once this replica
+			// has everything of that one, what has not come does not exist.
+			uint64_t Revision = 0;
 
 			// Whether a whole tick may show it.
 			bool Whole() const {
@@ -500,6 +611,35 @@ namespace engine::replication {
 
 		// Entities created and not yet shown, ascending by entity.
 		std::vector<Arrival> Arriving_;
+		// Whether that list or `Waiting_` changed since `ShareArriving`.
+		bool ArrivingMoved_ = false;
+
+		// The structure messages this replica has been sent, those in its copy of
+		// the world included, and the publication of that copy.
+		uint32_t Structures_ = 0;
+		uint32_t SnapshotStructures_ = 0;
+		uint64_t WorldRevision_ = 0;
+
+		// What whole ticks promised, by the structure messages each still needs,
+		// ascending. Past the limit the newest takes the place of the one before,
+		// which only makes that one later.
+		struct Promised {
+			uint32_t Structures = 0;
+			uint64_t Settled = 0;
+		};
+		static constexpr size_t MAXIMUM_PROMISES = 256;
+		std::deque<Promised> Promises_;
+		uint64_t Settled_ = 0;
+
+		// A message held until `Settled_` is at least `After`, and the publication
+		// count when it came.
+		struct HeldMessage {
+			uint64_t After = 0;
+			uint64_t Since = 0;
+			std::vector<std::byte> Bytes;
+		};
+		std::deque<HeldMessage> Held_;
+		bool RoomToHold(size_t messages, size_t bytes) const;
 
 		// How many publications have been seen since this replica was made.
 		uint64_t Publications_ = 0;

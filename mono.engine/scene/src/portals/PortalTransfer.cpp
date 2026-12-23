@@ -289,7 +289,8 @@ namespace engine::scene {
 			else if constexpr (std::is_same_v<T, Animator>)
 				return valid(offsetof(T, RootMotion)) && valid(offsetof(T, EvaluationThrottled));
 			else if constexpr (std::is_same_v<T, AnimationTrack>)
-				return valid(offsetof(T, Looped)) && valid(offsetof(T, Playing));
+				return valid(offsetof(T, Looped)) && valid(offsetof(T, Playing)) &&
+					   valid(offsetof(T, InPlace)) && valid(offsetof(T, Inertial));
 			else if constexpr (std::is_same_v<T, ServiceComponent>)
 				return valid(offsetof(T, Fixture));
 			return true;

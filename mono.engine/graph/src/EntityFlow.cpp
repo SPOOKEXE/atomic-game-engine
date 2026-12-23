@@ -332,7 +332,7 @@ namespace engine::graph {
 			}
 		} else if (kind == "cull-distance") {
 			const float radius = node.Number(core::Name("radius"), 0.0f);
-			const scene::Viewer viewer = ViewerAt(viewpointFor(node.Reads));
+			const scene::Viewer viewer = ViewerAt(viewpointFor(node.Reads)).Afar();
 			FilterByDistance(instances, source, viewer.Position, radius / viewer.DistanceScale(), into);
 			wholeOutput = wholeSource && radius <= 0.0f;
 		} else if (kind == "filter-tag") {

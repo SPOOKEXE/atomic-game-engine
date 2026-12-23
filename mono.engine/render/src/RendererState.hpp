@@ -92,14 +92,25 @@
 namespace engine::render {
 	struct BodyDevice;
 	class FoliageDevice;
+	class ImpostorLibrary;
+	class PartImpostors;
 	struct RayTraceState;
 	class StartupCompilation;
 	struct WormholeResources;
 	struct RainResources;
+	struct WaterResources;
+	struct WaterSet;
 	struct RainWorld;
 	struct ReflectionResources;
 	struct HighlightResources;
 	struct InstanceMask;
+	class SunCasters;
+	// Some of the draw slots, as a closed-up stream of their resident rows. `Before`
+	// holds where the rows of each slot start in it, and one more entry at the end.
+	struct SlotPicks {
+		SDL_GPUBuffer *Indices = nullptr;
+		std::span<const uint32_t> Before;
+	};
 	struct DecalResources;
 	struct TemporalResources;
 	struct ParticleMeshResources;
@@ -734,6 +745,12 @@ namespace engine::render {
 		// where the substitution happens.
 		bool UntexturedMode = false;
 
+		// Set by `Renderer::SetImpostorView`.
+		//@{
+		bool ImpostorsTinted = false;
+		bool ImpostorsEverywhere = false;
+		//@}
+
 		// The default graph's opaque path. Geometry writes material properties,
 		// then screen-sized passes consume those textures. Portal panes and the
 		// blended tail stay on the forward family below because their projected
@@ -1262,6 +1279,15 @@ namespace engine::render {
 		// Bound unchecked width, height and stride before resource allocation.
 		static constexpr uint64_t MAX_GRAPH_BUFFER_BYTES = 64u * 1024u * 1024u;
 		static constexpr uint64_t MAX_GRAPH_BUFFER_TOTAL_BYTES = 256u * 1024u * 1024u;
+		// The images whose size a render graph decides, over every view.
+		uint64_t GraphImageBytes() const;
+		// Whether a graph may have an image of this size beside `held` bytes of others.
+		// Says why not in the log.
+		static bool AdmitsGraphImage(
+			core::Name name, SDL_GPUTextureFormat format, uint32_t width, uint32_t height, uint64_t held
+		);
+		static constexpr uint64_t MAX_GRAPH_IMAGE_BYTES = 1024u * 1024u * 1024u;
+		static constexpr uint64_t MAX_GRAPH_IMAGE_TOTAL_BYTES = 4 * MAX_GRAPH_IMAGE_BYTES;
 		struct TessellationState {
 			SDL_GPUBuffer *Plans = nullptr;
 			SDL_GPUTransferBuffer *Transfer = nullptr;
@@ -1318,6 +1344,18 @@ namespace engine::render {
 		bool RetainFrameTargetExtent(
 			GraphTarget &current, SDL_GPUTextureFormat format, uint32_t width, uint32_t height
 		);
+		// Makes `texture` the image of a key that holds several, so that every lookup finds
+		// it. One that is null or not there leaves the key without an image, with the
+		// others kept as later rows.
+		void ShowGraphTarget(
+			const InstalledPipeline &pipeline,
+			core::Name resource,
+			graph::NodeScope scope,
+			uint64_t owner,
+			SDL_GPUTexture *texture
+		);
+		// Frees one image of a graph and the row that held it.
+		void ReleaseGraphTarget(SDL_GPUTexture *texture);
 		// The device format a graph image is held in.
 		SDL_GPUTextureFormat
 		StoredFormat(const InstalledPipeline &pipeline, graph::ResourceId resource) const;
@@ -1876,6 +1914,9 @@ namespace engine::render {
 		// The rain of the world being drawn, set by the `rain-exposure` node;
 		// `DrawSlots` hands its map and uniforms to every draw.
 		RainWorld *ActiveRain = nullptr;
+		// Each world's water and the pipelines that draw it, owned by
+		// `water/WaterGpu.hpp`.
+		std::shared_ptr<WaterResources> Water;
 		// The screen-space reflection pyramid, trace and composite, owned by
 		// `nodes/ReflectionNodes.cpp`.
 		std::shared_ptr<ReflectionResources> Reflections;
@@ -1889,6 +1930,8 @@ namespace engine::render {
 		// Which rows cover a pixel, for highlights and decals. See
 		// `nodes/InstanceMask.hpp`.
 		std::shared_ptr<InstanceMask> RowMask;
+		// Which casters each map of the sun draws. See `nodes/SunCasters.hpp`.
+		std::shared_ptr<SunCasters> SunPicks;
 		// Its pipelines without and with the depth test, and their packed-mesh
 		// twins, which `DrawSlots` swaps a packed mesh onto. Null until the first
 		// mask is drawn.
@@ -1952,6 +1995,15 @@ namespace engine::render {
 		std::vector<scene::SurfaceResampleMode> SlotResample;
 		// Whether a shadow run needs per-material alpha state.
 		std::vector<uint8_t> SlotShadowDetail;
+		// The box of each scene slot's thing, so that a pass can choose among the slots
+		// without reading their rows, which are large and lie scattered.
+		struct Box {
+			core::CFrame Frame;
+			core::Vector3 HalfExtent;
+			// From the middle to a corner.
+			float Radius = 0.0f;
+		};
+		std::vector<Box> SlotBox;
 		// Whether the slot is a surface's part and draws both faces.
 		std::vector<uint8_t> SlotTwoSided;
 
@@ -2322,12 +2374,19 @@ namespace engine::render {
 			uint32_t Dispatches = 0;
 			uint32_t Count = 0;
 		};
-		GpuParticleFieldPreparation
-		PrepareGpuParticleFields(const View &view, SDL_GPUCommandBuffer *command, uint32_t timingSlot);
+		// `lighting` is what this view is drawn in, which `View::Lighting` holds only for a view that
+		// overrides it: the client gives its own to `SetLighting`.
+		GpuParticleFieldPreparation PrepareGpuParticleFields(
+			const View &view,
+			const scene::WorldLighting &lighting,
+			SDL_GPUCommandBuffer *command,
+			uint32_t timingSlot
+		);
 		// Refreshes a weather population's precipitation map and describes it. False while the
 		// weather's field is not on the device.
 		bool PrepareLocalPrecipitation(
 			const View &view,
+			const scene::Environment &environment,
 			const GpuParticleFieldView &source,
 			SDL_GPUCommandBuffer *command,
 			GpuParticleFieldWorld &state,
@@ -2336,6 +2395,7 @@ namespace engine::render {
 		);
 		GpuParticleFieldPreparation PrepareGpuParticleField(
 			const View &view,
+			const scene::WorldLighting &lighting,
 			const GpuParticleFieldView &source,
 			bool weather,
 			SDL_GPUCommandBuffer *command,
@@ -2808,6 +2868,8 @@ namespace engine::render {
 			std::unique_ptr<SpatialDepthFrames> SpatialDepth;
 			static constexpr size_t RETAINED_FRAMES = 3;
 			uint64_t ContentSignature = 0;
+			// `WaterSet::Revision` of the water this slot shows, zero for none.
+			uint64_t WaterRevision = 0;
 			static constexpr uint32_t NO_RETAINED_FRAME = UINT32_MAX;
 			PassActivity Activity;
 			core::Name ForwardPipeline;
@@ -3428,9 +3490,10 @@ namespace engine::render {
 		SDL_GPUTextureSamplerBinding LocalShadowAtlasBinding() const;
 		SDL_GPUSampler *ShadowSampler = nullptr;
 
-		// The shadow atlas the far sun cascade is drawn into, bound at the
-		// authored `beamMap` slot. Its upper 2x3 tile block is unused.
+		// The shadow atlas the sun's wide maps are drawn into, bound at the authored
+		// `beamMap` slot, and how many it has room for. It grows and stays so.
 		SDL_GPUTexture *BeamTexture = nullptr;
+		uint32_t BeamMaps = 0;
 
 		// What every pass pushes. Only the sun cascade fields are written; the
 		// portal fields stay zero so the authored `Beams` layout keeps its shape.
@@ -3707,7 +3770,8 @@ namespace engine::render {
 		// **Shares `ShadowSampler`**, because it is the same kind of map read the
 		// same way - a depth texture clamped at the edge, with the fragment
 		// shader range-checking anyway.
-		bool EnsureBeams();
+		// @param maps How many wide maps of the sun it has to hold.
+		bool EnsureBeams(uint32_t maps);
 
 		// The one sampler every offscreen scene texture is read through.
 		//
@@ -3835,6 +3899,11 @@ namespace engine::render {
 		std::shared_ptr<BodyDevice> Bodies;
 		// The plants of every world drawn; see foliage/FoliageDevice.hpp.
 		std::shared_ptr<FoliageDevice> Foliage;
+		// The pictures far meshes end in; see impostor/ImpostorLibrary.hpp. Made
+		// with the first thing that may want one.
+		std::shared_ptr<ImpostorLibrary> Impostors;
+		// The parts the view being drawn shows as impostors.
+		std::shared_ptr<PartImpostors> PartImpostorDraws;
 		// Starts them again after a command buffer they recorded into was dropped.
 		void LoseRays();
 
@@ -4018,6 +4087,10 @@ namespace engine::render {
 		// and around its batched terminal panes; indirect phases ignore it,
 		// because their argument buffers count every slot.
 		std::span<const uint8_t> SecondarySlotMask;
+		// The slots the next `DrawSlots` draw, or null for all. Unlike the mask it
+		// leaves runs whole; it must cover every slot asked for. Also what
+		// `BindInstanceBuffers` binds. Indirect phases ignore it.
+		const SlotPicks *SecondarySlotPicks = nullptr;
 
 		uint32_t DrawSlots(
 			SDL_GPUCommandBuffer *command,

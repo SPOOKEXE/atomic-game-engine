@@ -15,6 +15,7 @@
 
 #include "PhysicsServiceRows.hpp"
 
+#include <engine/core/FindName.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/CollisionGroups.hpp>
 #include <engine/script/BreakSignals.hpp>
@@ -22,6 +23,7 @@
 #include <engine/script/LuauTags.hpp>
 #include <engine/script/ScriptCall.hpp>
 #include <engine/script/ServiceSurface.hpp>
+#include <engine/script/ShardCopies.hpp>
 
 #include <array>
 #include <span>
@@ -62,6 +64,7 @@ namespace engine::script {
 		ecs::Store &WritableWorld(ScriptCall &call) {
 			ecs::Store &store = call.World();
 			if (store.AdoptOnly()) call.Raise("collision groups are set by the server");
+			RaiseUnlessHome(call, "collision groups are");
 			return store;
 		}
 
@@ -96,6 +99,7 @@ namespace engine::script {
 		// left alone.
 		void RegisterCollisionGroup(ScriptCall &call) {
 			const std::string name = GroupName(call, 0);
+			if (scene::CollisionGroupsOf(call.World()).IndexOf(core::Name(name)) != spatial::NO_GROUP) return;
 			RaiseUnlessOk(call, scene::RegisterCollisionGroup(WritableWorld(call), name), name);
 		}
 
@@ -131,9 +135,9 @@ namespace engine::script {
 			const std::string second = GroupName(call, 1);
 			const spatial::CollisionGroups &groups = scene::CollisionGroupsOf(call.World());
 			for (const std::string &name : {first, second})
-				if (groups.IndexOf(core::Name(name)) == spatial::NO_GROUP)
+				if (groups.IndexOf(core::FindName(name)) == spatial::NO_GROUP)
 					RaiseUnlessOk(call, scene::CollisionGroupStatus::Unknown, name);
-			call.ReturnBoolean(groups.Collidable(core::Name(first), core::Name(second)));
+			call.ReturnBoolean(groups.Collidable(core::FindName(first), core::FindName(second)));
 		}
 
 		// `PhysicsService.CollisionGroupCount`, read only.

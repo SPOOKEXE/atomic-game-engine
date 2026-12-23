@@ -60,15 +60,19 @@
 #include "ImageGraphReadback.hpp"
 #include "MeshDeformMethods.hpp"
 #include "MeshTrackerMethods.hpp"
+#include "MotionMethods.hpp"
+#include "ShardCalls.hpp"
 #include "SoundMethods.hpp"
 #include "StreamingMethods.hpp"
 #include "ToolMethods.hpp"
 #include "VehicleMethods.hpp"
+#include "WaterMethods.hpp"
 #include "WeatherMethods.hpp"
 #include "WetnessMethods.hpp"
 
 #include <engine/assets/Animation.hpp>
 #include <engine/core/Bytes.hpp>
+#include <engine/core/FindName.hpp>
 #include <engine/core/math/Streams.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -413,6 +417,10 @@ namespace engine::script {
 			// is reading `player.Character` on the next line and hoping the
 			// assignment has landed - and a caller ignoring the answer reads
 			// exactly as Roblox's does.
+			//
+			// Null in a split world when another shard has the player or makes the
+			// character. It comes some ticks later, and `CharacterAdded` says so.
+			if (AskForCharacter(call.World(), call.Subject())) return call.ReturnInstance(ecs::NULL_ENTITY);
 			const Entity character = scene::LoadCharacter(call.World(), call.Subject());
 			if (character != ecs::NULL_ENTITY) {
 				(void)ResetPlayerGui(call.World(), call.Subject());
@@ -492,12 +500,12 @@ namespace engine::script {
 		// `instance:RemoveTag(name)`
 		void RemoveTag(ScriptCall &call) {
 			RequireOwnedMutation(call, call.Subject());
-			call.ReturnBoolean(scene::RemoveTag(call.World(), call.Subject(), Name(call.AsString(0))));
+			call.ReturnBoolean(scene::RemoveTag(call.World(), call.Subject(), call.AsKnownName(0)));
 		}
 
 		// `instance:HasTag(name)`
 		void HasTag(ScriptCall &call) {
-			call.ReturnBoolean(scene::HasTag(call.World(), ScriptReadSubject(call), Name(call.AsString(0))));
+			call.ReturnBoolean(scene::HasTag(call.World(), ScriptReadSubject(call), call.AsKnownName(0)));
 		}
 
 		// `instance:GetTags()` - every tag this instance carries, sorted.
@@ -998,7 +1006,7 @@ namespace engine::script {
 
 		// `instance:GetAttribute(name)`
 		void GetAttribute(ScriptCall &call) {
-			const Name name = call.AsName(0);
+			const Name name = call.AsKnownName(0);
 
 			AttributeValue &value = AttributeScratch();
 			if (!ReadScriptAttribute(call.World(), ScriptReadSubject(call), name, value)) {
@@ -1104,7 +1112,7 @@ namespace engine::script {
 		// class this game does not register is asking a question with a correct
 		// answer, and every lookup below answers it with "nothing found".
 		ecs::ClassId ClassArgument(ScriptCall &call, size_t index) {
-			return ecs::Classes::Find(Name(call.AsString(index)));
+			return ecs::Classes::Find(call.AsKnownName(index));
 		}
 
 		// `instance:IsA(className)`
@@ -1331,7 +1339,7 @@ namespace engine::script {
 		FindChildWithComponents(ScriptCall &call, std::span<const std::string> wanted, bool recursive) {
 			std::vector<ecs::ComponentId> ids;
 			for (const std::string &name : wanted) {
-				const ecs::ComponentId id = ecs::Components::Find(core::Name(name));
+				const ecs::ComponentId id = ecs::Components::Find(core::FindName(name));
 				if (!id.IsValid()) return ecs::NULL_ENTITY;
 				ids.push_back(id);
 			}
@@ -1400,17 +1408,16 @@ namespace engine::script {
 
 		// `instance:FindFirstAncestor(name)`
 		void FindFirstAncestor(ScriptCall &call) {
-			const std::string name = call.AsString(0);
-			const Name wanted(name);
+			const Name wanted = call.AsKnownName(0);
 			ReturnAncestor(
 				call,
-				name.empty()
+				!wanted.IsValid()
 					? ecs::NULL_ENTITY
 					: FindScriptAncestor(
 						  call,
 						  [&](Entity ancestor) { return call.World().InstanceNameOf(ancestor) == wanted; }
 					  ),
-				name == DATA_MODEL_NAME
+				call.AsString(0) == DATA_MODEL_NAME
 			);
 		}
 
@@ -2974,8 +2981,12 @@ namespace engine::script {
 		// catalogue: a method table is a map from a name to a callable and no
 		// entry can be reached before another. Grouped by what they do, so a
 		// reader can see that the four attribute calls arrived together.
-		constexpr std::array<InstanceMethod, 205> SCRIPT_METHODS{{
+		constexpr std::array<InstanceMethod, 229> SCRIPT_METHODS{{
 			{"TrackSurface", TrackerTrackSurface},
+			{"GetSurfaceAt", WaterGetSurfaceAt},
+			{"GetVolume", WaterGetVolume},
+			{"AddWater", WaterAddWater},
+			{"GetWaterContact", PartGetWaterContact},
 			{"Splash", WetnessSplash},
 			{"Wipe", WetnessWipe},
 			{"SetDrops", WetnessSetDrops},
@@ -3100,6 +3111,27 @@ namespace engine::script {
 			{"GetMarkerReachedSignal", AnimationTrackGetMarkerReachedSignal},
 			{"SetMask", AnimationTrackSetMask},
 			{"GetMask", AnimationTrackGetMask},
+
+			{"BuildLocomotion", MotionDatabaseBuildLocomotion},
+			{"BuildFromClips", MotionDatabaseBuild},
+			{"GetClips", MotionDatabaseGetClips},
+			{"GetLocomotionRig", MotionDatabaseGetLocomotionRig},
+			{"LoadMotionMatcher", AnimatorLoadMotionMatcher},
+			{"GetMatchInfo", MotionMatcherGetMatchInfo},
+			{"MatchRigs", RetargetProfileMatchRigs},
+			{"SetBone", RetargetProfileSetBone},
+			{"GetBones", RetargetProfileGetBones},
+			{"RetargetClip", RetargetProfileRetarget},
+			{"CompressClip", AnimationBufferCompress},
+			{"SetMorphWeight", MorphSetWeight},
+			{"GetMorphWeight", MorphGetWeight},
+			{"GetMorphTargets", MorphGetTargets},
+			{"SetMorphTarget", MorphSetTarget},
+			{"SayLine", FaceSay},
+			{"IsSpeaking", FaceIsSpeaking},
+			{"SetPose", FaceSetPose},
+			{"GetPose", FaceGetPose},
+			{"GetPoses", FaceGetPoses},
 
 			{"Resize", EditableImageResize},
 			{"ToBuffer", EditableImageToBuffer},

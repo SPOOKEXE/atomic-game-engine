@@ -27,7 +27,8 @@ struct FoliageSpecies {
 	// Metres of lean and of flutter in a wind of 10 m/s, how far a character pushes
 	// it over, 0 to 1, and how far that takes it out of its sphere.
 	vec4 Wind;
-	// How many levels there are, and the first one's bucket.
+	// How many levels there are, the first one's bucket, and how many of them are
+	// meshes. One more than those is the impostor.
 	uvec4 Levels;
 };
 

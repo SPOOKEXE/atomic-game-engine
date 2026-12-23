@@ -9,6 +9,11 @@
 // already ordered before it is applied. So a recording is a faithful
 // log rather than a reconstruction.
 //
+// **A host of a split world is recorded by what its driver told it.** Every command of
+// a tick is in it as it was sent: what its shards were asked and answered, the bodies
+// and cells that came and went, and each new cell table. With what the buses delivered
+// that is all a shard hears, so one host replays alone, without the others.
+//
 // It ends with a fingerprint of the state the run reached. The traffic is
 // injected on replay rather than derived again, so that fingerprint is the part
 // that says whether the simulation itself came out the same.
@@ -70,7 +75,22 @@ namespace engine::world {
 
 		// Every envelope applied at that barrier, in the order applied.
 		std::vector<Envelope> Traffic;
+
+		// For a host under a driver's tick phases, what the driver delivered to its
+		// worlds ahead of the frame.
+		std::vector<RemoteDelivery> Deliveries;
+
+		// And the commands of the frame in order, encoded, each with whether it was
+		// carried out. Empty for a universe that ticks by itself.
+		struct Command {
+			std::vector<std::byte> Bytes;
+			bool Success = false;
+		};
+		std::vector<Command> Commands;
 	};
+
+	class TickExchangeHost;
+	struct TickExchangeCommand;
 
 	// Captures a universe and everything that happens to it.
 	//
@@ -78,9 +98,10 @@ namespace engine::world {
 	class Recorder {
 	  public:
 		// The recording format this build writes and accepts.
-		// Version 2 added `RecordedBarrier::ClockSeconds` and version 3 the end
-		// fingerprint; both older versions still load.
-		static constexpr uint32_t VERSION = 3;
+		// Version 2 added `RecordedBarrier::ClockSeconds`, version 3 the end
+		// fingerprint and version 4 what a driver told a host. All older versions
+		// still load.
+		static constexpr uint32_t VERSION = 4;
 
 		// Captures the universe's current state as the starting point.
 		//
@@ -104,6 +125,13 @@ namespace engine::world {
 		// @param universe     The universe that just ticked.
 		// @param frameSeconds The value that tick was given.
 		void Capture(const Universe &universe, float frameSeconds);
+
+		// Notes what a driver sent to this host, for the barrier `Capture` ends.
+		void NoteDelivery(const RemoteDelivery &delivery);
+
+		// Notes a command `TickExchangeHost::Handle` was given, and whether it was
+		// carried out.
+		void NoteCommand(const TickExchangeCommand &command, bool success);
 
 		// Takes the fingerprint of the state the run ended in.
 		//
@@ -137,6 +165,7 @@ namespace engine::world {
 		bool Started = false;
 		std::vector<std::byte> Initial;
 		std::vector<RecordedBarrier> Timeline;
+		RecordedBarrier Noted;
 		std::optional<uint64_t> EndState;
 	};
 
@@ -176,6 +205,22 @@ namespace engine::world {
 		// @param universe The universe to advance.
 		// @return `false` when the recording is finished.
 		bool Step(Universe &universe);
+
+		// Whether a host of a split world was recorded. Such a recording needs the
+		// other `Step`.
+		bool OfHost() const;
+
+		// Runs the next recorded frame of a host.
+		//
+		// @param host The host side over `universe`, with the same callbacks it had.
+		// @return `false` when the recording is finished, or when a command came out
+		//         differently than it did then.
+		bool Step(Universe &universe, TickExchangeHost &host);
+
+		// Whether that happened.
+		bool Diverged() const {
+			return Differs;
+		}
 
 		// Runs every remaining barrier.
 		//
@@ -221,6 +266,7 @@ namespace engine::world {
 		void Rewind() {
 			Position = 0;
 			LastFrame = 0.0f;
+			Differs = false;
 		}
 
 	  private:
@@ -229,5 +275,6 @@ namespace engine::world {
 		std::optional<uint64_t> EndState;
 		size_t Position = 0;
 		float LastFrame = 0.0f;
+		bool Differs = false;
 	};
 }

@@ -51,6 +51,7 @@ namespace engine::render {
 			scene::LODCustom,
 			scene::LODSettings,
 			scene::LODHider,
+			scene::LODImpostor,
 			scene::RenderEffects>;
 
 		template <class... Components>
@@ -109,7 +110,7 @@ namespace engine::render {
 		}
 
 		// Replaces a row's LOD, hide and effect state. Automatic policy, distance
-		// floors and the hide distance come from the nearest self-or-ancestor row,
+		// floors, the hide and the impostor distance come from the nearest self-or-ancestor row,
 		// so this walks the hierarchy once per row: on a full rebuild, or for the
 		// rows under an instance that moved.
 		static void
@@ -124,6 +125,7 @@ namespace engine::render {
 				store.Get<scene::RenderEffects>(entity)
 			);
 			scene::ApplyDrawHider(instance, inherited.Hider);
+			scene::ApplyDrawImpostor(instance, inherited.Impostor);
 		}
 
 		// Records the parent of `entity` and of each ancestor whose parent changed,

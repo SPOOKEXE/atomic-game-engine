@@ -7,6 +7,7 @@
 #include <engine/physics/Pipeline.hpp>
 #include <engine/scene/Attachments.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Accessories.hpp>
@@ -24,8 +25,11 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <limits>
+#include <optional>
+#include <vector>
 
 TEST_SUITE_ID("engine.script.portaltransfer")
 TEST_DEPENDS("engine.scene.portaltransfer")
@@ -1536,22 +1540,28 @@ TEST_CASE(
 	});
 }
 
+namespace {
+	// A free-motion case needs an intangible hat, like the built-in limbs. A solid
+	// handle overlaps the root and correctly blocks the catch-up sweep.
+	void LetHatThrough(Pair &pair) {
+		pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
+			const auto hat = store.FindFirstChild(scene::CharacterOf(store, pair.Player), "hat");
+			const auto handle = store.FindFirstChild(hat, "Handle");
+			REQUIRE(store.Has<scene::Collider>(handle));
+			auto collider = *store.Get<scene::Collider>(handle);
+			collider.Layer = spatial::LayerMask::None();
+			collider.Mask = spatial::LayerMask::None();
+			store.Set(handle, collider);
+		});
+	}
+}
+
 TEST_CASE(
 	"a committed body catches up with input forwarded while its source was frozen",
 	"[script][portal-transfer][portal-observation][portal-catch-up]"
 ) {
 	Pair pair;
-	pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
-		// This free-motion case needs an intangible hat, like the built-in limbs.
-		// A solid handle overlaps the root and correctly blocks the catch-up sweep.
-		const auto hat = store.FindFirstChild(scene::CharacterOf(store, pair.Player), "hat");
-		const auto handle = store.FindFirstChild(hat, "Handle");
-		REQUIRE(store.Has<scene::Collider>(handle));
-		auto collider = *store.Get<scene::Collider>(handle);
-		collider.Layer = spatial::LayerMask::None();
-		collider.Mask = spatial::LayerMask::None();
-		store.Set(handle, collider);
-	});
+	LetHatThrough(pair);
 	pair.Worlds.Enter(pair.Destination, [](ecs::Store &store) { physics::PreparePhysicsWorld(store); });
 	const auto id = pair.Begin();
 	pair.Tick(9);
@@ -1591,6 +1601,107 @@ TEST_CASE(
 }
 
 TEST_CASE(
+	"late forwarded input is moved through a crowded place in parts and never only counted",
+	"[script][portal-transfer][portal-move][portal-catch-up]"
+) {
+	// One sweep takes 256 colliders. The crowd ahead is more than that along the
+	// whole move and fewer along a part of it; the crowd around is too many for
+	// any move until the body is somewhere else.
+	enum class Crowd { Ahead, Around, Staying };
+	const auto crowd = GENERATE(Crowd::Ahead, Crowd::Around, Crowd::Staying);
+	CAPTURE(static_cast<int>(crowd));
+	Pair pair;
+	LetHatThrough(pair);
+	pair.Worlds.Enter(pair.Destination, [](ecs::Store &store) { physics::PreparePhysicsWorld(store); });
+	const auto id = pair.Begin();
+	pair.Tick(9);
+	constexpr uint64_t FIRST = 9100;
+	constexpr uint64_t ROWS = 12;
+	ecs::Entity player;
+	scene::Character rig;
+	core::Vector3 before;
+	float walkSpeed = 0;
+	pair.Worlds.Enter(pair.Destination, [&](ecs::Store &store) {
+		player = PortalTransferPlayer(store, id);
+		REQUIRE(player != ecs::NULL_ENTITY);
+		rig = *store.Get<scene::Character>(scene::CharacterOf(store, player));
+		before = store.Get<scene::Transform>(rig.Root)->Frame.Position;
+		walkSpeed = store.Get<scene::Humanoid>(rig.Humanoid)->WalkSpeed;
+		const float reach = ROWS * walkSpeed / 60;
+		for (int index = 0; index < 300; ++index) {
+			scene::PartDesc desc;
+			const float along = crowd == Crowd::Ahead ? -.7f - (reach - .3f) * index / 300 : 0;
+			desc.Frame = core::CFrame{before + core::Vector3{0, 0, along}};
+			desc.Size = {.05f, .05f, .05f};
+			const auto part = scene::MakePart(store, desc);
+			store.SetParent(part, scene::WorkspaceOf(store));
+			store.GetMutable<scene::Collider>(part)->Trigger = true;
+		}
+		IntentOf(store, rig.Humanoid).MoveDirection = {1, 0, 0};
+		IntentOf(store, rig.Humanoid).Jump = false;
+		ClosePortalPlayerMoveForwarding(store, player, FIRST + ROWS);
+	});
+	pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
+		// Sent to the source before the client's first native tick, one with a jump,
+		// and one that is native control's already.
+		for (uint64_t row = 0; row <= ROWS; ++row)
+			REQUIRE(ForwardPortalPlayerMove(store, pair.Player, {0, 0, -1}, row == 1, FIRST + row, 1.0 / 60));
+	});
+	const auto applied = [&] {
+		std::vector<uint64_t> ticks;
+		pair.Worlds.Enter(pair.Destination, [&](ecs::Store &store) {
+			for (const auto &record : CopyPortalObservations(store).Inputs)
+				if (record.InputTick >= FIRST && record.Route == PortalInputRoute::CaughtUp)
+					ticks.push_back(record.InputTick);
+		});
+		return ticks;
+	};
+	const auto closed = [&]() -> std::optional<uint64_t> {
+		std::optional<uint64_t> tick;
+		pair.Worlds.Enter(pair.Destination, [&](ecs::Store &store) {
+			for (const auto &record : CopyPortalObservations(store).Handoffs)
+				if (record.Event == PortalHandoffEvent::InputClosed) tick = record.InputTick;
+		});
+		return tick;
+	};
+	pair.Tick(10);
+	if (crowd != Crowd::Ahead) {
+		CHECK(applied().empty());
+		CHECK_FALSE(closed());
+	}
+	if (crowd == Crowd::Staying) {
+		// It ends all the same, and says which input it got to.
+		pair.Tick(60);
+		CHECK(applied().empty());
+		REQUIRE(closed());
+		CHECK(*closed() < FIRST);
+		return;
+	}
+	if (crowd == Crowd::Around) {
+		pair.Worlds.Enter(pair.Destination, [&](ecs::Store &store) {
+			before = before + core::Vector3{0, 50, 0};
+			store.Set(rig.Root, scene::Transform{core::CFrame{before}});
+		});
+		pair.Tick(3);
+	}
+	std::vector<uint64_t> every;
+	for (uint64_t row = 0; row < ROWS; ++row)
+		every.push_back(FIRST + row);
+	CHECK(applied() == every);
+	pair.Worlds.Enter(pair.Destination, [&](ecs::Store &store) {
+		const auto moved = store.Get<scene::Transform>(rig.Root)->Frame.Position - before;
+		CHECK(moved.Z == Catch::Approx(-static_cast<float>(ROWS) * walkSpeed / 60).margin(.01f));
+		CHECK(std::abs(moved.X) < .01f);
+		// Native control keeps the direction. The jump is the player's all the same.
+		CHECK(IntentOf(store, rig.Humanoid).MoveDirection == core::Vector3{1, 0, 0});
+		CHECK(IntentOf(store, rig.Humanoid).Jump);
+	});
+	pair.Tick(60);
+	CHECK(closed());
+	CHECK(applied() == every);
+}
+
+TEST_CASE(
 	"a frozen source body reports the input it holds",
 	"[script][portal-transfer][portal-move][portal-catch-up]"
 ) {
@@ -1607,4 +1718,239 @@ TEST_CASE(
 		REQUIRE(ForwardPortalPlayerMove(store, pair.Player, {0, 0, -1}, false, *frozen + 5, 1.0 / 60));
 		CHECK(FrozenPortalPlayerInput(store, pair.Player) == frozen);
 	});
+}
+
+TEST_CASE(
+	"forwarded steps move a body no further than the time that passed allows",
+	"[script][portal-transfer][portal-move][portal-catch-up]"
+) {
+	// One row that states three seconds, or ten seconds of ordinary rows, against
+	// two honest clients after two seconds without a link: one that steps evenly,
+	// and one whose steps are long and uneven. Each before native control starts
+	// and after.
+	enum class Rows { Long, Many, Outage, Uneven };
+	const auto rows = GENERATE(Rows::Long, Rows::Many, Rows::Outage, Rows::Uneven);
+	const bool honest = rows == Rows::Outage || rows == Rows::Uneven;
+	const bool native = GENERATE(false, true);
+	CAPTURE(static_cast<int>(rows), native);
+	Pair pair;
+	LetHatThrough(pair);
+	pair.Worlds.Enter(pair.Destination, [](ecs::Store &store) { physics::PreparePhysicsWorld(store); });
+	const auto id = pair.Begin();
+	pair.Tick(9);
+	const int waited = honest ? 120 : 0;
+	pair.Tick(waited);
+	constexpr uint64_t FIRST = 9100;
+	const uint64_t count = rows == Rows::Long ? 1 : rows == Rows::Many ? 600 : rows == Rows::Outage ? 120 : 8;
+	const auto stepOf = [&](uint64_t row) {
+		constexpr double UNEVEN[]{.5, .02, .3, .18};
+		return rows == Rows::Long ? 3 : rows == Rows::Uneven ? UNEVEN[row % 4] : 1.0 / 60;
+	};
+	ecs::Entity player;
+	scene::Character rig;
+	core::Vector3 before;
+	float walkSpeed = 0;
+	pair.Worlds.Enter(pair.Destination, [&](ecs::Store &store) {
+		player = PortalTransferPlayer(store, id);
+		REQUIRE(player != ecs::NULL_ENTITY);
+		rig = *store.Get<scene::Character>(scene::CharacterOf(store, player));
+		before = store.Get<scene::Transform>(rig.Root)->Frame.Position;
+		walkSpeed = store.Get<scene::Humanoid>(rig.Humanoid)->WalkSpeed;
+		if (native) ClosePortalPlayerMoveForwarding(store, player, FIRST + count + 1);
+	});
+	pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
+		for (uint64_t row = 0; row < count; ++row)
+			REQUIRE(ForwardPortalPlayerMove(
+				store, pair.Player, {0, 0, -1}, row + 1 == count, FIRST + row, stepOf(row)
+			));
+		// An ordinary row behind them, so that every one of them is overdue.
+		REQUIRE(ForwardPortalPlayerMove(store, pair.Player, {0, 0, -1}, false, FIRST + count, 1.0 / 60));
+	});
+	// This world steps nothing by itself: it has no physics system, so what the
+	// body moves is what the rows moved it.
+	bool jumped = false;
+	uint64_t acknowledged = 0;
+	for (int tick = 0; tick < 30; ++tick) {
+		pair.Tick();
+		pair.Worlds.Enter(pair.Destination, [&](ecs::Store &store) {
+			auto &intent = IntentOf(store, rig.Humanoid);
+			jumped |= intent.Jump;
+			intent.Jump = false;
+		});
+	}
+	pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
+		acknowledged = PortalTransferOfPlayer(store, pair.Player)->AcknowledgedInputTick;
+	});
+	// Every row counts and its jump is made, whatever it may move.
+	CHECK(acknowledged == FIRST + count);
+	CHECK(jumped);
+	pair.Worlds.Enter(pair.Destination, [&](ecs::Store &store) {
+		const float seconds =
+			(before.Z - store.Get<scene::Transform>(rig.Root)->Frame.Position.Z) / walkSpeed;
+		// Without native control the newest row of each message is not moved through:
+		// it steers the world's next step, and nothing steps here. The rows come in two.
+		if (honest)
+			CHECK(seconds == Catch::Approx(2.0 + 1.0 / 60).margin(native ? .001 : .051));
+		else
+			CHECK(seconds <= 1.0 + 9.0 / 60 + .001);
+	});
+}
+
+namespace {
+	// Brings the destination back on a new host the way a server does with a
+	// checkpoint: its world is as it was, and what it knew of handoffs is gone.
+	void RestartDestination(Pair &pair, uint64_t incarnation) {
+		pair.Worlds.Enter(pair.Destination, [&](ecs::Store &store) {
+			AbandonPortalTransfers(store);
+			REQUIRE(ConfigurePortalTransfers(store, incarnation));
+		});
+	}
+	// The players in one world whose character has a root.
+	int Bodies(Pair &pair, world::WorldId world) {
+		int bodies = 0;
+		pair.Worlds.Enter(world, [&](ecs::Store &store) {
+			store.Each<const scene::Character>([&](ecs::Entity, const scene::Character &rig) {
+				if (store.Alive(rig.Root)) ++bodies;
+			});
+		});
+		return bodies;
+	}
+}
+
+TEST_CASE(
+	"a destination that restarts during a handoff leaves the body in exactly one world",
+	"[script][portal-transfer][portal-restart]"
+) {
+	enum class Restart {
+		// While the source still has the body.
+		Prepared,
+		// The commit is on its way and the source has let go of the body.
+		Committing,
+		// As above, and the new process has no room for a while.
+		Full,
+		// The body arrived, the answer was lost, and the checkpoint is older.
+		ForgotBody,
+		// The body arrived, the answer was lost, and the checkpoint has the body.
+		KeptBody
+	};
+	const auto restart = GENERATE(
+		Restart::Prepared, Restart::Committing, Restart::Full, Restart::ForgotBody, Restart::KeptBody
+	);
+	CAPTURE(static_cast<int>(restart));
+	Pair pair;
+	const auto id = pair.Begin();
+	const auto stage = [&] {
+		PortalTransferStage now{};
+		pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
+			for (const auto &receipt : PortalTransferReceipts(store))
+				if (receipt.Id == id) now = receipt.Stage;
+		});
+		return now;
+	};
+	const auto wanted =
+		restart == Restart::Prepared ? PortalTransferStage::Prepared : PortalTransferStage::Committing;
+	for (int tick = 0; tick < 20 && stage() != wanted; ++tick)
+		pair.Tick();
+	REQUIRE(stage() == wanted);
+	const auto room = [&](int players) {
+		pair.Worlds.Enter(pair.Destination, [&](ecs::Store &store) {
+			store.GetMutable<scene::PlayersServiceComponent>(scene::PlayersOf(store))->MaxPlayers = players;
+		});
+	};
+	if (restart == Restart::ForgotBody || restart == Restart::KeptBody) {
+		for (int tick = 0; tick < 20 && Bodies(pair, pair.Destination) == 0; ++tick) {
+			pair.Tick();
+			pair.Worlds.Enter(pair.Destination, [](ecs::Store &store) {
+				store.ResourceMutable<world::Outbox>()->Pending.clear();
+			});
+		}
+		REQUIRE(Bodies(pair, pair.Destination) == 1);
+		REQUIRE(stage() == PortalTransferStage::Committing);
+	}
+	if (restart == Restart::ForgotBody)
+		pair.Worlds.Enter(pair.Destination, [&](ecs::Store &store) {
+			const auto player = PortalTransferPlayer(store, id);
+			REQUIRE(scene::RemoveCharacter(store, player));
+			store.DestroyInstance(player);
+		});
+	if (restart == Restart::Full) room(0);
+	RestartDestination(pair, 303);
+	pair.Tick(60);
+	if (restart == Restart::Full) {
+		CHECK(stage() == PortalTransferStage::Committing);
+		CHECK(Bodies(pair, pair.Destination) == 0);
+		room(8);
+		pair.Tick(60);
+	}
+	if (restart == Restart::Prepared) {
+		// It goes on where it is, moves, and may cross again.
+		CHECK(stage() == PortalTransferStage::Refused);
+		CHECK(Bodies(pair, pair.Source) == 1);
+		CHECK(Bodies(pair, pair.Destination) == 0);
+		pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
+			CHECK(store.Has<scene::Motion>(pair.Root));
+			CHECK(store.Get<scene::Humanoid>(pair.Humanoid)->Enabled);
+		});
+		(void)pair.Begin();
+		pair.Tick(12);
+	} else {
+		CHECK(stage() == PortalTransferStage::Committed);
+	}
+	CHECK(Bodies(pair, pair.Source) == 0);
+	CHECK(Bodies(pair, pair.Destination) == 1);
+	// Every later crossing out of this world is still open.
+	pair.Tick(60);
+	CHECK(Bodies(pair, pair.Source) + Bodies(pair, pair.Destination) == 1);
+}
+
+TEST_CASE(
+	"a world keeps taking bodies after more restarts and more peers than it remembers",
+	"[script][portal-transfer][portal-restart]"
+) {
+	Pair pair;
+	const auto send = [&](world::WorldId world) {
+		pair.Worlds.Enter(world, [&](ecs::Store &store) {
+			const auto part = scene::MakePart(store, scene::PartDesc{});
+			store.SetParent(part, scene::WorkspaceOf(store));
+			store.Set(part, scene::Motion{});
+			store.Set(part, scene::Simulated{});
+			PortalTransferId id;
+			std::string failure;
+			const bool begun = BeginPortalObjectTransfer(store, part, "destination", {}, id, failure);
+			INFO(failure);
+			REQUIRE(begun);
+		});
+		pair.Tick(9);
+		pair.Worlds.Enter(world, [&](ecs::Store &store) {
+			REQUIRE(PortalTransferReceipts(store).back().Stage == PortalTransferStage::Committed);
+		});
+	};
+	const bool peers = GENERATE(false, true);
+	CAPTURE(peers);
+	for (int index = 0; index < 70; ++index) {
+		CAPTURE(index);
+		if (peers) {
+			world::WorldSettings settings;
+			settings.Name = core::Name("peer." + std::to_string(index));
+			settings.TickRate = 60;
+			const auto peer = pair.Worlds.Create(settings);
+			pair.Worlds.Enter(peer, [&](ecs::Store &store, ecs::Scheduler &scheduler) {
+				store.AskHooks(core::HookConsumer::Host, core::HookFamily::Replication);
+				scene::InstallServices(store);
+				REQUIRE(ConfigurePortalTransfers(store, 5000 + static_cast<uint64_t>(index)));
+				RegisterTeleportAdmission(scheduler);
+			});
+			pair.Tick(3);
+			send(peer);
+			pair.Worlds.Destroy(peer);
+			pair.Tick();
+			continue;
+		}
+		pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
+			AbandonPortalTransfers(store);
+			REQUIRE(ConfigurePortalTransfers(store, 7000 + static_cast<uint64_t>(index)));
+		});
+		pair.Tick(3);
+		send(pair.Source);
+	}
 }

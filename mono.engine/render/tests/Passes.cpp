@@ -553,6 +553,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"occlusion-trace",
 		"occlusion",
 		"lit",
+		"water-cells",
 		"sky-lit",
 		"weather-clouds",
 		"weather-cloud-depth",
@@ -599,6 +600,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"surface-capture",
 		"gbuffer",
 		"foliage",
+		"impostors",
 		"particle-meshes",
 		"depth-peel",
 		"depth-linearise",
@@ -608,6 +610,8 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"deferred-lighting",
 		"screen-space-reflections",
 		"lighting-passes",
+		"water-simulate",
+		"water-surface",
 		"sky",
 		"weather-integrate",
 		"weather-history",
@@ -616,6 +620,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"mirror-overlay",
 		"transparent",
 		"highlights",
+		"water-underwater",
 		"transparent-passes",
 		"wormholes",
 		"shader-lenses",
@@ -661,6 +666,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"camera",
 		"last-frame",
 		"entities",
+		"water-simulate",
 		"weather-history",
 		"cull-frustum",
 		"order-draw",
@@ -670,6 +676,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"surface-capture",
 		"gbuffer",
 		"foliage",
+		"impostors",
 		"particle-meshes",
 		"depth-linearise",
 		"decals",
@@ -678,6 +685,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"deferred-lighting",
 		"screen-space-reflections",
 		"lighting-passes",
+		"water-surface",
 		"sky",
 		"weather-integrate",
 		"weather-reconstruct",
@@ -685,6 +693,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"mirror-overlay",
 		"transparent",
 		"highlights",
+		"water-underwater",
 		"transparent-passes",
 		"wormholes",
 		"shader-lenses",
@@ -715,6 +724,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"camera",
 		"last-frame",
 		"entities",
+		"water-simulate",
 		"weather-history",
 		"cull-frustum",
 		"order-draw",
@@ -724,6 +734,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"surface-capture",
 		"gbuffer",
 		"foliage",
+		"impostors",
 		"particle-meshes",
 		"depth-linearise",
 		"decals",
@@ -732,6 +743,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"deferred-lighting",
 		"screen-space-reflections",
 		"lighting-passes",
+		"water-surface",
 		"sky",
 		"weather-integrate",
 		"weather-reconstruct",
@@ -739,6 +751,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"mirror-overlay",
 		"transparent",
 		"highlights",
+		"water-underwater",
 		"transparent-passes",
 		"wormholes",
 		"shader-lenses",
@@ -762,7 +775,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		CHECK(pass.Name == Name(expectedPasses[index]));
 		CHECK(pass.Name == node->Name);
 		CHECK(pass.Kind == node->Kind);
-		CHECK(pass.Where == (index < 11 ? Band::Shared : (index < 46 ? Band::PerView : Band::Final)));
+		CHECK(pass.Where == (index < 11 ? Band::Shared : (index < 50 ? Band::PerView : Band::Final)));
 		CHECK(pass.Elapsed == 0.0);
 		CHECK(pass.Wall == 0.0);
 	}
@@ -803,7 +816,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 	// composition copy. These are plan bounds; inactive outputs allocate no target.
 	// The adornments pass keeps the 1,228,800-byte depth live past the tone map.
 	CHECK(profile.PeakBytes == 49'281'024);
-	CHECK(profile.TotalBytes == 72'628'224);
+	CHECK(profile.TotalBytes == 72'935'424);
 	CHECK(profile.AllocatedBytes == 42'393'600);
 	CHECK(profile.AliasedResources == 3);
 
@@ -848,6 +861,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"-",
 		"-",
 		"lit",
+		"-",
 		"sky-lit",
 		"weather-clouds",
 		"weather-cloud-depth",
@@ -874,13 +888,14 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"concurrent:world@cpu:mesh-residency@graphics:skybox-compute@compute:weather-residency@graphics",
 		"concurrent:shadow@graphics:rain-exposure@graphics:clouds-compute@compute:weather-field@compute",
 		"concurrent:surface-wetness@graphics:weather-summary@compute:weather-shadow-map@compute",
-		"serial:camera@cpu:last-frame@graphics:entities@cpu:weather-history@graphics",
+		"serial:camera@cpu:last-frame@graphics:entities@cpu:water-simulate@graphics:weather-history@graphics",
 		"serial:cull-frustum@cpu",
 		"serial:order-draw@cpu",
 		"serial:delta-upload@graphics",
 		"concurrent:select-lod@compute:local-shadows@graphics",
 		"serial:surface-capture@graphics:gbuffer@graphics",
 		"serial:foliage@graphics",
+		"serial:impostors@graphics",
 		"serial:particle-meshes@graphics",
 		"serial:depth-linearise@graphics",
 		"serial:decals@graphics",
@@ -889,6 +904,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"serial:deferred-lighting@graphics",
 		"serial:screen-space-reflections@graphics",
 		"serial:lighting-passes@graphics",
+		"serial:water-surface@graphics",
 		"serial:sky@graphics",
 		"serial:weather-integrate@compute",
 		"serial:weather-reconstruct@compute",
@@ -896,6 +912,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"serial:mirror-overlay@graphics",
 		"serial:transparent@graphics",
 		"serial:highlights@graphics",
+		"serial:water-underwater@graphics",
 		"serial:transparent-passes@graphics",
 		"serial:wormholes@graphics",
 		"serial:shader-lenses@graphics",
@@ -915,15 +932,16 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"compute:1-1:clouds-compute:weather-field",
 		"graphics:1-1:shadow:rain-exposure",
 		"compute:2-2:weather-summary:weather-shadow-map",
-		"graphics:2-6:surface-wetness:last-frame:weather-history:delta-upload",
+		"graphics:2-6:surface-wetness:last-frame:water-simulate:weather-history:delta-upload",
 		"compute:7-7:select-lod",
-		"graphics:7-18:local-shadows:surface-capture:gbuffer:foliage:particle-meshes:depth-linearise:decals:"
-		"ssao:ssao-upsample:deferred-lighting:screen-space-reflections:lighting-passes:sky",
-		"compute:19-20:weather-integrate:weather-reconstruct",
-		"graphics:21-34:fog:mirror-overlay:transparent:highlights:transparent-passes:wormholes:shader-lenses:"
-		"dof:"
+		"graphics:7-20:local-shadows:surface-capture:gbuffer:foliage:impostors:particle-meshes:depth-"
+		"linearise:decals:"
+		"ssao:ssao-upsample:deferred-lighting:screen-space-reflections:lighting-passes:water-surface:sky",
+		"compute:21-22:weather-integrate:weather-reconstruct",
+		"graphics:23-37:fog:mirror-overlay:transparent:highlights:water-underwater:transparent-passes:"
+		"wormholes:shader-lenses:dof:"
 		"god-rays:bloom:tonemap:adornments:present:interface:overlay",
-		"transfer:35-35:output-image",
+		"transfer:38-38:output-image",
 	};
 	const std::vector<PlannedCommandBuffer> replannedBuffers = PlanCommandBuffers(package.Schedule);
 	REQUIRE_FALSE(package.Buffers.empty());

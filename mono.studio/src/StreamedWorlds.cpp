@@ -27,11 +27,9 @@ namespace studio {
 		engine::ecs::Store &store,
 		engine::game::CellBaker &baker,
 		const std::filesystem::path &baked,
-		std::string_view world,
 		std::string &error
 	) {
-		return baker.Complete(store, error) &&
-			   engine::game::WriteBakedCells(baked, world, baker.Report(), error) &&
+		return baker.Complete(store, error) && engine::game::WriteBakedCells(baked, baker.Report(), error) &&
 			   baker.Finish(store, error);
 	}
 
@@ -69,7 +67,7 @@ namespace studio {
 			if (engine::core::Clock::Seconds() >= until && bake.Baker->Done() < bake.Baker->Total())
 				return WorldBakeStep::Working;
 		}
-		const bool whole = bake.Writes ? FinishCellBake(store, *bake.Baker, baked, bake.Place, error)
+		const bool whole = bake.Writes ? FinishCellBake(store, *bake.Baker, baked, error)
 									   : bake.Baker->Complete(store, error);
 		return whole ? WorldBakeStep::Done : WorldBakeStep::Failed;
 	}
@@ -199,7 +197,7 @@ namespace studio {
 				(void)engine::scene::DeclareCells(store);
 				engine::game::CellBaker baker(store, name);
 				baker.Advance(store, baker.Total());
-				written = FinishCellBake(store, baker, baked, name, error);
+				written = FinishCellBake(store, baker, baked, error);
 				if (written) cells += baker.Report().Cells.size();
 			});
 			if (entered != engine::world::WorldStatus::Ok) {

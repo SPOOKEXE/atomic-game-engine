@@ -2120,7 +2120,10 @@ namespace engine::render {
 	}
 
 	Renderer::Impl::GpuParticleFieldPreparation Renderer::Impl::PrepareGpuParticleFields(
-		const View &view, SDL_GPUCommandBuffer *command, uint32_t timingSlot
+		const View &view,
+		const scene::WorldLighting &lighting,
+		SDL_GPUCommandBuffer *command,
+		uint32_t timingSlot
 	) {
 		ActiveGpuParticleFieldIndices.clear();
 		ActiveGpuParticleFieldWorld = nullptr;
@@ -2147,7 +2150,7 @@ namespace engine::render {
 		});
 		GpuParticleFieldPreparation prepared;
 		const auto collect = [&](const GpuParticleFieldView &packet, bool weather) {
-			const auto field = PrepareGpuParticleField(view, packet, weather, command, timingSlot);
+			const auto field = PrepareGpuParticleField(view, lighting, packet, weather, command, timingSlot);
 			prepared.Dispatches += field.Dispatches;
 			if (ActiveGpuParticleFieldWorld != nullptr && ActiveGpuParticleFieldWorld->States != nullptr) {
 				ActiveGpuParticleFieldIndices.push_back(
@@ -2167,13 +2170,13 @@ namespace engine::render {
 
 	bool Renderer::Impl::PrepareLocalPrecipitation(
 		const View &view,
+		const scene::Environment &environment,
 		const GpuParticleFieldView &source,
 		SDL_GPUCommandBuffer *command,
 		GpuParticleFieldWorld &state,
 		LocalPrecipitationUniforms &uniforms,
 		GpuParticleFieldPreparation &prepared
 	) {
-		const auto &environment = view.Lighting.EnvironmentState;
 		const WeatherPhysicalOwner *physical = nullptr;
 		if (environment.Weather.Mode == scene::WeatherMode::Stateful) {
 			const uint64_t recipe = WeatherPhysicalSignature(
@@ -2220,6 +2223,7 @@ namespace engine::render {
 
 	Renderer::Impl::GpuParticleFieldPreparation Renderer::Impl::PrepareGpuParticleField(
 		const View &view,
+		const scene::WorldLighting &lighting,
 		const GpuParticleFieldView &source,
 		bool weather,
 		SDL_GPUCommandBuffer *command,
@@ -2245,7 +2249,7 @@ namespace engine::render {
 			ActiveGpuParticleFieldWorld = nullptr;
 			return {};
 		}
-		state.Lighting = view.Lighting;
+		state.Lighting = lighting;
 		state.Effect = source.Effect;
 		state.Shader = source.Shader;
 		// Cameras in one world consume its shared field snapshot. Validate
@@ -2330,7 +2334,12 @@ namespace engine::render {
 			state.Samples = replacement;
 			state.SampleTransfer = staging;
 			state.SampleCapacity = static_cast<uint32_t>(source.Field.SpawnSamples.size());
-			state.ResetPending = true;
+			// Generated paths differ only in where they start and how far they are clear, and a drop
+			// takes one when it starts again. Laying the population out afresh would hold the rain
+			// still for as long as anything under it moves.
+			const bool generatedRain =
+				source.Precipitation.BoundMillimetresPerHour > 0 && !source.Precipitation.AuthoredSamples;
+			if (!weather || !generatedRain) state.ResetPending = true;
 		}
 		if (state.Seed != source.Field.Seed || state.Layers != source.Field.Layers) state.ResetPending = true;
 		state.RequestedCount = requested;
@@ -2349,7 +2358,7 @@ namespace engine::render {
 		state.DefinitionValid = true;
 		state.Frame = source.Frame;
 		state.ForceField = source.ForceField;
-		const auto &weatherClock = view.Lighting.EnvironmentState.Clock;
+		const auto &weatherClock = lighting.EnvironmentState.Clock;
 		const float deltaSeconds =
 			weather && (weatherClock.Paused || weatherClock.WorldPaused || weatherClock.TimeScaleQ16 == 0)
 				? 0.0f
@@ -2358,7 +2367,9 @@ namespace engine::render {
 		LocalPrecipitationUniforms local;
 		const bool followsWeather = weather && source.Precipitation.BoundMillimetresPerHour > 0;
 		// Until the weather's field exists on the device there is nothing to draw of it.
-		if (followsWeather && !PrepareLocalPrecipitation(view, source, command, state, local, prepared)) {
+		if (followsWeather && !PrepareLocalPrecipitation(
+								  view, lighting.EnvironmentState, source, command, state, local, prepared
+							  )) {
 			ActiveGpuParticleFieldWorld = nullptr;
 			return {};
 		}
@@ -2593,8 +2604,9 @@ namespace engine::render {
 			SDL_GPUTextureSamplerBinding{FallbackTexture, Textures.Sampler()}, LocalShadowAtlasBinding()
 		};
 		SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), static_cast<uint32_t>(bindings.size()));
-		const uint32_t drawBudget =
-			std::min(GpuParticleFieldDrawBudget(state.ActiveCount) * 2, state.ActiveCount);
+		uint32_t drawBudget = std::min(GpuParticleFieldDrawBudget(state.ActiveCount) * 2, state.ActiveCount);
+		// Less rain than the population can stand for is fewer drops, each as plain as any other.
+		if (state.Fall.Particles > 0) drawBudget = std::min(drawBudget, state.Fall.Particles);
 		if (drawBudget == 0) return 0;
 		// Depth slices bound draw traffic without sorting or copying the full population.
 		constexpr uint32_t slices = 12;

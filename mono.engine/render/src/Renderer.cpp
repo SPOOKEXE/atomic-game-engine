@@ -7,6 +7,7 @@
 #include "diagnostics/GpuTransfers.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "foliage/FoliageDevice.hpp"
+#include "impostor/PartImpostors.hpp"
 #include "pipeline/BlendSupport.hpp"
 #include "portal/PortalCaptureTreeQueue.hpp"
 #include "presentation/FrameBatch.hpp"
@@ -15,6 +16,7 @@
 #include "resources/ResourcePreview.hpp"
 #include "resources/ShaderBinary.hpp"
 #include "resources/StartupCompilation.hpp"
+#include "water/WaterGpu.hpp"
 #include "weather/RainGpu.hpp"
 
 #include <engine/assets/Builtin.hpp>
@@ -1006,13 +1008,15 @@ namespace engine::render {
 		// Its destructor releases the cubes, lens tables and sampler, so it goes
 		// while the device is still alive.
 		State->WormholeCache.reset();
-		// Rain maps, wetness states, reflections, masks, highlights, decals and
+		// Rain maps, wetness states, water, reflections, masks, highlights, decals and
 		// adornments, the same way and for the same reason.
 		State->Rain.reset();
+		State->Water.reset();
 		State->Reflections.reset();
 		State->Highlights.reset();
 		State->Decals.reset();
 		State->RowMask.reset();
+		State->SunPicks.reset();
 		State->Adornments.reset();
 		State->InstanceMaskPipelines = {};
 		State->PackedInstanceMaskPipelines = {};
@@ -1107,6 +1111,8 @@ namespace engine::render {
 		ReleaseRays(*State);
 		ReleaseBodies(*State);
 		ReleaseFoliage(*State);
+		ReleasePartImpostors(*State);
+		ReleaseImpostors(*State);
 		for (auto &[key, layered] : State->LayeredTextures)
 			if (layered.Texture != nullptr) gpu::ReleaseTexture(device, layered.Texture);
 		if (State->OverlayTexture) {

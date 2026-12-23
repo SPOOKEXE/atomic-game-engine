@@ -215,6 +215,30 @@ namespace engine::graph {
 		return projection * view;
 	}
 
+	ShadowCasterTest::ShadowCasterTest(const glm::mat4 &light, uint32_t texels, float least)
+		: Least(texels == 0 ? 0.0f : least / float(texels)) {
+		const auto axis = [&](int row) {
+			const core::Vector3 way{light[0][row], light[1][row], light[2][row]};
+			return Axis{way, way.Magnitude(), light[3][row]};
+		};
+		Across = axis(0);
+		Up = axis(1);
+		Shortest = std::min(Across.Length, Up.Length);
+		Longest = std::max(Across.Length, Up.Length);
+	}
+
+	bool ShadowCasterTest::Casts(const scene::DrawInstance &instance) const {
+		return Casts(instance.Frame, instance.HalfExtent, instance.HalfExtent.Magnitude());
+	}
+
+	bool ShadowCasterTest::Spans(const core::CFrame &frame, const core::Vector3 &half) const {
+		const auto width = [&](const Axis &axis) {
+			const core::Vector3 way = frame.VectorToObjectSpace(axis.Way);
+			return std::abs(way.X) * half.X + std::abs(way.Y) * half.Y + std::abs(way.Z) * half.Z;
+		};
+		return width(Across) >= Least || width(Up) >= Least;
+	}
+
 	core::AABB DirectionalShadowDomain(const core::AABB &world, const core::Vector3 &eye, float reach) {
 		const float worldRadius = world.Size().Magnitude() * 0.5f;
 		if (!(reach > 0.0f) || !(worldRadius > reach * 2.0f)) return world;

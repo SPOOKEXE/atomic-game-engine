@@ -14,6 +14,7 @@
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/game/Game.hpp>
+#include <engine/net/ConditionOptions.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/parallel/ProcessChannel.hpp>
 #include <engine/parallel/Settings.hpp>
@@ -94,6 +95,11 @@ int main(int argc, char **argv) {
 		"texture-streaming-mib",
 		"N",
 		"GPU bytes in MiB for streamed texture mips. Default 384; 0 keeps every texture fully resident"
+	);
+	arguments.Value(
+		"texture-anisotropy",
+		"N",
+		"Texture reads along a surface seen at a low angle, 1 to 16. Default 4; 1 is plain filtering"
 	);
 	arguments.Flag("headless", "Run with no window (needs --frames except for --data-factory)");
 	arguments.Flag(
@@ -233,6 +239,7 @@ int main(int argc, char **argv) {
 		"HOST",
 		"Permit a server-named content origin on this host. Repeatable; empty allows any"
 	);
+	engine::net::DeclareConditionOptions(arguments);
 	arguments.Value("content-cache", "DIR", "Keep verified content here between runs");
 	arguments.Value("publisher-key", "HEX", "64 hex characters - the key whose manifests this client trusts");
 	arguments.Value("sound", "PATH", "Play this .wav or .mp3 on a loop - proves audio runs in-game");
@@ -323,6 +330,10 @@ int main(int argc, char **argv) {
 	options.Height = static_cast<int>(arguments.GetInteger("height", options.Height));
 	if (auto device = arguments.Get("device")) options.Device = *device;
 	options.DeviceLandscape = arguments.Has("landscape");
+	if (std::string error; !engine::net::ReadConditionOptions(arguments, options.Network, error)) {
+		std::fprintf(stderr, "%s\n", error.c_str());
+		return 2;
+	}
 	options.InterfaceScale =
 		static_cast<float>(arguments.GetNumber("interface-scale", options.InterfaceScale));
 	options.TextScale = static_cast<float>(arguments.GetNumber("text-scale", options.TextScale));
@@ -406,6 +417,14 @@ int main(int argc, char **argv) {
 			}
 			options.TextureStreamingBytes = *streaming;
 		}
+	}
+	if (arguments.Has("texture-anisotropy")) {
+		const int64_t places = arguments.GetInteger("texture-anisotropy", 0);
+		if (places < 1 || places > 16) {
+			std::fprintf(stderr, "--texture-anisotropy must be from 1 to 16.\n");
+			return 2;
+		}
+		options.TextureAnisotropy = static_cast<uint32_t>(places);
 	}
 	options.Headless = arguments.Has("headless");
 

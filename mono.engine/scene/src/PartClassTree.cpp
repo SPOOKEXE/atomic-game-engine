@@ -4,10 +4,15 @@
 #include "PartInternal.hpp"
 
 #include <engine/scene/Sounds.hpp>
+#include <engine/scene/characters/Faces.hpp>
+#include <engine/scene/characters/MotionMatching.hpp>
 #include <engine/scene/characters/MotorRigs.hpp>
+#include <engine/scene/characters/Retargeting.hpp>
+#include <engine/scene/deform/FootLock.hpp>
 #include <engine/scene/deform/MeshDeformers.hpp>
 #include <engine/scene/devices/VirtualDevices.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
+#include <engine/scene/environment/WaterBody.hpp>
 #include <engine/scene/foliage/FoliageField.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
@@ -741,13 +746,15 @@ namespace engine::scene {
 			const ecs::ClassId cloudComputeClass = ecs::Classes::Register("CloudCompute", instance, cloud);
 			ecs::Classes::Alias("Clouds", cloudComputeClass);
 			ecs::Classes::Alias("CloudProcedural", cloudComputeClass);
-			// Retired: a cloud's shadows are properties of the cloud. Worlds and
-			// scripts that make this child still load, and `FoldCloudShadows` moves
-			// its settings to the cloud. Studio offers it no more.
+			// `FoldCloudShadows` moves the settings of this child to the cloud.
 			const std::array cloudShadows{ecs::Components::Of<CloudShadows>()};
 			const ecs::ClassId cloudShadowsClass =
 				ecs::Classes::Register("CloudShadows", instance, cloudShadows);
-			ecs::Classes::SetStudioVisible(cloudShadowsClass, false);
+			ecs::Classes::Retire(
+				cloudShadowsClass,
+				"Kept for old saves and scripts. Use ShadowsEnabled, ShadowStrength, ShadowDistanceMetres, "
+				"ShadowResolution, ShadowCascades and ShadowUpdateSeconds of CloudCompute."
+			);
 
 			const std::array volume{ecs::Components::Of<Volume>(), ecs::Components::Of<VolumeSource>()};
 			const ecs::ClassId volumeClass = ecs::Classes::Register("Volume", pvInstance, volume);
@@ -1050,6 +1057,13 @@ namespace engine::scene {
 			TagProperty(weatherVortex, "Enabled", "Behavior");
 			// Plants held as batches. Appended to keep existing class ids.
 			RegisterFoliageClasses(instance, pvInstance);
+			// Water bodies. Appended to keep existing class ids.
+			RegisterWaterClasses(pvInstance, instance);
+			// Motion matching, retargeting, faces and feet. Appended likewise.
+			RegisterMotionMatchingClasses(instance, trackClass);
+			RegisterRetargetingClasses(instance);
+			RegisterFaceClasses(instance);
+			RegisterFootLockClasses(instance);
 
 			return part;
 		}

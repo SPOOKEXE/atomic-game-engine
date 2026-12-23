@@ -460,6 +460,34 @@ namespace engine::scene::part_detail {
 		return property;
 	}
 
+	// `AutoLodImpostorDistance`: where the coarsest mesh hands over to an impostor.
+	// Zero removes the row, which leaves the distance to an ancestor's row or to
+	// be worked out; anything below zero is minus one, never.
+	PropertyDescriptor AutoLodImpostorDistanceProperty() {
+		PropertyDescriptor property;
+		property.Name = core::Name("AutoLodImpostorDistance");
+		property.Type = PropertyType::Float;
+		property.Size = sizeof(float);
+		property.Kind = PropertyKind::Structural;
+		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<LODImpostor>()});
+		property.Writes = property.Reads;
+		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+			const LODImpostor *impostor = store.Get<LODImpostor>(instance);
+			*static_cast<float *>(out) = impostor == nullptr ? 0.0f : impostor->Distance;
+			return true;
+		};
+		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
+			const float distance = *static_cast<const float *>(value);
+			if (std::isfinite(distance) && distance != 0.0f) {
+				store.Set(instance, LODImpostor{distance < 0.0f ? -1.0f : distance});
+			} else if (store.Get<LODImpostor>(instance) != nullptr) {
+				store.Remove<LODImpostor>(instance);
+			}
+			return true;
+		};
+		return property;
+	}
+
 	// One number of a part's `BreakLimits`. Setting the last one back to zero
 	// removes the row, so a part that stands anything carries nothing.
 	template <float BreakLimits::*Member> PropertyDescriptor BreakLimitProperty(const char *name) {
@@ -701,6 +729,9 @@ namespace engine::scene::part_detail {
 		{"Lod3Distance", "Camera distance in metres that forces level 3; all three at 0 use the defaults."},
 		{"LODHideDistance",
 		 "Past this camera distance in metres, this and its descendants are not drawn; 0 never hides."},
+		{"AutoLodImpostorDistance",
+		 "Camera distance in metres past which a flat image stands in for the coarsest mesh; 0 works it "
+		 "out, -1 never."},
 	};
 
 	constexpr ecs::PropertyDoc PART_PROPERTY_DOCS[] = {
@@ -1295,6 +1326,7 @@ namespace engine::scene::part_detail {
 				 LodDistanceProperty<2>("Lod2Distance"),
 				 LodDistanceProperty<3>("Lod3Distance"),
 				 LodHideDistanceProperty(),
+				 AutoLodImpostorDistanceProperty(),
 			 }) {
 			property.PropertiesTag = core::Name("LOD");
 			for (const ecs::ClassId owner : {folderClass, classes.modelClass, basePart}) {

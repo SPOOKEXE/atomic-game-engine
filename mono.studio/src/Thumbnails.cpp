@@ -21,9 +21,9 @@
 //
 // ## What is previewable
 //
-// Images. `bake::ReadImage` reads PNG, BMP, JPEG and GIF, `bake::RasterizeSvg`
-// draws an `.svg` straight into the thumbnail's square, and `assets::Texture`
-// reads a baked `.atex`.
+// Images: every format with an `Image` or `Drawing` row in
+// `bake::ImporterRegistry`, a drawing straight into the thumbnail's square, and
+// a baked `.atex` through `assets::Texture`.
 //
 // **A mesh gets no *thumbnail*, and that is still true - it gets a live view
 // instead.** A picture of a mesh is a render: a camera, a pass and a target, one
@@ -53,8 +53,9 @@
 #include <engine/assets/Mesh.hpp>
 #include <engine/assets/Resample.hpp>
 #include <engine/assets/Texture.hpp>
+#include <engine/assets/TextureBlocks.hpp>
 #include <engine/assets/TexturePixel.hpp>
-#include <engine/bake/Image.hpp>
+#include <engine/bake/Importer.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/render/Renderer.hpp>
 
@@ -311,17 +312,17 @@ namespace studio {
 		// the extension - so a `.png` that is really a JPEG still previews.
 		engine::core::ByteReader reader(bytes);
 		if (!engine::assets::Texture::Read(reader, decoded)) {
-			std::string ignored;
-
 			// **A drawing is rasterised straight into the thumbnail's square**,
 			// rather than at whatever size it declares and then fitted. The
 			// rasteriser already letterboxes a mismatched target - a `viewBox` is
 			// fitted uniformly and centred - so this is the same picture with none
 			// of the resampling, and a 4096-pixel icon costs a 64-pixel canvas.
-			const bool drawing = engine::bake::ImageFormatOfName(name) == engine::bake::ImageFormat::Svg;
+			const engine::bake::Importer *row = engine::bake::ImporterRegistry::BuiltIn().For(name, bytes);
+			engine::bake::ImportNote ignored;
 			const bool read =
-				drawing ? engine::bake::RasterizeSvg(bytes, THUMBNAIL_SIDE, THUMBNAIL_SIDE, decoded, ignored)
-						: engine::bake::ReadImage(bytes, decoded, ignored);
+				row != nullptr &&
+				(row->Drawing ? row->Drawing(bytes, THUMBNAIL_SIDE, THUMBNAIL_SIDE, decoded, ignored)
+							  : row->Image && row->Image(bytes, decoded, ignored));
 			if (!read) {
 				// Not an image, or not one this reads - a mesh, an archive, a
 				// script. **Silent**: a store holds all three, and warning about
@@ -330,6 +331,12 @@ namespace studio {
 				return nullptr;
 			}
 		}
+
+		// A cooked copy in blocks has no pixels to shrink until it is read back.
+		engine::assets::TextureData plain;
+		if (engine::assets::BytesPerBlock(decoded.Format) != 0 &&
+			engine::assets::DecodeBlocks(decoded, plain))
+			decoded = std::move(plain);
 
 		engine::assets::TextureData thumbnail;
 		if (!Letterbox(decoded, thumbnail)) {

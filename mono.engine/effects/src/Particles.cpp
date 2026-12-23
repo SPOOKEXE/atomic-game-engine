@@ -37,7 +37,7 @@ namespace engine::effects {
 	// `particle-direction.glsl` is the device's copy of this pair.
 	uint32_t PackDirection(const core::Vector3 &direction) {
 		const float sum = std::abs(direction.X) + std::abs(direction.Y) + std::abs(direction.Z);
-		if (!(sum > 0.0f)) return PackDirection({0.0f, 1.0f, 0.0f});
+		if (!(sum > 0.0f) || std::isinf(sum)) return PackDirection({0.0f, 1.0f, 0.0f});
 		float x = direction.X / sum, z = direction.Z / sum;
 		if (direction.Y < 0.0f) {
 			const float folded = (1.0f - std::abs(z)) * (x < 0.0f ? -1.0f : 1.0f);

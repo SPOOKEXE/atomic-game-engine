@@ -137,7 +137,7 @@ namespace engine::script {
 		// the same answer for the same reason `TrianglesOf` answers zero to
 		// both: this world cannot tell you, and a caller can act on neither.
 		void GetMeshTextures(ScriptCall &call) {
-			const core::Name mesh(call.AsString(0));
+			const core::Name mesh = call.AsKnownName(0);
 
 			std::vector<core::Name> sheets;
 			(void)scene::SheetsOf(call.World(), mesh, sheets);
@@ -205,7 +205,7 @@ namespace engine::script {
 		// holding an `Instance` or an `EnumItem` could not go through this door,
 		// which is why `GetBoundActionInfo` is still written twice.
 		void GetFlipbook(ScriptCall &call) {
-			const scene::FlipbookFacts facts = scene::FlipbookOf(call.World(), core::Name(call.AsString(0)));
+			const scene::FlipbookFacts facts = scene::FlipbookOf(call.World(), call.AsKnownName(0));
 			if (!facts.IsFlipbook()) {
 				call.ReturnNil();
 				return;
@@ -225,7 +225,7 @@ namespace engine::script {
 		}
 
 		void GetMeshSize(ScriptCall &call) {
-			call.ReturnVector3(scene::MeshSizeOf(call.World(), core::Name(call.AsString(0))));
+			call.ReturnVector3(scene::MeshSizeOf(call.World(), call.AsKnownName(0)));
 		}
 
 		// `ContentService:GetTriangleCount(mesh)`
@@ -234,9 +234,7 @@ namespace engine::script {
 		// rather than about a part - so a script can size a layout before it has
 		// built anything to measure.
 		void GetTriangleCount(ScriptCall &call) {
-			call.ReturnNumber(
-				static_cast<double>(scene::TrianglesOf(call.World(), core::Name(call.AsString(0))))
-			);
+			call.ReturnNumber(static_cast<double>(scene::TrianglesOf(call.World(), call.AsKnownName(0))));
 		}
 
 		ScriptValue NumberValue(double value) {
@@ -268,7 +266,7 @@ namespace engine::script {
 		// edited and rebuilt without repacking.
 		void ReadMesh(ScriptCall &call) {
 			const std::shared_ptr<const scene::MeshSource> source =
-				scene::MeshSourceOf(call.World(), core::Name(call.AsString(0)));
+				scene::MeshSourceOf(call.World(), call.AsKnownName(0));
 			if (source == nullptr) {
 				call.ReturnNil();
 				return;
@@ -381,6 +379,18 @@ namespace engine::script {
 		source->Skeleton.reserve(mesh.Skeleton.size());
 		for (const assets::MeshJoint &joint : mesh.Skeleton)
 			source->Skeleton.push_back({joint.Name, joint.Parent, joint.Rest, joint.InverseBind});
+		source->Morphs.reserve(mesh.Morphs.size());
+		for (const assets::MorphTarget &target : mesh.Morphs) {
+			scene::MorphShape shape{core::Name(target.Name), target.DefaultWeight, {}};
+			shape.Vertices.reserve(target.Deltas.size());
+			for (const assets::MorphDelta &delta : target.Deltas)
+				shape.Vertices.push_back(
+					{delta.Vertex,
+					 {delta.Position[0], delta.Position[1], delta.Position[2]},
+					 {delta.Normal[0], delta.Normal[1], delta.Normal[2]}}
+				);
+			source->Morphs.push_back(std::move(shape));
+		}
 		return source;
 	}
 

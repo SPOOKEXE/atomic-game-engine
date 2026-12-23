@@ -5,6 +5,7 @@
 #include <engine/world/WallClock.hpp>
 #include <engine/world/WorldOrigin.hpp>
 
+#include <algorithm>
 #include <utility>
 
 namespace engine::world {
@@ -175,6 +176,14 @@ namespace engine::world {
 		// loads and is wrong rather than one that fails. `scene/Registration.cpp`
 		// states the rule and this is the same answer.
 		ecs::Components::Register<Replica>("world.Replica", WriteReplicas, ReadReplicas);
+	}
+
+	bool IsArriving(const ecs::Store &store, ecs::Entity instance) {
+		const Replica *replica = store.Resource<Replica>();
+		if (replica == nullptr || replica->Arriving.empty()) return false;
+		for (; store.Alive(instance); instance = store.ParentOf(instance))
+			if (std::ranges::binary_search(replica->Arriving, instance.Id)) return true;
+		return false;
 	}
 
 	std::span<const Delivery> Postbox::Deliveries() const {

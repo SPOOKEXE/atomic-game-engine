@@ -589,6 +589,16 @@ TEST_CASE("malformed flipbook timing or frame counts cannot replace a valid text
 		REQUIRE(Texture::Read(reader, read));
 		CHECK(read.FlipbookFrames == 4);
 
+		// A grid no version had is refused in every version, or the reader
+		// returns a texture that is not valid.
+		std::vector<std::byte> askew(writer.Bytes().begin(), writer.Bytes().end());
+		constexpr size_t SIDE = 15;
+		for (const uint8_t side : {uint8_t{3}, uint8_t{88}, uint8_t{128}}) {
+			askew[SIDE] = std::byte{side};
+			ByteReader again(askew);
+			CHECK_FALSE(Texture::Read(again, read));
+		}
+
 		ByteWriter current;
 		current.WriteUInt32(Texture::MAGIC);
 		current.WriteUInt16(4);

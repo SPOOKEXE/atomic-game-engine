@@ -33,6 +33,7 @@
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/Sounds.hpp>
+#include <engine/scene/Wire.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/CameraContinuation.hpp>
@@ -55,6 +56,7 @@
 #include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/Runtime.hpp>
+#include <engine/water/WaterStep.hpp>
 #include <engine/weather/Clock.hpp>
 #include <engine/world/Postbox.hpp>
 #include <engine/world/WorldOrigin.hpp>
@@ -380,14 +382,49 @@ namespace client {
 			next.Angular = previous.Angular;
 		}
 
+		// Keeps the predicted position when a replay from a published pose lands
+		// within that pose's rounding of it.
+		//
+		// **Why.** A published position is on the grid of `scene/Wire.hpp`, so
+		// the authority can be anywhere within half a step of it, and the
+		// prediction inside that is as right as the replay. Taking the replay
+		// anyway made a correction of the rounding each tick. Where no input is
+		// left to replay, a character at rest got the same one every tick (the
+		// rounded height, then the step that lifts it back onto its floor), the
+		// blend began again each time, and the body was drawn a tenth of a stud
+		// off for as long as it stood. Each reconcile tests against a newer pose,
+		// so the kept position is never further from one than the rounding.
+		void KeepAgreeingPosition(const LocalPlayerPrediction &previous, LocalPlayerPrediction &next) {
+			if (!previous.Active || previous.Player != next.Player || previous.Root != next.Root ||
+				previous.Throat.Riding || next.Throat.Riding)
+				return;
+			const auto apart = previous.Frame.Position - next.Frame.Position;
+			constexpr float ROUNDING = engine::scene::WIRE_POSITION_ERROR_METRES;
+			if (std::abs(apart.X) <= ROUNDING && std::abs(apart.Y) <= ROUNDING &&
+				std::abs(apart.Z) <= ROUNDING)
+				next.Frame.Position = previous.Frame.Position;
+		}
+
 		// The longest blend a correction gets, two studs at the default walk.
 		// A longer one is a teleport or a respawn rather than a misprediction,
 		// and is snapped instead of drawn sliding there.
 		constexpr float MAX_POSITION_CORRECTION_SECONDS = .25f;
 
+		// The least a reconcile must move the body to count as a correction, in
+		// studs. Replaying the same inputs in floats lands closer than this.
+		constexpr float COUNTED_CORRECTION = .001f;
+
 		void RetainPositionCorrection(const LocalPlayerPrediction &previous, LocalPlayerPrediction &next) {
+			next.Totals = previous.Totals;
 			if (!previous.Active || previous.Player != next.Player || previous.Root != next.Root) return;
 			const auto difference = previous.Frame.Position - next.Frame.Position;
+			engine::replication::PredictionTotals &totals = next.Totals;
+			totals.Reconciles++;
+			if (const float moved = difference.Magnitude(); moved > COUNTED_CORRECTION) {
+				totals.Corrections++;
+				totals.Distance += moved;
+				totals.Furthest = std::max(totals.Furthest, moved);
+			}
 			next.PositionCorrection = difference + previous.PositionCorrection;
 			const float distance = next.PositionCorrection.Magnitude();
 			if (!std::isfinite(distance) || distance == 0) {
@@ -405,9 +442,17 @@ namespace client {
 			const float speed = std::max(.01f, next.Humanoid.WalkSpeed * .5f);
 			next.CorrectionSeconds = std::max(.1f, distance / speed);
 			if (next.CorrectionSeconds > MAX_POSITION_CORRECTION_SECONDS) {
+				totals.Snaps++;
 				next.PositionCorrection = {};
 				next.CorrectionSeconds = 0;
 			}
+		}
+
+		// Starts a prediction again, and keeps what it has counted.
+		void ForgetPrediction(LocalPlayerPrediction &prediction) {
+			const engine::replication::PredictionTotals totals = prediction.Totals;
+			prediction = {};
+			prediction.Totals = totals;
 		}
 
 		void AdvancePositionCorrection(Store &store) {
@@ -933,6 +978,9 @@ namespace client {
 		engine::weather::RegisterWeatherClockSystem(scheduler);
 		engine::game::RegisterWeatherGroundSystem(scheduler);
 		engine::game::RegisterPhysicalParticleSystem(scheduler);
+		// Notes what is in the water, for the picture and for scripts. The
+		// authority does the pushing.
+		engine::water::RegisterWaterSystem(scheduler);
 		// **Cloth, soft bodies and strands are secondary motion every presenting
 		// machine steps for itself.** The authority steps them only for its own
 		// queries and publishes no mesh, so without these a replica would draw
@@ -1293,14 +1341,14 @@ namespace client {
 		LocalPlayerPrediction &prediction = *store.ResourceMutable<LocalPlayerPrediction>();
 		const auto *local = store.Resource<engine::scene::LocalPlayer>();
 		if (local == nullptr) {
-			prediction = {};
+			ForgetPrediction(prediction);
 			return;
 		}
 
 		const Entity character = engine::scene::CharacterOf(store, local->Instance);
 		const auto *rig = store.Get<engine::scene::Character>(character);
 		if (rig == nullptr) {
-			prediction = {};
+			ForgetPrediction(prediction);
 			return;
 		}
 		if (const auto *held = store.Resource<engine::scene::CameraCharacterHold>();
@@ -1309,14 +1357,14 @@ namespace client {
 		const auto *frame = store.Get<Transform>(rig->Root);
 		const auto *humanoid = store.Get<engine::scene::Humanoid>(rig->Humanoid);
 		if (frame == nullptr || humanoid == nullptr) {
-			prediction = {};
+			ForgetPrediction(prediction);
 			return;
 		}
 		if (Carried(store, *rig)) {
 			if (prediction.Active)
 				if (auto *buffer = store.ResourceMutable<SnapshotBuffer>())
 					buffer->Predict(engine::ecs::NULL_ENTITY);
-			prediction = {};
+			ForgetPrediction(prediction);
 			return;
 		}
 
@@ -1330,7 +1378,7 @@ namespace client {
 			prediction.Active && prediction.Player == local->Instance && prediction.Root == rig->Root
 				? prediction.PresentationOffsetSeconds
 				: 0;
-		prediction = {};
+		ForgetPrediction(prediction);
 		prediction.PresentationOffsetSeconds = presentationOffset;
 		prediction.Player = local->Instance;
 		prediction.Root = rig->Root;
@@ -1365,6 +1413,7 @@ namespace client {
 			}
 		}
 		KeepAgreeingThroat(store, previousPrediction, prediction);
+		KeepAgreeingPosition(previousPrediction, prediction);
 		RetainPositionCorrection(previousPrediction, prediction);
 	}
 

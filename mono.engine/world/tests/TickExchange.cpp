@@ -424,6 +424,51 @@ TEST_CASE(
 		});
 }
 
+TEST_CASE("a cancelled tick ends alone when all its channels ask again", "[world][tick-exchange]") {
+	ecs::Components::Register<PhaseTrace>("test.TickExchangePhaseTrace");
+	REQUIRE(
+		world::RegisterTickExchangeChannel({"phase.repeats", CollectPhase, ServePhase, ApplyPhase, true})
+	);
+	CHECK_FALSE(world::RegisterTickExchangeChannel({"phase.repeats", CollectPhase, ServePhase, ApplyPhase}));
+	// Cancelled ahead of the questions, with them asked, and with them answered.
+	for (int stage = 0; stage < 4; stage++) {
+		CAPTURE(stage);
+		world::UniverseSettings configuration;
+		configuration.WallClockEpoch = 0.0;
+		world::Universe worlds(configuration);
+		world::WorldSettings settings;
+		settings.Name = core::Name("phase-source");
+		const auto source = worlds.Create(settings);
+		settings.Name = core::Name("phase-destination");
+		const auto destination = worlds.Create(settings);
+		for (const auto id : {source, destination})
+			worlds.Enter(id, [](ecs::Store &store) {
+				store.SetResource(PhaseTrace{});
+				REQUIRE(world::OpenTickExchange(store, "phase.repeats", 303));
+				CHECK(world::HasTickExchanges(store));
+				CHECK_FALSE(world::NeedsTickExchangeAnswer(store));
+			});
+		std::vector<world::TickExchangeRequest> requests;
+		std::vector<world::TickExchangeReply> replies;
+		REQUIRE(worlds.BeginTickExchangeFrame(1.0f / 60) == 1);
+		REQUIRE(worlds.BeginTickExchangeRound());
+		if (stage > 0) REQUIRE(worlds.CollectTickExchangeRequests(requests));
+		if (stage > 1) REQUIRE(worlds.ServeTickExchangeRequests(requests, replies));
+		if (stage > 2) REQUIRE(worlds.ApplyTickExchangeReplies(replies));
+		worlds.CancelTickExchangeFrame();
+		CHECK(worlds.StateOf(source) == world::WorldState::Active);
+		worlds.Tick(1.0f / 60);
+		for (const auto id : {source, destination})
+			worlds.Enter(id, [&](ecs::Store &store) {
+				CHECK(store.Time().Tick == 2);
+				// Both ask the destination alone.
+				CHECK(store.Resource<PhaseTrace>()->Arrivals == (stage > 2 ? 2 : 1));
+			});
+		// `os.clock()` goes on in a frame ticked by phases as in any other.
+		CHECK(worlds.ClockSample() == 2.0 * static_cast<double>(1.0f / 60));
+	}
+}
+
 TEST_CASE(
 	"exchange housekeeping is reported once per worker round without systems", "[world][tick-exchange]"
 ) {

@@ -63,6 +63,10 @@ namespace engine::replication {
 		Link_.Close(net::DisconnectReason::Requested);
 	}
 
+	net::ConnectionStats Session::LinkStats() const {
+		return Link_.Stats();
+	}
+
 	float Session::RoundTripMilliseconds() const {
 		return Link_.Stats().RoundTripMilliseconds;
 	}

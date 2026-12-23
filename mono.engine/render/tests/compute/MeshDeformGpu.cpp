@@ -13,17 +13,28 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/render/compute/MeshDeform.hpp>
+#include <engine/render/resources/EditableMeshes.hpp>
+#include <engine/scene/Components.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/characters/Faces.hpp>
 #include <engine/scene/deform/MeshDeformers.hpp>
+#include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/meshes/MorphTargets.hpp>
+#include <engine/scene/meshes/PosedMesh.hpp>
+#include <engine/scene/meshes/Skinning.hpp>
 #include <engine/script/ComputeBridge.hpp>
 #include <engine/testing/Suite.hpp>
 
+#include <catch2/catch_approx.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <glm/packing.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <numbers>
+#include <optional>
+#include <vector>
 
 TEST_SUITE_ID("engine.render.meshdeformgpu")
 TEST_DEPENDS("engine.scene.meshdeformkernels")
@@ -512,4 +523,122 @@ TEST_CASE("a script reads back the shape and the channel a program wrote", "[ren
 		// The channels the program did not name keep the mesh's (none: zero).
 		CHECK(readback->Attributes[vertex * 16 + 0] == 0.0f);
 	}
+}
+
+TEST_CASE(
+	"morph targets bend a skinned mesh on the device as they do on the host",
+	"[render][gpu][mesh-deform][morph][.]"
+) {
+	test::FixtureDevice fixture;
+	fixture.Initialise();
+	if (!fixture.Render.Capabilities().HasCompute) SKIP("the selected GPU has no compute support");
+	Install(fixture.Render);
+	scene::RegisterSceneClasses();
+	ecs::Store store{"deform-morph"};
+
+	// The capsule as an EditableMesh a rigged part draws, its upper joint bent,
+	// with one target that swells it and one that shears it.
+	const assets::MeshData mesh = Capsule();
+	const ecs::Entity editable = store.CreateInstance(ecs::Classes::Find(core::Name("EditableMesh")), "Body");
+	scene::EditableMesh geometry;
+	std::vector<scene::MorphVertex> swell, shear;
+	for (uint32_t index = 0; index < mesh.Vertices.size(); ++index) {
+		const assets::MeshVertex &vertex = mesh.Vertices[index];
+		const core::Vector3 at{vertex.Position[0], vertex.Position[1], vertex.Position[2]};
+		const core::Vector3 out{vertex.Normal[0], vertex.Normal[1], vertex.Normal[2]};
+		geometry.Positions.push_back(at);
+		geometry.Normals.push_back(out);
+		geometry.UVs.push_back({vertex.TexCoord[0], vertex.TexCoord[1]});
+		geometry.Joints.push_back({vertex.Joints[0], vertex.Joints[1], vertex.Joints[2], vertex.Joints[3]});
+		geometry.Weights.push_back(
+			{vertex.Weights[0] / 65535.0f,
+			 vertex.Weights[1] / 65535.0f,
+			 vertex.Weights[2] / 65535.0f,
+			 vertex.Weights[3] / 65535.0f}
+		);
+		if (index % 3 != 0) swell.push_back({index, out * 0.2f, {}});
+		if (at.Y > 0.0f) shear.push_back({index, {at.Y * 0.5f, 0.0f, 0.1f}, {}});
+	}
+	geometry.Indices = mesh.Indices;
+	geometry.Revision = 1;
+	store.Set(editable, geometry);
+	REQUIRE(scene::SetMorphShape(store, editable, core::Name("Swell"), swell));
+	REQUIRE(scene::SetMorphShape(store, editable, core::Name("Shear"), shear));
+	// The vertices already hold a quarter of this one.
+	store.GetMutable<scene::MorphTargets>(editable)->Shapes[1].DefaultWeight = 0.25f;
+
+	Scene scene;
+	const ecs::Entity part =
+		store.CreateInstance(ecs::Classes::Find(core::Name("SkinnedMeshPart")), "Capsule");
+	store.Set(part, scene::Transform{scene.Rows[0].Frame});
+	store.Set(part, scene::Bounds{scene.Rows[0].HalfExtent});
+	scene::Visual visual;
+	visual.Mesh = scene::EditableMeshContentName(store, editable);
+	store.Set(part, visual);
+	store.Set(part, scene::Skeleton{core::Name("deform.rig"), 2, {}});
+	for (uint16_t joint = 0; joint < 2; ++joint) {
+		const ecs::Entity bone = store.CreateInstance(scene::BoneClass(), joint == 0 ? "Low" : "High");
+		scene::Bone row;
+		row.Joint = joint;
+		row.Rest = scene.Joints[joint];
+		store.Set(bone, row);
+		REQUIRE(store.SetParent(bone, part));
+	}
+	REQUIRE(fixture.Render.AddMesh(
+		CAPSULE,
+		BuildMeshData(
+			*store.Get<scene::EditableMesh>(editable), nullptr, store.Get<scene::MorphTargets>(editable)
+		)
+	));
+	scene.Rows[0].Source = part.Id;
+
+	scene::MeshDeformRows rows;
+	const auto compare = [&](std::optional<float> swollen, std::optional<float> sheared) {
+		REQUIRE(scene::SetMorphWeight(store, part, core::Name("Swell"), swollen));
+		REQUIRE(scene::SetMorphWeight(store, part, core::Name("Shear"), sheared));
+		scene::CollectMeshDeformers(store, rows);
+		REQUIRE(rows.Rows.size() == 1);
+		CHECK(rows.Rows[0].Steps.empty());
+		rows.Rows[0].WantPositions = true;
+		scene.Camera.MeshDeformers = rows.Rows;
+		Draw(fixture.Render, scene);
+		if (store.Has<scene::DeformReadback>(part)) store.Remove<scene::DeformReadback>(part);
+		// Readbacks in flight were of the last weights: take one after them.
+		const double from = scene.Camera.DeformSeconds;
+		const scene::DeformReadback *readback = nullptr;
+		for (int frame = 0; frame < 400 && (readback == nullptr || readback->ReadAt < from); ++frame) {
+			Draw(fixture.Render, scene, 1);
+			PublishMeshDeformReadbacks(fixture.Render, store, WORLD);
+			readback = store.Get<scene::DeformReadback>(part);
+			SDL_Delay(1);
+		}
+		REQUIRE(readback != nullptr);
+		REQUIRE(readback->ReadAt >= from);
+		std::vector<core::Vector3> host;
+		REQUIRE(scene::PoseMesh(store, part, host));
+		REQUIRE(readback->Positions.size() == host.size());
+		float worst = 0.0f;
+		for (size_t vertex = 0; vertex < host.size(); ++vertex)
+			worst = std::max(worst, (readback->Positions[vertex] - host[vertex]).Magnitude());
+		CHECK(worst < 1e-3f);
+		return host;
+	};
+	const auto apart = [](const std::vector<core::Vector3> &a, const std::vector<core::Vector3> &b) {
+		float most = 0.0f;
+		for (size_t vertex = 0; vertex < a.size(); ++vertex)
+			most = std::max(most, (a[vertex] - b[vertex]).Magnitude());
+		return most;
+	};
+	// Every target where the mesh was made, then one, then both ways at once.
+	const auto rest = compare(0.0f, 0.25f);
+	const auto swollen = compare(1.0f, 0.25f);
+	CHECK(apart(rest, swollen) == Catch::Approx(0.2f).epsilon(0.05));
+	const auto both = compare(-0.5f, 1.0f);
+	CHECK(apart(rest, both) > 0.2f);
+	CHECK(apart(rest, compare(0.0f, 0.25f)) == 0.0f);
+	// The part leaves the stage with its last weight.
+	REQUIRE(scene::SetMorphWeight(store, part, core::Name("Swell"), std::nullopt));
+	REQUIRE(scene::SetMorphWeight(store, part, core::Name("Shear"), std::nullopt));
+	scene::CollectMeshDeformers(store, rows);
+	CHECK(rows.Rows.empty());
 }

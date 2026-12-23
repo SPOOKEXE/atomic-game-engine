@@ -383,8 +383,8 @@ TEST_CASE("what a client says is read after the proof of who it is", "[replicati
 	for (uint64_t seed = 1; seed <= 12; ++seed) {
 		CAPTURE(seed);
 		LossSettings bad;
-		bad.LossChance = 0.2f;
-		bad.ReorderChance = 0.2f;
+		bad.Inbound.LossChance = 0.2f;
+		bad.Inbound.ReorderChance = 0.2f;
 		bad.Seed = seed;
 		Pair pair(bad);
 		ConnectorSettings connecting;
@@ -410,7 +410,7 @@ TEST_CASE("a join uses the room its link has", "[replication][quic]") {
 	const bool lossy = GENERATE(false, true);
 	CAPTURE(lossy);
 	LossSettings loss;
-	loss.LossChance = lossy ? 0.05f : 0.0f;
+	loss.Inbound.LossChance = lossy ? 0.05f : 0.0f;
 	loss.Seed = 3;
 	// The server's ceiling on steady play is not the join's: at 8 KiB a tick
 	// this would take over 70.
@@ -433,7 +433,7 @@ TEST_CASE("a join uses the room its link has", "[replication][quic]") {
 
 TEST_CASE("a world replicates over QUIC across a lossy link", "[replication][quic]") {
 	LossSettings loss;
-	loss.LossChance = 0.15f;
+	loss.Inbound.LossChance = 0.15f;
 	loss.Seed = 11;
 
 	Pair pair(loss, loss);

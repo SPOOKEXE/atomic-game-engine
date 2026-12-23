@@ -42,6 +42,8 @@ namespace {
 			 "path-trace.denoise",
 			 "path-trace.resolve",
 			 "shadow",
+			 "shadow.far",
+			 "shadow.middle",
 			 "gbuffer",
 			 "deferred-lighting",
 			 "velocity",
@@ -49,7 +51,8 @@ namespace {
 			wide ? name + ", wide" : name,
 			graph::Write(*graph::BuiltinFrame(core::Name(name))),
 			1,
-			wide ? 160 : 8
+			wide ? 160 : 8,
+			wide ? 240 : 480
 		);
 	}
 }

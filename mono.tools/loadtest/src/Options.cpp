@@ -1,6 +1,10 @@
+#include <engine/core/Arguments.hpp>
 #include <engine/core/Flags.hpp>
+#include <engine/net/ConditionOptions.hpp>
 
 #include <loadtest/Options.hpp>
+#include <string_view>
+#include <utility>
 
 namespace loadtest {
 
@@ -89,5 +93,23 @@ namespace loadtest {
 		options.ProfilePath = std::filesystem::path(Flag("loadtest.profile-out").Text());
 
 		return options;
+	}
+
+	bool ReadNetworks(const engine::core::Arguments &arguments, Options &into, std::string &error) {
+		// A developer tool, so it may simulate a network in any build.
+		engine::net::NetworkSetup setup;
+		if (!engine::net::ReadConditionOptions(arguments, setup, error, true)) return false;
+		std::vector<engine::net::NetworkProfile> networks;
+		for (const std::string_view spec : arguments.GetAll("net-profile")) {
+			auto profile = engine::net::ParseProfileSpec(spec, setup.Extra, error);
+			if (!profile) {
+				error = "--net-profile: " + error;
+				return false;
+			}
+			networks.push_back(std::move(*profile));
+		}
+		into.Networks = std::move(networks);
+		into.NetworkSeed = setup.Seed;
+		return true;
 	}
 }

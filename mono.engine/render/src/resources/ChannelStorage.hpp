@@ -24,6 +24,15 @@ namespace engine::render {
 		uint32_t BytesPerPixel = 0;
 		// Four plain channels when the format stores four.
 		core::ChannelLayout Layout;
+		// Set instead of `BytesPerPixel` for a format of four by four blocks.
+		uint32_t BytesPerBlock = 0;
+
+		// What one level takes on the device.
+		uint64_t LevelBytes(uint32_t width, uint32_t height) const {
+			if (BytesPerBlock != 0)
+				return (uint64_t{width} + 3) / 4 * ((uint64_t{height} + 3) / 4) * BytesPerBlock;
+			return uint64_t{width} * height * BytesPerPixel;
+		}
 
 		bool operator==(const ChannelStorage &) const = default;
 

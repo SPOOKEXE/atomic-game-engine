@@ -333,6 +333,13 @@ namespace engine::control {
 			case assets::TextureFormat::RGBA32_FLOAT:
 			case assets::TextureFormat::R16_FLOAT:
 			case assets::TextureFormat::R32_FLOAT:
+			case assets::TextureFormat::BC1_UNORM:
+			case assets::TextureFormat::BC1_SRGB:
+			case assets::TextureFormat::BC4_UNORM:
+			case assets::TextureFormat::BC7_UNORM:
+			case assets::TextureFormat::BC7_SRGB:
+			case assets::TextureFormat::ASTC4X4_UNORM:
+			case assets::TextureFormat::ASTC4X4_SRGB:
 				return "unknown";
 			}
 			return "unknown";

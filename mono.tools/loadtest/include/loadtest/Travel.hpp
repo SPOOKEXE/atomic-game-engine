@@ -19,6 +19,7 @@
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/game/PortalSession.hpp>
+#include <engine/net/Conditions.hpp>
 #include <engine/net/Endpoint.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
 
@@ -53,6 +54,13 @@ namespace loadtest {
 
 		// The whole run ends here whatever is still going on.
 		double Seconds = 300.0;
+
+		// As `Options::Networks`. Every server a client dials is reached through
+		// the network of that client.
+		//@{
+		std::vector<engine::net::NetworkProfile> Networks;
+		uint32_t NetworkSeed = 1;
+		//@}
 	};
 
 	// The door to take next: the world least often been in, so a few crossings
@@ -184,6 +192,8 @@ namespace loadtest {
 
 		TravelOptions Options;
 		uint32_t Ordinal = 0;
+		// Servers dialled so far, so no two links repeat each other's losses.
+		uint32_t Dialled = 0;
 		std::optional<engine::assets::SigningKey> Identity;
 
 		std::unique_ptr<Leg> Here;

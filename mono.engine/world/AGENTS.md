@@ -68,6 +68,16 @@ cells. Below everything that draws, and below `physics`.
   driver's `CellTable` is the only one that counts. `TickExchangeHost` refuses a
   whole Begin whose grant or table revision is not the one it holds, or that
   leaves out a shard it runs.
+- `ShardTransferLog` says who owns what went from shard to shard, and an entry in it
+  is the decision. Both ends hear of it in `Settle`, ahead of the next Begin, so no
+  tick runs with a set in two shards or in none. A new run hears of everything past
+  its checkpoint before it ticks, and skips by sequence what it has.
+- Each run of a shard mints handles from a block no run had before, so a dead run's
+  handle never names something else. A world has 127 such runs, and then an error.
+- A world whose tick was cancelled finishes it alone when it had said nothing in a
+  tick exchange, or only on channels that say `Repeats`. Otherwise it faults, and a
+  shard that faults on a live host is stopped for good. So every channel a shard
+  opens has to repeat.
 - A shard opens at its first Begin, when it is known what it owns. One whose load
   digest differs is closed, because one handle would name two things. The others
   go on without a missing shard.
@@ -75,6 +85,10 @@ cells. Below everything that draws, and below `physics`.
   is. Ask `CellSpace` for the owner and bounds, never `CellGrid`.
   `CellTable::PlaceGroups` places groups by their centre before the table goes
   out.
+- `CellMover` gives a cell of a running world to another shard. Its decision is an entry of the transfer log, so a cell
+  comes back after a crash as a body does. Never add a second journal.
+- `CellBalance` picks a move and `CellMover` makes it. The policy is pure: costs in, one move out. Costs are wall time, so
+  only the moves made are repeatable, from a recording.
 
 ## Checkpoints and spills
 
@@ -96,4 +110,8 @@ cells. Below everything that draws, and below `physics`.
 Two runs of one binary on one machine agree. Never claim it across machines. No
 system reads the wall clock, a thread id or an address, or walks an unordered
 container into a result. Check with `just determinism` and `just replay-check`.
-The parsers of outside bytes have `just presentation-fuzz` and `just cell-fuzz`.
+
+A shard replays alone. Its recording holds each tick's exchange deliveries and driver commands beside the envelopes, so
+anything new the driver tells a host goes through `Recorder::NoteCommand` too.
+The parsers of outside bytes have `just presentation-fuzz` and `just cell-fuzz`. A new message between shards gets a
+seed in `mono.engine/game/fuzz/ShardMessages.cpp`, which `just shard-fuzz` runs.

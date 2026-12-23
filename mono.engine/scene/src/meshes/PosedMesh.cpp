@@ -16,6 +16,7 @@
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
+#include <engine/scene/meshes/MorphTargets.hpp>
 #include <engine/scene/meshes/PosedMesh.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
 
@@ -153,6 +154,9 @@ namespace engine::scene {
 			std::vector<ecs::Entity> Bones;
 			float PoseScale = 1.0f;
 			mutable std::vector<std::optional<CFrame>> Palette;
+			// What the shown morph weights move each vertex and its normal by,
+			// or nothing when every target sits at its default.
+			std::vector<std::pair<Vector3, Vector3>> Morphed;
 
 			// The palette entry the renderer would use for `joint`.
 			const std::optional<CFrame> &PaletteAt(const ecs::Store &store, uint16_t joint) const {
@@ -168,6 +172,23 @@ namespace engine::scene {
 				return Palette[joint];
 			}
 		};
+
+		void AddMorphs(const ecs::Store &store, ecs::Entity part, Resolved &out) {
+			const std::span<const MorphWeight> weights = ShownMorphWeights(store, part);
+			if (weights.empty()) return;
+			for (const MorphShape &shape : MorphShapesOf(store, part)) {
+				const auto shown = std::ranges::find(weights, shape.Name, &MorphWeight::Target);
+				const float weight = shown == weights.end() ? 0.0f : shown->Weight - shape.DefaultWeight;
+				if (weight == 0.0f) continue;
+				out.Morphed.resize(out.Mesh.Vertices());
+				for (const MorphVertex &vertex : shape.Vertices)
+					if (vertex.Vertex < out.Morphed.size()) {
+						auto &[position, normal] = out.Morphed[vertex.Vertex];
+						position = position + vertex.Position * weight;
+						normal = normal + vertex.Normal * weight;
+					}
+			}
+		}
 
 		std::optional<Resolved> Resolve(const ecs::Store &store, ecs::Entity mesh) {
 			if (!store.Alive(mesh)) return std::nullopt;
@@ -227,6 +248,7 @@ namespace engine::scene {
 					}
 				});
 			}
+			AddMorphs(store, mesh, out);
 			return out;
 		}
 
@@ -241,6 +263,10 @@ namespace engine::scene {
 		) {
 			Vector3 local = r.Mesh.Position(v);
 			Vector3 localNormal = normals ? r.Mesh.Normal(v) : Vector3(0, 1, 0);
+			if (!r.Morphed.empty()) {
+				local = local + r.Morphed[v].first;
+				localNormal = localNormal + r.Morphed[v].second;
+			}
 			std::array<uint16_t, 4> joints{};
 			std::array<float, 4> weights{};
 			if (!r.Bones.empty() && r.Mesh.Skin(v, joints, weights)) {

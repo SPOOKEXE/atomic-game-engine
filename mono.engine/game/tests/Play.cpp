@@ -44,7 +44,7 @@ namespace {
 		CHECK(decoded.StepSeconds == 0);
 		input.StepSeconds = 2;
 		REQUIRE(game::DecodeMoveInput(game::EncodeMoveInput(input), decoded));
-		CHECK(decoded.StepSeconds == 2);
+		CHECK(decoded.StepSeconds == script::MAXIMUM_PLAYER_INPUT_STEP);
 		for (size_t length = 0; length < bytes.size(); ++length)
 			CHECK_FALSE(game::DecodeMoveInput(std::span(bytes).first(length), decoded));
 		auto extra = bytes;

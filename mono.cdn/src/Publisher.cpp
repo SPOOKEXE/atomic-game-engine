@@ -2,6 +2,7 @@
 #include <engine/assets/CellBundle.hpp>
 #include <engine/assets/ChunkStore.hpp>
 #include <engine/assets/ContentForm.hpp>
+#include <engine/assets/DeliveryProfile.hpp>
 #include <engine/assets/Manifest.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
@@ -11,8 +12,11 @@
 #include <cdn/Publisher.hpp>
 #include <fstream>
 #include <map>
+#include <set>
 #include <string>
+#include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace cdn {
@@ -143,6 +147,35 @@ namespace cdn {
 		}
 		std::sort(files.begin(), files.end());
 
+		// The plain assets that have variants. A machine with a profile fetches
+		// the variant instead, so these are packed apart from what every machine
+		// needs, and each profile's copies apart from the others'.
+		std::set<std::string, std::less<>> varied;
+		for (const fs::path &file : files) {
+			const std::string name = ContentName(contentDirectory, file);
+			const engine::assets::VariantParts parts = engine::assets::SplitVariant(name);
+			if (parts.Profile != engine::assets::DeliveryProfile::Base) varied.emplace(parts.Name);
+		}
+		const auto partitionOf = [&varied](std::string_view name) -> uint32_t {
+			const engine::assets::VariantParts parts = engine::assets::SplitVariant(name);
+			if (parts.Profile != engine::assets::DeliveryProfile::Base)
+				return 1 + static_cast<uint32_t>(parts.Profile);
+			return varied.contains(name) ? 1 : 0;
+		};
+
+		// A cell keeps its bundle and its proxy of every bake, and only those written
+		// last are downloaded with their neighbours. Without this they would bring
+		// every earlier one along.
+		std::map<std::string, std::pair<fs::file_time_type, std::string>> newest;
+		for (const fs::path &file : files) {
+			const std::string name = ContentName(contentDirectory, file);
+			std::string place = engine::assets::CellContentPlace(name);
+			if (place.empty()) continue;
+			std::pair written{fs::last_write_time(file, failure), name};
+			auto &held = newest[std::move(place)];
+			if (held.second.empty() || written > held) held = std::move(written);
+		}
+
 		std::vector<GroupCandidate> candidates;
 		std::vector<std::vector<std::byte>> samples;
 
@@ -189,15 +222,19 @@ namespace cdn {
 
 			const ContentHash root = manifest.AddAsset(name, engine::assets::KindOfName(name), chunks);
 
-			const std::string block = form == engine::assets::ContentForm::ACell
-										  ? engine::assets::CellBundleBlock(name)
-										  : std::string{};
+			std::string block = form == engine::assets::ContentForm::ACell
+									? engine::assets::CellBundleBlock(name)
+									: std::string{};
+			// An earlier bake's file is a group of its own.
+			const auto last = newest.find(engine::assets::CellContentPlace(name));
+			if (last != newest.end() && last->second.second != name) block = name;
 			candidates.push_back(
 				GroupCandidate{
 					.Root = root,
 					.Bytes = static_cast<uint64_t>(bytes->size()),
 					.Affinity = AffinityOf(block.empty() ? name : block + "/"),
 					.Alone = !block.empty(),
+					.Partition = partitionOf(name),
 					.Priority = 0,
 				}
 			);

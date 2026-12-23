@@ -1,10 +1,10 @@
 #include "BeamGeometry.hpp"
+#include "RowReading.hpp"
 
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
-#include <engine/core/types/SequenceBytes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/Ribbon.hpp>
 #include <engine/effects/VisualEffects.hpp>
@@ -474,15 +474,6 @@ namespace engine::effects {
 			}
 		}
 
-		void ReadRibbonGradient(core::ByteReader &reader, core::ColorSequence &sequence) {
-			core::ReadKeypoints(reader, sequence, 4 * sizeof(float), [&reader] {
-				const float time = reader.ReadFloat();
-				const float red = reader.ReadFloat();
-				const float green = reader.ReadFloat();
-				return core::ColorKeypoint{time, core::Color3{red, green, reader.ReadFloat()}};
-			});
-		}
-
 		void WriteCurve(core::ByteWriter &writer, const core::NumberSequence &sequence) {
 			writer.WriteUInt32(sequence.Count);
 			for (uint32_t index = 0; index < sequence.Count; index++) {
@@ -490,14 +481,6 @@ namespace engine::effects {
 				writer.WriteFloat(sequence.Keypoints[index].Value);
 				writer.WriteFloat(sequence.Keypoints[index].Envelope);
 			}
-		}
-
-		void ReadCurve(core::ByteReader &reader, core::NumberSequence &sequence) {
-			core::ReadKeypoints(reader, sequence, 3 * sizeof(float), [&reader] {
-				const float time = reader.ReadFloat();
-				const float value = reader.ReadFloat();
-				return core::NumberKeypoint{time, value, reader.ReadFloat()};
-			});
 		}
 	}
 
@@ -547,18 +530,20 @@ namespace engine::effects {
 		auto *beams = static_cast<Beam *>(destination);
 		for (size_t index = 0; index < count; index++) {
 			Beam &beam = beams[index];
+			beam = {};
+			const NumberReader number{reader};
 			ReadRibbonEnds(reader, beam.Attachment0, beam.Attachment1);
-			ReadRibbonGradient(reader, beam.Colour);
-			ReadCurve(reader, beam.Transparency);
+			ReadGradient(reader, beam.Colour);
+			ReadSequence(reader, beam.Transparency);
 			beam.Texture = reader.ReadName();
 
-			beam.CurveSize0 = reader.ReadFloat();
-			beam.CurveSize1 = reader.ReadFloat();
-			beam.Width0 = reader.ReadFloat();
-			beam.Width1 = reader.ReadFloat();
-			beam.TextureSpeed = reader.ReadFloat();
-			beam.TextureLength = reader.ReadFloat();
-			beam.ZOffset = reader.ReadFloat();
+			number(beam.CurveSize0);
+			number(beam.CurveSize1);
+			number(beam.Width0);
+			number(beam.Width1);
+			number(beam.TextureSpeed);
+			number(beam.TextureLength);
+			number(beam.ZOffset);
 			beam.FaceCamera = reader.ReadBool();
 			beam.Additive = reader.ReadBool();
 			beam.Enabled = reader.ReadBool();
@@ -585,13 +570,15 @@ namespace engine::effects {
 		auto *trails = static_cast<Trail *>(destination);
 		for (size_t index = 0; index < count; index++) {
 			Trail &trail = trails[index];
+			trail = {};
+			const NumberReader number{reader};
 			ReadRibbonEnds(reader, trail.Attachment0, trail.Attachment1);
-			ReadRibbonGradient(reader, trail.Colour);
-			ReadCurve(reader, trail.Transparency);
+			ReadGradient(reader, trail.Colour);
+			ReadSequence(reader, trail.Transparency);
 			trail.Texture = reader.ReadName();
-			trail.Lifetime = reader.ReadFloat();
-			trail.MinimumAngle = reader.ReadFloat();
-			trail.TextureLength = reader.ReadFloat();
+			number(trail.Lifetime, 0.0f, 60.0f);
+			number(trail.MinimumAngle, 0.0f, 180.0f);
+			number(trail.TextureLength);
 			trail.Enabled = reader.ReadBool();
 			trail.Additive = reader.ReadBool();
 		}
@@ -615,11 +602,13 @@ namespace engine::effects {
 		auto *decals = static_cast<Decal *>(destination);
 		for (size_t index = 0; index < count; index++) {
 			Decal &decal = decals[index];
-			decal.Colour = core::Color3{reader.ReadFloat(), reader.ReadFloat(), reader.ReadFloat()};
+			decal = {};
+			const NumberReader number{reader};
+			ReadColour(reader, decal.Colour);
 			decal.Image = reader.ReadName();
-			decal.Transparency = reader.ReadFloat();
-			decal.ZIndex = reader.ReadInt32();
-			decal.Face = static_cast<scene::NormalId>(reader.ReadUInt8());
+			number(decal.Transparency, 0.0f, 1.0f);
+			decal.ZIndex = std::clamp(reader.ReadInt32(), 0, 10);
+			ReadOrdinal(reader, decal.Face, scene::NormalId::Front);
 		}
 	}
 
@@ -645,15 +634,17 @@ namespace engine::effects {
 		auto *textures = static_cast<Texture *>(destination);
 		for (size_t index = 0; index < count; index++) {
 			Texture &texture = textures[index];
-			texture.Colour = core::Color3{reader.ReadFloat(), reader.ReadFloat(), reader.ReadFloat()};
+			texture = {};
+			const NumberReader number{reader};
+			ReadColour(reader, texture.Colour);
 			texture.Image = reader.ReadName();
-			texture.Transparency = reader.ReadFloat();
-			texture.StudsPerTileU = reader.ReadFloat();
-			texture.StudsPerTileV = reader.ReadFloat();
-			texture.OffsetStudsU = reader.ReadFloat();
-			texture.OffsetStudsV = reader.ReadFloat();
-			texture.ZIndex = reader.ReadInt32();
-			texture.Face = static_cast<scene::NormalId>(reader.ReadUInt8());
+			number(texture.Transparency, 0.0f, 1.0f);
+			number(texture.StudsPerTileU, 0.001f, 100000.0f);
+			number(texture.StudsPerTileV, 0.001f, 100000.0f);
+			number(texture.OffsetStudsU);
+			number(texture.OffsetStudsV);
+			texture.ZIndex = std::clamp(reader.ReadInt32(), 0, 10);
+			ReadOrdinal(reader, texture.Face, scene::NormalId::Front);
 		}
 	}
 }

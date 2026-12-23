@@ -6,15 +6,16 @@
 #include <cmath>
 
 namespace engine::render {
-	AtlasQuadrant SunCascadeQuadrant(uint32_t resolution) {
+	AtlasQuadrant SunCascadeQuadrant(uint32_t resolution, uint32_t place, uint32_t places) {
 		const auto tile = static_cast<float>(resolution);
+		const float share = 1.0f / static_cast<float>(places);
 
 		AtlasQuadrant quadrant;
-		quadrant.X = 0.0f;
 		quadrant.Y = 0.0f;
 		quadrant.Width = static_cast<float>(SUN_CASCADE_TILES) * tile;
 		quadrant.Height = static_cast<float>(SUN_CASCADE_TILES) * tile;
-		quadrant.Window = glm::vec4{1.0f, 1.0f, 0.0f, 0.0f};
+		quadrant.X = static_cast<float>(place) * quadrant.Width;
+		quadrant.Window = glm::vec4{share, 1.0f, share * static_cast<float>(place), 0.0f};
 		return quadrant;
 	}
 

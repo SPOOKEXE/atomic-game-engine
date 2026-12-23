@@ -150,6 +150,11 @@ The build cannot refuse most of these, so they are conventions.
 - `Bone::ParentJoint` is lower than `Bone::Joint`, so `ResolveBones` is one
   forward pass. Nothing checks an importer for it. A `Bone` takes no `Transform`
   and no `Attachment`.
+- `scene.ik` runs before `character.pose`, so it places each rig a character wears
+  itself, then feet, controllers and springs in that order. Solved a frame late,
+  a held foot skids whenever the body changes speed.
+- An inertial transition carries `AnimatorCurve::Value`. Read `Now` for a fact,
+  such as a planted foot.
 
 ## Tags, drawing and mirrors
 
@@ -166,9 +171,10 @@ The build cannot refuse most of these, so they are conventions.
 - `ResolveCamera` is the one place camera matrices are made, and `ReflectCamera`
   the one place a mirror is. `ReflectCamera` takes no store, so a mirror inside a
   mirror composes. Pass it four frustum corners or none.
-- A camera may have parallel rays (`HasVanishingPoint`). Measure a distance or an
-  angle to a surface from `ViewerOf`, times its `DistanceScale` against an authored
-  distance, and start a ray with `CameraRay`. Neither asks which projection it is.
+- A camera may have parallel rays (`HasVanishingPoint`). Measure an angle or a depth
+  to a surface from `ViewerOf`, and start a ray with `CameraRay`. Compare an authored
+  distance with the one from `Viewer::Afar`, times its `DistanceScale`: position and
+  scale from the same viewer. None of them asks which projection it is.
 - Zero `SurfaceBounces` means the world has no opinion.
 - `FogEffect` is the one linear fog; `Atmosphere` is scattering.
 
@@ -230,6 +236,26 @@ another world.
   authority, client prediction and a wormhole throat.
 - A stored cell's handles are alive and have no class. Ask `IsRegionLoaded`
   before you rely on ground being there.
+- In a shard, `CellSimulation` says what is past the border and `ShardCrossing` hands
+  it over: a body with everything joined to it, sealed by `Store::Shelve`. Something
+  anchored that a script moves over the border stays with its shard.
+- What a shard gave away leaves a dead handle behind if that shard minted it, so the
+  handle is not used again. Each costs a slot until the shard starts again.
+- `ShardPassenger` on a `Player` is what the next shard has to know of its client. Its token is a secret, so it is saved
+  and never replicated.
+- A row with `ShardGhost` is a copy of what another shard owns. Ask `IsHere` before you count, save, simulate or reward
+  anything, and `GhostOwnerOf` for the message to an author. Anything that writes rows from a script has to refuse a ghost.
+- The home shard has a ghost of every player's character, near or far. A state change that is written on a ghost
+  goes through `NoteStates` or `NoteCharacterState`, or no script hears `Died`.
+- What is outside cells belongs to the home shard and is a ghost in the others (`ShardCommons`). A service is not marked:
+  ask `IsHomeService` before you write a property of one. `WasPlaying` and `IsHandingOver` tell a crossing from a join or
+  a leave.
+- A tag mask and a collision group are numbers of one store. What leaves a store goes through `ShelveNamed` and
+  `UnshelveNamed` (`ShardTables.hpp`), which carry the names.
+- Only the home shard makes a character for a player who spawns. Give one with `LoadCharacter(store, player)`, which sends
+  the player there from any other shard, and expect null.
+- A body with `ShardGuest` stands in another shard's cell and is simulated here. The cell under a body no longer says who
+  simulates it.
 
 ## Virtual devices and automation
 

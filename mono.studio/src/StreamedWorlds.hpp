@@ -43,7 +43,6 @@ namespace studio {
 		engine::ecs::Store &store,
 		engine::game::CellBaker &baker,
 		const std::filesystem::path &baked,
-		std::string_view world,
 		std::string &error
 	);
 

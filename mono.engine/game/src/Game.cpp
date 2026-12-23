@@ -1,4 +1,6 @@
+#include "MotionMatching.hpp"
 #include "PhysicsDocument.hpp"
+#include "ShardPiles.hpp"
 #include "UniversePaths.hpp"
 #include "WorldPartition.hpp"
 
@@ -1844,6 +1846,9 @@ namespace engine::game {
 	// What each component is for, shown on hover in Studio. Hidden rows are
 	// bookkeeping the Components panel leaves out unless asked.
 	constexpr ecs::ComponentDoc GAME_COMPONENT_DOCS[] = {
+		{"game.MotionLibraries",
+		 "Each `MotionDatabase` decoded for searching, once per edit; never saved or sent.",
+		 true},
 		{"bake.PipelineSet",
 		 "Per-world singleton holding the asset bake pipelines a world document carries, written and read as "
 		 "one text block.",
@@ -1852,6 +1857,10 @@ namespace engine::game {
 		 "What a partitioned world document still owes: the references into and out of the cells that are "
 		 "not "
 		 "loaded. Gone once every baked cell is back.",
+		 true},
+		{"game.ShardPiles",
+		 "What touches what in the current tick of a shard, to find the piles over its borders. Never "
+		 "saved.",
 		 true},
 	};
 
@@ -1911,6 +1920,8 @@ namespace engine::game {
 		graph::RegisterPipelineComponents();
 		script::RegisterProceduralComponents();
 		RegisterCellPartition();
+		RegisterMotionLibraries();
+		RegisterShardPiles();
 	}
 
 	std::vector<InstanceDocumentExternalReference>
@@ -2549,7 +2560,7 @@ namespace engine::game {
 					CellBakeReport report;
 					partitioned = true;
 					baked = BakeCells(store, settings.Name.Text(), nullptr, report, error) &&
-							WriteBakedCells(options.BakedCells, settings.Name.Text(), report, error);
+							WriteBakedCells(options.BakedCells, report, error);
 				});
 				if (!baked) return false;
 			}

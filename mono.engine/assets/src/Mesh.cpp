@@ -1,3 +1,5 @@
+#include "MeshPacking.hpp"
+
 #include <engine/assets/Mesh.hpp>
 
 #include <algorithm>
@@ -16,6 +18,9 @@ namespace engine::assets {
 		// `ByteWriter`, is the format.
 		constexpr uint64_t LEGACY_VERTEX_BYTES = 8 * sizeof(float);
 		constexpr uint64_t VERTEX_BYTES = LEGACY_VERTEX_BYTES + 8 * sizeof(uint16_t);
+
+		// One morph delta on disk: the vertex, then six floats.
+		constexpr uint64_t MORPH_DELTA_BYTES = sizeof(uint32_t) + 6 * sizeof(float);
 
 		// Whether every coordinate of a vertex is a real number.
 		//
@@ -40,6 +45,41 @@ namespace engine::assets {
 				   std::isfinite(frame.QuaternionW);
 		}
 
+		// Names non-empty, bounded and unique; deltas ascending, in range and
+		// finite.
+		bool ValidMorphs(const std::vector<MorphTarget> &targets, size_t vertexCount) {
+			if (targets.size() > Mesh::MAXIMUM_MORPH_TARGETS) {
+				return false;
+			}
+			uint64_t total = 0;
+			for (size_t index = 0; index < targets.size(); index++) {
+				const MorphTarget &target = targets[index];
+				total += target.Deltas.size();
+				if (target.Name.empty() || target.Name.size() > Mesh::MAXIMUM_MORPH_NAME_BYTES ||
+					!std::isfinite(target.DefaultWeight) || total > Mesh::MAXIMUM_MORPH_DELTAS) {
+					return false;
+				}
+				for (size_t other = 0; other < index; other++) {
+					if (targets[other].Name == target.Name) {
+						return false;
+					}
+				}
+				uint64_t next = 0;
+				for (const MorphDelta &delta : target.Deltas) {
+					if (delta.Vertex < next || delta.Vertex >= vertexCount) {
+						return false;
+					}
+					next = static_cast<uint64_t>(delta.Vertex) + 1;
+					for (int axis = 0; axis < 3; axis++) {
+						if (!std::isfinite(delta.Position[axis]) || !std::isfinite(delta.Normal[axis])) {
+							return false;
+						}
+					}
+				}
+			}
+			return true;
+		}
+
 		// Seven floats: position, then the quaternion's x, y, z and w.
 		void WriteFrame(core::ByteWriter &writer, const core::CFrame &frame) {
 			writer.WriteFloat(frame.Position.X);
@@ -61,6 +101,40 @@ namespace engine::assets {
 			frame.QuaternionZ = reader.ReadFloat();
 			frame.QuaternionW = reader.ReadFloat();
 			return frame;
+		}
+
+		// Reads version 4's morph targets. Each delta count is checked against
+		// the bytes left before it allocates.
+		bool ReadMorphs(core::ByteReader &reader, std::vector<MorphTarget> &out) {
+			const uint16_t targetCount = reader.ReadUInt16();
+			if (reader.Failed() || targetCount > Mesh::MAXIMUM_MORPH_TARGETS) {
+				return false;
+			}
+			out.resize(targetCount);
+			for (MorphTarget &target : out) {
+				const std::string_view name = reader.ReadString();
+				if (name.size() > Mesh::MAXIMUM_MORPH_NAME_BYTES) {
+					return false;
+				}
+				target.Name.assign(name);
+				target.DefaultWeight = reader.ReadFloat();
+				const uint32_t deltaCount = reader.ReadUInt32();
+				if (reader.Failed() || static_cast<uint64_t>(deltaCount) * MORPH_DELTA_BYTES >
+										   static_cast<uint64_t>(reader.Remaining())) {
+					return false;
+				}
+				target.Deltas.resize(deltaCount);
+				for (MorphDelta &delta : target.Deltas) {
+					delta.Vertex = reader.ReadUInt32();
+					for (float &component : delta.Position) {
+						component = reader.ReadFloat();
+					}
+					for (float &component : delta.Normal) {
+						component = reader.ReadFloat();
+					}
+				}
+			}
+			return true;
 		}
 	}
 
@@ -128,6 +202,10 @@ namespace engine::assets {
 			}
 		}
 
+		if (!ValidMorphs(Morphs, Vertices.size())) {
+			return false;
+		}
+
 		for (const auto &channel : Attributes) {
 			if (!channel.empty() && channel.size() != Vertices.size()) {
 				return false;
@@ -189,23 +267,69 @@ namespace engine::assets {
 		Maximum = core::Vector3(maximum[0], maximum[1], maximum[2]);
 	}
 
-	bool Mesh::Write(core::ByteWriter &writer, const MeshData &data) {
-		if (!data.IsValid()) {
-			return false;
-		}
-		if (data.Vertices.size() > MAXIMUM_VERTICES || data.Indices.size() > MAXIMUM_INDICES) {
-			return false;
-		}
-		if (data.Submeshes.size() > MAXIMUM_SUBMESHES) {
-			return false;
+	namespace {
+		bool Fits(const MeshData &data) {
+			return data.IsValid() && data.Vertices.size() <= Mesh::MAXIMUM_VERTICES &&
+				   data.Indices.size() <= Mesh::MAXIMUM_INDICES &&
+				   data.Submeshes.size() <= Mesh::MAXIMUM_SUBMESHES;
 		}
 
-		writer.WriteUInt32(MAGIC);
-		writer.WriteUInt16(VERSION);
-		writer.WriteUInt32(static_cast<uint32_t>(data.Vertices.size()));
-		writer.WriteUInt32(static_cast<uint32_t>(data.Indices.size()));
-		writer.WriteUInt32(static_cast<uint32_t>(data.Submeshes.size()));
-		writer.WriteUInt16(data.JointCount);
+		void WriteHeader(core::ByteWriter &writer, const MeshData &data, uint16_t version) {
+			writer.WriteUInt32(Mesh::MAGIC);
+			writer.WriteUInt16(version);
+			writer.WriteUInt32(static_cast<uint32_t>(data.Vertices.size()));
+			writer.WriteUInt32(static_cast<uint32_t>(data.Indices.size()));
+			writer.WriteUInt32(static_cast<uint32_t>(data.Submeshes.size()));
+			writer.WriteUInt16(data.JointCount);
+		}
+
+		// Everything after the vertices and indices, the same in both forms.
+		//
+		// No bounds are written. See `MeshData::Minimum`: a stored bound is the
+		// one field of this format an attacker would get to choose, and the
+		// vertices already say what it is.
+		void WriteParts(core::ByteWriter &writer, const MeshData &data) {
+			for (const Submesh &submesh : data.Submeshes) {
+				writer.WriteUInt32(submesh.FirstIndex);
+				writer.WriteUInt32(submesh.IndexCount);
+				writer.WriteString(submesh.Material);
+				writer.WriteString(submesh.Texture);
+				for (const float channel : submesh.BaseColour) {
+					writer.WriteFloat(channel);
+				}
+			}
+
+			writer.WriteUInt16(static_cast<uint16_t>(data.Skeleton.size()));
+			for (const MeshJoint &joint : data.Skeleton) {
+				writer.WriteString(joint.Name);
+				writer.WriteUInt16(joint.Parent);
+				WriteFrame(writer, joint.Rest);
+				WriteFrame(writer, joint.InverseBind);
+			}
+
+			writer.WriteUInt16(static_cast<uint16_t>(data.Morphs.size()));
+			for (const MorphTarget &target : data.Morphs) {
+				writer.WriteString(target.Name);
+				writer.WriteFloat(target.DefaultWeight);
+				writer.WriteUInt32(static_cast<uint32_t>(target.Deltas.size()));
+				for (const MorphDelta &delta : target.Deltas) {
+					writer.WriteUInt32(delta.Vertex);
+					for (const float component : delta.Position) {
+						writer.WriteFloat(component);
+					}
+					for (const float component : delta.Normal) {
+						writer.WriteFloat(component);
+					}
+				}
+			}
+		}
+	}
+
+	bool Mesh::Write(core::ByteWriter &writer, const MeshData &data) {
+		if (!Fits(data)) {
+			return false;
+		}
+		WriteHeader(writer, data, VERSION);
 
 		for (const MeshVertex &vertex : data.Vertices) {
 			for (int axis = 0; axis < 3; axis++) {
@@ -228,27 +352,30 @@ namespace engine::assets {
 			writer.WriteUInt32(index);
 		}
 
-		for (const Submesh &submesh : data.Submeshes) {
-			writer.WriteUInt32(submesh.FirstIndex);
-			writer.WriteUInt32(submesh.IndexCount);
-			writer.WriteString(submesh.Material);
-			writer.WriteString(submesh.Texture);
-			for (const float channel : submesh.BaseColour) {
-				writer.WriteFloat(channel);
+		WriteParts(writer, data);
+		return true;
+	}
+
+	bool Mesh::WritePacked(core::ByteWriter &writer, const MeshData &data) {
+		if (!Fits(data)) {
+			return false;
+		}
+		for (int axis = 0; axis < 3; axis++) {
+			const auto [least, most] = std::minmax_element(
+				data.Vertices.begin(),
+				data.Vertices.end(),
+				[axis](const MeshVertex &left, const MeshVertex &right) {
+					return left.Position[axis] < right.Position[axis];
+				}
+			);
+			// Written so that an extent past any float is too large.
+			if (!(most->Position[axis] - least->Position[axis] <= MAXIMUM_PACKED_STEP * 65535.0f)) {
+				return Write(writer, data);
 			}
 		}
-
-		writer.WriteUInt16(static_cast<uint16_t>(data.Skeleton.size()));
-		for (const MeshJoint &joint : data.Skeleton) {
-			writer.WriteString(joint.Name);
-			writer.WriteUInt16(joint.Parent);
-			WriteFrame(writer, joint.Rest);
-			WriteFrame(writer, joint.InverseBind);
-		}
-
-		// No bounds are written. See `MeshData::Minimum`: a stored bound is the
-		// one field of this format an attacker would get to choose, and the
-		// vertices already say what it is.
+		WriteHeader(writer, data, PACKED_VERSION);
+		detail::PackGeometry(writer, data);
+		WriteParts(writer, data);
 		return true;
 	}
 
@@ -283,45 +410,51 @@ namespace engine::assets {
 			return false;
 		}
 
-		// **The three counts are checked against the bytes actually present
-		// before a single element is reserved.** Without this a header claiming
-		// four million vertices over a forty-byte file is a 128 MB allocation,
-		// which is the decompression bomb `Texture::Read` refuses in its own
-		// terms. The submeshes are not included: each carries a variable-length
-		// name, so they are bounded by their count and their name ceiling
-		// instead, and the reader refuses past the end regardless.
-		const uint64_t vertexBytes = skinned ? VERTEX_BYTES : LEGACY_VERTEX_BYTES;
-		const uint64_t fixed = static_cast<uint64_t>(vertexCount) * vertexBytes +
-							   static_cast<uint64_t>(indexCount) * sizeof(uint32_t);
-		if (fixed > static_cast<uint64_t>(reader.Remaining())) {
-			return false;
-		}
-
 		MeshData parsed;
 		parsed.JointCount = jointCount;
-		parsed.Vertices.resize(vertexCount);
-		for (MeshVertex &vertex : parsed.Vertices) {
-			for (int axis = 0; axis < 3; axis++) {
-				vertex.Position[axis] = reader.ReadFloat();
+		if (version == PACKED_VERSION) {
+			if (!detail::UnpackGeometry(reader, vertexCount, indexCount, parsed)) {
+				return false;
 			}
-			for (int axis = 0; axis < 3; axis++) {
-				vertex.Normal[axis] = reader.ReadFloat();
+		} else {
+			// **The three counts are checked against the bytes actually present
+			// before a single element is reserved.** Without this a header claiming
+			// four million vertices over a forty-byte file is a 128 MB allocation,
+			// which is the decompression bomb `Texture::Read` refuses in its own
+			// terms. The submeshes are not included: each carries a variable-length
+			// name, so they are bounded by their count and their name ceiling
+			// instead, and the reader refuses past the end regardless.
+			const uint64_t vertexBytes = skinned ? VERTEX_BYTES : LEGACY_VERTEX_BYTES;
+			const uint64_t fixed = static_cast<uint64_t>(vertexCount) * vertexBytes +
+								   static_cast<uint64_t>(indexCount) * sizeof(uint32_t);
+			if (fixed > static_cast<uint64_t>(reader.Remaining())) {
+				return false;
 			}
-			vertex.TexCoord[0] = reader.ReadFloat();
-			vertex.TexCoord[1] = reader.ReadFloat();
-			if (skinned) {
-				for (uint16_t &joint : vertex.Joints) {
-					joint = reader.ReadUInt16();
-				}
-				for (uint16_t &weight : vertex.Weights) {
-					weight = reader.ReadUInt16();
-				}
-			}
-		}
 
-		parsed.Indices.resize(indexCount);
-		for (uint32_t &index : parsed.Indices) {
-			index = reader.ReadUInt32();
+			parsed.Vertices.resize(vertexCount);
+			for (MeshVertex &vertex : parsed.Vertices) {
+				for (int axis = 0; axis < 3; axis++) {
+					vertex.Position[axis] = reader.ReadFloat();
+				}
+				for (int axis = 0; axis < 3; axis++) {
+					vertex.Normal[axis] = reader.ReadFloat();
+				}
+				vertex.TexCoord[0] = reader.ReadFloat();
+				vertex.TexCoord[1] = reader.ReadFloat();
+				if (skinned) {
+					for (uint16_t &joint : vertex.Joints) {
+						joint = reader.ReadUInt16();
+					}
+					for (uint16_t &weight : vertex.Weights) {
+						weight = reader.ReadUInt16();
+					}
+				}
+			}
+
+			parsed.Indices.resize(indexCount);
+			for (uint32_t &index : parsed.Indices) {
+				index = reader.ReadUInt32();
+			}
 		}
 
 		parsed.Submeshes.resize(submeshCount);
@@ -346,7 +479,7 @@ namespace engine::assets {
 			}
 		}
 
-		if (version == VERSION) {
+		if (version >= SKELETON_VERSION) {
 			// Refused before reserving when it cannot match the palette, which
 			// `IsValid` would refuse anyway.
 			const uint16_t skeletonCount = reader.ReadUInt16();
@@ -367,6 +500,10 @@ namespace engine::assets {
 					return false;
 				}
 			}
+		}
+
+		if (version > SKELETON_VERSION && !ReadMorphs(reader, parsed.Morphs)) {
+			return false;
 		}
 
 		if (reader.Failed()) {

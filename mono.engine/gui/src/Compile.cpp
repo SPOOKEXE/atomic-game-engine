@@ -28,8 +28,10 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <numbers>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -469,6 +471,16 @@ namespace engine::gui {
 			return true;
 		}
 
+		// The element `same` accepts, trying the one at `guess` before the rest. Collectors
+		// keep their order from one compile to the next, so a list that is matched against
+		// another by position is walked once instead of once for every element.
+		template <class List, class Same> auto FindNear(List &list, size_t guess, Same same) {
+			if (guess < list.size() && same(list[guess])) {
+				return list.begin() + static_cast<std::ptrdiff_t>(guess);
+			}
+			return std::find_if(list.begin(), list.end(), same);
+		}
+
 		template <typename Baseline, typename SignaturesFor>
 		bool BuildDamage(
 			const DrawList &list,
@@ -483,7 +495,8 @@ namespace engine::gui {
 				if (bounds.Empty()) {
 					return;
 				}
-				for (auto &region : regions) {
+				// From the back, because a collector's commands stand together.
+				for (auto &region : regions | std::views::reverse) {
 					if (region.Collector == collector && region.Spatial == spatial) {
 						region.Bounds.Min.X = std::min(region.Bounds.Min.X, bounds.Min.X);
 						region.Bounds.Min.Y = std::min(region.Bounds.Min.Y, bounds.Min.Y);
@@ -508,18 +521,21 @@ namespace engine::gui {
 			// painted collector only on a compile miss so retained targets for
 			// unchanged siblings keep their pixels.
 			signaturesFor(next);
-			for (const Baseline &region : previous) {
-				const auto match = std::find_if(next.begin(), next.end(), [&](const Baseline &candidate) {
-					return candidate.Collector == region.Collector && candidate.Spatial == region.Spatial;
-				});
+			const auto matching =
+				[](const std::vector<Baseline> &regions, size_t guess, const Baseline &region) {
+					return FindNear(regions, guess, [&](const Baseline &candidate) {
+						return candidate.Collector == region.Collector && candidate.Spatial == region.Spatial;
+					});
+				};
+			for (size_t index = 0; index < previous.size(); index++) {
+				const Baseline &region = previous[index];
+				const auto match = matching(next, index, region);
 				if (match == next.end() || match->Signature != region.Signature)
 					append(damage, region.Collector, region.Spatial, region.Bounds);
 			}
-			for (const Baseline &region : next) {
-				const auto match =
-					std::find_if(previous.begin(), previous.end(), [&](const Baseline &candidate) {
-						return candidate.Collector == region.Collector && candidate.Spatial == region.Spatial;
-					});
+			for (size_t index = 0; index < next.size(); index++) {
+				const Baseline &region = next[index];
+				const auto match = matching(previous, index, region);
 				if (match == previous.end() || match->Signature != region.Signature)
 					append(damage, region.Collector, region.Spatial, region.Bounds);
 			}
@@ -3485,9 +3501,11 @@ namespace engine::gui {
 			// stamp folds more than the collector does, which can only damage
 			// more often - the safe direction.
 			if (BuildDamage(List, DamagePrevious, next, regions, [&](std::vector<DamageBaseline> &painted) {
-					for (DamageBaseline &region : painted) {
-						const auto at =
-							std::ranges::find(Painted, region.Collector, &PaintedCollector::Collector);
+					for (size_t index = 0; index < painted.size(); index++) {
+						DamageBaseline &region = painted[index];
+						const auto at = FindNear(Painted, index, [&](const PaintedCollector &record) {
+							return record.Collector == region.Collector;
+						});
 						region.Signature = at != Painted.end() ? at->Signature : Stamp;
 					}
 				})) {
@@ -3636,8 +3654,9 @@ namespace engine::gui {
 						signature = Fold(Fold(signature, canvas->Size), canvas->Visible);
 					}
 					painted.push_back({.Collector = layers[index], .Signature = signature});
-					const auto before =
-						std::ranges::find(Painted, layers[index], &PaintedCollector::Collector);
+					const auto before = FindNear(Painted, index, [&](const PaintedCollector &record) {
+						return record.Collector == layers[index];
+					});
 					changed[index] = !Fresh || before == Painted.end() || before->Signature != signature;
 				}
 				for (size_t index = 0; index < layers.size(); index++) {
@@ -3647,6 +3666,7 @@ namespace engine::gui {
 						 outer = stamps.OuterOf(static_cast<size_t>(outer))) {
 						build = changed[static_cast<size_t>(outer)] != 0;
 					}
+					painted[index].Build = build;
 					if (build) dirty.push_back(layers[index]);
 				}
 			}
@@ -3692,18 +3712,21 @@ namespace engine::gui {
 
 		const Ids &ids = Classes();
 
-		std::vector<Entity> collectors;
-		store.Each<const Layer>([&](Entity entity, const Layer &) {
-			if (!SourceRow(store, entity)) collectors.push_back(entity);
+		// `Place` is where the store's own order has it, which is the order of `painted`.
+		struct Ordered {
+			Entity Collector;
+			int32_t DisplayOrder;
+			size_t Place;
+		};
+		std::vector<Ordered> collectors;
+		store.Each<const Layer>([&](Entity entity, const Layer &layer) {
+			if (!SourceRow(store, entity)) {
+				collectors.push_back({entity, layer.DisplayOrder, collectors.size()});
+			}
 		});
+		std::ranges::stable_sort(collectors, std::less{}, &Ordered::DisplayOrder);
 
-		std::stable_sort(collectors.begin(), collectors.end(), [&](Entity left, Entity right) {
-			const Layer *a = store.Get<Layer>(left);
-			const Layer *b = store.Get<Layer>(right);
-			return (a != nullptr ? a->DisplayOrder : 0) < (b != nullptr ? b->DisplayOrder : 0);
-		});
-
-		for (const Entity collector : collectors) {
+		for (const auto &[collector, displayOrder, place] : collectors) {
 			const Resolved *resolved = store.Get<Resolved>(collector);
 			if (resolved == nullptr || !resolved->Rendered) {
 				continue;
@@ -3732,15 +3755,17 @@ namespace engine::gui {
 
 			const size_t first = List.Commands.size();
 
-			const auto record = std::ranges::find(painted, collector, &PaintedCollector::Collector);
+			const auto same = [wanted = collector](const PaintedCollector &candidate) {
+				return candidate.Collector == wanted;
+			};
+			const auto record = FindNear(painted, place, same);
 			if (record != painted.end()) {
 				record->Painted = true;
 				record->FirstCommand = first;
 				record->FirstOperation = List.Operations.size();
 				record->FirstGradient = List.Gradients.size();
-				const auto before = std::ranges::find(last, collector, &PaintedCollector::Collector);
-				if (before != last.end() && before->Painted &&
-					std::ranges::find(dirty, collector) == dirty.end()) {
+				const auto before = FindNear(last, place, same);
+				if (before != last.end() && before->Painted && !record->Build) {
 					core::FrameGraph::Count("screens kept", core::ProfileCategory::Interface, 1.0);
 					record->Elements = before->Elements;
 					record->Commands = before->Commands;

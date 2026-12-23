@@ -414,7 +414,7 @@ TEST_CASE("a packed PBR material defaults to ORM and accepts channel selectors",
 	// Studio rebakes a single selected file. It still discovers this material
 	// reference, so the standalone texture gets the same numeric format.
 	Settings only;
-	only.Only = "materials/orm.bmp";
+	only.Only = {"materials/orm.bmp"};
 	REQUIRE(Baked(scratch, only).Failures == 0);
 	CHECK(
 		ReadTexture(scratch.Out() / "materials/orm.atex").Format ==
@@ -462,7 +462,7 @@ TEST_CASE("only the named source is baked, through the whole baker", "[assetc][b
 	scratch.Write("materials/oak.mat", std::string_view("color = oak_Color.bmp\n"));
 
 	Settings settings;
-	settings.Only = "b.bmp";
+	settings.Only = {"b.bmp"};
 
 	const Report report = Baked(scratch, settings);
 	REQUIRE(report.Failures == 0);
@@ -479,7 +479,7 @@ TEST_CASE("only the named source is baked, through the whole baker", "[assetc][b
 	// rule, and the failure would be a material resolving to a name no manifest
 	// carries - on the editor's path only, which is the half nobody tests.
 	Settings material;
-	material.Only = "materials/oak.mat";
+	material.Only = {"materials/oak.mat"};
 	REQUIRE(Baked(scratch, material).Failures == 0);
 	CHECK(ReadMaterial(scratch.Out() / "materials/oak.amat").ColourMap == "materials/oak_Color.atex");
 
@@ -490,7 +490,7 @@ TEST_CASE("only the named source is baked, through the whole baker", "[assetc][b
 	Settings missing;
 	missing.Input = scratch.In();
 	missing.Output = scratch.Out();
-	missing.Only = "nothing.bmp";
+	missing.Only = {"nothing.bmp"};
 	std::string failure;
 	const Report refused = assetc::Bake(missing, failure);
 	CHECK_FALSE(failure.empty());

@@ -263,7 +263,7 @@ namespace engine::script {
 					// The Luau side's reason, unchanged: `PlayerRemoving` rides
 					// this hook because a game saving somebody's progress on the
 					// way out needs the player still there to read.
-					if (IsPlayerOfService(*world, ancestor, leaving)) {
+					if (IsPlayerLeaving(*world, ancestor, leaving)) {
 						const std::string left =
 							FireJsSignal(context, SignalKind::PlayerRemoving, ancestor, 1, &subject);
 						if (!left.empty()) {
@@ -1498,7 +1498,7 @@ namespace engine::script {
 				// The Luau pump's reason, unchanged: a player joining *is* a
 				// reparent, so this is that arrival filtered rather than a
 				// second recording of the same fact.
-				if (IsPlayerOfService(*bound.World, change.To, change.Instance)) {
+				if (HasPlayerJoined(*bound.World, change.To, change.Instance)) {
 					fire(SignalKind::PlayerAdded, change.To, change.Instance);
 				}
 

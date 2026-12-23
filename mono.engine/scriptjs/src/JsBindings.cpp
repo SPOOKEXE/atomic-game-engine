@@ -12,6 +12,7 @@
 #include <engine/script/DataModel.hpp>
 #include <engine/script/Datatypes.hpp>
 #include <engine/script/InstanceShim.hpp>
+#include <engine/script/ShardCopies.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/script/Teleport.hpp>
 #include <engine/world/Postbox.hpp>
@@ -583,6 +584,8 @@ namespace engine::script {
 				return JS_ThrowTypeError(context, "'%s' is read-only", property->Name.Text().data());
 			}
 			if (!JsPropertyAccess(context, *property)) return JS_EXCEPTION;
+			if (const std::string refusal = ShardCopyRefusal(*bound.World, instance); !refusal.empty())
+				return JS_ThrowTypeError(context, "%s", refusal.c_str());
 
 			// The write half of the same exception - see the getter above.
 			if (property->Type == PropertyType::String) {
@@ -918,7 +921,10 @@ namespace engine::script {
 				return JS_ThrowTypeError(context, "could not create the instance");
 			}
 			if (created.Failure == InstanceCreateFailure::ParentRefused) {
-				return JS_ThrowTypeError(context, "could not parent the new instance");
+				const std::string refusal = ShardCopyRefusal(*bound.World, parent);
+				return JS_ThrowTypeError(
+					context, "%s", refusal.empty() ? "could not parent the new instance" : refusal.c_str()
+				);
 			}
 
 			// **The second argument, which Roblox has and v0.5 did not.**

@@ -149,6 +149,25 @@ writes "object-ids" "object-ids"
 writes "semantic-ids" "semantic-ids"
 writes "part-ids" "part-ids"
 writes "depth" "depth"
+node "impostors" view
+reads "albedo" "albedo"
+reads "normal" "normal"
+reads "material" "material"
+reads "emissive" "emissive"
+reads "depth" "depth"
+reads "mesh-uv" "mesh-uv"
+reads "object-ids" "object-ids"
+reads "semantic-ids" "semantic-ids"
+reads "part-ids" "part-ids"
+writes "albedo" "albedo"
+writes "normal" "normal"
+writes "material" "material"
+writes "emissive" "emissive"
+writes "mesh-uv" "mesh-uv"
+writes "object-ids" "object-ids"
+writes "semantic-ids" "semantic-ids"
+writes "part-ids" "part-ids"
+writes "depth" "depth"
 node "particle-meshes" view
 reads "albedo" "albedo"
 reads "normal" "normal"
@@ -632,6 +651,10 @@ reads "depth" "depth"
 reads "ordered-entities" "entities"
 reads "lod-instances" "instances"
 writes "display" "colour"
+node "water-underwater" view
+reads "display" "colour"
+reads "linear-depth" "linear-depth"
+writes "display" "colour"
 node "transparent-passes" "authored-passes" view
 reads "display" "colour"
 reads "linear-depth" "depth"
@@ -658,10 +681,12 @@ parameter "doorway-graph" "wormholes" "recursion.doorway.graph"
 resource "colour" colour RGBA16F
 resource "opaque" colour RGBA16F
 resource "depth" depth D24S8
+resource "mark" colour R8
 resource "ordered-entities" entities R8
 resource "lod-instances" buffer R8
 input "colour"
 input "opaque" optional
+input "mark" optional
 input "depth"
 input "ordered-entities"
 input "lod-instances"
@@ -676,6 +701,7 @@ reads "colour" "source"
 reads "depth" "depth"
 reads "velocity" "velocity"
 reads "opaque" "opaque"
+reads "mark" "mark"
 writes "result" "colour"
 )"},
 
@@ -712,6 +738,37 @@ reads "view-camera" "camera"
 writes "lod-instances" "instances"
 parameter "snap" "camera" "snap"
 parameter "sort" "order-draw" "sort"
+)"},
+
+			// Draws over the lit scene, its depth and its linear depth in place, so
+			// sky, fog, particles and lenses after it see the surface as a solid.
+			{"engine.water", R"(renderpipeline 4
+resource "lit" colour RGBA16F
+resource "depth" depth D24S8
+resource "linear-depth" colour R32F
+resource "environment-clouds" texture RGBA16F
+resource "shadow" depth D32F
+resource "water-cells" buffer R8
+input "lit"
+input "depth"
+input "linear-depth"
+input "environment-clouds" optional
+input "shadow" optional
+output "lit"
+output "depth"
+output "linear-depth"
+node "water-simulate" view
+writes "water-cells" "cells"
+node "water-surface" view
+reads "lit" "colour"
+reads "depth" "depth"
+reads "linear-depth" "linear-depth"
+reads "environment-clouds" "environment"
+reads "shadow" "shadow"
+reads "water-cells" "cells"
+writes "lit" "colour"
+writes "depth" "depth"
+writes "linear-depth" "linear-depth"
 )"},
 
 			{"engine.weather", R"(renderpipeline 4
@@ -871,6 +928,30 @@ writes "lit"
 writes "occlusion"
 )";
 
+		constexpr const char *WATER_PART = R"(node "water" "composite" view
+set "graph" "engine.water"
+reads "lit"
+reads "depth"
+reads "linear-depth"
+reads "environment-clouds"
+reads "shadow"
+writes "lit"
+writes "depth"
+writes "linear-depth"
+)";
+
+		// For a document that has no compute pass to draw the sky image with.
+		constexpr const char *WATER_PART_WITHOUT_SKY = R"(node "water" "composite" view
+set "graph" "engine.water"
+reads "lit"
+reads "depth"
+reads "linear-depth"
+reads "shadow"
+writes "lit"
+writes "depth"
+writes "linear-depth"
+)";
+
 		constexpr const char *FINISHING_PARTS = R"(node "atmosphere" "composite" view
 set "graph" "engine.atmosphere"
 reads "lit" "colour"
@@ -991,7 +1072,8 @@ set "method" "fsr2"
 	PipelineDocument DefaultPbrDocument() {
 		static const PipelineDocument document = [] {
 			PipelineDocument frame = Parsed(
-				std::string(WORLD_PARTS) + GEOMETRY_PARTS + LIGHTING_PART + FINISHING_PARTS + POST_AND_OUTPUT
+				std::string(WORLD_PARTS) + GEOMETRY_PARTS + LIGHTING_PART + WATER_PART + FINISHING_PARTS +
+				POST_AND_OUTPUT
 			);
 			const bool layered = StateDefaultLayers(frame);
 			ENGINE_ASSERT(layered);
@@ -1244,16 +1326,28 @@ writes "composed-image"
 
 		// The same with rays for part of the light.
 		//
-		// @param rays    Lines that set the `ray-trace` node.
-		// @param upscale And the upscaler.
-		PipelineDocument RayTracedFrame(const char *rays, const char *upscale) {
+		// @param geometry What draws the surfaces, `GEOMETRY_PARTS` or `LighterCameras`.
+		// @param rays     Lines that set the `ray-trace` node.
+		// @param upscale  And the upscaler.
+		PipelineDocument RayTracedFrame(const std::string &geometry, const char *rays, const char *upscale) {
 			return ScaledFrame(
-				std::string(WORLD_PARTS) + GEOMETRY_PARTS +
+				std::string(WORLD_PARTS) + geometry +
 					"node \"lighting\" \"composite\" view\nset \"graph\" \"engine.lighting.rays\"\n" + rays +
 					TRACED_LIGHTING_READS + RAY_LIGHTING_PART + FINISHING_PARTS + TRACED_UPSCALE_PART +
 					upscale + UPSCALED_POST_AND_OUTPUT,
 				"lit"
 			);
+		}
+
+		// A camera whose picture hangs in the world gets the lighter frame, in time and in
+		// memory: each keeps a history of its own.
+		std::string LighterCameras() {
+			std::string parts = GEOMETRY_PARTS;
+			constexpr std::string_view GEOMETRY = "set \"graph\" \"engine.geometry\"\n";
+			parts.insert(
+				parts.find(GEOMETRY) + GEOMETRY.size(), "set \"camera-graph\" \"Ray Traced Performance\"\n"
+			);
+			return parts;
 		}
 
 		// And with paths for all of it.
@@ -1262,7 +1356,7 @@ writes "composed-image"
 			constexpr std::string_view RASTER_LIT = "reads \"lit\" \"colour\"";
 			finishing.replace(finishing.find(RASTER_LIT), RASTER_LIT.size(), "reads \"path-lit\" \"colour\"");
 			return ScaledFrame(
-				std::string(WORLD_PARTS) + GEOMETRY_PARTS +
+				std::string(WORLD_PARTS) + LighterCameras() +
 					"node \"lighting\" \"composite\" view\nset \"graph\" \"engine.lighting.paths\"\n"
 					"set \"bounces\" \"5\" \"path-trace\"\n" +
 					TRACED_LIGHTING_READS + PATH_LIGHTING_PART + finishing + TRACED_UPSCALE_PART +
@@ -1289,6 +1383,7 @@ writes "composed-image"
 				 PathTracedFrame(),
 				 UpscaledFrame(),
 				 RayTracedFrame(
+					 GEOMETRY_PARTS,
 					 "set \"shadows\" \"full\" \"ray-trace\"\n"
 					 "set \"indirect\" \"quarter\" \"ray-trace\"\n"
 					 "set \"bounces\" \"4\" \"ray-trace\"\n"
@@ -1296,6 +1391,7 @@ writes "composed-image"
 					 "set \"scale\" \"0.5\"\n"
 				 ),
 				 RayTracedFrame(
+					 LighterCameras(),
 					 "set \"shadows\" \"full\" \"ray-trace\"\n"
 					 "set \"indirect\" \"half\" \"ray-trace\"\n"
 					 "set \"reflections\" \"full\" \"ray-trace\"\n"
@@ -1369,6 +1465,7 @@ writes "local-light-shadow-visibility-2"
 writes "local-light-response-3"
 writes "local-light-shadow-visibility-3"
 )";
+			text += WATER_PART;
 			text += FINISHING_PARTS;
 			text += POST_AND_OUTPUT;
 
@@ -1677,7 +1774,7 @@ reads "albedo" "albedo"
 reads "emissive" "emissive"
 writes "lit" "colour"
 set "stage" "lighting"
-node "sky" view
+)" + WATER_PART_WITHOUT_SKY + R"(node "sky" view
 reads "lit" "colour"
 reads "depth" "depth"
 writes "sky-lit" "colour"

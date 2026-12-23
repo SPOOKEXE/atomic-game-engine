@@ -118,7 +118,8 @@ namespace {
 		bool spatial,
 		size_t expectedBatches = 1,
 		uint32_t corner = 0,
-		bool outside = false
+		bool outside = false,
+		float stand = 1
 	) {
 		constexpr uint32_t EXTENT = 8, PITCH_BYTES = 256;
 		const uint32_t side = EXTENT + corner;
@@ -175,7 +176,7 @@ namespace {
 		REQUIRE(pass != nullptr);
 		if (spatial) {
 			core::CFrame camera;
-			camera.Position = {0, 0, 1};
+			camera.Position = {0, 0, stand};
 			const SDL_GPUViewport viewport{float(corner), float(corner), float(EXTENT), float(EXTENT), 0, 1};
 			SDL_SetGPUViewport(pass, &viewport);
 			CHECK(
@@ -183,7 +184,7 @@ namespace {
 					{command.get(), pass, glm::mat4(1), camera, {}, {}, EXTENT, EXTENT, corner, corner},
 					true,
 					WorldColourTarget::Hdr
-				) == 1
+				) == expectedBatches
 			);
 		} else {
 			interface.Record(command.get(), pass);
@@ -339,6 +340,20 @@ TEST_CASE(
 			interface.Submit(list, {8, 8}, {8, 8}, world);
 			CHECK(InterfacePixel(fixture.Render, interface, sampling.Target, true, 1, 8)[3] > .999f);
 			CHECK(InterfacePixel(fixture.Render, interface, sampling.Target, true, 1, 8, true)[3] == 0);
+			// The picture is two metres high with parallel rays, which a lens of 70 degrees
+			// sees from 1.43, wherever its camera stands.
+			for (const float stand : {1.0f, 2000.0f}) {
+				INFO("camera at " << stand);
+				for (const float reach : {1.5f, 1.3f}) {
+					wide.MaxDistance = reach;
+					world.Set(picture.Collector, wide);
+					interface.Submit(list, {8, 8}, {8, 8}, world);
+					const size_t drawn = reach > 1.43f ? 1 : 0;
+					(void)InterfacePixel(
+						fixture.Render, interface, sampling.Target, true, drawn, 0, false, stand
+					);
+				}
+			}
 		}
 	}
 
@@ -596,6 +611,30 @@ TEST_CASE(
 	CHECK(std::abs(lit[0] - HALF) < .01f);
 	CHECK(lit[1] == 0);
 	CHECK(std::abs(lit[2] - HALF) < .01f);
+
+	// A canvas the scene lights, in the dark. Its panel is dim, and a filter over it takes
+	// the share it says of that: none for white, half for half.
+	canvas.LightInfluence = .7f;
+	world.Set(surface, canvas);
+	list.Commands = {grey, layer};
+	list.Commands[0].Collector = list.Commands[1].Collector = surface;
+	list.Commands[0].Spatial = list.Commands[1].Spatial = true;
+	list.Commands[1].Tint = {1, 1, 1};
+	list.CollectorRanges = {{.Collector = surface, .First = 0, .Count = 2, .Spatial = true}};
+	const auto dim = [&](uint32_t packed, size_t draws = 2) {
+		one(packed, ParticleBlend::Multiply);
+		interface.Submit(list, {8, 8}, {8, 8}, world);
+		interface.SubmitParticles(frame);
+		return InterfacePixel(
+			fixture.Render, interface, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, true, draws
+		);
+	};
+	const auto bare = dim(colour(255, 255, 255, 0), 1), white = dim(colour(255, 255, 255, 255)),
+			   half = dim(colour(128, 128, 128, 255));
+	CHECK(bare[0] > 0);
+	CHECK(bare[0] < HALF * .9f);
+	CHECK(std::abs(white[0] - bare[0]) < .002f);
+	CHECK(half[0] < bare[0] * .6f);
 }
 
 TEST_CASE(

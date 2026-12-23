@@ -14,6 +14,7 @@
 #include "portal/WormholeLens.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
 #include "upscale/TemporalViews.hpp"
+#include "water/WaterGpu.hpp"
 
 #include <engine/assets/Builtin.hpp>
 #include <engine/core/Log.hpp>
@@ -35,6 +36,7 @@
 #include <cstring>
 #include <limits>
 #include <sstream>
+#include <utility>
 #include <vector>
 
 namespace engine::render {
@@ -219,16 +221,30 @@ namespace engine::render {
 			Prepared.Damage.Portals = true;
 			State->SlotAt(Input.TargetSlot).InstanceSourcesReady = false;
 		}
+		// Moving water changes the picture with nothing else in it changing.
+		const WaterSet *water = Recording.WaterOf();
+		const uint64_t revision = water != nullptr ? water->Revision : 0;
+		if (std::exchange(State->SlotAt(Input.TargetSlot).WaterRevision, revision) != revision) {
+			Prepared.Damage.Scene = true;
+			Prepared.Damage.Environment = true;
+		}
 	}
 
 	void ViewPreparation::OpenTemporalView() {
 		const UpscalePlan &plan = Prepared.Pipeline->Upscale;
 		if (!plan.History) {
-			if (State->Temporal) State->Temporal->Release(Input.TargetSlot);
+			if (State->Temporal) {
+				State->Temporal->Release(Input.TargetSlot);
+				State->Temporal->ReleaseIdle();
+			}
 			return;
 		}
 		if (!State->Temporal) State->Temporal = std::make_shared<TemporalResources>(*State);
 		State->Temporal->ReleaseIdle();
+		// Another graph may keep other images, so none of the last one's stay.
+		if (const TemporalIdentity &last = State->Temporal->At(Input.TargetSlot).Identity;
+			last.Pipeline != Prepared.Pipeline->Name || last.PipelineRevision != Prepared.Pipeline->Revision)
+			State->Temporal->Release(Input.TargetSlot);
 		TemporalView &view = State->Temporal->At(Input.TargetSlot);
 		const TemporalIdentity identity{
 			.World = Input.World,
@@ -542,13 +558,14 @@ namespace engine::render {
 			// Hide distances are per view: each view measures from its own eye.
 			if (scene::AnyLodHider(Prepared.Instances)) {
 				ENGINE_PROFILE_CAT("hide by distance", core::ProfileCategory::Render);
+				const scene::Viewer afar = Input.VisibilityViewer.Afar();
 				scene::HideByDistance(
 					Prepared.Instances,
-					Input.VisibilityViewer.Position,
+					afar.Position,
 					State->DrawableNear,
 					State->DrawableHidden,
 					&State->DrawableNearHidden,
-					Input.VisibilityViewer.DistanceScale()
+					afar.DistanceScale()
 				);
 				State->DrawableHidden.swap(State->DrawableNearHidden);
 				Prepared.Instances = State->DrawableNear;
@@ -859,6 +876,7 @@ namespace engine::render {
 			State->DrawOrder.resize(kept);
 			Prepared.OpaqueCount = opaqueKept;
 		}
+		ChoosePartImpostors();
 		Prepared.InstanceCount = static_cast<uint32_t>(State->DrawOrder.size());
 		return worldBounds;
 	}
@@ -931,6 +949,7 @@ namespace engine::render {
 			graph::FitDirectionalLight(Prepared.DirectionalShadowBounds, sun, SHADOW_RESOLUTION);
 		Prepared.FarLightViewProjection = Prepared.LightViewProjection;
 		Prepared.SunCascade = false;
+		Prepared.SunMiddle = false;
 		static_assert(SUN_CASCADE_TILES * SUN_CASCADE_RESOLUTION == SHADOW_RESOLUTION);
 
 		// Focuses the fit on the eye in a large world: a near cascade around the
@@ -942,6 +961,13 @@ namespace engine::render {
 			focus.Maximum != Prepared.DirectionalShadowBounds.Maximum) {
 			Prepared.LightViewProjection = graph::FitDirectionalLight(focus, sun, SHADOW_RESOLUTION);
 			Prepared.SunCascade = true;
+			const core::AABB &world = Prepared.DirectionalShadowBounds;
+			const core::AABB about = graph::DirectionalShadowDomain(world, Prepared.Focus, SUN_MIDDLE_REACH);
+			Prepared.SunMiddle = seen < SUN_MIDDLE_REACH * 0.5f &&
+								 (about.Minimum != world.Minimum || about.Maximum != world.Maximum);
+			if (Prepared.SunMiddle)
+				Prepared.MiddleLightViewProjection =
+					graph::FitDirectionalLight(about, sun, SUN_CASCADE_TILES * SUN_CASCADE_RESOLUTION);
 		}
 	}
 
@@ -1139,6 +1165,19 @@ namespace engine::render {
 			Prepared.SurfaceSignature = scene::MixSignature(Prepared.SurfaceSignature, MirrorDepth);
 			Prepared.SurfaceSignature = MixFloat(Prepared.SurfaceSignature, CaptureScale);
 			Prepared.SurfaceSignature = scene::MixSignature(Prepared.SurfaceSignature, CapturePixels);
+
+			// Water moves with nothing else changing, so it counts where a capture sees it.
+			const WaterSet *water =
+				Recording.GraphEnabled(core::Name("water-surface")) ? Recording.WaterOf() : nullptr;
+			if (water != nullptr &&
+				std::ranges::any_of(bank.CapturePlan.Entries, [&](const SurfaceCaptureEntry &capture) {
+					return std::ranges::any_of(water->Bodies, [&](const WaterDraw &draw) {
+						return WaterInView(
+							draw.Bounds, capture.Matrices.ViewProjection, capture.Frame.Position
+						);
+					});
+				}))
+				Prepared.SurfaceSignature = scene::MixSignature(Prepared.SurfaceSignature, water->Revision);
 
 			for (size_t index = 0; index < Prepared.AcceptedCount; index++) {
 				Prepared.SurfaceSignature =
@@ -1452,7 +1491,9 @@ namespace engine::render {
 				effectsVisible ? State->PrepareParticles(source, Live.Command, Live.TimingSlot)
 							   : Impl::ParticlePreparation{};
 			const Impl::GpuParticleFieldPreparation fieldPrepared =
-				effectsVisible ? State->PrepareGpuParticleFields(source, Live.Command, Live.TimingSlot)
+				effectsVisible ? State->PrepareGpuParticleFields(
+									 source, Owner.CurrentLighting(), Live.Command, Live.TimingSlot
+								 )
 							   : Impl::GpuParticleFieldPreparation{};
 			Prepared.ParticleCount = prepared.Count + fieldPrepared.Count;
 			Result.ComputeDispatches += prepared.Dispatches + fieldPrepared.Dispatches;

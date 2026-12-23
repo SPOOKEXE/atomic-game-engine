@@ -46,6 +46,7 @@ namespace engine::render {
 		Shadow,
 		SurfaceCapture,
 		Wormholes,
+		Water,
 		Weather,
 		WeatherShadow,
 		WeatherSimulation,
@@ -56,7 +57,7 @@ namespace engine::render {
 	};
 
 	// How many boundaries there are.
-	inline constexpr size_t RENDER_BOUNDARY_COUNT = 16;
+	inline constexpr size_t RENDER_BOUNDARY_COUNT = 17;
 
 	// A boundary's hook name, as `docs/hooks.toml` lists it.
 	constexpr std::string_view Describe(RenderBoundary boundary) {
@@ -79,6 +80,8 @@ namespace engine::render {
 			return "render.surface-capture";
 		case RenderBoundary::Wormholes:
 			return "render.wormholes";
+		case RenderBoundary::Water:
+			return "render.water";
 		case RenderBoundary::Weather:
 			return "render.weather";
 		case RenderBoundary::WeatherShadow:
@@ -116,7 +119,7 @@ namespace engine::render {
 		SurfaceBakes,
 		FoliagePlantsUploaded,
 		FoliagePlantsTested,
-		FoliageImpostorBakes,
+		ImpostorBakes,
 		PortalImportUploads,
 		PortalImportUploadBytes,
 
@@ -146,6 +149,13 @@ namespace engine::render {
 		// Marched mouths whose half-resolution exits were kept from an earlier
 		// frame instead of marched again.
 		WormholeExitsKept,
+
+		// On `Water` records.
+		WaterSurfaces,
+		WaterTriangles,
+		WaterUnderwaterViews,
+		WaterUploadBytes,
+		WaterCellSteps,
 
 		// On `Weather` records.
 		WeatherResidencyCacheHits,
@@ -194,6 +204,7 @@ namespace engine::render {
 		WeatherShadowRebuilds,
 		WeatherShadowCacheHits,
 		WeatherShadowStaggered,
+		WeatherShadowBorrowed,
 		WeatherShadowMissingFields,
 		WeatherShadowRefusedDemands,
 		WeatherShadowResourceRefusals,
@@ -274,7 +285,7 @@ namespace engine::render {
 	};
 
 	// How many counters there are, and the most any one boundary carries.
-	inline constexpr size_t RENDER_COUNTER_COUNT = 147;
+	inline constexpr size_t RENDER_COUNTER_COUNT = 153;
 	inline constexpr size_t RENDER_COUNTERS_PER_BOUNDARY = 41;
 
 	// The `core::Metrics` name a counter reports under.

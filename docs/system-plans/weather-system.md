@@ -163,6 +163,17 @@ Shaders in `mono.engine/resources/shaders/weather-*`; host in
    preset's body is empty (`ProfileEmpty`): two thirds of a stratus layer.
    `environment-cloud-shadow.comp` fills the same map for a `CloudCompute`
    painted on the sky, from the noise `environment-clouds.glsl` shares with it.
+   Views of a world that are lit alike share one map. A view with another sun,
+   cover or shadow setting has its own, which it keeps on later frames
+   (`ShowCloudShadowMap`): two such views cost a second map of storage and no
+   rebuild while nothing moves. A world keeps at most four, and drops one that no
+   view has used for 120 frames. Together they take at most 128 MiB, which is one
+   map at the highest settings (2048 texels, 4 cascades, 8 bytes a texel); the
+   default map takes 512 KiB. A map that no longer fits is not made: its view
+   reads the one lit most like it, sun first, and
+   `render.weather.shadow_borrowed` counts that on every such frame. The limit
+   counts maps in use, not the spare copies SDL may keep of a texture it cycles.
+   The field underneath stays the first view's.
 6. `weather-temporal.comp`, `weather-reconstruct.comp`: depth-aware temporal
    reconstruction. Camera cuts, travel over 32 m, preset and shadow toggles
    reset history. Exact-neutral samples preserve the scene bit for bit.

@@ -29,6 +29,7 @@
 
 #include "LuauBindings.hpp"
 
+#include <engine/core/FindName.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/scene/characters/InputAutomation.hpp>
 #include <engine/script/AutomationService.hpp>
@@ -36,8 +37,10 @@
 #include <engine/script/EcsInstanceMethods.hpp>
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/ScriptCall.hpp>
+#include <engine/script/ShardCopies.hpp>
 #include <engine/script/Subtree.hpp>
 #include <engine/script/WorldQueries.hpp>
+#include <engine/world/Postbox.hpp>
 
 #include <array>
 #include <cmath>
@@ -238,16 +241,20 @@ namespace engine::script {
 			std::array<Entry, SLOTS> Entries{};
 		};
 
-		// The interned name of a Luau string's bytes.
-		Name NameOfLuauString(const char *text, size_t length) {
-			if (length > NameMemo::LONGEST) return Name(std::string_view(text, length));
+		// The name of a Luau string's bytes: interned when `intern` is set, and
+		// otherwise the one it already has, or an invalid name.
+		Name NameOfLuauString(const char *text, size_t length, bool intern) {
+			const std::string_view view(text, length);
+			if (length > NameMemo::LONGEST) return intern ? Name(view) : core::FindName(view);
 			thread_local NameMemo memo;
 			const auto address = reinterpret_cast<uintptr_t>(text);
 			NameMemo::Entry &entry = memo.Entries[((address >> 4) ^ (address >> 12)) % NameMemo::SLOTS];
 			if (entry.Text == text && entry.Length == length &&
 				std::memcmp(entry.Bytes.data(), text, length) == 0)
 				return entry.Interned;
-			const Name interned(std::string_view(text, length));
+			const Name interned = intern ? Name(view) : core::FindName(view);
+			// Not remembered: the next writer of this text gives it a name.
+			if (!interned.IsValid()) return interned;
 			entry.Text = text;
 			entry.Length = static_cast<uint32_t>(length);
 			entry.Interned = interned;
@@ -540,7 +547,14 @@ namespace engine::script {
 				(void)ReplaceTraceback(State, Slot(index));
 				size_t length = 0;
 				const char *text = luaL_checklstring(State, Slot(index), &length);
-				return NameOfLuauString(text, length);
+				return NameOfLuauString(text, length, true);
+			}
+
+			Name AsKnownName(size_t index) override {
+				(void)ReplaceTraceback(State, Slot(index));
+				size_t length = 0;
+				const char *text = luaL_checklstring(State, Slot(index), &length);
+				return NameOfLuauString(text, length, false);
 			}
 
 			std::string AsBoundedString(size_t index, size_t maximum) override {
@@ -1132,6 +1146,7 @@ namespace engine::script {
 
 			void ReturnInstance(ecs::Entity value) override {
 				value = InstanceForScriptRead(*Context.World, value, Execution.Client && !Execution.Server);
+				if (world::IsArriving(*Context.World, value)) value = ecs::NULL_ENTITY;
 				// **Nil for a null, and `PushInstanceValue` does not do that.**
 				// It is the raw pusher: it makes a userdata whatever it is
 				// handed, so a null entity came out as an instance handle to
@@ -1338,7 +1353,9 @@ namespace engine::script {
 				int written = 0;
 				const bool client = Execution.Client && !Execution.Server;
 				for (const Entity value : values) {
-					if (!InstanceVisibleToScript(*Context.World, value, client)) continue;
+					if (!InstanceVisibleToScript(*Context.World, value, client) ||
+						world::IsArriving(*Context.World, value))
+						continue;
 					PushInstanceValue(State, value);
 					lua_rawseti(State, -2, ++written);
 				}
@@ -1449,6 +1466,9 @@ namespace engine::script {
 				RequireWorldWritable(state, name);
 
 			LuauCall call(state);
+			if (const std::string refusal = ShardCopyRefusal(call.World(), call.Subject(), name);
+				!refusal.empty())
+				call.Raise(refusal.c_str());
 			NeutralInstanceMethods()[static_cast<size_t>(row)].Function(call);
 
 			// **A yield is the return and cannot be anything else**, which is the

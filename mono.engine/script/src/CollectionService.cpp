@@ -102,7 +102,7 @@ namespace engine::script {
 		// carries any more.
 		void ServiceRemoveTag(ScriptCall &call) {
 			const ecs::Entity instance = call.AsInstance(0);
-			call.ReturnBoolean(scene::RemoveTag(call.World(), instance, core::Name(call.AsString(1))));
+			call.ReturnBoolean(scene::RemoveTag(call.World(), instance, call.AsKnownName(1)));
 		}
 
 		// `CollectionService:HasTag(instance, tag)`
@@ -113,7 +113,7 @@ namespace engine::script {
 		// than about the instance, and `GetAllTags` is that question.
 		void ServiceHasTag(ScriptCall &call) {
 			const ecs::Entity instance = call.AsInstance(0);
-			call.ReturnBoolean(scene::HasTag(call.World(), instance, core::Name(call.AsString(1))));
+			call.ReturnBoolean(scene::HasTag(call.World(), instance, call.AsKnownName(1)));
 		}
 
 		// `CollectionService:GetTagged(tag)` -> `{ Instance }`
@@ -139,7 +139,7 @@ namespace engine::script {
 		// anchoring one tagged part moves it to a different table and reorders
 		// every list it appears in.
 		void ServiceGetTagged(ScriptCall &call) {
-			const core::Name tag(call.AsString(0));
+			const core::Name tag = call.AsKnownName(0);
 			ecs::Store &store = call.World();
 
 			// `Resource` rather than `TagsOf`, which creates the table on first

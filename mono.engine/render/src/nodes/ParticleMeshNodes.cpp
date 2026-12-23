@@ -210,6 +210,7 @@ namespace engine::render {
 		const ParticleWorld &world = *ActiveParticleWorld;
 		const graph::Frustum frustum = graph::Frustum::FromViewProjection(viewProjection);
 		const double seconds = world.Pool.SimulatedSeconds;
+		const scene::Viewer afar = viewer.Afar();
 		bool bound = false;
 		for (const ParticleGroup &group : world.PreparedGroups) {
 			const ParticleBatch &batch = world.PreparedBatches[group.Batch];
@@ -242,9 +243,8 @@ namespace engine::render {
 				const ParticleCullSpan &span = world.PreparedSpans[group.FirstSpan + offset];
 				const bool settled = span.Cullable && seconds >= span.CullableAfter;
 				// Particles keep the box they were born under until its last one dies.
-				const float away = ranged && settled
-									   ? DistanceTo(span.Bounds, viewer.Position) * viewer.DistanceScale()
-									   : 0.0f;
+				const float away =
+					ranged && settled ? DistanceTo(span.Bounds, afar.Position) * afar.DistanceScale() : 0.0f;
 				if (!ParticleDrawVisible(span.Bounds, settled, frustum) ||
 					(batch.Mesh.MaxDistance > 0.0f && away > batch.Mesh.MaxDistance)) {
 					if (!casting) result.Culled += span.Count;
