@@ -7,6 +7,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <string>
 
 TEST_SUITE_ID("engine.inputactions.map")
@@ -145,6 +146,24 @@ TEST_CASE("a bad map is refused with the place and the reason", "[inputactions]"
 	refuses(R"({"version": 1, "version": 1})", "version", "twice");
 	refuses(R"({"version": 1, "extra": 0})", "extra", "not a field");
 	refuses(std::string(40, '['), "", "nested deeper");
+	// As many names as fit in a map, in one object and in one of its rows. Reading
+	// them looks through all that came before for each, which is most of a minute
+	// for one map, so the refusal has to come before that.
+	{
+		std::string wide;
+		for (size_t name = 0; wide.size() + 16 < MAXIMUM_MAP_BYTES; name++)
+			wide += (wide.empty() ? "\"" : ",\"") + std::to_string(name) + "\":0";
+		const auto started = std::chrono::steady_clock::now();
+		CHECK_FALSE(Parse("{" + wide + "}", issues).has_value());
+		CHECK(Names(issues, "", "more than 64 fields"));
+		wide.resize(wide.size() - 200);
+		wide.resize(wide.rfind(','));
+		CHECK_FALSE(Parse(Actions("{" + wide + "}"), issues).has_value());
+		CHECK(Names(issues, "", "more than 64 fields"));
+		CHECK(std::chrono::steady_clock::now() - started < std::chrono::seconds(2));
+	}
+	// A colon in a text is no field.
+	CHECK(Parse(Actions(R"({"name": "A", "displayName": ")" + std::string(200, ':') + R"("})"), issues));
 	refuses(std::string(MAXIMUM_MAP_BYTES + 1, ' '), "", "larger than");
 	refuses(Actions(R"({"name": "A"}, {"name": "A"})"), "actions.A", "declared twice");
 	const auto joins = [](std::string_view rule, std::string_view binding) {

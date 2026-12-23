@@ -34,6 +34,8 @@ namespace engine::inputactions {
 	//@{
 	inline constexpr size_t MAXIMUM_MAP_BYTES = 1024 * 1024;
 	inline constexpr size_t MAXIMUM_JSON_DEPTH = 16;
+	// Fields in one object, over twice what the largest kind of row has.
+	inline constexpr size_t MAXIMUM_JSON_FIELDS = 64;
 	inline constexpr size_t MAXIMUM_ACTIONS = 1024;
 	inline constexpr size_t MAXIMUM_CONTEXTS = 128;
 	inline constexpr size_t MAXIMUM_CONTEXTS_PER_ACTION = 16;

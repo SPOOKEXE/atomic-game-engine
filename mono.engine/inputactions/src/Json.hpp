@@ -163,15 +163,18 @@ namespace engine::inputactions::json {
 		std::set<std::string, std::less<>> Seen;
 	};
 
-	// Parses text into JSON with a bound on depth and no key given twice.
+	// Parses text into JSON with a bound on depth, a bound on the fields of an object
+	// and no key given twice.
 	inline std::optional<Json> ReadJson(std::string_view source, Reporter &report) {
 		if (source.size() > MAXIMUM_MAP_BYTES) {
 			report.Fail("", "is larger than " + std::to_string(MAXIMUM_MAP_BYTES) + " bytes");
 			return std::nullopt;
 		}
-		// Depth is checked before the parser sees it, because its own stack is
-		// what a deep document would spend.
+		// Both are checked before the parser sees them. Its own stack is what a deep
+		// document would spend, and an ordered object looks through every field it
+		// has for each new one, so a wide one takes the square of its size.
 		size_t depth = 0;
+		std::array<size_t, MAXIMUM_JSON_DEPTH + 1> fields{};
 		bool quoted = false;
 		for (size_t at = 0; at < source.size(); at++) {
 			const char character = source[at];
@@ -183,6 +186,14 @@ namespace engine::inputactions::json {
 			} else if (character == '{' || character == '[') {
 				if (++depth > MAXIMUM_JSON_DEPTH) {
 					report.Fail("", "is nested deeper than " + std::to_string(MAXIMUM_JSON_DEPTH));
+					return std::nullopt;
+				}
+				fields[depth] = 0;
+			} else if (character == ':') {
+				if (++fields[depth] > MAXIMUM_JSON_FIELDS) {
+					report.Fail(
+						"", "has more than " + std::to_string(MAXIMUM_JSON_FIELDS) + " fields in one object"
+					);
 					return std::nullopt;
 				}
 			} else if ((character == '}' || character == ']') && depth > 0) {

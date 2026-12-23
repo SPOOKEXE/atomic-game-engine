@@ -540,7 +540,7 @@ the source held.
 A profile keeps changes for at most 64 models of pad, and a machine as many calibrations.
 
 A trace file holds at most 4096 steps over ten minutes. A map holds at most 24 touch controls, 1024 actions, 128 contexts, 32 bindings an action, 8192
-bindings and 1 MiB of source. A player has at most 64 pushed contexts. Between
+bindings, 64 fields in one object and 1 MiB of source. A player has at most 64 pushed contexts. Between
 two ticks 1024 events wait. When more come, every control is let go rather than
 one release being lost, and the monitor counts it.
 

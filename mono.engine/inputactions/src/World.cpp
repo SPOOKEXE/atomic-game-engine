@@ -15,8 +15,12 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <functional>
+#include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace engine::inputactions {
 
@@ -25,8 +29,19 @@ namespace engine::inputactions {
 		// nothing of a store.
 		struct WorldActions {
 			InputActions Actions;
-			// The map instances last read, by what decides them.
+			// The write epochs the map instances were last looked at, and each one with
+			// the text it was read from: any text in the world moves the first, and only
+			// a map's own text makes it be read again.
+			//@{
+			struct MapRead {
+				ecs::Entity Instance;
+				std::string Name;
+				std::string Source;
+				std::optional<MapDefinition> Map;
+			};
 			uint64_t MapsSeen = 0;
+			std::vector<MapRead> MapsRead;
+			//@}
 			// Layers made of instances.
 			std::vector<std::string> MapLayers;
 			// Contexts that end with an instance, and owners that end by themselves.
@@ -64,8 +79,8 @@ namespace engine::inputactions {
 			return digest ^ (digest >> 29);
 		}
 
-		// Moves when any text, name or parent does, so an unchanged world parses
-		// nothing.
+		// Moves when any text, name or parent does, so an unchanged world looks for no
+		// maps.
 		uint64_t MapVersions(ecs::Store &store) {
 			uint64_t versions = Mix(1, store.Identity());
 			for (const std::string_view name : {"scene.TextContent", "ecs.Hierarchy", "ecs.InstanceName"}) {
@@ -83,28 +98,45 @@ namespace engine::inputactions {
 			if (versions == world.MapsSeen) return;
 			world.MapsSeen = versions;
 
-			struct Found {
-				std::string Owner;
-				MapDefinition Map;
-			};
-			std::vector<Found> found;
+			std::vector<WorldActions::MapRead> read;
+			bool changed = false;
 			for (const ecs::Entity instance : InputActionMaps(store)) {
-				std::string source;
-				(void)store.GetProperty(instance, core::Name("Value"), &source, sizeof(source));
-				const std::string name = store.GetFullName(instance);
+				WorldActions::MapRead &row = read.emplace_back();
+				row.Instance = instance;
+				(void)store.GetProperty(instance, core::Name("Value"), &row.Source, sizeof(row.Source));
+				row.Name = store.GetFullName(instance);
+				const auto held =
+					std::ranges::find(world.MapsRead, instance, &WorldActions::MapRead::Instance);
+				if (held != world.MapsRead.end() && held->Source == row.Source) {
+					row.Map = std::move(held->Map);
+					changed = changed || held->Name != row.Name ||
+							  held - world.MapsRead.begin() != static_cast<ptrdiff_t>(read.size()) - 1;
+					continue;
+				}
+				changed = true;
 				std::vector<MapIssue> issues;
-				std::optional<MapDefinition> map = ParseMap(source, issues);
-				if (!map) {
+				row.Map = ParseMap(row.Source, issues);
+				if (!row.Map)
 					ENGINE_WARN(
 						"InputActionMap '{}' is ignored: {} {}",
-						name,
+						row.Name,
 						issues.front().Where,
 						issues.front().Message
 					);
-					continue;
-				}
+			}
+			changed = changed || read.size() != world.MapsRead.size();
+			world.MapsRead = std::move(read);
+			if (!changed) return;
+
+			struct Found {
+				std::string Owner;
+				const MapDefinition *Map = nullptr;
+			};
+			std::vector<Found> found;
+			for (const WorldActions::MapRead &row : world.MapsRead) {
 				// The number keeps two maps of one path apart and in order.
-				found.push_back({"map " + std::to_string(found.size()) + " " + name, std::move(*map)});
+				if (row.Map)
+					found.push_back({"map " + std::to_string(found.size()) + " " + row.Name, &*row.Map});
 			}
 			std::vector<std::string> owners;
 			for (const Found &row : found)
@@ -115,10 +147,10 @@ namespace engine::inputactions {
 			world.MapLayers = std::move(owners);
 			for (size_t index = 0; index < found.size(); index++) {
 				const MapDefinition *held = world.Actions.Layer(found[index].Owner);
-				if (held != nullptr && *held == found[index].Map) continue;
+				if (held != nullptr && *held == *found[index].Map) continue;
 				std::vector<MapIssue> issues;
 				if (!world.Actions.SetLayer(
-						found[index].Owner, static_cast<int32_t>(index), std::move(found[index].Map), issues
+						found[index].Owner, static_cast<int32_t>(index), *found[index].Map, issues
 					))
 					ENGINE_WARN(
 						"{} does not fit the maps under it: {} {}",

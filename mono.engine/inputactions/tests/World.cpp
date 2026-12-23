@@ -1,6 +1,7 @@
 // Named actions in a world: the systems, the project's map instances and the
 // interface that takes a press first.
 
+#include <engine/core/Log.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
@@ -17,7 +18,10 @@
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <spdlog/logger.h>
+#include <spdlog/sinks/ringbuffer_sink.h>
 
+#include <memory>
 #include <string>
 
 TEST_SUITE_ID("engine.inputactions.world")
@@ -85,6 +89,8 @@ TEST_CASE("rows alone drive a world's actions, and maps lie over them by name", 
 		"A",
 		R"({"version": 1, "actions": [{"name": "Dash", "bindings": [{"control": "keyboard/g"}]}]})"
 	);
+	const auto sink = std::make_shared<spdlog::sinks::ringbuffer_sink_mt>(64);
+	core::Log::Logger().sinks().push_back(sink);
 	// Not a map, which costs nobody else theirs.
 	(void)world.Map(storage, "C", "{");
 	world.Tick();
@@ -98,6 +104,24 @@ TEST_CASE("rows alone drive a world's actions, and maps lie over them by name", 
 
 	const uint32_t revision = ActionsOf(world.Store)->MapRevision();
 	world.Tick();
+	CHECK(ActionsOf(world.Store)->MapRevision() == revision);
+	// Text written elsewhere reads no map again: the broken one warns once for each
+	// time it is written, not once a tick.
+	const auto warned = [&] {
+		size_t count = 0;
+		for (const std::string &line : sink->last_formatted())
+			count += line.find("'ReplicatedStorage.C' is ignored") != std::string::npos ? 1 : 0;
+		return count;
+	};
+	CHECK(warned() == 1);
+	const ecs::Entity other = world.Make(ecs::Classes::Find(core::Name("StringValue")), "Score", storage);
+	for (int tick = 0; tick < 5; tick++) {
+		std::string score = std::to_string(tick);
+		REQUIRE(world.Store.SetProperty(other, core::Name("Value"), &score, sizeof(score)));
+		world.Tick();
+	}
+	CHECK(warned() == 1);
+	std::erase(core::Log::Logger().sinks(), sink);
 	CHECK(ActionsOf(world.Store)->MapRevision() == revision);
 	world.Store.DestroyInstance(second);
 	world.Rows().Down.Set(KeyCode::F, false);
