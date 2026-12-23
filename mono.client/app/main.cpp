@@ -95,6 +95,11 @@ int main(int argc, char **argv) {
 		"N",
 		"GPU bytes in MiB for streamed texture mips. Default 384; 0 keeps every texture fully resident"
 	);
+	arguments.Value(
+		"texture-anisotropy",
+		"N",
+		"Texture reads along a surface seen at a low angle, 1 to 16. Default 4; 1 is plain filtering"
+	);
 	arguments.Flag("headless", "Run with no window (needs --frames except for --data-factory)");
 	arguments.Flag(
 		"data-factory",
@@ -406,6 +411,14 @@ int main(int argc, char **argv) {
 			}
 			options.TextureStreamingBytes = *streaming;
 		}
+	}
+	if (arguments.Has("texture-anisotropy")) {
+		const int64_t places = arguments.GetInteger("texture-anisotropy", 0);
+		if (places < 1 || places > 16) {
+			std::fprintf(stderr, "--texture-anisotropy must be from 1 to 16.\n");
+			return 2;
+		}
+		options.TextureAnisotropy = static_cast<uint32_t>(places);
 	}
 	options.Headless = arguments.Has("headless");
 

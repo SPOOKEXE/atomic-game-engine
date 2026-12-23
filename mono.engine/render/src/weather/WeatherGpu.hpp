@@ -229,7 +229,12 @@ namespace engine::render {
 		float TransitionAlpha = 1.0f;
 		uint32_t PreviousPageCount = 0;
 		GraphHistoryGeneration Residency;
+		// The map of the view being recorded, and those of views that are lit another way.
+		// The graph image `weather-shadow` is always the first one's.
+		//@{
 		WeatherShadowCache Shadows;
+		std::vector<WeatherShadowCache> OtherShadows;
+		//@}
 		WeatherBake Bake;
 		WeatherResidencyCache Topology;
 		// Stable private world ownership shares one solver transaction across graph pipelines.

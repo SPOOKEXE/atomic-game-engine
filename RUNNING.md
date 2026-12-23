@@ -410,6 +410,7 @@ the backend submission call separately from engine submission bookkeeping.
 | `gpu-particle-field-bench [samples]` | Measure GPU particle-field presets. Default: `1`. |
 | `ray-trace-bench [samples]` | Measure geometry trees, 65,536-ray batches and the reference path tracer. Needs a GPU. Default: `5`. |
 | `upscale-bench [samples]` | Measure the search for moved rows and each upscaling method from half size. Needs a GPU. Default: `5`. |
+| `ray-arrival-bench [samples]` | Measure how long the scene that rays meet holds a frame up while a world streams in. Needs a GPU. Default: `1`. |
 | `ray-lighting-bench [samples]` | Measure each ray traced frame, pass by pass, beside the raster one it is built on. Needs a GPU. Default: `5`. |
 | `check-bench-render-shaders` | Confirm benchmark shader staging. |
 | `medium-render-profile [seconds]` | Capture a medium render profile. Default: `15`. |
@@ -542,7 +543,9 @@ authored shadow resolution. Compare lower-quality maps with
 `just weather-gpu-bench 3 bench 1920 1080 128`.
 `MONO_WEATHER_GPU_BENCH_SHADOW_RESOLUTION` sets the same value when running the
 benchmark executable directly; invalid values are refused before SDL
-initialization. Set `MONO_WEATHER_GPU_BENCH_TICK` to choose its initial
+initialization. Set `MONO_WEATHER_GPU_BENCH_VIEWS=2` to draw a second view whose
+cloud shadows are half as strong, so that it needs its own map. Set
+`MONO_WEATHER_GPU_BENCH_TICK` to choose its initial
 canonical tick, for example `MONO_WEATHER_GPU_BENCH_TICK=128`; the benchmark
 prints `initial_tick` and refuses values that leave its eight-tick phase open to
 overflow. Its default is `0`.

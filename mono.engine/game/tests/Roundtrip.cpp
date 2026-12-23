@@ -1994,6 +1994,7 @@ TEST_CASE("container LOD policy survives a save even at its defaults", "[game][r
 		REQUIRE(store.SetProperty(model, Name("AutoLodEnabled"), &enabled, sizeof(enabled)));
 		const float distance = 250.0f;
 		REQUIRE(store.SetProperty(folder, Name("LODHideDistance"), &distance, sizeof(distance)));
+		REQUIRE(store.SetProperty(model, Name("AutoLodImpostorDistance"), &distance, sizeof(distance)));
 		const float ratio = 0.3f;
 		REQUIRE(store.SetProperty(part, Name("AutoLod1Ratio"), &ratio, sizeof(ratio)));
 	});
@@ -2013,6 +2014,9 @@ TEST_CASE("container LOD policy survives a save even at its defaults", "[game][r
 		const auto *hider = store.Get<engine::scene::LODHider>(folder);
 		REQUIRE(hider != nullptr);
 		CHECK(hider->Distance == 250.0f);
+		const auto *impostor = store.Get<engine::scene::LODImpostor>(model);
+		REQUIRE(impostor != nullptr);
+		CHECK(impostor->Distance == 250.0f);
 		const Entity part = store.FindFirstChild(folder, "Rock");
 		REQUIRE(part != NULL_ENTITY);
 		const auto *policy = store.Get<engine::scene::LODAuto>(part);

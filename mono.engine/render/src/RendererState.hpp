@@ -92,6 +92,8 @@
 namespace engine::render {
 	struct BodyDevice;
 	class FoliageDevice;
+	class ImpostorLibrary;
+	class PartImpostors;
 	struct RayTraceState;
 	class StartupCompilation;
 	struct WormholeResources;
@@ -734,6 +736,12 @@ namespace engine::render {
 		// where the substitution happens.
 		bool UntexturedMode = false;
 
+		// Set by `Renderer::SetImpostorView`.
+		//@{
+		bool ImpostorsTinted = false;
+		bool ImpostorsEverywhere = false;
+		//@}
+
 		// The default graph's opaque path. Geometry writes material properties,
 		// then screen-sized passes consume those textures. Portal panes and the
 		// blended tail stay on the forward family below because their projected
@@ -1327,6 +1335,18 @@ namespace engine::render {
 		bool RetainFrameTargetExtent(
 			GraphTarget &current, SDL_GPUTextureFormat format, uint32_t width, uint32_t height
 		);
+		// Makes `texture` the image of a key that holds several, so that every lookup finds
+		// it. One that is null or not there leaves the key without an image, with the
+		// others kept as later rows.
+		void ShowGraphTarget(
+			const InstalledPipeline &pipeline,
+			core::Name resource,
+			graph::NodeScope scope,
+			uint64_t owner,
+			SDL_GPUTexture *texture
+		);
+		// Frees one image of a graph and the row that held it.
+		void ReleaseGraphTarget(SDL_GPUTexture *texture);
 		// The device format a graph image is held in.
 		SDL_GPUTextureFormat
 		StoredFormat(const InstalledPipeline &pipeline, graph::ResourceId resource) const;
@@ -3844,6 +3864,11 @@ namespace engine::render {
 		std::shared_ptr<BodyDevice> Bodies;
 		// The plants of every world drawn; see foliage/FoliageDevice.hpp.
 		std::shared_ptr<FoliageDevice> Foliage;
+		// The pictures far meshes end in; see impostor/ImpostorLibrary.hpp. Made
+		// with the first thing that may want one.
+		std::shared_ptr<ImpostorLibrary> Impostors;
+		// The parts the view being drawn shows as impostors.
+		std::shared_ptr<PartImpostors> PartImpostorDraws;
 		// Starts them again after a command buffer they recorded into was dropped.
 		void LoseRays();
 

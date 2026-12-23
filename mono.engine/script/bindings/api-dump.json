@@ -244,6 +244,7 @@
 				{"kind":"property","name":"AutoLod2Ratio","type":"number","writable":true,"valueType":"float","storage":"structural"},
 				{"kind":"property","name":"AutoLod3Ratio","type":"number","writable":true,"valueType":"float","storage":"structural"},
 				{"kind":"property","name":"AutoLodEnabled","type":"boolean","writable":true,"valueType":"bool","storage":"structural"},
+				{"kind":"property","name":"AutoLodImpostorDistance","type":"number","writable":true,"valueType":"float","storage":"structural"},
 				{"kind":"property","name":"AutoLodLevels","type":"number","writable":true,"valueType":"int32","storage":"structural"},
 				{"kind":"property","name":"AutoLodStrategy","type":"Enum.AutoMeshLODStrategy","writable":true,"valueType":"Enum.AutoMeshLODStrategy","storage":"structural"},
 				{"kind":"property","name":"AutoLodTargetQuadArea","type":"number","writable":true,"valueType":"float","storage":"structural"},
@@ -332,6 +333,7 @@
 				{"kind":"property","name":"AutoLod2Ratio","type":"number","writable":true,"valueType":"float","storage":"structural"},
 				{"kind":"property","name":"AutoLod3Ratio","type":"number","writable":true,"valueType":"float","storage":"structural"},
 				{"kind":"property","name":"AutoLodEnabled","type":"boolean","writable":true,"valueType":"bool","storage":"structural"},
+				{"kind":"property","name":"AutoLodImpostorDistance","type":"number","writable":true,"valueType":"float","storage":"structural"},
 				{"kind":"property","name":"AutoLodLevels","type":"number","writable":true,"valueType":"int32","storage":"structural"},
 				{"kind":"property","name":"AutoLodStrategy","type":"Enum.AutoMeshLODStrategy","writable":true,"valueType":"Enum.AutoMeshLODStrategy","storage":"structural"},
 				{"kind":"property","name":"AutoLodTargetQuadArea","type":"number","writable":true,"valueType":"float","storage":"structural"},
@@ -406,6 +408,7 @@
 				{"kind":"property","name":"AutoLod2Ratio","type":"number","writable":true,"valueType":"float","storage":"structural"},
 				{"kind":"property","name":"AutoLod3Ratio","type":"number","writable":true,"valueType":"float","storage":"structural"},
 				{"kind":"property","name":"AutoLodEnabled","type":"boolean","writable":true,"valueType":"bool","storage":"structural"},
+				{"kind":"property","name":"AutoLodImpostorDistance","type":"number","writable":true,"valueType":"float","storage":"structural"},
 				{"kind":"property","name":"AutoLodLevels","type":"number","writable":true,"valueType":"int32","storage":"structural"},
 				{"kind":"property","name":"AutoLodStrategy","type":"Enum.AutoMeshLODStrategy","writable":true,"valueType":"Enum.AutoMeshLODStrategy","storage":"structural"},
 				{"kind":"property","name":"AutoLodTargetQuadArea","type":"number","writable":true,"valueType":"float","storage":"structural"},
@@ -930,7 +933,7 @@
 		{
 			"name": "CloudShadows",
 			"superclass": "Instance",
-			"tags": ["NotBrowsable"],
+			"tags": ["NotBrowsable","Deprecated"],
 			"members": [
 				{"kind":"property","name":"Cascades","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"DistanceMetres","type":"number","writable":true,"valueType":"float","storage":"field"},

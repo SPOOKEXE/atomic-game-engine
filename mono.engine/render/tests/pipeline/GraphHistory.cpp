@@ -105,6 +105,15 @@ TEST_CASE("command-owned environment generations commit independently", "[render
 	mainGeneration.Commit(&mainCommand);
 	CHECK(mainGeneration.Ready);
 
+	// A later command writes over it: gone for that command, still there for any other.
+	uint8_t laterCommand = 0;
+	mainGeneration.Stage(19, &laterCommand);
+	CHECK(mainGeneration.Matches(19, &laterCommand));
+	CHECK_FALSE(mainGeneration.Matches(17, &laterCommand));
+	CHECK(mainGeneration.Matches(17, &separateCommand));
+	mainGeneration.Discard(&laterCommand);
+	CHECK(mainGeneration.Matches(17, &laterCommand));
+
 	GraphHistoryGeneration failedMain;
 	failedMain.Stage(29, &mainCommand);
 	failedMain.Discard(&mainCommand);

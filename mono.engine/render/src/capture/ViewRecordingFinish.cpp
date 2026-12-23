@@ -6,6 +6,7 @@
 #include "diagnostics/GpuTransfers.hpp"
 #include "pipeline/RenderCounters.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
+#include "weather/DomeCloudShadows.hpp"
 
 #include <engine/assets/Builtin.hpp>
 #include <engine/core/Log.hpp>
@@ -43,6 +44,21 @@ namespace engine::render {
 		  private:
 			graph::NodeRunner &Inner;
 		};
+
+		// Runs only the cloud shadow map out of a world's shared work, for a further
+		// view of the world whose lighting may ask for another map.
+		class CloudShadowRunner final : public graph::NodeRunner {
+		  public:
+			explicit CloudShadowRunner(graph::NodeRunner &inner) : Inner(inner) {}
+
+			bool Run(const graph::RunContext &context) override {
+				static const core::Name MAP("weather-shadow-map");
+				return context.Kind != MAP || Inner.Run(context);
+			}
+
+		  private:
+			graph::NodeRunner &Inner;
+		};
 	}
 
 	const ContextNodeTable<ViewRecording> &ViewRecording::BuiltInNodes() {
@@ -61,6 +77,7 @@ namespace engine::render {
 			table.SelectFamily(RetainedGeometry);
 			RegisterGeometryNodes(table);
 			RegisterFoliageNodes(table);
+			RegisterImpostorNodes(table);
 			RegisterParticleMeshNodes(table);
 			table.SelectFamily(RetainedShading);
 			RegisterShadingNodes(table);
@@ -493,15 +510,30 @@ namespace engine::render {
 			const bool worldSetup = Prepared.Damage.Scene
 										? State->PreparedScopes.NeedsWorld(Prepared.Pipeline, Input.World)
 										: State->BatchShared;
-			dispatched = graph::ExecuteRenderView(
-				Prepared.Pipeline->Graph,
-				Prepared.Pipeline->Projection,
-				runner,
-				State->BatchViewIndex,
-				State->BatchWorldIndex,
-				worldSetup,
-				frameSetup
-			);
+			bool ownShadows = true;
+			if (!worldSetup && Prepared.Damage.Scene &&
+				CloudCastsShadow(Prepared.CurrentLighting.EnvironmentState)) {
+				// The world is ready, but another view's lighting may have planned its map.
+				CloudShadowRunner shadows(runner);
+				ownShadows = graph::ExecuteRenderView(
+					Prepared.Pipeline->Graph,
+					Prepared.Pipeline->Projection,
+					shadows,
+					graph::RunContext::WHOLE_FRAME,
+					State->BatchWorldIndex,
+					true,
+					false
+				);
+			}
+			dispatched = ownShadows && graph::ExecuteRenderView(
+										   Prepared.Pipeline->Graph,
+										   Prepared.Pipeline->Projection,
+										   runner,
+										   State->BatchViewIndex,
+										   State->BatchWorldIndex,
+										   worldSetup,
+										   frameSetup
+									   );
 			State->PreparedScopes.Complete(
 				Prepared.Pipeline, Input.World, dispatched && Prepared.Damage.Scene
 			);

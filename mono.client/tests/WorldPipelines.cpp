@@ -18,6 +18,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <set>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -257,7 +258,16 @@ TEST_CASE("a built-in frame is picked by name unless the game has its own", "[cl
 		Renderer renderer;
 		const Name key = engine::render::WorldPipelineKey(name, 5);
 		CHECK(client::InstallRenderingProfiles({}, renderer, 5, name) == key);
-		CHECK(renderer.Pipelines() == std::vector<Name>{key});
+		// The two heaviest bring the frame their render cameras draw with.
+		std::set<Name> expected{key};
+		if (name == Name("Path Traced") || name == Name("Ray Traced Quality"))
+			expected.insert(
+				engine::render::InnerPipelineKey(
+					key, engine::graph::RecursionSource::Camera, Name("Ray Traced Performance")
+				)
+			);
+		const std::vector<Name> installed = renderer.Pipelines();
+		CHECK(std::set<Name>(installed.begin(), installed.end()) == expected);
 	}
 
 	const Name preset("Ray Traced Quality");

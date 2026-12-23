@@ -1,7 +1,9 @@
 # Impostors plan
 
-**Status: proposed, nothing built.** Checked against `9df30c8b0` and lane world's draft of 2026-12-23 04:10.
-The draft was read, not run. Every number is marked measured, published, calculated or target.
+**Status: decided and built.** The questions at the end were answered on 2026-12-23, and
+[Impostors](../engine/IMPOSTORS.md) says how it works and what it costs. This page keeps the reasons. Where the two differ,
+the guide is right, and "What was built" lists the differences. Numbers below are marked measured, published,
+calculated or target.
 
 ## Goal
 
@@ -98,10 +100,10 @@ four mesh levels. It does not use up a mesh level. An authored `Billboard` textu
 An impostor is chosen when both are true:
 
 1. The coarsest loaded mesh level has fewer pixels a triangle than its target, four by default.
-2. The mesh's sphere is no wider on screen than a tile, 64 pixels.
+2. The mesh's sphere is no wider on screen than 48 pixels. A tile has 64, but leafy crowns look too soft that large.
 
 Example (calculated): 10,000 triangles leave 1,250 at level three. Times four is 5,000 pixels, a 71 pixel square, so
-the 64 pixel limit decides. An authored distance replaces both tests. Size comes from the projection, not the
+the 48 pixel limit decides. An authored distance replaces both tests. Size comes from the projection, not the
 distance, so zoom and orthographic cameras are right. With no atlas yet, the coarsest mesh stays.
 
 - **Plants** keep the draft's path: `foliage-cull.comp` files them on the GPU. It picks by distance times a lens factor,
@@ -258,14 +260,33 @@ Skinned or animated impostors, baked sunlight, a second atlas size, cards an aut
 collision, replication or the server. HLOD cells stay merged meshes, as lane world decided. A cell mesh may use an
 impostor when it is small enough on screen, like any other mesh.
 
-## Decisions for you
+## Decided
 
-| # | Question | Recommended | If not |
-|---|---|---|---|
-| 1 | Six-view cards as a second way of drawing? | No. Octahedral only, with stage 8 as the boxy test. The roadmap line then needs a small edit | About one more stage, and a second shader to keep in every pass above |
-| 2 | On by default? | Yes, but only where automatic LOD is already on. Those worlds will look slightly different far away | A separate switch, off, and most worlds never use it |
-| 3 | Bake on the player's machine, no files? | Yes. No downloads and nothing goes stale | Ship atlases, about 9 MiB each before compression |
-| 4 | 256 MiB of video memory at most? | Yes, 28 different far meshes | 128 MiB holds 12, 512 MiB holds 56 |
+Answered by the user on 2026-12-23.
+
+| # | Question | Answer |
+|---|---|---|
+| 1 | Thin, open shapes that failed stage 1, a bare tree and a lattice tower? | They have no impostor and keep their simplest mesh. A measurement when the atlas is baked decides, not a name or a list |
+| 2 | Six-view cards as a second way of drawing? | No. Octahedral only |
+| 3 | On by default? | Yes, wherever automatic LOD is on |
+| 4 | Bake on the player's machine, no files? | Yes. Nothing is written and nothing is shipped |
+| 5 | Video memory? | 256 MiB at most: 16 far meshes at 16 MiB each. When it is full the one longest unused goes, and its mesh is drawn as its simplest level |
+
+Stage 1 chose 16 by 16 views over the whole sphere with 64 pixel tiles, and one point shared by three views.
+
+## What was built
+
+| Planned | Built | Why |
+|---|---|---|
+| Pages of four meshes, 12 x 12 views each | One set of images a mesh, 16 x 16 views | Stage 1 needed 16 x 16, and 16 meshes are at most 16 draws |
+| Refusal by kind of mesh only | Also by picture: the finished atlas is compared with the mesh from 16 directions between the baked ones, over all of them and in the worst one | Answer 1. The average alone let the lattice tower through |
+| Chosen in `ViewRecordingPack.cpp` | Chosen in `PartImpostors::Select`, when the camera's rows are put in order | The row leaves the camera's list once, and every other pass keeps it |
+| Two more steps towards the shared point | One | The picture is as good, for a third less GPU time |
+| Any mesh past its size | Also only if the view saves 8,192 triangles, unless an author gave a distance | 16 places are few, and an atlas for three crates is a waste |
+| Parts' shadows, mirrors and pictures from the square | They draw the mesh | Those lists are short and the mesh is always there |
+| Glow in a fourth image | A part that glows keeps its mesh | It would cost every other impostor a third more memory |
+| Studio panel with mesh, impostor and difference side by side | Two switches in the viewport, one that tints impostors and one that draws everything as one. The differences are measured by `ImpostorPicture.cpp` | The bake already refuses what looks wrong |
+| Stage 8, a baked box for boxy props | Not built | Answer 2, and a crate passes as it is |
 
 ## Sources
 

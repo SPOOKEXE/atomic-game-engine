@@ -30,6 +30,7 @@ means nothing until the scanner has been shown to bite.
 | `name-id-read` | `Name::FromId(reader.ReadUInt32())`, the same rule on the way back in |
 | `name-id-clean` | `WriteName` and `Text()`. **Must pass** |
 | `public-header` | a header under `include/` that only its own module includes |
+| `suite-id` | a test case in a module's `tests/` with no `TEST_SUITE_ID` |
 | `clean` | one of each done right. `expect` is empty, so it must pass - without it a tool that failed on everything would go green here |
 
 `unity-name` has no fixture here. It reads only `.cpp` files under a `src/`,
@@ -52,7 +53,7 @@ them, and the tool would fail on its own test data.
 - `expect` empty: no open finding of any kind, and exit 0.
 - `expect` non-empty: the phrase appears in the output, **and** the exit status
   agrees with `Gating` - non-zero when the open finding is on `ecs-copy`,
-  `world-pointer` or `name-id`, and zero when it is only on `public-header`,
+  `world-pointer`, `name-id`, `unity-name` or `suite-id`, and zero when it is only on `public-header`,
   which reports and never gates.
 
 That last clause is the one worth keeping. Without it a fixture would pass by

@@ -360,6 +360,12 @@ namespace engine::assets {
 		return Ok;
 	}
 
+	namespace {
+		constexpr std::string_view CELL_EXTENSION = ".acell";
+		// Of the hash in a baked bundle's name, as many as a proxy's file has.
+		constexpr size_t CELL_HASH_DIGITS = 16;
+	}
+
 	std::string CellBundleName(std::string_view world, const std::array<int32_t, 3> &coordinate) {
 		constexpr std::string_view DIGITS = "0123456789ABCDEF";
 		std::string name = "cells/";
@@ -384,10 +390,32 @@ namespace engine::assets {
 		return name;
 	}
 
-	std::string CellBundleBlock(std::string_view name) {
+	std::string BakedCellName(
+		std::string_view world, const std::array<int32_t, 3> &coordinate, const ContentHash &contents
+	) {
+		std::string name = CellBundleName(world, coordinate);
+		name.insert(name.size() - CELL_EXTENSION.size(), "." + contents.ToHex().substr(0, CELL_HASH_DIGITS));
+		return name;
+	}
+
+	std::string CellContentPlace(std::string_view name) {
+		if (!name.starts_with("cells/")) return {};
+		std::string place(name);
+		const size_t dot = name.find_last_of('.');
+		if (dot == std::string_view::npos || dot <= CELL_HASH_DIGITS) return place;
+		const size_t before = dot - CELL_HASH_DIGITS - 1;
+		const std::string_view hash = name.substr(before + 1, CELL_HASH_DIGITS);
+		if (name[before] == '.' && hash.find_first_not_of("0123456789abcdef") == std::string_view::npos)
+			place.erase(before, CELL_HASH_DIGITS + 1);
+		return place;
+	}
+
+	std::string CellBundleBlock(std::string_view bundle) {
+		const std::string whole = CellContentPlace(bundle);
+		std::string_view name = whole;
 		const size_t slash = name.find_last_of('/');
-		if (!name.starts_with("cells/") || !name.ends_with(".acell") || slash < 6) return {};
-		name.remove_suffix(std::string_view(".acell").size());
+		if (!name.ends_with(CELL_EXTENSION) || slash < 6) return {};
+		name.remove_suffix(CELL_EXTENSION.size());
 		std::string_view place = name.substr(slash + 1);
 		if (place.starts_with("group_")) return std::string(name);
 		std::string block(name.substr(0, slash));

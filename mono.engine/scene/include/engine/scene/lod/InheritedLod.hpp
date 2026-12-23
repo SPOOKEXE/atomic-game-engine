@@ -2,7 +2,7 @@
 
 // Which LOD policy reaches a drawable: its own row or its nearest ancestor's.
 //
-// `LODAuto`, `LODSettings` and `LODHider` may sit on any instance. A row on a
+// `LODAuto`, `LODSettings`, `LODHider` and `LODImpostor` may sit on any instance. A row on a
 // `Model`, `Folder` or part applies to every drawable under it until a nearer
 // instance carries its own row of the same type. Each type resolves on its own,
 // so a part can take a model's ratios and keep its own distance floors.
@@ -38,10 +38,12 @@ namespace engine::scene {
 		const LODSettings *Settings = nullptr;
 		// The nearest hider thresholds, or null.
 		const LODHider *Hider = nullptr;
+		// The nearest impostor distance, or null.
+		const LODImpostor *Impostor = nullptr;
 	};
 
-	// Whether the world holds any `LODAuto`, `LODSettings` or `LODHider` row,
-	// which is when the instance tree becomes an input to drawn rows.
+	// Whether the world holds any row of the four inheritable types, which is when the instance tree becomes
+	// an input to drawn rows.
 	bool AnyInheritedLod(ecs::Store &store);
 
 	// Finds the nearest self-or-ancestor row of each inheritable LOD type.

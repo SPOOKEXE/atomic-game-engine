@@ -7,12 +7,13 @@ correct.
 
 ## Set the budget
 
-The client streams texture detail by default. Two options control it:
+The client streams texture detail by default. Two options control it, and a third sets the filtering:
 
 | Option | Default | Effect |
 |---|---|---|
 | `--texture-streaming-mib` | 384 | GPU memory for content textures. 0 keeps every texture whole. |
 | `client::Options::TextureStreamingUploadBytes` | 8 MiB | The most that one frame uploads. |
+| `--texture-anisotropy` | 4 | How many places a material reads along a surface seen at a low angle, 1 to 16. |
 
 A host with its own renderer calls `engine::render::SetTextureStreaming`. Textures whose mip chain is
 larger than the base side (256 pixels) stream. Textures without a mip chain, and small ones, stay whole.
@@ -24,6 +25,22 @@ The budget limits detail, not what a scene must have. These are held even when t
 budget together: textures that do not stream, and the smallest levels of each texture that does, up to
 an eighth of the base side. When `textures.streaming.held_bytes` stays over
 `textures.streaming.budget_bytes`, use a larger budget, or give the textures without mips a mip chain.
+
+## Ground and roads at a low angle
+
+Far ground covers many texels along the view and few across it. Plain filtering uses the larger of the
+two numbers, so the ground becomes blurred. A material instead reads each texture at up to four places
+along the ground and uses the smaller number. A larger `--texture-anisotropy` keeps the ground sharp
+further away and costs more GPU time. 1 is plain filtering.
+
+This is for the textures of materials. The interface, particles and post processing do not use it, and
+a surface with `ResampleMode` set to `Pixelated` stays pixelated. A host with its own renderer calls
+`engine::render::SetTextureAnisotropy`.
+
+The budget needs no change for it. A view asks for a level by depth only, as if each surface faced the
+camera, and that is the level that a read at a low angle uses. Near the edge of a wide picture such a read
+could use a slightly finer one. That is not asked for: it costs up to four times the memory, and the
+picture is the same to within one step of colour.
 
 ## What decides the level
 

@@ -1281,6 +1281,8 @@ namespace engine::render {
 		static const core::Name FOLIAGE("foliage");
 		if (node.Kind == FOLIAGE)
 			return State->Foliage == nullptr || !State->Foliage->Draws(FoliageEye::Camera);
+		static const core::Name IMPOSTORS("impostors");
+		if (node.Kind == IMPOSTORS) return ImpostorsIdle();
 		static const core::Name PARTICLE_MESHES("particle-meshes");
 		if (node.Kind == PARTICLE_MESHES)
 			return Prepared.ParticleCount == 0 || !State->HasMeshParticles(false);

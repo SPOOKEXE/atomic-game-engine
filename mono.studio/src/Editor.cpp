@@ -3882,6 +3882,7 @@ namespace studio {
 			// renderer's state and the renderer is shared: a preview render or
 			// another panel would otherwise inherit whatever the last click left.
 			Renderer.SetUntextured(ShowColliders && ColliderHideTextures);
+			Renderer.SetImpostorView(TintImpostors, ForceImpostors);
 		}
 
 		// Before the panel's own frame, which shows the pictures. An authority
