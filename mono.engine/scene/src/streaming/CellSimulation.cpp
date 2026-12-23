@@ -1,3 +1,4 @@
+#include "Births.hpp"
 #include "ShardSets.hpp"
 #include "ShardTables.hpp"
 
@@ -18,6 +19,7 @@
 #include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/scene/streaming/PortalInterest.hpp>
+#include <engine/scene/streaming/ShardBirths.hpp>
 #include <engine/scene/streaming/ShardGhosts.hpp>
 #include <engine/scene/streaming/ShardPassenger.hpp>
 #include <engine/scene/streaming/StreamingLeases.hpp>
@@ -495,7 +497,15 @@ namespace engine::scene {
 				// Where the clients of each set can go: one more than the shard, or nowhere.
 				constexpr uint32_t ANYWHERE = std::numeric_limits<uint32_t>::max();
 				std::vector<uint32_t> ready(Subtrees.Subtrees.size(), ANYWHERE);
+				// A character on its way to where it will first stand rests, and a player
+				// who came to the home shard for it does not wait for the client.
+				std::vector<uint8_t> unborn(Subtrees.Subtrees.size(), 0);
+				std::vector<uint8_t> goes(Subtrees.Subtrees.size(), 0);
 				EachPlayedSubtree([&](size_t at, Entity player) {
+					if (const auto *birth = Store.Get<ShardBirth>(player)) {
+						unborn[Subtrees.Subtrees[at].Set] = 1;
+						if (birth->At == ShardBirth::Stage::Passing) return;
+					}
 					const auto *passenger = Store.Get<ShardPassenger>(player);
 					const uint32_t follows = passenger == nullptr ? 0 : passenger->ReadyFor;
 					uint32_t &all = ready[Subtrees.Subtrees[at].Set];
@@ -520,6 +530,8 @@ namespace engine::scene {
 							runs[set] = 0;
 						continue;
 					}
+					goes[set] = 1;
+					if (unborn[set] != 0) runs[set] = 0;
 					if (ready[set] != ANYWHERE && ready[set] != *to + 1) {
 						runs[set] = 0;
 						continue;
@@ -544,6 +556,13 @@ namespace engine::scene {
 				Subtrees.Leaving = std::move(leaving);
 				for (size_t set = 0; set < runs.size(); set++)
 					if (foreign[set] != 0 && led[set] == 0) runs[set] = 0;
+				std::vector<Entity> born;
+				EachPlayedSubtree([&](size_t at, Entity player) {
+					if (goes[Subtrees.Subtrees[at].Set] == 0 && Store.Has<ShardBirth>(player))
+						born.push_back(player);
+				});
+				for (const Entity player : born)
+					EndBirth(Store, player);
 			}
 
 			bool Runs(const CellCoordinate &cell) const {
@@ -1358,14 +1377,16 @@ namespace engine::scene {
 			store.Each<const JointInstance>([&](Entity row, const JointInstance &weld) {
 				if (weld.Enabled) look(row, weld.Part0, weld.Part1);
 			});
-			if (whole)
+			if (whole) {
 				out.push_back(std::move(set));
-			else
+			} else {
+				KeepsBirths(store, set);
 				ENGINE_WARN_EVERY(
 					10.0,
 					"'{}' is joined to something that stays, so it stops at the border of its shard",
 					store.InstanceNameOf(outside.Root).Text()
 				);
+			}
 		}
 		*store.ResourceMutable<SimulatedSubtrees>() = std::move(subtrees);
 	}
@@ -1384,6 +1405,26 @@ namespace engine::scene {
 			store.Remove<Suspended>(row);
 	}
 
+	namespace {
+		// Whether a player has a body no step has seen, so it runs or rests from its first
+		// tick on.
+		bool HasNewBody(const ecs::Store &store) {
+			const auto *subtrees = store.Resource<SimulatedSubtrees>();
+			if (subtrees == nullptr) return false;
+			bool isNew = false;
+			CellStep::EachPlayer(store, [&](Entity player) {
+				const Entity root = StreamedRootOf(store, CharacterOf(store, player));
+				isNew = isNew || (root != NULL_ENTITY &&
+								  !std::ranges::binary_search(
+									  subtrees->Subtrees, root.Id, {}, [](const SimulatedSubtree &subtree) {
+										  return subtree.Root.Id;
+									  }
+								  ));
+			});
+			return isNew;
+		}
+	}
+
 	void StepCellSimulation(ecs::Store &store, const CellSimulationHost &host) {
 		const bool active = store.HasResource<CellActivities>();
 		const auto *row = store.Get<StreamingSettings>(WorldStreamingServiceOf(store));
@@ -1392,7 +1433,9 @@ namespace engine::scene {
 			return;
 		// A shard that was just opened closes its borders at once.
 		const bool sharded = store.HasResource<WorldShard>();
-		if (store.Time().Tick % CELL_SIMULATION_INTERVAL != 0 && (active || !sharded)) return;
+		if (store.Time().Tick % CELL_SIMULATION_INTERVAL != 0 && (active || !sharded) &&
+			!(sharded && HasNewBody(store)))
+			return;
 		ExpireStreamingLeases(store);
 		ENGINE_PROFILE_CAT("scene.StepCellSimulation", core::ProfileCategory::ECS);
 

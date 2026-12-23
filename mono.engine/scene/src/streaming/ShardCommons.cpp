@@ -85,8 +85,6 @@ namespace engine::scene {
 			// By handle.
 			std::vector<uint64_t> Passing;
 			uint32_t HandingOver = 0;
-			// Who waits to be sent to the shard of their spawn, by handle. Never saved.
-			std::vector<uint64_t> Held;
 		};
 
 		uint32_t IndexOf(Entity row) {
@@ -142,7 +140,7 @@ namespace engine::scene {
 			Entity top = row;
 			bool played = false;
 			for (Entity at = row; at != NULL_ENTITY; at = store.ParentOf(at)) {
-				if (!MayBeCommon(store, at) || IsHeldForSpawn(store, at)) return false;
+				if (!MayBeCommon(store, at)) return false;
 				played = played || IsPlayer(store, at);
 				top = at;
 			}
@@ -404,26 +402,6 @@ namespace engine::scene {
 	bool WasPlaying(const ecs::Store &store, Entity player) {
 		const auto *players = store.Resource<ShardPlayers>();
 		return players != nullptr && std::ranges::binary_search(players->Passing, player.Id);
-	}
-
-	void HoldForSpawn(ecs::Store &store, Entity player) {
-		std::vector<uint64_t> &held = PlayersIn(store).Held;
-		std::erase_if(held, [&](uint64_t handle) { return !store.Alive(Entity{handle}); });
-		if (IsPlayer(store, player) && !IsHeldForSpawn(store, player)) held.push_back(player.Id);
-	}
-
-	bool IsHeldForSpawn(const ecs::Store &store, Entity player) {
-		const auto *players = store.Resource<ShardPlayers>();
-		return players != nullptr && std::ranges::find(players->Held, player.Id) != players->Held.end();
-	}
-
-	void ReleaseHeld(ecs::Store &store, Entity player) {
-		if (!IsHeldForSpawn(store, player)) return;
-		const Entity players = store.ParentOf(player);
-		// Put in again, so whoever listens hears of a player who joins now.
-		(void)store.SetParent(player, NULL_ENTITY);
-		std::erase(PlayersIn(store).Held, player.Id);
-		(void)store.SetParent(player, players);
 	}
 
 	bool IsHandingOver(const ecs::Store &store) {

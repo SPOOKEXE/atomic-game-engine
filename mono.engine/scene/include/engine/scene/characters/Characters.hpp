@@ -488,10 +488,9 @@ namespace engine::scene {
 
 	// The same, standing them wherever `FindSpawn` says for *them*.
 	//
-	// In a split world that place may be another shard's. The character is made here
-	// all the same and goes over with its player, as from any walk over the border.
-	// Null for one who has not come in yet, whom the host sends there. See
-	// `HoldForSpawn`.
+	// In a split world the home shard makes it. In any other shard this takes the
+	// body the player has, sends them there and is null. See
+	// `streaming/ShardBirths.hpp`.
 	//
 	// **The player is handed to `FindSpawn`, so a side decides where they
 	// appear** - see the two-argument overload of that function.

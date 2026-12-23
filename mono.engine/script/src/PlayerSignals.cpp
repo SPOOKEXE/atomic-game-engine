@@ -45,13 +45,11 @@ namespace engine::script {
 	}
 
 	bool HasPlayerJoined(const ecs::Store &store, ecs::Entity container, ecs::Entity instance) {
-		return IsPlayerOfService(store, container, instance) && !scene::WasPlaying(store, instance) &&
-			   !scene::IsHeldForSpawn(store, instance);
+		return IsPlayerOfService(store, container, instance) && !scene::WasPlaying(store, instance);
 	}
 
 	bool IsPlayerLeaving(const ecs::Store &store, ecs::Entity container, ecs::Entity instance) {
-		return IsPlayerOfService(store, container, instance) && !scene::IsHandingOver(store) &&
-			   !scene::IsHeldForSpawn(store, instance);
+		return IsPlayerOfService(store, container, instance) && !scene::IsHandingOver(store);
 	}
 
 	ecs::Entity PlayerLosingCharacter(const ecs::Store &store, ecs::Entity container, ecs::Entity instance) {

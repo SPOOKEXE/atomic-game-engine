@@ -1,3 +1,4 @@
+#include "../streaming/Births.hpp"
 #include "CharacterDressing.hpp"
 #include "IntentLease.hpp"
 
@@ -22,7 +23,7 @@
 #include <engine/scene/meshes/Skinning.hpp>
 #include <engine/scene/portals/BodyIdentity.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
-#include <engine/scene/streaming/ShardCommons.hpp>
+#include <engine/scene/streaming/ShardBirths.hpp>
 #include <engine/scene/streaming/ShardGhosts.hpp>
 #include <engine/scene/streaming/StreamingRegions.hpp>
 #include <engine/scene/streaming/WorldShard.hpp>
@@ -610,8 +611,14 @@ namespace engine::scene {
 		// **The player is passed, which is what makes a team decide where you
 		// appear.** Without it a side is a coloured label - the exact objection
 		// `docs/DEFERRED.md` D00119 held `Player.Team` back for.
-		if (IsHeldForSpawn(store, player) && SpawnShardOf(store, player).IsValid()) return ecs::NULL_ENTITY;
-		return LoadCharacter(store, player, FindSpawn(store, player));
+		if (LeaveForBirth(store, player)) return ecs::NULL_ENTITY;
+		const ecs::Entity model = LoadCharacter(store, player, FindSpawn(store, player));
+		WasBorn(store, player, model);
+		return model;
+	}
+
+	void NoteCharacterAdded(ecs::Store &store, ecs::Entity player, ecs::Entity model) {
+		RecordCharacterChange(store, player, model, CharacterChangeKind::Added);
 	}
 
 	bool RemoveCharacter(ecs::Store &store, ecs::Entity player) {
@@ -855,11 +862,25 @@ namespace engine::scene {
 		std::vector<ecs::Entity> clearing;
 		std::vector<std::pair<ecs::Entity, uint64_t>> scheduling;
 		std::vector<ecs::Entity> loading;
+		std::vector<ecs::Entity> leaving;
+		std::vector<ecs::Entity> lost;
 
 		store.EachChild(players, [&](ecs::Entity player) {
-			// The shard that has a player gives them their body.
 			if (!store.IsA(player, playerClass) || IsGhost(store, player)) {
 				return;
+			}
+			if (const auto *birth = store.Get<ShardBirth>(player)) {
+				if (IsBornHere(store, player)) {
+					loading.push_back(player);
+					return;
+				}
+				if (birth->At == ShardBirth::Stage::Wanted) {
+					// Asked for by a script while they still had one.
+					if (CharacterOf(store, player) != ecs::NULL_ENTITY) leaving.push_back(player);
+					return;
+				}
+				// A script took it away before it stood anywhere.
+				if (CharacterOf(store, player) == ecs::NULL_ENTITY) lost.push_back(player);
 			}
 
 			// **A live body is not enough any more - it has to be a *living*
@@ -896,6 +917,12 @@ namespace engine::scene {
 		for (const ecs::Entity player : clearing) {
 			store.Remove<PlayerRespawn>(player);
 		}
+		for (const ecs::Entity player : leaving) {
+			(void)LeaveForBirth(store, player);
+		}
+		for (const ecs::Entity player : lost) {
+			EndBirth(store, player);
+		}
 		for (const auto &[player, due] : scheduling) {
 			store.Set(player, PlayerRespawn{due});
 		}
@@ -908,9 +935,7 @@ namespace engine::scene {
 			// null, and without this the player would be handed a fresh deadline
 			// on the very next pass and try again a respawn later, which is the
 			// behaviour a game would want anyway.
-			//
-			// One who is held keeps it, as the host sends them to their spawn.
-			if (IsHeldForSpawn(store, player) && SpawnShardOf(store, player).IsValid()) continue;
+			if (LeaveForBirth(store, player)) continue;
 			store.Remove<PlayerRespawn>(player);
 
 			if (LoadCharacter(store, player) == ecs::NULL_ENTITY) {

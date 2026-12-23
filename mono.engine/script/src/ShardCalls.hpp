@@ -75,6 +75,11 @@ namespace engine::script {
 	// shard does anything here.
 	void JoinFarPlayers(ecs::Store &store);
 
+	// Asks the shard that has a player to send them for their next character.
+	//
+	// @return False for a player who is not in another shard.
+	bool AskForCharacter(ecs::Store &store, ecs::Entity player);
+
 	// Sends what a client of this shard said to the other shards.
 	//
 	// @return False in a world that is not split.

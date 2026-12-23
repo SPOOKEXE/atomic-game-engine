@@ -42,17 +42,6 @@ namespace engine::scene {
 	// among them has not left the world.
 	bool IsHandingOver(const ecs::Store &store);
 
-	// Says that a player is in this shard only until they are sent to the one of their
-	// spawn. No script and no other shard is told of them, because that shard makes the
-	// player who joins.
-	void HoldForSpawn(ecs::Store &store, ecs::Entity player);
-
-	// Whether a player waits to be sent on.
-	bool IsHeldForSpawn(const ecs::Store &store, ecs::Entity player);
-
-	// Lets a player who waited join this shard, because the spawn is here by now.
-	void ReleaseHeld(ecs::Store &store, ecs::Entity player);
-
 	// Called by `RegisterStreamingComponents`.
 	void RegisterShardCommonComponents();
 }

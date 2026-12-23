@@ -244,6 +244,10 @@ another world.
 - What is outside cells belongs to the home shard and is a ghost in the others (`ShardCommons`). A service is not marked:
   ask `IsHomeService` before you write a property of one. `WasPlaying` and `IsHandingOver` tell a crossing from a join or
   a leave.
+- A tag mask and a collision group are numbers of one store. What leaves a store goes through `ShelveNamed` and
+  `UnshelveNamed` (`ShardTables.hpp`), which carry the names.
+- Only the home shard makes a character for a player who spawns. Give one with `LoadCharacter(store, player)`, which sends
+  the player there from any other shard, and expect null.
 
 ## Virtual devices and automation
 

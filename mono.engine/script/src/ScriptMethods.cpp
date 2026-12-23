@@ -61,6 +61,7 @@
 #include "MeshDeformMethods.hpp"
 #include "MeshTrackerMethods.hpp"
 #include "MotionMethods.hpp"
+#include "ShardCalls.hpp"
 #include "SoundMethods.hpp"
 #include "StreamingMethods.hpp"
 #include "ToolMethods.hpp"
@@ -110,7 +111,6 @@
 #include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
-#include <engine/scene/streaming/ShardCommons.hpp>
 #include <engine/script/DataModel.hpp>
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/LocalizationService.hpp>
@@ -370,7 +370,7 @@ namespace engine::script {
 
 			std::vector<ecs::Entity> players;
 			store.EachChild(call.Subject(), [&](ecs::Entity child) {
-				if (store.IsA(child, player) && !scene::IsHeldForSpawn(store, child)) {
+				if (store.IsA(child, player)) {
 					players.push_back(child);
 				}
 			});
@@ -416,6 +416,10 @@ namespace engine::script {
 			// is reading `player.Character` on the next line and hoping the
 			// assignment has landed - and a caller ignoring the answer reads
 			// exactly as Roblox's does.
+			//
+			// Null in a split world when another shard has the player or makes the
+			// character. It comes some ticks later, and `CharacterAdded` says so.
+			if (AskForCharacter(call.World(), call.Subject())) return call.ReturnInstance(ecs::NULL_ENTITY);
 			const Entity character = scene::LoadCharacter(call.World(), call.Subject());
 			if (character != ecs::NULL_ENTITY) {
 				(void)ResetPlayerGui(call.World(), call.Subject());

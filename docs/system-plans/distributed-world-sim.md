@@ -356,9 +356,9 @@ made at run time.
 - **A server that listens serves one shard**, so with `--listen` every shard but the
   home shard has to be a `--remote-world`. It is refused at start otherwise.
 - **Players go to their spawn.** A client dials the driver as before and joins the home
-  shard. If the spawn is in a cell of another shard, no body is made. The player is sent
-  to that shard's host with the handoff `TeleportService` uses. Until that shard has a
-  host the player waits, and is tried again every tick.
+  shard. This slice sent the player on by the handoff `TeleportService` uses. Since 5a the
+  home shard makes the character and both cross, as any body does (see "Births" there), and
+  the handoff is gone. Until that shard has a host the character stands still.
 - **When the host dies** the client returns to the driver and is sent on once the shard
   runs again.
 - **Two seconds without Begin** and a host lets its clients go. It serves new ones after
@@ -500,8 +500,14 @@ until then. So a floor may be cut exactly at the border, which 2b could not do.
 - **`Players` lists everybody.** A player in another shard is a copy a script may read.
   `PlayerAdded` and `PlayerRemoving` fire once for a join and a leave, in every shard, and
   never for a crossing. The shard a player leaves keeps a copy of the row in the same tick,
-  so nobody's list misses them. Who dials the home shard and has their spawn in another
-  one is no player until they are there, so that is one join too.
+  so nobody's list misses them.
+- **Births.** The home shard makes every character, because the scripts that dress one run
+  there. A player of another shard who is to have a body goes home alone, in the set 2a
+  hands over. `CharacterAdded` runs there in the tick the character is made, and then both go
+  to the shard of the spawn, which is often the one they came from. The character rests until
+  it stands there, and its own scripts start there. The shard that serves the client keeps
+  it all the while and sends it on only when the spawn is in a third shard. A few ticks pass
+  between the old body and the new one.
 - **Services** are the same instance everywhere. Their properties belong to the home shard,
   and so do those of `Workspace`.
 - **Tags go by name.** A mask is bits of one shard's `TagTable`, and each shard gives a new
@@ -535,12 +541,19 @@ What a script author meets:
 - A script cannot put an instance in a player who is in another shard. It raises. Keep what
   a game stores for each player in a folder of its own, outside cells.
 - A player who dies and spawns in another shard stays the same `Player`, with all they
-  have. The shard that has them makes the next character on the pad, where it stands still
-  until it goes over with its player as from any walk. The client gets ready during
-  `RespawnTime`. Only the first join goes by the way of 1b.
-- `CharacterAdded` is heard in the shard that makes the character, and in no other. A
-  script outside cells runs in the home shard, so it misses those made elsewhere. What has
-  to run for each character belongs in a `Script` in `StarterCharacterScripts`.
+  have. The client gets ready during `RespawnTime`.
+- `CharacterAdded` is heard by scripts outside cells for every character, and by scripts in
+  cells for those that stand in their shard. **Set up a character before the first wait.**
+  After it the character may be in another shard, and a script that writes it is told so.
+  What goes on for as long as the character lives belongs in a `Script` in
+  `StarterCharacterScripts`, which goes where it goes.
+- `LoadCharacter` gives nil when another shard has the player or makes the character. It
+  comes some ticks later, with `CharacterAdded`.
+- What a script ties to a new character goes to its shard with it, an anchored part too. A
+  character tied to a part in no cell cannot go. It stands at its spawn in the home shard
+  and a line in the log says why.
+- A player with more than 4,096 instances or 512 KB in them cannot change shard. The shard
+  that has them makes their characters, and the home shard's `CharacterAdded` misses those.
 - A shard knows the enabled spawns the world was loaded with, of all shards. What a script
   changes of one, or makes, is known only where that spawn is.
 - A `BindableEvent` stays in its shard.

@@ -33,8 +33,11 @@ namespace server {
 			// Copied from the player, who is not here to ask once it has gone.
 			engine::game::ShardFollowToken Token{};
 			uint32_t ReadyFor = 0;
-			// Its player is sealed. It is sent nothing, or it would see itself go.
+			// Its player is sealed, or at the home shard for a character. It is sent nothing,
+			// or it would see itself go.
 			bool Passing = false;
+			// The shard its player has gone to.
+			uint32_t GoneTo = 0;
 			// When its player had gone, or zero.
 			double LeftAt = 0.0;
 			// The shard its next body will stand in, asked from time to time while it

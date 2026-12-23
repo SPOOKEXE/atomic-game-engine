@@ -2984,6 +2984,10 @@ namespace engine::scene {
 		 "On a `Player` in a shard: the secret its client claims it with in the next shard, whether the "
 		 "client can go there yet, and the last input it had. Saved and never sent.",
 		 true},
+		{"scene.ShardBirth",
+		 "On a `Player` of a distributed world from the end of one character until the next one stands: how "
+		 "far the way over the home shard is, which makes it. Saved and never sent to a client.",
+		 true},
 		{"scene.ShardGhost",
 		 "On every instance of a copy that a shard holds of what is past its border: the shard that has "
 		 "the real one. Saved and never sent."},

@@ -48,7 +48,9 @@ namespace engine::script {
 		}
 		if (!scene::IsGhost(store, instance)) return {};
 		// Beside `Get`, `Find` and the like. `Clone` makes something of this shard's own.
-		constexpr std::array<std::string_view, 15> READS{
+		// `LoadCharacter` asks the shard that has the player.
+		constexpr std::array<std::string_view, 16> READS{
+			"LoadCharacter",
 			"WaitForChild",
 			"Clone",
 			"To",

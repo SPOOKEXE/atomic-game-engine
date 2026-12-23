@@ -105,8 +105,6 @@ namespace engine::script {
 		// The `TeleportOptions` this came from, or null. Handed back with a
 		// failure so a script can retry the same call.
 		ecs::Entity Options;
-		// `Place` is another shard of this world. The engine sets it and no script.
-		bool Shard = false;
 	};
 
 	// The server a group was sent to.
@@ -334,13 +332,6 @@ namespace engine::script {
 		const ScriptValue *data,
 		TeleportRefusal &refusal
 	);
-
-	// Sends a player whose spawn is another shard's to that shard, with the teleport
-	// data they came with. See `scene::SpawnShardOf`.
-	//
-	// @param refusal Set when they could not be sent.
-	// @return Whether they are on their way.
-	bool SendToSpawnShard(ecs::Store &store, ecs::Entity player, TeleportRefusal &refusal);
 
 	// Whether a player has an unsettled teleport.
 	bool IsTeleporting(const ecs::Store &store, ecs::Entity player);

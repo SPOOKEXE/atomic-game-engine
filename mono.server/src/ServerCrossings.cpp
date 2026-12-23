@@ -11,7 +11,8 @@
 #include <engine/game/ShardFollow.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Characters.hpp>
-#include <engine/scene/streaming/ShardCommons.hpp>
+#include <engine/scene/streaming/ShardBirths.hpp>
+#include <engine/scene/streaming/ShardGhosts.hpp>
 #include <engine/scene/streaming/ShardPassenger.hpp>
 #include <engine/scene/streaming/WorldShard.hpp>
 
@@ -121,12 +122,20 @@ namespace server {
 					traveller.Client = client;
 				}
 				if (!scene::IsHere(store, occupant.Instance)) {
-					// One that was ready and is neither here nor on its way is there. A script
-					// that destroyed it instead is found out when the claim is refused.
-					if (scene::IsSealed(store, occupant.Instance))
+					// One that is neither here nor on its way is there. A script that destroyed
+					// it instead is found out when the claim is refused. One who is at the home
+					// shard for a character may well be back.
+					const auto *copy = store.Get<scene::ShardGhost>(occupant.Instance);
+					if (scene::IsSealed(store, occupant.Instance) ||
+						scene::IsBeingBorn(store, occupant.Instance)) {
 						traveller.Passing = true;
-					else if (traveller.Passing || traveller.ReadyFor != 0)
+					} else if (copy != nullptr || traveller.Passing || traveller.ReadyFor != 0) {
+						traveller.Passing = true;
+						traveller.GoneTo = copy != nullptr			 ? copy->Owner
+										   : traveller.ReadyFor == 0 ? 0
+																	 : traveller.ReadyFor - 1;
 						gone.push_back(index);
+					}
 					continue;
 				}
 				traveller.Passing = false;
@@ -145,10 +154,9 @@ namespace server {
 				std::vector<uint32_t> near;
 				if (ViewpointOf(client, at))
 					near = scene::ShardsNear(store, at, game::SHARD_APPROACH_DISTANCE);
-				// The next body is made here and goes over with its player. The client
-				// has the time it waits for one to get ready.
-				if (store.Has<scene::PlayerRespawn>(occupant.Instance) &&
-					!scene::IsHeldForSpawn(store, occupant.Instance)) {
+				// The client gets ready for the shard of its next body in the time it waits
+				// for one.
+				if (store.Has<scene::PlayerRespawn>(occupant.Instance)) {
 					traveller.SpawnUntil = nowSeconds + SPAWN_KEEP_SECONDS;
 					if (nowSeconds >= traveller.SpawnAskAt) {
 						traveller.SpawnAskAt = nowSeconds + SPAWN_ASK_SECONDS;
@@ -211,9 +219,20 @@ namespace server {
 
 		for (const uint32_t index : gone) {
 			ShardClients::Traveller &traveller = Following->Travellers[index];
+			const std::string world(Split->NameOf(traveller.GoneTo).Text());
+			// It may have to go where it was never told of, as when its team changed while it
+			// waited for a body. It is told the way first then.
+			if (AskForRoute(world, nowSeconds)) {
+				game::ShardFollowMessage route = Following->Routes[world].Message;
+				route.Token = traveller.Token;
+				if (!Replication->SendTo(traveller.Client, game::EncodeShardFollow(route), nowSeconds))
+					continue;
+			} else if (!traveller.ToldAt.contains(traveller.GoneTo)) {
+				continue;
+			}
 			game::ShardFollowMessage crossed;
 			crossed.Kind = game::ShardFollowKind::Crossed;
-			crossed.World = Split->NameOf(traveller.ReadyFor == 0 ? 0 : traveller.ReadyFor - 1).Text();
+			crossed.World = world;
 			crossed.Token = traveller.Token;
 			// The player is over there with all it had, so nothing is destroyed here.
 			if (!Replication->SendTo(traveller.Client, game::EncodeShardFollow(crossed), nowSeconds))

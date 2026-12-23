@@ -7,7 +7,9 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Chat.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/streaming/ShardBirths.hpp>
 #include <engine/scene/streaming/ShardGhosts.hpp>
+#include <engine/scene/streaming/ShardPassenger.hpp>
 #include <engine/scene/streaming/WorldShard.hpp>
 #include <engine/script/RemoteEvent.hpp>
 #include <engine/script/ShardRemotes.hpp>
@@ -27,7 +29,7 @@ namespace engine::script {
 		namespace limits = shard_remote_limits;
 
 		constexpr std::string_view CHANNEL = "script.remotes";
-		constexpr uint8_t CALLS_VERSION = 2;
+		constexpr uint8_t CALLS_VERSION = 3;
 		constexpr uint32_t EVERY_SHARD = 0xFFFF'FFFFu;
 		// The header of a user-lane envelope and the most one may carry.
 		constexpr size_t MESSAGE_BYTES = REMOTE_EVENT_MAXIMUM_PUSH_BYTES + 64;
@@ -35,7 +37,7 @@ namespace engine::script {
 		// Ticks between two looks at who is not in every channel yet.
 		constexpr uint64_t JOIN_INTERVAL = 30;
 
-		enum class CallKind : uint8_t { Remote, ChatSend, ChatDelivery };
+		enum class CallKind : uint8_t { Remote, ChatSend, ChatDelivery, Character };
 
 		struct ShardCall {
 			uint64_t Sequence = 0;
@@ -175,10 +177,11 @@ namespace engine::script {
 					(call.Target != EVERY_SHARD && call.Target >= shard.Table.ShardCount()) ||
 					// Only the home shard speaks for others.
 					(from != 0 && call.Origin != from) || ecs::Store::IsPredicted(call.Player) ||
-					kind > static_cast<uint8_t>(CallKind::ChatDelivery) ||
+					kind > static_cast<uint8_t>(CallKind::Character) ||
 					// It alone decides about text chat.
 					(call.Kind == CallKind::ChatSend && call.Target != 0) ||
-					(call.Kind == CallKind::ChatDelivery && call.Target == EVERY_SHARD))
+					(call.Kind == CallKind::ChatDelivery && call.Target == EVERY_SHARD) ||
+					(call.Kind == CallKind::Character && (call.Target == EVERY_SHARD || size != 0)))
 					return std::nullopt;
 				const auto bytes = payload.subspan(reader.Position(), size);
 				call.Message.assign(bytes.begin(), bytes.end());
@@ -229,7 +232,11 @@ namespace engine::script {
 				if (call.Sequence <= heard.Sequence) continue;
 				heard.Sequence = call.Sequence;
 				if (shard->IsHome()) Send(store, *shard, call);
-				if (call.Kind != CallKind::Remote)
+				if (call.Kind == CallKind::Character) {
+					if (call.Target != shard->Shard) continue;
+					// They may have gone on since.
+					if (!AskForCharacter(store, call.Player)) scene::WantCharacter(store, call.Player);
+				} else if (call.Kind != CallKind::Remote)
 					TakeChatCall(store, *shard, call);
 				else if (call.Target == EVERY_SHARD)
 					(void)AcceptShardRequest(store, call.Message, call.Player);
@@ -280,6 +287,14 @@ namespace engine::script {
 		if (shard == nullptr || shard->IsHome()) return false;
 		ShardCall call{0, shard->Shard, 0, player, EncodeShardChatSend(channel, text), CallKind::ChatSend};
 		Send(store, *shard, call);
+		return true;
+	}
+
+	bool AskForCharacter(ecs::Store &store, Entity player) {
+		const auto *shard = store.Resource<scene::WorldShard>();
+		const auto *ghost = store.Get<scene::ShardGhost>(player);
+		if (shard == nullptr || ghost == nullptr || !store.IsA(player, scene::PlayerClass())) return false;
+		Send(store, *shard, {0, shard->Shard, ghost->Owner, player, {}, CallKind::Character});
 		return true;
 	}
 

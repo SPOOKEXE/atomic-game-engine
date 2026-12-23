@@ -1,3 +1,4 @@
+#include "Births.hpp"
 #include "CommonRows.hpp"
 #include "ShardSets.hpp"
 #include "ShardTables.hpp"
@@ -107,6 +108,7 @@ namespace engine::scene {
 		namespace crossing_limits = world::shard_transfer_limits;
 		if (!store.HasResource<WorldShard>()) return;
 		std::vector<LeavingSet> sets;
+		TakeUnborn(store, crossing_limits::OFFERS, sets);
 		TakeLeavingSets(store, crossing_limits::OFFERS, sets);
 		if (sets.empty()) return;
 		ENGINE_PROFILE_CAT("scene.SealLeavingSets", core::ProfileCategory::ECS);
@@ -148,6 +150,7 @@ namespace engine::scene {
 				std::vector<Entity> roots;
 				if (!UnshelveNamed(store, reader, roots)) ENGINE_ERROR("shard: a set was lost at the border");
 			}
+			KeepsBirths(store, set);
 			core::Metrics::Count("shard.crossings.refused", 1.0);
 			ENGINE_WARN_EVERY(
 				10.0,
