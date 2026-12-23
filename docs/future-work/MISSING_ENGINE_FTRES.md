@@ -443,7 +443,8 @@ for transparent receivers, mirrors, portals, moving parts and characters in the
 
 Mesh particles and coordinated events are built: `ParticleEmitter.Mesh`, and
 `VisualEffect` with its `EffectEvent` rows and Studio's Effect Timeline. See
-[Effects](../engine/EFFECTS.md).
+[Effects](../engine/EFFECTS.md). `ParticleEmitter2D` does the same for the
+[interface](../engine/INTERFACE_PARTICLES.md).
 
 What remains is authoring by graph, which the plan describes. Unity's
 [VFX Graph](https://docs.unity3d.com/Packages/com.unity.visualeffectgraph@17.0/manual/index.html)

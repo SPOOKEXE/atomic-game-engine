@@ -57,6 +57,9 @@ state until v0.19.
 | `effects.EffectPlayback` | 32 | 8 | yes | . | . | . | yes | Whether a visual effect plays and since which tick, sent so that every machine sees the same one. |
 | `effects.EffectRuns` | 168 | 8 | yes | . | . | . | yes | Per-world singleton of what each playing effect has reached on this machine, the particles it follows and the lights it holds on. |
 | `effects.EmitterSlot` | 12 | 4 | yes | . | . | . | yes | Which row of the particle pool's block table an emitter owns, kept on the emitter's own row so the per-frame passes read a column instead of a hash map. |
+| `effects.InterfaceEmitter` | 52 | 4 | yes | . | . | . | . | Makes an emitter one of the interface's: its box in the parent element, the shape and direction particles leave it in, their acceleration in pixels and how they blend. |
+| `effects.InterfaceEmitterSlot` | 16 | 4 | yes | . | yes | . | yes | What one machine has going for a 2D emitter: its block in the pool and the burst it was asked for. |
+| `effects.InterfaceParticles` | 624 | 8 | yes | . | . | . | yes | Per-world singleton pool of the interface's particles, stepped where the interface is compiled. |
 | `effects.ParticleEmitter` | 1300 | 4 | yes | . | yes | . | . | The authored settings of one particle emitter: size, colour, transparency and squash over a particle's life, the spawn shape and rate, and the material and flipbook facts. |
 | `effects.ParticleMesh` | 40 | 4 | yes | . | . | . | . | Makes an emitter's particles solid meshes: the near and far mesh and their distances, the axis they turn about, roughness, metalness and whether they cast shadows. |
 | `effects.ParticleSystem` | 528 | 8 | yes | . | . | . | yes | Per-world singleton particle pool: the particle slots a step writes, the per-emitter blocks, the free lists that hand slots and blocks out, and last step's statistics. |
@@ -134,6 +137,7 @@ state until v0.19.
 | `gui.Padding` | 32 | 4 | yes | yes | . | . | . | `UIPadding`: space held back inside the parent element on each of its four edges before its children are placed. |
 | `gui.PageLayout` | 32 | 8 | yes | yes | . | . | . | `UIPageLayout`: shows one of the parent's children at a time and slides the rest aside, with a tween time, easing curve and circular wrap. |
 | `gui.PageMotion` | 32 | 8 | yes | . | . | . | yes | Engine state for a sliding `UIPageLayout`: which pages it is between, when the slide began, and how far along the eased curve it is. |
+| `gui.ParticleLayer` | 4 | 4 | yes | yes | . | . | . | Where the particles of a `ParticleEmitter2D` paint among the elements that share its parent. |
 | `gui.Picture` | 92 | 4 | yes | . | yes | . | . | The image an `ImageLabel` or `ImageButton` shows: the asset name, tint, scale mode, slice and tile settings, and the hover and pressed swaps. |
 | `gui.PlayerGuiTemplateOrigin` | 4 | 4 | yes | . | . | . | yes | Stable path from a StarterGui template, used to reconnect a retained local collector when the server replaces its source rows. |
 | `gui.PointerInteraction` | 16 | 8 | yes | . | . | . | . | The element the local viewer's pointer is over and the one it holds, read by `GuiState`. |
@@ -267,7 +271,7 @@ state until v0.19.
 | `scene.ClothSeam` | 24 | 8 | yes | yes | . | . | . | Joins an edge of one ClothLattice to an edge of another, pulling them together or keeping their gap, with its own elasticity. |
 | `scene.ClothStrand` | 836 | 4 | yes | yes | . | . | . | A thread, strap, cable or fringe under a part or bone: up to 64 points in the parent's frame, how many lead points it holds, radius, bending, angle limit, mass, wind, damping, tear stretch and how it draws. Its particles live in the deform runtime. |
 | `scene.CloudCompute` | 28 | 4 | yes | . | . | . | . | The shape of a `CloudCompute` cloud's shell-marched volume: cell and layer dimensions, fractal detail, deterministic seed, generator shader and bounded ray-march quality for the resident environment texture. |
-| `scene.CloudShadows` | 24 | 4 | yes | . | . | . | . | Sun shadow settings on a `CloudShadows` child of the drawn cloud: strength, distance, resolution, cascades and update rate. Present, it replaces the drawn weather's own shadow settings, or the defaults of a cloud without weather; disabled, clouds cast no shadow. |
+| `scene.CloudShadows` | 24 | 4 | yes | . | . | . | . | A cloud's own sun shadow settings: strength, distance, resolution, cascades and update rate. Added when a shadow property of a `CloudCompute` is written. Present, it replaces the drawn weather's own shadow settings, or the defaults of a cloud without weather; disabled, clouds cast no shadow. |
 | `scene.CloudSource` | 8 | 8 | yes | . | . | . | . | On a `CloudCompute`: the `WeatherCompute` whose field it draws with its own look, every `Clouds` and `CloudCompute` property laid over the field as presentation relative to the default cloud. That weather then stops drawing itself; unset, each cloud draws its own volume. |
 | `scene.Clouds` | 36 | 4 | yes | yes | . | . | . | The look of a `CloudCompute` (or `WeatherCompute`) cloud under `Lighting`: its lit colour, how much sky it covers and how opaque that is, the speed and heading it drifts at, and its one `Enabled` switch. Presentation only. |
 | `scene.Collider` | 28 | 4 | yes | . | . | . | . | The collision shape: kind, extent or baked geometry name, layer and mask, and whether contacts are only reported rather than solved. Read by both physics phases every tick. |
@@ -327,6 +331,7 @@ state until v0.19.
 | `scene.LocalMoveIntent` | 88 | 8 | yes | yes | . | . | yes | Resource on a client: the local player's move, facing and jump request from `Player:Move`, `Player:SetFacingDirection` and `Humanoid.Jump`, with the portal crossing the move was read against, and the `HipHeight` and `PlatformStand` a script set on its own character. Sent as a move input or applied through the player's lease; never replicated. |
 | `scene.LocalPlayer` | 8 | 8 | yes | yes | . | . | yes | Resource: the `Player` this host is looking through, or null on a server. It backs the `Players.LocalPlayer` property. |
 | `scene.LocalRenderingProfile` | 4 | 4 | yes | . | . | . | yes | Resource: the frame a script on a joined machine picked for that machine alone, before the one the server sends. Never saved or replicated. |
+| `scene.LocalReveal` | 4 | 4 | yes | . | . | . | yes | On a part whose `Visible` is off: how much of it this machine draws all the same. The streamer puts it on what stands in for a cell that is not loaded. |
 | `scene.LocalSound` | 120 | 8 | yes | . | . | . | . | What a client's own scripts changed on a server's sound, kept until the server changes the same field. Local and never saved. |
 | `scene.LocalSoundGroup` | 8 | 4 | yes | . | . | . | . | `scene.LocalSound` for a sound group's volume. |
 | `scene.LocalTagNames` | 24 | 8 | yes | . | . | . | yes | Resource: the tag names a replica's own scripts registered, put back into the `TagTable` each time the authority's arrives. |
@@ -389,7 +394,7 @@ state until v0.19.
 | `scene.RenderPass` | 92 | 4 | yes | . | yes | . | . | On a `RenderPass` instance: a full-screen shader run after lighting or transparent draws, the surface that asks for it, and the image it writes. |
 | `scene.RenderPose` | 80 | 8 | yes | yes | . | . | yes | Resource on a predicting client: where its own character's root is drawn this frame, read by `BasePart:GetRenderCFrame`. Never replicated. |
 | `scene.Rendered` | 4 | 1 | yes | yes | . | . | yes | Marks exactly the entities a draw list should contain, added and removed only by `SyncRendered`; the `Mark` byte is that walk's own scratch and is zero between passes. |
-| `scene.RenderedSignature` | 136 | 8 | yes | . | . | . | yes | Resource: a rolling hash of the instance tree `SyncRendered` last ran against, so the walk can early-out on a frame where nothing structural moved. |
+| `scene.RenderedSignature` | 144 | 8 | yes | . | . | . | yes | Resource: a rolling hash of the instance tree `SyncRendered` last ran against, so the walk can early-out on a frame where nothing structural moved. |
 | `scene.RenderingProfileSettings` | 4 | 4 | yes | . | . | . | . | `Lighting.RenderingProfile`: the frame a host draws this world with, by name; a service without one leaves the world its own setting. Presentation only. |
 | `scene.RigKeypoint` | 36 | 4 | yes | . | . | . | . | One authored named semantic point under a skeleton: its joint slot and joint-local frame. The data-rig export derives its current world frame from the named joint pose. |
 | `scene.RigidBody` | 40 | 4 | yes | yes | . | . | . | Mass, linear and angular damping, body kind and collision detection mode of a physics body. Gravity queries it every tick and the contact solver reads it per contact. |
@@ -569,4 +574,4 @@ state until v0.19.
 
 ---
 
-480 components registered by the engine, 0 without a description.
+485 components registered by the engine, 0 without a description.

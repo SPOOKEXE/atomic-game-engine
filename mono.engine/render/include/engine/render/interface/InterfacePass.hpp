@@ -25,6 +25,7 @@
 
 #include <engine/assets/ContentHash.hpp>
 #include <engine/core/Name.hpp>
+#include <engine/effects/InterfaceParticles.hpp>
 #include <engine/gui/Components.hpp>
 #include <engine/gui/DrawList.hpp>
 #include <engine/render/interface/FrameOverlayHook.hpp>
@@ -35,6 +36,7 @@
 #include <engine/render/interface/SpatialCanvas.hpp>
 #include <engine/render/resources/Flipbook.hpp>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -262,6 +264,15 @@ namespace engine::render {
 		void
 		Submit(const WorldCameraFrame &frame, const core::Vector2 &canvas, const core::Vector2 &targetPixels);
 
+		// The particles of the emitters in the submitted list, for this frame.
+		//
+		// They have no part in the list's signature: a new frame of them leaves the
+		// mesh, the retained targets of other collectors and the signature as they
+		// are. Kept until the next call.
+		//
+		// @since v0.28
+		void SubmitParticles(const effects::InterfaceParticleFrame &particles);
+
 		// Uploads this frame's vertices and indices.
 		//
 		// @param commandBuffer The frame's `SDL_GPUCommandBuffer *`.
@@ -357,6 +368,12 @@ namespace engine::render {
 			return LastUploadBytes;
 		}
 
+		// Bytes of particles uploaded by the last `Prepare`, which are not in
+		// `LastUploadedBytes`.
+		uint64_t LastParticleUploadedBytes() const {
+			return LastParticleBytes;
+		}
+
 		// Resident-mesh cache outcomes since initialisation.
 		//@{
 		uint64_t UploadCount() const {
@@ -436,12 +453,22 @@ namespace engine::render {
 		// and retained layers keep the window's format.
 		uint32_t ScreenFormat = 0;
 		uint32_t PassFormat = 0;
-		void *Pipeline = nullptr;
-		void *SpatialPipeline = nullptr;
-		void *SpatialTopPipeline = nullptr;
-		void *HdrSpatialPipeline = nullptr;
-		void *HdrSpatialTopPipeline = nullptr;
-		void *HdrCapturePipeline = nullptr;
+		// One fragment shader's pipelines: for the screen, and for canvases in the
+		// world, in the window's format and in HDR, behind things and on top.
+		struct PipelineSet {
+			void *Screen = nullptr;
+			void *Spatial = nullptr;
+			void *SpatialTop = nullptr;
+			void *HdrSpatial = nullptr;
+			void *HdrSpatialTop = nullptr;
+			void *HdrCapture = nullptr;
+		};
+		// On failure `out` holds what was built, for `ReleasePipelines`.
+		bool BuildPipelines(void *fragment, effects::ParticleBlend blend, PipelineSet &out);
+		void ReleasePipelines(const PipelineSet &set);
+		// `interface.frag`, by `ParticleBlend`. The first draws everything but
+		// particles, and the others are built when particles first want them.
+		std::array<PipelineSet, 3> Blends;
 		void *Sampler = nullptr;
 
 		// The nearest-filter twin, for `gui::ResampleMode::Pixelated`. See
@@ -458,17 +485,10 @@ namespace engine::render {
 		}
 		core::Name ContentOwner;
 		std::optional<gui::FontPackage> Fonts;
-		struct ShaderVariant {
+		struct ShaderVariant : PipelineSet {
 			assets::ContentHash CodeHash;
 			assets::ContentHash AttemptHash;
-			void *Screen = nullptr;
-			void *Spatial = nullptr;
-			void *SpatialTop = nullptr;
-			void *HdrSpatial = nullptr;
-			void *HdrSpatialTop = nullptr;
-			void *HdrCapture = nullptr;
 		};
-		void ReleaseShaderVariant(const ShaderVariant &variant);
 		std::unordered_map<uint64_t, ShaderVariant> ShaderVariants;
 
 		void *VertexBuffer = nullptr;
@@ -477,6 +497,45 @@ namespace engine::render {
 		void *CompositeVertexBuffer = nullptr;
 		void *CompositeIndexBuffer = nullptr;
 		void *CompositeTransferBuffer = nullptr;
+		// The particles of the submitted list, and the quads made of them each frame.
+		// They have buffers of their own so that the mesh above can stay as it is.
+		//@{
+		struct ParticleDraw {
+			size_t Batch = 0; // In `Mesh`.
+			uint32_t FirstIndex = 0;
+			uint32_t IndexCount = 0;
+			void *Texture = nullptr;
+			// arch-waiver ecs-copy: one draw of one frame, made again from the store's list every frame.
+			effects::ParticleBlend Blend = effects::ParticleBlend::Normal;
+			bool SampledSRGB = false;
+			// What to draw without a texture, as `interface.frag` numbers them.
+			//@{
+			static constexpr float DOT = 1.0f;
+			static constexpr float SQUARE = 2.0f;
+			float Shape = 0.0f;
+			//@}
+
+			// Tells `interface.frag` what these fragments are.
+			void Mark(float (&data)[4]) const {
+				data[1] = Blend == effects::ParticleBlend::Multiply ? 1.0f : 0.0f;
+				data[2] = Shape;
+			}
+		};
+		// Returns whether there is a particle to draw.
+		bool PrepareParticles(void *commandBuffer);
+		bool UploadParticles(void *commandBuffer);
+		void ReleaseParticleBuffers();
+		const ParticleDraw *ParticlesOf(size_t batch) const;
+		static void BindGeometry(void *renderPass, void *vertices, void *indices);
+		effects::InterfaceParticleFrame Particles;
+		std::vector<ParticleDraw> ParticleDraws; // By `Batch`.
+		std::vector<InterfaceVertex> ParticleVertices;
+		void *ParticleVertexBuffer = nullptr;
+		void *ParticleIndexBuffer = nullptr;
+		void *ParticleTransferBuffer = nullptr;
+		uint32_t ParticleCapacity = 0; // In quads.
+		uint64_t LastParticleBytes = 0;
+		//@}
 		uint32_t VertexCapacity = 0;
 		uint32_t IndexCapacity = 0;
 		uint32_t TransferCapacity = 0;

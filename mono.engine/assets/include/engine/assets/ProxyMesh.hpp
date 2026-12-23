@@ -55,6 +55,7 @@ namespace engine::assets {
 		std::vector<const TextureData *> Textures;
 	};
 
+	// How small a proxy has to be, and what may be left out of it.
 	struct ProxyOptions {
 		// The most triangles of the result. Meshes are reduced alike to fit, or
 		// become crossed cards, and then the smallest faces go.
@@ -68,6 +69,7 @@ namespace engine::assets {
 		float SmallestPiece = 0.75f;
 	};
 
+	// Many pieces as one mesh with one picture, and what went into it.
 	struct ProxyMesh {
 		MeshData Mesh;
 		TextureData Picture;
