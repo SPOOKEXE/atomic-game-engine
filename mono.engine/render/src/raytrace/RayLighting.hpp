@@ -81,9 +81,9 @@ namespace engine::render {
 		uint32_t Width = 0, Height = 0;
 		// Where the sky begins, along the camera's axis.
 		float Far = 0.0f;
-		// How far the sun's shadow maps show plants, whose shadow then stands beside the
-		// traced one, or 0 for the boxes of haze to stand for them everywhere.
-		float PlantsMapped = 0.0f;
+		// How far the sun's shadow maps show plants around which depth, whose shadow then
+		// stands beside the traced one, or 0 for the boxes of haze to stand for them all.
+		glm::vec2 PlantsMapped{0.0f};
 		// Those maps as the lighting pass reads them, for a path tracer to light by.
 		// Null without plants in them.
 		SDL_GPUTexture *SunNear = nullptr, *SunFar = nullptr;

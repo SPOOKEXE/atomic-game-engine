@@ -1,11 +1,12 @@
 // Light traced small, at a pixel of the scene: the traced pixels around it that
-// lie on the same surface, by how near they are.
+// lie on the same surface, by how near they are. `slack` is how far apart in depth they
+// may be.
 
 #include "ray-guide.glsl"
 
 vec4 Enlarged(
 	sampler2D lightImage, sampler2D guideImage, ivec2 pixel, ivec2 traced, int scale, vec3 normal, float distance,
-	float roughness
+	float slack, float roughness
 ) {
 	if (scale <= 1) return texelFetch(lightImage, pixel, 0);
 	vec2 position = TracedPosition(vec2(pixel) + 0.5, float(scale)), low = floor(position), part = position - low;
@@ -24,7 +25,7 @@ vec4 Enlarged(
 		vec4 light = texelFetch(lightImage, at, 0);
 		vec2 sides = mix(1.0 - part, part, vec2(step));
 		float same = pow(max(dot(UnfoldNormal(guide.xy), normal), 0.0), 16.0) *
-			exp(-abs(guide.w - distance) / (0.02 * distance)) * exp(-abs(guide.z - roughness) * 4.0);
+			exp(-abs(guide.w - distance) / slack) * exp(-abs(guide.z - roughness) * 4.0);
 		if (same > best) {
 			best = same;
 			nearest = light;

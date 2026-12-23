@@ -11,7 +11,10 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/render/foliage/FoliageView.hpp>
+#include <engine/render/resources/ShaderAssembly.hpp>
+#include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/generators/catch_generators.hpp>
@@ -91,8 +94,8 @@ namespace {
 		sign.EmissiveStrength = 1.0f;
 	}
 
-	// The settled picture of the scene as it stands.
-	HdrImage Settled(Stage &stage, uint32_t bounces = 3) {
+	// The settled picture of the scene as it stands, over the bounces that still show.
+	HdrImage Settled(Stage &stage) {
 		const core::Name pipeline = stage.View.Pipeline;
 		const size_t slot = stage.View.Slot;
 		stage.View.Pipeline = core::Name("truth");
@@ -103,8 +106,7 @@ namespace {
 				"resource \"radiance\" storage RGBA16F\nnode \"reference\" \"reference-trace\" view\n"
 				"reads \"view-camera\" \"camera\"\nwrites \"radiance\" \"radiance\"\n"
 				"set \"samples-per-frame\" \"64\"\nset \"noise-target\" \"0\"\n"
-				"set \"sample-target\" \"2048\"\nset \"max-bounces\" \"" +
-					std::to_string(bounces) + "\"\n"
+				"set \"sample-target\" \"2048\"\nset \"max-bounces\" \"6\"\n"
 			) +
 			ExportNode("image-export", "radiance")
 		);
@@ -113,7 +115,8 @@ namespace {
 			return ReferenceStateOf(stage.Fixture.Render, stage.View.Slot, REFERENCE).Phase ==
 				   ReferencePhase::Converged;
 		};
-		for (int frame = 0; frame < 200 && !settled(); ++frame)
+		// The first draw is also what tells it that the last picture is over.
+		for (int frame = 0; frame < 200 && (frame < 2 || !settled()); ++frame)
 			stage.Draw();
 		REQUIRE(settled());
 		HdrImage image = stage.Capture("image-export");
@@ -194,12 +197,18 @@ TEST_CASE("the traced frames come close to the reference and stay still", "[rend
 		);
 		CHECK(boil < 0.01f);
 		CHECK(Outliers(settled, truth, 0.25f) < 0.01f);
+		// Averages stored again every frame neither darken nor smear with time.
+		for (int frame = 0; frame < 320; ++frame)
+			stage.Draw();
+		const float later = DisplayError(stage.Capture("image-export"), truth);
+		UNSCOPED_INFO("four hundred frames in " << later);
+		CHECK(later < errors[index] + 0.002f);
 	}
 	INFO("raster " << raster);
 	CHECK(errors[0] < 0.6f * raster);
 	CHECK(errors[1] < errors[0]);
 	CHECK(errors[2] < errors[0]);
-	CHECK(errors[2] < 0.06f);
+	CHECK(errors[2] < 0.032f);
 }
 
 TEST_CASE("the traced light follows a moving camera and a moving block", "[render][gpu][raytrace][.]") {
@@ -227,6 +236,88 @@ TEST_CASE("the traced light follows a moving camera and a moving block", "[rende
 		INFO(name << ": " << error << ", brighter by a quarter " << spots);
 		CHECK(error < 0.11f);
 		CHECK(spots < 0.02f);
+	}
+}
+
+TEST_CASE("the traced frames are right for a camera with parallel rays", "[render][gpu][raytrace][.]") {
+	Stage stage(WIDTH, HEIGHT);
+	Furnish(stage);
+	// The camera stands outside, above and to the right, where the rasteriser leaves out
+	// the back of the ceiling and of the right wall and a ray does not: so they go, and
+	// the panel hangs on the left wall.
+	for (const size_t row : {1, 4})
+		stage.Rows[row].Frame.Position.Y = -1000.0f;
+	stage.Rows[5].Frame = stage.Rows[3].Frame;
+	stage.Rows[5].Frame.Position = {-3.95f, 0.6f, -7.0f};
+	// Dim enough that nothing is lost past white.
+	stage.View.Lighting.Direct = {0.8f, 0.74f, 0.66f};
+	stage.View.Camera.OrthographicSize = 5.0f;
+	stage.View.Camera.ObliqueAngleRadians = 0.8f;
+	stage.View.Camera.ObliqueDepth = 0.35f;
+	stage.View.Camera.FarPlane = 400.0f;
+	// Seen a little from above and from one side, since straight ahead the floor is a line.
+	const core::CFrame oblique = core::CFrame::Angles(-0.12f, 0.0f, 0.0f);
+	const core::CFrame turned = core::CFrame::Angles(-0.3f, 0.22f, 0.0f);
+	for (const auto projection : {scene::CameraProjection::Orthographic, scene::CameraProjection::Oblique}) {
+		const std::string lens(scene::Describe(projection));
+		stage.View.Camera.Projection = projection;
+		// Where a camera with parallel rays stands says nothing of what it shows, only
+		// what is behind it: far off, everything is as far apart as before.
+		for (const float back : {9.0f, 160.0f}) {
+			core::CFrame from = projection == scene::CameraProjection::Oblique ? oblique : turned;
+			const core::Vector3 middle{0.0f, -0.1f, -6.0f};
+			from.Position = middle - from.LookVector() * back;
+			stage.View.Camera.ObliqueDistance = back;
+			stage.View.CameraFrame = from;
+			const HdrImage truth = Settled(stage);
+			stage.Use(Raster());
+			const HdrImage plain = stage.Capture("image-export");
+			const float raster = LandError(plain, truth);
+			if (back < 10.0f) {
+				truth.Save("parallel-" + lens + "-reference");
+				plain.Save("parallel-" + lens + "-raster");
+			}
+			for (const char *name : {"Ray Traced Performance", "Ray Traced Quality", "Path Traced"}) {
+				INFO(lens << " from " << back << " with " << name);
+				stage.Use(Preset(name));
+				for (int frame = 0; frame < 80; ++frame)
+					stage.Draw();
+				const HdrImage settled = stage.Capture("image-export"), next = stage.Capture("image-export");
+				if (back < 10.0f) settled.Save("parallel-" + lens + "-" + name);
+				const float error = LandError(settled, truth), boil = DisplayError(next, settled);
+				CHECK(error < 0.6f * raster);
+				CHECK(error < (std::string_view(name).ends_with("Performance") ? 0.09f : 0.07f));
+				CHECK(boil < 0.01f);
+				CHECK(Outliers(settled, truth, 0.25f) < 0.05f);
+
+				// Its history has to follow the surfaces, and what is in the mirror. That
+				// moves with its glass while the camera only slides, so it also turns.
+				const std::vector<scene::DrawInstance> rows = stage.Rows;
+				core::CFrame at = from;
+				for (int frame = 0; frame < 21; ++frame) {
+					const float turn = 0.006f * float(frame + 1);
+					at = core::CFrame::Angles(0.0f, turn, 0.0f) * from;
+					at.Position =
+						middle + from.RightVector() * (0.04f * float(frame + 1)) - at.LookVector() * back;
+					stage.View.CameraFrame = at;
+					for (size_t row = 6; row < 11; ++row)
+						stage.Rows[row].Frame.Position.X -= 0.03f;
+					if (frame < 20) stage.Draw();
+				}
+				const HdrImage moved = stage.Capture("image-export"), moving = Settled(stage);
+				if (back < 10.0f) moved.Save("parallel-" + lens + "-moving-" + name);
+				if (back < 10.0f) moving.Save("parallel-" + lens + "-moving-reference");
+				const float trails = LandError(moved, moving);
+				UNSCOPED_INFO(
+					lens << " from " << back << ", " << name << ": " << error << ", moving " << trails
+						 << ", raster " << raster << ", boil " << boil
+				);
+				// A mirror whose history stays on the glass is off by 0.06 and more here.
+				CHECK(trails < (std::string_view(name).ends_with("Performance") ? 0.079f : 0.057f));
+				stage.Rows = rows;
+				stage.View.CameraFrame = from;
+			}
+		}
 	}
 }
 
@@ -270,6 +361,51 @@ TEST_CASE("each traced effect can be switched off by itself", "[render][gpu][ray
 	const glm::vec3 wall = bounced.At(WIDTH / 8, HEIGHT / 3);
 	CHECK(wall.r > raster.At(WIDTH / 8, HEIGHT / 3).r + 0.05f);
 	CHECK(wall.r > shut.At(WIDTH / 8, HEIGHT / 3).r + 0.05f);
+}
+
+TEST_CASE("a world's own effect draws over traced light", "[render][gpu][raytrace][.]") {
+	Stage stage(WIDTH, HEIGHT);
+	Furnish(stage);
+	ShaderCompiler compiler;
+	compiler.SetOptimise(true);
+	const auto assembled = AssembleShader(
+		"traced.stripe", "vec4 Pass(PassInput i) { return vec4(0, 0, 3, step(i.UV.x, .25)); }", {}
+	);
+	REQUIRE(assembled.Error.empty());
+	const auto compiled = compiler.Compile(assembled.Forward, ShaderStage::Fragment, "traced.stripe");
+	INFO(compiled.Error);
+	REQUIRE_FALSE(compiled.Failed);
+	REQUIRE(stage.Fixture.Render.AddPassShader(core::Name("traced.stripe"), compiled.SpirV, {}, {}));
+	for (const char *name : {"Ray Traced Quality", "Path Traced"}) {
+		INFO(name);
+		stage.Use(FullSize(name));
+		++stage.View.Slot;
+		const auto settled = [&](size_t passes) {
+			stage.View.Lighting.Passes[0] = {.Shader = core::Name("traced.stripe")};
+			stage.View.Lighting.PassCount = passes;
+			for (int frame = 0; frame < 48; ++frame)
+				stage.Draw();
+			return stage.Capture("image-export");
+		};
+		const HdrImage plain = settled(0);
+		const HdrImage striped = settled(1);
+		striped.Save(std::string("effect-over-") + name);
+		// The middle of the stripe, and of the rest of the picture.
+		const auto mean = [](const HdrImage &image, uint32_t from) {
+			glm::vec3 sum(0.0f);
+			for (uint32_t y = 40; y < 120; ++y)
+				for (uint32_t x = from; x < from + 40; ++x)
+					sum += glm::vec3(image.At(x, y));
+			return sum / 3200.0f;
+		};
+		const uint32_t left = 8, right = 140;
+		CHECK(mean(striped, left).b > 0.7f);
+		CHECK(mean(striped, left).b > 5.0f * mean(striped, left).r);
+		// The rest of the picture keeps its light, and the stripe is not averaged in.
+		CHECK(glm::distance(mean(striped, right), mean(plain, right)) < 0.01f);
+		const HdrImage after = settled(0);
+		CHECK(std::abs(mean(after, left).b - mean(plain, left).b) < 0.003f);
+	}
 }
 
 TEST_CASE("traced histories belong to one view each and do not outlive a cut", "[render][gpu][raytrace][.]") {

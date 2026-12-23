@@ -39,20 +39,20 @@ namespace engine::render {
 			glm::vec4 Values{0.0f}, Kind{0.0f};
 		};
 		struct FilterUniforms {
-			glm::vec4 Right{0.0f}, Up{0.0f}, Forward{0.0f};
+			glm::vec4 Eye{0.0f}, Right{0.0f}, Up{0.0f}, Forward{0.0f};
 			glm::ivec4 Size{0};
 			glm::vec4 Values{0.0f};
 		};
 		struct ResolveUniforms {
 			glm::ivec4 Size{0}, Scales{0};
-			glm::vec4 Values{0.0f};
+			glm::vec4 Values{0.0f}, Eye{0.0f}, Up{0.0f};
 		};
 		struct ComposeUniforms {
 			glm::vec4 Right{0.0f}, Up{0.0f}, Forward{0.0f}, Background{0.0f}, Fog{0.0f};
 			glm::vec4 ToSun{0.0f}, Sun{0.0f};
 			glm::ivec4 Size{0};
 			glm::mat4 SunProjection{1.0f};
-			glm::vec4 Eye{0.0f}, Shadow{0.0f};
+			glm::vec4 Eye{0.0f}, Shadow{0.0f}, Viewer{0.0f};
 		};
 
 		// How each answer is treated on its way out of the noise.
@@ -163,12 +163,18 @@ namespace engine::render {
 		) {
 			RayTraceState &rays = RaysOf(state);
 			RayScene &scene = RaySceneFor(state, view, true);
+			const scene::Viewer viewer = view.SeenFrom();
 			scene.Thin(
 				settings.Thinning,
 				view.Slot,
-				glm::vec3(trace.Eye),
-				float(frame.Height) * 0.5f / std::max(glm::length(glm::vec3(trace.Up)), 1e-3f)
+				{viewer.Position.X, viewer.Position.Y, viewer.Position.Z},
+				float(frame.Height) * 0.5f * viewer.Zoom
 			);
+			// Rays rest by how small a pixel's surface is, which with parallel rays is the
+			// same all over the picture.
+			float resting = settings.Rests;
+			if (viewer.Back > 0.0f && resting > 0.0f)
+				resting = viewer.Back * viewer.DetailScale() > resting ? 1e-6f : 0.0f;
 			scene.Sync(state, view, {});
 			if (!scene.Upload(state, frame.Command)) return false;
 			// A world still on its way in is worth drawing again for.
@@ -319,7 +325,7 @@ namespace engine::render {
 						 settings.BrightestRay,
 						 settings.Reach * 0.8f,
 						 settings.Reach},
-						{settings.RoughestReflection, rests ? settings.Rests : 0.0f, frame.PlantsMapped, 0.0f}
+						{settings.RoughestReflection, rests ? resting : 0.0f, frame.PlantsMapped}
 					};
 					SDL_PushGPUComputeUniformData(frame.Command, 1, &job, sizeof(job));
 					SDL_DispatchGPUCompute(
@@ -374,6 +380,7 @@ namespace engine::render {
 										: -1.0f;
 				for (uint32_t pass = 0; pass < passes; ++pass) {
 					const FilterUniforms filter{
+						trace.Eye,
 						trace.Right,
 						trace.Up,
 						trace.Forward,
@@ -432,6 +439,7 @@ namespace engine::render {
 			return scales[index] > 0 ? images.Guides[GuideOf(scales[index])][now].Texture : nothing;
 		};
 		if (settings.Paths) {
+			const scene::Viewer viewer = view.SeenFrom();
 			const ComposeUniforms compose{
 				trace.Right,
 				trace.Up,
@@ -443,7 +451,11 @@ namespace engine::render {
 				{int(frame.Width), int(frame.Height), int(std::max(scales[0], 1u)), 0},
 				frame.SunProjection,
 				trace.Eye,
-				{frame.SunNear != nullptr ? 1.0f : 0.0f, frame.SunTexel, 0.0f, frame.PlantsMapped}
+				{frame.SunNear != nullptr ? 1.0f : 0.0f,
+				 frame.SunTexel,
+				 frame.PlantsMapped.y,
+				 frame.PlantsMapped.x},
+				{viewer.Position.X, viewer.Position.Y, viewer.Position.Z, 1.0f}
 			};
 			SDL_PushGPUComputeUniformData(frame.Command, 1, &state.Beams, sizeof(state.Beams));
 			return run(
@@ -470,7 +482,9 @@ namespace engine::render {
 		const ResolveUniforms resolve{
 			{int(frame.Width), int(frame.Height), int(settings.Gathers), 0},
 			{int(scales[0]), int(scales[1]), int(scales[2]), 0},
-			{frame.Far, settings.Reach * 0.8f, settings.Reach, settings.RoughestReflection}
+			{frame.Far, settings.Reach * 0.8f, settings.Reach, settings.RoughestReflection},
+			trace.Eye,
+			trace.Up
 		};
 		return run(
 			rays.AnswerPipeline,

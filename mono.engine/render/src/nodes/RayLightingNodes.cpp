@@ -1,7 +1,6 @@
 // The `ray-trace` and `path-trace` nodes; see raytrace/RayLighting.hpp.
 
 #include "capture/ViewRecording.hpp"
-#include "foliage/FoliageDevice.hpp"
 #include "raytrace/RayLighting.hpp"
 
 #include <engine/core/Log.hpp>
@@ -121,7 +120,8 @@ namespace engine::render {
 				frame.SunProjection = Prepared.Uniforms.LightViewProjection;
 				frame.SunTexel = Prepared.Uniforms.Shadow.y;
 			}
-			if (!paths || shadow.IsValid()) frame.PlantsMapped = FOLIAGE_SHADOW_REACH;
+			if (!paths || shadow.IsValid())
+				frame.PlantsMapped = {Prepared.Uniforms.Shadow.w, Prepared.Uniforms.Shadow.z};
 		}
 		frame.Background = Prepared.Uniforms.FogColour;
 		frame.Fog = Prepared.Uniforms.Fog;
@@ -154,6 +154,8 @@ namespace engine::render {
 		View view = *Input.Source;
 		view.Slot = Input.TargetSlot;
 		view.Lighting = Prepared.CurrentLighting;
+		// Which a frame that keeps to whole pixels may have moved a little.
+		view.CameraFrame = Input.CameraFrame;
 		// The rasteriser's own, as the scene's whole pixels seldom have the view's exact
 		// shape, and a history found a little to one side smears.
 		view.Projection = Prepared.OutputMatrices.Projection;

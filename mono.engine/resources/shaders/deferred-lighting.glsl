@@ -167,7 +167,7 @@ vec4 ShadeDeferred(out vec4 directionalResponse) {
 	vec4 seen = texelFetch(rayVisibilityImage, rayTexel, 0);
 	vec4 bounced = texelFetch(rayBounceImage, rayTexel, 0);
 	vec4 reflected = texelFetch(rayReflectionImage, rayTexel, 0);
-	float sun = min(seen.r, mix(1.0, shadowVisibility, PlantsMapped(depth, pass.Shadow.w)));
+	float sun = min(seen.r, mix(1.0, shadowVisibility, PlantsMapped(depth, pass.Shadow.wz)));
 	shadowVisibility = mix(shadowVisibility, sun, seen.b);
 	// Traced occlusion takes the place of the screen's; baked occlusion stays.
 	vec3 open = (pass.Ambient.rgb + pass.OutdoorAmbient.rgb * max(normal.y, 0.0)) *

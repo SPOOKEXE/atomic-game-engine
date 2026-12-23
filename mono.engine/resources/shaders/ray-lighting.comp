@@ -15,6 +15,7 @@ layout(local_size_x = 8, local_size_y = 8) in;
 #define RAY_SCENE_BUFFER 7
 #include "path-common.glsl"
 #include "environment-brdf.glsl"
+#include "camera-rays.glsl"
 #include "ray-guide.glsl"
 #include "surface-planes.glsl"
 #include "plant-shadow.glsl"
@@ -34,8 +35,9 @@ layout(set = 2, binding = 1) uniform LightingValues {
 	uvec4 Job;	  // what to trace, the scale, the scene's width and height
 	vec4 Jitter;  // xy the camera's in scene pixels, z the sky's distance, w a pixel's size at distance one
 	vec4 Limits;  // x occlusion's reach, y most light one ray may bring, z where rays start to fade, w where they end
-	// z how far off the sun's shadow maps have the plants, x roughness past which a reflection is the bounced light, y the distance past
-	// which a pixel rests every other frame, or 0 for none
+	// x roughness past which a reflection is the bounced light, y the depth past which a
+	// pixel rests every other frame, or 0 for none, z how far around a depth of w the sun's
+	// shadow maps have the plants
 	vec4 Surface;
 } job;
 
@@ -96,14 +98,14 @@ void main() {
 	if (job.Job.x == JOB_BOUNCE) material.g = 0.0;
 	vec3 albedo = texelFetch(albedoImage, at, 0).rgb;
 	vec2 screen = (vec2(at) + 0.5 - job.Jitter.xy) / vec2(scene) * 2.0 - 1.0;
-	vec3 along = trace.Forward.xyz + trace.Right.xyz * screen.x - trace.Up.xyz * screen.y;
+	vec3 across = CameraAcross(trace.Right, trace.Up, screen), along = CameraAlong(trace.Eye, trace.Forward, across);
 	vec3 view = -normalize(along);
 	vec3 normal = normalize(packed_.xyz * 2.0 - 1.0);
 	// The sun shines through a leaf from its far side, so its shadow is asked there.
 	if (job.Job.x == JOB_SHADOW && SurfaceLetsThrough(packed_.a) && dot(normal, trace.ToSun.xyz) < 0.0) normal = -normal;
 	// The rasteriser may have drawn a coarser level than the rays meet, which is
 	// off by about a pixel, so a ray starts a pixel's size above.
-	vec3 position = trace.Eye.xyz + along * depth + normal * (depth * job.Jitter.w);
+	vec3 position = CameraStart(trace.Eye, across) + along * depth + normal * (CameraSpread(trace.Eye, depth) * job.Jitter.w);
 	Surface surface = DrawnSurface(position, normal, view, albedo, material);
 	float roughness = clamp(material.r, 0.045, 1.0);
 
@@ -114,7 +116,7 @@ void main() {
 	uint shone = 0u, shaded = 0u;
 	uint count = max(trace.Counts.x, 1u);
 	bool shadows = job.Job.x == JOB_SHADOW;
-	float mapped = shadows ? PlantsMapped(depth, job.Surface.z) : 0.0;
+	float mapped = shadows ? PlantsMapped(depth, job.Surface.zw) : 0.0;
 	for (uint ray = 0u; ray < count; ++ray) {
 		sampleIndex = trace.Size.z * count + ray;
 		float reached = 0.0;

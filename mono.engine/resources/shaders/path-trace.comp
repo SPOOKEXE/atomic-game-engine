@@ -10,16 +10,16 @@ layout(local_size_x = 8, local_size_y = 8) in;
 #define RAY_SCENE_COLOUR 0
 #define RAY_SCENE_BUFFER 3
 #include "path-common.glsl"
+#include "camera-rays.glsl"
 
 // Each pixel's summed radiance, and the sum of its squared luminance.
 layout(set = 1, binding = 0, std430) buffer Sums { vec4 Data[]; } sums;
 
 vec3 Path(uvec2 pixel) {
 	vec2 at = (vec2(pixel) + Sample(0u)) / vec2(trace.Size.xy) * 2.0 - 1.0;
-	// The point of the picture moves where the ray goes, or where parallel ones start.
-	vec3 across = trace.Right.xyz * at.x - trace.Up.xyz * at.y;
-	vec3 origin = trace.Eye.xyz + across * (1.0 - trace.Eye.w);
-	vec3 direction = normalize(trace.Forward.xyz + across * trace.Eye.w);
+	vec3 across = CameraAcross(trace.Right, trace.Up, at);
+	vec3 origin = CameraStart(trace.Eye, across);
+	vec3 direction = normalize(CameraAlong(trace.Eye, trace.Forward, across));
 	float reached;
 	return Follow(origin, direction, RAY_CAMERA | RAY_CAMERA_BLENDED, vec3(1.0), origin, -1.0, 0u, reached);
 }

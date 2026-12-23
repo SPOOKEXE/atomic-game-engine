@@ -158,6 +158,7 @@ namespace engine::render {
 		// Lets the scene leave out and simplify what looks small, from now on. Called
 		// before each `Sync` with the eye that is about to look.
 		//
+		// @param eye    Where the light of its picture arrives, `scene::Viewer::Position`.
 		// @param pixels How many pixels a radian covers in the middle of its picture.
 		void Thin(const RayThinning &thinning, size_t view, const glm::vec3 &eye, float pixels);
 

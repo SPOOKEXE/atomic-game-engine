@@ -10,6 +10,7 @@
 // belongs to another surface is dropped, and one the pixels around no longer
 // agree with is pulled to them.
 
+#include "camera-rays.glsl"
 #include "ray-guide.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
@@ -49,18 +50,27 @@ struct History {
 
 // What the last frame held at a traced position, from the pixels around it that
 // were the same surface.
-History Recall(vec2 position, vec3 normal, float roughness, float distance, float slack) {
+//
+// @param around Whether one from the ring around those will do. A pixel on an edge sees
+//               one side and then the other as the picture jitters, and would start over
+//               every time.
+History Recall(vec2 position, vec3 normal, float roughness, float distance, float slack, bool around) {
+	const ivec2 ring[12] = ivec2[12](
+		ivec2(-1, 0), ivec2(-1, 1), ivec2(2, 0), ivec2(2, 1), ivec2(0, -1), ivec2(1, -1), ivec2(0, 2), ivec2(1, 2),
+		ivec2(-1, -1), ivec2(2, -1), ivec2(-1, 2), ivec2(2, 2)
+	);
 	History found = History(vec3(0.0), vec3(0.0), 0.0, 0.0);
 	vec2 low = floor(position), part = position - low;
-	for (int index = 0; index < 4; ++index) {
-		ivec2 step = ivec2(index & 1, index >> 1), at = ivec2(low) + step;
+	for (int index = 0; index < (around ? 16 : 4); ++index) {
+		if (index == 4 && found.Weight >= 0.05) break;
+		ivec2 step = index < 4 ? ivec2(index & 1, index >> 1) : ring[index - 4], at = ivec2(low) + step;
 		if (any(lessThan(at, ivec2(0))) || any(greaterThanEqual(at, values.Size.xy))) continue;
 		vec4 guide = texelFetch(guideBefore, at, 0);
 		if (guide.w <= 0.0 || abs(guide.w - distance) > slack) continue;
 		if (dot(UnfoldNormal(guide.xy), normal) < 0.85) continue;
 		if (values.Kind.x > 0.5 && abs(guide.z - roughness) > 0.15) continue;
 		vec2 sides = mix(1.0 - part, part, vec2(step));
-		float weight = sides.x * sides.y;
+		float weight = index < 4 ? sides.x * sides.y : 0.1;
 		vec4 moment = texelFetch(momentsBefore, at, 0);
 		found.Light += texelFetch(lightBefore, at, 0).rgb * weight;
 		found.Moments += moment.xyz * weight;
@@ -96,6 +106,7 @@ void main() {
 	// What the pixels around found on the same surface.
 	vec3 sum = vec3(0.0), squares = vec3(0.0);
 	bool sent = here.a > NO_RAY;
+	float apartMost = CameraSlack(values.Eye, values.Up, guide.w, 0.1);
 	float weights = 0.0, slope = 0.0, brightest = 0.0, near = 0.0, nears = 0.0;
 	for (int y = -2; y <= 2; ++y)
 		for (int x = -2; x <= 2; ++x) {
@@ -103,8 +114,8 @@ void main() {
 			vec4 other = texelFetch(guideImage, at, 0);
 			if (other.w <= 0.0) continue;
 			float apart = abs(other.w - guide.w);
-			if (abs(x) + abs(y) == 1) slope = max(slope, min(apart, 0.1 * guide.w));
-			if (apart > 0.1 * guide.w || dot(UnfoldNormal(other.xy), normal) < 0.85) continue;
+			if (abs(x) + abs(y) == 1) slope = max(slope, min(apart, apartMost));
+			if (apart > apartMost || dot(UnfoldNormal(other.xy), normal) < 0.85) continue;
 			vec4 tap = texelFetch(lightImage, at, 0);
 			if (tap.a <= NO_RAY) continue;
 			vec3 seen = tap.rgb;
@@ -125,8 +136,8 @@ void main() {
 		ivec2 at = ScenePixel(pixel, int(values.Values.x), values.Size.zw);
 		vec2 scene = vec2(values.Size.zw), uv = (vec2(at) + 0.5) / scene;
 		vec2 moved = uv - texelFetch(velocityImage, at, 0).xy;
-		vec3 along = values.Forward.xyz + values.Right.xyz * (uv.x * 2.0 - 1.0) - values.Up.xyz * (uv.y * 2.0 - 1.0);
-		vec3 world = values.Eye.xyz + along * guide.w;
+		vec3 across = CameraAcross(values.Right, values.Up, uv * 2.0 - 1.0), along = CameraAlong(values.Eye, values.Forward, across);
+		vec3 world = CameraStart(values.Eye, across) + along * guide.w;
 		float distance = dot(values.PreviousDepth, vec4(world, 1.0));
 		bool seen;
 		if (length((moved - uv) * scene) > 0.05) most = min(most, mix(values.Values.z, values.Kind.y, sharp));
@@ -134,13 +145,13 @@ void main() {
 		// A surface that moved by itself may have come nearer by some amount no one
 		// wrote down.
 		bool moves = !seen || length((still - moved) * scene) > 0.75;
-		float slack = 0.005 * guide.w + 2.0 * slope + (moves ? 0.1 * guide.w : 0.0);
-		before = Recall(TracedPosition(moved * scene, values.Values.x), normal, guide.z, distance, slack);
+		float slack = CameraSlack(values.Eye, values.Up, guide.w, 0.005) + 2.0 * slope + (moves ? apartMost : 0.0);
+		before = Recall(TracedPosition(moved * scene, values.Values.x), normal, guide.z, distance, slack, values.Kind.w > 0.5 && values.Kind.x < 0.5);
 		if (values.Kind.x > 0.5 && !moves && guide.z < 0.4 && here.a > 0.0) {
 			// What a mirror shows moves as if it stood behind the glass.
 			vec2 shown = Projected(world + normalize(along) * here.a, seen);
 			if (seen) {
-				History behind = Recall(TracedPosition(shown * scene, values.Values.x), normal, guide.z, distance, slack + 0.02 * guide.w);
+				History behind = Recall(TracedPosition(shown * scene, values.Values.x), normal, guide.z, distance, slack + 0.2 * apartMost, false);
 				float share = 1.0 - smoothstep(0.15, 0.4, guide.z);
 				if (behind.Weight > 0.0) {
 					if (before.Weight <= 0.0) share = 1.0;
@@ -192,6 +203,6 @@ void main() {
 	// Too few frames say little of how much they vary, so the pixels around do.
 	float varies = max(moment.y - moment.x * moment.x, 0.0);
 	varies = mix(across * across, varies, clamp((frames - 2.0) / 4.0, 0.0, 1.0)) / frames;
-	imageStore(light, pixel, vec4(shown, min(varies, 65000.0)));
-	imageStore(moments, pixel, vec4(min(vec2(moment), vec2(65000.0)), frames, reached));
+	imageStore(light, pixel, FairHalf(vec4(shown, varies), uvec2(pixel)));
+	imageStore(moments, pixel, FairHalf(vec4(moment, frames, reached), uvec2(pixel) + 4096u));
 }

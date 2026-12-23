@@ -29,3 +29,19 @@ ivec2 ScenePixel(ivec2 traced, int scale, ivec2 scene) {
 vec2 TracedPosition(vec2 scene, float scale) {
 	return (scene - 0.5 - floor(scale * 0.5)) / scale;
 }
+
+// `value`, none of it below zero, as numbers a half float holds exactly: the one below
+// or the one above, by chance, so that it is right on average. A store may round
+// down, and an average that is stored again every frame would darken by it.
+vec4 FairHalf(vec4 value, uvec2 seed) {
+	uvec4 bits = floatBitsToUint(value);
+	uint mixed = (seed.x * 1664525u + seed.y) * 1013904223u ^ bits.x ^ (bits.y << 7) ^ (bits.z >> 5);
+	mixed = (mixed ^ (mixed >> 16)) * 0x7feb352du;
+	mixed = (mixed ^ (mixed >> 15)) * 0x846ca68bu;
+	mixed ^= mixed >> 16;
+	vec4 chance = vec4((uvec4(mixed) >> uvec4(0u, 8u, 16u, 24u)) & 255u) / 256.0;
+	// The step between neighbouring half floats of this size.
+	uvec4 power = max((bits >> 23) & 255u, uvec4(113u)) - 10u;
+	vec4 step = uintBitsToFloat(power << 23);
+	return min(floor(value / step + chance) * step, vec4(65504.0));
+}

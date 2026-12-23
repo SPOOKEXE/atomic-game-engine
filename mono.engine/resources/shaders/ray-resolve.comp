@@ -6,6 +6,7 @@
 // rays were not traced the rasteriser's own answer stands.
 
 #include "ray-enlarge.glsl"
+#include "camera-rays.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -27,6 +28,7 @@ layout(set = 2, binding = 0) uniform ResolveValues {
 	ivec4 Size;	  // the scene, then what the indirect light is: 0 none, 1 occlusion, 2 bounced light
 	ivec4 Scales; // of shadows, indirect light and reflections; 0 for one not traced
 	vec4 Values;  // x the sky's distance, y where rays start to fade, z where they end, w the roughest reflection
+	vec4 Eye, Up;
 } values;
 
 ivec2 Traced(int scale) {
@@ -42,20 +44,20 @@ void main() {
 	vec4 seen = vec4(0.0), found = vec4(0.0), shown = vec4(0.0);
 	if (depth < values.Values.x && packed_.a >= 0.5 && counts > 0.0) {
 		vec3 normal = normalize(packed_.xyz * 2.0 - 1.0);
-		float roughness = texelFetch(materialImage, pixel, 0).r;
+		float roughness = texelFetch(materialImage, pixel, 0).r, slack = CameraSlack(values.Eye, values.Up, depth, 0.02);
 		if (values.Scales.x > 0) {
-			seen.r = Enlarged(shadowLight, shadowGuide, pixel, Traced(values.Scales.x), values.Scales.x, normal, depth, roughness).r;
+			seen.r = Enlarged(shadowLight, shadowGuide, pixel, Traced(values.Scales.x), values.Scales.x, normal, depth, slack, roughness).r;
 			seen.b = counts;
 		}
 		if (values.Scales.y > 0) {
-			vec4 light = Enlarged(indirectLight, indirectGuide, pixel, Traced(values.Scales.y), values.Scales.y, normal, depth, roughness);
+			vec4 light = Enlarged(indirectLight, indirectGuide, pixel, Traced(values.Scales.y), values.Scales.y, normal, depth, slack, roughness);
 			if (values.Size.z == 1) seen.ga = vec2(light.r, counts);
 			else found = vec4(max(light.rgb, vec3(0.0)), counts);
 		}
 		if (values.Scales.z > 0) {
 			float smoothness = 1.0 - smoothstep(values.Values.w - 0.1, values.Values.w, roughness);
 			if (smoothness > 0.0) {
-				vec4 light = Enlarged(reflectionLight, reflectionGuide, pixel, Traced(values.Scales.z), values.Scales.z, normal, depth, roughness);
+				vec4 light = Enlarged(reflectionLight, reflectionGuide, pixel, Traced(values.Scales.z), values.Scales.z, normal, depth, slack, roughness);
 				shown = vec4(max(light.rgb, vec3(0.0)), counts * smoothness);
 			}
 		}
