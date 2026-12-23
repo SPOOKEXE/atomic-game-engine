@@ -9,6 +9,7 @@
 // the square of its height and shakes with its reach from the trunk.
 #include "editable-attributes.glsl"
 #include "foliage-paint.glsl"
+#include "crown-shade.glsl"
 
 layout(set = 0, binding = 0, std430) readonly buffer Visible { uvec2 rows[]; } visible;
 layout(set = 0, binding = 1, std430) readonly buffer Batches { FoliageBatch rows[]; } batches;
@@ -16,6 +17,8 @@ layout(set = 0, binding = 2, std430) readonly buffer Species { FoliageSpecies ro
 layout(set = 0, binding = 3, std430) readonly buffer Plants { FoliagePlant rows[]; } plants;
 layout(set = 1, binding = 0) uniform Frame {
 	mat4 ViewProjection;
+	// A unit vector to the sun.
+	vec4 Sun;
 	// Unit direction, and the speed over 10 m/s.
 	vec4 Wind;
 	// Seconds, then where the field of gusts starts: the world's own origin, so
@@ -35,6 +38,9 @@ struct FoliageVertex {
 	vec4 Colour;
 	// The share that lets light through.
 	float Leaf;
+	// The share of the sun the rest of its plant takes. Nought at every corner is
+	// nought between them too, where one may come out a hair less.
+	float Shaded;
 	uint Fade;
 #ifdef FOLIAGE_MOTION
 	// Where it was last frame.
@@ -147,6 +153,11 @@ vec3 FoliageTrodden(FoliageSpecies kind, vec3 root, vec3 at, vec3 middle, float 
 	return root + arm;
 }
 
+// A direction of the world in the frame of a plant's mesh.
+vec3 FoliageWithin(vec4 batch, vec4 plant, vec3 direction) {
+	return FoliageTurn(vec4(-plant.xyz, plant.w), FoliageTurn(vec4(-batch.xyz, batch.w), direction));
+}
+
 FoliageVertex LoadFoliageVertex(vec3 position, vec3 normal) {
 	uvec2 row = visible.rows[gl_InstanceIndex];
 	FoliagePlant plant = plants.rows[row.x];
@@ -170,6 +181,15 @@ FoliageVertex LoadFoliageVertex(vec3 position, vec3 normal) {
 	vertex.Normal = FoliageTurn(batch.Rotation, FoliageTurn(turn, normal));
 	vertex.Colour = vec4(paint.Colour.rgb * mix(vec3(1.0), unpackUnorm4x8(plant.Packed.z).rgb, paint.Leaf), clamp(paint.Colour.a, 0.0, 1.0));
 	vertex.Leaf = paint.Leaf;
+	vertex.Shaded = 0.0;
+	if (kind.Crown.w > 0.0) {
+		vec2 light = CrownLight((position - kind.Crown.xyz) * kind.Shrink.xyz, kind.Shrink.xyz,
+			FoliageWithin(batch.Rotation, turn, frame.Sun.xyz), kind.Crown.w);
+		// Leaves shade leaves. Wood that is seen is where few of them are.
+		light = mix(vec2(1.0), light, paint.Leaf);
+		vertex.Shaded = 1.0 - light.x;
+		vertex.Colour.a = min(vertex.Colour.a, light.y);
+	}
 	vertex.Fade = row.y >> 20u;
 	return vertex;
 }

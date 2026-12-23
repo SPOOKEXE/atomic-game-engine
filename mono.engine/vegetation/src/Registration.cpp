@@ -12,6 +12,7 @@
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/foliage/FoliageField.hpp>
+#include <engine/scene/foliage/FoliageShade.hpp>
 #include <engine/vegetation/Layer.hpp>
 #include <engine/vegetation/Streaming.hpp>
 #include <engine/world/WorldOrigin.hpp>
@@ -52,6 +53,7 @@ namespace engine::vegetation {
 			{&VegetationLayer::Season, 0.0f, 1.0f},
 			{&VegetationLayer::Wind, 0.0f, 4.0f},
 			{&VegetationLayer::BendStrength, 0.0f, 1.0f},
+			{&VegetationLayer::CrownShade, 0.0f, 1.0f},
 		};
 		constexpr core::Color3 VegetationLayer::*LAYER_COLOURS[] = {
 			&VegetationLayer::LushColour,
@@ -271,6 +273,8 @@ namespace engine::vegetation {
 			{"ViewDistance", "How far from a viewer trees and shrubs are grown, in metres."},
 			{"GroundDistance", "How far from a viewer grass and flowers are grown, in metres."},
 			{"DetailScale", "Scales the distances at which grass and flowers turn to coarser meshes."},
+			{"CrownShade",
+			 "How much a plant's leaves shade each other: 1 as leaves that lie every way, 0 not at all."},
 			{"Temperature", "Temperature of level ground at height zero, in degrees Celsius."},
 			{"TemperatureVariation", "How far the temperature map moves it either way, in degrees."},
 			{"Moisture", "How wet the ground is, 0 desert to 1 swamp."},
@@ -335,6 +339,10 @@ namespace engine::vegetation {
 			NumberProperty<&VegetationLayer::Wind>(layer, "Wind");
 			Classes::Property<&VegetationLayer::Bend>(layer, "Bend");
 			NumberProperty<&VegetationLayer::BendStrength>(layer, "BendStrength");
+			Classes::Computed(
+				layer,
+				scene::FoliageShadeProperty<VegetationLayer, &VegetationLayer::CrownShade>("CrownShade")
+			);
 			Classes::Property<&VegetationLayer::LushColour>(layer, "LushColor");
 			Classes::Property<&VegetationLayer::DryColour>(layer, "DryColor");
 			Classes::Property<&VegetationLayer::MossColour>(layer, "MossColor");
@@ -360,7 +368,7 @@ namespace engine::vegetation {
 				 "WaterLevel"});
 			tag("Appearance",
 				{"LushColor", "DryColor", "MossColor", "ColdColor", "Wind", "Bend", "BendStrength"});
-			tag("Rendering", {"ViewDistance", "GroundDistance", "DetailScale"});
+			tag("Rendering", {"ViewDistance", "GroundDistance", "DetailScale", "CrownShade"});
 			tag("Behavior", {"Enabled", "Collide", "Clearings"});
 
 			const ClassId species = Classes::Register(

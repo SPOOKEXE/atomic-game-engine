@@ -30,6 +30,11 @@ struct FoliageSpecies {
 	// How many levels there are, the first one's bucket, and how many of them are
 	// meshes. One more than those is the impostor.
 	uvec4 Levels;
+	// The middle of the ball its leaves fill, and how fast light fades in it, for a
+	// metre at scale one. Nought is a plant that does not shade itself.
+	vec4 Crown;
+	// One over the half axes of that ball.
+	vec4 Shrink;
 };
 
 // A visible plant's second word: its batch, how far its fade has come, and

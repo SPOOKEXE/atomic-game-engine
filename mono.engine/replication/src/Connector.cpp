@@ -566,7 +566,10 @@ namespace engine::replication {
 
 		if (!PoseAcknowledgements) Prediction_.Reconcile(Replica_.ConsumedInput());
 
-		Port->Flush(nowSeconds);
+		// **On QUIC the answer goes out with the input, in `Advance`.** One flush
+		// sends the inputs first. Sent here, the answer took the last room in a
+		// full window, which BBR makes every five seconds, and the inputs waited.
+		if (Quic == nullptr || !Joined()) Port->Flush(nowSeconds);
 	}
 
 	net::Link *Connector::Link() {
@@ -618,13 +621,22 @@ namespace engine::replication {
 		for (const auto &input : Prediction_.Pending()) {
 			if (input.Tick <= ContinuedSentThrough) continue;
 			if (input.Tick > ContinuedThrough) break;
-			core::ByteWriter writer;
-			WriteMessage(writer, input);
-			if (!SendCounted(writer.Bytes(), nowSeconds)) return false;
+			Input again = input;
+			if (!SendInput(again, nowSeconds)) return false;
 			ContinuedSentThrough = input.Tick;
 		}
 		// A completed pose may already have retired inputs applied by the prior route.
 		ContinuedSentThrough = ContinuedThrough;
+		return true;
+	}
+
+	// Numbers an input and sends it on the reliable channel.
+	bool Connector::SendInput(Input &input, double nowSeconds) {
+		input.Sequence = Repeats.Next();
+		core::ByteWriter writer;
+		WriteMessage(writer, input);
+		if (!SendCounted(writer.Bytes(), nowSeconds)) return false;
+		Repeats.Took(input);
 		return true;
 	}
 
@@ -638,11 +650,12 @@ namespace engine::replication {
 		input.Tick = tick;
 		input.Bytes.assign(bytes.begin(), bytes.end());
 
-		core::ByteWriter writer;
-		WriteMessage(writer, input);
-		if (!SendCounted(writer.Bytes(), nowSeconds)) {
+		if (!SendInput(input, nowSeconds)) {
 			return false;
 		}
+		// Optional: a link with no room for it still has the input itself.
+		if (core::ByteWriter again; Repeats.Write(again, Replica_.ConsumedInput()))
+			(void)SendCounted(again.Bytes(), nowSeconds);
 
 		// Reconciliation may replay only inputs the authority could have
 		// received. Recording a budget-refused packet would advance the local

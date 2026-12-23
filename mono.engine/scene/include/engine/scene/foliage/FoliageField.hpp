@@ -201,6 +201,11 @@ namespace engine::scene {
 		// How much light passes through a leaf from behind, 0 to 1.
 		float Translucency = 0.5f;
 		float Roughness = 0.75f;
+		// How much its leaves shade each other, 0 to 1: 1 as leaves that lie every way,
+		// and 0 not at all. Leaves packed in clumps may want about 0.5.
+		//
+		// @since v0.28
+		float CrownShade = 0.0f;
 		// Whether it casts sun shadows.
 		bool CastShadow = true;
 

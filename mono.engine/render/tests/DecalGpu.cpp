@@ -344,6 +344,15 @@ TEST_CASE("projected decals paint the surfaces inside their boxes", "[render][gp
 		CHECK(painted(DecalReceivers::Everything, 0, 8, 0) == std::array{true, false, true, true});
 		CHECK(painted(DecalReceivers::ParentOnly, 0, 0, 12) == std::array{false, false, true, false});
 		CHECK(painted(DecalReceivers::ParentOnly, 0, 0, 99) == std::array{false, false, false, false});
+		// A crate half way through appearing takes it in the pixels it shows. The wall
+		// behind the others is still not its.
+		(void)painted(DecalReceivers::ParentOnly, 0, 0, 12);
+		const size_t whole = CountOf(draw("albedo"), Red);
+		rows[3].Reveal = 0.5f;
+		const size_t half = CountOf(draw("albedo"), Red);
+		INFO(half << " of " << whole << " pixels");
+		CHECK(half > whole * 2 / 5);
+		CHECK(half < whole * 3 / 5);
 	}
 
 	SECTION("glass takes none and shows what is painted behind it") {

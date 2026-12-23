@@ -246,6 +246,25 @@ namespace {
 		scene::FoliageSpecies &Look() {
 			return *Store.GetMutable<scene::FoliageSpecies>(Species);
 		}
+		// A hundred thousand trees of three levels on two and a half kilometres.
+		void Grow(Renderer &renderer) {
+			size_t level = 0;
+			for (const int keep : {1, 3, 10}) {
+				const core::Name mesh("impostor-cost.oak" + std::to_string(level));
+				const test::FoliageShape shape = test::FoliageTreeShape(48, keep);
+				std::printf("tree level %zu: %zu triangles\n", level, shape.Mesh.Indices.size() / 3);
+				REQUIRE(renderer.AddMesh(mesh, shape.Mesh));
+				Look().Meshes[level++] = mesh;
+			}
+			test::FoliageChance chance{5};
+			std::vector<scene::FoliageInstance> plants;
+			for (int at = 0; at < 100'000; ++at) {
+				core::CFrame frame = core::CFrame::Angles(0.0f, chance(0.0f, 6.28f), 0.0f);
+				frame.Position = {chance(-1250.0f, 1250.0f), 0.0f, chance(-1250.0f, 1250.0f)};
+				plants.push_back(scene::MakeFoliageInstance(frame, chance(1.0f, 1.9f)));
+			}
+			REQUIRE(scene::AddFoliage(Store, Field, core::Name("Oak"), plants));
+		}
 		void Show(View &view, float impostorDistance) {
 			Look().ImpostorDistance = impostorDistance;
 			CollectFoliage(Store, Fields);
@@ -282,25 +301,10 @@ TEST_CASE("what a far wood and a far town cost", "[.][render][impostorcost][gpu]
 	stage.Eye.CameraFrame = core::CFrame::LookAt({0.0f, 120.0f, 1300.0f}, {0.0f, 0.0f, 0.0f});
 	const scene::DrawInstance ground = CostGround();
 
-	// A hundred thousand trees of one kind on two and a half kilometres.
+	// A wood of one kind of tree.
 	{
 		CostWood wood("impostor-cost");
-		size_t level = 0;
-		for (const int keep : {1, 3, 10}) {
-			const core::Name mesh("impostor-cost.oak" + std::to_string(level));
-			const test::FoliageShape shape = test::FoliageTreeShape(48, keep);
-			std::printf("tree level %zu: %zu triangles\n", level, shape.Mesh.Indices.size() / 3);
-			REQUIRE(stage.Device.Render.AddMesh(mesh, shape.Mesh));
-			wood.Look().Meshes[level++] = mesh;
-		}
-		test::FoliageChance chance{5};
-		std::vector<scene::FoliageInstance> plants;
-		for (int at = 0; at < 100'000; ++at) {
-			core::CFrame frame = core::CFrame::Angles(0.0f, chance(0.0f, 6.28f), 0.0f);
-			frame.Position = {chance(-1250.0f, 1250.0f), 0.0f, chance(-1250.0f, 1250.0f)};
-			plants.push_back(scene::MakeFoliageInstance(frame, chance(1.0f, 1.9f)));
-		}
-		REQUIRE(scene::AddFoliage(wood.Store, wood.Field, core::Name("Oak"), plants));
+		wood.Grow(stage.Device.Render);
 		stage.Eye.Instances = {&ground, 1};
 		const auto cost =
 			stage.Compare([&](bool impostors) { wood.Show(stage.Eye, impostors ? 0.0f : -1.0f); });
@@ -346,6 +350,24 @@ TEST_CASE("what a far wood and a far town cost", "[.][render][impostorcost][gpu]
 			static_cast<unsigned long long>(stage.AtlasMebibytes())
 		);
 		CHECK(counts.Shown > 0);
+	}
+}
+
+TEST_CASE("what crowns that shade themselves cost", "[.][render][crowncost][gpu]") {
+	CostStage stage;
+	const scene::DrawInstance ground = CostGround();
+	CostWood wood("crown-cost");
+	wood.Grow(stage.Device.Render);
+	stage.Eye.Instances = {&ground, 1};
+	for (const bool inside : {false, true}) {
+		stage.Eye.CameraFrame = inside ? core::CFrame::LookAt({0.0f, 2.0f, 0.0f}, {100.0f, 6.0f, 30.0f})
+									   : core::CFrame::LookAt({0.0f, 120.0f, 1300.0f}, {0.0f, 0.0f, 0.0f});
+		const auto cost = stage.Compare([&](bool shaded) {
+			wood.Look().CrownShade = shaded ? 1.0f : 0.0f;
+			wood.Show(stage.Eye, 0.0f);
+		});
+		cost[0].Print(inside ? "in the wood, plain" : "over the wood, plain");
+		cost[1].Print(inside ? "in the wood, shaded" : "over the wood, shaded");
 	}
 }
 

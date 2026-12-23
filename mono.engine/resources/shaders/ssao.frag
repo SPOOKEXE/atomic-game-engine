@@ -21,6 +21,7 @@ layout(set = 3, binding = 0) uniform Pass {
 	vec4 Eye;
 	vec4 CameraDepth;
 	vec4 FogColour;
+	// xy: where the fog starts and ends. zw: `LensMiddle`.
 	vec4 Fog;
 	vec4 Shadow;
 } pass;
@@ -30,7 +31,7 @@ float Hash(vec2 value) {
 }
 
 vec3 WorldAt(vec2 uv, float distance) {
-	return WorldAtLinearDepth(pass.InverseViewProjection, pass.CameraDepth, uv, distance);
+	return WorldAtLinearDepth(pass.InverseViewProjection, pass.CameraDepth, pass.Fog.zw, uv, distance);
 }
 
 void main() {

@@ -570,6 +570,27 @@ TEST_CASE("a side of no thickness is painted, resized and measured", "[scene][su
 	CHECK(MeasureSurfaceMask(store, sheet, GRASS).Area == Approx(16.0f));
 }
 
+TEST_CASE("a peer cannot bring the count of paint revisions to its end", "[scene][surface-masks][hostile]") {
+	const auto read = [](uint64_t next) {
+		SurfaceMaskTable sent;
+		sent.Rows.push_back({GRASS, {0.0f, 1.0f, 0.0f}});
+		sent.NextRevision = next;
+		ByteWriter writer;
+		detail::WriteSurfaceMaskRows(writer, sent);
+		ByteReader reader(writer.Bytes());
+		SurfaceMaskTable back;
+		const bool taken = detail::ReadSurfaceMaskRows(reader, back);
+		CHECK(taken == !back.Rows.empty());
+		CHECK(back.NextRevision == (taken ? next : 1));
+		return taken;
+	};
+	CHECK(read(1));
+	CHECK(read(uint64_t{1} << 62));
+	// Two changes on, this one gives out 0 and 1 again.
+	CHECK_FALSE(read(~uint64_t{0}));
+	CHECK_FALSE(read(0));
+}
+
 TEST_CASE("changes name the mask and the instance once each", "[scene][surface-masks]") {
 	Store store("surface_masks.changes");
 	InstallServices(store);

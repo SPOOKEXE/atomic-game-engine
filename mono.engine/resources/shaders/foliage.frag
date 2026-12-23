@@ -7,6 +7,7 @@ layout(location = 1) in vec2 inTexCoord;
 layout(location = 2) in vec4 inColour;
 layout(location = 3) flat in uint inFade;
 layout(location = 4) in float inLeaf;
+layout(location = 5) in float inShaded;
 
 #include "foliage-surface.glsl"
 #include "foliage-cutout.glsl"
@@ -20,6 +21,7 @@ void main() {
 		inNormal,
 		material.Surface.x,
 		inColour.a,
+		inShaded,
 		material.Surface.z * inLeaf,
 		inTexCoord
 	);

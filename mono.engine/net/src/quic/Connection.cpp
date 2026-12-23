@@ -288,6 +288,22 @@ namespace engine::net::quic {
 			}
 		}
 
+		// Sends the peer one CONNECTION_CLOSE that says why.
+		//
+		// **A goodbye is not a formality.** Skipping it makes a peer that left
+		// politely indistinguishable from one that crashed, and costs the other end
+		// a full idle timeout.
+		void SendClose(const ngtcp2_ccerr &error, Transport &wire, const Endpoint &to) {
+			std::vector<std::byte> packet(Transport::MAXIMUM_DATAGRAM_BYTES);
+			ngtcp2_pkt_info info{};
+			const ngtcp2_ssize written = ngtcp2_conn_write_connection_close(
+				Conn, nullptr, &info, reinterpret_cast<uint8_t *>(packet.data()), packet.size(), &error, Last
+			);
+			if (written <= 0) return;
+			wire.Send(to, {packet.data(), static_cast<size_t>(written)});
+			Counters.Sent++;
+		}
+
 		// Installs one direction's keys at one level.
 		int InstallKey(Level level, bool reading, std::span<const std::byte> secret);
 
@@ -1201,10 +1217,25 @@ namespace engine::net::quic {
 		switch (result) {
 		case NGTCP2_ERR_DRAINING:
 		case NGTCP2_ERR_DROP_CONN:
+			if (const ngtcp2_ccerr *said = ngtcp2_conn_get_ccerr(inside.Conn);
+				said->type == NGTCP2_CCERR_TYPE_TRANSPORT &&
+				said->error_code == (NGTCP2_CRYPTO_ERROR | Tls::ALERT_NO_APPLICATION_PROTOCOL)) {
+				inside.Turned = true;
+				inside.Fail("the peer speaks another version of the protocol");
+				break;
+			}
 			inside.Phase = ConnectionState::Closed;
 			inside.Reason = "the peer closed the connection";
 			ENGINE_INFO("the peer closed the connection");
 			break;
+		case NGTCP2_ERR_CRYPTO: {
+			// `OnRecvCrypto` has failed this connection. The peer hears of it here,
+			// because nothing may be sent from inside a callback.
+			ngtcp2_ccerr error{};
+			ngtcp2_ccerr_set_tls_alert(&error, inside.Handshake.Alert(), nullptr, 0);
+			inside.SendClose(error, *Wire, Address);
+			break;
+		}
 		case NGTCP2_ERR_RETRY:
 			// A server asking for address validation. Handled by the layer that
 			// owns the socket, which is the only one that can answer without
@@ -1536,26 +1567,9 @@ namespace engine::net::quic {
 		}
 		inside.MoveTo(nowSeconds);
 
-		std::vector<std::byte> packet(Transport::MAXIMUM_DATAGRAM_BYTES);
 		ngtcp2_ccerr error{};
 		ngtcp2_ccerr_default(&error);
-		ngtcp2_pkt_info info{};
-		const ngtcp2_ssize written = ngtcp2_conn_write_connection_close(
-			inside.Conn,
-			nullptr,
-			&info,
-			reinterpret_cast<uint8_t *>(packet.data()),
-			packet.size(),
-			&error,
-			inside.Last
-		);
-		if (written > 0) {
-			// **A goodbye is not a formality.** Skipping it makes a peer that
-			// left politely indistinguishable from one that crashed, and every
-			// clean exit then costs the other end a full idle timeout.
-			Wire->Send(Address, {packet.data(), static_cast<size_t>(written)});
-			inside.Counters.Sent++;
-		}
+		inside.SendClose(error, *Wire, Address);
 		inside.Phase = ConnectionState::Closing;
 	}
 

@@ -9,6 +9,7 @@
 #include <engine/net/Handshake.hpp>
 #include <engine/net/Transport.hpp>
 #include <engine/replication/Admission.hpp>
+#include <engine/replication/InputRepeats.hpp>
 #include <engine/replication/Prediction.hpp>
 #include <engine/replication/QuicSession.hpp>
 #include <engine/replication/Replica.hpp>
@@ -108,11 +109,15 @@ namespace engine::replication {
 
 		// Takes everything waiting, applies it, and acknowledges.
 		//
+		// Call `Advance` after it in the same tick, and after what the tick
+		// submits: a joined QUIC connection sends there, all in one go.
+		//
 		// @param store      The replica world. Written into.
 		// @param nowSeconds The current time.
 		void Poll(ecs::Store &store, double nowSeconds);
 
-		// Advances the link and resets its per-tick budget.
+		// Sends what waits on a QUIC connection, advances the link and resets its
+		// per-tick budget.
 		//
 		// @param nowSeconds The current time.
 		void Advance(double nowSeconds);
@@ -447,6 +452,7 @@ namespace engine::replication {
 		void Settle(double nowSeconds);
 		bool SendIdentity(double nowSeconds);
 		bool FlushContinuedInputs(double nowSeconds);
+		bool SendInput(Input &input, double nowSeconds);
 		void DeliverUser(ecs::Store &store, std::span<const std::byte> bytes, double nowSeconds);
 		// Closes the connection because the server broke the protocol.
 		void Break(const char *why, double nowSeconds);
@@ -472,6 +478,7 @@ namespace engine::replication {
 		bool PoseAcknowledgements = false;
 		uint64_t ContinuedThrough = 0;
 		uint64_t ContinuedSentThrough = 0;
+		InputRepeats Repeats;
 
 		ConnectorSettings Settings;
 

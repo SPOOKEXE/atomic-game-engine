@@ -70,9 +70,19 @@ TEST_CASE("a layer is saved whole and its settings are bounded", "[vegetation][l
 	layer.Wind = 2.0f;
 	layer.Bend = false;
 	layer.BendStrength = 0.25f;
+	layer.CrownShade = 0.75f;
 	layer.ColdColour = {0.1f, 0.2f, 0.3f};
 	layer.Collide = false;
 	CHECK(ThroughBytes(layer) == layer);
+
+	// Leaves that shade each other by no number at all do not.
+	CHECK(VegetationLayer{}.CrownShade == 0.0f);
+	for (const auto &[held, read] :
+		 {std::pair{std::nanf(""), 0.0f}, {INFINITY, 0.0f}, {-2.0f, 0.0f}, {9.0f, 1.0f}}) {
+		VegetationLayer hostile;
+		hostile.CrownShade = held;
+		CHECK(ThroughBytes(hostile).CrownShade == read);
+	}
 
 	VegetationClearings clearings;
 	clearings.Spheres = {{{1.0f, 2.0f, 3.0f}, 4.0f}, {{5.0f, 6.0f, 7.0f}, 8.0f}};
@@ -139,7 +149,8 @@ TEST_CASE("a layer from elsewhere is held to what its properties take", "[vegeta
 		  "WaterLevel",
 		  "Season",
 		  "Wind",
-		  "BendStrength"})
+		  "BendStrength",
+		  "CrownShade"})
 		for (const float value : {-1e9f, 1e9f}) {
 			CAPTURE(name, value);
 			REQUIRE(garden.World.SetProperty(garden.Layer, Name(name), &value, sizeof(value)));

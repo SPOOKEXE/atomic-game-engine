@@ -5243,7 +5243,7 @@ declare task: {
 					   "boolean\n";
 				out << "\tfunction PaintBall(self, centre: Vector3, radius: number, layer: number?): "
 					   "boolean\n";
-				out << "\tfunction Clear(self): ()\n";
+				out << "\tfunction Clear(self): boolean\n";
 				out << "\t-- Metres to the ground, negative inside it.\n";
 				out << "\tfunction GetDistance(self, position: Vector3): number\n";
 				out << "\t-- Where a line as long as `direction` meets the ground, with no chunk needed.\n";
@@ -9571,7 +9571,7 @@ declare const task: {
 				out << "\tSmoothBall(centre: Vector3, radius: number, strength?: number): boolean;\n";
 				out << "\tFlattenBall(centre: Vector3, radius: number, strength?: number): boolean;\n";
 				out << "\tPaintBall(centre: Vector3, radius: number, layer?: number): boolean;\n";
-				out << "\tClear(): void;\n";
+				out << "\tClear(): boolean;\n";
 				out << "\t// Metres to the ground, negative inside it.\n";
 				out << "\tGetDistance(position: Vector3): number;\n";
 				out << "\t// Where a line as long as `direction` meets the ground, with no chunk needed.\n";

@@ -11,6 +11,7 @@ layout(set = 2, binding = 0) uniform sampler2D depthImage;
 layout(set = 3, binding = 0) uniform Pass {
 	mat4 InverseViewProjection;
 	mat4 LightViewProjection;
+	// w: one over the distance straight ahead where the depth is the farthest.
 	vec4 Planes;
 	// xy: output pixels; zw: active depth rectangle within its allocation.
 	vec4 Target;
@@ -21,6 +22,7 @@ layout(set = 3, binding = 0) uniform Pass {
 	vec4 Eye;
 	vec4 CameraDepth;
 	vec4 FogColour;
+	// zw: `LensMiddle`.
 	vec4 Fog;
 	vec4 Shadow;
 } pass;
@@ -32,15 +34,12 @@ void main() {
 	float raw = samePixelGrid ? texelFetch(depthImage, ivec2(gl_FragCoord.xy), 0).r
 		: texture(depthImage, inUv * pass.Target.zw).r;
 	if (pass.Direction.w > 1.5) {
-		outLinear = vec4(raw < 0.999999 ? 1.0 : 0.0);
+		outLinear = vec4(NothingDrawn(raw) ? 0.0 : 1.0);
 		return;
 	}
 	float farPlane = pass.Planes.y;
-	// D24 clear values arrive slightly below one on Vulkan. Treat that narrow
-	// range as sky so screen-space shafts do not mistake the clear plane for a
-	// solid occluder.
-	float linear = raw >= 0.999999
+	float linear = NothingDrawn(raw)
 		? (pass.Direction.w > 0.5 ? 0.0 : farPlane)
-		: dot(pass.CameraDepth, vec4(WorldAtHardwareDepth(pass.InverseViewProjection, inUv, raw), 1.0));
+		: CameraDepthAt(pass.InverseViewProjection, pass.CameraDepth, pass.Fog.zw, pass.Planes.w, inUv, raw);
 	outLinear = vec4(linear);
 }

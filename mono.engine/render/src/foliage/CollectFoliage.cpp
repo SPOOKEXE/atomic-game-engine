@@ -70,7 +70,8 @@ namespace engine::render {
 				  species.BendStrength,
 				  species.AlphaCutoff,
 				  species.Translucency,
-				  species.Roughness})
+				  species.Roughness,
+				  species.CrownShade})
 				signature = scene::MixSignature(signature, std::bit_cast<uint32_t>(value));
 			return scene::MixSignature(signature, species.CastShadow ? 1 : 0);
 		}

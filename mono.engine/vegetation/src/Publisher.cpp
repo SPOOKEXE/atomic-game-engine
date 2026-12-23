@@ -6,6 +6,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/foliage/FoliageShade.hpp>
 #include <engine/vegetation/Streaming.hpp>
 
 #include <algorithm>
@@ -147,6 +148,7 @@ namespace engine::vegetation {
 		// ends where the chunks do.
 		out.End = std::max(reach, 0.01f) / std::max(largest, 0.01f);
 		out.Bend = layer.Bend ? std::clamp(layer.BendStrength, 0.0f, 1.0f) : 0.0f;
+		out.CrownShade = scene::FoliageShadeOf(layer.CrownShade);
 		return out;
 	}
 
@@ -158,6 +160,7 @@ namespace engine::vegetation {
 		look.LodDistances = distances.Levels;
 		look.CullDistance = distances.End;
 		look.BendStrength = individual.Bend * distances.Bend;
+		look.CrownShade = distances.CrownShade;
 		store.Set(individual.Kind, look);
 	}
 

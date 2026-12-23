@@ -22,6 +22,7 @@ layout(set = 3, binding = 0) uniform Pass {
 	vec4 Eye;
 	vec4 CameraDepth;
 	vec4 FogColour;
+	// xy: where the fog starts and ends. zw: `LensMiddle`.
 	vec4 Fog;
 	vec4 Shadow;
 } pass;
@@ -36,7 +37,7 @@ void main() {
     vec3 normal = normalize(packed.xyz * 2.0 - 1.0);
     vec3 albedo = texture(albedoImage, geometryUv).rgb;
     vec3 material = texture(materialImage, geometryUv).rgb;
-    vec3 world = WorldAtLinearDepth(pass.InverseViewProjection, pass.CameraDepth, inUv, depth);
+    vec3 world = WorldAtLinearDepth(pass.InverseViewProjection, pass.CameraDepth, pass.Fog.zw, inUv, depth);
     float fog = clamp((distance(world, pass.Eye.xyz) - pass.Fog.x) /
                       max(pass.Fog.y - pass.Fog.x, 0.0001), 0.0, 1.0);
     outResponse.rgb = AmbientRadiance(albedo, SurfaceMetalness(packed.a, material.g), normal,
