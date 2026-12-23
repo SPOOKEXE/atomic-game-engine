@@ -202,6 +202,19 @@ namespace engine::replication {
 		// @since v0.26
 		core::Name PoseComponent = core::Name("scene.Transform");
 
+		// What says how to read a pose: that the body is inside a doorway, and has
+		// the coordinates of the door it entered, or that it came out of one. A pose
+		// and such a row are only right together, so a message that carries one of
+		// them carries the other too when the client may lack it.
+		//
+		// A body with no such row on its way costs nothing for it. A pose and all its
+		// companions must fit in one message of `ChunkBytes`, or they are parted.
+		//
+		// @since v0.28
+		std::vector<core::Name> PoseCompanions{
+			core::Name("scene.WormholeRiding"), core::Name("scene.PortalTransit")
+		};
+
 		// Values that are always on their way: a client that has one of them has
 		// it, however old it is. A message sent after the world does not wait for
 		// the newest of these. See `Authority::MessageStamp`.
@@ -1469,6 +1482,13 @@ namespace engine::replication {
 			// Whether the last packing pass found it room.
 			bool Placed = false;
 
+			// Whether this is a pose with companions, or one of those. See
+			// `AuthoritySettings::PoseCompanions`.
+			bool Paired = false;
+
+			// Whether it goes in the message of the row before it in `Order`.
+			bool Follows = false;
+
 			// What the row costs a message before its entry's overhead: its value
 			// and, for anything but a pose, the entity handle beside it.
 			size_t WireBytes() const {
@@ -1578,6 +1598,13 @@ namespace engine::replication {
 			// Whether this slot is `AuthoritySettings::PoseComponent` with a
 			// wire form the pose lane can carry.
 			bool Pose = false;
+
+			// Whether this slot is `AuthoritySettings::PoseComponent`, in either
+			// form, or one of its `PoseCompanions`.
+			//@{
+			bool Leads = false;
+			bool Companion = false;
+			//@}
 
 			// Whether this slot is one of `AuthoritySettings::StreamedComponents`.
 			bool Streamed = false;
@@ -1707,6 +1734,26 @@ namespace engine::replication {
 			// order it was built when the tick may fit, and otherwise only as many
 			// of the best as the budget can hold.
 			std::vector<uint32_t> Order;
+
+			// The rows that travel with a pose, by entity, and the pose slot with
+			// the range of its candidates. The first is empty while no body goes
+			// through a doorway, and then nothing else is looked at.
+			//@{
+			struct Companion {
+				uint64_t Entity = 0;
+				uint32_t Candidate = 0;
+				uint32_t Pose = UINT32_MAX;
+				// Its pose is owed and not offered in this tick, so it waits.
+				bool Waits = false;
+				// While `KeepCompanions` runs, on a body's first row: they are in.
+				bool Taken = false;
+			};
+			std::vector<Companion> Companions;
+			std::vector<uint32_t> PairedOrder;
+			size_t PoseSlot = SIZE_MAX;
+			uint32_t FirstPose = 0;
+			uint32_t EndPose = 0;
+			//@}
 
 			// The candidates' ranks, sorted from the front only as far as `Order`
 			// was drawn from, and the heap of rows a refinement moved back.
@@ -2066,6 +2113,13 @@ namespace engine::replication {
 		// Asks the host's cheap hook about each candidate's entity once and
 		// builds `Lane::Ranks` from the answers.
 		void Score(Lane &lane, ClientId client);
+
+		// Finds the pose of each row in `Lane::Companions`.
+		void FindPosesOfCompanions(Lane &lane, const Client &client) const;
+
+		// Puts each pose in `Lane::Order` and its companions one after another.
+		// Does nothing without companions.
+		static void KeepCompanions(Lane &lane);
 
 		// Cuts the rows `Lane::Order` names into messages. `delta` supplies the
 		// header every message repeats.

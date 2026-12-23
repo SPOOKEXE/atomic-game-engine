@@ -97,6 +97,9 @@ world decided it (layout results, keyboard focus, cameras).
 - `Settled` is the newest publication whose changes a client holds all of, left-out rows and `Structure` messages
   counted, and the rows of `StreamedComponents` it already had left out. Say it in the final part alone. Too low only
   makes a message late. Too high lets one be heard before the world it names.
+- Each datagram of a tick is applied on its own, so rows that are only right together must go in one. A pose and the rows
+  that say how to read it are `AuthoritySettings::PoseCompanions`. Such a pair must fit in `ChunkBytes`. Add a component
+  there when a place without it is a place in another world's frame.
 - What a host sends beside the world goes out with `Listener::SendAfterWorld`, or it overtakes the world on a bad network.
   The client holds it until `Settled` reaches `User::After`. Both ends bound what is held: the server keeps the rest, and
   a client made to hold more closes the connection.
