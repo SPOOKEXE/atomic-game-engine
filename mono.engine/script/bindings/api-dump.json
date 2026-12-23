@@ -2377,6 +2377,71 @@
 			]
 		},
 		{
+			"name": "VegetationLayer",
+			"superclass": "Instance",
+			"tags": [],
+			"members": [
+				{"kind":"property","name":"Biome","type":"string","writable":true,"valueType":"Name","storage":"field"},
+				{"kind":"property","name":"Clearings","type":"string","writable":true,"valueType":"String","storage":"field"},
+				{"kind":"property","name":"ClimateScale","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"ColdColor","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
+				{"kind":"property","name":"Collide","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"Density","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"DetailScale","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"DryColor","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
+				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"Fertility","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"FertilityVariation","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"GroundDistance","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"LapseRate","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"LushColor","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
+				{"kind":"property","name":"Mask","type":"string","writable":true,"valueType":"Name","storage":"field"},
+				{"kind":"property","name":"Moisture","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"MoistureVariation","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"MossColor","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
+				{"kind":"property","name":"Season","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Seed","type":"number","writable":true,"valueType":"int32","storage":"field"},
+				{"kind":"property","name":"Species","type":"string","writable":true,"valueType":"String","storage":"field"},
+				{"kind":"property","name":"Temperature","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"TemperatureVariation","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"ViewDistance","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"WaterLevel","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Wind","type":"number","writable":true,"valueType":"float","storage":"field"}
+			]
+		},
+		{
+			"name": "VegetationSpecies",
+			"superclass": "Instance",
+			"tags": [],
+			"members": [
+				{"kind":"property","name":"Recipe","type":"string","writable":true,"valueType":"String","storage":"field"}
+			]
+		},
+		{
+			"name": "VegetationMesh",
+			"superclass": "Instance",
+			"tags": ["NotCreatable","NotBrowsable","RuntimeLocal"],
+			"members": []
+		},
+		{
+			"name": "VegetationKind",
+			"superclass": "FoliageSpecies",
+			"tags": ["NotCreatable","NotBrowsable","RuntimeLocal"],
+			"members": []
+		},
+		{
+			"name": "VegetationField",
+			"superclass": "FoliageField",
+			"tags": ["NotCreatable","NotBrowsable","RuntimeLocal"],
+			"members": []
+		},
+		{
+			"name": "VegetationTrunk",
+			"superclass": "Part",
+			"tags": ["NotCreatable","NotBrowsable","RuntimeLocal"],
+			"members": []
+		},
+		{
 			"name": "GuiBase",
 			"superclass": "Instance",
 			"tags": ["NotCreatable","Abstract","NotBrowsable"],
@@ -3839,7 +3904,7 @@
 			"superclass": "Instance",
 			"tags": ["NotCreatable","DeclarationOnly"],
 			"members": [
-				{"kind":"method","name":"GetService","parameters":[{"name":"service","type":"(\"AffordanceService\" | \"AutomationService\" | \"ChangeHistoryService\" | \"CharacterService\" | \"ChatService\" | \"CollectionService\" | \"ComputeService\" | \"ContentService\" | \"ContextActionService\" | \"CrossWorldService\" | \"DataSceneService\" | \"DataStoreService\" | \"Debris\" | \"HttpService\" | \"InputActionService\" | \"Lighting\" | \"LocalizationService\" | \"MaskService\" | \"MemoryStoreService\" | \"MessagingService\" | \"NodeGraphService\" | \"PhysicsService\" | \"Players\" | \"ProceduralService\" | \"RenderPipelineService\" | \"ReplicatedFirst\" | \"ReplicatedStorage\" | \"RunService\" | \"Selection\" | \"ServerScriptService\" | \"ServerStorage\" | \"SettingsService\" | \"SoundService\" | \"StarterCharacterScripts\" | \"StarterGui\" | \"StarterPack\" | \"StarterPlayer\" | \"StarterPlayerScripts\" | \"Teams\" | \"TeleportService\" | \"TweenService\" | \"UpdateCadenceService\" | \"UserInputService\" | \"VRService\" | \"VirtualDeviceService\" | \"Workspace\" | \"WorldStreamingService\") & T"}],"returns":"index<Services, T>"},
+				{"kind":"method","name":"GetService","parameters":[{"name":"service","type":"(\"AffordanceService\" | \"AutomationService\" | \"ChangeHistoryService\" | \"CharacterService\" | \"ChatService\" | \"CollectionService\" | \"ComputeService\" | \"ContentService\" | \"ContextActionService\" | \"CrossWorldService\" | \"DataSceneService\" | \"DataStoreService\" | \"Debris\" | \"HttpService\" | \"InputActionService\" | \"Lighting\" | \"LocalizationService\" | \"MaskService\" | \"MemoryStoreService\" | \"MessagingService\" | \"NodeGraphService\" | \"PhysicsService\" | \"Players\" | \"ProceduralService\" | \"RenderPipelineService\" | \"ReplicatedFirst\" | \"ReplicatedStorage\" | \"RunService\" | \"Selection\" | \"ServerScriptService\" | \"ServerStorage\" | \"SettingsService\" | \"SoundService\" | \"StarterCharacterScripts\" | \"StarterGui\" | \"StarterPack\" | \"StarterPlayer\" | \"StarterPlayerScripts\" | \"Teams\" | \"TeleportService\" | \"TweenService\" | \"UpdateCadenceService\" | \"UserInputService\" | \"VRService\" | \"VegetationService\" | \"VirtualDeviceService\" | \"Workspace\" | \"WorldStreamingService\") & T"}],"returns":"index<Services, T>"},
 				{"kind":"property","name":"JobId","type":"string","writable":false},
 				{"kind":"property","name":"PlaceId","type":"string","writable":false},
 				{"kind":"property","name":"PrivateServerId","type":"string","writable":false},
@@ -5365,6 +5430,45 @@
 				{"name":"zAxis","type":"Vector3"},
 				{"name":"zero","type":"Vector3"}
 			]
+		},
+		{
+			"name": "VegetationAreaSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(area: VegetationArea) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(area: VegetationArea) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
+			"name": "VegetationLayerSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(grown: { Layer: Instance }) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(grown: { Layer: Instance }) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
+			"name": "VegetationService",
+			"members": [
+				{"kind":"method","name":"Clear","parameters":[{"name":"position","type":"Vector3"},{"name":"radius","type":"number"},{"name":"layer","type":"Instance?"}],"returns":"boolean"},
+				{"kind":"method","name":"CreatePlant","parameters":[{"name":"species","type":"string"},{"name":"options","type":"VegetationPlantOptions?"}],"returns":"Model"},
+				{"kind":"method","name":"CreatePlantMesh","parameters":[{"name":"species","type":"string"},{"name":"options","type":"VegetationMeshOptions?"}],"returns":"EditableMesh"},
+				{"kind":"method","name":"GetBiomes","parameters":[],"returns":"{ [string]: {string} }"},
+				{"kind":"method","name":"GetGroundColor","parameters":[{"name":"layer","type":"Instance"},{"name":"position","type":"Vector3"},{"name":"normal","type":"Vector3?"}],"returns":"Color3"},
+				{"kind":"method","name":"GetPlantsNear","parameters":[{"name":"position","type":"Vector3"},{"name":"radius","type":"number"},{"name":"layer","type":"Instance?"},{"name":"options","type":"VegetationQueryOptions?"}],"returns":"{VegetationPlant}"},
+				{"kind":"method","name":"GetRecipe","parameters":[{"name":"species","type":"string"}],"returns":"VegetationRecipe"},
+				{"kind":"method","name":"GetSpecies","parameters":[],"returns":"{string}"},
+				{"kind":"method","name":"GetStats","parameters":[{"name":"layer","type":"Instance"}],"returns":"VegetationStats"},
+				{"kind":"method","name":"Harvest","parameters":[{"name":"position","type":"Vector3"},{"name":"radius","type":"number"},{"name":"layer","type":"Instance?"},{"name":"options","type":"VegetationQueryOptions?"}],"returns":"{VegetationPlant}"},
+				{"kind":"event","name":"LayerGrown","type":"VegetationLayerSignal","parameters":[{"name":"grown","type":"{ Layer: Instance }"}]},
+				{"kind":"event","name":"PlantsCleared","type":"VegetationAreaSignal","parameters":[{"name":"area","type":"VegetationArea"}]},
+				{"kind":"event","name":"PlantsRestored","type":"VegetationAreaSignal","parameters":[{"name":"area","type":"VegetationArea"}]},
+				{"kind":"method","name":"Refresh","parameters":[{"name":"layer","type":"Instance?"}],"returns":"()"},
+				{"kind":"method","name":"Restore","parameters":[{"name":"layer","type":"Instance?"}],"returns":"number"},
+				{"kind":"method","name":"SampleClimate","parameters":[{"name":"layer","type":"Instance"},{"name":"position","type":"Vector3"},{"name":"normal","type":"Vector3?"}],"returns":"VegetationClimate"},
+				{"kind":"method","name":"SetRecipe","parameters":[{"name":"species","type":"string"},{"name":"recipe","type":"VegetationRecipe"}],"returns":"Instance"}
+			],
+			"tags": ["Service"]
 		},
 		{
 			"name": "VideoSignal",
@@ -7195,6 +7299,13 @@
 			"languages": ["luau","javascript"]
 		},
 		{
+			"name": "VegetationService",
+			"type": "VegetationService",
+			"capabilities": ["world"],
+			"availability": "always",
+			"languages": ["luau","javascript"]
+		},
+		{
 			"name": "VirtualDeviceService",
 			"type": "VirtualDeviceService",
 			"capabilities": ["input"],
@@ -7349,7 +7460,7 @@
 			"name": "Instance",
 			"kind": "library",
 			"functions": [
-				{"name":"new","parameters":[{"name":"className","type":"(\"Accessory\" | \"Animation\" | \"AnimationBuffer\" | \"AnimationTrack\" | \"Animator\" | \"ArcHandles\" | \"Atmosphere\" | \"AtmosphereComponent\" | \"AtmosphereProcedural\" | \"Attachment\" | \"BallSocketConstraint\" | \"Beam\" | \"BillboardGui\" | \"BindableEvent\" | \"BindableFunction\" | \"BloomEffect\" | \"Bone\" | \"BoolValue\" | \"BoxHandleAdornment\" | \"BreakGroup\" | \"CFrameValue\" | \"Camera\" | \"CanvasGroup\" | \"ChatChannel\" | \"ChatMember\" | \"ClothAnchor\" | \"ClothGroup\" | \"ClothLattice\" | \"ClothPin\" | \"ClothSeam\" | \"ClothStrand\" | \"CloudCompute\" | \"CloudShadows\" | \"Color3Value\" | \"ConeHandleAdornment\" | \"Configuration\" | \"CylinderHandleAdornment\" | \"CylindricalConstraint\" | \"Decal\" | \"DeformCollider\" | \"DepthOfFieldEffect\" | \"DockWidgetPluginGui\" | \"EditableImage\" | \"EditableMesh\" | \"FaceInstance\" | \"FogEffect\" | \"Folder\" | \"FoliageField\" | \"FoliageSpecies\" | \"Frame\" | \"GodRaysEffect\" | \"GpuBodyField\" | \"GpuParticleField\" | \"GravitationalLens\" | \"Handles\" | \"Highlight\" | \"HingeConstraint\" | \"Humanoid\" | \"IKCustomBoneController\" | \"IKHierarchyBoneController\" | \"ImageButton\" | \"ImageGraph\" | \"ImageLabel\" | \"InputActionMap\" | \"IntValue\" | \"LensShader\" | \"Light\" | \"LightEmitter\" | \"LineHandleAdornment\" | \"LocalScript\" | \"LocalizationTable\" | \"Material\" | \"MaterialGraph\" | \"MaterialLayer\" | \"MeshCloth\" | \"MeshDeformer\" | \"MeshPart\" | \"MeshSoftBody\" | \"MeshTracker\" | \"Model\" | \"ModuleScript\" | \"Motor6D\" | \"NodeCanvas\" | \"NodeCanvasGroup\" | \"NodeCanvasLink\" | \"NodeCanvasNode\" | \"NodeCanvasPort\" | \"NodeCanvasWaypoint\" | \"NodeCanvasWidget\" | \"NumberValue\" | \"ObjectValue\" | \"Part\" | \"ParticleEmitter\" | \"PhysicalParticleField\" | \"Player\" | \"PointLight\" | \"PrismaticConstraint\" | \"ProjectedDecal\" | \"RagdollController\" | \"RagdollLimb\" | \"RayValue\" | \"RemoteEvent\" | \"RemoteFunction\" | \"RenderCamera\" | \"RenderPass\" | \"RigKeypoint\" | \"RopeConstraint\" | \"ScreenGui\" | \"Script\" | \"ScrollingFrame\" | \"Seat\" | \"SelectionBox\" | \"SelectionSphere\" | \"ShaderLens\" | \"ShaderModule\" | \"ShaderScript\" | \"SkinContact\" | \"SkinnedMeshPart\" | \"SkyboxCompute\" | \"SkyboxTextures\" | \"SoftBody\" | \"SoftBodyLayer\" | \"SoftTissue\" | \"SoftTissueRegion\" | \"Sound\" | \"SoundGroup\" | \"SpawnLocation\" | \"SphereHandleAdornment\" | \"SpotLight\" | \"SpringBoneController\" | \"SpringConstraint\" | \"StarsEffect\" | \"StreamingCell\" | \"StreamingRegion\" | \"StringValue\" | \"SurfaceCamera\" | \"SurfaceGui\" | \"SurfaceLight\" | \"SurfaceWetness\" | \"Team\" | \"TeleportOptions\" | \"Tension\" | \"TextBox\" | \"TextButton\" | \"TextLabel\" | \"Texture\" | \"Tool\" | \"TrackedTriangle\" | \"TrackedVertex\" | \"Trail\" | \"UIAnimation\" | \"UIAspectRatioConstraint\" | \"UIBinding\" | \"UICorner\" | \"UIDragDetector\" | \"UIFlexItem\" | \"UIGradient\" | \"UIGridLayout\" | \"UIListLayout\" | \"UIMask\" | \"UIModalScope\" | \"UIPadding\" | \"UIPageLayout\" | \"UIScale\" | \"UISizeConstraint\" | \"UIStroke\" | \"UIStyle\" | \"UITableLayout\" | \"UITextSizeConstraint\" | \"UITheme\" | \"UIVirtualCollection\" | \"Vector3Value\" | \"VectorField2D\" | \"VectorField3D\" | \"VehicleController\" | \"VideoFrame\" | \"ViewportFrame\" | \"Volume\" | \"WeatherCompute\" | \"WeatherVortex\" | \"Weld\" | \"WeldConstraint\" | \"WheelConstraint\" | \"WorldModel\" | \"Wormhole\" | \"WrinkleMesh\") & T"},{"name":"parent","type":"Instance?"}],"returns":"index<CreatableInstances, T>"}
+				{"name":"new","parameters":[{"name":"className","type":"(\"Accessory\" | \"Animation\" | \"AnimationBuffer\" | \"AnimationTrack\" | \"Animator\" | \"ArcHandles\" | \"Atmosphere\" | \"AtmosphereComponent\" | \"AtmosphereProcedural\" | \"Attachment\" | \"BallSocketConstraint\" | \"Beam\" | \"BillboardGui\" | \"BindableEvent\" | \"BindableFunction\" | \"BloomEffect\" | \"Bone\" | \"BoolValue\" | \"BoxHandleAdornment\" | \"BreakGroup\" | \"CFrameValue\" | \"Camera\" | \"CanvasGroup\" | \"ChatChannel\" | \"ChatMember\" | \"ClothAnchor\" | \"ClothGroup\" | \"ClothLattice\" | \"ClothPin\" | \"ClothSeam\" | \"ClothStrand\" | \"CloudCompute\" | \"CloudShadows\" | \"Color3Value\" | \"ConeHandleAdornment\" | \"Configuration\" | \"CylinderHandleAdornment\" | \"CylindricalConstraint\" | \"Decal\" | \"DeformCollider\" | \"DepthOfFieldEffect\" | \"DockWidgetPluginGui\" | \"EditableImage\" | \"EditableMesh\" | \"FaceInstance\" | \"FogEffect\" | \"Folder\" | \"FoliageField\" | \"FoliageSpecies\" | \"Frame\" | \"GodRaysEffect\" | \"GpuBodyField\" | \"GpuParticleField\" | \"GravitationalLens\" | \"Handles\" | \"Highlight\" | \"HingeConstraint\" | \"Humanoid\" | \"IKCustomBoneController\" | \"IKHierarchyBoneController\" | \"ImageButton\" | \"ImageGraph\" | \"ImageLabel\" | \"InputActionMap\" | \"IntValue\" | \"LensShader\" | \"Light\" | \"LightEmitter\" | \"LineHandleAdornment\" | \"LocalScript\" | \"LocalizationTable\" | \"Material\" | \"MaterialGraph\" | \"MaterialLayer\" | \"MeshCloth\" | \"MeshDeformer\" | \"MeshPart\" | \"MeshSoftBody\" | \"MeshTracker\" | \"Model\" | \"ModuleScript\" | \"Motor6D\" | \"NodeCanvas\" | \"NodeCanvasGroup\" | \"NodeCanvasLink\" | \"NodeCanvasNode\" | \"NodeCanvasPort\" | \"NodeCanvasWaypoint\" | \"NodeCanvasWidget\" | \"NumberValue\" | \"ObjectValue\" | \"Part\" | \"ParticleEmitter\" | \"PhysicalParticleField\" | \"Player\" | \"PointLight\" | \"PrismaticConstraint\" | \"ProjectedDecal\" | \"RagdollController\" | \"RagdollLimb\" | \"RayValue\" | \"RemoteEvent\" | \"RemoteFunction\" | \"RenderCamera\" | \"RenderPass\" | \"RigKeypoint\" | \"RopeConstraint\" | \"ScreenGui\" | \"Script\" | \"ScrollingFrame\" | \"Seat\" | \"SelectionBox\" | \"SelectionSphere\" | \"ShaderLens\" | \"ShaderModule\" | \"ShaderScript\" | \"SkinContact\" | \"SkinnedMeshPart\" | \"SkyboxCompute\" | \"SkyboxTextures\" | \"SoftBody\" | \"SoftBodyLayer\" | \"SoftTissue\" | \"SoftTissueRegion\" | \"Sound\" | \"SoundGroup\" | \"SpawnLocation\" | \"SphereHandleAdornment\" | \"SpotLight\" | \"SpringBoneController\" | \"SpringConstraint\" | \"StarsEffect\" | \"StreamingCell\" | \"StreamingRegion\" | \"StringValue\" | \"SurfaceCamera\" | \"SurfaceGui\" | \"SurfaceLight\" | \"SurfaceWetness\" | \"Team\" | \"TeleportOptions\" | \"Tension\" | \"TextBox\" | \"TextButton\" | \"TextLabel\" | \"Texture\" | \"Tool\" | \"TrackedTriangle\" | \"TrackedVertex\" | \"Trail\" | \"UIAnimation\" | \"UIAspectRatioConstraint\" | \"UIBinding\" | \"UICorner\" | \"UIDragDetector\" | \"UIFlexItem\" | \"UIGradient\" | \"UIGridLayout\" | \"UIListLayout\" | \"UIMask\" | \"UIModalScope\" | \"UIPadding\" | \"UIPageLayout\" | \"UIScale\" | \"UISizeConstraint\" | \"UIStroke\" | \"UIStyle\" | \"UITableLayout\" | \"UITextSizeConstraint\" | \"UITheme\" | \"UIVirtualCollection\" | \"Vector3Value\" | \"VectorField2D\" | \"VectorField3D\" | \"VegetationLayer\" | \"VegetationSpecies\" | \"VehicleController\" | \"VideoFrame\" | \"ViewportFrame\" | \"Volume\" | \"WeatherCompute\" | \"WeatherVortex\" | \"Weld\" | \"WeldConstraint\" | \"WheelConstraint\" | \"WorldModel\" | \"Wormhole\" | \"WrinkleMesh\") & T"},{"name":"parent","type":"Instance?"}],"returns":"index<CreatableInstances, T>"}
 			],
 			"values": []
 		},
@@ -7527,6 +7638,11 @@
 			"name": "Vector3",
 			"kind": "library",
 			"datatype": "Vector3"
+		},
+		{
+			"name": "VegetationService",
+			"kind": "value",
+			"type": "VegetationService"
 		},
 		{
 			"name": "VirtualDeviceService",
@@ -8123,6 +8239,8 @@
 				{"name":"Vector3Value","type":"Vector3Value"},
 				{"name":"VectorField2D","type":"VectorField2D"},
 				{"name":"VectorField3D","type":"VectorField3D"},
+				{"name":"VegetationLayer","type":"VegetationLayer"},
+				{"name":"VegetationSpecies","type":"VegetationSpecies"},
 				{"name":"VehicleController","type":"VehicleController"},
 				{"name":"VideoFrame","type":"VideoFrame"},
 				{"name":"ViewportFrame","type":"ViewportFrame"},
@@ -8229,7 +8347,7 @@
 		},
 		{
 			"name": "GetServiceMethod",
-			"type": "<T>(self: DataModel, service: (\"AffordanceService\" | \"AutomationService\" | \"ChangeHistoryService\" | \"CharacterService\" | \"ChatService\" | \"CollectionService\" | \"ComputeService\" | \"ContentService\" | \"ContextActionService\" | \"CrossWorldService\" | \"DataSceneService\" | \"DataStoreService\" | \"Debris\" | \"HttpService\" | \"InputActionService\" | \"Lighting\" | \"LocalizationService\" | \"MaskService\" | \"MemoryStoreService\" | \"MessagingService\" | \"NodeGraphService\" | \"PhysicsService\" | \"Players\" | \"ProceduralService\" | \"RenderPipelineService\" | \"ReplicatedFirst\" | \"ReplicatedStorage\" | \"RunService\" | \"Selection\" | \"ServerScriptService\" | \"ServerStorage\" | \"SettingsService\" | \"SoundService\" | \"StarterCharacterScripts\" | \"StarterGui\" | \"StarterPack\" | \"StarterPlayer\" | \"StarterPlayerScripts\" | \"Teams\" | \"TeleportService\" | \"TweenService\" | \"UpdateCadenceService\" | \"UserInputService\" | \"VRService\" | \"VirtualDeviceService\" | \"Workspace\" | \"WorldStreamingService\") & T) -> index<Services, T>"
+			"type": "<T>(self: DataModel, service: (\"AffordanceService\" | \"AutomationService\" | \"ChangeHistoryService\" | \"CharacterService\" | \"ChatService\" | \"CollectionService\" | \"ComputeService\" | \"ContentService\" | \"ContextActionService\" | \"CrossWorldService\" | \"DataSceneService\" | \"DataStoreService\" | \"Debris\" | \"HttpService\" | \"InputActionService\" | \"Lighting\" | \"LocalizationService\" | \"MaskService\" | \"MemoryStoreService\" | \"MessagingService\" | \"NodeGraphService\" | \"PhysicsService\" | \"Players\" | \"ProceduralService\" | \"RenderPipelineService\" | \"ReplicatedFirst\" | \"ReplicatedStorage\" | \"RunService\" | \"Selection\" | \"ServerScriptService\" | \"ServerStorage\" | \"SettingsService\" | \"SoundService\" | \"StarterCharacterScripts\" | \"StarterGui\" | \"StarterPack\" | \"StarterPlayer\" | \"StarterPlayerScripts\" | \"Teams\" | \"TeleportService\" | \"TweenService\" | \"UpdateCadenceService\" | \"UserInputService\" | \"VRService\" | \"VegetationService\" | \"VirtualDeviceService\" | \"Workspace\" | \"WorldStreamingService\") & T) -> index<Services, T>"
 		},
 		{
 			"name": "GuiQuery",
@@ -9056,6 +9174,7 @@
 				{"name":"UpdateCadenceService","type":"UpdateCadenceService"},
 				{"name":"UserInputService","type":"UserInputServiceType"},
 				{"name":"VRService","type":"VRService"},
+				{"name":"VegetationService","type":"VegetationService"},
 				{"name":"VirtualDeviceService","type":"VirtualDeviceService"},
 				{"name":"Workspace","type":"Workspace"},
 				{"name":"WorldStreamingService","type":"WorldStreamingService"}
@@ -9098,6 +9217,83 @@
 				{"name":"Distance","type":"number"},
 				{"name":"Position","type":"Vector3"},
 				{"name":"Triangle","type":"number"}
+			]
+		},
+		{
+			"name": "VegetationArea",
+			"fields": [
+				{"name":"Layer","type":"Instance"},
+				{"name":"Position","type":"Vector3"},
+				{"name":"Radius","type":"number"}
+			]
+		},
+		{
+			"name": "VegetationClimate",
+			"fields": [
+				{"name":"Fertility","type":"number"},
+				{"name":"Moisture","type":"number"},
+				{"name":"Slope","type":"number"},
+				{"name":"Temperature","type":"number"},
+				{"name":"WaterDistance","type":"number"}
+			]
+		},
+		{
+			"name": "VegetationMeshOptions",
+			"fields": [
+				{"name":"Age","type":"number?"},
+				{"name":"Level","type":"number?"},
+				{"name":"Season","type":"number?"},
+				{"name":"Seed","type":"number?"}
+			]
+		},
+		{
+			"name": "VegetationPlant",
+			"fields": [
+				{"name":"Distance","type":"number"},
+				{"name":"Height","type":"number"},
+				{"name":"Layer","type":"Instance"},
+				{"name":"Position","type":"Vector3"},
+				{"name":"Species","type":"string"},
+				{"name":"Up","type":"Vector3"}
+			]
+		},
+		{
+			"name": "VegetationPlantOptions",
+			"fields": [
+				{"name":"Age","type":"number?"},
+				{"name":"CFrame","type":"CFrame?"},
+				{"name":"Collide","type":"boolean?"},
+				{"name":"Season","type":"number?"},
+				{"name":"Seed","type":"number?"}
+			]
+		},
+		{
+			"name": "VegetationQueryOptions",
+			"fields": [
+				{"name":"Ground","type":"boolean?"},
+				{"name":"MaxPlants","type":"number?"},
+				{"name":"Species","type":"string?"}
+			]
+		},
+		{
+			"name": "VegetationRecipe",
+			"fields": []
+		},
+		{
+			"name": "VegetationStats",
+			"fields": [
+				{"name":"Chunks","type":"number"},
+				{"name":"GroundPlants","type":"number"},
+				{"name":"GrowMilliseconds","type":"number"},
+				{"name":"Individuals","type":"number"},
+				{"name":"MeshBytes","type":"number"},
+				{"name":"PlaceMilliseconds","type":"number"},
+				{"name":"PlantBytes","type":"number"},
+				{"name":"Trees","type":"number"},
+				{"name":"Triangles","type":"number"},
+				{"name":"Trunks","type":"number"},
+				{"name":"Undrawn","type":"number"},
+				{"name":"Waiting","type":"number"}
 			]
 		},
 		{

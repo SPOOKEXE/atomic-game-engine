@@ -9,16 +9,16 @@ generated_by = "schemadump"
 source = "runtime registries"
 
 ["reference"."counts"]
-components = 471
-classes = 240
-properties = 5025
+components = 477
+classes = 246
+properties = 5177
 enums = 139
 functions = 297
 
-services = 27
-service_methods = 310
+services = 28
+service_methods = 324
 service_properties = 14
-service_signals = 46
+service_signals = 49
 
 ["components"."ecs.AttributeTable"]
 name = "ecs.AttributeTable"
@@ -5544,6 +5544,78 @@ described = false
 name = "script.VirtualDeviceIngress"
 kind = "Data"
 size = 56
+alignment = 8
+trivial = false
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."vegetation.VegetationClearings"]
+name = "vegetation.VegetationClearings"
+kind = "Data"
+size = 24
+alignment = 8
+trivial = false
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."vegetation.VegetationLayer"]
+name = "vegetation.VegetationLayer"
+kind = "Data"
+size = 160
+alignment = 8
+trivial = false
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."vegetation.VegetationLog"]
+name = "vegetation.VegetationLog"
+kind = "Data"
+size = 32
+alignment = 8
+trivial = false
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."vegetation.VegetationRow"]
+name = "vegetation.VegetationRow"
+kind = "Data"
+size = 16
+alignment = 8
+trivial = true
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."vegetation.VegetationSpecies"]
+name = "vegetation.VegetationSpecies"
+kind = "Data"
+size = 32
+alignment = 8
+trivial = false
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."vegetation.VegetationState"]
+name = "vegetation.VegetationState"
+kind = "Data"
+size = 16
 alignment = 8
 trivial = false
 serialisable = true
@@ -61562,6 +61634,1882 @@ nullable = false
 reads = ["scene.VectorField3D"]
 writes = ["scene.VectorField3D"]
 
+["classes"."VegetationField"]
+name = "VegetationField"
+creatable = false
+inherits = "FoliageField"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.Pivot", "scene.FoliageField", "scene.FoliageBuilt", "vegetation.VegetationRow"]
+property_count = 16
+
+["classes"."VegetationField"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."VegetationField"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."VegetationField"."properties"."ClassName"]
+name = "ClassName"
+type = "Name"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceClass"]
+writes = []
+
+["classes"."VegetationField"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."VegetationField"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
+["classes"."VegetationField"."properties"."CFrame"]
+name = "CFrame"
+type = "CFrame"
+value_size = 28
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Transform"]
+writes = ["scene.Transform"]
+
+["classes"."VegetationField"."properties"."Position"]
+name = "Position"
+type = "Vector3"
+value_size = 12
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Transform"]
+writes = ["scene.Transform"]
+
+["classes"."VegetationField"."properties"."Orientation"]
+name = "Orientation"
+type = "Vector3"
+value_size = 12
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Transform"]
+writes = ["scene.Transform"]
+
+["classes"."VegetationField"."properties"."PivotOffset"]
+name = "PivotOffset"
+type = "CFrame"
+value_size = 28
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Pivot"]
+writes = ["scene.Pivot"]
+
+["classes"."VegetationField"."properties"."StreamingMode"]
+name = "StreamingMode"
+type = "Enum"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.StreamingOverride"]
+writes = ["scene.StreamingOverride"]
+enum = "StreamingMode"
+
+["classes"."VegetationField"."properties"."Enabled"]
+name = "Enabled"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FoliageField"]
+writes = ["scene.FoliageField"]
+
+["classes"."VegetationField"."properties"."Generator"]
+name = "Generator"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FoliageField"]
+writes = ["scene.FoliageField"]
+
+["classes"."VegetationField"."properties"."Seed"]
+name = "Seed"
+type = "Int64"
+value_size = 8
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FoliageField"]
+writes = ["scene.FoliageField"]
+
+["classes"."VegetationField"."properties"."Size"]
+name = "Size"
+type = "Vector3"
+value_size = 12
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FoliageField"]
+writes = ["scene.FoliageField"]
+
+["classes"."VegetationField"."properties"."Density"]
+name = "Density"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FoliageField"]
+writes = ["scene.FoliageField"]
+
+["classes"."VegetationField"."properties"."Plants"]
+name = "Plants"
+type = "String"
+value_size = 32
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = false
+nullable = false
+reads = ["scene.FoliageField"]
+writes = ["scene.FoliageField"]
+
+["classes"."VegetationKind"]
+name = "VegetationKind"
+creatable = false
+inherits = "FoliageSpecies"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.FoliageSpecies", "vegetation.VegetationRow"]
+property_count = 27
+
+["classes"."VegetationKind"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."VegetationKind"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."VegetationKind"."properties"."ClassName"]
+name = "ClassName"
+type = "Name"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceClass"]
+writes = []
+
+["classes"."VegetationKind"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."VegetationKind"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
+["classes"."VegetationKind"."properties"."MeshId"]
+name = "MeshId"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FoliageSpecies"]
+writes = ["scene.FoliageSpecies"]
+
+["classes"."VegetationKind"."properties"."Lod1MeshId"]
+name = "Lod1MeshId"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FoliageSpecies"]
+writes = ["scene.FoliageSpecies"]
+
+["classes"."VegetationKind"."properties"."Lod2MeshId"]
+name = "Lod2MeshId"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FoliageSpecies"]
+writes = ["scene.FoliageSpecies"]
+
+["classes"."VegetationKind"."properties"."Lod3MeshId"]
+name = "Lod3MeshId"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FoliageSpecies"]
+writes = ["scene.FoliageSpecies"]
+
+["classes"."VegetationKind"."properties"."Lod1Distance"]
+name = "Lod1Distance"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FoliageSpecies"]
+writes = ["scene.FoliageSpecies"]
+
+["classes"."VegetationKind"."properties"."Lod2Distance"]
+name = "Lod2Distance"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FoliageSpecies"]
+writes = ["scene.FoliageSpecies"]
+
+["classes"."VegetationKind"."properties"."Lod3Distance"]
+name = "Lod3Distance"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FoliageSpecies"]
+writes = ["scene.FoliageSpecies"]
+
+["classes"."VegetationKind"."properties"."ImpostorDistance"]
+name = "ImpostorDistance"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FoliageSpecies"]
+writes = ["scene.FoliageSpecies"]
+
+["classes"."VegetationKind"."properties"."CullDistance"]
+name = "CullDistance"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FoliageSpecies"]
+writes = ["scene.FoliageSpecies"]
+
+["classes"."VegetationKind"."properties"."WindStrength"]
+name = "WindStrength"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FoliageSpecies"]
+writes = ["scene.FoliageSpecies"]
+
+["classes"."VegetationKind"."properties"."WindFlutter"]
+name = "WindFlutter"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FoliageSpecies"]
+writes = ["scene.FoliageSpecies"]
+
+["classes"."VegetationKind"."properties"."AlphaCutoff"]
+name = "AlphaCutoff"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FoliageSpecies"]
+writes = ["scene.FoliageSpecies"]
+
+["classes"."VegetationKind"."properties"."Translucency"]
+name = "Translucency"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FoliageSpecies"]
+writes = ["scene.FoliageSpecies"]
+
+["classes"."VegetationKind"."properties"."Roughness"]
+name = "Roughness"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FoliageSpecies"]
+writes = ["scene.FoliageSpecies"]
+
+["classes"."VegetationKind"."properties"."CastShadow"]
+name = "CastShadow"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FoliageSpecies"]
+writes = ["scene.FoliageSpecies"]
+
+["classes"."VegetationKind"."properties"."Spacing"]
+name = "Spacing"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FoliageSpecies"]
+writes = ["scene.FoliageSpecies"]
+
+["classes"."VegetationKind"."properties"."MinimumScale"]
+name = "MinimumScale"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FoliageSpecies"]
+writes = ["scene.FoliageSpecies"]
+
+["classes"."VegetationKind"."properties"."MaximumScale"]
+name = "MaximumScale"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FoliageSpecies"]
+writes = ["scene.FoliageSpecies"]
+
+["classes"."VegetationKind"."properties"."MaximumSlope"]
+name = "MaximumSlope"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FoliageSpecies"]
+writes = ["scene.FoliageSpecies"]
+
+["classes"."VegetationKind"."properties"."AlignToGround"]
+name = "AlignToGround"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FoliageSpecies"]
+writes = ["scene.FoliageSpecies"]
+
+["classes"."VegetationKind"."properties"."Sink"]
+name = "Sink"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FoliageSpecies"]
+writes = ["scene.FoliageSpecies"]
+
+["classes"."VegetationKind"."properties"."ColourVariation"]
+name = "ColourVariation"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FoliageSpecies"]
+writes = ["scene.FoliageSpecies"]
+
+["classes"."VegetationLayer"]
+name = "VegetationLayer"
+creatable = true
+inherits = "Instance"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "vegetation.VegetationLayer", "vegetation.VegetationClearings"]
+property_count = 31
+
+["classes"."VegetationLayer"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."VegetationLayer"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."VegetationLayer"."properties"."ClassName"]
+name = "ClassName"
+type = "Name"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceClass"]
+writes = []
+
+["classes"."VegetationLayer"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."VegetationLayer"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
+["classes"."VegetationLayer"."properties"."Mask"]
+name = "Mask"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["vegetation.VegetationLayer"]
+writes = ["vegetation.VegetationLayer"]
+
+["classes"."VegetationLayer"."properties"."Biome"]
+name = "Biome"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["vegetation.VegetationLayer"]
+writes = ["vegetation.VegetationLayer"]
+
+["classes"."VegetationLayer"."properties"."Species"]
+name = "Species"
+type = "String"
+value_size = 32
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["vegetation.VegetationLayer"]
+writes = ["vegetation.VegetationLayer"]
+
+["classes"."VegetationLayer"."properties"."Seed"]
+name = "Seed"
+type = "Int32"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["vegetation.VegetationLayer"]
+writes = ["vegetation.VegetationLayer"]
+
+["classes"."VegetationLayer"."properties"."Density"]
+name = "Density"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["vegetation.VegetationLayer"]
+writes = ["vegetation.VegetationLayer"]
+
+["classes"."VegetationLayer"."properties"."ViewDistance"]
+name = "ViewDistance"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["vegetation.VegetationLayer"]
+writes = ["vegetation.VegetationLayer"]
+
+["classes"."VegetationLayer"."properties"."GroundDistance"]
+name = "GroundDistance"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["vegetation.VegetationLayer"]
+writes = ["vegetation.VegetationLayer"]
+
+["classes"."VegetationLayer"."properties"."DetailScale"]
+name = "DetailScale"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["vegetation.VegetationLayer"]
+writes = ["vegetation.VegetationLayer"]
+
+["classes"."VegetationLayer"."properties"."Temperature"]
+name = "Temperature"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["vegetation.VegetationLayer"]
+writes = ["vegetation.VegetationLayer"]
+
+["classes"."VegetationLayer"."properties"."TemperatureVariation"]
+name = "TemperatureVariation"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["vegetation.VegetationLayer"]
+writes = ["vegetation.VegetationLayer"]
+
+["classes"."VegetationLayer"."properties"."Moisture"]
+name = "Moisture"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["vegetation.VegetationLayer"]
+writes = ["vegetation.VegetationLayer"]
+
+["classes"."VegetationLayer"."properties"."MoistureVariation"]
+name = "MoistureVariation"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["vegetation.VegetationLayer"]
+writes = ["vegetation.VegetationLayer"]
+
+["classes"."VegetationLayer"."properties"."Fertility"]
+name = "Fertility"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["vegetation.VegetationLayer"]
+writes = ["vegetation.VegetationLayer"]
+
+["classes"."VegetationLayer"."properties"."FertilityVariation"]
+name = "FertilityVariation"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["vegetation.VegetationLayer"]
+writes = ["vegetation.VegetationLayer"]
+
+["classes"."VegetationLayer"."properties"."ClimateScale"]
+name = "ClimateScale"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["vegetation.VegetationLayer"]
+writes = ["vegetation.VegetationLayer"]
+
+["classes"."VegetationLayer"."properties"."LapseRate"]
+name = "LapseRate"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["vegetation.VegetationLayer"]
+writes = ["vegetation.VegetationLayer"]
+
+["classes"."VegetationLayer"."properties"."WaterLevel"]
+name = "WaterLevel"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["vegetation.VegetationLayer"]
+writes = ["vegetation.VegetationLayer"]
+
+["classes"."VegetationLayer"."properties"."Season"]
+name = "Season"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["vegetation.VegetationLayer"]
+writes = ["vegetation.VegetationLayer"]
+
+["classes"."VegetationLayer"."properties"."Wind"]
+name = "Wind"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["vegetation.VegetationLayer"]
+writes = ["vegetation.VegetationLayer"]
+
+["classes"."VegetationLayer"."properties"."LushColor"]
+name = "LushColor"
+type = "Color3"
+value_size = 12
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["vegetation.VegetationLayer"]
+writes = ["vegetation.VegetationLayer"]
+
+["classes"."VegetationLayer"."properties"."DryColor"]
+name = "DryColor"
+type = "Color3"
+value_size = 12
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["vegetation.VegetationLayer"]
+writes = ["vegetation.VegetationLayer"]
+
+["classes"."VegetationLayer"."properties"."MossColor"]
+name = "MossColor"
+type = "Color3"
+value_size = 12
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["vegetation.VegetationLayer"]
+writes = ["vegetation.VegetationLayer"]
+
+["classes"."VegetationLayer"."properties"."ColdColor"]
+name = "ColdColor"
+type = "Color3"
+value_size = 12
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["vegetation.VegetationLayer"]
+writes = ["vegetation.VegetationLayer"]
+
+["classes"."VegetationLayer"."properties"."Collide"]
+name = "Collide"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["vegetation.VegetationLayer"]
+writes = ["vegetation.VegetationLayer"]
+
+["classes"."VegetationLayer"."properties"."Clearings"]
+name = "Clearings"
+type = "String"
+value_size = 32
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["vegetation.VegetationClearings"]
+writes = ["vegetation.VegetationClearings"]
+
+["classes"."VegetationLayer"."properties"."Enabled"]
+name = "Enabled"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["vegetation.VegetationLayer"]
+writes = ["vegetation.VegetationLayer"]
+
+["classes"."VegetationMesh"]
+name = "VegetationMesh"
+creatable = false
+inherits = "Instance"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.EditableMesh", "vegetation.VegetationRow"]
+property_count = 5
+
+["classes"."VegetationMesh"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."VegetationMesh"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."VegetationMesh"."properties"."ClassName"]
+name = "ClassName"
+type = "Name"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceClass"]
+writes = []
+
+["classes"."VegetationMesh"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."VegetationMesh"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
+["classes"."VegetationSpecies"]
+name = "VegetationSpecies"
+creatable = true
+inherits = "Instance"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "vegetation.VegetationSpecies"]
+property_count = 6
+
+["classes"."VegetationSpecies"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."VegetationSpecies"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."VegetationSpecies"."properties"."ClassName"]
+name = "ClassName"
+type = "Name"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceClass"]
+writes = []
+
+["classes"."VegetationSpecies"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."VegetationSpecies"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
+["classes"."VegetationSpecies"."properties"."Recipe"]
+name = "Recipe"
+type = "String"
+value_size = 32
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["vegetation.VegetationSpecies"]
+writes = ["vegetation.VegetationSpecies"]
+
+["classes"."VegetationTrunk"]
+name = "VegetationTrunk"
+creatable = false
+inherits = "Part"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.PreviousTransform", "scene.Bounds", "scene.RigidBody", "scene.Collider", "scene.Surface", "scene.PhysicsProperties", "scene.Visual", "scene.SurfaceAppearance", "scene.Tags", "scene.LocalTransparency", "scene.Pivot", "scene.HostDerived", "vegetation.VegetationRow"]
+property_count = 67
+
+["classes"."VegetationTrunk"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."VegetationTrunk"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."VegetationTrunk"."properties"."ClassName"]
+name = "ClassName"
+type = "Name"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceClass"]
+writes = []
+
+["classes"."VegetationTrunk"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."VegetationTrunk"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
+["classes"."VegetationTrunk"."properties"."CFrame"]
+name = "CFrame"
+type = "CFrame"
+value_size = 28
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Transform"]
+writes = ["scene.Transform"]
+
+["classes"."VegetationTrunk"."properties"."Position"]
+name = "Position"
+type = "Vector3"
+value_size = 12
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Transform"]
+writes = ["scene.Transform"]
+
+["classes"."VegetationTrunk"."properties"."Orientation"]
+name = "Orientation"
+type = "Vector3"
+value_size = 12
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Transform"]
+writes = ["scene.Transform"]
+
+["classes"."VegetationTrunk"."properties"."PivotOffset"]
+name = "PivotOffset"
+type = "CFrame"
+value_size = 28
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Pivot"]
+writes = ["scene.Pivot"]
+
+["classes"."VegetationTrunk"."properties"."StreamingMode"]
+name = "StreamingMode"
+type = "Enum"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.StreamingOverride"]
+writes = ["scene.StreamingOverride"]
+enum = "StreamingMode"
+
+["classes"."VegetationTrunk"."properties"."Size"]
+name = "Size"
+type = "Vector3"
+value_size = 12
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Bounds"]
+writes = ["scene.Bounds", "scene.Collider"]
+
+["classes"."VegetationTrunk"."properties"."CanCollide"]
+name = "CanCollide"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Collider"]
+writes = ["scene.Collider"]
+
+["classes"."VegetationTrunk"."properties"."CanTouch"]
+name = "CanTouch"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Collider"]
+writes = ["scene.Collider"]
+
+["classes"."VegetationTrunk"."properties"."CanQuery"]
+name = "CanQuery"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Collider"]
+writes = ["scene.Collider"]
+
+["classes"."VegetationTrunk"."properties"."AffordanceId"]
+name = "AffordanceId"
+type = "Name"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.AuthoredAffordance"]
+writes = ["scene.AuthoredAffordance"]
+
+["classes"."VegetationTrunk"."properties"."AffordanceKind"]
+name = "AffordanceKind"
+type = "Enum"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.AuthoredAffordance"]
+writes = ["scene.AuthoredAffordance"]
+enum = "AuthoredAffordanceKind"
+
+["classes"."VegetationTrunk"."properties"."AffordanceEnabled"]
+name = "AffordanceEnabled"
+type = "Bool"
+value_size = 1
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.AuthoredAffordance"]
+writes = ["scene.AuthoredAffordance"]
+
+["classes"."VegetationTrunk"."properties"."Anchored"]
+name = "Anchored"
+type = "Bool"
+value_size = 1
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Simulated"]
+writes = ["scene.Motion", "scene.Simulated"]
+
+["classes"."VegetationTrunk"."properties"."Kinematic"]
+name = "Kinematic"
+type = "Bool"
+value_size = 1
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Motion", "scene.RigidBody", "scene.Simulated"]
+writes = ["scene.Motion", "scene.RigidBody", "scene.Simulated"]
+
+["classes"."VegetationTrunk"."properties"."Color"]
+name = "Color"
+type = "Color3"
+value_size = 12
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Visual"]
+writes = ["scene.Visual"]
+
+["classes"."VegetationTrunk"."properties"."Visible"]
+name = "Visible"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Visual"]
+writes = ["scene.Visual"]
+
+["classes"."VegetationTrunk"."properties"."RenderFeatureEnableMask"]
+name = "RenderFeatureEnableMask"
+type = "Int32"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Visual"]
+writes = ["scene.Visual"]
+
+["classes"."VegetationTrunk"."properties"."RenderFeatureDisableMask"]
+name = "RenderFeatureDisableMask"
+type = "Int32"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Visual"]
+writes = ["scene.Visual"]
+
+["classes"."VegetationTrunk"."properties"."ComputeEffectNode"]
+name = "ComputeEffectNode"
+type = "Name"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.RenderEffects"]
+writes = ["scene.RenderEffects"]
+
+["classes"."VegetationTrunk"."properties"."PostProcessEffectNode"]
+name = "PostProcessEffectNode"
+type = "Name"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.RenderEffects"]
+writes = ["scene.RenderEffects"]
+
+["classes"."VegetationTrunk"."properties"."CollisionShape"]
+name = "CollisionShape"
+type = "Enum"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Collider"]
+writes = ["scene.Collider"]
+enum = "ShapeKind"
+
+["classes"."VegetationTrunk"."properties"."Material"]
+name = "Material"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Surface"]
+writes = ["scene.Surface"]
+enum = "Material"
+
+["classes"."VegetationTrunk"."properties"."SurfaceName"]
+name = "SurfaceName"
+type = "Name"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Surface"]
+writes = ["scene.Surface"]
+
+["classes"."VegetationTrunk"."properties"."CollisionGeometry"]
+name = "CollisionGeometry"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Collider"]
+writes = ["scene.Collider"]
+
+["classes"."VegetationTrunk"."properties"."CustomPhysicalProperties"]
+name = "CustomPhysicalProperties"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.PhysicsProperties"]
+writes = ["scene.PhysicsProperties"]
+
+["classes"."VegetationTrunk"."properties"."Density"]
+name = "Density"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.PhysicsProperties"]
+writes = ["scene.PhysicsProperties"]
+
+["classes"."VegetationTrunk"."properties"."Friction"]
+name = "Friction"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.PhysicsProperties"]
+writes = ["scene.PhysicsProperties"]
+
+["classes"."VegetationTrunk"."properties"."Elasticity"]
+name = "Elasticity"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.PhysicsProperties"]
+writes = ["scene.PhysicsProperties"]
+
+["classes"."VegetationTrunk"."properties"."LinearDamping"]
+name = "LinearDamping"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.RigidBody"]
+writes = ["scene.RigidBody"]
+
+["classes"."VegetationTrunk"."properties"."AngularDamping"]
+name = "AngularDamping"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.RigidBody"]
+writes = ["scene.RigidBody"]
+
+["classes"."VegetationTrunk"."properties"."CollisionDetection"]
+name = "CollisionDetection"
+type = "Enum"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.RigidBody"]
+writes = ["scene.RigidBody"]
+enum = "CollisionDetection"
+
+["classes"."VegetationTrunk"."properties"."BreakImpulse"]
+name = "BreakImpulse"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.BreakLimits"]
+writes = ["scene.BreakLimits"]
+
+["classes"."VegetationTrunk"."properties"."BreakStress"]
+name = "BreakStress"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.BreakLimits"]
+writes = ["scene.BreakLimits"]
+
+["classes"."VegetationTrunk"."properties"."BreakStressTime"]
+name = "BreakStressTime"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.BreakLimits"]
+writes = ["scene.BreakLimits"]
+
+["classes"."VegetationTrunk"."properties"."Mass"]
+name = "Mass"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.RigidBody", "scene.Simulated", "scene.Collider", "scene.PhysicsProperties"]
+writes = []
+
+["classes"."VegetationTrunk"."properties"."AlphaCutoff"]
+name = "AlphaCutoff"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SurfaceAppearance"]
+writes = ["scene.SurfaceAppearance"]
+
+["classes"."VegetationTrunk"."properties"."AlphaMode"]
+name = "AlphaMode"
+type = "Enum"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SurfaceAppearance"]
+writes = ["scene.SurfaceAppearance"]
+enum = "AlphaMode"
+
+["classes"."VegetationTrunk"."properties"."SurfaceColor"]
+name = "SurfaceColor"
+type = "Color3"
+value_size = 12
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SurfaceAppearance"]
+writes = ["scene.SurfaceAppearance"]
+
+["classes"."VegetationTrunk"."properties"."EmissiveTint"]
+name = "EmissiveTint"
+type = "Color3"
+value_size = 12
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SurfaceAppearance"]
+writes = ["scene.SurfaceAppearance"]
+
+["classes"."VegetationTrunk"."properties"."EmissiveStrength"]
+name = "EmissiveStrength"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SurfaceAppearance"]
+writes = ["scene.SurfaceAppearance"]
+
+["classes"."VegetationTrunk"."properties"."ResampleMode"]
+name = "ResampleMode"
+type = "Enum"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SurfaceAppearance"]
+writes = ["scene.SurfaceAppearance"]
+enum = "ResamplerMode"
+
+["classes"."VegetationTrunk"."properties"."MaterialInstance"]
+name = "MaterialInstance"
+type = "Reference"
+value_size = 8
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = true
+reads = ["scene.MaterialBinding"]
+writes = ["scene.MaterialBinding"]
+
+["classes"."VegetationTrunk"."properties"."Transparency"]
+name = "Transparency"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Visual"]
+writes = ["scene.Visual"]
+
+["classes"."VegetationTrunk"."properties"."LocalTransparency"]
+name = "LocalTransparency"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.LocalTransparency"]
+writes = []
+
+["classes"."VegetationTrunk"."properties"."CastShadow"]
+name = "CastShadow"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Visual"]
+writes = ["scene.Visual"]
+
+["classes"."VegetationTrunk"."properties"."Locked"]
+name = "Locked"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Visual"]
+writes = ["scene.Visual"]
+
+["classes"."VegetationTrunk"."properties"."CollisionGroup"]
+name = "CollisionGroup"
+type = "Name"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Collider"]
+writes = ["scene.Collider"]
+
+["classes"."VegetationTrunk"."properties"."AutoLodEnabled"]
+name = "AutoLodEnabled"
+type = "Bool"
+value_size = 1
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.LODAuto"]
+writes = ["scene.LODAuto"]
+
+["classes"."VegetationTrunk"."properties"."AutoLodStrategy"]
+name = "AutoLodStrategy"
+type = "Enum"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.LODAuto"]
+writes = ["scene.LODAuto"]
+enum = "AutoMeshLODStrategy"
+
+["classes"."VegetationTrunk"."properties"."AutoLodLevels"]
+name = "AutoLodLevels"
+type = "Int32"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.LODAuto"]
+writes = ["scene.LODAuto"]
+
+["classes"."VegetationTrunk"."properties"."AutoLod1Ratio"]
+name = "AutoLod1Ratio"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.LODAuto"]
+writes = ["scene.LODAuto"]
+
+["classes"."VegetationTrunk"."properties"."AutoLod2Ratio"]
+name = "AutoLod2Ratio"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.LODAuto"]
+writes = ["scene.LODAuto"]
+
+["classes"."VegetationTrunk"."properties"."AutoLod3Ratio"]
+name = "AutoLod3Ratio"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.LODAuto"]
+writes = ["scene.LODAuto"]
+
+["classes"."VegetationTrunk"."properties"."AutoLodTargetQuadArea"]
+name = "AutoLodTargetQuadArea"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.LODAuto"]
+writes = ["scene.LODAuto"]
+
+["classes"."VegetationTrunk"."properties"."Lod1Distance"]
+name = "Lod1Distance"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.LODSettings"]
+writes = ["scene.LODSettings"]
+
+["classes"."VegetationTrunk"."properties"."Lod2Distance"]
+name = "Lod2Distance"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.LODSettings"]
+writes = ["scene.LODSettings"]
+
+["classes"."VegetationTrunk"."properties"."Lod3Distance"]
+name = "Lod3Distance"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.LODSettings"]
+writes = ["scene.LODSettings"]
+
+["classes"."VegetationTrunk"."properties"."LODHideDistance"]
+name = "LODHideDistance"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.LODHider"]
+writes = ["scene.LODHider"]
+
+["classes"."VegetationTrunk"."properties"."SurfaceMasks"]
+name = "SurfaceMasks"
+type = "String"
+value_size = 32
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = false
+nullable = false
+reads = ["scene.SurfaceMasks"]
+writes = ["scene.SurfaceMasks"]
+
+["classes"."VegetationTrunk"."properties"."SurfaceMaskNames"]
+name = "SurfaceMaskNames"
+type = "String"
+value_size = 32
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SurfaceMasks"]
+writes = []
+
+["classes"."VegetationTrunk"."properties"."MaskCellSize"]
+name = "MaskCellSize"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SurfaceMasks"]
+writes = ["scene.SurfaceMasks"]
+
+["classes"."VegetationTrunk"."properties"."Shape"]
+name = "Shape"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Collider", "scene.Visual"]
+writes = ["scene.Collider", "scene.Visual"]
+enum = "PartType"
+
 ["classes"."VehicleController"]
 name = "VehicleController"
 creatable = true
@@ -72503,6 +74451,104 @@ name = "UserCFrameChanged"
 kind = "Signal"
 languages = ["Luau", "JavaScript"]
 filter = "UserCFrameChanged"
+
+["services"."VegetationService"]
+name = "VegetationService"
+availability = "Always"
+languages = ["Luau", "JavaScript"]
+required_capabilities = ["world"]
+surface = true
+method_count = 14
+property_count = 0
+signal_count = 3
+
+["services"."VegetationService"."methods"."GetSpecies"]
+name = "GetSpecies"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."VegetationService"."methods"."GetBiomes"]
+name = "GetBiomes"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."VegetationService"."methods"."GetRecipe"]
+name = "GetRecipe"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."VegetationService"."methods"."SetRecipe"]
+name = "SetRecipe"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."VegetationService"."methods"."CreatePlant"]
+name = "CreatePlant"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."VegetationService"."methods"."CreatePlantMesh"]
+name = "CreatePlantMesh"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."VegetationService"."methods"."GetPlantsNear"]
+name = "GetPlantsNear"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."VegetationService"."methods"."Harvest"]
+name = "Harvest"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."VegetationService"."methods"."Clear"]
+name = "Clear"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."VegetationService"."methods"."Restore"]
+name = "Restore"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."VegetationService"."methods"."SampleClimate"]
+name = "SampleClimate"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."VegetationService"."methods"."GetGroundColor"]
+name = "GetGroundColor"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."VegetationService"."methods"."Refresh"]
+name = "Refresh"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."VegetationService"."methods"."GetStats"]
+name = "GetStats"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."VegetationService"."signals"."PlantsCleared"]
+name = "PlantsCleared"
+kind = "Signal"
+languages = ["Luau", "JavaScript"]
+filter = "PlantsCleared"
+
+["services"."VegetationService"."signals"."PlantsRestored"]
+name = "PlantsRestored"
+kind = "Signal"
+languages = ["Luau", "JavaScript"]
+filter = "PlantsRestored"
+
+["services"."VegetationService"."signals"."LayerGrown"]
+name = "LayerGrown"
+kind = "Signal"
+languages = ["Luau", "JavaScript"]
+filter = "LayerGrown"
 
 ["services"."VirtualDeviceService"]
 name = "VirtualDeviceService"
