@@ -50,6 +50,7 @@ namespace engine::vegetation {
 		// Metres its top leans and its leaves shake, `WIND_ROOM` and all.
 		float Lean = 0.0f;
 		float Shake = 0.0f;
+		float Translucency = 0.0f;
 		bool Ground = false;
 	};
 	FoliageMeshes FoliageMeshesOf(const SpeciesRecipe &recipe, const Plant &plant);

@@ -233,6 +233,7 @@ TEST_CASE("a layer grows trees, trunks and ground cover around the viewer", "[ve
 		CHECK(tree.Kind.LodDistances[1] < tree.Kind.LodDistances[2]);
 		CHECK(tree.Kind.CullDistance * tree.Plant.Scale <= 24.0f);
 		CHECK(tree.Plant.WindWeight > 0);
+		CHECK(tree.Kind.Translucency == FindBuiltInSpecies("Birch")->Translucency);
 		const std::array<int, 3> at = Garden::Place(tree.At);
 		CHECK(std::ranges::any_of(feet, [&](const std::array<int, 3> &foot) {
 			return std::abs(foot[0] - at[0]) < 3 && std::abs(foot[1] - at[1]) < 3 &&

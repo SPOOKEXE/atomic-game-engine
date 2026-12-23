@@ -129,6 +129,7 @@ namespace engine::vegetation {
 		FoliageMeshes out;
 		out.Lean = style.Sway;
 		out.Shake = style.Flutter;
+		out.Translucency = recipe.Translucency;
 		out.Ground = ground;
 		Box box;
 		for (size_t level = 0; level < PLANT_LEVELS; ++level) {

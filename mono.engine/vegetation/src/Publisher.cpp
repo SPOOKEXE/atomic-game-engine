@@ -102,7 +102,7 @@ namespace engine::vegetation {
 		}
 		look.WindStrength = meshes.Lean;
 		look.WindFlutter = meshes.Shake;
-		look.Translucency = 0.45f;
+		look.Translucency = meshes.Translucency;
 		look.Roughness = 0.68f;
 		// Shadows of grass cost a second pass over every blade and shade only grass;
 		// occlusion baked into the vertices stands in for them.
